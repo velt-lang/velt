@@ -72,6 +72,8 @@ pub(crate) fn run<'m>(
     // Why the errors of calls through `any` were not followed everywhere any more, and the first
     // `catch` that takes one (`throws::any_missed`).
     let mut missed = None;
+    // Where the inference hit its limit with the errors of proxies' traps, which are off since.
+    let mut at_limit = None;
     let mut retries = body::kept_literals::retries::Retries::default();
     let generated = 'check: loop {
         loop {
@@ -166,11 +168,7 @@ pub(crate) fn run<'m>(
         // and turning them off keeps calls through `any` throwing what they throw, which a
         // `catch` around one needs (a callback's error from `p["map"](cb)`); only errors left
         // without them turn those calls off.
-        let off = cx.without_proxy_fields().or_else(|| {
-            let s = cx.without_any_calls()?;
-            missed = missed.take().or_else(|| cx.missed_catch());
-            Some(s)
-        });
+        let off = give_up(&mut cx, &mut missed, &mut at_limit);
         if let Some(s) = off {
             (first, kept_first) = (None, false);
             (seeds, rounds, held) = (s, 0, true);
@@ -240,11 +238,7 @@ pub(crate) fn run<'m>(
                 )))
             }
         };
-        let off = cx.without_proxy_fields().or_else(|| {
-            let s = cx.without_any_calls()?;
-            missed = missed.take().or_else(|| cx.missed_catch());
-            Some(s)
-        });
+        let off = give_up(&mut cx, &mut missed, &mut at_limit);
         if let Some(s) = off {
             (first, kept_first) = (None, false);
             (seeds, rounds, held) = (s, 0, true);
@@ -266,10 +260,28 @@ pub(crate) fn run<'m>(
         break generated;
     };
     let missed = missed.and_then(|m| cx.still_missed(m));
-    if let Some(w) = missed.or_else(|| cx.missed_by_clause()) {
+    let missed = missed.or_else(|| cx.missed_by_clause());
+    if let Some(w) = missed.or(at_limit) {
         cx.diags.push(w);
     }
     Ok((cx, entry, generated))
+}
+
+/// The seeds to start over with when this check followed errors that are never a compile error (a
+/// proxy's traps', then those of calls through `any`) and has errors; first noting which `catch`
+/// misses them from then on.
+fn give_up(
+    cx: &mut Ctx,
+    missed: &mut Option<throws::any_missed::Missed>,
+    at_limit: &mut Option<velt_common::Diagnostic>,
+) -> Option<throws::FnTypeSeeds> {
+    if let Some(s) = cx.without_proxy_fields() {
+        *at_limit = at_limit.take().or_else(|| cx.missed_at_limit());
+        return Some(s);
+    }
+    let s = cx.without_any_calls()?;
+    *missed = missed.take().or_else(|| cx.missed_catch());
+    Some(s)
 }
 
 /// The round that takes views of objects found too late (`Ctx::views_changed`): one per check,
