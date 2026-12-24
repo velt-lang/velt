@@ -143,6 +143,7 @@ impl FnCx<'_, '_> {
             self.narrow(&Fact::NonNull(token));
             return;
         }
+        self.narrow_to_enum(token, v);
         let mut inner = v;
         if let H::WrapSome(x) = &v.kind {
             // On a `T | null | undefined` a `WrapSome` of a `T | null` only rules out
