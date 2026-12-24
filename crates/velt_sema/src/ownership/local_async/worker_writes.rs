@@ -475,12 +475,6 @@ impl Visit for Assigned<'_, '_> {
     }
 }
 
-/// The package of dependency module path `path` (`pkg/sub`, `@scope/pkg/sub`).
-fn package_of(path: &str) -> String {
-    let n = if path.starts_with('@') { 2 } else { 1 };
-    path.split('/').take(n).collect::<Vec<_>>().join("/")
-}
-
 pub(super) fn slot_name(cx: &Ctx, d: DefId) -> String {
     let name = (cx.global(d).map(|g| g.name.as_str()))
         .or_else(|| cx.try_fn(d).map(|i| i.name.as_str()))
@@ -535,9 +529,7 @@ pub(super) fn help_notes(cx: &Ctx, slot: DefId, name: &str, d: Diagnostic) -> Di
     // modules.
     let function = cx.try_fn(slot);
     let module = (function.map(|i| i.module)).or_else(|| cx.global(slot).map(|g| g.module));
-    let package = (module.and_then(|m| cx.modules.get(m)))
-        .filter(|m| m.is_dependency)
-        .map(|m| package_of(&m.path));
+    let package = (module.and_then(|m| cx.modules.get(m))).and_then(|m| m.package.clone());
     // A function's properties have no process-wide copy (`workers.process` is for variables).
     if function.is_some() {
         let d = d.with_note("help: keep it in a module variable instead of on the function, in a file that `workers.process` in package.velt lists, or in a `shared(new Mutex(...))`");

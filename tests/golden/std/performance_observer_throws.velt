@@ -1,0 +1,30 @@
+// An observer's callback may throw: the error is uncaught and ends the process, as in Node.
+const seen: string[] = [];
+
+function push(e: PerformanceEntry): void {
+  if (e.name === "bad") {
+    throw new Error("bad entry");
+  }
+  seen.push(e.name);
+}
+
+const idle = new PerformanceObserver((list) => list.getEntries().forEach(push));
+idle.disconnect();
+const o = new PerformanceObserver((list) => {
+  list.getEntries().forEach(push);
+  console.log(seen);
+});
+o.observe({ entryTypes: ["mark"] });
+performance.mark("good");
+setTimeout(
+  () => {
+    performance.mark("bad");
+  },
+  5,
+);
+setTimeout(
+  () => {
+    console.log("not reached");
+  },
+  5000,
+);

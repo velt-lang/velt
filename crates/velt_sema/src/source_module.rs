@@ -31,11 +31,10 @@ pub struct SourceModule {
     /// use compiler intrinsics and the private members of std types; never derived from `path`,
     /// which user files must not be able to imitate.
     pub is_std: bool,
-    /// Loaded from a package the program depends on (the loader's `Origin::Package`). Like std,
-    /// a library to the program: the analyses that report a problem at the program's call into
-    /// library code (a callback a library runs on other threads) treat both alike. It grants no
-    /// privilege.
-    pub is_dependency: bool,
+    /// The name of the package the program depends on that this is a module of (the loader's
+    /// `Origin::Package`): `path` alone doesn't say where a name with `/`s ends. `None` for the
+    /// program's own modules and std's. It grants no privilege.
+    pub package: Option<String>,
     /// Where the module's state lives once a value is installed on the workers (#5224, the
     /// root package's `workers` in package.velt).
     pub worker_class: WorkerClass,
@@ -55,4 +54,13 @@ pub struct SourceModule {
     /// The function bodies of a std module kept encoded until the check reaches them
     /// ([`crate::lazy_bodies`]); their functions have empty bodies in `ast`.
     pub lazy_bodies: crate::lazy_bodies::LazyBodies,
+}
+
+impl SourceModule {
+    /// Is this a module of a package the program depends on? Like std, a library to the program:
+    /// the analyses that report a problem at the program's call into library code (a callback a
+    /// library runs on other threads) treat both alike.
+    pub fn is_dependency(&self) -> bool {
+        self.package.is_some()
+    }
 }

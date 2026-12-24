@@ -21,7 +21,7 @@ impl Builder<'_, '_> {
                 _ => Err(self.refuse_value(e)),
             },
             H::Local(l, _) => self.local(*l, e),
-            H::Global(d) if matches!(self.plain_ty(e.ty), Some(Ty::Struct(_))) => {
+            H::Global(d) if self.plain_ty(e.ty).is_some_and(Ty::has_fields) => {
                 self.constant_struct(*d, span)
             }
             H::Global(d) => {
@@ -68,7 +68,7 @@ impl Builder<'_, '_> {
                     _ => None,
                 };
                 Ok(Val {
-                    e: Expr::Elem(array, Box::new(index.e)),
+                    e: self.element(ty, Expr::Elem(array, Box::new(index.e))),
                     ty,
                     known,
                 })
@@ -82,6 +82,9 @@ impl Builder<'_, '_> {
     }
 
     fn local(&mut self, l: hir::LocalId, e: &hir::Expr) -> R<Val> {
+        if let Some(v) = self.f.held.get(&l) {
+            return Ok(v.clone());
+        }
         match self.f.slots.get(&l) {
             Some(Slot::Var(_)) if self.wide_var(l).is_some() => Err(self.refuse_value(e)),
             Some(Slot::Var(v)) => {
@@ -92,6 +95,11 @@ impl Builder<'_, '_> {
                     known: self.f.known[v.0],
                 })
             }
+            Some(Slot::Array(_)) if self.handle(e.ty).is_some() => Err(self.refuse_with(
+                "gives a texture or sampler away",
+                e.span,
+                |d| d.with_note("there a texture is read (`t.load(at, 0)`) and either is passed to a function, nothing else"),
+            )),
             Some(Slot::Array(_)) => Err(self.whole_array(e.span)),
             Some(Slot::Bad) => Err(Reported),
             // Captured by a nested function, whose making was told.
@@ -341,8 +349,8 @@ impl Builder<'_, '_> {
         let cond = self.expr(cond)?;
         let (made_a, a) = self.apart(|s| s.expr(then))?;
         let (made_b, b) = self.apart(|s| s.expr(els))?;
-        // `select` is for numbers and `bool`s.
-        let plain = !matches!(ty, Ty::Struct(_)) && !a.e.has_call() && !b.e.has_call();
+        // `select` is for numbers, `bool`s and vectors.
+        let plain = !matches!(ty, Ty::Struct(_) | Ty::Mat(_)) && !a.e.has_call() && !b.e.has_call();
         if plain && made_a.is_empty() && made_b.is_empty() {
             let known = match cond.known {
                 Some(Lit::Bool(c)) => (a.known.zip(b.known)).map(|(a, b)| if c { a } else { b }),
@@ -385,9 +393,10 @@ impl Builder<'_, '_> {
             // The same array as one that is only read.
             H::Upcast(x) => self.array(x),
             H::Call {
-                callee: Callee::Intrinsic(Intrinsic::Share),
+                callee: Callee::Intrinsic(Intrinsic::Share | Intrinsic::Clone),
                 args,
-            } if args.len() == 1 => self.array(&args[0]),
+            } if args.len() == 1 && self.is_bound(e.ty) => self.array(&args[0]),
+            _ if self.handle(e.ty).is_some() && !self.uses_bad(e) => Err(self.no_parameter(e.span)),
             _ => Err(self.refuse_value(e)),
         }
     }

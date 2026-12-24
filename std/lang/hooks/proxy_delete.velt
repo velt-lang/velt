@@ -6,26 +6,34 @@
 // (`proxySetRefused`, #6119).
 
 import { Proxy } from "velt/lang/proxy";
-import { proxyKey, proxyKeyText } from "velt/lang/proxy/keys";
-import {
-  anyDeleteFault,
-  anyDeleteMember,
-  anyDeleteRefused,
-  anyHasOwn,
-} from "velt/lang/hooks/any_object";
+import { proxyKey, proxyKeyText, symbolKeyName } from "velt/lang/proxy/keys";
+import { anyDeleteFault, anyDeleteMember, anyDeleteRefused } from "velt/lang/hooks/any_object";
 import { PROXY_DELETE, PROXY_DELETE_PROPERTY, PROXY_TARGET } from "velt/lang/hooks/keys";
 import { Reflect } from "velt/lang/proxy/reflect";
-import { arrayIndexKey } from "velt/lang/hooks/proxy";
+import { arrayIndex } from "velt/lang/hooks/record";
+import { anyTrySet, noteStdUse, stdUsed } from "velt/lang/intrinsics";
+import { cold } from "velt/lang/intrinsics/decorators";
+
+/** Is `o` an array and `key` the string or number of an index? */
+export function arrayIndexKey(o: any, key: any): boolean {
+  if (!Array.isArray(o)) {
+    return false;
+  }
+  if (typeof key === "number") {
+    return (arrayIndex(`${key as number}`) as number) >= 0;
+  }
+  return typeof key === "string" && (arrayIndex(key as string) as number) >= 0;
+}
 
 /**
  * `""` when the key is gone, else the message of Node's `TypeError`: a proxy's refusal
  * (`proxyDeleteRefused`), or one of the value itself (`anyDeleteRefused`).
  */
 export function anyDeleteCheckedProxy(o: any, k: any): string {
-  if (o instanceof Proxy) {
+  if (stdUsed("proxy") && o instanceof Proxy) {
     return o[PROXY_DELETE_PROPERTY](k) ? "" : proxyDeleteRefused(o, k);
   }
-  if (arrayIndexKey(o, k)) {
+  if (stdUsed("proxy") && arrayIndexKey(o, k)) {
     // An element, which an array method on a proxy may delete (velt/lang/proxy/array).
     return Reflect.deleteProperty(o, k) ? "" : anyDeleteRefused(o, k);
   }
@@ -38,11 +46,11 @@ export function anyDeleteCheckedProxy(o: any, k: any): string {
  * (`of #<Object>`).
  */
 export function proxyDeleteRefused(p: Proxy, k: any): string {
-  if (p.handlerOf().deleteProperty != null) {
+  if (stdUsed("proxy") && p.handlerOf().deleteProperty != null) {
     return `'deleteProperty' on proxy: trap returned falsish for property '${proxyKeyText(proxyKey(k))}'`;
   }
   const target = p[PROXY_TARGET]();
-  if (target instanceof Proxy) {
+  if (stdUsed("proxy") && target instanceof Proxy) {
     return proxyDeleteRefused(target, k);
   }
   return anyDeleteRefused(target, k);
@@ -54,10 +62,10 @@ export function proxyDeleteRefused(p: Proxy, k: any): string {
  * `TypeError` too, a runtime fault (`anyDeleteFault`).
  */
 export function anyDeleteProxy(o: any, k: any): boolean {
-  if (o instanceof Proxy) {
+  if (stdUsed("proxy") && o instanceof Proxy) {
     return o[PROXY_DELETE](k);
   }
-  if (arrayIndexKey(o, k)) {
+  if (stdUsed("proxy") && arrayIndexKey(o, k)) {
     // An element, which an array method on a proxy may delete (velt/lang/proxy/array).
     return Reflect.deleteProperty(o, k);
   }
@@ -70,11 +78,11 @@ export function anyDeleteProxy(o: any, k: any): boolean {
  * `TypeError` instead of stopping.
  */
 export function anyDeleteProxyOrThrow(o: any, k: any): boolean {
-  if (o instanceof Proxy) {
+  if (stdUsed("proxy") && o instanceof Proxy) {
     deleteOrThrow(o, k);
     return true;
   }
-  if (arrayIndexKey(o, k)) {
+  if (stdUsed("proxy") && arrayIndexKey(o, k)) {
     return Reflect.deleteProperty(o, k);
   }
   if (!anyDeleteMember(o, k)) {
@@ -91,18 +99,71 @@ export function deleteOrThrow(p: Proxy, k: any): void {
 }
 
 /**
- * The message of Node's `TypeError` for a refused write of `k` of the proxy `p` (strict code): its
- * `set` trap answered `false`, or, with no such trap, the target refused, a frozen object.
+ * What a typed write through the proxy `p` reaches, for the test of its frozen mark before the write:
+ * the innermost target, or `undefined` where the write runs a `set` trap, which answers for it.
  */
+@cold
+export function proxyWriteInnermost(p: any): any {
+  noteStdUse("frozenTarget");
+  if (!(p instanceof Proxy)) {
+    return undefined;
+  }
+  let target = p[PROXY_TARGET]();
+  if (p.handlerOf().set != null) {
+    return undefined;
+  }
+  while (target instanceof Proxy) {
+    if (target.handlerOf().set != null) {
+      return undefined;
+    }
+    target = target[PROXY_TARGET]();
+  }
+  return target;
+}
+
+/**
+ * The message of Node's `TypeError` for a refused write of `k` of the proxy `p` (strict code): its
+ * `set` trap answered `false`, or `true` for a key of a frozen object (`[PROXY_SET]`), or its
+ * `defineProperty` trap refused, or, with no such trap, the target did: a frozen object, or a key
+ * with only a getter. That refuses any write, so the one here, which asks why, changes nothing.
+ */
+@cold
 export function proxySetRefused(p: any, k: any): string {
+  noteStdUse("frozenTarget");
   if (p instanceof Proxy) {
-    if (p.handlerOf().set != null) {
-      return `'set' on proxy: trap returned falsish for property '${proxyKeyText(proxyKey(k))}'`;
+    const key = proxyKeyText(proxyKey(k));
+    // A view has no traps.
+    if (stdUsed("proxy")) {
+      if (p.wroteFrozen()) {
+        return `'set' on proxy: trap returned truish for property '${key}' which exists in the proxy target as a non-configurable and non-writable data property with a different value`;
+      }
+      if (p.handlerOf().set != null) {
+        return `'set' on proxy: trap returned falsish for property '${key}'`;
+      }
+      if (p.handlerOf().defineProperty != null) {
+        return `'defineProperty' on proxy: trap returned falsish for property '${key}'`;
+      }
     }
     return proxySetRefused(p[PROXY_TARGET](), k);
   }
-  const key = String(k);
-  return typeof k === "string" && anyHasOwn(p, k as string)
-    ? `Cannot assign to read only property '${key}' of object '#<Object>'`
-    : `Cannot define property ${key}, object is not extensible`;
+  // On a proxy the property is defined, not added.
+  const why =
+    typeof k === "symbol"
+      ? anyTrySet<string, string>(p, symbolKeyName(k as symbol), undefined)
+      : anyTrySet<string, any>(p, k, undefined);
+  return why.slice(0, 11) === "Cannot add " ? `Cannot define ${why.slice(11)}` : why;
+}
+
+/**
+ * Has `target`, or the innermost target of a proxy, the key `key`, a frozen object, with another
+ * value than `value`? A `set` trap may not answer `true` for it then.
+ */
+export function frozenOther(target: any, key: any, value: any): bool {
+  if (target instanceof Proxy) {
+    return frozenOther(target[PROXY_TARGET](), key, value);
+  }
+  return typeof key === "string" &&
+    "\uFFFFfrozen" in target &&
+    Object.hasOwn(target, key as string) &&
+    !Object.is(target[key], value);
 }

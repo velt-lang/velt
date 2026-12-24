@@ -187,7 +187,7 @@ fn diagnostics_and_fixes() {
         "{HEAD}{{ dependencies: {{ sqlite: \"^0.1\", gone: \"1\", other: \"1\", local: {{ path: \"../l\", version: \"9\" }}, core: \"workspace\" }} }};"
     );
     // Neither a path nor a workspace dependency is the registry's concern.
-    let diags = diagnostics(&src, "http://r", &mut lookup, &no_lock);
+    let diags = diagnostics(&src, &|_| "http://r".into(), &mut lookup, &no_lock);
     let shown: Vec<(String, &str)> = diags
         .iter()
         .map(|d| {
@@ -242,7 +242,7 @@ fn a_git_dependency_is_not_asked_of_the_registry() {
     let src = format!(
         "{HEAD}{{ dependencies: {{ gone: {{ git: \"https://h/r\", version: \"1\" }} }} }};"
     );
-    assert!(diagnostics(&src, "http://r", &mut lookup, &no_lock).is_empty());
+    assert!(diagnostics(&src, &|_| "http://r".into(), &mut lookup, &no_lock).is_empty());
     let dep = dependency_at(&src, src.find("gone").unwrap() as u32 + 1).unwrap();
     assert_eq!(dep.source, DependencySource::Git);
     assert_eq!(
@@ -284,7 +284,7 @@ fn a_locked_yanked_version_still_matches() {
     );
     let src = format!("{HEAD}{{ dependencies: {{ sqlite: \"=0.4.0\" }} }};");
     let locked = |name: &str| (name == "sqlite").then(|| "0.4.0".to_string());
-    assert!(diagnostics(&src, "r", &mut lookup, &locked).is_empty());
+    assert!(diagnostics(&src, &|_| "r".into(), &mut lookup, &locked).is_empty());
 }
 
 #[test]
@@ -295,7 +295,7 @@ fn invalid_names_never_reach_the_registry() {
         asked.push(name.to_string());
         Some(None)
     };
-    assert!(diagnostics(&src, "r", &mut record, &no_lock).is_empty());
+    assert!(diagnostics(&src, &|_| "r".into(), &mut record, &no_lock).is_empty());
     assert!(asked.is_empty(), "{asked:?}");
 }
 

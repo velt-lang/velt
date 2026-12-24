@@ -144,10 +144,10 @@ const SET_GETTER_ONLY: i64 = 2;
 /** `fnPropSet`'s status: a definition a property that is not configurable refuses. */
 const SET_REDEFINE: i64 = 3;
 /**
- * `fnPropSet`'s status: a write in a worker of a property the app keeps on a function. (4 would be
- * the compiler's status for a key added to a frozen object, any_set.rs `ST_FROZEN_ADD`.)
+ * `fnPropSet`'s status: a write in a worker of a property the app keeps on a function. (4 and 5
+ * would be the compiler's statuses `ST_FROZEN_ADD` and `ST_REFUSED`, any_set.rs.)
  */
-const SET_IN_WORKER: i64 = 5;
+const SET_IN_WORKER: i64 = 6;
 
 /** Opens the entry of environment `env` (`open`), made for its first property. */
 function openFor(env: u64): usize {
