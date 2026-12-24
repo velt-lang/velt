@@ -1,0 +1,89 @@
+// velt/lang/hooks (internal): where an environment's entry of function properties is (#5224). A
+// worker's isolate keeps the entries of the functions its tasks make or copy in a map of its own
+// (sched_isolate_fields.velt `E_ISO_PROPS`), which only its worker's thread reaches, so a lookup there takes
+// no lock: a render reading a function's property in an isolate waits for no other worker. Every
+// other entry is in the process's map (fn_props_core.velt `propsField`), under the table's lock:
+// those of every thread outside an isolate, and those of functions that left one for another
+// thread (fn_props_env.velt `transferWithProps`). A thread outside every isolate has no map of its
+// own and looks in the process's only, as before.
+
+import { inline } from "velt/lang/intrinsics";
+import { lock, propsField, unlock } from "./fn_props_core";
+import { idsHere, propsMine } from "./fn_props_here";
+import { mapGet, mapRemove, mapSet } from "./fn_props_map";
+
+/** The tag of an opened entry found in the process's map: the table's lock is held. */
+const LOCKED: usize = 1;
+
+/**
+ * Opens the entry of environment `env` (0 in the entry when it has none): from this thread's
+ * isolate's map, without the lock, or else from the process's, with the lock held until `close`.
+ * Entries are aligned to 8, so the answer is the entry tagged `LOCKED` for the second.
+ */
+@inline("always")
+export function open(env: usize): usize {
+  const mine = propsMine();
+  if (mine !== 0) {
+    const e = mapGet(mine, env);
+    if (e !== 0) {
+      return e;
+    }
+  }
+  lock();
+  return mapGet(propsField(), env) | LOCKED;
+}
+
+/** The entry `open` answered (0: none). */
+@inline("always")
+export function entryIn(o: usize): usize {
+  return o & ~LOCKED;
+}
+
+/** Ends what `open` started: gives back the lock if it took it. */
+@inline("always")
+export function close(o: usize): void {
+  if ((o & LOCKED) !== 0) {
+    unlock();
+  }
+}
+
+/** Was the entry `open` answered in this thread's isolate's map? */
+export function isMine(o: usize): bool {
+  return (o & LOCKED) === 0;
+}
+
+/**
+ * Adds entry `e` of environment `env`, opened as `o` (and not closed yet) with none: to this
+ * thread's isolate's map in a poll of the isolate, else to the process's (the lock is held then).
+ */
+export function addOpened(o: usize, env: usize, e: usize): void {
+  // `open` took the lock whenever it found nothing, so the process's map changes with it held.
+  if ((o & LOCKED) === 0) {
+    panic("ICE: an entry added where one was found");
+  }
+  mapSet(idsHere() !== 0 ? propsMine() : propsField(), env, e);
+}
+
+/** Removes the entry of `env` that `open` found as `o` (not closed yet), from its map. */
+export function removeOpened(o: usize, env: usize): usize {
+  return mapRemove((o & LOCKED) !== 0 ? propsField() : propsMine(), env);
+}
+
+/**
+ * Adds entry `e` of a new environment `env`, a copy made outside any `open`: to this thread's
+ * isolate's map in a poll of the isolate, else to the process's, under the lock.
+ */
+export function addNew(env: usize, e: usize): void {
+  if (idsHere() !== 0) {
+    mapSet(propsMine(), env, e);
+    return;
+  }
+  addShared(env, e);
+}
+
+/** Adds entry `e` of `env` to the process's map, under the lock: a function for another thread. */
+export function addShared(env: usize, e: usize): void {
+  lock();
+  mapSet(propsField(), env, e);
+  unlock();
+}

@@ -101,8 +101,11 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     "std/lang/hooks/tuple_view",
     // A `number` stored into an integer array's element (#3182), demanded where sema finds one.
     "std/lang/hooks/int_store",
-    // `Math.min`, `Math.max` and `Math.sign` of `f32`s (#3375), demanded by sema for such a call.
+    // `Math` functions of `f32`s (#3375), demanded by sema for such a call.
     "std/lang/hooks/math_f32",
+    "std/lang/hooks/math_f32_exp",
+    "std/lang/hooks/math_f32_log",
+    "std/lang/hooks/math_f32_trig",
     // `console.log(fmt, x)` with a format string known only as the program runs (#4542),
     // demanded by sema where it writes such a line.
     "std/lang/hooks/console_format_plan",
@@ -116,6 +119,10 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     "std/lang/hooks/module_blocks",
     // The off-task hub of shared promises (#2196 J): a native program with a promise in live code.
     "std/lang/hooks/share_off",
+    // The cycle collector (#3119) and its test at each `new`, demanded where live code has a
+    // class on a cycle of class types (`Construct::Cycles`).
+    "std/lang/hooks/cycles",
+    "std/lang/hooks/cycles_due",
     // The weak core (#3145), demanded by a weak collection's intrinsic (`Construct::Weak`).
     "std/lang/hooks/weak",
     // The arguments kept for parameters declared `never` (#5414), demanded by a function with one.
@@ -135,6 +142,9 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     "std/lang/hooks/mutex_slow",
     // The errors of a write to a frozen object (#2623), demanded by sema's test of the mark.
     "std/lang/hooks/frozen",
+    // A program's own symbol as a key of an `any` without `Proxy` (#5353): a record's table of
+    // symbol keys, demanded where sema writes such a key.
+    "std/lang/hooks/any_sym",
     // The transfer map (#3584), demanded by a construct that can start a transfer
     // (`Construct::Transfer`).
     "std/lang/hooks/transfer",

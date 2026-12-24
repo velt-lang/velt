@@ -16,4 +16,14 @@ function rooted(x: f32[], k: f32, @index i: u32): void {
   x[i] = Math.sqrt(k as number) as f32;
 }
 
+@gpu
+function nearly(x: f32[], k: f32, @index i: u32): void {
+  x[i] = Math.expm1(k);
+}
+
+@gpu
+function digits(x: f32[], k: f32, @index i: u32): void {
+  x[i] = Math.log10(k);
+}
+
 function main(): void {}

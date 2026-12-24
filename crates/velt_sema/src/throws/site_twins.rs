@@ -16,6 +16,10 @@ use crate::resolve::TyEnv;
 use velt_common::Span;
 use velt_syntax::ast;
 
+/// How many sites of one member are looked at, at most: aliases that each name the one before
+/// twice have twice its sites (#5969).
+const MOST_SITES: usize = 256;
+
 impl Ctx<'_> {
     /// Are the sites a written union's members resolve through looked at, in this check
     /// ([`Ctx::join_site_twins`])?
@@ -34,15 +38,26 @@ impl Ctx<'_> {
         let Some(sites) = sites else {
             return self.resolve_type(p, env);
         };
-        let outer = self.fn_sites.resolving.replace(vec![]);
-        let t = self.resolve_type(p, env);
-        let own = std::mem::replace(&mut self.fn_sites.resolving, outer).unwrap_or_default();
-        // A union nested in another's member: the outer member resolved through them too.
-        if let Some(o) = &mut self.fn_sites.resolving {
-            o.extend(own.iter().copied());
-        }
+        let (t, own) = self.resolving_sites(|cx| cx.resolve_type(p, env));
         sites.push(own);
         t
+    }
+
+    /// What `resolve` gives, and the sites it resolved through, in order, in a check that looks
+    /// at them. What is being resolved around it resolved through them too: a union nested in
+    /// another's member, an alias resolved once for all its uses (`Ctx::alias_once`).
+    pub(crate) fn resolving_sites(
+        &mut self,
+        resolve: impl FnOnce(&mut Self) -> TyId,
+    ) -> (TyId, Vec<Span>) {
+        if !self.tracks_site_twins() {
+            return (resolve(self), vec![]);
+        }
+        let outer = self.fn_sites.resolving.replace(vec![]);
+        let t = resolve(self);
+        let own = std::mem::replace(&mut self.fn_sites.resolving, outer).unwrap_or_default();
+        self.fn_sites.add_resolved(&own);
+        (t, own)
     }
 
     /// In a check without variables, the members of a written union (`members`, each with the
@@ -103,8 +118,14 @@ impl Ctx<'_> {
 impl super::fn_types::FnSites {
     /// Site `s` was resolved: one of those of the written union's member being resolved, if any.
     pub(super) fn note_resolved(&mut self, s: Span) {
+        self.add_resolved(&[s]);
+    }
+
+    /// `sites` were resolved, as [`Self::note_resolved`] notes one.
+    pub(crate) fn add_resolved(&mut self, sites: &[Span]) {
         if let Some(r) = &mut self.resolving {
-            r.push(s);
+            let room = MOST_SITES.saturating_sub(r.len());
+            r.extend(sites.iter().take(room));
         }
     }
 }

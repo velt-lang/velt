@@ -1,0 +1,46 @@
+// Fields without a type in generic classes, subclasses and classes that need each other's (#1495).
+class Box<T> {
+  items = new Map<string, T>();
+  pick = (k: string, d: T) => this_or(d);
+  wrap = (v: T) => ({ v });
+  pair = (a: T, b: T) => [a, b];
+}
+
+function this_or<T>(x: T): T {
+  return x;
+}
+
+class Base {
+  opts = { level: 1, tag: "b" };
+  cb = (n: number) => n;
+}
+
+class Sub extends Base {
+  extra = [{ id: 1 }];
+  more = new Base().opts;
+  cb = (n: number) => n * 10;
+}
+
+const b = new Box<number>();
+b.items.set("a", 1);
+console.log(b.items, b.pick("a", 4), b.wrap(3), b.pair(1, 2));
+const s = new Sub();
+s.opts.level = 7;
+s.extra.push({ id: 2 });
+console.log(s.opts, s.extra, s.more, s.cb(2), new Base().cb(2));
+
+class Chain {
+  a = new Later().v;
+  b = new Later().w;
+}
+
+class Later {
+  v = [{ q: 1 }];
+  w = new Last().z;
+}
+
+class Last {
+  z = { deep: [1, 2] };
+}
+
+console.log(new Chain());
