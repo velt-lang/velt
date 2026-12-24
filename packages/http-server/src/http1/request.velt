@@ -178,7 +178,9 @@ export class Http1Request extends HttpRequest {
     }
     try {
       if (this.watch.bodyRead()) {
+        const turn = this.reader.turn;
         await this.watch.stop();
+        this.reader.still(turn);
       }
       const piece = await this.reader.read();
       if (this.reader.ended) {
@@ -199,7 +201,9 @@ export class Http1Request extends HttpRequest {
     }
     try {
       if (this.watch.bodyRead()) {
+        const turn = this.reader.turn;
         await this.watch.stop();
+        this.reader.still(turn);
       }
       const all = await this.reader.all();
       this.bodyEnded();
@@ -222,6 +226,13 @@ export class Http1Request extends HttpRequest {
     const piece = await this.desk.ask(whole);
     this.reader.ended = whole || piece == null;
     return piece;
+  }
+
+  /// The handler returned: nothing it or another task left behind reads on. Whether a read for
+  /// another task still runs.
+  leave(): bool {
+    this.reader.over();
+    return this.desk.close();
   }
 
   takeUnread(): u8[] {

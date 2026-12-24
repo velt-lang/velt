@@ -31,6 +31,21 @@ async function whole(req: HttpRequest): Promise<string> {
   }
 }
 
+// Reads until it hears that there is no more, and says what it got.
+async function left(req: HttpRequest, said: Channel<string>): Promise<void> {
+  let text = "";
+  try {
+    let piece = await req.read();
+    while (piece != null) {
+      text += Buffer.from(piece).toString();
+      piece = await req.read();
+    }
+  } catch (e) {
+    // The request is over.
+  }
+  said.trySend(text);
+}
+
 // Reads one piece, and what comes after `go`.
 async function slowly(req: HttpRequest, go: Channel<string>, said: Channel<string>): Promise<void> {
   try {
@@ -76,6 +91,11 @@ async function handler(req: HttpRequest, res: HttpResponse, seen: Channel<string
       spawn(slowly(req, go, said));
       expect(await said.receive()).toBe("one");
       res.send("returned");
+      break;
+    case "/behind":
+      spawn(left(req, said));
+      await sleep(1); // timing: the task's read waits, mostly
+      res.send("behind");
       break;
     case "/waits":
       await go.receive();
@@ -238,6 +258,33 @@ describe("a request's body read by a spawned task, over HTTP/1.1", () => {
       expect(path == "/inner").toBe(false);
       path = seen.tryReceive();
     }
+  });
+});
+
+describe("a task that reads on after the handler returned", () => {
+  it("gets nothing of what comes after the request", async () => {
+    const seen = channel<string>(256);
+    const s = await server(seen);
+    for (let round = 0; round < 40; round++) {
+      const conn = await connect(`127.0.0.1:${s.port}`);
+      try {
+        await conn.write(head("/behind", "content-length: 6") + "a");
+        await sleep((round % 3) as i64);
+        await conn.write("a");
+        await sleep((round % 2) as i64);
+        await conn.write("aaaa" + head("/pieces", "content-length: 6") + "bb");
+        await sleep((round % 3) as i64);
+        await conn.write("bb");
+        await sleep(1);
+        await conn.write("bb");
+      } catch (e) {
+        // Closed already.
+      }
+      const got = (await timeout(said.receive(), LIMIT)) ?? "nothing";
+      expect(got.replaceAll("a", "")).toBe("");
+      conn.close();
+    }
+    await s.shutdown();
   });
 });
 
