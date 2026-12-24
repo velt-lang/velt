@@ -130,19 +130,20 @@ impl FnCx<'_, '_> {
             };
         }
         // A function value has `length` and `name` of its own and `Function.prototype`'s
-        // members (#2655). Other keys stay unknown: a function may have gained fields that its
-        // type doesn't show (`Object.assign(fn, { tag })` passed as a `() => R`).
+        // members (#2655). Other keys are asked of the value: a function may have gained fields
+        // that its type doesn't show (`Object.assign(fn, { tag })` passed as a `() => R`,
+        // `fn_keys`).
         let fn_member = matches!(
             name,
             "length" | "name" | "call" | "apply" | "bind" | "arguments" | "caller"
         );
-        if fn_member
-            && matches!(
-                self.cx.ty.kind(t),
-                TyKind::FnPtr { .. } | TyKind::Closure(_)
-            )
-        {
-            return Some(Presence::Yes);
+        if self.is_function_value(t) {
+            if fn_member {
+                return Some(Presence::Yes);
+            }
+            if self.any_ty().is_some() {
+                return Some(Presence::Entry);
+            }
         }
         let declared = match self.program_valued_iface_of(t) {
             Some(d) => self.cx.iface_declared_presence(d, name),
