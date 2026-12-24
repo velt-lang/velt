@@ -9,7 +9,6 @@ use velt_syntax::{ast, visit};
 
 use super::switch::cases::strip_parens;
 use super::FnCx;
-use crate::defs::FnSource;
 
 /// Each value written for each variable: its initializer, a default, what is assigned.
 #[derive(Default)]
@@ -97,19 +96,7 @@ impl FnCx<'_, '_> {
     fn fraction_names(&self) -> &FxHashSet<String> {
         self.fractions.get_or_init(|| {
             let mut given = Given::default();
-            match self.body_def.map(|d| self.cx.fn_info(d)) {
-                Some(f) => {
-                    let body = match f.source.get() {
-                        Some(FnSource::Decl(d)) => {
-                            super::driver::decl_body(self.cx.modules[f.module], d)
-                        }
-                        Some(FnSource::Default(_, b)) => b,
-                        None => return Default::default(),
-                    };
-                    visit::walk_block(body, &mut given);
-                }
-                None => visit::walk_module(&self.cx.modules[self.module].ast, &mut given),
-            }
+            self.walk_checked(&mut given, |_, _| ());
             fraction_names(given)
         })
     }

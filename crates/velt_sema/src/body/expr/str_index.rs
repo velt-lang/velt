@@ -23,6 +23,8 @@ use crate::hir::{self, ExprKind as H, LocalId, Nothing, TyId};
 pub(crate) struct IndexReads {
     /// Those checked so far.
     reads: FxHashSet<Span>,
+    /// Those known to be inside the string, which are never `""`.
+    inside: FxHashSet<Span>,
     /// The `JSON.stringify(s[i])` that are `""` where `s[i]` is missing, which no text of one is.
     pub(super) json: FxHashSet<Span>,
     /// The `"abc".indexOf(s[i])` that are `-1` where `s[i]` is missing, integers of std.
@@ -41,10 +43,16 @@ pub(crate) struct IndexReads {
 }
 
 impl FnCx<'_, '_> {
-    /// Notes that `read` is an `s[i]`.
+    /// Notes that `read` is an `s[i]`, and whether it may be past the end (`inside.rs`).
     pub(super) fn note_index_read(&mut self, read: &hir::Expr) {
-        if read.ty == self.cx.ty.str_ && !self.cx.modules[self.module].is_std {
-            self.index_reads.reads.insert(read.span);
+        let program = read.ty == self.cx.ty.str_ && !self.cx.modules[self.module].is_std;
+        if program {
+            let known = self.index_inside(read.span);
+            let reads = &mut self.index_reads;
+            match known {
+                true => reads.inside.insert(read.span),
+                false => reads.reads.insert(read.span),
+            };
         }
     }
 
@@ -152,10 +160,8 @@ impl FnCx<'_, '_> {
         match &h.kind {
             H::Local(l, _) => {
                 let at = h.span;
-                self.f
-                    .index_reads
-                    .get(l)
-                    .is_some_and(|&until| at.lo < until)
+                (self.index_reads.reads.contains(&at)
+                    || (self.f.index_reads.get(l)).is_some_and(|&until| at.lo < until))
                     && !(self.index_reads.there.iter())
                         .any(|(s, x)| x == l && s.file == at.file && s.lo <= at.lo && at.hi <= s.hi)
             }
@@ -338,7 +344,8 @@ impl FnCx<'_, '_> {
         // (A read bound first stays what it was; a variable may change.)
         let moves = left && matches!(l.kind, H::Local(..)) && crate::effects::may_change_memory(&r);
         let (read, other) = if left { (&l, &r) } else { (&r, &l) };
-        let shown = bop == hir::BinOp::Eq && shows_text(other);
+        let shown = bop == hir::BinOp::Eq
+            && (shows_text(other) || self.index_reads.inside.contains(&other.span));
         if !self.only_missing(read) || moves || shown {
             return Err(Box::new((l, r)));
         }
@@ -506,6 +513,47 @@ impl FnCx<'_, '_> {
         self.mk(kind, b, span)
     }
 
+    /// Notes that `v`, the variable of the assignment `a` read as its value (`(c = s[i++]) !==
+    /// undefined`), may be missing where the `s[i]` is.
+    pub(super) fn note_index_assigned(
+        &mut self,
+        op: Option<ast::BinaryOp>,
+        a: &hir::Expr,
+        v: &hir::Expr,
+    ) {
+        if let (None, H::Assign { value, .. }, H::Local(..)) = (op, &a.kind, &v.kind) {
+            if self.only_missing(value) {
+                self.index_reads.reads.insert(v.span);
+            }
+        }
+    }
+
+    /// Before `place += x`: a variable that is missing becomes the text `undefined`, so that the
+    /// append is one to the variable itself.
+    pub(super) fn missing_set(&mut self, place: &hir::Expr) -> Option<hir::Stmt> {
+        if !self.maybe_missing(place) || !matches!(place.kind, H::Local(..)) {
+            return None;
+        }
+        let (span, unit) = (place.span, self.cx.ty.unit);
+        let cur = self.place_read(place, crate::body::Want::Borrow);
+        let (_, test, _) = self.missing_test(cur);
+        let set = H::Assign {
+            place: Box::new(place.clone()),
+            value: Box::new(self.str_lit("undefined", span)),
+        };
+        let set = self.mk(set, unit, span);
+        let nothing = H::Block(hir::Block {
+            stmts: vec![],
+            value: None,
+            span,
+        });
+        let nothing = self.mk(nothing, unit, span);
+        Some(hir::Stmt {
+            kind: hir::StmtKind::Expr(self.if_shown(test, set, nothing)),
+            span,
+        })
+    }
+
     /// `place += h` for a string variable `place` and an `h` that may be missing: `h` or
     /// `undefined` appended, each in a branch of its own, so no text is made to choose between
     /// them. `Err(h)` for any other two, or where evaluating `h` may change the variable.
@@ -519,7 +567,9 @@ impl FnCx<'_, '_> {
             H::Call { args, .. } => !args.iter().any(crate::effects::may_change_memory),
             _ => true,
         };
-        if !matches!(place.kind, H::Local(..)) || !self.only_missing(&h) || !quiet {
+        // (Tested where it is known to be there too: that it is not empty makes the append cheaper.)
+        let read = self.only_missing(&h) || self.index_reads.inside.contains(&h.span);
+        if !matches!(place.kind, H::Local(..)) || !read || !quiet {
             return Err(self.missing_text(h));
         }
         let unit = self.cx.ty.unit;
