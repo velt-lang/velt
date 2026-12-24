@@ -18,4 +18,9 @@ neg -1
 10
 neg -1
 neg -1
+[ 'seven', 'string', 'b' ]
+[ 2, 'string', 'b' ]
+no text -1
+no text -1
+no text -1
 [ 2, 2 ]

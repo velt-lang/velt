@@ -87,5 +87,48 @@ for (const x of [
         console.log(e.message);
     }
 }
+function either(x) {
+    return x > 5 ? num(x) : text(x);
+}
+function named(x) {
+    return x > 5 ? {
+        kind: "b",
+        size: num(x)
+    } : {
+        kind: "a",
+        name: text(x)
+    };
+}
+async function unions(x) {
+    try {
+        let n = either(x);
+        let d = x > 5 ? new Date(num(x)) : text(x - 1);
+        let o = named(x - 2);
+        const g = ()=>[
+                n,
+                typeof d,
+                o.kind
+            ];
+        await null;
+        n = n === 7 ? "seven" : 2;
+        o = {
+            kind: "b",
+            size: 1
+        };
+        d = "day";
+        console.log(g());
+    } catch (e) {
+        console.log(e.message);
+    }
+}
+for (const x of [
+    7,
+    2,
+    1,
+    0,
+    -1
+]){
+    await unions(x);
+}
 console.log(kept.map((f)=>f()));
 kept.length = 0;
