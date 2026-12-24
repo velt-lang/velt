@@ -8,12 +8,43 @@
 //! with the hook (`FnTypeSeeds::any_generators`), as other seeds are found.
 
 use rustc_hash::FxHashSet;
+use velt_common::Span;
 
 use super::any_calls::{larger_than, std_class, subst, MAX_NESTING, MAX_TYPES, MAX_TYPE_SIZE};
 use crate::ctx::Ctx;
 use crate::hir::{TyId, TyKind};
 
 impl Ctx<'_> {
+    /// An `any` is converted to `to`, which is or holds the generator types `gens`: a generator it
+    /// holds may throw anything, so a type written without an error type takes `any`'s errors as
+    /// for a promise ([`Self::seed_any_promise`]). `cast`: the type of the assertion that converts
+    /// it, whose own sites take them.
+    pub(crate) fn seed_any_generators(&mut self, to: TyId, gens: &[TyId], cast: Option<Span>) {
+        let Some(any) = self.any_type() else {
+            return;
+        };
+        self.fn_sites.any_promises = true;
+        if !self.any_calls_now() {
+            return;
+        }
+        let whole = self.promise_part(to);
+        for &g in gens {
+            let had = self.rejection_error(g);
+            if self.error_outside(had, Some(any)).is_none() {
+                continue;
+            }
+            if let Some(site) = cast.and_then(|c| self.promise_site_in(c, g)) {
+                self.seed_site_with(site, any);
+                continue;
+            }
+            let from = self.with_rejection_error(g, any);
+            if whole != Some(g) || !self.seed_promise_site(from, g) {
+                let closure = self.fn_sites.closure_return;
+                self.fn_sites.any_loose.push((closure, g));
+            }
+        }
+    }
+
     /// May a value the program converts to `any` hold a generator (`Program::any_generators`)?
     /// Only a program that destructures or spreads an `any` asks.
     pub(crate) fn any_generators(&mut self) -> bool {
