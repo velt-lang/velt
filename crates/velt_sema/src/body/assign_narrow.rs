@@ -7,6 +7,7 @@
 
 use velt_syntax::ast;
 
+use super::expr::member::is_as_const;
 use super::narrow::Fact;
 use super::FnCx;
 use crate::hir::{self, ExprKind as H, LocalId, Nothing};
@@ -40,7 +41,7 @@ impl FnCx<'_, '_> {
         from: &ast::Expr,
         v: &hir::Expr,
     ) {
-        match cast_type(from).filter(|_| !self.never_comes(v)) {
+        match narrowing_cast(from).filter(|_| !self.never_comes(v)) {
             Some(cast) => self.narrow_to_cast(local, ty, cast, v),
             None => self.narrow_to_assigned(local, ty, v),
         }
@@ -65,7 +66,7 @@ impl FnCx<'_, '_> {
         let Some(t) = token else {
             return;
         };
-        if let Some(cast) = cast_type(value).filter(|_| !never) {
+        if let Some(cast) = narrowing_cast(value).filter(|_| !never) {
             return self.narrow_to_cast(t, place.ty, cast, v);
         }
         match copy {
@@ -133,6 +134,23 @@ impl FnCx<'_, '_> {
         if kept.len() == some.len() && kept.len() < all.len() {
             self.narrow(&Fact::Members(token, kept));
         }
+    }
+
+    /// Is a value cast to `cast` of that one type: no union, nor one that may be null, nor an
+    /// `any`, nor one of Velt's own number types?
+    pub(crate) fn casts_to_one(&mut self, cast: &ast::TypeExpr) -> bool {
+        if is_as_const(cast) {
+            return true;
+        }
+        let Some(to) = self.resolve_quiet(cast) else {
+            return false;
+        };
+        if self.cx.dynamic(to).is_some() || self.cx.union_def(to).is_some() {
+            return false;
+        }
+        let ty = &self.cx.ty;
+        let converts = to != ty.f64 && (ty.is_numeric(to) || ty.is_storage_float(to));
+        !converts && ty.nothing_of(to).is_none()
     }
 
     /// `token` (a local or the token of a field path, of type `ty`) was just assigned the
@@ -279,6 +297,11 @@ impl FnCx<'_, '_> {
 /// Is `e` (in parentheses or not) a cast, `x as T`?
 pub(crate) fn is_cast(e: &ast::Expr) -> bool {
     cast_type(e).is_some()
+}
+
+/// The type of a cast that says what its value is: not `as const`, which leaves that to the value.
+fn narrowing_cast(e: &ast::Expr) -> Option<&ast::TypeExpr> {
+    cast_type(e).filter(|t| !is_as_const(t))
 }
 
 /// The type `T` of a cast `x as T` (in parentheses or not).
