@@ -8,7 +8,7 @@
 import {
   compareUtf8,
   IndexEntry,
-  isValidDependencyName,
+  isValidPackageName,
   Manifest,
   PackageIndex,
   Requirement,
@@ -248,7 +248,7 @@ export class Provider {
   ): Candidate throws VpmError {
     const dependencies: Named[] = [];
     for (const [dep, text] of listed) {
-      if (!isValidDependencyName(dep)) {
+      if (!isValidPackageName(dep)) {
         throw new VpmError(
           `the registry \`${this.#registryOf(name)}\` lists a dependency \`${dep}\` for \`${name}\` ${version.toString()}, which is not a valid package name; nothing was installed, report this to the registry's operators`,
         );
