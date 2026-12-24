@@ -91,7 +91,7 @@ gpu_refused_more.velt:133:9: error: `f20` has a `number` in `y`, which is an `f6
   = note: `f20` is marked `@gpu`
 
 gpu_refused_more.velt:145:10: error: `f21` reads `L21`, whose value isn't written out: this can't run on the graphics card
-  = note: a constant it reads is a number, a `bool`, a struct or an array of numbers or `bool`s, of literals and other constants
+  = note: a constant it reads is a number, a `bool`, a struct, a vector or an array of these, of literals and other constants
   = note: `f21` is marked `@gpu`
 
 gpu_refused_more.velt:150:3: error: `f22` has a loop without an end: this can't run on the graphics card
