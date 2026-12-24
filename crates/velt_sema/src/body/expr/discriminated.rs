@@ -21,7 +21,7 @@ impl FnCx<'_, '_> {
     /// field reads as its constant, a non-Copy field as a copy — `.clone()`; narrow the value to
     /// borrow it instead). `Err(obj)` when a member has no such field, except for `value` on an
     /// `IteratorResult<T>`, which reads as `T | undefined` (`undefined` when done), as in
-    /// TypeScript (`g().next().value`).
+    /// TypeScript (`g().next().value`), and for a field of the literals a function returns.
     pub(crate) fn union_field(
         &mut self,
         obj: hir::Expr,
@@ -59,6 +59,10 @@ impl FnCx<'_, '_> {
             && prop.name == "value"
             && fields.iter().all(|f| f.3 != self.cx.ty.unit)
             && self.cx.is_iterator_result(obj.ty);
+        // The object literals a function returns (`differing_objects.rs`).
+        let missing = !without.is_empty() && !fields.is_empty() && !value_or_undefined;
+        let value_or_undefined =
+            value_or_undefined || (missing && self.cx.reads_missing_field(obj.ty));
         if !without.is_empty() && !value_or_undefined {
             return Err(obj);
         }
@@ -585,7 +589,7 @@ impl FnCx<'_, '_> {
 
     /// The members an object literal of type `t` names: its fields, and an interface's
     /// methods too.
-    fn field_names(&self, t: TyId) -> Option<Vec<String>> {
+    pub(super) fn field_names(&self, t: TyId) -> Option<Vec<String>> {
         if let Some((d, _)) = self.cx.iface_member(t) {
             let i = self.cx.iface(d)?;
             let fields = i.fields.iter().map(|f| f.name.clone());
