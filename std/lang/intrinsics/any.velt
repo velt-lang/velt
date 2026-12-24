@@ -13,12 +13,14 @@ import { Owned } from "./modes";
 export declare function anyDelete(value: any, key: string): bool;
 
 /**
- * `value[key] = item` of a value that is not a proxy (`Reflect.set`), `key` a string or a number:
- * whether it was written, `false` where a frozen object refuses it. What else refuses a write stops
- * as the assignment does.
+ * `value[key] = item` of a value that is not a proxy (`Reflect.set`), `key` a string or a number, or
+ * an `any` holding one.
+ * `R` is `bool`: whether it was written, `false` where a frozen object or a key with only a getter
+ * refuses it; or `string`: the message of the assignment's `TypeError` there, `""` once written.
+ * What else refuses a write stops as the assignment does.
  */
 @intrinsic
-export declare function anyTrySet(value: any, key: any, item: Owned<any>): bool;
+export declare function anyTrySet<R, K>(value: any, key: K, item: Owned<any>): R;
 
 /**
  * A promise that waits for the promise `value` holds and settles with its value or reason as
@@ -55,8 +57,9 @@ export declare function anyToPrimitive(value: any, hint: string, at: string): an
 /**
  * `value as T` where a number converted to an integer type `T` (or `T | null`) is kept or stops
  * the program, as a write through `any` keeps it: `2.5` or `300` for a `u8` is a `TypeError`,
- * never cut to an integer (`-0` is `0`). `kept` must be the literal `true`. Other types convert
- * as `as` does.
+ * never cut to an integer (`-0` is `0`). So is a number inside an array, a tuple or a record of
+ * integers, where a read reaches it. Other types convert as `as` does, and so does every type
+ * where `kept` is false.
  */
 @intrinsic
 export declare function anyToKept<T>(value: any, kept: bool): T;
@@ -73,6 +76,13 @@ export declare function anyMethodCalled(name: string): bool;
 /** Does `value` hold an `any[]` itself (not a view, a proxy or another array)? */
 @intrinsic
 export declare function anyIsList(value: any): bool;
+
+/**
+ * Has the record `value` holds, which must be one (`instanceof Record`), a table of symbol keys? A
+ * read of its field; `like`, any record, gives the layout.
+ */
+@intrinsic
+export declare function anyRecordSymbols<V>(value: any, like: Record<string, V>): bool;
 
 /** The target of the `Proxy` `value` holds, else `value` itself. */
 @intrinsic

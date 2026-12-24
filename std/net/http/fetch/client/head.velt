@@ -110,9 +110,14 @@ export function parseHead(buf: u8[], from: i64, to: i64, method: string): Head t
   h.buf = buf;
   h.bodyStart = to;
   let lineEnd = buf.indexOf(10, from);
-  let e = lineEnd > from && buf[lineEnd - 1] == 13 ? lineEnd - 1 : lineEnd;
+  let e = lineEnd - 1;
   // HTTP/1.x SP 3DIGIT [SP reason]
-  if (e - from < 12 || !buf.utf8Equals("HTTP/1.", from, from + 7) || buf[from + 8] != 32) {
+  if (
+    e - from < 12 ||
+    buf[e] != 13 ||
+    !buf.utf8Equals("HTTP/1.", from, from + 7) ||
+    buf[from + 8] != 32
+  ) {
     throw malformed("status line");
   }
   const minor = buf[from + 7];
@@ -128,7 +133,7 @@ export function parseHead(buf: u8[], from: i64, to: i64, method: string): Head t
     }
     status = status * 10 + d - 48;
   }
-  if (status < 100) {
+  if (status < 100 || (e > from + 12 && buf[from + 12] != 32)) {
     throw malformed("status code");
   }
   h.status = status;
@@ -150,7 +155,11 @@ function fields(h: Head, buf: u8[], at: i64, to: i64) throws IoError {
   let encoded = false;
   while (line < to) {
     const lf = buf.indexOf(10, line);
-    let e = lf > line && buf[lf - 1] == 13 ? lf - 1 : lf;
+    // Every line ends in CR LF: a bare LF is where another reader may see the line go on.
+    let e = lf - 1;
+    if (e < line || buf[e] != 13) {
+      throw malformed("line end");
+    }
     if (e == line) {
       break;
     }

@@ -12,6 +12,7 @@ use velt_syntax::ast::{self, ExprKind as E};
 
 use super::assigned::{assigned_in_stmt, written_paths, Assigned};
 use super::consume::Synth;
+use super::for_entries::entries_object;
 use super::FnCx;
 use crate::hir::{self, LocalId, StmtKind as S};
 
@@ -30,7 +31,13 @@ impl FnCx<'_, '_> {
         if !self.loses_narrowing(s) {
             return false;
         }
-        let src = for_in_object(iter).unwrap_or(iter);
+        // `xs.entries()` of an array walks `xs` (`for_entries.rs`): that is what is held.
+        let entries = entries_object(iter).filter(|xs| {
+            let ty = self.trial_with(|lw| lw.receiver_expr(xs).ty);
+            ty.is_some_and(|t| self.method_exists(t, velt_common::std_key!(array_entry_at)))
+        });
+        let in_entries = entries.is_some();
+        let src = for_in_object(iter).or(entries).unwrap_or(iter);
         // As the loops read it (`for_of_source`): the value a test found there.
         let Some(before) = self.trial_with(|lw| lw.receiver_expr(src).ty) else {
             return false;
@@ -55,6 +62,10 @@ impl FnCx<'_, '_> {
             let keys = for_in_object(iter).is_some();
             let at = match &mut iter.kind {
                 E::Call { args, .. } if keys => &mut args[0],
+                E::Call { callee, .. } if in_entries => match &mut callee.kind {
+                    E::Member { object, .. } => object,
+                    _ => unreachable!("ICE: `xs.entries()`"),
+                },
                 _ => iter,
             };
             *at = syn.name(&held);

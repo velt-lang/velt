@@ -19,6 +19,7 @@ impl FnCx<'_, '_> {
     /// Convert `h` to type `exp`, or report "mismatched types".
     pub fn coerce(&mut self, h: hir::Expr, exp: TyId) -> hir::Expr {
         self.literal_use_as(&h, exp);
+        self.seed_any_rejection(&h, exp);
         match self.try_coerce(h, exp) {
             Ok(h) => h,
             Err(h) => match self

@@ -19,6 +19,8 @@ import {
   BODY_NONE,
   malformed,
 } from "velt/net/http/fetch/client/head";
+import { areExtensions } from "velt/net/http/fetch/client/chunk_extensions";
+import { plainText } from "velt/net/http/fetch/client/head_chars";
 import { setBytes } from "velt/lang/bytes/copy";
 
 /** The most a `content-length` sizes the buffer of `all` for before any of the body arrived. */
@@ -262,17 +264,25 @@ export class BodyReader {
       const line = c.pos;
       c.pos = lf + 1;
       if (this.phase == DATA_END) {
-        if (lf - line > 1 || (lf - line == 1 && c.buf[line] != 13)) {
+        if (lf - line != 1 || c.buf[line] != 13) {
           throw this.bad("chunk end");
         }
         this.phase = SIZE;
         return;
       }
+      const end = lf - 1;
+      if (end < line || c.buf[end] != 13) {
+        throw this.bad(this.phase == TRAILER ? "trailer" : "chunk size");
+      }
       if (this.phase == TRAILER) {
         // The trailer's fields are ignored; it ends with an empty line.
-        if (lf == line || (lf - line == 1 && c.buf[line] == 13)) {
+        if (end == line) {
           this.end();
         } else {
+          const colon = c.buf.indexOf(58, line);
+          if (colon <= line || colon > end || !plainText(c.buf, line, end)) {
+            throw this.bad("trailer");
+          }
           this.trailer += lf + 1 - line;
           if (this.trailer > MAX_TRAILER) {
             throw this.bad("trailer too large");
@@ -280,7 +290,7 @@ export class BodyReader {
         }
         return;
       }
-      const size = chunkSize(c.buf, line, lf);
+      const size = chunkSize(c.buf, line, end);
       if (size < 0) {
         throw this.bad("chunk size");
       }
@@ -301,12 +311,12 @@ export class BodyReader {
   }
 }
 
-/** The hex size of a chunk-size line `buf[s..lf]` (extensions after `;` ignored), or -1. */
-function chunkSize(buf: u8[], s: i64, lf: i64): i64 {
+/** The hex size of a chunk-size line `buf[s..e]` (extensions ignored), or -1. */
+function chunkSize(buf: u8[], s: i64, e: i64): i64 {
   let n: i64 = 0;
   let digits: i64 = 0;
   let i = s;
-  while (i < lf) {
+  while (i < e) {
     const c = buf[i] as i64;
     let d: i64 = -1;
     if (c >= 48 && c <= 57) {
@@ -326,16 +336,5 @@ function chunkSize(buf: u8[], s: i64, lf: i64): i64 {
   if (digits == 0) {
     return -1;
   }
-  // What may follow the digits: whitespace, extensions, the CR.
-  while (i < lf) {
-    const c = buf[i];
-    if (c == 59) {
-      break;
-    }
-    if (c != 32 && c != 9 && c != 13) {
-      return -1;
-    }
-    i += 1;
-  }
-  return n;
+  return i == e || areExtensions(buf, i, e) ? n : -1;
 }
