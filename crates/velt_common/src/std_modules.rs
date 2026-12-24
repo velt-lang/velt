@@ -325,6 +325,7 @@ table! {
     gpu_depth_texture_2d_array => "gpu/depth_texture_2d_array",
     gpu_depth_texture_2d => "gpu/depth_texture_2d",
     gpu_depth_texture_multisampled_2d => "gpu/depth_texture_multisampled_2d",
+    gpu_texture_cube => "gpu/texture_cube",
     gpu_compare_sampler => "gpu/compare_sampler",
     /// `velt/host`: `HostRef`, the handle to a JS value host functions pass (https://veltlang.com/docs/reference/host-functions/).
     host => "host",
