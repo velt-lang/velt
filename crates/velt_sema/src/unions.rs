@@ -120,12 +120,6 @@ impl Ctx<'_> {
         for &m in members {
             self.flatten_member(m, &mut flat, &mut nothing);
         }
-        if let Some(open) = members.iter().find_map(|&m| self.open_union(m)) {
-            let one = members
-                .iter()
-                .all(|&m| self.open_union(m).is_none_or(|o| o == open));
-            return self.with_open_union(open, one && flat.is_empty(), nothing, span);
-        }
         if flat.contains(&self.ty.error) {
             return self.ty.error;
         }
@@ -155,6 +149,7 @@ impl Ctx<'_> {
         }
         let never = self.ty.never;
         flat.retain(|t| *t != never);
+        let of = members;
         // `Kind | string` is `string`, as in TypeScript: an enum's members are strings or numbers.
         for base in [self.ty.str_, self.ty.f64] {
             if flat.contains(&base) && !self.type_level.keeps_enums {
@@ -167,18 +162,14 @@ impl Ctx<'_> {
                 members.push(t);
             }
         }
+        if let Some(u) = self.open_union(of, &members) {
+            return match nothing {
+                Some(n) => self.ty.option_of(u, n),
+                None => u,
+            };
+        }
         let written = members.clone();
-        // By a spelling that is the same in every program (`canon_key`), so a union's variants
-        // don't depend on what the program interned first (#2943). A member with an error-set
-        // variable sorts as the type it stands for (`VarSets::order_key`).
-        let mut keyed: Vec<(bool, std::rc::Rc<str>, u32, TyId)> = (members.iter())
-            .map(|t| {
-                let rep = TyId(self.fn_sites.var_sets.order_key(*t));
-                (has_params(&self.ty, *t), self.canon_key(rep), t.0, *t)
-            })
-            .collect();
-        keyed.sort();
-        let members: Vec<TyId> = keyed.into_iter().map(|k| k.3).collect();
+        let members = self.union_order(members);
         let core = match members.len() {
             0 if nothing == Some(Nothing::Null) => return self.ty.null_alone(),
             0 if nothing == Some(Nothing::Undefined) => return self.ty.undefined(),
@@ -195,6 +186,20 @@ impl Ctx<'_> {
             Some(n) => self.ty.option_of(core, n),
             None => core,
         }
+    }
+
+    /// `members` in the order a union's variants have: by a spelling that is the same in every
+    /// program (`canon_key`), so it doesn't depend on what the program interned first (#2943). A
+    /// member with an error-set variable sorts as the type it stands for (`VarSets::order_key`).
+    pub(crate) fn union_order(&mut self, members: Vec<TyId>) -> Vec<TyId> {
+        let mut keyed: Vec<(bool, std::rc::Rc<str>, u32, TyId)> = (members.iter())
+            .map(|t| {
+                let rep = TyId(self.fn_sites.var_sets.order_key(*t));
+                (has_params(&self.ty, *t), self.canon_key(rep), t.0, *t)
+            })
+            .collect();
+        keyed.sort();
+        keyed.into_iter().map(|k| k.3).collect()
     }
 
     /// Is `t` one of `members` but for the error-set variables both hold (`(() => void) | (() =>

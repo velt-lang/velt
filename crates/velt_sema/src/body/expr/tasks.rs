@@ -447,7 +447,7 @@ impl FnCx<'_, '_> {
             let w = self.cx.subst(w, targs);
             srcs.push(ThrowSrc::Direct(w, span));
         }
-        self.cx.throw_checks.push(ThrowCheck {
+        self.throw_check(ThrowCheck {
             srcs,
             observed,
             exact: true,
