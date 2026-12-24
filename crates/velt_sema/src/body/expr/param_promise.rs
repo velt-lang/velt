@@ -1,8 +1,9 @@
 //! A promise held in a value whose type is a type parameter (`async function id<R>(r: R):
-//! Promise<R> { return r; }` with an `any` that holds one), which JavaScript awaits or adopts as any
-//! other (#6259). Only the instantiation knows whether an `R` can hold a promise (`any`, `unknown`,
-//! `object`, `number | Promise<number>`), so the value is asked, as `x instanceof Promise` asks it
-//! (`generic_instance.rs`): lowering answers for the types that can't, and compiles nothing for them.
+//! Promise<R> { return r; }` with an `any` that holds one), or yielded by an async generator, which
+//! JavaScript awaits or adopts as any other (#6259, #6392). Only the instantiation knows whether an
+//! `R` can hold a promise (`any`, `unknown`, `object`, `number | Promise<number>`), so the value is
+//! asked, as `x instanceof Promise` asks it (`generic_instance.rs`): lowering answers for the types
+//! that can't, and compiles nothing for them.
 //!
 //! What the promise rejects with is known as little as what a call through `any` throws, and is
 //! treated as that (`throws::any_calls`): nothing is added to what the function throws in a program
@@ -94,9 +95,10 @@ impl FnCx<'_, '_> {
         self.after_step(true, v, span)
     }
 
-    /// The `return h` of an async function, `h` a value of a type parameter alone (module docs);
-    /// `Err` gives `h` back for any other.
-    pub(super) fn param_returned(
+    /// The `return h` of an async function or the `yield h` of an async generator, `h` a value of a
+    /// type parameter alone (module docs), with `on_promise` of the promise it holds; `Err` gives
+    /// `h` back for any other.
+    pub(super) fn param_awaited(
         &mut self,
         h: hir::Expr,
         on_promise: &mut dyn FnMut(&mut Self, hir::Expr) -> hir::Expr,
@@ -105,7 +107,7 @@ impl FnCx<'_, '_> {
         if !self.is_param(ty) {
             return Err(h);
         }
-        let l = self.new_local("<returned>", ty, false, span, LocalKind::Temp);
+        let l = self.new_local("<held>", ty, false, span, LocalKind::Temp);
         let Some(held) = self.promise_in_param(l, ty, span) else {
             return Err(h);
         };
