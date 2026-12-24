@@ -191,7 +191,10 @@ impl FnCx<'_, '_> {
         out: &mut Vec<hir::Stmt>,
     ) {
         for (key, sub) in fields {
-            let field = member(tmp, key.clone());
+            // At the key, not at the whole pattern: what a method read here throws is kept by the
+            // position of its function value (`throws::fn_flows`), one for each binding (#6082).
+            let mut field = member(tmp, key.clone());
+            field.span = key.span;
             let (sub, value) = match self.split_default(sub, tmp, key) {
                 Some((inner, Applies::WhenNothing(d))) => (inner, nullish(field, d)),
                 Some((inner, Applies::WhenAbsent(d))) => {
