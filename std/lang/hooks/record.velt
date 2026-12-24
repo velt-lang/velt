@@ -13,6 +13,7 @@ import {
   RECORD_IS_NULL_PROTO,
 } from "velt/lang/hooks/keys";
 import { recordViewIn, recordViewIs, strByteAt, strByteLen } from "velt/lang/intrinsics";
+import { cold } from "velt/lang/intrinsics/decorators";
 
 /** `a === b` on prototypes (or `null`, a prototype-less object's). */
 export function prototypeSame(a: ObjectPrototype | null, b: ObjectPrototype | null): bool {
@@ -75,6 +76,16 @@ export function recordInMaybeNullProto<V>(key: string, r: Record<string, V>): bo
     return recordViewIn(r, key);
   }
   return r[RECORD_HAS](key) || (!r[RECORD_IS_NULL_PROTO]() && objectPrototypeKey(key));
+}
+
+/**
+ * `r[key]` through `any` gave `undefined`, `key` one of `objectPrototypeKey`'s names: is it the
+ * inherited member that was meant, and not an own key that holds `undefined` or a record made by
+ * `Object.create(null)` (velt_vir any_record.rs)?
+ */
+@cold
+export function recordInherits<V>(r: Record<string, V>, key: string): bool {
+  return !(r[RECORD_HAS](key) || r[RECORD_IS_NULL_PROTO]());
 }
 
 /**
