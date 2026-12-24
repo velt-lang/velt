@@ -73,6 +73,7 @@ mod for_iter;
 mod for_map;
 mod for_map_held;
 mod for_start;
+mod for_tuple;
 mod forward_consts;
 mod forward_trials;
 mod frame;
