@@ -353,8 +353,7 @@ fn args_of(
             },
             _,
         ) if args.len() == 1 => args_of(cx, &args[0], d, hidden, out),
-        // A value tested, or a parameter its default was not needed for.
-        (E::WrapSome(x) | E::UnwrapSome(x, _), _) => args_of(cx, x, d, hidden, out),
+        (E::WrapSome(x), _) => args_of(cx, x, d, hidden, out),
         (E::If { then, els, .. }, _) => {
             args_of(cx, then, d, hidden, out);
             args_of(cx, els, d, hidden, out);
