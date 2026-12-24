@@ -29,3 +29,8 @@ start libFuzzer from the `velt_main` it calls (`src/entry.rs`).
 The package manager's archive extractor is Velt, which libFuzzer doesn't run:
 `packages/vpm/tests/extract/mutate.test.velt` gives it damaged archives, `VELT_FUZZ_ROUNDS` of them
 (3000 by default) from the seed `VELT_FUZZ_SEED`.
+
+The HTTP server and the readers of `velt/net` are Velt too, and take the same two variables:
+`packages/http-server/tests/mutate.test.velt` sends damaged requests at once and in pieces (600
+rounds), and `std/net/damaged.test.velt` gives damaged HPACK blocks, WebSocket frames and multipart
+forms to their readers (3000 rounds).
