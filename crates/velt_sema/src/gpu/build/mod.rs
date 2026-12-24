@@ -10,6 +10,7 @@ mod loops;
 mod math;
 mod ops;
 mod own;
+mod shared;
 mod split;
 mod stmt;
 mod structs;

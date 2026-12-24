@@ -187,6 +187,9 @@ pub(crate) struct Ctx<'m> {
     /// lowering. Apart from [`Self::readonly_twins`], which other conversions take as one type
     /// in both directions: only `readonly_nested` converts between these, in one direction.
     pub array_twins: FxHashMap<DefId, DefId>,
+    /// The anonymous object types std's code made whose shape the program writes too: the
+    /// program's types as well (`any_iface_sites::std_def`).
+    pub(crate) shared_shapes: rustc_hash::FxHashSet<DefId>,
     /// What `crate::readonly::erase` replaced, once it ran.
     pub erasure: Option<crate::readonly::Erasure>,
     /// The entries of generic methods called through `any` (`crate::any_defaults::method_calls`).
@@ -338,8 +341,9 @@ pub(crate) struct Ctx<'m> {
     /// unions are the spellings `union_written` prefers to a body's own types.
     pub decl_spelling: u32,
     pub canon_keys: FxHashMap<TyId, std::rc::Rc<str>>, // `Ctx::canon_key`, per type (canon_key.rs)
-    /// The object types and unions in those, as they are written there.
-    pub canon_parts: std::cell::RefCell<FxHashMap<TyId, std::rc::Rc<str>>>,
+    pub(crate) open_unions: crate::recursive_unions::open_unions::OpenUnions,
+    /// The object types and unions in those, as they are written there, and the parts each has.
+    pub canon_parts: std::cell::RefCell<FxHashMap<TyId, (std::rc::Rc<str>, u32)>>,
     pub recursive_unions: FxHashMap<u32, Option<TyId>>, // by alias (crate::recursive_unions)
     /// Generic recursive union aliases (`crate::recursive_unions`): whether alias `a` is one,
     /// and its union at each list of arguments.
@@ -733,6 +737,8 @@ pub(crate) struct Ctx<'m> {
     /// remembers, and those its last check found.
     pub any_uses: FxHashMap<DefId, FxHashSet<Span>>,
     pub any_uses_found: FxHashMap<DefId, Vec<Span>>,
+    /// The `catch`es of the bodies checked again for a later `return` (`body::late_returns`).
+    pub late_returns: crate::body::late_returns::Decided,
     /// Modules whose parse reported errors (`velt check` goes on with the recovered syntax
     /// trees, [`crate::check_recovered`]), with the words of their source: a name missing from
     /// one may be a declaration the parser dropped (`collect::exports::maybe_dropped`).
