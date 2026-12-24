@@ -173,14 +173,14 @@ impl FnCx<'_, '_> {
         Vec<crate::body::narrow::Fact>,
     ) {
         use crate::symbols::Presence;
-        let Some(key) = self.in_key_of(lhs) else {
-            return (vec![], vec![]);
-        };
-        if let InKey::Str(k) = &key {
-            if let Some(fact) = self.object_key_fact(k, rhs) {
+        if let Some(k) = self.constant_key(lhs) {
+            if let Some(fact) = self.object_key_fact(&k, rhs) {
                 return (vec![fact], vec![]);
             }
         }
+        let Some(key) = self.in_key_of(lhs) else {
+            return (vec![], vec![]);
+        };
         // A `U | null` local too, once a test proved it not null (`if (x === null) return;`).
         let Some((l, nullable, u)) = self.local_with_members(rhs) else {
             return (vec![], vec![]);

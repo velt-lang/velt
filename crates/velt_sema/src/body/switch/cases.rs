@@ -79,6 +79,10 @@ impl FnCx<'_, '_> {
                 if let Some(h) = self.ctor_name_read(object, prop, disc.span) {
                     return self.value_scrut(h, None, what, pre);
                 }
+                if let Some(h) = self.known_key_member(object, prop, Want::Borrow, disc.span) {
+                    let local = self.switched_path(disc);
+                    return self.value_scrut(h, local, what, pre);
+                }
                 let obj = self.expr(object, None, Want::Borrow);
                 if let Some(values) = self.cx.discriminant_values(obj.ty, &prop.name) {
                     self.rec_discriminant(prop, obj.ty);

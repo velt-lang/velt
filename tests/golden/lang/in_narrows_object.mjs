@@ -107,4 +107,40 @@ function changed(x) { const o = x; if ("k" in o) {
     console.log(o.k);
 } }
 changed({ k: 1 });
+// Compared with a literal and switched on, a constant key, `x?.k` and `x!.k`.
+function kindOf(x) { if (typeof x === "object" && x !== null && "type" in x) {
+    if (x.type === "a")
+        return "A";
+    if (x.type !== "b" && x.type != 3)
+        return "other " + String(x.type);
+    return "B3";
+} return "none"; }
+console.log(kindOf({ type: "a" }), kindOf({ type: "b" }), kindOf({ type: 3 }), kindOf({ type: null }), kindOf({}));
+function swi(x) { if (!("type" in x))
+    return "none"; switch (x.type) {
+    case "a": return "A";
+    case 1: return "one";
+    case null: return "null";
+    default: return typeof x.type;
+} }
+console.log(swi({ type: "a" }), swi({ type: 1 }), swi({ type: null }), swi({ type: true }), swi({}));
+function eqv(x, y) { return "v" in x && "v" in y && x.v === y.v; }
+console.log(eqv({ v: 1 }, { v: 1 }), eqv({ v: 1 }, { v: "1" }));
+function unk(x) { return "v" in x && x.v === undefined ? "undef" : "v" in x && x.v === null ? "null" : "v" in x && x.v ? "truthy" : "falsy"; }
+console.log(unk({ v: undefined }), unk({ v: null }), unk({ v: 1 }), unk({ v: 0 }), unk({}));
+const K = "k";
+function ck(x) { return K in x ? x[K] : "no"; }
+console.log(ck({ k: 1 }), ck({}));
+function opt2(x) { return "k" in x ? [x?.k, x.k] : "no"; }
+console.log(opt2({ k: 2 }), opt2({}));
+function tos(x) { return "k" in x && typeof x.k === "string" && x.k === "a" ? "yes " + x.k.length : "no"; }
+console.log(tos({ k: "a" }), tos({ k: "b" }), tos({ k: 1 }));
+console.log([{ q: 1 }, { q: 2 }, {}].filter((x) => "q" in x && x.q === 1).length);
+function swt(x) { if ("t" in x && typeof x.t === "string") {
+    switch (x.t) {
+        case "a": return x.t.length;
+        case "bb": return 20;
+    }
+} return -1; }
+console.log(swt({ t: "a" }), swt({ t: "bb" }), swt({ t: 5 }));
 export {};

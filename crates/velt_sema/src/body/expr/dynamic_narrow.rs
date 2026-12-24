@@ -476,7 +476,23 @@ impl FnCx<'_, '_> {
         l.is_some_and(|l| self.knows_key(l, k as u32))
     }
 
+    /// The string `index` is: a literal, or a `const` of one.
+    pub(super) fn constant_key(&mut self, index: &ast::Expr) -> Option<String> {
+        let ast::ExprKind::Ident(id) = &index.kind else {
+            return super::member::literal_key(index);
+        };
+        match self.const_lit(id)?.lit {
+            ast::Lit::Str(s) => Some(s),
+            _ => None,
+        }
+    }
+
     fn key_local(&mut self, x: &ast::Expr) -> Option<hir::LocalId> {
+        // `x!` of an `x` that is an object.
+        let x = match &x.kind {
+            ast::ExprKind::NonNull(x) => x,
+            _ => x,
+        };
         match self.named_local(x) {
             Some(l) => Some(l),
             None => self.existing_field_token(x),
@@ -496,9 +512,24 @@ impl FnCx<'_, '_> {
         known.into_iter().map(|k| Fact::HasKey(to, k)).collect()
     }
 
+    /// `x["k"]` where `"k" in x` holds: `x.k`.
+    pub(super) fn known_key_index(
+        &mut self,
+        object: &ast::Expr,
+        index: &ast::Expr,
+        want: Want,
+        span: Span,
+    ) -> Option<hir::Expr> {
+        let prop = ast::Ident {
+            name: self.constant_key(index)?,
+            span: index.span,
+        };
+        self.known_key_member(object, &prop, want, span)
+    }
+
     /// `x.key` where `"key" in x` holds ([`Self::object_key_fact`]): the member read as an `any`
     /// reads it, an `unknown`.
-    pub(super) fn known_key_member(
+    pub(in crate::body) fn known_key_member(
         &mut self,
         object: &ast::Expr,
         prop: &ast::Ident,
