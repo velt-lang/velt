@@ -41,3 +41,7 @@ export { gpuBlock } from "velt/gpu/block";
 export type { GpuBlock } from "velt/gpu/block";
 /** One value of a uniform block. */
 export type { GpuBlockField } from "velt/gpu/block_field";
+/** Vectors of `f32`: a graphics card's own there, structs on the processor. */
+export { Vec2f, vec2f } from "velt/gpu/vec2f";
+export { Vec3f, vec3f } from "velt/gpu/vec3f";
+export { Vec4f, vec4f } from "velt/gpu/vec4f";

@@ -34,6 +34,20 @@ pub(crate) fn code_role(cx: &Ctx) -> Option<DefId> {
     }
 }
 
+/// velt/gpu's vectors, when the program loads them.
+pub(crate) fn vector_roles(cx: &Ctx) -> Vec<DefId> {
+    let types = [
+        std_item!(gpu_vec2f, "Vec2f"),
+        std_item!(gpu_vec3f, "Vec3f"),
+        std_item!(gpu_vec4f, "Vec4f"),
+    ];
+    let defs = types.into_iter().filter_map(|t| match cx.std_def(t) {
+        Some(Item::Def(d)) => Some(d),
+        _ => None,
+    });
+    defs.collect()
+}
+
 /// Where decorator `role` stands on `target`.
 fn mark(cx: &Ctx, role: DefId, target: DecoratorTarget) -> Option<Span> {
     let uses = cx.decorator_uses.get(&target)?;
