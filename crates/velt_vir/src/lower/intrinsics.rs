@@ -480,7 +480,7 @@ impl FnLower<'_, '_> {
                 super::unit()
             }
             (I::Freeze, [a]) => self.freeze_object(a),
-            (I::IsFrozen, [a]) => self.is_frozen(a),
+            (I::IsFrozen, [a, write @ ..]) => self.is_frozen(a, !write.is_empty()),
             (I::IsRestWrapper, [a]) => self.is_rest_wrapper(a),
             (I::RestOf, [a]) => self.rest_of(a, ty),
             (I::MayAlias, [a]) => {
