@@ -241,39 +241,30 @@ export function arrayViewFlushFrom<T>(v: ArrayView<T>, from: usize) {
     if (k >= (t.length as number)) {
       grows = true;
       t[k] = now;
-    } else if (needsDrop(seen[i])) {
-      storeOwned(t, k, now);
-    } else {
-      // Written back when it differs (`!==`), or when both are zeros of signs `Object.is` tells
-      // apart (#3248): `now` against the original's zero as the mirror holds it (converted to `T`),
-      // so `-0` over `+0` and `+0` over `-0` go back from an `f64` or `f32` view and an original `-0`
-      // a `u8` view left alone (its mirror holds `0`) stays `-0`.
-      let back = t[k] !== now;
-      if (!back && typeof now === "number" && (now as number) === 0) {
+      continue;
+    }
+    // Written back when it differs (`!==`), or when both are zeros of signs `Object.is` tells
+    // apart (#3248): for a plain `T` (a number), `now` against the original's zero as the mirror
+    // holds it (converted to `T`), so `-0` over `+0` and `+0` over `-0` go back from an `f64` or
+    // `f32` view and an original `-0` a `u8` view left alone (its mirror holds `0`) stays `-0`;
+    // for a `T` that owns something (a `number | string`), against the original's.
+    let back = t[k] !== now;
+    if (!back && typeof now === "number" && (now as number) === 0) {
+      if (needsDrop(seen[i])) {
+        back = !Object.is(t[k], now);
+      } else {
         const held: any = t[k] as T;
         back = !Object.is(now, held);
       }
-      if (back) {
-        t[k] = now;
-      }
+    }
+    if (back) {
+      t[k] = now;
     }
   }
   // A `push` sets `length` too, which a proxy's `set` trap sees (`Array.isArray` in std is true of an
   // array alone).
   if (grows ? !Array.isArray(t) : (t.length as number) > (n as number)) {
     t.length = n as number;
-  }
-}
-
-/**
- * Element `k` of the original `t` set to `now`, the mirror's, when it is another value (`===`, or zeros
- * of other signs), for an element type that owns something (a `number | string`, an object). Programs have
- * many of those, so this is one function for all of them; plain types are few, and compared in place.
- */
-@noInline
-function storeOwned(t: any, k: number, now: any): void {
-  if (t[k] !== now || (typeof now === "number" && (now as number) === 0 && !Object.is(t[k], now))) {
-    t[k] = now;
   }
 }
 
@@ -445,7 +436,8 @@ export function arrayViewFlushAt<T>(v: ArrayView<T>, i: usize) {
   // element, not over it).
   if (k < (t.length as number)) {
     if (needsDrop(seen[i])) {
-      if (sameElement(now, t[k])) {
+      const was: any = t[k];
+      if (was === now && (typeof now !== "number" || Object.is(was, now))) {
         return;
       }
     } else if (typeof now === "number" && (now as number) === 0) {
