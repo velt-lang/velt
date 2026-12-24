@@ -466,6 +466,7 @@ impl<'h> Cx<'h> {
         if s.atomics == Some(false) {
             s.atomics = Some(self.changes_atomics_holder(e, &s.targs));
         }
+        self.scan_view(e.ty, s);
         match &e.kind {
             K::Assign { place, value } | K::CompoundAssign { place, value, .. } => {
                 // The value the place held is dropped.
@@ -614,9 +615,23 @@ impl<'h> Cx<'h> {
         }
     }
 
+    /// Asked of a callee: whatever is done with an array, a tuple or a record that may be a view of an
+    /// `any` may run a proxy's trap, which may write anything. `has_proxies` says nothing of these.
+    fn scan_view(&mut self, t: TyId, s: &mut Scan) {
+        if s.drops && !s.opaque {
+            let t = self.subst(t, &s.targs);
+            let t = match self.raw_kind(t) {
+                TyKind::Option(x, _) => *x,
+                _ => t,
+            };
+            s.opaque = self.array_view(t) || self.tuple_view(t) || self.record_view(t);
+        }
+    }
+
     /// An assignment's target: every field on the way changes (a part stored inline), except
     /// `this.f` in a constructor. Index operands are evaluated.
     fn scan_place(&mut self, p: &hir::Expr, s: &mut Scan) {
+        self.scan_view(p.ty, s);
         if let (K::Field { base, .. }, Some(this)) = (&p.kind, s.ctor_this) {
             if matches!(base.kind, K::Local(l, _) if l == this) {
                 return;
