@@ -7,7 +7,7 @@ import {
   asyncGeneratorValue,
   generatorClosing,
 } from "velt/lang/intrinsics";
-import { GENERATOR_RETURN_VALUE } from "velt/lang/hooks/keys";
+import { GENERATOR_RETURN_VALUE, INSPECT } from "velt/lang/hooks/keys";
 import { iteratorDone } from "velt/lang/iterator/done";
 import { endUncaught } from "velt/lang/iterator/uncaught";
 
@@ -233,6 +233,11 @@ class EndingAsyncGenerator<T, E> implements AsyncIterator<T>, AsyncIterable<T>, 
 
   [Symbol.asyncIterator](): AsyncIterator<T> {
     return this;
+  }
+
+  // Printed as Node prints an async generator.
+  [INSPECT](): string {
+    return "Object [AsyncGenerator] {}";
   }
 }
 

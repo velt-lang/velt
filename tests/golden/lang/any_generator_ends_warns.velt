@@ -43,6 +43,9 @@ function sumOf(from: Generator<number>): number {
   return n;
 }
 
+// Printed as the generator it is.
+const held: Iterable<number> = checks([]);
+console.log(held, { held });
 console.log(sum(checks([1, 3])), first(checks([3, 2])));
 try {
   console.log(sumOf(checks([1, 2])));

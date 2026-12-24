@@ -94,6 +94,9 @@ async function main() {
   for await (const s of take(items(["a", "b"]), 5)) {
     console.log(s);
   }
+  // Printed as the generator it is.
+  const held = items([1]);
+  console.log(held, { held });
   // Several in a row: nothing can come out of them, so the compiler warns of nothing.
   console.log(await collect(mapped(take(items([1, 2]), 9), (x) => "n" + x)));
   console.log(await settle(api.load(1)), await settle(api.load(2)));

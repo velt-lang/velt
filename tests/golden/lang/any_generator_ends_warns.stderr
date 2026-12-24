@@ -1,3 +1,3 @@
-any_generator_ends_warns.velt:46:17: warning: what this generator throws ends the program here
+any_generator_ends_warns.velt:47:32: warning: what this generator throws ends the program here
 `Iterable<f64, never>` names no error
 Uncaught RangeError: check 2

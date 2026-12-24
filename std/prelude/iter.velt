@@ -17,7 +17,7 @@ import {
   generatorValue,
   share,
 } from "velt/lang/intrinsics";
-import { GENERATOR_RETURN_VALUE, MAP_CURSOR } from "velt/lang/hooks/keys";
+import { GENERATOR_RETURN_VALUE, INSPECT, MAP_CURSOR } from "velt/lang/hooks/keys";
 import { entryWalk } from "velt/lang/map/walk";
 import { ArrayKeys } from "velt/lang/array/keys";
 import { iteratorDone } from "velt/lang/iterator/done";
@@ -330,6 +330,11 @@ class EndingGenerator<T, E> implements Iterator<T>, Iterable<T>, IterableIterato
 
   [Symbol.iterator](): Iterator<T> {
     return this;
+  }
+
+  // It stands for the generator, and prints as Node prints one.
+  [INSPECT](): string {
+    return "Object [Generator] {}";
   }
 }
 
