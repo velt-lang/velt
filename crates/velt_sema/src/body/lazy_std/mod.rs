@@ -65,16 +65,17 @@ pub(crate) fn stub_hook(cx: &Ctx, d: DefId) -> Option<usize> {
     cx.lazy.stubs.hook_of(d)
 }
 
-pub use live::{ANY_BIGINT, ANY_COLLECTIONS};
+pub(crate) use live::{own_json_used, OWN_JSON_MODULE};
+pub use live::{ANY_BIGINT, ANY_COLLECTIONS, OWN_TO_JSON};
 pub(crate) use units_defs::{
     defs_of, defs_of_modules, exists, module_exists, units_stubs, units_unreached_hooks, walked,
 };
 
 pub(crate) use live::{
-    assume, demanded as hooks_demanded, finish as finish_live, forget_walk, has_keyed_types,
-    live_defs, mark_hook, methods_by_owner, prepare_walk, program_walk, reach_again,
-    std_then_program, too_late, units_live_set, walk_base, walk_throws, walks, Assumed,
-    UnitsWalked,
+    assume, demanded as hooks_demanded, finish as finish_live, first_loaded, forget_walk,
+    has_keyed_types, live_defs, live_keepers, mark_hook, methods_by_owner, prepare_walk,
+    program_walk, reach_again, std_then_program, too_late, units_live_set, walk_base, walk_throws,
+    walks, Assumed, UnitsWalked,
 };
 
 /// Is `d` live (for the passes after [`finish_live`])? Lowering builds only live definitions (a
@@ -96,11 +97,10 @@ pub(crate) fn lowers(cx: &Ctx) -> bool {
 }
 
 /// Std modules (path prefixes) whose free functions lowering looks up by name (`velt_vir`
-/// `STABLE_SORT`, the proxy and typed-array glue, the epoch sections' `pin`, `unpin` and `retire`,
+/// `STABLE_SORT`, the typed-array glue, the epoch sections' `pin`, `unpin` and `retire`,
 /// `this_fn`'s glue, the `HostRef` hooks of host function calls) and calls: roots of the live set.
 const BY_NAME: &[&str] = &[
     velt_common::std_module!(lang_sort),
-    velt_common::std_module!(lang_proxy),
     velt_common::std_module!(lang_typed_array),
     velt_common::std_module!(sync_epoch),
     velt_common::std_module!(lang_this_fn),
@@ -114,6 +114,7 @@ const BY_NAME: &[&str] = &[
 const HELPERS: &[&str] = &[
     velt_common::std_dir!(prelude),
     velt_common::std_dir!(lang_hooks),
+    velt_common::std_module!(lang_proxy),
     velt_common::std_module!(lang_record),
     velt_common::std_module!(collections),
     // The hooks lowering calls for C functions' pointers and strings.
@@ -198,7 +199,11 @@ pub(crate) const RECORD_HOOKS: &[&str] = &[
     velt_common::std_hook!(record_view_key_list),
     velt_common::std_hook!(record_view_own_keys),
     velt_common::std_hook!(record_view_enumerable),
-    velt_common::std_hook!(record_view_try_set_one),
+    velt_common::std_hook!(record_view_set_rest),
+    velt_common::std_hook!(record_view_set_rest_or_throw),
+    velt_common::std_hook!(record_view_delete_one_or_throw),
+    velt_common::std_hook!(record_delete_caught),
+    velt_common::std_hook!(record_extend_caught),
 ];
 
 /// Which free functions of a module lowering looks up by name.
@@ -277,11 +282,13 @@ pub(crate) struct Lazy {
     /// and whether the program's own code puts a type parameter's value into one.
     dyn_held: FxHashSet<TyId>,
     dyn_generic: bool,
+    /// The program's own code puts an array, or a value holding one, into an `any`.
+    dyn_array: bool,
     /// Live types found unable to reach themselves (`live_constructs.rs` `may_cycle`), while
-    /// the live classes, `dyn_held`, `dyn_generic`, the live instantiations of generic
-    /// subclasses and the implementations of interfaces are `cycle_seen`; and whether one can, so the cycle hooks are reached.
+    /// the live classes, `dyn_held`, `dyn_generic`, `dyn_array`, the live instantiations of
+    /// generic subclasses and the implementations of interfaces are `cycle_seen`; and whether one can, so the cycle hooks are reached.
     cycle_closed: FxHashSet<TyId>,
-    cycle_seen: ((usize, usize), bool, (usize, usize)),
+    cycle_seen: ((usize, usize), (bool, bool), (usize, usize)),
     cycles: bool,
     /// Per live type `may_cycle` asked about: whether `console.log` takes it (`printable`).
     printable: FxHashMap<TyId, bool>,
@@ -332,8 +339,9 @@ impl Lazy {
             float_text: false,
             dyn_held: FxHashSet::default(),
             dyn_generic: false,
+            dyn_array: false,
             cycle_closed: FxHashSet::default(),
-            cycle_seen: ((0, 0), false, (0, 0)),
+            cycle_seen: ((0, 0), (false, false), (0, 0)),
             cycles: false,
             printable: FxHashMap::default(),
             live: live::Live::new(),
@@ -513,7 +521,7 @@ pub(crate) fn reach(cx: &mut Ctx) {
         found.extend(
             (cx.c_exports.iter())
                 .map(|e| e.def)
-                .filter(|&d| live::loaded_for(cx, d, None)),
+                .filter(|&d| live::loaded_for(cx, d, None) && !crate::std_known::unseen(cx, d)),
         );
         if lowers {
             sched_hooks(cx, &mut found);
@@ -705,7 +713,7 @@ crate::units::codec::structs! {
     Lazy {
         on, check_all, jit, check_only, modules, subclasses, user_record, generic_any,
         record_conversion, no_string_record, record_hooks, sched_hooks, cpu_hook, string_core, float_text, dyn_held,
-        dyn_generic, cycle_closed, cycle_seen, cycles, live, stubs, printable, module_hooks,
+        dyn_generic, dyn_array, cycle_closed, cycle_seen, cycles, live, stubs, printable, module_hooks,
         share_off_hooks, literal_this_names, literal_boxed_seen, literal_method_hook,
         literal_generic_box, literal_scan_from,
         units_live_memo, units_live_constructs, units_loaded_memo,

@@ -1,4 +1,4 @@
-//! What changed from one pass of the lowering to the next, for `VELT_LOWER_PROFILE`.
+//! What a pass of the lowering changed in the counted types (`VELT_LOWER_PROFILE`).
 
 use super::Boxing;
 
@@ -27,6 +27,7 @@ impl Boxing {
             any_identity,
             fn_identity,
             fn_wrappers,
+            callable_anys,
             rest_wrappers,
             generic_any,
             any_writes,
@@ -43,16 +44,19 @@ impl Boxing {
             any_applies,
             set_fns,
             any_promise_types,
+            any_never_calls,
             any_call_keys,
+            any_write_keys,
             recursive,
             transferred,
-            weak_roots,
             weak_graph_roots,
+            weak_roots,
             weak,
+            weak_graph,
             cycles,
             weak_object,
-            weak_graph,
             dyn_types,
+            direct_fns,
             dyn_to_any,
             class_instances,
             proxy_roots,

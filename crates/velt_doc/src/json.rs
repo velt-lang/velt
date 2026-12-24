@@ -121,7 +121,12 @@ fn write_string(out: &mut String, s: &str) {
 
 /// The JSON document for `modules` (after [`crate::resolve`]); `files[i]` is the source file
 /// of `modules[i]` as it should be shown (`std/fs/index.velt`, `src/util.velt`).
-pub fn api_json(title: &str, modules: &[DocModule], files: &[String]) -> Json {
+pub fn api_json(
+    title: &str,
+    version: Option<&str>,
+    modules: &[DocModule],
+    files: &[String],
+) -> Json {
     let links = Links::new(modules);
     let file_of: HashMap<&str, &str> = modules
         .iter()
@@ -165,11 +170,14 @@ pub fn api_json(title: &str, modules: &[DocModule], files: &[String]) -> Json {
             cx.record()
         })
         .collect();
-    Json::Obj(vec![
+    let mut fields = vec![
         ("schemaVersion", Json::Num(SCHEMA_VERSION)),
         ("title", Json::str(title)),
-        ("modules", Json::Arr(records)),
-    ])
+    ];
+    // A package has one, std doesn't.
+    fields.extend(version.map(|v| ("version", Json::str(v))));
+    fields.push(("modules", Json::Arr(records)));
+    Json::Obj(fields)
 }
 
 /// How a module is imported: `std/fs` (its folder's `index.velt`) is `velt/fs`; a package's

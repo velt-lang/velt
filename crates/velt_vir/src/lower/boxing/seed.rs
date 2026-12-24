@@ -106,7 +106,7 @@ const UNSEEDED_SETS: [&str; 3] = [
 ];
 
 /// How many [`CountedSeed::flags`] there are: [`FLAGS`] names each, and `with_seed` sets each.
-const FLAG_COUNT: usize = 20;
+const FLAG_COUNT: usize = 22;
 
 /// What each of [`CountedSeed::flags`] decides, program-wide, about live values or the tables
 /// they point at.
@@ -131,6 +131,8 @@ const FLAGS: [&str; FLAG_COUNT] = [
     "whether an array's drop tests for an owner of its buffer",
     "the environments of rest wrappers",
     "the scoped many-threads walk of values that can hold cycles",
+    "functions whose call can't be made held as `any`",
+    "what a function made from an `any` with properties is as an `any`",
 ];
 
 impl CountedSeed {
@@ -237,6 +239,7 @@ impl Cx<'_> {
             any_identity,
             fn_identity,
             fn_wrappers,
+            callable_anys,
             rest_wrappers,
             generic_any,
             any_writes,
@@ -257,7 +260,10 @@ impl Cx<'_> {
             any_applies,
             set_fns,
             any_promise_types,
+            any_never_calls,
             any_call_keys,
+            // Not seeded: found again by each lowering from its own facts.
+            any_write_keys: _,
             recursive,
             transferred,
             // Not seeded: whether a class or type is weak-capable or may hold a proxy decides
@@ -281,6 +287,7 @@ impl Cx<'_> {
             class_instances: _,
             gen_types: _,
             dyn_types: _,
+            direct_fns: _,
             dyn_to_any,
             proxy_roots,
             proxy_types,
@@ -324,6 +331,8 @@ impl Cx<'_> {
             array_owners.get(),
             rest_wrappers.get(),
             cycle_walks.get(),
+            any_never_calls.get(),
+            callable_anys.get(),
         ];
         CountedSeed {
             types: vec![
@@ -440,6 +449,8 @@ impl Cx<'_> {
             &mut b.array_owners,
             &mut b.rest_wrappers,
             &mut b.cycle_walks,
+            &mut b.any_never_calls,
+            &mut b.callable_anys,
         ];
         for (flag, &seeded) in flags.into_iter().zip(&seed.flags) {
             *flag |= seeded;

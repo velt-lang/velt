@@ -55,9 +55,7 @@ impl FnCx<'_, '_> {
             let h = s.dead_if(dead, |s| {
                 s.expr(lit.as_ref().unwrap_or(e), hint, Want::Move)
             });
-            // A local the condition narrowed to some members of its union converts to the
-            // expected type as those members, which only holds here (`s ? s : "c"` with
-            // `s: "" | "a" | "b"` against `"a" | "b" | "c"`, #3370).
+            let mut narrowed = None;
             let h = match outer {
                 // Each branch converts to a C function pointer on its own (`c ? up : down`
                 // where a `CFunction<F>` is expected), as each is checked against it in TS.
@@ -65,12 +63,21 @@ impl FnCx<'_, '_> {
                     s.try_coerce(h.clone(), t).unwrap_or(h)
                 }
                 Some(t) if !narrow.is_empty() && h.ty != t => {
-                    s.try_coerce(h.clone(), t).unwrap_or(h)
+                    narrowed = s.try_coerce(h.clone(), t).ok().map(|n| (n, t));
+                    h
                 }
                 _ => h,
             };
             s.pop_scope();
-            h
+            // A local the condition narrowed to some members of its union converts to the
+            // expected type as those members, which only holds in there (`s ? s : "c"` with
+            // `s: "" | "a" | "b"` against `"a" | "b" | "c"`, #3370). A branch that converts out
+            // here too keeps its own type, as under a condition that narrows nothing: two
+            // strings are a string, not the wider type expected.
+            match narrowed {
+                Some((n, t)) if s.try_coerce(h.clone(), t).is_err() => n,
+                _ => h,
+            }
         };
         let open = exp.is_none_or(|t| self.cx.ty.has_error(t));
         let late = |e: &ast::Expr| {
@@ -148,6 +155,9 @@ impl FnCx<'_, '_> {
             Some(_) => (t, f),
         };
         let lazy = self.lazy_arms([(&t, then), (&f, els)]);
+        if lazy {
+            self.note_lazy_key([&t, &f], span);
+        }
         let (t, f, ty) = match (kept, self.any_arms(t, f, (then, els))) {
             (_, (t, f, Some(any))) => (t, f, any),
             (true, (t, f, None)) if t.ty != f.ty => {

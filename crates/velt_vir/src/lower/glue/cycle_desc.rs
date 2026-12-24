@@ -95,6 +95,17 @@ impl FnLower<'_, '_> {
         hooks::cycle_safepoint(self, Construct::Cycles).emit(self);
     }
 
+    /// Before a call copies what its closure captured, for itself (an async closure's state) or for
+    /// a function in `shared(...)`: such a copy of a cycle is garbage when the call is over, and a
+    /// program that only calls the function makes no `new` a collection could run at. The callee's
+    /// own first statement might be one, so the same holds here as there.
+    pub(in crate::lower) fn cycle_safepoint_copying(&mut self) {
+        if self.dead() || !self.cx.collects_cycles() || !self.has_cycle_roots() || self.in_std() {
+            return;
+        }
+        hooks::cycle_safepoint(self, Construct::Cycles).emit(self);
+    }
+
     /// Emits `run`, which calls code of the program from a drop, between std's `cycleHold` and
     /// `cycleUnhold`: a collection it started would trace the object being dropped. A panic out of
     /// it lets go too (an unwind pad). In a program without tracked classes, `run` alone.
