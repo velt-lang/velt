@@ -50,34 +50,43 @@ impl FnCx<'_, '_> {
         self.awaiting(h, ty, span)
     }
 
-    /// The value of `yield a` in an async generator yielding `t`: a promise is awaited, as in
-    /// JS (its rejection is thrown at the `yield`; https://veltlang.com/docs/reference/functions/ "Async
-    /// generators").
+    /// The value of `yield a` in an async generator yielding `t`.
     pub(crate) fn yielded_awaiting(&mut self, a: &ast::Expr, t: TyId) -> hir::Expr {
         let h = self.expr(a, Some(t), Want::Move);
+        let h = self.awaited_yield(h, Some(t));
+        self.coerce(h, t)
+    }
+
+    /// The value `h` an async generator yields (`t`: its yield type, unless that is inferred): a
+    /// promise is awaited, as in JS (its rejection is thrown at the `yield`;
+    /// https://veltlang.com/docs/reference/functions/ "Async generators").
+    pub(crate) fn awaited_yield(&mut self, h: hir::Expr, t: Option<TyId>) -> hir::Expr {
+        let span = h.span;
         // An `any` or `unknown` may hold a promise, which JavaScript awaits too (#924).
         if let Some(d @ (Dynamic::Any | Dynamic::Unknown)) = self.cx.dynamic(h.ty) {
-            let span = h.span;
-            let v = self.await_dynamic(h, d, span);
-            return self.coerce(v, t);
+            return self.await_dynamic(h, d, span);
         }
-        let h = match self.cx.ty.kind(h.ty).clone() {
-            TyKind::Promise(v, _) if !matches!(self.cx.ty.kind(t), TyKind::Promise(..)) => {
+        match self.cx.ty.kind(h.ty).clone() {
+            TyKind::Promise(v, _)
+                if !t.is_some_and(|t| matches!(self.cx.ty.kind(t), TyKind::Promise(..))) =>
+            {
                 self.awaited_using_shares(&h);
                 self.await_throws(&h);
-                let span = h.span;
                 self.mk(H::Await(Box::new(h)), v, span)
             }
-            _ if self.yields_promise(t) => h,
-            // One that may be missing, or one among other values.
+            _ if t.is_some_and(|t| self.yields_promise(t)) => h,
+            // One that may be missing, one among other values, or one held in the value of a type
+            // parameter (`param_promise.rs`).
             _ => {
                 self.awaited_using_shares(&h);
-                let span = h.span;
                 self.await_union_with(h, true, span, &mut |s, read, p| s.awaiting(read, p, span))
+                    .or_else(|h| {
+                        let ty = h.ty;
+                        self.param_awaited(h, &mut |s, p| s.awaiting(p, ty, span))
+                    })
                     .unwrap_or_else(|h| h)
             }
-        };
-        self.coerce(h, t)
+        }
     }
 
     /// Is the value a generator yields, of type `t`, a promise, or may it be one?
@@ -122,8 +131,9 @@ impl FnCx<'_, '_> {
                         match awaited(e) {
                             // What an `await` gave is no promise.
                             true => Err(h),
-                            false => self
-                                .param_returned(h, &mut |s, p| s.return_held(p, (ty, ret), span)),
+                            false => {
+                                self.param_awaited(h, &mut |s, p| s.return_held(p, (ty, ret), span))
+                            }
                         }
                     })
             }

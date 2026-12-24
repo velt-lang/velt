@@ -5,13 +5,12 @@
 //! from the object ([`Ctx::cast_told`]); a write must store a value of the object's own type, as
 //! to any other field that is not of the object's type.
 
-use rustc_hash::FxHashSet;
 use velt_common::Span;
 
-use super::Fit;
+use super::{Fit, Known};
 use crate::ctx::Ctx;
 use crate::hir::{TyId, TyKind};
-use crate::object_copies::{holds_by, Seen};
+use crate::object_copies::{holders::Holders, Seen};
 
 impl Ctx<'_> {
     /// Does a view's field of type `want` hold each value of the object's, of type `have`? The
@@ -106,8 +105,9 @@ impl Ctx<'_> {
     pub(crate) fn told_targets(&mut self) -> Vec<TyId> {
         let views = &self.object_impls.views;
         let mut out = views.members.clone();
+        let mut wide = Holders::default();
         for t in views.targets.clone() {
-            if !out.contains(&t) && self.view_object(t) && self.has_wide_field(t) {
+            if !out.contains(&t) && self.view_object(t) && self.has_wide_field(t, &mut wide) {
                 out.push(t);
             }
         }
@@ -122,8 +122,8 @@ impl Ctx<'_> {
     }
 
     /// Has object type `t`, or one within it, a field of a type that holds others: a union, a
-    /// dynamic type, or an option that isn't an optional field's?
-    fn has_wide_field(&mut self, t: TyId) -> bool {
+    /// dynamic type, or an option that isn't an optional field's? `wide`: what is known of others.
+    fn has_wide_field(&mut self, t: TyId, wide: &mut Holders) -> bool {
         let mut is = |cx: &mut Ctx, x: TyId| {
             let TyKind::Adt(d, _) = *cx.ty.kind(x) else {
                 return false;
@@ -141,24 +141,25 @@ impl Ctx<'_> {
                     || core != f && !optional
             })
         };
-        holds_by(self, t, &mut is, &mut FxHashSet::default())
+        wide.holds(self, t, &mut is)
     }
 
     /// Could the program tell a copy at type `to` from the object of type `from` it is cast from: by
     /// a write to either, or to an object within, by a look at the whole object
     /// (`Views::looked`), or by code of the object's own?
-    pub(super) fn cast_told(&mut self, from: TyId, to: TyId) -> bool {
+    pub(super) fn cast_told(&mut self, from: TyId, to: TyId, known: &mut Known) -> bool {
         let views = &self.object_impls.views;
         if views.looked.contains(&to) {
             return true;
         }
-        if self.runs_own_code(to) || self.runs_own_code(from) {
-            return true;
-        }
-        let views = &self.object_impls.views;
-        let writes: Vec<_> = (views.writes.iter())
-            .map(|(at, name, _)| (*at, name.clone()))
-            .collect();
-        self.holds_written(to, &writes) || self.holds_written(from, &writes)
+        let mut is = |cx: &mut Ctx, x: TyId| {
+            cx.has_own_code(x)
+                || (0..cx.object_impls.views.writes.len()).any(|i| {
+                    let (at, name, _) = &cx.object_impls.views.writes[i];
+                    let (at, name) = (*at, name.clone());
+                    cx.written_at(x, at, &name)
+                })
+        };
+        known.told.holds(self, to, &mut is) || known.told.holds(self, from, &mut is)
     }
 }
