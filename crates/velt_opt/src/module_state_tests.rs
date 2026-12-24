@@ -200,6 +200,54 @@ fn a_higher_slot_after_a_lower_one_asks_again_only_when_not_initialized() {
     assert!(matches!(run_main(&p, 0, 2), Err(Trap::NoReturn(_))));
 }
 
+/// `s[0]; s[1]; s[2]`: the second lookup finds the count high enough, or the third one would not
+/// either.
+#[test]
+fn the_count_is_read_once() {
+    let env = env();
+    let mut fb = FuncBuilder::export("main", &[I64], I64);
+    let mut b = fb.block();
+    for slot in 0..3 {
+        let p = fb.local(Ptr);
+        b = env.lookup(&mut fb, b, slot, p);
+    }
+    fb.ret(b, int(0, I64));
+    let p = optimized(&env.program(fb), true);
+    assert_eq!(run_main(&p, 0, u64::MAX).expect("runs").1, 1, "{p}");
+    assert_eq!(p.to_string().matches("ms.covers").count(), 1, "{p}");
+    assert!(matches!(run_main(&p, 0, 2), Err(Trap::NoReturn(_))));
+}
+
+/// `s[1]; if (n) s[3]`: a call that never gets to slot 3 does nothing for it (#6401).
+#[test]
+fn the_count_is_read_at_the_higher_slot() {
+    let env = env();
+    let mut fb = FuncBuilder::export("main", &[I64], I64);
+    let n = fb.param(0);
+    let (p, q, c, r) = (fb.local(Ptr), fb.local(Ptr), fb.local(Bool), fb.local(I64));
+    let entry = fb.block();
+    let (more, exit) = (fb.block(), fb.block());
+    let b = env.lookup(&mut fb, entry, 1, p);
+    fb.assign(b, r, Rvalue::Use(int(0, I64)));
+    fb.assign(b, c, bin(BinOp::Ne, copy_local(n), int(0, I64)));
+    fb.branch(b, c, more, exit);
+    let b = env.lookup(&mut fb, more, 3, q);
+    fb.goto(b, exit);
+    fb.ret(exit, copy_local(r));
+    let p = optimized(&env.program(fb), true);
+    for n in [0, 1] {
+        assert_eq!(run_main(&p, n, u64::MAX).expect("runs").1, 1, "{p}");
+    }
+    let f = &p.funcs[0];
+    let asked = f.blocks.iter().find_map(|b| match &b.term {
+        Terminator::Call { args, next, .. } if args[1] == int(1, U64) => Some(next.0 as usize),
+        _ => None,
+    });
+    let after = &f.blocks[asked.expect("the first lookup")];
+    assert_eq!(after.stmts.len(), 1, "{p}");
+    assert!(matches!(after.term, Terminator::Goto(_)), "{p}");
+}
+
 #[test]
 fn one_lookup_outside_a_loop_is_left_alone() {
     let env = env();
