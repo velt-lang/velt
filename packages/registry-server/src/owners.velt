@@ -20,7 +20,7 @@ import {
 import { readDirSync, readFileSync } from "velt/fs";
 import { IoError } from "velt/io";
 import { join } from "velt/path";
-import { VpmError, writeAtomic } from "vpm";
+import { nameDirectories, VpmError, writeAtomic } from "vpm";
 
 /** The owners' file in a package's or scope's directory. */
 export const OWNERS_FILE: string = "owners.json";
@@ -89,15 +89,8 @@ export function scopesIn(root: string): string[] {
 /** Drops `user` from the owners of every package and scope. Call it under the lock. */
 export function dropUser(root: string, user: string): Removed throws VpmError {
   // Whatever may have owners, published or not.
-  const names = namesIn(root).filter(isValidDependencyName);
-  for (const scope of scopesIn(root)) {
-    names.push(scope);
-    for (const inner of namesIn(join(root, scope))) {
-      if (isValidDependencyName(`${scope}/${inner}`)) {
-        names.push(`${scope}/${inner}`);
-      }
-    }
-  }
+  const names = nameDirectories(root).filter(isValidDependencyName);
+  names.push(...scopesIn(root));
   names.sort(compareUtf8);
   const owned: string[] = [];
   const unowned: string[] = [];

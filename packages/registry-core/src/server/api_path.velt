@@ -1,0 +1,46 @@
+// registry-core (internal): which part of a request's path is a package's name. A name may have `/`s
+// (docs/internals/contracts/manifest.md "Reading an API path"): the version is the first part with a
+// `.`, which neither a segment nor a user's name has; without one, `index` and `owners` are read from
+// the path's end.
+
+/** How many parts `/api/v1/` is. */
+const PREFIX: i64 = 2;
+
+/** How many of `parts`, a path below `/api/v1/`, are the package's name in a `method` request. */
+function nameLength(method: string, parts: string[]): i64 {
+  const version = parts.findIndex((part) => part.includes(".")) as i64;
+  if (version >= 0) {
+    return version;
+  }
+  const n = parts.length as i64;
+  if (n >= 2 && method == "GET" && (parts[n - 1] == "index" || parts[n - 1] == "owners")) {
+    return n - 1;
+  }
+  if (n >= 3 && (method == "PUT" || method == "DELETE") && parts[n - 2] == "owners") {
+    return n - 2;
+  }
+  return 1;
+}
+
+/**
+ * `parts`, the path of a `method` request split at its `/`s, with the parts of the package's name
+ * after `/api/v1/` joined into one, so every route sees a name in one part. A path that names no
+ * package stays as it is.
+ */
+export function joinName(method: string, parts: string[]): string[] {
+  if ((parts.length as i64) <= PREFIX + 1 || parts[0] != "api" || parts[1] != "v1") {
+    return parts;
+  }
+  const rest = parts.slice(PREFIX);
+  // A scope's owners: `scopes/<scope>/owners[/<user>]`.
+  const n = rest.length;
+  if (rest[0] == "scopes" && (n == 3 || n == 4) && rest[2] == "owners") {
+    return parts;
+  }
+  // npm's `@scope/name` is two parts, whatever they hold.
+  const length = rest[0].startsWith("@") ? 2 : nameLength(method, rest);
+  if (length < 2) {
+    return parts;
+  }
+  return [parts[0], parts[1], rest.slice(0, length).join("/"), ...rest.slice(length)];
+}

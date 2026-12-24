@@ -2,7 +2,7 @@
 // (docs/internals/design/c-ffi.md "Where libraries come from"): the published bundle for the target, else
 // a directory they build into when a program links them. Nothing is built here.
 
-import { hasSources, isBuilt, Manifest, normalizedName, Version } from "registry-core";
+import { fileNameOf, hasSources, isBuilt, Manifest, normalizedName, Version } from "registry-core";
 import { realpathSync } from "velt/fs";
 import { join } from "velt/path";
 import { fetchNative } from "../cache/fetch";
@@ -203,7 +203,7 @@ async function libraryOf(
         return null;
       }
       const from = `${source.spec.describe()} (a git dependency)`;
-      const work = join(loc.cache, `git-native/${pkg.name}/${source.commit}`);
+      const work = join(loc.cache, `git-native/${fileNameOf(pkg.name)}/${source.commit}`);
       return remoteLibrary(pkg.name, dir, from, work, target);
     }
     case "url": {
@@ -211,7 +211,7 @@ async function libraryOf(
       const sub = source.spec.subdir;
       const part = sub == null ? "" : `-${sub.replaceAll("/", "_")}`;
       const key = `${source.spec.sha256}-${source.spec.strip}${part}`;
-      const work = join(loc.cache, `url-native/${pkg.name}/${key}`);
+      const work = join(loc.cache, `url-native/${fileNameOf(pkg.name)}/${key}`);
       return remoteLibrary(pkg.name, dir, from, work, target);
     }
   }

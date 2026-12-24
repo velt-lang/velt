@@ -3,9 +3,10 @@
 
 /// A package manifest: the one `export const pkg: Package = { … }` of a `package.velt`.
 export type Package = {
-  /// The package name: lowercase letters and digits, starting with a letter, words joined by single
-  /// `-` or `_` (`text-kit`). `std`, Windows device names (`con`, `nul`, …) and names whose first
-  /// word is `rt`, `sig` or `native` are reserved.
+  /// The package name, which is also its import path: one or more segments joined by `/`
+  /// (`text-kit`, `acme/auth`), each of lowercase letters and digits, starting with a letter, words
+  /// joined by single `-` or `_`. `std`, `velt` and Windows device names (`con`, `nul`, …) are
+  /// reserved.
   name: string;
   /// A semantic version, such as `"0.1.0"`.
   version: string;
