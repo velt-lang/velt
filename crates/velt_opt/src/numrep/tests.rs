@@ -7,6 +7,7 @@ mod int_compare;
 mod int_compare_read_back;
 mod intrinsics;
 mod random;
+mod self_compare;
 
 use super::*;
 use crate::interp::{Host, Interp, Memory, Trap};

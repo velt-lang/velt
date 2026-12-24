@@ -6,6 +6,7 @@ use cranelift_codegen::ir;
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 use velt_vir::vir::{self, DebugTyId, LocalDebug, LocalDecl, Program, SrcLoc, Ty, STR_AGG};
 
+use super::fields::Split;
 use super::{allocate_locals, Storage};
 
 fn described(ty: Ty) -> LocalDecl {
@@ -47,8 +48,17 @@ fn described_scalars_keep_registers_and_get_a_shadow() {
     let mut func = ir::Function::new();
     let mut ctx = FunctionBuilderContext::new();
     let mut builder = FunctionBuilder::new(&mut func, &mut ctx);
-    let (storage, shadows) =
-        allocate_locals(&mut builder, &program, &function, &in_memory, &single, true).unwrap();
+    let split = Split::default();
+    let (storage, _, shadows) = allocate_locals(
+        &mut builder,
+        &program,
+        &function,
+        &in_memory,
+        &split,
+        &single,
+        true,
+    )
+    .unwrap();
     assert!(matches!(storage[0], Storage::Value(0)));
     assert!(shadows.by_local.contains_key(&0));
     let Storage::Var(var) = storage[1] else {
@@ -64,11 +74,12 @@ fn described_scalars_keep_registers_and_get_a_shadow() {
     assert_eq!(shadows.by_local.len() + shadows.by_var.len(), 2);
 
     // Without DWARF variables for the target, nothing gets a shadow.
-    let (_, shadows) = allocate_locals(
+    let (_, _, shadows) = allocate_locals(
         &mut builder,
         &program,
         &function,
         &in_memory,
+        &split,
         &single,
         false,
     )
