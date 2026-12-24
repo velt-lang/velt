@@ -48,6 +48,17 @@ function maybe<T extends (a?: any) => string>(f: T): string {
 }
 
 console.log(maybe((a?: any) => `<${a}>`));
+/** So may a last parameter of type `void`. */
+type Nothing = void;
+
+function empty<T extends (n: void) => any, U extends (n: number, m: Nothing) => any>(
+  t: T,
+  u: U,
+): any {
+  return [t(), u(1)];
+}
+
+console.log(empty(() => 1, (n: number) => n + 1));
 type Any = (...args: any[]) => any;
 
 class Queue<T extends Any> {

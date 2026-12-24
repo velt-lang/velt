@@ -36,6 +36,13 @@ function maybe(f) {
     return f() + f(1);
 }
 console.log(maybe((a)=>`<${a}>`));
+function empty(t, u) {
+    return [
+        t(),
+        u(1)
+    ];
+}
+console.log(empty(()=>1, (n)=>n + 1));
 class Queue {
     items;
     constructor(items){

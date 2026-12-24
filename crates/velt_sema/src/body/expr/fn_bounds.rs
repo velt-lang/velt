@@ -105,7 +105,7 @@ impl FnCx<'_, '_> {
                     false => params.len(),
                 };
                 let fixed = &params[..params.len() - usize::from(*rest)];
-                let given = |t: &ast::TypeExpr| !matches!(&t.kind, K::Union(ms) if ms.iter().any(|m| matches!(m.kind, K::Undefined)));
+                let given = |t: &ast::TypeExpr| !self.may_be_left_out(module, t, depth);
                 Some((fixed.iter().rposition(given).map_or(0, |i| i + 1), max))
             }
             K::Callable { sigs, .. } => match &sigs[..] {
@@ -115,17 +115,44 @@ impl FnCx<'_, '_> {
                 }
                 _ => None,
             },
-            K::Named { path, args } if args.is_empty() && depth < MAX_ALIASES => {
-                let [name] = &path[..] else {
-                    return None;
-                };
-                match self.cx.lookup_item_at(module, &name.name, name.span)? {
-                    Item::Alias(a) => {
-                        let a = &self.cx.aliases[a as usize];
-                        self.written_arity(a.module, &a.decl.ty, depth + 1)
-                    }
-                    _ => None,
-                }
+            K::Named { .. } if depth < MAX_ALIASES => {
+                let (module, t) = self.written_alias(module, t)?;
+                self.written_arity(module, t, depth + 1)
+            }
+            _ => None,
+        }
+    }
+
+    /// May a call leave out a parameter of the written type `t`: one with a `?`, or of type `void`, as
+    /// in TypeScript?
+    fn may_be_left_out(&self, module: usize, t: &ast::TypeExpr, depth: u32) -> bool {
+        match &t.kind {
+            K::Void => true,
+            K::Union(ms) => ms
+                .iter()
+                .any(|m| matches!(m.kind, K::Undefined) || self.may_be_left_out(module, m, depth)),
+            K::Named { .. } if depth < MAX_ALIASES => (self.written_alias(module, t))
+                .is_some_and(|(module, t)| self.may_be_left_out(module, t, depth + 1)),
+            _ => false,
+        }
+    }
+
+    /// What the alias `t` names is written as, and its module.
+    fn written_alias(
+        &self,
+        module: usize,
+        t: &ast::TypeExpr,
+    ) -> Option<(usize, &'_ ast::TypeExpr)> {
+        let K::Named { path, args } = &t.kind else {
+            return None;
+        };
+        let [name] = &path[..] else {
+            return None;
+        };
+        match self.cx.lookup_item_at(module, &name.name, name.span)? {
+            Item::Alias(a) if args.is_empty() => {
+                let a = &self.cx.aliases[a as usize];
+                Some((a.module, &a.decl.ty))
             }
             _ => None,
         }
