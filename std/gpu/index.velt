@@ -37,6 +37,8 @@ export type { GpuType } from "velt/gpu/type";
 export type { GpuField } from "velt/gpu/field";
 /** Where the values of a call lie in one uniform block. */
 export { gpuBlock } from "velt/gpu/block";
+/** The type of an array that a library puts into uniform memory. */
+export { gpuUniformArray } from "velt/gpu/uniform_array";
 /** What `gpuBlock` gives. */
 export type { GpuBlock } from "velt/gpu/block";
 /** One value of a uniform block. */
@@ -62,6 +64,9 @@ export { fract } from "velt/gpu/fract";
 export { Texture2D } from "velt/gpu/texture_2d";
 /** An image a `@gpu` function writes. */
 export { WritableTexture2D } from "velt/gpu/writable_texture_2d";
+/** Several images of one size, that are read or written. */
+export { Texture2DArray } from "velt/gpu/texture_2d_array";
+export { WritableTexture2DArray } from "velt/gpu/writable_texture_2d_array";
 export type { Sampler } from "velt/gpu/sampler";
 /** An image of what is all around, read by a direction. */
 export { TextureCube } from "velt/gpu/texture_cube";

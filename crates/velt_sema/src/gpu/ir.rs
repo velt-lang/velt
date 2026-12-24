@@ -88,6 +88,9 @@ pub(crate) enum Handle {
     Texture2d,
     /// An image of `F32` colours that is only written.
     Writable2d,
+    /// Several of either, of one size.
+    Texture2dArray,
+    Writable2dArray,
     /// Six images of `F32` colours, read by a direction.
     Cube,
     /// An image of depths, an `F32` for each pixel, that is only read.
@@ -375,8 +378,9 @@ pub(crate) enum StmtKind {
     Let(VarId, Option<Expr>),
     /// `place = value`, or `place op= value`.
     Assign(Place, Option<BinOp>, Expr),
-    /// The pixel at a place (`Ints(2)`) of a texture gets a colour (`Vec(4)`).
-    StoreTexel(Buffer, Expr, Expr),
+    /// The pixel at a place (`Ints(2)`) of a texture, and in a layer (`I32`) of an array of them, gets a
+    /// colour (`Vec(4)`).
+    StoreTexel(Buffer, Expr, Option<Expr>, Expr),
     /// A call for what it does.
     Call(FuncId, Vec<Expr>),
     If(Expr, Vec<Stmt>, Vec<Stmt>),
@@ -495,39 +499,52 @@ impl Program {
         }
     }
 
-    /// Does the graphics card's own form of `t` lie in memory as Velt's, at a multiple of 16: a
-    /// vector of four, a matrix of four columns, and a struct that holds one so?
-    pub(crate) fn aligned(&self, t: Ty) -> bool {
+    /// What the place of `t` in memory has to be a multiple of for the graphics card's own form of it,
+    /// whose bytes are Velt's then: 8 or 16 for a vector, 16 for a matrix of four columns, and for a
+    /// struct what one it holds so needs. `None` where that form has other bytes everywhere.
+    fn align(&self, t: Ty) -> Option<u32> {
         match t {
-            Ty::Vec(n) | Ty::Ints(n) | Ty::Mat(n) => n == 4,
+            Ty::Vec(2) | Ty::Ints(2) => Some(8),
+            Ty::Vec(_) | Ty::Ints(_) | Ty::Mat(4) => Some(16),
+            // Its columns of three would lie at multiples of 16.
+            Ty::Mat(_) => None,
             Ty::Struct(s) => {
                 let s = &self.structs[s.0];
-                let mut held = s.fields.iter().zip(&s.numbers);
-                held.any(|((_, t), numbers)| !numbers && self.aligned(*t))
+                let own = s.fields.iter().zip(&s.numbers).filter(|(_, n)| !**n);
+                own.map(|((_, t), _)| self.align(*t).unwrap_or(4)).max()
             }
-            _ => false,
+            _ => Some(4),
         }
     }
 
     /// Has `t` a form of its own for its numbers?
     pub(crate) fn has_numbers(&self, t: Ty) -> bool {
-        matches!(t, Ty::Vec(_) | Ty::Ints(_) | Ty::Mat(_)) || self.aligned(t)
+        match t {
+            Ty::Vec(_) | Ty::Ints(_) | Ty::Mat(_) => true,
+            Ty::Struct(_) => self.align(t).is_some_and(|a| a > 4),
+            _ => false,
+        }
+    }
+
+    /// Is `t` its numbers at `at` in what has `size` bytes, of which an array holds one behind the
+    /// other?
+    fn is_numbers(&self, t: Ty, at: u32, size: u32) -> bool {
+        let fits = |a: u32| at.is_multiple_of(a) && size.is_multiple_of(a);
+        self.has_numbers(t) && !self.align(t).is_some_and(fits)
     }
 
     /// Is an element of type `t` in a buffer its numbers? They lie one behind the other from 0.
     pub(crate) fn in_buffer(&self, t: Ty) -> bool {
-        self.has_numbers(t) && !self.aligned(t)
+        self.is_numbers(t, 0, self.size(t))
     }
 
-    /// For each of `fields` of a struct: is it its numbers there? One that needs a multiple of 16
-    /// is, where it hasn't one, or an array of the struct wouldn't give it one.
+    /// For each of `fields` of a struct: is it its numbers there?
     pub(crate) fn in_struct(&self, fields: &[(String, Ty)]) -> Vec<bool> {
         let size: u32 = fields.iter().map(|(_, t)| self.size(*t)).sum();
         let mut at = 0;
         let mut out = vec![];
         for (_, t) in fields {
-            let fits = self.aligned(*t) && u32::is_multiple_of(at, 16) && size.is_multiple_of(16);
-            out.push(self.has_numbers(*t) && !fits);
+            out.push(self.is_numbers(*t, at, size));
             at += self.size(*t);
         }
         out
@@ -597,8 +614,9 @@ pub(crate) fn visit_stmts(stmts: &[Stmt], v: &mut dyn Visit) {
                 }
                 visit_expr(e, v);
             }
-            StmtKind::StoreTexel(_, at, color) => {
+            StmtKind::StoreTexel(_, at, layer, color) => {
                 visit_expr(at, v);
+                layer.iter().for_each(|e| visit_expr(e, v));
                 visit_expr(color, v);
             }
             StmtKind::Call(_, xs) => xs.iter().for_each(|x| visit_expr(x, v)),

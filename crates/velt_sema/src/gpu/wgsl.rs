@@ -599,9 +599,10 @@ impl Printer<'_> {
                 let op = op.map_or("", op_text);
                 format!("{place} {op}= {}", self.expr(e))
             }
-            StmtKind::StoreTexel(texture, at, color) => {
+            StmtKind::StoreTexel(texture, at, layer, color) => {
                 let texture = self.names.buffer(*texture);
-                format!("textureStore({texture}, {})", self.list([at, color]))
+                let args = std::iter::once(at).chain(layer).chain([color]);
+                format!("textureStore({texture}, {})", self.list(args))
             }
             StmtKind::Call(f, xs) => {
                 format!("{}({})", self.names.item(Item::Func(*f)), self.list(xs))

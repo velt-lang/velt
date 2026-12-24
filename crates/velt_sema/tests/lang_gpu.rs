@@ -142,7 +142,7 @@ fn the_mark_goes_on_a_plain_top_level_function() {
 }
 
 /// The first part of what `gpuCodeOf` takes that is a parameter's (std/gpu/code.velt).
-const FIRST: usize = 10;
+const FIRST: usize = 11;
 
 #[test]
 fn the_index_is_a_marked_u32() {
@@ -213,7 +213,8 @@ fn a_loop_is_split_only_in_the_function_that_is_run() {
     assert_eq!(runs(&codes[0], 1), (vec!["i", "i", "0"], vec!["w1"]));
     assert!(!codes[0].contains("for ("), "{}", codes[0]);
     assert_eq!(runs(&codes[1], 1).0, ["", "", ""]);
-    assert_eq!(runs(&codes[2], 2), (vec!["", "", ""], vec!["w0", ""]));
+    // `l`: it asks for the array's length.
+    assert_eq!(runs(&codes[2], 2), (vec!["", "", ""], vec!["wl0", ""]));
     assert_eq!(codes[2].matches("for (").count(), 2, "{}", codes[2]);
 }
 
