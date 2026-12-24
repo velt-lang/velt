@@ -165,6 +165,7 @@ mod loop_element;
 mod lower_profile;
 mod moved_args;
 mod native_threads;
+mod never_args;
 mod never_operand;
 mod never_receiver;
 mod ptr_memory;
