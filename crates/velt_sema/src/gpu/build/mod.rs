@@ -548,6 +548,7 @@ impl<'c, 'm> Builder<'c, 'm> {
             | Expr::Make(_, xs)
             | Expr::Vec(_, xs)
             | Expr::Ints(_, xs)
+            | Expr::Bools(_, xs)
             | Expr::Texture(.., xs)
             | Expr::Mat(_, xs) => xs.iter().all(|x| self.stays(x)),
             Expr::Elem(Array::Const(_), i) => self.stays(i),

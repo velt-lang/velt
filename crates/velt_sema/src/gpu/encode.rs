@@ -148,7 +148,11 @@ fn ty_name(t: Ty) -> &'static str {
         Ty::Vec(2) => "vec2<f32>",
         Ty::Vec(3) => "vec3<f32>",
         Ty::Vec(_) => "vec4<f32>",
-        Ty::Ints(_) => "vec2<i32>",
+        Ty::Ints(2) => "vec2<i32>",
+        Ty::Ints(3) => "vec3<i32>",
+        Ty::Ints(_) => "vec4<i32>",
+        // Lies in no memory, and no marked function `gpuCode` takes has one.
+        Ty::Bools(_) => "",
         Ty::Mat(3) => "mat3x3<f32>",
         Ty::Mat(_) => "mat4x4<f32>",
     }
@@ -191,7 +195,7 @@ fn describe(t: Ty, numbers: bool, program: &Program, names: &ProgramNames, out: 
             let parts = ["x", "y", "z", "w"].into_iter().take(n.into());
             parts.map(|f| (f, Ty::I32, false)).collect()
         }
-        _ => return,
+        Ty::F32 | Ty::I32 | Ty::U32 | Ty::Bool | Ty::Bools(_) => return,
     };
     let lies = match numbers {
         true => names.item(Item::Memory(t)),

@@ -79,13 +79,13 @@ function numberIn(made: Made, type: GpuType, name: string): string {
 
 /**
  * Adds a member for each number of a struct, vector or matrix, `<name>_0` and so on, and for four in
- * a row that are a `vec4<f32>` one of that type. Gives the text that makes the value of them, called
+ * a row that are a `vec4<f32>` or `vec4<i32>` one of that type. Gives the text that makes the value of them, called
  * `as` there. A struct as one member would begin at a multiple of 16 and leave gaps, which Velt's
  * memory doesn't have.
  */
 function partsIn(made: Made, type: GpuType, as: string): string {
   const next = (): string => `${made.name}_${made.members.length - made.first}`;
-  if (as == "vec4<f32>" && type.stored == as) {
+  if (as.startsWith("vec4<") && type.stored == as) {
     return memberIn(made, as, next());
   }
   // A matrix, `mat3x3<f32>`, is made of vectors; in a struct each field is what it is in memory.

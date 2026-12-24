@@ -122,6 +122,7 @@ pub(crate) fn check<'m>(cx: &mut Ctx<'m>, from: u32) {
     cx.gpu.vectors = crate::gpu::vector_roles(cx);
     cx.gpu.matrices = crate::gpu::matrix_roles(cx);
     cx.gpu.ints = crate::gpu::ints_roles(cx);
+    cx.gpu.masks = crate::gpu::mask_roles(cx);
     cx.gpu.handles = crate::gpu::handle_roles(cx);
     for i in from as usize..cx.info.len() {
         let d = DefId(i as u32);

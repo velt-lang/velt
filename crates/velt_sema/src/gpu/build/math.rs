@@ -6,7 +6,7 @@
 //! the compiler, a hook (`min`, `sin`, `exp`, …), or the `number` function converted back:
 //! `Math.atan(x as number) as f32`, where no `f64` need be.
 
-use velt_common::{std_hook, Span};
+use velt_common::{std_hook, std_item, Span};
 
 use super::{Builder, Reported, Val, R};
 use crate::defs::DefInfo;
@@ -237,6 +237,7 @@ impl Builder<'_, '_> {
     /// The hooks of `Math`'s functions of `f32`s: `None` when `d` is none of them.
     pub(super) fn math_hook(&mut self, d: DefId, args: &[hir::Expr], span: Span) -> Option<R<Val>> {
         let f = match self.cx.try_fn(d).map(|f| f.name.as_str()) {
+            Some(std_item!(gpu_fract, "fract")) => Builtin::Fract,
             Some(std_hook!(math_min_f32)) => Builtin::Min,
             Some(std_hook!(math_max_f32)) => Builtin::Max,
             Some(std_hook!(math_sign_f32)) => Builtin::Sign,
