@@ -1,0 +1,27 @@
+// check: no leaks
+// Rings through a field of `Map` or `null`, which is one pointer, null for none: the trace glue of
+// its class follows it. The program has the cycle collector for this link alone, which frees the
+// rings while the program runs (#3119). The count of disposes shows it on targets without a leak
+// check too. Node runs no dispose at a collection: there is no Node twin.
+let gone = 0;
+
+class Node {
+  named: Map<string, Node> | null = null;
+  [Symbol.dispose](): void {
+    gone++;
+  }
+}
+
+function ring(): void {
+  const a = new Node();
+  const b = new Node();
+  a.named = new Map([["b", b]]);
+  b.named = new Map([["a", a]]);
+}
+
+function main() {
+  for (let i = 0; i < 5000; i++) {
+    ring();
+  }
+  console.log(gone >= 4000);
+}
