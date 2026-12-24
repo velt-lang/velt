@@ -30,7 +30,9 @@ impl FnCx<'_, '_> {
         }
         // Rethrowing a `catch` variable whose `try` cannot throw throws nothing.
         if h.ty != self.cx.ty.never {
-            self.throw_src(ThrowSrc::Direct(h.ty, span));
+            if let Some(t) = self.beyond_faults(e, h.ty, span) {
+                self.throw_src(ThrowSrc::Direct(t, span));
+            }
         }
         self.rethrown_srcs(&h);
         self.mk(H::Throw(Box::new(h)), self.cx.ty.never, span)
@@ -77,13 +79,14 @@ impl FnCx<'_, '_> {
         // A conversion out of `any` that may fail raises its `TypeError` the same way (#4712).
         let faulted = frozen || self.f.cast_faults != casts;
         let plain = |cx: &mut Self| {
-            let closures = super::catch_any::plain_try(
+            let closures = super::plain_try::plain_try(
                 &b,
                 outer,
                 cx.cx.ty.never,
                 fault_defs.as_deref(),
                 cx.f.json_calls != json_calls,
                 &|l| cx.late_local(l),
+                &|t| cx.rethrows_fault(t),
             );
             closures.is_some_and(|ds| ds.into_iter().all(|d| cx.keeps_outer(d)))
         };
@@ -103,8 +106,9 @@ impl FnCx<'_, '_> {
             catch.is_some() && self.f.using_tries.contains(&span) && self.catches_nothing(&srcs);
         let c = match catch.filter(|_| !dead) {
             Some((pat, blk)) => {
-                // Only a call through `any` or a runtime fault widens a typed `catch` (#4690).
-                let widens = called_any || faulted;
+                // Only an operation on an `any` or a runtime fault widens a typed `catch`
+                // (#4690), not a member read that may meet a view of a nothing.
+                let widens = called_any || read_any || faulted;
                 let calls = (calls_any, widens, self.f.json_calls != json_calls);
                 Some(self.catch_clause(srcs, pat.as_ref(), blk, calls, span))
             }
@@ -124,7 +128,7 @@ impl FnCx<'_, '_> {
 
     /// `catch (e) { ... }`: `e` has the union of what `srcs` throw. A binding-less `catch`
     /// still gets a local when something is caught (lowering stores the error there). `widens`: the
-    /// `try` calls through `any` or faults; `json`: it calls `JSON.stringify`.
+    /// `try` calls through `any`, reads or writes a member of one, or faults; `json`: it calls `JSON.stringify`.
     fn catch_clause(
         &mut self,
         srcs: Vec<ThrowSrc>,
@@ -137,20 +141,23 @@ impl FnCx<'_, '_> {
             let caught = &mut self.cx.unit_sums.caught;
             caught.entry(d).or_default().extend(srcs.iter().cloned());
         }
-        let ety = self.catch_type(srcs.clone(), span);
+        let thrown = self.catch_type(srcs.clone(), span);
         let calls = (calls_any, widens, json);
-        let ety = self.not_fn_catch_type(ety, calls, pat, blk, &srcs, span);
+        let ety = self.not_fn_catch_type(thrown, calls, pat, blk, &srcs, span);
+        let fault = ety != thrown;
         let ety = self.proxy_call_catch_type(ety, &srcs, calls_any);
-        self.handler(srcs, pat, blk, ety, span)
+        self.handler(srcs, pat, blk, (ety, fault), span)
     }
 
     /// A `catch` clause's variable `pat` of type `ety` declared, and its body `blk` checked.
+    /// `fault`: the type holds a `TypeError` that nothing the `try` throws has
+    /// (`FnFrame::fault_catch`).
     pub(super) fn handler(
         &mut self,
         srcs: Vec<ThrowSrc>,
         pat: Option<&ast::Pattern>,
         blk: &ast::Block,
-        ety: TyId,
+        (ety, fault): (TyId, bool),
         span: Span,
     ) -> (Option<LocalId>, hir::Block) {
         self.push_scope_until(blk.span.hi);
@@ -164,6 +171,10 @@ impl FnCx<'_, '_> {
                     && (self.cx.any_calls_flagged() || self.cx.fn_sites.any_now.live)
                 {
                     self.f.any_caught.push(l);
+                }
+                let user = !self.cx.scopes[self.module].is_std;
+                if fault && user && self.cx.dynamic(ety).is_none() {
+                    self.f.fault_catch.push(l);
                 }
                 Some(l)
             }

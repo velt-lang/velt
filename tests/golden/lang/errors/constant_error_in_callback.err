@@ -1,0 +1,1 @@
+constant_error_in_callback.velt:3:7: error: type annotation needed for `steps`: a closure in its initializer uses it through `step`

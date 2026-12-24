@@ -691,6 +691,9 @@ fn live_types_of(cx: &mut Ctx, mut todo: Vec<TyId>, mut adts: Vec<DefId>) {
             };
             cx.lazy.live.present |= bit;
             todo.extend(crate::types::contents(&kind));
+            if cx.lazy.live.makes_proxies {
+                todo.extend(cx.union_members(t).into_iter().flatten());
+            }
             if let TyKind::Adt(d, args) = kind {
                 if !cx.lazy.live.ref_atomic && roots::ref_atomic(cx, d, &args) {
                     cx.lazy.live.ref_atomic = true;
