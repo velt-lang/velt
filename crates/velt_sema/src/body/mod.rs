@@ -140,6 +140,7 @@ pub(crate) mod places;
 mod predicate_covers;
 mod predicate_unrelated;
 mod predicates;
+mod primitive_tests;
 mod property_pattern;
 pub(crate) mod pure_hooks;
 pub(crate) mod pure_identity;
