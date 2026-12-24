@@ -202,6 +202,22 @@ describe("Blob, File and FormData", () => {
     ]);
   });
 
+  it("keeps a part's name, file name and type inside their header", async () => {
+    // As undici: CR, LF and `"` in a name are escaped, and such a type is no type.
+    const fd = new FormData();
+    const end = '"\r\nx-added: 1\r\n\r\nadded';
+    fd.append(`a${end}`, "1");
+    fd.append("f", new Blob(["2"], { type: `text/plain${end}` }), `b${end}`);
+    const r = new Response(fd);
+    const boundary = (r.headers.get("content-type") ?? "").slice(30);
+    const escaped = "%22%0D%0Ax-added: 1%0D%0A%0D%0Aadded";
+    expect((await r.text()).replaceAll(boundary, "BOUNDARY")).toBe(
+      `--BOUNDARY\r\nContent-Disposition: form-data; name="a${escaped}"\r\n\r\n1\r\n` +
+        `--BOUNDARY\r\nContent-Disposition: form-data; name="f"; filename="b${escaped}"\r\nContent-Type: application/octet-stream\r\n\r\n2\r\n` +
+        "--BOUNDARY--\r\n",
+    );
+  });
+
   it("reads a urlencoded body as a form, and refuses another type", async () => {
     const u = await new Response("x=1&y=%20", {
       headers: { "content-type": "application/x-www-form-urlencoded" },
