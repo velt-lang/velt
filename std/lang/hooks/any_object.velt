@@ -243,7 +243,7 @@ export function anyCtorName(v: any): string {
     // `Function`, `AsyncFunction` or `GeneratorFunction`: a function value doesn't say which.
     panic("TypeError: `constructor` of a function through `any` is not supported yet (#926)");
   }
-  return "Object";
+  return anyIsPromise(v) ? "Promise" : "Object";
 }
 
 /** `v.constructor.name` of an `any` holding an instance of class `name`, whose constructor Velt doesn't name. */
