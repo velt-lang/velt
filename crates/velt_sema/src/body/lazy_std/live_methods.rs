@@ -14,7 +14,7 @@
 //!   [`BY_NAME`] adds the names sema's own desugarings call (the iteration and thenable
 //!   protocols, `valueOf`, `compareTo`);
 //! - getters and setters, which glue reads by name (forwarders of interfaces, absent fields,
-//!   reflection), but an error's `cause` only in a program that names one;
+//!   reflection);
 //! - the methods of an implementation (`Callee::Dyn`, `ParamMethod`, the tables of interface
 //!   values): live by [`super::impls::live_impls`] once the interface is, and kept here as well;
 //! - what sema makes for the class (adapters, the members `any` reads, forwarders), which has a
@@ -136,7 +136,8 @@ pub(super) fn open_methods(cx: &mut Ctx) {
     let adts: Vec<DefId> = cx.lazy.live.adts.iter().copied().collect();
     for d in adts {
         for m in with_class(cx, d) {
-            if !cx.lazy.live.live.contains(&m) && loaded_for(cx, m, Some(d)) {
+            let unseen = crate::std_known::unseen(cx, m);
+            if !cx.lazy.live.live.contains(&m) && loaded_for(cx, m, Some(d)) && !unseen {
                 mark(cx, m);
             }
         }
@@ -150,16 +151,6 @@ fn every_method(cx: &Ctx) -> bool {
     *ALL.get_or_init(|| std::env::var_os("VELT_LIVE_ALL_METHODS").is_some_and(|v| v != "0"))
         || cx.any.as_ref().is_some_and(|a| a.members)
         || crate::any::accessor_literals_dynamic(cx)
-}
-
-/// Noted (`Live::std_noted`) in a program that names a `cause`.
-const CAUSE_NAMED: &str = "causeNamed";
-
-/// Notes whether the program names a `cause`, as the walk's roots are found.
-pub(super) fn note_cause(cx: &mut Ctx) {
-    if crate::names_cause::names_cause(cx) {
-        cx.lazy.live.std_noted.insert(CAUSE_NAMED.to_string());
-    }
 }
 
 /// Bring the methods of the implementations up to date ([`named_only`]).
@@ -181,12 +172,6 @@ fn named_only(cx: &Ctx, owner: DefId, m: DefId) -> bool {
     let Some(DefInfo::Fn(f)) = cx.info.get(m.0 as usize) else {
         return false;
     };
-    if crate::names_cause::is_accessor(cx, owner, m) {
-        // An error's `cause` in a program that names none (`crate::names_cause`): `unknown`
-        // makes std's code for dynamic values live, in every program that throws.
-        return !cx.lazy.live.std_noted.contains(CAUSE_NAMED)
-            && !cx.vtable_of(owner).is_some_and(|v| v.contains(&m));
-    }
     if !matches!(f.kind, FnKind::Method | FnKind::Static) || f.is_getter || f.owner != Some(owner) {
         return false;
     }

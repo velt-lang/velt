@@ -1,0 +1,23 @@
+// An object of functions given to a method that takes it at `never`, written through an `any` and
+// spread there: the spread gives one of its two types another definition, and it is still the one
+// object.
+interface Arms<T> {
+  idle?: () => string;
+  ready?: (v: T) => string;
+  hits?: number;
+}
+
+interface Match<T> {
+  run(arms: Arms<T>): string;
+}
+
+const COUNT: Match<never> = {
+  run(arms) {
+    (arms as any).hits = 3;
+    const copy = { ...arms };
+    return String(copy.hits) + (copy.idle ? copy.idle() : "");
+  },
+};
+const text: Match<string> = COUNT;
+const arms: Arms<string> = { idle: () => " idle", ready: (v) => v.toUpperCase() };
+console.log(text.run(arms), arms.hits);

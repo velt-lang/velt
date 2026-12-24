@@ -139,6 +139,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 }
             }
         }
+        if lw.copies_captures(def) {
+            lw.cycle_safepoint_copying();
+        }
         let mut vals = vec![];
         for (k, (p, inc)) in f.params.iter().zip(incoming).enumerate() {
             if let Some((rk, v)) = &rest_val {
@@ -158,6 +161,19 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let s = lw.temp(Ty::Agg(info.state));
         lw.init_state(&info, &Place::local(s), vals);
         (lw, params, info, s, out)
+    }
+
+    /// Does a call of async closure `def` copy an object it captured ([`take_capture`](Self::take_capture)'s
+    /// last case)?
+    fn copies_captures(&mut self, def: DefId) -> bool {
+        let f = self.cx.fn_def(def);
+        if f.is_generator || !velt_sema::transfer_starts::copies_captures(f) {
+            return false;
+        }
+        f.captures.iter().any(|c| {
+            let ty = self.sub(f.body.locals[c.inner.0 as usize].ty);
+            matches!(c.mode, PassMode::Owned) && self.cx.needs_drop(ty)
+        })
     }
 
     /// Capture `k` of async or generator closure `def`, taken from the environment for the

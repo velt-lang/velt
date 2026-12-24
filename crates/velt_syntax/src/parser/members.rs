@@ -189,7 +189,6 @@ impl<'a> Parser<'a> {
             if mods.is_abstract {
                 return self.abstract_property(lo, name, &mods);
             }
-            self.override_field = mods.is_override.then_some(name.span);
             return Ok(Member::Field(self.parse_field_rest(lo, name, &mods)?));
         }
         if mods.readonly {
@@ -202,10 +201,12 @@ impl<'a> Parser<'a> {
             );
         }
         self.decorated_params = true;
+        self.setter_param = mods.is_setter;
         // `this` of a static method is the class itself.
         let class = self.class_type.take_if(|_| mods.is_static);
         let sig = self.parse_sig_rest(lo, name, mods.is_async, star.is_some());
         self.class_type = class.or(self.class_type.take());
+        self.setter_param = false;
         let mut sig = sig?;
         if optional && !self.at(Tok::LBrace) {
             return self.optional_method(lo, sig, &mods);
@@ -219,7 +220,7 @@ impl<'a> Parser<'a> {
         if self.at(Tok::Semi) || (!self.at(Tok::LBrace) && self.line_break_before()) {
             return self.method_overload(sig, &mods);
         }
-        let body = self.parse_body_of(false)?;
+        let body = self.parse_member_body(false)?;
         Ok(Member::Method(Method {
             decl: FnDecl {
                 sig,
@@ -383,10 +384,9 @@ impl<'a> Parser<'a> {
             self.error_expected(if optional { "`:`" } else { "`:` or `(`" });
             return Err(Fail);
         }
-        // `override x: T`: the base class's `x` is found by its name with or without the word.
-        if mods.is_async || mods.is_getter || mods.is_setter || mods.is_unsafe {
+        if mods.is_async || mods.is_override || mods.is_getter || mods.is_setter || mods.is_unsafe {
             self.error(
-                "`async`, `get`, `set` and `unsafe` are not allowed on fields",
+                "`async`, `override`, `get`, `set` and `unsafe` are not allowed on fields",
                 name.span,
             );
         }
@@ -494,7 +494,7 @@ impl<'a> Parser<'a> {
             this_param: None,
             span: self.span_from(lo),
         };
-        let mut body = self.parse_body_of(true)?;
+        let mut body = self.parse_member_body(true)?;
         self.store_param_props(&mut body, &fields);
         Ok((
             FnDecl {
@@ -560,9 +560,9 @@ impl<'a> Parser<'a> {
             if let Some(default) = &field.default {
                 self.error("interface fields cannot have a default value", default.span);
             }
-            if mods.is_private || mods.is_static || mods.is_override {
+            if mods.is_private || mods.is_static {
                 self.error(
-                    "interface fields cannot be `private`, `static` or `override`",
+                    "interface fields cannot be `private` or `static`",
                     field.name.span,
                 );
             }
