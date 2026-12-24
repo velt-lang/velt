@@ -44,6 +44,7 @@ import * as micro from "./sched_micro";
 import * as mod from "./sched_module";
 import * as node from "./sched_node";
 import * as al from "./sched_share_alias";
+import * as dr from "./sched_node_drop";
 import * as sd from "./sched_share_drop";
 import * as nc from "./sched_node_catch";
 import * as wn from "./sched_node_woken";
@@ -233,6 +234,7 @@ export function schedDetach(f: usize, qdrop: usize): void {
     fg.start(f, qdrop, false);
   } else {
     const c = m.ld(e + nc.E_CATCHING) & ~1;
+    dr.runsOn(node.nodeOf(f), cur);
     node.start(cur, f, qdrop, false, fnAddress(node.nodePoll), c);
   }
   node.nodeDrop(f);
