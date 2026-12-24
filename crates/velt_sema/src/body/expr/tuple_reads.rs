@@ -64,16 +64,23 @@ impl FnCx<'_, '_> {
         index: &ast::Expr,
         span: Span,
     ) -> Result<hir::Expr, hir::Expr> {
-        let number = (self.trial_type(index)).is_some_and(|t| {
-            let t = self.cx.widened(t);
-            self.cx.ty.is_numeric(t)
-        });
-        let Some(elem) = self.tuple_elem(obj.ty, span).filter(|_| number) else {
+        let Some(elem) = self.tuple_elem(obj.ty, span) else {
             return Err(obj);
         };
         let obj = self.share_if_place(obj);
+        // Checked once: an index in an index (`t[t[i]]`) would double the work at each level.
+        let i = self.expr(index, None, Want::Borrow);
+        let t = self.cx.widened(i.ty);
+        if !self.cx.ty.is_numeric(t) {
+            if !self.cx.ty.has_error(t) {
+                self.cx.err(
+                    "a tuple's index must be a number within the tuple's length",
+                    index.span,
+                );
+            }
+            return Ok(self.error_expr(span));
+        }
         Ok(self.with_temp("<tuple>", obj, span, span, |s, t| {
-            let i = s.expr(index, None, Want::Borrow);
             s.with_temp("<index>", i, index.span, span, |s, i| {
                 let int = |k: usize| {
                     let value = k as u128;

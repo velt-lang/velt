@@ -68,3 +68,46 @@ console.log(width(rows));
 for (const [key, value] of Object.entries({ a: 1, b: 2 })) {
   console.log(key + value);
 }
+
+// The loop as any other: `continue`, `break`, labels, closures over each element, a tuple made
+// where it is read, an index in an index.
+outer: for (const a of [1, 2, 3] as [number, number, number]) {
+  for (const b of ["x", a] as [string, number]) {
+    if (b === 2) {
+      continue outer;
+    }
+    if (a === 3) {
+      break outer;
+    }
+    console.log(a, b);
+  }
+}
+const later: (() => string | number)[] = [];
+for (const x of pair) {
+  later.push(() => x);
+}
+for (let n of dotted()) {
+  n += 1;
+  console.log(n);
+}
+function dotted(): [number, number] {
+  return [7, 8];
+}
+console.log(later.map((f) => f()));
+const order: [number, number, number] = [2, 0, 1];
+let steps = 0;
+const step = (i: number) => (steps++, i);
+console.log(order[order[order[0]]], order[step(order[step(1)])], steps);
+const row: [string, [number, number]][] = [["r", [1, 2]]];
+for (const [name, cells] of row) {
+  for (const c of cells) {
+    console.log(name + c);
+  }
+}
+const mixed_wait: [Promise<number>, number] = [Promise.resolve(1), 2];
+for await (const x of mixed_wait) {
+  console.log(x + 1);
+}
+for (const p of [Promise.resolve("p"), Promise.resolve(5)] as [Promise<string>, Promise<number>]) {
+  console.log(await p);
+}

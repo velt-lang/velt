@@ -382,7 +382,7 @@ impl FnCx<'_, '_> {
     }
 
     #[allow(clippy::too_many_arguments)] // one parameter per part of the `for (...)` header
-    fn for_loop(
+    pub(super) fn for_loop(
         &mut self,
         init: Option<&ast::Stmt>,
         cond: Option<&ast::Expr>,
@@ -461,7 +461,6 @@ impl FnCx<'_, '_> {
         let it = self.widen_str_literals(it);
         // `for (const x of xs)` over a `number[] | string[]` (#5142).
         let it = self.array_union_read(it, crate::body::Want::Borrow, iter.span);
-        let it = self.tuple_as_elements(it);
         // `for (const x of s)` over a `shared<T>`: the value inside (#36), whatever it iterates
         // (an array, a string, a `Map`, a `Set`, a typed array).
         let it = match *self.cx.ty.kind(it.ty) {
@@ -480,6 +479,9 @@ impl FnCx<'_, '_> {
     pub(super) fn for_of(&mut self, it: hir::Expr, p: ForOfParts<'_>, out: &mut Vec<hir::Stmt>) {
         if !p.await_each && self.cx.dynamic(it.ty) == Some(crate::any::Dynamic::Any) {
             return self.for_of_any(it, p, out);
+        }
+        if self.tuple_elem(it.ty, p.iter_span).is_some() {
+            return self.for_of_tuple(it, p, out);
         }
         let mut it = self.array_bound_value(it, false).unwrap_or_else(|it| it);
         if self.is_iterable(it.ty) {

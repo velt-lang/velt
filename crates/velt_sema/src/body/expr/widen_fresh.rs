@@ -239,14 +239,11 @@ impl FnCx<'_, '_> {
         let to = self.cx.ty.array_elem(exp);
         let to = to.or_else(|| self.cx.iterable_elem(exp))?;
         let from = self.cx.ty.array_elem(h.ty)?;
-        // A row of `[["h", 3600], ["m", 60]] as const` for a `readonly [string, number]`.
-        let row = matches!(self.cx.ty.kind(from), TyKind::Tuple(_)) && self.is_as_const_rows(h);
-        let literal = self.cx.union_members(from).is_some() || self.cx.lit_value(from).is_some();
         let copies = from != to
             && !is_fresh(h)
-            && (row || literal)
+            && (self.cx.union_members(from).is_some() || self.cx.lit_value(from).is_some())
             && self.cx.is_copy(from)
-            && (self.converts_to(from, to) || row && self.widens(from, to));
+            && self.converts_to(from, to);
         copies.then_some(to)
     }
 
