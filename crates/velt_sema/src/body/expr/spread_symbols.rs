@@ -111,6 +111,7 @@ impl FnCx<'_, '_> {
         if !self.uses_proxy() {
             return false;
         }
+        let symbols = self.cx.symbol_members();
         let Some(any) = self.any_ty() else {
             return false;
         };
@@ -137,113 +138,34 @@ impl FnCx<'_, '_> {
             kind: S::Expr(call.emit(self, unit, span)),
             span,
         });
+        let symbol = self.cx.ty.intern(TyKind::Symbol);
         let r = self.mk(H::Local(t, UseMode::Borrow), rty, span);
         let from = self.mk(H::Local(o, UseMode::Borrow), any, span);
         let call = hooks::spread_any_source(ty::Record::of(r), ty::Any::of(from));
-        let source = hir::Stmt {
+        let mut asked = vec![hir::Stmt {
             kind: S::Expr(call.emit(self, unit, span)),
             span,
-        };
-        let mut copy = |lw: &mut Self, name: hir::Expr, key: hir::Expr| {
-            let r = lw.mk(H::Local(t, UseMode::Borrow), rty, span);
-            let from = lw.mk(H::Local(o, UseMode::Borrow), any, span);
-            let (name, key) = (ty::Str::of(name), ty::Symbol::of(key));
-            let call = hooks::spread_any_sym(ty::Record::of(r), ty::Any::of(from), name, key);
-            call.emit(lw, unit, span)
-        };
-        self.copy_symbol_members((o, any), vec![source], &[], &mut copy, stmts);
+        }];
+        for (name, key) in symbols.iter() {
+            let r = self.mk(H::Local(t, UseMode::Borrow), rty, span);
+            let from = self.mk(H::Local(o, UseMode::Borrow), any, span);
+            let named = self.mk(H::Lit(hir::Lit::Str(name.clone())), self.cx.ty.str_, span);
+            let key = self.mk(H::Global(*key), symbol, span);
+            let call = hooks::spread_any_sym(
+                ty::Record::of(r),
+                ty::Any::of(from),
+                ty::Str::of(named),
+                ty::Symbol::of(key),
+            );
+            let call = hir::Stmt {
+                kind: S::Expr(call.emit(self, unit, span)),
+                span,
+            };
+            asked.push(self.if_symbol_field((o, any), name, vec![call], span));
+        }
+        stmts.push(self.if_symbol_field((o, any), "", asked, span));
         self.note_dyn_members();
         true
-    }
-
-    /// The members of the object in temporary `o` that the program's symbols name, but for those named
-    /// in `taken`, each copied by the call `copy` makes of its name and its symbol; and those of the
-    /// target of a proxy in `o` that lists its target's keys. `first`: what comes before them.
-    fn copy_symbol_members(
-        &mut self,
-        (o, any): (hir::LocalId, hir::TyId),
-        first: Vec<hir::Stmt>,
-        taken: &[String],
-        copy: &mut dyn FnMut(&mut Self, hir::Expr, hir::Expr) -> hir::Expr,
-        stmts: &mut Vec<hir::Stmt>,
-    ) {
-        let symbols = self.cx.symbol_members();
-        let span = self.f.locals[o.0 as usize].span;
-        let symbol = self.cx.ty.intern(TyKind::Symbol);
-        let mut asked = |lw: &mut Self, of: hir::LocalId, mut out: Vec<hir::Stmt>| {
-            for (name, key) in symbols.iter().filter(|(n, _)| !taken.contains(n)) {
-                let named = lw.mk(H::Lit(hir::Lit::Str(name.clone())), lw.cx.ty.str_, span);
-                let key = lw.mk(H::Global(*key), symbol, span);
-                let kind = S::Expr(copy(lw, named, key));
-                out.push(lw.if_symbol_field((of, any), name, vec![hir::Stmt { kind, span }], span));
-            }
-            lw.if_symbol_field((of, any), "", out, span)
-        };
-        let own = asked(self, o, first);
-        stmts.push(own);
-        if symbols.is_empty() || !self.constructs_proxies() {
-            return;
-        }
-        let from = self.mk(H::Local(o, UseMode::Borrow), any, span);
-        let target = hooks::proxy_symbol_holder(ty::Any::of(from)).emit(self, any, span);
-        let of = self.new_local("<spread>", any, false, span, LocalKind::Temp);
-        stmts.push(hir::Stmt {
-            kind: S::Let {
-                local: of,
-                init: Some(target),
-            },
-            span,
-        });
-        let targets = asked(self, of, vec![]);
-        stmts.push(targets);
-    }
-
-    /// `rest` (the hook `restAnyProxy`'s object) of a pattern on the `any` in `tmp`, with the members
-    /// the program's symbols name, but for those the pattern took, whose names are `taken`
-    /// (`body::REST_SYMBOLS`).
-    pub(super) fn rest_symbols(
-        &mut self,
-        (rest, tmp): (&ast::Expr, &ast::Expr),
-        taken: &[ast::Expr],
-        span: Span,
-    ) -> hir::Expr {
-        let rest = self.expr(rest, None, crate::body::Want::Move);
-        let Some(any) = self.any_ty() else {
-            return rest;
-        };
-        let taken: Vec<String> = (taken.iter())
-            .filter_map(|t| match &t.kind {
-                ast::ExprKind::Lit(ast::Lit::Str(name)) => Some(name.to_string()),
-                _ => None,
-            })
-            .collect();
-        let from = self.expr(tmp, Some(any), crate::body::Want::Move);
-        let from = self.coerce(from, any);
-        let mut stmts = vec![];
-        let mut hold = |lw: &mut Self, init: hir::Expr| {
-            let l = lw.new_local("<spread>", any, false, span, LocalKind::Temp);
-            stmts.push(hir::Stmt {
-                kind: S::Let {
-                    local: l,
-                    init: Some(init),
-                },
-                span,
-            });
-            l
-        };
-        let (o, r) = (hold(self, from), hold(self, rest));
-        let unit = self.cx.ty.unit;
-        let mut copy = |lw: &mut Self, name: hir::Expr, key: hir::Expr| {
-            let rest = lw.mk(H::Local(r, UseMode::Borrow), any, span);
-            let from = lw.mk(H::Local(o, UseMode::Borrow), any, span);
-            let (name, key) = (ty::Str::of(name), ty::Symbol::of(key));
-            let call = hooks::rest_any_sym(ty::Any::of(rest), ty::Any::of(from), name, key);
-            call.emit(lw, unit, span)
-        };
-        self.copy_symbol_members((o, any), vec![], &taken, &mut copy, &mut stmts);
-        self.note_dyn_members();
-        let value = self.mk(H::Local(r, UseMode::Move), any, span);
-        self.with_lets(stmts, value)
     }
 
     /// `then`, where the object in temporary `o` may have a field named by the symbol key name

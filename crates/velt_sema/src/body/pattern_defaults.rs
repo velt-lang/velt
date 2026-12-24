@@ -624,10 +624,6 @@ fn call(callee: Expr, args: Vec<Expr>) -> Expr {
 /// source; sema checks the call as `FnCx::undefined_or`.
 pub(crate) const UNDEFINED_OR: &str = "#undefined_or";
 
-/// The callee of the rest of a pattern on an `any`, in a program that loads `Proxy`: `(rest, value,
-/// taken…)`, the hook's object with the members symbols name (`expr/spread_symbols.rs`).
-pub(crate) const REST_SYMBOLS: &str = "#rest_symbols";
-
 /// A destructuring default: `#undefined_or(lhs, rhs)`; `lhs` itself for a default of
 /// `undefined` (a destructuring assignment binds its places so, `assign_pattern.rs`).
 fn nullish(lhs: Expr, rhs: Expr) -> Expr {
