@@ -117,6 +117,8 @@ pub(crate) struct Assumed {
     pub(crate) frozen: Vec<String>,
     /// The record conversions found to be views (`object_copies::record_views`).
     pub(crate) record_views: Vec<velt_common::Span>,
+    /// The literals with a spread that have a type of their own (`object_copies::left_out`).
+    pub(crate) left_out: crate::object_copies::left_out::Apart,
     /// The keys of the interfaces the rounds before found made, the rounds that marked them, and
     /// whether those gave up (`crate::never_made`).
     pub(crate) made_ifaces: Vec<String>,
@@ -762,7 +764,7 @@ fn may_view(cx: &Ctx, conversions: &[TyId], into_any: &[(TyId, TyId)]) -> bool {
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     Assumed {
-        frozen, record_views, made_ifaces, made_rounds, made_off, kept_literals, literal_unions, field_types,
+        frozen, record_views, left_out, made_ifaces, made_rounds, made_off, kept_literals, literal_unions, field_types,
         constructs, defs, record_conversion, tasks, hooks, module_state, promises, host_text, views, no_views,
     }
 }
