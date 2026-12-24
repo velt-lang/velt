@@ -1,0 +1,50 @@
+// velt/lang/record (internal): a read, a write and a `delete` of a string key through `any` on a
+// record, in a program that can define properties on records (velt_vir `any_record.rs`,
+// `any_set.rs`, `any_delete.rs`): the accessor `Object.defineProperty` defined for the key, which the
+// record's plain methods don't look for (`in` does: `[RECORD_IN_ANY]`). Loaded by
+// std/prelude/global/record_defined.velt.
+
+import {
+  RECORD_ACCESSOR,
+  RECORD_DELETE_KEYED,
+  RECORD_GET_KEYED,
+  RECORD_SET_KEYED,
+  RECORD_SPREAD_TAKES,
+} from "velt/lang/hooks/keys";
+import { cold, inline } from "velt/lang/intrinsics/decorators";
+import "velt/lang/record/spread_takes";
+import "velt/lang/record/symbols";
+
+/**
+ * Has the record any property `Object.defineProperty` defined? The functions below are for one that
+ * has: the others are read and written as in a program that defines none.
+ */
+@inline("always")
+export function recordDefines<V>(r: Record<string, V>): bool {
+  return !r[RECORD_SPREAD_TAKES]();
+}
+
+/** `r.k` of an `any` holding the record `r` (`undefined` for a key it lacks). */
+@cold
+export function recordDefinedGet<V>(r: Record<string, V>, key: string): any {
+  return r[RECORD_GET_KEYED](key);
+}
+
+/** `r.k = value` of an `any` holding the record `r`. */
+@cold
+export function recordDefinedSet<V>(r: Record<string, V>, key: string, value: any): void {
+  r[RECORD_SET_KEYED](key, value as V);
+}
+
+/**
+ * `delete r.k` of an `any` holding the record `r`: false for a property that is not configurable,
+ * for which the caller reports Node's `TypeError`.
+ */
+@cold
+export function recordDefinedDelete<V>(r: Record<string, V>, key: string): bool {
+  const a = r[RECORD_ACCESSOR](key);
+  if (a != null && !a[2]) {
+    return false;
+  }
+  return r[RECORD_DELETE_KEYED](key);
+}
