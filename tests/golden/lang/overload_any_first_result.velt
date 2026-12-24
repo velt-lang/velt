@@ -1,0 +1,108 @@
+// The result of an overloaded function called with an `any` (#5817), used where only the type of the
+// first signature's result fits: spread into a typed array, taken apart with a `...rest`, stored in a
+// nullable variable, awaited, passed to `Promise.all` and `Promise.race`. Any other value is what the
+// implementation gave. The promises settle in Node's order. The Node twin is
+// overload_any_first_result.mjs.
+function arr(t: string): string[];
+function arr(t: number): number[];
+function arr(t: any): any {
+  return [t, t];
+}
+
+const s: any = "str";
+const n: any = 4;
+const xs: string[] = [];
+xs.push(...arr(s));
+console.log(xs.length, new Set(arr(s)).size);
+const [a, ...rest] = arr(s);
+console.log(a, rest);
+console.log([...arr(s).entries()].length);
+for (const x of arr(s)) {
+  console.log(x.length);
+}
+for (const x of arr(n)) {
+  console.log(x);
+}
+console.log(arr(s).map((x) => x.toUpperCase()), arr(n).length, arr(s)[0].length);
+const [p, q] = arr(n);
+console.log(p, q);
+console.log([...arr(s), "z"], Math.max(...(arr(n) as any)));
+
+function one(t: string): string;
+function one(t: number): number;
+function one(t: any): any {
+  return t;
+}
+
+let t: string | null = null;
+t = one(s);
+console.log(t.length);
+const u = one(n);
+console.log(u, typeof u, `${u}`, one(s).length, one(s) + one(n));
+let v = one(s);
+console.log(v.length);
+v = "other";
+console.log(v.length);
+const m = new Map<string, number>();
+m.set(one(s), 1);
+console.log(m.get("str"), { a: one(s), b: [one(n), one(s)] });
+const loose: any = { a: one(n), ...{ b: one(n) } };
+console.log(loose, { a: one(n) as any });
+
+async function later(t: string): Promise<string>;
+async function later(t: number): Promise<number>;
+async function later(t: any): Promise<any> {
+  return t;
+}
+
+Promise.all([later(s), later("b")]).then((v) => console.log(v.join()));
+Promise.race([later(s), later("b")]).then((v) => console.log(v));
+later(n).then((v) => console.log("n", v));
+console.log(await later(n), await later(s));
+const both = await Promise.all([later(s), later("b")]);
+console.log(both);
+let d: string | number = one(s);
+console.log(d.length);
+let e: string | null = one(s);
+console.log(e.length);
+
+class H {
+  f: string | null = null;
+  g() {
+    this.f = one(s);
+    return this.f.length;
+  }
+}
+
+console.log(new H().g());
+const g: string | null = await later(s);
+console.log(g.length);
+
+const two: any = 2;
+console.log([1, two].map((x) => one(x as any)));
+
+class Held<T> {
+  constructor(public v: T) {}
+}
+
+function mk(x: string): Held<string>;
+function mk(x: number[]): number[];
+function mk(x: any): any {
+  return Array.isArray(x) ? x : new Held(x);
+}
+
+const held = mk(s);
+console.log(held.v, held, mk(s) instanceof Held);
+
+function w(t: string): string;
+function w(t: number): number;
+function w(t: object): object;
+function w(t: any): any {
+  return t;
+}
+
+console.log(w(w(w(w(w(w(w(w(w(w(w(w(s)))))))))))), w(w(w(w(n)))));
+
+Promise.race([later(s), later("b")]).then((v) => console.log("race", v));
+later("b").then((v) => console.log("typed", v));
+later(s).then((v) => console.log("held", v));

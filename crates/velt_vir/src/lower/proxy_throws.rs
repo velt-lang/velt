@@ -37,7 +37,7 @@ impl super::Cx<'_> {
         if let Some(t) = self.prelude_proxy {
             return t;
         }
-        let d = (self.hir.defs.iter())
+        let d = (self.hir.all_defs().iter())
             .position(|d| matches!(d, hir::Def::Adt(a) if !a.absent && a.name == PRELUDE_PROXY));
         let t = d.map(|d| self.intern(TyKind::Adt(hir::DefId(d as u32), vec![])));
         self.prelude_proxy = Some(t);
@@ -152,7 +152,7 @@ impl FnLower<'_, '_> {
         direct: impl FnOnce(&mut Self, vir::Local, TyId, &Ready) -> R,
     ) -> Option<(vir::BlockId, R)> {
         let (pty, r) = self.proxy_route(name)?;
-        let imp = self.cx.hir.any_impl?;
+        let imp = self.cx.hir.any_impl()?;
         let table = self.vtable_addr(VtableKey::Impl(imp, pty));
         let is_proxy = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc.clone(), table));
         let (yes, no, done) = (self.new_block(), self.new_block(), self.new_block());
@@ -259,7 +259,7 @@ impl FnLower<'_, '_> {
             }
         };
         let msg = "'set' on proxy: trap returned falsish for property '";
-        if !self.throw_type_error_key(msg, &ka, "'") {
+        if !self.throw_type_error_key(msg, (&ka, None), "'") {
             self.panic_with_key(&format!("TypeError: {msg}"), &ka, "'");
             self.terminate(Terminator::Unreachable);
         }

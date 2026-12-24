@@ -4,12 +4,30 @@ use super::implicit::{self, Implicit};
 use super::{field_keys, fn_or_null, has_params, member, slot_of, Effects, FnValue, Frame, Scope};
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
-use crate::hir::{Callee, DefId, Expr, ExprKind as E, TyKind};
+use crate::hir::{Callee, DefId, Expr, ExprKind as E, Intrinsic, TyKind};
+
+/// Does `i` put another element where one was, or take one out of the array?
+pub(super) fn moves_elements(i: Intrinsic) -> bool {
+    use Intrinsic as I;
+    matches!(
+        i,
+        I::ArrayPop
+            | I::ArraySwap
+            | I::ArraySwapNested
+            | I::ArrayRemove
+            | I::ArrayTruncate
+            | I::ArraySetLen
+            | I::ArrayMove
+            | I::ArrayRotateLeft
+            | I::ArrayRotateRight
+    )
+}
 
 impl Effects {
     pub(super) fn runs_code(&self) -> bool {
         !self.assigns.is_empty()
             || !self.generic.is_empty()
+            || !self.moved.is_empty()
             || !self.calls.is_empty()
             || self.indirect
             || self.own
@@ -53,6 +71,9 @@ impl Effects {
                     if let E::Local(l, _) = place.kind {
                         self.locals.insert(l);
                     }
+                    if matches!(place.kind, E::Index { .. }) && has_params(cx, place.ty) {
+                        self.moved.push(place.ty);
+                    }
                     self.assigns.insert(place.ty);
                 }
             },
@@ -67,6 +88,13 @@ impl Effects {
                     self.type_args.extend(targs);
                 }
                 Callee::Intrinsic(i) => {
+                    if moves_elements(*i) {
+                        let mut elem = args.first().and_then(|a| cx.ty.array_elem(a.ty));
+                        if *i == Intrinsic::ArraySwapNested {
+                            elem = elem.and_then(|e| cx.ty.array_elem(e));
+                        }
+                        self.moved.extend(elem);
+                    }
                     if implicit::glue_args(*i) {
                         self.glue(cx, im, args);
                     }

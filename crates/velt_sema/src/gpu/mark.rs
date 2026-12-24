@@ -1,7 +1,7 @@
 //! `@gpu` where it is written: a top-level function with a body, not generic, async or a
 //! generator; and `@index` on a `u32` parameter of one. What the function does is checked after every body is ([`super::check`]).
 
-use velt_common::{std_hook, Span};
+use velt_common::{std_hook, std_item, Diagnostic, Span};
 use velt_syntax::ast;
 
 use crate::ctx::{Ctx, Item};
@@ -26,6 +26,14 @@ pub(crate) fn roles(cx: &Ctx) -> Option<Roles> {
     })
 }
 
+/// velt/gpu's `gpuCode`, when it is loaded.
+pub(crate) fn code_role(cx: &Ctx) -> Option<DefId> {
+    match cx.std_def(std_item!(gpu_code, "gpuCode")) {
+        Some(Item::Def(d)) => Some(d),
+        _ => None,
+    }
+}
+
 /// Where decorator `role` stands on `target`.
 fn mark(cx: &Ctx, role: DefId, target: DecoratorTarget) -> Option<Span> {
     let uses = cx.decorator_uses.get(&target)?;
@@ -39,14 +47,29 @@ pub(crate) fn check(cx: &mut Ctx, roles: Option<Roles>, d: DefId, sig: &ast::FnS
         return;
     };
     let marked = mark(cx, roles.gpu, DecoratorTarget::Def(d));
+    let mut first = None;
     for i in 0..sig.params.len() as u32 {
-        if let Some(at) = mark(cx, roles.index, DecoratorTarget::Param(d, i)) {
-            check_index(cx, marked.is_some(), (d, i), at);
+        let Some(at) = mark(cx, roles.index, DecoratorTarget::Param(d, i)) else {
+            continue;
+        };
+        match first {
+            Some(first) => cx.error(
+                Diagnostic::error("a function has one `@index`: a run has one number", at)
+                    .with_label(first, "the first is here"),
+            ),
+            None => check_index(cx, marked.is_some(), (d, i), at),
         }
+        first = first.or(Some(at));
     }
     let Some(span) = marked else {
         return;
     };
+    if let Some((p, e)) = written_default(sig) {
+        let msg = format!("`{}` of a `@gpu` function has a default value", p.name.name);
+        let d = Diagnostic::error(msg, e.span)
+            .with_note("whoever runs the function on the graphics card gives each value: leave the default out, or give it in a function that calls this one");
+        cx.error(d);
+    }
     let f = cx.fn_info(d);
     let nested = cx.nested.iter().any(|n| n.item == Item::Def(d));
     let why = match f.kind {
@@ -69,6 +92,12 @@ pub(crate) fn check(cx: &mut Ctx, roles: Option<Roles>, d: DefId, sig: &ast::FnS
     }
 }
 
+/// The first parameter with a default value the program writes: `k?: u32` is a `null` one to the
+/// parser, and an error for its type.
+fn written_default(sig: &ast::FnSig) -> Option<(&ast::Param, &ast::Expr)> {
+    (sig.params.iter().filter(|p| !p.optional)).find_map(|p| Some((p, p.default.as_ref()?)))
+}
+
 /// `@index` at `at`, on parameter `param` of a function that is `marked` `@gpu` or not.
 fn check_index(cx: &mut Ctx, marked: bool, param: (DefId, u32), at: Span) {
     let ty = (cx.fn_info(param.0).params.get(param.1 as usize)).map(|p| cx.ty.kind(p.ty));
@@ -79,5 +108,7 @@ fn check_index(cx: &mut Ctx, marked: bool, param: (DefId, u32), at: Span) {
         );
     } else if !matches!(ty, Some(TyKind::Int(IntTy::U32))) {
         cx.err("`@index` applies to a `u32`, the number of the run", at);
+    } else {
+        cx.gpu.indices.push(param);
     }
 }

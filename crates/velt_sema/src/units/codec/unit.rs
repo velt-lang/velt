@@ -21,7 +21,7 @@ use crate::SourceModule;
 
 /// The version of the encoding: the first bytes of every encoded unit, before the checksum of
 /// the rest ([`checksum`]).
-pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\x2a";
+pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\x2b";
 
 /// The fields of `Ctx` a unit saves (`save`), in order, then those it does not: `skip` (the
 /// caller's, what every check installs again), `memo` (built again on demand: one built over a
@@ -151,12 +151,12 @@ unit_fields! {
         typing_globals, display_params, dropped_closures, frozen_elems,
         literal_hosts, literal_display,
         iface_generators, copy_diags, copy_uses, unwraps, reported_captures, reported_mutations,
-        in_shared, crossing_callbacks, matching_context, checking, ret_checks, overridden,
+        in_shared, texts_written, crossing_callbacks, matching_context, checking, ret_checks, overridden,
         moved_consts, borrow_pass_errors, fresh_checks, fn_hiding, param_field_writes,
         param_proxy_targets, deferred_ts_returns, rechecks, literal_types,
         literal_found, any_uses, any_uses_found, late_consts, group_defs, readonly_widening,
         // The app's alone: empty in std's unit.
-        jsx_providers, jsx_refusals, poisoned, added_defs, union_written, decl_spelling,
+        jsx_providers, jsx_refusals, once_diags, poisoned, added_defs, union_written, decl_spelling,
     ],
 }
 
@@ -483,6 +483,8 @@ impl Codec for Types {
             void_plains,
             // The inverse of `any_fallbacks`: built again when decoding.
             any_twins: _,
+            // Only the program's code makes one, never std's.
+            overload_anys: _,
             any_fallbacks,
         } = self;
         // Before the table: a read-only array is a twin of `T[]` (`TyTable::twin`), and a
@@ -562,6 +564,7 @@ impl Codec for Types {
             void_plains,
             any_twins,
             any_fallbacks,
+            overload_anys: Default::default(),
         }
     }
 }

@@ -35,15 +35,20 @@ impl FnCx<'_, '_> {
         self.cx.object_copies.proxies = true;
     }
 
-    /// May a value of type `t` be a view of a nothing: a class instance or an object type, the
-    /// types that hold a tagged pointer. A test of one is decided in lowering, where such a
-    /// value exists only in a program with `Program::nothing_slots` or `new Proxy`.
+    /// May a value of type `t` be a view of a nothing: a class instance, an object type (also an
+    /// interface of fields alone, or an alias that names itself, `collect::field_only`), or an
+    /// interface value, which holds the object of a class that implements it? A test of one is
+    /// decided in lowering, where such a value exists only in a program with
+    /// `Program::nothing_slots` or `new Proxy`.
     pub(super) fn may_hold_nothing(&self, t: TyId) -> bool {
         match self.cx.ty.kind(t) {
-            TyKind::Adt(d, _) => self
-                .cx
-                .adt(*d)
-                .is_some_and(|a| matches!(a.kind, AdtKind::Class | AdtKind::Anon)),
+            TyKind::Adt(d, _) => {
+                self.cx
+                    .adt(*d)
+                    .is_some_and(|a| matches!(a.kind, AdtKind::Class | AdtKind::Anon))
+                    || self.cx.field_only_of.contains_key(d)
+            }
+            TyKind::Dyn(..) => self.cx.dynamic(t).is_none(),
             _ => false,
         }
     }
@@ -66,6 +71,31 @@ impl FnCx<'_, '_> {
             return None;
         }
         Some(self.asserted_nothing(e, Some(target), span))
+    }
+
+    /// The type to check `e` at in `e as target`: with the nothings that are arms of `e`
+    /// (`(c ? x : undefined) as T`), which the cast then rules out as it does for a variable of
+    /// type `T | undefined`.
+    pub(super) fn with_arm_nothings(&mut self, e: &ast::Expr, target: TyId) -> TyId {
+        let Some(n) = arm_nothings(e) else {
+            return target;
+        };
+        // `(c ? undefined : undefined) as void`: a `void` is an `undefined`, nothing to rule out
+        // (`FnCx::assert_value`).
+        if target == self.cx.ty.unit && n == Nothing::Undefined {
+            return self.cx.ty.undefined();
+        }
+        if self.cx.dynamic(target).is_some() || self.cx.ty.has_error(target) {
+            return target;
+        }
+        match (
+            self.cx.ty.nothing_of(target),
+            self.cx.ty.opt_payload(target),
+        ) {
+            (Some(m), _) if n.within(m) => target,
+            (Some(m), Some(p)) => self.cx.ty.option_of(p, m.join(n)),
+            _ => self.cx.ty.option_of(target, n),
+        }
     }
 
     /// `object?.rest` (`f` makes `rest`) where `exp` is expected: when `exp` takes `undefined`, a
@@ -318,6 +348,24 @@ impl FnCx<'_, '_> {
             return false;
         }
         matches!(self.cx.ty.kind(t), TyKind::FnPtr { .. } | TyKind::Array(_))
+    }
+}
+
+/// The literal nothings that `e`, a ternary or a `??`, `||` or `&&`, may give.
+fn arm_nothings(e: &ast::Expr) -> Option<Nothing> {
+    let arm = |x| nothing_lit(x).or_else(|| arm_nothings(x));
+    match &e.kind {
+        ast::ExprKind::Paren(x) => arm_nothings(x),
+        ast::ExprKind::Binary {
+            op: ast::BinaryOp::Nullish | ast::BinaryOp::Or | ast::BinaryOp::And,
+            rhs,
+            ..
+        } => arm(rhs),
+        ast::ExprKind::Cond { then, els, .. } => match (arm(then), arm(els)) {
+            (Some(a), Some(b)) => Some(a.join(b)),
+            (a, b) => a.or(b),
+        },
+        _ => None,
     }
 }
 

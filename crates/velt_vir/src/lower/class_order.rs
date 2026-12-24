@@ -87,7 +87,7 @@ impl Cx<'_> {
         let hir = self.hir;
         self.lay
             .ordered
-            .get_or_insert_with(|| class_order_slot_counts(hir))
+            .get_or_insert_with(|| class_order_slot_counts(hir.program()))
     }
 
     /// The order record of an object of class `d`, if it has one.
