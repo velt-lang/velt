@@ -13,7 +13,7 @@ use velt_sema::key_order::{plan_parts, PlanPart, STEP_INDEX, STEP_SOME};
 
 use self::words::Words;
 use super::{cint, ice, FnLower};
-use crate::vir::{self, BinOp, Operand, Place, Rvalue, Ty};
+use crate::vir::{self, Operand, Place, Rvalue, Ty};
 
 /// A source's place and type, and its pairs: index in the result, index in the source.
 type SourcePlace = (Place, TyId, Vec<[u32; 2]>);
