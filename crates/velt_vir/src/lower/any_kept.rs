@@ -15,6 +15,12 @@
 //! An array has one live view per type, so a cast's view and a write's are one value: the note
 //! stays once made, and a read through the cast then stops where it truncated before. A value of
 //! the target's own type (an `i32[]`) is no view, and holds only integers.
+//!
+//! An object of another object type is built from the members of the one passed
+//! (any_object_fill.rs): the write reads them, so a member's number that doesn't fit stops the
+//! write itself, as `o.n = 2.5` does (`keeps_members`, and the glue `AnyUnboxKept`, whose slow
+//! path builds the object). Where the conversion makes a view of the object instead
+//! (any_view.rs), the view is noted (`#kept` of std's `Proxy`) and its reads stop.
 
 use rustc_hash::FxHashSet;
 use velt_sema::hir::{self, TyId, TyKind};
@@ -34,9 +40,16 @@ impl FnLower<'_, '_> {
     /// consumed here): its numbers are kept, or stop with the `TypeError`.
     pub(super) fn any_unbox_written(&mut self, p: &Place, t: TyId) -> Operand {
         let any = self.cx.any_ty();
+        self.any_unbox_noted(t, |lw| lw.any_unbox(p, any, t))
+    }
+
+    /// `unbox`, a conversion to `t`, as a write's.
+    fn any_unbox_noted(&mut self, t: TyId, unbox: impl FnOnce(&mut Self) -> Operand) -> Operand {
         let write = self.integer_number(t);
         let outer = std::mem::replace(&mut self.any_write, write);
-        let v = self.any_unbox(p, any, t);
+        let members = std::mem::replace(&mut self.keeps_members, true);
+        let v = unbox(self);
+        self.keeps_members = members;
         self.any_write = outer;
         self.numbers_kept(v, t)
     }
@@ -49,8 +62,29 @@ impl FnLower<'_, '_> {
         v
     }
 
-    /// The element at `p` a view converts to its type `t`: [`Self::any_unbox_kept`] where `kept`
-    /// says so (asked only for a type that may hold an integer), else a cast's `any_unbox_view`.
+    /// [`Self::any_unbox_kept`] where the conversion may make a view of an object (any_view.rs
+    /// `any_unbox_view`).
+    pub(super) fn any_unbox_view_kept(&mut self, p: &Place, t: TyId) -> Operand {
+        let any = self.cx.any_ty();
+        let outer = std::mem::replace(&mut self.any_exact_args, true);
+        let v = self.any_unbox_noted(t, |lw| lw.any_unbox_view(p, any, t));
+        self.any_exact_args = outer;
+        v
+    }
+
+    /// The member at `p` of an object being built from another's, as its type `t`: kept where the
+    /// object is a write's.
+    pub(super) fn any_unbox_member(&mut self, p: &Place, t: TyId) -> Operand {
+        let any = self.cx.any_ty();
+        match self.keeps_members {
+            true => self.any_unbox_kept(p, t),
+            false => self.any_unbox(p, any, t),
+        }
+    }
+
+    /// The element at `p` a view converts to its type `t`: [`Self::any_unbox_view_kept`] where
+    /// `kept` says so (asked only for a type that may hold an integer), else a cast's
+    /// `any_unbox_view`.
     pub(super) fn any_unbox_kept_if(
         &mut self,
         p: &Place,
@@ -67,7 +101,7 @@ impl FnLower<'_, '_> {
         let (yes, no, done) = (self.new_block(), self.new_block(), self.new_block());
         self.branch(kept, yes, no);
         self.switch_to(yes);
-        let v = self.any_unbox_kept(p, t);
+        let v = self.any_unbox_view_kept(p, t);
         self.assign(out.clone(), Rvalue::Use(v));
         self.goto(done);
         self.switch_to(no);
@@ -153,6 +187,7 @@ impl FnLower<'_, '_> {
                     lw.assign(kept, Rvalue::Use(Self::ctrue()));
                 }
             }),
+            _ if self.object_viewed(t) => self.keep_object_view(p),
             _ => {}
         }
     }
@@ -193,34 +228,72 @@ impl FnLower<'_, '_> {
         Some(self.field_place(&src, class, RECORD_KEPT))
     }
 
+    /// Does the conversion of an `any` to `t` build an object with an integer in it (one or-null,
+    /// or a union's member, too)?
+    pub(super) fn builds_integers(&mut self, t: TyId) -> bool {
+        if let TyKind::Option(x, _) = self.cx.kind(t) {
+            return self.builds_integers(x);
+        }
+        if let TyKind::Adt(d, _) = self.cx.kind(t) {
+            if self.cx.is_union(t) {
+                let n = self.cx.enum_def(d).variants.len() as u32;
+                let members: Vec<TyId> = (0..n).flat_map(|k| self.cx.variant_tys(t, k)).collect();
+                return members.into_iter().any(|m| self.builds_integers(m));
+            }
+        }
+        let mut seen = FxHashSet::from_iter([t]);
+        let fields = self.object_fields(t);
+        fields.into_iter().any(|f| self.integers_in(f, &mut seen))
+    }
+
+    /// The types of the fields of the object type `t`, which a conversion may build from another
+    /// object's members; none for any other type.
+    fn object_fields(&mut self, t: TyId) -> Vec<TyId> {
+        if self.cx.mentions_ph(t) || self.prelude_record(t).is_some() {
+            return vec![];
+        }
+        let Some((d, _)) = self.plain_adt(t) else {
+            return vec![];
+        };
+        match self.cx.adt_def(d).kind {
+            hir::AdtKind::Anon | hir::AdtKind::Struct => self.cx.adt_field_tys(t),
+            _ => vec![],
+        }
+    }
+
     /// May a value of type `t` be or hold an integer: is `t` an integer type, or one with an
-    /// integer type inside an array, a tuple or a record (or-null, or a union with such a member)?
+    /// integer type inside an array, a tuple, a record or an object (or-null, or a union with such
+    /// a member)?
     pub(super) fn holds_integers(&mut self, t: TyId) -> bool {
         self.integers_in(t, &mut FxHashSet::default())
     }
 
-    /// Is `t` an array, a tuple or a record with an integer inside, one or-null, or a union with
-    /// such a member?
+    /// Is `t` an array, a tuple or a record with an integer inside, or an object that a view may
+    /// stand for, one or-null, or a union with such a member?
     fn holds_container(&mut self, t: TyId) -> bool {
-        self.container_in(t, &mut FxHashSet::default())
+        self.container_in(t, false, &mut FxHashSet::default())
     }
 
     fn integers_in(&mut self, t: TyId, seen: &mut FxHashSet<TyId>) -> bool {
-        self.integer_number(t) || (seen.insert(t) && self.container_in(t, seen))
+        self.integer_number(t) || (seen.insert(t) && self.container_in(t, true, seen))
     }
 
-    fn container_in(&mut self, t: TyId, seen: &mut FxHashSet<TyId>) -> bool {
+    /// `objects`: an object counts as a container too, whether or not a view may stand for it.
+    fn container_in(&mut self, t: TyId, objects: bool, seen: &mut FxHashSet<TyId>) -> bool {
         let items = match self.cx.kind(t) {
-            TyKind::Option(x, _) => return self.container_in(x, seen),
+            TyKind::Option(x, _) => return self.container_in(x, objects, seen),
             TyKind::Adt(d, _) if self.cx.is_union(t) => {
                 let n = self.cx.enum_def(d).variants.len() as u32;
                 let members: Vec<TyId> = (0..n).flat_map(|k| self.cx.variant_tys(t, k)).collect();
-                return members.into_iter().any(|m| self.container_in(m, seen));
+                return members
+                    .into_iter()
+                    .any(|m| self.container_in(m, objects, seen));
             }
             TyKind::Array(e) => vec![e],
             TyKind::Tuple(es) => es,
             _ => match self.prelude_record(t) {
                 Some((k, v)) if matches!(self.cx.kind(k), TyKind::Str) => vec![v],
+                None if objects || self.object_viewed(t) => self.object_fields(t),
                 _ => return false,
             },
         };
