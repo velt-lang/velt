@@ -1,5 +1,5 @@
 //! What is live that no code of the program names: the classes of the values an `any` may hold,
-//! and velt/math's `BigInt`.
+//! velt/math's `BigInt`, and the functions that convert an `any` to a function type.
 
 use rustc_hash::FxHashSet;
 use velt_common::std_hooks::hook_index;
@@ -8,7 +8,8 @@ use crate::ctx::Ctx;
 use crate::hir::{DefId, TyId, TyKind};
 
 use super::{
-    class_methods, hook_class, live_classes, live_types, note_std_uses, units_walk, ANY_BIGINT,
+    class_methods, hook_class, live_classes, live_types, mark, note_std_uses, units_walk,
+    ANY_BIGINT,
 };
 
 /// The classes of the values lowering's glue makes from an `any` or finds in one, which no code
@@ -25,12 +26,36 @@ pub(super) fn dynamic_classes(cx: &mut Ctx) {
     }
 }
 
+/// The roots of this file: `BigInt` and the conversion functions.
+pub(super) fn roots(cx: &mut Ctx) {
+    bigint_root(cx);
+    fn_view_roots(cx);
+}
+
+/// The functions `(f: any) => F` made for the conversions of an `any` to a type holding a function
+/// (`Program::any_fn_views`): lowering finds one by the type it gives, so no code names it. The
+/// program's own are live as its definitions ([`super::roots::seed`]); one made for a cast in a
+/// package it depends on is live here. By units, not those of std's unit, which holds them for
+/// all of std.
+fn fn_view_roots(cx: &mut Ctx) {
+    if !crate::body::lazy_std::lowers(cx) {
+        return;
+    }
+    let base = if cx.units { cx.unit_base } else { 0 };
+    let made = cx.fn_views.made.values().flatten().copied();
+    let mut made: Vec<DefId> = made.filter(|d| d.0 >= base).collect();
+    made.sort_unstable();
+    for d in made {
+        mark(cx, d);
+    }
+}
+
 /// velt/math's `BigInt` is live once it is loaded, which a program naming the type `bigint`
 /// does (#1088): a type holding it (`type Primitive = string | bigint`) gets its drop and
 /// printing glue, which call its methods, though no live code needs to have a value of it.
 /// Such a program may hold one as `any`, which lowering notes itself ([`ANY_BIGINT`], no
 /// `noteStdUse` in live code): std's blocks guarded with it are live too.
-pub(super) fn bigint_root(cx: &mut Ctx) {
+fn bigint_root(cx: &mut Ctx) {
     let t = cx.bigint_type();
     if !cx.is_bigint_ty(t) {
         return;

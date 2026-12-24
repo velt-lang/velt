@@ -406,7 +406,7 @@ fn walk_set(cx: &mut Ctx) {
             if cx.lazy.live.seeded < cx.info.len() {
                 seed(cx);
             }
-            dynamic::bigint_root(cx);
+            dynamic::roots(cx);
             collections::collections_root(cx);
             assumed_live(cx);
             open(cx);

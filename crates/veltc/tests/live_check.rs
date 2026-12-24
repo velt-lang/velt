@@ -69,3 +69,39 @@ fn an_async_host_function_lowers_with_the_check_on() {
     let args = ["main.velt", "--target", "wasm32-unknown-unknown"];
     assert!(build(dir.path(), &args, "1") == build(dir.path(), &args, "0"));
 }
+
+/// The function converting an `any` to `(n: number) => unknown` is made for a cast in a package the
+/// program depends on, whose definitions aren't live by themselves: lowering finds it by its type.
+#[test]
+fn a_function_type_in_a_cast_of_a_package_lowers_with_the_check_on() {
+    let dir = test_dir::TestDir::new();
+    let write = |path: &str, text: &str| {
+        let path = dir.path().join(path);
+        std::fs::create_dir_all(path.parent().expect("a directory")).expect("create");
+        std::fs::write(path, text).expect("write");
+    };
+    write(
+        "app/package.velt",
+        "export const pkg: Package = { name: \"app\", version: \"0.1.0\", \
+         dependencies: { lib: { path: \"../lib\" } } };\n",
+    );
+    write(
+        "app/src/main.velt",
+        "import { handlers } from \"lib\";\n\
+         function main(): void {\n  \
+         const h = handlers({ on: (n?: any, more?: any) => `${n} ${more === undefined}` });\n  \
+         console.log(`${h.on(2) as string}`);\n}\n",
+    );
+    write(
+        "lib/package.velt",
+        "export const pkg: Package = { name: \"lib\", version: \"0.1.0\" };\n",
+    );
+    write(
+        "lib/src/lib.velt",
+        "export type Handlers = { on: (n: number) => unknown };\n\
+         export function handlers(v: any): Handlers {\n  return v as Handlers;\n}\n",
+    );
+    let app = dir.path().join("app");
+    let args = ["src/main.velt"];
+    assert!(build(&app, &args, "1") == build(&app, &args, "0"));
+}
