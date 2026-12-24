@@ -1,0 +1,5 @@
+import { join } from "velt/path";
+
+export function route(name: string): string {
+  return join("/app", name);
+}

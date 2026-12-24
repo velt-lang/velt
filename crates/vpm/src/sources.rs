@@ -99,6 +99,26 @@ pub fn in_folder(folder: &Path, file: &Path) -> bool {
     })
 }
 
+/// The first module of the directory `dir`, in the order of its names: its own, else one of a
+/// directory below it. Test files are left out: other packages can't import them. Noted as a build's inputs are ([`crate::probe`]).
+pub fn first_source_below(dir: &Path) -> Option<PathBuf> {
+    if !crate::probe::is_dir(dir) {
+        return None;
+    }
+    let mut paths: Vec<PathBuf> = (crate::probe::read_dir(dir).ok()?.iter())
+        .map(|e| e.path())
+        .collect();
+    paths.sort();
+    let own = paths.iter().find(|p| {
+        let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        walk_keeps(name) && !is_test_file(name) && crate::probe::is_file(p)
+    });
+    own.cloned().or_else(|| {
+        let mut dirs = paths.iter().filter(|p| p.is_dir() && walks_into(p));
+        dirs.find_map(|p| first_source_below(p))
+    })
+}
+
 /// Whether `path` is a TypeScript file without JSX (`.ts`): JSX is allowed only in `.tsx` (and
 /// `.velt`) files, as in TypeScript.
 pub fn is_plain_ts(path: &Path) -> bool {

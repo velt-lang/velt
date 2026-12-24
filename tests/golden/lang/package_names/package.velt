@@ -1,0 +1,13 @@
+import type { Package } from "velt/package";
+
+export const pkg: Package = {
+  name: "package-names",
+  version: "0.1.0",
+  dependencies: {
+    acme: { path: "_acme" },
+    "acme/auth": { path: "_auth" },
+    "acme/auth/keys": { path: "_keys" },
+    // A package beside std's modules: std has no `velt/web`.
+    "velt/web": { path: "_web" },
+  },
+};

@@ -49,8 +49,8 @@ pub use c_library::{CLibraryConfig, CPlatformConfig, C_SOURCES_DIR, MAX_POOL_THR
 pub use lint::{LintConfig, LintLevel};
 pub use names::{
     file_name, is_root, is_valid_dependency_name, is_valid_package_name, is_valid_scope_part,
-    is_valid_segment, is_windows_device_name, last_segment, root_of, split_scoped, MAX_NAME,
-    RESERVED_NAMES,
+    is_valid_segment, is_windows_device_name, last_segment, official_package, prefixes, root_of,
+    split_scoped, MAX_NAME, OFFICIAL_PACKAGES, RESERVED_NAMES,
 };
 pub(crate) mod write;
 
