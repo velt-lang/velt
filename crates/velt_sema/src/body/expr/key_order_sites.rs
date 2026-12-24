@@ -339,6 +339,8 @@ impl FnCx<'_, '_> {
             finished_later: false,
             copied: Some(at.path.iter().map(|&[d, i]| (DefId(d), i)).collect()),
             kept,
+            // Its fields are read or converted alone.
+            quiet: true,
         }))
     }
 
