@@ -127,7 +127,7 @@ impl FnLower<'_, '_> {
             }
             _ => {
                 let fut = self.take_promise(p);
-                self.spawned_race(spawned(p), fut, pty)
+                self.spawned_value(spawned(p), fut, pty)
             }
         };
         if !self.dead() {

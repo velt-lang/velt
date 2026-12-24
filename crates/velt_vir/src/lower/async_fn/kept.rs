@@ -2,8 +2,9 @@
 //! stored, returned or put in an array) are started at once like any stored promise (start.rs),
 //! so a rejection of the combinator itself is reported as uncaught when nobody awaits it. The
 //! combinator marks its inputs as handled when it is built (tasks.rs); without the start, a
-//! combinator nobody awaits would hide its inputs' rejections and report nothing. An awaited or
-//! spawned combinator (`await Promise.race(…)`) stays lazy and costs nothing extra.
+//! combinator nobody awaits would hide its inputs' rejections and report nothing. An awaited
+//! combinator (`await Promise.race(…)`) stays lazy and costs nothing extra; a spawned one is
+//! started by the task that made it, whose promises it waits on (`spawned_value`).
 //!
 //! The start (`schedStart`) only starts compiled heap futures. A `Promise.all` value already is
 //! one (tasks.rs); the race's future (`schedRace`) is boxed in a small compiled wrapper first,
@@ -69,18 +70,42 @@ impl<'c, 'h> FnLower<'c, 'h> {
         Some(if race { self.box_race(v, t) } else { v })
     }
 
-    /// On the executor in Velt, `spawn(Promise.race(ps))`: the race future `fut` (promise type
-    /// `t`) is boxed and started here, so this task drives it and the transfer of its result
-    /// (`schedTransfer`, set next) runs here as it finishes, before the spawned task sees
-    /// it (#160, #2854). The runtime's executor hands the transfer to the race's children instead,
-    /// which it can do with its own nodes only. Anything else is `fut` as it is.
-    pub(super) fn spawned_race(&mut self, p: &hir::Expr, fut: Operand, t: TyId) -> Operand {
-        if !is_race(p) || self.dead() {
+    /// The promise `fut` (type `t`) that `spawn(p)` hands to a new task, started first when it is
+    /// this task's (`made_here`), as any promise handed over is (glue/transfer.rs
+    /// `transfer_promise`): a combinator, boxed first if it is a race, or a lazy `Promise.all`
+    /// kept as a value. This task then drives it, and the promises it waits on: the transfer of
+    /// its result (`schedTransfer`, set next) runs here as it finishes, before the spawned task
+    /// sees objects this one may still use (#160, #2854, #4163).
+    pub(super) fn spawned_value(&mut self, p: &hir::Expr, fut: Operand, t: TyId) -> Operand {
+        if self.dead() || !self.made_here(p) {
             return fut;
         }
-        let v = Operand::Copy(Place::local(self.box_race_future(fut, t)));
+        let v = match is_race(p) {
+            true => Operand::Copy(Place::local(self.box_race_future(fut, t))),
+            false => fut,
+        };
         self.start_kept(v.clone(), t);
         v
+    }
+
+    /// Is the promise `p` this task's to drive when it is spawned: anything but a call that
+    /// returns it unstarted (start.rs), which the new task runs from its start?
+    fn made_here(&mut self, p: &hir::Expr) -> bool {
+        let hir::ExprKind::Call { callee, args } = &p.kind else {
+            return true;
+        };
+        match callee {
+            hir::Callee::Intrinsic(
+                Intrinsic::PromiseAll | Intrinsic::PromiseRace | Intrinsic::PromiseAny,
+            ) => true,
+            hir::Callee::Intrinsic(Intrinsic::PromiseWiden | Intrinsic::PromiseSame) => {
+                args.last().is_some_and(|p| self.made_here(p))
+            }
+            hir::Callee::Def(d, _) => {
+                !(self.cx.is_async_fn(*d) || self.cx.is_async_host(*d) || self.cx.returns_lazy(*d))
+            }
+            _ => false,
+        }
     }
 
     /// Starts the promise `v` of type `t`, kept as a value. One that can reject is watched for a
