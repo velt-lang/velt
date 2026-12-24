@@ -4,6 +4,8 @@ none, none, made base 1a 1
 22, 25, made base 1a note r 22 21
 -2, -5, made base 1a note r
 200, 500, made base 1a note r 200
+base undefined base 2 2 4 10 | mine undefined mine 2 20 400 1000
+mine undefined mine 3 0 10
 s! s 2
 square 4 named 4
 no area

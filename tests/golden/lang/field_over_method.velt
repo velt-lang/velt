@@ -71,6 +71,31 @@ class Counted<T> extends Cell<T> {
   };
 }
 
+// Arguments left out: the function gets `undefined`, or the default it writes as the method does.
+class Say {
+  say(a?: number): string {
+    return `base ${a}`;
+  }
+
+  count(...a: number[]): number {
+    return a.length;
+  }
+
+  twice(a = 2): number {
+    return a * 2;
+  }
+
+  all(): string {
+    return `${this.say()} ${this.say(2)} ${this.count(1, 2)} ${this.twice()} ${this.twice(5)}`;
+  }
+}
+
+class Said extends Say {
+  say = (a?: number): string => `mine ${a}`;
+  count = (...a: number[]): number => a.length * 10;
+  twice = (a = 2): number => a * 200;
+}
+
 interface Shape {
   area(): number;
   name(): string;
@@ -144,6 +169,9 @@ async function main(): Promise<void> {
   const f = new Few();
   f.step = (n) => n * 100;
   console.log(through(f), f.step(2));
+
+  console.log(new Say().all(), "|", new Said().all());
+  console.log(new Said().say(), new Said().say(3), new Said().count(), new Said().count(1));
 
   const c = new Counted("s");
   console.log(c.map((x) => x + "!"), c.get(), c.reads);

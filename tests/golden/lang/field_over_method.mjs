@@ -51,6 +51,25 @@ class Counted extends Cell {
         return this.v;
     };
 }
+class Say {
+    say(a) {
+        return `base ${a}`;
+    }
+    count(...a) {
+        return a.length;
+    }
+    twice(a = 2) {
+        return a * 2;
+    }
+    all() {
+        return `${this.say()} ${this.say(2)} ${this.count(1, 2)} ${this.twice()} ${this.twice(5)}`;
+    }
+}
+class Said extends Say {
+    say = (a)=>`mine ${a}`;
+    count = (...a)=>a.length * 10;
+    twice = (a = 2)=>a * 200;
+}
 class Square {
     area() {
         return 4;
@@ -108,6 +127,8 @@ async function main() {
     const f = new Few();
     f.step = (n)=>n * 100;
     console.log(through(f), f.step(2));
+    console.log(new Say().all(), "|", new Said().all());
+    console.log(new Said().say(), new Said().say(3), new Said().count(), new Said().count(1));
     const c = new Counted("s");
     console.log(c.map((x)=>x + "!"), c.get(), c.reads);
     console.log(show(new Square()), show(new Named(()=>"named")));

@@ -5,8 +5,10 @@
 //! constructor runs before it is set), the base class's method is the one called.
 
 use velt_common::{Diagnostic, Span};
+use velt_syntax::ast;
 
 use super::abstracts::inherited;
+use super::fill_defaults::{same_literal, written_default};
 use super::forwarders::{synth_method, Host, Target};
 use super::lookup::Found;
 use crate::body::expr::converted_results::ConvertedResult;
@@ -102,7 +104,8 @@ pub(super) fn method(
         p.ty = cx.subst(p.ty, &args);
     }
     let ret = cx.subst(ret, &args);
-    let unless = mismatch(&name, span, is_abstract);
+    let wants: Vec<TyId> = params.iter().map(|p| p.ty).collect();
+    let unless = mismatch(cx, (&name, span), fn_ty, (&wants, ret), is_abstract);
     let TyKind::FnPtr {
         params: takes,
         ret: gives,
@@ -125,6 +128,17 @@ pub(super) fn method(
         cx.error(unless);
         return None;
     };
+    if let Some(p) = other_default(cx, d, &name, base.def(), takes.len()) {
+        let msg = format!(
+            "a field in the place of `{name}`, which gives `{p}` a default, is not supported yet"
+        );
+        cx.error(
+            Diagnostic::error(msg, span)
+                .with_note("the function in the field gets `undefined` there in JavaScript, not that default")
+                .with_note(format!("declare a method in its place: `override {name}(…) {{ … }}`")),
+        );
+        return None;
+    }
     let host = Host::adt(cx, d);
     let name = format!("{}.{name}", cx.adt(d)?.qual_name);
     let target = Target::Field {
@@ -237,16 +251,67 @@ fn base_call(
     )))
 }
 
-fn mismatch(name: &str, span: Span, is_abstract: bool) -> Diagnostic {
+/// The error for field `name` of function type `fn_ty` in the place of a method taking `params`
+/// and giving `ret`: TypeScript's where the types can't fit, else that it isn't supported.
+fn mismatch(
+    cx: &Ctx,
+    (name, span): (&str, Span),
+    fn_ty: TyId,
+    (params, ret): (&[TyId], TyId),
+    is_abstract: bool,
+) -> Diagnostic {
     let method = match is_abstract {
         true => "abstract method it implements",
         false => "base class's method it takes the place of",
     };
+    let scalar = |t: TyId| match cx.ty.kind(cx.ty.promise_payload(t).unwrap_or(t)) {
+        TyKind::Int(_) | TyKind::Float(_) => Some(0),
+        TyKind::Str => Some(1),
+        TyKind::Bool => Some(2),
+        _ => None,
+    };
+    let apart = |a: TyId, b: TyId| matches!((scalar(a), scalar(b)), (Some(a), Some(b)) if a != b);
+    let wrong = match cx.ty.kind(fn_ty) {
+        TyKind::FnPtr {
+            params: p, ret: r, ..
+        } => apart(*r, ret) || p.iter().zip(params).any(|(&a, &b)| apart(a, b)),
+        _ => true,
+    };
+    if wrong {
+        return Diagnostic::error(
+            format!("field `{name}` does not have the type of the {method} (TypeScript's TS2416)"),
+            span,
+        )
+        .with_note(format!(
+            "declare its function type, with the method's parameters and result (`{name}: (…) => T = …`)"
+        ));
+    }
     Diagnostic::error(
-        format!("field `{name}` does not have the type of the {method} (TypeScript's TS2416)"),
+        format!("field `{name}` with another type than the {method} is not supported yet"),
         span,
     )
     .with_note(format!(
-        "declare its function type, with the method's parameters and result (`{name}: (…) => T = …`)"
+        "give its function the method's parameter types and result, or declare a method: `override {name}(…) {{ … }}`"
     ))
+}
+
+/// The parameter of method `base` whose default a call through the base class would give the
+/// function in field `name` of class `d`, which takes `takes` parameters: in JavaScript it gets
+/// `undefined`, and its own default if it has one. One that writes the same default is as well.
+fn other_default(cx: &Ctx, d: DefId, name: &str, base: DefId, takes: usize) -> Option<String> {
+    let decl = cx.adt(d)?.decl.get()?;
+    let field = decl
+        .fields
+        .iter()
+        .find(|f| !f.is_static && f.name.name == name);
+    let arrow = match field.and_then(|f| f.default.as_ref()).map(|e| &e.kind) {
+        Some(ast::ExprKind::Arrow { params, .. }) => &params[..],
+        _ => &[],
+    };
+    (0..takes).find_map(|k| {
+        let theirs = written_default(cx, base, k)?;
+        let own = arrow.get(k).and_then(|p| p.default.as_ref());
+        let same = own.is_some_and(|o| same_literal(o, theirs));
+        (!same).then(|| cx.fn_info(base).params[k].name.clone())
+    })
 }
