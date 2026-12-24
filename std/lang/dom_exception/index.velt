@@ -63,7 +63,7 @@ export class DOMException extends Error {
   }
 
   /** What `JSON.stringify` writes: `{}`, as Node does (its properties are the prototype's). */
-  toJSON(): Record<string, string> {
+  toJSON(): { message?: string } {
     return {};
   }
 
