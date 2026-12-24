@@ -224,6 +224,7 @@ mod literal_union_compare;
 mod logical_stmt;
 mod logical_write;
 mod matching;
+mod math_f32;
 mod math_minmax;
 mod maybe_undefined;
 pub(crate) mod member;

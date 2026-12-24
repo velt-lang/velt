@@ -223,6 +223,7 @@ impl FnCx<'_, '_> {
                         || self.widens_at_run_time(et, elem)
                 }
             };
+            self.note_f32_spread(et, elem, e.span);
             if !fits {
                 // With the sets written in: the source's errors are added to the sites of the
                 // element type, and the program is checked again with them.

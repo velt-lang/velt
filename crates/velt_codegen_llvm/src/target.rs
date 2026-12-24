@@ -221,6 +221,13 @@ impl Target {
         self.triple.starts_with("x86_64") && self.cpu_features & SSE41 == 0
     }
 
+    /// Whether the target has a float minimum and maximum as JS defines them (arm64's `fmin` and
+    /// `fmax`, WebAssembly's `f32.min` and `f32.max`): x86-64's `minss` gives its second operand
+    /// for a NaN and for two zeros.
+    pub fn float_minimum(&self) -> bool {
+        !self.triple.starts_with("x86_64")
+    }
+
     /// Whether read-modify-writes call libgcc's / compiler-rt's `__aarch64_*` helpers, which use
     /// the LSE instructions when the CPU has them (clang's `-moutline-atomics`, as Rust's
     /// arm64 Linux targets): generic armv8-a has no LSE, so inline code would be LL/SC loops on

@@ -51,6 +51,8 @@ pub(crate) struct LiteralLocals {
     uses: Vec<Uses>,
     /// Integer literals checked as numbers (they may be `T` instead).
     int_literals: FxHashSet<Span>,
+    /// The spreads of `f32`s into arrays of numbers (`expr::math_f32`).
+    pub f32_spreads: FxHashSet<Span>,
 }
 
 /// The uses of one candidate (merged into its class's root).

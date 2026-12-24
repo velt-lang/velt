@@ -37,7 +37,9 @@ pub(crate) struct NumberJoins {
     decls: FxHashMap<Span, Vec<Span>>,
     /// The array literals whose `f32`s became numbers beside one ([`FnCx::joins_elements`]).
     arrays: Vec<Span>,
-    /// In this round no literal's do: `[x, n]` is an `(f32 | number)[]`.
+    /// The calls of `Math` that gave an `f32` (`expr/math_f32.rs`).
+    math: Vec<Span>,
+    /// In this round none does either: `[x, n]` is an `(f32 | number)[]`, `Math.abs(x)` a number.
     kept_f32s: bool,
 }
 
@@ -45,7 +47,11 @@ pub(crate) struct NumberJoins {
 #[cfg(test)]
 impl crate::units::codec::unit::Fresh for NumberJoins {
     fn shape(&self) -> String {
-        let n = self.found.len() + self.joined.len() + self.decls.len() + self.arrays.len();
+        let n = self.found.len()
+            + self.joined.len()
+            + self.decls.len()
+            + self.arrays.len()
+            + self.math.len();
         format!("{n} notes")
     }
 }
@@ -60,8 +66,8 @@ pub(crate) fn joined(cx: &mut Ctx) -> Vec<Span> {
     std::mem::take(&mut cx.number_joins.joined)
 }
 
-/// Among what a round assumes (`kept_literals::Kept`): the `f32`s of the place at `at` keep
-/// their type.
+/// Among what a round assumes (`kept_literals::Kept`): the `f32`s of the place at `at` keep their
+/// type, and a call of `Math` there gives a number.
 pub(crate) fn keeps_f32s(at: Span) -> Span {
     Span { hi: at.lo, ..at }
 }
@@ -78,8 +84,8 @@ pub(super) fn assume(cx: &mut Ctx, kept: &[(Span, Vec<LitValue>)]) {
     cx.number_joins.kept_f32s = kept.iter().any(|(s, _)| *s == ALL_KEEP_F32S);
 }
 
-/// The places whose `f32`s became numbers in this check and might keep their type in the next. The
-/// array literals matter where the program has a union with an `f32` and a number (`f32 | number
+/// The places to be in the next check what they were before there were any: the calls of `Math`
+/// that gave an `f32`, as numbers, and the array literals whose `f32`s became numbers. These matter where the program has a union with an `f32` and a number (`f32 | number
 /// | string`), wherever that is: a value reaches it through a `Map`'s values, an optional field,
 /// an interface's method, a type parameter.
 pub(crate) fn places(cx: &Ctx) -> Vec<Span> {
@@ -91,11 +97,12 @@ pub(crate) fn places(cx: &Ctx) -> Vec<Span> {
         DefInfo::Enum(e) => e.is_union && has(e, FloatTy::F32) && has(e, FloatTy::F64),
         _ => false,
     };
-    let arrays = &cx.number_joins.arrays;
-    match !arrays.is_empty() && cx.info.iter().any(union) {
-        true => arrays.clone(),
-        false => vec![],
+    let joins = &cx.number_joins;
+    let mut places = joins.math.clone();
+    if !joins.arrays.is_empty() && cx.info.iter().any(union) {
+        places.extend(&joins.arrays);
     }
+    places
 }
 
 impl FnCx<'_, '_> {
@@ -284,12 +291,26 @@ impl FnCx<'_, '_> {
 
     /// Do the `f32`s of the array literal at `at` become numbers beside one? Noted if so.
     pub(crate) fn joins_elements(&mut self, at: Span) -> bool {
-        let std = self.cx.scopes[self.module].is_std;
-        let kept = self.cx.number_joins.kept_f32s || self.cx.keeps_literals(keeps_f32s(at));
-        if !std && !kept {
+        let joins = self.unlike_before(at);
+        if joins && !self.cx.scopes[self.module].is_std {
             self.cx.number_joins.arrays.push(at);
         }
-        std || !kept
+        joins
+    }
+
+    /// Does the call of `Math` of `f32`s at `at` give an `f32`? Noted if so.
+    pub(crate) fn math_gives_f32(&mut self, at: Span) -> bool {
+        let gives = self.unlike_before(at);
+        if gives && !self.cx.scopes[self.module].is_std {
+            self.cx.number_joins.math.push(at);
+        }
+        gives
+    }
+
+    /// Is the place at `at` not to be what it was before (`places`)?
+    fn unlike_before(&self, at: Span) -> bool {
+        let kept = self.cx.number_joins.kept_f32s || self.cx.keeps_literals(keeps_f32s(at));
+        self.cx.scopes[self.module].is_std || !kept
     }
 
     /// The places [`Self::f32_sources`] gives for `h`.
