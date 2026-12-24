@@ -1,5 +1,6 @@
 //! The result and register ABI of functions (the calling convention in lib.rs): where a result
-//! goes (an out-pointer for an aggregate or `Result`, a register for a small `struct`, #641),
+//! goes (an out-pointer for an aggregate or `Result`, a register for a small `struct`, #641, or a
+//! small tuple of numbers, #6182),
 //! and which parameters are passed as registers (reg_args.rs).
 
 use velt_sema::hir::{DefId, PassMode, TyId, TyKind};
@@ -16,8 +17,8 @@ pub(super) struct RetAbi {
     pub out: Option<Ty>,
     /// VIR return type (`Unit` when there is an out-pointer).
     pub ret: Ty,
-    /// A small `struct` value returned in a register (#641): `ret` is `V128`, holding the
-    /// struct's bytes (`RegRet`).
+    /// A small `struct` or tuple returned in a register (#641): `ret` is `V128`, holding its
+    /// bytes (`RegRet`).
     pub reg: Option<RegRet>,
 }
 
@@ -27,7 +28,7 @@ pub(super) struct RetAbi {
 /// reverse. A `Vec2` so comes back in one vector register instead of through memory. LLVM keeps
 /// both slots in registers, and so does Cranelift's side for a struct of up to four numbers
 /// (velt_codegen_cl `function/fields.rs`). Once the callee is inlined, velt_opt `struct_slots`
-/// makes the slots the struct again.
+/// makes the slots the struct again. A tuple of numbers is returned the same way.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct RegRet {
     pub value: crate::vir::AggId,
@@ -103,6 +104,10 @@ impl Cx<'_> {
         {
             return None;
         }
+        // A tuple may be written through by the function it is given to, so it has an address.
+        if !self.value_struct(ty) {
+            return None;
+        }
         let vt = self.ty(ty);
         let reg = self.reg_ret(ty, vt)?;
         let mut leaves = vec![];
@@ -156,14 +161,37 @@ impl Cx<'_> {
         true
     }
 
+    /// Is `t` a tuple whose elements are one to `MAX_FIELD_PARAMS` numbers or booleans, without
+    /// padding between them and without a view's word (tuple_view.rs) before them?
+    fn number_tuple(&mut self, t: TyId, value: crate::vir::AggId) -> bool {
+        let TyKind::Tuple(es) = self.kind(t) else {
+            return false;
+        };
+        if es.is_empty() || es.len() > MAX_FIELD_PARAMS || self.tuple_view(t) {
+            return false;
+        }
+        let mut bytes = 0;
+        for e in es {
+            match self.ty(e) {
+                Ty::Agg(_) | Ty::Unit | Ty::V128 | Ty::Ptr => return false,
+                t => bytes += self.size_align(t).0,
+            }
+        }
+        bytes == self.aggs[value.0 as usize].size
+    }
+
     /// Is `ret` (VIR type `vt`) a `struct` returned in a register (`RegRet`): Copy, at most 16
     /// bytes, on a target whose functions take `V128` without asking for a feature (not
-    /// WebAssembly, whose vectors need `simd128`)?
+    /// WebAssembly, whose vectors need `simd128`)? Or a tuple of numbers of that size
+    /// (`number_tuple`).
     fn reg_ret(&mut self, ret: TyId, vt: Ty) -> Option<RegRet> {
         let Ty::Agg(value) = vt else {
             return None;
         };
-        if self.target.starts_with("wasm") || !self.value_struct(ret) || self.needs_drop(ret) {
+        if self.target.starts_with("wasm") || self.needs_drop(ret) {
+            return None;
+        }
+        if !self.value_struct(ret) && !self.number_tuple(ret, value) {
             return None;
         }
         let size = self.aggs[value.0 as usize].size;
