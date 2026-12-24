@@ -64,6 +64,7 @@ mod field_narrow;
 mod fn_cx_helpers;
 pub(crate) mod for_any;
 mod for_await;
+mod for_entries;
 mod for_helpers;
 mod for_in_nullable;
 pub(crate) mod for_in_proxy;
@@ -73,6 +74,7 @@ mod for_iter;
 mod for_map;
 mod for_map_held;
 mod for_start;
+mod for_tuple;
 mod forward_consts;
 mod forward_trials;
 mod frame;
@@ -88,6 +90,7 @@ mod joined_literal;
 pub(crate) mod kept_literals;
 mod key_narrow;
 mod late_consts;
+pub(crate) mod late_returns;
 pub(crate) mod lazy_std;
 pub(crate) mod literal_hosts;
 pub(crate) mod literal_locals;
@@ -523,6 +526,8 @@ pub(crate) struct FnCx<'a, 'm> {
     pub f32_beside: Vec<Span>,
     /// The uses of an `any` that remembers a type (`any_fallback`).
     pub any_uses: any_fallback::AnyUses,
+    /// The `catch`es whose `return`s give a type only a later one tells (`late_returns`).
+    pub late_returns: late_returns::LateReturns,
     /// The span of the JSX element whose template may be its string (`expr/jsx/list_fold.rs`),
     /// and whether it was.
     pub jsx_list_fold: Option<Span>,
@@ -707,6 +712,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             f32_receiver: vec![],
             f32_beside: vec![],
             any_uses,
+            late_returns: Default::default(),
             jsx_list_fold: None,
             jsx_list_folded: false,
             jsx_list_trial: false,

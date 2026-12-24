@@ -9,7 +9,7 @@ use velt_common::{Diagnostic, Span};
 use crate::ctx::Ctx;
 use crate::frozen_reach::Reach;
 use crate::hir::{DefId, Expr, LocalId, TyId, TyKind};
-use crate::object_copies::{each_body, holds_by, related, Copy, Frozen, Seen, Write};
+use crate::object_copies::{each_body, holds_by, related, Copy, Frozen, Seen, ViewCast, Write};
 use crate::visit::{self, VisitMut};
 
 /// Why a conversion can't stay a copy (`check`).
@@ -17,6 +17,8 @@ use crate::visit::{self, VisitMut};
 pub(crate) enum Why<'w> {
     Write(&'w Write),
     Seen(TyId, Span, Seen),
+    /// Its objects are seen as another type through a view (`object_copies::view_spreads`).
+    Viewed,
 }
 
 /// Make the conversions `viewed` conversions through `any`, each of the object its fields were
@@ -181,7 +183,7 @@ pub(crate) fn check_frozen_dynamic(
     cx: &mut Ctx,
     seen: &[(TyId, Span, Seen)],
     writes: &[Write],
-    view_casts: &[(Span, TyId)],
+    view_casts: &[ViewCast],
 ) {
     if cx.objects.frozen_defs.is_empty() || writes.is_empty() {
         return;
@@ -304,9 +306,9 @@ fn seen_as(
     u: TyId,
     ft: TyId,
     seen: &[(TyId, Span, Seen)],
-    view_casts: &[(Span, TyId)],
+    view_casts: &[ViewCast],
 ) -> bool {
-    if related(cx, u, ft) || view_casts.iter().any(|&(_, v)| related(cx, v, u)) {
+    if related(cx, u, ft) || view_casts.iter().any(|v| related(cx, v.to, u)) {
         return true;
     }
     seen.iter().any(|&(t, _, how)| {
@@ -711,43 +713,11 @@ pub(crate) fn check_frozen(
     crate::freezable::finish(cx);
 }
 
-/// A spread or rest of a type a cast makes a view of another object: Node copies all the object's
-/// fields, and the fixed shape of the result has no place for the others. A cast the program had
-/// to write through `any` keeps that limit (`any_view_spread`); this one is refused while no
-/// program that compiled before depends on it.
-pub(crate) fn check_view_spreads(
-    cx: &mut Ctx,
-    seen: &[(TyId, Span, Seen)],
-    view_casts: &[(Span, TyId)],
-) {
-    if view_casts.is_empty() {
-        return;
-    }
-    for &(t, at, how) in seen {
-        if !matches!(how, Seen::Spread(_)) {
-            continue;
-        }
-        let t = cx.ty.core(t).unwrap_or(t);
-        let Some(&(cast, to)) = view_casts.iter().find(|v| related(cx, t, v.1)) else {
-            continue;
-        };
-        let shown = cx.display(to);
-        cx.error(
-            Diagnostic::error(
-                format!("a spread of a `{shown}`, which a cast in this program makes a view of another object, is not supported yet"),
-                at,
-            )
-            .with_label(cast, "the cast")
-            .with_note("Node copies all the object's fields, and a value of this fixed shape has no place for the others: take the fields by name"),
-        );
-    }
-}
-
 /// A record cast of a type a cast makes a view of another object: a write to that object's own type
 /// would not show as a write to the record's source.
-pub(crate) fn check_record_sources(cx: &mut Ctx, copies: &[Copy], view_casts: &[(Span, TyId)]) {
+pub(crate) fn check_record_sources(cx: &mut Ctx, copies: &[Copy], view_casts: &[ViewCast]) {
     for c in copies.iter().filter(|c| c.record) {
-        if view_casts.iter().any(|v| related(cx, c.from, v.1)) {
+        if view_casts.iter().any(|v| related(cx, c.from, v.to)) {
             let (from, to) = (cx.display(c.from), cx.display(c.to));
             cx.error(
                 Diagnostic::error(
