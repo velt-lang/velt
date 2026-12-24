@@ -658,7 +658,10 @@ registry: "https://registry.example.com",
   (`AuthProvider.rootLimit`; `velt registry serve` has no limit). A root has one spelling (400 for
   another). On a server without users roots have no owners.
 - Clashes ("Clashes" above; `server/clashes.velt`): a publish that would give one path to a package
-  and to a module of another is a 409.
+  and to a module of another is a 409, and so is bringing back a yanked version that would. Yanking is
+  never refused.
+- `velt registry serve` reserves `velt` and `velvet` once it has users: an administrator gives one out
+  with `velt registry owner add velt <user>`, before any package is published under it.
 - Yank: index entries gain `"yanked": true` (absent when false). `PUT`/`DELETE
   <url>/api/v1/<name>/<version>/yank` set/clear it (owners). Resolution never selects a yanked
   version unless the lockfile pins it; yanked versions stay downloadable.
