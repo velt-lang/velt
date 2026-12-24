@@ -1,6 +1,7 @@
 //! A generator given to an iterable type that names no error: what calls through `any` throw in it
 //! is no compile error (`throws::any_endings`), an error of its own beside one is, also when it is an
-//! `any` itself.
+//! `any` itself. The process-wide round counter (`velt_sema::check_rounds`) counts the rounds of one
+//! program: this file has one test.
 
 mod common;
 
@@ -24,7 +25,11 @@ try {{ for (const v of all) console.log(v, proxy.a, own); }} catch (e) {{ consol
 
 #[test]
 fn an_error_of_its_own_is_reported() {
+    // Whose the `any` is, is clear while bodies are checked: the program is not checked again for it
+    // (three rounds, and as many in each check started over).
+    let before = velt_sema::check_rounds();
     ok_src(&read(""));
+    assert_eq!(velt_sema::check_rounds() - before, 1);
     for (throws, name) in [
         ("if (x > 0) throw own;", "any"),
         ("if (x > 0) throw new RangeError(\"own\");", "RangeError"),
