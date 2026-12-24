@@ -69,6 +69,7 @@ fn reaches_lock(
     match cx.ty.kind(t).clone() {
         TyKind::Array(e) | TyKind::Option(e, _) => reaches_lock(cx, r, e, seen),
         TyKind::Tuple(ts) => ts.into_iter().any(|x| reaches_lock(cx, r, x, seen)),
+        TyKind::Adt(d, _) if super::causes::holds_no_cause(cx, d) => false,
         TyKind::Adt(d, args) => {
             let Some(a) = cx.adt(d) else {
                 return true;
