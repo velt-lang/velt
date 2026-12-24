@@ -72,6 +72,8 @@ export class H2Stream {
   pooled: bool = false;
   /// The connection is in the list of streams with output waiting.
   queued: bool = false;
+  /// While it waits for window: when it is reset if the client opens none (`Date.now()` ms).
+  windowBy: i64 = 0;
   /// The request body must have arrived by `deadline` (`Date.now()` ms); `late` once it has not.
   deadline: i64 = 0;
   late: bool = false;
