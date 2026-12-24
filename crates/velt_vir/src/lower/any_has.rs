@@ -35,6 +35,8 @@ pub(super) const SLOT_HAS: i128 = 11;
 const HAS_NO: i128 = 0;
 pub(super) const HAS_YES: i128 = 1;
 pub(super) const HAS_UNSUPPORTED: i128 = 2;
+/// The key no program can spell that a frozen object answers `true` for.
+const FROZEN_ASKED: &str = "\u{FFFF}frozen";
 /// Has the low bit of `HAS_YES`, which a test for a symbol's key reads.
 const HAS_SYMBOL: i128 = 3;
 
@@ -47,6 +49,27 @@ fn has_member(name: &str) -> i128 {
 }
 
 impl FnLower<'_, '_> {
+    /// Has the object of type `ty` at `vp` its field `i`? `None` for one that is not optional.
+    pub(super) fn optional_there(&mut self, vp: &Place, ty: TyId, i: u32) -> Option<Operand> {
+        if let Some(slot) = self.cx.presence_slot(ty, i) {
+            let mut flag = self.field_place(vp, ty, i);
+            if let Some(Proj::Field(x)) = flag.proj.last_mut() {
+                *x = slot;
+            }
+            return Some(self.rvalue_temp(Ty::Bool, Rvalue::Use(Operand::Copy(flag))));
+        }
+        let TyKind::Adt(d, _) = self.cx.kind(ty) else {
+            return None;
+        };
+        // Another optional field is there while it holds a value (any_has.rs).
+        let fty = self.cx.member_ty(ty, i);
+        let optional = self.cx.adt_def(d).fields[i as usize].optional;
+        (optional && matches!(self.cx.kind(fty), TyKind::Option(..))).then(|| {
+            let fp = self.field_place(vp, ty, i);
+            self.option_present(&fp, fty)
+        })
+    }
+
     /// `AnyHas`: `k in o` with a string key, or an `any` key (a number names an element by its
     /// string). The key is evaluated before the object, as in JavaScript. `kind` says more of the
     /// key: a `bool` that a string there is one, not the name a symbol's member is kept under; a
@@ -70,10 +93,30 @@ impl FnLower<'_, '_> {
             Some(s) => self.expr(s),
             None => cint(0, Ty::Ptr),
         };
-        let (data, desc) = self.any_receiver(o);
+        let held = self.any_receiver(o);
         if self.dead() {
             return Operand::Const(crate::vir::Const::Bool(false), Ty::Bool);
         }
+        self.held_has(held, (kp, kt), (symbol, string))
+    }
+
+    /// Has the object in the `any` at `o` the string key `k`?
+    pub(super) fn any_has_key(&mut self, o: &Place, k: &hir::Expr) -> Operand {
+        self.cx.note_any_has();
+        let kt = self.sub(k.ty);
+        let kv = self.expr(k);
+        let kp = self.place_of(kv, kt);
+        let part = |i| Operand::Copy(proj(o, Proj::Field(i)));
+        self.held_has((part(0), part(1)), (kp, kt), (cint(0, Ty::Ptr), false))
+    }
+
+    /// [`Self::any_has`] of the value `data` with descriptor `desc`, for the key at `kp`.
+    fn held_has(
+        &mut self,
+        (data, desc): (Operand, Operand),
+        (kp, kt): (Place, TyId),
+        (symbol, string): (Operand, bool),
+    ) -> Operand {
         let ka = if self.cx.is_dynamic(kt) {
             // The key's string: a string as it is, a number formatted.
             let ks = self.temp(Ty::Agg(STR_AGG));
@@ -345,6 +388,13 @@ impl FnLower<'_, '_> {
             self.added_has(data, key, HAS_YES);
         }
         self.has_known(key, &OBJECT_PROTO);
+        // std's question whether the object is frozen (proxy_delete.velt).
+        let vp = self.any_value_place(data, ty);
+        if let Some(frozen) = self.frozen_test(&vp, ty) {
+            let next = self.on_key(key, FROZEN_ASKED);
+            self.ret_present(frozen, "");
+            self.switch_to(next);
+        }
         self.ret_status(HAS_NO)
     }
 

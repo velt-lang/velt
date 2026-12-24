@@ -22,6 +22,7 @@
 //! sources' orders (merged with its other literals'), or is per-object when a source's type is;
 //! lowering then builds each such object's word from its sources' words at run time.
 
+pub use crate::extra_keys::claimable;
 use crate::hir::DefId;
 use rustc_hash::{FxHashMap, FxHashSet};
 
