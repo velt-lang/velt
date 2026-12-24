@@ -65,6 +65,9 @@ impl FnCx<'_, '_> {
         exp: Option<TyId>,
         span: Span,
     ) -> Option<hir::Expr> {
+        if let Some(h) = self.run_time_accessor_literal(props, exp, span) {
+            return Some(h);
+        }
         if self.no_expected_type(exp) && self.wants_own_iface(props) {
             return Some(self.own_iface_object(props, span));
         }

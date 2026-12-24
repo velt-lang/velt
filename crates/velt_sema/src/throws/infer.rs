@@ -58,7 +58,7 @@ fn infer_fns(cx: &mut Ctx, fns: &[DefId]) {
         // inference and its checks run again with them, from the state before inference.
         let saved = super::any_calls::Before::save(cx);
         let groups = settle(cx, fns, None);
-        cx.std_catches_grown(&groups);
+        cx.std_types_grown(&groups);
         super::checks::check_all(cx, fns, &groups);
         let again = super::any_calls::note(cx, dead, saved.is_some());
         match saved {
@@ -67,7 +67,14 @@ fn infer_fns(cx: &mut Ctx, fns: &[DefId]) {
         }
     }
     cx.note_any_generators();
-    cx.record_recursion_hints(fns);
+    cx.note_held_promises();
+    // The next check starts from clean seeds when this one counted the calls through `any` too
+    // early (`any_calls::note`): what this one's functions throw holds that `any`, which a
+    // `catch` variable thrown on would make the program's own.
+    let sites = &cx.fn_sites;
+    if sites.found.no_early == sites.seeds.no_early {
+        cx.record_recursion_hints(fns);
+    }
     if cx.make_std_known {
         crate::std_known::make(cx, fns);
     }
@@ -159,7 +166,7 @@ fn fixpoint(cx: &mut Ctx, fns: &[DefId], std_fns: &[DefId], groups: &super::grou
                 }
             }
         }
-        if super::checks::seed_stored(cx, fns) {
+        if super::checks::seed_stored(cx, fns) | cx.seed_async_stores() {
             round = 0;
             changed = true;
         }
@@ -385,6 +392,9 @@ impl Guarded {
                 ThrowSrc::Call(g, targs, _) if self.ranges.contains_key(g) => {
                     let callee = self.members.get(g).cloned().unwrap_or_default();
                     for (m, need) in callee {
+                        if super::slot_generators::unsayable(cx, *g, m, targs) {
+                            continue;
+                        }
                         let Some(bits) = crate::inst_sites::carry_guard(cx, need, targs, site)
                         else {
                             continue;
@@ -498,7 +508,11 @@ fn src_final_in(cx: &mut Ctx, s: &ThrowSrc, visited: &mut InitsSeen) -> Option<T
         }
         // A finished unit's function as the app's passes raised it (`units::raised`).
         ThrowSrc::Call(g, targs, _) => {
-            (cx.try_fn(*g).and_then(|_| cx.fn_throws(*g)), targs.clone())
+            let t = cx.try_fn(*g).and_then(|_| cx.fn_throws(*g));
+            (
+                super::slot_generators::sayable(cx, *g, t, targs),
+                targs.clone(),
+            )
         }
         ThrowSrc::Slot {
             iface, slot, args, ..

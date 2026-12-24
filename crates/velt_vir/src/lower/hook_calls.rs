@@ -264,6 +264,10 @@ impl Cx<'_> {
     /// The function sema declared for prebuilt hook `hook` in place of loading its module
     /// (`velt_sema` `lazy_std/hook_stubs.rs` `declared_lowered`), if it did.
     pub(super) fn hook_declared(&self, hook: &velt_common::std_hooks::Hook) -> Option<DefId> {
+        crate::lower::record::answer("hook", hook.name, || self.find_hook_declared(hook))
+    }
+
+    fn find_hook_declared(&self, hook: &velt_common::std_hooks::Hook) -> Option<DefId> {
         let hir = self.hir;
         let externs = self.hook_externs.get_or_init(|| {
             let mut externs = rustc_hash::FxHashMap::default();
@@ -378,7 +382,9 @@ impl<R> Call<R> {
     ) -> Self {
         let task = super::module_state::executor_task_hook(name);
         // A task or timer hook, called from its module or from the executor's object alike.
-        lw.cx.sched_used |= task.is_some();
+        if task.is_some() {
+            lw.cx.sched_does(super::sched::USED);
+        }
         let Some(def) = lw.cx.std_hook_if_loaded(name) else {
             // A prebuilt hook whose module the program doesn't load: sema declared it.
             if let Some(hook) = prebuilt_named(name) {

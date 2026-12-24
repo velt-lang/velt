@@ -96,14 +96,31 @@ impl FnCx<'_, '_> {
         op: Option<ast::BinaryOp>,
         a: &hir::Expr,
         mut v: hir::Expr,
+        value: &ast::Expr,
         span: Span,
     ) -> hir::Expr {
-        if op != Some(ast::BinaryOp::Nullish) || !assigns_some(a) || self.is_three_state(v.ty) {
+        if op != Some(ast::BinaryOp::Nullish) || self.is_three_state(v.ty) {
             return v;
         }
         let Some(p) = self.cx.ty.opt_payload(v.ty) else {
             return v;
         };
+        if !assigns_some(a) {
+            // A `d` that is an `any` is a `p` to TypeScript, and is tested where it is used as one,
+            // as a record's read is (`record_present.rs`).
+            let mark = self.cx.diags.len();
+            let given = self.expr(value, None, Want::Borrow).ty;
+            self.cx.diags.truncate(mark);
+            let dynamic = self.cx.dynamic(given);
+            if dynamic == Some(crate::any::Dynamic::Any) {
+                self.f.record_reads.insert(span, p);
+            }
+            // One of another type that is converted (an `any[]` to an `unknown[]`) is not null.
+            let there = self.cx.ty.nothing_of(given).is_none() && !self.cx.ty.is_bottom(given);
+            if dynamic.is_some() || !there {
+                return v;
+            }
+        }
         set_place_mode(&mut v, UseMode::Borrow);
         let mode = self.use_mode(p, Want::Borrow);
         self.mk(H::UnwrapSome(Box::new(v), mode), p, span)
@@ -180,7 +197,7 @@ impl crate::body::FnCx<'_, '_> {
             _ => return self.receiver_expr(object),
         };
         if !held_shape(inner) {
-            return self.expr(object, None, Want::Borrow);
+            return self.payload_expr(object, None, Want::Borrow);
         }
         // One list for every temporary of this target, so each gets its own name.
         let mut lets = vec![];
@@ -247,7 +264,7 @@ impl crate::body::FnCx<'_, '_> {
         self.call_temps.truncate(temps);
         self.held_recheck.truncate(rechecks);
         self.cx.diags.truncate(mark);
-        self.expr(object, None, Want::Borrow)
+        self.payload_expr(object, None, Want::Borrow)
     }
 
     /// Is the checked `inner` a place that holds a tuple (`assign_receiver`)? Checked once to

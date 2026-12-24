@@ -16,6 +16,7 @@ use velt_common::Span;
 use crate::ctx::Ctx;
 use crate::defs::{BodyState, DefInfo, FnKind};
 use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, LocalId, TyId, TyKind};
+use crate::type_walk::Walked;
 
 use super::graph::{Graph, Read, Why};
 use super::{instances, types};
@@ -216,23 +217,31 @@ fn made_dynamic(cx: &mut Ctx, g: &Graph, below: &FxHashMap<DefId, Vec<DefId>>) -
 
 /// May a value of type `t` be a container the walk follows? One of a type parameter may.
 pub(super) fn followed(cx: &Ctx, t: TyId) -> bool {
+    followed_in(cx, t, &mut Walked::default())
+}
+
+fn followed_in(cx: &Ctx, t: TyId, walked: &mut Walked<()>) -> bool {
+    // A type walked before isn't: the first one that is ends the walk.
+    if walked.known(t).is_some() {
+        return false;
+    }
+    let mut part = |p: TyId| types::is_dynamic(cx, p) || followed_in(cx, p, walked);
     if types::is_dynamic(cx, t) {
         return false;
     }
     if let Some(members) = types::union_members(cx, t) {
-        return (members.into_iter()).any(|p| types::is_dynamic(cx, p) || followed(cx, p));
+        return (members.into_iter()).any(part);
     }
-    match cx.ty.kind(t) {
+    let found = match cx.ty.kind(t) {
         TyKind::Param(_) | TyKind::Op(..) => true,
         TyKind::Array(_) | TyKind::Map(..) | TyKind::Tuple(_) | TyKind::Option(..) => {
-            (crate::types::contents(cx.ty.kind(t)).into_iter())
-                .any(|p| types::is_dynamic(cx, p) || followed(cx, p))
+            (crate::types::contents(cx.ty.kind(t)).into_iter()).any(part)
         }
-        TyKind::Adt(d, args) => {
-            std_type(cx, *d) && (args.iter()).any(|&p| types::is_dynamic(cx, p) || followed(cx, p))
-        }
+        TyKind::Adt(d, args) => std_type(cx, *d) && args.iter().any(|&p| part(p)),
         _ => false,
-    }
+    };
+    walked.done(t, ());
+    found
 }
 
 /// Does `e` read an element of a container of dynamic values: one the walk may follow?

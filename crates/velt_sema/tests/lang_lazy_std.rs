@@ -155,17 +155,8 @@ fn probe_check(
         let file = l.sm.add(format!("{path}.velt"), text.to_string());
         let (ast, diags) = velt_syntax::parse_file(file, text);
         assert!(diags.is_empty(), "parse errors in {path}");
-        l.modules.push(velt_sema::SourceModule {
-            path: path.to_string(),
-            is_std: true,
-            is_dependency: false,
-            extra: false,
-            file,
-            ast,
-            imports: vec![],
-            jsx_runtime: None,
-            lazy_bodies: Default::default(),
-        });
+        l.modules
+            .push(common::programs::std_module(path, file, ast));
     }
     let n = l.modules.len();
     l.modules[n - 2]
@@ -468,6 +459,9 @@ fn the_record_hooks_are_checked_only_for_a_program_that_may_convert_to_a_record(
         "const n: { props: Record<string, any> } = { props: {} };\n  const h: any = n;\n  h.props = { id: 1 };\n  console.log(n.props.id);",
         "const x: any = { props: { a: 1 } };\n  const n = x as { props: Record<string, number> };\n  console.log(n.props.a);",
         "const n = conv<Record<string, number>>({ a: 1 });\n  console.log(n.a);\n}\nfunction conv<T>(x: any): T {\n  return x;",
+        // A class found to hold no record before (`no_string_record`), then a type holding it
+        // and a record.
+        "console.log(new Inner().n);\n  const x: any = { inner: new Inner(), props: { a: 1 } };\n  const n = x as { inner: Inner, props: Record<string, number> };\n  console.log(n.props.a);\n}\nclass Inner {\n  n: number = 1;",
     ] {
         let p = ok_src(&format!("{load}function main() {{\n  {body}\n}}\n"));
         let names = unchecked(&p);
@@ -791,7 +785,7 @@ fn what_only_an_uncalled_dependency_function_calls_stays_unchecked() {
         let dep = (l.modules.iter())
             .position(|m| m.path.ends_with("dep"))
             .expect("the dependency module");
-        l.modules[dep].is_dependency = dependency;
+        l.modules[dep].package = dependency.then(|| "dep".to_string());
         let (p, d) = l.check();
         assert!(d.iter().all(|d| !d.is_error()), "{}", l.render(&d));
         let names = unchecked(&p.expect("a program"));

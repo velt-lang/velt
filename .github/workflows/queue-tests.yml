@@ -112,17 +112,6 @@ jobs:
       - uses: ./.github/actions/zig
         with:
           working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
-      # Linking about 450 test binaries is most of the build. The Rust toolchain's lld links them
-      # faster than Visual Studio's linker, on Windows, where that is the default.
-      - name: link with rust-lld (Windows)
-        if: runner.os == 'Windows'
-        shell: bash
-        run: |
-          host=x86_64-pc-windows-msvc
-          bin=$(cygpath -w "$(rustc --print sysroot)/lib/rustlib/$host/bin")
-          [ -f "$bin/rust-lld.exe" ] || { echo "::error::no rust-lld.exe in $bin"; exit 1; }
-          echo "$bin" >> "$GITHUB_PATH"
-          echo "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=rust-lld" >> "$GITHUB_ENV"
       # Without debug info: the archive is 1.9 GB instead of 6.5 on Linux, and the test binaries
       # link in three quarters of the time. A panic still names its file and line; only a
       # backtrace shows function names alone.

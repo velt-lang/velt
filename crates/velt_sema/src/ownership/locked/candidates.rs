@@ -82,9 +82,8 @@ impl<'s> Candidates<'s> {
         let fns = self
             .fns
             .get_or_insert_with(|| {
-                cx.fn_defs
-                    .iter()
-                    .copied()
+                super::dispatch::program_fns(cx)
+                    .into_iter()
                     .filter(|d| {
                         let info = cx.fn_info(*d);
                         info.state == BodyState::Done

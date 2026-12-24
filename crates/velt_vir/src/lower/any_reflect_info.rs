@@ -1,11 +1,12 @@
 //! The static description `OP_INFO` gives of a type (`"<kind>|<repr>|<name>|<hooks>"`), and the
 //! tests of which members reflection lists (`any_reflect.rs`).
 
-use velt_sema::hir::{self, TyId, TyKind};
+use velt_sema::hir::{self, DefId, Nothing, TyId, TyKind};
 
 use super::super::hooks::Hook;
-use super::super::FnLower;
-use super::Entries;
+use super::super::{cint, FnLower};
+use super::{Entries, ALL_MEMBERS};
+use crate::vir::{self, BinOp, Operand, Place, Rvalue, Ty};
 
 impl FnLower<'_, '_> {
     /// `"<kind>|<repr>|<name>|<hooks>"` for a value of type `ty`, then `"|own"` for a class
@@ -140,6 +141,119 @@ impl FnLower<'_, '_> {
             || matches!(self.cx.kind(t), TyKind::Option(e, _) if self.is_enum(e) || matches!(self.cx.kind(e), TyKind::Shared(_)))
     }
 
+    /// The fields of class, struct or object type `ty` (its definition is `d`) that are its entries,
+    /// in JavaScript's key order; `functions`: with the members that hold functions
+    /// ([`Self::reflect_function`]). `None` when it lists none.
+    pub(super) fn reflect_fields(
+        &mut self,
+        ty: TyId,
+        d: DefId,
+        functions: bool,
+    ) -> Option<Vec<u32>> {
+        // A std class JSON writes as `{}` lists no entries, a subclass of one its own
+        // fields only, as Node lists their own keys.
+        let first = match self.reflect_empty_base(d) {
+            Some(b) => self.cx.adt_def(b).fields.len(),
+            _ if self.cx.adt_def(d).opaque => return None,
+            _ => 0,
+        };
+        let a = self.cx.adt_def(d);
+        let names: Vec<String> = a.fields.iter().map(|f| f.name.clone()).collect();
+        // In the order the program's literals add the keys in (key_order.rs).
+        // A subclass of a std class lists its own fields in declaration order.
+        // An error's own enumerable properties (error_keys.rs).
+        let error = self.cx.error_keys(d);
+        let added: Vec<usize> = match self.cx.key_order(d) {
+            _ if error.is_some() => {
+                let keys = error.iter().flatten();
+                keys.map(|&i| i as usize).collect()
+            }
+            Some(o) if first == 0 => o.iter().map(|&i| i as usize).collect(),
+            _ => (first..names.len()).collect(),
+        };
+        let order = velt_sema::property_order::js_key_order(
+            &added.iter().map(|&i| names[i].as_str()).collect::<Vec<_>>(),
+        );
+        let mut out = vec![];
+        for i in order.into_iter().map(|k| added[k]) {
+            let name = &names[i];
+            if error.is_some() && self.cx.is_error_name(d, i as u32) {
+                out.push(i as u32);
+                continue;
+            }
+            if velt_sema::property_order::is_hidden_key(name) {
+                continue;
+            }
+            let fty = self.cx.member_ty(ty, i as u32);
+            if self.holds_literal_getter(ty, name) {
+                out.push(i as u32);
+                continue;
+            }
+            let optional = self.cx.adt_def(d).fields[i].optional;
+            if self.reflect_never(fty, optional) {
+                continue;
+            }
+            if self.reflect_function(fty) {
+                if functions {
+                    out.push(i as u32);
+                }
+                continue;
+            }
+            if !self.reflect_boxable(fty) {
+                return None;
+            }
+            out.push(i as u32);
+        }
+        Some(out)
+    }
+
+    /// The fields of `ty`, whose entries are `entries`, with those that hold functions, when it has
+    /// any.
+    fn reflect_all_fields(&mut self, ty: TyId, entries: &Entries) -> Option<(DefId, Vec<u32>)> {
+        let Entries::Fields(d, fields) = entries else {
+            return None;
+        };
+        let all = self.reflect_fields(ty, *d, true)?;
+        (all.len() > fields.len()).then_some((*d, all))
+    }
+
+    /// `OP_NAME` (into `text`) or `OP_OPTIONAL` for an index from `ALL_MEMBERS` on: of an object's
+    /// members with those that hold functions, for a type that has any (`JSON.stringify` gives them
+    /// to a replacer declared with `any`). The name before the first is how many there are.
+    pub(super) fn reflect_all_members(
+        &mut self,
+        (data, index): (vir::Local, vir::Local),
+        ty: TyId,
+        entries: &Entries,
+        text: Option<&Place>,
+    ) {
+        let Some((d, all)) = self.reflect_all_fields(ty, entries) else {
+            return;
+        };
+        let i = Operand::Copy(Place::local(index));
+        if let Some(text) = text {
+            let counted = cint(ALL_MEMBERS - 1, Ty::U64);
+            let counted = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, i.clone(), counted));
+            let (yes, no) = (self.new_block(), self.new_block());
+            self.branch(counted, yes, no);
+            self.switch_to(yes);
+            let n = self.str_lit(&all.len().to_string());
+            self.assign(text.clone(), Rvalue::Use(n));
+            self.ret_u64(0);
+            self.switch_to(no);
+        }
+        let from = cint(ALL_MEMBERS, Ty::U64);
+        let past = Rvalue::Binary(BinOp::Ge, i.clone(), from.clone());
+        let past = self.rvalue_temp(Ty::Bool, past);
+        let (yes, no) = (self.new_block(), self.new_block());
+        self.branch(past, yes, no);
+        self.switch_to(yes);
+        let at = self.temp(Ty::U64);
+        self.assign(Place::local(at), Rvalue::Binary(BinOp::Sub, i, from));
+        self.reflect_entry(data, at, ty, &Entries::Fields(d, all), text, None);
+        self.switch_to(no);
+    }
+
     /// Is the member of type `t` (`optional`: declared `?:`) one that holds no value: a `never`
     /// member of an object converted from `any` (#3121), or an optional one (`n?: never`), which
     /// entries leave out as printing does? An option of `never` that isn't optional is the type
@@ -151,10 +265,11 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// Is `t` (or the payload of an option of it) a function, which entries leave out?
+    /// Is `t` a function, or a function or `undefined`, which entries leave out? One that may be
+    /// `null` is an entry, as a union with a function in it is: JavaScript writes the `null`.
     pub(super) fn reflect_function(&self, t: TyId) -> bool {
         let p = match self.cx.kind(t) {
-            TyKind::Option(e, _) => e,
+            TyKind::Option(e, Nothing::Undefined) => e,
             _ => t,
         };
         matches!(self.cx.kind(p), TyKind::FnPtr { .. } | TyKind::Closure(_)) || self.fn_props(p)

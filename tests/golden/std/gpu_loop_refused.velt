@@ -1,0 +1,251 @@
+// What keeps the loop of a `@gpu` function from being split into runs, each told once at its line.
+import { gpu, index } from "velt/gpu";
+
+const SIZE: u32 = 64;
+
+@gpu
+function writesBehind(y: f32[], x: readonly f32[]): void {
+  for (let i = 0; i < x.length; i++) {
+    y[i + 1] = x[i];
+  }
+}
+
+@gpu
+function writesTable(y: f32[], cell: readonly u32[], x: readonly f32[]): void {
+  for (let i = 0; i < x.length; i++) {
+    y[cell[i]] = x[i];
+  }
+}
+
+@gpu
+function readsBefore(y: f32[]): void {
+  for (let i: u32 = 0; i < y.length; i++) {
+    if (i > 0) {
+      y[i] = y[i - 1] + 1;
+    }
+  }
+}
+
+function put(to: f32[], at: u32, x: f32): void {
+  to[at] = x;
+}
+
+function rest(xs: readonly f32[]): f32 {
+  let s: f32 = 0;
+  for (const x of xs) {
+    s += x;
+  }
+  return s;
+}
+
+@gpu
+function inHelpers(y: f32[], z: f32[]): void {
+  for (let i: u32 = 0; i < y.length; i++) {
+    put(y, i, 1);
+    put(y, i * 2, 1);
+    z[i] = rest(z);
+  }
+}
+
+@gpu
+function sums(y: f32[], total: f32[], from: f32): void {
+  let s: f32 = 0;
+  for (let i = 0; i < y.length; i++) {
+    s += y[i];
+    from = y[i];
+    y[i] = s;
+  }
+  total[0] = s;
+}
+
+@gpu
+function counts(y: f32[], n: u32): void {
+  for (let i: u32 = 0; i < n; i++) {
+    y[i] = 1;
+    i += 1;
+  }
+}
+
+@gpu
+function leaves(y: f32[], n: u32): void {
+  for (let i = 0; i < n; i++) {
+    if (y[i] > 1) {
+      break;
+    }
+    if (y[i] < 0) {
+      return;
+    }
+    y[i] = 0;
+  }
+}
+
+@gpu
+function twoLoops(y: f32[]): void {
+  y[0] = 1;
+  for (let i = 0; i < y.length; i++) {
+    y[i] = 1;
+  }
+  for (let i = 0; i < y.length; i++) {
+    y[i] = 2;
+  }
+}
+
+@gpu
+function readsFirst(y: f32[]): void {
+  const first = y[0];
+  for (let i = 0; i < y.length; i++) {
+    y[i] = first;
+  }
+}
+
+@gpu
+function fromOne(y: f32[]): void {
+  for (let i = 1; i < y.length; i++) {
+    y[i] = 1;
+  }
+}
+
+@gpu
+function byTwo(y: f32[]): void {
+  for (let i = 0; i < y.length; i += 2) {
+    y[i] = 1;
+  }
+}
+
+@gpu
+function toConstant(y: f32[]): void {
+  for (let i: u32 = 0; i < SIZE; i++) {
+    y[i] = 1;
+  }
+}
+
+@gpu
+function toConverted(y: f32[], n: i32): void {
+  for (let i: u32 = 0; i < (n as u32); i++) {
+    y[i] = 1;
+  }
+}
+
+@gpu
+function upTo(y: f32[], n: u32): void {
+  for (let i = 0; i <= n; i++) {
+    y[i] = 1;
+  }
+}
+
+@gpu
+function whileLoop(y: f32[]): void {
+  let i: u32 = 0;
+  while (i < y.length) {
+    y[i] = 1;
+    i++;
+  }
+}
+
+@gpu
+function ofLoop(y: f32[], x: readonly f32[]): void {
+  for (const v of x) {
+    y[0] = v;
+  }
+}
+
+@gpu
+function asNumber(y: f32[], x: readonly f32[]): void {
+  for (let i = 0; i < y.length; i++) {
+    y[i] = x[i - 1];
+    if (i % 2 == 0) {
+      y[i] = (i / 10) as f32;
+    }
+    const k = i;
+  }
+}
+
+@gpu
+function rows(y: f32[], wide: u32, high: u32): void {
+  for (let r: u32 = 0; r < high; r++) {
+    for (let c: u32 = 0; c < wide; c++) {
+      y[r * wide + c] = 1;
+    }
+  }
+}
+
+@gpu
+function twoSizes(y: f32[], x: readonly f32[]): void {
+  for (let i = 0; i < x.length; i++) {
+    y[i * 3 + 1] = x[i];
+    y[i * 2] = x[i];
+    y[i * 3 + 3] = 1;
+  }
+}
+
+@gpu
+function threeAgain(y: f32[], x: readonly f32[]): void {
+  for (let i = 0; i < x.length; i++) {
+    y[i * 3] = y[i] + x[i * 4 + 9];
+  }
+}
+
+@gpu
+function tooFar(y: f32[], x: readonly f32[]): void {
+  for (let i = 0; i < x.length; i++) {
+    y[i * 65536 * 65536] = x[i];
+  }
+}
+
+// With an `@index` the function is one run, and its loops are its own.
+@gpu
+function numbered(y: f32[], n: u32, @index i: u32): void {
+  for (let k: u32 = 0; k < n; k++) {
+    y[i * n + k] = 1;
+  }
+}
+
+// Loops inside it whose variable may reach what is another turn's.
+@gpu
+function innerTooFar(y: f32[], n: u32): void {
+  for (let i = 0; i < n; i++) {
+    for (let k = 0; k < 4; k++) {
+      y[i * 3 + k] = 1;
+    }
+    for (let k = 0; k <= 2; k++) {
+      y[i * 3 + k + 1] = 1;
+    }
+    for (let k = 0; k < n; k++) {
+      y[i * 3 + k] = 1;
+    }
+    for (let k: u32 = 0; k < 3; k++) {
+      if (y[i * 3] > 1) {
+        k += 2;
+      }
+      y[i * 3 + k] = 1;
+    }
+  }
+}
+
+@gpu
+function innerInCondition(y: f32[], n: u32): void {
+  for (let i = 0; i < n; i++) {
+    for (let k: u32 = 0; k < 3 && (k += 5) > 0; k++) {
+      y[i * 3 + k] = 1;
+    }
+    for (let k: u32 = 0; k < 3 && k++ < 9; k++) {
+      y[i * 3 + k] = 1;
+    }
+  }
+}
+
+@gpu
+function innerUsed(y: f32[], n: u32): void {
+  for (let i = 0; i < n; i++) {
+    for (let k = 0; k < 3; k++) {
+      const at = i * 3 + k;
+      y[at] = at as f32;
+      y[at] = (k / 2) as f32;
+    }
+    for (let k = 0; k < 3; k += 2) {
+      y[i * 3 + k] = 1;
+    }
+  }
+}
+
+function main(): void {}

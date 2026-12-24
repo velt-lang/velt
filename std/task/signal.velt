@@ -7,6 +7,7 @@ import {
   signalAbort,
   signalAborted,
   signalAny,
+  signalEnd,
   signalFree,
   signalNew,
   signalReason,
@@ -148,6 +149,22 @@ export class AbortSignal {
     return new AbortSignal(signalCell(handle));
   }
 
+  // The signal behind `handle`, which the caller owns and `source` aborts too (std only:
+  // velt/net/http `RequestController`): its reason is the one it was aborted with, as an `any`'s.
+  private static follower(handle: u64, source: AbortSignal): AbortSignal {
+    const s = new AbortSignal(signalCell(handle));
+    s.#any = true;
+    s.#timed = source.#timed;
+    return s;
+  }
+
+  // A signal nothing aborts (std only: a `Request`'s made without one).
+  private static never(): AbortSignal {
+    const handle = signalNew();
+    signalEnd(handle);
+    return new AbortSignal(signalCell(handle));
+  }
+
   /** Whether `abort()` was called (or the timeout elapsed). */
   get aborted(): bool {
     return signalAborted(this.handle());
@@ -201,7 +218,7 @@ export class AbortSignal {
   // `AbortSignal.any`'s: only then, so a wait on sources none of which is aborted allocates
   // nothing for it. This signal reads the source's object itself (Node's `===`); other tasks
   // read the kept copy.
-  private keepFirst(signals: AbortSignal[], h: u64) {
+  private keepFirst(signals: readonly AbortSignal[], h: u64) {
     for (const s of signals) {
       if (s.handle() == h) {
         const r = s.reasonNow();
@@ -307,7 +324,7 @@ export class AbortSignal {
    * A signal that aborts as soon as any of `signals` does, with its reason. It keeps those
    * signals alive until then.
    */
-  static any(signals: AbortSignal[]): AbortSignal {
+  static any(signals: readonly AbortSignal[]): AbortSignal {
     const handles: u64[] = [];
     // The first source aborted already, in their order: its reason is the new signal's (as Node).
     let first: u64 = 0;

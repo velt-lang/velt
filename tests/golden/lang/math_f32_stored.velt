@@ -1,0 +1,63 @@
+// The `f32`s that `Math` gives in values whose types are fixed before a number meets them (#3375):
+// a mapped array, a set, a map, an object, a promise, a closure. All of these are numbers in
+// TypeScript, so each compiles. The Node twin is math_f32_stored.mjs.
+class Box<T> {
+  constructor(public value: T) {}
+}
+
+function sum(xs: number[]): number {
+  let total = 0;
+  for (const x of xs) {
+    total += x;
+  }
+  return total;
+}
+
+function arrays(x: f32, n: number, xs: f32[], ns: number[]): void {
+  const mapped = xs.map((e) => Math.abs(e));
+  mapped.push(n);
+  mapped[0] = n * 3;
+  const same: number[] = mapped;
+  let later = xs.map((e) => Math.ceil(e));
+  later = ns;
+  const spread = [Math.abs(x), ...ns];
+  const typed: number[] = spread;
+  const filled = Array.from({ length: 2 }, () => Math.floor(x));
+  filled[0] = n;
+  console.log(same, later, typed, filled, sum(mapped));
+  console.log(xs.map((e) => Math.abs(e)).concat(ns));
+}
+
+function keyed(x: f32, n: number): void {
+  const set = new Set([Math.floor(x)]);
+  set.add(n);
+  const map = new Map([["a", Math.abs(x)]]);
+  map.set("b", n);
+  const object = { a: Math.round(x), b: { c: Math.abs(x) } };
+  object.a = n;
+  object.b.c += n;
+  const plain: { a: number } = { a: Math.trunc(x) };
+  let { a } = { a: Math.abs(x) };
+  a = n;
+  const box = new Box(Math.abs(x));
+  box.value = n;
+  console.log(set.has(n), set.size, map, object, plain, a, box.value);
+}
+
+function called(x: f32, n: number): void {
+  async function later() {
+    return Math.abs(x);
+  }
+  const promise: Promise<number> = later();
+  const get = () => Math.abs(x);
+  const typed: () => number = get;
+  const self = <T extends number>(a: T): T => a;
+  let low = Math.floor(x);
+  low = n;
+  console.log(typed(), self(Math.abs(x)), low);
+  promise.then((v) => console.log(v));
+}
+
+arrays(1.5, 0.25, [1.5, -2.5], [0.25, 3]);
+keyed(1.5, 0.25);
+called(1.5, 0.25);

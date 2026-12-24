@@ -2,11 +2,12 @@
 //! holds what `v` is until the next assignment or join. A value that is not nullish rules out
 //! `null` (`WrapSome`); a value of one member of a union local's type narrows the local to that
 //! member (`let u: string | number = "x"; u.length`, `else { p = new B(); } p.b`). A value
-//! cast to the variable's type (`v = "7" as number | string`) has that whole type, as in
-//! TypeScript, and narrows nothing.
+//! cast to a type (`v = "7" as number | string`) has that whole type, as in TypeScript: it narrows
+//! to what the type rules out (`null` for `r = x as Record<string, number>`), not to the value.
 
 use velt_syntax::ast;
 
+use super::expr::member::is_as_const;
 use super::narrow::Fact;
 use super::FnCx;
 use crate::hir::{self, ExprKind as H, LocalId, Nothing};
@@ -31,6 +32,21 @@ impl FnCx<'_, '_> {
         }
     }
 
+    /// `let u: string | number = "x"` (`local` of type `ty`, `v` checked from `from`) holds a
+    /// `string` until it is assigned, as in TypeScript.
+    pub(crate) fn narrow_declared(
+        &mut self,
+        local: LocalId,
+        ty: hir::TyId,
+        from: &ast::Expr,
+        v: &hir::Expr,
+    ) {
+        match narrowing_cast(from).filter(|_| !self.never_comes(v)) {
+            Some(cast) => self.narrow_to_cast(local, ty, cast, v),
+            None => self.narrow_to_assigned(local, ty, v),
+        }
+    }
+
     fn narrow_assigned(
         &mut self,
         place: &hir::Expr,
@@ -42,16 +58,99 @@ impl FnCx<'_, '_> {
         let copy = !matches!(place.kind, H::Local(..)) && self.narrowed_copy(value);
         let token = match place.kind {
             H::Local(l, _) => Some(l),
+            // A module variable: the members of the value, also of a union that is never null.
+            H::Global(_) => self.switched_global(target),
             _ if copy || never || matches!(v.kind, H::WrapSome(_)) => self.field_token(target),
             _ => None,
         };
-        let Some(t) = token.filter(|_| never || !is_cast(value)) else {
+        let Some(t) = token else {
             return;
         };
+        if let Some(cast) = narrowing_cast(value).filter(|_| !never) {
+            return self.narrow_to_cast(t, place.ty, cast, v);
+        }
         match copy {
             true => self.narrow(&Fact::NonNull(t)),
             false => self.narrow_to_assigned(t, place.ty, v),
         }
+    }
+
+    /// `token` (of type `ty`) was just assigned `v`, a value cast to the type `cast`: the facts
+    /// that type establishes, whatever the value is. A field, a module variable and a variable a
+    /// closure assigns may be cleared by a call: they are not null only where that is needed
+    /// (`cast_narrowed`).
+    pub(crate) fn narrow_to_cast(
+        &mut self,
+        token: LocalId,
+        ty: hir::TyId,
+        cast: &ast::TypeExpr,
+        v: &hir::Expr,
+    ) {
+        let Some(to) = self.resolve_quiet(cast) else {
+            return;
+        };
+        if self.cx.dynamic(to).is_some() || self.cx.ty.core(ty) == Some(self.cx.ty.never) {
+            return;
+        }
+        let core = self.cx.ty.core(to).unwrap_or(to);
+        if self.may_be_cleared(token) {
+            if self.cx.ty.nothing_of(to).is_none() && self.cx.ty.core(ty).is_some() {
+                self.narrow(&Fact::Excludes(token, Nothing::Both));
+            }
+            return;
+        }
+        if self.cx.ty.nothing_of(to).is_some() {
+            if let (Some(n), true) = (self.cx.ty.nothing_of(to), self.is_three_state(ty)) {
+                match n {
+                    Nothing::Null => self.narrow(&Fact::Excludes(token, Nothing::Undefined)),
+                    Nothing::Undefined => self.narrow(&Fact::Excludes(token, Nothing::Null)),
+                    Nothing::Both => {}
+                }
+            }
+            return;
+        }
+        // A cast to one of Velt's own number types converts (`0.1 as f16`): the variable is still
+        // compared as its declared type.
+        let converts = core != self.cx.ty.f64
+            && (self.cx.ty.is_numeric(core) || self.cx.ty.is_storage_float(core));
+        if self.cx.union_def(core).is_none() && !converts {
+            // One type: the value is that member.
+            return self.narrow_to_assigned(token, ty, v);
+        }
+        if self.cx.ty.core(ty).is_some() {
+            self.narrow(&Fact::NonNull(token));
+        }
+        let union = self.cx.ty.core(ty).unwrap_or(ty);
+        if self.cx.union_view_new(union).is_some() {
+            return;
+        }
+        let (Some(all), Some(some)) = (self.cx.union_members(union), self.cx.union_members(core))
+        else {
+            return;
+        };
+        let kept: Vec<u32> = (0..all.len() as u32)
+            .filter(|&i| some.contains(&all[i as usize]))
+            .collect();
+        if kept.len() == some.len() && kept.len() < all.len() {
+            self.narrow(&Fact::Members(token, kept));
+        }
+    }
+
+    /// Is a value cast to `cast` of that one type: no union, nor one that may be null, nor an
+    /// `any`, nor one of Velt's own number types?
+    pub(crate) fn casts_to_one(&mut self, cast: &ast::TypeExpr) -> bool {
+        if is_as_const(cast) {
+            return true;
+        }
+        let Some(to) = self.resolve_quiet(cast) else {
+            return false;
+        };
+        if self.cx.dynamic(to).is_some() || self.cx.union_def(to).is_some() {
+            return false;
+        }
+        let ty = &self.cx.ty;
+        let converts = to != ty.f64 && (ty.is_numeric(to) || ty.is_storage_float(to));
+        !converts && ty.nothing_of(to).is_none()
     }
 
     /// `token` (a local or the token of a field path, of type `ty`) was just assigned the
@@ -64,6 +163,7 @@ impl FnCx<'_, '_> {
             self.narrow(&Fact::NonNull(token));
             return;
         }
+        self.narrow_to_enum(token, v);
         let mut inner = v;
         if let H::WrapSome(x) = &v.kind {
             // On a `T | null | undefined` a `WrapSome` of a `T | null` only rules out
@@ -96,7 +196,7 @@ impl FnCx<'_, '_> {
         let H::Variant { def, variant, .. } = &inner.kind else {
             return;
         };
-        if self.token_path(token).is_some() || self.token_global_ty(token).is_some() {
+        if self.token_path(token).is_some() {
             return;
         }
         let union = self.cx.ty.core(ty).unwrap_or(ty);
@@ -105,12 +205,16 @@ impl FnCx<'_, '_> {
             // in the round that first makes one, before its family is assumed.
             if self
                 .cx
-                .union_view_new(union)
+                .view_at(union)
                 .is_some_and(|(_, v, _)| v == *variant)
             {
                 return;
             }
             self.narrow(&Fact::Members(token, vec![*variant]));
+            // Any call may set a module variable again.
+            if self.token_global_ty(token).is_some() {
+                return;
+            }
             if let Some(s) = self.f.scopes.last_mut() {
                 s.held.push(token);
             }
@@ -134,10 +238,7 @@ impl FnCx<'_, '_> {
         let Some((udef, _)) = self.cx.union_def(union) else {
             return;
         };
-        if v.ty != union
-            || self.token_path(token).is_some()
-            || self.token_global_ty(token).is_some()
-        {
+        if v.ty != union || self.token_path(token).is_some() {
             return;
         }
         // A union with a view (`crate::union_views`, a variant after the members) may hold the
@@ -195,9 +296,19 @@ impl FnCx<'_, '_> {
 
 /// Is `e` (in parentheses or not) a cast, `x as T`?
 pub(crate) fn is_cast(e: &ast::Expr) -> bool {
+    cast_type(e).is_some()
+}
+
+/// The type of a cast that says what its value is: not `as const`, which leaves that to the value.
+fn narrowing_cast(e: &ast::Expr) -> Option<&ast::TypeExpr> {
+    cast_type(e).filter(|t| !is_as_const(t))
+}
+
+/// The type `T` of a cast `x as T` (in parentheses or not).
+pub(crate) fn cast_type(e: &ast::Expr) -> Option<&ast::TypeExpr> {
     match &e.kind {
-        ast::ExprKind::Paren(x) => is_cast(x),
-        ast::ExprKind::Cast { .. } => true,
-        _ => false,
+        ast::ExprKind::Paren(x) => cast_type(x),
+        ast::ExprKind::Cast { ty, .. } => Some(ty),
+        _ => None,
     }
 }

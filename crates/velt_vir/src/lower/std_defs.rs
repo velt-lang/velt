@@ -100,11 +100,19 @@ impl<'h> Cx<'h> {
     /// if the program has one. Lowering asks for a hook through [`Self::std_hook`],
     /// [`Self::std_hook_if_loaded`] or [`Self::std_hook_live`], which say what its absence means.
     fn prelude_def(&self, name: &str) -> Option<DefId> {
+        crate::lower::record::answer("std_def", name, || self.find_prelude_def(name))
+    }
+
+    fn find_prelude_def(&self, name: &str) -> Option<DefId> {
         self.std_defs().by_name.get(name).copied()
     }
 
     /// Does the program load the module of the qualified name `name`?
     fn std_module_loaded(&self, name: &str) -> bool {
+        crate::lower::record::answer("std_module", name, || self.find_std_module_loaded(name))
+    }
+
+    fn find_std_module_loaded(&self, name: &str) -> bool {
         let module = name.split_once("::").map_or(name, |(m, _)| m);
         self.std_defs().modules.contains(module)
     }

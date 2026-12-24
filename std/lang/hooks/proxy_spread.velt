@@ -1,0 +1,147 @@
+// velt/lang/hooks (internal): `{ ...x }` of a typed proxy or a view `x` into an object of a fixed
+// shape (issue #4711). Sema tests `x` first (`Intrinsic::IsTypedProxy`); a proxy's entries are
+// then read once, through its traps as Node reads them, and the literal's fields come from them
+// (velt_sema's `spread_proxy.rs`). The entries are an array: each key, then its value. All are calls
+// (`@cold`), so that the code that spreads a plain object stays small.
+
+import { stdUsed } from "velt/lang/intrinsics";
+import { cold } from "velt/lang/intrinsics/decorators";
+import { accessorUncaught } from "velt/lang/record/uncaught";
+import { Proxy } from "velt/lang/proxy";
+import { PROXY_GET, PROXY_GET_OWN_PROPERTY_DESCRIPTOR, PROXY_OWN_KEYS } from "velt/lang/hooks/keys";
+
+// The keys in `list`, each with its length before it (`2:id5:title`): one constant in the
+// caller, where an array would be built.
+function keyList(list: string): string[] {
+  const out: string[] = [];
+  let at: i64 = 0;
+  while (at < (list.length as i64)) {
+    const colon = list.indexOf(":", at);
+    const end = colon + 1 + (Number(list.slice(at, colon)) as i64);
+    out.push(list.slice(colon + 1, end));
+    at = end;
+  }
+  return out;
+}
+
+/**
+ * The enumerable own entries of the proxy `o`, or of the object a view `o` is of, without the keys in `left` (those of
+ * `const { a, ...rest } = o`, a `keyList`), for which no trap runs but `ownKeys`.
+ */
+@cold
+export function proxySpread(o: any, left: string): any[] {
+  const taken = keyList(left);
+  const out: any[] = [];
+  const recv: any = o;
+  if (stdUsed("proxy") && o instanceof Proxy) {
+    for (const k of o[PROXY_OWN_KEYS]()) {
+      if (typeof k !== "string" || taken.includes(k as string)) {
+        continue;
+      }
+      const d = o[PROXY_GET_OWN_PROPERTY_DESCRIPTOR](k);
+      if (d !== undefined && d.enumerable === true) {
+        out.push(k);
+        out.push(o[PROXY_GET](k, recv));
+      }
+    }
+    return out;
+  }
+  if (o === null || o === undefined) {
+    return out;
+  }
+  for (const k of Object.keys(o)) {
+    if (!taken.includes(k)) {
+      out.push(k);
+      out.push(o[k]);
+    }
+  }
+  return out;
+}
+
+/** `proxySpread` where an error of a trap has nowhere to go: it is uncaught. */
+@cold
+export function proxySpreadUncaught(o: any, left: string): any[] {
+  try {
+    return proxySpread(o, left);
+  } catch (e) {
+    return accessorUncaught(e);
+  }
+}
+
+// The index of `key` in the `entries`, -1 where it isn't one.
+function entryAt(entries: any[], key: string): number {
+  for (let i = 0; i < entries.length; i += 2) {
+    if ((entries[i] as string) === key) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+/** Is `key` one of the `entries` (`proxySpread`)? */
+@cold
+export function proxySpreadHas(entries: any[], key: string): boolean {
+  return entryAt(entries, key) >= 0;
+}
+
+/** The value of `key` in the `entries` (`proxySpread`), `undefined` where it isn't one. */
+@cold
+export function proxySpreadGet(entries: any[], key: string): any {
+  const i = entryAt(entries, key);
+  return i < 0 ? undefined : entries[i + 1];
+}
+
+/**
+ * The entries `proxySpread` reads, by the names of the `keyList` `names`: for each its place among
+ * those of the first 15 there are (a key order word has no more), and its value, or `undefined` for both
+ * where it isn't one. Lowering makes an object of them (velt_vir's `spread_source.rs`).
+ */
+@cold
+export function proxySpreadFields(o: any, names: string, left: string): any[] {
+  const fields = keyList(names);
+  const entries = proxySpread(o, left);
+  const out: any[] = [];
+  for (const _ of fields) {
+    out.push(undefined);
+    out.push(undefined);
+  }
+  let place = 0;
+  for (let k = 0; k < entries.length; k += 2) {
+    const i = fields.indexOf(entries[k] as string);
+    if (i >= 0) {
+      out[2 * i] = place;
+      out[2 * i + 1] = entries[k + 1];
+      place += i < 15 ? 1 : 0;
+    }
+  }
+  return out;
+}
+
+/** `proxySpreadFields` where an error of a trap has nowhere to go: it is uncaught. */
+@cold
+export function proxySpreadFieldsUncaught(o: any, names: string, left: string): any[] {
+  try {
+    return proxySpreadFields(o, names, left);
+  } catch (e) {
+    return accessorUncaught(e);
+  }
+}
+
+/**
+ * The order of the `entries` (`proxySpread`) among `names`, as lowering's key order words hold
+ * one (velt_vir's `key_order_word.rs`): the number of them in bits 0 to 3, then for each the
+ * index of its name, 4 bits each. `names` has at most 15.
+ */
+@cold
+export function proxySpreadOrder(entries: any[], names: string[]): u64 {
+  let word: u64 = 0;
+  let n: u64 = 0;
+  for (let k = 0; k < entries.length; k += 2) {
+    const i = names.indexOf(entries[k] as string);
+    if (i >= 0) {
+      word = word | ((i as u64) << (4 + 4 * n));
+      n += 1;
+    }
+  }
+  return word | n;
+}

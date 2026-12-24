@@ -346,7 +346,7 @@ fn projected(e: &Expr) -> bool {
 }
 
 /// The locals pattern `p` binds.
-pub(super) fn pat_locals(p: &Pat) -> Vec<LocalId> {
+pub(crate) fn pat_locals(p: &Pat) -> Vec<LocalId> {
     fn go(p: &Pat, out: &mut Vec<LocalId>) {
         match &p.kind {
             PatKind::Binding(l, _) => out.push(*l),

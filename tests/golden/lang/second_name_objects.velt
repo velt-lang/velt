@@ -1,0 +1,330 @@
+// check: no leaks
+// A second name for an object of numbers is the same object, whatever gives it: an assignment
+// used as a value, `?.`, a promise awaited again. Each case has a type of its own, as whether a
+// type's objects are shared is decided for the whole program (#5662).
+
+async function assignExpr(): Promise<void> {
+  let a: { n1: number };
+  let b: { n1: number };
+  a = b = { n1: 1 };
+  a.n1 = 7;
+  console.log("assignExpr", b.n1, a === b);
+}
+
+async function logand(): Promise<void> {
+  const h: { o: { n2: number } } | null = { o: { n2: 1 } } as { o: { n2: number } } | null;
+  const a = h?.o ?? { n2: 0 };
+  const b = h && h.o || { n2: 0 };
+  a.n2 = 7;
+  console.log("logand", b.n2, a === b);
+}
+
+async function awaitTwice(): Promise<void> {
+  const p = (async (): Promise<{ n3: number }> => ({ n3: 1 }))();
+  const a = await p;
+  const b = await p;
+  a.n3 = 7;
+  console.log("awaitTwice", b.n3, a === b);
+}
+
+async function anyP(): Promise<void> {
+  const p = (async (): Promise<{ n4: number }> => ({ n4: 1 }))();
+  const a = await Promise.any([p]);
+  const b = await p;
+  a.n4 = 7;
+  console.log("anyP", b.n4, a === b);
+}
+
+async function race(): Promise<void> {
+  const p = (async (): Promise<{ n5: number }> => ({ n5: 1 }))();
+  const a = await Promise.race([p]);
+  const b = await p;
+  a.n5 = 7;
+  console.log("race", b.n5, a === b);
+}
+
+async function finallyP(): Promise<void> {
+  const p = Promise.resolve<{ n6: number }>({ n6: 1 });
+  const a = await p.finally(() => {});
+  const b = await p;
+  a.n6 = 7;
+  console.log("finallyP", b.n6, a === b);
+}
+
+async function fieldPromise(): Promise<void> {
+  class H {
+    p: Promise<{ n7: number }> = (async (): Promise<{ n7: number }> => ({ n7: 1 }))();
+  }
+  const h = new H();
+  const a = await h.p;
+  const b = await h.p;
+  a.n7 = 7;
+  console.log("fieldPromise", b.n7, a === b);
+}
+
+async function arrPromise(): Promise<void> {
+  const ps = [(async (): Promise<{ n8: number }> => ({ n8: 1 }))()];
+  const a = await ps[0];
+  const b = await ps[0];
+  a.n8 = 7;
+  console.log("arrPromise", b.n8, a === b);
+}
+
+async function mapPromise(): Promise<void> {
+  const m = new Map<string, Promise<{ n9: number }>>();
+  m.set("k", (async (): Promise<{ n9: number }> => ({ n9: 1 }))());
+  const a = await m.get("k")!;
+  const b = await m.get("k")!;
+  a.n9 = 7;
+  console.log("mapPromise", b.n9, a === b);
+}
+
+async function chain3(): Promise<void> {
+  let a: { n10: number };
+  let b: { n10: number };
+  let z: { n10: number };
+  a = z = b = { n10: 1 };
+  a.n10 = 7;
+  console.log("chain3", b.n10, a === b);
+}
+
+async function thisChain(): Promise<void> {
+  class H {
+    p: { n11: number } = { n11: 0 };
+    q: { n11: number } = { n11: 0 };
+    r(): void {
+      this.p = this.q = { n11: 1 };
+    }
+  }
+  const h = new H();
+  h.r();
+  const a = h.p;
+  const b = h.q;
+  a.n11 = 7;
+  console.log("thisChain", b.n11, a === b);
+}
+
+async function objChain(): Promise<void> {
+  const st: { a: { n12: number }; b: { n12: number } } = { a: { n12: 0 }, b: { n12: 0 } };
+  st.a = st.b = { n12: 1 };
+  const a = st.a;
+  const b = st.b;
+  a.n12 = 7;
+  console.log("objChain", b.n12, a === b);
+}
+
+async function nullishAssign2(): Promise<void> {
+  let q: { n13: number } | undefined;
+  const a = (q ??= { n13: 1 });
+  const b = q!;
+  a.n13 = 7;
+  console.log("nullishAssign2", b.n13, a === b);
+}
+
+async function andAssign(): Promise<void> {
+  let q: { n14: number } = { n14: 0 };
+  const a = (q &&= { n14: 1 });
+  const b = q;
+  a.n14 = 7;
+  console.log("andAssign", b.n14, a === b);
+}
+
+async function pushRet(): Promise<void> {
+  const xs: { n15: number }[] = [];
+  let a: { n15: number };
+  xs.push((a = { n15: 1 }));
+  const b = xs[0];
+  a.n15 = 7;
+  console.log("pushRet", b.n15, a === b);
+}
+
+async function litAssign(): Promise<void> {
+  let a: { n16: number };
+  const o = { v: (a = { n16: 1 }) };
+  const b = o.v;
+  a.n16 = 7;
+  console.log("litAssign", b.n16, a === b);
+}
+
+async function arrLitAssign(): Promise<void> {
+  let a: { n17: number };
+  const o = [(a = { n17: 1 })];
+  const b = o[0];
+  a.n17 = 7;
+  console.log("arrLitAssign", b.n17, a === b);
+}
+
+async function tupLitAssign(): Promise<void> {
+  let a: { n18: number };
+  const o: [{ n18: number }, number] = [(a = { n18: 1 }), 2];
+  const b = o[0];
+  a.n18 = 7;
+  console.log("tupLitAssign", b.n18, a === b);
+}
+
+async function newAssign(): Promise<void> {
+  class B {
+    constructor(public v: { n19: number }) {}
+  }
+  let a: { n19: number };
+  const bx = new B((a = { n19: 1 }));
+  const b = bx.v;
+  a.n19 = 7;
+  console.log("newAssign", b.n19, a === b);
+}
+
+async function optChain(): Promise<void> {
+  const h: { o: { p: { n20: number } } } | undefined =
+    { o: { p: { n20: 1 } } } as ({ o: { p: { n20: number } } } | undefined);
+  const a = h?.o?.p;
+  const b = h!.o.p;
+  if (!a) {
+    throw new Error();
+  }
+  a.n20 = 7;
+  console.log("optChain", b.n20, a === b);
+}
+
+async function allPP(): Promise<void> {
+  const p = (async (): Promise<{ n21: number }> => ({ n21: 1 }))();
+  const [a, b] = await Promise.all([p, p]);
+  a.n21 = 7;
+  console.log("allPP", b.n21, a === b);
+}
+
+async function arrInP(): Promise<void> {
+  const p = (async (): Promise<[{ n22: number }, number]> => [{ n22: 1 }, 2])();
+  const [a] = await p;
+  const [b] = await p;
+  a.n22 = 7;
+  console.log("arrInP", b.n22, a === b);
+}
+
+async function catchP(): Promise<void> {
+  const p = (async (): Promise<{ n23: number }> => ({ n23: 1 }))();
+  const a = await p.catch((): { n23: number } => ({ n23: 0 }));
+  const b = await p;
+  a.n23 = 7;
+  console.log("catchP", b.n23, a === b);
+}
+
+async function nullP(): Promise<void> {
+  const p = (async (): Promise<{ n24: number } | null> => ({ n24: 1 }))();
+  const a = (await p)!;
+  const b = (await p)!;
+  a.n24 = 7;
+  console.log("nullP", b.n24, a === b);
+}
+
+async function objInP(): Promise<void> {
+  const p = (async (): Promise<{ v: { n25: number } }> => ({ v: { n25: 1 } }))();
+  const a = (await p).v;
+  const b = (await p).v;
+  a.n25 = 7;
+  console.log("objInP", b.n25, a === b);
+}
+
+async function optP(): Promise<void> {
+  const h: { p?: Promise<{ n26: number }> } = {};
+  const get = (): Promise<{ n26: number }> =>
+    (h.p ??= (async (): Promise<{ n26: number }> => ({ n26: 1 }))());
+  const a = await get();
+  const b = await get();
+  a.n26 = 7;
+  console.log("optP", b.n26, a === b);
+}
+
+async function paramP(): Promise<void> {
+  const get = async (q: Promise<{ n27: number }>): Promise<{ n27: number }> => {
+    const x = await q;
+    return x;
+  };
+  const p = (async (): Promise<{ n27: number }> => ({ n27: 1 }))();
+  const a = await get(p);
+  const b = await get(p);
+  a.n27 = 7;
+  console.log("paramP", b.n27, a === b);
+}
+
+async function patP(): Promise<void> {
+  const p = (async (): Promise<{ v: { n28: number } }> => ({ v: { n28: 1 } }))();
+  const { v: a } = await p;
+  const { v: b } = await p;
+  a.n28 = 7;
+  console.log("patP", b.n28, a === b);
+}
+
+async function resolveP(): Promise<void> {
+  const p = Promise.resolve<{ n29: number }>({ n29: 1 });
+  const a = await p;
+  const b = await p;
+  a.n29 = 7;
+  console.log("resolveP", b.n29, a === b);
+}
+
+async function retP(): Promise<void> {
+  const p = (async (): Promise<{ n30: number }> => ({ n30: 1 }))();
+  const get = () => p;
+  const a = await get();
+  const b = await get();
+  a.n30 = 7;
+  console.log("retP", b.n30, a === b);
+}
+
+async function retPA(): Promise<void> {
+  const p = (async (): Promise<{ n31: number }> => ({ n31: 1 }))();
+  const get = async (): Promise<{ n31: number }> => p;
+  const a = await get();
+  const b = await get();
+  a.n31 = 7;
+  console.log("retPA", b.n31, a === b);
+}
+
+async function pair(): Promise<[number, number]> {
+  return [1, 2];
+}
+
+async function tuplePromise(): Promise<void> {
+  const p = pair();
+  const a = await p;
+  const b = await p;
+  a[0] = 7;
+  console.log("tuplePromise", b[0], a === b);
+}
+
+async function main(): Promise<void> {
+  await assignExpr();
+  await logand();
+  await awaitTwice();
+  await anyP();
+  await race();
+  await finallyP();
+  await fieldPromise();
+  await arrPromise();
+  await mapPromise();
+  await chain3();
+  await thisChain();
+  await objChain();
+  await nullishAssign2();
+  await andAssign();
+  await pushRet();
+  await litAssign();
+  await arrLitAssign();
+  await tupLitAssign();
+  await newAssign();
+  await optChain();
+  await allPP();
+  await arrInP();
+  await catchP();
+  await nullP();
+  await objInP();
+  await optP();
+  await paramP();
+  await patP();
+  await resolveP();
+  await retP();
+  await retPA();
+  await tuplePromise();
+}
+
+await main();

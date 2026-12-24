@@ -11,6 +11,7 @@ set -u
 : "${VB:?}" "${VH:?}" "${WORK:?}"
 R=$WORK; mkdir -p $R; L=$R/rows.log; : > $L
 progs="bench/records/literal_ops.velt bench/record_rest/main.velt bench/hashmap.velt bench/counted_records.velt
+bench/records/str_literals.velt
 bench/counted_field_any.velt bench/json/parse_object.velt bench/json/parse_stringify.velt bench/json/stringify.velt
 bench/json/parse_value.velt bench/json/any_write.velt bench/json/build_write.velt bench/json/navigate.velt
 bench/json/edit.velt bench/key_order/record_reads.velt bench/map_keys/map_keys.velt bench/jsx/main.velt

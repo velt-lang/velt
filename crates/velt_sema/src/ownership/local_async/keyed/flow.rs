@@ -304,7 +304,7 @@ fn holds(bits: &[u64], k: u32) -> bool {
 
 /// The strongly connected components of a graph, found iteratively (a chain of calls may be deep),
 /// and how many there are: a component's successors have lower numbers.
-fn components(succ: &[Vec<u32>]) -> (Vec<u32>, usize) {
+pub(crate) fn components(succ: &[Vec<u32>]) -> (Vec<u32>, usize) {
     const NONE: u32 = u32::MAX;
     let n = succ.len();
     let (mut index, mut low) = (vec![NONE; n], vec![0u32; n]);

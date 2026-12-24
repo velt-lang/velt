@@ -133,7 +133,8 @@ impl Ctx<'_> {
     /// Keep `t`, what slot `slot` of `iface` throws in the final inference, for the next check
     /// (see [`FnTypeSeeds::slots`]); true when the program is checked again for it.
     pub(crate) fn record_slot_hint(&mut self, iface: DefId, slot: u32, t: TyId) -> bool {
-        if self.fn_sites.last || !self.collected(iface) {
+        let part = self.part_shown(iface);
+        if self.fn_sites.last || !(self.collected(iface) || part.is_some()) {
             return false;
         }
         let ms: Option<Vec<Portable>> = (self.error_members(t).into_iter())
@@ -143,10 +144,14 @@ impl Ctx<'_> {
             return false;
         };
         let span = self.def_spans[iface.0 as usize];
-        let mut all = match self.fn_sites.found.slots.get(&(iface, slot)) {
-            Some((s, old)) if *s == span => old.clone(),
-            _ => vec![],
-        };
+        let found = &self.fn_sites.found;
+        let mut all = match &part {
+            Some(p) => found.part_slots.get(&(p.clone(), slot)).cloned(),
+            None => (found.slots.get(&(iface, slot)))
+                .filter(|(s, _)| *s == span)
+                .map(|(_, old)| old.clone()),
+        }
+        .unwrap_or_default();
         let before = all.len();
         for m in ms {
             if !all.contains(&m) {
@@ -156,18 +161,34 @@ impl Ctx<'_> {
         if all.len() == before {
             return false;
         }
-        self.fn_sites.found.slots.insert((iface, slot), (span, all));
+        let found = &mut self.fn_sites.found;
+        match part {
+            Some(p) => _ = found.part_slots.insert((p, slot), all),
+            None => _ = found.slots.insert((iface, slot), (span, all)),
+        }
         self.fn_sites.grew = true;
         true
+    }
+
+    /// An intersection's object part as written, for the interface made of it.
+    fn part_shown(&self, iface: DefId) -> Option<String> {
+        let made = self.part_ifaces.holds(iface);
+        self.iface(iface).filter(|_| made).map(|i| i.name.clone())
     }
 
     /// What the previous check inferred a call through slot `slot` of `iface` throws (see
     /// [`FnTypeSeeds::slots`]).
     pub(crate) fn slot_hint(&mut self, iface: DefId, slot: u32) -> Option<TyId> {
-        let (span, ms) = self.fn_sites.seeds.slots.get(&(iface, slot))?.clone();
-        if self.def_spans.get(iface.0 as usize) != Some(&span) {
-            return None;
-        }
+        let ms = match self.part_shown(iface) {
+            Some(p) => self.fn_sites.seeds.part_slots.get(&(p, slot))?.clone(),
+            None => {
+                let (span, ms) = self.fn_sites.seeds.slots.get(&(iface, slot))?.clone();
+                if self.def_spans.get(iface.0 as usize) != Some(&span) {
+                    return None;
+                }
+                ms
+            }
+        };
         let ms: Vec<TyId> = ms.iter().filter_map(|p| self.unport(p)).collect();
         self.error_union(&ms)
     }

@@ -37,7 +37,7 @@ pub(super) fn run(
     // Only the generator modules of requested functions run (with every function of theirs: a
     // generator may ask for instances of the module's other functions).
     // A function std declares brings every generated function of its declaring module: the
-    // host of std's generators is then one per declaring module, not one per subset a program
+    // host of std's generators is then one per set of std modules, not one per subset a program
     // happens to call (`JSON.parse` alone, `JSON.stringify` alone, both), so every program that
     // uses JSON shares it (and `velt cache warm` builds it once).
     let requested: Vec<(&str, &str)> = (demand.requests.iter())
@@ -66,7 +66,12 @@ pub(super) fn run(
             files.push(file);
             files.len() - 1
         });
-        let key = format!("g{i}");
+        // Std's by their module: its host's source is then the same whatever the program asks
+        // for first, and says what the host serves ([`super::shipped`]).
+        let key = match velt_common::std_modules::is_std(&f.module) {
+            true => spec.clone(),
+            false => format!("g{i}"),
+        };
         let h = hosts.iter().position(|h| h.dir == dir).unwrap_or_else(|| {
             hosts.push(HostPlan {
                 dir,
@@ -111,7 +116,7 @@ pub(super) fn run(
         .collect();
     let mut outputs = vec![];
     let mut generator_files: Vec<String> = vec![];
-    for host in &hosts {
+    for host in hosts.into_iter().map(HostPlan::sorted) {
         let requests: Vec<Value> = (demand.requests.iter().zip(&request_names))
             .filter(|(r, _)| host.imports.iter().any(|(k, _)| *k == fn_keys[r.function]))
             .map(|(r, name)| {
@@ -141,7 +146,7 @@ pub(super) fn run(
             instance: instance_display(demand, &f.function, &first.type_args),
             at: first.at,
         };
-        let (out, files) = run_host(sess, host, &src, input, packages, failing)?;
+        let (out, files) = run_host(sess, &host, &src, input, packages, failing)?;
         outputs.push(out);
         for f in files {
             if !generator_files.contains(&f) {
@@ -324,6 +329,7 @@ fn reachable_types(model: &velt_sema::generated::model::Model, roots: &[u32]) ->
             out.push(map.to_string());
         }
         let refs = (t.args.iter().chain(&t.arms).chain(&t.subclasses))
+            .chain(&t.generic_subclasses)
             .copied()
             .chain(t.base)
             .chain(t.fields.iter().map(|f| f.ty));
@@ -345,15 +351,24 @@ struct HostPlan {
 }
 
 impl HostPlan {
+    /// Its imports and entries in one order.
+    fn sorted(mut self) -> HostPlan {
+        self.imports.sort();
+        self.entries.sort();
+        self
+    }
+
     fn source(&self) -> String {
         let mut src = String::from("import { serve } from \"velt/generate\";\n");
-        for (key, spec) in &self.imports {
-            src.push_str(&format!("import * as {key} from {spec:?};\n"));
+        for (i, (_, spec)) in self.imports.iter().enumerate() {
+            src.push_str(&format!("import * as g{i} from {spec:?};\n"));
         }
         src.push_str("\nfunction main() {\n  serve([\n");
         for (key, function) in &self.entries {
+            let i = self.imports.iter().position(|(k, _)| k == key);
+            let i = i.unwrap_or_else(|| panic!("ICE: generator {key} is not imported"));
             src.push_str(&format!(
-                "    {{ key: {key:?}, fn: {function:?}, run: {key}.{function} }},\n"
+                "    {{ key: {key:?}, fn: {function:?}, run: g{i}.{function} }},\n"
             ));
         }
         src.push_str("  ]);\n}\n");
@@ -440,8 +455,8 @@ fn run_host(
     let marker = new_marker();
     input["marker"] = Value::String(marker.clone());
     let input = input.to_string();
-    let ran = host::prepare(&host_root, src, packages).map_err(process::RunError::Failed);
-    let ran = ran.and_then(|h| h.run(&input));
+    let verbose = sess.verbose;
+    let ran = host::run(&host_root, src, &plan.entries, packages, (&input, verbose));
     match ran {
         Ok((out, files)) => {
             if let Some(key) = &key {
@@ -536,12 +551,14 @@ fn model_json(m: &velt_sema::generated::model::Model) -> Value {
                     "perObject": t.per_object,
                     "base": opt(t.base),
                     "subclasses": t.subclasses,
+                    "genericSubclasses": t.generic_subclasses,
                     "members": t.members.iter().map(|m| json!({
                         "name": m.name,
                         "value": m.value,
                     })).collect::<Vec<_>>(),
                     "literal": t.literal,
                     "mayBeProxy": t.may_be_proxy,
+                    "keepsKeys": t.keeps_keys,
                     "hasProperties": t.has_properties,
                     "classValue": t.class_value,
                     "dynamic": t.dynamic,

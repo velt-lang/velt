@@ -1,0 +1,8 @@
+{ label: 'y', n: 3, tag: 'x' } { n: 3, tag: 'x', label: 'q' } { n: 3, tag: 'x' }
+n,tag n,tag,label
+t { n: 1 } n
+undefined { n: 3, tag: 'x' } false
+3 { tag: 'x' } true
+{ n: 3, tag: 'x', label: 'set' } n,tag,label
+{ n: 3, tag: 'x', label: 'set' }
+{ n: 3 } { tag: 'kept', n: 3 }

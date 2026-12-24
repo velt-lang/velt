@@ -22,8 +22,25 @@ use velt_sema::hir::{TyId, TyKind};
 use super::{Glue, VtableKey};
 use crate::lower::operand::proj;
 use crate::lower::weak::WordKind;
-use crate::lower::{cfunc, cint, unit, FnLower, Work};
+use crate::lower::{cfunc, cint, unit, Cx, FnLower, Work};
 use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Terminator, Ty};
+
+impl Cx<'_> {
+    /// Is a block of the counted type `c` walked in place by the trace glue of the object that
+    /// holds the only reference to it (`trace_own_block`)? An array and a record's `RecordShaped`
+    /// are, in a program with the cycle collector: one alias of such an array anywhere makes every
+    /// array of the type counted, a map's too, and a collection takes a counted block that is no
+    /// object of a tracked class for a reference from outside. Not where the weak core walks the
+    /// same glue: it marks the blocks on the way to a weak map's key.
+    fn traced_in_place(&mut self, c: TyId) -> bool {
+        let block = matches!(self.kind(c), TyKind::Array(_)) || self.is_record_shaped(c);
+        block
+            && self.collects_cycles()
+            && !self.has_weak()
+            && !self.lock_counted(c)
+            && !self.proxiable(c)
+    }
+}
 
 impl FnLower<'_, '_> {
     /// Trace glue of the counted type `ty`, or null when its objects are opaque.
@@ -124,18 +141,14 @@ impl FnLower<'_, '_> {
                     });
                 }
             }
-            // A pointer that may be null: an uncounted object's (a counted one is `trace_part`'s).
+            // Null niche (an uncounted class's pointer, `Option<Map<..>>`): the value is the
+            // payload, whose own walk tests for null (`trace_uncounted`), as `drop_option` does.
             TyKind::Option(e, _) if self.cx.ty(ty) == Ty::Ptr => self.trace_part(place, e, tv),
             TyKind::Option(e, _) => {
                 let done = self.new_block();
                 let some = self.option_is_some(&place, ty);
                 self.when(some, done);
-                // A nullable reference is the pointer itself, with no tag before it.
-                let held = match self.cx.ty(ty) {
-                    Ty::Ptr => place,
-                    _ => proj(&place, Proj::Field(1)),
-                };
-                self.trace_part(held, e, tv);
+                self.trace_part(proj(&place, Proj::Field(1)), e, tv);
                 self.goto(done);
                 self.switch_to(done);
             }
@@ -233,6 +246,9 @@ impl FnLower<'_, '_> {
             let p = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(place)));
             let nn = self.non_null(p.clone());
             self.when(nn, done);
+            if self.cx.traced_in_place(c) {
+                self.trace_own_block(p.clone(), c, tv, done);
+            }
             let (p, tf) = match self.cx.proxiable(c) {
                 true => self.trace_proxiable(p, c),
                 false => (p, self.trace_fn(c)),
@@ -251,6 +267,34 @@ impl FnLower<'_, '_> {
             ];
             self.call_glue(Glue::TraceIn, t, args);
         }
+    }
+
+    /// The counted block `p` of type `c` ([`Cx::traced_in_place`]): where its count is 1, the
+    /// reference that led here is its only one, so what it holds is visited as its owner's, and on
+    /// to `done`. Another count goes on in the current block, to a visit of the block itself.
+    fn trace_own_block(
+        &mut self,
+        p: Operand,
+        c: TyId,
+        tv: (vir::Local, vir::Local),
+        done: vir::BlockId,
+    ) {
+        let count = self.count_place(p.clone());
+        let own = Rvalue::Binary(BinOp::Eq, Operand::Copy(count), cint(1, Ty::U64));
+        let own = self.rvalue_temp(Ty::Bool, own);
+        let (inside, shared) = (self.new_block(), self.new_block());
+        self.branch(own, inside, shared);
+        self.switch_to(inside);
+        let o = Place::local(self.temp(Ty::Ptr));
+        self.assign(o.clone(), Rvalue::Use(p));
+        if self.cx.is_class(c) {
+            self.trace_class_fields(&o, c, tv);
+        } else {
+            let payload = self.cx.payload_ty(c);
+            self.trace_value(proj(&o, Proj::Deref(payload)), c, tv);
+        }
+        self.goto(done);
+        self.switch_to(shared);
     }
 
     /// In the trace glue of the `Proxy` class (#823): its target, an `any`, when its table is

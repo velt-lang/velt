@@ -226,18 +226,19 @@ impl Finder {
         let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
         let found = seen.entry(object).or_insert_with(|| {
             let found = match &self.jit {
-                Some(library) => self.in_library(library, object),
-                None => self.find(object),
+                Some(library) => (self.in_library(library, object)).ok_or(None),
+                None => self.find(object).map_err(Some),
             };
             if super::stats() {
                 let what = match &found {
-                    Some(f) if f.shipped => "object found (shipped)",
-                    Some(_) => "object found",
-                    None => "no object",
+                    Ok(f) if f.shipped => "object found (shipped)".to_string(),
+                    Ok(_) => "object found".to_string(),
+                    Err(None) => "no object".to_string(),
+                    Err(Some(why)) => format!("no object ({why})"),
                 };
                 crate::style::line(format_args!("velt: prebuilt hooks: {}: {what}", h.module()));
             }
-            found
+            found.ok()
         });
         found.is_some()
     }
@@ -254,10 +255,10 @@ impl Finder {
     }
 
     /// The object of module `module_entry`: the cache's ([`Finder::cached`]), else the
-    /// toolchain's ([`Finder::shipped`]).
-    fn find(&self, module_entry: &str) -> Option<Found> {
+    /// toolchain's ([`Finder::shipped`]). `Err` with why the cache's is not taken.
+    fn find(&self, module_entry: &str) -> Result<Found, String> {
         self.cached(module_entry)
-            .or_else(|| self.shipped(module_entry))
+            .or_else(|why| self.shipped(module_entry).ok_or(why))
     }
 
     /// The toolchain's object of module `module_entry`, when it is this compiler's and compiled
@@ -292,15 +293,20 @@ impl Finder {
     }
 
     /// The object of module `module_entry` when the cache holds one for the std files as they
-    /// are now, pinned where the build links.
-    fn cached(&self, module_entry: &str) -> Option<Found> {
-        let cache = self.cache?;
+    /// are now, pinned where the build links; `Err` with why not, for the stats.
+    fn cached(&self, module_entry: &str) -> Result<Found, String> {
+        let cache = self.cache.ok_or("the build cache is off")?;
         let key = self.lookup_key(module_entry);
-        let text = std::fs::read_to_string(self.manifest_path(&key)).ok()?;
-        let mut manifest = Manifest::parse(&text)?;
+        let text = std::fs::read_to_string(self.manifest_path(&key))
+            .map_err(|e| format!("no manifest: {e}"))?;
+        let mut manifest = Manifest::parse(&text).ok_or("a manifest of another form")?;
         let mut restated = false;
         for f in &mut manifest.files {
-            if let Some(fresh) = unchanged(f, |p| self.check.stat(p))? {
+            let now = unchanged(f, |p| self.check.stat(p)).ok_or_else(|| {
+                let path = f.split_once('\t').map_or(f.as_str(), |(_, path)| path);
+                format!("`{path}` changed since it was compiled")
+            })?;
+            if let Some(fresh) = now {
                 *f = fresh;
                 restated = true;
             }
@@ -312,17 +318,20 @@ impl Finder {
         }
         // The fill recorded the object's key (`object_key`), of this lookup key and the hashes
         // and paths of the files just found unchanged: not hashed again in every build.
-        let object_key = key_of_hex(&manifest.object)?;
+        let object_key = key_of_hex(&manifest.object).ok_or("a manifest of another form")?;
         if !manifest.tls.is_empty() && !shares_thread_locals(&self.target) {
-            return None;
+            return Err("it has thread-local values, which this target doesn't share".into());
         }
-        let cached = cache.path_of(KIND, &object_key)?;
+        let cached =
+            (cache.path_of(KIND, &object_key)).ok_or("the cache lost it, or it was damaged")?;
         let swept = self.manifests.join(SWEPT);
         let (object, pinned) = match self.linking {
-            true => pin(&cached, &swept).map(|(dir, object)| (object, Some(Arc::new(dir))))?,
+            true => pin(&cached, &swept)
+                .map(|(dir, object)| (object, Some(Arc::new(dir))))
+                .map_err(|e| format!("it could not be pinned: {e}"))?,
             false => (cached, None),
         };
-        Some(Found {
+        Ok(Found {
             object,
             entries: manifest.entries,
             files: manifest.files,
@@ -403,9 +412,9 @@ impl Finder {
 
 /// The cached object `cached` taken out of the cache's reach for this build: a hard link to it
 /// (a copy where the file system has none) in a temporary directory of the build's own, removed
-/// with the directory. `None` when it is gone already. The first pin of a process sweeps the
+/// with the directory. `Err` when it is gone already. The first pin of a process sweeps the
 /// stale pin directories when the marker `swept` says that is due ([`sweep_due`]).
-fn pin(cached: &Path, swept: &Path) -> Option<(Pinned, PathBuf)> {
+fn pin(cached: &Path, swept: &Path) -> std::io::Result<(Pinned, PathBuf)> {
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     static SWEPT: std::sync::Once = std::sync::Once::new();
     let temp = std::env::temp_dir();
@@ -415,20 +424,27 @@ fn pin(cached: &Path, swept: &Path) -> Option<(Pinned, PathBuf)> {
             sweep_stale_pins(&temp, now);
         }
     });
-    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let dir = temp.join(format!("{PIN_PREFIX}{}-{n}", std::process::id()));
-    // A new directory only this user can write to: one that is there already (left by a killed
-    // process of the same id, or made by someone else) is a miss.
-    #[cfg(unix)]
-    let created =
-        std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700).create(&dir);
-    #[cfg(not(unix))]
-    let created = std::fs::DirBuilder::new().create(&dir);
-    created.ok()?;
-    let dir = Pinned(dir);
+    let dir = loop {
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = temp.join(format!("{PIN_PREFIX}{}-{n}", std::process::id()));
+        // A new directory only this user can write to, never one that is there already: left by a
+        // killed process of the same id (ids come back: Linux counts to 32,768 by default), or made
+        // by someone else. Then the next number.
+        #[cfg(unix)]
+        let created =
+            std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700)
+                .create(&dir);
+        #[cfg(not(unix))]
+        let created = std::fs::DirBuilder::new().create(&dir);
+        match created {
+            Ok(()) => break Pinned(dir),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    };
     let to = dir.0.join("object");
-    let placed = std::fs::hard_link(cached, &to).or_else(|_| std::fs::copy(cached, &to).map(drop));
-    placed.ok().map(|()| (dir, to))
+    std::fs::hard_link(cached, &to).or_else(|_| std::fs::copy(cached, &to).map(drop))?;
+    Ok((dir, to))
 }
 
 /// What the name of every pin directory ([`pin`]) starts with: `velt-hook-<pid>-<n>`.
@@ -710,8 +726,8 @@ pub(crate) fn warm(opts: &BuildOptions) -> Vec<(String, Result<bool, String>)> {
     modules.sort_unstable();
     modules.dedup();
     let each = |m: &'static str| match finder.find(m) {
-        Some(_) => Ok(false),
-        None => finder.fill_one(m).map(|()| true),
+        Ok(_) => Ok(false),
+        Err(_) => finder.fill_one(m).map(|()| true),
     };
     modules
         .into_iter()

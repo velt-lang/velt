@@ -1,0 +1,173 @@
+// A string compared with literals (=== and case) is one of them where a literal type is expected.
+type Side = "left" | "right";
+
+function turn(s: Side): Side {
+  return s === "left" ? "right" : "left";
+}
+
+function f(w: string): string {
+  return w === "left" || w === "right" ? turn(w) : "none";
+}
+
+console.log(f("left"), f("up"));
+
+function sw(s: string): string {
+  switch (s) {
+    case "left":
+    case "right":
+      return turn(s);
+    case "up": {
+      const u: "up" = s;
+      return u;
+    }
+    default:
+      return "?" + s;
+  }
+}
+
+console.log(sw("left"), sw("right"), sw("up"), sw("z"));
+
+function early(s: string): Side | null {
+  if (s !== "left" && s !== "right") {
+    return null;
+  }
+  const g = () => turn(s);
+  console.log(g(), [1].map(() => turn(s)));
+  return s;
+}
+
+console.log(early("left"), early("q"));
+
+function und(s?: string): Side {
+  if (s === "left") {
+    return s;
+  }
+  return "right" === s ? turn(s) : "right";
+}
+
+console.log(und(), und("left"), und("right"));
+
+function reassign(s: string): string {
+  if (s === "left") {
+    s = "other";
+    const t: string = s;
+    return t;
+  }
+  while (s === "right") {
+    const r = turn(s);
+    s = "x";
+    return r + s;
+  }
+  return s;
+}
+
+console.log(reassign("left"), reassign("right"), reassign("k"));
+const conf = { host: "h", port: 1 };
+
+function get(k: string): string | number {
+  if (k === "host") {
+    return conf[k];
+  }
+  if (k === "port" || k === "host") {
+    return conf[k] + "!";
+  }
+  return "-";
+}
+
+console.log(get("host"), get("port"), get("z"));
+const counts: Record<Side, number> = { left: 0, right: 0 };
+for (const w of ["left", "x", "right", "left"]) {
+  if (w === "left" || w === "right") {
+    counts[w]++;
+  }
+}
+console.log(counts);
+
+function wid(s: string): string[] {
+  if (s === "a") {
+    let t = s;
+    t = "other";
+    const xs = [s];
+    xs.push("zz");
+    const o = { s };
+    o.s = "zz";
+    return [t, ...xs, o.s, s];
+  }
+  return [];
+}
+
+console.log(wid("a"));
+
+interface Opt {
+  mode: "dev" | "prod";
+  n: number;
+}
+
+function parse(m: string): Opt | undefined {
+  if (m === "dev" || m === "prod") {
+    return { mode: m, n: 1 };
+  }
+  return undefined;
+}
+
+console.log(parse("dev"), parse("x"));
+
+function fall(s: string): string {
+  let out = "";
+  switch (s) {
+    case "a":
+      out += "A";
+    case "b":
+      out += s;
+      break;
+    case "left":
+      s = "changed";
+    case "right":
+      out += s;
+      break;
+  }
+  return out;
+}
+
+console.log(fall("a"), fall("b"), fall("left"), fall("right"));
+const sides: Side[] = [];
+for (const a of ["left", "no"]) {
+  if (a === "left") {
+    sides.push(a);
+  }
+}
+console.log(sides);
+
+function isL(s: string): s is Side {
+  return s === "left" || s === "right";
+}
+
+function both(s: string): Side | "no" {
+  if (isL(s) && s === "left") {
+    const q = s;
+    return turn(q);
+  }
+  return "no";
+}
+
+console.log(both("left"), both("right"));
+let glob = "left";
+if (glob === "left") {
+  console.log(turn(glob));
+}
+const fn = (x: string) => (x === "left" ? turn(x) : null);
+console.log(fn("left"), fn("r"));
+
+function nb(s: string): Side {
+  if (!(s === "left" || s === "right")) {
+    throw new Error("bad");
+  }
+  return s;
+}
+
+console.log(nb("right"));
+try {
+  nb("e");
+} catch (e) {
+  console.log(String(e));
+}

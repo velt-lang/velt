@@ -1,0 +1,31 @@
+// Lists with spreads at the top level of an imported module: each element's variable belongs to no
+// function.
+import { later } from "./cycle";
+
+export type Dir = "up" | "down" | "left";
+const base: f64[] = [1.5];
+const vertical: Dir[] = ["up", "down"];
+const pairs: [string, number][] = [["a", 1]];
+
+export const NUMBERS: f64[] = [...[1.0], ...[2.0]];
+export const FROM_NAMES: number[] = [0, ...base, ...base, 9];
+export const DIRS: Dir[] = [...vertical, "left", ...vertical];
+export const PAIRS: [string, number][] = [...pairs, ["b", 2], ...pairs];
+export const FLAGS: boolean[] = [...[true], ...[false, true]];
+export const WORDS: string[] = [...["x"], ...["y", "z"]];
+export const ITEMS: { n: number }[] = [...[{ n: 1 }], ...[{ n: 2 }]];
+export const LISTS: number[][] = [...[[1], [2]], ...[[3]]];
+export const MAYBE: (number | null)[] = [...[1, null], ...[3]];
+export const CHARS: string[] = [...new Set(["p", "q"]), ..."rs"];
+export const ENTRIES: [string, number][] = [...new Map<string, number>([["k", 7]]), ...pairs];
+export const NESTED: number[] = [...[...[1, 2], 3], ...[4]].map((x) => x * 2);
+export const TABLE: Record<string, number[]> = { a: [...[1], ...[2]], b: [...base] };
+
+export class Holder {
+  static shared: number[] = [...[7], ...[8]];
+  own: Dir[] = [...vertical, ...vertical];
+}
+
+export function fromCycle(): number[] {
+  return later();
+}

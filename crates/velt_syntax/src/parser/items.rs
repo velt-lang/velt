@@ -170,7 +170,7 @@ impl<'a> Parser<'a> {
             None if self.at_abstract_class() => ItemKind::Class(self.parse_abstract_class()?),
             None if self.at_unsafe_fn() => ItemKind::Function(self.parse_unsafe_fn(lo)?),
             Some(Kw::Interface) => self.parse_interface()?,
-            Some(Kw::Enum) => ItemKind::Enum(self.parse_enum()?),
+            Some(Kw::Enum | Kw::Const) if self.at_enum() => ItemKind::Enum(self.parse_enum()?),
             Some(Kw::Type) if Self::is_ident_like(self.nth(1)) => self.parse_type_alias_item()?,
             Some(Kw::Const | Kw::Let) if self.at_class_binding() => {
                 ItemKind::Class(self.parse_class_binding()?)
@@ -307,7 +307,7 @@ impl<'a> Parser<'a> {
         }
         sig.decorators = decorators;
         let this_param = self.this_param.take();
-        let body = self.parse_fn_body()?;
+        let body = self.parse_body_of(false)?;
         // `this` in a function declaration is sema's to report, but for `this: void`. A
         // function whose body doesn't use `this` (or with overloads or a generator, not
         // supported yet) is called without it.
@@ -583,7 +583,7 @@ impl<'a> Parser<'a> {
         // list resets it: this list's `this` parameter is restored after them.
         let this_param = self.this_param.clone();
         while !self.at(Tok::RParen) {
-            let p = self.parse_param(params.len())?;
+            let p = self.parse_param(&params)?;
             if !decorated {
                 self.reject_param_decorators(&p);
             }
@@ -605,10 +605,10 @@ impl<'a> Parser<'a> {
         Ok(params)
     }
 
-    /// One parameter, the `index`-th: `name: T`, `name?: T`, `name: T = e`, `name = e` (the type
+    /// One parameter, after those `before` it: `name: T`, `name?: T`, `name: T = e`, `name = e` (the type
     /// stated by the default, as for class fields), `...name: T[]` (or another array type), or a destructuring pattern
     /// `[a, b]: T` / `{ a, b }: T = e`.
-    pub(super) fn parse_param(&mut self, index: usize) -> PResult<Param> {
+    pub(super) fn parse_param(&mut self, before: &[Param]) -> PResult<Param> {
         let lo = self.cur_lo();
         let decorators = self.parse_decorators()?;
         self.reject_mut_modifier();
@@ -619,7 +619,7 @@ impl<'a> Parser<'a> {
             self.bump();
             return Err(Fail);
         }
-        let (name, pattern) = self.parse_param_binding(index, rest)?;
+        let (name, pattern) = self.parse_param_binding(before.len(), rest)?;
         let optional = self.eat(Tok::Question);
         let written = if self.eat(Tok::Colon) {
             Some(self.parse_type()?)
@@ -636,7 +636,9 @@ impl<'a> Parser<'a> {
         }
         let mut ty = match (written, &default) {
             (Some(t), _) => t,
-            (None, Some(d)) if !optional && !rest => self.param_type_of(&name, d)?,
+            (None, Some(d)) if !optional && !rest => {
+                self.param_type_of((&name, pattern.as_ref()), d, before)?
+            }
             (None, _) => {
                 let msg = format!(
                     "expected `:`, found {} (parameter types are required)",

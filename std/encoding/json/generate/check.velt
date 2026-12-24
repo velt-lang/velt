@@ -5,12 +5,19 @@
 
 import { Model, Type } from "velt/generate";
 import { collectionState, toJsonMethod, writesEmpty } from "velt/encoding/json/generate/facts";
+import {
+  callSignatureSet,
+  held,
+  maybeUnwritten,
+  unwritten,
+  unwrittenArms,
+} from "velt/encoding/json/generate/unwritten";
 
 /** The qualified name of velt/math's `BigInt`, the type `bigint`. */
 const BIGINT = "std/math/bigint::BigInt";
 
 const SUPPORTED =
-  "JSON supports numbers, boolean, string, literal types, enums, arrays, tuples, `T | null`, structs, classes and object literals of those, and `JsonValue`; a `Map` or a `Set` is written as `{}`, as in Node";
+  "JSON supports numbers, boolean, string, literal types, enums, arrays, tuples, `T | null`, structs, classes and object literals of those, and `JsonValue`; a `Map`, a `Set` or a `Promise` is written as `{}`, and a function in one of them is left out, as in Node";
 
 /**
  * Why `JSON.stringify` cannot write a value of model type `id`, as a diagnostic: its message,
@@ -22,7 +29,7 @@ export function stringifyProblem(model: Model, id: i64): string {
   if (unsupported.length > 0) {
     return `${unsupported} is not supported yet`;
   }
-  const bad = unwritable(model, id, []);
+  const bad = maybeUnwritten(model, t) ? firstUnwritten(model, t) : unwritable(model, id, []);
   if (bad < 0) {
     return "";
   }
@@ -51,6 +58,12 @@ export function stringifyProblem(model: Model, id: i64): string {
   return `cannot convert to or from JSON: ${what}\n${SUPPORTED}`;
 }
 
+/** The function type a value of type `t`, which may be one (`maybeUnwritten`), is. */
+function firstUnwritten(model: Model, t: Type): i64 {
+  const h = held(model, t);
+  return unwritten(h) ? h.id : h.arms[unwrittenArms(model, h)[0]];
+}
+
 /**
  * The first private field of std's or of a native library's that keeps `t` from JSON (a
  * handle), or "".
@@ -69,8 +82,8 @@ function privateField(model: Model, t: Type): string {
 
 /**
  * What of the value of type `t` this version cannot write yet: a value that may be
- * `undefined`, a function with properties, a class used as a value, a `toJSON()` that may
- * return `undefined` (as the message says, "" when none).
+ * `undefined` or is a function in one of Velt's forms, a `toJSON()` that may return `undefined`
+ * (as the message says, "" when none).
  */
 function notYet(model: Model, t: Type): string {
   if (t.kind == "option" && t.literal.endsWith("undefined")) {
@@ -79,6 +92,12 @@ function notYet(model: Model, t: Type): string {
   const v = t.kind == "option" ? model.type(t.args[0]) : t;
   if (v.kind == "function" && v.hasProperties) {
     return "`JSON.stringify` of a function with properties (Node returns `undefined`, not a string)";
+  }
+  if (callSignatureSet(v)) {
+    return "`JSON.stringify` of a value of several call signatures (Node returns `undefined`, not a string)";
+  }
+  if (v.classValue) {
+    return "`JSON.stringify` of a class used as a value (Node returns `undefined`, not a string)";
   }
   const seen: i64[] = [];
   const stack: i64[] = [t.id];
@@ -89,11 +108,8 @@ function notYet(model: Model, t: Type): string {
     }
     seen.push(id);
     const u = model.type(id);
-    if (callSignatureSet(u)) {
-      return "`JSON.stringify` of a value of several call signatures (Node leaves the function out, or returns `undefined` for it, where Velt holds an object of its signatures)";
-    }
-    if (u.classValue) {
-      return "`JSON.stringify` of a class used as a value (#943)";
+    if (unwritten(u)) {
+      continue;
     }
     if (writesEmpty(u)) {
       // Written as `{}`: what it holds is never written; a subclass's instance as its class.
@@ -140,15 +156,6 @@ function notYet(model: Model, t: Type): string {
 }
 
 /**
- * Is `t` the object type Velt holds a value of several call signatures as: fields `#0`, `#1`, …
- * (names no source can write), one per signature, and `#fn`, the function they were made from?
- */
-function callSignatureSet(t: Type): boolean {
-  const n = t.fields.length;
-  return t.kind == "object" && n > 1 && t.fields[0].name == "#0" && t.fields[n - 1].name == "#fn";
-}
-
-/**
  * The first part of type `id` without a JSON form (`seen`: the types looked at), or -1. A type is
  * looked at once, however many types refer to it: one seen before was fine or holds this one,
  * and the search ends at the first that isn't (#5597).
@@ -156,6 +163,10 @@ function callSignatureSet(t: Type): boolean {
 function unwritable(model: Model, id: i64, seen: i64[]): i64 {
   const t = model.type(id);
   const k = t.kind;
+  // The `toJSON` an object behind an interface may have as a member isn't called yet (#5873).
+  if (k == "interface" && toJsonMethod(t) >= 0) {
+    return id;
+  }
   if (
     k == "number" ||
     k == "boolean" ||
@@ -165,7 +176,9 @@ function unwritable(model: Model, id: i64, seen: i64[]): i64 {
     k == "enum" ||
     k == "any" ||
     k == "unknown" ||
+    k == "interface" ||
     k == "date" ||
+    unwritten(t) ||
     writesEmpty(t)
   ) {
     return -1;
@@ -174,10 +187,6 @@ function unwritable(model: Model, id: i64, seen: i64[]): i64 {
     return -1;
   }
   if (k == "opaque" && t.qualifiedName == "std/prelude/json/json_value::JsonValue") {
-    return -1;
-  }
-  // A function with properties is written as a function is: left out (`null` in an array).
-  if (k == "function" && t.hasProperties) {
     return -1;
   }
   if (k == "array" || k == "option") {
@@ -205,16 +214,27 @@ function unwritable(model: Model, id: i64, seen: i64[]): i64 {
     // A class with `toJSON()` is written as what it returns (std's `URL` too).
     const m = toJsonMethod(t);
     if (m >= 0) {
-      bad = unwritable(model, t.methods[m].ret, seen);
+      // What it returns stands for the value: a function would leave it out.
+      const ret = model.type(t.methods[m].ret);
+      bad =
+        maybeUnwritten(model, ret) ? firstUnwritten(model, ret) : unwritable(model, ret.id, seen);
     } else if (privateField(model, t).length > 0 || k == "opaque") {
       bad = id;
     } else {
+      bad = subclassHook(model, t);
+      if (bad >= 0) {
+        return bad;
+      }
       for (const f of t.fields) {
         // An extension's field (`via`) is written as its value allows (a function left out).
         if (f.isEsPrivate || f.via >= 0 || collectionState(model, t, f)) {
           continue;
         }
-        bad = unwritable(model, f.type, seen);
+        // JavaScript calls a function member `toJSON`, which writing one doesn't yet (#5873): refused,
+        // not left out as another function is.
+        const ft = model.type(f.type);
+        const hook = f.name == "toJSON" && maybeUnwritten(model, ft);
+        bad = hook ? firstUnwritten(model, ft) : unwritable(model, f.type, seen);
         if (bad >= 0) {
           break;
         }
@@ -224,6 +244,25 @@ function unwritable(model: Model, id: i64, seen: i64[]): i64 {
     bad = id;
   }
   return bad;
+}
+
+/**
+ * The function type of a member `toJSON` that a subclass of `t` has, which isn't called yet (#5873):
+ * for a class with a member that is left out, -1 for another.
+ */
+function subclassHook(model: Model, t: Type): i64 {
+  if (!t.fields.some((f) => !f.isEsPrivate && maybeUnwritten(model, model.type(f.type)))) {
+    return -1;
+  }
+  for (const s of t.subclasses.concat(t.genericSubclasses)) {
+    for (const f of model.type(s).fields) {
+      const ft = model.type(f.type);
+      if (f.name == "toJSON" && maybeUnwritten(model, ft)) {
+        return firstUnwritten(model, ft);
+      }
+    }
+  }
+  return -1;
 }
 
 function first(model: Model, ids: i64[], seen: i64[]): i64 {

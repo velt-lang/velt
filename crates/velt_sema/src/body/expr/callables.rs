@@ -4,11 +4,14 @@
 //! - `Object.assign(fn, { a, b })` where a callable object type is expected (an annotation, a
 //!   return type, `as T`) is that object, its members checked against the type's.
 //! - `const f = (() => …) as Runner;` followed by property writes `f.stop = …;` is one object
-//!   built from the function and the written values: TypeScript's way of making such a value
+//!   built from the function and the written values, the function also a call's result
+//!   (`make() as Runner`): TypeScript's way of making such a value
 //!   member by member, while a Velt object has every field from the start. The writes taken
 //!   are the statements right after the declaration (`stmt.rs`), in order, each giving a field
 //!   of the type a value that does not mention `f`. A required member with no write is an
-//!   error.
+//!   error. A function the program names (`g as Runner`) is refused: in TypeScript the cast is
+//!   `g` itself, which another cast, a comparison or a member written through one would show
+//!   (a call that returns one function twice would show it too, and is not refused).
 //! - A call of such a value calls its function; it converts to its plain function type by
 //!   reading the function (`coerce.rs`).
 
@@ -73,18 +76,28 @@ impl FnCx<'_, '_> {
         if let Some(h) = self.callable_assign(inner, Some(target), span) {
             return Some(h);
         }
-        if !matches!(
+        let literal = matches!(
             inner.kind,
             ast::ExprKind::Arrow { .. } | ast::ExprKind::Function(_)
-        ) {
-            return None;
+        );
+        // A call's result (`callWith() as Callable`) is the object's function as it is, shared;
+        // a value of another type is another cast.
+        if !literal {
+            let is_fn = (self.trial_type(inner))
+                .is_some_and(|t| matches!(self.cx.ty.kind(t), TyKind::FnPtr { .. }));
+            if !is_fn {
+                return None;
+            }
+            if !matches!(inner.kind, ast::ExprKind::Call { .. }) {
+                return Some(self.named_fn_cast(inner, target, span));
+            }
         }
         let mut props = vec![call_prop(inner)];
         let at = self.f.callable_writes.as_ref().map(|p| p.cast);
         if at == Some(span) {
             props.extend(self.take_writes(target, span));
         }
-        let saved = self.asserted_fn.replace(inner.span);
+        let saved = std::mem::replace(&mut self.asserted_fn, literal.then_some(inner.span));
         let h = self.object_lit(&props, Some(target), span);
         self.asserted_fn = saved;
         Some(h)
@@ -224,6 +237,16 @@ impl FnCx<'_, '_> {
         }
         let f = self.expr(target, None, Want::Move);
         if !is_fn(self, f.ty) {
+            if !self.cx.ty.is_bottom(f.ty) {
+                let shown = self.cx.display(f.ty);
+                self.cx.error(
+                    Diagnostic::error(
+                        format!("a generic function (`{shown}`) cannot be given members yet"),
+                        target.span,
+                    )
+                    .with_note("write its types out (`Object.assign((x: number) => …, { … })`), or keep the members in an object of their own"),
+                );
+            }
             return Some(self.error_expr(span));
         }
         let lit = self.object_lit(members, None, span);
@@ -272,6 +295,22 @@ impl FnCx<'_, '_> {
         pending.cast = span;
         self.f.callable_writes = Some(pending);
         taken
+    }
+
+    /// `g as T` of a function the program names (a variable, a field): refused. In TypeScript the
+    /// cast is `g` itself, so another cast of it, a comparison or a member written through one
+    /// of them sees the same function; here each cast would be an object of its own.
+    fn named_fn_cast(&mut self, inner: &ast::Expr, target: TyId, span: Span) -> hir::Expr {
+        let tn = self.cx.display(target);
+        self.cx.error(
+            Diagnostic::error(
+                format!("cannot cast a function the program names to `{tn}`: the cast would be an object of its own, which the function and another cast of it don't share"),
+                span,
+            )
+            .with_note(format!("in TypeScript the cast is the function itself; cast it where it is made (`((…) => …) as {tn}`, or the call that returns it), and use that value"))
+        );
+        self.expr(inner, None, Want::Borrow);
+        self.error_expr(span)
     }
 
     /// Is `d` a callable object type's def?
@@ -414,6 +453,6 @@ fn strip_assertions(e: &ast::Expr) -> &ast::Expr {
     }
 }
 
-fn is_top(t: &ast::TypeExpr) -> bool {
+pub(super) fn is_top(t: &ast::TypeExpr) -> bool {
     matches!(&t.kind, ast::TypeExprKind::Named { path, args } if args.is_empty() && path.len() == 1 && matches!(path[0].name.as_str(), "unknown" | "any"))
 }

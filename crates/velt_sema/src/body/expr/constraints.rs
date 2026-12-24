@@ -267,12 +267,17 @@ impl FnCx<'_, '_> {
             return true;
         };
         let bound = self.cx.subst_known(bound, slots);
-        if self.constraint_holds(t, bound) || self.has_bound_fields(c, k, t, slots) {
+        if self.constraint_holds(t, bound)
+            || self.has_bound_fields(c, k, t, slots)
+            || self.holds_with_defaults(k, bound, sites)
+        {
             return true;
         }
-        let at = sites
-            .iter()
-            .find(|&&(p, a, _)| self.slot_param(p) == Some(k) && !self.constraint_holds(a, bound));
+        let at = sites.iter().find(|&&(p, a, at)| {
+            self.slot_param(p) == Some(k)
+                && !self.constraint_holds(a, bound)
+                && !self.open_holds(at, bound)
+        });
         let (t, span) = at.map_or((t, span), |&(_, a, s)| (a, s));
         self.cx.ask_literals(bound, t, span);
         let tn = self.cx.display(t);
@@ -285,6 +290,26 @@ impl FnCx<'_, '_> {
             .with_note(format!("required by `{name} extends {bn}` of {}", c.what)),
         );
         false
+    }
+
+    /// Is type argument `k` the type of functions given in the call alone, each of which satisfies
+    /// `bound` where a call leaves its parameters with a default out (`with_defaults_open`)?
+    fn holds_with_defaults(&mut self, k: usize, bound: TyId, sites: &[ArgSite]) -> bool {
+        if self.open_fns.is_empty() {
+            return false;
+        }
+        let given: Vec<Span> = (sites.iter())
+            .filter(|&&(p, ..)| self.slot_param(p) == Some(k))
+            .map(|&(_, _, at)| at)
+            .collect();
+        !given.is_empty() && given.into_iter().all(|at| self.open_holds(at, bound))
+    }
+
+    /// Does the function given at `at` satisfy `bound` with its defaults left out?
+    fn open_holds(&mut self, at: Span, bound: TyId) -> bool {
+        let open = self.open_fns.iter().find(|(s, _)| *s == at);
+        open.map(|&(_, t)| t)
+            .is_some_and(|t| self.constraint_holds(t, bound))
     }
 
     /// Points the errors from `before` on that the type arguments of a call (at `span`) to `c`
@@ -350,6 +375,7 @@ impl FnCx<'_, '_> {
                 out.push(self.cx.ty.error);
                 continue;
             };
+            let t = self.slot_held_to_first(c.ret, k, t);
             if t == self.cx.ty.never {
                 out.push(t); // `never` meets every bound
                 continue;
@@ -482,7 +508,7 @@ impl FnCx<'_, '_> {
     }
 
     /// The slot of a parameter of type `T` or `T | undefined` (`t?: T`).
-    fn slot_param(&self, p: TyId) -> Option<usize> {
+    pub(super) fn slot_param(&self, p: TyId) -> Option<usize> {
         let p = self.cx.ty.opt_payload(p).unwrap_or(p);
         match *self.cx.ty.kind(p) {
             TyKind::Param(j) => Some(j as usize),

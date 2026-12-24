@@ -107,6 +107,11 @@ pub(crate) fn run(cx: &mut Ctx) {
                 }
                 let keyed =
                     crate::timings::pass("generated::keys", || keys(cx, &mut builder, &found));
+                // A type whose fields never end: the program is refused for it
+                // (`crate::expansive_types`), and no code can be generated.
+                if cx.objects.expansive_cut.is_some() {
+                    return;
+                }
                 for (key, _, tys) in &keyed {
                     (cx.gen.binding.handles.walks)
                         .entry(key.clone())

@@ -8,9 +8,10 @@
 //! `===`, function-type parameter names) are recovered from the source by [`source`].
 //!
 //! Style: 2-space indent, width 100, double quotes (single quotes kept when the text contains
-//! `"`), semicolons, trailing commas in broken lists, spaces around binary operators and inside
-//! object braces, at most one blank line between statements, a blank line between top-level
-//! items. Template literals are printed verbatim. Formatting is idempotent and preserves the AST.
+//! `"`), semicolons, trailing commas in broken lists (none after a rest parameter or element),
+//! spaces around binary operators and inside object braces, at most one blank line between
+//! statements, a blank line between top-level items. Template literals are printed verbatim.
+//! Formatting is idempotent and preserves the AST.
 
 mod comments;
 mod doc;

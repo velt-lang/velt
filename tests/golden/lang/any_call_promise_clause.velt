@@ -1,0 +1,62 @@
+// A function whose promise rejects with what a call through `any` throws, given where a function
+// type says less: the error goes on as the class the type names, and the rest of the program
+// catches its own.
+type Load<T> = (key: string) => Promise<T, Error>;
+
+class Missing extends Error {
+  key: string;
+
+  constructor(key: string) {
+    super("no " + key);
+    this.key = key;
+  }
+}
+
+function find(key: string): number {
+  if (key === "") {
+    throw new Missing("key");
+  }
+  if (key.length > 3) {
+    throw new RangeError("too long: " + key);
+  }
+  return key.length;
+}
+
+const lookup: any = find;
+
+async function show<T>(name: string, key: string, load: Load<T> | null): Promise<void> {
+  if (load === null) {
+    console.log(name, "nothing");
+    return;
+  }
+  try {
+    console.log(name, "loaded", await load(key));
+  } catch (e) {
+    console.log(name, e instanceof Missing ? "missing " + e.key : e.name, e.message);
+  }
+}
+
+async function use<T>(fetch: (key: string) => Promise<T>, wanted: string | null): Promise<void> {
+  await show<T>("arrow", wanted ?? "", (key) => fetch(key));
+  await show<T>("chosen", "", wanted === null ? null : () => fetch(wanted));
+}
+
+async function main(): Promise<void> {
+  const fetch = async (key: string): Promise<number> => lookup(key) as number;
+  await use<number>(fetch, "abc");
+  await use<number>(fetch, "abcd");
+  await use<number>(fetch, null);
+  const own: Promise<number, Error> = fetch("abcde");
+  try {
+    await own;
+  } catch (e) {
+    console.log("own", e.message);
+  }
+  try {
+    lookup("");
+  } catch (e) {
+    console.log("direct", (e as Error).message);
+  }
+}
+
+await main();

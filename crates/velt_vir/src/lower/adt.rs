@@ -53,6 +53,13 @@ impl FnLower<'_, '_> {
             Some(_) => self.made_word(at, spread, fields, ty),
             None => None,
         };
+        // The keys the objects spread here have and the new one's type lacks (extra_spread.rs).
+        let kept = spread.filter(|s| !s.kept.is_empty());
+        let late = kept.is_some_and(|s| s.quiet);
+        let (extras, kept_word) = match kept {
+            Some(s) if late => (None, self.spread_kept_word(s, ty)),
+            _ => (self.spread_extras(kept, ty), None),
+        };
         // A `presence` field given `FieldAbsent` is `null` with its flag clear; any other value
         // sets the flag (the flags are stored after the fields, `Cx::presence_slot`).
         let mut ops = match self.unread_set_fn(ty) {
@@ -80,9 +87,20 @@ impl FnLower<'_, '_> {
         if let Some(w) = word.or_else(|| self.order_operand(ty, written.as_deref())) {
             ops.push(w);
         }
-        // A literal has no keys its type lacks (extra_keys.rs).
-        ops.extend(self.no_extras(ty));
-        self.build_agg(ty, ops)
+        // A literal has no other keys its type lacks (extra_keys.rs).
+        let made = extras.is_some();
+        ops.extend(extras.or_else(|| self.no_extras(ty)));
+        let v = self.build_agg(ty, ops);
+        match kept {
+            Some(s) if late && s.finished_later => {
+                self.spreads_late.push((at, s.clone(), kept_word))
+            }
+            Some(s) if s.finished_later => {}
+            Some(s) if late => self.spread_finish(&v, (s, kept_word), fields.len(), ty),
+            Some(s) if made => self.spread_claims(&v, s, fields.len(), ty),
+            _ => {}
+        }
+        v
     }
 
     pub(super) fn tuple(&mut self, es: &[hir::Expr], ty: TyId) -> Operand {
@@ -246,6 +264,7 @@ impl FnLower<'_, '_> {
         let TyKind::Adt(d, _) = self.cx.kind(ty) else {
             ice("new of a non-class type")
         };
+        self.cycle_safepoint(ty);
         let obj = self.alloc_object_raw(ty);
         self.own_half_built(obj.clone(), ty);
         let ctor = self.cx.adt_def(d).ctor;
@@ -263,13 +282,13 @@ impl FnLower<'_, '_> {
     pub(super) fn variant(&mut self, hir_ty: TyId, variant: u32, args: &[hir::Expr]) -> Operand {
         let ty = self.sub(hir_ty);
         let variant = match self.variant_at(hir_ty, variant, ty) {
-            super::types::VariantAt::Index(v) => v,
+            super::instance_unions::VariantAt::Index(v) => v,
             // The union collapsed to this member (`A | B` at `A = B`): the value itself.
             // Owned by a temporary, as a built union is: consumed, the consumer takes it; read
             // in place, it is dropped after the statement.
-            super::types::VariantAt::Whole => {
+            super::instance_unions::VariantAt::Whole => {
                 let v = self.consume(&args[0]);
-                if self.dead() || !self.cx.needs_drop(ty) {
+                if self.dead() || !self.cx.tracked(ty) {
                     return v;
                 }
                 let vt = self.cx.ty(ty);
@@ -277,7 +296,37 @@ impl FnLower<'_, '_> {
                 self.own_temp(t, ty);
                 return Operand::Copy(Place::local(t));
             }
+            // A union with a `void` member is an option: the `void`, run for what it does.
+            super::instance_unions::VariantAt::Nothing => {
+                self.consume(&args[0]);
+                return match self.dead() {
+                    true => unit(),
+                    false => self.none_value(ty),
+                };
+            }
+            super::instance_unions::VariantAt::Present(i) => {
+                let TyKind::Option(inner, _) = self.cx.kind(ty) else {
+                    ice("a present variant of a non-option type")
+                };
+                let v = match i {
+                    Some(v) => self.build_variant(inner, v, args),
+                    None => self.consume(&args[0]),
+                };
+                if self.dead() {
+                    return unit();
+                }
+                // The option takes over what the union's temporary owns.
+                if let Operand::Copy(p) = &v {
+                    self.take_temp(p);
+                }
+                return self.wrap_some_value(v, inner, ty);
+            }
         };
+        self.build_variant(ty, variant, args)
+    }
+
+    /// Variant `variant` of the enum or union `ty` holding `args`, in an owned temporary.
+    fn build_variant(&mut self, ty: TyId, variant: u32, args: &[hir::Expr]) -> Operand {
         let tag_ty = match self.cx.kind(ty) {
             TyKind::Adt(d, _) if self.cx.is_c_like_enum(d) => {
                 let disc = self.cx.enum_def(d).variants[variant as usize].discriminant;
@@ -347,7 +396,10 @@ impl FnLower<'_, '_> {
                 None => self.own_value(v, ty),
             },
             Ty::Bool => Operand::Const(Const::Bool(true), Ty::Bool),
-            _ => self.build_agg(ty, vec![Operand::Const(Const::Bool(true), Ty::Bool), v]),
+            _ => match self.wrap_some_nothing(v.clone(), it, ty) {
+                Some(o) => o,
+                None => self.build_agg(ty, vec![Operand::Const(Const::Bool(true), Ty::Bool), v]),
+            },
         }
     }
 
@@ -398,6 +450,9 @@ impl FnLower<'_, '_> {
         if let Some(r) = self.unset_soft_to_dyn(e, cty, (ty, impl_index)) {
             return r;
         }
+        if let Some(r) = self.str_lit_to_dyn(e, impl_index, ty) {
+            return r;
+        }
         let v = self.consume(e);
         if self.dead() {
             return unit();
@@ -424,6 +479,9 @@ impl FnLower<'_, '_> {
         }
         if self.cx.is_any_impl(impl_index) && self.cx.is_overload_set(cty) {
             return self.set_as_any(v, cty);
+        }
+        if self.cx.unwraps_to_any(cty) && self.wraps_nothing(e) {
+            return self.value_to_dyn_boxed(v, cty, ty, impl_index);
         }
         self.value_to_dyn(v, cty, ty, impl_index)
     }
@@ -460,6 +518,20 @@ impl FnLower<'_, '_> {
         {
             return self.make_dyn_any(v, cty, ty);
         }
+        if self.cx.is_any_impl(impl_index) && self.cx.unwraps_to_any(cty) {
+            return self.fn_to_any(v, cty, (ty, impl_index));
+        }
+        self.value_to_dyn_boxed(v, cty, ty, impl_index)
+    }
+
+    /// `value_to_dyn` of a value held as it is.
+    pub(super) fn value_to_dyn_boxed(
+        &mut self,
+        v: Operand,
+        cty: TyId,
+        ty: TyId,
+        impl_index: u32,
+    ) -> Operand {
         let data = if self.cx.is_class(cty) || self.cx.boxed(cty) {
             v
         } else {

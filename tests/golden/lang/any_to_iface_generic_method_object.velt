@@ -1,0 +1,25 @@
+// A generic method of an object held as an `any`, whose argument is an object with functions
+// (#5840): they come out of the `any` as the types the object's own method has.
+interface P {
+  k: string;
+  match<R>(a: { p?: () => R; q?: (n: number) => R }): R | undefined;
+}
+
+const a: any = {
+  k: "a",
+  match: (a: { p?: () => unknown; q?: (n: number) => unknown }) => a.p?.() ?? a.q?.(4),
+};
+const d = a as P;
+console.log(d.match({ p: () => "x" }));
+console.log(d.match({ q: (n) => n * 2 }));
+console.log(d.match({ p: () => [1, 2] })?.length);
+console.log(d.match<string>({}));
+
+interface Always {
+  k: "b";
+  match<R>(a: { p: () => R }): R;
+}
+
+const b: any = { k: "b", match: (a: { p: () => any }) => a.p() };
+const c = b as Always;
+console.log(c.k, c.match({ p: () => "y" }), c.match({ p: () => 7 }) + 1);

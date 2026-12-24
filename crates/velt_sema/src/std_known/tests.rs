@@ -5,7 +5,7 @@ use std::cell::RefCell;
 
 use velt_syntax::ast;
 
-use super::file::{CLOSED, SKIPS};
+use super::file::{CLOSED, CLOSED_BEYOND, SKIPS, SKIPS_BEYOND};
 use super::{StdKnown, KEY_FOR_TESTS as KEY};
 use crate::script_locals::sema_tests::programs;
 use crate::{CheckOptions, Loads, SEMA_STACK_BUDGET, SEMA_STACK_BYTES};
@@ -41,6 +41,8 @@ export function callsOther(n: number): number { return helperThrows(n) + helperP
 export function recursive(n: number): number { return n < 1 ? throwsOne(n) : recursive(n - 1); }
 export function usesBase(b: Base): number throws ProbeError { return b.step(); }
 export function changes(xs: number[]): void { xs.push(1); }
+export function points(s: string): number { return [...s].length as number; }
+export function callsPoints(s: string): number { return points(s) + 1; }
 
 export function throughInterface(t: Thing): void { t.act(); }
 export function throughValue(f: () => void): void { f(); }
@@ -65,8 +67,9 @@ fn blank(file: velt_common::FileId) -> crate::SourceModule {
     crate::SourceModule {
         path: String::new(),
         is_std: false,
-        is_dependency: false,
+        package: None,
         extra: false,
+        worker_class: Default::default(),
         file,
         ast: velt_syntax::parse_file(file, "").0,
         imports: vec![],
@@ -94,8 +97,9 @@ fn load(src: &str) -> programs::Loaded {
         l.modules.push(crate::SourceModule {
             path: path.to_string(),
             is_std: true,
-            is_dependency: false,
+            package: None,
             extra: false,
+            worker_class: Default::default(),
             file,
             ast,
             imports: (import.into_iter())
@@ -204,7 +208,8 @@ fn says(known: &StdKnown, name: &str) -> (u16, Vec<String>) {
 #[test]
 fn a_function_is_skipped_unless_a_program_could_tell() {
     let known = open(table("function main() {}"));
-    let both = CLOSED | SKIPS;
+    let closed = CLOSED | CLOSED_BEYOND;
+    let both = closed | SKIPS | SKIPS_BEYOND;
     for (name, flags, throws) in [
         ("plain", both, &[][..]),
         ("throwsOne", both, &["ProbeError"]),
@@ -214,20 +219,48 @@ fn a_function_is_skipped_unless_a_program_could_tell() {
         ("usesBase", both, &["ProbeError"]),
         ("changes", both, &[]),
         ("awaitsOwn", both, &[]),
+        // It runs a hook (of `[...s]`), whose module nothing imports.
+        ("points", CLOSED_BEYOND | SKIPS_BEYOND, &[]),
+        ("callsPoints", CLOSED_BEYOND | SKIPS_BEYOND, &[]),
         // What it throws is a program's to say.
         ("throughInterface", 0, &["ProbeError"]),
         ("throughValue", 0, &[]),
         ("walks", 0, &[]),
         ("awaits", 0, &[]),
         // What it throws is known, but its body is looked at: it holds code of the program.
-        ("generic", CLOSED, &[]),
+        ("generic", closed, &[]),
         // In std, a call through `any` throws nothing but in the modules `any_calls` lists.
-        ("throughAny", CLOSED, &[]),
-        ("holdsCode", CLOSED, &[]),
-        ("holdsPromise", CLOSED, &[]),
+        ("throughAny", closed, &[]),
+        ("holdsCode", closed, &[]),
+        ("holdsPromise", closed, &[]),
     ] {
         let throws = throws.iter().map(|t| t.to_string()).collect();
         assert_eq!(says(&known, name), (flags, throws), "{name}");
+    }
+}
+
+/// A function that runs code of a module its own doesn't import is skipped only by a check that
+/// compares that module too, which the table names.
+#[test]
+fn a_function_that_runs_a_hook_is_skipped_by_a_check_that_compares_it() {
+    let known = open(table("function main() {}"));
+    let has = |names: &[String], name: &str| names.iter().any(|n| n == name);
+    let names = skipped("function main() {}", &known);
+    assert!(
+        has(&names, "plain") && !has(&names, "callsPoints"),
+        "{names:?}"
+    );
+    let beyond = known.beyond(["std/probe"].into_iter()).expect("whole");
+    assert!(
+        beyond.iter().any(|m| m.starts_with("std/lang/hooks/")),
+        "{beyond:?}"
+    );
+    // Not those its imports lead to, which every check that has it has.
+    assert!(!beyond.contains(&"std/probe_other"), "{beyond:?}");
+    assert_eq!(known.beyond(["std/none"].into_iter()), Some(vec![]));
+    let names = skipped("function main() {}", &known.knowing_beyond());
+    for name in ["plain", "points", "callsPoints"] {
+        assert!(has(&names, name), "{name}: {names:?}");
     }
 }
 
@@ -275,8 +308,41 @@ fn a_program_that_brings_code_std_runs_is_checked_with_the_bodies() {
             "an object without a prototype",
             "function main() { const o: Record<string, number> = Object.create(null); o[\"a\"] = 1; console.log(o[\"a\"]); }",
         ),
+        (
+            "a C function that is given a function",
+            "import { CFunction } from \"velt/ffi\";\ndeclare c(\"c\") function atexit(f: CFunction<() => void>): i32;\nfunction main() {}",
+        ),
+        (
+            "a C function that gives one, in a generic type",
+            "import { CFunction, Out } from \"velt/ffi\";\ndeclare c(\"c\") function find(f: Out<CFunction<() => void> | null>): i32;\nfunction main() {}",
+        ),
+        (
+            "a C function, and a name for a pointer to a function",
+            "import { CFunction, Ptr } from \"velt/ffi\";\ndeclare c(\"c\") function put(p: Ptr<void>): i32;\nfunction main() {}",
+        ),
+        (
+            "a C function, and all of the module that has them",
+            "import * as ffi from \"velt/ffi\";\ndeclare c(\"c\") function put(p: ffi.Ptr<void>): i32;\nfunction main() {}",
+        ),
+        (
+            "a C function, and an exported one",
+            "import { export as exported, Ptr } from \"velt/ffi\";\ndeclare c(\"c\") function put(p: Ptr<void>): i32;\n@exported(\"mine\") function mine(): void {}\nfunction main() {}",
+        ),
     ] {
         assert_eq!(skipped(src, &known), Vec::<String>::new(), "{why}");
+    }
+    // What std can't come to run changes nothing.
+    for (why, src) in [
+        (
+            "an `extend` block of the program's own class",
+            "class Mine { n = 1; }\nextend Mine { twice(): number { return this.n * 2; } }\nfunction main() { console.log(new Mine().twice()); }",
+        ),
+        (
+            "C functions given numbers, pointers and places for them",
+            "import { CString, Out, Ptr } from \"velt/ffi\";\ndeclare c type db;\ndeclare c(\"c\") function open(name: CString, db: Out<Ptr<db> | null>): i32;\ndeclare c(\"c\") function step(db: Ptr<db>, n: i64): Ptr<u8> | null;\nfunction main() {}",
+        ),
+    ] {
+        assert_eq!(skipped(src, &known), all, "{why}");
     }
     // A class of the program that extends one of std's, wherever it is declared: what calls its
     // methods is looked at.
@@ -362,6 +428,7 @@ fn a_table_that_points_outside_itself_answers_nothing() {
         for i in known.functions("std/probe").chain([usize::MAX / 64]) {
             let _ = known.find(&(i..i.saturating_add(1)), 0, 0, false);
         }
+        let _ = known.beyond(["std/probe", "std/prelude"].into_iter());
         for id in 0..200 {
             let _ = (known.set(id), known.name(u32::from(id)));
         }

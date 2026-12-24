@@ -1,0 +1,157 @@
+// The errors of an overriding generator have to be those of the generator it overrides (#5935):
+// they are part of its type, and a call through the base class reads the result of either.
+// Generators written without error types share one; these are written differently, or give an
+// `Iterable<T>`, whose values throw nothing. Refused where the program calls the method through
+// the base class. Node runs the programs, as TypeScript has no error types.
+class Written {
+  *all(): Generator<string, RangeError> {
+    throw new RangeError("a");
+  }
+  *some(): Generator<string> {
+    yield "a";
+  }
+}
+class Other extends Written {
+  override *all(): Generator<string, TypeError> {
+    throw new TypeError("b");
+  }
+  override *some(): Generator<string, RangeError> {
+    throw new RangeError("b");
+  }
+}
+class More extends Written {
+  override *all(): Generator<string> {
+    throw new TypeError("b");
+  }
+  override *some(): Generator<string> {
+    throw new TypeError("b");
+  }
+}
+class Base {
+  each(): Iterable<string> {
+    return ["base"];
+  }
+}
+class Over extends Base {
+  override *each(): Iterable<string> {
+    throw new Error("each");
+  }
+}
+class Pair<A, B> {
+  constructor(public a: A, public b: B) {}
+  *both(): Generator<A, RangeError> {
+    yield this.a;
+  }
+}
+class Two<S> extends Pair<S, S> {
+  override *both(): Generator<S, TypeError> {
+    yield this.b;
+  }
+}
+function read(w: Written, b: Base, p: Pair<string, string>): void {
+  console.log(w.all().next(), w.some().next(), [...b.each()], p.both().next());
+}
+read(new Other(), new Over(), new Two("a", "b"));
+read(new More(), new Base(), new Pair("a", "b"));
+// Through an interface the base class implements: by a value, a bound and a dynamic value.
+interface Source {
+  all(): Generator<string>;
+}
+class Quiet implements Source {
+  *all(): Generator<string> {
+    yield "quiet";
+  }
+}
+class Loud extends Quiet {
+  override *all(): Generator<string> {
+    throw new Error("loud");
+  }
+}
+function run(s: Source): void {
+  for (const x of s.all()) console.log(x);
+}
+run(new Loud());
+interface Bound {
+  each(): Generator<string>;
+}
+class Still implements Bound {
+  *each(): Generator<string> {
+    yield "still";
+  }
+}
+class Noisy extends Still {
+  override *each(): Generator<string> {
+    throw new Error("noisy");
+  }
+}
+function first<T extends Bound>(x: T): void {
+  console.log(x.each().next());
+}
+first(new Noisy());
+class Bad<T> extends Error {
+  constructor(public v: T) {
+    super("bad");
+  }
+}
+class Plain {
+  *one(): Generator<string> {
+    yield "one";
+  }
+}
+class With<S> extends Plain {
+  constructor(public s: S) {
+    super();
+  }
+  override *one(): Generator<string> {
+    throw new Bad<S>(this.s);
+  }
+}
+const plain: Plain = new With(3);
+console.log(plain.one().next());
+// Three classes: the one that throws is named, not the one between. The first one's errors are
+// fixed by an interface, a written type or its `Iterable<T>`.
+class First implements Source {
+  *all(): Generator<string> {
+    yield "first";
+  }
+}
+class Second extends First {
+  override *all(): Generator<string> {
+    yield "second";
+  }
+}
+class Third extends Second {
+  override *all(): Generator<string> {
+    throw new Error("third");
+  }
+}
+run(new Second());
+const second: Second = new Third();
+for (const x of second.all()) console.log(x);
+
+class One {
+  *all(): Generator<string, RangeError> {
+    throw new RangeError("one");
+  }
+  each(): Iterable<string> {
+    return ["one"];
+  }
+}
+class Middle extends One {
+  override *all(): Generator<string> {
+    throw new RangeError("two");
+  }
+  override *each(): Iterable<string> {
+    yield "two";
+  }
+}
+class Three extends Middle {
+  override *all(): Generator<string> {
+    throw new TypeError("three");
+  }
+  override *each(): Iterable<string> {
+    throw new Error("three");
+  }
+}
+const one: One = new Three();
+console.log(one.all().next(), [...one.each()]);

@@ -22,6 +22,7 @@
 //! cannot be compiled on its own, the build optimizes the program as it was before `split`, with
 //! no std objects: the cache costs speed, never correctness.
 
+pub(in crate::driver) mod asked;
 mod compile;
 mod key;
 mod no_inline;
@@ -193,6 +194,8 @@ impl Place {
     /// Link (or copy) the cached file `from` in as object `name`.
     fn put_named(&self, name: &str, from: &std::path::Path) -> Result<PathBuf, String> {
         let to = self.dir.join(format!("{name}.{}", self.ext));
+        // Never a copy over a file that is there: it may be a hard link to another cached file.
+        let _ = std::fs::remove_file(&to);
         let placed = std::fs::create_dir_all(&self.dir).and_then(|()| {
             std::fs::hard_link(from, &to).or_else(|_| std::fs::copy(from, &to).map(drop))
         });

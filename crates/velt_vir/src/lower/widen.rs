@@ -5,7 +5,7 @@
 //! a value into `any`.
 //! Unions built by substituting into generic unions may nest; members are found recursively.
 
-use velt_sema::hir::{TyId, TyKind};
+use velt_sema::hir::{DefId, TyId, TyKind};
 
 use super::operand::proj;
 use super::{cint, ice, unit, FnLower};
@@ -70,7 +70,7 @@ impl FnLower<'_, '_> {
     }
 
     /// The variant of union `u` that can hold an error of type `m`: `m` itself, a union member
-    /// containing it, or a base class of it.
+    /// containing it, a base class of it, or its class at other type arguments.
     pub(super) fn member_variant(&mut self, u: TyId, m: TyId) -> Option<u32> {
         let n = self.union_len(u);
         let members: Vec<TyId> = (0..n).map(|k| self.cx.variant_tys(u, k)[0]).collect();
@@ -87,10 +87,24 @@ impl FnLower<'_, '_> {
             return None;
         }
         let bases = self.cx.bases_of(m);
-        members
+        if let Some(k) = members.iter().position(|p| bases.contains(p)) {
+            return Some(k as u32);
+        }
+        // `m`'s class at other type arguments: what a function that calls itself at a growing
+        // type argument throws, behind a test no such instance passes (#1251; velt_sema
+        // throws/infer.rs). Never thrown, and taken as a class alone is ([`Self::widen_error`]).
+        let class = self.error_class(m)?;
+        let same = members
             .iter()
-            .position(|p| bases.contains(p))
-            .map(|k| k as u32)
+            .position(|&p| self.error_class(p) == Some(class));
+        same.map(|k| k as u32)
+    }
+
+    fn error_class(&mut self, t: TyId) -> Option<DefId> {
+        match self.cx.kind(t) {
+            TyKind::Adt(d, _) if self.cx.is_class(t) => Some(d),
+            _ => None,
+        }
     }
 
     /// The variant of union `u` that holds `any` / `unknown`, if one does.
@@ -240,10 +254,18 @@ impl FnLower<'_, '_> {
     /// a program whose calls through `any` throw nothing. velt_sema `any_error_sorted` names the
     /// types told apart here.
     pub(super) fn any_error_into(&mut self, v: Operand, to: TyId) -> Operand {
+        if self.awaited_error {
+            if let Some(w) = self.nullable_reason(&v, to) {
+                return w;
+            }
+        }
         let any = self.cx.any_ty();
         let (mut classes, mut values) = (vec![], vec![]);
         self.error_classes(to, &mut classes);
         self.error_values(to, &mut values);
+        if self.awaited_error {
+            self.other_reasons(to, &mut values);
+        }
         if classes.is_empty() && values.is_empty() {
             self.uncaught_error(v, any);
             return unit();
@@ -270,14 +292,22 @@ impl FnLower<'_, '_> {
             self.switch_to(no);
         }
         for t in values {
-            let no = self.any_holds_value(&Place::local(src), any, t);
-            let v = self.any_unbox(&Place::local(src), any, t);
+            let own = match self.awaited_error {
+                true => self.own_reason(&Place::local(src), t),
+                false => None,
+            };
+            let (no, v) = own.unwrap_or_else(|| {
+                let no = self.any_holds_value(&Place::local(src), any, t);
+                (no, self.any_unbox(&Place::local(src), any, t))
+            });
             let w = self.widen_error(v, t, to);
             self.assign(Place::local(dst), Rvalue::Use(w));
             self.goto(join);
             self.switch_to(no);
         }
-        self.uncaught_error(Operand::Copy(Place::local(src)), any);
+        if !(self.awaited_error && self.mistyped_reason(&Place::local(src), any, (dst, to), join)) {
+            self.uncaught_error(Operand::Copy(Place::local(src)), any);
+        }
         self.switch_to(join);
         Operand::Copy(Place::local(dst))
     }

@@ -3,12 +3,78 @@
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::hir::{AdtKind, TyId, TyKind};
+use crate::recursive_aliases::member_of;
 use crate::types::{display_key, int_name};
+
+/// The most types [`Ctx::display_short`] writes out.
+const LONG: u32 = 400;
+
+/// The arguments of an object type being written out, and those they are written with.
+struct Bound<'a> {
+    args: &'a [TyId],
+    outer: Option<&'a Bound<'a>>,
+}
 
 impl Ctx<'_> {
     /// Human-readable type for diagnostics.
     pub fn display(&self, t: TyId) -> String {
         self.display_in(t, &self.display_params)
+    }
+
+    /// [`Self::display`], or `…` for a type whose text has more parts than anyone reads
+    /// ([`LONG`]): object types that each mention the one before twice double it at every step
+    /// (#5969). For the names of definitions, which no diagnostic needs in full.
+    pub(crate) fn display_short(&self, t: TyId) -> String {
+        let mut left = LONG;
+        self.count_shown(t, None, &mut left);
+        match left {
+            0 => "…".into(),
+            _ => self.display(t),
+        }
+    }
+
+    /// Takes one from `left` for each type writing `t` out takes, down to 0; `bound`: the
+    /// arguments its type parameters stand for, each written out where one is mentioned.
+    fn count_shown(&self, t: TyId, bound: Option<&Bound>, left: &mut u32) {
+        if *left == 0 {
+            return;
+        }
+        *left -= 1;
+        if self.alias_names.contains_key(&t) {
+            return;
+        }
+        let k = self.ty.kind(t);
+        if let (TyKind::Param(i), Some(b)) = (k, bound) {
+            if let Some(&arg) = b.args.get(*i as usize) {
+                self.count_shown(arg, b.outer, left);
+            }
+            return;
+        }
+        let fields: Vec<TyId> = match k {
+            TyKind::Adt(d, _) => match &self.info[d.0 as usize] {
+                DefInfo::Adt(a) if a.kind == AdtKind::Anon => {
+                    a.fields.iter().map(|f| f.ty).collect()
+                }
+                DefInfo::Enum(e) if e.is_union => (e.variants.iter())
+                    .filter_map(|v| v.payload.first().copied())
+                    .collect(),
+                _ => vec![],
+            },
+            _ => vec![],
+        };
+        match (k, fields.is_empty()) {
+            (TyKind::Adt(_, args), false) => {
+                let inner = Bound { args, outer: bound };
+                for f in fields {
+                    self.count_shown(f, Some(&inner), left);
+                }
+            }
+            _ => {
+                for x in crate::types::children(k) {
+                    self.count_shown(x, bound, left);
+                }
+            }
+        }
     }
 
     /// Is `t` an error-set variable, or a union of them (what two sites' variables join to)?
@@ -44,6 +110,23 @@ impl Ctx<'_> {
 
     /// Display `t` with `Param(i)` named `names[i]`.
     pub(crate) fn display_in(&self, t: TyId, names: &[String]) -> String {
+        // The most types written in one: what is left of a larger one is `…`. Aliases without a name
+        // of their own (`L<T>`) that mention each other several times double their text at each step
+        // (#5605).
+        const MOST_SHOWN: u32 = 2_000;
+        let shown = self.types_shown.get();
+        if shown >= MOST_SHOWN {
+            return "…".into();
+        }
+        self.types_shown.set(shown + 1);
+        let text = self.display_part(t, names);
+        if shown == 0 {
+            self.types_shown.set(0);
+        }
+        text
+    }
+
+    fn display_part(&self, t: TyId, names: &[String]) -> String {
         let list = |s: &Self, ts: &[TyId]| {
             ts.iter()
                 .map(|t| s.display_in(*t, names))
@@ -148,7 +231,12 @@ impl Ctx<'_> {
             }
             TyKind::Adt(d, args) => match &self.info[d.0 as usize] {
                 DefInfo::Adt(_) if self.ctor_sig_own(t).is_some() => self.display_ctor(t, names),
-                DefInfo::Adt(a) if a.kind == AdtKind::Anon => {
+                // One moved out of a recursive alias (`recursive_aliases::members`), in the fields
+                // of another: the alias's name. Written out, each would write out all the others.
+                DefInfo::Adt(a) if self.in_recursive_member() && member_of(&a.name).is_some() => {
+                    member_of(&a.name).unwrap_or_default().into()
+                }
+                DefInfo::Adt(a) if a.kind == AdtKind::Anon || member_of(&a.name).is_some() => {
                     // Field types are written over the anon def's own parameters, which
                     // `args` binds to the parameters in scope.
                     let bound: Vec<String> =
@@ -160,6 +248,10 @@ impl Ctx<'_> {
                             .map(|f| format!("({})", self.display_in(f.ty, &bound)))
                             .collect();
                         return parts.join(" & ");
+                    }
+                    let member = member_of(&a.name).is_some();
+                    if member {
+                        self.literal_display.borrow_mut().push(*d);
                     }
                     let fs: Vec<String> = a
                         .fields
@@ -195,6 +287,9 @@ impl Ctx<'_> {
                             }
                         })
                         .collect();
+                    if member {
+                        self.literal_display.borrow_mut().pop();
+                    }
                     format!("{{ {} }}", fs.join("; "))
                 }
                 // A brand over type parameters (`symbol & { __t?: T }`) with their names here.
@@ -247,6 +342,12 @@ impl Ctx<'_> {
 }
 
 impl Ctx<'_> {
+    /// Is a type moved out of a recursive alias being shown?
+    pub(crate) fn in_recursive_member(&self) -> bool {
+        let shown = self.literal_display.borrow();
+        (shown.iter()).any(|&d| self.adt(d).is_some_and(|a| member_of(&a.name).is_some()))
+    }
+
     /// The interface of an object literal with no expected type (`body/expr/literal_iface.rs`)
     /// as TypeScript shows the literal's type, its members in written order:
     /// `{ n: number; get d(): number; m(k: number): number }`. A result not known yet (while

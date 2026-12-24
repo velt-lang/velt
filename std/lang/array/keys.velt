@@ -1,0 +1,35 @@
+// velt/lang/array (internal): the iterator `xs.keys()` returns.
+
+import { iteratorDone } from "velt/lang/iterator/done";
+
+/**
+ * The indices of an array (`xs.keys()`). It holds the array (another reference to it, not a
+ * copy) and reads its length at each `next()`, so an index added while it runs is visited; once
+ * it reported `done` it stays done, as in JS.
+ */
+export class ArrayKeys<T> implements IterableIterator<number>, IteratorObject<number> {
+  private items: T[];
+  private index: usize = 0;
+  private finished: bool = false;
+
+  /** An iterator over the indices of `items`, from 0. */
+  constructor(items: T[]) {
+    this.items = items;
+  }
+
+  /** The next index, or a `done` result past the end. */
+  next(): IteratorResult<number> {
+    if (this.finished || this.index >= this.items.length) {
+      this.finished = true;
+      return iteratorDone();
+    }
+    const value = this.index as number;
+    this.index++;
+    return { value: value, done: false };
+  }
+
+  /** The iterator itself. */
+  [Symbol.iterator](): IterableIterator<number> {
+    return this;
+  }
+}

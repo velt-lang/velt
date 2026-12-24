@@ -207,6 +207,44 @@ fn a_demanded_module_of_another_std_gives_the_table_up() {
     assert_eq!(first, second);
 }
 
+/// A program with much of std takes what the table knows of functions that run code of modules it
+/// doesn't load, hooks of the language, as long as those are the table's too; a small one doesn't
+/// look at them.
+#[test]
+fn a_hook_of_another_std_that_isnt_loaded_is_noticed() {
+    let t = Toolchain::new();
+    let beyond = "with what is beyond the loaded modules";
+    let small = t.write("small.velt", USES_PROBE);
+    assert!(!t.same(&small).0.contains(beyond));
+    let main = t.write(
+        "main.velt",
+        "async function main() {\n  const r = await fetch(\"https://localhost:1/\");\n  \
+         console.log(r.status, await r.text());\n}\n",
+    );
+    let (trace, first) = t.same(&main);
+    assert!(trace.contains(beyond) && trace.ends_with("used"), "{trace}");
+    let hook = t.std.join("lang/hooks/date_zone_name.velt");
+    let whole = std::fs::read_to_string(&hook).unwrap();
+    std::fs::write(&hook, format!("{whole}// edited\n")).unwrap();
+    let (trace, second) = t.same(&main);
+    assert!(
+        trace
+            .contains("not beyond what is loaded: made from another std/lang/hooks/date_zone_name"),
+        "{trace}"
+    );
+    // The table is still good for the rest.
+    assert!(
+        !trace.contains(beyond) && trace.ends_with("used"),
+        "{trace}"
+    );
+    assert_eq!(first, second);
+    std::fs::write(&hook, whole).unwrap();
+    assert!(t.same(&main).0.contains(beyond));
+    // One that is gone.
+    std::fs::remove_file(&hook).unwrap();
+    assert!(!t.check(&main).0.contains(beyond));
+}
+
 /// `velt cache warm` makes the build cache's table for a std without one beside it, and again
 /// once that std is edited.
 #[test]

@@ -101,9 +101,12 @@ impl FnCx<'_, '_> {
     /// A keyed write or delete on a record with `string` keys, which may be a view of an object
     /// an `any` held (record_view_cast.rs; of any values, #4809): a write through `any` to that
     /// key (`note_dynamic_write`), so that an `Object.freeze` result it may reach is refused as
-    /// one written through `any` is (`object_views`).
+    /// one written through `any` is (`object_views`). A record literal's own keys go to a new
+    /// record, which is no view.
     fn note_view_write(&mut self, obj: &hir::Expr, key: &RecordKey<'_>, span: Span) {
-        if !self.record_of_strings(obj.ty) {
+        let fresh = matches!(&obj.kind, hir::ExprKind::Local(l, _)
+            if self.f.locals[l.0 as usize].name == super::record_literal::FRESH_RECORD);
+        if fresh || !self.record_of_strings(obj.ty) {
             return;
         }
         let name = match key {
@@ -221,6 +224,38 @@ impl FnCx<'_, '_> {
             self.note_record_write(obj.ty, span);
             self.note_view_write(&obj, &key, span);
         }
+        if let RecordKey::Index(k) = &key {
+            if let Some(v) = self.converts_after_value(&obj, method, k, rest, checked.as_ref()) {
+                return self.any_key_after_value(obj, k, v, rest, checked, span);
+            }
+        }
+        self.record_call_at(obj, method, key, rest, checked, span)
+    }
+
+    /// The call of [`Self::record_call_keyed_with`].
+    pub(super) fn record_call_at(
+        &mut self,
+        obj: hir::Expr,
+        method: &str,
+        key: RecordKey<'_>,
+        rest: &[ast::Expr],
+        checked: Option<hir::Expr>,
+        span: Span,
+    ) -> hir::Expr {
+        self.record_call_text(obj, method, (key, None), rest, checked, span)
+    }
+
+    /// [`Self::record_call_at`], `text` the string the key `key` holds where that is known (the
+    /// common case of an `any` key, `any_key_split`).
+    pub(super) fn record_call_text(
+        &mut self,
+        obj: hir::Expr,
+        method: &str,
+        (key, text): (RecordKey<'_>, Option<hir::Expr>),
+        rest: &[ast::Expr],
+        checked: Option<hir::Expr>,
+        span: Span,
+    ) -> hir::Expr {
         let obj = self.unview(obj);
         let (mut def, mut slots, mut recv_ty, mut vslot) = self.record_method(obj.ty, method);
         let mut c = self.fn_callable(def, format!("method `{method}`"), span);
@@ -246,7 +281,12 @@ impl FnCx<'_, '_> {
                 };
                 self.coerce(h, kty)
             }
+            None if text.is_some() => text.expect("ICE: checked above"),
             None => match self.symbolic_key(kty, method, &key, want_of(kp.mode)) {
+                // An `any`: the string it holds as any string key, else what it names.
+                Err(Some(h)) if self.any_key_type(h.ty) => {
+                    return self.any_key_split(obj, method, (key, h), (rest, checked), span);
+                }
                 // A symbol or `string | symbol` key: the method that also reaches the symbol table.
                 Ok((h, keyed)) => {
                     called = keyed;
@@ -287,7 +327,7 @@ impl FnCx<'_, '_> {
 
     /// The `Record` method `method` as resolved on `ty`.
     #[allow(clippy::type_complexity)] // the parts of `Resolved` a keyed call uses
-    fn record_method(
+    pub(super) fn record_method(
         &mut self,
         ty: TyId,
         method: &str,
@@ -339,6 +379,15 @@ impl FnCx<'_, '_> {
         // mentions symbols: without them, a symbol key is the type error it was.
         let keyed = keyed_method(method).filter(|m| self.has_record_method(m));
         let mut h = self.payload_expr(e, None, want);
+        // An `any`: the key it names, converted at each read and write, as in JavaScript.
+        if self.any_key_type(h.ty) {
+            match key {
+                RecordKey::Computed(_) => h = self.any_string_key(h),
+                // Its kind picks the method (`any_key_split`).
+                _ if !self.cx.objects.record_accessors => return Err(Some(h)),
+                _ => h = self.any_property_key(h),
+            }
+        }
         let mut symbolic = self.symbolic_key_type(h.ty);
         // `PropertyKey` (`string | number | symbol`): a number as its string.
         if !symbolic

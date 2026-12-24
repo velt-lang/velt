@@ -156,7 +156,7 @@ not a reason for another round.
 - A nightly workflow runs the whole gate with PostgreSQL and Redis (and the parser's robustness
   test cutting every golden at every character, `VELT_ROBUSTNESS=full`, and the WebAssembly
   goldens, which pull requests and the queue run only for WebAssembly changes, on Linux), the differential
-  tests against Node (`tests/difftest`), `declare c` checked against C headers (`c-headers`,
+  tests against Node (`tests/difftest`, `tests/httpdiff`), `declare c` checked against C headers (`c-headers`,
   through the pinned zig), std/crypto's constant time under valgrind (`ct-counts`,
   `crates/veltc/tests/ct_counts.rs`; pull requests and the queue run it for a change to
   std/crypto or the check), the Cranelift memory
@@ -165,7 +165,8 @@ not a reason for another round.
   as in the queue), every golden by units (`golden-units`: `VELT_UNITS=2`, #2943, in eight shards,
   and the goldens of overrides and classes with `VELT_UNITS=1` in a ninth leg; the goldens listed
   `units` in `golden_known_failing.txt`, or `units=<mode>` for that mode, report how they fail and
-  fail the leg once they pass), and the `tsc` oracle for
+  fail the leg once they pass; a pull request checks the goldens it adds or edits by units in its
+  golden jobs, `crates/xtask/src/check/goldens.rs`), and the `tsc` oracle for
   `velt check --ts-compat` (`crates/velt_tscompat/tests/oracle.rs` against the `typescript`
   pinned in `tests/tscompat-oracle`), a Worker under workerd with its start-up and CPU budgets
   (`crates/veltc/tests/workerd.rs` with `VELT_WORKERD_TIMINGS=1`, the Miniflare pinned in
@@ -193,13 +194,16 @@ not a reason for another round.
   the halves of the range that grew with one copy of the yardstick); fix failures first ("A red
   nightly" below). A dispatch on a branch
   files no issue for either guard. Pull requests that change velt_syntax, velt_sema, velt_vir,
-  velt_opt or std run a part of it before merge (`pr-yardstick` in ci.yml,
+  velt_opt, velt_codegen_cl or std run a part of it before merge (`pr-yardstick` in ci.yml,
   `bench/compile/scale/yard_gate.py`, #5337): check and debug at 10k lines, head against base;
   a stage more than 3% over the base fails, more than 0.5% warns, the budgets fail as in the
   nightly, but only warn where the base is over them too (main's excess, the nightly's issue);
   the label `ci:yardstick-accepted`, which only the owner or a maintainer gives,
   accepts a head over the budgets when no stage grew more than 3% (re-run the job after adding
   it); a growth past 3% is the owner's call. `ci:yardstick-100k` adds the debug build at 100k.
+  The same job runs the compile-stress build of the nightly on Linux (`bench/compile/stress.sh`:
+  16,000 classes under 2 GB of peak memory); Windows' compile-stress and the run-time stress
+  suite stay nightly-only (a randomized soak of 20 minutes per OS).
   An intended slowdown is accepted with `gh workflow run nightly -f only=bench -f
   bench_baseline=accept`. Run one part alone with `gh workflow run nightly -f only=stress` (or
   `gate`, `oracle`, `workerd`, `bench`, `yardstick`, `wasm`, `flake`, `cache`, `headers`, `units`).
@@ -219,7 +223,7 @@ not a reason for another round.
   (`tests (<os>) / shard <i>/<n>`): one job builds every test binary and packs them
   (`cargo xtask check --part nextest --pack`, nextest's archive), and each shard runs every n-th
   test from it without building. The counts (`TEST_SHARDS` in
-  `crates/xtask/src/queue_checks.rs`) make them end about when the golden shards do. On macOS the unit tests are a job of their own
+  `crates/xtask/src/queue_checks.rs`) make them end about when the golden shards do. On Windows and macOS the unit tests are a job of their own
   (`unit tests`; `UNIT_APART` there), because building them doubles the build. Each test and golden shard runs the goldens and tests the change adds or edits first
   (`VELT_CHANGED_TESTS`, `crates/xtask/src/changed_first.rs`), and stops when one fails.
 - A pull request that selects every test of `veltc` (a change to a compiler crate or std) runs its

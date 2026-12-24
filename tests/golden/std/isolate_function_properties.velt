@@ -1,0 +1,29 @@
+// check: no leaks
+// check: also with VELT_THREADS=4
+// A function value given a property through `any` at module level (as sigx's server functions
+// get their keys), in module state that is installed on the workers (#5224): each worker's copy of
+// the function is a copy with its property, as `.clone()` of it is.
+import { installOnWorkers, workerCount } from "velt/task";
+
+function make(name: string): (x: number) => string {
+  return (x: number): string => `${name}${x}`;
+}
+
+const listBooks = make("list");
+(listBooks as any).__key = "books/listBooks";
+
+async function main() {
+  const inst = installOnWorkers((x: number): string => listBooks(x));
+  const copy = listBooks.clone();
+  console.log((copy as any).__key, copy === listBooks, copy(1));
+  const lines: string[] = [];
+  for (let w = 0; w < workerCount(); w++) {
+    const line = await inst.spawnOn(w, async (f: (x: number) => string): Promise<string> => {
+      return `${f(2)} ${(listBooks as any).__key}`;
+    });
+    lines.push(line);
+  }
+  console.log(lines[0], lines.every((l) => l === lines[0]));
+}
+
+await main();

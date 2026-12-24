@@ -76,7 +76,7 @@ impl FnCx<'_, '_> {
         // A tuple of a type parameter's values converts per instantiation: not a view.
         let generic = self.cx.has_type_params(h.ty) || self.cx.has_type_params(wide);
         let rebuild = match fresh_callees(&h) {
-            Some(callees) => generic || (callees.is_empty() && !self.detached),
+            Some(callees) => generic || callees.is_empty(),
             None => false,
         };
         if rebuild {
@@ -89,6 +89,19 @@ impl FnCx<'_, '_> {
             return Err(h);
         }
         self.viewed_tuple(h, wide)
+    }
+
+    /// Has a tuple of type `t` a view as the read-only array type `u`, as an element of a
+    /// read-only array of such ones (`readonly (readonly (string | number)[])[]`)?
+    pub(super) fn tuples_viewed(&mut self, t: TyId, u: TyId) -> bool {
+        let core = self.cx.ty.core(u).unwrap_or(u);
+        matches!(self.cx.ty.kind(t), TyKind::Tuple(_))
+            && self.cx.ty.is_readonly_array(core)
+            && self.tuple_element_fits(t, u)
+            && !self.cx.holds_lock(t)
+            && !self.cx.has_type_params(t)
+            && !self.cx.has_type_params(u)
+            && self.unread_elements(t, core).is_none()
     }
 
     /// A view of the tuple (or array) `h` as the array type `wide`. `Err(h)` in generic code,

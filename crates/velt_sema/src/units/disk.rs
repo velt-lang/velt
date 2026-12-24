@@ -1,6 +1,6 @@
-//! std's unit kept on disk between processes (`VELT_UNITS=2` with `VELT_UNITS_DISK=<dir>`,
-//! #2943): a check whose driver gives a key of the compiler and std's sources
-//! (`CheckOptions::std_key`) loads std's unit from `<dir>` instead of checking std, and saves the
+//! std's unit kept on disk between processes (`VELT_UNITS=2` with `VELT_UNITS_DISK=<dir>`, or
+//! `VELT_UNITS=auto` with the directory of `super::at`, #2943): a check whose driver gives a key
+//! of the compiler and std's sources (`CheckOptions::std_key`) loads std's unit from `<dir>` instead of checking std, and saves the
 //! unit its std's stage made there when there was none. The key is the driver's with what std's
 //! stage takes of the program: the options it reads and the four flags of the source scans
 //! (`Found`), and the encoding's format. A unit that does not decode (another format, damaged
@@ -9,19 +9,19 @@
 use std::path::{Path, PathBuf};
 
 use crate::ctx::Ctx;
+use crate::units::at::units_say;
 use crate::units::codec;
 use crate::{CheckOptions, SourceModule};
 
 /// Where std's unit for this check is kept: `None` when the driver gave no key or
-/// `VELT_UNITS_DISK` is not set. `found` is what the source scans found that std's stage reads.
-pub(crate) fn path(opts: CheckOptions, found: [bool; 4]) -> Option<PathBuf> {
-    let dir = std::env::var_os("VELT_UNITS_DISK")?;
+/// units are not kept (`super::at`). `found` is what the source scans found that std's stage reads.
+pub(crate) fn path(opts: CheckOptions, found: [bool; 5]) -> Option<PathBuf> {
     let std_key = opts.std_key?;
     let mut h = rustc_hash::FxHasher::default();
     std::hash::Hash::hash(&(std_key, opts.eager_std, opts.jit, found), &mut h);
     std::hash::Hash::hash(codec::FORMAT.as_slice(), &mut h);
     let key = std::hash::Hasher::finish(&h);
-    Some(PathBuf::from(dir).join(format!("{key:016x}.unit")))
+    super::at::path(&format!("{key:016x}.unit"))
 }
 
 /// Can the program change what std's stage makes of std's modules? Then its check neither loads
@@ -50,8 +50,10 @@ pub(crate) fn shaped_by_program(
 ) -> bool {
     let why = shaped_why(modules, brands, global_namespaces, facts);
     if let Some(why) = why {
-        if std::env::var_os("VELT_UNITS_DISK").is_some() {
-            eprintln!("velt-units: std's unit not kept on disk: the program {why}");
+        if super::at::dir().is_some() {
+            units_say(format_args!(
+                "std's unit not kept on disk: the program {why}"
+            ));
         }
     }
     why.is_some()
@@ -70,10 +72,10 @@ pub(crate) fn shapes_std(
 /// not served to this program, nor kept from its check ([`shaped_by_program`]).
 pub(crate) fn direct_writes_differ(cx: &Ctx, brands: &crate::defined_props::Brands) -> bool {
     let differ = cx.unit_sums.reads_direct_writes && !brands.direct.is_empty();
-    if differ && std::env::var_os("VELT_UNITS_DISK").is_some() {
-        eprintln!(
-            "velt-units: std's unit not kept on disk: std's check read the program's direct writes"
-        );
+    if differ && super::at::dir().is_some() {
+        units_say(format_args!(
+            "std's unit not kept on disk: std's check read the program's direct writes"
+        ));
     }
     differ
 }
@@ -129,12 +131,12 @@ pub(crate) unsafe fn load<'m>(
         .is_some()
         .then(|| unsafe { codec::decode_unit(&bytes, arena, ordered) })
         .flatten();
-    eprintln!(
-        "velt-units: std's unit {} from disk ({} bytes, {:.1} ms)",
+    units_say(format_args!(
+        "std's unit {} from disk ({} bytes, {:.1} ms)",
         if cx.is_some() { "loaded" } else { "refused" },
         bytes.len(),
         t.elapsed().as_secs_f64() * 1e3,
-    );
+    ));
     Some((cx?, at?, bytes))
 }
 
@@ -161,8 +163,9 @@ pub(crate) fn save(path: &Path, cx: &Ctx) -> Bytes {
         .is_some_and(|d| std::fs::create_dir_all(d).is_ok())
         && std::fs::write(&tmp, bytes.as_slice()).is_ok()
         && std::fs::rename(&tmp, path).is_ok();
-    if !written {
-        let _ = std::fs::remove_file(&tmp);
+    match written {
+        true => super::at::units_say(format_args!("std's unit written to disk")),
+        false => _ = std::fs::remove_file(&tmp),
     }
     bytes
 }

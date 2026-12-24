@@ -94,31 +94,28 @@ pub(crate) struct ObjectState {
 impl Ctx<'_> {
     /// Replace `Param(i)` by `args[i]` in `t`, keeping anonymous object types canonical.
     pub fn subst(&mut self, t: TyId, args: &[TyId]) -> TyId {
+        if !self.generic_brands.is_empty() {
+            let known: Vec<Option<TyId>> = args.iter().map(|&a| Some(a)).collect();
+            return self.subst_known(t, &known);
+        }
         let s = self.ty.subst(t, args);
         if s != t && !self.type_level.op_sites.is_empty() {
             self.carry_op_sites(t, &mut |cx, o| cx.ty.subst(o, args));
         }
-        let s = match self.generic_brands.is_empty() {
-            true => s,
-            false => {
-                let known: Vec<Option<TyId>> = args.iter().map(|&a| Some(a)).collect();
-                self.subst_brands(s, &known)
-            }
-        };
         self.canon(s)
     }
 
     /// [`Types::subst_known`](crate::types::Types::subst_known), keeping anonymous object
     /// types canonical.
     pub fn subst_known(&mut self, t: TyId, slots: &[Option<TyId>]) -> TyId {
-        let s = self.ty.subst_known(t, slots);
-        if s != t && !self.type_level.op_sites.is_empty() {
-            self.carry_op_sites(t, &mut |cx, o| cx.ty.subst_known(o, slots));
-        }
-        let s = match self.generic_brands.is_empty() {
-            true => s,
-            false => self.subst_brands(s, slots),
+        let brands = match self.generic_brands.is_empty() {
+            true => Default::default(),
+            false => self.brands_at(t, slots),
         };
+        let s = self.ty.subst_branded(t, slots, &brands);
+        if s != t && !self.type_level.op_sites.is_empty() {
+            self.carry_op_sites(t, &mut |cx, o| cx.ty.subst_branded(o, slots, &brands));
+        }
         self.canon(s)
     }
 
@@ -169,7 +166,7 @@ impl Ctx<'_> {
         self.canon_depth(t, 0)
     }
 
-    fn canon_depth(&mut self, t: TyId, depth: u32) -> TyId {
+    pub(crate) fn canon_depth(&mut self, t: TyId, depth: u32) -> TyId {
         if let Some(&c) = (self.canon_memo.get(&t)).filter(|_| !self.type_level.open_rest) {
             return c;
         }
@@ -258,61 +255,12 @@ impl Ctx<'_> {
         if let TyKind::Adt(d, args) = self.ty.kind(out).clone() {
             if let Some(r) = self.canon_anon(d, &args, depth) {
                 out = r;
-            } else if let Some(r) = self.canon_union(d, &args, depth) {
+            } else if let Some(r) = self.keeping_enums(|cx| cx.canon_union(d, &args, depth)) {
                 out = r;
             }
         }
         self.memo_canon(t, out);
         out
-    }
-
-    /// The canonical type of union def `d` applied to (canonical) `args`: the union of the
-    /// substituted members, as if written directly (`A | B` at `A = B = string` is `string`, at
-    /// `[i64, string]` the written `string | i64`). Only when every member is a plain type: a
-    /// member that is itself a union or nullable would flatten into its parts, and lowering maps
-    /// one generic variant onto one canonical variant (velt_vir `Cx::canon`, `union_variant`).
-    fn canon_union(&mut self, d: DefId, args: &[TyId], depth: u32) -> Option<TyId> {
-        if args.is_empty() || args.iter().any(|a| self.ty.has_error(*a)) {
-            return None;
-        }
-        let t = self.ty.intern(TyKind::Adt(d, args.to_vec()));
-        self.union_def(t)?;
-        let members: Vec<TyId> = self
-            .union_members(t)?
-            .into_iter()
-            .map(|m| self.canon_depth(m, depth + 1))
-            .collect();
-        let plain = |cx: &Self, m: TyId| {
-            !matches!(
-                cx.ty.kind(m),
-                TyKind::Option(..) | TyKind::Unit | TyKind::Never | TyKind::Error
-            ) && cx.union_def(m).is_none()
-        };
-        // A dynamic member (`T | Mod<T>` at `T = unknown`) keeps the union: written, it would
-        // be that `unknown`, but lowering maps each generic variant onto one of the instance.
-        if !members
-            .iter()
-            .all(|m| plain(self, *m) && self.dynamic(*m).is_none())
-        {
-            return None;
-        }
-        // Members that are one type for lowering (`crate::readonly`: a field-only interface `A`
-        // and `{ a: number }`, `{ readonly a: number }` and `{ a: number }`) are one member, as
-        // lowering deduplicates the erased members of the instance (velt_vir `Cx::canon_union`):
-        // `T | A` at `T = { a: number }` is that object type, not a union of two variants
-        // lowering reads as one (#1447).
-        let mut cache = FxHashMap::default();
-        let mut erased: Vec<TyId> = vec![];
-        let mut kept: Vec<TyId> = vec![];
-        for m in members {
-            let e = crate::readonly::erase_ty(&mut self.ty, &self.readonly_twins, &mut cache, m);
-            if !erased.contains(&e) {
-                erased.push(e);
-                kept.push(m);
-            }
-        }
-        let u = self.union_of(&kept, false, velt_common::Span::DUMMY);
-        (u != t).then_some(u)
     }
 
     /// The canonical type of anonymous def `d` applied to (canonical) `args`, if `d` is an
@@ -353,10 +301,9 @@ impl Ctx<'_> {
         Some(self.ty.intern(TyKind::Adt(d2, args2)))
     }
 
-    /// Does anonymous def `d` reach itself through the fields of object types
-    /// (`interface List<T> { tail?: List<T> }`, #376)? Such an instance stays as it is:
-    /// canonicalizing it would canonicalize its own fields without end, and no written object
-    /// type spells its shape without naming it.
+    /// Does anonymous def `d` reach itself through the fields of object types and unions
+    /// (`interface List<T> { tail?: List<T> }`, #376)? Such an instance stays as it is: making
+    /// it canonical has no end, and no written object type has its shape without naming it.
     pub(crate) fn reaches_itself(&self, d: DefId) -> bool {
         let object = |x: DefId| {
             self.adt(x)
@@ -376,6 +323,7 @@ impl Ctx<'_> {
                 if object(*x) {
                     stack.extend(self.anon_field_tys(*x));
                 }
+                stack.extend(self.union_payloads(*x));
             }
             stack.extend(crate::types::children(k));
         }
@@ -414,13 +362,10 @@ impl Ctx<'_> {
         if !object(self, a) || !object(self, b) || self.readonly_twins.is_empty() {
             return self.family_layout(a, b);
         }
-        let twins = self.readonly_twins.clone();
-        let mut cache = FxHashMap::default();
         // Erasure turns a generic field-only interface's instance (`Pair<string, number>`) into
         // its generic anonymous twin applied to the arguments; canonical, that is the object type
         // it spells out.
-        let ea = crate::readonly::erase_ty(&mut self.ty, &twins, &mut cache, a);
-        let eb = crate::readonly::erase_ty(&mut self.ty, &twins, &mut cache, b);
+        let (ea, eb) = (self.without_readonly(a), self.without_readonly(b));
         self.canon(ea) == self.canon(eb) || self.family_layout(a, b)
     }
 
@@ -487,6 +432,7 @@ impl Ctx<'_> {
             .collect();
         let params: Vec<TyId> = params.iter().map(|p| self.ty.param(*p)).collect();
         if let Some(&d) = self.anon.get(&norm) {
+            self.note_shared_shape(d, module);
             return (d, params);
         }
         let d = self.new_anon_def(&norm, params.len(), module);
@@ -613,7 +559,7 @@ impl Ctx<'_> {
                 .map(|f| {
                     let readonly = if f.readonly { "readonly " } else { "" };
                     let q = if f.optional { "?" } else { "" };
-                    format!("{readonly}{}{q}: {}", f.name, self.display(f.ty))
+                    format!("{readonly}{}{q}: {}", f.name, self.display_short(f.ty))
                 })
                 .collect();
             format!("{{ {} }}", parts.join(", "))

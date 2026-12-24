@@ -4,7 +4,8 @@
 //! delete (`Boxing::any_delete`). The slot answers `DEL_FALSE`, `DEL_TRUE` or
 //! `DEL_UNSUPPORTED` (a `TypeError`):
 //!
-//! - a `Record<string, V>`: its entry is removed (`[RECORD_DELETE]`), `true`;
+//! - a `Record<string, V>`: its entry is removed (`[RECORD_DELETE]`), `true`; a property
+//!   `Object.defineProperty` defined on it is as for an object below (`FnLower::record_defined`);
 //! - class instances and object types: an object type's optional field is made absent, `true`;
 //!   a frozen object's own property (a freezable type's mark, frozen_mark.rs) is `false`;
 //!   a key the value does not have as its own (a class's methods and accessors live on its
@@ -18,6 +19,7 @@
 use velt_sema::hir::{DynMemberKind, TyId, TyKind};
 
 use super::glue::Glue;
+use super::hook_calls::{self as hooks, ty, HookTy};
 use super::FnLower;
 use super::{cint, ScopeKind};
 use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Terminator, Ty};
@@ -111,7 +113,16 @@ impl FnLower<'_, '_> {
                     continue;
                 }
                 let next = self.on_key(key, name);
-                self.unless_frozen(&frozen, |s| s.ret_status(DEL_FALSE));
+                self.unless_frozen(&frozen, |s| {
+                    if let Some(there) = s.optional_there(&vp, ty, i as u32) {
+                        let absent = s.new_block();
+                        s.when(there, absent);
+                        s.ret_status(DEL_FALSE);
+                        s.switch_to(absent);
+                        return s.ret_status(DEL_TRUE);
+                    }
+                    s.ret_status(DEL_FALSE)
+                });
                 let fty = self.cx.member_ty(ty, i as u32);
                 // A class's fields are its own properties even when optional (`undefined`), so
                 // removing one would leave a key Velt still lists.
@@ -181,6 +192,20 @@ impl FnLower<'_, '_> {
         let Some(r) = ready.filter(|_| matches!(self.cx.kind(k), TyKind::Str)) else {
             return self.ret_status(DEL_UNSUPPORTED);
         };
+        if let Some((v, plain)) = self.record_defined(data, ty) {
+            let this = ty::Record::arg(self.any_this(data, ty));
+            let key = ty::Str::arg(Operand::Copy(Place::local(key)));
+            let gone = hooks::record_defined_delete(self, [v], this, key)
+                .emit(self)
+                .op();
+            let (yes, no) = (self.new_block(), self.new_block());
+            self.branch(gone, yes, no);
+            self.switch_to(yes);
+            self.ret_status(DEL_TRUE);
+            self.switch_to(no);
+            self.ret_status(DEL_FALSE);
+            self.switch_to(plain);
+        }
         let kvt = self.cx.ty(k);
         let kp = self.deref_param(key, k);
         let ks = self.share_value(Operand::Copy(kp), k);

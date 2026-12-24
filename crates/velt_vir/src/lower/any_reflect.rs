@@ -8,10 +8,12 @@
 //! |---|---|---|
 //! | `OP_INFO` | `*text` = `"<kind>\|<repr>\|<name>\|<hooks>"` (static) | 0 |
 //! | `OP_COUNT` | | the number of entries, or `u64::MAX` when they cannot be listed |
-//! | `OP_NAME` | `*text` = the name of entry `index` | 0 |
+//! | `OP_NAME` | `*text` = the name of entry `index`, or from `ALL_MEMBERS` on of member `index - ALL_MEMBERS` of an object, functions counted | 0 |
 //! | `OP_VALUE` | `*value` = the value of entry `index` | 0, or 1 when its getter threw what is in `*value` |
 //! | `OP_HOOK` | `*value` = what the class's `toJSON(*text)` returns (`undefined` without one); for a proxy, the value its traps give (`Proxy[PROXY_JSON]`); for a `Map` or `Record` with string keys and `*text` = U+0001 `size`, its live entries' count | 0, or 1 when the `toJSON` or a trap threw what is in `*value` |
 //! | `OP_OPTIONAL` | | 1 when entry `index` is a field that may be absent (an object or struct type's optional field, not a class's; read from the type: no getter runs), else 0 |
+//!
+//! An object that keeps keys its type lacks (extra_lists.rs) has all its keys as entries.
 //!
 //! Entries: the fields of an object, class or struct in JavaScript's key order (ES private
 //! fields, symbol keys and functions left out; an object literal's getter is run for its
@@ -50,6 +52,11 @@ pub(super) const OP_NAME: i128 = 2;
 pub(super) const OP_VALUE: i128 = 3;
 pub(super) const OP_HOOK: i128 = 4;
 pub(super) const OP_OPTIONAL: i128 = 5;
+
+/// From this index on, `OP_NAME` and `OP_OPTIONAL` are asked of an object's members with those that
+/// hold functions, which its entries leave out; the name before is how many there are, `""` for an
+/// object without any (std/prelude/json/walk_parts.velt).
+const ALL_MEMBERS: i128 = 1 << 32;
 
 /// The key `OP_HOOK` answers a `Map`'s or `Record`'s live entries' count for (no `toJSON` call
 /// passes it: JSON keys are what a program writes, and this one starts with U+0001).
@@ -251,16 +258,22 @@ impl FnLower<'_, '_> {
         self.ret_u64(0);
         // Count.
         self.switch_to(blocks[OP_COUNT as usize]);
+        self.reflect_extras((data, index), ty, OP_COUNT, &tp);
         self.reflect_count(data, ty, &entries);
         // Name.
         self.switch_to(blocks[OP_NAME as usize]);
+        self.reflect_all_members((data, index), ty, &entries, Some(&tp));
+        self.reflect_extras((data, index), ty, OP_NAME, &tp);
         self.reflect_entry(data, index, ty, &entries, Some(&tp), None);
         // Value.
         self.switch_to(blocks[OP_VALUE as usize]);
+        self.reflect_extras((data, index), ty, OP_VALUE, &vp);
         self.reflect_entry(data, index, ty, &entries, None, Some(&vp));
         // Optional: asked of a type with an optional field only (else no entry is one).
         self.switch_to(blocks[OP_OPTIONAL as usize]);
+        self.reflect_all_members((data, index), ty, &entries, None);
         if self.lists_optional(&entries) {
+            self.reflect_extras((data, index), ty, OP_OPTIONAL, &tp);
             self.reflect_entry(data, index, ty, &entries, None, None);
         } else {
             self.ret_u64(0);
@@ -361,45 +374,10 @@ impl FnLower<'_, '_> {
             TyKind::Array(_) | TyKind::Tuple(_) | TyKind::Shared(_) => Entries::Unlisted,
             TyKind::Adt(d, _) if self.reflect_typed_array(d) => self.reflect_typed_entries(ty, d),
             TyKind::Adt(d, _) if matches!(self.cx.hir.def(d), hir::Def::Adt(_)) => {
-                // A std class JSON writes as `{}` lists no entries, a subclass of one its own
-                // fields only, as Node lists their own keys.
-                let first = match self.reflect_empty_base(d) {
-                    Some(b) => self.cx.adt_def(b).fields.len(),
-                    _ if self.cx.adt_def(d).opaque => return Entries::Unlisted,
-                    _ => 0,
-                };
-                let a = self.cx.adt_def(d);
-                let names: Vec<String> = a.fields.iter().map(|f| f.name.clone()).collect();
-                // In the order the program's literals add the keys in (key_order.rs).
-                // A subclass of a std class lists its own fields in declaration order.
-                let added: Vec<usize> = match self.cx.key_order(d) {
-                    Some(o) if first == 0 => o.iter().map(|&i| i as usize).collect(),
-                    _ => (first..names.len()).collect(),
-                };
-                let order = velt_sema::property_order::js_key_order(
-                    &added.iter().map(|&i| names[i].as_str()).collect::<Vec<_>>(),
-                );
-                let mut out = vec![];
-                for i in order.into_iter().map(|k| added[k]) {
-                    let name = &names[i];
-                    if velt_sema::property_order::is_hidden_key(name) {
-                        continue;
-                    }
-                    let fty = self.cx.member_ty(ty, i as u32);
-                    if self.holds_literal_getter(ty, name) {
-                        out.push(i as u32);
-                        continue;
-                    }
-                    let optional = self.cx.adt_def(d).fields[i].optional;
-                    if self.reflect_function(fty) || self.reflect_never(fty, optional) {
-                        continue;
-                    }
-                    if !self.reflect_boxable(fty) {
-                        return Entries::Unlisted;
-                    }
-                    out.push(i as u32);
+                match self.reflect_fields(ty, d, false) {
+                    Some(out) => Entries::Fields(d, out),
+                    None => Entries::Unlisted,
                 }
-                Entries::Fields(d, out)
             }
             TyKind::Dyn(..) | TyKind::Promise(..) | TyKind::Simd(_) => Entries::Unlisted,
             TyKind::Adt(..) => Entries::Unlisted,
@@ -413,16 +391,11 @@ impl FnLower<'_, '_> {
             Entries::None => self.ret_u64(0),
             Entries::Unlisted => self.ret_u64(UNLISTED),
             Entries::Fields(d, fields) => {
-                // A field an object type's instance has as `void` (#1411) keeps no value.
-                if self.cx.adt_def(*d).kind == hir::AdtKind::Anon {
-                    for &i in fields {
-                        let fty = self.cx.member_ty(ty, i);
-                        if matches!(self.cx.kind(fty), TyKind::Unit) {
-                            let name = self.cx.adt_def(*d).fields[i as usize].name.clone();
-                            self.void_field_panic(&name);
-                            return self.ret_u64(UNLISTED);
-                        }
-                    }
+                // What an `any` gave a `void` field is lost (#1411).
+                for &i in fields {
+                    let fty = self.cx.member_ty(ty, i);
+                    let name = self.cx.adt_def(*d).fields[i as usize].name.clone();
+                    self.check_void_field(&name, fty);
                 }
                 self.ret_u64(fields.len() as i128)
             }
@@ -513,7 +486,10 @@ impl FnLower<'_, '_> {
                 });
                 for (&f, b) in fields.iter().zip(blocks) {
                     self.switch_to(b);
-                    let name = self.cx.adt_def(*d).fields[f as usize].name.clone();
+                    let name = match self.cx.is_error_name(*d, f) {
+                        true => "name".to_string(),
+                        false => self.cx.adt_def(*d).fields[f as usize].name.clone(),
+                    };
                     if let Some(tp) = text {
                         let s = self.str_lit(&name);
                         self.assign(tp.clone(), Rvalue::Use(s));
@@ -634,7 +610,7 @@ impl FnLower<'_, '_> {
     }
 
     /// No entry: the name `""`, the value `undefined`.
-    fn reflect_nothing(&mut self, text: Option<&Place>, value: Option<&Place>) {
+    pub(super) fn reflect_nothing(&mut self, text: Option<&Place>, value: Option<&Place>) {
         if let Some(tp) = text {
             let s = self.str_lit("");
             self.assign(tp.clone(), Rvalue::Use(s));
@@ -705,6 +681,21 @@ impl FnLower<'_, '_> {
             .unwrap_or_else(|| super::ice("fields of a non-ADT"));
         let optional = self.cx.adt_def(d).fields[f as usize].optional;
         let fp = self.field_place(&vp, ty, f);
+        // An error's own `name`: `undefined` until it is set.
+        if self.cx.is_error_name(d, f) {
+            if let Some(named) = self.error_named(&vp, ty, d) {
+                let (yes, no, done) = (self.new_block(), self.new_block(), self.new_block());
+                self.branch(named, yes, no);
+                self.switch_to(yes);
+                self.reflect_box(Operand::Copy(fp), fty, out, false);
+                self.goto(done);
+                self.switch_to(no);
+                self.any_nothing_into(Nothing::Undefined, out);
+                self.goto(done);
+                self.switch_to(done);
+                return;
+            }
+        }
         // A field a constructor let escape unset is `undefined` (unset_reads.rs).
         let after = self.when_unset(&fp, ty, f, |lw| {
             lw.any_nothing_into(Nothing::Undefined, out);

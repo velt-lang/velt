@@ -62,6 +62,7 @@ impl Ctx<'_> {
     }
 
     fn resolve_form(&mut self, t: &ast::TypeExpr, env: &TyEnv) -> TyId {
+        self.note_object_written(t);
         match &t.kind {
             ast::TypeExprKind::Void => self.ty.unit,
             // `x is T` returns a `boolean`; `asserts x is T` returns nothing (it throws instead
@@ -126,7 +127,7 @@ impl Ctx<'_> {
                 let lowered = crate::call_sigs::lower(sigs, members, t.span);
                 self.resolve_type(&lowered, env)
             }
-            ast::TypeExprKind::Query(path) => self.resolve_query(t, path, env),
+            ast::TypeExprKind::Query(path) => self.resolve_named_query(t, path, env),
             ast::TypeExprKind::KeyOf(inner) => self.resolve_keyof(t, inner, env),
             ast::TypeExprKind::Weak(inner) => self.weak_misplaced(t, inner, env),
             ast::TypeExprKind::Conditional(c) => self.resolve_conditional(t, c, env),
@@ -226,6 +227,7 @@ impl Ctx<'_> {
             nothing = Some(nothing.map_or(n, |m| m.join(n)));
         }
         self.join_site_twins(&members, sites);
+        self.known_beside_alias(&mut members, env);
         let u = self.union_with(&members, nothing, t.span);
         // (`undefined | void` is `undefined`.)
         match void && !(members.is_empty() && nothing == Some(Nothing::Undefined)) {
@@ -536,9 +538,13 @@ impl Ctx<'_> {
             }
             "Promise" => {
                 let e = args.get(1).copied().unwrap_or(self.ty.never);
-                if let Some(w) = written.get(1) {
-                    self.no_void_error(e, w.span);
-                }
+                let e = match written.get(1) {
+                    Some(w) => {
+                        self.no_void_error(e, w.span);
+                        self.with_enum_members(e, w, env)
+                    }
+                    None => e,
+                };
                 let e = self.canon_error(Some(e)).unwrap_or(self.ty.never);
                 TyKind::Promise(args[0], e)
             }
@@ -622,6 +628,8 @@ impl Ctx<'_> {
             self.ty.intern(TyKind::Adt(object, args))
         } else if is_iface {
             self.ty.intern(TyKind::Dyn(d, args))
+        } else if let Some(view) = self.view_type(d, &args) {
+            view
         } else {
             self.ty.intern(TyKind::Adt(d, args))
         }

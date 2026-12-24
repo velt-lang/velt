@@ -18,7 +18,7 @@
 
 import { JsonValue } from "velt/prelude/json/json_value";
 import { StringBuilder } from "velt/text/string_builder";
-import { appendJsonNumber, appendJsonString, appendJsonUint } from "velt/encoding/json/append";
+import { appendJsonString } from "velt/encoding/json/append";
 import {
   holdsJsonValue,
   jsonHookResult,
@@ -33,7 +33,7 @@ import {
   jsonReplacerDepthNow,
   jsonReplacerDepthRestore,
 } from "velt/encoding/json/replace_ops";
-import { dynamicOf, entryCount, entryName, identity, typeOf } from "velt/reflect";
+import { dynamicOf, entryCount, entryName, typeOf } from "velt/reflect";
 import { checkJsonStringify } from "velt/encoding/json/generated";
 import { entryOptional, resumeVisits, suspendVisits } from "velt/reflect/reflect";
 import { anyIsPromise, noInline, stdUsed } from "velt/lang/intrinsics";
@@ -41,6 +41,13 @@ import { lent } from "velt/lang/intrinsics/decorators";
 import { jsonFaulted, jsonStopIfFaulted } from "velt/lang/hooks/json_fault";
 import { callOn } from "velt/lang/this_fn";
 import { relayout } from "velt/encoding/json/relayout";
+import {
+  __ALL_MEMBERS,
+  __enter,
+  __jsonLive,
+  __leave,
+  __writeNumber,
+} from "velt/prelude/json/walk_parts";
 
 /**
  * `jsonStringifyThis` laid out with `space` (std/prelude/json/layout.velt's
@@ -198,7 +205,7 @@ function serializeValue(
   } else if (kind == "boolean") {
     w.append((v as bool) ? "true" : "false");
   } else if (kind == "number") {
-    writeNumber(w, v, t.repr);
+    __writeNumber(w, v, t.repr);
   } else if (kind == "string") {
     appendJsonString(w, v as string);
   } else if (kind == "array" || kind == "tuple") {
@@ -209,8 +216,15 @@ function serializeValue(
     // No enumerable own properties, as in Node: a `Date` here is one the replacer returned, or
     // one a `toJSON` returned, whose own `toJSON` isn't called.
     w.append("{}");
-  } else if (kind == "object" || kind == "class" || kind == "struct" || kind == "record") {
-    serializeMembers(w, v, kind == "record" ? recordOrder(v) : null, call, seen, depth);
+  } else if (kind == "object" || kind == "class" || kind == "struct") {
+    const all = entryName(v, __ALL_MEMBERS - 1);
+    if (all == "") {
+      serializeMembers(w, v, null, call, seen, depth);
+    } else {
+      serializeAllMembers(w, v, Number(all) as i64, call, seen, depth);
+    }
+  } else if (kind == "record") {
+    serializeMembers(w, v, recordOrder(v), call, seen, depth);
   } else if (anyIsPromise(v)) {
     w.append("{}");
   } else {
@@ -229,7 +243,7 @@ function serializeElements(
   seen: u64[],
   depth: i64,
 ): void throws RangeError | TypeError {
-  const id = enter(v, seen);
+  const id = __enter(v, seen);
   const n = entryCount(v);
   w.append("[");
   for (let i: i64 = 0; i < n; i++) {
@@ -249,7 +263,7 @@ function serializeElements(
     }
   }
   w.append("]");
-  leave(id, seen);
+  __leave(id, seen);
 }
 
 // The members of the object `v` (in `order`, for a record), each replaced with `v` as its holder
@@ -263,7 +277,7 @@ function serializeMembers(
   seen: u64[],
   depth: i64,
 ): void throws RangeError | TypeError {
-  const id = enter(v, seen);
+  const id = __enter(v, seen);
   const n = entryCount(v);
   if (n < 0) {
     unsupported();
@@ -299,11 +313,54 @@ function serializeMembers(
     serializeValue(w, r, call, seen, depth + 1);
   }
   w.append("}");
-  leave(id, seen);
+  __leave(id, seen);
+}
+
+// `serializeMembers` for an object some of whose `count` members hold functions, which its entries
+// leave out.
+@noInline
+function serializeAllMembers(
+  w: StringBuilder,
+  v: any,
+  count: i64,
+  call: JsonLiveCall,
+  seen: u64[],
+  depth: i64,
+): void throws RangeError | TypeError {
+  const id = __enter(v, seen);
+  const names: string[] = [];
+  for (let k: i64 = 0; k < count; k++) {
+    names.push(entryName(v, __ALL_MEMBERS + k));
+  }
+  let next = "{";
+  // The entries are in the same order.
+  let at: i64 = 0;
+  for (let k: i64 = 0; k < count; k++) {
+    let x: any = undefined;
+    if (names[k] == entryName(v, at)) {
+      x = jsonMemberValue(v, at);
+      at++;
+    } else {
+      x = v[names[k]];
+    }
+    if (typeof x === "undefined" && entryOptional(v, __ALL_MEMBERS + k)) {
+      continue;
+    }
+    const r = replaced(v, names[k], x, call, depth + 1);
+    if (jsonPresent(r)) {
+      w.append(next);
+      next = ",";
+      appendJsonString(w, names[k]);
+      w.append(":");
+      serializeValue(w, r, call, seen, depth + 1);
+    }
+  }
+  w.append(next == "{" ? "{}" : "}");
+  __leave(id, seen);
 }
 
 // The `JsonValue` `v` (JSON data): an array's or an object's members replaced in turn, with `v`
-// as their holder, each as `jsonLive` gives it; anything else as its text.
+// as their holder, each as `__jsonLive` gives it; anything else as its text.
 @noInline
 function serializeJson(
   w: StringBuilder,
@@ -317,7 +374,7 @@ function serializeJson(
     w.append(j.stringify());
     return;
   }
-  const id = enter(v, seen);
+  const id = __enter(v, seen);
   if (j.isArray()) {
     const n = j.len();
     w.append("[");
@@ -328,7 +385,7 @@ function serializeJson(
       const m = j.at(i);
       let x: any = undefined;
       if (m != null) {
-        x = jsonLive(m!);
+        x = __jsonLive(m!);
       }
       if (!serializeValue(w, replaced(v, `${i}`, x, call, depth + 1), call, seen, depth + 1)) {
         w.append("null");
@@ -343,7 +400,7 @@ function serializeJson(
       const m = j.get(k);
       let x: any = undefined;
       if (m != null) {
-        x = jsonLive(m!);
+        x = __jsonLive(m!);
       }
       const r = replaced(v, k, x, call, depth + 1);
       if (!jsonPresent(r)) {
@@ -359,56 +416,5 @@ function serializeJson(
     }
     w.append("}");
   }
-  leave(id, seen);
-}
-
-// A member of JSON data as the replacer gets it: a string, a number, a boolean or `null` as
-// itself, an array or an object as the `JsonValue` it is.
-function jsonLive(m: JsonValue): any {
-  if (m.isNull()) {
-    return null;
-  }
-  if (m.isString()) {
-    return m.asString()!;
-  }
-  if (m.isNumber()) {
-    return m.asNumber()!;
-  }
-  if (m.isBool()) {
-    return m.asBool()!;
-  }
-  return m;
-}
-
-// A number as its type writes it: an integer exactly, a float as JavaScript does (`null` when
-// not finite).
-function writeNumber(w: StringBuilder, v: any, repr: string): void {
-  if (repr == "f64" || repr == "f32" || repr == "f16" || repr == "bf16") {
-    appendJsonNumber(w, v as f64);
-  } else if (repr.startsWith("u")) {
-    appendJsonUint(w, v as u64);
-  } else {
-    w.appendInt(v as i64);
-  }
-}
-
-// Starts walking the members of `v`: Node's circular-structure `TypeError` when it is being
-// walked already. The walk keeps its own stack of the values it is in, not the visit stack of
-// velt/reflect, so a `JSON.stringify(this)` the replacer makes writes the holder as Node does.
-function enter(v: any, seen: u64[]): u64 throws TypeError {
-  const id = identity(v);
-  if (id != 0) {
-    if (seen.includes(id)) {
-      throw new TypeError("Converting circular structure to JSON");
-    }
-    seen.push(id);
-  }
-  return id;
-}
-
-// Ends what `enter` started for the value with identity `id`.
-function leave(id: u64, seen: u64[]): void {
-  if (id != 0) {
-    seen.pop();
-  }
+  __leave(id, seen);
 }

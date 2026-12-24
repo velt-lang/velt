@@ -17,6 +17,7 @@
 mod any_call_fns;
 pub(crate) mod any_calls;
 mod any_generators;
+pub(crate) mod any_missed;
 mod checks;
 mod conventions;
 mod fn_flows;
@@ -28,6 +29,9 @@ mod hints;
 mod infer;
 mod inits;
 mod method_sites;
+mod one_promise;
+mod own_errors;
+mod promise_flows;
 mod promise_sites;
 mod promise_vars;
 mod proxy_field_fns;
@@ -35,6 +39,8 @@ mod proxy_fields;
 mod recheck;
 mod sets;
 mod site_twins;
+pub(crate) mod slot_generators;
+mod slot_reads;
 mod source_sites;
 mod std_callers;
 mod std_values;
@@ -53,6 +59,7 @@ use rustc_hash::FxHashSet;
 
 use velt_common::Span;
 
+pub(crate) use checks::closure_type;
 pub(crate) use fn_types::FnSites;
 pub(crate) use fn_types::FnTypeSeeds;
 pub(crate) use groups::Groups;
@@ -121,6 +128,7 @@ fn srcs_now_in(cx: &mut Ctx, srcs: &[ThrowSrc], visited: &mut Visited) -> Option
             ThrowSrc::Indirect(t, site, _) => cx.indirect_error(*t, *site),
             ThrowSrc::Call(g, targs, _) => {
                 let t = def_now(cx, *g, visited);
+                let t = slot_generators::sayable(cx, *g, t, targs);
                 subst_error(cx, t, targs)
             }
             ThrowSrc::Slot {

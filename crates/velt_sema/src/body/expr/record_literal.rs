@@ -16,6 +16,10 @@ use crate::body::{FnCx, LocalKind};
 use crate::hir::{self, DefId, ExprKind as H, StmtKind as S, TyId, TyKind, UseMode};
 use crate::hook_calls::{self as hooks, ty, HookTy};
 
+/// The temporary a record literal is built in: no other value holds the record while its keys are
+/// written, so no view of it does (`record_call.rs` `note_view_write`).
+pub(super) const FRESH_RECORD: &str = "<record literal>";
+
 impl FnCx<'_, '_> {
     /// Reports why an object literal cannot build a `Record<k, ...>`, if it cannot: a bad key, an
     /// enum key, or a type-parameter key without a spread (which would bring every key).
@@ -233,7 +237,7 @@ impl FnCx<'_, '_> {
             ty,
             span,
         );
-        let t = self.new_local("<record>", ty, false, span, LocalKind::Temp);
+        let t = self.new_local(FRESH_RECORD, ty, false, span, LocalKind::Temp);
         let mut stmts = vec![hir::Stmt {
             kind: S::Let {
                 local: t,
@@ -334,6 +338,16 @@ impl FnCx<'_, '_> {
                 {
                     complete = true;
                     own = false;
+                    // Into `Record<string, number>`: each value converted, a `TypeError` for one
+                    // that is no number.
+                    let values = self.record_args(ty).filter(|a| a.0 == self.cx.ty.str_);
+                    if values.is_some_and(|(_, v)| self.cx.dynamic(v).is_none()) {
+                        self.spread_any_converted((t, ty), e, stmts);
+                        continue;
+                    }
+                    if self.spread_any_with_symbols((t, ty), e, stmts) {
+                        continue;
+                    }
                     match self.spread_any(recv, ty, e) {
                         Some(call) => call,
                         None => continue,
@@ -631,11 +645,8 @@ impl FnCx<'_, '_> {
             )
         };
         let (r, v) = (ty::Record::of(ident(&name)), ty::Any::of(e.clone()));
-        let call = match self.uses_proxy() {
-            true => hooks::spread_any_proxy(r, v),
-            false => hooks::spread_any(r, v),
-        };
-        let call = call.ast(e.span);
+        // In a program that loads `Proxy`: `spread_any_with_symbols`.
+        let call = hooks::spread_any(r, v).ast(e.span);
         // The keys and values are read through the value's descriptor.
         self.note_dyn_members();
         Some(self.expr(&call, None, crate::body::Want::Move))

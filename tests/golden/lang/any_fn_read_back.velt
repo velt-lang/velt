@@ -1,0 +1,74 @@
+// A function that can't throw, held as an `any`, read back where a function type that throws is
+// expected (#5708): as a record's value, as a type parameter's type in a function and a class, from
+// a `Proxy`. It is called as it is, and one that throws reaches the `catch` around the call.
+// Node twin: any_fn_read_back.mjs.
+type F = () => void;
+type G = (n: number) => number;
+function quiet(): void {
+  console.log("quiet");
+}
+function twice(n: number): number {
+  return n * 2;
+}
+// What is stored into a function type written without `throws` decides what calls of it throw.
+const louds: F[] = [
+  () => {
+    throw new Error("loud");
+  },
+];
+const strict: G[] = [
+  (n) => {
+    if (n > 1) throw new Error("strict " + n);
+    return n;
+  },
+];
+
+function call(f: F): void {
+  try {
+    f();
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
+}
+function id<T>(x: any): T {
+  return x as T;
+}
+class Box<T> {
+  held: any;
+  constructor(held: any) {
+    this.held = held;
+  }
+  get(): T {
+    return this.held as T;
+  }
+}
+
+call(louds[0]);
+const a: any = { x: quiet, y: louds[0] };
+const byName = a as Record<string, F>;
+call(byName.x);
+call(byName.y);
+for (const k of Object.keys(byName)) call(byName[k]);
+const nested = { fns: a, g: { twice } } as any as { fns: Record<string, F>; g: Record<string, G> };
+call(nested.fns.x);
+console.log(nested.g.twice(4));
+
+call(id<F>(quiet));
+call(id<F>(louds[0]));
+console.log(id<G>(twice)(3), id<G>(strict[0])(1));
+const maybe = id<F | undefined>(quiet);
+if (maybe) call(maybe);
+console.log(id<F | undefined>(undefined) === undefined);
+call(new Box<F>(quiet).get());
+call(new Box<F>(louds[0]).get());
+console.log(new Box<G>(twice).get()(5), new Box<string>("text").get(), id<number>(7));
+try {
+  console.log(id<G>(strict[0])(2));
+} catch (e) {
+  console.log((e as Error).message);
+}
+
+const p = new Proxy({ x: quiet, y: louds[0] } as any, {}) as Record<string, F>;
+call(p.x);
+call(p.y);
+call(id<F>(p.x));

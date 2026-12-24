@@ -24,11 +24,10 @@ pub(super) struct Tables<'a> {
     pub(super) captures: &'a FxHashMap<DefId, Vec<Capture>>,
     pub(super) escaping: &'a FxHashSet<DefId>,
     pub(super) writers: &'a Writers,
-    pub(super) own_writers: &'a Writers,
     pub(super) kept: &'a FxHashMap<DefId, FxHashSet<LocalId>>,
+    /// The variables that are cells anyway (`rerun_cells`).
+    pub(super) cells: &'a FxHashMap<DefId, FxHashSet<LocalId>>,
     pub(super) generators: &'a FxHashMap<DefId, bool>,
-    pub(super) nested_only: &'a FxHashSet<LocalId>,
-    pub(super) per_iteration: &'a FxHashSet<(DefId, LocalId)>,
     pub(super) async_captured: &'a FxHashSet<(DefId, LocalId)>,
     pub(super) shared: &'a [Vec<bool>],
     pub(super) copy: &'a [Vec<bool>],
@@ -42,8 +41,6 @@ pub(super) struct FnChecked {
     pub(super) nested: Vec<(String, Span)>,
     pub(super) reused: FxHashSet<(Span, LocalId)>,
     pub(super) boxed: FxHashSet<LocalId>,
-    /// `for (let …)` variables that cannot be one cell (`crate::ownership::unshareable_nested`).
-    pub(super) unshared: Vec<LocalId>,
 }
 
 /// The move check of one function: no `Ctx`, so it may run on any thread (`crate::par`).
@@ -56,7 +53,7 @@ pub(super) fn check_fn(t: &Tables, input: &FnInput) -> FnChecked {
         captures: t.captures,
         escaping: t.escaping,
         held: input.held.clone(),
-        in_step: false,
+        heads: vec![],
         holder: None,
         open: vec![],
         never: t.never,
@@ -75,12 +72,13 @@ pub(super) fn check_fn(t: &Tables, input: &FnInput) -> FnChecked {
         writers: t.writers,
         kept: t.kept,
         generators: t.generators,
-        boxed: FxHashSet::default(),
+        boxed: t.cells.get(&def).cloned().unwrap_or_default(),
         own_captures: match f.is_async && !f.is_generator && !f.shares_captures {
             true => FxHashSet::default(),
             false => f.captures.iter().map(|c| c.inner).collect(),
         },
         tries: vec![],
+        walked: FxHashMap::default(),
         taken: vec![],
         late: input.late.clone(),
         capturing: false,
@@ -99,39 +97,10 @@ pub(super) fn check_fn(t: &Tables, input: &FnInput) -> FnChecked {
     }
     m.report = true;
     m.block(&f.body.block, &mut Some(State::new(f.body.locals.len())));
-    // A `for (let …)` variable cannot be one cell (each iteration has its own, copied into
-    // the next one): when it needs one only because a closure created inside an escaping
-    // closure assigns it, and not anyway, it is an error.
-    let mut cannot: Vec<LocalId> = m
-        .boxed
-        .iter()
-        .copied()
-        .filter(|l| t.nested_only.contains(l) && t.per_iteration.contains(&(def, *l)))
-        .collect();
-    // In declaration order, not the hash set's: the errors come in that order.
-    cannot.sort_unstable();
-    let mut unshared = vec![];
-    if !cannot.is_empty() {
-        let (boxed, errors, reused) = (m.boxed.clone(), m.errors.len(), m.reused.clone());
-        m.writers = t.own_writers;
-        m.report = false;
-        m.boxed.clear();
-        m.block(&f.body.block, &mut Some(State::new(f.body.locals.len())));
-        m.block(&f.body.block, &mut Some(State::new(f.body.locals.len())));
-        let anyway = std::mem::replace(&mut m.boxed, boxed);
-        m.errors.truncate(errors);
-        m.reused = reused;
-        m.writers = t.writers;
-        for l in cannot.into_iter().filter(|l| !anyway.contains(l)) {
-            m.boxed.remove(&l);
-            unshared.push(l);
-        }
-    }
     FnChecked {
         errors: m.errors,
         nested: m.nested,
         reused: m.reused,
         boxed: m.boxed,
-        unshared,
     }
 }

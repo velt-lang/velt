@@ -13,7 +13,7 @@ pub fn without_checks(ir: &str) -> usize {
             let name = line.split('@').nth(1).unwrap_or_default();
             skipping = name.contains("heap__check")
                 || name.contains("std_heap_check_")
-                || ["N9heapStart", "N7heapEnd", "N8heapExit"]
+                || ["N9heapStart", "N7heapEnd", "N8heapExit", "N8heapKept"]
                     .iter()
                     .any(|f| name.contains(&format!("P4heap{f}")));
         }

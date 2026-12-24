@@ -46,6 +46,6 @@ pub(crate) fn sync_hidden_entries(cx: &mut Ctx) {
         cx.fn_info_mut(e).escaping = escaping;
     }
     if !cells.is_empty() {
-        super::box_cells(cx, &cells, &FxHashSet::default());
+        super::box_cells(cx, &cells);
     }
 }

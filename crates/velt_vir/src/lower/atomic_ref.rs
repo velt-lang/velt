@@ -70,7 +70,7 @@ impl FnLower<'_, '_> {
         }
         match (i, args) {
             (I::AtomicLoad, [a, o]) => {
-                let (p, _, bits) = self.atomic_word(a);
+                let (p, _, bits) = self.atomic_word(a, &[]);
                 let order = super::atomic::order(o);
                 // In an async function or generator, whose code a suspension splits, the load
                 // is counted at once, inside a section of its own (epoch_sections.rs).
@@ -104,8 +104,11 @@ impl FnLower<'_, '_> {
                 self.retire(old, t);
                 counted
             }
-            (I::AtomicCas | I::AtomicCasWeak, [a, e, v, o, f]) => {
-                let (p, _, bits) = self.atomic_word(a);
+            (I::AtomicCas | I::AtomicCasWeak, [a, rest @ ..]) => {
+                let [e, v, o, f] = rest else {
+                    super::ice("compareExchange of a reference");
+                };
+                let (p, _, bits) = self.atomic_word(a, rest);
                 // Only read: sema's share of a place argument is not needed.
                 let e = match &e.kind {
                     K::Call {
@@ -127,6 +130,7 @@ impl FnLower<'_, '_> {
                     failure: super::atomic::order(f),
                     weak,
                 };
+                let p = self.settled_atomic(p);
                 let r = self.atomic_call(call, vec![p, e.clone(), vw]);
                 let swapped = match weak {
                     true => self.rvalue_temp(Ty::Bool, Rvalue::Use(r)),
@@ -156,9 +160,10 @@ impl FnLower<'_, '_> {
     /// Swap the reference `v` (moved in) into the word of `a`; the old reference, now the
     /// caller's.
     fn ref_exchange(&mut self, a: &hir::Expr, v: &hir::Expr, order: Order) -> Operand {
-        let (p, _, bits) = self.atomic_word(a);
+        let (p, _, bits) = self.atomic_word(a, std::slice::from_ref(v));
         let v = self.consume(v);
         let vw = self.cast_to(v, Ty::Ptr, Ty::U64);
+        let p = self.settled_atomic(p);
         let call = AtomicCall::Rmw {
             op: Rmw::Xchg,
             bits,

@@ -1,0 +1,67 @@
+// The other way round, a `readonly T[]` where a `T[]` is asked for, stays refused in the forms of
+// lang/readonly_array_forms (#5930), as in TypeScript.
+interface Wants {
+  either(): number[] | string;
+  rows(): Generator<number[]>;
+  readonly list: number[];
+}
+
+class Gives implements Wants {
+  either(): (readonly number[]) | string {
+    return [1];
+  }
+  *rows(): Generator<readonly number[]> {
+    yield [1];
+  }
+  get list(): readonly number[] {
+    return [1];
+  }
+}
+
+class Base {
+  either(): number[] | string {
+    return "x";
+  }
+  *rows(): Generator<number[]> {
+    yield [1];
+  }
+}
+
+class Over extends Base {
+  override either(): (readonly number[]) | string {
+    return "y";
+  }
+  override *rows(): Generator<readonly number[]> {
+    yield [1];
+  }
+}
+
+interface Reader {
+  items(): number[];
+  either(): number[] | string;
+}
+
+interface Writer extends Reader {
+  items(): readonly number[];
+  either(): (readonly number[]) | string;
+}
+
+// Another difference beside the arrays is one, too.
+interface Other extends Reader {
+  either(): number[] | boolean;
+}
+
+function add(it: Iterable<number[]>): void {
+  for (const x of it) {
+    x.push(1);
+  }
+}
+
+function* lent(): Generator<readonly number[]> {
+  yield [1];
+}
+
+add(lent());
+const seen: { p: (readonly number[]) | string } = { p: [1] };
+const own: { p: number[] | string } = seen;
+console.log(own);

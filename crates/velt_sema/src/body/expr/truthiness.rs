@@ -17,6 +17,7 @@
 use velt_common::Span;
 use velt_syntax::ast;
 
+use super::never_null::is_nullish;
 use crate::body::narrow::{nothing_word, Fact};
 use crate::body::{FnCx, LocalKind, Want};
 use crate::hir::{
@@ -26,7 +27,7 @@ use crate::hir::{
 
 /// How a value of some type is tested.
 #[derive(Clone, Copy, PartialEq)]
-enum Test {
+pub(super) enum Test {
     /// `bool`, a union of `bool` literals (or `never` / an error, which already reported).
     Bool,
     /// Any integer width: falsy when `0`.
@@ -56,12 +57,13 @@ enum Test {
 impl FnCx<'_, '_> {
     /// Check `e` as a condition, as a `bool`.
     pub(crate) fn cond(&mut self, e: &ast::Expr) -> hir::Expr {
+        self.note_key_use(e, super::KeyUse::Tested);
         // `if (r.issues)` that only the member decides: a test of the member's tag.
         if let Some(h) = self.presence_cond(e) {
             return h;
         }
         let b = self.cx.ty.bool_;
-        let h = self.test_operand(e, Some(b), Want::Borrow);
+        let h = self.only_tested(e, |s| s.test_operand(e, Some(b), Want::Borrow));
         self.array_used_in_place(&h);
         self.truthy(h)
     }
@@ -105,7 +107,7 @@ impl FnCx<'_, '_> {
         }
     }
 
-    fn test_of(&mut self, t: TyId) -> Test {
+    pub(super) fn test_of(&mut self, t: TyId) -> Test {
         if self.cx.dynamic(t).is_some() {
             return Test::Dynamic;
         }
@@ -334,7 +336,7 @@ impl FnCx<'_, '_> {
     /// `!operand`.
     pub(crate) fn not_expr(&mut self, operand: &ast::Expr, span: Span) -> hir::Expr {
         let b = self.cx.ty.bool_;
-        let inner = self.test_operand(operand, Some(b), Want::Borrow);
+        let inner = self.only_tested(operand, |s| s.test_operand(operand, Some(b), Want::Borrow));
         if self.rejected(inner.ty) {
             self.report_condition(&inner);
             return self.error_expr(span);
@@ -393,7 +395,9 @@ impl FnCx<'_, '_> {
         let hint = exp.filter(|t| *t == b);
         // `v && x` is `v`'s own `null` in Node (`cast_null.rs`).
         self.null_kept_by_and = is_and && hint.is_none();
-        let l = self.chain_operand(lhs, |s| s.test_operand(lhs, hint, Want::Borrow));
+        let l = self.only_tested(lhs, |s| {
+            s.chain_operand(lhs, |s| s.test_operand(lhs, hint, Want::Borrow))
+        });
         self.null_kept_by_and = false;
         if self.rejected(l.ty) {
             self.report_condition(&l);
@@ -441,6 +445,10 @@ impl FnCx<'_, '_> {
             None if super::ops::untyped(rhs) && self.cx.ty.is_numeric(value_ty) => {
                 Some(if literal { self.cx.ty.f64 } else { value_ty })
             }
+            // `s || null`: a `null` alone, as an `undefined` is one.
+            None if super::matching::nothing_lit(rhs) == Some(hir::Nothing::Null) => {
+                Some(self.cx.ty.null_alone())
+            }
             None => None,
         };
         if test == Test::Object && !is_and {
@@ -449,16 +457,11 @@ impl FnCx<'_, '_> {
             // that reads it where it is (`(a || b).length`, an argument that is borrowed)
             // leaves `a` its owner's, who drops it.
             let r = self.scoped(&facts, |s| s.expr(rhs, Some(l.ty), Want::Move));
-            let mut l = l;
-            match want {
-                Want::Move => self.force_move(&mut l),
-                Want::Borrow => {}
-                Want::BorrowMut if crate::body::places::is_place(&l) => {
-                    crate::body::places::set_place_mode(&mut l, hir::UseMode::BorrowMut)
-                }
-                Want::BorrowMut => {}
-            }
-            return self.object_or(l, r);
+            let e = self.object_or(l, r, want, span);
+            return match want != Want::Move && is_nullish(lhs) {
+                true => self.value_of_its_own(e),
+                false => e,
+            };
         }
         let r = self.scoped(&facts, |s| s.expr(rhs, rhint, Want::Move));
         if test == Test::Object {
@@ -472,7 +475,7 @@ impl FnCx<'_, '_> {
             let r = self.coerce(r, b);
             return self.logic_op(is_and, l, r, span);
         }
-        self.operand_value(is_and, l, r, exp, rhs, span)
+        self.operand_value(is_and, (lhs, l), (rhs, r), exp, span)
     }
 
     pub(super) fn logic_op(
@@ -497,10 +500,9 @@ impl FnCx<'_, '_> {
     fn operand_value(
         &mut self,
         is_and: bool,
-        l: hir::Expr,
-        r: hir::Expr,
+        (lhs, l): (&ast::Expr, hir::Expr),
+        (rhs, r): (&ast::Expr, hir::Expr),
         exp: Option<TyId>,
-        rhs: &ast::Expr,
         span: Span,
     ) -> hir::Expr {
         let (lty, lspan) = (l.ty, l.span);
@@ -511,7 +513,11 @@ impl FnCx<'_, '_> {
         } else {
             let mut l = l;
             self.force_move(&mut l);
+            let missing = self.only_missing(&l);
             let t = self.new_local("<operand>", lty, false, lspan, LocalKind::Temp);
+            if missing {
+                self.f.index_reads.insert(t, u32::MAX);
+            }
             stmts.push(hir::Stmt {
                 kind: hir::StmtKind::Let {
                     local: t,
@@ -546,6 +552,10 @@ impl FnCx<'_, '_> {
         // literal member is then only some members (`s || "c"` with `s: "" | "a"` is `"a" | "c"`).
         let left = self.narrow_operand(left, !is_and);
         let left = self.boolean_operand(left, !is_and, exp);
+        let left = match is_and {
+            true => left,
+            false => self.truthy_and(lhs, left),
+        };
         let (left, r) = match exp {
             None if super::ops::untyped(rhs) => self.number_operand(left, r),
             // `n || d` with `d: number`: the integer literal type is that `number` too.

@@ -45,6 +45,10 @@ impl Cx<'_> {
 
     /// Does the program convert an interface value to another instance of its interface?
     pub(super) fn has_adapters(&mut self) -> bool {
+        crate::lower::record::answer("has_adapters", (), || self.find_has_adapters())
+    }
+
+    fn find_has_adapters(&mut self) -> bool {
         if let Some(b) = self.lay.adapters {
             return b;
         }

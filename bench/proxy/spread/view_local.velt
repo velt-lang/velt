@@ -1,0 +1,18 @@
+// 200,000 spreads `{ ...x, tag: "x" }` of one literal-made local of a type the program also views
+// (#5018's rows).
+type T = { n: number; tag?: string };
+
+function main(): void {
+  const o = { n: 1 };
+  const r = o as unknown as T;
+  console.log(r.n);
+  const base: T = { n: 2 };
+  let sum = 0;
+  for (let i = 0; i < 200000; i++) {
+    const s = { ...base, tag: "x" };
+    sum += s.n + (s.tag === undefined ? 0 : s.tag.length);
+  }
+  console.log(sum);
+}
+
+main();

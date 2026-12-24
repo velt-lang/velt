@@ -1,0 +1,9 @@
+// check: no leaks
+// The boxes string literals held as `any` share stay until the program ends, here with an uncaught
+// error: they are no leak then either.
+function held(v: unknown): string {
+  return String(v);
+}
+const xs: any[] = ["a", "b", "a"];
+console.log(xs.join(), held("c"));
+throw new Error("ends " + held("d"));

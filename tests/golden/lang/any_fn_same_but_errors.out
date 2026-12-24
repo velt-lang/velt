@@ -1,0 +1,26 @@
+cast [ 'a', [ 'b' ], true ]
+cast [ 'n1', 'x' ]
+cast n1
+cast caught too many: 2
+cast caught later too many: 2
+given [ 'a', [ 'b' ], true ]
+given [ 'n1', 'x' ]
+given n1
+given caught too many: 2
+given caught later too many: 2
+direct caught too many: 2
+again [ 'a', [ 'b' ], true ]
+again [ 'n1', 'x' ]
+again n1
+again caught too many: 2
+again caught later too many: 2
+proxy [ 'a', [ 'b' ], true ]
+proxy [ 'n1', 'x' ]
+proxy n1
+proxy caught too many: 2
+proxy caught later too many: 2
+given proxy [ 'a', [ 'b' ], true ]
+given proxy [ 'n1', 'x' ]
+given proxy n1
+given proxy caught too many: 2
+given proxy caught later too many: 2

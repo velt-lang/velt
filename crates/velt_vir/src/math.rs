@@ -87,11 +87,28 @@ pub enum MathOp {
     /// `--cpu x86-64-v3`), C's `fma` elsewhere. std's `pow` is built on it
     /// (std/lang/math/fma.velt).
     FmaF64,
+    /// `(f32) -> f32`: `Math.floor` of an `f32`. This and the operations below give the bits of
+    /// the f64 operation rounded once (`Math.fround(Math.floor(x))`), computed in `f32`.
+    FloorF32,
+    /// `(f32) -> f32`: `Math.ceil` of an `f32`.
+    CeilF32,
+    /// `(f32) -> f32`: `Math.trunc` of an `f32`.
+    TruncF32,
+    /// `(f32) -> f32`: `Math.round` of an `f32` (as [`MathOp::Round`]).
+    RoundF32,
+    /// `(f32) -> f32`: `Math.abs` of an `f32`.
+    AbsF32,
+    /// `(f32) -> f32`: `Math.sign` of an `f32`: -1, 0 or 1; `-0` and NaN as they are.
+    SignF32,
+    /// `(f32, f32) -> f32`: `Math.min` of two `f32`s: NaN if either is, `-0` below `0`.
+    MinF32,
+    /// `(f32, f32) -> f32`: `Math.max` of two `f32`s: NaN if either is, `0` above `-0`.
+    MaxF32,
 }
 
 impl MathOp {
     /// Every operation.
-    pub const ALL: [MathOp; 32] = [
+    pub const ALL: [MathOp; 40] = [
         MathOp::Sqrt,
         MathOp::Floor,
         MathOp::Ceil,
@@ -124,6 +141,14 @@ impl MathOp {
         MathOp::BitsBf16,
         MathOp::SqrtF32,
         MathOp::FmaF64,
+        MathOp::FloorF32,
+        MathOp::CeilF32,
+        MathOp::TruncF32,
+        MathOp::RoundF32,
+        MathOp::AbsF32,
+        MathOp::SignF32,
+        MathOp::MinF32,
+        MathOp::MaxF32,
     ];
 
     /// The extern's symbol.
@@ -161,6 +186,14 @@ impl MathOp {
             MathOp::BitsBf16 => "velt_math_bits_bf16",
             MathOp::SqrtF32 => "velt_math_sqrt_f32",
             MathOp::FmaF64 => "velt_math_fma_f64",
+            MathOp::FloorF32 => "velt_math_floor_f32",
+            MathOp::CeilF32 => "velt_math_ceil_f32",
+            MathOp::TruncF32 => "velt_math_trunc_f32",
+            MathOp::RoundF32 => "velt_math_round_f32",
+            MathOp::AbsF32 => "velt_math_fabs_f32",
+            MathOp::SignF32 => "velt_math_sign_f32",
+            MathOp::MinF32 => "velt_math_min_f32",
+            MathOp::MaxF32 => "velt_math_max_f32",
         }
     }
 
@@ -205,7 +238,14 @@ impl MathOp {
             MathOp::Clz64 | MathOp::Ctz64 | MathOp::Popcount64 => (&[U64], U64),
             MathOp::F32Bits => (&[F32], U32),
             MathOp::BitsF32 => (&[U32], F32),
-            MathOp::SqrtF32 => (&[F32], F32),
+            MathOp::SqrtF32
+            | MathOp::FloorF32
+            | MathOp::CeilF32
+            | MathOp::TruncF32
+            | MathOp::RoundF32
+            | MathOp::AbsF32
+            | MathOp::SignF32 => (&[F32], F32),
+            MathOp::MinF32 | MathOp::MaxF32 => (&[F32, F32], F32),
             MathOp::FmaF64 => (&[F64, F64, F64], F64),
             MathOp::F16ToF32 | MathOp::Bf16ToF32 => (&[U16], F32),
             MathOp::F32ToF16 | MathOp::F32ToBf16 => (&[F32], U16),
@@ -225,6 +265,31 @@ impl MathOp {
             MathOp::Ceil => Rounding::Ceil,
             MathOp::Trunc => Rounding::Trunc,
             MathOp::Round => Rounding::Round,
+            _ => return None,
+        })
+    }
+
+    /// The rounding an `f32` operation does ([`MathOp::FloorF32`] and the others), if this is one.
+    pub fn rounding_f32(self) -> Option<Rounding> {
+        Some(match self {
+            MathOp::FloorF32 => Rounding::Floor,
+            MathOp::CeilF32 => Rounding::Ceil,
+            MathOp::TruncF32 => Rounding::Trunc,
+            MathOp::RoundF32 => Rounding::Round,
+            _ => return None,
+        })
+    }
+
+    /// The operation on an `f32` that gives the bits of this one on the same value as an `f64`,
+    /// rounded to `f32`, if there is one.
+    pub fn on_f32(self) -> Option<MathOp> {
+        Some(match self {
+            MathOp::Sqrt => MathOp::SqrtF32,
+            MathOp::Floor => MathOp::FloorF32,
+            MathOp::Ceil => MathOp::CeilF32,
+            MathOp::Trunc => MathOp::TruncF32,
+            MathOp::Round => MathOp::RoundF32,
+            MathOp::Abs => MathOp::AbsF32,
             _ => return None,
         })
     }
@@ -310,11 +375,42 @@ impl MathOp {
                     half::f64_to_bf16(b)
                 }))
             }
-            // Rust's `f32::sqrt` is IEEE 754's, correctly rounded; a NaN is not folded.
-            MathOp::SqrtF32 => {
-                let x = f32::from_bits(u(0).filter(|&b| b >> 32 == 0)? as u32);
-                let r = x.sqrt();
-                (!x.is_nan() && !r.is_nan()).then_some(u64::from(r.to_bits()))
+            // The f64 operation rounded once, which is what these are defined as; a NaN is not
+            // folded.
+            MathOp::SqrtF32
+            | MathOp::FloorF32
+            | MathOp::CeilF32
+            | MathOp::TruncF32
+            | MathOp::RoundF32
+            | MathOp::AbsF32
+            | MathOp::SignF32 => {
+                let x = f64::from(f32::from_bits(u(0).filter(|&b| b >> 32 == 0)? as u32));
+                let r = match self {
+                    MathOp::SqrtF32 => x.sqrt(),
+                    MathOp::FloorF32 => x.floor(),
+                    MathOp::CeilF32 => x.ceil(),
+                    MathOp::TruncF32 => x.trunc(),
+                    MathOp::AbsF32 => x.abs(),
+                    MathOp::SignF32 if x == 0.0 => x,
+                    MathOp::SignF32 => x.signum(),
+                    _ => js_round(x),
+                };
+                (!r.is_nan()).then_some(u64::from((r as f32).to_bits()))
+            }
+            MathOp::MinF32 | MathOp::MaxF32 => {
+                let g = |i: usize| {
+                    let x = f32::from_bits(u(i).filter(|&b| b >> 32 == 0)? as u32);
+                    (!x.is_nan()).then_some(x)
+                };
+                let (a, b) = (g(0)?, g(1)?);
+                let min = self == MathOp::MinF32;
+                // Equal values are the same bits, but for the zeros: `-0` is below `0`.
+                let first = if a == b {
+                    a.is_sign_negative() == min
+                } else {
+                    (a < b) == min
+                };
+                Some(u64::from(if first { a } else { b }.to_bits()))
             }
             // Rust's `mul_add` rounds once, as IEEE 754 says; a NaN is not folded.
             MathOp::FmaF64 => {

@@ -1,7 +1,8 @@
 //! Views of objects (`Ctx::field_views`, #4705, #4709): an object cast to an object type of
 //! another layout through `unknown` or `any` is a view of that object where the pair of types
-//! is one a view works for (`crate::view_refusal`). Only casts and the getters of interface
-//! fields make views ([`Views::casts`], [`Views::getters`]).
+//! is one a view works for (`crate::view_refusal`). Only casts, also of an array, a tuple or a
+//! record with such objects, and the getters of interface fields make views ([`Views::casts`],
+//! [`Views::getters`]).
 //!
 //! Which pairs are accepted is known once every body is checked, and a program with views is
 //! checked differently (a value that may be a view takes the typed proxy paths,
@@ -10,12 +11,15 @@
 //! `crate::rounds`). A program none is accepted in is never checked so: it stays the program it
 //! is without views, down to the std modules it loads.
 
+use rustc_hash::FxHashSet;
+
 use velt_common::std_hooks::{hook_index, HOOKS};
 use velt_common::Span;
 
 use crate::body::FnCx;
 use crate::ctx::Ctx;
 use crate::hir::{self, Callee, DefId, ExprKind as H, Intrinsic, TyId, TyKind, TyOp};
+use crate::object_copies::{holds_by, related};
 
 /// The global module that declares `Proxy`.
 pub(crate) const PROXY_GLOBAL: &str = "std/prelude/global/proxy";
@@ -25,6 +29,23 @@ pub(crate) const PROXY_GLOBAL: &str = "std/prelude/global/proxy";
 pub(crate) struct Views {
     /// The object types dynamic values are cast to (`FnCx::note_view_cast`).
     pub targets: Vec<TyId>,
+    /// The object types among the members of the unions dynamic values are cast to. A cast to a
+    /// union tests its value first and copies the member: a pair is a view only where the program
+    /// could tell the copy (`Ctx::member_pairs`).
+    pub members: Vec<TyId>,
+    /// Those of `members` and the `targets` with fields of wider types that the program looks at
+    /// as a whole (`Ctx::note_looked`), once its bodies are checked.
+    pub looked: Vec<TyId>,
+    /// The object types the elements of an array, a tuple or a record are converted to. Reading
+    /// one through a view costs more than its copy, so a pair is a view only where a write may
+    /// reach such an element (`Ctx::element_pairs`).
+    pub elements: Vec<TyId>,
+    /// The type and the field's name, as in `writes`, of those writes
+    /// (`crate::element_flow::element_writes`).
+    pub element_writes: Vec<(Option<TyId>, String)>,
+    /// Where an element is converted as it is read, by the span of the value converted
+    /// (`FnCx::note_element_cast`).
+    pub element_casts: Vec<Span>,
     /// A cast's type, or its value's, mentions type parameters (`u as Box<T>`, `a as A & B`,
     /// `v as Holder` of a `v: T`): what it becomes is found where its function is instantiated.
     pub generic: bool,
@@ -78,12 +99,16 @@ impl Views {
 
     /// Does the program have a conversion that may make a view?
     pub(crate) fn asked(&self) -> bool {
-        !self.targets.is_empty() || !self.pairs.is_empty() || self.generic
+        !self.targets.is_empty()
+            || !self.members.is_empty()
+            || !self.elements.is_empty()
+            || !self.pairs.is_empty()
+            || self.generic
     }
 }
 
 crate::units::codec::structs! {
-    Views { targets, generic, expected, refused, pairs, fields, writes, write_backs, casts, getters, accepted, classes, frozen, spreads }
+    Views { targets, members, looked, elements, element_writes, element_casts, generic, expected, refused, pairs, fields, writes, write_backs, casts, getters, accepted, classes, frozen, spreads }
 }
 
 /// Is `path` (a canonical std module path) the one that declares `Proxy`, which a check that
@@ -104,14 +129,21 @@ pub(crate) fn proxy_demanded(cx: &Ctx) -> bool {
     cx.any.is_some() && cx.object_impls.views.expected
 }
 
+/// Load `Proxy`'s module in a check that expects views. The modules an earlier round demanded
+/// before it are added before it (`crate::std_load`), and their bodies are to be checked with it
+/// there, as with std up front: what they call on an `any` depends on it (`FnCx::uses_proxy`).
+pub(crate) fn load_proxy(cx: &mut Ctx) {
+    if proxy_demanded(cx) && cx.prelude_adt("Proxy").is_none() {
+        cx.demand_std(PROXY_GLOBAL);
+    }
+}
+
 /// Demand `Proxy` in a check that expects views (module docs).
 pub(crate) fn demand_proxy(cx: &mut Ctx) {
     if !proxy_demanded(cx) {
         return;
     }
-    if cx.prelude_adt("Proxy").is_none() {
-        cx.demand_std(PROXY_GLOBAL);
-    }
+    load_proxy(cx);
     // A view written as text is the object it views written as an `any`, with the hint of `+`
     // or the string one (velt_vir `push_view_text`, #4795).
     cx.hook_fn(&HOOKS[hook_index::any_string], Span::default());
@@ -145,6 +177,60 @@ impl Ctx<'_> {
             }
         } else if self.has_type_params(core) {
             self.object_impls.views.generic = true;
+        }
+    }
+
+    /// A dynamic value is converted to `t`, a member of the union it is cast to
+    /// (`Views::members`).
+    fn note_member_target(&mut self, t: TyId) {
+        if self.view_object(t) && !self.object_impls.views.members.contains(&t) {
+            self.object_impls.views.members.push(t);
+        }
+    }
+
+    /// The elements of a dynamic value are converted to `t` (`Views::elements`).
+    fn note_element_target(&mut self, t: TyId) {
+        let core = self.ty.opt_payload(t).unwrap_or(t);
+        if self.view_object(core) && !self.object_impls.views.elements.contains(&core) {
+            self.object_impls.views.elements.push(core);
+        }
+    }
+
+    /// The pairs of `sources` and the types elements are converted to (`Views::elements`) that a
+    /// write to an element, or to an object within one, tells from copies: only then is a view
+    /// made.
+    pub(crate) fn element_pairs(&mut self, sources: &[TyId]) -> Vec<(TyId, TyId)> {
+        let views = &self.object_impls.views;
+        let (elements, writes) = (views.elements.clone(), views.element_writes.clone());
+        let mut out = vec![];
+        for t in elements {
+            if self.declared_by_std(t) {
+                continue;
+            }
+            for &s in sources {
+                let written = [t, s].into_iter().any(|x| self.holds_written(x, &writes));
+                if written {
+                    out.push((s, t));
+                }
+            }
+        }
+        out
+    }
+
+    /// Does an object of type `t`, or one within it, have a field one of `writes` names, of an
+    /// object of its type, through an interface or through `any`?
+    pub(crate) fn holds_written(&mut self, t: TyId, writes: &[(Option<TyId>, String)]) -> bool {
+        let mut is =
+            |cx: &mut Ctx, x: TyId| writes.iter().any(|(at, name)| cx.written_at(x, *at, name));
+        !writes.is_empty() && holds_by(self, t, &mut is, &mut FxHashSet::default())
+    }
+
+    /// Does an object of type `x` itself have the field a write names: `name` (any when empty) of
+    /// an `at`, or through an interface or `any`?
+    pub(crate) fn written_at(&mut self, x: TyId, at: Option<TyId>, name: &str) -> bool {
+        match at {
+            Some(a) => related(self, a, x),
+            None => self.is_object_type(x) && (name.is_empty() || self.has_field(x, name)),
         }
     }
 
@@ -192,6 +278,29 @@ impl FnCx<'_, '_> {
     /// converted to an object type (or a type parameter, which may be one), a place a view may
     /// be made ([`Views::casts`]).
     pub(crate) fn note_view_cast(&mut self, h: &hir::Expr) {
+        self.note_view_cast_in(h, false);
+    }
+
+    /// [`Self::note_view_cast`], `member`: of a member of the union the cast is to, each converted
+    /// where its test holds (`dynamic_to_members`).
+    fn note_view_cast_in(&mut self, h: &hir::Expr, member: bool) {
+        match &h.kind {
+            H::Block(b) => {
+                (b.value.iter()).for_each(|v| self.note_view_cast_in(v, true));
+                return;
+            }
+            H::If { then, els, .. } => {
+                self.note_view_cast_in(then, true);
+                self.note_view_cast_in(els, true);
+                return;
+            }
+            H::Variant { args, .. } => {
+                (args.iter()).for_each(|a| self.note_view_cast_in(a, true));
+                return;
+            }
+            H::WrapSome(v) => return self.note_view_cast_in(v, member),
+            _ => {}
+        }
         let H::Call {
             callee: Callee::Intrinsic(Intrinsic::AnyTo),
             args,
@@ -205,12 +314,31 @@ impl FnCx<'_, '_> {
         if self.cx.scopes[self.module].is_std || value.span == Span::DUMMY {
             return;
         }
+        // The elements of an array, a tuple or a record converted (`xs as Row[]`, #5879), which its
+        // view converts one at a time (std/lang/hooks/array_view.velt): a view of each object, as
+        // one converted by itself.
+        let mut rows = vec![];
+        self.element_types(h.ty, &mut rows);
+        if !rows.is_empty() {
+            for row in rows {
+                // A union's object members, which the glue tells apart by their literal fields
+                // (velt_vir `any_unbox_slow/union_literal_fields.rs`).
+                let members = self.cx.union_members(row).unwrap_or_else(|| vec![row]);
+                for m in members {
+                    self.cx.note_element_target(m);
+                }
+            }
+            return;
+        }
         let core = self.cx.ty.opt_payload(h.ty).unwrap_or(h.ty);
         let param = self.cx.deferred_object(core);
         if !param && !self.cx.is_object_type(core) {
             return;
         }
-        self.cx.note_view_target(h.ty);
+        match member {
+            true => self.cx.note_member_target(core),
+            false => self.cx.note_view_target(h.ty),
+        }
         // `v as { n: number; tag?: string }` of a `v: T`: the objects it converts are those `T`
         // is where the function is instantiated (`Ctx::generic_cast_views`, #4984).
         if let H::ToDyn { expr, .. } = &value.kind {
@@ -220,6 +348,48 @@ impl FnCx<'_, '_> {
         }
         if !self.cx.object_impls.views.casts.contains(&value.span) {
             self.cx.object_impls.views.casts.push(value.span);
+        }
+    }
+
+    /// `h`, what `(x as Record<K, V>)[k]` of an `any` makes of the value `x[k]`: an element of
+    /// that record.
+    pub(crate) fn note_element_cast(&mut self, h: &hir::Expr) {
+        let H::Call { args, .. } = &h.kind else {
+            return;
+        };
+        let [value] = args.as_slice() else {
+            return;
+        };
+        if self.cx.scopes[self.module].is_std || value.span == Span::DUMMY {
+            return;
+        }
+        self.cx.note_element_target(h.ty);
+        let views = &mut self.cx.object_impls.views;
+        views.casts.push(value.span);
+        views.element_casts.push(value.span);
+    }
+
+    /// The types of the elements of `t`, an array, a tuple or a record (or an optional one), and
+    /// of those of its elements that are one themselves; none for another type.
+    fn element_types(&self, t: TyId, out: &mut Vec<TyId>) {
+        let core = |t: TyId| self.cx.ty.opt_payload(t).unwrap_or(t);
+        let mut work = vec![core(t)];
+        // A type may hold itself (`interface Tree { [k: string]: Tree }`).
+        let mut seen: Vec<TyId> = vec![];
+        while let Some(t) = work.pop() {
+            if seen.contains(&t) {
+                continue;
+            }
+            seen.push(t);
+            match self.cx.ty.kind(t) {
+                TyKind::Array(e) => work.push(core(*e)),
+                TyKind::Tuple(es) => work.extend(es.iter().map(|&e| core(e))),
+                _ => match self.record_args(t) {
+                    Some((_, v)) => work.push(core(v)),
+                    None if seen.len() > 1 => out.push(t),
+                    None => {}
+                },
+            }
         }
     }
 }

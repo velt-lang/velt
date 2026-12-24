@@ -13,12 +13,12 @@ use velt_common::Span;
 use super::callback::synth;
 use super::discriminated_cast::lit_expr;
 use crate::body::{FnCx, Want};
-use crate::hir::{self, ExprKind as H, Intrinsic, LitValue, TyId};
+use crate::hir::{self, ExprKind as H, LitValue, TyId};
 
 impl FnCx<'_, '_> {
     /// `h as target` for literal unions `target` and `h` (module docs); `Err(h)` for other
     /// shapes.
-    pub(super) fn literal_union_cast(
+    pub(crate) fn literal_union_cast(
         &mut self,
         h: hir::Expr,
         target: TyId,
@@ -50,7 +50,7 @@ impl FnCx<'_, '_> {
         let held = match self.string_literals(source) {
             None if source == self.cx.ty.str_ => values.clone(),
             // A local narrowed to some of its members holds only those.
-            Some(vs) => match self.narrowed_variants(&h) {
+            Some(vs) => match self.typed_variants(&h) {
                 Some(live) => (vs.into_iter().enumerate())
                     .filter(|(i, _)| live.contains(&(*i as u32)))
                     .map(|(_, v)| v)
@@ -72,9 +72,11 @@ impl FnCx<'_, '_> {
                 let name = self.cx.display(target);
                 let msg =
                     format!("TypeError: type assertion failed: the value is not of type `{name}`");
-                let msg = self.str_lit(&msg, span);
-                let never = self.cx.ty.never;
-                Some(self.intrinsic(Intrinsic::Panic, vec![msg], never, span))
+                let msg = synth(
+                    velt_syntax::ast::ExprKind::Lit(velt_syntax::ast::Lit::Str(msg)),
+                    span,
+                );
+                Some(self.type_error_fault(msg, span))
             }
         };
         for v in kept.into_iter().rev() {

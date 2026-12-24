@@ -88,6 +88,21 @@ ownership, throws) run once over every definition with the freeze lifted; with `
 std's unit is finished first and the app's stage runs them over the app with std's definitions
 frozen.
 
+`VELT_UNITS=auto` is for `velt check` alone (builds stay whole-program): it checks by units where
+a unit of std kept on disk serves the program, and as a whole program otherwise, with the same
+answer and without a word about it (`VELT_UNITS_SAY=1` says which). The unit is made on the
+user's machine, by `velt cache warm`, which the installers start in the background; no release
+carries one. It is in the build cache (`std-unit/`, the newest three), or in `VELT_UNITS_DISK`. A
+check never makes one and never waits for one. Its key has the compiler's executable, the contents
+of every std file, the build's conditions, what the source scans found and the unit's format, so
+an upgrade makes its own; it is written beside its place and renamed there, and a file that fails
+its checksum is none.
+
+A check that nothing lowers decodes few of std's bodies, so a small program costs about what it
+does whole: a pass that looks for a rare thing in every body asks the unit instead, whose own
+check noted the answer (`Summaries::shares_lock`, `union_uses`). One that reads them all makes
+every check pay for all of std.
+
 In the app's stage a pass that reads function bodies reads the app's and, of std's, only the code
 the program has (`lazy_std::walks`, over the walk below), as std lazy std doesn't load isn't
 there to read in a whole-program check; reading one of std's definitions decodes it from the
@@ -235,7 +250,7 @@ unit). What still reads a std module's syntax in the app's stage:
    tables of re-exporting `index.velt` files, `export_walk.rs`, `imports.rs` and namespace
    lookups), module order (`module_state.rs` `evaluates`: a value import or a type-only one) and
    `js_api.rs` read std's `Import` items.
-2. **Whole-program rewrites** run over every module before the check (`lib.rs`): overloads,
+2. **Whole-program rewrites** run over every module before the check (`whole_check.rs`): overloads,
    generic arrows, alias expansion, namespaces, nested and closure groups. A unit loaded from disk
    gets std's share of their facts back from what the rewrites of this load found (`install`), and
    some take std's names as inputs for the program's code (`overloads::std_lookups`,

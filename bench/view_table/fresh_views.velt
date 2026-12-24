@@ -1,0 +1,21 @@
+// 1,000 fresh arrays held as `any`, each converted to a view type and read through it while the
+// view of another array lives (crates/veltc/tests/view_table_blocks.rs counts its blocks).
+function total(xs: (number | string)[]): number {
+  let t = 0;
+  for (const x of xs) {
+    if (typeof x === "number") t += x;
+  }
+  return t;
+}
+function main() {
+  const n = Math.min(Date.now(), 0) + 1000;
+  const keep: any = [1, 2];
+  const kept = keep as (number | string)[];
+  let sum = 0;
+  for (let i = 0; i < n; i++) {
+    const held: any = [i, 1];
+    sum += total(held as (number | string)[]);
+  }
+  console.log(sum + kept.length);
+}
+main();

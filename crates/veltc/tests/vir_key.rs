@@ -13,10 +13,15 @@ mod test_dir;
 
 const PROGRAM: &str = "function main() {\n  console.log(\"it ran\");\n}\n";
 
-/// `velt <args> <file>` in `dir` with `vars` set.
+/// `velt <args> <file>` in `dir` with `vars` set, with a build cache of its own there: a debug build
+/// links the std functions it finds in the cache as objects, which are in its key, so another test's
+/// build storing or removing one between two builds here would change it.
 fn velt(dir: &Path, args: &[&str], file: &Path, vars: &[(&str, &str)]) -> Output {
     let mut cmd = command(env!("CARGO_BIN_EXE_velt"));
-    cmd.args(args).arg(file).current_dir(dir);
+    cmd.args(args)
+        .arg(file)
+        .current_dir(dir)
+        .env("VELT_BUILD_CACHE", dir.join("cache"));
     for (n, v) in vars {
         cmd.env(n, v);
     }
@@ -89,6 +94,7 @@ fn a_listed_key_stops_the_build_and_any_other_builds_on() {
         let vars: Vec<(&str, &str)> = vars.iter().map(|(n, v)| (*n, v.as_str())).collect();
         velt(dir, &["run"], &file, &vars)
     };
+    let before = key_of(dir, PROGRAM, &["run"], &[]);
     // Nothing listed: the build writes its key and the program runs.
     std::fs::write(&passed, "").unwrap();
     let o = run(&armed("a"));
@@ -101,7 +107,12 @@ fn a_listed_key_stops_the_build_and_any_other_builds_on() {
     std::fs::write(&passed, format!("{}\n{key}\n", "0".repeat(64))).unwrap();
     let o = run(&armed("a"));
     assert!(o.status.success());
-    assert_eq!(String::from_utf8_lossy(&o.stdout), "");
+    assert_eq!(
+        String::from_utf8_lossy(&o.stdout),
+        "",
+        "the key was\n{before}and is\n{}",
+        key_of(dir, PROGRAM, &["run"], &[])
+    );
     assert_eq!(
         std::fs::read_to_string(&out).unwrap(),
         format!("{key}\npassed\n")

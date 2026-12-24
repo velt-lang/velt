@@ -39,10 +39,13 @@ pub(super) struct TryFrame {
     finally: bool,
     /// `Moves::loops.len()` when the region started: loops at lower indices are outside it.
     loops: usize,
+    /// `Moves::open.len()` when the region started: a jump through its `finally` leaves the
+    /// scopes after.
+    scopes: usize,
     /// Exits through this region's `finally`, with their state.
-    exits: Vec<(Exit, Flow)>,
+    pub(super) exits: Vec<(Exit, Flow)>,
     /// States at which a throw leaves a nested region into this one.
-    thrown: Flow,
+    pub(super) thrown: Flow,
 }
 
 impl Moves<'_> {
@@ -55,7 +58,7 @@ impl Moves<'_> {
     ) {
         let has_finally = finally.is_some();
         let entry = st.clone();
-        let body_frame = self.region(body, has_finally, st);
+        let body_frame = self.region(body, vec![], has_finally, st);
         // Every state a throw out of the body can have.
         let body_throws = join(join(entry, st.clone()), body_frame.thrown);
         let mut exits = body_frame.exits;
@@ -66,7 +69,8 @@ impl Moves<'_> {
                     Self::init_local(*l, &mut h);
                 }
                 let h_entry = h.clone();
-                let handler_frame = self.region(handler, has_finally, &mut h);
+                let declared = local.iter().map(|l| l.0 as usize).collect();
+                let handler_frame = self.region(handler, declared, has_finally, &mut h);
                 exits.extend(handler_frame.exits);
                 let thrown = join(join(h_entry, h.clone()), handler_frame.thrown);
                 *st = join(st.take(), h);
@@ -88,12 +92,12 @@ impl Moves<'_> {
             every = join(every, s.clone());
         }
         every = join(every, st.clone());
-        self.block(f, &mut every);
+        self.finally_block(f, &mut every);
         // Then each target gets the `finally` run on its own ways in (silently), so a move on
         // one exit path never reaches another target.
         let report = std::mem::replace(&mut self.report, false);
         for (exit, mut s) in group_exits(exits) {
-            self.block(f, &mut s);
+            self.finally_block(f, &mut s);
             match exit {
                 Exit::Return => self.leave_return(&mut s),
                 Exit::Jump { index, is_break } => self.leave_jump(index, is_break, &mut s),
@@ -101,22 +105,35 @@ impl Moves<'_> {
         }
         if escaping.is_some() {
             let mut s = escaping;
-            self.block(f, &mut s);
+            self.finally_block(f, &mut s);
             self.record_throw(&s);
         }
-        self.block(f, st);
+        self.finally_block(f, st);
         self.report = report;
     }
 
-    /// Check `b` as a region of a `try` (its body or handler); returns what left it.
-    fn region(&mut self, b: &Block, finally: bool, st: &mut Flow) -> TryFrame {
+    fn finally_block(&mut self, f: &Block, st: &mut Flow) {
+        crate::check_work::add_move_pass();
+        self.block(f, st);
+    }
+
+    /// Check `b` as a region of a `try` (its body, or its handler, which declares `declared`);
+    /// returns what left it.
+    fn region(
+        &mut self,
+        b: &Block,
+        declared: Vec<usize>,
+        finally: bool,
+        st: &mut Flow,
+    ) -> TryFrame {
         self.tries.push(TryFrame {
             finally,
             loops: self.loops.len(),
+            scopes: self.open.len(),
             exits: vec![],
             thrown: None,
         });
-        self.block(b, st);
+        self.scope(declared, st, |m, st| m.block(b, st));
         self.tries.pop().expect("ICE: try frame stack")
     }
 
@@ -153,13 +170,15 @@ impl Moves<'_> {
     pub(super) fn leave_jump(&mut self, index: usize, is_break: bool, st: &mut Flow) {
         let through = self
             .tries
-            .iter_mut()
-            .rev()
-            .take_while(|f| f.loops > index)
-            .find(|f| f.finally);
+            .iter()
+            .rposition(|f| f.finally)
+            .filter(|&t| self.tries[t].loops > index);
         match through {
-            Some(frame) => {
-                frame
+            Some(t) => {
+                if let Some(s) = st {
+                    self.forget_scopes(self.tries[t].scopes, s);
+                }
+                self.tries[t]
                     .exits
                     .push((Exit::Jump { index, is_break }, st.clone()));
                 *st = None;

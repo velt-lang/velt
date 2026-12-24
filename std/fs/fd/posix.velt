@@ -16,7 +16,7 @@ import { checkCommand, checkPath } from "velt/fs/fd/guards";
 declare c("c", { errno: true }) function open(
   path: readonly u8[],
   oflag: i32,
-  ...args: CVarArgs,
+  ...args: CVarArgs
 ): i32;
 declare c("c", { errno: true }) function close(fd: i32): i32;
 declare c("c") function read(fd: i32, buf: u8[], nbyte: usize): isize;

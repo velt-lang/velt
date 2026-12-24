@@ -1,0 +1,36 @@
+// `JSON.stringify` runs a `toJSON` that grows an array the caller holds an element of, given to it
+// beside the object (#5472). A program of its own: an array of a type that another reference may
+// change protects every array of that type.
+type E = { s: string };
+
+const add = (q: E[]): void => {
+  for (let i = 0; i < 9; i++) {
+    q.push({ s: "later, long enough for the heap " + i });
+  }
+};
+
+class Queue {
+  items: E[] = [{ s: "first, long enough for the heap" }];
+
+  toJSON(): string {
+    add(this.items);
+    return "queue";
+  }
+}
+
+function text<T>(value: T): string {
+  return JSON.stringify(value);
+}
+
+function held(items: E[], of: Queue): string {
+  const x = items[0];
+  const t = text(of);
+  return t + x.s;
+}
+
+function main(): void {
+  const q = new Queue();
+  console.log(held(q.items, q), q.items.length);
+}
+
+main();

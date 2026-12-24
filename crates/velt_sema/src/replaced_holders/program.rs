@@ -1,9 +1,9 @@
 //! The whole program's effects, and the search for an assignment a right-hand side may run.
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::implicit::{Implicit, Reach};
-use super::{adt_kind, field_types, has_params, Effects, Frame, Layer, MAX_VISITS};
+use super::{adt_kind, field_types, has_params, Effects, Frame, Layer, MAX_NESTING, MAX_VISITS};
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::hir::{AdtKind, DefId, TyId, TyKind};
@@ -42,6 +42,46 @@ fn parts(cx: &Ctx, t: TyId) -> Vec<TyId> {
     }
 }
 
+/// A type argument nested deeper than [`MAX_NESTING`], as a type parameter no function has: it
+/// stands for every such type, and a type that mentions it is one too.
+const DEEP: u32 = 60_000;
+
+/// The same where what a deferred type (`T["value"]`) makes of such a type is not known: any type.
+const ANY: u32 = 60_001;
+
+/// The mark [`DEEP`] or [`ANY`] for what `t` is, when it mentions one.
+fn marked(cx: &Ctx, t: TyId) -> Option<u32> {
+    let (mut found, mut deferred) = (None, false);
+    let mut seen = FxHashSet::default();
+    let mut work = vec![t];
+    while let Some(t) = work.pop() {
+        if !seen.insert(t) {
+            continue;
+        }
+        match cx.ty.kind(t) {
+            TyKind::Param(ANY) => return Some(ANY),
+            TyKind::Param(DEEP) => found = Some(DEEP),
+            TyKind::Op(..) => deferred = true,
+            _ => {}
+        }
+        work.extend(inner(cx, t));
+    }
+    found.map(|m| if deferred { ANY } else { m })
+}
+
+/// The types `t` is written with, and those of the fields of an object literal type and of a
+/// union's members, whose definitions hold them.
+fn inner(cx: &Ctx, t: TyId) -> Vec<TyId> {
+    let kind = cx.ty.kind(t);
+    let mut out = crate::types::children(kind);
+    if let TyKind::Adt(d, _) = kind {
+        if adt_kind(cx, *d) == Some(AdtKind::Anon) || cx.union_def(t).is_some() {
+            out.extend(field_types(cx, *d));
+        }
+    }
+    out
+}
+
 /// Every function's effects, and the functions that may run through a function value or a
 /// method call.
 pub(super) struct Program {
@@ -57,9 +97,49 @@ pub(super) struct Program {
     pub(super) shared: FxHashSet<TyId>,
     /// The code that runs without a call ([`Implicit`]).
     pub(super) im: Implicit,
+    /// How deep each type asked about is nested ([`Program::nesting`]).
+    pub(super) nesting: std::cell::RefCell<FxHashMap<TyId, u32>>,
 }
 
 impl Program {
+    /// How deep the deepest part of `t` lies in it (`Box<Box<string>>`: 2), also in the fields of
+    /// an object literal type, which is a definition of its own once its type arguments are known.
+    fn nesting(&self, cx: &Ctx, t: TyId) -> u32 {
+        if let Some(&n) = self.nesting.borrow().get(&t) {
+            return n;
+        }
+        // One that reaches itself adds nothing there.
+        self.nesting.borrow_mut().insert(t, 0);
+        let n = match cx.ty.kind(t) {
+            TyKind::Param(DEEP | ANY) => MAX_NESTING + 1,
+            _ => (inner(cx, t).into_iter())
+                .map(|p| self.nesting(cx, p) + 1)
+                .max()
+                .unwrap_or(0),
+        };
+        self.nesting.borrow_mut().insert(t, n);
+        n
+    }
+
+    /// The type arguments a called function runs with: those nested deeper than [`MAX_NESTING`]
+    /// as [`DEEP`] or [`ANY`].
+    fn bounded(&self, cx: &mut Ctx, args: Vec<TyId>) -> Vec<TyId> {
+        (args.into_iter())
+            .map(|a| match self.nesting(cx, a) > MAX_NESTING {
+                true => {
+                    let mark = marked(cx, a).unwrap_or(DEEP);
+                    cx.ty.intern(TyKind::Param(mark))
+                }
+                false => a,
+            })
+            .collect()
+    }
+
+    /// May a type that mentions `mark` ([`marked`]) be `t`?
+    fn marked_is(&self, cx: &Ctx, mark: u32, t: TyId) -> bool {
+        mark == ANY || has_params(cx, t) || self.nesting(cx, t) > MAX_NESTING
+    }
+
     /// Does lowering pin a holder of type `t`: a shared object type it can count?
     pub(super) fn pinned(&self, cx: &Ctx, t: TyId) -> bool {
         self.shared.contains(&t)
@@ -115,10 +195,13 @@ impl Program {
             for (d, f) in &fx.calls {
                 let f = match f {
                     Frame::Inherit => frame.clone(),
-                    Frame::Known(args) => Some(match &frame {
-                        Some(outer) => args.iter().map(|a| cx.subst(*a, outer)).collect(),
-                        None => args.clone(),
-                    }),
+                    Frame::Known(args) => {
+                        let args = match &frame {
+                            Some(outer) => args.iter().map(|a| cx.subst(*a, outer)).collect(),
+                            None => args.clone(),
+                        };
+                        Some(self.bounded(cx, args))
+                    }
                     Frame::Unknown => None,
                 };
                 next.push((*d, f));
@@ -202,6 +285,9 @@ impl Program {
                 Some(args) => cx.subst(g, args),
                 None => g,
             };
+            if let Some(mark) = marked(cx, g) {
+                return path.iter().any(|l| self.marked_is(cx, mark, l.ty));
+            }
             if has_params(cx, g) {
                 // Of the body itself (a closure's type parameters are its function's).
                 path.iter()

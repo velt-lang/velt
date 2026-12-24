@@ -1,0 +1,80 @@
+// check: no leaks
+// The objects in an array an `any` or `unknown` holds, cast to an array of another object type
+// (#5879): each element is the one object, so a write through it reaches the array's object, as in
+// Node. Before, the elements were copies: a write in a `for…of` was lost without an error, one by
+// index stopped the program. Node twin: array_cast_views.mjs.
+type Row = { m: number };
+
+const rows: any = [
+  { m: 1, n: 2 },
+  { m: 3, n: 4 },
+];
+for (const row of rows as Row[]) {
+  row.m = 9;
+}
+console.log(rows[0].m, rows[1].m, JSON.stringify(rows));
+
+const seen = rows as Row[];
+seen[0].m = 5;
+seen[1].m += 2;
+seen[1].m++;
+console.log(rows[0].m, rows[1].m, seen[0].m, seen[0] === rows[0]);
+seen.forEach((row, i) => {
+  row.m = i;
+});
+seen.map((row) => row)[0].m = 7;
+console.log(rows[0].m, rows[1].m, seen.length, JSON.stringify(seen));
+rows[1].m = 20;
+console.log(seen[1].m, seen.reduce((sum, row) => sum + row.m, 0));
+seen.sort((a, b) => b.m - a.m);
+console.log(rows[0].m, rows[1].m);
+const first = seen.find((row) => row.m === 7);
+if (first) {
+  first.m = 70;
+}
+console.log(rows[1].m);
+
+function bump(value: unknown): void {
+  for (const row of value as Row[]) {
+    row.m += 1;
+  }
+}
+
+const typed = [
+  { m: 1, n: 2 },
+  { m: 2, n: 3 },
+];
+bump(typed);
+console.log(JSON.stringify(typed));
+
+const nested: any = [[{ m: 1, n: 2 }], []];
+const grid = nested as Row[][];
+grid[0][0].m = 4;
+console.log(nested[0][0].m, grid[1].length);
+
+const gaps: any = [{ m: 1, n: 2 }, null];
+const maybe = gaps as (Row | null)[];
+const one = maybe[0];
+if (one) {
+  one.m = 8;
+}
+console.log(gaps[0].m, maybe[1]);
+
+class Point {
+  x = 1;
+  y = 2;
+}
+
+const points = [new Point(), new Point()];
+for (const p of points as unknown as { x: number }[]) {
+  p.x = 6;
+}
+console.log(points[0].x, points[1].x + points[1].y);
+
+async function later(value: unknown): Promise<void> {
+  const held = value as Row[];
+  await null;
+  held[0].m = 100;
+}
+
+later(typed).then(() => console.log(typed[0].m, typed[0].n));

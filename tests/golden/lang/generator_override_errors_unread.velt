@@ -1,0 +1,139 @@
+// A generator whose errors differ from those of the method it overrides is fine where nothing
+// reads its result as that method's: an interface or a written type fixes the base method's
+// errors, or they can't be said in its class's type parameters (#5935).
+interface Source {
+  all(): Generator<string>;
+}
+class Quiet implements Source {
+  *all(): Generator<string> {
+    yield "quiet";
+  }
+}
+class Loud extends Quiet {
+  override *all(): Generator<string> {
+    yield "loud";
+    throw new Error("from loud");
+  }
+}
+function run(s: Source): void {
+  for (const x of s.all()) console.log(x);
+}
+run(new Quiet());
+const quiet = new Quiet();
+run(quiet);
+for (const x of quiet.all()) console.log(x);
+try {
+  for (const x of new Loud().all()) console.log(x);
+} catch (e) {
+  console.log((e as Error).message);
+}
+
+class Written {
+  *all(): Generator<string, RangeError> {
+    yield "written";
+    throw new RangeError("range");
+  }
+  *less(): Generator<string, RangeError> {
+    yield "less";
+  }
+}
+class Unwritten extends Written {
+  override *all(): Generator<string> {
+    yield "unwritten";
+    throw new TypeError("type");
+  }
+  // Throws what the base method is written to, or nothing.
+  override *less(): Generator<string> {
+    yield "nothing";
+  }
+}
+try {
+  for (const x of new Unwritten().all()) console.log(x);
+} catch (e) {
+  console.log((e as Error).message);
+}
+for (const w of [new Written(), new Unwritten()] as Written[]) {
+  for (const x of w.less()) console.log(x);
+}
+
+class Bad<T> extends Error {
+  constructor(public v: T) {
+    super("bad");
+  }
+}
+class Plain {
+  *one(): Generator<string> {
+    yield "one";
+  }
+  *two(): Generator<string> {
+    yield "two";
+  }
+}
+class Of<S> extends Plain {
+  constructor(public s: S) {
+    super();
+  }
+  override *one(): Generator<string, Bad<S>> {
+    yield "of one";
+    throw new Bad<S>(this.s);
+  }
+  override *two(): Generator<string> {
+    yield "of two";
+    throw new Bad<S>(this.s);
+  }
+}
+const of = new Of<number>(7);
+try {
+  for (const x of of.one()) console.log(x);
+} catch (e) {
+  console.log((e as Bad<number>).v + 1);
+}
+try {
+  for (const x of of.two()) console.log(x);
+} catch (e) {
+  console.log((e as Bad<number>).v + 2);
+}
+for (const x of new Plain().one()) console.log(x);
+for (const x of new Plain().two()) console.log(x);
+
+abstract class Shape<T> {
+  constructor(public t: T) {}
+  abstract parts(): Generator<T>;
+}
+class Both<A, C> extends Shape<C> {
+  constructor(public a: A, c: C) {
+    super(c);
+  }
+  *parts(): Generator<C> {
+    yield this.t;
+    throw new Bad<A>(this.a);
+  }
+}
+try {
+  for (const x of new Both<number, string>(7, "c").parts()) console.log(x);
+} catch (e) {
+  console.log((e as Bad<number>).v + 3);
+}
+// Said in the base class's own parameter: shared, and read through it.
+class Held<T> {
+  constructor(public t: T) {}
+  *parts(): Generator<T> {
+    yield this.t;
+  }
+}
+class Swap<A, C> extends Held<C> {
+  constructor(public a: A, c: C) {
+    super(c);
+  }
+  override *parts(): Generator<C> {
+    yield this.t;
+    throw new Bad<C>(this.t);
+  }
+}
+for (const h of [new Held("held"), new Swap<number, string>(1, "swap")] as Held<string>[]) {
+  try {
+    for (const x of h.parts()) console.log(x);
+  } catch (e) {
+    console.log((e as Bad<string>).v.length);
+  }
+}

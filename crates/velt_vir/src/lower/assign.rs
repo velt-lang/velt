@@ -12,6 +12,9 @@ use crate::vir::{Operand, Place, Rvalue, Ty};
 impl FnLower<'_, '_> {
     /// `place = value`: evaluate the target's indices, then the new value; drop the old, store.
     pub(super) fn assign_expr(&mut self, place: &hir::Expr, value: &hir::Expr) -> Operand {
+        if let hir::ExprKind::Local(l, _) = place.kind {
+            self.note_replaced(l);
+        }
         self.note_object_write(place);
         if let Some((d, c)) = self.c_global_of(place) {
             return self.c_global_assign(d, &c, value);
@@ -21,8 +24,14 @@ impl FnLower<'_, '_> {
         }
         if let hir::ExprKind::Field { base, index, .. } = &place.kind {
             let bty = self.sub(base.ty);
-            if self.cx.proxiable(bty) && !self.is_unit_field(bty, *index) {
-                return self.proxy_assign(place, base, *index, value);
+            if self.cx.proxiable(bty) {
+                if !self.is_unit_field(bty, *index) {
+                    return self.proxy_assign(place, base, *index, value);
+                }
+                let fty = self.cx.member_ty(bty, *index);
+                if let TyKind::Literal(_) = self.cx.kind(fty) {
+                    return self.proxy_assign_literal((base, bty, *index), value);
+                }
             }
             if let Some(done) = self.weak_assign((base, bty, *index), value) {
                 return done;
@@ -34,6 +43,7 @@ impl FnLower<'_, '_> {
         if let Some(done) = self.weak_local_assign(place, value) {
             return done;
         }
+        self.note_replaced_owner(place, value);
         if let Some(done) = self.str_append(place, value) {
             return done;
         }
@@ -43,7 +53,7 @@ impl FnLower<'_, '_> {
             hir::ExprKind::Local(..) => None,
             _ => {
                 let later = self.later_of(value);
-                self.pin_target(place, &pre, later)
+                self.pin_target(place, &pre, (&[value], later))
             }
         };
         // Into the caller's container in a `read` callback: counted as the caller counts.
@@ -77,7 +87,7 @@ impl FnLower<'_, '_> {
         self.unset_exempt = Some(place.span);
         let p = self.place_after(pin.as_ref(), place, &mut pre);
         self.held_targets.truncate(held);
-        let v = match self.cx.needs_drop(ty) {
+        let v = match self.cx.tracked(ty) {
             true => self.detach(v, place.ty),
             false => v,
         };
@@ -126,7 +136,7 @@ impl FnLower<'_, '_> {
             Some(i) => i,
             None => self.expr(index),
         };
-        let v = match self.cx.needs_drop(ty) {
+        let v = match self.cx.tracked(ty) {
             true => self.detach(v, place.ty),
             false => v,
         };
@@ -171,7 +181,7 @@ impl FnLower<'_, '_> {
         shared: bool,
         drops: bool,
     ) {
-        let flag = self.presence_place(place, &p);
+        let flag = self.written_place(place, &p);
         // In read mode, the caller's container (rooted in what the `read` callback captured,
         // frozen.rs `captured_root`) holds no store object (`keep_for_caller` counted or copied
         // what is stored), and the old value, which the caller made, is released by the counts
@@ -243,7 +253,7 @@ impl FnLower<'_, '_> {
     /// Before the old value of a droppable place is dropped, copy a new value that is still a
     /// reference into memory (e.g. a field moved out of the old value) into its own temporary.
     pub(super) fn detach(&mut self, v: Operand, ty: TyId) -> Operand {
-        if !self.needs_drop(ty) {
+        if !self.tracked(ty) {
             return v;
         }
         match v {

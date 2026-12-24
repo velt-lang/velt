@@ -35,14 +35,14 @@ export class Set<T> implements Iterable<T>, ReadonlySetLike<T> {
    * Each element goes through `add`, so a subclass's own `add` sees every one, as in JS
    * (ECMA-262's "adder"; `Map`'s constructor calls `set` the same way).
    */
-  constructor(values: T[] = []) {
+  constructor(values: readonly T[] = []) {
     for (const v of values) {
       this.add(v);
     }
   }
 
   /** A set holding each distinct element of `xs` (shared), in first-occurrence order. */
-  static from(xs: T[]): Set<T> {
+  static from(xs: readonly T[]): Set<T> {
     return new Set<T>(xs);
   }
 

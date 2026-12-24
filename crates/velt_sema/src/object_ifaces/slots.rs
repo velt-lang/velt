@@ -33,7 +33,7 @@ impl Ctx<'_> {
                 }
             })
             .collect();
-        let ret = self.subst(m.ret, full);
+        let ret = self.slot_ret(&m, full);
         let mut host = Host::adt(self, d);
         // The type parameters of a generic method (an object type has none itself).
         host.generics = m.generics.clone();
@@ -72,6 +72,7 @@ impl Ctx<'_> {
             self.args_via_any(def, (0, takes), &tys, (gives, ret));
             return def;
         }
+        self.assign_args(def, d, takes, fn_ty);
         // The result converted to the method's as a plain assignment converts it.
         if ret != self.ty.unit && !self.same_ty(gives, ret) {
             self.assign_result(def, d, (gives, ret), (true, "result"));

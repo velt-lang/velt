@@ -13,6 +13,7 @@ use super::readonly_array_cast::ReadonlyCast;
 use crate::body::FnCx;
 use crate::ctx::Ctx;
 use crate::hir::{self, AdtKind, TyId, TyKind};
+use crate::type_walk::Walked;
 
 impl FnCx<'_, '_> {
     /// `h` where `exp` is expected, when the two differ only in read-only arrays inside them.
@@ -25,6 +26,54 @@ impl FnCx<'_, '_> {
         }
         let span = h.span;
         ReadonlyCast::Done(self.mk(hir::ExprKind::Upcast(Box::new(h)), exp, span))
+    }
+}
+
+impl FnCx<'_, '_> {
+    /// `h`, which converts to `exp` in no other way, where `exp` holds read-only arrays: as an
+    /// `exp` with mutable ones, which is an `exp` as it is. So convert
+    /// - an iterator or iterable (a `Generator<T[]>` as an `Iterable<readonly T[]>`);
+    /// - an object to one whose fields are `readonly` too;
+    /// - an object with functions beside its arrays (`{ f: () => void; xs: T[] }` as `{ f: () =>
+    ///   void; xs: readonly T[] }`, #5944): the conversion to the mutable form carries what they
+    ///   throw from site to site, or makes the copy that a missing optional field needs.
+    pub(super) fn by_mutable_form(
+        &mut self,
+        h: hir::Expr,
+        exp: TyId,
+    ) -> Result<hir::Expr, hir::Expr> {
+        if !self.cx.ty.has_readonly_arrays() || self.cx.ty.has_error(h.ty) {
+            return Err(h);
+        }
+        // A tuple is a view as a read-only array, or refused (`tuple_to_array`): as a mutable one
+        // it would be copied.
+        let core = self.cx.ty.core(h.ty).unwrap_or(h.ty);
+        if matches!(self.cx.ty.kind(core), TyKind::Tuple(_)) {
+            return Err(h);
+        }
+        // `readonly` fields, or a field-only interface: as the object type of its fields first
+        // (`crate::readonly`).
+        if let TyKind::Adt(d, args) = self.cx.ty.kind(exp).clone() {
+            if let Some((t, template)) = self.cx.readonly_twins.get(&d).cloned() {
+                let args = match template {
+                    Some(ts) => ts.iter().map(|&t| self.cx.subst(t, &args)).collect(),
+                    None => args,
+                };
+                let twin = self.cx.ty.intern(TyKind::Adt(t, args));
+                if h.ty == twin {
+                    return Err(h);
+                }
+                let h = self.try_coerce(h, twin)?;
+                return self.try_coerce(h, exp);
+            }
+        }
+        let plain = self.cx.plain_arrays(exp);
+        if plain == exp || plain == h.ty || !self.cx.readonly_widens(plain, exp, true, 0) {
+            return Err(h);
+        }
+        let h = self.try_coerce(h, plain)?;
+        let span = h.span;
+        Ok(self.mk(hir::ExprKind::Upcast(Box::new(h)), exp, span))
     }
 }
 
@@ -50,7 +99,23 @@ impl Ctx<'_> {
         // differ in it (`Map<string, (x: readonly T[]) => number>`, two sites inferred apart)
         // are left to the conversions that carry errors from site to site.
         let (ea, eb) = self.erased_pair(a, b);
-        ea == eb
+        if ea == eb {
+            return true;
+        }
+        // A union is a type of its own members, erased alike where they are one by one. (Not a
+        // member and a union whose members are one array once erased, `crate::array_rest`.)
+        self.holds_union(ea)
+            && (self.plain_arrays(ea) == self.plain_arrays(eb)
+                && (self.readonly_widens(a, b, true, 0) || self.readonly_widens(b, a, true, 0))
+                || crate::collect::same_shape::alike(self, a, b))
+    }
+
+    fn holds_union(&self, t: TyId) -> bool {
+        let mut found = false;
+        self.ty.visit(t, &mut |k| {
+            found |= matches!(k, TyKind::Adt(d, _) if self.enum_info(*d).is_some_and(|e| e.is_union));
+        });
+        found
     }
 
     /// [`Self::erased_alike`] but for what function types throw: for the message of a refusal
@@ -60,7 +125,11 @@ impl Ctx<'_> {
             return false;
         }
         let (ea, eb) = self.erased_pair(a, b);
-        ea == eb || self.ty.without_error_types(ea) == self.ty.without_error_types(eb)
+        // Two object types whose function fields throw differently (`{ it: () => number }` written
+        // twice, each with an error-set variable of its own) are two definitions: field by field.
+        ea == eb
+            || self.ty.without_error_types(ea) == self.ty.without_error_types(eb)
+            || self.readonly_widens(ea, eb, true, 0)
     }
 
     /// `a` and `b` with read-only arrays mutable and object types holding them their twins.
@@ -97,27 +166,45 @@ impl Ctx<'_> {
     /// `t` with its read-only arrays mutable, also inside the object types it names (each the
     /// twin of its own, `Ctx::array_twins`: `{ inner: In }` where `In = { xs: readonly T[] }`).
     pub(crate) fn plain_arrays(&mut self, t: TyId) -> TyId {
-        self.plain_arrays_at(t, 0)
+        self.plain_arrays_in(t, 0, &mut Walked::default())
     }
 
-    fn plain_arrays_at(&mut self, t: TyId, depth: u32) -> TyId {
-        if !self.ty.has_readonly_arrays() || depth > 32 {
-            return t;
+    /// [`Self::plain_arrays`] inside `unions` unions: a recursive one has itself as a part.
+    fn plain_arrays_in(&mut self, from: TyId, unions: u32, walked: &mut Walked<TyId>) -> TyId {
+        if !self.ty.has_readonly_arrays() || unions > 32 {
+            return from;
         }
-        let t = self.ty.mutable_twin(t);
+        if let Some(r) = walked.known(from) {
+            return r;
+        }
+        let t = self.ty.mutable_twin(from);
+        // The union of its members', which is one type whichever of them it was written with.
+        if let Some(members) = self.union_members(t) {
+            let plain: Vec<TyId> = (members.iter())
+                .map(|&m| self.plain_arrays_in(m, unions + 1, walked))
+                .collect();
+            let r = match plain == members {
+                true => t,
+                false => self.union_of(&plain, false, velt_common::Span::DUMMY),
+            };
+            walked.done(from, r);
+            return r;
+        }
         let k = self.ty.kind(t).clone();
         let k = match k {
             TyKind::Adt(d, args) => {
                 let d = self.array_twins.get(&d).copied().unwrap_or(d);
                 let args = args
                     .iter()
-                    .map(|a| self.plain_arrays_at(*a, depth + 1))
+                    .map(|a| self.plain_arrays_in(*a, unions, walked))
                     .collect();
                 TyKind::Adt(d, args)
             }
-            k => crate::types::map_children(&k, &mut |x| self.plain_arrays_at(x, depth + 1)),
+            k => crate::types::map_children(&k, &mut |x| self.plain_arrays_in(x, unions, walked)),
         };
-        self.ty.intern(k)
+        let r = self.ty.intern(k);
+        walked.done(from, r);
+        r
     }
 
     /// Does a class field of type `have` provide an interface field of type `want` that differs
@@ -176,6 +263,32 @@ impl Ctx<'_> {
                     .zip(ys)
                     .all(|(x, y)| cx.readonly_widens(*x, *y, out, d))
         };
+        // Generators and iterators (`Generator<T[]>` as `Generator<readonly T[]>`): what they
+        // yield comes out, the argument of `next` goes in. What they throw is left to the
+        // comparison, as for a function.
+        if let (Some((g, xs)), Some((h, ys))) =
+            (self.generator_result(from), self.generator_result(to))
+        {
+            let next = |ts: &[TyId]| ts.get(2).copied();
+            return g == h
+                && all(self, &xs[..1], &ys[..1], out)
+                && match (next(&xs), next(&ys)) {
+                    (Some(n), Some(m)) => self.readonly_widens(n, m, !out, d),
+                    (n, m) => n == m,
+                };
+        }
+        // A union (`T[] | string` as `readonly T[] | string`): each member is one of the other's.
+        if let (Some(xs), Some(ys)) = (self.union_members(from), self.union_members(to)) {
+            let mut left = ys;
+            return xs.len() == left.len()
+                && xs.into_iter().all(|x| {
+                    let same = left.iter().position(|&y| y == x);
+                    let at = same.or_else(|| {
+                        (0..left.len()).find(|&i| self.readonly_widens(x, left[i], out, d))
+                    });
+                    at.map(|i| left.swap_remove(i)).is_some()
+                });
+        }
         match (self.ty.kind(from).clone(), self.ty.kind(to).clone()) {
             (TyKind::Array(a), TyKind::Array(b))
             | (TyKind::Option(a, _), TyKind::Option(b, _))

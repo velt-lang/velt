@@ -29,6 +29,8 @@ import "velt/simd/clmul";
 import "velt/simd/aes";
 // The int8 dot product on `i32x4` (hand-written, not generated).
 import "velt/simd/dot";
+// `Math`'s functions on `f32x4` and `f32x8`: `exp`, `log`, `sin`, … (hand-written, not generated).
+import "velt/simd/math";
 // The operators: `a + b`, `-v`, `v << n`, `v[i]`, … (scripts/gen-simd-ops.py).
 import "velt/simd/ops_bytes";
 import "velt/simd/ops_words";

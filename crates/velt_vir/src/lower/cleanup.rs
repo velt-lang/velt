@@ -60,6 +60,10 @@ impl super::Cx<'_> {
     /// so `catchUnwind` is live), the target unwinds, and `VELT_UNWIND_PADS=0` (for measuring
     /// only) doesn't turn them off.
     pub(super) fn unwind_pads(&mut self) -> bool {
+        crate::lower::record::answer("unwind_pads", (), || self.find_unwind_pads())
+    }
+
+    fn find_unwind_pads(&mut self) -> bool {
         if let Some(on) = self.unwinding.on {
             return on;
         }

@@ -12,10 +12,17 @@
 //!   name does. A field in two parts must have the same type in both.
 //! - Aliases naming each other (`type A = { b: B | null }; type B = { a: A[] }`) are rewritten
 //!   together: every object alias on such a cycle ([`cyclic_aliases`]) whose fields name one of
-//!   the cycle becomes an interface.
+//!   the cycle becomes an interface, also when a union closes the cycle (`type Expr = Num |
+//!   Add; type Add = { l: Expr; r: Expr }`, #5554).
+//! - An object type written inside a union alias that holds the union becomes an interface
+//!   without a name ([`members`], #5554).
 //!
 //! Any other alias naming itself stays an error (`resolve::expand_alias`, [`self_reference`]);
 //! for one on a cycle, the error names the part that kept it from being rewritten.
+
+mod members;
+
+pub(crate) use members::member_of;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::{Diagnostic, Span};
@@ -31,16 +38,25 @@ pub(crate) type Blocked = FxHashMap<Span, (Span, String)>;
 /// no module has one: the common case, nothing is copied), and why the others were not.
 pub(crate) fn rewrite(modules: &[SourceModule]) -> (Option<Vec<SourceModule>>, Blocked) {
     let mut blocked = Blocked::default();
-    let rewritten: Vec<Vec<Option<ast::Item>>> = modules
+    let rewritten: Vec<Option<Vec<ast::Item>>> = modules
         .iter()
         .map(|m| {
             let mut x = Expander::new(&m.ast.items);
-            let out = m.ast.items.iter().map(|i| x.as_interface(i)).collect();
+            // The common case: no alias names itself.
+            if !x.cycles {
+                return None;
+            }
+            let new: Vec<_> = m.ast.items.iter().map(|i| x.as_interface(i)).collect();
             blocked.extend(x.blocked);
-            out
+            let changed = new.iter().any(Option::is_some).then(|| {
+                (m.ast.items.iter().zip(new))
+                    .map(|(i, n)| n.unwrap_or_else(|| i.clone()))
+                    .collect::<Vec<_>>()
+            });
+            members::lift(changed.as_deref().unwrap_or(&m.ast.items)).or(changed)
         })
         .collect();
-    if rewritten.iter().flatten().all(Option::is_none) {
+    if rewritten.iter().all(Option::is_none) {
         return (None, blocked);
     }
     let modules = modules
@@ -49,13 +65,12 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> (Option<Vec<SourceModule>>, B
         .map(|(m, new)| SourceModule {
             path: m.path.clone(),
             is_std: m.is_std,
-            is_dependency: m.is_dependency,
+            package: m.package.clone(),
+            worker_class: m.worker_class,
             extra: m.extra,
             file: m.file,
             ast: ast::Module {
-                items: (m.ast.items.iter().zip(new))
-                    .map(|(i, n)| n.unwrap_or_else(|| i.clone()))
-                    .collect(),
+                items: new.unwrap_or_else(|| m.ast.items.clone()),
                 span: m.ast.span,
                 jsx_import_source: m.ast.jsx_import_source.clone(),
                 fn_names: m.ast.fn_names.clone(),
@@ -77,7 +92,7 @@ pub(crate) fn self_reference(blocked: &Blocked, name: &ast::Ident, at: Span) -> 
             "`{}` would be checked as an interface, but {why}; parts must be object types, non-generic aliases of them or field-only interfaces declared in the same module, with no field of two types",
             name.name
         )),
-        None => d.with_note("an alias may refer to itself when it is an object type or an intersection of object types (written out, or non-generic aliases of them or field-only interfaces declared in the same module) with no field of two types, or a union that names itself behind an array, an index signature, a `Map` or a function type (`type Json = string | Json[]`); give any other recursive type a nominal member, such as an interface or a class"),
+        None => d.with_note("an alias may refer to itself when it is an object type or an intersection of object types (written out, or non-generic aliases of them or field-only interfaces declared in the same module) with no field of two types, or a union that names itself in a field of an object type or behind an array, an index signature, a `Map` or a function type (`type Json = string | Json[]`); give any other recursive type a nominal member, such as an interface or a class"),
     }
 }
 
@@ -97,6 +112,8 @@ struct Expander<'a> {
     decls: FxHashMap<&'a str, Decl<'a>>,
     /// The cycle each alias that may be rewritten lies on ([`cyclic_aliases`]).
     cyclic: FxHashMap<&'a str, usize>,
+    /// Is any alias on a cycle, one that may be rewritten or not?
+    cycles: bool,
     /// The alias being rewritten: its type parameters, the named parts being expanded, those
     /// expanded already, and its fields so far.
     generics: Vec<&'a str>,
@@ -121,9 +138,11 @@ impl<'a> Expander<'a> {
             };
             decls.entry(name.as_str()).or_insert(d);
         }
+        let on = cycles(items);
         Expander {
             decls,
-            cyclic: cyclic_aliases(items),
+            cycles: !on.cycles.is_empty(),
+            cyclic: cyclic_aliases(&on),
             generics: vec![],
             seen: vec![],
             visited: FxHashSet::default(),
@@ -340,13 +359,41 @@ fn type_key(t: &ast::TypeExpr) -> Option<String> {
     })
 }
 
-/// The type aliases among `items` on a cycle of aliases naming each other (or themselves), by
-/// the cycle: Tarjan's strongly connected components, without recursion, in time linear in the
-/// aliases and the names they mention (an alias's own type parameters are not names of
-/// aliases). An object or intersection alias that names itself counts; another alias only on
-/// a cycle of aliases that are object types, intersections or names of other types: one
-/// through a union (`type Json = string | Json[]`) is `recursive_unions`'s, and stays so.
-fn cyclic_aliases(items: &[ast::Item]) -> FxHashMap<&str, usize> {
+/// The type aliases among `items` on a cycle ([`cycles`]) that may become interfaces, by the
+/// cycle: every one written as an object type or an intersection, and on a cycle of object
+/// aliases only, the names of them. A union on a cycle stays one (`recursive_unions`).
+fn cyclic_aliases<'a>(on: &Cycles<'a>) -> FxHashMap<&'a str, usize> {
+    let literal = |a: &ast::TypeAlias| {
+        matches!(
+            a.ty.kind,
+            ast::TypeExprKind::Object(_) | ast::TypeExprKind::Intersection(_)
+        )
+    };
+    let object = |a: &ast::TypeAlias| match &a.ty.kind {
+        ast::TypeExprKind::Named { path, args } => path.len() == 1 && args.is_empty(),
+        _ => literal(a),
+    };
+    let Cycles { aliases, cycles } = on;
+    let mut cyclic = FxHashMap::default();
+    for (c, on) in cycles.iter().enumerate() {
+        let objects = on.iter().all(|&w| object(aliases[w]));
+        for &w in on.iter().filter(|&&w| objects || literal(aliases[w])) {
+            cyclic.insert(aliases[w].name.name.as_str(), c);
+        }
+    }
+    cyclic
+}
+
+/// A module's type aliases, and the cycles of them as indices.
+struct Cycles<'a> {
+    aliases: Vec<&'a ast::TypeAlias>,
+    cycles: Vec<Vec<usize>>,
+}
+
+/// The cycles of aliases among `items` naming each other (or themselves): Tarjan's strongly
+/// connected components, without recursion, in time linear in the aliases and the names they
+/// mention (an alias's own type parameters are not names of aliases).
+fn cycles(items: &[ast::Item]) -> Cycles<'_> {
     let aliases: Vec<&ast::TypeAlias> = items
         .iter()
         .filter_map(|i| match &i.kind {
@@ -372,15 +419,10 @@ fn cyclic_aliases(items: &[ast::Item]) -> FxHashMap<&str, usize> {
             out
         })
         .collect();
-    let object = |a: &ast::TypeAlias| match &a.ty.kind {
-        ast::TypeExprKind::Object(_) | ast::TypeExprKind::Intersection(_) => true,
-        ast::TypeExprKind::Named { path, args } => path.len() == 1 && args.is_empty(),
-        _ => false,
-    };
     const NONE: usize = usize::MAX;
     let n = aliases.len();
     let (mut order, mut low, mut on_stack) = (vec![NONE; n], vec![0; n], vec![false; n]);
-    let (mut stack, mut next, mut cyclic) = (vec![], 0, FxHashMap::default());
+    let (mut stack, mut next, mut cycles) = (vec![], 0, vec![]);
     for root in 0..n {
         if order[root] != NONE {
             continue;
@@ -420,26 +462,13 @@ fn cyclic_aliases(items: &[ast::Item]) -> FxHashMap<&str, usize> {
                         break;
                     }
                 }
-                let cycle = component.len() > 1 || edges[v].contains(&v);
-                let objects = component.iter().all(|&w| object(aliases[w]));
-                // An object alias naming itself counts whatever else its cycle holds (a
-                // `Visitor = (t: Tree) => void`); the others only on a cycle of object aliases.
-                let names_itself = |w: usize| {
-                    matches!(
-                        aliases[w].ty.kind,
-                        ast::TypeExprKind::Object(_) | ast::TypeExprKind::Intersection(_)
-                    ) && edges[w].contains(&w)
-                };
-                for &w in component
-                    .iter()
-                    .filter(|&&w| cycle && (objects || names_itself(w)))
-                {
-                    cyclic.insert(aliases[w].name.name.as_str(), v);
+                if component.len() > 1 || edges[v].contains(&v) {
+                    cycles.push(component);
                 }
             }
         }
     }
-    cyclic
+    Cycles { aliases, cycles }
 }
 
 /// An object type's field as an interface declares it (the type without the `| null` that the

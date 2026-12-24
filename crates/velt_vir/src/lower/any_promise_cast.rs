@@ -51,18 +51,12 @@ impl FnLower<'_, '_> {
         if !self.cx.executor_loaded() {
             return;
         }
-        // A `Promise<void>` that can't reject (a field's or parameter's type written so, not a
-        // cast's: that one rejects with `unknown`) has no result to convert into, and the
-        // wrapper no slot for it: only its own table converts, as before.
-        let slot = self.cx.promise_slot(ty);
-        if self.cx.ty(slot) == Ty::Unit {
-            return;
-        }
         let desc = Operand::Copy(proj(p, Proj::Field(1)));
         // The commonest held type, a promise of the same value type that doesn't reject (a
         // typed `Promise<T>`): taken out of its box and widened, one wrapper with no conversion.
         let never = self.cx.intern(TyKind::Never);
         let plain = self.cx.intern(TyKind::Promise(t, never));
+        let plain = self.cx.canon(plain);
         if plain != ty {
             let imp = self.cx.hir.any_impl().unwrap_or(0);
             let table = self.vtable_addr(super::VtableKey::Impl(imp, plain));
@@ -121,6 +115,7 @@ impl FnLower<'_, '_> {
         };
         let never = self.cx.intern(TyKind::Never);
         let plain = self.cx.intern(TyKind::Promise(t, never));
+        let plain = self.cx.canon(plain);
         if plain == ty
             || !self.cx.is_dynamic(from)
             || self.cx.mentions_ph(ty)
@@ -346,6 +341,46 @@ impl FnLower<'_, '_> {
             }
             self.goto(done);
         }
+    }
+
+    /// The owned `any` at `src`, what a promise rejected with whose promises all reject with `any`
+    /// (promise_payloads.rs), where the error type `to` holds no value of its kind (`p as
+    /// Promise<number, Error>` rejecting with a string): the `TypeError` its conversion would
+    /// reject with (`narrow_settled`) into `dst`, then on to `join`. False where `to` takes none.
+    pub(super) fn mistyped_reason(
+        &mut self,
+        src: &Place,
+        any: TyId,
+        (dst, to): (crate::vir::Local, TyId),
+        join: BlockId,
+    ) -> bool {
+        let Some((d, te)) = self.type_error_def() else {
+            return false;
+        };
+        if self.cx.hir.unchecked().contains(&d) || !self.takes_error(to, te) {
+            return false;
+        }
+        let tag = self.any_tag_of(Operand::Copy(proj(src, Proj::Field(1))));
+        let blocks: Vec<BlockId> = (0..FOUND.len()).map(|_| self.new_block()).collect();
+        self.terminate(Terminator::Switch {
+            value: tag,
+            cases: (blocks.iter().enumerate())
+                .map(|(k, b)| (k as i128, *b))
+                .collect(),
+            default: blocks[TAG_OBJECT as usize],
+        });
+        let name = self.any_target_name(to);
+        let an = article_of(&name);
+        for (k, b) in blocks.into_iter().enumerate() {
+            self.switch_to(b);
+            self.drop_glue(src.clone(), any);
+            let msg = format!("the value is not {an} {name} (it is {})", FOUND[k]);
+            let err = self.new_type_error(&msg, te);
+            let r = self.widen_error(err, te, to);
+            self.assign(Place::local(dst), Rvalue::Use(r));
+            self.goto(join);
+        }
+        true
     }
 
     /// The owned `unknown` at `vp` converted to `want` as `v as want` converts it, written to

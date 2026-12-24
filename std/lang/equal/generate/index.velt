@@ -26,7 +26,9 @@ import {
   canHoldItself,
   comparedAs,
   extendsClass,
+  genericTest,
   inlineable,
+  keptKeysEqual,
   mayBeLeftUnset,
   member,
   numberClass,
@@ -36,20 +38,7 @@ import {
   unreadable,
   unsetOr,
 } from "velt/lang/equal/generate/facts";
-
-/** Lines of code, written apart from the `Output` that names the instances they call. */
-class Lines {
-  parts: string[] = [];
-
-  line(code: string): void {
-    this.parts.push(code);
-    this.parts.push("\n");
-  }
-
-  text(): string {
-    return this.parts.join("");
-  }
-}
+import { Lines } from "velt/lang/equal/generate/lines";
 
 /** The generated function a comparison calls (`deep`: `toEqual`'s). */
 function fnOf(deep: bool): string {
@@ -314,10 +303,11 @@ function dispatch(
 ): void {
   const a = ab[0];
   const b = ab[1];
-  const chain: i64[] = [];
-  for (let i = (t.subclasses.length as i64) - 1; i >= 0; i--) {
-    chain.push(t.subclasses[i]);
+  const generic = genericTest(model, t, a, b);
+  if (generic.length > 0) {
+    w.line(`if (${generic}) { return equalDynamic(dynamicOf(${a}), dynamicOf(${b}), ${deep}); }`);
   }
+  const chain = t.subclasses.toReversed();
   for (let p: i64 = 0; p < (chain.length as i64); p++) {
     const s = model.type(chain[p]);
     let test = `${b} instanceof ${s.spelling}`;
@@ -366,6 +356,9 @@ function body(req: InstanceRequest, out: Output, deep: bool): void {
     const c = compare(out, model, id, a, b, deep);
     w.line(`return ${c};`);
   } else {
+    if (t.keepsKeys) {
+      w.line(keptKeysEqual(a, b, deep));
+    }
     if (k == "class") {
       w.line(`if (${a} === ${b}) { return true; }`);
       dispatch(w, out, model, t, [a, b], deep);

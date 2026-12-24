@@ -130,19 +130,20 @@ impl FnCx<'_, '_> {
             };
         }
         // A function value has `length` and `name` of its own and `Function.prototype`'s
-        // members (#2655). Other keys stay unknown: a function may have gained fields that its
-        // type doesn't show (`Object.assign(fn, { tag })` passed as a `() => R`).
+        // members (#2655). Other keys are asked of the value: a function may have gained fields
+        // that its type doesn't show (`Object.assign(fn, { tag })` passed as a `() => R`,
+        // `fn_keys`).
         let fn_member = matches!(
             name,
             "length" | "name" | "call" | "apply" | "bind" | "arguments" | "caller"
         );
-        if fn_member
-            && matches!(
-                self.cx.ty.kind(t),
-                TyKind::FnPtr { .. } | TyKind::Closure(_)
-            )
-        {
-            return Some(Presence::Yes);
+        if self.is_function_value(t) {
+            if fn_member {
+                return Some(Presence::Yes);
+            }
+            if self.any_ty().is_some() {
+                return Some(Presence::Entry);
+            }
         }
         let declared = match self.program_valued_iface_of(t) {
             Some(d) => self.cx.iface_declared_presence(d, name),
@@ -265,7 +266,7 @@ impl FnCx<'_, '_> {
         let TyKind::Dyn(i, _) = self.cx.ty.kind(t).clone() else {
             return None;
         };
-        for d in (0..self.cx.info.len() as u32).map(DefId) {
+        for d in (self.cx.unit_base..self.cx.info.len() as u32).map(DefId) {
             if let Some(x) = self.cx.iface(d) {
                 if d == i || self.cx.scopes[x.module].is_std {
                     continue;
@@ -301,7 +302,7 @@ impl FnCx<'_, '_> {
         let classes: Vec<DefId> = match self.cx.ty.kind(t).clone() {
             TyKind::Adt(..) => self.class_subclasses(t).unwrap_or_default(),
             TyKind::Dyn(i, _) => {
-                let user_classes: Vec<DefId> = (0..self.cx.info.len() as u32)
+                let user_classes: Vec<DefId> = (self.cx.unit_base..self.cx.info.len() as u32)
                     .map(DefId)
                     .filter(|&d| {
                         self.cx.adt(d).is_some_and(|a| {

@@ -7,7 +7,11 @@
 //! written in place by copy-on-write. Lock sets never hold one (boxing/locks.rs). An array type
 //! `Object.freeze` is given a value of (#3513) is one too (`Boxing::frozen_arrays`): counted from
 //! the next lowering pass on, its box's count word carrying the mark.
+//!
+//! A typed proxy or a view keeps no mark: `Object.freeze` and `Object.isFrozen` of one go to the
+//! object behind it, through proxies of proxies (`FnLower::behind_proxy`, #4730).
 
+use super::hook_calls::{self as hooks, ty, HookTy};
 use super::operand::proj;
 use super::{cint, ice, FnLower, ScopeKind};
 use crate::vir::Terminator;
@@ -29,6 +33,14 @@ pub(super) enum UncaughtVia {
     /// As `Glue`, an `any` error as the `Error` it can only be ([`FnLower::json_fault`]).
     StdErrorGlue,
 }
+
+/// Node's message of a write of a key a frozen object has, around the key.
+pub(super) const FROZEN_KEY: (&str, &str) = (
+    "Cannot assign to read only property '",
+    "' of object '#<Object>'",
+);
+/// The same of a key it doesn't have.
+pub(super) const FROZEN_ADD: (&str, &str) = ("Cannot add property ", ", object is not extensible");
 
 /// The frozen bit of a counted object's count word.
 pub(super) const FROZEN: i128 = 1 << 60;
@@ -79,18 +91,93 @@ impl FnLower<'_, '_> {
         }
         // A boxed object type's value is the pointer to its payload.
         let v = self.rvalue_temp(Ty::Ptr, Rvalue::Use(v));
-        let p = self.count_ptr(v.clone(), t);
-        let c = self.count_place(p);
-        let n = self.rvalue_temp(
-            Ty::U64,
-            Rvalue::Binary(
-                BinOp::BitOr,
-                Operand::Copy(c.clone()),
-                cint(FROZEN, Ty::U64),
+        let mark = |lw: &mut Self| {
+            let p = lw.count_ptr(v.clone(), t);
+            lw.set_frozen(p);
+        };
+        match self.proxied(t) {
+            true => self.proxy_split(
+                &v,
+                |lw, u| lw.behind_proxy(u, false, |lw, data| lw.set_frozen(data)),
+                mark,
             ),
-        );
-        self.assign(c, Rvalue::Use(n));
+            false => mark(self),
+        }
         self.own_value(v, t)
+    }
+
+    /// Set the frozen mark of the counted object at `p`.
+    fn set_frozen(&mut self, p: Operand) {
+        let c = self.count_place(p);
+        let n = Rvalue::Binary(
+            BinOp::BitOr,
+            Operand::Copy(c.clone()),
+            cint(FROZEN, Ty::U64),
+        );
+        let n = self.rvalue_temp(Ty::U64, n);
+        self.assign(c, Rvalue::Use(n));
+    }
+
+    /// Is the counted object at `p` marked frozen?
+    fn has_frozen(&mut self, p: Operand) -> Operand {
+        let c = self.count_place(p);
+        let bit = self.rvalue_temp(
+            Ty::U64,
+            Rvalue::Binary(BinOp::BitAnd, Operand::Copy(c), cint(FROZEN, Ty::U64)),
+        );
+        self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, bit, cint(0, Ty::U64)))
+    }
+
+    /// May a value of type `t` be a typed proxy or a view, in a program that has the hook that
+    /// finds the object behind one (sema demands it with `Ctx::frozen_through_proxy`)?
+    fn proxied(&mut self, t: TyId) -> bool {
+        self.cx.proxiable(t)
+            && self
+                .cx
+                .std_hook_callable(velt_common::std_hook!(proxy_innermost))
+    }
+
+    /// `then` on the data pointer of the object behind the `Proxy` object `u` (a view's object, a
+    /// typed proxy's target, through proxies of proxies), where it is of a type that keeps a
+    /// frozen mark; nothing for any other. `write`: nor for a proxy with a `set` trap.
+    fn behind_proxy(&mut self, u: Operand, write: bool, then: impl Fn(&mut Self, Operand)) {
+        let any = self.cx.any_ty();
+        let table = self.proxy_table();
+        let held = self.any_from_parts(&u, &table);
+        let avt = self.cx.ty(any);
+        let inner = Place::local(self.temp(avt));
+        let held = ty::Any::arg(self.addr(held));
+        let hook = match write {
+            true => hooks::proxy_write_innermost,
+            false => hooks::proxy_innermost,
+        };
+        hook(self, held).emit_to(self, inner.clone());
+        let imp = self.cx.hir.any_impl().unwrap_or(0);
+        let defs: Vec<hir::DefId> = (0..self.cx.hir.all_defs().len() as u32)
+            .map(hir::DefId)
+            .filter(|d| self.cx.hir.freezable().contains(d))
+            .collect();
+        let done = self.new_block();
+        for d in defs {
+            let m = self.cx.intern(TyKind::Adt(d, vec![]));
+            let generic = self.cx.adt_def(d).generics > 0;
+            if generic || !self.cx.freezable(m) || !self.cx.counted(m) {
+                continue;
+            }
+            let m = self.cx.canon(m);
+            let want = self.vtable_addr(super::glue::VtableKey::Impl(imp, m));
+            let table = Operand::Copy(proj(&inner, Proj::Field(1)));
+            let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, table, want));
+            let (yes, next) = (self.new_block(), self.new_block());
+            self.branch(is, yes, next);
+            self.switch_to(yes);
+            then(self, Operand::Copy(proj(&inner, Proj::Field(0))));
+            self.goto(done);
+            self.switch_to(next);
+        }
+        self.goto(done);
+        self.switch_to(done);
+        self.drop_glue(inner, any);
     }
 
     /// `Object.freeze(v)` of a value of interface `i` (type `t`) every implementation of which
@@ -128,8 +215,9 @@ impl FnLower<'_, '_> {
     }
 
     /// `Object.isFrozen(v)` of an object type's value (`Intrinsic::IsFrozen`): its mark, or
-    /// `false` for a type that is not freezable (none of its values can be frozen).
-    pub(super) fn is_frozen(&mut self, a: &hir::Expr) -> Operand {
+    /// `false` for a type that is not freezable (none of its values can be frozen). `write`: asked
+    /// before a write, `false` for a proxy with a `set` trap, which the write runs.
+    pub(super) fn is_frozen(&mut self, a: &hir::Expr, write: bool) -> Operand {
         let no = Operand::Const(crate::vir::Const::Bool(false), Ty::Bool);
         let t = self.sub(a.ty);
         // At an instance of a generic body (#5092), a value sema refuses outside generics (an
@@ -166,13 +254,26 @@ impl FnLower<'_, '_> {
         if self.dead() {
             return no;
         }
-        let p = self.count_ptr(Operand::Copy(place), t);
-        let c = self.count_place(p);
-        let bit = self.rvalue_temp(
-            Ty::U64,
-            Rvalue::Binary(BinOp::BitAnd, Operand::Copy(c), cint(FROZEN, Ty::U64)),
+        if !self.proxied(t) {
+            let p = self.count_ptr(Operand::Copy(place), t);
+            return self.has_frozen(p);
+        }
+        let v = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(place)));
+        let out = Place::local(self.temp(Ty::Bool));
+        self.assign(out.clone(), Rvalue::Use(no));
+        let into = |lw: &mut Self, p: Operand| {
+            let is = lw.has_frozen(p);
+            lw.assign(out.clone(), Rvalue::Use(is));
+        };
+        self.proxy_split(
+            &v,
+            |lw, u| lw.behind_proxy(u, write, into),
+            |lw| {
+                let p = lw.count_ptr(v.clone(), t);
+                into(lw, p);
+            },
         );
-        self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, bit, cint(0, Ty::U64)))
+        Operand::Copy(out)
     }
 
     /// At an instance of a generic body, what `Object.isFrozen` of a value of type `t` is where
@@ -354,8 +455,7 @@ impl FnLower<'_, '_> {
     /// `catch` of this function that takes it, else Node's `Uncaught TypeError: …` report. Ends the
     /// block.
     pub(super) fn frozen_key_fault(&mut self, key: &Operand) {
-        let before = "Cannot assign to read only property '";
-        self.type_error_key_fault(before, key, "' of object '#<Object>'");
+        self.type_error_key_fault(FROZEN_KEY.0, key, FROZEN_KEY.1);
     }
 
     /// Node's `TypeError: <before><key><after>`, the key the string at address `key`, as a

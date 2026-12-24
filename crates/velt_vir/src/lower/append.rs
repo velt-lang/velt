@@ -99,10 +99,19 @@ impl FnLower<'_, '_> {
         if target.element && !alone {
             return None;
         }
-        Some(match alone {
+        let done = match alone {
             true => self.append_now(place, rest, ty),
             false => self.append_keeping_old(place, rest, ty),
-        })
+        };
+        // The flag of a field a constructor may find unassigned (`Cx::set_slot`).
+        if let hir::ExprKind::Field { base, index, .. } = &place.kind {
+            let bt = self.sub(base.ty);
+            if !self.dead() && self.cx.set_slot(bt, *index).is_some() {
+                let p = self.place_expr(place);
+                self.mark_written(place, &p);
+            }
+        }
+        Some(done)
     }
 
     /// Can `place` be appended to in place: does it own its string, the way an assignment
@@ -215,7 +224,15 @@ impl FnLower<'_, '_> {
     fn append_keeping_old(&mut self, place: &hir::Expr, rest: &[Part], ty: TyId) -> Operand {
         let pin = match place.kind {
             hir::ExprKind::Local(..) => None,
-            _ => self.pin_target(place, &VecDeque::new(), later_parts(rest)),
+            _ => {
+                let texts: Vec<_> = (rest.iter())
+                    .filter_map(|p| match p {
+                        Part::Text(_) => None,
+                        Part::Str(e) | Part::Format(e, _) => Some(*e),
+                    })
+                    .collect();
+                self.pin_target(place, &VecDeque::new(), (&texts, later_parts(rest)))
+            }
         };
         let first = self.place_expr(place);
         let old = self.share_value(Operand::Copy(first), ty);
@@ -476,6 +493,16 @@ fn leaves_alone(e: &hir::Expr, t: &Target, is_fn: &dyn Fn(TyId) -> bool) -> bool
         K::Unary { expr, .. } | K::Cast(expr) | K::Upcast(expr) => alone(expr),
         K::Binary { lhs, rhs, .. } => alone(lhs) && alone(rhs),
         K::If { cond, then, els } => alone(cond) && alone(then) && alone(els),
+        // A value bound to a name of its own first (`s += t[i]`, velt_sema str_index.rs).
+        K::Block(b) => {
+            let binds = |s: &hir::Stmt| match &s.kind {
+                hir::StmtKind::Let { local, init } => {
+                    !is_local(t.place, *local) && init.as_ref().is_none_or(alone)
+                }
+                _ => false,
+            };
+            b.stmts.iter().all(binds) && b.value.as_deref().is_some_and(alone)
+        }
         K::Call {
             callee:
                 Callee::Intrinsic(

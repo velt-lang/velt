@@ -159,9 +159,12 @@ fn every_std_definition_lowering_names_is_a_root() {
     // type's `any` table; `BigInt`: `===` and `typeof` of one, bigint_eq.rs; `RegExpInspect`: what
     // a live regex's `[INSPECT]()` returns, format_inspect.rs; a foreign loop's `runReady` and
     // `letGo`: velt_opt's module_state.rs finds the functions that may hand the module lock over
-    // by their calls of them), never looks up: a call of one is checked code calling a checked
-    // function.
+    // by their calls of them; `sliceWide` and `cutWide`: velt_opt's char_cursor.rs lets a loop
+    // keep its cursor across calls of them), never looks up: a call of one is checked code calling
+    // a checked function.
     const RECOGNIZED: &[(&str, &str)] = &[
+        ("std/lang/string/positions", "sliceWide"),
+        ("std/lang/string/positions", "cutWide"),
         ("std/text/string_builder", "StringBuilder.append"),
         ("std/text/regex/regexp_match", "RegExpMatch"),
         ("std/text/regex/regexp_inspect", "RegExpInspect"),
@@ -277,7 +280,8 @@ fn empty_std_module(path: &str) -> crate::SourceModule {
     crate::SourceModule {
         path: path.to_string(),
         is_std: true,
-        is_dependency: false,
+        package: None,
+        worker_class: Default::default(),
         extra: false,
         file,
         ast,

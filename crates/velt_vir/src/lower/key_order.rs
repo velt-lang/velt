@@ -25,6 +25,10 @@ impl super::Cx<'_> {
     /// The field indices of `d` in the order its keys are listed, when that is not their
     /// declaration order (module docs).
     pub(super) fn key_order(&mut self, d: DefId) -> Option<Vec<u32>> {
+        crate::lower::record::answer("key_order", d, || self.find_key_order(d))
+    }
+
+    fn find_key_order(&mut self, d: DefId) -> Option<Vec<u32>> {
         let hir = self.hir;
         let orders = self.key_orders.get_or_insert_with(|| key_orders(hir));
         orders.of(d).map(<[u32]>::to_vec)
@@ -45,10 +49,12 @@ impl super::Cx<'_> {
 
     /// The entry of `hir::Program::literal_orders` for the literal at `at`.
     fn literal_entry(&self, at: velt_common::Span) -> Option<Vec<u32>> {
-        let l = self.hir.literal_orders().all();
-        let key = |s: &velt_common::Span| (s.file.0, s.lo, s.hi);
-        let i = l.binary_search_by_key(&key(&at), |(s, _)| key(s)).ok()?;
-        Some(l[i].1.clone())
+        super::record::answer("literal_order", at, || {
+            let l = self.hir.literal_orders().all();
+            let key = |s: &velt_common::Span| (s.file.0, s.lo, s.hi);
+            let i = l.binary_search_by_key(&key(&at), |(s, _)| key(s)).ok()?;
+            Some(l[i].1.clone())
+        })
     }
 
     /// Is the function being built generated code (a module a source generator wrote)? Its
@@ -69,6 +75,10 @@ impl super::Cx<'_> {
     /// Does each object of `d` carry its own key order, in a word after its presence flags
     /// (`order_slot`, module docs)?
     pub(super) fn per_object(&mut self, d: DefId) -> bool {
+        crate::lower::record::answer("per_object", d, || self.find_per_object(d))
+    }
+
+    fn find_per_object(&mut self, d: DefId) -> bool {
         let hir = self.hir;
         let orders = self.key_orders.get_or_insert_with(|| key_orders(hir));
         orders.per_object(d)

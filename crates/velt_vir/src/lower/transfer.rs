@@ -191,6 +191,10 @@ impl Cx<'_> {
     /// glue/many.rs)? A `shared<T>` was checked when it was made; a promise's result is not
     /// reachable from it.
     pub(super) fn reaches_fn(&mut self, t: TyId) -> bool {
+        super::record::answer("reaches_fn", t, || self.find_reaches_fn(t))
+    }
+
+    fn find_reaches_fn(&mut self, t: TyId) -> bool {
         if let Some(&r) = self.reaches_fn_memo.get(&t) {
             return r;
         }
@@ -228,6 +232,10 @@ impl Cx<'_> {
     /// object of `t`: a part that reaches a function value (a closure may capture the object), a
     /// subclass's fields, or a part that holds a `t` again (glue/many.rs counts such objects)?
     pub(super) fn walk_reenters(&mut self, t: TyId) -> bool {
+        super::record::answer("walk_reenters", t, || self.find_walk_reenters(t))
+    }
+
+    fn find_walk_reenters(&mut self, t: TyId) -> bool {
         if let Some(&r) = self.reenters_memo.get(&t) {
             return r;
         }
@@ -477,6 +485,10 @@ impl Cx<'_> {
     /// shallow `clone()` cannot leave a deep copy sharing objects (a copy for another thread
     /// least of all).
     pub(super) fn own_clone(&mut self, t: TyId) -> Option<DefId> {
+        super::record::answer("own_clone", t, || self.find_own_clone(t))
+    }
+
+    fn find_own_clone(&mut self, t: TyId) -> Option<DefId> {
         let TyKind::Adt(d, _) = self.kind(t) else {
             return None;
         };
@@ -505,6 +517,10 @@ impl Cx<'_> {
 
     /// Does a base class of the class `t` declare a `clone()` (which `t` doesn't honour)?
     pub(super) fn inherits_clone(&mut self, t: TyId) -> bool {
+        super::record::answer("inherits_clone", t, || self.find_inherits_clone(t))
+    }
+
+    fn find_inherits_clone(&mut self, t: TyId) -> bool {
         let TyKind::Adt(mut d, _) = self.kind(t) else {
             return false;
         };

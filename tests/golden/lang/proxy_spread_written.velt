@@ -1,0 +1,50 @@
+// The parts of a literal that spreads typed proxies run in the order written (#4711).
+type T = { a: number; b: string; c?: number };
+
+const log: string[] = [];
+const tr = (n: string, o: T): T => new Proxy(o, {
+  get(t, k, r) {
+    log.push(n + ".get " + String(k));
+    return Reflect.get(t, k, r);
+  },
+  ownKeys(t) {
+    log.push(n + ".keys");
+    return Reflect.ownKeys(t);
+  },
+});
+const p = tr("p", { a: 1, b: "x" });
+const q = tr("q", { b: "y", a: 2, c: 3 });
+const v = (n: number) => {
+  log.push("v" + n);
+  return n;
+};
+const o = { a: v(0), ...p, c: v(1), ...q, b: "l" + v(2) };
+console.log(o, log.splice(0).join());
+const o2 = { z: v(1), ...(v(2) > 0 ? p : q), y: v(3) };
+console.log(o2, log.splice(0).join());
+p.a = 10;
+const chain = { ...p, a: p.a + 1 };
+console.log(chain, log.splice(0).join());
+let cur: T = p;
+cur = { ...cur, a: cur.a + 1 };
+cur = { ...cur, b: cur.b + "!" };
+console.log(cur, log.splice(0).join());
+
+interface S {
+  t: T;
+  ts: T[];
+}
+
+const st: S = { t: p, ts: [p, q] };
+st.t = { ...st.t, b: "s" };
+st.ts[1] = { ...st.ts[1], b: "i" };
+st.ts[0] = { ...st.ts[0], ...st.ts[1] };
+console.log(st, log.splice(0).join());
+const nest = { inner: { ...p }, arr: [{ ...q }] };
+console.log(nest, log.splice(0).length);
+
+function f(o: T, { a, ...r }: T) {
+  return { ...o, ...r, a };
+}
+
+console.log(f(p, q), log.splice(0).join());

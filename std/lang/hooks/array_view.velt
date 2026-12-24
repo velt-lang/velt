@@ -8,23 +8,34 @@
 // current elements and writes reach the original. Most accesses need only part of the mirror:
 // `length` is the original's, a read of element `i` (an index, a `for...of` step, a callback
 // method's step) brings only that element up to date (`arrayViewSyncAt`), and a write of
-// element `i` writes back only that element (`arrayViewFlushAt`). The mirror converts the
-// original's elements in order, up to the last one a read reaches, so the elements after it are
-// never converted. Nothing here is called in a program without views.
+// element `i` writes back only that element (`arrayViewFlushAt`). An element no read reaches is
+// never read from the original nor converted: the mirror holds another one's value there. Nothing
+// here is called in a program without views.
 
-import { anyZeroSign, inline, needsDrop } from "velt/lang/intrinsics";
+import { anyToKept, anyZeroSign, inline, needsDrop } from "velt/lang/intrinsics";
 
 /** The state of one view: the original array and the mirror of its elements as `T`. */
 export class ArrayView<T> {
   target: any;
   seen: T[];
-  /** The mirror as it was before a call wrote into it by address (`arrayViewKeep`). */
-  kept: T[];
+  /**
+   * The mirror as it was before a call wrote into it by address (`arrayViewKeep`: numbers), or a
+   * cast's before `arrayViewKept` (elements that own something): it holds what is borrowed of it.
+   */
+  before: T[];
+  /**
+   * Does a number the integer type `T` can't hold stop where a read reaches it (a view a write or an
+   * argument made, velt_vir lower/any_kept.rs), where a cast's view truncates it?
+   */
+  kept: bool = false;
+  /** The message of an element that is not a `T`, until it is thrown (`arrayViewCheckAt`). */
+  fault: any;
 
   constructor(target: any) {
     this.target = target;
     this.seen = [];
-    this.kept = [];
+    this.before = [];
+    this.fault = undefined;
   }
 }
 
@@ -34,31 +45,46 @@ export function arrayViewNew<T>(target: any): ArrayView<T> {
 }
 
 /**
+ * The view, which didn't yet, keeps its numbers from here on (`ArrayView.kept`). What a cast's
+ * view has converted already is converted again when a read reaches it.
+ */
+export function arrayViewKept<T>(v: ArrayView<T>) {
+  v.kept = true;
+  if (v.seen.length > 0 && needsDrop(v.seen[0])) {
+    // Not freed: a caller may hold a borrow of one.
+    v.before = v.seen;
+    v.seen = [];
+  }
+}
+
+/**
  * At a conversion to `T[]` whose `TypeError` a `catch` takes (velt_vir array_view.rs
  * `array_view_checked`, #5294): the mirror brought up to date with the original as
  * [`arrayViewSync`] does, every element converted where the mirror doesn't hold it (a live view's
  * mirror may hold an element the original has since replaced); `undefined`, or the message of the
  * first that is not a `T` (those before it stay converted). An element written to the original
- * later is converted where it is read.
+ * later is converted where it is read ([`arrayViewCheckAt`] where a `catch` is around the read).
  */
 export function arrayViewCheck<T>(v: ArrayView<T>): any {
   const t = v.target;
   const seen = v.seen;
-  const n = t.length as number;
+  const n = originalLength(t);
   if ((seen.length as number) > n) {
     seen.truncate(n as i64);
   }
   for (let j = 0; j < n; j++) {
-    const cur: any = t[j];
+    const cur = originalItem(t, j);
     const i = j as usize;
     if (i < seen.length && mirrorKeeps(seen[i], cur)) {
       continue;
     }
     try {
+      // Converted in one place: this is made for every element type a program converts to.
+      const x = anyToKept<T>(cur, v.kept);
       if (i < seen.length) {
-        seen[i] = cur as T;
+        seen[i] = x;
       } else {
-        seen.push(cur as T);
+        seen.push(x);
       }
     } catch (e) {
       const m: any = (e as Error).message;
@@ -66,6 +92,92 @@ export function arrayViewCheck<T>(v: ArrayView<T>): any {
     }
   }
   return undefined;
+}
+
+/**
+ * The length and an element of a view's original: read through `any`, with the errors that may
+ * stop it, once for the program and not for each element type (`arrayViewCheck`).
+ */
+function originalLength(target: any): number {
+  return target.length as number;
+}
+
+function originalItem(target: any, i: number): any {
+  return target[i];
+}
+
+/**
+ * [`arrayViewSyncAt`] in a function whose `catch` takes a `TypeError` (#5314): whether each
+ * element converted is a `T`; `v.fault` is the message of the first that isn't. (Not a call of it:
+ * a conversion's `TypeError` reaches only a `catch` of its own function.)
+ */
+@inline("always")
+export function arrayViewCheckAt<T>(v: ArrayView<T>, i: usize): bool {
+  const t = v.target;
+  const seen = v.seen;
+  const n = t.length as number;
+  if ((seen.length as number) > n) {
+    seen.truncate(n as i64);
+  }
+  const k = i as number;
+  if (k >= n) {
+    return true;
+  }
+  // The common read converts nothing: the element is still the original's.
+  const m = seen.length;
+  const cur: any = t[k];
+  if (i < m && mirrorKeeps(seen[i], cur)) {
+    return true;
+  }
+  try {
+    const x = anyToKept<T>(cur, v.kept);
+    if (i < m) {
+      seen[i] = x;
+    } else {
+      // Those before it are not read: it stands for them, as in `arrayViewSyncAt`.
+      while (seen.length < i) {
+        seen.push(x);
+      }
+      seen.push(x);
+    }
+  } catch (e) {
+    v.fault = (e as Error).message;
+    return false;
+  }
+  return true;
+}
+
+/** [`arrayViewSyncLen`] in a function whose `catch` takes a `TypeError`, as [`arrayViewCheckAt`]. */
+export function arrayViewCheckLen<T>(v: ArrayView<T>, last: bool): bool {
+  const t = v.target;
+  const seen = v.seen;
+  const n = t.length as number;
+  if (last) {
+    return n <= 0 || arrayViewCheckAt(v, (n - 1) as usize);
+  }
+  return n <= 0 || arrayViewCheckSet(v, (n - 1) as usize);
+}
+
+/** [`arrayViewSyncSet`] in a function whose `catch` takes a `TypeError`, as [`arrayViewCheckAt`]. */
+export function arrayViewCheckSet<T>(v: ArrayView<T>, i: usize): bool {
+  if (mirrorReaches(v, i)) {
+    return true;
+  }
+  const cur: any = v.target[0];
+  try {
+    v.seen.push(anyToKept<T>(cur, keptUnread(v, cur)));
+  } catch (e) {
+    v.fault = (e as Error).message;
+    return false;
+  }
+  return mirrorReaches(v, i);
+}
+
+/** The message of the check that failed last ([`arrayViewCheckAt`]), taken out. */
+export function arrayViewFault<T>(v: ArrayView<T>): any {
+  const m = v.fault;
+  v.fault = undefined;
+  return m;
 }
 
 /**
@@ -82,10 +194,10 @@ export function arrayViewSync<T>(v: ArrayView<T>) {
     const cur: any = t[i];
     if (i < seen.length) {
       if (!mirrorKeeps(seen[i], cur)) {
-        seen[i] = cur as T;
+        seen[i] = anyToKept<T>(cur, v.kept);
       }
     } else {
-      seen.push(cur as T);
+      seen.push(anyToKept<T>(cur, v.kept));
     }
   }
   if (seen.length > n) {
@@ -110,6 +222,7 @@ export function arrayViewFlushFrom<T>(v: ArrayView<T>, from: usize) {
   const t = v.target;
   const seen = v.seen;
   const n = seen.length;
+  let grows = false;
   for (let i: usize = from; i < n; i++) {
     const now: any = seen[i];
     const k = i as number;
@@ -118,7 +231,9 @@ export function arrayViewFlushFrom<T>(v: ArrayView<T>, from: usize) {
     // holds it (converted to `T`), so `-0` over `+0` and `+0` over `-0` go back from an `f64` or
     // `f32` view and an original `-0` a `u8` view left alone (its mirror holds `0`) stays `-0`;
     // for a `T` that owns something (a `number | string`), against the original's.
-    let back = k >= (t.length as number) || t[k] !== now;
+    const added = k >= (t.length as number);
+    grows = grows || added;
+    let back = added || t[k] !== now;
     if (!back && typeof now === "number" && (now as number) === 0) {
       if (needsDrop(seen[i])) {
         back = !Object.is(t[k], now);
@@ -131,7 +246,9 @@ export function arrayViewFlushFrom<T>(v: ArrayView<T>, from: usize) {
       t[k] = now;
     }
   }
-  if ((t.length as number) > (n as number)) {
+  // A `push` sets `length` too, which a proxy's `set` trap sees (`Array.isArray` in std is true of an
+  // array alone).
+  if (grows ? !Array.isArray(t) : (t.length as number) > (n as number)) {
     t.length = n as number;
   }
 }
@@ -141,7 +258,7 @@ export function arrayViewFlushFrom<T>(v: ArrayView<T>, from: usize) {
  * a buffer, `readSync`): the mirror as it is, kept for [`arrayViewFlushKept`].
  */
 export function arrayViewKeep<T>(v: ArrayView<T>) {
-  v.kept = v.seen.slice();
+  v.before = v.seen.slice();
 }
 
 /**
@@ -153,11 +270,11 @@ export function arrayViewKeep<T>(v: ArrayView<T>) {
 export function arrayViewFlushKept<T>(v: ArrayView<T>) {
   const t = v.target;
   const seen = v.seen;
-  const kept = v.kept;
+  const before = v.before;
   const size = t.length as number;
-  for (let i: usize = 0; i < seen.length && i < kept.length; i++) {
+  for (let i: usize = 0; i < seen.length && i < before.length; i++) {
     const now: any = seen[i];
-    const was: any = kept[i];
+    const was: any = before[i];
     const k = i as number;
     // Changed as `Object.is` tells it: NaN is the same as NaN, and -0 is not +0 (the bytes of
     // one read over the other are a change).
@@ -165,7 +282,7 @@ export function arrayViewFlushKept<T>(v: ArrayView<T>) {
       t[k] = now;
     }
   }
-  v.kept = [];
+  v.before = [];
 }
 
 /** The original's length, for `length` of a view: nothing is converted. */
@@ -174,51 +291,106 @@ export function arrayViewLen<T>(v: ArrayView<T>): usize {
 }
 
 /**
- * Before a read of element `i` of a view: the mirror is no longer than the original, holds the
- * original's elements up to `i` (each converted when first reached), and its element `i` is the
- * original's current one. Nothing past `i` is converted.
+ * Before a read of element `i` of a view: the mirror is no longer than the original, holds an
+ * element for each up to `i`, and its element `i` is the original's current one. No other element
+ * is read or converted.
  */
 export function arrayViewSyncAt<T>(v: ArrayView<T>, i: usize) {
   const t = v.target;
   const seen = v.seen;
   const n = t.length as number;
-  if ((seen.length as number) > n) {
-    seen.truncate(n as i64);
-  }
   const k = i as number;
-  if (k >= n) {
-    return;
-  }
   const m = seen.length;
-  if (i < m) {
-    const cur: any = t[k];
-    if (!mirrorKeeps(seen[i], cur)) {
-      seen[i] = cur as T;
+  if (i === m) {
+    // The next one, as a loop over the view reads them.
+    if (k < n) {
+      seen.push(anyToKept<T>(t[k], v.kept));
+    } else if (k > n) {
+      seen.truncate(n as i64);
     }
     return;
   }
-  for (let j = m as number; j <= k; j++) {
-    seen.push(t[j] as T);
+  if ((m as number) > n) {
+    seen.truncate(n as i64);
+  }
+  if (k >= n) {
+    return;
+  }
+  if (i < m) {
+    const cur: any = t[k];
+    if (!mirrorKeeps(seen[i], cur)) {
+      seen[i] = anyToKept<T>(cur, v.kept);
+    }
+    return;
+  }
+  // Only this one is read, as in JavaScript (a proxy's `get` trap sees each read). It stands for
+  // those before it until a read of one brings that up to date.
+  const x = anyToKept<T>(t[k], v.kept);
+  while (seen.length < i) {
+    seen.push(x);
+  }
+  seen.push(x);
+}
+
+/**
+ * Before a store over element `i` of a view (`v[i] = x`): the mirror is no longer than the original
+ * and has a place for each element up to `i`. The element replaced is not read, as in JavaScript: a
+ * number there the integer type can't hold stops nothing (`ArrayView.kept`).
+ */
+export function arrayViewSyncSet<T>(v: ArrayView<T>, i: usize) {
+  if (!mirrorReaches(v, i)) {
+    const cur: any = v.target[0];
+    v.seen.push(anyToKept<T>(cur, keptUnread(v, cur)));
+    mirrorReaches(v, i);
   }
 }
 
 /**
- * Before a change of a view's length (`push`, `pop`, `truncate`): the mirror has the
- * original's length, its new elements converted; with `last`, its last element is the
- * original's current one.
+ * The mirror cut to the original's length, and grown up to the original's element `i` with its first
+ * element, which stands for the others until a read brings one up to date. `false` when it holds
+ * none yet to grow with.
  */
-export function arrayViewSyncLen<T>(v: ArrayView<T>, last: bool) {
-  const t = v.target;
+function mirrorReaches<T>(v: ArrayView<T>, i: usize): bool {
   const seen = v.seen;
-  const n = t.length as number;
+  const n = v.target.length as number;
   if ((seen.length as number) > n) {
     seen.truncate(n as i64);
   }
-  for (let j = seen.length as number; j < n; j++) {
-    seen.push(t[j] as T);
+  if (i < seen.length || (i as number) >= n) {
+    return true;
   }
-  if (last && n > 0) {
+  if (seen.length === 0) {
+    return false;
+  }
+  const x = seen[0];
+  while (seen.length <= i) {
+    seen.push(x);
+  }
+  return true;
+}
+
+/**
+ * Is the element `cur`, which no read asked for, converted as a kept one? A number isn't: it is
+ * truncated, as a cast's, and a read converts it again. An array or a record is, which notes that
+ * its numbers are kept, since the mirror may hold that value from then on (`mirrorKeeps`).
+ */
+function keptUnread<T>(v: ArrayView<T>, cur: any): bool {
+  return v.kept && typeof cur !== "number";
+}
+
+/**
+ * Before a change of a view's length (`push`, `pop`, `truncate`): the mirror has the
+ * original's length, with any element for those it didn't hold; with `last`, its last element is
+ * the original's current one.
+ */
+export function arrayViewSyncLen<T>(v: ArrayView<T>, last: bool) {
+  const n = v.target.length as number;
+  if (n <= 0) {
+    v.seen.truncate(0);
+  } else if (last) {
     arrayViewSyncAt(v, (n - 1) as usize);
+  } else {
+    arrayViewSyncSet(v, (n - 1) as usize);
   }
 }
 

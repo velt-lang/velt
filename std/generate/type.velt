@@ -59,6 +59,12 @@ export class Type {
    */
   base: i64 = -1;
   subclasses: i64[] = [];
+  /**
+   * The generic classes `subclasses` leaves out, each with `any` for its type arguments. An object
+   * of one is told by `instanceof` with that type's `spelling`, and what it holds by reading it as
+   * an `any`, which has the object's own class.
+   */
+  genericSubclasses: i64[] = [];
   /** Members of an enum. */
   members: EnumMember[] = [];
   /**
@@ -77,6 +83,11 @@ export class Type {
    * in a program that uses `Proxy`): only then does a generator need a path for proxies.
    */
   mayBeProxy: bool = false;
+  /**
+   * Whether an object of this type may have keys the type lacks, kept from the object it was
+   * converted from (`keepsKeys(v)` tells for one): `Object.keys` through `any` lists them.
+   */
+  keepsKeys: bool = false;
   /** A `function` with properties (`Object.assign(f, { … })`). */
   hasProperties: bool = false;
   /** A class used as a value (`typeof C`: its constructor and statics). */

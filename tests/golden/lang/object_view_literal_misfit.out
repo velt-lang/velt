@@ -1,0 +1,7 @@
+good off 2 b
+off
+mode the value is not a "off" | "on" (it is a string)
+dim
+level the value is not a 1 | 2 (it is a number)
+inner the value is not a 1 | 2 (it is a number)
+short off undefined undefined

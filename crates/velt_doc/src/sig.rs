@@ -265,6 +265,8 @@ impl Printer<'_> {
                 ));
                 format!("{{ {} }}", parts.join("; "))
             }
+            // A field whose type only the checker finds (`stats = { done: 0 }`).
+            TypeExprKind::Query(path) if path.is_empty() => "any".to_string(),
             TypeExprKind::Query(path) => {
                 let path: Vec<&str> = path.iter().map(|s| s.name.as_str()).collect();
                 format!("typeof {}", path.join("."))

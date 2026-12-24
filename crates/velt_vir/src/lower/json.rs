@@ -23,6 +23,10 @@ impl Cx<'_> {
     /// built without the real prelude, as in unit tests) the first type named `JsonError`. A
     /// user's own class of that name is never it.
     pub(super) fn json_error_def(&self) -> Option<hir::DefId> {
+        crate::lower::record::answer("json_error", (), || self.find_json_error_def())
+    }
+
+    fn find_json_error_def(&self) -> Option<hir::DefId> {
         let named = |f: &dyn Fn(&str) -> bool| {
             self.hir
                 .all_defs()
@@ -61,6 +65,10 @@ impl Cx<'_> {
 
     /// The std function with the qualified name `full` (velt/encoding/json's Velt code).
     pub(in crate::lower) fn json_std_fn(&self, full: &str) -> DefId {
+        crate::lower::record::answer("std_fn", full, || self.find_json_std_fn(full))
+    }
+
+    fn find_json_std_fn(&self, full: &str) -> DefId {
         let hir = self.hir;
         let fns = self.std_fns.get_or_init(|| {
             let mut fns = FxHashMap::default();
@@ -116,7 +124,7 @@ impl FnLower<'_, '_> {
             .collect();
         self.push_scope(ScopeKind::Temps);
         let mut v = self.call_def(def, vec![], pre, &[]);
-        if self.cx.needs_drop(ret) {
+        if self.cx.tracked(ret) {
             v = self.take_owned(v);
         }
         self.pop_scope();

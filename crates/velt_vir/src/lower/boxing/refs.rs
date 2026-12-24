@@ -19,7 +19,7 @@ use crate::lower::Cx;
 /// What the walk visits: a type, or what a dynamic value may hold (`Boxing::dyn_types`), which
 /// every dynamic type shares.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-enum Node {
+pub(super) enum Node {
     Ty(TyId),
     Held,
 }
@@ -62,6 +62,8 @@ pub(in crate::lower) struct RefsWalk {
     /// For the memo: the nodes that refer to a counted type themselves, and which node each one
     /// was reached from.
     memo: Option<Reached>,
+    /// For the cycle analysis ([`Cx::ref_links`]): each node and one it leads to directly.
+    links: Option<Vec<(Node, Node)>>,
 }
 
 #[derive(Default)]
@@ -77,6 +79,14 @@ impl RefsWalk {
         }
         if let (Some(m), Some(at)) = (&mut self.memo, self.at) {
             m.refer.push(at);
+        }
+        self.link(Node::Ty(t));
+    }
+
+    /// The node being visited leads to `n`.
+    fn link(&mut self, n: Node) {
+        if let (Some(links), Some(at)) = (&mut self.links, self.at) {
+            links.push((at, n));
         }
     }
 
@@ -98,6 +108,10 @@ impl Cx<'_> {
     /// Does a value of `t` stored inline refer to counted objects the trace glue visits (one
     /// that is counted is one)?
     pub(in crate::lower) fn refers(&mut self, t: TyId) -> bool {
+        crate::lower::record::answer("refers", t, || self.find_refers(t))
+    }
+
+    fn find_refers(&mut self, t: TyId) -> bool {
         if self.counted(t) {
             return true;
         }
@@ -116,6 +130,7 @@ impl Cx<'_> {
     /// Visit node `n`, reached from the walk's current one: false when it was visited, by this
     /// walk or by an earlier one whose answer the memo has.
     fn enter_ref(&mut self, w: &mut RefsWalk, n: Node) -> bool {
+        w.link(n);
         if let (Some(m), Some(at)) = (&mut w.memo, w.at) {
             match self.refs.refers.get(&n) {
                 Some(true) => m.refer.push(at),
@@ -131,9 +146,10 @@ impl Cx<'_> {
         if new {
             if let Node::Ty(t) = n {
                 crate::lower::lower_profile::walk_answered(
-                    match w.memo {
-                        Some(_) => "refers",
-                        None => "refs of the closing pass",
+                    match (&w.memo, &w.links) {
+                        (Some(_), _) => "refers",
+                        (None, None) => "refs of the closing pass",
+                        (None, Some(_)) => "refs of the cycle analysis",
                     },
                     t,
                 );
@@ -285,6 +301,48 @@ impl Cx<'_> {
                 w.found(p);
             }
         }
+    }
+
+    /// What the objects of the counted types `roots` lead to, and what those lead to in turn: a
+    /// link per reference, from a type to a counted type or to a type stored inline, whose own
+    /// links follow, so that each type is walked once however many objects hold it. `enters`:
+    /// the counted types whose objects are walked.
+    pub(super) fn ref_links(
+        &mut self,
+        roots: Vec<TyId>,
+        enters: impl Fn(&mut Self, TyId) -> bool,
+    ) -> Vec<(Node, Node)> {
+        let mut w = RefsWalk {
+            links: Some(vec![]),
+            ..Default::default()
+        };
+        let mut seen: FxHashSet<TyId> = roots.iter().copied().collect();
+        let (mut work, mut taken) = (roots, 0);
+        while let Some(t) = work.pop() {
+            if !enters(self, t) {
+                continue;
+            }
+            if self.is_proxy_class(t) {
+                // A proxy's target is set as it is made, so it is an older object: proxies of
+                // proxies alone close no cycle. A walk of its own, so its links are its objects'.
+                let mut own = RefsWalk::default();
+                self.walk_object_refs(None, t, &mut own);
+                w.at = Some(Node::Ty(t));
+                for c in own.found.into_iter().filter(|&c| c != t) {
+                    w.found(c);
+                }
+            } else {
+                w.at = Some(Node::Ty(t));
+                self.walk_object_refs(None, t, &mut w);
+            }
+            work.extend((w.found[taken..].iter().copied()).filter(|&c| seen.insert(c)));
+            taken = w.found.len();
+        }
+        w.links.unwrap_or_default()
+    }
+
+    fn is_proxy_class(&self, t: TyId) -> bool {
+        matches!(self.kind(t), TyKind::Adt(d, _) if Some(d) == self.boxing.proxy_class.get())
     }
 
     /// Does an object of the counted type `t` refer to counted objects (is its trace glue more

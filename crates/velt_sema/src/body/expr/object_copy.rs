@@ -41,9 +41,6 @@ impl FnCx<'_, '_> {
             return Err(h);
         };
         let path = is_field_path(&h);
-        if self.detached && !path {
-            return Err(h);
-        }
         let TyKind::Adt(def, type_args) = self.cx.ty.kind(exp).clone() else {
             return Err(h);
         };
@@ -77,6 +74,7 @@ impl FnCx<'_, '_> {
             generic: false,
             record: false,
             assign: false,
+            callees: vec![],
         });
         // A literal that reads no field of its source says what it is a copy of, for a view of it
         // (`crate::object_views`).
@@ -119,8 +117,11 @@ impl FnCx<'_, '_> {
             return Ok(self.with_lets(lets, lit));
         }
         let mut lit = lit;
+        let mut keeps = false;
         if let H::AdtLit { spread, .. } = &mut lit.kind {
-            spread.get_or_insert_default().finished_later = true;
+            let spread = spread.get_or_insert_default();
+            spread.finished_later = true;
+            keeps = !spread.kept.is_empty();
         }
         // Its writes keep the key order the literal takes from its source.
         let name = crate::key_order::SPREAD_RESULT;
@@ -175,6 +176,10 @@ impl FnCx<'_, '_> {
                 },
                 span,
             });
+        }
+        if keeps {
+            let set = self.spread_claims(tmp, exp, vec![], span);
+            lets.push(set);
         }
         let result = self.mk(H::Local(tmp, UseMode::Move), exp, span);
         Ok(self.with_lets(lets, result))

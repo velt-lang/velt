@@ -135,6 +135,10 @@ export function blockTrim(): void {
 @inline("always")
 export function blockEnd(code: i32, table: usize): void {}
 
+/** Nothing to count: only the checking variant has counters. */
+@inline("always")
+export function blockKept(): void {}
+
 /** Nothing to check: only the checking variant knows the poison of freed blocks. */
 @inline("always")
 export function countRead(at: usize): void {}

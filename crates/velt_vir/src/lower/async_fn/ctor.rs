@@ -240,7 +240,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             PassMode::Borrow | PassMode::BorrowMut if matches!(vt, Ty::Agg(_)) => {
                 Operand::Copy(Place::local(l))
             }
-            PassMode::Owned if borrowed && self.cx.needs_drop(ty) => self.share_value(value, ty),
+            PassMode::Owned if borrowed && self.cx.tracked(ty) => self.share_value(value, ty),
             PassMode::Copy => self.capture_copy(value, ty),
             _ => value,
         }
@@ -333,6 +333,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
             let v = cap.and_then(|c| {
                 let outer = self.local_target(c.outer)?;
                 let ty = self.info[c.outer.0 as usize].ty;
+                if c.counted {
+                    self.cx.note_share(ty);
+                }
                 Some(match c.mode {
                     PassMode::Borrow | PassMode::BorrowMut => match self.cx.ty(ty) {
                         Ty::Agg(_) => self.addr(outer),

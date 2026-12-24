@@ -68,7 +68,7 @@ end-to-end = { max-threads = 2 }
 # saturate would run out.
 reload = { max-threads = 4 }
 
-# The wasm32-wasip1 goldens are eight shards of two threads each, outside that group: they run
+# The wasm32-wasip1 goldens are 24 shards of two threads each, outside that group: they run
 # alongside everything else, each counts as the two test threads it keeps busy, and they start
 # right after the slowest tests below.
 [[profile.default.overrides]]
@@ -99,13 +99,14 @@ test-group = "end-to-end"
 filter = """
 test(/^prefixes_never_panic_/) \
 | test(=examples_compile_and_run) | test(=random_programs_match_interpreter) | binary(reload) \
-| test(/^std_modules_pass_their_tests_shard_/) | (binary(packages) & test(=debug::sqlite))\
+| test(/^std_modules_pass_their_tests_shard_/) | (binary(packages) & test(=debug::sqlite)) \
+| test(/^corpus_is_idempotent_and_preserves_ast_and_comments_/)\
 """
 priority = 90
 
 # The nightly's slowest tests (`[profile.nightly]`): 45 minutes each, and the debugger's run over
 # every golden (its shards) starts with the slowest instead of last. With 8 wasm32-wasip1 shards and
-# the debugger's run in one test, both reached the 45 minutes (2026-12-18): now 16 and 4 shards,
+# the debugger's run in one test, both reached the 45 minutes (2026-12-18): now 24 and 4 shards,
 # each well under it, which the tests' budgets keep so (`SHARD_BUDGET` in wasm_goldens.rs,
 # `DEBUG_VARS_SHARD_BUDGET` in debug_vars.rs).
 [[profile.nightly.overrides]]

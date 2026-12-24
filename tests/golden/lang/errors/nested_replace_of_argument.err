@@ -1,2 +1,0 @@
-nested_replace_of_argument.velt:13:22: error: cannot modify `a` here: it is already borrowed by this call
-nested_replace_of_argument.velt:23:39: error: cannot modify `outer` here: `outer.inner` is already borrowed by this call

@@ -1,0 +1,84 @@
+// check: no leaks
+// `(c ? x : undefined) as T` (#5993): the conditional is a `T | undefined`, which the cast
+// narrows; the same for `null`, `??`, `||` and nested conditionals.
+function first<T>(xs: T[]): T {
+  return (xs.length > 0 ? xs[0] : undefined) as T;
+}
+
+function last<T>(xs: T[]): T {
+  return (xs.length == 0 ? null : xs[xs.length - 1]) as T;
+}
+
+console.log(first([1, 2]), first(["s"]), last([1, 2]), last(["a", "b"]));
+// A `T` that allows the nothing keeps it.
+const none: (number | undefined)[] = [];
+console.log(first(none));
+
+interface Point {
+  x: number;
+  tag?: string;
+  f?: (n: number) => number;
+}
+
+function point(k: number): Point {
+  return (
+    k == 0 ? undefined : k == 1 ? { x: 1 } : k == 2 ? { x: 2, tag: "t", f: (n) => n * 2 } : null
+  ) as Point;
+}
+
+const p = point(2);
+console.log(point(1).x, p.x, p.tag, p.f!(4));
+
+class Item {
+  constructor(public name: string) {}
+}
+
+const items = [new Item("a"), new Item("b")];
+const item = (items.length > 1 ? items[1] : undefined) as Item;
+item.name = "c";
+console.log(items[1].name, item === items[1]);
+
+const n = items.length;
+const list = (n > 1 ? [] : undefined) as string[];
+list.push("z");
+const pair = (n > 1 ? [1, "a"] : null) as [number, string];
+const len = (n > 1 ? (s) => s.length : undefined) as (s: string) => number;
+const num = (n > 1 ? (n > 2 ? 3 : 2) : null) as number;
+const either = (n > 1 ? "s" : null) as (string | number);
+console.log(list.length, pair[1], len("four"), num, either);
+
+const m = new Map<string, Item>([["k", item]]);
+const found = (m.get("k") ?? null) as Item;
+const text: string | null = n > 1 ? "q" : null;
+console.log(found.name, (text || undefined) as string);
+// The other nothing is ruled out, the target's own stays.
+const kept = (n > 1 ? null : undefined) as string | null;
+console.log(kept, (n > 1 ? undefined : "x") as (string | undefined));
+
+// A `void` is an `undefined`: nothing to rule out.
+function nothing(c: boolean): void {
+  return (c ? undefined : undefined) as void;
+}
+
+nothing(true);
+
+function plain(u: undefined): void {
+  return u as void;
+}
+
+plain(undefined);
+
+// SignalX's fetch handler.
+function handler<P>(
+  run: (p: P, path: string) => Promise<string>,
+): (path: string, ...rest: P[]) => Promise<string> {
+  return async (path: string, ...rest: P[]) => {
+    const platform = (rest.length > 0 ? rest[0] : undefined) as P;
+    return await run(platform, path);
+  };
+}
+
+const h = handler<string | undefined>(
+  async (q: string | undefined, path: string) => `${path} ${q ?? "none"}`,
+);
+console.log(await h("/a", "node"), await h("/b"));

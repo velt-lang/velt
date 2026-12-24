@@ -2,8 +2,8 @@ gpu_refused.velt:6:9: error: `wide` has a `number` in `third`, which is an `f64`
   = note: write `const third: f32 = …`
   = note: `wide` is marked `@gpu`
 
-gpu_refused.velt:12:20: error: `widened` uses an `f64`: this can't run on the graphics card
-  = note: a graphics card has `f32`: a `number` is an `f64`, `x as f32` converts it
+gpu_refused.velt:12:10: error: `widened` calls `Math.sqrt` with a `number`, an `f64`: this can't run on the graphics card
+  = note: with `f32`s alone, and number literals beside them, it gives an `f32`
   = note: `widened` is marked `@gpu`
 
 gpu_refused.velt:17:16: error: `named` makes a string: this can't run on the graphics card
@@ -24,16 +24,16 @@ gpu_refused.velt:47:7: error: `even` calls itself through others (even → odd �
   = note: there is no stack there: write it as a loop
   = note: called from `roundabout`, marked `@gpu`
 
-gpu_refused.velt:61:22: error: `allocating` makes an array: this can't run on the graphics card
-  = note: there is no memory to make one in: write its elements as variables
+gpu_refused.velt:62:10: error: `allocating` makes an array: this can't run on the graphics card
+  = note: give it a variable of its own, `const xs = [a, b]`, and use its elements: it is neither passed on nor returned there
   = note: `allocating` is marked `@gpu`
 
 gpu_refused.velt:68:5: error: `growing` changes an array's length: this can't run on the graphics card
   = note: an array has the length there that it came with
   = note: `growing` is marked `@gpu`
 
-gpu_refused.velt:73:22: error: `deepest` makes an array: this can't run on the graphics card
-  = note: there is no memory to make one in: write its elements as variables
+gpu_refused.velt:74:10: error: `deepest` makes an array: this can't run on the graphics card
+  = note: give it a variable of its own, `const xs = [a, b]`, and use its elements: it is neither passed on nor returned there
   = note: called from `deeper`, called from `deep`, marked `@gpu`
 
 gpu_refused.velt:88:5: error: `failing` throws: this can't run on the graphics card

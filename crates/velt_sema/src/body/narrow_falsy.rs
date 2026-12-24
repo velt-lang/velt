@@ -10,7 +10,7 @@ use velt_syntax::ast;
 
 use super::narrow::Fact;
 use super::FnCx;
-use crate::hir::{self, LitValue, TyId, TyKind};
+use crate::hir::{self, LitValue, TyId};
 
 impl FnCx<'_, '_> {
     /// The facts of `e` being truthy / falsy when it is a union local, or a field path of one,
@@ -52,17 +52,35 @@ impl FnCx<'_, '_> {
                 let m = members[v as usize];
                 match truthy {
                     true => !self.falsy_literal(m),
-                    false => self.can_be_falsy(m),
+                    false => !self.always_truthy(m),
                 }
             })
             .collect();
         (keep.len() < members.len()).then_some(keep)
     }
 
+    /// The members of union `u` a falsy value of it can be, when that rules out some and leaves
+    /// some: the left side of `a && b` is the value only when it is falsy, so its objects and
+    /// arrays aren't (`v && v.length` with `v: string | number[]` is a `string | number`).
+    fn falsy_members(&mut self, u: TyId) -> Option<Vec<u32>> {
+        let members = self.cx.union_members(u)?;
+        let keep: Vec<u32> = (0..members.len() as u32)
+            .filter(|&v| !self.always_truthy(members[v as usize]))
+            .collect();
+        (!keep.is_empty() && keep.len() < members.len()).then_some(keep)
+    }
+
     /// `h`, a union value known to be truthy (`truthy`) or falsy, as the union of the members
     /// it can then be (one member: that member's type). `h` itself when nothing is ruled out.
     pub(super) fn narrow_operand(&mut self, h: hir::Expr, truthy: bool) -> hir::Expr {
-        let Some(keep) = self.truthy_members(h.ty, truthy) else {
+        if let (Some(core), false) = (self.cx.ty.core(h.ty), truthy) {
+            return self.narrow_falsy_option(h, core);
+        }
+        let keep = match truthy {
+            true => self.truthy_members(h.ty, true),
+            false => self.falsy_members(h.ty),
+        };
+        let Some(keep) = keep else {
             return h;
         };
         let members = self.cx.union_members(h.ty).unwrap_or_default();
@@ -78,6 +96,27 @@ impl FnCx<'_, '_> {
         .unwrap_or(back)
     }
 
+    /// `h`, a falsy value of a union `core` or a nothing, as the members and nothings it can be.
+    fn narrow_falsy_option(&mut self, h: hir::Expr, core: TyId) -> hir::Expr {
+        // `v && v.length` with `v: A | B | null`: the `null` (`null | undefined` is no type yet).
+        let one = self.cx.ty.nothing_of(h.ty) != Some(hir::Nothing::Both);
+        let truthy = one
+            && (self.cx.union_members(core))
+                .is_some_and(|ms| ms.iter().all(|m| self.always_truthy(*m)));
+        let keep = match truthy {
+            true => vec![],
+            false => match self.falsy_members(core) {
+                Some(keep) => keep,
+                None => return h,
+            },
+        };
+        let members = self.cx.union_members(core).unwrap_or_default();
+        let kept: Vec<TyId> = keep.iter().map(|v| members[*v as usize]).collect();
+        let nothing = self.cx.ty.nothing_of(h.ty);
+        let target = self.cx.union_with(&kept, nothing, h.span);
+        self.by_state(h.clone(), target, Some(&keep)).unwrap_or(h)
+    }
+
     /// Is `t` a literal type of a falsy value (`""`, `0`, `-0`, `NaN`, `false`)?
     fn falsy_literal(&self, t: TyId) -> bool {
         match self.cx.lit_value(t) {
@@ -90,18 +129,5 @@ impl FnCx<'_, '_> {
             Some(LitValue::Bool(b)) => !b,
             None => false,
         }
-    }
-
-    /// Can a value of `t` be falsy: a falsy literal, or a primitive type (`string` may be `""`,
-    /// a number `0`, a `boolean` `false`)? Objects, arrays and functions are always truthy.
-    fn can_be_falsy(&self, t: TyId) -> bool {
-        if self.cx.lit_value(t).is_some() {
-            return self.falsy_literal(t);
-        }
-        let ty = &self.cx.ty;
-        t == ty.str_
-            || t == ty.bool_
-            || ty.is_numeric(t)
-            || matches!(ty.kind(t), TyKind::Option(..))
     }
 }

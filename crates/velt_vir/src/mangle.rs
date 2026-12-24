@@ -16,7 +16,8 @@
 //! Generic instances append `_T` and one more segment holding their type arguments as written
 //! (`sum<i64>` → `_V3sum_T3i64`); glue names its type the same way (`_Gdrop_5Point`). Symbols
 //! never contain `TyId`s, so they stay the same across unrelated edits (`velt dev` hot swap
-//! matches functions across versions by symbol).
+//! matches functions across versions by symbol). A long spelling is written as its start, `~`
+//! and a hash of the whole ([`type_segment`]).
 
 /// Mangle a fully qualified HIR function name (`FnDef::name`) into a linker symbol.
 pub fn mangle(name: &str) -> String {
@@ -53,6 +54,46 @@ pub fn mangle(name: &str) -> String {
 
 fn flush(out: &mut String, seg: &str) {
     out.push_str(&segment(seg));
+}
+
+/// The longest escaped spelling of types a symbol holds in full.
+const LONG_TYPES: usize = 200;
+
+/// How much of a longer one it starts with.
+const TYPES_START: usize = 120;
+
+/// The segment of a symbol spelling the types `spelling` ([`segment`]). An object type is its
+/// members, so one with a hundred of them is thousands of characters, in the name of every
+/// function made for it and every string that names those functions: most of a debug build, and
+/// macOS' linker takes no name of a million characters (#5969). A long one is its start and a
+/// 128-bit hash of the whole (`{ color?: string; hover?: ~5f0c…`), which is the same in every
+/// build on every machine and differs where the spellings do.
+pub fn type_segment(spelling: &str) -> String {
+    let full = segment(spelling);
+    if full.len() <= LONG_TYPES {
+        return full;
+    }
+    let mut len = 0;
+    let start = spelling
+        .char_indices()
+        .find(|(_, c)| {
+            len += match c {
+                'A'..='Z' | 'a'..='z' | '0'..='9' => 1,
+                '_' => 2,
+                c => 3 * c.len_utf8(),
+            };
+            len > TYPES_START
+        })
+        .map_or(spelling, |(i, _)| &spelling[..i]);
+    segment(&format!("{start}~{:032x}", hash128(spelling)))
+}
+
+/// The 128-bit FNV-1a hash of `text`.
+fn hash128(text: &str) -> u128 {
+    const PRIME: u128 = 0x0000_0000_0100_0000_0000_0000_0000_013b;
+    (text.bytes()).fold(0x6c62_272e_07bb_0142_62b8_2175_6295_c58d, |h, b| {
+        (h ^ u128::from(b)).wrapping_mul(PRIME)
+    })
 }
 
 /// One length-prefixed, escaped segment (`Point` → `5Point`, `i64, string` → `15i64_2c_20string`).
@@ -202,7 +243,7 @@ fn unescape(esc: &str) -> Option<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{demangle, mangle, reported, segment};
+    use super::{demangle, hash128, mangle, reported, segment, type_segment};
 
     #[test]
     fn demangle_round_trips() {
@@ -283,6 +324,39 @@ mod tests {
         syms.sort();
         syms.dedup();
         assert_eq!(syms.len(), names.len());
+    }
+
+    /// A long spelling keeps its start and says by its hash which one it is; the hash is the
+    /// published FNV-1a one, so it is the same on every machine.
+    #[test]
+    fn long_types_are_their_start_and_a_hash() {
+        assert_eq!(hash128(""), 0x6c62272e07bb014262b821756295c58d);
+        assert_eq!(hash128("a"), 0xd228cb696f1a8caf78912b704e4a8964);
+        assert_eq!(type_segment("i64, string"), segment("i64, string"));
+        let style = |n: usize, last: &str| {
+            let fields: Vec<String> = (0..n).map(|i| format!("f\u{e9}ld_{i}?: string")).collect();
+            format!("{{ {}; {last} }}", fields.join("; "))
+        };
+        let (a, b) = (style(100, "a: i64"), style(100, "a: i32"));
+        let (x, y) = (type_segment(&a), type_segment(&b));
+        assert_eq!(x, type_segment(&a));
+        assert_ne!(x, y);
+        for s in [&x, &y] {
+            assert!(s.len() < 200, "{s}");
+            assert!(s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'));
+        }
+        // What a debugger shows: the start, whole characters only.
+        let shown = demangle(&format!("_V3sum_T{x}$poll"));
+        assert!(
+            shown.starts_with("sum<{ f\u{e9}ld_0?: string; f\u{e9}ld_1?:"),
+            "{shown}"
+        );
+        assert!(shown.ends_with(">$poll"), "{shown}");
+        assert_eq!(reported(&format!("_Gdrop_{x}")), "drop of a type");
+        // A spelling of just the length is written in full.
+        let at = "a".repeat(197);
+        assert_eq!(type_segment(&at), segment(&at));
+        assert_ne!(type_segment(&"a".repeat(198)), segment(&"a".repeat(198)));
     }
 
     #[test]

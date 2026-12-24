@@ -132,6 +132,10 @@ glibc 2.31 or newer (the release toolchains' baseline, Debian 11).
 - Arguments: `-pie --dynamic-linker <loader> --eh-frame-hdr -z relro -z noexecstack
   --hash-style=gnu --build-id`, the stubs `--as-needed`. `--allow-shlib-undefined`, because a
   package's shared library may bind newer versions.
+- **Other system libraries** (`links: ["z"]`) are the host's: `-L` for `$LIBRARY_PATH` and the
+  directories distributions keep 64-bit libraries in (`host_libs.rs`), given only for the host and
+  only when the program names a library the kit has no stub for. glibc still comes from the kit,
+  whose files are named by path. Linking needs the development package's `lib<name>.so`.
 - **Outline-atomics helpers (arm64).** LLVM's code for arm64 Linux calls `__aarch64_cas4_acq`
   and its like (`-moutline-atomics`). velt_support's archive has them (compiler-rt's
   `aarch64/lse.S`, one object per helper); the kit has `libgcc_s.so`'s stubs, not `libgcc.a`. A link names the archive
@@ -173,7 +177,10 @@ the SDK's stubs. Programs need more than the runtime imports: compiled code call
 directly (`fmod` and the other math functions, `memcpy`, …). The stubs hold names only (no code, no
 other content of Apple's SDK files); whether the list of names may be shipped is the same question
 as for Zig, which ships Apple's `.tbd` files themselves. lld signs arm64 executables ad hoc, as
-Apple's `ld` does. `-platform_version macos <min> <min>` with the runtime's minimums (11.0 arm64,
+Apple's `ld` does. A library or framework the kit has no stub for comes from the SDK of the command
+line tools or Xcode, as a second `-syslibroot` after the kit (`host_libs.rs`). lld refuses a stub that
+names a target it doesn't know (`arm64e.x1-macos` in the macOS 27 SDK), so the stubs the program
+needs, with those they re-export, are first copied without such targets (`macos_sdk.rs`). `-platform_version macos <min> <min>` with the runtime's minimums (11.0 arm64,
 10.12 x86_64), or `MACOSX_DEPLOYMENT_TARGET` when it is newer.
 
 A native package's library that needs another system library or framework fails to link with

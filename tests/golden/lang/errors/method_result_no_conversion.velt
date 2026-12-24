@@ -1,0 +1,61 @@
+// Results that don't convert, as in TypeScript (TS2416), and an array of a wider element type,
+// which TypeScript accepts: it converts only where nothing else holds the array.
+class An {
+  name = "an";
+}
+class Dog extends An {
+  bark = 1;
+}
+interface Wide {
+  num(): number;
+  text(): "a" | "b";
+  obj(): { a: number; b: string };
+  value(): string | number;
+}
+class Not implements Wide {
+  num(): number | string {
+    return 1;
+  }
+  text(): string {
+    return "a";
+  }
+  obj(): { a: number } {
+    return { a: 1 };
+  }
+  value(): boolean {
+    return true;
+  }
+}
+class Base {
+  dogs(): An[] {
+    return [];
+  }
+  one(): number | string {
+    return 1;
+  }
+  none(): number {
+    return 1;
+  }
+}
+class Over extends Base {
+  held: Dog[] = [];
+  override dogs(): Dog[] {
+    return this.held;
+  }
+  override one(): boolean {
+    return true;
+  }
+  override none(): void {}
+}
+// An object type with fewer fields is a copy, refused where the program could tell.
+interface Point {
+  at(): { x: number };
+}
+class Held implements Point {
+  p: { x: number; y: number } = { x: 1, y: 2 };
+  at(): { x: number; y: number } {
+    return this.p;
+  }
+}
+const point: Point = new Held();
+point.at().x = 3;

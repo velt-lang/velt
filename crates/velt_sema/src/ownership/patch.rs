@@ -21,7 +21,7 @@ use super::infer::force_move;
 use crate::body::places::{frozen_root, is_place, set_place_mode};
 use crate::ctx::Ctx;
 use crate::hir::{
-    Block, Callee, Def, DefId, Expr, ExprKind as E, LocalId, PassMode, TyKind, UseMode,
+    Block, Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, LocalId, PassMode, TyKind, UseMode,
 };
 use crate::visit;
 
@@ -103,6 +103,14 @@ pub(super) fn patch_calls(
         if unknown {
             table_args(cx, args, &mut errors);
         }
+        if let Some(values) = shaped_values(args) {
+            for v in values {
+                for def in super::fn_values::made_of(v) {
+                    changed |= super::fn_values::escape_closure(cx, def);
+                }
+                changed |= force_move(cx, v, &mut errors);
+            }
+        }
         if let Some(modes) = &modes {
             for (i, (a, m)) in args.iter_mut().zip(modes).enumerate() {
                 // An argument the callee changes though it doesn't take it `BorrowMut`: one it
@@ -159,6 +167,27 @@ pub(super) fn patch_calls(
         }
     }
     changed
+}
+
+/// The values of a shaped record literal, `recordShapedNew(recordShapeOf(keys…), [values…])`, by
+/// the arguments of its call (body/expr/record_shaped.rs). They were checked as arguments of
+/// `[RECORD_SET]`, which takes them owned; the record keeps them all the same.
+fn shaped_values(args: &mut [Expr]) -> Option<&mut Vec<Expr>> {
+    let [Expr {
+        kind:
+            E::Call {
+                callee: Callee::Intrinsic(Intrinsic::RecordShapeOf),
+                ..
+            },
+        ..
+    }, Expr {
+        kind: E::ArrayLit(values),
+        ..
+    }] = args
+    else {
+        return None;
+    };
+    Some(values)
 }
 
 /// Is the callee reached through a function value or a dynamically dispatched method? Its

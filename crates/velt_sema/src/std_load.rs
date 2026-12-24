@@ -363,7 +363,7 @@ impl<'m> Ctx<'m> {
             self.modules.push(m);
             self.scopes.push(crate::ctx::ModuleScope {
                 is_std: m.is_std,
-                is_library: m.is_std || m.is_dependency,
+                is_library: m.is_std || m.is_dependency(),
                 ..Default::default()
             });
             self.import_targets.push(Default::default());
@@ -390,6 +390,7 @@ impl<'m> Ctx<'m> {
         crate::decorators::check(self, from.defs);
         crate::std_known::refuse_proxy(self);
         crate::body::lazy_std::plan_added(self, &ms, from.defs);
+        crate::object_view_demand::load_proxy(self);
         crate::body::check_added(self, from);
     }
 }

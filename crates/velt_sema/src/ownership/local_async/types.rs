@@ -2,7 +2,8 @@
 //! takes everything it reaches with it — its fields (a subclass's too), elements, map values,
 //! payloads, a `shared` or `Mutex` value, an interface value's implementors. The function types
 //! found there are the *crossing* function types: a closure stored in the heap whose type has
-//! the same shape may be one of those values.
+//! the same shape may be one of those values. A field of a function type of the program's is
+//! followed by what is stored in it instead (`Dynamic::fn_fields`, #6013).
 //!
 //! Generic parameters are not followed: where a generic function passes on a value of type
 //! `T`, the value came from a caller, where the graph follows it with its concrete type.
@@ -13,7 +14,7 @@ use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::hir::{TyId, TyKind};
 
-use super::graph::Why;
+use super::graph::{fn_field_key, FieldKey, Why};
 
 /// Is `t` a function type, or one that may be null?
 pub(super) fn fn_like(cx: &Ctx, t: TyId) -> bool {
@@ -66,6 +67,13 @@ pub(super) fn crossing_fns(
                         dynamic.fields_of(cx, d, &args, w);
                         subs.iter().for_each(|&s| dynamic.fields_of(cx, s, &[], w));
                     }
+                    // A field of a function type takes the closures stored in it (#6013).
+                    if dynamic.by_field && !w.library {
+                        dynamic.fn_fields_of(cx, d, subs, w);
+                        let by_type = |cx: &Ctx, d, i| fn_field_key(cx, d, i).is_none();
+                        work.extend(adt_parts_where(cx, d, &args, subs, &by_type));
+                        continue;
+                    }
                     work.extend(adt_parts_below(cx, d, &args, subs));
                 }
                 TyKind::Dyn(iface, _) => {
@@ -76,6 +84,11 @@ pub(super) fn crossing_fns(
                         .map(|i| i.ty)
                         .collect();
                     work.extend(impls);
+                }
+                // What it rejects with is a value the program threw (`throws_dynamic`).
+                TyKind::Promise(v, e) if is_dynamic(cx, e) => {
+                    dynamic.thrown.push(w);
+                    work.push(v);
                 }
                 k => work.extend(crate::types::contents(&k)),
             }
@@ -94,9 +107,49 @@ pub(super) struct Dynamic {
     /// Why an object crosses that has a field holding dynamic values some other way (a
     /// `Box<any>`), which take what the program made dynamic.
     pub holders: Vec<Why>,
+    /// Do the fields of a function type go to `fn_fields`, and not their types to the function
+    /// types reached?
+    by_field: bool,
+    /// The fields of a function type that are told by what is stored in them, each with the
+    /// function type and why its object crosses.
+    pub fn_fields: Vec<(FieldKey, TyId, Why)>,
+    /// Why a promise crosses that rejects with a dynamic type.
+    pub thrown: Vec<Why>,
 }
 
 impl Dynamic {
+    /// One that collects the fields of a function type.
+    pub fn with_fn_fields() -> Dynamic {
+        Dynamic {
+            by_field: true,
+            ..Dynamic::default()
+        }
+    }
+
+    /// The fields of a function type of `d` and of the classes that extend it.
+    fn fn_fields_of(
+        &mut self,
+        cx: &Ctx,
+        d: crate::hir::DefId,
+        below: &[crate::hir::DefId],
+        why: Why,
+    ) {
+        for &d in std::iter::once(&d).chain(below) {
+            let DefInfo::Adt(a) = &cx.info[d.0 as usize] else {
+                continue;
+            };
+            for (i, f) in a.fields.iter().enumerate() {
+                if let Some(key) = fn_field_key(cx, d, i as u32) {
+                    let ty = match cx.ty.kind(f.ty) {
+                        TyKind::Option(x, _) => *x,
+                        _ => f.ty,
+                    };
+                    self.fn_fields.push((key, ty, why));
+                }
+            }
+        }
+    }
+
     /// The fields of `d<args>` (`args` empty: not known).
     fn fields_of(&mut self, cx: &mut Ctx, d: crate::hir::DefId, args: &[TyId], why: Why) {
         let DefInfo::Adt(a) = &cx.info[d.0 as usize] else {
@@ -190,14 +243,26 @@ pub(super) fn adt_parts_below(
     args: &[TyId],
     below: &[crate::hir::DefId],
 ) -> Vec<TyId> {
+    adt_parts_where(cx, d, args, below, &|_, _, _| true)
+}
+
+/// [`adt_parts_below`], without the fields (a class or object type, and the index) `keep` leaves
+/// out.
+fn adt_parts_where(
+    cx: &mut Ctx,
+    d: crate::hir::DefId,
+    args: &[TyId],
+    below: &[crate::hir::DefId],
+    keep: &dyn Fn(&Ctx, crate::hir::DefId, u32) -> bool,
+) -> Vec<TyId> {
     // A `Record`'s accessors (`Object.defineProperty`) hold closures only in a program that
     // defines accessors; elsewhere the field is always `null`, and its function types stand
     // for no closure of the program.
     let record = Some(d) == cx.prelude_adt("Record") && !cx.objects.record_accessors;
     let raw: Vec<TyId> = match &cx.info[d.0 as usize] {
-        DefInfo::Adt(a) => (a.fields.iter())
-            .filter(|f| !(record && f.name == "accessors"))
-            .map(|f| f.ty)
+        DefInfo::Adt(a) => (a.fields.iter().enumerate())
+            .filter(|(i, f)| !(record && f.name == "accessors") && keep(cx, d, *i as u32))
+            .map(|(_, f)| f.ty)
             .collect(),
         DefInfo::Enum(e) => e
             .variants
@@ -209,7 +274,8 @@ pub(super) fn adt_parts_below(
     let mut out: Vec<TyId> = raw.into_iter().map(|t| cx.subst(t, args)).collect();
     for &s in below {
         if let DefInfo::Adt(a) = &cx.info[s.0 as usize] {
-            out.extend(a.fields.iter().map(|f| f.ty));
+            let kept = (a.fields.iter().enumerate()).filter(|(i, _)| keep(cx, s, *i as u32));
+            out.extend(kept.map(|(_, f)| f.ty));
         }
     }
     out
@@ -310,24 +376,54 @@ pub(super) fn subclasses(cx: &Ctx, d: crate::hir::DefId) -> Vec<crate::hir::DefI
 
 /// Does `t` mention a generic parameter?
 pub(super) fn mentions_param(cx: &Ctx, t: TyId) -> bool {
-    let mut found = false;
-    cx.ty
-        .visit(t, &mut |k| found |= matches!(k, TyKind::Param(_)));
-    found
+    cx.ty.mentions_param(t)
 }
 
 /// Does `t` mention a dynamic type (`any`, `unknown`, `object`, `Function`), which may hold any
-/// value, a closure included?
+/// value, a closure included? Not as what a function throws or a promise rejects with: only
+/// what the program throws comes out there ([`throws_dynamic`]).
 pub(super) fn mentions_dynamic(cx: &Ctx, t: TyId) -> bool {
-    let Some(defs) = cx.any else {
-        return false;
-    };
-    let mut found = false;
-    cx.ty.visit(t, &mut |k| {
-        found |= matches!(k, TyKind::Dyn(d, _)
-            if *d == defs.any || *d == defs.unknown || *d == defs.object || *d == defs.function);
-    });
-    found
+    dynamic_parts(cx, t).0
+}
+
+/// Does `t` mention a function that throws, or a promise that rejects with, a dynamic type: the
+/// `any` of a call through `any` (`throws::any_calls`), most often?
+pub(super) fn throws_dynamic(cx: &Ctx, t: TyId) -> bool {
+    dynamic_parts(cx, t).1
+}
+
+/// Is a dynamic type mentioned in `t` as a value, and as an error?
+fn dynamic_parts(cx: &Ctx, t: TyId) -> (bool, bool) {
+    let (mut value, mut error) = (false, false);
+    if cx.any.is_none() {
+        return (value, error);
+    }
+    let mut seen = rustc_hash::FxHashSet::default();
+    let mut work = vec![(t, false)];
+    while let Some((t, thrown)) = work.pop() {
+        if !seen.insert((t, thrown)) {
+            continue;
+        }
+        if is_dynamic(cx, t) {
+            value |= !thrown;
+            error |= thrown;
+            continue;
+        }
+        match cx.ty.kind(t) {
+            TyKind::FnPtr {
+                params,
+                ret,
+                throws,
+                ..
+            } => {
+                work.extend(params.iter().chain([ret]).map(|&p| (p, thrown)));
+                work.push((*throws, true));
+            }
+            &TyKind::Promise(v, e) => work.extend([(v, thrown), (e, true)]),
+            k => work.extend(crate::types::children(k).into_iter().map(|p| (p, thrown))),
+        }
+    }
+    (value, error)
 }
 
 /// Is `t` itself a dynamic type (`any`, `unknown`, `object`, `Function`, or one of them or
@@ -374,11 +470,8 @@ pub(super) fn dynamic_root(cx: &Ctx, t: TyId) -> bool {
 
 /// Does `t` mention a type parameter numbered `from` or above (a method's own, after its class's)?
 pub(super) fn mentions_param_from(cx: &Ctx, t: TyId, from: u32) -> bool {
-    let mut found = false;
-    cx.ty.visit(t, &mut |k| {
-        found |= matches!(k, TyKind::Param(i) if *i >= from)
-    });
-    found
+    let param = |k: &TyKind| matches!(k, TyKind::Param(i) if *i >= from);
+    cx.ty.mentions_param(t) && cx.ty.any_in(t, &mut |_, k| param(k))
 }
 
 /// The classes that extend `d` directly, each with the base type it names (`Base<number>`).

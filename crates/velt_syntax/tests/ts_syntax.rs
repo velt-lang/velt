@@ -348,6 +348,53 @@ fn computed_keys_are_spreads_of_the_prelude_function() {
 }
 
 #[test]
+fn an_accessor_of_an_object_literal_needs_a_key_the_compiler_knows() {
+    let e = expr("x = { get [\"b\"]() { return 1; }, set [KEY](v) {}, get [E.A]() { return 2; } }");
+    let ExprKind::Assign { value, .. } = &e.kind else {
+        panic!("not an assignment: {e:?}");
+    };
+    let ExprKind::Object(props) = &value.kind else {
+        panic!("not an object literal");
+    };
+    let names: Vec<&str> = (props.iter())
+        .filter_map(|p| match p {
+            ObjectProp::KeyValue(k, _) => Some(k.name.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(names, ["b", "[KEY]", "[E.A]"]);
+    // A key that is an expression: a spread of `computedKey(key, objectGet(…))`.
+    let m = parse_ok("const o = { get [a + b]() { return 1; }, set [f()](v) {}, c: 1 };");
+    let ItemKind::Var(v) = &m.items[0].kind else {
+        panic!("not a constant");
+    };
+    let Some(ExprKind::Object(props)) = v.init.as_ref().map(|e| &e.kind) else {
+        panic!("not an object literal");
+    };
+    let called = |e: &Expr| match &e.kind {
+        ExprKind::Call { callee, args, .. } => match &callee.kind {
+            ExprKind::Ident(f) => (f.name.clone(), args.clone()),
+            _ => panic!("not a call by name"),
+        },
+        _ => panic!("not a call"),
+    };
+    for (p, f) in props.iter().zip([OBJECT_GET_FN, OBJECT_SET_FN]) {
+        let ObjectProp::Spread(e) = p else {
+            panic!("not a spread: {p:?}");
+        };
+        let (name, args) = called(e);
+        assert_eq!((name.as_str(), args.len()), (COMPUTED_KEY_FN, 2));
+        assert_eq!(called(&args[1]).0, f);
+    }
+    assert_eq!(
+        errors("const o = { get [Symbol.toStringTag]() { return \"x\"; } };"),
+        vec!["a getter or setter named by a well-known symbol is not supported in an object literal yet: declare a class with it"]
+    );
+    // Members named `get` and `set`.
+    parse_ok("const o = { get: 1, set() {}, x: { get() { return 1; } } };");
+}
+
+#[test]
 fn import_meta_and_dynamic_import() {
     let m = parse_ok("const u = import.meta.url;\nfunction f() { return import.meta; }");
     let last = m.items.last().expect("an item");

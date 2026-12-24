@@ -15,6 +15,7 @@
 use velt_common::Span;
 use velt_syntax::ast;
 
+use super::proxy_refusals::{may_refuse, REFUSING};
 use crate::body::stmt_shapes::closure_def;
 use crate::body::FnCx;
 use crate::defs::DefInfo;
@@ -30,19 +31,35 @@ impl FnCx<'_, '_> {
     /// Does the program's own code make a proxy whose handler may have one of `names`, each in
     /// [`TRAPS`]? The program is walked once per check.
     pub(crate) fn program_traps(&mut self, names: &[&str]) -> bool {
-        let all = match self.cx.object_copies.trap_proxies {
-            Some(all) => all,
-            None => {
-                let all = self.find_traps();
-                self.cx.object_copies.trap_proxies = Some(all);
-                all
-            }
-        };
+        let all = self.program_facts();
         let bit = |(i, t): (usize, &&str)| u16::from(names.contains(t)) << i;
         all & TRAPS.iter().enumerate().map(bit).sum::<u16>() != 0
     }
 
-    /// The traps a handler of the program's proxies may have, a bit per [`TRAPS`] entry.
+    /// [`Self::find_traps`] and `getter_only`, once per check.
+    pub(super) fn program_facts(&mut self) -> u16 {
+        if let Some(all) = self.cx.object_copies.trap_proxies {
+            return all;
+        }
+        let all = self.find_traps() | self.find_getter_only();
+        self.cx.object_copies.trap_proxies = Some(all);
+        all
+    }
+
+    /// May trap `trap`, one of `proxy_refusals::REFUSING`, of a proxy the program's own code makes
+    /// answer `false`?
+    pub(super) fn program_refuses(&mut self, trap: &str) -> bool {
+        // (Finds them.)
+        if !self.program_traps(&[trap]) {
+            return false;
+        }
+        let all = self.cx.object_copies.trap_proxies.unwrap_or(0);
+        let at = REFUSING.iter().position(|t| *t == trap);
+        at.is_some_and(|i| all & (1 << (TRAPS.len() + i)) != 0)
+    }
+
+    /// The traps a handler of the program's proxies may have, a bit per [`TRAPS`] entry, then one
+    /// per [`REFUSING`] entry that may answer `false`.
     fn find_traps(&mut self) -> u16 {
         if !self.program_makes_proxies() {
             return 0;
@@ -122,7 +139,10 @@ impl FnCx<'_, '_> {
             }
             let may = |t: &str| f.handlers.iter().any(|h| may_trap(h, t, &f.inits));
             let bit = |(i, t): (usize, &&str)| u16::from(may(t)) << i;
-            TRAPS.iter().enumerate().map(bit).sum()
+            let traps: u16 = TRAPS.iter().enumerate().map(bit).sum();
+            let refuses = |t: &str| f.handlers.iter().any(|h| may_refuse(h, t, &f.inits));
+            let refused = |(i, t): (usize, &&str)| u16::from(refuses(t)) << (TRAPS.len() + i);
+            traps | REFUSING.iter().enumerate().map(refused).sum::<u16>()
         }
     }
 
@@ -227,7 +247,7 @@ const TRAPS: [&str; 7] = [
 /// none (`{}`, `{ apply(…) {…} }`), as has a name every declaration of which holds one and whose
 /// members are never assigned (`inits`, by name: declarations and member assignments). Anything
 /// else may.
-fn may_trap(
+pub(super) fn may_trap(
     e: &ast::Expr,
     trap: &str,
     inits: &rustc_hash::FxHashMap<&str, Vec<&ast::Expr>>,

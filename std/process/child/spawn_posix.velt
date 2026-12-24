@@ -195,7 +195,7 @@ export function closeFd(fd: i32): void {
 function throughShell(
   pid: Ptr<i32> | null,
   file: string,
-  args: string[],
+  args: readonly string[],
   fa: Ptr<posix_spawn_file_actions_t> | null,
   attr: Ptr<posix_spawnattr_t> | null,
   env: Ptr<Ptr<u8>> | null,

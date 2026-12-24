@@ -5,8 +5,8 @@ particle 4095: 1.12456 0.20841 -0.87759, 46 steps left
 ages 74f4aac (whole numbers: the same everywhere)
 checksum 1b300b32
 the order matters: false
-fn random_vzcw8w(i: u32, step: u32) -> u32 {
-  var h: u32 = i * 2654435761u + step * 2246822519u;
+fn random_mdbps7(i: u32, step_: u32) -> u32 {
+  var h: u32 = i * 2654435761u + step_ * 2246822519u;
   h = (h ^ (h >> 15u)) * 739982445u;
   h = (h ^ (h >> 12u)) * 695872825u;
   return h ^ (h >> 15u);
@@ -28,31 +28,31 @@ const DRAG_j3d5kr: f32 = 0.9921875f;
 
 const BOUNCE_h0fp30: f32 = 0.625f;
 
-fn move_cfbeva(step: u32, i: u32) {
-  if (move_cfbeva_left[i] == 0u) {
-    let h: u32 = random_vzcw8w(i, step);
-    move_cfbeva_x[i] = part_r5wyky(h, 0u) * 0.25f;
-    move_cfbeva_y[i] = 1.0f;
-    move_cfbeva_z[i] = part_r5wyky(h, 10u) * 0.25f;
-    move_cfbeva_vx[i] = part_r5wyky(h, 5u) * 2.0f;
-    move_cfbeva_vy[i] = 4.0f + part_r5wyky(h, 15u);
-    move_cfbeva_vz[i] = part_r5wyky(h, 20u) * 2.0f;
-    move_cfbeva_left[i] = life_w5n4qv(random_vzcw8w(step, i));
+fn move_qcevzv(step_: u32, i: u32) {
+  if (move_qcevzv_left[i] == 0u) {
+    let h: u32 = random_mdbps7(i, step_);
+    move_qcevzv_x[i] = part_r5wyky(h, 0u) * 0.25f;
+    move_qcevzv_y[i] = 1.0f;
+    move_qcevzv_z[i] = part_r5wyky(h, 10u) * 0.25f;
+    move_qcevzv_vx[i] = part_r5wyky(h, 5u) * 2.0f;
+    move_qcevzv_vy[i] = 4.0f + part_r5wyky(h, 15u);
+    move_qcevzv_vz[i] = part_r5wyky(h, 20u) * 2.0f;
+    move_qcevzv_left[i] = life_w5n4qv(random_mdbps7(step_, i));
     return;
   }
-  var speed: f32 = (move_cfbeva_vy[i] + GRAVITY_t9c5j5 * DT_dd3rhk) * DRAG_j3d5kr;
-  var high: f32 = move_cfbeva_y[i] + speed * DT_dd3rhk;
+  var speed: f32 = (move_qcevzv_vy[i] + GRAVITY_t9c5j5 * DT_dd3rhk) * DRAG_j3d5kr;
+  var high: f32 = move_qcevzv_y[i] + speed * DT_dd3rhk;
   if (high < 0.0f) {
     high = -high * BOUNCE_h0fp30;
     speed = -speed * BOUNCE_h0fp30;
   }
-  move_cfbeva_vx[i] = move_cfbeva_vx[i] * DRAG_j3d5kr;
-  move_cfbeva_vz[i] = move_cfbeva_vz[i] * DRAG_j3d5kr;
-  move_cfbeva_x[i] = move_cfbeva_x[i] + move_cfbeva_vx[i] * DT_dd3rhk;
-  move_cfbeva_z[i] = move_cfbeva_z[i] + move_cfbeva_vz[i] * DT_dd3rhk;
-  move_cfbeva_y[i] = high;
-  move_cfbeva_vy[i] = speed;
-  move_cfbeva_left[i] = move_cfbeva_left[i] - 1u;
+  move_qcevzv_vx[i] = move_qcevzv_vx[i] * DRAG_j3d5kr;
+  move_qcevzv_vz[i] = move_qcevzv_vz[i] * DRAG_j3d5kr;
+  move_qcevzv_x[i] = move_qcevzv_x[i] + move_qcevzv_vx[i] * DT_dd3rhk;
+  move_qcevzv_z[i] = move_qcevzv_z[i] + move_qcevzv_vz[i] * DT_dd3rhk;
+  move_qcevzv_y[i] = high;
+  move_qcevzv_vy[i] = speed;
+  move_qcevzv_left[i] = move_qcevzv_left[i] - 1u;
 }
 
-{"target":"wgsl","name":"move","symbol":"move_cfbeva","params":[{"name":"x","symbol":"move_cfbeva_x","kind":"buffer","written":true,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"y","symbol":"move_cfbeva_y","kind":"buffer","written":true,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"z","symbol":"move_cfbeva_z","kind":"buffer","written":true,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"vx","symbol":"move_cfbeva_vx","kind":"buffer","written":true,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"vy","symbol":"move_cfbeva_vy","kind":"buffer","written":true,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"vz","symbol":"move_cfbeva_vz","kind":"buffer","written":true,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"left","symbol":"move_cfbeva_left","kind":"buffer","written":true,"index":false,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"step","symbol":"step","kind":"value","written":false,"index":false,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"i","symbol":"i","kind":"value","written":false,"index":true,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}}],"result":null,"items":[{"name":"random","symbol":"random_vzcw8w","text":"fn random_vzcw8w(i: u32, step: u32) -> u32 {\n  var h: u32 = i * 2654435761u + step * 2246822519u;\n  h = (h ^ (h >> 15u)) * 739982445u;\n  h = (h ^ (h >> 12u)) * 695872825u;\n  return h ^ (h >> 15u);\n}\n","file":"gpu_particles.velt","lines":[15,16,17,18,19,15]},{"name":"part","symbol":"part_r5wyky","text":"fn part_r5wyky(h: u32, from_: u32) -> f32 {\n  return f32((h >> from_) & 1023u) * 0.001953125f - 1.0f;\n}\n","file":"gpu_particles.velt","lines":[23,24,23]},{"name":"life","symbol":"life_w5n4qv","text":"fn life_w5n4qv(h: u32) -> u32 {\n  return 64u + (h >> 25u);\n}\n","file":"gpu_particles.velt","lines":[28,29,28]},{"name":"GRAVITY","symbol":"GRAVITY_t9c5j5","text":"const GRAVITY_t9c5j5: f32 = -9.8125f;\n","file":"gpu_particles.velt","lines":[7]},{"name":"DT","symbol":"DT_dd3rhk","text":"const DT_dd3rhk: f32 = 0.015625f;\n","file":"gpu_particles.velt","lines":[6]},{"name":"DRAG","symbol":"DRAG_j3d5kr","text":"const DRAG_j3d5kr: f32 = 0.9921875f;\n","file":"gpu_particles.velt","lines":[8]},{"name":"BOUNCE","symbol":"BOUNCE_h0fp30","text":"const BOUNCE_h0fp30: f32 = 0.625f;\n","file":"gpu_particles.velt","lines":[9]},{"name":"move","symbol":"move_cfbeva","text":"fn move_cfbeva(step: u32, i: u32) {\n  if (move_cfbeva_left[i] == 0u) {\n    let h: u32 = random_vzcw8w(i, step);\n    move_cfbeva_x[i] = part_r5wyky(h, 0u) * 0.25f;\n    move_cfbeva_y[i] = 1.0f;\n    move_cfbeva_z[i] = part_r5wyky(h, 10u) * 0.25f;\n    move_cfbeva_vx[i] = part_r5wyky(h, 5u) * 2.0f;\n    move_cfbeva_vy[i] = 4.0f + part_r5wyky(h, 15u);\n    move_cfbeva_vz[i] = part_r5wyky(h, 20u) * 2.0f;\n    move_cfbeva_left[i] = life_w5n4qv(random_vzcw8w(step, i));\n    return;\n  }\n  var speed: f32 = (move_cfbeva_vy[i] + GRAVITY_t9c5j5 * DT_dd3rhk) * DRAG_j3d5kr;\n  var high: f32 = move_cfbeva_y[i] + speed * DT_dd3rhk;\n  if (high < 0.0f) {\n    high = -high * BOUNCE_h0fp30;\n    speed = -speed * BOUNCE_h0fp30;\n  }\n  move_cfbeva_vx[i] = move_cfbeva_vx[i] * DRAG_j3d5kr;\n  move_cfbeva_vz[i] = move_cfbeva_vz[i] * DRAG_j3d5kr;\n  move_cfbeva_x[i] = move_cfbeva_x[i] + move_cfbeva_vx[i] * DT_dd3rhk;\n  move_cfbeva_z[i] = move_cfbeva_z[i] + move_cfbeva_vz[i] * DT_dd3rhk;\n  move_cfbeva_y[i] = high;\n  move_cfbeva_vy[i] = speed;\n  move_cfbeva_left[i] = move_cfbeva_left[i] - 1u;\n}\n","file":"gpu_particles.velt","lines":[32,44,45,46,47,48,49,50,51,52,53,44,55,56,57,58,59,57,61,62,63,64,65,66,67,32]}]}
+{"target":"wgsl","name":"move","symbol":"move_qcevzv","params":[{"name":"x","symbol":"move_qcevzv_x","kind":"buffer","written":true,"perRun":1,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"y","symbol":"move_qcevzv_y","kind":"buffer","written":true,"perRun":1,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"z","symbol":"move_qcevzv_z","kind":"buffer","written":true,"perRun":1,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"vx","symbol":"move_qcevzv_vx","kind":"buffer","written":true,"perRun":1,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"vy","symbol":"move_qcevzv_vy","kind":"buffer","written":true,"perRun":1,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"vz","symbol":"move_qcevzv_vz","kind":"buffer","written":true,"perRun":1,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"left","symbol":"move_qcevzv_left","kind":"buffer","written":true,"perRun":1,"index":false,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"step","symbol":"step_","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"i","symbol":"i","kind":"value","written":false,"perRun":0,"index":true,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}}],"loop":null,"result":null,"items":[{"name":"random","symbol":"random_mdbps7","text":"fn random_mdbps7(i: u32, step_: u32) -> u32 {\n  var h: u32 = i * 2654435761u + step_ * 2246822519u;\n  h = (h ^ (h >> 15u)) * 739982445u;\n  h = (h ^ (h >> 12u)) * 695872825u;\n  return h ^ (h >> 15u);\n}\n","file":"gpu_particles.velt","lines":[15,16,17,18,19,15]},{"name":"part","symbol":"part_r5wyky","text":"fn part_r5wyky(h: u32, from_: u32) -> f32 {\n  return f32((h >> from_) & 1023u) * 0.001953125f - 1.0f;\n}\n","file":"gpu_particles.velt","lines":[23,24,23]},{"name":"life","symbol":"life_w5n4qv","text":"fn life_w5n4qv(h: u32) -> u32 {\n  return 64u + (h >> 25u);\n}\n","file":"gpu_particles.velt","lines":[28,29,28]},{"name":"GRAVITY","symbol":"GRAVITY_t9c5j5","text":"const GRAVITY_t9c5j5: f32 = -9.8125f;\n","file":"gpu_particles.velt","lines":[7]},{"name":"DT","symbol":"DT_dd3rhk","text":"const DT_dd3rhk: f32 = 0.015625f;\n","file":"gpu_particles.velt","lines":[6]},{"name":"DRAG","symbol":"DRAG_j3d5kr","text":"const DRAG_j3d5kr: f32 = 0.9921875f;\n","file":"gpu_particles.velt","lines":[8]},{"name":"BOUNCE","symbol":"BOUNCE_h0fp30","text":"const BOUNCE_h0fp30: f32 = 0.625f;\n","file":"gpu_particles.velt","lines":[9]},{"name":"move","symbol":"move_qcevzv","text":"fn move_qcevzv(step_: u32, i: u32) {\n  if (move_qcevzv_left[i] == 0u) {\n    let h: u32 = random_mdbps7(i, step_);\n    move_qcevzv_x[i] = part_r5wyky(h, 0u) * 0.25f;\n    move_qcevzv_y[i] = 1.0f;\n    move_qcevzv_z[i] = part_r5wyky(h, 10u) * 0.25f;\n    move_qcevzv_vx[i] = part_r5wyky(h, 5u) * 2.0f;\n    move_qcevzv_vy[i] = 4.0f + part_r5wyky(h, 15u);\n    move_qcevzv_vz[i] = part_r5wyky(h, 20u) * 2.0f;\n    move_qcevzv_left[i] = life_w5n4qv(random_mdbps7(step_, i));\n    return;\n  }\n  var speed: f32 = (move_qcevzv_vy[i] + GRAVITY_t9c5j5 * DT_dd3rhk) * DRAG_j3d5kr;\n  var high: f32 = move_qcevzv_y[i] + speed * DT_dd3rhk;\n  if (high < 0.0f) {\n    high = -high * BOUNCE_h0fp30;\n    speed = -speed * BOUNCE_h0fp30;\n  }\n  move_qcevzv_vx[i] = move_qcevzv_vx[i] * DRAG_j3d5kr;\n  move_qcevzv_vz[i] = move_qcevzv_vz[i] * DRAG_j3d5kr;\n  move_qcevzv_x[i] = move_qcevzv_x[i] + move_qcevzv_vx[i] * DT_dd3rhk;\n  move_qcevzv_z[i] = move_qcevzv_z[i] + move_qcevzv_vz[i] * DT_dd3rhk;\n  move_qcevzv_y[i] = high;\n  move_qcevzv_vy[i] = speed;\n  move_qcevzv_left[i] = move_qcevzv_left[i] - 1u;\n}\n","file":"gpu_particles.velt","lines":[32,44,45,46,47,48,49,50,51,52,53,44,55,56,57,58,59,57,61,62,63,64,65,66,67,32]}]}

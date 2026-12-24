@@ -103,8 +103,20 @@ pub(super) struct Flow<'a> {
     members: FxHashMap<&'a str, usize>,
     /// The values each variable or member name is given.
     given: Vec<Vec<Span>>,
-    /// Where names are used, with what each is, sorted.
-    uses: Vec<(Span, usize)>,
+    uses: Uses,
+}
+
+/// Where names are used, with what each is, sorted.
+#[derive(Default)]
+pub(super) struct Uses(Vec<(Span, usize)>);
+
+impl Uses {
+    /// What the names used in `part` are.
+    pub(super) fn used_in(&self, part: Span) -> impl Iterator<Item = usize> + '_ {
+        let range = starting_in(&self.0, |(s, _)| *s, part);
+        count(1 + range.len() as u64);
+        self.0[range].iter().map(|(_, id)| *id)
+    }
 }
 
 impl<'a> Flow<'a> {
@@ -121,7 +133,7 @@ impl<'a> Flow<'a> {
             exported: FxHashMap::default(),
             members: FxHashMap::default(),
             given: vec![],
-            uses: vec![],
+            uses: Uses::default(),
         };
         for g in &found.declared {
             let scope = (g.at.file.0, flow.functions.innermost(g.at));
@@ -155,12 +167,20 @@ impl<'a> Flow<'a> {
         }
         for (at, name, member) in found.uses {
             let id = match member {
-                true => flow.members.get(name).copied(),
+                // One nothing is given to has an id too: a condition may narrow it.
+                true => {
+                    let next = flow.given.len();
+                    let id = *flow.members.entry(name).or_insert(next);
+                    if id == next {
+                        flow.given.push(vec![]);
+                    }
+                    Some(id)
+                }
                 false => flow.variable(name, at),
             };
-            flow.uses.extend(id.map(|id| (at, id)));
+            flow.uses.0.extend(id.map(|id| (at, id)));
         }
-        flow.uses.sort_by_key(|(s, _)| start(*s));
+        flow.uses.0.sort_by_key(|(s, _)| start(*s));
         flow
     }
 
@@ -181,11 +201,20 @@ impl<'a> Flow<'a> {
         }
     }
 
+    /// The members named `name`.
+    pub(super) fn member(&self, name: &str) -> Option<usize> {
+        self.members.get(name).copied()
+    }
+
     /// The variables and members used in `part`, by [`Self::given`].
-    pub(super) fn used_in(&self, part: Span) -> impl Iterator<Item = usize> + '_ {
-        let range = starting_in(&self.uses, |(s, _)| *s, part);
-        count(range.len() as u64);
-        self.uses[range].iter().map(|(_, id)| *id)
+    fn used_in(&self, part: Span) -> impl Iterator<Item = usize> + '_ {
+        self.uses.used_in(part)
+    }
+
+    /// The uses of the variables and members that `wanted` takes.
+    pub(super) fn uses_of(&self, wanted: impl Fn(usize) -> bool) -> Uses {
+        let uses = self.uses.0.iter().filter(|(_, id)| wanted(*id));
+        Uses(uses.copied().collect())
     }
 
     /// The expressions around `at`, the innermost first (`at` itself when there are none).
@@ -194,6 +223,28 @@ impl<'a> Flow<'a> {
         std::iter::successors(first, |&i| self.exprs.around[i])
             .map(|i| self.exprs.spans[i])
             .chain(first.is_none().then_some(at))
+    }
+
+    /// Those of [`Self::around`] in the innermost function around `at`: an expression around the
+    /// function may hold any number of others, each with an error of its own.
+    pub(super) fn around_in_function(&self, at: Span) -> impl Iterator<Item = Span> + '_ {
+        let function = self
+            .functions
+            .innermost(at)
+            .map(|f| self.functions.spans[f]);
+        self.around(at)
+            .take_while(move |part| function.is_none_or(|f| inside(*part, f)))
+    }
+
+    /// The function declared around `at`, through the arrows in it (`None`: module code).
+    pub(super) fn declared_around(&self, at: Span) -> Option<Span> {
+        let first = self.functions.innermost(at);
+        let mut around = std::iter::successors(first, |&f| self.functions.around[f])
+            .map(|f| self.functions.spans[f]);
+        around.find(|f| {
+            let e = self.exprs.innermost(*f);
+            e.is_none_or(|e| self.exprs.spans[e] != *f)
+        })
     }
 
     /// For the calls `calls`, sorted: what finds them from a part of the source.
@@ -221,8 +272,8 @@ impl<'a> Flow<'a> {
             }
         }
         // How many uses before each lead to a call.
-        let mut leading = vec![0; self.uses.len() + 1];
-        for (i, (_, id)) in self.uses.iter().enumerate() {
+        let mut leading = vec![0; self.uses.0.len() + 1];
+        for (i, (_, id)) in self.uses.0.iter().enumerate() {
             leading[i + 1] = leading[i] + u32::from(leads[*id]);
         }
         Finder {
@@ -254,7 +305,7 @@ pub(super) struct Finder<'f> {
 impl Finder<'_> {
     /// Does a value in `part` come from one of the calls?
     pub(super) fn finds(&self, part: Span) -> bool {
-        let uses = starting_in(&self.flow.uses, |(s, _)| *s, part);
+        let uses = starting_in(&self.flow.uses.0, |(s, _)| *s, part);
         !holds(self.calls, part).is_empty() || self.leading[uses.end] > self.leading[uses.start]
     }
 

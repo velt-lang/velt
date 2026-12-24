@@ -2,19 +2,40 @@
 //! its way into one becomes the option's own nothing (`WrapSome`), so testing and matching an
 //! option is its own test alone. Sema may still read such an option as its payload where a
 //! narrowing says it holds one (`const o: Foo | null = f` narrows `o` to `Foo` even when `f`
-//! held `null!`): that read gives a view of `null` again (`unwrapped_view`), so a member read
+//! held `null!`): that read gives a view of `null` again (`or_null_view`), so a member read
 //! is Node's `TypeError` and a test sees the nothing, never a null pointer read as a `Foo`.
+//! The same holds for an option with a flag, of an interface or a union, whose value may hold
+//! such a view (a class's `null!` given as an interface the class implements).
 
 use velt_sema::hir::{self, Nothing, TyId, TyKind};
 
+use super::glue::VtableKey;
 use super::FnLower;
-use crate::vir::{BinOp, Callee, Operand, Place, Rvalue, Terminator, Ty};
+use crate::vir::{Callee, Operand, Place, Rvalue, Terminator, Ty};
 
 impl FnLower<'_, '_> {
     /// `Intrinsic::HoldsNull` of `t`: is `t` a `T | null`, or a type whose values may be a view
     /// of a nothing (`null!`), which a `T | null` holds as its own?
     pub(super) fn holds_nothing(&mut self, t: TyId) -> bool {
-        matches!(self.cx.kind(t), TyKind::Option(..)) || self.holds_view(t)
+        matches!(self.cx.kind(t), TyKind::Option(..))
+            || self.holds_view(t)
+            || self.parts_hold_view(t)
+    }
+
+    /// `Intrinsic::NullAs` of `ty`: the `null` of a type for which `HoldsNull` is true.
+    pub(super) fn null_as(&mut self, ty: TyId) -> Operand {
+        let t = self.sub(ty);
+        if matches!(self.cx.kind(t), TyKind::Option(..)) {
+            return self.none_value(t);
+        }
+        if self.holds_nothing(t) {
+            let view = self.null_view_at(t);
+            return self.own_value(view, t);
+        }
+        // Behind a `HoldsNull` test that is false here: never runs.
+        self.panic_msg("ICE: null as a type without null");
+        let vt = self.cx.ty(t);
+        self.zero_value(vt)
     }
 
     /// Is `t` a pointer type that may hold a view, whose options this file keeps view-free?
@@ -47,70 +68,254 @@ impl FnLower<'_, '_> {
         Some(self.own_value(Operand::Copy(out), ty))
     }
 
-    /// The payload `p` (of type `pty`) an `UnwrapSome` of the option type `oty` reads: a null
-    /// pointer (the option's nothing, where a narrowing assumed a value) becomes a view of
-    /// `null`, so what follows sees `null`. One moved out (`taken`: of a variable; or an owned
-    /// temporary, `f()!`) is the result's own, as the view then is; the view for one read in place
-    /// is owned by a slot of the frame's temporaries.
-    pub(super) fn unwrapped_view(
+    /// [`Self::wrap_some_view`] for an option with a flag: of an interface or a union, whose value
+    /// `v` may hold a view of a nothing (a class's `null!` given as either).
+    pub(super) fn wrap_some_nothing(
         &mut self,
-        p: Operand,
-        pty: TyId,
-        oty: TyId,
-        taken: bool,
-    ) -> Operand {
-        if self.dead() || pty == oty || !self.view_option_payload(pty) {
-            return p;
+        v: Operand,
+        inner: TyId,
+        ty: TyId,
+    ) -> Option<Operand> {
+        if self.dead() || !self.parts_hold_view(inner) {
+            return None;
         }
-        if self.cx.view_fn().is_none() {
-            return p;
-        }
-        let owned = matches!(&p, Operand::Copy(at) if self.take_temp(at)) || taken;
-        let pv = self.rvalue_temp(Ty::Ptr, Rvalue::Use(p));
-        let zero = super::cint(0, Ty::Ptr);
-        let zero = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, pv.clone(), zero));
-        // The view's owner: a `T | null` slot, whose drop releases it and skips its nothing.
-        let slot = (!owned).then(|| {
-            let opt = self.cx.intern(TyKind::Option(pty, Nothing::Null));
-            let slot = self.temp(Ty::Ptr);
-            self.assign(Place::local(slot), Rvalue::Use(super::cint(0, Ty::Ptr)));
-            self.own_temp(slot, opt);
-            slot
-        });
-        let out = Place::local(self.temp(Ty::Ptr));
-        self.assign(out.clone(), Rvalue::Use(pv));
-        let (yes, join) = (self.new_block(), self.new_block());
-        self.branch(zero, yes, join);
+        let vt = self.cx.ty(inner);
+        let vp = Place::local(self.copy_to_temp(v, vt));
+        let nil = Place::local(self.temp(Ty::Bool));
+        self.null_into(&nil, &vp, inner, true);
+        let vt = self.cx.ty(ty);
+        let out = Place::local(self.temp(vt));
+        let (yes, no, join) = (self.new_block(), self.new_block(), self.new_block());
+        self.branch(Operand::Copy(nil), yes, no);
         self.switch_to(yes);
-        let view = self.null_view();
-        if let Some(slot) = slot {
-            self.assign(Place::local(slot), Rvalue::Use(view.clone()));
+        self.drop_glue(vp.clone(), inner);
+        let none = self.none_value(ty);
+        self.assign(out.clone(), Rvalue::Use(none));
+        self.goto(join);
+        self.switch_to(no);
+        let some = self.build_agg(ty, vec![Self::ctrue(), Operand::Copy(vp)]);
+        if let Operand::Copy(p) = &some {
+            self.take_temp(&p.clone());
         }
-        self.assign(out.clone(), Rvalue::Use(view));
+        self.assign(out.clone(), Rvalue::Use(some));
         self.goto(join);
         self.switch_to(join);
-        if owned {
+        Some(self.own_value(Operand::Copy(out), ty))
+    }
+
+    /// Is `t` an interface or a union that may hold a view of a nothing, in a program whose own
+    /// code writes one (`null!`)? Only there: a test of each such value costs time.
+    pub(super) fn parts_hold_view(&mut self, t: TyId) -> bool {
+        self.cx.hir.nothing_slots()
+            && (self.nothing_impl(t).is_some()
+                || self.nothing_table_type(t).is_some()
+                || self.nothing_part(t).is_some())
+    }
+
+    /// The type whose glue the table of a view of a nothing behind the interface `t` has
+    /// (glue/vtable.rs `VtableKey::Nothing`), once some literal nothing asked for that table
+    /// (`note_nothing_iface`).
+    fn nothing_table_type(&mut self, t: TyId) -> Option<TyId> {
+        if !self.iface_holds_view(t) {
+            return None;
+        }
+        self.cx.nothing_carrier().filter(|&c| self.holds_view(c))
+    }
+
+    /// In `AnyTo` of `a` to the interface `ty`, where `a` is a literal nothing (`null!`, `null as
+    /// any`): from the next pass on interface values may hold a view of it, also where no class
+    /// that implements the interface may (an object literal implements it, #5855).
+    pub(super) fn note_nothing_iface(&mut self, a: &hir::Expr, ty: TyId) {
+        let hir::ExprKind::ToDyn { expr, .. } = &a.kind else {
+            return;
+        };
+        let nothing = matches!(expr.kind, hir::ExprKind::Lit(hir::Lit::Null));
+        if !nothing || !self.cx.hir.nothing_slots() || !self.method_iface(ty) {
+            return;
+        }
+        if self.nothing_impl(ty).is_none() {
+            if let Some(carrier) = self.cx.nothing_carrier() {
+                self.cx.note_proxy_target(carrier);
+            }
+        }
+    }
+
+    /// An implementation of the interface `t` by a class whose values may be a view of a nothing:
+    /// what an interface value holding one has as its table.
+    fn nothing_impl(&mut self, t: TyId) -> Option<(u32, TyId)> {
+        if !self.iface_holds_view(t) {
+            return None;
+        }
+        let TyKind::Dyn(iface, args) = self.cx.kind(t) else {
+            return None;
+        };
+        let hir = self.cx.hir;
+        (self.cx.impls_of(iface).iter()).find_map(|&i| {
+            let imp = hir.imp(i);
+            let fits = imp.generics == 0 && imp.iface_args == args && self.cx.is_class(imp.ty);
+            (fits && self.holds_view(imp.ty)).then_some((i, imp.ty))
+        })
+    }
+
+    /// The first member of the union `t` that may be a view of a nothing, and its type.
+    fn nothing_part(&mut self, t: TyId) -> Option<(u32, TyId)> {
+        let TyKind::Adt(d, _) = self.cx.kind(t) else {
+            return None;
+        };
+        if !self.cx.has_proxies() || !self.cx.is_union(t) {
+            return None;
+        }
+        let n = self.cx.enum_def(d).variants.len() as u32;
+        (0..n).find_map(|v| match self.cx.variant_tys(t, v).as_slice() {
+            [m] => (self.holds_view(*m)
+                || self.nothing_impl(*m).is_some()
+                || self.nothing_table_type(*m).is_some())
+            .then_some((v, *m)),
+            _ => None,
+        })
+    }
+
+    /// A new owned value of type `t` that is a view of `null`: a pointer that may be one, or an
+    /// interface or a union holding one.
+    pub(super) fn null_view_at(&mut self, t: TyId) -> Operand {
+        let view = self.null_view();
+        self.view_at(view, t)
+    }
+
+    /// In `AnyTo` to `ty`: when the `any` at `p` (owned) holds `null` or `undefined`, and `ty` is an
+    /// interface or a union that may hold a view of it, that value into `out` and on to `done`.
+    pub(super) fn any_nothing_part(
+        &mut self,
+        p: &Place,
+        ty: TyId,
+        out: &Place,
+        done: crate::vir::BlockId,
+    ) {
+        if !self.parts_hold_view(ty) {
+            return;
+        }
+        let view = Place::local(self.temp(Ty::Ptr));
+        let made = self.new_block();
+        self.any_nothing_view(p, &view, made);
+        let rest = self.new_block();
+        self.goto(rest);
+        self.switch_to(made);
+        let v = self.view_at(Operand::Copy(view), ty);
+        self.assign(out.clone(), Rvalue::Use(v));
+        self.goto(done);
+        self.switch_to(rest);
+    }
+
+    /// The owned view `view` of a nothing as a value of type `t` (`null_view_at`).
+    fn view_at(&mut self, view: Operand, t: TyId) -> Operand {
+        if let Some((i, class)) = self.nothing_impl(t) {
+            let v = self.value_to_dyn(view, class, t, i);
+            // (The interface value is a temporary's; its owner is the caller's.)
+            if let Operand::Copy(p) = &v {
+                self.take_temp(&p.clone());
+            }
+            return v;
+        }
+        if let Some(carrier) = self.nothing_table_type(t) {
+            let table = self.vtable_addr(VtableKey::Nothing(carrier));
+            let v = self.build_agg(t, vec![view, table]);
+            return self.take_owned(v);
+        }
+        match self.nothing_part(t) {
+            Some((k, m)) => {
+                let part = self.view_at(view, m);
+                self.union_value(t, k, part, m)
+            }
+            None => view,
+        }
+    }
+
+    /// Has the option of type `oty` at `opt`, whose payload of type `pty` an `UnwrapSome` is about
+    /// to read, one? `None` where no nothing of it was a view of one (`wrap_some_view`). Asked
+    /// before the payload is moved out, which clears the option.
+    pub(super) fn payload_there(
+        &mut self,
+        opt: &Place,
+        (pty, oty): (TyId, TyId),
+    ) -> Option<Operand> {
+        if self.dead() || pty == oty {
+            return None;
+        }
+        let views = match self.view_option_payload(pty) {
+            true => self.cx.view_fn().is_some(),
+            false => self.parts_hold_view(pty),
+        };
+        views.then(|| self.option_is_some(opt, oty))
+    }
+
+    /// The payload `p` (of type `pty`) read out of an option where it is `there`
+    /// (`payload_there`); its nothing, where a narrowing assumed a value, becomes a view of
+    /// `null`, so what follows sees `null`. One moved out (`taken`: of a variable; or an owned
+    /// temporary, `f()!`) takes the view as its own; the view for one read in place
+    /// is owned by a slot of the frame's temporaries.
+    pub(super) fn or_null_view(
+        &mut self,
+        p: Operand,
+        there: Option<Operand>,
+        pty: TyId,
+        taken: bool,
+    ) -> Operand {
+        let Some(some) = there else {
+            return p;
+        };
+        if self.dead() || !(self.view_option_payload(pty) || self.parts_hold_view(pty)) {
+            return p;
+        }
+        let pending = matches!(&p, Operand::Copy(at) if self.take_temp(at));
+        let owned = pending || taken;
+        let vt = self.cx.ty(pty);
+        let out = Place::local(self.temp(vt));
+        self.assign(out.clone(), Rvalue::Use(p));
+        // The view's owner: a `T | null` slot, whose drop releases it and skips its nothing.
+        let owner = (!owned).then(|| {
+            let opt = self.cx.intern(TyKind::Option(pty, Nothing::Null));
+            let ot = self.cx.ty(opt);
+            let slot = self.temp(ot);
+            let none = self.none_value(opt);
+            self.assign(Place::local(slot), Rvalue::Use(none));
+            self.own_temp(slot, opt);
+            (slot, opt)
+        });
+        let (yes, join) = (self.new_block(), self.new_block());
+        self.branch(some, join, yes);
+        self.switch_to(yes);
+        let view = self.null_view_at(pty);
+        self.assign(out.clone(), Rvalue::Use(view));
+        if let Some((slot, opt)) = owner {
+            let view = Operand::Copy(out.clone());
+            let held = match self.cx.ty(opt) {
+                Ty::Agg(a) => Rvalue::Aggregate(a, vec![Self::ctrue(), view]),
+                _ => Rvalue::Use(view),
+            };
+            self.assign(Place::local(slot), held);
+        }
+        self.goto(join);
+        self.switch_to(join);
+        // What is moved out of a variable is nobody's yet: whoever consumes it takes it.
+        if pending {
             self.own_place(out.clone(), pty);
         }
         Operand::Copy(out)
     }
 
     /// The place of the payload an `UnwrapSome` of `oty` (at the place `p`) names as a write's
-    /// target (`ety`: its type there): a null pointer there stops with Node's `TypeError`, where
+    /// target (`ety`: its type there): no payload there stops with Node's `TypeError`, where
     /// a narrowing assumed a value.
     pub(super) fn unwrapped_place(&mut self, p: Place, oty: TyId, ety: TyId) -> Place {
         if ety == oty {
             return p;
         }
         let payload = self.some_payload(&p, oty);
-        if self.dead() || !self.view_option_payload(ety) {
+        let Some(some) = self.payload_there(&p, (ety, oty)) else {
             return payload;
-        }
-        let pv = Operand::Copy(payload.clone());
-        let zero = super::cint(0, Ty::Ptr);
-        let zero = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, pv, zero));
+        };
         let (bad, ok) = (self.new_block(), self.new_block());
-        self.branch(zero, bad, ok);
+        self.branch(some, ok, bad);
         self.switch_to(bad);
         self.panic_msg("TypeError: Cannot set properties of null");
         self.terminate(Terminator::Unreachable);

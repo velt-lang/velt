@@ -25,15 +25,10 @@ use super::soft::{is_moved_place, make_share};
 /// A cell is one variable shared by every function that sees it, so marking a closure's
 /// capture local also marks the variable it captured in the enclosing function (#904: a
 /// closure created in a closure assigns a variable the outer one captured), and from there the
-/// captures of it in every other closure. `per_iteration` are the `for (let …)` variables the
-/// loop's head declares (`crate::moves::Outcome::per_iteration`): each iteration has its own,
-/// so none of them becomes one cell from below. A variable a pattern or a `for…of` loop
-/// declares can: each time the pattern binds, it gets a cell of its own (#799).
-pub(crate) fn box_cells(
-    cx: &mut Ctx,
-    boxed: &FxHashMap<DefId, FxHashSet<LocalId>>,
-    per_iteration: &FxHashSet<(DefId, LocalId)>,
-) {
+/// captures of it in every other closure. A variable declared in a loop gets a cell of its own
+/// each time a pattern or a `for…of` loop binds it (#799), and one a `for (let …)` head declares
+/// for each iteration (velt_vir loop_cells.rs, #914).
+pub(crate) fn box_cells(cx: &mut Ctx, boxed: &FxHashMap<DefId, FxHashSet<LocalId>>) {
     let mut work: Vec<(DefId, LocalId)> = boxed
         .iter()
         .flat_map(|(d, ls)| ls.iter().map(move |l| (*d, *l)))
@@ -76,8 +71,6 @@ pub(crate) fn box_cells(
                 Some(Unshareable::Threaded)
             } else if !boxable_local(cx, p, outer) {
                 Some(Unshareable::Promise)
-            } else if per_iteration.contains(&(p, outer)) {
-                Some(Unshareable::PerIteration)
             } else {
                 None
             };
@@ -88,6 +81,28 @@ pub(crate) fn box_cells(
             done.insert((p, outer));
             if !(why == Unshareable::Threaded && reported_threaded(cx, &parents, p, outer)) {
                 unshareable(cx, (d, l), (p, outer), why);
+            }
+        }
+    }
+}
+
+/// Make captures (`Capture::inner`, by closure) cells of the closure's own, which it shares with
+/// the closures it creates; the variable they were captured from stays as it is.
+pub(super) fn box_captures(cx: &mut Ctx, captures: FxHashMap<DefId, FxHashSet<LocalId>>) {
+    let mut work: Vec<(DefId, LocalId)> = (captures.into_iter())
+        .flat_map(|(d, ls)| ls.into_iter().map(move |l| (d, l)))
+        .collect();
+    while let Some((d, l)) = work.pop() {
+        work.extend(box_local(cx, d, l));
+    }
+}
+
+/// Mark captures (`Capture::inner`, by closure) as `Capture::counted`.
+pub(super) fn count_captures(cx: &mut Ctx, captures: &FxHashMap<DefId, FxHashSet<LocalId>>) {
+    for (d, ls) in captures {
+        if let Some(Def::Fn(f)) = &mut cx.defs[d.0 as usize] {
+            for c in f.captures.iter_mut().filter(|c| ls.contains(&c.inner)) {
+                c.counted = true;
             }
         }
     }
@@ -105,8 +120,6 @@ pub(crate) enum Unshareable {
     Threaded,
     /// It holds a promise (`crate::moves`: not boxable).
     Promise,
-    /// A `for (let …)` variable: one per iteration.
-    PerIteration,
 }
 
 /// The note explaining `why` variable `name` cannot be shared.
@@ -118,14 +131,11 @@ pub(crate) fn unshareable_note(name: &str, why: Unshareable) -> String {
         Unshareable::Promise => format!(
             "`{name}` holds a promise, which cannot be shared; assign it in the function that declares it"
         ),
-        Unshareable::PerIteration => format!(
-            "each iteration of the `for` loop has its own `{name}`, which is copied into the next one; assign a variable declared in the loop body instead"
-        ),
     }
 }
 
 /// May local `l` of function `d` live in a cell (`crate::moves`: not a promise)?
-fn boxable_local(cx: &mut Ctx, d: DefId, l: LocalId) -> bool {
+pub(crate) fn boxable_local(cx: &mut Ctx, d: DefId, l: LocalId) -> bool {
     let ty = match &cx.defs[d.0 as usize] {
         Some(Def::Fn(f)) => f.body.locals[l.0 as usize].ty,
         _ => return false,
@@ -158,52 +168,6 @@ fn reported_threaded(
                 .iter()
                 .any(|(n, s)| n == name && Some(s) == span)
     })
-}
-
-/// The `for (let …)` variables (`(function, local)`) that `crate::moves` found need a cell only
-/// because a closure created inside an escaping closure assigns them (`writers`, those assigning
-/// them themselves: `own`), which they cannot be: each iteration has its own.
-pub(crate) fn unshareable_nested(
-    cx: &mut Ctx,
-    vars: &[(DefId, LocalId)],
-    writers: &FxHashMap<DefId, FxHashSet<LocalId>>,
-    own: &FxHashMap<DefId, FxHashSet<LocalId>>,
-) {
-    let parents = enclosing_fns(cx);
-    let why = Unshareable::PerIteration;
-    for &(p, l) in vars {
-        let mut by: Vec<(DefId, LocalId)> = parents
-            .iter()
-            .filter(|(c, q)| {
-                **q == p
-                    && writers.get(c).is_some_and(|w| w.contains(&l))
-                    && !own.get(c).is_some_and(|w| w.contains(&l))
-            })
-            .filter_map(|(c, _)| match &cx.defs[c.0 as usize] {
-                Some(Def::Fn(f)) => f
-                    .captures
-                    .iter()
-                    .find(|cap| cap.outer == l)
-                    .map(|cap| (*c, cap.inner)),
-                _ => None,
-            })
-            .collect();
-        by.sort_by_key(|(c, _)| c.0);
-        match by.first() {
-            Some(&inner) => unshareable(cx, inner, (p, l), why),
-            None => {
-                let Some(Def::Fn(f)) = &cx.defs[p.0 as usize] else {
-                    continue;
-                };
-                let local = &f.body.locals[l.0 as usize];
-                let (name, at) = (local.name.clone(), local.span);
-                cx.error(
-                    Diagnostic::error(format!("`{name}` {NESTED_ASSIGN}"), at)
-                        .with_note(unshareable_note(&name, why)),
-                );
-            }
-        }
-    }
 }
 
 /// A closure created in a closure assigns variable `outer` of `p` (through `inner`, the capture

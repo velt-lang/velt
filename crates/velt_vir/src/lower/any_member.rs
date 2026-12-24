@@ -57,6 +57,9 @@ pub(super) const ST_CLASS_CALL: i128 = 3;
 /// The function called threw: `*out` holds its error, boxed (any_threw.rs).
 pub(super) const ST_THREW: i128 = 4;
 
+/// The `stdUsed` name of "the program's own code indexes an `any`" ([`FnLower::note_own_index`]).
+pub(super) const ANY_INDEX: &str = "anyIndex";
+
 impl Cx<'_> {
     /// The type `any`.
     pub(in crate::lower) fn any_ty(&mut self) -> TyId {
@@ -151,8 +154,7 @@ impl Cx<'_> {
             .collect()
     }
 
-    /// Can glue box a value of `t` (`any_box_into`)? Literal types, unions with a member of one,
-    /// and generic function values are not reached yet.
+    /// Can glue box a value of `t` (`any_box_into`)? Generic function values are not reached yet.
     pub(super) fn any_boxable(&self, t: TyId) -> bool {
         if self.is_dynamic(t) {
             return true;
@@ -180,7 +182,9 @@ impl Cx<'_> {
             | TyKind::Symbol
             | TyKind::Array(_)
             | TyKind::Tuple(_)
-            | TyKind::FnPtr { .. } => true,
+            | TyKind::FnPtr { .. }
+            // The value its type names, in no storage (any_literal.rs).
+            | TyKind::Literal(_) => true,
             // A promise, boxed as it is (any_await.rs): a field, element or result read through
             // `any` (#924). Only where the executor runs: a program with no async code holds none.
             TyKind::Promise(..) => self.executor_loaded(),
@@ -188,7 +192,8 @@ impl Cx<'_> {
             // it holds.
             TyKind::Dyn(..) => !self.is_dynamic(t) && !self.is_generic_fn_value(t),
             TyKind::Adt(d, args) => match self.hir.def(*d) {
-                hir::Def::Adt(_) => true,
+                // An `Atomic` is its word, used where it is: an `any` would hold a copy (#5986).
+                hir::Def::Adt(_) => !self.is_atomic(t),
                 // A C-like or string enum: boxed as its member's number or string.
                 hir::Def::Enum(e) if !e.is_union => {
                     !e.variants.is_empty() && e.variants.iter().all(|v| v.payload.is_empty())
@@ -225,6 +230,14 @@ impl Cx<'_> {
 }
 
 impl FnLower<'_, '_> {
+    /// Notes that the program's own code reads an element of an `any`: only then has the `AnyIndex`
+    /// of a string (any_glue.rs) what reads the unit there, about 6,400 lines of release IR.
+    fn note_own_index(&mut self) {
+        if !self.in_std() {
+            self.cx.note_std_use(ANY_INDEX);
+        }
+    }
+
     /// The `any` place `*out` for a pointer local `out`.
     pub(super) fn any_out(&mut self, out: vir::Local) -> Place {
         let any = self.cx.any_ty();
@@ -507,6 +520,7 @@ impl FnLower<'_, '_> {
             self.goto(done);
             self.switch_to(n_bb);
             let num = self.any_key_number(&kp);
+            self.note_own_index();
             self.any_index_at(&data, &desc, num, oa);
             self.goto(done);
             self.switch_to(bad);
@@ -613,6 +627,7 @@ impl FnLower<'_, '_> {
     /// `AnyIndex`: `o[i]` with a number key.
     pub(super) fn any_index(&mut self, o: &hir::Expr, i: &hir::Expr, ty: TyId) -> Operand {
         let ty = self.sub(ty);
+        self.note_own_index();
         let (data, desc) = self.any_receiver(o);
         let iv = self.expr(i);
         let iv = self.rvalue_temp(Ty::F64, Rvalue::Use(iv));

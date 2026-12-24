@@ -1,0 +1,212 @@
+// A union whose object types hold it (#5554): beside `null`, `undefined` or another type, in an
+// optional field, by value, in containers, through other aliases and with type parameters.
+type Un = { t: "a"; k: number } | { t: "b"; u: Un | null };
+const leaf: Un = { t: "a", k: 1 };
+const un: Un = { t: "b", u: leaf };
+console.log(un.t, un);
+if (un.t === "b" && un.u !== null && un.u.t === "a") {
+  un.u.k += 4;
+  console.log(un.u.k, un.u === leaf, leaf.t === "a" ? leaf.k : -1);
+}
+console.log(JSON.stringify({ t: "b", u: null } as Un));
+
+function depth(u: Un | null): number {
+  return u === null ? 0 : u.t === "a" ? 1 : 1 + depth(u.u);
+}
+
+let deep: Un = { t: "a", k: 0 };
+for (let i = 0; i < 1000; i++) {
+  deep = { t: "b", u: deep };
+}
+console.log(depth(deep));
+
+type Undef = { t: "a"; k: number } | { t: "b"; u: undefined | Undef };
+const undef: Undef = { t: "b", u: { t: "a", k: 2 } };
+if (undef.t === "b" && undef.u !== undefined && undef.u.t === "a") {
+  console.log(undef.u.k);
+}
+
+type Opt = { t: "a"; k: number } | { t: "b"; u?: Opt };
+const opts: Opt[] = [{ t: "b" }, { t: "b", u: { t: "a", k: 3 } }];
+for (const o of opts) {
+  console.log(o.t === "b" && o.u && o.u.t === "a" ? o.u.k : "none", o);
+}
+
+type Num = { t: "a"; k: number } | { t: "b"; u: Num | number | string };
+for (const n of [
+  { t: "b", u: 7 },
+  { t: "b", u: "s" },
+  { t: "b", u: { t: "a", k: 4 } },
+] as Num[]) {
+  if (n.t === "b") {
+    console.log(typeof n.u, typeof n.u === "object" && n.u.t === "a" ? n.u.k : n.u);
+  }
+}
+
+// Held by value, always one more level down.
+type Next = number | { next: Next };
+const next: Next = { next: { next: 3 } };
+console.log(next);
+type Not = { op: "not"; of: Not } | { op: "lit"; v: boolean };
+const value = (n: Not): boolean => (n.op === "lit" ? n.v : !value(n.of));
+console.log(value({ op: "not", of: { op: "not", of: { op: "lit", v: true } } }));
+
+type Holds =
+  | { t: "list"; of: (Holds | null)[] }
+  | { t: "map"; of: Map<string, Holds | null> }
+  | { t: "record"; of: Record<string, Holds | null> }
+  | { t: "pair"; of: [Holds | null, number] }
+  | { t: "fn"; of: () => Holds | null }
+  | { t: "in"; of: { deeper: Holds | null }; n: number }
+  | { t: "end" };
+const end: Holds = { t: "end" };
+
+function count(h: Holds | null): number {
+  if (h === null) {
+    return 0;
+  }
+  switch (h.t) {
+    case "list":
+      return 1 + h.of.reduce((n, x) => n + count(x), 0);
+    case "map": {
+      let n = 1;
+      for (const x of h.of.values()) {
+        n += count(x);
+      }
+      return n;
+    }
+    case "record": {
+      let n = 1;
+      for (const x of Object.values(h.of)) {
+        n += count(x);
+      }
+      return n;
+    }
+    case "pair": {
+      const [x, n] = h.of;
+      return n + count(x);
+    }
+    case "fn":
+      return 1 + count(h.of());
+    case "in":
+      return h.n + count(h.of.deeper);
+    case "end":
+      return 1;
+  }
+}
+
+const m = new Map<string, Holds | null>();
+m.set("x", end);
+m.set("y", null);
+const all: Holds = {
+  t: "list",
+  of: [
+    null,
+    end,
+    { t: "map", of: m },
+    { t: "record", of: { p: end, q: null } },
+    { t: "pair", of: [end, 10] },
+    { t: "fn", of: () => end },
+    { t: "in", of: { deeper: end }, n: 100 },
+  ],
+};
+console.log(count(all));
+
+// Members with names of their own, and unions that name each other.
+type Lit = { k: "lit"; v: number };
+type Bin = { k: "bin"; op: "+" | "*"; l: Expr; r: Expr };
+type Expr = Lit | Bin | { k: "neg"; e: Expr };
+
+function ev(e: Expr): number {
+  if (e.k === "lit") {
+    return e.v;
+  }
+  if (e.k === "neg") {
+    return -ev(e.e);
+  }
+  return e.op === "+" ? ev(e.l) + ev(e.r) : ev(e.l) * ev(e.r);
+}
+
+const sum: Bin = {
+  k: "bin",
+  op: "+",
+  l: { k: "lit", v: 1 },
+  r: { k: "neg", e: { k: "lit", v: 3 } },
+};
+console.log(ev({ k: "bin", op: "*", l: sum, r: { k: "lit", v: 5 } }));
+
+type A = { t: "a"; b: B | null } | { t: "end"; n: number };
+type B = { t: "b"; a: A | null } | { t: "stop"; s: string };
+const ab: A = { t: "a", b: { t: "b", a: { t: "a", b: { t: "stop", s: "done" } } } };
+const walk = (x: A | B | null): string => {
+  if (x === null) {
+    return "null";
+  }
+  if (x.t === "a") {
+    return "a>" + walk(x.b);
+  }
+  if (x.t === "b") {
+    return "b>" + walk(x.a);
+  }
+  return x.t === "end" ? `end ${x.n}` : x.s;
+};
+console.log(walk(ab));
+
+type Tree<T> = { v: T; l: Tree<T> | null; r: Tree<T> | null } | { leaf: true };
+
+function size<T>(t: Tree<T> | null): number {
+  if (t === null) {
+    return 0;
+  }
+  if ("leaf" in t) {
+    return 1;
+  }
+  return size(t.l) + size(t.r);
+}
+
+const nums: Tree<number> = { v: 1, l: { leaf: true }, r: { v: 2, l: null, r: { leaf: true } } };
+const strs: Tree<string> = { v: "x", l: { v: "y", l: null, r: null }, r: null };
+console.log(size(nums), size(strs), strs);
+
+// Not in an object type: the name beside a nothing.
+type Nest = string | (Nest | null)[];
+const flat = (n: Nest | null): string =>
+  (n === null ? "-" : typeof n === "string" ? n : n.map(flat).join(""));
+console.log(flat(["a", null, ["b", [null, "c"]]]));
+
+// In a tuple with an array rest, held by an object type.
+type Row = { n: number } | { items: readonly [string, ...(Row | null)[]] };
+const row: Row = { items: ["a", null, { n: 1 }, { items: ["b"] }] };
+console.log("items" in row ? row.items.length : row.n, row);
+type Kids<T> = T | { kids: readonly [T, ...Kids<T>[]] };
+const kids: Kids<string> = { kids: ["a", "b", { kids: ["c"] }] };
+console.log(typeof kids === "string" ? kids : kids.kids.length, kids);
+
+// Generic code reads the fields of a union its object types only refer to.
+type Many<T> = { v: T } | { kids: Many<T>[]; by: Map<string, Many<T>>; make: () => Many<T> | null };
+
+function leaves<T>(m: Many<T> | null): number {
+  if (m === null) {
+    return 0;
+  }
+  if ("v" in m) {
+    return 1;
+  }
+  let n = leaves(m.make());
+  for (const k of m.kids) {
+    n += leaves(k);
+  }
+  for (const k of m.by.values()) {
+    n += leaves(k);
+  }
+  return n;
+}
+
+const one: Many<string> = { v: "x" };
+const by = new Map<string, Many<string>>();
+by.set("k", one);
+console.log(
+  leaves(
+    { kids: [one, { kids: [one], by, make: () => null }], by, make: () => one } as Many<string>,
+  ),
+);

@@ -8,7 +8,7 @@ use velt_syntax::ast;
 
 use crate::body::FnCx;
 use crate::ctx::{Ctx, Item};
-use crate::hir::{self, DefId, TyId, TyKind};
+use crate::hir::{self, DefId, Mentions, TyId, TyKind};
 use rustc_hash::FxHashMap;
 
 /// The note of a pointee refused where an alias is used or declared.
@@ -128,7 +128,7 @@ impl Ctx<'_> {
             }
             let kind = self.ty.kind(u).clone();
             if let TyKind::Ptr(p) = kind {
-                if !mentions_param(&self.ty, p) && !self.c_pointee_written(p) {
+                if !self.ty.mentions_param(p) && !self.c_pointee_written(p) {
                     return self.refuse_pointee(p, at, ALIAS_NOTE);
                 }
             }
@@ -245,14 +245,16 @@ impl Ctx<'_> {
     /// The pointees of the C pointer types in `t` that mention a type parameter: each is
     /// checked where the parameter is instantiated (`json`'s `Need::CPointee`, #3094).
     pub(crate) fn generic_pointees(tys: &crate::types::Types, t: TyId, out: &mut Vec<TyId>) {
-        if let TyKind::Ptr(p) = tys.kind(t) {
-            if mentions_param(tys, *p) {
-                out.push(*p);
+        if !tys.table.may_mention(t, Mentions::PTR) {
+            return;
+        }
+        tys.visit(t, &mut |k| {
+            if let TyKind::Ptr(p) = k {
+                if tys.mentions_param(*p) {
+                    out.push(*p);
+                }
             }
-        }
-        for c in crate::types::children(tys.kind(t)) {
-            Self::generic_pointees(tys, c, out);
-        }
+        });
     }
 
     /// Reports an instance of a generic `Ptr<T>` whose `T` is no type C has values of (a
@@ -345,16 +347,6 @@ impl FnCx<'_, '_> {
             .with_note("no dynamic value holds a pointer: make one with `Ptr.at(address)` or `Ptr.orNull(address)` in `unsafe` code"),
         );
         true
-    }
-}
-
-/// Does `t` mention a type parameter?
-fn mentions_param(tys: &crate::types::Types, t: TyId) -> bool {
-    match tys.kind(t) {
-        TyKind::Param(_) => true,
-        k => crate::types::children(k)
-            .into_iter()
-            .any(|c| mentions_param(tys, c)),
     }
 }
 

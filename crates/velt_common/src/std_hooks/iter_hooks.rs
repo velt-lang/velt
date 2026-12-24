@@ -1,7 +1,7 @@
 //! The rows of the hook table for ES2025's iterator helpers and for loops and spreads through
 //! `any` (#2197): std/lang/map/iterator_helpers.velt (`iterator_helpers_throwing.velt`,
 //! `iterator_slices.velt`), whose functions sema calls for `it.map(f)` & co. on a `Map`'s or a
-//! `Set`'s iterator or an `IteratorHelper` (`velt_sema` `iter_helpers.rs`), and
+//! `Set`'s iterator, a generator or an `IteratorHelper` (`velt_sema` `iter_helpers.rs`), and
 //! std/lang/hooks/any_walk.velt, any_values.velt and any_generators.velt, which a `for...of`, a
 //! spread and an array pattern of an `any` call (`velt_sema` `for_any.rs`, `any_take.rs`). A
 //! program loads their modules only where its code makes such a call (`Ctx::demand_std`). Sema
@@ -69,6 +69,8 @@ macro_rules! with_iter_hooks {
             join_open => lang_map_iterator_slices, "joinOpen", sig(<A>(move MapIterator(A)) -> IteratorHelper(A, never));
             /// A set's iterator as a helper, as `join_open` makes a map's.
             join_open_set => lang_map_iterator_slices, "joinOpenSet", sig(<A>(move SetIterator(A)) -> IteratorHelper(A, never));
+            /// A generator as the helper the helpers read (closing the helper closes it).
+            open_generator => lang_map_iterator_slices, "openGenerator", sig(<A, B, C>(move Generator(A, B, C)) -> IteratorHelper(A, B));
             /// A helper that throws as a join's arm.
             join_iter => lang_map_iterator_slices, "joinIter", sig(<A, B>(move IteratorHelper(A, B)) -> IteratorHelper(A, B));
             /// An array as a join's arm.
@@ -77,7 +79,7 @@ macro_rules! with_iter_hooks {
             // through `any`.
             /// `for (x of v)` of an `any` `v`: the walk the loop steps (`helper`: `v` may be an
             /// `IteratorHelper`, whose class is loaded).
-            any_walk => lang_hooks_any_walk, "anyWalk", sig((move any, bool) -> AnyWalk);
+            any_walk => lang_hooks_any_walk, "anyWalk", sig((move any, bool, bool) -> AnyWalk);
             /// `[...v]` of an `any` `v`: an iterator's values left, as an array, or `v` itself.
             any_walk_values => lang_hooks_any_values, "anyValues", sig((move any, bool) -> any);
             /// `[...v]` of an `any` `v` in a program that may hold a generator as `any`: a

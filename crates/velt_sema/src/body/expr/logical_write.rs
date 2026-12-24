@@ -12,6 +12,7 @@ use velt_syntax::ast;
 use super::accessor_rmw::{binary, block, stmt};
 use super::setters::synth;
 use crate::body::assign_narrow::is_cast;
+use crate::body::narrow::literal_facts::{scope_known, Known};
 use crate::body::narrow::Fact;
 use crate::body::FnCx;
 use crate::hir::{self, ExprKind as H};
@@ -42,8 +43,9 @@ impl FnCx<'_, '_> {
         let before = self.narrow_state();
         let (write, written) = self.ending_in(&assigns, |s| {
             let write = s.assign(None, target, value, span);
-            // A cast narrows no plain assignment's target (`narrow_after_assign`); one that gives
-            // a value still rules out what `target` was tested for.
+            // A cast to the target's whole type narrows no plain assignment's target
+            // (`narrow_after_assign`); one that gives a value still rules out what `target` was
+            // tested for.
             if is_cast(value) && super::assign_paths::assigns_some(&write) {
                 s.truthy_facts(target).iter().for_each(|f| s.narrow(f));
             }
@@ -101,8 +103,13 @@ impl FnCx<'_, '_> {
             Fact::Excludes(l, n) => {
                 (self.is_narrowed(*l) || self.excludes(*l, *n)).then(|| f.clone())
             }
+            Fact::NotBool(l, b) => self.not_bool(*l, *b).then(|| f.clone()),
             Fact::Members(l, _) => (self.allowed_members(*l)).map(|vs| Fact::Members(*l, vs)),
             Fact::Class(l, _) => self.narrowed_class(*l).map(|t| Fact::Class(*l, t)),
+            Fact::Literals(l, _) => match scope_known(&self.f.scopes, *l) {
+                Some(k @ Known::Literals(_)) => Some(k.fact(*l)),
+                _ => None,
+            },
         }
     }
 

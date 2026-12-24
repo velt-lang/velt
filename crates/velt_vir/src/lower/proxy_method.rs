@@ -34,17 +34,14 @@ use crate::vir::{
 
 impl Cx<'_> {
     /// The function type of the method `def<targs>` read as a value (its parameters after
-    /// `this`), or `None` when no such value is made (generic, throwing, a generator).
+    /// `this`), or `None` when no such value is made (generic, a generator). Of one that throws
+    /// too: the value only tells which method it is, and its code never calls it (module docs).
     pub(super) fn method_value_ty(&mut self, def: DefId, targs: &[TyId]) -> Option<TyId> {
         let f = self.fn_def(def);
         if f.generics as usize > targs.len() || f.is_generator || f.params.is_empty() {
             return None;
         }
-        let (ret, throws) = self.call_sig(f);
-        let throws = throws.map(|e| self.subst(e, targs));
-        if self.error_ty(throws).is_some() {
-            return None;
-        }
+        let (ret, _) = self.call_sig(f);
         let params: Vec<TyId> = f.params[1..]
             .iter()
             .map(|p| p.ty)
@@ -176,7 +173,7 @@ impl FnLower<'_, '_> {
             return;
         }
         if !self.method_readable(def, &targs) {
-            return self.proxy_method_check(recv);
+            return self.proxy_method_check(recv, (&self.method_name(def), false));
         }
         let name = self.method_name(def);
         self.proxy_method_get(recv, &name, &[(def, targs)], None);
@@ -200,11 +197,27 @@ impl FnLower<'_, '_> {
             return;
         }
         if !self.method_readable(m, &targs) {
-            return self.proxy_method_check(recv);
+            return self.proxy_method_check(recv, (&self.method_name(m), false));
         }
         let name = self.method_name(m);
         let cands = self.cx.proxy_slot_cands(cls, slot);
         self.proxy_method_get(recv, &name, &cands, Some(entry));
+    }
+
+    /// Before the text of the object `obj` of class `ty` from its `toString()` or `valueOf()`, `def`:
+    /// the `get` trap's read of the method when `obj` is a proxy (of a proxy typed as a base class,
+    /// whose own type has no such method, #6073).
+    pub(super) fn proxy_text_get(&mut self, obj: crate::vir::Local, def: DefId, ty: TyId) {
+        if !self.cx.proxiable(ty) || self.cx.fn_def(def).self_ty.is_none() {
+            return;
+        }
+        let recv = Operand::Copy(Place::local(obj));
+        let targs = self.cx.method_targs(def, ty);
+        if !self.method_readable(def, &targs) {
+            return self.proxy_method_check(&recv, (&self.method_name(def), false));
+        }
+        let name = self.method_name(def);
+        self.proxy_method_get(&recv, &name, &[(def, targs)], None);
     }
 
     /// Can the method `def<targs>` be read as a value (so a `get` trap's answer can be checked
@@ -238,7 +251,16 @@ impl FnLower<'_, '_> {
     /// The property name of the method `def` (its name after the class's).
     fn method_name(&self, def: DefId) -> String {
         let name = &self.cx.fn_def(def).name;
-        name.rsplit('.').next().unwrap_or(name).to_string()
+        let name = name.rsplit('.').next().unwrap_or(name);
+        slot_member(name).0.to_string()
+    }
+
+    /// The property name of the method at `slot` of the class `cls`.
+    pub(super) fn slot_method_name(&self, cls: TyId, slot: u32) -> String {
+        let TyKind::Adt(d, _) = self.cx.kind(cls) else {
+            super::ice("a virtual call on a non-class")
+        };
+        self.method_name(self.cx.adt_def(d).vtable[slot as usize])
     }
 
     /// Before a call of the method `name` on the receiver `recv` of a proxiable class (module
@@ -271,7 +293,7 @@ impl FnLower<'_, '_> {
         cands: &[(DefId, Vec<TyId>)],
         entry: Option<&Operand>,
     ) {
-        self.view_member_error(&u, name, false);
+        self.view_call_error(&u, name, false);
         let pty = self.cx.proxy_class_ty();
         let TyKind::Adt(pd, _) = self.cx.kind(pty) else {
             super::ice("the `Proxy` class")
@@ -438,5 +460,16 @@ fn copied_source(f: &hir::Expr) -> Option<&hir::Expr> {
             args,
         } => args.first().and_then(copied_source),
         _ => None,
+    }
+}
+
+/// The member the interface slot (or the class's method for one) named `name` reads, and whether
+/// it sets it: `<dyn go>` is the entry for `go`, `<n>` the getter of a field, `<set n>` its setter.
+pub(super) fn slot_member(name: &str) -> (&str, bool) {
+    let inside = |p: &str| name.strip_prefix(p).and_then(|n| n.strip_suffix('>'));
+    match (inside("<dyn "), inside("<set "), inside("<")) {
+        (Some(n), ..) => (n, false),
+        (_, Some(n), _) => (n.strip_suffix("()").unwrap_or(n), true),
+        (.., n) => (n.unwrap_or(name), false),
     }
 }

@@ -3,8 +3,9 @@
 //! std/prelude/json), `JSON.stringify` with a replacer, a replacer array or `space`, and a
 //! replacer that returns `any` (std/prelude/json/this_walk.velt, layout.velt), `BigInt(x)` and a
 //! comparison of a `BigInt` with a number (std/prelude/bigint/convert.velt), `Math.min` and
-//! `Math.max` of plain arguments (std/prelude/math.velt), and a generator widened to a wider
-//! error type (std/prelude/iter.velt, async_generator.velt). They are prelude functions no program
+//! `Math.max` of plain arguments (std/prelude/math.velt; of `f32`s, and `Math.sign` of one,
+//! std/lang/hooks/math_f32.velt),
+//! and a generator widened to a wider error type (std/prelude/iter.velt, async_generator.velt). They are prelude functions no program
 //! can name, not exported; sema finds each by its row (`Ctx::hook_fn`), so renaming or changing
 //! one in std fails `velt_sema`'s test of the table.
 //! Not rows, on purpose: the prelude's exported functions sema also calls (`promiseResolve`,
@@ -87,6 +88,25 @@ macro_rules! with_prelude_hooks {
             math_min2 => prelude_math, "min2", sig((f64, f64) -> f64);
             /// `Math.max(a, b, …)` of two or more numbers.
             math_max2 => prelude_math, "max2", sig((f64, f64) -> f64);
+            /// `Math.min(a, b, …)` whose result is an `f32` (body/expr/math_f32.rs): as `math_min2`.
+            math_min_f32 => lang_hooks_math_f32, "minF32", sig((f32, f32) -> f32);
+            /// `Math.max(a, b, …)` whose result is an `f32`.
+            math_max_f32 => lang_hooks_math_f32, "maxF32", sig((f32, f32) -> f32);
+            /// `Math.sign(x)` of an `f32`.
+            math_sign_f32 => lang_hooks_math_f32, "signF32", sig((f32) -> f32);
+            /// `Math.exp(x)` of an `f32`, and its other functions with an algorithm for `f32`s: the bits
+            /// of the number's result rounded (std/lang/hooks/math_f32_exp.velt).
+            math_exp_f32 => lang_hooks_math_f32_exp, "expF32", sig((f32) -> f32);
+            math_expm1_f32 => lang_hooks_math_f32_exp, "expm1F32", sig((f32) -> f32);
+            math_sinh_f32 => lang_hooks_math_f32_exp, "sinhF32", sig((f32) -> f32);
+            math_cosh_f32 => lang_hooks_math_f32_exp, "coshF32", sig((f32) -> f32);
+            math_tanh_f32 => lang_hooks_math_f32_exp, "tanhF32", sig((f32) -> f32);
+            math_log_f32 => lang_hooks_math_f32_log, "logF32", sig((f32) -> f32);
+            math_log2_f32 => lang_hooks_math_f32_log, "log2F32", sig((f32) -> f32);
+            math_log10_f32 => lang_hooks_math_f32_log, "log10F32", sig((f32) -> f32);
+            math_sin_f32 => lang_hooks_math_f32_trig, "sinF32", sig((f32) -> f32);
+            math_cos_f32 => lang_hooks_math_f32_trig, "cosF32", sig((f32) -> f32);
+            math_tan_f32 => lang_hooks_math_f32_trig, "tanF32", sig((f32) -> f32);
             /// A `Generator<T, E>` where a `Generator<T, F>` is expected: what it throws widened.
             generator_widen => prelude_iter, "generatorWiden", sig(<A, B, C>(move Generator(A, B, never)) -> Generator(A, C, never) throws C);
             /// An `AsyncGenerator<T, E>` where an `AsyncGenerator<T, F>` is expected.

@@ -317,16 +317,11 @@ impl FnCx<'_, '_> {
         if what == "undefined" && self.optional_slot_error(span, false) {
             return self.error_expr(span);
         }
-        if what == "undefined" && t == self.cx.ty.unit {
-            // TypeScript accepts `undefined` as a `void` value.
-            self.cx.error(
-                Diagnostic::error(
-                    "`undefined` as a `void` value here is not supported yet (#930)",
-                    span,
-                )
-                .with_note("leave the value out: `return;`, or the statement `e;` for `void e`"),
-            );
-            return self.error_expr(span);
+        let unit = self.cx.ty.unit;
+        if what == "undefined" && (t == unit || self.cx.ty.opt_payload(t) == Some(unit)) {
+            // What a `void` holds, as in TypeScript (also the one of a `void | null`).
+            let v = self.mk(H::Lit(hir::Lit::Unit), unit, span);
+            return self.coerce(v, t);
         }
         let tn = self.cx.display(t);
         let core = self.cx.ty.core(t).unwrap_or(t);
@@ -466,7 +461,7 @@ impl FnCx<'_, '_> {
         }
         let ty = &self.cx.ty;
         if h.ty == ty.str_ {
-            return h;
+            return self.missing_text(h);
         }
         // Anything else (`string | null`, `string | string[]`, an object) as `String(x)`
         // writes it, as in a template literal (#1485).
@@ -484,7 +479,7 @@ impl FnCx<'_, '_> {
         if self.printable(h.ty) {
             return h;
         }
-        let Some(vs) = self.narrowed_variants(&h) else {
+        let Some(vs) = self.typed_variants(&h) else {
             return h;
         };
         // `T | null` with a narrowed union `T` keeps its `null` (`typeof v !== "function"`).
@@ -524,7 +519,7 @@ impl FnCx<'_, '_> {
                 parts.push(self.str_lit(q, span));
             }
             if let Some(e) = exprs.get(i) {
-                let h = match self.printed_expr(e) {
+                let h = match self.text_expr(e) {
                     h if self.any_uses.off => h,
                     h => match self.per_branch_template(h) {
                         Ok(text) => {
@@ -577,6 +572,7 @@ impl FnCx<'_, '_> {
             Ok(text) => return text,
             Err(h) => h,
         };
+        let h = self.missing_text(h);
         let h = self.unbrand(h);
         match self.param_text(h, what, Hint::String, false) {
             Ok(text) => text,

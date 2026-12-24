@@ -12,7 +12,7 @@ export struct Layout {
   buf: ArrayBuffer;
   off: usize;
   len: usize;
-  values: number[] | null;
+  values: (readonly number[]) | null;
 }
 
 /**
@@ -20,7 +20,7 @@ export struct Layout {
  * `name`: `RangeError`s as in JS (V8's messages).
  */
 export function layout(
-  arg: number | ArrayBuffer | number[] | TypedArray,
+  arg: number | ArrayBuffer | (readonly number[]) | TypedArray,
   byteOffset: number,
   length: number | null | undefined,
   size: usize,

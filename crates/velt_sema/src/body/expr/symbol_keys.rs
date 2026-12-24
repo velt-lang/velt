@@ -239,7 +239,7 @@ impl FnCx<'_, '_> {
         let members = self.cx.union_members(sty).unwrap_or_else(|| vec![sty]);
         // The members a test narrowed the operand to (`typeof o === "object" && "k" in o`):
         // the others cannot be there, and are not asked about.
-        let live = self.narrowed_variants(&s);
+        let live = self.typed_variants(&s);
         let dead = |v: usize| live.as_ref().is_some_and(|vs| !vs.contains(&(v as u32)));
         let mut found = Vec::with_capacity(members.len());
         for (v, &m) in members.iter().enumerate() {
@@ -292,6 +292,9 @@ impl FnCx<'_, '_> {
                         _ if by_value => self.added_in(obj, key.name(), span),
                         Presence::No if added => self.added_in(obj, key.name(), span),
                         Presence::Optional(flag) => self.present_test(obj, key.name(), *flag, span),
+                        Presence::Entry if self.is_function_value(m) => {
+                            self.added_in(obj, key.name(), span)
+                        }
                         Presence::Entry => {
                             let lit = ast::Expr {
                                 id: ast::NodeId(u32::MAX),
@@ -350,6 +353,15 @@ impl FnCx<'_, '_> {
                 guard: None,
                 body,
             });
+        }
+        let named = matches!(key, InKey::Str(_)) && union.is_none();
+        if arms.is_empty() && named && self.may_keep_keys(sty) {
+            // An object converted from an `any` may have the key though its type lacks it. A
+            // union's members are told apart by the keys of their types alone.
+            let mut s = s;
+            crate::body::places::set_place_mode(&mut s, hir::UseMode::Borrow);
+            let k = self.str_lit(key.name(), span);
+            return self.intrinsic(hir::Intrinsic::KeptKey, vec![s, k], b, span);
         }
         if arms.len() < members.len() || arms.is_empty() {
             arms.push(hir::Arm {

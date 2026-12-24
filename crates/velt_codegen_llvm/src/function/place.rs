@@ -1,7 +1,7 @@
 //! Places: resolving locals + projections to memory locations, reading/writing them, and
 //! aggregate copies.
 
-use velt_vir::vir::{AggId, Place, Proj, Ty};
+use velt_vir::vir::{AggId, Operand, Place, Proj, Ty};
 
 use crate::tbaa::Access;
 
@@ -157,6 +157,23 @@ impl Emitter<'_> {
             }
             Loc::Unit => bail!("a unit place has no address"),
         }
+    }
+
+    /// Is `op` the count word of an object being counted up (`LocalDecl::counts_live`)?
+    pub(super) fn reads_live_count(&self, op: &Operand) -> bool {
+        matches!(op, Operand::Copy(p) if p.proj == [Proj::Deref(Ty::U64)]
+            && self.function.locals[p.local.0 as usize].counts_live)
+    }
+
+    /// Tells LLVM that the count `op` is not 0. Said of the value, which stays known when the
+    /// load is replaced by a count already in a register; a `!range` on the load goes with it.
+    pub(super) fn assume_live(&mut self, op: &Operand) -> CodegenResult<()> {
+        let (count, _) = self.scalar(op)?;
+        let live = self.inst(format_args!("icmp ne i64 {count}, 0"));
+        self.intrinsics
+            .need("declare void @llvm.assume(i1)".to_string());
+        self.line(format_args!("call void @llvm.assume(i1 {live})"));
+        Ok(())
     }
 
     pub(super) fn read(&mut self, loc: Loc) -> CodegenResult<Val> {

@@ -3,11 +3,15 @@
 //! `r["name"]`.
 
 use velt_common::Span;
-use velt_syntax::ast;
+use velt_syntax::ast::{self, ExprKind as E};
 
+use super::ctor_objects::call_ident;
+use super::object_builtins::strip_parens;
 use super::record_call::RecordKey;
-use crate::body::FnCx;
-use crate::hir::{self, TyId};
+use super::setters::synth;
+use crate::body::narrow::nothing_word;
+use crate::body::{FnCx, Want};
+use crate::hir::{self, Nothing, TyId};
 
 impl FnCx<'_, '_> {
     /// `r[k]` of an open record (`record_reads`) where a type that holds no `undefined` is
@@ -27,8 +31,129 @@ impl FnCx<'_, '_> {
             return Err(h);
         }
         let span = h.span;
-        let msg = "TypeError: the record has no value at this key";
+        let h = match self.key_read_present(h, None, span) {
+            Ok(h) => return Ok(h),
+            Err(h) => h,
+        };
+        let msg = super::record_present::NO_VALUE;
         Ok(self.checked_present(h, msg, Some(exp), true, span))
+    }
+
+    /// The value `h` as an `exp`, where every other conversion failed: a conditional that reads
+    /// an open record (`lazy_reads`), a local declared from one, or the read of a record whose
+    /// values may be `null`. Its `undefined` stops the program, a `null` stays.
+    pub(super) fn lazy_value_as(
+        &mut self,
+        h: hir::Expr,
+        exp: TyId,
+    ) -> Result<hir::Expr, hir::Expr> {
+        let takes = |s: &mut Self, v: TyId| v == exp || s.cx.form_assignable(v, exp);
+        let Some(v) = self.lazy_value(&h).filter(|&v| takes(self, v)) else {
+            return Err(h);
+        };
+        let (read, span) = (h.clone(), h.span);
+        let h = match self.trusted_value(&h).is_some() && v == exp {
+            true => match self.key_read_present(h, None, span) {
+                Ok(h) => return Ok(h),
+                Err(h) => h,
+            },
+            false => h,
+        };
+        let value = self.with_temp("<read>", h, span, span, |s, t| {
+            let test = synth(
+                E::Binary {
+                    op: ast::BinaryOp::StrictEq,
+                    lhs: Box::new(t.clone()),
+                    rhs: Box::new(synth(E::Lit(ast::Lit::Undefined), span)),
+                },
+                span,
+            );
+            let msg = super::record_present::NO_VALUE;
+            let msg = synth(E::Lit(ast::Lit::Str(msg.into())), span);
+            let or_null = synth(
+                E::Binary {
+                    op: ast::BinaryOp::Nullish,
+                    lhs: Box::new(t.clone()),
+                    rhs: Box::new(synth(E::Lit(ast::Lit::Null), span)),
+                },
+                span,
+            );
+            let value = synth(
+                E::Cond {
+                    cond: Box::new(test),
+                    then: Box::new(call_ident("panic", vec![msg], span)),
+                    els: Box::new(or_null),
+                },
+                span,
+            );
+            s.expr(&value, Some(v), Want::Move)
+        });
+        match v == exp {
+            true => Ok(value),
+            false => self.try_coerce(value, exp).map_err(|_| read),
+        }
+    }
+
+    /// The type without `undefined` that TypeScript gives `h`, a `T | undefined` (above).
+    pub(super) fn lazy_value(&self, h: &hir::Expr) -> Option<TyId> {
+        let lazy = self.f.lazy_reads.get(&h.span);
+        let nullable = |v: &&TyId| self.cx.ty.nothing_of(**v) == Some(Nothing::Null);
+        let v = *lazy.or_else(|| self.f.record_reads.get(&h.span).filter(nullable))?;
+        let core = |t: TyId| self.cx.ty.core(t).unwrap_or(t);
+        self.trusted_value(h).or_else(|| {
+            let both = self.cx.ty.nothing_of(h.ty) == Some(Nothing::Both);
+            (both && nullable(&&v) && core(h.ty) == core(v)).then_some(v)
+        })
+    }
+
+    /// Does the conditional of these arms read an open record, and hold an `undefined` for no
+    /// other reason?
+    pub(super) fn lazy_arms(&self, arms: [(&hir::Expr, &ast::Expr); 2]) -> bool {
+        let read = |h| self.trusted_value(h).or(self.lazy_value(h)).is_some();
+        let undefined = |(h, e): (&hir::Expr, &ast::Expr)| {
+            // A written `null` has the type of the other arm.
+            nothing_word(strip_parens(e)) != Some("null")
+                && (self.cx.ty.nothing_of(h.ty)).is_some_and(|n| Nothing::Undefined.within(n))
+        };
+        arms.iter().any(|(h, _)| read(h))
+            && arms.iter().all(|&(h, e)| read(h) || !undefined((h, e)))
+    }
+
+    /// Notes the conditional at `span` of type `ty`, whose arms are `lazy_arms`.
+    pub(super) fn note_lazy_read(&mut self, span: Span, ty: TyId) {
+        let core = self.cx.ty.core(ty).unwrap_or(ty);
+        let v = match self.cx.ty.nothing_of(ty) {
+            Some(Nothing::Undefined) => core,
+            Some(Nothing::Both) => self.cx.ty.option_of(core, Nothing::Null),
+            _ => return,
+        };
+        if self.cx.dynamic(core).is_none() {
+            self.f.lazy_reads.insert(span, v);
+        }
+    }
+
+    /// Notes the conditional at `span` as a read by an asserted key when one of its `arms` is.
+    pub(super) fn note_lazy_key(&mut self, arms: [&hir::Expr; 2], span: Span) {
+        let of = arms
+            .iter()
+            .find_map(|h| self.f.key_reads.get(&h.span))
+            .cloned();
+        if let Some(of) = of {
+            self.f.key_reads.insert(span, of);
+        }
+    }
+
+    /// The type of `c ? r[k] : null` where `r` holds no `null`: the read's, with both nothings.
+    pub(super) fn lazy_or_null(&mut self, t: &hir::Expr, f: &hir::Expr) -> Option<TyId> {
+        let null = |s: &Self, h: &hir::Expr| s.cx.ty.nothing_of(h.ty) == Some(Nothing::Null);
+        let read = |s: &Self, h: &hir::Expr| s.trusted_value(h);
+        let (v, other) = match (read(self, t), read(self, f)) {
+            (Some(v), None) if null(self, f) => (v, f.ty),
+            (None, Some(v)) if null(self, t) => (v, t.ty),
+            _ => return None,
+        };
+        let core = self.cx.ty.core(other).unwrap_or(other);
+        (core == v || core == self.cx.ty.never).then(|| self.cx.ty.option_of(v, Nothing::Both))
     }
 
     /// `obj.name` of a record (`obj` checked).
@@ -90,6 +215,9 @@ impl FnCx<'_, '_> {
         let Some(view) = hint.filter(|t| self.cx.record_view(*t).is_some()) else {
             return self.record_literal(d, k, v, props, span);
         };
+        // Members whose type the call still infers (`value({ v: "s" })` for an `O<T>`): what the
+        // literal gives them.
+        let mut given: Vec<(String, TyId)> = vec![];
         let pre = props
             .iter()
             .map(|p| {
@@ -102,6 +230,11 @@ impl FnCx<'_, '_> {
                     return None;
                 }
                 let m = self.cx.record_view_member(view, &name.name)?;
+                if self.cx.ty.has_error(m) {
+                    let h = self.prop_value(name, value, Some(m), true);
+                    given.push((name.name.clone(), self.cx.widened(h.ty)));
+                    return Some(self.coerce(h, v));
+                }
                 let h = self.prop_value(name, value, Some(m), true);
                 let errors = self.cx.diags.len();
                 let h = self.coerce(h, m);
@@ -113,7 +246,31 @@ impl FnCx<'_, '_> {
             })
             .collect();
         self.record_view_missing(view, props, span);
-        self.record_literal_with(d, k, v, props, pre, span)
+        let mut h = self.record_literal_with(d, k, v, props, pre, span);
+        if !given.is_empty() {
+            h.ty = self.view_given(view, &given, span).unwrap_or(h.ty);
+        }
+        h
+    }
+
+    /// Record view `view` with the types a literal `given` its members, from which a call infers
+    /// the type parameters of the ones not known yet.
+    fn view_given(&mut self, view: TyId, given: &[(String, TyId)], span: Span) -> Option<TyId> {
+        let (base, tag) = self.cx.record_view(view)?;
+        let hir::TyKind::Adt(d, args) = self.cx.ty.kind(tag).clone() else {
+            return None;
+        };
+        let mut fields: Vec<crate::anon::ShapeField> =
+            (self.cx.adt(d)?.fields.iter().map(crate::anon::shape_field)).collect();
+        for f in &mut fields {
+            let known = given.iter().find(|(n, _)| *n == f.name);
+            f.ty = match known {
+                Some((_, t)) => *t,
+                None => self.cx.subst(f.ty, &args),
+            };
+        }
+        let tag = self.cx.anon_type_with(&fields, self.module);
+        Some(self.cx.record_view_type(base, tag, self.module, span))
     }
 
     /// Reports each required named member of record view `view` that literal `props` leaves

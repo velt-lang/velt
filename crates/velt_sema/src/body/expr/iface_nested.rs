@@ -530,8 +530,13 @@ impl FnCx<'_, '_> {
             all: !is_pure_value(value) || !pure_indexes(t) || !fixed_indexes(t),
             own: true,
         };
-        let t = self.bind_narrowed_object(t.clone(), value, &mut stmts);
-        let t = self.bind_replaceable(t, value, &mut stmts);
+        let t = match super::assign_start::reassigns_root(t, value) {
+            true => self.bind_start(t, &mut stmts),
+            false => {
+                let t = self.bind_narrowed_object(t.clone(), value, &mut stmts);
+                self.bind_replaceable(t, value, &mut stmts)
+            }
+        };
         let t = self.hoist(&t, true, h, &mut stmts);
         let (a, valued) = self.assign_as(op, &t, value, true, span);
         let (unit, ty) = (self.cx.ty.unit, a.ty);
@@ -544,7 +549,7 @@ impl FnCx<'_, '_> {
             let v = self.payload_expr(&read, None, Want::Borrow);
             self.cx.diags.truncate(mark);
             // `(xs[i] ??= 1)` is the present value, as for a variable.
-            let v = self.nullish_assigned_read(op, &a, v, span);
+            let v = self.nullish_assigned_read(op, &a, v, value, span);
             stmts.push(stmt(hir::StmtKind::Expr(a), span));
             v
         };

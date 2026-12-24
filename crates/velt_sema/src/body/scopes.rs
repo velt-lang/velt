@@ -1,41 +1,31 @@
-//! What a function body being checked is in: its scopes, its loops and `switch`es, the variables a
-//! closure captured and the promise an async function returns.
+//! What a function body being checked is in: its scopes (its loops are in `loop_facts`), the
+//! variables a closure captured and the promise an async function returns.
 
 use rustc_hash::FxHashMap;
 
 use velt_common::Span;
 
-use crate::hir::{self, LocalId, TyId};
+use super::narrow::literal_facts::Known;
+use crate::hir::{self, LocalId};
 
-/// An enclosing loop or `switch` (a `break` target).
-#[derive(Clone)]
-pub(crate) struct LoopCx {
-    pub label: Option<String>,
-    pub has_continue: bool,
-    /// A `switch` (`break` exits it; `continue` skips it and targets the loop around it).
-    pub is_switch: bool,
-    /// Some `break` targets this entry.
-    pub has_break: bool,
-    /// A `continue` from inside a `switch` targets this loop: its HIR loop needs a label.
-    pub needs_label: bool,
-    /// Label given to the HIR loop when the source has none but one is needed.
-    pub synth_label: String,
-    /// The number of scopes open where the entry starts.
-    pub depth: usize,
-    /// For a `switch`: the narrowing state at each `break` that leaves it, folded into the
-    /// scopes open at the `switch` (`switch::case_bodies` joins them).
-    pub break_states: Vec<super::locals::NarrowState>,
-    /// What is known at each `continue` of the loop, where that is asked (`for_start`).
-    pub continue_states: Option<Vec<super::locals::NarrowState>>,
+/// One value a local is known not to hold ([`Scope::excluded`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Excluded {
+    Nothing(crate::hir::Nothing),
+    Bool(bool),
 }
 
-impl LoopCx {
-    /// The label of the HIR loop built for this entry.
-    pub fn hir_label(&self) -> Option<String> {
-        match &self.label {
-            Some(l) => Some(l.clone()),
-            None if self.needs_label || self.is_switch => Some(self.synth_label.clone()),
-            None => None,
+impl Excluded {
+    /// Does a null check that holds say so too?
+    pub(crate) fn by_non_null(self) -> bool {
+        matches!(self, Excluded::Nothing(_))
+    }
+
+    /// The fact that `l` is not this.
+    pub(crate) fn fact(self, l: LocalId) -> super::narrow::Fact {
+        match self {
+            Excluded::Nothing(n) => super::narrow::Fact::Excludes(l, n),
+            Excluded::Bool(b) => super::narrow::Fact::NotBool(l, b),
         }
     }
 }
@@ -45,12 +35,13 @@ pub(crate) struct Scope {
     pub names: FxHashMap<String, LocalId>,
     /// Option locals narrowed to their payload inside this scope.
     pub narrowed: Vec<LocalId>,
-    /// `T | null | undefined` locals known not to hold this nothing inside this scope.
-    pub excluded: Vec<(LocalId, crate::hir::Nothing)>,
+    /// `T | null | undefined` locals known not to hold this nothing inside this scope, and union
+    /// locals known not to be `true`, or not `false`.
+    pub excluded: Vec<(LocalId, Excluded)>,
     /// Union locals narrowed to some of their variants inside this scope (see `narrow::Fact`).
     pub members: Vec<(LocalId, Vec<u32>)>,
-    /// Class (or interface) locals known by `instanceof` to hold this subclass inside this scope.
-    pub classes: Vec<(LocalId, TyId)>,
+    /// Locals known to be of a subclass (`instanceof`), or one of some literals (`literal_facts`).
+    pub classes: Vec<(LocalId, Known)>,
     /// Union locals that hold the member they are narrowed to because it was assigned to them
     /// (never a view, `crate::union_views`).
     pub held: Vec<LocalId>,
@@ -61,6 +52,38 @@ pub(crate) struct Scope {
     pub hi: u32,
 }
 
+impl super::FnCx<'_, '_> {
+    /// Is `T | null | undefined` local `l` known not to hold nothing `n` here?
+    pub fn excludes(&self, l: LocalId, n: crate::hir::Nothing) -> bool {
+        let n = (l, Excluded::Nothing(n));
+        self.f.scopes.iter().any(|s| s.excluded.contains(&n))
+    }
+
+    /// Is union local `l` known not to be `b` here?
+    pub fn not_bool(&self, l: LocalId, b: bool) -> bool {
+        let b = (l, Excluded::Bool(b));
+        self.f.scopes.iter().any(|s| s.excluded.contains(&b))
+    }
+
+    /// The members of the union local `l` that aren't `boolean`.
+    fn members_but_bool(&mut self, l: LocalId) -> Option<Vec<u32>> {
+        let ty = self.local_ty(l);
+        let members = (self.cx).union_members(self.cx.ty.core(ty).unwrap_or(ty))?;
+        let rest = (0..).zip(&members).filter(|(_, m)| **m != self.cx.ty.bool_);
+        Some(rest.map(|(i, _)| i).collect())
+    }
+
+    /// Assume that union local `l` is not `b`: with the other one ruled out too, it holds no
+    /// `boolean`.
+    pub(super) fn exclude_bool(&mut self, l: LocalId, b: bool) {
+        let both = self.not_bool(l, !b);
+        self.innermost_scope().excluded.push((l, Excluded::Bool(b)));
+        if let (true, Some(vs)) = (both, self.members_but_bool(l)) {
+            self.narrow(&super::narrow::Fact::Members(l, vs));
+        }
+    }
+}
+
 /// A captured variable of a closure frame.
 #[derive(Clone)]
 pub(crate) struct CaptureCx {
@@ -69,6 +92,8 @@ pub(crate) struct CaptureCx {
     pub mutated: bool,
     /// Where the closure first mutates it (for async closures, where that is an error).
     pub mutated_at: Option<Span>,
+    /// The variable itself is given a value, not only a part of what it holds.
+    pub replaced: bool,
     /// The variable was narrowed where the closure was created, and the closure body starts
     /// from that narrowing (so the body must not assign it).
     pub narrowed: bool,

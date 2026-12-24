@@ -2,6 +2,7 @@
 
 use velt_syntax::ast;
 
+use super::chain_eq_facts::without_optional;
 use super::narrow::Fact;
 use super::FnCx;
 
@@ -70,7 +71,7 @@ impl FnCx<'_, '_> {
 
     /// Facts of a truthy optional chain that goes on after its `?.` (`if (c?.m.has(k))`,
     /// `if (o?.f())`): it did not stop there, so the object of each `?.` is not null.
-    pub(super) fn chain_facts(&mut self, e: &ast::Expr) -> Vec<Fact> {
+    pub(crate) fn chain_facts(&mut self, e: &ast::Expr) -> Vec<Fact> {
         let mut facts = vec![];
         let mut cur = e;
         loop {
@@ -87,7 +88,8 @@ impl FnCx<'_, '_> {
                 _ => break,
             };
             if optional {
-                facts.extend(self.truthy_facts(object));
+                // Of `a?.b?.c`: `a.b` and `a`.
+                facts.extend(self.truthy_facts(&without_optional(object)));
             }
             cur = object;
         }

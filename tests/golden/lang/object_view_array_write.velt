@@ -1,5 +1,5 @@
-// An array cast to an array of a view's type makes no views of its elements: a write into one
-// goes back into the array, which can't hold it, as without the view (#4709).
+// An array cast to an array of a view's type makes views of its elements: a write into one is a
+// write into the array's object (#4709, #5879).
 const p = { x: 1, y: "a" };
 const one = p as unknown as { x: number };
 one.x = 6;
@@ -7,4 +7,4 @@ const arr = [{ x: 1, y: "b" }, { x: 2, y: "c" }];
 const views = arr as unknown as { x: number }[];
 console.log(p.x, arr[1].x, views[1].x);
 views[1].x = 9;
-console.log("not reached");
+console.log(arr[1].x, arr[1].y, views[1].x, arr[0].x);

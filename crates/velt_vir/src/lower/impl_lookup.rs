@@ -80,6 +80,12 @@ impl super::Cx<'_> {
         iargs: Option<&[TyId]>,
         ty: TyId,
     ) -> Option<Fit> {
+        crate::lower::record::answer("ext_impl", (iface, iargs, ty), || {
+            self.find_ext_impl_for(iface, iargs, ty)
+        })
+    }
+
+    fn find_ext_impl_for(&mut self, iface: DefId, iargs: Option<&[TyId]>, ty: TyId) -> Option<Fit> {
         let key: MemoKey = (iface, iargs.map(<[TyId]>::to_vec), ty);
         if let Some(found) = self.ext_memo.get(&key) {
             return found.clone();

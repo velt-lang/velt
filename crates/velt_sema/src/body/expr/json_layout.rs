@@ -16,7 +16,7 @@ use crate::ctx::{Ctx, Item};
 use crate::hir::{self, Callee, ExprKind as H, TyId, TyKind};
 
 impl FnCx<'_, '_> {
-    /// `JSON.stringify(value, replacer, space?)` on the prelude's `JSON`, or the error for
+    /// `JSON.stringify(value, replacer, space?)` on the prelude's `JSON`, or
     /// `JSON.parse(text, reviver)` (`json_parse_reviver`); `None` for any other call.
     pub(super) fn json_stringify_layout(
         &mut self,
@@ -50,7 +50,7 @@ impl FnCx<'_, '_> {
             return None;
         }
         if prop.name == "parse" {
-            return self.json_parse_reviver(&args[1], span);
+            return self.json_parse_reviver(type_args, args, span);
         }
         if args.len() > 3 {
             self.arg_count_error("`JSON.stringify`", 1, 3, args.len(), span);
@@ -58,6 +58,7 @@ impl FnCx<'_, '_> {
             return Some(self.error_expr(span));
         }
         let text = self.call(callee, type_args, &args[..1], false, None, span);
+        let text = self.json_tried_call(text, &args[0], span);
         let replacer = self.json_replacer_fn(&args[1]);
         let space = match args.get(2) {
             Some(a) => self.json_space(a),
@@ -77,6 +78,54 @@ impl FnCx<'_, '_> {
             || walk == ix::json_stringify_this_spaced;
         let walk = (&HOOKS[walk], replaced);
         Some(self.json_spaced_call(text, walk, extra, space, span))
+    }
+
+    /// `JSON.stringify(x)`, checked as `call`, as `json_spaced_call` takes it. Inside a remembered
+    /// trial it is a placeholder of its type (`json_literal_iface`): a call of a placeholder of
+    /// `x`'s type then, which the trial drops, so that what the walk throws is still noted (#6149).
+    fn json_tried_call(&mut self, call: hir::Expr, x: &ast::Expr, span: Span) -> hir::Expr {
+        if self.memo_trials == 0 || matches!(call.kind, H::Call { .. }) {
+            return call;
+        }
+        let Some(d) = self.cx.hook_fn(&HOOKS[ix::json_stringify_spaced], span) else {
+            return self.error_expr(span);
+        };
+        let Some(t) = self.remembered_type(x) else {
+            return self.error_expr(span);
+        };
+        let mut value = self.error_expr(x.span);
+        value.ty = t;
+        let kind = H::Call {
+            callee: Callee::Def(d, vec![t]),
+            args: vec![value],
+        };
+        self.mk(kind, call.ty, span)
+    }
+
+    /// The parts of a literal that a call only writes: the value of `JSON.stringify({ v })`, the
+    /// elements of `[a, b].join()` (`mark_shown`).
+    pub(super) fn mark_written_parts(&mut self, callee: &ast::Expr, args: &[ast::Expr]) {
+        let ast::ExprKind::Member { object, prop, .. } = &callee.kind else {
+            return;
+        };
+        let written = match (&object.kind, prop.name.as_str()) {
+            (ast::ExprKind::Array(_), "join") => Some(&**object),
+            (ast::ExprKind::Ident(o), "stringify") if o.name == "JSON" => {
+                args.first().filter(|_| self.is_prelude_json(o))
+            }
+            _ => None,
+        };
+        let literal = |e: &&ast::Expr| {
+            matches!(
+                super::object_builtins::strip_parens(e).kind,
+                ast::ExprKind::Array(_) | ast::ExprKind::Object(_)
+            )
+        };
+        if let Some(e) = written.filter(literal) {
+            if self.has_breakable_narrowing() {
+                self.mark_shown(e);
+            }
+        }
     }
 
     /// Whether `o` (written `JSON` or `globalThis.JSON`'s spelling) names the prelude's `JSON` here.

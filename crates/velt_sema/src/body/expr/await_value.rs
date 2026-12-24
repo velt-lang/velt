@@ -36,6 +36,11 @@ impl FnCx<'_, '_> {
         let Some(defs) = self.cx.any else {
             return h;
         };
+        // The result of an overloaded function's call remembers what awaiting its first signature's
+        // gives.
+        let first = self.cx.ty.overload_first(h.ty);
+        let first = first.map(|t| self.cx.ty.promise_payload(t).unwrap_or(t));
+        let overloaded = self.is_overload_any(&h, span);
         let unknown = self.cx.ty.intern(TyKind::Dyn(defs.unknown, vec![]));
         let x = match self.coerce_dynamic(h, unknown, false) {
             Ok(x) | Err(x) => x,
@@ -56,6 +61,16 @@ impl FnCx<'_, '_> {
             }
             _ => v,
         };
+        let v = match first {
+            Some(t) if d == Dynamic::Any => {
+                let ty = self.any_or_first(v.ty, t);
+                hir::Expr { ty, ..v }
+            }
+            _ => v,
+        };
+        if overloaded {
+            self.note_overload_value(v.span);
+        }
         let vty = v.ty;
         let stmts = vec![
             hir::Stmt {

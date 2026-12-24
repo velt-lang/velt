@@ -132,7 +132,9 @@ impl FnCx<'_, '_> {
         fields.retain(|f| !taken.contains(&f.name));
         let rest_ty = self.cx.anon_type_with(&fields, self.module);
         let copy = mk(E::Object(vec![ast::ObjectProp::Spread(tmp.clone())]), span);
+        self.rest_taken = taken.to_vec();
         let init = self.expr_coerce(&copy, rest_ty, Want::Move);
+        self.rest_taken.clear();
         self.declare_rest(kind, rest, rest_ty, Some(init), out);
     }
 

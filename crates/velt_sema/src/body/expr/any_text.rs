@@ -24,6 +24,7 @@ use velt_syntax::ast;
 use super::setters::synth;
 use crate::body::places::set_place_mode;
 use crate::body::{FnCx, Want};
+use crate::defs::{BodyState, RetSource};
 use crate::hir::{self, Callee, DefId, ExprKind as H, Intrinsic, TyId, TyKind, UseMode};
 use crate::hook_calls::{self as hooks, ty, Arg, Call, Form, HookTy};
 
@@ -133,7 +134,7 @@ impl Hint {
 
 /// The prelude functions whose `String(x)` of an `any` is the dynamic text (std code otherwise
 /// writes an `any` as `console.log` prints it).
-const TEXT_FNS: [&str; 6] = [
+pub(crate) const TEXT_FNS: [&str; 6] = [
     velt_common::std_hook!(any_text),
     velt_common::std_hook!(any_string),
     velt_common::std_hook!(any_concat_text),
@@ -471,7 +472,14 @@ impl FnCx<'_, '_> {
             true => 0,
             false => f.params.len(),
         };
-        Some((f.ret, arity))
+        // Written without a return type, it is what the body returns: checked now, unless this
+        // is that body (`valueOf() { return "" + this.next; }`), whose result is not known yet.
+        let (known, at) = (matches!(f.ret_source, RetSource::Known), f.name_span);
+        let ret = match known || f.state == BodyState::InProgress {
+            true => f.ret,
+            false => crate::body::returns::ret_of(self.cx, m.def, at),
+        };
+        Some((ret, arity))
     }
 
     /// `String(x)` of an `x` whose type is a type parameter `T` (issue #1462):

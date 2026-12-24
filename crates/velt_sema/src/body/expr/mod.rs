@@ -7,14 +7,17 @@ mod accessor_rmw;
 mod added_props;
 mod any_apply;
 mod any_hints;
+mod any_key_write;
 pub(crate) mod any_nested_unions;
 mod any_prim;
 mod any_promise_cast;
 mod any_promise_members;
 mod any_record_cast;
-mod any_text;
+pub(crate) mod any_text;
 mod arg_order;
 mod args;
+mod args_rounds;
+mod array_arg_infer;
 mod array_callback_arg;
 mod array_ctor;
 mod array_elems;
@@ -30,11 +33,12 @@ mod assign_effects;
 mod assign_local;
 pub(crate) mod assign_paths;
 mod assign_pattern;
+mod assign_start;
 mod async_defaults;
 mod atomic;
 mod bigint_call;
 mod bound_values;
-mod catch_any;
+pub(crate) mod catch_any;
 pub(crate) mod catch_kept;
 pub(super) mod concat_hint;
 mod left_out_slots;
@@ -46,6 +50,8 @@ mod raw_memory;
 mod readonly_array_cast;
 pub(crate) mod readonly_nested;
 mod record_widen;
+mod rethrow;
+mod surrounded_defaults;
 mod thread_local;
 pub(crate) use assign_pattern::REPORTED;
 mod attempt;
@@ -56,11 +62,13 @@ mod c_function;
 mod c_varargs;
 mod call;
 mod call_apply;
+mod call_signature;
 mod callables;
 mod callback;
 mod callback_sig;
 mod callback_wrap;
 mod cast_errors;
+mod cast_literal;
 mod cast_member;
 mod cast_member_held;
 mod cast_null;
@@ -82,6 +90,8 @@ mod console_format_value;
 mod constraints;
 mod construct;
 mod conversions;
+pub(crate) mod converted_params;
+pub(crate) mod converted_results;
 mod ctor_any;
 mod ctor_any_fits;
 pub(crate) mod ctor_locals;
@@ -97,10 +107,12 @@ mod division;
 mod dom_globals;
 mod dom_values;
 pub(crate) mod downcast;
+pub(crate) use differing_objects::{is_object_literal, ObjectElems};
 mod dynamic;
 mod dynamic_arith;
 mod dynamic_compare;
 mod dynamic_concat;
+mod dynamic_delete;
 mod dynamic_discriminants;
 mod dynamic_enum;
 mod dynamic_fill;
@@ -112,12 +124,15 @@ mod dynamic_narrow;
 mod dynamic_optional;
 mod dynamic_relational;
 mod dynamic_rmw;
+mod dynamic_same_fn;
 mod dynamic_whole;
 mod dynamic_write;
 mod dynamic_write_views;
 mod elem_from_any;
 mod element_store;
 mod element_value;
+mod empty_element;
+mod enum_values;
 mod env_globals;
 mod generic_dynamic;
 mod identity_eq;
@@ -126,12 +141,15 @@ mod native_callback;
 mod native_handle_args;
 mod overload_set_casts;
 mod overload_sets;
+mod plain_try;
 mod proxy_getters;
+mod shared_props;
 mod static_call;
 mod storage_floats;
 mod to_primitive_text;
 pub(crate) use dynamic_arith::TAG_NUMBER;
 pub(crate) use env_globals::NODE_GLOBALS;
+pub(crate) use overload_any::OverloadAny;
 pub(crate) use primitive_statics::primitive_this;
 pub(crate) use printable::note_printable;
 mod array_view_cast;
@@ -147,7 +165,9 @@ mod errors;
 mod eval_effects;
 mod fn_array;
 mod fn_bind;
+mod fn_bounds;
 mod fn_casts;
+mod fn_keys;
 mod fn_refs;
 mod fn_shape;
 mod fn_union_call;
@@ -161,11 +181,14 @@ mod gen_value;
 mod generator_widen;
 pub(crate) use dynamic_fn_throws::DynFnState;
 mod generic_conversions;
+pub(crate) mod generic_instance;
 mod generic_member;
 mod generic_spread;
 mod generic_values;
+mod getter_only;
 mod guard_callback;
 mod hand_back;
+mod held_order;
 mod hidden_nothings;
 mod hoist;
 mod hook_call;
@@ -202,8 +225,11 @@ mod json_callbacks;
 mod json_layout;
 pub(crate) mod jsx;
 mod kept_casts;
+mod key_casts;
+mod key_consts;
 mod key_index;
 mod key_order_sites;
+mod key_tests;
 mod late_let_update;
 mod lit;
 mod literal_iface;
@@ -222,7 +248,9 @@ mod literal_union_compare;
 mod logical_stmt;
 mod logical_write;
 mod matching;
+mod math_f32;
 mod math_minmax;
+mod maybe_promise;
 mod maybe_undefined;
 pub(crate) mod member;
 mod member_cast;
@@ -237,6 +265,7 @@ mod mixed_array;
 mod names;
 mod namespaces;
 mod narrowing_casts;
+mod nested_member;
 mod never_fns;
 mod never_null;
 mod never_operand;
@@ -248,6 +277,7 @@ mod numbers;
 mod object;
 mod object_arg_infer;
 mod object_assign;
+mod object_assign_new;
 mod object_assign_order;
 pub(crate) mod object_builtins;
 mod object_copy;
@@ -259,6 +289,7 @@ mod object_own;
 mod object_prototypes;
 mod object_test;
 mod object_text;
+mod object_values;
 mod object_view_cast;
 mod operator_assign;
 mod operator_bigint;
@@ -268,9 +299,13 @@ mod ops;
 mod optional_chain;
 mod optional_fn_call;
 mod ordering;
+mod overload_any;
 mod overload_arg;
 mod overload_call;
+mod overload_parts;
 mod param_member;
+mod param_present;
+mod param_promise;
 mod per_use;
 mod primitive_statics;
 mod printable;
@@ -288,6 +323,7 @@ mod proxy_call;
 mod proxy_field_errors;
 pub(crate) mod proxy_method_values;
 mod proxy_record_errors;
+mod proxy_refusals;
 mod proxy_trap_adapt;
 mod push_held;
 mod push_items;
@@ -305,11 +341,15 @@ mod record_view_cast;
 mod regex_args;
 mod regex_overrides;
 mod regexp_match_reads;
+mod rejecting_objects;
+mod replacer_rest;
 mod rest_forms;
 mod rest_param_tuple;
 mod rest_shapes;
 mod rest_tuple;
 mod rest_wrappers;
+mod run_time_accessors;
+mod sentinel;
 mod setters;
 mod signature_part;
 mod signature_slots;
@@ -321,11 +361,16 @@ mod spread;
 mod spread_args;
 mod spread_array;
 mod spread_cond;
+mod spread_lost;
 mod spread_optional;
 mod spread_param;
 mod spread_posts;
+mod spread_proxy;
 mod spread_reads;
+mod spread_symbols;
 pub(crate) mod static_copy;
+pub(super) mod str_index;
+pub(super) mod str_index_uses;
 mod struct_lit_removed;
 mod structured_clone;
 mod supers;
@@ -348,6 +393,7 @@ pub(crate) mod trial_frames;
 pub(super) mod trial_memo;
 mod truthiness;
 mod truthiness_errors;
+mod tuple_reads;
 mod tuple_rest_lit;
 mod tuple_rest_reads;
 mod tuple_text;
@@ -360,6 +406,7 @@ mod union_coerce;
 mod union_compound;
 mod union_context;
 mod union_iface;
+mod union_ordering;
 mod union_text;
 mod union_view;
 mod union_write;
@@ -369,6 +416,7 @@ pub(crate) mod virtual_defaults;
 mod void_results;
 mod widen_fresh;
 pub(crate) mod widening_consts;
+mod written_literals;
 mod written_order;
 
 use velt_common::Span;
@@ -383,6 +431,8 @@ pub(crate) use call_apply::{is_member_read, read_root};
 pub(crate) use callables::{callable_writes, PendingWrites};
 pub(crate) use cast_member::{is_cast_member, CastTest};
 pub(crate) use kept_casts::{tested_init_cast, KeptCast};
+pub(crate) use key_tests::decide as key_reads_decide;
+pub use key_tests::{KeyBodies, KeyBody, KeyUse};
 pub(crate) use native_handle_args::CCall;
 pub(crate) use optional_chain::in_optional_chain;
 
@@ -407,6 +457,18 @@ impl FnCx<'_, '_> {
         self.coerce(h, exp)
     }
 
+    /// [`Self::expr_coerce`] of the first value of a variable of type `exp`, which narrows it.
+    pub(crate) fn initial_value(&mut self, e: &ast::Expr, exp: TyId) -> hir::Expr {
+        // (`adapted_fn_value` and `or_cast_null` have no call of an overloaded function.)
+        let call = matches!(e.kind, ast::ExprKind::Call { .. } | ast::ExprKind::Await(_));
+        if !call || !self.narrows_when_stored(exp) {
+            return self.expr_coerce(e, exp, Want::Move);
+        }
+        let h = self.expr(e, Some(exp), Want::Move);
+        let h = self.stored_overload(h, exp);
+        self.coerce(h, exp)
+    }
+
     fn unsupported_expr(&mut self, what: &str, span: Span) -> hir::Expr {
         self.cx.err(format!("{what} are not supported yet"), span);
         self.error_expr(span)
@@ -423,7 +485,9 @@ impl FnCx<'_, '_> {
         // The standard library's own code has no such `any` (`any_fallback`).
         let node =
             (!self.any_uses.off).then(|| self.any_node(e.span, any_fallback::always_converted(e)));
-        let h = self.expr_kind(e, exp, want);
+        let h = self.with_json_value(e, |s| s.expr_kind(e, exp, want));
+        let h = self.missing_in_call(e, h);
+        let h = self.missing_json(e, h);
         let made = node.map(|node| self.any_node_end(e.span, node));
         // A value typed by error-set variables (a rejection reason): its set must be known
         // (`throws::var_known`).
@@ -434,6 +498,8 @@ impl FnCx<'_, '_> {
         let h = self.with_lets(temps, h);
         // `s.add(x)`: the receiver it hands back, read as `want` says (`hand_back`).
         let h = self.hand_back_want(h, want);
+        // An `f32` that the body joins with a number (`number_reads`).
+        let h = self.read_as_number(h, e.span);
         // An integer from the standard library is a number in user code (`numbers`).
         let h = self.std_number(h);
         // An `any | null` (a generic `T | undefined` with `T = any`: `Map.get`, `find`, an
@@ -441,11 +507,16 @@ impl FnCx<'_, '_> {
         let h = self.collapse_dynamic_option(h);
         // A generic union holding `null` / `undefined` through a member, in its written form.
         let h = self.flatten_hidden_nothings(h);
+        // A string a test found to be an enum's member, where one is wanted (`enum_values`).
+        let h = self.tested_enum(e, h, exp);
         // The operand of a reflective operation sees a class instance brand's class.
         let h = match !self.instance_args.is_empty() && self.instance_args.contains(&e.id) {
             true => self.unbrand_instance(h),
             false => h,
         };
+        let h = self.shown_value(h, e.span);
+        let h = self.void_read(h, exp, want);
+        self.note_key_alternative(e, &h);
         if self.logical_lhs.last() == Some(&e.span) {
             self.logical_lhs_tys.insert(e.span, h.ty);
         }
@@ -468,6 +539,7 @@ impl FnCx<'_, '_> {
         use ast::ExprKind as A;
         let span = e.span;
         self.keep_tested_casts(e);
+        self.note_key_uses(e, exp);
         if let Some(h) = self.literal_typed(e, exp) {
             return h;
         }
@@ -583,7 +655,7 @@ impl FnCx<'_, '_> {
                 Some(h) => h,
                 None => match self.deferred_assign(args, exp, span) {
                     Some(h) => h,
-                    None => self.object_assign_call(type_args, args, want, span),
+                    None => self.object_assign_value(type_args, args, (exp, want), span),
                 },
             },
             A::Call { callee, args, .. } if this_type::is_this_satisfies(callee, args) => {
@@ -608,12 +680,26 @@ impl FnCx<'_, '_> {
                 self.predicate_checked(call, span)
             }
             A::New { class, args } => {
+                let outer = self.note_never_args(args);
                 let h = self.new_expr(class, args, exp, span);
+                self.f.never_args = outer;
                 // Keys holding an overload set would compare by identity (`overload_sets.rs`).
                 match self.reject_set_keys(h.ty, span) {
                     true => self.error_expr(span),
                     false => h,
                 }
+            }
+            // `x as never` and `x!` of a parameter declared `never` (never_params.rs).
+            A::Cast { expr, .. } | A::NonNull(expr) if self.is_never_param(e) => {
+                self.expr(expr, None, want)
+            }
+            A::Member { object, prop, .. } if self.is_never_param(object) => {
+                self.never_member(&prop.name, prop.span)
+            }
+            A::Index { object, index, .. } if self.is_never_param(object) => {
+                self.cx
+                    .err("a value of type `never` has no elements", index.span);
+                self.error_expr(span)
             }
             A::Member {
                 object,
@@ -623,7 +709,7 @@ impl FnCx<'_, '_> {
                 Some(h) => h,
                 None => match self
                     .ctor_name_read(object, prop, span)
-                    .or_else(|| self.ctor_value_read(object, prop, span))
+                    .or_else(|| self.ctor_value_read(object, prop, *optional, span))
                 {
                     Some(h) => h,
                     None if prop.name.starts_with("[Symbol.") => {

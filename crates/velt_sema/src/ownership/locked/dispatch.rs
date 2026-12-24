@@ -8,8 +8,8 @@
 //! class's constructor, followed as a call by name is.
 //!
 //! Only the bodies whose summaries the checks may read are resolved ([`Dispatch::reach`]): the
-//! functions asked about, what they call by name and what their dispatched calls may run, to a
-//! fixed point, so a program's other dispatched calls cost nothing.
+//! functions asked about, what they call by name or give as a value and what their dispatched
+//! calls may run, to a fixed point, so a program's other dispatched calls cost nothing.
 
 use std::cell::OnceCell;
 
@@ -22,6 +22,14 @@ use super::super::local_async::targets::{
 };
 use crate::ctx::Ctx;
 use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, TyId};
+
+/// The functions and closures the program has, in definition order: by units, those of std's unit
+/// its code reaches (`lazy_std::walks`), told without reading the others, which decodes them.
+pub(super) fn program_fns(cx: &Ctx) -> Vec<DefId> {
+    (cx.fn_defs.iter().copied())
+        .filter(|d| crate::body::lazy_std::walks(cx, *d))
+        .collect()
+}
 
 /// The targets of each dispatched call of the bodies resolved, by the call's span, and the
 /// closures among them (an object literal's functions), which are summarized as functions are.
@@ -42,6 +50,8 @@ pub(super) struct Dispatch {
     /// The method each call with closures among its targets runs (`Firer.fire`), which a
     /// message names: an object literal's function has no name of its own.
     shown: FxHashMap<Span, String>,
+    /// The closures made in the bodies resolved, whose captures the summaries ask for.
+    pub(super) made: FxHashSet<DefId>,
 }
 
 impl Dispatch {
@@ -58,7 +68,7 @@ impl Dispatch {
             ..Dispatch::default()
         };
         let Some(from) = from else {
-            for d in cx.fn_defs.iter().copied() {
+            for d in program_fns(cx) {
                 out.resolve(cx, &lits, d, &mut |_| {});
             }
             return (None, out);
@@ -76,7 +86,7 @@ impl Dispatch {
     }
 
     /// Records the targets of body `d`'s dispatched calls, and gives `found` each function it
-    /// calls by name or may run through such a call.
+    /// calls by name, gives as a value or may run through such a call.
     fn resolve(
         &mut self,
         cx: &Ctx,
@@ -101,6 +111,16 @@ impl Dispatch {
                     self.ctors.insert(e.span, (c, this, ty));
                     found(c);
                 }
+                return;
+            }
+            if let E::Closure(c) = &e.kind {
+                self.made.insert(*c);
+                return;
+            }
+            // A function given as a value (`fnAddress(neverPolled)`): a call that takes it reads
+            // its summary (`super::summary::passed_fns`).
+            if let E::FnRef(g, _) = &e.kind {
+                found(*g);
                 return;
             }
             let E::Call { callee, args } = &e.kind else {

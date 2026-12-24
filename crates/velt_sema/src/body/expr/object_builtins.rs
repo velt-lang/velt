@@ -134,6 +134,9 @@ impl FnCx<'_, '_> {
             if let Some(h) = self.any_has_own(args, span) {
                 return Some(h);
             }
+            if self.any_key_of_record(args) {
+                return Some(self.has_own(args, "Object.hasOwn", span));
+            }
         }
         if name == "getPrototypeOf" && self.first_arg_dynamic(args) {
             return Some(self.get_prototype_of(args, span));
@@ -405,6 +408,7 @@ impl FnCx<'_, '_> {
         }
         crate::body::pure_init::check_identity(self.cx, [&l, &r]);
         let (l, r) = (self.unbrand(l), self.unbrand(r));
+        let (l, r) = self.enum_operands(l, r, true);
         let (l, r) = self.nullable_operands(l, r);
         let (l, r) = self.union_operands(l, r);
         let (l, r) = self.identity_operands(l, r);
@@ -488,6 +492,7 @@ impl FnCx<'_, '_> {
             // A freezable type's value (`crate::freezable`): its mark set.
             if self.cx.frozen_checked(h.ty) {
                 let t = h.ty;
+                self.cx.frozen_through_proxy(span);
                 return self.intrinsic(Intrinsic::Freeze, vec![h], t, span);
             }
             return h;

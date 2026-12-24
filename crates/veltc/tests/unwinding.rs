@@ -8,6 +8,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
+#[path = "unwinding/collections.rs"]
+mod collections;
 mod no_window;
 mod rc_stats;
 mod test_dir;
@@ -46,6 +48,11 @@ fn std_dir(dir: &test_dir::TestDir) -> PathBuf {
 
 /// `velt <args> main.velt`, with a std holding `PROBE` as `velt/zz_unwind`.
 fn velt(dir: &test_dir::TestDir, main: &str, args: &[&str]) -> Output {
+    velt_env(dir, main, args, &[])
+}
+
+/// [`velt`] with extra environment variables.
+fn velt_env(dir: &test_dir::TestDir, main: &str, args: &[&str], env: &[(&str, &str)]) -> Output {
     let std = std_dir(dir);
     let file = dir.path().join("main.velt");
     std::fs::write(&file, main).unwrap();
@@ -54,6 +61,7 @@ fn velt(dir: &test_dir::TestDir, main: &str, args: &[&str]) -> Output {
     no_window::command(env!("CARGO_BIN_EXE_velt"))
         .args(&all)
         .env("VELT_STD", &std)
+        .envs(env.iter().copied())
         .current_dir(dir.path())
         .output()
         .unwrap()

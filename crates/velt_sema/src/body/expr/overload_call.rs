@@ -11,13 +11,14 @@
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
+use super::overload_any::Set;
 use crate::body::{FnCx, LocalKind, Want};
 use crate::ctx::Item;
 use crate::hir::{self, ExprKind as H, PatKind as P, TyId, TyKind, UseMode};
 use crate::overloads::{sig_name, sig_of};
 
 /// Why each signature rejected a call (its first error, and where), in order.
-type Misfits = Vec<(String, Span)>;
+pub(super) type Misfits = Vec<(String, Span)>;
 
 impl FnCx<'_, '_> {
     /// Is the body being checked signature `name#k` of an overload set, whose calls of `name`
@@ -68,17 +69,20 @@ impl FnCx<'_, '_> {
         // A defaulted arrow parameter takes `undefined` (`crate::overload_adapter`).
         let owned = crate::overload_adapter::optional_defaults(args);
         let args = owned.as_deref().unwrap_or(args);
-        let picked = self.pick_signature(&id.name, sigs.len(), |s, k| {
-            s.named_call(&sigs[k], type_args, args, exp, span)
+        let set = Set {
+            name: &id.name,
+            sigs: sigs.len(),
+            args,
+            typed: !type_args.is_empty(),
+            recv: None,
+            exp,
+        };
+        let h = self.set_call(set, span, |s, k| match k {
+            Some(k) => s.named_call(&sigs[k], type_args, args, exp, span),
+            None => s.named_call(id, type_args, args, None, span),
         });
-        Some(match picked {
-            Ok(k) => {
-                let h = self.named_call(&sigs[k], type_args, args, exp, span);
-                self.async_through_cast(&h);
-                h
-            }
-            Err(misfits) => self.no_overload(&id.name, misfits, args, span),
-        })
+        self.async_through_cast(&h);
+        Some(h)
     }
 
     /// Is `t` a promise, or can it hold one (`number | Promise<number>`, `Promise<T> | undefined`)?
@@ -187,7 +191,7 @@ impl FnCx<'_, '_> {
         exp: Option<TyId>,
         span: Span,
     ) -> Result<hir::Expr, hir::Expr> {
-        if !self.cx.overloaded_methods.contains(&prop.name) || self.in_signature_of(&prop.name) {
+        if !self.cx.overloaded_methods.contains(&prop.name) || self.calls_whole(&prop.name) {
             return Err(recv);
         }
         let mut sigs = vec![];
@@ -207,13 +211,18 @@ impl FnCx<'_, '_> {
         // A defaulted arrow parameter takes `undefined` (`crate::overload_adapter`).
         let owned = crate::overload_adapter::optional_defaults(args);
         let args = owned.as_deref().unwrap_or(args);
-        let picked = self.pick_signature(&prop.name, sigs.len(), |s, k| {
-            s.method_call_at(recv.clone(), &sigs[k], type_args, args, exp, span, false)
-        });
-        Ok(match picked {
-            Ok(k) => self.method_call_at(recv, &sigs[k], type_args, args, exp, span, false),
-            Err(misfits) => self.no_overload(&prop.name, misfits, args, span),
-        })
+        let set = Set {
+            name: &prop.name,
+            sigs: sigs.len(),
+            args,
+            typed: !type_args.is_empty(),
+            recv: Some(recv.ty),
+            exp,
+        };
+        Ok(self.set_call(set, span, |s, k| {
+            let (name, exp) = k.map_or((prop, None), |k| (&sigs[k], exp));
+            s.method_call_at(recv.clone(), name, type_args, args, exp, span, false)
+        }))
     }
 
     /// `C.name(args)` of an overloaded static method of class `d` (`None`: not overloaded).
@@ -228,7 +237,7 @@ impl FnCx<'_, '_> {
         exp: Option<TyId>,
         span: Span,
     ) -> Option<hir::Expr> {
-        if !self.cx.overloaded_methods.contains(&prop.name) || self.in_signature_of(&prop.name) {
+        if !self.cx.overloaded_methods.contains(&prop.name) || self.calls_whole(&prop.name) {
             return None;
         }
         let mut sigs = vec![];
@@ -248,13 +257,18 @@ impl FnCx<'_, '_> {
         // A defaulted arrow parameter takes `undefined` (`crate::overload_adapter`).
         let owned = crate::overload_adapter::optional_defaults(args);
         let args = owned.as_deref().unwrap_or(args);
-        let picked = self.pick_signature(&prop.name, sigs.len(), |s, k| {
-            s.static_call_as(d, this_class, &sigs[k], type_args, args, exp, span)
-        });
-        Some(match picked {
-            Ok(k) => self.static_call_as(d, this_class, &sigs[k], type_args, args, exp, span),
-            Err(misfits) => self.no_overload(&prop.name, misfits, args, span),
-        })
+        let set = Set {
+            name: &prop.name,
+            sigs: sigs.len(),
+            args,
+            typed: !type_args.is_empty(),
+            recv: None,
+            exp,
+        };
+        Some(self.set_call(set, span, |s, k| {
+            let (name, exp) = k.map_or((prop, None), |k| (&sigs[k], exp));
+            s.static_call_as(d, this_class, name, type_args, args, exp, span)
+        }))
     }
 
     /// The first of `n` signatures whose call (`call(k)`, checked as a try and rolled back)
@@ -371,11 +385,29 @@ impl FnCx<'_, '_> {
     }
 
     /// The implementation's result `h` converted to the signature's `ret`.
-    fn signature_conversion(&mut self, h: hir::Expr, ret: TyId, site: Option<Span>) -> hir::Expr {
+    pub(super) fn signature_conversion(
+        &mut self,
+        h: hir::Expr,
+        ret: TyId,
+        site: Option<Span>,
+    ) -> hir::Expr {
         // Before the conversion, which needs the error types to match (`stored_into`).
         self.flow_into(&h, site);
         if self.cx.dynamic(h.ty).is_some() && self.cx.dynamic(ret).is_none() {
             return self.cast_dynamic(h, ret);
+        }
+        // A promise of an `any` as one of a type: the same promise, whose value is checked when it
+        // comes. Awaiting it would settle the call later than Node does.
+        let promised = |s: &Self, t| {
+            s.cx.ty
+                .promise_payload(t)
+                .map(|v| s.cx.dynamic(v).is_some())
+        };
+        if promised(self, h.ty) == Some(true) && promised(self, ret) == Some(false) {
+            if let Some(any) = self.any_ty() {
+                let h = self.coerce(h, any);
+                return self.cast_dynamic(h, ret);
+            }
         }
         match self.try_coerce_clean(h, ret) {
             Ok(h) => h,

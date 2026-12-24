@@ -15,6 +15,7 @@ use rustc_hash::FxHashSet;
 use velt_sema::hir::{self, AdtKind, Intrinsic, PassMode, TyId, TyKind};
 
 use super::async_fn::BoxHold;
+use super::record::Say;
 use super::sequence::{any_operand, assigns_local, root_local};
 use super::whole::Whole;
 use super::FnLower;
@@ -62,9 +63,13 @@ impl FnLower<'_, '_> {
         if later.memory && self.reaches_objects(index) && self.base_replaceable(base, index) {
             return true;
         }
-        // The index assigns the variable the base is read from (`xs[(xs = ys).length - 1]`).
-        root_local(base).is_some_and(|l| later.may_write(l) && assigns_local(index, l))
-            && self.assigns_link(index, base)
+        let Some(l) = root_local(base).filter(|&l| later.may_write(l)) else {
+            return false;
+        };
+        // The index assigns the variable the base is read from (`xs[(xs = ys).length - 1]`), or a
+        // closure it runs does (`xs[swap()]`).
+        assigns_local(index, l) && self.assigns_link(index, base)
+            || self.closure_may_set(l, &[index], later)
     }
 
     /// The base of the assignment target `base[index]`, held before the index runs when it
@@ -227,7 +232,9 @@ impl FnLower<'_, '_> {
             .cx
             .assigned_fields
             .get_or_insert_with(|| assigned_fields(hir));
-        af.any_key || af.fields.contains(&(d, index))
+        let yes = af.any_key || af.fields.contains(&(d, index));
+        super::record::asked("field_assigned", || (d, index).say(), || yes.say());
+        yes
     }
 
     /// Can code in `index` reach the container `c` to store into it? A counted container has

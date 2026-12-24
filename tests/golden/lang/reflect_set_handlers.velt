@@ -1,0 +1,57 @@
+// A store that copies the next props into the object it keeps, by `Reflect.set`, and hands a handler
+// prop typed `() => void` on where one taking an event is wanted (#5946).
+type Ev = { x: number };
+type Props = { label: string; onPress?: () => void; onMove?: (e: Ev) => void };
+
+function reconcile(self: any, next: any): void {
+  for (const key of Reflect.ownKeys(next)) {
+    if (Reflect.get(self, key) !== Reflect.get(next, key)) {
+      Reflect.set(self, key, Reflect.get(next, key));
+    }
+  }
+}
+
+function box(onPress: ((e: Ev) => unknown) | undefined): void {
+  onPress?.({ x: 1 });
+}
+
+const log: string[] = [];
+const props: Props = {
+  label: "a",
+  onPress: () => {
+    log.push("first");
+  },
+  onMove: (e) => {
+    log.push("move " + e.x);
+  },
+};
+box(props.onPress);
+reconcile(props, {
+  label: "b",
+  onPress: () => {
+    log.push("second");
+  },
+});
+box(props.onPress);
+reconcile(props, {
+  label: "c",
+  onPress: (e: Ev) => {
+    log.push("third " + e.x);
+  },
+});
+box(props.onPress);
+box(props.onMove);
+console.log(props.label, log.join());
+
+// From an object of a declared type, a handler that gives a value, and one of any number of
+// arguments.
+type Next = { label: string; onPress: (e: Ev) => number };
+const next: Next = { label: "d", onPress: (e) => log.push("fourth " + e.x) };
+reconcile(props, next);
+box(props.onPress);
+reconcile(props, {
+  label: "e",
+  onPress: (...all: unknown[]) => log.push("fifth " + JSON.stringify(all)),
+});
+box(props.onPress);
+console.log(props.label, log.slice(4).join());

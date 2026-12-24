@@ -328,6 +328,8 @@ pub enum TypeExprKind {
     /// `typeof x`, `typeof ns.f`, `typeof obj.field` (a type query: the type of a value).
     /// `Query(vec![])` is the placeholder for a query the parser already reported (`typeof
     /// import("m")`, `typeof f<T>`); sema resolves it to the error type without a diagnostic.
+    /// As the type of a class field, at the place of its initializer: the field is written
+    /// without a type and has the one the initializer is checked to have (`x = f();`).
     Query(Vec<Ident>),
     /// `keyof T`: the union of `T`'s keys.
     KeyOf(Box<TypeExpr>),

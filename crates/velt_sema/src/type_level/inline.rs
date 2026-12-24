@@ -11,7 +11,7 @@ use velt_common::Span;
 use velt_syntax::ast;
 
 use crate::ctx::Ctx;
-use crate::hir::{TyId, TyKind, TyOp};
+use crate::hir::{Mentions, TyId, TyKind, TyOp};
 use crate::resolve::TyEnv;
 
 /// One form, as written.
@@ -124,6 +124,9 @@ impl Ctx<'_> {
 
     /// Does `t` hold a deferred type (`TyKind::Op`)?
     pub(crate) fn mentions_op(&self, t: TyId) -> bool {
+        if !self.ty.table.may_mention(t, Mentions::OP) {
+            return false;
+        }
         let mut found = false;
         self.ty
             .visit(t, &mut |k| found |= matches!(k, TyKind::Op(..)));
@@ -134,6 +137,9 @@ impl Ctx<'_> {
     /// variable, which no type argument fixes)? A check with error-set variables orders a call's
     /// arguments by it as one without them does (`arg_order`).
     pub(crate) fn mentions_deferred(&self, t: TyId) -> bool {
+        if !self.ty.table.may_mention(t, Mentions::OP) {
+            return false;
+        }
         let mut found = false;
         self.ty.visit(t, &mut |k| {
             found |= matches!(k, TyKind::Op(op, _) if !matches!(op, TyOp::ErrSite(_)))
@@ -289,6 +295,7 @@ impl Ctx<'_> {
         }
         if outermost {
             self.type_level.alias_site = None;
+            self.type_level.mentioned.types.clear();
         }
         let t = self.subst(body, &args);
         self.reduce_known_intersection(t)

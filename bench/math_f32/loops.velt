@@ -1,0 +1,114 @@
+// Loops of `Math` functions over an `f32[]`, for `loops.sh`: `loops <function> <times>`. The `as f32`s
+// let a compiler whose `Math` is on `number` only build it.
+function fill(n: number): f32[] {
+  const xs: f32[] = [];
+  for (let i = 0; i < n; i++) {
+    xs.push((((i * 7919) % 10007) / 100 - 20) as f32);
+  }
+  return xs;
+}
+
+function sqrt(xs: f32[], out: f32[]): void {
+  for (let i = 0; i < xs.length; i++) {
+    out[i] = Math.sqrt(xs[i]) as f32;
+  }
+}
+
+function abs(xs: f32[], out: f32[]): void {
+  for (let i = 0; i < xs.length; i++) {
+    out[i] = Math.abs(xs[i]) as f32;
+  }
+}
+
+function min(xs: f32[], out: f32[]): void {
+  for (let i = 0; i < xs.length; i++) {
+    out[i] = Math.min(xs[i], 5.0) as f32;
+  }
+}
+
+function max2(xs: f32[], out: f32[]): void {
+  for (let i = 0; i < xs.length; i++) {
+    out[i] = Math.max(xs[i], out[i]) as f32;
+  }
+}
+
+function floor(xs: f32[], out: f32[]): void {
+  for (let i = 0; i < xs.length; i++) {
+    out[i] = Math.floor(xs[i]) as f32;
+  }
+}
+
+function round(xs: f32[], out: f32[]): void {
+  for (let i = 0; i < xs.length; i++) {
+    out[i] = Math.round(xs[i]) as f32;
+  }
+}
+
+function sign(xs: f32[], out: f32[]): void {
+  for (let i = 0; i < xs.length; i++) {
+    out[i] = Math.sign(xs[i]) as f32;
+  }
+}
+
+function exp(xs: f32[], out: f32[]): void {
+  for (let i = 0; i < xs.length; i++) {
+    out[i] = Math.exp(xs[i]) as f32;
+  }
+}
+
+function log(xs: f32[], out: f32[]): void {
+  for (let i = 0; i < xs.length; i++) {
+    out[i] = Math.log(xs[i]) as f32;
+  }
+}
+
+function sin(xs: f32[], out: f32[]): void {
+  for (let i = 0; i < xs.length; i++) {
+    out[i] = Math.sin(xs[i]) as f32;
+  }
+}
+
+function tanh(xs: f32[], out: f32[]): void {
+  for (let i = 0; i < xs.length; i++) {
+    out[i] = Math.tanh(xs[i]) as f32;
+  }
+}
+
+const which = process.argv[2];
+const times = Number(process.argv[3]);
+const xs = fill(4096);
+const out = fill(4096);
+const t0 = performance.now();
+for (let k = 0; k < times; k++) {
+  if (which == "sqrt") {
+    sqrt(xs, out);
+  } else if (which == "abs") {
+    abs(xs, out);
+  } else if (which == "min") {
+    min(xs, out);
+  } else if (which == "max2") {
+    max2(xs, out);
+  } else if (which == "floor") {
+    floor(xs, out);
+  } else if (which == "round") {
+    round(xs, out);
+  } else if (which == "sign") {
+    sign(xs, out);
+  } else if (which == "exp") {
+    exp(xs, out);
+  } else if (which == "log") {
+    log(xs, out);
+  } else if (which == "sin") {
+    sin(xs, out);
+  } else if (which == "tanh") {
+    tanh(xs, out);
+  }
+}
+const ms = performance.now() - t0;
+let sum = 0;
+for (const x of out) {
+  if (x == x) {
+    sum += x;
+  }
+}
+console.log(which, sum, ((ms * 1e6) / (times * 4096)).toFixed(3), "ns/value");

@@ -337,7 +337,7 @@ impl FnLower<'_, '_> {
         let is_err = self.instance_test(place, ty, err);
         self.branch(is_err, err_bb, other_bb);
         self.switch_to(err_bb);
-        let obj = self.downcast_place(place.clone(), ty);
+        let obj = self.downcast_place(place.clone(), (ty, ety));
         self.push_to_string(buf, &obj, ety);
         self.goto(done);
         self.switch_to(other_bb);
@@ -432,6 +432,10 @@ const PRELUDE_ERROR: &str = velt_common::std_item!(prelude_error, "Error");
 impl super::Cx<'_> {
     /// The prelude's `Error` class, if the program has it.
     pub(super) fn prelude_error(&mut self) -> Option<hir::DefId> {
+        crate::lower::record::answer("prelude_error", (), || self.find_prelude_error())
+    }
+
+    fn find_prelude_error(&mut self) -> Option<hir::DefId> {
         let hir = self.hir;
         *self.prelude_error.get_or_insert_with(|| {
             (0..hir.all_defs().len() as u32)

@@ -1,0 +1,15 @@
+x a 2
+x 1
+y 2
+1
+no z
+3
+{ id: 'c', n: 3 }
+{ id: 1, tags: [ 't' ] } u
+4 true
+5 q
+ro 3 8
+5
+[ true, 'b', 1 ]
+y
+{ x: [ 'x' ], y: [] }

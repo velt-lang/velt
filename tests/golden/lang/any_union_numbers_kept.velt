@@ -1,0 +1,61 @@
+// Numbers written through `any`, or a cast to a record, into a union of number types and others
+// keep their value (#5669): an integer member takes an integer it holds, a float member the rest.
+// (A number no member holds stops: any_int_union_*_stops.)
+class M {
+  a: i32 | f32 | string = 0;
+  b: u8 | i64 | null = 0;
+  c: i32 | number = 0;
+  d: f32 | string = 0;
+}
+const m = new M();
+const am: any = m;
+for (const x of [7, 2.5, 16777217, 5000000000, "s"] as any[]) {
+  am.a = x;
+  console.log(m.a);
+}
+am.b = 3;
+console.log(m.b);
+am.b = 5000000000;
+console.log(m.b);
+am.b = null;
+console.log(m.b);
+for (const x of [1, 2.5, NaN, 5000000000] as any[]) {
+  am.c = x;
+  console.log(m.c);
+}
+for (const x of [0.5, "t"] as any[]) {
+  am.d = x;
+  console.log(m.d);
+}
+
+const t: { n: i32 | string; f: i32 | f32 } = { n: 1, f: 1 };
+const r = t as Record<string, any>;
+r["n"] = 7;
+r["f"] = 2.5;
+console.log(t.n, t.f, r["n"], r["f"]);
+r["n"] = "text";
+r["f"] = 3;
+console.log(t.n, t.f, r["n"], r["f"]);
+
+const values: Record<string, i32 | f32> = {};
+(values as any)["k"] = -0.25;
+const list: (i32 | f32 | string)[] = [];
+const al: any = list;
+al.push(1, 1.5, "x");
+al[0] = 0.75;
+console.log(values["k"], list.join(","));
+
+const x: any = 2.5;
+console.log(x as i32 | f32);
+const wide = (v: any): u8 | i64 | string => v;
+console.log(wide(200), wide(300), wide(-1), wide("w"));
+const keys: any = new Set<u8 | i64>([7, 300]);
+console.log(keys.has(300), keys.has(7), keys.has(2.5), keys.delete(300), keys.size);
+class W {
+  v: u8 | i64;
+  constructor(v: u8 | i64) {
+    this.v = v;
+  }
+}
+const Wide: any = W;
+console.log(new Wide(300).v, new Wide(5).v);

@@ -127,7 +127,7 @@ impl<'a> Printer<'a> {
             Some(p) if is_method_this(&p.name) => &params[1..],
             _ => params,
         };
-        let list = self.list(
+        let mut list = self.list(
             params,
             end,
             |p| (p.span.lo, p.span.hi),
@@ -184,6 +184,7 @@ impl<'a> Printer<'a> {
                 doc
             },
         );
+        list.ends_in_rest = params.last().is_some_and(|p| p.rest);
         delimited("(", list, ")", false)
     }
 
@@ -243,7 +244,7 @@ impl<'a> Printer<'a> {
             Some(p) if is_method_this(&p.name) => &params[1..],
             _ => params,
         };
-        let list = self.list(
+        let mut list = self.list(
             params,
             ret.map_or_else(|| self.arrow_params_end(body, body_lo), |r| r.span.lo),
             |p| {
@@ -263,7 +264,10 @@ impl<'a> Printer<'a> {
                 }
                 let dots = if param.rest { "..." } else { "" };
                 // A default the arrow applies itself has the parser's `| undefined` (zero-width).
-                let ty = match &param.ty {
+                // `(a: number, b = a)`: `b`'s type comes from its default, whose span it has.
+                let default_span = param.default.as_ref().map(|d| d.span);
+                let written = (param.ty.as_ref()).filter(|t| Some(t.span) != default_span);
+                let ty = match written {
                     Some(ty) if param.default.is_some() => cat![": ", p.ty_optional(ty)],
                     Some(ty) => cat![": ", p.ty(ty)],
                     None => nil(),
@@ -276,6 +280,7 @@ impl<'a> Printer<'a> {
                 cat![dots, name, ty, default]
             },
         );
+        list.ends_in_rest = params.last().is_some_and(|p| p.rest);
         let asyncness = if is_async { "async " } else { "" };
         let type_params = self.generic_params(type_params);
         let ret = match ret {

@@ -5,33 +5,49 @@
 //! per operator), the resolution of exports (`collect::exports`, barrels walked again per
 //! imported name), the check of stores by key (`ownership::local_async::keyed`) and the walk of a
 //! module's scopes for its decorators (`decorators::scope`) and the walks of a function's body for
-//! the closures it holds in a `const` (`ownership::local_closures`), and the states the move check
-//! carries through loops (`moves`). The scaling tests compare these counts
+//! the closures it holds in a `const` (`ownership::local_closures`), the states the move check
+//! carries through loops (`moves`), the bodies of type aliases (`alias_expand`) and the matches of patterns (`infer`). The scaling
+//! tests compare these counts
 //! between program sizes, which unlike CPU time doesn't depend on the load of the machine (#1502).
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
 // Counted with a plain load and store, not an atomic add: the expression count is taken once per
 // expression checked, where a locked add would cost more than the rest of the bookkeeping. Checks
-// running at the same time may lose counts; the scaling tests run one check at a time.
+// running at the same time may lose counts; the scaling tests run one check at a time. The move
+// check runs a program's functions at the same time (par.rs), so its two counts add atomically
+// (`add_shared`): they are few, once per pass over a loop or branch.
 static TYPE_SEARCH: AtomicU64 = AtomicU64::new(0);
 static CLOSURE_CHECKS: AtomicU64 = AtomicU64::new(0);
 static EXPR_CHECKS: AtomicU64 = AtomicU64::new(0);
 static LITERAL_SLOTS: AtomicU64 = AtomicU64::new(0);
+static LEFT_OUT: AtomicU64 = AtomicU64::new(0);
 static EXPORTS: AtomicU64 = AtomicU64::new(0);
+static MISSED_CATCH_STEPS: AtomicU64 = AtomicU64::new(0);
 static KEYED: AtomicU64 = AtomicU64::new(0);
 static MEMO_TRIALS: AtomicU64 = AtomicU64::new(0);
 static DECORATOR_SCOPE_STEPS: AtomicU64 = AtomicU64::new(0);
 static LOCAL_CLOSURE_STEPS: AtomicU64 = AtomicU64::new(0);
 static MOVE_LOOP_STATE: AtomicU64 = AtomicU64::new(0);
+static ALIAS_BODIES: AtomicU64 = AtomicU64::new(0);
+static MOVE_PASSES: AtomicU64 = AtomicU64::new(0);
 static MOVE_BRANCH_STATE: AtomicU64 = AtomicU64::new(0);
 static TRIAL_LOCALS: AtomicU64 = AtomicU64::new(0);
 static PART_IMPL_STEPS: AtomicU64 = AtomicU64::new(0);
+static MATCH_STEPS: AtomicU64 = AtomicU64::new(0);
 static GUARD_FLOW_STEPS: AtomicU64 = AtomicU64::new(0);
+static HELD_TYPES: AtomicU64 = AtomicU64::new(0);
+static ELEMENT_FLOW_STEPS: AtomicU64 = AtomicU64::new(0);
+static TYPE_SPELLING: AtomicU64 = AtomicU64::new(0);
 
 /// Adds `n` to `counter`.
 fn add(counter: &AtomicU64, n: u64) {
     counter.store(counter.load(Ordering::Relaxed) + n, Ordering::Relaxed);
+}
+
+/// As [`add`], for work that threads of one check do at the same time: none is lost.
+fn add_shared(counter: &AtomicU64, n: u64) {
+    counter.fetch_add(n, Ordering::Relaxed);
 }
 
 /// Adds `n` types looked at by a type search.
@@ -45,6 +61,11 @@ pub(crate) fn add_closure_check() {
     add(&CLOSURE_CHECKS, 1);
 }
 
+/// Counts one function looked at for the `catch` a warning names (`throws::any_missed`).
+pub(crate) fn add_missed_catch_step() {
+    add(&MISSED_CATCH_STEPS, 1);
+}
+
 /// Counts one check of an expression (trials included).
 pub(crate) fn add_expr_check() {
     add(&EXPR_CHECKS, 1);
@@ -54,6 +75,12 @@ pub(crate) fn add_expr_check() {
 /// (`literal_ifaces_via_any`).
 pub(crate) fn add_literal_slot() {
     add(&LITERAL_SLOTS, 1);
+}
+
+/// Adds `n` spreads and looks asked for one kind of literal that lost a field
+/// (`object_copies::left_out`).
+pub(crate) fn add_left_out(n: u64) {
+    add(&LEFT_OUT, n);
 }
 
 /// Adds `n` module items or export names the resolution of exports looked at.
@@ -72,6 +99,11 @@ pub(crate) fn add_keyed_work(n: u64) {
     add(&KEYED, n);
 }
 
+/// Adds a type looked into for what its values hold (`crate::object_copies::holds_by`).
+pub(crate) fn add_held_type() {
+    add(&HELD_TYPES, 1);
+}
+
 /// Adds `n` steps of the walk of a module's scopes for its decorators, or of a lookup in them.
 pub(crate) fn add_decorator_scope_steps(n: u64) {
     add(&DECORATOR_SCOPE_STEPS, n);
@@ -85,12 +117,22 @@ pub(crate) fn add_local_closure_steps(n: u64) {
 
 /// Adds `n` entries of the move check's state that a pass over a loop started from (`moves`).
 pub(crate) fn add_move_loop_state(n: u64) {
-    add(&MOVE_LOOP_STATE, n);
+    add_shared(&MOVE_LOOP_STATE, n);
+}
+
+/// Counts one resolution of a type alias's body (`alias_expand`).
+pub(crate) fn add_alias_body() {
+    add(&ALIAS_BODIES, 1);
+}
+
+/// Counts a pass of the move check over a loop or a `finally` block (`moves`).
+pub(crate) fn add_move_pass() {
+    add(&MOVE_PASSES, 1);
 }
 
 /// Adds `n` entries of the move check's state copied for a branch (`moves`).
 pub(crate) fn add_move_branch_state(n: u64) {
-    add(&MOVE_BRANCH_STATE, n);
+    add_shared(&MOVE_BRANCH_STATE, n);
 }
 
 /// Adds `n` locals of a function copied to undo a trial (`FnCx::trial_frames`).
@@ -104,10 +146,25 @@ pub(crate) fn add_part_impl_steps(n: u64) {
     add(&PART_IMPL_STEPS, n);
 }
 
+/// Counts one pair of types a pattern's match looked at (`infer`).
+pub(crate) fn add_match_step() {
+    add(&MATCH_STEPS, 1);
+}
+
 /// Adds `n` expressions, names or scopes looked at to find the type guards that a program's errors
 /// ask for (`body::asked_guards`).
 pub(crate) fn add_guard_flow_steps(n: u64) {
     add(&GUARD_FLOW_STEPS, n);
+}
+
+/// Adds `n` places and edges looked at to find where a value may get to (`element_flow`).
+pub(crate) fn add_element_flow_steps(n: usize) {
+    add(&ELEMENT_FLOW_STEPS, n as u64);
+}
+
+/// Adds `n` parts of types written in a canonical spelling (`canon_key`).
+pub(crate) fn add_type_spelling(n: u64) {
+    add(&TYPE_SPELLING, n);
 }
 
 /// The work of these kinds done in this process so far (checks run at the same time may lose
@@ -119,17 +176,25 @@ pub struct CheckWork {
     pub type_search: u64,
     /// Arrow functions checked, trials included.
     pub closure_checks: u64,
+    /// Functions looked at for the `catch` that misses errors of calls through `any`
+    /// (`throws::any_missed`).
+    pub missed_catch_steps: u64,
     /// Expressions checked, trials included.
     pub expr_checks: u64,
     /// Functions made for literals held as `any` to be the interfaces cast to
     /// (`literal_ifaces_via_any`).
     pub literal_slots: u64,
+    /// Spreads and looks asked for the literals that lost a field of a spread
+    /// (`object_copies::left_out`).
+    pub left_out: u64,
     /// Module items and export names the resolution of exports looked at (`export *` chains,
     /// export lists, export tables).
     pub exports: u64,
     /// Summary entries applied, key sets combined and fields looked at by the check of stores by
     /// key, and function values tried against the type of a call through a function value.
     pub keyed: u64,
+    /// Types looked into for what their values hold (`object_copies::holds_by`).
+    pub held_types: u64,
     /// Remembered trials run, not counting those answered from memory (`trial_memo`).
     pub memo_trials: u64,
     /// Nodes the walk of a module's scopes for its decorators looked at, and regions its lookups
@@ -140,6 +205,10 @@ pub struct CheckWork {
     pub local_closure_steps: u64,
     /// Entries of the move check's state that its passes over loops started from (`moves`).
     pub move_loop_state: u64,
+    /// Bodies of type aliases resolved, once more for each other use (`alias_expand`).
+    pub alias_bodies: u64,
+    /// Passes of the move check over loops and `finally` blocks (`moves`).
+    pub move_passes: u64,
     /// Entries of the move check's state copied for the branches of an `if` or a `match`.
     pub move_branch_state: u64,
     /// Locals of a function copied to undo a trial (`FnCx::trial_frames`).
@@ -147,9 +216,16 @@ pub struct CheckWork {
     /// Implementations looked at, or tried to make, for the accesses of an intersection's member
     /// at each instantiation (`part_access`).
     pub part_impl_steps: u64,
+    /// Pairs of types the matches of generic patterns looked at (`infer`).
+    pub match_steps: u64,
     /// Expressions, names and scopes looked at to find the type guards that the errors of a check
     /// ask for (`body::asked_guards`).
     pub guard_flow_steps: u64,
+    /// Places and edges looked at to find which writes reach an element or an object held as a
+    /// dynamic value (`element_flow`).
+    pub element_flow_steps: u64,
+    /// Parts of types written in the spellings that unions order their members by (`canon_key`).
+    pub type_spelling: u64,
 }
 
 /// See [`CheckWork`].
@@ -157,17 +233,50 @@ pub fn check_work() -> CheckWork {
     CheckWork {
         type_search: TYPE_SEARCH.load(Ordering::Relaxed),
         closure_checks: CLOSURE_CHECKS.load(Ordering::Relaxed),
+        missed_catch_steps: MISSED_CATCH_STEPS.load(Ordering::Relaxed),
         expr_checks: EXPR_CHECKS.load(Ordering::Relaxed),
         literal_slots: LITERAL_SLOTS.load(Ordering::Relaxed),
+        left_out: LEFT_OUT.load(Ordering::Relaxed),
         exports: EXPORTS.load(Ordering::Relaxed),
         keyed: KEYED.load(Ordering::Relaxed),
+        held_types: HELD_TYPES.load(Ordering::Relaxed),
         memo_trials: MEMO_TRIALS.load(Ordering::Relaxed),
         decorator_scope_steps: DECORATOR_SCOPE_STEPS.load(Ordering::Relaxed),
         local_closure_steps: LOCAL_CLOSURE_STEPS.load(Ordering::Relaxed),
         move_loop_state: MOVE_LOOP_STATE.load(Ordering::Relaxed),
+        alias_bodies: ALIAS_BODIES.load(Ordering::Relaxed),
+        move_passes: MOVE_PASSES.load(Ordering::Relaxed),
         move_branch_state: MOVE_BRANCH_STATE.load(Ordering::Relaxed),
         trial_locals: TRIAL_LOCALS.load(Ordering::Relaxed),
         part_impl_steps: PART_IMPL_STEPS.load(Ordering::Relaxed),
+        match_steps: MATCH_STEPS.load(Ordering::Relaxed),
         guard_flow_steps: GUARD_FLOW_STEPS.load(Ordering::Relaxed),
+        element_flow_steps: ELEMENT_FLOW_STEPS.load(Ordering::Relaxed),
+        type_spelling: TYPE_SPELLING.load(Ordering::Relaxed),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// The threads of one move check lose no counts: a scaling test that compares two of them
+    /// failed by chance when they did.
+    #[test]
+    fn threads_counting_at_once_lose_nothing() {
+        const EACH: u64 = 100_000;
+        let start = super::check_work();
+        std::thread::scope(|s| {
+            for _ in 0..4 {
+                s.spawn(|| {
+                    for _ in 0..EACH {
+                        super::add_move_loop_state(1);
+                        super::add_move_branch_state(1);
+                    }
+                });
+            }
+        });
+        // Other tests of this process may count too.
+        let end = super::check_work();
+        assert!(end.move_loop_state - start.move_loop_state >= 4 * EACH);
+        assert!(end.move_branch_state - start.move_branch_state >= 4 * EACH);
     }
 }

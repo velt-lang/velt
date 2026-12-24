@@ -85,9 +85,20 @@ impl FnCx<'_, '_> {
         type_args: &[TyId],
         span: velt_common::Span,
     ) -> hir::Expr {
-        let mut d = d.clone();
-        crate::visit::map_expr_types(&mut d, &mut |t| self.cx.subst(t, type_args));
-        if let Some(throws) = self.cx.default_throws.get(&d.span).cloned() {
+        let generic = self.cx.generic_defaults.get(&d.span).cloned();
+        let at = generic.as_ref().map_or(d.span, |g| g.at);
+        let mut d = match generic {
+            Some(g) if !type_args.is_empty() || g.args.is_some() => {
+                let caller = self.env.params.clone();
+                crate::body::defaults::default_at(self.cx, &g, &caller, type_args)
+            }
+            _ => {
+                let mut d = d.clone();
+                crate::visit::map_expr_types(&mut d, &mut |t| self.cx.subst(t, type_args));
+                d
+            }
+        };
+        if let Some(throws) = self.cx.default_throws.get(&at).cloned() {
             for s in throws {
                 let s = s.used_at(span, |t| self.cx.subst(t, type_args));
                 self.throw_src(s);
@@ -117,6 +128,11 @@ impl FnCx<'_, '_> {
                 .nothing_of(target)
                 .is_none_or(|n| !n.has_undefined())
             && !self.is_undefined_lit(default);
+        // `f(s[i])` past the end of a string (str_index.rs).
+        let h = match takes_default {
+            true => self.missing_option(h),
+            false => h,
+        };
         if takes_default && h.ty == undefined && matches!(h.kind, H::Lit(hir::Lit::Null)) {
             // `f(undefined)`: the default itself.
             return Ok(self.placed_default(default, type_args, h.span));

@@ -1,0 +1,134 @@
+// check: no leaks
+// Code that asks whether an object has another reference counts a `const` read from a field too
+// (#5633): a spread, an element lent to a call.
+type Holder = { m: Record<string, number>; n: number };
+type Item = { a: string; b: number };
+type Box = { items: Item[]; n: number };
+class Bag {
+  constructor(public items: Item[]) {}
+}
+
+function item(i: number): Item {
+  return { a: `element number ${i} of the list, long enough for a buffer of its own`, b: i };
+}
+
+function churn(): number {
+  let t = 0;
+  for (let i = 0; i < 40; i++) t += [item(i), item(i + 1)].length;
+  return t;
+}
+
+function fill(b: Box, from: number, n: number): void {
+  const xs = b.items;
+  for (let i = 0; i < n; i++) xs.push(item(from + i));
+}
+
+function empty(b: Box): void {
+  const xs = b.items;
+  xs.length = 0;
+}
+
+function refill(b: Bag, i: number): void {
+  const xs = b.items;
+  xs.push(item(i));
+}
+
+function drain(b: Bag): void {
+  const xs = b.items;
+  xs.pop();
+}
+
+function after(e: Item, run: () => void): string {
+  run();
+  churn();
+  return `${e.a} ${e.b}`;
+}
+
+const box: Box = { items: [item(1)], n: 1 };
+const box2 = box;
+const bag = new Bag([item(2)]);
+const bag2 = bag;
+
+function fromObject(o: Box): string {
+  const xs = o.items;
+  const r = after(xs[0], () => empty(box2));
+  return `${r} ${xs.length}`;
+}
+
+function fromClass(o: Bag): string {
+  const xs = o.items;
+  const r = after(xs[0], () => drain(bag2));
+  return `${r} ${xs.length}`;
+}
+
+// The name goes on to a function, which lends an element of it.
+function first(xs: Item[], run: () => void): string {
+  return after(xs[0], run);
+}
+
+function passedOn(o: Box): string {
+  const xs = o.items;
+  return `${first(xs, () => empty(box2))} ${xs.length}`;
+}
+
+function passedOnClass(o: Bag): string {
+  const xs = o.items;
+  return `${first(xs, () => drain(bag2))} ${xs.length}`;
+}
+
+class Reader {
+  read(xs: Item[], run: () => void): string {
+    return after(xs[0], run);
+  }
+}
+
+function byMethod(o: Box, r: Reader): string {
+  const xs = o.items;
+  return `${r.read(xs, () => empty(box2))} ${xs.length}`;
+}
+
+function byClosure(o: Box): string {
+  const xs = o.items;
+  const read = (ys: Item[], run: () => void) => after(ys[0], run);
+  return `${read(xs, () => empty(box2))} ${xs.length}`;
+}
+
+function byReduce(o: Box): string {
+  const xs = o.items;
+  const all = xs.reduce((s, x, i) => {
+    if (i === 0) empty(box2);
+    churn();
+    return `${s}${x.a} ${x.b};`;
+  }, "");
+  return `${all} ${xs.length}`;
+}
+
+function spread(h: Holder): string {
+  const m = h.m;
+  const copy = { ...m };
+  copy.x = 5;
+  const other = { ...h.m };
+  other.x = 6;
+  return `${m.x} ${h.m.x} ${copy.x} ${other.x}`;
+}
+
+function main() {
+  console.log(box === box2, bag === bag2, box.items === box2.items);
+  console.log(fromObject(box));
+  console.log(fromClass(bag));
+  fill(box, 3, 1);
+  console.log(passedOn(box));
+  refill(bag, 4);
+  console.log(passedOnClass(bag));
+  fill(box, 5, 1);
+  console.log(byMethod(box, new Reader()));
+  fill(box, 6, 1);
+  console.log(byClosure(box));
+  fill(box, 7, 2);
+  console.log(byReduce(box));
+  const h: Holder = { m: { x: 1 }, n: 1 };
+  const h2 = h;
+  console.log(h === h2, spread(h));
+}
+
+main();

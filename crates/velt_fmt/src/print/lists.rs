@@ -53,6 +53,9 @@ pub(super) struct ListDocs {
     pub(super) dangling: Vec<Comment>,
     /// Some entry carries a comment (disables special layouts such as argument hugging).
     pub(super) has_comments: bool,
+    /// The last entry is a rest parameter or a rest element: TypeScript and JavaScript allow no
+    /// comma after it (TS1013). A spread (`f(...xs,)`, `[...xs,]`) may have one.
+    pub(super) ends_in_rest: bool,
     /// `keep_next` when the list ends in a safety comment for the line of its closing bracket.
     pub(super) next: Doc,
 }
@@ -123,6 +126,7 @@ impl<'a> Printer<'a> {
             items: vec![],
             dangling: vec![],
             has_comments: false,
+            ends_in_rest: false,
             next: nil(),
         };
         for (i, entry) in entries.iter().enumerate() {
@@ -171,7 +175,7 @@ fn end_of_line_comment(c: &Comment) -> Doc {
 }
 
 /// `open entries close` as one group: flat (`(a, b)`, `{ a, b }` with `spaced`), or one entry per
-/// line with a trailing comma.
+/// line with a trailing comma (none after a rest entry).
 pub(super) fn delimited(open: &str, list: ListDocs, close: &str, spaced: bool) -> Doc {
     delimited_with(open, list, close, spaced, false)
 }
@@ -191,7 +195,7 @@ pub(super) fn delimited_with(
     let contents = cat![
         open,
         indent(cat![edge.clone(), join(&cat![",", line()], list.items)]),
-        if_break(",", ""),
+        last_comma(list.ends_in_rest),
         list.next,
         edge,
         close
@@ -200,6 +204,15 @@ pub(super) fn delimited_with(
         group_broken(contents)
     } else {
         group(contents)
+    }
+}
+
+/// The comma after the last entry of a list with one entry per line.
+pub(super) fn last_comma(ends_in_rest: bool) -> Doc {
+    if ends_in_rest {
+        nil()
+    } else {
+        if_break(",", "")
     }
 }
 

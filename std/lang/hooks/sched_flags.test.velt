@@ -5,6 +5,7 @@
 // its word's list here.
 import { describe, expect, it } from "velt/test";
 import * as t from "velt/lang/hooks/sched_task";
+import * as isoF from "velt/lang/hooks/sched_isolate_fields";
 import * as nd from "velt/lang/hooks/sched_node";
 import * as nc from "velt/lang/hooks/sched_node_catch";
 import * as loc from "velt/lang/hooks/sched_node_loc";
@@ -68,6 +69,7 @@ describe("flag words", () => {
       "SPAWN_FIRST",
       "MARKED",
       "FEEDS",
+      "ISOLATED",
     ];
     const flags: u32[] = [
       t.YIELDS,
@@ -98,6 +100,7 @@ describe("flag words", () => {
       t.SPAWN_FIRST,
       t.MARKED,
       t.FEEDS,
+      isoF.ISOLATED,
     ];
     expect(clashes(names, flags).join(", ")).toBe("");
   });

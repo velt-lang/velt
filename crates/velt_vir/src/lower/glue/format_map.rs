@@ -75,7 +75,7 @@ impl FnLower<'_, '_> {
         ty: TyId,
         (i, slot, slot_t, vt): (Operand, &Place, TyId, TyId),
     ) -> (Operand, Place, TyId) {
-        if slot_t != vt && !self.holds_view(vt) {
+        if slot_t != vt && !self.holds_nothing(vt) {
             let live = self.option_is_some(slot, slot_t);
             return (live, self.some_payload(slot, slot_t), vt);
         }

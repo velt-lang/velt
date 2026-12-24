@@ -4,7 +4,7 @@ use std::ops::Range;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::file::{Record, CLOSED, SKIPS};
+use super::file::{Record, CLOSED, CLOSED_BEYOND, SKIPS, SKIPS_BEYOND};
 use super::{set_modes, tag, StdKnown};
 use crate::ctx::{Ctx, Item};
 use crate::defs::{BodyState, DeclaredThrows, DefInfo, RetSource};
@@ -37,7 +37,7 @@ type Source<'a> = (
     &'a [SourceModule],
     &'a crate::defined_props::Brands,
     &'a crate::namespaces::GlobalNamespaces,
-    [bool; 4],
+    [bool; 5],
 );
 
 /// Gives check `cx` its `loads`, with the table only when the program can use it as far as its
@@ -51,7 +51,7 @@ pub(crate) fn install<'m>(
 ) {
     let usable = || {
         opts.check_only
-            && !found.contains(&true)
+            && !found[..4].contains(&true) // the last one changes nothing std's facts tell
             && !crate::units::disk::shapes_std(modules, brands, global_namespaces)
     };
     cx.loads = loads.map(|l| Loads {
@@ -105,18 +105,49 @@ pub(crate) fn plan(cx: &mut Ctx, from: u32) {
     }
 }
 
-/// Does the program bring code std runs without naming it: a C function that may call back, an
-/// `extend` block, whose methods std's code could find, or `Proxy`, whose traps any access of a
-/// value can run?
+/// Does the program bring code std runs without naming it: C code that may call back
+/// ([`calls_back`]), a host function, an `extend` block of a type that isn't the program's own,
+/// whose methods std's code could find, or `Proxy`, whose traps any access of a value can run?
+///
+/// Methods of an `extend` block of the program's own class are as the class's own: a function of
+/// std that a value of the class can reach is told from the types of its parameters.
 fn brings_code(cx: &Ctx) -> bool {
     let own = |module: usize| !cx.modules[module].is_std;
-    let c = (cx.info.iter()).any(
-        |d| matches!(d, DefInfo::Fn(f) if (f.c.is_some() || f.host.is_some()) && own(f.module)),
-    );
+    let host =
+        (cx.info.iter()).any(|d| matches!(d, DefInfo::Fn(f) if f.host.is_some() && own(f.module)));
+    let of_program = |t: TyId| match cx.ty.kind(t) {
+        TyKind::Adt(d, _) => cx.adt(*d).is_some_and(|a| own(a.module)),
+        _ => false,
+    };
     let extends = (cx.extensions.iter())
+        .filter(|x| !of_program(x.target))
         .flat_map(|x| x.methods.values())
         .any(|m| cx.try_fn(m.def).is_some_and(|f| own(f.module)));
-    c || extends || cx.wasm32 || cx.prelude_adt("Proxy").is_some()
+    host || extends || calls_back(cx) || cx.wasm32 || cx.prelude_adt("Proxy").is_some()
+}
+
+/// Can C code the program declares call a function of the program's? Only one it is given: the
+/// address of an `@export` function, or a pointer to a function (`CFunction`, `NativeCallback`),
+/// which a module that makes one, or has a C function that takes one, names.
+fn calls_back(cx: &Ctx) -> bool {
+    let own = |f: &crate::defs::FnInfo<'_>| !cx.modules[f.module].is_std;
+    let c = (cx.info.iter()).any(|d| matches!(d, DefInfo::Fn(f) if f.c.is_some() && own(f)));
+    let exports = || (cx.c_exports.iter()).any(|e| cx.try_fn(e.def).is_some_and(own));
+    c && (exports() || names_c_pointers(cx))
+}
+
+/// Has a module of the program a name for a pointer to a function C can call, its own or a
+/// namespace's (`ffi.CFunction`)?
+fn names_c_pointers(cx: &Ctx) -> bool {
+    let pointers = [
+        velt_common::std_hook!(ffi_c_function_type),
+        velt_common::std_item!(ffi_native_callback, "NativeCallback"),
+    ]
+    .map(|n| cx.std_def(n));
+    let named = |i: &Item| pointers.contains(&Some(*i));
+    (0..cx.modules.len())
+        .filter(|&m| !cx.modules[m].is_std)
+        .any(|m| cx.scopes[m].items.values().any(named))
 }
 
 /// `Proxy`'s module came in while the program was checked with the table: it is refused, so the
@@ -173,7 +204,11 @@ fn function(cx: &mut Ctx, table: &StdKnown, d: DefId, r: Record) {
     let Some((classes, thrown)) = errors(cx, table, r.throws) else {
         return;
     };
-    if r.flags & CLOSED == 0 || is_extended(cx, table, r.classes) {
+    let (closed, skips) = match table.knows_beyond() {
+        true => (CLOSED_BEYOND, SKIPS_BEYOND),
+        false => (CLOSED, SKIPS),
+    };
+    if r.flags & closed == 0 || is_extended(cx, table, r.classes) {
         if cx.fn_info(d).declared_throws.is_none() {
             cx.first_guess(d, None, &classes);
         }
@@ -192,7 +227,7 @@ fn function(cx: &mut Ctx, table: &StdKnown, d: DefId, r: Record) {
             f.throws = thrown;
         }
     }
-    if r.flags & SKIPS != 0 {
+    if r.flags & skips != 0 {
         cx.std_known.skips.insert(d, u32::from(r.modes));
     }
 }

@@ -1,0 +1,53 @@
+// `delete` of an optional field of a frozen object is Node's `TypeError`, and the field stays.
+// Before, the field was deleted without an error. One the object lacks is no error, and an object
+// that isn't frozen loses the field.
+type Opt = { a?: number; b: string; in?: { k?: string } };
+
+const message = (e: unknown): string => (e as Error).message;
+
+const o: Opt = { a: 1, b: "x" };
+Object.freeze(o);
+try {
+  delete o.a;
+  console.log("deleted");
+} catch (e) {
+  console.log(e instanceof TypeError, message(e));
+}
+console.log(o.a, JSON.stringify(o), delete o.in);
+try {
+  console.log(delete o["a"]);
+} catch (e) {
+  console.log(message(e));
+}
+
+function cut(x: Opt): boolean {
+  try {
+    return delete x.a;
+  } catch (e) {
+    console.log(message(e));
+    return false;
+  }
+}
+
+const free: Opt = { a: 2, b: "y", in: { k: "k" } };
+console.log(cut(o), cut(free), JSON.stringify(o), JSON.stringify(free));
+
+// Only the frozen one of a list, and only the object itself: what a field holds is not frozen.
+const list: Opt[] = [
+  { a: 1, b: "p", in: { k: "k" } },
+  { a: 2, b: "q" },
+];
+Object.freeze(list[0]);
+console.log(list.map((x) => cut(x)).join());
+const first = list[0];
+if (first.in) {
+  delete first.in.k;
+}
+console.log(JSON.stringify(list), Object.isFrozen(list[1]));
+
+// A write still says so in its own words.
+try {
+  o.a = undefined;
+} catch (e) {
+  console.log(message(e));
+}

@@ -53,6 +53,11 @@ export function job<F>(
         p.type.name,
       ]),
     )
+    .concat(
+      code.loop == null
+        ? []
+        : [JSON.stringify([code.loop.name, code.loop.symbol, "value", "i", "u32"])],
+    )
     .join(",");
   console.log(
     `{"title":${JSON.stringify(title)},"text":${JSON.stringify(code.text)},"symbol":"${code.symbol}","params":[${params}],"count":${count},"data":${listed(before, values)},"after":${listed(after, "")}${more}}`,

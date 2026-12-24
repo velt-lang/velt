@@ -3,7 +3,7 @@
 //! by 32 (docs/internals/design/gpu.md "What it means there"). So they are evaluated here, as Velt
 //! does, and one that the other side would refuse is written as its value.
 
-use super::ir::{BinOp, Lit, Ty, UnOp};
+use super::ir::{BinOp, Builtin, Lit, Ty, UnOp};
 
 /// A constant expression's value.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -144,6 +144,59 @@ fn unsigned(op: BinOp, a: u32, b: u32) -> Option<Folded> {
     Some(Folded {
         value: Lit::U32(value),
         same: !over,
+    })
+}
+
+/// A builtin of constants, computed in `f64` as Velt does; none is refused there but one without a
+/// result. `None` for a wrong number of them.
+pub(crate) fn builtin(f: Builtin, args: &[f32]) -> Option<Folded> {
+    let x = f64::from(*args.first()?);
+    let y = args.get(1).copied().map(f64::from);
+    let value = match f {
+        Builtin::Abs => x.abs(),
+        Builtin::Acos => x.acos(),
+        Builtin::Acosh => x.acosh(),
+        Builtin::Asin => x.asin(),
+        Builtin::Asinh => x.asinh(),
+        Builtin::Atan => x.atan(),
+        Builtin::Atanh => x.atanh(),
+        Builtin::Ceil => x.ceil(),
+        Builtin::Cos => x.cos(),
+        Builtin::Cosh => x.cosh(),
+        Builtin::Exp => x.exp(),
+        Builtin::Floor => x.floor(),
+        Builtin::Log => x.ln(),
+        Builtin::Log2 => x.log2(),
+        Builtin::Sin => x.sin(),
+        Builtin::Sinh => x.sinh(),
+        Builtin::Sqrt => x.sqrt(),
+        Builtin::Tan => x.tan(),
+        Builtin::Tanh => x.tanh(),
+        Builtin::Trunc => x.trunc(),
+        Builtin::Sign if x == 0.0 => x,
+        Builtin::Sign => x.signum(),
+        Builtin::Atan2 => x.atan2(y?),
+        Builtin::Max => x.max(y?),
+        Builtin::Min => x.min(y?),
+        Builtin::Pow => x.powf(y?),
+        Builtin::Fract => x - x.floor(),
+        // What a vector is made of isn't followed.
+        Builtin::Cross
+        | Builtin::Distance
+        | Builtin::Any
+        | Builtin::All
+        | Builtin::Dot
+        | Builtin::Equal
+        | Builtin::Length
+        | Builtin::Mix
+        | Builtin::Normalize
+        | Builtin::Reflect
+        | Builtin::Step
+        | Builtin::Transpose => return None,
+    } as f32;
+    Some(Folded {
+        value: Lit::F32(value),
+        same: value.is_finite(),
     })
 }
 

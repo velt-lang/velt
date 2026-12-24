@@ -9,9 +9,46 @@ use super::{BuildError, BuildOptions, CheckScope};
 
 /// Is a check by units or the oracle's whole-std mode asked for?
 pub(crate) fn wanted() -> bool {
-    ["VELT_STD_SUMMARY_EAGER", "VELT_UNITS"]
-        .iter()
-        .any(|v| std::env::var_os(v).is_some())
+    std::env::var_os("VELT_STD_SUMMARY_EAGER").is_some() || by_units()
+}
+
+/// Is every check and build asked to go by units (`VELT_UNITS` set, but to `auto`)?
+pub(crate) fn by_units() -> bool {
+    std::env::var_os("VELT_UNITS").is_some_and(|v| v != "auto")
+}
+
+/// Is `velt check` asked to go by units where a unit of std on disk serves it
+/// (`VELT_UNITS=auto`, [`auto_units`])?
+pub(crate) fn auto() -> bool {
+    std::env::var_os("VELT_UNITS").is_some_and(|v| v == "auto")
+}
+
+/// The directory that keeps std's unit: `VELT_UNITS_DISK`, or the build cache's (none with the
+/// cache off), where `velt cache warm` makes it.
+pub(crate) fn units_dir() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os("VELT_UNITS_DISK") {
+        return Some(PathBuf::from(dir));
+    }
+    let root = crate::build_cache::root()?;
+    Some(velt_build_cache::Cache::new(&root, u64::MAX).own_dir("std-unit"))
+}
+
+/// The scope of a `velt check` with [`auto`]: by units when a unit of std is on disk, which
+/// [`load`] or the check may still refuse for the whole-program check `scope` is (another std,
+/// target or compiler, a damaged file, a program that shapes std). It never makes one: `velt
+/// cache warm` does. Whichever check runs, it says the same.
+pub(crate) fn auto_units(scope: CheckScope) -> CheckScope {
+    velt_sema::units_auto(units_dir());
+    if !velt_sema::units_kept_any() {
+        return scope;
+    }
+    CheckScope {
+        eager_std: true,
+        units: true,
+        std_stubs: true,
+        whole: Some(Box::new(scope.clone())),
+        ..scope
+    }
 }
 
 /// `scope` with every std file, each std definition checked whether or not the program reaches
@@ -64,10 +101,9 @@ pub(crate) fn for_units(
 
 /// Does this check make std's unit when none on disk serves it (`VELT_UNITS_MAKE`), checking std
 /// whole with the program and keeping the unit for the next check? Without it such a check is a
-/// whole-program check ([`CheckScope::whole`]): std's unit is made by `velt cache warm`, or ships
-/// with the toolchain.
+/// whole-program check ([`CheckScope::whole`]): std's unit is made by `velt cache warm`.
 pub(crate) fn making() -> bool {
-    std::env::var_os("VELT_UNITS_MAKE").is_some_and(|v| v != "0")
+    !auto() && std::env::var_os("VELT_UNITS_MAKE").is_some_and(|v| v != "0")
 }
 
 /// The scope a check by units is checked with instead when std's unit can't serve it: with all of
@@ -126,7 +162,9 @@ pub(crate) fn load(
     let unserved = scope.std_stubs && !sess.stubbed && scope.whole.is_some() && !making();
     sess.units_unserved = unserved.then_some(before.0);
     if unserved {
-        eprintln!("velt-units: no std unit on disk for these std sources: checked whole-program");
+        velt_sema::units_say(format_args!(
+            "no std unit on disk for these std sources: checked whole-program"
+        ));
     }
     if sess.stubbed || !scope.std_stubs || unserved {
         return Ok(loaded);
@@ -205,7 +243,8 @@ pub(crate) fn add_stubs(
         loaded.modules.push(velt_sema::SourceModule {
             path,
             is_std: true,
-            is_dependency: false,
+            package: None,
+            worker_class: Default::default(),
             extra: true,
             file: id,
             ast: velt_syntax::ast::Module {

@@ -26,6 +26,13 @@ impl FnCx<'_, '_> {
             TyKind::Adt(d, _) if self.cx.adt(*d).is_none_or(|a| a.kind != AdtKind::Class) => {
                 return None
             }
+            // `instanceof` says nothing of its type arguments: a `Box<any>` is no `Box<string>`.
+            TyKind::Adt(d, args)
+                if !args.is_empty()
+                    && (self.cx.adt(*d)).is_some_and(|a| !self.cx.scopes[a.module].is_std) =>
+            {
+                return None
+            }
             _ if self.cx.has_type_params(t) || self.cx.ty.array_elem(t).is_some() => return None,
             _ => {
                 let x = self.mk(H::Local(l, UseMode::Borrow), any, span);

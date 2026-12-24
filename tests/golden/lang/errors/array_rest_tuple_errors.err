@@ -39,13 +39,10 @@ array_rest_tuple_errors.velt:66:63: error: mismatched types: expected `(readonly
 array_rest_tuple_errors.velt:67:21: error: expected at least 1 element for `readonly [string, ...f64[]]`, found 0
 array_rest_tuple_errors.velt:68:42: error: a type alias that refers to itself as an element of a tuple type with an array rest is not supported yet (#4885)
 array_rest_tuple_errors.velt:68:6: error: type alias `Nested` refers to itself
-array_rest_tuple_errors.velt:69:57: error: a type alias that refers to itself as an element of a tuple type with an array rest is not supported yet (#4885)
-array_rest_tuple_errors.velt:69:6: error: type alias `Boxed` refers to itself
 array_rest_tuple_errors.velt:70:43: error: a type alias that refers to itself as an element of a tuple type with an array rest is not supported yet (#4885)
 array_rest_tuple_errors.velt:70:6: error: type alias `Written` refers to itself
 array_rest_tuple_errors.velt:71:59: error: a type alias that refers to itself as an element of a tuple type with an array rest is not supported yet (#4885)
 array_rest_tuple_errors.velt:71:6: error: type alias `Within` refers to itself
-array_rest_tuple_errors.velt:72:6: error: a type alias that refers to itself as an element of a tuple type with an array rest is not supported yet (#4885)
 array_rest_tuple_errors.velt:84:43: error: mismatched types: expected `readonly [true, ...false[]]`, found `[true, false]`
 array_rest_tuple_errors.velt:86:57: error: mismatched types: expected `readonly [f64, ...(string | f64)[]]`, found `[f64, string | 2]`
 array_rest_tuple_errors.velt:89:94: error: mismatched types: expected `readonly [readonly f64[], ...(string[] | readonly (string | f64)[])[]]`, found `[[f64, f64], string[]]`
@@ -82,4 +79,4 @@ array_rest_tuple_errors.velt:102:54: error: mismatched types: expected `readonly
   = note: a tuple with elements of a boolean literal type has no array view yet; write its elements in a literal (`[t[0], t[1]]`)
   = note: a tuple with elements of a number literal type has no array view yet; write its elements in a literal (`[t[0], t[1]]`)
   = note: a tuple with elements of a subclass of a generic class has no array view yet; write its elements in a literal (`[t[0], t[1]]`)
-  = note: a union alias may refer to itself behind an array, an index signature, a `Map` or a function type (`type Json = string | Json[] | { [key: string]: Json }`); give any other recursive type a nominal member, such as an interface or a class
+  = note: a union alias may refer to itself in a field of an object type, or behind an array, an index signature, a `Map` or a function type (`type Json = string | Json[] | { [key: string]: Json }`); give any other recursive type a nominal member, such as an interface or a class

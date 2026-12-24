@@ -5,6 +5,7 @@
 
 use velt_common::Diagnostic;
 
+use super::default_types::Known;
 use super::{Fail, PResult, Parser};
 use crate::ast::*;
 use crate::lexer::Tok;
@@ -51,13 +52,31 @@ impl Parser<'_> {
         self.diags.push(velt_common::Diagnostic::error(msg, span));
     }
 
-    /// The type a parameter's default states (`= 302` is a `number`), else an error.
-    pub(super) fn param_type_of(&mut self, name: &Ident, default: &Expr) -> PResult<TypeExpr> {
-        if let Some(t) = super::field_types::stated_type(default) {
-            return Ok(TypeExpr {
-                span: default.span,
-                ..t
-            });
+    /// The type of parameter `name` (destructured by `pattern`) after the parameters `before` it,
+    /// from its default (`= 302` is a `number`; `default_types`), else an error.
+    pub(super) fn param_type_of(
+        &mut self,
+        (name, pattern): (&Ident, Option<&Pattern>),
+        default: &Expr,
+        before: &[Param],
+    ) -> PResult<TypeExpr> {
+        let mut known = Known {
+            params: vec![],
+            bound: vec![],
+            class: self.class_type.as_ref(),
+        };
+        for b in before {
+            match b.pattern.is_none() && !b.rest {
+                true => known.params.push((&b.name, &b.ty)),
+                false => known.bind(&b.name, b.pattern.as_ref()),
+            }
+        }
+        let found = match pattern {
+            Some(p) => known.type_of_pattern(p, default),
+            None => known.type_of(default),
+        };
+        if let Some(t) = found {
+            return Ok(super::default_types::placed(t, default));
         }
         let msg = if name.name.starts_with('#') {
             "cannot infer the type of this parameter from its default; write `pattern: T = ...`"
@@ -246,8 +265,31 @@ fn out_of_order_error(d: &Expr, why: Unmovable) -> Diagnostic {
     ))
 }
 
+/// Give an arrow's untyped parameter whose default uses an earlier one (`(a: number, b = a * 2)`)
+/// the type the default tells, which the function needs to apply it; so do those after it whose
+/// default is no constant, which must run in order (`check_param_defaults`). Any other
+/// untyped parameter keeps its type from the context, or from the value of its default.
+pub(super) fn type_defaults_of_earlier(params: &mut [ArrowParam]) {
+    let mut in_order = false;
+    for i in 0..params.len() {
+        let (before, p) = params.split_at_mut(i);
+        let p = &mut p[0];
+        let Some(d) = p.default.as_ref().filter(|_| !p.optional && !p.rest) else {
+            continue;
+        };
+        let names: Vec<&str> = before.iter().map(|b| b.name.name.as_str()).collect();
+        let uses = first_use_of(d, &names).is_some();
+        let open = p.ty.is_none() && p.pattern.is_none();
+        if open && (uses || in_order && !is_constant(d)) {
+            let found = Known::of_arrow(before).type_of(d);
+            p.ty = found.map(|t| super::default_types::placed(t, d));
+        }
+        in_order |= uses;
+    }
+}
+
 /// The names pattern `p` binds, appended to `out`.
-fn pattern_names<'p>(p: &'p Pattern, out: &mut Vec<&'p str>) {
+pub(super) fn pattern_names<'p>(p: &'p Pattern, out: &mut Vec<&'p str>) {
     match &p.kind {
         PatternKind::Ident(id) => out.push(&id.name),
         PatternKind::Wildcard => {}

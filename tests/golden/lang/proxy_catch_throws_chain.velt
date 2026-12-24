@@ -1,0 +1,98 @@
+// A promise that goes from one function to the next through casts and generic function types: its
+// errors reach one of those types per check of the program, here in ten checks (sigx's data
+// loading takes eleven). The check stopped after nine, took what was left for errors, and
+// started over without the errors of the typed proxy, so `age` below no longer caught one
+// (#6057).
+class Denied extends Error {}
+
+type User = { name: string; age: number };
+
+function guarded(u: User): User {
+  return new Proxy(u, {
+    get(t: User, k: string | symbol): unknown {
+      if (k === "age") {
+        throw new Denied("no age");
+      }
+      return Reflect.get(t, k);
+    },
+  });
+}
+
+function age(u: User): string {
+  try {
+    return "age " + u.age;
+  } catch (e) {
+    return "denied " + (e instanceof Denied);
+  }
+}
+
+function strict(p: Promise<number>, take: (p: Promise<number>) => string): string {
+  return take(p);
+}
+
+function pick(a: any, b: Promise<number> | null): Promise<number> {
+  return b ?? a.later();
+}
+
+type Load<T, K> = (key: K, n: number) => Promise<T>;
+
+interface Engine {
+  read<T>(f: (key: unknown, n: number) => Promise<T>): Promise<T>;
+}
+
+const engine: Engine = {
+  read<T>(f: (key: unknown, n: number) => Promise<T>): Promise<T> {
+    return cell1<T>(f);
+  },
+};
+
+function cell1<T>(f: (key: unknown, n0: number) => Promise<T>): Promise<T> {
+  let next = (key: any, n0: number, n1: number): Promise<T> => f(key, n0);
+  return cell2<T>(next as (key: unknown, n0: number, n1: number) => Promise<T>);
+}
+
+function cell2<T>(f: (key: unknown, n0: number, n1: number) => Promise<T>): Promise<T> {
+  let next = (key: any, n0: number, n1: number, n2: number): Promise<T> => f(key, n0, n1);
+  return cell3<T>(next as (key: unknown, n0: number, n1: number, n2: number) => Promise<T>);
+}
+
+function cell3<T>(f: (key: unknown, n0: number, n1: number, n2: number) => Promise<T>): Promise<T> {
+  let run: Promise<T> | null = null;
+  run ??= f("k", 1, 1, 1);
+  return run;
+}
+
+function use<T>(given?: Load<T, any> | string): Promise<T> {
+  let load = typeof given === "function" ? (given as Load<T, any>) : undefined;
+  load ??= fallback as unknown as Load<T, any>;
+  return engine.read<T>(load as (key: unknown, n: number) => Promise<T>);
+}
+
+const fallback = (key: any, n: number): Promise<any> => key.later(n);
+
+function held<T>(a: any): { run: () => Promise<T> } {
+  return { run: () => a.later() };
+}
+
+async function main(): Promise<void> {
+  console.log(age({ name: "Ada", age: 36 }), age(guarded({ name: "Bo", age: 1 })));
+  const api: any = {
+    later(): Promise<number> {
+      return Promise.reject(new Error("later"));
+    },
+  };
+  try {
+    console.log(await pick(api, null));
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
+  console.log(await use<number>(async () => 7));
+  try {
+    console.log(await held<number>(api).run());
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
+  console.log(strict(Promise.resolve(1), (p) => typeof p));
+}
+
+main();

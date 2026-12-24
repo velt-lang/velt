@@ -80,7 +80,7 @@ fn element_writes(cx: &mut Ctx) -> Vec<(DefId, LocalId, DefId, LocalId)> {
             }
         }
     }
-    let (mut memo, mut direct) = (FxHashMap::default(), FxHashMap::default());
+    let mut memo = FxHashMap::default();
     let mut out = vec![];
     for i in cx.unit_defs() {
         let p = DefId(i as u32);
@@ -99,7 +99,7 @@ fn element_writes(cx: &mut Ctx) -> Vec<(DefId, LocalId, DefId, LocalId)> {
             continue;
         }
         for c in v.closures {
-            let assigned = assigned_locals(cx, c, &mut memo, &mut direct);
+            let assigned = assigned_locals(cx, c, &mut memo);
             if let Some(Def::Fn(cf)) = &cx.defs[c.0 as usize] {
                 out.extend(
                     cf.captures

@@ -3,7 +3,6 @@
 //! `never`) is the empty set.
 
 use rustc_hash::FxHashSet;
-use velt_common::Span;
 
 use crate::ctx::Ctx;
 use crate::hir::{TyId, TyKind};
@@ -93,7 +92,8 @@ impl Ctx<'_> {
                 return Some(self.ty.intern(TyKind::Dyn(defs.unknown, vec![])));
             }
         }
-        Some(self.union_of(&flat, false, Span::DUMMY))
+        // A thrown enum's member stays apart from a thrown string or number: `catch` tests for each.
+        Some(self.union_keeping_enums(&flat))
     }
 
     /// Canonical form of an optional error type (`Some(never)` → `None`).

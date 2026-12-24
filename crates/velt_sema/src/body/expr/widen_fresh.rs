@@ -160,6 +160,14 @@ impl FnCx<'_, '_> {
             };
             return self.dynamic_tuple_view(h, exp);
         }
+        // A record a call returns may be one other code holds (`object_copies::call_results`).
+        let h = match fresh_callees(&h).is_some_and(|c| !c.is_empty()) {
+            true => match self.widen_record_copy(h, exp) {
+                Ok(c) => return Ok(c),
+                Err(h) => h,
+            },
+            false => h,
+        };
         let h = match self.widen_fresh_record(h, exp) {
             Ok(w) => return Ok(w),
             Err(h) => h,
@@ -170,9 +178,6 @@ impl FnCx<'_, '_> {
         };
         if !self.widens(h.ty, exp) && !self.tuple_fits_array(h.ty, exp) {
             return Err(h);
-        }
-        if self.detached {
-            return Ok(self.detached_widening_error(&h, exp));
         }
         let callees = fresh_callees(&h).unwrap_or_default();
         if !callees.is_empty() {
@@ -203,7 +208,7 @@ impl FnCx<'_, '_> {
         let span = h.span;
         let mut probe = self.error_expr(span);
         probe.ty = v1;
-        if self.detached || k1 != k2 || v1 == v2 || self.try_coerce(probe, v2).is_err() {
+        if k1 != k2 || v1 == v2 || self.try_coerce(probe, v2).is_err() {
             return Err(h);
         }
         let copy = self.with_temp("<record>", h, span, span, |s, r| {
@@ -248,27 +253,6 @@ impl FnCx<'_, '_> {
             && self.cx.is_copy(from)
             && self.converts_to(from, to);
         copies.then_some(to)
-    }
-
-    /// A fresh value widened where no body holds the conversion's temporaries (a field
-    /// initializer or a default value): reported with the conversion to write instead.
-    fn detached_widening_error(&mut self, h: &hir::Expr, exp: TyId) -> hir::Expr {
-        let (e, f) = (self.cx.display(exp), self.cx.display(h.ty));
-        let d = Diagnostic::error(
-            format!("a `{f}` cannot be converted to `{e}` in a field initializer or a default value"),
-            h.span,
-        )
-        .with_note("TypeScript allows this; Velt converts such a value by building a new one, which it does only inside a function body for now");
-        let fix = match self.cx.ty.array_elem(exp) {
-            Some(el) => format!(
-                "convert the elements instead: `(…).map((x): {} => x)`",
-                self.cx.display(el)
-            ),
-            None => "create the value in the constructor or the function body instead".into(),
-        };
-        let d = d.with_note(fix);
-        self.cx.error(d);
-        self.error_expr(h.span)
     }
 
     /// The owned value `h` (fresh, or an element moved out of one) converted to `exp`.
@@ -448,7 +432,7 @@ impl FnCx<'_, '_> {
     }
 
     /// `let <name> = init;` appended to `lets`.
-    fn let_temp(
+    pub(super) fn let_temp(
         &mut self,
         name: &str,
         init: hir::Expr,

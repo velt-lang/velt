@@ -11,6 +11,7 @@ use super::any_awaited::Awaits;
 use super::any_member::{ST_CLASS_CALL, ST_NOT_FN, ST_OK, ST_UNSUPPORTED};
 use super::any_proxy::ProxyKey;
 use super::glue::Glue;
+use super::hook_calls::{self as hooks, HookTy};
 use super::operand::proj;
 use super::{cint, FnLower};
 use crate::vir::{self, BinOp, Callee, Operand, Place, Proj, Rvalue, Terminator, Ty, STR_AGG};
@@ -60,6 +61,10 @@ impl FnLower<'_, '_> {
 
     /// The members of `d` by name (`Program::dyn_members`).
     pub(super) fn dyn_members_of(&self, d: DefId) -> Vec<DynMember> {
+        crate::lower::record::answer("dyn_members_of", d, || self.find_dyn_members_of(d))
+    }
+
+    fn find_dyn_members_of(&self, d: DefId) -> Vec<DynMember> {
         self.cx
             .hir
             .dyn_members()
@@ -151,7 +156,9 @@ impl FnLower<'_, '_> {
         // What the function throws leaves the slot with `ST_THREW` in a program whose calls
         // through `any` throw, and as uncaught in another (any_threw.rs).
         let throws = self.cx.error_ty(Some(throws));
+        self.any_fn_code = Some(Operand::Copy(proj(fp, Proj::Field(0))));
         let slots = self.any_method_params(None, rest, (argv, argc), &params);
+        self.any_fn_code = None;
         let held = field.then(|| {
             let v = self.share_value(Operand::Copy(fp.clone()), fty);
             let vt = self.cx.ty(fty);
@@ -286,14 +293,11 @@ impl FnLower<'_, '_> {
                 // A left-out optional field `q?: T` is JavaScript's `undefined` (its type's own
                 // nothing, whether absent or present).
                 let optional = f.optional;
-                let anon = self.cx.adt_def(d).kind == hir::AdtKind::Anon;
                 if let Some((cell, value)) = self.cx.cell_field(ty, i as u32) {
                     let fp = self.field_place(&vp, ty, i as u32);
                     self.any_get_cell(&fp, (fty, cell, value), &outp);
-                } else if anon && matches!(self.cx.kind(fty), TyKind::Unit) {
-                    self.void_field_panic(name);
-                    self.ret_status(ST_UNSUPPORTED);
                 } else if self.cx.any_boxable(fty) {
+                    self.check_void_field(name, fty);
                     let fp = self.field_place(&vp, ty, i as u32);
                     // A field a constructor let escape unset reads `undefined` (unset_reads.rs).
                     self.when_unset(&fp, ty, i as u32, |lw| {
@@ -324,7 +328,7 @@ impl FnLower<'_, '_> {
                 self.switch_to(next);
             }
             for m in self.dyn_members_of(d) {
-                if m.kind.is_setter() || fields.contains(&m.name) {
+                if m.kind.is_setter() || hidden_field(&m) || fields.contains(&m.name) {
                     continue;
                 }
                 let next = self.on_key(key, &m.name);
@@ -333,7 +337,8 @@ impl FnLower<'_, '_> {
                     self.switch_to(next);
                     continue;
                 }
-                let throwing = m.kind == DynMemberKind::Getter;
+                // (A method is not called here, only read.)
+                let throwing = matches!(m.kind, DynMemberKind::Getter | DynMemberKind::Method);
                 match (m.kind, self.ready_with(ty, &m, throwing)) {
                     (DynMemberKind::Getter, Some(r)) => {
                         let this = self.any_this(data, ty);
@@ -454,6 +459,16 @@ impl FnLower<'_, '_> {
                 self.ret_status(ST_OK);
             }
             TyKind::Tuple(es) => self.any_tuple_index(data, i, &outp, ty, &es),
+            // The unit there, or `undefined`, where the program's own code reads an element.
+            TyKind::Str
+                if self.cx.std_used(super::any_member::ANY_INDEX)
+                    && (self.cx).std_hook_callable(velt_common::std_hook!(any_string_index)) =>
+            {
+                let s = hooks::ty::Str::arg(Operand::Copy(Place::local(data)));
+                let i = hooks::ty::F64::arg(Operand::Copy(Place::local(i)));
+                hooks::any_string_index(self, s, i).emit_to(self, outp);
+                self.ret_status(ST_OK);
+            }
             TyKind::Adt(..) if self.is_regexp_match(ty) => self.any_index_match(data, i, &outp, ty),
             TyKind::Adt(d, _) if self.reflect_typed_array(d) => {
                 self.any_index_typed((data, i), &outp, ty, d)
@@ -563,7 +578,7 @@ impl FnLower<'_, '_> {
         }
         for m in self.call_members_of(d) {
             let field = fields.contains(&m.name) && !this_methods.contains(&m.name);
-            if m.kind.is_setter() || field || !self.cx.any_called(&m.name) {
+            if m.kind.is_setter() || field || hidden_field(&m) || !self.cx.any_called(&m.name) {
                 continue;
             }
             let next = self.on_key(key, &m.name);
@@ -713,4 +728,11 @@ impl FnLower<'_, '_> {
         self.ret_status(ST_CLASS_CALL);
         true
     }
+}
+
+/// Is `m`, no field a program can name (`member_fields`), the entry of a `readonly` one: a
+/// `private readonly` field of a standard-library class? Its `def` is the class, no method, and
+/// the value has no such property.
+fn hidden_field(m: &DynMember) -> bool {
+    m.kind == DynMemberKind::ReadonlyField
 }

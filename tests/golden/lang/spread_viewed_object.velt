@@ -1,0 +1,69 @@
+// An object without a declared type passed where a type with optional fields is expected, in a
+// program that has a `Proxy` and writes such a field (#5679): it is a view of the object, and every
+// spread and rest of that type compiles, with the object's own keys and their order.
+// Node twin: spread_viewed_object.mjs.
+type Style = { width?: number; height?: number; label?: string };
+type Props = { style?: Style; id: number };
+
+const proxy = new Proxy({ a: 1 }, {});
+console.log(proxy.a);
+
+function merge(a: Style, b: Style): Style {
+  return { ...a, ...b };
+}
+function show(s: Style): void {
+  console.log(s.width, s.height, s.label, Object.keys(s).join());
+}
+function rest(s: Style): void {
+  const { width, ...others } = s;
+  console.log(width, others.height, others.label, Object.keys(others).join());
+}
+class Box {
+  style: Style;
+  constructor(props: Props) {
+    this.style = { width: 0, ...props.style };
+  }
+  grow(): void {
+    this.style.width = (this.style.width ?? 0) + 1;
+  }
+}
+async function later(s: Style): Promise<Style> {
+  await null;
+  return { label: "later", ...s };
+}
+
+async function main(): Promise<void> {
+  const wide: Style = { width: 3 };
+  wide.width = 4;
+  const small = { height: 5.0 };
+  const named = { label: "n", height: 1 };
+  show(merge(wide, small));
+  show(merge(small, wide));
+  show(merge(small, named));
+  show(merge(named, small));
+  rest(small);
+  rest(named);
+  rest(wide);
+  const box = new Box({ style: small, id: 1 });
+  box.grow();
+  show(box.style);
+  const plain = new Box({ id: 1 });
+  plain.grow();
+  show(plain.style);
+  show(await later(small));
+  show(await later(named));
+  const higher = (s: Style) => ({ ...s, height: 9 });
+  console.log(higher(small).height, higher(named).label, small.height, named.height);
+  const list: Style[] = [small, named, wide];
+  for (const s of list) show({ ...s, width: 7 });
+  console.log(JSON.stringify(list.map((s) => ({ ...s }))));
+  // The spread is an object of its own; the view is the object.
+  const view: Style = small;
+  const copy: Style = { ...view };
+  copy.height = 100;
+  view.height = 6;
+  console.log(small.height, view.height, copy.height, copy);
+  small.height = 7;
+  console.log({ ...view }.height);
+}
+main();

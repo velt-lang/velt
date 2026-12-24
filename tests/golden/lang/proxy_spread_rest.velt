@@ -1,0 +1,33 @@
+// `...rest` and spreads of a typed proxy with optional fields, in the order its traps list the
+// keys (#4711).
+interface C {
+  n: number;
+  label?: string;
+  tag?: string;
+}
+
+const p: C = new Proxy({ n: 3, tag: "x" } as C, {});
+console.log({ label: "y", ...p }, { ...p, label: "q" }, { ...p });
+const q: C = new Proxy({ tag: "t", n: 1 } as C, { ownKeys: (t) => ["n", "tag"] });
+console.log(Object.keys({ ...q }).join(), Object.keys({ ...q, label: "l" }).join());
+const { tag, ...r } = q;
+console.log(tag, r, Object.keys(r).join());
+const { label, ...r2 } = p;
+console.log(label, r2, "label" in r2);
+const { n, ...r3 } = p;
+console.log(n, r3, r3.label === undefined);
+p.label = "set";
+const { ...all } = p;
+console.log(all, Object.keys(all).join());
+const m: C | undefined = p.n > 0 ? p : undefined;
+console.log({ n: 9, ...m });
+const hid: C = new Proxy({ n: 3, tag: "x" } as C, {
+  getOwnPropertyDescriptor(t, k) {
+    const d = Reflect.getOwnPropertyDescriptor(t, k)!;
+    if (k === "tag") {
+      d.enumerable = false;
+    }
+    return d;
+  },
+});
+console.log({ ...hid }, { tag: "kept", ...hid });

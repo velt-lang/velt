@@ -121,7 +121,14 @@ impl<'a> Printer<'a> {
     }
 
     pub(super) fn enum_decl(&mut self, decl: &EnumDecl) -> Doc {
-        let head = cat!["enum ", decl.name.name.clone()];
+        // `const enum N`: a plain enum to the parser.
+        let before = self.src.get(..decl.name.span.lo as usize).unwrap_or("");
+        let before = before.trim_end().strip_suffix("enum").unwrap_or("");
+        let keyword = match before.trim_end().ends_with("const") {
+            true => "const enum ",
+            false => "enum ",
+        };
+        let head = cat![keyword, decl.name.name.clone()];
         let after = decl
             .variants
             .last()
@@ -298,9 +305,9 @@ impl<'a> Printer<'a> {
             }
         }
         let optional = if f.optional { "?" } else { "" };
-        // `count = 0;`: the parser took the type from the initializer (its span is the
-        // initializer's), so none is written.
-        let inferred = f.default.as_ref().is_some_and(|d| d.span == f.ty.span);
+        // `count = 0;`, `m = new Map([])`: the parser took the type from the initializer (its
+        // span is in there), so none is written.
+        let inferred = (f.default.as_ref()).is_some_and(|d| d.span.lo <= f.ty.span.lo);
         let ty = if inferred {
             nil()
         } else {

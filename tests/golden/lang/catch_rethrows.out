@@ -1,0 +1,9 @@
+1 | wrapped Cannot read properties of null (reading 'q')
+k00 TypeError f0,Cannot read properties of null (reading 'q'),f0
+App 7 App 7 app,f1,app,f1
+k22 two f2,Cannot read properties of null (reading 'q'),f2
+1 App outer Cannot read properties of null (reading 'q')
+1 TypeError! App! Bad 2
+1 inside TypeError
+s123 s1TypeError3
+a1 acTypeError

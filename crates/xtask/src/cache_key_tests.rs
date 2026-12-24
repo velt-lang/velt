@@ -249,10 +249,38 @@ fn a_moved_key_falls_back_to_mains() {
     }
 }
 
+/// Cargo takes the linker into every crate's fingerprint: a job that sets one of its own after the
+/// dependency cache is restored compiles every dependency again (the Windows test build did until
+/// 2026-12-24). So the setup action sets it for all of them, and both keys name it.
+#[test]
+fn every_windows_job_links_with_the_linker_the_dependency_cache_was_made_with() {
+    let github = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.github");
+    let setup = std::fs::read_to_string(github.join("actions/setup/action.yml")).unwrap();
+    let set = "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=rust-lld";
+    let (before, after) = setup.split_once(set).expect("setup sets the linker");
+    assert!(!before.contains("Swatinem/rust-cache@"));
+    let keys: Vec<&str> = after
+        .lines()
+        .filter(|l| l.contains("shared-key:"))
+        .collect();
+    assert_eq!(keys.len(), 2, "{keys:?}");
+    for key in keys {
+        assert!(
+            key.ends_with("${{ steps.cargo-linker.outputs.suffix }}"),
+            "{key}"
+        );
+    }
+    for entry in std::fs::read_dir(github.join("workflows")).unwrap() {
+        let path = entry.unwrap().path();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("_MSVC_LINKER"), "{}", path.display());
+    }
+}
+
 /// Every run whose jobs pack what clang compiled (clang-objects.sh) must have noted before what
 /// it restored, or it packs nothing and `main`'s entry goes stale: trains, which are dispatched
 /// runs, packed nothing until 2026-12-23. Those runs write nothing to sccache's store, where only
-/// their own branch could read it.
+/// their own branch could read it, and neither do pull requests.
 #[test]
 fn a_queue_entry_and_a_train_note_clangs_objects_and_leave_sccaches_alone() {
     let read = |p: &str| {
@@ -270,8 +298,9 @@ fn a_queue_entry_and_a_train_note_clangs_objects_and_leave_sccaches_alone() {
     let goldens = read(".github/workflows/queue-goldens.yml");
     let pack = goldens.split("clang-objects.sh pack").next().unwrap();
     assert!(pack[pack.len() - 400..].contains(both));
-    assert!(setup
-        .contains("merge_group | workflow_dispatch) echo \"SCCACHE_GHA_RW_MODE=READ_ONLY\" ;;"));
+    assert!(setup.contains(
+        "merge_group | workflow_dispatch | pull_request) echo \"SCCACHE_GHA_RW_MODE=READ_ONLY\" ;;"
+    ));
 }
 
 /// `clang-objects.sh trim`: the objects compiled last stay, up to the limit, and nothing else in

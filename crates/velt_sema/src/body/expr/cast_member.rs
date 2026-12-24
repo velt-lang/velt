@@ -22,7 +22,7 @@
 use velt_common::Span;
 use velt_syntax::ast;
 
-use crate::body::places::is_place;
+use crate::body::places::seen_place;
 use crate::body::{FnCx, LocalKind, Want};
 use crate::hir::{self, ExprKind as H, Nothing, PatKind as P, TyId, TyKind, UseMode};
 use crate::js_protos::{ARRAY_PROTO, NUMBER_PROTO, OBJECT_PROTO, STRING_PROTO};
@@ -42,6 +42,8 @@ pub(crate) enum CastTest {
     /// An operand of `<`, `>`, `<=`, `>=`, `-`, `*`, `/`, `%` or `**`: of the field's type, with
     /// a number field's `undefined` as `NaN`, which every such operator treats the same way.
     Number,
+    /// The value itself, as an `any` (`cast_literal.rs`).
+    Any,
 }
 
 /// What a member of the union gives for the property read.
@@ -81,7 +83,7 @@ pub(super) fn number_operands(lhs: &ast::Expr, rhs: &ast::Expr) -> Vec<Span> {
 
 /// Is `e` made of names, elements, calls and operators only (`xs[i++]`, `m.get("k")`)? Quick to
 /// check twice: no closure, and no assertion, whose own read would check its operand twice again.
-fn is_plain_read(e: &ast::Expr) -> bool {
+pub(super) fn is_plain_read(e: &ast::Expr) -> bool {
     match &strip_parens(e).kind {
         ast::ExprKind::Lit(_) | ast::ExprKind::Ident(_) | ast::ExprKind::This => true,
         ast::ExprKind::Member { object, .. } => is_plain_read(object),
@@ -197,7 +199,7 @@ impl FnCx<'_, '_> {
         else {
             return self.error_expr(span);
         };
-        let consume = !is_place(&h) || outer_mode(&h) == Some(UseMode::Move);
+        let consume = !seen_place(&h) || outer_mode(&h) == Some(UseMode::Move);
         let mut arms = Vec::with_capacity(members.len());
         // The member `M` first: its field's type is the read's.
         let order = std::iter::once(target).chain(members.iter().copied().filter(|&m| m != target));
@@ -260,6 +262,7 @@ impl FnCx<'_, '_> {
         let ty = match mode {
             Some(CastTest::Truthy) => self.cx.ty.bool_,
             Some(CastTest::AsIs) => self.as_is_ty(t),
+            Some(CastTest::Any) => self.any_ty().unwrap_or(self.cx.ty.error),
             Some(CastTest::Number) | None => t,
         };
         let kind = H::Match {
@@ -291,6 +294,14 @@ impl FnCx<'_, '_> {
                     None => nothing(self, t),
                 }
             }
+            (Some(CastTest::Any), v) => match (self.any_ty(), v) {
+                (Some(any), Some(v)) => {
+                    let v = self.share_if_place(v);
+                    self.coerce(v, any)
+                }
+                (Some(any), None) => self.dynamic_nothing(Nothing::Undefined, any, span),
+                (None, _) => self.error_expr(span),
+            },
             (Some(CastTest::Number) | None, Some(v)) => self.fit(v, t),
             (Some(CastTest::Number), None) if self.cx.ty.is_float(t) => {
                 self.mk(H::Lit(hir::Lit::Float(f64::NAN)), t, span)

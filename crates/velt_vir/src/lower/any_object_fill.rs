@@ -5,6 +5,8 @@
 //! from the object's members, each read as through `any` and converted as `AnyTo` converts it:
 //! an optional member it lacks is absent, a required one a `TypeError` (the conversion of
 //! `undefined`). The result is a new object: a later write to one is not seen through the other.
+//! A member of a union of number literals (`1 | 2`) is a `TypeError`: where a view works, the
+//! conversion makes one (velt_sema view_refusal.rs), and such a write isn't lost without a word.
 //! A `struct` (a value, never a view) is filled the same way in a program with proxies too:
 //! `{ key: "k", value: 1 }` reaching a `set` trap as `unknown`, then `v as Entry` (#4383).
 //! A function is an object too: an object type (not a function with properties) is filled from
@@ -109,6 +111,7 @@ impl FnLower<'_, '_> {
         let tys = self.cx.adt_field_tys(ty);
         let filling = self.record_fill;
         self.record_fill += 1;
+        let copied = std::mem::replace(&mut self.copied_members, true);
         // No route for a trap's error out of the conversion: in a program with proxies (known
         // from the second pass of lowering on) the fill is not made.
         let routes = std::mem::replace(&mut self.proxy_routes, false);
@@ -120,7 +123,7 @@ impl FnLower<'_, '_> {
                 // The function itself, checked as the call signature's type.
                 let f = self.share_value(Operand::Copy(p.clone()), any);
                 self.assign(tmp.clone(), Rvalue::Use(f));
-                ops.push(self.any_unbox(&tmp, any, fty));
+                ops.push(self.any_unbox_member(&tmp, fty));
                 continue;
             }
             // Read from an object of a known type without a box (any_known_source.rs).
@@ -154,7 +157,7 @@ impl FnLower<'_, '_> {
                 None => self.any_get_str(&data, &desc, ka, ta),
             }
             if !optional {
-                let mut v = self.any_unbox(&tmp, any, fty);
+                let mut v = self.any_unbox_member(&tmp, fty);
                 if let Some((val, read)) = read {
                     self.assign(val.clone(), Rvalue::Use(v));
                     self.goto(read);
@@ -195,13 +198,13 @@ impl FnLower<'_, '_> {
             let v = match self.cx.cell_field(ty, i as u32) {
                 // Held out of line: a new cell holding the value.
                 Some((cell, value)) => {
-                    let inner = self.any_unbox(&tmp, any, value);
+                    let inner = self.any_unbox_member(&tmp, value);
                     let obj = self.alloc_object_raw(cell);
                     let fp = self.field_place(&obj, cell, 0);
                     self.store(fp, inner);
                     Operand::Copy(obj)
                 }
-                None => self.any_unbox(&tmp, any, fty),
+                None => self.any_unbox_member(&tmp, fty),
             };
             self.assign(val.clone(), Rvalue::Use(v));
             self.assign(
@@ -231,6 +234,7 @@ impl FnLower<'_, '_> {
             }
         }
         self.record_fill = filling;
+        self.copied_members = copied;
         self.proxy_routes = routes;
         ops.extend(flags);
         // The object's key order, when `ty`'s objects carry one (key_order_word.rs).

@@ -1,0 +1,44 @@
+// `deepEqual` of objects held as their base class, whose own class is a generic one that the base
+// doesn't give the type arguments of (#5725): their own fields count. The Node twin is
+// deep_equal_generic_subclass.mjs.
+class B {
+  k = 1;
+}
+
+class G<T> extends B {
+  v: T;
+  constructor(v: T) {
+    super();
+    this.v = v;
+  }
+}
+
+class P<T> extends B {
+  v: T;
+  constructor(v: T) {
+    super();
+    this.v = v;
+  }
+}
+
+class H extends G<string> {
+  h = 1;
+}
+
+const one: B = new G<number>(1);
+const two: B = new G<number>(2);
+const again: B = new G<number>(1);
+console.log(deepEqual(one, one), deepEqual(one, again), deepEqual(one, two), deepEqual(two, one));
+console.log(deepEqual(one, new B()), deepEqual(new B(), one), deepEqual(one, new P(1) as B));
+console.log(deepEqual([one], [two]), deepEqual([one, two], [again, two]));
+const s: B = new G("s");
+const h: B = new H("s");
+console.log(deepEqual(one, s), deepEqual(s, h), deepEqual(h, s), deepEqual(h, new H("s") as B));
+console.log(deepEqual(h, new H("t") as B), deepEqual({ b: one }, { b: two }));
+const inner: B = new G<B>(new G<B[]>([one, h]));
+console.log(
+  deepEqual(inner, new G<B>(new G<B[]>([again, h])) as B),
+  deepEqual(inner, new G<B>(new G<B[]>([two, h])) as B),
+);
+two.k = 2;
+console.log(deepEqual(two, new G<number>(2) as B));

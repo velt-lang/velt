@@ -13,6 +13,7 @@ use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
 use super::eval_effects::Effects;
+use super::generic_instance::Tested;
 use crate::body::places::quiet_place;
 use crate::body::{FnCx, Want};
 use crate::ctx::{Ctx, Item};
@@ -48,11 +49,12 @@ impl FnCx<'_, '_> {
         if let Some(h) = self.or_cast_null(operand, object, |s, e| s.typeof_value(e, span)) {
             return h;
         }
-        let s = self.type_test_operand(operand);
+        let s = self.used_as_is(operand, |s| s.type_test_operand(operand));
         if self.reject_ptr_typeof(&s) {
             return self.error_expr(span);
         }
         let s = self.param_as_any(s);
+        let s = self.missing_option(s);
         self.unset_typeof(s, span)
     }
 
@@ -244,6 +246,10 @@ impl FnCx<'_, '_> {
             );
             return self.error_expr(span);
         }
+        let s = match self.open_instance_test(s, Tested::Class(class), span) {
+            Ok(test) => return test.unwrap_or_else(|| self.error_expr(span)),
+            Err(s) => s,
+        };
         if !self.testable_instance(s.ty) {
             let tn = self.cx.display(s.ty);
             self.cx.err(
@@ -291,7 +297,7 @@ impl FnCx<'_, '_> {
     /// (members a narrowing ruled out don't count).
     pub(super) fn primitive_member(&mut self, h: &hir::Expr) -> Option<TyId> {
         let members = self.cx.union_members(h.ty)?;
-        let allowed = self.narrowed_variants(h);
+        let allowed = self.typed_variants(h);
         let may_hold = |i: usize| allowed.as_ref().is_none_or(|vs| vs.contains(&(i as u32)));
         let members = members
             .into_iter()
@@ -376,6 +382,10 @@ impl FnCx<'_, '_> {
             Ok(test) => return test,
             Err(s) => self.without_trap_vars(s),
         };
+        let s = match self.open_instance_test(s, Tested::Class(class), span) {
+            Ok(test) => return test.unwrap_or_else(|| self.error_expr(span)),
+            Err(s) => s,
+        };
         let sty = s.ty;
         let inner = self.cx.ty.core(sty).unwrap_or(sty);
         let candidates = self.cx.union_members(inner).unwrap_or_else(|| vec![inner]);
@@ -405,39 +415,6 @@ impl FnCx<'_, '_> {
             && args.is_empty()
             && !self.env.params.contains(&path[0].name)
             && self.instanceof_class_quiet(ty).is_none()
-    }
-
-    /// `x instanceof Promise`: tests for the promise member of a union (a promise type is
-    /// always one, anything else never).
-    fn promise_test(&mut self, s: hir::Expr, span: Span) -> hir::Expr {
-        if self.cx.ty.is_bottom(s.ty) {
-            return self.bottom_operand(vec![], s, span);
-        }
-        // An `any`, `unknown` or `object` holds a promise when its table is a promise's (#924).
-        if self.cx.dynamic(s.ty).is_some() {
-            let b = self.cx.ty.bool_;
-            return self.intrinsic(hir::Intrinsic::AnyIsPromise, vec![s], b, span);
-        }
-        let pred = |cx: &Ctx, t: TyId| cx.ty.promise_payload(t).is_some();
-        let inner = self.cx.ty.core(s.ty).unwrap_or(s.ty);
-        // A value of one type that is not a promise (`5 instanceof Promise`).
-        let single = (self.cx.union_def(inner).is_none() && !pred(self.cx, inner))
-            .then(|| self.cx.display(s.ty));
-        let test = self.type_test(s, &pred, &|_| false, span);
-        if let Some(what) = test.never_msg {
-            self.cx.err(
-                format!(
-                    "this `instanceof` test is always false: no member of {what} is a `Promise`"
-                ),
-                span,
-            );
-        } else if let Some(t) = single {
-            self.cx.err(
-                format!("this `instanceof` test is always false: `{t}` is not a `Promise`"),
-                span,
-            );
-        }
-        test.expr
     }
 
     pub(super) fn class_def_name(&self, d: DefId) -> String {

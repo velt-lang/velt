@@ -1,0 +1,84 @@
+// check: no leaks
+// Cyclic garbage whose record, made by a literal of three keys, holds objects with a dispose in its
+// slot array (#379): one that refers back to the owner, reads it whole, writes it and makes new
+// objects of its class, and one that leads to a cycle of its own. Every dispose runs once. Node
+// runs no dispose for garbage: there is no Node twin.
+let runs = 0;
+let bad = 0;
+let made = 0;
+
+class A {
+  i: number;
+  name: string;
+  next: A | null = null;
+  parts: Record<string, Part | Bridge | null> = {};
+
+  constructor(i: number) {
+    this.i = i;
+    this.name = `name, a string on the heap: ${i}`;
+  }
+}
+
+class Part {
+  a: A;
+
+  constructor(a: A) {
+    this.a = a;
+  }
+
+  [Symbol.dispose](): void {
+    runs++;
+    if (!this.a.name.endsWith(`: ${this.a.i}`)) {
+      bad++;
+    }
+    this.a.name = `written, a string on the heap: ${this.a.i}`;
+    this.a.next = null;
+    this.a.parts["late"] = null;
+    const fresh = new A(7);
+    fresh.next = fresh;
+    made++;
+  }
+}
+
+// Leads to a cycle that does not lead back.
+class Far {
+  self: Far | null = null;
+  name = "far";
+}
+
+class Bridge {
+  far: Far;
+
+  constructor(far: Far) {
+    this.far = far;
+  }
+
+  [Symbol.dispose](): void {
+    runs++;
+    if (this.far.name !== "far") {
+      bad++;
+    }
+    new Far().self = this.far;
+  }
+}
+
+function make(i: number): void {
+  const a = new A(i);
+  const b = new A(i + 1);
+  a.next = b;
+  b.next = a;
+  const far = new Far();
+  far.self = far;
+  a.parts = { part: new Part(b), bridge: new Bridge(far), none: null };
+  b.parts = { part: new Part(a), none: null, last: null };
+  b.parts["more"] = new Part(b);
+}
+
+function main(): void {
+  for (let i = 0; i < 6000; i++) {
+    make(i);
+  }
+  console.log(runs > 0, made > 0, bad);
+}
+
+main();

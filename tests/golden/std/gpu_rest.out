@@ -1,0 +1,64 @@
+-2 -5 -1 1 1 -2 14 -3 -2 -5 -6 0 -4 -3 14 -3 2 -1 8 2 0 3 14 -3 0 -6 -1 -1 0 3 14 0 1 -1 -2 -2 0 3 14 -2 -1 -6 -4 -2 -2 0 14 0
+fn next_jjrrfd(i: u32) -> i32 {
+  rest_ezvpsd_a[i] += 3i;
+  return rest_ezvpsd_a[i];
+}
+
+const LOW_m8ndct: i32 = (-2147483647i - 1i);
+
+fn rest_ezvpsd(u: u32, i: u32) {
+  let t: i32 = rest_ezvpsd_a[i];
+  let t_1: i32 = rest_ezvpsd_by[i];
+  let x: i32 = t;
+  let y: i32 = t_1;
+  rest_ezvpsd_to[i * 8u] = select(x - y * (x / y), 0i, y == 0i);
+  rest_ezvpsd_to[i * 8u + 1u] = x - 5i * (x / 5i) + -3i;
+  let t_2: i32 = x + 1i;
+  let t_3: i32 = y * 2i;
+  rest_ezvpsd_to[i * 8u + 2u] = select(t_2 - t_3 * (t_2 / t_3), 0i, t_3 == 0i);
+  let t_4: i32 = next_jjrrfd(i);
+  rest_ezvpsd_to[i * 8u + 3u] = t_4 - -4i * (t_4 / -4i);
+  rest_ezvpsd_to[i * 8u + 4u] = rest_ezvpsd_a[i];
+  let t_5: i32 = rest_ezvpsd_to[i * 8u + 4u];
+  rest_ezvpsd_to[i * 8u + 4u] = select(t_5 - y * (t_5 / y), 0i, y == 0i);
+  var t_7: bool = y != 7i;
+  if (t_7) {
+    let t_6: i32 = x - 1i;
+    t_7 = select(t_6 - y * (t_6 / y), 0i, y == 0i) < 0i;
+  }
+  var t_10: i32;
+  if (t_7) {
+    let t_8: i32 = x - 100i * (x / 100i);
+    let t_9: i32 = t_8 - 9i * (t_8 / 9i);
+    t_10 = t_9 - 4i * (t_9 / 4i);
+  } else {
+    t_10 = i32(u % 7u);
+  }
+  rest_ezvpsd_to[i * 8u + 5u] = t_10;
+  var n: i32 = 0i;
+  var k: i32 = 1i;
+  loop {
+    if (!(k != 0i)) {
+      break;
+    }
+    n += k;
+    if (n > 40i) {
+      break;
+    }
+    continuing {
+      let t_11: i32 = k * 3i + 1i;
+      k = t_11 - 10i * (t_11 / 10i);
+    }
+  }
+  loop {
+    let t_12: i32 = n * 2i;
+    if (!(t_12 - 7i * (t_12 / 7i) != 0i)) {
+      break;
+    }
+    n += 1i;
+  }
+  rest_ezvpsd_to[i * 8u + 6u] = n;
+  rest_ezvpsd_to[i * 8u + 7u] = select(LOW_m8ndct - y * (LOW_m8ndct / y), 0i, y == 0i);
+}
+
+{"target":"wgsl","name":"rest","symbol":"rest_ezvpsd","params":[{"name":"to","symbol":"rest_ezvpsd_to","kind":"buffer","written":true,"perRun":8,"index":false,"type":{"name":"i32","stored":"i32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"a","symbol":"rest_ezvpsd_a","kind":"buffer","written":true,"perRun":1,"index":false,"type":{"name":"i32","stored":"i32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"by","symbol":"rest_ezvpsd_by","kind":"buffer","written":false,"perRun":1,"index":false,"type":{"name":"i32","stored":"i32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"u","symbol":"u","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"i","symbol":"i","kind":"value","written":false,"perRun":0,"index":true,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}}],"loop":null,"result":null,"items":[{"name":"next","symbol":"next_jjrrfd","text":"fn next_jjrrfd(i: u32) -> i32 {\n  rest_ezvpsd_a[i] += 3i;\n  return rest_ezvpsd_a[i];\n}\n","file":"gpu_rest.velt","lines":[9,10,11,9]},{"name":"LOW","symbol":"LOW_m8ndct","text":"const LOW_m8ndct: i32 = (-2147483647i - 1i);\n","file":"gpu_rest.velt","lines":[6]},{"name":"rest","symbol":"rest_ezvpsd","text":"fn rest_ezvpsd(u: u32, i: u32) {\n  let t: i32 = rest_ezvpsd_a[i];\n  let t_1: i32 = rest_ezvpsd_by[i];\n  let x: i32 = t;\n  let y: i32 = t_1;\n  rest_ezvpsd_to[i * 8u] = select(x - y * (x / y), 0i, y == 0i);\n  rest_ezvpsd_to[i * 8u + 1u] = x - 5i * (x / 5i) + -3i;\n  let t_2: i32 = x + 1i;\n  let t_3: i32 = y * 2i;\n  rest_ezvpsd_to[i * 8u + 2u] = select(t_2 - t_3 * (t_2 / t_3), 0i, t_3 == 0i);\n  let t_4: i32 = next_jjrrfd(i);\n  rest_ezvpsd_to[i * 8u + 3u] = t_4 - -4i * (t_4 / -4i);\n  rest_ezvpsd_to[i * 8u + 4u] = rest_ezvpsd_a[i];\n  let t_5: i32 = rest_ezvpsd_to[i * 8u + 4u];\n  rest_ezvpsd_to[i * 8u + 4u] = select(t_5 - y * (t_5 / y), 0i, y == 0i);\n  var t_7: bool = y != 7i;\n  if (t_7) {\n    let t_6: i32 = x - 1i;\n    t_7 = select(t_6 - y * (t_6 / y), 0i, y == 0i) < 0i;\n  }\n  var t_10: i32;\n  if (t_7) {\n    let t_8: i32 = x - 100i * (x / 100i);\n    let t_9: i32 = t_8 - 9i * (t_8 / 9i);\n    t_10 = t_9 - 4i * (t_9 / 4i);\n  } else {\n    t_10 = i32(u % 7u);\n  }\n  rest_ezvpsd_to[i * 8u + 5u] = t_10;\n  var n: i32 = 0i;\n  var k: i32 = 1i;\n  loop {\n    if (!(k != 0i)) {\n      break;\n    }\n    n += k;\n    if (n > 40i) {\n      break;\n    }\n    continuing {\n      let t_11: i32 = k * 3i + 1i;\n      k = t_11 - 10i * (t_11 / 10i);\n    }\n  }\n  loop {\n    let t_12: i32 = n * 2i;\n    if (!(t_12 - 7i * (t_12 / 7i) != 0i)) {\n      break;\n    }\n    n += 1i;\n  }\n  rest_ezvpsd_to[i * 8u + 6u] = n;\n  rest_ezvpsd_to[i * 8u + 7u] = select(LOW_m8ndct - y * (LOW_m8ndct / y), 0i, y == 0i);\n}\n","file":"gpu_rest.velt","lines":[14,16,16,16,16,17,18,19,19,19,20,20,21,22,22,23,23,23,23,23,23,23,23,23,23,23,23,23,23,24,25,25,25,25,25,26,27,28,27,25,25,25,25,25,31,31,31,31,31,32,31,34,35,14]}]}

@@ -425,6 +425,30 @@ pub(crate) fn program_walk<T>(cx: &mut Ctx, f: impl FnOnce(&mut Ctx) -> T) -> T 
     out
 }
 
+/// Runs `f`, which asks what live code does (`Lazy::live`), such as which types it converts an `any`
+/// to: in a check by units, with the state the program's walk ended in, as the check's own has
+/// nothing of it ([`units_live_set`]).
+pub(super) fn as_walked<T>(cx: &mut Ctx, f: impl FnOnce(&mut Ctx) -> T) -> T {
+    if !cx.units || cx.units_stage == crate::units::Stage::Std {
+        return f(cx);
+    }
+    program_walk(cx, |cx| {
+        if walk_base(cx).is_none() {
+            return f(cx);
+        }
+        units_live_set(cx);
+        let Some(mut walked) = cx.units_walked.as_ref().map(|w| w.lazy.clone()) else {
+            return f(cx);
+        };
+        // What the walk reached, for `f` to ask ([`walks`]).
+        walked.units_live_memo = cx.lazy.units_live_memo.clone();
+        let saved = std::mem::replace(&mut cx.lazy, *walked);
+        let out = f(cx);
+        cx.lazy = saved;
+        out
+    })
+}
+
 /// [`walk_base`], or `Ctx::unit_base` where there is none.
 fn program_base(cx: &Ctx) -> u32 {
     walk_base(cx).unwrap_or(cx.unit_base)
@@ -462,13 +486,13 @@ fn walk_units_live_set(cx: &mut Ctx) -> FxHashSet<DefId> {
         lazy: Box::new(cx.lazy.clone()),
         seen: cx.info.len(),
     });
-    // A hook waiting for what the program does (a record hook, a fallback) that nothing
-    // needed: lazy std leaves it unchecked, so its code is not the program's.
+    // A hook waiting for what the program does (a record hook, a float hook, a fallback) that
+    // nothing needed: lazy std leaves it unchecked, so its code is not the program's.
     let needed = |cx: &Ctx, d: &DefId| {
-        cx.lazy.record_hooks
-            && super::super::RECORD_HOOKS
-                .iter()
-                .any(|h| cx.prelude_fn(h) == Some(*d))
+        let is = |h: &str| cx.prelude_fn(h) == Some(*d);
+        let mut float = velt_common::std_hooks::on_demand(velt_common::std_hooks::ON_DEMAND_FLOAT);
+        cx.lazy.record_hooks && super::super::RECORD_HOOKS.iter().any(|h| is(h))
+            || cx.lazy.float_text && float.any(|h| is(&h))
     };
     let waiting: Vec<DefId> = (cx.lazy.live.waiting.iter())
         .filter(|d| !needed(cx, d))
@@ -637,6 +661,12 @@ pub(crate) fn units_loaded_modules(cx: &Ctx) -> Vec<bool> {
         }
     }
     loaded
+}
+
+/// The modules lazy std loads for the program before its bodies are checked: those it starts from
+/// ([`units_loaded_modules`]) and what they import.
+pub(crate) fn first_loaded(cx: &Ctx) -> Vec<bool> {
+    import_closure(cx, &units_loaded_modules(cx))
 }
 
 /// Is `module` one of the prelude's (`std/prelude/…`) that the program loads: not a global loaded

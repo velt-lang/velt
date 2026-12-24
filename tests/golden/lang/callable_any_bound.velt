@@ -1,0 +1,111 @@
+// check: no leaks
+// A function with members where a type parameter's bound has a call signature of `any` (#5843), or
+// is the function type `(...args: any[]) => any`; and calls of such a parameter in the body.
+type AnyFactory = { (...args: any[]): any; name2: string };
+type Factory = ((p: number) => string) & { name2: string };
+const f = Object.assign((p: number) => "s" + p, { name2: "f" }) as Factory;
+
+function use<T extends AnyFactory>(t: T): T {
+  return t;
+}
+
+console.log(use(f)(3), use(f).name2, use(f) === f);
+
+interface Marked {
+  (x: any): any;
+  p: any;
+}
+
+const g = Object.assign((q: number, k?: string) => "g" + q + (k ?? "-"), { p: 1, extra: [2] });
+
+function marked<T extends Marked>(t: T): T {
+  console.log(t(5), t.p, (t as unknown) === g);
+  return t;
+}
+
+console.log(marked(g)(3, "k"), marked(g).extra);
+
+function plain<T extends (...args: any[]) => any>(t: T): T {
+  const held: (...args: any[]) => any = t;
+  console.log(t(1, "x"), held(2));
+  return t;
+}
+
+console.log(plain(g)(3), plain(g).p, plain((n: number) => n + 1)(4));
+
+function known<T extends (...args: any[]) => any>(t: T, u: unknown): boolean {
+  const held: (...args: any[]) => any = t;
+  return (held as unknown) === u && (t as unknown) === u;
+}
+
+const inc = (n: number): number => n + 1;
+console.log(known(inc, inc), known(inc, g));
+
+// The bound's own types.
+function exact<T extends { (x: number): string; p: number }>(t: T): string {
+  return t(t.p);
+}
+
+console.log(exact(g));
+
+// What it calls throws, awaits, and keeps what it captured.
+const checked = Object.assign(
+  (s: string): number => {
+    if (s === "bad") {
+      throw new Error("no " + s);
+    }
+    return s.length;
+  },
+  { name2: "checked" },
+);
+
+function attempt<T extends AnyFactory>(t: T, s: string): string {
+  try {
+    return t.name2 + t(s);
+  } catch (e) {
+    return (e as Error).message;
+  }
+}
+
+console.log(attempt(checked, "good"), attempt(checked, "bad"));
+const seen = ["cap" + 1];
+const keeps = Object.assign((k: string): number => seen.push(k), { name2: "keeps" });
+
+function each<T extends AnyFactory>(t: T, ...xs: string[]): number {
+  xs.forEach((x) => t(x));
+  return t(...xs);
+}
+
+console.log(each(keeps, "a", "b"), seen.join());
+
+// Members that are functions of `any` (a component made lazily).
+type Setup<P> = (ctx: { props: P }) => () => string;
+type Comp<P> = { (props: P): string; __setup: Setup<P>; __props: P | null; __name?: string };
+type AnyComp = { (...args: any[]): any; __setup: Setup<any>; __props: any; __name?: string };
+
+function component<P>(setup: Setup<P>, name: string): Comp<P> {
+  return Object.assign((props: P) => setup({ props })(), {
+    __setup: setup,
+    __props: null as P | null,
+    __name: name,
+  });
+}
+
+const Inner = component<{ n: number }>((ctx) => () => "in " + ctx.props.n, "Inner");
+
+function lazy<T extends AnyComp>(loader: () => Promise<T>) {
+  let got: T | null = null;
+  return {
+    load: async (): Promise<string> => {
+      got = await loader();
+      return got.__name + got.__setup({ props: { n: 9 } })();
+    },
+    get: (): T | null => got,
+  };
+}
+
+const late = lazy(async () => Inner);
+late.load().then((s) => {
+  const c = late.get();
+  console.log(s, c === Inner, c?.({ n: 4 }));
+});

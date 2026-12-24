@@ -1,0 +1,26 @@
+// check: no leaks
+// A cast to an object type with fields of literal types, of an object whose own fields are of a wider
+// type: where a value is none of the literals, the cast is a `TypeError` a `catch` takes, also in a
+// nested object; where all fit, it is the one object. Node never fails these casts (TypeScript
+// erases them), so there is no Node twin.
+type Mode = { mode: "on" | "off"; level?: 1 | 2; inner?: { tag: "a" | "b" } };
+
+function test(u: unknown, what: string): void {
+  try {
+    const v = u as Mode;
+    v.mode = "off";
+    console.log(what, v.mode, v.level, v.inner?.tag);
+  } catch (e) {
+    console.log(what, (e as Error).message);
+  }
+}
+
+const good = { mode: "on", level: 2, inner: { tag: "b", more: 1 }, z: 1 };
+test(good, "good");
+console.log(good.mode);
+const mode = { mode: "dim", level: 2, inner: { tag: "b", more: 1 }, z: 1 };
+test(mode, "mode");
+console.log(mode.mode);
+test({ mode: "on", level: 3, inner: { tag: "b", more: 1 }, z: 1 }, "level");
+test({ mode: "on", level: 1, inner: { tag: "c", more: 1 }, z: 1 }, "inner");
+test({ mode: "on", z: 1 }, "short");

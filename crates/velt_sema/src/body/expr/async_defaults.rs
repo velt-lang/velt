@@ -31,10 +31,14 @@ const CALL: &str = "<async call>";
 const CAUGHT: &str = "<default error>";
 
 /// Records what function `d` throws: `uncaught`, its body's, and, for an async function, what
-/// its defaults throw, which its promise rejects with too.
+/// its defaults throw, which its promise rejects with too; a generator, what the ones it
+/// shares a vtable slot with throw (`throws::slot_generators::share`).
 pub(crate) fn set_throw_srcs(cx: &mut crate::ctx::Ctx, d: hir::DefId, uncaught: Vec<ThrowSrc>) {
-    let defaults = async_default_srcs(cx, d);
-    cx.fn_info_mut(d).throw_srcs = [uncaught, defaults].concat();
+    let more = match cx.fn_info(d).is_generator {
+        true => cx.slot_errors.get(&d).cloned().unwrap_or_default(),
+        false => async_default_srcs(cx, d),
+    };
+    cx.fn_info_mut(d).throw_srcs = [uncaught, more].concat();
 }
 
 /// What the defaults of async function `d` (not a generator) may throw: its promise rejects

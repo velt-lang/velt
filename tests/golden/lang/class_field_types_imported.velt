@@ -1,0 +1,12 @@
+// A class field without a type may have one of another module that this one doesn't name (#1495).
+import { mk, Mode } from "./_class_field_types/lib";
+
+class App {
+  inner = mk();
+  mode = Mode.On;
+  items = mk().v.k.map((x) => ({ x }));
+}
+
+const a = new App();
+a.mode = Mode.Off;
+console.log(a.inner.v, a.inner.twice(4), a.mode, a.items);

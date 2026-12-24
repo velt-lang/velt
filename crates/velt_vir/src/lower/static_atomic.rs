@@ -14,6 +14,7 @@ use velt_sema::hir::{self, ExprKind as K, TyKind};
 
 use super::atomic::is_atomic;
 use super::operand::proj;
+use super::record::{self, stored_def};
 use super::thread_local::literal_word;
 use super::{FnLower, ScopeKind, Work};
 use crate::vir::{
@@ -40,6 +41,11 @@ impl FnLower<'_, '_> {
     /// The data holding static atomic `d`'s word, made on first use; `None` for any other
     /// global.
     fn static_atomic_data(&mut self, d: hir::DefId) -> Option<StaticId> {
+        let say = |s: &Option<StaticId>| stored_def(d, s.is_some());
+        record::answer_as("static_atomic", d, || self.find_static_atomic(d), say)
+    }
+
+    fn find_static_atomic(&mut self, d: hir::DefId) -> Option<StaticId> {
         if let Some(known) = self.cx.static_atomics.get(&d) {
             return *known;
         }
@@ -207,6 +213,10 @@ impl super::Cx<'_> {
 
     /// The module constant whose qualified name is `name` (a process static, `std_hooks.rs`).
     fn global_def(&self, name: &str) -> Option<hir::DefId> {
+        crate::lower::record::answer("global", name, || self.find_global_def(name))
+    }
+
+    fn find_global_def(&self, name: &str) -> Option<hir::DefId> {
         let found = (self.hir.all_defs().iter())
             .position(|d| matches!(d, hir::Def::Global(g) if g.name == name));
         found.map(|i| hir::DefId(i as u32))

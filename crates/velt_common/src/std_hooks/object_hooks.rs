@@ -1,9 +1,10 @@
 //! The rows of the hook table for `Object.*` and the other object operations of std code in
-//! Velt: those of an `any` (std/lang/hooks/any_object.velt) and the errors of a write to a frozen
-//! object (std/lang/hooks/frozen.velt, #2623; `velt_sema` `freezable.rs`: a field write of a
-//! freezable type tests the object's frozen mark and calls one, an ordinary throw). Kept apart
-//! from the rest of the table ([`super`]), which [`with_object_hooks`] gives on, with these rows
-//! after it, to `with_tls_hooks!`.
+//! Velt: those of an `any` (std/lang/hooks/any_object.velt), the spread of a typed proxy
+//! (std/lang/hooks/proxy_spread.velt) and the errors of a write to a frozen object
+//! (std/lang/hooks/frozen.velt, #2623; `velt_sema` `freezable.rs`: a field write of a freezable
+//! type tests the object's frozen mark and calls one, an ordinary throw). Kept apart from the
+//! rest of the table ([`super`]), which [`with_object_hooks`] gives on, with these rows after
+//! it, to `with_tls_hooks!`.
 
 /// `with_tls_hooks!` over the rows given, then these.
 macro_rules! with_object_hooks {
@@ -11,6 +12,8 @@ macro_rules! with_object_hooks {
         with_tls_hooks! {
             $($rows)*
             // any_object.velt: `Object.*`, spreads, prototypes and `delete` of an `any`.
+            /// The object an object converted from an `any` was converted from (`body/expr/names.rs`).
+            any_original => lang_hooks_any_object, "anyOriginal", sig((move any) -> any);
             /// `{ ...o }` of an `any` in an object literal (`velt_sema` `record_literal.rs`).
             spread_any => lang_hooks_any_object, "spreadAny", sig((&mut Record(string, any), &any) -> void);
             /// `{ ...r }` of a `Record<string, V>` of the literal's own type, its only property (`velt_sema` `record_literal.rs`): `r` itself where nothing else reaches it.
@@ -21,6 +24,8 @@ macro_rules! with_object_hooks {
             rest_any => lang_hooks_any_object, "restAny", sig((&any, &any) -> any);
             /// `Object.hasOwn(o, k)` of an `any` (`velt_sema` `object_own.rs`).
             any_has_own => lang_hooks_any_object, "anyHasOwn", sig((&any, &union(string, symbol)) -> bool);
+            /// `o[i]` of a string an `any` holds (`velt_vir` `any_index_body`).
+            any_string_index => lang_hooks_any_methods, "anyCharIndex", sig((&string, f64) -> any), lowered;
             /// Member `k` (one of `Object.keys(o)`) of an `any`: std's `spreadAny` & co. call it, not the compiler.
             any_member => lang_hooks_any_object, "anyMember", sig((&any, &string) -> any);
             /// `Object.values(o)` of an `any` (`velt_sema` `object_keys.rs`).
@@ -52,6 +57,30 @@ macro_rules! with_object_hooks {
             /// `Object.prototype.hasOwnProperty` as a value (`object_prototypes.rs`, `velt_vir` `any_proxy.rs`).
             has_own_property => lang_hooks_any_object, "HasOwnProperty", class, lowered;
 
+            // proxy_spread.velt: the spread of a typed proxy.
+            /// `{ ...x }` of a typed proxy into an object of a fixed shape: its entries, read once
+            /// but for the keys given (`velt_sema` `spread_proxy.rs`).
+            proxy_spread => lang_hooks_proxy_spread, "proxySpread", sig((move any, &string) -> [any]);
+            /// The same where a trap's error has nowhere to go: it ends the process as uncaught.
+            proxy_spread_uncaught => lang_hooks_proxy_spread, "proxySpreadUncaught", sig((move any, &string) -> [any]);
+            /// Is a key one of those entries?
+            proxy_spread_has => lang_hooks_proxy_spread, "proxySpreadHas", sig((&[any], &string) -> bool);
+            /// The value of a key in those entries.
+            proxy_spread_get => lang_hooks_proxy_spread, "proxySpreadGet", sig((&[any], &string) -> any);
+            /// Those entries by the names given (then the keys left out): each one's place among
+            /// them and its value, for an object lowering makes of them (`velt_vir`
+            /// `spread_source.rs`).
+            proxy_spread_fields => lang_hooks_proxy_spread, "proxySpreadFields", sig((move any, &string, &string) -> [any]);
+            /// The same where a trap's error has nowhere to go.
+            proxy_spread_fields_uncaught => lang_hooks_proxy_spread, "proxySpreadFieldsUncaught", sig((move any, &string, &string) -> [any]);
+            /// The order of those entries, as a key order word of the names given.
+            proxy_spread_order => lang_hooks_proxy_spread, "proxySpreadOrder", sig((&[any], &[string]) -> u64);
+
+            // proxy_literal.velt: a literal with an accessor whose key is known at run time, on demand.
+            /// The object of the literal, from three elements for each property (`velt_sema`
+            /// `run_time_accessors.rs`).
+            literal_object => lang_hooks_proxy_literal, "literalObject", sig((&[any]) -> any);
+
             // frozen.velt: a write to a field of a frozen object (`Object.freeze`), on demand.
             /// A write to a field of a frozen object: Node's `TypeError` of a strict-mode write.
             frozen_write_error => lang_hooks_frozen, "frozenWriteError", sig((&string) -> void throws TypeError);
@@ -61,6 +90,8 @@ macro_rules! with_object_hooks {
             frozen_add_error => lang_hooks_frozen, "frozenAddError", sig((&string) -> void throws TypeError);
             /// `Object.defineProperty` of an absent optional field on a frozen object.
             frozen_define_add_error => lang_hooks_frozen, "frozenDefineAddError", sig((&string) -> void throws TypeError);
+            /// `delete` of an optional field a frozen object has: Node's `TypeError`.
+            frozen_delete_error => lang_hooks_frozen, "frozenDeleteError", sig((&string) -> void throws TypeError);
             /// A write of a frozen array (#3513): Node's `TypeError`, or nothing where Node's
             /// algorithm writes nothing (`velt_sema` `frozen_array.rs`).
             frozen_array_write => lang_hooks_frozen, "frozenArrayWrite", sig((&string, f64, f64, f64, f64, f64) -> void throws TypeError);

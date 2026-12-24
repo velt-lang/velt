@@ -8,6 +8,7 @@
 // narrowing gives `T | undefined`); std's iterators and generators write it out, as JS's do.
 
 import {
+  generatorClosing,
   generatorDispose,
   generatorResume,
   generatorResumeWith,
@@ -18,6 +19,7 @@ import {
 } from "velt/lang/intrinsics";
 import { GENERATOR_RETURN_VALUE, MAP_CURSOR } from "velt/lang/hooks/keys";
 import { entryWalk } from "velt/lang/map/walk";
+import { ArrayKeys } from "velt/lang/array/keys";
 import { iteratorDone } from "velt/lang/iterator/done";
 
 /**
@@ -133,6 +135,16 @@ extend<T> Array<T> {
    */
   [Symbol.iterator](): Iterator<T> {
     return new ArrayIterator<T>(this);
+  }
+
+  /** An iterator of the elements (the same as `xs[Symbol.iterator]()`). */
+  values(): IterableIterator<T> {
+    return new ArrayIterator<T>(this);
+  }
+
+  /** An iterator of the indices: `for (const i of xs.keys())`. */
+  keys(): IterableIterator<number> {
+    return new ArrayKeys<T>(this);
   }
 }
 
@@ -264,12 +276,23 @@ const RETURN_RUNNING: u32 = 2;
 // inner one's, so it leaves the wrapper as it came (`Generator.throw` rethrows it), and the inner
 // generator is closed.
 function* generatorWiden<T, E, F>(g: Generator<T, E>): Generator<T, F> {
-  while (true) {
-    const r = generatorWidenStep<T, E, F>(g);
-    if (r.done) {
-      return;
+  if (generatorClosing()) {
+    g.return();
+    return;
+  }
+  try {
+    while (true) {
+      const r = generatorWidenStep<T, E, F>(g);
+      if (r.done) {
+        return;
+      }
+      yield r.value;
     }
-    yield r.value;
+  } finally {
+    // `g` may be held elsewhere: closed with this generator, not dropped with it.
+    if (generatorClosing()) {
+      g.return();
+    }
   }
 }
 

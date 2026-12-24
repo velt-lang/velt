@@ -66,8 +66,8 @@ on:
         default: true
       zig:
         description: >-
-          The shards get the pinned zig from the Actions cache (.github/actions/zig): the goldens
-          include programs that build a package's C `sources` (crates/xtask/src/zig.rs).
+          The build and the shards get the pinned zig from the Actions cache (.github/actions/zig):
+          the goldens include programs that build a package's C `sources` (crates/xtask/src/zig.rs).
         type: boolean
         default: false
       vir_identity:
@@ -102,6 +102,12 @@ on:
         description: >-
           `VELT_CHANGED_TESTS` for the golden shards: the goldens the change adds or edits, which
           each shard checks first (crates/xtask/src/changed_first.rs).
+        type: string
+        default: ""
+      units:
+        description: >-
+          The goldens the change adds or edits, which each shard also checks by units in debug mode
+          (`--units`, crates/xtask/src/check/goldens.rs): ci.yml's `pr-golden` gives them.
         type: string
         default: ""
       fail-fast:
@@ -185,6 +191,12 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           tools: false
+      # `check` downloads the zig the goldens need where VELT_ZIG names none, which took 700 s of a
+      # macOS build when ziglang.org was slow (2026-12-23).
+      - uses: ./.github/actions/zig
+        if: inputs.zig && inputs.goldens
+        with:
+          working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
       - name: cargo xtask check --full --part ${{ steps.parts.outputs.parts }} --pack golden.tar
         shell: bash
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
@@ -208,7 +220,7 @@ jobs:
     if: inputs.goldens
     name: shard ${{ matrix.shard }}
     strategy:
-      fail-fast: true
+      fail-fast: ${{ !startsWith(github.ref_name, 'train-') }}
       matrix:
         shard: ${{ fromJSON(inputs.shards) }}
     runs-on: ${{ inputs.os }}
@@ -272,6 +284,7 @@ jobs:
           VELT_OS_SCOPE: ${{ inputs.scope }}
           VELT_OS_EXTRA: ${{ inputs.extra }}
           VELT_CHANGED_TESTS: ${{ inputs.changed }}
+          UNITS_GOLDENS: ${{ inputs.units }}
           # A golden's own time limit (crates/veltc/tests/golden.rs, default 120 s): its
           # `--release` run links the debug runtime the archive carries (#3095), and a heavy one
           # on a slow runner reached 120 s (std/abort_signal_timeout_dropped on macOS,
@@ -286,7 +299,7 @@ jobs:
             && 'all' || '4' }}
         run: >-
           cargo xtask check --full --part golden --archive golden.tar
-          ${{ inputs.fast && '--fast' || '' }}
+          ${{ inputs.fast && '--fast' || '' }} --units "$UNITS_GOLDENS"
       # For the push to main that follows (ci.yml's `clang-objects`): a failure here must not fail
       # the entry. A dispatched run too: a merge train's, whose tree the push may carry.
       - name: the objects clang compiled (Linux)
@@ -331,11 +344,11 @@ jobs:
     if: inputs.wasm_shards != '[]'
     name: wasm shard ${{ matrix.shard }}
     strategy:
-      fail-fast: true
+      fail-fast: ${{ !startsWith(github.ref_name, 'train-') }}
       matrix:
         shard: ${{ fromJSON(inputs.wasm_shards) }}
     runs-on: ${{ inputs.os }}
-    # Each job runs its share of the test's 16 parts side by side, plus setup. With 8 parts in 4
+    # Each job runs its share of the test's 24 parts side by side, plus setup. With 8 parts in 4
     # jobs, Windows's test runs took 42 to 53 minutes and macOS's up to 49 (the nightly of
     # 2026-12-19); Windows now has 8 jobs (`WASM_SHARDS`). Linux's shard 2 of 4 took 32 minutes on
     # a quiet day and passed 40 on busy runners (2026-12-14).
@@ -374,7 +387,7 @@ jobs:
     if: inputs.identity_shards != '[]'
     name: identity shard ${{ matrix.shard }}
     strategy:
-      fail-fast: true
+      fail-fast: ${{ !startsWith(github.ref_name, 'train-') }}
       matrix:
         shard: ${{ fromJSON(inputs.identity_shards) }}
     runs-on: ${{ inputs.os }}

@@ -12,6 +12,12 @@ use crate::hir::{self, DefId, ExprKind as H, TyId, TyKind};
 #[derive(Default)]
 pub(crate) struct DynFnState {
     pub forwarding: bool,
+    /// In a conversion function lowering calls (`dynamic_fn_views.rs`): the function types the
+    /// program widens a value of. A closure made there as one of them gets a rest entry
+    /// (`hidden_entry.rs` `dynamic_entry`).
+    pub widened: std::rc::Rc<[TyId]>,
+    /// The last closure made has one.
+    pub entered: bool,
 }
 
 impl FnCx<'_, '_> {

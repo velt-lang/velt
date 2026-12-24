@@ -1,0 +1,128 @@
+// A value written through a `Record<string, unknown>` that the record it views can't hold: a `TypeError`
+// naming the key and the record's type, which a `catch` of the writing function takes (#5343). Node stores it.
+// check: no leaks
+const e: Record<string, number> = { a: 1 };
+const x: Record<string, unknown> = e;
+x.a = 2;
+x.c = 3;
+console.log(e, x.c);
+
+function w(k: string, v: unknown): string {
+  try {
+    x[k] = v;
+    return `wrote ${k}`;
+  } catch (err) {
+    return `${err instanceof TypeError}: ${(err as Error).message}`;
+  }
+}
+
+console.log(w("b", "new"));
+console.log(w("b", 5));
+console.log(w("b", null));
+console.log(w("q", undefined));
+console.log(w("q", [1]));
+console.log(w("q", { z: 1 }));
+console.log(w("q", true));
+console.log(e, Object.keys(x).join());
+const s: Record<string, string> = { a: "1" };
+const sa: Record<string, any> = s;
+
+function ws(v: any): string {
+  try {
+    sa.k = v;
+    return "ok " + s.k;
+  } catch (err) {
+    return (err as Error).message;
+  }
+}
+
+console.log(ws("t"));
+console.log(ws(1));
+console.log(ws(["a"]));
+const o: Record<string, { v: number }> = {};
+const ou: Record<string, unknown> = o;
+
+function wo(v: unknown): string {
+  try {
+    ou.k = v;
+    return "ok " + o.k.v;
+  } catch (err) {
+    return (err as Error).message;
+  }
+}
+
+console.log(wo({ v: 1 }));
+console.log(wo("s"));
+console.log(wo(3));
+const l: Record<string, number[]> = {};
+const lu: Record<string, unknown> = l;
+
+function wl(v: unknown): string {
+  try {
+    lu.k = v;
+    return "ok " + l.k.length;
+  } catch (err) {
+    return (err as Error).message;
+  }
+}
+
+console.log(wl([1, 2]));
+console.log(wl("s"));
+const n: Record<string, number | null> = {};
+const nu: Record<string, unknown> = n;
+
+function wn(v: unknown): string {
+  try {
+    nu.k = v;
+    return "ok " + n.k;
+  } catch (err) {
+    return (err as Error).message;
+  }
+}
+
+console.log(wn(1));
+console.log(wn(null));
+console.log(wn("s"));
+
+async function a(): Promise<void> {
+  try {
+    await Promise.resolve();
+    x.z = "late";
+  } catch (err) {
+    console.log("async", err instanceof TypeError);
+  }
+}
+
+await a();
+
+function cb(): void {
+  try {
+    ["p", "q"].forEach((k) => {
+      e[k] = 1;
+    });
+    x[`p${1}`] = "tmpl" + e.p;
+  } catch (err) {
+    console.log("tmpl", Object.keys(e).length);
+  }
+}
+
+cb();
+
+class H<V> {
+  r: Record<string, V>;
+  constructor(r: Record<string, V>) {
+    this.r = r;
+  }
+  put(k: string, v: unknown): boolean {
+    const u = this.r as Record<string, unknown>;
+    try {
+      u[k] = v;
+      return true;
+    } catch {
+      return false;
+    }
+  }
+}
+
+const h = new H(e);
+console.log(h.put("h", 1), h.put("h", "s"), e.h);

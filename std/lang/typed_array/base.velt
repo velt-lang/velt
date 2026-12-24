@@ -56,7 +56,7 @@ export class TypedArray extends BufferView {
 }
 
 /** Any element, of any kind, as a number (std only). */
-export function elementsOf(src: number[] | TypedArray): number[] {
+export function elementsOf(src: (readonly number[]) | TypedArray): readonly number[] {
   if (src instanceof TypedArray) {
     const out: number[] = [];
     for (let i: usize = 0; i < src.len; i++) {

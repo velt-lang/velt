@@ -65,6 +65,8 @@ pub(super) enum Node {
 pub(in crate::lower) struct CycleCapable {
     /// Class hierarchies, by root class.
     pub(in crate::lower) roots: FxHashSet<DefId>,
+    /// Those of `roots` on a cycle the collector can walk (cycles_walked.rs): the ones it tracks.
+    pub(in crate::lower) walked: FxHashSet<DefId>,
     /// Other counted types: arrays, object types, boxed values.
     pub(in crate::lower) tys: FxHashSet<TyId>,
     /// The closure environments (and their captured variables' cells), by key.
@@ -76,27 +78,96 @@ pub(in crate::lower) struct CycleCapable {
 }
 
 /// The cycle-capable blocks as the last pass closed them (`Boxing::cycles`), or `None` in a
-/// build that doesn't ask for them. Equal to any other: no code depends on them yet, so they
-/// never cost the counted-types fixed point a pass (the first pass starts from none). The
-/// collector's lowering, which will read them, compares them and seeds them
-/// (docs/internals/design/cycles.md "The collector").
+/// build that doesn't ask for them. The allocation, release and free of a tracked class read its
+/// walked hierarchies (`Cx::tracked_class`), so a change of those reruns the pass, as a changed
+/// counted set does (docs/internals/design/cycles.md "The collector"). The other blocks are
+/// compared as equal: no code reads them, and the types, closures and interfaces a pass reaches
+/// may differ from the last one's without changing a release (a program with a regex took two
+/// passes more).
 ///
-/// Only the cycle report and the `perf/cycle-capable` lint (`Cx::cycle_facts`) have the pass
-/// compute them: the analysis is a stage's worth of work on a large program (2,581 instructions
-/// per source line of a debug build at 10k lines, 6,156 at 100k: the build-speed yardstick,
-/// #5278), and until the collector's lowering reads the set, every other build would do it for
-/// nothing. The facts it reads are recorded on every build all the same, so the set is the same
-/// whenever it is computed. The collector's lowering turns it on and pays for it.
+/// A pass computes them when the program has the collector (`Cx::collects_cycles`), and for the
+/// cycle report and the `perf/cycle-capable` lint (`Cx::cycle_facts`): the analysis walks every
+/// type of the program, which a program without the collector doesn't pay (with it, lowering
+/// takes 1.3% more instructions at 10k and at 100k lines: the build-speed yardstick, #5278). The
+/// facts it reads are recorded on every build all the same, so the set is the same whenever it is
+/// computed.
 #[derive(Clone, Debug, Default)]
 pub(in crate::lower) struct ClosedCycles(pub(in crate::lower) Option<CycleCapable>);
 
 impl PartialEq for ClosedCycles {
-    fn eq(&self, _: &ClosedCycles) -> bool {
-        true
+    fn eq(&self, other: &Self) -> bool {
+        self.0.as_ref().map(|c| &c.walked) == other.0.as_ref().map(|c| &c.walked)
     }
 }
 
 impl Eq for ClosedCycles {}
+
+impl Cx<'_> {
+    /// Does the program have the cycle collector: did sema demand it (`Construct::Cycles`: live
+    /// code has a class on a cycle of class types)? Without it every class keeps the
+    /// release it had before the collector, and a cycle stays allocated.
+    pub(in crate::lower) fn collects_cycles(&self) -> bool {
+        let index = velt_common::std_hooks::hook_index::cycle_adopt;
+        self.hir.hooks_demanded().contains(index)
+    }
+
+    /// Is `ty` a cycle-capable class the collector tracks from its allocation (std's cycles.velt):
+    /// not yet one that is also weakly held, lock-set or freezable (their count words carry
+    /// other marks), nor one the trace glue cannot walk, nor a generator object, whose block holds
+    /// its function's state and has no slot word (async_fn/gen_object.rs).
+    pub(in crate::lower) fn tracked_class(&mut self, ty: TyId) -> bool {
+        self.cycle_class(ty)
+            && !self.is_generator_obj(ty)
+            && self.traceable(ty)
+            && !self.lock_counted(ty)
+            && !self.freezable(ty)
+            && !self.weak_capable(ty)
+    }
+
+    /// Does the class `ty` reach a class of its own hierarchy through the static types of its
+    /// fields (an `Element` with `Element[]` children)? Not through `any`, interface values or
+    /// closures, whose contents the types don't show (a `Proxy`'s target).
+    pub(in crate::lower) fn reaches_itself_typed(&mut self, ty: TyId) -> bool {
+        let TyKind::Adt(d, _) = self.kind(ty) else {
+            return false;
+        };
+        let root = self.class_root(d);
+        let mut seen = FxHashSet::default();
+        let mut stack = self.part_types(ty);
+        while let Some(t) = stack.pop() {
+            if !seen.insert(t) {
+                continue;
+            }
+            match self.kind(t) {
+                TyKind::Adt(d2, _) if self.is_class(t) && self.class_root(d2) == root => {
+                    return true;
+                }
+                TyKind::Array(e) | TyKind::Shared(e) => stack.push(e),
+                TyKind::Map(k, v) => stack.extend([k, v]),
+                _ => stack.extend(self.part_types(t)),
+            }
+        }
+        false
+    }
+
+    /// Is `ty` a class whose hierarchy the last pass closed as on a cycle the collector can walk
+    /// (cycles_walked.rs)? Its release then goes through the cycle collector's sequence, in a
+    /// program that has it.
+    pub(in crate::lower) fn cycle_class(&self, ty: TyId) -> bool {
+        if !self.collects_cycles() {
+            return false;
+        }
+        match self.kind(ty) {
+            TyKind::Adt(d, _) if self.is_class(ty) => {
+                let root = self.class_root(d);
+                crate::lower::record::answer("cycle_class", root, || {
+                    (self.boxing.cycles.0.as_ref()).is_some_and(|c| c.walked.contains(&root))
+                })
+            }
+            _ => false,
+        }
+    }
+}
 
 /// The ownership graph, numbered as the walk reaches its nodes.
 #[derive(Default)]
@@ -113,6 +184,8 @@ pub(super) struct Graph {
     impls: FxHashMap<TyId, Vec<TyId>>,
     /// The interface types whose values were converted to each interface type.
     upcast_from: FxHashMap<TyId, Vec<TyId>>,
+    /// The built strict subclasses of each class (`Cx::built_subclasses`).
+    subclasses: FxHashMap<DefId, Vec<TyId>>,
 }
 
 impl Graph {
@@ -135,13 +208,14 @@ impl Cx<'_> {
     /// It reports nothing: a type it substitutes that cannot be reduced (#943, an error only
     /// where a program's code needs that type) counts as `()` here: an edge left out, so at worst a
     /// type on a cycle only through it stays out of the set (a leak, never a wrong free).
+    ///
+    /// Last, the classes that have to be counted for it (`disposed_parts`).
     pub(in crate::lower) fn cycle_analysis(
         &mut self,
         witness: bool,
-    ) -> (CycleCapable, Vec<String>) {
+    ) -> (CycleCapable, Vec<String>, Vec<TyId>) {
         let mark = self.unreduced.len();
         let (g, comps, edges) = self.cycle_graph();
-        self.unreduced.truncate(mark);
         let mut witnesses = vec![];
         for comp in comps.iter().filter(|_| witness) {
             let members: std::collections::HashSet<usize> = comp.iter().copied().collect();
@@ -182,7 +256,10 @@ impl Cx<'_> {
                 Node::Dynamics => out.dynamics = true,
             }
         }
-        (out, witnesses)
+        out.walked = self.walked_roots(&g, &out.roots);
+        self.unreduced.truncate(mark);
+        let disposed = self.disposed_parts(&g, &out.walked, &edges);
+        (out, witnesses, disposed)
     }
 
     /// The ownership graph of the program, its cyclic components (node indices) and its edges
@@ -190,12 +267,14 @@ impl Cx<'_> {
     pub(super) fn cycle_graph(&mut self) -> (Graph, Vec<Vec<usize>>, Vec<Vec<usize>>) {
         let impls = self.iface_impl_types();
         let upcast_from = self.iface_upcasts();
+        let subclasses = self.built_subclasses();
         let mut g = Graph {
-            ephemerons: self.ephemeron_edges(&impls, &upcast_from),
+            ephemerons: self.ephemeron_edges(&impls, &upcast_from, &subclasses),
             frames: self.gen_frame_types(),
             envs: self.env_captures(),
             impls,
             upcast_from,
+            subclasses,
             ..Graph::default()
         };
         // Every counted block: objects of counted types, and the blocks counted whatever their
@@ -244,7 +323,7 @@ impl Cx<'_> {
     }
 
     fn cycle_report_lines(&mut self) -> (Vec<String>, Vec<String>, Vec<String>) {
-        let (c, witnesses) = self.cycle_analysis(true);
+        let (c, witnesses, _) = self.cycle_analysis(true);
         let mut names: Vec<String> = c.roots.iter().map(|&d| self.class_name(d)).collect();
         let tys: Vec<TyId> = c.tys.iter().copied().collect();
         names.extend(tys.into_iter().map(|t| self.type_name(t)));
@@ -314,6 +393,7 @@ impl Cx<'_> {
         &mut self,
         impls: &FxHashMap<TyId, Vec<TyId>>,
         upcast_from: &FxHashMap<TyId, Vec<TyId>>,
+        subclasses: &FxHashMap<DefId, Vec<TyId>>,
     ) -> FxHashMap<TyId, Vec<TyId>> {
         let mut out: FxHashMap<TyId, Vec<TyId>> = FxHashMap::default();
         for t in self.table_types() {
@@ -329,7 +409,7 @@ impl Cx<'_> {
             }
             if let [k, v] = args[..] {
                 // The entry lives as long as the key object, whatever its dynamic type.
-                for kt in self.key_types(k, impls, upcast_from) {
+                for kt in self.key_types(k, impls, upcast_from, subclasses) {
                     push_new(out.entry(kt).or_default(), v);
                 }
             }
@@ -345,17 +425,12 @@ impl Cx<'_> {
         k: TyId,
         impls: &FxHashMap<TyId, Vec<TyId>>,
         upcast_from: &FxHashMap<TyId, Vec<TyId>>,
+        subclasses: &FxHashMap<DefId, Vec<TyId>>,
     ) -> Vec<TyId> {
         let mut out = vec![k];
         match self.kind(k) {
             TyKind::Adt(d, _) if self.is_class(k) && self.has_header(d) => {
-                for c in sorted(&self.facts.vtable_types) {
-                    if matches!(self.kind(c), TyKind::Adt(cd, _)
-                        if self.is_class(c) && self.strict_subclass(cd, d))
-                    {
-                        out.push(c);
-                    }
-                }
+                out.extend(subclasses.get(&d).map_or(&[][..], |v| &v[..]));
             }
             TyKind::Dyn(..) if self.is_dynamic(k) => {
                 out.extend(sorted(&self.facts.dyn_types));
@@ -465,6 +540,30 @@ impl Cx<'_> {
         self.intern(TyKind::Dyn(iface, args))
     }
 
+    /// For each class, the class types built with a table (`vtable_types`) that strictly extend it,
+    /// by type id: once per analysis, where asking each class node would sort and walk every
+    /// built class again (quadratic in the classes of a large program).
+    fn built_subclasses(&self) -> FxHashMap<DefId, Vec<TyId>> {
+        let mut out: FxHashMap<DefId, Vec<TyId>> = FxHashMap::default();
+        for c in sorted(&self.facts.vtable_types) {
+            let TyKind::Adt(mut cd, _) = self.kind(c) else {
+                continue;
+            };
+            if !self.is_class(c) {
+                continue;
+            }
+            // Every class up `c`'s base chain, as `strict_subclass` walks it.
+            while let Some(b) = self.adt_def(cd).base {
+                let TyKind::Adt(bd, _) = self.kind(b) else {
+                    break;
+                };
+                out.entry(bd).or_default().push(c);
+                cd = bd;
+            }
+        }
+        out
+    }
+
     /// For each interface type, the interface types whose values were converted to it
     /// (`Upcast`).
     fn iface_upcasts(&self) -> FxHashMap<TyId, Vec<TyId>> {
@@ -526,6 +625,14 @@ impl Cx<'_> {
                 // A generic closure held as `unknown` (glue/vtable.rs `ClosureAny`).
                 out.push(Node::Closures(None));
             }
+            // A class std marks `@acyclic()` (a copy-on-write tree): what its fields hold never
+            // leads back to it, so they give it no edges. A weak map entry keyed by one may still
+            // (an ephemeron's value is the program's).
+            Node::Ty(t) if self.acyclic_class(t) => {
+                if let Some(vs) = g.ephemerons.get(&t) {
+                    out.extend(vs.iter().copied().map(Node::Ty));
+                }
+            }
             Node::Ty(t) => {
                 match self.kind(t) {
                     TyKind::FnPtr { .. } => {
@@ -542,7 +649,7 @@ impl Cx<'_> {
                     TyKind::Dyn(..) => out.push(Node::Iface(t)),
                     _ => {}
                 }
-                out.extend(self.owned_tys(t).into_iter().map(Node::Ty));
+                out.extend(self.owned_tys(g, t).into_iter().map(Node::Ty));
                 if let Some(vs) = g.ephemerons.get(&t) {
                     out.extend(vs.iter().copied().map(Node::Ty));
                 }
@@ -556,7 +663,7 @@ impl Cx<'_> {
     }
 
     /// The types a value of `t` owns directly, by its static type.
-    fn owned_tys(&mut self, t: TyId) -> Vec<TyId> {
+    fn owned_tys(&mut self, g: &Graph, t: TyId) -> Vec<TyId> {
         match self.kind(t) {
             // A `shared<T>` is a copy with an atomic count of its own.
             TyKind::Shared(_) => vec![],
@@ -594,13 +701,7 @@ impl Cx<'_> {
                     // subclass's fields hold. Only strict subclasses: "is a" is not "owns", and
                     // an edge to the class itself or to a base would close a cycle no object
                     // graph has.
-                    for c in sorted(&self.facts.vtable_types) {
-                        if matches!(self.kind(c), TyKind::Adt(cd, _)
-                            if self.is_class(c) && self.strict_subclass(cd, d))
-                        {
-                            tys.push(c);
-                        }
-                    }
+                    tys.extend(g.subclasses.get(&d).map_or(&[][..], |v| &v[..]));
                 }
                 tys
             }

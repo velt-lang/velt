@@ -637,7 +637,12 @@ pub(super) fn changing_callback(
 
 /// Does closure `def` (or one nested in it, through captures by reference) assign its local
 /// `l` as a whole?
-fn closure_reassigns(cx: &mut Ctx, def: crate::hir::DefId, l: LocalId, depth: u32) -> bool {
+pub(super) fn closure_reassigns(
+    cx: &mut Ctx,
+    def: crate::hir::DefId,
+    l: LocalId,
+    depth: u32,
+) -> bool {
     if depth > 16 {
         return true;
     }

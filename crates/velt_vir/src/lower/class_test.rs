@@ -48,6 +48,12 @@ impl Cx<'_> {
     /// carry a vtable pointer says `ASK_OBJECT`: the interface value may hold a subclass object
     /// (`ToDyn` of a subclass through the base's `implements` uses the base's table).
     pub(super) fn class_id_word(&mut self, ty: TyId, interface_table: bool) -> u64 {
+        crate::lower::record::answer("class_id_word", (ty, interface_table), || {
+            self.find_class_id_word(ty, interface_table)
+        })
+    }
+
+    fn find_class_id_word(&mut self, ty: TyId, interface_table: bool) -> u64 {
         if interface_table && self.value_struct(ty) {
             let n = self.value_ids.len() as u64;
             return VALUE_IDS + *self.value_ids.entry(ty).or_insert(n);
@@ -286,11 +292,15 @@ impl FnLower<'_, '_> {
     }
 
     /// [`downcast_value`](Self::downcast_value) of the value at place `p`.
-    pub(super) fn downcast_place(&mut self, p: Place, from: TyId) -> Place {
-        let from = self.sub(from);
-        match self.cx.kind(from) {
-            TyKind::Dyn(..) => proj(&self.through_adapters(&p, from), Proj::Field(0)),
-            _ => p,
+    pub(super) fn downcast_place(&mut self, p: Place, (from, to): (TyId, TyId)) -> Place {
+        let (from, to) = (self.sub(from), self.sub(to));
+        if !matches!(self.cx.kind(from), TyKind::Dyn(..)) {
+            return p;
+        }
+        let data = proj(&self.through_adapters(&p, from), Proj::Field(0));
+        match self.in_dyn_box(to) {
+            true => proj(&data, Proj::Deref(self.cx.ty(to))),
+            false => data,
         }
     }
 }

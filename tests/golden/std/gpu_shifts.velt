@@ -3,6 +3,10 @@
 import { gpu, gpuCode, index } from "velt/gpu";
 import { show } from "./_gpu_shown";
 
+function half(i: u32): u32 {
+  return i / 2;
+}
+
 @gpu
 function shifts(n: u32[], s: i32[], k: u32, @index i: u32): void {
   n[i] <<= 1;
@@ -18,6 +22,7 @@ function shifts(n: u32[], s: i32[], k: u32, @index i: u32): void {
   s[1] &= 255;
   n[i + 1] <<= k;
   s[4] >>= k as i32;
+  n[half(i)] <<= 1;
 }
 
 const n: u32[] = [2147483655, 4026531845, 4026531840, 3000000000, 77];

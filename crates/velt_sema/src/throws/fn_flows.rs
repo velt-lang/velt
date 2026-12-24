@@ -225,6 +225,12 @@ impl Ctx<'_> {
         self.fn_sites.closure_sites.get(&span).copied()
     }
 
+    /// Each site whose values are stored into another, with that one.
+    pub(super) fn site_flows(&self) -> impl Iterator<Item = (Span, Span)> + '_ {
+        let flows = self.fn_sites.flows.iter();
+        flows.flat_map(|(&from, to)| to.iter().map(move |&to| (from, to)))
+    }
+
     /// Closure `d` was checked against function type `exp`: when `exp`'s error type is a
     /// site's variable, `d` throws into that site (`closure_site`). Not an `async` closure,
     /// whose errors reject its promise, nor a generator, whose errors come out of `next()`:
@@ -321,10 +327,7 @@ impl Ctx<'_> {
     /// The site the closure at `span` was created for, when it is a promise type's.
     fn promise_site_at(&self, span: Span) -> Option<Span> {
         let s = *self.fn_sites.closure_sites.get(&span)?;
-        let ids = self.fn_sites.by_file.get(&s.file)?;
-        (ids.iter().map(|&i| self.fn_sites.sites[i]))
-            .any(|(at, t)| at == s && matches!(self.ty.kind(t), TyKind::Promise(..)))
-            .then_some(s)
+        self.is_promise_site(s).then_some(s)
     }
 
     /// The sites of `used_as`, for a closure calling an `any` as a `used_as`: those of that type
@@ -603,6 +606,7 @@ impl crate::body::FnCx<'_, '_> {
                 _ => None,
             };
             self.cx.bind_stored_fn(at, h.ty, to);
+            self.note_async_store(h, to);
         }
         if let (Some(to), Some(from)) = (to, self.site_of_value(h)) {
             self.cx.site_flow(from, to);

@@ -29,7 +29,9 @@ import {
   arrayWithCapacity,
   dropMayDispose,
   includesEq,
+  isUnique,
   mayAlias,
+  needsDrop,
   share,
 } from "velt/lang/intrinsics";
 import { floatPosition } from "velt/lang/hooks/number";
@@ -88,7 +90,9 @@ extend<T> Array<T> {
     }
     if (out.length < n) {
       // JS leaves holes for the missing elements, which a `U[]` cannot hold.
-      panic("the array shrank while `map` ran");
+      panic(
+        "the array shrank while `map` ran: JavaScript would leave holes in the result, which an array of Velt cannot hold; map a copy instead (`xs.slice().map(…)`)",
+      );
     }
     return out;
   }
@@ -112,8 +116,20 @@ extend<T> Array<T> {
     }
     let n = this.length;
     for (let i: usize = 0; i < n; i++) {
-      if (keep(this[i], i as i64) && i < this.length) {
-        out.push(share(this[i]));
+      if (needsDrop(this[i]) && isUnique(this)) {
+        // Nothing `keep` can reach leads to the array: the element is still there. (A number is
+        // held for nothing.)
+        if (keep(this[i], i as i64)) {
+          out.push(share(this[i]));
+        }
+      } else {
+        // The element `keep` was given, whatever it did to the array.
+        const x = share(this[i]);
+        if (keep(x, i as i64)) {
+          // Shared rather than moved, which reads a small object back in one piece right after
+          // it was written in two, and waits for that (half the time of the loop).
+          out.push(share(x));
+        }
       }
       if (this.length < n) {
         n = this.length;
@@ -207,8 +223,17 @@ extend<T> Array<T> {
     let i = this.length;
     while (i > 0) {
       i--;
-      if ((!mayAlias(this) || i < this.length) && pred(this[i], i as i64)) {
-        return share(this[i]);
+      if (!mayAlias(this) || (i < this.length && needsDrop(this[i]) && isUnique(this))) {
+        // Nothing `pred` can reach leads to the array: the element is still there after it.
+        if (pred(this[i], i as i64)) {
+          return share(this[i]);
+        }
+      } else if (i < this.length) {
+        // The element `pred` was given, whatever it did to the array.
+        const x = share(this[i]);
+        if (pred(x, i as i64)) {
+          return x;
+        }
       }
     }
     return undefined;
@@ -391,7 +416,7 @@ extend<T> Array<T> {
   }
 
   /** New array with this array's elements followed by `other`'s. */
-  concat(other: T[]): T[] {
+  concat(other: readonly T[]): T[] {
     const out: T[] = arrayWithCapacity(this.length + other.length);
     for (let i: usize = 0; i < this.length; i++) {
       out.push(share(this[i]));

@@ -31,6 +31,11 @@ pub(crate) type Checked = ((Option<crate::Checked>, Diagnostics), Refused);
 pub(crate) struct Refused {
     /// Their names.
     pub vars: Vec<String>,
+    /// The check found errors.
+    pub failed: bool,
+    /// The classes that an object of a subclass was to be held as with `any` or `unknown` type
+    /// arguments.
+    pub wider: Vec<crate::class_views::Wider>,
 }
 
 /// The root module's variables that module state refused in `cx`, when it found errors.
@@ -44,7 +49,11 @@ pub(crate) fn refused(cx: &Ctx, root: usize) -> Refused {
             _ => None,
         })
         .collect();
-    Refused { vars }
+    Refused {
+        vars,
+        failed: true,
+        wider: crate::class_views::wider(cx),
+    }
 }
 
 /// Will the program be checked again with refused script variables moved into `main` (`m` is
@@ -225,7 +234,8 @@ fn with_moved(
             .map(|(k, s)| SourceModule {
                 path: s.path.clone(),
                 is_std: s.is_std,
-                is_dependency: s.is_dependency,
+                package: s.package.clone(),
+                worker_class: s.worker_class,
                 extra: s.extra,
                 file: s.file,
                 ast: ast::Module {
@@ -265,7 +275,8 @@ mod tests {
         let m = SourceModule {
             path: "main".into(),
             is_std: false,
-            is_dependency: false,
+            package: None,
+            worker_class: Default::default(),
             extra: false,
             file: FileId(0),
             ast,
@@ -297,7 +308,11 @@ mod tests {
                 .filter(|n| refused.iter().any(|r| n.starts_with(r)))
                 .map(String::from)
                 .collect();
-            (locals, Refused { vars })
+            let refused = Refused {
+                vars,
+                ..Refused::default()
+            };
+            (locals, refused)
         });
         (count, moved)
     }

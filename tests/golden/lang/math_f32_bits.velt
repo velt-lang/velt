@@ -1,0 +1,119 @@
+// Every `Math` function of `f32`s gives an `f32`, with the bits of `Math.fround(Math.f(x))` in
+// JavaScript (#3375): a hash of the results over values from all of `f32`'s range (every sign and
+// exponent, subnormals, infinities, NaN) and the values where each function is not trivial (halves
+// for `round`, small ones for the exponentials), then the edges themselves. The expected output is
+// math_f32_bits.mjs's under Node. bench/math_f32/exhaustive.velt checks all 2^32 values.
+
+function bits(x: f32): number {
+  return x == x ? x.toBits() : 0x7fc00000;
+}
+
+function mix(h: number, x: f32): number {
+  return Math.imul(h ^ bits(x), 16777619) >>> 0;
+}
+
+function values(): f32[] {
+  const xs: f32[] = [];
+  for (let i = 0; i < 4096; i++) {
+    xs.push(f32.fromBits((i * 1048583) as u32));
+    xs.push(((i - 2048) / 16) as f32);
+  }
+  return xs;
+}
+
+function one(name: string, f: (x: f32) => f32): void {
+  let h = 2166136261;
+  for (const x of values()) {
+    h = mix(h, f(x));
+  }
+  console.log(name, h);
+}
+
+function two(name: string, f: (x: f32, y: f32) => f32): void {
+  const xs = values();
+  let h = 2166136261;
+  for (let i = 0; i < xs.length; i++) {
+    h = mix(h, f(xs[i], xs[(i * 7 + 3) % xs.length]));
+  }
+  console.log(name, h);
+}
+
+one("abs", (x) => Math.abs(x));
+one("acos", (x) => Math.acos(x));
+one("acosh", (x) => Math.acosh(x));
+one("asin", (x) => Math.asin(x));
+one("asinh", (x) => Math.asinh(x));
+one("atan", (x) => Math.atan(x));
+one("atanh", (x) => Math.atanh(x));
+one("cbrt", (x) => Math.cbrt(x));
+one("ceil", (x) => Math.ceil(x));
+one("cos", (x) => Math.cos(x));
+one("cosh", (x) => Math.cosh(x));
+one("exp", (x) => Math.exp(x));
+one("expm1", (x) => Math.expm1(x));
+one("floor", (x) => Math.floor(x));
+one("fround", (x) => Math.fround(x));
+one("log", (x) => Math.log(x));
+one("log10", (x) => Math.log10(x));
+one("log1p", (x) => Math.log1p(x));
+one("log2", (x) => Math.log2(x));
+one("round", (x) => Math.round(x));
+one("sign", (x) => Math.sign(x));
+one("sin", (x) => Math.sin(x));
+one("sinh", (x) => Math.sinh(x));
+one("sqrt", (x) => Math.sqrt(x));
+one("tan", (x) => Math.tan(x));
+one("tanh", (x) => Math.tanh(x));
+one("trunc", (x) => Math.trunc(x));
+two("atan2", (x, y) => Math.atan2(x, y));
+two("max", (x, y) => Math.max(x, y));
+two("min", (x, y) => Math.min(x, y));
+two("pow", (x, y) => Math.pow(x, y));
+two("max3", (x, y) => Math.max(x, y, -x));
+two("min5", (x, y) => Math.min(x, 1.5, y, -y, 100));
+
+// The edges, as text: each through the operations, whose results JavaScript tells -0 apart in.
+function show(x: f32): string {
+  return Object.is(x as number, -0) ? "-0" : `${x}`;
+}
+
+const edges: f32[] = [
+  0,
+  -0.0,
+  0.5,
+  -0.5,
+  0.49999997,
+  -0.49999997,
+  1.5,
+  -1.5,
+  2.5,
+  -2.5,
+  8388607.5,
+  -8388607.5,
+  8388609,
+  16777216,
+  3e38,
+  -3e38,
+  1e-45,
+  -1e-45,
+  Infinity as f32,
+  -Infinity as f32,
+  NaN as f32,
+];
+for (const x of edges) {
+  const rounded = [Math.floor(x), Math.ceil(x), Math.trunc(x), Math.round(x)].map(show).join(" ");
+  console.log(
+    show(x),
+    "|",
+    rounded,
+    "|",
+    show(Math.sqrt(x)),
+    show(Math.abs(x)),
+    show(Math.sign(x)),
+  );
+}
+for (const x of edges) {
+  const lows = [0, -0.0, 1, NaN as f32].map((y) => show(Math.min(x, y as f32)));
+  const highs = [0, -0.0, 1, NaN as f32].map((y) => show(Math.max(x, y as f32)));
+  console.log(show(x), "|", lows.join(" "), "|", highs.join(" "));
+}

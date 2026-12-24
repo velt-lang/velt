@@ -123,13 +123,9 @@ fn modifying_methods_and_this() {
 
 #[test]
 fn mutating_or_moving_while_borrowed_by_the_call() {
-    let r = err_main("const xs: i64[] = [1]; console.log(sum(xs, [popIt(xs)]));");
-    assert!(
-        r.contains("cannot modify `xs` here: it is already borrowed by this call"),
-        "{r}"
-    );
-    let r = err_main("const xs: i64[] = [1]; xs.push(popIt(xs));");
-    assert!(r.contains(MSG), "{r}");
+    // The call shares the array a later argument changes (#5957).
+    ok_main("const xs: i64[] = [1]; console.log(sum(xs, [popIt(xs)]));");
+    ok_main("const xs: i64[] = [1]; xs.push(popIt(xs));");
     // Passed again as an owned argument, it is shared with the callee (#5467).
     ok_src(
         "function keep(a: string[], b: string[]): i64 { const out: string[][] = []; out.push(b);
@@ -274,10 +270,8 @@ fn an_argument_may_change_the_inside_of_an_object_another_one_passes() {
          }
          function main() { const u = new User(); u.step(); console.log(u.v); }",
     );
-    // Replacing what is passed is still a conflict: the callee would see the new array.
-    let r =
-        err_main("const b = new Box(); fill(b.items, [popIt(b.items), b.items.length as i64]);");
-    assert!(r.contains("b.items"), "{r}");
+    // So does a callee that changes the array itself (#5957).
+    ok_main("const b = new Box(); fill(b.items, [popIt(b.items), b.items.length as i64]);");
 }
 
 #[test]
@@ -309,22 +303,20 @@ fn an_argument_may_change_the_inside_of_an_array_another_one_passes() {
          function show(b: B, n: i64): i64 { return b.items[0] + n; }
          function main() { const b = new B(); console.log(show(b, setFirst(b)), b === b.put(1)); }",
     );
-    // Replacing the passed value, or a change of what holds it, is still a conflict.
-    let r = err_src(
+    // An argument that puts another object in the place of the passed one, or in what holds it: the
+    // call shares the old one (#5957).
+    ok_src(
         "class B { items: i64[] = [1]; }
          function show(b: B, n: i64): i64 { return b.items[0] + n; }
          function main() { let b = new B(); console.log(show(b, (b = new B()).items[0])); }",
     );
-    assert!(r.contains("`b`"), "{r}");
-    let r = err_src(
+    ok_src(
         "class B { items: i64[] = [1]; }
          class H { b: B = new B(); clear(): i64 { this.b = new B(); return 0; } }
          function show(b: B, n: i64): i64 { return b.items[0] + n; }
          function main() { const h = new H(); console.log(show(h.b, h.clear())); }",
     );
-    assert!(r.contains("`h.b`"), "{r}");
-    let r = err_main("const b = new Box(); fill(b.items, [(b.items = []).length as i64]);");
-    assert!(r.contains("b.items"), "{r}");
+    ok_main("const b = new Box(); fill(b.items, [(b.items = []).length as i64]);");
 }
 
 #[test]
@@ -338,17 +330,17 @@ fn an_argument_may_shorten_a_field_array_another_one_passes() {
     ok_src(&format!(
         "{h} function main() {{ const h = new H(); console.log(g(h.vs, (h.vs.length = 0))); }}"
     ));
-    // An element passed while the array is shortened would be freed under the callee.
-    let r = err_src(&format!(
+    // An element passed while the array is shortened would be freed under the callee: the call
+    // shares it (#5957).
+    ok_src(&format!(
         "{h} function main() {{ const h = new H(); console.log(k(h.vs[0], (h.vs.length = 0))); }}"
     ));
-    assert!(r.contains("cannot modify `h.vs` here"), "{r}");
 }
 
 #[test]
-fn an_argument_may_not_replace_a_field_another_one_passes_through_a_narrowed_field() {
+fn an_argument_may_replace_a_field_another_one_passes_through_a_narrowed_field() {
     // `h.b.vs = mk()` on a narrowed `h.b` is lowered as a write to `vs` through a share of
-    // `h.b`: it replaces the array (or instance) passed, so it stays an error.
+    // `h.b`: it replaces the array (or instance) passed, which the call shares (#5957).
     let src = "class V { n: number = 1; }
                class C { vs: V[] = [new V()]; }
                class B { vs: V[] = [new V(), new V()]; c: C = new C(); }
@@ -357,14 +349,13 @@ fn an_argument_may_not_replace_a_field_another_one_passes_through_a_narrowed_fie
                function mkc(): C { return new C(); }
                function g(vs: V[], n: number): number { vs.push(new V()); return vs.length + n; }
                function gc(c: C, n: number): number { c.vs.push(new V()); return c.vs.length + n; }";
-    for (call, place) in [
-        ("g(h.b.vs, (h.b.vs = mk()).length)", "h.b.vs"),
-        ("gc(h.b.c, (h.b.c = mkc()).vs.length)", "h.b.c"),
+    for call in [
+        "g(h.b.vs, (h.b.vs = mk()).length)",
+        "gc(h.b.c, (h.b.c = mkc()).vs.length)",
     ] {
-        let r = err_src(&format!(
+        ok_src(&format!(
             "{src} function main() {{ const h = new H(); if (h.b) {{ console.log({call}); }} }}"
         ));
-        assert!(r.contains(&format!("`{place}`")), "{call}: {r}");
     }
 }
 

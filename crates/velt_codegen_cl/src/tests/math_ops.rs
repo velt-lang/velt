@@ -10,7 +10,7 @@ use velt_vir::vir::{Intrinsic, Program, Rvalue, Terminator};
 
 use super::{copy_local, FuncBuilder, ProgramBuilder};
 
-const OPS: [MathOp; 16] = [
+const OPS: [MathOp; 25] = [
     MathOp::Sqrt,
     MathOp::Floor,
     MathOp::Ceil,
@@ -27,6 +27,15 @@ const OPS: [MathOp; 16] = [
     MathOp::Clz64,
     MathOp::Ctz64,
     MathOp::Popcount64,
+    MathOp::SqrtF32,
+    MathOp::FloorF32,
+    MathOp::CeilF32,
+    MathOp::TruncF32,
+    MathOp::RoundF32,
+    MathOp::AbsF32,
+    MathOp::SignF32,
+    MathOp::MinF32,
+    MathOp::MaxF32,
 ];
 
 /// One function `(args) -> op(args)` per entry of `OPS`, in order.
@@ -109,6 +118,29 @@ fn doubles() -> Vec<f64> {
     xs
 }
 
+/// The bits of `f32`s: every exponent and sign with few fraction bits (the zeros, subnormals, the
+/// whole numbers' limit 2^23, 2^31, infinities and NaNs among them), the values next to a half, and
+/// pseudo-random ones.
+fn floats() -> Vec<u64> {
+    let mut xs: Vec<u32> = (0..=0xffff).map(|h| h << 16).collect();
+    xs.extend((0..=0xffff).map(|h| (h << 16) | 0xffff));
+    xs.extend((0..=0xffff).map(|h| (h << 16) | 1));
+    for k in 0..2_000_u32 {
+        let half = k as f32 + 0.5;
+        for b in [half.to_bits() - 1, half.to_bits(), half.to_bits() + 1] {
+            xs.extend([b, b | 1 << 31]);
+        }
+    }
+    let mut state = 0x2545_f491_4f6c_dd1d_u64;
+    for _ in 0..20_000 {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        xs.push(state as u32);
+    }
+    xs.into_iter().map(u64::from).collect()
+}
+
 fn ints() -> Vec<u64> {
     let mut xs: Vec<u64> = vec![
         0,
@@ -144,6 +176,8 @@ type F2I = extern "C" fn(f64) -> i32;
 type II2I = extern "C" fn(i32, i32) -> i32;
 type IF2I = extern "C" fn(i32, f64) -> i32;
 type I2I = extern "C" fn(i32) -> i32;
+type S2S = extern "C" fn(f32) -> f32;
+type SS2S = extern "C" fn(f32, f32) -> f32;
 
 /// The result `op` gives on `args` (each as bits, as `MathOp::eval` takes them) in the compiled
 /// function at `code`, as bits.
@@ -151,6 +185,7 @@ fn run(op: MathOp, code: *const u8, args: &[u64]) -> u64 {
     let f = |i: usize| f64::from_bits(args[i]);
     let i = |k: usize| args[k] as u32 as i32;
     let int32 = |v: i32| u64::from(v as u32);
+    let s = |k: usize| f32::from_bits(args[k] as u32);
     // SAFETY: `code` is the finalized function of `op`, whose signature is `op.signature()`.
     unsafe {
         use std::mem::transmute;
@@ -171,6 +206,16 @@ fn run(op: MathOp, code: *const u8, args: &[u64]) -> u64 {
             MathOp::Clz64 | MathOp::Ctz64 | MathOp::Popcount64 => {
                 transmute::<*const u8, U2U>(code)(args[0])
             }
+            MathOp::SqrtF32
+            | MathOp::FloorF32
+            | MathOp::CeilF32
+            | MathOp::TruncF32
+            | MathOp::RoundF32
+            | MathOp::AbsF32
+            | MathOp::SignF32 => transmute::<*const u8, S2S>(code)(s(0)).to_bits().into(),
+            MathOp::MinF32 | MathOp::MaxF32 => transmute::<*const u8, SS2S>(code)(s(0), s(1))
+                .to_bits()
+                .into(),
             _ => unreachable!("not in OPS"),
         }
     }
@@ -180,6 +225,29 @@ fn run(op: MathOp, code: *const u8, args: &[u64]) -> u64 {
 fn cases(op: MathOp, ds: &[f64], is: &[u64]) -> Vec<Vec<u64>> {
     let int32 = |v: i32| u64::from(v as u32);
     match op.signature().0 {
+        [velt_vir::vir::Ty::F32] => floats().into_iter().map(|a| vec![a]).collect(),
+        [velt_vir::vir::Ty::F32, velt_vir::vir::Ty::F32] => {
+            let xs = floats();
+            let special = [
+                0.0,
+                -0.0,
+                1.5,
+                -1.5,
+                f32::INFINITY,
+                -f32::INFINITY,
+                f32::NAN,
+            ]
+            .map(|x: f32| u64::from(x.to_bits()));
+            (0..xs.len())
+                .map(|k| vec![xs[k], xs[(k * 7 + 3) % xs.len()]])
+                .chain(special.iter().flat_map(|&a| special.map(|b| vec![a, b])))
+                .chain(
+                    xs.iter()
+                        .step_by(97)
+                        .flat_map(|&a| special.map(|b| vec![a, b])),
+                )
+                .collect()
+        }
         [velt_vir::vir::Ty::F64] => ds.iter().map(|x| vec![x.to_bits()]).collect(),
         [velt_vir::vir::Ty::I32, velt_vir::vir::Ty::F64] => {
             let mut out = vec![];
@@ -218,6 +286,7 @@ fn agrees(op: MathOp, args: &[u64], got: u64) -> bool {
         Some(want) => got == want,
         None => match op.signature().1 {
             velt_vir::vir::Ty::F64 => f64::from_bits(got).is_nan(),
+            velt_vir::vir::Ty::F32 => f32::from_bits(got as u32).is_nan(),
             velt_vir::vir::Ty::I32 => got == 0,
             // `toBits()` of a NaN: a NaN's bits.
             velt_vir::vir::Ty::U64 => f64::from_bits(got).is_nan(),

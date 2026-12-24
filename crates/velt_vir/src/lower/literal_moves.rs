@@ -17,13 +17,16 @@
 //! through its share glue, as JavaScript's literal and local refer to the same part. Only a
 //! reference to an object whose type is not counted yet is moved where it is (the next pass
 //! counts it).
+//!
+//! A variable moved whole (its last use) is shared the same way when a later operand may assign
+//! it (`share_assigned`, #5271).
 
 use rustc_hash::FxHashSet;
 use velt_sema::hir::{self, LocalId, UseMode};
 
 use super::boxing::ShareKind;
 use super::place::part_root;
-use super::sequence::{any_operand, Later};
+use super::sequence::{any_operand, assigns_local, Later};
 use super::{unit, FnLower};
 use crate::vir::{Operand, Place, Ty};
 
@@ -64,6 +67,8 @@ impl FnLower<'_, '_> {
         let mut deferred = vec![];
         let mut pending = vec![];
         for (i, ((e, later), part)) in es.iter().zip(later).zip(parts).enumerate() {
+            let shared = self.share_assigned(e, &es[i + 1..], later);
+            let e = shared.as_ref().unwrap_or(e);
             let v = match part {
                 _ if to_caller => self.keep_for_caller(e),
                 Some(_) if self.shareable_part(e) => self.consume_shared(e),
@@ -94,6 +99,38 @@ impl FnLower<'_, '_> {
         vals
     }
 
+    /// The operand `e` with each variable it moves whole shared instead, when evaluating `later`
+    /// (its effects `effects`) may assign that variable: the assignment (a closure's `v = …` in
+    /// `[v, set()]`) drops the value the variable holds, which the literal has by then (#5271).
+    /// None when it moves no such variable. A promise has one owner and is never shared.
+    fn share_assigned(
+        &mut self,
+        e: &hir::Expr,
+        later: &[hir::Expr],
+        effects: Later,
+    ) -> Option<hir::Expr> {
+        if !effects.locals {
+            return None;
+        }
+        let mut moved = vec![];
+        moved_whole(e, &mut |x, l| moved.push((x.clone(), l)));
+        moved.retain(|(x, l)| {
+            let ty = self.sub(x.ty);
+            effects.may_write(*l)
+                && (self.closure_assigns(*l) || later.iter().any(|y| assigns_local(y, *l)))
+                && !matches!(
+                    self.cx.share_kind(ty),
+                    ShareKind::Plain | ShareKind::Promise
+                )
+        });
+        if moved.is_empty() {
+            return None;
+        }
+        let mut e = e.clone();
+        share_whole(&mut e, &|l| moved.iter().any(|(_, m)| *m == l));
+        Some(e)
+    }
+
     /// The owned operand at `p` (of type `ty`: a call's argument, a literal's element), when an
     /// operand after it (`later`) may throw: registered for dropping until the call or the literal
     /// takes it, so an error a later operand throws frees it (`f(x, g())` where `g` throws), as it
@@ -105,7 +142,7 @@ impl FnLower<'_, '_> {
         later: Later,
         pending: &mut Vec<Place>,
     ) {
-        if !later.may_throw() || self.dead() || !self.needs_drop(ty) {
+        if !later.may_throw() || self.dead() || !self.tracked(ty) {
             return;
         }
         let ty = self.sub(ty);
@@ -122,7 +159,7 @@ impl FnLower<'_, '_> {
         later: Later,
         pending: &mut Vec<Place>,
     ) -> Operand {
-        if !later.may_throw() || self.dead() || !self.needs_drop(ty) {
+        if !later.may_throw() || self.dead() || !self.tracked(ty) {
             return v;
         }
         let vt = self.vty(ty);
@@ -142,7 +179,7 @@ impl FnLower<'_, '_> {
         pending: &mut Vec<Place>,
     ) -> Operand {
         match self.vty(ty) {
-            Ty::Agg(_) if !later.may_throw() || self.dead() || !self.needs_drop(ty) => v,
+            Ty::Agg(_) if !later.may_throw() || self.dead() || !self.tracked(ty) => v,
             vt @ Ty::Agg(_) => {
                 let tmp = self.copy_to_temp(v, vt);
                 self.pending_owned(Place::local(tmp), ty, later, pending);
@@ -216,11 +253,11 @@ impl FnLower<'_, '_> {
         match &e.kind {
             K::Field {
                 base,
+                index,
                 mode: UseMode::Move,
-                ..
             } => {
                 let bty = self.sub(base.ty);
-                if self.cx.proxiable(bty) {
+                if self.cx.trapped_field(bty, *index) {
                     return None;
                 }
                 if let K::Local(id, _) = &base.kind {
@@ -274,6 +311,45 @@ fn reads(e: &hir::Expr, wanted: &FxHashSet<LocalId>, read: &mut FxHashSet<LocalI
                 read.extend(wanted.iter().copied());
             }
         }
+    }
+}
+
+/// `f` for each variable `e` gives away whole: `e` itself, or what it converts.
+fn moved_whole(e: &hir::Expr, f: &mut dyn FnMut(&hir::Expr, LocalId)) {
+    use hir::ExprKind as K;
+    match &e.kind {
+        K::Local(l, UseMode::Move) => f(e, *l),
+        K::Cast(x) | K::Upcast(x) | K::Downcast(x) | K::WrapSome(x) | K::ToDyn { expr: x, .. } => {
+            moved_whole(x, f)
+        }
+        K::Variant { args: xs, .. }
+        | K::AdtLit { fields: xs, .. }
+        | K::ArrayLit(xs)
+        | K::Tuple(xs) => xs.iter().for_each(|x| moved_whole(x, f)),
+        _ => {}
+    }
+}
+
+/// Shares the variables of [`moved_whole`] that `which` holds for, in `e` itself.
+fn share_whole(e: &mut hir::Expr, which: &dyn Fn(LocalId) -> bool) {
+    use hir::{Callee, ExprKind as K, Intrinsic};
+    match &mut e.kind {
+        K::Local(l, m @ UseMode::Move) if which(*l) => {
+            *m = UseMode::Borrow;
+            let read = e.clone();
+            e.kind = K::Call {
+                callee: Callee::Intrinsic(Intrinsic::Share),
+                args: vec![read],
+            };
+        }
+        K::Cast(x) | K::Upcast(x) | K::Downcast(x) | K::WrapSome(x) | K::ToDyn { expr: x, .. } => {
+            share_whole(x, which)
+        }
+        K::Variant { args: xs, .. }
+        | K::AdtLit { fields: xs, .. }
+        | K::ArrayLit(xs)
+        | K::Tuple(xs) => xs.iter_mut().for_each(|x| share_whole(x, which)),
+        _ => {}
     }
 }
 

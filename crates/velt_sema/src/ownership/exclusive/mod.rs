@@ -29,7 +29,10 @@
 //!
 //! An argument that only reads a value JavaScript does not hold by reference (a string, a union,
 //! an object type, `any`) gets a reference of its own instead of a conflict
-//! ([`share_value_reads`]): the callee keeps what was read, as in JavaScript.
+//! ([`share_value_reads`]): the callee keeps what was read, as in JavaScript. So does one that is a
+//! class instance, an array or an interface value a later argument changes or replaces
+//! (`read(g.v, g.set(new O()).n)`, `xs.push(takeLast(xs))`), where the call would be a conflict
+//! (`share_changed`).
 //!
 //! Places overlap when one is a prefix of the other (`a` / `a.f`, `xs` / `xs[i]`; `xs[i]` and
 //! `xs[j]` always overlap, `a.f` and `a.g` never do); borrowing pattern bindings count as
@@ -60,6 +63,7 @@ mod method_setter;
 mod overlap;
 mod pattern_borrow;
 mod reads;
+mod reentrant;
 mod runs_code;
 pub(crate) use runs_code::code_written;
 mod share_value_reads;
@@ -113,6 +117,9 @@ pub(crate) fn check_exclusive(cx: &mut Ctx) {
     // every body is in place.
     let mut closures: Option<Closures> = None;
     let stores = stores::param_stores(cx);
+    let again = reentrant::captures(cx, &stores, &fns);
+    super::cells::box_captures(cx, again.cells);
+    super::cells::count_captures(cx, &again.counted);
     let replaced = overlap::Replaced::of(cx, &stores);
     let disposes = Disposes::default();
     let written = runs_code::borrowed_code_written(cx);
@@ -519,6 +526,18 @@ impl Checker<'_, '_> {
                 }
             }
         }
+        if conflict.is_some() && !system {
+            // An object a later argument changes or puts another in the place of (`share_changed`).
+            let (mut shared, mut tried) = (args.to_vec(), uses.clone());
+            let first = usize::from(held.is_some());
+            if share_value_reads::share_changed(&self.collector(), &mut shared, &mut tried, first)
+                && first_conflict(&tried, &skip).is_none()
+            {
+                args.clone_from_slice(&shared);
+                uses = tried;
+                conflict = None;
+            }
+        }
         if let Some(mut d) = conflict {
             // A function value the callee calls only with values it makes (a `JSON.stringify`
             // replacer) changes another argument only through what it captures (#3943).
@@ -615,12 +634,14 @@ impl Checker<'_, '_> {
     }
 }
 
-/// Is `callee` a method of std's that only keeps a closure it is given: an array's `unshift`, a
-/// map's `set` ([`crate::closure_sites::STORING`]), a write of a record's key (`this.on["add"] =
-/// () => { this.n++; }`; a proxy's trap, which might run it, gets the object the closure shares)?
+/// Is `callee` a method of std's that only keeps a closure it is given: an array's `push` and
+/// `unshift`, a map's `set` ([`crate::closure_sites::STORING`]), a write of a record's key
+/// (`this.on["add"] = () => { this.n++; }`; a proxy's trap, which might run it, gets the object the
+/// closure shares)?
 fn keeps_closure(cx: &Ctx, callee: &Callee) -> bool {
-    let Callee::Def(d, _) = callee else {
-        return false;
+    let d = match callee {
+        Callee::Def(d, _) => d,
+        c => return matches!(c, Callee::Intrinsic(Intrinsic::ArrayPush)),
     };
     let info = cx.fn_info(*d);
     if !cx.modules[info.module].is_std || info.this.is_none() {

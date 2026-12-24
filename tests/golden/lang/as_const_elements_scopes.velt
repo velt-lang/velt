@@ -1,0 +1,50 @@
+// The array literal that needs its literal types is told by the variable the error names, in its
+// own function or block: another `xs` elsewhere stays a `string[]`, which may be given any string.
+type Dir = "ltr" | "rtl";
+function needD(ds: Dir[]): number {
+  return ds.length;
+}
+function needS(ss: string[]): number {
+  ss.push("other");
+  return ss.length;
+}
+
+function narrow(): number {
+  const xs = ["ltr" as const, "rtl" as const];
+  return needD(xs);
+}
+function wide(): number {
+  const xs = ["ltr" as const, "rtl" as const];
+  return needS(xs);
+}
+
+function blocks(): number {
+  let n = 0;
+  {
+    const xs = ["ltr" as const];
+    n += needD(xs);
+  }
+  for (const xs of [["rtl" as const]]) {
+    n += needS(xs) * 10;
+  }
+  try {
+    const xs = ["rtl" as const];
+    n += needS(xs) * 100;
+    throw new Error("a");
+  } catch (xs) {
+    n += (xs as Error).message.length * 1000;
+  }
+  switch (n) {
+    default:
+      const xs = ["rtl" as const, "ltr" as const, "rtl" as const];
+      n += needD(xs) * 10000;
+  }
+  return n;
+}
+
+// A parameter's name is not the variable it hides.
+const xs = ["ltr" as const];
+const inner = (xs: string[]): number => needS(xs);
+const outer = (): number => needD(xs);
+
+console.log(narrow(), wide(), blocks(), inner(["a"]), outer());

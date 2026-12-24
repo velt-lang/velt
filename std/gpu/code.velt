@@ -1,10 +1,14 @@
 // velt/gpu (internal): `gpuCode` and what it gives. The compiler checks and prints a `@gpu`
 // function (velt_sema `gpu/`) and makes `gpuCode(f)` a call of `gpuCodeOf` with the result.
 
+import { faultIn } from "velt/gpu/fault";
+import type { GpuFault } from "velt/gpu/fault";
 import { gpuText } from "velt/gpu/item";
+import type { GpuCodeOptions } from "velt/gpu/code_options";
 import type { GpuItem } from "velt/gpu/item";
 import type { GpuParam } from "velt/gpu/param";
-import { numberType } from "velt/gpu/type";
+import type { GpuLoop } from "velt/gpu/loop";
+import { handleType, typeOf } from "velt/gpu/type";
 import type { GpuType } from "velt/gpu/type";
 
 /** The languages `gpuCode` prints. */
@@ -22,10 +26,30 @@ export struct GpuCode<F> {
   symbol: string;
   /** In the order they are declared. */
   params: GpuParam[];
-  /** What it returns, `null` for `void`. */
+  /** The loop whose turns are the runs, for a function that has one and no `@index`. */
+  loop: GpuLoop | null;
+  /**
+   * It runs for pixels only, not for vertices or in a compute pass: it reads a texture with `sample`,
+   * whose level comes from the pixels beside the one that is coloured, or it `discards`.
+   */
+  pixelOnly: bool;
+  /**
+   * It returns `null` for some pixels, which get no colour (`discard` in the text). The depth of such
+   * a pixel isn't kept either, so the card can't sort out what is hidden before it runs the function:
+   * draw what has no holes with a function that never returns `null`.
+   */
+  discards: bool;
+  /** What it returns, without the `null` of one that `discards`; `null` for `void`. */
   result: GpuType | null;
-  /** The constants and helpers it uses, and last the function itself. */
+  /** The structs, constants and helpers it uses, and last the function itself. */
   items: GpuItem[];
+
+  /**
+   * Its indices are checked: the library declares
+   * `var<storage, read_write> velt_faults: array<atomic<u32>, 5>;`, all zeros before the run, once for
+   * all codes of one module.
+   */
+  checked: bool;
 
   /** The function, to be called on the processor. */
   call: F;
@@ -34,14 +58,28 @@ export struct GpuCode<F> {
   get text(): string {
     return gpuText([this.items]);
   }
+
+  /**
+   * What `numbers`, those of `velt_faults` read back after the run, say: the first index outside its
+   * array, or `null` for none, and for one in the code of another function of the module.
+   */
+  faultOf(numbers: readonly u32[]): GpuFault | null {
+    return faultIn(this.items, this.params, numbers);
+  }
 }
 
 /**
  * The code of `f`, the name of a function marked `@gpu`, in the language `target`, and a
  * description of its parameters. It is made from a constant of the program: call it once and keep
- * the result.
+ * the result. A loop whose turns add to the same elements (`counts[k] += 1`) uses atomic numbers,
+ * which cost more there than an element for each turn. `target` and `options` are written out, as the
+ * code is made while compiling: `gpuCode(move, "wgsl", { checked: true })`.
  */
-export function gpuCode<F>(f: F, target: GpuTarget = "wgsl"): GpuCode<F> {
+export function gpuCode<F>(
+  f: F,
+  target: GpuTarget = "wgsl",
+  options: GpuCodeOptions = {},
+): GpuCode<F> {
   panic("`gpuCode` is called by its name, with the name of a `@gpu` function");
 }
 
@@ -51,25 +89,34 @@ const PART = "\u0001";
 /**
  * What a call of `gpuCode` compiles to (`std_hooks` `gpu_code_of`). `parts` holds the target, the
  * function's name and symbol, its result's type (empty for `void`), the number of parameters, five
- * parts for each (name, symbol, kind, `w` if written or `i` for the index, type), and for each item
- * its name, symbol and text. `places`
- * has the place in Velt, `file:line:column`, of each line of the items' texts, in order;
+ * parts for its loop (name, symbol, count, the row's and the layer's symbol), `p` if it is for pixels
+ * only and `pd` if it returns `null`, too, with `c` behind it if indices are checked, five for each
+ * parameter (name, symbol, kind, mode, type),
+ * and for each item its name, symbol and text. The mode of a value is `i` for the index and `u` for one
+ * that has to be uniform; else it is `w` if written or `r` if only read, for a buffer with `l` behind
+ * it if its length is asked for, and with the elements of each run.
+ * `places` has the place in Velt, `file:line:column`, of each line of the items' texts, in order;
  * `call` is the function.
  */
 export function gpuCodeOf<F>(parts: string, places: string[], call: F): GpuCode<F> {
   const all = parts.split(PART);
   const count = Number(all[4]);
   const params: GpuParam[] = [];
-  let at = 5;
+  let at = 11;
   for (let k = 0; k < count; k++) {
-    const buffer = all[at + 2] == "buffer";
+    const kind = kindOf(all[at + 2]);
+    const buffer = kind == "buffer";
+    const measured = buffer && all[at + 3].charAt(1) == "l";
     params.push({
       name: all[at],
       symbol: all[at + 1],
-      kind: buffer ? "buffer" : "value",
-      written: all[at + 3] == "w",
+      kind,
+      written: all[at + 3].startsWith("w"),
+      perRun: buffer ? Number(all[at + 3].slice(measured ? 2 : 1)) as u32 : 0,
+      measured,
       index: all[at + 3] == "i",
-      type: numberType(all[at + 4]),
+      uniform: all[at + 3] == "u",
+      type: buffer || kind == "value" ? typeOf(all[at + 4]) : handleType(all[at + 4]),
     });
     at += 5;
   }
@@ -88,8 +135,39 @@ export function gpuCodeOf<F>(parts: string, places: string[], call: F): GpuCode<
     items.push({ name: all[at], symbol: all[at + 1], text, file, lines });
     at += 3;
   }
-  const result = all[3] == "" ? null : numberType(all[3]);
-  return { target: "wgsl", name: all[1], symbol: all[2], params, result, items, call };
+  const row = all[8] == "" ? null : all[8];
+  const layer = all[9] == "" ? null : all[9];
+  const loop: GpuLoop | null =
+    all[5] == ""
+      ? null
+      : { name: all[5], symbol: all[6], count: Number(all[7]) as u32, row, layer };
+  const result = all[3] == "" ? null : typeOf(all[3]);
+  return {
+    target: "wgsl",
+    name: all[1],
+    symbol: all[2],
+    params,
+    loop,
+    pixelOnly: all[10].startsWith("p"),
+    discards: all[10].startsWith("pd"),
+    checked: all[10].endsWith("c"),
+    result,
+    items,
+    call,
+  };
+}
+
+function kindOf(text: string): "buffer" | "value" | "texture" | "sampler" {
+  switch (text) {
+    case "buffer":
+      return "buffer";
+    case "texture":
+      return "texture";
+    case "sampler":
+      return "sampler";
+    default:
+      return "value";
+  }
 }
 
 struct Place {

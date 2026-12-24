@@ -1,0 +1,15 @@
+// What stays an error where an `f32` meets a `number`: a written `f32`, and an array that is
+// used as an `f32[]` too.
+function first(xs: f32[]): f32 {
+  return xs[0];
+}
+
+function f(x: f32, n: number): void {
+  let a: f32 = x;
+  a = n;
+  const xs = [x];
+  console.log(a, first(xs));
+  xs.push(n);
+}
+
+f(1, 2);

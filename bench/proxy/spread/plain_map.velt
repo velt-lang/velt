@@ -1,0 +1,14 @@
+// Spreads of plain objects in a program that also makes a proxy of their type (#4711):
+// `list.map(t => t.id === id ? { ...t, done: true } : t)`.
+type Todo = { id: number; title: string; done: boolean };
+const pr: Todo = new Proxy<Todo>({ id: 1, title: "a", done: false }, {});
+let sum = pr.id;
+const list: Todo[] = [];
+for (let i = 0; i < 64; i++) {
+  list.push({ id: i, title: "t" + i, done: false });
+}
+for (let r = 0; r < 3000; r++) {
+  const m = list.map((t) => t.id === (r & 63) ? { ...t, done: true } : t);
+  sum += m.length;
+}
+console.log(sum);

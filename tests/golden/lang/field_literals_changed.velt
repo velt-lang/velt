@@ -1,0 +1,104 @@
+// A field narrowed to string literals and changed by a call reads as it is; const copies keep the literals.
+type Side = "left" | "right";
+
+const isSide = (s: string): s is Side => s === "left" || s === "right";
+
+function turn(s: Side): Side {
+  return s === "left" ? "right" : "left";
+}
+
+interface O {
+  side: string;
+}
+
+function spoil(o: O): void {
+  o.side = "zz";
+}
+
+function f(o: O): void {
+  if (isSide(o.side)) {
+    console.log(turn(o.side));
+    spoil(o);
+    console.log(o.side, `${o.side}!`, "a" + o.side, o.side.length);
+    const s: string = o.side;
+    console.log(s);
+  }
+}
+
+f({ side: "left" });
+
+function g(o: O): string {
+  if (isSide(o.side)) {
+    spoil(o);
+    return o.side;
+  }
+  return "";
+}
+
+console.log(g({ side: "left" }));
+
+function h(o: O): string[] {
+  if (isSide(o.side)) {
+    spoil(o);
+    return [o.side, o.side.toUpperCase()];
+  }
+  return [];
+}
+
+console.log(h({ side: "left" }));
+
+function k(o: O): void {
+  if (isSide(o.side)) {
+    spoil(o);
+    const m = new Map<string, number>();
+    m.set(o.side, 1);
+    console.log(m, { x: o.side });
+    const c = o.side;
+    console.log(c);
+  }
+}
+
+k({ side: "left" });
+const conf = { left: 1, right: 2 };
+
+interface P {
+  side: string;
+  opt?: string;
+}
+
+function f3(o: P, w: string): string {
+  if (o.side === "left" || o.side === "right") {
+    const d = o.side;
+    const e = d;
+    return turn(e) + conf[o.side] + conf[d];
+  }
+  if (w === "left") {
+    const c = w;
+    const x: "left" = c;
+    const g = () => turn(c);
+    return x + g() + conf[c];
+  }
+  if (o.opt === "right") {
+    const p = o.opt;
+    return turn(p) + conf[p];
+  }
+  return "none";
+}
+
+console.log(
+  f3({ side: "left" }, ""),
+  f3({ side: "" }, "left"),
+  f3({ side: "", opt: "right" }, ""),
+  f3({ side: "" }, ""),
+);
+
+function u(o: P): void {
+  const k = o.side;
+  if (k === "left") {
+    conf[k] = 5;
+    conf[k]++;
+    console.log(conf);
+  }
+}
+
+u({ side: "left" });

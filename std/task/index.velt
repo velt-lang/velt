@@ -19,6 +19,7 @@ export { catchPanic, PanicError } from "velt/task/panic";
 export { AbortSignal } from "velt/task/signal";
 export { timeout, TimeoutError } from "velt/task/timeout";
 export { currentWorker, SpawnOptions, workerCount } from "velt/task/workers";
+export { Installed, installOnWorkers } from "velt/task/install";
 export { firstThread, FirstThread, isFirstThread } from "velt/task/first_thread";
 export { ForeignLoop } from "velt/task/foreign_loop";
 export { ForeignLoopWake } from "velt/task/foreign_loop_wake";

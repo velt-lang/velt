@@ -28,6 +28,8 @@
 
 import { atomicAddress, hookCall, noInline } from "velt/lang/intrinsics";
 import * as r from "#reactor";
+import * as ib from "./sched_isolate_blocks";
+import { isolated } from "./sched_isolate_pin";
 import * as m from "./sched_mem";
 import * as mh from "./mutex_held";
 import * as t from "./sched_task";
@@ -63,12 +65,16 @@ const DESC = new Atomic<u64>(0);
 const BLOCK = new Atomic<u64>(0);
 const READY = new Atomic<u64>(0);
 
+/** How many slots of a block are initialized, in the word before it (module_blocks.velt). */
+const READY_BEFORE: usize = 8;
+
 /** `velt_module_state`: the block, to reach slot `slot` of the program's descriptor `desc`. */
 export function state(desc: usize, slot: u64): usize {
   if (HELD.get() < IN_POLL) {
-    take(t.here());
+    take();
   }
-  if (DESC.load("acquire") as usize === desc && slot < READY.load("acquire")) {
+  // Relaxed: this thread holds the lock, under which they change.
+  if (DESC.load("relaxed") as usize === desc && slot < READY.load("relaxed")) {
     return BLOCK.load("relaxed") as usize;
   }
   return lookUp(desc, slot);
@@ -76,39 +82,38 @@ export function state(desc: usize, slot: u64): usize {
 
 /**
  * Asks module_blocks.velt for the block of `desc` to reach slot `slot` (it makes the block on
- * first use, and a slot not initialized is its `ReferenceError`), and keeps the answer. The
- * slots are initialized in order (`ready`), so `slot` reached means every slot up to it may be.
+ * first use, and a slot not initialized is its `ReferenceError`), and keeps the answer, with how
+ * many of the block's slots are initialized.
  */
 @noInline
 function lookUp(desc: usize, slot: u64): usize {
   const p: usize = hookCall("module_state", desc, slot);
   const same = DESC.load("relaxed") as usize === desc && BLOCK.load("relaxed") as usize === p;
   if (!same || READY.load("relaxed") <= slot) {
-    keep(desc, p, slot + 1);
+    keep(desc, p);
   }
   return p;
 }
 
-/** Keeps block `p` of `desc`, its slots below `n` initialized, as the block last looked up. */
-function keep(desc: usize, p: usize, n: u64): void {
+/** Keeps block `p` of `desc` as the block last looked up. */
+function keep(desc: usize, p: usize): void {
   // The descriptor last: a reader that finds it finds its block and count.
   DESC.store(0, "relaxed");
   BLOCK.store(p as u64, "relaxed");
-  READY.store(n, "relaxed");
+  READY.store(m.ld(p - READY_BEFORE) as u64, "relaxed");
   DESC.store(desc as u64, "release");
 }
 
 /** `velt_module_block`: the block without the slot check (the root file's `main`). */
 export function block(desc: usize): usize {
   if (HELD.get() < IN_POLL) {
-    take(t.here());
+    take();
   }
-  if (DESC.load("acquire") as usize === desc) {
+  if (DESC.load("relaxed") as usize === desc) {
     return BLOCK.load("relaxed") as usize;
   }
   const p: usize = hookCall("module_block", desc);
-  // Which of its slots are initialized is not known from this: none, until one is reached.
-  keep(desc, p, 0);
+  keep(desc, p);
   return p;
 }
 
@@ -137,17 +142,33 @@ export function dropAtExit(): void {
   DESC.store(0, "relaxed");
   READY.store(0, "relaxed");
   BLOCK.store(0, "relaxed");
+  // The workers' copies first (#5224): their values may share nothing with these, but the copies
+  // were made from them.
+  ib.dropAtExit();
   hookCall("module_drop");
 }
 
 /**
- * Takes the lock for worker `e`'s task being polled (touched from now on), or outside a task: on
+ * How many slots of the block of `desc` are initialized (module_blocks.velt, by role): for the
+ * snapshot of isolates (sched_isolate.velt), the lock held. Not `READY`, which counts only the
+ * slots known to be initialized.
+ */
+export function readyOf(desc: usize): u64 {
+  return hookCall("module_ready_of", desc);
+}
+
+/**
+ * Takes the lock for the task this worker polls (touched from now on), or outside a task: on
  * a worker between polls, or on a thread no worker runs on (`e` 0: the program's start, whose
  * initializers may start the executor, until it hands over; a C library's thread, which waits
  * for the tasks as the runtime's lock made it). Held for a callback already (`withStart`), it is
  * kept from now on as any access keeps it.
+ *
+ * A call: inlined into `state`, it made every access save the registers it needs.
  */
-function take(e: usize): void {
+@noInline
+function take(): void {
+  const e = t.here();
   if (HELD.get() === NOT_HELD) {
     // About to wait for it. A held `Mutex` is counted in a `velt dev` build only
     // (mutex_held.velt): `USED` stays 0 in any other, which reads no count.
@@ -193,7 +214,18 @@ export function held(): bool {
  */
 export function touch(): void {
   if (HELD.get() < IN_POLL) {
-    take(t.here());
+    touchSlow();
+  }
+}
+
+/**
+ * `touch` without the lock held: taken, unless this thread's task is in a worker's isolate
+ * (sched_isolate.velt, #5224), whose functions' properties are its own (fn_props_here.velt).
+ */
+@noInline
+function touchSlow(): void {
+  if (isolated() === 0) {
+    take();
   }
 }
 
@@ -203,7 +235,8 @@ export function touch(): void {
  * it (1), for the end.
  */
 export function withStart(): u8 {
-  if (HELD.get() !== NOT_HELD) {
+  if (HELD.get() !== NOT_HELD || isolated() !== 0) {
+    // Held already, or a task in a worker's isolate, which reaches no shared properties.
     return 0;
   }
   lock();

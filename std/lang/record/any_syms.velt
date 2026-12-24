@@ -1,0 +1,51 @@
+// velt/lang/record (internal): a record's symbol keys as `any` reaches them, `r[RECORD_SYM_GET](s)`
+// and the rest with the keys of std/lang/hooks/keys.velt (velt_vir `any_builtin.rs`): `Reflect`
+// given a record (./reflect.velt), and a program's own symbol as a key of a record held as `any`
+// (std/lang/hooks/any_sym.velt, #5353). `RECORD_SYM_HAS` is ./symbol_in.velt's. Imported by
+// ./symbols.velt, which a program loads when it mentions symbols.
+
+import {
+  RECORD_DELETE_SYM,
+  RECORD_GET_SYM,
+  RECORD_SET_SYM,
+  RECORD_SYMBOL_ENTRIES,
+} from "velt/lang/hooks/keys";
+
+/** `Reflect.get(r, s)` or `r[s]` through `any` of a record with a symbol `s`. */
+export function anyRec_symGet<V>(r: Record<string, V>, args: any[]): any {
+  return r[RECORD_GET_SYM](args[0] as symbol);
+}
+
+/** `Reflect.set(r, s, v)` or `r[s] = v` through `any` of a record with a symbol `s`. */
+export function anyRec_symSet<V>(r: Record<string, V>, args: any[]): any {
+  r[RECORD_SET_SYM](args[0] as symbol, args[1] as V);
+  return true;
+}
+
+/** `Reflect.deleteProperty(r, s)` or `delete r[s]` through `any` of a record with a symbol `s`. */
+export function anyRec_symDelete<V>(r: Record<string, V>, args: any[]): any {
+  return r[RECORD_DELETE_SYM](args[0] as symbol);
+}
+
+extend<K, V> Record<K, V> {
+  /** `[symbol, value]` of each symbol key; `undefined` without one. */
+  [RECORD_SYMBOL_ENTRIES](): any {
+    const own = this.symbols;
+    if (own == null) {
+      return undefined;
+    }
+    const out: any[] = [];
+    for (const [s, v] of own) {
+      out.push([s, v] as any[]);
+    }
+    return out;
+  }
+}
+
+/**
+ * `{ ...r }` of a record held as an `any`: its symbol keys with their values, `undefined` when it has
+ * none (its accessors, which are not enumerable, have a table of their own).
+ */
+export function anyRec_symEntries<V>(r: Record<string, V>, args: any[]): any {
+  return r[RECORD_SYMBOL_ENTRIES]();
+}

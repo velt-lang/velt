@@ -1,0 +1,74 @@
+// Array elements read and written at a `number` index (std's `floatIndex`): a whole number from 0
+// up (and -0, which is 0) indexes as usual, through a 64-bit signed conversion below 2^63 and an
+// unsigned one from 2^63 to 2^64, so each side of that edge is here. A whole number past the end
+// stops with "index out of bounds", and so does anything else (NaN, a fraction, a negative
+// number, 2^64, Infinity), where Node reads `undefined` and writes a property: the Node twin
+// prints Velt's message for those. A write at the length appends, as in Node.
+import { catchPanic, PanicError } from "velt/task";
+
+const NAMES: string[] = [
+  "NaN", "-0", "0", "0.5", "-1", "2", "3", "2^53", "2^63-1024", "2^63", "2^64", "Infinity",
+  "-Infinity",
+];
+
+function edge(i: number): number {
+  switch (i) {
+    case 0:
+      return NaN;
+    case 1:
+      return -0;
+    case 2:
+      return 0;
+    case 3:
+      return 0.5;
+    case 4:
+      return -1;
+    case 5:
+      return 2;
+    case 6:
+      return 3;
+    case 7:
+      return 2 ** 53;
+    case 8:
+      return 2 ** 63 - 1024;
+    case 9:
+      return 2 ** 63;
+    case 10:
+      return 2 ** 64;
+    case 11:
+      return Infinity;
+    default:
+      return -Infinity;
+  }
+}
+
+async function report(name: string, body: () => Promise<string, Error>) {
+  try {
+    console.log(name, await catchPanic(body));
+  } catch (e) {
+    if (e instanceof PanicError) {
+      console.log(name, "(panic)", e.message.split(" at ")[0]);
+    } else {
+      console.log(name, `${(e as Error).name}: ${(e as Error).message}`);
+    }
+  }
+}
+
+async function main() {
+  for (let i = 0; i < NAMES.length; i++) {
+    const x = edge(i);
+    await report(`read ${NAMES[i]}:`, async () => {
+      const xs: number[] = [10, 20, 30];
+      return `${xs[x]}`;
+    });
+    await report(`write ${NAMES[i]}:`, async () => {
+      const xs: number[] = [10, 20, 30];
+      xs[x] = 7;
+      return xs.join(",");
+    });
+    await report(`string read ${NAMES[i]}:`, async () => {
+      const ss: string[] = ["a", "b", "c"];
+      return ss[x];
+    });
+  }
+}

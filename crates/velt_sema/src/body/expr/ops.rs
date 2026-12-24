@@ -112,6 +112,24 @@ impl FnCx<'_, '_> {
         hint: Option<TyId>,
         want: Want,
     ) -> (hir::Expr, hir::Expr) {
+        self.operands_hinted(lhs, rhs, hint, want, false)
+    }
+
+    /// [`Self::operands`]; with `numbers` (a bitwise operator's) a literal next to an `f32` is a
+    /// `number`, not one rounded to `f32`: `x | 16777217` has every bit written.
+    fn operands_hinted(
+        &mut self,
+        lhs: &ast::Expr,
+        rhs: &ast::Expr,
+        hint: Option<TyId>,
+        want: Want,
+        numbers: bool,
+    ) -> (hir::Expr, hir::Expr) {
+        let f32_ = numbers.then(|| self.f32_ty());
+        let hint = match hint.is_some() && hint == f32_ {
+            true => Some(self.cx.ty.f64),
+            false => hint,
+        };
         let storage_hint = self.storage_literal_hint();
         let str_ = self.cx.ty.str_;
         let pick = |s: &mut Self, first: &hir::Expr| {
@@ -119,7 +137,7 @@ impl FnCx<'_, '_> {
                 hint
             } else if first.ty == str_ {
                 Some(str_)
-            } else if s.cx.ty.is_storage_float(first.ty) {
+            } else if s.cx.ty.is_storage_float(first.ty) || Some(first.ty) == f32_ {
                 storage_hint
             } else {
                 // A literal next to a value of a type parameter bounded by a primitive is one of
@@ -156,18 +174,22 @@ impl FnCx<'_, '_> {
         rhs: &ast::Expr,
         hint: Option<TyId>,
     ) -> (hir::Expr, hir::Expr) {
+        let numbers = super::int32::is_bitwise(op);
         if !self.has_breakable_narrowing() {
-            return self.operands(lhs, rhs, hint, Want::Borrow);
+            return self.operands_hinted(lhs, rhs, hint, Want::Borrow, numbers);
         }
         let concat = op == ast::BinaryOp::Add;
         let lc = self.value_may_read_cleared(lhs);
         let rc = self.value_may_read_cleared(rhs);
-        let lhs_as_is = concat && lc && !rc && self.string_operand(rhs);
-        let rhs_as_is = concat && rc && !lc && self.string_operand(lhs);
+        let lhs_as_is = concat && lc && !rc && self.text_operand(rhs);
+        let rhs_as_is = concat && rc && !lc && self.text_operand(lhs);
         let marks = (self.as_is_spans.len(), self.payload_spans.len());
-        self.mark_value(lhs, lhs_as_is);
-        self.mark_value(rhs, rhs_as_is);
-        let r = self.operands(lhs, rhs, hint, Want::Borrow);
+        for (e, as_is) in [(lhs, lhs_as_is), (rhs, rhs_as_is)] {
+            if !self.narrowed_literals(e) {
+                self.mark_value(e, as_is);
+            }
+        }
+        let r = self.operands_hinted(lhs, rhs, hint, Want::Borrow, numbers);
         self.as_is_spans.truncate(marks.0);
         self.payload_spans.truncate(marks.1);
         r
@@ -188,12 +210,27 @@ impl FnCx<'_, '_> {
             if let Some(h) = self.literal_cast_compare(op, lhs, rhs, exp, span) {
                 return h;
             }
+            let (l, r) = (self.sentinel(lhs), self.sentinel(rhs));
+            if l.is_some() || r.is_some() {
+                let (l, r) = (l.unwrap_or(lhs), r.unwrap_or(rhs));
+                return self.binary(op, l, r, exp, want, span);
+            }
+            // So does `x === (n as Level)` of a number `n`.
+            let (l, r) = (self.number_as_enum(lhs), self.number_as_enum(rhs));
+            if l.is_some() || r.is_some() {
+                let (l, r) = (l.map_or(lhs, |n| n.0), r.map_or(rhs, |n| n.0));
+                return self.binary(op, l, r, exp, want, span);
+            }
         }
         // `===` is `==` except against `null` / `undefined` (`null_compare`).
         let (strict, written) = (op.is_strict(), op);
         let op = op.loose();
         match op {
-            B::And | B::Or => return self.logical(op, lhs, rhs, exp, want, span),
+            B::And => {
+                return self
+                    .with_shown_there(lhs, rhs, |s| s.logical(op, lhs, rhs, exp, want, span));
+            }
+            B::Or => return self.logical(op, lhs, rhs, exp, want, span),
             B::In => {
                 if let Some(h) = self.browser_global_in(lhs, rhs, span) {
                     return h;
@@ -205,7 +242,7 @@ impl FnCx<'_, '_> {
                     _ => self.key_in(lhs, rhs, span),
                 };
             }
-            B::Nullish => return self.nullish(lhs, rhs, exp, span),
+            B::Nullish => return self.nullish(lhs, rhs, exp, want, span),
             B::Eq | B::NotEq if is_null(rhs) || is_null(lhs) => {
                 let (other, word) = match nothing_word(rhs) {
                     Some(w) => (lhs, w),
@@ -239,16 +276,21 @@ impl FnCx<'_, '_> {
             let str_ = (op == B::Add).then_some(self.cx.ty.str_);
             (self.hint(exp)).filter(|t| self.cx.ty.is_numeric(*t) || Some(*t) == str_)
         };
+        // `==` compares what each side holds, also a narrowed one a call cleared.
+        let marks = self.mark_operands(matches!(op, B::Eq | B::NotEq), lhs, rhs);
         let lit_eq = matches!(op, B::Eq | B::NotEq)
             .then(|| {
                 (self.unique_symbol_eq(lhs, rhs, op == B::NotEq, span))
+                    .or_else(|| self.asserted_eq(lhs, rhs, op == B::NotEq, span))
                     .or_else(|| self.literal_eq(lhs, rhs, op == B::NotEq, span))
             })
             .flatten();
-        let (l, r) = match lit_eq {
-            Some(LitEq::Done(h)) => return h,
+        let operands = match lit_eq {
+            Some(LitEq::Done(h)) => {
+                self.unmark_operands(marks);
+                return h;
+            }
             Some(LitEq::Operands(l, r)) => (l, r),
-            // `==` compares the value as it is.
             None if !matches!(op, B::Eq | B::NotEq) => {
                 let mark = self.cast_member_numbers.len();
                 if !matches!(op, B::Add) {
@@ -264,6 +306,8 @@ impl FnCx<'_, '_> {
                 self.erased_operands(l, r)
             }
         };
+        self.unmark_operands(marks);
+        let (l, r) = operands;
         // An operand narrowed to no member stops there.
         let (l, r) = match self.never_operands(l, r) {
             Ok(h) => return h,
@@ -308,6 +352,19 @@ impl FnCx<'_, '_> {
         // So are values of a type parameter bounded by a primitive (`a + b` with `T extends
         // number`, #4025).
         let (l, r) = (self.bound_operand(l), self.bound_operand(r));
+        // An enum value beside a value of its type is that string or number (`enum_values.rs`).
+        let (l, r) = self.enum_operands(l, r, matches!(op, B::Eq | B::NotEq));
+        let (l, r) = match op {
+            // `kind + 1` is text.
+            B::Add => (self.enum_as_text(l), self.enum_as_text(r)),
+            B::Lt | B::LtEq | B::Gt | B::GtEq => {
+                match self.text_or_number_ordering(op, l, r, span) {
+                    Ok(h) => return h,
+                    Err(lr) => *lr,
+                }
+            }
+            _ => (l, r),
+        };
         // A class, struct, vector or type parameter: its operator method (`operators.rs`).
         let (l, r) = match self.may_call_operator(op, &l, &r) {
             true => match self.binary_operator(op, (lhs, rhs), l, r, exp, span) {
@@ -411,6 +468,7 @@ impl FnCx<'_, '_> {
             return self.error_expr(span);
         };
         if op == B::Add && t == self.cx.ty.str_ {
+            let (l, r) = (self.missing_text(l), self.missing_text(r));
             return self.concat(l, r, span);
         }
         if matches!(op, B::Eq | B::NotEq) && !self.primitive_eq(t) {
@@ -423,6 +481,10 @@ impl FnCx<'_, '_> {
         if op == B::Div {
             return self.divide(l, r, t, span);
         }
+        let (l, r) = match self.missing_order(op, l, r, span) {
+            Ok(h) => return h,
+            Err(lr) => *lr,
+        };
         let ty = if is_comparison(op) {
             self.cx.ty.bool_
         } else {
@@ -439,6 +501,30 @@ impl FnCx<'_, '_> {
         )
     }
 
+    /// The type two values of types `a` and `b` are compared as, where one is a union, the other
+    /// one or some of its members, and `null` or `undefined` is in either (`f === es[0]` with `f: F
+    /// | undefined` and `es: (F | D)[]`, #5632): the union with the nothings of both.
+    fn wider_nullable(&mut self, a: TyId, b: TyId) -> Option<TyId> {
+        let nothing = match (self.cx.ty.nothing_of(a), self.cx.ty.nothing_of(b)) {
+            (Some(x), Some(y)) if x != y => Nothing::Both,
+            (Some(x), _) | (None, Some(x)) => x,
+            (None, None) => return None,
+        };
+        let core = |s: &Self, t: TyId| s.cx.ty.core(t).unwrap_or(t);
+        let (ca, cb) = (core(self, a), core(self, b));
+        if ca == cb {
+            return None;
+        }
+        let members = |s: &mut Self, t: TyId| s.cx.union_members(t).unwrap_or_else(|| vec![t]);
+        let (ma, mb) = (members(self, ca), members(self, cb));
+        let union = match () {
+            _ if ma.len() > 1 && mb.iter().all(|m| ma.contains(m)) => ca,
+            _ if mb.len() > 1 && ma.iter().all(|m| mb.contains(m)) => cb,
+            _ => return None,
+        };
+        Some(self.cx.ty.option_of(union, nothing))
+    }
+
     /// `a === b` where one side is `T | null` and the other a `T` (#264): the `T` side
     /// converts to `T | null` (as at any typed position), so the comparison is the one two
     /// `T | null` values get: identity for classes, by value for primitives, `false` for `null`
@@ -452,6 +538,14 @@ impl FnCx<'_, '_> {
         if t.is_bottom(l.ty) || t.is_bottom(r.ty) {
             return (l, r);
         }
+        if let Some(to) = self.wider_nullable(l.ty, r.ty) {
+            let (l0, r0) = (l.clone(), r.clone());
+            return match (self.try_coerce(l, to), self.try_coerce(r, to)) {
+                (Ok(l), Ok(r)) => (l, r),
+                _ => (l0, r0),
+            };
+        }
+        let t = &self.cx.ty;
         // `T | null | undefined` against a `T | null` or `T | undefined` (or those two against
         // each other): both as the option holding every nothing either does (#1218).
         if let (Some(a), Some(b)) = (t.nothing_of(l.ty), t.nothing_of(r.ty)) {

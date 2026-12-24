@@ -1,0 +1,11 @@
+1 a true {"id":1,"title":"a","done":true}
+ownKeys,gopd id,get id,gopd title,get title,gopd done,get done
+get id,get id,ownKeys,gopd id,get id,gopd title,get title,gopd done,get done
+["afalse","btrue","cfalse"]
+1 {"title":"a","done":false} title,done
+get id,ownKeys,gopd title,get title,gopd done,get done
+{"id":1,"done":false}
+get title,ownKeys,gopd id,get id,gopd done,get done
+{"id":3,"title":"z","done":false} 0
+{"id":1,"title":"a","done":false} ownKeys,gopd id,get id,gopd title,get title,gopd done,get done
+{"id":2,"title":"b","done":false} ownKeys,gopd id,get id,gopd title,get title,gopd done,get done,ownKeys,gopd id,get id,gopd title,get title,gopd done,get done

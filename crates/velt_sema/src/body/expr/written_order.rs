@@ -12,7 +12,8 @@
 //!   before `o`'s other fields), `{ ...o, b: k, a: bump() }`: each property that is not a
 //!   constant and each field a spread reads, up to the last part with effects, is evaluated
 //!   where it is written (`order_written`): a spread copies its source's fields before later
-//!   properties run.
+//!   properties run, and reads its source after the earlier ones (`{ id: next(), ...state }`,
+//!   where `next` replaces `state`).
 
 use velt_common::Span;
 use velt_syntax::ast;
@@ -29,6 +30,8 @@ pub(super) struct Part<'e> {
     /// For a property, its effects; for a spread, those of evaluating its source (bound before
     /// the literal is made): `Writes` or `Reads`, as its fields are read.
     pub(super) effects: Effects,
+    /// Whether evaluating it may change something, not only throw.
+    pub(super) changes: bool,
     /// The number of statements bound before the literal when it is written (after its own,
     /// for a spread).
     pub(super) at: usize,
@@ -51,11 +54,15 @@ impl<'e> Part<'e> {
     pub(super) fn prop(
         key: &'e ast::Ident,
         value: Option<&'e ast::Expr>,
-        effects: Effects,
+        (effects, changes): (Effects, bool),
         at: usize,
     ) -> Self {
-        let kind = PartKind::Prop(key, value);
-        Part { kind, effects, at }
+        Part {
+            kind: PartKind::Prop(key, value),
+            effects,
+            changes,
+            at,
+        }
     }
 }
 
@@ -70,8 +77,16 @@ impl<'e> FnCx<'_, '_> {
             true => Effects::Writes,
             false => Effects::Reads,
         };
-        let kind = PartKind::Spread(span);
-        Part { kind, effects, at }
+        let changes = stmts.iter().any(|s| match &s.kind {
+            S::Let { init: Some(h), .. } | S::Expr(h) => self.changes_something(h),
+            _ => true,
+        });
+        Part {
+            kind: PartKind::Spread(span),
+            effects,
+            changes,
+            at,
+        }
     }
 
     /// Binds the parts of a spread literal that would otherwise be evaluated out of written
@@ -86,6 +101,10 @@ impl<'e> FnCx<'_, '_> {
         let Some(last) = parts.iter().rposition(|p| p.effects == Effects::Writes) else {
             return;
         };
+        // The sources spread before it are looked at again when the literal is built.
+        if let Some(before) = last.checked_sub(1).map(|i| parts[i].at) {
+            self.hold_sources(&mut lets[..before]);
+        }
         let fields = target.and_then(|(d, _)| self.cx.adt(*d).map(|a| (a.fields.clone(), a.kind)));
         let ranks: Vec<Option<Rank>> = (0..entries.len())
             .map(|e| self.entry_rank(entries, e, fields.as_ref()))
@@ -151,9 +170,16 @@ impl<'e> FnCx<'_, '_> {
     ) -> bool {
         // The latest rank of the parts so far that are not constants, and of those with effects.
         let (mut all, mut writes): (Option<Rank>, Option<Rank>) = (None, None);
+        // Has a property so far changed something?
+        let mut changed = false;
         for part in parts {
             let (lo, hi, fx) = match part.kind {
                 PartKind::Spread(span) => {
+                    // What the source is read from is bound before the literal (a variable, an
+                    // index), and the keys it keeps that its type lacks are looked up beside it.
+                    if changed {
+                        return false;
+                    }
                     // A source with effects is bound before the literal, so before any part.
                     if part.effects == Effects::Writes && all.is_some() {
                         return false;
@@ -170,6 +196,7 @@ impl<'e> FnCx<'_, '_> {
                 }
                 PartKind::Prop(..) if part.effects == Effects::Constant => continue,
                 PartKind::Prop(key, _) => {
+                    changed |= part.changes;
                     let at = entries.iter().enumerate().find_map(|(e, (_, v))| {
                         let r = ranks[e]?;
                         match v {
@@ -256,6 +283,11 @@ impl<'e> FnCx<'_, '_> {
         }
         let read = std::mem::replace(h, self.error_expr(span));
         let read = self.shared_read(read);
+        if let Some(given) = src.given.clone() {
+            // A key a proxy lacks (`spread_proxy.rs`) is an error only where the field is used.
+            *h = self.bound_if(&given, read, span, stmts);
+            return;
+        }
         let mode = self.use_mode(read.ty, Want::Move);
         let mut t = self.temp("<spread>", read, stmts);
         if src.place.is_some() {
@@ -264,6 +296,27 @@ impl<'e> FnCx<'_, '_> {
         }
         set_place_mode(&mut t, mode);
         *h = t;
+    }
+
+    /// `read`, which can be read only where `given`, bound to a temporary: its value, else the
+    /// `TypeError` of an `undefined` in its field.
+    fn bound_if(
+        &mut self,
+        given: &hir::Expr,
+        read: hir::Expr,
+        span: Span,
+        stmts: &mut Vec<hir::Stmt>,
+    ) -> hir::Expr {
+        let ty = read.ty;
+        let maybe = self.only_if(given, read, span);
+        let mode = self.use_mode(maybe.ty, Want::Move);
+        let mut t = self.temp("<spread>", maybe, stmts);
+        set_place_mode(&mut t, mode);
+        if t.ty == ty {
+            return t;
+        }
+        let fail = self.spread_undefined_error(ty, span);
+        self.undefined_keeps(t, fail, span)
     }
 
     /// A field moved out of a spread source read as a share instead: binding it early must not

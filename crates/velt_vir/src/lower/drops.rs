@@ -50,6 +50,21 @@ impl FnLower<'_, '_> {
         }
     }
 
+    /// [`Self::pop_scope`] of the scope that `v`, of type `ty`, was evaluated in, whose temporaries
+    /// may hold the place it reads (`pairs()[0]`, `flags()[1]`): it is read before they go. The
+    /// value, for what follows.
+    pub(super) fn pop_temps(&mut self, v: Operand, ty: Ty) -> Operand {
+        let temps = self.scopes.last().is_some_and(|s| !s.drops.is_empty());
+        let v = match &v {
+            Operand::Copy(p) if temps && ty != Ty::Unit && !p.proj.is_empty() => {
+                Operand::Copy(Place::local(self.copy_to_temp(v, ty)))
+            }
+            _ => v,
+        };
+        self.pop_scope();
+        v
+    }
+
     /// Emit (without popping) the cleanup of every scope at index `>= depth`, innermost first.
     /// Used by `return`/`break`/`continue`/`throw`, which leave several scopes at once.
     /// A cleanup pad emitted on that edge drops only what the edge hasn't dropped yet: the
@@ -202,14 +217,14 @@ impl FnLower<'_, '_> {
 
     /// Register an owned value at `place` (of concrete type `ty`) in the innermost scope.
     pub(super) fn own_place(&mut self, place: Place, ty: TyId) {
-        if !self.dead() && self.cx.needs_drop(ty) {
+        if !self.dead() && self.cx.tracked(ty) {
             self.innermost().drops.push(DropEntry::Temp(place, ty));
         }
     }
 
     /// Register a temporary at `place` that owns a value only when `flag` is true.
     pub(super) fn own_flagged(&mut self, place: Place, ty: TyId, flag: crate::vir::Local) {
-        if !self.dead() && self.cx.needs_drop(ty) {
+        if !self.dead() && self.cx.tracked(ty) {
             self.innermost()
                 .drops
                 .push(DropEntry::Flagged(place, ty, flag));
@@ -218,7 +233,7 @@ impl FnLower<'_, '_> {
 
     /// Register the class object `new` is constructing at `place` (`DropEntry::HalfBuilt`).
     pub(super) fn own_half_built(&mut self, place: Place, ty: TyId) {
-        if !self.dead() && self.cx.needs_drop(ty) {
+        if !self.dead() && self.cx.tracked(ty) {
             self.innermost().drops.push(DropEntry::HalfBuilt(place, ty));
         }
     }
@@ -265,7 +280,7 @@ impl FnLower<'_, '_> {
 
     /// Register "drop what the pattern did not move out of `place`" in the innermost scope.
     pub(super) fn own_rest(&mut self, place: Place, ty: TyId, pat: Rc<velt_sema::hir::Pat>) {
-        if !self.dead() && self.cx.needs_drop(ty) {
+        if !self.dead() && self.cx.tracked(ty) {
             self.innermost().drops.push(DropEntry::Rest(place, ty, pat));
         }
     }
@@ -336,10 +351,22 @@ impl FnLower<'_, '_> {
         })
     }
 
+    /// Release what `d` stands for.
+    ///
+    /// An exit can leave in the middle of a borrowed argument (`p(new C(x).name)`, where the
+    /// constructor throws). What the release reads is its own: retained for the argument
+    /// ([`FnLower::retained_hop`]), the object would be registered in the scope the argument goes on
+    /// in, and that path would release temporaries it never set.
     pub(super) fn drop_entry(&mut self, d: &DropEntry) {
         if self.dead() {
             return;
         }
+        let hops = std::mem::replace(&mut self.retain_hops, false);
+        self.release_entry(d);
+        self.retain_hops = hops;
+    }
+
+    fn release_entry(&mut self, d: &DropEntry) {
         match d {
             DropEntry::Temp(p, ty) => match self.held_fns.get(&p.local) {
                 Some(&env) if p.proj.is_empty() => self.release_held_fn(env),
@@ -375,7 +402,7 @@ impl FnLower<'_, '_> {
         let info = &self.info[id.0 as usize];
         let (ty, flag, state) = (info.ty, info.flag, info.state);
         let moved = info.moved_fields.clone();
-        let gen = info.gen.clone();
+        let (gen, gen_object) = (info.gen.clone(), info.gen_object);
         let place = self.local_place(id);
         // What the caller made, held by a variable of a `read` callback (stmt.rs `let_stmt`):
         // released by the counts outside read mode and freed after the reads.
@@ -387,7 +414,12 @@ impl FnLower<'_, '_> {
                 lw.drop_glue(place, ty);
                 lw.mode = mode;
             }
-            None => lw.drop_glue(place, ty),
+            None => {
+                if let Some(def) = gen_object {
+                    lw.close_gen_object(&place, ty, def);
+                }
+                lw.drop_glue(place, ty)
+            }
         };
         if let Some(flag) = flag {
             let drop_bb = self.new_block();
@@ -520,6 +552,18 @@ impl FnLower<'_, '_> {
     /// A new (uninitialized) object of class `ty`: counted when the class is (boxing/).
     pub(super) fn object_alloc(&mut self, ty: TyId) -> Operand {
         let oa = Ty::Agg(self.cx.obj_agg(ty));
+        if self.cx.tracked_class(ty) {
+            let (size, _) = self.cx.size_align(oa);
+            let p = self.counted_alloc(oa);
+            // Zeroed: a collection may reach it (through a field it was stored in) before its
+            // constructor has written every field, and trace glue skips a null reference.
+            self.push_stmt(crate::vir::Stmt::MemSet {
+                dst: p.clone(),
+                byte: super::cint(0, Ty::U8),
+                len: super::cint(i128::from(size), Ty::U64),
+            });
+            return p;
+        }
         if self.cx.counted(ty) {
             self.counted_alloc_of(oa, ty)
         } else {
@@ -533,6 +577,10 @@ impl FnLower<'_, '_> {
             return self.gen_object_free(ptr);
         }
         let oa = Ty::Agg(self.cx.obj_agg(ty));
+        if self.cx.tracked_class(ty) {
+            // Out of its owner's set, when it joined one: its slot emptied.
+            self.untrack(ptr.clone(), false);
+        }
         if self.cx.counted(ty) {
             self.counted_free(ptr, oa);
         } else {

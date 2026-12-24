@@ -5,9 +5,13 @@
 // key (`Objects::record_accessors`). A program loads this module only when it mentions symbols,
 // property definitions, `Proxy` or `Reflect` (std/prelude/global/record_symbols.velt).
 
+import "./any_syms";
+import { accessorUncaught } from "./uncaught";
 import { objectPrototypeKey } from "velt/lang/hooks/record";
+import { noInline } from "velt/lang/intrinsics/decorators";
 import { recordShapedGet, recordShapedHas } from "velt/lang/hooks/record_shaped";
 import {
+  noteStdUse,
   recordShapedIs,
   recordViewDelete,
   recordViewGet,
@@ -18,6 +22,7 @@ import {
   recordViewSet,
 } from "velt/lang/intrinsics";
 import {
+  MAP_MARK,
   RECORD_ACCESSOR,
   RECORD_DEFINE_ACCESSOR,
   RECORD_DEFINE_DATA,
@@ -43,6 +48,7 @@ import {
   RECORD_SET_SYM,
   RECORD_SYMBOL_BAG,
 } from "velt/lang/hooks/keys";
+import { DEFINES } from "velt/lang/map/layout";
 
 /**
  * A property key, as in TypeScript's lib: a string, a number (converted to its string) or a
@@ -164,6 +170,7 @@ extend<K, V> Record<K, V> {
     configurable: bool,
     data: bool,
   ) {
+    noteStdUse("recordAccessors");
     const old = this[RECORD_ACCESSOR](key);
     if (old != null && !old[2]) {
       panic(`TypeError: Cannot redefine property: ${keyText(key)}`);
@@ -174,6 +181,7 @@ extend<K, V> Record<K, V> {
       const made: Map<K | symbol, [(() => V) | null, ((value: V) => void) | null, bool, bool]> = new Map();
       made.set(key, [get, set, configurable, data]);
       this.accessors = made;
+      this.entries[MAP_MARK](DEFINES);
     } else {
       t.set(key, [get, set, configurable, data]);
     }
@@ -254,6 +262,7 @@ extend<K, V> Record<K, V> {
   }
 
   /** `r[k] = v` with a `string | symbol` key: an accessor's setter, else the entry. */
+  @noInline
   [RECORD_SET_KEYED](key: K | symbol, value: V) {
     if (this.accessors != null) {
       const a = this[RECORD_ACCESSOR](key);
@@ -410,24 +419,4 @@ function uncaughtSet<V, E>(set: (value: V) => void throws E): (value: V) => void
       accessorUncaught<void, E>(e);
     }
   };
-}
-
-declare function velt_sched_uncaught_now();
-
-// Reports `e` as uncaught and exits 1 at once, as Node does for an error nothing catches: the
-// rejection of a promise nothing awaits, reported when it is dropped (velt_sched_uncaught_now).
-function accessorUncaught<T, E>(e: E): T {
-  reportUncaught(e);
-  panic("ICE: an uncaught accessor error did not end the process");
-}
-
-// The report itself: dropping `p` reports it.
-function reportUncaught<E>(e: E) {
-  velt_sched_uncaught_now();
-  const p = rejectWith(e);
-}
-
-// Rejects with `e`.
-async function rejectWith<E>(e: E): Promise<void, E> {
-  throw e;
 }

@@ -1,0 +1,114 @@
+// A fresh array converts to an array of a wider element type (#268) also where no function body
+// surrounds it (#480): in field and static field initializers, parameter defaults (of functions,
+// methods, constructors, arrows, `async` functions and generators), module constants, and the
+// bodies of arrows inside them. Each evaluation makes an array of its own.
+interface Named {
+  name: string;
+  hi(): string;
+}
+
+class C implements Named {
+  constructor(public name: string) {}
+  hi(): string {
+    return "hi " + this.name;
+  }
+}
+
+type Item = string | number | null;
+type Point = { x: number; y: number };
+
+let made = 0;
+
+function mk(): C[] {
+  made++;
+  return [new C("a"), new C("b")];
+}
+
+function items(): string[] {
+  made++;
+  return ["p", "q"];
+}
+
+function counts(): Record<string, string> {
+  return { k: "v" };
+}
+
+function points(): Point[] {
+  return [{ x: 1, y: 2 }];
+}
+
+function show(xs: Named[]): string {
+  return xs.map((x) => x.hi()).join(",");
+}
+
+class H {
+  xs: Named[] = mk();
+  ys: Item[] = items();
+  rec: Record<string, string | null> = counts();
+  xy: { x: number }[] = points();
+  static zs: Named[] = mk();
+  static ws: Item[] = items();
+  constructor(public ps: Named[] = mk(), public qs: Item[] = items()) {}
+  method(a: Item[] = items()): number {
+    a.push(null);
+    return a.length;
+  }
+}
+
+class G<T> {
+  xs: Item[] = items();
+  constructor(public v: T, public qs: Item[] = items()) {}
+}
+
+const named: Named[] = mk();
+const list: Item[] = items();
+let again: Item[] = items();
+const nested: { a: Named[]; b: Item[] } = { a: mk(), b: items() };
+const pair: [Item[], number] = [items(), 1];
+const rows: Named[][] = [mk(), mk()];
+const record: Record<string, string | null> = counts();
+
+function dflt(a: Named[] = mk(), b: Item[] = items()): string {
+  b.push(1);
+  return show(a) + b.join(";");
+}
+
+const arrow = (a: Named[] = mk(), b: Item[] = items()): string => show(a) + b.join(";");
+const viaFn = (() => {
+  const q: Item[] = items();
+  return q.length;
+})();
+const closure = (): Item[] => items().map((x) => x + "!");
+
+async function later(a: Named[] = mk()): Promise<string> {
+  await null;
+  return show(a);
+}
+
+function* gen(a: Item[] = items()): Generator<number> {
+  yield a.length;
+}
+
+function call(make: () => () => Item | Item[]): Item | Item[] {
+  return make()();
+}
+
+const names = ["x", "y"];
+const mapped = call(() => () => names.map((n) => n));
+
+const h = new H();
+h.ys.push(3);
+h.rec.none = null;
+H.ws.push(null);
+list.push(4);
+again.push(null);
+again = items();
+console.log(show(h.xs), h.ys, h.rec, h.xy.length, show(H.zs), H.ws, show(h.ps), h.qs);
+console.log(h.method(), h.method(), new H().ys);
+const g = new G<number>(1);
+g.qs.push(7);
+console.log(g.xs, g.qs, new G("s").xs);
+console.log(show(named), list, again, show(nested.a), nested.b, pair, rows.map(show), record);
+console.log(dflt(), dflt(), arrow(), viaFn, closure(), [...gen()]);
+console.log(Array.isArray(mapped), made);
+later().then((s) => console.log(s));

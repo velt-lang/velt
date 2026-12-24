@@ -59,8 +59,11 @@ impl FnLower<'_, '_> {
         // that leaves it out: `any_call_report`): an error of a class the type holds goes on
         // as one (the callee's own `throw`, in a union with the `any`), any other is reported
         // as uncaught, as in a program whose calls through `any` throw nothing.
-        // So does what a proxy's trap threw while `JSON.stringify` wrote it (`json_fault`).
-        let leaves_any = (self.cx.hir.any_calls_throw() || self.cx.hir.proxy_field_errors())
+        // So does what a proxy's trap threw while `JSON.stringify` wrote it (`json_fault`), and
+        // what a promise rejects with that is held as an `any` (promise_payloads.rs).
+        let leaves_any = (self.cx.hir.any_calls_throw()
+            || self.cx.hir.proxy_field_errors()
+            || !self.cx.rejecting.is_empty())
             && self.cx.hir.any_impl().is_some()
             && from == self.cx.any_ty();
         let (err, from) = match leaves_any {
@@ -171,8 +174,69 @@ impl FnLower<'_, '_> {
         if !self.hands_on_error(inner) {
             self.record_throw_loc();
         }
-        self.route_error(v, from);
+        if !self.throw_fault(&v, from) {
+            self.route_error(v, from);
+        }
         unit()
+    }
+
+    /// `throw e` of a `catch` variable that holds the `TypeError` of one of Velt's own checks
+    /// (velt_sema `body/expr/rethrow.rs`), where neither the `catch` around it nor the function
+    /// takes one: thrown again it is what the check throws there (any_not_fn.rs), the uncaught
+    /// error Node reports, after the `finally` blocks it leaves. Any other error `v` of type
+    /// `from` holds goes where a `throw` of it does. `false`, with nothing emitted, for any
+    /// other `throw`.
+    fn throw_fault(&mut self, v: &Operand, from: TyId) -> bool {
+        if self.dead() {
+            return false;
+        }
+        let Some((_, te)) = self.type_error_def() else {
+            return false;
+        };
+        let members = match self.cx.is_union(from) {
+            true => self.union_members(from),
+            false => vec![from],
+        };
+        if !members.contains(&te) || members.iter().all(|&m| self.thrown_taken(m)) {
+            return false;
+        }
+        if from == te {
+            self.uncaught_fault(v.clone(), te);
+            return true;
+        }
+        let vt = self.cx.ty(from);
+        let src = Place::local(self.copy_to_temp(v.clone(), vt));
+        // One nothing here takes is the check's, or one a test before the `throw` ruled out.
+        self.for_each_member(&src, from, |lw, payload, m| match lw.thrown_taken(m) {
+            true => lw.route_error(payload, m),
+            false => lw.uncaught_fault(payload, m),
+        });
+        true
+    }
+
+    /// Does the innermost `catch` here, or the function's error type where there is none, take
+    /// an error of type `e`?
+    fn thrown_taken(&mut self, e: TyId) -> bool {
+        let scopes = self.scopes.iter().enumerate().rev();
+        let mut inside = scopes.filter(|(i, _)| !self.left_by_edge(*i));
+        let to = inside.find_map(|(_, s)| match &s.kind {
+            ScopeKind::Try { ty, .. } => Some(Some(*ty)),
+            ScopeKind::Uncaught | ScopeKind::CatchesNothing => Some(None),
+            _ => None,
+        });
+        let to = to.unwrap_or(self.throws);
+        to.is_some_and(|to| self.takes_error(to, e))
+    }
+
+    /// Report the owned error `err` of type `ty` as uncaught, after what leaving the function
+    /// runs.
+    fn uncaught_fault(&mut self, err: Operand, ty: TyId) {
+        let vt = self.cx.ty(ty);
+        let held = Operand::Copy(Place::local(self.copy_to_temp(err, vt)));
+        self.emit_drops_from(0);
+        if !self.dead() {
+            self.uncaught_error(held, ty);
+        }
     }
 
     /// Is `inner` (a `throw`'s operand) the error a call's guard caught from a default of an
@@ -391,7 +455,8 @@ impl FnLower<'_, '_> {
         }
         // The handler's statements are lowered here, not through `block`.
         self.note_scope_ends(handler, false);
-        for s in &handler.stmts {
+        for (i, s) in handler.stmts.iter().enumerate() {
+            self.note_spread_reads(s, (&handler.stmts[i + 1..], handler.value.as_deref()));
             self.stmt(s);
         }
         if let Some(v) = &handler.value {

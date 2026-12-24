@@ -6,14 +6,15 @@
 //!
 //! The spelling is injective for the types lowering sees: ADTs, interfaces and closures are named
 //! by their fully qualified HIR names (unique per definition), everything else structurally
-//! (`type_spelling.rs`).
+//! (`type_spelling.rs`). A long one is cut in a symbol, with a hash of the whole
+//! (`mangle::type_segment`).
 
 use rustc_hash::FxHashMap;
 
 use velt_sema::hir::{FloatTy, IntTy, LitValue, TyId, TyKind};
 
 use super::Cx;
-use crate::mangle::{mangle, segment};
+use crate::mangle::{mangle, type_segment};
 use crate::vir::{Function, Linkage};
 
 impl Cx<'_> {
@@ -40,14 +41,15 @@ impl Cx<'_> {
         };
         if !targs.is_empty() {
             s.push_str("_T");
-            s.push_str(&segment(&self.type_args_key(targs)));
+            s.push_str(&type_segment(&self.type_args_key(targs)));
         }
         s
     }
 
-    /// Symbol suffix naming type `t`: its escaped stable spelling.
+    /// Symbol suffix naming type `t`: its escaped stable spelling, or the start and a hash of a
+    /// long one.
     pub(super) fn type_symbol(&self, t: TyId) -> String {
-        segment(&self.type_key(t))
+        type_segment(&self.type_key(t))
     }
 
     fn type_args_key(&self, targs: &[TyId]) -> String {

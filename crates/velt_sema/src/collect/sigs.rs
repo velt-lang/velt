@@ -146,12 +146,6 @@ fn params(cx: &mut Ctx, ps: &[ast::Param], env: &TyEnv) -> Vec<ParamSig> {
                 p.name.span,
             );
         }
-        if ty == cx.ty.unit {
-            cx.err(
-                format!("parameter `{}` cannot have type `void`", p.name.name),
-                p.ty.span,
-            );
-        }
         let mode = declared_mode(cx, ty);
         if crate::body::is_readonly_array(&p.ty) {
             cx.sigq.readonly_params.insert(p.name.span);
@@ -347,8 +341,7 @@ fn promise_throws(
 /// A written `throws E` clause.
 pub(super) fn throws_clause(cx: &mut Ctx, sig: &ast::FnSig, env: &TyEnv) -> Option<DeclaredThrows> {
     let t = sig.throws.as_ref()?;
-    let ty = cx.resolve_type(t, env);
-    cx.no_void_error(ty, t.span);
+    let ty = cx.resolve_error(t, env);
     Some(DeclaredThrows {
         ty: cx.canon_error(Some(ty)),
         span: t.span,
@@ -700,6 +693,9 @@ fn method_generics(
     let b = super::shapes::resolve_bounds(cx, gs, &env);
     own.bounds = b.bounds;
     own.constraints = b.constraints;
+    if gs.iter().any(|g| g.default.is_some()) {
+        own.defaults = cx.fn_param_defaults(gs, &env);
+    }
     (own, env)
 }
 

@@ -1,0 +1,26 @@
+// check: no leaks
+// An object given as a record to a function that reads it and gives the text to a regular
+// expression: a `RegExp` has std's methods only, so nothing the call runs can tell the record's
+// copy from the object, and the program may compare its objects elsewhere.
+type Base = { href?: string; target?: string };
+
+function escape(s: string): string {
+  return s.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+}
+
+function attributes(o: Record<string, string | boolean | undefined>): string {
+  return Object.entries(o)
+    .filter(([_, v]) => v !== undefined && v !== false)
+    .map(([k, v]) => (v === true ? escape(k) : `${escape(k)}="${escape(String(v))}"`))
+    .join(" ");
+}
+
+function same(a: unknown, b: unknown): boolean {
+  return a === b;
+}
+
+let base: Base | undefined;
+for (const href of ["/x&y", "/" + 1]) {
+  base = { href };
+  console.log(attributes(base as Record<string, string | undefined>), same(base, base));
+}

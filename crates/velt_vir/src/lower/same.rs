@@ -56,6 +56,11 @@ impl FnLower<'_, '_> {
             if self.holds_view(ty) {
                 return self.same_nothing(a, b, eq);
             }
+            // Two views of a nothing behind an interface, by the data of the two values.
+            if self.cx.is_fn_or_dyn(ty) && self.parts_hold_view(ty) {
+                let [a, b] = [a, b].map(|p| proj(p, Proj::Field(0)));
+                return self.same_nothing(&a, &b, eq);
+            }
             return eq;
         }
         match self.cx.kind(ty) {
@@ -101,7 +106,10 @@ impl FnLower<'_, '_> {
             TyKind::Option(inner, _) => inner,
             _ => ty,
         };
-        if !self.is_enum(inner) {
+        // An enum without payloads is its number, and holds no `NaN` (#5953).
+        let union = self.is_enum(inner)
+            && matches!(self.cx.kind(inner), TyKind::Adt(d, _) if !self.cx.is_c_like_enum(d));
+        if !union {
             return same;
         }
         // A union (`f64 | u8`, `f64 | string`): two values that each hold a `NaN` in a float
@@ -310,6 +318,7 @@ impl FnLower<'_, '_> {
             return self.dyn_values_same(&a, &b, ty, same);
         }
         self.note_fn_compared(ty);
+        let (a, b) = (&self.kept_env(a), &self.kept_env(b));
         let code = self.word_eq(a, b, 0);
         let env = self.word_eq(a, b, 1);
         let same = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::BitAnd, code, env));
@@ -410,7 +419,38 @@ impl FnLower<'_, '_> {
             return;
         }
         self.same_mode = true;
+        self.same_box(pa, pb, ty);
         self.eq_body(pa, pb, ty);
+    }
+
+    /// Before the parts of two tuples that are each one counted object are compared: one object
+    /// is itself, and a field no constructor assigned yet, which holds none, is only another
+    /// such field. Returns there, and goes on where both have parts to compare.
+    fn same_box(&mut self, pa: crate::vir::Local, pb: crate::vir::Local, ty: TyId) {
+        if !matches!(self.cx.kind(ty), TyKind::Tuple(_)) || self.cx.ty(ty) != Ty::Ptr {
+            return;
+        }
+        let word = |p| {
+            let at = Place {
+                local: p,
+                proj: vec![Proj::Deref(Ty::Ptr)],
+            };
+            Operand::Copy(at)
+        };
+        let null = || super::cint(0, Ty::Ptr);
+        for (x, y, same) in [
+            (word(pa), word(pb), true),
+            (word(pa), null(), false),
+            (word(pb), null(), false),
+        ] {
+            let eq = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, x, y));
+            let (done, next) = (self.new_block(), self.new_block());
+            self.branch(eq, done, next);
+            self.switch_to(done);
+            let r = Operand::Const(Const::Bool(same), Ty::Bool);
+            self.terminate(crate::vir::Terminator::Return(r));
+            self.switch_to(next);
+        }
     }
 
     /// `Glue::BitsEq`: a `struct` value's fields by content (strings by text, objects inside by
@@ -424,6 +464,46 @@ impl FnLower<'_, '_> {
     pub(super) fn bits_hash_body(&mut self, p: crate::vir::Local, ty: TyId) {
         self.bits_mode = true;
         self.hash_body(p, ty);
+    }
+
+    /// `Glue::BitsEq` of the `struct` values of type `ty` at the data pointers `a` and `b` of two
+    /// `any` or interface values. The glue takes the address of a value; a counted `struct` (one
+    /// a self-referencing object type made part of a counted type, boxing/) is its box, so its
+    /// data pointer is the value itself, not its address.
+    pub(super) fn data_bits_eq(
+        &mut self,
+        a: crate::vir::Local,
+        b: crate::vir::Local,
+        ty: TyId,
+    ) -> Operand {
+        let (a, b) = (self.any_value_place(a, ty), self.any_value_place(b, ty));
+        let args = vec![self.addr(a), self.addr(b)];
+        self.call_glue(Glue::BitsEq, ty, args)
+    }
+
+    /// `Glue::BitsHash` of the `struct` value of type `ty` at the data pointer `data`, as
+    /// `data_bits_eq` finds it.
+    pub(super) fn data_bits_hash(&mut self, data: crate::vir::Local, ty: TyId) -> Operand {
+        let p = self.any_value_place(data, ty);
+        let p = self.addr(p);
+        self.call_glue(Glue::BitsHash, ty, vec![p])
+    }
+
+    /// `Glue::DataBitsEq`: `data_bits_eq` as a function, an interface table's entry.
+    pub(super) fn data_bits_eq_body(
+        &mut self,
+        a: crate::vir::Local,
+        b: crate::vir::Local,
+        ty: TyId,
+    ) {
+        let r = self.data_bits_eq(a, b, ty);
+        self.terminate(crate::vir::Terminator::Return(r));
+    }
+
+    /// `Glue::DataBitsHash`: `data_bits_hash` as a function, an interface table's entry.
+    pub(super) fn data_bits_hash_body(&mut self, data: crate::vir::Local, ty: TyId) {
+        let r = self.data_bits_hash(data, ty);
+        self.terminate(crate::vir::Terminator::Return(r));
     }
 
     /// `Glue::KeySame`: `same_body` with floats compared by SameValueZero.

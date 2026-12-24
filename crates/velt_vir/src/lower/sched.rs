@@ -91,6 +91,10 @@ impl FnLower<'_, '_> {
     /// Can lowering call module_blocks.velt's hook `name`: sema declared the hooks in the
     /// module's object (prebuilt, the module not loaded; all of them or none), or checked it?
     fn module_hook_live(&self, name: &str) -> bool {
+        crate::lower::record::answer("module_hook", name, || self.find_module_hook_live(name))
+    }
+
+    fn find_module_hook_live(&self, name: &str) -> bool {
         let declared = *self.cx.module_hooks_declared.get_or_init(|| {
             let index = velt_common::std_hooks::hook_index::module_state;
             let hook = &velt_common::std_hooks::HOOKS[index];
@@ -195,7 +199,7 @@ impl FnLower<'_, '_> {
         rejects: bool,
         ty: velt_sema::hir::TyId,
     ) -> Operand {
-        self.cx.sched_tasks = true;
+        self.cx.sched_does(TASKS);
         let mut args = args;
         if args.len() == 7 {
             args.push(cint(0, Ty::Ptr));
@@ -236,7 +240,7 @@ impl FnLower<'_, '_> {
         rejects: bool,
         ty: velt_sema::hir::TyId,
     ) -> Operand {
-        self.cx.sched_tasks = true;
+        self.cx.sched_does(TASKS);
         let [fut, rdrop] = [fut, rdrop].map(|o| self.as_usize(o));
         let h = hooks::sched_spawn_fut(
             self,
@@ -281,6 +285,8 @@ impl FnLower<'_, '_> {
         // A JS host's turns end the program themselves (sched_host.velt).
         if !super::host::js_host(&self.cx.target) {
             let code = self.rvalue_temp(Ty::I32, Rvalue::Use(code.clone()));
+            // It drops module state, which the disposes of cyclic garbage may read.
+            self.cycles_exit();
             hooks::sched_finish(self, ty::I32::arg(code)).emit(self);
         }
     }
@@ -348,14 +354,14 @@ impl FnLower<'_, '_> {
         }
         let ret = r.ret();
         if matches!(r, Job::FutStart | Job::FutStartRejecting | Job::FutDetach) {
-            self.cx.sched_tasks = true;
+            self.cx.sched_does(TASKS);
         }
         // A job that observes `await` steps (await_order.rs, #3081).
         if let Some(s) = observer_of(r) {
-            self.cx.sched_observers.insert(s);
+            self.cx.sched_does(s);
         }
-        if r == Job::AwaitTick {
-            self.cx.sched_steps = true;
+        if matches!(r, Job::AwaitTick | Job::AllTick) {
+            self.cx.sched_does(STEPS);
         }
         let v = match (r, <[Operand; 5]>::try_from(args.clone())) {
             (Job::FutBox, Ok([poll, drop, state, size, align])) => {
@@ -449,6 +455,16 @@ impl FnLower<'_, '_> {
                             .op(),
                     )
                 }
+                (Job::AllTick, [cx, place, settled]) => {
+                    let cx = self.as_usize(cx.clone());
+                    let c = hooks::sched_all_tick(
+                        self,
+                        ty::USize::arg(cx),
+                        ty::U64::arg(place.clone()),
+                        ty::Bool::arg(settled.clone()),
+                    );
+                    Some(c.emit(self).op())
+                }
                 // `Promise.all` over an array (sched_all.velt `schedAll`, #2944): `Job::All` has no
                 // result drop.
                 (
@@ -535,11 +551,12 @@ impl FnLower<'_, '_> {
         args: &[velt_sema::hir::Expr],
         ret: velt_sema::hir::TyId,
     ) -> Operand {
+        let raw = std::mem::take(&mut self.raw_leaf);
         let ops: Vec<Operand> = args.iter().map(|a| self.expr(a)).collect();
         // `queueMicrotask` / a `then` callback's turn, and a `resolve` called later, observe
         // `await` steps (await_order.rs `OBSERVERS`, #3081).
         if let Some(s) = (super::async_fn::await_order::OBSERVERS.iter()).find(|s| **s == symbol) {
-            self.cx.sched_observers.insert(s);
+            self.cx.sched_does(s);
         }
         let arg = |i: usize| {
             ops.get(i)
@@ -602,8 +619,15 @@ impl FnLower<'_, '_> {
         };
         let d = self.temp(Ty::Ptr);
         self.assign(Place::local(d), Rvalue::Cast(fut, Ty::Ptr));
-        let rt = self.sub(ret);
-        self.owned_result(Some(d), rt)
+        self.leaf_promise(d, ret, raw)
+    }
+}
+
+impl super::Cx<'_> {
+    /// Is `d` one of the runtime's declarations [`FnLower::sched_extern`] calls?
+    pub(super) fn executor_extern(&self, d: velt_sema::hir::DefId) -> bool {
+        matches!(self.hir.def(d), velt_sema::hir::Def::ExternFn(x)
+            if EXTERNS.contains(&x.symbol.as_str()) && x.c.is_none())
     }
 }
 
@@ -620,4 +644,24 @@ fn observer_of(r: Job) -> Option<&'static str> {
         Job::AllOrReject => order::ALL_OR_REJECT,
         _ => return None,
     })
+}
+
+/// What the program does with the executor, once one of its functions does ([`Cx::sched_does`]):
+/// calls one of its task or timer hooks, starts a promise or a task, takes `await` steps.
+pub(super) const USED: &str = "used";
+pub(super) const TASKS: &str = "tasks";
+const STEPS: &str = "steps";
+
+impl super::Cx<'_> {
+    /// The function being built does `what` with the executor: [`USED`], [`TASKS`], [`STEPS`], or
+    /// something that observes `await` steps (await_order.rs).
+    pub(super) fn sched_does(&mut self, what: &'static str) {
+        super::record::named("sched", || super::record::Say::say(what));
+        match what {
+            USED => self.sched_used = true,
+            TASKS => self.sched_tasks = true,
+            STEPS => self.sched_steps = true,
+            _ => _ = self.sched_observers.insert(what),
+        }
+    }
 }

@@ -376,7 +376,7 @@ impl FnLower<'_, '_> {
         // Node awaits the return value first (AsyncGeneratorUnwrapYieldResumption, or
         // AsyncGeneratorAwaitReturn when the body is not at a `yield`): one step before the
         // close, in `return()` (std code) too.
-        self.step(|_| {});
+        self.step(None, |_| {});
         let gr = self.gen_ref(g);
         let state = self.gen_state(&gr);
         match &gr {
@@ -478,6 +478,10 @@ impl FnLower<'_, '_> {
             true => cint(EXPLICIT_CLOSE, Ty::Ptr),
             false => cint(0, Ty::Ptr),
         };
+        // The loop of a `yield*`, which closes `g` itself before the drop of its local.
+        if let hir::ExprKind::Local(l, _) = &g.kind {
+            self.info[l.0 as usize].gen_object = None;
+        }
         let gr = self.gen_ref(g);
         let state = self.gen_state(&gr);
         let r = match &gr {
@@ -598,9 +602,10 @@ impl FnLower<'_, '_> {
     }
 
     /// [`Work::GenReturn`]: `f$return(state, cx) -> u32`, `cx` what it polls with
-    /// ([`EXPLICIT_CLOSE`] or null). A running body (tag `GEN_RUNNING`) is left as it is: [`RETURN_RUNNING`]; a finished one (`DONE`) is [`RETURN_CLOSED`]. Otherwise as
-    /// the drop, `DROP_BIT` and a resume, which runs the close path: [`RETURN_RETURNED`] when it
-    /// ended with [`GEN_RETURNED`], else [`RETURN_CLOSED`].
+    /// ([`EXPLICIT_CLOSE`] or null). A running body (tag `GEN_RUNNING`) is left as it is:
+    /// [`RETURN_RUNNING`]; a finished one (`DONE`) is [`RETURN_CLOSED`]. Otherwise as the drop,
+    /// `DROP_BIT` and a resume, which runs the close path: [`RETURN_RETURNED`] when it ended with
+    /// [`GEN_RETURNED`], else [`RETURN_CLOSED`].
     pub(in crate::lower) fn build_gen_return(
         cx: &mut Cx<'_>,
         def: DefId,
@@ -683,6 +688,7 @@ impl FnLower<'_, '_> {
         };
         let targs: Vec<TyId> = targs.iter().map(|&t| self.sub(t)).collect();
         let Some(info) = self.cx.async_info(def, &targs) else {
+            self.info[local.0 as usize].gen_object = Some(def);
             return false;
         };
         if self.dead() {
@@ -702,11 +708,54 @@ impl FnLower<'_, '_> {
         true
     }
 
-    /// Drop of an inline generator state at `place`: close it.
+    /// Drop of an inline generator state at `place`: close it, as [`gen_exit`](Self::gen_exit)
+    /// says where the program has a `yield*` that tells how (`Program::closes_delegates`).
     pub(in crate::lower) fn drop_gen_local(&mut self, place: Place, gen: &GenLocal) {
+        if let Some(how) = self.gen_exit(gen.def) {
+            let f = self.cx.func(Work::GenReturn(gen.def, gen.targs.clone()));
+            let a = self.addr(place);
+            let r = self.temp(Ty::U32);
+            let callee = vir::Callee::Func(f);
+            self.call(callee, vec![a, how], Some(Place::local(r)), false);
+            return;
+        }
         let f = self.cx.func(Work::AsyncDrop(gen.def, gen.targs.clone()));
         let a = self.addr(place);
-        self.call(vir::Callee::Func(f), vec![a], None, false);
+        // Its `finally` blocks are code of the program, and the frame may be one a drop drops.
+        self.held_from_collecting(|lw| lw.call(vir::Callee::Func(f), vec![a], None, false));
+    }
+
+    /// Where a loop over a direct call of the sync generator `def` is left, what its generator is
+    /// closed with: an explicit close, as JavaScript's `return()`; on the close path of the
+    /// generator the loop is in, what that one is closed with. `None`: its drop closes it, in a
+    /// program where nothing tells the two apart, or where an async function is cancelled.
+    pub(in crate::lower) fn gen_exit(&mut self, def: DefId) -> Option<Operand> {
+        if !self.cx.hir.closes_delegates() || self.cancelling || self.cx.fn_def(def).is_async {
+            return None;
+        }
+        if self.in_generator() && self.actx().closing && !self.actx().async_gen {
+            return Some(self.poll_cx());
+        }
+        Some(cint(EXPLICIT_CLOSE, Ty::Ptr))
+    }
+
+    /// Before the drop of the object at `place` (of type `ty`) that a local holds in place of an
+    /// inline state (a generator that loops over a call of itself): close it as
+    /// [`drop_gen_local`](Self::drop_gen_local) does.
+    pub(in crate::lower) fn close_gen_object(&mut self, place: &Place, ty: TyId, def: DefId) {
+        let Some(how) = self.gen_exit(def) else {
+            return;
+        };
+        let off = self.cx.gen_state_off(ty);
+        let obj = Operand::Copy(place.clone());
+        let obj = Operand::Copy(Place::local(self.copy_to_temp(obj, Ty::Ptr)));
+        let gr = GenRef::Boxed {
+            obj: obj.clone(),
+            off,
+        };
+        let state = self.gen_state(&gr);
+        let f = self.gen_table_entry(obj, TABLE_RETURN);
+        self.call_entry(f, vec![state, how], vec![Ty::Ptr; 2], Ty::U32);
     }
 
     /// `GeneratorEmbed(call)` outside a `let` it can embed into: the call's generator object.

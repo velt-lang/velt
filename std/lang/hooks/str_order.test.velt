@@ -129,6 +129,20 @@ describe("strCompare", () => {
     }
   });
 
+  it("puts a string before itself with NULs after it", () => {
+    // A piece of a literal borrows its bytes, so other letters follow its end in memory: a
+    // comparison that reads past a string of fewer than eight bytes finds them.
+    const letters = "abcdefghijklmnopqrstuvwxyz";
+    for (let k = 0; k <= 12; k++) {
+      const s = letters.slice(0, k);
+      for (let n = 1; n <= 4; n++) {
+        const longer = rebuilt(s) + "\0".repeat(n);
+        expect(strCompare(s, longer)).toBe(-1);
+        expect(strCompare(longer, s)).toBe(1);
+      }
+    }
+  });
+
   it("agrees with the code units on random strings of every alphabet", () => {
     const rng = new Rng();
     const parts = pieces();

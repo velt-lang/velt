@@ -10,6 +10,7 @@ use velt_sema::hir::{self, Callee, DefId, ExprKind as K, Intrinsic, LocalId, Stm
 
 use super::frame_envs::children;
 use super::module_state::reassigned_slots;
+use super::record::{Said, Say};
 use super::whole::Whole;
 
 /// What a function value is known to be.
@@ -18,6 +19,15 @@ pub(super) enum Held {
     Closure(DefId),
     /// The function's own argument at this position (after its captures).
     Param(usize),
+}
+
+impl Say for Held {
+    fn say(&self) -> Said {
+        match self {
+            Held::Closure(d) => d.say(),
+            Held::Param(i) => i.say(),
+        }
+    }
 }
 
 /// What the callee expression and the arguments of each call hold, by the address of the

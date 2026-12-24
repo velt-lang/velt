@@ -593,12 +593,93 @@ fn hooks_and_groups_as_in_vitest() {
     );
     assert!(stdout.contains("3 passed; 7 failed"), "{stdout}");
 
-    let o = velt_test(dir, &["t", "--filter", "nomatch"]);
+    let o = velt_test(dir, &["t", "--filter", "nomatch", "--pass-with-no-tests"]);
     assert_eq!(o.status.code(), Some(0));
+    let o = velt_test(dir, &["t", "--filter", "nomatch"]);
+    assert_eq!(o.status.code(), Some(5));
     let stdout = String::from_utf8_lossy(&o.stdout);
     assert!(!stdout.contains("running "), "{stdout}");
     let stderr = String::from_utf8_lossy(&o.stderr);
     assert!(stderr.contains("no tests match `nomatch`"), "{stderr}");
+}
+
+/// Tests registered by modules the test file imports: `--filter` finds them, whatever the file itself
+/// names (#5666), and a file whose tests are all in such a module fails when it doesn't build.
+#[test]
+fn filter_finds_tests_of_imported_modules() {
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    let part =
+        "import { it } from \"velt/test\";\nit(\"inner\", () => {});\nit(\"other\", () => {});\n";
+    write(dir, "t/part.velt", part);
+    write(dir, "t/through.velt", "import \"./part\";\n");
+    write(dir, "t/b.test.velt", "import \"./through\";\n");
+    write(
+        dir,
+        "t/names.test.velt",
+        "import * as t from \"velt/test\";\nt.it(\"by namespace\", () => {});\n",
+    );
+    write(dir, "t/quiet.test.velt", "export function test_own() {}\n");
+    for (filter, file, passes) in [
+        ("inner", "b.test.velt", "ok inner"),
+        ("by namespace", "names.test.velt", "ok by namespace"),
+        ("test_own", "quiet.test.velt", "ok test_own"),
+    ] {
+        let o = velt_test(dir, &["t", "--filter", filter]);
+        let stdout = String::from_utf8_lossy(&o.stdout).replace('\\', "/");
+        assert_eq!(o.status.code(), Some(0), "{filter}: {stdout}");
+        assert_eq!(block(&stdout, file)[1..], [passes], "{stdout}");
+        assert!(stdout.contains("1 passed; 0 failed"), "{stdout}");
+    }
+    let o = velt_test(dir, &["t", "--filter", "nomatch"]);
+    assert_eq!(o.status.code(), Some(5));
+
+    write(
+        dir,
+        "t/part.velt",
+        &format!("{part}const n: number = \"s\";\n"),
+    );
+    for args in [&["t/b.test.velt"][..], &["t/b.test.velt", "--no-run"]] {
+        let o = velt_test(dir, args);
+        let text = String::from_utf8_lossy(&o.stdout);
+        assert_eq!(o.status.code(), Some(1), "{args:?}: {text}");
+    }
+}
+
+/// A test file that names nothing of `velt/test` and doesn't build fails the run, whatever else is
+/// in the package: with a type error, and calling `describe` and `it` without importing them
+/// (#2374). It has no test to name, so the run passed.
+#[test]
+fn a_file_without_known_tests_that_does_not_build_fails() {
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    let forgot = "describe(\"x\", () => {\n  it(\"y\", () => {});\n});\n";
+    for (file, text, error) in [
+        (
+            "a/a.test.velt",
+            "const x: i32 = \"s\";\n",
+            "mismatched types",
+        ),
+        ("b/b.test.velt", forgot, "cannot find `describe`"),
+    ] {
+        write(dir, file, text);
+        let folder = file.split_once('/').unwrap().0;
+        write(
+            dir,
+            &format!("{folder}/ok.test.velt"),
+            "export function test_ok() {}\n",
+        );
+        for args in [&[file][..], &[folder], &[folder, "--no-run"]] {
+            let o = velt_test(dir, args);
+            let text = String::from_utf8_lossy(&o.stdout).replace('\\', "/");
+            let stderr = String::from_utf8_lossy(&o.stderr);
+            assert_eq!(o.status.code(), Some(1), "{args:?}: {text}{stderr}");
+            assert!(stderr.contains(error), "{args:?}: {stderr}");
+            let run = !args.contains(&"--no-run");
+            let failed = format!("FAILED {file} (build failed)");
+            assert_eq!(text.contains(&failed), run, "{args:?}: {text}");
+        }
+    }
 }
 
 /// `toEqual` as Vitest's: class instances by their fields (also inside a `Map` and through a

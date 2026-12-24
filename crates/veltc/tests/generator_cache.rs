@@ -215,7 +215,7 @@ fn a_refused_instance_is_reported_once() {
          class Client implements Q {\n\
          \x20 async query<P>(sql: string, params: P): Promise<string> { return sql + JSON.stringify(params); }\n\
          }\n\
-         function f(p: Promise<i32>) { console.log(JSON.stringify(p)); }\n\
+         function f(p: shared<i64>) { console.log(JSON.stringify(p)); }\n\
          async function main() {\n\
          \x20 const c = new Client();\n\
          \x20 console.log(await c.query(\"x\", [1]));\n\
@@ -232,7 +232,7 @@ fn a_refused_instance_is_reported_once() {
         .output()
         .expect("run velt");
     let stderr = String::from_utf8_lossy(&out.stderr);
-    let reports = stderr.matches("`Promise<i32>` has no JSON form").count();
+    let reports = stderr.matches("`shared<i64>` has no JSON form").count();
     assert_eq!(reports, 1, "{stderr}");
     // The refused instance is the program's only error: the rest checks, so the later rounds
     // (the generic method reached through `Q`) run.

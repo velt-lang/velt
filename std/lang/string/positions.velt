@@ -272,27 +272,26 @@ const CURSOR_BYTES: usize = 1 << 30;
  */
 @noInline
 export function charCodeAtFrom(s: string, i: i64, at: i64, p: u64): u64 {
-  let q = NO_POS;
   if (p != NO_POS) {
-    if (at == i) {
-      q = p;
-    } else if (at + 1 == i) {
-      // `p` was in range: the next position is too, unless it is the end.
-      q = nextUnit(s, p);
-      if (q >> 1 >= (strByteLen(s) as u64)) {
+    if (at + 1 == i) {
+      // Unit `at` was in range, so unit `i` is unless it is the end: a test of `i` against the
+      // units, which needs no position (that of the byte length waited for `nextUnit`'s).
+      if ((i as u64) >= (strLen(s) as u64)) {
         return OUT_OF_RANGE;
       }
+      const q = nextUnit(s, p);
+      return (unitAt(s, q) as u64) << 32 | q;
+    }
+    if (at == i) {
+      return (unitAt(s, p) as u64) << 32 | p;
     }
   }
-  if (q == NO_POS) {
-    if (i < 0 || (i as u64) >= (strLen(s) as u64)) {
-      return OUT_OF_RANGE;
-    }
-    const t = unitToByte(s, i as usize);
-    q = strByteLen(s) < CURSOR_BYTES ? t : NO_POS;
-    return (unitAt(s, t) as u64) << 32 | q;
+  if (i < 0 || (i as u64) >= (strLen(s) as u64)) {
+    return OUT_OF_RANGE;
   }
-  return (unitAt(s, q) as u64) << 32 | q;
+  const t = unitToByte(s, i as usize);
+  const q = strByteLen(s) < CURSOR_BYTES ? t : NO_POS;
+  return (unitAt(s, t) as u64) << 32 | q;
 }
 
 /**

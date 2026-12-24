@@ -101,6 +101,7 @@ table! {
     lang_hooks_any_memo => "lang/hooks/any_memo",
     lang_hooks_any_methods => "lang/hooks/any_methods",
     lang_hooks_any_object => "lang/hooks/any_object",
+    lang_hooks_any_sym => "lang/hooks/any_sym",
     lang_hooks_any_ops => "lang/hooks/any_ops",
     lang_hooks_any_promise => "lang/hooks/any_promise",
     lang_hooks_any_record => "lang/hooks/any_record",
@@ -112,6 +113,8 @@ table! {
     lang_hooks_array_view => "lang/hooks/array_view",
     lang_hooks_async_iter => "lang/hooks/async_iter",
     lang_hooks_class_object => "lang/hooks/class_object",
+    lang_hooks_cycles => "lang/hooks/cycles",
+    lang_hooks_cycles_due => "lang/hooks/cycles_due",
     lang_hooks_deep_eq => "lang/hooks/deep_eq",
     lang_hooks_drop_queue => "lang/hooks/drop_queue",
     lang_hooks_stack => "lang/hooks/stack",
@@ -131,6 +134,7 @@ table! {
     lang_hooks_json => "lang/hooks/json",
     lang_hooks_json_fault => "lang/hooks/json_fault",
     lang_hooks_json_replace => "lang/hooks/json_replace",
+    lang_hooks_json_revive => "lang/hooks/json_revive",
     lang_hooks_locale_case => "lang/hooks/locale_case",
     lang_hooks_locale_compare => "lang/hooks/locale_compare",
     lang_hooks_console_format_plan => "lang/hooks/console_format_plan",
@@ -142,7 +146,12 @@ table! {
     lang_hooks_inspect_layout => "lang/hooks/inspect_layout",
     lang_hooks_inspect_layout_text => "lang/hooks/inspect_layout_text",
     lang_hooks_inspect_quote => "lang/hooks/inspect_quote",
+    lang_hooks_math_f32 => "lang/hooks/math_f32",
+    lang_hooks_math_f32_exp => "lang/hooks/math_f32_exp",
+    lang_hooks_math_f32_log => "lang/hooks/math_f32_log",
+    lang_hooks_math_f32_trig => "lang/hooks/math_f32_trig",
     lang_hooks_module_blocks => "lang/hooks/module_blocks",
+    lang_hooks_never_args => "lang/hooks/never_args",
     lang_hooks_number => "lang/hooks/number",
     lang_hooks_int_store => "lang/hooks/int_store",
     lang_hooks_number_digits => "lang/hooks/number_digits",
@@ -166,6 +175,8 @@ table! {
     lang_hooks_frozen => "lang/hooks/frozen",
     lang_hooks_proxy => "lang/hooks/proxy",
     lang_hooks_proxy_delete => "lang/hooks/proxy_delete",
+    lang_hooks_proxy_literal => "lang/hooks/proxy_literal",
+    lang_hooks_proxy_spread => "lang/hooks/proxy_spread",
     lang_hooks_proxy_equal => "lang/hooks/proxy_equal",
     lang_hooks_proxy_json => "lang/hooks/proxy_json",
     lang_hooks_proxy_record => "lang/hooks/proxy_record",
@@ -223,6 +234,8 @@ table! {
     lang_map_iterator_slices => "lang/map/iterator_slices",
     lang_math_fma_check => "lang/math/fma_check",
     lang_record => "lang/record",
+    lang_record_any_syms => "lang/record/any_syms",
+    lang_record_defined_any => "lang/record/defined_any",
     lang_record_reflect => "lang/record/reflect",
     lang_record_symbol_in => "lang/record/symbol_in",
     lang_record_spread => "lang/record/spread",
@@ -294,8 +307,31 @@ table! {
     ffi_held_lease => "ffi/held_lease",
     ffi_held_ptr => "ffi/held_ptr",
     /// `velt/gpu`: `@gpu`, `gpuCode` and what a call of it compiles to (docs/internals/design/gpu.md).
+    gpu => "gpu",
     gpu_gpu => "gpu/gpu",
     gpu_code => "gpu/code",
+    gpu_vec2f => "gpu/vec2f",
+    gpu_vec3f => "gpu/vec3f",
+    gpu_vec4f => "gpu/vec4f",
+    gpu_mat3f => "gpu/mat3f",
+    gpu_mat4f => "gpu/mat4f",
+    gpu_vec2i => "gpu/vec2i",
+    gpu_vec3i => "gpu/vec3i",
+    gpu_vec4i => "gpu/vec4i",
+    gpu_vec2b => "gpu/vec2b",
+    gpu_vec3b => "gpu/vec3b",
+    gpu_vec4b => "gpu/vec4b",
+    gpu_fract => "gpu/fract",
+    gpu_texture_2d => "gpu/texture_2d",
+    gpu_writable_texture_2d => "gpu/writable_texture_2d",
+    gpu_sampler => "gpu/sampler",
+    gpu_depth_texture_2d_array => "gpu/depth_texture_2d_array",
+    gpu_depth_texture_2d => "gpu/depth_texture_2d",
+    gpu_depth_texture_multisampled_2d => "gpu/depth_texture_multisampled_2d",
+    gpu_texture_2d_array => "gpu/texture_2d_array",
+    gpu_writable_texture_2d_array => "gpu/writable_texture_2d_array",
+    gpu_texture_cube => "gpu/texture_cube",
+    gpu_compare_sampler => "gpu/compare_sampler",
     /// `velt/host`: `HostRef`, the handle to a JS value host functions pass (https://veltlang.com/docs/reference/host-functions/).
     host => "host",
     host_host_ref => "host/host_ref",
@@ -418,20 +454,23 @@ pub const PROXY_FN_KEYS: [&str; 3] = ["call", "apply", "bind"];
 /// The standard library modules that call functions through `any` on their caller's behalf
 /// (`callOn` for `o[k](...)`, a `ThisFn`'s `apply`, an object literal's method read as a value
 /// (`literalMethod`), `Reflect.set`'s write, which runs a setter, a
+/// callback of `then`, `catch` and `finally` on a promise held as `any`, a
 /// helper's `toArray()` for a spread of an `any`, a generator's `next()` and `return()` for a
 /// spread or an array pattern of one, or for one a typed function returns, the callback or comparator of an array method run on a
-/// proxy):
+/// proxy, the accessors of an object literal whose keys are known at run time):
 /// their calls through `any` throw as a user module's do (sema `throws/any_calls.rs`, lowering's
 /// `any_threw.rs`), so the function's error reaches the caller.
-pub const ANY_CALL_MODULES: [&str; 8] = [
+pub const ANY_CALL_MODULES: &[&str] = &[
     "std/lang/this_fn",
     "std/lang/this_fn/literal_method",
     "std/lang/proxy/reflect",
     "std/lang/hooks/any_values",
+    "std/lang/hooks/any_promise",
     "std/lang/hooks/any_generators",
     "std/lang/hooks/any_generator_view",
     "std/lang/proxy/array_visit",
     "std/lang/proxy/array_order",
+    "std/lang/hooks/proxy_literal",
 ];
 
 /// The standard library modules whose own `catch` takes a conversion's `TypeError`, as a user

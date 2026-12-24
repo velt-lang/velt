@@ -42,6 +42,7 @@ pub(crate) fn erase(
         && cx.brands.is_empty()
         && cx.fn_sites.vars.is_empty()
         && !cx.any_unknown_views
+        && cx.fn_sites.rejecting.is_empty()
     {
         return unique_names(named);
     }
@@ -65,6 +66,8 @@ pub(crate) fn erase(
             twins.insert(d, (twin, None));
         }
     }
+    cx.unify_promise_objects(&mut twins);
+    follow_chains(&mut twins);
     follow_twins(cx, &twins);
     let mut cache: FxHashMap<TyId, TyId> = FxHashMap::default();
     // `unknown` is `any` for lowering (the same values, the same layout) where a container of
@@ -85,6 +88,7 @@ pub(crate) fn erase(
     // A type with error-set variables is its solved type (`throws::vars`), erased; unions of
     // one erased member list are one def, of one erased member that member.
     let solved = cx.solved_types();
+    cx.unify_promises(&twins, &mut cache);
     let var_union_matches = cx.var_union_matches;
     // The unions of types with error-set variables: a `match` over one that solving left one
     // type is collapsed below (`crate::solved_matches`).
@@ -108,6 +112,10 @@ pub(crate) fn erase(
     let mut plan =
         crate::union_layouts::plan(&mut cx.ty, &twins, &mut cache, &cx.defs, &cands, &solved);
     let merged = std::mem::take(&mut plan.merged);
+    // So are the orders noted for an object type merged into another.
+    let objects: FxHashMap<DefId, DefId> = plan.objects.iter().copied().collect();
+    let more = twin_orders(cx, |x| objects.get(&x).copied());
+    cx.key_orders.extend(more);
     cx.replaced_unions = std::mem::take(&mut plan.replaced);
     // Unions solving made (first written with an unsolved member) get their defs, erased below.
     crate::finalize::build_late_enums(cx);
@@ -279,7 +287,29 @@ pub(crate) struct Erasure {
     merged: crate::union_layouts::Merged,
 }
 
+/// The types [`Ctx::without_readonly`] made, kept while [`Ctx::readonly_twins`] is what they were
+/// made with.
+#[derive(Clone, Default)]
+pub(crate) struct WithoutReadonly {
+    /// How many twins there were; none is replaced before [`erase`].
+    twins: usize,
+    made: FxHashMap<TyId, TyId>,
+}
+
 impl Ctx<'_> {
+    /// `t` with the twins (`Ctx::readonly_twins`) of the object types in it, as [`erase`] will
+    /// leave it, while the program is still checked.
+    pub(crate) fn without_readonly(&mut self, t: TyId) -> TyId {
+        let kept = &mut self.without_readonly;
+        if kept.twins != self.readonly_twins.len() {
+            *kept = WithoutReadonly {
+                twins: self.readonly_twins.len(),
+                made: FxHashMap::default(),
+            };
+        }
+        erase_ty(&mut self.ty, &self.readonly_twins, &mut kept.made, t)
+    }
+
     /// `t` as [`erase`] left it in the program.
     pub(crate) fn erase_type(&mut self, t: TyId) -> TyId {
         match &mut self.erasure {
@@ -330,6 +360,33 @@ fn erase_instances(
     erased
 }
 
+/// A twin that has a twin itself (`{ f: () => void; xs: readonly T[] }`, whose form with mutable
+/// arrays is another def of the shape `{ f: () => void; xs: T[] }` that the program writes, once
+/// what `f` throws is known) gives way to that one: [`erase_ty`] looks up one step.
+fn follow_chains(twins: &mut FxHashMap<DefId, (DefId, Option<Vec<TyId>>)>) {
+    let next = |t: &FxHashMap<DefId, (DefId, Option<Vec<TyId>>)>, d: DefId| match t.get(&d) {
+        Some(&(x, None)) if x != d => Some(x),
+        _ => None,
+    };
+    let plain: Vec<DefId> = (twins.iter())
+        .filter(|(_, (_, template))| template.is_none())
+        .map(|(&d, _)| d)
+        .collect();
+    for d in plain {
+        let Some(mut to) = next(twins, d) else {
+            continue;
+        };
+        // A chain is as long as the kinds of twins there are; a ring would be an error of theirs.
+        for _ in 0..8 {
+            match next(twins, to).filter(|&x| x != d) {
+                Some(x) => to = x,
+                None => break,
+            }
+        }
+        twins.insert(d, (to, None));
+    }
+}
+
 /// `t` with every readonly object type replaced by its twin, at any depth.
 /// The orders the program's literals write keys in (`hir::Program::key_orders`), also for the
 /// twins that replace their types here, the field indices matched by name (#1593).
@@ -358,7 +415,7 @@ pub(crate) fn twin_orders(
                 use crate::key_order::{plan_parts, PlanPart, PLAN_SOURCE};
                 let twinned = |p: &PlanPart| match p {
                     PlanPart::Source { def, .. } => twin_of(*def).is_some(),
-                    PlanPart::Key(_) => false,
+                    PlanPart::Key(_) | PlanPart::Proxy { .. } => false,
                 };
                 if twin_of(*d).is_none() && !plan_parts(plan).any(|p| twinned(&p)) {
                     continue;
@@ -368,6 +425,8 @@ pub(crate) fn twin_orders(
                 for part in plan_parts(plan) {
                     match part {
                         PlanPart::Key(i) => o.extend(index(cx, *d, i, r)),
+                        // Gives a type no order (`key_order::PLAN_PROXY`).
+                        PlanPart::Proxy { .. } => {}
                         PlanPart::Source {
                             def: src,
                             local,

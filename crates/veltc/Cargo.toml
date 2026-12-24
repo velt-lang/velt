@@ -7,6 +7,11 @@ edition.workspace = true
 name = "velt"
 path = "src/main.rs"
 
+[features]
+# Records what each function asks while it is lowered, for `VELT_ASKED` (src/driver/std_cache/asked.rs),
+# also in a compiler built without debug assertions.
+asked = ["velt_vir/asked"]
+
 [dependencies]
 velt_common.workspace = true
 velt_syntax.workspace = true

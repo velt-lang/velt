@@ -144,7 +144,11 @@ impl<'a> Parser<'a> {
 
     /// `new Foo<T>(args)`; the argument list is optional (`new Foo`).
     fn parse_new(&mut self) -> PResult<ExprKind> {
+        let lo = self.cur_lo();
         self.bump(); // new
+        if self.at_new_target() {
+            return Ok(self.parse_new_target(lo));
+        }
         self.type_args_any_line = true;
         let class = self.parse_named_type();
         self.type_args_any_line = false;
@@ -225,7 +229,7 @@ impl<'a> Parser<'a> {
 
     /// After an error in an object literal's property: past the literal's `}`, so the
     /// statement around it recovers at its own end.
-    fn skip_rest_of_object(&mut self) {
+    pub(super) fn skip_rest_of_object(&mut self) {
         let mut depth = 0u32;
         loop {
             match self.peek() {
@@ -412,17 +416,25 @@ impl<'a> Parser<'a> {
     fn try_object_method(&mut self) -> PResult<Option<ObjectProp>> {
         let lo = self.cur_lo();
         // `get name() { … }` / `set name(v) { … }`: accessors (not `get(…)`, a method named `get`).
+        if self.at_word("get") || self.at_word("set") {
+            if let Some(p) = self.try_run_time_accessor()? {
+                return Ok(Some(p));
+            }
+        }
         if (self.at_word("get") || self.at_word("set"))
-            && (Self::is_name(self.nth(1))
-                || matches!(self.nth(1), Tok::Str(_) | Tok::Int(_) | Tok::Float(_)))
-            && self.nth(2) == Tok::LParen
+            && (self.nth(1) == Tok::LBracket
+                || (Self::is_name(self.nth(1))
+                    || matches!(self.nth(1), Tok::Str(_) | Tok::Int(_) | Tok::Float(_)))
+                    && self.nth(2) == Tok::LParen)
         {
             let kw = self.cur_span();
             let setter = self.at_word("set");
             self.bump();
+            let bracket = self.at(Tok::LBracket);
             let literal = self.at_literal_name();
             let name = self.parse_prop_key()?;
-            if literal {
+            // `get ["a"]()` is `get a()`.
+            if literal && !(bracket && plain_name(&name.name)) {
                 self.reject_literal_method_name(&name);
                 self.skip_rest_of_object();
                 return Err(Fail);
@@ -431,23 +443,8 @@ impl<'a> Parser<'a> {
             else {
                 unreachable!("ICE: a method property is a key and a value");
             };
-            self.check_accessor_params(&arrow, setter, kw);
-            let f = if setter { OBJECT_SET_FN } else { OBJECT_GET_FN };
-            let callee = self.mk_expr(
-                ExprKind::Ident(Ident {
-                    name: f.into(),
-                    span: kw,
-                }),
-                kw,
-            );
-            let span = arrow.span;
-            let call = ExprKind::Call {
-                callee: Box::new(callee),
-                type_args: vec![],
-                args: vec![arrow],
-                optional: false,
-            };
-            return Ok(Some(ObjectProp::KeyValue(name, self.mk_expr(call, span))));
+            let value = self.accessor_value(arrow, setter, kw);
+            return Ok(Some(ObjectProp::KeyValue(name, value)));
         }
         // `async` [no LineTerminator here] the method name.
         let async_kw = self.at_kw(Kw::Async) && !self.line_break_after(0);
@@ -489,7 +486,7 @@ impl<'a> Parser<'a> {
             return self.generator_method_prop(lo, name, is_async).map(Some);
         }
         let sig = self.parse_sig_rest(lo, name, is_async, is_generator)?;
-        let body = self.parse_fn_body()?;
+        let body = self.parse_body_of(false)?;
         Ok(Some(ObjectProp::Method(Box::new(FnDecl {
             sig,
             body,
@@ -498,7 +495,7 @@ impl<'a> Parser<'a> {
     }
 
     /// A getter takes no parameters and a setter one (as in TypeScript).
-    fn check_accessor_params(&mut self, arrow: &Expr, setter: bool, kw: Span) {
+    pub(super) fn check_accessor_params(&mut self, arrow: &Expr, setter: bool, kw: Span) {
         let ExprKind::Arrow {
             params,
             ret,
@@ -536,7 +533,7 @@ impl<'a> Parser<'a> {
             span: name.span,
         };
         let mut sig = self.parse_sig_rest(lo, anonymous, is_async, true)?;
-        let body = self.parse_fn_body()?;
+        let body = self.parse_body_of(false)?;
         self.method_this_param(lo, &mut sig.params, &body);
         let span = self.span_from(lo);
         let f = FnDecl {
@@ -612,7 +609,12 @@ impl<'a> Parser<'a> {
     /// from the object's context, as an arrow's do (a `ProxyHandler`'s `get(obj, prop) {}`).
     /// A body that uses `this` gets the [`METHOD_THIS`] parameter (an arrow's `this` is the
     /// enclosing one).
-    fn finish_method_prop(&mut self, lo: u32, name: Ident, is_async: bool) -> PResult<ObjectProp> {
+    pub(super) fn finish_method_prop(
+        &mut self,
+        lo: u32,
+        name: Ident,
+        is_async: bool,
+    ) -> PResult<ObjectProp> {
         let type_params = self.parse_generic_params()?;
         let mut params = self.parse_arrow_params()?;
         let (ret, throws) = if self.eat(Tok::Colon) {
@@ -620,7 +622,7 @@ impl<'a> Parser<'a> {
         } else {
             (None, None)
         };
-        let body = self.parse_fn_body()?;
+        let body = self.parse_body_of(false)?;
         self.method_this_arrow_param(lo, &mut params, &body);
         let span = self.span_from(lo);
         let arrow = self.mk_expr(
@@ -731,4 +733,12 @@ pub(super) fn number_key(lit: &Lit) -> Option<String> {
         } => Some(crate::js_number(*value)),
         _ => None,
     }
+}
+
+/// Can `name` be written as a member name without quotes?
+fn plain_name(name: &str) -> bool {
+    let mut cs = name.chars();
+    cs.next()
+        .is_some_and(|c| c.is_alphabetic() || matches!(c, '_' | '$'))
+        && cs.all(|c| c.is_alphanumeric() || matches!(c, '_' | '$'))
 }
