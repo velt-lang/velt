@@ -53,7 +53,7 @@ impl FnLower<'_, '_> {
                 self.atomic_at(i, word, rest)
             }
             (_, [a, rest @ ..]) => {
-                let word = self.atomic_word(a);
+                let word = self.atomic_word(a, rest);
                 self.atomic_at(i, word, rest)
             }
             _ => ice(format_args!(
@@ -81,10 +81,12 @@ impl FnLower<'_, '_> {
             (I::AtomicStore | I::AddressAtomicStore, [v, o]) => {
                 let v = self.word_arg(v, vt, bits);
                 let order = order(o);
+                let p = self.settled_atomic(p);
                 self.atomic_call(AtomicCall::Store { bits, order }, vec![p, v])
             }
             (I::AtomicRmw, [v, op, o]) if lit(op) != 0 && vt.is_float() => {
                 let v = self.expr(v);
+                let p = self.settled_atomic(p);
                 self.float_rmw(p, v, vt, bits, lit(op), order(o))
             }
             (I::AtomicRmw | I::AddressAtomicRmw, [v, op, o]) => {
@@ -103,6 +105,7 @@ impl FnLower<'_, '_> {
                     (n, _) => ice(format_args!("AtomicRmw operation {n}")),
                 };
                 let order = order(o);
+                let p = self.settled_atomic(p);
                 let w = self.atomic_call(AtomicCall::Rmw { op, bits, order }, vec![p, v]);
                 from_word(self, w, vt, bits)
             }
@@ -119,6 +122,7 @@ impl FnLower<'_, '_> {
                     failure: order(f),
                     weak,
                 };
+                let p = self.settled_atomic(p);
                 let w = self.atomic_call(call, vec![p, e, v]);
                 match weak {
                     true => w,
@@ -150,10 +154,10 @@ impl FnLower<'_, '_> {
     }
 
     /// The address of the word of the `Atomic<T>` receiver `a`, `T`'s VIR type, and its width.
-    pub(super) fn atomic_word(&mut self, a: &hir::Expr) -> (Operand, Ty, u32) {
+    /// With other arguments evaluated after it (`rest`), the address is set by
+    /// [`settled_atomic`](Self::settled_atomic), called once they are.
+    pub(super) fn atomic_word(&mut self, a: &hir::Expr, rest: &[hir::Expr]) -> (Operand, Ty, u32) {
         let aty = self.sub(a.ty);
-        let p = self.atomic_place(a);
-        let cell = self.field_place(&p, aty, 0);
         let vt = match self.cx.kind(aty) {
             // An `Atomic<string>`'s word is the pointer of the box holding it (atomic_str.rs).
             TyKind::Adt(_, args)
@@ -171,6 +175,11 @@ impl FnLower<'_, '_> {
             t if t.is_int() => t.scalar_size().unwrap_or(8) * 8,
             t => ice(format_args!("Atomic<T> of VIR type {t:?}")),
         };
+        if let Some(p) = self.held_atomic(a, rest) {
+            return (p, vt, bits);
+        }
+        let p = self.atomic_place(a);
+        let cell = self.field_place(&p, aty, 0);
         (self.addr(cell), vt, bits)
     }
 
@@ -218,7 +227,7 @@ impl FnLower<'_, '_> {
     /// Do elements of type `elem` that a loop goes over stay where they are because they are
     /// atomics, in a function of std that is given nothing to run (`inspectElements` of an
     /// `Atomic<u64>[]`)? No code of the program runs in the loop then.
-    pub(super) fn atomics_stay(&mut self, elem: TyId) -> bool {
+    pub(super) fn std_keeps_atomics(&mut self, elem: TyId) -> bool {
         if !self.cx.is_atomic(elem) {
             return false;
         }
