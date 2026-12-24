@@ -31,7 +31,8 @@ use crate::hir::DefId;
 
 pub(crate) use encode::fill;
 pub(crate) use mark::{
-    check as check_mark, code_role, matrix_roles, roles as mark_roles, vector_roles,
+    check as check_mark, code_role, handle_roles, ints_roles, matrix_roles, roles as mark_roles,
+    vector_roles,
 };
 pub(crate) use site::share_params;
 
@@ -49,6 +50,10 @@ pub(crate) struct Gpu {
     pub vectors: Vec<(DefId, u8)>,
     /// The same of `Mat3f` and `Mat4f`.
     pub matrices: Vec<(DefId, u8)>,
+    /// The same of `Vec2i`.
+    pub ints: Vec<(DefId, u8)>,
+    /// `Texture2D` and `Sampler`.
+    pub handles: Vec<(DefId, ir::Handle)>,
     /// The marked function of each call of `gpuCode`; the call has its place here as its number.
     pub calls: Vec<DefId>,
     /// What each of [`Gpu::calls`] gives, once the functions are checked.
@@ -56,9 +61,9 @@ pub(crate) struct Gpu {
 }
 
 impl Gpu {
-    /// The number of parts of the type `d`, when it is one of velt/gpu's vectors.
-    pub(crate) fn vector(&self, d: DefId) -> Option<u8> {
-        self.vectors.iter().find(|v| v.0 == d).map(|v| v.1)
+    /// Is the type `d` one of velt/gpu's vectors?
+    pub(crate) fn is_vector(&self, d: DefId) -> bool {
+        self.vectors.iter().chain(&self.ints).any(|v| v.0 == d)
     }
 }
 
