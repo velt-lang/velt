@@ -49,6 +49,7 @@ fn print_root(cx: &Ctx, program: &Program, root: &Root, names: &ProgramNames) ->
     let item = Item::Func(root.func);
     let f = &program.funcs[root.func.0];
     let written = names::written(program, item);
+    let measured = names::measured(program, item);
     let vars = names::var_names(f, &Wgsl);
     let mut values = f.vars.iter().zip(&vars).take(f.params);
     let params = &cx.fn_info(root.def).params;
@@ -99,7 +100,8 @@ fn print_root(cx: &Ctx, program: &Program, root: &Root, names: &ProgramNames) ->
         } else if matches!(cx.ty.kind(p.ty), TyKind::Array(_)) {
             // Written or read, and the elements for each run.
             let mode = if written.contains(&b) { "w" } else { "r" };
-            let mode = format!("{mode}{}", root.per_run.get(&param).unwrap_or(&0));
+            let length = if measured.contains(&b) { "l" } else { "" };
+            let mode = format!("{mode}{length}{}", root.per_run.get(&param).unwrap_or(&0));
             parts.extend([names.buffer(b), "buffer".into(), mode]);
             let ty = program.buffers.get(&b).copied().unwrap_or(Ty::U32);
             let ty = ty_text(ty, program, names);

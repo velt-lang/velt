@@ -67,7 +67,8 @@ const PART = "\u0001";
  * What a call of `gpuCode` compiles to (`std_hooks` `gpu_code_of`). `parts` holds the target, the
  * function's name and symbol, its result's type (empty for `void`), the number of parameters, four
  * parts for its loop (name, symbol, count, the row's symbol), `p` if it is for pixels only and `pd` if
- * it returns `null`, too, five for each parameter (name, symbol, kind, `w` if written, `i` for the index or `u` for one that has to be
+ * it returns `null`, too, five for each parameter (name, symbol, kind, `w` if written and `r` if only read, for a buffer
+ * with `l` if its length is asked for and the elements of each run, `i` for the index or `u` for one that has to be
  * uniform, type), and for each item its name, symbol and text.
  * `places` has the place in Velt, `file:line:column`, of each line of the items' texts, in order;
  * `call` is the function.
@@ -80,12 +81,14 @@ export function gpuCodeOf<F>(parts: string, places: string[], call: F): GpuCode<
   for (let k = 0; k < count; k++) {
     const kind = kindOf(all[at + 2]);
     const buffer = kind == "buffer";
+    const measured = buffer && all[at + 3].charAt(1) == "l";
     params.push({
       name: all[at],
       symbol: all[at + 1],
       kind,
       written: all[at + 3].startsWith("w"),
-      perRun: buffer ? Number(all[at + 3].slice(1)) as u32 : 0,
+      perRun: buffer ? Number(all[at + 3].slice(measured ? 2 : 1)) as u32 : 0,
+      measured,
       index: all[at + 3] == "i",
       uniform: all[at + 3] == "u",
       type: buffer || kind == "value" ? typeOf(all[at + 4]) : handleType(all[at + 4]),
