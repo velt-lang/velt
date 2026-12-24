@@ -237,4 +237,5 @@ pub(super) const USED: &[&str] = &[
     "textureDimensions",
     "textureLoad",
     "textureSampleLevel",
+    "textureStore",
 ];

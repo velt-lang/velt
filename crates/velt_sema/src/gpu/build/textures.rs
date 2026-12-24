@@ -6,7 +6,7 @@ use velt_common::{std_item, Span};
 
 use super::{Builder, Reported, Slot, Val, R};
 use crate::defs::DefInfo;
-use crate::gpu::ir::{Array, Buffer, Expr, TextureOp};
+use crate::gpu::ir::{Array, Buffer, Expr, StmtKind, TextureOp};
 use crate::hir::{self, Callee, DefId, ExprKind as H, Intrinsic};
 
 impl Builder<'_, '_> {
@@ -16,6 +16,7 @@ impl Builder<'_, '_> {
             return None;
         };
         let op = match f.name.as_str() {
+            std_item!(gpu_writable_texture_2d, "WritableTexture2D.size") => TextureOp::Size,
             std_item!(gpu_texture_2d, "Texture2D.sampleLevel") => TextureOp::SampleLevel,
             std_item!(gpu_texture_2d, "Texture2D.load") => TextureOp::Load,
             std_item!(gpu_texture_2d, "Texture2D.size") => TextureOp::Size,
@@ -27,6 +28,31 @@ impl Builder<'_, '_> {
             _ => (None, rest),
         };
         Some(self.read_texture(op, texture, sampler, rest))
+    }
+
+    /// `texture.store(at, color)`; `None` for a call of any other function than that.
+    pub(super) fn store_texel(
+        &mut self,
+        d: DefId,
+        args: &[hir::Expr],
+        span: Span,
+    ) -> Option<R<()>> {
+        let info = self.cx.try_fn(d)?;
+        if info.name != std_item!(gpu_writable_texture_2d, "WritableTexture2D.store") {
+            return None;
+        }
+        let [texture, rest @ ..] = args else {
+            return None;
+        };
+        Some(self.named(texture).and_then(|texture| {
+            let [at, color] =
+                <[Val; 2]>::try_from(self.values(rest.iter())?).map_err(|_| Reported)?;
+            self.f.writes = true;
+            let spot = self.spot(&at.e);
+            self.f.touched.texels.push((texture, spot, span));
+            self.emit(StmtKind::StoreTexel(texture, at.e, color.e));
+            Ok(())
+        }))
     }
 
     fn read_texture(
