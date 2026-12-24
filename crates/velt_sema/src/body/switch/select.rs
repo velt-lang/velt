@@ -26,6 +26,17 @@ pub(crate) struct Sel {
 impl FnCx<'_, '_> {
     /// What `case test:` selects.
     pub(super) fn case_sel(&mut self, s: &Scrut, test: &ast::Expr) -> Sel {
+        // `case (false as unknown as T):` compares `false`, as `===` does (`expr::sentinel`).
+        let test = match s.kind {
+            ScrutKind::Discriminant(_) | ScrutKind::TypeOf => test,
+            _ => match self.sentinel(test) {
+                Some(value) if self.cx.dynamic(s.expr.ty).is_none() => {
+                    return self.guard_sel(s, value);
+                }
+                Some(value) => value,
+                None => test,
+            },
+        };
         if s.kind == ScrutKind::Plain && self.cx.dynamic(s.expr.ty).is_some() {
             return self.dynamic_sel(s, test);
         }

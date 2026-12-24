@@ -1,0 +1,67 @@
+// `case (false as unknown as T)` compares the literal as `===` does, and so does a comparison with
+// a negative number, or a variable, asserted to an object type (#6097).
+type VNode = { type: string; key: string | null };
+
+class Item {
+  constructor(readonly n: number) {}
+}
+
+function pick(v: VNode | null): string {
+  switch (v) {
+    case (false as unknown as VNode):
+      return "false";
+    case null:
+      return "null";
+    case (-1 as unknown as VNode):
+      return "minus one";
+    default:
+      return "node";
+  }
+}
+
+function which(i: Item, last: Item): string {
+  switch (i) {
+    case (undefined as unknown as Item):
+      return "none";
+    case last:
+      return "last";
+    default:
+      return `item ${i.n}`;
+  }
+}
+
+function level(n: number | string): string {
+  switch (n) {
+    case (true as unknown as number):
+      return "true";
+    case 1:
+      return "one";
+    default:
+      return String(n);
+  }
+}
+
+function any(x: any): string {
+  switch (x) {
+    case (false as unknown as VNode):
+      return "false";
+    case ("a" as unknown as Item):
+      return "a";
+    default:
+      return "other";
+  }
+}
+
+const node: VNode = { type: "p", key: null };
+const item = new Item(4);
+console.log(pick(node), pick(null), which(item, item), which(new Item(5), item));
+console.log(level(1), level("x"), level(2), any(false), any("a"), any(node), any(0));
+console.log(node === (-1 as unknown as VNode), item !== (-2.5 as unknown as Item));
+
+const text = "p";
+const flag: boolean = node.key === null;
+const counts = { n: 3 };
+console.log(node === (text as unknown as VNode), node !== (flag as unknown as VNode));
+console.log((counts.n as unknown as VNode) === node, [1] === (counts.n as unknown as number[]));
+const held: any = "p";
+console.log(held === (text as unknown as VNode), held === (counts.n as unknown as VNode));
