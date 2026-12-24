@@ -147,6 +147,7 @@ export async function connection<E>(
       // §3.3): no HTTP/1.1 method is `PRI`.
       if (h2 != null && first && parser.available() >= 3) {
         if (parser.buf.utf8Equals("PRI", parser.pos, parser.pos + 3)) {
+          waits.close();
           await serveH2(conn, parser.take(parser.available()), h2, stopped, handler);
           return;
         }
@@ -211,6 +212,7 @@ export async function connection<E>(
             failed = true;
           }
           if (res.upgraded()) {
+            waits.close();
             // The connection is the handler's now (also if it failed after switching), but a
             // WebSocket it accepted and then failed in is closed (1011).
             if (failed) {
@@ -268,6 +270,7 @@ export async function connection<E>(
   } catch (e) {
     // The client went away.
   }
+  waits.close();
   // The end of the responses: a TLS connection says so (close_notify), so a client reading to
   // the end does not see it cut short.
   try {

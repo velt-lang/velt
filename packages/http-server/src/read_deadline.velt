@@ -6,10 +6,13 @@
 // (or that deadline is earlier than the one it was armed for).
 
 import { TcpStream } from "velt/net";
-import { AbortSignal } from "velt/task";
+import { AbortController, AbortSignal } from "velt/task";
 
 /// No deadline (`Date.now()` never reaches it).
 export const NO_DEADLINE: i64 = 9007199254740991;
+
+/// How far ahead a timer is armed at most: `setTimeout` takes no more than 2^31 - 1 ms.
+const LONGEST: i64 = 86400000;
 
 /// The waits for input of one connection.
 export class ReadDeadline {
@@ -18,6 +21,7 @@ export class ReadDeadline {
   private timer: AbortSignal | null = null;
   private armed: i64 = 0;
   timers: i64 = 0;
+  private handle: Timer | null = null;
   /// The signal of the waits: the timer's or `stop`'s abort.
   private signal: AbortSignal | null = null;
   private stop: AbortSignal | null = null;
@@ -47,6 +51,15 @@ export class ReadDeadline {
     return s != null && this.armed <= deadline && this.stop === stop ? s : null;
   }
 
+  /// The connection closes: its timer goes with it.
+  close() {
+    const h = this.handle;
+    if (h != null) {
+      clearTimeout(h);
+      this.handle = null;
+    }
+  }
+
   /// `readable` when the timer armed cannot serve or its wait ended: re-armed for `deadline`.
   async slow(conn: TcpStream, deadline: i64, stop: AbortSignal): Promise<bool> {
     while (!stop.aborted) {
@@ -60,9 +73,20 @@ export class ReadDeadline {
         if (now >= deadline) {
           return false;
         }
-        t = AbortSignal.timeout(deadline - now);
+        this.close();
+        const w = new AbortController();
+        // Not `AbortSignal.timeout`, which nothing can cancel.
+        const left = deadline - now;
+        const ms = left < LONGEST ? left : LONGEST;
+        this.handle = setTimeout(
+          () => {
+            w.abort();
+          },
+          ms,
+        );
+        t = w.signal;
         this.timer = t;
-        this.armed = deadline;
+        this.armed = now + ms;
         this.timers++;
         s = null;
       }
