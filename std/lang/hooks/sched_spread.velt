@@ -39,7 +39,7 @@ const TARGET: usize = 200000;
 const SATURATED: usize = 95;
 /** Mean time per task poll from which all waiting tasks count, not only input (nanoseconds). */
 const HEAVY: usize = 20000;
-/** Task polls between two looks at the spread. */
+/** Task polls between two looks at the spread, about (`nextLook`). */
 export const HELP: usize = 16;
 /** Looks at the spread at most between two reads of the clock while a window runs. */
 const SKIP_MAX: usize = 8;
@@ -57,6 +57,17 @@ const NOBORROW_POLLS: usize = 32;
 @inline("always")
 export function now(): usize {
   return sl.clock() as usize;
+}
+
+/**
+ * The polls until a worker that ran `polls` looks at the spread again: 12 to 19, `HELP` or nearly
+ * on average. Not the same number each time: a load that repeats every 112 polls was looked at in
+ * the same 7 places each time, and where none of them had input waiting, a worker busy without a
+ * pause kept all of it while the others slept.
+ */
+@inline("always")
+export function nextLook(polls: usize): usize {
+  return HELP - 4 + ((polls / HELP + polls / 256) & 7);
 }
 
 /** Notes worker `e`'s queue lengths, input and all, in its window. */
