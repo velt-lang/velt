@@ -1,0 +1,93 @@
+// check: no leaks
+// `Object.freeze` of a value converted from an `any`, in a program with a `Proxy`: it is a view of
+// the object the `any` holds, which is frozen as a whole, also the fields the view's type doesn't
+// name, however they are written (#6092). Twin: frozen_view_other_fields.mjs.
+type Named = { a: number; name?: string };
+type Full = { a: number; b: number; c: string };
+type Second = { b: number };
+type Loose = { name?: string };
+
+function back(x: Named): any {
+  return x;
+}
+
+// Through `any`: the object, and the view converted back.
+function dynamic(): void {
+  const src: any = { a: 1, b: 2 };
+  const p: Named = src;
+  Object.freeze(p);
+  const v = back(p);
+  try {
+    v.a = 9;
+  } catch (e) {
+    console.log("a", (e as Error).message);
+  }
+  try {
+    src.b = 9;
+  } catch (e) {
+    console.log("b", (e as Error).message);
+  }
+  console.log(v.a, v.b, Object.isFrozen(p));
+}
+
+// Through the object's own type.
+function put(r: Full): void {
+  try {
+    r.b = 10;
+    r.c = "z";
+    console.log("put");
+  } catch (e) {
+    console.log("put", (e as Error).message);
+  }
+}
+
+function own(): void {
+  const first: Full = { a: 1, b: 2, c: "x" };
+  const second: Full = { a: 3, b: 4, c: "y" };
+  const list: any[] = [first, second, { a: 5, z: 1 }];
+  for (const x of list) {
+    const p: Named = x;
+    if (p.a === 3) {
+      Object.freeze(p);
+    }
+  }
+  put(first);
+  put(second);
+  list[2].z = 7;
+  console.log(JSON.stringify(list));
+}
+
+// Through another view of the object.
+function views(): void {
+  const src: any = { a: 1, b: 2 };
+  const p: Named = src;
+  const q: Second = src;
+  Object.freeze(p);
+  try {
+    q.b = 9;
+  } catch (e) {
+    console.log("q", (e as Error).message);
+  }
+  console.log(q.b, p.a, Object.isFrozen(q));
+}
+
+// A type that requires nothing sees any object.
+function loose(): void {
+  const o = { a: 1, d: "d" };
+  const src: any = o;
+  const p: Loose = src;
+  Object.freeze(p);
+  try {
+    o.d = "e";
+  } catch (e) {
+    console.log("d", (e as Error).message);
+  }
+  console.log(o.a, o.d);
+}
+
+dynamic();
+own();
+views();
+loose();
+const px: any = new Proxy({ z: 1 } as any, {});
+console.log(px.z);
