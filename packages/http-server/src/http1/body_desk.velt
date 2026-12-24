@@ -29,16 +29,14 @@ export class BodyDesk {
   private serving: i64 = 0;
   private reading: i64 = 0;
 
-  /// A new request; `open`: with a body that is still to come.
-  begin(open: bool) {
+  /// A new request with a body that is still to come.
+  begin() {
     this.request++;
-    this.open = open;
-    if (open) {
-      const n = this.request;
-      this.asks.with((a) => {
-        a.now = n;
-      });
-    }
+    this.open = true;
+    const n = this.request;
+    this.asks.with((a) => {
+      a.now = n;
+    });
   }
 
   /// Whether this is a copy that another task has of the request, with a body still to come.
@@ -82,8 +80,14 @@ export class BodyDesk {
       return false;
     }
     this.open = false;
-    const left = this.asks.with((a) => {
+    const nobody = this.asks.with((a) => {
       a.now = 0;
+      return a.waiting.length == 0 && a.wake == null;
+    });
+    if (nobody) {
+      return this.reading == this.request;
+    }
+    const left = this.asks.with((a) => {
       const list = a.waiting;
       a.waiting = [];
       return list;
