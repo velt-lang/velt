@@ -273,7 +273,12 @@ impl FnCx<'_, '_> {
         if slots.is_empty() {
             return vec![];
         }
-        let c = self.fn_callable(d, format!("function `{name}`"), span);
+        let mut c = self.fn_callable(d, format!("function `{name}`"), span);
+        // A static method: the class's type parameters it doesn't use have no bound to meet
+        // (`const w = Box.wrap`), as in a call.
+        let owner = self.cx.fn_info(d).owner.and_then(|o| self.cx.adt(o));
+        let generics = owner.map_or(0, |a| a.generics.len());
+        self.default_unused_owner_slots(&mut c, generics);
         self.solve_slots(&c, slots, true, span, &[])
     }
 
