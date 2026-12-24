@@ -17,7 +17,6 @@ pub(super) fn note_targets(cx: &mut Ctx, conversions: &[TyId]) {
     for &t in conversions {
         if !cx.lazy.live.extra_targets.contains(&t) && crate::extra_keys::may_keep(cx, t) {
             cx.lazy.live.extra_targets.push(t);
-            super::counted::note_sources(cx);
         }
     }
 }
@@ -39,7 +38,6 @@ pub(super) fn note_demand(cx: &mut Ctx) {
         let keyed = has_keyed_types(cx);
         if crate::extra_keys::may_exceed(cx, targets, held, &written, keyed) {
             cx.lazy.live.present |= bit;
-            super::counted::note_sources(cx);
         }
     }
 }

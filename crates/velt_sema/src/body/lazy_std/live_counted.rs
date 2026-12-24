@@ -47,10 +47,8 @@ fn on_cycle(cx: &mut Ctx, d: DefId) -> bool {
         if cx.lazy.live.acyclic.contains(&c) {
             continue;
         }
-        // The `Proxy` class holds its target as an `any`, which may be what holds the proxy, and an
-        // object that keeps extra keys the object it was converted from.
-        let hidden = keeps_source(cx, c) || def_name(cx, c).as_deref() == Some(PROXY_CLASS);
-        if !open.insert(c) || hidden {
+        // The `Proxy` class holds its target as an `any`, which may be what holds the proxy.
+        if !open.insert(c) || def_name(cx, c).as_deref() == Some(PROXY_CLASS) {
             return true;
         }
         let held = held_classes(cx, c);
@@ -59,33 +57,8 @@ fn on_cycle(cx: &mut Ctx, d: DefId) -> bool {
     false
 }
 
-/// May an object of the object type `d` keep the object it was converted from (`extra_keys.rs`)?
-/// A type parameter converted to stands for any object type.
-fn keeps_source(cx: &Ctx, d: DefId) -> bool {
-    let live = &cx.lazy.live;
-    live.present & Construct::ExtraKeys.bit() != 0
-        && cx.adt(d).is_some_and(|a| a.kind != AdtKind::Class)
-        && (live.extra_targets.iter()).any(|&t| match cx.ty.kind(t) {
-            TyKind::Adt(a, _) => *a == d,
-            _ => true,
-        })
-}
-
-/// Another type's objects may keep their source ([`keeps_source`]): the live classes are asked
-/// again.
-pub(super) fn note_sources(cx: &mut Ctx) {
-    if cx.lazy.live.present & Construct::ExtraKeys.bit() == 0 {
-        return;
-    }
-    cx.lazy.live.acyclic.clear();
-    let live: Vec<DefId> = cx.lazy.live.adts.iter().copied().collect();
-    for d in live {
-        note_class(cx, d);
-    }
-}
-
 /// The classes whose objects an object of class `d` may hold by a reference that a collection
-/// follows, and the object types that keep one of their own ([`keeps_source`]): those the types of its fields name, through arrays, options, tuples, maps, structs,
+/// follows: those the types of its fields name, through arrays, options, tuples, maps, structs,
 /// unions and type arguments. Not through a function, interface or dynamic value, a promise or a
 /// `shared` value, nor by a `weak` field. None for a class of a hierarchy, whose objects have a
 /// table and are not tracked, nor for one std marks `@acyclic()`.
@@ -113,7 +86,6 @@ fn held_classes(cx: &Ctx, d: DefId) -> Vec<DefId> {
             | TyKind::Shared(_) => continue,
             TyKind::Adt(c, _) if parts.insert(*c) => match cx.adt(*c) {
                 Some(b) if b.kind == AdtKind::Class => out.push(*c),
-                Some(_) if keeps_source(cx, *c) => out.push(*c),
                 Some(b) => todo.extend(b.fields.iter().map(|f| f.ty)),
                 None => {
                     let variants = cx.enum_info(*c).into_iter().flat_map(|e| &e.variants);

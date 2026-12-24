@@ -617,7 +617,6 @@ fn a_class_on_a_cycle_of_classes_demands_the_cycle_collector() {
         "class Box<T> { v: T | null = null; }\nclass Own { me: Box<Own> = new Box(); }\nfunction main() { console.log(new Own().me.v === null); }",
         "struct Link { to: Node; }\nclass Node { links: Link[] = []; }\nfunction main() { console.log(new Node().links.length); }",
         "class Tree { kids: Map<string, Tree | string> = new Map(); }\nfunction main() { console.log(new Tree().kids.size); }",
-        "type P = { a: number };\nclass Src { a = 1; b = 2; back: P | null = null; }\nfunction pass(v: any): any { return v; }\nfunction main() { const s = new Src(); const t = pass(s) as P; s.back = t; console.log(t.a); }",
     ] {
         let (present, _) = live(with);
         assert!(present & Construct::Cycles.bit() != 0, "{with}: {present:#x}");
