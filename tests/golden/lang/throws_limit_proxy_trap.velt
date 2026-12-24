@@ -1,0 +1,409 @@
+// What a proxy's trap throws, passed down a chain of closures too long for the inference of
+// throws: the program compiles, with a warning where the inference stops, as a `catch` misses the
+// error there. It gave none. The other places that read the proxy keep their errors (#6066).
+function f0(g: () => number): number {
+  return f1(() => {
+    try {
+      return g() + 1;
+    } catch (e) {
+      const x = e;
+      throw x;
+    }
+  });
+}
+
+function f1(g: () => number): number {
+  return f2(() => {
+    try {
+      return g() + 1;
+    } catch (e) {
+      const x = e;
+      throw x;
+    }
+  });
+}
+
+function f2(g: () => number): number {
+  return f3(() => {
+    try {
+      return g() + 1;
+    } catch (e) {
+      const x = e;
+      throw x;
+    }
+  });
+}
+
+function f3(g: () => number): number {
+  return f4(() => {
+    try {
+      return g() + 1;
+    } catch (e) {
+      const x = e;
+      throw x;
+    }
+  });
+}
+
+function f4(g: () => number): number {
+  return f5(() => {
+    try {
+      return g() + 1;
+    } catch (e) {
+      const x = e;
+      throw x;
+    }
+  });
+}
+
+function f5(g: () => number): number {
+  return f6(() => {
+    try {
+      return g() + 1;
+    } catch (e) {
+      const x = e;
+      throw x;
+    }
+  });
+}
+
+function f6(g: () => number): number {
+  return f7(() => {
+    try {
+      return g() + 1;
+    } catch (e) {
+      const x = e;
+      throw x;
+    }
+  });
+}
+
+function f7(g: () => number): number {
+  return f8(() => {
+    try {
+      return g() + 1;
+    } catch (e) {
+      const x = e;
+      throw x;
+    }
+  });
+}
+
+function f8(g: () => number): number {
+  return f9(() => {
+    try {
+      return g() + 1;
+    } catch (e) {
+      const x = e;
+      throw x;
+    }
+  });
+}
+
+function f9(g: () => number): number {
+  return f10(() => {
+    try {
+      return g() + 1;
+    } catch (e) {
+      const x = e;
+      throw x;
+    }
+  });
+}
+
+function f10(g: () => number): number {
+  return f11(() => {
+    try {
+      return g() + 1;
+    } catch (e) {
+      const x = e;
+      throw x;
+    }
+  });
+}
+
+function f11(g: () => number): number {
+  return f12(() => {
+    try {
+      return g() + 1;
+    } catch (e) {
+      const x = e;
+      throw x;
+    }
+  });
+}
+
+function f12(g: () => number): number {
+  return f13(() => {
+    try {
+      return g() + 1;
+    } catch (e) {
+      const x = e;
+      throw x;
+    }
+  });
+}
+
+function f13(g: () => number): number {
+  return f14(() => {
+    try {
+      return g() + 1;
+    } catch (e) {
+      const x = e;
+      throw x;
+    }
+  });
+}
+
+function f14(g: () => number): number {
+  return f15(() => {
+    try {
+      return g() + 1;
+    } catch (e) {
+      const x = e;
+      throw x;
+    }
+  });
+}
+
+function f15(g: () => number): number {
+  return f16(() => {
+    try {
+      return g() + 1;
+    } catch (e) {
+      const x = e;
+      throw x;
+    }
+  });
+}
+
+function f16(g: () => number): number {
+  return f17(() => {
+    try {
+      return g() + 1;
+    } catch (e) {
+      const x = e;
+      throw x;
+    }
+  });
+}
+
+function f17(g: () => number): number {
+  return f18(() => {
+    try {
+      return g() + 1;
+    } catch (e) {
+      const x = e;
+      throw x;
+    }
+  });
+}
+
+function f18(g: () => number): number {
+  return f19(() => {
+    try {
+      return g() + 1;
+    } catch (e) {
+      const x = e;
+      throw x;
+    }
+  });
+}
+
+function f19(g: () => number): number {
+  return f20(() => {
+    try {
+      return g() + 1;
+    } catch (e) {
+      const x = e;
+      throw x;
+    }
+  });
+}
+
+function f20(g: () => number): number {
+  return f21(() => {
+    try {
+      return g() + 1;
+    } catch (e) {
+      const x = e;
+      throw x;
+    }
+  });
+}
+
+function f21(g: () => number): number {
+  return f22(() => {
+    try {
+      return g() + 1;
+    } catch (e) {
+      const x = e;
+      throw x;
+    }
+  });
+}
+
+function f22(g: () => number): number {
+  return f23(() => {
+    try {
+      return g() + 1;
+    } catch (e) {
+      const x = e;
+      throw x;
+    }
+  });
+}
+
+function f23(g: () => number): number {
+  return f24(() => {
+    try {
+      return g() + 1;
+    } catch (e) {
+      const x = e;
+      throw x;
+    }
+  });
+}
+
+function f24(g: () => number): number {
+  return f25(() => {
+    try {
+      return g() + 1;
+    } catch (e) {
+      const x = e;
+      throw x;
+    }
+  });
+}
+
+function f25(g: () => number): number {
+  return f26(() => {
+    try {
+      return g() + 1;
+    } catch (e) {
+      const x = e;
+      throw x;
+    }
+  });
+}
+
+function f26(g: () => number): number {
+  return f27(() => {
+    try {
+      return g() + 1;
+    } catch (e) {
+      const x = e;
+      throw x;
+    }
+  });
+}
+
+function f27(g: () => number): number {
+  return f28(() => {
+    try {
+      return g() + 1;
+    } catch (e) {
+      const x = e;
+      throw x;
+    }
+  });
+}
+
+function f28(g: () => number): number {
+  return f29(() => {
+    try {
+      return g() + 1;
+    } catch (e) {
+      const x = e;
+      throw x;
+    }
+  });
+}
+
+function f29(g: () => number): number {
+  return f30(() => {
+    try {
+      return g() + 1;
+    } catch (e) {
+      const x = e;
+      throw x;
+    }
+  });
+}
+
+function f30(g: () => number): number {
+  return f31(() => {
+    try {
+      return g() + 1;
+    } catch (e) {
+      const x = e;
+      throw x;
+    }
+  });
+}
+
+function f31(g: () => number): number {
+  return f32(() => {
+    try {
+      return g() + 1;
+    } catch (e) {
+      const x = e;
+      throw x;
+    }
+  });
+}
+
+function f32(g: () => number): number {
+  return f33(() => {
+    try {
+      return g() + 1;
+    } catch (e) {
+      const x = e;
+      throw x;
+    }
+  });
+}
+
+function f33(g: () => number): number {
+  return g();
+}
+
+interface Conf {
+  port: number;
+  name: string;
+}
+
+const conf: Conf = new Proxy({ port: 1, name: "n" } as Conf, {
+  get(t: Conf, k: any): any {
+    if (k === "name") {
+      throw new RangeError("no name");
+    }
+    return (t as any)[k];
+  },
+});
+try {
+  console.log(f0(() => conf.port));
+} catch (e) {
+  console.log("caught", (e as Error).message);
+}
+try {
+  console.log(conf.name);
+} catch (e) {
+  console.log("caught", (e as Error).message);
+}
+const rd = (c: Conf): number => c.name.length;
+
+function two(c: Conf): number {
+  return c.port + c.name.length;
+}
+
+try {
+  two(conf);
+} catch (e) {
+  console.log("two", (e as Error).message);
+}
+try {
+  rd(conf);
+} catch (e) {
+  console.log("rd", (e as Error).message);
+}
