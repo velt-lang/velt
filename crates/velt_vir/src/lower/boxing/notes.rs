@@ -194,14 +194,14 @@ impl Cx<'_> {
         if self.c_struct(t) || self.value_struct(t) {
             return;
         }
-        // Once values convert to `object` / `Function` (issue #926), which key collections by
-        // identity, every dynamic type holds objects by identity: a value may reach `object`
-        // through `any` or `unknown` (`u as object`).
+        // Once one dynamic type holds objects by identity (`any` in a program that writes through
+        // one, `object` / `Function`, which key collections, issue #926), every one does: a value
+        // reaches it from any other (`const u: unknown = o; (u as any).a = 1`, `u as object`).
         let identity = self.boxing.identity_dyns.contains(&dyn_ty)
             || (self.is_dynamic(dyn_ty)
                 && (self.boxing.any_identity.get()
-                    || record::answer("narrow_identity", (), || {
-                        (self.boxing.identity_dyns.all()).any(|d| self.is_narrow_dynamic(*d))
+                    || record::answer("dynamic_identity", (), || {
+                        (self.boxing.identity_dyns.all()).any(|d| self.is_dynamic(*d))
                     })));
         if identity && self.copied_object(t) {
             self.facts.identity.insert(t);
