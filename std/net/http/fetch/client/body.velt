@@ -29,6 +29,8 @@ const MAX_RESERVE: i64 = 4194304;
 const MAX_DIRECT: i64 = 262144;
 /** The most a chunked body's trailer may hold (as a response head). */
 const MAX_TRAILER: i64 = 409600;
+/** How many bytes of size lines, beyond what the chunks' data accounts for, a body may have. */
+const MAX_EXCESS: i64 = 16384;
 /** Below this many bytes still to come, `next` copies out of the connection's buffer. */
 const DIRECT: i64 = 16384;
 
@@ -51,6 +53,8 @@ export class BodyReader {
   private phase: i64 = SIZE;
   /** The bytes of the trailer read so far. */
   private trailer: i64 = 0;
+  /** The bytes of its size lines beyond what its data accounts for. */
+  private excess: i64 = 0;
   private keep: bool;
   /** The body is complete (and the connection given back or closed). */
   done: bool = false;
@@ -293,6 +297,12 @@ export class BodyReader {
       const size = chunkSize(c.buf, line, end);
       if (size < 0) {
         throw this.bad("chunk size");
+      }
+      // As the server counts (Go's rule): 16 bytes of a line are free, two for each of its data.
+      const extra = this.excess + end - line - 16 - 2 * (size < MAX_EXCESS ? size : MAX_EXCESS);
+      this.excess = extra > 0 ? extra : 0;
+      if (extra > MAX_EXCESS) {
+        throw this.bad("chunk extensions too large");
       }
       if (size == 0) {
         this.phase = TRAILER;
