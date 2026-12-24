@@ -337,7 +337,8 @@ impl FnLower<'_, '_> {
                     self.switch_to(next);
                     continue;
                 }
-                let throwing = m.kind == DynMemberKind::Getter;
+                // (A method is not called here, only read.)
+                let throwing = matches!(m.kind, DynMemberKind::Getter | DynMemberKind::Method);
                 match (m.kind, self.ready_with(ty, &m, throwing)) {
                     (DynMemberKind::Getter, Some(r)) => {
                         let this = self.any_this(data, ty);
