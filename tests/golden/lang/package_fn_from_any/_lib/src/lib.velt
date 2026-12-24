@@ -1,0 +1,61 @@
+/** Something that happened. */
+export class Event {
+  constructor(public x: number) {}
+}
+
+/** What a component is given. */
+export type Props = { onKey?: (e: Event) => unknown; list: ((e: Event) => string)[] };
+
+/** `x` as the program's type `T`. */
+export function read<T>(x: any): T {
+  return x as T;
+}
+
+/** `ys`, with `x` as one more. */
+export function add<T>(x: any, ys: T[]): T[] {
+  const out: T[] = [...ys];
+  out.push(x as T);
+  return out;
+}
+
+/** A function from a `T` to a `U`, a type neither the program nor the package writes. */
+export function pair<T, U>(x: any, v: T): U {
+  const o = x as { f: (v: T) => U };
+  return o.f(v);
+}
+
+/** The package's own type. */
+export function props(x: any): Props {
+  return x as Props;
+}
+
+/** Keeps a function of an `any` it is given. */
+export class Holder {
+  cb: ((e: Event) => unknown) | null = null;
+
+  set(x: any): void {
+    const o = x as { cb: (e: Event) => unknown };
+    this.cb = o.cb;
+  }
+}
+
+/** Not called: the function type it converts to is none of the program's. */
+export function unused(x: any): number {
+  const o = x as { f: (a: string[], b: Date) => RegExp };
+  return o.f(["a"], new Date(0)).source.length;
+}
+
+/** An arrow that takes a parameter its type doesn't list, called with it through `any`. */
+export function hidden(): number {
+  const f: () => number = (x: number = 4) => x + 1;
+  const g: any = f;
+  return f() + g(7);
+}
+
+/** The function of `x` through a type that lists a parameter more. */
+export function widened(x: any): void {
+  const o = x as { cb: () => void };
+  o.cb();
+  const f: (n: number) => void = o.cb;
+  f(3);
+}
