@@ -92,6 +92,7 @@ pub(crate) mod literal_hosts;
 pub(crate) mod literal_locals;
 mod local_kind;
 mod lock_copy;
+pub(crate) mod number_reads;
 mod type_guards;
 mod weak_copy;
 mod weak_globals;
@@ -104,6 +105,7 @@ pub(crate) use weak_copy::{weak_capture_error, weak_copy_error, weak_copy_error_
 mod chain_facts;
 mod literal_patterns;
 mod locals;
+mod loop_source;
 mod loops;
 pub(crate) mod moved_const;
 mod must_return;
@@ -328,6 +330,10 @@ pub(crate) struct FnCx<'a, 'm> {
     /// Node's `TypeError` (`expr::catch_any`): decided once, not once per trial check of an
     /// enclosing `catch` body (exponential in their nesting).
     pub catch_choices: FxHashMap<(Span, Vec<NamedLocal>), bool>,
+    /// What a `throw e` of such a `catch`, at its span, counts as thrown (`keep_rethrown`), and
+    /// the spans of those found.
+    pub rethrow_types: FxHashMap<Span, TyId>,
+    pub rethrow_spans: rustc_hash::FxHashSet<Span>,
     /// The spans of the typed proxy field reads and writes counted as throwing their trap's
     /// error (`expr::proxy_field_errors`): a `catch` taking Node's `TypeError` doesn't weigh
     /// them (`expr::catch_any`), as they are never a compile error.
@@ -375,6 +381,9 @@ pub(crate) struct FnCx<'a, 'm> {
     /// `proxy_split`): `x`, a proxy, holds none of its type's fields, so it may become an `any`
     /// even when the type holds a lock.
     pub typed_proxy_branch: bool,
+    /// The keys the spread being checked leaves out, those an object pattern took before its
+    /// `...rest` (`object_rest.rs`): a proxy's traps don't run for them.
+    pub rest_taken: Vec<String>,
     /// How many `unsafe { … }` blocks and expressions lexically enclose the code being checked:
     /// closures inside one are unsafe code too, a nested `function` is not (`unsafe_code.rs`).
     pub unsafe_depth: u32,
@@ -388,6 +397,8 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The implementation's type parameters that call left unfixed although its result
     /// mentions them (`signature_slots`).
     pub signature_unfixed: Vec<String>,
+    /// What calls of overload sets with an `any` argument keep.
+    pub overload_any: expr::OverloadAny,
     /// While a signature's call of its implementation is checked (not its result's
     /// conversion): where `signature_part` notes a mismatch of an argument.
     pub in_signature_call: bool,
@@ -493,6 +504,9 @@ pub(crate) struct FnCx<'a, 'm> {
     pub forward: forward_trials::Trials,
     /// Locals declared from integer literals and their uses (`literal_locals`).
     pub literal: literal_locals::LiteralLocals,
+    /// What gives a method's receiver, and the values before this one, their `f32`s (`number_reads`).
+    pub f32_receiver: Vec<Span>,
+    pub f32_beside: Vec<Span>,
     /// The uses of an `any` that remembers a type (`any_fallback`).
     pub any_uses: any_fallback::AnyUses,
     /// The span of the JSX element whose template may be its string (`expr/jsx/list_fold.rs`),
@@ -627,6 +641,8 @@ impl<'a, 'm> FnCx<'a, 'm> {
             concat_trials: 0,
             concat_marks: Default::default(),
             catch_choices: FxHashMap::default(),
+            rethrow_types: FxHashMap::default(),
+            rethrow_spans: Default::default(),
             proxy_field_spans: Default::default(),
             differing: Default::default(),
             arrow_scans: Default::default(),
@@ -644,10 +660,12 @@ impl<'a, 'm> FnCx<'a, 'm> {
             c_handle_arg: None,
             proxy_keys_inner: false,
             typed_proxy_branch: false,
+            rest_taken: vec![],
             unsafe_depth: 0,
             explicit_type_spans: None,
             signature_result_hint: None,
             signature_unfixed: vec![],
+            overload_any: Default::default(),
             in_signature_call: false,
             optional_slots: vec![],
             refused_reads: vec![],
@@ -667,6 +685,8 @@ impl<'a, 'm> FnCx<'a, 'm> {
             field_retag: false,
             view_receiver: false,
             literal: Default::default(),
+            f32_receiver: vec![],
+            f32_beside: vec![],
             any_uses,
             jsx_list_fold: None,
             jsx_list_folded: false,
@@ -701,13 +721,5 @@ impl<'a, 'm> FnCx<'a, 'm> {
 
     pub fn unit_expr(&self, span: Span) -> hir::Expr {
         self.mk(hir::ExprKind::Lit(hir::Lit::Unit), self.cx.ty.unit, span)
-    }
-
-    pub fn local_ty(&self, l: LocalId) -> TyId {
-        self.f.locals[l.0 as usize].ty
-    }
-
-    pub fn local_kind(&self, l: LocalId) -> LocalKind {
-        self.f.kinds[l.0 as usize]
     }
 }

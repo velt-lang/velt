@@ -30,7 +30,7 @@ impl Ctx<'_> {
 
     /// Are the parameters `have` of a method those of the one it implements or overrides,
     /// `want`, but for read-only arrays?
-    pub(super) fn same_params(&mut self, have: &[TyId], want: &[TyId]) -> bool {
+    pub(crate) fn same_params(&mut self, have: &[TyId], want: &[TyId]) -> bool {
         if have.len() != want.len() {
             return false;
         }
@@ -47,7 +47,7 @@ impl Ctx<'_> {
 
     /// The note for a method refused because it takes a `T[]` (`have`) where the one it
     /// implements or overrides takes a `readonly T[]` (`want`), which TypeScript allows.
-    pub(super) fn mutable_param_note(&mut self, have: &[TyId], want: &[TyId]) -> Option<String> {
+    pub(crate) fn mutable_param_note(&mut self, have: &[TyId], want: &[TyId]) -> Option<String> {
         let mut pairs = have.iter().zip(want);
         let (&h, &w) = pairs.find(|&(&h, &w)| self.arrays_widen(h, w))?;
         let (h, w) = (self.display(h), self.display(w));

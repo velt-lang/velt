@@ -554,7 +554,7 @@ impl FnCx<'_, '_> {
                     // Stored into the variable's site (`throws::fn_flows`).
                     let site =
                         (v.ty.as_ref()).and_then(|w| self.cx.site_in(w.span, t).or(Some(w.span)));
-                    self.stored_into(site, |s| s.expr_coerce(e, t, Want::Move))
+                    self.stored_into(site, |s| s.initial_value(e, t))
                 }
                 None => self.untyped_init(v, e, name),
             }),

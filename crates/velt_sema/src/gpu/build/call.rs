@@ -58,7 +58,7 @@ impl Builder<'_, '_> {
             _ if self.uses_bad(e) => Err(Reported),
             Callee::Indirect(_) => Err(self.refuse_with("calls a function value", e.span, |d| {
                 d.with_note(
-                    "which function it is must be known while compiling: call it by its name",
+                    "which function it is must be known while compiling: write it as a `function` and call that",
                 )
             })),
             Callee::Virtual { .. } | Callee::Dyn { .. } | Callee::ParamMethod { .. } => Err(self
@@ -90,6 +90,9 @@ impl Builder<'_, '_> {
         if let Some(k) = self.frames.iter().position(|f| f.def == d) {
             return Err(self.recursion(k, e.span));
         }
+        if let Some(v) = self.math_hook(d, args, e.span) {
+            return v.map(Made::Value);
+        }
         let type_args: Vec<TyId> = type_args.iter().map(|t| self.sub(*t)).collect();
         // The arrays are part of which copy of the function is called; the rest is passed.
         let (mut arrays, mut rest) = (vec![], vec![]);
@@ -119,6 +122,7 @@ impl Builder<'_, '_> {
             }
         };
         let args: Vec<Expr> = vals.into_iter().map(|v| v.e).collect();
+        self.touch_call(func, &args, e.span);
         let f = &self.program.funcs[func.0];
         Ok(match (f.writes, f.ret) {
             (false, Some(ty)) => Made::Value(Val {
@@ -208,6 +212,15 @@ impl Builder<'_, '_> {
     fn intrinsic(&mut self, i: Intrinsic, args: &[hir::Expr], e: &hir::Expr) -> R<Val> {
         use Intrinsic as I;
         let does = match i {
+            I::Sqrt | I::Floor | I::Ceil | I::Trunc | I::FAbs | I::Round
+                if self.plain_ty(e.ty) == Some(Ty::F32) =>
+            {
+                let [x] = args else {
+                    return Err(Reported);
+                };
+                let x = self.expr(x)?;
+                return self.rounding(i, x, e.span);
+            }
             I::Truthy => {
                 let [x] = args else {
                     return Err(Reported);

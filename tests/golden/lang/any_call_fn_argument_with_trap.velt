@@ -1,0 +1,86 @@
+// A function passed through `any` to a parameter of a function type, in a program with a `Proxy`
+// whose `get` trap may throw (#5901). What the function throws goes to the caller, or into the
+// promise it returns, as in a program without a proxy. The function made for the parameter's type
+// was taken for one that throws only what the trap throws, and `go` below read its result in
+// another way than it was returned.
+// Node twin: any_call_fn_argument_with_trap.mjs.
+
+const p = new Proxy({} as any, {
+  get: (o: any, k: any) => {
+    if (k === "bad") {
+      throw new RangeError("trap");
+    }
+    return 1;
+  },
+});
+
+function go(f: () => Promise<number>): Promise<number> {
+  return f();
+}
+
+class Host {
+  name = "host";
+  load(key: string, fetcher: (k: string) => Promise<string>): { key: string; done: Promise<string> } {
+    return { key, done: fetcher(this.name + key) };
+  }
+  each(xs: number[], f: (x: number, i: number) => void): number {
+    xs.forEach((x, i) => f(x, i));
+    return xs.length;
+  }
+  map(f: (n: number) => string): string {
+    try {
+      return f(4);
+    } catch (e) {
+      return `map caught ${(e as Error).message}`;
+    }
+  }
+}
+
+function hooks(o: { start: () => Promise<string>; end?: (n: number) => Promise<number> }): Promise<string> {
+  return o.start().then(async (s) => s + (o.end ? await o.end(2) : "-"));
+}
+
+async function main(): Promise<void> {
+  console.log(p.x);
+  console.log(await (go as any)(async () => 5));
+  console.log(await (go as any)(() => Promise.resolve(p.y + 1)));
+  try {
+    await (go as any)(async () => {
+      throw new TypeError("own");
+    });
+  } catch (e) {
+    console.log((e as Error).name, (e as Error).message);
+  }
+  try {
+    await (go as any)(async () => p.bad);
+  } catch (e) {
+    console.log((e as Error).name, (e as Error).message);
+  }
+
+  const host: any = new Host();
+  const r = host.load("k", async (k: string) => k + p.z);
+  console.log(r.key, await r.done);
+  console.log(await host.load("q", (k: string) => Promise.reject(new Error("no " + k))).done.catch((e: Error) => e.message));
+  let sum = 0;
+  console.log(host.each([1, 2, 3], (x: number, i: number) => {
+    sum += x * i;
+  }), sum);
+  try {
+    host.each([1, 2], (x: number) => {
+      if (x === 2) {
+        throw new Error("at " + x);
+      }
+    });
+  } catch (e) {
+    console.log("each", (e as Error).message);
+  }
+  console.log(host.map((n: number) => "n" + n));
+  console.log(host.map(() => {
+    throw new Error("f");
+  }));
+
+  const run: any = hooks;
+  console.log(await run({ start: async () => "s", end: async (n: number) => n * 2 }));
+  console.log(await run({ start: async () => "s" }));
+}
+main();
