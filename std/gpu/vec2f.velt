@@ -152,6 +152,19 @@ export struct Vec2f {
     return { x: this.x ** p.x, y: this.y ** p.y };
   }
 
+  /**
+   * The part with the number `i`: 0 is `x`. Outside the vector it is the nearest one, the first or
+   * the last, on the graphics card as well; `-1` is no way to the last.
+   */
+  component(i: number): f32 {
+    return i < 1 ? this.x : this.y;
+  }
+
+  /** This vector with `value` for the part `component(i)` gives. */
+  withComponent(i: number, value: f32): Vec2f {
+    return { x: i < 1 ? value : this.x, y: !(i < 1) ? value : this.y };
+  }
+
   /** Which parts are the same as those of `o`, or one number. */
   eq(o: Vec2f): Vec2b;
   eq(k: f32): Vec2b;

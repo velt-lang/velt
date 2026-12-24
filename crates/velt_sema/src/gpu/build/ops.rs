@@ -195,6 +195,7 @@ impl Builder<'_, '_> {
             Expr::Make(s, _) => Ty::Struct(*s),
             Expr::Field(_, s, k) => self.program.structs[s.0].fields[*k as usize].1,
             Expr::Select(xs) => self.expr_ty(&xs[1]),
+            Expr::Nth(xs) => number_of(self.expr_ty(&xs[0])),
             Expr::Builtin(f, xs) => match f {
                 Builtin::Equal | Builtin::Any | Builtin::All => Ty::Bool,
                 Builtin::Dot | Builtin::Length | Builtin::Distance => Ty::F32,
@@ -252,5 +253,14 @@ impl Builder<'_, '_> {
             }
             _ => self.plain_binary(op, a, b, span),
         }
+    }
+}
+
+/// What the parts of a vector are.
+pub(super) fn number_of(ty: Ty) -> Ty {
+    match ty {
+        Ty::Ints(_) => Ty::I32,
+        Ty::Bools(_) => Ty::Bool,
+        _ => Ty::F32,
     }
 }

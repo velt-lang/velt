@@ -1,0 +1,68 @@
+// A part of a vector of velt/gpu by its number: `v.component(i)`, and `v.withComponent(i, x)`, the
+// vector with another one there. A number outside the vector is the nearest part, on both sides.
+import { gpu, gpuBlock, gpuCode, index, vec2i, vec3f, vec3i, vec4f, vec4i } from "velt/gpu";
+import type { Vec3f, Vec4f, Vec4i } from "velt/gpu";
+import { show } from "./_gpu_shown";
+
+/** What each read may be, where nothing is known of the number. */
+function around(v: Vec4f, i: i32, k: u32): f32 {
+  return v.component(i) + v.component(k) * 10 + v.component(i + 1) * 100;
+}
+
+/** Changes a number of the array and gives the old one. */
+function next(xs: f32[], i: u32): f32 {
+  const x = xs[i];
+  xs[i] = x + 1;
+  return x;
+}
+
+@gpu
+function parts(xs: f32[], v: Vec4f, w: Vec4i, k: i32, @index i: u32): void {
+  let sum = around(v, k, i);
+  // Known to be there: nothing is asked.
+  for (let j: u32 = 0; j < 4; j++) {
+    sum += v.component(j) * (w.component(3 - 1) as f32);
+  }
+  for (let j = 0; j < 3; j++) {
+    sum += v.xyz.component(j);
+  }
+  sum += v.component(i % 4) + v.component(i & 3) + v.component(9) + v.component(-1);
+  // One after the other: a loop fills a vector.
+  let made = vec3f(0);
+  for (let j: i32 = 0; j < 3; j++) {
+    made = made.withComponent(j, v.component(j + 1) * 2);
+  }
+  made = made.withComponent(k, next(xs, i)).withComponent(1, next(xs, i));
+  const p = w.withComponent(i, 7).withComponent(2, k);
+  xs[i] = sum + made.dot(vec3f(1, 100, 10000)) + (p.component(k) as f32);
+}
+
+const v = vec4f(1, 2, 3, 4);
+console.log([-9, -1, 0, 1, 2, 3, 4, 99].map((i) => v.component(i)));
+console.log(
+  [-1, 0, 1, 2, 3].map((i) => vec3f(1, 2, 3).component(i)),
+  vec2i(5, 6).component(1),
+  vec2i(5, 6).component(2),
+);
+console.log(
+  v.withComponent(0, 9),
+  v.withComponent(2, 9),
+  v.withComponent(3, 9),
+  v.withComponent(-5, 9),
+  v.withComponent(50, 9),
+);
+console.log(
+  vec3i(1, 2, 3).withComponent(1, 9),
+  vec2i(1, 2).withComponent(0, 9),
+  vec2i(1, 2).withComponent(1, 9),
+);
+const xs: f32[] = [0.5, 1.5, 2.5, 3.5, 4.5, 5.5];
+for (let i: u32 = 0; i < 6; i++) {
+  parts(xs, v, vec4i(4, 3, 2, 1), i as i32 - 2, i);
+}
+console.log(xs);
+const code = gpuCode(parts);
+show(code);
+const { fields, ...block } = gpuBlock(code.params.filter((p) => p.kind == "value" && !p.index));
+const values = fields.map((f) => f.value);
+console.log(JSON.stringify({ block: code.name, variable: "gpu_block", ...block, fields: values }));

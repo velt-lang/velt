@@ -570,6 +570,7 @@ impl<'c, 'm> Builder<'c, 'm> {
             Expr::Binary(_, a, b) => self.stays(a) && self.stays(b),
             Expr::Field(x, ..) => self.stays(x),
             Expr::Select(xs) => xs.iter().all(|x| self.stays(x)),
+            Expr::Nth(xs) => xs.iter().all(|x| self.stays(x)),
             // Nothing writes to a texture that is read.
             Expr::Builtin(_, xs)
             | Expr::Make(_, xs)

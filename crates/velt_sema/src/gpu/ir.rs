@@ -222,6 +222,8 @@ pub(crate) enum Expr {
     Vec(u8, Vec<Expr>),
     /// So many parts of a vector from this one on, or one number of a vector in memory.
     Part(Box<Expr>, u8, u8),
+    /// The part of a vector with this number, which it has.
+    Nth(Box<[Expr; 2]>),
     /// [`Expr::Vec`] of `I32`s.
     Ints(u8, Vec<Expr>),
     /// The same of `Bool`s.
@@ -261,6 +263,7 @@ impl Expr {
             | Expr::Field(x, ..) => x.has_call(),
             Expr::Binary(_, a, b) => a.has_call() || b.has_call(),
             Expr::Select(xs) => xs.iter().any(Expr::has_call),
+            Expr::Nth(xs) => xs.iter().any(Expr::has_call),
             Expr::Builtin(_, xs)
             | Expr::Make(_, xs)
             | Expr::Vec(_, xs)
@@ -302,6 +305,7 @@ impl Expr {
             | Expr::Field(x, ..) => x.is_constant(),
             Expr::Binary(_, a, b) => a.is_constant() && b.is_constant(),
             Expr::Select(xs) => xs.iter().all(Expr::is_constant),
+            Expr::Nth(xs) => xs.iter().all(Expr::is_constant),
             Expr::Builtin(_, xs)
             | Expr::Make(_, xs)
             | Expr::Vec(_, xs)
@@ -535,6 +539,7 @@ pub(crate) fn visit_expr(e: &Expr, v: &mut dyn Visit) {
             visit_expr(b, v);
         }
         Expr::Select(xs) => xs.iter().for_each(|x| visit_expr(x, v)),
+        Expr::Nth(xs) => xs.iter().for_each(|x| visit_expr(x, v)),
         Expr::Builtin(_, xs)
         | Expr::Make(_, xs)
         | Expr::Vec(_, xs)
