@@ -11,6 +11,7 @@ pub(super) use super::numbering::Numbered;
 use super::record::{self, Said, Say};
 use super::rt::Rt;
 use super::whole::Whole;
+use super::work::{work_def, work_target};
 use super::{ice, Cx, Work};
 use crate::vir::Ty;
 use crate::vir::{self, AggLayout, ExternFn, ExternId, FuncId, Function, StaticData, StaticId};
@@ -702,70 +703,6 @@ impl<'h> Cx<'h> {
         });
         self.str_objects.insert(s.to_string(), id);
         id
-    }
-}
-
-/// The function `work` builds an instance (or a part) of.
-/// The function and type arguments `work` builds code for.
-pub(super) fn work_target(work: &mut Work) -> Option<(&mut DefId, &mut Vec<TyId>)> {
-    match work {
-        Work::Checked(w)
-        | Work::Read(w)
-        | Work::ReadOwn(w)
-        | Work::ByMode(w)
-        | Work::Deferred(w) => work_target(w),
-        Work::Fn(d, a)
-        | Work::Thunk(_, d, a)
-        | Work::EnvDrop(d, a)
-        | Work::EnvDropFrame(d, a)
-        | Work::EnvClone(d, a)
-        | Work::EnvTrace(d, a)
-        | Work::EnvTransfer(d, a)
-        | Work::Tracked(d, a, _)
-        | Work::Frozen(d, a, _, _, _)
-        | Work::Poll(d, a)
-        | Work::AsyncDrop(d, a)
-        | Work::AsyncCloseStart(d, a)
-        | Work::GenThrow(d, a)
-        | Work::GenReturn(d, a)
-        | Work::GenError(d, a)
-        | Work::ValuePoll(d, a)
-        | Work::ValueDrop(d, a)
-        | Work::GenNew(d, a)
-        | Work::GenFree(d, a)
-        | Work::GenTrace(d, a) => Some((d, a)),
-        _ => None,
-    }
-}
-
-pub(super) fn work_def(work: &Work) -> Option<DefId> {
-    match work {
-        Work::Checked(w)
-        | Work::Read(w)
-        | Work::ReadOwn(w)
-        | Work::ByMode(w)
-        | Work::Deferred(w) => work_def(w),
-        Work::Fn(d, _)
-        | Work::Thunk(_, d, _)
-        | Work::EnvDrop(d, _)
-        | Work::EnvDropFrame(d, _)
-        | Work::EnvClone(d, _)
-        | Work::EnvTrace(d, _)
-        | Work::EnvTransfer(d, _)
-        | Work::Tracked(d, _, _)
-        | Work::Frozen(d, _, _, _, _)
-        | Work::Poll(d, _)
-        | Work::AsyncDrop(d, _)
-        | Work::AsyncCloseStart(d, _)
-        | Work::GenThrow(d, _)
-        | Work::GenReturn(d, _)
-        | Work::GenError(d, _)
-        | Work::ValuePoll(d, _)
-        | Work::ValueDrop(d, _)
-        | Work::GenNew(d, _)
-        | Work::GenFree(d, _)
-        | Work::GenTrace(d, _) => Some(*d),
-        _ => None,
     }
 }
 
