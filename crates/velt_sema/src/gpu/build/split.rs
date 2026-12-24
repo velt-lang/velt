@@ -433,17 +433,23 @@ impl Builder<'_, '_> {
         })
     }
 
-    /// The variable of a loop, of a type no graphics card has, that is part of `e`.
+    /// The variable of a loop, of a type no graphics card has, that `e` calculates with: `i` in
+    /// `xs[i] * 2` only says which element.
     fn wide_used(&self, e: &hir::Expr) -> Option<LocalId> {
-        struct Uses<'s, 'c, 'm>(&'s Builder<'c, 'm>, Option<LocalId>);
-        impl crate::visit_ref::Visit for Uses<'_, '_, '_> {
-            fn local(&mut self, l: LocalId) {
-                self.1 = self.1.or(Some(l).filter(|l| self.0.wide_var(*l).is_some()));
+        let mut indices: Vec<Span> = vec![];
+        crate::visit_ref::exprs_in(e, &mut |e| {
+            if let H::Index { index, .. } = &e.kind {
+                crate::visit_ref::exprs_in(index, &mut |i| indices.push(i.span));
             }
-        }
-        let mut uses = Uses(self, None);
-        crate::visit_ref::expr(e, &mut uses);
-        uses.1
+        });
+        let mut used = None;
+        crate::visit_ref::exprs_in(e, &mut |e| match &e.kind {
+            H::Local(l, _) if used.is_none() && !indices.contains(&e.span) => {
+                used = self.wide_var(*l).map(|_| *l);
+            }
+            _ => {}
+        });
+        used
     }
 
     pub(super) fn uses_wide_run(&self, e: &hir::Expr) -> bool {

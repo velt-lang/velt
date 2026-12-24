@@ -1,0 +1,42 @@
+// A library lends C the elements of a `T[]` for its own type parameter `T` (velt/ffi's `lendArray`);
+// what `T` is gets checked where the program chooses it, and the error is the program's.
+import { filled, GpuArray } from "buffers";
+
+struct Vec3 {
+  x: f32;
+  y: f32;
+  z: f32;
+}
+
+struct Particle {
+  at: Vec3;
+  id: u32;
+}
+
+struct Named {
+  at: Vec3;
+  name: string;
+}
+
+struct Lamp {
+  on: bool;
+}
+
+struct Maybe {
+  x: f32;
+  y?: f32;
+}
+
+function main() {
+  const good = new GpuArray<Particle>();
+  good.write([{ at: { x: 1, y: 2, z: 3 }, id: 1 }]);
+  const alsoGood = filled([1, 2] as f32[]);
+  const names = new GpuArray<Named>();
+  names.write([]);
+  const lamps: Lamp[] = [{ on: true }];
+  filled(lamps);
+  const maybe = filled([{ x: 1 }] as Maybe[]);
+  const texts = new GpuArray<string>();
+  texts.read([]);
+  console.log(good, alsoGood, names, maybe, texts);
+}

@@ -35,6 +35,7 @@ static TRIAL_LOCALS: AtomicU64 = AtomicU64::new(0);
 static PART_IMPL_STEPS: AtomicU64 = AtomicU64::new(0);
 static MATCH_STEPS: AtomicU64 = AtomicU64::new(0);
 static GUARD_FLOW_STEPS: AtomicU64 = AtomicU64::new(0);
+static TYPE_SPELLING: AtomicU64 = AtomicU64::new(0);
 
 /// Adds `n` to `counter`.
 fn add(counter: &AtomicU64, n: u64) {
@@ -142,6 +143,11 @@ pub(crate) fn add_guard_flow_steps(n: u64) {
     add(&GUARD_FLOW_STEPS, n);
 }
 
+/// Adds `n` parts of types written in a canonical spelling (`canon_key`).
+pub(crate) fn add_type_spelling(n: u64) {
+    add(&TYPE_SPELLING, n);
+}
+
 /// The work of these kinds done in this process so far (checks run at the same time may lose
 /// counts). A deterministic cost measure, like [`crate::InstantiationWork`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -191,6 +197,8 @@ pub struct CheckWork {
     /// Expressions, names and scopes looked at to find the type guards that the errors of a check
     /// ask for (`body::asked_guards`).
     pub guard_flow_steps: u64,
+    /// Parts of types written in the spellings that unions order their members by (`canon_key`).
+    pub type_spelling: u64,
 }
 
 /// See [`CheckWork`].
@@ -214,6 +222,7 @@ pub fn check_work() -> CheckWork {
         part_impl_steps: PART_IMPL_STEPS.load(Ordering::Relaxed),
         match_steps: MATCH_STEPS.load(Ordering::Relaxed),
         guard_flow_steps: GUARD_FLOW_STEPS.load(Ordering::Relaxed),
+        type_spelling: TYPE_SPELLING.load(Ordering::Relaxed),
     }
 }
 

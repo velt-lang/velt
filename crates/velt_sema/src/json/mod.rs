@@ -79,6 +79,9 @@ pub(crate) enum PtrUse {
     /// Read or written through a pointer (`Ptr.read<S>`, `Ptr.write<S>`): what it is
     /// instantiated with must be a type whose layout is C's (`Ctx::c_memory_refused`).
     Memory,
+    /// The elements of an array whose bytes C reads or writes (`lendArray`): numbers, or structs
+    /// of them (`Ctx::c_bytes_refused`).
+    Bytes,
 }
 
 /// What a body constructs: the type, its arguments, the span and the guard bits, resolved by
@@ -546,6 +549,7 @@ fn no_ptr(cx: &mut Ctx, t: TyId, span: Span, how: PtrUse) -> bool {
     let what = match how {
         PtrUse::Pointee => return cx.check_instance_pointee(t, span),
         PtrUse::Memory => return cx.c_memory_refused(t, span),
+        PtrUse::Bytes => return cx.c_bytes_refused(t, span),
         PtrUse::ToDyn if cx.ptr_in_dynamic(t) => "converted to `any`",
         PtrUse::FromDyn if cx.ptr_in_view(t) => "converted from `any`",
         PtrUse::ToText if cx.ptr_or_element(t) => "converted to text",
@@ -610,5 +614,6 @@ crate::units::codec::enums! {
         2 => FromDyn,
         3 => Pointee,
         4 => Memory,
+        5 => Bytes,
     }
 }

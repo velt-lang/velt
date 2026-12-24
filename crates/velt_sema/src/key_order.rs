@@ -22,6 +22,7 @@
 //! sources' orders (merged with its other literals'), or is per-object when a source's type is;
 //! lowering then builds each such object's word from its sources' words at run time.
 
+pub use crate::extra_keys::claimable;
 use crate::hir::DefId;
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -479,24 +480,6 @@ pub enum PlanPart<'p> {
         parts: usize,
         indices: &'p [u32],
     },
-}
-
-/// The fields, of the `n` of a spread literal with the parts `kept` (`SpreadLit::kept`), that a key
-/// some source keeps may be the value of: those the source's type lacks, given no value after it.
-pub fn claimable(kept: &[u32], n: u32) -> Vec<u32> {
-    let mut claimed: Vec<u32> = vec![];
-    for p in plan_parts(kept) {
-        match p {
-            PlanPart::Source { pairs, .. } => {
-                claimed.extend((0..n).filter(|i| pairs.iter().all(|p| p[0] != *i)));
-            }
-            PlanPart::Key(i) => claimed.retain(|c| *c != i),
-            PlanPart::Proxy { .. } => {}
-        }
-    }
-    claimed.sort_unstable();
-    claimed.dedup();
-    claimed
 }
 
 /// The parts of `plan` (after [`SPREAD_PLAN`]); a malformed rest ends them.

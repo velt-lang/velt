@@ -7,6 +7,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::Span;
 
 use super::fnv::Fnv128;
+use super::model_adt::{is_std_set, literal_getters, std_private_field};
 use super::quote::json_quote;
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
@@ -542,55 +543,6 @@ impl Builder {
             _ => m.kind = "opaque",
         }
     }
-}
-
-/// The first private field std type `d` declares (its state: a runtime handle, a collection's
-/// storage), if any.
-fn std_private_field(cx: &Ctx, d: DefId) -> Option<String> {
-    let a = cx.adt(d)?;
-    (a.fields.iter())
-        .find(|f| {
-            f.private_to.is_some_and(|o| cx.keeps_handles(o))
-                && !cx.plain_private(f.private_to, &f.name)
-        })
-        .map(|f| f.name.clone())
-}
-
-/// Is `d` std's `Set` (velt/collections; a class whose field 0 is the `Map` of its items)?
-fn is_std_set(cx: &Ctx, d: DefId) -> bool {
-    cx.adt(d).is_some_and(|a| {
-        cx.scopes[a.module].is_std
-            && a.qual_name.ends_with("::Set")
-            && a.fields.first().is_some_and(|f| f.name == "items")
-    })
-}
-
-/// The getters of object literal type `d` (`get k() { … }`, held as a function in field `k`),
-/// with what each returns (as `crate::any`'s `literal_accessors` finds them).
-fn literal_getters(cx: &mut Ctx, d: DefId) -> Vec<(String, TyId)> {
-    let Some(a) = cx.adt(d) else {
-        return vec![];
-    };
-    let n = a.generics.names.len() as u32;
-    let fields: Vec<(String, TyId)> = a.fields.iter().map(|f| (f.name.clone(), f.ty)).collect();
-    let own: Vec<TyId> = (0..n).map(|k| cx.ty.intern(TyKind::Param(k))).collect();
-    let owner = cx.ty.intern(TyKind::Adt(d, own));
-    let Some(iface) = cx.impls.iter().find(|i| i.ty == owner).map(|i| i.iface) else {
-        return vec![];
-    };
-    let Some(i) = cx.iface(iface) else {
-        return vec![];
-    };
-    let mut out = vec![];
-    for m in i.methods.iter().filter(|m| m.is_getter) {
-        let held = fields.iter().find(|(f, _)| *f == m.name).map(|(_, t)| *t);
-        if let Some(t) = held {
-            if matches!(cx.ty.kind(t), TyKind::FnPtr { .. }) && t != m.ret {
-                out.push((m.name.clone(), m.ret));
-            }
-        }
-    }
-    out
 }
 
 /// The classes of the program that extend class `d<args>`, directly or not, in definition
