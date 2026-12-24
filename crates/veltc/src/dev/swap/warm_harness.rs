@@ -85,8 +85,8 @@ pub(super) fn mutate(src: &str, rng: &mut Rng) -> Option<String> {
             let n: u64 = text[s..e].parse().ok()?;
             let new = match rng.below(3) {
                 0 => (n % 9 + 1 + n / 10 * 10).to_string(),
-                1 => (n + 1).to_string(),
-                _ => (n * 10 + 7).to_string(),
+                1 => n.checked_add(1)?.to_string(),
+                _ => n.checked_mul(10)?.checked_add(7)?.to_string(),
             };
             (s, e, new)
         }
