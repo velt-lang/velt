@@ -566,8 +566,12 @@ impl FnLower<'_, '_> {
             data,
             desc,
             |lw, obj, pty, r| {
-                let k = lw.copy_to_temp(key.clone(), Ty::Ptr);
-                lw.proxy_get_direct((obj, pty, r), ProxyKey::Str(k), out.clone());
+                let any = lw.cx.any_ty();
+                let args = [Operand::Copy(Place::local(obj)), key.clone(), out.clone()];
+                if !r.throws.is_some_and(|e| lw.proxy_get_try(e, args, any)) {
+                    let k = lw.copy_to_temp(key.clone(), Ty::Ptr);
+                    lw.proxy_get_direct((obj, pty, r), ProxyKey::Str(k), out.clone());
+                }
             },
         );
         let args = vec![data.clone(), key.clone(), out.clone()];
