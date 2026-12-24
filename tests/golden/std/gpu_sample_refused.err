@@ -1,0 +1,39 @@
+gpu_sample_refused.velt:22:5: error: this reads a texture with `sample` under a condition that may differ between two pixels: this can't run on the graphics card
+  = note: the graphics card takes the level from four pixels beside each other, which all have to come here: read the texture before the condition, or write `sampleLevel` with a level; a condition of constants and of structs the marked function takes is the same for every pixel
+  = note: `by_place` is marked `@gpu`
+
+gpu_sample_refused.velt:30:3: error: this reads a texture with `sample` under a condition that may differ between two pixels: this can't run on the graphics card
+  gpu_sample_refused.velt:12:3: read here
+  = note: the graphics card takes the level from four pixels beside each other, which all have to come here: read the texture before the condition, or write `sampleLevel` with a level; a condition of constants and of structs the marked function takes is the same for every pixel
+  = note: `by_number` is marked `@gpu`
+
+gpu_sample_refused.velt:41:3: error: this reads a texture with `sample` under a condition that may differ between two pixels: this can't run on the graphics card
+  = note: the graphics card takes the level from four pixels beside each other, which all have to come here: read the texture before the condition, or write `sampleLevel` with a level; a condition of constants and of structs the marked function takes is the same for every pixel
+  = note: `behind_a_return` is marked `@gpu`
+
+gpu_sample_refused.velt:51:27: error: this reads a texture with `sample` under a condition that may differ between two pixels: this can't run on the graphics card
+  gpu_sample_refused.velt:12:3: read here
+  = note: the graphics card takes the level from four pixels beside each other, which all have to come here: read the texture before the condition, or write `sampleLevel` with a level; a condition of constants and of structs the marked function takes is the same for every pixel
+  = note: `by_what_was_read` is marked `@gpu`
+
+gpu_sample_refused.velt:59:25: error: this reads a texture with `sample` under a condition that may differ between two pixels: this can't run on the graphics card
+  = note: the graphics card takes the level from four pixels beside each other, which all have to come here: read the texture before the condition, or write `sampleLevel` with a level; a condition of constants and of structs the marked function takes is the same for every pixel
+  = note: `in_a_loop` is marked `@gpu`
+
+gpu_sample_refused.velt:69:3: error: this reads a texture with `sample` under a condition that may differ between two pixels: this can't run on the graphics card
+  gpu_sample_refused.velt:12:3: read here
+  = note: the graphics card takes the level from four pixels beside each other, which all have to come here: read the texture before the condition, or write `sampleLevel` with a level; a condition of constants and of structs the marked function takes is the same for every pixel
+  = note: `of_an_array` is marked `@gpu`
+
+gpu_sample_refused.velt:75:5: error: this reads a texture with `sample`, in a loop whose turns are the runs: this can't run on the graphics card
+  gpu_sample_refused.velt:12:3: read here
+  = note: the graphics card takes the level from the pixels beside the one it colours, which only a function for pixels has: write `sampleLevel` with a level
+  = note: `in_runs` is marked `@gpu`
+
+gpu_sample_refused.velt:81:3: error: this reads a texture with `sample`, in a function that numbers its runs with `@index`: this can't run on the graphics card
+  = note: the graphics card takes the level from the pixels beside the one it colours, which only a function for pixels has: write `sampleLevel` with a level
+  = note: `numbered` is marked `@gpu`
+
+gpu_sample_refused.velt:88:7: error: this reads a texture with `sample`, in a loop whose turns are the runs: this can't run on the graphics card
+  = note: the graphics card takes the level from the pixels beside the one it colours, which only a function for pixels has: write `sampleLevel` with a level
+  = note: `over_pixels` is marked `@gpu`
