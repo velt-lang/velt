@@ -49,9 +49,6 @@ use crate::hir::{DefId, TyId, TyKind};
 /// (std/lang/hooks/any_ops.velt, #4233).
 pub const ANY_BIGINT: &str = "anyBigint";
 pub use collections::ANY_COLLECTIONS;
-pub use own_json::OWN_TO_JSON;
-pub(crate) use own_json::{own_json_used, OWN_JSON_MODULE};
-use std_uses::note_std_uses;
 
 /// The live set of one check.
 #[derive(Clone, Default)]
@@ -243,8 +240,6 @@ struct Walk {
     module_state: bool,
     /// Calls of `hookCall`'s stubs not bound yet, `(caller, stub)` (`hook_stubs.rs`).
     stub_calls: Vec<(DefId, DefId)>,
-    /// The definition walked is the program's, not std's.
-    program: bool,
     /// The names of its `noteStdUse(name)` calls.
     std_noted: Vec<String>,
     /// Its definitions with an `if (stdUsed(name) …)` block it left out, not noted when walked.
@@ -408,10 +403,8 @@ fn walk_set(cx: &mut Ctx) {
         let todo = std::mem::take(&mut cx.lazy.live.todo);
         if todo.is_empty() {
             // The roots, and what the live types, interfaces and kinds open.
-            let seeded = cx.lazy.live.seeded;
-            if seeded < cx.info.len() {
+            if cx.lazy.live.seeded < cx.info.len() {
                 seed(cx);
-                own_json::own_json_root(cx, seeded);
             }
             roots::of_live_types(cx);
             assumed_live(cx);
@@ -462,6 +455,31 @@ fn walk_set(cx: &mut Ctx) {
     }
     // Not checked: a hook waiting, or a definition with no code yet. Walked once it has.
     cx.lazy.live.todo.extend(pending);
+}
+
+/// Record the `noteStdUse` names a walk found, and the definitions whose `if (stdUsed(name) …)`
+/// blocks it left out: such a definition is walked again, whole, once live code notes its name
+/// (lowering compiles the block only then, `velt_vir` `std_used`; what lowering notes is in code
+/// it builds, which is live, so it never compiles a block this left out).
+fn note_std_uses(cx: &mut Ctx, noted: Vec<String>, guarded: Vec<(String, DefId)>) {
+    let live = &mut cx.lazy.live;
+    let mut new = false;
+    for n in noted {
+        new |= live.std_noted.insert(n);
+    }
+    live.std_guarded.extend(guarded);
+    if new
+        || live
+            .std_guarded
+            .iter()
+            .any(|(n, _)| live.std_noted.contains(n))
+    {
+        let (now, still): (Vec<_>, Vec<_>) = std::mem::take(&mut live.std_guarded)
+            .into_iter()
+            .partition(|(n, _)| live.std_noted.contains(n));
+        live.std_guarded = still;
+        live.todo.extend(now.into_iter().map(|(_, d)| d));
+    }
 }
 
 /// The definitions [`assume`]d that exist by now live: a class with its methods. Each is found by
@@ -740,12 +758,6 @@ pub(super) fn loaded_for(cx: &Ctx, m: DefId, owner: Option<DefId>) -> bool {
 
 #[path = "live_again.rs"]
 mod again;
-#[path = "live_own_json.rs"]
-mod own_json;
-
-#[path = "live_std_uses.rs"]
-mod std_uses;
-
 #[path = "live_collections.rs"]
 mod collections;
 #[path = "live_constructs.rs"]
