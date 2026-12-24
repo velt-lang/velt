@@ -33,7 +33,7 @@ import {
   proxyKey,
   reflectTarget,
 } from "velt/lang/proxy/keys";
-import { accessorOf, accessorOn, mayHaveAccessor, receivingObject } from "velt/lang/proxy/receiver";
+import { accessorOf, accessorOn, mayHaveAccessor } from "velt/lang/proxy/receiver";
 import { Proxy } from "velt/lang/proxy";
 
 // Doc comments adapted from TypeScript's lib.*.d.ts (Apache-2.0, © Microsoft); see NOTICE.
@@ -47,14 +47,11 @@ export class Reflect {
         return target[PROXY_GET](key, receiver);
       }
       // A getter runs with `this` = the receiver; any other property is the target's.
-      if (mayHaveAccessor(target, key, false)) {
-        const self = receivingObject(receiver);
-        if (self !== target) {
-          const getter = accessorOf(target, key, false);
-          if (typeof getter === "function") {
-            // (Shared here: given away, it would be shared for every read.)
-            return getter(share(self));
-          }
+      if (mayHaveAccessor(target, key, false) && receiver !== target) {
+        const getter = accessorOf(target, key, false);
+        if (typeof getter === "function") {
+          // (Shared here: given away, it would be shared for every read.)
+          return getter(share(receiver));
         }
       }
     }
@@ -103,22 +100,19 @@ export class Reflect {
       return target[PROXY_SET](key, value, receiver != null ? receiver : self);
     }
     if (receiver != null) {
-      if (mayHaveAccessor(target, key, true)) {
-        const self = receivingObject(receiver);
-        const setter = accessorOf(target, key, true);
-        if (typeof setter === "function" && self !== target) {
-          setter(share(self), value);
+      if (mayHaveAccessor(target, key, true) && receiver !== target) {
+        const setter = accessorOf(target, share(key), true);
+        if (typeof setter === "function") {
+          setter(share(receiver), value);
           return true;
         }
-        if (setter !== undefined) {
-          return Reflect.set(target, key, value);
+        if (setter === null) {
+          return anyTrySet<bool, any>(target, plainKey(share(key)), value);
         }
       }
       // One with only a getter.
-      if (mayHaveAccessor(target, key, false) && receivingObject(receiver) !== target) {
-        if (accessorOf(target, key, false) !== undefined) {
-          return false;
-        }
+      if (receiver !== target && accessorOn(target, share(key))) {
+        return false;
       }
     }
     if (receiver != null) {
@@ -130,10 +124,10 @@ export class Reflect {
         }
       } else if (receiver !== target) {
         // The property is written on the receiver, unless that has it as an accessor of its own.
-        if (accessorOn(receiver, key)) {
+        if (accessorOn(receiver, share(key))) {
           return false;
         }
-        return Reflect.set(receiver, key, value);
+        return Reflect.set(receiver, share(key), value);
       }
     }
     if (Array.isArray(target) && (typeof key === "string" || typeof key === "number")) {

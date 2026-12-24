@@ -480,6 +480,9 @@ impl FnLower<'_, '_> {
         let new = self.cx.facts.proxy_new.get();
         super::record::asked("proxy_new", || ().say(), || new.say());
         if self.cx.boxing.proxies_anywhere.get() || new {
+            self.push_scope(ScopeKind::Block);
+            self.view_to_iface((data, desc, out), ty, member);
+            self.scopes.pop();
             self.proxy_to_iface(data, desc, &dest, ty, &sources);
         }
         // Many types that differ only in their tables share the code that takes one: with a copy
@@ -573,6 +576,56 @@ impl FnLower<'_, '_> {
             Const::Bool(true),
             Ty::Bool,
         )));
+    }
+
+    /// In a program that makes proxies: an `any` holding a view (any_view.rs), as the receiver a
+    /// getter reached through one gets, converts as the object it views.
+    fn view_to_iface(
+        &mut self,
+        (data, desc, out): (vir::Local, vir::Local, vir::Local),
+        ty: TyId,
+        member: bool,
+    ) {
+        let d = Operand::Copy(Place::local(desc));
+        let pt = self.proxy_table();
+        let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, d.clone(), pt));
+        let (proxy, view, no) = (self.new_block(), self.new_block(), self.new_block());
+        self.branch(is, proxy, no);
+        self.switch_to(proxy);
+        let (pd, _) = self.proxy_def();
+        let obj = Place::local(data);
+        let is = self.proxy_is_view(pd, &obj);
+        self.branch(is, view, no);
+        self.switch_to(view);
+        let held = self.proxy_view_target(pd, &obj);
+        let part = |i| Operand::Copy(proj(&held, vir::Proj::Field(i)));
+        let g = match member {
+            true => Glue::AnyIfaceMember,
+            false => Glue::AnyIface,
+        };
+        let args = vec![part(0), part(1), Operand::Copy(Place::local(out))];
+        let fits = self.call_glue(g, ty, args);
+        let (took, left) = (self.new_block(), self.new_block());
+        self.branch(fits, took, left);
+        let any = self.cx.any_ty();
+        // The view is taken with a match, else the caller's.
+        self.switch_to(took);
+        let avt = self.cx.ty(any);
+        let own = Operand::Copy(obj);
+        let own = self.build_agg(any, vec![own, d]);
+        let own = Place::local(self.copy_to_temp(own, avt));
+        self.drop_glue(own, any);
+        self.terminate(Terminator::Return(Operand::Const(
+            Const::Bool(true),
+            Ty::Bool,
+        )));
+        self.switch_to(left);
+        self.drop_glue(held.clone(), any);
+        self.terminate(Terminator::Return(Operand::Const(
+            Const::Bool(false),
+            Ty::Bool,
+        )));
+        self.switch_to(no);
     }
 
     /// In a program that makes proxies: an `any` holding a `Proxy` object (`desc` is the
