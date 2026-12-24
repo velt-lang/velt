@@ -388,9 +388,7 @@ describe("the WebSocket protocol against a peer by hand", () => {
         // The server closed before it had all of the last one.
       }
     }
-    expect(await timeout(ended.receive(), 20000)).toBe(
-      "EILSEQ WebSocket protocol error: message too long",
-    );
+    expect(await timeout(ended.receive(), 20000)).toBe("1009 message too long");
     c.close();
   });
 
