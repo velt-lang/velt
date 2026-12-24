@@ -1,0 +1,27 @@
+// A record cast to an object type through `unknown` where no view of it works: a value the record
+// can't hold, a field whose object would be converted at each read, an object the program spreads.
+// The cast copies the entries, so a write the record would not see is an error (#6114).
+type Flags = { p: number; s?: number };
+const r: Record<string, string | number> = { p: 1 };
+const o = r as unknown as Flags;
+o.s = undefined;
+const clear = () => {
+  o.p = 2;
+};
+clear();
+
+type Part = { a: { n: number }; k: number };
+const u: Record<string, unknown> = { a: { n: 1 }, k: 1 };
+const part = u as unknown as Part;
+part.k++;
+
+type Point = { x: number };
+const q: Record<string, number> = { x: 1, y: 2 };
+const point = q as unknown as Point;
+point.x = 3;
+console.log({ ...point });
+
+// Only read: no error.
+type Size = { w: number };
+const size = q as unknown as Size;
+console.log(size.w, { ...size });

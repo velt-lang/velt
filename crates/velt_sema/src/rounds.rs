@@ -159,6 +159,7 @@ pub(crate) fn run<'m>(
         // its own errors.
         if error_count(&cx) == 0 {
             cx.upcast_writes();
+            cx.report_record_copies();
         }
         // What these passes and the rounds reported, as after the first check.
         let doubted = "round: doubted throws variables";

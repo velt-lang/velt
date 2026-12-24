@@ -25,6 +25,8 @@
 //! Any other field of another type would be converted at each read, so a write into it would
 //! go to a value nothing else holds.
 //!
+//! The fields of a view of a record are its entries (`crate::record_cast_views`).
+//!
 //! **The writes.** A write to a field of the same type works as in a program without views. A
 //! write to one of the others must store a value of the object's own field's type
 //! ([`Ctx::takes_write`]): `c.x = v`, or an interface's or a bound's setter. A write through a
@@ -78,7 +80,7 @@ struct Uses {
 }
 
 /// How a field of a view's type fits the object's field of that name (module docs).
-enum Fit {
+pub(crate) enum Fit {
     /// One type: every write works as without views.
     Same,
     /// A type whose writes are checked (the two types, where both are object types).
@@ -137,8 +139,9 @@ impl Ctx<'_> {
             }
             pairs.extend(self.element_pairs(&sources));
         }
+        pairs.extend(self.record_casts());
         pairs.extend(self.generic_cast_views());
-        pairs.retain(|&(s, _)| !self.declared_by_std(s));
+        pairs.retain(|&(s, _)| self.view_record(s).is_some() || !self.declared_by_std(s));
         if pairs.is_empty() {
             return (vec![], true);
         }
@@ -156,7 +159,8 @@ impl Ctx<'_> {
                 continue;
             }
             let mut seen = FxHashSet::default();
-            if (self.view_object(s) || self.literal_struct(s) || self.view_class(s))
+            let record = self.view_record(s).is_some();
+            if (record || self.view_object(s) || self.literal_struct(s) || self.view_class(s))
                 && self.view_object(t)
                 && !self.may_hold_frozen(s)
                 && !self.may_hold_frozen(t)
@@ -205,8 +209,10 @@ impl Ctx<'_> {
         };
         let names: Vec<&str> = fits.iter().map(|f| f.0.as_str()).collect();
         // A spread lists the type's fields, where Node lists the object's own keys.
-        let more = (self.view_fields(from))
-            .is_some_and(|fs| fs.iter().any(|f| !names.contains(&f.0.as_str())));
+        let record = self.view_record(from);
+        let more = record.is_some()
+            || (self.view_fields(from))
+                .is_some_and(|fs| fs.iter().any(|f| !names.contains(&f.0.as_str())));
         if more && self.spread_at(to) {
             return false;
         }
@@ -241,11 +247,17 @@ impl Ctx<'_> {
                         .is_some_and(|fs| fs.iter().all(|f| names.contains(&f.0.as_str()))),
                 };
                 let never = matches!(fit, Fit::Unwritten(_) | Fit::Read);
-                if here && (never || !w.value.is_some_and(|v| self.takes_write(*have, v))) {
+                let takes = w.value.is_some_and(|v| match record {
+                    Some(of) => self.record_holds(of, v, w.delete),
+                    None => self.takes_write(*have, v),
+                });
+                if here && (never || !takes) {
                     return false;
                 }
             }
-            if uses.dynamic.iter().any(|n| hit(n))
+            // A record takes what is written through `any` by its own check.
+            if record.is_none()
+                && uses.dynamic.iter().any(|n| hit(n))
                 && *dynamic.get_or_insert_with(|| self.may_be_any(to, uses))
             {
                 return false;
@@ -267,6 +279,9 @@ impl Ctx<'_> {
     /// The fields of `to` with the object's types of them and how each fits; `None` where one
     /// doesn't.
     fn view_fits(&mut self, from: TyId, to: TyId) -> Option<Vec<(String, TyId, Fit)>> {
+        if let Some(v) = self.view_record(from) {
+            return self.record_fits(v, to);
+        }
         let (have, want) = (self.view_fields(from)?, self.view_fields(to)?);
         let (mut out, mut shared) = (vec![], false);
         for (name, w, optional) in want {
@@ -445,7 +460,7 @@ impl Ctx<'_> {
 
     /// Is `t` a literal type, or a union of them, whose values all are of the primitive type
     /// `of`?
-    fn holds_literals_of(&mut self, of: TyId, t: TyId) -> bool {
+    pub(crate) fn holds_literals_of(&mut self, of: TyId, t: TyId) -> bool {
         match self.union_members(t) {
             Some(members) => members.into_iter().all(|m| self.holds_literals_of(of, m)),
             None => matches!(
@@ -517,7 +532,7 @@ impl Ctx<'_> {
     }
 
     /// The fields of object type `t`, its type arguments put in, and which are optional.
-    fn view_fields(&mut self, t: TyId) -> Option<Vec<(String, TyId, bool)>> {
+    pub(crate) fn view_fields(&mut self, t: TyId) -> Option<Vec<(String, TyId, bool)>> {
         let TyKind::Adt(d, args) = self.ty.kind(t).clone() else {
             return None;
         };

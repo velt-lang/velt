@@ -1,46 +1,81 @@
-// An object converted through `unknown` or `any` to a record of typed values is a view of that
-// one object, as in Node (#4809): a write through either name is seen through the other, and
-// the record lists the object's keys and values as they are now. It was a copy, which a write
-// through the record never reached.
-class Point {
-  x = 1;
-  y = 2;
+// A record cast to an object type through `unknown` is the record itself, as in Node (#6114): what
+// is written through one is seen through the other, and the two are the same object.
+type Flags = { p: number; s?: number };
+
+const r: Record<string, string | number> = { p: 1 };
+const o = r as unknown as Flags;
+o.p = 5;
+console.log(r.p, o.p, (o as unknown) === r, o === (r as unknown as Flags));
+r.p = 7;
+o.s = 3;
+o.p++;
+o.s ??= 9;
+console.log(r, o, r.s, "s" in r, Object.keys(o), JSON.stringify(o));
+delete o.s;
+r.z = "z";
+console.log(r, o.s, "s" in o);
+for (const k in o) {
+  console.log(k);
 }
+const seen = new Map<object, string>([[r, "the record"]]);
+console.log(seen.get(o));
 
-function bump(r: Record<string, number>, k: string): void {
-  r[k] = r[k]! + 10;
+function scaled(flags: Record<string, unknown>): string {
+  const f = flags as unknown as { precision: number; scale?: number };
+  f.scale = (f.scale ?? 0) + 1;
+  return f.precision + ":" + f.scale;
 }
+const flags: Record<string, unknown> = { precision: 2, name: "a" };
+console.log(scaled(flags), scaled(flags), flags);
 
-function main(): void {
-  const g = { a: 1, b: 2 };
-  const r = g as unknown as Record<string, number>;
-  r.a = 5;
-  console.log(g.a, r.a);
-  g.b = 7;
-  console.log(r.b, Object.keys(r).join(","), Object.values(r).join(","), "a" in r, "z" in r);
-  bump(r, "b");
-  console.log(g.b, JSON.stringify(r));
-  for (const [k, v] of Object.entries(r)) console.log(k, v);
-
-  // Through `any`, of a class instance, and of string values.
-  const p = new Point();
-  const q = p as any as Record<string, number>;
-  q["x"] = 3;
-  console.log(p.x, q.y);
-  const names = { first: "Ada", last: "L" };
-  const n = names as unknown as Record<string, string>;
-  n.last = "Lovelace";
-  console.log(names.last, Object.values(n).join(" "));
-
-  // Two conversions of one object are one record.
-  const r2 = g as unknown as Record<string, number>;
-  console.log(r2 === r, r2.a);
-
-  // An `any` holding the object: the record and the `any` name one object too.
-  const held: any = g;
-  const viaAny = held as Record<string, number>;
-  viaAny.a = 9;
-  console.log(held.a, g.a);
+// The values themselves: objects, arrays, functions, literals and `null`.
+type Item = { n: number };
+const items: Record<string, Item> = { a: { n: 1 } };
+const some = items as unknown as { a: Item; b?: Item };
+some.a.n = 5;
+some.b = { n: 2 };
+console.log(items, some.a === items.a);
+const lists: Record<string, number[]> = { xs: [1] };
+const list = lists as unknown as { xs: number[] };
+list.xs.push(2);
+list.xs = [...list.xs, 3];
+console.log(lists, list.xs === lists.xs);
+const fns: Record<string, (x: number) => number> = { inc: (x) => x + 1 };
+const calls = fns as unknown as { inc: (x: number) => number };
+calls.inc = (x) => x + 5;
+console.log(fns.inc(2), calls.inc(2));
+const modes: Record<string, string> = { mode: "on" };
+const switched = modes as unknown as { mode: "on" | "off" };
+if (switched.mode === "on") {
+  switched.mode = "off";
 }
+console.log(modes);
+const maybe: Record<string, number | null> = { p: null };
+const kept = maybe as unknown as { p: number | null };
+kept.p = 4;
+console.log(maybe);
 
-main();
+// It outlives the function that made it, and is changed in one, in a closure and after an `await`.
+function make(): Flags {
+  const made: Record<string, number> = { p: 3 };
+  const view = made as unknown as Flags;
+  made.p = 4;
+  return view;
+}
+const made = make();
+const bump = () => {
+  made.p *= 10;
+};
+bump();
+async function later(f: Flags): Promise<void> {
+  await null;
+  f.p += 1;
+}
+await later(made);
+await later(o);
+console.log(made, r.p);
+(r as unknown as Flags).p = 100;
+
+// Read once: nothing tells it from a copy.
+const { p, s = 2 } = r as unknown as Flags;
+console.log(p, s, (flags as unknown as { precision: number }).precision);

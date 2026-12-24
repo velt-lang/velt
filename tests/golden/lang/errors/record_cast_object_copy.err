@@ -1,0 +1,8 @@
+record_cast_object_copy.velt:7:1: error: `s` is assigned on a copy of the `Record<string, string | f64>`, which would not see it
+record_cast_object_copy.velt:6:11: cast to `Flags` here, which copies its entries
+record_cast_object_copy.velt:16:1: error: `k` is assigned on a copy of the `Record<string, unknown>`, which would not see it
+record_cast_object_copy.velt:15:14: cast to `Part` here, which copies its entries
+record_cast_object_copy.velt:21:1: error: `x` is assigned on a copy of the `Record<string, f64>`, which would not see it
+record_cast_object_copy.velt:20:15: cast to `Point` here, which copies its entries
+record_cast_object_copy.velt:9:3: error: `p` is assigned on a copy of the `Record<string, string | f64>`, which would not see it
+record_cast_object_copy.velt:6:11: cast to `Flags` here, which copies its entries
