@@ -1,0 +1,28 @@
+// A parameter declared `never` has no members and can't be called, in the body too, although the
+// value a call through `any` gives it is kept (#5414).
+function member(x: never): void {
+  console.log(x.foo);
+}
+function method(x: never): void {
+  x.foo();
+}
+function call(x: never): void {
+  x();
+}
+function element(x: never): void {
+  console.log(x["a"], x[0]);
+}
+function inner(x: never): () => void {
+  return () => console.log(x.foo);
+}
+function taken(x: string): void {
+  const y: never = x;
+}
+function passed(x: string): void {
+  member(x);
+}
+console.log(typeof member, typeof method, typeof call, typeof element, typeof inner);
+function written(x: never): void {
+  x.k = "v";
+  x = "v";
+}

@@ -155,7 +155,8 @@ pub(crate) fn implies(now: &NarrowState, before: &NarrowState, l: LocalId) -> bo
     (!non_null(before) || now_non_null)
         && members_ok
         && classes(before).iter().all(|c| classes(now).contains(c))
-        && (excluded(before).iter()).all(|x| now_non_null || excluded(now).contains(x))
+        && (excluded(before).iter())
+            .all(|x| (now_non_null && x.by_non_null()) || excluded(now).contains(x))
 }
 
 /// Does each scope of `now` hold only facts of `before`'s, in whatever order: has a `try` body
