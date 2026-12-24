@@ -292,10 +292,12 @@ the same in every program for most of std, so a check of all of std writes it do
   For those the table's errors are the first guess of a recursion (`throws/hints.rs`), so a round
   of the check is saved.
 - **What a program can change** turns it off. A class of the program that extends a std class: for
-  every function that calls one of that class's methods. A C or host function, an `extend` block,
-  an augmented module, a global namespace, a brand, `Object.defineProperty`, an accessor in an
-  object, an object without a prototype, a read of `constructor`, a call of a generator's `throw`,
-  and `Proxy`: for all of std.
+  every function that calls one of that class's methods. A host function, a C function that may
+  call back (the program names `CFunction` or `NativeCallback`, or has an `@export` function), an
+  `extend` block of a type that isn't the program's own class, an augmented module, a global
+  namespace, a brand, `Object.defineProperty`, an accessor in an object, an object without a
+  prototype, a read of `constructor`, a call of a generator's `throw`, and `Proxy`: for all of
+  std.
 - **Hooks it doesn't load.** A hook of std is there for the code a build lowers; its types are
   what the compiler emits calls of, not what the program wrote. So a check that has the table
   doesn't demand the hook's module. The table has each module's imports: the hook is skipped only

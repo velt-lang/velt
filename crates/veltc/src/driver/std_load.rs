@@ -146,7 +146,9 @@ impl<'a> StdLoad<'a> {
         // `body/expr/bigint_call.rs`) of velt/math's `BigInt`, whose module doesn't name them,
         // and `{ ...r }`'s variant for a program that can define properties on records
         // (velt_sema `record_literal.rs`), which only the programs that load `Record`'s
-        // defined properties demand, so it is no module loaded up front (`ON_DEMAND_MODULES`);
+        // defined properties demand, so it is no module loaded up front (`ON_DEMAND_MODULES`),
+        // nor is that of a literal with an accessor whose key is known at run time (velt_sema
+        // `body/expr/run_time_accessors.rs`), as it would load `Proxy` for every program;
         // anything else demanded is not served, as without a loader.
         let executor_only: Vec<String>;
         let demanded = match loader::demand_std_on() {
@@ -162,6 +164,7 @@ impl<'a> StdLoad<'a> {
                             || p.as_str() == velt_common::std_module!(lang_this_fn_literal_method)
                             || p.as_str() == velt_common::std_module!(prelude_bigint_convert)
                             || p.as_str() == velt_common::std_module!(lang_record_spread_defined)
+                            || p.as_str() == velt_common::std_module!(lang_hooks_proxy_literal)
                     })
                     .cloned()
                     .collect();
