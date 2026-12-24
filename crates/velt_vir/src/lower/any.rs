@@ -714,8 +714,8 @@ impl FnLower<'_, '_> {
         if self.cx.is_union(ty) {
             return self.any_unbox_union(p, from, ty);
         }
-        if let TyKind::Literal(hir::LitValue::Str(lit)) = self.cx.kind(ty) {
-            return self.any_unbox_str_literal(p, from, ty, &lit);
+        if let TyKind::Literal(l) = self.cx.kind(ty) {
+            return self.any_unbox_literal(p, from, ty, &l);
         }
         // A C-like or string enum is boxed as its member's number or string (any_enum.rs).
         if let Some(d) = self.any_unboxes_enum(ty) {

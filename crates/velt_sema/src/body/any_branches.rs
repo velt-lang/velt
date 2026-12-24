@@ -314,6 +314,7 @@ impl FnCx<'_, '_> {
         let Some((any, t)) = remembered.filter(|_| !self.any_uses.off) else {
             return Err(h);
         };
+        let overload = self.cx.ty.overload_first(h.ty).is_some();
         // A use in a use in a use is the `any`'s: each one doubles what is in it.
         if self.any_uses.cases >= 2 {
             return Err(h);
@@ -365,6 +366,7 @@ impl FnCx<'_, '_> {
                 let one = first.filter(|&t| typed.all(|u| u == t));
                 match one {
                     Some(t) if tys.iter().all(|&u| u == t) => t,
+                    Some(t) if overload => cx.any_or_first(any, t),
                     Some(t) => cx.any_or(any, t),
                     None => any,
                 }

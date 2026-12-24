@@ -83,6 +83,12 @@ impl Builder<'_, '_> {
             (Some(x), Some(y)) => fold::binary(op, x, y),
             _ => None,
         };
+        if op == BinOp::Rem && a.ty == Ty::I32 {
+            return match folded {
+                Some(Ok(f)) => self.lit(f.value, span),
+                _ => Ok(self.signed_rest(a, b)),
+            };
+        }
         let (a, b) = (Box::new(a.e), Box::new(b.e));
         let made = match (op, ty) {
             // No `&` and `|` of a `bool` where one isn't evaluated: neither has an effect.
@@ -97,6 +103,37 @@ impl Builder<'_, '_> {
                 ty,
                 known: None,
             }),
+        }
+    }
+
+    /// `a % b` with a sign, as `a - b * (a / b)`: some graphics cards give another number for `%`
+    /// where one of the two is below 0, as the instruction WGSL's compilers use for it says nothing
+    /// of that case. By 0 it is 0, as WGSL's.
+    fn signed_rest(&mut self, mut a: Val, mut b: Val) -> Val {
+        for v in [&mut a, &mut b] {
+            if let (Expr::Unary(..), Some(known)) = (&v.e, v.known) {
+                v.e = Expr::Lit(known);
+            }
+            if !matches!(v.e, Expr::Var(_) | Expr::Lit(_) | Expr::Const(_)) {
+                let at = self.f.out.len();
+                self.keep(v, at);
+            }
+        }
+        let two = |op, a: &Expr, b: Expr| Expr::Binary(op, Box::new(a.clone()), Box::new(b));
+        let times = two(BinOp::Mul, &b.e, two(BinOp::Div, &a.e, b.e.clone()));
+        let rest = two(BinOp::Sub, &a.e, times);
+        let e = match b.known {
+            Some(_) => rest,
+            None => {
+                let zero = Expr::Lit(Lit::I32(0));
+                let by_zero = two(BinOp::Eq, &b.e, zero.clone());
+                Expr::Select(Box::new([by_zero, zero, rest]))
+            }
+        };
+        Val {
+            e,
+            ty: Ty::I32,
+            known: None,
         }
     }
 
