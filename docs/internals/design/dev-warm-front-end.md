@@ -31,7 +31,7 @@ prints sema's time per pass; `velt dev -v` prints the time of each stage of a re
 
 A program in `velt dev` has two parts:
 
-- the **library**: std and every package (`SourceModule::is_std`, `is_dependency`), which
+- the **library**: std and every package (`SourceModule::is_std`, `is_dependency()`), which
   essentially never changes during a session (an edit there, or of `package.velt` or the
   lockfile, takes the cold front end);
 - the **app**: the program's own modules.

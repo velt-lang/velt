@@ -1,0 +1,6 @@
+// Only the package's own dependencies count: `kit/parts` is one of `kit`'s.
+import { part } from "kit/parts";
+import { x } from "nowhere/at/all";
+import { y } from "nowhere";
+
+function main() {}
