@@ -200,6 +200,7 @@ pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     ("firstFulfilled", Op(I::PromiseAny)),
     ("spawnHandled", Op(I::SpawnHandled)),
     ("lazyPromise", Op(I::PromiseLazy)),
+    ("promisesHandled", Op(I::PromisesHandled)),
     ("moduleStateUsed", Op(I::ModuleStateUsed)),
     // thread_local.velt
     ("threadLocalGet", Op(I::ThreadLocalGet)),

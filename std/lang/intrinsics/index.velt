@@ -173,6 +173,7 @@ export { symbolAddress, symbolAt, symbolRegistry, symbolStatic } from "velt/lang
 export {
   firstFulfilled,
   lazyPromise,
+  promisesHandled,
   moduleStateUsed,
   spawnHandled,
 } from "velt/lang/intrinsics/task";

@@ -220,6 +220,7 @@ pub(crate) fn runs_program_code(i: I) -> Code {
         | I::PromiseWiden
         | I::PromiseSame
         | I::PromiseLazy
+        | I::PromisesHandled
         | I::PerfNow
         | I::DateNow
         | I::SharedAdd

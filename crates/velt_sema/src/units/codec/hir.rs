@@ -667,6 +667,7 @@ enums! {
         275 => HoldsString,
         276 => WorkerInstall,
         // The next new one is 277 (a tag is a `u16`, #4702).
+        279 => PromisesHandled,
     }
 }
 
