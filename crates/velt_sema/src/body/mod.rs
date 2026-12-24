@@ -148,6 +148,7 @@ mod scopes;
 mod stmt;
 mod stmt_shapes;
 mod stored_all;
+pub(crate) mod tag_tests;
 mod this_patterns;
 mod tuple_length;
 pub(crate) use readonly_arrays::is_readonly_array;

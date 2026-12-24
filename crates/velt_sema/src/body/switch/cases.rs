@@ -76,6 +76,7 @@ impl FnCx<'_, '_> {
                     let s = self.scrut(obj, ScrutKind::Discriminant(values), local, what, pre);
                     return self.view_keyed(s, prop, pre);
                 }
+                self.note_tag_test(disc);
                 let h = self.member_of(obj, prop, Want::Borrow, disc.span);
                 self.value_scrut(h, None, what, pre)
             }

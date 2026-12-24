@@ -15,7 +15,7 @@
 //!
 //! A literal under an `as const` outside an array (`{ t: "b" as const }`, `{ t: "b" } as const`,
 //! `const s = "b" as const`) goes the same way: a `string`, as an object of a `"b"` doesn't convert
-//! to one of a `string`, until a mismatch asks for the `"b"`.
+//! to one of a `string`, until a mismatch asks for the `"b"`, or a test of it (`tag_tests`).
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::{Diagnostic, Diagnostics, Span};
@@ -38,6 +38,9 @@ pub(crate) struct Kept {
     literals: Vec<(Span, Vec<LitValue>)>,
     guards: Vec<Span>,
 }
+
+/// Array literals and literals, each with the literals its type has besides its own.
+type Literals = Vec<(Span, Vec<LitValue>)>;
 
 /// How deep the types of a mismatch are compared.
 const MAX_DEPTH: u32 = 8;
@@ -87,6 +90,11 @@ impl Ctx<'_> {
     /// Does the array literal at `span` keep its elements' literal types in this round?
     pub(crate) fn keeps_literals(&self, span: Span) -> bool {
         self.objects.kept_literals.at(span).is_some()
+    }
+
+    /// Does some literal or array literal keep its literal types in this round?
+    pub(crate) fn keeps_some_literal(&self) -> bool {
+        !self.objects.kept_literals.narrowed.is_empty()
     }
 
     /// The literal types the array literal at `span` has besides its elements'.
@@ -149,6 +157,13 @@ impl Ctx<'_> {
             }
             return;
         }
+        // A union of values made with different tags: each of them.
+        if let Some(members) = self.union_members(have) {
+            for h in members {
+                self.literals_wanted(want, h, depth, out);
+            }
+            return;
+        }
         // A union of object types told apart by a literal: whichever the value is of.
         if let Some(members) = self.union_members(want) {
             for m in members {
@@ -207,22 +222,28 @@ impl KeptLiterals {
     }
 }
 
-/// What the errors of the check that ended in `cx` ask the next to assume.
-fn asked(cx: &mut Ctx) -> Kept {
+/// What the errors of the check that ended in `cx` ask the next to assume, and what the one after
+/// that does when errors are left: with every tag of a name tested (`tag_tests`).
+fn asked(cx: &mut Ctx) -> (Kept, Kept) {
     let k = std::mem::take(&mut cx.objects.kept_literals);
     let guards = asked_guards::chosen(cx, &k.guards);
-    let literals = literals(cx, &k).unwrap_or_default();
-    Kept { literals, guards }
+    let (literals, by_name) = literals(cx, &k).unwrap_or_default();
+    let named = Kept {
+        literals: by_name,
+        guards: guards.clone(),
+    };
+    (Kept { literals, guards }, named)
 }
 
 /// The array literals the next check keeps the literal types of (module docs): those the values
 /// of the mismatches come from, whose literals are among the ones expected.
-fn literals(cx: &Ctx, k: &KeptLiterals) -> Option<Vec<(Span, Vec<LitValue>)>> {
-    if k.asked.is_empty() || k.candidates.is_empty() {
+fn literals(cx: &Ctx, k: &KeptLiterals) -> Option<(Literals, Literals)> {
+    let tags = cx.tag_tests.found();
+    if (k.asked.is_empty() && tags.is_empty()) || k.candidates.is_empty() {
         return None;
     }
     let mut flow = flow::Flow::of(cx, k.candidates.iter().map(|(s, _)| *s));
-    let mut out: Vec<(Span, Vec<LitValue>)> = vec![];
+    let mut out: Literals = vec![];
     // Where each is in `out`.
     let mut kept: FxHashMap<Span, usize> = FxHashMap::default();
     for ask in &k.asked {
@@ -256,7 +277,24 @@ fn literals(cx: &Ctx, k: &KeptLiterals) -> Option<Vec<(Span, Vec<LitValue>)>> {
             }
         }
     }
-    (!out.is_empty()).then_some(out)
+    let mut named = out.clone();
+    for (at, name) in tags {
+        let from: FxHashSet<usize> = flow.arrays(*at).into_iter().map(|(i, _)| i).collect();
+        let members: Vec<usize> = (0..k.candidates.len())
+            .filter(|&i| flow.is_member(k.candidates[i].0, name))
+            .collect();
+        let near = members.iter().any(|i| from.contains(i));
+        for i in members {
+            let s = k.candidates[i].0;
+            if (!near || from.contains(&i)) && !out.iter().any(|(x, _)| *x == s) {
+                out.push((s, vec![]));
+            }
+            if !named.iter().any(|(x, _)| *x == s) {
+                named.push((s, vec![]));
+            }
+        }
+    }
+    Some((out, named))
 }
 
 /// Of a program that has errors both without kept literal types (`before`) and `with` them: is

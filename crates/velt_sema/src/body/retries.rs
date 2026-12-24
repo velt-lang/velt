@@ -5,7 +5,7 @@
 //! Nothing that compiled when each `f32` beside a number kept its type may be refused, and what
 //! that takes must not reach further than it has to: an `f32` that becomes a number elsewhere
 //! prints other digits. So the checks go from the least to the most, each while errors are left:
-//! 1. with the literal types the errors ask for, and with the `f32`s read as numbers that they
+//! 1. with the literal types the errors ask for (then with every tag of a name tested), and with the `f32`s read as numbers that they
 //!    ask for or come from;
 //! 2. with the `f32`s kept in the places whose values reach an error that is left ([`flow`]);
 //! 3. the same along the names of members;
@@ -28,6 +28,9 @@ mod flow;
 enum Step {
     #[default]
     Asked,
+    /// With every tag of a name tested (`tag_tests`), where the tags the values tested come from
+    /// left errors.
+    Tags,
     Flow(Reach),
     All,
     AllAlone,
@@ -39,6 +42,8 @@ pub(crate) struct Retries {
     step: Step,
     /// What the first check's errors ask for.
     asked: Kept,
+    /// With every tag of a name tested.
+    named: Kept,
     numbers: Vec<Span>,
     /// The `f32`s joined with numbers that no error comes from.
     joined: Vec<Span>,
@@ -53,8 +58,8 @@ impl Retries {
         loop {
             match self.step {
                 Step::Asked => {
-                    self.step = Step::Flow(Reach::Variables);
-                    self.asked = super::asked(cx);
+                    self.step = Step::Tags;
+                    (self.asked, self.named) = super::asked(cx);
                     self.numbers = number_reads::found(cx);
                     self.joined = number_reads::joined(cx);
                     let more = sources(cx, &errors(cx), &self.joined, Reach::Members);
@@ -62,6 +67,13 @@ impl Retries {
                     self.numbers.extend(more);
                     let asked = !self.asked.literals.is_empty() || !self.asked.guards.is_empty();
                     if asked || !self.numbers.is_empty() {
+                        return Some(("round: kept literals", self.kept(&[])));
+                    }
+                }
+                Step::Tags => {
+                    self.step = Step::Flow(Reach::Variables);
+                    if self.named.literals.len() > self.asked.literals.len() {
+                        self.asked = std::mem::take(&mut self.named);
                         return Some(("round: kept literals", self.kept(&[])));
                     }
                 }
