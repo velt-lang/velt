@@ -69,6 +69,7 @@ mod any_rest;
 mod any_set;
 mod any_set_site;
 mod any_subclass;
+mod any_symbol_fields;
 mod any_threw;
 mod any_to_record;
 mod any_try_set;

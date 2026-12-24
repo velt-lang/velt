@@ -131,6 +131,8 @@ macro_rules! with_any_hooks {
             record_defined_delete => lang_record_defined_any, "recordDefinedDelete", sig(<A>(&mut Record(string, A), &string) -> bool), lowered;
             /// `KEY in x` of a record held as an `any`, with a well-known symbol (`velt_vir` `any_has.rs`).
             record_symbol_in => lang_record_symbol_in, "recordSymbolIn", sig(<A>(&Record(string, A), symbol) -> bool), lowered;
+            /// The value of a symbol key of a record an object is filled from (`velt_vir` `any_record.rs`).
+            record_symbol_get => lang_record_symbol_in, "recordSymbolGet", sig(<A>(&Record(string, A), symbol) -> any), lowered;
             /// A shaped record turned into a plain one, before glue reads its map.
             record_unshape => lang_hooks_record_shaped, "recordUnshape", sig(<A, B>(&mut Record(A, B)) -> void), lowered;
             /// The source of a record view (`velt_vir` `record_view.rs`): the object an `any` held.

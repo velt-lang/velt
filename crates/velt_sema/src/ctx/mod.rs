@@ -621,6 +621,8 @@ pub(crate) struct Ctx<'m> {
     pub(crate) adt_defs: std::cell::RefCell<classes::AdtDefs>,
     /// The member names symbols give (`crate::symbols`).
     pub symbol_keys: crate::symbols::KeyNames,
+    /// The symbol constants that name members (`body/expr/spread_symbols.rs`), once asked for.
+    pub(crate) symbol_members: Option<std::rc::Rc<Vec<(String, DefId)>>>,
     /// Set while [`Ctx::match_context`] runs (`crate::infer`).
     pub matching_context: bool,
     /// The [`Ctx::match_ty`] being run (`crate::infer`).

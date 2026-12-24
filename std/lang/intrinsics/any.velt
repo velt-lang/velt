@@ -77,6 +77,13 @@ export declare function anyMethodCalled(name: string): bool;
 @intrinsic
 export declare function anyIsList(value: any): bool;
 
+/**
+ * Has the record `value` holds, which must be one (`instanceof Record`), a table of symbol keys? A
+ * read of its field; `like`, any record, gives the layout.
+ */
+@intrinsic
+export declare function anyRecordSymbols<V>(value: any, like: Record<string, V>): bool;
+
 /** The target of the `Proxy` `value` holds, else `value` itself. */
 @intrinsic
 export declare function anyProxyTarget(value: any): any;
