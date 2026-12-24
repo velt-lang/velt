@@ -156,6 +156,13 @@ impl FnCx<'_, '_> {
             }
             kind => hir::Expr { kind, ..inner },
         };
+        // `l as number` of a numeric enum's value: the number it is.
+        let inner = match self.cx.enum_base(inner.ty) == Some(self.cx.ty.f64)
+            && !self.cx.ty.is_int(target)
+        {
+            true => self.enum_number(inner),
+            false => inner,
+        };
         let src = inner.ty;
         let t = &self.cx.ty;
         let c_like = self.is_c_like_enum(src) && !self.is_string_enum(src);
@@ -219,6 +226,9 @@ impl FnCx<'_, '_> {
     ) -> hir::Expr {
         // Taken before the operand is checked: a cast within it is its own.
         let open = std::mem::take(&mut self.open_promise_cast);
+        if self.reject_flags_cast(expr, target, span) {
+            return self.error_expr(span);
+        }
         if let Some(h) = self.fn_through_top(expr, target, want) {
             return h;
         }
@@ -400,6 +410,7 @@ impl FnCx<'_, '_> {
             .or_else(|h| self.try_coerce(h, target))
             .or_else(|h| self.set_as_fns(h, target, true))
             .or_else(|h| self.literal_union_cast(h, target, span))
+            .or_else(|h| self.value_as_enum(h, target, span))
             .or_else(|h| self.param_as_object(h, target))
             .or_else(|h| self.param_as_object_part(h, target))
             .or_else(|h| self.narrowing_assertion(h, target, span))
