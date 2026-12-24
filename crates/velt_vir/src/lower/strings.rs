@@ -82,6 +82,31 @@ impl FnLower<'_, '_> {
         self.switch_to(join);
     }
 
+    /// [`Self::str_share`] into the local `dst`, whose address nothing takes: only a heap string
+    /// goes through a string of its own, for `strClone` to write. Any other's words are read where
+    /// they are. Read back from a copy just written, as after `str_share`, they may be read in
+    /// another width than they were written in, which waits for the write (`r[k] = k` of an `any`
+    /// key took 40% longer).
+    pub(super) fn str_share_local(&mut self, src: Place, dst: Place) {
+        if self.cx.calls_for_size() {
+            return self.str_share(src, dst);
+        }
+        let s = self.addr(src);
+        let sp = Self::str_at(&s);
+        let heap = self.str_counted(&sp);
+        let (counted, copied, join) = (self.new_block(), self.new_block(), self.new_block());
+        self.branch(heap, counted, copied);
+        self.switch_to(counted);
+        let own = Place::local(self.temp(Ty::Agg(STR_AGG)));
+        hooks::str_clone(self, ty::Str::arg(s)).emit_to(self, own.clone());
+        self.assign(dst.clone(), Rvalue::Use(Operand::Copy(own)));
+        self.goto(join);
+        self.switch_to(copied);
+        self.assign(dst, Rvalue::Use(Operand::Copy(sp)));
+        self.goto(join);
+        self.switch_to(join);
+    }
+
     /// Drops the string at `place`: a heap string (`w2` above 0, slices too: rt_abi.md) gives up
     /// its reference through std's `strDrop` (std/lang/hooks/str_core.velt); every string is then
     /// zeroed here, so a later read or a second drop sees the empty string.
