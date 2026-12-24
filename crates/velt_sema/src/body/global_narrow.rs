@@ -122,9 +122,11 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// The type of what token or local `l` stands for: a module variable's, or the local's own.
+    /// The type of what token or local `l` stands for: a module variable's, a field path's as a
+    /// test last found it, or the local's own.
     pub(super) fn narrowable_ty(&self, l: LocalId) -> TyId {
-        self.token_global_ty(l).unwrap_or_else(|| self.local_ty(l))
+        (self.token_global_ty(l).or_else(|| self.token_path_ty(l)))
+            .unwrap_or_else(|| self.local_ty(l))
     }
 
     /// The members a read of module variable `d` can hold here, when narrowed.

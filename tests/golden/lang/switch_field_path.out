@@ -1,0 +1,7 @@
+run done out1 runrun
+runrun,runrun,!done
+idle,n4,!
+xidle,xrun,!
+[{"kind":"run","n":0},{"kind":"run","n":2},{"kind":"done","out":"!"}]
+4 6 0
+AA B1.0 3.0T 4.0null

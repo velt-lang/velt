@@ -7,7 +7,9 @@
 //! [`super::kept_literals`]). A program without errors is checked as if this were not here.
 //!
 //! A condition `isFile(e)` of a guard that a constant holds (`guard_consts`) is such a call too:
-//! it narrows `e` when an error after it names `e`.
+//! it narrows `e` when an error after it names `e`. So is one that several members of a union
+//! satisfy (`predicates`), the other way around: it narrows to them all, and to the one it names
+//! where the program needs that.
 
 use rustc_hash::FxHashMap;
 use velt_common::Span;
@@ -97,6 +99,7 @@ pub(super) fn chosen(cx: &Ctx, guards: &GuardCalls) -> Vec<Span> {
         };
         // The variables a condition before it narrows, in the value or the nearest expression
         // around it, in its function, that uses one (`a + 1`, refused at the `1`).
+        let before_it = out.len();
         for part in flow.around_in_function(at) {
             let known = out.len();
             for v in tested.used_in(part) {
@@ -113,6 +116,15 @@ pub(super) fn chosen(cx: &Ctx, guards: &GuardCalls) -> Vec<Span> {
         // and so on outward.
         if let Some(part) = flow.around(at).find(|part| finder.finds(*part)) {
             out.extend(finder.take(part).into_iter().map(|i| calls[i]));
+        }
+        // None of them: the value may come from a tested variable by way of others
+        // (`[x].map((y) => y.size)`), so every test before it in its function counts.
+        if out.len() == before_it && !tests.is_empty() {
+            let function = flow.declared_around(at);
+            for calls in tests.values_mut() {
+                let near = |c: &Span| flow.declared_around(*c) == function;
+                out.extend(calls.extract_if(.., |c| c.file == at.file && c.hi <= at.lo && near(c)));
+            }
         }
     }
     out.sort_by_key(order);
