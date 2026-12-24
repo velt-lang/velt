@@ -205,6 +205,15 @@ fn the_program_s_define_property_brands_hide_their_keys() {
     run_by_units_in("1", &brands[..1]);
 }
 
+/// The JSON writer generated for a spread's object writes the keys its type lacks: which types'
+/// objects may have some is read from the walk of the program's code, in both ways to check by units.
+#[test]
+fn json_of_a_spread_has_the_keys_its_type_lacks() {
+    let golden = ["lang/any_object_spread_json"];
+    run_by_units(&golden);
+    run_by_units_in("1", &golden);
+}
+
 /// std's JSON writer of a proxy, which a build by units has in every program that writes an `any`
 /// as JSON, holds the proxy it is given as `any`: that makes no proxy, so a program without one
 /// converts its values from `any` as a whole-program build does.

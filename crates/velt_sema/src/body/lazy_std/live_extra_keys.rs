@@ -58,6 +58,10 @@ fn live_targets(cx: &mut Ctx) -> Option<(Targets, Vec<TyId>, Vec<Option<String>>
 /// The object types whose objects may have extra keys, as far as live code tells once every body
 /// is checked, for the generators (`crate::generated::model`): none in a program that keeps none.
 pub(crate) fn live_keepers(cx: &mut Ctx) -> FxHashSet<DefId> {
+    super::program_walk(cx, |cx| super::units_walk::with_walked(cx, live_keepers_in))
+}
+
+fn live_keepers_in(cx: &mut Ctx) -> FxHashSet<DefId> {
     if cx.lazy.live.present & Construct::ExtraKeys.bit() == 0 {
         return FxHashSet::default();
     }

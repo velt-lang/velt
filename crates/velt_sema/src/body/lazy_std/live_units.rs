@@ -357,6 +357,23 @@ pub(crate) fn prepare_walk(cx: &mut Ctx) {
     }
 }
 
+/// `f` with what live code has in `Ctx::lazy.live`, as a whole-program check has there: a check
+/// by units leaves it empty, and its walk ([`prepare_walk`]) keeps what it found to itself.
+pub(super) fn with_walked<T>(cx: &mut Ctx, f: impl FnOnce(&mut Ctx) -> T) -> T {
+    prepare_walk(cx);
+    let walked = match walk_base(cx) {
+        Some(_) => cx.units_walked.as_ref().map(|w| (*w.lazy).clone()),
+        None => None,
+    };
+    let Some(walked) = walked else {
+        return f(cx);
+    };
+    let saved = std::mem::replace(&mut cx.lazy, walked);
+    let out = f(cx);
+    cx.lazy = saved;
+    out
+}
+
 /// Does an analysis whose answer depends on the std code a program has read definition `d`'s
 /// body? In the app's stage of a check by units std's unit holds all of std, of which only what
 /// lazy std would have checked is the program's ([`units_live_set`], found by

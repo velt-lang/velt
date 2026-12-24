@@ -1,0 +1,2 @@
+{"name":"lamp","price":1,"stock":3,"tag":"x"} { name: 'lamp', price: 1, stock: 3, tag: 'x' }
+{"name":"pen","price":2,"color":"red","tag":"x"} { name: 'pen', price: 2, color: 'red', tag: 'x' }
