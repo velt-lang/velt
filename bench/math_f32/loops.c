@@ -22,6 +22,9 @@ LOOP(do_floor, floorf(x[i]))
 LOOP(do_round, js_round(x[i]))
 LOOP(do_sign, x[i] > 0 ? 1.0f : x[i] < 0 ? -1.0f : x[i])
 LOOP(do_exp, (float)exp((double)x[i]))
+LOOP(do_log, (float)log((double)x[i]))
+LOOP(do_sin, (float)sin((double)x[i]))
+LOOP(do_tanh, (float)tanh((double)x[i]))
 
 int main(int argc, char **argv) {
     if (argc < 3) return 1;
@@ -29,9 +32,10 @@ int main(int argc, char **argv) {
     for (int i = 0; i < N; i++) o[i] = x[i] = (float)((i * 7919 % 10007) / 100.0 - 20);
     struct { const char *name; void (*f)(const float *restrict, float *restrict); } all[] = {
         {"sqrt", do_sqrt}, {"abs", do_abs}, {"min", do_min}, {"max2", do_max2},
-        {"floor", do_floor}, {"round", do_round}, {"sign", do_sign}, {"exp", do_exp}};
+        {"floor", do_floor}, {"round", do_round}, {"sign", do_sign}, {"exp", do_exp},
+        {"log", do_log}, {"sin", do_sin}, {"tanh", do_tanh}};
     int times = atoi(argv[2]);
-    for (int k = 0; k < 8; k++) {
+    for (int k = 0; k < 11; k++) {
         if (strcmp(all[k].name, argv[1])) continue;
         struct timespec a, b;
         clock_gettime(CLOCK_MONOTONIC, &a);

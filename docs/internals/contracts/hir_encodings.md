@@ -1574,6 +1574,15 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   to `U` (boxed); `[]` gives an empty array. The value is evaluated once, where it is written
   among the arguments. An instantiation whose value is neither, or whose element type holds a
   lock (a dynamic value is read without the lock), is a diagnostic at the spread.
+- `f(x, ...args)` of a function value `f: (x: X, ...args: A) => R` in a generic body, with
+  `args` of type `A` itself (#943, additive): a `Call` of `Callee::Indirect(f)` with one argument
+  per parameter of `f`'s type as written, the last one `args`, of type `A`, borrowed. `f`'s type
+  is a `FnPtr` with `rest: true` whose last parameter is the `Param`. Where `A` is an array it is
+  the function's rest array. Where `A` is a tuple the instance's function type has its elements
+  as fixed parameters (`TyKind::FnPtr::rest`), and lowering (velt_vir
+  `lower/rest_tuple_args.rs`) passes them as those: in order, Copy values by value, others by
+  pointer into `args`; `[]` passes nothing. `args` is evaluated once, where it is written. Sema
+  takes only a spread of an `A` for such a rest, as TypeScript does (TS2345).
 
 ## Interface intersections and upcasts (#350)
 
@@ -2009,7 +2018,11 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   traps throw Node's `TypeError`, one per nothing. `IsNull`, `IsNullish` and `Truthy` of a class
   or object type, which sema makes where it would otherwise give a constant (`x === null`,
   `x ?? d`, `if (x)`, `typeof x`), test for one; a pattern on a `T | null` holding one sees the
-  nothing (`None`), and `String(x)` writes `null`. Elsewhere `AnyTo` of a nothing to a
+  nothing (`None`), and `String(x)` writes `null`. `x || d` of such a type is `IsNullish(x) ? d :
+  x`, and `x && y` the `AnyTo` of a `null` where `x` is one. An interface or a union holding a
+  view is tested the same way, and becomes the nothing of a `T | null` it is stored in; where a
+  narrowing reads the payload of such an option that has none, lowering makes the view again
+  (`lower/view_options.rs`). Elsewhere `AnyTo` of a nothing to a
   type that can't hold one (`string`, numbers, a `struct`) stays the `TypeError`.
 - Proxy and Reflect (#823): the `Proxy` class (std/lang/proxy/index.velt; `#target: any`, `#handler:
   ProxyHandler<any>`) and `Reflect` (static methods), globals that a program loads when a module
