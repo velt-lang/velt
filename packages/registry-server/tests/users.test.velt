@@ -89,7 +89,7 @@ describe("users and tokens", () => {
       await addUser(root, ok);
     }
     expect(userNames(root)).toEqual(["a--b", "constructor", "john_", "native", "rt", "sig-x"]);
-    for (const bad of ["Rt", "1a", "a b", "", "../x", "@acme"]) {
+    for (const bad of ["Rt", "-a", "a b", "", "../x", "@acme"]) {
       expect(await fails(() => addUser(root, bad))).toContain("invalid user name");
     }
     for (const device of ["con", "nul", "com1"]) {

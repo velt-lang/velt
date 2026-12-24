@@ -45,8 +45,8 @@ const sum = contentChecksum(entries); // "sha256:…", as `velt` records it
 const manifest = readManifest(text); // ManifestError when vpm would refuse it
 ```
 
-- **Names** (`src/names.velt`): package names (lowercase words joined by single `-` or `_`; not
-  `std`, `velt` or a Windows device name), scoped names
+- **Names** (`src/names.velt`): package names (segments joined by `/`, each lowercase words joined
+  by single `-` or `_` and not a Windows device name; not `std` or `velt` alone), scoped names
   (`@scope/name`) and registry user names.
 - **Versions** (`src/semver/version.velt`): semver 2.0 versions, parsed and ordered exactly as the
   Rust `semver` crate does for `velt` (numbers up to `u64`'s largest; build metadata ordered
