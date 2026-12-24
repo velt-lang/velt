@@ -26,5 +26,5 @@ export struct GpuLoop {
    * For one over the pixels of an array of textures, with `for (let layer …)` around both: the name of
    * the parameter behind `row`, for the layer. The runs are as many as pixels in all layers together.
    */
-  layer: string | null;
+  layer: string | null = null;
 }
