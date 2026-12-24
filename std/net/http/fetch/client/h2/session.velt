@@ -81,6 +81,9 @@ export class ClientSession {
   blockFlags: i64 = 0;
   block: u8[] = Buffer.alloc(4096);
   blockLength: i64 = 0;
+  blockFrames: i64 = 0;
+  /// The frames that brought no response further since everything written had been sent.
+  idleFrames: i64 = 0;
   /// GOAWAY arrived (or was sent): no new streams; the session ends once the streams are done.
   goingAway: bool = false;
   done: bool = false;
@@ -142,6 +145,9 @@ export class ClientSession {
           continue;
         }
         this.rlen += n as i64;
+        if (this.idleFrames > 0 && this.conn.writeLater("") == 0) {
+          this.idleFrames = 0;
+        }
         this.inBatch = true;
         frames(this);
         this.inBatch = false;
