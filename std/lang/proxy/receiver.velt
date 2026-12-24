@@ -15,7 +15,8 @@ export function mayHaveAccessor(target: any, key: any, setter: bool): boolean {
 
 /**
  * The getter (`setter`: the setter) of the property `key` of `target` as a function of its `this`
- * (and the value); `undefined` where the property has none.
+ * (and the value); `undefined` where the property has none, `null` for one that doesn't use
+ * `this`.
  */
 export function accessorOf(target: any, key: any, setter: bool): any {
   return anyAccessor(target, plainKey(key), setter);

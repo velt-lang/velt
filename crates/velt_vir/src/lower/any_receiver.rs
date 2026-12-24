@@ -7,8 +7,8 @@
 //! - of a class instance, the accessor's method: its `this` must be an instance of the class that
 //!   declares it, or a proxy of one (the class is then proxiable, proxy_typed.rs);
 //! - of an object literal, the function sema stores for another `this` (velt_sema
-//!   `literal_receiver.rs`), which takes any object, or where it has none the literal's own (one that
-//!   doesn't use `this` drops the argument).
+//!   `literal_receiver.rs`), which takes any object, or where it has none the literal's own;
+//!   `null` for one that doesn't use `this`, which the plain read or write runs.
 //!
 //! The call is one of a function held as `any`, so another `this` is the `TypeError` of that
 //! argument, and what the accessor throws goes where the call's errors go. A built-in's accessor
@@ -233,6 +233,13 @@ impl FnLower<'_, '_> {
             return r.is_some_and(|r| self.accessor_method_into((r.def, &r.targs), out));
         };
         let fty = self.cx.member_ty(ty, i as u32);
+        let own = usize::from(m.kind == DynMemberKind::Setter);
+        let takes_this = matches!(self.cx.kind(fty), TyKind::FnPtr { params, .. }
+            if params.len() > own);
+        if !takes_this {
+            self.any_nothing_into(Nothing::Null, out);
+            return true;
+        }
         let vp = self.any_value_place(data, ty);
         let fp = self.field_place(&vp, ty, i as u32);
         let f = self.share_value(Operand::Copy(fp), fty);

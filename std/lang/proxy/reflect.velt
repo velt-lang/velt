@@ -106,6 +106,9 @@ export class Reflect {
           setter(share(receiver), value);
           return true;
         }
+        if (setter === null) {
+          return Reflect.set(target, key, value);
+        }
       }
       // One with only a getter.
       if (receiver !== target && accessorOn(target, key)) {

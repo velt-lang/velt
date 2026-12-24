@@ -725,7 +725,7 @@ pub enum Intrinsic {
     AnyProxyTarget,
     /// std only (`Reflect`): `(x: borrow any, key: borrow any, setter: bool) -> any`: the
     /// getter or setter `key` of the object `x` holds, a function that takes its `this` first, or
-    /// `undefined`; with a result of type `bool` whether it may have it (velt_vir
+    /// `undefined`, or `null` for one that doesn't use `this`; with a result of type `bool` whether it may have it (velt_vir
     /// `any_receiver.rs`). Additive.
     AnyAccessor,
     AnyZeroSign, // std only: `(x: borrow any) -> i32`: `1` for a `0`, `-1` for a `-0`, else `0`.

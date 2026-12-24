@@ -85,6 +85,18 @@ async function main(): Promise<void> {
   }
   console.log(Reflect.get(outer, "bad"));
 
+  // A setter that doesn't use `this` gets the value alone.
+  let last = 0;
+  const free: any = {
+    get x() {
+      return last;
+    },
+    set x(v: number) {
+      last = v;
+    },
+  };
+  console.log(Reflect.set(free, "x", 5, nested), last, Reflect.get(free, "x", nested));
+
   const target: any = { v: 1 };
   const other: any = { v: 2 };
   console.log(Reflect.set(target, "v", 9, other), target.v, other.v);

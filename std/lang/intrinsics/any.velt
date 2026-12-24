@@ -93,7 +93,7 @@ export declare function anyHasAccessor(value: any, key: any, setter: bool): bool
 
 /**
  * The getter (`setter`: the setter) of the string `key` of `value`, as a function that takes its
- * `this` first; `undefined` where the property has none.
+ * `this` first; `undefined` where the property has none, `null` for one that doesn't use `this`.
  */
 @intrinsic
 export declare function anyAccessor(value: any, key: any, setter: bool): any;
