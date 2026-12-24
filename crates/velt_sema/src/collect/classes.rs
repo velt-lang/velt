@@ -662,6 +662,11 @@ fn check_override_sig(
     };
     let narrower = super::narrow_overrides::narrower(cx, (d, m.def), base.def(), br);
     let narrower = narrower.filter(|_| !fills);
+    // A promise of a narrower value converts, its errors being those of the base method's.
+    let narrower = match super::covariant::promise_as(cx, mr, br) {
+        Some(p) => narrower.filter(|_| p == br || cx.unify_promise_results((p, ms), (br, bs))),
+        None => narrower,
+    };
     let ret_ok = narrower.is_some()
         || cx.unify_promise_results((mr, ms), (br, bs))
         || super::ret_infer::override_ret(cx, (m.def, base.def()), &args, (mr, br), at);
