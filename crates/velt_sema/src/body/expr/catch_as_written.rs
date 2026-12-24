@@ -1,5 +1,6 @@
 //! A `catch` that the strict rule of `catch_any.rs` gives no `TypeError` takes it all the same
-//! where its body checks with one and throws what it threw: TypeScript's reading of the program,
+//! where its body checks with one and throws what it threw, or the error itself through a function
+//! it makes (`const fail = () => { throw e; }`): TypeScript's reading of the program,
 //! in which a check in the `try` always may fail (#6599):
 //!
 //! ```text
@@ -13,7 +14,6 @@
 //! refuses (a variable read that the `catch` leaves without a value) may have compiled while the
 //! `catch` was never reached: when a check ends with errors and some `catch` was read as written,
 //! the check starts over with the strict rule alone ([`retry`]), so no program is refused for it.
-
 //!
 //! A body that asks what its error is (`e instanceof AppError`) is written for any error. Its
 //! variable is then `TypeError | AppError` ([`FnCx::takes_tested`]), so that the test and what

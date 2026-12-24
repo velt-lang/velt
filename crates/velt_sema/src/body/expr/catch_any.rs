@@ -269,8 +269,10 @@ impl FnCx<'_, '_> {
                 let fits = (w.fits || written) && {
                     let mut n = self.handler_trial(srcs, pat, blk, (ety, false), span);
                     self.keep_rethrown(ety, &mut w, &mut n);
-                    self.same_throws(&w.throws, &n.throws, w.defs)
-                        && self.leaves_as(&w, &n, (blk.span, false), (w.fits, written))
+                    let same = self.same_throws(&w.throws, &n.throws, w.defs, None);
+                    let written = written
+                        && (same || self.same_throws(&w.throws, &n.throws, w.defs, Some(wide)));
+                    self.leaves_as(&w, &n, (blk.span, false), (w.fits && same, written))
                 };
                 let taken = fits.then_some(wide);
                 self.catch_choices.insert(key, taken);
@@ -305,8 +307,9 @@ impl FnCx<'_, '_> {
         // A `try` body that ends every path no longer ends the statement when the `catch` goes
         // on: the code after it is reached, as TypeScript reaches it (a function whose end that
         // makes reachable without a `return` is refused, as tsc refuses it, TS2366).
-        self.same_throws(&t.throws, &n.throws, t.defs)
-            && self.leaves_as(&t, &n, (blk.span, raises), (strict, written))
+        let same = self.same_throws(&t.throws, &n.throws, t.defs, None);
+        let written = written && (same || self.same_throws(&t.throws, &n.throws, t.defs, Some(te)));
+        self.leaves_as(&t, &n, (blk.span, raises), (strict && same, written))
     }
 
     /// Does the `catch` body `blk` check without a diagnostic and throw and narrow the same with
@@ -325,7 +328,7 @@ impl FnCx<'_, '_> {
         }
         let mut n = self.handler_trial(srcs, pat, blk, (ety, false), span);
         n.throws.retain(|s| !self.quiet_std_call(s));
-        self.same_throws(&t.throws, &n.throws, t.defs)
+        self.same_throws(&t.throws, &n.throws, t.defs, None)
             && t.narrow == n.narrow
             && t.diverges == n.diverges
     }
@@ -485,57 +488,6 @@ impl FnCx<'_, '_> {
             !(self.f.scopes.iter()).any(|s| names(s).iter().any(unset))
                 && !(self.f.scopes.iter().take(depth)).any(|s| names(s).iter().any(moved)),
         )
-    }
-
-    /// Does a `catch` body that throws `te` with a `TypeError` variable throw what it throws
-    /// with a `never` one (`nv`)? A `TypeError`'s members are calls of the standard library's
-    /// that throw nothing. `defs`: the definitions before the first of the two.
-    fn same_throws(&mut self, te: &[ThrowSrc], nv: &[ThrowSrc], defs: usize) -> bool {
-        // A method of an object the body itself makes is another one in each trial.
-        let key = |s: &ThrowSrc| match s {
-            ThrowSrc::Call(d, _, at)
-            | ThrowSrc::Slot {
-                iface: d, span: at, ..
-            } if d.0 as usize >= defs => format!("made {at:?}"),
-            s => format!("{s:?}"),
-        };
-        let mut rest: Vec<(&ThrowSrc, String)> = nv.iter().map(|s| (s, key(s))).collect();
-        for s in te {
-            let k = key(s);
-            if let Some(i) = rest.iter().position(|r| r.1 == k) {
-                rest.swap_remove(i);
-                continue;
-            }
-            let quiet = self.quiet_std_call(s);
-            if !quiet && !self.proxy_field_read(s) {
-                return false;
-            }
-        }
-        // `e.message` of a `RangeError`, which reads a union's member with the `TypeError`; and
-        // `new Set([e.name])`, whose elements have another type.
-        rest.iter()
-            .all(|(s, _)| self.proxy_field_read(s) || self.quiet_std_call(s))
-    }
-
-    /// Is `s` a typed proxy's field read (reached after the variable's use, or one that is
-    /// none at the other type)? Its error is never a compile error (`FnCx::proxy_field_src`).
-    fn proxy_field_read(&self, s: &ThrowSrc) -> bool {
-        match s {
-            ThrowSrc::Call(_, a, at) => a.is_empty() && self.proxy_field_spans.contains(at),
-            // The `TypeError` of a write its trap refuses (`refusal_src`).
-            ThrowSrc::Direct(_, at) => self.proxy_field_spans.contains(at),
-            _ => false,
-        }
-    }
-
-    /// Is `s` a call of the standard library's that throws nothing?
-    fn quiet_std_call(&mut self, s: &ThrowSrc) -> bool {
-        let std_call = matches!(s, ThrowSrc::Call(g, ..)
-            if self.cx.try_fn(*g).is_some_and(|f| self.cx.scopes[f.module].is_std));
-        let never = self.cx.ty.never;
-        std_call
-            && crate::body::returns::srcs_now(self.cx, std::slice::from_ref(s))
-                .is_none_or(|t| t == never)
     }
 
     /// May a `try` or `catch` body not assign local `l`, or a part of it (`plain_try`,
