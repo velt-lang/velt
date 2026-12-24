@@ -32,7 +32,7 @@ pub(crate) struct ReturnSite {
 
 #[derive(Default, Clone)]
 pub(crate) struct Returns {
-    values: Vec<Value>,
+    pub(super) values: Vec<Value>,
     /// `return null` / `return undefined` (typed once the result is known).
     nulls: Vec<Span>,
     /// Those of them that give `undefined`.
@@ -47,9 +47,9 @@ pub(crate) struct Returns {
 }
 
 #[derive(Clone)]
-struct Value {
+pub(super) struct Value {
     /// Widened type of the returned value (`"a"` → `string`).
-    ty: TyId,
+    pub(super) ty: TyId,
     span: Span,
 }
 
@@ -453,7 +453,7 @@ impl FnCx<'_, '_> {
                     .find(|t| *t != never)
             })
             .flatten()
-            .or(self.f.ret_shape);
+            .or_else(|| self.result_shape(e));
         // `return log.push(s)` gives nothing here.
         self.inferred_result(e);
         let outer = std::mem::replace(&mut self.cx.rec.in_return, true);
