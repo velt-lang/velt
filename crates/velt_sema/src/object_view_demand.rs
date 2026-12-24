@@ -33,8 +33,8 @@ pub(crate) struct Views {
     /// union tests its value first and copies the member: a pair is a view only where the program
     /// could tell the copy (`Ctx::member_pairs`).
     pub members: Vec<TyId>,
-    /// Those of `members` the program looks at as a whole (`Ctx::looked_at`), once its bodies are
-    /// checked.
+    /// Those of `members` and the `targets` with fields of wider types that the program looks at
+    /// as a whole (`Ctx::note_looked`), once its bodies are checked.
     pub looked: Vec<TyId>,
     /// The object types the elements of an array, a tuple or a record are converted to. Reading
     /// one through a view costs more than its copy, so a pair is a view only where a write may
