@@ -50,6 +50,7 @@ mod tasks;
 mod value;
 mod widen;
 
+use super::record::{self, Say as _};
 use rustc_hash::FxHashMap;
 
 pub(super) use generator::GenLocal;
@@ -97,6 +98,17 @@ pub(super) struct AsyncInfo {
     pub ctx: Option<u32>,
 }
 
+/// A generator whose body an explicit close runs before its first `next()`.
+#[derive(Clone, Copy)]
+pub(super) struct Unstarted {
+    /// Whether such a close runs the body.
+    flag: Local,
+    /// Where the body starts.
+    start: BlockId,
+    /// The body's first `if` read the flag.
+    asked: bool,
+}
+
 /// Per-function state while lowering a poll function.
 pub(super) struct AsyncCx {
     state: Local,
@@ -114,6 +126,9 @@ pub(super) struct AsyncCx {
     /// it runs ends the close with `GEN_RETURNED`, so `return(v)` through `any` gives
     /// `undefined` as JavaScript does.
     closing: bool,
+    /// Of a generator that an explicit close runs before it started (generator.rs
+    /// `close_unstarted`).
+    unstarted: Option<Unstarted>,
     /// The locals holding the parameters and captures, which the state gives the body
     /// (spill.rs stores them): nothing in the body assigns them.
     inputs: Vec<Local>,
@@ -141,7 +156,14 @@ impl Cx<'_> {
     /// Layout of `def<targs>`'s state, building its poll function now if needed. `None` while
     /// that poll function is itself being built (a recursive await), so callers box instead.
     pub(super) fn async_info(&mut self, def: DefId, targs: &[TyId]) -> Option<AsyncInfo> {
-        crate::lower::record::answer("frame", (def, targs), || self.find_async_info(def, targs))
+        let info = crate::lower::record::answer("frame", (def, targs), || {
+            self.find_async_info(def, targs)
+        });
+        if info.is_none() {
+            // It is being built: one that calls itself through others, begun at any of them.
+            crate::lower::record::own("a frame that is being built");
+        }
+        info
     }
 
     fn find_async_info(&mut self, def: DefId, targs: &[TyId]) -> Option<AsyncInfo> {
@@ -221,6 +243,10 @@ impl Cx<'_> {
             result,
             ctx: ctx.and_then(|l| fields.get(&l).copied()),
         };
+        // Whoever creates it goes by this. The state of a body thrown away is another.
+        let sketches = self.sketches();
+        record::asked("sketches", || ().say(), || sketches.say());
+        record::named("frame_is", || (def, targs, &info).say());
         self.asyncs.insert((def, targs.to_vec()), info);
         func
     }
@@ -243,7 +269,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         };
         self.ret_ty = Some(self.sub(result));
         self.throws = self.cx.fn_throws(f, &targs);
-        self.entry_no_steps = self.cx.entry_no_steps && self.cx.hir.is_entry(def);
+        self.entry_no_steps = self.cx.hir.is_entry(def) && self.cx.entry_takes_no_steps();
         self.out_ptr = Some(state);
         let start = self.new_block();
         self.live[start.0 as usize] = true;
@@ -254,11 +280,28 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 TyKind::Adt(d, _) => self.cx.adt_def(d).name.ends_with(" literal"),
                 _ => false,
             });
+        // A first `next()` clears the flag an explicit close sets.
+        let (mut entry, mut unstarted) = (start, None);
+        if Self::closes_unstarted(f) {
+            entry = self.new_block();
+            self.live[entry.0 as usize] = true;
+            self.switch_to(entry);
+            let flag = self.temp(Ty::Bool);
+            let no = Operand::Const(vir::Const::Bool(false), Ty::Bool);
+            self.assign(Place::local(flag), Rvalue::Use(no));
+            self.goto(start);
+            unstarted = Some(Unstarted {
+                flag,
+                start,
+                asked: false,
+            });
+        }
         self.asyncx = Some(AsyncCx {
             forwarder,
             state,
             cx,
-            cases: vec![(0, start)],
+            unstarted,
+            cases: vec![(0, entry)],
             next_tag: 1,
             generator: f.is_generator,
             async_gen: f.is_generator && f.is_async,
@@ -468,6 +511,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.terminate(Terminator::Return(cint(done, Ty::U32)));
         self.switch_to(saved);
         self.cancel_cases(0, d);
+        self.close_unstarted(d);
         if self.in_generator() {
             self.throw_start_cases(f);
             self.trace_start_case(f);

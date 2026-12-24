@@ -115,16 +115,19 @@ impl<'h> Cx<'h> {
     /// (velt_sema `anon.rs`), but instantiating a generic body happens here. The type of a shape
     /// is sema's concrete def of it when there is one, else the first one seen. A concrete def
     /// is one of the forms too: its fields may name a generic instance that has a concrete def
-    /// (`{ b: Box<number> | null }` beside a written `{ v: number }`). The forms have the same
-    /// layout; this keeps them one type, so values flow between them unconverted.
+    /// (`{ b: Box<number> | null }` beside a written `{ v: number }`). One layout: one type.
     pub(super) fn canon(&mut self, t: TyId) -> TyId {
+        super::record::answer("canon", t, || self.find_canon(t))
+    }
+
+    fn find_canon(&mut self, t: TyId) -> TyId {
         if let Some(c) = self.anon.memo.get(t) {
             return c;
         }
         if self.is_ph(t) {
             return t;
         }
-        let c = |cx: &mut Self, x: TyId| cx.canon(x);
+        let c = |cx: &mut Self, x: TyId| cx.find_canon(x);
         let k = match self.kind(t) {
             TyKind::Adt(d, args) => TyKind::Adt(d, args.iter().map(|&a| c(self, a)).collect()),
             TyKind::Dyn(d, args) => TyKind::Dyn(d, args.iter().map(|&a| c(self, a)).collect()),
@@ -135,7 +138,7 @@ impl<'h> Cx<'h> {
                     op
                 } else {
                     let r = self.reduce_op(op);
-                    self.canon(r)
+                    self.find_canon(r)
                 };
                 self.anon.memo.insert(t, out);
                 return out;
@@ -185,7 +188,7 @@ impl<'h> Cx<'h> {
                     .into_iter()
                     .map(|(n, ft, opt, presence)| {
                         let ft = self.subst_raw(ft, &args);
-                        (n, self.canon(ft), opt, presence)
+                        (n, self.find_canon(ft), opt, presence)
                     })
                     .collect();
                 out = match self.concrete_anon(&key) {
@@ -198,111 +201,6 @@ impl<'h> Cx<'h> {
         }
         self.anon.memo.insert(t, out);
         out
-    }
-
-    /// The canonical type of union def `d` at (canonical) `args` (velt_sema `anon.rs`
-    /// `canon_union`): with plain members only, the deduplicated members' union (sema's def of
-    /// that member list, else the first type seen with it), or the single member itself.
-    fn canon_union(&mut self, d: DefId, args: &[TyId]) -> Option<TyId> {
-        let hir::Def::Enum(e) = self.hir.def(d) else {
-            return None;
-        };
-        if !e.is_union {
-            return None;
-        }
-        // A union view's variant (velt_sema `union_views.rs`) is no member: the unions of one
-        // family each have it, with the same payload.
-        let payloads: Vec<TyId> = (e.variants.iter())
-            .filter(|v| v.name != UNION_VIEW_VARIANT)
-            .map(|v| v.payload[0])
-            .collect();
-        // A union without type arguments is its own canonical type unless a member has another
-        // (a field-only interface is its object type: `Mod<string> | string` is the union sema
-        // made of `{ default: string } | string`, whose variants may be in another order).
-        if args.is_empty() {
-            // A union that reaches itself (`type Json = … | Json[]`) is itself while its members
-            // are canonicalized; `canon` records the result when this returns.
-            let me = self.intern(TyKind::Adt(d, vec![]));
-            self.anon.memo.insert_new(me, me);
-            if payloads.iter().all(|p| self.canon(*p) == *p) {
-                return None;
-            }
-        }
-        let mut members: Vec<TyId> = vec![];
-        for p in payloads {
-            let m = self.subst_raw(p, args);
-            let m = self.canon(m);
-            let plain = !matches!(
-                self.kind(m),
-                TyKind::Option(..) | TyKind::Unit | TyKind::Never | TyKind::Error
-            ) && !self.is_union(m);
-            if !plain {
-                return None;
-            }
-            if !members.contains(&m) {
-                members.push(m);
-            }
-        }
-        if members.len() == 1 {
-            return Some(members[0]);
-        }
-        members.sort_by_key(|t| t.0);
-        let t = self.intern(TyKind::Adt(d, args.to_vec()));
-        Some(match self.hir.union_shapes().get(&members) {
-            Some(&u) => self.intern(TyKind::Adt(u, vec![])),
-            None => *self.anon.union_reps.entry(members).or_insert(t),
-        })
-    }
-
-    /// Where variant `variant` of the HIR union type `hir_ty` (of the current instance) lives in
-    /// its canonical type `ty` (`canon_union`): another variant index, or the whole value when
-    /// the union collapsed to that member. Unchanged for every other enum. A variant of a value
-    /// that is no enum is the whole value: a union whose members erase to one type is that type
-    /// (velt_sema `union_layouts`), its variants still written as variants.
-    pub(super) fn union_variant(
-        &mut self,
-        hir_ty: TyId,
-        targs: &[TyId],
-        variant: u32,
-        ty: TyId,
-    ) -> VariantAt {
-        let is_enum = match self.kind(ty) {
-            TyKind::Adt(d, _) => matches!(self.hir.def(d), hir::Def::Enum(_)),
-            TyKind::Result(..) => true,
-            _ => false,
-        };
-        if !is_enum {
-            return VariantAt::Whole;
-        }
-        let raw = self.subst_raw(hir_ty, targs);
-        if raw == ty {
-            return VariantAt::Index(variant);
-        }
-        let TyKind::Adt(d, args) = self.kind(raw) else {
-            return VariantAt::Index(variant);
-        };
-        let payload = self.enum_def(d).variants[variant as usize].payload[0];
-        let m = self.subst_raw(payload, &args);
-        let m = self.canon(m);
-        if m == ty {
-            return VariantAt::Whole;
-        }
-        let TyKind::Adt(cd, cargs) = self.kind(ty) else {
-            ice("union variant of a non-union type")
-        };
-        let cps: Vec<TyId> = self
-            .enum_def(cd)
-            .variants
-            .iter()
-            .map(|v| v.payload[0])
-            .collect();
-        for (i, p) in cps.into_iter().enumerate() {
-            let p = self.subst_raw(p, &cargs);
-            if self.canon(p) == m {
-                return VariantAt::Index(i as u32);
-            }
-        }
-        ice("union variant not in its canonical union")
     }
 
     /// Does anonymous def `d` reach itself through the fields of object types
@@ -361,36 +259,11 @@ impl<'h> Cx<'h> {
         self.hir.anon_shapes().get(key).copied()
     }
 
-    /// Does `t` mention a type parameter?
-    pub(super) fn mentions_params(&self, t: TyId) -> bool {
-        match self.types.kind(t) {
-            TyKind::Param(_) => true,
-            TyKind::Adt(_, ts) | TyKind::Dyn(_, ts) | TyKind::Tuple(ts) | TyKind::Op(_, ts) => {
-                ts.iter().any(|x| self.mentions_params(*x))
-            }
-            TyKind::Array(e) | TyKind::Option(e, _) | TyKind::Shared(e) => self.mentions_params(*e),
-            TyKind::Map(a, b) | TyKind::Result(a, b) | TyKind::Promise(a, b) => {
-                self.mentions_params(*a) || self.mentions_params(*b)
-            }
-            TyKind::FnPtr {
-                params,
-                ret,
-                throws,
-                ..
-            } => {
-                params.iter().any(|x| self.mentions_params(*x))
-                    || self.mentions_params(*ret)
-                    || self.mentions_params(*throws)
-            }
-            _ => false,
-        }
-    }
-
     /// The type deferred type `op` (concrete arguments) reduces to: sema's entry for it
     /// (`hir::Program::type_ops`), looked up as written or with canonical arguments. Sema
     /// reduces every one an instantiation reaches, except for a generic function value at other
     /// type arguments than its function's: an error, never a guessed layout.
-    fn reduce_op(&mut self, op: TyId) -> TyId {
+    pub(super) fn reduce_op(&mut self, op: TyId) -> TyId {
         if let Some(&r) = self.hir.type_ops().get(&op) {
             return r;
         }
@@ -422,56 +295,6 @@ impl<'h> Cx<'h> {
                 self.intern(TyKind::Unit)
             }
         }
-    }
-
-    /// [`subst`](Self::subst) without canonicalizing.
-    pub(super) fn subst_raw(&mut self, t: TyId, targs: &[TyId]) -> TyId {
-        if targs.is_empty() {
-            return t;
-        }
-        // A placeholder (shape/) is a type argument, not a parameter: it stays.
-        if self.is_ph(t) {
-            return t;
-        }
-        let s = |cx: &mut Self, x: TyId| cx.subst_raw(x, targs);
-        let k = match self.kind(t) {
-            TyKind::Param(n) => {
-                return *targs
-                    .get(n as usize)
-                    .unwrap_or_else(|| ice(format_args!("type parameter #{n} has no argument")))
-            }
-            TyKind::Adt(d, args) => TyKind::Adt(d, args.iter().map(|&a| s(self, a)).collect()),
-            TyKind::Dyn(d, args) => TyKind::Dyn(d, args.iter().map(|&a| s(self, a)).collect()),
-            TyKind::Op(o, args) => {
-                let op = TyKind::Op(o, args.iter().map(|&a| s(self, a)).collect());
-                let op = self.intern(op);
-                if self.mentions_params(op) {
-                    return op;
-                }
-                return self.reduce_op(op);
-            }
-            TyKind::Array(e) => TyKind::Array(s(self, e)),
-            TyKind::Map(k, v) => TyKind::Map(s(self, k), s(self, v)),
-            TyKind::Tuple(es) => TyKind::Tuple(es.iter().map(|&a| s(self, a)).collect()),
-            TyKind::Option(e, n) => TyKind::Option(s(self, e), n),
-            TyKind::Result(a, b) => TyKind::Result(s(self, a), s(self, b)),
-            TyKind::Promise(v, e) => TyKind::Promise(s(self, v), s(self, e)),
-            TyKind::Shared(e) => TyKind::Shared(s(self, e)),
-            TyKind::Ptr(e) => TyKind::Ptr(s(self, e)),
-            TyKind::FnPtr {
-                params,
-                ret,
-                throws,
-                rest,
-            } => TyKind::FnPtr {
-                params: params.iter().map(|&a| s(self, a)).collect(),
-                ret: s(self, ret),
-                throws: s(self, throws),
-                rest,
-            },
-            _ => return t,
-        };
-        self.intern(k)
     }
 
     /// VIR type of a concrete HIR type. `Unit` and `Never` map to `Ty::Unit` (no value), and
@@ -776,21 +599,13 @@ pub(super) struct AnonShapes {
     /// The type of each shape that sema has no concrete def for.
     reps: FxHashMap<Vec<(String, TyId, bool, bool)>, TyId>,
     /// The same for unions, by sorted member list.
-    union_reps: FxHashMap<Vec<TyId>, TyId>,
+    pub(super) union_reps: FxHashMap<Vec<TyId>, TyId>,
     /// Anonymous defs that reach themselves through fields (`Cx::reaches_itself`).
     recursive: FxHashMap<DefId, bool>,
     /// The generic instances that reach themselves, by shape (`Cx::recursive_shape`).
     pub(super) recursive_shapes: FxHashMap<Vec<ShapeField>, TyId>,
     /// `hir::Program::type_ops` by canonical arguments (`Cx::reduce_op`), built on first miss.
     ops: Option<FxHashMap<TyId, TyId>>,
-}
-
-/// Where a generic union's variant lives in the canonical union (`Cx::union_variant`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum VariantAt {
-    Index(u32),
-    /// The union collapsed to this member: the value itself.
-    Whole,
 }
 
 /// The name of a union view's variant (velt_sema `union_views.rs`).

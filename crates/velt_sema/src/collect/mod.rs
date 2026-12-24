@@ -46,6 +46,7 @@ mod generator_sig;
 pub(crate) mod getters;
 pub(crate) mod host_sig;
 pub(crate) mod iface_extends;
+mod impl_sigs;
 pub(crate) mod impls;
 mod imports;
 mod iterable;
@@ -55,6 +56,7 @@ mod nested;
 mod operators;
 pub(crate) mod optional_members;
 mod program_slots;
+mod readonly_props;
 mod readonly_sigs;
 pub(crate) mod ret_infer;
 mod script_imports;
@@ -74,7 +76,7 @@ pub(crate) use exports::export_of;
 pub(crate) use generator_sig::expr_result_args;
 pub(crate) use lookup::{lookup_method, Found};
 pub(crate) use nested::NestedItem;
-pub(crate) use shapes::self_type;
+pub(crate) use shapes::{is_string_enum, self_type};
 
 /// The def allocated for each module-level and nested item.
 pub(crate) type ItemDefs = Vec<DefId>;

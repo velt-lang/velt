@@ -160,6 +160,14 @@ impl FnCx<'_, '_> {
             };
             return self.dynamic_tuple_view(h, exp);
         }
+        // A record a call returns may be one other code holds (`object_copies::call_results`).
+        let h = match fresh_callees(&h).is_some_and(|c| !c.is_empty()) {
+            true => match self.widen_record_copy(h, exp) {
+                Ok(c) => return Ok(c),
+                Err(h) => h,
+            },
+            false => h,
+        };
         let h = match self.widen_fresh_record(h, exp) {
             Ok(w) => return Ok(w),
             Err(h) => h,
@@ -424,7 +432,7 @@ impl FnCx<'_, '_> {
     }
 
     /// `let <name> = init;` appended to `lets`.
-    fn let_temp(
+    pub(super) fn let_temp(
         &mut self,
         name: &str,
         init: hir::Expr,

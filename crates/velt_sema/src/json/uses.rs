@@ -4,7 +4,7 @@ use crate::hir::{Callee, DefId, Expr, ExprKind as E, Intrinsic, TyId, TyKind};
 use crate::object_copies::Seen;
 use rustc_hash::FxHashSet;
 
-use super::{param_in, Need, PtrUse, Uses};
+use super::{Need, PtrUse, Uses};
 
 /// The qualified name's end of the generated function `JSON.parse<T>` calls.
 pub(super) const PARSE_TOP: &str = "::parseJsonTop";
@@ -43,11 +43,11 @@ pub(super) fn uses_of(
         args,
     } = &e.kind
     {
-        for a in args.iter().skip(1).filter(|a| param_in(tys, a.ty)) {
+        for a in args.iter().skip(1).filter(|a| tys.mentions_param(a.ty)) {
             u.direct.push((a.ty, a.span, Need::NoLock));
         }
     }
-    if let Some(a) = unlocked.filter(|a| param_in(tys, a.ty)) {
+    if let Some(a) = unlocked.filter(|a| tys.mentions_param(a.ty)) {
         u.direct.push((a.ty, a.span, Need::NoLock));
     }
     // A type parameter converted to or from `any`, or to text: it can't be a C pointer; one read
@@ -80,9 +80,16 @@ pub(super) fn uses_of(
             Some(TyKind::Ptr(s)) => Some((*s, e.span, PtrUse::Memory)),
             _ => None,
         },
+        // `arrayDataAddress<T>(xs)`: the elements' bytes, for C.
+        E::Call {
+            callee: Callee::Intrinsic(Intrinsic::ArrayDataAddress | Intrinsic::ArrayReadAddress),
+            args,
+        } => {
+            (args.first().and_then(|xs| tys.array_elem(xs.ty))).map(|t| (t, e.span, PtrUse::Bytes))
+        }
         _ => None,
     };
-    if let Some((t, span, how)) = converted.filter(|(t, ..)| param_in(tys, *t)) {
+    if let Some((t, span, how)) = converted.filter(|(t, ..)| tys.mentions_param(*t)) {
         u.direct.push((t, span, Need::NoPtr(how)));
     }
     match &e.kind {

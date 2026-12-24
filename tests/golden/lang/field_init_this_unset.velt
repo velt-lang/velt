@@ -1,0 +1,16 @@
+// A method an initializer calls reads a later field: JavaScript has `undefined` there, and a
+// member of it is a TypeError; Velt stops with it (docs/reference/classes, #329).
+class Named {
+  name = "inner";
+}
+
+class Reader {
+  first = this.read();
+  inner = new Named();
+  read() {
+    return this.inner.name;
+  }
+}
+
+console.log("start");
+console.log(new Reader().first);

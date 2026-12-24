@@ -484,6 +484,16 @@ fn leaves_alone(e: &hir::Expr, t: &Target, is_fn: &dyn Fn(TyId) -> bool) -> bool
         K::Unary { expr, .. } | K::Cast(expr) | K::Upcast(expr) => alone(expr),
         K::Binary { lhs, rhs, .. } => alone(lhs) && alone(rhs),
         K::If { cond, then, els } => alone(cond) && alone(then) && alone(els),
+        // A value bound to a name of its own first (`s += t[i]`, velt_sema str_index.rs).
+        K::Block(b) => {
+            let binds = |s: &hir::Stmt| match &s.kind {
+                hir::StmtKind::Let { local, init } => {
+                    !is_local(t.place, *local) && init.as_ref().is_none_or(alone)
+                }
+                _ => false,
+            };
+            b.stmts.iter().all(binds) && b.value.as_deref().is_some_and(alone)
+        }
         K::Call {
             callee:
                 Callee::Intrinsic(

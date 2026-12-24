@@ -60,7 +60,35 @@ impl Ctx<'_> {
         ty
     }
 
-    pub(crate) fn expand_alias(&mut self, a: u32, mut args: Vec<TyId>, t: &ast::TypeExpr) -> TyId {
+    /// Alias `a` with the type arguments `args`, mentioned at `t`. Mentioned again in the outermost
+    /// alias it is the same type, and its mistakes are reported (`type_level::Mentioned`).
+    pub(crate) fn expand_alias(&mut self, a: u32, args: Vec<TyId>, t: &ast::TypeExpr) -> TyId {
+        if self.aliases[a as usize].expanding {
+            self.type_level.mentioned.open += 1;
+            return self.expand_mention(a, args, t);
+        }
+        let given = [
+            self.type_level.deferring > 0,
+            self.fn_sites.async_ret,
+            self.fn_sites.generator_ret,
+        ];
+        let key = (a, args, given);
+        if let Some(&ty) = self.type_level.mentioned.types.get(&key) {
+            return ty;
+        }
+        let open = self.type_level.mentioned.open;
+        let ty = self.expand_mention(a, key.1.clone(), t);
+        let info = &self.aliases[a as usize];
+        // A wrong number of type arguments is reported at each mention.
+        let given_all = key.1.len() == info.outer.len() + info.decl.generics.len();
+        let known = open == self.type_level.mentioned.open && (given_all || ty != self.ty.error);
+        if known && self.type_level.alias_site.is_some() {
+            self.type_level.mentioned.types.insert(key, ty);
+        }
+        ty
+    }
+
+    fn expand_mention(&mut self, a: u32, mut args: Vec<TyId>, t: &ast::TypeExpr) -> TyId {
         let info = &self.aliases[a as usize];
         let (module, decl) = (info.module, info.decl);
         let outer: Vec<TyId> = args.drain(..info.outer.len().min(args.len())).collect();
@@ -93,7 +121,7 @@ impl Ctx<'_> {
     /// written: an alias that names another twice, which names a third twice, … doubled the
     /// work at each (#5969). Not one that reported something (at each use), that waits for a
     /// type parameter, that meets itself, or that is part of a recursive union without members
-    /// yet.
+    /// yet. `Kind | string` is another type where enums are kept (`union_keeping_enums`).
     fn alias_once(&mut self, a: u32, args: Vec<TyId>, span: Span) -> TyId {
         let state = &mut self.type_level;
         if state.expanded.modules != self.modules.len() {
@@ -107,13 +135,14 @@ impl Ctx<'_> {
         if !same {
             return self.alias_body(a, args, span);
         }
-        let key = (a, args.clone());
-        if let Some(&t) = self.type_level.expanded.types.get(&key) {
-            return t;
+        let key = (a, self.type_level.keeps_enums, args.clone());
+        if let Some((t, sites)) = self.type_level.expanded.types.get(&key) {
+            self.fn_sites.add_resolved(sites);
+            return *t;
         }
         let (reported, met) = (self.diags.len(), self.type_level.expanded.self_uses);
         let open = std::mem::replace(&mut self.type_level.open_union, false);
-        let t = self.alias_body(a, args, span);
+        let (t, sites) = self.resolving_sites(|cx| cx.alias_body(a, args, span));
         let lost = std::mem::replace(&mut self.type_level.open_union, open);
         self.type_level.open_union |= lost;
         let as_anywhere = !lost
@@ -122,7 +151,7 @@ impl Ctx<'_> {
             && !self.has_type_params(t)
             && !self.ty.has_error(t);
         if as_anywhere {
-            self.type_level.expanded.types.insert(key, t);
+            self.type_level.expanded.types.insert(key, (t, sites));
         }
         t
     }
@@ -131,6 +160,7 @@ impl Ctx<'_> {
     /// `span`. A conditional, mapped, indexed access or template literal type in it that needs
     /// an argument that is still a type parameter makes it the deferred `TyKind::Op` (#934).
     pub(crate) fn alias_body(&mut self, a: u32, args: Vec<TyId>, span: Span) -> TyId {
+        crate::check_work::add_alias_body();
         let info = &self.aliases[a as usize];
         let decl = info.decl;
         let module = info.module;
@@ -158,7 +188,7 @@ impl Ctx<'_> {
             // `((props: F<T>) => R) & { __setup: S<T> }` (a function with properties, #921):
             // only its call signature's parameter types wait for the arguments, so a generic
             // body can build and use the value (`const f = fn as A<T>; f.__setup = …`).
-            self.diags.truncate(reported);
+            self.forget_reported(reported);
             self.type_level.stuck = false;
             let outer = std::mem::replace(&mut self.type_level.callable_params, calls);
             body = self.resolve_type(&decl.ty, &env);
@@ -171,11 +201,12 @@ impl Ctx<'_> {
         }
         if outermost {
             self.type_level.alias_site = None;
+            self.type_level.mentioned.types.clear();
         }
         self.aliases[a as usize].expanding = false;
         if stuck {
             // Evaluated again, and reported, once the arguments are known.
-            self.diags.truncate(reported);
+            self.forget_reported(reported);
             return self.deferred_alias(a, args, span);
         }
         let top = matches!(self.scopes[module].items.get(&decl.name.name), Some(crate::ctx::Item::Alias(x)) if *x == a);
@@ -201,6 +232,13 @@ impl Ctx<'_> {
         }
         let t = self.subst(body, &args);
         self.reduce_known_intersection(t)
+    }
+
+    /// Takes back the diagnostics after the first `reported`, and the expansions, some of which
+    /// reported them.
+    fn forget_reported(&mut self, reported: usize) {
+        self.diags.truncate(reported);
+        self.type_level.mentioned.types.clear();
     }
 }
 
