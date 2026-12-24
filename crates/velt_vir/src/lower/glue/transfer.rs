@@ -300,6 +300,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.switch_to(unique);
         // Moved out of a `read` callback: no longer the reader's own (locks.rs).
         self.leave_read(p.clone(), ty);
+        // Moved to another task: out of this task's tracked set (std's cycles.velt).
+        if self.cx.tracked_class(ty) {
+            self.untrack(p.clone(), true);
+        }
         self.unless_kept_before(p.clone(), done, entered);
         let pp = self.operand_place(p, Ty::Ptr);
         let value = proj(&pp, Proj::Deref(payload));
@@ -361,9 +365,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
             self.goto(now);
         }
         self.switch_to(now);
-        if self.cx.weak_capable(ty) || self.cx.freezable(ty) {
+        if self.cx.weak_capable(ty) || self.cx.freezable(ty) || self.cx.cycle_class(ty) {
             // A weakly held object's count word is not its count (weak-refs.md), nor a frozen
-            // one's (a uniqueness test never sees it unique, frozen_mark.rs): release it with
+            // one's (a uniqueness test never sees it unique, frozen_mark.rs), and a
+            // tracked one leaves its set or joins one (rc.rs `release_tracked`): release it with
             // the full sequence, which frees it if this was its last reference.
             let p = self.operand_place(v, Ty::Ptr);
             self.drop_glue(p, ty);
