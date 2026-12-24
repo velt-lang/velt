@@ -515,12 +515,16 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// `typeof x.f === tag` on field path `e` of a local (#1264): its token, whether its type is
+    /// `typeof x.f === tag` on field path `e` of a local (#1264), or on a module variable of a
+    /// union type or `string` (`global_narrow`): its token, whether its type is
     /// nullable, the type without the nothings, and the nothings.
     pub(super) fn field_with_members(
         &mut self,
         e: &ast::Expr,
     ) -> Option<(LocalId, bool, TyId, Option<hir::Nothing>)> {
+        if let Some(found) = self.global_with_members(e) {
+            return Some(found);
+        }
         let (root, path) = self.field_path(e, true)?;
         let mut t = self.narrowed_local_ty(root);
         for k in 0..path.len() {

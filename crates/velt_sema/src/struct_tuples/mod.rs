@@ -29,6 +29,7 @@ use crate::defs::DefInfo;
 use crate::dispatch::{add_work, instantiate, Pass};
 use crate::hir::{AdtKind, DefId, ImplDef, TyId, TyKind};
 use crate::inst_sites::Uses;
+use crate::type_walk::Walked;
 use crate::types::{children, collect_params};
 use carry::{carry, Found, Site};
 
@@ -190,18 +191,25 @@ fn field_types(cx: &mut Ctx, ty: TyId, out: &mut Vec<TyId>, depth: u32) {
     }
 }
 
-/// How deeply `t` nests, counted up to [`MAX_CARRIED_DEPTH`] and one past it.
-fn nesting(cx: &Ctx, t: TyId, depth: u32) -> u32 {
+/// Does `t`, itself at `depth`, nest types at most [`MAX_CARRIED_DEPTH`] deep? `walked`: the
+/// depths types were found to fit at.
+fn fits(cx: &Ctx, t: TyId, depth: u32, walked: &mut Walked<u32>) -> bool {
     if depth > MAX_CARRIED_DEPTH {
-        return depth;
+        return false;
+    }
+    if walked.known(t).is_some_and(|at| at >= depth) {
+        return true;
     }
     let parts = children(cx.ty.kind(t));
-    let deepest = parts.into_iter().map(|c| nesting(cx, c, depth + 1)).max();
-    deepest.unwrap_or(depth)
+    let ok = (parts.into_iter()).all(|c| fits(cx, c, depth + 1, walked));
+    if ok {
+        walked.done(t, depth);
+    }
+    ok
 }
 
 fn carried(cx: &Ctx, t: TyId) -> bool {
-    nesting(cx, t, 0) <= MAX_CARRIED_DEPTH
+    fits(cx, t, 0, &mut Walked::default())
 }
 
 /// The implementations [`crate::dispatch`] doesn't list for a type: those of an `extend`

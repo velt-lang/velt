@@ -51,6 +51,14 @@ impl FnCx<'_, '_> {
         let Some(def) = self.marked(f) else {
             return self.error_expr(span);
         };
+        let f_info = self.cx.fn_info(def);
+        let mut types = f_info.params.iter().map(|p| p.ty).chain([f_info.ret]);
+        if types.any(|t| self.cx.declared_struct(t)) {
+            let name = hir::declared_fn_name(&f_info.name).to_string();
+            let d = super::build::no_struct_yet(&name, f_info.name_span, f.span);
+            self.cx.error(d);
+            return self.error_expr(span);
+        }
         let Some(Item::Def(made)) = self.cx.std_def(std_hook!(gpu_code_of)) else {
             self.cx
                 .err("ICE: velt/gpu's `gpuCodeOf` is not loaded", span);
