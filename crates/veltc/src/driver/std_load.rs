@@ -176,7 +176,17 @@ impl<'a> StdLoad<'a> {
         if let Some(m) = other {
             super::std_known::trace(|| format!("given up: demanded another {}", m.path));
         }
-        if !batch.refused.is_empty() || other.is_some() {
+        // The same for what a demanded module runs beyond what is loaded, once the check counts on it.
+        let known = self.known.filter(|t| other.is_none() && t.knows_beyond());
+        let beyond = known.is_none_or(|t| {
+            let std = batch.modules.iter().filter(|m| m.is_std);
+            super::std_known::beyond_is_same(
+                t,
+                self.state,
+                &std.map(|m| &*m.path).collect::<Vec<_>>(),
+            )
+        });
+        if !batch.refused.is_empty() || other.is_some() || !beyond {
             self.refused.extend(demanded.iter().cloned());
             return refusal(demanded);
         }

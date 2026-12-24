@@ -89,6 +89,9 @@ pub(crate) struct State {
     /// How many alias expansions in progress have an argument that is a type parameter: a form
     /// that needs that argument defers the alias (`TyKind::Op`) instead of failing.
     pub(crate) deferring: u32,
+    /// A union keeps its enums beside their own type (`Kind | string`): a type parameter's bound
+    /// (`collect::shapes::resolve_bounds`), a generic union at an enum (`Ctx::canon_union`).
+    pub(crate) keeps_enums: bool,
     /// The alias being expanded needs an argument that is still a type parameter.
     pub(crate) stuck: bool,
     /// While a callable alias is expanded again (`Ctx::alias_body`): a parameter type of a
@@ -127,11 +130,15 @@ pub(crate) struct State {
     pub(crate) expanded: Expanded,
 }
 
+/// What an alias is, and the sites it resolves through (`throws::site_twins`).
+pub(crate) type ExpandedType = (TyId, Vec<velt_common::Span>);
+
 /// What each alias is at its arguments, where that is the same wherever it is written
 /// (`Ctx::alias_once`).
 #[derive(Clone, Default)]
 pub(crate) struct Expanded {
-    pub(crate) types: rustc_hash::FxHashMap<(u32, Vec<TyId>), TyId>,
+    /// By alias, whether its unions keep an enum beside its base (`keeps_enums`), and arguments.
+    pub(crate) types: rustc_hash::FxHashMap<(u32, bool, Vec<TyId>), ExpandedType>,
     /// How many modules there were: a std module loaded since may declare a name one uses.
     pub(crate) modules: usize,
     /// How many recursive union aliases are being resolved: their unions have no members yet.
