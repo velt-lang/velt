@@ -54,7 +54,43 @@ fn builtin(f: Builtin) -> &'static str {
     }
 }
 
-pub(crate) struct Wgsl;
+pub(crate) struct Wgsl {
+    /// Each index that isn't known to be inside its array goes through [`CHECK`].
+    pub checked: bool,
+}
+
+/// What a checked text calls for the index `i` of an array of so many elements. It notes the first
+/// one outside: the item of the text and which of its checks it was (std/gpu/fault.velt finds them),
+/// the index and the length; and gives the last element, so that the run goes on.
+pub(super) const CHECK: &str = "\
+fn velt_at(item: u32, check: u32, i: u32, length: u32) -> u32 {
+  if (i < length) {
+    return i;
+  }
+  if (atomicCompareExchangeWeak(&velt_faults[0], 0u, 1u).exchanged) {
+    atomicStore(&velt_faults[1], item);
+    atomicStore(&velt_faults[2], check);
+    atomicStore(&velt_faults[3], i);
+    atomicStore(&velt_faults[4], length);
+  }
+  return max(length, 1u) - 1u;
+}
+";
+
+/// Stands for the item and the number of a check, which are known once the function is printed.
+const PLACE: char = '\u{3}';
+
+/// `text`, the function `name`, with its checks numbered from 0 in the order they stand.
+fn numbered(text: &str, name: &str) -> String {
+    let start = 0x811c_9dc5u32;
+    let item = (name.bytes()).fold(start, |h, b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193));
+    let mut parts = text.split(PLACE);
+    let mut out = parts.next().unwrap_or_default().to_string();
+    for (k, part) in parts.enumerate() {
+        out.push_str(&format!("{item}u, {k}u{part}"));
+    }
+    out
+}
 
 impl Target for Wgsl {
     fn reserved(&self, name: &str) -> bool {
@@ -154,6 +190,7 @@ impl Target for Wgsl {
         let mut values: Vec<String> = c.values.iter().map(|v| lit(*v)).collect();
         // They name no variable.
         let p = Printer {
+            checked: false,
             atomic: &FxHashSet::default(),
             f: &Func::default(),
             vars: &[],
@@ -190,6 +227,7 @@ impl Target for Wgsl {
         atomic: &FxHashSet<Buffer>,
     ) -> Text {
         let mut p = Printer {
+            checked: self.checked,
             atomic,
             f,
             vars,
@@ -222,6 +260,9 @@ impl Target for Wgsl {
             }
         }
         p.out.line(0, "}", f.span);
+        if self.checked {
+            p.out.text = numbered(&p.out.text, name);
+        }
         p.out
     }
 }
@@ -365,6 +406,7 @@ fn chains(op: BinOp) -> bool {
 }
 
 struct Printer<'p> {
+    checked: bool,
     f: &'p Func,
     vars: &'p [String],
     names: &'p dyn Names,
@@ -409,7 +451,7 @@ impl Printer<'_> {
             Expr::Lit(l) => lit(*l),
             Expr::Const(c) => self.names.item(Item::Const(*c)),
             Expr::Var(v) => self.var(*v).to_string(),
-            Expr::Elem(a, i) => format!("{}[{}]", self.array(*a), self.expr(i)),
+            Expr::Elem(a, i) => self.item_at(*a, i),
             Expr::Len(b) => format!("arrayLength(&{})", self.names.buffer(*b)),
             Expr::Unary(op, x) => {
                 let op = match op {
@@ -488,6 +530,23 @@ impl Printer<'_> {
                 format!("{f}({})", self.list(xs))
             }
             Expr::Call(f, xs) => format!("{}({})", self.names.item(Item::Func(*f)), self.list(xs)),
+        }
+    }
+
+    /// The element of `a` at `i`.
+    fn item_at(&self, a: Array, i: &Expr) -> String {
+        let (array, index) = (self.array(a), self.expr(i));
+        // One written out in an array whose length is known was checked while compiling.
+        let length = match a {
+            _ if !self.checked => None,
+            Array::Buffer(_) => Some(format!("arrayLength(&{array})")),
+            _ if matches!(i, Expr::Lit(_)) => None,
+            Array::Const(c) => self.names.table(c).map(|n| format!("{n}u")),
+            Array::Local(v) => self.f.vars[v.0].len.map(|n| format!("{n}u")),
+        };
+        match length {
+            Some(n) => format!("{array}[velt_at({PLACE}, bitcast<u32>({index}), {n})]"),
+            None => format!("{array}[{index}]"),
         }
     }
 
@@ -599,14 +658,14 @@ impl Printer<'_> {
                 format!("{word} {}: {ty}{init}", self.var(*v))
             }
             StmtKind::Assign(Place::Elem(b, i), Some(op), e) if self.atomic.contains(b) => {
-                let place = format!("&{}[{}]", self.names.buffer(*b), self.expr(i));
+                let place = format!("&{}", self.item_at(Array::Buffer(*b), i));
                 format!("{}({place}, {})", atomic_text(*op), self.expr(e))
             }
             StmtKind::Assign(place, op, e) => {
                 let place = match place {
                     Place::Var(v) => self.var(*v).to_string(),
-                    Place::Elem(b, i) => format!("{}[{}]", self.names.buffer(*b), self.expr(i)),
-                    Place::Item(v, i) => format!("{}[{}]", self.var(*v), self.expr(i)),
+                    Place::Elem(b, i) => self.item_at(Array::Buffer(*b), i),
+                    Place::Item(v, i) => self.item_at(Array::Local(*v), i),
                 };
                 let op = op.map_or("", op_text);
                 format!("{place} {op}= {}", self.expr(e))

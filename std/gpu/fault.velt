@@ -1,0 +1,65 @@
+// velt/gpu (internal): an index outside its array, found on the graphics card.
+
+import type { GpuItem } from "velt/gpu/item";
+import type { GpuParam } from "velt/gpu/param";
+
+/** The first index outside its array that a checked code came to. */
+export struct GpuFault {
+  /** The array's name in Velt; of a small one that a function made, that in the text. */
+  array: string;
+  /** As an `i32`, also where the function counts in `u32`: -1 for `0 - 1`. */
+  index: i64;
+  length: u32;
+  /** Where the statement with the index begins in Velt. */
+  file: string;
+  line: u32;
+}
+
+/** What a checked text calls for each index (velt_sema `gpu/wgsl.rs`). */
+const CALL = "velt_at(";
+
+/**
+ * What the `numbers` of `velt_faults` say of `items`: 1 where there was one, the hash of the item's
+ * symbol, which of its checks it was, the index and the length.
+ */
+export function faultIn(
+  items: readonly GpuItem[],
+  params: readonly GpuParam[],
+  numbers: readonly u32[],
+): GpuFault | null {
+  if (numbers.length < 5) {
+    throw new RangeError(`velt_faults has 5 numbers, and here are ${numbers.length}`);
+  }
+  const [found, of, check, index, length] = [
+    numbers[0],
+    numbers[1],
+    numbers[2],
+    numbers[3],
+    numbers[4],
+  ];
+  const item = items.find((i) => found != 0 && hash(i.symbol) == of);
+  if (item == null) {
+    return null;
+  }
+  const before = item.text.split(CALL).slice(0, (check as i64) + 1);
+  const line = before.join(CALL).split("\n").length - 1;
+  // `…, xs[` stands before it.
+  const symbol = before[before.length - 1].slice(0, -1).match(/\w+$/)?.[0] ?? "";
+  const param = params.find((p) => p.symbol == symbol)?.name;
+  return {
+    array: param ?? items.find((i) => i.symbol == symbol)?.name ?? symbol,
+    index: (index as i32) as i64,
+    length,
+    file: item.file,
+    line: item.lines[line],
+  };
+}
+
+/** FNV-1a of a name, whose characters are those of a word. */
+function hash(name: string): u32 {
+  let h: u32 = 0x811c9dc5;
+  for (let k: usize = 0; k < name.length; k++) {
+    h = (h ^ (name.charCodeAt(k as i64) as u32)) * 0x01000193;
+  }
+  return h;
+}

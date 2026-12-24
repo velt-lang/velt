@@ -1,0 +1,76 @@
+// The checked text of a `@gpu` function: each index that isn't known to be inside is noted in
+// `velt_faults` when it is outside, and `faultOf` says which it was. This runs the text's checks only
+// in words: the numbers are those a graphics card would leave.
+import { gpu, gpuBlock, gpuCode, Texture2D, Vec4f } from "velt/gpu";
+import type { Sampler, Vec2f } from "velt/gpu";
+import { show } from "./_gpu_shown";
+
+const WEIGHTS: readonly f32[] = [0.25, 0.5, 0.25];
+
+@gpu
+function blur(from: readonly f32[], order: readonly i32[], to: f32[]): void {
+  for (let i = 0; i < to.length; i++) {
+    const own: f32[] = [0, 0, 0, 0];
+    let sum: f32 = 0;
+    for (let k: i32 = 0; k < 3; k++) {
+      sum += from[order[i] + k - 1] *
+        WEIGHTS[k];
+      own[k] = sum;
+    }
+    to[i] = own[order[0]];
+  }
+}
+
+function bin(of: readonly u32[], i: i32): u32 {
+  return of[i] / 16;
+}
+
+/** The runs add to the same elements: atomic numbers. */
+@gpu
+function count(of: readonly u32[], counts: u32[]): void {
+  for (let i: i32 = 0; i < of.length; i++) {
+    counts[bin(of, i)] += 1;
+  }
+}
+
+/** An index that is the same for all pixels leaves `sample` where it may stand. */
+@gpu
+function paint(lights: readonly Vec4f[], which: u32, from: Texture2D, by: Sampler, at: Vec2f): Vec4f {
+  const light = lights[which];
+  if (WEIGHTS[which] > 0) {
+    return from.sample(by, at) * light;
+  }
+  return light;
+}
+
+const plain = gpuCode(blur);
+const code = gpuCode(blur, "wgsl", { checked: true });
+console.log(plain.checked, code.checked, plain.symbol == code.symbol);
+console.log(plain.text.includes("velt_at"), code.text.includes("velt_faults"));
+show(code);
+show(gpuCode(count, "wgsl", { checked: true }));
+const painted = gpuCode(paint, "wgsl", { checked: true });
+show(painted);
+const { fields, ...block } = gpuBlock(painted.params.filter((p) => p.kind == "value"));
+const values = fields.map((f) => f.value);
+const { pixelOnly } = painted;
+const uniform = painted.params.filter((p) => p.uniform).map((p) => p.name);
+const about = { block: "paint", variable: "gpu_block", pixelOnly, uniform, ...block, fields: values };
+console.log(JSON.stringify(about));
+
+/** What the hash of the text's checks of `symbol` is. */
+const of = [...code.text.matchAll(/velt_at\((\d+)u, (\d+)u/g)];
+console.log(of.map((m) => m[2]).join(" "));
+const item = Number.parseInt(of[0][1]) as u32;
+console.log(code.faultOf([0, 0, 0, 0, 0]));
+for (let check: u32 = 0; check < (of.length as u32); check++) {
+  console.log(code.faultOf([1, item, check, 0xffffffff, 4]));
+}
+console.log(code.faultOf([1, item + 1, 0, 9, 4]));
+// What a run of eight on a software device left, for an `order` with a -7 at 5.
+console.log(code.faultOf([1, 793061837, 0, 4294967288, 8]));
+try {
+  code.faultOf([1]);
+} catch (e) {
+  console.log(e);
+}

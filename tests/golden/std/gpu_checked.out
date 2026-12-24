@@ -1,0 +1,137 @@
+false true false
+false true
+fn velt_at(item: u32, check: u32, i: u32, length: u32) -> u32 {
+  if (i < length) {
+    return i;
+  }
+  if (atomicCompareExchangeWeak(&velt_faults[0], 0u, 1u).exchanged) {
+    atomicStore(&velt_faults[1], item);
+    atomicStore(&velt_faults[2], check);
+    atomicStore(&velt_faults[3], i);
+    atomicStore(&velt_faults[4], length);
+  }
+  return max(length, 1u) - 1u;
+}
+
+const WEIGHTS_92k535: array<f32, 3> = array<f32, 3>(0.25f, 0.5f, 0.25f);
+
+fn blur_n8eqrv(i: u32) {
+  var own: array<f32, 4> = array<f32, 4>(0.0f, 0.0f, 0.0f, 0.0f);
+  var sum: f32 = 0.0f;
+  for (var k: i32 = 0i; k < 3i; k += 1i) {
+    sum += blur_n8eqrv_from[velt_at(793061837u, 0u, bitcast<u32>(blur_n8eqrv_order[velt_at(793061837u, 1u, bitcast<u32>(i), arrayLength(&blur_n8eqrv_order))] + k - 1i), arrayLength(&blur_n8eqrv_from))] * WEIGHTS_92k535[velt_at(793061837u, 2u, bitcast<u32>(k), 3u)];
+    own[velt_at(793061837u, 3u, bitcast<u32>(k), 4u)] = sum;
+  }
+  blur_n8eqrv_to[velt_at(793061837u, 4u, bitcast<u32>(i), arrayLength(&blur_n8eqrv_to))] = own[velt_at(793061837u, 5u, bitcast<u32>(blur_n8eqrv_order[velt_at(793061837u, 6u, bitcast<u32>(0u), arrayLength(&blur_n8eqrv_order))]), 4u)];
+}
+
+{"target":"wgsl","name":"blur","symbol":"blur_n8eqrv","params":[{"name":"from","symbol":"blur_n8eqrv_from","kind":"buffer","written":false,"perRun":0,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"order","symbol":"blur_n8eqrv_order","kind":"buffer","written":false,"perRun":1,"index":false,"type":{"name":"i32","stored":"i32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"to","symbol":"blur_n8eqrv_to","kind":"buffer","written":true,"perRun":1,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}}],"loop":{"name":"i","symbol":"i","count":2},"result":null,"items":[{"name":"velt_at","symbol":"velt_at","text":"fn velt_at(item: u32, check: u32, i: u32, length: u32) -> u32 {\n  if (i < length) {\n    return i;\n  }\n  if (atomicCompareExchangeWeak(&velt_faults[0], 0u, 1u).exchanged) {\n    atomicStore(&velt_faults[1], item);\n    atomicStore(&velt_faults[2], check);\n    atomicStore(&velt_faults[3], i);\n    atomicStore(&velt_faults[4], length);\n  }\n  return max(length, 1u) - 1u;\n}\n","file":"gpu_checked.velt","lines":[]},{"name":"WEIGHTS","symbol":"WEIGHTS_92k535","text":"const WEIGHTS_92k535: array<f32, 3> = array<f32, 3>(0.25f, 0.5f, 0.25f);\n","file":"gpu_checked.velt","lines":[8]},{"name":"blur","symbol":"blur_n8eqrv","text":"fn blur_n8eqrv(i: u32) {\n  var own: array<f32, 4> = array<f32, 4>(0.0f, 0.0f, 0.0f, 0.0f);\n  var sum: f32 = 0.0f;\n  for (var k: i32 = 0i; k < 3i; k += 1i) {\n    sum += blur_n8eqrv_from[velt_at(793061837u, 0u, bitcast<u32>(blur_n8eqrv_order[velt_at(793061837u, 1u, bitcast<u32>(i), arrayLength(&blur_n8eqrv_order))] + k - 1i), arrayLength(&blur_n8eqrv_from))] * WEIGHTS_92k535[velt_at(793061837u, 2u, bitcast<u32>(k), 3u)];\n    own[velt_at(793061837u, 3u, bitcast<u32>(k), 4u)] = sum;\n  }\n  blur_n8eqrv_to[velt_at(793061837u, 4u, bitcast<u32>(i), arrayLength(&blur_n8eqrv_to))] = own[velt_at(793061837u, 5u, bitcast<u32>(blur_n8eqrv_order[velt_at(793061837u, 6u, bitcast<u32>(0u), arrayLength(&blur_n8eqrv_order))]), 4u)];\n}\n","file":"gpu_checked.velt","lines":[10,13,14,15,16,18,15,20,10]}]}
+fn velt_at(item: u32, check: u32, i: u32, length: u32) -> u32 {
+  if (i < length) {
+    return i;
+  }
+  if (atomicCompareExchangeWeak(&velt_faults[0], 0u, 1u).exchanged) {
+    atomicStore(&velt_faults[1], item);
+    atomicStore(&velt_faults[2], check);
+    atomicStore(&velt_faults[3], i);
+    atomicStore(&velt_faults[4], length);
+  }
+  return max(length, 1u) - 1u;
+}
+
+fn bin_9ynd94(i: i32) -> u32 {
+  return count_gdef7g_of[velt_at(1710822978u, 0u, bitcast<u32>(i), arrayLength(&count_gdef7g_of))] / 16u;
+}
+
+fn count_gdef7g(i: u32) {
+  let i_1: i32 = i32(i);
+  let t: u32 = bin_9ynd94(i_1);
+  atomicAdd(&count_gdef7g_counts[velt_at(1196909543u, 0u, bitcast<u32>(t), arrayLength(&count_gdef7g_counts))], 1u);
+}
+
+{"target":"wgsl","name":"count","symbol":"count_gdef7g","params":[{"name":"of","symbol":"count_gdef7g_of","kind":"buffer","written":false,"perRun":1,"index":false,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"counts","symbol":"count_gdef7g_counts","kind":"buffer","written":true,"perRun":0,"index":false,"type":{"name":"u32","stored":"atomic<u32>","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}}],"loop":{"name":"i","symbol":"i","count":0},"result":null,"items":[{"name":"velt_at","symbol":"velt_at","text":"fn velt_at(item: u32, check: u32, i: u32, length: u32) -> u32 {\n  if (i < length) {\n    return i;\n  }\n  if (atomicCompareExchangeWeak(&velt_faults[0], 0u, 1u).exchanged) {\n    atomicStore(&velt_faults[1], item);\n    atomicStore(&velt_faults[2], check);\n    atomicStore(&velt_faults[3], i);\n    atomicStore(&velt_faults[4], length);\n  }\n  return max(length, 1u) - 1u;\n}\n","file":"gpu_checked.velt","lines":[]},{"name":"bin","symbol":"bin_9ynd94","text":"fn bin_9ynd94(i: i32) -> u32 {\n  return count_gdef7g_of[velt_at(1710822978u, 0u, bitcast<u32>(i), arrayLength(&count_gdef7g_of))] / 16u;\n}\n","file":"gpu_checked.velt","lines":[24,25,24]},{"name":"count","symbol":"count_gdef7g","text":"fn count_gdef7g(i: u32) {\n  let i_1: i32 = i32(i);\n  let t: u32 = bin_9ynd94(i_1);\n  atomicAdd(&count_gdef7g_counts[velt_at(1196909543u, 0u, bitcast<u32>(t), arrayLength(&count_gdef7g_counts))], 1u);\n}\n","file":"gpu_checked.velt","lines":[29,1,32,32,29]}]}
+fn velt_at(item: u32, check: u32, i: u32, length: u32) -> u32 {
+  if (i < length) {
+    return i;
+  }
+  if (atomicCompareExchangeWeak(&velt_faults[0], 0u, 1u).exchanged) {
+    atomicStore(&velt_faults[1], item);
+    atomicStore(&velt_faults[2], check);
+    atomicStore(&velt_faults[3], i);
+    atomicStore(&velt_faults[4], length);
+  }
+  return max(length, 1u) - 1u;
+}
+
+const WEIGHTS_92k535: array<f32, 3> = array<f32, 3>(0.25f, 0.5f, 0.25f);
+
+fn paint_f9vce3(which: u32, at: vec2<f32>) -> vec4<f32> {
+  let light: vec4<f32> = paint_f9vce3_lights[velt_at(1687322398u, 0u, bitcast<u32>(which), arrayLength(&paint_f9vce3_lights))];
+  if (WEIGHTS_92k535[velt_at(1687322398u, 1u, bitcast<u32>(which), 3u)] > 0.0f) {
+    return textureSample(paint_f9vce3_from, paint_f9vce3_by, at) * light;
+  }
+  return light;
+}
+
+{"target":"wgsl","name":"paint","symbol":"paint_f9vce3","params":[{"name":"lights","symbol":"paint_f9vce3_lights","kind":"buffer","written":false,"perRun":0,"index":false,"type":{"name":"vec4<f32>","stored":"vec4<f32>","size":16,"align":16,"stride":16,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4},{"name":"z","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":8,"memoryOffset":8},{"name":"w","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":12,"memoryOffset":12}]}},{"name":"which","symbol":"which","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"from","symbol":"paint_f9vce3_from","kind":"texture","written":false,"perRun":0,"index":false,"type":{"name":"texture_2d<f32>","stored":"texture_2d<f32>","size":0,"align":0,"stride":0,"sameInMemory":false,"fields":[]}},{"name":"by","symbol":"paint_f9vce3_by","kind":"sampler","written":false,"perRun":0,"index":false,"type":{"name":"sampler","stored":"sampler","size":0,"align":0,"stride":0,"sameInMemory":false,"fields":[]}},{"name":"at","symbol":"at","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"vec2<f32>","stored":"vec2<f32>","size":8,"align":8,"stride":8,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4}]}}],"loop":null,"result":{"name":"vec4<f32>","stored":"vec4<f32>","size":16,"align":16,"stride":16,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4},{"name":"z","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":8,"memoryOffset":8},{"name":"w","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":12,"memoryOffset":12}]},"items":[{"name":"velt_at","symbol":"velt_at","text":"fn velt_at(item: u32, check: u32, i: u32, length: u32) -> u32 {\n  if (i < length) {\n    return i;\n  }\n  if (atomicCompareExchangeWeak(&velt_faults[0], 0u, 1u).exchanged) {\n    atomicStore(&velt_faults[1], item);\n    atomicStore(&velt_faults[2], check);\n    atomicStore(&velt_faults[3], i);\n    atomicStore(&velt_faults[4], length);\n  }\n  return max(length, 1u) - 1u;\n}\n","file":"gpu_checked.velt","lines":[]},{"name":"WEIGHTS","symbol":"WEIGHTS_92k535","text":"const WEIGHTS_92k535: array<f32, 3> = array<f32, 3>(0.25f, 0.5f, 0.25f);\n","file":"gpu_checked.velt","lines":[8]},{"name":"paint","symbol":"paint_f9vce3","text":"fn paint_f9vce3(which: u32, at: vec2<f32>) -> vec4<f32> {\n  let light: vec4<f32> = paint_f9vce3_lights[velt_at(1687322398u, 0u, bitcast<u32>(which), arrayLength(&paint_f9vce3_lights))];\n  if (WEIGHTS_92k535[velt_at(1687322398u, 1u, bitcast<u32>(which), 3u)] > 0.0f) {\n    return textureSample(paint_f9vce3_from, paint_f9vce3_by, at) * light;\n  }\n  return light;\n}\n","file":"gpu_checked.velt","lines":[37,39,40,41,40,43,37]}]}
+{"block":"paint","variable":"gpu_block","pixelOnly":true,"uniform":["which"],"size":16,"members":"  which: u32,\n  @align(8) gpu_at_0: vec2<f32>,\n","fields":["gpu_block.which","gpu_block.gpu_at_0"]}
+0 1 2 3 4 5 6
+null
+GpuFault {
+  array: 'from',
+  index: -1,
+  length: 4,
+  file: 'gpu_checked.velt',
+  line: 16
+}
+GpuFault {
+  array: 'order',
+  index: -1,
+  length: 4,
+  file: 'gpu_checked.velt',
+  line: 16
+}
+GpuFault {
+  array: 'WEIGHTS',
+  index: -1,
+  length: 4,
+  file: 'gpu_checked.velt',
+  line: 16
+}
+GpuFault {
+  array: 'own',
+  index: -1,
+  length: 4,
+  file: 'gpu_checked.velt',
+  line: 18
+}
+GpuFault {
+  array: 'to',
+  index: -1,
+  length: 4,
+  file: 'gpu_checked.velt',
+  line: 20
+}
+GpuFault {
+  array: 'own',
+  index: -1,
+  length: 4,
+  file: 'gpu_checked.velt',
+  line: 20
+}
+GpuFault {
+  array: 'order',
+  index: -1,
+  length: 4,
+  file: 'gpu_checked.velt',
+  line: 20
+}
+null
+GpuFault {
+  array: 'from',
+  index: -8,
+  length: 8,
+  file: 'gpu_checked.velt',
+  line: 16
+}
+RangeError { message: 'velt_faults has 5 numbers, and here are 1' }
