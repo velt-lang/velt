@@ -357,11 +357,11 @@ export class HeadParser {
   /// `te` (`TE_*` bits) after the codings of a Transfer-Encoding value, in order: `chunked`
   /// twice is refused.
   private transferCodings(b: u8[], start: i64, end: i64, te: i64): i64 {
-    // A header without codings still counts: it is refused for not ending in `chunked`.
-    let state = te | TE_SEEN;
-    if (start == end && (te & TE_LAST_CHUNKED) != 0) {
+    // An empty one names no coding: other readers may take it for the only one, or for none.
+    if (start == end) {
       throw new BadRequest(400);
     }
+    let state = te | TE_SEEN;
     let at = start;
     while (at < end) {
       at = this.element(b, at, end);

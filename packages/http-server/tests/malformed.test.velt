@@ -134,6 +134,8 @@ describe("malformed requests", () => {
       ["a parameter", "chunked;q=1"],
       ["a comma after it", "chunked,"],
       ["a second, empty header", "chunked\r\nTransfer-Encoding: "],
+      ["an empty header before it", "\r\nTransfer-Encoding: chunked"],
+      ["a header of spaces before it", " \t \r\nTransfer-Encoding: chunked"],
       ["nothing", ""],
       ["a bare CR", "chunked\rX: y"],
       ["another coding", "identity"],
@@ -173,6 +175,12 @@ describe("malformed requests", () => {
       ["a space after the size", `3 \r\nabc${END}`],
       ["a tab after the size", `3\t\r\nabc${END}`],
       ["a space after an extension", `3;a=b \r\nabc${END}`],
+      ["a space before an extension", `3 ;a\r\nabc${END}`],
+      ["a space before an extension's name", `3; a\r\nabc${END}`],
+      ["a tab before an extension's name", `3;\ta\r\nabc${END}`],
+      ["a space before the =", `3;a =b\r\nabc${END}`],
+      ["a space after the =", `3;a= b\r\nabc${END}`],
+      ["a space after a quoted value", `3;a="b" ;c\r\nabc${END}`],
       ["no size", `\r\nabc${END}`],
       ["data longer than its size", `3\r\nabcd${END}`],
       ["data shorter than its size", `4\r\nabc${END}`],
@@ -195,10 +203,9 @@ describe("malformed requests", () => {
       ),
     );
     each([
-      // Node refuses the spaces, which RFC 9112 §7.1.1 allows.
       [
         "may have extensions, quoted ones too",
-        chunked(`3;a;b=c;g= ; d = "e;\\"f\\\\"\r\nabc\r\n0;last\r\n\r\n`),
+        chunked(`3;a;b=c;g=;d="e;\\"f\\\\"\r\nabc\r\n0;last\r\n\r\n`),
         "200 /a abc | 200 /next ",
       ],
       [
@@ -222,6 +229,44 @@ describe("malformed requests", () => {
         "trailers frame nothing",
         chunked("3\r\nabc\r\n0\r\nA: b\r\nContent-Length: 70\r\n\r\n"),
         "200 /a abc | 200 /next ",
+      ],
+    ]);
+  });
+
+  // What Go's server allows: 16 KiB of lines beyond what a chunk's data accounts for.
+  describe("extensions and trailers", () => {
+    const big = "413 Payload Too Large";
+    const line = (n: number) => `;${"e".repeat(n - 2)}`;
+    each([
+      [
+        "of 16 KiB in all pass",
+        chunked(`${`1${line(1042)}\r\nx\r\n`.repeat(15)}0\r\n\r\n`),
+        `200 /a ${"x".repeat(15)} | 200 /next `,
+      ],
+      [
+        "of more in all are refused",
+        chunked(`${`1${line(1042)}\r\nx\r\n`.repeat(17)}0\r\n\r\n`),
+        big,
+      ],
+      [
+        "of more in all pass with data to match",
+        chunked(`${`3e8${line(1000)}\r\n${"x".repeat(1000)}\r\n`.repeat(40)}0\r\n\r\n`),
+        `200 /a ${"x".repeat(40000)} | 200 /next `,
+      ],
+      [
+        "with zeros before the size are counted",
+        chunked(`${`${"0".repeat(1041)}1\r\nx\r\n`.repeat(17)}0\r\n\r\n`),
+        big,
+      ],
+      [
+        "as many small trailers pass",
+        chunked(`1\r\nx\r\n0\r\n${"a: b\r\n".repeat(2700)}\r\n`),
+        "200 /a x | 200 /next ",
+      ],
+      [
+        "as too many small trailers are refused",
+        chunked(`1\r\nx\r\n0\r\n${"a: b\r\n".repeat(2800)}\r\n`),
+        big,
       ],
     ]);
   });

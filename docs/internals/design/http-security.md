@@ -29,7 +29,7 @@ A change to a parser keeps to three rules:
 | A space before the colon, or before the name; a folded line | CVE-2021-22959, CVE-2022-32215, CVE-2024-27982 (Node), CVE-2020-7238 (Netty) | 400; `fetch`: `EPROTO` | `framing`, `malformed`, `fetch/strict` |
 | Lines ended by LF or CR alone | CVE-2022-32214, CVE-2022-35256, CVE-2023-30589 (Node), CVE-2025-22871 (Go) | 400, in the head, chunk lines and trailers; `fetch`: `EPROTO` | `framing`, `malformed`, `fetch/strict` |
 | Chunk sizes with `0x`, `_`, a sign, or past 64 bits | CVE-2013-2028 (nginx) | 400; `fetch`: `EPROTO` | `malformed`, `fetch/strict` |
-| Malformed chunk extensions, line ends in quoted ones, whitespace after the size | CVE-2021-22960 (llhttp) | 400; `fetch`: `EPROTO` | `malformed`, `fetch/strict` |
+| Malformed chunk extensions, line ends in quoted ones, whitespace after the size or around `;` and `=` | CVE-2021-22960 (llhttp) | 400; `fetch`: `EPROTO` | `malformed`, `fetch/strict` |
 | Something other than fields after the last chunk | | 400; `fetch`: `EPROTO` | `malformed`, `fetch/strict` |
 | A body the handler leaves unread | CVE-2022-41721 (Go's h2c) | skipped before the next request, else the connection closes | `framing`, `streams` |
 | Bytes after a response, taken for the next one's answer | | the connection is not used again | `fetch/strict` |
@@ -41,7 +41,7 @@ A change to a parser keeps to three rules:
 | No `Host`, two, or one with a path, a query or userinfo | | 400; HTTP/2: two or a malformed one reset the stream | `framing`, `h2/protocol` |
 | An empty `Host`, after which a URL's path would give the host | | the URL's host is `localhost` | `url`, `h2/standard` |
 | A `host` field beside another `:authority` (HTTP/2) | | the stream is reset (RFC 9113 §8.3.1) | `h2/protocol` |
-| A target that is not a path, a URL, `*` or a CONNECT's `host:port` | | 400, so it cannot change the host of `req.url` | `url` |
+| A target that is not a path, a URL, `*` or a CONNECT's `host:port` with a port up to 65535 | | 400, so it cannot change the host of `req.url` | `url` |
 | A URL as target with another `Host` | | the URL's host counts, also as the `host` header (RFC 9112 §3.2.2) | `url` |
 | `#`, or bytes past ASCII, in a target | CVE-2023-45539 (HAProxy) | 400; HTTP/2: the stream is reset | `url`, `h2/protocol` |
 | Paths out of the served folder | CVE-2017-14849 (Node), CVE-2021-41773 (Apache) | `..`, encoded separators, NUL, symlinks, dotfiles and Windows names are refused | `files` |
@@ -68,9 +68,9 @@ A change to a parser keeps to three rules:
 | Heads and bodies that arrive slowly | CVE-2007-6750 (Apache), CVE-2018-12122 (Node) | a time limit for each, then 408 | `connections` |
 | Large bodies | | 8 MiB, then 413 | `handlers`, `injection` |
 | A client that does not read its response | CVE-2019-9517, CVE-2019-9511 (HTTP/2) | **Open** (#1566) | |
-| Endless chunk extensions and trailers | CVE-2023-39326 (Go), CVE-2024-22019 (Node) | 4 KiB a line. **Open**: a limit for their sum | |
+| Endless chunk extensions and trailers | CVE-2023-39326 (Go), CVE-2024-22019 (Node) | 4 KiB a line, and 16 KiB of a body's lines beyond what its data accounts for (Go's rule), then 413 | `malformed` |
 | Keys chosen to collide in a map | CVE-2011-4815 (Ruby), CVE-2017-11499 (Node) | **Open**: the seed is fixed | |
-| Many multipart parts | CVE-2023-24998 (Commons FileUpload) | **Open** | |
+| Many multipart parts, long boundaries | CVE-2023-24998 (Commons FileUpload) | parts have no limit of their own: 8 MB of the smallest take 0.2 s and 42 MB; a boundary has at most 70 characters (RFC 2046) | `fetch/bodies` |
 | Many connections | | **Open**: no limit to set | |
 | Bodies that decompress to far more | | **Open**: no limit to set | |
 

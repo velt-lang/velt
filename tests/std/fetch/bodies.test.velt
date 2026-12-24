@@ -256,6 +256,24 @@ describe("Blob, File and FormData", () => {
     expect(pairs.get("accept")).toBe("text/html, application/json");
   });
 
+  it("reads a form whose boundary has 70 characters, and refuses a longer one", async () => {
+    // RFC 2046 §5.1.1; Node takes any length.
+    const read = async (n: number): Promise<string> => {
+      const b = "b".repeat(n);
+      const part = 'Content-Disposition: form-data; name="a"\r\n\r\n1\r\n';
+      const res = new Response(`--${b}\r\n${part}--${b}--\r\n`, {
+        headers: { "content-type": `multipart/form-data; boundary=${b}` },
+      });
+      try {
+        return show((await res.formData()).get("a"));
+      } catch (e) {
+        return e.message;
+      }
+    };
+    expect(await read(70)).toBe('"1"');
+    expect(await read(71)).toBe("Failed to parse body as FormData.");
+  });
+
   it("uploads a form to a server", async () => {
     const server = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
       const form = await req.formData();

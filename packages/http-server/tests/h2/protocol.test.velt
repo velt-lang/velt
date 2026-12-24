@@ -107,12 +107,18 @@ describe("HTTP/2 connection rules", () => {
       [":method", "POST", ":scheme", "http", ":path", "/", "content-length", "5"],
       true,
     );
-    c.get(17, "/");
+    // One `content-length`, and none after the body it speaks of (as Node).
+    const twice = ["content-length", "0", "content-length", "0"];
+    c.headers(17, [":method", "POST", ":scheme", "http", ":path", "/"].concat(twice), true);
+    c.headers(19, [":method", "POST", ":scheme", "http", ":path", "/hold"], false);
+    c.headers(19, ["content-length", "0"], true);
+    c.get(21, "/");
     await c.flush();
-    expect(await c.until(endOf(17))).toBe(
+    expect(await c.until(endOf(21))).toBe(
       "RST 1 PROTOCOL_ERROR\nRST 3 PROTOCOL_ERROR\nRST 5 PROTOCOL_ERROR\nRST 7 PROTOCOL_ERROR\n" +
         "RST 9 PROTOCOL_ERROR\nRST 11 PROTOCOL_ERROR\nRST 13 PROTOCOL_ERROR\nRST 15 PROTOCOL_ERROR\n" +
-        "HEADERS 17 :status=200\nDATA 17 es 2:ok",
+        "RST 17 PROTOCOL_ERROR\nRST 19 PROTOCOL_ERROR\n" +
+        "HEADERS 21 :status=200\nDATA 21 es 2:ok",
     );
     c.close();
   });
@@ -160,6 +166,8 @@ describe("HTTP/2 connection rules", () => {
       [":method", "GET", ":scheme", "http", ":path", "*", ":authority", "x"],
       [":method", "GET", ":scheme", "http", ":path", "/é", ":authority", "x"],
       [":method", "CONNECT", ":authority", "x"],
+      [":method", "CONNECT", ":authority", "x:4:4"],
+      [":method", "CONNECT", ":authority", "x:65536"],
     ]) {
       c.headers(id, f, true);
       id += 2;

@@ -169,7 +169,7 @@ export class Received implements RequestSource, Peer {
 
 /** The status that answers a body's read that threw `e` (`Received.fault`). */
 function faultOf(e: IoError | BodyTooLarge | RangeError): number {
-  return e instanceof BodyTooLarge
+  return e instanceof BodyTooLarge || (e instanceof IoError && e.code == "EMSGSIZE")
     ? 413
     : e instanceof IoError && e.code == "ETIMEDOUT" ? 408 : 400;
 }
