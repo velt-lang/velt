@@ -103,7 +103,7 @@ gpu_loop_refused.velt:157:15: error: `asNumber` uses `i` as the `f64` it is: thi
   = note: `asNumber` is marked `@gpu`
 
 gpu_loop_refused.velt:167:7: error: this writes `y` at another place than `r`, so the loop can't be split into runs for the graphics card
-  = note: its turns run there at once: each writes only its own element, `y[r]`, or `y[r * 4 + c]` with `c` from 0 to 3: a number, a constant or an inner loop's `c < 4`; a helper takes the whole place, `put(y, r * 4 + c)`; for anything else number the runs yourself, with a parameter `@index r: u32`
+  = note: the runs are the turns of one loop: for rows and columns write `for (let i: u32 = 0; i < y.length; i++)` with `const r = i / wide` and `const c = i % wide`, and `y[i] = …`
   = note: `rows` is marked `@gpu`
 
 gpu_loop_refused.velt:176:5: error: this writes `y` as if each `i` had 2 elements of it, and another line writes it as if it had 3 elements, so the loop can't be split into runs for the graphics card

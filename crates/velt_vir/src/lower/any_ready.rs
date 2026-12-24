@@ -6,8 +6,9 @@
 use rustc_hash::FxHashMap;
 use velt_sema::hir::{DefId, DynMember, LitValue, Nothing, PassMode, TyId, TyKind};
 
+use super::operand::proj;
 use super::{cint, FnLower};
-use crate::vir::{self, BinOp, Callee, Operand, Place, Rvalue, Terminator, Ty};
+use crate::vir::{self, BinOp, Callee, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
 /// How deeply the result of a member called from glue may nest types when that is deeper than
 /// its receiver's type ([`FnLower::grows_past_bound`]).
@@ -456,16 +457,32 @@ impl FnLower<'_, '_> {
             let ap = self.any_arg_place(argv, cint(k as i128, Ty::U64));
             let avt = self.cx.ty(any);
             let ap = Place::local(self.copy_to_temp(Operand::Copy(ap), avt));
+            // An arrow's default, which its callers place (fn_shapes.rs): for `undefined` too.
+            let code =
+                (self.any_fn_code.clone()).filter(|_| !unit && self.has_arrow_default(k as u32, p));
+            if code.is_some() {
+                let desc = Operand::Copy(proj(&ap, Proj::Field(1)));
+                let tag = self.any_tag_of(desc);
+                let undefined = cint(super::any::TAG_UNDEFINED as i128, Ty::U64);
+                let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, tag, undefined));
+                let given = self.new_block();
+                self.branch(is, no, given);
+                self.switch_to(given);
+            }
             self.any_exact_args = exact.get(k) == Some(&true);
-            self.any_write = self.any_exact_args && self.integer_number(p);
-            let v = self.any_unbox(&ap, any, p);
-            self.any_write = false;
+            let v = match self.any_exact_args {
+                true => self.any_unbox_written(&ap, p),
+                false => self.any_unbox(&ap, any, p),
+            };
             self.any_exact_args = false;
             if !unit {
                 self.store(slot.clone(), v);
             }
             self.goto(done);
             self.switch_to(no);
+            if let Some(code) = code {
+                self.arrow_default_into(code, (k as u32, p), &slot, done);
+            }
             if unit {
             } else if self.cx.is_dynamic(p) {
                 self.any_nothing_into(Nothing::Undefined, &slot);

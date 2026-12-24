@@ -1,0 +1,54 @@
+// An object converted to one type and then seen as another through a view, in a program that has a
+// `Proxy` and writes a field of that type: both conversions keep the one object, so the view shows
+// the object's own fields and a write through it reaches the object. Before, the first one was a
+// copy of the fields its type names. Node twin: object_view_of_copy.mjs.
+type M = { height: number; width?: number };
+type Style = { width?: number; height?: number };
+
+const made = new Proxy({ a: 1 }, {});
+function set(s: Style, n: number): void {
+  s.height = n;
+}
+
+const small = { height: 5, deep: 1 };
+const m: M = small;
+const st: Style = m;
+console.log(st);
+set(st, 7);
+console.log(small.height, made.a);
+
+function make() {
+  return { height: 6, deep: 2 };
+}
+function narrow(): M {
+  return make();
+}
+const from: Style = narrow();
+console.log(JSON.stringify(from), Object.keys(from).join());
+
+class Holder {
+  m: M;
+  constructor(o: { height: number; deep: number }) {
+    this.m = o;
+  }
+  get style(): Style {
+    return this.m;
+  }
+}
+const holder = new Holder({ height: 1, deep: 3 });
+holder.style.height = 9;
+console.log(holder.style, holder.m.height);
+
+const list: M[] = [make(), make()];
+for (const one of list) {
+  const s: Style = one;
+  s.height = 8;
+  console.log(s);
+}
+async function later(): Promise<M> {
+  return make();
+}
+later().then((one) => {
+  const s: Style = one;
+  console.log(s);
+});

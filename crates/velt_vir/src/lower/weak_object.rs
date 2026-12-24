@@ -123,7 +123,7 @@ impl FnLower<'_, '_> {
         let k = self.expr(key);
         let tables = iface.is_none_or(|d| self.cx.boxing.dyn_to_any.contains(&d));
         if !self.cx.weak_object() || !tables {
-            self.cx.facts.unmet = true;
+            self.cx.facts.unmet.set();
             return None;
         }
         let (data, desc) = self.any_parts(k, kt);
