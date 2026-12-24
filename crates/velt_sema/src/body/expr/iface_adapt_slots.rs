@@ -36,13 +36,10 @@ impl AdapterParts {
     }
 }
 
-/// The method of the adapter for slot `slot` (signature `s`): calls the slot on the wrapped
-/// value, converting the arguments and the result. A `setter` slot takes `this` mutably and its
-/// value by move, as the setters of `iface_writes` do.
 /// The entry of a generic method's slot `s` (with `own` type parameters of its own) in an
-/// adapter: a method generic over the adapter's and its own type parameters. Sema makes no
-/// adapter of an interface with a generic method for a conversion (`adaptable`), so it is never
-/// called; it stops the program if ever reached.
+/// adapter whose parameters or result don't convert there ([`forwards`]): a method generic over
+/// the adapter's and its own type parameters, which stops the program if ever reached. A program
+/// that calls such a method is refused (`generic_override_sites::check_adapters`).
 pub(super) fn adapter_stub(cx: &mut Ctx, p: &AdapterParts, s: &SlotSig, own: u32) -> DefId {
     let span = p.span;
     let name = format!("{} adapter.{}", p.iname, s.name);
@@ -124,6 +121,40 @@ pub(super) fn adapter_stub(cx: &mut Ctx, p: &AdapterParts, s: &SlotSig, own: u32
     def
 }
 
+/// The type arguments a slot's signature is read at, of the value the adapter wraps and of the
+/// adapter: the interface's, the implementor and the method's own type parameters, which follow
+/// the adapter's own (hir_encodings.md "Generic methods").
+fn slot_args(cx: &mut Ctx, p: &AdapterParts, own: u32) -> (Vec<TyId>, Vec<TyId>, Vec<TyId>) {
+    let mine: Vec<TyId> = (0..own).map(|k| cx.ty.param(p.generics + k)).collect();
+    let (mut from, mut to) = (p.from.clone(), p.to.clone());
+    from.push(p.inner);
+    to.push(p.self_ty);
+    from.extend(&mine);
+    to.extend(&mine);
+    (from, to, mine)
+}
+
+/// Can the adapter `p` pass a call of the generic method's slot `s` on, with the call's type
+/// arguments: do its parameters and result convert at any of them?
+pub(super) fn forwards(cx: &mut Ctx, p: &AdapterParts, s: &SlotSig) -> bool {
+    let (from, to, _) = slot_args(cx, p, s.own);
+    let mut m = Mode {
+        generic: p.generics > 0,
+        own_params: true,
+        ..Mode::default()
+    };
+    let (rf, rt) = (cx.subst(s.ret, &from), cx.subst(s.ret, &to));
+    value_ok(cx, rf, rt, false, &mut m)
+        && s.params.iter().all(|q| {
+            let (pf, pt) = (cx.subst(q.ty, &from), cx.subst(q.ty, &to));
+            value_ok(cx, pt, pf, true, &mut m)
+        })
+}
+
+/// The method of the adapter for slot `slot` (signature `s`): calls the slot on the wrapped
+/// value, converting the arguments and the result. A `setter` slot takes `this` mutably and its
+/// value by move, as the setters of `iface_writes` do. A generic method's ([`forwards`]) takes
+/// the call's type arguments and passes them on.
 pub(super) fn adapter_method(
     cx: &mut Ctx,
     p: &AdapterParts,
@@ -136,10 +167,7 @@ pub(super) fn adapter_method(
         true => (PassMode::BorrowMut, UseMode::BorrowMut),
         false => (PassMode::Borrow, UseMode::Borrow),
     };
-    let mut targs = p.to.clone();
-    targs.push(p.self_ty);
-    let mut fargs = p.from.clone();
-    fargs.push(p.inner);
+    let (fargs, targs, method_type_args) = slot_args(cx, p, s.own);
     let params: Vec<(ParamSig, TyId)> = s
         .params
         .iter()
@@ -176,7 +204,8 @@ pub(super) fn adapter_method(
     let name = format!("{} adapter.{}", p.iname, s.name);
     let mut info =
         crate::collect::fn_placeholder(name.clone(), span, span, p.module, FnKind::Method, None);
-    let names = p.param_names();
+    let mut names = p.param_names();
+    names.extend((0..s.own).map(|k| format!("M{k}")));
     let mut generics = Generics::default();
     for n in &names {
         generics.push(n);
@@ -326,7 +355,7 @@ pub(super) fn adapter_method(
         H::Call {
             callee: Callee::Dyn {
                 slot,
-                method_type_args: vec![],
+                method_type_args,
             },
             args,
         },
@@ -367,7 +396,7 @@ pub(super) fn adapter_method(
     drop(g);
     let fndef = hir::FnDef {
         name,
-        generics: p.generics,
+        generics: p.generics + s.own,
         params: hir_params,
         ret,
         is_async: false,

@@ -155,17 +155,8 @@ fn probe_check(
         let file = l.sm.add(format!("{path}.velt"), text.to_string());
         let (ast, diags) = velt_syntax::parse_file(file, text);
         assert!(diags.is_empty(), "parse errors in {path}");
-        l.modules.push(velt_sema::SourceModule {
-            path: path.to_string(),
-            is_std: true,
-            is_dependency: false,
-            extra: false,
-            file,
-            ast,
-            imports: vec![],
-            jsx_runtime: None,
-            lazy_bodies: Default::default(),
-        });
+        l.modules
+            .push(common::programs::std_module(path, file, ast));
     }
     let n = l.modules.len();
     l.modules[n - 2]
@@ -794,7 +785,7 @@ fn what_only_an_uncalled_dependency_function_calls_stays_unchecked() {
         let dep = (l.modules.iter())
             .position(|m| m.path.ends_with("dep"))
             .expect("the dependency module");
-        l.modules[dep].is_dependency = dependency;
+        l.modules[dep].package = dependency.then(|| "dep".to_string());
         let (p, d) = l.check();
         assert!(d.iter().all(|d| !d.is_error()), "{}", l.render(&d));
         let names = unchecked(&p.expect("a program"));

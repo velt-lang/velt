@@ -1,0 +1,54 @@
+// As any_call_async_handler_own, with an error of the handler's own that a later check finds: what
+// the promise in a field rejects with is part of the field's type from the next check on.
+class MyErr extends Error {
+  code = 7;
+}
+
+const guard = (k: string): void => {
+  if (k === "bad") {
+    throw new TypeError("refused " + k);
+  }
+};
+const hook: any = guard;
+
+function note(k: string): void {
+  hook(k);
+}
+
+async function load(x: number): Promise<number> {
+  if (x < 0) {
+    throw new RangeError("late");
+  }
+  return x;
+}
+
+class Loader {
+  p: Promise<number> | undefined;
+
+  constructor() {
+    this.p = load(-1);
+  }
+}
+
+async function use(p: Promise<number, MyErr> | number): Promise<void> {
+  try {
+    await p;
+  } catch (e) {
+    console.log(e.code, e.message);
+  }
+}
+
+function go(f: () => Promise<number, MyErr> | number): Promise<void> {
+  return use(f());
+}
+
+const loader = new Loader();
+await go(() => {
+  note("ok");
+  return 1;
+});
+await go(async () => {
+  note("ok");
+  const p = loader.p;
+  return p === undefined ? 0 : (await p) + 1;
+});
