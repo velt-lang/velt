@@ -460,9 +460,10 @@ impl FnLower<'_, '_> {
                 self.ret_status(ST_OK);
             }
             TyKind::Tuple(es) => self.any_tuple_index(data, i, &outp, ty, &es),
-            // The unit there, or `undefined`. Asked for with a read of the program's own code only.
+            // The unit there, or `undefined`, where the program's own code reads an element.
             TyKind::Str
-                if (self.cx).std_hook_callable(velt_common::std_hook!(any_string_index)) =>
+                if self.cx.std_used(super::any_member::ANY_INDEX)
+                    && (self.cx).std_hook_callable(velt_common::std_hook!(any_string_index)) =>
             {
                 let s = hooks::ty::Str::arg(Operand::Copy(Place::local(data)));
                 let i = hooks::ty::F64::arg(Operand::Copy(Place::local(i)));

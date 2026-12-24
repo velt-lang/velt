@@ -196,7 +196,7 @@ fn printing_an_any_stays_within_its_budget() {
     );
 }
 
-/// `o[i]` of a string held as `any` (std/lang/hooks/any_char_index.velt) brings the positions of
+/// `o[i]` of a string held as `any` (std/lang/hooks/any_methods.velt `anyCharIndex`) brings the positions of
 /// non-ASCII text, about 6,400 lines. Only a program that indexes an `any` has it, not one that
 /// reads a member.
 #[test]
