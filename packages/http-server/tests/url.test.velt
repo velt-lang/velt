@@ -137,6 +137,8 @@ describe("the forms of a request target", () => {
   it("OPTIONS * and CONNECT have no path", async () => {
     expect(await both("OPTIONS *")).toEqual(["x / host=x", "x * ? true *"]);
     expect(await both("CONNECT y:443")).toEqual(["y:443 / host=y:443", "y:443 y:443 ? true y:443"]);
+    expect((await both("CONNECT y:65535"))[0]).toBe("y:65535 / host=y:65535");
+    expect((await both("CONNECT [::1]:443"))[0]).toBe("[::1]:443 / host=[::1]:443");
   });
 
   it("without a host, or with an empty one, the host is localhost", async () => {
@@ -194,6 +196,13 @@ describe("the forms of a request target", () => {
     "CONNECT *",
     "CONNECT y",
     "CONNECT y:",
+    // Node hands these to the handler, whose `new URL(req.url)` throws.
+    "CONNECT y:4:4",
+    "CONNECT y:65536",
+    "CONNECT y:99999999999999999999",
+    "CONNECT ::1:443",
+    "CONNECT [::1]",
+    "CONNECT [::1]443",
     "CONNECT :443",
     "GET /é",
     "GET /\u007f",
