@@ -448,37 +448,9 @@ impl FnCx<'_, '_> {
     }
 
     fn as_const_array_ty(&mut self, e: &ast::Expr) -> Option<TyId> {
-        if let Some(rows) = as_const_rows(e) {
-            let columns = (0..rows[0].len()).map(|c| self.as_const_column(&rows, c, e.span));
-            let columns = columns.collect();
-            let row = self.cx.ty.intern(TyKind::Tuple(columns));
-            return Some(self.cx.ty.array(row));
-        }
         let elems = as_const_strings(e)?;
-        Some(self.literals_array(elems, e.span))
-    }
-
-    /// The type of element `c` of each of `rows` (`as_const_rows`): the union of its string
-    /// literals, or a `number` or `boolean`.
-    fn as_const_column(&mut self, rows: &[&Vec<ast::Expr>], c: usize, span: Span) -> TyId {
-        let strings = rows.iter().map(|r| match &r[c].kind {
-            ast::ExprKind::Lit(ast::Lit::Str(s)) => Some(s),
-            _ => None,
-        });
-        if let Some(strings) = strings.collect::<Option<Vec<_>>>() {
-            let array = self.literals_array(strings, span);
-            return self.cx.ty.array_elem(array).expect("ICE: made an array");
-        }
-        match literal_type(&rows[0][c]) {
-            Some("number") => self.cx.ty.f64,
-            _ => self.cx.ty.bool_,
-        }
-    }
-
-    /// The array type of the union of the literal types of `strings`.
-    fn literals_array(&mut self, strings: Vec<&String>, span: Span) -> TyId {
         let mut members = vec![];
-        for s in strings {
+        for s in elems {
             let t = self.cx.lit_type(LitValue::Str(s.clone()));
             if !members.contains(&t) {
                 members.push(t);
@@ -486,9 +458,9 @@ impl FnCx<'_, '_> {
         }
         let u = match members[..] {
             [one] => one,
-            _ => self.cx.union_of(&members, false, span),
+            _ => self.cx.union_of(&members, false, e.span),
         };
-        self.cx.ty.array(u)
+        Some(self.cx.ty.array(u))
     }
 
     /// Records local `l` initialized with `init` as a read-only array when that is an array
@@ -504,32 +476,6 @@ impl FnCx<'_, '_> {
         }
         if super::expr::member::is_as_const(ty) && as_const_strings(expr).is_some() {
             self.mark_local(l, READONLY);
-        }
-        if super::expr::member::is_as_const(ty) && as_const_rows(expr).is_some() {
-            self.mark_local(l, READONLY | READONLY_ELEMENTS);
-        }
-    }
-
-    /// Is `h` a constant of `as_const_rows`, whose rows nothing changes?
-    pub(super) fn is_as_const_rows(&self, h: &hir::Expr) -> bool {
-        match &h.kind {
-            H::Local(l, _) => {
-                self.local_marked(*l, READONLY) && self.local_marked(*l, READONLY_ELEMENTS)
-            }
-            H::Global(d) => match &self.cx.info[d.0 as usize] {
-                crate::defs::DefInfo::Global(g) => g.src.init.is_some_and(|e| match &e.kind {
-                    ast::ExprKind::Cast { expr, ty } => {
-                        super::expr::member::is_as_const(ty) && as_const_rows(expr).is_some()
-                    }
-                    _ => false,
-                }),
-                _ => false,
-            },
-            H::Call {
-                callee: hir::Callee::Intrinsic(hir::Intrinsic::Share),
-                args,
-            } => self.is_as_const_rows(&args[0]),
-            _ => false,
         }
     }
 }
@@ -573,27 +519,6 @@ fn as_const_strings(e: &ast::Expr) -> Option<Vec<&String>> {
             .collect(),
         _ => None,
     }
-}
-
-/// The rows of `[["h", 3600], ["m", 60]]` (in parentheses or not): arrays of literals of more
-/// than one type, as many in each and each column of one type. TypeScript's `as const` makes
-/// each a tuple, so `for (const [unit, size] of UNITS)` gives a string and a number.
-fn as_const_rows(e: &ast::Expr) -> Option<Vec<&Vec<ast::Expr>>> {
-    let rows = match &e.kind {
-        ast::ExprKind::Paren(inner) => return as_const_rows(inner),
-        ast::ExprKind::Array(rows) if !rows.is_empty() => rows,
-        _ => return None,
-    };
-    let rows: Vec<&Vec<ast::Expr>> = (rows.iter())
-        .map(|r| match &r.kind {
-            ast::ExprKind::Array(elems) => Some(elems),
-            _ => None,
-        })
-        .collect::<Option<_>>()?;
-    let names = |r: &Vec<ast::Expr>| r.iter().map(literal_type).collect::<Option<Vec<_>>>();
-    let first = names(rows[0])?;
-    let mixed = first.iter().any(|n| *n != first[0]);
-    (mixed && rows.iter().all(|r| names(r).as_ref() == Some(&first))).then_some(rows)
 }
 
 /// The methods of `T[]` that `readonly T[]` doesn't have.

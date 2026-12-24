@@ -152,14 +152,16 @@ impl FnCx<'_, '_> {
             is_async: false,
         };
         let arrow = synth(arrow, id.span);
+        self.note_fn_name(&arrow, crate::global_this::global_spelling(&id.name));
         Some(self.expr(&arrow, Some(exp), Want::Move))
     }
 
-    /// `Date.now` read as a value in a program: `() => Date.now()`, whose
-    /// result is a `number` as a call's is there (the method's own is an integer).
+    /// `Date.now` (of the class `date`) read in a program: `() => Date.now() as number`, whose
+    /// result is a `number` as a call's is there (the method's own is an integer). One value for
+    /// the program, so `clock === Date.now` holds for it.
     pub(super) fn clock_value(
         &mut self,
-        object: &str,
+        date: DefId,
         prop: &ast::Ident,
         exp: Option<TyId>,
         span: Span,
@@ -167,8 +169,15 @@ impl FnCx<'_, '_> {
         if prop.name != "now" || self.cx.scopes[self.module].is_std {
             return None;
         }
+        let f64 = self.cx.ty.f64;
+        let f = exp.map(|t| self.cx.ty.core(t).unwrap_or(t));
+        if f.is_some_and(
+            |f| !matches!(self.cx.ty.kind(f), TyKind::FnPtr { ret, .. } if *ret == f64),
+        ) {
+            return None;
+        }
         let callee = ast::ExprKind::Member {
-            object: Box::new(ident_expr(object, span)),
+            object: Box::new(ident_expr("Date", span)),
             prop: prop.clone(),
             optional: false,
         };
@@ -178,15 +187,35 @@ impl FnCx<'_, '_> {
             args: vec![],
             optional: false,
         };
+        let number = ast::TypeExprKind::Named {
+            path: vec![ast::Ident {
+                name: "number".into(),
+                span,
+            }],
+            args: vec![],
+        };
+        let body = ast::ExprKind::Cast {
+            expr: Box::new(synth(call, span)),
+            ty: ast::TypeExpr { kind: number, span },
+        };
         let arrow = ast::ExprKind::Arrow {
             type_params: vec![],
             params: vec![],
             ret: None,
             throws: None,
-            body: ast::ArrowBody::Expr(Box::new(synth(call, span))),
+            body: ast::ArrowBody::Expr(Box::new(synth(body, span))),
             is_async: false,
         };
-        Some(self.expr(&synth(arrow, span), exp, Want::Move))
+        let ty = self.cx.ty.fn_ptr(vec![], f64);
+        let arrow = synth(arrow, span);
+        self.note_fn_name(&arrow, &prop.name);
+        let h = self.ctor_global((date, ty), date, arrow, Some(ty), Want::Move, span)?;
+        // As the function type itself: what is expected may be a `T | undefined` that a default
+        // fills in, which the value is present in.
+        Some(match f {
+            Some(f) => self.coerce(h, f),
+            None => h,
+        })
     }
 
     /// At most one argument, as TypeScript requires (the others are reported and checked).

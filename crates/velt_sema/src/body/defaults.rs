@@ -29,10 +29,20 @@ pub(crate) fn has_rest(cx: &Ctx, d: DefId) -> bool {
 }
 
 /// Check the parameter defaults of function `d` (once; later calls return at once).
+///
+/// A default being checked may load std modules, and with them check the bodies left
+/// (`added_bodies::check_added`). A call of `d` there needs its defaults, so they are checked for
+/// it once more, with those modules loaded; the check under way then gives the same.
 pub(crate) fn param_defaults(cx: &mut Ctx, d: DefId) {
-    if cx.defaults_checked.insert(d) {
-        super::recheck::made_once(cx, |cx| check_param_defaults(cx, d));
+    if !cx.defaults_checked.insert(d) {
+        let open = cx.defaults_open.iter().rev().find(|(o, _)| *o == d);
+        if open.is_none_or(|(_, adding)| *adding == cx.adding) {
+            return;
+        }
     }
+    cx.defaults_open.push((d, cx.adding));
+    super::recheck::made_once(cx, |cx| check_param_defaults(cx, d));
+    cx.defaults_open.pop();
 }
 
 fn check_param_defaults(cx: &mut Ctx, d: DefId) {
@@ -54,8 +64,53 @@ fn check_param_defaults(cx: &mut Ctx, d: DefId) {
             true => optional_default(cx, module, &names, e, ty),
             false => check_default(cx, module, &names, (&name, owner, Some(at)), e, ty),
         };
+        if !names.is_empty() && holds_closure(&h) {
+            let g = GenericDefault {
+                module,
+                names: names.clone(),
+                value: e,
+                ty,
+            };
+            cx.generic_defaults.insert(h.span, g);
+        }
         cx.fn_info_mut(d).params[i].default = Some(h);
     }
+}
+
+/// A parameter default of a generic function that holds a closure (`g: (t: T) => string = String`,
+/// a named function wrapped for its parameter types). The closure is one of the function's `T`,
+/// which a caller doesn't have (lowering finds no code for it), so a call checks the default
+/// again as its own, with its type arguments (`FnCx::placed_default`).
+#[derive(Clone)]
+pub(crate) struct GenericDefault<'m> {
+    module: usize,
+    names: Vec<String>,
+    value: &'m ast::Expr,
+    ty: TyId,
+}
+
+/// Default `d` for a call with `type_args` in a function with the type parameters `caller`.
+pub(crate) fn default_at(
+    cx: &mut Ctx,
+    d: &GenericDefault,
+    caller: &[String],
+    type_args: &[TyId],
+) -> crate::hir::Expr {
+    let ty = cx.subst(d.ty, type_args);
+    let mut fcx = detached(cx, d.module, caller);
+    // The function's own names, where the default writes one (`f as (x: T) => string`).
+    let named = d.names.iter().cloned().zip(type_args.iter().copied());
+    fcx.env.locals = named.collect();
+    fcx.expr_coerce(d.value, ty, Want::Move)
+}
+
+/// Does `h` hold a closure?
+fn holds_closure(h: &crate::hir::Expr) -> bool {
+    let mut found = false;
+    crate::visit::exprs_in(&mut h.clone(), &mut |e| {
+        found |= matches!(e.kind, crate::hir::ExprKind::Closure(_));
+    });
+    found
 }
 
 fn check_default(

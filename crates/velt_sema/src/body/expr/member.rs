@@ -245,7 +245,7 @@ impl FnCx<'_, '_> {
                 }
                 if let Some(Item::Def(d)) = item {
                     if self.cx.prelude_adt("Date") == Some(d) {
-                        if let Some(f) = self.clock_value(&id.name, prop, exp, span) {
+                        if let Some(f) = self.clock_value(d, prop, exp, span) {
                             return f;
                         }
                     }

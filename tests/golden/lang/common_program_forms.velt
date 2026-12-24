@@ -19,39 +19,6 @@ const make = (): Names => {
 };
 console.log(make().length, make()[0], made);
 
-// Rows `as const`.
-const UNITS = [
-  ["h", 3600],
-  ["m", 60],
-  ["s", 1],
-] as const;
-function duration(seconds: number): string {
-  let out = "";
-  for (const [unit, length] of UNITS) {
-    const n = Math.floor(seconds / length);
-    seconds %= length;
-    if (n > 0) {
-      out += n + unit;
-    }
-  }
-  return out;
-}
-console.log(duration(3725), UNITS.length, UNITS[1][0].toUpperCase(), UNITS[1][1] * 2);
-console.log(UNITS, new Map(UNITS).get("m"));
-const lengths = new Map<string, number>(UNITS);
-function longest(rows: readonly (readonly [string, number])[]): number {
-  return rows.reduce((a, [, n]) => Math.max(a, n), 0);
-}
-console.log(lengths.get("s"), lengths.get("d"), longest(UNITS));
-{
-  const local = [["a", true], ["b", false]] as const;
-  const set = new Map<string, boolean>(local);
-  console.log(set.get("b"), set.size);
-}
-type Unit = (typeof UNITS)[number][0];
-const hour: Unit = "h";
-console.log(hour);
-
 // The element type of a constant list.
 const OPS = ["+", "-"] as const;
 type Op = (typeof OPS)[number];
@@ -75,13 +42,36 @@ console.log(row, either);
 
 // `String` and `Date.now` as values.
 const text: (n: number) => string = String;
-console.log([1, 2.5].map(String), text(3), [null, true].map(String).join());
+console.log([1, 2.5].map(String), text(3), [null, true].map(String).join(), text.name);
 function stamped(now: () => number = Date.now) {
   return now();
 }
 const clock = { now: Date.now };
 const started: number = clock.now();
-console.log(stamped() >= started, stamped(() => 5));
+console.log(stamped() >= started, stamped(() => 5), Date.now === Date.now, Date.now.name);
+const same = (now: () => number = Date.now) => now === Date.now;
+console.log(same(), same(() => 1));
+const typeName = (v: unknown) => typeof v;
+function keyed<T>(x: T, key: (x: T) => string = String, kind: ((x: T) => string) | null = typeName) {
+  return key(x) + ":" + kind?.(x);
+}
+console.log(keyed(1), keyed("a"), keyed([1, 2]), keyed(true, (b) => (b ? "yes" : "no"), null));
+class Cache<K, V> {
+  readonly map = new Map<string, V>();
+  constructor(private readonly key: (k: K) => string = String) {}
+  get(k: K, make: (k: K) => V): V {
+    const id = this.key(k);
+    const known = this.map.get(id);
+    if (known !== undefined) {
+      return known;
+    }
+    const value = make(k);
+    this.map.set(id, value);
+    return value;
+  }
+}
+const cache = new Cache<number, string>();
+console.log(cache.get(1, (k) => "v" + k), cache.get(1, () => "other"), [...cache.map.keys()]);
 
 // `new.target`.
 class AppError extends Error {
