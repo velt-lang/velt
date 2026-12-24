@@ -9,7 +9,7 @@ use crate::ctx::Ctx;
 use crate::hir::{self, DefId, ExprKind as H};
 
 /// Checks those of class `d` (`decl`, in module `module`, its qualified name `qual`).
-pub(super) fn check(cx: &mut Ctx, d: DefId, decl: &ast::ClassDecl, module: usize, qual: &str) {
+pub(super) fn check(cx: &mut Ctx, d: DefId, decl: &ast::TypeDecl, module: usize, qual: &str) {
     let redefined = cx.adt(d).expect("ICE: adt").redefined.clone();
     for (k, r) in redefined.iter().enumerate() {
         let mut own = decl.fields.iter();
