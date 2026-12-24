@@ -83,6 +83,7 @@ mod assign_target;
 mod async_context;
 mod async_fn;
 mod atomic;
+mod atomic_held;
 mod atomic_ref;
 mod atomic_str;
 mod attempt;
@@ -156,6 +157,7 @@ mod keep_pretest;
 mod known_calls;
 mod lent_read;
 mod lent_variant;
+mod loop_cells;
 mod loop_element;
 mod lower_profile;
 mod moved_args;
@@ -183,6 +185,7 @@ mod generic_lock_store;
 mod glue;
 mod half;
 mod hand_result;
+mod held_order;
 pub(crate) mod hook_calls;
 mod hooks;
 mod host;
@@ -264,6 +267,7 @@ mod static_atomic;
 mod std_defs;
 mod stdout;
 mod stmt;
+mod str_box;
 mod str_data;
 mod strbuf;
 mod stringify;
@@ -276,6 +280,7 @@ mod template;
 mod this_fn;
 mod thread_local;
 mod track_caller;
+mod tracked;
 mod transfer;
 mod transfer_map;
 mod truthy;
@@ -491,6 +496,8 @@ struct FnLower<'c, 'h> {
     /// Elements of arrays borrowed in place by the arguments being lowered when the array has
     /// no other reference: checked again just before the call (stabilize.rs).
     pending_borrows: Vec<stabilize::PendingBorrow>,
+    /// Atomics whose address waits for the other arguments of their operation (atomic_held.rs).
+    held_atomics: Vec<atomic_held::HeldAtomic>,
     /// While binding a pattern inside a counted value: owned bindings take shares (pattern.rs).
     share_binds: bool,
     /// Set by `consume_read` for the `consume` it calls: the new owner only reads the value, so
@@ -588,6 +595,8 @@ struct FnLower<'c, 'h> {
     /// The body of a function of a user module or of std/proxy: its operations on `any` throw
     /// what a proxy's trap throws, as velt_sema counts them (proxy_throws.rs).
     proxy_routes: bool,
+    /// The spread sources whose key order was read early (held_order.rs).
+    held_orders: Vec<held_order::HeldOrder>,
     /// How the spread source the next statement declares is read (spread_source.rs).
     spread_reads: Option<velt_sema::spread_sources::Reads>,
     /// The spreads' source variables declared so far.
@@ -610,6 +619,8 @@ struct FnLower<'c, 'h> {
     /// The held bases of the assignment target being formed, by the address of their HIR
     /// expression (index_order.rs `target_base`).
     held_targets: Vec<(usize, Operand)>,
+    /// The `for (let …)` loops around the code (loop_cells.rs).
+    for_heads: Vec<velt_sema::for_head::ForHead>,
     /// The object the target being formed again lies in, read before the right-hand side, by the
     /// address of its HIR expression (assign_target.rs `place_after`).
     pinned_base: Option<(usize, Place)>,

@@ -169,7 +169,8 @@ impl FnLower<'_, '_> {
         let obj = self.rvalue_temp(Ty::Ptr, Rvalue::Use(rv));
         let entry = match self.cx.proxiable(cls) {
             true => {
-                let vt = self.proxy_obj_vtable(obj.clone(), cls);
+                let member = self.slot_method_name(cls, slot);
+                let vt = self.proxy_obj_vtable(obj.clone(), cls, &member);
                 let entry = self.dispatch(vt, slot as i128);
                 self.proxy_virtual_get(&obj, cls, slot, &entry);
                 entry
@@ -300,7 +301,8 @@ impl FnLower<'_, '_> {
         if self.cx.has_proxies() {
             // The interface value may hold a typed proxy (its data tagged): the same check as
             // a direct call through the proxy.
-            self.proxy_method_check(&data);
+            let member = self.dyn_member(dty, slot);
+            self.proxy_method_check(&data, (&member.0, member.1));
         }
         let entry = match generic {
             Some(key) => self.dispatch_generic(vt, key, margs),
@@ -314,6 +316,18 @@ impl FnLower<'_, '_> {
             modes.as_deref(),
             (ret, throws, transfer),
         )
+    }
+
+    /// The member the slot `slot` of the interface type `t` reads, and whether it sets it.
+    fn dyn_member(&self, t: TyId, slot: u32) -> (String, bool) {
+        let TyKind::Dyn(iface, _) = self.cx.kind(t) else {
+            ice("interface call on a non-interface receiver")
+        };
+        let hir::Def::Interface(i) = self.cx.hir.def(iface) else {
+            ice("interface call on a non-interface")
+        };
+        let (name, sets) = super::proxy_method::slot_member(&i.methods[slot as usize].name);
+        (name.to_string(), sets)
     }
 }
 
