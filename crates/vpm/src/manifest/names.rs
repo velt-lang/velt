@@ -52,6 +52,29 @@ pub fn is_valid_scope_part(part: &str) -> bool {
             .all(|c| matches!(c, 'a'..='z' | '0'..='9' | '-' | '_'))
 }
 
+/// The official packages: their names are import paths beside the standard library's modules, so an
+/// import of one that isn't a dependency says to add it.
+pub const OFFICIAL_PACKAGES: &[&str] = &[
+    "velt/cloudflare",
+    "velt/db/postgres",
+    "velt/db/redis",
+    "velt/db/sqlite",
+    "velt/gui",
+    "velt/net/http/server",
+    "velt/web",
+];
+
+/// The official package that the import `spec` names, or names a module of.
+pub fn official_package(spec: &str) -> Option<&'static str> {
+    prefixes(spec).find_map(|p| OFFICIAL_PACKAGES.iter().copied().find(|name| *name == p))
+}
+
+/// The package names an import `spec` may be of, the longest first: `spec` and what is before each
+/// of its `/`s (`a/b/c`, `a/b`, `a`).
+pub fn prefixes(spec: &str) -> impl Iterator<Item = &str> {
+    std::iter::successors(Some(spec), |s| s.rfind('/').map(|i| &s[..i]))
+}
+
 /// Whether `name` is a device name on Windows (`con`, `prn`, `aux`, `nul`, `com0`–`com9`,
 /// `lpt0`–`lpt9`, in any case): a file or directory of that name can't be created there, so a
 /// package or registry user may not have it.
@@ -186,6 +209,17 @@ mod tests {
         assert!(check_name(&longer).unwrap_err().contains("longer than 128"));
         // One word may be as long as it always could.
         assert!(is_valid_package_name(&"a".repeat(MAX_NAME + 1)));
+    }
+
+    #[test]
+    fn an_import_may_be_of_each_prefix() {
+        let all: Vec<&str> = prefixes("a/b/c").collect();
+        assert_eq!(all, ["a/b/c", "a/b", "a"]);
+        let server = Some("velt/net/http/server");
+        assert_eq!(official_package("velt/net/http/server"), server);
+        assert_eq!(official_package("velt/net/http/server/websocket"), server);
+        assert_eq!(official_package("velt/net/http"), None);
+        assert_eq!(official_package("velt/webs"), None);
     }
 
     #[test]
