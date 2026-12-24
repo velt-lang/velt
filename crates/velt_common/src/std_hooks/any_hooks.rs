@@ -194,6 +194,11 @@ macro_rules! with_any_hooks {
             any_ctor_local => lang_hooks_class_object, "anyCtorLocal", sig((&string) -> any);
             /// `v.constructor` of an instance of a std class JavaScript doesn't name: an error.
             any_ctor_unsupported => lang_hooks_class_object, "anyCtorUnsupported", sig((&string) -> any);
+            // never_args.velt: loaded with a function that declares a `never` parameter it uses.
+            /// The argument a call through `any` kept for a `never` parameter (`velt_sema` `never_params.rs`, `velt_vir` `never_args.rs`).
+            never_arg => lang_hooks_never_args, "neverArg", sig(() -> any), lowered;
+            /// Keeps an argument for a `never` parameter (`velt_vir` `never_args.rs`, `velt_sema` `never_params.rs`).
+            never_pass => lang_hooks_never_args, "neverPass", sig((move any, bool) -> void), lowered;
             // json_fault.velt: loaded with `JSON.stringify`.
             /// What the program's code called by `JSON.stringify` threw, kept (`velt_vir` `any_threw.rs`).
             json_threw => lang_hooks_json_fault, "jsonThrew", sig((move any) -> void), lowered;

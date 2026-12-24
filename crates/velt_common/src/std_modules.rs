@@ -149,6 +149,7 @@ table! {
     lang_hooks_math_f32_log => "lang/hooks/math_f32_log",
     lang_hooks_math_f32_trig => "lang/hooks/math_f32_trig",
     lang_hooks_module_blocks => "lang/hooks/module_blocks",
+    lang_hooks_never_args => "lang/hooks/never_args",
     lang_hooks_number => "lang/hooks/number",
     lang_hooks_int_store => "lang/hooks/int_store",
     lang_hooks_number_digits => "lang/hooks/number_digits",
