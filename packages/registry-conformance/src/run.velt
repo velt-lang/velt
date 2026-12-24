@@ -19,8 +19,16 @@ export class Run {
     this.users = users;
   }
 
-  /** A package name no earlier run used. */
+  /**
+   * The name of a package no earlier run had, under this run's one root: alice's, who is the first
+   * to publish in the run. A registry may let an account claim only a few roots.
+   */
   name(base: string): string {
+    return `conf-${this.id}/${base}`;
+  }
+
+  /** A root no earlier run had, besides the run's own. The cases claim at most two for a user. */
+  root(base: string): string {
     return `conf-${this.id}-${base}`;
   }
 }

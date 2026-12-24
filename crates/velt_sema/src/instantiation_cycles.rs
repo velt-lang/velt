@@ -311,11 +311,38 @@ fn param_calls(cx: &mut Ctx, p: &ParamCall) -> Vec<(DefId, Vec<TyId>)> {
         } else {
             imp.generics as usize
         };
-        let mut targs = vec![p.recv; owner];
+        let mut targs: Vec<TyId> = (0..owner as u32)
+            .map(|k| owner_arg(cx, p.recv, &imp.iface_args, k))
+            .collect();
         targs.extend(p.margs.iter().copied());
         out.push((m, targs));
     }
     out
+}
+
+/// What owner parameter `k` of an implementation of the interface at `iface_args` is in a call on
+/// `recv`: on an interface value the type argument it is there (`Impl<T> implements I<T>` called
+/// as an `I<T[]>`), and nothing where the interface's arguments don't name it, since then the
+/// object says it, which was made elsewhere (the adapter of a value of any `App<T>` as an
+/// `App<any>`, `iface_adapt_dynamic.rs`); else a part of `recv`.
+fn owner_arg(cx: &Ctx, recv: TyId, iface_args: &[TyId], k: u32) -> TyId {
+    let TyKind::Dyn(_, args) = cx.ty.kind(recv) else {
+        return recv;
+    };
+    let is = |t: &TyId| matches!(cx.ty.kind(*t), TyKind::Param(p) if *p == k);
+    if let Some(j) = iface_args.iter().position(is) {
+        return args.get(j).copied().unwrap_or(recv);
+    }
+    let mut named = false;
+    for &t in iface_args {
+        cx.ty.visit(t, &mut |x| {
+            named |= matches!(x, TyKind::Param(p) if *p == k)
+        });
+    }
+    match named {
+        true => recv,
+        false => cx.ty.error,
+    }
 }
 
 /// The edges of a call from `f` to `g` (`guard`: the bits of the parameters whose primitive

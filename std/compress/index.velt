@@ -3,14 +3,9 @@
 // https://veltlang.com/docs/std/compress/.
 
 export { CompressError } from "velt/compress/errors";
-export {
-  gunzip,
-  inflate,
-  InflateDecoder,
-  InflateFormat,
-  inflateHttp,
-  inflateRaw,
-} from "velt/compress/inflate/inflate_decoder";
+export { DecompressOptions } from "velt/compress/max_output";
+export { InflateDecoder, InflateFormat } from "velt/compress/inflate/inflate_decoder";
+export { gunzip, inflate, inflateHttp, inflateRaw } from "velt/compress/inflate/one_shot";
 export { BrotliDecoder, brotliDecompress } from "velt/compress/brotli/brotli_decoder";
 export { brotliCompress, BrotliEncoding } from "velt/compress/brotli/brotli_encoding";
 export { CompressionLevel, Encoder, Encoding } from "velt/compress/encoding";

@@ -17,6 +17,8 @@ export class LockedPackage {
    * `workspace+<dir relative to the workspace root>`, or a git or url source as `Source` writes it.
    */
   source: string;
+  /** The registry `registries` named for the package's root when it was locked; null without one. */
+  registry: string | null = null;
   /** The content checksum of a registry package. */
   checksum: string | null = null;
   /** The names of its direct dependencies. */
@@ -41,6 +43,9 @@ export class LockedPackage {
       jsonField("version", jsonString(this.version)),
       jsonField("source", jsonString(this.source)),
     ];
+    if (this.registry != null) {
+      fields.push(jsonField("registry", jsonString(this.registry)));
+    }
     if (this.checksum != null) {
       fields.push(jsonField("checksum", jsonString(this.checksum)));
     }

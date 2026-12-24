@@ -56,6 +56,11 @@ impl FnLower<'_, '_> {
             if self.holds_view(ty) {
                 return self.same_nothing(a, b, eq);
             }
+            // Two views of a nothing behind an interface, by the data of the two values.
+            if self.cx.is_fn_or_dyn(ty) && self.parts_hold_view(ty) {
+                let [a, b] = [a, b].map(|p| proj(p, Proj::Field(0)));
+                return self.same_nothing(&a, &b, eq);
+            }
             return eq;
         }
         match self.cx.kind(ty) {

@@ -1,8 +1,8 @@
 // velt/compress (internal): DEFLATE decompression (https://veltlang.com/docs/std/compress/): raw DEFLATE (RFC 1951),
 // zlib (RFC 1950) and gzip (RFC 1952, several members in a row as one stream), in Velt.
 //
-// `gunzip`, `inflate` and `inflateRaw` decode a whole stream into one buffer, sized from the
-// gzip trailer's length when there is one. `InflateDecoder` decodes a stream that arrives in
+// `gunzip`, `inflate` and `inflateRaw` (one_shot.velt) decode a whole stream into one buffer.
+// `InflateDecoder` decodes a stream that arrives in
 // pieces into chunks of a bounded size, so a small input that expands enormously is still
 // handed out a chunk at a time. Both check the stream's CRC-32 or Adler-32.
 
@@ -10,6 +10,7 @@ import { CompressError } from "velt/compress/errors";
 import { Blocks, FULL, NEED_INPUT, STREAM_END } from "velt/compress/inflate/blocks";
 import { MAX_MATCH, SLACK } from "velt/compress/inflate/codes";
 import { adler32, crc32 } from "velt/compress/inflate/checksum";
+import { DecompressOptions, maxOutput, NO_LIMIT, tooLarge } from "velt/compress/max_output";
 import { setBytes } from "velt/lang/bytes/copy";
 
 export { CompressError } from "velt/compress/errors";
@@ -121,11 +122,22 @@ export class InflateDecoder {
     return chunk;
   }
 
-  /** The whole stream, all input fed and finished (the one-shot functions). */
-  private all(hint: i64): u8[] throws CompressError {
+  /**
+   * The whole stream, all input fed and finished (the one-shot functions), of as many bytes as
+   * `options` allow.
+   * `hint` is the size it is expected to have.
+   */
+  private all(hint: i64, options: DecompressOptions): u8[] throws CompressError {
+    const max = maxOutput(options);
     const b = this.#b;
-    b.out = Buffer.allocUnsafe((hint + MAX_MATCH + SLACK) as usize);
-    this.advance(0, true);
+    if (max < NO_LIMIT) {
+      if (!this.within(hint, max)) {
+        throw tooLarge(options);
+      }
+    } else {
+      b.out = Buffer.allocUnsafe((hint + MAX_MATCH + SLACK) as usize);
+      this.advance(0, true);
+    }
     if (this.#state != DONE) {
       throw new CompressError("unexpected end of file");
     }
@@ -133,6 +145,32 @@ export class InflateDecoder {
     b.out = [];
     out.truncate(b.op);
     return out;
+  }
+
+  /**
+   * Decodes the stream up to a size that doubles, and a byte past `max` at the most, so that input
+   * can't have it reserve much more than `max`, nor than twice what it decodes to or claims to.
+   * False when it is longer than `max`.
+   */
+  private within(hint: i64, max: i64): bool throws CompressError {
+    const b = this.#b;
+    let limit = hint < 1024 ? 1024 : hint;
+    while (true) {
+      if (limit > max) {
+        limit = max + 1;
+      }
+      const bigger: u8[] = Buffer.allocUnsafe((limit + MAX_MATCH + SLACK) as usize);
+      setBytes(bigger, b.out.slice(0, b.op), 0);
+      b.out = bigger;
+      this.advance(limit, false);
+      if (b.op > max) {
+        return false;
+      }
+      if (b.op < limit || this.#state == DONE) {
+        return true;
+      }
+      limit *= 2;
+    }
   }
 
   /** Moves the last `WINDOW` bytes of output (all read) to the front of the buffer. */
@@ -283,7 +321,7 @@ export class InflateDecoder {
 }
 
 /** The little-endian `u32` at `inp[at..at + 4]`. */
-function le32(inp: u8[], at: i64): u32 {
+export function le32(inp: u8[], at: i64): u32 {
   return (inp[at] as u32) |
     ((inp[at + 1] as u32) << 8) |
     ((inp[at + 2] as u32) << 16) |
@@ -359,42 +397,4 @@ function zlibHeader(inp: u8[], at: i64): i64 throws CompressError {
 
 function bad(message: string): i64 throws CompressError {
   throw new CompressError(message);
-}
-
-/** The whole of a stream in `format`; `hint` is the size it is expected to decode to. */
-function whole(input: u8[], format: InflateFormat, hint: i64): u8[] throws CompressError {
-  const d = new InflateDecoder(format);
-  d.feed(input);
-  d.finish();
-  return d.all(hint);
-}
-
-/** The bytes a gzip stream (one or more members) decodes to. */
-export function gunzip(input: u8[]): u8[] throws CompressError {
-  // The last member's trailer gives its size (modulo 2^32): usually the whole output's.
-  const n = input.length as i64;
-  let hint = n * 4;
-  if (n >= 18) {
-    const size = le32(input, n - 4) as i64;
-    hint = size < n * 1032 ? size : n * 1032;
-  }
-  return whole(input, "gzip", hint);
-}
-
-/** The bytes a zlib stream decodes to. */
-export function inflate(input: u8[]): u8[] throws CompressError {
-  return whole(input, "zlib", (input.length as i64) * 4);
-}
-
-/** The bytes a raw DEFLATE stream decodes to. */
-export function inflateRaw(input: u8[]): u8[] throws CompressError {
-  return whole(input, "raw", (input.length as i64) * 4);
-}
-
-/**
- * The bytes a body with HTTP's `content-encoding: deflate` decodes to: zlib, or raw DEFLATE
- * without a zlib header.
- */
-export function inflateHttp(input: u8[]): u8[] throws CompressError {
-  return whole(input, "deflate", (input.length as i64) * 4);
 }

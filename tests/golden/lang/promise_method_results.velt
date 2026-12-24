@@ -1,0 +1,107 @@
+// Methods giving a promise of a narrower value than the ones they implement or override, async
+// or not, as in TypeScript (#5885): the same value, at the same time, with the same errors.
+class An {
+  name = "an";
+}
+
+class Dog extends An {
+  bark = 1;
+}
+
+class NotFound extends Error {}
+
+interface Repo<T> {
+  find(id: number): Promise<T | null>;
+  one(): Promise<An>;
+  mix(): Promise<number | string>;
+  all(n: number): Promise<An | string>;
+}
+
+class Dogs implements Repo<Dog> {
+  kept: Dog = new Dog();
+  async find(id: number): Promise<Dog> {
+    if (id < 0) {
+      throw new NotFound("no " + id);
+    }
+    return this.kept;
+  }
+  one(): Promise<Dog> {
+    return Promise.resolve(this.kept);
+  }
+  async mix(): Promise<number> {
+    await null;
+    return 5;
+  }
+  async all(): Promise<Dog> {
+    return this.kept;
+  }
+}
+
+abstract class Store {
+  abstract get(k: string): Promise<An>;
+  async count(): Promise<number | null> {
+    return null;
+  }
+  async both(): Promise<string> {
+    return (await this.get("b")).name + (await this.count());
+  }
+}
+
+class Mem extends Store {
+  d: Dog = new Dog();
+  async get(k: string): Promise<Dog> {
+    if (k === "x") {
+      throw new NotFound("x");
+    }
+    return this.d;
+  }
+  override async count(): Promise<number> {
+    return 3;
+  }
+}
+
+class Mem2 extends Mem {
+  override async get(k: string): Promise<Dog> {
+    const d = await super.get(k);
+    d.name = "m2";
+    return d;
+  }
+}
+
+async function main(): Promise<void> {
+  const d = new Dogs();
+  const r: Repo<Dog> = d;
+  console.log(
+    (await r.find(1)) === d.kept,
+    (await r.one()) === d.kept,
+    await r.mix(),
+    (await r.all(1)) === d.kept,
+  );
+  try {
+    await r.find(-1);
+  } catch (e) {
+    console.log(e instanceof NotFound, (e as Error).message);
+  }
+  for (const s of [new Mem(), new Mem2()] as Store[]) {
+    console.log((await s.get("a")).name, await s.count(), await s.both());
+    try {
+      await s.get("x");
+    } catch (e) {
+      console.log((e as Error).message);
+    }
+  }
+  console.log((await new Mem2().get("q")).bark);
+  const p = r.one();
+  const q = r.one();
+  console.log(p === q, (await Promise.all([p, r.find(2), r.mix()])).length);
+  let t = Promise.resolve();
+  for (let i = 0; i < 4; i++) {
+    t = t.then(() => console.log("t" + i));
+  }
+  r.mix().then((v) => console.log("mix", v));
+  d.mix().then((v) => console.log("own", v));
+  r.find(3).then(() => console.log("find"));
+  d.find(3).then(() => console.log("ownfind"));
+}
+
+main();

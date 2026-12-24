@@ -1,0 +1,137 @@
+// A method that is not `async`, whose promise is of a narrower value than the interface's or base
+// method's and may reject: the value and the error both arrive through the interface.
+class Animal {
+  constructor(readonly name: string) {}
+}
+class Dog extends Animal {}
+class Lost extends Error {
+  constructor(readonly code: number) {
+    super("lost " + code);
+  }
+}
+
+function show(e: unknown): string {
+  const kind = e instanceof Lost ? "Lost" : e instanceof RangeError ? "RangeError" : e instanceof TypeError ? "TypeError" : "Error";
+  return kind + ": " + (e as Error).message;
+}
+
+async function make(x: number): Promise<Dog> {
+  if (x > 1) {
+    throw new RangeError("make");
+  }
+  await null;
+  return new Dog("made");
+}
+
+interface Shelter {
+  get(x: number): Promise<Animal>;
+}
+class Returned implements Shelter {
+  get(x: number): Promise<Dog> {
+    if (x > 0) {
+      return Promise.reject(new RangeError("bad"));
+    }
+    return Promise.resolve(new Dog("rex"));
+  }
+}
+class Forwarded implements Shelter {
+  get(x: number): Promise<Dog> {
+    return make(x);
+  }
+}
+class Chained implements Shelter {
+  get(x: number): Promise<Dog> {
+    return make(0).then((d) => {
+      if (x > 0) {
+        throw new Lost(x);
+      }
+      return d;
+    });
+  }
+}
+class Waiting implements Shelter {
+  async get(x: number): Promise<Dog> {
+    await null;
+    if (x > 0) {
+      throw new TypeError("waited");
+    }
+    return new Dog("waited");
+  }
+}
+class Again extends Returned {
+  override get(x: number): Promise<Dog> {
+    return super.get(x);
+  }
+}
+
+// The errors of three methods, one an override of another's.
+interface Source {
+  read(x: number): Promise<string | null>;
+}
+class First implements Source {
+  async read(x: number): Promise<string> {
+    if (x > 0) {
+      throw new TypeError("first");
+    }
+    return "first";
+  }
+}
+class Second implements Source {
+  read(x: number): Promise<string> {
+    return x > 0 ? Promise.reject(new RangeError("second")) : Promise.resolve("second");
+  }
+}
+class Third extends Second {
+  override async read(x: number): Promise<string> {
+    if (x > 1) {
+      throw new Lost(3);
+    }
+    return super.read(x);
+  }
+}
+
+// A method that takes fewer parameters, beside one that rejects.
+class Base {
+  read(x: number): Promise<number | string> {
+    return x > 1 ? Promise.reject(new TypeError("base")) : Promise.resolve("base");
+  }
+}
+class Short extends Base {
+  override read(): Promise<number> {
+    return Promise.resolve(4);
+  }
+}
+class ShortSame extends Base {
+  override read(): Promise<number | string> {
+    return Promise.resolve("same");
+  }
+}
+class Rejects extends Base {
+  override read(): Promise<number> {
+    return Promise.reject(new Lost(5));
+  }
+}
+
+async function main(): Promise<void> {
+  const shelters: Shelter[] = [new Returned(), new Forwarded(), new Chained(), new Waiting(), new Again()];
+  for (const s of shelters) {
+    for (const x of [0, 2]) {
+      try {
+        console.log((await s.get(x)).name);
+      } catch (e) {
+        console.log(show(e));
+      }
+    }
+  }
+  const sources: Source[] = [new First(), new Second(), new Third()];
+  for (const s of sources) {
+    for (const x of [0, 1, 2]) {
+      console.log(await s.read(x).catch(show));
+    }
+  }
+  const bases: Base[] = [new Base(), new Short(), new ShortSame(), new Rejects()];
+  for (const b of bases) {
+    console.log(await b.read(0).catch(show), await b.read(2).catch(show));
+  }
+}
+main();

@@ -1,0 +1,51 @@
+// `Object.hasOwn` with a key typed `any` (#5449).
+// check: no leaks
+interface O {
+  a: number;
+  b?: string;
+}
+
+const o: O = { a: 1 };
+
+class C {
+  x: number = 1;
+  m(): number {
+    return 1;
+  }
+}
+
+const c = new C();
+const an: any = { "3": 1, q: 2 };
+const arr: number[] = [5, 6];
+const anyArr: any = arr;
+const keys: any[] = ["a", "b", "x", "m", 3, "q", 0, 7, null, ["a"], "length"];
+for (const k of keys) {
+  console.log(
+    String(k),
+    Object.hasOwn(o, k),
+    Object.hasOwn(c, k),
+    Object.hasOwn(an, k),
+    Object.hasOwn(anyArr, k),
+    Object.prototype.hasOwnProperty.call(o, k),
+  );
+}
+const log: string[] = [];
+
+class K {
+  toString(): string {
+    log.push("key");
+    return "a";
+  }
+}
+
+function f(): O {
+  log.push("o");
+  return o;
+}
+
+function g(): any {
+  log.push("k");
+  return new K();
+}
+
+console.log(Object.hasOwn(f(), g()), log.join());

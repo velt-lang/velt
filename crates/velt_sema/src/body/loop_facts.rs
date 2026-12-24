@@ -21,11 +21,24 @@ use super::recheck::Mark;
 use super::FnCx;
 use crate::hir::{LocalId, Nothing};
 
+/// What a `for await` over a sync source keeps of how it is left (`for_await::turns`).
+#[derive(Clone, Copy)]
+pub(crate) struct Turns {
+    /// Its body as written: a `break` or `continue` in it is the program's.
+    pub body: Span,
+    /// Set by a `break` that leaves the loop.
+    pub left: LocalId,
+    /// Set while the body runs, where that is asked: not while the source gives its next value.
+    pub inside: Option<LocalId>,
+}
+
 /// An enclosing loop or `switch` (a `break` target).
 #[derive(Clone)]
 pub(crate) struct LoopCx {
     pub label: Option<String>,
     pub has_continue: bool,
+    /// Of a `for await` over a sync source.
+    pub turns: Option<Turns>,
     /// A `switch` (`break` exits it; `continue` skips it and targets the loop around it).
     pub is_switch: bool,
     /// Some `break` targets this entry.

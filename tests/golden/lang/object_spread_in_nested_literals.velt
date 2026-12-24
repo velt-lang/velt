@@ -1,0 +1,82 @@
+// check: no leaks
+// An object literal with a spread, in a conditional, in a field or in an inner array, beside a value
+// without the spread's fields: it keeps them (#6115). Same output as Node.
+type A = { a: number };
+
+interface I {
+  a: number;
+}
+
+type Kind = { kind: "a"; v: number } | { kind: "b"; w: number };
+const known: A = { a: 1 };
+const plain: I = { a: 1 };
+const n = { b: 3 };
+const c: boolean = [1].length > 0;
+const none: A | null = [1].length > 1 ? known : null;
+const some: A | null = c ? known : null;
+const more: { b: number } | null = c ? n : null;
+const show = (s: string): void => console.log(s);
+
+// In a conditional, on either side.
+show(JSON.stringify([known, c ? { a: 2, ...n } : { a: 3 }]));
+show(JSON.stringify([known, c ? { a: 3 } : { a: 2, ...n }, { a: 9 }]));
+show(JSON.stringify([known, !c ? { a: 3 } : { a: 2, ...n }]));
+show(JSON.stringify([plain, c ? { a: 2, ...n } : { a: 3 }]));
+show(JSON.stringify([...[known], c ? { a: 2, ...n } : { a: 3 }]));
+show(JSON.stringify([known, more ? { a: 2, ...more } : { a: 3 }]));
+show(JSON.stringify(c ? { a: 2, ...n } : known) + JSON.stringify(c ? known : { a: 2, ...n }));
+show(
+  JSON.stringify(!c ? { a: 2, ...n } : { a: 3 }) + JSON.stringify(!c ? { a: 3 } : { a: 2, ...n }),
+);
+show(JSON.stringify([1, 2].map((i) => (i > 1 ? { a: i, ...n } : known))));
+
+// In a field, and further down.
+show(JSON.stringify([{ x: known }, { x: { a: 2, ...n } }]));
+show(JSON.stringify([{ x: { a: 2, ...n } }, { x: known }]));
+show(JSON.stringify([{ x: { y: known } }, { x: { y: { a: 2, ...n } } }]));
+show(JSON.stringify([{ x: known }, { x: null }, { x: { a: 2, ...n } }]));
+show(JSON.stringify([{ x: known }, { x: c ? { a: 2, ...n } : known }]));
+show(JSON.stringify([{ x: known }, c ? { x: { a: 2, ...n } } : { x: known }]));
+show(
+  JSON.stringify([
+    { x: known, k: 1 },
+    { k: 2, x: { ...n, a: 0 } },
+    { k: 3, x: { a: 5 } },
+  ]),
+);
+show(JSON.stringify(!c ? { x: known } : { x: { a: 2, ...n } }));
+
+// In an inner array.
+show(JSON.stringify([[known], [{ a: 2, ...n }]]));
+show(JSON.stringify([{ x: [known] }, { x: [{ a: 2, ...n }] }]));
+show(
+  JSON.stringify(c ? [{ a: 2, ...n }] : [known]) + JSON.stringify(!c ? [known] : [{ a: 2, ...n }]),
+);
+
+// The default of `??` and `||`.
+show(JSON.stringify(none ?? { a: 2, ...n }) + JSON.stringify(some ?? { a: 2, ...n }));
+show(JSON.stringify(none || { a: 2, ...n }) + JSON.stringify([known, none ?? { a: 2, ...n }]));
+
+// The member of a union that has the spread's fields.
+const u: A | { a: number; b: number } = { a: 2, ...n };
+const v: { a: number; b: number } | A = { ...known, a: 2 };
+const w: A | { a: number; b: number } = c ? { a: 2, ...n } : known;
+const k: Kind = { kind: "b", ...{ w: 3 } };
+show(JSON.stringify(u) + JSON.stringify(v) + JSON.stringify(w) + JSON.stringify(k));
+
+// What the values are used for.
+const rows = [{ x: known }, { x: { a: 2, ...n } }];
+for (const { x } of rows) {
+  show(String("b" in x ? x.b : x.a));
+}
+const one = c ? { a: 2, ...n } : { a: 3 };
+show(String(one.b) + String(one.a));
+const list = [known, c ? { a: 2, ...n } : { a: 3 }];
+list.push(known);
+list.sort((p, q) => q.a - p.a);
+show(list.map((r) => r.a).join());
+
+// A literal whose spread adds nothing is one of the others.
+const same = [{ x: known }, { x: { ...known, a: 5 } }];
+same[1].x = known;
+show(JSON.stringify(same));

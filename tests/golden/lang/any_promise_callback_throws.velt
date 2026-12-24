@@ -1,0 +1,101 @@
+// check: no leaks
+// What a callback of `then`, `catch` or `finally` throws on a promise held as `any` rejects the
+// new promise, and `reject(e)` with an `any` rejects with whatever it holds (#6137). The Node twin
+// is any_promise_callback_throws.mjs.
+const one: any = Promise.resolve(1);
+const failed: any = Promise.reject(new Error("first"));
+
+class Coded extends Error {
+  code = 7;
+}
+
+async function callbacks(): Promise<void> {
+  try {
+    console.log(
+      await (one.then((v: number) => {
+        throw new Error("u" + v);
+      }) as Promise<number>),
+    );
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+  try {
+    await one.then(() => {
+      throw new Coded("coded");
+    });
+  } catch (e) {
+    console.log(e instanceof Coded && e.code);
+  }
+  try {
+    await one.then(() => 2).finally(() => {
+      throw "a string";
+    });
+  } catch (e) {
+    console.log(e);
+  }
+  try {
+    await failed.catch((e: any) => {
+      throw new Error(e.message + ", again");
+    });
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+  // Taken by a later callback, passed on past one that takes values only.
+  const last = await one
+    .then(() => {
+      throw new Error("skipped");
+    })
+    .then((v: any) => "value " + v)
+    .catch((e: any) => "caught " + e.message);
+  console.log(last);
+  console.log(await one.then((v: number) => v + 1), await failed.catch((e: any) => e.message));
+}
+
+// An executor that calls what it is given.
+const made = (f: any): Promise<number> => new Promise((ok, no) => {
+  try {
+    ok(f());
+  } catch (e) {
+    no(e);
+  }
+});
+const refused = (e: any): Promise<number> => new Promise((ok, no) => no(e));
+
+async function rejected(): Promise<void> {
+  for (const f of [
+    () => 3,
+    () => {
+      throw new Error("made");
+    },
+    () => {
+      throw new Coded("own");
+    },
+  ]) {
+    try {
+      console.log(await made(f));
+    } catch (e) {
+      console.log((e as Error).message, e instanceof Coded);
+    }
+  }
+  for (const e of [new Error("x"), "text", 5, null, undefined]) {
+    try {
+      await refused(e);
+    } catch (r) {
+      console.log(r instanceof Error ? r.message : r);
+    }
+  }
+  made(() => {
+    throw "thrown";
+  }).catch((e) => console.log("callback", e));
+  await made(() => 4).then((v) => console.log("value", v), () => console.log("never"));
+  const { promise, reject } = Promise.withResolvers<number>();
+  const why: any = new Coded("resolvers");
+  reject(why);
+  try {
+    await promise;
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+}
+
+callbacks().then(rejected);

@@ -11,6 +11,7 @@
 use velt_syntax::ast;
 
 use super::chain_eq_facts::without_optional;
+use super::expr::generic_instance::Tested;
 use super::FnCx;
 use crate::hir::{DefId, LocalId, Nothing, TyId};
 
@@ -441,6 +442,9 @@ impl FnCx<'_, '_> {
             return facts;
         }
         if self.is_promise_ctor(ty) {
+            if let Some(facts) = self.open_instance_facts(e, Tested::Promise) {
+                return facts;
+            }
             let Some((l, nullable, u)) = self.local_with_members(e) else {
                 return (vec![], vec![]);
             };
@@ -465,6 +469,9 @@ impl FnCx<'_, '_> {
     /// Facts for `e instanceof class`.
     pub(super) fn class_facts(&mut self, e: &ast::Expr, class: DefId) -> (Vec<Fact>, Vec<Fact>) {
         use super::expr::downcast::Instance;
+        if let Some(facts) = self.open_instance_facts(e, Tested::Class(class)) {
+            return facts;
+        }
         let found = match self.local_with_members(e) {
             Some(x) => Some(x),
             None => self

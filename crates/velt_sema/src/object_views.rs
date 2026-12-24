@@ -9,6 +9,7 @@ use velt_common::{Diagnostic, Span};
 use crate::ctx::Ctx;
 use crate::frozen_reach::Reach;
 use crate::hir::{DefId, Expr, LocalId, TyId, TyKind};
+use crate::object_copies::holders::Holders;
 use crate::object_copies::{each_body, holds_by, related, Copy, Frozen, Seen, ViewCast, Write};
 use crate::visit::{self, VisitMut};
 
@@ -191,11 +192,19 @@ pub(crate) fn check_frozen_dynamic(
     let frozen: Vec<crate::hir::DefId> = cx.objects.frozen_defs.iter().copied().collect();
     let mut freezable = vec![];
     let mut reach = Reach::default();
+    let mut holders = Holders::default();
     // A value of another object type reaches a frozen object only as a typed proxy of it (`new
     // Proxy`): conversions make no view of a type the program freezes (`crate::view_refusal`).
     let views = cx.program_constructs_proxies();
     for &(t, span, how) in seen {
         if !matches!(how, Seen::Dynamic(_)) {
+            continue;
+        }
+        let any_frozen = &mut |cx: &mut Ctx, x: TyId| match cx.ty.kind(x) {
+            TyKind::Adt(d, _) => frozen.contains(d),
+            _ => false,
+        };
+        if !holders.holds(cx, t, any_frozen) {
             continue;
         }
         let mut found = None;
@@ -356,9 +365,11 @@ fn converts_by(
 
 /// Is a value holding frozen object `f` converted to a dynamic type?
 fn made_dynamic(cx: &mut Ctx, f: &Frozen, seen: &[(TyId, Span, Seen)]) -> bool {
-    seen.iter().any(|&(t, _, how)| {
-        let mut is = |cx: &mut Ctx, x: TyId| related(cx, x, f.from) || related(cx, x, f.to);
-        matches!(how, Seen::Dynamic(_)) && holds_by(cx, t, &mut is, &mut FxHashSet::default())
+    let mut is = |cx: &mut Ctx, x: TyId| related(cx, x, f.from) || related(cx, x, f.to);
+    // What one value's type holds none of is not looked at for the next.
+    let mut looked = FxHashSet::default();
+    (seen.iter()).any(|&(t, _, how)| {
+        matches!(how, Seen::Dynamic(_)) && holds_by(cx, t, &mut is, &mut looked)
     })
 }
 
@@ -381,9 +392,10 @@ fn instance_shaped(cx: &mut Ctx, t: TyId, names: &[String]) -> bool {
 /// Does the program see as `any` a value that holds one of an instance-shaped type
 /// (`instance_shaped`)?
 fn dynamic_shaped(cx: &mut Ctx, seen: &[(TyId, Span, Seen)], names: &[String]) -> bool {
-    seen.iter().any(|&(t, _, how)| {
-        let mut is = |cx: &mut Ctx, x: TyId| instance_shaped(cx, x, names);
-        matches!(how, Seen::Dynamic(_)) && holds_by(cx, t, &mut is, &mut FxHashSet::default())
+    let mut is = |cx: &mut Ctx, x: TyId| instance_shaped(cx, x, names);
+    let mut looked = FxHashSet::default();
+    (seen.iter()).any(|&(t, _, how)| {
+        matches!(how, Seen::Dynamic(_)) && holds_by(cx, t, &mut is, &mut looked)
     })
 }
 

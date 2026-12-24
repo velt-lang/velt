@@ -31,6 +31,7 @@ mod bigint_type;
 mod console_json;
 mod in_code;
 mod perf_now;
+mod run_time_accessors;
 
 pub(super) use in_code::in_code;
 
@@ -91,7 +92,11 @@ impl Said {
                 let generates = generates(&m.ast);
                 for g in globals {
                     if let Some((_, words)) = &g.when {
-                        if generates || words.iter().any(|w| mentions_word(&said, &m.ast, w)) {
+                        let says = |w: &String| {
+                            mentions_word(&said, &m.ast, w)
+                                || (w == "Proxy" && makes_proxy(&said, &m.ast))
+                        };
+                        if generates || words.iter().any(says) {
                             self.files.insert(g.file.clone());
                         }
                     }
@@ -238,7 +243,7 @@ pub(super) fn bound_names(module: &ast::Module) -> HashSet<&str> {
 /// regular expression literal (`performance` only for more than `performance.now`:
 /// [`perf_now`]), and for `Proxy` by a literal nothing put where its type may have
 /// none (`null!`, `null as any`), which a view of the nothing holds (velt_vir
-/// `lower/any_view.rs`).
+/// `lower/any_view.rs`), or by an object literal that is one ([`run_time_accessors`]).
 pub(super) fn names_global(
     words: &Words,
     module: &ast::Module,
@@ -250,8 +255,16 @@ pub(super) fn names_global(
         || (name == "Proxy"
             && (words.has("null") || words.has("undefined"))
             && has_nothing_slot(module))
+        || (name == "Proxy" && makes_proxy(words, module))
         || (name == THIS_FN && words.has("this") && has_this_fn(module))
         || (name == ASYNC_HOST && words.has("host") && has_async_host(module))
+}
+
+/// Whether module `module` (its source's `words`) holds an object literal that sema makes a
+/// `Proxy` of ([`run_time_accessors`]): it needs what a mention of `Proxy` loads, the global and
+/// the conditional ones.
+fn makes_proxy(words: &Words, module: &ast::Module) -> bool {
+    (words.has("get") || words.has("set")) && run_time_accessors::has_run_time_accessor(module)
 }
 
 /// Whether module `module` (its source's `words`) needs global `name` for code the compiler

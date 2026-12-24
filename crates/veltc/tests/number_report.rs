@@ -171,4 +171,42 @@ function main() {
         vir.contains(", 9.223372036854776e18_f64"),
         "no test of 2^63: {vir}"
     );
+    // The message for an index it refuses is made in a function of its own, not at every index,
+    // where it kept a helper that reads a few elements too big to be inlined (#6182).
+    let refuses = |l: &str| l.contains("call fn#") && l.contains("refuseIndex");
+    assert!(vir.lines().any(refuses), "no call of `refuseIndex`: {vir}");
+}
+
+/// A helper that reads elements at a `number` index, called from a loop to a count known only at
+/// run time.
+const HELPERS: &str = "
+struct Vec3 { x: f32; y: f32; z: f32 }
+function load(xs: f32[], i: number): Vec3 {
+  return { x: xs[i], y: xs[i + 1], z: xs[i + 2] };
+}
+function sum(xs: f32[], ys: f32[], n: number): f32 {
+  let s: f32 = 0;
+  for (let i = 0; i < n; i++) {
+    const a = load(xs, i * 3);
+    const b = load(ys, i * 3);
+    s = s + a.x * b.x + a.y * b.y + a.z * b.z;
+  }
+  return s;
+}
+const n = Number(process.argv[2] ?? \"4\");
+const xs = new Array<f32>(12).fill(1.5);
+console.log(sum(xs, xs, n) as f64, sum(xs, xs, n / 2) as f64);
+";
+
+#[test]
+fn helpers_with_a_number_index_are_inlined_without_a_test_for_nan() {
+    // `i * 3` is whole, but nothing bounds it: each index tested it for NaN once `load` was
+    // inlined (#6182).
+    let (vir, _) = build(HELPERS, &["--release", "--emit", "vir"]);
+    assert!(!vir.contains("_V4load("), "`load` stays a call: {vir}");
+    let nan = (vir.lines()).filter(|l| {
+        let test = l.split_once("= eq ").and_then(|(_, t)| t.split_once(", "));
+        test.is_some_and(|(a, b)| a == b && a.starts_with('_'))
+    });
+    assert_eq!(nan.count(), 0, "an index is tested for NaN: {vir}");
 }

@@ -148,6 +148,21 @@ impl NpmResolver {
         Some(self.module_in(dir, name, &subpath, spec))
     }
 
+    /// The npm package that provides `spec` to `importer` although the Velt dependency in `root` is
+    /// what the import gets; `None` when there is none, or it is that same package's directory (one
+    /// with a `package.json` too, in a workspace of both).
+    pub fn shadowed(&mut self, importer: &Path, spec: &str, root: &Path) -> Option<PathBuf> {
+        let (name, _) = split_specifier(spec)?;
+        let dir = self.package_dir(importer, name)?;
+        let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        let (npm, velt) = (real(&dir), real(root));
+        if npm.starts_with(&velt) || velt.starts_with(&npm) {
+            return None;
+        }
+        self.resolve_in(&dir, spec)?.ok()?;
+        Some(dir)
+    }
+
     /// The directory of npm package `name` as seen from `importer` (see the module docs).
     pub fn package_dir(&mut self, importer: &Path, name: &str) -> Option<PathBuf> {
         let start = crate::relpath::absolute(importer.parent()?);
