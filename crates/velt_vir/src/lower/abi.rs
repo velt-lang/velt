@@ -100,7 +100,6 @@ impl<'c, 'h> FnLower<'c, 'h> {
             part_written: false,
             part_stores: None,
             instance: None,
-            transfer_args: false,
             transfer_call: false,
             proxy_recv: None,
             super_call: false,

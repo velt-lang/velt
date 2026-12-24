@@ -495,7 +495,7 @@ impl FnLower<'_, '_> {
             return None;
         }
         let recv_ty = self.sub(recv.ty);
-        let (argv, _) = self.borrow_args(std::slice::from_ref(recv), None, false, false);
+        let (argv, _) = self.borrow_args(std::slice::from_ref(recv), None, false, None);
         let obj = self.copy_to_temp(argv.into_iter().next()?, Ty::Ptr);
         let field = self.field_place(&Place::local(obj), recv_ty, 0);
         let buf = self.addr(field);

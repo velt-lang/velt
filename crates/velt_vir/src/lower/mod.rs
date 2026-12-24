@@ -271,6 +271,7 @@ mod set_identity;
 mod shape;
 mod share;
 mod simd;
+mod spawn_args;
 mod spread_object;
 mod spread_source;
 mod spread_update;
@@ -543,8 +544,6 @@ struct FnLower<'c, 'h> {
     /// The function instance lowered, for what it writes (none for a closure, an async function
     /// or a generator, which others' code runs between the parts of).
     instance: Option<replaceable::CalleeId>,
-    /// While lowering the arguments of a spawned call: owned ones are transferred (transfer.rs).
-    transfer_args: bool,
     /// The next call lowered is spawned through a function value, vtable or interface: its
     /// arguments are transferred (transfer.rs). Taken by that call before anything else.
     transfer_call: bool,

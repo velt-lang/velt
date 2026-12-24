@@ -696,7 +696,7 @@ impl FnLower<'_, '_> {
         self.push_scope(crate::lower::ScopeKind::Temps);
         let vals = self.async_args(args, &modes);
         let st = self.new_local(Ty::Agg(info.state), Some(f.name.clone()));
-        self.init_state(&info, &Place::local(st), vals);
+        self.init_state(&info, &Place::local(st), vals, false);
         self.pop_scope();
         let i = &mut self.info[local.0 as usize];
         i.vir = Some(st);

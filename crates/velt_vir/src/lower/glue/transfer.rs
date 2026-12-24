@@ -676,7 +676,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// by a copy, to std's transfer map: it is released when the transfer ends, so the
     /// object stays alive (and keeps its count) while copies are looked up by address. True if
     /// so; outside a transfer the caller releases it.
-    fn defer_release(&mut self, v: Operand, ty: TyId) -> Operand {
+    pub(in crate::lower) fn defer_release(&mut self, v: Operand, ty: TyId) -> Operand {
         // Run when this transfer ends, on this thread: in this function's mode.
         let drop = cfunc(self.cx.func_direct(Work::Glue(Glue::Drop, ty), self.mode));
         self.xfer_defer(v, drop)

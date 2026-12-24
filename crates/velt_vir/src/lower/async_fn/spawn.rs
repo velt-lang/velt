@@ -46,10 +46,7 @@ impl FnLower<'_, '_> {
             } if self.cx.is_async_fn(*d) => {
                 let targs: Vec<TyId> = targs.iter().map(|&t| self.sub(t)).collect();
                 if self.cx.async_info(*d, &targs).is_some() {
-                    // The task may run on another thread: its arguments are transferred.
-                    self.transfer_args = true;
                     let state = self.state_from_call(*d, &targs, args);
-                    self.transfer_args = false;
                     state.map(|(info, s)| self.value_future(*d, &targs, &info, s, detached))
                 } else {
                     None
@@ -58,10 +55,7 @@ impl FnLower<'_, '_> {
             _ => match async_closure_literal(p) {
                 Some(d) if self.cx.is_async_fn(d) => {
                     let targs = self.targs.clone();
-                    // The task may run on another thread: its captures are transferred.
-                    self.transfer_args = true;
                     let state = self.state_from_closure(d);
-                    self.transfer_args = false;
                     state.map(|(info, s)| self.value_future(d, &targs, &info, s, detached))
                 }
                 _ => None,

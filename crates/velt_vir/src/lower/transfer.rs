@@ -568,17 +568,6 @@ impl Cx<'_> {
 }
 
 impl FnLower<'_, '_> {
-    /// An owned argument of an async call: transferred when the call starts a spawned task.
-    pub(super) fn maybe_transfer(&mut self, v: Operand, ty: TyId) -> Operand {
-        match self.transfer_args {
-            true => {
-                let ty = self.sub(ty);
-                self.transfer_value(v, ty)
-            }
-            false => v,
-        }
-    }
-
     /// A borrow-ABI argument `v` (of type `ty`, still owned by the caller) for a spawned call:
     /// a copy for the task in a temporary of the enclosing scope when it can reach a counted
     /// object. The caller keeps its reference, so everything reachable is copied.
