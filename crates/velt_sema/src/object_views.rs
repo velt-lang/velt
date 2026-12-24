@@ -563,14 +563,6 @@ pub(crate) fn check_frozen(
             new_object_type(cx, d, l).map(|t| (s, t))
         })
         .collect();
-    // Types a frozen one's objects may be proxies or views of, or are seen as (`crate::freezable`).
-    let dynamic_types: Vec<TyId> = match cx.program_constructs_proxies() {
-        true => (seen.iter())
-            .filter(|s| matches!(s.2, Seen::Dynamic(_)))
-            .map(|s| s.0)
-            .collect(),
-        false => vec![],
-    };
     let mut found_peers: Vec<TyId> = vec![];
     for f in &frozen {
         let f = &union_member(cx, f);
@@ -604,16 +596,19 @@ pub(crate) fn check_frozen(
             false => &[f.from, f.to],
         };
         let peers = match freezable && !iface && cx.program_constructs_proxies() {
-            true => crate::freezable::frozen_peers(cx, f.from, &dynamic_types),
+            true => crate::freezable::frozen_peers(cx, f.from, seen),
             false => vec![],
         };
         let is_peer = |cx: &mut Ctx, t: TyId| peers.iter().any(|&p| related(cx, t, p));
         let peer_asked = (cx.objects.is_frozen_types.clone().into_iter()).any(|t| is_peer(cx, t));
         let peer_written = peer_asked
             || (writes.iter()).any(|w| {
+                // Of any field: the object may have some that the frozen type doesn't name.
                 checked_write(w)
-                    && (w.name.is_empty() || names.contains(&w.name))
-                    && w.ty.is_some_and(|t| is_peer(cx, t))
+                    && match w.ty {
+                        Some(t) => is_peer(cx, t),
+                        None => !peers.is_empty() && w.dynamic,
+                    }
             });
         if peer_written {
             found.extend(marked);

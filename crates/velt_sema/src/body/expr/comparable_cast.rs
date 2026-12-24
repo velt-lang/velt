@@ -181,7 +181,7 @@ impl FnCx<'_, '_> {
         else {
             return Err(h);
         };
-        if self.method_seen_as_value(from, core) {
+        if self.method_seen_as_value(from, core) || self.undeclared_class(from, core) {
             return Err(h);
         }
         let weak = want.iter().all(|m| m.2);
@@ -282,6 +282,18 @@ impl FnCx<'_, '_> {
                     )
                 })
         })
+    }
+
+    /// Is `from` a class that doesn't declare that it implements the interface `to`, which has
+    /// methods? No instance of it, nor a proxy of one, is a `to` when the program runs: the
+    /// conversion is the error it is in a program without proxies.
+    fn undeclared_class(&mut self, from: TyId, to: TyId) -> bool {
+        let TyKind::Dyn(iface, _) = self.cx.ty.kind(to).clone() else {
+            return false;
+        };
+        self.cx.class_of(from).is_some()
+            && self.cx.iface(iface).is_some_and(|i| !i.methods.is_empty())
+            && self.cx.find_impl(from, iface).is_none()
     }
 
     /// May a value of the object type `core` be a view of another object?

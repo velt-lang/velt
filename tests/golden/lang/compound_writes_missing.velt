@@ -1,0 +1,117 @@
+// check: no leaks
+// `++`, `--` and `op=` on a module variable narrowed to a number or a string, and `+=` of a string to a
+// variable or field that may be `null` or `undefined`, whose text it then has, as in JavaScript.
+let g: number | null = null;
+let s: string | null = null;
+
+function bump(): void {
+  g = null;
+}
+
+function f(): string {
+  g = 1;
+  g++;
+  g += 2;
+  g *= 3;
+  const a = g++ + --g;
+  s = "a";
+  s += "b";
+  s += 1;
+  let out = `${a} ${g} ${s} `;
+  for (let i = 0; i < 2; i++) {
+    g += i;
+    s += i;
+  }
+  if (g !== null && s !== null) {
+    g -= 1;
+    s += s.length;
+    out += ` ${g} ${s}`;
+  }
+  bump();
+  return out + ` ${g}`;
+}
+
+function n(x: string | null, y: string | undefined): string {
+  x += "z";
+  y += "w";
+  let t: string | null = x === "nullz" ? null : "t";
+  t += "k";
+  const o: { v: string | null; w?: string } = { v: null };
+  o.v += "m";
+  o.w += "n";
+  return `${x} ${y} ${t} ${o.v} ${o.w}`;
+}
+
+console.log(f());
+console.log(n(null, undefined), n("a", "b"));
+
+const box: { s: string | null; n: { t?: string } } = { s: null, n: {} };
+let i = 0;
+
+function k(): string {
+  i++;
+  return "k" + i;
+}
+
+class T {
+  log: string | null = null;
+  static all: string | null = null;
+  add(x: string): this {
+    this.log += x;
+    T.all += x;
+    return this;
+  }
+}
+
+function both(s?: string, r: string | null = null): string {
+  s += "!";
+  r += k();
+  r += `${s}`;
+  return s + "" + r;
+}
+
+box.s += k();
+box.n.t += k();
+box.s += "e";
+const append = (): void => {
+  box.s += "clo";
+};
+append();
+let cap: string | null = null;
+const add = (x: string): void => {
+  cap += x;
+};
+add("1");
+add("2");
+console.log(box, both(), both("x", "y"), new T().add("q").add("r").log, T.all, cap);
+
+async function a(): Promise<string> {
+  let s: string | null = null as string | null;
+  s += await Promise.resolve("w");
+  return s + "";
+}
+
+a().then((v) => console.log(v));
+
+// With a call on the right, after one that cleared the variable.
+function clearsS(x: string): string {
+  s = null;
+  return x;
+}
+
+function appended(): string {
+  s = "0";
+  clearsS("p");
+  s += clearsS("y");
+  let c: string | null = null as string | null;
+  const clear = (x: string): string => {
+    c = null;
+    return x;
+  };
+  c += "0";
+  clear("p");
+  c += clear("y");
+  return `${s} ${c}`;
+}
+
+console.log(appended());

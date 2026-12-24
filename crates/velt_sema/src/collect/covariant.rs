@@ -59,6 +59,9 @@ pub(super) enum Conv {
     },
     /// `null` (or `undefined`) alone for nullable `whole`: the call, then `whole`'s nothing.
     Nothing(TyId),
+    /// To any other type, as a call's result converts to it: the entry is made with the result as
+    /// it is, and `body::expr::converted_results` converts it once bodies are checked.
+    Later(TyId),
 }
 
 impl Conv {
@@ -69,7 +72,8 @@ impl Conv {
             | Conv::ToDyn { want: w, .. }
             | Conv::Wrap { whole: w, .. }
             | Conv::Payload { whole: w, .. }
-            | Conv::Nothing(w) => w,
+            | Conv::Nothing(w)
+            | Conv::Later(w) => w,
             Conv::Same => panic!("ICE: an equal result has no converting entry"),
         }
     }
@@ -128,6 +132,29 @@ pub(super) fn conversion(cx: &mut Ctx, imp: Imp, want: TyId) -> Option<Conv> {
         return None;
     }
     converts(cx, have, want)
+}
+
+/// Can only the check of a call's result tell whether the method's converts to `want`
+/// (`Conv::Later`)? Not while either is still inferred or in error, for a promise (its errors
+/// are its own) or `this`, nor where nothing is returned for a value.
+pub(super) fn converts_later(cx: &mut Ctx, imp: Imp, want: TyId) -> bool {
+    let f = cx.fn_info(imp.def);
+    if f.returns_this() || f.is_async || is_pending(cx, imp.def) {
+        return false;
+    }
+    if !own_generics_fit(cx, imp) || throwing_generator(cx, imp.def) {
+        return false;
+    }
+    let have = imp.declared(cx);
+    let promise = |cx: &Ctx, t: TyId| {
+        let t = cx.ty.core(t).unwrap_or(t);
+        cx.ty.promise_payload(t).is_some()
+    };
+    !cx.ty.has_error(have)
+        && !cx.ty.has_error(want)
+        && have != cx.ty.unit
+        && !promise(cx, have)
+        && !promise(cx, want)
 }
 
 /// Is `def` a generator whose values are written to throw? Its signature keeps the result with
@@ -335,8 +362,9 @@ pub(super) fn entry(
     let Some(Def::Fn(f)) = &mut cx.defs[e.0 as usize] else {
         panic!("ICE: a synthesized method has a body");
     };
+    // `S::Expr` in an entry that returns nothing (`Conv::Later` for a `void` result).
     let Some(hir::Stmt {
-        kind: S::Return(Some(value)),
+        kind: S::Return(Some(value)) | S::Expr(value),
         span,
     }) = f.body.block.stmts.last_mut()
     else {
@@ -359,7 +387,7 @@ pub(super) fn entry(
         panic!("ICE: a synthesized method has a body");
     };
     if let Some(hir::Stmt {
-        kind: S::Return(Some(value)),
+        kind: S::Return(Some(value)) | S::Expr(value),
         ..
     }) = f.body.block.stmts.last_mut()
     {
@@ -379,7 +407,7 @@ fn convert(
 ) -> hir::Expr {
     let span = value.span;
     let (kind, ty) = match conv {
-        Conv::Same => return value,
+        Conv::Same | Conv::Later(_) => return value,
         Conv::Upcast(w) => (H::Upcast(Box::new(value)), *w),
         Conv::ToDyn { iface, want } => {
             pending.push((e, value.ty, *iface));

@@ -21,7 +21,7 @@ use crate::SourceModule;
 
 /// The version of the encoding: the first bytes of every encoded unit, before the checksum of
 /// the rest ([`checksum`]).
-pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\x2f";
+pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\x38";
 
 /// The fields of `Ctx` a unit saves (`save`), in order, then those it does not: `skip` (the
 /// caller's, what every check installs again), `memo` (built again on demand: one built over a
@@ -110,10 +110,14 @@ unit_fields! {
     // Saved in part (`special`).
     special: [sigq, type_level],
     skip: [
+        // The program's own functions.
+        literal_unions,
         // The caller's (`decode_unit`), or set again by every check that uses the unit.
         modules, root, gen, units, wasm32, import_targets, unit_imports, loads, std_known,
         make_std_known,
-        loads_added, unit_base, both_std_end, program_walk, copies_checked, unit_glue, units_stage,
+        // Of the program's classes: a std field without a stated type has it written.
+        field_inference,
+        loads_added, unit_base, both_std_end, program_walk, copies_checked, takes_never, unit_glue, units_stage,
         stack_base, stack_budget, held_borrows, ide, body_records, source_facts, std_missed,
         never_call_memo,
         missing_hooks,
@@ -153,11 +157,10 @@ unit_fields! {
         assigned_objects, unset_fields, ctor_this_calls, replaced_unions, module_slots, global_cycles,
         fn_value_depth,
         typing_globals, display_params, dropped_closures, frozen_elems,
-        literal_hosts, method_getters, literal_display,
-        iface_generators, copy_diags, copy_uses, unwraps, reported_captures, reported_mutations,
+        literal_hosts, method_getters, literal_display, iface_generators, copy_diags, copy_uses, unwraps, reported_captures, reported_mutations, unless_converts, converted_results,
         in_shared, texts_written, crossing_callbacks, matching_context, checking, ret_checks, overridden,
         moved_consts, borrow_pass_errors, fresh_checks, fn_hiding, param_field_writes,
-        any_calls_off_at, own_catches, catch_spans, any_off_catches, any_off_fns,
+        any_calls_off_at, own_catches, catch_spans, any_off_catches, any_off_fns, any_kept_fns,
         param_proxy_targets, deferred_ts_returns, rechecks, literal_types,
         literal_found, number_joins, any_uses, any_uses_found, late_consts, group_defs, readonly_widening,
         // The app's alone: empty in std's unit.
@@ -265,6 +268,7 @@ mod special {
                 alias_site: _,
                 ptr_site: _,
                 open_union: _,
+                keeps_enums: _,
                 ptr_refused,
                 ptr_refusals,
                 ptr_refused_types,

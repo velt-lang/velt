@@ -2,18 +2,16 @@
 // record's symbol keys and accessors (velt/lang/record/symbols). `Reflect`, given a record as an
 // `any`, calls the `anyRec_` functions through `any` with the keys of std/lang/hooks/keys.velt
 // (`r[RECORD_SYM_GET](s)`: velt_vir `any_builtin.rs`), which reach the
-// record's own methods at its value type. Loaded by std/prelude/global/record_reflect.velt.
+// record's own methods at its value type (its symbol keys' are in ./any_syms.velt). Loaded by
+// std/prelude/global/record_reflect.velt.
 
 import "velt/lang/record/symbols";
 import {
   RECORD_ACCESSOR,
-  RECORD_DELETE_SYM,
   RECORD_DESCRIPTOR,
   RECORD_GET_KEYED,
-  RECORD_GET_SYM,
   RECORD_HAS_KEYED,
   RECORD_OWN_KEYS,
-  RECORD_SET_SYM,
 } from "velt/lang/hooks/keys";
 
 /**
@@ -51,22 +49,6 @@ extend<K, V> Record<K, V> {
     const v: any = this[RECORD_GET_KEYED](key);
     return { value: v, writable: true, enumerable: true, configurable: true };
   }
-}
-
-/** `Reflect.get(r, s)` of a record with a symbol `s`. */
-export function anyRec_symGet<V>(r: Record<string, V>, args: any[]): any {
-  return r[RECORD_GET_SYM](args[0] as symbol);
-}
-
-/** `Reflect.set(r, s, v)` of a record with a symbol `s`. */
-export function anyRec_symSet<V>(r: Record<string, V>, args: any[]): any {
-  r[RECORD_SET_SYM](args[0] as symbol, args[1] as V);
-  return true;
-}
-
-/** `Reflect.deleteProperty(r, s)` of a record with a symbol `s`. */
-export function anyRec_symDelete<V>(r: Record<string, V>, args: any[]): any {
-  return r[RECORD_DELETE_SYM](args[0] as symbol);
 }
 
 /** `Reflect.ownKeys(r)` of a record: its string keys, then its symbol keys. */
