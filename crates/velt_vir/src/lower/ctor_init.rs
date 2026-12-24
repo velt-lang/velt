@@ -16,6 +16,7 @@
 
 use velt_sema::hir::{self, DefId, LocalId, TyId, TyKind};
 
+use super::flags::FlagScan;
 use super::{ice, Cx, FnLower, ScopeKind, Work};
 use crate::vir::{self, Function, Operand, Place, Ty};
 
@@ -202,9 +203,12 @@ impl FnLower<'_, '_> {
         self.info.resize_with(end, || {
             super::LInfo::new(None, unit, false, false, super::LState::Uninit)
         });
+        let flagged = FlagScan::flagged_in(self.cx.hir, &e, end);
         let outer = self.init_locals.replace(base);
+        let outer_flagged = std::mem::replace(&mut self.init_flagged, flagged);
         let v = self.consume(&e);
         self.init_locals = outer;
+        self.init_flagged = outer_flagged;
         v
     }
 
