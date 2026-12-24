@@ -54,3 +54,40 @@ for (const v of doubled){
     }
     console.log(v);
 }
+class Failing extends Set {
+    [Symbol.iterator]() {
+        throw new RangeError("own");
+    }
+}
+const failing = new Failing([
+    1
+]);
+try {
+    for (const v of failing){
+        console.log(v);
+    }
+} catch (e) {
+    console.log("caught", e.message, e instanceof RangeError);
+}
+function sum(x) {
+    let n = 0;
+    try {
+        for (const v of x){
+            if (v === 2) {
+                throw new Error("body");
+            }
+            n += v;
+        }
+        return "sum " + n;
+    } catch (e) {
+        return e.message;
+    } finally{
+        console.log("finally");
+    }
+}
+console.log(sum([
+    1,
+    2
+]), sum(new Set([
+    1
+])), sum(failing));

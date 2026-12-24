@@ -41,3 +41,36 @@ for (const v of doubled) {
   }
   console.log(v);
 }
+
+// What the class's own iterator throws reaches the `catch` around the loop, also through a function.
+class Failing extends Set<number> {
+  [Symbol.iterator](): SetIterator<number> {
+    throw new RangeError("own");
+  }
+}
+const failing: any = new Failing([1]);
+try {
+  for (const v of failing) {
+    console.log(v);
+  }
+} catch (e) {
+  console.log("caught", (e as Error).message, e instanceof RangeError);
+}
+
+function sum(x: any): string {
+  let n = 0;
+  try {
+    for (const v of x) {
+      if (v === 2) {
+        throw new Error("body");
+      }
+      n += v;
+    }
+    return "sum " + n;
+  } catch (e) {
+    return (e as Error).message;
+  } finally {
+    console.log("finally");
+  }
+}
+console.log(sum([1, 2]), sum(new Set([1])), sum(failing));
