@@ -1,0 +1,41 @@
+[
+  1, 1, 1, 2,
+  3, 4, 4, 4
+]
+[ 1, 1, 2, 3, 3 ] 6 6
+Vec4f { x: 9, y: 2, z: 3, w: 4 } Vec4f { x: 1, y: 2, z: 9, w: 4 } Vec4f { x: 1, y: 2, z: 3, w: 9 } Vec4f { x: 9, y: 2, z: 3, w: 4 } Vec4f { x: 1, y: 2, z: 3, w: 9 }
+Vec3i { x: 1, y: 9, z: 3 } Vec2i { x: 9, y: 2 } Vec2i { x: 1, y: 9 }
+[ 80301.5, 80411.5, 80624.5, 80838, 46032, 56140 ]
+fn around_gtmnek(v: vec4<f32>, i: i32, k: u32) -> f32 {
+  return v[min(max(i, 0i), 3i)] + v[min(k, 3u)] * 10.0f + v[min(max(i + 1i, 0i), 3i)] * 100.0f;
+}
+
+fn next_38nanp(i: u32) -> f32 {
+  let x: f32 = parts_1y9h9c_xs[i];
+  parts_1y9h9c_xs[i] = x + 1.0f;
+  return x;
+}
+
+fn parts_1y9h9c(v: vec4<f32>, w: vec4<i32>, k: i32, i: u32) {
+  var sum: f32 = around_gtmnek(v, k, i);
+  for (var j: u32 = 0u; j < 4u; j += 1u) {
+    sum += v[j] * f32(w.z);
+  }
+  for (var j_1: u32 = 0u; j_1 < 3u; j_1 += 1u) {
+    sum += v.xyz[j_1];
+  }
+  sum += v[i % 4u] + v[i & 3u] + v.w + v.x;
+  var made: vec3<f32> = vec3<f32>(0.0f);
+  for (var j_2: i32 = 0i; j_2 < 3i; j_2 += 1i) {
+    made = select(made, vec3<f32>(v[j_2 + 1i] * 2.0f), vec3<i32>(0i, 1i, 2i) == vec3<i32>(j_2));
+  }
+  let t_1: vec3<f32> = made;
+  let t: f32 = next_38nanp(i);
+  let t_2: f32 = next_38nanp(i);
+  made = select(select(t_1, vec3<f32>(t), vec3<i32>(0i, 1i, 2i) == vec3<i32>(min(max(k, 0i), 2i))), vec3<f32>(t_2), vec3<i32>(0i, 1i, 2i) == vec3<i32>(1i));
+  let p: vec4<i32> = select(select(w, vec4<i32>(7i), vec4<i32>(0i, 1i, 2i, 3i) == vec4<i32>(i32(min(i, 3u)))), vec4<i32>(k), vec4<i32>(0i, 1i, 2i, 3i) == vec4<i32>(2i));
+  parts_1y9h9c_xs[i] = sum + dot(made, vec3<f32>(1.0f, 100.0f, 10000.0f)) + f32(p[min(max(k, 0i), 3i)]);
+}
+
+{"target":"wgsl","name":"parts","symbol":"parts_1y9h9c","params":[{"name":"xs","symbol":"parts_1y9h9c_xs","kind":"buffer","written":true,"perRun":1,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"v","symbol":"v","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"vec4<f32>","stored":"vec4<f32>","size":16,"align":16,"stride":16,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4},{"name":"z","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":8,"memoryOffset":8},{"name":"w","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":12,"memoryOffset":12}]}},{"name":"w","symbol":"w","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"vec4<i32>","stored":"vec4<i32>","size":16,"align":16,"stride":16,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"i32","stored":"i32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"i32","stored":"i32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4},{"name":"z","type":{"name":"i32","stored":"i32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":8,"memoryOffset":8},{"name":"w","type":{"name":"i32","stored":"i32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":12,"memoryOffset":12}]}},{"name":"k","symbol":"k","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"i32","stored":"i32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"i","symbol":"i","kind":"value","written":false,"perRun":0,"index":true,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}}],"loop":null,"result":null,"items":[{"name":"around","symbol":"around_gtmnek","text":"fn around_gtmnek(v: vec4<f32>, i: i32, k: u32) -> f32 {\n  return v[min(max(i, 0i), 3i)] + v[min(k, 3u)] * 10.0f + v[min(max(i + 1i, 0i), 3i)] * 100.0f;\n}\n","file":"gpu_vector_parts.velt","lines":[8,9,8]},{"name":"next","symbol":"next_38nanp","text":"fn next_38nanp(i: u32) -> f32 {\n  let x: f32 = parts_1y9h9c_xs[i];\n  parts_1y9h9c_xs[i] = x + 1.0f;\n  return x;\n}\n","file":"gpu_vector_parts.velt","lines":[13,14,15,16,13]},{"name":"parts","symbol":"parts_1y9h9c","text":"fn parts_1y9h9c(v: vec4<f32>, w: vec4<i32>, k: i32, i: u32) {\n  var sum: f32 = around_gtmnek(v, k, i);\n  for (var j: u32 = 0u; j < 4u; j += 1u) {\n    sum += v[j] * f32(w.z);\n  }\n  for (var j_1: u32 = 0u; j_1 < 3u; j_1 += 1u) {\n    sum += v.xyz[j_1];\n  }\n  sum += v[i % 4u] + v[i & 3u] + v.w + v.x;\n  var made: vec3<f32> = vec3<f32>(0.0f);\n  for (var j_2: i32 = 0i; j_2 < 3i; j_2 += 1i) {\n    made = select(made, vec3<f32>(v[j_2 + 1i] * 2.0f), vec3<i32>(0i, 1i, 2i) == vec3<i32>(j_2));\n  }\n  let t_1: vec3<f32> = made;\n  let t: f32 = next_38nanp(i);\n  let t_2: f32 = next_38nanp(i);\n  made = select(select(t_1, vec3<f32>(t), vec3<i32>(0i, 1i, 2i) == vec3<i32>(min(max(k, 0i), 2i))), vec3<f32>(t_2), vec3<i32>(0i, 1i, 2i) == vec3<i32>(1i));\n  let p: vec4<i32> = select(select(w, vec4<i32>(7i), vec4<i32>(0i, 1i, 2i, 3i) == vec4<i32>(i32(min(i, 3u)))), vec4<i32>(k), vec4<i32>(0i, 1i, 2i, 3i) == vec4<i32>(2i));\n  parts_1y9h9c_xs[i] = sum + dot(made, vec3<f32>(1.0f, 100.0f, 10000.0f)) + f32(p[min(max(k, 0i), 3i)]);\n}\n","file":"gpu_vector_parts.velt","lines":[19,21,23,24,23,26,27,26,29,31,32,33,32,35,35,35,35,36,37,19]}]}
+{"block":"parts","variable":"gpu_block","size":48,"members":"  @align(16) gpu_v_0: vec4<f32>,\n  @align(16) gpu_w_0: vec4<i32>,\n  k: i32,\n","fields":["gpu_block.gpu_v_0","gpu_block.gpu_w_0","gpu_block.k"]}

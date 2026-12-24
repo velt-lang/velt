@@ -1,0 +1,11 @@
+isolate_kept_callbacks.velt:46:5: error: this code runs on every worker and calls `input.onChange`, which changes `last`
+isolate_kept_callbacks.velt:23:5: `last` is changed here
+isolate_kept_callbacks.velt:45:16: but it is stored in an `Input`, which is installed on the workers here, and each worker runs its own copy
+isolate_kept_callbacks.velt:28:5: error: this async closure changes captured `seen`, but each worker runs its own copy of it
+isolate_kept_callbacks.velt:45:16: what the workers run is installed here, and may call it
+isolate_kept_callbacks.velt:33:5: error: this closure changes captured `log`, but each worker runs its own copy of it
+isolate_kept_callbacks.velt:45:16: what the workers run is installed here, and may call it
+isolate_kept_callbacks.velt:38:5: error: this closure changes captured `total`, but each worker runs its own copy of it
+isolate_kept_callbacks.velt:45:16: what the workers run is installed here, and may call it
+isolate_kept_callbacks.velt:43:5: error: this closure changes captured `all`, but each worker runs its own copy of it
+isolate_kept_callbacks.velt:45:16: what the workers run is installed here, and may call it

@@ -7,12 +7,13 @@
 //
 // The record is a heap future for its owner, the source (`S_ABORT`; its drop gives it up, in
 // sched_io.velt `free`), a waker the signal's wait holds a reference to (its header and table
-// are in the record), and the signal's wait (signal_core.velt `waitFuture`, which holds a
+// are in the record), and the signal's wait (signal_wait.velt `waitFuture`, which holds a
 // reference to the signal). The record goes when the source and the signal's wait are done
 // with it: the signal's wait gives its waker back when it is woken or dropped.
 
 import { fnAddress, futDrop, futPoll } from "velt/lang/intrinsics";
-import { abortedAt, isAborted, waitFuture } from "velt/task/signal_core";
+import { abortedAt, isAborted } from "velt/task/signal_core";
+import { waitFuture } from "velt/task/signal_wait";
 import * as io from "velt/lang/hooks/sched_io";
 import * as m from "velt/lang/hooks/sched_mem";
 import * as tb from "velt/lang/hooks/sched_io_table";

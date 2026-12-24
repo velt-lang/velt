@@ -261,7 +261,7 @@ impl FnLower<'_, '_> {
         };
         // Only the runtime's declarations: the executor's own `declare c` of one of these symbols
         // (sched_end.velt's probe) calls the runtime.
-        if super::sched::EXTERNS.contains(&x.symbol.as_str()) && x.c.is_none() {
+        if self.cx.executor_extern(def) {
             let (symbol, ret) = (x.symbol.clone(), x.ret);
             return self.sched_extern(&symbol, args, ret);
         }
@@ -310,10 +310,11 @@ impl FnLower<'_, '_> {
         let rt = self.sub(x.ret);
         let adopt = x.is_async && {
             let slot = self.cx.promise_slot(rt);
-            self.cx.foreign_differs(slot)
+            self.cx.foreign_differs(slot) || self.cx.extern_rejects(rt)
         };
         match adopt {
-            // The result slot is foreign: every use of the promise sees it adopted.
+            // The result slot is foreign or has no error where the type has one: every use of the
+            // promise sees it adopted.
             true => self.adopt_foreign_promise(fut, rt),
             false => fut,
         }

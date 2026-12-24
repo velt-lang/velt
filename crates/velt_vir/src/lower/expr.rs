@@ -454,9 +454,16 @@ impl FnLower<'_, '_> {
                 Some(self.cx.holds_dynamic(t))
             }
             hir::ExprKind::Call {
+                callee: hir::Callee::Intrinsic(hir::Intrinsic::HoldsString),
+                args,
+            } => {
+                let t = self.sub(args.first()?.ty);
+                Some(self.may_be_string(t))
+            }
+            hir::ExprKind::Call {
                 callee: hir::Callee::Intrinsic(hir::Intrinsic::AnyIsPromise),
                 args,
-            } => self.promise_folded(args.first()?),
+            } => self.promise_folded(args),
             hir::ExprKind::Match { scrutinee, arms } => self.instance_folded(scrutinee, arms),
             hir::ExprKind::Call {
                 callee: hir::Callee::Intrinsic(hir::Intrinsic::HoldsDynamicOrClass),
@@ -465,8 +472,7 @@ impl FnLower<'_, '_> {
                 let t = self.sub(args.first()?.ty);
                 Some(self.cx.holds_dynamic_or_class(t))
             }
-            // Nothing changes a frozen array: its methods are the plain loop, which reads no count
-            // (frozen.rs).
+            // Nothing changes a frozen array: its methods are the plain loop, no count (frozen.rs).
             hir::ExprKind::Call {
                 callee: hir::Callee::Intrinsic(hir::Intrinsic::MayAlias),
                 args,
@@ -497,27 +503,6 @@ impl FnLower<'_, '_> {
             } if args.is_empty() && targs.is_empty() => self.cx.cpu_check(*d),
             _ => None,
         }
-    }
-
-    /// The test `g(x)` of a condition `g(x) && MayHoldPrimitive(x)` whose `MayHoldPrimitive`
-    /// is `false` in this instantiation (sema `primitive_guard`).
-    pub(super) fn ruled_out_guard<'e>(&mut self, cond: &'e hir::Expr) -> Option<&'e hir::Expr> {
-        let hir::ExprKind::Logical {
-            op: hir::LogicOp::And,
-            lhs,
-            rhs,
-        } = &cond.kind
-        else {
-            return None;
-        };
-        let guard = matches!(
-            rhs.kind,
-            hir::ExprKind::Call {
-                callee: hir::Callee::Intrinsic(hir::Intrinsic::MayHoldPrimitive),
-                ..
-            }
-        );
-        (guard && self.const_cond(rhs) == Some(false)).then_some(&**lhs)
     }
 
     /// Value-producing `if` (ternary): each branch stores its (owned) value into a join temp.
@@ -651,6 +636,12 @@ impl FnLower<'_, '_> {
         let t = self.copy_to_temp(v, vt);
         self.own_temp(t, ty);
         Operand::Copy(Place::local(t))
+    }
+
+    /// `e`'s value moved into a fresh owned temporary.
+    pub(super) fn own_consumed(&mut self, e: &hir::Expr) -> Operand {
+        let (v, t) = (self.consume(e), self.sub(e.ty));
+        self.own_value(v, t)
     }
 
     /// Place of a local read in place-expression position (`x = …`, `x.f = …`).

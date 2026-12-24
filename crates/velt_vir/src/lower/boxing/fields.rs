@@ -19,6 +19,7 @@ impl Boxing {
             any_identity
             fn_identity
             fn_wrappers
+            callable_anys
             rest_wrappers
             generic_any
             any_writes
@@ -46,6 +47,7 @@ impl Boxing {
             cycles
             weak_object
             dyn_types
+            direct_fns
             env_traced
             built_classes
             iface_traced

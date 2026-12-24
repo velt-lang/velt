@@ -125,7 +125,9 @@ with_outside_hooks! {
     /// https://veltlang.com/docs/reference/types/ "Numbers".
     float_index => lang_hooks_number, "floatIndex", sig((f64) -> usize), lowered;
     /// A float position argument (`xs.at(i)`, `s.slice(i)`).
-    float_position => lang_hooks_number, "floatPosition", sig((f64) -> usize);
+    float_position => lang_hooks_number, "floatPosition", sig((f64) -> usize), lowered;
+    /// `s[i]` of a string with `i: number` (`velt_sema` `str_index_uses.rs`).
+    string_index => lang_hooks_number, "stringIndex", sig((&string, f64) -> string);
     // number_digits.velt: numbers rounded to a number of digits, which std calls by role.
     /// `x.toExponential(digits)` (`digits` below 0: omitted; the prelude's method).
     number_to_exponential => lang_hooks_number_digits, "toExponentialText", sig((f64, i64) -> string),
@@ -451,6 +453,9 @@ with_outside_hooks! {
     /// The microtask step of an `await`: `(cx)`, the ticket; then whether its turn has come:
     /// `(ticket, cx)`.
     sched_await_tick => lang_hooks_sched, "schedAwaitTick", sig((usize) -> u64), lowered, prebuilt;
+    /// The first step of an `await Promise.all([…])` compiled in place, or the place in the queue it keeps
+    /// when an input settles before the others: `(cx, place, settled)`.
+    sched_all_tick => lang_hooks_sched, "schedAllTick", sig((usize, u64, bool) -> u64), lowered, prebuilt;
     sched_await_ready => lang_hooks_sched, "schedAwaitReady", sig((u64, usize) -> u32), lowered, prebuilt;
     /// `velt_sched_microtask`'s (std/prelude/promise.velt's extern): the heap future.
     sched_microtask => lang_hooks_sched, "schedMicrotask", sig(() -> usize), lowered, prebuilt;
@@ -650,6 +655,11 @@ with_outside_hooks! {
     /// `JSON.stringify(value, replacer)` with a replacer function, called by role from the
     /// prelude's `jsonStringifyReplaced` (std/prelude/json/layout.velt).
     json_stringify_replaced => lang_hooks_json_replace, "jsonStringifyReplaced", sig(<A>(&A, &Fn((string, JsonValue) -> or_undefined(JsonValue))) -> string throws union(RangeError, TypeError));
+    // json_revive.velt: demanded, as json_replace.velt is.
+    /// `JSON.parse(text, reviver)` (`velt_sema` `json_callbacks.rs`).
+    json_parse_revived => lang_hooks_json_revive, "jsonParseRevived", sig(<A>(&string, &Fn((string, any) -> any throws A)) -> any throws union(JsonError, RangeError, A));
+    /// The same with a reviver of type `Function`, called with the member's holder as `this`.
+    json_parse_revived_this => lang_hooks_json_revive, "jsonParseRevivedThis", sig((&string, &Function) -> any throws union(JsonError, RangeError));
 
     // proxy.velt: the operations on `any` that ask a proxy, used once a program has loaded `Proxy`
     // (std/prelude/global/proxy.velt).
@@ -713,6 +723,10 @@ with_outside_hooks! {
     spread_any_sym => lang_hooks_proxy, "spreadAnySym", sig((&mut Record(string, any), &any, &string, symbol) -> void);
     /// The symbol keys the source of `o` has, of `{ ...o }` of an object converted from it.
     spread_any_source => lang_hooks_proxy, "spreadAnySource", sig((&mut Record(string, any), &any) -> void);
+    /// The object whose type names the symbols a proxy lists as its target's, `undefined` for none.
+    proxy_symbol_holder => lang_proxy_traps, "proxySymbolHolder", sig((&any) -> any);
+    /// `spread_any_sym` of `{ a, ...rest }`: into the rest's object.
+    rest_any_sym => lang_hooks_proxy, "restAnySym", sig((&any, &any, &string, symbol) -> void);
     /// `rest_any` in a program that loads `Proxy`.
     rest_any_proxy => lang_hooks_proxy, "restAnyProxy", sig((move any, &any) -> any);
 }
@@ -727,9 +741,11 @@ pub use lookup::{find, is_lowered};
 mod fault_variants;
 mod on_demand;
 pub mod prebuilt;
+mod range_faults;
 mod text_faults;
 pub use fault_variants::{fault_variant, refused_trap, FAULT_VARIANTS};
 pub use on_demand::*;
+pub use range_faults::{literal_passes, range_fault, RangeFault, RANGE_FAULTS};
 pub use text_faults::{is_json_fault, is_text_fault, TEXT_FAULTS};
 
 #[cfg(test)]

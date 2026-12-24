@@ -49,6 +49,37 @@ pub(super) fn seed(cx: &mut Ctx) {
     }
 }
 
+/// The roots that wait for what live code has.
+pub(super) fn of_live_types(cx: &mut Ctx) {
+    super::dynamic::bigint_root(cx);
+    super::collections::collections_root(cx);
+    fn_views(cx);
+}
+
+/// The conversions of an `any` to a function type that lowering makes inside another one, where
+/// live code has that type (`dynamic_fn_views`, `Ctx::library_fn_views`).
+fn fn_views(cx: &mut Ctx) {
+    let mut found: Vec<DefId> = (cx.library_fn_views())
+        .filter(|(t, d)| cx.lazy.live.types.contains(t) && !cx.lazy.live.live.contains(d))
+        .map(|(_, d)| d)
+        .collect();
+    found.sort_unstable_by_key(|d| d.0);
+    for d in found {
+        mark(cx, d);
+    }
+}
+
+/// The rest entry of closure `d`, which no code names: lowering puts it in the closure's
+/// environment (`body::expr::hidden_entry`).
+pub(super) fn rest_entry(cx: &Ctx, d: DefId) -> Option<DefId> {
+    match cx.generic_fns.wrappers.get(&d)? {
+        hir::FnWrapped::Hidden(e)
+        | hir::FnWrapped::HiddenLocal(_, e)
+        | hir::FnWrapped::HiddenFn(_, _, e) => Some(*e),
+        _ => None,
+    }
+}
+
 /// The free functions lowering looks up by name, of the definitions from `from` on: the helpers
 /// of the prelude, those of the modules it looks into ([`super::super::BY_NAME`]), and the hooks no
 /// construct lists, of which some wait for what the program does (`Live::waiting`, and the hooks

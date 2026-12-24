@@ -1,0 +1,9 @@
+isolate_app_state_late_caught.velt:28:3: error: `inside` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_caught.velt:28:3: `inside` is assigned here, after the install
+isolate_app_state_late_caught.velt:36:13: this call starts that work, and nothing awaits it on every path to the install
+isolate_app_state_late_caught.velt:23:3: error: `skipped` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_caught.velt:23:3: `skipped` is assigned here, after the install
+isolate_app_state_late_caught.velt:46:15: this call starts that work, and nothing awaits it on every path to the install
+isolate_app_state_late_caught.velt:18:3: error: `beside` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_caught.velt:18:3: `beside` is assigned here, after the install
+isolate_app_state_late_caught.velt:43:24: this call starts that work, and nothing awaits it on every path to the install
