@@ -321,10 +321,7 @@ impl Ctx<'_> {
     /// The site the closure at `span` was created for, when it is a promise type's.
     fn promise_site_at(&self, span: Span) -> Option<Span> {
         let s = *self.fn_sites.closure_sites.get(&span)?;
-        let ids = self.fn_sites.by_file.get(&s.file)?;
-        (ids.iter().map(|&i| self.fn_sites.sites[i]))
-            .any(|(at, t)| at == s && matches!(self.ty.kind(t), TyKind::Promise(..)))
-            .then_some(s)
+        self.is_promise_site(s).then_some(s)
     }
 
     /// The sites of `used_as`, for a closure calling an `any` as a `used_as`: those of that type

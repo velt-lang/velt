@@ -1,0 +1,100 @@
+// check: no leaks
+// A constructor may give its own fields several values: a `const` read from one keeps the object
+// it named (#5633), in the constructor, in what it calls, and in what it starts and leaves
+// running.
+class P {
+  constructor(public x: number, public name: string) {}
+}
+
+function make(i: number): P {
+  return new P(i, `p${i}`);
+}
+
+function churn(): number {
+  let t = 0;
+  for (let i = 0; i < 50; i++) t += make(i).x;
+  return t;
+}
+
+const log: string[] = [];
+const waiting: Promise<void>[] = [];
+
+class Twice {
+  p: P | null = make(1);
+  constructor() {
+    const p = this.p;
+    this.p = make(2);
+    churn();
+    log.push(`${p?.name} ${this.p?.name}`);
+  }
+}
+
+class Starts {
+  p: P | null = make(3);
+  constructor() {
+    waiting.push(look(this));
+    this.p = make(4);
+    churn();
+  }
+}
+
+async function look(s: Starts): Promise<void> {
+  const p = s.p;
+  await Promise.resolve();
+  churn();
+  log.push(`${p?.name} ${s.p?.name}`);
+}
+
+class Calls {
+  p: P | null = make(5);
+  constructor() {
+    const again = () => {
+      this.set(6);
+    };
+    log.push(during(this, again));
+    this.p = make(7);
+  }
+  set(i: number): void {
+    this.q = make(i);
+  }
+  q: P | null = null;
+}
+
+function during(c: Calls, again: () => void): string {
+  const p = c.p;
+  const q = c.q;
+  again();
+  churn();
+  return `${p?.name} ${q?.name} ${c.q?.name}`;
+}
+
+class Base {
+  constructor(seen: (b: Base) => void) {
+    seen(this);
+  }
+  first(): P | null {
+    return null;
+  }
+}
+
+class Derived extends Base {
+  p: P | null = make(8);
+  constructor() {
+    super((b) => log.push(`${b.first() === null}`));
+    const p = this.p;
+    this.p = make(9);
+    churn();
+    log.push(`${p?.name} ${p === this.p}`);
+  }
+}
+
+async function main() {
+  new Twice();
+  new Starts();
+  new Calls();
+  new Derived();
+  await Promise.all(waiting);
+  console.log(log.join("\n"));
+}
+
+await main();
