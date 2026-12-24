@@ -30,7 +30,7 @@ pub(crate) fn build(cx: &mut Ctx) {
         if let Some(to) = held(cx, checks) {
             cx.fresh_checks.truncate(checks);
             let d = unless.with_note(
-                "TypeScript allows this; Velt doesn't because it makes an array, a tuple or a record one of other element types only where nothing else holds it (a write through one would not show in the other), and a field holds it, as a method that may be overridden may",
+                "TypeScript allows this; Velt doesn't because it makes an array or a tuple one of other element types only where nothing else holds it (a write through one would not show in the other), and a field holds it, as a method that may be overridden may",
             );
             cx.error(match cx.ty.array_elem(to) {
                 Some(_) => d.with_note("declare the wider array `readonly`"),
@@ -82,10 +82,12 @@ fn convert(cx: &mut Ctx, def: hir::DefId, at: Option<Span>) -> bool {
     g.f.locals = locals;
     g.f.kinds = kinds;
     g.cx.checking.push(def);
-    // The implementing method may give an array it keeps: a read-only one of another element type
-    // is a view of it, as of a variable's (`readonly_array_cast`), so it is read from one.
+    // The implementing method may give an array or a record it keeps: a read-only array of another
+    // element type is a view of it, as of a variable's (`readonly_array_cast`), and a record of
+    // another value type is one only where the program can't tell the two apart
+    // (`widen_record_copy`), so it is read from one.
     let mut lets = vec![];
-    let value = match g.reads_array_as(value.ty, want) {
+    let value = match g.reads_kept_as(value.ty, want) {
         true => {
             let (ty, span) = (value.ty, value.span);
             let l = g.let_temp("<result>", value, false, &mut lets);
@@ -117,10 +119,13 @@ fn convert(cx: &mut Ctx, def: hir::DefId, at: Option<Span>) -> bool {
 
 impl FnCx<'_, '_> {
     /// Is `from` an array (or one or nothing) of another element type than the read-only array
-    /// `to` is of?
-    fn reads_array_as(&self, from: TyId, to: TyId) -> bool {
+    /// `to` is of, or a record of another value type than the record `to`?
+    fn reads_kept_as(&self, from: TyId, to: TyId) -> bool {
         let ty = &self.cx.ty;
         let (from, to) = (ty.core(from).unwrap_or(from), ty.core(to).unwrap_or(to));
+        if let (Some(f), Some(t)) = (self.record_args(from), self.record_args(to)) {
+            return f != t;
+        }
         ty.is_readonly_array(to)
             && matches!(ty.kind(from), TyKind::Array(_))
             && ty.array_elem(from) != ty.array_elem(to)

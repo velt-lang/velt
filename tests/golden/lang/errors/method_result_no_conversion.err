@@ -1,6 +1,6 @@
 method_result_no_conversion.velt:48:12: error: method `none` does not have the same signature as the base class method it overrides
 method_result_no_conversion.velt:42:12: error: method `dogs` does not have the same signature as the base class method it overrides
-  = note: TypeScript allows this; Velt doesn't because it makes an array, a tuple or a record one of other element types only where nothing else holds it (a write through one would not show in the other), and a field holds it, as a method that may be overridden may
+  = note: TypeScript allows this; Velt doesn't because it makes an array or a tuple one of other element types only where nothing else holds it (a write through one would not show in the other), and a field holds it, as a method that may be overridden may
   = note: declare the wider array `readonly`
 method_result_no_conversion.velt:45:12: error: method `one` does not have the same signature as the base class method it overrides
 method_result_no_conversion.velt:16:3: error: method `num` has a different signature than required by `Wide`
