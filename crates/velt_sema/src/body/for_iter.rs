@@ -321,8 +321,11 @@ impl FnCx<'_, '_> {
             place: false,
         };
         let pat = self.pattern(p.pattern, value.ty, ctx);
+        // Leaving it closes the generator, as a `finally` would.
+        self.f.try_depth += 1;
         self.enter_loop(p.label, false);
         let b = self.block(p.body);
+        self.f.try_depth -= 1;
         let label = self.exit_loop().hir_label();
         self.pop_scope();
         let body = hir::Block {

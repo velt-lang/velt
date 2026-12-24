@@ -202,12 +202,39 @@ impl FnLower<'_, '_> {
 
     /// Whether a variable whose type is a type parameter, boxed only to ask it (`x instanceof
     /// Promise`, sema's `open_instance_test`), holds a promise, when the instantiation's type
-    /// says so. `None` when the box must be asked.
-    pub(super) fn promise_folded(&mut self, a: &hir::Expr) -> Option<bool> {
-        let t = self.sub(boxed_local(a)?.ty);
+    /// says so. `None` when the box must be asked. `args`: the box, and a literal `true` when the
+    /// promise is to settle with a value of the same type ([`Self::settles_within`]).
+    pub(super) fn promise_folded(&mut self, args: &[hir::Expr]) -> Option<bool> {
+        let t = self.sub(boxed_local(args.first()?)?.ty);
+        if args.len() == 2 && !self.settles_within(t) {
+            return Some(false);
+        }
         self.folded_over(t, &mut |lw, t| {
             Some(matches!(lw.cx.kind(t), TyKind::Promise(..)))
         })
+    }
+
+    /// Is what a promise held in a `t` settles with a `t` again: where it is `any`, `unknown` or
+    /// `object`, or a union with what each of its promises gives (`number | Promise<number>`)? Not a
+    /// promise type, or one that may be missing.
+    fn settles_within(&mut self, t: TyId) -> bool {
+        if let TyKind::Option(inner, _) = self.cx.kind(t) {
+            return self.settles_within(inner);
+        }
+        if !self.cx.is_union(t) {
+            return self.cx.is_dynamic(t);
+        }
+        let members = self.union_members(t);
+        let mut found = false;
+        for &m in &members {
+            if let TyKind::Promise(v, _) = self.cx.kind(m) {
+                if !members.contains(&v) {
+                    return false;
+                }
+                found = true;
+            }
+        }
+        found
     }
 
     /// The answer of `each`, a test of an object, for every value of the concrete type `t`: of all
