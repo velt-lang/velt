@@ -19,8 +19,14 @@ mod catch_missed;
 mod common;
 #[path = "scaling/concat_operands.rs"]
 mod concat_operands;
+#[path = "scaling/held_stores.rs"]
+mod held_stores;
+#[path = "scaling/held_types.rs"]
+mod held_types;
 #[path = "scaling/keyed_stores.rs"]
 mod keyed_stores;
+#[path = "scaling/left_out_fields.rs"]
+mod left_out_fields;
 #[path = "scaling/locked_generators.rs"]
 mod locked_generators;
 #[path = "scaling/many_loops.rs"]

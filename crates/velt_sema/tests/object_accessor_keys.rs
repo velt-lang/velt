@@ -34,7 +34,8 @@ fn an_accessor_with_a_key_known_at_run_time_is_reported_once_where_it_does_not_f
 
 #[test]
 fn a_key_that_hides_a_constant_is_known_at_run_time() {
+    // (The tests' loader serves no demand: the module is imported.)
     ok_src(
-        "enum E { A = \"a\" }\nfunction f(E: { A: string }): any { return { get [E.A]() { return 1; } }; }\nconsole.log(f({ A: \"b\" }), E.A, new Proxy({}, {}));\n",
+        "import \"velt/lang/hooks/proxy_literal\";\nenum E { A = \"a\" }\nfunction f(E: { A: string }): any { return { get [E.A]() { return 1; } }; }\nconsole.log(f({ A: \"b\" }), E.A, new Proxy({}, {}));\n",
     );
 }

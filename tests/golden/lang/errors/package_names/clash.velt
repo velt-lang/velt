@@ -1,0 +1,5 @@
+// `acme` has modules at the name of the package `acme/auth`: neither may be imported.
+import { b } from "acme/auth";
+import { a } from "acme";
+
+function main() {}
