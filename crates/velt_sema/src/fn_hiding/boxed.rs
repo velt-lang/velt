@@ -7,7 +7,8 @@ use crate::hir::{DefId, TyId, TyKind};
 
 /// The function types of the values the program converts to a dynamic type (`ToDyn`), those in the
 /// members of an object among them (`Reflect.get` reads one), those of the std code it has
-/// included: one in a generic body at each type its instantiations make (`instances`).
+/// included. One in a generic body is of each type its instantiations make (`instances`), a type
+/// parameter itself too: `function box<T>(x: T): any { return x; }` (#6363).
 pub(super) fn boxed_fns(cx: &mut Ctx) -> Vec<TyId> {
     let mut boxed = rustc_hash::FxHashSet::default();
     // A check by units has all of std: what a function the program doesn't reach converts is
@@ -17,35 +18,49 @@ pub(super) fn boxed_fns(cx: &mut Ctx) -> Vec<TyId> {
         let Some(crate::hir::Def::Fn(f)) = &cx.defs[i] else {
             continue;
         };
+        let d = DefId(i as u32);
+        let std = (cx.try_fn(d)).is_some_and(|f| cx.scopes[f.module].is_std);
         crate::visit_ref::exprs(&f.body.block, &mut |e: &crate::hir::Expr| {
             if let crate::hir::ExprKind::ToDyn { expr, .. } = &e.kind {
-                boxed.insert((expr.ty, Some(DefId(i as u32))));
+                // An interface value that std makes of a generic type (a `Map`'s iterator) is no
+                // dynamic one, and std gives it to the program as that interface.
+                let iface = std && cx.dynamic(e.ty).is_none();
+                if !iface || !instances::holds_param(cx, expr.ty) {
+                    boxed.insert((expr.ty, Some(d)));
+                }
             }
         });
     }
-    let mut held: rustc_hash::FxHashMap<TyId, Vec<TyId>> = Default::default();
-    let mut found = rustc_hash::FxHashSet::default();
-    for (t, d) in boxed {
-        let fns = held.entry(t).or_insert_with(|| held_fns(cx, t));
-        found.extend(fns.iter().map(|&f| (f, d)));
-    }
-    let mut items: Vec<(TyId, Option<DefId>)> = found.into_iter().collect();
+    // The types first, then what they hold: a `T` holds the functions its instantiations are.
+    let mut items: Vec<(TyId, Option<DefId>)> = boxed.into_iter().collect();
     items.sort_unstable_by_key(|(t, d)| (t.0, d.map(|d| d.0)));
     let open = items.iter().any(|(t, _)| instances::has_param(cx, *t));
     let insts = match open {
         true => instances::of(cx, &items),
         false => vec![None; items.len()],
     };
-    let mut out = rustc_hash::FxHashSet::default();
+    let mut tys = rustc_hash::FxHashSet::default();
+    let mut unknown = false;
     for ((t, _), i) in items.into_iter().zip(insts) {
         match i {
-            Some(ts) if instances::has_param(cx, t) => out.extend(ts),
+            Some(ts) if instances::has_param(cx, t) => tys.extend(ts),
             _ => {
-                out.insert(t);
+                unknown |= instances::holds_param(cx, t);
+                tys.insert(t);
             }
         }
     }
-    out.into_iter().collect()
+    // One whose instantiations can't all be followed may hold what any type parameter stands for.
+    if unknown {
+        tys.extend(instances::type_args(cx));
+    }
+    let mut out = rustc_hash::FxHashSet::default();
+    for t in tys {
+        out.extend(held_fns(cx, t));
+    }
+    let mut out: Vec<TyId> = out.into_iter().collect();
+    out.sort_unstable_by_key(|t| t.0);
+    out
 }
 
 /// The function types a value of type `t` holds: `t` itself, or those of its members, elements and

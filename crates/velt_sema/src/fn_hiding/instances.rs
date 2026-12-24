@@ -109,6 +109,37 @@ pub(super) fn of(cx: &mut Ctx, items: &[(TyId, Option<DefId>)]) -> Vec<Option<Ve
     out
 }
 
+/// The types that the program's calls and closures give type parameters, those that mention none.
+pub(super) fn type_args(cx: &mut Ctx) -> Vec<TyId> {
+    let uses = crate::inst_sites::collect(cx, false);
+    let mut out: FxHashSet<TyId> = FxHashSet::default();
+    for (_, u) in &uses {
+        for (_, args, _) in u.calls.iter().chain(&u.dyn_calls) {
+            out.extend(args.iter().filter(|a| !has_param(cx, **a)));
+        }
+    }
+    out.into_iter().collect()
+}
+
+/// May a value of type `t` hold one of the type of a type parameter: `T`, `T[]`, `{ v: T }`, not
+/// a function that takes or gives one (`(x: T) => void`), which `super::boxed` knows as such?
+pub(super) fn holds_param(cx: &Ctx, t: TyId) -> bool {
+    // Each type once: nested types share theirs (`[L, L]`, sixty levels deep).
+    let mut seen = FxHashSet::default();
+    let mut work = vec![t];
+    while let Some(t) = work.pop() {
+        if !seen.insert(t) {
+            continue;
+        }
+        match cx.ty.kind(t) {
+            TyKind::Param(_) => return true,
+            TyKind::FnPtr { .. } => {}
+            k => work.extend(crate::types::children(k)),
+        }
+    }
+    false
+}
+
 /// Does `t` mention a type parameter? (A type computed from one, `Op`, with concrete arguments
 /// is concrete: `super::may_be_same` lets it stand for any type.)
 pub(super) fn has_param(cx: &Ctx, t: TyId) -> bool {
