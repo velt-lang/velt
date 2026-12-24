@@ -2,13 +2,16 @@
 //! "Cycle collector") needs of a cycle-capable class: its descriptor, six words of static data
 //! (its trace glue, dispose glue, field drop glue and free glue, each taking the object as one
 //! word, whether it may hold what trace glue does not report, and the glue that clears the weak
-//! references to the object), the glue behind them, and the program's table of `(trace glue, descriptor)`
-//! pairs that std's `cycleTableSet` copies and sorts at the start (`entry.rs`).
+//! references to the object), the glue behind them, and the program's table of `(trace glue,
+//! descriptor)` pairs that std's first collection copies and sorts (`entry.rs`).
+//! The collector finds a type by its trace glue's address, so no link may fold identical functions
+//! into one (velt_codegen_llvm `Target::function_sections`).
 //!
 //! A collection frees its garbage in passes (std's cycles_collect.velt): every object's dispose
 //! first, then every object's fields, then every block, so no dispose sees a field another
 //! object's drop released. `ObjDrop` does the three for one object; these are its parts.
 
+use super::super::boxing::refs::RefsWalk;
 use super::super::hook_calls::{self as hooks, ty, Construct, HookTy};
 use super::super::operand::proj;
 use super::super::record::{self, Say};
@@ -16,6 +19,7 @@ use super::super::{cint, unit, FnLower, Glue, Work};
 use crate::vir::{
     self, BinOp, Const, Operand, Place, Proj, Rvalue, StaticData, StaticId, Terminator,
 };
+use rustc_hash::FxHashSet;
 use velt_sema::hir::{DefId, TyId, TyKind};
 
 impl FnLower<'_, '_> {
@@ -205,7 +209,7 @@ impl super::super::Cx<'_> {
     /// captures, what an `any`, an interface value or a promise holds, `shared` values and a record
     /// view's source? An object of another counted class is reported, and asked for itself.
     fn hides(&mut self, ty: TyId) -> bool {
-        let mut seen: rustc_hash::FxHashSet<TyId> = Default::default();
+        let mut seen = FxHashSet::default();
         let mut work = self.adt_edge_tys(ty);
         while let Some(t) = work.pop() {
             if !seen.insert(t) {
@@ -271,8 +275,51 @@ impl super::super::Cx<'_> {
         id
     }
 
+    /// The blocks a collection looks through: the counted types of no class, whose objects have
+    /// descriptors, nor lock-set, whose objects another task may reach, that the trace glue of the
+    /// tracked classes `of` leads to and that lead to one again. Asked of the types, not noted as
+    /// the glue is lowered: a function kept from an earlier pass isn't.
+    fn cycle_blocks(&mut self, of: Vec<TyId>) -> Vec<TyId> {
+        let mut seen: FxHashSet<TyId> = of.iter().copied().collect();
+        let (mut work, mut blocks) = (of, vec![]);
+        while let Some(t) = work.pop() {
+            let mut w = RefsWalk::default();
+            self.walk_object_refs(None, t, &mut w);
+            for f in w.found {
+                if seen.insert(f) {
+                    work.push(f);
+                    if !self.is_class(f) && !self.lock_counted(f) {
+                        blocks.push(f);
+                    }
+                }
+            }
+        }
+        blocks.retain(|&t| self.leads_to_tracked(t));
+        blocks.sort_by_key(|t| t.0);
+        blocks
+    }
+
+    /// Does an object of the counted type `ty` lead to one of a tracked class through what trace
+    /// glue reports?
+    fn leads_to_tracked(&mut self, ty: TyId) -> bool {
+        let mut seen = FxHashSet::default();
+        let mut work = vec![ty];
+        while let Some(t) = work.pop() {
+            if self.tracked_class(t) {
+                return true;
+            }
+            if seen.insert(t) {
+                let mut w = RefsWalk::default();
+                self.walk_object_refs(None, t, &mut w);
+                work.extend(w.found);
+            }
+        }
+        false
+    }
+
     /// Fills the table `main` registers (`cycle_table`), if it made one, with every descriptor
-    /// made: in the order they were made, which std's `cycleTableSet` sorts by address.
+    /// made: in the order they were made, which the first collection sorts by address. Then the
+    /// blocks to look through, each with the word 1 (std's `BLOCK`) for a descriptor.
     pub(in crate::lower) fn cycle_table_fill(&mut self) {
         let Some(table) = self.cycle_table else {
             return;
@@ -286,8 +333,16 @@ impl super::super::Cx<'_> {
             relocs.push(((8 + i * 16) as u32, Const::Func(trace)));
             relocs.push(((8 + i * 16 + 8) as u32, Const::Static(*d)));
         }
-        let mut bytes = vec![0u8; 8 + descs.len() * 16];
-        bytes[..8].copy_from_slice(&(descs.len() as u64).to_le_bytes());
+        let blocks = self.cycle_blocks(descs.iter().map(|(t, _)| *t).collect());
+        let n = descs.len() + blocks.len();
+        let mut bytes = vec![0u8; 8 + n * 16];
+        bytes[..8].copy_from_slice(&(n as u64).to_le_bytes());
+        for (i, t) in blocks.into_iter().enumerate() {
+            let at = 8 + (descs.len() + i) * 16;
+            let trace = self.func(Work::Glue(Glue::Trace, t));
+            relocs.push((at as u32, Const::Func(trace)));
+            bytes[at + 8] = 1;
+        }
         let data = &mut self.statics[table.0 as usize];
         data.bytes = bytes;
         data.relocs = relocs;

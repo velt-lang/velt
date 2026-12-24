@@ -128,7 +128,12 @@ impl FnLower<'_, '_> {
 
     /// The parts of the inline (uncounted) `ty` value at `place`, for an object's payload or
     /// `TraceIn`.
-    fn trace_value(&mut self, place: Place, ty: TyId, tv: (vir::Local, vir::Local)) {
+    pub(in crate::lower) fn trace_value(
+        &mut self,
+        place: Place,
+        ty: TyId,
+        tv: (vir::Local, vir::Local),
+    ) {
         match self.cx.kind(ty) {
             TyKind::Array(e) => {
                 if self.refers(e) {
@@ -193,8 +198,8 @@ impl FnLower<'_, '_> {
     /// whose constructor has not stored it yet.
     fn trace_uncounted(&mut self, place: Place, ty: TyId, tv: (vir::Local, vir::Local)) {
         let done = self.new_block();
-        self.extras_split((&place, ty), done, |lw, src, _, any| {
-            lw.trace_part(src, any, tv)
+        self.extras_split((&place, ty), done, |lw, src, tag, any| {
+            lw.trace_extras_source(src, tag, any, tv)
         });
         let obj = self.temp(Ty::Ptr);
         self.assign(Place::local(obj), Rvalue::Use(Operand::Copy(place)));
@@ -222,6 +227,43 @@ impl FnLower<'_, '_> {
         matches!(self.cx.raw_kind(ty), TyKind::Result(..))
     }
 
+    /// The source object of an object that keeps extra keys (extra_tags.rs), in the `any` at
+    /// `held`: its tag says its type, so it is visited with that type's trace glue where a dynamic
+    /// value is not looked into.
+    fn trace_extras_source(
+        &mut self,
+        held: Place,
+        tag: Operand,
+        any: TyId,
+        tv: (vir::Local, vir::Local),
+    ) {
+        if self.cx.weak_object() {
+            self.trace_part(held, any, tv);
+            return;
+        }
+        let done = self.new_block();
+        let data = Operand::Copy(proj(&held, Proj::Field(0)));
+        for (n, s) in self.cx.extra_tags() {
+            if !self.cx.counted(s) {
+                continue;
+            }
+            let is = Rvalue::Binary(BinOp::Eq, tag.clone(), cint(n, Ty::U64));
+            let is = self.rvalue_temp(Ty::Bool, is);
+            let (yes, no) = (self.new_block(), self.new_block());
+            self.branch(is, yes, no);
+            self.switch_to(yes);
+            let (p, tf) = match self.cx.proxiable(s) {
+                true => self.trace_proxiable(data.clone(), s),
+                false => (data.clone(), self.trace_fn(s)),
+            };
+            self.call_visit(tv, p, tf);
+            self.goto(done);
+            self.switch_to(no);
+        }
+        self.goto(done);
+        self.switch_to(done);
+    }
+
     /// One part of type `t` at `place`: visit it when it is a counted object, else walk it.
     pub(in crate::lower) fn trace_part(
         &mut self,
@@ -240,8 +282,8 @@ impl FnLower<'_, '_> {
         };
         if let Some(c) = target {
             let done = self.new_block();
-            self.extras_split((&place, c), done, |lw, src, _, any| {
-                lw.trace_part(src, any, tv)
+            self.extras_split((&place, c), done, |lw, src, tag, any| {
+                lw.trace_extras_source(src, tag, any, tv)
             });
             let p = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(place)));
             let nn = self.non_null(p.clone());
