@@ -21,6 +21,8 @@ struct Shape {
     down_calls: bool,
     /// The arm that frees goes back to the test.
     loops: bool,
+    /// The count less one is stored in another word than the one read.
+    elsewhere: bool,
 }
 
 impl Default for Shape {
@@ -33,6 +35,7 @@ impl Default for Shape {
             store: false,
             down_calls: false,
             loops: false,
+            elsewhere: false,
         }
     }
 }
@@ -74,7 +77,12 @@ fn program(s: &Shape) -> (Program, usize) {
         b = fb.call(b, Callee::Extern(free), vec![copy_local(p)], None);
     }
     fb.assign(b, m, bin(BinOp::Sub, copy_local(n), int(s.less, Ty::U64)));
-    fb.push(b, Stmt::Assign(count(), Rvalue::Use(copy_local(m))));
+    let to = if s.elsewhere {
+        deref(p, Ty::U64)
+    } else {
+        count()
+    };
+    fb.push(b, Stmt::Assign(to, Rvalue::Use(copy_local(m))));
     fb.goto(b, done);
     fb.ret(done, unit());
     let drop = pb.add(fb.finish());
@@ -108,7 +116,8 @@ fn splits(s: &Shape) -> bool {
     let g = &p.funcs[last];
     assert_eq!((stores(f), stores(g)), (1, 0), "only `drop` counts down");
     assert_eq!(count_calls(g), s.calls);
-    assert_eq!(g.inline, Inline::Never);
+    // Copied to every call, what is left of `drop` makes a large program larger.
+    assert_eq!((f.inline, g.inline), (Inline::Never, Inline::Never));
     true
 }
 
@@ -148,6 +157,11 @@ fn what_does_not_only_count_down_stays_whole() {
         // A candidate for the cycle collector is noted there.
         Shape {
             down_calls: true,
+            ..Shape::default()
+        },
+        // The word read keeps its count.
+        Shape {
+            elsewhere: true,
             ..Shape::default()
         },
         // The clone has no test to leave the loop by.
