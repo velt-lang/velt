@@ -230,6 +230,7 @@ impl FnCx<'_, '_> {
             Some(lit) => self.expr(lit, exp, Want::Move),
             None => {
                 let v = self.payload_expr(target, None, Want::Borrow);
+                self.note_index_assigned(op, &a, &v);
                 self.nullish_assigned_read(op, &a, v, value, span)
             }
         };
@@ -508,6 +509,8 @@ impl FnCx<'_, '_> {
             // `s += n`: the number is appended as `String(n)` writes it (#740), a narrowed value
             // as it is (`checked_copies`); `n` typed as in `s + n` (`concat_side`, #4506).
             let v = self.as_is_concat_side(value);
+            // (A `c = s[i]` past the end is `undefined` in the text, `str_index.rs`.)
+            stmts.extend(self.missing_set(&place));
             let v = match self.append_missing(&place, v, span) {
                 Ok(h) => return self.with_temps(stmts, h),
                 Err(v) => v,

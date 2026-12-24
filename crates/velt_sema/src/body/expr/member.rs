@@ -601,6 +601,7 @@ impl FnCx<'_, '_> {
                 };
                 let args = std::slice::from_ref(index);
                 let read = self.method_call_on(obj, &prop, &[], args, None, span);
+                let read = self.whole_index(read, index);
                 self.note_index_read(&read);
                 read
             }
