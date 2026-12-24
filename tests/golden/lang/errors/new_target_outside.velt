@@ -1,0 +1,19 @@
+// `new.target` outside a constructor: a function or a method has one of its own.
+function f(): boolean {
+  return new.target === undefined;
+}
+
+class A {
+  constructor() {
+    const g = function () {
+      return new.target;
+    };
+    g();
+  }
+  m(): string {
+    return new.target.name;
+  }
+}
+
+f();
+new A().m();
