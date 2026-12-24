@@ -39,7 +39,7 @@ pub(crate) trait Target {
     /// What a type needs to lie in memory as its numbers: `i` is one of [`Item::Memory`],
     /// [`Item::Load`] and [`Item::Store`].
     fn memory(&self, i: Item, program: &Program, names: &dyn Names) -> Text;
-    fn constant(&self, c: &Const, name: &str) -> Text;
+    fn constant(&self, c: &Const, name: &str, names: &dyn Names) -> Text;
     /// The function, whose variables are called `vars`; a parameter that is assigned has the name
     /// of [`super::names::param_symbol`] in its head. `atomic`: `ir::Program::atomic`.
     fn function(

@@ -12,7 +12,8 @@
 //!   `readonly` field answers `ST_KIND`: the view becomes the copy that takes it
 //!   (std/lang/hooks/any_record.velt, module docs);
 //! - a key the shape has no member for answers `ST_ABSENT`: std stops with Node's `TypeError`
-//!   for an object that takes no new keys (#4472);
+//!   for an object that takes no new keys (#4472); `ST_SLOW` where the type's objects keep keys it
+//!   lacks (#5360), which take it;
 //! - a field of a frozen object (a freezable type's mark, frozen_mark.rs) answers
 //!   `ST_FROZEN_FIELD`: the view's write site throws Node's `TypeError` (record_view.rs).
 //!
@@ -153,8 +154,10 @@ impl FnLower<'_, '_> {
             self.has_names(key, b.names, ST_KIND);
             self.has_names(key, b.extra, ST_KIND);
         }
-        // A key the shape has no member for.
-        self.ret_status(ST_ABSENT);
+        // A key the shape has no member for: one of those the object keeps, or a new one of them,
+        // for a type whose objects keep keys it lacks (extra_keys.rs), which `AnySet` writes.
+        let kept = self.cx.extras_slot(ty).is_some();
+        self.ret_status(if kept { ST_SLOW } else { ST_ABSENT });
     }
 
     /// The write of the `any` at `*v` to field `i` of the `ty` at `vp` (module docs).
@@ -163,7 +166,7 @@ impl FnLower<'_, '_> {
         let any = self.cx.any_ty();
         let avt = self.cx.ty(any);
         let vpl = self.any_out(v);
-        let plain = self.cx.presence_slot(ty, i).is_none();
+        let plain = self.cx.written_slot(ty, i).is_none();
         let dynamic = self.cx.is_dynamic(fty);
         let literal = self.str_literals(fty).is_some();
         let number = self.converts_number(fty);
@@ -227,7 +230,7 @@ impl FnLower<'_, '_> {
         let fp = self.field_place(vp, ty, i);
         let order = self.order_before_write(&fp, ty, i);
         // An optional field that keeps "absent" apart is present once written, as in `AnySet`.
-        if let Some(slot) = self.cx.presence_slot(ty, i) {
+        if let Some(slot) = self.cx.written_slot(ty, i) {
             let mut flag = fp.clone();
             if let Some(Proj::Field(x)) = flag.proj.last_mut() {
                 *x = slot;

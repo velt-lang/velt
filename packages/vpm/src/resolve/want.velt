@@ -3,8 +3,10 @@
 
 import { compareUtf8, Dependency, Manifest, Requirement, SemverError } from "registry-core";
 import { below } from "../files/paths";
+import { sameDirectory } from "../files/real";
 import { GitSpec } from "../git/git_spec";
 import { isWorkspace, requirementOf } from "../manifest/dependencies";
+import { checkRegistryName } from "../registry/registry_name";
 import { isPlainHttp } from "../url/download";
 import { UrlSpec } from "../url/url_spec";
 import { VpmError } from "../vpm_error";
@@ -78,6 +80,7 @@ function wantOf(
       `dependency \`${name}\` needs a \`version\`, a \`path\`, a \`git\` repository or a \`url\``,
     );
   }
+  checkRegistryName(name);
   return { kind: "registry", req };
 }
 
@@ -107,7 +110,8 @@ export function sameSource(source: Source, want: Want): bool {
     case "registry":
       return source.kind == "registry";
     case "path":
-      return source.kind == "path" && source.dir == want.dir;
+      return source.kind == "path" &&
+        (source.dir == want.dir || sameDirectory(source.dir, want.dir));
     case "git":
       return source.kind == "git" && source.spec.equals(want.spec);
     case "url":

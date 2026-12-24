@@ -1,0 +1,37 @@
+// An accessor whose key is known only at run time, in a program with no other word that loads what
+// such an object needs (#6005).
+function add(from: any, k: string): any {
+  let made: any = {};
+  for (const x of [k, k + k]) {
+    made = {
+      ...made,
+      get [x]() {
+        return from[x];
+      },
+      set [x](v: any) {
+        from[x] = v;
+      },
+    };
+  }
+  return made;
+}
+
+const source: Record<string, any> = { a: 1, aa: [1, 2] };
+const o = add(source, "a");
+console.log(o.a, Object.keys(o).join(), "aa" in o);
+o.aa = 5;
+console.log(source.aa, { ...o });
+
+// A parameter with the name of a constant.
+const name = "top";
+
+function named(name: string): any {
+  return {
+    get [name]() {
+      return "inner " + name;
+    },
+  };
+}
+
+const inner = named("given");
+console.log(inner.given, inner[name], { [name]: 1 });

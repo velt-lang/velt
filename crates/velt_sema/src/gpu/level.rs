@@ -3,10 +3,11 @@
 //! four have to come to the line: it may stand under a condition only when that is the same for every
 //! pixel. The languages' own validators ask for it, naming a line of the printed text.
 //!
-//! What is the same for every pixel: constants, and the structs a marked function takes, when the
-//! library passes them from the uniform block (`GpuParam.uniform` says which have to be). A number or
-//! a vector it takes may come from the vertices. A value is followed through variables, helpers and
-//! their results; whatever is read from a buffer or a texture may differ.
+//! What is the same for every pixel: constants, and the structs, numbers and `bool`s a marked function
+//! takes, when the library passes them from the uniform block or a pipeline constant
+//! (`GpuParam.uniform` says which have to be). A vector is a place, a colour or a direction, which come
+//! from the vertices. A value is followed through variables, helpers and their results; whatever is
+//! read from a buffer or a texture may differ.
 
 use velt_common::Span;
 
@@ -68,18 +69,19 @@ struct Known {
 pub(crate) struct PixelOnly {
     /// Its first such line, whatever the way to it is.
     pub first: Read,
-    /// The parameters a condition around one is made of: they have to come from the uniform block.
+    /// The parameters a condition around one is made of: they have to be the same for
+    /// every pixel.
     pub uniform: Vec<VarId>,
     /// A line that not every pixel comes to.
     pub wrong: Option<Read>,
 }
 
-/// `None` for a marked function `root` that always says the level. `is_struct` tells which of its
-/// parameters may be taken for the same everywhere.
+/// `None` for a marked function `root` that always says the level. `may_be_same` tells which of
+/// its parameters a library can pass the same for every pixel.
 pub(crate) fn pixel_only(
     program: &Program,
     root: FuncId,
-    is_struct: impl Fn(VarId) -> bool,
+    may_be_same: impl Fn(VarId) -> bool,
 ) -> Option<PixelOnly> {
     let used = names::used(program, Item::Func(root));
     let funcs: Vec<FuncId> = (used.into_iter())
@@ -103,7 +105,7 @@ pub(crate) fn pixel_only(
         ..PixelOnly::default()
     };
     for r in all {
-        if r.under.differs || r.under.params.iter().any(|p| !is_struct(VarId(*p))) {
+        if r.under.differs || r.under.params.iter().any(|p| !may_be_same(VarId(*p))) {
             out.wrong.get_or_insert(r);
             continue;
         }
@@ -201,6 +203,7 @@ impl Look<'_> {
                 let at = self.expr(x, cond);
                 match array {
                     super::ir::Array::Const(_) => at,
+                    super::ir::Array::Local(v) => at.with(&self.vars[v.0]),
                     super::ir::Array::Buffer(_) => Depends::differs(),
                 }
             }
@@ -223,9 +226,12 @@ impl Look<'_> {
                 a.with(&b)
             }
             Expr::Select(xs) => self.list(&xs[..], cond),
+            Expr::Nth(xs) => self.list(&xs[..], cond),
             Expr::Builtin(_, xs)
             | Expr::Make(_, xs)
             | Expr::Vec(_, xs)
+            | Expr::List(_, xs)
+            | Expr::Held(_, xs)
             | Expr::Ints(_, xs)
             | Expr::Bools(_, xs)
             | Expr::Mat(_, xs) => self.list(xs, cond),
@@ -239,7 +245,7 @@ impl Look<'_> {
                     });
                 }
                 match op {
-                    TextureOp::Size => of,
+                    TextureOp::Size | TextureOp::Layers | TextureOp::Samples => of,
                     _ => Depends::differs(),
                 }
             }
@@ -293,13 +299,21 @@ impl Look<'_> {
                 let value = self.expr(e, cond);
                 match place {
                     Place::Var(v) => self.assign(*v, &value, cond),
+                    // One of its elements, and which may differ.
+                    Place::Item(v, i) => {
+                        let which = self.expr(i, cond);
+                        self.assign(*v, &value.with(&which), cond);
+                    }
                     Place::Elem(_, i) => {
                         self.expr(i, cond);
                     }
                 }
             }
-            StmtKind::StoreTexel(_, at, color) => {
+            StmtKind::StoreTexel(_, at, layer, color) => {
                 self.expr(at, cond);
+                if let Some(layer) = layer {
+                    self.expr(layer, cond);
+                }
                 self.expr(color, cond);
             }
             StmtKind::Call(f, xs) => {
@@ -327,6 +341,11 @@ impl Look<'_> {
                 for l in &mut self.loops {
                     l.add(&under);
                 }
+            }
+            StmtKind::Discard { leaves: false } => {}
+            StmtKind::Discard { leaves: true } => {
+                let under = self.here(cond);
+                self.left.add(&under);
             }
             StmtKind::Return(e) => {
                 let value = e.as_ref().map(|e| self.expr(e, cond)).unwrap_or_default();
