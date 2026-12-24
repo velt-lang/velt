@@ -25,7 +25,7 @@
 //! | deep copy, transfer | the elements | a plain array of the mirror's elements (no longer in the table) |
 //!
 //! So a loop over a view costs a plain loop plus a conversion of each element it reaches,
-//! and a view converts only the elements a read reaches (and those before them).
+//! and a view reads and converts only the elements a read reaches.
 //!
 //! **Identity.** An array has at most one live view of each view type: std keeps a
 //! table from (the original's data pointer, the view type) to the view's box (rt_abi.md
@@ -39,7 +39,6 @@
 use rustc_hash::FxHashSet;
 use velt_sema::hir::{self, TyId, TyKind};
 
-use super::any_set_site::ARRAY_ID;
 use super::boxing::Boxing;
 use super::glue::Glue;
 use super::hook_calls::{self as hooks, ty, HookTy};
@@ -226,7 +225,7 @@ impl FnLower<'_, '_> {
     }
 
     /// In `AnyTo` to the view type `ty`, of the `any` at `p` (owned) holding no `ty`: when it
-    /// holds an array (or a tuple), a view of it, moved into `out`, and on to `done`;
+    /// holds an array (or a tuple, or a proxy of one), a view of it, moved into `out`, and on to `done`;
     /// anything else goes on in the current block.
     pub(super) fn array_view_make(
         &mut self,
@@ -236,9 +235,7 @@ impl FnLower<'_, '_> {
         out: &Place,
         done: vir::BlockId,
     ) {
-        let id = self.vtable_class_id(desc);
-        let want = cint(ARRAY_ID as i128, Ty::U64);
-        let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, id, want));
+        let is = self.holds_array(p, desc);
         let (yes, no) = (self.new_block(), self.new_block());
         self.branch(is, yes, no);
         self.switch_to(yes);
@@ -766,9 +763,7 @@ impl FnLower<'_, '_> {
             if !self.cx.array_view(pt) {
                 continue;
             }
-            let id = self.vtable_class_id(desc);
-            let want = cint(ARRAY_ID as i128, Ty::U64);
-            let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, id, want));
+            let is = self.holds_array(p, desc);
             let (yes, no) = (self.new_block(), self.new_block());
             self.branch(is, yes, no);
             self.switch_to(yes);

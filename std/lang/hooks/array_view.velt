@@ -8,9 +8,9 @@
 // current elements and writes reach the original. Most accesses need only part of the mirror:
 // `length` is the original's, a read of element `i` (an index, a `for...of` step, a callback
 // method's step) brings only that element up to date (`arrayViewSyncAt`), and a write of
-// element `i` writes back only that element (`arrayViewFlushAt`). The mirror converts the
-// original's elements in order, up to the last one a read reaches, so the elements after it are
-// never converted. Nothing here is called in a program without views.
+// element `i` writes back only that element (`arrayViewFlushAt`). An element no read reaches is
+// never read from the original nor converted: the mirror holds another one's value there. Nothing
+// here is called in a program without views.
 
 import { anyZeroSign, inline, needsDrop } from "velt/lang/intrinsics";
 
@@ -47,21 +47,23 @@ export function arrayViewNew<T>(target: any): ArrayView<T> {
 export function arrayViewCheck<T>(v: ArrayView<T>): any {
   const t = v.target;
   const seen = v.seen;
-  const n = t.length as number;
+  const n = originalLength(t);
   if ((seen.length as number) > n) {
     seen.truncate(n as i64);
   }
   for (let j = 0; j < n; j++) {
-    const cur: any = t[j];
+    const cur = originalItem(t, j);
     const i = j as usize;
     if (i < seen.length && mirrorKeeps(seen[i], cur)) {
       continue;
     }
     try {
+      // Converted in one place: this is made for every element type a program converts to.
+      const x = cur as T;
       if (i < seen.length) {
-        seen[i] = cur as T;
+        seen[i] = x;
       } else {
-        seen.push(cur as T);
+        seen.push(x);
       }
     } catch (e) {
       const m: any = (e as Error).message;
@@ -69,6 +71,18 @@ export function arrayViewCheck<T>(v: ArrayView<T>): any {
     }
   }
   return undefined;
+}
+
+/**
+ * The length and an element of a view's original: read through `any`, with the errors that may
+ * stop it, once for the program and not for each element type (`arrayViewCheck`).
+ */
+function originalLength(target: any): number {
+  return target.length as number;
+}
+
+function originalItem(target: any, i: number): any {
+  return target[i];
 }
 
 /**
@@ -177,6 +191,7 @@ export function arrayViewFlushFrom<T>(v: ArrayView<T>, from: usize) {
   const t = v.target;
   const seen = v.seen;
   const n = seen.length;
+  let grows = false;
   for (let i: usize = from; i < n; i++) {
     const now: any = seen[i];
     const k = i as number;
@@ -185,7 +200,9 @@ export function arrayViewFlushFrom<T>(v: ArrayView<T>, from: usize) {
     // holds it (converted to `T`), so `-0` over `+0` and `+0` over `-0` go back from an `f64` or
     // `f32` view and an original `-0` a `u8` view left alone (its mirror holds `0`) stays `-0`;
     // for a `T` that owns something (a `number | string`), against the original's.
-    let back = k >= (t.length as number) || t[k] !== now;
+    const added = k >= (t.length as number);
+    grows = grows || added;
+    let back = added || t[k] !== now;
     if (!back && typeof now === "number" && (now as number) === 0) {
       if (needsDrop(seen[i])) {
         back = !Object.is(t[k], now);
@@ -198,7 +215,9 @@ export function arrayViewFlushFrom<T>(v: ArrayView<T>, from: usize) {
       t[k] = now;
     }
   }
-  if ((t.length as number) > (n as number)) {
+  // A `push` sets `length` too, which a proxy's `set` trap sees (`Array.isArray` in std is true of an
+  // array alone).
+  if (grows ? !Array.isArray(t) : (t.length as number) > (n as number)) {
     t.length = n as number;
   }
 }
@@ -241,9 +260,9 @@ export function arrayViewLen<T>(v: ArrayView<T>): usize {
 }
 
 /**
- * Before a read of element `i` of a view: the mirror is no longer than the original, holds the
- * original's elements up to `i` (each converted when first reached), and its element `i` is the
- * original's current one. Nothing past `i` is converted.
+ * Before a read of element `i` of a view: the mirror is no longer than the original, holds an
+ * element for each up to `i`, and its element `i` is the original's current one. No other element
+ * is read or converted.
  */
 export function arrayViewSyncAt<T>(v: ArrayView<T>, i: usize) {
   const t = v.target;
@@ -264,15 +283,23 @@ export function arrayViewSyncAt<T>(v: ArrayView<T>, i: usize) {
     }
     return;
   }
-  for (let j = m as number; j <= k; j++) {
-    seen.push(t[j] as T);
+  if (i === m) {
+    seen.push(t[k] as T);
+    return;
   }
+  // Only this one is read, as in JavaScript (a proxy's `get` trap sees each read). It stands for
+  // those before it until a read of one brings that up to date.
+  const x = t[k] as T;
+  while (seen.length < i) {
+    seen.push(x);
+  }
+  seen.push(x);
 }
 
 /**
  * Before a change of a view's length (`push`, `pop`, `truncate`): the mirror has the
- * original's length, its new elements converted; with `last`, its last element is the
- * original's current one.
+ * original's length, with any element for those it didn't hold; with `last`, its last element is
+ * the original's current one.
  */
 export function arrayViewSyncLen<T>(v: ArrayView<T>, last: bool) {
   const t = v.target;
@@ -281,11 +308,18 @@ export function arrayViewSyncLen<T>(v: ArrayView<T>, last: bool) {
   if ((seen.length as number) > n) {
     seen.truncate(n as i64);
   }
-  for (let j = seen.length as number; j < n; j++) {
-    seen.push(t[j] as T);
-  }
   if (last && n > 0) {
     arrayViewSyncAt(v, (n - 1) as usize);
+    return;
+  }
+  if ((seen.length as number) < n) {
+    if (seen.length === 0) {
+      seen.push(t[0] as T);
+    }
+    const x = seen[0];
+    while ((seen.length as number) < n) {
+      seen.push(x);
+    }
   }
 }
 
