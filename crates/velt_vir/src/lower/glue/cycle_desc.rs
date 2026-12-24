@@ -11,6 +11,7 @@
 //! first, then every object's fields, then every block, so no dispose sees a field another
 //! object's drop released. `ObjDrop` does the three for one object; these are its parts.
 
+use super::super::boxing::refs::Node;
 use super::super::hook_calls::{self as hooks, ty, Construct, HookTy};
 use super::super::operand::proj;
 use super::super::record::{self, Say};
@@ -311,6 +312,42 @@ impl super::super::Cx<'_> {
         id
     }
 
+    /// The trace glue of the blocks a collection looks through from the tracked classes `of`: the
+    /// types of [`Self::ways_to_tracked`], and the environments of the closures and the cells of the
+    /// variables they capture that lead to a tracked class.
+    fn cycle_blocks(&mut self, of: Vec<TyId>) -> Vec<Work> {
+        let (mut blocks, leads) = self.ways_to_tracked(of);
+        blocks.sort_by_cached_key(|&t| (self.type_key(t), t.0));
+        let mut fns: Vec<TyId> = (leads.iter())
+            .filter_map(|n| match *n {
+                Node::Ty(t) if matches!(self.kind(t), TyKind::FnPtr { .. }) => Some(t),
+                _ => None,
+            })
+            .collect();
+        fns.sort_by_cached_key(|&t| (self.type_key(t), t.0));
+        let (mut envs, mut cells) = (vec![], vec![]);
+        let mut met = FxHashSet::default();
+        for t in fns {
+            for (def, targs) in self.referring_closures(t).iter() {
+                if !met.insert((*def, targs.clone())) {
+                    continue;
+                }
+                let mut owned = self.env_owned(*def, targs);
+                owned.retain(|&(c, _)| leads.contains(&Node::Ty(c)));
+                if !owned.is_empty() {
+                    envs.push(Work::EnvTrace(*def, targs.clone()));
+                }
+                cells.extend(owned.iter().filter(|(_, cell)| *cell).map(|&(c, _)| c));
+            }
+        }
+        cells.sort_by_cached_key(|&t| (self.type_key(t), t.0));
+        cells.dedup();
+        let glue = |g: Glue, tys: Vec<TyId>| tys.into_iter().map(move |t| Work::Glue(g, t));
+        (glue(Glue::Trace, blocks).chain(glue(Glue::WeakBoxTrace, cells)))
+            .chain(envs)
+            .collect()
+    }
+
     /// Fills the table `main` registers (`cycle_table`), if it made one, with every descriptor
     /// made: in the order of their types' names, which the first collection sorts by address. Then
     /// the blocks to look through in the same order, each with the word 1 (std's `BLOCK`) for a
@@ -329,14 +366,13 @@ impl super::super::Cx<'_> {
             relocs.push(((8 + i * 16) as u32, Const::Func(trace)));
             relocs.push(((8 + i * 16 + 8) as u32, Const::Static(*d)));
         }
-        let (mut blocks, _) = self.ways_to_tracked(descs.iter().map(|(t, _)| *t).collect());
-        blocks.sort_by_cached_key(|&t| (self.type_key(t), t.0));
+        let blocks = self.cycle_blocks(descs.iter().map(|(t, _)| *t).collect());
         let n = descs.len() + blocks.len();
         let mut bytes = vec![0u8; 8 + n * 16];
         bytes[..8].copy_from_slice(&(n as u64).to_le_bytes());
-        for (i, t) in blocks.into_iter().enumerate() {
+        for (i, w) in blocks.into_iter().enumerate() {
             let at = 8 + (descs.len() + i) * 16;
-            let trace = self.func(Work::Glue(Glue::Trace, t));
+            let trace = self.func(w);
             relocs.push((at as u32, Const::Func(trace)));
             bytes[at + 8] = 1;
         }

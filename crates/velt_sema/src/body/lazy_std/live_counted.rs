@@ -6,7 +6,21 @@ use velt_common::std_hooks::Construct;
 
 use super::constructs::{def_name, PROXY_CLASS};
 use crate::ctx::Ctx;
-use crate::hir::{AdtKind, DefId, TyId, TyKind};
+use crate::hir::{AdtKind, Def, DefId, TyId, TyKind};
+
+/// The node of the walk that stands for all closures' environments: a function value's type does
+/// not say which closure it is.
+const CLOSURES: DefId = DefId(u32::MAX);
+
+/// Notes the types that `d` captures, if it is a closure.
+pub(super) fn note_captures(cx: &mut Ctx, d: DefId) {
+    if let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] {
+        let captured = f.captures.iter();
+        let locals = captured.map(|c| &f.body.locals[c.inner.0 as usize]);
+        let live = &mut cx.lazy.live;
+        live.captured.extend(locals.filter(|l| !l.weak).map(|l| l.ty));
+    }
+}
 
 /// Notes the constructs that the fields of the live type `d` demand.
 pub(super) fn note_class(cx: &mut Ctx, d: DefId) {
@@ -36,7 +50,7 @@ fn note_cycles(cx: &mut Ctx) {
     let live = &cx.lazy.live;
     let now = (
         (live.adts.len(), cx.impls.len(), cx.lazy.dyn_held.len()),
-        (live.extra_targets.len(), live.present),
+        (live.extra_targets.len(), live.captured.len(), live.present),
     );
     if std::mem::replace(&mut cx.lazy.live.cycles_asked, now) == now {
         return;
@@ -130,7 +144,8 @@ fn on_cycle(cx: &Ctx, held_by: &Implementers, done: &mut FxHashSet<DefId>, d: De
             continue;
         }
         // The `Proxy` class holds its target as an `any`, which may be what holds the proxy.
-        if !open.insert(c) || def_name(cx, c).as_deref() == Some(PROXY_CLASS) {
+        let hidden = c != CLOSURES && def_name(cx, c).as_deref() == Some(PROXY_CLASS);
+        if !open.insert(c) || hidden {
             return true;
         }
         let (held, _) = held_classes(cx, held_by, c);
@@ -143,8 +158,15 @@ fn on_cycle(cx: &Ctx, held_by: &Implementers, done: &mut FxHashSet<DefId>, d: De
 /// collection follows: those the types of its fields and of its base classes' name
 /// ([`classes_in`]), but for a `weak` field's, and whether one may hold a dynamic value. None for a
 /// class std marks `@acyclic()`, nor for what holds an error's `cause` in a program that gives none:
-/// every error class has that field, and its `unknown` may hold any object.
+/// every error class has that field, and its `unknown` may hold any object. A closure's are those of
+/// what live closures capture, but for the closures among it.
 fn held_classes(cx: &Ctx, held_by: &Implementers, d: DefId) -> (Vec<DefId>, bool) {
+    if d == CLOSURES {
+        let captured = cx.lazy.live.captured.iter().copied().collect();
+        let (mut held, dynamic) = classes_in(cx, held_by, captured);
+        held.retain(|&c| c != CLOSURES);
+        return (held, dynamic);
+    }
     if crate::decorators::acyclic::marked(cx, d) || crate::names_cause::holds_no_cause(cx, d) {
         return (vec![], false);
     }
@@ -163,7 +185,7 @@ fn held_classes(cx: &Ctx, held_by: &Implementers, d: DefId) -> (Vec<DefId>, bool
 /// The classes the types `todo` name, through arrays, options, tuples, maps, structs, unions, type
 /// arguments and what the values of an interface may be ([`Implementers`]); of a class named, its
 /// live subclasses too. And whether an `any` or `unknown` is among them, or an object that keeps
-/// one. Not through a function value, a promise or a `shared` value.
+/// one. A function value is named by [`CLOSURES`]. Not through a promise or a `shared` value.
 fn classes_in(cx: &Ctx, held_by: &Implementers, mut todo: Vec<TyId>) -> (Vec<DefId>, bool) {
     let (mut out, mut dynamic) = (vec![], false);
     let mut seen = FxHashSet::default();
@@ -181,9 +203,11 @@ fn classes_in(cx: &Ctx, held_by: &Implementers, mut todo: Vec<TyId>) -> (Vec<Def
                 }
                 continue;
             }
-            TyKind::FnPtr { .. } | TyKind::Closure(_) | TyKind::Promise(..) | TyKind::Shared(_) => {
-                continue
+            TyKind::FnPtr { .. } | TyKind::Closure(_) => {
+                out.push(CLOSURES);
+                continue;
             }
+            TyKind::Promise(..) | TyKind::Shared(_) => continue,
             TyKind::Adt(c, _) if parts.insert(*c) => match cx.adt(*c) {
                 Some(b) if b.kind == AdtKind::Class => with_subclasses(cx, *c, &mut out),
                 Some(b) => {

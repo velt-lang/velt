@@ -112,7 +112,9 @@ pub(crate) struct Live {
     /// The constructs met in live code.
     pub(super) present: ConstructSet,
     /// What was live and held as `any` when [`counted::note_demand`] last asked for a cycle.
-    pub(super) cycles_asked: ((usize, usize, usize), (usize, ConstructSet)),
+    pub(super) cycles_asked: ((usize, usize, usize), (usize, usize, ConstructSet)),
+    /// The types that the live closures capture: a function value may hold each of them.
+    pub(super) captured: FxHashSet<TyId>,
     /// The object types (or type parameters) the program's own code converts an `any` to, and
     /// the keys live code writes through one ([`extra_keys`]).
     pub(super) extra_targets: Vec<TyId>,
