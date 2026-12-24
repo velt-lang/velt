@@ -331,6 +331,7 @@ mod record_view_cast;
 mod regex_args;
 mod regex_overrides;
 mod regexp_match_reads;
+mod replacer_rest;
 mod rest_forms;
 mod rest_param_tuple;
 mod rest_shapes;

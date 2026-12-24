@@ -53,3 +53,11 @@ const wrapped = wrap(show);
 console.log(s.replace(re, wrapped));
 console.log(s.replace("b", show), s.replaceAll("b", after));
 console.log(dynamic("(a)|(b)"), dynamic("\\d"), dynamic("(?<x>b)(1)"));
+
+// A written type that holds the arguments: the groups, the offset and the string.
+function typed(m: string, ...a: (string | number | undefined)[]): string {
+  return "<" + a.map((x) => (typeof x === "number" ? x + 1 : (x ?? "none"))).join(" ") + ">";
+}
+
+console.log(s.replace(re, typed));
+console.log(s.replace(/(a)(b)/, (m, ...a: (string | number)[]) => a.join("|")));

@@ -17,6 +17,7 @@ use velt_common::{Diagnostic, Span};
 use velt_syntax::ast::{self, ExprKind as E};
 
 use super::method_value::{is_path, strip_parens};
+use super::replacer_rest::replacer_rest_list;
 use crate::body::FnCx;
 use crate::hir::{self, TyId, TyKind};
 
@@ -31,9 +32,9 @@ const METHODS: &[&str] = &[
 ];
 
 /// The name of the replacer's match parameter in the adapter.
-const MATCH: &str = "<match>";
+pub(super) const MATCH: &str = "<match>";
 /// The name of the replacer's subject parameter in the adapter.
-const SUBJECT: &str = "<subject>";
+pub(super) const SUBJECT: &str = "<subject>";
 
 impl FnCx<'_, '_> {
     /// `s.<prop>(re, …)` with a `RegExp` first argument: the hook to call instead (with `s`
@@ -405,7 +406,7 @@ impl FnCx<'_, '_> {
             let nothing = p.ty.as_ref().and_then(admitted_nothing);
             let optional = p.optional || nothing.is_some();
             let mut value = match p.rest {
-                true => replacer_rest(i, p.ty.as_ref(), span),
+                true => self.replacer_rest(i, p.ty.as_ref(), re, span),
                 false => self.replacer_arg(i, optional, p.default.as_ref(), groups, span),
             };
             // The group reads as `string | null`: `undefined` for a `string | undefined`.
@@ -460,11 +461,13 @@ impl FnCx<'_, '_> {
         let ty = self.peek_ty(f)?;
         // `(m, ...a) => …`: `a` takes every argument from its place on.
         let (params, rest) = match self.cx.ty.kind(ty) {
-            TyKind::FnPtr { params, rest, .. } => (params.len(), *rest),
-            TyKind::Closure(d) => (self.cx.fn_info(*d).params.len(), false),
+            TyKind::FnPtr { params, rest, .. } => {
+                (params.len(), params.last().copied().filter(|_| *rest))
+            }
+            TyKind::Closure(d) => (self.cx.fn_info(*d).params.len(), None),
             _ => return None,
         };
-        let arity = params - usize::from(rest);
+        let arity = params - usize::from(rest.is_some());
         let span = f.span;
         let groups = match groups {
             None if arity > 1 => {
@@ -478,8 +481,9 @@ impl FnCx<'_, '_> {
         let mut args: Vec<ast::Expr> = (0..arity)
             .map(|i| self.replacer_arg(i, false, None, groups, span))
             .collect();
-        if rest {
-            let tail = Box::new(replacer_rest(arity, None, span));
+        if let Some(t) = rest {
+            self.check_replacer_rest(t, arity, re, span);
+            let tail = Box::new(replacer_rest_list(arity, span));
             args.push(expr(E::Spread(tail), span));
         }
         let call = expr(
@@ -590,27 +594,6 @@ impl FnCx<'_, '_> {
     }
 }
 
-/// JavaScript's arguments of a replacer from argument `from` on, as the array a rest parameter of
-/// type `ty` holds: std's `replacerArgs` lists them for any number of groups.
-fn replacer_rest(from: usize, ty: Option<&ast::TypeExpr>, span: Span) -> ast::Expr {
-    let from = E::Lit(ast::Lit::Int {
-        value: from as u128,
-        suffix: None,
-    });
-    let args = vec![expr(from, span), ident_expr(SUBJECT, span)];
-    let list = call_method(ident_expr(MATCH, span), "replacerArgs", args, span);
-    match ty {
-        None => list,
-        Some(ty) => expr(
-            E::Cast {
-                expr: Box::new(list),
-                ty: ty.clone(),
-            },
-            span,
-        ),
-    }
-}
-
 /// `(<match>, <subject>): ret throws E => { body }`: the parameters are typed from std's
 /// function type.
 fn adapter(
@@ -679,7 +662,7 @@ fn literal_shape(e: &ast::Expr) -> Option<(usize, String)> {
 }
 
 /// The pattern and flags of `new RegExp("…", "…")` with literal arguments (a regex literal).
-fn regex_literal(e: &ast::Expr) -> Option<(&str, &str)> {
+pub(super) fn regex_literal(e: &ast::Expr) -> Option<(&str, &str)> {
     let E::New { args, .. } = &strip_parens(e).kind else {
         return None;
     };
@@ -721,7 +704,7 @@ pub(super) fn capture_groups(source: &str) -> usize {
     n
 }
 
-fn expr(kind: E, span: Span) -> ast::Expr {
+pub(super) fn expr(kind: E, span: Span) -> ast::Expr {
     ast::Expr {
         id: ast::NodeId(u32::MAX),
         kind,
@@ -733,7 +716,7 @@ fn stmt(kind: ast::StmtKind, span: Span) -> ast::Stmt {
     ast::Stmt { kind, span }
 }
 
-fn ident_expr(name: &str, span: Span) -> ast::Expr {
+pub(super) fn ident_expr(name: &str, span: Span) -> ast::Expr {
     expr(
         E::Ident(ast::Ident {
             name: name.into(),
@@ -757,7 +740,12 @@ fn member(object: ast::Expr, prop: &str, span: Span) -> ast::Expr {
     )
 }
 
-fn call_method(object: ast::Expr, method: &str, args: Vec<ast::Expr>, span: Span) -> ast::Expr {
+pub(super) fn call_method(
+    object: ast::Expr,
+    method: &str,
+    args: Vec<ast::Expr>,
+    span: Span,
+) -> ast::Expr {
     expr(
         E::Call {
             callee: Box::new(member(object, method, span)),
