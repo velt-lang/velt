@@ -1,0 +1,28 @@
+// A property an interface may write has to have the interface's type, and a `readonly` one a type
+// that converts to it.
+interface Item {
+  size: number | string;
+  readonly tag: string;
+  readonly count: number;
+}
+class Fields implements Item {
+  size: number = 1;
+  tag: number = 2;
+  get count(): number | string {
+    return 3;
+  }
+}
+
+// A field keeps its tuple or array, which only a new value converts to.
+interface Kept {
+  readonly pair: [number, string | null];
+  readonly list: (number | string)[];
+  id(): number;
+}
+class Keeps implements Kept {
+  pair: [number, string] = [1, "a"];
+  list: number[] = [1];
+  id(): number {
+    return 1;
+  }
+}

@@ -1,0 +1,11 @@
+isolate_app_state_declared_handler.velt:10:38: error: request handlers change `count`, but each worker would have its own copy of it
+isolate_app_state_declared_handler.velt:10:38: `count` is assigned here, in code that runs on every worker
+isolate_app_state_declared_handler.velt:19:3: error: `named` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_declared_handler.velt:19:3: `named` is assigned here, after the install
+isolate_app_state_declared_handler.velt:26:1: no single line of calls leads from here to the install
+isolate_app_state_declared_handler.velt:20:3: error: `stored` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_declared_handler.velt:20:3: `stored` is assigned here, after the install
+isolate_app_state_declared_handler.velt:26:1: no single line of calls leads from here to the install
+isolate_app_state_declared_handler.velt:21:3: error: `passed` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_declared_handler.velt:21:3: `passed` is assigned here, after the install
+isolate_app_state_declared_handler.velt:26:1: no single line of calls leads from here to the install

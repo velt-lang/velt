@@ -3,8 +3,8 @@
 // and `object`, which keep the type the value had, in initializers and in generic code
 // instantiated with the interface too, also through interface values, bounds, `extends`, methods
 // inherited from generic bases, and instances of generic classes called through tables), and
-// an interface value at other type arguments (it would need a wrapper forwarding the call's type
-// arguments).
+// an interface value at other type arguments whose generic method gives a value that doesn't
+// convert (a tuple).
 interface Box {
   wrap<T>(x: T): T[];
 }
@@ -29,12 +29,12 @@ class Sub extends Base {
 }
 
 interface H<A> {
-  wrap<T>(a: A, x: T): T[];
+  wrap<T>(a: A, x: T): [A, T];
 }
 
 class C implements H<number> {
-  wrap<T>(a: number, x: T): T[] {
-    return [x];
+  wrap<T>(a: number, x: T): [number, T] {
+    return [a, x];
   }
 }
 

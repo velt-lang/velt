@@ -63,9 +63,11 @@ pub mod ty {
         BufferView,
         CString,
         ClassMarker,
+        Date,
         Error,
         HostRef,
         HostSettled,
+        IteratorHelper,
         Map,
         Ptr,
         Record,
@@ -382,7 +384,9 @@ impl<R> Call<R> {
     ) -> Self {
         let task = super::module_state::executor_task_hook(name);
         // A task or timer hook, called from its module or from the executor's object alike.
-        lw.cx.sched_used |= task.is_some();
+        if task.is_some() {
+            lw.cx.sched_does(super::sched::USED);
+        }
         let Some(def) = lw.cx.std_hook_if_loaded(name) else {
             // A prebuilt hook whose module the program doesn't load: sema declared it.
             if let Some(hook) = prebuilt_named(name) {

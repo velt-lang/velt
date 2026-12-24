@@ -1,0 +1,111 @@
+// An array lent to C stays while the callback runs, also when the callback drops the last other
+// reference to it and memory is allocated again before C reads or writes: with `--release`, too,
+// where `lendArray` could be a part of its caller and nothing after the callback uses the array.
+import { lendArray, lendArrayReadonly, Ptr } from "velt/ffi";
+
+declare c("c") function memcpy(to: Ptr<void>, from: Ptr<void>, n: usize): Ptr<void>;
+
+class Holder {
+  xs: i32[] = [];
+}
+
+const kept: Holder[] = [];
+const others: i32[][] = [];
+
+/** Drops what `kept` holds, and fills the memory that is free after it. */
+function replace(): void {
+  kept[0].xs = [9];
+  for (let i: i32 = 0; i < 200; i++) {
+    others.push([-i, -i, -i, -i, -i]);
+  }
+}
+
+function hold(): Holder {
+  const h = new Holder();
+  h.xs = [0, 1, 2, 3, 4];
+  kept.length = 0;
+  kept.push(h);
+  return h;
+}
+
+function readsAfter(): i32[] {
+  const h = hold();
+  const out: i32[] = [0, 0, 0, 0, 0];
+  // SAFETY: both have 20 bytes, and `memcpy` keeps no address.
+  unsafe {
+    lendArrayReadonly(h.xs, (from, size) => {
+      replace();
+      lendArray(out, (to, _) => memcpy(to, from, size));
+    });
+  }
+  return out;
+}
+
+function writesAfter(): i32[] {
+  const h = hold();
+  const out: i32[] = [0, 0, 0, 0, 0];
+  // SAFETY: as above.
+  unsafe {
+    lendArray(h.xs, (at, size) => {
+      replace();
+      lendArrayReadonly([5, 6, 7, 8, 9] as i32[], (from, _) => memcpy(at, from, size));
+      lendArray(out, (to, _) => memcpy(to, at, size));
+    });
+  }
+  return out;
+}
+
+function nested(): i32[] {
+  const rows: i32[][] = [[1, 2, 3, 4, 5]];
+  const row = rows[0];
+  const out: i32[] = [0, 0, 0, 0, 0];
+  // SAFETY: as above.
+  unsafe {
+    lendArrayReadonly(row, (from, size) => {
+      rows.length = 0;
+      for (let i: i32 = 0; i < 200; i++) {
+        others.push([-i, -i, -i, -i, -i]);
+      }
+      lendArray(out, (to, _) => memcpy(to, from, size));
+    });
+  }
+  return out;
+}
+
+/** A library's object that lends its own array, and lets it go in the callback. */
+class Own<T> {
+  private xs: T[];
+
+  constructor(xs: T[]) {
+    this.xs = xs;
+  }
+
+  private clear(): void {
+    this.xs = [];
+    for (let i: i32 = 0; i < 200; i++) {
+      others.push([-i, -i, -i, -i, -i]);
+    }
+  }
+
+  into(out: i32[]): void {
+    const xs = this.xs;
+    // SAFETY: as above.
+    unsafe {
+      lendArray(xs, (from, size) => {
+        this.clear();
+        lendArray(out, (to, _) => memcpy(to, from, size));
+      });
+    }
+  }
+}
+
+const clean = (): boolean => others.every((xs) => xs.every((x) => x <= 0));
+
+function main() {
+  console.log(readsAfter(), clean());
+  console.log(writesAfter(), clean());
+  const out: i32[] = [0, 0, 0, 0, 0];
+  new Own([2, 3, 4, 5, 6] as i32[]).into(out);
+  console.log(out, clean());
+  console.log(nested(), kept[0].xs);
+}

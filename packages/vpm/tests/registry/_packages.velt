@@ -55,4 +55,5 @@ export function plainEnv(): void {
     removeEnv(name.toUpperCase());
   }
   removeEnv("VELT_REGISTRY_TOKEN");
+  removeEnv("VELT_REGISTRY");
 }
