@@ -335,7 +335,7 @@ impl Ctx<'_> {
             TyKind::Adt(d, _) => crate::extra_keys::keeps(self, d),
             _ => false,
         };
-        match keeps && self.view_writes(want) && !self.enum_in(want) {
+        match keeps && self.view_writes(want) {
             true => Fit::Missing,
             false => Fit::Unwritten(None),
         }
