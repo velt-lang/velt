@@ -165,7 +165,7 @@ pub(crate) struct FnSites {
     /// The sites resolved while a written union's member is (`Ctx::join_site_twins`).
     pub(super) resolving: Option<Vec<Span>>,
     /// `sites` by file, as indices into it.
-    pub(super) by_file: FxHashMap<velt_common::FileId, Vec<usize>>,
+    pub(crate) by_file: FxHashMap<velt_common::FileId, Vec<usize>>,
     /// `seeds` with what this check found added.
     pub(super) found: FnTypeSeeds,
     /// What a check without variables would have added to `found` for the stores the
@@ -186,6 +186,8 @@ pub(crate) struct FnSites {
     pub(super) any_bound: FxHashSet<Span>,
     /// A user body counted a typed proxy's field read as throwing (`FnCx::proxy_field_src`).
     pub(crate) proxy_fields: bool,
+    /// A user body counted a write its object may refuse as throwing (`FnCx::view_refusal_src`).
+    pub(crate) view_refusals: bool,
     /// The functions (by declaration span) refused as values where a function type allows no
     /// throw (`FnCx::proxy_fn_refused`).
     pub(crate) proxy_refused: FxHashSet<Span>,
@@ -400,7 +402,10 @@ impl Ctx<'_> {
         // A trap of std/proxy gets a variable in every check with variables, unless the previous
         // check seeded its set; the program's own sites only in a check without seeds.
         let gets_var = match self.scopes.get(env.module).is_some_and(|s| s.is_std) {
-            true => self.fn_sites.use_vars && !self.fn_sites.seeds.sites.contains_key(&span),
+            true => {
+                self.fn_sites.use_vars && !self.fn_sites.seeds.sites.contains_key(&span)
+                    || self.frozen_trap_var(span)
+            }
             false => self.fn_sites.user_vars,
         };
         // A `Promise<T>` result written without an error type has a variable of its own

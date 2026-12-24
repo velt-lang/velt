@@ -42,6 +42,15 @@ export const LOOK_EVERY: usize = 128;
 /** The shift that leaves a number under `LOOK_EVERY`. */
 const LOOK_SHIFT: u64 = 57;
 
+/** The largest quotient `stepsSpread` takes: about half of all secrets have none above it. */
+const MAX_QUOTIENT: u64 = 32;
+
+/** The number of steps up to which `stepsSpread` looks: past the keys a map with a bad secret keeps. */
+const STEPS: u64 = 0x4000000;
+
+/** How many secrets a map draws at most before it takes one as it is. */
+const DRAWS = 64;
+
 /** `Map.edits` counts the secrets a map drew in the five bits from this one on. */
 const SPREADS_SHIFT: u64 = 56;
 export const ONE_SPREAD: u64 = 0x100000000000000;
@@ -83,7 +92,10 @@ export function mapWatch<K, V>(m: Map<K, V>, at: usize) {
   if ((n & (LOOK_EVERY - 1)) == 0) {
     const p = mapPlaceOf(m, someNew(m.slots, n));
     if (runTooLong(m.slots, p, m.shift, m.edits)) {
-      m.secret = drawSecret();
+      // The hashes, not the list: `m.entryKeys` given to a call would cost every empty map a block.
+      const last = hash(m.entryKeys[n - 1]);
+      const one = last - hash(m.entryKeys[n - 2]);
+      m.secret = secretFor(one, last - hash(m.entryKeys[n - 3]));
       m.shift |= SPREAD;
       m.edits += ONE_SPREAD;
       mapRehash(m);
@@ -141,7 +153,9 @@ export function mapLook<K>(
 
 /** Places the `keys` of `slots` again by a new secret, which it returns. */
 function spread<K>(keys: readonly K[], slots: u64[], shift: u64): u64 {
-  const secret = drawSecret();
+  const n = keys.length;
+  const last = hash(keys[n - 1]);
+  const secret = secretFor(last - hash(keys[n - 2]), last - hash(keys[n - 3]));
   const at: u64[] = [];
   for (let s: usize = 0; s < slots.length; s++) {
     if (slots[s] != 0) {
@@ -154,6 +168,55 @@ function spread<K>(keys: readonly K[], slots: u64[], shift: u64): u64 {
     place(slots, shift, (p & ~POS_MASK) | e);
   }
   return secret;
+}
+
+/**
+ * A secret for a map whose newest key's hash is `one` more than that of the key before it, and
+ * `two` more than that of the one before that. Keys in a row, or any fixed step apart, fall on the
+ * index a fixed step apart too, the secret times theirs: where that comes back close to where it
+ * started after a few keys, they lie in a few heaps, hundreds of slots long for one secret in a
+ * thousand. So the steps between the newest keys (and between every other one, for a map with keys
+ * of two kinds in turn) have to spread; which secrets do depends on the keys, and half of them stay
+ * possible.
+ */
+function secretFor(one: u64, two: u64): u64 {
+  let secret = drawSecret();
+  for (let i = 1; i < DRAWS && !(stepsSpread(one * secret) && stepsSpread(two * secret)); i++) {
+    secret = drawSecret();
+  }
+  return secret;
+}
+
+/**
+ * Whether points `step` apart on a circle of 2^64 lie evenly, however many of them there are up to
+ * `STEPS`: they do when the continued fraction of `step / 2^64` has no large quotient (the three-gap
+ * theorem). A large one, after a fraction with the denominator `q`, says that every `q`th point lies
+ * nearly on the one before.
+ */
+export function stepsSpread(step: u64): bool {
+  if (step < 2) {
+    return false;
+  }
+  // 2^64 divided by the step, which is one more than what is left without the first.
+  const rest: u64 = 0 - step;
+  let quotient = rest / step + 1;
+  let above = step;
+  let below = rest % step;
+  let before: u64 = 1;
+  let q = quotient;
+  while (quotient <= MAX_QUOTIENT) {
+    if (below == 0 || q > STEPS) {
+      return true;
+    }
+    quotient = above / below;
+    const left = above % below;
+    above = below;
+    below = left;
+    const next = quotient * q + before;
+    before = q;
+    q = next;
+  }
+  return false;
 }
 
 /**

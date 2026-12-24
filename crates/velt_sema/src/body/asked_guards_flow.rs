@@ -236,6 +236,17 @@ impl<'a> Flow<'a> {
             .take_while(move |part| function.is_none_or(|f| inside(*part, f)))
     }
 
+    /// The function declared around `at`, through the arrows in it (`None`: module code).
+    pub(super) fn declared_around(&self, at: Span) -> Option<Span> {
+        let first = self.functions.innermost(at);
+        let mut around = std::iter::successors(first, |&f| self.functions.around[f])
+            .map(|f| self.functions.spans[f]);
+        around.find(|f| {
+            let e = self.exprs.innermost(*f);
+            e.is_none_or(|e| self.exprs.spans[e] != *f)
+        })
+    }
+
     /// For the calls `calls`, sorted: what finds them from a part of the source.
     pub(super) fn finder<'f>(&'f self, calls: &'f [Span]) -> Finder<'f> {
         // The names each value holds, turned around, from the values that hold a call.

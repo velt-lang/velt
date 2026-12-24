@@ -238,6 +238,9 @@ impl Builder<'_, '_> {
     pub(super) fn math_hook(&mut self, d: DefId, args: &[hir::Expr], span: Span) -> Option<R<Val>> {
         let f = match self.cx.try_fn(d).map(|f| f.name.as_str()) {
             Some(std_item!(gpu_fract, "fract")) => Builtin::Fract,
+            Some(std_item!(gpu_blend, "clamp")) => return Some(self.clamp(args, span)),
+            Some(std_item!(gpu_blend, "mix")) => Builtin::Mix,
+            Some(std_item!(gpu_blend, "smoothstep")) => return Some(self.smoothstep(args, span)),
             Some(std_hook!(math_min_f32)) => Builtin::Min,
             Some(std_hook!(math_max_f32)) => Builtin::Max,
             Some(std_hook!(math_sign_f32)) => Builtin::Sign,
@@ -258,6 +261,50 @@ impl Builder<'_, '_> {
             Ok(vals) => self.builtin(f, vals, span),
             Err(r) => Err(r),
         })
+    }
+
+    /// `clamp(x, low, high)` of numbers.
+    fn clamp(&mut self, args: &[hir::Expr], span: Span) -> R<Val> {
+        let vals = self.values(args.iter())?;
+        let [x, low, high] = <[Val; 3]>::try_from(vals).map_err(|_| Reported)?;
+        if self.crossed(&low, &high, 1) {
+            let from = self.builtin(Builtin::Max, vec![x, low], span)?;
+            return self.builtin(Builtin::Min, vec![from, high], span);
+        }
+        self.builtin(Builtin::Clamp, vec![x, low, high], span)
+    }
+
+    /// Has `low` a part above that of `high`, both `n` numbers, by what is known while compiling?
+    /// There `clamp` may then give the one in the middle, and refuses two constants. `true`, too, for
+    /// constants whose numbers aren't known here.
+    pub(super) fn crossed(&self, low: &Val, high: &Val, n: u8) -> bool {
+        let known = |v: &Val, k: u8| match n {
+            1 => v.known,
+            _ => self.part(v.e.clone(), k.into()).known,
+        };
+        let constants = low.e.is_constant() && high.e.is_constant();
+        (0..n).any(|k| match (known(low, k), known(high, k)) {
+            (Some(Lit::F32(a)), Some(Lit::F32(b))) => a > b,
+            (Some(Lit::I32(a)), Some(Lit::I32(b))) => a > b,
+            _ => constants,
+        })
+    }
+
+    /// `smoothstep(low, high, x)`, which there is nothing for the same `low` and `high`.
+    fn smoothstep(&mut self, args: &[hir::Expr], span: Span) -> R<Val> {
+        let vals = self.values(args.iter())?;
+        if let [low, high, _] = &vals[..] {
+            if low.known.is_some() && low.known == high.known {
+                return Err(self.refuse_with(
+                    "calls `smoothstep` with a `low` that is its `high`",
+                    span,
+                    |d| {
+                        d.with_note("it rises between the two: for a jump write `x < edge ? 0 : 1`")
+                    },
+                ));
+            }
+        }
+        self.builtin(Builtin::Smoothstep, vals, span)
     }
 
     /// The operations of the compiler on an `f32`.

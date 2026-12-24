@@ -231,6 +231,8 @@ impl Builder<'_, '_> {
         };
         let (name, ty, mutable) = (g.name.clone(), g.ty, g.mutable);
         let (init, at) = (g.init.clone(), g.span);
+        // The program may change its elements, or did more with it than read them (`crate::kept_consts`).
+        let changes = g.stored && !self.cx.ty.is_readonly_array(ty);
         if mutable {
             let does = format!("reads `{name}`, a `let` of its module");
             return Err(self.refuse(&does, span));
@@ -242,6 +244,13 @@ impl Builder<'_, '_> {
             TyKind::Array(e) => Some(*e),
             _ => None,
         };
+        if elem.is_some() && changes {
+            let does = format!("reads `{name}`, an array that may change");
+            return Err(self.refuse_with(&does, span, |d| {
+                d.with_label(at, "it isn't `readonly`, so the program may write to it")
+                    .with_note("the graphics card has the elements that are written out here: declare it `readonly T[]`, or pass the array as a parameter")
+            }));
+        }
         let Some(plain) = self.plain_ty(elem.unwrap_or(ty)) else {
             return Err(self.other_constant(&name, elem.unwrap_or(ty), span, at));
         };
@@ -263,8 +272,15 @@ impl Builder<'_, '_> {
             };
             return Err(self.refuse(&does, span));
         }
-        let mut values = Vec::with_capacity(elems.len());
+        let (mut values, mut made) = (vec![], vec![]);
         for e in &elems {
+            if plain.has_fields() {
+                match self.written_out(e, 0)? {
+                    Some(v) => made.push(self.held(v.e)),
+                    None => return Err(self.not_written_out(&name, e.span)),
+                }
+                continue;
+            }
             let Some(v) = self.value(e).and_then(|v| v.to(plain)) else {
                 return Err(self.not_written_out(&name, span));
             };
@@ -275,6 +291,7 @@ impl Builder<'_, '_> {
             name,
             ty: plain,
             values,
+            made,
             table: elem.is_some(),
             span: at,
         });
@@ -284,7 +301,7 @@ impl Builder<'_, '_> {
     pub(super) fn not_written_out(&mut self, name: &str, span: Span) -> Reported {
         let does = format!("reads `{name}`, whose value isn't written out");
         self.refuse_with(&does, span, |d| {
-            d.with_note("a constant it reads is a number, a `bool`, a struct or an array of numbers or `bool`s, of literals and other constants")
+            d.with_note("a constant it reads is a number, a `bool`, a struct, a vector or an array of these, of literals and other constants")
         })
     }
 

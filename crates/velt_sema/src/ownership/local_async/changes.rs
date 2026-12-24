@@ -46,7 +46,7 @@ use crate::ownership::local_closures::walk::{self, Visit};
 
 use super::change_messages::{report, text, written_call};
 use super::events::{Event, Events};
-use super::reach::{constructor, plain, reached_locals, reaches};
+use super::reach::{constructor, plain, reached_locals, reaches, sharing};
 use super::readers::reader;
 use super::record::writer;
 use super::targets::{any_apply_skip, Read};
@@ -261,13 +261,14 @@ pub(super) fn changes(
                 // argument holds (`users.forEach((u) => …)`), but not by one that only stores it
                 // (`hooks.push((u) => …)`).
                 let runs = !only_stores(cx, &callee);
-                if runs {
-                    for (i, a) in args.iter().enumerate() {
-                        let E::Closure(k) = a.kind else { continue };
-                        // Not what the closure itself gives back (`m.with((d) => next(app))`).
-                        if let Some(&(_, r, _, _)) = reached.iter().find(|x| x.0 != i) {
-                            passed.entry(k).or_insert(r);
-                        }
+                // What a `shared` value's method hands the closure (`hall.with((h) => …)`) is what
+                // every thread shares: not what the closure itself returns of what it captured.
+                let shares = args.first().is_some_and(|a| sharing(cx, a.ty));
+                for (i, a) in args.iter().enumerate() {
+                    let E::Closure(k) = a.kind else { continue };
+                    let from = reached.iter().find(|x| x.0 != i || !shares);
+                    if let (true, Some(&(_, r, _, _))) = (runs, from) {
+                        passed.entry(k).or_insert(r);
                     }
                 }
                 // A function named there is run with what the promise or the collection holds
