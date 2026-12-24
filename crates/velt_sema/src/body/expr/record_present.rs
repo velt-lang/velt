@@ -295,6 +295,67 @@ impl FnCx<'_, '_> {
         Some(self.assign(None, inner, &rhs, span))
     }
 
+    /// `w++` (or `--w`) where `w` is a trusted local of a `number`: `w = w + 1`, as `w += 1`
+    /// (`trusted_compound`); with `as_value` the number it held (`prefix`: holds after).
+    /// `None` for any other target.
+    pub(super) fn trusted_update(
+        &mut self,
+        op: ast::UpdateOp,
+        prefix: bool,
+        target: &ast::Expr,
+        as_value: bool,
+        span: Span,
+    ) -> Option<hir::Expr> {
+        let mut inner = target;
+        while let ast::ExprKind::Paren(x) = &inner.kind {
+            inner = x;
+        }
+        let ast::ExprKind::Ident(id) = &inner.kind else {
+            return None;
+        };
+        let l = self.declared_local(&id.name)?;
+        let (v, _) = *self.f.trusted_locals.get(&l)?;
+        let read = self.expr(inner, None, crate::body::Want::Borrow);
+        if v != self.cx.ty.f64 || self.trusted_value(&read).is_none() {
+            return None;
+        }
+        self.push_scope();
+        let mut stmts = vec![];
+        let held = self.record_operand(read);
+        let held = self.temp_ident("<held>", held, &mut stmts);
+        let one = ast::Lit::Int {
+            value: 1,
+            suffix: None,
+        };
+        let step = ast::ExprKind::Binary {
+            op: match op {
+                ast::UpdateOp::Inc => ast::BinaryOp::Add,
+                ast::UpdateOp::Dec => ast::BinaryOp::Sub,
+            },
+            lhs: Box::new(held.clone()),
+            rhs: Box::new(super::callback::synth(ast::ExprKind::Lit(one), span)),
+        };
+        let next = self.expr(
+            &super::callback::synth(step, span),
+            Some(v),
+            crate::body::Want::Move,
+        );
+        let next = self.temp_ident("<next>", next, &mut stmts);
+        let write = self.assign(None, inner, &next, span);
+        stmts.push(hir::Stmt {
+            kind: hir::StmtKind::Expr(write),
+            span,
+        });
+        let h = match (as_value, prefix) {
+            (false, _) => self.unit_expr(span),
+            (true, true) => self.expr(&next, None, crate::body::Want::Move),
+            (true, false) => self.expr(&held, None, crate::body::Want::Move),
+        };
+        let h = self.with_temps_value(stmts, h);
+        self.pop_scope();
+        Some(h)
+    }
+
     /// `obj.prop` as the place an assignment writes (`field_access`): a missing record value
     /// there is Node's `Cannot set properties …` for `=`, and `Cannot read …` for an update,
     /// which reads first.

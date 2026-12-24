@@ -4,21 +4,27 @@
 //! One rule: a read keeps it, and so does a variable declared from one (`const v = o[k]`,
 //! `Frame::key_locals`), except where a type would be made from the read's: an element of an
 //! array literal, a property of an object literal, an argument whose parameter's type says
-//! nothing (`id(v)`), the result of a function without a written one, `await`, `yield`, and the
-//! right side of `&&`. There a `V | undefined` would go into types the program doesn't write and
+//! nothing (`id(v)`), the result of a function without a written one, `await`, `yield`, the
+//! right side of `&&`, the key of an element, and the object whose field a write changes. There a `V | undefined` would go into types the program doesn't write and
 //! refuse what TypeScript takes, so the read is a `V` and a missing key throws. The value itself
 //! throws where it is used as a `V`: as an open record's missing value does (`record_present`).
+//!
+//! A body that doesn't check so (a union that only its own members' tests narrow) is checked
+//! again with such reads and variables as a `V` ([`KeyBodies`]), so no program is refused for
+//! an `undefined` it doesn't write.
 //!
 //! Where another type than the read's is expected, that type decides, unless the program tests
 //! the read (`if (o[k])`, `o[k] ?? d`, `typeof o[k]`) or computes with it (`o[k] + 1` is `NaN`).
 //! `keys.map((k) => o[k]).filter((x) => x !== undefined)` keeps the `undefined` until the filter.
 
+use rustc_hash::FxHashSet;
 use velt_common::Span;
 use velt_syntax::ast::{self, BinaryOp as B, ExprKind as A};
 
 use super::kept_casts::{is_name, tested_operand, unparen};
 use crate::body::FnCx;
-use crate::hir::{self, TyId};
+use crate::ctx::Ctx;
+use crate::hir::{self, DefId, TyId};
 
 /// How the program uses a read (`FnCx::key_uses`).
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -31,7 +37,45 @@ pub enum KeyUse {
     Inferred,
 }
 
+/// The bodies checked with reads that keep an `undefined` no test or type asks for.
+#[derive(Clone, Default)]
+pub struct KeyBodies {
+    used: FxHashSet<DefId>,
+    /// Those that don't check so: their reads are a `V` there.
+    plain: FxHashSet<DefId>,
+}
+
+/// Whether `def`'s body, whose last check reported errors when `failed`, is checked again with
+/// its reads by an asserted key as their `V` ([`KeyBodies`]).
+pub(crate) fn decide(cx: &mut Ctx, def: DefId, failed: bool) -> bool {
+    let bodies = &mut cx.key_bodies;
+    bodies.used.remove(&def) && failed && bodies.plain.insert(def)
+}
+
+#[cfg(test)]
+impl crate::units::codec::unit::Fresh for KeyBodies {
+    fn shape(&self) -> String {
+        (self.used.len() + self.plain.len()).to_string()
+    }
+}
+
+/// How the body being checked takes such reads.
+#[derive(Default)]
+pub struct KeyBody {
+    def: Option<DefId>,
+    plain: bool,
+}
+
 impl FnCx<'_, '_> {
+    /// Checking the body of `def`, a function or a constant.
+    pub(crate) fn key_body_of(&mut self, def: DefId) {
+        let plain = self.cx.key_bodies.plain.contains(&def);
+        self.key_body = KeyBody {
+            def: Some(def),
+            plain,
+        };
+    }
+
     /// Records how `e` uses the reads by an asserted key that are its operands.
     pub(super) fn note_key_uses(&mut self, e: &ast::Expr, exp: Option<TyId>) {
         for t in tested_operand(e).into_iter().chain(shown(e)) {
@@ -58,6 +102,7 @@ impl FnCx<'_, '_> {
             } if exp.is_none() => self.note_key_use(rhs, KeyUse::Tested),
             // The object that `in` tests is one.
             A::Binary { op: B::In, rhs, .. } => self.note_key_use(rhs, KeyUse::Inferred),
+            A::Index { index, .. } => self.note_key_use(index, KeyUse::Inferred),
             A::Array(elems) => self.note_inferred(elems),
             A::Call { args, .. } | A::New { args, .. } => self.note_inferred(args),
             A::Object(props) => {
@@ -80,15 +125,13 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// Records the object of a write's `target`: an element or the length of an array takes the
-    /// array itself.
+    /// Records the object of a write's `target`, whose element, field or setter it is.
     pub(super) fn note_target_use(&mut self, target: &ast::Expr) {
-        match &unparen(target).kind {
-            A::Index { object, .. } => self.note_key_use(object, KeyUse::Inferred),
-            A::Member { object, prop, .. } if prop.name == "length" => {
-                self.note_key_use(object, KeyUse::Inferred)
-            }
-            _ => {}
+        if let A::Index { object, .. } | A::Member { object, .. } = &unparen(target).kind {
+            self.note_key_use(object, KeyUse::Inferred);
+        }
+        if let A::Index { index, .. } = &unparen(target).kind {
+            self.note_key_use(index, KeyUse::Inferred);
         }
     }
 
@@ -182,7 +225,7 @@ impl FnCx<'_, '_> {
 
     /// Does the read at `span` of fields of type `v`, where `exp` is expected, keep the
     /// `undefined` of a missing key?
-    pub(super) fn keeps_undefined(&self, exp: Option<TyId>, v: TyId, span: Span) -> bool {
+    pub(super) fn keeps_undefined(&mut self, exp: Option<TyId>, v: TyId, span: Span) -> bool {
         if self.takes_missing(v) || exp.is_some_and(|t| self.takes_missing(t)) {
             return true;
         }
@@ -190,7 +233,13 @@ impl FnCx<'_, '_> {
             Some(KeyUse::Tested) => true,
             Some(KeyUse::Operand) => v == self.cx.ty.f64 || v == self.cx.ty.str_,
             Some(KeyUse::Inferred) => false,
-            None => exp.is_none(),
+            None => {
+                let keeps = exp.is_none() && !self.key_body.plain;
+                if let (true, Some(d)) = (keeps, self.key_body.def) {
+                    self.cx.key_bodies.used.insert(d);
+                }
+                keeps
+            }
         }
     }
 

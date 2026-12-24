@@ -124,3 +124,64 @@ console.log(op(4), same(5), [
     1,
     2
 ].map(op));
+function step(s) {
+    let v = o[s];
+    v++;
+    ++v;
+    const before = v--;
+    const after = --v;
+    return `${before} ${after} ${v}`;
+}
+console.log(step("a"), "|", step("zz"));
+const named = {
+    a: {
+        n: 1,
+        hi: ()=>"a"
+    },
+    b: {
+        n: 2,
+        hi: ()=>"b"
+    }
+};
+function rename(s) {
+    named[s].n = 5;
+    named[s].n += 1;
+    const it = named[s];
+    it.n = it.n * 2;
+    it.n++;
+    return it.n;
+}
+console.log(rename("a"), named.a.n, named.b.n, named["b"].hi());
+const shapes = {
+    a: {
+        kind: "circle",
+        r: 1
+    },
+    b: {
+        kind: "square",
+        w: 2
+    }
+};
+function area(s) {
+    const shape = shapes[s];
+    switch(shape.kind){
+        case "circle":
+            return shape.r * 3;
+        case "square":
+            return shape.w * shape.w;
+    }
+}
+function side(s) {
+    const shape = shapes[s];
+    if (!shape) {
+        return -1;
+    }
+    return shape.kind === "square" ? shape.w : shape.r;
+}
+console.log(area("a"), area("b"), side("a"), side("b"), side("zz"));
+const first = o["a"];
+const [x = first, y = o["b"]] = [];
+const holder = {};
+holder.f ??= first;
+holder.f += first;
+console.log(x, y, holder.f);
