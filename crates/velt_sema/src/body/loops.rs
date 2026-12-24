@@ -45,6 +45,7 @@ impl FnCx<'_, '_> {
             depth: self.f.scopes.len(),
             break_states: vec![],
             continue_states: (!is_switch && std::mem::take(&mut self.asks_exits)).then(Vec::new),
+            turns: self.f.next_turns.take(),
         });
     }
 
