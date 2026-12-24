@@ -31,3 +31,10 @@ show(/(?:éa|èa|êa|ëa|ea)/, ["éa", "aéa", "ça êa", "ea"]);
 // Many places the byte is at and no match starts from.
 const crowd = "éa".repeat(40);
 show(/[bcd]a\d/, [crowd, crowd + "ba1", crowd.slice(0, 31) + "ca2" + crowd]);
+
+// Half of a pair is a character without the `u` flag: a match may start at the low half, and a
+// class may have one between two other characters.
+show(/[\udc00-\udfff]a/, ["😀a", "x😀a", "😀b 😀a"]);
+show(/(?:\ude00a|\ude00b|\ude01a|\ude01c|\ude02d)/, ["😀a", "é😁c", long + "😂d"]);
+show(/(?:xa|ya|za|wa|\ude00a)/, ["😀a", "éxa", "😁a"]);
+show(/[a\ude00\uffff]b/, ["😀b", "ab", "x\uffffb", "é😀b"]);

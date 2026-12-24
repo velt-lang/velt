@@ -52,3 +52,20 @@
   "éaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéa" false -1 null éaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéa
   "éaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaba1" true 80 ba1@80 éaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéa<ba1>
   "éaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéca2éaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéa" true 31 ca2@31 éaéaéaéaéaéaéaéaéaéaéaéaéaéaéaé<ca2>éaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéaéa
+/[\udc00-\udfff]a/
+  "😀a" true 1 �a@1 �<�a>
+  "x😀a" true 2 �a@2 x�<�a>
+  "😀b 😀a" true 5 �a@5 😀b �<�a>
+/(?:\ude00a|\ude00b|\ude01a|\ude01c|\ude02d)/
+  "😀a" true 1 �a@1 �<�a>
+  "é😁c" true 2 �c@2 é�<�c>
+  "the quick brown fox jumps over 😂d" true 32 �d@32 the quick brown fox jumps over �<�d>
+/(?:xa|ya|za|wa|\ude00a)/
+  "😀a" true 1 �a@1 �<�a>
+  "éxa" true 1 xa@1 é<xa>
+  "😁a" false -1 null 😁a
+/[a\ude00\uffff]b/
+  "😀b" true 1 �b@1 �<�b>
+  "ab" true 0 ab@0 <ab>
+  "x￿b" true 1 ￿b@1 x<￿b>
+  "é😀b" true 2 �b@2 é�<�b>
