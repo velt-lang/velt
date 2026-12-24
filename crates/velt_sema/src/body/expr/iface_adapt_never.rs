@@ -8,39 +8,13 @@
 //! An object whose functions take the argument (`match(arms: { ready: (v: T) => R })`) is seen as
 //! one whose functions take `never` as it is ([`Ctx::seen_at_never`]): the same object, whose
 //! functions can't be called there (an `Upcast`, velt_vir `never_seen.rs`).
-//!
-//! An interface with a method that gives a promise of the argument, or one that rejects with it, is
-//! refused.
 
 use velt_common::Span;
 
-use super::iface_adapt::{adaptable, is_dynamic_arg, Adapter, Mode, SlotSig};
+use super::iface_adapt::{adaptable, Adapter, Mode};
 use crate::body::FnCx;
 use crate::ctx::Ctx;
 use crate::hir::{self, AdtKind, DefId, ExprKind as H, TyId, TyKind};
-
-/// Do type arguments `from` and `to` of an interface differ in a `never`? A promise that a slot
-/// gives isn't converted then yet (`Mode::at_never`): what it rejects with is part of its layout.
-pub(super) fn at_never(cx: &Ctx, from: &[TyId], to: &[TyId]) -> bool {
-    let never = cx.ty.never;
-    (from.iter().zip(to))
-        .any(|(a, b)| a != b && [*a, *b].contains(&never) && !is_dynamic_arg(cx, *b))
-}
-
-/// Does slot `s`, whose result is `ret`, give a promise that rejects with another type at
-/// arguments `from` than at `to` (`next()` of an `AsyncIterator<T, E>`)?
-pub(super) fn rejects_otherwise(
-    cx: &mut Ctx,
-    s: &SlotSig,
-    ret: TyId,
-    from: &[TyId],
-    to: &[TyId],
-) -> bool {
-    let Some(e) = s.throws else {
-        return false;
-    };
-    matches!(cx.ty.kind(ret), TyKind::Promise(..)) && cx.subst(e, from) != cx.subst(e, to)
-}
 
 impl Ctx<'_> {
     /// Are `from` and `to` one object type (no class) at type arguments that differ only in what

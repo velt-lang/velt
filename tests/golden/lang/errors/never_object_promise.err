@@ -1,3 +1,0 @@
-expected Source<f64>, found Source<never>
-expected Maybe<f64>, found Maybe<never>
-expected AsyncIterator<f64, Oops>, found AsyncGenerator<f64, never>

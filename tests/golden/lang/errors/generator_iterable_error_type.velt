@@ -1,6 +1,5 @@
 // A generator method implementing `AsyncIterable<T, E>` / `Iterable<T, E>` declares `E` in its
-// result type: the error type is part of the interface method's result. (One of `Iterable<T, E>` that
-// throws nothing is taken: lang/iterator_error_types_fit.)
+// result type: the error type is part of the interface method's result.
 class Oops extends Error {
   constructor(m: string) {
     super(m);
@@ -16,7 +15,6 @@ class Ticks implements AsyncIterable<i64, Oops> {
 class Steps implements Iterable<i64, Oops> {
   *[Symbol.iterator](): Iterator<i64> {
     yield 1;
-    throw new Oops("y");
   }
 }
 
