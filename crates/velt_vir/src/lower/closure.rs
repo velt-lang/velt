@@ -448,6 +448,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 self.capture_weak(outer, slot, read);
                 continue;
             }
+            if c.counted {
+                let ty = self.info[c.outer.0 as usize].ty;
+                self.cx.note_share(ty);
+            }
             let v = match c.mode {
                 PassMode::Borrow | PassMode::BorrowMut => self.addr(outer),
                 // A frozen value is not counted or taken over: the env gets a copy (frozen.rs).

@@ -71,6 +71,8 @@ assignment) are listed in the module comment of `crates/velt_sema/src/hir/mod.rs
   An Owned capture with `Capture::share` stores a share (`Intrinsic::Share` semantics) and
   leaves the enclosing local initialized (a shared value still used after the closure is created;
   see "Sharing"). A capture whose local is `LocalDef::boxed` stores the cell pointer instead.
+  `Capture::counted`: a class instance the closure changes and may be called again under
+  (`ownership/exclusive/reentrant.rs`); its class is counted, as if the capture were a share.
   Closure bodies take the env pointer as a hidden first param; `code` has that signature.
   Members of a recursive closure group (nested functions calling each other, sema
   `nested_closures`) capture the same variables in the same order, so their envs have one
