@@ -126,6 +126,8 @@ with_outside_hooks! {
     float_index => lang_hooks_number, "floatIndex", sig((f64) -> usize), lowered;
     /// A float position argument (`xs.at(i)`, `s.slice(i)`).
     float_position => lang_hooks_number, "floatPosition", sig((f64) -> usize), lowered;
+    /// `s[i]` of a string with `i: number` (`velt_sema` `str_index_uses.rs`).
+    string_index => lang_hooks_number, "stringIndex", sig((&string, f64) -> string);
     // number_digits.velt: numbers rounded to a number of digits, which std calls by role.
     /// `x.toExponential(digits)` (`digits` below 0: omitted; the prelude's method).
     number_to_exponential => lang_hooks_number_digits, "toExponentialText", sig((f64, i64) -> string),
