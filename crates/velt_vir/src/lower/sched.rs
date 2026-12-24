@@ -285,6 +285,8 @@ impl FnLower<'_, '_> {
         // A JS host's turns end the program themselves (sched_host.velt).
         if !super::host::js_host(&self.cx.target) {
             let code = self.rvalue_temp(Ty::I32, Rvalue::Use(code.clone()));
+            // It drops module state, which the disposes of cyclic garbage may read.
+            self.cycles_exit();
             hooks::sched_finish(self, ty::I32::arg(code)).emit(self);
         }
     }

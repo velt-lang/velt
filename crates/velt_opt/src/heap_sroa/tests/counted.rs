@@ -364,9 +364,9 @@ fn a_counted_object_a_weak_reference_may_hold_keeps_the_heap() {
 
 #[test]
 fn a_counted_object_the_cycle_collector_may_buffer_keeps_the_heap() {
-    // The collector's release hook (docs/internals/design/cycles.md "Possible roots") records
-    // the object's address in its root set.
-    check(hooked_program("cycleRelease"), &[0, 5], false);
+    // A release that leaves a tracked object shared may hand its address to the collector
+    // (docs/internals/design/cycles.md "Tracked sets"), which keeps it in its owner's set.
+    check(hooked_program("cycleAdopt"), &[0, 5], false);
 }
 
 /// Whether `f` still mentions the heap: a call of `free` or a place read or written through a
