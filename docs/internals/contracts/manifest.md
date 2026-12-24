@@ -14,6 +14,7 @@ export const pkg: Package = {
   keywords: ["greeting"],       // optional: search words
   entry: "src/main.velt",       // optional: the default, inside the package
   registry: "https://registry.example.com",  // optional: the root package's registry
+  registries: { acme: "https://packages.acme.example" },  // optional: a root's own registry
   dependencies: {
     json: "1.2",                // registry package, semver requirement
     http: { version: "0.3" },   // object form
@@ -62,7 +63,8 @@ background (at most four fetches at once, each within 5 s to connect and 15 s in
 minutes); completion waits up to 400 ms for data on its way, and an unreachable registry adds
 nothing. A `registry` that is plain
 `http://` to another machine is not asked from the editor (opening a checkout must not make it
-talk to hosts the checkout names); `$VELT_REGISTRY` is always asked.
+talk to hosts the checkout names); `$VELT_REGISTRY` is always asked. A package under a root in
+`registries` is asked of that registry, by the same rule, and of no other.
 
 ## The data-only subset (`vpm::manifest::read`)
 - At most one import, `import type { … } from "velt/package"` naming at least one type; then
@@ -300,7 +302,7 @@ whole segment, `!` to exclude, `"."` for the root; no `..`, `./`, `\`, duplicate
 takes the nearest workspace file at or above a directory; `Workspace::load` lists members with
 `npm::workspace::dirs_with` (marker `package.velt`, never entering `target`; literal segments match
 entry names exactly, as `*` ones do, on every OS; each positive glob must list a package) and
-checks: distinct member names; no `velt` or `registry` in a member; a dependency named like a member
+checks: distinct member names; no `velt`, `registry` or `registries` in a member; a dependency named like a member
 is `"workspace"`; every `"workspace"` names a member or a workspace dependency; no cycle of
 `"workspace"` dependencies between members. Each error is located (`file:line:col: error: …`, via
 `manifest::ide::locate` and the globs' spans, `WorkspaceFile::member_spans`). Membership of a
@@ -309,8 +311,8 @@ the launcher's): a package they don't list installs on its own (`Installed::note
 keeps its own `velt`. `Dependency::Version("workspace")` (`manifest::WORKSPACE_REQUIREMENT`,
 `Dependency::is_workspace`) is valid in any `package.velt`; resolving it outside a workspace is an
 error. `Workspace::effective_manifest` replaces it with the member's directory (an absolute `path`)
-or the workspace's requirement (a `path` made absolute), and sets the workspace's `velt` and
-`registry`. `install` (`packages/vpm/src/install/`) of a member, and `installWorkspace`,
+or the workspace's requirement (a `path` made absolute), and sets the workspace's `velt`,
+`registry` and `registries`. `install` (`packages/vpm/src/install/`) of a member, and `installWorkspace`,
 resolves all members together (`resolve::resolve_members`: every member is a path requirement of the
 root; one version per name), refuses a member's own `velt.lock.json`, writes the lockfile at the
 workspace root (members as `"source": "workspace+<dir>"`, `lockfile::WORKSPACE_SOURCE`; path sources
@@ -580,7 +582,8 @@ package directory inside it, which the record would still vouch for.
 The registry, first match wins (`vpm::Locations`): `$VELT_REGISTRY` set to an `http(s)://` URL; the
 root package's (or workspace's) `registry`; `$VELT_REGISTRY` set to a directory, a local directory
 registry; else the public registry `https://registry.veltpm.com`
-(`vpm::locations::DEFAULT_REGISTRY`). So `velt add`, `install`, `publish`, `yank`, `owner` and
+(`vpm::locations::DEFAULT_REGISTRY`). A package whose root is in `registries` comes from that
+registry instead (`Locations::for_name`; "Which registry a root comes from"). So `velt add`, `install`, `publish`, `yank`, `owner` and
 `search` ask https://registry.veltpm.com unless one of those names another. A member of a workspace
 (listed by its globs) uses the workspace's `registry` in every command, and so does a command run in
 the workspace's root (`Locations.forDir`). Errors name the registry asked: its URL, or a
