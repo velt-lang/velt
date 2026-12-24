@@ -1,0 +1,50 @@
+// check: no leaks
+// An interface that extends a record is the record with named members, as TypeScript's (#6080),
+// and so is an object type intersected with one.
+type EventMap = Record<string, unknown[]>;
+interface Events extends EventMap {
+  change: [name: string, value: number];
+  stop: [];
+}
+const seen: Events = { change: ["a", 1], stop: [] };
+seen.other = [true];
+console.log(seen.change[0], seen.change[1], seen.stop.length, seen["other"], Object.keys(seen));
+
+type Change = Events["change"];
+const change: Change = ["b", 2];
+const total = (args: Change) => args[0].length + args[1];
+console.log(total(change));
+
+interface Headers extends Record<string, string | undefined> {
+  host: string;
+  accept?: string;
+}
+const headers: Headers = { host: "h", "x-id": "7" };
+for (const [k, v] of Object.entries(headers)) {
+  console.log(k, v);
+}
+console.log(headers.host.length, headers.accept, headers["x-id"], "accept" in headers);
+
+interface More extends Headers {
+  extra: string;
+}
+const more: More = { host: "m", extra: "e" };
+const count = (r: Record<string, string | undefined>) => Object.keys(r).length;
+console.log(more.extra + more.host, more.accept, count(more));
+
+interface Dict {
+  [key: string]: number;
+}
+interface Sizes extends Dict {
+  width: number;
+}
+const sizes: Sizes = { width: 2, height: 3 };
+let sum = 0;
+for (const k in sizes) {
+  sum += sizes[k];
+}
+console.log(sum, sizes.width);
+
+type Tagged = { id: number } & Record<string, number>;
+const tagged: Tagged = { id: 1, n: 2 };
+console.log(tagged.id + tagged.n, tagged);

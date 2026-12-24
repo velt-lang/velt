@@ -21,7 +21,7 @@ impl FnCx<'_, '_> {
     /// field reads as its constant, a non-Copy field as a copy — `.clone()`; narrow the value to
     /// borrow it instead). `Err(obj)` when a member has no such field, except for `value` on an
     /// `IteratorResult<T>`, which reads as `T | undefined` (`undefined` when done), as in
-    /// TypeScript (`g().next().value`).
+    /// TypeScript (`g().next().value`), and for a field of the literals a function returns.
     pub(crate) fn union_field(
         &mut self,
         obj: hir::Expr,
@@ -59,6 +59,10 @@ impl FnCx<'_, '_> {
             && prop.name == "value"
             && fields.iter().all(|f| f.3 != self.cx.ty.unit)
             && self.cx.is_iterator_result(obj.ty);
+        // The object literals a function returns (`differing_objects.rs`).
+        let missing = !without.is_empty() && !fields.is_empty() && !value_or_undefined;
+        let value_or_undefined =
+            value_or_undefined || (missing && self.cx.reads_missing_field(obj.ty));
         if !without.is_empty() && !value_or_undefined {
             return Err(obj);
         }
@@ -124,6 +128,19 @@ impl FnCx<'_, '_> {
             });
         }
         for (v, m, i, fty) in fields {
+            // A member with a `never` field (`{ ok: true; value: never }`) is no value's.
+            if fty == self.cx.ty.never && ty != fty {
+                let args = vec![self.pat(P::Wildcard, m, span)];
+                let variant = P::Variant {
+                    def,
+                    variant: v,
+                    args,
+                };
+                let pat = self.pat(variant, obj.ty, span);
+                let none = self.unreachable_arm(obj.ty, span);
+                arms.push(hir::Arm { pat, ..none });
+                continue;
+            }
             let (sub, body) = match i {
                 Some(i) => self.member_field(m, i, fty, consume, span),
                 None => self.member_iface_field(m, prop, fty, consume, span),
@@ -297,7 +314,7 @@ impl FnCx<'_, '_> {
             1 => pats.pop().expect("ICE: one pattern"),
             _ => self.pat(P::Or(pats), u, span),
         };
-        let (uty, consume) = (obj.ty, !is_place(&obj));
+        let (uty, consume) = (obj.ty, !crate::body::places::seen_place(&obj));
         let mut test = self.bool_match(obj, Some(pat), span);
         let what = "testing a discriminant";
         let view = self.view_arm(uty, consume, span, what, &mut |s, v| {
@@ -585,7 +602,7 @@ impl FnCx<'_, '_> {
 
     /// The members an object literal of type `t` names: its fields, and an interface's
     /// methods too.
-    fn field_names(&self, t: TyId) -> Option<Vec<String>> {
+    pub(super) fn field_names(&self, t: TyId) -> Option<Vec<String>> {
         if let Some((d, _)) = self.cx.iface_member(t) {
             let i = self.cx.iface(d)?;
             let fields = i.fields.iter().map(|f| f.name.clone());

@@ -147,6 +147,9 @@ impl FnCx<'_, '_> {
         if !self.uses_proxy() {
             return false;
         }
+        if let Some(trap) = Self::refused_by(name) {
+            self.refusal_src(trap, span);
+        }
         let m = self.cx.prelude_adt("Proxy").and_then(|p| {
             let a = self.cx.adt(p)?;
             a.methods.get(name).filter(|m| !m.is_static).map(|m| m.def)
@@ -588,75 +591,5 @@ impl FnCx<'_, '_> {
     ) -> hir::Expr {
         let h = self.expr(e, None, crate::body::Want::Move);
         self.with_temp("<operand>", h, e.span, span, f)
-    }
-
-    /// `delete obj.k` / `delete obj[k]` where `obj` is an `any` or `object`: std's
-    /// `anyDeleteFault(obj, key)` (a proxy runs its `deleteProperty` trap), whose refusal is
-    /// Node's `TypeError` as a runtime fault. `None` when `obj` is not dynamic. In a program that
-    /// defines properties (`Object.defineProperty`, #2554) the refusal is thrown here instead, an
-    /// ordinary throw (modules are strict code).
-    pub(super) fn dynamic_delete(
-        &mut self,
-        object: &ast::Expr,
-        key: &super::record::RecordKey<'_>,
-        span: Span,
-    ) -> Option<hir::Expr> {
-        let t = self.trial_type(object)?;
-        let dynamic = self.cx.dynamic(t)?;
-        if dynamic == crate::any::Dynamic::Unknown {
-            self.unknown_use_error(object.span);
-            return Some(self.error_expr(span));
-        }
-        let lit = |name: String, span| {
-            super::setters::synth(ast::ExprKind::Lit(ast::Lit::Str(name)), span)
-        };
-        self.note_dyn_members();
-        // A delete through `any` writes whatever object the value holds (`crate::object_copies`).
-        match key {
-            super::record::RecordKey::Name(p) => self.note_dynamic_write(&p.name, span),
-            _ => self.note_dynamic_write("", span),
-        }
-        let k = match key {
-            super::record::RecordKey::Name(p) => lit(p.name.clone(), p.span),
-            super::record::RecordKey::Index(e) | super::record::RecordKey::Computed(e) => {
-                // A symbol constant names the member it keys; a proxy's trap sees the symbol.
-                match self.symbol_key_of(e) {
-                    Some(name) if self.uses_proxy() => {
-                        let call = hooks::any_delete_sym(
-                            ty::Any::of(object.clone()),
-                            ty::Str::of(lit(name, e.span)),
-                            ty::Symbol::of((*e).clone()),
-                        );
-                        return Some(call.check(self, span));
-                    }
-                    Some(name) => lit(name, e.span),
-                    None => (*e).clone(),
-                }
-            }
-        };
-        // Strict code: a refused delete (an array's `length`, a string's characters, a frozen
-        // object's key, a property `Object.defineProperty` made not configurable, a proxy's trap
-        // answering `false`) throws Node's `TypeError`, whose message std makes from the value it
-        // finds held (`anyDeleteRefused`). In a program that defines properties (#2554) the site
-        // throws it, an ordinary throw: the hook answers the message, or `""` when the key is
-        // gone. Anywhere else it is a runtime fault, as `ToString`'s and a proxy's own are
-        // (velt_common `std_hooks/text_faults.rs`, #3917): a `catch` of this function takes it,
-        // and no function's error type changes. With `Proxy` loaded that is the proxy hook, whose
-        // variant (velt_vir `fault_variants.rs`) throws it where such a `catch` is, and which
-        // passes a trap's own errors on as before.
-        let (o, k) = (ty::Any::of(object.clone()), ty::Any::of(k));
-        if self.cx.objects.brands.added.is_empty() {
-            let call = match self.uses_proxy() {
-                true => hooks::any_delete_proxy(o, k),
-                false => hooks::any_delete_fault(o, k),
-            };
-            return Some(call.check(self, span));
-        }
-        let call = match self.uses_proxy() {
-            true => hooks::any_delete_checked_proxy(o, k),
-            false => hooks::any_delete_checked(o, k),
-        };
-        let h = call.check(self, span);
-        Some(self.throw_message(h, span))
     }
 }
