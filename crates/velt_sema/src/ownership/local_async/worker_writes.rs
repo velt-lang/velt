@@ -213,8 +213,11 @@ pub(super) fn isolate_from(
         next.extend(calls.globals.iter().filter_map(|&g| uses.held_by(g)));
         for (callee, args) in calls.slots {
             let recv = args.first().map(|a| a.ty);
-            let t = targets::method_targets(cx, lits, &callee, &args)
-                .or_else(|| targets::targets_by_name(cx, lits, &callee, recv));
+            let t = targets::method_targets(cx, lits, &callee, &args);
+            if t.is_none() {
+                next.extend(targets::class_methods(cx, &callee, recv));
+            }
+            let t = t.or_else(|| targets::targets_by_name(cx, lits, &callee, recv));
             next.extend(t.into_iter().flatten().map(|(g, _)| g));
         }
         for (fv, args) in calls.values {
