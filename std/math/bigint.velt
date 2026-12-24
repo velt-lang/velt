@@ -13,7 +13,8 @@ import { noInline, strByteAt, strByteLen } from "velt/lang/intrinsics";
 import { natAssign, natCmp, natOfWord, natUnfilled } from "velt/math/nat_add";
 import { natFromF64, natToF64 } from "velt/math/nat_bits";
 import { natMulWordInto } from "velt/math/nat_mul";
-import { natParseText, natToString } from "velt/math/nat_radix";
+import { natParseText } from "velt/math/nat_parse";
+import { natToString } from "velt/math/nat_radix";
 import {
   ADD,
   AND,

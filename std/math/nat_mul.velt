@@ -1,13 +1,18 @@
 // velt/math (internal): magnitude products (nat_add.velt says what a magnitude is). Each limb
 // product is 128 bits: `*` gives the low half and `Math.umulh` the high one, which LLVM merges
-// into one widening multiply. Schoolbook below `KARATSUBA_LIMBS` limbs, Karatsuba above, and a
-// long operand times a short one in chunks of the short one's length.
+// into one widening multiply. Schoolbook below `KARATSUBA_LIMBS` limbs, Karatsuba above, a transform
+// from `LONG_LIMBS` on (nat_mul_long.velt), and a long operand times a short one in chunks of the
+// short one's length.
 
 import { copyRow, mulRows, mulWordRow, squareRows } from "#nat-rows";
 import { natAddAt, natAddInto, natSlice, natSubAt, natTrim, natZeros } from "velt/math/nat_add";
+import { MAX_LONG, natMulLong, natSquareLong } from "velt/math/nat_mul_long";
 
 /** Below this many limbs in the shorter operand, schoolbook beats Karatsuba (measured). */
 const KARATSUBA_LIMBS: usize = 40;
+
+/** From this many limbs in the shorter operand on, the transform beats Karatsuba (measured). */
+const LONG_LIMBS: usize = 20000;
 
 /** `a *= k` in place. */
 export function natMulWordInto(a: u64[], k: u64) {
@@ -78,6 +83,9 @@ function mulOrdered2(a: u64[], b: u64[]): u64[] {
 function karatsuba(a: u64[], b: u64[]): u64[] {
   const n = a.length;
   const m = b.length;
+  if (m >= LONG_LIMBS && n + m <= MAX_LONG) {
+    return natMulLong(a, b);
+  }
   const h = (n + 1) / 2;
   const a0 = natSlice(a, 0, h);
   const a1 = natSlice(a, h, n);
@@ -117,6 +125,9 @@ export function natSquare(a: u64[]): u64[] {
 // Karatsuba for a square: `(a0 + a1)^2 - a0^2 - a1^2` is the middle term.
 function karatsubaSquare(a: u64[]): u64[] {
   const n = a.length;
+  if (n >= LONG_LIMBS && 2 * n <= MAX_LONG) {
+    return natSquareLong(a);
+  }
   const h = (n + 1) / 2;
   const a0 = natSlice(a, 0, h);
   const a1 = natSlice(a, h, n);

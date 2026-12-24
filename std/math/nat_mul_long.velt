@@ -1,0 +1,231 @@
+// velt/math (internal): products of very long magnitudes (nat_add.velt says what a magnitude is) by a
+// number-theoretic transform, a Fourier transform whose arithmetic is exact: modulo the prime
+// `P = 2^64 - 2^32 + 1`, which has roots of unity of every order up to 2^32 and a remainder that
+// takes a few additions. The time grows with `n log n`, where Karatsuba's (nat_mul.velt) triples each
+// time the length doubles.
+//
+// The numbers are cut into digits of 16 bits. A digit of the product sums up to `size / 2` products
+// below 2^32, so it stays below `P` for every `size` used (`MAX_SIZE`).
+
+import { arraySetLen, arrayWithCapacity, inline, noInline } from "velt/lang/intrinsics";
+import { natTrim, natUnfilled } from "velt/math/nat_add";
+
+const P: u64 = 0xffffffff00000001;
+/** `2^64 mod P`. */
+const E: u64 = 0xffffffff;
+/** A generator of the numbers modulo `P`. */
+const G: u64 = 7;
+/** Digits in a limb. */
+const DIGITS: usize = 4;
+
+/** The longest product made this way, in limbs: past it the transform needs too much memory. */
+export const MAX_LONG: usize = 0x400000;
+
+// The sums below wrap at 2^64, which is `E` modulo `P`, so a carry adds `E` and a borrow takes it
+// away. The carries are worked out from the top bits: LLVM makes a branch of a comparison, and which
+// way it goes is random here, so that the CPU guesses wrong half of the time (three times as slow).
+
+/** `E` times the bit 63 of `x`. */
+@inline("always")
+function topBitE(x: u64): u64 {
+  const c = x >> 63;
+  return (c << 32) - c;
+}
+
+/** `x mod P`, for any `x`. */
+@inline("always")
+function modP(x: u64): u64 {
+  // It is `P` or more when `x + E` wraps, which is then `x - P`.
+  return x + topBitE(x & ~(x + E));
+}
+
+/** `a + b mod P`, for `b` below `P`; the result may be `P` or more. */
+@inline("always")
+function addP(a: u64, b: u64): u64 {
+  const sum = a + b;
+  return sum + topBitE((a & b) | ((a | b) & ~sum));
+}
+
+/** `a - b mod P`, as `addP`. */
+@inline("always")
+function subP(a: u64, b: u64): u64 {
+  const d = a - b;
+  return d - topBitE((~a & b) | (~(a ^ b) & d));
+}
+
+/** `a b mod P`, for any `a` and `b`; the result may be `P` or more. */
+@inline("always")
+function mulP(a: u64, b: u64): u64 {
+  const low = a * b;
+  const high = Math.umulh(a, b);
+  // 2^96 is -1 and 2^64 is `E` modulo `P`.
+  const d = low - (high >> 32);
+  const r = d - topBitE(~low & d);
+  const mid = high & E;
+  return addP(r, (mid << 32) - mid);
+}
+
+function powP(x: u64, e: u64): u64 {
+  let r: u64 = 1;
+  while (e != 0) {
+    if ((e & 1) != 0) {
+      r = mulP(r, x);
+    }
+    x = mulP(x, x);
+    e = e >> 1;
+  }
+  return modP(r);
+}
+
+/** An array of `n` numbers, each written before it is read. */
+function numbers(n: usize): u64[] {
+  const out: u64[] = arrayWithCapacity(n);
+  arraySetLen(out, n);
+  return out;
+}
+
+/** The powers of `root` below `n`. */
+function powers(root: u64, n: usize): u64[] {
+  const out = numbers(n);
+  let x: u64 = 1;
+  for (let i: usize = 0; i < n; i++) {
+    out[i] = x;
+    x = modP(mulP(x, root));
+  }
+  return out;
+}
+
+/** The digits of `a`, then zeros up to `size`. */
+function digitsOf(a: u64[], size: usize): u64[] {
+  const out = numbers(size);
+  let at: usize = 0;
+  for (const limb of a) {
+    out[at] = limb & 0xffff;
+    out[at + 1] = (limb >> 16) & 0xffff;
+    out[at + 2] = (limb >> 32) & 0xffff;
+    out[at + 3] = limb >> 48;
+    at += DIGITS;
+  }
+  while (at < size) {
+    out[at] = 0;
+    at++;
+  }
+  return out;
+}
+
+/**
+ * The powers each level of a transform reads, one level after another: for `half` of 1, 2, 4 and so on
+ * the `half` powers of the root of order `2 half`, from place `half` on.
+ */
+function levels(root: u64, size: usize): u64[] {
+  const all = powers(root, size / 2);
+  const out = numbers(size);
+  let half = size / 2;
+  let step: usize = 1;
+  while (half > 0) {
+    for (let i: usize = 0; i < half; i++) {
+      out[half + i] = all[i * step];
+    }
+    half = half / 2;
+    step *= 2;
+  }
+  return out;
+}
+
+/** The transform of `x` in place, its results in bit-reversed order. */
+function forward(x: u64[], roots: u64[]) {
+  const size = x.length;
+  let half = size / 2;
+  while (half > 0) {
+    for (let start: usize = 0; start < size; start += 2 * half) {
+      for (let i = start; i < start + half; i++) {
+        const a = x[i];
+        const b = modP(x[i + half]);
+        x[i] = addP(a, b);
+        x[i + half] = mulP(subP(a, b), roots[half + i - start]);
+      }
+    }
+    half = half / 2;
+  }
+}
+
+/** The inverse of `forward`, times `x.length`, for the powers of the inverse root. */
+function backward(x: u64[], roots: u64[]) {
+  const size = x.length;
+  let half: usize = 1;
+  while (half < size) {
+    for (let start: usize = 0; start < size; start += 2 * half) {
+      for (let i = start; i < start + half; i++) {
+        const a = x[i];
+        const b = modP(mulP(x[i + half], roots[half + i - start]));
+        x[i] = addP(a, b);
+        x[i + half] = subP(a, b);
+      }
+    }
+    half *= 2;
+  }
+}
+
+/** `a * b`, whose length is `MAX_LONG` limbs at the most; neither is zero. */
+@noInline
+export function natMulLong(a: u64[], b: u64[]): u64[] {
+  const size = sizeFor(a.length + b.length);
+  const root = rootOf(size);
+  const roots = levels(root, size);
+  const x = digitsOf(a, size);
+  forward(x, roots);
+  const y = digitsOf(b, size);
+  forward(y, roots);
+  for (let i: usize = 0; i < size; i++) {
+    x[i] = mulP(x[i], y[i]);
+  }
+  return product(x, root, a.length + b.length);
+}
+
+/** `a * a`, as `natMulLong`. */
+@noInline
+export function natSquareLong(a: u64[]): u64[] {
+  const size = sizeFor(2 * a.length);
+  const root = rootOf(size);
+  const x = digitsOf(a, size);
+  forward(x, levels(root, size));
+  for (let i: usize = 0; i < size; i++) {
+    x[i] = mulP(x[i], x[i]);
+  }
+  return product(x, root, 2 * a.length);
+}
+
+/** The size of the transform for a product of `n` limbs: a power of two. */
+function sizeFor(n: usize): usize {
+  let size: usize = 1;
+  while (size < n * DIGITS) {
+    size *= 2;
+  }
+  return size;
+}
+
+/** A root of unity of order `size`. */
+function rootOf(size: usize): u64 {
+  return powP(G, (P - 1) / (size as u64));
+}
+
+/** The product of `n` limbs whose transform is `x`. */
+function product(x: u64[], root: u64, n: usize): u64[] {
+  const size = x.length;
+  backward(x, levels(powP(root, P - 2), size));
+  const scale = powP(size as u64, P - 2);
+  const out = natUnfilled(n);
+  // Each digit's sum, with the carry of those below it.
+  let carry: u64 = 0;
+  for (let i: usize = 0; i < n; i++) {
+    let limb: u64 = 0;
+    for (let d: usize = 0; d < DIGITS; d++) {
+      const v = modP(mulP(x[i * DIGITS + d], scale)) + carry;
+      limb = limb | ((v & 0xffff) << ((16 * d) as u64));
+      carry = v >> 16;
+    }
+    out[i] = limb;
+  }
+  natTrim(out);
+  return out;
+}
