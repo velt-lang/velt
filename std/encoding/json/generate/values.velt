@@ -48,6 +48,10 @@ export function runsCode(model: Model, id: i64, seen: i64[]): bool {
       return true;
     }
   }
+  if (t.genericSubclasses.length > 0) {
+    // Written as an `any` (`genericTest`).
+    return true;
+  }
   for (const s of t.subclasses) {
     if (runsCode(model, s, seen)) {
       return true;

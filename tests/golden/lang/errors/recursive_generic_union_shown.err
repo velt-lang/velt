@@ -1,0 +1,2 @@
+recursive_generic_union_shown.velt:8:22: error: mismatched types
+  = note: expected string, found { t: "list"; kids: (Node | { t: "leaf"; v: f64 })[]; first: Node | { t: "leaf"; v: f64 } | null }

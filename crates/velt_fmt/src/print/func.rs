@@ -127,7 +127,7 @@ impl<'a> Printer<'a> {
             Some(p) if is_method_this(&p.name) => &params[1..],
             _ => params,
         };
-        let list = self.list(
+        let mut list = self.list(
             params,
             end,
             |p| (p.span.lo, p.span.hi),
@@ -184,6 +184,7 @@ impl<'a> Printer<'a> {
                 doc
             },
         );
+        list.ends_in_rest = params.last().is_some_and(|p| p.rest);
         delimited("(", list, ")", false)
     }
 
@@ -243,7 +244,7 @@ impl<'a> Printer<'a> {
             Some(p) if is_method_this(&p.name) => &params[1..],
             _ => params,
         };
-        let list = self.list(
+        let mut list = self.list(
             params,
             ret.map_or_else(|| self.arrow_params_end(body, body_lo), |r| r.span.lo),
             |p| {
@@ -276,6 +277,7 @@ impl<'a> Printer<'a> {
                 cat![dots, name, ty, default]
             },
         );
+        list.ends_in_rest = params.last().is_some_and(|p| p.rest);
         let asyncness = if is_async { "async " } else { "" };
         let type_params = self.generic_params(type_params);
         let ret = match ret {

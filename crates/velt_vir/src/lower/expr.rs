@@ -58,7 +58,7 @@ impl FnLower<'_, '_> {
             let ty = self.sub(e.ty);
             self.cx.note_tuple_copy(ty);
         }
-        if self.dead() || !self.needs_drop(e.ty) {
+        if self.dead() || !self.tracked(e.ty) {
             return v;
         }
         match &e.kind {
@@ -105,24 +105,6 @@ impl FnLower<'_, '_> {
         let v = self.consume(e);
         self.read_copy = false;
         v
-    }
-
-    /// Is `e` read out of a place that keeps its value, so that consuming it copies the value
-    /// (a tuple in it becomes a second tuple: boxing/tuples.rs)? A variable it moves out of
-    /// gives its value away.
-    pub(super) fn copies_place(&self, e: &hir::Expr) -> bool {
-        use hir::ExprKind as K;
-        match &e.kind {
-            K::Local(id, UseMode::Move) => !self.info[id.0 as usize].droppable,
-            K::Cast(x) | K::Upcast(x) => self.copies_place(x),
-            K::Local(..)
-            | K::Global(_)
-            | K::Field { .. }
-            | K::Index { .. }
-            | K::UnwrapSome(..)
-            | K::UnwrapVariant { .. } => true,
-            _ => false,
-        }
     }
 
     /// Is the moved part `e` (`x.f`, `x!`, a narrowed member of `x`) rooted at a variable that
@@ -354,7 +336,7 @@ impl FnLower<'_, '_> {
         // Its type as the initializer's value has it: anonymous object types canonical (a
         // `Rw<string>`'s `{ value: T }` at `string` is a written `{ value: string }`, #4728).
         let gty = self.cx.canon(g.ty);
-        if !self.cx.needs_drop(gty) {
+        if !self.cx.tracked(gty) {
             return v;
         }
         let vt = self.cx.ty(gty);
@@ -469,6 +451,12 @@ impl FnLower<'_, '_> {
                 let t = self.sub(args.first()?.ty);
                 Some(self.cx.holds_dynamic_or_class(t))
             }
+            // Nothing changes a frozen array: its methods are the plain loop, which reads no count
+            // (frozen.rs).
+            hir::ExprKind::Call {
+                callee: hir::Callee::Intrinsic(hir::Intrinsic::MayAlias),
+                args,
+            } => self.frozen_root(args.first()?).then_some(false),
             // `recordShapedIs` outside the shaped types (record_shaped.rs): their records are
             // never shaped, and the shaped paths are not lowered.
             hir::ExprKind::Call {
