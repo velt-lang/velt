@@ -11,6 +11,7 @@ import { withDependency } from "../manifest/edit";
 import { manifestAt } from "../manifest/manifest_at";
 import { readIndex } from "../registry/client";
 import { Locations } from "../registry/locations";
+import { checkRegistryName } from "../registry/registry_name";
 import { StdModules } from "../resolve/std_modules";
 import { entryFor } from "../url/url_checkout";
 import { UrlSpec } from "../url/url_spec";
@@ -26,6 +27,7 @@ export type Format = (path: string) => void throws VpmError;
  * pre-release that isn't.
  */
 export async function latestVersion(loc: Locations, name: string): Promise<string> throws VpmError {
+  checkRegistryName(name);
   const index: PackageIndex | null = await readIndex(loc, name);
   if (index == null) {
     throw new VpmError(

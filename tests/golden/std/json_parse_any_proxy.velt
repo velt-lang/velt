@@ -1,5 +1,4 @@
-// `JSON.parse` into `any` (here a parameter of type `any`) is not supported yet (#924, #1240):
-// the error says how to name the type instead.
+// `JSON.parse` given to a parameter of type `any`, and that value behind a proxy (#924, #1240).
 type Sig = { a: number; b: number };
 function wrap(o: any): any {
   return new Proxy(o, {

@@ -234,7 +234,8 @@ impl KeptLiterals {
 
 /// What the errors of the check that ended in `cx` ask the next to assume.
 fn asked(cx: &mut Ctx) -> Kept {
-    let k = std::mem::take(&mut cx.objects.kept_literals);
+    let mut k = std::mem::take(&mut cx.objects.kept_literals);
+    cx.objects.kept_literals.guards.several = std::mem::take(&mut k.guards.several);
     let guards = asked_guards::chosen(cx, &k.guards);
     let literals = literals(cx, &k).unwrap_or_default();
     let left_out = k.left_out.chosen();
