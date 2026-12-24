@@ -3,7 +3,9 @@
 //! anonymous object type of its fields for lowering (`Ctx::readonly_twins`), and two that spell the
 //! same fields have one. Those of `A` and `B` differ in the interface they name, so they are compared
 //! here as TypeScript compares them, taking two interfaces for alike while their own fields are
-//! compared, and the later one gets the object type of the first.
+//! compared, and the later one gets the object type of the first. Each pair is compared once: one
+//! found different stays that, and one found alike does when none is being compared that it was
+//! found alike by.
 //!
 //! The fields have the same names in the same order, as where the interfaces hold nothing of
 //! themselves; `readonly` doesn't count. A union on the way (`string | A` and `string | B`) is one for
@@ -32,12 +34,13 @@ pub(super) fn unify(cx: &mut Ctx, new: &[DefId]) {
     }
     let new: FxHashSet<DefId> = new.iter().copied().collect();
     let mut found = vec![];
+    let mut compared = Alike::default();
     for group in groups.into_values().filter(|g| g.len() > 1) {
         for (i, &d) in group.iter().enumerate().filter(|(_, d)| new.contains(d)) {
             let first = group[..i]
                 .iter()
                 .copied()
-                .find(|&f| twin(cx, f) != twin(cx, d) && Alike::default().objects(cx, f, d));
+                .find(|&f| twin(cx, f) != twin(cx, d) && compared.objects(cx, f, d));
             found.extend(first.map(|f| (d, f)));
         }
     }
@@ -79,30 +82,72 @@ fn field_names(cx: &Ctx, d: DefId) -> Option<Vec<(String, bool)>> {
     )
 }
 
-/// Two object types compared.
+/// Do `a` and `b` have fields of the same names, and none type parameters?
+fn same_names(cx: &Ctx, a: DefId, b: DefId) -> bool {
+    let (Some(a), Some(b)) = (cx.adt(a), cx.adt(b)) else {
+        return false;
+    };
+    a.generics.len() == 0
+        && b.generics.len() == 0
+        && a.fields.len() == b.fields.len()
+        && (a.fields.iter().zip(&b.fields))
+            .all(|(a, b)| a.name == b.name && a.optional == b.optional)
+}
+
+/// Object types compared, each pair once.
 #[derive(Default)]
 struct Alike {
-    /// The pairs being compared, taken for alike.
-    assumed: FxHashSet<(DefId, DefId)>,
+    /// The pairs decided for good.
+    decided: FxHashMap<(DefId, DefId), bool>,
+    /// The pairs taken for alike, in the order met: those being compared, and those found alike
+    /// that a pair still being compared was taken for alike in.
+    assumed: Vec<(DefId, DefId)>,
+    /// Where each is in `assumed`.
+    at: FxHashMap<(DefId, DefId), usize>,
+    /// The first of `assumed` that the pair being compared was found alike by so far.
+    by: Option<usize>,
     unions: u32,
 }
 
 impl Alike {
     fn objects(&mut self, cx: &Ctx, a: DefId, b: DefId) -> bool {
-        if a == b || twin(cx, a) == twin(cx, b) || self.assumed.contains(&(a, b)) {
+        if a == b || twin(cx, a) == twin(cx, b) {
             return true;
         }
-        if field_names(cx, a).is_none() || field_names(cx, a) != field_names(cx, b) {
-            return false;
+        let pair = (a.min(b), a.max(b));
+        if let Some(&alike) = self.decided.get(&pair) {
+            return alike;
         }
-        self.assumed.insert((a, b));
-        let tys = |d: DefId| -> Vec<TyId> {
-            cx.adt(d)
-                .map_or(vec![], |a| a.fields.iter().map(|f| f.declared).collect())
+        if let Some(&i) = self.at.get(&pair) {
+            self.by = Some(self.by.map_or(i, |by| by.min(i)));
+            return true;
+        }
+        let start = self.assumed.len();
+        self.assumed.push(pair);
+        self.at.insert(pair, start);
+        let (by, unions) = (self.by.take(), std::mem::take(&mut self.unions));
+        let alike = same_names(cx, a, b) && {
+            let tys = |d: DefId| -> Vec<TyId> {
+                cx.adt(d)
+                    .map_or(vec![], |a| a.fields.iter().map(|f| f.declared).collect())
+            };
+            self.all(cx, &tys(a), &tys(b))
         };
-        let unions = std::mem::take(&mut self.unions);
-        let alike = self.all(cx, &tys(a), &tys(b));
         self.unions = unions;
+        // Found alike by a pair before this one: decided with that.
+        let open = alike && self.by.is_some_and(|i| i < start);
+        if !open {
+            for p in self.assumed.drain(start..) {
+                self.at.remove(&p);
+                // Those found alike by one that isn't may be either.
+                if alike || p == pair {
+                    self.decided.insert(p, alike);
+                }
+            }
+            self.by = by;
+        } else {
+            self.by = self.by.into_iter().chain(by).min();
+        }
         alike
     }
 
