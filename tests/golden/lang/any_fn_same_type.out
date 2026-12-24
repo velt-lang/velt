@@ -1,0 +1,26 @@
+RangeError: below 0
+[ 2, 4, 6 ]
+ab3
+{ x: 2, y: 1 } { x: 1, y: 2 }
+ab true null
+1 x none
+undefined 2 undefined
+[ 10, 20 ] 2
+[ 'none' ]
+6 8
+TypeError: 3 is odd
+3 4
+3 7
+10 14
+14
+one 1
+two 1 undefined
+7
+42 cd
+10 null
+12 true
+3
+b!!
+{ x: 1, y: 2 } 16 zzzz
+[ 8, 9 ] [ 'y' ]
+TypeError: 3 is odd

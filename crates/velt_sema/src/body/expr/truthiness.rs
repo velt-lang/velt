@@ -57,6 +57,7 @@ pub(super) enum Test {
 impl FnCx<'_, '_> {
     /// Check `e` as a condition, as a `bool`.
     pub(crate) fn cond(&mut self, e: &ast::Expr) -> hir::Expr {
+        self.note_key_use(e, super::KeyUse::Tested);
         // `if (r.issues)` that only the member decides: a test of the member's tag.
         if let Some(h) = self.presence_cond(e) {
             return h;
@@ -121,6 +122,9 @@ impl FnCx<'_, '_> {
             return Test::Const(lit_truthy(&v));
         }
         let t = self.cx.brand_base(t).unwrap_or(t);
+        if self.is_json_valued(t) {
+            return Test::Generic; // what it holds, tested by lowering too
+        }
         match self.cx.ty.kind(t) {
             // `0n` is falsy: tested by lowering (velt_vir truthy.rs), as a type parameter is.
             TyKind::Adt(..) if self.cx.is_bigint_ty(t) => Test::Generic,
@@ -512,7 +516,11 @@ impl FnCx<'_, '_> {
         } else {
             let mut l = l;
             self.force_move(&mut l);
+            let missing = self.only_missing(&l);
             let t = self.new_local("<operand>", lty, false, lspan, LocalKind::Temp);
+            if missing {
+                self.f.index_reads.insert(t, u32::MAX);
+            }
             stmts.push(hir::Stmt {
                 kind: hir::StmtKind::Let {
                     local: t,

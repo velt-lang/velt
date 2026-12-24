@@ -35,8 +35,10 @@ import * as dr from "./sched_all_drop";
 import * as jd from "./sched_join_dead";
 import * as m from "./sched_mem";
 import * as micro from "./sched_micro";
+import * as nd from "./sched_node";
 import * as st from "./sched_all_step";
 import * as t from "./sched_task";
+import * as tr from "./sched_node_transfer";
 import * as wk from "./sched_wake";
 import * as workers from "./sched_workers";
 
@@ -137,6 +139,32 @@ export function schedAll(
     }
   }
   return j;
+}
+
+/**
+ * Join `j`, just made on this task, goes to another one, whose poll drives it: its inputs that
+ * run on are handed over with it, as a race's are (sched_node_transfer.velt `schedTransfer`), so
+ * that one that can't settle any more frees the task that waits (`awayIdle`). Their results hold
+ * nothing counted. False, with nothing done, when an input is no promise of an async function (a
+ * timer, a shared one): the join stays here then (velt_vir `async_fn/kept.rs` `spawned_all`).
+ */
+export function schedAllHand(j: usize): bool {
+  const n = m.ld(j + J_N);
+  const poll = fnAddress(nd.nodePoll);
+  for (let i: usize = 0; i < n; i++) {
+    const f = m.ld(kid(j, i) + C_FUT);
+    if (f !== 0 && m.ld(f) !== poll) {
+      return false;
+    }
+  }
+  for (let i: usize = 0; i < n; i++) {
+    const f = m.ld(kid(j, i) + C_FUT);
+    // One that finished in its first run is no task's.
+    if (f !== 0 && m.ld(nd.nodeOf(f) + nd.N_TASK) !== 0) {
+      tr.handPlain(nd.nodeOf(f));
+    }
+  }
+  return true;
 }
 
 /**

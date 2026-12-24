@@ -5,8 +5,10 @@
 
 use velt_sema::hir::{LitValue, TyId, TyKind};
 
-use crate::lower::FnLower;
-use crate::vir::{Const, Operand, Place, Rvalue, Ty, STR_AGG};
+use crate::lower::any::TAG_STRING;
+use crate::lower::operand::proj;
+use crate::lower::{cint, FnLower};
+use crate::vir::{BinOp, Const, Operand, Place, Proj, Rvalue, Ty, STR_AGG};
 
 /// A member of a union that is a string.
 enum Text {
@@ -92,5 +94,90 @@ impl FnLower<'_, '_> {
     ) -> Option<Operand> {
         let text = self.text_value(ty, v, parts)?;
         Some(self.str_hash(text))
+    }
+
+    /// May a value of type `ty` be a string: is it `string`, nullable or a member of a union too, or
+    /// a dynamic type (`any`, `unknown`)?
+    pub(in crate::lower) fn may_be_string(&mut self, ty: TyId) -> bool {
+        match self.cx.kind(ty) {
+            TyKind::Str => true,
+            TyKind::Option(e, _) => self.may_be_string(e),
+            TyKind::Dyn(..) => self.cx.is_dynamic(ty),
+            TyKind::Adt(d, _) if self.is_enum(ty) => {
+                let n = self.cx.enum_def(d).variants.len() as u32;
+                (0..n).any(|v| matches!(self.text_member(ty, v), Some(Text::Str)))
+            }
+            _ => false,
+        }
+    }
+
+    /// Where a map with the secret `secret` (a `U64`) places the key of type `ty` at `place`
+    /// (std/lang/map/spread.velt): a string, whatever type holds it, by the hash made with the
+    /// secret, as strings with one hash can be chosen; any other key by its hash times the secret,
+    /// which is odd.
+    pub(in crate::lower) fn hash_by_secret(
+        &mut self,
+        place: &Place,
+        ty: TyId,
+        secret: Operand,
+    ) -> Operand {
+        if matches!(self.cx.kind(ty), TyKind::Str) {
+            let a = self.addr(place.clone());
+            return self.str_hash_by_secret(a, secret);
+        }
+        if !self.may_be_string(ty) {
+            let h = self.hash_value(place, ty);
+            return self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::Mul, h, secret));
+        }
+        let out = Place::local(self.temp(Ty::U64));
+        self.assign(out.clone(), Rvalue::Use(cint(0, Ty::U64)));
+        let other = |lw: &mut Self| {
+            let h = lw.hash_value(place, ty);
+            let p = Rvalue::Binary(BinOp::Mul, h, secret.clone());
+            lw.assign(out.clone(), p);
+        };
+        match self.cx.kind(ty) {
+            TyKind::Option(e, _) => {
+                let some = self.option_is_some(place, ty);
+                let done = self.new_block();
+                self.when(some, done);
+                let payload = self.some_payload(place, ty);
+                let h = self.hash_by_secret(&payload, e, secret.clone());
+                self.assign(out.clone(), Rvalue::Use(h));
+                self.goto(done);
+                self.switch_to(done);
+            }
+            TyKind::Dyn(..) => {
+                let (text, rest, done) = (self.new_block(), self.new_block(), self.new_block());
+                // The key of a deleted entry is all zeros (`hash_unless_zero`): no table to read.
+                let desc = Operand::Copy(proj(place, Proj::Field(1)));
+                let there = self.non_null(desc.clone());
+                self.when(there, done);
+                let tag = self.any_tag_of(desc);
+                let string = cint(TAG_STRING as i128, Ty::U64);
+                let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, tag, string));
+                self.branch(is, text, rest);
+                self.switch_to(text);
+                let data = Operand::Copy(proj(place, Proj::Field(0)));
+                let h = self.str_hash_by_secret(data, secret.clone());
+                self.assign(out.clone(), Rvalue::Use(h));
+                self.goto(done);
+                self.switch_to(rest);
+                other(self);
+                self.goto(done);
+                self.switch_to(done);
+            }
+            // A union. All of its members that are strings by their text: equal ones are one key.
+            _ => self.for_each_variant(place, ty, |lw, v, parts| {
+                match lw.text_value(ty, v, &parts) {
+                    Some(text) => {
+                        let h = lw.str_hash_by_secret(text, secret.clone());
+                        lw.assign(out.clone(), Rvalue::Use(h));
+                    }
+                    None => other(lw),
+                }
+            }),
+        }
+        Operand::Copy(out)
     }
 }

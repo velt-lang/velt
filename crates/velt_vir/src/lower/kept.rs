@@ -15,8 +15,8 @@ use rustc_hash::FxHashSet;
 use velt_common::FileId;
 use velt_sema::hir::{self, DefId};
 
-use super::program::work_def;
 use super::whole::Whole;
+use super::work_defs::work_def;
 use super::{Cx, Work};
 use crate::vir;
 use crate::LowerOptions;
@@ -232,7 +232,10 @@ impl Cx<'_> {
                 w,
                 Work::StaticsDrop
                     | Work::Glue(
-                        super::Glue::FnLength | super::Glue::FnName | super::Glue::ArrowCode(_),
+                        super::Glue::FnLength
+                            | super::Glue::FnName
+                            | super::Glue::FnTakesValue
+                            | super::Glue::ArrowCode(_),
                         _
                     )
             )
