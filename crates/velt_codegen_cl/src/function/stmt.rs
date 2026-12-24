@@ -5,7 +5,7 @@ use cranelift_codegen::ir::{self, types, InstBuilder};
 use velt_vir::vir::{AggId, Intrinsic, Operand, Place, Rvalue, Stmt, Ty, UnOp};
 
 use super::place::add_offset;
-use super::{Loc, Translator, Val};
+use super::{Loc, Storage, Translator, Val};
 use crate::abi::aggregate;
 use crate::CodegenResult;
 
@@ -70,6 +70,17 @@ impl Translator<'_, '_> {
     }
 
     fn assign(&mut self, place: &Place, rvalue: &Rvalue) -> CodegenResult<()> {
+        if let (true, Some(Storage::Pointer(..))) = (
+            place.proj.is_empty(),
+            self.storage.get(place.local.0 as usize),
+        ) {
+            // It only names a place (`fields`): debug info alone reads the address.
+            if let Some(&(own, slot, at)) = self.shadows.pointers.get(&place.local.0) {
+                let addr = self.builder.ins().stack_addr(types::I64, slot, at);
+                self.builder.ins().stack_store(addr, own, 0);
+            }
+            return Ok(());
+        }
         let val = match rvalue {
             Rvalue::Use(op) => self.operand(op)?.0,
             Rvalue::Unary(op, a) => Val::Scalar(self.unary(*op, a)?),
@@ -119,11 +130,17 @@ impl Translator<'_, '_> {
         for op in ops {
             vals.push(self.operand(op)?.0);
         }
-        let Loc::Mem(base, offset, _) = self.place(place)? else {
-            bail!("aggregate assigned to a non-memory place")
-        };
+        let to = self.place(place)?;
         for (val, (field_ty, field_offset)) in vals.into_iter().zip(fields) {
-            let loc = Loc::Mem(base, add_offset(offset, field_offset)?, field_ty);
+            let loc = match to {
+                Loc::Mem(base, offset, _) => {
+                    Loc::Mem(base, add_offset(offset, field_offset)?, field_ty)
+                }
+                Loc::Fields(local, offset, _) => {
+                    self.field_register(local, offset + field_offset, field_ty)?
+                }
+                _ => bail!("aggregate assigned to a non-memory place"),
+            };
             self.write(loc, val)?;
         }
         Ok(())
