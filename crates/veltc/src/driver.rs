@@ -32,6 +32,7 @@ mod std_load;
 mod std_summary;
 mod units_key;
 mod units_lowering;
+mod verify_stage;
 mod vir_key;
 pub(crate) use debug_runtime::debug_runtime;
 use sema_stage::sema_stage;
@@ -496,7 +497,7 @@ fn compile_to_vir_linking(
     // are built from the whole-program check's std, so such a build compiles std with the program.
     // A source generator's host is built apart, as a check by units builds it (`all_std`).
     let whole = scope.clone();
-    if std::env::var_os("VELT_UNITS").is_some() && !sess.generator_build {
+    if all_std::by_units() && !sess.generator_build {
         scope = all_std::for_units(scope, opts)?;
         scope.prebuilt = false;
     }
@@ -539,6 +540,7 @@ fn lower_checked(
     let located = pipeline::Located(&sm);
     let seed_in = sess.counted_seed.take();
     let native_threads = sess.native_threads.clone();
+    let asked = std::cell::RefCell::default();
     let lower_opts = velt_vir::LowerOptions {
         source_map: Some(&sm),
         std_root: std_root.as_deref(),
@@ -566,6 +568,7 @@ fn lower_checked(
         cycle_sites: false,
         // A generator host's build prints nothing: its types are not the program's (#3633).
         debug_report: !sess.generator_build,
+        asked: std_cache::asked::wanted().then_some(&asked),
     };
     let mut dev_opt = None;
     let lower = || -> Result<Result<vir::Program, Vec<velt_common::Diagnostic>>, BuildError> {
@@ -632,19 +635,9 @@ fn lower_checked(
     }
     sess.record("lower", t);
 
-    let t = Instant::now();
-    let verified = match &dev_opt {
-        // The functions of the last version passed already.
-        Some(warm::DevOpt::Done(changed)) => velt_vir::verify_changed(&program, changed),
-        _ => velt_vir::verify(&program),
-    };
-    sess.record("verify", t);
-    if let Err(errs) = verified {
-        return Err(BuildError::Ice(format!(
-            "VIR verification failed:\n  {}\n--- VIR ---\n{program}",
-            errs.join("\n  ")
-        )));
-    }
+    verify_stage::run(sess, &program, dev_opt.as_ref())?;
+    // What each function asked while it was lowered, with its code (`VELT_ASKED`).
+    std_cache::asked::write(&program, asked.take()).map_err(BuildError::Failed)?;
 
     // What runs before std's start-up check of the CPU is compiled for the baseline CPU, and
     // the std cache never serves it compiled for `--cpu` (`velt_vir::start_up`).

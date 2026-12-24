@@ -35,7 +35,14 @@ impl FnLower<'_, '_> {
         if name != "return" || !self.is_generator_class(d) {
             return;
         }
-        if !self.cx.hir.any_call_names.iter().any(|n| n == "return") {
+        if !self
+            .cx
+            .hir
+            .any_call_names()
+            .all()
+            .iter()
+            .any(|n| n == "return")
+        {
             return;
         }
         let sync = self.cx.adt_def(d).name == velt_common::std_item!(prelude_iter, "Generator");
@@ -188,7 +195,7 @@ impl FnLower<'_, '_> {
             (a.name.clone(), a.generics)
         };
         let full = format!("{class}.{member}");
-        let i = self.cx.hir.defs.iter().position(|f| match f {
+        let i = self.cx.hir.all_defs().iter().position(|f| match f {
             hir::Def::Fn(f) => f.name == full && f.self_ty.is_some(),
             _ => false,
         })?;
@@ -225,21 +232,27 @@ impl Cx<'_> {
     /// would only add glue, as in a program whose proxies open every method but call none by
     /// name, or one that calls a `sort` through `any` and iterates arrays.
     pub(super) fn generic_union_boxed(&self, d: DefId) -> bool {
-        if self.hir.any_generators {
+        crate::lower::record::answer("generic_union_boxed", d, || {
+            self.find_generic_union_boxed(d)
+        })
+    }
+
+    fn find_generic_union_boxed(&self, d: DefId) -> bool {
+        if self.hir.any_generators() {
             return true;
         }
         let unions = self.any_call_unions.get_or_init(|| {
             let mut out = FxHashSet::default();
-            if self.hir.any_call_names.is_empty() {
+            if self.hir.any_call_names().is_empty() {
                 return out;
             }
-            for def in &self.hir.defs {
+            for def in self.hir.all_defs() {
                 let hir::Def::Fn(f) = def else { continue };
                 if f.self_ty.is_none() {
                     continue;
                 }
                 let short = f.name.rsplit('.').next().unwrap_or(&f.name);
-                if !self.hir.any_call_names.iter().any(|n| n == short) {
+                if !self.hir.any_call_names().all().iter().any(|n| n == short) {
                     continue;
                 }
                 // An async method's result is boxed as the promise it is.

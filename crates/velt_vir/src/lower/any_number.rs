@@ -252,12 +252,12 @@ impl FnLower<'_, '_> {
             ))),
         }
         self.switch_to(conv);
-        let imp = self.cx.hir.any_impl.unwrap_or(0);
+        let imp = self.cx.hir.any_impl().unwrap_or(0);
         // Only the numeric types `any` values hold have a descriptor to compare with (naming
         // another's would make its table and glue): the glue is built last, and again when
         // more appear (`Cx::late_glue`).
         let held = |lw: &Self, k: TyKind| {
-            (lw.cx.types.get(&k)).filter(|t| *t != ty && lw.cx.facts.dyn_types.contains(t))
+            (lw.cx.types.get(&k)).filter(|t| *t != ty && lw.cx.held_as_any(*t))
         };
         // A 64-bit integer: its value, exact past 2^53, wrapping as `as` wraps.
         for k in [IntTy::I64, IntTy::U64, IntTy::ISize, IntTy::USize] {

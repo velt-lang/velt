@@ -164,11 +164,10 @@ pub enum Intrinsic {
     /// or assigned to one (`delete o.a`): the field is absent (`null`, its presence flag clear)
     FieldAbsent,
     /// `(field: borrow T | null) -> bool`, `field` a `Field` place of a `presence` field: whether
-    /// it is present (written, or given in the literal that made the object)
+    /// it is present (written, or given in its literal; `crate::spread_sources`: a proxy's key).
     FieldPresent,
-    /// `(v: T) -> T`, `T` in `Program::freezable` or an array type (#3513): `Object.freeze(v)` of
-    /// a value made before, `v` with its frozen mark set (rt_abi.md `RC_FROZEN`): its type's
-    /// checked writes throw (#2623)
+    /// `(v: T) -> T`, `T` in `Program::freezable` or an array type (#3513): `Object.freeze(v)` of a
+    /// value made before, its frozen mark set (`RC_FROZEN`): its type's checked writes throw (#2623)
     Freeze,
     /// `(v: borrow T) -> bool`: `Object.isFrozen(v)`, a freezable value's or array's mark (#3513);
     /// true for a primitive and for a frozen literal's type (readonly fields), else false (#2623)
@@ -199,7 +198,7 @@ pub enum Intrinsic {
     /// std only (std/prelude/array.velt): `mayAlias<T>(value: borrow T) -> bool`, a constant: can a
     /// value of type `T` that a call borrows be reached through another reference while the call
     /// runs (lowering counts the type, or borrows values of it inside counted objects)? Only then
-    /// can a callback change it. The value is not evaluated.
+    /// can a callback change it; a frozen value never changes. The value is not evaluated.
     MayAlias,
     /// std only: `isUnique<T>(value: borrow T) -> bool` (hir_encodings.md "Sharing").
     IsUnique,
@@ -764,18 +763,12 @@ pub enum Intrinsic {
     /// for `null` / `undefined` or a value not supported yet. Sets `Program::dyn_members`.
     AnyKeys,
     /// `(x: borrow T, keys: string[]) -> string[]`: `Object.keys(x)` of a value of the struct or
-    /// object type `def`, `keys` being its keys in declaration order (array indices first, a
-    /// present test for each optional one). The program's object literals may write the type's
-    /// keys in another order, known once every body is checked (`Program::key_orders`): lowering
-    /// builds the list from `x`'s fields in that order then, else it is `keys`. Additive (#1593).
+    /// object type `def`, `keys` being its keys in declaration order (hir_encodings.md).
+    /// Additive (#1593).
     KeysInOrder(super::DefId),
-    /// `(x: borrow T) -> u64`: the key order word of `x`, a value of a struct or object type,
-    /// as generated code reads it (`__keyOrder(x)`, velt_sema `generated::key_order_word`): the
-    /// number of fields in bits 0..4, the field index of the `k`-th key in bits `4 + 4k`. A type
-    /// whose objects carry no order of their own answers its declaration order. Additive (#1593).
-    /// `(x: borrow T, k: u64) -> u64` (`__keyOrder(x, k)`), also for a class whose objects
-    /// order their declared fields: the field index of the `k`-th key, the absent declared fields
-    /// after the present keys, and the field count past the end. Additive (#4866).
+    /// `(x: borrow T) -> u64` (`__keyOrder(x)`): the key order word of `x`, a value of a struct or
+    /// object type (#1593); `(x: borrow T, k: u64) -> u64` (`__keyOrder(x, k)`), also for a class:
+    /// the field index of the `k`-th key (#4866). Additive; both are in hir_encodings.md.
     KeyOrderWord,
     KeyOrderSet, // `(x: borrow T, w: u64)`: generated code's `__setKeyOrder` (hir_encodings.md).
     /// `(x: borrow any) -> i64`: the `typeof` tag of the value held, as a number (0 `undefined`, 1

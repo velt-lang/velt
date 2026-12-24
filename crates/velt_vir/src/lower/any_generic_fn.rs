@@ -19,6 +19,10 @@ impl Cx<'_> {
     /// The conversion function giving the function type `ty` (`Program::any_fn_views`), looked
     /// up for each conversion lowering makes: by type, not through the list of them.
     fn fn_view(&mut self, ty: TyId) -> Option<DefId> {
+        crate::lower::record::answer("fn_view", ty, || self.find_fn_view(ty))
+    }
+
+    fn find_fn_view(&mut self, ty: TyId) -> Option<DefId> {
         let hir = self.hir;
         let views = self.fn_views.get_or_insert_with(|| {
             let ret = |d: DefId| match hir.def(d) {
@@ -26,7 +30,7 @@ impl Cx<'_> {
                 _ => super::ice("a conversion to a function type that is no function"),
             };
             // The first one of a type, as made.
-            (hir.any_fn_views.iter().rev())
+            (hir.any_fn_views().all().iter().rev())
                 .map(|&d| (ret(d), d))
                 .collect()
         });

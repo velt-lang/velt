@@ -47,7 +47,7 @@ impl super::Cx<'_> {
     /// The pairs of `Program::object_views` whose types lowering tells apart, as it names them.
     pub(super) fn object_view_pairs(&mut self) -> Vec<(TyId, TyId)> {
         let hir = self.hir;
-        (hir.object_views.pairs.iter())
+        (hir.object_views().pairs.iter())
             .map(|&(s, t)| (self.canon(s), self.canon(t)))
             .filter(|(s, t)| s != t)
             .collect()
@@ -56,10 +56,24 @@ impl super::Cx<'_> {
     /// Is the conversion of a value written at `span`, in the function being lowered, one of
     /// `Program::object_views`?
     pub(super) fn view_site(&self, span: velt_common::Span) -> bool {
-        let views = &self.hir.object_views;
+        let views = &self.hir.object_views();
         !views.pairs.is_empty()
             && (views.casts.contains(&span)
-                || self.cur_def.is_some_and(|d| views.getters.contains(&d)))
+                || self.cur_def.is_some_and(|d| views.getters.contains(&d))
+                || self.in_element_view())
+    }
+
+    /// Is the function being lowered one of std's that convert the elements of an array view or a
+    /// record view (std/lang/hooks/array_view.velt, any_record.velt): objects converted to objects
+    /// of another type, views as one converted by itself (#5879)?
+    fn in_element_view(&self) -> bool {
+        const MODULES: [&str; 2] = [
+            concat!(velt_common::std_module!(lang_hooks_array_view), "::"),
+            concat!(velt_common::std_module!(lang_hooks_any_record), "::"),
+        ];
+        let of = |f: &hir::FnDef| MODULES.iter().any(|m| f.name.starts_with(m));
+        self.cur_def
+            .is_some_and(|d| matches!(self.hir.def(d), hir::Def::Fn(f) if of(f)))
     }
 }
 
@@ -136,7 +150,8 @@ impl FnLower<'_, '_> {
 
     /// `any_unbox` at a conversion of `Program::object_views`, and of a field read through a view
     /// (whose object's field may be an object of another layout too): an object of a type with
-    /// a pair of `ty` (or its payload) becomes a view of it.
+    /// a pair of `ty` (or its payload) becomes a view of it, unless a member of it is no value of
+    /// `ty`'s literal type for it (`literal_members_fit`): that conversion fails as any other.
     pub(super) fn any_unbox_view(&mut self, p: &Place, from: TyId, ty: TyId) -> Operand {
         let core = match self.cx.kind(ty) {
             TyKind::Option(inner, _) => inner,
@@ -150,7 +165,19 @@ impl FnLower<'_, '_> {
         let out = Place::local(self.temp(vt));
         let val = Place::local(self.temp(Ty::Ptr));
         let (made, done) = (self.new_block(), self.new_block());
-        self.for_view_sources(p, &sources, |lw| lw.any_view(p, core, &val, made));
+        self.for_view_sources(p, &sources, |lw| {
+            match lw.literal_members_fit(p, &sources, core) {
+                None => lw.any_view(p, core, &val, made),
+                Some(fits) => {
+                    let (view, not) = (lw.new_block(), lw.new_block());
+                    lw.branch(fits, view, not);
+                    lw.switch_to(view);
+                    lw.any_view(p, core, &val, made);
+                    lw.goto(not);
+                    lw.switch_to(not);
+                }
+            }
+        });
         let v = self.any_unbox(p, from, ty);
         if !self.dead() {
             self.assign(out.clone(), Rvalue::Use(v));
@@ -195,7 +222,7 @@ impl FnLower<'_, '_> {
     /// Where the `any` at `p` holds an object of one of `sources`: `yes`, whose current block
     /// then goes on with the others.
     fn for_view_sources(&mut self, p: &Place, sources: &[TyId], yes: impl Fn(&mut Self)) {
-        let Some(imp) = self.cx.hir.any_impl.filter(|_| !sources.is_empty()) else {
+        let Some(imp) = self.cx.hir.any_impl().filter(|_| !sources.is_empty()) else {
             return;
         };
         let (hit, no) = (self.new_block(), self.new_block());
@@ -298,9 +325,18 @@ impl FnLower<'_, '_> {
     /// `catch` of this function takes a `TypeError`: on a view of a nothing, Node's `TypeError`
     /// thrown to it (the trap would end the program: an error never leaves a trap).
     pub(super) fn view_member_error(&mut self, u: &Operand, key: &str, setting: bool) {
-        if self.dead() || self.cx.view_fn().is_none() || !self.routes_type_error() {
+        if self.routes_type_error() {
+            self.view_call_error(u, key, setting);
+        }
+    }
+
+    /// [`Self::view_member_error`] before a method call, which runs no trap that would say so:
+    /// where no `catch` of this function takes the `TypeError`, the program stops with it.
+    pub(super) fn view_call_error(&mut self, u: &Operand, key: &str, setting: bool) {
+        if self.dead() || self.cx.view_fn().is_none() {
             return;
         }
+        let routed = self.routes_type_error();
         let (pd, pty) = self.proxy_def();
         let i = self.proxy_field_index(pd, "#target");
         let target = self.proxy_hot_place(u, pty, i);
@@ -315,7 +351,10 @@ impl FnLower<'_, '_> {
                 true => format!("Cannot set properties of {word} (setting '{key}')"),
                 false => format!("Cannot read properties of {word} (reading '{key}')"),
             };
-            self.throw_type_error(&msg);
+            if !routed || !self.throw_type_error(&msg) {
+                self.panic_msg(&format!("TypeError: {msg}"));
+                self.terminate(vir::Terminator::Unreachable);
+            }
             self.switch_to(no);
         }
     }
@@ -584,10 +623,14 @@ impl FnLower<'_, '_> {
 impl super::Cx<'_> {
     /// The prelude's `Proxy[PROXY_VIEW]`, in a program that has loaded `Proxy`.
     pub(super) fn view_fn(&mut self) -> Option<DefId> {
+        crate::lower::record::answer("view_fn", (), || self.find_view_fn())
+    }
+
+    fn find_view_fn(&mut self) -> Option<DefId> {
         if let Some(f) = self.view_fn {
             return f;
         }
-        let found = self.hir.defs.iter().position(|d| match d {
+        let found = self.hir.all_defs().iter().position(|d| match d {
             hir::Def::Fn(f) => f.name == PROXY_VIEW && f.params.len() == 1,
             _ => false,
         });
@@ -597,8 +640,8 @@ impl super::Cx<'_> {
         // a stub of `Proxy` there). Without it every cast that should make a view would throw
         // `TypeError: the value is not a V`, so the build refuses and is built whole-program
         // (`crate::refusing`).
-        let views = !self.hir.object_views.pairs.is_empty()
-            && (self.hir.hooks_demanded).contains(velt_common::std_hooks::hook_index::view_get);
+        let views = !self.hir.object_views().pairs.is_empty()
+            && (self.hir.hooks_demanded()).contains(velt_common::std_hooks::hook_index::view_get);
         if f.is_none() && views {
             crate::refusing::refuse("the `Proxy` class without `[PROXY_VIEW]`");
         }

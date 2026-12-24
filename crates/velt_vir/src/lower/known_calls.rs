@@ -10,6 +10,8 @@ use velt_sema::hir::{self, Callee, DefId, ExprKind as K, Intrinsic, LocalId, Stm
 
 use super::frame_envs::children;
 use super::module_state::reassigned_slots;
+use super::record::{Said, Say};
+use super::whole::Whole;
 
 /// What a function value is known to be.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -17,6 +19,15 @@ pub(super) enum Held {
     Closure(DefId),
     /// The function's own argument at this position (after its captures).
     Param(usize),
+}
+
+impl Say for Held {
+    fn say(&self) -> Said {
+        match self {
+            Held::Closure(d) => d.say(),
+            Held::Param(i) => i.say(),
+        }
+    }
 }
 
 /// What the callee expression and the arguments of each call hold, by the address of the
@@ -30,10 +41,10 @@ impl KnownCalls {
         self.0.get(&key(e)).copied()
     }
 
-    pub(super) fn of(hir: &hir::Program) -> KnownCalls {
+    pub(super) fn of(hir: Whole<'_>) -> KnownCalls {
         let reassigned = reassigned_slots(hir);
         let mut globals = FxHashMap::default();
-        for (i, def) in hir.defs.iter().enumerate() {
+        for (i, def) in hir.all_defs().iter().enumerate() {
             let d = DefId(i as u32);
             if let hir::Def::Global(g) = def {
                 if let (Some(c), false) = (literal(&g.init), reassigned.contains(&d)) {
@@ -46,7 +57,7 @@ impl KnownCalls {
             globals,
             out: KnownCalls::default(),
         };
-        for def in &hir.defs {
+        for def in hir.all_defs() {
             if let hir::Def::Fn(f) = def {
                 w.block(&f.body.block, f, &mut params(f));
             }
@@ -73,7 +84,7 @@ fn params(f: &hir::FnDef) -> Names {
 }
 
 struct Walk<'h> {
-    hir: &'h hir::Program,
+    hir: Whole<'h>,
     globals: FxHashMap<DefId, DefId>,
     out: KnownCalls,
 }

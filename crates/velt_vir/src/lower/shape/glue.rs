@@ -80,7 +80,7 @@ impl FnLower<'_, '_> {
         let imp = self
             .cx
             .hir
-            .any_impl
+            .any_impl()
             .unwrap_or_else(|| ice("`any` without its impl"));
         let v = Operand::Copy(self.deref_param(src, ty));
         let dest = self.deref_param(out, any);

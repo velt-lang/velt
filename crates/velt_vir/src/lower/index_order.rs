@@ -15,7 +15,9 @@ use rustc_hash::FxHashSet;
 use velt_sema::hir::{self, AdtKind, Intrinsic, PassMode, TyId, TyKind};
 
 use super::async_fn::BoxHold;
+use super::record::Say;
 use super::sequence::{any_operand, assigns_local, root_local};
+use super::whole::Whole;
 use super::FnLower;
 use crate::vir::Operand;
 
@@ -61,9 +63,13 @@ impl FnLower<'_, '_> {
         if later.memory && self.reaches_objects(index) && self.base_replaceable(base, index) {
             return true;
         }
-        // The index assigns the variable the base is read from (`xs[(xs = ys).length - 1]`).
-        root_local(base).is_some_and(|l| later.may_write(l) && assigns_local(index, l))
-            && self.assigns_link(index, base)
+        let Some(l) = root_local(base).filter(|&l| later.may_write(l)) else {
+            return false;
+        };
+        // The index assigns the variable the base is read from (`xs[(xs = ys).length - 1]`), or a
+        // closure it runs does (`xs[swap()]`).
+        assigns_local(index, l) && self.assigns_link(index, base)
+            || self.closure_may_set(l, &[index], later)
     }
 
     /// The base of the assignment target `base[index]`, held before the index runs when it
@@ -226,7 +232,9 @@ impl FnLower<'_, '_> {
             .cx
             .assigned_fields
             .get_or_insert_with(|| assigned_fields(hir));
-        af.any_key || af.fields.contains(&(d, index))
+        let yes = af.any_key || af.fields.contains(&(d, index));
+        super::record::asked("field_assigned", || (d, index).say(), || yes.say());
+        yes
     }
 
     /// Can code in `index` reach the container `c` to store into it? A counted container has
@@ -420,9 +428,9 @@ impl FnLower<'_, '_> {
 /// The fields the program assigns (one walk over every body, once). A constructor's
 /// assignments to its own object's fields (`this.xs = xs`) don't count: the object is new, so no
 /// read of it is under way.
-pub(super) fn assigned_fields(hir: &hir::Program) -> AssignedFields {
+pub(super) fn assigned_fields(hir: Whole<'_>) -> AssignedFields {
     let mut out = AssignedFields::default();
-    let ctors: FxHashSet<hir::DefId> = (hir.defs.iter())
+    let ctors: FxHashSet<hir::DefId> = (hir.all_defs().iter())
         .filter_map(|d| match d {
             hir::Def::Adt(a) => a.ctor,
             _ => None,
@@ -448,7 +456,7 @@ pub(super) fn assigned_fields(hir: &hir::Program) -> AssignedFields {
                         return;
                     }
                 }
-                match hir.types.kind(base.ty) {
+                match hir.types().kind(base.ty) {
                     TyKind::Adt(d, _) => {
                         out.fields.insert((root_of(hir, *d), *index));
                     }
@@ -467,9 +475,9 @@ pub(super) fn assigned_fields(hir: &hir::Program) -> AssignedFields {
 }
 
 /// The root of the class hierarchy of `d` (`d` itself for any other definition).
-pub(super) fn root_of(hir: &hir::Program, mut d: hir::DefId) -> hir::DefId {
+pub(super) fn root_of(hir: Whole<'_>, mut d: hir::DefId) -> hir::DefId {
     while let hir::Def::Adt(a) = hir.def(d) {
-        match a.base.map(|b| hir.types.kind(b)) {
+        match a.base.map(|b| hir.types().kind(b)) {
             Some(TyKind::Adt(b, _)) => d = *b,
             _ => break,
         }

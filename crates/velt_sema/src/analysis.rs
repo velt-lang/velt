@@ -174,6 +174,7 @@ pub(crate) fn analyze_after_phase(cx: &mut ctx::Ctx) {
     let before = error_count(cx);
     generated::bind::fix_modes(cx);
     units::app_reads_shared(cx);
+    crate::gpu::share_params(cx);
     timings::pass("ownership_passes", || ownership_passes(cx));
     if cx.fn_sites.again() {
         return;
@@ -247,7 +248,7 @@ fn ownership_passes(cx: &mut ctx::Ctx) {
     timings::pass("atomic_copies::check", || atomic_copies::check(cx));
     timings::pass("thread_locals::check", || thread_locals::check(cx));
     timings::pass("ownership::box_cells", || {
-        ownership::box_cells(cx, &moved.boxed, &moved.per_iteration)
+        ownership::box_cells(cx, &moved.boxed)
     });
     timings::pass("ownership::check_exclusive", || {
         ownership::check_exclusive(cx)
