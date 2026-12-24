@@ -42,7 +42,8 @@ export struct GpuCode<F> {
 /**
  * The code of `f`, the name of a function marked `@gpu`, in the language `target`, and a
  * description of its parameters. It is made from a constant of the program: call it once and keep
- * the result.
+ * the result. A loop whose turns add to the same elements (`counts[k] += 1`) uses atomic numbers,
+ * which cost more there than an element for each turn.
  */
 export function gpuCode<F>(f: F, target: GpuTarget = "wgsl"): GpuCode<F> {
   panic("`gpuCode` is called by its name, with the name of a `@gpu` function");
