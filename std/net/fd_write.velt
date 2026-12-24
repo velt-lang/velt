@@ -16,6 +16,7 @@ import * as wt from "velt/lang/hooks/sched_io_wait";
 import * as wa from "velt/lang/hooks/sched_io_waiter";
 import * as wr from "velt/lang/hooks/sched_io_write";
 import { aborted, closed, failed, ok, osError, value } from "velt/net/fd_socket";
+import { acked } from "velt/net/fd_acked";
 import { addressOf, check, checkNow, handOff } from "velt/net/fd_io";
 
 /**
@@ -82,10 +83,15 @@ const MAX_MS: i64 = 1000000000000;
 
 /**
  * `drained` unless the peer takes nothing for `ms` milliseconds: 1 once at most `max` buffered
- * bytes are still to send, 0 when none of them went out for that long. Each time some did, the
- * time starts again.
+ * bytes are still to send, 0 when it acknowledged none (`acked`) for that long. Each time it did,
+ * the time starts again. It is looked at four times in `ms`, so a peer that takes nothing is given
+ * up after `ms` and a quarter at the latest.
  */
 export async function drainedWithin(h: u64, max: u64, ms: i64): Promise<IoResult<u8>> {
+  const limit = ((ms < 0 ? 0 : ms > MAX_MS ? 0 : ms) as u64) * 1000000;
+  let seen: u64 = 0;
+  // When it was last seen to take some; 0 before the first look.
+  let since: u64 = 0;
   while (true) {
     const s = tb.enter(h);
     const st = check(s);
@@ -99,8 +105,20 @@ export async function drainedWithin(h: u64, max: u64, ms: i64): Promise<IoResult
       tb.leave(s);
       return value(1);
     }
-    const sent = m.ld(s + io.S_WRITTEN);
-    const deadline = ms > MAX_MS ? 0 : wt.now() + ((ms < 0 ? 0 : ms) as u64) * 1000000;
+    let deadline: u64 = 0;
+    if (ms <= MAX_MS) {
+      const now = wt.now();
+      const n = acked(s);
+      if (since === 0 || n !== seen) {
+        seen = n;
+        since = now;
+      } else if (now - since >= limit) {
+        tb.leave(s);
+        return value(0);
+      }
+      const look = now + limit / 4 + 1;
+      deadline = look < since + limit ? look : since + limit;
+    }
     const f = wt.waitLinked(s, h, io.K_DRAINED, max, deadline);
     tb.leave(s);
     // SAFETY: `waitLinked` makes a heap future, given up to the promise; its result is an i64.
@@ -108,20 +126,6 @@ export async function drainedWithin(h: u64, max: u64, ms: i64): Promise<IoResult
     if (end !== wa.NOT_OUT) {
       const after = end === wa.OUT ? ok() : end === wa.ABORTED ? aborted() : osError(end as i32);
       return after.code === 0 ? value(1) : failed(after, 0);
-    }
-    const again = tb.enter(h);
-    if (again === 0) {
-      return failed(closed(), 0);
-    }
-    // A peer that reads slowly may have made room without the socket being writable yet.
-    const moved = m.ld(again + io.S_WRITTEN) !== sent || wr.flushNow(again);
-    const after = check(again);
-    tb.leave(again);
-    if (after.code !== 0) {
-      return failed(after, 0);
-    }
-    if (!moved) {
-      return value(0);
     }
   }
 }

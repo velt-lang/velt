@@ -60,7 +60,7 @@ describe("drainedWithin", () => {
   it("has no limit for a time too long to be one", async () => {
     const [c, s] = await pair();
     s.writeBytesLater(new Array<u8>(BIG).fill(1));
-    for (const ms of [Infinity, 1e300, 18446744073709.55]) {
+    for (const ms of [Infinity, 1e300, 18446744073709.55, NaN]) {
       expect(await timeout(s.drainedWithin(BIG, ms), 5000)).toBe(true);
     }
     const all = s.drainedWithin(0, Infinity);

@@ -69,7 +69,7 @@ what was written to it: the connection is then closed, a handler's `write` throw
 `ETIMEDOUT` and `res.signal()` aborts. A client that reads slowly is not closed: the time starts
 again whenever some bytes went out. (A client's system may tell of what it read only once a good
 part of its buffer is free: with a limit of less than a second, a client that reads little at a time
-can look like one that reads nothing.) `Infinity` sets no limit, in any of them. With `tls: { cert, key }` (PEM
+can look like one that reads nothing.) `Infinity` sets no limit, in any of them; `NaN` is the default. With `tls: { cert, key }` (PEM
 text, as [`listenTls`](https://veltlang.com/docs/std/net/) takes them) the server speaks HTTPS. One task
 serves each connection; requests on one connection are answered in order.
 

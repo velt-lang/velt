@@ -33,6 +33,11 @@ import {
 import { Uint8Array } from "velt/lang/typed_array/uint8_array";
 import { AbortSignal } from "velt/task";
 
+/** A time limit as the socket's operations take it: `NaN` is none, as `Infinity`. */
+function asLimit(ms: number): i64 {
+  return (Number.isNaN(ms) ? Infinity : ms) as i64;
+}
+
 /** A connected TCP stream. */
 export struct TcpStream implements TryStream {
   private handle: u64;
@@ -226,11 +231,11 @@ export struct TcpStream implements TryStream {
   /**
    * `drained(max)` with a limit: true once at most `max` bytes are still to be sent, false when
    * the peer took none of them for `ms` milliseconds (a client that stopped reading). A peer that
-   * reads slowly keeps it waiting: the time starts again whenever some bytes went out. `Infinity` sets no limit. What is
+   * reads slowly keeps it waiting: the time starts again whenever some bytes went out. `Infinity` and `NaN` set no limit. What is
    * still to be sent stays queued: `abort()` drops it.
    */
   async drainedWithin(max: number, ms: number): Promise<bool> {
-    const r = await tcpDrainedWithin(this.handle, (max < 0 ? 0 : max) as u64, ms as i64);
+    const r = await tcpDrainedWithin(this.handle, (max < 0 ? 0 : max) as u64, asLimit(ms));
     return unwrapIo(r) == 1;
   }
 

@@ -1,4 +1,5 @@
-// The time limits of `serveHttp` set to `Infinity`, or to more than a clock holds: no limit.
+// The time limits of `serveHttp` set to `Infinity`, or to more than a clock holds: no limit. `NaN` is
+// the default.
 import { HttpRequest, HttpResponse, HttpServeOptions, serveHttp } from "../src/lib";
 import { connect } from "velt/net";
 import { timeout } from "velt/task";
@@ -34,10 +35,10 @@ async function slowly(opts: HttpServeOptions): Promise<string> {
   return `${got.slice(9, 12)} ${got.slice(-2)} | ${h2.replaceAll("\n", " ")}`;
 }
 
-describe("a time limit of Infinity", () => {
+describe("a time limit of Infinity, or NaN", () => {
   const served = "200 ab | HEADERS 1 :status=200 DATA 1 es 1:c";
-  for (const ms of [Infinity, 1.8e19, 9223372036854775000]) {
-    it(`is none: ${ms}`, async () => {
+  for (const ms of [Infinity, 1.8e19, 9223372036854775000, NaN]) {
+    it(`cuts nothing short: ${ms}`, async () => {
       expect(await slowly({ port: 0, idleTimeout: ms })).toBe(served);
       expect(await slowly({ port: 0, headersTimeout: ms })).toBe(served);
       expect(await slowly({ port: 0, requestTimeout: ms })).toBe(served);

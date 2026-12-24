@@ -90,8 +90,39 @@ describe("a client that never reads its response", () => {
     why.close();
   });
 
-  it("is not closed for a limit too large to be one, as Infinity", async () => {
-    for (const writeTimeout of [Infinity, 1e300, 18446744073709.55, 0]) {
+  it(
+    "is given up after about that long, not each time the system's buffer took some more",
+    async () => {
+      const took = channel<number>();
+      const server = await serveHttp({ port: 0, writeTimeout: 1000 }, async (
+        req: HttpRequest,
+        res: HttpResponse,
+      ) => {
+        const start = Date.now();
+        const s = await res.stream();
+        try {
+          for (let i = 0; i < 64; i++) {
+            await s.write("x".repeat(1024 * 1024));
+          }
+        } catch (e) {
+          took.trySend(Date.now() - start);
+          throw e;
+        }
+      });
+      const c = await connect(`127.0.0.1:${server.port}`);
+      await c.write(GET);
+      const ms = (await timeout(took.receive(), 20000)) ?? -1;
+      expect(ms).toBeGreaterThan(990);
+      // A quarter more at the most, and the machine's delays; it was four times the limit.
+      expect(ms).toBeLessThan(2800);
+      c.close();
+      await server.shutdown();
+      took.close();
+    },
+  );
+
+  it("is not closed for a limit too large to be one, as Infinity, nor for NaN", async () => {
+    for (const writeTimeout of [Infinity, 1e300, 18446744073709.55, 0, NaN]) {
       const server = await serveHttp({ port: 0, writeTimeout }, whole);
       const c = await connect(`127.0.0.1:${server.port}`);
       await c.write("GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");

@@ -174,13 +174,11 @@ export function flush(s: usize): void {
 
 /**
  * `flush` without waiting for the socket's writable event, which comes only once a good part of
- * the kernel's buffer is free (a third of it on Linux): whether it took any of the buffer.
+ * the kernel's buffer is free.
  */
-export function flushNow(s: usize): bool {
-  const before = m.ld(s + io.S_WRITTEN);
+export function flushNow(s: usize): void {
   m.st32(s + io.S_READY, m.ld32(s + io.S_READY) | io.WRITE);
   flush(s);
-  return m.ld(s + io.S_WRITTEN) !== before;
 }
 
 /** Source `s` has nothing more to send: a big buffer given back, a pending shutdown or close. */

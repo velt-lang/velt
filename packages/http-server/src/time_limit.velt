@@ -4,8 +4,8 @@
 /// wraps.
 const LONGEST: number = 1e12;
 
-/** The option `ms`, `byDefault` when it isn't given: `Infinity`, and any longer time, is 31 years. */
+/** The option `ms`, `byDefault` when it isn't given or is `NaN`: `Infinity`, and any longer time, is 31 years. */
 export function timeLimit(ms: number | undefined, byDefault: number): number {
-  const limit = ms ?? byDefault;
+  const limit = ms == null || Number.isNaN(ms) ? byDefault : ms;
   return limit > LONGEST ? LONGEST : limit;
 }
