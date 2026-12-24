@@ -14,6 +14,10 @@ use super::catch_any::{root, Root};
 /// `break` or `continue`? Those leave on a path that the `catch`'s doesn't meet, and what the
 /// paths that reach the `try`'s end narrow differently is the narrowing `try_stmt` compares.
 ///
+/// The `panic` of a `!` whose value is nothing (`m.get(k)!`, `matching.rs`) ends the program, so
+/// its path reaches neither the `try`'s end nor the `catch`, and the paths that go on narrow
+/// nothing for it.
+///
 /// `faults`: the frozen writes' errors (`hook_calls::Call::emit_fault`), when they are what made
 /// the `try` one whose `catch` may take a `TypeError` (no call through `any` in it): the error of
 /// a write that fails is raised before the store, after its value is in a temporary, so neither
@@ -42,6 +46,8 @@ pub(crate) fn plain_try(
         moves: bool,
         late: &'f dyn Fn(hir::LocalId) -> bool,
         rethrows: &'f dyn Fn(&hir::Expr) -> bool,
+        /// The `panic`s of the checks (`!`) met so far whose arms are still to visit.
+        checks: usize,
         closures: Vec<hir::DefId>,
     }
     impl VisitMut for Plain<'_> {
@@ -57,10 +63,15 @@ pub(crate) fn plain_try(
             // meet) or an expression of type `never` this visit meets too.
             let holds = matches!(e.kind, H::Block(_) | H::If { .. } | H::Match { .. });
             let rethrow = matches!(&e.kind, H::Throw(t) if (self.rethrows)(t));
-            if e.ty == self.never && !fault(e) && !holds && !rethrow {
+            if self.checks > 0 && panics(e) {
+                self.checks -= 1;
+            } else if e.ty == self.never && !fault(e) && !holds && !rethrow {
                 self.ok = false;
             }
             match &e.kind {
+                H::Match { arms, .. } if e.ty != self.never => {
+                    self.checks += arms.iter().filter(|a| panics(&a.body)).count();
+                }
                 H::Assign { place, .. } | H::CompoundAssign { place, .. } => {
                     // A field or element of an outer variable, written after a frozen test.
                     let projected = self.faults.is_some() && !matches!(place.kind, H::Local(..));
@@ -91,10 +102,20 @@ pub(crate) fn plain_try(
         moves,
         late,
         rethrows,
+        checks: 0,
         closures: vec![],
     };
     crate::visit::block(&mut b.clone(), &mut v);
     v.ok.then_some(v.closures)
+}
+
+/// Is `e` a `panic`?
+fn panics(e: &hir::Expr) -> bool {
+    use hir::{Callee, ExprKind as H, Intrinsic};
+    let H::Call { callee, .. } = &e.kind else {
+        return false;
+    };
+    matches!(callee, Callee::Intrinsic(Intrinsic::Panic))
 }
 
 /// Is `e` a call of a frozen write's error hook (`faults`), or a block (the guard's `let`s of

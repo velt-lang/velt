@@ -16,6 +16,10 @@ use crate::vir::{AggId, BinOp, Function, Operand, Place, Proj, Rvalue, Terminato
 impl Cx<'_> {
     /// Wrapper state for children results of type `slot` (`Result<T, E>`).
     pub(super) fn settle_agg(&mut self, slot: TyId) -> AggId {
+        crate::lower::record::answer("settle", slot, || self.find_settle_agg(slot))
+    }
+
+    fn find_settle_agg(&mut self, slot: TyId) -> AggId {
         if let Some(&a) = self.lay.settle_wraps.get(&slot) {
             return a;
         }

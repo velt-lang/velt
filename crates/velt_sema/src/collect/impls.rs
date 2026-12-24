@@ -102,9 +102,13 @@ fn override_impls(cx: &mut Ctx, (getters, pending): State, from: usize) {
     }
 }
 
-/// (type, field index) → its getter, shared by every interface that declares the field (an
-/// interface and the ones it extends).
-type Getters = FxHashMap<(DefId, usize), DefId>;
+#[derive(Default)]
+struct Getters {
+    /// (type, field index) → its getter, shared by every interface that declares the field (an
+    /// interface and the ones it extends).
+    made: FxHashMap<(DefId, usize), DefId>,
+    below: super::optional_members::Below,
+}
 
 /// What building a batch's implementations collects as it goes: the getters, and the
 /// converting entries waiting for an implementation index (`super::covariant`).
@@ -180,11 +184,11 @@ fn field_getters(
         let fits =
             |cx: &mut Ctx, ty: TyId| cx.same_ty(ty, want) || cx.readonly_field_fits(ty, want);
         if let Some((i, ty)) = have.filter(|(_, ty)| fits(cx, *ty)) {
-            let g = match cache.get(&(p.d, i)) {
+            let g = match cache.made.get(&(p.d, i)) {
                 Some(&g) => g,
                 None => super::getters::field_getter(cx, p.d, p.self_ty, i, ty),
             };
-            cache.insert((p.d, i), g);
+            cache.made.insert((p.d, i), g);
             getters.push(g);
             if let Some(setters) = setters.as_mut() {
                 setters.push(SetterSrc::Field {
@@ -233,16 +237,32 @@ fn field_getters(
                 v.push(src);
                 v
             });
+        } else if let Some((g, src)) =
+            super::optional_members::slots(cx, (p.d, p.self_ty), &f, want, &mut cache.below)
+        {
+            getters.push(g);
+            if let Some(setters) = setters.as_mut() {
+                setters.push(src);
+            }
         } else {
             let tn = cx.display(want);
             let (cname, iname) = (&p.cname, &p.iname);
-            cx.err(
+            let mut d = Diagnostic::error(
                 format!(
                     "`{cname}` must have a field `{}: {tn}` to implement `{iname}`",
                     f.name
                 ),
                 p.span,
             );
+            let below = cache.below.declares(cx, p.d, &f.name);
+            if let (true, Some(c)) = (f.optional, below.filter(|c| *c != p.d)) {
+                let sub = cx.adt(c).map(|a| a.name.clone()).unwrap_or_default();
+                d = d.with_note(format!(
+                    "a class may leave out an optional member, but `{sub}`, which extends `{cname}`, declares `{}`, and a `{sub}` used as a `{cname}` would be read as without it: declare the member in `{cname}` too",
+                    f.name
+                ));
+            }
+            cx.error(d);
         }
     }
     (getters, setters)

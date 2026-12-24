@@ -40,7 +40,7 @@ impl FnLower<'_, '_> {
     /// `atomicAddress(a)`: the address of the word of `a` (sema checked that it cannot move), as
     /// a value of type `ty` (`usize`).
     pub(super) fn atomic_address(&mut self, a: &hir::Expr, ty: TyId) -> Operand {
-        let (p, _, _) = self.atomic_word(a);
+        let (p, _, _) = self.atomic_word(a, &[]);
         let t = self.vty(ty);
         self.rvalue_temp(t, Rvalue::Cast(p, t))
     }
