@@ -351,10 +351,22 @@ impl FnLower<'_, '_> {
         })
     }
 
+    /// Release what `d` stands for.
+    ///
+    /// An exit can leave in the middle of a borrowed argument (`p(new C(x).name)`, where the
+    /// constructor throws). What the release reads is its own: retained for the argument
+    /// ([`FnLower::retained_hop`]), the object would be registered in the scope the argument goes on
+    /// in, and that path would release temporaries it never set.
     pub(super) fn drop_entry(&mut self, d: &DropEntry) {
         if self.dead() {
             return;
         }
+        let hops = std::mem::replace(&mut self.retain_hops, false);
+        self.release_entry(d);
+        self.retain_hops = hops;
+    }
+
+    fn release_entry(&mut self, d: &DropEntry) {
         match d {
             DropEntry::Temp(p, ty) => match self.held_fns.get(&p.local) {
                 Some(&env) if p.proj.is_empty() => self.release_held_fn(env),

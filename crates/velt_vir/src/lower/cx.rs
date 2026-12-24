@@ -10,6 +10,8 @@ pub(super) struct Cx<'h> {
     pub(super) prelude_proxy: Option<Option<TyId>>,
     /// The prelude's `Proxy.__view` (any_view.rs), once looked up.
     pub(super) view_fn: Option<Option<DefId>>,
+    /// `Cx::nothing_carrier`, once asked.
+    pub(super) nothing_carrier: Option<Option<TyId>>,
     /// The conversion function per function type (any_generic_fn.rs), once looked up.
     pub(super) fn_views: Option<rustc_hash::FxHashMap<TyId, DefId>>,
     /// The roots of the class hierarchies whose dispose hooks may keep `this`
@@ -144,6 +146,9 @@ pub(super) struct Cx<'h> {
     /// The program installs values on the workers (velt/task `installOnWorkers`, #5224): module
     /// state goes through the isolates' hooks (module_state.rs `note_isolates`).
     pub(super) isolates: bool,
+    /// The app's declared functions whose values the program takes (app_fn_values.rs
+    /// `note_fn_value`), by the code of the value.
+    pub(super) app_fn_values: std::collections::BTreeSet<u32>,
     /// The definition whose build says so (std's `schedIsolateAsk`), once looked up.
     pub(super) isolate_mark: Option<Option<hir::DefId>>,
     /// The observers of `await` steps (await_order.rs `OBSERVERS`, by the runtime function each
@@ -264,6 +269,8 @@ pub(super) struct Cx<'h> {
     pub(super) mutex_memo: FxHashMap<(TyId, u32, bool), bool>,
     /// One type per anonymous object shape (types.rs `canon`).
     pub(super) anon: types::AnonShapes,
+    /// The value types whose promises all reject with `any` (promise_payloads.rs).
+    pub(super) rejecting: super::promise_payloads::Rejecting,
     /// The types spelled for symbols (type_spelling.rs).
     pub(super) spellings: super::type_spelling::Spellings,
     /// `hir::Program::generated` by work items' canonical type arguments (made on first use).
