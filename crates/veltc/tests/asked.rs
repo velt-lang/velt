@@ -247,11 +247,12 @@ const NOT_ASKED_AGAIN: [&str; 8] = [
     "wasm_twin",
 ];
 
-/// Asked again at the end of the pass, a question has the answer it had.
+/// Asked again at the end of the pass, a question has the answer it had; and a book of the pass,
+/// read back from its bytes, has what the functions asked and told.
 #[test]
 fn a_question_asked_again_has_its_answer() {
     let dir = test_dir::TestDir::new();
-    let mut all = 0;
+    let (mut all, mut books) = (0, 0);
     for (name, src) in PROGRAMS {
         let file = dir.path().join(format!("{name}.velt"));
         std::fs::write(&file, src).unwrap();
@@ -265,6 +266,11 @@ fn a_question_asked_again_has_its_answer() {
         assert!(out.status.success(), "{name} does not build");
         for line in String::from_utf8_lossy(&out.stderr).lines() {
             assert!(!line.starts_with("again-wrong"), "{name}: {line}");
+            if let ["again-book", asked, kept] = line.split(' ').collect::<Vec<_>>()[..] {
+                let [asked, kept] = [asked, kept].map(|n| n.parse::<usize>().unwrap());
+                assert!(kept * 10 > asked * 9, "{name}: {kept} of {asked} come back");
+                books += 1;
+            }
             let ["again", what, asked, none, _] = line.split(' ').collect::<Vec<_>>()[..] else {
                 continue;
             };
@@ -277,4 +283,5 @@ fn a_question_asked_again_has_its_answer() {
         }
     }
     assert!(all > 100_000, "only {all} questions were asked again");
+    assert!(books > PROGRAMS.len(), "a book per pass, {books} in all");
 }

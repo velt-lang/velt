@@ -58,6 +58,7 @@ impl<'h> Cx<'h> {
             facts_only: false,
             may_sketch: false,
             sketched: 0,
+            prints: Default::default(),
             cycle_facts: false,
             deferred: FxHashMap::default(),
             deferred_new: vec![],
@@ -310,6 +311,16 @@ impl<'h> Cx<'h> {
             (false, M::Checked) => Work::Checked(Box::new(work)),
             (false, M::Deferred) => Work::Deferred(Box::new(work)),
         };
+        self.func_of(work, shared)
+    }
+
+    /// The function of exactly `work`; `shared`: the shared instance it is of (shape/).
+    pub(super) fn func_of(&mut self, work: Work, shared: Option<Work>) -> FuncId {
+        match work {
+            Work::Glue(g, _) if g.is_fn_table() => return self.fn_table(g),
+            Work::Glue(g, t) if g.is_late() => return self.late_glue(g, t),
+            _ => {}
+        }
         if let Some(&id) = self.work_map.get(&work) {
             return id;
         }

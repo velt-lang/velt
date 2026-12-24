@@ -34,6 +34,8 @@ pub(super) enum Said {
     Content(DefId, bool),
     /// A function, by its symbol.
     Func(FuncId),
+    /// A source file.
+    File(u32),
     /// An implementation (`Program::impls`).
     Imp(u32),
     /// It has no text that holds in other programs: whoever asks is the program's own.
@@ -431,7 +433,7 @@ impl super::Cx<'_> {
     }
 
     /// A print of what sema says of `d`, its types and definitions by name.
-    fn content(&self, d: DefId, body: bool) -> crate::fingerprint::Fingerprint {
+    pub(super) fn content(&self, d: DefId, body: bool) -> crate::fingerprint::Fingerprint {
         let text = match self.hir.def(d) {
             Def::Fn(f) if body => format!("{f:?}"),
             Def::Fn(f) => {
@@ -574,6 +576,13 @@ impl super::Cx<'_> {
             Said::Func(f) => {
                 let f = self.funcs.get(f.0 as usize).and_then(Option::as_ref);
                 out.push_str(f.map_or("?", |f| &f.symbol));
+            }
+            Said::File(f) => {
+                let start = velt_common::Span {
+                    file: velt_common::FileId(*f),
+                    ..velt_common::Span::DUMMY
+                };
+                return self.spell_said(&Said::At(start), out);
             }
             Said::Imp(i) => {
                 let i = self.hir.imp(*i);

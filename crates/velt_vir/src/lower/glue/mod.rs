@@ -277,6 +277,25 @@ pub(in crate::lower) const SLOT_NAME: i128 = -5;
 pub(super) const SLOT_TRANSFER: i128 = -6;
 
 impl Glue {
+    /// Is it built last, from all functions of the program (fn_shapes.rs)?
+    pub(in crate::lower) fn is_fn_table(self) -> bool {
+        matches!(self, Glue::FnLength | Glue::FnName | Glue::FnKind)
+    }
+
+    /// Is it built last, and again as types come, from all that `any` holds (any_iface.rs)?
+    pub(in crate::lower) fn is_late(self) -> bool {
+        use Glue::*;
+        matches!(
+            self,
+            AnyIface
+                | AnyNumeric
+                | AnyNumericOrError
+                | AnyNumericExact
+                | AnyNumericArg
+                | AnyNumericFits
+        )
+    }
+
     fn name(self) -> &'static str {
         match self {
             Glue::Drop => "drop",

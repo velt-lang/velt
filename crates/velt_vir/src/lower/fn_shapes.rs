@@ -42,7 +42,7 @@ fn value_def(work: &Work) -> Option<(DefId, bool)> {
 
 impl Cx<'_> {
     /// The glue `g` (`FnLength` or `FnName`), built last.
-    fn fn_table(&mut self, g: Glue) -> FuncId {
+    pub(super) fn fn_table(&mut self, g: Glue) -> FuncId {
         let id = self.find_fn_table(g);
         super::record::called(id);
         id

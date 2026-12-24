@@ -151,6 +151,11 @@ impl LocMap {
         self.shown.get(file.0 as usize).map(String::as_str)
     }
 
+    /// [`Self::shown_path`] of every file.
+    pub(super) fn shown_paths(&self) -> impl Iterator<Item = &str> {
+        self.shown.iter().map(String::as_str)
+    }
+
     /// Whether `loc` lies in a standard-library file.
     pub(super) fn is_std_loc(&self, loc: SrcLoc) -> bool {
         self.std_files

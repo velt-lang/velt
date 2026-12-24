@@ -35,65 +35,7 @@ macro_rules! questions {
 pub(super) const CHANGING: [&str; 4] =
     ["by_ref_param", "closure_parent", "rest_closure", "sketches"];
 
-/// How the questions of one pass did when asked again, for the test of the table
-/// (`VELT_ASKED_AGAIN`).
-#[derive(Default)]
-pub(in crate::lower) struct Again {
-    /// Per question kind: asked, without an answer, with another one.
-    kinds: rustc_hash::FxHashMap<&'static str, [usize; 3]>,
-    /// Some of those with another answer.
-    pub wrong: Vec<String>,
-}
-
-impl std::fmt::Display for Again {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let mut kinds: Vec<_> = self.kinds.iter().collect();
-        kinds.sort();
-        for (what, [all, none, wrong]) in kinds {
-            writeln!(f, "again {what} {all} {none} {wrong}")?;
-        }
-        self.wrong
-            .iter()
-            .try_for_each(|w| writeln!(f, "again-wrong {w}"))
-    }
-}
-
 impl<'h> Cx<'h> {
-    /// Asks every question of `asked` again.
-    pub(in crate::lower) fn check_again(
-        &mut self,
-        asked: &rustc_hash::FxHashMap<crate::lower::FuncId, crate::lower::record::Asked>,
-    ) -> Again {
-        let mut out = Again::default();
-        let mut seen = rustc_hash::FxHashSet::default();
-        let all = asked.values().filter(|a| a.own.is_none());
-        for (what, of, is) in all.flat_map(|a| &a.questions) {
-            if !seen.insert((*what, of, is)) {
-                continue;
-            }
-            let now = self.ask_again(what, of);
-            let n = out.kinds.entry(what).or_default();
-            n[0] += 1;
-            match now {
-                Some(now) if now == *is || CHANGING.contains(what) => {}
-                Some(now) => {
-                    n[2] += 1;
-                    if n[2] <= 5 {
-                        let mut text = format!("{what} ");
-                        self.spell_said(of, &mut text);
-                        text.push_str(": ");
-                        self.spell_said(is, &mut text);
-                        text.push_str(" now ");
-                        self.spell_said(&now, &mut text);
-                        out.wrong.push(text);
-                    }
-                }
-                None => n[1] += 1,
-            }
-        }
-        out
-    }
-
     /// The answer to `what` about `of` in this program.
     pub(in crate::lower) fn ask_again(&mut self, what: &str, of: &Said) -> Option<Said> {
         match (what, of) {
@@ -273,14 +215,4 @@ fn level_of(level: u32) -> Option<Quiet> {
 fn hook_named(of: &Said) -> Option<&'static Hook> {
     let name = String::unsay(of)?;
     HOOKS.iter().find(|h| h.name == name)
-}
-
-/// Prints how the questions of the pass do when asked again, where `VELT_ASKED_AGAIN` asks for it.
-pub(in crate::lower) fn report(
-    cx: &mut Cx,
-    asked: &rustc_hash::FxHashMap<crate::lower::FuncId, crate::lower::record::Asked>,
-) {
-    if std::env::var_os("VELT_ASKED_AGAIN").is_some() {
-        eprint!("{}", cx.check_again(asked));
-    }
 }
