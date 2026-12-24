@@ -81,7 +81,11 @@ fn print_root(cx: &Ctx, program: &Program, root: &Root, names: &ProgramNames) ->
             let mode = format!("{mode}{}", root.per_run.get(&param).unwrap_or(&0));
             parts.extend([names.buffer(b), "buffer".into(), mode]);
             let ty = program.buffers.get(&b).copied().unwrap_or(Ty::U32);
-            parts.push(ty_text(ty, program, names));
+            let ty = ty_text(ty, program, names);
+            parts.push(match program.atomic.contains(&b) {
+                true => format!("atomic<{ty}>"),
+                false => ty,
+            });
             buffers.push(b);
         } else if let Some((v, name)) = values.next() {
             let symbol = match v.mutable {
