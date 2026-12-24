@@ -215,13 +215,19 @@ impl FnLower<'_, '_> {
         let throws = throws.map(|e| self.cx.subst(e, &targs));
         let throws = self.cx.error_ty(throws);
         let view_sort = self.view_sort_branch(def, &targs, &argv);
-        let routed = self.record_routed(def, &modes, args, &argv, ret);
+        let refusable = self.refusable_set(def, &modes, args, &argv);
+        let routed = match refusable {
+            Some(_) => None,
+            None => self.record_routed(def, &modes, args, &argv, ret),
+        };
         let routed = self.record_view_caught(routed, def, &modes, args, &argv, ret);
+        let fault = refusable.is_none() && self.fault_call(&f.name);
+        let (fid, argv, throws) = refusable.unwrap_or((fid, argv, throws));
         let callee = vir::Callee::Func(fid);
         // A frozen write's error, `ToString`'s or `JSON.stringify`'s, outside typed throw sets
         // (frozen_mark.rs): the call's own, not its arguments'.
         let json = velt_common::std_hooks::is_json_fault(&f.name);
-        let r = match self.fault_call(&f.name) {
+        let r = match fault {
             true if json => self.json_fault(|lw| lw.finish_call(callee, argv, ret, throws)),
             true => self.frozen_fault(|lw| lw.finish_call(callee, argv, ret, throws)),
             false => self.finish_call(callee, argv, ret, throws),

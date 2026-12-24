@@ -109,6 +109,9 @@ pub(crate) struct Frame {
     /// its trap's error only to a `catch` in it (`proxy_field_src`). Not one stored as a function
     /// type written without `throws`, whose errors are inferred (`Ctx::infers_any_error`).
     pub proxy_kept: bool,
+    /// Body of a closure whose `throws` clause leaves out the `TypeError` of a write a proxy's trap
+    /// refuses: it throws that only to a `catch` in it (`expr::proxy_refusals`).
+    pub refusals_kept: bool,
     /// Body of a closure whose function type allows no `ReferenceError` (a callback stored as
     /// `(x: T) => void`): a read of a `const` before its declaration ran stops the program
     /// there, as an uncaught error would, unless a `catch` in the body takes it (`late_consts`).
@@ -310,6 +313,12 @@ pub(crate) struct Frame {
     /// Untyped locals initialized from a narrowed module variable or field path: nullable,
     /// with a null check fact whose reads are checked (`checked_copies`).
     pub checked_copies: rustc_hash::FxHashSet<LocalId>,
+    /// The tokens of array elements that were tested and may be other elements now
+    /// (`moved_elements`).
+    pub moved_elements: rustc_hash::FxHashSet<LocalId>,
+    /// The checked copies of elements, which are read as what the test left unless they are used
+    /// as they are (`moved_elements`).
+    pub element_copies: rustc_hash::FxHashSet<LocalId>,
     /// Variables a cast to `T | undefined` initialized that a test told apart from `undefined`,
     /// which a `null` passes (`expr::cast_null`).
     pub null_kept: rustc_hash::FxHashSet<LocalId>,
@@ -329,6 +338,11 @@ pub(crate) struct Frame {
     /// A predicate of the JS API (`filter`, `find`, `some`, ...) without a declared result
     /// type: what it returns is tested for truthiness, as JS does (`returns::returned`).
     pub truthy_returns: bool,
+    /// A proxy's trap (or the wrapper of one) whose result typed `any` is tested for truthiness
+    /// (`expr/proxy_refusals.rs` `note_answer`).
+    pub truthy_any: bool,
+    /// The traps written in this body whose answer is one (`note_answer`), by span.
+    pub trap_answers: rustc_hash::FxHashSet<Span>,
     /// `const k = "a"` without a type: the literal each such local holds, which a `case k:`
     /// selects like the literal itself (TypeScript gives the constant the literal type).
     pub const_lits: FxHashMap<LocalId, velt_syntax::ast::SignedLit>,
@@ -418,6 +432,7 @@ impl Frame {
             err_fixed: false,
             proxy_call_srcs: vec![],
             proxy_kept: false,
+            refusals_kept: false,
             tdz_kept: false,
             fn_expr_name: None,
             finally_depth: 0,
@@ -490,6 +505,8 @@ impl Frame {
             record_writes: FxHashMap::default(),
             literal_binding: None,
             checked_copies: Default::default(),
+            moved_elements: Default::default(),
+            element_copies: Default::default(),
             null_kept: Default::default(),
             assign_ends: FxHashMap::default(),
             assigned_but_this: None,
@@ -499,6 +516,8 @@ impl Frame {
             checked_predicates: FxHashMap::default(),
             guard_consts: FxHashMap::default(),
             truthy_returns: false,
+            truthy_any: false,
+            trap_answers: Default::default(),
             const_lits: FxHashMap::default(),
             widening_consts: Default::default(),
             widening_result: 0,

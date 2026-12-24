@@ -142,6 +142,7 @@ mod debug_vars;
 mod decorators;
 mod deferred_versions;
 mod dispatch;
+mod disposes;
 mod drops;
 mod entry;
 mod entry_foreign;
@@ -421,6 +422,9 @@ struct FnLower<'c, 'h> {
     /// The field read lowered next is about to be changed in place, reached by running code
     /// (caller_stores.rs `owner_barrier`): it puts the barrier on its owner.
     owner_write: bool,
+    /// The array operation lowered next is on an array that is still there once the elements it
+    /// drops have run a dispose (`array/clear.rs`).
+    outlives_drops: bool,
     /// While an assignment is lowered: the box pointers of the array views its target goes
     /// through, written back after the store (array_view.rs), each with the element index
     /// written when the target is an element of it (only that element is written back).
@@ -615,6 +619,9 @@ struct FnLower<'c, 'h> {
     /// The body of a function of a standard library module whose `catch` takes a conversion's
     /// `TypeError` (`CAST_CATCH_MODULES`), routed as in a user body (any_not_fn.rs).
     cast_routes: bool,
+    /// A write to a proxy is lowered: the `TypeError` of one its `set` trap refuses may leave the
+    /// function (any_not_fn.rs `leaves_with_faults`).
+    refusing: bool,
     /// Lowering the call of a slot that catches the callee's error (any_threw.rs
     /// `call_catching`): a `Proxy` method's error goes to its scope (`finish_ready_call`).
     slot_catch: bool,
