@@ -3,9 +3,11 @@
 
 import {
   arrayClearPair,
+  arrayTake,
   hash,
   holdsNull,
   keyEq,
+  needsDrop,
   nullAs,
   share,
   strByteAt,
@@ -36,11 +38,10 @@ import {
 } from "velt/lang/map/order";
 import {
   mapAppend,
-  mapCompact,
+  mapCompactSparse,
   mapForgetEntries,
   mapRehash,
   mapRemoveSlot,
-  mapResize,
 } from "velt/lang/map/table";
 import {
   mapDeepEquals,
@@ -54,7 +55,7 @@ import { MapCursor } from "velt/lang/map/cursor";
 import { mapStep } from "velt/lang/map/place";
 import { entryWalk, keyWalk, valueWalk } from "velt/lang/map/walk";
 import { ReadonlySetLike } from "./set_like";
-import { COMPACT_MIN_DEAD, FIB, INITIAL_SLOTS, POS_MASK } from "velt/lang/map/layout";
+import { COMPACT_MIN_DEAD, FIB, POS_MASK } from "velt/lang/map/layout";
 
 /**
  * A collection of key/value pairs that remembers insertion order, with JS `Map` semantics:
@@ -252,19 +253,20 @@ export class Map<K, V> implements ReadonlySetLike<K> {
       return true;
     }
     this.dead++;
+    if (needsDrop(this.entryKeys[e])) {
+      // Taken before the value goes: a `[Symbol.dispose]` the value's drop runs may change the map,
+      // and another entry may be at `e` then. The key is dropped at the end, as the newest
+      // entry's.
+      const oldKey = arrayTake(this.entryKeys, e);
+      this.entryValues[e] = null;
+      if (this.dead > COMPACT_MIN_DEAD && this.dead > this._size) {
+        mapCompactSparse(this);
+      }
+      return true;
+    }
     this.entryValues[e] = null;
     if (this.dead > COMPACT_MIN_DEAD && this.dead > this._size) {
-      // Compacting renumbers every slot, so shrink an index that has become mostly empty
-      // first: that keeps repeated compactions of a draining map proportional to its size.
-      let fit = INITIAL_SLOTS;
-      while (this._size * 8 > fit * 3) {
-        fit = fit * 2;
-      }
-      if (fit < this.slots.length) {
-        mapResize(this, fit);
-      } else {
-        mapCompact(this);
-      }
+      mapCompactSparse(this);
     }
     return true;
   }
