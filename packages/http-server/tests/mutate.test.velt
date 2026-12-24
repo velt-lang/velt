@@ -130,6 +130,14 @@ async function answer(port: number, bytes: u8[], cuts: usize[]): Promise<string>
   return all.replace(/Date: [^\r]*\r\n/g, "").replaceAll("HTTP/1.1 100 Continue\r\n\r\n", "");
 }
 
+/// Whether two connections got the same answers. A reset, which a server that closes before it read
+/// everything may cause, can take the last of them away from the client (Windows drops what it
+/// did not read yet): then as far as the shorter goes.
+function alike(a: string, b: string): bool {
+  const [x, y] = [a.replace("<reset>", ""), b.replace("<reset>", "")];
+  return x == y || (a != x && y.startsWith(x)) || (b != y && x.startsWith(y));
+}
+
 /// What arrives on `c` until its end.
 async function rest(c: TcpStream): Promise<string> {
   let all = "";
@@ -157,7 +165,7 @@ async function run(port: number) {
     cuts.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
     const whole = await answer(port, bytes, []);
     const pieces = await answer(port, bytes, cuts);
-    if (whole != pieces) {
+    if (!alike(whole, pieces)) {
       const text = JSON.stringify(Buffer.from(bytes).toString("latin1"));
       expect(`${text} cut at ${cuts}: ${pieces}`).toBe(whole);
     }
