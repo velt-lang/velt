@@ -20,6 +20,7 @@ import { endBody, sendBytes, sendText, writeHead } from "./outbound";
 import { H2Stream } from "./stream";
 import { streamError } from "./streams";
 import { openTunnel } from "./tunnel";
+import { taken } from "../unsent";
 
 /// How many bytes of a streamed body may wait to be sent before `piece` waits.
 const QUEUED: i64 = 65536;
@@ -38,6 +39,8 @@ export class H2Response extends HttpResponse implements BodySink {
   private done: bool = false;
   private streaming: bool = false;
   private noBody: bool = false;
+  /// The connection ended while this response waited for it to take what was written.
+  private lost: bool = false;
   /// The bytes a streamed body of known length still has to send (-1: not such a body).
   private left: i64 = -1;
   /// The WebSocket the handler accepted on this stream (websocket/failed.velt): it is closed
@@ -247,7 +250,7 @@ export class H2Response extends HttpResponse implements BodySink {
       this.s.source = null;
       await hold.end();
       const gone = e instanceof IoError && (e.code == "ECONNRESET" || e.code == "EPIPE");
-      if (!this.s.reset && !gone) {
+      if (!this.clientGone() && !gone) {
         console.error("request handler failed: the response body failed:", e);
         this.fail();
       }
@@ -293,7 +296,7 @@ export class H2Response extends HttpResponse implements BodySink {
 
   /** Whether the client reset the stream or went away (internal). */
   clientGone(): bool {
-    return this.s.reset;
+    return this.s.reset || this.lost;
   }
 
   /** Whether a response was started. */
@@ -366,7 +369,12 @@ export class H2Response extends HttpResponse implements BodySink {
     if (!c.inBatch) {
       const q = c.flush();
       if (q > QUEUED) {
-        await c.conn.drained(QUEUED as number);
+        try {
+          await taken(c.conn, QUEUED as number, c.opts.writeTimeout);
+        } catch (e) {
+          this.lost = true;
+          throw e;
+        }
       }
     }
     while (s.pending > QUEUED && !s.reset) {

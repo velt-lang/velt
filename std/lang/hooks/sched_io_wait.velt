@@ -92,8 +92,8 @@ export function waitFor(handle: u64, kind: u32, arg: u64, deadline: u64): usize 
  * close by another task before its first poll finds it on the source, so it waits for its bytes,
  * which the close still sends (sched_io_waiter.velt `wakeReady`).
  */
-export function waitLinked(s: usize, handle: u64, kind: u32, arg: u64): usize {
-  const f = waitFor(handle, kind, arg, 0);
+export function waitLinked(s: usize, handle: u64, kind: u32, arg: u64, deadline: u64 = 0): usize {
+  const f = waitFor(handle, kind, arg, deadline);
   link(f, s);
   return f;
 }
