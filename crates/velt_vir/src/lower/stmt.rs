@@ -7,7 +7,7 @@ use velt_sema::hir::{self, LocalId, TyKind};
 use super::drops::Carried;
 use super::operand::proj;
 use super::{cint, ice, unit, FnLower, LkMode, ScopeKind};
-use crate::vir::{BlockId, Const, Operand, Place, Proj, Rvalue, Terminator};
+use crate::vir::{BlockId, Const, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
 impl FnLower<'_, '_> {
     pub(super) fn block(&mut self, b: &hir::Block) {
@@ -62,7 +62,10 @@ impl FnLower<'_, '_> {
                 cond,
                 body,
                 step,
-            } => self.while_stmt(label, cond, body, step.as_ref()),
+            } => {
+                let cells = self.head_cells(s.span);
+                self.while_stmt(label, cond, (body, step.as_ref()), cells)
+            }
             S::ForOf {
                 label,
                 binding,
@@ -94,13 +97,20 @@ impl FnLower<'_, '_> {
                 self.emit_drops_from(depth + 1);
                 self.goto(cont);
             }
-            S::Block(b) => self.block(b),
+            S::Block(b) => {
+                let head = velt_sema::for_head::for_head(b);
+                let heads = self.for_heads.len();
+                self.for_heads.extend(head);
+                self.block(b);
+                self.for_heads.truncate(heads);
+            }
         }
     }
 
     fn let_stmt(&mut self, local: LocalId, init: Option<&hir::Expr>) {
         if let Some(e) = init {
             self.note_let_deref(local, e);
+            self.note_const_closure(local, e);
         }
         // In a `read` callback, a variable bound to what the caller's captured variable holds
         // (`const old = out`) and never given another value holds an object the caller made:
@@ -133,6 +143,13 @@ impl FnLower<'_, '_> {
         }
         if self.init_local(local) {
             self.declare_init_local(local, init);
+        }
+        if init.is_some_and(|e| self.let_held_source(local, e) || self.let_spread_source(local, e))
+        {
+            return;
+        }
+        if let Some(place) = init.and_then(|e| self.lent_read(local, e)) {
+            return self.lend(local, place);
         }
         if let Some(bare) = self.info[local.0 as usize].cursor {
             if let Some(e) = init {
@@ -352,7 +369,7 @@ impl FnLower<'_, '_> {
             // predicates on a type parameter"): `g(x)` still runs, and only the `else` does.
             self.push_scope(ScopeKind::Temps);
             let c = self.expr(test);
-            self.pop_scope();
+            let c = self.pop_temps(c, Ty::Bool);
             let fail = self.new_block();
             let join = self.new_block();
             self.branch(c, fail, join);
@@ -379,7 +396,7 @@ impl FnLower<'_, '_> {
         }
         self.push_scope(ScopeKind::Temps);
         let c = self.expr(cond);
-        self.pop_scope();
+        let c = self.pop_temps(c, Ty::Bool);
         let then_bb = self.new_block();
         let join = self.new_block();
         let else_bb = if els.is_some() {
@@ -403,13 +420,16 @@ impl FnLower<'_, '_> {
         &mut self,
         label: &Option<String>,
         cond: &hir::Expr,
-        body: &hir::Block,
-        step: Option<&hir::Expr>,
+        (body, step): (&hir::Block, Option<&hir::Expr>),
+        (cells, at_first): (Vec<LocalId>, bool),
     ) {
+        if at_first {
+            self.renew_cells(&cells);
+        }
         let first = self.loop_start();
         let cond_bb = self.new_block();
         let body_bb = self.new_block();
-        let step_bb = if step.is_some() {
+        let step_bb = if step.is_some() || !cells.is_empty() {
             self.new_block()
         } else {
             cond_bb
@@ -419,7 +439,7 @@ impl FnLower<'_, '_> {
         self.switch_to(cond_bb);
         self.push_scope(ScopeKind::Temps);
         let c = self.expr(cond);
-        self.pop_scope();
+        let c = self.pop_temps(c, Ty::Bool);
         self.branch(c, body_bb, exit);
         self.switch_to(body_bb);
         // The loop scope also covers `step`: sema's do-while encoding puts `if (!c) break;` into
@@ -431,9 +451,12 @@ impl FnLower<'_, '_> {
         });
         self.block(body);
         self.goto(step_bb);
-        if let Some(st) = step {
+        if step_bb != cond_bb {
             self.switch_to(step_bb);
-            self.expr_stmt(st);
+            self.renew_cells(&cells);
+            if let Some(st) = step {
+                self.expr_stmt(st);
+            }
             self.goto(cond_bb);
         }
         self.pop_scope();

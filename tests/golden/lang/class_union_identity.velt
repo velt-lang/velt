@@ -1,0 +1,30 @@
+// check: no leaks
+// `===` between a union of classes and a class they all extend (#6016): the object itself.
+class Base {
+  b = 1;
+}
+
+class Sub extends Base {
+  s = 2;
+}
+
+class Other extends Base {
+  o = 7;
+}
+
+const x: Base = new Sub();
+const y: Base = new Other();
+const u = x as (Sub | Other);
+console.log(u === x, x === u, u !== y, u == x, u != y);
+
+function same(a: Sub | Other | undefined, b: Base): boolean {
+  return a === b;
+}
+
+function sameOptions(a: Sub | Other | null, b: Base | undefined): boolean {
+  return b === a;
+}
+
+console.log(same(u, x), same(undefined, x), sameOptions(u, x), sameOptions(null, undefined));
+const all: Base[] = [x, y];
+console.log(all.map((e) => e === u), all.filter((e) => e !== u).length);

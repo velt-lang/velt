@@ -1,7 +1,6 @@
-//! `AnyTo` of an `any` to a string literal type (a key known per instantiation), checked by the
-//! string's content, and of an `any` holding a `Record<string, any>` to an object type: the
-//! object built from the record's entries (`{} as Pick<T, K>`, docs/internals/design/
-//! deferred-types.md "Values of deferred types in a generic body").
+//! `AnyTo` of an `any` holding a `Record<string, any>` to an object type: the object built from
+//! the record's entries (`{} as Pick<T, K>`, docs/internals/design/deferred-types.md "Values of
+//! deferred types in a generic body").
 
 use velt_sema::hir::{self, DynMemberKind, TyId, TyKind};
 
@@ -19,37 +18,6 @@ use crate::vir::{self, BinOp, Const, Operand, Place, Proj, Rvalue, Terminator, T
 pub(super) const FILL_DEPTH: u32 = 4;
 
 impl FnLower<'_, '_> {
-    /// The value of type `ty` the `any` at `p` (owned, consumed here) holds.
-    /// The string literal type `ty` (`"a"`, a key known per instantiation) the `any` at `p`
-    /// (owned, consumed here) holds: a string with that content (the box is released; the
-    /// value is zero-sized), else a `TypeError` naming it.
-    pub(super) fn any_unbox_str_literal(
-        &mut self,
-        p: &Place,
-        from: TyId,
-        ty: TyId,
-        lit: &str,
-    ) -> Operand {
-        let desc = Operand::Copy(proj(p, Proj::Field(1)));
-        let imp = self.cx.hir.any_impl().unwrap_or(0);
-        let str_ty = self.cx.str_ty();
-        let want = self.vtable_addr(VtableKey::Impl(imp, str_ty));
-        let is_str = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc, want));
-        let (test, ok, bad) = (self.new_block(), self.new_block(), self.new_block());
-        self.branch(is_str, test, bad);
-        self.switch_to(test);
-        let s = self.str_lit(lit);
-        let sa = self.operand_addr(s, Ty::Agg(crate::vir::STR_AGG));
-        let data = Operand::Copy(proj(p, Proj::Field(0)));
-        let eq = self.str_eq(data, sa);
-        self.branch(eq, ok, bad);
-        self.switch_to(bad);
-        self.any_type_error_owning(p, from, ty);
-        self.switch_to(ok);
-        self.drop_glue(p.clone(), from);
-        super::unit()
-    }
-
     /// The `Record<string, any>` type, if the program has the prelude's `Record`.
     pub(super) fn record_of_any(&mut self) -> Option<TyId> {
         let d = (0..self.cx.hir.all_defs().len() as u32)

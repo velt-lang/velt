@@ -11,7 +11,8 @@
 //! the arguments it is given (extra ones dropped, missing ones `undefined`), and converts the
 //! result to `T`'s. Lowering calls it when the value is a function of another type
 //! (`hir::Program::any_fn_views`); the closure is made at the conversion, so a call of the
-//! converted function costs one call through `any`.
+//! converted function costs one call through `any`. A result no `any` converts to: a function
+//! that differs from `T` in what it throws alone is called directly (`dynamic_same_fn`).
 
 use std::collections::hash_map::Entry;
 
@@ -57,15 +58,20 @@ const DEPTH: u32 = 8;
 impl FnCx<'_, '_> {
     /// Note the function types among the members of `exp`, the target of a conversion of a
     /// dynamic value (module docs): the fields of an object type, the elements of an array or
-    /// tuple, the members of a union or option. `exp` itself is converted here
-    /// (`dynamic_as_fn`).
+    /// tuple, the values of a record, the members of a union or option. `exp` itself is converted
+    /// here (`dynamic_as_fn`), unless it is a type parameter of the program's code, which may be a
+    /// function type where it is instantiated (#5708).
     pub(super) fn note_fn_views(&mut self, exp: TyId, span: Span) {
         self.cx.note_fn_views_in(exp, self.module, span);
+        let t = self.cx.ty.core(exp).unwrap_or(exp);
+        if matches!(self.cx.ty.kind(t), TyKind::Param(_)) && !self.cx.scopes[self.module].is_std {
+            self.cx.fn_views.generic.get_or_insert(self.module);
+        }
     }
 }
 
 impl Ctx<'_> {
-    fn note_fn_views_in(&mut self, exp: TyId, module: usize, span: Span) {
+    pub(crate) fn note_fn_views_in(&mut self, exp: TyId, module: usize, span: Span) {
         for t in self.fn_members(exp) {
             if self.has_type_params(t) {
                 self.fn_views.generic.get_or_insert(module);
@@ -96,7 +102,7 @@ impl Ctx<'_> {
 
     /// The function types a value of type `t` converts to one of when it is converted from
     /// `any`: `t` itself, or those among its members (`note_fn_views`).
-    pub(super) fn fn_types_in(&mut self, t: TyId) -> Vec<TyId> {
+    pub(crate) fn fn_types_in(&mut self, t: TyId) -> Vec<TyId> {
         let (mut out, mut seen) = (vec![], vec![]);
         let mut work = vec![(t, 0)];
         while let Some((t, depth)) = work.pop() {
@@ -122,6 +128,10 @@ impl Ctx<'_> {
                 }
                 TyKind::Array(x) | TyKind::Option(x, _) => vec![x],
                 TyKind::Tuple(xs) => xs,
+                // A record's values (`any as Record<string, F>`).
+                TyKind::Adt(d, args) if self.prelude_adt("Record") == Some(d) => {
+                    args.get(1).copied().into_iter().collect()
+                }
                 TyKind::Adt(d, args) => match &self.info[d.0 as usize] {
                     DefInfo::Adt(a) if a.kind != AdtKind::Class => {
                         // Not a constructor type's (`new () => T`): a class is no function that is
@@ -158,21 +168,44 @@ pub(crate) fn make_dynamic_impls(cx: &mut Ctx) {
     }
 }
 
+/// The function types of the program the conversion functions are made by.
+struct FnTypes {
+    /// Of the values the program widens (`crate::fn_hiding`).
+    widened: std::rc::Rc<[TyId]>,
+    /// Held as `any`, once a type needs them (`dynamic_same_fn`).
+    held: Option<Vec<TyId>>,
+}
+
 /// Make the conversion function of every function type noted (module docs), and of those the
 /// instantiations of generic targets give. Making one may note more (a result converted to an
 /// object type holding functions).
 fn make_fn_views(cx: &mut Ctx) {
     if let Some(module) = cx.fn_views.generic.take() {
         let mut keep = |cx: &mut Ctx, t: TyId| {
+            let own = cx.ty.core(t).unwrap_or(t);
             let fns = cx.fn_members(t);
-            fns.into_iter().any(|f| cx.has_type_params(f))
+            matches!(cx.ty.kind(own), TyKind::Param(_))
+                || fns.into_iter().any(|f| cx.has_type_params(f))
         };
         for t in crate::any_iface_sites::instantiated_targets(cx, &mut keep) {
             cx.note_fn_views_in(t, module, Span::DUMMY);
+            // What a type parameter is there.
+            let own = cx.ty.core(t).unwrap_or(t);
+            if matches!(cx.ty.kind(own), TyKind::FnPtr { .. }) {
+                cx.note_fn_view(own, module, Span::DUMMY);
+            }
         }
     }
+    let widened = match cx.fn_views.pending.is_empty() {
+        true => vec![],
+        false => cx.widened_fns(),
+    };
+    let mut fns = FnTypes {
+        widened: widened.into(),
+        held: None,
+    };
     while let Some((t, module, span)) = cx.fn_views.pending.pop() {
-        let made = make_view(cx, t, module, span);
+        let made = make_view(cx, t, (module, span), &mut fns);
         cx.fn_views.made.insert(t, made);
     }
 }
@@ -180,7 +213,12 @@ fn make_fn_views(cx: &mut Ctx) {
 /// The function `(f: any) => T` for the function or overload set type `t`: the closure calling `f` through
 /// `any`. `None` when there is no `any` or `t` has no such conversion (a result of a promise
 /// type, which no `any` holds).
-fn make_view(cx: &mut Ctx, t: TyId, module: usize, span: Span) -> Option<DefId> {
+fn make_view(
+    cx: &mut Ctx,
+    t: TyId,
+    (module, span): (usize, Span),
+    fns: &mut FnTypes,
+) -> Option<DefId> {
     let defs = cx.any?;
     let any = cx.ty.intern(TyKind::Dyn(defs.any, vec![]));
     let params = match cx.ty.kind(t) {
@@ -204,13 +242,21 @@ fn make_view(cx: &mut Ctx, t: TyId, module: usize, span: Span) -> Option<DefId> 
     let def = cx.alloc_def(span, DefInfo::Fn(Box::new(info)));
     let env = TyEnv::new(module, &[]);
     let mut g = FnCx::new(cx, module, env, Frame::new(FnKind::Free, Some(t)));
+    // A value widened later passes every argument on.
+    g.dyn_fn.widened = fns.widened.clone();
     g.fn_name = name.clone();
     g.body_def = Some(def);
     g.cx.checking.push(def);
     let f = g.new_local("f", any, false, span, LocalKind::Param);
     let held = g.mk(H::Local(f, UseMode::Move), any, span);
     let value = match params {
-        Some(n) => g.dynamic_as_fn(held, t, n).ok(),
+        Some(n) => match g.dynamic_as_fn(held, t, n) {
+            Ok(v) => Some(v),
+            Err(held) => {
+                let from = fns.held.get_or_insert_with(|| g.cx.fns_held_as_any());
+                g.dynamic_as_same_fn(held, t, n, from)
+            }
+        },
         None if g.cx.is_generic_fn(t) => g.dynamic_as_generic(held, t),
         None => g.dynamic_as_set(held, t),
     };

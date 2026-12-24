@@ -10,9 +10,9 @@ const TYPES: &str =
                      type E = F | D;\n";
 
 /// `n` functions with the same variable names, in each of the shapes: with an error that no guard
-/// solves beside one guard, with a guard each that an error asks for, and the same as arrows
-/// inside one call.
-fn shapes(n: usize) -> [(&'static str, String); 3] {
+/// solves beside one guard, with a guard each that an error asks for, the same as arrows inside
+/// one call, and arrows inside one call with a condition each by a guard that a constant holds.
+fn shapes(n: usize) -> [(&'static str, String); 4] {
     let each = |f: &dyn Fn(usize) -> String| (0..n).map(f).collect::<String>();
     let error = |i: usize| {
         format!("function f{i}(es: E[]): number {{ let t = 0; for (const e of es) {{ const n = e.title; t += n.length; }} return t; }}\n")
@@ -38,6 +38,13 @@ fn shapes(n: usize) -> [(&'static str, String); 3] {
             format!(
                 "{TYPES}function all(fs: ((es: E[]) => number)[]): number {{ return fs.length; }}\nfunction main() {{ console.log(all([\n{}])); }}\n",
                 each(&|_| format!("  (es: E[]): number => {body},\n"))
+            ),
+        ),
+        (
+            "conditions",
+            format!(
+                "{TYPES}const isF = (e: E): e is F => e.k === \"file\";\nfunction all(fs: ((e: E) => number)[]): number {{ return fs.length; }}\nfunction main() {{ console.log(all([\n{}])); }}\n",
+                each(&|_| "  (e: E): number => (isF(e) ? e.size + 1 : 0),\n".to_string())
             ),
         ),
     ]

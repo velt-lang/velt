@@ -126,6 +126,20 @@ fn destructured_parameters_and_types_from_defaults() {
 ",
     );
     round_trips(
+        "function k(s: string, n = s.length, { a = 1 } = {}) {}
+",
+    );
+    round_trips(
+        "const k = (a: number, b = a * 2, c = a + b) => a + b + c;
+",
+    );
+    round_trips(
+        "class D {
+  m(n = this.base) {}
+}
+",
+    );
+    round_trips(
         "const h = xs.map(([k, v]) => k + v);
 ",
     );
