@@ -82,7 +82,7 @@ fn sized(cx: &Ctx, types: &[(&str, u8)]) -> Vec<(DefId, u8)> {
     defs.collect()
 }
 
-/// velt/gpu's texture and sampler, when the program loads them.
+/// velt/gpu's textures and samplers, when the program loads them.
 pub(crate) fn handle_roles(cx: &Ctx) -> Vec<(DefId, Handle)> {
     let types = [
         (std_item!(gpu_texture_2d, "Texture2D"), Handle::Texture2d),
@@ -90,6 +90,25 @@ pub(crate) fn handle_roles(cx: &Ctx) -> Vec<(DefId, Handle)> {
         (
             std_item!(gpu_writable_texture_2d, "WritableTexture2D"),
             Handle::Writable2d,
+        ),
+        (
+            std_item!(gpu_depth_texture_2d, "DepthTexture2D"),
+            Handle::Depth2d,
+        ),
+        (
+            std_item!(
+                gpu_depth_texture_multisampled_2d,
+                "DepthTextureMultisampled2D"
+            ),
+            Handle::DepthSamples2d,
+        ),
+        (
+            std_item!(gpu_depth_texture_2d_array, "DepthTexture2DArray"),
+            Handle::Depth2dArray,
+        ),
+        (
+            std_item!(gpu_compare_sampler, "CompareSampler"),
+            Handle::CompareSampler,
         ),
     ];
     let defs = types.into_iter().filter_map(|(t, h)| match cx.std_def(t) {
