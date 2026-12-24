@@ -284,7 +284,8 @@ impl FnCx<'_, '_> {
         // A union local narrowed to one member is read as the union here, so that a view it may
         // hold is read through its getters (`union_view`).
         self.view_receiver = want != Want::BorrowMut && is_name(object);
-        let obj = self.receiver_expr(object);
+        let shared = self.shared_prop_object(object, prop, exp, want, span);
+        let obj = shared.unwrap_or_else(|| self.receiver_expr(object));
         self.view_receiver = false;
         let obj = self.record_present_member(obj, &prop.name);
         if want != Want::BorrowMut && self.is_method_value(obj.ty, &prop.name) {
