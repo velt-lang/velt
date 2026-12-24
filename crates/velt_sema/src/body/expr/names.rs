@@ -484,6 +484,11 @@ impl FnCx<'_, '_> {
                     .adt(d)
                     .is_some_and(|a| a.kind == hir::AdtKind::Class) =>
             {
+                if self.cx.prelude_adt("String") == Some(d) {
+                    if let Some(f) = self.conversion_value(id, exp) {
+                        return f;
+                    }
+                }
                 self.class_value(d, id, exp, want)
                     .unwrap_or_else(|| self.error_expr(span))
             }

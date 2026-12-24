@@ -21,6 +21,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// `{ code, env }`: a heap env goes through its transfer entry; a null env (no captures)
     /// or one without a transfer entry (a frame env, closure.rs) has nothing of its own to move.
     pub(super) fn transfer_closure(&mut self, place: &Place) {
+        self.keep_before_transfer(place);
         let envp = proj(place, Proj::Field(1));
         let (env, bit) = self.closure_env(place);
         let done = self.new_block();
@@ -593,18 +594,18 @@ pub(in crate::lower) fn callers_captures(cx: &Cx<'_>, def: DefId) -> Vec<u32> {
 /// the closures around `def` up to one), a `read` callback, through each `read` callback around
 /// it from code outside them?
 fn from_outside_reads(cx: &Cx<'_>, def: DefId, mut var: LocalId) -> bool {
-    let Some(&(Some(mut p), false)) = cx.closure_parents.get(&def) else {
+    let Some((Some(mut p), false)) = cx.closure_parent(def) else {
         return false;
     };
     // Through closures `def` is written in, inside the callback (`const mk = () => () => …`).
-    while let Some(&(Some(pp), false)) = cx.closure_parents.get(&p) {
+    while let Some((Some(pp), false)) = cx.closure_parent(p) {
         let Some(c) = cx.fn_def(p).captures.iter().find(|c| c.inner == var) else {
             return false;
         };
         (var, p) = (c.outer, pp);
     }
     let mut through = false;
-    while let Some(&(parent, true)) = cx.closure_parents.get(&p) {
+    while let Some((parent, true)) = cx.closure_parent(p) {
         let Some(c) = cx.fn_def(p).captures.iter().find(|c| c.inner == var) else {
             return false;
         };

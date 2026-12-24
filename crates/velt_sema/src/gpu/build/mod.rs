@@ -6,19 +6,29 @@
 mod call;
 mod constant;
 mod expr;
+mod loops;
 mod math;
 mod ops;
 mod own;
+mod pixels;
+mod shared;
 mod split;
 mod stmt;
+mod structs;
+mod textures;
+mod vectors;
+mod written;
 
 use rustc_hash::FxHashMap;
 use velt_common::{Diagnostic, Span};
 
-use super::ir::{self, Array, Buffer, ConstId, Expr, FuncId, Lit, Stmt, StmtKind, Ty, VarId};
+use super::ir::{
+    self, Array, Buffer, ConstId, Expr, FuncId, Handle, Lit, Stmt, StmtKind, StructId, Ty, VarId,
+};
 use crate::ctx::Ctx;
-use crate::defs::DefInfo;
 use crate::hir::{self, Def, DefId, FloatTy, IntTy, LitValue, LocalId, TyId, TyKind};
+
+pub(super) use structs::no_struct_result;
 
 /// An error was reported: what depends on it is skipped.
 #[derive(Clone, Copy, Debug)]
@@ -31,10 +41,14 @@ pub(crate) struct Root {
     pub def: DefId,
     pub func: FuncId,
     /// Split at its loop: the parameter for the number of the run, the name of the loop's variable
-    /// in Velt being the parameter's, and which parameter of `def` gives how many there are.
-    pub split: Option<(VarId, u32)>,
+    /// in Velt being the parameter's, for a loop over pixels the parameter for their row beside that
+    /// for their column, and which parameter of `def` gives how many there are.
+    pub split: Option<(VarId, Option<VarId>, u32)>,
     /// The elements for each run in the arrays that have some, by their place in `def`.
     pub per_run: FxHashMap<u32, u32>,
+    /// It reads a texture without a level, so it runs for pixels only, and these parameters have to
+    /// be the same for all of them ([`super::level`]).
+    pub pixel_only: Option<Vec<VarId>>,
 }
 
 /// A function on the way from the marked one to the code being checked.
@@ -43,8 +57,9 @@ struct Frame {
     name: String,
     /// The call in the frame before it.
     call: Span,
-    /// std's: its code is not the program's to read, so an error in it is told at the call.
-    is_std: bool,
+    /// std's, or made of a signature of a function with overloads: its code is not the program's to
+    /// read, so an error in it is told at the call.
+    told_at_call: bool,
 }
 
 /// A checked expression.
@@ -92,8 +107,23 @@ struct Body {
     at: Option<Span>,
     /// What each variable is: itself, or for `const k = i * 4`, that of `i`.
     lines: Vec<own::Line>,
+    /// The variables that are `row * width + column`.
+    grids: FxHashMap<VarId, own::Grid>,
+    /// The largest number each variable is where the code being checked stands, when it is a whole
+    /// one from 0 and that is known.
+    most: Vec<Option<u32>>,
+    /// The variables that loops count with.
+    counts: FxHashMap<LocalId, loops::Count>,
+    /// What sema keeps in a constant of its own around an operator of vectors, written where it is
+    /// read ([`vectors`]).
+    held: FxHashMap<LocalId, Val>,
+    /// The constants that hold a place in an array as a `number`, and whether a `u32` is always that
+    /// number.
+    places: FxHashMap<LocalId, bool>,
     touched: own::Touched,
     split: Option<split::Split>,
+    /// The constants that are the place of a pixel.
+    spots: FxHashMap<VarId, pixels::Spot>,
 }
 
 /// The most copies of one function: three arrays passed in any order down a chain of helpers make 6,
@@ -107,6 +137,8 @@ pub(crate) struct Builder<'c, 'm> {
     pub program: ir::Program,
     instances: FxHashMap<Key, R<FuncId>>,
     consts: FxHashMap<DefId, R<ConstId>>,
+    /// `None`: one that holds what no graphics card has.
+    structs: FxHashMap<TyId, Option<StructId>>,
     frames: Vec<Frame>,
     f: Body,
     touched: Vec<own::Touched>,
@@ -125,6 +157,7 @@ impl<'c, 'm> Builder<'c, 'm> {
             program: ir::Program::default(),
             instances: FxHashMap::default(),
             consts: FxHashMap::default(),
+            structs: FxHashMap::default(),
             frames: vec![],
             f: Body::default(),
             touched: vec![],
@@ -140,7 +173,7 @@ impl<'c, 'm> Builder<'c, 'm> {
             return None;
         };
         let params: Vec<TyId> = f.params.iter().map(|p| p.ty).collect();
-        let arrays = (0u32..).zip(&params).filter(|(_, t)| self.is_array(**t));
+        let arrays = (0u32..).zip(&params).filter(|(_, t)| self.is_bound(**t));
         let arrays = arrays
             .map(|(param, _)| Array::Buffer(Buffer { root: d, param }))
             .collect();
@@ -148,35 +181,60 @@ impl<'c, 'm> Builder<'c, 'm> {
         self.split = None;
         let func = self.instance((d, vec![], arrays), span).ok()?;
         let split = self.split.take();
+        self.no_bool_in_block(d, func).ok()?;
         // The number of the run is among the plain values, before or after them.
         let index = (self.cx.gpu.indices.iter()).find_map(|(f, k)| (*f == d).then_some(*k));
         let index = index.map(|k| {
             let before = params.iter().take(k as usize);
-            VarId(before.filter(|t| !self.is_array(**t)).count())
+            VarId(before.filter(|t| !self.is_bound(**t)).count())
         });
+        let frame = |s: &Self| Frame {
+            def: d,
+            name: s.program.funcs[func.0].name.clone(),
+            call: span,
+            told_at_call: false,
+        };
+        let runs = match (&split, index) {
+            (Some(_), _) => Some("in a loop whose turns are the runs"),
+            (None, Some(_)) => Some("in a function that numbers its runs with `@index`"),
+            (None, None) => None,
+        };
+        let root = frame(self);
+        let pixel_only = self.pixel_only(root, func, runs).ok()?;
         let per_run = match split.as_ref().map(|s| s.run).or(index) {
             Some(run) => {
-                let root = Frame {
-                    def: d,
-                    name: self.program.funcs[func.0].name.clone(),
-                    call: span,
-                    is_std: false,
-                };
+                let root = frame(self);
                 let name = split.as_ref().map(|s| s.name.clone());
-                self.own(root, func, run, name).ok()?
+                let row = split.as_ref().and_then(|s| s.row.as_ref()).map(|r| r.run);
+                self.own(root, func, (run, row), name).ok()?
             }
             None => FxHashMap::default(),
         };
         Some(Root {
             def: d,
             func,
-            split: split.map(|s| (s.run, s.count)),
+            split: split.map(|s| (s.run, s.row.map(|r| r.run), s.count)),
             per_run,
+            pixel_only,
         })
     }
 
     fn is_array(&self, t: TyId) -> bool {
         matches!(self.cx.ty.kind(t), TyKind::Array(_))
+    }
+
+    /// The texture or sampler of velt/gpu that `t` is.
+    fn handle(&self, t: TyId) -> Option<Handle> {
+        let TyKind::Adt(d, _) = self.cx.ty.kind(t) else {
+            return None;
+        };
+        (self.cx.gpu.handles.iter()).find_map(|(h, handle)| (h == d).then_some(*handle))
+    }
+
+    /// Is a parameter of type `t` a variable of the module there, which each function names: an
+    /// array, a texture or a sampler?
+    fn is_bound(&self, t: TyId) -> bool {
+        self.is_array(t) || self.handle(t).is_some()
     }
 
     /// The checked form of a function called at `call` with its type arguments and arrays.
@@ -189,10 +247,7 @@ impl<'c, 'm> Builder<'c, 'm> {
             Some(Def::Fn(f)) => f.clone(),
             _ => return Err(self.refuse("calls native code", call)),
         };
-        let is_std = match self.cx.info.get(d.0 as usize) {
-            Some(DefInfo::Fn(f)) => self.cx.modules.get(f.module).is_some_and(|m| m.is_std),
-            _ => false,
-        };
+        let told_at_call = self.called_std(d) || self.is_signature(d);
         if self.instances.keys().filter(|k| k.0 == d).count() >= MOST_COPIES {
             let does = format!(
                 "calls `{}` with more than {MOST_COPIES} combinations of arrays or types",
@@ -206,7 +261,7 @@ impl<'c, 'm> Builder<'c, 'm> {
             def: d,
             name: self.fn_name(d, &def.name),
             call,
-            is_std,
+            told_at_call,
         });
         let outer = std::mem::take(&mut self.f);
         self.f.type_args = type_args;
@@ -230,28 +285,31 @@ impl<'c, 'm> Builder<'c, 'm> {
         let mut arrays = arrays.iter().peekable();
         let mut bad = None;
         for p in &def.params {
-            let made = match (self.is_array(p.ty), arrays.next_if(|_| self.is_array(p.ty))) {
+            let made = match (self.is_bound(p.ty), arrays.next_if(|_| self.is_bound(p.ty))) {
                 (true, Some(a)) => self.array_param(p, *a),
                 (true, None) => Err(Reported),
                 (false, _) => self.value_param(p),
             };
             bad = bad.or(made.err());
         }
-        let run = self.is_split(def).then(|| self.run_param(def));
+        let pixels = self.is_split(def) && self.writes_texture(def);
+        let run = (self.is_split(def) && !pixels).then(|| self.run_param(def));
+        let pixels = pixels.then(|| self.pixel_params(def));
         let params = self.f.vars.len();
         let ret = match self.sub(def.ret) {
             t if matches!(self.cx.ty.kind(t), TyKind::Unit | TyKind::Never) => Ok(None),
             t => self.ty(t, "returns something that", def.span).map(Some),
         };
-        let body = match run {
-            Some(run) => self.split_body(def, run),
-            None => self.block(&def.body.block),
+        let body = match (run, pixels) {
+            (Some(run), _) => self.split_body(def, run),
+            (None, Some((x, y))) => self.pixels_body(def, x, y),
+            (None, None) => self.block(&def.body.block),
         };
         let (ret, body) = (ret?, body?);
         if let Some(bad) = bad {
             return Err(bad);
         }
-        if run.is_some() {
+        if run.is_some() || pixels.is_some() {
             self.split = self.f.split.take();
         }
         self.touched.push(std::mem::take(&mut self.f.touched));
@@ -268,6 +326,13 @@ impl<'c, 'm> Builder<'c, 'm> {
     }
 
     fn array_param(&mut self, p: &hir::Param, a: Array) -> R<()> {
+        if let Some(handle) = self.handle(p.ty) {
+            if let Array::Buffer(b) = a {
+                self.program.handles.insert(b, handle);
+            }
+            self.f.slots.insert(p.local, Slot::Array(a));
+            return Ok(());
+        }
         let elem = match self.cx.ty.kind(p.ty) {
             TyKind::Array(e) => *e,
             _ => p.ty,
@@ -284,7 +349,19 @@ impl<'c, 'm> Builder<'c, 'm> {
                 .with_note("a `bool` is a byte in Velt's memory and has no place in a buffer there: write `u32[]`, with 0 and 1");
             return Err(self.tell(d));
         }
-        self.ty(elem, "takes an array whose element", local.span)?;
+        let ty = self.ty(elem, "takes an array whose element", local.span)?;
+        if let Array::Buffer(b) = a {
+            if let Some(field) = self.bool_field(ty) {
+                let does = format!(
+                    "takes an array of `{}`, whose field `{field}` is a `bool`",
+                    self.cx.display(elem)
+                );
+                return Err(self.refuse_with(&does, local.span, |d| {
+                    d.with_note("a `bool` is a byte in Velt's memory and has no place in a buffer there: make it a `u32`, with 0 and 1")
+                }));
+            }
+            self.program.buffers.insert(b, ty);
+        }
         self.f.slots.insert(p.local, Slot::Array(a));
         Ok(())
     }
@@ -309,6 +386,7 @@ impl<'c, 'm> Builder<'c, 'm> {
         self.f.known.push(known.filter(|_| !mutable));
         let var = VarId(self.f.vars.len() - 1);
         self.f.lines.push(own::Line::of(var));
+        self.f.most.push(None);
         var
     }
 
@@ -333,7 +411,11 @@ impl<'c, 'm> Builder<'c, 'm> {
             TyKind::Float(FloatTy::F32) | TyKind::Literal(LitValue::Float(FloatTy::F32, _)) => {
                 Ty::F32
             }
-            _ => return None,
+            _ => {
+                return self
+                    .vector_ty(t)
+                    .or_else(|| self.struct_id(t).map(Ty::Struct))
+            }
         })
     }
 
@@ -348,7 +430,10 @@ impl<'c, 'm> Builder<'c, 'm> {
                     return Err(Reported);
                 }
                 let what = self.type_text(t);
-                Err(self.refuse(&format!("{does} {what}"), span))
+                let note = self.type_note(t);
+                Err(self.refuse_with(&format!("{does} {what}"), span, |d| {
+                    written::with_note(d, note)
+                }))
             }
         }
     }
@@ -389,7 +474,7 @@ impl<'c, 'm> Builder<'c, 'm> {
     /// Reports `d`, once, with the way from the marked function; in std's code it is kept for
     /// the call that led there.
     fn tell(&mut self, d: Diagnostic) -> Reported {
-        if self.frames.last().is_some_and(|f| f.is_std) {
+        if self.frames.last().is_some_and(|f| f.told_at_call) {
             self.in_std.get_or_insert(d.message);
             return Reported;
         }
@@ -448,10 +533,24 @@ impl<'c, 'm> Builder<'c, 'm> {
         match e {
             Expr::Lit(_) | Expr::Const(_) | Expr::Len(_) => true,
             Expr::Var(v) => !self.f.vars[v.0].mutable,
-            Expr::Unary(_, x) | Expr::Convert(_, x) | Expr::Bits(_, x) => self.stays(x),
+            Expr::Unary(_, x)
+            | Expr::Convert(_, x)
+            | Expr::Bits(_, x)
+            | Expr::Part(x, ..)
+            | Expr::Column(x, _)
+            | Expr::Load(_, x)
+            | Expr::Store(_, x) => self.stays(x),
             Expr::Binary(_, a, b) => self.stays(a) && self.stays(b),
+            Expr::Field(x, ..) => self.stays(x),
             Expr::Select(xs) => xs.iter().all(|x| self.stays(x)),
-            Expr::Builtin(_, xs) => xs.iter().all(|x| self.stays(x)),
+            // Nothing writes to a texture that is read.
+            Expr::Builtin(_, xs)
+            | Expr::Make(_, xs)
+            | Expr::Vec(_, xs)
+            | Expr::Ints(_, xs)
+            | Expr::Bools(_, xs)
+            | Expr::Texture(.., xs)
+            | Expr::Mat(_, xs) => xs.iter().all(|x| self.stays(x)),
             Expr::Elem(Array::Const(_), i) => self.stays(i),
             Expr::Elem(Array::Buffer(_), _) | Expr::Call(..) => false,
         }
@@ -472,19 +571,5 @@ fn way(frames: &[Frame]) -> String {
             names.push(format!("called from `{}`, marked `@gpu`", marked.name));
             names.join(", ")
         }
-    }
-}
-
-/// The type of `b`'s elements, which the check of the marked function found to be one of these.
-pub(in crate::gpu) fn buffer_ty(cx: &Ctx, b: Buffer) -> Ty {
-    let param = cx.fn_info(b.root).params.get(b.param as usize);
-    let elem = param.and_then(|p| match cx.ty.kind(p.ty) {
-        TyKind::Array(e) => Some(cx.ty.kind(*e)),
-        _ => None,
-    });
-    match elem {
-        Some(TyKind::Int(IntTy::I32)) => Ty::I32,
-        Some(TyKind::Float(FloatTy::F32)) => Ty::F32,
-        _ => Ty::U32,
     }
 }
