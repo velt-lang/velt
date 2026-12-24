@@ -75,18 +75,22 @@ pub(crate) struct Views {
 }
 
 impl Views {
-    /// What lowering makes views of.
-    pub(crate) fn into_program(mut self) -> hir::ObjectViews {
+    /// What lowering makes views of; `strings`: `Ctx::string_sites`.
+    pub(crate) fn into_program(mut self, strings: Vec<Span>) -> hir::ObjectViews {
         // Types that are one once lowered need no view.
         self.accepted.retain(|(s, t)| s != t);
         if self.accepted.is_empty() {
-            return hir::ObjectViews::default();
+            return hir::ObjectViews {
+                strings,
+                ..hir::ObjectViews::default()
+            };
         }
         self.casts.sort_unstable_by_key(|s| (s.file.0, s.lo, s.hi));
         hir::ObjectViews {
             pairs: self.accepted,
             casts: self.casts,
             getters: self.getters,
+            strings,
         }
     }
 

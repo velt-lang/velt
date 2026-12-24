@@ -29,6 +29,7 @@
 //! run on another type's layout). A program without typed proxies has no views: there `P` holds
 //! only its own layout, and the conversion stays checked by type.
 
+use velt_common::Span;
 use velt_sema::hir::{self, DefId, TyId, TyKind};
 
 use super::any::{TAG_FUNCTION, TAG_NULL, TAG_OBJECT};
@@ -55,7 +56,7 @@ impl super::Cx<'_> {
 
     /// Is the conversion of a value written at `span`, in the function being lowered, one of
     /// `Program::object_views`?
-    pub(super) fn view_site(&self, span: velt_common::Span) -> bool {
+    pub(super) fn view_site(&self, span: Span) -> bool {
         let views = &self.hir.object_views();
         !views.pairs.is_empty()
             && (views.casts.contains(&span)
@@ -146,6 +147,17 @@ impl FnLower<'_, '_> {
         self.assign(out.clone(), Rvalue::Use(tagged));
         self.goto(done);
         self.switch_to(no);
+    }
+
+    /// `any_unbox` of the value written at `span`, as `Program::object_views` says it converts.
+    pub(super) fn any_unbox_at(&mut self, p: &Place, from: TyId, ty: TyId, span: Span) -> Operand {
+        self.string_site = self.cx.hir.object_views().strings.contains(&span);
+        let v = match self.cx.view_site(span) {
+            true => self.any_unbox_view(p, from, ty),
+            false => self.any_unbox(p, from, ty),
+        };
+        self.string_site = false;
+        v
     }
 
     /// `any_unbox` at a conversion of `Program::object_views`, and of a field read through a view

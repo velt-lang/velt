@@ -650,6 +650,11 @@ struct FnLower<'c, 'h> {
     /// Converting the members of an object copied into another layout (`any_object_fill`): no
     /// value is a union of number literals' (`any_holds_literal_member`).
     copied_members: bool,
+    /// The conversion being made takes a string as an object with its `length`
+    /// (`ObjectViews::strings`), until `any_string_fill` asks.
+    string_site: bool,
+    /// The object `any_object_fill` makes is of a string.
+    string_fill: bool,
     /// The element of the innermost loop over a shared array its conversion may take
     /// (loop_element.rs).
     element: Option<loop_element::Element>,
