@@ -1,5 +1,5 @@
 // The type of what a timer function returns, in a program that starts no such timer: in a function
-// nothing calls, a class's field, a type alias and an option (#6742).
+// nothing calls, a class's field, a type alias, an option and a module variable (#6742, #6466).
 function stopIt(t: ReturnType<typeof setTimeout>): void {
   clearTimeout(t);
 }
@@ -34,4 +34,8 @@ class Debounced {
   }
 }
 
+let pending: ReturnType<typeof setTimeout> | undefined;
+clearTimeout(pending);
+let tick: ReturnType<typeof setInterval> | undefined;
+clearInterval(tick);
 console.log(stopEach([]), drop(undefined), new Debounced().cancel());
