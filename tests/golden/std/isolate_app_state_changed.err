@@ -1,0 +1,14 @@
+isolate_app_state_changed.velt:26:5: error: request handlers change `hits`, but each worker would have its own copy of it
+isolate_app_state_changed.velt:15:1: `hits` is declared here
+isolate_app_state_changed.velt:26:5: `hits` is assigned here, in code that runs on every worker
+isolate_app_state_changed.velt:25:16: the handler is installed on the workers here
+= note: Node keeps one copy for the whole process: a change made on one worker would not be seen on the others
+= note: help: keep one copy for the process, as Node does: list the file of `hits` in `workers.process` in package.velt (requests take turns on it)
+= note: help: or hold it in a value made for threads: `shared(new Mutex(...))` around what `hits` holds
+= note: help: or, if each worker may keep its own (a cache), list the file in `workers.perWorker` in package.velt
+isolate_app_state_changed.velt:27:5: error: request handlers change `store`, but each worker would have its own copy of it
+isolate_app_state_changed.velt:27:5: `store.add(…)` changes `store.items` here, in code that runs on every worker
+isolate_app_state_changed.velt:28:5: error: request handlers change `seen`, but each worker would have its own copy of it
+isolate_app_state_changed.velt:28:5: `seen.set(…)` changes `seen` here, in code that runs on every worker
+isolate_app_state_changed.velt:21:3: error: request handlers change `stats`, but each worker would have its own copy of it
+isolate_app_state_changed.velt:21:3: `stats.last` is written here, in code that runs on every worker

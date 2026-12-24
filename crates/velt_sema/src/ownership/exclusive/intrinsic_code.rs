@@ -150,6 +150,7 @@ pub(crate) fn runs_program_code(i: I) -> Code {
         | I::ArraySwapNested
         | I::Subarray
         | I::ParamOrdering
+        | I::WorkerInstall
         | I::Hash
         | I::HashBySecret
         | I::KeyEq
