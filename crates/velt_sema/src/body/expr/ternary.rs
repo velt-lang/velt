@@ -5,6 +5,7 @@ use velt_common::Span;
 use velt_syntax::ast;
 
 use super::ops::untyped;
+use super::promise_new::makes_promise;
 use super::widening_consts::plain_str;
 use crate::body::narrow::{nothing_word, only_nothings};
 use crate::body::{FnCx, Want};
@@ -366,6 +367,48 @@ impl FnCx<'_, '_> {
         Some(first.ty)
     }
 
+    /// What is expected of `e`, returned from an async function of result `ret`, where that is the
+    /// value or a promise of it: a promise made on the spot (`return new Promise((r) => …)`), and a
+    /// conditional with a promise in one branch and a value in another (`hit ? hit.value : load(k)`).
+    /// The promise rejects with what any of them does.
+    pub(super) fn value_or_promise(&mut self, e: &ast::Expr, ret: TyId) -> Option<TyId> {
+        if self.cx.dynamic(ret).is_some() || self.cx.ty.has_error(ret) {
+            return None;
+        }
+        let mut found = makes_promise(e);
+        let made = found;
+        let inner = super::object_builtins::strip_parens(e);
+        let asks = matches!(&inner.kind, ast::ExprKind::Cond { then, els, .. }
+            if may_be_promise(then) || may_be_promise(els));
+        let mut error = None;
+        // Each `new Promise(…)`: its type comes from here, its error from its site.
+        let mut sites = vec![];
+        let rest = without_new(e, &mut sites);
+        for at in sites {
+            let own = self.cx.promise_site(ret, at, self.module);
+            let own = self.cx.ty.promise_error(own);
+            error = self.cx.join_errors(error, own);
+        }
+        if let Some(ty) = asks.then(|| self.trial_type(&rest)).flatten() {
+            let core = self.cx.ty.core(ty).unwrap_or(ty);
+            let members = self.cx.union_members(core).unwrap_or_else(|| vec![core]);
+            let promises = (members.iter()).filter_map(|m| self.cx.ty.promise_error(*m));
+            let promises: Vec<TyId> = promises.collect();
+            if made || promises.len() < members.len() || core != ty {
+                found |= !promises.is_empty();
+                for own in promises {
+                    error = self.cx.join_errors(error, Some(own));
+                }
+            }
+        }
+        if !found {
+            return None;
+        }
+        let error = error.unwrap_or(self.cx.ty.never);
+        let promise = self.cx.ty.promise_rejecting(ret, error);
+        Some(self.cx.union_of(&[ret, promise], false, e.span))
+    }
+
     /// Common type of two branches (coercing one to the other, or both to `exp`), else their
     /// union, as in TypeScript (`qty ? qty : "none"` is a `number | string`).
     pub(crate) fn unify_branches(
@@ -487,5 +530,37 @@ pub(super) fn kept_arm(e: &ast::Expr, plain: bool) -> bool {
         _ if plain_str(e).is_some() => plain,
         ast::ExprKind::Cond { then, els, .. } => kept_arm(then, plain) && kept_arm(els, plain),
         _ => false,
+    }
+}
+
+/// May the branch `e` of a conditional be a promise: is it no literal, operation or `await`?
+fn may_be_promise(e: &ast::Expr) -> bool {
+    use ast::ExprKind as E;
+    match &super::object_builtins::strip_parens(e).kind {
+        E::Cond { then, els, .. } => may_be_promise(then) || may_be_promise(els),
+        E::Call { .. } | E::New { .. } | E::Ident(_) | E::Member { .. } | E::Index { .. } => true,
+        _ => false,
+    }
+}
+
+/// The returned `e` with `null` for each `new Promise(…)` it may give, whose places go to `sites`.
+fn without_new(e: &ast::Expr, sites: &mut Vec<Span>) -> ast::Expr {
+    use ast::ExprKind as E;
+    let inner = super::object_builtins::strip_parens(e);
+    let kind = match &inner.kind {
+        E::New { .. } if makes_promise(inner) => {
+            sites.push(inner.span);
+            E::Lit(ast::Lit::Null)
+        }
+        E::Cond { cond, then, els } => E::Cond {
+            cond: cond.clone(),
+            then: Box::new(without_new(then, sites)),
+            els: Box::new(without_new(els, sites)),
+        },
+        _ => return e.clone(),
+    };
+    ast::Expr {
+        kind,
+        ..inner.clone()
     }
 }

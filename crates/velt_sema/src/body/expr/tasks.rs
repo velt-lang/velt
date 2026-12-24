@@ -106,7 +106,8 @@ impl FnCx<'_, '_> {
     /// function takes one step and returns the awaited promise. A plain value of a union is
     /// returned at once, as `return 5` adds no steps in JS.
     pub(crate) fn async_returned(&mut self, e: &ast::Expr, ret: TyId) -> hir::Expr {
-        let h = self.expr(e, Some(ret), Want::Move);
+        let exp = self.value_or_promise(e, ret).unwrap_or(ret);
+        let h = self.expr(e, Some(exp), Want::Move);
         let span = h.span;
         // The promise is awaited after the enclosing `try` statements are left: what it
         // rejects with is thrown from the function, not into their `catch` blocks.

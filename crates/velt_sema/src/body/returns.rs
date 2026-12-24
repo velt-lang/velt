@@ -256,7 +256,11 @@ impl FnCx<'_, '_> {
         if self.f.truthy_any && ret == self.cx.ty.bool_ {
             return self.trap_answer(e, ret);
         }
-        if self.f.int_returns_number {
+        let adopts = self.f.is_async && self.f.yield_ty.is_none() && self.adopts_promise(ret);
+        // (An async callback's `return` takes a promise too.)
+        let int = self.f.int_returns_number
+            && (!adopts || self.trial_type(e).is_some_and(|t| self.cx.ty.is_int(t)));
+        if int {
             // Its own type first: `x.n != y.n ? y.n - x.n : -1` with `n: i64` is an `i64`.
             let h = self.expr(e, None, Want::Move);
             if self.cx.ty.is_int(h.ty) {
@@ -267,7 +271,7 @@ impl FnCx<'_, '_> {
         if let Some(h) = self.undefined_returned(e, ret) {
             return h;
         }
-        if self.f.is_async && self.f.yield_ty.is_none() && self.adopts_promise(ret) {
+        if adopts {
             return self.async_returned(e, ret);
         }
         // In an arrow asserted to a function type, TypeScript compares the result it infers
