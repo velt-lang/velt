@@ -38,6 +38,10 @@ pub(super) enum Said {
     File(u32),
     /// An implementation (`Program::impls`).
     Imp(u32),
+    /// What code names (keep/code.rs): an extern, a static, a debug type.
+    Extern(crate::vir::ExternId),
+    Static(crate::vir::StaticId),
+    Debug(crate::vir::DebugTyId),
     /// It has no text that holds in other programs: whoever asks is the program's own.
     Unsaid,
 }
@@ -311,6 +315,8 @@ pub struct AskedProgram {
     /// The functions of the passes before the last, which only find the counted types: what each
     /// asked and told there.
     pub earlier: Vec<Vec<FnAsked>>,
+    /// What the functions of every pass asked, for other programs (keep/).
+    pub book: super::keep::Book,
     /// The statics that are one per program and have other contents in another, by index: what
     /// each is, which code that names it means.
     pub statics: Vec<(u32, String)>,
@@ -370,6 +376,7 @@ impl super::Cx<'_> {
         AskedProgram {
             functions: self.said_by_functions(asked),
             earlier,
+            book: Default::default(),
             statics: self.static_roles(),
         }
     }
@@ -589,7 +596,7 @@ impl super::Cx<'_> {
                 let of = (i.iface, i.iface_args.as_slice(), i.ty).say();
                 return self.spell_said(&of, out);
             }
-            Said::Unsaid => {
+            Said::Unsaid | Said::Extern(_) | Said::Static(_) | Said::Debug(_) => {
                 out.push('?');
                 return false;
             }

@@ -152,12 +152,26 @@ impl Cx<'_> {
         let l = &mut self.aggs[a.0 as usize];
         l.align = l.align.max(n);
         l.size = l.size.next_multiple_of(l.align);
+        let l = l.clone();
+        self.agg_ids.retain(|_, id| *id != a);
+        if self.shelf.is_some() {
+            self.agg_ids.insert(agg_key(l), a);
+        }
     }
 
     /// Register a finished layout (async state structs compute their own, see async_fn/).
     pub(super) fn push_agg(&mut self, l: AggLayout) -> AggId {
+        let id = AggId(self.aggs.len() as u32);
+        // Kept code (reuse.rs) and what is lowered here name one layout alike.
+        if self.shelf.is_some() {
+            use std::collections::hash_map::Entry;
+            match self.agg_ids.entry(agg_key(l.clone())) {
+                Entry::Occupied(e) => return *e.get(),
+                Entry::Vacant(e) => e.insert(id),
+            };
+        }
         self.aggs.push(l);
-        AggId(self.aggs.len() as u32 - 1)
+        id
     }
 
     pub(super) fn array_agg(&mut self) -> AggId {
@@ -547,4 +561,11 @@ impl Cx<'_> {
         self.lay.envs.insert(key, a);
         a
     }
+}
+
+/// All of a layout, to find it by.
+pub(super) type AggKey = (String, u32, u32, Vec<(Ty, u32)>);
+
+pub(super) fn agg_key(l: AggLayout) -> AggKey {
+    (l.name, l.size, l.align, l.fields)
 }

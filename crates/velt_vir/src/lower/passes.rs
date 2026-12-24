@@ -137,6 +137,9 @@ pub(super) fn lower_program_kept<'h>(
     let mut seeded = false;
     // What each function of the passes so far asked and told (`LowerOptions::asked`).
     let mut asked_before = vec![];
+    let options = options_text(opts);
+    let mut book = keep::Writer::new(options.clone());
+    let reuse = std::env::var_os("VELT_REUSE").is_some();
     while counted_passes < MAX_PASSES {
         let pass = next_pass;
         next_pass += 1;
@@ -177,6 +180,9 @@ pub(super) fn lower_program_kept<'h>(
         if opts.asked.is_some() {
             record::start((cx.boxing.fields().into_iter()).chain(cx.facts.fields()));
         }
+        if let Some(book) = opts.asked_from.filter(|b| reuse && b.options == options) {
+            cx.open_shelf(book);
+        }
         cx.seed_functions();
         cx.drain(false);
         cx.build_iface_glues();
@@ -198,6 +204,7 @@ pub(super) fn lower_program_kept<'h>(
         if opts.asked.is_some() && (next != counted || cx.sketches()) {
             let asked = record::stop();
             keep::report(&mut cx, &asked);
+            cx.write_book(&asked, false, &mut book);
             asked_before.push(cx.said_by_functions(asked));
         }
         if next == counted && cx.sketches() {
@@ -210,6 +217,7 @@ pub(super) fn lower_program_kept<'h>(
         if next == counted {
             // The counted types are complete: this pass's functions are the program's, once
             // those left unversioned are versioned.
+            cx.fetch_code();
             cx.version_deferred();
         }
         if profile {
@@ -221,7 +229,10 @@ pub(super) fn lower_program_kept<'h>(
         }
         if profile {
             let n = cx.sketched;
-            eprintln!("velt-lower: pass {pass}: {n} functions built as their calls alone");
+            let r = cx.reused;
+            eprintln!(
+                "velt-lower: pass {pass}: {n} functions built as their calls alone, {r} not at all"
+            );
         }
         if let Some(mb) = lower_profile::peak_mb().filter(|_| profile) {
             eprintln!("velt-lower: peak {mb} MB after pass {pass}");
@@ -269,7 +280,10 @@ pub(super) fn lower_program_kept<'h>(
             if let Some(asked) = opts.asked {
                 let all = record::stop();
                 keep::report(&mut cx, &all);
-                *asked.borrow_mut() = cx.said(all, std::mem::take(&mut asked_before));
+                cx.write_book(&all, true, &mut book);
+                let mut said = cx.said(all, std::mem::take(&mut asked_before));
+                said.book = std::mem::take(&mut book).done();
+                *asked.borrow_mut() = said;
             }
             let mut diags = cx.nothing_clash_diagnostics();
             diags.extend(cx.too_large_diagnostics());
@@ -328,4 +342,37 @@ pub(super) fn lower_program_kept<'h>(
 /// cycle-capable types (`LowerOptions::debug_report`).
 fn debug_counted() -> bool {
     std::env::var_os("VELT_DEBUG_COUNTED").is_some()
+}
+
+/// What of `opts` a function's code may depend on.
+fn options_text(opts: &LowerOptions) -> String {
+    let LowerOptions {
+        source_map,
+        std_root: _,
+        cell_checks,
+        debug_info,
+        target,
+        shapes,
+        no_cpu_extensions,
+        counted_seed: _,
+        native_threads,
+        jit,
+        heap_hooks,
+        heap_checks,
+        cycle_sites: _,
+        debug_report: _,
+        asked: _,
+        asked_from: _,
+    } = opts;
+    let on = (
+        source_map.is_some(),
+        cell_checks,
+        debug_info,
+        shape::wanted(*shapes),
+        no_cpu_extensions,
+        jit,
+        heap_hooks,
+        heap_checks,
+    );
+    format!("{target:?} {on:?} {native_threads:?}")
 }

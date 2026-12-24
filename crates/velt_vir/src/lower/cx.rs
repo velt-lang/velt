@@ -94,7 +94,14 @@ pub(super) struct Cx<'h> {
     pub(super) may_sketch: bool,
     /// The functions built as their calls alone since then (`VELT_LOWER_PROFILE`).
     pub(super) sketched: usize,
-    /// Prints of types, definitions and layouts (keep/prints.rs).
+    /// Functions of another program that may stand for this one's (keep/), and how many did.
+    pub(super) shelf: Option<std::rc::Rc<super::keep::Shelf>>,
+    pub(super) reused: usize,
+    /// The layouts, to find one by, where there is a shelf.
+    pub(super) agg_ids: FxHashMap<super::layout::AggKey, vir::AggId>,
+    /// Those whose code is to be fetched from it, with their places there.
+    pub(super) fetch: Vec<(FuncId, u32)>,
+    /// Prints of types, definitions and layouts (keep/).
     pub(super) prints: super::keep::Prints,
     /// Record where the values of each type are made (boxing/cycles_sites.rs), for the cycle
     /// report of `VELT_DEBUG_COUNTED` and the `perf/cycle-capable` lint. The other facts the

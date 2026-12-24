@@ -58,6 +58,10 @@ impl<'h> Cx<'h> {
             facts_only: false,
             may_sketch: false,
             sketched: 0,
+            shelf: None,
+            reused: 0,
+            fetch: vec![],
+            agg_ids: FxHashMap::default(),
             prints: Default::default(),
             cycle_facts: false,
             deferred: FxHashMap::default(),
@@ -344,6 +348,11 @@ impl<'h> Cx<'h> {
         if self.funcs[fid.0 as usize].is_some() || !self.building.insert(fid) {
             return;
         }
+        if self.told_by_another(fid, work) {
+            self.building.remove(&fid);
+            self.reused += 1;
+            return;
+        }
         self.glue_slots.enter(fid);
         super::record::enter();
         if let Some(d) = work_def(work) {
@@ -496,7 +505,7 @@ impl<'h> Cx<'h> {
         self.lower_heap_hook(velt_common::std_hook!(heap_exit));
     }
 
-    fn lower_heap_hook(&mut self, name: &str) {
+    pub(super) fn lower_heap_hook(&mut self, name: &str) {
         let def = self.std_hook(name);
         if self.hir.unchecked().contains(&def) {
             ice(format_args!("std hook `{name}` left unchecked"))

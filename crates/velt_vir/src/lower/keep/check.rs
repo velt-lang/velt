@@ -77,7 +77,7 @@ impl Cx<'_> {
     /// what is wrong with them.
     fn check_book(&mut self, asked: &FxHashMap<FuncId, Asked>) -> (usize, Vec<String>) {
         let mut w = Writer::default();
-        self.write_book(asked, &mut w);
+        self.write_book(asked, false, &mut w);
         let Some(book) = Book::from_bytes(&w.done().to_bytes()).map(Rc::new) else {
             return (0, vec!["it can't be read back".into()]);
         };

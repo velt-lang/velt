@@ -33,6 +33,11 @@ impl FnLower<'_, '_> {
         Some(proj(&self.operand_place(addr, Ty::Ptr), Proj::Deref(vt)))
     }
 
+    /// The data of static atomic `d` (portable.rs).
+    pub(super) fn static_atomic_id(&mut self, d: hir::DefId) -> Option<StaticId> {
+        self.find_static_atomic(d)
+    }
+
     /// Is global `d` a static atomic?
     pub(super) fn is_static_atomic(&mut self, d: hir::DefId) -> bool {
         self.static_atomic_data(d).is_some()

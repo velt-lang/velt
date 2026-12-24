@@ -678,6 +678,31 @@ impl Cx<'_> {
             .push(velt_common::Diagnostic::error(message, at).with_note(note));
     }
 
+    /// Notes C declaration `def` as a call of it does (reuse.rs); `None` when another declaration
+    /// of its symbol has another signature, for the call to report.
+    pub(super) fn note_c_fn(&mut self, def: DefId) -> Option<()> {
+        let hir::Def::ExternFn(x) = self.hir.def(def) else {
+            return None;
+        };
+        let c = x.c.as_ref()?;
+        let (link, sig) = (base_symbol(&x.symbol), CSig::of(c));
+        if let Some(o) = self.c_symbols.get(link) {
+            return o.sig.same(&sig).then_some(());
+        }
+        let at = self
+            .locs
+            .as_ref()
+            .and_then(|m| m.loc(x.span).map(|l| m.describe(l)));
+        let decl = CDecl {
+            span: x.span,
+            at: at.unwrap_or_default(),
+            shown: shown_signature(&x.symbol, c),
+            sig,
+        };
+        self.c_symbols.insert(link.to_string(), decl);
+        Some(())
+    }
+
     /// The program declared `symbol` as a C function (c_call.rs) before the compiler's own call
     /// of it with another signature (`variadic` or not): [`Self::runtime_c_clash`], if so.
     pub(super) fn c_declared_clash(&mut self, symbol: &str, variadic: bool) -> bool {
