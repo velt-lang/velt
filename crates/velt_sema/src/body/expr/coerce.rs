@@ -19,6 +19,7 @@ impl FnCx<'_, '_> {
     /// Convert `h` to type `exp`, or report "mismatched types".
     pub fn coerce(&mut self, h: hir::Expr, exp: TyId) -> hir::Expr {
         self.literal_use_as(&h, exp);
+        self.seed_any_rejection(&h, exp);
         match self.try_coerce(h, exp) {
             Ok(h) => h,
             Err(h) => match self
@@ -519,6 +520,10 @@ impl FnCx<'_, '_> {
             let span = h.span;
             return Ok(self.mk(H::Upcast(Box::new(h)), exp, span));
         }
+        let h = match self.as_rejecting(h, exp) {
+            Ok(h) => return Ok(h),
+            Err(h) => h,
+        };
         if self.cx.class_of(exp).is_some() && self.cx.class_of(h.ty).is_some() {
             return self.upcast(h, exp).or_else(|h| self.widen_fresh(h, exp));
         }

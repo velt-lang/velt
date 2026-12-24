@@ -1,0 +1,7 @@
+// So does an entry of a record (#5849).
+const o: { r: Record<string, i32> } = { r: {} };
+const a: any = o;
+a.r = { k: 2, l: 3 };
+console.log(o.r["k"], o.r["l"]);
+a.r = { k: 2, l: 2.5 };
+console.log(o.r["l"]);

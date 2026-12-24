@@ -16,6 +16,7 @@ import {
   share,
 } from "velt/lang/intrinsics";
 import { arrayLength } from "velt/lang/hooks/array";
+import { ARRAY_ENTRY_AT } from "velt/lang/hooks/keys";
 import { checkRange, clampPosition, reverseRange } from "velt/lang/array/range";
 
 // Doc comments adapted from TypeScript's lib.*.d.ts (Apache-2.0, © Microsoft); see NOTICE.
@@ -268,8 +269,8 @@ extend<T> Array<T> {
   }
 
   /**
-   * `[index, element]` pairs (see header). JS returns an iterator; an array
-   * serves the same `for (const [i, x] of xs.entries())` loops.
+   * `[index, element]` pairs (see header). JS returns an iterator; here it is an array of them.
+   * A `for (const [i, x] of xs.entries())` loop makes none: it walks `xs` itself, as in JS.
    */
   entries(): [usize, T][] {
     const out: [usize, T][] = arrayWithCapacity(this.length);
@@ -277,6 +278,11 @@ extend<T> Array<T> {
       out.push([i, share(this[i])]);
     }
     return out;
+  }
+
+  /** The pair of `entries()` at `i`, which must be below the length: what a loop over them reads. */
+  [ARRAY_ENTRY_AT](i: usize): [usize, T] {
+    return [i, share(this[i])];
   }
 
   /**

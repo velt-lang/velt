@@ -24,6 +24,13 @@ extended CONNECT of RFC 8441 (the socket then runs on that one stream).
 On the server side the socket works once the handler has returned the `101`: a `send` before
 that is queued and goes out right after the response, in order, and a `receive` waits for it.
 
+The messages end (`receive` gives null, a `for await` loop is over) when the client closes the
+connection, when it breaks (the client reset it or vanished, or a TLS stream was cut off or damaged),
+and when a client's frame breaks the protocol, after it was answered with a close frame. None of them
+throws; `ws.closeCode` and `ws.closeReason` say why, as in JavaScript's `CloseEvent` (1006: it broke).
+Call `close()` after the loop all the same: it releases the connection and leaves its topics (one that
+broke has done both already, except over HTTP/2, where the end of the stream is all the socket sees).
+
 A handler that throws or panics after it accepted a WebSocket (`acceptWebSocket` in a
 `serveHttp` handler, `upgradeWebSocket` in a `serve` one) gets its socket closed with code 1011
 (internal error), after what it had queued, so the client is not left waiting on a connection
@@ -58,6 +65,44 @@ async function main() {
   await server.shutdown();
 }
 ```
+
+## Origin
+
+A browser opens a WebSocket to any site a page asks for, sends that site's cookies with the
+handshake, and does not apply the same-origin policy to it. A WebSocket that trusts the
+user's cookies alone lets any other web page act as that user (cross-site WebSocket
+hijacking). What the browser does send is the page's origin in an `Origin` header, which a
+page cannot change. `acceptWebSocket` and `upgradeWebSocket` do not check it, as the `ws`
+package (Node) and Bun don't: which origins may connect is the application's decision (Go's
+gorilla/websocket refuses another origin than the request's host by default). Check it in the
+handler before accepting:
+
+```ts ignore
+const ALLOWED = ["https://app.example"];
+
+// on a serveHttp server
+const origin = req.header("origin");
+if (origin != null && !ALLOWED.includes(origin)) {
+  res.status(403);
+  res.send("this origin may not open a WebSocket here");
+  return;
+}
+const ws = acceptWebSocket(req, res);
+
+// on a serve server
+const origin = req.headers.get("origin");
+if (origin != null && !ALLOWED.includes(origin)) {
+  return new Response("this origin may not open a WebSocket here", { status: 403 });
+}
+const up = upgradeWebSocket(req);
+```
+
+- Compare the whole origin: scheme, host and port (`https://app.example:8443` and
+  `http://app.example` are other origins). A page in a sandboxed frame or opened from a file
+  sends `Origin: null`; refuse it unless you mean to allow it.
+- The check protects users' browsers, not the server: a program that is not a browser sends any
+  `Origin` it likes, or none, so the check is no authentication. Above, a handshake with no
+  `Origin` is let through for such clients; refuse it too if only browsers should connect.
 
 ## Dead clients
 

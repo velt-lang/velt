@@ -1,0 +1,11 @@
+// So does an array written through a cast to a record, which kept the array in the cast alone (#5849).
+class O {
+  x: i32[] = [];
+}
+const o = new O();
+const a: any = o;
+const r = a as Record<string, any>;
+r["x"] = [1, 2];
+console.log(o.x.join());
+r["x"] = [2.5];
+console.log(o.x.join());

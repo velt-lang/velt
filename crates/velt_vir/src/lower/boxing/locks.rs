@@ -30,7 +30,7 @@ impl Cx<'_> {
         // mode tells the store's objects from a reader's own by their count word (the write
         // barrier, `LOCAL`), and the function value may write any of them, which sema cannot
         // see. Elsewhere sema rejects the writes, and only what is shared is counted.
-        next.read_indirect |= self.facts.read_indirect;
+        next.read_indirect |= self.facts.read_indirect.get();
         if next.read_indirect.get() {
             for &v in &values {
                 self.count_reached(next, v);

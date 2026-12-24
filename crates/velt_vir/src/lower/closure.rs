@@ -18,6 +18,7 @@ use velt_sema::hir::{self, DefId, FnDef, PassMode, TyId, TyKind};
 
 use super::cells::CellCheck;
 use super::operand::proj;
+use super::record::Say as _;
 use super::whole::Whole;
 use super::{cfunc, cint, FnLower, LInfo, LState, LkMode, ThunkKind, Work};
 use crate::vir::{BinOp, Function, Local, Operand, Place, Proj, Rvalue, Terminator, Ty};
@@ -180,6 +181,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         // A closure with a rest parameter: at an instance where it is a tuple, the closure's
         // code takes the tuple's elements, as its normalized function type does (`abi.rs`).
         if matches!(self.cx.raw_kind(ty), TyKind::FnPtr { rest: true, .. }) {
+            super::record::named("rest_closure", || def.say());
             self.cx.rest_closures.insert(def);
         }
         self.note_closure_made(def);
@@ -202,6 +204,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let callback = std::mem::take(&mut self.lock_callback);
         let read_callback = matches!(callback, Some((d, LkMode::Read)) if d == def);
         let parent = self.cx.cur_def;
+        super::record::named("closure_parent", || (def, parent, read_callback).say());
         self.cx.closure_parents.insert(def, (parent, read_callback));
         // A `read` callback plain code calls captures that code's variables only; one nested
         // in such a callback also those of the callbacks around it (leave_levels.rs). A
