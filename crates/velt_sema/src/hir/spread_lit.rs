@@ -21,6 +21,10 @@ pub struct SpreadLit {
     /// the new object takes those an object of it has (#5360). In an object made of another one
     /// (`copied`), that one. Empty in any other literal.
     pub kept: Vec<u32>,
+    /// Nothing between the reads of the sources and the end of the object (its fields' values, and
+    /// those set after it) runs code of the program: the kept keys may be looked for last, in one
+    /// test, as no write can come before it.
+    pub quiet: bool,
 }
 
 impl Expr {

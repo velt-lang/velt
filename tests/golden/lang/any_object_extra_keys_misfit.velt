@@ -25,3 +25,19 @@ for (const v of [5, "soon", 6, [1]] as any[]) {
   }
 }
 console.log(base);
+
+// Also into an optional field, which is set after the object is made.
+interface Partly {
+  timeout?: number;
+}
+
+for (const v of ["late" + 1, 4] as any[]) {
+  const opts: Opts = given(v);
+  const some: Partly = { timeout: 3 };
+  try {
+    const m: Partly = { ...some, ...opts };
+    console.log(m, m.timeout);
+  } catch (e) {
+    console.log(e instanceof TypeError, (e as Error).message, some);
+  }
+}
