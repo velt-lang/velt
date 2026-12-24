@@ -8,17 +8,29 @@
 
 import { CompressError } from "velt/compress/errors";
 import { DONE, Decoder, HUNGRY } from "velt/compress/brotli/decoder";
+import { DecompressOptions, maxOutput, tooLarge } from "velt/compress/max_output";
 import { arrayTruncate } from "velt/lang/intrinsics";
 
-/** One-shot: the whole decoded stream. Throws CompressError on invalid or truncated input. */
-export function brotliDecompress(input: u8[]): u8[] throws CompressError {
+/**
+ * One-shot: the whole decoded stream, of at most `options.maxOutputLength` bytes. Throws
+ * CompressError on invalid or truncated input, and on input that decodes to more.
+ */
+export function brotliDecompress(
+  input: u8[],
+  options: DecompressOptions = {},
+): u8[] throws CompressError {
+  const max = maxOutput(options);
   const d = new Decoder();
   const s = d.s;
   s.keepAll = true;
   s.br.append(input);
   s.br.finished = true;
-  // With all of the input there and no output limit, `run` ends the stream or throws.
-  if (d.run(0xffffffffffff) != DONE) {
+  // With all of the input there, `run` ends the stream, throws, or reaches the limit.
+  const end = d.run(max as usize + 1);
+  if (s.cur.outPos as i64 > max) {
+    throw tooLarge(options);
+  }
+  if (end != DONE) {
     panic("ICE: brotli: the decoder stopped before the end of the stream");
   }
   const out = s.out;

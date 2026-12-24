@@ -126,6 +126,11 @@ describe("a response", () => {
     ["a quoted extension left open", chunked(`2;a="\r\nok${END}`), "chunk size"],
     ["a status of four digits", "HTTP/1.1 2000 OK\r\nContent-Length: 0\r\n\r\n", "status code"],
     ["a control in an extension", chunked(`2;a\u0001\r\nok${END}`), "chunk size"],
+    [
+      "more than 16 KiB of extensions in all",
+      chunked(`${`1;${"e".repeat(1040)}\r\nx\r\n`.repeat(17)}0\r\n\r\n`),
+      "chunk extensions too large",
+    ],
     ["a bare LF after a chunk", chunked("2\r\nok\n0\r\n\r\n"), "chunk end"],
     ["a chunk longer than its size", chunked(`2\r\nokk${END}`), "chunk end"],
     ["a trailer without a colon", chunked("2\r\nok\r\n0\r\nab\r\n\r\n"), "trailer"],

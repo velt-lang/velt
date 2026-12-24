@@ -355,7 +355,20 @@ impl FnCx<'_, '_> {
             expr: Box::new(h),
             impl_index,
         };
-        self.mk(kind, any, span)
+        let made = self.mk(kind, any, span);
+        // The proxy may have traps: std compiles what runs them (std/lang/proxy/index.velt). A
+        // program with views alone has none, though its views are `Proxy` objects too.
+        let name = vec![self.str_lit("proxy", span)];
+        let note = self.intrinsic(hir::Intrinsic::NoteStdUse, name, self.cx.ty.unit, span);
+        let block = hir::Block {
+            stmts: vec![hir::Stmt {
+                kind: hir::StmtKind::Expr(note),
+                span,
+            }],
+            value: Some(Box::new(made)),
+            span,
+        };
+        self.mk(H::Block(block), any, span)
     }
 
     /// A call of the static method `name` of class `d`: `Reflect.*` in the program's own code

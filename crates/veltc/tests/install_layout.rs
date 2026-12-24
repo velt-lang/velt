@@ -355,9 +355,37 @@ fn cached_hosts(cache: &Path) -> usize {
     std::fs::read_dir(cache.join("generate-host")).map_or(0, |d| d.count())
 }
 
-/// A toolchain carries the host of std's JSON generators (`lib/generate-host/<target>`, written
-/// by `velt cache generator-host`): a first build using JSON runs it and builds no host of its
-/// own. Once a std file the host was built from is edited, the toolchain's host is not run and
+/// The generators std declares, as a shipped host's manifest lists them.
+fn std_generators() -> Vec<String> {
+    let mut declared = vec![];
+    let mut dirs = vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std")];
+    while let Some(dir) = dirs.pop() {
+        for path in (std::fs::read_dir(dir).unwrap().flatten()).map(|e| e.path()) {
+            if path.is_dir() {
+                dirs.push(path);
+                continue;
+            }
+            let name = path.to_string_lossy().into_owned();
+            if !name.ends_with(".velt") || name.ends_with(".test.velt") {
+                continue;
+            }
+            for line in std::fs::read_to_string(&path).unwrap().lines() {
+                let Some(rest) = line.strip_prefix("export declare generated(\"") else {
+                    continue;
+                };
+                let (module, rest) = rest.split_once("\") function ").unwrap();
+                let function = rest.split(['<', '(']).next().unwrap();
+                declared.push(format!("serves {module} {function}"));
+            }
+        }
+    }
+    declared.sort();
+    declared
+}
+
+/// A toolchain carries the host of all of std's generators (`lib/generate-host/<target>`, written
+/// by `velt cache generator-host`): a first build using JSON, or any other of them in any order,
+/// runs it and builds no host of its own; one with a generator of the program's builds that one. Once a std file the host was built from is edited, the toolchain's host is not run and
 /// the build cache builds a fresh one, with the same output.
 #[test]
 fn an_installed_toolchain_s_generator_host_is_run_until_std_changes() {
@@ -386,6 +414,37 @@ fn an_installed_toolchain_s_generator_host_is_run_until_std_changes() {
     assert_eq!(hosts.len(), 1, "{hosts:?}");
     let manifest = std::fs::read_to_string(hosts[0].join("manifest")).unwrap();
     assert!(!manifest.contains(&*prefix.to_string_lossy()), "{manifest}");
+    // A std module with new generators needs a use in `generate/shipped_probe.velt`.
+    let serves: Vec<&str> = (manifest.lines())
+        .filter(|l| l.starts_with("serves "))
+        .collect();
+    let declared = std_generators();
+    assert!(declared.len() >= 15, "{declared:?}");
+    assert_eq!(serves, declared);
+
+    // Deep equality, a replacer and `velt/db`, whose code asks for JSON's.
+    let probe = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/src/generate/shipped_probe.velt"
+    );
+    std::fs::copy(probe, work.join("all.velt")).unwrap();
+    let own = "import { InstanceRequest, Output } from \"velt/generate\";\n\
+         export function twice(req: InstanceRequest, out: Output): void { out.line(\"return x + x;\"); }\n";
+    std::fs::write(work.join("own_gen.velt"), own).unwrap();
+    std::fs::write(
+        work.join("own.velt"),
+        "declare generated(\"./own_gen\") function twice<T>(x: T): T;\n\
+         function main() { console.log(twice<i64>(2), JSON.stringify({ x: 1 })); }\n",
+    )
+    .unwrap();
+    for (file, built) in [("all.velt", 0), ("own.velt", 1)] {
+        let cache = tmp.path().join(format!("cache-{file}"));
+        let env = [("VELT_BUILD_CACHE", &*cache.to_string_lossy())];
+        let o = velt_with(&prefix, &work, &home, &["run", file], &env);
+        let err = String::from_utf8_lossy(&o.stderr).into_owned();
+        assert!(o.status.success(), "{file}: {err}");
+        assert_eq!(cached_hosts(&cache), built, "{file}: {err}");
+    }
 
     std::fs::write(
         work.join("a.velt"),
@@ -409,6 +468,43 @@ fn an_installed_toolchain_s_generator_host_is_run_until_std_changes() {
     let first = tmp.path().join("cache-1");
     run(&first);
     assert_eq!(cached_hosts(&first), 0, "the toolchain's host ran");
+
+    // One this machine can't start: no program, or one that ends at once (as the system's loader
+    // ends a program whose C library it doesn't have). Its hash is right, so it is tried; the
+    // program's own is built, and `-v` says why.
+    let exe = (std::fs::read_dir(&hosts[0]).unwrap().flatten())
+        .map(|e| e.path())
+        .find(|p| p.file_stem().is_some_and(|s| s == "host"))
+        .unwrap();
+    let whole = std::fs::read(&exe).unwrap();
+    let not_a_program = b"\x7fELF but no program".to_vec();
+    let ends_at_once = std::fs::read(env!("CARGO_BIN_EXE_velt")).unwrap();
+    for (i, bytes) in [not_a_program, ends_at_once].iter().enumerate() {
+        std::fs::write(&exe, bytes).unwrap();
+        let hash = |b: &[u8]| vpm::probe::content_hash(b);
+        let changed = manifest.replace(&hash(&whole), &hash(bytes));
+        assert_ne!(changed, manifest);
+        std::fs::write(hosts[0].join("manifest"), changed).unwrap();
+        let cache = tmp.path().join(format!("cache-start-{i}"));
+        let env = [("VELT_BUILD_CACHE", &*cache.to_string_lossy())];
+        let o = velt_with(&prefix, &work, &home, &["check", "-v", "a.velt"], &env);
+        let err = String::from_utf8_lossy(&o.stderr).into_owned();
+        assert!(o.status.success(), "{err}");
+        let said = "velt: the toolchain's generator host did not run, building one: ";
+        assert_eq!(err.matches(said).count(), 1, "{err}");
+        assert_eq!(cached_hosts(&cache), 1, "{err}");
+        // Nothing is said without `-v`.
+        let quiet = tmp.path().join(format!("cache-quiet-{i}"));
+        let env = [("VELT_BUILD_CACHE", &*quiet.to_string_lossy())];
+        let o = velt_with(&prefix, &work, &home, &["check", "a.velt"], &env);
+        let err = String::from_utf8_lossy(&o.stderr).into_owned();
+        assert!(
+            o.status.success() && !err.contains("generator host"),
+            "{err}"
+        );
+    }
+    std::fs::write(&exe, &whole).unwrap();
+    std::fs::write(hosts[0].join("manifest"), &manifest).unwrap();
 
     // A std file the host's build read, edited: the cache builds its own host.
     let rel = (manifest.lines())

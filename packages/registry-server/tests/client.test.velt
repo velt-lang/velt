@@ -98,6 +98,7 @@ describe("the package manager", () => {
       `refused the request`,
     );
     setEnv(TOKEN_VAR, token);
+    setEnv("VELT_REGISTRY", registry.url);
     const entry = await publish(dir, loc, new Map([[LINUX, bundle]]));
     expect(entry.native.size).toBe(1);
     expect(registry.owners("n")).toEqual(["alice"]);
@@ -117,6 +118,7 @@ describe("the package manager", () => {
     expect(await new RemoteRegistry(registry.url).revokeToken(token)).toBe("revoked");
     expect(await new RemoteRegistry(registry.url).revokeToken(token)).toBe("not-valid");
     removeEnv(TOKEN_VAR);
+    removeEnv("VELT_REGISTRY");
     registry.close();
   });
 });

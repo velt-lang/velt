@@ -18,7 +18,7 @@ impl<'m> Ctx<'m> {
         let scopes = (modules.iter())
             .map(|m| ModuleScope {
                 is_std: m.is_std,
-                is_library: m.is_std || m.is_dependency,
+                is_library: m.is_std || m.is_dependency(),
                 ..Default::default()
             })
             .collect::<Vec<_>>()
@@ -91,6 +91,7 @@ impl<'m> Ctx<'m> {
             any_generic_entries: FxHashMap::default(),
             key_order_seen: None,
             erase_twins: Default::default(),
+            without_readonly: Default::default(),
             readonly_widening: vec![],
             any_unknown_views: false,
             never_call_memo: FxHashMap::default(),

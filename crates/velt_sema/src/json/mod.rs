@@ -336,9 +336,11 @@ fn collect(cx: &mut Ctx) -> (Vec<(DefId, Uses)>, Converted) {
             _ => false,
         })
         .collect();
-    // Looks at values matter only for object copies and frozen objects (`object_copies`); most
-    // programs have neither. By units, std's count only where the program reaches them.
+    // Looks at values matter only for object copies, frozen objects (`object_copies`) and casts
+    // to a union of object types (`Views::looked`); most programs have none. By units, std's
+    // count only where the program reaches them.
     let looks = crate::object_copies::units_reached::copies_or_freezes(cx)
+        || !cx.object_impls.views.members.is_empty()
         || !cx.objects.frozen_defs.is_empty();
     let copies: Vec<(Span, TyId)> = cx
         .object_copies

@@ -189,17 +189,18 @@ describe("a native library", () => {
         const head = [`${method} /api/v1/${path} HTTP/1.1`, "Content-Length: 0"];
         const answer = await registry.raw(head);
         expect(`${path} ${answer.split(" ")[1]}`).toBe(`${path} 400`);
-        expect(answer).toContain("invalid package name, version or target");
+        // One whose version isn't one reads as another package's, `lib/one/native`.
+        expect(answer).toContain("invalid package name");
       }
     }
     registry.close();
   });
 
-  it("of a scoped package has the scope in its path", async () => {
+  it("of a package under a root has its whole name in the path", async () => {
     const { registry, alice } = await registryWithLib();
-    await registry.publish("@acme/z", "1.0.0", alice);
-    const answer = await registry.call("GET", `@acme/z/1.0.0/native/${LINUX}`);
-    expect(answer.text).toBe(`no ${LINUX} native library for \`@acme/z\` 1.0.0`);
+    await registry.publish("acme/net/z", "1.0.0", alice);
+    const answer = await registry.call("GET", `acme/net/z/1.0.0/native/${LINUX}`);
+    expect(answer.text).toBe(`no ${LINUX} native library for \`acme/net/z\` 1.0.0`);
     registry.close();
   });
 });

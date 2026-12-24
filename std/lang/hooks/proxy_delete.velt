@@ -10,19 +10,30 @@ import { proxyKey, proxyKeyText, symbolKeyName } from "velt/lang/proxy/keys";
 import { anyDeleteFault, anyDeleteMember, anyDeleteRefused } from "velt/lang/hooks/any_object";
 import { PROXY_DELETE, PROXY_DELETE_PROPERTY, PROXY_TARGET } from "velt/lang/hooks/keys";
 import { Reflect } from "velt/lang/proxy/reflect";
-import { arrayIndexKey } from "velt/lang/hooks/proxy";
-import { anyTrySet, noteStdUse } from "velt/lang/intrinsics";
+import { arrayIndex } from "velt/lang/hooks/record";
+import { anyTrySet, noteStdUse, stdUsed } from "velt/lang/intrinsics";
 import { cold } from "velt/lang/intrinsics/decorators";
+
+/** Is `o` an array and `key` the string or number of an index? */
+export function arrayIndexKey(o: any, key: any): boolean {
+  if (!Array.isArray(o)) {
+    return false;
+  }
+  if (typeof key === "number") {
+    return (arrayIndex(`${key as number}`) as number) >= 0;
+  }
+  return typeof key === "string" && (arrayIndex(key as string) as number) >= 0;
+}
 
 /**
  * `""` when the key is gone, else the message of Node's `TypeError`: a proxy's refusal
  * (`proxyDeleteRefused`), or one of the value itself (`anyDeleteRefused`).
  */
 export function anyDeleteCheckedProxy(o: any, k: any): string {
-  if (o instanceof Proxy) {
+  if (stdUsed("proxy") && o instanceof Proxy) {
     return o[PROXY_DELETE_PROPERTY](k) ? "" : proxyDeleteRefused(o, k);
   }
-  if (arrayIndexKey(o, k)) {
+  if (stdUsed("proxy") && arrayIndexKey(o, k)) {
     // An element, which an array method on a proxy may delete (velt/lang/proxy/array).
     return Reflect.deleteProperty(o, k) ? "" : anyDeleteRefused(o, k);
   }
@@ -35,11 +46,11 @@ export function anyDeleteCheckedProxy(o: any, k: any): string {
  * (`of #<Object>`).
  */
 export function proxyDeleteRefused(p: Proxy, k: any): string {
-  if (p.handlerOf().deleteProperty != null) {
+  if (stdUsed("proxy") && p.handlerOf().deleteProperty != null) {
     return `'deleteProperty' on proxy: trap returned falsish for property '${proxyKeyText(proxyKey(k))}'`;
   }
   const target = p[PROXY_TARGET]();
-  if (target instanceof Proxy) {
+  if (stdUsed("proxy") && target instanceof Proxy) {
     return proxyDeleteRefused(target, k);
   }
   return anyDeleteRefused(target, k);
@@ -51,10 +62,10 @@ export function proxyDeleteRefused(p: Proxy, k: any): string {
  * `TypeError` too, a runtime fault (`anyDeleteFault`).
  */
 export function anyDeleteProxy(o: any, k: any): boolean {
-  if (o instanceof Proxy) {
+  if (stdUsed("proxy") && o instanceof Proxy) {
     return o[PROXY_DELETE](k);
   }
-  if (arrayIndexKey(o, k)) {
+  if (stdUsed("proxy") && arrayIndexKey(o, k)) {
     // An element, which an array method on a proxy may delete (velt/lang/proxy/array).
     return Reflect.deleteProperty(o, k);
   }
@@ -67,11 +78,11 @@ export function anyDeleteProxy(o: any, k: any): boolean {
  * `TypeError` instead of stopping.
  */
 export function anyDeleteProxyOrThrow(o: any, k: any): boolean {
-  if (o instanceof Proxy) {
+  if (stdUsed("proxy") && o instanceof Proxy) {
     deleteOrThrow(o, k);
     return true;
   }
-  if (arrayIndexKey(o, k)) {
+  if (stdUsed("proxy") && arrayIndexKey(o, k)) {
     return Reflect.deleteProperty(o, k);
   }
   if (!anyDeleteMember(o, k)) {
@@ -121,14 +132,17 @@ export function proxySetRefused(p: any, k: any): string {
   noteStdUse("frozenTarget");
   if (p instanceof Proxy) {
     const key = proxyKeyText(proxyKey(k));
-    if (p.wroteFrozen()) {
-      return `'set' on proxy: trap returned truish for property '${key}' which exists in the proxy target as a non-configurable and non-writable data property with a different value`;
-    }
-    if (p.handlerOf().set != null) {
-      return `'set' on proxy: trap returned falsish for property '${key}'`;
-    }
-    if (p.handlerOf().defineProperty != null) {
-      return `'defineProperty' on proxy: trap returned falsish for property '${key}'`;
+    // A view has no traps.
+    if (stdUsed("proxy")) {
+      if (p.wroteFrozen()) {
+        return `'set' on proxy: trap returned truish for property '${key}' which exists in the proxy target as a non-configurable and non-writable data property with a different value`;
+      }
+      if (p.handlerOf().set != null) {
+        return `'set' on proxy: trap returned falsish for property '${key}'`;
+      }
+      if (p.handlerOf().defineProperty != null) {
+        return `'defineProperty' on proxy: trap returned falsish for property '${key}'`;
+      }
     }
     return proxySetRefused(p[PROXY_TARGET](), k);
   }

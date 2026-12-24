@@ -4,13 +4,15 @@
 import {
   archiveKey,
   IndexEntry,
+  isRoot,
   PackageChange,
   PackageIndex,
   PackageRecord,
   readPackageArchive,
   Refusal,
+  rootOf,
 } from "registry-core";
-import { removeSync, rmSync } from "velt/fs";
+import { mkdirSync, removeSync, rmSync } from "velt/fs";
 import { join } from "velt/path";
 import { INDEX_FILE, isDirectory, placeFiles, VpmError, writeAtomic } from "vpm";
 import { directoryTaken, README_FILE, readmeDir, versionDir } from "./layout";
@@ -63,7 +65,21 @@ function placeReadme(
 }
 
 /**
- * Applies `change` to the package `current` (null for a new one), with the files in `pending`. The
+ * Writes the owners of `name`, or with none, removes a list that is there: it is from a publish that
+ * didn't get as far as the index.
+ */
+function setOwners(root: string, name: string, owners: string[] | null): void throws Error {
+  if (owners == null) {
+    rmSync(join(join(root, name), OWNERS_FILE), { force: true });
+    return;
+  }
+  mkdirSync(join(root, name), { recursive: true });
+  writeOwners(root, name, owners);
+}
+
+/**
+ * Applies `change` to the package `current` (null for a new one), under a root that `rootIsFree` or
+ * claimed, with the files in `pending`. The
  * index is written last, so a package or version is there with its files and its owner, or not at
  * all. A change that fails leaves nothing of a new package or version.
  */
@@ -71,6 +87,7 @@ export function writePackage(
   root: string,
   change: PackageChange,
   current: PackageRecord | null,
+  rootIsFree: bool,
   pending: Map<string, u8[]>,
 ): void throws Error {
   const { name } = change;
@@ -88,31 +105,44 @@ export function writePackage(
       }
       placeReadme(root, name, entry, pending);
     }
-    const owners = change.owners;
-    if (owners != null) {
-      writeOwners(root, name, owners);
-    } else if (current == null) {
-      // Owners without a package are from a publish that didn't get as far as the index.
-      rmSync(join(join(root, name), OWNERS_FILE), { force: true });
+    if (rootIsFree) {
+      const claim = change.claim;
+      setOwners(root, rootOf(name), claim == null ? null : [claim.user]);
+    }
+    // A root's own package is owned by the root's owners.
+    if (!isRoot(name) && (change.owners != null || current == null)) {
+      setOwners(root, name, change.owners);
     }
     if (current == null || change.changed.length > 0) {
       writeIndex(root, index);
     }
   } catch (e) {
-    undo(root, name, current == null, placed);
+    undo(root, name, current == null, rootIsFree, placed);
     throw e;
   }
 }
 
-/** Removes what a failed change wrote: the directories `placed`, and what a new package had. */
-function undo(root: string, name: string, isNew: bool, placed: string[]): void {
+/**
+ * Removes what a failed change wrote: the directories `placed`, and what a new package had, with its
+ * root's when that `rootIsFree`.
+ */
+function undo(root: string, name: string, isNew: bool, rootIsFree: bool, placed: string[]): void {
   try {
     for (const dir of placed) {
       rmSync(dir, { recursive: true, force: true });
     }
-    if (isNew) {
+    if (isNew && !isRoot(name)) {
       rmSync(join(join(root, name), OWNERS_FILE), { force: true });
-      removeSync(join(root, name));
+    }
+    if (rootIsFree) {
+      rmSync(join(join(root, rootOf(name)), OWNERS_FILE), { force: true });
+    }
+    // The directories of the name that nothing else is in: the first that isn't empty ends it.
+    let dir = isNew ? name : "";
+    while (dir != "") {
+      removeSync(join(root, dir));
+      const slash = dir.lastIndexOf("/");
+      dir = slash < 0 ? "" : dir.slice(0, slash);
     }
   } catch (e) {
     // Nothing names what stays: the next publish of the version replaces it.
