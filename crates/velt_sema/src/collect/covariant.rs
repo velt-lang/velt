@@ -60,6 +60,9 @@ pub(super) enum Conv {
     /// `null` (or `undefined`) alone, or `void`, for nullable `whole`: the call, then `whole`'s
     /// nothing.
     Nothing(TyId),
+    /// A promise of a value that converts as it is stored (`promise_as`): the entry's promise
+    /// becomes one of its group's type once errors are known (`forwarders::widen_forwarded`).
+    Promise(TyId),
     /// To any other type, as a call's result converts to it: the entry is made with the result as
     /// it is, and `body::expr::converted_results` converts it once bodies are checked.
     Later(TyId),
@@ -74,6 +77,7 @@ impl Conv {
             | Conv::Wrap { whole: w, .. }
             | Conv::Payload { whole: w, .. }
             | Conv::Nothing(w)
+            | Conv::Promise(w)
             | Conv::Later(w) => w,
             Conv::Same => panic!("ICE: an equal result has no converting entry"),
         }
@@ -136,11 +140,11 @@ pub(super) fn conversion(cx: &mut Ctx, imp: Imp, want: TyId) -> Option<Conv> {
 }
 
 /// Can only the check of a call's result tell whether the method's converts to `want`
-/// (`Conv::Later`)? Not while either is still inferred or in error, for a promise (its errors
-/// are its own) or `this`, nor where nothing is returned for a value.
+/// (`Conv::Later`)? Not while either is still inferred or in error, for a promise (`promise_as`)
+/// or `this`, nor where nothing is returned for a value.
 pub(super) fn converts_later(cx: &mut Ctx, imp: Imp, want: TyId) -> bool {
     let f = cx.fn_info(imp.def);
-    if f.returns_this() || f.is_async || is_pending(cx, imp.def) {
+    if f.returns_this() || is_pending(cx, imp.def) {
         return false;
     }
     if !own_generics_fit(cx, imp) || throwing_generator(cx, imp.def) {
@@ -151,11 +155,7 @@ pub(super) fn converts_later(cx: &mut Ctx, imp: Imp, want: TyId) -> bool {
         let t = cx.ty.core(t).unwrap_or(t);
         cx.ty.promise_payload(t).is_some()
     };
-    !cx.ty.has_error(have)
-        && !cx.ty.has_error(want)
-        && have != cx.ty.unit
-        && !promise(cx, have)
-        && !promise(cx, want)
+    !cx.ty.has_error(have) && !cx.ty.has_error(want) && have != cx.ty.unit && !promise(cx, want)
 }
 
 /// Is `def` a generator whose values are written to throw? Its signature keeps the result with
@@ -170,6 +170,9 @@ fn throwing_generator(cx: &Ctx, def: DefId) -> bool {
 fn converts(cx: &mut Ctx, have: TyId, want: TyId) -> Option<Conv> {
     if cx.same_result(have, want) {
         return Some(Conv::Same);
+    }
+    if promise_as(cx, have, want).is_some() {
+        return Some(Conv::Promise(want));
     }
     match (cx.ty.kind(have).clone(), cx.ty.kind(want).clone()) {
         (TyKind::Dyn(from, fargs), TyKind::Dyn(to, targs))
@@ -226,6 +229,37 @@ fn converts(cx: &mut Ctx, have: TyId, want: TyId) -> Option<Conv> {
         (_, TyKind::Option(..)) => wrapped(cx, have, want),
         _ => None,
     }
+}
+
+/// Promise type `have` with the value type of promise type `want`, where the value of the one
+/// converts to that of the other as an error does to a wider error type (velt_vir
+/// `async_fn/widen.rs`): a class to a base class, to a union with it, to it or nothing.
+pub(super) fn promise_as(cx: &mut Ctx, have: TyId, want: TyId) -> Option<TyId> {
+    let (&TyKind::Promise(x, e), &TyKind::Promise(y, _)) = (cx.ty.kind(have), cx.ty.kind(want))
+    else {
+        return None;
+    };
+    let other = !cx.ty.has_error(x) && !cx.ty.has_error(y) && !cx.same_ty(x, y);
+    (other && settles_as(cx, x, y)).then(|| cx.ty.intern(TyKind::Promise(y, e)))
+}
+
+fn settles_as(cx: &mut Ctx, x: TyId, y: TyId) -> bool {
+    if cx.same_ty(x, y) {
+        return true;
+    }
+    if let TyKind::Option(yp, m) = *cx.ty.kind(y) {
+        if let TyKind::Option(xp, n) = *cx.ty.kind(x) {
+            return n == m && (xp == cx.ty.never || settles_as(cx, xp, yp));
+        }
+        return settles_as(cx, x, yp);
+    }
+    if let Some(ys) = cx.union_members(y) {
+        let xs = cx.union_members(x).unwrap_or_else(|| vec![x]);
+        return xs.iter().all(|&x| {
+            ys.iter().any(|&y| cx.same_ty(x, y)) || ys.iter().any(|&y| is_base(cx, x, y))
+        });
+    }
+    cx.class_of(y).is_some() && is_base(cx, x, y)
 }
 
 /// `have` converted to the payload of nullable `want` and wrapped (`Conv::Wrap`).
@@ -412,7 +446,7 @@ fn convert(
 ) -> hir::Expr {
     let span = value.span;
     let (kind, ty) = match conv {
-        Conv::Same | Conv::Later(_) => return value,
+        Conv::Same | Conv::Later(_) | Conv::Promise(_) => return value,
         Conv::Upcast(w) => (H::Upcast(Box::new(value)), *w),
         Conv::ToDyn { iface, want } => {
             pending.push((e, value.ty, *iface));
