@@ -8,7 +8,10 @@ import { BadRequest } from "./bad_request";
 import { Head } from "./head";
 
 const SLASH: u8 = 47;
+const COLON: u8 = 58;
 const QUESTION: u8 = 63;
+const BRACKET: u8 = 91;
+const BRACKET_END: u8 = 93;
 
 /**
  * Where the host in the target of `req` starts: past `http://` or `https://`, at the start for
@@ -54,11 +57,37 @@ export function authorityEnd(b: u8[], start: i64, end: i64): i64 {
   return i;
 }
 
-/** Whether the host `b[start..end)` ends in a port (`host:443`), as a CONNECT's must. */
+/**
+ * Whether `b[start..end)` is a host and a port up to 65535 (`host:443`, `[::1]:443`), as a CONNECT's
+ * target must be.
+ */
 export function hasPort(b: u8[], start: i64, end: i64): bool {
-  let i = end;
-  while (i > start && b[i - 1] >= 48 && b[i - 1] <= 57) {
-    i--;
+  let colon = end - 1;
+  while (colon > start && b[colon] != COLON) {
+    colon--;
   }
-  return i < end && i > start + 1 && b[i - 1] == 58;
+  if (colon <= start || colon + 1 == end) {
+    return false;
+  }
+  let port: i64 = 0;
+  for (let i = colon + 1; i < end; i++) {
+    const d = (b[i] as i64) - 48;
+    if (d < 0 || d > 9) {
+      return false;
+    }
+    port = port * 10 + d;
+    if (port > 65535) {
+      return false;
+    }
+  }
+  // Another colon is an IPv6 address's, in brackets.
+  if (b[start] == BRACKET) {
+    return b[colon - 1] == BRACKET_END;
+  }
+  for (let i = start; i < colon; i++) {
+    if (b[i] == COLON) {
+      return false;
+    }
+  }
+  return true;
 }

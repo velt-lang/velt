@@ -85,11 +85,12 @@ serves each connection; requests on one connection are answered in order.
   http://host/path`), whose host then counts instead of the `Host` header's, as RFC 9112 says;
   any other, and one with a `#`, gets 400.
   Two `Content-Length` headers, `Transfer-Encoding` with `Content-Length`, `Transfer-Encoding` in
-  HTTP/1.0, or codings that do not end in `chunked` get 400; another coding before `chunked`
+  HTTP/1.0, an empty `Transfer-Encoding`, or codings that do not end in `chunked` get 400; another coding before `chunked`
   (`gzip, chunked`) gets 501. A chunked body takes CR LF line ends only, nothing after a
-  chunk size but well-formed `;` extensions, and nothing but fields after the last
+  chunk size but well-formed `;` extensions without whitespace around `;` and `=`, and nothing but fields after the last
   chunk; one framed otherwise, or cut short, gets 400
-  (not logged) and the connection closes.
+  (not logged) and the connection closes. Extensions and trailers may take 16 KiB beyond two bytes
+  for each byte of data; more gets 413.
 - The handler runs once a request's head has arrived; a body it does not read is skipped before
   the connection's next request (one larger than `maxBodySize` closes the connection instead).
 - A connection that waits more than `idleTimeout` milliseconds (5000, Node's `keepAliveTimeout`)

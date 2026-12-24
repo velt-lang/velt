@@ -18,15 +18,6 @@ function visible(c: u8): bool {
   return c >= SP ? c != DEL : c == TAB;
 }
 
-/// The first byte of `b[from..to)` that is not a space or TAB, or `to`.
-function pastSpace(b: u8[], from: i64, to: i64): i64 {
-  let i = from;
-  while (i < to && (b[i] == SP || b[i] == TAB)) {
-    i++;
-  }
-  return i;
-}
-
 /// The end of the token at `b[from]` (`from` when there is none).
 function pastToken(b: u8[], from: i64, to: i64): i64 {
   let i = from;
@@ -56,23 +47,21 @@ function pastQuoted(b: u8[], from: i64, to: i64): i64 {
 }
 
 /// Whether `b[from..to)`, what follows a chunk's size, is nothing or extensions: `;name`,
-/// `;name=token` or `;name="quoted"`, whitespace only before a `;` and around a `=` and after a `;`
-/// (RFC 9112 §7.1.1). An empty value passes, as in Node.
+/// `;name=token` or `;name="quoted"`. Whitespace around `;` and `=`, which RFC 9112 §7.1.1 lets a
+/// recipient take, is refused and an empty value passes, as in Node.
 export function areExtensions(b: u8[], from: i64, to: i64): bool {
   let i = from;
   while (i < to) {
-    i = pastSpace(b, i, to);
-    if (i == to || b[i] != SEMICOLON) {
+    const name = i + 1;
+    if (b[i] != SEMICOLON) {
       return false;
     }
-    const name = pastSpace(b, i + 1, to);
     i = pastToken(b, name, to);
     if (i == name) {
       return false;
     }
-    const equals = pastSpace(b, i, to);
-    if (equals < to && b[equals] == EQUALS) {
-      const value = pastSpace(b, equals + 1, to);
+    if (i < to && b[i] == EQUALS) {
+      const value = i + 1;
       i = value < to && b[value] == QUOTE ? pastQuoted(b, value, to) : pastToken(b, value, to);
       if (i < 0) {
         return false;
