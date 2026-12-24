@@ -1,0 +1,114 @@
+// registry-core (internal): a package and a module of another may not have one path. When `acme` has
+// a module `auth` (`src/auth.velt`, or anything below `src/auth/`) and `acme/auth` is a package,
+// `acme/auth` names both, so whichever of the two is published second is refused. Each is held to
+// the version of the other that `velt add` picks (the newest that isn't yanked), so a package can
+// move a module out into one of its own: a version without the module first.
+
+import { ArchiveEntry } from "../archive";
+import { readPackageArchive } from "../package_archive";
+import { archiveKey } from "../stores/static_files";
+import { StoreError } from "../stores/store_error";
+import { Refusal } from "./refusal";
+import { RegistryStores } from "./registry_stores";
+
+const SRC = "src/";
+
+/**
+ * The paths, below a package's name, that the files in `entries` take: `auth` and `auth/session` for
+ * `src/auth/session.velt`, each with the first file that takes it.
+ */
+export function modulePaths(entries: ArchiveEntry[]): Map<string, string> {
+  const out: Map<string, string> = new Map();
+  for (const e of entries) {
+    if (!e.path.startsWith(SRC)) {
+      continue;
+    }
+    let at = SRC.length;
+    for (;;) {
+      const slash = e.path.indexOf("/", at);
+      // The file's own name counts up to its first dot (`auth.velt`, `auth.wasm.velt`).
+      const end = slash < 0 ? e.path.indexOf(".", at) : slash;
+      const path = e.path.slice(SRC.length, end < 0 ? e.path.length : end);
+      if (!out.has(path)) {
+        out.set(path, e.path);
+      }
+      if (slash < 0) {
+        break;
+      }
+      at = slash + 1;
+    }
+  }
+  return out;
+}
+
+/** The names `name` continues, the longest first: `acme/db` and `acme` for `acme/db/pg`. */
+function namesAbove(name: string): string[] {
+  const out: string[] = [];
+  let at = name.lastIndexOf("/");
+  while (at > 0) {
+    out.push(name.slice(0, at));
+    at = name.slice(0, at).lastIndexOf("/");
+  }
+  return out;
+}
+
+function clash(name: string, outer: string, inner: string, file: string): Refusal {
+  const other = name == outer ? inner : outer;
+  return new Refusal(
+    409,
+    `cannot publish \`${name}\`: \`${inner}\` would be both a package and a module of \`${outer}\` (\`${file}\`); the registry has \`${other}\``,
+  );
+}
+
+/** The clash check of one publish; what it read of other packages stays for its next try. */
+export class ClashCheck {
+  private stores: RegistryStores;
+  private name: string;
+  private modules: Map<string, string>;
+  // The module paths of the archives read, by checksum.
+  private read: Map<string, Map<string, string>> = new Map();
+
+  /** For the version of `name` whose files are `entries`. */
+  constructor(stores: RegistryStores, name: string, entries: ArchiveEntry[]) {
+    this.stores = stores;
+    this.name = name;
+    this.modules = modulePaths(entries);
+  }
+
+  // The module paths of the archive with the checksum `sum`, a version of `name`.
+  private async modulesOf(name: string, sum: string): Promise<Map<string, string>> {
+    const known = this.read.get(sum);
+    if (known != null) {
+      return known;
+    }
+    const bytes = await this.stores.blobs.get(archiveKey(sum));
+    if (bytes == null) {
+      throw new StoreError(`the archive of \`${name}\` is missing from the registry's store`);
+    }
+    const found = modulePaths(readPackageArchive(bytes));
+    this.read.set(sum, found);
+    return found;
+  }
+
+  /** Throws the 409 when a package the registry has and this version would share a path. */
+  async run(): Promise<void> {
+    const { db } = this.stores;
+    for (const outer of namesAbove(this.name)) {
+      const newest = (await db.record(outer))?.index.newest() ?? null;
+      if (newest == null) {
+        continue;
+      }
+      const modules = await this.modulesOf(outer, newest.checksum);
+      const file = modules.get(this.name.slice(outer.length + 1));
+      if (file != null) {
+        throw clash(this.name, outer, this.name, file);
+      }
+    }
+    for (const inner of await db.namesUnder(this.name)) {
+      const file = this.modules.get(inner.slice(this.name.length + 1));
+      if (file != null && ((await db.record(inner))?.index.newest() ?? null) != null) {
+        throw clash(this.name, this.name, inner, file);
+      }
+    }
+  }
+}

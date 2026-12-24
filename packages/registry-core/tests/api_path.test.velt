@@ -41,10 +41,15 @@ describe("a package's name in a path", () => {
   it("leaves other paths and npm's scopes as they were", () => {
     expect(read("GET", "search")).toBe("search");
     expect(read("POST", "login/device/token")).toBe("login | device token");
-    expect(read("GET", "scopes/acme/owners")).toBe("scopes | acme owners");
+    expect(read("GET", "scopes/acme/owners")).toBe("scopes/acme | owners");
     expect(read("GET", "scopes/index")).toBe("scopes | index");
     expect(read("GET", "@acme/1st/index")).toBe("@acme/1st | index");
+  });
+
+  it("ends before a last part that is no version, where one belongs", () => {
     expect(read("GET", "json/latest")).toBe("json | latest");
+    expect(read("GET", "acme/auth/latest")).toBe("acme/auth | latest");
+    expect(read("PUT", "acme/net/http/one")).toBe("acme/net/http | one");
   });
 });
 
@@ -72,14 +77,6 @@ describe("a registry with slashed names", () => {
       expect((await r.call("GET", path)).status).toBe(path == "acme/../index" ? 404 : 400);
     }
     expect((await r.call("GET", "acme/latest")).status).toBe(400);
-  });
-
-  it("takes no new one from a user, who can't own its root yet", async () => {
-    const r = new TestRegistry();
-    const alice = r.user("alice");
-    const answer = await r.publish("acme/auth", "1.0.0", alice);
-    expect(answer.status).toBe(403);
-    expect(answer.text).toContain("doesn't take names with a `/`");
-    expect((await r.publish("acme", "1.0.0", alice)).status).toBe(201);
+    expect((await r.call("GET", "acme/auth/latest")).status).toBe(400);
   });
 });
