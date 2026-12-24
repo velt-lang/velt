@@ -156,10 +156,9 @@ fn classes_in(cx: &Ctx, mut todo: Vec<TyId>) -> (Vec<DefId>, bool) {
                 dynamic |= cx.dynamic(t).is_some();
                 continue;
             }
-            TyKind::FnPtr { .. }
-            | TyKind::Closure(_)
-            | TyKind::Promise(..)
-            | TyKind::Shared(_) => continue,
+            TyKind::FnPtr { .. } | TyKind::Closure(_) | TyKind::Promise(..) | TyKind::Shared(_) => {
+                continue
+            }
             TyKind::Adt(c, _) if parts.insert(*c) => match cx.adt(*c) {
                 Some(b) if b.kind == AdtKind::Class => out.push(*c),
                 Some(_) if keeps_source(cx, *c) => out.push(*c),

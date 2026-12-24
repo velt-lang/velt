@@ -222,8 +222,8 @@ impl Cx<'_> {
         // The weak slot of every `any` table when `object` is a weak key, or when a cycle collection
         // looks into dynamic values (weak_object.rs).
         let weak = match key {
-            VtableKey::Impl(index, ty) if self.is_any_impl(index)
-                && (self.weak_object() || self.traces_any()) =>
+            VtableKey::Impl(index, ty)
+                if self.is_any_impl(index) && (self.weak_object() || self.traces_any()) =>
             {
                 Some(self.weak_slot(ty))
             }
