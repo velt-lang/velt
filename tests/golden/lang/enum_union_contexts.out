@@ -1,0 +1,15 @@
+T N ?zzz L H ?7 ?1.5 ?NaN
+false true false true
+false true -1
+1 false true
+text 2 true true
+true 3 3 3 0.5 true true
+true false
+true true 4 false
+true 3
+true TEXT string
+false NUM string
+1 2 text,num
+true false a,text a|text|num
+true 5
+true false num

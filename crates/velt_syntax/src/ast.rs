@@ -27,8 +27,9 @@ pub struct NodeId(pub u32);
 pub use crate::ast_names::{
     is_method_this, COMPUTED_KEY_FN, IMPORT_META, IMPORT_META_CLASS, IMPORT_META_FIELDS,
     IMPORT_META_MODULE, METHOD_THIS, NATIVE_CALL_FN, NATIVE_CALL_MODULE, OBJECT_GET_FN,
-    OBJECT_SET_FN, SUPPRESSED_ERROR_CLASS, SUPPRESSED_ERROR_MODULE, SYMBOL_ASYNC_DISPOSE,
-    SYMBOL_ASYNC_ITERATOR, SYMBOL_DISPOSE, SYMBOL_ITERATOR, TC39_NOT_SUPPORTED,
+    OBJECT_SET_FN, RUN_TIME_ACCESSOR, RUN_TIME_ACCESSOR_NOTE, SUPPRESSED_ERROR_CLASS,
+    SUPPRESSED_ERROR_MODULE, SYMBOL_ASYNC_DISPOSE, SYMBOL_ASYNC_ITERATOR, SYMBOL_DISPOSE,
+    SYMBOL_ITERATOR, TC39_NOT_SUPPORTED,
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -328,6 +329,8 @@ pub enum TypeExprKind {
     /// `typeof x`, `typeof ns.f`, `typeof obj.field` (a type query: the type of a value).
     /// `Query(vec![])` is the placeholder for a query the parser already reported (`typeof
     /// import("m")`, `typeof f<T>`); sema resolves it to the error type without a diagnostic.
+    /// As the type of a class field, at the place of its initializer: the field is written
+    /// without a type and has the one the initializer is checked to have (`x = f();`).
     Query(Vec<Ident>),
     /// `keyof T`: the union of `T`'s keys.
     KeyOf(Box<TypeExpr>),

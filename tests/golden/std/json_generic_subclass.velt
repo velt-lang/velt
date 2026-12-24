@@ -1,0 +1,137 @@
+// `JSON.stringify` of an object held as its base class writes the object's own class, also when that
+// is a generic one whose type arguments the base doesn't give (#5725): its fields, its `toJSON`, a
+// class below or above it in the chain, in arrays, records and unions, with an indent and with a
+// replacer. The Node twin is json_generic_subclass.mjs.
+class B {
+  k = 1;
+}
+
+class G<T> extends B {
+  v: T;
+  constructor(v: T) {
+    super();
+    this.v = v;
+  }
+}
+
+const b: B = new G<number>(2);
+console.log(JSON.stringify(b));
+const bs: B[] = [new B(), new G<string>("s"), b];
+console.log(JSON.stringify(bs), JSON.stringify({ b, r: { x: b } as Record<string, B> }));
+console.log(JSON.stringify(b, null, 1));
+
+class Own<T> extends B {
+  v: T;
+  constructor(v: T) {
+    super();
+    this.v = v;
+  }
+  toJSON(key: string): string {
+    return `own ${key}`;
+  }
+}
+
+const own: B = new Own<boolean>(true);
+console.log(JSON.stringify(own), JSON.stringify([own, b]), JSON.stringify({ own }));
+
+// Between and below: a class that isn't generic under a generic one, a generic one under one that
+// isn't, and one whose parameters the base gives.
+class H extends G<string> {
+  h = "h";
+}
+
+class Mid extends B {
+  mid = true;
+}
+
+class Low<T, U> extends Mid {
+  pair: [T, U];
+  constructor(t: T, u: U) {
+    super();
+    this.pair = [t, u];
+  }
+}
+
+const low: Mid = new Low<number, string>(1, "u");
+const all: B[] = [new H("s"), new Mid(), low, new G<B>(low), new G<B[]>([b, own])];
+console.log(JSON.stringify(all), JSON.stringify(low));
+
+class A<T> {
+  a: T;
+  constructor(a: T) {
+    this.a = a;
+  }
+}
+
+class Same<T> extends A<T> {
+  same = 1;
+}
+
+class More<T, U> extends A<T> {
+  more: U;
+  constructor(a: T, more: U) {
+    super(a);
+    this.more = more;
+  }
+}
+
+const as: A<number>[] = [new A(1), new Same(2), new More<number, string>(3, "m")];
+console.log(JSON.stringify(as));
+const u: B | string = new G<null>(null);
+const o: { b?: B; n: B | null } = { b: new G([1, 2]), n: new G({ x: 1 }) };
+console.log(JSON.stringify(u), JSON.stringify(o));
+
+// What a `toJSON` returned, and a class that holds one of itself.
+class Box {
+  toJSON(): B {
+    return new G<string>("in");
+  }
+}
+
+console.log(JSON.stringify(new Box()), JSON.stringify([new Box()]));
+
+class Node2 {
+  next: Node2 | null = null;
+}
+
+class Named<T> extends Node2 {
+  name: T;
+  constructor(name: T) {
+    super();
+    this.name = name;
+  }
+}
+
+const first: Node2 = new Named("first");
+first.next = new Named(2);
+console.log(JSON.stringify(first));
+first.next.next = first;
+try {
+  console.log(JSON.stringify(first));
+} catch (e) {
+  console.log(e instanceof TypeError);
+}
+
+class Tagged<T> extends Map<string, number> {
+  tag: T;
+  constructor(tag: T) {
+    super();
+    this.tag = tag;
+  }
+}
+
+const m: Map<string, number> = new Tagged<string>("t");
+console.log(JSON.stringify(m), JSON.stringify([m, new Map([["a", 1]])]));
+
+const keys: string[] = [];
+const text = JSON.stringify(bs, (k: string, x: any): any => {
+  keys.push(k);
+  return typeof x === "number" ? x + 1 : x;
+});
+console.log(text, keys.join());
+console.log(
+  JSON.stringify([b, own], (k, x: JsonValue) => (k === "v" ? JsonValue.of(9) : x)),
+  JSON.stringify(all, ["k", "v", "h"]),
+);
+const any1: any = { b, own };
+console.log(JSON.stringify(any1));

@@ -215,7 +215,15 @@ impl FnLower<'_, '_> {
     fn append_keeping_old(&mut self, place: &hir::Expr, rest: &[Part], ty: TyId) -> Operand {
         let pin = match place.kind {
             hir::ExprKind::Local(..) => None,
-            _ => self.pin_target(place, &VecDeque::new(), later_parts(rest)),
+            _ => {
+                let texts: Vec<_> = (rest.iter())
+                    .filter_map(|p| match p {
+                        Part::Text(_) => None,
+                        Part::Str(e) | Part::Format(e, _) => Some(*e),
+                    })
+                    .collect();
+                self.pin_target(place, &VecDeque::new(), (&texts, later_parts(rest)))
+            }
         };
         let first = self.place_expr(place);
         let old = self.share_value(Operand::Copy(first), ty);

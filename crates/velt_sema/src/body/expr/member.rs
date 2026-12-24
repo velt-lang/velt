@@ -284,9 +284,10 @@ impl FnCx<'_, '_> {
         // A union local narrowed to one member is read as the union here, so that a view it may
         // hold is read through its getters (`union_view`).
         self.view_receiver = want != Want::BorrowMut && is_name(object);
-        let obj = match want {
-            Want::BorrowMut => self.receiver_expr(object),
-            _ => self.member_receiver(object, prop, false),
+        let obj = match self.shared_prop_object(object, prop, exp, want, span) {
+            Some(shared) => shared,
+            None if want == Want::BorrowMut => self.receiver_expr(object),
+            None => self.member_receiver(object, prop, false),
         };
         self.view_receiver = false;
         let obj = self.record_present_member(obj, &prop.name);
@@ -338,7 +339,9 @@ impl FnCx<'_, '_> {
         let obj = self.widen_literal_receiver(obj, &prop.name);
         // `xs.length` on a `number[] | string[]` (#5142): each member's own length.
         let obj = match prop.name == "length" && want != Want::BorrowMut {
-            true => match self.array_union_length(obj, span) {
+            true => match (self.array_union_length(obj, span))
+                .or_else(|obj| self.text_or_array_length(obj, prop, span))
+            {
                 Ok(h) => return h,
                 Err(obj) => obj,
             },
@@ -610,7 +613,8 @@ impl FnCx<'_, '_> {
         let usize_ = self.cx.ty.usize;
         let i = self.expr(index, Some(usize_), Want::Borrow);
         // A value of a type parameter bounded by `number` is one (#4025).
-        let mut i = self.bound_operand(i);
+        let i = self.bound_operand(i);
+        let mut i = self.enum_as_number(i);
         // A float index is a JS number (`xs[i]` with `i: number`), except a quotient: `xs[n / 2]`
         // is almost always a forgotten `Math.trunc`, so it stays an error below.
         if self.cx.ty.is_float(i.ty) && self.float_division_note(&i).is_none() {

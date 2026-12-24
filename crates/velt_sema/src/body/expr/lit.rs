@@ -484,7 +484,7 @@ impl FnCx<'_, '_> {
         if self.printable(h.ty) {
             return h;
         }
-        let Some(vs) = self.narrowed_variants(&h) else {
+        let Some(vs) = self.typed_variants(&h) else {
             return h;
         };
         // `T | null` with a narrowed union `T` keeps its `null` (`typeof v !== "function"`).

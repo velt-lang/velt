@@ -96,14 +96,19 @@ impl FnCx<'_, '_> {
     /// `s ?? rhs` where `s` is a type parameter's value (or a union with one, `param_shaped`):
     /// tested for the instantiated type (`T = number | null` may hold `null`). A default that
     /// does not convert to `s`'s type gives their union (`x ?? "d"` on a `T | Mod<T>`).
-    pub(super) fn param_nullish(
+    pub(super) fn param_nullish(&mut self, s: hir::Expr, rhs: &ast::Expr, span: Span) -> hir::Expr {
+        let d = self.expr(rhs, Some(s.ty), Want::Move);
+        self.nothing_default(s, d, span)
+    }
+
+    /// `s`, or `d` (checked) where `s` is a nothing, tested in lowering (`IsNullish`).
+    pub(super) fn nothing_default(
         &mut self,
         mut s: hir::Expr,
-        rhs: &ast::Expr,
+        d: hir::Expr,
         span: Span,
     ) -> hir::Expr {
         let (ty, b) = (s.ty, self.cx.ty.bool_);
-        let d = self.expr(rhs, Some(ty), Want::Move);
         // A field (`o.v ?? d`) is borrowed: moved out, it would be owned by no arm, and the
         // default's branch, which does not use it, would leak it.
         let field = is_place(&s) && !matches!(s.kind, hir::ExprKind::Local(..));

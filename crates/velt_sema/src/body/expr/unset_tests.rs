@@ -105,7 +105,16 @@ impl FnCx<'_, '_> {
         if let Some(h) = self.or_cast_null(operand, null_is, test) {
             return h;
         }
-        let s = self.type_test_operand(operand);
+        // The value as it is, unless its type has a `null` alone, which can't be asked for
+        // `undefined` (#930).
+        let as_is = tag != "undefined"
+            || (self.used_as_is(operand, |s| s.peek_ty(operand)))
+                .and_then(|t| self.cx.ty.nothing_of(t))
+                .is_some_and(|n| n.has_undefined());
+        let s = match as_is {
+            true => self.used_as_is(operand, |s| s.type_test_operand(operand)),
+            false => self.with_payload(operand, |s| s.type_test_operand(operand)),
+        };
         let s = self.param_as_any(s);
         let mut s = self.missing_option(s);
         let bound = self.bind_base(&mut s);

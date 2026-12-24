@@ -271,13 +271,12 @@ impl FnCx<'_, '_> {
             return r;
         }
         // The target's hidden statements (`assign_receiver`) run before the assignment.
-        let rmw = !matches!(
-            op,
-            None | Some(ast::BinaryOp::And | ast::BinaryOp::Or | ast::BinaryOp::Nullish)
-        );
+        use ast::BinaryOp::{And, Nullish, Or};
+        let rmw = !matches!(op, None | Some(And | Or | Nullish));
         let ((h, valued), mut temps) = self.with_asserted(rmw, span, |cx| {
             cx.target_scope(|cx| cx.assign_as_here(op, target, value, as_value, span))
         });
+        self.enum_changed(op.is_some(), target);
         let h = self.frozen_after_value(target.span, h, &mut temps);
         (self.with_lets(temps, h), valued)
     }
@@ -491,7 +490,7 @@ impl FnCx<'_, '_> {
         if self.cx.dynamic(lty) == Some(crate::any::Dynamic::Any) {
             return self.dynamic_place_rmw(place, DynRmw::Assign(op, value), false, span);
         }
-        if let Some(h) = self.union_local_compound(&place, op, target, value, span) {
+        if let Some(h) = self.narrowed_compound(&place, op, target, value, span) {
             return h;
         }
         // A class, struct, vector or type parameter: its operator methods (`operator_assign`).
@@ -564,8 +563,7 @@ impl FnCx<'_, '_> {
         let storage = self.cx.ty.is_storage_float(lty);
         // A brand, and a value of a type parameter bounded by a primitive (`s -= x` with `T
         // extends number`, #4025), as its primitive, as for `s - x`.
-        let v = self.unbrand(v);
-        let v = self.bound_operand(v);
+        let v = self.compound_primitive(v, lty);
         // An `any` on the right needs `as`, as for `=`.
         if storage && self.cx.dynamic(v.ty).is_some() {
             return self.any_as_storage(lty, span);
@@ -639,6 +637,7 @@ impl FnCx<'_, '_> {
         let (h, temps) = self.with_asserted(true, span, |cx| {
             cx.target_scope(|cx| cx.update_here(op, prefix, target, as_value, span))
         });
+        self.enum_changed(true, target);
         self.with_lets(temps, h)
     }
 
@@ -693,8 +692,8 @@ impl FnCx<'_, '_> {
         if self.cx.dynamic(place.ty) == Some(crate::any::Dynamic::Any) {
             return self.dynamic_place_rmw(place, DynRmw::Update(op, prefix), as_value, span);
         }
-        if self.untyped_update(&place, span) {
-            return self.error_expr(span);
+        if let Some(h) = self.narrowed_update(&place, (op, prefix), target, as_value, span) {
+            return h;
         }
         let place = match self.place_update_operator(place, op, prefix, as_value, span) {
             Ok(h) => return h,
