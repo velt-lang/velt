@@ -371,6 +371,8 @@ impl FnLower<'_, '_> {
             self.any_type_error(desc, ty);
             return;
         }
+        // A primitive as the `JsonValue` that holds it (any_json_value.rs).
+        self.any_to_json_value(p, from, ty, out, done);
         // A promise of another type, converted when it settles (any_promise_cast.rs).
         self.any_to_promise(p, from, ty, out, done);
         // A record built by `{} as D` (sema's `empty_as_deferred`) where `D` is an object type.
