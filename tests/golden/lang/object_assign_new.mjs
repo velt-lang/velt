@@ -92,6 +92,8 @@ function main() {
         return value;
     };
     console.log(Object.assign({}, n, change()));
+  const o = { i: 0 };
+  console.log(Object.assign({}, o, { t: ++o.i }), Object.assign({}, { t: o.i }, { u: (o.i = 5) }, o));
     const ordered = Object.assign({
         k: seen("k", 1)
     }, seen("a", a), seen("b", {

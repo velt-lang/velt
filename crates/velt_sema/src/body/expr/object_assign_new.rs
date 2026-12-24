@@ -18,7 +18,7 @@ use super::setters::synth;
 use crate::body::recheck::Mark;
 use crate::body::{FnCx, Want};
 use crate::ctx::Ctx;
-use crate::hir::{self, AdtKind, ExprKind as H, TyId, TyKind};
+use crate::hir::{self, AdtKind, DefId, ExprKind as H, TyId, TyKind};
 
 impl FnCx<'_, '_> {
     /// `Object.assign(...)`, where a value of type `exp` is expected and used as `want` says.
@@ -66,7 +66,7 @@ impl FnCx<'_, '_> {
             && args
                 .iter()
                 .skip(1)
-                .all(|a| made(a) || self.peek_ty(a).is_some());
+                .all(|a| is_literal(a) || self.peek_ty(a).is_some());
         let mut props = vec![];
         for (i, a) in args.iter().enumerate() {
             match &strip_parens(a).kind {
@@ -75,7 +75,7 @@ impl FnCx<'_, '_> {
                 }
                 _ if in_order => {
                     if let Some(t) = self.peek_ty(a).filter(|_| i > 0) {
-                        self.one_class_source(t, a, &mut open);
+                        self.known_source(t, a, &mut open);
                     }
                     props.push(ast::ObjectProp::Spread(a.clone()))
                 }
@@ -86,7 +86,7 @@ impl FnCx<'_, '_> {
                     };
                     let h = self.expr(a, None, want);
                     if i > 0 {
-                        self.one_class_source(h.ty, a, &mut open);
+                        self.known_source(h.ty, a, &mut open);
                     }
                     let name = format!("<assign@{}:{i}>", span.lo);
                     self.named_temp(&name, h, &mut lets);
@@ -110,18 +110,16 @@ impl FnCx<'_, '_> {
         self.with_lets(lets, h)
     }
 
-    /// Reports the source `a` of type `t` when it may hold an instance of a subclass, whose own
-    /// fields a spread would leave out (#617). A type known only per instantiation goes to `open`.
-    fn one_class_source(&mut self, t: TyId, a: &ast::Expr, open: &mut Vec<TyId>) {
-        if made(a) {
+    /// Reports the source `a` of type `t` when it has own fields that a spread would leave out
+    /// (`Ctx::whole_source`). A type known only per instantiation goes to `open`.
+    fn known_source(&mut self, t: TyId, a: &ast::Expr, open: &mut Vec<TyId>) {
+        let t = self.cx.ty.core(t).unwrap_or(t);
+        if self.deferred_object(t) {
+            open.push(t);
             return;
         }
-        let t = self.cx.ty.core(t).unwrap_or(t);
-        if self.class_subclasses(t).is_some() {
-            self.cx.other_class_source(t, a.span);
-        } else if self.deferred_object(t) {
-            open.push(t);
-        }
+        let exact = matches!(strip_parens(a).kind, ast::ExprKind::New { .. });
+        self.cx.whole_source(t, exact, a.span);
     }
 }
 
@@ -150,32 +148,48 @@ impl Ctx<'_> {
     }
 
     /// The requirement that the sources of an `Object.assign`, of the types in tuple `sources`,
-    /// which are known only per instantiation, have no more fields than their types': `sources`,
-    /// or `Error` (reported at `span`) where one is a class with subclasses.
+    /// which are known only per instantiation, are spread whole: `sources`, or `Error` (reported
+    /// at `span`) where one isn't.
     pub(crate) fn reduce_assign_sources(&mut self, sources: TyId, span: Span) -> TyId {
         let TyKind::Tuple(ts) = self.ty.kind(sources).clone() else {
             return self.ty.error;
         };
-        match ts.into_iter().all(|t| self.one_class(t, span)) {
+        match ts.into_iter().all(|t| self.whole_source(t, false, span)) {
             true => sources,
             false => self.ty.error,
         }
     }
 
-    fn one_class(&mut self, t: TyId, span: Span) -> bool {
+    /// Has a source of type `t` (`exact`: an instance of just that class) only own fields that a
+    /// spread copies? Else reported at `span`: it may hold an instance of a subclass, or its class
+    /// has a `private` field, an own property like any other in JavaScript (a `#field` is none).
+    /// A spread leaves these out without a word (#617).
+    fn whole_source(&mut self, t: TyId, exact: bool, span: Span) -> bool {
         let core = self.ty.core(t).unwrap_or(t);
         let Some((d, _)) = self.class_of(core) else {
             return true;
         };
-        let more = (self.adt_defs().iter()).any(|&s| {
-            s != d
-                && self.adt(s).is_some_and(|a| a.kind == AdtKind::Class)
-                && self.class_extends(s, d)
-        });
-        if more {
+        let class = |s: DefId| self.adt(s).filter(|a| a.kind == AdtKind::Class);
+        let subclass = |&s: &DefId| s != d && class(s).is_some() && self.class_extends(s, d);
+        if !exact && self.adt_defs().iter().any(subclass) {
             self.other_class_source(core, span);
+            return false;
         }
-        !more
+        // What a class of std keeps (a `Map`'s entries) is no own property in JavaScript.
+        let own = |s: DefId| (self.adt(s)).is_some_and(|a| !self.modules[a.module].is_std);
+        let mut fields = class(d).into_iter().flat_map(|a| &a.fields);
+        let private = fields
+            .find(|f| f.private_to.is_some_and(own) && !f.name.starts_with('#'))
+            .map(|f| f.name.clone());
+        let Some(name) = private else {
+            return true;
+        };
+        let tn = self.display(core);
+        self.err(
+            format!("`Object.assign` from a `{tn}` onto a new object is not supported yet: it copies the private field `{name}`, which the object's type can't have"),
+            span,
+        );
+        false
     }
 }
 
@@ -193,10 +207,8 @@ fn spread_object(h: &hir::Expr) -> Option<TyId> {
     }
 }
 
-/// Is `e` an object literal or a `new`, whose value is of exactly its type?
-fn made(e: &ast::Expr) -> bool {
-    use ast::ExprKind as E;
-    matches!(strip_parens(e).kind, E::Object(_) | E::New { .. })
+fn is_literal(e: &ast::Expr) -> bool {
+    matches!(strip_parens(e).kind, ast::ExprKind::Object(_))
 }
 
 /// Does evaluating `e` run nothing: a variable, a literal, a function, or an object or array
