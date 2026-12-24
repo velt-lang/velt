@@ -110,8 +110,13 @@ pub(crate) fn lacks_args(cx: &Ctx, module: usize, ty: &ast::TypeExpr, init: &ast
     while let ast::ExprKind::Paren(inner) = &init.kind {
         init = inner;
     }
-    let (ast::ExprKind::New { class, args }, ast::TypeExprKind::Named { path, args: written }) =
-        (&init.kind, &ty.kind)
+    let (
+        ast::ExprKind::New { class, args },
+        ast::TypeExprKind::Named {
+            path,
+            args: written,
+        },
+    ) = (&init.kind, &ty.kind)
     else {
         return false;
     };
@@ -149,7 +154,10 @@ pub(crate) fn field_type<'m>(
     f: &'m ast::Field,
 ) -> TyId {
     let known = cx.field_inference.found.types.clone();
-    if let Some(t) = known.get(&f.name.span).and_then(|k| cx.from_kept(k, module)) {
+    if let Some(t) = known
+        .get(&f.name.span)
+        .and_then(|k| cx.read_kept(k, module))
+    {
         // A function field may be assigned a closure that throws, as a `let` without a type.
         return cx.untyped_let_site(t, f.ty.span, module);
     }
@@ -222,10 +230,10 @@ fn type_of(cx: &mut Ctx, p: &Pending) -> Option<Kept> {
     if cx.ty.has_error(ty) {
         return None;
     }
-    let kept = cx.to_kept(ty, &mut { MAX_PARTS })?;
+    let kept = cx.keep_type(ty, &mut { MAX_PARTS })?;
     let at = p.field.name.span;
     let module = cx.adt(p.class)?.module;
-    let ty = cx.from_kept(&kept, module)?;
+    let ty = cx.read_kept(&kept, module)?;
     if let Some(f) = (cx.adt_mut(p.class).fields.iter_mut()).find(|f| f.span == at) {
         (f.ty, f.declared) = (ty, ty);
     }
@@ -233,9 +241,9 @@ fn type_of(cx: &mut Ctx, p: &Pending) -> Option<Kept> {
 }
 
 impl Ctx<'_> {
-    /// `t` in a form another check of the program reads ([`Ctx::from_kept`]). `None`: a type
+    /// `t` in a form another check of the program reads ([`Ctx::read_kept`]). `None`: a type
     /// that can't be written so.
-    fn to_kept(&mut self, t: TyId, left: &mut u32) -> Option<Kept> {
+    fn keep_type(&mut self, t: TyId, left: &mut u32) -> Option<Kept> {
         *left = left.checked_sub(1)?;
         if let Some(k) = self.recursive_kept(t, left) {
             return Some(k);
@@ -275,7 +283,7 @@ impl Ctx<'_> {
             TyKind::Closure(d) => {
                 let throws = crate::throws::throws_now(self, d, &[]);
                 let t = crate::throws::closure_type(self, d, throws);
-                self.to_kept(t, left)?
+                self.keep_type(t, left)?
             }
             TyKind::Dyn(d, args) => {
                 let name = self.kept_name(d)?;
@@ -292,7 +300,7 @@ impl Ctx<'_> {
                         for f in &fields {
                             let f = crate::anon::shape_field(f);
                             let ty = self.subst(f.ty, &args);
-                            let k = self.to_kept(ty, left)?;
+                            let k = self.keep_type(ty, left)?;
                             out.push((f, k));
                         }
                         Kept::Object(out)
@@ -325,11 +333,11 @@ impl Ctx<'_> {
     }
 
     fn boxed(&mut self, t: TyId, left: &mut u32) -> Option<Box<Kept>> {
-        self.to_kept(t, left).map(Box::new)
+        self.keep_type(t, left).map(Box::new)
     }
 
     fn all_kept(&mut self, ts: &[TyId], left: &mut u32) -> Option<Vec<Kept>> {
-        ts.iter().map(|&t| self.to_kept(t, left)).collect()
+        ts.iter().map(|&t| self.keep_type(t, left)).collect()
     }
 
     /// The qualified name of type `d`. The std module of one loaded only during this check is
@@ -350,63 +358,63 @@ impl Ctx<'_> {
     }
 
     /// The type kept as `k`, in this check. `None`: this check doesn't have a type it names.
-    fn from_kept(&mut self, k: &Kept, module: usize) -> Option<TyId> {
+    fn read_kept(&mut self, k: &Kept, module: usize) -> Option<TyId> {
         let kind = match k {
             Kept::Plain(k) => k.clone(),
             Kept::Named(n, args) => {
                 let d = self.kept_def(n, |i| matches!(i, DefInfo::Adt(_) | DefInfo::Enum(_)))?;
-                TyKind::Adt(d, self.all_from_kept(args, module)?)
+                TyKind::Adt(d, self.all_read_kept(args, module)?)
             }
             Kept::Iface(n, args) => {
                 let d = self.kept_def(n, |i| matches!(i, DefInfo::Iface(_)))?;
-                TyKind::Dyn(d, self.all_from_kept(args, module)?)
+                TyKind::Dyn(d, self.all_read_kept(args, module)?)
             }
             Kept::Object(fields) => {
                 let mut out = vec![];
                 for (f, k) in fields {
-                    let ty = self.from_kept(k, module)?;
+                    let ty = self.read_kept(k, module)?;
                     out.push(ShapeField { ty, ..f.clone() });
                 }
                 return Some(self.anon_type_with(&out, module));
             }
             Kept::Union(ms) => {
-                let ms = self.all_from_kept(ms, module)?;
+                let ms = self.all_read_kept(ms, module)?;
                 return Some(self.union_of(&ms, false, Span::DUMMY));
             }
             Kept::Alias { alias, args, whole } => {
-                let args = self.all_from_kept(args, module)?;
+                let args = self.all_read_kept(args, module)?;
                 let t = self.recursive_union(*alias, args, Span::DUMMY)?;
                 return match whole {
                     true => Some(t),
                     false => self.ty.core(t),
                 };
             }
-            Kept::Array(e) => TyKind::Array(self.from_kept(e, module)?),
-            Kept::Map(k, v) => TyKind::Map(self.from_kept(k, module)?, self.from_kept(v, module)?),
-            Kept::Tuple(ts) => TyKind::Tuple(self.all_from_kept(ts, module)?),
-            Kept::Option(t, n) => TyKind::Option(self.from_kept(t, module)?, *n),
+            Kept::Array(e) => TyKind::Array(self.read_kept(e, module)?),
+            Kept::Map(k, v) => TyKind::Map(self.read_kept(k, module)?, self.read_kept(v, module)?),
+            Kept::Tuple(ts) => TyKind::Tuple(self.all_read_kept(ts, module)?),
+            Kept::Option(t, n) => TyKind::Option(self.read_kept(t, module)?, *n),
             Kept::Promise(v, e) => {
-                TyKind::Promise(self.from_kept(v, module)?, self.from_kept(e, module)?)
+                TyKind::Promise(self.read_kept(v, module)?, self.read_kept(e, module)?)
             }
-            Kept::Shared(t) => TyKind::Shared(self.from_kept(t, module)?),
-            Kept::Ptr(t) => TyKind::Ptr(self.from_kept(t, module)?),
+            Kept::Shared(t) => TyKind::Shared(self.read_kept(t, module)?),
+            Kept::Ptr(t) => TyKind::Ptr(self.read_kept(t, module)?),
             Kept::Fn {
                 params,
                 ret,
                 throws,
                 rest,
             } => TyKind::FnPtr {
-                params: self.all_from_kept(params, module)?,
-                ret: self.from_kept(ret, module)?,
-                throws: self.from_kept(throws, module)?,
+                params: self.all_read_kept(params, module)?,
+                ret: self.read_kept(ret, module)?,
+                throws: self.read_kept(throws, module)?,
                 rest: *rest,
             },
         };
         Some(self.ty.intern(kind))
     }
 
-    fn all_from_kept(&mut self, ks: &[Kept], module: usize) -> Option<Vec<TyId>> {
-        ks.iter().map(|k| self.from_kept(k, module)).collect()
+    fn all_read_kept(&mut self, ks: &[Kept], module: usize) -> Option<Vec<TyId>> {
+        ks.iter().map(|k| self.read_kept(k, module)).collect()
     }
 
     /// The type definition named `name` that `is` accepts.
