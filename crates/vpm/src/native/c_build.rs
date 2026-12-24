@@ -39,6 +39,11 @@ const CFLAGS: &[&str] = &[
     "-I.",
 ];
 
+/// What a Linux shared library is linked with ([`key`] has it too). zig compiles parts of glibc into
+/// it (`stat`), with debug information that names directories of this machine, whatever [`CFLAGS`]
+/// say. The symbols stay, for a debugger.
+const STRIP_DEBUG: &str = "-Wl,--strip-debug";
+
 /// The toolchain's header for native code that completes a `Completion<R>` (#2187 step 6).
 pub const VELT_H: &str = "velt.h";
 
@@ -148,6 +153,9 @@ fn key(req: &CBuildRequest) -> Result<String, String> {
     };
     add(zig::VERSION.as_bytes());
     add(CFLAGS.join(" ").as_bytes());
+    if req.target.contains("linux") {
+        add(STRIP_DEBUG.as_bytes());
+    }
     add(req.target.as_bytes());
     add(req.manifest.package.name.as_bytes());
     add(req.manifest.package.version.as_bytes());
@@ -510,6 +518,7 @@ fn link_shared(
         args.extend(links.iter().map(|l| format!("-l{l}")));
     } else {
         args.extend([format!("-Wl,-soname,{file}"), "-lm".to_string()]);
+        args.push(STRIP_DEBUG.to_string());
     }
     tool.run(objects, &args)?;
     if let Some(import) = &files.import_lib {
