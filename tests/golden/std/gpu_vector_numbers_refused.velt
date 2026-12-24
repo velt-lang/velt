@@ -1,0 +1,8 @@
+// The numbers velt/gpu's functions take are those of their types: `1.5` is no `i32`, and isn't cut.
+import { vec2f, vec2i, vec3i, vec4i } from "velt/gpu";
+
+const half = 0.5;
+console.log(vec3i(1.5, 2.5, 3.5));
+console.log(vec4i(1.5), vec2i(1, half));
+console.log(vec2i(4, 4).clamp(0.5, vec2i(2)));
+console.log(vec2f(half));

@@ -1,0 +1,25 @@
+gpu_vector_numbers_refused.velt:5:19: error: no overload of `vec3i` matches this call
+  = note: overload 1 of 3: mismatched types (expected i32, found f64)
+  = note: overload 2 of 3: function `vec3i` takes 1 argument but 3 arguments were supplied
+  = note: overload 3 of 3: function `vec3i` takes 1 argument but 3 arguments were supplied
+
+gpu_vector_numbers_refused.velt:6:13: error: no overload of `vec4i` matches this call
+  = note: overload 1 of 3: function `vec4i` takes 4 arguments but 1 argument was supplied
+  = note: overload 2 of 3: mismatched types (expected i32, found f64)
+  = note: overload 3 of 3: mismatched types (expected Vec4f, found f64)
+
+gpu_vector_numbers_refused.velt:6:34: error: no overload of `vec2i` matches this call
+  = note: overload 1 of 3: mismatched types (expected i32, found f64)
+  = note: overload 2 of 3: function `vec2i` takes 1 argument but 2 arguments were supplied
+  = note: overload 3 of 3: function `vec2i` takes 1 argument but 2 arguments were supplied
+
+gpu_vector_numbers_refused.velt:7:31: error: no overload of `clamp` matches this call
+  = note: overload 1 of 4: mismatched types (expected Vec2i, found f64)
+  = note: overload 2 of 4: mismatched types (expected i32, found f64)
+  = note: overload 3 of 4: mismatched types (expected i32, found f64)
+  = note: overload 4 of 4: mismatched types (expected Vec2i, found f64)
+
+gpu_vector_numbers_refused.velt:8:13: error: no overload of `vec2f` matches this call
+  = note: overload 1 of 3: function `vec2f` takes 2 arguments but 1 argument was supplied
+  = note: overload 2 of 3: mismatched types (expected f32, found f64)
+  = note: overload 3 of 3: mismatched types (expected Vec2i, found f64)

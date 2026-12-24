@@ -222,7 +222,7 @@ impl<'c, 'm> Builder<'c, 'm> {
             self.frames.pop();
             return None;
         }
-        let pixel_only = self.pixel_only(root, func, runs).ok()?;
+        let pixel_only = self.pixel_only(root, func, runs, discards).ok()?;
         let pixel_only = pixel_only.or(discards.then(Vec::new));
         let per_run = match split.as_ref().map(|s| s.run).or(index) {
             Some(run) => {
@@ -321,6 +321,11 @@ impl<'c, 'm> Builder<'c, 'm> {
         let pixels = pixels.then(|| self.pixel_params(def));
         let params = self.f.vars.len();
         let color = self.color_of(def.ret);
+        if self.frames.len() == 1 && self.gives_undefined(def.ret) {
+            return Err(self.refuse_with("returns `undefined`", def.span, |d| {
+                d.with_note("a pixel without a colour is `null`: write `| null`, and return that")
+            }));
+        }
         self.f.colors = color.is_some();
         let ret = match self.sub(color.unwrap_or(def.ret)) {
             t if matches!(self.cx.ty.kind(t), TyKind::Unit | TyKind::Never) => Ok(None),
