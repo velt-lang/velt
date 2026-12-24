@@ -794,8 +794,7 @@ pub(crate) use analysis::{
     analyze, analyze_after_phase, analyze_bodies, demanded, error_count, retry_sharing,
 };
 
-/// `f`, a function of one check's contexts (their modules' lifetime fixed: a closure's own
-/// parameter would get a lifetime of its own).
+/// `f`, a function of one check's contexts, with the lifetime of their modules fixed.
 fn on_cx<'m, F: Fn(&mut ctx::Ctx<'m>)>(f: F) -> F {
     f
 }
