@@ -66,6 +66,7 @@ mod any_record;
 mod any_record_misfit;
 mod any_reflect;
 mod any_rest;
+mod any_same_fn;
 mod any_set;
 mod any_set_site;
 mod any_subclass;

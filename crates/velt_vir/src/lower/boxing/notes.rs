@@ -188,6 +188,18 @@ impl Cx<'_> {
         next.class_instances.extend(built);
     }
 
+    /// Record that function type `t` is looked for in values held as `any` (any_same_fn.rs).
+    pub(in crate::lower) fn note_fn_asked(&mut self, t: TyId) {
+        self.facts.fns_asked.insert(t);
+    }
+
+    /// Fill `Boxing::direct_fns` from the tables this pass built.
+    pub(super) fn close_direct_fns(&self, next: &mut super::Boxing) {
+        let held = &self.facts.dyn_types;
+        let asked = self.facts.fns_asked.iter().copied();
+        next.direct_fns.extend(asked.filter(|t| held.contains(t)));
+    }
+
     /// Record that the function of overload set type `t` is held as `any`.
     pub(in crate::lower) fn note_set_fn(&mut self, t: TyId) {
         self.facts.set_fns.insert(t);
