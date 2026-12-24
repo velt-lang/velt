@@ -188,6 +188,13 @@ fn reload_with(
     let mut warm = false;
     let mut program = None;
     let mut snapshot = None;
+    // Why every function is lowered again, for `-v`.
+    let mut whole = match (carried.warm, &carried.kept) {
+        (false, _) => "warm reloads are off (`VELT_DEV_WARM=1`)",
+        (true, None) => "the last build kept no check (a generator ran, or it failed)",
+        (true, Some(_)) => "",
+    }
+    .to_string();
     // Only the version taken in last is what a splice changes; a cold build keeps none.
     let last_program = carried.dev_program.take();
     let base = (carried.kept_own.clone()).zip(carried.kept_files.as_ref());
@@ -215,8 +222,8 @@ fn reload_with(
         snapshot = taken.lock().ok().and_then(|mut c| c.take());
         carried.kept = sess.kept.take();
         carried.kept_lowering = sess.kept_lowering.take();
-        if let (true, Some(why)) = (verbose, sess.splice_refused.take()) {
-            crate::style::line(format_args!("velt dev: lowered whole: {why}"));
+        if let Some(why) = sess.splice_refused.take() {
+            whole = why;
         }
         match out {
             Ok(Some(p)) => {
@@ -226,8 +233,8 @@ fn reload_with(
             }
             Ok(None) => {
                 if verbose {
-                    let why = sess.warm_refused.take().unwrap_or_default();
-                    crate::style::line(format_args!("velt dev: the cold front end: {why}"));
+                    whole = sess.warm_refused.take().unwrap_or_default();
+                    crate::style::line(format_args!("velt dev: the cold front end: {whole}"));
                 }
                 // The cold build starts from a fresh session (its timings, files, diagnostics).
                 let details = sess.show_details;
@@ -297,6 +304,10 @@ fn reload_with(
         }
     };
     carried.seed = next;
+    if verbose {
+        let said = lowered(&program, sess.dev_changed.as_deref(), &whole);
+        crate::style::line(format_args!("velt dev: {said}"));
+    }
     if let Some(reason) = changed {
         report(&sess, verbose);
         return Reloaded::Restart { reason, files };
@@ -331,6 +342,28 @@ fn reload_with(
             files,
         },
     }
+}
+
+/// What `-v` says of the functions of `program` a save lowered again: those a splice `changed`,
+/// the first by name, or all of them and why (`whole`).
+fn lowered(program: &velt_vir::vir::Program, changed: Option<&[usize]>, whole: &str) -> String {
+    const SHOWN: usize = 5;
+    let all = program.funcs.len();
+    let Some(changed) = changed else {
+        return format!("lowered all {all} functions again: {whole}");
+    };
+    let mut names: Vec<String> = (changed.iter().filter_map(|&i| program.funcs.get(i)))
+        .take(SHOWN)
+        .map(|f| velt_vir::demangle(&f.symbol))
+        .collect();
+    if changed.len() > SHOWN {
+        names.push("...".into());
+    }
+    format!(
+        "lowered {} of {all} functions again: {}",
+        changed.len(),
+        names.join(", ")
+    )
 }
 
 #[cfg(test)]

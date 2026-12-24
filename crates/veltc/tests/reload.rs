@@ -235,6 +235,24 @@ fn a_body_edit_reloads_warm_when_turned_on() {
     let log = run_case_with(&case, Mode::Jit, &["-v"], &[("VELT_DEV_WARM", "1")])
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(log.contains("sema (warm)"), "no warm reload:\n{log}");
+    // What was lowered again is said with every save: a splice names its functions.
+    let lowered = |l: &&str| l.starts_with("velt dev: lowered ");
+    let said: Vec<&str> = log.lines().filter(lowered).collect();
+    assert!(
+        said.iter()
+            .any(|l| l.contains(" functions again: ") && !l.contains("lowered all")),
+        "no spliced save said:\n{log}"
+    );
+}
+
+/// With warm reloads off every function is lowered again, and `-v` says why.
+#[test]
+fn a_save_that_lowers_everything_says_why() {
+    let case = root().join("tests/reload/hello_server");
+    let log = run_case_with(&case, Mode::Jit, &["-v"], &[("VELT_DEV_WARM", "off")])
+        .unwrap_or_else(|e| panic!("{e}"));
+    let all = |l: &str| l.starts_with("velt dev: lowered all ") && l.contains("reloads are off");
+    assert!(log.lines().any(all), "no reason said:\n{log}");
 }
 
 impl Run<'_> {
