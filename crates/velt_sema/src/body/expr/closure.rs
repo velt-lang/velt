@@ -536,6 +536,7 @@ impl FnCx<'_, '_> {
     ) -> hir::Block {
         match body {
             ast::ArrowBody::Expr(e) => {
+                let voided = self.f.ret == Some(self.cx.ty.unit) && void_op(e).is_some();
                 let h = match self.f.ret {
                     Some(_) if self.f.discards_value => {
                         let h = self.expr_stmt(e);
@@ -543,9 +544,7 @@ impl FnCx<'_, '_> {
                         h
                     }
                     // `(): void => void e` is `e;`, as in TypeScript.
-                    Some(r) if r == self.cx.ty.unit && void_op(e).is_some() => {
-                        self.expr_stmt(void_op(e).unwrap_or(e))
-                    }
+                    Some(_) if voided => self.expr_stmt(void_op(e).unwrap_or(e)),
                     Some(r) => {
                         // A result of `void | undefined` from context takes no length: the `push`
                         // calls in it give nothing, as in an inferred result. (A `void` result
@@ -589,7 +588,7 @@ impl FnCx<'_, '_> {
                 }
                 let hs = h.span;
                 let adopt = std::mem::take(&mut self.f.adopt_stmt);
-                let kind = if h.ty == self.cx.ty.unit || self.f.discards_value || adopt {
+                let kind = if h.ty == self.cx.ty.unit || self.f.discards_value || adopt || voided {
                     S::Expr(h)
                 } else {
                     S::Return(Some(h))
