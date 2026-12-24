@@ -103,10 +103,7 @@ fn open(cx: &Ctx, t: TyId, generic: bool) -> bool {
 
 /// Does `t` mention a type parameter?
 pub(super) fn has_params(cx: &Ctx, t: TyId) -> bool {
-    let mut found = false;
-    cx.ty
-        .visit(t, &mut |k| found |= matches!(k, TyKind::Param(_)));
-    found
+    cx.ty.mentions_param(t)
 }
 
 /// A container parameter type the adapter passes as a copy of boxed elements, written back

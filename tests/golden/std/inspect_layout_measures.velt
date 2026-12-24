@@ -1,0 +1,43 @@
+// `console.log` of values that don't fit on a line: a custom inspect that returns "" is an entry
+// like any other (the value used to stay on one line), and text outside ASCII is measured in
+// columns for an array's rows and in UTF-16 units for the limit of 80, wherever it is nested.
+const custom = Symbol.for("nodejs.util.inspect.custom");
+
+class Shown {
+  constructor(private text: string) {}
+  [custom](): string {
+    return this.text;
+  }
+}
+
+const none = new Shown("");
+const long = "a string that is long enough to break the line";
+console.log([none]);
+console.log([none, none], { a: none, b: 1 });
+console.log([none, long, long]);
+console.log([long, none, long]);
+console.log([long, long, none]);
+console.log({ first: none, second: long, third: long, last: none });
+console.log(
+  new Map<string, any>([
+    ["k", none],
+    [long, [long, none]],
+  ]),
+);
+console.log([[none, 1], new Shown("two\nlines"), none]);
+
+console.log(["日本", "ひらがな", "カタカナ", "한국어", "é", "Жук", "Ω", "🚀", "plain"]);
+console.log({ "clé": ["crème", { "名前": "日本語のテキスト", list: [1, 2, 3] }], plain: long });
+console.log({ a: { b: { c: "é".repeat(30) }, d: "é" }, e: "漢".repeat(20) });
+console.log([
+  ["é".repeat(35), "é".repeat(34)],
+  ["é".repeat(36), "é".repeat(36)],
+]);
+console.log({
+  text: "première ligne\n" + "deuxième ligne, assez longue pour être coupée ".repeat(2),
+  n: 1,
+});
+console.log(
+  ["\u007f", "\u0085", "tab\t", "x".repeat(60)],
+  [["\u0301a", "e\u0301"], "y".repeat(66)],
+);

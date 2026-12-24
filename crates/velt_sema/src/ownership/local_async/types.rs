@@ -376,10 +376,7 @@ pub(super) fn subclasses(cx: &Ctx, d: crate::hir::DefId) -> Vec<crate::hir::DefI
 
 /// Does `t` mention a generic parameter?
 pub(super) fn mentions_param(cx: &Ctx, t: TyId) -> bool {
-    let mut found = false;
-    cx.ty
-        .visit(t, &mut |k| found |= matches!(k, TyKind::Param(_)));
-    found
+    cx.ty.mentions_param(t)
 }
 
 /// Does `t` mention a dynamic type (`any`, `unknown`, `object`, `Function`), which may hold any
@@ -473,11 +470,8 @@ pub(super) fn dynamic_root(cx: &Ctx, t: TyId) -> bool {
 
 /// Does `t` mention a type parameter numbered `from` or above (a method's own, after its class's)?
 pub(super) fn mentions_param_from(cx: &Ctx, t: TyId, from: u32) -> bool {
-    let mut found = false;
-    cx.ty.visit(t, &mut |k| {
-        found |= matches!(k, TyKind::Param(i) if *i >= from)
-    });
-    found
+    let param = |k: &TyKind| matches!(k, TyKind::Param(i) if *i >= from);
+    cx.ty.mentions_param(t) && cx.ty.any_in(t, &mut |_, k| param(k))
 }
 
 /// The classes that extend `d` directly, each with the base type it names (`Base<number>`).

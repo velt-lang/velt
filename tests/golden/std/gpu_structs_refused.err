@@ -24,7 +24,7 @@ gpu_structs_refused.velt:50:10: error: `structs` reads `moving`, a `let` of its 
   = note: `structs` is marked `@gpu`
 
 gpu_structs_refused.velt:51:10: error: `structs` reads `MADE`, whose value isn't written out: this can't run on the graphics card
-  = note: a constant it reads is a number, a `bool`, a struct or an array of numbers or `bool`s, of literals and other constants
+  = note: a constant it reads is a number, a `bool`, a struct, a vector or an array of these, of literals and other constants
   = note: `structs` is marked `@gpu`
 
 gpu_structs_refused.velt:52:10: error: `structs` compares whole values: this can't run on the graphics card
