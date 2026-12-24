@@ -1,0 +1,52 @@
+// Two typed proxies in one literal, literals between them, in async closures, loops and `finally`,
+// and literals nested in spreads (#4711).
+type T = { id: number; title: string; done: boolean };
+
+const mk = (id: number, keys: string[]): T => new Proxy<T>(
+  { id, title: "t" + id, done: false },
+  { ownKeys: () => keys },
+);
+
+async function run(k: number): Promise<string[]> {
+  const out: string[] = [];
+  const a = mk(1, ["title", "id", "done"]);
+  const b = mk(2, ["done", "id", "title"]);
+  const show = (o: object) => {
+    out.push(Object.keys(o).join() + k);
+  };
+  const f = async (x: T, y: T) => {
+    show({ ...b, inner: { ...a, k }, ...x });
+    await null;
+    const n = { ...x, q: { ...y, r: { ...x, ...y } }, ...y };
+    show(n);
+    show(n.q);
+    show(n.q.r);
+    return { ...y, k };
+  };
+  show(await f(a, b));
+  show(await f(b, a));
+  for (let i = 0; i < 2; i++) {
+    try {
+      const { id, ...r } = i ? a : b;
+      show(r);
+      if (i) {
+        throw new Error("x");
+      }
+    } catch {
+      show({ ...a, i });
+    } finally {
+      const { done, ...z } = b;
+      show(z);
+    }
+  }
+  const deep = {
+    ...a,
+    id: 1,
+    ...{ ...b, id: 2, ...{ ...a, id: 3, ...{ ...b, id: 4, ...{ ...a, id: 5 } } } },
+  };
+  show(deep);
+  out.push(String(deep.id));
+  return out;
+}
+
+run(7).then((r) => console.log(r.join("\n")));

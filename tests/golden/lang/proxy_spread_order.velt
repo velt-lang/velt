@@ -1,0 +1,41 @@
+// The keys of a spread of a typed proxy or a view come in the order the traps (or the object)
+// list them, also where the type has optional fields (#4711).
+interface Opt {
+  a: boolean;
+  c: number;
+  b?: number;
+}
+
+const target: Opt = { a: true, c: 1, b: 2 };
+
+function order(ks: string[]): void {
+  const p: Opt = new Proxy(target, {
+    ownKeys() {
+      return ks;
+    },
+  });
+  const s = { ...p };
+  console.log(s, Object.keys(s), JSON.stringify(s));
+}
+
+order(["a", "b", "c"]);
+order(["b", "c", "a"]);
+order(["c", "b", "a"]);
+const plain = { ...target };
+console.log(plain, Object.keys(plain), JSON.stringify(plain));
+
+interface H {
+  a: boolean;
+  b?: number;
+}
+
+interface C {
+  v: number;
+  h: H;
+}
+
+const o = { h: { b: 2, a: true }, v: 1 };
+const c = o as unknown as C;
+const h = { ...c.h };
+console.log(h, Object.keys(h), JSON.stringify(h));
+console.log(Object.keys({ ...c }), JSON.stringify({ v: 3, ...c }));

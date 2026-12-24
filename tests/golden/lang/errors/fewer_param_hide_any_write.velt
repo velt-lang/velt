@@ -1,0 +1,25 @@
+// An argument that may be left out can't be passed on in a rest array, so a function that a write
+// through `any` stored under a type without it is still refused where it is widened (#5946).
+type Ev = { x: number };
+const two: any = (e: Ev, n?: number): void => console.log("two", e.x, n);
+const all: Record<string, () => void> = {};
+const self: any = all;
+self.d = two;
+
+function press(h: ((e: Ev, n?: number) => void) | undefined): void {
+  h?.({ x: 1 });
+  h?.({ x: 1 }, 2);
+}
+
+press(all.d);
+
+// A target that takes any number of arguments.
+const rest: (e: Ev, ...more: number[]) => void = all.d!;
+rest({ x: 1 }, 2);
+
+// Widened to a type in between, and then to one with an argument that may be left out.
+function again(h: (e: Ev) => void): void {
+  press(h);
+}
+
+again(all.d!);
