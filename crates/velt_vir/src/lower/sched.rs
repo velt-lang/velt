@@ -199,7 +199,7 @@ impl FnLower<'_, '_> {
         rejects: bool,
         ty: velt_sema::hir::TyId,
     ) -> Operand {
-        self.cx.sched_tasks = true;
+        self.cx.sched_does(TASKS);
         let mut args = args;
         if args.len() == 7 {
             args.push(cint(0, Ty::Ptr));
@@ -240,7 +240,7 @@ impl FnLower<'_, '_> {
         rejects: bool,
         ty: velt_sema::hir::TyId,
     ) -> Operand {
-        self.cx.sched_tasks = true;
+        self.cx.sched_does(TASKS);
         let [fut, rdrop] = [fut, rdrop].map(|o| self.as_usize(o));
         let h = hooks::sched_spawn_fut(
             self,
@@ -354,14 +354,14 @@ impl FnLower<'_, '_> {
         }
         let ret = r.ret();
         if matches!(r, Job::FutStart | Job::FutStartRejecting | Job::FutDetach) {
-            self.cx.sched_tasks = true;
+            self.cx.sched_does(TASKS);
         }
         // A job that observes `await` steps (await_order.rs, #3081).
         if let Some(s) = observer_of(r) {
-            self.cx.sched_observers.insert(s);
+            self.cx.sched_does(s);
         }
         if r == Job::AwaitTick {
-            self.cx.sched_steps = true;
+            self.cx.sched_does(STEPS);
         }
         let v = match (r, <[Operand; 5]>::try_from(args.clone())) {
             (Job::FutBox, Ok([poll, drop, state, size, align])) => {
@@ -545,7 +545,7 @@ impl FnLower<'_, '_> {
         // `queueMicrotask` / a `then` callback's turn, and a `resolve` called later, observe
         // `await` steps (await_order.rs `OBSERVERS`, #3081).
         if let Some(s) = (super::async_fn::await_order::OBSERVERS.iter()).find(|s| **s == symbol) {
-            self.cx.sched_observers.insert(s);
+            self.cx.sched_does(s);
         }
         let arg = |i: usize| {
             ops.get(i)
@@ -626,4 +626,24 @@ fn observer_of(r: Job) -> Option<&'static str> {
         Job::AllOrReject => order::ALL_OR_REJECT,
         _ => return None,
     })
+}
+
+/// What the program does with the executor, once one of its functions does ([`Cx::sched_does`]):
+/// calls one of its task or timer hooks, starts a promise or a task, takes `await` steps.
+pub(super) const USED: &str = "used";
+pub(super) const TASKS: &str = "tasks";
+const STEPS: &str = "steps";
+
+impl super::Cx<'_> {
+    /// The function being built does `what` with the executor: [`USED`], [`TASKS`], [`STEPS`], or
+    /// something that observes `await` steps (await_order.rs).
+    pub(super) fn sched_does(&mut self, what: &'static str) {
+        super::record::named("sched", || super::record::Say::say(what));
+        match what {
+            USED => self.sched_used = true,
+            TASKS => self.sched_tasks = true,
+            STEPS => self.sched_steps = true,
+            _ => _ = self.sched_observers.insert(what),
+        }
+    }
 }

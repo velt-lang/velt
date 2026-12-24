@@ -253,6 +253,8 @@ impl Cx<'_> {
             set_fns,
             any_promise_types,
             any_call_keys,
+            // Not seeded: found again by each lowering from its own facts.
+            any_write_keys: _,
             recursive,
             transferred,
             // Not seeded: whether a class or type is weak-capable or may hold a proxy decides

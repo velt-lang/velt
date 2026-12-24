@@ -48,8 +48,9 @@ pub use c_library::{CLibraryConfig, CPlatformConfig, C_SOURCES_DIR, MAX_POOL_THR
 
 pub use lint::{LintConfig, LintLevel};
 pub use names::{
-    file_name, is_valid_dependency_name, is_valid_package_name, is_valid_scope_part,
-    is_valid_segment, is_windows_device_name, last_segment, split_scoped, MAX_NAME, RESERVED_NAMES,
+    file_name, is_root, is_valid_dependency_name, is_valid_package_name, is_valid_scope_part,
+    is_valid_segment, is_windows_device_name, last_segment, official_package, prefixes, root_of,
+    split_scoped, MAX_NAME, OFFICIAL_PACKAGES, RESERVED_NAMES,
 };
 pub(crate) mod write;
 
@@ -81,6 +82,10 @@ pub struct Manifest {
     /// [`crate::locations::DEFAULT_REGISTRY`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub registry: Option<String>,
+    /// `registries`: the registry of every package under a root, by root (the root package's
+    /// apply; [`crate::Locations::for_name`]).
+    #[serde(skip)]
+    pub registries: BTreeMap<String, String>,
     /// `name`, `version` and `entry` (`[package]` in `velt.toml`).
     pub package: Package,
     /// `velt`: the toolchain versions that build the package, a [`velt_toolchain::Requirement`]

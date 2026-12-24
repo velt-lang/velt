@@ -157,6 +157,9 @@ impl FnLower<'_, '_> {
             TyKind::Option(inner, _) => inner,
             _ => ty,
         };
+        if self.cx.is_union(core) {
+            return self.any_unbox_union_view(p, from, ty, core);
+        }
         let sources = self.view_sources(core);
         if sources.is_empty() {
             return self.any_unbox(p, from, ty);
@@ -165,19 +168,7 @@ impl FnLower<'_, '_> {
         let out = Place::local(self.temp(vt));
         let val = Place::local(self.temp(Ty::Ptr));
         let (made, done) = (self.new_block(), self.new_block());
-        self.for_view_sources(p, &sources, |lw| {
-            match lw.literal_members_fit(p, &sources, core) {
-                None => lw.any_view(p, core, &val, made),
-                Some(fits) => {
-                    let (view, not) = (lw.new_block(), lw.new_block());
-                    lw.branch(fits, view, not);
-                    lw.switch_to(view);
-                    lw.any_view(p, core, &val, made);
-                    lw.goto(not);
-                    lw.switch_to(not);
-                }
-            }
-        });
+        self.any_view_of_sources(p, core, &val, made);
         let v = self.any_unbox(p, from, ty);
         if !self.dead() {
             self.assign(out.clone(), Rvalue::Use(v));
@@ -190,6 +181,59 @@ impl FnLower<'_, '_> {
             Ty::Agg(a) => {
                 let some = Operand::Const(Const::Bool(true), Ty::Bool);
                 Rvalue::Aggregate(a, vec![some, v])
+            }
+            t => super::ice(format_args!("a view of type {t:?}")),
+        };
+        self.assign(out.clone(), v);
+        self.goto(done);
+        self.switch_to(done);
+        Operand::Copy(out)
+    }
+
+    /// An object the `any` at `p` (owned) holds, of a type with a pair of `core`, as a view of it
+    /// into `val`, and on to `made`, unless a member of it is no value of `core`'s literal type for
+    /// it; anything else goes on in the current block.
+    pub(super) fn any_view_of_sources(
+        &mut self,
+        p: &Place,
+        core: TyId,
+        val: &Place,
+        made: vir::BlockId,
+    ) {
+        let sources = self.view_sources(core);
+        self.for_view_sources(p, &sources, |lw| {
+            match lw.literal_members_fit(p, &sources, core) {
+                None => lw.any_view(p, core, val, made),
+                Some(fits) => {
+                    let (view, not) = (lw.new_block(), lw.new_block());
+                    lw.branch(fits, view, not);
+                    lw.switch_to(view);
+                    lw.any_view(p, core, val, made);
+                    lw.goto(not);
+                    lw.switch_to(not);
+                }
+            }
+        });
+    }
+
+    /// [`Self::any_unbox_view`] at the union `core` (`ty`, or its payload): the view as the member
+    /// it is one of (any_unbox_slow/union_literal_fields.rs).
+    fn any_unbox_union_view(&mut self, p: &Place, from: TyId, ty: TyId, core: TyId) -> Operand {
+        let (vt, ct) = (self.cx.ty(ty), self.cx.ty(core));
+        let (out, val) = (Place::local(self.temp(vt)), Place::local(self.temp(ct)));
+        let (made, done) = (self.new_block(), self.new_block());
+        self.union_member_views(p, core, &val, made);
+        let v = self.any_unbox(p, from, ty);
+        if !self.dead() {
+            self.assign(out.clone(), Rvalue::Use(v));
+            self.goto(done);
+        }
+        self.switch_to(made);
+        let v = match vt {
+            _ if ty == core => Rvalue::Use(Operand::Copy(val)),
+            Ty::Agg(a) => {
+                let some = Operand::Const(Const::Bool(true), Ty::Bool);
+                Rvalue::Aggregate(a, vec![some, Operand::Copy(val)])
             }
             t => super::ice(format_args!("a view of type {t:?}")),
         };
