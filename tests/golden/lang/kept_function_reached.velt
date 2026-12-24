@@ -1,0 +1,83 @@
+// A kept function is one function however it reaches the callee that keeps it: handed on, through
+// a wrapper, an interface, an override, a named function as a value or a type parameter (#1417).
+type L = (s: string) => void;
+
+const kept: L[] = [];
+
+function reg(h: L) {
+  kept.push(h);
+  return () => kept[kept.length - 1] === h;
+}
+
+const on: (h: L) => () => boolean = reg;
+console.log(on((s) => {})(), reg((s) => {})());
+
+function fwd(r: (h: L) => () => boolean) {
+  return r((s) => {})();
+}
+
+console.log(fwd(reg), fwd(on), fwd((h) => reg(h)));
+
+abstract class Src {
+  abstract sub(h: L): boolean;
+  go() {
+    return this.sub((s) => {});
+  }
+}
+
+class S1 extends Src {
+  hs: L[] = [];
+  override sub(h: L) {
+    this.hs.push(h);
+    return this.hs.includes(h);
+  }
+}
+
+class S2 extends S1 {
+  override sub(h: L) {
+    return super.sub(h);
+  }
+}
+
+console.log(new S1().go(), new S2().go());
+const srcs: Src[] = [new S1(), new S2()];
+for (const x of srcs) {
+  console.log(x.sub((s) => {}));
+}
+
+function gen<T>(put: (t: T) => T[], t: T) {
+  return put(t).includes(t);
+}
+
+const store: L[] = [];
+console.log(
+  gen<L>(
+    (t) => {
+      store.push(t);
+      return store;
+    },
+    (s) => {},
+  ),
+);
+const o = {
+  list: new Map<string, L>(),
+  set(k: string, h: L) {
+    this.list.set(k, h);
+    return this.list.get(k) === h;
+  },
+};
+console.log(o.set("a", (s) => {}));
+let last: L | null = null;
+const setLast = (h: L) => {
+  last = h;
+  return () => last === h;
+};
+console.log(setLast((s) => {})());
+const pair = (h: L) => {
+  const p = { a: h, b: h };
+  return p.a === p.b && p.a === h;
+};
+console.log(pair((s) => {}));
+const ret = (h: L) => h;
+const g = ret((s) => {});
+console.log(g === g, ret(g) === g);
