@@ -1,0 +1,139 @@
+// `JSON.stringify(value, replacer)` of objects that hold functions and symbols: the replacer is
+// called for such a member as for any other, and what it returns is written, whether it is declared
+// with `any` (it gets the function) or with `JsonValue` (it gets a `null`, and the member is left
+// out when it returns what it got). In typed objects, classes read as their base, records and an
+// `any`. Then members that may be a function, `null` or `undefined` at once, which
+// hold something else. The Node twin is json_function_members_replaced.mjs.
+type V = {
+  n: number;
+  f: () => number;
+  o?: () => void;
+  q?: () => void;
+  z: (() => void) | null;
+  u: string | (() => void);
+  s: symbol;
+  e?: number;
+};
+const v: V = { n: 1, f: () => 1, q: () => {}, z: null, u: () => {}, s: Symbol("s"), e: 2 };
+const named = (k: string, x: JsonValue): JsonValue | undefined =>
+  (k == "f" || k == "u" || k == "s" ? JsonValue.of(k) : x);
+console.log(JSON.stringify(v, named), JSON.stringify([v], named));
+console.log(
+  JSON.stringify(v, (k: string, x: JsonValue) => {
+    console.log(k);
+    return x;
+  }),
+);
+console.log(JSON.stringify(v, (k: string, x: JsonValue) => (k == "f" ? JsonValue.of(null) : x)));
+const r: Record<string, () => number> = { f: () => 1, g: () => 2 };
+console.log(JSON.stringify(r, named), JSON.stringify(r, (k: string, x: JsonValue) => x));
+const r2: Record<string, number | (() => number)> = { f: () => 1, g: 2, h: () => 3 };
+console.log(JSON.stringify(r2, named));
+const mark = (k: string, x: any): any =>
+  (typeof x === "function" ? `fn ${k}` : typeof x === "symbol" ? "sy" : x);
+console.log(JSON.stringify(v, mark), JSON.stringify(r, mark), JSON.stringify(r2, mark));
+
+class A {
+  x = 1;
+  cb: () => number = () => 5;
+  opt?: number;
+  a: any = () => 7;
+  m(): void {}
+}
+
+class B extends A {
+  last: () => string = () => "l";
+}
+
+const list: A[] = [new A(), new B()];
+console.log(
+  JSON.stringify(list, mark),
+  JSON.stringify(new B(), (k: string, x: any): any => (typeof x === "function" ? x() : x), 1),
+);
+const d: any = { v, r, list, h: { only: () => 1 }, g: [() => 1] };
+console.log(JSON.stringify(d, mark));
+const empty: { a?: number; b?: () => void } = {};
+console.log(
+  JSON.stringify(empty, mark),
+  JSON.stringify({ f: () => 1 }, mark),
+  JSON.stringify({ f: () => 1 }, (k: string, x: any): any => x),
+);
+const keyed = { b: 1, "2": () => 2, a: () => 3, "1": 4 };
+console.log(JSON.stringify(keyed, mark), JSON.stringify(keyed, named));
+type P = {
+  a?: string | (() => void);
+  b?: string | (() => void) | null;
+  c?: symbol;
+  d: (() => void) | undefined;
+};
+const p1: P = { a: () => {}, b: () => {}, d: () => {} };
+const p2: P = { b: null, d: undefined };
+console.log(JSON.stringify([p1, p2], mark));
+const keys = (k: string, x: JsonValue): JsonValue | undefined =>
+  (k == "a" || k == "b" || k == "d" ? JsonValue.of(k) : x);
+console.log(JSON.stringify(p1, keys), JSON.stringify([p1, p2], (k: string, x: JsonValue) => x));
+
+type Many = {
+  a?: string | (() => void);
+  b?: string | (() => void) | null;
+  c?: number | string | (() => void) | null;
+  e: string | (() => void) | undefined;
+  f: string | (() => void) | null | undefined;
+};
+const some: Many[] = [
+  { a: "a", b: "b", c: 4, e: "e", f: "f" },
+  { a: () => {}, b: () => {}, c: () => {}, e: () => {}, f: () => {} },
+  { b: null, c: null, e: undefined, f: null },
+  { c: "c", e: undefined, f: undefined },
+];
+console.log(JSON.stringify(some));
+console.log(JSON.stringify(some, mark), JSON.stringify(some, (k: string, x: JsonValue) => x));
+
+class Late {
+  a?: string | (() => void);
+  u: number | (() => void) | undefined = undefined;
+}
+
+const late = new Late();
+console.log(JSON.stringify(late));
+late.a = () => {};
+late.u = 3;
+console.log(JSON.stringify(late));
+late.a = "a";
+late.u = () => {};
+console.log(JSON.stringify(late), JSON.stringify([late], mark));
+
+type Own = { a?: number; f: () => number; b: string; g?: () => void; n?: number };
+// Objects of one type, each with its keys in the order they were added in.
+const ts: Own[] = [
+  { b: "1", f: () => 1, a: 1 },
+  { a: 1, f: () => 1, b: "1" },
+  { g: () => {}, f: () => 1, n: 2, b: "2" },
+  { f: () => 1, b: "3" },
+];
+console.log(JSON.stringify(ts, mark));
+const own: any = ts;
+console.log(JSON.stringify(own, mark), JSON.stringify(ts));
+const seen: string[] = [];
+JSON.stringify(ts, (k: string, x: any): any => {
+  seen.push(`${k}:${typeof x}`);
+  return x;
+});
+console.log(seen.join(" "));
+
+class Kept {
+  z = 1;
+  f: () => number = () => 1;
+  get g(): number {
+    return 1;
+  }
+  static s: () => number = () => 2;
+  #h: () => number = () => 1;
+}
+
+console.log(JSON.stringify(new Kept(), mark));
+type Gone = { d: (() => void) | undefined; e?: () => void };
+JSON.stringify({ d: undefined } as Gone, (k: string, x: any): any => {
+  console.log(k, typeof x);
+  return x;
+});

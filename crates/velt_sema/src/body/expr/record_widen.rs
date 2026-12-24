@@ -4,8 +4,9 @@
 //! undefined>` as a `Record<string, string | boolean | undefined>`, sigx's `serializeAttrs`).
 //! TypeScript passes the same record. The two have other layouts, so Velt passes a copy, `{ ...x }`
 //! of the expected type, as it does for a fresh record (`widen_fresh_record`), and
-//! `crate::object_copies` makes it an error where the program could tell the copy from the
-//! record: a write to a record of either type, or an identity test of the copy's type.
+//! `crate::object_copies` finds where the program could tell the copy from the record: a write
+//! to a record of either type, or an identity test of the copy's type. There the conversion is a
+//! view of the one record, from the next round on (`object_copies::record_views`).
 //!
 //! A record of `any` or `unknown` values is a view of the one record instead (#379), a generic
 //! record converts per instantiation, and a fresh record is no copy anyone could tell.
@@ -47,7 +48,7 @@ impl FnCx<'_, '_> {
         // A type argument still to be found (`Record<string, T | undefined>` of a call's literal):
         // the copy would have another type than the one expected, and be copied again.
         let open = self.cx.ty.has_error(target) || self.cx.ty.has_error(h.ty);
-        if self.detached || k1 != k2 || v1 == v2 || dynamic || generic || open {
+        if k1 != k2 || v1 == v2 || dynamic || generic || open {
             return Err(h);
         }
         // The expected type itself, not a record view of it: a view brands the record it is.
@@ -63,6 +64,14 @@ impl FnCx<'_, '_> {
         // A record view is its record (the same value), spread as one.
         let h = self.unview(h);
         let from = h.ty;
+        let h = match self.cx.object_copies.record_views.assumed.contains(&span) {
+            true => match self.through_any(h, target) {
+                Ok(v) if target == exp => return Ok(v),
+                Ok(v) => return self.try_coerce(v, exp),
+                Err(h) => h,
+            },
+            false => h,
+        };
         self.cx.object_copies.copies.push(Copy {
             from,
             to: target,

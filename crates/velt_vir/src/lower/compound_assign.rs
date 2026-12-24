@@ -26,6 +26,7 @@ impl FnLower<'_, '_> {
                 return self.proxy_compound(op, place, (base, *index), value);
             }
         }
+        self.note_replaced_owner(place, value);
         if op == hir::BinOp::Add {
             if let Some(done) = self.str_append_compound(place, value) {
                 return done;
@@ -91,7 +92,7 @@ impl FnLower<'_, '_> {
         let (mut pre, held) = (VecDeque::new(), self.held_targets.len());
         self.assign_target_indices(place, value, &mut pre);
         let later = self.later_of(value);
-        let pin = self.pin_target(place, &pre, later);
+        let pin = self.pin_target(place, &pre, (&[value], later));
         let first = self.place_expr_with(place, &mut pre.clone());
         let l = self.share_value(Operand::Copy(first), ty);
         let l = self.own_value(l, ty);
