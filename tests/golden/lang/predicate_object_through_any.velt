@@ -1,0 +1,49 @@
+// A type predicate for a type no member of the union is may still be true: an object that came
+// through an `any` as the union's object member keeps the properties that member lacks (#6105;
+// sigx's `isComputed(children)`). Where the call is true the value reads as an `any`.
+type Cell = { readonly isCell: true; value: unknown };
+type Node = { type: any; dom: any };
+type Child = Node | string | number | boolean | null | Child[];
+
+function cell(value: unknown): Cell {
+  return { isCell: true, value };
+}
+
+function isCell(v: unknown): v is Cell {
+  return v !== null && typeof v === "object" && "isCell" in v;
+}
+
+function show(c: Child): string {
+  if (c == null || typeof c === "boolean") return "nothing";
+  if (isCell(c)) return "cell of " + show(c.value as Child);
+  if (typeof c === "string" || typeof c === "number") return "text " + c;
+  if (Array.isArray(c)) return "[" + c.map(show).join("; ") + "]";
+  return "node " + c.type;
+}
+
+function first(c: Node | string): string {
+  return isCell(c) ? `cell ${c.value}` : typeof c === "string" ? c : `node ${c.type}`;
+}
+
+const props: Record<string, any> = {
+  text: "a",
+  count: 3,
+  cell: cell("b"),
+  nested: cell(cell(4)),
+  node: { type: "p", dom: null },
+  list: ["c", cell("d"), { type: "i", dom: null }, null],
+  none: null,
+};
+for (const k of ["text", "count", "cell", "nested", "node", "list", "none"]) {
+  console.log(k + ": " + show(props[k]));
+}
+console.log(first(props.cell), first(props.node), first(props.text));
+
+// A predicate that says so of a string: read as Node reads it.
+function wrong(v: unknown): v is Cell {
+  return v === "liar";
+}
+function told(c: Child): string {
+  return wrong(c) ? String(c.value) : "no";
+}
+console.log(told("liar"), told("x"));

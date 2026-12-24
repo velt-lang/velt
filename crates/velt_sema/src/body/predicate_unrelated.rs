@@ -5,8 +5,12 @@
 //! array or a function has `length` (and its prototype's methods, and `Object.prototype`'s), so
 //! `v is { length: number }` holds for them and narrows nothing here, while `{ value: T }` rules
 //! them out. Where the call is true, the local holds only the members not ruled out (`string` of
-//! `string | number` for `{ length: number }`), or none of them (that code does not run); the
-//! run-time check makes a lying predicate a `TypeError`.
+//! `string | number` for `{ length: number }`); the run-time check makes a lying predicate a
+//! `TypeError`. Where every member is ruled out and one is an object type, the call may still be
+//! true: an object converted from an `any` to that member (`normalize(props.child)`) keeps the
+//! properties the member's type lacks (velt_vir `extra_keys.rs`), and the predicate asked for one.
+//! There the local reads as an `any`, through which they are found (#6105). With no object member
+//! that code does not run.
 
 use super::narrow::Fact;
 use super::FnCx;
@@ -188,8 +192,13 @@ impl FnCx<'_, '_> {
             return None;
         }
         let mut t = vec![];
-        if kept.len() < parts.len() {
-            t.push(Fact::Members(l, kept));
+        let object = |cx: &Self, &m: &TyId| matches!(cx.member_has(m), Some(Has::Fields(_)));
+        match self.any_ty() {
+            Some(any) if kept.is_empty() && parts.iter().any(|m| object(self, m)) => {
+                t.push(Fact::Class(l, any));
+            }
+            _ if kept.len() < parts.len() => t.push(Fact::Members(l, kept)),
+            _ => {}
         }
         let mut f = vec![];
         if others.len() < parts.len() {

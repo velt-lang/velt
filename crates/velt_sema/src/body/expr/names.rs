@@ -192,6 +192,14 @@ impl FnCx<'_, '_> {
             // `Array.isArray(x)` on a value of a type parameter: the value, as an `any`.
             return self.generic_as_any(e).unwrap_or_else(|e| e);
         }
+        if self.cx.dynamic(target) == Some(crate::any::Dynamic::Any)
+            && self.cx.union_def(e.ty).is_some()
+        {
+            // `isFoo(x)` on a union no member of which is a `Foo` (`predicate_unrelated`): the
+            // value, as an `any`.
+            let share = self.share_if_place(e);
+            return self.coerce(share, target);
+        }
         if !self.downcast_applies(e.ty, target) {
             // `typeof x === "string"` on a `T | string` (`typeof_facts`).
             return self.open_view(l, e, target).unwrap_or_else(|e| e);
