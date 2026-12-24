@@ -8,6 +8,8 @@ import { show } from "./_gpu_shown";
 struct Frame {
   normal: Vec3f;
   side: f32;
+  /** Not mixed, whatever the rule of the struct is. */
+  id: u32;
 }
 
 /** What each corner hands to the pixels between them: numbers, a struct, and a name WGSL keeps. */
@@ -33,7 +35,7 @@ function corner(mesh: readonly Vec3f[], view: Mat4f, @index i: u32, item: u32): 
   return {
     place: view * vec4f(at, 1),
     at: at.xy * 0.5,
-    frame: { normal: vec3f(0, 0, 1), side: at.z },
+    frame: { normal: vec3f(0, 0, 1), side: at.z, id: i },
     from: item,
     lit: at.x > 0 ? 1 : 0,
     cell: vec2i(at.xy),
@@ -74,16 +76,23 @@ console.log(images({ ...one, lit: 0 }, Texture2D.of(1, 1, [vec4f(1, 1, 1, 1)]), 
 show(gpuCode(corner));
 passed(gpuCode(corner), {
   builtins: { place: "position" },
-  mix: { frame: "perspective, centroid" },
+  mix: { frame: "perspective, centroid", from: "flat, either" },
 });
 show(gpuCode(images));
 passed(gpuCode(images), { builtins: { mask: "sample_mask" }, output: "gpu_Images" });
 passed(gpuCode(height), {});
-const rules: GpuPassRules[] = [{ builtins: { position: "position" } }, { mix: { at_: "linear" } }];
+const rules: GpuPassRules[] = [
+  { builtins: { position: "position" } },
+  { mix: { at_: "linear" } },
+  { mix: { lit: "perspective" } },
+  { mix: { cell: "linear" } },
+  { builtins: { turn: "position" } },
+  { builtins: { frame: "position" } },
+];
 for (const r of rules) {
   try {
     passed(gpuCode(corner), r);
   } catch (e) {
-    console.log(`${e}`.replace(/_[a-z0-9]{6} /, " "));
+    console.log(`${e}`.replace(/_[a-z0-9]{6}/, ""));
   }
 }
