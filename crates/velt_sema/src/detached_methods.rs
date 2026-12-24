@@ -4,8 +4,8 @@
 //! function value, so a callback of its type is not it.
 //!
 //! The program's source is scanned, once there is a stored function to decide about. A name
-//! counts wherever a member of that name is read and not called there: `o.f` (also in JSX and as
-//! `o.f.bind(o)`), `o["f"]`, `{ f } = o` in a declaration, a parameter, a loop or an assignment;
+//! counts wherever a member of that name is read and not called there: `o.f` (also in JSX, in a tag
+//! `<o.f />` too, and as `o.f.bind(o)`), `o["f"]`, `{ f } = o` in a declaration, a parameter, a loop or an assignment;
 //! and a decorated method, which its decorator gets. Any name may be read by a key that isn't
 //! written (`o[k]`, noted where it is checked: `MethodValues::read_computed`), and by
 //! `Object.values`, `Object.entries`, the property descriptors and `Reflect`. Such a read of a
@@ -13,7 +13,10 @@
 
 use rustc_hash::FxHashSet;
 use velt_common::Span;
-use velt_syntax::ast::{self, ExprKind as E, ObjectProp, PatternKind as P, StmtKind as S};
+use velt_syntax::ast::{
+    self, ExprKind as E, JsxAttr, JsxAttrValue, JsxChild, JsxName, ObjectProp, PatternKind as P,
+    StmtKind as S,
+};
 use velt_syntax::visit::{self, Visit};
 
 use crate::ctx::Ctx;
@@ -96,6 +99,30 @@ impl<'a> Detached<'a> {
         }
     }
 
+    /// The members the tag names of `el` and of the elements directly in it read (`<ui.Row />`
+    /// gives the runtime `ui.Row`). One in braces is an expression of its own.
+    fn tags(&mut self, el: &'a ast::JsxElement) {
+        if let Some(JsxName::Member(path)) = &el.name {
+            // The parts before the last are read too: a getter's or a field's name does no harm.
+            self.names
+                .extend(path.iter().skip(1).map(|p| p.name.as_str()));
+        }
+        for attr in &el.attrs {
+            if let JsxAttr::Named {
+                value: Some(JsxAttrValue::Element(inner)),
+                ..
+            } = attr
+            {
+                self.tags(inner);
+            }
+        }
+        for child in &el.children {
+            if let JsxChild::Element(inner) = child {
+                self.tags(inner);
+            }
+        }
+    }
+
     /// `object.name`: a function giving the values of an object's properties?
     fn gives_members(object: &ast::Expr, name: &str) -> bool {
         match &unwrapped(object).kind {
@@ -163,6 +190,7 @@ impl<'a> Visit<'a> for Detached<'a> {
                 }
             }
             E::Assign { target, .. } => self.assigned(target),
+            E::Jsx(el) => self.tags(el),
             E::Arrow { params, .. } => {
                 for p in params {
                     if let Some(value) = &p.default {
@@ -175,5 +203,43 @@ impl<'a> Visit<'a> for Detached<'a> {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Detached;
+
+    /// Which of `names` the source `src` reads as values.
+    fn read(src: &str, names: &[&'static str]) -> Vec<&'static str> {
+        let (module, diags) = velt_syntax::parse_file(velt_common::FileId(0), src);
+        assert!(diags.is_empty(), "{src}: {diags:?}");
+        let mut found = Detached::default();
+        velt_syntax::visit::walk_module(&module, &mut found);
+        let has = |n: &&&str| found.has(n, false);
+        names.iter().filter(has).copied().collect()
+    }
+
+    #[test]
+    fn a_tag_reads_its_member() {
+        let src = "// @jsxImportSource ./rt\n\
+            const a = <ui.Row n={1}><ui.Cell /><b><ui.Deep /></b>{<ui.Braced />}</ui.Row>;\n\
+            const b = <Card icon=<ui.Icon /> on={ui.held}>{ui.called()}</Card>;\n";
+        let names = [
+            "Row", "Cell", "Deep", "Braced", "Icon", "held", "called", "Card",
+        ];
+        assert_eq!(
+            read(src, &names),
+            ["Row", "Cell", "Deep", "Braced", "Icon", "held"]
+        );
+    }
+
+    #[test]
+    fn a_call_reads_no_member() {
+        let src = "o.a(); o?.b(); (o.c)(); o.d!(); o.e; o.f.bind(o); const { g, h: [i] } = o;";
+        assert_eq!(
+            read(src, &["a", "b", "c", "d", "e", "f", "g", "h", "i"]),
+            ["e", "f", "g", "h"]
+        );
     }
 }
