@@ -551,3 +551,23 @@ f(1, [2], 3);
         assert!(d.detail.ends_with(&format!(": {ty}")), "{}", d.detail);
     }
 }
+
+/// A class field without a type has its checked initializer's (#1495), and the rest of the
+/// program is analyzed with it.
+#[test]
+fn a_field_without_a_type_has_its_initializer_s() {
+    let src = "class A { stats = { done: 0 }; first = new B().list; }
+class B { list = [\"x\"].map((s) => s.length); }
+function main() {
+  const a = new A();
+  const s = a.stats;
+  const f = a.first;
+  console.log(s, f);
+}
+";
+    let (a, file) = analyze(src);
+    assert!(a.diagnostics().is_empty(), "{:?}", a.diagnostics());
+    let ty = |needle| a.type_at(file, at(src, needle, 0, 0));
+    assert_eq!(ty("s = a").as_deref(), Some("{ done: f64 }"));
+    assert_eq!(ty("f = a").as_deref(), Some("f64[]"));
+}

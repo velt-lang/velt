@@ -122,11 +122,20 @@ impl FnLower<'_, '_> {
         }
         let (pty, r) = self.proxy_method_ready(name)?;
         if r.throws.is_none()
-            && !(name == velt_common::std_key!(proxy_set) && self.routes_type_error())
+            && !(name == velt_common::std_key!(proxy_set) && self.routes_refusal())
         {
             return None;
         }
         Some((pty, r))
+    }
+
+    /// Does the `TypeError` of a write a proxy's trap refuses reach a `catch` here, of this
+    /// function or, leaving it, of a caller?
+    pub(super) fn routes_refusal(&mut self) -> bool {
+        let saved = std::mem::replace(&mut self.refusing, true);
+        let routes = self.routes_type_error();
+        self.refusing = saved;
+        routes
     }
 
     /// The `Proxy` class type and its method `name`, ready to call, when the program has them.
@@ -232,7 +241,7 @@ impl FnLower<'_, '_> {
 
     /// `[PROXY_SET](key, *value, receiver)` on the proxy `obj` (`value`: the address of an owned
     /// `any`); a trap answering `false` is Node's `TypeError` (module code is strict), thrown to
-    /// a `catch` of this function that takes it, else a stop.
+    /// a `catch` of this function that takes it or out of a function that throws it, else a stop.
     pub(super) fn proxy_set_direct(
         &mut self,
         (obj, pty, r): (vir::Local, TyId, &Ready),
@@ -263,7 +272,10 @@ impl FnLower<'_, '_> {
             }
         };
         let msg = "'set' on proxy: trap returned falsish for property '";
-        if !self.throw_type_error_key(msg, (&ka, None), "'") {
+        let saved = std::mem::replace(&mut self.refusing, true);
+        let thrown = self.throw_type_error_key(msg, (&ka, None), "'");
+        self.refusing = saved;
+        if !thrown {
             self.panic_with_key(&format!("TypeError: {msg}"), &ka, "'");
             self.terminate(Terminator::Unreachable);
         }
