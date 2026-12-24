@@ -588,6 +588,8 @@ impl FnLower<'_, '_> {
                 let v = self.expr(x);
                 self.proxy_tagged(v)
             }
+            (I::KeepsKeys, [x]) => self.keeps_keys(x),
+            (I::KeptKey, [x, k, rest @ ..]) => self.kept_key(x, k, rest.first()),
             (I::AnyIsArray, [a]) => self.any_is_array(a),
             (I::AnyKeys, [o]) => self.any_keys(o, ty),
             (I::KeysInOrder(d), [x, names]) => self.keys_in_order(d, x, names),
