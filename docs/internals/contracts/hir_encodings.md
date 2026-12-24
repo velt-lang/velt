@@ -2245,7 +2245,11 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   members) is the same `AnyTo(U[], t as any)`. The elements with a view of their own
   (`body/expr/viewed_elements.rs`, #5408) are arrays and tuples as a wider read-only array, and
   objects of an object literal type and records as a record with string keys, at any depth
-  (`[string, { id: number }]` as `readonly Json[]`); so are those of an existing array. The
+  (`[string, { id: number }]` as `readonly Json[]`); so are those of an existing array. A function
+  with properties read as the same shape whose call takes only `never` (`never_call.rs`, #5373) is
+  the one box: `AnyTo` such a type, alone or in a union, takes an `any` of every callable object
+  type with the same fields (`Glue::AnyNeverCall`, built once those are known), and `===` of two
+  `any`s holding one box at two such types is true (`Boxing::any_never_calls`). The
   tuple types such an `AnyTo` reads from, with the tuple types of their elements, are boxed, so the
   `any` holds the tuple itself and a later write to the tuple shows through the view. Where a
   mutable array is expected, a fresh tuple is rebuilt as an array literal and an existing one is

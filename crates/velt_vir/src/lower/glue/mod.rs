@@ -230,6 +230,9 @@ pub(crate) enum Glue {
     /// `(data, desc, out) -> bool`: as `AnyNumericArg`, giving `false`, the `any` kept, where
     /// that stops: the key of a lookup (any_number.rs).
     AnyNumericFits,
+    /// `(data, desc, out) -> bool`: a function with properties held as another type of the same
+    /// ones, as the one whose call can't be made (any_unbox_slow/never_call.rs).
+    AnyNeverCall,
     /// `(data, desc, out, memo)`: the slow path of an `any` converted to the type, taking the
     /// `any` and writing the value or stopping with the `TypeError` (any_unbox_slow.rs); `memo`
     /// is the word of the calling conversion's memo (any_memo.velt), or null in the outermost.
@@ -356,6 +359,7 @@ impl Glue {
             Glue::AnyNumericExact => "anynumericexact",
             Glue::AnyNumericArg => "anynumericarg",
             Glue::AnyNumericFits => "anynumericfits",
+            Glue::AnyNeverCall => "anynevercall",
             Glue::AnyUnbox => "anyunbox",
             Glue::AnyUnboxTry => "anyunboxtry",
             Glue::AnyItemsFit => "anyitemsfit",
@@ -436,9 +440,11 @@ impl Glue {
             Glue::AnyReflect => (vec![Ptr, U64, U64, Ptr, Ptr], U64),
             Glue::ProxyGet | Glue::ProxySet => (vec![Ptr, Ptr, Ptr], Unit),
             Glue::SpreadCopy => (vec![Ptr, Ptr, Ptr, Ptr], Ptr),
-            Glue::AnyIface | Glue::AnyIfaceMember | Glue::AnyNumeric | Glue::AnyNumericFits => {
-                (vec![Ptr, Ptr, Ptr], Bool)
-            }
+            Glue::AnyIface
+            | Glue::AnyIfaceMember
+            | Glue::AnyNumeric
+            | Glue::AnyNumericFits
+            | Glue::AnyNeverCall => (vec![Ptr, Ptr, Ptr], Bool),
             Glue::FnLength => (vec![Ptr], F64),
             Glue::FnName => (vec![Ptr, Ptr], Unit),
             Glue::FnKind => (vec![Ptr], U8),
@@ -539,6 +545,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::ProxySet => lw.proxy_set_glue(args[0], args[1], args[2], ty),
             Glue::AnyIface => lw.any_iface_body(args[0], args[1], args[2], ty, false),
             Glue::AnyIfaceMember => lw.any_iface_body(args[0], args[1], args[2], ty, true),
+            Glue::AnyNeverCall => lw.any_never_call_body(args[0], args[1], args[2], ty),
             Glue::FnLength => lw.fn_length_body(args[0]),
             Glue::FnName => lw.fn_name_body(args[0], args[1]),
             Glue::FnKind => lw.fn_kind_body(args[0]),
