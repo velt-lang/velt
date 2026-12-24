@@ -47,10 +47,10 @@ describe("a client that never reads its response", () => {
   it("is closed after writeTimeout, and shutdown() doesn't wait for it", async () => {
     const server = await serveHttp({ port: 0, writeTimeout: 100 }, whole);
     const c = await connect(`127.0.0.1:${server.port}`);
-    await c.write(GET + GET);
+    await c.write(GET.repeat(4));
     await timeout(server.shutdown(), 10000);
-    // Windows takes one send of any size, so all of the first response, but no more.
-    expect(await rest(c)).toBeLessThan(platform() == "win32" ? 2 * BIG : BIG);
+    // Windows takes a send of any size while its buffer has room: two responses, but no third.
+    expect(await rest(c)).toBeLessThan(platform() == "win32" ? 3 * BIG : BIG);
     c.close();
   });
 
