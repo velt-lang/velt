@@ -8,7 +8,7 @@ use velt_common::{Diagnostic, Span};
 
 use super::union_coerce::outer_mode;
 use crate::any::Dynamic;
-use crate::body::places::{is_place, set_place_mode};
+use crate::body::places::{is_place, seen_place, set_place_mode};
 use crate::body::{FnCx, LocalKind};
 use crate::hir::{
     self, ExprKind as H, Intrinsic, LocalId, Nothing, PatKind as P, TyId, TyKind, UseMode,
@@ -468,7 +468,7 @@ impl FnCx<'_, '_> {
             return Ok(self.mk(H::Block(block), exp, span));
         }
         let h = self.share_module_const(h);
-        let consume = !is_place(&h) || outer_mode(&h) == Some(UseMode::Move);
+        let consume = !seen_place(&h) || outer_mode(&h) == Some(UseMode::Move);
         let mode = if self.cx.is_copy(payload) {
             UseMode::Copy
         } else if consume {
@@ -570,6 +570,7 @@ impl FnCx<'_, '_> {
         // A function: called through `any`, whatever types it was made with (dynamic_as_fn).
         let mut h = h;
         if let TyKind::FnPtr { params, .. } = self.cx.ty.kind(exp).clone() {
+            self.cx.any_to_fn |= !self.cx.scopes[self.module].is_std;
             match self.dynamic_as_fn(h, exp, params.len()) {
                 Ok(g) => return g,
                 Err(back) => h = back,
