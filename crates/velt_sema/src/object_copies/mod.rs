@@ -61,6 +61,7 @@ use crate::object_views::Why;
 mod built;
 mod call_local;
 mod call_results;
+mod kin;
 mod sees;
 mod verdict;
 mod view_spreads;
