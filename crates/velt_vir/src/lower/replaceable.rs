@@ -6,7 +6,8 @@
 //!   initializer, keeps its value for good. Every body is scanned once, on the first question,
 //!   for assignments and for places used to modify or move. Fields are told apart by class and
 //!   name, and by name for object types, which are structural. A write through `any` or a proxy
-//!   can reach any field, so a program with one has no such fields.
+//!   can reach any field of an object type, and of a class whose objects some `any` holds or a
+//!   proxy may stand for, so a program with one has no such fields there.
 //! - a direct callee, with the type arguments of the call, writes only the fields its body names,
 //!   in itself and in what it calls directly. One that runs code it can't see (a function value but
 //!   those of known_calls.rs, a virtual or interface method,
@@ -133,7 +134,7 @@ impl<'h> Cx<'h> {
     }
 
     fn find_field_written(&mut self, base: TyId, index: u32, moves: bool) -> bool {
-        if self.boxing.any_writes.get() || self.has_proxies() {
+        if self.written_by_name(base) {
             return true;
         }
         if self.field_writes.is_none() {
@@ -166,6 +167,30 @@ impl<'h> Cx<'h> {
             }
             _ => true,
         }
+    }
+
+    /// Can a write by a name only the program's run knows (through `any`, a record view or a proxy)
+    /// reach a field of a value of type `base`? Of a class, only where an `any` holds an object of
+    /// its hierarchy, or a proxy may stand for one.
+    fn written_by_name(&self, base: TyId) -> bool {
+        let writes = self.boxing.any_writes.get() || self.boxing.any_try_writes.get();
+        match self.class_root_of(base) {
+            Some(root) => self.runs_traps(base) || writes && self.boxing.any_held.contains(&root),
+            None => writes || self.has_proxies(),
+        }
+    }
+
+    /// The root class of the hierarchy of the class type `t`.
+    pub(super) fn class_root_of(&self, t: TyId) -> Option<DefId> {
+        match self.raw_kind(self.ph_rep(t)) {
+            TyKind::Adt(d, _) if self.is_class(t) => Some(self.class_root(*d)),
+            _ => None,
+        }
+    }
+
+    /// May reading or writing a value of type `t` run code: a proxy's trap, or a view's?
+    fn runs_traps(&self, t: TyId) -> bool {
+        self.proxiable(t) || self.record_view(t) || self.array_view(t) || self.tuple_view(t)
     }
 
     /// Can a call of direct callee `def` write field `index` of a value of type `base`? `None`
@@ -466,7 +491,20 @@ impl<'h> Cx<'h> {
         if s.atomics == Some(false) {
             s.atomics = Some(self.changes_atomics_holder(e, &s.targs));
         }
+        self.scan_traps(e.ty, s);
+        // An object lent to be changed is passed as its address: what it is read from keeps it.
+        let t = self.subst(e.ty, &s.targs);
+        let object = self.is_class(t);
         match &e.kind {
+            K::Field {
+                mode: hir::UseMode::BorrowMut,
+                ..
+            }
+            | K::UnwrapSome(_, hir::UseMode::BorrowMut)
+            | K::UnwrapVariant {
+                mode: hir::UseMode::BorrowMut,
+                ..
+            } if object => {}
             K::Assign { place, value } | K::CompoundAssign { place, value, .. } => {
                 // The value the place held is dropped.
                 if s.drops && !s.opaque {
@@ -557,6 +595,18 @@ impl<'h> Cx<'h> {
         children(e, &mut |x| self.scan_expr(x, s));
     }
 
+    /// Asked of a callee: whatever is done with a value a proxy may stand for may run any code.
+    fn scan_traps(&mut self, t: TyId, s: &mut Scan) {
+        if s.drops && !s.opaque && self.has_proxies() {
+            let t = self.subst(t, &s.targs);
+            let t = match self.raw_kind(t) {
+                TyKind::Option(x, _) => *x,
+                _ => t,
+            };
+            s.opaque = matches!(self.raw_kind(t), TyKind::Param(_)) || self.runs_traps(t);
+        }
+    }
+
     /// `new C(…)`: the constructor and the first values of the fields of `C` and its base classes.
     /// A generic class's are given up on.
     fn scan_new(&mut self, t: TyId, s: &mut Scan) {
@@ -617,6 +667,7 @@ impl<'h> Cx<'h> {
     /// An assignment's target: every field on the way changes (a part stored inline), except
     /// `this.f` in a constructor. Index operands are evaluated.
     fn scan_place(&mut self, p: &hir::Expr, s: &mut Scan) {
+        self.scan_traps(p.ty, s);
         if let (K::Field { base, .. }, Some(this)) = (&p.kind, s.ctor_this) {
             if matches!(base.kind, K::Local(l, _) if l == this) {
                 return;

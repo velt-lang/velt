@@ -47,6 +47,7 @@ impl Boxing {
             cycles
             weak_object
             dyn_types
+            any_held
             env_traced
             built_classes
             iface_traced

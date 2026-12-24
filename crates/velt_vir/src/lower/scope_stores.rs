@@ -14,7 +14,7 @@ use super::{Cx, FnLower};
 
 /// A scope of more expressions than this counts as writing anything, so that a long function of
 /// many reads takes no time that grows with its square.
-const BUDGET: u32 = 400;
+pub(super) const BUDGET: u32 = 400;
 
 /// Per variable that reads a field: what the code its scope still runs writes. One missing may
 /// write anything.

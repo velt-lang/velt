@@ -33,6 +33,14 @@ impl Cx<'_> {
         self.facts.dyn_types.insert(t);
     }
 
+    /// Fill `Boxing::any_held` from the `any` tables this pass built.
+    pub(super) fn close_any_held(&self, next: &mut Boxing) {
+        if next.any_writes.get() || next.any_try_writes.get() {
+            let roots = (self.facts.dyn_types.iter()).filter_map(|t| self.class_root_of(*t));
+            next.any_held.extend(roots);
+        }
+    }
+
     /// Record that values of the concrete type `t` convert to `object` (`None`: an `any`,
     /// `unknown` or interface value does, which may hold any type).
     pub(in crate::lower) fn note_to_object(&mut self, t: Option<TyId>) {

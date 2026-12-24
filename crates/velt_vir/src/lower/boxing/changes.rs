@@ -53,6 +53,7 @@ impl Boxing {
             cycles,
             weak_object,
             dyn_types,
+            any_held,
             dyn_to_any,
             class_instances,
             proxy_roots,

@@ -278,6 +278,7 @@ impl Cx<'_> {
             class_instances: _,
             gen_types: _,
             dyn_types: _,
+            any_held: _,
             dyn_to_any,
             proxy_roots,
             proxy_types,

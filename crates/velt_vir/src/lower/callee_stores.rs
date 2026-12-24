@@ -157,9 +157,6 @@ impl Cx<'_> {
         if self.field_writes.is_none() {
             self.field_writes = Some(Rc::new(self.scan_field_writes()));
         }
-        if self.has_proxies() {
-            return None;
-        }
         let mut s = Scan::of_callee(targs.to_vec());
         s.budget = budget;
         self.scan_rest(stmts, value, &mut s);
@@ -259,9 +256,6 @@ impl Cx<'_> {
         // Asked by `drops_dispose` for the subclasses.
         if self.field_writes.is_none() {
             self.field_writes = Some(Rc::new(self.scan_field_writes()));
-        }
-        if self.has_proxies() {
-            return None;
         }
         let nothing = || Node {
             stores: Stores::default(),

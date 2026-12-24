@@ -174,6 +174,10 @@ pub(super) struct Boxing {
     /// program, which compiles as before.
     pub(super) weak_object: Known<bool>,
     pub(super) dyn_types: Set<TyId>,
+    /// The class hierarchies (by root class) with an object some dynamic value holds, in a program
+    /// that writes fields by names its run knows: such a write can reach no other class's
+    /// (replaceable.rs `written_by_name`). Empty in every other program.
+    pub(super) any_held: Set<DefId>,
     /// In a program with weak references: the closures of the program by the key of the
     /// function type they were made at, whose environments the trace glue looks into
     /// (glue/trace_env.rs). Empty in every other program.
@@ -538,6 +542,7 @@ impl Cx<'_> {
         next.any_identity |= self.facts.any_identity.get();
         next.any_writes |= self.facts.any_set.get();
         next.any_try_writes |= self.facts.any_try_set.get();
+        self.close_any_held(&mut next);
         next.any_members |= self.facts.any_member_call.get();
         next.any_has |= self.facts.any_has.get();
         next.shared_fns |= self.facts.shared_fns.get();
