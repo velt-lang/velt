@@ -95,6 +95,8 @@ pub(crate) struct Frame {
     /// The innermost `try` with a `catch` is one whose calls through `any` throw nothing
     /// (`throws::any_call_fns`).
     pub any_try_off: bool,
+    /// A call in that `try` throws nothing for that (`throws::any_missed`).
+    pub any_off_seen: bool,
     /// Body of a closure whose error type is written or expected (not inferred): a proxy's
     /// errors from a call `o.m(args)` through `any` in it are not what it throws (`proxy.rs`,
     /// `proxy_errors_carried`).
@@ -353,6 +355,10 @@ pub(crate) struct Frame {
     /// a `T | undefined` that starts `undefined`, and read through a check
     /// ([`FnCx::late_let_read`]).
     pub late_lets: rustc_hash::FxHashSet<LocalId>,
+    /// The parameters declared `never`, held as `any` (`never_params`).
+    pub never_params: rustc_hash::FxHashSet<LocalId>,
+    /// Where the arguments of the call being checked read one of them (`never_params`).
+    pub never_args: Vec<velt_common::Span>,
     /// For a `const` of an `x || a` (`x: T`, `a: any`), the local holding its value as a `T`,
     /// `null` when it is none, and the one holding that other value (any_cases.rs).
     pub typed_cases: rustc_hash::FxHashMap<LocalId, (LocalId, LocalId)>,
@@ -412,6 +418,7 @@ impl Frame {
             try_kept: vec![],
             any_calls_kept: false,
             any_try_off: false,
+            any_off_seen: false,
             err_fixed: false,
             proxy_call_srcs: vec![],
             proxy_kept: false,
@@ -505,6 +512,8 @@ impl Frame {
             new_consts: FxHashMap::default(),
             untyped_lets: FxHashMap::default(),
             late_lets: Default::default(),
+            never_params: Default::default(),
+            never_args: vec![],
             typed_cases: Default::default(),
             destructured_discriminants: FxHashMap::default(),
             groups: Default::default(),

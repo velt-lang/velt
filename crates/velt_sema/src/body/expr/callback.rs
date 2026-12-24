@@ -187,6 +187,9 @@ impl FnCx<'_, '_> {
             Wrap::Call
         };
         let callee = self.callback_callee(arg);
+        if let (Callee::Value(v, _), Wrap::Call) = (&callee, wrap) {
+            self.bind_async_value(v);
+        }
         // A `() => R` that may be a rest wrapper (`rest_wrappers.rs`).
         if let Callee::Value(v, _) = &callee {
             if wrap == Wrap::Call && passes_undefined == 0 && self.adapts_rest(v.ty, expected) {

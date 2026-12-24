@@ -131,6 +131,11 @@ impl FnCx<'_, '_> {
     /// An `any` / `unknown` where a `never` is expected (also a `bigint` where velt/math's
     /// `BigInt` isn't loaded, #1088): no value converts.
     fn dynamic_to_never(&mut self, h: hir::Expr) -> hir::Expr {
+        // A parameter declared `never`, held as an `any` (never_params.rs).
+        let h = match self.pass_never_param(h) {
+            Ok(kept) => return kept,
+            Err(h) => h,
+        };
         let f = self.cx.display(h.ty);
         let mut d = Diagnostic::error(format!("an `{f}` value cannot be a `never`"), h.span)
             .with_note("no value has type `never`");
@@ -565,6 +570,7 @@ impl FnCx<'_, '_> {
         // A function: called through `any`, whatever types it was made with (dynamic_as_fn).
         let mut h = h;
         if let TyKind::FnPtr { params, .. } = self.cx.ty.kind(exp).clone() {
+            self.cx.any_to_fn |= !self.cx.scopes[self.module].is_std;
             match self.dynamic_as_fn(h, exp, params.len()) {
                 Ok(g) => return g,
                 Err(back) => h = back,

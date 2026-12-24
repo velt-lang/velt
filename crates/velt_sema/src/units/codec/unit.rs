@@ -121,7 +121,7 @@ unit_fields! {
         // What the source rewrites found, installed again by every check.
         promoted_consts, asserted_rmw, read_bases, wider_bases, global_props, generic_arrow_fns, generic_arrow_all,
         unsafe_arrow_fns, c_async_fns, alias_blocked, kept_nested, closure_groups, group_names,
-        has_overloads, gen_throw, overloaded_methods, ns_private, global_namespaces, recovered,
+        has_overloads, gen_throw, void_members_kept, in_keys, overloaded_methods, ns_private, global_namespaces, recovered,
         // Set again by the app's collection (`collect::collect_app`).
         shapes_done, bodies_ok, collected_defs,
         // std's own: read or taken only by std's bodies' check and std's passes after the
@@ -146,16 +146,17 @@ unit_fields! {
     ],
     empty: [
         // State within one pass or one body's check, empty when a unit is finished.
-        bad_key_sites, closure_constraints, adapter_uses, in_blanket, impl_scope,
+        bad_key_sites, fn_key_tests, any_to_fn, closure_constraints, adapter_uses, in_blanket, impl_scope,
         narrowed_fields, narrowed_methods, query_locals, checking_unused_aliases, shaping,
         assigned_objects, unset_fields, ctor_this_calls, replaced_unions, module_slots, global_cycles,
-        fn_value_depth,
+        fn_value_depth, types_shown,
         typing_globals, display_params, dropped_closures, frozen_elems,
-        literal_hosts, literal_display, types_shown,
+        literal_hosts, literal_display,
         iface_generators, copy_diags, copy_uses, unwraps, reported_captures, reported_mutations,
         in_shared, texts_written, crossing_callbacks, matching_context, match_walk, checking, ret_checks,
         overridden,
         moved_consts, borrow_pass_errors, fresh_checks, fn_hiding, param_field_writes,
+        any_calls_off_at, own_catches, catch_spans, any_off_catches, any_off_fns,
         param_proxy_targets, deferred_ts_returns, rechecks, literal_types,
         literal_found, number_joins, any_uses, any_uses_found, late_consts, group_defs, readonly_widening,
         // The app's alone: empty in std's unit.

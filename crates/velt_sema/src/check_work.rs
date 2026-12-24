@@ -20,12 +20,14 @@ static CLOSURE_CHECKS: AtomicU64 = AtomicU64::new(0);
 static EXPR_CHECKS: AtomicU64 = AtomicU64::new(0);
 static LITERAL_SLOTS: AtomicU64 = AtomicU64::new(0);
 static EXPORTS: AtomicU64 = AtomicU64::new(0);
+static MISSED_CATCH_STEPS: AtomicU64 = AtomicU64::new(0);
 static KEYED: AtomicU64 = AtomicU64::new(0);
 static MEMO_TRIALS: AtomicU64 = AtomicU64::new(0);
 static DECORATOR_SCOPE_STEPS: AtomicU64 = AtomicU64::new(0);
 static LOCAL_CLOSURE_STEPS: AtomicU64 = AtomicU64::new(0);
 static MOVE_LOOP_STATE: AtomicU64 = AtomicU64::new(0);
 static ALIAS_BODIES: AtomicU64 = AtomicU64::new(0);
+static MOVE_PASSES: AtomicU64 = AtomicU64::new(0);
 static MOVE_BRANCH_STATE: AtomicU64 = AtomicU64::new(0);
 static TRIAL_LOCALS: AtomicU64 = AtomicU64::new(0);
 static PART_IMPL_STEPS: AtomicU64 = AtomicU64::new(0);
@@ -46,6 +48,11 @@ pub(crate) fn add_type_search(n: u64) {
 /// function types, or the real one).
 pub(crate) fn add_closure_check() {
     add(&CLOSURE_CHECKS, 1);
+}
+
+/// Counts one function looked at for the `catch` a warning names (`throws::any_missed`).
+pub(crate) fn add_missed_catch_step() {
+    add(&MISSED_CATCH_STEPS, 1);
 }
 
 /// Counts one check of an expression (trials included).
@@ -96,6 +103,11 @@ pub(crate) fn add_alias_body() {
     add(&ALIAS_BODIES, 1);
 }
 
+/// Counts a pass of the move check over a loop or a `finally` block (`moves`).
+pub(crate) fn add_move_pass() {
+    add(&MOVE_PASSES, 1);
+}
+
 /// Adds `n` entries of the move check's state copied for a branch (`moves`).
 pub(crate) fn add_move_branch_state(n: u64) {
     add(&MOVE_BRANCH_STATE, n);
@@ -132,6 +144,9 @@ pub struct CheckWork {
     pub type_search: u64,
     /// Arrow functions checked, trials included.
     pub closure_checks: u64,
+    /// Functions looked at for the `catch` that misses errors of calls through `any`
+    /// (`throws::any_missed`).
+    pub missed_catch_steps: u64,
     /// Expressions checked, trials included.
     pub expr_checks: u64,
     /// Functions made for literals held as `any` to be the interfaces cast to
@@ -155,6 +170,8 @@ pub struct CheckWork {
     pub move_loop_state: u64,
     /// Bodies of type aliases resolved, once more for each other use (`alias_expand`).
     pub alias_bodies: u64,
+    /// Passes of the move check over loops and `finally` blocks (`moves`).
+    pub move_passes: u64,
     /// Entries of the move check's state copied for the branches of an `if` or a `match`.
     pub move_branch_state: u64,
     /// Locals of a function copied to undo a trial (`FnCx::trial_frames`).
@@ -174,6 +191,7 @@ pub fn check_work() -> CheckWork {
     CheckWork {
         type_search: TYPE_SEARCH.load(Ordering::Relaxed),
         closure_checks: CLOSURE_CHECKS.load(Ordering::Relaxed),
+        missed_catch_steps: MISSED_CATCH_STEPS.load(Ordering::Relaxed),
         expr_checks: EXPR_CHECKS.load(Ordering::Relaxed),
         literal_slots: LITERAL_SLOTS.load(Ordering::Relaxed),
         exports: EXPORTS.load(Ordering::Relaxed),
@@ -183,6 +201,7 @@ pub fn check_work() -> CheckWork {
         local_closure_steps: LOCAL_CLOSURE_STEPS.load(Ordering::Relaxed),
         move_loop_state: MOVE_LOOP_STATE.load(Ordering::Relaxed),
         alias_bodies: ALIAS_BODIES.load(Ordering::Relaxed),
+        move_passes: MOVE_PASSES.load(Ordering::Relaxed),
         move_branch_state: MOVE_BRANCH_STATE.load(Ordering::Relaxed),
         trial_locals: TRIAL_LOCALS.load(Ordering::Relaxed),
         part_impl_steps: PART_IMPL_STEPS.load(Ordering::Relaxed),
