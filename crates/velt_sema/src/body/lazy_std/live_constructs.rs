@@ -3,6 +3,7 @@
 use velt_common::std_hooks::{Construct, ConstructSet};
 
 use super::Walk;
+use crate::body::lazy_std::number_text::may_print_int;
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::hir::{self, DefId, TyId, TyKind};
@@ -114,6 +115,8 @@ fn float_bit(cx: &mut Ctx, t: TyId, present: ConstructSet) -> ConstructSet {
 pub(crate) struct Assumed {
     /// The keys of the freezable types the rounds before found (`crate::freezable`).
     pub(crate) frozen: Vec<String>,
+    /// The record conversions found to be views (`object_copies::record_views`).
+    pub(crate) record_views: Vec<velt_common::Span>,
     /// The keys of the interfaces the rounds before found made, the rounds that marked them, and
     /// whether those gave up (`crate::never_made`).
     pub(crate) made_ifaces: Vec<String>,
@@ -699,42 +702,6 @@ pub(super) fn format_bit(cx: &mut Ctx, t: TyId) -> ConstructSet {
     }
 }
 
-/// May lowering's text or formatting glue for a value of type `t` print an integer: is it, or
-/// may it hold, anything but a float, a boolean, a string, a symbol, `undefined` or a function?
-/// An array prints its length past 100 elements, a map its size, a class its fields (and may
-/// be a subclass's instance), an enum its discriminant; `any` and a type parameter may hold
-/// anything.
-fn may_print_int(cx: &mut Ctx, t: TyId) -> bool {
-    if let Some(&known) = cx.lazy.live.int_text.get(&t) {
-        return known;
-    }
-    // A recursive type comes back here through its children: no integer so far.
-    cx.lazy.live.int_text.insert(t, false);
-    let kind = cx.ty.kind(t).clone();
-    let may = match &kind {
-        TyKind::Float(_)
-        | TyKind::Bool
-        | TyKind::Str
-        | TyKind::Unit
-        | TyKind::Never
-        | TyKind::Error
-        | TyKind::Symbol
-        | TyKind::FnPtr { .. }
-        | TyKind::Closure(_)
-        | TyKind::Literal(hir::LitValue::Str(_) | hir::LitValue::Bool(_)) => false,
-        TyKind::Tuple(_)
-        | TyKind::Option(..)
-        | TyKind::Result(..)
-        | TyKind::Promise(..)
-        | TyKind::Shared(_) => {
-            (crate::types::contents(&kind).into_iter()).any(|c| may_print_int(cx, c))
-        }
-        _ => true,
-    };
-    cx.lazy.live.int_text.insert(t, may);
-    may
-}
-
 /// What one definition of a non-std module, walked into `w` from `start` on, tells the hooks that
 /// wait for what the program does. std's own code doesn't count here: it puts its records into
 /// `any` values in most programs, and where lowering builds its text conversions and a float hook
@@ -795,6 +762,7 @@ fn may_view(cx: &Ctx, conversions: &[TyId], into_any: &[(TyId, TyId)]) -> bool {
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     Assumed {
-        frozen, made_ifaces, made_rounds, made_off, kept_literals, literal_unions, constructs, defs, record_conversion, tasks, hooks, module_state, promises, host_text, views, no_views,
+        frozen, record_views, made_ifaces, made_rounds, made_off, kept_literals, literal_unions,
+        constructs, defs, record_conversion, tasks, hooks, module_state, promises, host_text, views, no_views,
     }
 }

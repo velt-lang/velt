@@ -21,7 +21,7 @@ use crate::SourceModule;
 
 /// The version of the encoding: the first bytes of every encoded unit, before the checksum of
 /// the rest ([`checksum`]).
-pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\x2c";
+pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\x2f";
 
 /// The fields of `Ctx` a unit saves (`save`), in order, then those it does not: `skip` (the
 /// caller's, what every check installs again), `memo` (built again on demand: one built over a
@@ -130,10 +130,14 @@ unit_fields! {
         // bodies, never by a later unit's (whose passes look at their unit's functions,
         // `Ctx::unit_fns`). A unit is saved once std is a check of its own, after those passes.
         thread_local_uses, throw_checks, loop_roots, closure_defs, rec,
+        // No class of std fills an interface's field with a method.
+        method_filled,
         // The marks and calls of the unit being checked: std has none.
         gpu,
         // Read only by the check of the constructor that made the closure, in the same unit.
         this_free_closures,
+        // Read only by the check of the bodies of the same unit's generators.
+        slot_errors,
         // Found again over every function by each check's `ownership::exclusive` pass.
         runs_code, reaches_writes, hooked_classes,
     ],
@@ -151,12 +155,13 @@ unit_fields! {
         assigned_objects, unset_fields, ctor_this_calls, replaced_unions, module_slots, global_cycles,
         fn_value_depth,
         typing_globals, display_params, dropped_closures, frozen_elems,
-        literal_hosts, literal_display,
+        literal_hosts, method_getters, literal_display,
         iface_generators, copy_diags, copy_uses, unwraps, reported_captures, reported_mutations,
         in_shared, texts_written, crossing_callbacks, matching_context, checking, ret_checks, overridden,
         moved_consts, borrow_pass_errors, fresh_checks, fn_hiding, param_field_writes,
+        any_calls_off_at, own_catches, catch_spans, any_off_catches, any_off_fns,
         param_proxy_targets, deferred_ts_returns, rechecks, literal_types,
-        literal_found, any_uses, any_uses_found, late_consts, group_defs, readonly_widening,
+        literal_found, number_joins, any_uses, any_uses_found, late_consts, group_defs, readonly_widening,
         // The app's alone: empty in std's unit.
         jsx_providers, jsx_refusals, once_diags, poisoned, added_defs, union_written, decl_spelling,
     ],

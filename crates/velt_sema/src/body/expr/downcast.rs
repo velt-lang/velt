@@ -161,38 +161,73 @@ impl FnCx<'_, '_> {
             Ok(Instance::Maybe(narrowed)) if narrowed == target => {}
             _ => return Err(h),
         }
-        Ok(self.tested_downcast(h, class, target, span))
+        Ok(self.tested_downcast(h, &[(class, target)], target, span))
     }
 
     /// A value `h` of a base class of class `C` (`target`) as a `C`, checked as
-    /// [`Self::iface_class_cast`] checks an interface value: an element of a tuple with an array
-    /// rest whose array holds the base class (`readonly [Animal, ...Dog[]]`, #4885). `Err` with
-    /// `h` for any other value.
+    /// [`Self::iface_class_cast`] checks an interface value: any value but a local, which
+    /// [`Self::class_downcast_cast`] takes (`make() as Sub`, `o.base as Sub`, `m.get(k) as Sub`
+    /// once it is there, #6001), and an element of a tuple with an array rest whose array holds
+    /// the base class (`readonly [Animal, ...Dog[]]`, #4885). `C` may be a union of subclasses
+    /// too, as in [`Self::class_union_downcast`]. A place stays usable, as after
+    /// `instanceof`. `Err` with `h` for any other value.
     pub(super) fn base_class_value_cast(
         &mut self,
         h: hir::Expr,
         target: TyId,
         span: Span,
     ) -> Result<hir::Expr, hir::Expr> {
-        let Some((class, _)) = self.cx.class_of(target) else {
+        let Some((from, _)) = self.cx.class_of(h.ty) else {
+            // `v as Sub` of a `boolean | Base` (`c && base`): the base class value it holds.
+            let member = (self.cx.union_members(h.ty).unwrap_or_default().into_iter())
+                .filter(|&m| self.cx.class_of(m).is_some())
+                .collect::<Vec<_>>();
+            let [member] = member[..] else {
+                return Err(h);
+            };
+            let from = self.cx.class_of(member).map(|(d, _)| d);
+            if from.is_none_or(|d| self.subclass_members(member, d, target).is_none()) {
+                return Err(h);
+            }
+            let held = self.narrowing_assertion(h, member, span)?;
+            return self.base_class_value_cast(held, target, span);
+        };
+        let Some(classes) = self.subclass_members(h.ty, from, target) else {
             return Err(h);
         };
-        match self.cx.class_of(h.ty) {
-            Some((d, _)) if d != class && self.cx.class_extends(class, d) => {}
-            _ => return Err(h),
-        }
-        match self.instance_kind(h.ty, class) {
-            Ok(Instance::Maybe(narrowed)) if narrowed == target => {}
-            _ => return Err(h),
-        }
-        Ok(self.tested_downcast(h, class, target, span))
+        let h = self.share_if_place(h);
+        Ok(self.tested_downcast(h, &classes, target, span))
     }
 
-    /// `h` bound to a temporary, then `tmp instanceof C ? tmp : panic` (`type assertion failed`).
+    /// The class `target` is, or those of the union it is, each with its type: when each is a
+    /// subclass of `from`, the class of type `ty`, which `instanceof` narrows `ty` to.
+    fn subclass_members(
+        &mut self,
+        ty: TyId,
+        from: DefId,
+        target: TyId,
+    ) -> Option<Vec<(DefId, TyId)>> {
+        let members = (self.cx.union_members(target)).unwrap_or_else(|| vec![target]);
+        let mut classes = vec![];
+        for m in members {
+            let (class, _) = self.cx.class_of(m)?;
+            let narrows = class != from
+                && self.cx.class_extends(class, from)
+                && self.instance_kind(ty, class) == Ok(Instance::Maybe(m));
+            if !narrows {
+                return None;
+            }
+            classes.push((class, m));
+        }
+        Some(classes)
+    }
+
+    /// `h` bound to a temporary, then `tmp instanceof C ? tmp : panic` (`type assertion failed`)
+    /// for each class `C` of `classes`, whose type is `target` or a member of it.
     fn tested_downcast(
         &mut self,
         h: hir::Expr,
-        class: DefId,
+        classes: &[(DefId, TyId)],
         target: TyId,
         span: Span,
     ) -> hir::Expr {
@@ -206,23 +241,25 @@ impl FnCx<'_, '_> {
             span: hspan,
         };
         let read = |s: &mut Self, mode| s.mk(hir::ExprKind::Local(tmp, mode), ty, hspan);
-        let test = read(self, hir::UseMode::Borrow);
-        let Some(cond) = self.class_test(test, class, span) else {
-            return self.error_expr(span);
-        };
-        let value = read(self, hir::UseMode::Move);
-        let then = self.mk(hir::ExprKind::Downcast(Box::new(value)), target, span);
         let name = self.cx.display(target);
         let msg = format!("TypeError: type assertion failed: the value is not of type `{name}`");
         let m = self.str_lit(&msg, span);
         let never = self.cx.ty.never;
-        let els = self.intrinsic(hir::Intrinsic::Panic, vec![m], never, span);
-        let kind = hir::ExprKind::If {
-            cond: Box::new(cond),
-            then: Box::new(then),
-            els: Box::new(els),
-        };
-        let pick = self.mk(kind, target, span);
+        let mut pick = self.intrinsic(hir::Intrinsic::Panic, vec![m], never, span);
+        for &(class, member) in classes.iter().rev() {
+            let test = read(self, hir::UseMode::Borrow);
+            let Some(cond) = self.class_test(test, class, span) else {
+                return self.error_expr(span);
+            };
+            let value = read(self, hir::UseMode::Move);
+            let down = self.mk(hir::ExprKind::Downcast(Box::new(value)), member, span);
+            let kind = hir::ExprKind::If {
+                cond: Box::new(cond),
+                then: Box::new(self.coerce(down, target)),
+                els: Box::new(pick),
+            };
+            pick = self.mk(kind, target, span);
+        }
         self.with_temps_value(vec![stmt], pick)
     }
 
@@ -237,7 +274,7 @@ impl FnCx<'_, '_> {
         want: crate::body::Want,
         span: Span,
     ) -> Option<hir::Expr> {
-        let members = self.cx.union_members(target)?;
+        self.cx.union_members(target)?;
         let velt_syntax::ast::ExprKind::Ident(id) =
             &super::object_builtins::strip_parens(expr).kind
         else {
@@ -251,17 +288,7 @@ impl FnCx<'_, '_> {
             None => self.local_ty(l),
         };
         let (from_class, _) = self.cx.class_of(from)?;
-        let mut classes = vec![];
-        for &m in &members {
-            let (class, _) = self.cx.class_of(m)?;
-            let narrows = class != from_class
-                && self.cx.class_extends(class, from_class)
-                && self.instance_kind(from, class) == Ok(Instance::Maybe(m));
-            if !narrows {
-                return None;
-            }
-            classes.push((class, m));
-        }
+        let classes = self.subclass_members(from, from_class, target)?;
         let name = self.cx.display(target);
         let msg = format!("TypeError: type assertion failed: the value is not of type `{name}`");
         let m = self.str_lit(&msg, span);
@@ -448,6 +475,8 @@ impl FnCx<'_, '_> {
                 Ok(Instance::Yes) => alts.push(p),
                 Ok(Instance::Maybe(_)) => alts.push(instance_leaf(p, class)),
                 Ok(Instance::No) => {}
+                // Generated code asks only whether it is one (velt/generate `genericSubclasses`).
+                Err(()) if self.cx.in_generated_file(span) => alts.push(instance_leaf(p, class)),
                 Err(()) => {
                     self.undetermined_args(t, class, span);
                     return None;
