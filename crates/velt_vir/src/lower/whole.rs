@@ -136,6 +136,7 @@ questions! {
         c_exports: CExport,
         key_orders: (DefId, Vec<u32>),
         literal_orders: (Span, Vec<u32>),
+        arrow_defaults: (Span, u32, DefId),
     }
 }
 

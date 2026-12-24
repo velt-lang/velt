@@ -224,6 +224,7 @@ impl<'m> Ctx<'m> {
             key_orders: vec![],
             ordered_classes: None,
             literal_orders: vec![],
+            arrow_defaults: vec![],
             enclosing_class: FxHashMap::default(),
             static_this: FxHashMap::default(),
             static_copies: FxHashMap::default(),
