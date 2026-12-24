@@ -83,6 +83,7 @@ mod error_message;
 mod expansive_types;
 mod extra_keys;
 mod ffi_ptr;
+mod field_inference;
 mod finalize;
 mod flow;
 mod fn_hiding;
@@ -179,7 +180,6 @@ mod program;
 mod promise_copies;
 pub mod property_order;
 mod readonly;
-mod record_interfaces;
 mod record_keys;
 pub mod record_traps;
 mod recursive_aliases;
@@ -674,9 +674,6 @@ fn check_renaming(
             }
         }
         // A round of the app's stage starts from std's unit, not fresh: it takes them too.
-        cx.assume_views(&assumed.borrow());
-        freezable::assume(&mut cx, &assumed.borrow().frozen);
-        object_copies::record_views::assume(&mut cx, &assumed.borrow().record_views);
         rounds::assume(&mut cx, &assumed.borrow());
         if let (true, Some(o), units::Stage::Std) = (fresh, &order, stage.get()) {
             units::remap_module_facts(&mut cx, &|m| o.in_std(m));

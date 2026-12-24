@@ -9,7 +9,7 @@ use velt_syntax::ast;
 
 use super::narrow::Fact;
 use super::FnCx;
-use crate::hir::{self, ExprKind as H, LocalId, Nothing, TyId};
+use crate::hir::{self, ExprKind as H, LocalId, Nothing};
 
 impl FnCx<'_, '_> {
     /// `target = value` (`place = v` checked) narrows the target like a check would (TS): to

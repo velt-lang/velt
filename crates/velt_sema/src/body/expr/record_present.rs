@@ -300,8 +300,7 @@ impl FnCx<'_, '_> {
         init: Option<&hir::Expr>,
     ) {
         let init = init.filter(|_| ann.is_none());
-        let value = init.and_then(|h| self.trusted_value(h).or_else(|| self.nullable_read(h)));
-        if let Some(v) = value {
+        if let Some(v) = init.and_then(|h| self.trusted_value(h)) {
             self.f.trusted_locals.insert(l, v);
         }
     }
