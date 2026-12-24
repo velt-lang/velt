@@ -1,0 +1,6 @@
+TypeError: Cannot set property 'hits' of a function in a worker: each worker has its own copy of it
+TypeError: Cannot delete property 'old' of function
+TypeError: Cannot read property 'late' of a function in a worker: it was changed after installOnWorkers copied it, and each worker has its own copy
+TypeError: Cannot read property 'late' of a function in a worker: it was changed after installOnWorkers copied it, and each worker has its own copy
+1 kept title
+undefined 1 5

@@ -362,7 +362,7 @@ impl<'m> Ctx<'m> {
             self.modules.push(m);
             self.scopes.push(crate::ctx::ModuleScope {
                 is_std: m.is_std,
-                is_library: m.is_std || m.is_dependency,
+                is_library: m.is_std || m.is_dependency(),
                 ..Default::default()
             });
             self.import_targets.push(Default::default());
