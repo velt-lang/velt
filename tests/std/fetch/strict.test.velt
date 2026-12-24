@@ -1,0 +1,286 @@
+// What `fetch` refuses to send and to read, each as Node 22's `fetch` does unless a comment says
+// otherwise: a method or header that would write more than itself, credentials on a redirect to
+// another origin, responses not framed as RFC 9112 says. Whatever a server answers, the next request
+// gets its own answer.
+import { Channel, channel } from "velt/sync";
+import { IoError } from "velt/io";
+import { listen, TcpListener, TcpStream } from "velt/net";
+import { afterAll, beforeAll, describe, expect, it } from "velt/test";
+
+/// Reads request heads from `c` and answers the first with `first`, the others with `answer`; each
+/// head goes to `heads`.
+async function serveOne(c: TcpStream, first: string, answer: string, heads: Channel<string>) {
+  let input = "";
+  let out = first;
+  try {
+    while (true) {
+      const end = input.indexOf("\r\n\r\n");
+      if (end >= 0) {
+        heads.trySend(input.slice(0, end));
+        input = input.slice(end + 4);
+        await c.write(out);
+        out = answer;
+        continue;
+      }
+      const more = await c.readString();
+      if (more == "") {
+        break;
+      }
+      input += more;
+    }
+  } catch (e) {
+    // The client closed the connection.
+  }
+  c.close();
+}
+
+/// A server whose first connection answers with `first`, then always with `answer`.
+function start(l: TcpListener, first: string, answer: string, heads: Channel<string>) {
+  spawn(async () => {
+    let out = first;
+    while (true) {
+      try {
+        const c = await l.accept();
+        spawn(serveOne(c, out, answer, heads));
+        out = answer;
+      } catch (e) {
+        return;
+      }
+    }
+  });
+}
+
+// Both close the connection: one the client keeps for later would keep the program running.
+const NEXT = "HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\nnext";
+const CLOSE = "Connection: close\r\nContent-Length: 0\r\n\r\n";
+const OTHER = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nother";
+
+/// What a fetch of `url` gives: status and body, or the error's message.
+async function result(url: string, init: RequestInit = {}): Promise<string> {
+  try {
+    const r = await fetch(url, init);
+    return `${r.status} ${await r.text()}`;
+  } catch (e) {
+    return e instanceof IoError ? `${e.code} ${e.message}` : e.message;
+  }
+}
+
+/// A response with the header lines `fields` and `body`.
+function response(fields: string, body: string): string {
+  return `HTTP/1.1 200 OK\r\n${fields}\r\n${body}`;
+}
+
+function chunked(body: string): string {
+  return response("Transfer-Encoding: chunked\r\n", body);
+}
+
+const END = "\r\n0\r\n\r\n";
+
+describe("a response", () => {
+  /// `answer`'s result, then the next request's to the same origin.
+  async function pair(answer: string): Promise<[string, string]> {
+    const l = await listen("127.0.0.1:0");
+    const heads = channel<string>(8);
+    start(l, answer, NEXT, heads);
+    const url = `http://127.0.0.1:${l.port}/`;
+    try {
+      const first = await result(url);
+      return [first, await result(url)];
+    } finally {
+      l.close();
+    }
+  }
+
+  const refused: [string, string, string][] = [
+    [
+      "two different lengths",
+      response("Content-Length: 2\r\nContent-Length: 6\r\n", "ok"),
+      "content-length",
+    ],
+    ["a list of lengths", response("Content-Length: 2, 2\r\n", "ok"), "content-length"],
+    ["a length with a plus", response("Content-Length: +2\r\n", "ok"), "content-length"],
+    ["a hex length", response("Content-Length: 0x2\r\n", "ok"), "content-length"],
+    ["a negative length", response("Content-Length: -2\r\n", "ok"), "content-length"],
+    [
+      "a length past 64 bits",
+      response("Content-Length: 18446744073709551618\r\n", "ok"),
+      "content-length",
+    ],
+    [
+      "a length and chunks",
+      response("Content-Length: 2\r\nTransfer-Encoding: chunked\r\n", `2\r\nok${END}`),
+      "both transfer-encoding and content-length",
+    ],
+    ["a chunk size with 0x", chunked(`0x2\r\nok${END}`), "chunk size"],
+    ["a chunk size with a plus", chunked(`+2\r\nok${END}`), "chunk size"],
+    ["a chunk size with an underscore", chunked(`0_2\r\nok${END}`), "chunk size"],
+    ["a chunk size past 64 bits", chunked(`10000000000000002\r\nok${END}`), "chunk size"],
+    ["a bare LF after a chunk size", chunked(`2\nok${END}`), "chunk size"],
+    ["a bare CR after a chunk size", chunked(`2\r;a\r\nok${END}`), "chunk size"],
+    ["a space after a chunk size", chunked(`2 \r\nok${END}`), "chunk size"],
+    ["a space before an extension", chunked(`2 ;a\r\nok${END}`), "chunk size"],
+    ["a space before an extension's name", chunked(`2; a\r\nok${END}`), "chunk size"],
+    ["a space before the = of an extension", chunked(`2;a =b\r\nok${END}`), "chunk size"],
+    ["a space after the = of an extension", chunked(`2;a= b\r\nok${END}`), "chunk size"],
+    ["an extension without a name", chunked(`2;;a\r\nok${END}`), "chunk size"],
+    ["a quoted extension left open", chunked(`2;a="\r\nok${END}`), "chunk size"],
+    ["a status of four digits", "HTTP/1.1 2000 OK\r\nContent-Length: 0\r\n\r\n", "status code"],
+    ["a control in an extension", chunked(`2;a\u0001\r\nok${END}`), "chunk size"],
+    [
+      "more than 16 KiB of extensions in all",
+      chunked(`${`1;${"e".repeat(1040)}\r\nx\r\n`.repeat(17)}0\r\n\r\n`),
+      "chunk extensions too large",
+    ],
+    ["a bare LF after a chunk", chunked("2\r\nok\n0\r\n\r\n"), "chunk end"],
+    ["a chunk longer than its size", chunked(`2\r\nokk${END}`), "chunk end"],
+    ["a trailer without a colon", chunked("2\r\nok\r\n0\r\nab\r\n\r\n"), "trailer"],
+    ["a control in a trailer", chunked("2\r\nok\r\n0\r\na: \u0001\r\n\r\n"), "trailer"],
+    ["a bare LF in the head", response("a: b\nContent-Length: 2\r\n", "ok"), "line end"],
+    ["a bare CR in a header", response("a: b\rc\r\nContent-Length: 2\r\n", "ok"), "header value"],
+    // Node reads the folded line as part of the value.
+    ["a folded header", response("a: b\r\n c\r\nContent-Length: 2\r\n", "ok"), "header line"],
+    [
+      "a 101 nobody asked for",
+      "HTTP/1.1 101 Switching Protocols\r\nUpgrade: x\r\n\r\n",
+      "101 without an upgrade",
+    ],
+  ];
+  for (const [name, answer, why] of refused) {
+    it(`with ${name} is refused`, async () => {
+      expect(await pair(answer)).toEqual([
+        `EPROTO fetch failed: invalid HTTP response: ${why}`,
+        "200 next",
+      ]);
+    });
+  }
+
+  // The bytes after a response belong to no request: the connection is not used again.
+  const followed: [string, string, string][] = [
+    ["a body with a length", response("Content-Length: 2\r\n", "ok") + OTHER, "200 ok"],
+    ["an empty body", response("Content-Length: 0\r\n", "") + OTHER, "200 "],
+    ["a chunked body", chunked(`2\r\nok${END}`) + OTHER, "200 ok"],
+    [
+      "a 204 that has a length",
+      `HTTP/1.1 204 No Content\r\nContent-Length: 5\r\n\r\nother`,
+      "204 ",
+    ],
+    ["a 304", `HTTP/1.1 304 Not Modified\r\n\r\n${OTHER}`, "304 "],
+  ];
+  for (const [name, answer, expected] of followed) {
+    it(`after ${name} is never the next request's answer`, async () => {
+      expect(await pair(answer)).toEqual([expected, "200 next"]);
+    });
+  }
+});
+
+describe("a request", () => {
+  let url = "";
+  const heads = channel<string>(64);
+  let close = () => {};
+  beforeAll(async () => {
+    const l = await listen("127.0.0.1:0");
+    url = `http://127.0.0.1:${l.port}/`;
+    start(l, NEXT, NEXT, heads);
+    close = () => {
+      l.close();
+      heads.close();
+    };
+  });
+  afterAll(() => close());
+
+  it("has a token as its method", async () => {
+    for (const method of [
+      "",
+      "A B",
+      "A\r\nx: y",
+      "GET / HTTP/1.1\r\n\r\nGET",
+      "GET\n",
+      "é",
+      "a:",
+    ]) {
+      const why = `EINVAL '${method}' is not a valid HTTP method.`;
+      expect(await result(url, { method })).toBe(why);
+      let made = "made";
+      try {
+        const r = new Request(url, { method });
+      } catch (e) {
+        made = `${e.code} ${e.message}`;
+      }
+      expect(made).toBe(why);
+    }
+    expect(heads.tryReceive()).toBe(null);
+  });
+
+  it("has none of the methods the standard forbids", async () => {
+    for (const method of ["CONNECT", "connect", "TRACE", "Track"]) {
+      expect(await result(url, { method })).toBe(`EINVAL '${method}' HTTP method is unsupported.`);
+    }
+    expect(heads.tryReceive()).toBe(null);
+  });
+
+  it("may have any other method, as written", async () => {
+    for (const method of ["PATCH", "patch", "PROPFIND", "M-SEARCH", "x!#$%&'*+.^_`|~9"]) {
+      expect(await result(url, { method })).toBe("200 next");
+      const head = (await heads.receive()) ?? "";
+      expect(head.split("\r\n")[0]).toBe(`${method} / HTTP/1.1`);
+    }
+  });
+
+  it("sends no line end from a header, a path or a query", async () => {
+    for (const bad of ["a\r\nb: c", "a\nb", "a\rb", "a\0b"]) {
+      expect(await result(url, { headers: { "x-a": bad } })).toBe(
+        "EINVAL invalid value of header x-a",
+      );
+    }
+    expect(await result(url, { headers: { "x\r\ny": "a" } })).toContain("invalid header name");
+    // Characters whose low bytes are CR and LF: UTF-8 has neither. (Node refuses them.)
+    expect(await result(url, { headers: { "x-a": "a\u010d\u010ab" } })).toBe("200 next");
+    expect(await result(`${url}a\r\nx: y?q\r\nz`)).toBe("200 next");
+    expect(await result(`${url}a%0d%0ab`)).toBe("200 next");
+    expect((await heads.receive()) ?? "").toContain("\r\nx-a: a\u010d\u010ab\r\n");
+    expect(((await heads.receive()) ?? "").split("\r\n")[0]).toBe("GET /ax:%20y?qz HTTP/1.1");
+    expect(((await heads.receive()) ?? "").split("\r\n")[0]).toBe("GET /a%0d%0ab HTTP/1.1");
+    expect(heads.tryReceive()).toBe(null);
+  });
+});
+
+describe("a redirect", () => {
+  const headers: Record<string, string> = {
+    authorization: "Basic YTpi",
+    cookie: "a=b",
+    "proxy-authorization": "Basic Yzpk",
+    "x-kept": "1",
+  };
+
+  /// The headers named above that a request redirected to `location(port of its server, port of
+  /// another)` arrives with.
+  async function arrived(location: (own: number, other: number) => string): Promise<string> {
+    const a = await listen("127.0.0.1:0");
+    const b = await listen("127.0.0.1:0");
+    const heads = channel<string>(8);
+    const to = `HTTP/1.1 307 Temporary Redirect\r\nLocation: ${location(a.port, b.port)}\r\n${CLOSE}`;
+    start(a, to, NEXT, heads);
+    start(b, NEXT, NEXT, heads);
+    try {
+      expect(await result(`http://127.0.0.1:${a.port}/`, { headers })).toBe("200 next");
+      const first = (await heads.receive()) ?? "";
+      expect(first).toContain("authorization: Basic YTpi");
+      const second = (await heads.receive()) ?? "";
+      return Object.keys(headers).filter((name) => second.includes(`\r\n${name}: `)).join(" ");
+    } finally {
+      a.close();
+      b.close();
+    }
+  }
+
+  it("to another origin leaves the credentials behind", async () => {
+    expect(await arrived((own, other) => `http://127.0.0.1:${other}/x`)).toBe("x-kept");
+    expect(await arrived((own, other) => `//127.0.0.1:${other}/x`)).toBe("x-kept");
+  });
+
+  it("to the same origin takes them along", async () => {
+    const all = "authorization cookie proxy-authorization x-kept";
+    expect(await arrived((own, other) => "/x")).toBe(all);
+    expect(await arrived((own, other) => `http://127.0.0.1:${own}/x`)).toBe(all);
+  });
+});

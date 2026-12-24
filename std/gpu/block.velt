@@ -2,12 +2,15 @@
 
 import type { GpuBlockField } from "velt/gpu/block_field";
 import type { GpuParam } from "velt/gpu/param";
+import type { GpuType } from "velt/gpu/type";
 
 /** Where the values of a call lie in one uniform block. */
 export struct GpuBlock {
   fields: GpuBlockField[];
   /** The bytes of the whole block. */
   size: i64;
+  /** What stands between the braces of the block's struct: a line for each member. */
+  members: string;
 }
 
 /** `at`, or the next multiple of `align` after it. */
@@ -17,20 +20,82 @@ function aligned(at: i64, align: i64): i64 {
 
 /**
  * Lays `params` out in one uniform block, in their order: where a struct of the graphics card's
- * language with a field `symbol` of type `type.stored` for each has them. Leave out the buffers and
- * what the entry point passes itself, as the index.
+ * language with `members` has them. A struct lies there as its numbers, one behind the other as in
+ * Velt's memory, so its bytes are copied to `offset` as they are. `variable` is the name of the
+ * block in the text. Leave out the buffers and what the entry point passes itself, as the index.
  */
-export function gpuBlock(params: readonly GpuParam[]): GpuBlock {
+export function gpuBlock(params: readonly GpuParam[], variable: string = "gpu_block"): GpuBlock {
   const fields: GpuBlockField[] = [];
+  const members: string[] = [];
   let end: i64 = 0;
   let most: i64 = 4;
   for (const param of params) {
     const offset = aligned(end, param.type.align);
-    fields.push({ param, offset });
+    // No parameter's symbol begins with `gpu_`, so these meet none.
+    const made: Made = {
+      members,
+      first: members.length,
+      align: param.type.align,
+      name: `gpu_${param.symbol}`,
+      variable,
+    };
+    const value =
+      param.type.fields.length == 0
+        ? numberIn(made, param.type, param.symbol)
+        : partsIn(made, param.type, param.type.name);
+    fields.push({ param, offset, value });
     end = offset + param.type.size;
     if (param.type.align > most) {
       most = param.type.align;
     }
   }
-  return { fields, size: aligned(end, most) };
+  return { fields, size: aligned(end, most), members: members.join("") };
+}
+
+/** The block's members, and the parameter some are added for. */
+struct Made {
+  members: string[];
+  /** The place of its first member. */
+  first: usize;
+  /** What the first member's place is a multiple of. */
+  align: i64;
+  /** What its members' names begin with. */
+  name: string;
+  variable: string;
+}
+
+/** Adds the member `name` of type `stored`, and gives the text that reads it. */
+function memberIn(made: Made, stored: string, name: string): string {
+  const align = made.align > 4 && made.members.length == made.first ? `@align(${made.align}) ` : "";
+  made.members.push(`  ${align}${name}: ${stored},\n`);
+  return `${made.variable}.${name}`;
+}
+
+/** Adds the member `name` for a number or `bool`, and gives the text that reads it. */
+function numberIn(made: Made, type: GpuType, name: string): string {
+  const read = memberIn(made, type.stored, name);
+  return type.name == "bool" ? `${read} != 0u` : read;
+}
+
+/**
+ * Adds a member for each number of a struct, vector or matrix, `<name>_0` and so on, and one for a
+ * vector that is the text's own there. Gives the text that makes the value of them, called `as` there. A struct as one member would begin at a multiple of 16 and leave gaps, which Velt's
+ * memory doesn't have.
+ */
+function partsIn(made: Made, type: GpuType, as: string): string {
+  const next = (): string => `${made.name}_${made.members.length - made.first}`;
+  if (as.startsWith("vec") && as.endsWith(">") && type.stored == as) {
+    return memberIn(made, as, next());
+  }
+  // A matrix, `mat3x3<f32>`, is made of vectors; in a struct each field is what it is in memory.
+  const ofVectors = as.startsWith("mat") && as.endsWith(">");
+  const values: string[] = [];
+  for (const { type: part } of type.fields) {
+    values.push(
+      part.fields.length == 0
+        ? numberIn(made, part, next())
+        : partsIn(made, part, ofVectors ? part.name : part.stored),
+    );
+  }
+  return `${as}(${values.join(", ")})`;
 }

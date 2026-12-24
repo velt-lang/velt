@@ -14,6 +14,7 @@ impl FnCx<'_, '_> {
         // member or a closure's `return`: the program is checked again with what was stored
         // there, which drops this report (`throws::promise_sites`).
         // What they add to sites is stored there by this value (`throws::store_origins`).
+        let before = self.cx.fn_sites.added;
         self.cx.storing_at(found.span, |cx| {
             cx.seed_reject(found.ty, expected);
             cx.seed_reject_fn(found.ty, expected);
@@ -32,7 +33,9 @@ impl FnCx<'_, '_> {
         if self.any_sort_mismatch(found) {
             return;
         }
-        let seeded = self.cx.fn_sites.fn_value_seeded == Some(found.ty);
+        // Nor when something was added just now: the next check says whether that was the cause.
+        let seeded =
+            self.cx.fn_sites.fn_value_seeded == Some(found.ty) || self.cx.fn_sites.added != before;
         if self.cx.holds_fn(found.ty) && !seeded {
             let decls = match self.tdz_thrown.is_empty() {
                 false => self.tdz_thrown.clone(),
@@ -54,6 +57,7 @@ impl FnCx<'_, '_> {
             }
         }
         self.cx.ask_literals(expected, found.ty, found.span);
+        self.cx.ask_defaults(expected, found.ty);
         if self.array_rest_error(expected, found) {
             return;
         }
@@ -184,6 +188,7 @@ impl FnCx<'_, '_> {
             }
         }
         d = self.gpu_number_note(expected, found, d);
+        d = self.gpu_struct_note(expected, found, d);
         if self.numbers_for_bytes(expected, found.ty) {
             d = d.with_note(
                 "a `number[]` is not a byte array (`u8[]`): `Uint8Array.from(xs)` converts its numbers to bytes as JavaScript does (256 is 0, -1 is 255), or declare the array `u8[]`",

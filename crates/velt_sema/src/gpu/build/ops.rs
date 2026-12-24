@@ -5,7 +5,7 @@ use velt_common::{Diagnostic, Span};
 use super::constant::plain_op;
 use super::{Builder, Val, R};
 use crate::gpu::fold::{self, Folded, NoValue};
-use crate::gpu::ir::{BinOp, Expr, Lit, Ty, UnOp};
+use crate::gpu::ir::{BinOp, Builtin, Expr, Lit, TextureOp, Ty, UnOp};
 use crate::hir;
 
 impl Builder<'_, '_> {
@@ -46,6 +46,11 @@ impl Builder<'_, '_> {
     pub(super) fn binary(&mut self, op: hir::BinOp, a: Val, b: Val, span: Span) -> R<Val> {
         use hir::BinOp as B;
         match (op, a.ty) {
+            (_, Ty::Struct(_)) => {
+                return Err(self.refuse_with("compares whole structs", span, |d| {
+                    d.with_note("compare their fields")
+                }))
+            }
             (B::Pow, Ty::F32) => return self.power(a, b, span),
             (B::Pow, _) => return Err(self.refuse("uses `**` on whole numbers", span)),
             // Shifted without its sign, the result taken as before.
@@ -138,7 +143,7 @@ impl Builder<'_, '_> {
         }
     }
 
-    fn division_by_zero(&mut self, span: Span) -> super::Reported {
+    pub(super) fn division_by_zero(&mut self, span: Span) -> super::Reported {
         let d = Diagnostic::error("this divides a whole number by zero", span).with_note(
             "it stops the program on the processor, and has no meaning on the graphics card",
         );
@@ -172,16 +177,55 @@ impl Builder<'_, '_> {
             Expr::Const(c) => self.program.consts[c.0].ty,
             Expr::Var(v) => self.f.vars[v.0].ty,
             Expr::Elem(Array::Const(c), _) => self.program.consts[c.0].ty,
-            Expr::Elem(Array::Buffer(b), _) => super::buffer_ty(self.cx, *b),
+            Expr::Elem(Array::Buffer(b), _) => self.program.buffers[b],
+            Expr::Elem(Array::Local(v), _) => self.f.vars[v.0].ty,
             Expr::Len(_) => Ty::U32,
             Expr::Unary(_, x) => self.expr_ty(x),
-            Expr::Binary(op, a, _) => match op.compares() {
-                true => Ty::Bool,
-                false => self.expr_ty(a),
+            Expr::Binary(op, a, b) => match (op.compares(), self.expr_ty(a)) {
+                (true, Ty::Vec(n) | Ty::Ints(n)) => Ty::Bools(n),
+                (true, _) => match self.expr_ty(b) {
+                    // `k < v`, a number for all parts.
+                    Ty::Vec(n) | Ty::Ints(n) => Ty::Bools(n),
+                    _ => Ty::Bool,
+                },
+                // A number or a matrix times a vector is one.
+                (_, Ty::F32 | Ty::I32 | Ty::Mat(_)) => self.expr_ty(b),
+                (_, ty) => ty,
             },
             Expr::Convert(ty, _) | Expr::Bits(ty, _) => *ty,
+            Expr::Make(s, _) => Ty::Struct(*s),
+            Expr::Field(_, s, k) => self.program.structs[s.0].fields[*k as usize].1,
             Expr::Select(xs) => self.expr_ty(&xs[1]),
-            Expr::Builtin(..) => Ty::F32,
+            Expr::Nth(xs) => number_of(self.expr_ty(&xs[0])),
+            Expr::Builtin(f, xs) => match f {
+                Builtin::Equal | Builtin::Any | Builtin::All => Ty::Bool,
+                Builtin::Dot | Builtin::Length | Builtin::Distance => Ty::F32,
+                // `mix(a, b, t)` and `max(a, b)` give what they take.
+                _ => self.expr_ty(&xs[0]),
+            },
+            Expr::Vec(n, _) => Ty::Vec(*n),
+            Expr::List(t, _) => *t,
+            Expr::Mat(n, _) => Ty::Mat(*n),
+            Expr::Column(x, _) => match self.expr_ty(x) {
+                Ty::Mat(n) => Ty::Vec(n),
+                ty => ty,
+            },
+            Expr::Load(t, _) | Expr::Store(t, _) => *t,
+            Expr::Ints(n, _) => Ty::Ints(*n),
+            Expr::Bools(n, _) => Ty::Bools(*n),
+            Expr::Texture(op, ..) => match op {
+                TextureOp::Sample | TextureOp::SampleLevel | TextureOp::Load => Ty::Vec(4),
+                TextureOp::Size => Ty::Ints(2),
+                TextureOp::Compare | TextureOp::LoadDepth => Ty::F32,
+                TextureOp::Layers | TextureOp::Samples => Ty::I32,
+            },
+            Expr::Part(x, _, n) => match (self.expr_ty(x), n) {
+                (Ty::Ints(_), 1) => Ty::I32,
+                (Ty::Bools(_), 1) => Ty::Bool,
+                (Ty::Ints(_), n) => Ty::Ints(*n),
+                (_, 1) => Ty::F32,
+                (_, n) => Ty::Vec(*n),
+            },
             Expr::Call(f, _) => self.program.funcs[f.0].ret.unwrap_or(Ty::Bool),
         }
     }
@@ -213,5 +257,14 @@ impl Builder<'_, '_> {
             }
             _ => self.plain_binary(op, a, b, span),
         }
+    }
+}
+
+/// What the parts of a vector are.
+pub(super) fn number_of(ty: Ty) -> Ty {
+    match ty {
+        Ty::Ints(_) => Ty::I32,
+        Ty::Bools(_) => Ty::Bool,
+        _ => Ty::F32,
     }
 }

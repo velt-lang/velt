@@ -18,9 +18,9 @@
 
 import {
   MAP_AT,
-  MAP_IS_NULL_PROTO,
+  MAP_IS_MARKED,
   MAP_LIVE_POSITIONS,
-  MAP_MARK_NULL_PROTO,
+  MAP_MARK,
 } from "velt/lang/hooks/keys";
 import { arrayIndex, inOrder, objectPrototypeKey, setAdded } from "velt/lang/hooks/record";
 import {
@@ -35,6 +35,7 @@ import {
   recordViewKeys,
   recordViewSet,
   recordViewSync,
+  stdUsed,
 } from "velt/lang/intrinsics";
 import {
   RecordShaped,
@@ -54,6 +55,7 @@ import {
 import { mapEntries, mapKeyNames, mapValues } from "velt/lang/map/live";
 import { mapCopyFrom, mapDeleteFresh, mapReserveFresh } from "velt/lang/map/table";
 import { recordCopyFromView } from "velt/lang/record/view_copy";
+import { cold } from "velt/lang/intrinsics/decorators";
 import {
   RECORD_AT,
   RECORD_DECODED,
@@ -81,6 +83,7 @@ import {
   RECORD_UNSHAPE,
   RECORD_VALUES,
 } from "velt/lang/hooks/keys";
+import { DEFINES, NULL_PROTO } from "velt/lang/map/layout";
 
 /**
  * A dictionary from keys of type `K` to values of type `V`, like TypeScript's `Record<K, V>`:
@@ -298,14 +301,28 @@ export class Record<K, V> {
   /**
    * `key in r` through `any`: the entry `key`, or a member every object inherits from
    * `Object.prototype` (none for a record made by `Object.create(null)`); for a view, `key in`
-   * its source (a class's methods too).
+   * its source (a class's methods too). In a program that defines properties, also one of them.
    */
   [RECORD_IN_ANY](key: K): bool {
     if (recordViewIs(this)) {
-      return recordViewIn(this, key);
+      return recordViewIn(this, key) || (stdUsed("recordAccessors") && this.inherits(key));
     }
-    return this[RECORD_HAS](key) ||
-      (!this[RECORD_IS_NULL_PROTO]() && objectPrototypeKey(String(key)));
+    if (this[RECORD_HAS](key)) {
+      return true;
+    }
+    if (stdUsed("recordAccessors")) {
+      const marked = this.entries != null &&
+        this.entries[MAP_IS_MARKED](NULL_PROTO | DEFINES);
+      return marked ? this.inherits(key) : objectPrototypeKey(String(key));
+    }
+    return !this[RECORD_IS_NULL_PROTO]() && objectPrototypeKey(String(key));
+  }
+
+  /** `[RECORD_IN_ANY]` past the entries, or past a view's source, in a marked record. */
+  @cold
+  private inherits(key: K): bool {
+    return (this.accessors != null && this.accessors!.has(key)) ||
+      (!recordViewIs(this) && !this[RECORD_IS_NULL_PROTO]() && objectPrototypeKey(String(key)));
   }
 
   /** `{ ...other }`: every entry of `other`, later entries replacing earlier ones. */
@@ -398,7 +415,7 @@ export class Record<K, V> {
   [RECORD_MARK_NULL_PROTO]() {
     this[RECORD_MAP]();
     if (this.entries != null) {
-      this.entries[MAP_MARK_NULL_PROTO]();
+      this.entries[MAP_MARK](NULL_PROTO);
     }
   }
 
@@ -411,7 +428,7 @@ export class Record<K, V> {
     if (!recordShapedIs(this)) {
       recordViewSync(this);
     }
-    return this.entries != null && this.entries[MAP_IS_NULL_PROTO]();
+    return this.entries != null && this.entries[MAP_IS_MARKED](NULL_PROTO);
   }
 
   /** `Object.keys(r)`: as strings, so a string enum key is listed as its value. */

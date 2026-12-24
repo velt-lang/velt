@@ -1,0 +1,15 @@
+// velt/lang/equal/generate (internal): the text of a function the generator writes.
+
+/** Lines of code, written apart from the `Output` that names the instances they call. */
+export class Lines {
+  parts: string[] = [];
+
+  line(code: string): void {
+    this.parts.push(code);
+    this.parts.push("\n");
+  }
+
+  text(): string {
+    return this.parts.join("");
+  }
+}

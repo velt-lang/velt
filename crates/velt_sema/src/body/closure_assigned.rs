@@ -213,7 +213,7 @@ impl FnCx<'_, '_> {
         self.test_span = outer_test;
         self.cast_member_test = outer;
         self.raw_read = None;
-        h
+        self.empty_element(h)
     }
 
     /// Capture `inner` of a variable `name` that a closure assigns was not given the narrowing

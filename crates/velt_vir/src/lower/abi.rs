@@ -65,6 +65,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
             cast_fail: Default::default(),
             any_write: false,
             any_exact_args: false,
+            keeps_members: false,
+            any_fn_code: None,
             view_loops: Default::default(),
             str_datas: vec![],
             lk_mode: None,
@@ -84,6 +86,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
             scope_ends: FxHashMap::default(),
             asyncx: None,
             lazy_call: false,
+            raw_leaf: false,
+            awaited_error: false,
             lazy_returns: vec![],
             awaited_call: false,
             awaited_result: None,
@@ -109,6 +113,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             key_mode: false,
             bits_mode: false,
             init_locals: None,
+            init_flagged: vec![],
             ctor_self: None,
             init_stack: vec![],
             frame_closures: FxHashSet::default(),
@@ -128,7 +133,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
             cancelling: false,
             proxy_routes: false,
             held_orders: vec![],
+            kept_now: FxHashMap::default(),
+            named_again: FxHashMap::default(),
             spread_reads: None,
+            spreads_late: vec![],
             spread_vars: vec![],
             any_call_routes: false,
             cast_routes: false,
@@ -330,7 +338,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             .filter_map(|k| Some((f.params.get(k.param as usize)?.local, k.clone())))
             .collect();
         lw.declare_drop_flags(f, &scan);
-        if !lw.cx.by_ref_params.contains(&(def, lw.targs.clone())) {
+        if !lw.cx.by_ref_param(def, &lw.targs) {
             for p in &f.params {
                 lw.copy_modified_param(f, p);
                 let i = p.local.0 as usize;
@@ -400,7 +408,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             self.new_local(Ty::Ptr, Some("env".into()))
         });
         let captured: FxHashSet<_> = f.captures.iter().map(|c| c.inner).collect();
-        let by_ref = self.cx.by_ref_params.contains(&(def, self.targs.clone()));
+        let by_ref = self.cx.by_ref_param(def, &self.targs);
         // Params passed in a register (`reg_param`): (HIR local, VIR param, its slot layout).
         let mut in_regs: Vec<(usize, Vec<Local>, RegParam)> = vec![];
         // A rest parameter that is a tuple here, taken as its elements (`rest_tuple_params.rs`).
@@ -600,7 +608,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         };
         self.proxy_routes = self.user_body || in_module(&velt_common::std_modules::PROXY_MODULES);
         self.any_call_routes =
-            self.user_body || in_module(&velt_common::std_modules::ANY_CALL_MODULES);
+            self.user_body || in_module(velt_common::std_modules::ANY_CALL_MODULES);
         self.cast_routes = in_module(&velt_common::std_modules::CAST_CATCH_MODULES);
         // Before a param moves into its cell: a state dropped unstarted still holds the value.
         if self.asyncx.is_some() {

@@ -154,6 +154,21 @@ export class Out {
     this.text("\r\n");
   }
 
+  /// Throws `TypeError` for a value of header `name` that `field` would refuse; writes nothing. The
+  /// bytes are checked where they were written: several times as fast as by character.
+  checkValue(name: string, value: string) {
+    const start = this.length;
+    this.text(value);
+    const end = this.length;
+    this.length = start;
+    const b = this.buf;
+    for (let i = start; i < end; i++) {
+      if (b[i] < 32 ? b[i] != 9 : b[i] == 127) {
+        throw new TypeError(`invalid character in header ${name}`);
+      }
+    }
+  }
+
   /// Reverses the bytes written since `start` (digits come least significant first).
   private reverse(start: i64) {
     let i = start;

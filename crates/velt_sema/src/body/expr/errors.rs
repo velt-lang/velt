@@ -46,6 +46,19 @@ impl FnCx<'_, '_> {
         span: Span,
         out: &mut Vec<hir::Stmt>,
     ) {
+        self.f.try_depth += 1;
+        self.try_parts(body, catch, finally, span, out);
+        self.f.try_depth -= 1;
+    }
+
+    fn try_parts(
+        &mut self,
+        body: &ast::Block,
+        catch: Option<&(Option<ast::Pattern>, ast::Block)>,
+        finally: Option<&ast::Block>,
+        span: Span,
+        out: &mut Vec<hir::Stmt>,
+    ) {
         self.f.tries.push(vec![]);
         let catches = u32::from(catch.is_some());
         self.f.catch_depth += catches;
@@ -146,10 +159,6 @@ impl FnCx<'_, '_> {
         (calls_any, widens, json): (super::catch_any::AnyTry, bool, bool),
         span: Span,
     ) -> (Option<LocalId>, hir::Block) {
-        if let (crate::units::Stage::Std, Some(d)) = (self.cx.units_stage, self.body_def) {
-            let caught = &mut self.cx.unit_sums.caught;
-            caught.entry(d).or_default().extend(srcs.iter().cloned());
-        }
         if !self.cx.scopes[self.module].is_std {
             self.cx.catch_spans.insert(span);
         }
@@ -172,6 +181,24 @@ impl FnCx<'_, '_> {
         (ety, fault): (TyId, bool),
         span: Span,
     ) -> (Option<LocalId>, hir::Block) {
+        // `catch ({ message }) { … }`: `catch (<caught>) { const { message } = <caught>; … }`.
+        if let Some(p) = pat.filter(|p| !matches!(p.kind, ast::PatternKind::Ident(_))) {
+            let name = ast::Ident {
+                name: "<caught>".into(),
+                span: p.span,
+            };
+            let mut stmts = vec![destructured(p, name.clone())];
+            stmts.extend(blk.stmts.iter().cloned());
+            let blk = ast::Block {
+                stmts,
+                span: blk.span,
+            };
+            let whole = ast::Pattern {
+                kind: ast::PatternKind::Ident(name),
+                ..p.clone()
+            };
+            return self.handler(srcs, Some(&whole), &blk, (ety, fault), span);
+        }
         self.push_scope_until(blk.span.hi);
         let local = match pat.map(|p| (&p.kind, p.span)) {
             Some((ast::PatternKind::Ident(n), _)) => {
@@ -190,11 +217,6 @@ impl FnCx<'_, '_> {
                 }
                 Some(l)
             }
-            Some((_, pspan)) => {
-                self.cx
-                    .err("destructuring a caught value is not supported yet", pspan);
-                None
-            }
             None if ety != self.cx.ty.never => {
                 let n = ast::Ident {
                     name: "<caught>".into(),
@@ -202,7 +224,7 @@ impl FnCx<'_, '_> {
                 };
                 Some(self.declare_local(&n, ety, LocalKind::Const))
             }
-            None => None,
+            _ => None,
         };
         let hb = self.block(blk);
         self.pop_scope();
@@ -235,12 +257,29 @@ impl FnCx<'_, '_> {
         t.is_none_or(|t| t == self.cx.ty.never)
     }
 
+    /// Defer `check`, of a type this body gives something from what `check.srcs` throw as known
+    /// now (a `catch` variable's, the `E` of a call's `Promise<T, E>`, a function value's). std's
+    /// unit keeps those sources with the body: a program may make them throw more
+    /// (`throws::std_callers`).
+    pub(crate) fn throw_check(&mut self, check: ThrowCheck) {
+        if let (crate::units::Stage::Std, Some(d)) = (self.cx.units_stage, self.body_def) {
+            let mut srcs = (check.srcs.iter())
+                .filter(|s| !matches!(s, ThrowSrc::Direct(..)))
+                .peekable();
+            if srcs.peek().is_some() {
+                let typed = &mut self.cx.unit_sums.typed_throws;
+                typed.entry(d).or_default().extend(srcs.cloned());
+            }
+        }
+        self.cx.throw_checks.push(check);
+    }
+
     /// The union of what `srcs` throw (`never` when nothing), re-checked after inference.
     pub(super) fn catch_type(&mut self, srcs: Vec<ThrowSrc>, span: Span) -> TyId {
         let t = crate::body::returns::srcs_now(self.cx, &srcs);
         // The error-set variables in it have the sets known now (`throws::var_known`).
         let t = self.cx.assume_vars_known(t);
-        self.cx.throw_checks.push(ThrowCheck {
+        self.throw_check(ThrowCheck {
             srcs,
             observed: t,
             exact: false,
@@ -292,4 +331,21 @@ fn only_rethrown(blk: &ast::Block, name: &str) -> bool {
     };
     velt_syntax::visit::walk_expr(&wrapped, &mut u);
     u.uses == u.thrown
+}
+
+/// `const <pattern> = <name>;`
+fn destructured(pattern: &ast::Pattern, name: ast::Ident) -> ast::Stmt {
+    let span = pattern.span;
+    ast::Stmt {
+        kind: ast::StmtKind::Var(ast::VarDecl {
+            kind: ast::VarKind::Const,
+            pattern: pattern.clone(),
+            ty: None,
+            init: Some(super::callback::synth(ast::ExprKind::Ident(name), span)),
+            span,
+            c_const: false,
+            c_global: None,
+        }),
+        span,
+    }
 }

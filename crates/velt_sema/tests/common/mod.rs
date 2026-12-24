@@ -439,7 +439,8 @@ pub fn run_with(items: Vec<Item>, opts: CheckOptions) -> (Option<hir::Program>, 
     let m = SourceModule {
         path: "main".into(),
         is_std: false,
-        is_dependency: false,
+        package: None,
+        worker_class: Default::default(),
         extra: false,
         file: FileId(0),
         ast: Module {

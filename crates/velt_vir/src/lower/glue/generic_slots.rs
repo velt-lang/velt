@@ -12,6 +12,7 @@ use rustc_hash::FxHashMap;
 
 use velt_sema::hir::{DefId, TyId};
 
+use crate::lower::record::{self, Said, Say as _};
 use crate::lower::{Cx, FnLower, ThunkKind, Work};
 use crate::vir::{Const, Operand, Place, Proj, Rvalue, StaticData, StaticId, Ty};
 
@@ -57,9 +58,13 @@ impl Cx<'_> {
     ) -> StaticId {
         let key = self.slot_key(key);
         let memo = (owner.0, owner.1, key.2);
+        record::named("slot", || {
+            Said::List(vec![Said::Imp(memo.0), memo.1.say(), memo.2.say()])
+        });
         if let Some(&s) = self.lay.slot_tables.get(&memo) {
             return s;
         }
+        let _apart = record::apart();
         // Never empty, for the backends: a slot no call reaches has one null entry.
         self.statics.push(StaticData {
             bytes: vec![0; 8],
@@ -98,11 +103,16 @@ impl Cx<'_> {
             "ICE: a generic slot's type arguments added outside a `Callee::Dyn` call"
         );
         let key = self.slot_key(key);
+        let of = |k: &SlotKey| Said::List(vec![k.0.say(), k.1.say(), k.2.say(), margs.say()]);
         let g = self.lay.generic_slots.entry(key.clone()).or_default();
+        // The lists are numbered as the program calls the slot with them.
         if let Some(&i) = g.index.get(&margs) {
+            record::asked("generic_slot", || of(&key), || i.say());
             return i;
         }
         let i = g.keys.len() as u32;
+        record::asked("generic_slot", || of(&key), || i.say());
+        let _apart = record::apart();
         g.keys.push(margs.clone());
         g.index.insert(margs.clone(), i);
         let tables = g.tables.clone();

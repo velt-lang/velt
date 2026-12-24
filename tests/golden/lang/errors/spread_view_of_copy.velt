@@ -1,0 +1,24 @@
+// A view of an object that was converted to another type before (`small` to `M`) has the fields that
+// conversion left out: Node's spread of the view copies `deep` too, also from an array and a
+// parameter.
+type Style = { width?: number; height?: number };
+type M = { height: number; width?: number };
+const made = new Proxy({}, {});
+function set(s: Style): void {
+  s.width = 2;
+}
+function spread(s: Style): Style {
+  return { ...s };
+}
+function keys(m: M): number {
+  return Object.keys(spread(m)).length;
+}
+const small = { height: 5, deep: 1 };
+const m: M = small;
+const st: Style = m;
+console.log(JSON.stringify({ ...st }));
+const ms: M[] = [small];
+const first: Style = ms[0];
+console.log(JSON.stringify({ ...first }));
+console.log(keys(small));
+set(st);

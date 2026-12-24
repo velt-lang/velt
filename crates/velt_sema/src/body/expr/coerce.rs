@@ -19,9 +19,13 @@ impl FnCx<'_, '_> {
     /// Convert `h` to type `exp`, or report "mismatched types".
     pub fn coerce(&mut self, h: hir::Expr, exp: TyId) -> hir::Expr {
         self.literal_use_as(&h, exp);
+        self.seed_any_rejection(&h, exp);
         match self.try_coerce(h, exp) {
             Ok(h) => h,
-            Err(h) => match self.native_handle_arg(h, exp) {
+            Err(h) => match self
+                .lazy_value_as(h, exp)
+                .or_else(|h| self.native_handle_arg(h, exp))
+            {
                 Ok(h) => h,
                 Err(h) => {
                     self.report_mismatch(exp, &h);
@@ -110,6 +114,11 @@ impl FnCx<'_, '_> {
             return Ok(h);
         }
         let h = match self.record_to_view(h, exp) {
+            Ok(r) => return Ok(r),
+            Err(h) => h,
+        };
+        // A tuple where an `Iterable<T>` is expected.
+        let h = match self.tuple_as_iterable(h, exp) {
             Ok(r) => return Ok(r),
             Err(h) => h,
         };
@@ -511,6 +520,10 @@ impl FnCx<'_, '_> {
             let span = h.span;
             return Ok(self.mk(H::Upcast(Box::new(h)), exp, span));
         }
+        let h = match self.as_rejecting(h, exp) {
+            Ok(h) => return Ok(h),
+            Err(h) => h,
+        };
         if self.cx.class_of(exp).is_some() && self.cx.class_of(h.ty).is_some() {
             return self.upcast(h, exp).or_else(|h| self.widen_fresh(h, exp));
         }

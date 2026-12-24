@@ -54,6 +54,7 @@ impl FnCx<'_, '_> {
         escaping: bool,
     ) -> hir::Expr {
         self.note_closure_shape(e);
+        self.note_key_uses(e, None);
         if self.memo_trials > 0 {
             return self.closure_in_trial(e, exp, escaping);
         }
@@ -437,7 +438,7 @@ impl FnCx<'_, '_> {
         if entry.is_some() {
             return self.mk(H::Closure(def), fn_ty, span);
         }
-        crate::body::defaults::arrow_defaults(self.cx, self.module, def, params, true);
+        self.closure_defaults(def, params);
         if hidden {
             let with_entry = entry_ok && self.hidden_entry(e, (def, fn_ty), &full, escaping);
             if !with_entry {

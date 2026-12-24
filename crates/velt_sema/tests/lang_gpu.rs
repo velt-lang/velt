@@ -38,11 +38,9 @@ fn one_mistake_is_one_error() {
 
 #[test]
 fn an_error_in_a_helper_names_the_way() {
-    let got = err(
-        "function deepest(a: f32): f32 { const xs: f32[] = [a]; return xs[0]; }\n\
+    let got = err("function deepest(a: f32): f32 { return [a][0]; }\n\
          function deeper(a: f32): f32 { return deepest(a); }\n\
-         @g.gpu\nfunction top(x: f32[]): void { x[0] = deeper(1.0); }",
-    );
+         @g.gpu\nfunction top(x: f32[]): void { x[0] = deeper(1.0); }");
     assert!(got.contains("error: `deepest` makes an array"), "{got}");
     let way = "= note: called from `deeper`, called from `top`, marked `@gpu`";
     assert!(got.contains(way), "{got}");
@@ -143,6 +141,9 @@ fn the_mark_goes_on_a_plain_top_level_function() {
     }
 }
 
+/// The first part of what `gpuCodeOf` takes that is a parameter's (std/gpu/code.velt).
+const FIRST: usize = 11;
+
 #[test]
 fn the_index_is_a_marked_u32() {
     let codes = printed(&ok_src(&format!(
@@ -151,7 +152,7 @@ fn the_index_is_a_marked_u32() {
          function main() {{ const c = gpuCode(f); }}\n"
     )));
     let parts: Vec<&str> = codes[0].split('\u{1}').collect();
-    let marks: Vec<&str> = (0..4).map(|k| parts[8 + 5 * k + 3]).collect();
+    let marks: Vec<&str> = (0..4).map(|k| parts[FIRST + 5 * k + 3]).collect();
     assert_eq!(marks, ["", "i", "w1", ""]);
     let of = "`@index` applies to a parameter of a function marked `@gpu`";
     let got = err("function f(@g.index i: u32): void {}");
@@ -163,7 +164,7 @@ fn the_index_is_a_marked_u32() {
 /// The loop's name, symbol and count, and the marks of the `n` parameters of a printed function.
 fn runs(code: &str, n: usize) -> (Vec<&str>, Vec<&str>) {
     let parts: Vec<&str> = code.split('\u{1}').collect();
-    let marks = (0..n).map(|k| parts[8 + 5 * k + 3]).collect();
+    let marks = (0..n).map(|k| parts[FIRST + 5 * k + 3]).collect();
     (parts[5..8].to_vec(), marks)
 }
 
@@ -212,7 +213,8 @@ fn a_loop_is_split_only_in_the_function_that_is_run() {
     assert_eq!(runs(&codes[0], 1), (vec!["i", "i", "0"], vec!["w1"]));
     assert!(!codes[0].contains("for ("), "{}", codes[0]);
     assert_eq!(runs(&codes[1], 1).0, ["", "", ""]);
-    assert_eq!(runs(&codes[2], 2), (vec!["", "", ""], vec!["w0", ""]));
+    // `l`: it asks for the array's length.
+    assert_eq!(runs(&codes[2], 2), (vec!["", "", ""], vec!["wl0", ""]));
     assert_eq!(codes[2].matches("for (").count(), 2, "{}", codes[2]);
 }
 
@@ -367,6 +369,48 @@ fn a_changed_helper_changes_the_names_that_use_it() {
     let (now, then) = (name(BOUNCE), name(&BOUNCE.replace("0.5", "0.75")));
     assert!(now.starts_with("step_") && now.len() == 11, "{now}");
     assert_ne!(now, then);
+}
+
+/// A struct has its text's name, too: another field changes it, and what uses it.
+#[test]
+fn a_changed_struct_changes_the_names_that_use_it() {
+    let src = "struct V { x: f32; y: f32 }\n\
+        function mk(a: f32): V { return { x: a, y: 1 }; }\n\
+        function other(a: f32): f32 { return a; }\n\
+        @gpu\nfunction step(x: f32[], i: u32): void { x[i] = mk(x[i]).x + other(1); }\n\
+        function code(): string { const c = gpuCode(step); return c.name; }\nfunction main() {}\n";
+    let names = |src: &str| {
+        let text = printed(&ok_src(&format!("{HEAD}{src}"))).remove(0);
+        let name = |word: &str| {
+            let at = text.find(word).expect(word) + word.len();
+            text[at..at + 6].to_string()
+        };
+        ["struct V_", "fn mk_", "fn step_", "fn other_"].map(name)
+    };
+    let now = names(src);
+    let then = names(&src.replace("y: f32 }", "y: i32 }"));
+    for k in 0..3 {
+        assert_ne!(now[k], then[k], "{now:?} {then:?}");
+    }
+    assert_eq!(now[3], then[3]);
+}
+
+/// A call no graphics card has is named as it is written, whatever std made of it.
+#[test]
+fn a_call_of_the_processors_is_named() {
+    for (call, name) in [
+        ("x[0] = performance.now() as f32;", "performance.now"),
+        ("const t = Date.now();", "Date.now"),
+        ("const y = x.map((a) => a);", "x.map"),
+        ("const y = x.slice(1).concat(x);", "concat"),
+        ("const y = Object.keys({});", "Object.keys"),
+        ("if (x.includes(1)) { x[0] = 1; }", "x.includes"),
+    ] {
+        let got = err_in("", call);
+        let want = format!("calls `{name}`, which only the processor has");
+        assert!(got.contains(&want), "{call}: {got}");
+        assert_eq!(got.matches("error:").count(), 1, "{got}");
+    }
 }
 
 #[test]
