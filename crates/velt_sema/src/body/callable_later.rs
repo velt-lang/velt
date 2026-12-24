@@ -28,64 +28,91 @@
 
 use std::borrow::Cow;
 
+use rustc_hash::{FxHashMap, FxHashSet};
 use velt_syntax::ast::{self, ExprKind as E, StmtKind as S};
 use velt_syntax::visit::{walk_expr, walk_stmt, Visit};
 
 use super::FnCx;
-
-/// A declaration of the shape (module docs) and its later `Object.assign`.
-struct Found {
-    /// The declaration's position and the `Object.assign`'s.
-    decl: usize,
-    assign: usize,
-}
+use crate::hir::TyKind;
 
 impl FnCx<'_, '_> {
     /// `stmts` with each declaration of the shape of the module docs split; `stmts` itself when
     /// there is none.
     pub(super) fn callable_later<'s>(&mut self, stmts: &'s [ast::Stmt]) -> Cow<'s, [ast::Stmt]> {
-        let found: Vec<Found> = (0..stmts.len())
-            .filter_map(|i| self.later_assign(stmts, i))
+        // The names an `Object.assign(name, { … })` statement gives members to: a block without
+        // one, nearly every block, is left after one pass over its statements.
+        let targets: FxHashSet<&str> = (stmts.iter())
+            .filter_map(|s| assign_parts(s).map(|(n, _)| n))
             .collect();
-        if found.is_empty() {
+        if targets.is_empty() {
             return Cow::Borrowed(stmts);
         }
-        let mut out = Vec::with_capacity(stmts.len() + found.len());
+        // Each split declaration's `Object.assign`, and the other way round.
+        let mut assign_of_decl: FxHashMap<usize, usize> = FxHashMap::default();
+        let mut decl_of_assign: FxHashMap<usize, usize> = FxHashMap::default();
+        for i in 0..stmts.len() {
+            let Some((name, value, ty)) = cast_decl(&stmts[i]) else {
+                continue;
+            };
+            if !targets.contains(name) {
+                continue;
+            }
+            if let Some(at) = self.later_assign(stmts, i, (name, value, ty)) {
+                assign_of_decl.insert(i, at);
+                decl_of_assign.insert(at, i);
+            }
+        }
+        if assign_of_decl.is_empty() {
+            return Cow::Borrowed(stmts);
+        }
+        let mut out = Vec::with_capacity(stmts.len() + assign_of_decl.len());
         for (i, s) in stmts.iter().enumerate() {
-            if found.iter().any(|f| f.decl == i) {
+            if assign_of_decl.contains_key(&i) {
                 out.push(hidden_decl(s));
                 continue;
             }
-            match found.iter().find(|f| f.assign == i) {
-                Some(f) => out.extend(assigned(&stmts[f.decl], s)),
+            match decl_of_assign.get(&i) {
+                Some(&d) => out.extend(assigned(&stmts[d], s)),
                 None => out.push(s.clone()),
             }
         }
         Cow::Owned(out)
     }
 
-    /// The declaration at `i` with its later `Object.assign`, when they have the shape.
-    fn later_assign(&mut self, stmts: &[ast::Stmt], i: usize) -> Option<Found> {
-        let (name, ty) = cast_decl(&stmts[i])?;
-        let at = (i + 1..stmts.len()).find(|&k| stmt_mentions(&stmts[k], name))?;
-        let members = assign_of(&stmts[at], name)?;
-        if stmts[i + 1..at].iter().any(suspends) || members.iter().any(|m| prop_mentions(m, name)) {
-            return None;
-        }
-        // The value's type is checked with the `Object.assign` (`expr::callables`): a trial of it
-        // here would not know the variable yet, which the function may read.
+    /// The position of the `Object.assign` of declaration `i` (`const name = value as ty;`),
+    /// when they have the shape and the cast as written would be refused.
+    fn later_assign(
+        &mut self,
+        stmts: &[ast::Stmt],
+        i: usize,
+        (name, value, ty): (&str, &ast::Expr, &ast::TypeExpr),
+    ) -> Option<usize> {
         // A trial: a type with errors is reported where the cast is checked, once.
         let target = self.trial_with(|cx| cx.resolve(ty))?;
-        self.cx.is_callable_object(target).then_some(Found {
-            decl: i,
-            assign: at,
-        })
+        if !self.cx.is_callable_object(target) {
+            return None;
+        }
+        // Only where the call gives a plain function, which the cast can't take without its
+        // members. A trial that fails is one that reads the variable (a closure written before
+        // it, as sigx's `callWith`); another type (`map.get(k) as C`, of a `C | undefined`, or an
+        // `any`) is a cast that narrows or converts, and is left as written.
+        let plain = self
+            .trial_type(value)
+            .is_none_or(|t| matches!(self.cx.ty.kind(t), TyKind::FnPtr { .. }));
+        if !plain {
+            return None;
+        }
+        let at = (i + 1..stmts.len()).find(|&k| stmt_mentions(&stmts[k], name))?;
+        let (_, members) = assign_parts(&stmts[at]).filter(|(n, _)| *n == name)?;
+        let quiet = !stmts[i + 1..at].iter().any(suspends);
+        (quiet && !members.iter().any(|m| prop_mentions(m, name))).then_some(at)
     }
 }
 
-/// `const name = value as T;` with a call as the value (`callWith() as T`): the name and `T`. Not a literal, whose parameters may take their types from the cast, nor a function
-/// the program names (`expr::callables` refuses a cast of one).
-fn cast_decl(s: &ast::Stmt) -> Option<(&str, &ast::TypeExpr)> {
+/// `const name = value as T;` with a call as the value (`callWith() as T`): the name, the call and
+/// `T`. Not a literal, whose parameters may take their types from the cast, nor a function the
+/// program names (`expr::callables` refuses a cast of one).
+fn cast_decl(s: &ast::Stmt) -> Option<(&str, &ast::Expr, &ast::TypeExpr)> {
     let S::Var(v) = &s.kind else {
         return None;
     };
@@ -98,14 +125,16 @@ fn cast_decl(s: &ast::Stmt) -> Option<(&str, &ast::TypeExpr)> {
     let E::Cast { expr, ty } = &strip(v.init.as_ref()?).kind else {
         return None;
     };
-    if !matches!(strip(expr).kind, E::Call { .. }) {
+    let value = strip(expr);
+    if !matches!(value.kind, E::Call { .. }) {
         return None;
     }
-    Some((name.name.as_str(), ty))
+    Some((name.name.as_str(), value, ty))
 }
 
-/// The members of `return Object.assign(name, { … });` or `Object.assign(name, { … });`.
-fn assign_of<'s>(s: &'s ast::Stmt, name: &str) -> Option<&'s [ast::ObjectProp]> {
+/// The variable and the members of `return Object.assign(name, { … });` or
+/// `Object.assign(name, { … });`.
+fn assign_parts(s: &ast::Stmt) -> Option<(&str, &[ast::ObjectProp])> {
     let e = match &s.kind {
         S::Return(Some(e)) | S::Expr(e) => strip(e),
         _ => return None,
@@ -124,15 +153,12 @@ fn assign_of<'s>(s: &'s ast::Stmt, name: &str) -> Option<&'s [ast::ObjectProp]> 
     let [target, source] = &args[..] else {
         return None;
     };
-    if !assign
-        || !type_args.is_empty()
-        || !matches!(&strip(target).kind, E::Ident(t) if t.name == name)
-    {
-        return None;
-    }
-    let E::Object(members) = &strip(source).kind else {
+    let (E::Ident(name), E::Object(members)) = (&strip(target).kind, &strip(source).kind) else {
         return None;
     };
+    if !assign || !type_args.is_empty() {
+        return None;
+    }
     (members.iter())
         .all(|m| {
             matches!(
@@ -140,7 +166,7 @@ fn assign_of<'s>(s: &'s ast::Stmt, name: &str) -> Option<&'s [ast::ObjectProp]> 
                 ast::ObjectProp::KeyValue(..) | ast::ObjectProp::Shorthand(_)
             )
         })
-        .then_some(members.as_slice())
+        .then_some((name.name.as_str(), members.as_slice()))
 }
 
 /// `const <hidden> = value;` in place of declaration `s` (`cast_decl`).
