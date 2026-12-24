@@ -49,6 +49,7 @@ const PSEUDO_BASE: u32 = 0xC000_0000;
 const SHARED: &[&str] = &[
     velt_common::std_hook!(array_view_sync),
     velt_common::std_hook!(array_view_sync_at),
+    velt_common::std_hook!(array_view_sync_set),
     velt_common::std_hook!(array_view_sync_len),
     velt_common::std_hook!(array_view_flush),
     velt_common::std_hook!(array_view_flush_from),
@@ -384,6 +385,8 @@ impl Cx<'_> {
         if !self.shapes.insts.contains_key(&fid) {
             return false;
         }
+        // The entries it asks its dictionaries for are appended in the order asked for.
+        record::own("a shared body");
         self.shapes.current.push(fid);
         true
     }

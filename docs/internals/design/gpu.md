@@ -74,8 +74,8 @@ export function gpuCode<F>(f: F, target: GpuTarget = "wgsl"): GpuCode<F>;
 /** The items of several codes as one module: each once, where it first appears. */
 export function gpuText(codes: readonly (readonly GpuItem[])[]): string;
 
-/** Where each of `params` lies in one uniform block, in their order. */
-export function gpuBlock(params: readonly GpuParam[]): GpuBlock;
+/** Where each of `params` lies in one uniform block, `variable` in the text, in their order. */
+export function gpuBlock(params: readonly GpuParam[], variable: string = "gpu_block"): GpuBlock;
 
 export struct GpuCode<F> {
   target: GpuTarget;
@@ -122,7 +122,10 @@ export struct GpuParam {
   name: string;
   /** Its name in the text: a buffer's variable, which the library declares, or a parameter. */
   symbol: string;
-  /** `"buffer"`: a `T[]`, in a storage buffer. `"value"`: a number or `bool`, passed in the call. */
+  /**
+   * `"buffer"`: a `T[]`, in a storage buffer. `"value"`: a number, `bool` or struct, passed in the
+   * call.
+   */
   kind: "buffer" | "value";
   /** The function, or one it calls, writes to the buffer: `read_write`; otherwise `read`. */
   written: bool;
@@ -137,7 +140,10 @@ export struct GpuParam {
 export struct GpuType {
   /** The type in the text: `"f32"`, `"i32"`, `"u32"`, `"bool"` or a struct's name. */
   name: string;
-  /** The type it has in a buffer or a block: `"u32"` for a `bool`, else `name`. */
+  /**
+   * The type it has in a buffer or a block: `"u32"` for a `bool`, `"atomic<u32>"` or `"atomic<i32>"`
+   * for the elements of an array that several runs add to, else `name`.
+   */
   stored: string;
   /** Of `stored`, in bytes; `stride` from one element of an array to the next. */
   size: i64;
@@ -158,8 +164,11 @@ export struct GpuField {
 }
 
 export struct GpuBlock {
-  fields: { param: GpuParam; offset: i64 }[];
+  /** `value` is what the entry point passes: `gpu_block.by`, or a struct made of the members. */
+  fields: { param: GpuParam; offset: i64; value: string }[];
   size: i64;
+  /** What stands between the braces of the block's struct: a line for each member. */
+  members: string;
 }
 ```
 
@@ -192,9 +201,35 @@ bound in WebGPU, and there is nothing to run for one.
 
 **Values.** All other parameters stay parameters, in their order, and the entry point passes them.
 The usual way is one uniform block with those the caller gives. `gpuBlock` lays it out as WGSL
-itself lays out a struct with these fields: each at the next multiple of its `align`, the size a
+itself lays out a struct with its `members`: each at the next multiple of its `align`, the size a
 multiple of the largest. For the numbers of this step each field has size and alignment 4, so
 `(by: f32, count: u32, on: bool)` lies at 0, 4 and 8 and the block has 12 bytes.
+
+**A struct** as a parameter, a camera or a material, lies in the block as its numbers, one behind
+the other: the bytes it has in Velt's memory, so a library copies it to `offset` as it is. As one
+member WGSL would align it, and each struct in it, to 16, and leave gaps that Velt's memory doesn't
+have. The entry point makes the struct of the members, and `gpuBlock` gives both texts, so a library
+writes neither:
+
+```ts ignore
+struct Vec3 { x: f32; y: f32; z: f32 }
+struct Camera { eye: Vec3; zoom: f32 }
+
+@gpu
+function lit(scale: f32, camera: Camera, near: bool): f32 { … }
+```
+
+| `param.name` | `offset` | `value` |
+|---|---|---|
+| `scale` | 0 | `gpu_block.scale` |
+| `camera` | 4 | `Camera_wn0srz(Vec3_n7pm5q(gpu_block.gpu_camera_0, gpu_block.gpu_camera_1, gpu_block.gpu_camera_2), gpu_block.gpu_camera_3)` |
+| `near` | 20 | `gpu_block.near != 0u` |
+
+`size` is 24, and `members` has a line for each of the six. `param.type.fields` says where the
+fields lie from the struct's start. A `bool` in such a struct is an error where `gpuCode` is called
+for the function: its byte would not be the block's `u32`. A `Mat4f` (below, not yet implemented)
+fits in the same way: `gpuBlock` can begin it at a multiple of 16 and write four numbers in a row as
+one `vec4<f32>` member, which has the same bytes and is read as cheaply as a `mat4x4<f32>`.
 
 **The index** is a `u32` parameter marked `@index` (`GpuParam.index`): the number of the run, from
 0, which the graphics card gives. The compiler can't tell it from another `u32`, and a library that
@@ -208,7 +243,8 @@ a buffer belong to each run: 1 where the function, or one it calls, uses `xs[i]`
 `xs[i * N + c]` with whole numbers `c < N`: written out, constants, or what an inner loop counts
 with (`k < 3`). Where there are several it is the largest. The library compares `perRun` times the number of runs with the buffer's length before
 it starts, in 64 bits, which also keeps `i * N` within 32 bits. A buffer that is used at other
-places only is a table (0) and may have any length.
+places only is a table (0) and may have any length, and so may one that the runs add to together
+("Adding to one element").
 
 **`bool`** can't lie in a buffer in WGSL. A `bool` parameter is a `u32` in the block, 0 or 1
 (`stored`), and the entry point passes `gpu_block.on != 0u`. A `bool[]` parameter is an error that
@@ -256,12 +292,39 @@ which order its turns ran. These are errors, each at its line with what to write
   followed;
 - a read of another element of an array that is written: the processor sees what an earlier turn
   wrote there;
-- a change of a variable declared outside the loop, a sum among them, or of `i` itself;
+- a change of a variable declared outside the loop, a sum among them (one in an array's element can
+  be split, see below), or of `i` itself;
 - `break` and `return` in it. Loops inside it have theirs;
 - a statement before the loop that isn't a declaration, a second loop beside it, and anything after
   it. What is declared before it, each run works out for itself;
 - a loop that doesn't count from 0, by one, to an array's length or a parameter: `i < y.length`,
   `i < n`, or a `const` made of either.
+
+**Adding to one element.** Turns may add to the same element where nobody can tell which did first:
+
+```ts
+@gpu
+function histogram(counts: u32[], total: i32[], xs: readonly i32[]): void {
+  for (let i = 0; i < xs.length; i++) {
+    counts[(xs[i] & 0xff) / 64]++;
+    total[0] += xs[i];
+  }
+}
+```
+
+An array of `u32` or `i32` can be used so when everything the function, and those it calls, does
+with its elements is a statement of one of these groups: `+=`, `-=`, `++` and `--`; `|=`; `&=`; `^=`.
+Then the text has `atomicAdd(&histogram_ft4e79_counts[…], 1u);`, and `GpuType.stored` is
+`atomic<u32>` (`name` stays `u32`, and the bytes are the same), so a library that declares
+`array<stored>` has nothing to do. `perRun` is 0: which elements are used depends on the data. Such a
+loop costs more on the card than one in which each turn writes its own element, and where all
+elements used are the turn's own, the array stays a plain one.
+
+Errors are a read of the array in the loop, the value of `counts[k]++`, two of the groups on one array
+or a plain `=` beside them, each of which shows the order; and `f32`, whose sums depend on it: the
+error suggests whole numbers, `(x * 1024.0) as i32`. With an `@index` the same arrays are atomic, as two
+runs that added to one element would lose one of the two; where the uses don't fit, the function
+stays as it is written, since its author numbers the runs.
 
 **`let i = 0` is a `number`**, an `f64`, and the run's number is a `u32`. They mean the same as an
 index (`y[i]`, and `x[i * 4 + 1]` with whole numbers from 0), beside a whole number in a comparison,
@@ -275,7 +338,7 @@ for a `const at = i * 3 + k` made of such variables.
 two views of an array may overlap. The compiler doesn't see what a library is called with: it has
 `written` for each buffer, and WebGPU refuses a buffer that is bound twice and written.
 
-**Later:** sums and other reductions, other starts and steps, a loop in a loop over rows.
+**Later:** the largest and the smallest of many, other starts and steps, a loop in a loop over rows.
 
 ### Names
 
@@ -404,8 +467,10 @@ has no place in a buffer there, is an error that names the field. `GpuType.name`
 struct's name in the text, `items` holds it whether or not the function uses the array, and `fields`
 says where each field lies, by its name in Velt.
 
-Not yet: a struct as a plain parameter or result of the function `gpuCode` is called with (a uniform
-block aligns one to 16), a table of the module, and compared as a whole.
+**As a plain parameter** of the marked function a struct lies in the uniform block ("Values" above).
+
+Not yet: a struct as the result of the function `gpuCode` is called with, a table of the module, and
+compared as a whole.
 
 ### What may be written
 
@@ -421,6 +486,9 @@ block aligns one to 16), a table of the module, and compared as a whole.
 - Constants of the module that are a number, a `bool`, a struct, or an array of numbers or `bool`s
   written out (`const PRIMES: readonly u32[] = [2, 3, 5]`). An array prints as `const …: array<u32, 3>`. A
   constant or expression that is `NaN` or infinite is an error: WGSL can't write either.
+- A field of a constant object (`GRID.width`, `GRID.cell.size as f32`) and a member of an enum of
+  numbers (`Kind.Wall as u32`), printed as the value. The program may do nothing with the object that
+  could change it: write to it, or pass or keep it as a whole. A `struct` never changes.
 
 A marked function is top-level, not generic, and not `async` or a generator. Its parameters have no
 default values, which whoever runs it there wouldn't know, and one at most is the `@index`.
@@ -680,9 +748,8 @@ it, and the check starts from the decorator's uses, so it does nothing there.
 
 These extend the design without changing it:
 
-- **Structs as plain parameters of the marked function**, which a block aligns to 16.
 - **Vectors and matrices** of velt/gpu that print as the graphics card's own (`vec3<f32>`).
-- **Constants of an object** (`Kind.Spark`) and members of an enum, printed as their value.
+- **Values of an enum type**, as parameters and in arrays.
 - **Leaving an outer loop** from an inner one or a `switch`.
 - **Textures and samplers** as further kinds of parameters, and what a pixel function returns.
 - **Atomics, workgroup memory and barriers.**

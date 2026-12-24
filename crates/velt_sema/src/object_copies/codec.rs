@@ -22,7 +22,7 @@ crate::units::codec::structs! {
         at, off,
     }
     Copy {
-        from, to, fields, absent, span, source, fresh, in_order, generic, record, assign,
+        from, to, fields, absent, span, source, fresh, in_order, generic, record, assign, callees,
     }
     Write {
         ty, name, span, dynamic, checkable, view, iface, holder,

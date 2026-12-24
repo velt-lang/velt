@@ -86,6 +86,7 @@ impl LeftOut {
             generic: false,
             record: false,
             assign: false,
+            callees: vec![],
         });
     }
 
