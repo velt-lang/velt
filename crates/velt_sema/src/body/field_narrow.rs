@@ -106,7 +106,7 @@ impl FnCx<'_, '_> {
         }
         let payload = self.present_payload(h.ty);
         let union = self.cx.union_members(payload.unwrap_or(h.ty));
-        if payload.is_none() && union.is_none() {
+        if payload.is_none() && union.is_none() && h.ty != self.cx.ty.str_ {
             return h;
         }
         let Some((root, path)) = self.member_path(object, prop, false) else {
@@ -118,6 +118,9 @@ impl FnCx<'_, '_> {
         // A test the path's `weak` field kept from narrowing it: an error at this read gets the
         // note (`refuse_fact`).
         self.note_refused_read(t, h.span);
+        if h.ty == self.cx.ty.str_ {
+            return self.string_read(t, h, exp, want);
+        }
         // A field path of a local (not of a module variable, without a `r[k]` key).
         let local_path =
             self.token_global_ty(root).is_none() && !path.iter().any(|p| p.starts_with('\0'));
@@ -198,9 +201,10 @@ impl FnCx<'_, '_> {
                     variant,
                     mode,
                 };
-                self.mk(kind, m, span)
+                let h = self.mk(kind, m, span);
+                self.string_read(t, h, exp, want)
             }
-            None => h,
+            None => self.string_read(t, h, exp, want),
         }
     }
 
@@ -459,8 +463,8 @@ impl FnCx<'_, '_> {
     }
 
     /// The type of field `name` of a `t`, a step of a field path: also a member of an
-    /// intersection's part (`crate::part_access`), or the element at an index (`p[0]`) of a tuple
-    /// or an array.
+    /// intersection's part (`crate::part_access`), a named one of a record's view
+    /// (`crate::index_signatures`), or the element at an index (`p[0]`) of a tuple or an array.
     fn path_step_ty(&mut self, t: TyId, name: &str, owner: Option<hir::DefId>) -> Option<TyId> {
         if let Ok(n) = name.parse::<usize>() {
             match self.cx.ty.kind(t) {
@@ -471,10 +475,10 @@ impl FnCx<'_, '_> {
         }
         match self.cx.field_seen_from(t, name, owner) {
             Some((_, t)) => Some(t),
-            None => self
-                .iface_field_of(t, name)
+            None => (self.iface_field_of(t, name))
                 .filter(|f| f.part)
-                .map(|f| f.ty),
+                .map(|f| f.ty)
+                .or_else(|| self.cx.record_view_member(t, name)),
         }
     }
 
@@ -550,6 +554,10 @@ impl FnCx<'_, '_> {
             if let Some(t) = self.existing_global_token(e) {
                 self.unnarrow(t);
             }
+            // `xs[i] = v` may be any of its elements.
+            if let ast::ExprKind::Index { object, .. } = &e.kind {
+                self.unnarrow_elements(object);
+            }
             return;
         };
         let hit: Vec<LocalId> = self
@@ -557,6 +565,35 @@ impl FnCx<'_, '_> {
             .field_tokens
             .iter()
             .filter(|t| t.root == root && t.path.starts_with(&path))
+            .map(|t| t.token)
+            .collect();
+        for t in hit {
+            self.unnarrow(t);
+        }
+    }
+
+    /// Drops the narrowing of the elements of `array` read by literal indexes (`key_narrow`), and
+    /// of every path below them.
+    pub(super) fn unnarrow_elements(&mut self, array: &ast::Expr) {
+        let at = match self.named_local(array) {
+            Some(l) => Some((l, vec![])),
+            None => match self.existing_global_token(array) {
+                Some(t) => Some((t, vec![])),
+                None => self.field_path(array, false),
+            },
+        };
+        let Some((root, path)) = at else {
+            return;
+        };
+        let element = |t: &&FieldToken| {
+            t.root == root
+                && t.path.starts_with(&path)
+                && t.path
+                    .get(path.len())
+                    .is_some_and(|p| p.starts_with(super::key_narrow::ELEMENT))
+        };
+        let hit: Vec<LocalId> = (self.f.field_tokens.iter())
+            .filter(element)
             .map(|t| t.token)
             .collect();
         for t in hit {
@@ -621,6 +658,15 @@ impl FnCx<'_, '_> {
             None => self.keyed_view(e)?,
         };
         self.member_path(object, &prop, create)
+    }
+
+    /// The token of field path `e`, when a test in this function made one.
+    pub(super) fn path_token(&mut self, e: &ast::Expr) -> Option<LocalId> {
+        if self.f.field_tokens.is_empty() {
+            return None;
+        }
+        let (root, path) = self.field_path(e, false)?;
+        self.find_token(root, &path)
     }
 
     fn member_path(
