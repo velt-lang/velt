@@ -74,8 +74,8 @@ export function gpuCode<F>(f: F, target: GpuTarget = "wgsl"): GpuCode<F>;
 /** The items of several codes as one module: each once, where it first appears. */
 export function gpuText(codes: readonly (readonly GpuItem[])[]): string;
 
-/** Where each of `params` lies in one uniform block, in their order. */
-export function gpuBlock(params: readonly GpuParam[]): GpuBlock;
+/** Where each of `params` lies in one uniform block, `variable` in the text, in their order. */
+export function gpuBlock(params: readonly GpuParam[], variable: string = "gpu_block"): GpuBlock;
 
 export struct GpuCode<F> {
   target: GpuTarget;
@@ -122,7 +122,10 @@ export struct GpuParam {
   name: string;
   /** Its name in the text: a buffer's variable, which the library declares, or a parameter. */
   symbol: string;
-  /** `"buffer"`: a `T[]`, in a storage buffer. `"value"`: a number or `bool`, passed in the call. */
+  /**
+   * `"buffer"`: a `T[]`, in a storage buffer. `"value"`: a number, `bool` or struct, passed in the
+   * call.
+   */
   kind: "buffer" | "value";
   /** The function, or one it calls, writes to the buffer: `read_write`; otherwise `read`. */
   written: bool;
@@ -161,8 +164,11 @@ export struct GpuField {
 }
 
 export struct GpuBlock {
-  fields: { param: GpuParam; offset: i64 }[];
+  /** `value` is what the entry point passes: `gpu_block.by`, or a struct made of the members. */
+  fields: { param: GpuParam; offset: i64; value: string }[];
   size: i64;
+  /** What stands between the braces of the block's struct: a line for each member. */
+  members: string;
 }
 ```
 
@@ -195,9 +201,35 @@ bound in WebGPU, and there is nothing to run for one.
 
 **Values.** All other parameters stay parameters, in their order, and the entry point passes them.
 The usual way is one uniform block with those the caller gives. `gpuBlock` lays it out as WGSL
-itself lays out a struct with these fields: each at the next multiple of its `align`, the size a
+itself lays out a struct with its `members`: each at the next multiple of its `align`, the size a
 multiple of the largest. For the numbers of this step each field has size and alignment 4, so
 `(by: f32, count: u32, on: bool)` lies at 0, 4 and 8 and the block has 12 bytes.
+
+**A struct** as a parameter, a camera or a material, lies in the block as its numbers, one behind
+the other: the bytes it has in Velt's memory, so a library copies it to `offset` as it is. As one
+member WGSL would align it, and each struct in it, to 16, and leave gaps that Velt's memory doesn't
+have. The entry point makes the struct of the members, and `gpuBlock` gives both texts, so a library
+writes neither:
+
+```ts ignore
+struct Vec3 { x: f32; y: f32; z: f32 }
+struct Camera { eye: Vec3; zoom: f32 }
+
+@gpu
+function lit(scale: f32, camera: Camera, near: bool): f32 { … }
+```
+
+| `param.name` | `offset` | `value` |
+|---|---|---|
+| `scale` | 0 | `gpu_block.scale` |
+| `camera` | 4 | `Camera_wn0srz(Vec3_n7pm5q(gpu_block.gpu_camera_0, gpu_block.gpu_camera_1, gpu_block.gpu_camera_2), gpu_block.gpu_camera_3)` |
+| `near` | 20 | `gpu_block.near != 0u` |
+
+`size` is 24, and `members` has a line for each of the six. `param.type.fields` says where the
+fields lie from the struct's start. A `bool` in such a struct is an error where `gpuCode` is called
+for the function: its byte would not be the block's `u32`. A `Mat4f` (below, not yet implemented)
+fits in the same way: `gpuBlock` can begin it at a multiple of 16 and write four numbers in a row as
+one `vec4<f32>` member, which has the same bytes and is read as cheaply as a `mat4x4<f32>`.
 
 **The index** is a `u32` parameter marked `@index` (`GpuParam.index`): the number of the run, from
 0, which the graphics card gives. The compiler can't tell it from another `u32`, and a library that
@@ -435,8 +467,10 @@ has no place in a buffer there, is an error that names the field. `GpuType.name`
 struct's name in the text, `items` holds it whether or not the function uses the array, and `fields`
 says where each field lies, by its name in Velt.
 
-Not yet: a struct as a plain parameter or result of the function `gpuCode` is called with (a uniform
-block aligns one to 16), a table of the module, and compared as a whole.
+**As a plain parameter** of the marked function a struct lies in the uniform block ("Values" above).
+
+Not yet: a struct as the result of the function `gpuCode` is called with, a table of the module, and
+compared as a whole.
 
 ### What may be written
 
@@ -714,7 +748,6 @@ it, and the check starts from the decorator's uses, so it does nothing there.
 
 These extend the design without changing it:
 
-- **Structs as plain parameters of the marked function**, which a block aligns to 16.
 - **Vectors and matrices** of velt/gpu that print as the graphics card's own (`vec3<f32>`).
 - **Values of an enum type**, as parameters and in arrays.
 - **Leaving an outer loop** from an inner one or a `switch`.
