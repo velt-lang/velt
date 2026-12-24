@@ -62,6 +62,9 @@ and the test tiers, see [CONTRIBUTING.md](../../CONTRIBUTING.md).
    throwing call's `Result`, split into one local per slot its variants use), `sroa`, `dce`,
    `thread_tags` (a jump into the test of an inlined callee's `Result` tag that the jumping
    block just set goes where the tag sends it) and `simplify_cfg`; then `dead_funcs`,
+   `box_parts` (a function that is left and returns a counted object it has just made, such as a
+   tuple of a type the program changes in place, gives its parts to a caller that only reads them:
+   the caller makes the object, which `heap_sroa` then replaces) and a last `heap_sroa`;
    `fits_pair` (two `fits` tests of one index as one test) and the counted part of
    `borrowed_copies` (below); then
    `module_state` (a function asks the runtime for the module state block once per call, not
