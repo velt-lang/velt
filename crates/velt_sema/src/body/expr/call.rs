@@ -54,7 +54,9 @@ impl FnCx<'_, '_> {
             }
         }
         if optional && !self.is_method_member(callee) {
-            return self.chain_with(exp, callee, span, |s, f| s.call_value(f, args, span));
+            return self.chain_with(exp, callee, span, |s, f| {
+                s.past_link(callee, !args.is_empty(), |s| s.call_value(f, args, span))
+            });
         }
         if !optional {
             // `xs.map((x, i, arr) => …)`: the callback's array parameter (#1441).
@@ -551,7 +553,9 @@ impl FnCx<'_, '_> {
                     return s.error_expr(span);
                 }
                 s.exempt_cast_receiver(object, &recv);
-                let call = s.method_call_on(recv, prop, type_args, args, None, span);
+                let call = s.past_link(object, !args.is_empty(), |s| {
+                    s.method_call_on(recv, prop, type_args, args, None, span)
+                });
                 s.clear_cast_receiver();
                 call
             });

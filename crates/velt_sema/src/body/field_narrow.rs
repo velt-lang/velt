@@ -531,6 +531,17 @@ impl FnCx<'_, '_> {
         &mut self,
         e: &ast::Expr,
     ) -> Option<(LocalId, bool, TyId, Option<hir::Nothing>)> {
+        let found = self.any_path_with_members(e)?;
+        if found.1 {
+            self.f.nullable_paths.insert(found.0);
+        }
+        Some(found)
+    }
+
+    fn any_path_with_members(
+        &mut self,
+        e: &ast::Expr,
+    ) -> Option<(LocalId, bool, TyId, Option<hir::Nothing>)> {
         if let Some(found) = self.global_with_members(e) {
             return Some(found);
         }
