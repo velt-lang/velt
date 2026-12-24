@@ -464,8 +464,7 @@ fn check_renaming(
         void_members_kept: voids,
         in_keys,
     } = timings::pass("source scans", || source_scans::program(modules));
-    // What a kept check's reload compares with the edited program's (`kept::probe`), which
-    // stops here.
+    // What a kept check's reload compares with the edited program's: `kept::probe` stops here.
     let facts = kept::wants_facts(input).then(|| {
         let lifted = lifted
             .as_ref()
