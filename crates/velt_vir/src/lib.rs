@@ -329,6 +329,8 @@ pub struct LowerOptions<'a> {
     pub debug_report: bool,
     /// What each function asked about the whole program (lower/record.rs), given here.
     pub asked: Option<&'a std::cell::RefCell<AskedProgram>>,
+    /// What another program's functions asked, to see which stand for this one's.
+    pub asked_from: Option<&'a std::rc::Rc<AskedBook>>,
 }
 
 /// A cycle-capable entry of a program, for the `perf/cycle-capable` lint
@@ -413,7 +415,9 @@ pub fn lower_with_cycle_sites(
     }
 }
 
-pub use lower::{AskedProgram, CountedSeed, Delta, FnAsked, KeptLowering, Refused, RECORDS_ASKED};
+pub use lower::{
+    AskedBook, AskedProgram, CountedSeed, Delta, FnAsked, KeptLowering, Refused, RECORDS_ASKED,
+};
 
 /// CONTRACT: lower a checked program. Infallible for any `Program` sema accepted
 /// (internal bugs may panic with a clear "ICE:" message).

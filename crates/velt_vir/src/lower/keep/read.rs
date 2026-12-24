@@ -16,7 +16,7 @@ use crate::vir::{AggLayout, Ty};
 
 /// What a book names, in this program.
 pub(in crate::lower) struct Reader {
-    book: Rc<Book>,
+    pub(super) book: Rc<Book>,
     defs: FxHashMap<String, Option<DefId>>,
     leaves: FxHashMap<String, TyId>,
     files: FxHashMap<String, FileId>,
@@ -75,6 +75,10 @@ impl Reader {
         }
     }
 
+    pub(in crate::lower) fn text(&self, i: u32) -> Option<&str> {
+        self.book.text(i)
+    }
+
     fn def(&self, cx: &Cx, text: u32) -> Option<DefId> {
         let text = self.book.text(text)?;
         if let Some(d) = self.defs.get(text) {
@@ -86,7 +90,7 @@ impl Reader {
         (cx.def_text_at(d, name)? == *text).then_some(d)
     }
 
-    fn ty(&mut self, cx: &mut Cx, row: u32) -> Option<TyId> {
+    pub(super) fn ty(&mut self, cx: &mut Cx, row: u32) -> Option<TyId> {
         match self.read(cx, row)? {
             Read::Ty(t) => Some(t),
             Read::Said(_) => None,
@@ -200,6 +204,9 @@ impl Reader {
                     l.fields.push((t, f[2]));
                 }
                 return Some(Read::Said(Said::Agg(cx.push_agg(l))));
+            }
+            all @ [tag::DATA | tag::STATIC | tag::EXTERN | tag::DEBUG, ..] => {
+                return self.read_code(cx, all).map(Read::Said);
             }
             [tag::FUNC, work] => {
                 let work = crate::lower::Work::unsay(&self.said(cx, *work)?)?;

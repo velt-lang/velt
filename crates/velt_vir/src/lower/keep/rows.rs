@@ -9,10 +9,11 @@ use velt_common::{FileId, Span};
 use velt_sema::hir::{Def, DefId, Nothing, TyId, TyKind};
 
 use super::book::{self, Book, Maker};
+use super::code::{Code as _, Out};
 use super::unsay::SCALARS;
 use crate::lower::record::{Asked, Said, Say as _};
 use crate::lower::{Cx, FuncId};
-use crate::vir::Ty;
+use crate::vir::{DebugTyId, StaticId, Ty};
 
 /// The tags of rows: types first, then what else a question is about.
 pub(super) mod tag {
@@ -48,6 +49,16 @@ pub(super) mod tag {
     /// A layout: its name, size and alignment, and its fields (0 and a scalar, or 1 and another
     /// layout, and where it is).
     pub const AGG: u32 = 29;
+    /// Read-only data: its alignment, whether equal data may be one, its length and bytes, and
+    /// what it points to (where, a row).
+    pub const DATA: u32 = 30;
+    /// A static there is one of, by its kind and key (`Cx::static_keys`).
+    pub const STATIC: u32 = 31;
+    /// An extern: its symbol, whether it returns (1), is variadic (2) and has a C declaration (4),
+    /// that, its result and parameters.
+    pub const EXTERN: u32 = 32;
+    /// The debug type of a type.
+    pub const DEBUG: u32 = 33;
 }
 
 /// Where rows go: a book, or a print of them.
@@ -67,6 +78,9 @@ pub(in crate::lower) struct Seen<W> {
     twice: Option<FxHashSet<String>>,
     /// What the functions of the pass are built for.
     pub(super) works: Option<FxHashMap<FuncId, Said>>,
+    /// The statics there is one of, and the types of debug types.
+    pub(super) statics: Option<FxHashMap<StaticId, (&'static str, Said)>>,
+    pub(super) debug: Option<FxHashMap<DebugTyId, TyId>>,
 }
 
 impl<W> Default for Seen<W> {
@@ -76,6 +90,8 @@ impl<W> Default for Seen<W> {
             defs: FxHashMap::default(),
             twice: None,
             works: None,
+            statics: None,
+            debug: None,
         }
     }
 }
@@ -88,6 +104,13 @@ pub(in crate::lower) struct Writer {
 }
 
 impl Writer {
+    pub(in crate::lower) fn new(options: String) -> Writer {
+        Writer {
+            book: Maker::new(options),
+            ..Writer::default()
+        }
+    }
+
     pub(in crate::lower) fn done(self) -> Book {
         self.book.done()
     }
@@ -109,7 +132,7 @@ impl Sink for Writer {
     }
 }
 
-fn scalar(t: Ty) -> Option<u32> {
+pub(super) fn scalar(t: Ty) -> Option<u32> {
     Some(SCALARS.iter().position(|s| *s == t)? as u32)
 }
 
@@ -124,22 +147,23 @@ impl Cx<'_> {
     pub(in crate::lower) fn write_book(
         &mut self,
         asked: &FxHashMap<FuncId, Asked>,
+        last: bool,
         w: &mut Writer,
     ) {
         // The numbers of functions are the pass's.
-        w.seen.works = None;
+        (w.seen.works, w.seen.statics, w.seen.debug) = (None, None, None);
         self.prints.new_pass();
         let mut all: Vec<_> = asked.iter().filter(|(_, a)| a.own.is_none()).collect();
         all.sort_by_key(|(f, _)| f.0);
         for (f, a) in all {
             if self.funcs[f.0 as usize].is_some() {
-                self.write_fn(*f, a, w);
+                self.write_fn(*f, a, last, w);
             }
         }
     }
 
     /// Adds function `f`, unless something it asked or told is the program's.
-    fn write_fn(&mut self, fid: FuncId, a: &Asked, w: &mut Writer) -> Option<()> {
+    fn write_fn(&mut self, fid: FuncId, a: &Asked, last: bool, w: &mut Writer) -> Option<()> {
         let symbol = self.funcs[fid.0 as usize].as_ref()?.symbol.clone();
         let works = w.seen.works.get_or_insert_with(|| self.works());
         let said = works.get(&fid)?.clone();
@@ -161,7 +185,21 @@ impl Cx<'_> {
         asked.sort_unstable();
         told.sort_unstable();
         let symbol = w.text(&symbol);
-        w.book.function((work, print), symbol, &asked, &told);
+        let mut code = vec![];
+        if last {
+            let f = self.funcs[fid.0 as usize].take()?;
+            let mut o = Out {
+                cx: self,
+                w,
+                bytes: vec![],
+            };
+            let put = f.put(&mut o);
+            code = o.bytes;
+            self.funcs[fid.0 as usize] = Some(f);
+            put?;
+        }
+        w.book
+            .function((work, print), (symbol, last), &asked, &told, &code);
         Some(())
     }
 
@@ -237,6 +275,9 @@ impl Cx<'_> {
                 }
                 row
             }
+            Said::Static(id) => self.static_row(*id, w)?,
+            Said::Extern(id) => self.extern_row(*id, w)?,
+            Said::Debug(id) => self.debug_row(*id, w)?,
             Said::Content(..) | Said::Unsaid => return None,
         };
         Some(w.row(row))

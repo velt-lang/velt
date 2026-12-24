@@ -54,6 +54,11 @@ pub(in crate::lower) struct GlueSlots {
 }
 
 impl GlueSlots {
+    /// `fid` dispatches `slot` on `class` ([`FnLower::note_class_glue`]).
+    pub(in crate::lower) fn used_by(&mut self, fid: FuncId, slot: i128, class: DefId) {
+        self.uses.entry(fid).or_default().push((slot, class));
+    }
+
     /// `fid` is being built.
     pub(in crate::lower) fn enter(&mut self, fid: FuncId) {
         self.building.push(fid);

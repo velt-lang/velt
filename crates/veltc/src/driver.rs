@@ -541,6 +541,7 @@ fn lower_checked(
     let seed_in = sess.counted_seed.take();
     let native_threads = sess.native_threads.clone();
     let asked = std::cell::RefCell::default();
+    let asked_from = std_cache::asked::from();
     let lower_opts = velt_vir::LowerOptions {
         source_map: Some(&sm),
         std_root: std_root.as_deref(),
@@ -569,6 +570,7 @@ fn lower_checked(
         // A generator host's build prints nothing: its types are not the program's (#3633).
         debug_report: !sess.generator_build,
         asked: std_cache::asked::wanted().then_some(&asked),
+        asked_from: asked_from.as_ref(),
     };
     let mut dev_opt = None;
     let lower = || -> Result<Result<vir::Program, Vec<velt_common::Diagnostic>>, BuildError> {
