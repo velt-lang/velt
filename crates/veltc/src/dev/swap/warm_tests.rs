@@ -29,6 +29,8 @@ struct Differential {
     spliced: usize,
     /// Why the last warm reload lowered the program whole, if it did.
     whole: Option<String>,
+    /// The running version's interfaces (`Carried::interfaces`).
+    interfaces: Option<velt_sema::interface::Summary>,
     /// The running version's sources (`Carried::own`): a body edited back to the kept check's
     /// text is still lowered again (`edits::located_since`).
     last_own: Option<Snapshot>,
@@ -81,6 +83,7 @@ impl Differential {
             let mut sess = Session::new();
             sess.keep_check = true;
             sess.keep_lowering = true;
+            sess.interfaces = Some(Default::default());
             sess.counted_seed = Some(velt_vir::CountedSeed::default());
             let built = driver::compile_for_jit(&mut sess, &opts).ok();
             (sess, built)
@@ -104,6 +107,7 @@ impl Differential {
             last,
             spliced: 0,
             whole: None,
+            interfaces: sess.interfaces.take(),
             last_own: None,
         })
     }
@@ -120,6 +124,8 @@ impl Differential {
             warm.dev_program = Some(program);
             warm.debug_kept = Some(kept);
         }
+        warm.interfaces = Some(Default::default());
+        warm.running = self.interfaces.clone();
         warm.counted_seed = Some(velt_vir::CountedSeed::default());
         let (base, input) = (self.base.clone(), self.opts.input.clone());
         let last_own = self.last_own.clone();
@@ -155,6 +161,7 @@ impl Differential {
         self.whole = whole;
         // What the next version starts from, as `swap::reload_with` carries it.
         self.lowering = warm.kept_lowering.take();
+        self.interfaces = warm.interfaces.take();
         self.last = warm.debug_kept.take().map(|k| (program.clone(), k));
         self.last_own = Some(Snapshot::of_build(&warm, &self.opts.input));
         let mut cold = Session::new();
@@ -509,7 +516,9 @@ fn random_body_edits_of_the_goldens_reload_warm_to_the_cold_program() {
             Some((done, d.spliced))
         });
         match std::panic::catch_unwind(run) {
-            Ok(Some(((w, r), s))) => (warm, refused, spliced) = (warm + w, refused + r, spliced + s),
+            Ok(Some(((w, r), s))) => {
+                (warm, refused, spliced) = (warm + w, refused + r, spliced + s)
+            }
             Ok(None) => {}
             Err(_) => bad.push(name.clone()),
         }
@@ -729,9 +738,13 @@ export function peek(): number { note(); return 0; }
             .expect("the program builds");
         assert!(util.contains(from), "{from}");
         // Compared with the cold build (`Differential::reload`): warm, spliced or lowered whole.
+        // Without the summary, which says that the program's declarations changed (a field is
+        // assigned now) and leaves the save to the cold front end: this is about the lowering.
+        d.interfaces = None;
         let out = d.reload(&[("util.velt", &util.replacen(from, to, 1))]);
         assert!(matches!(out, Reload::Warm), "{out:?}");
         reasons.push(d.whole.clone().unwrap_or_default());
+        d.interfaces = None;
         assert!(matches!(d.reload(&[("util.velt", util)]), Reload::Warm));
     }
     // The array element's case: what `idx` stores is all that changes for lowering.

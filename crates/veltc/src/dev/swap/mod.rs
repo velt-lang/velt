@@ -108,8 +108,8 @@ pub struct Carried {
     pub seed: Option<velt_vir::CountedSeed>,
     /// The program's own definitions (`super::edits`): what the next save changed.
     pub own: Option<super::edits::Snapshot>,
-    /// The checked program's interfaces (velt_sema `interface`), kept with `-v` to say whether
-    /// a body edit kept everything else's.
+    /// The checked program's interfaces (velt_sema `interface`): a body edit that changes another
+    /// function's, or a fact of the whole program, is checked cold.
     pub interfaces: Option<velt_sema::interface::Summary>,
     /// The last cold build's kept check (velt_sema `KeptCheck`, dev-warm-front-end.md step 3):
     /// a save that edits function bodies alone is checked from it (`driver::compile_for_jit_warm`).
@@ -151,7 +151,7 @@ fn cold_session(flags: Report, running: &velt_vir::CountedSeed) -> Session {
     sess.counted_seed = Some(running.clone());
     sess.keep_check = flags.verbose || warm_enabled();
     sess.keep_lowering = warm_enabled();
-    sess.interfaces = flags.verbose.then(Default::default);
+    sess.interfaces = (flags.verbose || warm_enabled()).then(Default::default);
     sess
 }
 
@@ -207,6 +207,7 @@ fn reload_with(
     let kept = carried.kept.take_if(|_| carried.warm);
     if let (Some(kept), Some((base, cold_files))) = (kept, base) {
         sess.kept = Some(kept);
+        sess.running = carried.interfaces.clone();
         sess.kept_lowering = carried.kept_lowering.take();
         if let Some((program, kept)) = last_program {
             sess.dev_program = Some(program);
