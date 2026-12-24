@@ -655,8 +655,7 @@ impl FnLower<'_, '_> {
 
     /// `e`'s value moved into a fresh owned temporary.
     pub(super) fn own_consumed(&mut self, e: &hir::Expr) -> Operand {
-        let v = self.consume(e);
-        let t = self.sub(e.ty);
+        let (v, t) = (self.consume(e), self.sub(e.ty));
         self.own_value(v, t)
     }
 
