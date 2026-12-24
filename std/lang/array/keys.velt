@@ -29,7 +29,7 @@ export class ArrayKeys<T> implements IterableIterator<number>, IteratorObject<nu
   }
 
   /** The iterator itself. */
-  [Symbol.iterator](): Iterator<number> {
+  [Symbol.iterator](): IterableIterator<number> {
     return this;
   }
 }
