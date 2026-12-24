@@ -376,6 +376,8 @@ impl FnLower<'_, '_> {
         }
         // A function with properties as one whose call can't be made (never_call.rs).
         self.any_to_never_call(p, ty, out, done);
+        // A primitive as the `JsonValue` that holds it (any_json_value.rs).
+        self.any_to_json_value(p, from, ty, out, done);
         // A promise of another type, converted when it settles (any_promise_cast.rs).
         self.any_to_promise(p, from, ty, out, done);
         // A record built by `{} as D` (sema's `empty_as_deferred`) where `D` is an object type.
