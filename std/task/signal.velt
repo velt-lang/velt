@@ -201,7 +201,7 @@ export class AbortSignal {
   // `AbortSignal.any`'s: only then, so a wait on sources none of which is aborted allocates
   // nothing for it. This signal reads the source's object itself (Node's `===`); other tasks
   // read the kept copy.
-  private keepFirst(signals: AbortSignal[], h: u64) {
+  private keepFirst(signals: readonly AbortSignal[], h: u64) {
     for (const s of signals) {
       if (s.handle() == h) {
         const r = s.reasonNow();
@@ -307,7 +307,7 @@ export class AbortSignal {
    * A signal that aborts as soon as any of `signals` does, with its reason. It keeps those
    * signals alive until then.
    */
-  static any(signals: AbortSignal[]): AbortSignal {
+  static any(signals: readonly AbortSignal[]): AbortSignal {
     const handles: u64[] = [];
     // The first source aborted already, in their order: its reason is the new signal's (as Node).
     let first: u64 = 0;

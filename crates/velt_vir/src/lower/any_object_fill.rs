@@ -5,6 +5,8 @@
 //! from the object's members, each read as through `any` and converted as `AnyTo` converts it:
 //! an optional member it lacks is absent, a required one a `TypeError` (the conversion of
 //! `undefined`). The result is a new object: a later write to one is not seen through the other.
+//! A member of a union of number literals (`1 | 2`) is a `TypeError`: where a view works, the
+//! conversion makes one (velt_sema view_refusal.rs), and such a write isn't lost without a word.
 //! A `struct` (a value, never a view) is filled the same way in a program with proxies too:
 //! `{ key: "k", value: 1 }` reaching a `set` trap as `unknown`, then `v as Entry` (#4383).
 //! A function is an object too: an object type (not a function with properties) is filled from
@@ -109,6 +111,7 @@ impl FnLower<'_, '_> {
         let tys = self.cx.adt_field_tys(ty);
         let filling = self.record_fill;
         self.record_fill += 1;
+        let copied = std::mem::replace(&mut self.copied_members, true);
         // No route for a trap's error out of the conversion: in a program with proxies (known
         // from the second pass of lowering on) the fill is not made.
         let routes = std::mem::replace(&mut self.proxy_routes, false);
@@ -181,7 +184,7 @@ impl FnLower<'_, '_> {
             self.branch(missing, absent, present);
             self.switch_to(absent);
             self.drop_glue(tmp.clone(), any);
-            let none = match self.cx.hir.any_impl.filter(|_| self.cx.is_dynamic(fty)) {
+            let none = match self.cx.hir.any_impl().filter(|_| self.cx.is_dynamic(fty)) {
                 Some(imp) => self.dynamic_undefined_moved(imp, fty),
                 None => self.none_value(fty),
             };
@@ -231,6 +234,7 @@ impl FnLower<'_, '_> {
             }
         }
         self.record_fill = filling;
+        self.copied_members = copied;
         self.proxy_routes = routes;
         ops.extend(flags);
         // The object's key order, when `ty`'s objects carry one (key_order_word.rs).
@@ -426,7 +430,7 @@ impl FnLower<'_, '_> {
         // trap's error would need a route out of the conversion. A function with properties
         // has no view (`add_proxiable`): it is filled from the function.
         let viewless = value || function || self.cx.is_function_object(ty);
-        !((self.cx.hir.dyn_members.is_none() && !direct)
+        !((self.cx.hir.dyn_members().is_none() && !direct)
             || (self.cx.boxing.proxies_anywhere.get() && !viewless)
             || self.record_fill >= super::any_record::FILL_DEPTH
             || !(a.kind == hir::AdtKind::Anon || value)
