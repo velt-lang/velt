@@ -333,11 +333,8 @@ impl FnCx<'_, '_> {
             .instanceof_value(e, ty, span)
             .or_else(|| self.shared_buffer_test(e, ty, span))
             .or_else(|| self.dom_instance_test(e, ty, span))
+            .or_else(|| self.cast_null_instance(e, ty, span))
         {
-            return h;
-        }
-        let no = |s: &mut Self| s.bool_lit(false, span);
-        if let Some(h) = self.or_cast_null(e, no, |s, e| s.instanceof(e, ty, span)) {
             return h;
         }
         // A branded class instance is tested as that instance (`crate::brands`).

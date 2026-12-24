@@ -15,7 +15,7 @@
 //! | `=== null`, `=== undefined`, `===` another value | what Node gives | `cast_null_compare`, `cast_null_eq` |
 //! | `typeof` | `"object"` | `or_cast_null` |
 //! | `switch` on it, or on its `typeof` | the case Node takes | `body/switch/cases.rs` |
-//! | `instanceof` | `false` | `or_cast_null` |
+//! | `instanceof` | `false` | `cast_null_instance` |
 //! | truthiness, `== null`, `??`, `\|\|`, `?.`, the left of `&&` in a condition | what Node gives | `null_tested` |
 //! | `console.log`, a template, `String()`, string `+` | `null` | `shown_cast_null` |
 //! | converted to an `any`, `unknown` or `T \| null \| undefined` | the `null` | `or_cast_null` |
@@ -475,6 +475,17 @@ impl FnCx<'_, '_> {
         };
         let h = self.expr(&synth(kind, span), None, Want::Borrow);
         Some(self.with_lets(lets, h))
+    }
+
+    /// `e instanceof ty` where `e` may be the `null` of a cast, which is no instance.
+    pub(super) fn cast_null_instance(
+        &mut self,
+        e: &ast::Expr,
+        ty: &ast::TypeExpr,
+        span: Span,
+    ) -> Option<hir::Expr> {
+        let no = |s: &mut Self| s.bool_lit(false, span);
+        self.or_cast_null(e, no, |s, e| s.instanceof(e, ty, span))
     }
 
     /// Is `e` a cast that may take a `null`?
