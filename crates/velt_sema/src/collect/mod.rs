@@ -44,7 +44,6 @@ pub(crate) mod fill_defaults;
 pub(crate) mod forwarders;
 mod generator_sig;
 pub(crate) mod getters;
-mod hidden_accessors;
 pub(crate) mod host_sig;
 pub(crate) mod iface_extends;
 mod impl_sigs;
