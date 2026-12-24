@@ -1,0 +1,108 @@
+// A generator method implements or overrides a method giving an `Iterable` or `Iterator`, also
+// when it is written `Generator<T>` or `IterableIterator<T>`, as in TypeScript; so does a
+// method giving an array (#5885).
+class Bag<T> implements Iterable<T> {
+  xs: T[] = [];
+  *[Symbol.iterator](): Generator<T> {
+    yield* this.xs;
+  }
+}
+const bag = new Bag<string>();
+bag.xs.push("a" + 1, "b");
+for (const x of bag) console.log(x);
+const it: Iterable<string> = bag;
+for (const x of it) console.log(x);
+console.log([...it], Array.from(it));
+
+class Closing implements Iterable<number> {
+  *[Symbol.iterator](): IterableIterator<number> {
+    try {
+      yield 1;
+      yield 2;
+    } finally {
+      console.log("closed");
+    }
+  }
+}
+const closing: Iterable<number> = new Closing();
+for (const x of closing) {
+  console.log(x);
+  break;
+}
+
+class Item {
+  constructor(public name: string) {}
+}
+// Parameters the generator keeps until it is done.
+interface Source {
+  all(from: Item[], tag: string, extra: Item): Iterable<string>;
+  steps(n: number): Iterator<number>;
+  list(): Iterable<Item>;
+}
+class Gen implements Source {
+  *all(from: Item[], tag: string, extra: Item): Generator<string> {
+    for (const x of from) yield tag + x.name;
+    yield tag + extra.name;
+  }
+  *steps(n: number): Generator<number> {
+    for (let k = 0; k < n; k++) yield k;
+  }
+  list(): Item[] {
+    return [new Item("p"), new Item("q")];
+  }
+}
+class More extends Gen {
+  override *all(from: Item[], tag: string, extra: Item): Generator<string> {
+    yield* super.all(from, tag + ">", extra);
+    yield "more";
+  }
+}
+function made(s: Source, k: number): Iterable<string> {
+  return s.all([new Item("x" + k), new Item("y" + k)], "t" + k, new Item("z" + k));
+}
+const sources: Source[] = [new Gen(), new More()];
+for (const s of sources) {
+  const later = [made(s, 1), made(s, 2)];
+  for (const l of later) console.log([...l].join(" "));
+  const st = s.steps(2);
+  console.log(st.next(), st.next(), st.next().done);
+  for (const x of s.list()) console.log(x.name);
+}
+
+// Overrides of a method giving an `Iterable`.
+class Base {
+  words(xs: string[]): Iterable<string> {
+    return xs;
+  }
+}
+class Upper extends Base {
+  override *words(xs: string[]): Generator<string> {
+    for (const x of xs) yield x.toUpperCase();
+  }
+}
+class Twice extends Upper {
+  override *words(xs: string[]): Generator<string> {
+    yield* super.words(xs);
+    yield* super.words(["again" + xs.length]);
+  }
+}
+class Listed extends Base {
+  override words(xs: string[]): string[] {
+    return [...xs, "listed"];
+  }
+}
+for (const b of [new Base(), new Upper(), new Twice(), new Listed()] as Base[]) {
+  console.log([...b.words(["one", "two" + 2])].join(" "));
+}
+console.log(new Listed().words(["w"]).length, new Twice().words(["w"]).next());
+
+class Ticks implements AsyncIterable<number> {
+  async *[Symbol.asyncIterator](): AsyncGenerator<number> {
+    yield 1;
+    yield 2;
+  }
+}
+const ticks: AsyncIterable<number> = new Ticks();
+(async () => {
+  for await (const t of ticks) console.log("tick", t);
+})();

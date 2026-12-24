@@ -265,6 +265,8 @@ fn drop_since(cx: &mut Ctx, m: &Lens, keep: &[(Lens, Lens)]) -> Dropped {
             keep_ranges(&mut $list, $of(m), &ranges(&$of))
         };
     }
+    // Resolved again, so that what they note is noted again.
+    cx.type_level.expanded.types.clear();
     drop_from!(cx.diags, |l: &Lens| l.diags);
     drop_from!(cx.throw_checks, |l: &Lens| l.throw_checks);
     drop_from!(cx.thread_local_uses, |l: &Lens| l.thread_local_uses);

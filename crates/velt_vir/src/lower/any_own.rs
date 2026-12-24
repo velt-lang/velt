@@ -62,7 +62,7 @@ impl FnLower<'_, '_> {
                 Operand::Const(Const::Bool(false), Ty::Bool)
             }
             None => {
-                let imp = self.cx.hir.any_impl.unwrap_or(0);
+                let imp = self.cx.hir.any_impl().unwrap_or(0);
                 let want = self.vtable_addr(VtableKey::Impl(imp, ty));
                 let own = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc.clone(), want));
                 let subs = self.generic_base_subclasses(ty);
@@ -91,7 +91,7 @@ impl FnLower<'_, '_> {
         // of them is the same for every instantiation (`class G<U> extends Box<number>`), which
         // the class test then takes whatever its arguments. With its chain's classes before `ty`.
         let mut found: Vec<(DefId, Vec<DefId>)> = vec![];
-        for i in 0..self.cx.hir.defs.len() {
+        for i in 0..self.cx.hir.all_defs().len() {
             let d = DefId(i as u32);
             let hir::Def::Adt(a) = self.cx.hir.def(d) else {
                 continue;
