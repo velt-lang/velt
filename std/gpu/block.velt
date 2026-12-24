@@ -42,9 +42,13 @@ export struct GpuBlock {
     if ((size as i64) != type.size) {
       throw new TypeError(`${name} has ${type.size} bytes in the block, and the value ${size}`);
     }
+    // A program may have made or changed the block.
+    if (field.offset < 0 || field.offset > (bytes.length as i64) - type.size) {
+      throw new RangeError(`${name} lies at ${field.offset}, outside the ${bytes.length} bytes`);
+    }
     const offset = field.offset as usize;
     // SAFETY: both arrays live until the copy is done, and are two; `one` has `size` bytes, and
-    // `bytes` as many behind `offset`, where the field lies within the block.
+    // `bytes` as many behind `offset`, as was just checked.
     unsafe {
       addressCopy(arrayDataAddress(bytes) + offset, arrayReadAddress(one), size);
     }

@@ -13,3 +13,10 @@ TypeError {
 TypeError {
   message: 'shift has 4 bytes in the block, and the value 8'
 }
+RangeError { message: 'shift lies at -4, outside the 96 bytes' }
+RangeError { message: 'shift lies at 93, outside the 96 bytes' }
+RangeError { message: 'shift lies at 96, outside the 96 bytes' }
+RangeError {
+  message: 'shift lies at 9223372036854775807, outside the 96 bytes'
+}
+9

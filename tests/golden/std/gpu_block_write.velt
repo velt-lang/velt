@@ -80,3 +80,10 @@ fails(() => block.write(bytes, 6, 1));
 fails(() => block.write([1, 2, 3], 0, 1 as u32));
 fails(() => block.write(bytes, 1, vec2f(1, 2)));
 fails(() => block.write(bytes, 2, 1.5));
+
+// A block that a program changed.
+for (const offset of [-4, 92, 93, 96, 0x7fffffffffffffff] as i64[]) {
+  const moved: GpuBlock = { ...block, fields: [{ ...block.fields[2], offset }] };
+  fails(() => moved.write(bytes, 0, 9 as i32));
+}
+console.log(word(92));
