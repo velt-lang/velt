@@ -100,7 +100,7 @@ impl FnLower<'_, '_> {
         let optional = self.cx.adt_def(d).fields[i as usize].optional;
         if optional && matches!(self.cx.kind(fty), TyKind::Option(..)) {
             let fp = self.field_place(vp, ty, i);
-            let there = self.option_present(&fp, fty);
+            let there = self.option_is_some(&fp, fty);
             let absent = self.new_block();
             self.when(there, absent);
             self.any_set_refuse(v, ST_FROZEN);

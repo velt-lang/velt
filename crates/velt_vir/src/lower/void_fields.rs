@@ -92,4 +92,24 @@ impl FnLower<'_, '_> {
             self.check_void_field(&name, ty);
         }
     }
+
+    /// Is the value the option at `p` (of type `ty`) holds, when it holds one, a `void`, where the
+    /// option has `undefined`: `T | undefined` at `T = void`, and `T | null | undefined`, an
+    /// option of a `T | null` here. `None` where it can't be.
+    pub(super) fn void_in(&mut self, p: &Place, ty: TyId) -> Option<Operand> {
+        let TyKind::Option(e, n) = self.cx.kind(ty) else {
+            return None;
+        };
+        if !n.has_undefined() {
+            return None;
+        }
+        match self.cx.kind(e) {
+            TyKind::Unit => Some(Operand::Const(Const::Bool(true), Ty::Bool)),
+            TyKind::Option(v, _) if matches!(self.cx.kind(v), TyKind::Unit) => {
+                let inner = self.some_payload(p, ty);
+                Some(self.option_is_some(&inner, e))
+            }
+            _ => None,
+        }
+    }
 }
