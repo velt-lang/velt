@@ -419,6 +419,37 @@ fn connected_classes_are_walked_once_per_walk() {
     assert!(large < small * 8, "{small} at 12 classes, {large} at 24");
 }
 
+/// `n` classes in a ring, each with a `WeakRef` and a `Cell` of others, and module state: what
+/// dropping a value runs is asked for every class, and a type argument leads to all the classes
+/// again.
+fn classes_as_arguments(n: usize) -> String {
+    let mut out = "class Cell<T> { v: T | null = null; }\nlet t = 0;\n".to_string();
+    for i in 0..n {
+        let (a, b, c) = ((i + 1) % n, i * 7 % n, (i + 5) % n);
+        out += &format!(
+            "class C{i} {{ n: C{a} | null = null; w: WeakRef<C{b}> | null = null; c = new Cell<C{c}>(); }}\n\
+             function f{i}() {{ const a = new C{i}(); a.w = new WeakRef(new C{b}()); t += a.n ? 1 : 2; }}\nf{i}();\n"
+        );
+    }
+    out
+}
+
+#[test]
+fn classes_that_are_type_arguments_are_walked_once_per_walk() {
+    let _serial = serial();
+    let work = |n: usize| {
+        let start = check_work().type_search;
+        let loaded = load_src(&classes_as_arguments(n));
+        let (program, diags) = loaded.check();
+        assert!(program.is_some(), "{}", loaded.render(&diags));
+        check_work().type_search - start
+    };
+    let (small, large) = (work(10), work(20));
+    eprintln!("type_search: {small} at 10 classes, {large} at 20");
+    // A walk over the classes for each of them: 4 times the work.
+    assert!(large < small * 6, "{small} at 10 classes, {large} at 20");
+}
+
 /// `n` interfaces `T{i}` and a type holding one of each, then `last`: a type far wider than a
 /// walk over the type graph visits in a real program.
 fn wide_holder(n: usize, generic: &str, last: &str) -> String {
