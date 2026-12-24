@@ -12,7 +12,8 @@
 //!   `readonly` field answers `ST_KIND`: the view becomes the copy that takes it
 //!   (std/lang/hooks/any_record.velt, module docs);
 //! - a key the shape has no member for answers `ST_ABSENT`: std stops with Node's `TypeError`
-//!   for an object that takes no new keys (#4472);
+//!   for an object that takes no new keys (#4472); `ST_SLOW` where the type's objects keep keys it
+//!   lacks (#5360), which take it;
 //! - a field of a frozen object (a freezable type's mark, frozen_mark.rs) answers
 //!   `ST_FROZEN_FIELD`: the view's write site throws Node's `TypeError` (record_view.rs).
 //!
@@ -153,8 +154,10 @@ impl FnLower<'_, '_> {
             self.has_names(key, b.names, ST_KIND);
             self.has_names(key, b.extra, ST_KIND);
         }
-        // A key the shape has no member for.
-        self.ret_status(ST_ABSENT);
+        // A key the shape has no member for: one of those the object keeps, or a new one of them,
+        // for a type whose objects keep keys it lacks (extra_keys.rs), which `AnySet` writes.
+        let kept = self.cx.extras_slot(ty).is_some();
+        self.ret_status(if kept { ST_SLOW } else { ST_ABSENT });
     }
 
     /// The write of the `any` at `*v` to field `i` of the `ty` at `vp` (module docs).
