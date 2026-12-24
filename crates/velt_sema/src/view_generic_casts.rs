@@ -141,13 +141,18 @@ impl Ctx<'_> {
     }
 
     /// Has an object of type `t`, or one within it, code of its own: a class instance's methods and
-    /// accessors, a literal's accessors, a function in a field? What it writes through `this`, and
+    /// accessors, a literal's accessors, an interface's, a function in a field? What it writes through `this`, and
     /// what an accessor answers, a copy doesn't show.
     fn runs_own_code(&mut self, t: TyId) -> bool {
         let mut is = |cx: &mut Ctx, x: TyId| {
             cx.literal_struct(x)
                 || cx.class_of(x).is_some()
-                || matches!(cx.ty.kind(x), TyKind::FnPtr { .. } | TyKind::Closure(_))
+                || match cx.ty.kind(x) {
+                    TyKind::FnPtr { .. } | TyKind::Closure(_) => true,
+                    // An interface's value: a literal with accessors within another is one.
+                    TyKind::Dyn(..) => cx.dynamic(x).is_none(),
+                    _ => false,
+                }
         };
         holds_by(self, t, &mut is, &mut FxHashSet::default())
     }

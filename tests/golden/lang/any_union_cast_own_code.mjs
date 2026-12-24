@@ -137,3 +137,48 @@ const literal = {
     }
 };
 console.log(y(literal));
+function q(e) {
+    return e.t === "a" ? e.p.q : 0;
+}
+let at = 1;
+const nested = {
+    t: "a",
+    p: {
+        get q () {
+            return at;
+        }
+    }
+};
+const n1 = nested;
+const part = {
+    get q () {
+        return at * 10;
+    }
+};
+const n2 = {
+    t: "a",
+    p: part
+};
+const typed = {
+    t: "a",
+    p: part,
+    more: 1
+};
+const n3 = typed;
+at = 5;
+console.log(q(n1), q(n2), q(n3));
+const inner = {
+    v: 1,
+    get q () {
+        return this.v;
+    },
+    up () {
+        this.v++;
+    }
+};
+const n4 = {
+    t: "a",
+    p: inner
+};
+inner.up();
+console.log(q(n4));

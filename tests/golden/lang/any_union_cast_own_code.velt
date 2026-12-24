@@ -150,3 +150,42 @@ const literal = {
   },
 };
 console.log(y(literal as any as E));
+
+// A literal with an accessor within the object: of the literal, of a variable of its own, in a typed
+// object, and one whose method changes what it reads.
+type N = { t: "a"; p: { q: number } } | { t: "c"; x: string };
+function q(e: N): number {
+  return e.t === "a" ? e.p.q : 0;
+}
+let at = 1;
+const nested: any = {
+  t: "a",
+  p: {
+    get q(): number {
+      return at;
+    },
+  },
+};
+const n1 = nested as N;
+const part = {
+  get q(): number {
+    return at * 10;
+  },
+};
+const n2 = { t: "a", p: part } as any as N;
+const typed = { t: "a", p: part, more: 1 };
+const n3 = typed as any as N;
+at = 5;
+console.log(q(n1), q(n2), q(n3));
+const inner = {
+  v: 1,
+  get q(): number {
+    return this.v;
+  },
+  up(): void {
+    this.v++;
+  },
+};
+const n4 = { t: "a", p: inner } as any as N;
+inner.up();
+console.log(q(n4));
