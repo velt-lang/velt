@@ -1,0 +1,8 @@
+object_assign_new_refused.velt:18:28: error: `Object.assign` from a `Base`, which may hold an instance of another class, is not supported yet
+object_assign_new_refused.velt:12:31: error: `Object.assign` from a `Base`, which may hold an instance of another class, is not supported yet
+object_assign_new_refused.velt:13:41: error: `Object.assign` from a `Base`, which may hold an instance of another class, is not supported yet
+object_assign_new_refused.velt:14:31: error: `Object.assign` from a `Base`, which may hold an instance of another class, is not supported yet
+object_assign_new_refused.velt:15:31: error: `Object.assign` from a `Base`, which may hold an instance of another class, is not supported yet
+object_assign_new_refused.velt:16:31: error: `Object.assign` from a `Base`, which may hold an instance of another class, is not supported yet
+object_assign_new_refused.velt:22:10: error: `Object.assign` from a `Base`, which may hold an instance of another class, is not supported yet
+  = note: in `merge` at this instantiation: `T = Base`

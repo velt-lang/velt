@@ -263,6 +263,7 @@ mod numbers;
 mod object;
 mod object_arg_infer;
 mod object_assign;
+mod object_assign_new;
 mod object_assign_order;
 pub(crate) mod object_builtins;
 mod object_copy;
@@ -624,7 +625,7 @@ impl FnCx<'_, '_> {
                 Some(h) => h,
                 None => match self.deferred_assign(args, exp, span) {
                     Some(h) => h,
-                    None => self.object_assign_call(type_args, args, want, span),
+                    None => self.object_assign_value(type_args, args, (exp, want), span),
                 },
             },
             A::Call { callee, args, .. } if this_type::is_this_satisfies(callee, args) => {
