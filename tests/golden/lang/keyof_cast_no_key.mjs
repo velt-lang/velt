@@ -225,3 +225,7 @@ console.log(field({
 }, "a"), field({
     a: 1
 }, "zz"));
+function shadowed(String1, k) {
+    return o[k];
+}
+console.log(shadowed(()=>"b", "a"), shadowed(()=>"b", "zz"));

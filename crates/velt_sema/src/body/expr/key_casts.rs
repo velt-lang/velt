@@ -19,7 +19,6 @@ use velt_common::Span;
 use velt_syntax::ast;
 
 use super::callback::synth;
-use super::ctor_objects::call_ident;
 use super::literal_union_compare::synthetic;
 use super::method_value::{is_path, strip_parens};
 use crate::body::recheck::Mark;
@@ -30,8 +29,17 @@ use crate::hir::{self, TyId};
 pub(super) enum Source {
     /// It is a `string`.
     Text,
-    /// `String(x)` of it: an `any`, a `string | undefined`, another union of literals.
+    /// The text of it (`text_of`): an `any`, a `string | undefined`, another union of literals.
     Converted,
+}
+
+/// `${e}`: the property key that a value names, whatever `String` is in the program.
+pub(super) fn text_of(e: ast::Expr, span: Span) -> ast::Expr {
+    let kind = ast::ExprKind::Template {
+        quasis: vec![String::new(), String::new()],
+        exprs: vec![e],
+    };
+    synth(kind, span)
 }
 
 impl FnCx<'_, '_> {
@@ -101,7 +109,7 @@ impl FnCx<'_, '_> {
         Some(match source {
             Source::Text => self.with_temp("<key>", h, at, span, |s, k| body(s, &keys, k, of)),
             Source::Converted => self.with_temp("<value>", h, at, span, |s, v| {
-                let text = s.expr(&call_ident("String", vec![v.clone()], at), None, Want::Move);
+                let text = s.expr(&text_of(v.clone(), at), None, Want::Move);
                 s.with_temp("<key>", text, at, span, |s, k| body(s, &keys, k, of))
             }),
         })

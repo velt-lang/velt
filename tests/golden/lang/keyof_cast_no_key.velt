@@ -223,3 +223,10 @@ function field<T extends { a: number }>(x: T, s: string): number | undefined {
 }
 
 console.log(field({ a: 1, b: 3 }, "a"), field({ a: 1 }, "zz"));
+
+// The text of the key is the value's own, whatever `String` names.
+function shadowed(String: (x: any) => string, k: any): number | undefined {
+  return o[k as Key];
+}
+
+console.log(shadowed(() => "b", "a"), shadowed(() => "b", "zz"));

@@ -15,9 +15,8 @@ use velt_syntax::ast::{self, BinaryOp as B, ExprKind as A};
 use velt_syntax::visit::{walk_stmt, Visit};
 
 use super::callback::synth;
-use super::ctor_objects::call_ident;
 use super::kept_casts::{is_name, unparen, Uses};
-use super::key_casts::Source;
+use super::key_casts::{text_of, Source};
 use super::method_value::is_path;
 use crate::body::FnCx;
 use crate::hir;
@@ -64,7 +63,7 @@ impl FnCx<'_, '_> {
         };
         let init = match from.and_then(|t| self.key_source(t, &keys)) {
             Some(Source::Text) => (**inner).clone(),
-            Some(Source::Converted) => call_ident("String", vec![(**inner).clone()], init.span),
+            Some(Source::Converted) => text_of((**inner).clone(), init.span),
             None => return false,
         };
         let kind = ast::StmtKind::Var(ast::VarDecl {
