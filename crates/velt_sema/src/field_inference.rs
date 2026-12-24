@@ -175,9 +175,10 @@ pub(crate) fn infer(cx: &mut Ctx) {
     let mut types: FxHashMap<Span, Kept> = (*cx.field_inference.found.types).clone();
     let had = types.len();
     let mut open = vec![];
+    let mut subclasses = Subclasses::default();
     for p in &pending {
         let from = cx.diags.len();
-        let found = type_of(cx, p);
+        let found = type_of(cx, p, &mut subclasses);
         // The initializer is checked again, with the type found or as one with errors.
         let errors = cx.diags.split_off(from);
         match found {
@@ -224,7 +225,7 @@ pub(crate) fn report_errors(cx: &mut Ctx) {
 
 /// The type the initializer of `p` is checked to have; the field has it for the initializers
 /// checked after it.
-fn type_of(cx: &mut Ctx, p: &Pending) -> Option<Kept> {
+fn type_of(cx: &mut Ctx, p: &Pending, subclasses: &mut Subclasses) -> Option<Kept> {
     let init = p.field.default.as_ref()?;
     let ty = crate::body::field_init_type(cx, p.class, p.field, init);
     if cx.ty.has_error(ty) {
@@ -237,32 +238,45 @@ fn type_of(cx: &mut Ctx, p: &Pending) -> Option<Kept> {
     if let Some(f) = (cx.adt_mut(p.class).fields.iter_mut()).find(|f| f.span == at) {
         (f.ty, f.declared) = (ty, ty);
     }
-    let holds = |i: &DefInfo| matches!(i, DefInfo::Adt(a) if a.base.is_some() && a.fields.iter().any(|f| f.span == at));
-    let subclasses: Vec<DefId> = (cx.info.iter().enumerate())
-        .filter(|(_, i)| holds(i))
-        .map(|(i, _)| DefId(i as u32))
-        .collect();
-    for d in subclasses {
-        let Some(ty) = inherited_type(cx, d, p.class, ty) else {
-            continue;
-        };
-        if let Some(f) = (cx.adt_mut(d).fields.iter_mut()).find(|f| f.span == at) {
-            (f.ty, f.declared) = (ty, ty);
-        }
-    }
+    subclasses.give(cx, p.class, at, ty);
     Some(kept)
 }
 
-/// The type a field of `class` of type `ty` has in `d`, a class below it: a subclass's fields
-/// were copied from its base class while the type was unknown.
-fn inherited_type(cx: &mut Ctx, d: DefId, class: DefId, ty: TyId) -> Option<TyId> {
-    let base = cx.adt(d)?.base?;
-    let (above, args) = cx.class_of(base)?;
-    let ty = match above == class {
-        true => ty,
-        false => inherited_type(cx, above, class, ty)?,
-    };
-    Some(cx.subst(ty, &args))
+/// The direct subclasses of each class. A subclass's fields were copied from its base class while
+/// their types were unknown.
+#[derive(Default)]
+struct Subclasses {
+    of: FxHashMap<DefId, Vec<DefId>>,
+    /// The definitions looked at: checking an initializer may add classes.
+    seen: usize,
+}
+
+impl Subclasses {
+    /// Gives the copies of the field at `at` below `class` its type `ty`, with the type arguments
+    /// each class has for its base class.
+    fn give(&mut self, cx: &mut Ctx, class: DefId, at: Span, ty: TyId) {
+        while self.seen < cx.info.len() {
+            let d = DefId(self.seen as u32);
+            self.seen += 1;
+            if let Some((above, _)) = cx.adt(d).and_then(|a| a.base).and_then(|b| cx.class_of(b)) {
+                self.of.entry(above).or_default().push(d);
+            }
+        }
+        let mut work = vec![(class, ty)];
+        while let Some((above, ty)) = work.pop() {
+            for &d in self.of.get(&above).into_iter().flatten() {
+                let base = cx.adt(d).and_then(|a| a.base);
+                let Some((_, args)) = base.and_then(|b| cx.class_of(b)) else {
+                    continue;
+                };
+                let ty = cx.subst(ty, &args);
+                if let Some(f) = (cx.adt_mut(d).fields.iter_mut()).find(|f| f.span == at) {
+                    (f.ty, f.declared) = (ty, ty);
+                }
+                work.push((d, ty));
+            }
+        }
+    }
 }
 
 impl Ctx<'_> {
