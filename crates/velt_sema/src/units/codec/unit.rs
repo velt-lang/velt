@@ -113,7 +113,7 @@ unit_fields! {
     special: [sigq, type_level],
     skip: [
         // The program's own functions.
-        literal_unions,
+        literal_unions, catches_as_written,
         // The caller's (`decode_unit`), or set again by every check that uses the unit.
         modules, root, gen, units, wasm32, import_targets, unit_imports, loads, std_known,
         make_std_known,

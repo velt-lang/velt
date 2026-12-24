@@ -733,6 +733,8 @@ pub(crate) struct Ctx<'m> {
     /// The unions of the object literals a function of the program returns, in which a field one of
     /// them leaves out reads as `undefined`.
     pub(crate) literal_unions: crate::body::literal_unions::LiteralUnions,
+    /// The `catch`es that take a check's error as the program is written.
+    pub(crate) catches_as_written: crate::body::expr::catch_as_written::AsWritten,
     /// The `f32`s joined with numbers (`body::number_reads`).
     pub number_joins: crate::body::number_reads::NumberJoins,
     /// What the last check of a body found about those locals.

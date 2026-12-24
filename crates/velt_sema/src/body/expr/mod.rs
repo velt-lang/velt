@@ -39,6 +39,7 @@ mod atomic;
 mod bigint_call;
 mod bound_values;
 pub(crate) mod catch_any;
+pub(crate) mod catch_as_written;
 pub(crate) mod catch_kept;
 pub(super) mod concat_hint;
 mod left_out_slots;
