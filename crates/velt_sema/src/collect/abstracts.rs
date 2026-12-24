@@ -28,7 +28,7 @@ pub(super) fn record(cx: &mut Ctx, adts: &[DefId]) {
 
 /// The instance method `key` class `d` inherits from its nearest ancestor declaring it (`None`
 /// when it has none, or gets it as an interface default).
-pub(super) fn inherited(cx: &Ctx, d: DefId, key: &str) -> Option<DefId> {
+fn inherited(cx: &Ctx, d: DefId, key: &str) -> Option<DefId> {
     let mut cur = base_of_def(cx, d);
     for _ in 0..64 {
         let c = cur?;

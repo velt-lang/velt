@@ -7,9 +7,8 @@
 //! An interface the program writes a field through also gets setters ([`field_setter`]), one
 //! per field, after the getters (`crate::iface_writes`).
 
-use velt_common::{Diagnostic, Span};
+use velt_common::Span;
 
-use crate::body::expr::converted_results::ConvertedResult;
 use crate::ctx::Ctx;
 use crate::defs::{BodyState, DefInfo, FnKind, ThisSig};
 use crate::hir::{
@@ -19,32 +18,6 @@ use crate::hir::{
 /// The getter of field `index` (type `ty`) of class/struct `d` (self type `self_ty`).
 pub(crate) fn field_getter(cx: &mut Ctx, d: DefId, self_ty: TyId, index: usize, ty: TyId) -> DefId {
     getter_of(cx, d, self_ty, index, ty, None)
-}
-
-/// [`field_getter`] with the result type `want`, to which the checker converts the value once
-/// bodies are checked (`body::expr::converted_results`); `unless` is the error when it can't.
-pub(super) fn field_getter_converted(
-    cx: &mut Ctx,
-    d: DefId,
-    self_ty: TyId,
-    index: usize,
-    want: TyId,
-    unless: Diagnostic,
-) -> DefId {
-    let ty = cx.adt(d).expect("ICE: adt").fields[index].ty;
-    let def = getter_of(cx, d, self_ty, index, ty, None);
-    cx.fn_info_mut(def).ret = want;
-    if let Some(Def::Fn(f)) = &mut cx.defs[def.0 as usize] {
-        f.ret = want;
-    }
-    // The entry gives the field itself, so it stands for the method too.
-    cx.converted_results.push(ConvertedResult {
-        entry: def,
-        method: def,
-        site: None,
-        unless,
-    });
-    def
 }
 
 /// [`field_getter`], its value wrapped as a `wrap` (an option of `ty`) when given.
@@ -224,85 +197,6 @@ pub(crate) fn field_getter_some(
 /// the assignment.
 pub(crate) fn field_setter(cx: &mut Ctx, d: DefId, self_ty: TyId, index: usize, ty: TyId) -> DefId {
     field_setter_taking(cx, d, self_ty, index, ty, false)
-}
-
-/// [`field_setter`] taking a `from`, `any`, `unknown` or an option of the field's type `ty`: a
-/// `TypeError` when it holds something no such field can. `None` for any other `from`.
-pub(super) fn field_setter_converted(
-    cx: &mut Ctx,
-    d: DefId,
-    self_ty: TyId,
-    index: usize,
-    ty: TyId,
-    from: TyId,
-) -> Option<DefId> {
-    let option = cx.ty.opt_payload(from) == Some(ty);
-    let (any, impl_index) = (cx.any_type()?, cx.any_impl()?);
-    if !option && cx.dynamic(from).is_none() {
-        return None;
-    }
-    let fname = cx.adt(d).expect("ICE: adt").fields[index].name.clone();
-    let unit = cx.ty.unit;
-    let some = LocalId(2);
-    let field_mode = match cx.is_copy(ty) {
-        true => UseMode::Copy,
-        false => UseMode::Move,
-    };
-    let def = setter_def(cx, d, self_ty, &fname, from, false, |span, copy| {
-        let expr = |kind, ty| hir::Expr { kind, ty, span };
-        let checked = |x| {
-            let to = H::Call {
-                callee: Callee::Intrinsic(Intrinsic::AnyTo),
-                args: vec![x],
-            };
-            expr(to, ty)
-        };
-        let this = expr(H::Local(LocalId(0), UseMode::BorrowMut), self_ty);
-        let place = H::Field {
-            base: Box::new(this),
-            index: index as u32,
-            mode: UseMode::BorrowMut,
-        };
-        let mode = if copy { UseMode::Copy } else { UseMode::Move };
-        let value = expr(H::Local(LocalId(1), mode), from);
-        let value = if option {
-            let pat = |kind, ty| hir::Pat { kind, ty, span };
-            let bind = pat(hir::PatKind::Binding(some, field_mode), ty);
-            let arm = |pat, body| hir::Arm {
-                pat,
-                guard: None,
-                body,
-            };
-            let nothing = H::ToDyn {
-                expr: Box::new(expr(H::Lit(hir::Lit::Null), from)),
-                impl_index,
-            };
-            let arms = vec![
-                arm(
-                    pat(hir::PatKind::Some(Box::new(bind)), from),
-                    expr(H::Local(some, field_mode), ty),
-                ),
-                arm(pat(hir::PatKind::None, from), checked(expr(nothing, any))),
-            ];
-            let scrutinee = Box::new(value);
-            expr(H::Match { scrutinee, arms }, ty)
-        } else {
-            checked(value)
-        };
-        let assign = H::Assign {
-            place: Box::new(expr(place, ty)),
-            value: Box::new(value),
-        };
-        Some((assign, unit))
-    });
-    if option {
-        let span = cx.fn_info(def).span;
-        if let Some(Def::Fn(f)) = &mut cx.defs[def.0 as usize] {
-            f.body.locals.push(local("<some>", ty, span));
-        }
-        (cx.fn_info_mut(def).local_kinds).push(crate::body::LocalKind::Bind);
-    }
-    Some(def)
 }
 
 /// [`field_setter`] named `<set {name}>` (a method member's setter, `crate::iface_method_writes`).
