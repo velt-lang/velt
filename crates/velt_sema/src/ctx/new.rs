@@ -86,6 +86,7 @@ impl<'m> Ctx<'m> {
             anon: FxHashMap::default(),
             readonly_twins: FxHashMap::default(),
             array_twins: FxHashMap::default(),
+            shared_shapes: Default::default(),
             erasure: None,
             any_generic_entries: FxHashMap::default(),
             key_order_seen: None,

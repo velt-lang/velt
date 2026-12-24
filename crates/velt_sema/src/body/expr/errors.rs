@@ -146,10 +146,6 @@ impl FnCx<'_, '_> {
         (calls_any, widens, json): (super::catch_any::AnyTry, bool, bool),
         span: Span,
     ) -> (Option<LocalId>, hir::Block) {
-        if let (crate::units::Stage::Std, Some(d)) = (self.cx.units_stage, self.body_def) {
-            let caught = &mut self.cx.unit_sums.caught;
-            caught.entry(d).or_default().extend(srcs.iter().cloned());
-        }
         if !self.cx.scopes[self.module].is_std {
             self.cx.catch_spans.insert(span);
         }
@@ -248,12 +244,29 @@ impl FnCx<'_, '_> {
         t.is_none_or(|t| t == self.cx.ty.never)
     }
 
+    /// Defer `check`, of a type this body gives something from what `check.srcs` throw as known
+    /// now (a `catch` variable's, the `E` of a call's `Promise<T, E>`, a function value's). std's
+    /// unit keeps those sources with the body: a program may make them throw more
+    /// (`throws::std_callers`).
+    pub(crate) fn throw_check(&mut self, check: ThrowCheck) {
+        if let (crate::units::Stage::Std, Some(d)) = (self.cx.units_stage, self.body_def) {
+            let mut srcs = (check.srcs.iter())
+                .filter(|s| !matches!(s, ThrowSrc::Direct(..)))
+                .peekable();
+            if srcs.peek().is_some() {
+                let typed = &mut self.cx.unit_sums.typed_throws;
+                typed.entry(d).or_default().extend(srcs.cloned());
+            }
+        }
+        self.cx.throw_checks.push(check);
+    }
+
     /// The union of what `srcs` throw (`never` when nothing), re-checked after inference.
     pub(super) fn catch_type(&mut self, srcs: Vec<ThrowSrc>, span: Span) -> TyId {
         let t = crate::body::returns::srcs_now(self.cx, &srcs);
         // The error-set variables in it have the sets known now (`throws::var_known`).
         let t = self.cx.assume_vars_known(t);
-        self.cx.throw_checks.push(ThrowCheck {
+        self.throw_check(ThrowCheck {
             srcs,
             observed: t,
             exact: false,
