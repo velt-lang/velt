@@ -194,10 +194,6 @@ pub(crate) enum Glue {
     /// `(data, key: *string, v: *any) -> u8`: `AnySet` of a value the member takes as it is, or
     /// a status with `*v` left to the caller (any_set.rs `any_try_set_body`).
     AnyTrySet,
-    /// `(record, source, key: *string, v: *any, status: i32)`: the rest of a write through a
-    /// view of the record type, where the source's own write didn't take it (record_view.rs
-    /// `view_set_slow_body`), out of line so the write itself stays small.
-    ViewSetSlow,
     AnyHas,
     AnyDelete,
     /// `(data, key: *string) -> u8`: what a key of the type is (extra_members.rs).
@@ -346,7 +342,6 @@ impl Glue {
             Glue::AnySet => "anyset",
             Glue::AnySetIndex => "anysetindex",
             Glue::AnyTrySet => "anytryset",
-            Glue::ViewSetSlow => "viewsetslow",
             Glue::AnyHas => "anyhas",
             Glue::AnyDelete => "anydelete",
             Glue::AnyMember => "anymember",
@@ -448,7 +443,6 @@ impl Glue {
             Glue::AnyApply => (vec![Ptr, Ptr, U64, Ptr], U8),
             Glue::AnyApplyThis => (vec![Ptr, Ptr, Ptr, Ptr, U64, Ptr], U8),
             Glue::AnySet | Glue::AnyTrySet => (vec![Ptr, Ptr, Ptr], U8),
-            Glue::ViewSetSlow => (vec![Ptr, Ptr, Ptr, Ptr, I32], Unit),
             Glue::AnySetIndex => (vec![Ptr, F64, Ptr], U8),
             Glue::AnyHas => (vec![Ptr, Ptr, Ptr], U8),
             Glue::AnyDelete | Glue::AnyMember | Glue::AnyKeys | Glue::AnyAwait => {
@@ -549,7 +543,6 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 lw.scopes.pop();
             }
             Glue::AnySet | Glue::AnySetIndex | Glue::AnyTrySet => lw.any_set_glue(g, &args, ty),
-            Glue::ViewSetSlow => lw.view_set_slow_body(&args, ty),
             Glue::AnyHas => lw.any_has_glue((args[0], args[1], args[2]), ty),
             Glue::AnyDelete => lw.any_delete_glue(args[0], args[1], ty),
             Glue::AnyMember => lw.any_kept_member_glue(args[0], args[1], ty),
