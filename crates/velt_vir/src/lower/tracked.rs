@@ -15,6 +15,10 @@ impl Cx<'_> {
     /// values on asks this; code that releases one asks [`Self::needs_drop`], so an object nobody
     /// shares costs nothing.
     pub(super) fn tracked(&mut self, t: TyId) -> bool {
+        super::record::answer("tracked", t, || self.find_tracked(t))
+    }
+
+    fn find_tracked(&mut self, t: TyId) -> bool {
         let t = self.ph_rep(t);
         if let Some(&b) = self.lay.tracked_memo.get(&t) {
             return b;
