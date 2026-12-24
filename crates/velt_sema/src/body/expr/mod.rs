@@ -165,7 +165,7 @@ mod fn_array;
 mod fn_bind;
 mod fn_bounds;
 mod fn_casts;
-pub(crate) mod fn_keys;
+mod fn_keys;
 mod fn_refs;
 mod fn_shape;
 mod fn_union_call;
