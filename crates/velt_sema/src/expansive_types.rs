@@ -175,6 +175,35 @@ pub(crate) fn is_expansive(cx: &Ctx, d: DefId) -> bool {
     cycle_defs(cx, &members).iter().any(|x| x.0 == d)
 }
 
+impl Ctx<'_> {
+    /// Does a walk that substitutes field types stop at `d<args>`, whose fields never end? Then
+    /// [`check`] reports the definition (`ObjectState::expansive_cut`), so what the walk takes
+    /// `d<args>` for is never used.
+    pub(crate) fn cut_growing(&mut self, d: DefId, args: &[TyId]) -> bool {
+        let cut = self.ty.args_too_deep(args) && is_expansive(self, d);
+        if cut {
+            self.objects.expansive_cut = Some(d);
+        }
+        cut
+    }
+}
+
+/// `t` as a message shows it: an object type moved out of a recursive alias
+/// (`recursive_aliases::members`) as that alias at its arguments, `G<T[]>`.
+fn shown(cx: &Ctx, t: TyId, names: &[String]) -> String {
+    let member = match cx.ty.kind(t) {
+        TyKind::Adt(d, args) => cx.adt(*d).map(|a| (&a.name, args)),
+        _ => None,
+    };
+    match member.and_then(|(n, args)| Some((crate::recursive_aliases::member_of(n)?, args))) {
+        Some((alias, args)) => {
+            let args: Vec<String> = args.iter().map(|a| cx.display_in(*a, names)).collect();
+            format!("{alias}<{}>", args.join(", "))
+        }
+        None => cx.display_in(t, names),
+    }
+}
+
 /// The definitions with a parameter in a strongly connected component of the expansion graph
 /// that has a growing edge, each with a mention of its own in that component.
 fn cycle_defs(cx: &Ctx, members: &[(DefId, Vec<TyId>)]) -> Vec<(DefId, TyId)> {
@@ -231,8 +260,8 @@ fn expansive_defs(cx: &mut Ctx, members: &[(DefId, Vec<TyId>)]) -> FxHashMap<Def
         };
         // Where `d` meets itself again: in a member, or a member of a member in its cycle.
         let grown = self_mention(cx, members, &in_cycle, d, &params).unwrap_or(at);
-        let own = cx.display_in(own_ty, &names);
-        let grown = cx.display_in(grown, &names);
+        let own = shown(cx, own_ty, &names);
+        let grown = shown(cx, grown, &names);
         out.insert(d, Expansive { own, grown });
     }
     out
@@ -420,5 +449,28 @@ fn callee_name(cx: &Ctx, g: DefId) -> String {
             format!("{owner}.{last}")
         }
         _ => last.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::hir::TyKind;
+    use crate::types::{Types, MAX_ARG_DEPTH};
+
+    /// Whether a type argument nests too deep is found by looking at each type once per level,
+    /// not at every mention: here a type mentions the one before twice at each of 200 levels.
+    #[test]
+    fn depth_of_types_mentioned_twice() {
+        let mut ty = Types::new();
+        let mut levels = vec![ty.intern(TyKind::Bool)];
+        for i in 0..200 {
+            let t = levels[i];
+            levels.push(ty.intern(TyKind::Tuple(vec![t, t])));
+        }
+        let limit = MAX_ARG_DEPTH as usize;
+        for (depth, deep) in [(0, false), (limit - 1, false), (limit, true), (200, true)] {
+            assert_eq!(ty.args_too_deep(&[levels[depth]]), deep, "{depth} levels");
+        }
+        assert!(!ty.args_too_deep(&[]));
     }
 }

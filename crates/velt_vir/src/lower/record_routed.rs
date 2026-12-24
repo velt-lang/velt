@@ -12,7 +12,7 @@ use velt_sema::record_traps::record_trap_method;
 use super::any_proxy::ProxyKey;
 use super::operand::proj;
 use super::{FnLower, ScopeKind};
-use crate::vir::{BinOp, BlockId, Const, Operand, Place, Proj, Rvalue, Ty};
+use crate::vir::{BinOp, BlockId, Const, FuncId, Operand, Place, Proj, Rvalue, Ty};
 
 impl FnLower<'_, '_> {
     /// Before the call of std's method `def` with `argv` (module docs): the proxy's arm, its
@@ -133,6 +133,46 @@ impl FnLower<'_, '_> {
         self.goto(join);
         self.switch_to(no);
         Some((join, out))
+    }
+
+    /// The write `r[k] = v` that std's method `def` makes with `argv`, by std's
+    /// `recordSetRefusable` instead: its code, its arguments and what it throws. Where a `set` trap
+    /// may refuse the write and what that throws goes from here; `None` elsewhere.
+    pub(super) fn refusable_set(
+        &mut self,
+        def: DefId,
+        modes: &[PassMode],
+        args: &[hir::Expr],
+        argv: &[Operand],
+    ) -> Option<(FuncId, Vec<Operand>, Option<TyId>)> {
+        if !self.user_body || self.dead() || !self.cx.hir.proxy_field_errors() {
+            return None;
+        }
+        let hir::Def::Fn(f) = self.cx.hir.def(def) else {
+            return None;
+        };
+        let set = velt_common::std_key!(record_set);
+        if f.name.rsplit_once("Record.").is_none_or(|(_, m)| m != set) {
+            return None;
+        }
+        let [rec, key, value] = args else {
+            return None;
+        };
+        let (rty, kty, vty) = (self.sub(rec.ty), self.sub(key.ty), self.sub(value.ty));
+        let views = self.cx.record_view(rty) && self.cx.boxing.proxy_class.get().is_some();
+        if !views || !matches!(self.cx.kind(kty), TyKind::Str) || !self.routes_refusal() {
+            return None;
+        }
+        let hook = velt_common::std_hook!(record_set_refusable);
+        let h = self.cx.std_hook_if_loaded(hook)?;
+        let own: Vec<PassMode> = self.cx.fn_def(h).params.iter().map(|p| p.mode).collect();
+        let throws = self.cx.call_sig(self.cx.fn_def(h)).1;
+        if own.len() != modes.len() || own[..2] != modes[..2] || !self.trap_error_goes(throws) {
+            return None;
+        }
+        let fid = self.cx.func_for(h, vec![vty]);
+        // (Without where the caller is, which std's method takes last.)
+        Some((fid, argv.get(..3)?.to_vec(), throws))
     }
 
     /// After std's call gave `v`: joined with the proxy's arm, the result of either, owned.

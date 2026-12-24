@@ -124,7 +124,11 @@ impl Ctx<'_> {
             return false;
         }
         let (ea, eb) = self.erased_pair(a, b);
-        ea == eb || self.ty.without_error_types(ea) == self.ty.without_error_types(eb)
+        // Two object types whose function fields throw differently (`{ it: () => number }` written
+        // twice, each with an error-set variable of its own) are two definitions: field by field.
+        ea == eb
+            || self.ty.without_error_types(ea) == self.ty.without_error_types(eb)
+            || self.readonly_widens(ea, eb, true, 0)
     }
 
     /// `a` and `b` with read-only arrays mutable and object types holding them their twins.

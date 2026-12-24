@@ -1,0 +1,36 @@
+// A callback runs `JSON.stringify` on the object whose array it walks, and the object's `toJSON`
+// changes that array (#5472). A program of its own: an array of a type that another reference may
+// change protects every array of that type.
+const refill = (q: string[]): void => {
+  q.length = 0;
+  for (let i = 0; i < 8; i++) {
+    q.push("filler text, long enough for the heap " + i);
+  }
+};
+
+class Log {
+  lines: string[] = ["first, long enough for the heap", "second, long enough for the heap"];
+
+  toJSON(): string {
+    refill(this.lines);
+    return "log";
+  }
+}
+
+function walked(o: Log): string {
+  let t = "";
+  o.lines.forEach((x) => {
+    if (t == "") {
+      t += JSON.stringify(o);
+    }
+    t += x;
+  });
+  return t;
+}
+
+function main(): void {
+  const o = new Log();
+  console.log(walked(o), o.lines.length);
+}
+
+main();

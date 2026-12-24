@@ -47,6 +47,10 @@ pub(crate) struct FnTypeSeeds {
     /// declaration span: a call through the slot counts them from the start
     /// ([`Ctx::slot_hint`]).
     pub(super) slots: FxHashMap<(DefId, u32), (Span, Vec<Portable>)>,
+    /// The same for the interfaces made of intersections' object parts while bodies are checked
+    /// (`P & { extra: string }`, `crate::intersection_members`), which each check makes anew: by
+    /// the part as written.
+    pub(super) part_slots: FxHashMap<(String, u32), Vec<Portable>>,
     /// The sites closures were created for, by the closures' spans, found through the
     /// variable of the function type each was checked against: a check without variables
     /// knows them only from here. Closures made at one span (a signature's adapters) each pick
@@ -280,6 +284,9 @@ pub(crate) struct FnSites {
     /// Where the values of each site are stored (an argument read from a parameter), so what
     /// is stored into a site is stored into those too.
     pub(super) flows: FxHashMap<Span, Vec<Span>>,
+    /// The promises of async calls stored into sites: the function, its type arguments and the
+    /// site (`promise_flows`).
+    pub(super) async_stores: Vec<(DefId, Vec<TyId>, Span)>,
     /// How many errors were added to `found`.
     pub added: usize,
     pub(super) last: bool,
@@ -368,11 +375,7 @@ impl Ctx<'_> {
         let never = self.ty.never;
         let ret_span = ret.span;
         let throws_clause = throws;
-        let err = throws.map(|t| {
-            let e = self.resolve_type(t, env);
-            self.no_void_error(e, t.span);
-            e
-        });
+        let err = throws.map(|t| self.resolve_error(t, env));
         // `Promise<T>` with a written `throws E`: the promise rejects with `E` and nothing else
         // (https://veltlang.com/docs/reference/async/ "Errors"), so `E` is what an argument's promise rejects with,
         // not one member of a union with the inferred rejections of a `Promise<T>` site.

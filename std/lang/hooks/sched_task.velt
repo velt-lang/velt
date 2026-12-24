@@ -42,11 +42,12 @@
 
 import { inline, noInline, noteStdUse } from "velt/lang/intrinsics";
 import * as m from "./sched_mem";
+import { WORKER, here } from "./worker_here";
+
+export { E_CURRENT, T_CYCLES, T_CYCLES_END, here } from "./worker_here";
 
 /** Worker 0's block, which holds what is process-wide (0 until the executor starts). */
 const EXEC = new Atomic<u64>(0);
-/** This thread's worker block (0: not a worker). */
-const WORKER = new ThreadLocal<u64>(0);
 
 /** The executor's fields. */
 export const E_INBOX: usize = 0;
@@ -60,7 +61,8 @@ export const PARK_SPIN: u32 = 2;
 export const E_HEAD: usize = 16;
 export const E_TAIL: usize = 24;
 export const E_LIVE: usize = 32;
-export const E_CURRENT: usize = 40;
+// 40: `E_CURRENT` (worker_here.velt).
+
 export const E_TICKET: usize = 48;
 export const E_ADOPTING: usize = 56;
 export const E_VT: usize = 64;
@@ -400,7 +402,8 @@ export const E_CLOCK: usize = 1168;
  * publish (process.velt `firstWrite`).
  */
 export const E_HELD: usize = 1216;
-export const E_SIZE: usize = 1224;
+/** The size of a worker block: the fields above, then its isolate's (sched_isolate_fields.velt). */
+export const E_SIZE: usize = 1264;
 /** The spawns of a lazy worker 0's poll that go on `E_PREST`, which the monitor may take. */
 export const PEND_STACKED: usize = 64;
 /** `E_LAZY`'s states. */
@@ -503,15 +506,8 @@ export const T_PARKED: usize = 208;
  * left unnames them (sched_run.velt `finish`), so a look never reads a freed task (#3822).
  */
 export const T_NAMED: usize = 216;
-/**
- * The task's root set of the cycle collector (cycles_roots.velt; 0: none, made by its first
- * possible root), so it moves with the task when another worker takes it; and, read only while
- * a set is there, the collector's function a task's end calls with the task
- * (sched_cycles.velt). The executor reads no fact of the collector: its object is prebuilt
- * for every program, and calls it through this word, never linking it.
- */
-export const T_CYCLES: usize = 224;
-export const T_CYCLES_END: usize = 232;
+// 224 and 232: `T_CYCLES` and `T_CYCLES_END` (worker_here.velt).
+
 /** The join handle (a heap future: its header, then its result slot at `T_SLOT`). */
 export const T_JOIN: usize = 240;
 export const T_SLOT: usize = 256;
@@ -718,12 +714,6 @@ export function installWorker(w: usize): void {
 @inline("always")
 export function onWorker(): bool {
   return WORKER.get() !== 0;
-}
-
-/** This thread's worker block, 0 off the workers. */
-@inline("always")
-export function here(): usize {
-  return WORKER.get() as usize;
 }
 
 /**

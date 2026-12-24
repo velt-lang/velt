@@ -1,0 +1,64 @@
+// velt/lang/hooks (internal): `o[KEY]`, `o[KEY] = v`, `KEY in o` and `delete o[KEY]` of an `any`
+// `o` with a symbol constant `KEY` that names the member `name`, in a program without `Proxy`
+// (velt_sema `dynamic_member.rs`, `dynamic_write.rs`, `dynamic_in.rs`, `dynamic_delete.rs`; #5353).
+// A record keeps its symbol keys in a table of its own (std/lang/record/symbols.velt), apart from
+// its string keys, so `Object.keys`, `for...in` and `JSON.stringify` leave them out, as Node's
+// object does; any other value has the member the symbol names. With `Proxy` loaded,
+// std/lang/hooks/proxy.velt's `anyGetSym` and the rest ask a proxy first, then these.
+
+import { anyDeleteChecked, anyDeleteFault } from "velt/lang/hooks/any_object";
+import {
+  RECORD_SYM_DELETE,
+  RECORD_SYM_GET,
+  RECORD_SYM_HAS,
+  RECORD_SYM_SET,
+} from "velt/lang/hooks/keys";
+
+/** `o[KEY]`: a record's entry for the symbol, else the member `name`. */
+export function anyGetSymPlain(o: any, name: string, key: symbol): any {
+  if (o instanceof Record) {
+    return o[RECORD_SYM_GET](key);
+  }
+  return o[name];
+}
+
+/** `o[KEY] = v`: a record's entry for the symbol, else the member `name`. */
+export function anySetSymPlain(o: any, name: string, key: symbol, v: any): void {
+  if (o instanceof Record) {
+    o[RECORD_SYM_SET](key, v);
+    return;
+  }
+  o[name] = v;
+}
+
+/** `KEY in o`: whether a record has an entry for the symbol, else whether `o` has `name`. */
+export function anyHasSymPlain(o: any, name: string, key: symbol): boolean {
+  if (o instanceof Record) {
+    return o[RECORD_SYM_HAS](key) as boolean;
+  }
+  return name in o;
+}
+
+/**
+ * `delete o[KEY]` (strict code) in a program that defines no properties: a record's entry for the
+ * symbol goes, else as `anyDeleteFault` deletes `name` (a refusal is its runtime fault).
+ */
+export function anyDeleteSymFault(o: any, name: string, key: symbol): boolean {
+  if (o instanceof Record) {
+    o[RECORD_SYM_DELETE](key);
+    return true;
+  }
+  return anyDeleteFault(o, name);
+}
+
+/**
+ * `delete o[KEY]` (strict code) in a program that defines properties: `""` when the key is gone
+ * (a record's entry for the symbol always goes), else `anyDeleteChecked`'s message for `name`.
+ */
+export function anyDeleteSymChecked(o: any, name: string, key: symbol): string {
+  if (o instanceof Record) {
+    o[RECORD_SYM_DELETE](key);
+    return "";
+  }
+  return anyDeleteChecked(o, name);
+}
