@@ -452,7 +452,7 @@ impl FnCx<'_, '_> {
         let e = p.default.as_ref().expect("ICE: a defaulted parameter");
         // A `T | undefined` parameter whose default the arrow applies itself is a `T` once it
         // is applied (`default_prologue`), unless the default may be `undefined`.
-        let inner = crate::body::defaults::undefined_only(self.cx, ty)
+        let inner = crate::body::defaults::without_undefined(self.cx, ty)
             .filter(|_| crate::body::defaults::in_callee(self.cx, e, ty) && !p.optional);
         let (init, ty) = match inner {
             Some(inner) => match self.own_default(e, ty, inner, p.ty.as_ref()) {
