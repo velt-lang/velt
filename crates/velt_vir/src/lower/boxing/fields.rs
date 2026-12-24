@@ -38,6 +38,7 @@ impl Boxing {
             set_fns
             any_promise_types
             any_call_keys
+            any_write_keys
             recursive
             transferred
             weak_roots
