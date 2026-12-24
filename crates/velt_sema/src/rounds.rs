@@ -61,12 +61,14 @@ pub(crate) fn run<'m>(
     recovered: bool,
     generator: Option<&generated::Generator>,
 ) -> Rounds<'m> {
-    run_from(new_cx, doubt, assumed, recovered, generator, None)
+    let run = run_from(new_cx, doubt, assumed, recovered, generator, None);
+    run.expect("ICE: only a check with everything off ends early")
 }
 
 /// The rounds of [`run`], or with `all_off` those of a check in which everything a check with
 /// errors is started over without is off from the first round: for the errors given, which may
-/// last ([`lasting_errors`]). It ends early when none does.
+/// last ([`lasting_errors`]). `None` when none does: it ends there, and says nothing about the
+/// program.
 fn run_from<'m>(
     new_cx: &NewCx<'_, 'm>,
     doubt: &dyn Fn(&Ctx) -> bool,
@@ -74,7 +76,7 @@ fn run_from<'m>(
     recovered: bool,
     generator: Option<&generated::Generator>,
     all_off: Option<&[Error]>,
-) -> Rounds<'m> {
+) -> Option<Rounds<'m>> {
     // Function types written without `throws` throw what the closures stored into them throw
     // (`throws::fn_types`): check again while those sets grow.
     let off = all_off.is_some();
@@ -104,7 +106,7 @@ fn run_from<'m>(
         loop {
             // A refused demand throws the check away (`Ctx::load_refused`): no more rounds.
             if cx.load_refused() {
-                return Err(Box::new(((None, cx.diags), Default::default())));
+                return Some(Err(Box::new(((None, cx.diags), Default::default()))));
             }
             // The check stopped once it was collected: it knows the types of fields without one now.
             if let Some(found) = crate::field_inference::next(&mut cx) {
@@ -141,15 +143,14 @@ fn run_from<'m>(
                         let off = Some(lasting.as_slice());
                         let run = run_from(new_cx, doubt, assumed, recovered, generator, off);
                         match run {
-                            Err(s) if have(&errors_of(&s.0 .1), &lasting) => return Err(s),
+                            Some(Err(s)) if have(&errors_of(&s.0 .1), &lasting) => {
+                                return Some(Err(s));
+                            }
                             _ => drop(assumed.replace(kept)),
                         }
                     }
                 }
-                // Nothing lasted: what this check finds is not asked for.
-                Some(lasting) if settled && !have(&cx.body_errors, lasting) => {
-                    return Err(Box::new(((None, cx.diags), Default::default())));
-                }
+                Some(lasting) if settled && !have(&cx.body_errors, lasting) => return None,
                 _ => {}
             }
             if grown_views.is_some() || grown_seeds.is_some() {
@@ -279,10 +280,10 @@ fn run_from<'m>(
                 continue 'check;
             }
             let (diags, refused) = before_kept.unwrap_or_default();
-            return Err(Box::new(((None, diags), refused)));
+            return Some(Err(Box::new(((None, diags), refused))));
         }
         if let Some(out) = generating::stopped(generator) {
-            return Err(Box::new(((out, cx.diags), Default::default())));
+            return Some(Err(Box::new(((out, cx.diags), Default::default()))));
         }
         // std's unit binds no instance: the app's stage does (`crate::units`).
         let generated = match cx.units_stage == crate::units::Stage::Std {
@@ -292,10 +293,10 @@ fn run_from<'m>(
         let generated = match generated {
             Ok(bound) => bound,
             Err(demand) => {
-                return Err(Box::new((
+                return Some(Err(Box::new((
                     (Some(Checked::Demand(demand)), cx.diags),
                     Default::default(),
-                )))
+                ))))
             }
         };
         let off = give_up(&mut cx, &mut missed, &mut at_limit);
@@ -315,7 +316,7 @@ fn run_from<'m>(
                 Some((d, refused)) => (crate::body::kept_literals::reported(d, cx.diags), refused),
                 None => (cx.diags, Default::default()),
             };
-            return Err(Box::new(((None, diags), refused)));
+            return Some(Err(Box::new(((None, diags), refused))));
         }
         break generated;
     };
@@ -324,7 +325,7 @@ fn run_from<'m>(
     if let Some(w) = missed.or(at_limit) {
         cx.diags.push(w);
     }
-    Ok((cx, entry, generated))
+    Some(Ok((cx, entry, generated)))
 }
 
 /// The seeds to start over with when this check followed errors that are never a compile error (a
@@ -369,7 +370,8 @@ fn have(errors: &[Error], lasting: &[Error]) -> bool {
 /// The errors among `diags` that turning things off is not for: those that say nothing about what
 /// is thrown, or an `any`. (Only a guess: a check with everything off decides.)
 pub(crate) fn plain_errors(diags: &[Diagnostic]) -> Vec<Error> {
-    let about = |text: &String| text.contains("throw") || text.contains("any");
+    let word = |c: char| !c.is_alphanumeric() && c != '_';
+    let about = |text: &String| text.contains("throw") || text.split(word).any(|w| w == "any");
     let plain = |d: &&Diagnostic| !about(&d.message) && !d.notes.iter().any(about);
     errors_in(diags.iter().filter(plain))
 }
@@ -402,7 +404,17 @@ fn lasting_errors(cx: &Ctx, early: Vec<Error>) -> Vec<Error> {
         return vec![];
     }
     let now = &cx.body_errors;
-    early.into_iter().filter(|e| now.contains(e)).collect()
+    // A retry (kept literals, `f32`s, left out fields) gives values other types.
+    let retried = body::kept_literals::retries::may_ask(cx) || left_out::may_retry(cx);
+    (early.into_iter())
+        .filter(|e| now.contains(e) && !(retried && of_value_types(&e.1)))
+        .collect()
+}
+
+/// May the error `message` come from the type of a value? Not one about a name that isn't there
+/// or something Velt doesn't have.
+fn of_value_types(message: &str) -> bool {
+    !message.starts_with("cannot find ") && !message.contains("not supported yet")
 }
 
 /// The round that takes views of objects found too late (`Ctx::views_changed`): one per check,

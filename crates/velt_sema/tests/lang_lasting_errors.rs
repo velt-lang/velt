@@ -56,4 +56,16 @@ fn an_error_that_lasts_starts_the_check_over_once() {
         "../../../tests/golden/lang/any_call_generator_proxy.velt"
     ));
     assert_eq!(velt_sema::check_rounds() - before, 3);
+
+    // Errors that a check with other types for some literals takes away: nor for them.
+    let asked = include_str!("../../../tests/golden/lang/predicate_const_arrows_asked.velt");
+    let calls = r#"
+function thrower(s: string): string { if (s.length > 0) throw new Error("no"); return s; }
+function call(f: any): string { return f("x"); }
+const h: any = thrower;
+try { console.log(call(h)); } catch (e) { console.log("caught"); }
+"#;
+    let before = velt_sema::check_rounds();
+    ok_src(&format!("{asked}{calls}"));
+    assert_eq!(velt_sema::check_rounds() - before, 4);
 }
