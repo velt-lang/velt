@@ -3,10 +3,13 @@
 //! for by-reference bindings), and `drop_rest` drops whatever a pattern did not move out of an
 //! owned value.
 
+use std::rc::Rc;
+
 use velt_sema::hir::{self, Lit, Pat, PatKind, TyId, TyKind, UseMode};
 
+use super::callee_stores::Stores;
+use super::instance_unions::VariantAt;
 use super::operand::proj;
-use super::types::VariantAt;
 use super::{cint, ice, FnLower};
 use crate::vir::{BinOp, BlockId, Operand, Place, Proj, Rvalue, Ty};
 
@@ -22,6 +25,33 @@ pub(super) fn has_moves(p: &Pat) -> bool {
         PatKind::Some(q) => has_moves(q),
         PatKind::Wildcard | PatKind::Lit(_) | PatKind::None | PatKind::InstanceOf(_) => false,
     }
+}
+
+/// Does `pat` bind a part of the value by reference?
+pub(super) fn binds_by_ref(pat: &Pat) -> bool {
+    use PatKind as P;
+    match &pat.kind {
+        P::Binding(_, mode) => matches!(mode, UseMode::Borrow | UseMode::BorrowMut),
+        P::Variant { args: ps, .. } | P::Tuple(ps) => ps.iter().any(binds_by_ref),
+        P::Adt { fields } => fields.iter().any(|(_, p)| binds_by_ref(p)),
+        P::Array { elems, .. } => elems.iter().any(binds_by_ref),
+        P::Some(p) => binds_by_ref(p),
+        _ => false,
+    }
+}
+
+/// Which bindings by reference of a pattern take owned shares, as others may replace what they
+/// refer to while they live. A `match` arm's never do: it matches a share (matching.rs).
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(super) enum RefBinds {
+    #[default]
+    Stay,
+    /// All: the value may be replaced or released itself.
+    Share,
+    /// All but those proven to stay: nothing that runs while the name lives writes a step on the
+    /// way to the part (`step_written`), or it does nothing but what sema lists (`cursor_lets`).
+    /// What holds the value (the variable, the slot, the loop's array) lives on.
+    Proven,
 }
 
 impl FnLower<'_, '_> {
@@ -79,10 +109,10 @@ impl FnLower<'_, '_> {
                 let ok = self.lit_eq(l, place, ty);
                 self.cond_jump(ok, fail);
             }
-            PatKind::Variant { variant, args, .. } => match self.variant_at(pat.ty, *variant, ty) {
-                VariantAt::Index(v) => self.test_variant(v, args, place, ty, fail),
-                VariantAt::Whole => self.test_pat(&args[0], place, ty, fail),
-            },
+            PatKind::Variant { variant, args, .. } => {
+                let at = self.variant_at(pat.ty, *variant, ty);
+                self.test_variant_at(at, args, place, ty, fail)
+            }
             PatKind::Adt { fields } => {
                 for (i, p) in fields {
                     let fty = self.cx.adt_field_tys(ty)[*i as usize];
@@ -128,6 +158,45 @@ impl FnLower<'_, '_> {
                 self.test_pat(p, &payload, inner, fail);
             }
         }
+    }
+
+    /// Tests that the union at `place` holds the variant at `at`, and its payload against `args`.
+    pub(super) fn test_variant_at(
+        &mut self,
+        at: VariantAt,
+        args: &[Pat],
+        place: &Place,
+        ty: TyId,
+        fail: BlockId,
+    ) {
+        match at {
+            VariantAt::Index(v) => self.test_variant(v, args, place, ty, fail),
+            VariantAt::Whole => {
+                if let [p] = args {
+                    self.test_pat(p, place, ty, fail)
+                }
+            }
+            VariantAt::Nothing => {
+                let some = self.option_present(place, ty);
+                let next = self.new_block();
+                self.branch(some, fail, next);
+                self.switch_to(next);
+            }
+            VariantAt::Present(i) => {
+                let some = self.option_present(place, ty);
+                self.cond_jump(some, fail);
+                let (payload, inner) = self.present_part(place, ty);
+                self.test_variant_at(VariantAt::in_payload(i), args, &payload, inner, fail);
+            }
+        }
+    }
+
+    /// The payload of the option `ty` at `place`, and its type.
+    pub(super) fn present_part(&mut self, place: &Place, ty: TyId) -> (Place, TyId) {
+        let TyKind::Option(inner, _) = self.cx.kind(ty) else {
+            ice("the payload of a non-option type")
+        };
+        (self.some_payload(place, ty), inner)
     }
 
     fn test_or(&mut self, alts: &[Pat], place: &Place, ty: TyId, fail: BlockId) {
@@ -233,20 +302,25 @@ impl FnLower<'_, '_> {
                 if self.info[id.0 as usize].cell {
                     return self.bind_cell(*id, moving, register, place);
                 }
-                if *mode == UseMode::Borrow && self.stable_binds && !self.frozen_binds {
+                let shares = match mode {
+                    UseMode::BorrowMut => true,
+                    UseMode::Borrow => self.may_lose_part(*id),
+                    _ => false,
+                };
+                if shares && !self.frozen_binds {
                     return self.bind_share(*id, place);
+                }
+                // A tuple taken as plain bits (sema's `Copy`) that is a counted object here: a
+                // second name for it, which holds a share (boxing/tuples.rs).
+                if *mode == UseMode::Copy && self.owns_copy(*id) {
+                    return self.bind_copy(*id, place);
                 }
                 self.bind_local(*id, moving && register, moving, place)
             }
-            PatKind::Variant { variant, args, .. } => match self.variant_at(pat.ty, *variant, ty) {
-                VariantAt::Index(v) => {
-                    for (k, p) in args.iter().enumerate() {
-                        let (sp, st) = self.variant_part(place, ty, v, k);
-                        self.bind_pat(p, &sp, st, register);
-                    }
-                }
-                VariantAt::Whole => self.bind_pat(&args[0], place, ty, register),
-            },
+            PatKind::Variant { variant, args, .. } => {
+                let at = self.variant_at(pat.ty, *variant, ty);
+                self.bind_variant(at, args, place, ty, register)
+            }
             PatKind::Adt { fields } => {
                 for (i, p) in fields {
                     let fty = self.cx.adt_field_tys(ty)[*i as usize];
@@ -263,17 +337,26 @@ impl FnLower<'_, '_> {
                         let msg = self.unset_bound_message(ty, *i);
                         self.test_unset(fp.clone(), fty, &msg);
                     }
+                    if matches!(p.kind, PatKind::Binding(..)) {
+                        self.cx.note_part_out(ty, fty);
+                    }
+                    let outer = self.part_written;
+                    self.part_written |= self.step_written(ty, *i);
                     self.bind_pat(p, &fp, fty, register);
+                    self.part_written = outer;
                 }
             }
             PatKind::Tuple(ps) => {
                 let TyKind::Tuple(tys) = self.cx.kind(ty) else {
                     ice("tuple pattern")
                 };
+                let outer = self.part_written;
+                self.part_written |= self.step_written(ty, 0);
                 for (i, p) in ps.iter().enumerate() {
                     let fp = self.field_place(place, ty, i as u32);
                     self.bind_pat(p, &fp, tys[i], register);
                 }
+                self.part_written = outer;
             }
             PatKind::Array { elems, rest } => {
                 let elem = self.elem_ty(ty);
@@ -283,10 +366,13 @@ impl FnLower<'_, '_> {
                 if let Some(last) = elems.len().checked_sub(1) {
                     self.elem_place_checked(place, ty, cint(last as i128, Ty::U64), Ty::U64);
                 }
+                // An element may always be replaced or removed.
+                let outer = std::mem::replace(&mut self.part_written, true);
                 for (i, p) in elems.iter().enumerate() {
                     let ep = self.elem_place(place, cint(i as i128, Ty::U64), elem);
                     self.bind_pat(p, &ep, elem, register);
                 }
+                self.part_written = outer;
                 if let Some(r) = rest {
                     self.bind_rest(*r, place, ty, elems.len());
                 }
@@ -301,6 +387,68 @@ impl FnLower<'_, '_> {
                 }
             }
             PatKind::Wildcard | PatKind::Lit(_) | PatKind::None | PatKind::InstanceOf(_) => {}
+        }
+    }
+
+    /// Bind the pattern of a declaration or a loop variable ([`bind_pat`](Self::bind_pat)), whose
+    /// bindings by reference take shares as `how` says; `written`: some code writes the place;
+    /// `stores`: [`stores_while_bound`](Self::stores_while_bound).
+    pub(super) fn bind_declared(
+        &mut self,
+        (pat, how, written): (&Pat, RefBinds, bool),
+        stores: Option<Rc<Stores>>,
+        place: &Place,
+        ty: TyId,
+        register: bool,
+    ) {
+        let how = std::mem::replace(&mut self.ref_binds, how);
+        let written = std::mem::replace(&mut self.part_written, written);
+        let stores = std::mem::replace(&mut self.part_stores, stores);
+        self.bind_pat(pat, place, ty, register);
+        self.part_stores = stores;
+        self.ref_binds = how;
+        self.part_written = written;
+    }
+
+    /// May field `index` of a `ty` on the way to a part be written while its name lives?
+    fn step_written(&mut self, ty: TyId, index: u32) -> bool {
+        if self.ref_binds != RefBinds::Proven || self.part_written {
+            return false;
+        }
+        let stores = self.part_stores.clone();
+        self.cx.field_rewritten(ty, index) && self.cx.stores_may_write(stores.as_deref(), ty, index)
+    }
+
+    /// For a pattern that binds parts by reference: what `body`, where its names live, writes
+    /// (`None`: the rest of the function).
+    pub(super) fn stores_while_bound(
+        &mut self,
+        pat: &Pat,
+        body: Option<&hir::Block>,
+    ) -> Option<Rc<Stores>> {
+        if matches!(pat.kind, PatKind::Binding(..)) || !binds_by_ref(pat) {
+            return None;
+        }
+        match body {
+            Some(b) => {
+                let targs = self.targs.clone();
+                self.cx.stores_of_block(b, &targs)
+            }
+            None => self.instance.and_then(|f| self.cx.stores_of(f)),
+        }
+    }
+
+    /// May the part a binding by reference `id` refers to be replaced or released while it lives?
+    fn may_lose_part(&self, id: hir::LocalId) -> bool {
+        // Nothing replaces what a cursor name refers to (sema `cursor_lets`); a module variable
+        // outlives the block that says so.
+        let stays = self.info[id.0 as usize].cursor.is_some()
+            && !self.init_local(id)
+            && !self.cx.has_proxies();
+        match self.ref_binds {
+            RefBinds::Stay => false,
+            RefBinds::Share => true,
+            RefBinds::Proven => self.part_written && !stays,
         }
     }
 
@@ -358,7 +506,41 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// A binding by reference into a place others may replace while it lives (`stable_binds`):
+    /// Does local `id`, a copy as sema has it, own a reference: is there a counted tuple in it?
+    fn owns_copy(&self, id: hir::LocalId) -> bool {
+        let info = &self.info[id.0 as usize];
+        info.vir.is_some() && !info.indirect && info.droppable
+    }
+
+    /// The variable of a `for…of` that is a whole element, a tuple, which stays where it is or
+    /// which the loop holds for the iteration: the variable holds no share of its own, unless it
+    /// is given another value, which it releases. One of a loop in an initializer outside every
+    /// body (`[...xs, ...ys]` at the top level of an imported module) is declared only when it is
+    /// bound (`bind_parts`), and holds a share.
+    pub(super) fn lend_element(&mut self, binding: &Pat) {
+        if let PatKind::Binding(id, UseMode::Copy) = binding.kind {
+            if self.init_local(id) {
+                return;
+            }
+            let info = &mut self.info[id.0 as usize];
+            info.droppable &= info.cell || info.assigned;
+        }
+    }
+
+    /// A binding that copies a part with a counted tuple in it: a share of the part, owned by the
+    /// current scope.
+    fn bind_copy(&mut self, id: hir::LocalId, place: &Place) {
+        let info = &self.info[id.0 as usize];
+        let (Some(l), ty) = (info.vir, info.ty) else {
+            return;
+        };
+        let v = self.share_value(Operand::Copy(place.clone()), ty);
+        self.assign(Place::local(l), Rvalue::Use(v));
+        self.mark_init(id);
+        self.register_local_drop(id);
+    }
+
+    /// A binding by reference into a place others may replace while it lives (`ref_binds`):
     /// it refers to a share of the value, owned by the current scope (semantics stage 2). An
     /// indirect binding (a value stored inline, bound by reference) points to that share. A
     /// share copies the parts that can be changed in place, so those types are counted first
@@ -416,6 +598,35 @@ impl FnLower<'_, '_> {
         }
     }
 
+    /// Bind the payload of the union at `place`, which holds the variant at `at`.
+    fn bind_variant(
+        &mut self,
+        at: VariantAt,
+        args: &[Pat],
+        place: &Place,
+        ty: TyId,
+        register: bool,
+    ) {
+        match at {
+            VariantAt::Index(v) => {
+                for (k, p) in args.iter().enumerate() {
+                    let (sp, st) = self.variant_part(place, ty, v, k);
+                    self.bind_pat(p, &sp, st, register);
+                }
+            }
+            VariantAt::Whole => self.bind_pat(&args[0], place, ty, register),
+            VariantAt::Nothing => {
+                // A `void` has no place to read.
+                let nothing = self.sub(args[0].ty);
+                self.bind_pat(&args[0], place, nothing, register)
+            }
+            VariantAt::Present(i) => {
+                let (payload, inner) = self.present_part(place, ty);
+                self.bind_variant(VariantAt::in_payload(i), args, &payload, inner, register)
+            }
+        }
+    }
+
     /// Drop the parts of the owned value at `place` that `pat` did not move out.
     pub(super) fn drop_rest(&mut self, place: Place, ty: TyId, pat: &Pat) {
         // Bindings out of a counted value are shares (`bind_pat`): it is released whole.
@@ -434,6 +645,17 @@ impl FnLower<'_, '_> {
                     }
                 }
                 VariantAt::Whole => self.drop_rest(place, ty, &args[0]),
+                VariantAt::Nothing => {}
+                VariantAt::Present(i) => {
+                    let (payload, inner) = self.present_part(&place, ty);
+                    match i {
+                        Some(v) => {
+                            let (sp, st) = self.variant_part(&payload, inner, v, 0);
+                            self.drop_rest(sp, st, &args[0]);
+                        }
+                        None => self.drop_rest(payload, inner, &args[0]),
+                    }
+                }
             },
             PatKind::Adt { fields } => self.drop_rest_fields(place, ty, fields),
             PatKind::Tuple(ps) => {

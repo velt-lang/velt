@@ -126,6 +126,20 @@ fn destructured_parameters_and_types_from_defaults() {
 ",
     );
     round_trips(
+        "function k(s: string, n = s.length, { a = 1 } = {}) {}
+",
+    );
+    round_trips(
+        "const k = (a: number, b = a * 2, c = a + b) => a + b + c;
+",
+    );
+    round_trips(
+        "class D {
+  m(n = this.base) {}
+}
+",
+    );
+    round_trips(
         "const h = xs.map(([k, v]) => k + v);
 ",
     );
@@ -698,4 +712,22 @@ fn comma_operator() {
     );
     round_trips("for (let i = 0; i < 3; i++, j--) {\n  if ((a, b)) {\n    c;\n  }\n}\n");
     round_trips("const h = (x: number) => (x++, x);\nconst s = `${(a, b)}`;\n");
+}
+
+/// An arrow's result type that is a function type with an unnamed parameter keeps its
+/// parentheses: `(): (string[]) => number => f` is an arrow returning `string[]`.
+#[test]
+fn arrow_result_function_types() {
+    round_trips("const a = (): ((string[]) => number) => f;\n");
+    round_trips("const a = (): ((n: number) => (string[]) => number) => f;\n");
+    round_trips("const a = (): (xs: string[]) => number => f;\n");
+    round_trips("const a = (): string[] => f;\n");
+    round_trips("const a = (): <T>(string[]) => T => f;\n");
+}
+
+/// A field without a written type stays so, also where the parser finds one in the initializer:
+/// `new Map([["a", 1]])` gives `Map` without the type arguments it needs written.
+#[test]
+fn fields_without_a_type() {
+    round_trips("class A {\n  n = 0;\n  m = new Map([[\"a\", 1]]);\n  s = new Set<string>();\n  o = f({ a: 1 });\n  static d = new Date(0);\n  t: Set<string> = new Set<string>();\n}\n");
 }

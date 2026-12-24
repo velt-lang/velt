@@ -11,6 +11,7 @@ use std::rc::Rc;
 use velt_sema::hir::{self, Pat};
 
 use super::operand::proj;
+use super::pattern::RefBinds;
 use super::{cint, FnLower, ScopeKind};
 use crate::vir::{BinOp, Operand, Place, Proj, Rvalue, Ty};
 
@@ -40,7 +41,7 @@ impl FnLower<'_, '_> {
         iter: &hir::Expr,
         body: &hir::Block,
         held: ArrayHeld,
-        elems_stay: bool,
+        (share_elems, elems_stay): (bool, bool),
     ) {
         let consume = held == ArrayHeld::Consumed;
         self.push_scope(ScopeKind::Temps);
@@ -103,27 +104,44 @@ impl FnLower<'_, '_> {
         // Elements the body leaves where they are (sema `ForOf::elems_stay`) live as long as the
         // array the loop holds: the binding points at its element without a share. Not in a
         // program with proxies, whose traps a field access in the body may run.
-        let bare = elems_stay && !consume && !is_view && !self.cx.has_proxies();
+        let mut bare = elems_stay && !consume && !is_view && !self.cx.has_proxies();
+        // An `Atomic` is used where it is, not in a copy (atomic_held.rs).
+        let stays = self.atomics_stay(elem, body) || self.std_keeps_atomics(elem);
+        let in_place = !consume && !is_view && stays;
+        bare |= in_place;
         let s = match bare {
-            true => Operand::Copy(ep),
-            false => self.share_value(Operand::Copy(ep), elem),
+            true => Operand::Copy(ep.clone()),
+            false => self.share_value(Operand::Copy(ep.clone()), elem),
         };
         let evt = self.cx.ty(elem);
         // An element of a zero-sized type (a single literal type, `"a"[]`) has no value to
         // copy: the binding reads a placeholder byte.
         let e = if evt == Ty::Unit {
             Place::local(self.temp(Ty::U8))
+        } else if in_place {
+            let at = self.addr(ep);
+            let at = self.copy_to_temp(at, Ty::Ptr);
+            proj(&Place::local(at), Proj::Deref(evt))
         } else {
             Place::local(self.copy_to_temp(s, evt))
         };
+        // The element lives as long as the iteration, but a field of it may be written through
+        // another reference to the array or to the element.
+        let how = match binding.kind {
+            hir::PatKind::Binding(..) => RefBinds::Stay,
+            _ if share_elems => RefBinds::Share,
+            _ => RefBinds::Proven,
+        };
+        let stores = self.stores_while_bound(binding, Some(body));
         if consume {
-            self.bind_pat(binding, &e, elem, true);
+            self.bind_declared((binding, how, false), stores, &e, elem, true);
             self.own_rest(e.clone(), elem, Rc::new(binding.clone()));
         } else {
             if !bare {
                 self.own_place(e.clone(), elem);
             }
-            self.bind_pat(binding, &e, elem, false);
+            self.lend_element(binding);
+            self.bind_declared((binding, how, share_elems), stores, &e, elem, false);
         }
         // Given to the object its conversion makes, when that is its only use (loop_element.rs).
         let element = match consume {

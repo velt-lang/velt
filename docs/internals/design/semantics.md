@@ -115,7 +115,10 @@ match JavaScript.
   slot in `shared<Mutex<…>>` plus a latch; `resolve` and `reject` are heap closures over
   it, which sema lets a literal executor keep (`FnInfo::keeps_fn_params`). A promise abandoned
   unsettled never settles, and a direct `await` of it is reported with the `new Promise` site
-  (`Intrinsic::SourceLocation`). `Promise.withResolvers<T, E>()` is the prelude's
+  (`Intrinsic::SourceLocation`). Written without an error type, it rejects with what `reject`
+  is called with and what the executor throws (ignored once the promise is settled), which
+  sema adds to the promise's site (`FnCx::open_reject`, `Ctx::throws_into_promise`).
+  `Promise.withResolvers<T, E>()` is the prelude's
   `promiseWithResolvers`: the same slot, with `resolve` and `reject` returned as fields.
 
 ### `null`, `undefined` and truthiness
@@ -207,10 +210,17 @@ passes, so type ids stay valid). A program without shares lowers once. `ShareKin
 | class instance | count + 1 | the class hierarchy (by root class) gets a count in front of every object |
 | `T[]` | count + 1 | **boxed**: values become a pointer to the `{ data, len, cap }` header in a counted heap block |
 | object literal type that is assigned somewhere (`Program::assigned_objects`), has `[Symbol.dispose]` or holds a `Mutex` | count + 1 | boxed like arrays (a pointer to the fields) |
-| other object literal types, `T \| null`, unions, tuples | part-wise share (`Glue::Share`) | parts as needed; an object type compared by identity is boxed instead |
+| other object literal types, `T \| null`, unions, tuples | part-wise share (`Glue::Share`) | parts as needed; an object type compared by identity is boxed instead, also one of only numbers inside a value that is otherwise a bitwise copy (`N \| null`, #5602) |
 | function value | environment count + 1 (heap environments are always counted; a frame environment is copied to the heap) | — |
 | interface value | the data's share entry in the vtable (`SLOT_SHARE`): count + 1 of a counted object, or of the heap box holding a primitive or a value that is never changed in place (`lower/any_borrowed.rs`) | — |
 | `shared<T>` | its own atomic count | — |
+
+A share is only recorded where a value is seen to have an owner, so lowering follows the owner of
+every value with an object in it that the program changes (`Cx::tracked`), also one of numbers,
+which owns nothing and frees nothing (`Cx::needs_drop`). Whatever keeps a value then takes it over
+from a temporary made for it or from a variable that is done with it, and anything else is a share:
+a form of expression nobody thought of counts the type instead of copying the object. Code that
+releases values asks `needs_drop`, so an object type nobody shares costs nothing.
 
 Hashing an object type or an array as a `Map` key counts it, so its pointer is the object
 wherever the map moves it. Granularity is per type: one share of `T[]` anywhere counts every
@@ -228,7 +238,10 @@ In `crates/velt_vir/src/lower/rc.rs`, `boxes.rs` and `share.rs`:
 - **share**: `count += 1`, non-atomic, inline, no runtime call;
 - **release**: `if count == 1 { drop the contents; free } else { count -= 1 }`: the unique case
   reads the count and never writes it; `[Symbol.dispose]()` runs as part of dropping the
-  contents;
+  contents. A container is without an element before the element's drop runs (#5714): a dispose
+  may read and change it. An assignment stores before it drops the old value, and `length = n`,
+  `clear` and `delete` take the elements out first (`array/clear.rs`; std's `Map` drops last,
+  when its table is whole again);
 - **deep clone** (`x.clone()`): a fresh box (count 1) with a deep copy of the contents; shared
   substructures are duplicated (`structuredClone` keeps the aliasing within the copy);
 - **move**: copies the pointer.
@@ -262,6 +275,13 @@ object another way and replace or free what the borrow points to. Such borrows a
 - A variable held in a shared cell (`LocalDef::boxed`, shared with the escaping closures that
   capture it) is like a counted container: by-reference `const`s, destructured bindings and
   `for...of` loops over a place rooted in it are stabilized the same way.
+- `const p = s.p` takes no share where `s` holds the object as long as `p` lives
+  (`lent_read.rs`): `s` is a param or variable never assigned, moved or captured, `p` is only
+  read, and nothing gives a field on the way another value meanwhile. That is so when no code of
+  the program assigns the field, or when the rest of the block that declares `p` doesn't, with
+  what it calls directly (`scope_stores.rs`; code it can't see counts as assigning anything). What
+  a constructor writes to its own fields counts as no assignment in the first answer, so in a
+  constructor, and in a function that suspends, a field of a class needs the second.
 - A module state slot (a module-level `let`, or a module `const` evaluated once) is a cell every
   function reaches. A place inside it is stabilized, and so is the slot itself when a call may
   change what it holds: when some code reassigns it, or when it holds an array (any function may
@@ -276,7 +296,11 @@ object another way and replace or free what the borrow points to. Such borrows a
   reached by no other reference, but an argument may hand it to the function (`t.cb(t)`) or
   replace the function before the call (`t.cb(swap(t))`): a function read from a field or an
   element is also kept when an argument's type can lead to a function, or an argument runs code
-  that can reach the holder (`callee.rs` `callee_handed`).
+  that can reach the holder (`callee.rs` `callee_handed`). It is not when no function value of the
+  program writes the holder, an object the function is read through, or one on an argument's way
+  to a function (`kept_by_all`, by sema's `Program::code_written`, #5501): `this.ls[i](this)` of
+  listeners that only read costs no count. A kept function's share is released in the caller, by
+  a decrement of its environment's count unless it is the last (`release_held_fn`).
 
 Every stabilized borrow is a fact: a container that becomes counted makes the values borrowed
 through it counted too, so uncounted values stay reachable only through unique owners.
@@ -365,6 +389,14 @@ reaches it through one of the places above, never through a runtime hook of its 
   from its first access on (`std/lang/hooks/sched_module.velt`), so those uses never overlap;
   the debug cell check (`std/lang/hooks/sched_cells.velt`) aborts on a use of a guarded cell
   without the lock.
+- **Isolates** (#5224). `installOnWorkers(value)` (velt/task) takes a snapshot of module state,
+  the value included (it is kept in velt/task's module state), as a clone in one transfer, so
+  what the value captures and what module state holds stay one object. Each worker gets its own
+  copy of that snapshot, made on the first access of a task in its *isolate*: one started with
+  `Installed.spawnOn`, or spawned by such a task. Those tasks stay on their worker and reach its
+  copy without the module lock (`std/lang/hooks/sched_isolate.velt`); `main` and the tasks it
+  spawns keep the program's own block, behind the lock. Module code runs once, before the
+  snapshot, as in one Node process; the debug cell check counts a worker's isolate as one owner.
 - **Which closures cross.** A closure passed to an unknown callee (a function value, an interface
   method, an overridden method) crosses when a value that crosses holds its function type
   (`ownership/local_async/types.rs`). A callback that spawns its argument is followed per call

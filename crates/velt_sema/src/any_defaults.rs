@@ -16,6 +16,9 @@
 //! receiver (`crate::hand_back`) gets an entry that also returns `this`; and the entry throws
 //! what its defaults throw, as a typed call placing them does.
 
+pub(crate) mod arrows;
+pub(crate) mod method_calls;
+
 use crate::collect::forwarders::{synth_method, Host, Target};
 use crate::ctx::Ctx;
 use crate::defs::ParamSig;
@@ -26,6 +29,7 @@ use crate::hir::{self, Def, DefId, ExprKind as H, LocalId, Nothing, PassMode, Ty
 /// (`crate::hand_back`) and is `called` through `any` by name returns `this` from its entry,
 /// as its [`crate::hand_back::value_entry`] does.
 pub(crate) fn default_entry(cx: &mut Ctx, def: DefId, called: bool) -> DefId {
+    let def = cx.any_generic_entries.get(&def).copied().unwrap_or(def);
     let hands_back = crate::hand_back::hands_back(cx, def);
     if hands_back && !called {
         return def;
@@ -158,7 +162,9 @@ fn make_value_entry(cx: &mut Ctx, def: DefId, ret: TyId) -> DefId {
     let call = hir::Expr {
         kind: H::Call {
             callee: hir::Callee::Def(def, targs),
-            args: params.iter().enumerate().map(|(i, p)| read(i, p)).collect(),
+            args: (params.iter().enumerate())
+                .map(|(i, p)| crate::body::never_params::forwarded(cx, read(i, p)))
+                .collect(),
         },
         ty: ret,
         span,
@@ -319,15 +325,21 @@ fn fill_defaults(
     let at = (f.body.block.stmts.iter())
         .rposition(is_call)
         .expect("ICE: a synthesized method calls its target");
-    let call_args = match &mut f.body.block.stmts[at].kind {
+    let (target, mut call_args) = match &mut f.body.block.stmts[at].kind {
         hir::StmtKind::Return(Some(c)) | hir::StmtKind::Expr(c) => match &mut c.kind {
-            H::Call { args, .. } => std::mem::take(args),
+            H::Call { callee, args } => (callee.clone(), std::mem::take(args)),
             _ => panic!("ICE: a synthesized method ends in its call"),
         },
         _ => panic!("ICE: a synthesized method ends in its call"),
     };
     let mut throws = vec![];
-    let mut lets = vec![];
+    // Taken before a default runs, which may call another function that takes one.
+    let mut lets = match target {
+        hir::Callee::Def(d, _) => {
+            crate::body::never_params::pass_on(cx, d, &mut f.body.locals, &mut call_args)
+        }
+        _ => vec![],
+    };
     let mut args = vec![];
     for (k, a) in call_args.into_iter().enumerate() {
         // Parameter `i` is argument `i + first`.
@@ -352,11 +364,11 @@ fn fill_defaults(
         let mut d = d;
         let declared = crate::visit::detached_locals(&mut d);
         let map: Vec<LocalId> = (declared.into_iter())
-            .map(|(ty, mutable)| {
+            .map(|d| {
                 f.body.locals.push(hir::LocalDef {
-                    name: "<default>".into(),
-                    ty: ty.unwrap_or(cx.ty.error),
-                    mutable,
+                    name: d.name().into(),
+                    ty: d.ty.unwrap_or(cx.ty.error),
+                    mutable: d.mutable,
                     boxed: false,
                     weak: false,
                     cursor: false,

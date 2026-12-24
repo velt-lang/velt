@@ -8,7 +8,8 @@
 //!   name, and by name for object types, which are structural. A write through `any` or a proxy
 //!   can reach any field, so a program with one has no such fields.
 //! - a direct callee, with the type arguments of the call, writes only the fields its body names,
-//!   in itself and in what it calls directly. One that runs code it can't see (a function value, a virtual or interface method,
+//!   in itself and in what it calls directly. One that runs code it can't see (a function value but
+//!   those of known_calls.rs, a virtual or interface method,
 //!   a `new`, an intrinsic not known to run none) may write anything, and so may one with a value
 //!   whose drop can run a `dispose`, which no body names.
 
@@ -17,33 +18,13 @@ use std::rc::Rc;
 use rustc_hash::FxHashSet;
 use velt_sema::hir::{self, AdtKind, Callee, DefId, ExprKind as K, StmtKind as S, TyId, TyKind};
 
+use super::callee_stores::Stores;
+use super::ctor_writes::LateWrites;
 use super::frame_envs::children;
+use super::known_calls::{Held, KnownCalls};
 use super::quiet::pure_intrinsic;
+use super::record::Say;
 use super::Cx;
-
-/// std's functions that write only strings (the string core's hooks, std/lang/hooks/str_core.velt,
-/// and the builder's functions std code calls directly), by qualified name: each writes no field
-/// and runs no code of the program, though its body writes through addresses the scan can't name.
-const STRING_WRITERS: [&str; 14] = [
-    velt_common::std_hook!(str_append),
-    velt_common::std_hook!(str_concat),
-    velt_common::std_hook!(strbuf_new),
-    velt_common::std_hook!(strbuf_adopt),
-    velt_common::std_hook!(strbuf_finish),
-    velt_common::std_hook!(str_push_text),
-    velt_common::std_hook!(str_push_words),
-    velt_common::std_hook!(str_push_byte),
-    velt_common::std_hook!(inspect_str),
-    velt_common::std_hook!(inspect_key),
-    "std/lang/string/builder_push::pushText",
-    "std/lang/string/builder_push::pushU8s",
-    "std/lang/string/builder::commitBuilder",
-    "std/lang/string/append::appendBytes",
-];
-
-/// A callee that writes more field names than this counts as writing anything: it can hardly help,
-/// and each caller on a long chain would copy the names of those below it.
-const MAX_STORES: usize = 64;
 
 /// The fields the program writes outside constructors (module docs).
 #[derive(Default, PartialEq, Eq)]
@@ -55,22 +36,20 @@ pub(super) struct FieldWrites {
     names: FxHashSet<String>,
     /// An element of a tuple is written.
     tuples: bool,
+    /// The fields whose only change is a move out of them, which other names of the object never
+    /// see: it is a share where the object is counted. By name, for any type.
+    moved: FxHashSet<String>,
     /// A write the scan cannot name: any field of a type with an assigned field may change.
     keyed: bool,
+    /// Fields constructors write once others may see the object (ctor_writes.rs).
+    pub(super) late: LateWrites,
     /// The direct subclasses of each class.
     subclasses: rustc_hash::FxHashMap<DefId, Vec<DefId>>,
 }
 
-/// What a direct callee writes, with what it calls directly (module docs).
-#[derive(Default, PartialEq, Eq)]
-pub(super) struct Stores {
-    names: FxHashSet<String>,
-    tuples: bool,
-}
-
 /// A direct callee with the type arguments of a call (`Cx::callee_id`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct CalleeId(u32);
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) struct CalleeId(pub(super) u32);
 
 impl CalleeId {
     /// The id numbered `n` (`Cx::callee_stores` keys).
@@ -79,29 +58,82 @@ impl CalleeId {
     }
 }
 
+/// A call of a function whose body is known.
+pub(super) struct Called {
+    pub(super) def: DefId,
+    pub(super) targs: Vec<TyId>,
+    /// What each argument that is a function is known to be.
+    pub(super) fns: Vec<Option<Held>>,
+}
+
 /// What one body does.
 #[derive(Default)]
-struct Scan {
+pub(super) struct Scan {
     classes: Vec<(DefId, String)>,
     plain: Vec<String>,
-    names: Vec<String>,
-    tuples: bool,
-    keyed: bool,
+    pub(super) names: Vec<String>,
+    /// The names of the fields moved from rather than given another value.
+    pub(super) moved: Vec<String>,
+    /// The place being marked is moved from.
+    moving: bool,
+    pub(super) tuples: bool,
+    pub(super) keyed: bool,
+    /// It calls a closure whose body is known.
+    pub(super) closures: bool,
     /// It runs code the scan can't see.
-    opaque: bool,
-    calls: Vec<(DefId, Vec<TyId>)>,
+    pub(super) opaque: bool,
+    pub(super) calls: Vec<Called>,
+    /// The function arguments of its own it calls, by position.
+    pub(super) params: u64,
     /// The type arguments the body is asked about with.
-    targs: Vec<TyId>,
+    pub(super) targs: Vec<TyId>,
     /// Asked of a callee: is a value it may drop one whose drop can run a `dispose`?
-    drops: bool,
+    pub(super) drops: bool,
+    /// Asked whether it may free or move an `Atomic` (atomic_held.rs): `Some(true)` when it
+    /// assigns, or changes the length of, something that holds one.
+    pub(super) atomics: Option<bool>,
     /// `this` in a constructor: a write of a field of it is the field's first value.
     ctor_this: Option<hir::LocalId>,
+    /// How many more expressions are looked at, when that is limited (scope_stores.rs).
+    pub(super) budget: Option<u32>,
+}
+
+impl Scan {
+    /// To ask what a callee does.
+    pub(super) fn of_callee(targs: Vec<TyId>) -> Scan {
+        Scan {
+            drops: true,
+            targs,
+            ..Scan::default()
+        }
+    }
+
+    /// The fields marked: of classes, and the name of each.
+    pub(super) fn fields(self) -> (Vec<(DefId, String)>, Vec<String>) {
+        (self.classes, self.names)
+    }
 }
 
 impl<'h> Cx<'h> {
     /// Does some code write field `index` of a value of type `base` after it was made?
     pub(super) fn field_written(&mut self, base: TyId, index: u32) -> bool {
-        if self.boxing.any_writes || self.has_proxies() {
+        self.field_written_as(base, index, true)
+    }
+
+    /// Does some code give field `index` of a value of type `base` another value after it was
+    /// made? A move out of the field is none ([`FieldWrites::moved`]); a tuple's count.
+    pub(super) fn field_assigned(&mut self, base: TyId, index: u32) -> bool {
+        self.field_written_as(base, index, false)
+    }
+
+    fn field_written_as(&mut self, base: TyId, index: u32, moves: bool) -> bool {
+        super::record::answer("field_written", (base, index, moves), || {
+            self.find_field_written(base, index, moves)
+        })
+    }
+
+    fn find_field_written(&mut self, base: TyId, index: u32, moves: bool) -> bool {
+        if self.boxing.any_writes.get() || self.has_proxies() {
             return true;
         }
         if self.field_writes.is_none() {
@@ -116,12 +148,15 @@ impl<'h> Cx<'h> {
                 let hir::Def::Adt(a) = self.hir.def(d) else {
                     return true;
                 };
-                if w.keyed && self.hir.assigned_objects.contains(&d) {
+                if w.keyed && self.hir.assigned_objects().contains(&d) {
                     return true;
                 }
                 let Some((root, name)) = self.field_root(d, index) else {
                     return true;
                 };
+                if moves && w.moved.contains(name) {
+                    return true;
+                }
                 match a.kind {
                     AdtKind::Class => {
                         w.plain.contains(name) || w.classes.contains(&(root, name.to_string()))
@@ -141,13 +176,19 @@ impl<'h> Cx<'h> {
         base: TyId,
         index: u32,
     ) -> bool {
-        let Some(s) = callee.and_then(|c| self.stores_of(c)) else {
+        let s = callee.and_then(|c| self.stores_of(c));
+        self.stores_may_write(s.as_deref(), base, index)
+    }
+
+    /// Does `s` (`None`: anything) write field `index` of a value of type `base`?
+    pub(super) fn stores_may_write(&mut self, s: Option<&Stores>, base: TyId, index: u32) -> bool {
+        let Some(s) = s else {
             return true;
         };
         match self.kind(base) {
-            TyKind::Tuple(_) => s.tuples,
+            TyKind::Tuple(_) => s.tuples(),
             TyKind::Adt(d, _) => match self.field_root(d, index) {
-                Some((_, name)) => s.names.contains(name),
+                Some((_, name)) => s.writes(name),
                 None => true,
             },
             _ => true,
@@ -157,19 +198,26 @@ impl<'h> Cx<'h> {
     /// Can a call of direct callee `def` run a closure? `None` as for
     /// [`callee_may_write`](Self::callee_may_write).
     pub(super) fn callee_runs_closures(&mut self, callee: Option<CalleeId>) -> bool {
-        callee.and_then(|c| self.stores_of(c)).is_none()
+        callee
+            .and_then(|c| self.stores_of(c))
+            .is_none_or(|s| s.closures())
     }
 
     /// Of a call of `callee` with `args` arguments, those that may reach a function value
     /// (`velt_sema::value_params`).
     pub(super) fn value_param_bits(&mut self, callee: CalleeId, args: usize) -> u64 {
         if self.value_params.is_none() {
-            self.value_params = Some(Rc::new(velt_sema::value_params::of_program(self.hir)));
+            self.value_params = Some(Rc::new(velt_sema::value_params::of_program(
+                self.hir.program(),
+            )));
         }
         let def = self.callees[callee.0 as usize].0;
-        self.value_params
+        let bits = self
+            .value_params
             .as_ref()
-            .map_or(0, |v| v.of_args(def, args))
+            .map_or(0, |v| v.of_args(def, args));
+        super::record::asked("value_params", || (def, args).say(), || bits.say());
+        bits
     }
 
     /// The id of direct callee `def` with type arguments `targs`.
@@ -185,7 +233,7 @@ impl<'h> Cx<'h> {
     }
 
     /// The class or object type declaring field `index` of `d`, and its name.
-    fn field_root(&self, d: DefId, index: u32) -> Option<(DefId, &'h str)> {
+    pub(super) fn field_root(&self, d: DefId, index: u32) -> Option<(DefId, &'h str)> {
         let hir::Def::Adt(first) = self.hir.def(d) else {
             return None;
         };
@@ -208,7 +256,7 @@ impl<'h> Cx<'h> {
     pub(super) fn scan_field_writes(&mut self) -> FieldWrites {
         let mut out = FieldWrites::default();
         let hir = self.hir;
-        for (i, def) in hir.defs.iter().enumerate() {
+        for (i, def) in hir.all_defs().iter().enumerate() {
             let mut s = Scan::default();
             match def {
                 hir::Def::Adt(a) => {
@@ -224,81 +272,18 @@ impl<'h> Cx<'h> {
                 hir::Def::Fn(f) => {
                     s.ctor_this = ctor_this(f);
                     self.scan_block(&f.body.block, &mut s);
+                    self.scan_late_writes(f, &mut out.late);
                 }
                 _ => {}
             }
             out.classes.extend(s.classes);
             out.plain.extend(s.plain);
             out.names.extend(s.names);
+            out.moved.extend(s.moved);
             out.tuples |= s.tuples;
             out.keyed |= s.keyed;
         }
         out
-    }
-
-    /// Memoized; a function reached again while it is being decided (recursion) counts as one
-    /// that runs code the scan can't see, as in quiet.rs.
-    pub(super) fn stores_of(&mut self, callee: CalleeId) -> Option<Rc<Stores>> {
-        if let Some(s) = self.callee_stores.get(&callee.0) {
-            return s.clone();
-        }
-        self.callee_stores.insert(callee.0, None);
-        let s = self.compute_stores(callee).map(Rc::new);
-        self.callee_stores.insert(callee.0, s.clone());
-        s
-    }
-
-    fn compute_stores(&mut self, callee: CalleeId) -> Option<Stores> {
-        let (def, targs) = self.callees[callee.0 as usize].clone();
-        if self.field_writes.is_none() {
-            self.field_writes = Some(Rc::new(self.scan_field_writes()));
-        }
-        if self.has_proxies() {
-            return None;
-        }
-        let f = match self.hir.def(def) {
-            // std's string core and builder: they write string buffers only, through the
-            // builder they are handed, and run none of the program's code (as the runtime's
-            // builder externs they replace).
-            hir::Def::Fn(f) if STRING_WRITERS.contains(&f.name.as_str()) => {
-                return Some(Stores::default());
-            }
-            hir::Def::Fn(f) if !f.is_async && !f.is_generator => f,
-            hir::Def::ExternFn(x) if !x.is_async => {
-                let takes_fn = x.params.iter().any(|&p| {
-                    matches!(self.raw_kind(p), TyKind::FnPtr { .. } | TyKind::Closure(_))
-                });
-                return (!takes_fn).then(Stores::default);
-            }
-            _ => return None,
-        };
-        let mut s = Scan {
-            drops: true,
-            targs,
-            ..Scan::default()
-        };
-        for l in &f.body.locals {
-            let t = self.subst(l.ty, &s.targs);
-            s.opaque |= self.drops_dispose(t);
-        }
-        self.scan_block(&f.body.block, &mut s);
-        if s.opaque || s.keyed {
-            return None;
-        }
-        let mut out = Stores {
-            names: s.names.into_iter().collect(),
-            tuples: s.tuples,
-        };
-        for (d, t) in s.calls {
-            let c = self.callee_id(d, &t);
-            let inner = self.stores_of(c)?;
-            out.names.extend(inner.names.iter().cloned());
-            out.tuples |= inner.tuples;
-            if out.names.len() > MAX_STORES {
-                return None;
-            }
-        }
-        Some(out)
     }
 
     /// Can dropping a value of type `t` run a `dispose`? A class counts with its subclasses, as a
@@ -306,6 +291,10 @@ impl<'h> Cx<'h> {
     /// promise's task and a type parameter may hold anything; inside a generic type, the type
     /// arguments stand for its parameters.
     pub(in crate::lower) fn drops_dispose(&mut self, t: TyId) -> bool {
+        super::record::answer("drops_dispose", t, || self.find_drops_dispose(t))
+    }
+
+    fn find_drops_dispose(&mut self, t: TyId) -> bool {
         if let Some(&d) = self.dispose_types.get(&t) {
             return d;
         }
@@ -368,18 +357,65 @@ impl<'h> Cx<'h> {
         }
     }
 
-    fn scan_block(&mut self, b: &hir::Block, s: &mut Scan) {
-        for st in &b.stmts {
+    /// What the callee or argument `e` of a call is known to be, when it is a function.
+    fn held_fn(&mut self, e: &hir::Expr) -> Option<Held> {
+        let hir = self.hir;
+        super::record::answer("held_fn", e.span, || {
+            self.known_calls
+                .get_or_insert_with(|| Rc::new(KnownCalls::of(hir)))
+                .get(e)
+        })
+    }
+
+    /// Argument `x` of a call. A known function is only lent; a literal's environment is dropped
+    /// after the call, with what it owns.
+    fn scan_arg(&mut self, x: &hir::Expr, s: &mut Scan) {
+        if self.held_fn(x).is_none() {
+            return self.scan_expr(x, s);
+        }
+        if let K::Closure(d) = &x.kind {
+            self.scan_env(*d, s);
+        }
+    }
+
+    /// Closure `d` is made here: its environment is dropped with what it owns.
+    fn scan_env(&mut self, d: DefId, s: &mut Scan) {
+        let f = self.fn_def(d);
+        for c in f.captures.iter().filter(|c| c.mode == hir::PassMode::Owned) {
+            let t = self.subst(f.body.locals[c.inner.0 as usize].ty, &s.targs);
+            s.opaque |= self.drops_dispose(t);
+        }
+    }
+
+    pub(super) fn scan_block(&mut self, b: &hir::Block, s: &mut Scan) {
+        self.scan_rest(&b.stmts, b.value.as_deref(), s);
+    }
+
+    /// The statements `stmts` and the value `value` after them.
+    pub(super) fn scan_rest(
+        &mut self,
+        stmts: &[hir::Stmt],
+        value: Option<&hir::Expr>,
+        s: &mut Scan,
+    ) {
+        for st in stmts {
             self.scan_stmt(st, s);
         }
-        if let Some(e) = &b.value {
+        if let Some(e) = value {
             self.scan_expr(e, s);
         }
     }
 
     fn scan_stmt(&mut self, st: &hir::Stmt, s: &mut Scan) {
         match &st.kind {
-            S::Let { init, .. } => init.iter().for_each(|e| self.scan_expr(e, s)),
+            S::Let { init, .. } => {
+                if let Some(e) = init {
+                    match &e.kind {
+                        K::Closure(d) if s.drops => self.scan_env(*d, s),
+                        _ => self.scan_expr(e, s),
+                    }
+                }
+            }
             S::LetPat { init, .. } | S::Expr(init) | S::Return(Some(init)) => {
                 self.scan_expr(init, s)
             }
@@ -415,13 +451,28 @@ impl<'h> Cx<'h> {
         }
     }
 
-    fn scan_expr(&mut self, e: &hir::Expr, s: &mut Scan) {
+    pub(super) fn scan_expr(&mut self, e: &hir::Expr, s: &mut Scan) {
+        if let Some(left) = &mut s.budget {
+            *left = left.saturating_sub(1);
+            s.opaque |= *left == 0;
+            if s.opaque {
+                return;
+            }
+        }
         if s.drops && !s.opaque {
             let t = self.subst(e.ty, &s.targs);
             s.opaque = self.drops_dispose(t);
         }
+        if s.atomics == Some(false) {
+            s.atomics = Some(self.changes_atomics_holder(e, &s.targs));
+        }
         match &e.kind {
             K::Assign { place, value } | K::CompoundAssign { place, value, .. } => {
+                // The value the place held is dropped.
+                if s.drops && !s.opaque {
+                    let t = self.subst(place.ty, &s.targs);
+                    s.opaque = self.drops_dispose(t);
+                }
                 self.scan_place(place, s);
                 self.scan_expr(value, s);
                 return;
@@ -430,19 +481,51 @@ impl<'h> Cx<'h> {
             K::Field {
                 base,
                 index,
-                mode: hir::UseMode::BorrowMut | hir::UseMode::Move,
-            } => self.mark_field(base.ty, *index, s),
-            K::UnwrapSome(base, hir::UseMode::BorrowMut | hir::UseMode::Move)
+                mode: mode @ (hir::UseMode::BorrowMut | hir::UseMode::Move),
+            } => {
+                s.moving = *mode == hir::UseMode::Move;
+                self.mark_field(base.ty, *index, s);
+                s.moving = false;
+            }
+            K::UnwrapSome(base, mode @ (hir::UseMode::BorrowMut | hir::UseMode::Move))
             | K::UnwrapVariant {
                 expr: base,
-                mode: hir::UseMode::BorrowMut | hir::UseMode::Move,
+                mode: mode @ (hir::UseMode::BorrowMut | hir::UseMode::Move),
                 ..
-            } => self.scan_place(base, s),
-            K::New { .. } | K::Await(_) => s.opaque = true,
+            } => {
+                s.moving = *mode == hir::UseMode::Move;
+                self.scan_place(base, s);
+                s.moving = false;
+            }
+            K::Await(_) => s.opaque = true,
+            K::New { .. } if s.drops => {
+                self.scan_new(e.ty, s);
+                if let K::New { args, .. } = &e.kind {
+                    return args.iter().for_each(|x| self.scan_expr(x, s));
+                }
+            }
+            K::New { .. } => s.opaque = true,
             K::Call { callee, args } => match callee {
-                Callee::Def(d, t) => {
-                    let t = t.iter().map(|&x| self.subst(x, &s.targs)).collect();
-                    s.calls.push((*d, t));
+                Callee::Def(def, t) => {
+                    let targs = t.iter().map(|&x| self.subst(x, &s.targs)).collect();
+                    let fns = args.iter().map(|x| self.held_fn(x)).collect();
+                    let def = *def;
+                    s.calls.push(Called { def, targs, fns });
+                    return args.iter().for_each(|x| self.scan_arg(x, s));
+                }
+                // The callee itself is only read, and never the last reference.
+                Callee::Indirect(c) if self.held_fn(c).is_some() => {
+                    s.closures = true;
+                    match self.held_fn(c) {
+                        Some(Held::Closure(def)) => {
+                            let targs = s.targs.clone();
+                            let fns = args.iter().map(|x| self.held_fn(x)).collect();
+                            s.calls.push(Called { def, targs, fns });
+                        }
+                        Some(Held::Param(i)) if i < 64 => s.params |= 1 << i,
+                        _ => s.opaque = true,
+                    }
+                    return args.iter().for_each(|x| self.scan_arg(x, s));
                 }
                 Callee::Intrinsic(hir::Intrinsic::KeyWrite) => s.keyed = true,
                 // On strings and numbers these only compare or format.
@@ -451,11 +534,20 @@ impl<'h> Cx<'h> {
                     | hir::Intrinsic::KeyEq
                     | hir::Intrinsic::IncludesEq
                     | hir::Intrinsic::Same
-                    | hir::Intrinsic::ToString,
+                    | hir::Intrinsic::ToString
+                    | hir::Intrinsic::TemplateToString
+                    | hir::Intrinsic::ConcatToString
+                    | hir::Intrinsic::Print
+                    | hir::Intrinsic::PrintErr,
                 ) if s.drops
                     && args
                         .iter()
                         .all(|a| self.holds_text_or_number(a.ty, &s.targs)) => {}
+                // On the word of a number.
+                Callee::Intrinsic(i) if s.drops && self.number_atomic(*i, args, &s.targs) => {}
+                // Two objects (or null) are compared by address.
+                Callee::Intrinsic(hir::Intrinsic::Same)
+                    if s.drops && args.iter().all(|a| self.holds_object(a.ty, &s.targs)) => {}
                 Callee::Intrinsic(i) => s.opaque |= !runs_nothing(*i),
                 _ => s.opaque = true,
             },
@@ -464,8 +556,53 @@ impl<'h> Cx<'h> {
         children(e, &mut |x| self.scan_expr(x, s));
     }
 
+    /// `new C(…)`: the constructor and the first values of the fields of `C` and its base classes.
+    /// A generic class's are given up on.
+    fn scan_new(&mut self, t: TyId, s: &mut Scan) {
+        let ty = self.subst(t, &s.targs);
+        let hir = self.hir;
+        let outer = std::mem::take(&mut s.targs);
+        let mut at = Some(ty);
+        while let Some(c) = at {
+            let def = match self.raw_kind(c) {
+                TyKind::Adt(d, args) if args.is_empty() => Some(hir.def(*d)),
+                _ => None,
+            };
+            let Some(hir::Def::Adt(a)) = def else {
+                s.opaque = true;
+                break;
+            };
+            let inits = a.inherited_inits.iter().map(|i| &i.init);
+            let first = a.fields.iter().filter_map(|f| f.default.as_ref());
+            first.chain(inits).for_each(|e| self.scan_expr(e, s));
+            if let (true, Some(def)) = (c == ty, a.ctor) {
+                let targs = self.ctor_type_args(def, ty);
+                // A function it is given may be any.
+                s.calls.push(Called {
+                    def,
+                    targs,
+                    fns: vec![],
+                });
+            }
+            at = a.base;
+        }
+        s.targs = outer;
+    }
+
+    /// Is a value of type `t` an object of a class or an object type, an array, or one of them or
+    /// nothing?
+    fn holds_object(&mut self, t: TyId, targs: &[TyId]) -> bool {
+        let t = self.subst(t, targs);
+        match self.kind(t) {
+            TyKind::Array(_) => true,
+            TyKind::Adt(d, _) => matches!(self.hir.def(d), hir::Def::Adt(_)),
+            TyKind::Option(x, _) => self.holds_object(x, &[]),
+            _ => false,
+        }
+    }
+
     /// Is a value of type `t` a string, a number or a boolean, or one of them or nothing?
-    fn holds_text_or_number(&mut self, t: TyId, targs: &[TyId]) -> bool {
+    pub(super) fn holds_text_or_number(&mut self, t: TyId, targs: &[TyId]) -> bool {
         let t = self.subst(t, targs);
         match self.kind(t) {
             TyKind::Str | TyKind::Int(_) | TyKind::Float(_) | TyKind::Bool | TyKind::Literal(_) => {
@@ -490,7 +627,9 @@ impl<'h> Cx<'h> {
                 self.scan_place(base, s);
             }
             K::Index { base, index, .. } => {
+                let moving = std::mem::take(&mut s.moving);
                 self.scan_expr(index, s);
+                s.moving = moving;
                 self.scan_place(base, s);
             }
             K::UnwrapSome(base, _)
@@ -499,11 +638,14 @@ impl<'h> Cx<'h> {
             | K::Upcast(base)
             | K::Cast(base) => self.scan_place(base, s),
             K::Local(..) => {}
-            _ => self.scan_expr(p, s),
+            _ => {
+                s.moving = false;
+                self.scan_expr(p, s)
+            }
         }
     }
 
-    fn mark_field(&mut self, base: TyId, index: u32, s: &mut Scan) {
+    pub(super) fn mark_field(&mut self, base: TyId, index: u32, s: &mut Scan) {
         match self.raw_kind(base) {
             // A `[X, ...A]` of a generic body is a tuple in every instantiation (a union of
             // tuples at a union `A`).
@@ -515,6 +657,9 @@ impl<'h> Cx<'h> {
                     return;
                 };
                 let name = name.to_string();
+                if s.moving {
+                    return s.moved.push(name);
+                }
                 match self.hir.def(d) {
                     hir::Def::Adt(a) if a.kind == AdtKind::Class => {
                         s.classes.push((root, name.clone()))
@@ -529,7 +674,7 @@ impl<'h> Cx<'h> {
 }
 
 /// `this` of a constructor.
-fn ctor_this(f: &hir::FnDef) -> Option<hir::LocalId> {
+pub(super) fn ctor_this(f: &hir::FnDef) -> Option<hir::LocalId> {
     let ctor = f.self_ty.is_some() && f.name.ends_with(".constructor");
     ctor.then(|| f.params.first().map(|p| p.local)).flatten()
 }
@@ -553,9 +698,12 @@ fn runs_nothing(i: hir::Intrinsic) -> bool {
                 | I::ArraySwap
                 | I::ArrayRemove
                 | I::ArrayTruncate
+                | I::ArrayClearPair
                 | I::ArraySetLen
                 | I::ArrayReserve
                 | I::ArrayDataPtr
+                | I::MayAlias
+                | I::AddressArray
                 | I::StrbufPushAsciiWord
                 | I::StrStoreWords
                 | I::StrbufPushAsciiWords

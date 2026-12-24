@@ -32,13 +32,12 @@
 
 use velt_sema::hir::{self, TyId, TyKind};
 
-use super::any_set_site::ARRAY_ID;
 use super::array_view::{ViewFlush, ViewSync};
 use super::boxing::Boxing;
 use super::hook_calls::{self as hooks, ty, HookTy};
 use super::operand::proj;
 use super::{cint, ice, Cx, FnLower};
-use crate::vir::{self, BinOp, Const, Operand, Place, Proj, Rvalue, Ty};
+use crate::vir::{self, Const, Operand, Place, Proj, Rvalue, Ty};
 
 const VIEW_CLASS: &str = velt_common::std_hook!(tuple_view);
 const VIEW_NEW: &str = velt_common::std_hook!(tuple_view_new);
@@ -116,42 +115,9 @@ impl Cx<'_> {
         // a conversion in its code (velt_sema `tuple_conversions.rs`); else std's, which doesn't
         // count.
         let glue_for_std = self.cur_def.is_none()
-            && !(self.hir.hooks_demanded)
+            && !(self.hir.hooks_demanded())
                 .contains(velt_common::std_hooks::hook_index::tuple_view_new);
         !std && !glue_for_std && matches!(self.raw_kind(t), TyKind::Tuple(_))
-    }
-
-    /// Does a drop of a value of `t` run no code of the program's: no class (a `[Symbol.dispose]`
-    /// may be anywhere below one), function value, interface or dynamic value, only strings,
-    /// numbers and the tuples, arrays, options and plain object types of them (a tuple view's
-    /// object, which its drop releases, runs none either)?
-    pub(super) fn drop_runs_no_code(&mut self, t: TyId) -> bool {
-        self.drop_runs_no_code_in(t, &mut vec![])
-    }
-
-    fn drop_runs_no_code_in(&mut self, t: TyId, seen: &mut Vec<TyId>) -> bool {
-        let t = self.ph_rep(t);
-        if !self.needs_drop(t) || seen.contains(&t) {
-            return true;
-        }
-        seen.push(t);
-        match self.kind(t) {
-            TyKind::Str => true,
-            TyKind::Array(e) if !self.array_view(t) => self.drop_runs_no_code_in(e, seen),
-            TyKind::Tuple(_) | TyKind::Option(..) | TyKind::Result(..) => {
-                let parts = self.part_types(t);
-                parts
-                    .into_iter()
-                    .all(|p| self.drop_runs_no_code_in(p, seen))
-            }
-            TyKind::Adt(d, _) if !self.is_class(t) && self.dispose_of(d).is_none() => {
-                let parts = self.part_types(t);
-                parts
-                    .into_iter()
-                    .all(|p| self.drop_runs_no_code_in(p, seen))
-            }
-            _ => false,
-        }
     }
 
     /// The view types implied by this pass's facts: the targets, each boxed, and the types of
@@ -162,8 +128,8 @@ impl Cx<'_> {
         }
         // Sema demands the hooks where the program's code may make a view (velt_sema
         // `tuple_conversions.rs`); a view type it missed would be a copy, never a view.
-        let demanded =
-            (self.hir.hooks_demanded).contains(velt_common::std_hooks::hook_index::tuple_view_new);
+        let demanded = (self.hir.hooks_demanded())
+            .contains(velt_common::std_hooks::hook_index::tuple_view_new);
         if !demanded {
             ice("a tuple view type in a program sema demanded no tuple view hooks for");
         }
@@ -267,9 +233,7 @@ impl FnLower<'_, '_> {
         out: &Place,
         done: vir::BlockId,
     ) {
-        let id = self.vtable_class_id(desc);
-        let want = cint(ARRAY_ID as i128, Ty::U64);
-        let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, id, want));
+        let is = self.holds_array(p, desc);
         let (yes, no) = (self.new_block(), self.new_block());
         self.branch(is, yes, no);
         self.switch_to(yes);
@@ -319,7 +283,7 @@ impl FnLower<'_, '_> {
         let mut parts = vec![self.proxy_tag(v.clone())];
         for (i, e) in self.tuple_elems(ty).into_iter().enumerate() {
             let cur = self.tuple_view_at(&v, i);
-            let x = self.any_unbox(&cur, any, e);
+            let x = self.any_unbox_view(&cur, any, e);
             if !self.cx.is_unit(e) {
                 parts.push(self.owe_value(x, e, &mut owed));
             }
@@ -428,7 +392,7 @@ impl FnLower<'_, '_> {
         self.drop_glue(cur.clone(), any);
         self.goto(join);
         self.switch_to(take);
-        let x = self.any_unbox(&cur, any, e);
+        let x = self.any_unbox_view(&cur, any, e);
         let et = self.cx.ty(e);
         let x = Place::local(self.copy_to_temp(x, et));
         self.drop_glue(fp.clone(), e);

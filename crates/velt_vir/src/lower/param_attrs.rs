@@ -56,6 +56,8 @@
 //! entry). `Owned` / `Copy` aggregates get no `noalias`: calls through the borrow ABI (thunks, vtables)
 //! may hand the callee the caller's own value instead of a copy.
 
+use rustc_hash::FxHashSet;
+
 use velt_sema::hir::{self, AdtKind, PassMode, TyId, TyKind};
 
 use super::Cx;
@@ -113,8 +115,10 @@ impl Cx<'_> {
             Some(PassMode::BorrowMut) => attrs.noalias = self.unique_refs(ty),
             // A counted object may be written through a share of the param (`const o = p;
             // o.x = 1`), a pointer derived from it: not read-only then.
+            // A shaped record turns into a plain one in place (`recordUnshape`) behind any
+            // borrow of it, a read of the whole record included: neither read-only nor frozen.
             Some(PassMode::Borrow) => {
-                let unchanged = !written && self.unique_refs(ty);
+                let unchanged = !written && self.unique_refs(ty) && !self.record_shaped(ty);
                 attrs.readonly = unchanged && !self.holds_mutex(ty, 0, true);
                 attrs.frozen = unchanged && !self.holds_mutex(ty, 0, false);
             }
@@ -160,6 +164,12 @@ impl Cx<'_> {
     /// Answers are kept by type, depth and `atomic` (`Cx::mutex_memo`): a type made of the same
     /// part many times (`[X, X, X]` of `[X, X, X]`…) would ask again per path (#4906).
     pub(super) fn holds_mutex(&mut self, ty: TyId, depth: u32, atomic: bool) -> bool {
+        super::record::answer("holds_mutex", (ty, depth, atomic), || {
+            self.find_holds_mutex(ty, depth, atomic)
+        })
+    }
+
+    fn find_holds_mutex(&mut self, ty: TyId, depth: u32, atomic: bool) -> bool {
         if let Some(&held) = self.mutex_memo.get(&(ty, depth, atomic)) {
             return held;
         }
@@ -196,7 +206,7 @@ impl Cx<'_> {
     /// where it may write one (`Program::code_writes_values`), or does it hold such a value inline? A class below the top is another object, whose bytes the param's
     /// attributes don't describe (its own class is in the set when such code may write it).
     pub(super) fn code_may_write(&mut self, ty: TyId, depth: u32) -> bool {
-        if self.hir.code_written.is_empty() && !self.hir.code_writes_values {
+        if self.hir.code_written().is_empty() && !self.hir.code_writes_values() {
             return false;
         }
         if depth > 32 {
@@ -204,19 +214,80 @@ impl Cx<'_> {
         }
         // An array's header and a tuple's elements, inline in what holds them too (`o.items`).
         if matches!(self.kind(ty), TyKind::Array(_) | TyKind::Tuple(_)) {
-            return self.hir.code_writes_values;
+            return self.hir.code_writes_values();
         }
         if let TyKind::Adt(d, _) = self.kind(ty) {
             let class = matches!(self.hir.def(d), hir::Def::Adt(a) if a.kind == AdtKind::Class);
             if class && depth > 0 {
                 return false;
             }
-            if self.hir.code_written.contains(&d) {
+            if self.hir.code_written().contains(&d) {
                 return true;
             }
         }
         self.part_types(ty)
             .into_iter()
             .any(|p| self.code_may_write(p, depth + 1))
+    }
+
+    /// May code of the program not known where it runs replace or drop a function value that a
+    /// value of type `ty` leads to: does it write ([`code_may_write`](Self::code_may_write)) an
+    /// object on the way there? One found in a function value or an interface value given as it
+    /// is, or held in an object of a type not known, counts as replaced: what it captured is not
+    /// in its type. A function value held in an object captured no object it is held in, or that
+    /// one's class would be counted.
+    pub(super) fn fn_replaceable_in(&mut self, ty: TyId) -> bool {
+        crate::lower::record::answer("fn_replaceable", ty, || self.find_fn_replaceable_in(ty))
+    }
+
+    fn find_fn_replaceable_in(&mut self, ty: TyId) -> bool {
+        if self.holds_code_inline(ty, 0) {
+            return true;
+        }
+        if self.hir.code_written().is_empty() && !self.hir.code_writes_values() {
+            return false;
+        }
+        if let Some(&r) = self.fn_replaceable_memo.get(&ty) {
+            return r;
+        }
+        let mut seen = FxHashSet::default();
+        let mut work = vec![ty];
+        let mut found = false;
+        while let Some(t) = work.pop() {
+            if !seen.insert(t) || !self.reaches_fn(t) {
+                continue;
+            }
+            found = matches!(self.kind(t), TyKind::Dyn(..)) || self.code_may_write(t, 0);
+            if found {
+                break;
+            }
+            match self.kind(t) {
+                TyKind::Array(e) => work.push(e),
+                TyKind::Adt(..) if self.is_class(t) => match self.class_family_fields(t) {
+                    Some(parts) => work.extend(parts),
+                    None => {
+                        found = true;
+                        break;
+                    }
+                },
+                _ => work.extend(self.part_types(t)),
+            }
+        }
+        self.fn_replaceable_memo.insert(ty, found);
+        found
+    }
+
+    /// Is a value of type `ty` a function or interface value, or does it hold one inline?
+    fn holds_code_inline(&mut self, ty: TyId, depth: u32) -> bool {
+        match self.kind(ty) {
+            TyKind::Closure(_) | TyKind::FnPtr { .. } | TyKind::Dyn(..) => true,
+            TyKind::Array(e) => depth > 32 || self.holds_code_inline(e, depth + 1),
+            TyKind::Adt(..) if self.is_class(ty) => false,
+            _ => {
+                depth > 32
+                    || (self.part_types(ty).into_iter())
+                        .any(|p| self.holds_code_inline(p, depth + 1))
+            }
+        }
     }
 }

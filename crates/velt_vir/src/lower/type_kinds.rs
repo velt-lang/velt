@@ -3,7 +3,9 @@
 //! and whether `T | null` of it is one word with null for none (the null niche, types.rs).
 
 use velt_sema::hir::{self, AdtKind, DefId, TyId, TyKind};
+use velt_sema::Walked;
 
+use super::whole::Whole;
 use super::{ice, Cx};
 
 impl<'h> Cx<'h> {
@@ -44,6 +46,10 @@ impl<'h> Cx<'h> {
     /// is counted and has a vtable, and its drop runs the hook on a reference of its own, once
     /// (glue/dispose_keeps.rs).
     pub(super) fn keeps_this(&self, d: DefId) -> bool {
+        crate::lower::record::answer("keeps_this", d, || self.find_keeps_this(d))
+    }
+
+    fn find_keeps_this(&self, d: DefId) -> bool {
         let roots = self.keeps_roots.get_or_init(|| keeping_roots(self.hir));
         has_class_dispose(self.hir, d)
             && roots.contains(&super::boxing::hir_class_root(self.hir, d))
@@ -55,6 +61,10 @@ impl<'h> Cx<'h> {
     /// class of it has the slot at the same place. A kept object takes its new table from it
     /// (glue/dispose_keeps.rs) without asking which class it is.
     pub(super) fn disposed_link_slot(&self, d: DefId) -> Option<i128> {
+        crate::lower::record::answer("disposed_link_slot", d, || self.find_disposed_link_slot(d))
+    }
+
+    fn find_disposed_link_slot(&self, d: DefId) -> Option<i128> {
         if !self.keeps_this(d) {
             return None;
         }
@@ -121,14 +131,14 @@ impl<'h> Cx<'h> {
 }
 
 /// Does class `d` have a `[Symbol.dispose]()` hook (its own or inherited)?
-pub(super) fn has_class_dispose(hir: &hir::Program, d: DefId) -> bool {
+pub(super) fn has_class_dispose(hir: Whole<'_>, d: DefId) -> bool {
     matches!(hir.def(d), hir::Def::Adt(a) if a.kind == AdtKind::Class && a.dispose.is_some())
 }
 
 /// The classes of each class hierarchy of the program, by its root.
-fn classes_by_root(hir: &hir::Program) -> rustc_hash::FxHashMap<DefId, Vec<DefId>> {
+fn classes_by_root(hir: Whole<'_>) -> rustc_hash::FxHashMap<DefId, Vec<DefId>> {
     let mut out: rustc_hash::FxHashMap<DefId, Vec<DefId>> = Default::default();
-    for i in 0..hir.defs.len() {
+    for i in 0..hir.all_defs().len() {
         let c = DefId(i as u32);
         if matches!(hir.def(c), hir::Def::Adt(a) if a.kind == AdtKind::Class) {
             out.entry(super::boxing::hir_class_root(hir, c))
@@ -144,7 +154,7 @@ fn classes_by_root(hir: &hir::Program) -> rustc_hash::FxHashMap<DefId, Vec<DefId
 #[cfg(test)]
 pub(crate) fn keeps_queries(hir: &hir::Program, queries: &[(DefId, usize)]) -> Vec<bool> {
     let mut k = Keeps {
-        hir,
+        hir: Whole::new(hir),
         memo: rustc_hash::FxHashMap::default(),
         visited: rustc_hash::FxHashSet::default(),
         cut: false,
@@ -162,7 +172,7 @@ pub(crate) fn keeps_queries(hir: &hir::Program, queries: &[(DefId, usize)]) -> V
 /// borrows it for an overridden or an interface's method) does not decide it. The hierarchies
 /// of the classes the program disposes of explicitly (`Program::disposed_explicitly`) are
 /// handled the same way.
-pub(super) fn keeping_roots(hir: &hir::Program) -> rustc_hash::FxHashSet<DefId> {
+pub(super) fn keeping_roots(hir: Whole<'_>) -> rustc_hash::FxHashSet<DefId> {
     let mut out = rustc_hash::FxHashSet::default();
     let mut keeps = Keeps {
         hir,
@@ -172,7 +182,7 @@ pub(super) fn keeping_roots(hir: &hir::Program) -> rustc_hash::FxHashSet<DefId> 
         classes: None,
         slots: rustc_hash::FxHashMap::default(),
     };
-    for i in 0..hir.defs.len() {
+    for i in 0..hir.all_defs().len() {
         let d = DefId(i as u32);
         let hir::Def::Adt(a) = hir.def(d) else {
             continue;
@@ -194,7 +204,7 @@ pub(super) fn keeping_roots(hir: &hir::Program) -> rustc_hash::FxHashSet<DefId> 
         // Code the program doesn't have never runs: a hook left unchecked, or one of a std module
         // the program doesn't load (a build by units with std's unit from disk has no body of it,
         // and one that checked std has a stub, so either would answer otherwise).
-        if hir.unchecked.contains(&m) || matches!(hir.def(m), hir::Def::Absent) {
+        if hir.unchecked().contains(&m) || matches!(hir.def(m), hir::Def::Absent) {
             continue;
         }
         // A hierarchy found to keep `this` already needs no other hook walked. A class the
@@ -205,7 +215,7 @@ pub(super) fn keeping_roots(hir: &hir::Program) -> rustc_hash::FxHashSet<DefId> 
         if out.contains(&root) {
             continue;
         }
-        if hir.disposed_explicitly.contains(&d) || hook_keeps(&mut keeps, m) {
+        if hir.disposed_explicitly().contains(&d) || hook_keeps(&mut keeps, m) {
             out.insert(root);
         }
     }
@@ -221,7 +231,7 @@ fn hook_keeps(k: &mut Keeps<'_>, m: DefId) -> bool {
 /// whether that parameter may be kept. "May keep" is reachability over the calls the walk
 /// follows, so each query walks each parameter once.
 struct Keeps<'h> {
-    hir: &'h hir::Program,
+    hir: Whole<'h>,
     memo: rustc_hash::FxHashMap<(DefId, usize), bool>,
     /// Parameters this query has walked or is walking: met again (recursion, or another path
     /// to one), it adds nothing, since a keeping use under it reaches the query's root anyway.
@@ -310,7 +320,7 @@ impl Keeps<'_> {
         match callee {
             hir::Callee::Def(f, _) => self.param_keeps(*f, i),
             hir::Callee::Virtual { slot } => {
-                let Some(TyKind::Adt(c, _)) = args.first().map(|r| self.hir.types.kind(r.ty))
+                let Some(TyKind::Adt(c, _)) = args.first().map(|r| self.hir.types().kind(r.ty))
                 else {
                     return true;
                 };
@@ -419,5 +429,100 @@ impl ThisUses<'_, '_> {
             _ => {}
         }
         super::frame_envs::children(e, &mut |x| self.expr(x));
+    }
+}
+
+impl Cx<'_> {
+    /// Does `t` mention a type parameter?
+    pub(super) fn mentions_params(&self, t: TyId) -> bool {
+        self.mentions_params_in(t, &mut Walked::default())
+    }
+
+    fn mentions_params_in(&self, t: TyId, walked: &mut Walked<()>) -> bool {
+        // A type walked before mentions none: the first one found ends the walk.
+        if walked.known(t).is_some() {
+            return false;
+        }
+        let mut any = |ts: &[TyId]| ts.iter().any(|x| self.mentions_params_in(*x, walked));
+        let found = match self.types.kind(t) {
+            TyKind::Param(_) => true,
+            TyKind::Adt(_, ts) | TyKind::Dyn(_, ts) | TyKind::Tuple(ts) | TyKind::Op(_, ts) => {
+                any(ts)
+            }
+            TyKind::Array(e) | TyKind::Option(e, _) | TyKind::Shared(e) => any(&[*e]),
+            TyKind::Map(a, b) | TyKind::Result(a, b) | TyKind::Promise(a, b) => any(&[*a, *b]),
+            TyKind::FnPtr {
+                params,
+                ret,
+                throws,
+                ..
+            } => any(params) || any(&[*ret, *throws]),
+            _ => false,
+        };
+        walked.done(t, ());
+        found
+    }
+
+    /// [`subst`](Self::subst) without canonicalizing.
+    pub(super) fn subst_raw(&mut self, t: TyId, targs: &[TyId]) -> TyId {
+        if targs.is_empty() {
+            return t;
+        }
+        self.subst_in(t, targs, &mut Walked::default())
+    }
+
+    fn subst_in(&mut self, t: TyId, targs: &[TyId], walked: &mut Walked<TyId>) -> TyId {
+        if let Some(r) = walked.known(t) {
+            return r;
+        }
+        let r = self.subst_of(t, targs, walked);
+        walked.done(t, r);
+        r
+    }
+
+    fn subst_of(&mut self, t: TyId, targs: &[TyId], walked: &mut Walked<TyId>) -> TyId {
+        // A placeholder (shape/) is a type argument, not a parameter: it stays.
+        if self.is_ph(t) {
+            return t;
+        }
+        let mut s = |cx: &mut Self, x: TyId| cx.subst_in(x, targs, walked);
+        let k = match self.kind(t) {
+            TyKind::Param(n) => {
+                return *targs
+                    .get(n as usize)
+                    .unwrap_or_else(|| ice(format_args!("type parameter #{n} has no argument")))
+            }
+            TyKind::Adt(d, args) => TyKind::Adt(d, args.iter().map(|&a| s(self, a)).collect()),
+            TyKind::Dyn(d, args) => TyKind::Dyn(d, args.iter().map(|&a| s(self, a)).collect()),
+            TyKind::Op(o, args) => {
+                let op = TyKind::Op(o, args.iter().map(|&a| s(self, a)).collect());
+                let op = self.intern(op);
+                if self.mentions_params(op) {
+                    return op;
+                }
+                return self.reduce_op(op);
+            }
+            TyKind::Array(e) => TyKind::Array(s(self, e)),
+            TyKind::Map(k, v) => TyKind::Map(s(self, k), s(self, v)),
+            TyKind::Tuple(es) => TyKind::Tuple(es.iter().map(|&a| s(self, a)).collect()),
+            TyKind::Option(e, n) => TyKind::Option(s(self, e), n),
+            TyKind::Result(a, b) => TyKind::Result(s(self, a), s(self, b)),
+            TyKind::Promise(v, e) => TyKind::Promise(s(self, v), s(self, e)),
+            TyKind::Shared(e) => TyKind::Shared(s(self, e)),
+            TyKind::Ptr(e) => TyKind::Ptr(s(self, e)),
+            TyKind::FnPtr {
+                params,
+                ret,
+                throws,
+                rest,
+            } => TyKind::FnPtr {
+                params: params.iter().map(|&a| s(self, a)).collect(),
+                ret: s(self, ret),
+                throws: s(self, throws),
+                rest,
+            },
+            _ => return t,
+        };
+        self.intern(k)
     }
 }

@@ -6,6 +6,7 @@ use velt_syntax::ast;
 
 use super::args::Callable;
 use super::error_slots::error_only;
+use super::eval_effects::Effects;
 use crate::body::places::set_place_mode;
 use crate::body::{FnCx, Want};
 use crate::ctx::Item;
@@ -26,8 +27,15 @@ impl FnCx<'_, '_> {
         // A property called as a method gets the object as `this` in Node
         // (`crate::iface_method_values`); a class's own method is no literal's property.
         let names = self.method_call_names(callee);
-        let h = self.call_unnoted(callee, type_args, args, optional, exp, span);
+        let mark = self.as_is_spans.len();
+        self.mark_written_parts(callee, args);
+        let outer = self.note_never_args(args);
+        let h = (self.never_callee(callee, span))
+            .unwrap_or_else(|| self.call_unnoted(callee, type_args, args, optional, exp, span));
+        self.f.never_args = outer;
+        self.as_is_spans.truncate(mark);
         self.note_method_call(names, &h);
+        self.note_moved_elements(callee);
         h
     }
 
@@ -168,6 +176,21 @@ impl FnCx<'_, '_> {
                 };
                 self.member_call(object, &prop, *optional, type_args, args, exp, span)
             }
+            // `x["m"](…)` of a dynamic `x`: the member call `x.m(…)`.
+            ast::ExprKind::Index {
+                object,
+                index,
+                more,
+                optional,
+            } if more.is_empty() && self.literal_dynamic_key(object, index, args).is_some() => {
+                let prop = ast::Ident {
+                    name: self
+                        .literal_dynamic_key(object, index, args)
+                        .unwrap_or_default(),
+                    span: index.span,
+                };
+                self.member_call(object, &prop, *optional, type_args, args, exp, span)
+            }
             _ => {
                 let f = match &callee.kind {
                     ast::ExprKind::Paren(inner) => self.immediate_closure(inner),
@@ -178,6 +201,28 @@ impl FnCx<'_, '_> {
                 self.call_value_with(f, type_args, args, exp, span)
             }
         }
+    }
+
+    /// The string literal `index` as the member of `object`, a variable or a path of fields of type
+    /// `any`, for a call with `args`. Not an array index (`fs["1"](…)`), which reads an element,
+    /// and not where an argument has an effect or reads what one could change: JavaScript reads
+    /// the member first, and a getter, a `get` trap or an assignment to the member shows the order,
+    /// where the member call evaluates its arguments first.
+    pub(super) fn literal_dynamic_key(
+        &mut self,
+        object: &ast::Expr,
+        index: &ast::Expr,
+        args: &[ast::Expr],
+    ) -> Option<String> {
+        let ast::ExprKind::Lit(ast::Lit::Str(key)) = &index.kind else {
+            return None;
+        };
+        if (key.parse::<u32>()).is_ok_and(|i| i.to_string() == *key) {
+            return None;
+        }
+        let t = self.peek_ty(object)?;
+        let any = self.cx.dynamic(t) == Some(crate::any::Dynamic::Any);
+        (any && args.iter().all(|a| self.effects(a) == Effects::Constant)).then(|| key.clone())
     }
 
     /// Is this `it.return(v)` with one argument on a generator or an iterator of the prelude:
@@ -213,18 +258,6 @@ impl FnCx<'_, '_> {
             .iter()
             .any(|n| matches!(self.cx.prelude.get(*n), Some(Item::Def(p)) if *p == d))
             .then_some(undefined)
-    }
-
-    fn immediate_closure(&mut self, e: &ast::Expr) -> hir::Expr {
-        // The arrow an adapter calls in place (`callback::immediate_wrapper`), typed by it.
-        let exp = match self.immediate_hint {
-            Some((span, t)) if span == e.span => {
-                self.immediate_hint = None;
-                Some(t)
-            }
-            _ => None,
-        };
-        self.closure(e, exp, false)
     }
 
     /// `name(args)` where `name` is not a local.
@@ -411,6 +444,9 @@ impl FnCx<'_, '_> {
         if let Some(decl) = self.cx.fn_info(d).intrinsic {
             return self.intrinsic_call(d, decl, type_args, args, exp, span);
         }
+        if self.cx.gpu.code == Some(d) {
+            return self.gpu_code_call(d, type_args, args, span);
+        }
         if self.takes_this(d) {
             return self.this_fn_call(d, name, None, type_args, args, exp, span);
         }
@@ -458,11 +494,11 @@ impl FnCx<'_, '_> {
     /// Call through a function value (`TyKind::FnPtr`).
     pub(crate) fn call_value(&mut self, f: hir::Expr, args: &[ast::Expr], span: Span) -> hir::Expr {
         self.cx.reject_called(f.ty);
+        let f = self.bound_callee(f);
         let f = match self.dynamic_apply(f, args, span) {
             Ok(h) => return h,
             Err(f) => f,
         };
-        let f = self.fn_bound_value(f).unwrap_or_else(|f| f);
         // An overloaded function's value (`overload_sets`).
         let f = match self.overload_set_call("", f, &[], args, None, span) {
             Ok(h) => return h,
@@ -560,23 +596,19 @@ impl FnCx<'_, '_> {
         };
         // `f(rq)` for `f: (rq: Ctx, ...args: A) => R` in a generic body: what `A` is is known
         // only per instance (`[number, number]` from a callback, #379), so arguments checked
-        // here against `A` (none, an empty array) are no arguments of that instance's function.
-        // TypeScript refuses them too (TS2345); a spread `...args` of an `A` is not supported.
-        if rest
-            && params
-                .last()
-                .is_some_and(|t| matches!(self.cx.ty.kind(*t), TyKind::Param(_)))
-        {
-            self.check_args_loose(args);
-            self.cx.error(
-                Diagnostic::error(
-                    "a call of a function value whose rest parameter is typed by a type parameter (`...args: A`) is not supported yet (#943)",
-                    span,
-                )
-                .with_note("its arguments for `A` are known only once `A` is: pass the function on, or type the rest parameter as an array (`...args: unknown[]`)"),
-            );
-            return self.error_expr(span);
-        }
+        // here against `A` are no arguments of that instance's function. TypeScript takes only
+        // a spread of an `A` there too (TS2345).
+        let forwarded;
+        let (args, rest) = match params.last().map(|t| self.cx.ty.kind(*t)) {
+            Some(TyKind::Param(_)) if rest => match self.forwarded_rest(&params, args) {
+                Some(a) => {
+                    forwarded = a;
+                    (&forwarded[..], false)
+                }
+                None => return self.unforwarded_rest(args, span),
+            },
+            _ => (args, rest),
+        };
         let mut ps = vec![];
         for (i, ty) in params.iter().enumerate() {
             // Function values: Copy args by value, others by pointer (the callee may modify
@@ -671,7 +703,7 @@ impl FnCx<'_, '_> {
     }
 
     #[allow(clippy::too_many_arguments)] // mirrors `obj.prop<T>(args)` plus the checking context
-    pub(super) fn member_call(
+    pub(in crate::body) fn member_call(
         &mut self,
         object: &ast::Expr,
         prop: &ast::Ident,
@@ -693,6 +725,11 @@ impl FnCx<'_, '_> {
         }
         if let Some(h) = self.array_fill_new(object, prop, args, exp, span) {
             return h;
+        }
+        if !optional {
+            if let Some(h) = self.joined_literal(object, prop, args, span) {
+                return h;
+            }
         }
         if prop.name == "concat" && !optional {
             if let Some(h) = self.concat_as_plus(object, args, exp, span) {
@@ -720,12 +757,14 @@ impl FnCx<'_, '_> {
             _ => {
                 // A narrowed union that may hold a view stays the union (`union_view`).
                 self.view_receiver = super::member::is_name(object);
-                let recv = self.receiver_expr(object);
+                let shared = self.shared_method_object(object, &prop.name);
+                let recv = shared.unwrap_or_else(|| self.member_receiver(object, prop, true));
                 self.view_receiver = false;
                 recv
             }
         };
         let recv = self.record_present_member(recv, &prop.name);
+        let recv = self.rest_receiver(recv, &prop.name);
         if prop.name == "concat" {
             self.note_concat(recv.ty);
         }

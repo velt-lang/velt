@@ -25,6 +25,7 @@
 //! The `catch` and the code after the `try` are checked with it, so a `catch` may take a call
 //! through `any`'s `TypeError` when the body only loses facts ([`only_lost`]).
 
+use crate::body::cast_narrowed::tested;
 use crate::body::locals::NarrowState;
 use crate::body::FnCx;
 use crate::hir::LocalId;
@@ -62,6 +63,7 @@ impl FnCx<'_, '_> {
             for (s, (n, m, c, x)) in self.f.scopes.iter_mut().zip(&t.before) {
                 if n.contains(&l) && !s.narrowed.contains(&l) {
                     s.narrowed.push(l);
+                    s.narrowed.extend(n.iter().filter(|x| **x == tested(l)));
                 }
                 for f in m.iter().filter(|f| f.0 == l) {
                     if !s.members.contains(f) {
@@ -70,7 +72,7 @@ impl FnCx<'_, '_> {
                 }
                 for f in c.iter().filter(|f| f.0 == l) {
                     if !s.classes.contains(f) {
-                        s.classes.push(*f);
+                        s.classes.push(f.clone());
                     }
                 }
                 for f in x.iter().filter(|f| f.0 == l) {
@@ -134,7 +136,7 @@ pub(crate) fn implies(now: &NarrowState, before: &NarrowState, l: LocalId) -> bo
         st.iter()
             .flat_map(|s| s.2.iter())
             .filter(|f| f.0 == l)
-            .map(|f| f.1)
+            .map(|f| f.1.clone())
             .collect()
     };
     let excluded = |st: &NarrowState| -> Vec<_> {
@@ -153,7 +155,8 @@ pub(crate) fn implies(now: &NarrowState, before: &NarrowState, l: LocalId) -> bo
     (!non_null(before) || now_non_null)
         && members_ok
         && classes(before).iter().all(|c| classes(now).contains(c))
-        && (excluded(before).iter()).all(|x| now_non_null || excluded(now).contains(x))
+        && (excluded(before).iter())
+            .all(|x| (now_non_null && x.by_non_null()) || excluded(now).contains(x))
 }
 
 /// Does each scope of `now` hold only facts of `before`'s, in whatever order: has a `try` body

@@ -231,8 +231,18 @@ fn note_ty(ty: &crate::types::Types, t: TyId, w: &mut Walk) {
 }
 
 pub(super) fn walk_expr(ty: &crate::types::Types, e: &hir::Expr, w: &mut Walk) {
-    note_ty(ty, e.ty, w);
+    // The function named in `fnAddress(f)` (the call's first argument, visited right after it) is
+    // live, but no function value is made: its type would make std's `Function` methods live,
+    // and with them arrays.
+    let address = std::mem::take(&mut w.fn_address);
+    if !(address && matches!(e.kind, E::FnRef(..))) {
+        note_ty(ty, e.ty, w);
+    }
     match &e.kind {
+        E::Call {
+            callee: Callee::Intrinsic(I::FnAddress),
+            ..
+        } => w.fn_address = true,
         E::Call {
             callee: Callee::Def(d, targs),
             ..
@@ -417,14 +427,19 @@ pub(super) fn walk_expr(ty: &crate::types::Types, e: &hir::Expr, w: &mut Walk) {
             crate::any_iface_sites::KeySources::note_write(&mut w.any_written, e);
             w.constructs |= Construct::FnProps.bit()
         }
+        // A generic body's `o[k]`: of a record, a number key is its text (velt_vir
+        // `spread_object.rs` `key_as`).
         E::Call {
-            callee: Callee::Intrinsic(I::KeyWrite),
+            callee: Callee::Intrinsic(i @ (I::KeyRead | I::KeyWrite)),
             args,
-        } if args
-            .first()
-            .is_some_and(|o| matches!(ty.kind(o.ty), TyKind::Dyn(..) | TyKind::Param(_))) =>
-        {
-            w.constructs |= Construct::FnProps.bit()
+        } => {
+            w.texts.extend([ty.f64, ty.i64, ty.u64]);
+            let open = args
+                .first()
+                .is_some_and(|o| matches!(ty.kind(o.ty), TyKind::Dyn(..) | TyKind::Param(_)));
+            if open && *i == I::KeyWrite {
+                w.constructs |= Construct::FnProps.bit()
+            }
         }
         kind => {
             w.constructs |= constructs::pow_bit(ty, kind)

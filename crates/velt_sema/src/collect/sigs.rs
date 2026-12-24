@@ -347,8 +347,7 @@ fn promise_throws(
 /// A written `throws E` clause.
 pub(super) fn throws_clause(cx: &mut Ctx, sig: &ast::FnSig, env: &TyEnv) -> Option<DeclaredThrows> {
     let t = sig.throws.as_ref()?;
-    let ty = cx.resolve_type(t, env);
-    cx.no_void_error(ty, t.span);
+    let ty = cx.resolve_error(t, env);
     Some(DeclaredThrows {
         ty: cx.canon_error(Some(ty)),
         span: t.span,
@@ -445,7 +444,12 @@ fn adt_methods(cx: &mut Ctx, d: DefId) {
     let own = crate::decorators::own::inherited(cx, d);
     for m in &decl.methods {
         let name = &m.decl.sig.name;
-        let key = if m.is_static && instance.contains(&name.name.as_str()) {
+        // A static method is a property of the class, apart from the instances' field or method of
+        // that name, as in JavaScript.
+        let field = |a: &crate::defs::AdtInfo| a.fields.iter().any(|f| f.name == name.name);
+        let beside_instance =
+            instance.contains(&name.name.as_str()) || cx.adt(d).is_some_and(field);
+        let key = if m.is_static && beside_instance {
             static_key(&name.name)
         } else {
             cx.check_method_key(module, name);
@@ -467,8 +471,9 @@ fn adt_methods(cx: &mut Ctx, d: DefId) {
         // `get message()` of a class extending `Error` is `Error`'s accessor (`error_message`).
         let renamed = key == crate::error_message::KEY && name.name != key;
         if !renamed
-            && cx.adt(d).is_some_and(|a| {
-                a.fields.iter().any(|f| f.name == name.name) || a.statics.contains_key(&name.name)
+            && cx.adt(d).is_some_and(|a| match m.is_static {
+                true => a.statics.contains_key(&name.name),
+                false => field(a),
             })
             && !crate::error_message::refuse_setter(cx, d, m)
         {

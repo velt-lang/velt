@@ -130,6 +130,9 @@ fn check_recovering_once(
     let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         velt_sema::check_recovered(&loaded.modules, loaded.root, sema_opts, &recovered, loads)
     }));
+    if checked.is_err() {
+        velt_common::ice::take();
+    }
     let (sess, more) = match shared.into_inner() {
         Ok(inner) => inner,
         Err(poisoned) => poisoned.into_inner(),

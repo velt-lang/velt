@@ -237,6 +237,17 @@ pub fn compiler_symbol(symbol: &str) -> bool {
 }
 
 pub mod mangle;
+
+/// Where an internal error of a stage working on `f` is (`velt_common::ice`).
+pub fn working_on(doing: &'static str, f: &vir::Function) -> velt_common::ice::Place {
+    velt_common::ice::Place {
+        doing,
+        name: mangle::reported(&f.symbol),
+        span: velt_common::Span::DUMMY,
+    }
+}
+
+pub use velt_common::ice::noting;
 pub mod math;
 pub mod parallel;
 mod refusing;
@@ -316,6 +327,8 @@ pub struct LowerOptions<'a> {
     /// `VELT_DEBUG_PROXY` set, it prints its counted, weak-capable, cycle-capable and proxiable
     /// types. Off, nothing is printed, so those lines are always the program's own (#3633).
     pub debug_report: bool,
+    /// What each function asked about the whole program (lower/record.rs), given here.
+    pub asked: Option<&'a std::cell::RefCell<AskedProgram>>,
 }
 
 /// A cycle-capable entry of a program, for the `perf/cycle-capable` lint
@@ -400,7 +413,7 @@ pub fn lower_with_cycle_sites(
     }
 }
 
-pub use lower::{CountedSeed, Delta, KeptLowering, Refused};
+pub use lower::{AskedProgram, CountedSeed, Delta, FnAsked, KeptLowering, Refused, RECORDS_ASKED};
 
 /// CONTRACT: lower a checked program. Infallible for any `Program` sema accepted
 /// (internal bugs may panic with a clear "ICE:" message).

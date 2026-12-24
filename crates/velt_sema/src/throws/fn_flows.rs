@@ -98,6 +98,29 @@ impl Ctx<'_> {
         Some(false)
     }
 
+    /// `from`, a function returning a promise, is stored as a `to` whose parameters need a
+    /// wrapper: when its promise gives the same value and rejects with more than `to`'s says,
+    /// add those errors to the site `to` is written at, or, when that isn't known, to the sites
+    /// it may come from, as [`Self::fn_throws_differ`] does for a value that needs none. True when
+    /// a site took them.
+    pub(crate) fn seed_rejections(&mut self, from: TyId, to: TyId) -> bool {
+        let promise = |cx: &Self, t: TyId| match *cx.ty.kind(t) {
+            TyKind::FnPtr { ret, .. } => match *cx.ty.kind(ret) {
+                TyKind::Promise(v, e) => Some((v, e)),
+                _ => None,
+            },
+            _ => None,
+        };
+        let (Some((v, e)), Some((w, f))) = (promise(self, from), promise(self, to)) else {
+            return false;
+        };
+        if v != w || self.error_outside(Some(f), Some(e)).is_none() {
+            return false;
+        }
+        let site = self.target_site(to);
+        self.seed_fn_sites(to, e, site, Some(from))
+    }
+
     /// The site whose error-set variable is function type `t`'s error type, if it is one
     /// (`throws::vars`). Not the second site of a function type returning a generator, which
     /// takes only what a call throws ([`Ctx::call_var_site`]).
@@ -202,6 +225,12 @@ impl Ctx<'_> {
         self.fn_sites.closure_sites.get(&span).copied()
     }
 
+    /// Each site whose values are stored into another, with that one.
+    pub(super) fn site_flows(&self) -> impl Iterator<Item = (Span, Span)> + '_ {
+        let flows = self.fn_sites.flows.iter();
+        flows.flat_map(|(&from, to)| to.iter().map(move |&to| (from, to)))
+    }
+
     /// Closure `d` was checked against function type `exp`: when `exp`'s error type is a
     /// site's variable, `d` throws into that site (`closure_site`). Not an `async` closure,
     /// whose errors reject its promise, nor a generator, whose errors come out of `next()`:
@@ -252,6 +281,18 @@ impl Ctx<'_> {
         }
     }
 
+    /// The closure made at `span` also stands for those an earlier check made at `others`, when
+    /// their types differed: it throws into their sites too. (Found for the first only, each
+    /// check would settle one of them.)
+    pub(crate) fn note_shared_closure(&mut self, span: Span, others: impl Iterator<Item = Span>) {
+        let known = self.fn_sites.shared_closures.entry(span).or_default();
+        for s in others.filter(|s| *s != span) {
+            if !known.contains(&s) {
+                known.push(s);
+            }
+        }
+    }
+
     /// The sites closure `d`, used as a value of function type `used_as`, throws into: the one
     /// its type's variable named in this check, else those an earlier check found for its span
     /// that `used_as` is a value of ([`Ctx::earlier_closure_sites`]), else the site it was
@@ -261,11 +302,52 @@ impl Ctx<'_> {
             return vec![s];
         }
         let span = self.fn_info(d).span;
+        // An `async` arrow passed where `() => T | Promise<T>` is expected rejects into that
+        // `Promise<T>` (`bind_async_arg`). What earlier checks found at its span is where the
+        // wrapper around it throws, which is made there too.
+        if let Some(s) = self
+            .promise_site_at(span)
+            .filter(|_| self.fn_info(d).is_async)
+        {
+            return vec![s];
+        }
         let earlier = self.earlier_closure_sites(span, used_as);
+        if self.dynamic_fn_closures.contains(&d) {
+            let own = self.sites_beside(&earlier, used_as);
+            if !own.is_empty() {
+                return own;
+            }
+        }
         match earlier.is_empty() {
             true => self.closure_site(d).into_iter().collect(),
             false => earlier,
         }
+    }
+
+    /// The site the closure at `span` was created for, when it is a promise type's.
+    fn promise_site_at(&self, span: Span) -> Option<Span> {
+        let s = *self.fn_sites.closure_sites.get(&span)?;
+        self.is_promise_site(s).then_some(s)
+    }
+
+    /// The sites of `used_as`, for a closure calling an `any` as a `used_as`: those of that type
+    /// and those it is an instance of, when none of the sites `earlier` checks found at its span
+    /// has that type. Every function type a write through `any` may convert to has such a closure
+    /// at the same span (`dynamic_write_views`), so those sites may be another closure's:
+    /// `(x: T) => void` matches `(f: () => void) => void` too. Its errors would go there and never
+    /// reach the member that takes the function.
+    fn sites_beside(&self, earlier: &[Span], used_as: TyId) -> Vec<Span> {
+        let sites = &self.fn_sites.sites;
+        if sites
+            .iter()
+            .any(|&(s, g)| g == used_as && earlier.contains(&s))
+        {
+            return vec![];
+        }
+        (sites.iter())
+            .filter(|&&(_, g)| g == used_as || self.instance_with_errors(g, used_as))
+            .map(|&(s, _)| s)
+            .collect()
     }
 
     /// Of the sites earlier checks found for the closures made at `span`
@@ -279,9 +361,17 @@ impl Ctx<'_> {
     /// optional parameter, or a narrower result, passed where the site's type is expected
     /// (#3040).
     fn earlier_closure_sites(&mut self, span: Span, used_as: TyId) -> Vec<Span> {
-        let Some(earlier) = self.fn_sites.seeds.closure_targets.get(&span).cloned() else {
+        let shared = self.fn_sites.shared_closures.get(&span);
+        let spans = std::iter::once(&span).chain(shared.into_iter().flatten());
+        let targets = &self.fn_sites.seeds.closure_targets;
+        let earlier: Vec<Span> = spans
+            .filter_map(|s| targets.get(s))
+            .flatten()
+            .copied()
+            .collect();
+        if earlier.is_empty() {
             return vec![];
-        };
+        }
         let typed: Vec<(Span, TyId)> = (earlier.iter())
             .flat_map(|&s| {
                 (self.fn_sites.sites.iter())
@@ -516,6 +606,7 @@ impl crate::body::FnCx<'_, '_> {
                 _ => None,
             };
             self.cx.bind_stored_fn(at, h.ty, to);
+            self.note_async_store(h, to);
         }
         if let (Some(to), Some(from)) = (to, self.site_of_value(h)) {
             self.cx.site_flow(from, to);
@@ -581,7 +672,7 @@ impl crate::body::FnCx<'_, '_> {
             return 0;
         }
         let Some(site) = self.site_of_value(f).or_else(|| self.elem_fn_site(f)) else {
-            return 0;
+            return self.note_closure_args(f, args);
         };
         let Some(written) = self.cx.fn_sites.param_types.get(&site) else {
             return 0;

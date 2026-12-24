@@ -97,6 +97,11 @@ impl FnLower<'_, '_> {
         } else if caller {
             self.caller_array_op(i, &args[1..], &arr, aty, ty)
         } else {
+            self.outlives_drops = match i {
+                I::ArrayTruncate => self.outlives_drops(&args[..1]),
+                I::ArrayClearPair => self.outlives_drops(args),
+                _ => false,
+            };
             self.array_op(i, &args[1..], &arr, aty, ty)
         };
         match len {
@@ -209,6 +214,7 @@ impl FnLower<'_, '_> {
     ) -> Operand {
         use hir::Intrinsic as I;
         let arr = arr.clone();
+        let outlives = std::mem::take(&mut self.outlives_drops);
         let elem = self.elem_ty(aty);
         // The `undefined` of an unset array field (undefined_array.rs, #4320).
         if self.cx.may_be_undefined_array(aty) {
@@ -257,7 +263,15 @@ impl FnLower<'_, '_> {
             (I::ArrayTruncate, [n]) => {
                 let (nv, nt) = (self.expr(n), self.vty(n.ty));
                 let nv = self.cast_to(nv, nt, Ty::U64);
-                self.truncate(&arr, elem, nv);
+                self.truncate(&arr, elem, nv, outlives);
+                unit()
+            }
+            (I::ArrayClearPair, [b]) => {
+                let bty = self.sub(b.ty);
+                let bv = self.projection_base(b, BoxHold::No);
+                let bp = self.place_of(bv, bty);
+                let other = self.content(&bp, bty);
+                self.clear_pair((&arr, aty), (&other, bty), outlives);
                 unit()
             }
             (I::ArraySetLen, [n]) => {
@@ -708,6 +722,14 @@ impl FnLower<'_, '_> {
         let (iv, it) = (self.expr(idx), self.vty(idx.ty));
         let p = self.elem_place_checked(arr, aty, iv.clone(), it);
         let vt = self.cx.ty(elem);
+        // Elements without a value (`[].shift()`, of a `never[]`): the length alone changes.
+        if vt == Ty::Unit {
+            let last = Self::arr_field(arr, 1);
+            let last =
+                self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::Sub, last, cint(1, Ty::U64)));
+            self.assign(proj(arr, Proj::Field(1)), Rvalue::Use(last));
+            return unit();
+        }
         let res = self.copy_to_temp(Operand::Copy(p), vt);
         let iu = self.cast_to(iv, it, Ty::U64);
         let iu = self.rvalue_temp(Ty::U64, Rvalue::Use(iu));
@@ -733,26 +755,6 @@ impl FnLower<'_, '_> {
         self.assign(proj(arr, Proj::Field(1)), Rvalue::Use(last));
         let ty = elem;
         self.owned_result(Some(res), ty)
-    }
-
-    /// Drop elements `n..len` and set `len = n` (when `n < len`).
-    pub(in crate::lower) fn truncate(&mut self, arr: &Place, elem: TyId, n: Operand) {
-        let len = self.rvalue_temp(Ty::U64, Rvalue::Use(Self::arr_field(arr, 1)));
-        let shorter = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Lt, n.clone(), len.clone()));
-        let (cut_bb, join) = (self.new_block(), self.new_block());
-        self.branch(shorter, cut_bb, join);
-        self.switch_to(cut_bb);
-        if self.cx.needs_drop(elem) {
-            let k = self.temp(Ty::U64);
-            self.assign(Place::local(k), Rvalue::Use(n.clone()));
-            self.count_loop(k, len, |lw, k| {
-                let p = lw.elem_place(arr, k, elem);
-                lw.drop_glue(p, elem);
-            });
-        }
-        self.assign(proj(arr, Proj::Field(1)), Rvalue::Use(n));
-        self.goto(join);
-        self.switch_to(join);
     }
 }
 

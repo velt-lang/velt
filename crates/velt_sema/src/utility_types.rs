@@ -14,6 +14,13 @@ use crate::resolve::TyEnv;
 /// The operators, by name (a user type of the same name wins, as for every built-in).
 pub(crate) const OPERATORS: [&str; 5] = ["Partial", "Required", "Readonly", "Pick", "Omit"];
 
+/// What a utility type of a record is (`Ctx::record_utility`): a type, or the fields the operator
+/// works on.
+enum RecordUtility {
+    Type(TyId),
+    Fields(Vec<ShapeField>),
+}
+
 impl Ctx<'_> {
     /// The type `name<args>` for one of [`OPERATORS`].
     pub(crate) fn resolve_utility(
@@ -83,7 +90,16 @@ impl Ctx<'_> {
             };
             return self.pick_iface(tys[0], keys, name == "Omit", env.module, t.span);
         }
-        let Some(mut fields) = self.object_fields(name, tys[0], written, args[0].span) else {
+        let fields = match self.record_type_args(tys[0]) {
+            Some((k, v)) => {
+                match self.record_utility(name, (tys[0], k, v), &tys[1..], args[0].span) {
+                    RecordUtility::Type(t) => return t,
+                    RecordUtility::Fields(fields) => Some(fields),
+                }
+            }
+            None => self.object_fields(name, tys[0], written, args[0].span),
+        };
+        let Some(mut fields) = fields else {
             return self.ty.error;
         };
         match name {
@@ -105,6 +121,66 @@ impl Ctx<'_> {
             }
         }
         self.anon_type_with(&fields, env.module)
+    }
+
+    /// `name<Record<K, V>, …>`, `record` being the record type with its `K` and `V` (#5677). With
+    /// literal keys it has a field for each, as TypeScript's record is; of a record with string
+    /// keys the result is one again. A record's `readonly` is not checked yet, as an index
+    /// signature's is not (`crate::index_signatures`).
+    fn record_utility(
+        &mut self,
+        name: &str,
+        (record, k, v): (TyId, TyId, TyId),
+        keys: &[TyId],
+        span: Span,
+    ) -> RecordUtility {
+        if self.is_generic_key(k) {
+            if !self.defer_param_form() {
+                let shown = self.display(record);
+                self.error(
+                    Diagnostic::error(
+                        format!("`{name}` needs a concrete object type; the keys of `{shown}` are a type parameter"),
+                        span,
+                    )
+                    .with_note("utility types on type parameters are not supported yet (#350)"),
+                );
+            }
+            return RecordUtility::Type(self.ty.error);
+        }
+        // Every key of a record is there already, so `Required` changes nothing.
+        if matches!(name, "Required" | "Readonly") {
+            return RecordUtility::Type(record);
+        }
+        if let Some(fields) = self.relatable_fields(record) {
+            return RecordUtility::Fields(fields);
+        }
+        match (name, keys) {
+            ("Partial", _) if self.dynamic(v).is_none() => {
+                let TyKind::Adt(d, _) = *self.ty.kind(record) else {
+                    return RecordUtility::Type(record);
+                };
+                let v = self.ty.option_of(v, Nothing::Undefined);
+                RecordUtility::Type(self.ty.intern(TyKind::Adt(d, vec![k, v])))
+            }
+            // `Pick<Record<string, V>, "a" | "b">` is `{ a: V; b: V }`.
+            ("Pick", &[picked]) => match self.literal_strings(picked) {
+                Some(names) => RecordUtility::Fields(
+                    (names.into_iter())
+                        .map(|name| ShapeField {
+                            name,
+                            ty: v,
+                            readonly: false,
+                            optional: false,
+                        })
+                        .collect(),
+                ),
+                None if picked == self.ty.str_ => RecordUtility::Type(record),
+                // Reported with the operator's other wrong keys (`utility_keys`).
+                None => RecordUtility::Fields(vec![]),
+            },
+            // `string` without some literals is `string`.
+            _ => RecordUtility::Type(record),
+        }
     }
 
     /// `T["k"]` (or `T["a" | "b"]`): the type of field `k` of concrete object type `T` (the
@@ -142,11 +218,34 @@ impl Ctx<'_> {
         if let Some(e) = self.array_rest_key(t, k, key.span) {
             return e;
         }
+        if let Some(f) = self.class_member_type(t, k) {
+            return f;
+        }
+        if let Some(e) = self.element_type(t, k, key.span) {
+            return e;
+        }
         let op = "an indexed access type";
         let written = match &object.kind {
             ast::TypeExprKind::Named { path, .. } if path.len() == 1 => Some(path[0].name.clone()),
             _ => None,
         };
+        // `Events["change"]` of a record with named members (`crate::index_signatures`).
+        if let Some((base, _)) = self.record_view(t) {
+            let v = self.record_type_args(base).map(|(_, v)| v);
+            let reads: Option<Vec<TyId>> = (self.literal_strings(k))
+                .filter(|names| !names.is_empty())
+                .and_then(|names| {
+                    (names.iter())
+                        .map(|n| self.record_view_member(t, n).or(v))
+                        .collect()
+                });
+            match (reads.as_deref(), v) {
+                (Some([one]), _) => return *one,
+                (Some(tys), _) => return self.union_of(tys, false, key.span),
+                (None, Some(v)) if k == self.ty.str_ => return v,
+                _ => {}
+            }
+        }
         // A record: a closed one (`Record<"a" | "b", V>`) has those keys as fields; an open
         // one (`Record<string, V>`) gives `V` for any string key.
         let fields = match self.record_type_args(t) {
@@ -197,6 +296,28 @@ impl Ctx<'_> {
         match tys.as_slice() {
             [one] => *one,
             _ => self.union_of(&tys, false, key.span),
+        }
+    }
+
+    /// `T[number]` of an array or a tuple `t` (`(typeof KEYS)[number]`): its element type, the
+    /// union of a tuple's; `T[0]` of an array is the element type too, and its `T["length"]` a number.
+    fn element_type(&mut self, t: TyId, k: TyId, at: Span) -> Option<TyId> {
+        let elems = match self.ty.kind(t) {
+            TyKind::Array(e) => vec![*e],
+            TyKind::Tuple(es) => es.clone(),
+            _ => return None,
+        };
+        let array = matches!(self.ty.kind(t), TyKind::Array(_));
+        match self.lit_value(k) {
+            Some(LitValue::Str(s)) if array && s == "length" => return Some(self.ty.f64),
+            Some(LitValue::Float(..) | LitValue::Int(..)) if array => {}
+            None if k == self.ty.f64 => {}
+            _ => return None,
+        }
+        match elems.as_slice() {
+            [] => Some(self.ty.never),
+            [one] => Some(*one),
+            _ => Some(self.union_of(&elems, false, at)),
         }
     }
 
@@ -435,6 +556,33 @@ impl Ctx<'_> {
             self.error(d);
         }
         ok.then_some(keys)
+    }
+}
+
+impl Ctx<'_> {
+    /// The type of the `private` field (not a `#name`) or the getter of class type `t` that key
+    /// type `k` names: an indexed access type reaches those too, as in TypeScript.
+    fn class_member_type(&mut self, t: TyId, k: TyId) -> Option<TyId> {
+        let TyKind::Literal(LitValue::Str(name)) = self.ty.kind(k).clone() else {
+            return None;
+        };
+        let TyKind::Adt(d, args) = self.ty.kind(t).clone() else {
+            return None;
+        };
+        self.class_of(t).filter(|_| !name.starts_with('#'))?;
+        let fields = self.fields_now(d).ok()?;
+        let private = (fields.into_iter()).find(|(f, public)| !public && f.name == name);
+        let Some((f, _)) = private else {
+            let found = crate::collect::lookup_method(self, d, &args, &name)?;
+            let get = self.fn_info(found.def());
+            let ret = Some(get.ret).filter(|r| get.is_getter && *r != self.ty.error)?;
+            return Some(self.subst(ret, &found.owner_args()));
+        };
+        let ty = self.subst(f.ty, &args);
+        Some(match f.optional {
+            true => self.ty.option_of(ty, crate::hir::Nothing::Undefined),
+            false => ty,
+        })
     }
 }
 

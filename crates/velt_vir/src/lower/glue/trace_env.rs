@@ -47,7 +47,7 @@ impl Cx<'_> {
             return vec![];
         };
         let bx = b.unwrap_or(&self.boxing);
-        bx.env_traced.get(&key).cloned().unwrap_or_default()
+        bx.env_traced.of(&key).cloned().unwrap_or_default()
     }
 
     /// What the environment of closure `def` at `targs` owns: each capture that is copied or
@@ -182,6 +182,10 @@ impl Cx<'_> {
     /// The closures a function value of type `t` may hold whose environment the trace glue
     /// visits (`env_refers`), found once per pass.
     fn referring_closures(&mut self, t: TyId) -> std::rc::Rc<[(DefId, Vec<TyId>)]> {
+        crate::lower::record::answer("referring_closures", t, || self.find_referring_closures(t))
+    }
+
+    fn find_referring_closures(&mut self, t: TyId) -> std::rc::Rc<[(DefId, Vec<TyId>)]> {
         if let Some(c) = self.refs.closures.get(&t) {
             return c.clone();
         }

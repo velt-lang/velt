@@ -2,7 +2,7 @@
 //! table and the statuses): fields, getters and methods of struct / class / object types by
 //! name (`Program::dyn_members`), `length` and elements of arrays, `length` of strings, and
 //! calls of function values. A class object seen through a base class's table is handed to
-//! its own class's glue (its class id), so subclass members are found too. An unsafe member
+//! its own class's glue (any_subclass.rs), so subclass members are found too. An unsafe member
 //! (`DynMemberKind::Unsafe`) is never called: its name is a `TypeError` naming it.
 
 use velt_sema::hir::{self, DefId, DynMember, DynMemberKind, Nothing, TyId, TyKind};
@@ -12,7 +12,7 @@ use super::any_member::{ST_CLASS_CALL, ST_NOT_FN, ST_OK, ST_UNSUPPORTED};
 use super::any_proxy::ProxyKey;
 use super::glue::Glue;
 use super::operand::proj;
-use super::{cint, FnLower, Work};
+use super::{cint, FnLower};
 use crate::vir::{self, BinOp, Callee, Operand, Place, Proj, Rvalue, Terminator, Ty, STR_AGG};
 
 pub(super) use velt_sema::js_protos::OBJECT_PROTO;
@@ -49,80 +49,6 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// For a class whose objects may be of a subclass: return the result of glue `g` of the
-    /// object's own class (a generic subclass: `ST_UNSUPPORTED`). Continues in the block for
-    /// an object of `d` itself.
-    pub(super) fn any_subclass_dispatch(
-        &mut self,
-        g: Glue,
-        ty: TyId,
-        d: DefId,
-        params: &[vir::Local],
-    ) {
-        self.any_subclass_dispatch_as(g, ty, d, params, (Ty::U8, ST_UNSUPPORTED));
-    }
-
-    /// [`any_subclass_dispatch`](Self::any_subclass_dispatch) of a glue whose result has VIR
-    /// type `ret`, answering `unsupported` for an object of a generic subclass.
-    pub(super) fn any_subclass_dispatch_as(
-        &mut self,
-        g: Glue,
-        ty: TyId,
-        d: DefId,
-        params: &[vir::Local],
-        (ret, unsupported): (Ty, i128),
-    ) {
-        if !self.cx.is_class(ty) || !self.cx.has_header(d) {
-            return;
-        }
-        if !self.cx.has_subclasses(d) {
-            return;
-        }
-        let mut subs = vec![];
-        for i in 0..self.cx.hir.defs.len() {
-            let s = DefId(i as u32);
-            if let hir::Def::Adt(a) = self.cx.hir.def(s) {
-                // A `declare c type` has no class id and no subclasses (#4125).
-                if a.kind == hir::AdtKind::Class && !a.c_type && self.cx.extends(s, d) {
-                    let generics = a.generics;
-                    subs.push((self.cx.class_id(s), s, generics));
-                }
-            }
-        }
-        let vt = self.obj_vtable(Operand::Copy(Place::local(params[0])), ty);
-        let id = self.vtable_class_id(vt);
-        let own = self.new_block();
-        let blocks: Vec<_> = subs.iter().map(|_| self.new_block()).collect();
-        let cases = subs
-            .iter()
-            .zip(&blocks)
-            .map(|((cid, _, _), b)| (*cid as i128, *b))
-            .collect();
-        // `own` is reached by the class id of `d` itself (the cases list the subclasses only).
-        self.terminate(Terminator::Switch {
-            value: id,
-            cases,
-            default: own,
-        });
-        for ((_, s, generics), b) in subs.into_iter().zip(blocks) {
-            self.switch_to(b);
-            if generics != 0 {
-                self.terminate(Terminator::Return(cint(unsupported, ret)));
-                continue;
-            }
-            let sty = self.cx.intern(TyKind::Adt(s, vec![]));
-            let f = self.cx.func(Work::Glue(g, sty));
-            let out = Place::local(self.temp(ret));
-            let args = params
-                .iter()
-                .map(|&p| Operand::Copy(Place::local(p)))
-                .collect();
-            self.call(Callee::Func(f), args, Some(out.clone()), false);
-            self.terminate(Terminator::Return(Operand::Copy(out)));
-        }
-        self.switch_to(own);
-    }
-
     /// Stop on the unsafe member `name` (`DynMemberKind::Unsafe`): no `unsafe` block can be around
     /// a dynamic access.
     pub(super) fn any_unsafe_member(&mut self, name: &str) {
@@ -134,9 +60,13 @@ impl FnLower<'_, '_> {
 
     /// The members of `d` by name (`Program::dyn_members`).
     pub(super) fn dyn_members_of(&self, d: DefId) -> Vec<DynMember> {
+        crate::lower::record::answer("dyn_members_of", d, || self.find_dyn_members_of(d))
+    }
+
+    fn find_dyn_members_of(&self, d: DefId) -> Vec<DynMember> {
         self.cx
             .hir
-            .dyn_members
+            .dyn_members()
             .as_ref()
             .and_then(|m| m.get(&d).cloned())
             .unwrap_or_default()
@@ -148,7 +78,7 @@ impl FnLower<'_, '_> {
     /// call names (`std/lang/hooks/any_walk.velt`'s `[MAP_CURSOR]()` of a `Map`'s iterator). No
     /// program can name those keys (std-layout.md §10b), and the methods are live with their class.
     fn call_members_of(&mut self, d: DefId) -> Vec<DynMember> {
-        if self.cx.hir.dyn_members.is_some() {
+        if self.cx.hir.dyn_members().is_some() {
             return self.dyn_members_of(d);
         }
         let (class, generics) = {
@@ -158,7 +88,7 @@ impl FnLower<'_, '_> {
         if !velt_common::std_modules::is_std(&class) {
             return vec![];
         }
-        let keys: Vec<String> = (self.cx.boxing.any_call_keys.iter())
+        let keys: Vec<String> = (self.cx.boxing.any_call_keys.all())
             .filter(|k| k.starts_with('\u{FFFF}'))
             .cloned()
             .collect();
@@ -169,7 +99,7 @@ impl FnLower<'_, '_> {
         let mut out = vec![];
         for key in keys {
             let full = format!("{class}.{key}");
-            let found = self.cx.hir.defs.iter().position(|f| match f {
+            let found = self.cx.hir.all_defs().iter().position(|f| match f {
                 hir::Def::Fn(f) => f.name == full && f.self_ty.is_some(),
                 _ => false,
             });
@@ -213,7 +143,7 @@ impl FnLower<'_, '_> {
         // A function that never returns (`() => { throw e; }`) has no result to box.
         let never = matches!(self.cx.kind(ret), TyKind::Never);
         let unboxable = !never && !self.cx.any_boxable(ret);
-        if unboxable || (promise && !field && !self.cx.boxing.any_applies) {
+        if unboxable || (promise && !field && !self.cx.boxing.any_applies.get()) {
             self.any_drop_args(argv, 0, argc);
             return self.ret_status(ST_UNSUPPORTED);
         }
@@ -225,7 +155,9 @@ impl FnLower<'_, '_> {
         // What the function throws leaves the slot with `ST_THREW` in a program whose calls
         // through `any` throw, and as uncaught in another (any_threw.rs).
         let throws = self.cx.error_ty(Some(throws));
+        self.any_fn_code = Some(Operand::Copy(proj(fp, Proj::Field(0))));
         let slots = self.any_method_params(None, rest, (argv, argc), &params);
+        self.any_fn_code = None;
         let held = field.then(|| {
             let v = self.share_value(Operand::Copy(fp.clone()), fty);
             let vt = self.cx.ty(fty);
@@ -407,7 +339,8 @@ impl FnLower<'_, '_> {
                     self.switch_to(next);
                     continue;
                 }
-                let throwing = m.kind == DynMemberKind::Getter;
+                // (A method is not called here, only read.)
+                let throwing = matches!(m.kind, DynMemberKind::Getter | DynMemberKind::Method);
                 match (m.kind, self.ready_with(ty, &m, throwing)) {
                     (DynMemberKind::Getter, Some(r)) => {
                         let this = self.any_this(data, ty);
@@ -648,8 +581,10 @@ impl FnLower<'_, '_> {
             }
             self.generator_return_value(&m.name, (ty, d), (data, argv, argc), &outp);
             self.generator_next_value(&m.name, (ty, d), (data, argv, argc), &outp);
-            let throwing = m.kind == DynMemberKind::Method;
-            match (m.kind, self.ready_with(ty, &m, throwing)) {
+            match (m.kind, self.ready_with(ty, &m, true)) {
+                (DynMemberKind::Getter, Some(r)) => {
+                    self.any_call_getter(&r, ty, (data, argv, argc, out));
+                }
                 (DynMemberKind::Method, Some(r)) => {
                     let f = self.cx.fn_def(r.def);
                     let params: Vec<TyId> = f.params[1..]
@@ -659,7 +594,9 @@ impl FnLower<'_, '_> {
                         .into_iter()
                         .map(|t| self.cx.subst(t, &r.targs))
                         .collect();
+                    let miss = self.any_lookup(r.def, &params);
                     let args = self.any_method_params(Some(r.def), m.rest, (argv, argc), &params);
+                    self.cast_fail.miss = None;
                     let this = self.any_this(data, ty);
                     match self.slot_catches(r.throws) {
                         Some(e) => {
@@ -671,6 +608,10 @@ impl FnLower<'_, '_> {
                         None => self.any_invoke(&r, this, args, &outp),
                     }
                     self.ret_status(ST_OK);
+                    if let Some(miss) = miss {
+                        self.any_lookup_missed(miss, r.def, (argv, argc), &outp);
+                        self.ret_status(ST_OK);
+                    }
                 }
                 _ => {
                     self.any_drop_args(argv, 0, argc);

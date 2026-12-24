@@ -6,6 +6,7 @@
 //! definition here, and nothing later. The decorators the compiler acts on itself are [`known`]'s,
 //! [`export`]'s and [`layout`]'s.
 
+pub(crate) mod acyclic;
 mod consts;
 mod export;
 mod known;
@@ -116,6 +117,8 @@ pub(crate) fn check<'m>(cx: &mut Ctx<'m>, from: u32) {
     let mut properties = AbstractProperties::default();
     let roles = known::Roles::find(cx);
     let export_role = export::role(cx);
+    let gpu_roles = crate::gpu::mark_roles(cx);
+    cx.gpu.code = crate::gpu::code_role(cx);
     for i in from as usize..cx.info.len() {
         let d = DefId(i as u32);
         match &cx.info[i] {
@@ -139,6 +142,7 @@ pub(crate) fn check<'m>(cx: &mut Ctx<'m>, from: u32) {
                     known::variant(cx, roles, d, sig);
                     own::check(cx, d);
                     export::check(cx, export_role, d, sig);
+                    crate::gpu::check_mark(cx, gpu_roles, d, sig);
                 }
             }
             DefInfo::Adt(a) => {
@@ -150,6 +154,7 @@ pub(crate) fn check<'m>(cx: &mut Ctx<'m>, from: u32) {
                 if decorated && seen.insert(decl as *const ast::TypeDecl as usize) {
                     type_uses(cx, d, module, decl);
                     layout::check(cx, d, false);
+                    acyclic::check(cx, d);
                 }
             }
             DefInfo::Enum(e) => {
@@ -163,6 +168,7 @@ pub(crate) fn check<'m>(cx: &mut Ctx<'m>, from: u32) {
                 let target = DecoratorTarget::Def(d);
                 uses(cx, module, &decl.decorators, TYPE, Some(target));
                 layout::check(cx, d, true);
+                acyclic::check(cx, d);
             }
             _ => {}
         }

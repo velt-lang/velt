@@ -4,8 +4,8 @@
 //! ```text
 //! magic (8)  key (32)  CRC-32 of what follows (4)
 //! counts: modules, functions, sets, members, names, text bytes, imports (4 each)
-//! modules    path (name), content hash (32), first and end function, first and end import;
-//!            sorted by path
+//! modules    path (name), content hash (32), first and end function, the modules its functions
+//!            run code of beyond its imports (set), first and end import; sorted by path
 //! functions  position, tag, throws (set), classes (set), modes (name), flags; by module, then
 //!            position and tag
 //! sets       first and end member
@@ -21,10 +21,10 @@
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-const MAGIC: &[u8; 8] = b"VELTKNW2";
+const MAGIC: &[u8; 8] = b"VELTKNW3";
 const HEAD: usize = 8 + 32 + 4;
 const COUNTS: usize = 7 * 4;
-const MODULE: usize = 4 + 32 + 4 + 4 + 4 + 4;
+const MODULE: usize = 4 + 32 + 4 + 4 + 4 + 4 + 4;
 const FUNCTION: usize = 4 + 4 + 2 + 2 + 2 + 2;
 const RANGE: usize = 4 + 4;
 const MEMBER: usize = 4;
@@ -35,6 +35,10 @@ const NOT_KNOWN: u32 = u32::MAX;
 pub(super) const CLOSED: u16 = 1;
 /// A check needn't look at the function's body either.
 pub(super) const SKIPS: u16 = 2;
+/// [`CLOSED`] and [`SKIPS`] when the check knows the modules beyond the imports of the function's
+/// module as well ([`StdKnown::beyond`]).
+pub(super) const CLOSED_BEYOND: u16 = 8;
+pub(super) const SKIPS_BEYOND: u16 = 16;
 /// The record is of an interface's slot: `tag` is the slot, `position` the interface's.
 pub(super) const SLOT: u16 = 4;
 
@@ -45,6 +49,8 @@ pub struct StdKnown {
     counts: [usize; 7],
     /// Where each part starts: modules, functions, sets, members, names, text, imports.
     parts: [usize; 7],
+    /// The check compares the modules of [`Self::beyond`] too.
+    knows_beyond: bool,
 }
 
 /// One function (or slot) of the table.
@@ -83,7 +89,22 @@ impl StdKnown {
             bytes,
             counts,
             parts,
+            knows_beyond: false,
         })
+    }
+
+    /// The table for a check that compares the contents of the modules of [`Self::beyond`] too, for
+    /// each module it has: it answers for more functions.
+    pub fn knowing_beyond(self) -> StdKnown {
+        StdKnown {
+            knows_beyond: true,
+            ..self
+        }
+    }
+
+    /// Whether the check compares the modules of [`Self::beyond`] too ([`Self::knowing_beyond`]).
+    pub fn knows_beyond(&self) -> bool {
+        self.knows_beyond
     }
 
     /// The content hash of the source the table knows module `path` by; `None` for a module it
@@ -91,6 +112,26 @@ impl StdKnown {
     pub fn module_hash(&self, path: &str) -> Option<&[u8; 32]> {
         let at = self.parts[0] + self.module(path)? * MODULE + 4;
         self.bytes.get(at..at + 32)?.try_into().ok()
+    }
+
+    /// The modules that what the table knows of the functions of modules `paths` rests on besides
+    /// those that their imports and the prelude's lead to, for a check that compares them too
+    /// ([`Self::knowing_beyond`]) by [`Self::module_hash`]; `None` when it can't tell.
+    pub fn beyond<'a>(&self, paths: impl Iterator<Item = &'a str>) -> Option<Vec<&str>> {
+        // Many modules share a set, and the sets most of their names.
+        let mut sets: Vec<u32> = paths
+            .filter_map(|p| self.module(p))
+            .map(|m| u32_at(&self.bytes, self.parts[0] + m * MODULE + 44))
+            .collect::<Option<_>>()?;
+        sets.sort_unstable();
+        sets.dedup();
+        let mut names = vec![];
+        for set in sets {
+            names.extend(self.members(u16::try_from(set).ok()?)?);
+        }
+        names.sort_unstable();
+        names.dedup();
+        names.into_iter().map(|n| self.name(n)).collect()
     }
 
     /// How many modules and functions it has.
@@ -108,7 +149,7 @@ impl StdKnown {
             }
             let at = self.parts[0] + m * MODULE;
             out.push(self.name(u32_at(&self.bytes, at)?)?);
-            let (from, to) = (u32_at(&self.bytes, at + 44)?, u32_at(&self.bytes, at + 48)?);
+            let (from, to) = (u32_at(&self.bytes, at + 48)?, u32_at(&self.bytes, at + 52)?);
             if to as usize > self.counts[6] {
                 return None;
             }
@@ -184,6 +225,12 @@ impl StdKnown {
 
     /// The names in set `id`.
     pub(super) fn set(&self, id: u16) -> Option<Vec<&str>> {
+        let members = self.members(id)?;
+        members.into_iter().map(|n| self.name(n)).collect()
+    }
+
+    /// The names in set `id`, by number.
+    fn members(&self, id: u16) -> Option<Vec<u32>> {
         let at = self.parts[2] + usize::from(id) * RANGE;
         if usize::from(id) >= self.counts[2] {
             return None;
@@ -193,7 +240,7 @@ impl StdKnown {
             return None;
         }
         (from..to)
-            .map(|i| self.name(u32_at(&self.bytes, self.parts[3] + i as usize * MEMBER)?))
+            .map(|i| u32_at(&self.bytes, self.parts[3] + i as usize * MEMBER))
             .collect()
     }
 
@@ -217,8 +264,9 @@ fn u32_at(b: &[u8], at: usize) -> Option<u32> {
 /// What a check of all of std found, before it is a file ([`Made::encode`]).
 #[derive(Default)]
 pub struct Made {
-    /// Per std module: its path, its file and its functions.
-    pub(super) modules: Vec<(String, velt_common::FileId, Vec<Record>)>,
+    /// Per std module: its path, its file, its functions, and the modules those run code of beyond
+    /// its imports ([`StdKnown::beyond`]).
+    pub(super) modules: Vec<(String, velt_common::FileId, Vec<Record>, Vec<String>)>,
     /// Per std module, by path: the paths of the modules it imports.
     pub(super) imports: FxHashMap<String, Vec<String>>,
     pub(super) names: Interned<String>,
@@ -278,14 +326,16 @@ impl Made {
             .collect();
         modules.retain(|m| !twice.contains(&m.0));
         let modules: Vec<_> = (modules.into_iter())
-            .filter_map(|(path, file, records)| Some((path, hash(file)?, records)))
+            .filter_map(|(path, file, records, beyond)| {
+                Some((path, hash(file)?, records, self.set(beyond)?))
+            })
             .collect();
         let at: FxHashMap<String, u32> = (modules.iter().zip(0..))
             .map(|(m, i)| (m.0.clone(), i))
             .collect();
         let (mut head, mut functions, mut imports) = (vec![], vec![], vec![]);
         let (n_modules, mut n_functions, mut n_imports) = (modules.len() as u32, 0u32, 0u32);
-        for (path, hash, mut records) in modules {
+        for (path, hash, mut records, beyond) in modules {
             let mut to: Vec<u32> = (self.imports.get(&path).into_iter().flatten())
                 .map(|p| at.get(p).copied().unwrap_or(NOT_KNOWN))
                 .collect();
@@ -304,6 +354,7 @@ impl Made {
             put(&mut head, n_functions);
             n_functions += records.len() as u32;
             put(&mut head, n_functions);
+            put(&mut head, u32::from(beyond));
             put(&mut head, n_imports);
             n_imports += to.len() as u32;
             put(&mut head, n_imports);

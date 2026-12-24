@@ -11,10 +11,12 @@
 use rustc_hash::FxHashMap;
 
 use velt_common::Span;
+use velt_syntax::ast;
 
 use crate::ctx::{Ctx, Item};
 use crate::defs::{DefInfo, EnumInfo, Generics, VariantInfo};
 use crate::hir::{DefId, Nothing, TyId, TyKind};
+use crate::resolve::TyEnv;
 use crate::types::collect_params;
 
 /// The JS `typeof` tags Velt supports, in the order used by diagnostics.
@@ -69,6 +71,47 @@ impl Ctx<'_> {
         self.union_with(members, nullable.then_some(Nothing::Null), span)
     }
 
+    /// The union of `members` where an enum stays apart from the `string` or `number` beside it.
+    pub(crate) fn union_keeping_enums(&mut self, members: &[TyId]) -> TyId {
+        self.keeping_enums(|cx| cx.union_of(members, false, Span::DUMMY))
+    }
+
+    /// `f`, where an enum in a union stays apart from the `string` or `number` beside it. The
+    /// union of a generic union's members at its arguments is made so: `T | string` at `T = Kind`
+    /// stays a union, as lowering's variant holds the enum's member. Two of its values compare as
+    /// strings (velt_vir `glue/eq_strings.rs`).
+    pub(crate) fn keeping_enums<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        let outer = std::mem::replace(&mut self.type_level.keeps_enums, true);
+        let r = f(self);
+        self.type_level.keeps_enums = outer;
+        r
+    }
+
+    /// The bound or error type `written`, resolved to `ty`, with the enums that a union reduces to
+    /// their `string` or `number`: at `T extends Kind | string` a type argument `Kind` is a type of
+    /// its own, and `throws Kind | string` throws either (`error_union`).
+    pub(crate) fn with_enum_members(
+        &mut self,
+        ty: TyId,
+        written: &ast::TypeExpr,
+        env: &TyEnv,
+    ) -> TyId {
+        let core = self.ty.core(ty).unwrap_or(ty);
+        let parts = (self.union_members(core)).unwrap_or_else(|| vec![core]);
+        let bases = [self.ty.str_, self.ty.f64];
+        if is_primitive_name(written) || !parts.iter().any(|p| bases.contains(p)) {
+            return ty;
+        }
+        self.keeping_enums(|cx| cx.resolve_type(written, env))
+    }
+
+    /// The written error type `t` (`throws E`, `Promise<T, E>`).
+    pub(crate) fn resolve_error(&mut self, t: &ast::TypeExpr, env: &TyEnv) -> TyId {
+        let e = self.resolve_type(t, env);
+        self.no_void_error(e, t.span);
+        self.with_enum_members(e, t, env)
+    }
+
     /// `members | nothing`: `nothing` is the `null` / `undefined` the union allows besides the
     /// members' own (`None`: none).
     pub fn union_with(&mut self, members: &[TyId], nothing: Option<Nothing>, span: Span) -> TyId {
@@ -76,6 +119,12 @@ impl Ctx<'_> {
         let mut nothing = nothing;
         for &m in members {
             self.flatten_member(m, &mut flat, &mut nothing);
+        }
+        if let Some(open) = members.iter().find_map(|&m| self.open_union(m)) {
+            let one = members
+                .iter()
+                .all(|&m| self.open_union(m).is_none_or(|o| o == open));
+            return self.with_open_union(open, one && flat.is_empty(), nothing, span);
         }
         if flat.contains(&self.ty.error) {
             return self.ty.error;
@@ -106,6 +155,12 @@ impl Ctx<'_> {
         }
         let never = self.ty.never;
         flat.retain(|t| *t != never);
+        // `Kind | string` is `string`, as in TypeScript: an enum's members are strings or numbers.
+        for base in [self.ty.str_, self.ty.f64] {
+            if flat.contains(&base) && !self.type_level.keeps_enums {
+                flat.retain(|t| self.enum_base(*t) != Some(base));
+            }
+        }
         let mut members: Vec<TyId> = vec![];
         for t in flat {
             if !members.contains(&t) && !self.err_var_twin(t, &members) {
@@ -127,13 +182,7 @@ impl Ctx<'_> {
         let core = match members.len() {
             0 if nothing == Some(Nothing::Null) => return self.ty.null_alone(),
             0 if nothing == Some(Nothing::Undefined) => return self.ty.undefined(),
-            0 if nothing.is_some() => {
-                self.err(
-                    "`null | undefined` alone as a type is not supported yet",
-                    span,
-                );
-                return self.ty.error;
-            }
+            0 if nothing.is_some() => return self.ty.option_of(never, Nothing::Both),
             0 => return never,
             1 => members[0],
             _ => {
@@ -210,6 +259,21 @@ impl Ctx<'_> {
         }
     }
 
+    /// What the values of the declared enum `t` are: `string` or `number` (`f64`). `None` for
+    /// another type. Asked while the enum's members may not be collected yet (`Kind | string` in
+    /// an interface before it), so by its declaration then.
+    pub(crate) fn enum_base(&self, t: TyId) -> Option<TyId> {
+        let TyKind::Adt(d, _) = self.ty.kind(t) else {
+            return None;
+        };
+        let e = self.enum_info(*d).filter(|e| !e.is_union)?;
+        let string = match (e.variants.is_empty(), e.decl) {
+            (true, Some(decl)) => crate::collect::is_string_enum(decl),
+            _ => e.variants.iter().any(|v| v.str_value.is_some()),
+        };
+        Some(if string { self.ty.str_ } else { self.ty.f64 })
+    }
+
     /// `(union enum, type args)` if `t` is a union type.
     pub fn union_def(&self, t: TyId) -> Option<(DefId, Vec<TyId>)> {
         match self.ty.kind(t) {
@@ -266,6 +330,13 @@ impl Ctx<'_> {
         }
         if self.is_bigint_ty(t) {
             return "bigint";
+        }
+        if let Some(base) = self.enum_base(t) {
+            return if base == self.ty.str_ {
+                "string"
+            } else {
+                "number"
+            };
         }
         match self.ty.kind(t) {
             TyKind::Int(_) | TyKind::Float(_) => "number",
@@ -406,6 +477,11 @@ impl Ctx<'_> {
         let mut parts: Vec<String> = (members.iter())
             .map(|t| self.display_applied(*t, &names))
             .collect();
+        // The members of a recursive alias shown by its name: once.
+        if self.in_recursive_member() {
+            let mut seen = rustc_hash::FxHashSet::default();
+            parts.retain(|p| seen.insert(p.clone()));
+        }
         // A union of named types (an error set: `RangeError | TypeError`) is shown sorted by
         // name, so the same type reads the same from every entry file.
         if members.iter().all(|t| self.is_named_ty(*t)) {
@@ -468,4 +544,13 @@ pub(crate) fn typeof_exact(cx: &Ctx, t: TyId) -> bool {
         TyKind::Adt(d, _) => cx.adt(*d).is_some(),
         _ => false,
     }
+}
+
+/// Is `t` written `string` or `number`?
+pub(crate) fn is_primitive_name(t: &velt_syntax::ast::TypeExpr) -> bool {
+    let velt_syntax::ast::TypeExprKind::Named { path, args } = &t.kind else {
+        return false;
+    };
+    let named = matches!(&path[..], [p] if matches!(p.name.as_str(), "string" | "number"));
+    named && args.is_empty()
 }

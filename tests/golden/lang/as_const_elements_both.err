@@ -1,0 +1,2 @@
+as_const_elements_both.velt:11:16: error: mismatched types
+  = note: expected Dir, found string

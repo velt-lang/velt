@@ -32,6 +32,7 @@ mod std_load;
 mod std_summary;
 mod units_key;
 mod units_lowering;
+mod verify_stage;
 mod vir_key;
 pub(crate) use debug_runtime::debug_runtime;
 use sema_stage::sema_stage;
@@ -496,7 +497,7 @@ fn compile_to_vir_linking(
     // are built from the whole-program check's std, so such a build compiles std with the program.
     // A source generator's host is built apart, as a check by units builds it (`all_std`).
     let whole = scope.clone();
-    if std::env::var_os("VELT_UNITS").is_some() && !sess.generator_build {
+    if all_std::by_units() && !sess.generator_build {
         scope = all_std::for_units(scope, opts)?;
         scope.prebuilt = false;
     }
@@ -536,8 +537,10 @@ fn lower_checked(
     // Lowering reads the source map and the counted types while the session lends its kept
     // lowering.
     let sm = std::mem::take(&mut sess.sm);
+    let located = pipeline::Located(&sm);
     let seed_in = sess.counted_seed.take();
     let native_threads = sess.native_threads.clone();
+    let asked = std::cell::RefCell::default();
     let lower_opts = velt_vir::LowerOptions {
         source_map: Some(&sm),
         std_root: std_root.as_deref(),
@@ -565,6 +568,7 @@ fn lower_checked(
         cycle_sites: false,
         // A generator host's build prints nothing: its types are not the program's (#3633).
         debug_report: !sess.generator_build,
+        asked: std_cache::asked::wanted().then_some(&asked),
     };
     let mut dev_opt = None;
     let lower = || -> Result<Result<vir::Program, Vec<velt_common::Diagnostic>>, BuildError> {
@@ -598,6 +602,7 @@ fn lower_checked(
         Ok(lowered)
     };
     let lowered = units_lowering::lower(refused.is_some(), lower);
+    drop(located);
     sess.sm = sm;
     let lowered = units_lowering::refused(lowered, refused)?;
     // A lowering that gives no counted types (a splice) keeps them.
@@ -630,19 +635,9 @@ fn lower_checked(
     }
     sess.record("lower", t);
 
-    let t = Instant::now();
-    let verified = match &dev_opt {
-        // The functions of the last version passed already.
-        Some(warm::DevOpt::Done(changed)) => velt_vir::verify_changed(&program, changed),
-        _ => velt_vir::verify(&program),
-    };
-    sess.record("verify", t);
-    if let Err(errs) = verified {
-        return Err(BuildError::Ice(format!(
-            "VIR verification failed:\n  {}\n--- VIR ---\n{program}",
-            errs.join("\n  ")
-        )));
-    }
+    verify_stage::run(sess, &program, dev_opt.as_ref())?;
+    // What each function asked while it was lowered, with its code (`VELT_ASKED`).
+    std_cache::asked::write(&program, asked.take()).map_err(BuildError::Failed)?;
 
     // What runs before std's start-up check of the CPU is compiled for the baseline CPU, and
     // the std cache never serves it compiled for `--cpu` (`velt_vir::start_up`).
@@ -692,7 +687,7 @@ fn lower_checked(
 
 /// Full build per `opts.emit`, run on a large-stack thread.
 pub fn build(sess: &mut Session, opts: &BuildOptions) -> Result<Artifact, BuildError> {
-    on_pipeline_thread(|| {
+    on_pipeline_thread(sess, |sess| {
         let built = build_on_current_thread(sess, opts);
         // `velt run` goes on to the program, which holds up no build.
         sess.turn = None;
@@ -703,7 +698,7 @@ pub fn build(sess: &mut Session, opts: &BuildOptions) -> Result<Artifact, BuildE
 /// Source → optimized VIR (no codegen), on a large-stack thread: for the JIT host, and for
 /// `velt dev` to check a new version before replacing the running one.
 pub fn compile(sess: &mut Session, opts: &BuildOptions) -> Result<vir::Program, BuildError> {
-    on_pipeline_thread(|| compile_to_vir(sess, opts))
+    on_pipeline_thread(sess, |sess| compile_to_vir(sess, opts))
 }
 
 /// [`compile`] for the dev JIT, which runs the program in this process: what differs is how it
@@ -712,7 +707,7 @@ pub fn compile_for_jit(
     sess: &mut Session,
     opts: &BuildOptions,
 ) -> Result<vir::Program, BuildError> {
-    on_pipeline_thread(|| compile_to_vir_linking(sess, opts, VirFor::Jit))
+    on_pipeline_thread(sess, |sess| compile_to_vir_linking(sess, opts, VirFor::Jit))
 }
 
 /// [`compile_for_jit`] with what module resolution looked at, as a stamped build notes it: the
@@ -722,7 +717,7 @@ pub fn compile_for_jit_noted(
     opts: &BuildOptions,
 ) -> (Result<vir::Program, BuildError>, vpm::probe::Seen) {
     let mut seen = vpm::probe::Seen::default();
-    let program = on_pipeline_thread(|| {
+    let program = on_pipeline_thread(sess, |sess| {
         let (program, noted) = vpm::probe::record(|| {
             stamp::note_project(opts);
             compile_to_vir_linking(sess, opts, VirFor::Jit)
@@ -746,7 +741,7 @@ pub fn check_with(
     opts: &BuildOptions,
     scope: &CheckScope,
 ) -> Result<(), BuildError> {
-    on_pipeline_thread(|| recover::check_recovering(sess, opts, scope))
+    on_pipeline_thread(sess, |sess| recover::check_recovering(sess, opts, scope))
 }
 
 /// [`check_with`] that also returns the loaded modules, for a lint of them (`velt check
@@ -756,7 +751,9 @@ pub fn check_with_modules(
     opts: &BuildOptions,
     scope: &CheckScope,
 ) -> Result<(loader::Loaded, Result<(), BuildError>), BuildError> {
-    on_pipeline_thread(|| recover::check_recovering_loaded(sess, opts, scope))
+    on_pipeline_thread(sess, |sess| {
+        recover::check_recovering_loaded(sess, opts, scope)
+    })
 }
 
 /// [`check_with`] for a lint of the checked modules (`velt check --ts-compat`): the loaded
@@ -767,7 +764,7 @@ pub fn check_for_lint(
     opts: &BuildOptions,
     scope: &CheckScope,
 ) -> Result<(loader::Loaded, Result<(), BuildError>), BuildError> {
-    on_pipeline_thread(|| {
+    on_pipeline_thread(sess, |sess| {
         let mut loaded = load_stage(sess, opts, scope)?;
         let checked = sema_stage(sess, opts, scope, &mut loaded).map(drop);
         Ok((loaded, checked))

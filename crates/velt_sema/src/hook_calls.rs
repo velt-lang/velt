@@ -79,6 +79,7 @@ pub mod ty {
         Iterable,
         IteratorHelper,
         NativeCallback,
+        GpuCode,
         Map,
         MapIterator,
         ObjectPrototype,
@@ -87,6 +88,7 @@ pub mod ty {
         Record,
         RegExp,
         RegExpMatch,
+        StringBuilder,
         Set,
         SetIterator,
         ThisFn

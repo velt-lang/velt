@@ -125,6 +125,57 @@ fn a_build_by_units_for_windows_lowers_no_posix_only_std_code() {
     }
 }
 
+/// Numbers converted to text, alone and in a template.
+const NUMBER_TEXT: &str = r#"
+function main() {
+  let n = 0;
+  for (let i = 0; i < 9; i++) {
+    const half = i / 2;
+    n += half.toString().length + `${half}:${i}`.length;
+  }
+  console.log(n);
+}
+"#;
+
+/// A program built by units has the functions of the one checked whole: std's inline printing
+/// (velt_common `ON_DEMAND_FLOAT`) where it converts numbers to text, and nothing of it where it
+/// converts none. Left out, each conversion calls `numberText` / `numberPush`, which prints the
+/// same but slower.
+#[test]
+fn a_build_by_units_has_the_functions_of_one_checked_whole() {
+    let dir = test_dir::TestDir::new();
+    std::fs::write(dir.path().join("text.velt"), NUMBER_TEXT).unwrap();
+    let none = "console.log(\"a\" + \"b\");\n";
+    std::fs::write(dir.path().join("none.velt"), none).unwrap();
+    let functions = |file: &str, units: bool| {
+        let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
+        cmd.args(["build", file, "--emit", "vir"])
+            .current_dir(dir.path())
+            .env("VELT_BUILD_CACHE", "off")
+            .env_remove("VELT_UNITS");
+        if units {
+            cmd.env("VELT_UNITS", "2");
+        }
+        let built = cmd.output().unwrap();
+        let stderr = String::from_utf8_lossy(&built.stderr);
+        assert!(built.status.success(), "{file} {units}: {stderr}");
+        // `fn#12 internal name(...) -> ... {`, whose numbers follow the definitions' order.
+        let vir = String::from_utf8_lossy(&built.stdout).into_owned();
+        let mut names: Vec<String> = (vir.lines())
+            .filter_map(|l| l.strip_prefix("fn#")?.split_once(' '))
+            .map(|(_, l)| l.split('(').next().unwrap().to_string())
+            .collect();
+        names.sort();
+        names
+    };
+    for (file, inline) in [("text.velt", true), ("none.velt", false)] {
+        let whole = functions(file, false);
+        let has = whole.iter().any(|n| n.ends_with("floatText"));
+        assert_eq!(has, inline, "{file}: {whole:?}");
+        assert_eq!(functions(file, true), whole, "{file}");
+    }
+}
+
 /// A panic under `catchPanic`, after an `await`.
 const CATCH_PANIC: &str = r#"
 import { catchPanic } from "velt/task";
@@ -547,6 +598,32 @@ fn a_build_by_units_lowers_the_error_types_the_program_raises_of_std_functions()
     assert_eq!(
         String::from_utf8_lossy(&ran.stdout).replace("\r\n", "\n"),
         want.replace("\r\n", "\n")
+    );
+}
+
+/// An `Error` held as `any`: its glue asks each subclass of `Error` for the member, std's
+/// `DOMException` too, whose module the prelude loads. The walk that finds which of std's
+/// definitions the program needs left out std's own subclasses, so lowering met a member of
+/// `DOMException` left unchecked, and the program was built again whole-program.
+#[test]
+fn a_build_by_units_has_the_members_of_std_subclasses_of_a_class_held_as_any() {
+    let dir = test_dir::TestDir::new();
+    let src = "const e: Error = new RangeError(\"far\");\nconst a: any = e;\nconsole.log(a.name, a.message, a.code);\n";
+    std::fs::write(dir.path().join("main.velt"), src).unwrap();
+    let built = velt_by_units(dir.path(), &["build", "main.velt", "-o", "main"]);
+    let stderr = String::from_utf8_lossy(&built.stderr);
+    assert!(built.status.success(), "{stderr}");
+    assert!(
+        !stderr.contains("built whole-program"),
+        "lowered by units:\n{stderr}"
+    );
+    let exe = dir
+        .path()
+        .join(format!("main{}", std::env::consts::EXE_SUFFIX));
+    let ran = no_window::command(exe).output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&ran.stdout).replace("\r\n", "\n"),
+        "RangeError far undefined\n"
     );
 }
 

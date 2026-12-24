@@ -9,7 +9,8 @@
 //   `{ key, value }` entries measured ~20% slower on k-nucleotide: probing reads only keys, and
 //   they pack densest on their own. Values stay `V | null` so a delete drops the value at once.)
 // - A null value marks a deleted entry only where `V` excludes null. When `V` includes null
-//   (`Map<string, number | null>`, a `Record<string, T | null>`), `V | null` is `V` and a live
+//   (`Map<string, number | null>`, a `Record<string, T | null>`; an object type that
+//   may hold a `null!` in this program, whose slot holds null then), `V | null` is `V` and a live
 //   entry may hold null too: such an entry is live when the map has no tombstones (`dead == 0`,
 //   the common case) or a slot of the index points at it (a delete removes the entry's slot at
 //   once, its key stays). `holdsNull` is a constant per instantiation, so maps
@@ -66,7 +67,14 @@ export const MAX_ENTRIES: usize = 0x80000000;
 
 /**
  * The top bit of `edits` marks the entries of a record made by `Object.create(null)`, which has
- * no prototype (`[MAP_MARK_NULL_PROTO]`). `edits` is only ever compared for equality and incremented,
- * which keeps the bit; no map reaches 2^63 edits.
+ * no prototype (`[MAP_MARK]`). `edits` is only ever compared for equality and incremented,
+ * which keeps the bit; no map reaches 2^62 edits.
  */
 export const NULL_PROTO: u64 = 0x8000000000000000;
+
+/**
+ * The next bit of `edits` marks the entries of a record that `Object.defineProperty` defined a
+ * property on (`[MAP_MARK]`), kept as `NULL_PROTO` is: one look at the word tells `k in r`
+ * of a missing key that the record is a plain one.
+ */
+export const DEFINES: u64 = 0x4000000000000000;

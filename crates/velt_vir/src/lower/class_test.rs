@@ -38,6 +38,8 @@ pub(super) enum ClassWord {
     Id,
     /// The display's address (`SLOT_DISPLAY`).
     Display,
+    /// The table itself, whose address tells a class's instantiation (any_subclass.rs).
+    Table,
 }
 
 impl Cx<'_> {
@@ -46,6 +48,12 @@ impl Cx<'_> {
     /// carry a vtable pointer says `ASK_OBJECT`: the interface value may hold a subclass object
     /// (`ToDyn` of a subclass through the base's `implements` uses the base's table).
     pub(super) fn class_id_word(&mut self, ty: TyId, interface_table: bool) -> u64 {
+        crate::lower::record::answer("class_id_word", (ty, interface_table), || {
+            self.find_class_id_word(ty, interface_table)
+        })
+    }
+
+    fn find_class_id_word(&mut self, ty: TyId, interface_table: bool) -> u64 {
         if interface_table && self.value_struct(ty) {
             let n = self.value_ids.len() as u64;
             return VALUE_IDS + *self.value_ids.entry(ty).or_insert(n);
@@ -180,6 +188,7 @@ impl FnLower<'_, '_> {
     /// Word `word` of the vtable at `vt`.
     pub(super) fn vtable_word(&mut self, vt: Operand, word: ClassWord) -> Operand {
         let (vp, deref) = match word {
+            ClassWord::Table => return vt,
             ClassWord::Id => (self.operand_place(vt, Ty::Ptr), Ty::U64),
             ClassWord::Display => {
                 let off = cint(super::glue::vtable::DISPLAY_OFFSET, Ty::U64);
@@ -207,11 +216,11 @@ impl FnLower<'_, '_> {
         let first = self.vtable_class_id(vt.clone());
         let in_table = match word {
             ClassWord::Id => first.clone(),
-            ClassWord::Display => self.vtable_word(vt, word),
+            _ => self.vtable_word(vt, word),
         };
         let out = self.temp(match word {
             ClassWord::Id => Ty::U64,
-            ClassWord::Display => Ty::Ptr,
+            _ => Ty::Ptr,
         });
         self.assign(Place::local(out), Rvalue::Use(in_table));
         let ask = cint(ASK_OBJECT as i128, Ty::U64);

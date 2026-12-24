@@ -161,7 +161,8 @@ impl FnLower<'_, '_> {
             // A bigint by its value, as `KeyEq` compares it (bigint_eq.rs).
             _ if self.is_bigint(ty) => self.bigint_hash(place, ty),
             _ if self.cx.is_object(ty) && !self.cx.is_fn_or_dyn(ty) => {
-                self.identity_hash(place, ty)
+                let h = self.identity_hash(place, ty);
+                self.nothing_hash(place, ty, h)
             }
             // Agreeing with `ref_identity`: the boxed closure's env.
             TyKind::Dyn(..) if self.cx.is_generic_fn_value(ty) => {
@@ -181,7 +182,9 @@ impl FnLower<'_, '_> {
             }
             TyKind::FnPtr { .. } | TyKind::Closure(_) => {
                 self.note_fn_compared(ty);
-                // Agreeing with `ref_identity`: the function a wrapper wraps.
+                // Agreeing with `ref_identity`: the copy kept of a frame's closure, and the function
+                // a wrapper wraps.
+                let place = &self.kept_env(place);
                 let place = &self.fn_root_out_of_line(place);
                 let code = Operand::Copy(proj(place, Proj::Field(0)));
                 let code = self.cast_to(code, Ty::Ptr, Ty::U64);
@@ -399,7 +402,10 @@ impl FnLower<'_, '_> {
                 let numbers = self.several_numbers(ty);
                 // So can those of `Animal | Dog` hold one object (eq_objects.rs).
                 let objects = !self.shared_object_members(ty).is_empty();
-                let other = match numbers || objects {
+                // And those of `Kind | "text"` equal strings (eq_strings.rs).
+                let strings = self.several_strings(ty);
+                let several = numbers || objects || strings;
+                let other = match several {
                     true => self.new_block(),
                     false => no,
                 };
@@ -414,19 +420,31 @@ impl FnLower<'_, '_> {
                         lw.when(e, no);
                     }
                 });
-                if numbers || objects {
+                if several {
                     let done = self.new_block();
                     self.goto(done);
                     self.switch_to(other);
-                    let e = match (numbers, objects) {
-                        (true, false) => self.numbers_eq(&a, &b, ty),
-                        (false, _) => self.objects_eq(&a, &b, ty),
-                        (true, true) => {
-                            let n = self.numbers_eq(&a, &b, ty);
-                            let o = self.objects_eq(&a, &b, ty);
-                            self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::BitOr, n, o))
+                    let mut found: Option<Operand> = None;
+                    for (holds, eq) in [
+                        (
+                            numbers,
+                            Self::numbers_eq as fn(&mut Self, &Place, &Place, TyId) -> _,
+                        ),
+                        (objects, Self::objects_eq),
+                        (strings, Self::strings_eq),
+                    ] {
+                        if !holds {
+                            continue;
                         }
-                    };
+                        let e = eq(self, &a, &b, ty);
+                        found = Some(match found {
+                            Some(f) => {
+                                self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::BitOr, f, e))
+                            }
+                            None => e,
+                        });
+                    }
+                    let e = found.unwrap_or(Operand::Const(Const::Bool(false), Ty::Bool));
                     self.when(e, no);
                     self.goto(done);
                     self.switch_to(done);
@@ -517,13 +535,21 @@ impl FnLower<'_, '_> {
                 }
             }
             TyKind::Adt(..)
-                if self.several_numbers(ty) || !self.shared_object_members(ty).is_empty() =>
+                if self.several_numbers(ty)
+                    || self.several_strings(ty)
+                    || !self.shared_object_members(ty).is_empty() =>
             {
+                let strings = self.several_strings(ty);
                 let numbers = self.several_numbers(ty);
                 let objects = self.shared_object_members(ty);
                 self.for_each_variant(&place, ty, |lw, v, parts| {
                     if numbers {
                         if let Some(n) = lw.number_hash(ty, v, &parts) {
+                            return add(lw, n);
+                        }
+                    }
+                    if strings {
+                        if let Some(n) = lw.string_hash(ty, v, &parts) {
                             return add(lw, n);
                         }
                     }

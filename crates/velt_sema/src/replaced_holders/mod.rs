@@ -37,6 +37,10 @@
 //!   place). A variable of the function that is not a parameter, not boxed and captured by no
 //!   closure is replaced only by an assignment in the right-hand side itself. A right-hand side
 //!   that only reads, computes and builds values compiles.
+//!
+//! A tuple, and an object literal held by a variable or an element, is no error (`t[1] = g()`
+//! where `g` runs `t = [2, "z"]`, #5608): its type is counted where the right-hand side may
+//! replace it ([`targets`]), so lowering holds the one the target named and writes into that.
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::hash::{Hash, Hasher};
@@ -56,13 +60,22 @@ mod fix;
 mod glue_args;
 pub(crate) mod implicit;
 mod program;
+mod targets;
 
 use implicit::Implicit;
 use program::Program;
+use targets::{candidate, counted_candidate, may_be_counted, unnarrowed};
 
 /// Most (function, type arguments) pairs [`Program::may_assign`] visits before it gives up and
 /// answers "may".
 const MAX_VISITS: usize = 20_000;
+
+/// How deep the type arguments [`Program::may_assign`] follows may be nested. A generic function
+/// that calls itself with a type around its own (sigx's `signal<T>` calls `signal<{ value: T }>`
+/// for a primitive; which branch an instance takes is not looked at here) would be visited with
+/// ever deeper ones up to [`MAX_VISITS`], each visit making the types of its body anew. Deeper
+/// ones are all one type argument, which may be any type nested that deep (`program::DEEP`).
+const MAX_NESTING: u32 = 12;
 
 /// A field a whole value is assigned to: the object type declaring it (a readonly view's plain
 /// twin, a subclass's base class that declares the field) and its name (hashed; a collision
@@ -87,6 +100,10 @@ struct Layer {
     /// A variable of the function, not a parameter, not boxed and captured by no closure: only
     /// the right-hand side itself can assign it.
     local: Option<LocalId>,
+    /// Of a [`Candidate::counted`].
+    counted: bool,
+    /// Only moving it in its array, or taking it out, matters (targets.rs `elements`).
+    moved_only: bool,
 }
 
 /// One assignment whose target lies in an inline object literal.
@@ -102,6 +119,9 @@ struct Candidate {
     holder_text: String,
     parent_text: String,
     target_text: String,
+    /// The target lies in a tuple, an object literal or a class object of this type, which is
+    /// counted instead of reported.
+    counted: Option<TyId>,
 }
 
 /// The type arguments a called function runs with.
@@ -126,6 +146,9 @@ struct Effects {
     loose: FxHashSet<LooseKey>,
     /// Types of the fields it assigns whose type mentions a type parameter.
     generic: Vec<TyId>,
+    /// Types of the array elements it moves or takes out (`shift`, `reverse`, #5688), or assigns
+    /// where the type mentions a type parameter (`fill`): asked of a [`Layer::counted`] only.
+    moved: Vec<TyId>,
     /// Functions it calls directly (`new` calls the constructor, an interface call each
     /// implementation), the callbacks written in the arguments of its calls and the functions
     /// its constants hold, called or passed.
@@ -319,6 +342,8 @@ struct Scan<'a, 'm> {
     params: &'a FxHashSet<LocalId>,
     scope: Scope,
     fx: Effects,
+    /// The function is std's own.
+    std: bool,
     shared: &'a mut Vec<TyId>,
     candidates: &'a mut Vec<Candidate>,
 }
@@ -336,7 +361,9 @@ impl Visit for Scan<'_, '_> {
                 ..
             } => self.shared.push(e.ty),
             E::Assign { place, value } | E::CompoundAssign { place, value, .. } => {
-                let c = candidate(self, e.span, place, value);
+                let c = candidate(self, e.span, place, value).or_else(|| {
+                    counted_candidate(self, e.span, place, value).filter(|_| !self.std)
+                });
                 self.candidates.extend(c);
             }
             _ => {}
@@ -364,8 +391,8 @@ impl Visit for Rhs<'_, '_> {
     }
 }
 
-/// Does the program assign into an object literal read as a field of another (the shape of a
-/// [`Candidate`])? Most programs do not, and then nothing else needs to be looked at.
+/// Does the program assign into an object literal read as a field of another, or the value of
+/// code it runs into a tuple or another object literal (the shapes of a [`Candidate`])? Most programs do not, and then nothing else needs to be looked at.
 fn any_candidate(cx: &mut Ctx) -> bool {
     let mut found = false;
     // In a check by units, std's code the program has (`lazy_std::walks`), asked before a
@@ -375,9 +402,11 @@ fn any_candidate(cx: &mut Ctx) -> bool {
         let Some(Def::Fn(f)) = &cx.defs[i] else {
             continue;
         };
+        let std = is_std(cx, DefId(i as u32));
         visit::exprs(&f.body.block, &mut |e: &Expr| {
-            if let E::Assign { place, .. } | E::CompoundAssign { place, .. } = &e.kind {
+            if let E::Assign { place, value } | E::CompoundAssign { place, value, .. } = &e.kind {
                 if let E::Field { base, .. } = &place.kind {
+                    found |= !std && may_be_counted(cx, base, value);
                     found |= matches!(cx.ty.kind(base.ty), &TyKind::Adt(d, _)
                         if adt_kind(cx, d) == Some(AdtKind::Anon))
                         && matches!(unnarrowed(base).kind, E::Field { .. });
@@ -389,6 +418,14 @@ fn any_candidate(cx: &mut Ctx) -> bool {
         }
     }
     false
+}
+
+/// Is function `d` the standard library's? No code of the program's assigns its variables.
+fn is_std(cx: &Ctx, d: DefId) -> bool {
+    match cx.info.get(d.0 as usize) {
+        Some(DefInfo::Fn(f)) => cx.modules.get(f.module).is_some_and(|m| m.is_std),
+        _ => false,
+    }
 }
 
 /// Collects the functions an expression uses as values, and the type arguments it passes.
@@ -491,6 +528,7 @@ pub(crate) fn check(cx: &mut Ctx) {
                 known: FxHashMap::default(),
             },
             fx: Effects::default(),
+            std: is_std(cx, DefId(i as u32)),
             shared: &mut shared,
             candidates: &mut candidates,
         };
@@ -585,9 +623,16 @@ pub(crate) fn check(cx: &mut Ctx) {
         type_args: (type_args, std::cell::OnceCell::new()),
         shared,
         im,
+        nesting: Default::default(),
     };
     let mut counted = Vec::new();
     for c in candidates {
+        if let Some(t) = c.counted {
+            if program.may_assign(cx, &c.value, &c.path) {
+                counted.push(t);
+            }
+            continue;
+        }
         // The holders lowering does not pin: up to the nearest shared object.
         let open = c
             .path
@@ -608,29 +653,11 @@ pub(crate) fn check(cx: &mut Ctx) {
     }
 }
 
-/// The assignment `place op= value` as a [`Candidate`], when its target lies in an object
-/// literal read as a field of another value and the right-hand side may run code.
-fn candidate(scan: &mut Scan<'_, '_>, span: Span, place: &Expr, value: &Expr) -> Option<Candidate> {
-    let cx = scan.cx;
-    let E::Field { base, index, .. } = &place.kind else {
-        return None;
-    };
-    let holder = base.ty;
-    let &TyKind::Adt(d, _) = cx.ty.kind(holder) else {
-        return None;
-    };
-    if adt_kind(cx, d) != Some(AdtKind::Anon) {
-        return None;
-    }
-    let mut path = Vec::new();
-    let h = peel(cx, base, &mut path);
-    let E::Field { base: parent, .. } = &h.kind else {
-        return None;
-    };
-    // What the right-hand side runs: it names the function's constants, not its parameters
-    // (their callers are not known yet).
+/// What the right-hand side `value` runs: it names the function's constants, not its parameters
+/// (their callers are not known yet).
+fn effects_of(scan: &mut Scan<'_, '_>, value: &Expr) -> Effects {
     let mut rhs = Rhs {
-        cx,
+        cx: scan.cx,
         slots: scan.slots,
         im: scan.im,
         locals: scan.locals,
@@ -641,80 +668,8 @@ fn candidate(scan: &mut Scan<'_, '_>, span: Span, place: &Expr, value: &Expr) ->
         fx: Effects::default(),
     };
     visit::expr(value, &mut rhs);
-    let fx = rhs.fx;
     scan.scope.known = rhs.scope.known;
-    if !fx.runs_code() || contains_itself(cx, d) {
-        return None;
-    }
-    // The holders above, up to a class object (pinned by lowering).
-    let mut e: &Expr = parent;
-    loop {
-        if is_class(cx, e.ty) {
-            break;
-        }
-        let start = path.len();
-        let inner = peel(cx, e, &mut path);
-        match &inner.kind {
-            E::Field { base, .. } => e = base,
-            &E::Local(l, _) => {
-                // Another function reaches a variable only through a capture.
-                let own = !scan.params.contains(&l)
-                    && scan.locals.get(l.0 as usize).is_some_and(|d| !d.boxed);
-                if own {
-                    for x in &mut path[start..] {
-                        x.local = Some(l);
-                    }
-                }
-                break;
-            }
-            _ => break,
-        }
-    }
-    let names = scan.names;
-    Some(Candidate {
-        span,
-        value_span: value.span,
-        value: fx,
-        path,
-        holder_text: text(cx, names, h),
-        parent_text: text(cx, names, parent),
-        target_text: format!("{}.{}", text(cx, names, h), field_name(cx, holder, *index)),
-    })
-}
-
-/// `e` without the narrowing around it (`o.inner!`).
-fn unnarrowed(mut e: &Expr) -> &Expr {
-    while let E::UnwrapSome(x, _) | E::Downcast(x) | E::UnwrapVariant { expr: x, .. } = &e.kind {
-        e = x;
-    }
-    e
-}
-
-/// `e` without the narrowing around it (`o.inner!`), recording a layer for each type it is
-/// seen as, all in the field `e` reads (if it reads one).
-fn peel<'e>(cx: &Ctx, mut e: &'e Expr, path: &mut Vec<Layer>) -> &'e Expr {
-    let start = path.len();
-    loop {
-        path.push(Layer {
-            ty: e.ty,
-            field: None,
-            generic: has_params(cx, e.ty),
-            local: None,
-        });
-        match &e.kind {
-            E::UnwrapSome(x, _) | E::Downcast(x) | E::UnwrapVariant { expr: x, .. } => e = x,
-            _ => break,
-        }
-    }
-    if let E::Field { base, index, .. } = &e.kind {
-        let k = (!has_params(cx, base.ty))
-            .then(|| field_keys(cx, base.ty, *index, e.ty))
-            .flatten();
-        for l in &mut path[start..] {
-            l.field = k;
-        }
-    }
-    e
+    rhs.fx
 }
 
 fn adt_kind(cx: &Ctx, d: DefId) -> Option<AdtKind> {

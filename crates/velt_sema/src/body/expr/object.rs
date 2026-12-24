@@ -22,7 +22,7 @@ impl FnCx<'_, '_> {
         span: Span,
     ) -> hir::Expr {
         let exp = self.array_expected(exp);
-        self.array_lit_in(elems, exp, span)
+        self.beside_f32s(&[], |s| s.array_lit_in(elems, exp, span))
     }
 
     /// The type an array literal is checked against when `exp` is expected.
@@ -82,6 +82,24 @@ impl FnCx<'_, '_> {
             let ty = self.cx.ty.array(e);
             return self.mk(H::ArrayLit(vec![]), ty, span);
         }
+        let expected = (raw_elem, tuple_shape, first_hint);
+        if exp_elem.is_none() {
+            if let Some(h) = self.differing_objects(elems, exp, expected, span) {
+                return h;
+            }
+        }
+        self.array_lit_typed(elems, expected, span)
+    }
+
+    /// An array literal without spreads, that isn't empty, against the element type expected (in
+    /// part), the tuple it says each element is, and the type it gives the first one.
+    pub(super) fn array_lit_typed(
+        &mut self,
+        elems: &[ast::Expr],
+        (raw_elem, tuple_shape, first_hint): (Option<TyId>, Option<TyId>, Option<TyId>),
+        span: Span,
+    ) -> hir::Expr {
+        let exp_elem = raw_elem.filter(|t| !self.cx.ty.has_error(*t));
         let mut out: Vec<Option<hir::Expr>> = elems.iter().map(|_| None).collect();
         let elem = match exp_elem {
             Some(e) => e,
@@ -89,17 +107,26 @@ impl FnCx<'_, '_> {
                 if let Some(t) = self.all_nothings_ty(elems) {
                     return self.nothings_array(elems, t, span);
                 }
+                // `["ltr" as const, "rtl" as const]` as a `("ltr" | "rtl")[]` (`kept_elems`).
+                if let Some(t) = self.kept_elems(elems, &mut out, span) {
+                    return self.kept_array(elems, out, t, span);
+                }
                 let first = first_typed_elem(elems);
                 // A literal that the expected element type still being inferred has as a member
                 // of its own (`[false]` for `(T | false)[]`) is that member, so it fixes no type
                 // parameter, as in TypeScript.
                 let member = raw_elem.and_then(|r| self.literal_member(r, &elems[first]));
-                let h = self.expr(&elems[first], member.or(first_hint), Want::Move);
+                let h = match out[first].take() {
+                    Some(h) => h,
+                    None => self.expr(&elems[first], member.or(first_hint), Want::Move),
+                };
                 // `[c.kind, "x"]` is a `string[]`: literal types widen for inference.
                 let t = match member {
                     Some(m) if h.ty == m => m,
                     _ => self.cx.widened(h.ty),
                 };
+                // What the others take their type from (`number_reads`).
+                self.f32_beside.extend(self.f32_places(&h));
                 out[first] = Some(h);
                 // `[1, null]` is a `(number | null)[]`.
                 self.with_literal_nothings(elems, t)
@@ -107,7 +134,10 @@ impl FnCx<'_, '_> {
         };
         // `[x, y]` with `x: A` (narrowed) and `y: A | null`: an `(A | null)[]`, as in TS.
         let elem = match exp_elem {
-            None => self.nullable_elem(elems, &mut out, elem),
+            None => {
+                let elem = self.number_beside_f32(elems, &mut out, elem, span);
+                self.nullable_elem(elems, &mut out, elem)
+            }
             Some(_) => elem,
         };
         let elem = match exp_elem {
@@ -150,6 +180,7 @@ impl FnCx<'_, '_> {
         // code), none of which a literal has. The editor's analysis takes the general path.
         let literals = matches!(self.cx.ty.kind(elem), TyKind::Int(_) | TyKind::Float(_))
             && !self.cx.recording();
+        self.note_kept_expected(elems, elem, span);
         let mut hs = vec![];
         for (i, e) in elems.iter().enumerate() {
             let h = match out[i].take() {
@@ -280,7 +311,11 @@ impl FnCx<'_, '_> {
                 let h = self.object_lit(props, None, span);
                 return self.coerce(h, d);
             }
-            Ok(m) => m.or(exp),
+            Ok(Some(m)) => Some(m),
+            Ok(None) => {
+                self.note_union_context(props, exp);
+                exp
+            }
             Err(()) => return self.error_expr(span),
         };
         if let Some(target) = self.literal_iface(exp) {
@@ -342,7 +377,7 @@ impl FnCx<'_, '_> {
         if self.reserved_keys(props) {
             return self.error_expr(span);
         }
-        if super::record_literal::has_computed_entry(props) || self.spreads_record(props) {
+        if super::record_literal::has_computed_entry(props) || self.spreads_record(props, exp) {
             // `{ [k]: v }` with a key known only at run time, or `{ ...r }` of a record:
             // TypeScript's type has a string index signature (`{ [x: string]: V }`), which is a
             // `Record<string, V>`.
@@ -365,6 +400,7 @@ impl FnCx<'_, '_> {
         let dynamic = self.hint(exp).is_some_and(|t| self.cx.dynamic(t).is_some());
         for (name, value) in &ps {
             let h = self.prop_value_site(name, *value, dynamic, (fields.len(), &mut ms));
+            let h = if dynamic { h } else { self.held_to_first(h) };
             fields.push((name.name.clone(), h.ty));
             hs.push(h);
         }
@@ -380,17 +416,22 @@ impl FnCx<'_, '_> {
             type_args,
             fields: hs,
             converted: hir::Conversion::No,
+            spread: None,
         };
         self.mk(kind, ty, span)
     }
 
     /// Does an object literal with `props` spread a record (`{ ...r, a: 1 }`)?
-    fn spreads_record(&mut self, props: &[ast::ObjectProp]) -> bool {
+    fn spreads_record(&mut self, props: &[ast::ObjectProp], exp: Option<TyId>) -> bool {
+        let dynamic = self.hint(exp).is_some_and(|t| self.cx.dynamic(t).is_some());
         props.iter().any(|p| match p {
             // An `any` (or `object`) spread too: its keys are known only at run time.
-            ast::ObjectProp::Spread(e) => self
-                .trial_type(e)
-                .is_some_and(|t| self.record_args(t).is_some() || self.spreads_dynamic(t)),
+            ast::ObjectProp::Spread(e) => self.trial_type(e).is_some_and(|t| {
+                // An overloaded function's result, where no `any` is expected (`held_to_first`).
+                let held = self.cx.ty.overload_first(t).filter(|_| !dynamic);
+                let t = held.unwrap_or(t);
+                self.record_args(t).is_some() || self.spreads_dynamic(t)
+            }),
             _ => false,
         })
     }
@@ -640,6 +681,7 @@ impl FnCx<'_, '_> {
             type_args,
             fields: hs,
             converted: hir::Conversion::No,
+            spread: None,
         };
         self.mk(kind, ty, span)
     }
@@ -700,7 +742,10 @@ impl FnCx<'_, '_> {
             let kind = self.cx.adt(d).map_or(AdtKind::Struct, |a| a.kind);
             let watched = crate::anon::absent_is_null(&self.cx.ty, kind, &fields[i]);
             // Stored into the field's site (`throws::fn_flows`).
-            let site = self.cx.decl_site(fields[i].span, fields[i].declared);
+            let site = (self.cx.decl_site(fields[i].span, fields[i].declared)).or_else(|| {
+                let object = self.cx.fn_sites.target?;
+                self.cx.object_field_range(object, &pname.name)
+            });
             let h = self.stored_into(site, |s| {
                 s.field_value(pname, *value, Some(expected), watched)
             });

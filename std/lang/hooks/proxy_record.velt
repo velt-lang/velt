@@ -1,0 +1,355 @@
+// velt/lang/hooks (internal): operations on a `Record<string, V>` that may be a view of a proxy
+// (velt_vir lower/record_view.rs), in a program whose proxies' traps may throw (#5424). The
+// compiler calls these where the program's own code writes the operation
+// (velt_sema `proxy_record_errors.rs`): what a trap throws leaves them, to the program's `catch`,
+// where std's `Record` methods, which throw nothing, would end the process. Any other record
+// takes the `Record` method. A keyed read or write with a string key runs the proxy's method at
+// the operation itself instead (velt_vir `record_routed.rs`).
+
+import { Proxy, Reflect } from "velt/lang/proxy";
+import {
+  PROXY_DELETE,
+  PROXY_GET,
+  PROXY_GET_OWN_PROPERTY_DESCRIPTOR,
+  PROXY_HAS,
+  PROXY_HAS_OWN,
+  PROXY_KEYS,
+  PROXY_OWN_KEYS,
+  PROXY_SET,
+  RECORD_ACCESSOR,
+  RECORD_DELETE_KEYED,
+  RECORD_DESCRIPTOR,
+  RECORD_ENTRIES,
+  RECORD_EXTEND,
+  RECORD_GET_KEYED,
+  RECORD_HAS,
+  RECORD_HAS_KEYED,
+  RECORD_IN_KEYED,
+  RECORD_JSON,
+  RECORD_JSON_AT,
+  RECORD_JSON_KEYS,
+  RECORD_OWN_KEYS,
+  RECORD_OWN_SYMBOLS,
+  RECORD_PUT_SYM,
+  RECORD_SET,
+  RECORD_SET_KEYED,
+  RECORD_VALUES,
+} from "velt/lang/hooks/keys";
+import { anyEntriesProxy } from "velt/lang/hooks/proxy";
+import { proxyJsonKeys, proxyToJSON } from "velt/lang/hooks/proxy_json";
+import { deleteOrThrow } from "velt/lang/hooks/proxy_delete";
+import { recordViewIs, recordViewProxy, share } from "velt/lang/intrinsics";
+import { cold } from "velt/lang/intrinsics/decorators";
+import type { Owned } from "velt/lang/intrinsics/modes";
+import { RecordDescriptor } from "velt/lang/record/reflect";
+
+extend<V> Record<string, V> {
+  /**
+   * The keys `JSON.stringify` writes for this view, in the order its source lists them: of a
+   * proxy, after Node's read of a `toJSON`, those of the key list of `JSON.stringify(value, keys)`,
+   * else what its traps give. A trap's error leaves these methods: the writers keep it
+   * (velt/encoding/json/generate/entries).
+   */
+  [RECORD_JSON_KEYS](): string[] {
+    const o: any = this;
+    if (o instanceof Proxy) {
+      proxyToJSON(o, this);
+      return proxyJsonKeys(o);
+    }
+    return Object.keys(o);
+  }
+
+  /** The value at `k`, one of those keys, read when it is written. */
+  [RECORD_JSON_AT](k: string): any {
+    const o: any = this;
+    return o instanceof Proxy ? o[PROXY_GET](k, this) : o[k];
+  }
+
+  /** This view as a plain record in that order, for a replacer's walk. */
+  [RECORD_JSON](): Record<string, V> {
+    const out = new Record<string, V>();
+    for (const k of this[RECORD_JSON_KEYS]()) {
+      const v = this[RECORD_JSON_AT](k);
+      if (v !== undefined) {
+        out[RECORD_SET](k, v as V);
+      }
+    }
+    out.unordered = false;
+    return out;
+  }
+}
+
+/** Whether `r` is a view of a proxy. */
+function ofProxy<V>(r: Record<string, V>): bool {
+  return recordViewIs(r) && recordViewProxy(r);
+}
+
+/** `Object.values(r)`. */
+export function recordValuesProxy<V>(r: Record<string, V>): V[] {
+  if (!ofProxy(r)) {
+    return r[RECORD_VALUES]();
+  }
+  const out: V[] = [];
+  for (const [_, v] of anyEntriesProxy(r)) {
+    out.push(v as V);
+  }
+  return out;
+}
+
+/** `Object.entries(r)`. */
+export function recordEntriesProxy<V>(r: Record<string, V>): [string, V][] {
+  if (!ofProxy(r)) {
+    return r[RECORD_ENTRIES]();
+  }
+  const out: [string, V][] = [];
+  for (const [k, v] of anyEntriesProxy(r)) {
+    out.push([k, v as V]);
+  }
+  return out;
+}
+
+/**
+ * `Object.assign(into, from)` of two records: each own enumerable key of `from`, strings and
+ * symbols, read and written in turn, as in Node.
+ */
+export function recordAssignProxy<V>(into: Record<string, V>, from: Record<string, V>): void {
+  if (!ofProxy(into) && !ofProxy(from)) {
+    into[RECORD_EXTEND](from);
+    return;
+  }
+  const dst: any = into;
+  const src: any = from;
+  for (const k of Reflect.ownKeys(src)) {
+    if (enumerable(src, k)) {
+      const v = Reflect.get(src, k);
+      if (dst instanceof Proxy) {
+        if (!dst[PROXY_SET](k, v, into)) {
+          panic(`TypeError: ${setRefused(k)}`);
+        }
+      } else {
+        putPlain(into, k, v as V);
+      }
+    }
+  }
+}
+
+/** `recordAssignProxy` where a `catch` takes a `TypeError` (velt_vir `fault_variants.rs`). */
+export function recordAssignProxyOrThrow<V>(
+  into: Record<string, V>,
+  from: Record<string, V>,
+): void {
+  const dst: any = into;
+  if (!(dst instanceof Proxy)) {
+    recordAssignProxy(into, from);
+    return;
+  }
+  const src: any = from;
+  for (const k of Reflect.ownKeys(src)) {
+    if (enumerable(src, k) && !dst[PROXY_SET](k, Reflect.get(src, k), into)) {
+      throw new TypeError(setRefused(k));
+    }
+  }
+}
+
+/** Whether the own key `k` of `src` is enumerable (one `getOwnPropertyDescriptor` trap). */
+function enumerable(src: any, k: string | symbol): bool {
+  const d = Reflect.getOwnPropertyDescriptor(src, k);
+  return d !== undefined && d.enumerable === true;
+}
+
+/** `into[k] = v` of a record that is no view of a proxy. */
+function putPlain<V>(into: Record<string, V>, k: string | symbol, v: V): void {
+  if (typeof k === "symbol") {
+    into[RECORD_PUT_SYM](k as symbol, v);
+  } else {
+    into[RECORD_SET](k as string, v);
+  }
+}
+
+/** The message of Node's `TypeError` for a write the `set` trap refused. */
+function setRefused(k: string | symbol): string {
+  return `'set' on proxy: trap returned falsish for property '${String(k)}'`;
+}
+
+/**
+ * What `{ ...r }` copies: `r`, or for a view of a proxy a plain record of the entries its traps
+ * give (the literal it is spread into is new, so when each is written shows nowhere).
+ */
+export function recordSpreadProxy<V>(r: Owned<Record<string, V>>): Record<string, V> {
+  if (!ofProxy(r)) {
+    return r;
+  }
+  const out: Record<string, V> = {};
+  recordAssignProxy(out, r);
+  return out;
+}
+
+/**
+ * The step of a `for...in` loop over the list `keys` of a record's keys, of which it has reached
+ * `i` (std/prelude/record_walk.velt): how many it has reached with the next one the record still
+ * has, or 0 at the end.
+ */
+export function recordKeyStepProxy<V>(
+  r: Record<string, V>,
+  keys: string[] | null,
+  i: usize,
+): usize {
+  if (keys == null) {
+    return 0;
+  }
+  const o: any = ofProxy(r) ? r : null;
+  while (i < keys.length) {
+    const k = keys[i];
+    i++;
+    if (o instanceof Proxy ? o[PROXY_HAS_OWN](k) : r[RECORD_HAS](k)) {
+      return i;
+    }
+  }
+  return 0;
+}
+
+/** `r[k]` with a `string | symbol` key. */
+export function recordGetKeyProxy<V>(r: Record<string, V>, k: string | symbol): V | undefined {
+  if (ofProxy(r) && r[RECORD_ACCESSOR](k) == null) {
+    const o: any = r;
+    if (o instanceof Proxy) {
+      return o[PROXY_GET](k, r) as (V | undefined);
+    }
+  }
+  return r[RECORD_GET_KEYED](k);
+}
+
+/** `r[k] = v` with a `string | symbol` key. */
+export function recordSetKeyProxy<V>(r: Record<string, V>, k: string | symbol, v: Owned<V>): void {
+  if (ofProxy(r) && r[RECORD_ACCESSOR](k) == null) {
+    const o: any = r;
+    if (o instanceof Proxy) {
+      if (!o[PROXY_SET](k, v, r)) {
+        panic(`TypeError: ${setRefused(k)}`);
+      }
+      return;
+    }
+  }
+  r[RECORD_SET_KEYED](k, v);
+}
+
+/** `recordSetKeyProxy` where a `catch` takes a `TypeError` (see `recordAssignProxyOrThrow`). */
+export function recordSetKeyProxyOrThrow<V>(
+  r: Record<string, V>,
+  k: string | symbol,
+  v: Owned<V>,
+): void {
+  if (ofProxy(r) && r[RECORD_ACCESSOR](k) == null) {
+    const o: any = r;
+    if (o instanceof Proxy) {
+      if (!o[PROXY_SET](k, v, r)) {
+        throw new TypeError(setRefused(k));
+      }
+      return;
+    }
+  }
+  r[RECORD_SET_KEYED](k, v);
+}
+
+/**
+ * `r[k] = v` in a program whose `set` trap may refuse it (velt_vir `record_routed.rs`). The test for
+ * a view is here, and what a view does out of line, so that the write adds little to the function
+ * it is in, which stays small enough to be inlined.
+ */
+export function recordSetRefusable<V>(r: Record<string, V>, k: string, v: Owned<V>): void {
+  if (recordViewIs(r)) {
+    viewSetRefusable(share(r), k, v);
+  } else {
+    r[RECORD_SET](k, v);
+  }
+}
+
+@cold
+function viewSetRefusable<V>(r: Record<string, V>, k: string, v: Owned<V>): void {
+  if (recordViewProxy(r)) {
+    const o: any = r;
+    if (o instanceof Proxy && !o[PROXY_SET](k, v, o)) {
+      throw new TypeError(setRefused(k));
+    }
+    return;
+  }
+  r[RECORD_SET](k, v);
+}
+
+/** `delete r[k]` with a `string | symbol` key. */
+export function recordDeleteKeyProxy<V>(r: Record<string, V>, k: string | symbol): bool {
+  if (ofProxy(r) && r[RECORD_ACCESSOR](k) == null) {
+    const o: any = r;
+    if (o instanceof Proxy) {
+      return o[PROXY_DELETE](k);
+    }
+  }
+  return r[RECORD_DELETE_KEYED](k);
+}
+
+/** `recordDeleteKeyProxy` where a `catch` takes a `TypeError` (see `recordAssignProxyOrThrow`). */
+export function recordDeleteKeyProxyOrThrow<V>(r: Record<string, V>, k: string | symbol): bool {
+  if (ofProxy(r) && r[RECORD_ACCESSOR](k) == null) {
+    const o: any = r;
+    if (o instanceof Proxy) {
+      deleteOrThrow(o, k);
+      return true;
+    }
+  }
+  return r[RECORD_DELETE_KEYED](k);
+}
+
+/** `Object.hasOwn(r, k)` with a `string | symbol` key. */
+export function recordHasKeyProxy<V>(r: Record<string, V>, k: string | symbol): bool {
+  if (ofProxy(r) && r[RECORD_ACCESSOR](k) == null) {
+    const o: any = r;
+    if (o instanceof Proxy) {
+      return o[PROXY_HAS_OWN](k);
+    }
+  }
+  return r[RECORD_HAS_KEYED](k);
+}
+
+/** `k in r` with a `string | symbol` key. */
+export function recordInKeyProxy<V>(k: string | symbol, r: Record<string, V>): bool {
+  if (ofProxy(r) && r[RECORD_ACCESSOR](k) == null) {
+    const o: any = r;
+    if (o instanceof Proxy) {
+      return o[PROXY_HAS](k);
+    }
+  }
+  return r[RECORD_IN_KEYED](k);
+}
+
+/** `Reflect.ownKeys(r)`. */
+export function recordOwnKeysProxy<V>(r: Record<string, V>): (string | symbol)[] {
+  const o: any = r;
+  return o instanceof Proxy ? o[PROXY_OWN_KEYS]() : r[RECORD_OWN_KEYS]();
+}
+
+/** `Object.getOwnPropertySymbols(r)`. */
+export function recordOwnSymbolsProxy<V>(r: Record<string, V>): symbol[] {
+  const o: any = r;
+  if (!(o instanceof Proxy)) {
+    return r[RECORD_OWN_SYMBOLS]();
+  }
+  const out: symbol[] = [];
+  for (const k of o[PROXY_OWN_KEYS]()) {
+    if (typeof k === "symbol") {
+      out.push(k as symbol);
+    }
+  }
+  return out;
+}
+
+/** `Object.getOwnPropertyDescriptor(r, k)`. */
+export function recordDescriptorProxy<V>(
+  r: Record<string, V>,
+  k: string | symbol,
+): RecordDescriptor | undefined {
+  const o: any = r;
+  if (o instanceof Proxy) {
+    return o[PROXY_GET_OWN_PROPERTY_DESCRIPTOR](k);
+  }
+  return r[RECORD_DESCRIPTOR](k);
+}

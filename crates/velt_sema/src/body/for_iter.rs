@@ -216,9 +216,11 @@ impl FnCx<'_, '_> {
 
     /// Does iterator type `t` (an `Iterator<T>` when `iface` is `"Iterator"`) produce promises?
     fn yields_promises(&mut self, t: TyId, iface: &str) -> bool {
-        self.iface_args(t, iface)
-            .and_then(|a| a.first().copied())
-            .is_some_and(|v| matches!(self.cx.ty.kind(v), TyKind::Promise(..)))
+        let Some(v) = (self.iface_args(t, iface)).and_then(|a| a.first().copied()) else {
+            return false;
+        };
+        matches!(self.cx.ty.kind(v), TyKind::Promise(..))
+            || self.awaited_union(v, Span::DUMMY).is_some()
     }
 
     /// A direct call of a (sync) generator function or method (`gen(a)`, `obj.items()`, or a
@@ -379,10 +381,11 @@ impl FnCx<'_, '_> {
         self.pop_scope();
     }
 
-    /// Under `for await` over a sync source, `await value` when it is a promise.
+    /// Under `for await` over a sync source, `await value` when it is a promise, or may be one.
     fn await_each(&mut self, value: hir::Expr, p: &ForOfParts<'_>) -> hir::Expr {
         match self.cx.ty.kind(value.ty).clone() {
             TyKind::Promise(t, _) if p.await_each => self.await_hir(value, t),
+            _ if p.await_each => self.await_maybe_promise(value),
             _ => value,
         }
     }
@@ -431,8 +434,9 @@ impl FnCx<'_, '_> {
         Self::try_finally(lp, fin, at)
     }
 
-    /// `try { lp } finally { if (GeneratorReturn(g) == RETURNED) return; }`: the loop of a sync
-    /// `yield*` closes its generator itself. Where a `return` in the delegate's `finally` ended
+    /// `try { lp } finally { if (GeneratorClosing()) { if (GeneratorReturn(g) == RETURNED) return; } }`:
+    /// the loop of a sync `yield*` closes its generator itself, where its own is closed and not
+    /// only dropped: `g` may be held elsewhere, and goes on after a drop. Where a `return` in the delegate's `finally` ended
     /// that close (which only a close of this generator at the `yield*` can run: a delegate that
     /// ran out or threw is done), this generator's close returns there too, so `return(v)`
     /// through `any` gives `undefined`, as JavaScript's `yield*` passes on the delegate's result.
@@ -446,7 +450,17 @@ impl FnCx<'_, '_> {
             rhs: Box::new(one),
         };
         let returned = self.mk(kind, self.cx.ty.bool_, at);
-        let fin = self.return_if(returned, at);
+        let close = self.return_if(returned, at);
+        let kind = S::If {
+            cond: self.intrinsic_hir(Intrinsic::GeneratorClosing, vec![], self.cx.ty.bool_, at),
+            then: hir::Block {
+                stmts: vec![close],
+                value: None,
+                span: at,
+            },
+            els: None,
+        };
+        let fin = hir::Stmt { kind, span: at };
         self.cx.delegate_closes.insert(lp.span, false);
         Self::try_finally(lp, fin, at)
     }

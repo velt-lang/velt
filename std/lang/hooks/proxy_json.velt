@@ -1,0 +1,127 @@
+// velt/lang/hooks (internal): what `JSON.stringify` writes for a proxy held as `any` (std/encoding/
+// json/any.velt calls it, in a program that makes one). Each member is read when it is written,
+// in Node's order: `toJSON`, then for an array target `length` and each element, else the keys
+// (`ownKeys`, and whether each is enumerable, `getOwnPropertyDescriptor`) and their values. An
+// error a trap throws is kept, and nothing is read after it (velt/lang/hooks/json_fault).
+
+import { Proxy } from "velt/lang/proxy";
+import { PROXY_GET, PROXY_IS_ARRAY, PROXY_KEYS } from "velt/lang/hooks/keys";
+import { appendJsonString } from "velt/encoding/json/append";
+import { enter, jsonPresent, writeJsonAny } from "velt/encoding/json/any";
+import { jsonKeyListPause, jsonKeyListResume, jsonKeysListed } from "velt/encoding/json/key_list";
+import { jsonFaulted, jsonThrew } from "velt/lang/hooks/json_fault";
+import { stdUsed } from "velt/lang/intrinsics";
+import { endVisit } from "velt/reflect";
+import { StringBuilder } from "velt/text/string_builder";
+
+/** Node's read of a proxy's `toJSON` (`self`: the proxy, the traps' receiver). */
+export function proxyToJSON(p: Proxy, self: any): void {
+  const toJSON = p[PROXY_GET]("toJSON", self);
+  if (typeof toJSON === "function") {
+    panic(
+      "TypeError: `JSON.stringify` of a proxy whose `toJSON` is a function is not supported yet (#823)",
+    );
+  }
+}
+
+/** Appends the proxy `v` to `w`; false, with nothing written, for another value. */
+export function jsonWriteProxy(w: StringBuilder, v: any): bool {
+  if (!(v instanceof Proxy)) {
+    return false;
+  }
+  const self: any = v;
+  if (enter(w, self)) {
+    // The traps are the program's code, which runs without the key list.
+    try {
+      if (readsAsArray(v, self)) {
+        writeElements(w, v, self);
+      } else {
+        writeMembers(w, v, self);
+      }
+    } catch (e) {
+      jsonThrew(e);
+    }
+    endVisit();
+  }
+  return true;
+}
+
+function writeElements(w: StringBuilder, p: Proxy, self: any): void {
+  const len = readMember(p, "length", self);
+  const n = typeof len === "number" ? (len as number) : 0;
+  w.append("[");
+  for (let i = 0; i < n && !jsonFaulted(); i++) {
+    if (i > 0) {
+      w.append(",");
+    }
+    writeJsonAny(w, readMember(p, `${i}`, self), `${i}`);
+  }
+  w.append("]");
+}
+
+function writeMembers(w: StringBuilder, p: Proxy, self: any): void {
+  w.append("{");
+  let first = true;
+  for (const k of proxyJsonKeys(p)) {
+    if (jsonFaulted()) {
+      break;
+    }
+    const x = readMember(p, k, self);
+    if (!jsonPresent(x)) {
+      continue;
+    }
+    if (!first) {
+      w.append(",");
+    }
+    first = false;
+    appendJsonString(w, k);
+    w.append(":");
+    writeJsonAny(w, x, k);
+  }
+  w.append("}");
+}
+
+// The reads below run the program's traps with the key list of `JSON.stringify(value, keys)` put
+// aside. Each calls the proxy itself, not a function given to one generic helper: std is checked
+// before the program by units, where a helper's error type would stay what std's own code throws.
+
+/** Node's read of `toJSON`, then whether `p` is written as an array. */
+function readsAsArray(p: Proxy, self: any): boolean {
+  if (!stdUsed("jsonKeyList")) {
+    proxyToJSON(p, self);
+    return p[PROXY_IS_ARRAY]();
+  }
+  const list = jsonKeyListPause();
+  try {
+    proxyToJSON(p, self);
+    return p[PROXY_IS_ARRAY]();
+  } finally {
+    jsonKeyListResume(list);
+  }
+}
+
+function readMember(p: Proxy, key: string, self: any): any {
+  if (!stdUsed("jsonKeyList")) {
+    return p[PROXY_GET](key, self);
+  }
+  const list = jsonKeyListPause();
+  try {
+    return p[PROXY_GET](key, self);
+  } finally {
+    jsonKeyListResume(list);
+  }
+}
+
+/**
+ * The keys to write: those of the key list where there is one, as in Node, which asks the proxy for
+ * its keys only without one (#6085).
+ */
+export function proxyJsonKeys(p: Proxy): string[] {
+  if (stdUsed("jsonKeyList")) {
+    const listed = jsonKeysListed();
+    if (listed != null) {
+      return listed;
+    }
+  }
+  return p[PROXY_KEYS]();
+}

@@ -2,7 +2,8 @@
 //! types stop growing only find them and leave out the versions of view loops, which are made
 //! once the last pass is done (deferred_versions.rs), with no pass more. The VIR is the VIR of
 //! lowering every pass whole (`VELT_LOWER_WHOLE`), and the view loops are versioned in the last
-//! pass only.
+//! pass only. A pass that has met a type to count, so another follows, builds only the calls of a
+//! body from there on.
 
 mod no_window;
 mod test_dir;
@@ -111,6 +112,105 @@ fn a_program_without_view_loops_is_lowered_as_before() {
         passes(&err).len(),
         passes(&err_whole).len(),
         "{err}\n{err_whole}"
+    );
+    assert!(
+        vir == all_whole,
+        "the VIR differs from lowering every pass whole"
+    );
+}
+
+/// Per pass of the profile, how many functions it built as their calls alone.
+fn calls_alone(stderr: &str) -> Vec<usize> {
+    (stderr.lines())
+        .filter_map(|l| l.strip_suffix(" functions built as their calls alone"))
+        .filter_map(|l| l.rsplit_once(": ")?.1.parse().ok())
+        .collect()
+}
+
+/// A class shared between tasks (counted only after the first pass finds the shares), `async`
+/// functions holding values across a suspension, and a generator.
+const TASKS: &str = r#"
+class Log {
+  lines: string[] = [];
+  add(line: string): void {
+    this.lines.push(line);
+  }
+}
+
+async function step(log: Log, name: string, n: number): Promise<number> {
+  const text = `${name}${n}`;
+  await sleep(0);
+  log.add(text);
+  return n * 2;
+}
+
+function* count(to: number): Generator<number> {
+  for (let i = 0; i < to; i++) {
+    yield i;
+  }
+}
+
+const log = new Log();
+let sum = 0;
+for (const n of count(3)) {
+  const [a, b] = await Promise.all([step(log, "a", n), step(log, "b", n)]);
+  sum += a + b;
+}
+console.log(sum, log.lines.length);
+"#;
+
+#[test]
+fn a_pass_that_another_follows_builds_only_the_calls_of_bodies() {
+    let (vir, err) = lower(TASKS, &[("VELT_LOWER_PROFILE", "1")]);
+    let left = calls_alone(&err);
+    assert!(
+        left.len() >= 2,
+        "expected passes that grow the counted types:\n{err}"
+    );
+    assert!(left[0] > 0, "the first pass built every body:\n{err}");
+    assert_eq!(left.last(), Some(&0), "the program lacks bodies:\n{err}");
+    let whole_env = [("VELT_LOWER_WHOLE", "1"), ("VELT_LOWER_PROFILE", "1")];
+    let (all_whole, err_whole) = lower(TASKS, &whole_env);
+    assert_eq!(calls_alone(&err_whole), vec![0; left.len()], "{err_whole}");
+    assert!(
+        vir == all_whole,
+        "the VIR differs from lowering every pass whole"
+    );
+}
+
+/// Shared classes, so the first pass is not the last, and a tuple parameter whose callee writes
+/// the tuple: that the type is counted is known from the calls of functions already built.
+const TUPLE_PARAM: &str = "
+class D {
+  n = 1;
+}
+class S {
+  p: [number, number] = [1, 2];
+  w(): void {
+    this.p[0] += 10;
+  }
+}
+function r(s: S, p: [number, number]): number {
+  s.w();
+  return p[0];
+}
+const d = new D();
+const e = d;
+e.n++;
+const s = new S();
+console.log(r(s, s.p), d.n);
+";
+
+#[test]
+fn a_tuple_a_callee_writes_is_found_in_a_pass_that_another_follows() {
+    let (vir, err) = lower(TUPLE_PARAM, &[("VELT_LOWER_PROFILE", "1")]);
+    assert!(calls_alone(&err)[0] > 0, "the pass was whole:\n{err}");
+    let whole_env = [("VELT_LOWER_WHOLE", "1"), ("VELT_LOWER_PROFILE", "1")];
+    let (all_whole, err_whole) = lower(TUPLE_PARAM, &whole_env);
+    assert_eq!(
+        passes(&err).len(),
+        passes(&err_whole).len(),
+        "a pass more:\n{err}\n{err_whole}"
     );
     assert!(
         vir == all_whole,
@@ -251,4 +351,46 @@ fn shared_instances_keep_the_fixpoint() {
     );
     let (whole, _) = lower(SHARED_VIEWS, &[("VELT_LOWER_WHOLE", "1")]);
     assert!(vir == whole, "VIR differs from lowering every pass whole");
+}
+
+/// Object types that each name the one before twice double their fields at every step, and the
+/// zero a `null` of one leaves in its payload was written field by field (#5657): fourteen took
+/// a build seconds, twenty never ended. It is one block now.
+#[test]
+fn a_null_of_nested_object_types_is_one_block() {
+    let statements = |levels: usize| {
+        let mut src = "type L0 = { a: string; b: number };\n".to_string();
+        for i in 1..levels {
+            src += &format!("type L{i} = {{ l: L{p}; r: L{p} }};\n", p = i - 1);
+        }
+        src += &format!(
+            "function f(x: L{} | null): number {{\n  return x === null ? 1 : 0;\n}}\nconsole.log(f(null));\n",
+            levels - 1
+        );
+        let (vir, _) = lower(&src, &[]);
+        vir.lines().filter(|l| l.contains(" = ")).count()
+    };
+    let (few, many) = (statements(8), statements(18));
+    assert!(many <= few + 100, "{few} for 8 levels, {many} for 18");
+}
+
+/// The same for types that are small as values, at a depth with a billion mentions: lowering's
+/// walks over a type look at each part once.
+#[test]
+fn thirty_levels_of_function_and_map_types_are_built() {
+    for body in ["(a: L#, b: L#) => L#", "Map<string, [L#, L#]>"] {
+        let mut src = "type L0 = { v: number };\n".to_string();
+        for i in 1..30 {
+            let used = body.replace("L#", &format!("L{}", i - 1));
+            src += &format!("type L{i} = {used};\n");
+        }
+        src += "function id<T>(x: T): T { return x; }
+async function g(): Promise<L29 | null> { return null; }
+const xs: L29[] = [];
+let u: L29 | undefined;
+console.log(xs.map((q) => id(q)).length, id(u) === undefined);
+g().then((r) => console.log(r === null));
+";
+        lower(&src, &[]);
+    }
 }

@@ -2,6 +2,7 @@
 
 use velt_common::{Diagnostic, Span};
 
+use super::scopes::pat_indices;
 use super::state::{join, Flow, Path, UNWRAP, VARIANT};
 use super::Moves;
 use crate::hir::{Arm, Callee, DefId, Expr, ExprKind, LocalId, PassMode, UseMode};
@@ -136,10 +137,12 @@ impl Moves<'_> {
                 *st = join(st.take(), skip);
             }
             ExprKind::Assign { place, value } => {
+                self.target_object(place, st);
                 self.expr(value, st);
                 self.assign_place(place, st);
             }
             ExprKind::CompoundAssign { place, value, .. } => {
+                self.target_object(place, st);
                 self.expr(value, st);
                 if let Some((l, _)) = place_path(place) {
                     self.assigned(l, place.span, st);
@@ -161,16 +164,22 @@ impl Moves<'_> {
             }
             ExprKind::If { cond, then, els } => {
                 self.expr(cond, st);
+                Self::count_branches(1, st);
                 let mut other = st.clone();
                 self.expr(then, st);
                 self.expr(els, &mut other);
                 *st = join(st.take(), other);
             }
             ExprKind::Block(b) => self.block(b, st),
-            ExprKind::AdtLit { fields: xs, .. }
-            | ExprKind::Variant { args: xs, .. }
-            | ExprKind::ArrayLit(xs)
-            | ExprKind::Tuple(xs) => self.operands(xs, st),
+            ExprKind::AdtLit { fields, spread, .. } => {
+                self.operands(fields, st);
+                if let Some(s) = spread {
+                    self.spread_sources(&s.sources, e.span, st);
+                }
+            }
+            ExprKind::Variant { args: xs, .. } | ExprKind::ArrayLit(xs) | ExprKind::Tuple(xs) => {
+                self.operands(xs, st)
+            }
             ExprKind::New { args, .. } => {
                 self.operands(args, st);
                 self.record_throw(st);
@@ -189,23 +198,41 @@ impl Moves<'_> {
 
     /// Operands of one call / construction, evaluated left to right. A place moved as a whole
     /// operand is moved when the call happens, after every operand is evaluated (two-phase),
-    /// so `m.set(k, m.get(k) + 1)` and `P { a: s, n: s.length }` may still read it.
+    /// so `m.set(k, m.get(k) + 1)` and `P { a: s, n: s.length }` may still read it. Lowering has
+    /// taken it by then, so to a `catch` that a later operand throws to, it is moved
+    /// ([`tries`](super::tries), #5762).
     fn operands(&mut self, xs: &[Expr], st: &mut Flow) {
         let mut deferred = vec![];
+        let taken = self.taken.len();
         for (i, x) in xs.iter().enumerate() {
             match moved_place(x) {
                 Some((l, path, span)) => {
                     self.use_path(l, &path, UseMode::Borrow, span, st, false);
+                    if !self.tries.is_empty() {
+                        self.taken.push((self.tries.len(), l, path.clone(), span));
+                    }
                     deferred.push((i, l, path, span));
                 }
                 None => self.expr(x, st),
             }
         }
+        self.taken.truncate(taken);
         for (_, l, path, span) in &deferred {
             self.use_path(*l, path, UseMode::Move, *span, st, false);
         }
         let moved: Vec<_> = deferred.iter().map(|(i, _, _, span)| (*i, *span)).collect();
         self.kept_borrows(xs, &moved, st);
+    }
+
+    /// A spread literal reads the key order of its `sources` once its fields are made, also of
+    /// one whose every field a later key replaces (`{ ...o, a, b }`): no field value reads that
+    /// one. Fields moved out of a source are no matter, the object is still there.
+    fn spread_sources(&mut self, sources: &[LocalId], span: Span, st: &mut Flow) {
+        for l in sources {
+            if (st.as_ref()).is_some_and(|s| s.is_moved(l.0 as usize)) {
+                self.use_path(*l, &[], UseMode::Borrow, span, st, false);
+            }
+        }
     }
 
     /// A read of a place (a projection of a local, or of a temporary).
@@ -222,20 +249,36 @@ impl Moves<'_> {
         }
     }
 
+    fn count_branches(copies: usize, st: &Flow) {
+        let entries = st.as_ref().map_or(0, |s| s.entries());
+        crate::check_work::add_move_branch_state((copies * entries) as u64);
+    }
+
     fn match_arms(&mut self, scrutinee: &Expr, arms: &[Arm], st: &mut Flow) {
         self.expr(scrutinee, st);
+        Self::count_branches(arms.len(), st);
         let start = st.take();
         let mut out = None;
         for arm in arms {
             let mut s = start.clone();
             Self::init_pat(&arm.pat, &mut s);
-            if let Some(g) = &arm.guard {
-                self.expr(g, &mut s);
-            }
-            self.expr(&arm.body, &mut s);
+            self.scope(pat_indices(&arm.pat), &mut s, |m, s| {
+                if let Some(g) = &arm.guard {
+                    m.expr(g, s);
+                }
+                m.expr(&arm.body, s);
+            });
             out = join(out, s);
         }
         *st = out;
+    }
+
+    /// The object an assignment to `place` writes into is the one its variable holds before the
+    /// value runs, which may give the variable another (`t.n = (t = u).n`).
+    fn target_object(&mut self, place: &Expr, st: &mut Flow) {
+        if let Some((l, p)) = place_path(place).filter(|(_, p)| !p.is_empty()) {
+            self.use_path(l, &p[..p.len() - 1], UseMode::Borrow, place.span, st, false);
+        }
     }
 
     /// Writing a place re-initializes it (a field of a wholly moved value is an error).
@@ -293,7 +336,7 @@ impl Moves<'_> {
             // A second escaping closure capturing a variable that one of them assigns.
             if escaping && matches!(c.mode, PassMode::Owned | PassMode::Copy) && self.boxable[i] {
                 let prev = st.as_ref().and_then(|s| s.captured(i));
-                if prev.is_some_and(|(_, _, w)| w || writes(&c)) {
+                if prev.is_some_and(|p| p.writes || writes(&c)) {
                     self.boxed.insert(c.outer);
                 }
             }
@@ -337,8 +380,7 @@ impl Moves<'_> {
                 // run before `holder` leaves its block, and what it wrote is read after (#2833).
                 let holder = holder.filter(|_| !kept(&c) && !w);
                 if let Some(s) = st {
-                    let before = s.captured(i).is_some_and(|(_, _, x)| x);
-                    s.set_captured(i, Some((span, holder.map(|h| h.0 as usize), w || before)));
+                    s.capture(i, span, holder.map(|h| h.0 as usize), w);
                 }
             }
             // A closure that doesn't escape, but makes one that keeps this variable by value (an
@@ -346,8 +388,7 @@ impl Moves<'_> {
             // and by no local.
             if !escaping && kept(&c) {
                 if let Some(s) = st {
-                    let before = s.captured(i).is_some_and(|(_, _, x)| x);
-                    s.set_captured(i, Some((span, None, before)));
+                    s.capture(i, span, None, false);
                 }
             }
         }

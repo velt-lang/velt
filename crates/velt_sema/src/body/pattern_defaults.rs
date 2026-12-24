@@ -62,6 +62,9 @@ impl FnCx<'_, '_> {
                     // A tuple always has its elements: the defaults never apply.
                     return self.tuple_decl(kind, pattern, tmp, out);
                 }
+                if self.temp_ty(&tmp).is_some_and(|t| self.is_regexp_match(t)) {
+                    return self.match_decls(kind, elems, rest.as_ref(), &tmp, out);
+                }
                 let tmp = self.collected_temp(tmp, rest.is_none().then_some(elems.len()), out);
                 let undefined_elems = self.temp_ty(&tmp).is_some_and(|t| {
                     let elem = match self.cx.ty.kind(t) {
@@ -143,6 +146,38 @@ impl FnCx<'_, '_> {
         }
     }
 
+    /// `kind [, a, b = d] = tmp;` of a regular expression's match: each group read as `tmp[k]`, a
+    /// default where it did not take part (`regexp_match_reads.rs`).
+    fn match_decls(
+        &mut self,
+        kind: VarKind,
+        elems: &[Pattern],
+        rest: Option<&ast::Ident>,
+        tmp: &Expr,
+        out: &mut Vec<hir::Stmt>,
+    ) {
+        for (k, sub) in elems.iter().enumerate() {
+            match &sub.kind {
+                P::Wildcard => {}
+                // `m.at(k) ?? d`: `m[k]` is "" for a group that did not take part.
+                P::Default { pattern, value } => {
+                    let at = member(tmp, ident("at", sub.span));
+                    let group = call(at, vec![int(k, sub.span)]);
+                    let v = nullish(group, (**value).clone());
+                    self.decl_with_defaults(kind, pattern, v, out);
+                }
+                _ => self.decl_with_defaults(kind, sub, index(tmp, k), out),
+            }
+        }
+        if let Some(r) = rest {
+            self.cx.err(
+                "`...rest` of a regular expression's match is not supported yet",
+                r.span,
+            );
+            self.declare_tail(kind, r, None, out);
+        }
+    }
+
     /// `kind { k1: p1, k2 = d, ...rest } = tmp;` key by key, each binding declared from
     /// `tmp.k` (with its default), then the rest. `tmp` is a variable or a path of fields: the
     /// hidden temporary of a pattern with defaults or a rest, or the value a method pattern
@@ -156,7 +191,10 @@ impl FnCx<'_, '_> {
         out: &mut Vec<hir::Stmt>,
     ) {
         for (key, sub) in fields {
-            let field = member(tmp, key.clone());
+            // At the key, not at the whole pattern: what a method read here throws is kept by the
+            // position of its function value (`throws::fn_flows`), one for each binding (#6082).
+            let mut field = member(tmp, key.clone());
+            field.span = key.span;
             let (sub, value) = match self.split_default(sub, tmp, key) {
                 Some((inner, Applies::WhenNothing(d))) => (inner, nullish(field, d)),
                 Some((inner, Applies::WhenAbsent(d))) => {
@@ -166,6 +204,9 @@ impl FnCx<'_, '_> {
                     inner,
                     cond_expr(is_undefined(&field), as_any(d), field.clone()),
                 ),
+                Some((inner, Applies::UnlessPresent(d))) => {
+                    (inner, cond_expr(is_undefined(&field), d, field.clone()))
+                }
                 Some((inner, Applies::Always(d))) => (inner, d),
                 Some((inner, Applies::Never)) => (inner, field),
                 None => (sub, field),
@@ -274,7 +315,17 @@ impl FnCx<'_, '_> {
             },
             // A `Record` (or index signature) key reads `V | undefined`.
             None if self.record_args(ty).is_some() => Applies::WhenNothing(default()),
-            None => Applies::Never,
+            // A field read through a getter slot (`P & { a?: T }`, a bound's or an interface's).
+            None => match self.iface_field_of(ty, &key.name).map(|f| f.ty) {
+                Some(t) if t == self.cx.ty.unit => Applies::Always(default()),
+                Some(t) if self.cx.dynamic(t).is_some() => Applies::WhenUndefined(default()),
+                Some(t) => match self.cx.ty.nothing_of(t) {
+                    Some(hir::Nothing::Undefined) => Applies::WhenNothing(default()),
+                    Some(hir::Nothing::Both) => Applies::UnlessPresent(default()),
+                    _ => Applies::Never,
+                },
+                None => Applies::Never,
+            },
         };
         Some((pattern, applies))
     }
@@ -471,6 +522,8 @@ enum Applies {
     WhenAbsent(Expr),
     /// When the `any` field holds `undefined`: `field === undefined ? default : field`.
     WhenUndefined(Expr),
+    /// When a `T | null | undefined` field is `undefined`: `field === undefined ? default : field`.
+    UnlessPresent(Expr),
     /// Always: the field is `void`, `undefined` every time.
     Always(Expr),
 }

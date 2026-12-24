@@ -27,6 +27,10 @@ impl FnCx<'_, '_> {
             Ok(h) => return h,
             Err(recv) => recv,
         };
+        // A `Record` method the compiler calls (std's symbols name it): a proxy's traps' errors.
+        if prop.name.starts_with('\u{FFFF}') {
+            self.record_trap_src(recv.ty, &prop.name, span);
+        }
         // `xs.reduce(f)` without an initial value: TypeScript's other overload, std's
         // `[ARRAY_REDUCE_FIRST]` (array_nested.velt), and the same for `reduceRight`.
         let first = match prop.name.as_str() {
@@ -114,6 +118,10 @@ impl FnCx<'_, '_> {
         self.literal_use_number(&recv);
         // `s.replace(/a/g, "b")`: std/regex's method for a regex argument (`regex_args`).
         if recv.ty == self.cx.ty.str_ {
+            // `s.replace(p, …)` with a `p` that may be a string or a `RegExp` at run time.
+            if self.any_pattern(prop, args) {
+                return self.any_pattern_call(recv, prop, args, span);
+            }
             // `s.replace("a", (m, offset) => …)`: a function as the replacement of a string
             // pattern is std's hook too, called with the same arguments.
             let regex = self.regex_string_call(prop, args);
@@ -236,6 +244,16 @@ impl FnCx<'_, '_> {
             self.check_args_loose(args);
             return self.error_expr(span);
         }
+        let recv = match list_text && writes_list && !getter {
+            true => match self.primitive_list_text(recv, args.first()) {
+                Ok(text) => return text,
+                Err(recv) => recv,
+            },
+            false => recv,
+        };
+        if writes_list {
+            self.note_primitive_elements(recv.ty);
+        }
         if writes_list && self.list_meets_symbol(recv.ty, 0) {
             // A symbol's `ToString` throws Node's `TypeError` (js_list.rs), which lowering throws
             // to a `catch` here that takes one, as for a call through `any` (#4376).
@@ -262,6 +280,10 @@ impl FnCx<'_, '_> {
         // (#3061). The twin is the same array for lowering.
         let mut recv = recv;
         recv.ty = self.cx.ty.mutable_twin(recv.ty);
+        let recv = match self.flat_of_tuples(recv, prop, args, span) {
+            Ok(h) => return h,
+            Err(recv) => recv,
+        };
         let Some(r) = self.resolve_method(recv.ty, &prop.name) else {
             // A method of an interface every member of a union extends.
             // `xs.slice(1)` on a `number[] | string[]` (#5142).
@@ -479,6 +501,7 @@ impl FnCx<'_, '_> {
         let outer = std::mem::replace(&mut self.cx.fn_sites.push, stored);
         let mark = self.undefined_args.len();
         self.guard_async_defaults = self.async_fn(def);
+        self.f32_receiver = self.f32_places(&recv);
         let mut ck = self.check_call(&c, slots, args, exp, span);
         if self.cx.fn_info(def).this.is_some() {
             self.note_left_out((def, false), args, span, mark);

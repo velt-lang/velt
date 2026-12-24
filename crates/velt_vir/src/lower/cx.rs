@@ -5,11 +5,13 @@ use super::*;
 
 /// Program-level lowering state.
 pub(super) struct Cx<'h> {
-    pub(super) hir: &'h hir::Program,
+    pub(super) hir: Whole<'h>,
     /// The prelude's `Proxy` class type, once looked up (proxy_throws.rs).
     pub(super) prelude_proxy: Option<Option<TyId>>,
     /// The prelude's `Proxy.__view` (any_view.rs), once looked up.
     pub(super) view_fn: Option<Option<DefId>>,
+    /// The conversion function per function type (any_generic_fn.rs), once looked up.
+    pub(super) fn_views: Option<rustc_hash::FxHashMap<TyId, DefId>>,
     /// The roots of the class hierarchies whose dispose hooks may keep `this`
     /// (`type_kinds::keeping_roots`), found on first use.
     pub(super) keeps_roots: std::cell::OnceCell<rustc_hash::FxHashSet<velt_sema::hir::DefId>>,
@@ -33,6 +35,8 @@ pub(super) struct Cx<'h> {
     /// The generic unions a method called through `any` by name returns, built on first use
     /// (any_generator.rs `generic_union_boxed`).
     pub(super) any_call_unions: std::cell::OnceCell<FxHashSet<DefId>>,
+    /// Does a function of the program take kept `never` arguments (never_args.rs)?
+    pub(super) never_taken: std::cell::OnceCell<bool>,
     /// Report each use of a captured variable's cell to the debug runtime (`cell_checks`).
     pub(super) cell_checks: bool,
     /// Lower std's allocator hooks with the first allocator call of each kind (`heap_hooks`).
@@ -83,6 +87,11 @@ pub(super) struct Cx<'h> {
     /// This pass only finds the counted types (`lower_program`): functions leave out the work
     /// that finds none, the versions of their view loops (view_unswitch/mod.rs).
     pub(super) facts_only: bool,
+    /// The pass may leave out what only the program needs once it can't be the last
+    /// ([`Cx::sketches`]).
+    pub(super) may_sketch: bool,
+    /// The functions built as their calls alone since then (`VELT_LOWER_PROFILE`).
+    pub(super) sketched: usize,
     /// Record where the values of each type are made (boxing/cycles_sites.rs), for the cycle
     /// report of `VELT_DEBUG_COUNTED` and the `perf/cycle-capable` lint. The other facts the
     /// cycle analysis reads (closure environments by key, interface tables, generator states)
@@ -132,6 +141,11 @@ pub(super) struct Cx<'h> {
     pub(super) fut_header: Option<crate::vir::AggId>, // a heap future's header (raw_memory.rs `fut_header`)
     pub(super) sched_tasks: bool, // the executor in Velt's hooks start promises or spawn tasks (sched.rs)
     pub(super) sched_used: bool, // a task or timer hook of the executor in Velt is called (module_state.rs)
+    /// The program installs values on the workers (velt/task `installOnWorkers`, #5224): module
+    /// state goes through the isolates' hooks (module_state.rs `note_isolates`).
+    pub(super) isolates: bool,
+    /// The definition whose build says so (std's `schedIsolateAsk`), once looked up.
+    pub(super) isolate_mark: Option<Option<hir::DefId>>,
     /// The observers of `await` steps (await_order.rs `OBSERVERS`, by the runtime function each
     /// stands for) the program calls as the executor in Velt's hooks, and whether it takes the
     /// steps as its hook (`sched_await_tick`): sched.rs.
@@ -144,6 +158,10 @@ pub(super) struct Cx<'h> {
     pub(super) hook_externs: std::cell::OnceCell<FxHashMap<&'h str, DefId>>,
     pub(super) held: Option<Vec<(FuncId, Work)>>, // module state's accesses, until main is built (drain)
     pub(super) statics_table: Option<StaticId>, // the process statics' table, its release to fill in
+    /// The cycle collector's descriptor of each cycle-capable class a release site needed
+    /// (glue/cycle_desc.rs), and the table `main` registers them in, filled in last.
+    pub(super) cycle_descs: FxHashMap<TyId, StaticId>,
+    pub(super) cycle_table: Option<StaticId>,
     /// The class id number of each `struct` type with an interface table (class_test.rs
     /// `VALUE_IDS`), in the order the tables are made.
     pub(super) value_ids: FxHashMap<TyId, u64>,
@@ -191,14 +209,20 @@ pub(super) struct Cx<'h> {
     pub(super) value_params: Option<std::rc::Rc<velt_sema::value_params::ValueParams>>,
     /// Whether dropping a value of each type can run a `dispose` (replaceable.rs).
     pub(super) dispose_types: FxHashMap<TyId, bool>,
-    /// What direct callees write, once asked (replaceable.rs).
-    pub(super) callee_stores: FxHashMap<u32, Option<std::rc::Rc<replaceable::Stores>>>,
+    /// The function values whose body is known (known_calls.rs), once asked for.
+    pub(super) known_calls: Option<std::rc::Rc<super::known_calls::KnownCalls>>,
+    /// What direct callees write, once asked (callee_stores.rs).
+    pub(super) callee_stores: FxHashMap<u32, Option<std::rc::Rc<super::callee_stores::Stores>>>,
     /// Direct callees asked about, by `replaceable::CalleeId`.
     pub(super) callees: Vec<(DefId, Vec<TyId>)>,
     /// Their ids, by definition and type arguments.
     pub(super) callee_ids: FxHashMap<DefId, Vec<(Vec<TyId>, replaceable::CalleeId)>>,
     /// Interned static `VeltStr` objects (`static_str_object`).
     pub(super) str_objects: FxHashMap<String, StaticId>,
+    /// The static shapes of record literals, by their keys (record_shaped.rs).
+    pub(super) shapes_made: FxHashMap<Vec<String>, StaticId>,
+    /// The words of static string boxes, by the literal (str_box.rs).
+    pub(super) str_box_words: FxHashMap<String, StaticId>,
     /// The records of the compiler's symbols (`Intrinsic::SymbolStatic`, symbols.rs).
     pub(super) symbol_records: symbols::SymbolRecords,
     /// Types whose values carry a reference count in this pass (boxing/).
@@ -223,16 +247,25 @@ pub(super) struct Cx<'h> {
     pub(super) own_clones: Option<FxHashMap<DefId, DefId>>,
     /// Memoized `own_clone` answers per class type (only resource owners' are honoured).
     pub(super) honoured_clones: FxHashMap<TyId, Option<DefId>>,
+    /// Has the program a `[Symbol.dispose]` whose code may look at a container of its own
+    /// (`drop_may_dispose`, disposes.rs), found on first use.
+    pub(super) program_disposes: Option<bool>,
+    /// Memoized `reaches_dispose` answers per type (disposes.rs).
+    pub(super) reaches_dispose_memo: FxHashMap<TyId, bool>,
     /// Memoized `reaches_fn` and `walk_reenters` answers per type (transfer.rs): each walk glue
     /// of a type asks them again.
     pub(super) reaches_fn_memo: FxHashMap<TyId, bool>,
     pub(super) reenters_memo: FxHashMap<TyId, bool>,
+    /// Memoized `fn_replaceable_in` answers per type (param_attrs.rs).
+    pub(super) fn_replaceable_memo: FxHashMap<TyId, bool>,
     /// Memoized `dyn_modes` per (interface, slot).
     pub(super) dyn_modes_memo: FxHashMap<(DefId, u32), Option<Vec<hir::PassMode>>>,
     /// `holds_mutex` by type, depth and `atomic` (param_attrs.rs): a wide type repeats parts.
     pub(super) mutex_memo: FxHashMap<(TyId, u32, bool), bool>,
     /// One type per anonymous object shape (types.rs `canon`).
     pub(super) anon: types::AnonShapes,
+    /// The types spelled for symbols (type_spelling.rs).
+    pub(super) spellings: super::type_spelling::Spellings,
     /// `hir::Program::generated` by work items' canonical type arguments (made on first use).
     pub(super) generated_canon: Option<FxHashMap<(DefId, Vec<TyId>), DefId>>,
     /// The function whose instance is being built (for `nothing_clashes`).
@@ -250,6 +283,8 @@ pub(super) struct Cx<'h> {
     /// at `T = U | undefined`, or the reverse; types.rs `intern`), which this phase cannot
     /// represent (issue #930): reported, not lowered silently.
     pub(super) nothing_clashes: Vec<Option<DefId>>,
+    /// The layouts too large for a value (too_large.rs).
+    pub(super) too_large: Vec<super::too_large::TooLarge>,
     /// Deep copies of frozen values holding an `Atomic` (atomic.rs `note_frozen_copy`).
     pub(super) atomic_copies: Vec<velt_common::Span>,
     /// The user code being lowered (atomic.rs `user_span`), for errors found in a standard

@@ -21,7 +21,7 @@ use super::infer::force_move;
 use crate::body::places::{frozen_root, is_place, set_place_mode};
 use crate::ctx::Ctx;
 use crate::hir::{
-    Block, Callee, Def, DefId, Expr, ExprKind as E, LocalId, PassMode, TyKind, UseMode,
+    Block, Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, LocalId, PassMode, TyKind, UseMode,
 };
 use crate::visit;
 
@@ -52,8 +52,10 @@ pub(super) fn patch_calls(
                 // escapes (`super::kept_fns`).
                 let generic = super::kept_fns::generic_param_args(cx, callee, args);
                 for (a, g) in args.iter().zip(&generic) {
-                    if let (Some(def), true) = (super::fn_values::literal_arg(a), *g) {
-                        changed |= super::fn_values::escape_closure(cx, def);
+                    if *g {
+                        for def in super::fn_values::made_of(a) {
+                            changed |= super::fn_values::escape_closure(cx, def);
+                        }
                     }
                 }
                 if super::kept_fns::may_keep_args(cx, callee, args) {
@@ -100,6 +102,14 @@ pub(super) fn patch_calls(
         };
         if unknown {
             table_args(cx, args, &mut errors);
+        }
+        if let Some(values) = shaped_values(args) {
+            for v in values {
+                for def in super::fn_values::made_of(v) {
+                    changed |= super::fn_values::escape_closure(cx, def);
+                }
+                changed |= force_move(cx, v, &mut errors);
+            }
         }
         if let Some(modes) = &modes {
             for (i, (a, m)) in args.iter_mut().zip(modes).enumerate() {
@@ -159,6 +169,27 @@ pub(super) fn patch_calls(
     changed
 }
 
+/// The values of a shaped record literal, `recordShapedNew(recordShapeOf(keys…), [values…])`, by
+/// the arguments of its call (body/expr/record_shaped.rs). They were checked as arguments of
+/// `[RECORD_SET]`, which takes them owned; the record keeps them all the same.
+fn shaped_values(args: &mut [Expr]) -> Option<&mut Vec<Expr>> {
+    let [Expr {
+        kind:
+            E::Call {
+                callee: Callee::Intrinsic(Intrinsic::RecordShapeOf),
+                ..
+            },
+        ..
+    }, Expr {
+        kind: E::ArrayLit(values),
+        ..
+    }] = args
+    else {
+        return None;
+    };
+    Some(values)
+}
+
 /// Is the callee reached through a function value or a dynamically dispatched method? Its
 /// parameter modes are fixed (borrowed), whatever it does with an argument: a generic `T` it
 /// keeps may be instantiated with a function type.
@@ -193,7 +224,7 @@ fn escape_literal_args(
         if k < 64 && lent & (1 << k) != 0 {
             continue;
         }
-        if let Some(def) = super::fn_values::literal_arg(a) {
+        for def in super::fn_values::made_of(a) {
             let forwards = match &cx.defs[def.0 as usize] {
                 Some(Def::Fn(c)) => c.captures.iter().any(|cap| borrowed.contains(&cap.outer)),
                 _ => false,

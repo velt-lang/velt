@@ -85,6 +85,19 @@ pub fn runs_user_code(i: hir::Intrinsic) -> bool {
             | I::AnyDelete
             | I::AnyReflectValue
             | I::AnyReflectHook
+            // Whoever asks a waiting generator for its next value runs meanwhile, and a generator
+            // asked for one runs.
+            | I::Yield
+            | I::YieldNow
+            | I::YieldDelegate
+            | I::GeneratorResume
+            | I::GeneratorResumeWith
+            | I::GeneratorThrow
+            | I::GeneratorReturn
+            | I::AsyncGeneratorResume
+            | I::AsyncGeneratorReturn
+            | I::AsyncGeneratorDispose
+            | I::GeneratorDispose
     )
 }
 

@@ -130,7 +130,9 @@ impl FnCx<'_, '_> {
     pub(crate) fn inferred_union_return(&mut self, h: hir::Expr, ret: TyId) -> hir::Expr {
         let span = h.span;
         let tries = std::mem::take(&mut self.f.tries);
-        let h = self.await_union_with(h, false, span, &mut |s, read, _| s.adopt(read, ret, span));
+        let h = self.await_union_with(h, false, span, &mut |s, read, _| {
+            s.adopt_as(read, ret, true, span)
+        });
         self.f.tries = tries;
         match h {
             Ok(h) if h.ty == self.cx.ty.never => h,
@@ -141,6 +143,12 @@ impl FnCx<'_, '_> {
     /// `{ <adopted> = p; break <adopt>; }`: stores the returned promise `p` for the function to
     /// await once its scopes are left (`async_returned`); records how it is returned then.
     pub(crate) fn adopt(&mut self, p: hir::Expr, ret: TyId, span: Span) -> hir::Expr {
+        self.adopt_as(p, ret, false, span)
+    }
+
+    /// [`Self::adopt`]; `inferred`: `ret` was made from the returned values, so a `void`
+    /// promise gives its `undefined`.
+    fn adopt_as(&mut self, p: hir::Expr, ret: TyId, inferred: bool, span: Span) -> hir::Expr {
         let (pty, unit, never) = (p.ty, self.cx.ty.unit, self.cx.ty.never);
         let payload = self.cx.ty.promise_payload(pty).unwrap_or(self.cx.ty.error);
         let slot_ty = self.cx.ty.option(pty);
@@ -159,7 +167,10 @@ impl FnCx<'_, '_> {
         };
         let read = self.mk(H::Local(bind, hir::UseMode::Move), pty, span);
         let awaited = self.mk(H::Await(Box::new(read)), payload, span);
-        let awaited = self.coerce(awaited, ret);
+        let awaited = match inferred {
+            true => self.beside_nothing(awaited, ret),
+            false => self.coerce(awaited, ret),
+        };
         let stmts = hop
             .into_iter()
             .map(|h| hir::Stmt {
@@ -258,6 +269,7 @@ impl FnCx<'_, '_> {
             if e != self.cx.ty.never {
                 self.throw_src(ThrowSrc::Direct(e, h.span));
             }
+            self.await_site(h);
         }
     }
 
@@ -379,7 +391,7 @@ impl FnCx<'_, '_> {
         name == "TaskScope.spawn" && self.cx.scopes[f.module].is_std
     }
 
-    pub(super) fn is_async_fn(&self, d: DefId) -> bool {
+    pub(crate) fn is_async_fn(&self, d: DefId) -> bool {
         self.cx
             .try_fn(d)
             .is_some_and(|f| f.is_async && f.kind != FnKind::Extern)
@@ -404,6 +416,9 @@ impl FnCx<'_, '_> {
             // function of its own, which lowering faults in (velt_vir `fault_call`).
             let json = velt_common::std_hooks::is_json_fault(&f.name);
             self.f.json_calls += u32::from(json && !self.cx.scopes[self.module].is_std);
+            if json {
+                self.json_trap_src(targs, span);
+            }
             self.note_any_call();
             return;
         }
@@ -414,6 +429,9 @@ impl FnCx<'_, '_> {
             // `std_hooks::fault_variants`): its `try` is typed as a frozen write's is
             // (catch_any.rs); what else the function throws counts as it does.
             self.note_frozen_fault();
+            if let Some(trap) = velt_common::std_hooks::refused_trap(&self.cx.fn_info(d).name) {
+                self.refusal_src(trap, span);
+            }
         }
         if !self.rejects_through_promise(d) {
             self.throw_src(ThrowSrc::Call(d, targs.to_vec(), span));

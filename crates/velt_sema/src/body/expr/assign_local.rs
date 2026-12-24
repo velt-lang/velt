@@ -1,6 +1,7 @@
 //! `x = v` where `x` names a variable: the local as a writable place, or the error for a name
 //! that can't be assigned (a `const`, a `using` declaration, a borrowed element, a pattern
 //! binding, a non-variable item or an unknown name). A module's `let` is `module_let_target`'s.
+//! And the value of `x++` and `++x`.
 
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
@@ -54,7 +55,45 @@ impl FnCx<'_, '_> {
             self.cx.error(d);
         }
         self.mark_mutated(l, id.span);
+        self.mark_replaced(l);
         let ty = self.local_ty(l);
         Some(self.mk(H::Local(l, UseMode::BorrowMut), ty, id.span))
+    }
+
+    /// `++x` as a value: `{ x += 1; x }`; `x++`: `{ let tmp = x; x += 1; tmp }`.
+    pub(super) fn update_value(
+        &mut self,
+        ca: hir::Expr,
+        read: hir::Expr,
+        prefix: bool,
+        span: Span,
+    ) -> hir::Expr {
+        let lty = read.ty;
+        let ca_stmt = hir::Stmt {
+            kind: hir::StmtKind::Expr(ca),
+            span,
+        };
+        let (stmts, value) = if prefix {
+            (vec![ca_stmt], read)
+        } else {
+            let tmp = self.new_local("<postfix>", lty, false, span, LocalKind::Temp);
+            let let_tmp = hir::Stmt {
+                kind: hir::StmtKind::Let {
+                    local: tmp,
+                    init: Some(read),
+                },
+                span,
+            };
+            (
+                vec![let_tmp, ca_stmt],
+                self.mk(H::Local(tmp, UseMode::Copy), lty, span),
+            )
+        };
+        let block = hir::Block {
+            stmts,
+            value: Some(Box::new(value)),
+            span,
+        };
+        self.mk(H::Block(block), lty, span)
     }
 }

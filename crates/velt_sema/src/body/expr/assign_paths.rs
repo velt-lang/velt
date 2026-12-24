@@ -180,7 +180,7 @@ impl crate::body::FnCx<'_, '_> {
             _ => return self.receiver_expr(object),
         };
         if !held_shape(inner) {
-            return self.expr(object, None, Want::Borrow);
+            return self.payload_expr(object, None, Want::Borrow);
         }
         // One list for every temporary of this target, so each gets its own name.
         let mut lets = vec![];
@@ -247,7 +247,7 @@ impl crate::body::FnCx<'_, '_> {
         self.call_temps.truncate(temps);
         self.held_recheck.truncate(rechecks);
         self.cx.diags.truncate(mark);
-        self.expr(object, None, Want::Borrow)
+        self.payload_expr(object, None, Want::Borrow)
     }
 
     /// Is the checked `inner` a place that holds a tuple (`assign_receiver`)? Checked once to
@@ -608,9 +608,9 @@ fn held_shape(e: &ast::Expr) -> bool {
     }
 }
 
-/// Does assignment `h` store a value that is not a nothing (`x = x ?? d` where `d` is not null:
-/// a `Some(…)`, in each arm of a conditional)?
-fn assigns_some(h: &hir::Expr) -> bool {
+/// Does assignment `h` store a value that is not a nothing (a `Some(…)`, in each arm of a
+/// conditional; the `d` of `x ??= d` in the branch that assigns)?
+pub(super) fn assigns_some(h: &hir::Expr) -> bool {
     fn some(v: &hir::Expr) -> bool {
         match &v.kind {
             H::WrapSome(_) => true,
@@ -621,6 +621,7 @@ fn assigns_some(h: &hir::Expr) -> bool {
     }
     match &h.kind {
         H::Assign { value, .. } => some(value),
+        H::If { then, .. } => assigns_some(then),
         H::Block(b) => {
             b.value.as_deref().is_some_and(assigns_some)
                 || b.stmts

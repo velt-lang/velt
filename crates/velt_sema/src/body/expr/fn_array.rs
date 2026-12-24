@@ -201,6 +201,7 @@ impl FnCx<'_, '_> {
                     type_args: _,
                     fields,
                     converted,
+                    spread,
                 },
                 TyKind::Adt(d, args),
             ) if self.same_plain_anon(def, d) => {
@@ -215,6 +216,7 @@ impl FnCx<'_, '_> {
                     type_args: args,
                     fields,
                     converted,
+                    spread,
                 };
                 self.mk(kind, to, span)
             }
@@ -276,6 +278,6 @@ impl FnCx<'_, '_> {
             mark.rollback(self.cx);
             self.restore_trial_frames(frames);
         }
-        self.mixed_elem(e, first)
+        self.mixed_elem(e, first, true)
     }
 }

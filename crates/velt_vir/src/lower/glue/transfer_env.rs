@@ -21,6 +21,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// `{ code, env }`: a heap env goes through its transfer entry; a null env (no captures)
     /// or one without a transfer entry (a frame env, closure.rs) has nothing of its own to move.
     pub(super) fn transfer_closure(&mut self, place: &Place) {
+        self.keep_before_transfer(place);
         let envp = proj(place, Proj::Field(1));
         let (env, bit) = self.closure_env(place);
         let done = self.new_block();
@@ -189,12 +190,12 @@ impl<'c, 'h> FnLower<'c, 'h> {
         // its environments' entries have the answer. A local async closure shares what it captured
         // with each call instead of copying it, so its call in `shared(...)` gets a copy here, as a
         // sync function's does. A stopgap until shared state stops being copied per call (#2726).
-        if lw.cx.boxing.shared_fns {
+        if lw.cx.boxing.shared_fns.get() {
             lw.answer_call_copy(here, def, targs, &caps, sync || shares);
         }
         // A function in `shared(...)` (the strict walk, many.rs) runs each call on a copy, so a
         // change it makes would be lost.
-        let changes = lw.cx.hir.changes_held.contains(&def) || (sync && !cells.is_empty());
+        let changes = lw.cx.hir.changes_held().contains(&def) || (sync && !cells.is_empty());
         let (caps2, cells2) = (caps.clone(), cells.clone());
         // An environment leads back to itself only through what it captured that reaches a
         // function value (a closure capturing this one), many.rs.
@@ -358,7 +359,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         }
         // An environment that holds itself (through an array of functions, say) ends: its copy in
         // this transfer takes the place of the sender's reference.
-        if lw.cx.boxing.shared_fns {
+        if lw.cx.boxing.shared_fns.get() {
             let ev = Operand::Copy(Place::local(env));
             let give = ev.clone();
             lw.return_env_copy_then(ev, |lw| lw.release_count(give));
@@ -446,7 +447,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         // count word isn't 1 but may still hold its last reference, which only its release can
         // give up: its own drop entry, which takes the three-way sequence (and is the one a
         // function property put in front of it, std/lang/hooks/fn_props.velt).
-        if self.cx.boxing.weak_envs {
+        if self.cx.boxing.weak_envs.get() {
             let hdr = self.cx.closure_agg();
             let ep = self.operand_place(env.clone(), Ty::Ptr);
             let drop = self.rvalue_temp(
@@ -516,10 +517,38 @@ impl<'c, 'h> FnLower<'c, 'h> {
 
     /// The cell pointer at `slot` (holding a `ty`), made this env's own: transferred in place
     /// when nothing else references it, else replaced by a new cell with a copy of the value.
+    ///
+    /// A cell two environments in this transfer share is copied once (std's transfer map), so
+    /// their copies share one variable as the originals do: looked up before the count, which
+    /// the first copy lowered.
     pub(super) fn own_cell(&mut self, slot: Place, ty: TyId) {
         let vt = self.cx.ty(ty);
         let cell = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(slot.clone())));
         let (unique, shared, done) = (self.new_block(), self.new_block(), self.new_block());
+        let (hit, look) = (self.new_block(), self.new_block());
+        let found = self.temp(Ty::Ptr);
+        self.xfer_find(cell.clone(), Place::local(found));
+        let f = Operand::Copy(Place::local(found));
+        let n = self.cast_to(f.clone(), Ty::Ptr, Ty::U64);
+        let is_copy = self.rvalue_temp(
+            Ty::Bool,
+            Rvalue::Binary(BinOp::Gt, n, cint(NO_TRANSFER, Ty::U64)),
+        );
+        self.branch(is_copy, hit, look);
+        // Copied for another environment already: share that copy, and give up this reference
+        // when the transfer ends, so the cell's address is no other's in the map meanwhile.
+        self.switch_to(hit);
+        self.retain(f.clone());
+        self.assign(slot.clone(), Rvalue::Use(f.clone()));
+        let release = Work::Glue(super::Glue::CellRelease, ty);
+        let release = cfunc(self.cx.func_direct(release, self.mode));
+        let deferred = self.xfer_defer(cell.clone(), release);
+        let now = self.new_block();
+        self.branch(deferred, done, now);
+        self.switch_to(now);
+        self.release_cell_ptr(cell.clone(), ty);
+        self.goto(done);
+        self.switch_to(look);
         let one = self.count_is_one(cell.clone());
         self.branch(one, unique, shared);
         self.switch_to(shared);
@@ -531,6 +560,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             let copy = lw.thread_copy(Operand::Copy(value.clone()), ty);
             lw.store(proj(&fp, Proj::Deref(vt)), copy);
             lw.cell_check(CellCheck::Copy, vec![fresh.clone(), cell.clone()]);
+            lw.record_copy(f.clone(), cell.clone(), fresh.clone());
             fresh
         });
         self.assign(slot, Rvalue::Use(new));

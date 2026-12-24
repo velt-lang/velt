@@ -205,7 +205,7 @@ impl FnLower<'_, '_> {
         );
         let has = self.non_null(f.clone());
         self.when(has, done);
-        let new = self.call_entry(f, vec![env], vec![Ty::Ptr], Ty::Ptr);
+        let new = self.clone_env(env, f);
         let new = self.retag_env(new, bit);
         self.assign(proj(d, Proj::Field(1)), Rvalue::Use(new));
         self.goto(done);
@@ -357,7 +357,7 @@ impl FnLower<'_, '_> {
             return;
         }
         let name = format!("{MAP}.rehashCopied");
-        let found = self.cx.hir.defs.iter().position(|x| match x {
+        let found = self.cx.hir.all_defs().iter().position(|x| match x {
             hir::Def::Fn(f) => f.name == name && f.self_ty.is_some(),
             _ => false,
         });
@@ -411,12 +411,14 @@ impl FnLower<'_, '_> {
     /// that runs nothing on the executor), with the glue that shares and drops its result slot.
     pub(in crate::lower) fn share_promise(&mut self, f: Operand, ty: TyId) -> Operand {
         let slot = self.cx.promise_slot(ty);
+        // Each holder's `await` gives the value: a second name for a tuple in it.
+        self.cx.note_tuple_copy(slot);
         let vt = self.cx.ty(slot);
         let size = self.cx.size_align(vt).0;
         // The executor in Velt shares its nodes with a hub in Velt (sched_share.velt, #2854), and
         // a program that runs nothing on the executor shares with the off-task hub
         // (share_off.velt, #2196 J); both call the share glue with `statePoll`'s signature.
-        let share = match self.cx.needs_drop(slot) {
+        let share = match self.cx.tracked(slot) {
             true => cfunc(self.cx.func(Work::Glue(Glue::SharePoll, slot))),
             false => cint(0, Ty::Ptr),
         };

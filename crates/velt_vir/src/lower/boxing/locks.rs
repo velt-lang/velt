@@ -11,7 +11,7 @@ use rustc_hash::FxHashSet;
 use velt_sema::hir::{DefId, TyId, TyKind};
 
 use super::Boxing;
-use crate::lower::Cx;
+use crate::lower::{record, Cx};
 
 impl Cx<'_> {
     /// Record that `t` is the value type of an `RwLock` the program makes or locks.
@@ -24,14 +24,14 @@ impl Cx<'_> {
     pub(super) fn close_locks(&mut self, next: &mut Boxing) {
         next.lock_values
             .extend(self.facts.lock_values.iter().copied());
-        let values: Vec<TyId> = next.lock_values.iter().copied().collect();
+        let values: Vec<TyId> = next.lock_values.all().copied().collect();
         // Where code in read mode calls a function value, every class hierarchy, array and
         // object type a shared read's value reaches is counted, also one nothing aliases: read
         // mode tells the store's objects from a reader's own by their count word (the write
         // barrier, `LOCAL`), and the function value may write any of them, which sema cannot
         // see. Elsewhere sema rejects the writes, and only what is shared is counted.
         next.read_indirect |= self.facts.read_indirect;
-        if next.read_indirect {
+        if next.read_indirect.get() {
             for &v in &values {
                 self.count_reached(next, v);
             }
@@ -159,7 +159,7 @@ impl Cx<'_> {
                 _ => {
                     if self.counted_in(b, t) {
                         // A frozen mark (frozen_mark.rs) shares no count word with read mode.
-                        let frozen = matches!(self.raw_kind(t), TyKind::Adt(d, _) if self.hir.freezable.contains(d));
+                        let frozen = matches!(self.raw_kind(t), TyKind::Adt(d, _) if self.hir.freezable().contains(d));
                         if b.weak.contains(&t) || frozen {
                             return false;
                         }
@@ -177,13 +177,12 @@ impl Cx<'_> {
     /// value holds nothing counted yet: its readers' code is built in read mode, which tells
     /// whether they call a function value, `Boxing::read_indirect`)?
     pub(in crate::lower) fn has_lock_set(&self) -> bool {
-        !self.boxing.lock_roots.is_empty()
-            || !self.boxing.lock_boxes.is_empty()
-            || self
-                .boxing
-                .lock_values
-                .iter()
-                .any(|v| !self.boxing.lock_exclusive.contains(v))
+        let b = &self.boxing;
+        record::answer("has_lock_set", (), || {
+            !b.lock_roots.is_empty()
+                || !b.lock_boxes.is_empty()
+                || (b.lock_values.all()).any(|v| !b.lock_exclusive.contains(v))
+        })
     }
 
     /// Is `t` in the lock set: are its counts and writes read-mode aware (module docs)?

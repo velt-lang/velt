@@ -30,8 +30,10 @@ use crate::visit_ref as visit;
 
 mod added_defines;
 pub(crate) use added_defines::added_define_values;
+pub(crate) use made_classes::made_instances;
 mod casts;
 pub(crate) mod key_sources;
+mod made_classes;
 pub(crate) mod taken;
 pub(crate) use casts::{held_outside_casts, instantiated_casts};
 pub(crate) use key_sources::{conversions_and_keys, KeySources};
@@ -663,7 +665,7 @@ fn iface_sites(
     iargs: &[TyId],
     margs: &[TyId],
 ) -> Vec<(DefId, Vec<TyId>)> {
-    let impls: Vec<_> = (cx.impls.iter())
+    let mut impls: Vec<_> = (cx.impls.iter())
         .filter(|i| i.iface == iface)
         .map(|i| {
             (
@@ -674,6 +676,20 @@ fn iface_sites(
             )
         })
         .collect();
+    // An object made as an interface that converts to this one (`o as Ready`, then called as its
+    // base): its implementation of that one, of no type parameters.
+    let name = cx.iface(iface).and_then(|i| i.methods.get(slot as usize));
+    if let Some(name) = name.map(|m| m.name.clone()) {
+        for have in cx.converting_to(iface) {
+            let at = (cx.iface(have)).and_then(|i| i.methods.iter().position(|m| m.name == name));
+            let Some(at) = at else { continue };
+            impls.extend(
+                (cx.impls.iter())
+                    .filter(|i| i.iface == have && i.generics == 0)
+                    .map(|i| (i.methods.get(at).copied(), 0, vec![], i.ty)),
+            );
+        }
+    }
     let mut out = vec![];
     for (m, n, pattern, pattern_ty) in impls {
         let Some(m) = m else { continue };

@@ -111,7 +111,7 @@ impl FnLower<'_, '_> {
         // Another object, a `Proxy` too, as the element's type is written (`[object Object]`).
         let tag = self.object_tag(ty);
         self.push_view_text(buf, place, false, &mut |lw| match tag {
-            Some(tag) => lw.push_text(buf, tag),
+            Some(tag) => lw.push_tagged(buf, place, ty, tag),
             None => lw.push_js_string(buf, place, ty),
         });
         self.goto(done);
@@ -133,11 +133,7 @@ impl FnLower<'_, '_> {
         concat: bool,
         other: &mut dyn FnMut(&mut Self),
     ) {
-        let hook = match concat {
-            true => velt_common::std_hook!(any_concat_text),
-            false => velt_common::std_hook!(any_string),
-        };
-        if self.cx.std_hook_if_loaded(hook).is_none() {
+        if !self.any_text_loaded(concat) {
             return other(self);
         }
         let tagged = self.proxy_tagged(Operand::Copy(place.clone()));
@@ -148,12 +144,78 @@ impl FnLower<'_, '_> {
         let (view, not_view) = (self.new_block(), self.new_block());
         self.branch(held.0, view, not_view);
         self.switch_to(view);
+        self.push_any_text(buf, held.1, concat);
+        if !self.dead() {
+            self.goto(done);
+        }
+        // `other` is lowered twice, and takes the hint when it writes the object.
+        let hint = self.concat_hint;
+        for b in [not_view, plain] {
+            self.switch_to(b);
+            self.concat_hint = hint;
+            other(self);
+            self.goto(done);
+        }
+        self.switch_to(done);
+    }
+
+    /// Is the hook [`Self::push_any_text`] calls part of the program?
+    fn any_text_loaded(&mut self, concat: bool) -> bool {
+        let hook = match concat {
+            true => velt_common::std_hook!(any_concat_text),
+            false => velt_common::std_hook!(any_string),
+        };
+        self.cx.std_hook_if_loaded(hook).is_some()
+    }
+
+    /// The class instance at `place` (of type `ty`) written as `String(x)` of an `any` holding it
+    /// is (`anyString`; `concat`: `anyConcatText`), where its class, or a subclass's instance it
+    /// may be, has a `[Symbol.toPrimitive]` (#5402), or an interface value is. False (nothing written) for any other type.
+    /// Sema demands the hooks where a program with such a class writes a list or a union.
+    pub(super) fn push_by_primitive(
+        &mut self,
+        buf: &Operand,
+        place: &Place,
+        ty: TyId,
+        concat: bool,
+    ) -> bool {
+        // An interface value, a type parameter's instantiation: its class says what it is.
+        let iface = matches!(self.cx.kind(ty), TyKind::Dyn(..)) && !self.cx.is_dynamic(ty);
+        if !(iface || self.may_have_primitive(ty)) || !self.any_text_loaded(concat) {
+            return false;
+        }
+        let any = self.cx.any_ty();
+        let vt = self.cx.ty(any);
+        let held = Place::local(self.temp(vt));
+        let v = self.share_value(Operand::Copy(place.clone()), ty);
+        self.any_box_into(v, ty, &held);
+        self.push_any_text(buf, held, concat);
+        true
+    }
+
+    /// Has the class `ty` a `[Symbol.toPrimitive]`, its own, inherited, or one a subclass
+    /// declares?
+    pub(super) fn may_have_primitive(&mut self, ty: TyId) -> bool {
+        let TyKind::Adt(d, _) = self.cx.kind(ty) else {
+            return false;
+        };
+        self.cx.is_class(ty)
+            && (self.own_to_primitive(ty)
+                || self.cx.has_subclasses(d) && self.cx.primitive_below(d))
+    }
+
+    /// The text of the `any` at `held` (owned, dropped here) with the string hint, or with
+    /// `"default"` when `concat`.
+    fn push_any_text(&mut self, buf: &Operand, held: Place, concat: bool) {
         let at = self.text_site();
-        let a = ty::Any::arg(self.addr(held.1.clone()));
+        let a = ty::Any::arg(self.addr(held.clone()));
         let at = ty::Str::arg(self.addr(at));
         // The result is dropped here, on the one path that has it, not with the statement's
         // temporaries; the scope is the call's own (a glue function has none).
         self.push_scope(ScopeKind::Temps);
+        // Dropped with the scope, also where the call throws.
+        let any = self.cx.any_ty();
+        self.own_place(held, any);
         let text = match concat {
             true => hooks::any_concat_text(self, a, at).emit_fault(self),
             false => hooks::any_string(self, a, at).emit_fault(self),
@@ -162,21 +224,12 @@ impl FnLower<'_, '_> {
             self.take_temp(s);
         }
         self.pop_scope();
-        let any = self.cx.any_ty();
-        self.drop_glue(held.1, any);
         if let (false, Operand::Copy(s)) = (self.dead(), text) {
             let sp = self.addr(s.clone());
             self.push_str(buf, sp);
             let str_ = self.cx.str_ty();
             self.drop_glue(s, str_);
-            self.goto(done);
         }
-        for b in [not_view, plain] {
-            self.switch_to(b);
-            other(self);
-            self.goto(done);
-        }
-        self.switch_to(done);
     }
 
     /// This location as text, for a text hook's stops (known when lowering).
@@ -194,6 +247,9 @@ impl FnLower<'_, '_> {
     /// `ConcatToString` (`concat_hint`), the object's class's entry comes first: a subclass's
     /// `valueOf()` runs before `ty`'s own `toString()`.
     fn push_object_text(&mut self, buf: &Operand, place: &Place, ty: TyId) {
+        if self.push_by_primitive(buf, place, ty, self.concat_hint) {
+            return;
+        }
         if self.concat_hint {
             let plain = |lw: &mut Self| {
                 if !lw.push_to_string(buf, place, ty) {
@@ -224,7 +280,7 @@ impl FnLower<'_, '_> {
                 .starts_with(velt_common::std_modules::CANONICAL_PREFIX),
             _ => false,
         };
-        if self.prelude_record(ty).is_some() && self.cx.hir.null_proto_records {
+        if self.prelude_record(ty).is_some() && self.cx.hir.null_proto_records() {
             // A record made by `Object.create(null)` has no `toString` or `valueOf`: Node's
             // `TypeError` (its map is marked, std/prelude/map.velt `[RECORD_MARK_NULL_PROTO]`).
             let map_ty = self.cx.adt_field_tys(ty)[0];
@@ -376,9 +432,13 @@ const PRELUDE_ERROR: &str = velt_common::std_item!(prelude_error, "Error");
 impl super::Cx<'_> {
     /// The prelude's `Error` class, if the program has it.
     pub(super) fn prelude_error(&mut self) -> Option<hir::DefId> {
+        crate::lower::record::answer("prelude_error", (), || self.find_prelude_error())
+    }
+
+    fn find_prelude_error(&mut self) -> Option<hir::DefId> {
         let hir = self.hir;
         *self.prelude_error.get_or_insert_with(|| {
-            (0..hir.defs.len() as u32)
+            (0..hir.all_defs().len() as u32)
                 .map(hir::DefId)
                 .find(|&d| matches!(hir.def(d), hir::Def::Adt(a) if a.name == PRELUDE_ERROR))
         })

@@ -76,4 +76,91 @@ fn flagged_in_one_round_when_converted_first() {
     let (n, p) = checked(&unconverted);
     assert_eq!((n, p.any_calls_throw), (1, false));
     assert_eq!(dynamic_sorts(&p), Vec::<String>::new());
+    // A clause of a string takes the string the `any` holds (velt_vir `any_error_into`): the
+    // flag stays.
+    let clause = "const f: any = check;\nfunction via(x: number): number throws string {\n  if (x > 9) throw \"big\";\n  return f(x) as number;\n}\nconsole.log(via(1));\n";
+    assert_eq!(rounds(clause), (1, true));
+    // A generator held as an `Iterator` can't throw an `any`: checked without the flag, then with
+    // it but for the generator (`throws::any_call_fns`).
+    let held = "const f: any = check;\nfunction* g(): Generator<number> {\n  yield f(1) as number;\n}\nconst it: Iterator<number> = g();\nconsole.log(it.next().value);\n";
+    assert_eq!(rounds(held), (3, true));
+    // A callback under a lock may not throw, whatever else has its shape: the flag stays
+    // (`checks::clause_violation`).
+    let golden = |name: &str| {
+        let p = format!(
+            "{}/../../tests/golden/lang/{name}.velt",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        std::fs::read_to_string(p).unwrap()
+    };
+    assert_eq!(rounds(&golden("any_call_under_lock")), (3, true));
+    // What a recursion threw in a check that counted the calls too early is no `any` of the
+    // program's own in the next (`infer_fns`).
+    assert_eq!(rounds(&golden("any_call_rethrown_early")), (3, true));
+    // An `async` closure whose promise's errors are written, stored where the function type's
+    // own site has the `any`: its report is dropped, and no call through `any` is turned off.
+    assert_eq!(rounds(&golden("any_call_async_handler")), (3, true));
+    // A program with an error of its own is not checked more often.
+    let wrong = "const f: any = check;\nf(1);\nconst n: number = \"a\";\n";
+    let before = velt_sema::check_rounds();
+    common::programs::err_src(&format!("{THROWER}{wrong}"));
+    assert_eq!(velt_sema::check_rounds() - before, 2);
+    // Generic methods called through `any`, one that throws next to one that takes an `async`
+    // callback: the callback types whose throws aren't known yet are one type, whose one
+    // conversion settles all of them at once, not one in each round.
+    let generic = [5, 20, 40].map(|n| rounds(&generic_methods(n)).0);
+    assert_eq!(generic, [3; 3]);
+    // What a promise rejects with goes through a chain of async functions and fields in one
+    // check, not one step in each (`throws::promise_flows`).
+    let load = "const api: any = { load: async (x: number) => check(x) };\n";
+    let from_any = "api.load(1) as Promise<number>";
+    let chains = [2, 8, 30].map(|n| rounds(&format!("{load}{}", promise_chain(n, from_any))).0);
+    assert_eq!(chains, [2; 3]);
+    let load = "async function load(x: number): Promise<number> {\n  return check(x);\n}\n";
+    let chains = [2, 8, 30].map(|n| rounds(&format!("{load}{}", promise_chain(n, "load(1)"))).0);
+    assert_eq!(chains, [2; 3]);
+}
+
+/// `n` async functions, each awaiting the promise in one class's field and stored in the next
+/// one's; the first field holds `first`.
+fn promise_chain(n: usize, first: &str) -> String {
+    let mut out = format!(
+        "class C0 {{\n  p: Promise<number>;\n  constructor() {{\n    this.p = {first};\n  }}\n}}\n"
+    );
+    for i in 1..=n {
+        let from = i - 1;
+        out += &format!(
+            "async function next{i}(c: C{from}): Promise<number> {{\n  return (await c.p) + 1;\n}}\n\
+             class C{i} {{\n  p: Promise<number>;\n  constructor(c: C{from}) {{\n    this.p = next{i}(c);\n  }}\n}}\n"
+        );
+    }
+    out += "async function main(): Promise<void> {\n  const c0 = new C0();\n";
+    for i in 1..=n {
+        out += &format!("  const c{i} = new C{i}(c{});\n", i - 1);
+    }
+    out + &format!(
+        "  try {{\n    console.log(await c{n}.p);\n  }} catch (e) {{\n    console.log(\"caught\");\n  }}\n}}\nmain();\n"
+    )
+}
+
+/// A class with `n` generic methods that throw and `n` that await a callback, each called
+/// through `any`.
+fn generic_methods(n: usize) -> String {
+    let methods: String = (0..n)
+        .map(|i| {
+            format!(
+                "  async load{i}<T>(f: () => Promise<T>): Promise<T> {{\n    return await f();\n  }}\n  \
+                 fail{i}<T>(f: () => T): T {{\n    throw new Error(\"no\");\n  }}\n"
+            )
+        })
+        .collect();
+    let calls: String = (0..n)
+        .map(|i| {
+            format!(
+                "  try {{\n    r.fail{i}(() => 1);\n  }} catch (e) {{\n    console.log(\"f\");\n  }}\n  \
+                 try {{\n    await r.load{i}(async () => {{}});\n  }} catch (e) {{\n    console.log(\"l\");\n  }}\n"
+            )
+        })
+        .collect();
+    format!("class P {{\n{methods}}}\nasync function main() {{\n  const r: any = new P();\n{calls}}}\nmain();\n")
 }

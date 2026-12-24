@@ -116,6 +116,72 @@ impl Ctx<'_> {
         false
     }
 
+    /// An `any` is converted to `to`, in a user module when `user`: where that is a `Promise<T>`
+    /// written without an error type, the promise the `any` holds may reject with anything, so
+    /// the site the value is stored into takes `any`'s error (#5489), as a function held as `any`
+    /// does. Only in a program that converts to `any` a value holding a function that throws or
+    /// a promise that rejects: awaiting such a promise is a call through `any` (`any_calls`). A
+    /// type that names its errors is no such site.
+    pub(crate) fn seed_any_promise(&mut self, to: TyId, user: bool) {
+        let (Some(any), Some(p)) = (self.any_type(), self.promise_part(to)) else {
+            return;
+        };
+        let Some(t) = self.ty.promise_payload(p) else {
+            return;
+        };
+        if user {
+            self.fn_sites.any_promises = true;
+        }
+        let from = self.ty.promise_rejecting(t, any);
+        let outside = self.rejection_error(p);
+        let outside = self.error_outside(outside, Some(any)).is_some();
+        if !outside || !self.any_calls_now() {
+            return;
+        }
+        // A site that has `any`'s errors in this check already, where this value's type has not
+        // (`x ?? a.f()`, typed as `x` is): its type is another one's, which is not known.
+        let had = (self.target_site(p)).is_some_and(|s| {
+            let set = self.fn_sites.seeds.sites.get(&s).cloned();
+            let any = self.port_thrown(any);
+            any.is_some_and(|a| set.is_some_and(|v| v.contains(&a)))
+        });
+        if (!self.seed_promise_site(from, p) || had) && user {
+            let closure = self.fn_sites.closure_return;
+            self.fn_sites.any_loose.push((closure, p));
+        }
+    }
+
+    /// The promises held as `any` that this check converted to a `Promise<T>` with no site known
+    /// for it (a field of an object that is returned, the right side of `??`, a closure in a
+    /// field or an array: [`Self::seed_any_promise`]): every `Promise<T>` of that type written
+    /// without an error type takes `any`'s errors, as a function type's site matched by shape
+    /// does. Where that gives errors, the program is checked again without it
+    /// (`Ctx::without_any_calls`).
+    pub(super) fn seed_loose_promises(&mut self) {
+        let loose = std::mem::take(&mut self.fn_sites.any_loose);
+        let Some(any) = self.any_type().filter(|_| !loose.is_empty()) else {
+            return;
+        };
+        // Not in a check with errors: they are the program's, or the next check has none and
+        // finds these again. So a program with a type error is not checked more often for them.
+        let errors = crate::error_count(self) > 0;
+        if errors || self.fn_sites.seeds.any_loose_off || self.fn_sites.is_last() {
+            return;
+        }
+        let types: rustc_hash::FxHashSet<TyId> = (loose.into_iter())
+            .filter(|(c, _)| !c.is_some_and(|c| self.fn_sites.any_bound.contains(&c)))
+            .map(|(_, p)| p)
+            .collect();
+        let sites: Vec<Span> = (self.fn_sites.sites.iter())
+            .filter(|(_, g)| types.contains(g))
+            .map(|(s, _)| *s)
+            .collect();
+        for s in sites {
+            self.seed_site_with(s, any);
+            self.fn_sites.found.any_loose = true;
+        }
+    }
+
     /// Would a promise of type `from` stored as a value of promise type `to` seed `to`'s site
     /// ([`Self::seed_promise_site`]) with a rejection type that holds error-set variables
     /// (`const maybe: Promise<number> | null = p` with `p` from a call of a function whose
@@ -408,6 +474,36 @@ impl Ctx<'_> {
 }
 
 impl crate::body::FnCx<'_, '_> {
+    /// Function value `h` is about to be wrapped for the function type it is stored as: what an
+    /// `async` arrow rejects with goes into the promise type written there (`() => Promise<T |
+    /// null>`), since the wrapper, made at the arrow's span, takes its place.
+    pub(crate) fn bind_async_value(&mut self, h: &crate::hir::Expr) {
+        if let (crate::hir::ExprKind::Closure(c), Some(site)) = (&h.kind, self.cx.fn_sites.target) {
+            if self.cx.fn_info(*c).is_async {
+                self.cx.bind_async_fn(h.span, site);
+            }
+        }
+    }
+
+    /// [`Self::note_value_args`] of a call of `f`, a local `const` holding an arrow (`const w =
+    /// async (p: Promise<T>) => …; w(x)`): the arrow's parameters that take a promise, as a
+    /// call of a declared function has them (#5489).
+    pub(super) fn note_closure_args(&mut self, f: &crate::hir::Expr, args: &[ast::Expr]) -> usize {
+        let crate::hir::ExprKind::Local(l, _) = &f.kind else {
+            return 0;
+        };
+        let Some(&d) = self.f.closure_consts.get(l) else {
+            return 0;
+        };
+        let pairs: Vec<(Span, Span)> = (args.iter().zip(&self.cx.fn_info(d).params))
+            .filter(|(_, p)| self.cx.rejection_places(p.ty, 0) > 0)
+            .filter_map(|(a, p)| Some((a.span, self.param_site(p)?)))
+            .collect();
+        let n = pairs.len();
+        self.cx.fn_sites.value_args.extend(pairs);
+        n
+    }
+
     /// The value argument of `xs.push(v)`, `xs.unshift(v)` or `m.set(k, v)` on an array or
     /// `Map` of promises whose type is a site: that argument's span and the site.
     pub(crate) fn stored_arg_site(
@@ -479,24 +575,48 @@ impl crate::body::FnCx<'_, '_> {
 }
 
 impl Ctx<'_> {
-    /// The argument at `arg` is stored into site `site`: when it is an async closure checked for
+    /// The executor `d` of the `new Promise` at `site`, whose errors are inferred: what `d` throws
+    /// rejects that promise.
+    pub(crate) fn throws_into_promise(&mut self, d: crate::hir::DefId, site: Span) {
+        let span = self.fn_info(d).span;
+        self.fn_sites.closure_sites.insert(span, site);
+    }
+
+    /// The value at `arg` is stored into site `site`: when it is an async closure checked for
     /// a function type with a promise member in its result (`() => T | Promise<T>`), what it
     /// rejects with goes into the site of that `Promise<T>` written in the site's type.
     pub(crate) fn bind_async_arg(&mut self, arg: Span, site: Span) {
         let Some(i) = self.fn_sites.async_args.iter().position(|(a, _)| *a == arg) else {
             return;
         };
-        let (_, at) = self.fn_sites.async_args.swap_remove(i);
-        let found = (self.fn_sites.by_file.get(&site.file).into_iter().flatten())
-            .map(|&i| self.fn_sites.sites[i])
-            .find(|(s, g)| {
-                s.lo >= site.lo
-                    && s.hi <= site.hi
-                    && matches!(self.ty.kind(*g), TyKind::Promise(..))
-            });
-        if let Some((s, _)) = found {
+        let (_, at) = self.fn_sites.async_args[i];
+        if self.bind_async_fn(at, site) {
+            self.fn_sites.async_args.swap_remove(i);
+        }
+    }
+
+    /// The async closure at `at` is stored into site `site` through a wrapper: what it rejects with
+    /// goes into the site of the promise type written in the site's type.
+    /// Returns whether there is one.
+    pub(crate) fn bind_async_fn(&mut self, at: Span, site: Span) -> bool {
+        // Also in the body of an alias named there (`() => MaybePromise<T>`).
+        let within = self.sites_within(site, 0);
+        let promise = within.into_iter().find(|s| self.is_promise_site(*s));
+        if let Some(s) = promise {
             self.fn_sites.closure_sites.insert(at, s);
         }
+        promise.is_some()
+    }
+
+    /// Is the type written at site `s` a promise type?
+    pub(super) fn is_promise_site(&self, s: Span) -> bool {
+        self.is_site_of(s, |t| matches!(self.ty.kind(t), TyKind::Promise(..)))
+    }
+
+    /// Is a type that `is` says yes to written at site `s`?
+    fn is_site_of(&self, s: Span, is: impl Fn(TyId) -> bool) -> bool {
+        let ids = self.fn_sites.by_file.get(&s.file).into_iter().flatten();
+        (ids.map(|&i| self.fn_sites.sites[i])).any(|(at, t)| at == s && is(t))
     }
 
     /// The site of a `Promise<T>` written within `range` that a value of `promise` may have:
@@ -556,14 +676,8 @@ impl Ctx<'_> {
             }
             return;
         }
-        // A type alias written there (`const make: Make = …`): the sites are in its body.
-        let site = self.last_promise_site_in(to).or_else(|| {
-            let body = *self.fn_sites.alias_written.get(&to)?;
-            (body != to)
-                .then(|| self.last_promise_site_in(body))
-                .flatten()
-        });
-        if let Some(site) = site {
+        if let Some(site) = self.last_promise_site_in(to) {
+            self.fn_sites.any_bound.extend(closure);
             for e in errs {
                 if !self.reject_into_site_var(site, e) {
                     self.seed_site_with(site, e);
@@ -572,13 +686,11 @@ impl Ctx<'_> {
         }
     }
 
-    /// The last site of a promise (or generator) type written within `range`.
+    /// The last site of a promise (or generator) type written within `range`, or in the body of an
+    /// alias named there (`const make: Make = …`, `() => MaybePromise<T>`).
     fn last_promise_site_in(&self, range: Span) -> Option<Span> {
-        let ids = self.fn_sites.by_file.get(&range.file)?;
-        (ids.iter().map(|&i| self.fn_sites.sites[i]))
-            .filter(|(s, g)| s.lo >= range.lo && s.hi <= range.hi && self.takes_rejections(*g))
-            .max_by_key(|(s, _)| s.lo)
-            .map(|(s, _)| s)
+        let within = self.sites_within(range, 0);
+        (within.into_iter().rev()).find(|s| self.is_site_of(*s, |t| self.takes_rejections(t)))
     }
 
     /// Where the type of the declaration named at `name` is written.

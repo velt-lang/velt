@@ -260,6 +260,11 @@ impl FnCx<'_, '_> {
                 return Some((self.error_expr(span), false));
             }
         };
+        // `if (p.box) p.box.v = 1` with `p: P & { box?: Box }` (`crate::part_access`).
+        let read = match f.part {
+            true => self.narrowed_field(object, &prop, read, Want::Borrow, None),
+            false => read,
+        };
         let (pty, pspan) = (read.ty, read.span);
         let part = self.new_local(PART, pty, true, pspan, LocalKind::Temp);
         let scope = self.f.scopes.last_mut().expect("ICE: no scope");
@@ -525,8 +530,13 @@ impl FnCx<'_, '_> {
             all: !is_pure_value(value) || !pure_indexes(t) || !fixed_indexes(t),
             own: true,
         };
-        let t = self.bind_narrowed_object(t.clone(), value, &mut stmts);
-        let t = self.bind_replaceable(t, value, &mut stmts);
+        let t = match super::assign_start::reassigns_root(t, value) {
+            true => self.bind_start(t, &mut stmts),
+            false => {
+                let t = self.bind_narrowed_object(t.clone(), value, &mut stmts);
+                self.bind_replaceable(t, value, &mut stmts)
+            }
+        };
         let t = self.hoist(&t, true, h, &mut stmts);
         let (a, valued) = self.assign_as(op, &t, value, true, span);
         let (unit, ty) = (self.cx.ty.unit, a.ty);
@@ -696,9 +706,20 @@ impl FnCx<'_, '_> {
 
     /// `let <iface hoisted k> = e` (appended to `stmts`), named by the result.
     pub(super) fn bind_hoisted(&mut self, e: &ast::Expr, stmts: &mut Vec<hir::Stmt>) -> ast::Expr {
+        self.bind_as("iface hoisted", e, stmts)
+    }
+
+    /// The tuple `e`, a place, bound as [`Self::bind_hoisted`] binds: a second name for it, as
+    /// `const t = e` is, so that a write into it is a write into the tuple there
+    /// (`temp_tuple_write` refuses one into a temporary bound from any other expression).
+    pub(super) fn bind_tuple(&mut self, e: &ast::Expr, stmts: &mut Vec<hir::Stmt>) -> ast::Expr {
+        self.bind_as("held tuple", e, stmts)
+    }
+
+    fn bind_as(&mut self, what: &str, e: &ast::Expr, stmts: &mut Vec<hir::Stmt>) -> ast::Expr {
         let h = self.expr(e, None, Want::Move);
         // Apart from every other in the function: a target bound twice, by nested calls, names both.
-        let name = format!("<iface hoisted {}>", self.f.locals.len());
+        let name = format!("<{what} {}>", self.f.locals.len());
         let (ty, span) = (h.ty, h.span);
         let l = self.new_local(&name, ty, true, span, LocalKind::Temp);
         let scope = self.f.scopes.last_mut().expect("ICE: no scope");

@@ -274,6 +274,7 @@ impl FnCx<'_, '_> {
             .iter()
             .find(|&&(p, a, _)| self.slot_param(p) == Some(k) && !self.constraint_holds(a, bound));
         let (t, span) = at.map_or((t, span), |&(_, a, s)| (a, s));
+        self.cx.ask_literals(bound, t, span);
         let tn = self.cx.display(t);
         let bn = self.cx.display(bound);
         self.cx.error(
@@ -349,6 +350,7 @@ impl FnCx<'_, '_> {
                 out.push(self.cx.ty.error);
                 continue;
             };
+            let t = self.slot_held_to_first(c.ret, k, t);
             if t == self.cx.ty.never {
                 out.push(t); // `never` meets every bound
                 continue;
@@ -481,7 +483,7 @@ impl FnCx<'_, '_> {
     }
 
     /// The slot of a parameter of type `T` or `T | undefined` (`t?: T`).
-    fn slot_param(&self, p: TyId) -> Option<usize> {
+    pub(super) fn slot_param(&self, p: TyId) -> Option<usize> {
         let p = self.cx.ty.opt_payload(p).unwrap_or(p);
         match *self.cx.ty.kind(p) {
             TyKind::Param(j) => Some(j as usize),

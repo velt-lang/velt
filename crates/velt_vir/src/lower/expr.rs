@@ -58,7 +58,7 @@ impl FnLower<'_, '_> {
             let ty = self.sub(e.ty);
             self.cx.note_tuple_copy(ty);
         }
-        if self.dead() || !self.needs_drop(e.ty) {
+        if self.dead() || !self.tracked(e.ty) {
             return v;
         }
         match &e.kind {
@@ -105,24 +105,6 @@ impl FnLower<'_, '_> {
         let v = self.consume(e);
         self.read_copy = false;
         v
-    }
-
-    /// Is `e` read out of a place that keeps its value, so that consuming it copies the value
-    /// (a tuple in it becomes a second tuple: boxing/tuples.rs)? A variable it moves out of
-    /// gives its value away.
-    pub(super) fn copies_place(&self, e: &hir::Expr) -> bool {
-        use hir::ExprKind as K;
-        match &e.kind {
-            K::Local(id, UseMode::Move) => !self.info[id.0 as usize].droppable,
-            K::Cast(x) | K::Upcast(x) => self.copies_place(x),
-            K::Local(..)
-            | K::Global(_)
-            | K::Field { .. }
-            | K::Index { .. }
-            | K::UnwrapSome(..)
-            | K::UnwrapVariant { .. } => true,
-            _ => false,
-        }
     }
 
     /// Is the moved part `e` (`x.f`, `x!`, a narrowed member of `x`) rooted at a variable that
@@ -217,7 +199,7 @@ impl FnLower<'_, '_> {
             }
             K::Call { callee, args } => {
                 // `super.m(args)` (`Program::super_calls`), taken by `call_def`.
-                let sup = self.cx.hir.super_calls.contains(&e.span);
+                let sup = self.cx.hir.super_calls().contains(&e.span);
                 let prev = std::mem::replace(&mut self.super_call, sup);
                 let v = self.call_value(callee, args, e.ty);
                 self.super_call = prev;
@@ -253,9 +235,15 @@ impl FnLower<'_, '_> {
             K::AdtLit {
                 fields,
                 converted: c @ (hir::Conversion::Copy | hir::Conversion::ProxyOnly),
+                spread,
                 ..
-            } => self.converted_lit(e.ty, fields, *c == hir::Conversion::ProxyOnly),
-            K::AdtLit { fields, .. } => self.adt_lit(e.ty, fields, Some(e.span)),
+            } => {
+                let lit = (&fields[..], (e.span, spread.as_deref()));
+                self.converted_lit(e.ty, lit, *c == hir::Conversion::ProxyOnly)
+            }
+            K::AdtLit { fields, spread, .. } => {
+                self.adt_lit(e.ty, fields, (e.span, spread.as_deref()))
+            }
             K::Variant { variant, args, .. } => self.variant(e.ty, *variant, args),
             K::ArrayLit(es) => self.array_lit(es, e.ty),
             // Evaluated as the `ArrayLit` it stands for (a module constant read where it is not
@@ -325,7 +313,7 @@ impl FnLower<'_, '_> {
         let hir::Def::Global(g) = self.cx.hir.def(d) else {
             ice(format_args!("global reference to a non-global ({})", d.0))
         };
-        if self.cx.hir.unchecked.contains(&d) {
+        if self.cx.hir.unchecked().contains(&d) {
             ice(format_args!(
                 "`{}` was left unchecked: no checked code reaches it",
                 g.name
@@ -348,7 +336,7 @@ impl FnLower<'_, '_> {
         // Its type as the initializer's value has it: anonymous object types canonical (a
         // `Rw<string>`'s `{ value: T }` at `string` is a written `{ value: string }`, #4728).
         let gty = self.cx.canon(g.ty);
-        if !self.cx.needs_drop(gty) {
+        if !self.cx.tracked(gty) {
             return v;
         }
         let vt = self.cx.ty(gty);
@@ -433,10 +421,7 @@ impl FnLower<'_, '_> {
                 args,
             } => {
                 let t = self.sub(args.first()?.ty);
-                Some(matches!(
-                    self.cx.kind(t),
-                    velt_sema::hir::TyKind::Option(..)
-                ))
+                Some(self.holds_nothing(t))
             }
             hir::ExprKind::Call {
                 callee: hir::Callee::Intrinsic(hir::Intrinsic::IsExactClass),
@@ -465,6 +450,21 @@ impl FnLower<'_, '_> {
             } => {
                 let t = self.sub(args.first()?.ty);
                 Some(self.cx.holds_dynamic_or_class(t))
+            }
+            // Nothing changes a frozen array: its methods are the plain loop, which reads no count
+            // (frozen.rs).
+            hir::ExprKind::Call {
+                callee: hir::Callee::Intrinsic(hir::Intrinsic::MayAlias),
+                args,
+            } => self.frozen_root(args.first()?).then_some(false),
+            // `recordShapedIs` outside the shaped types (record_shaped.rs): their records are
+            // never shaped, and the shaped paths are not lowered.
+            hir::ExprKind::Call {
+                callee: hir::Callee::Intrinsic(hir::Intrinsic::RecordShapedIs),
+                args,
+            } => {
+                let t = self.sub(args.first()?.ty);
+                (!self.cx.record_shaped(t)).then_some(false)
             }
             hir::ExprKind::Unary {
                 op: hir::UnOp::Not,
@@ -559,7 +559,10 @@ impl FnLower<'_, '_> {
         self.block_stmts(b);
         let t = self.vty(ty);
         let value = match &b.value {
-            Some(v) if t != Ty::Unit => Some(self.consume(v)),
+            Some(v) if t != Ty::Unit => {
+                self.note_block_share(v);
+                Some(self.consume(v))
+            }
             Some(v) => {
                 self.expr_stmt(v);
                 None
@@ -577,6 +580,41 @@ impl FnLower<'_, '_> {
         self.pop_scope();
         let ty = self.sub(ty);
         self.owned_result(res, ty)
+    }
+
+    /// The value `v` of a block, read out of a place that keeps it (`c ??= v` as a value), is a
+    /// second name for what the place holds. A type with nothing to drop is copied without a
+    /// share, so it is noted here (`N | null` with `N = { n: number }` is one counted object where
+    /// the program compares it, #5602).
+    fn note_block_share(&mut self, v: &hir::Expr) {
+        if self.kept_after(v) {
+            let ty = self.sub(v.ty);
+            self.cx.note_share(ty);
+        }
+    }
+
+    /// Is `v` read out of a field, an element or a variable that keeps its value? Also in a
+    /// checked read, `match (c) { Some(p) => p, None => panic }`: what a closure captured is read
+    /// so (#6036). A variable of the block itself gives its value away (`UseMode::Move`).
+    fn kept_after(&self, v: &hir::Expr) -> bool {
+        use hir::ExprKind as K;
+        let root = root_read(v);
+        match &root.kind {
+            K::Local(id, mode) => {
+                matches!(mode, UseMode::Borrow | UseMode::BorrowMut)
+                    || self.info[id.0 as usize].in_cell
+            }
+            K::Field { .. } | K::Index { .. } | K::Global(_) => true,
+            K::Match { scrutinee, arms } => {
+                let kept = self.kept_after(scrutinee);
+                (arms.iter()).any(|a| match &root_read(&a.body).kind {
+                    K::Local(..) => kept,
+                    _ => self.kept_after(&a.body),
+                })
+            }
+            K::If { then, els, .. } => self.kept_after(then) || self.kept_after(els),
+            _ => false,
+        }
     }
 
     /// A join/result temp: registered for dropping in the enclosing scope if it owns resources.
@@ -725,5 +763,18 @@ impl FnLower<'_, '_> {
         db.fields
             .iter()
             .all(|f| da.fields.iter().any(|g| g.name == f.name))
+    }
+}
+
+/// `e` without the casts and unwraps around the place it reads.
+fn root_read(e: &hir::Expr) -> &hir::Expr {
+    use hir::ExprKind as K;
+    match &e.kind {
+        K::UnwrapSome(x, _)
+        | K::UnwrapVariant { expr: x, .. }
+        | K::Cast(x)
+        | K::Upcast(x)
+        | K::Downcast(x) => root_read(x),
+        _ => e,
     }
 }

@@ -52,7 +52,48 @@ pub(super) struct Deferred {
     view_loops: ViewLoops,
 }
 
+/// A block that only calls `f`.
+fn call_of(f: FuncId) -> BasicBlock {
+    BasicBlock {
+        stmts: vec![],
+        term: vir::Terminator::Call {
+            callee: vir::Callee::Func(f),
+            args: vec![],
+            dest: None,
+            next: BlockId(0),
+            unwind: None,
+        },
+    }
+}
+
 impl FnLower<'_, '_> {
+    /// The calls the function makes, a block each, which the analysis over calls reads
+    /// (boxing/tuples.rs `callee_writes`): those of its live blocks, and those its sections will
+    /// make (epoch_sections.rs, which asks for `unpin` and then `pin` whatever it places).
+    pub(super) fn calls_alone(&mut self) -> Vec<BasicBlock> {
+        let calls = |t: &Option<vir::Terminator>| matches!(t, Some(vir::Terminator::Call { .. }));
+        let mut stands: Vec<BasicBlock> = (self.blocks.iter().zip(&self.live))
+            .filter(|((_, t), &live)| live && calls(t))
+            .map(|((_, t), _)| BasicBlock {
+                stmts: vec![],
+                term: t
+                    .clone()
+                    .unwrap_or_else(|| ice("a call without its terminator")),
+            })
+            .collect();
+        if self.ref_loads && !self.epoch_exempt {
+            let returns = (self.blocks.iter().zip(&self.live))
+                .any(|((_, t), &live)| live && matches!(t, Some(vir::Terminator::Return(_))));
+            let unpin = self.epoch_fn(UNPIN);
+            let pin = self.epoch_fn(PIN);
+            if returns {
+                stands.push(call_of(unpin));
+            }
+            stands.push(call_of(pin));
+        }
+        stands
+    }
+
     /// Keep this function's state to version its view loops once the counted types are
     /// complete (a facts-only pass), and declare what the versions will call. Returns the blocks
     /// the function stands as meanwhile (its calls), or `None` when it has no loop to version.
@@ -74,50 +115,8 @@ impl FnLower<'_, '_> {
         // A loop versioned for tuple views calls `tupleViewsLive` before it and after its calls
         // that may run code: asked for here, as the version would, and among the calls below.
         let live = tuples.then(|| self.tuple_views_live_fn());
-        // The calls the function makes: those of its live blocks, and those its sections will
-        // make (epoch_sections.rs, which asks for `unpin` and then `pin` whatever it places).
-        let calls = |t: &Option<vir::Terminator>| matches!(t, Some(vir::Terminator::Call { .. }));
-        let mut stands: Vec<BasicBlock> = (self.blocks.iter().zip(&self.live))
-            .filter(|((_, t), &live)| live && calls(t))
-            .map(|((_, t), _)| BasicBlock {
-                stmts: vec![],
-                term: t
-                    .clone()
-                    .unwrap_or_else(|| ice("a call without its terminator")),
-            })
-            .collect();
-        if let Some(f) = live {
-            stands.push(BasicBlock {
-                stmts: vec![],
-                term: vir::Terminator::Call {
-                    callee: vir::Callee::Func(f),
-                    args: vec![],
-                    dest: None,
-                    next: BlockId(0),
-                    unwind: None,
-                },
-            });
-        }
-        if self.ref_loads && !self.epoch_exempt {
-            let returns = (self.blocks.iter().zip(&self.live))
-                .any(|((_, t), &live)| live && matches!(t, Some(vir::Terminator::Return(_))));
-            let unpin = self.epoch_fn(UNPIN);
-            let pin = self.epoch_fn(PIN);
-            let call = |f| BasicBlock {
-                stmts: vec![],
-                term: vir::Terminator::Call {
-                    callee: vir::Callee::Func(f),
-                    args: vec![],
-                    dest: None,
-                    next: BlockId(0),
-                    unwind: None,
-                },
-            };
-            if returns {
-                stands.push(call(unpin));
-            }
-            stands.push(call(pin));
-        }
+        let mut stands = self.calls_alone();
+        stands.extend(live.map(call_of));
         // The state waits for the rest of the pass: keep it without the room its vectors grew.
         self.locals.shrink_to_fit();
         self.blocks.shrink_to_fit();
@@ -185,6 +184,7 @@ impl Cx<'_> {
             std::mem::take(&mut self.deferred).into_iter().collect();
         all.sort_by_key(|(f, _)| f.0);
         for (fid, d) in all {
+            super::record::enter();
             let mut lw = FnLower::bare(self, d.targs);
             lw.mode = d.mode;
             lw.ref_loads = d.ref_loads;
@@ -218,6 +218,7 @@ impl Cx<'_> {
                 self.shape_rewrite(fid, &mut func);
                 self.funcs[fid.0 as usize] = Some(func);
             }
+            super::record::leave(fid);
         }
     }
 }

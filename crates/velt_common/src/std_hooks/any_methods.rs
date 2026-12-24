@@ -162,9 +162,12 @@ macro_rules! with_any_method_hooks {
             any_str_includes => lang_hooks_any_methods, "anyStr_includes", sig((&string, &[any]) -> any), lowered, method(Str);
             any_str_starts_with => lang_hooks_any_methods, "anyStr_startsWith", sig((&string, &[any]) -> any), lowered, method(Str);
             any_str_ends_with => lang_hooks_any_methods, "anyStr_endsWith", sig((&string, &[any]) -> any), lowered, method(Str);
-            any_str_split => lang_hooks_any_methods, "anyStr_split", sig((&string, &[any]) -> any), lowered, method(Str);
-            any_str_replace => lang_hooks_any_methods, "anyStr_replace", sig((&string, &[any]) -> any), lowered, method(Str);
-            any_str_replace_all => lang_hooks_any_methods, "anyStr_replaceAll", sig((&string, &[any]) -> any), lowered, method(Str);
+            any_str_split => lang_hooks_any_string_patterns, "anyStr_split", sig((&string, &[any]) -> any), lowered, method(Str);
+            any_str_replace => lang_hooks_any_string_patterns, "anyStr_replace", sig((&string, &[any]) -> any), lowered, method(Str);
+            any_str_replace_all => lang_hooks_any_string_patterns, "anyStr_replaceAll", sig((&string, &[any]) -> any), lowered, method(Str);
+            any_str_match => lang_hooks_any_string_patterns, "anyStr_match", sig((&string, &[any]) -> any), lowered, method(Str);
+            any_str_match_all => lang_hooks_any_string_patterns, "anyStr_matchAll", sig((&string, &[any]) -> any), lowered, method(Str);
+            any_str_search => lang_hooks_any_string_patterns, "anyStr_search", sig((&string, &[any]) -> any), lowered, method(Str);
             any_str_char_at => lang_hooks_any_methods, "anyStr_charAt", sig((&string, &[any]) -> any), lowered, method(Str);
             any_str_char_code_at => lang_hooks_any_methods, "anyStr_charCodeAt", sig((&string, &[any]) -> any), lowered, method(Str);
             any_str_code_point_at => lang_hooks_any_methods, "anyStr_codePointAt", sig((&string, &[any]) -> any), lowered, method(Str);
@@ -217,11 +220,12 @@ macro_rules! with_any_method_hooks {
             // `any` of its own class.
             any_map_for_each => lang_hooks_any_array_methods, "anyMap_forEach", sig(<A, B>(&Map(A, B), &[any], &any) -> any), lowered, method(Map);
             any_set_for_each => collections_set, "anySet_forEach", sig(<A>(&mut Set(A), &[any], &any) -> any), lowered, method(Set);
-            // lang/record/reflect.velt: a record's, keyed by std's symbols (`Receiver::Rec`).
-            any_rec_sym_get => lang_record_reflect, "anyRec_symGet", sig(<A>(&Record(string, A), &[any]) -> any), lowered, method(Rec);
-            any_rec_sym_set => lang_record_reflect, "anyRec_symSet", sig(<A>(&mut Record(string, A), &[any]) -> any), lowered, method(Rec);
-            any_rec_sym_has => lang_record_reflect, "anyRec_symHas", sig(<A>(&Record(string, A), &[any]) -> any), lowered, method(Rec);
-            any_rec_sym_delete => lang_record_reflect, "anyRec_symDelete", sig(<A>(&mut Record(string, A), &[any]) -> any), lowered, method(Rec);
+            // lang/record/any_syms.velt, symbol_in.velt and reflect.velt: a record's, keyed by std's symbols
+            // (`Receiver::Rec`).
+            any_rec_sym_get => lang_record_any_syms, "anyRec_symGet", sig(<A>(&Record(string, A), &[any]) -> any), lowered, method(Rec);
+            any_rec_sym_set => lang_record_any_syms, "anyRec_symSet", sig(<A>(&mut Record(string, A), &[any]) -> any), lowered, method(Rec);
+            any_rec_sym_has => lang_record_symbol_in, "anyRec_symHas", sig(<A>(&Record(string, A), &[any]) -> any), lowered, method(Rec);
+            any_rec_sym_delete => lang_record_any_syms, "anyRec_symDelete", sig(<A>(&mut Record(string, A), &[any]) -> any), lowered, method(Rec);
             any_rec_own_keys => lang_record_reflect, "anyRec_ownKeys", sig(<A>(&Record(string, A), &[any]) -> any), lowered, method(Rec);
             any_rec_descriptor => lang_record_reflect, "anyRec_descriptor", sig(<A>(&Record(string, A), &[any]) -> any), lowered, method(Rec);
         }

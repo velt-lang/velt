@@ -1,9 +1,10 @@
 //! What the lowering builds: one [`Work`] for each VIR function.
 
-use velt_sema::hir::{DefId, TyId};
+use velt_common::Span;
+use velt_sema::hir::{Def, DefId, TyId, TyKind};
 
 use super::frozen::KnownFn;
-use super::{Glue, ThunkKind};
+use super::{Cx, Glue, ThunkKind};
 use crate::vir::SrcLoc;
 
 /// A function the lowering must build; each distinct `Work` becomes exactly one VIR function.
@@ -156,6 +157,9 @@ pub(super) enum Work {
     /// An access of module state (module_state.rs `Access`), through the executor in Velt's
     /// hooks or the runtime's entries: built once the rest of the program is.
     ModuleAccess(super::module_state::Access),
+    /// `(dst: ptr, src: ptr, n: u64)`: the module state's copy glue for the workers' isolates
+    /// (module_state.rs `build_module_copy`, #5224).
+    ModuleCopy,
     /// The C function of `Program::c_exports[i]` (`@export("c_name")`, c_export.rs): its
     /// unmangled symbol, its C signature, a call of the Velt function.
     CExport(u32),
@@ -170,4 +174,92 @@ pub(super) enum Work {
     CTrampoline(TyId, u32),
     /// The entry std's drain calls for such a callback's queued calls (c_callback.rs).
     CDrain(TyId, u32),
+}
+
+impl Cx<'_> {
+    /// Where an internal error while `work` is built is: the function, or what a compiler-generated
+    /// one is for. Never the spelling of a type or of the work itself: they hold the string literals
+    /// of the program's types, and the note goes into reports ([`Cx::named_type`]).
+    pub(super) fn place_of(&self, work: &Work) -> velt_common::ice::Place {
+        const GENERATING: &str = "generating the function";
+        let (doing, def) = match work {
+            Work::Checked(w)
+            | Work::Read(w)
+            | Work::ReadOwn(w)
+            | Work::ByMode(w)
+            | Work::Deferred(w) => return self.place_of(w),
+            Work::Fn(def, _)
+            | Work::Tracked(def, ..)
+            | Work::Frozen(def, ..)
+            | Work::Poll(def, _) => ("lowering", *def),
+            Work::Thunk(_, def, _)
+            | Work::EnvDrop(def, _)
+            | Work::EnvDropFrame(def, _)
+            | Work::EnvClone(def, _)
+            | Work::EnvTrace(def, _)
+            | Work::EnvTransfer(def, _)
+            | Work::AsyncDrop(def, _)
+            | Work::AsyncCloseStart(def, _)
+            | Work::GenThrow(def, _)
+            | Work::GenReturn(def, _)
+            | Work::ValuePoll(def, _)
+            | Work::ValueDrop(def, _)
+            | Work::GenNew(def, _)
+            | Work::GenFree(def, _)
+            | Work::GenTrace(def, _)
+            | Work::AddressThunk(def, _)
+            | Work::CThunk(def, _) => ("generating a helper of", *def),
+            Work::Glue(glue, t) => {
+                return velt_common::ice::Place {
+                    doing: GENERATING,
+                    name: format!("{glue:?} of {}", self.named_type(*t)),
+                    span: Span::DUMMY,
+                }
+            }
+            other => {
+                // The variant's name, without what it holds.
+                let mut name = format!("{other:?}");
+                name.truncate(name.find('(').unwrap_or(name.len()));
+                return velt_common::ice::Place {
+                    doing: GENERATING,
+                    name,
+                    span: Span::DUMMY,
+                };
+            }
+        };
+        let (name, span) = match self.hir.def(def) {
+            Def::Fn(f) => (f.name.clone(), f.span),
+            _ => (String::new(), Span::DUMMY),
+        };
+        velt_common::ice::Place { doing, name, span }
+    }
+
+    /// Type `t` as a note may name it: a declared type by its name, any other by its kind.
+    fn named_type(&self, t: TyId) -> String {
+        let (name, kind) = match self.raw_kind(t) {
+            TyKind::Adt(d, _) | TyKind::Dyn(d, _) => match self.hir.def(*d) {
+                Def::Adt(a) => (a.name.as_str(), "an object type"),
+                Def::Enum(e) => (e.name.as_str(), "a union"),
+                Def::Interface(i) => (i.name.as_str(), "an interface"),
+                _ => ("", "a type"),
+            },
+            TyKind::Array(_) => ("", "an array"),
+            TyKind::Tuple(_) => ("", "a tuple"),
+            TyKind::Option(..) => ("", "an optional value"),
+            TyKind::Promise(..) => ("", "a promise"),
+            TyKind::FnPtr { .. } | TyKind::Closure(_) => ("", "a function"),
+            TyKind::Literal(_) => ("", "a literal type"),
+            TyKind::Str
+            | TyKind::Bool
+            | TyKind::Symbol
+            | TyKind::Simd(_)
+            | TyKind::Int(_)
+            | TyKind::Float(_) => return self.type_name(t),
+            _ => ("", "a type"),
+        };
+        match crate::mangle::is_declared_name(name) {
+            true => name.to_string(),
+            false => kind.to_string(),
+        }
+    }
 }

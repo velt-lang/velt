@@ -15,6 +15,7 @@
 use velt_common::Span;
 use velt_syntax::ast;
 
+use super::proxy_refusals::{may_refuse, REFUSING};
 use crate::body::stmt_shapes::closure_def;
 use crate::body::FnCx;
 use crate::defs::DefInfo;
@@ -22,12 +23,45 @@ use crate::hir::{self, DefId};
 
 impl FnCx<'_, '_> {
     /// Does the program's own code make a proxy whose handler may have a `get` or `set` trap
-    /// (module docs)? Asked once per check.
+    /// (module docs)?
     pub(crate) fn program_has_traps(&mut self) -> bool {
-        if let Some(b) = self.cx.object_copies.trap_proxies {
-            return b;
+        self.program_traps(&["get", "set"])
+    }
+
+    /// Does the program's own code make a proxy whose handler may have one of `names`, each in
+    /// [`TRAPS`]? The program is walked once per check.
+    pub(crate) fn program_traps(&mut self, names: &[&str]) -> bool {
+        let all = match self.cx.object_copies.trap_proxies {
+            Some(all) => all,
+            None => {
+                let all = self.find_traps();
+                self.cx.object_copies.trap_proxies = Some(all);
+                all
+            }
+        };
+        let bit = |(i, t): (usize, &&str)| u16::from(names.contains(t)) << i;
+        all & TRAPS.iter().enumerate().map(bit).sum::<u16>() != 0
+    }
+
+    /// May trap `trap`, one of `proxy_refusals::REFUSING`, of a proxy the program's own code makes
+    /// answer `false`?
+    pub(super) fn program_refuses(&mut self, trap: &str) -> bool {
+        // (Finds them.)
+        if !self.program_traps(&[trap]) {
+            return false;
         }
-        let b = self.program_makes_proxies() && {
+        let all = self.cx.object_copies.trap_proxies.unwrap_or(0);
+        let at = REFUSING.iter().position(|t| *t == trap);
+        at.is_some_and(|i| all & (1 << (TRAPS.len() + i)) != 0)
+    }
+
+    /// The traps a handler of the program's proxies may have, a bit per [`TRAPS`] entry, then one
+    /// per [`REFUSING`] entry that may answer `false`.
+    fn find_traps(&mut self) -> u16 {
+        if !self.program_makes_proxies() {
+            return 0;
+        }
+        {
             #[derive(Default)]
             struct Find<'a> {
                 handlers: Vec<&'a ast::Expr>,
@@ -100,10 +134,13 @@ impl FnCx<'_, '_> {
             for m in self.cx.modules.iter().filter(|m| !m.is_std) {
                 velt_syntax::visit::walk_module(&m.ast, &mut f);
             }
-            f.handlers.iter().any(|h| may_trap_fields(h, &f.inits))
-        };
-        self.cx.object_copies.trap_proxies = Some(b);
-        b
+            let may = |t: &str| f.handlers.iter().any(|h| may_trap(h, t, &f.inits));
+            let bit = |(i, t): (usize, &&str)| u16::from(may(t)) << i;
+            let traps: u16 = TRAPS.iter().enumerate().map(bit).sum();
+            let refuses = |t: &str| f.handlers.iter().any(|h| may_refuse(h, t, &f.inits));
+            let refused = |(i, t): (usize, &&str)| u16::from(refuses(t)) << (TRAPS.len() + i);
+            traps | REFUSING.iter().enumerate().map(refused).sum::<u16>()
+        }
     }
 
     /// Function value `h` refused where a function type allows what it throws: the function
@@ -167,10 +204,12 @@ impl FnCx<'_, '_> {
     /// closure it is in?
     pub(crate) fn proxy_fields_off_here(&self) -> bool {
         let off_in = &self.cx.fn_sites.seeds.proxy_fields_off_in;
-        if off_in.is_empty() {
-            return false;
-        }
-        let off = |s: Option<Span>| s.is_some_and(|s| off_in.contains(&s));
+        !off_in.is_empty() && self.checked_in(off_in)
+    }
+
+    /// Is the declaration being checked, or a closure the code is in, one of `fns` (by span)?
+    pub(crate) fn checked_in(&self, fns: &rustc_hash::FxHashSet<Span>) -> bool {
+        let off = |s: Option<Span>| s.is_some_and(|s| fns.contains(&s));
         let def = self
             .cx
             .checking
@@ -190,22 +229,40 @@ fn unconverted(mut h: &hir::Expr) -> &hir::Expr {
     h
 }
 
-/// May a proxy made with handler `e` have a `get` or `set` trap, the traps behind a field read
-/// or write? An object literal without either key has none (`{}`, `{ apply(…) {…} }`), as has a
-/// name every declaration of which holds one and whose members are never assigned (`inits`, by
-/// name: declarations and member assignments). Anything else may.
-fn may_trap_fields(e: &ast::Expr, inits: &rustc_hash::FxHashMap<&str, Vec<&ast::Expr>>) -> bool {
-    let field_trap = |k: &str| k == "get" || k == "set";
+/// The traps an operation on a record or a typed proxy runs.
+const TRAPS: [&str; 7] = [
+    "get",
+    "set",
+    "has",
+    "deleteProperty",
+    "ownKeys",
+    "getOwnPropertyDescriptor",
+    "defineProperty",
+];
+
+/// May a proxy made with handler `e` have the trap `trap`? An object literal without the key has
+/// none (`{}`, `{ apply(…) {…} }`), as has a name every declaration of which holds one and whose
+/// members are never assigned (`inits`, by name: declarations and member assignments). Anything
+/// else may.
+pub(super) fn may_trap(
+    e: &ast::Expr,
+    trap: &str,
+    inits: &rustc_hash::FxHashMap<&str, Vec<&ast::Expr>>,
+) -> bool {
     match &e.kind {
-        ast::ExprKind::Paren(x) => may_trap_fields(x, inits),
+        ast::ExprKind::Paren(x) => may_trap(x, trap, inits),
         ast::ExprKind::Object(props) => props.iter().any(|p| match p {
-            ast::ObjectProp::KeyValue(k, _) | ast::ObjectProp::Shorthand(k) => field_trap(&k.name),
-            ast::ObjectProp::Method(f) => field_trap(&f.sig.name.name),
+            ast::ObjectProp::KeyValue(k, _) | ast::ObjectProp::Shorthand(k) => {
+                k.name == trap || crate::symbols::is_computed_key(k)
+            }
+            ast::ObjectProp::Method(f) => {
+                f.sig.name.name == trap || crate::symbols::is_computed_key(&f.sig.name)
+            }
             ast::ObjectProp::Spread(_) => true,
         }),
         ast::ExprKind::Ident(n) => match inits.get(n.name.as_str()) {
             Some(es) => es.iter().any(|x| match &x.kind {
-                ast::ExprKind::Object(_) => may_trap_fields(x, inits),
+                ast::ExprKind::Object(_) => may_trap(x, trap, inits),
                 _ => true,
             }),
             None => true,

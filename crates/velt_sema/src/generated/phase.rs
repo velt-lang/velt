@@ -83,6 +83,7 @@ pub(crate) fn run(cx: &mut Ctx) {
         None => vec![],
     };
     let mut builder = model::Builder::new();
+    crate::type_level::instances::reach_spreads(cx);
     // The demand and its keys, computed again only once checked code may have added to them:
     // the modules generated for a demand are demanded by it.
     let mut known: Option<(Vec<demand::Instance>, Vec<Key>)> = None;
@@ -106,6 +107,11 @@ pub(crate) fn run(cx: &mut Ctx) {
                 }
                 let keyed =
                     crate::timings::pass("generated::keys", || keys(cx, &mut builder, &found));
+                // A type whose fields never end: the program is refused for it
+                // (`crate::expansive_types`), and no code can be generated.
+                if cx.objects.expansive_cut.is_some() {
+                    return;
+                }
                 for (key, _, tys) in &keyed {
                     (cx.gen.binding.handles.walks)
                         .entry(key.clone())

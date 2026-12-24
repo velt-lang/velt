@@ -7,6 +7,7 @@ use std::rc::Rc;
 
 use velt_sema::hir::{self, Pat, TyId, UseMode};
 
+use super::pattern::{binds_by_ref, RefBinds};
 use super::stabilize::shared_place;
 use super::{FnLower, ScopeKind};
 use crate::vir::{BlockId, Local, Operand, Place, Terminator, Ty};
@@ -70,11 +71,22 @@ impl FnLower<'_, '_> {
                 let s = self.share_value(v, sty);
                 self.own_value(s, sty)
             }
+            false if frozen => self.frozen_read(scrutinee),
             false => self.expr(scrutinee),
         };
         let svt = self.cx.ty(sty);
         let sp = self.place_of(v, sty);
-        let moved_local = matches!(&scrutinee.kind,
+        // What the scrutinee reads: a variable seen as another type (`T[] | undefined` as
+        // `readonly T[] | undefined`) is the same value (#6150).
+        let mut read = scrutinee;
+        while let hir::ExprKind::Upcast(x) = &read.kind {
+            let (from, to) = (self.sub(x.ty), self.sub(read.ty));
+            if self.part_copy_upcast(read) || self.upcast_slot(from, to).is_some() {
+                break;
+            }
+            read = x;
+        }
+        let moved_local = matches!(&read.kind,
             hir::ExprKind::Local(id, UseMode::Move) if self.info[id.0 as usize].droppable);
         // A part moved out of a variable that owns it (`v!` of a narrowed `T[] | U[] |
         // undefined` parameter on its last use) is the match's, as `consume` takes it: its
@@ -83,7 +95,7 @@ impl FnLower<'_, '_> {
             hir::ExprKind::Local(id, _) => self.info[id.0 as usize].droppable,
             _ => false,
         };
-        let moved_part = match &scrutinee.kind {
+        let moved_part = match &read.kind {
             hir::ExprKind::UnwrapSome(x, UseMode::Move) => payload_of(x),
             hir::ExprKind::UnwrapVariant {
                 expr,
@@ -96,8 +108,12 @@ impl FnLower<'_, '_> {
         // A reference `Atomic`'s `load` is borrowed (atomic_ref.rs): what an arm binds by move
         // (`a.load()!`, `a.load() ?? d`) refers to it without owning it, and a consumer that
         // keeps it counts it (`consume`).
-        if !owned && self.is_ref_load(scrutinee) {
-            arms.iter().for_each(|a| self.borrow_bindings(&a.pat));
+        // Nor does it own what lies in a frozen value, which stays where it is: what an arm binds
+        // by move (a `string | undefined` converted to `string | null | undefined` at its last
+        // use) is frozen as well, so a consumer copies it (frozen.rs).
+        if !owned && (frozen || self.is_ref_load(scrutinee)) {
+            arms.iter()
+                .for_each(|a| self.borrow_bindings(&a.pat, frozen));
         }
         // A moved-from local may be reassigned inside an arm: match on a private copy.
         let sp = if moved_local && svt != Ty::Unit {
@@ -142,7 +158,7 @@ impl FnLower<'_, '_> {
                     if let Some(g) = &a.guard {
                         self.push_scope(ScopeKind::Temps);
                         let c = self.expr(g);
-                        self.pop_scope();
+                        let c = self.pop_temps(c, Ty::Bool);
                         let ok = self.new_block();
                         self.branch(c, ok, next);
                         self.switch_to(ok);
@@ -181,17 +197,25 @@ impl FnLower<'_, '_> {
         self.goto(cx.join);
     }
 
-    /// The bindings by move of `pat`, which matches a value nothing owns: they borrow it.
-    fn borrow_bindings(&mut self, pat: &Pat) {
+    /// The bindings by move of `pat`, which matches a value nothing owns: they borrow it, and are
+    /// frozen when it is.
+    fn borrow_bindings(&mut self, pat: &Pat, frozen: bool) {
         use hir::PatKind as P;
         match &pat.kind {
-            P::Binding(id, UseMode::Move) => self.info[id.0 as usize].droppable = false,
-            P::Variant { args: ps, .. } | P::Tuple(ps) | P::Or(ps) => {
-                ps.iter().for_each(|p| self.borrow_bindings(p))
+            P::Binding(id, UseMode::Move) => {
+                self.info[id.0 as usize].droppable = false;
+                if frozen {
+                    self.frozen.insert(*id);
+                }
             }
-            P::Adt { fields } => fields.iter().for_each(|(_, p)| self.borrow_bindings(p)),
-            P::Array { elems, .. } => elems.iter().for_each(|p| self.borrow_bindings(p)),
-            P::Some(p) => self.borrow_bindings(p),
+            P::Variant { args: ps, .. } | P::Tuple(ps) | P::Or(ps) => {
+                ps.iter().for_each(|p| self.borrow_bindings(p, frozen))
+            }
+            P::Adt { fields } => fields
+                .iter()
+                .for_each(|(_, p)| self.borrow_bindings(p, frozen)),
+            P::Array { elems, .. } => elems.iter().for_each(|p| self.borrow_bindings(p, frozen)),
+            P::Some(p) => self.borrow_bindings(p, frozen),
             _ => {}
         }
     }
@@ -271,7 +295,16 @@ impl FnLower<'_, '_> {
                 if self.info[l.0 as usize].cursor == Some(true));
             let shared =
                 !frozen && !cursor && (self.through_counted(init, ty) || self.in_shared_cell(init));
-            let shared = shared || !frozen && hazard.is_some() && !self.stays_put(init);
+            // Nor where what the place starts from holds the object as long as `x` lives
+            // (lent_read.rs).
+            let held = shared && self.held_binding(pat, init);
+            let shared = shared && !held || !frozen && hazard.is_some() && !self.stays_put(init);
+            if let (true, hir::PatKind::Binding(l, _)) = (shared || held, &pat.kind) {
+                self.info[l.0 as usize].held = true;
+                if held && !shared {
+                    self.mark_lent(*l);
+                }
+            }
             let v = self.expr(init);
             if !self.dead() {
                 let p = match shared {
@@ -291,22 +324,51 @@ impl FnLower<'_, '_> {
         // A destructuring `const` of a place (`const { a } = o`) binds by reference into it.
         // When other owners or a closure may replace parts of it while the bindings live (it is,
         // or is reached through, a counted object, or lies in a shared cell), they take shares.
-        let stable = local_place(init)
-            && binds_by_ref(pat)
-            && (self.cx.counted(ty) || self.through_counted(init, ty) || self.in_shared_cell(init));
+        // A place in a module state slot is one every function reaches, but keeps its value.
+        // A share of the place (another name of the pattern is given away) is the same object.
+        let at = shared_place(init).unwrap_or(init);
+        let by_ref = binds_by_ref(pat);
+        let (how, written) = if by_ref && local_place(at) {
+            let others =
+                self.cx.counted(ty) || self.through_counted(at, ty) || self.in_shared_cell(at);
+            match others {
+                true => (RefBinds::Share, true),
+                false => (RefBinds::Proven, false),
+            }
+        } else if by_ref && self.rooted_in_slot(at) {
+            (RefBinds::Proven, !self.slot_place_stays(at))
+        } else {
+            (RefBinds::Proven, false)
+        };
+        // A value with nothing to release comes as it lies in the place (`consume`), so a name
+        // for an object in it (`const { a } = x`, `a: { z: number }`) refers to the place: in a
+        // copy, `a.z = 5` would not reach `x.a` (#5638). A name that loses its part takes a share
+        // (`how`).
+        let in_place = by_ref
+            && how == RefBinds::Proven
+            && (local_place(init) || self.rooted_in_slot(init))
+            && !self.needs_drop(init.ty);
         self.push_scope(ScopeKind::Temps);
         // Each binding records whether it names a tuple (pattern.rs `bind_local`).
         let v = self.consume_read(init);
-        self.pop_scope();
+        let vt = self.cx.ty(ty);
+        let v = match in_place {
+            true => {
+                self.pop_scope();
+                v
+            }
+            false => self.pop_temps(v, vt),
+        };
         if self.dead() {
             return;
         }
-        let vt = self.cx.ty(ty);
         if vt == Ty::Unit {
             return;
         }
-        let s = self.copy_to_temp(v, vt);
-        let sp = Place::local(s);
+        let sp = match in_place {
+            true => self.place_of(v, ty),
+            false => Place::local(self.copy_to_temp(v, vt)),
+        };
         // A counted value is released whole (bindings out of it are shares, `drop_rest`): owned
         // while the pattern binds too, so that an error leaving it (a typed proxy's `get` trap
         // throwing, #4396) releases it.
@@ -314,11 +376,10 @@ impl FnLower<'_, '_> {
         if whole {
             self.own_place(sp.clone(), ty);
         }
-        let outer = std::mem::replace(&mut self.stable_binds, stable);
-        let outer_copy = std::mem::replace(&mut self.binds_copy, true);
-        self.bind_pat(pat, &sp, ty, true);
+        let outer_copy = std::mem::replace(&mut self.binds_copy, !in_place);
+        let stores = self.stores_while_bound(pat, None);
+        self.bind_declared((pat, how, written), stores, &sp, ty, true);
         self.binds_copy = outer_copy;
-        self.stable_binds = outer;
         if whole {
             self.take_temp(&sp);
         }
@@ -337,16 +398,22 @@ impl FnLower<'_, '_> {
     }
 }
 
-/// Does `pat` bind a part of the value by reference?
-fn binds_by_ref(pat: &Pat) -> bool {
-    use hir::PatKind as P;
-    match &pat.kind {
-        P::Binding(_, mode) => *mode == UseMode::Borrow,
-        P::Variant { args: ps, .. } | P::Tuple(ps) => ps.iter().any(binds_by_ref),
-        P::Adt { fields } => fields.iter().any(|(_, p)| binds_by_ref(p)),
-        P::Array { elems, .. } => elems.iter().any(binds_by_ref),
-        P::Some(p) => binds_by_ref(p),
-        _ => false,
+impl FnLower<'_, '_> {
+    /// Does the place `e`, rooted in a module state slot, stay for good: no code reassigns the
+    /// slot, nor writes a field on the way? An element of an array may always be replaced.
+    fn slot_place_stays(&mut self, e: &hir::Expr) -> bool {
+        use hir::ExprKind as K;
+        match &e.kind {
+            K::Global(d) => !self.slot_reassigned(*d),
+            K::Field { base, index, .. } => {
+                let bty = self.sub(base.ty);
+                !self.cx.field_rewritten(bty, *index) && self.slot_place_stays(base)
+            }
+            K::UnwrapSome(base, _) | K::UnwrapVariant { expr: base, .. } | K::Downcast(base) => {
+                self.slot_place_stays(base)
+            }
+            _ => false,
+        }
     }
 }
 

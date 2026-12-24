@@ -3,7 +3,7 @@
 
 use velt_sema::hir::{DefId, TyId, TyKind};
 
-use crate::lower::Cx;
+use crate::lower::{record, Cx};
 
 impl Cx<'_> {
     /// Record that the program makes or calls a function in `shared(...)`.
@@ -146,7 +146,7 @@ impl Cx<'_> {
     /// The type of a frame word when the program enters an async context (see
     /// [`Boxing::contexts`]).
     pub(in crate::lower) fn context_frame_ty(&self) -> Option<TyId> {
-        self.boxing.contexts
+        self.boxing.contexts.get()
     }
 
     /// Record that an `any` is converted to a number.
@@ -159,6 +159,23 @@ impl Cx<'_> {
         self.facts.any_applies = true;
     }
 
+    /// Record that code looks for the instantiations of generic class `d` by their tables
+    /// (any_subclass.rs).
+    pub(in crate::lower) fn note_instances_asked(&mut self, d: DefId) {
+        self.facts.instances_asked.insert(d);
+    }
+
+    /// Fill `Boxing::class_instances` from the tables this pass built.
+    pub(super) fn close_class_instances(&mut self, next: &mut super::Boxing) {
+        if self.facts.instances_asked.is_empty() {
+            return;
+        }
+        let asked = &self.facts.instances_asked;
+        let built = (self.facts.vtable_types.iter().copied())
+            .filter(|&t| matches!(self.raw_kind(t), TyKind::Adt(d, _) if asked.contains(d)));
+        next.class_instances.extend(built);
+    }
+
     /// Record that the function of overload set type `t` is held as `any`.
     pub(in crate::lower) fn note_set_fn(&mut self, t: TyId) {
         self.facts.set_fns.insert(t);
@@ -166,7 +183,7 @@ impl Cx<'_> {
 
     /// Do closures need an identity of their own (see [`Boxing::fn_identity`])?
     pub(in crate::lower) fn fn_identity(&self) -> bool {
-        self.boxing.fn_identity
+        self.boxing.fn_identity.get()
     }
 
     /// The interface value type `dyn_ty` is compared by identity, and its implementor `t` is an
@@ -182,22 +199,33 @@ impl Cx<'_> {
         // through `any` or `unknown` (`u as object`).
         let identity = self.boxing.identity_dyns.contains(&dyn_ty)
             || (self.is_dynamic(dyn_ty)
-                && (self.boxing.any_identity
-                    || self
-                        .boxing
-                        .identity_dyns
-                        .iter()
-                        .any(|d| self.is_narrow_dynamic(*d))));
+                && (self.boxing.any_identity.get()
+                    || record::answer("narrow_identity", (), || {
+                        (self.boxing.identity_dyns.all()).any(|d| self.is_narrow_dynamic(*d))
+                    })));
         if identity && self.copied_object(t) {
             self.facts.identity.insert(t);
             self.facts.shares.insert(t);
         }
     }
 
+    /// Is what is being built thrown away? The pass met a shared type that isn't counted yet, so
+    /// another pass follows, and the functions built from here on only tell their facts: a body is
+    /// its calls alone, which `close_boxing` follows (tuples.rs), and a poll function's state holds
+    /// its inputs alone (async_fn/spill).
+    pub(in crate::lower) fn sketches(&self) -> bool {
+        self.may_sketch && self.facts.unmet
+    }
+
     /// Record a borrow of a `value`-typed place reached through a `container`-typed value.
     pub(in crate::lower) fn note_projection(&mut self, container: TyId, value: TyId) {
         self.facts.projections.insert((container, value));
         self.note_share_site(value);
+    }
+
+    /// Record that a part of type `value` is moved out of a value of type `container`.
+    pub(in crate::lower) fn note_part_out(&mut self, container: TyId, value: TyId) {
+        self.facts.parts_out.insert((container, value));
     }
 
     /// Does a value of `t` carry a reference count?
@@ -220,7 +248,7 @@ impl Cx<'_> {
     /// the user code that first shared it, or the value holding it (`note_share_site`): the
     /// call of the generic code, never the standard library's code itself.
     pub(in crate::lower) fn counted_atomic_diagnostics(&self) -> Vec<velt_common::Diagnostic> {
-        let mut found: Vec<(velt_common::Span, String)> = (self.boxing.boxes.iter())
+        let mut found: Vec<(velt_common::Span, String)> = (self.boxing.boxes.all())
             .filter(|&&t| matches!(self.kind(t), TyKind::Adt(d, _) if crate::lower::atomic::is_atomic(self, d)))
             .map(|&t| {
                 let from = self.share_from.get(&t).copied().unwrap_or(t);
@@ -289,19 +317,15 @@ impl Cx<'_> {
 
     /// Display names of the counted types (`VELT_DEBUG_COUNTED=1`, bench/rc_stats.ps1).
     pub(in crate::lower) fn counted_names(&self) -> Vec<String> {
-        let roots = self.boxing.roots.iter().map(|d| match self.hir.def(*d) {
+        let roots = self.boxing.roots.all().map(|d| match self.hir.def(*d) {
             velt_sema::hir::Def::Adt(a) => format!("class {}", a.name),
             _ => "?".into(),
         });
-        let boxes = self.boxing.boxes.iter().map(|&t| self.type_name(t));
-        let recursive = self
-            .boxing
-            .recursive
-            .iter()
-            .map(|d| match self.hir.def(*d) {
-                velt_sema::hir::Def::Adt(a) => format!("{} (recursive)", a.name),
-                _ => "?".into(),
-            });
+        let boxes = self.boxing.boxes.all().map(|&t| self.type_name(t));
+        let recursive = self.boxing.recursive.all().map(|d| match self.hir.def(*d) {
+            velt_sema::hir::Def::Adt(a) => format!("{} (recursive)", a.name),
+            _ => "?".into(),
+        });
         let mut out: Vec<String> = roots.chain(boxes).chain(recursive).collect();
         out.sort();
         out

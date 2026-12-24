@@ -28,9 +28,9 @@
 //! value to `any` and writes it to the source. Before, only a proxy got a view there, and any
 //! other object a copy that writes through the record never reached.
 //!
-//! **Proxies.** A proxy held as a record is a view whose source is the `Proxy`, so each of these
-//! runs its traps, and a symbol key too. No view type is proxiable (proxy_typed.rs): a record is
-//! never a tagged pointer.
+//! **Proxies.** A proxy held as a record is a view whose source is the `Proxy`: each of these runs
+//! its traps, a symbol key too. What one throws here ends the process: the program's own code runs
+//! them at the operation (record_routed.rs, #5424). No view type is proxiable (proxy_typed.rs).
 //!
 //! **Identity.** An object has at most one live view per record type: std's table of views
 //! (rt_abi.md "Views") keeps it with the array views, keyed by the object's address with bit 0
@@ -139,7 +139,7 @@ impl FnLower<'_, '_> {
         ty: TyId,
         body: impl FnOnce(&mut Self, Operand, Place),
     ) {
-        let word = Operand::Copy(self.field_place(r, ty, VIEW_FIELD));
+        let word = self.view_word(r, ty);
         let is = self.rvalue_temp(
             Ty::Bool,
             Rvalue::Binary(BinOp::Ne, word.clone(), cint(0, Ty::U64)),
@@ -167,6 +167,16 @@ impl FnLower<'_, '_> {
             return unit();
         };
         let rty = self.sub(r.ty);
+        // A shaped record becomes a plain one before a read of the whole record (record_shaped.rs).
+        if i == Intrinsic::RecordViewSync && self.cx.record_shaped(rty) {
+            let op = self.expr(r);
+            let rp = self.record_place(op);
+            self.record_unshape(&rp, rty);
+            if self.cx.record_view(rty) {
+                self.when_view(&rp, rty, |lw, s, mirror| lw.view_resync(s, mirror, rty));
+            }
+            return unit();
+        }
         if !self.cx.record_view(rty) {
             return match i {
                 Intrinsic::RecordViewIs
@@ -187,11 +197,12 @@ impl FnLower<'_, '_> {
         let symbol = key.is_some_and(|k| matches!(self.cx.kind(k), TyKind::Symbol));
         match i {
             Intrinsic::RecordViewIs => {
-                let word = Operand::Copy(self.field_place(&r, rty, VIEW_FIELD));
+                let word = self.view_word(&r, rty);
                 self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, word, cint(0, Ty::U64)))
             }
             Intrinsic::RecordViewProxy => {
-                let (Some(sty), Some(_)) = (self.cx.view_source_ty(), self.cx.boxing.proxy_class)
+                let (Some(sty), Some(_)) =
+                    (self.cx.view_source_ty(), self.cx.boxing.proxy_class.get())
                 else {
                     return Operand::Const(Const::Bool(false), Ty::Bool);
                 };
@@ -256,6 +267,7 @@ impl FnLower<'_, '_> {
                         self.switch_to(slow);
                         if let Some(st) = &st {
                             self.view_frozen_field(st, &kp, &v);
+                            self.view_misfit(st, &v, |_| {});
                         }
                         let status = match st {
                             Some(st) => self.rvalue_temp(Ty::I32, Rvalue::Cast(st, Ty::I32)),
@@ -329,7 +341,8 @@ impl FnLower<'_, '_> {
         args: &[hir::Expr],
         ty: TyId,
     ) -> Operand {
-        let (Some(sty), Some(_)) = (self.cx.view_source_ty(), self.cx.boxing.proxy_class) else {
+        let (Some(sty), Some(_)) = (self.cx.view_source_ty(), self.cx.boxing.proxy_class.get())
+        else {
             // Behind a `recordViewProxy` that is `false`.
             let st = self.sub(ty);
             let vt = self.cx.ty(st);
@@ -404,7 +417,7 @@ impl FnLower<'_, '_> {
 
     /// The `any` at `got` (owned) a view's source gave, as the `V | undefined` of type `ty`
     /// (unsubstituted) a read is, registered as a call's result is (else it leaked, #5303).
-    fn view_value(&mut self, got: Place, ty: TyId) -> Operand {
+    pub(super) fn view_value(&mut self, got: Place, ty: TyId) -> Operand {
         // At `V = any`, an option holding the `any` (one holding `undefined` reads as it too).
         let st = self.sub(ty);
         let any = self.cx.any_ty();
@@ -412,7 +425,8 @@ impl FnLower<'_, '_> {
             return self.own_value(Operand::Copy(got), any);
         }
         if !matches!(self.cx.kind(st), TyKind::Option(v, _) if v == any) {
-            let v = self.any_unbox(&got, any, st);
+            // An object of another type is a view of it, as one cast by itself (#5879).
+            let v = self.any_unbox_view(&got, any, st);
             return self.own_value(v, st);
         }
         let some = Operand::Const(Const::Bool(true), Ty::Bool);
@@ -420,7 +434,7 @@ impl FnLower<'_, '_> {
     }
 
     /// The address of the value `v` (moved), as an `any`.
-    fn view_boxed(&mut self, v: &hir::Expr) -> Operand {
+    pub(super) fn view_boxed(&mut self, v: &hir::Expr) -> Operand {
         let vty = self.sub(v.ty);
         let vt = self.cx.ty(vty);
         let v = self.expr(v);
@@ -438,8 +452,8 @@ impl FnLower<'_, '_> {
     /// A view's write the source refused as a field of a frozen object (`ST_FROZEN_FIELD`,
     /// #2623): the `any` at `v` dropped, Node's `TypeError` thrown here (frozen_mark.rs
     /// `frozen_key_fault`). Goes on in the block of any other status.
-    fn view_frozen_field(&mut self, st: &Operand, kp: &Place, v: &Operand) {
-        if self.cx.hir.freezable.is_empty() {
+    pub(super) fn view_frozen_field(&mut self, st: &Operand, kp: &Place, v: &Operand) {
+        if self.cx.hir.freezable().is_empty() {
             return;
         }
         let frozen = Rvalue::Binary(BinOp::Eq, st.clone(), cint(ST_FROZEN_FIELD, Ty::U8));
@@ -459,7 +473,7 @@ impl FnLower<'_, '_> {
     /// The source's own write (`Glue::AnyTrySet`, any_try_set.rs) of the `any` at address `v`
     /// under the key at `kp`, through the view whose source is `src`: on to `done` where it took
     /// the value; else the block returned, where `*v` is still the caller's, with the status.
-    fn view_try_own(
+    pub(super) fn view_try_own(
         &mut self,
         src: &Operand,
         kp: &Place,
@@ -516,7 +530,13 @@ impl FnLower<'_, '_> {
 
     /// The source's own read (`AnyGet`, slot 5) of the key at `kp` through the view whose source
     /// is `src`, into the `any` at `got`: on to `done` where it answered; else the block returned.
-    fn view_get_own(&mut self, src: &Operand, kp: &Place, got: &Place, done: BlockId) -> BlockId {
+    pub(super) fn view_get_own(
+        &mut self,
+        src: &Operand,
+        kp: &Place,
+        got: &Place,
+        done: BlockId,
+    ) -> BlockId {
         let slow = self.new_block();
         let Some(sty) = self.cx.view_source_ty() else {
             self.goto(slow);
@@ -590,6 +610,8 @@ impl FnLower<'_, '_> {
     /// Before glue reads the entries (field 0) of the record of type `ty` at `r` directly: a
     /// view's mirror rebuilt from its source. Nothing in a type that is no view type.
     pub(super) fn record_view_sync_glue(&mut self, r: &Place, ty: TyId) {
+        // A shaped record first becomes a plain one (record_shaped.rs).
+        self.record_unshape(r, ty);
         if !self.cx.record_view(ty) {
             return;
         }
@@ -736,65 +758,5 @@ impl FnLower<'_, '_> {
     pub(super) fn record_view_tyn(&mut self, ty: TyId) -> Operand {
         let t = self.cx.ph_rep(ty);
         self.cx.view_key(t)
-    }
-
-    /// `ToDyn` of a record of the view type `t` (`data`, owned, with the descriptor `table`): a
-    /// view is its source in an `any`, as in Node, where the view is the object itself. So `===`,
-    /// `Object.is`, `Map`/`Set` keys and their hashes see the source (#3507), and converting the
-    /// `any` back gives the same live view (`record_view_make`). The view's reference is
-    /// released. A plain record is itself, and so is what `proxy_any_parts` made of a `Proxy` a
-    /// variable of type `t` holds: only parts whose descriptor is still the record's own (`own`)
-    /// are read as a record.
-    pub(super) fn record_view_any_parts(
-        &mut self,
-        data: Operand,
-        table: Operand,
-        own: Operand,
-        t: TyId,
-    ) -> (Operand, Operand) {
-        let Some(sty) = self.cx.view_source_ty() else {
-            return (data, table);
-        };
-        let r = Place::local(self.copy_to_temp(data, Ty::Ptr));
-        let (d, tb) = (self.temp(Ty::Ptr), self.temp(Ty::Ptr));
-        self.assign(Place::local(d), Rvalue::Use(Operand::Copy(r.clone())));
-        self.assign(Place::local(tb), Rvalue::Use(table));
-        let mine = self.rvalue_temp(
-            Ty::Bool,
-            Rvalue::Binary(BinOp::Eq, Operand::Copy(Place::local(tb)), own),
-        );
-        let (record, join) = (self.new_block(), self.new_block());
-        self.branch(mine, record, join);
-        self.switch_to(record);
-        let word = Operand::Copy(self.field_place(&r, t, VIEW_FIELD));
-        let is = self.rvalue_temp(
-            Ty::Bool,
-            Rvalue::Binary(BinOp::Ne, word.clone(), cint(0, Ty::U64)),
-        );
-        let yes = self.new_block();
-        self.branch(is, yes, join);
-        self.switch_to(yes);
-        let src = self.rvalue_temp(Ty::Ptr, Rvalue::Cast(word, Ty::Ptr));
-        let sp = self.record_place(src);
-        let target = self.field_place(&sp, sty, 0);
-        let any = self.cx.any_ty();
-        let shared = self.share_value(Operand::Copy(target), any);
-        let avt = self.cx.ty(any);
-        let held = Place::local(self.copy_to_temp(shared, avt));
-        self.assign(
-            Place::local(d),
-            Rvalue::Use(Operand::Copy(proj(&held, Proj::Field(0)))),
-        );
-        self.assign(
-            Place::local(tb),
-            Rvalue::Use(Operand::Copy(proj(&held, Proj::Field(1)))),
-        );
-        self.drop_glue(r, t);
-        self.goto(join);
-        self.switch_to(join);
-        (
-            Operand::Copy(Place::local(d)),
-            Operand::Copy(Place::local(tb)),
-        )
     }
 }

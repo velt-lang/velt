@@ -18,6 +18,7 @@ use velt_sema::hir::{self, DefId, FnDef, PassMode, TyId, TyKind};
 
 use super::cells::CellCheck;
 use super::operand::proj;
+use super::whole::Whole;
 use super::{cfunc, cint, FnLower, LInfo, LState, LkMode, ThunkKind, Work};
 use crate::vir::{BinOp, Function, Local, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
@@ -26,6 +27,7 @@ use crate::vir::{BinOp, Function, Local, Operand, Place, Proj, Rvalue, Terminato
 pub(super) const ENV_HEADER: u32 = 3;
 
 mod fn_wrappers;
+mod kept_copy;
 mod rest_unwrap;
 
 impl super::Cx<'_> {
@@ -134,7 +136,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             let p = self.counted_alloc(Ty::Agg(ea));
             let d = cfunc(self.cx.func(Work::EnvDrop(def, targs.clone())));
             let c = cfunc(self.cx.func(Work::EnvClone(def, targs)));
-            self.fill_env_from(def, p.clone(), d, c, true);
+            self.fill_env_from(def, p.clone(), (d, c), true, true);
             let t = self.temp(Ty::Agg(ca));
             self.assign(Place::local(t), Rvalue::Aggregate(ca, vec![cfunc(code), p]));
             let ty = self.sub(ty);
@@ -167,7 +169,12 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.note_closure_made(def);
         self.note_wrapper_made(def);
         self.note_closure_env(def, ty);
+        // The callee may keep it, more than once (`hs.push(h); return () => h;`): what it keeps is
+        // one function (closure/kept_copy.rs).
+        let kept = borrowed && self.cx.hir.kept_closures().contains(&def);
         let f = self.cx.fn_def(def);
+        let set = self.closure_sets(def);
+        self.closure_written.extend(set);
         let targs = self.targs.clone();
         let ca = self.cx.closure_agg();
         let in_frame = self.frame_closures.contains(&def);
@@ -238,7 +245,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             };
             // A marked one's environment holds its header: a rest entry (closure/fn_wrappers.rs).
             if self.cx.fn_identity() || self.cx.marked_wrapper(def).is_some() {
-                return self.identity_closure(def, ty, code, borrowed || in_frame);
+                return self.identity_closure(def, ty, code, borrowed || in_frame, kept);
             }
             return self.rvalue_temp(
                 Ty::Agg(ca),
@@ -288,7 +295,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             };
             // One that owns captures drops them with the closure value, and stays in place.
             let owned = self
-                .value_captures(def)
+                .frame_captures(def)
                 .iter()
                 .any(|c| c.1 == PassMode::Owned)
                 || !self.cell_captures(def).is_empty()
@@ -299,7 +306,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
             };
             (p, d, c)
         };
-        self.fill_env(def, env.clone(), drop_fn, clone_fn);
+        self.fill_env(def, env.clone(), (drop_fn, clone_fn), heap);
+        if !heap {
+            self.kept_copy_slot(&env, &code, ty, kept);
+        }
         let t = self.temp(Ty::Agg(ca));
         let env = self.tag_wrapper_env(def, env);
         self.assign(Place::local(t), Rvalue::Aggregate(ca, vec![code, env]));
@@ -311,9 +321,16 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// `{ code, env }` of a closure without captures in a program that compares function
     /// values: the env holds nothing but is this evaluation's identity, as in JS, where each
     /// evaluation of an arrow is a new function. A closure only borrowed by a call gets a frame
-    /// env (no allocation; a kept copy is cloned to the heap and so is another function, as a
-    /// borrowed closure with captures is); any other one a counted heap env.
-    fn identity_closure(&mut self, def: DefId, ty: TyId, code: Operand, borrowed: bool) -> Operand {
+    /// env (no allocation; `kept`: the callee may keep it, closure/kept_copy.rs); any other one a
+    /// counted heap env.
+    fn identity_closure(
+        &mut self,
+        def: DefId,
+        ty: TyId,
+        code: Operand,
+        borrowed: bool,
+        kept: bool,
+    ) -> Operand {
         let targs = self.targs.clone();
         let ea = self.cx.env_agg(def, &targs);
         let clone_fn = cfunc(self.cx.func(Work::EnvClone(def, targs.clone())));
@@ -324,7 +341,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
             let p = self.counted_alloc(Ty::Agg(ea));
             (p, cfunc(self.cx.func(Work::EnvDrop(def, targs))))
         };
-        self.fill_env(def, env.clone(), drop_fn, clone_fn);
+        self.fill_env(def, env.clone(), (drop_fn, clone_fn), !borrowed);
+        if borrowed {
+            self.kept_copy_slot(&env, &code, ty, kept);
+        }
         let ca = self.cx.closure_agg();
         let t = self.temp(Ty::Agg(ca));
         let env = self.tag_wrapper_env(def, env);
@@ -337,15 +357,16 @@ impl<'c, 'h> FnLower<'c, 'h> {
     }
 
     /// Write the env header and the captures of closure `def` into the env at `env` (owned
-    /// captures are moved in).
+    /// captures are moved in), its drop and clone functions `glue`. `heap`: a heap env, not one
+    /// in this frame.
     pub(super) fn fill_env(
         &mut self,
         def: DefId,
         env: Operand,
-        drop_fn: Operand,
-        clone_fn: Operand,
+        glue: (Operand, Operand),
+        heap: bool,
     ) {
-        self.fill_env_from(def, env, drop_fn, clone_fn, false);
+        self.fill_env_from(def, env, glue, heap, false);
     }
 
     /// [`fill_env`](Self::fill_env); `from_own`: from this function's own captures instead
@@ -355,8 +376,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
         &mut self,
         def: DefId,
         env: Operand,
-        drop_fn: Operand,
-        clone_fn: Operand,
+        (drop_fn, clone_fn): (Operand, Operand),
+        heap: bool,
         from_own: bool,
     ) {
         let f = self.cx.fn_def(def);
@@ -428,11 +449,24 @@ impl<'c, 'h> FnLower<'c, 'h> {
                     self.maybe_transfer(Operand::Copy(outer), ty)
                 }
                 _ => {
-                    // A copy the closure keeps: a tuple in it is the captured one.
+                    // A copy the closure keeps: a tuple in it is the captured one, which a heap
+                    // env holds a share of where its type is counted (`value_captures`). The
+                    // variable outlives a frame env, which refers to its tuple.
                     let ty = self.info[c.outer.0 as usize].ty;
-                    self.cx.note_tuple_copy(ty);
-                    Operand::Copy(outer)
+                    let v = Operand::Copy(outer);
+                    match heap {
+                        true => self.capture_copy(v, ty),
+                        false => {
+                            self.cx.note_tuple_copy(ty);
+                            v
+                        }
+                    }
                 }
+            };
+            let own = f.body.locals[c.inner.0 as usize].boxed && c.mode == PassMode::Owned;
+            let v = match own && self.info[c.outer.0 as usize].vir.is_some() {
+                true => self.capture_cell(c.outer, v),
+                false => v,
             };
             self.assign(slot, Rvalue::Use(v));
             if c.mode == PassMode::Owned && !c.share && !self.frozen.contains(&c.outer) {
@@ -500,9 +534,35 @@ impl<'c, 'h> FnLower<'c, 'h> {
         out
     }
 
-    /// Value captures of closure `def` with their env field index and concrete type (shared
-    /// cells are `cell_captures`, `weak` variables `weak_env_captures`).
+    /// The value `v` of type `ty`, captured as a copy (`PassMode::Copy`): another reference to a
+    /// counted tuple in it (boxing/tuples.rs), which what keeps it owns.
+    pub(super) fn capture_copy(&mut self, v: Operand, ty: TyId) -> Operand {
+        self.cx.note_tuple_copy(ty);
+        match self.cx.needs_drop(ty) {
+            true => {
+                let v = self.share_value(v, ty);
+                self.maybe_transfer(v, ty)
+            }
+            false => v,
+        }
+    }
+
+    /// [`frame_captures`](Self::frame_captures) in a heap env, where a copy that holds a share
+    /// (`capture_copy`) is owned.
     pub(super) fn value_captures(&mut self, def: DefId) -> Vec<(u32, PassMode, TyId)> {
+        let mut out = self.frame_captures(def);
+        for (_, mode, ty) in &mut out {
+            if self.cx.needs_drop(*ty) {
+                *mode = PassMode::Owned;
+            }
+        }
+        out
+    }
+
+    /// Value captures of closure `def` with their env field index and concrete type (shared
+    /// cells are `cell_captures`, `weak` variables `weak_env_captures`), as an env in the frame
+    /// of the function that made it holds them.
+    fn frame_captures(&mut self, def: DefId) -> Vec<(u32, PassMode, TyId)> {
         let f = self.cx.fn_def(def);
         let header = self.cx.env_header(def);
         let mut out = vec![];
@@ -558,7 +618,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             lw.drop_weak_captures(&base, def);
             lw.counted_free(Operand::Copy(Place::local(env)), Ty::Agg(ea));
         };
-        let weak = lw.cx.boxing.weak_envs;
+        let weak = lw.cx.boxing.weak_envs.get();
         lw.release_as(Operand::Copy(Place::local(env)), weak, |lw| match glue {
             Some(glue) => lw.bracket_object(Operand::Copy(Place::local(env)), glue, drop),
             None => drop(lw),
@@ -582,7 +642,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let env = lw.new_local(Ty::Ptr, Some("env".into()));
         let ea = lw.cx.env_agg(def, targs);
         let base = proj(&Place::local(env), Proj::Deref(Ty::Agg(ea)));
-        for (field, mode, ty) in lw.value_captures(def) {
+        for (field, mode, ty) in lw.frame_captures(def) {
             if mode == PassMode::Owned {
                 lw.drop_glue(proj(&base, Proj::Field(field)), ty);
             }
@@ -617,6 +677,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             .cx
             .boxing
             .shared_fns
+            .get()
             .then(|| lw.return_env_copy(Operand::Copy(Place::local(env))));
         let new = lw.counted_alloc(Ty::Agg(ea));
         if let Some(found) = found {
@@ -681,7 +742,7 @@ impl FnLower<'_, '_> {
     }
 }
 
-pub(super) fn closure_name(hir: &hir::Program, def: DefId) -> String {
+pub(super) fn closure_name(hir: Whole<'_>, def: DefId) -> String {
     match hir.def(def) {
         hir::Def::Fn(f) => f.name.clone(),
         _ => format!("def{}", def.0),

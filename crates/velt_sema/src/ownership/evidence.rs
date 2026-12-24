@@ -605,22 +605,7 @@ fn callback_of(cx: &Ctx, closures: &Closures, a: &Expr) -> Option<(crate::hir::D
         (E::Local(l, _), _) => closures.get(l).map(|&c| (c, false)),
         // An adapter to the parameters a std callback takes (`{ let f = g; (x, i) => f(x) }`):
         // the closure it calls, whose parameters come first in the same order.
-        (E::Block(b), _) => match (&b.stmts[..], b.value.as_deref()) {
-            (
-                [Stmt {
-                    kind:
-                        S::Let {
-                            init: Some(init), ..
-                        },
-                    ..
-                }],
-                Some(Expr {
-                    kind: E::Closure(_),
-                    ..
-                }),
-            ) => callback_of(cx, closures, init),
-            _ => None,
-        },
+        (E::Block(b), _) => callback_of(cx, closures, super::fn_values::converted(cx, b)?),
         _ => None,
     }
 }
@@ -652,7 +637,12 @@ pub(super) fn changing_callback(
 
 /// Does closure `def` (or one nested in it, through captures by reference) assign its local
 /// `l` as a whole?
-fn closure_reassigns(cx: &mut Ctx, def: crate::hir::DefId, l: LocalId, depth: u32) -> bool {
+pub(super) fn closure_reassigns(
+    cx: &mut Ctx,
+    def: crate::hir::DefId,
+    l: LocalId,
+    depth: u32,
+) -> bool {
     if depth > 16 {
         return true;
     }

@@ -6,7 +6,7 @@ use std::ffi::OsString;
 use std::path::Path;
 
 use crate::kit::{self, Kit, KitKind};
-use crate::{native, LinkRequest};
+use crate::{host_libs, native, LinkRequest};
 
 /// The `-flavor` for a kit.
 pub(crate) fn flavor(kind: KitKind) -> &'static str {
@@ -77,10 +77,23 @@ fn elf_gnu_args(req: &LinkRequest, kit: &Kit) -> Vec<OsString> {
     args.extend(req.objects.iter().map(OsString::from));
     args.extend(native::static_objects(req.native));
     args.extend(native::lld_shared_args(req.native));
+    // The C libraries of `declare c` functions beyond the kit's glibc ones: the host's.
+    let others = native::c_lib_args(req.c_libs, GLIBC_LIBS);
+    args.extend(host_libs::elf_search_args(req, kit.arch, &others));
+    if native::records_all(req.native) {
+        let named = |lib: &&str| {
+            let name = lib.strip_prefix("lib").and_then(|l| l.split(".so").next());
+            name.is_some_and(|n| req.c_libs.iter().any(|c| c.strip_prefix("-l") == Some(n)))
+        };
+        let libs = kit::linux_gnu_libs(kit.arch).into_iter().filter(named);
+        args.extend(libs.map(|lib| kit.file(lib).into()));
+        args.extend(others.clone());
+    }
     args.push("--as-needed".into());
     args.extend(kit::linux_gnu_libs(kit.arch).map(|lib| kit.file(lib).into()));
-    // The C libraries of `declare c` functions beyond the kit's glibc ones.
-    args.extend(native::c_lib_args(req.c_libs, GLIBC_LIBS));
+    if !native::records_all(req.native) {
+        args.extend(others);
+    }
     args.push("--no-as-needed".into());
     args.push(req.runtime_lib.into());
     args
@@ -170,12 +183,16 @@ fn macho_args(req: &LinkRequest, kit: &Kit) -> Vec<OsString> {
     args.extend(native::static_objects(req.native));
     args.extend(native::lld_shared_args(req.native));
     args.push("-lSystem".into());
-    // The C libraries of `declare c` functions (frameworks resolve to the kit's stubs). libc,
-    // libm and libiconv are in libSystem.
-    let in_libsystem = ["-lSystem", "-lc", "-lm", "-liconv"];
-    args.extend(native::c_lib_args(req.c_libs, &in_libsystem));
+    // The C libraries of `declare c` functions, from the kit's stubs or the host's SDK
+    // (`host_libs::macos_libs`).
+    args.extend(macho_c_libs(req));
     args.push(req.runtime_lib.into());
     args
+}
+
+/// The C libraries a Mach-O program links besides libSystem, which has libc, libm and libiconv.
+pub(crate) fn macho_c_libs(req: &LinkRequest) -> Vec<OsString> {
+    native::c_lib_args(req.c_libs, &["-lSystem", "-lc", "-lm", "-liconv"])
 }
 
 #[cfg(test)]
@@ -297,6 +314,19 @@ mod tests {
         // The archive is searched after the C libraries.
         assert!(pos(&a, "libgcc_s.so.1") < pos(&a, "libc.so.6"));
         assert!(pos(&a, "libc.so.6") < pos(&a, "libvelt_support.a"));
+        // A package's shared library: the system libraries it calls are recorded.
+        let native = [crate::NativeLink {
+            shared: PathBuf::from("/c/liba.so"),
+            import_lib: None,
+            static_obj: None,
+        }];
+        let c_libs = ["-ldl".to_string()];
+        let mut shared = req("x86_64-unknown-linux-gnu", &objs, Path::new("r.a"), false);
+        shared.native = &native;
+        shared.c_libs = &c_libs;
+        let a = strings(&args(&shared, &k).unwrap());
+        assert!(pos(&a, "libdl.so.2") < pos(&a, "--as-needed"));
+        assert!(pos(&a, "--as-needed") < pos(&a, "libm.so.6"));
         let k = kit(KitKind::LinuxGnu, Arch::Aarch64);
         let a = strings(
             &args(

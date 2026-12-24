@@ -7,6 +7,7 @@ use rustc_hash::FxHashMap;
 use velt_common::Span;
 
 use super::fnv::Fnv128;
+use super::quote::json_quote;
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::hir::{AdtKind, DefId, LitValue, Nothing, TyId, TyKind};
@@ -64,13 +65,16 @@ pub struct ModelType {
     /// not appear there (`class P<T> extends Map<string, number> { x: T }`) is not.
     pub base: Option<u32>,
     pub subclasses: Vec<u32>,
+    /// The generic classes `subclasses` leaves out, each with `any` for its type arguments: what an
+    /// object of one holds only its own class tells (as an `any`), `instanceof` that it is one.
+    pub generic_subclasses: Vec<u32>,
     /// Members of an `enum`.
     pub members: Vec<ModelMember>,
     /// The value of a `literal` type, as JavaScript source (`"a"`, `1`, `true`); a string is
     /// also its JSON text. For an `option`: what it holds when empty (`null`, `undefined` or
     /// `null | undefined`).
     pub literal: String,
-    /// The methods of a class that std's operations call by name (`toJSON`, `toString`,
+    /// The methods of a class (an interface: `toJSON`) that std's operations call by name (`toJSON`, `toString`,
     /// `[INSPECT]`), with their parameter count and result type, when callable as such.
     pub methods: Vec<ModelMethod>,
     /// Whether a value of the type may be a typed `Proxy` standing for it: a class or object
@@ -137,9 +141,12 @@ pub(crate) struct Builder {
     /// The sema type of each model type.
     tys: Vec<TyId>,
     queue: Vec<TyId>,
-    /// The program's key orders (`crate::key_order`), with the number of noted orders they were
-    /// merged from: merged again when generated code notes more.
-    key_orders: Option<(usize, crate::key_order::KeyOrders)>,
+    /// The program's key orders (`crate::key_order`), with how many noted orders and anonymous
+    /// types they were merged from: merged again when generated code makes more.
+    pub(super) key_orders: Option<(usize, crate::key_order::KeyOrders)>,
+    /// Has an object of the program a member `toJSON` that may be a function
+    /// ([`Self::hook_member`]), once asked, with how many definitions there were.
+    to_json: Option<(usize, bool)>,
 }
 
 impl Builder {
@@ -150,62 +157,8 @@ impl Builder {
             tys: vec![],
             queue: vec![],
             key_orders: None,
+            to_json: None,
         }
-    }
-
-    /// The order the keys of struct or object type `d` are listed in, as lowering lists them
-    /// (`ModelType::key_order`): the program's literals' orders, merged for the type `d` is
-    /// erased to (velt_sema `readonly`), whose fields are `d`'s by name.
-    fn key_order(&mut self, cx: &Ctx, d: DefId) -> (Vec<u32>, bool) {
-        // A class's objects may carry their own order without any literal (key_order.rs).
-        if cx.key_orders.is_empty() && cx.adt(d).is_none_or(|a| a.kind != AdtKind::Class) {
-            return (vec![], false);
-        }
-        // The twin `readonly::erase` gives `d`, also one holding read-only arrays.
-        let twin_of = |x: DefId| {
-            let t = cx.readonly_twins.get(&x).map(|t| t.0);
-            let t = t.map(|t| cx.array_twins.get(&t).copied().unwrap_or(t));
-            t.or_else(|| cx.array_twins.get(&x).copied())
-        };
-        let n = cx.key_orders.len();
-        if self.key_orders.as_ref().is_none_or(|(m, _)| *m != n) {
-            let mut entries = cx.key_orders.clone();
-            entries.extend(crate::readonly::twin_orders(cx, twin_of));
-            let fields = |x: DefId| cx.adt(x).map_or(0, |a| a.fields.len());
-            let eligible = |x: DefId| crate::key_order::may_carry_order_in(cx, x);
-            let orders = crate::key_order::key_orders_in(cx, &entries, fields, eligible);
-            self.key_orders = Some((n, orders));
-        }
-        let Some((_, orders)) = &self.key_orders else {
-            return (vec![], false);
-        };
-        let t = twin_of(d).unwrap_or(d);
-        // The word holds the field indices of the type lowering lays out, `t`, whose fields are
-        // `d`'s in the same order.
-        if orders.per_object(t) {
-            return (vec![], true);
-        }
-        let Some(order) = orders.of(t) else {
-            return (vec![], false);
-        };
-        if t == d {
-            return (order.to_vec(), false);
-        }
-        // The twin's indices, as `d`'s fields by name.
-        let (Some(a), Some(b)) = (cx.adt(d), cx.adt(t)) else {
-            return (vec![], false);
-        };
-        let mapped: Option<Vec<u32>> = (order.iter())
-            .map(|&i| {
-                let name = &b.fields.get(i as usize)?.name;
-                a.fields
-                    .iter()
-                    .position(|f| f.name == *name)
-                    .map(|k| k as u32)
-            })
-            .collect();
-        let mapped = mapped.filter(|m| m.len() == a.fields.len());
-        (mapped.unwrap_or_default(), false)
     }
 
     /// The id of `t`, describing it (and what it reaches) when it is new.
@@ -218,9 +171,39 @@ impl Builder {
         id
     }
 
+    /// Has an object literal or a class of the program a member (no method) `toJSON` that may be a
+    /// function?
+    fn hook_member(&mut self, cx: &mut Ctx) -> bool {
+        let n = cx.info.len();
+        if let Some((_, found)) = self.to_json.filter(|&(at, found)| found || at == n) {
+            return found;
+        }
+        let tys: Vec<TyId> = (cx.info.iter())
+            .filter_map(|i| match i {
+                DefInfo::Adt(a) if !cx.scopes[a.module].is_std => Some(&a.fields),
+                _ => None,
+            })
+            .flatten()
+            .filter(|f| f.name == hooks::TO_JSON)
+            .map(|f| f.ty)
+            .collect();
+        let found = tys.into_iter().any(|t| may_be_fn(cx, t))
+            || (cx.literal_ifaces.iter().chain(&cx.literal_this_ifaces))
+                .any(|&d| declares_to_json(cx, d));
+        self.to_json = Some((n, found));
+        found
+    }
+
     /// The sema type of model type `i`.
     pub fn ty_of(&self, i: u32) -> TyId {
         self.tys[i as usize]
+    }
+
+    /// The classes that extend class `d<args>`, into its type `m`.
+    fn subclasses_into(&mut self, cx: &mut Ctx, d: DefId, args: &[TyId], m: &mut ModelType) {
+        let (solved, generic) = subclasses(cx, d, args);
+        m.subclasses = solved.into_iter().map(|t| self.id(t)).collect();
+        m.generic_subclasses = generic.into_iter().map(|t| self.id(t)).collect();
     }
 
     fn id(&mut self, t: TyId) -> u32 {
@@ -320,7 +303,17 @@ impl Builder {
                     m.at = Some(self.span(s));
                 }
                 m.args = args.iter().map(|t| self.id(*t)).collect();
+                // JavaScript calls a function `toJSON` that the object has, whatever type it is
+                // held as.
+                if cx.dynamic(t).is_none() && (declares_to_json(cx, d) || self.hook_member(cx)) {
+                    m.methods.push(ModelMethod {
+                        name: hooks::TO_JSON.to_string(),
+                        params: 0,
+                        ret: self.id(t),
+                    });
+                }
             }
+            TyKind::Adt(d, args) if cx.cut_growing(d, &args) => m.kind = "opaque",
             TyKind::Adt(d, args) => self.adt(cx, d, &args, &mut m),
             TyKind::Shared(x) => {
                 m.kind = "shared";
@@ -354,16 +347,16 @@ impl Builder {
             };
             m.qualified_name = cx.adt(d).map(|a| a.qual_name.clone()).unwrap_or_default();
             m.args = args.iter().map(|t| self.id(*t)).collect();
+            // A record with string keys may be a view of a proxy the program makes.
+            let strings = name == "Record" && args.first() == Some(&cx.ty.str_);
+            m.may_be_proxy = strings && cx.program_constructs_proxies();
             if name == "Set" {
                 m.private_field = std_private_field(cx, d).unwrap_or_default();
             }
             // A `Map` or `Set` value may be a subclass's instance, which `JSON.stringify` writes
             // as that class.
             if name != "Record" {
-                for t in subclasses(cx, d, args) {
-                    let id = self.id(t);
-                    m.subclasses.push(id);
-                }
+                self.subclasses_into(cx, d, args, m);
             }
             return;
         }
@@ -498,10 +491,7 @@ impl Builder {
                     }
                 }
                 if kind == AdtKind::Class {
-                    for t in subclasses(cx, d, args) {
-                        let id = self.id(t);
-                        m.subclasses.push(id);
-                    }
+                    self.subclasses_into(cx, d, args, m);
                 }
             }
             DefInfo::Enum(e) if e.is_union => {
@@ -599,10 +589,10 @@ fn literal_getters(cx: &mut Ctx, d: DefId) -> Vec<(String, TyId)> {
 
 /// The classes of the program that extend class `d<args>`, directly or not, in definition
 /// order, at the type arguments `d<args>` gives them (`class Mid<T> extends Base<T>` is
-/// `Mid<i64>` under `Base<i64>`); a class whose type arguments do not follow from them
-/// (`class Box<T> extends Base<i64>`) is left out.
-fn subclasses(cx: &mut Ctx, d: DefId, args: &[TyId]) -> Vec<TyId> {
-    let mut out = vec![];
+/// `Mid<i64>` under `Base<i64>`). Apart, those whose type arguments do not follow from them
+/// (`class Box<T> extends Base<i64>`), with `any` for each.
+fn subclasses(cx: &mut Ctx, d: DefId, args: &[TyId]) -> (Vec<TyId>, Vec<TyId>) {
+    let (mut out, mut generic) = (vec![], vec![]);
     for i in 0..cx.info.len() {
         let c = DefId(i as u32);
         let n = match &cx.info[i] {
@@ -643,7 +633,10 @@ fn subclasses(cx: &mut Ctx, d: DefId, args: &[TyId]) -> Vec<TyId> {
                 }
             }
         }
-        let Some(solved) = solved.into_iter().collect::<Option<Vec<TyId>>>() else {
+        let open = solved.contains(&None);
+        let any = (cx.any).map(|defs| cx.ty.intern(TyKind::Dyn(defs.any, vec![])));
+        let solved = solved.into_iter().map(|s| s.or(any)).collect();
+        let Some(solved): Option<Vec<TyId>> = solved else {
             continue;
         };
         let same = pattern.len() == args.len()
@@ -652,10 +645,11 @@ fn subclasses(cx: &mut Ctx, d: DefId, args: &[TyId]) -> Vec<TyId> {
                 .zip(args)
                 .all(|(p, a)| cx.subst(*p, &solved) == *a);
         if same {
-            out.push(cx.ty.intern(TyKind::Adt(c, solved)));
+            let t = cx.ty.intern(TyKind::Adt(c, solved));
+            if open { &mut generic } else { &mut out }.push(t);
         }
     }
-    out
+    (out, generic)
 }
 
 impl Model {
@@ -694,7 +688,13 @@ impl Model {
             for f in &t.factories {
                 h.str(f);
             }
-            for (tag, list) in [("a", &t.args), ("u", &t.arms), ("s", &t.subclasses)] {
+            let generic = &t.generic_subclasses;
+            for (tag, list) in [
+                ("a", &t.args),
+                ("u", &t.arms),
+                ("s", &t.subclasses),
+                ("g", generic),
+            ] {
                 h.str(tag);
                 h.u32(list.len() as u32);
                 for &x in list {
@@ -767,6 +767,7 @@ impl Model {
             };
             next += 1;
             let refs = (t.args.iter().chain(&t.arms).chain(&t.subclasses))
+                .chain(&t.generic_subclasses)
                 .copied()
                 .chain(t.base)
                 .chain(t.fields.iter().flat_map(|f| [Some(f.ty), f.via]).flatten())
@@ -779,22 +780,17 @@ impl Model {
     }
 }
 
-/// `s` as a JSON string (also a JavaScript string literal): what `JSON.stringify(s)` writes.
-fn json_quote(s: &str) -> String {
-    let mut out = String::from("\"");
-    for c in s.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            '\u{8}' => out.push_str("\\b"),
-            '\u{c}' => out.push_str("\\f"),
-            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
-            c => out.push(c),
-        }
+/// Has interface `d` a method `toJSON`?
+fn declares_to_json(cx: &Ctx, d: DefId) -> bool {
+    (cx.iface(d)).is_some_and(|i| i.methods.iter().any(|m| m.name == hooks::TO_JSON))
+}
+
+/// May a value of type `t` be a function: is it one, or a nullable, a union or a type parameter
+/// that may be?
+fn may_be_fn(cx: &mut Ctx, t: TyId) -> bool {
+    let t = cx.ty.opt_payload(t).unwrap_or(t);
+    match cx.ty.kind(t) {
+        TyKind::FnPtr { .. } | TyKind::Closure(_) | TyKind::Param(_) => true,
+        _ => (cx.union_members(t)).is_some_and(|ms| ms.into_iter().any(|m| may_be_fn(cx, m))),
     }
-    out.push('"');
-    out
 }

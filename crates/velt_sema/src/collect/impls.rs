@@ -18,13 +18,20 @@ use crate::defs::{Bound, IfaceMethod};
 use crate::hir::{DefId, ImplDef, TyId};
 use crate::iface_writes::SetterSrc;
 
-pub(super) fn build_impls(cx: &mut Ctx, from: super::Added) {
+/// `narrowed`: the entries of overrides with a narrower result (`narrow_overrides`) that wait
+/// for the implementations built here, as those of implementing methods do; both are returned,
+/// to be finished once the extensions' implementations are built too (`covariant::finish`).
+pub(super) fn build_impls(
+    cx: &mut Ctx,
+    from: super::Added,
+    narrowed: Vec<super::covariant::Pending>,
+) -> Vec<super::covariant::Pending> {
     let adts: Vec<DefId> = (from.defs..cx.info.len() as u32)
         .map(DefId)
         .filter(|d| cx.adt(*d).is_some_and(|a| !a.implements.is_empty()))
         .collect();
     let mut getters = Getters::default();
-    let mut pending = vec![];
+    let mut pending = narrowed;
     for d in adts {
         let implements = cx.adt(d).expect("ICE: adt").implements.clone();
         for b in implements {
@@ -42,7 +49,7 @@ pub(super) fn build_impls(cx: &mut Ctx, from: super::Added) {
         }
     }
     override_impls(cx, (&mut getters, &mut pending), from.overrides);
-    super::covariant::finish(cx, pending);
+    pending
 }
 
 /// A class overriding a generic method of an interface that a base class implements gets an
@@ -95,9 +102,13 @@ fn override_impls(cx: &mut Ctx, (getters, pending): State, from: usize) {
     }
 }
 
-/// (type, field index) → its getter, shared by every interface that declares the field (an
-/// interface and the ones it extends).
-type Getters = FxHashMap<(DefId, usize), DefId>;
+#[derive(Default)]
+struct Getters {
+    /// (type, field index) → its getter, shared by every interface that declares the field (an
+    /// interface and the ones it extends).
+    made: FxHashMap<(DefId, usize), DefId>,
+    below: super::optional_members::Below,
+}
 
 /// What building a batch's implementations collects as it goes: the getters, and the
 /// converting entries waiting for an implementation index (`super::covariant`).
@@ -173,11 +184,11 @@ fn field_getters(
         let fits =
             |cx: &mut Ctx, ty: TyId| cx.same_ty(ty, want) || cx.readonly_field_fits(ty, want);
         if let Some((i, ty)) = have.filter(|(_, ty)| fits(cx, *ty)) {
-            let g = match cache.get(&(p.d, i)) {
+            let g = match cache.made.get(&(p.d, i)) {
                 Some(&g) => g,
                 None => super::getters::field_getter(cx, p.d, p.self_ty, i, ty),
             };
-            cache.insert((p.d, i), g);
+            cache.made.insert((p.d, i), g);
             getters.push(g);
             if let Some(setters) = setters.as_mut() {
                 setters.push(SetterSrc::Field {
@@ -226,16 +237,32 @@ fn field_getters(
                 v.push(src);
                 v
             });
+        } else if let Some((g, src)) =
+            super::optional_members::slots(cx, (p.d, p.self_ty), &f, want, &mut cache.below)
+        {
+            getters.push(g);
+            if let Some(setters) = setters.as_mut() {
+                setters.push(src);
+            }
         } else {
             let tn = cx.display(want);
             let (cname, iname) = (&p.cname, &p.iname);
-            cx.err(
+            let mut d = Diagnostic::error(
                 format!(
                     "`{cname}` must have a field `{}: {tn}` to implement `{iname}`",
                     f.name
                 ),
                 p.span,
             );
+            let below = cache.below.declares(cx, p.d, &f.name);
+            if let (true, Some(c)) = (f.optional, below.filter(|c| *c != p.d)) {
+                let sub = cx.adt(c).map(|a| a.name.clone()).unwrap_or_default();
+                d = d.with_note(format!(
+                    "a class may leave out an optional member, but `{sub}`, which extends `{cname}`, declares `{}`, and a `{sub}` used as a `{cname}` would be read as without it: declare the member in `{cname}` too",
+                    f.name
+                ));
+            }
+            cx.error(d);
         }
     }
     (getters, setters)
@@ -263,7 +290,12 @@ pub(crate) fn accessor_slots(
     let def = get.def();
     let ret_ok = match super::ret_infer::is_pending(cx, def) {
         true => true,
-        false => cx.subst(cx.fn_info(def).ret, &get.owner_args()) == want,
+        false => {
+            // A mutable array for a read-only one, as a field may be (`readonly_field_fits`).
+            let have = cx.subst(cx.fn_info(def).ret, &get.owner_args());
+            let (have, want) = cx.result_pair(have, want);
+            have == want
+        }
     };
     if !ret_ok {
         return None;
@@ -321,6 +353,7 @@ fn impl_method(
             let before = cx.diags.len();
             let want =
                 check_method_sig(cx, def, &owner_args, names, &full_args, Some(imp), shorter);
+            let later = cx.unless_converts.take();
             this_result_impl(cx, p, m, def, before);
             cx.fn_info_mut(def).fixed_modes = true;
             // A method taking only the first parameters of the interface's: an entry with all
@@ -340,18 +373,19 @@ fn impl_method(
                 None => crate::hand_back::value_entry(cx, def),
             };
             // A result that converts to the interface's (`super::covariant`).
-            let conv = want.and_then(|w| super::covariant::conversion(cx, imp, w));
-            Some(match conv {
-                Some(conv) => super::covariant::entry(
-                    cx,
-                    (p.d, imp),
-                    (&p.iname, &m.name),
-                    entry,
-                    conv,
-                    pending,
-                ),
-                None => entry,
-            })
+            let conv = want.and_then(|w| match later.is_some() {
+                true => Some(super::covariant::Conv::Later(w)),
+                false => super::covariant::conversion(cx, imp, w),
+            });
+            let Some(conv) = conv else {
+                return Some(entry);
+            };
+            let (host, names) = ((p.d, imp), (p.iname.as_str(), m.name.as_str()));
+            let entry = super::covariant::entry(cx, host, names, entry, conv, pending);
+            if let Some(d) = later {
+                cx.converted_results.push((entry, d));
+            }
+            Some(entry)
         }
         _ => {
             if let Some(def) = field_accessor(cx, p, m) {
@@ -545,6 +579,8 @@ pub(super) fn check_method_sig(
     let name = &m.name;
     let message = format!("method `{name}` has a different signature than required by `{iname}`");
     let mut converts = false;
+    // Whether the result converts is known once bodies are checked (`Conv::Later`).
+    let mut later = false;
     let ret_ok = if is_generator {
         // A generator's signature keeps its result with `E = never` and a written `E` as its
         // `throws` (collect/generator_sig.rs): compare the result as written. A generator's
@@ -557,10 +593,13 @@ pub(super) fn check_method_sig(
         let e = declared.and_then(|t| t.ty);
         let ret = cx.fn_info(def).ret;
         let ret = cx.with_generator_error(ret, e.unwrap_or(cx.ty.never));
-        {
-            let r = cx.subst(ret, owner_args);
-            cx.same_ty(r, want_ret)
-        }
+        let r = cx.subst(ret, owner_args);
+        // `Generator<T>` for an `Iterator<T>` or `Iterable<T>`: the table entry converts it.
+        let same = cx.same_result(r, want_ret);
+        converts = !same
+            && covariant
+                .is_some_and(|imp| super::covariant::conversion(cx, imp, want_ret).is_some());
+        same || converts
     } else if promise_results_unify(cx, (def, owner_args), m, iface_args, want_ret) {
         true
     } else if covariant.is_some_and(|imp| super::covariant::conversion(cx, imp, want_ret).is_some())
@@ -579,7 +618,10 @@ pub(super) fn check_method_sig(
         true => super::short_overrides::implements_first(cx, (def, &ps), (m, &want_ps)),
         false => None,
     };
-    let ps_ok = first.is_some() || (cx.same_tys(&ps, &want_ps) && rest_ok);
+    let ps_ok = first.is_some() || (cx.same_params(&ps, &want_ps) && rest_ok);
+    if let (false, true, None, Some(imp)) = (ret_ok, ps_ok, first, covariant) {
+        later = is_getter == m.is_getter && super::covariant::converts_later(cx, imp, want_ret);
+    }
     if let (Some(out), true) = (shorter, ps_ok && ret_ok && is_getter == m.is_getter) {
         *out = first;
     }
@@ -609,8 +651,13 @@ pub(super) fn check_method_sig(
             crate::body::defaults::applied_default_note(cx, [(def, &ps, &want_ps); 2])
         {
             d = d.with_note(note);
+        } else if let Some(note) = cx.mutable_param_note(&ps, &want_ps) {
+            d = d.with_note(note);
         }
-        cx.error(d);
+        match later {
+            true => cx.unless_converts = Some(d),
+            false => cx.error(d),
+        }
     } else if is_getter != m.is_getter {
         let what = if m.is_getter { "a getter" } else { "a method" };
         cx.err(
@@ -700,6 +747,7 @@ fn promise_results_unify(
         }
         _ => want,
     };
+    let (have, want) = cx.result_pair(have, want);
     if have == want {
         return true;
     }

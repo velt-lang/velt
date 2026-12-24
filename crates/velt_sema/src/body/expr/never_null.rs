@@ -5,7 +5,7 @@
 //!
 //! An element read of an array, a string or a typed array (`xs[i]`) is the exception:
 //! JavaScript reads `undefined` past the end (`normalize(c)[0] ?? empty()`), where Velt's
-//! `xs[i]` panics (a string's gives `""`). Its test checks the index instead (`i >= 0 && i <
+//! `xs[i]` panics (a string's gives `""`, str_index.rs). Its test checks the index instead (`i >= 0 && i <
 //! xs.length`), so the result is the one Node gives.
 
 use velt_common::Span;
@@ -96,14 +96,19 @@ impl FnCx<'_, '_> {
     /// `s ?? rhs` where `s` is a type parameter's value (or a union with one, `param_shaped`):
     /// tested for the instantiated type (`T = number | null` may hold `null`). A default that
     /// does not convert to `s`'s type gives their union (`x ?? "d"` on a `T | Mod<T>`).
-    pub(super) fn param_nullish(
+    pub(super) fn param_nullish(&mut self, s: hir::Expr, rhs: &ast::Expr, span: Span) -> hir::Expr {
+        let d = self.expr(rhs, Some(s.ty), Want::Move);
+        self.nothing_default(s, d, span)
+    }
+
+    /// `s`, or `d` (checked) where `s` is a nothing, tested in lowering (`IsNullish`).
+    pub(super) fn nothing_default(
         &mut self,
         mut s: hir::Expr,
-        rhs: &ast::Expr,
+        d: hir::Expr,
         span: Span,
     ) -> hir::Expr {
         let (ty, b) = (s.ty, self.cx.ty.bool_);
-        let d = self.expr(rhs, Some(ty), Want::Move);
         // A field (`o.v ?? d`) is borrowed: moved out, it would be owned by no arm, and the
         // default's branch, which does not use it, would leak it.
         let field = is_place(&s) && !matches!(s.kind, hir::ExprKind::Local(..));
@@ -136,15 +141,21 @@ impl FnCx<'_, '_> {
     }
 
     /// `s == null` (`is_eq`) / `s != null` where `s` (checked from `other`) is never null or
-    /// undefined: `s` evaluated, then constant, except an array element read past the end.
+    /// undefined: `s` evaluated, then constant, except an array element read past the end, which
+    /// is `undefined` (`holds`: the test is one `undefined` passes, not `=== null`).
     pub(super) fn never_null_compare(
         &mut self,
         other: &ast::Expr,
         s: hir::Expr,
-        is_eq: bool,
+        (holds, is_eq): (bool, bool),
         span: Span,
     ) -> hir::Expr {
         if let Some((stmts, cond, _)) = self.element_test(other) {
+            if !holds {
+                let c = self.expr(&cond, Some(self.cx.ty.bool_), Want::Move);
+                let e = self.constant_test(c, !is_eq, span);
+                return self.with_temps_value(stmts, e);
+            }
             let ast = if is_eq {
                 mk(
                     E::Unary {
@@ -160,6 +171,64 @@ impl FnCx<'_, '_> {
             return self.with_temps_value(stmts, e);
         }
         self.constant_test(s, !is_eq, span)
+    }
+
+    /// `lhs ?? rhs` where `lhs`, checked as `s`, is of a type that may hold a nothing
+    /// (`may_hold_nothing`). For an element read `a[k]` it is `rhs` past the end too.
+    pub(super) fn nothing_nullish(
+        &mut self,
+        lhs: &ast::Expr,
+        s: hir::Expr,
+        rhs: &ast::Expr,
+        exp: Option<TyId>,
+        span: Span,
+    ) -> hir::Expr {
+        let Some((stmts, cond, read)) = self.element_test(lhs) else {
+            return self.unset_param_nullish(s, rhs, span);
+        };
+        if !self.uses_proxy() {
+            // No value is one: the test of the index alone.
+            return self.never_null_nullish(lhs, s, rhs, exp, span);
+        }
+        // The element as a `T | undefined`, which is `undefined` for either.
+        let (b, ty) = (self.cx.ty.bool_, s.ty);
+        let opt = self.cx.ty.option_of(ty, hir::Nothing::Undefined);
+        let cond = self.expr(&cond, Some(b), Want::Move);
+        let read = self.expr(&read, Some(ty), Want::Move);
+        let kind = hir::ExprKind::If {
+            cond: Box::new(cond),
+            then: Box::new(self.mk(hir::ExprKind::WrapSome(Box::new(read)), opt, span)),
+            els: Box::new(self.mk(hir::ExprKind::Lit(hir::Lit::Null), opt, span)),
+        };
+        let element = self.mk(kind, opt, span);
+        let e = self.nullish_checked(element, rhs, exp, span);
+        self.with_temps_value(stmts, e)
+    }
+
+    /// `e == null` and the like (`null_compare_test`'s `word`, `strict` and `is_eq`) where `e`,
+    /// checked as `s`, is of a type that may hold a nothing. An element read `a[k]` is
+    /// `undefined` past the end.
+    pub(super) fn nothing_compare(
+        &mut self,
+        e: &ast::Expr,
+        s: hir::Expr,
+        (word, strict, is_eq): (&str, bool, bool),
+        span: Span,
+    ) -> hir::Expr {
+        let Some((stmts, cond, read)) = self.element_test(e) else {
+            return self.null_compare_test(s, word, strict, is_eq, span);
+        };
+        let b = self.cx.ty.bool_;
+        let cond = self.expr(&cond, Some(b), Want::Move);
+        let read = self.expr(&read, None, Want::Borrow);
+        let past = !(strict && word == "null");
+        let kind = hir::ExprKind::If {
+            cond: Box::new(cond),
+            then: Box::new(self.null_compare_test(read, word, strict, is_eq, span)),
+            els: Box::new(self.bool_lit(past == is_eq, span)),
+        };
+        let test = self.mk(kind, b, span);
+        self.with_temps_value(stmts, test)
     }
 
     /// For `e` an element read `a[k]` of an array, a string or a typed array (checked as `s`,

@@ -31,6 +31,10 @@ pub(in crate::lower) struct ClassKey {
 impl Cx<'_> {
     /// The id and depth of class `d`.
     pub(in crate::lower) fn class_key(&mut self, d: DefId) -> ClassKey {
+        crate::lower::record::answer("class_key", d, || self.find_class_key(d))
+    }
+
+    fn find_class_key(&mut self, d: DefId) -> ClassKey {
         if self.lay.class_ids.is_none() {
             self.lay.class_ids = Some(self.class_keys());
         }
@@ -72,7 +76,7 @@ impl Cx<'_> {
     fn class_keys(&self) -> FxHashMap<DefId, ClassKey> {
         let mut named: Vec<(DefId, String)> = vec![];
         let mut seen: FxHashMap<&str, u32> = FxHashMap::default();
-        for i in 0..self.hir.defs.len() {
+        for i in 0..self.hir.all_defs().len() {
             let d = DefId(i as u32);
             // A `declare c type` is never an object with a class header: no id (#4125).
             if let hir::Def::Adt(a) = self.hir.def(d) {

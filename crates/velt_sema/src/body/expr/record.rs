@@ -174,31 +174,11 @@ impl FnCx<'_, '_> {
             self.check_args_loose(std::slice::from_ref(value));
             return self.error_expr(span);
         }
-        if let (None, Some(m)) = (op, self.record_view_key_ty(obj.ty, &key)) {
-            // A required named member takes a value of its declared type (`r.items = []`).
-            let h = self.expr(value, Some(m), Want::Move);
-            let h = self.coerce(h, m);
-            return self.record_set_checked(obj, key, h, span);
-        }
         let value = match op {
             None => value.clone(),
             Some(op) => {
-                if let (true, false, RecordKey::Index(e)) =
-                    (side_effect_free(object), key.side_effect_free(), &key)
-                {
-                    // `r[f()] += 1`: the key once, into a temporary.
-                    let mut stmts = vec![];
-                    let id = self.bind_hoisted(e, &mut stmts);
-                    let kind = ast::ExprKind::Index {
-                        object: Box::new(object.clone()),
-                        index: Box::new(id.clone()),
-                        more: vec![],
-                        optional: false,
-                    };
-                    let t = synth(kind, target.span);
-                    let key = RecordKey::Index(&id);
-                    let h = self.record_assign(obj, object, key, Some(op), &t, value, span);
-                    return self.with_temps_value(stmts, h);
+                if let Some(h) = self.record_compound_once(op, target, value, span) {
+                    return h;
                 }
                 if !side_effect_free(object) || !key.side_effect_free() {
                     self.cx.err(
@@ -216,6 +196,21 @@ impl FnCx<'_, '_> {
                 synth(kind, span)
             }
         };
+        if let Some(m) = self.record_view_key_ty(obj.ty, &key) {
+            // A named member takes a value of its declared type (`r.items = []`, `r.n ??= 7`).
+            let h = self.expr(&value, Some(m), Want::Move);
+            let present = self.cx.ty.nothing_of(h.ty).is_none() && self.cx.dynamic(h.ty).is_none();
+            let h = self.coerce(h, m);
+            let set = self.record_set_checked(obj, key, h, span);
+            // `r.g = f` holds until the next change.
+            self.unnarrow_fields(target);
+            if present && self.cx.ty.nothing_of(m).is_some() {
+                if let Some(t) = self.field_token(target) {
+                    self.narrow(&crate::body::narrow::Fact::NonNull(t));
+                }
+            }
+            return set;
+        }
         // A promise stored as the value of a `Record` of promises (`throws::promise_sites`).
         let pushed = self.site_of_value(&obj).map(|s| (value.span, s));
         let outer = std::mem::replace(&mut self.cx.fn_sites.push, pushed);

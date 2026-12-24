@@ -26,6 +26,9 @@ pub(crate) struct Sel {
 impl FnCx<'_, '_> {
     /// What `case test:` selects.
     pub(super) fn case_sel(&mut self, s: &Scrut, test: &ast::Expr) -> Sel {
+        if s.kind == ScrutKind::Plain && self.cx.dynamic(s.expr.ty).is_some() {
+            return self.dynamic_sel(s, test);
+        }
         let lit = literal_of(test).or_else(|| match s.kind {
             ScrutKind::Plain | ScrutKind::Enum(_) => None,
             _ => self.literal_const(test),
@@ -55,6 +58,10 @@ impl FnCx<'_, '_> {
             // An `f16`/`bf16` compares as `==` does, by its value as a number (#2049), not by a
             // pattern on its bits.
             (ScrutKind::Plain, Some(_)) if self.cx.ty.is_storage_float(s.expr.ty) => {
+                self.guard_sel(s, test)
+            }
+            // An `any` or `unknown` compares as `===` does.
+            (ScrutKind::Plain, Some(_)) if self.cx.dynamic(s.expr.ty).is_some() => {
                 self.guard_sel(s, test)
             }
             (ScrutKind::Plain, Some(l)) => self.plain_lit_sel(s, &l, test.span),
@@ -168,6 +175,18 @@ impl FnCx<'_, '_> {
                 _ => !n.has_null(),
             });
         if self.cx.ty.opt_payload(s.expr.ty).is_none() || lacks {
+            // A variable that holds another value here, of a type that has this nothing
+            // (`v = x as string` for a `string | null`): TypeScript accepts the `case`.
+            let declared = s.local.and_then(|l| {
+                let ty = self.local_ty(l);
+                self.cx.ty.nothing_of(ty)
+            });
+            if declared.is_some_and(|n| match word {
+                "undefined" => n.has_undefined(),
+                _ => n.has_null(),
+            }) {
+                return self.never_sel(s, span);
+            }
             let tn = self.cx.display(s.expr.ty);
             let mut d = Diagnostic::error(
                 format!("`case {word}` on a value of type `{tn}`, which is never {word}"),
@@ -417,8 +436,17 @@ impl FnCx<'_, '_> {
             };
         }
         let v = self.expr(test, Some(ty), Want::Borrow);
-        let v = self.try_coerce(v, ty).unwrap_or_else(|v| v);
         let cur = self.mk(hir::ExprKind::Local(l, mode), ty, span);
+        // `case x:` with an `any` compares as `===` does, converting nothing.
+        if self.cx.dynamic(v.ty).is_some() {
+            return Sel {
+                pat: self.pat(P::Binding(l, mode), ty, span),
+                guard: Some(self.dynamic_eq(cur, v, true, false, span)),
+                touched: (0..s.slots.len()).collect(),
+                covered: vec![],
+            };
+        }
+        let v = self.try_coerce(v, ty).unwrap_or_else(|v| v);
         let (cur, v) = self.erased_operands(cur, v);
         let v = self.try_coerce(v, cur.ty).unwrap_or_else(|v| v);
         // A case compares as `===` does: not an overload set (`overload_sets.rs`).
@@ -430,6 +458,30 @@ impl FnCx<'_, '_> {
             pat: self.pat(P::Binding(l, mode), ty, span),
             guard: Some(guard),
             touched: (0..s.slots.len()).collect(),
+            covered: vec![],
+        }
+    }
+
+    /// `case expr:` on an `any` or `unknown`: the value is bound and compared in a guard as
+    /// `===` compares it (`dynamic_eq`), which narrows nothing.
+    fn dynamic_sel(&mut self, s: &Scrut, test: &ast::Expr) -> Sel {
+        let (ty, span) = (s.expr.ty, test.span);
+        let l = self.new_local("<case>", ty, false, span, LocalKind::Bind);
+        let cur = self.mk(hir::ExprKind::Local(l, UseMode::Borrow), ty, span);
+        let guard = match crate::body::narrow::nothing_word(test) {
+            Some(word) => self.dynamic_null_compare(cur, word, true, true, span),
+            None => {
+                let v = self.expr(test, Some(ty), Want::Borrow);
+                match self.reject_set_identity(&cur, &v) {
+                    true => self.error_expr(span),
+                    false => self.dynamic_eq(cur, v, true, false, span),
+                }
+            }
+        };
+        Sel {
+            pat: self.pat(P::Binding(l, UseMode::Borrow), ty, span),
+            guard: Some(guard),
+            touched: vec![],
             covered: vec![],
         }
     }
@@ -577,6 +629,7 @@ impl FnCx<'_, '_> {
     /// operands adapt as for `===` (a `T` next to a `T | null`, an integer next to a number,
     /// literal types as their base), and a mismatch is reported once.
     fn eq_values(&mut self, l: hir::Expr, r: hir::Expr, span: Span) -> hir::Expr {
+        let (l, r) = self.enum_operands(l, r, true);
         let (l, r) = self.nullable_operands(l, r);
         let (l, r) = if l.ty != r.ty {
             (self.widen_value(l), self.widen_value(r))

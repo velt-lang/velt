@@ -1,0 +1,141 @@
+// check: no leaks
+// A conversion out of `any` that fails reaches the `catch` around it where the `try` takes over a
+// variable declared outside it (#6133): a parameter or a `const` stored, pushed, returned, passed
+// on or captured. The variable keeps its value for the `catch` and the code after it.
+class Item {
+  id: number;
+  tag: string;
+  next: Item | null = null;
+  constructor(id: number) {
+    this.id = id;
+    this.tag = "t" + id;
+  }
+}
+
+const text: any = "s";
+const five: any = 5;
+
+function bound(s: Item, name: string | null): void {
+  try {
+    const n = text as number;
+    const r = s;
+    const m = name;
+    console.log(n, r.id, m);
+  } catch (e) {
+    console.log("bound", String(e), s.tag);
+  }
+  console.log(s.id, name);
+}
+
+// Taken over before the conversion: the object is the same one.
+function pushed(s: Item, name: string): void {
+  const kept: Item[] = [];
+  const names: string[] = [];
+  try {
+    kept.push(s);
+    names.push(name);
+    console.log(text as number);
+  } catch (e) {
+    s.id = 50;
+    console.log("pushed", kept[0]!.id, names.join(), name);
+  }
+  console.log(kept[0] === s);
+}
+
+function present(s: Item | null, list: string[] | undefined): void {
+  try {
+    const n = text as number;
+    const r = s!;
+    const l = list!;
+    console.log(n, r.id, l.length);
+  } catch (e) {
+    console.log("present", (e as Error).name, s?.id, list?.join());
+  }
+}
+
+function returned(s: Item, value: any): Item {
+  try {
+    if ((value as number) > 1) {
+      return s;
+    }
+  } catch (e) {
+    console.log("returned", (e as Error).name);
+  }
+  s.id += 100;
+  return s;
+}
+
+function captured(s: Item, name: string): void {
+  let get = (): string => "none";
+  try {
+    get = () => name + s.id;
+    console.log(text as number);
+  } catch (e) {
+    console.log("captured", get(), name);
+  }
+  s.id = 9;
+  console.log(get());
+}
+
+// A field of what a call gives or a `!` tested, written.
+function written(s: Item): void {
+  const same = (): Item => s;
+  try {
+    s.next!.id = 3;
+    same().tag = "w";
+    console.log(text as number);
+  } catch (e) {
+    console.log("written", (e as Error).name);
+  }
+  console.log(s.next?.id, s.tag);
+}
+
+function generic<T>(x: T, y: T): T {
+  let r = x;
+  try {
+    r = y;
+    console.log(text as number);
+  } catch (e) {
+    console.log("generic", (e as Error).name);
+  }
+  return r;
+}
+
+function looped(xs: string[]): number {
+  const all: string[] = [];
+  let sum = 0;
+  for (const x of xs) {
+    try {
+      all.push(x);
+      sum += (x === "b" ? text : five) as number;
+    } catch (e) {
+      all.push(x + "!");
+    }
+  }
+  console.log(all.join());
+  return sum;
+}
+
+async function later(s: Item): Promise<void> {
+  try {
+    await null;
+    const r = s;
+    console.log(r.id, text as number);
+  } catch (e) {
+    await null;
+    console.log("later", (e as Error).name, s.tag);
+  }
+}
+
+bound(new Item(1), "n" + 1);
+bound(new Item(2), null);
+pushed(new Item(3), "p" + 3);
+present(new Item(4), ["a", "b"]);
+console.log(returned(new Item(5), text).id, returned(new Item(6), five).id);
+captured(new Item(7), "c");
+const last = new Item(8);
+last.next = new Item(80);
+written(last);
+console.log(generic("a" + 1, "b" + 2), generic([1], [2, 3]).length);
+console.log(looped(["a", "b", "c"]));
+await later(new Item(10));
