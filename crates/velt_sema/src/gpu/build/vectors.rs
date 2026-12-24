@@ -8,9 +8,11 @@
 
 use velt_common::{std_module, Span};
 
+use super::constant::Value;
+use super::ops::number_of;
 use super::{Builder, Reported, Val, R};
 use crate::defs::DefInfo;
-use crate::gpu::ir::{BinOp, Builtin, Expr, Lit, Place, Ty, UnOp};
+use crate::gpu::ir::{Array, BinOp, Builtin, Expr, Lit, Place, Ty, UnOp};
 use crate::hir::{self, DefId, TyId, TyKind};
 
 /// `e`, read from memory where it lies as its `numbers` or as it is, as a value of type `ty`.
@@ -43,9 +45,10 @@ pub(super) fn column(base: Expr, n: u8, k: u32) -> Val {
 }
 
 impl Builder<'_, '_> {
-    /// `e`, an element of a buffer, as a value of type `ty`.
+    /// `e`, an element of an array, as a value of type `ty`.
     pub(super) fn element(&self, ty: Ty, e: Expr) -> Expr {
-        loaded(ty, self.program.in_buffer(ty), e)
+        let numbers = !is_own(&e) && self.program.in_buffer(ty);
+        loaded(ty, numbers, e)
     }
 
     /// `v` as `place` holds it.
@@ -55,7 +58,7 @@ impl Builder<'_, '_> {
                 let numbers = self.program.in_buffer(v.ty);
                 lying(v, numbers)
             }
-            Place::Var(_) => v.e,
+            Place::Var(_) | Place::Item(..) => v.e,
         }
     }
 
@@ -166,11 +169,77 @@ impl Builder<'_, '_> {
         args: &[hir::Expr],
         span: Span,
     ) -> Option<R<Val>> {
-        self.vector_fn(d)?;
+        let (name, vector) = self.vector_fn(d)?;
+        if let ("component" | "withComponent", Ty::Vec(n) | Ty::Ints(n)) = (name.as_str(), vector) {
+            return Some(self.part_by_number(vector, n, args));
+        }
         Some(match self.values(args.iter()) {
             Ok(vals) => self.vector_of(d, vals, span).unwrap_or(Err(Reported)),
             Err(r) => Err(r),
         })
+    }
+
+    /// `v.component(i)`, and `v.withComponent(i, x)`: the vector `v` of `n` parts, but with `x` for that one. `i` is
+    /// brought to the nearest part there is, where it isn't known to be one.
+    fn part_by_number(&mut self, ty: Ty, n: u8, args: &[hir::Expr]) -> R<Val> {
+        let [v, i, x @ ..] = args else {
+            return Err(Reported);
+        };
+        let mut before = vec![self.expr(v)?];
+        for (e, index) in std::iter::once((i, true)).chain(x.iter().map(|x| (x, false))) {
+            let at = self.f.out.len();
+            let val = match index {
+                true => self.index_value(e)?,
+                false => self.expr(e)?,
+            };
+            if self.f.out.len() > at {
+                self.keep_before(&mut before, at);
+            }
+            before.push(val);
+        }
+        let mut vals = self.at_run_time(before).into_iter();
+        let (Some(v), Some(i)) = (vals.next(), vals.next()) else {
+            return Err(Reported);
+        };
+        let last = u32::from(n) - 1;
+        let there = self.most(&i.e).is_some_and(|k| k <= last);
+        let lit = |k: u32| match i.ty {
+            Ty::I32 => Lit::I32(k as i32),
+            _ => Lit::U32(k),
+        };
+        let i = match (there, i.known.and_then(|k| Value::Lit(k).whole())) {
+            (_, Some(k)) => Expr::Lit(lit(k
+                .clamp(0, last.into())
+                .try_into()
+                .map_err(|_| Reported)?)),
+            (true, None) => i.e,
+            (false, None) => {
+                let last = Expr::Lit(lit(last));
+                let i = match i.ty {
+                    Ty::I32 => Expr::Builtin(Builtin::Max, vec![i.e, Expr::Lit(lit(0))]),
+                    _ => i.e,
+                };
+                Expr::Builtin(Builtin::Min, vec![i, last])
+            }
+        };
+        let Some(x) = vals.next() else {
+            let part = match i {
+                Expr::Lit(Lit::U32(k)) => self.parts(&v.e, k as u8, 1),
+                Expr::Lit(Lit::I32(k)) => self.parts(&v.e, k as u8, 1),
+                i => Expr::Nth(Box::new([v.e, i])),
+            };
+            return Ok(value(part, number_of(ty)));
+        };
+        let i = match i {
+            Expr::Lit(Lit::U32(k)) => Expr::Lit(Lit::I32(k as i32)),
+            i if self.expr_ty(&i) == Ty::U32 => Expr::Convert(Ty::I32, Box::new(i)),
+            i => i,
+        };
+        let numbers = (0..i32::from(n)).map(|k| Expr::Lit(Lit::I32(k))).collect();
+        let (all, own) = (Expr::Ints(n, numbers), Expr::Ints(n, vec![i]));
+        let is_it = Expr::Binary(BinOp::Eq, Box::new(all), Box::new(own));
+        let x = self.splatted(&x, ty);
+        Ok(value(Expr::Select(Box::new([is_it, x, v.e])), ty))
     }
 
     /// What `d` gives for the arguments `vals`.
@@ -362,6 +431,38 @@ impl Builder<'_, '_> {
         }
     }
 
+    /// `e`, of literals, with the numbers of what it holds written out ([`Expr::Held`]): a constant of
+    /// the module calls nothing.
+    pub(super) fn held(&self, e: Expr) -> Expr {
+        let each = |xs: Vec<Expr>| xs.into_iter().map(|x| self.held(x)).collect();
+        match e {
+            Expr::Make(s, xs) => Expr::Make(s, each(xs)),
+            Expr::Store(ty, e) => match (ty, *e) {
+                (Ty::Vec(n) | Ty::Ints(n), e) => {
+                    Expr::Held(ty, (0..n).map(|k| self.parts(&e, k, 1)).collect())
+                }
+                (Ty::Mat(n), Expr::Mat(_, columns)) => {
+                    let numbers = |c| self.held(Expr::Store(Ty::Vec(n), Box::new(c)));
+                    Expr::Held(ty, columns.into_iter().map(numbers).collect())
+                }
+                (Ty::Struct(s), Expr::Make(_, xs)) => {
+                    let s = &self.program.structs[s.0];
+                    let fields = xs.into_iter().zip(&s.fields).zip(&s.numbers);
+                    let numbers = fields.map(|((x, (_, t)), numbers)| {
+                        // One that is its numbers in both is so already.
+                        match self.program.has_numbers(*t) && !numbers {
+                            true => self.held(Expr::Store(*t, Box::new(x))),
+                            false => self.held(x),
+                        }
+                    });
+                    Expr::Held(ty, numbers.collect())
+                }
+                (ty, e) => Expr::Store(ty, Box::new(e)),
+            },
+            e => e,
+        }
+    }
+
     /// The number that `e`, a vector, has in all its parts; none for one made of another vector,
     /// `vec2f(at)`.
     fn one_number(&self, e: &Expr) -> Option<Expr> {
@@ -395,6 +496,11 @@ impl Builder<'_, '_> {
         };
         matches!(e, Expr::Ints(_, xs) if xs.iter().any(zero))
     }
+}
+
+/// Is it an element of a table or of an array the function made, which lie in no memory of Velt's?
+fn is_own(e: &Expr) -> bool {
+    matches!(e, Expr::Elem(Array::Local(_) | Array::Const(_), _))
 }
 
 fn first_of(vals: &[Val]) -> &Expr {

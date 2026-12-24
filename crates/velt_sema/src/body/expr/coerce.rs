@@ -376,6 +376,7 @@ impl FnCx<'_, '_> {
                 // Refused only for what typed proxies' traps throw: inside an adapter whose
                 // trap errors end the process as uncaught (`proxy_trap_adapt`).
                 if let Some(err) = self.trap_errors_only(h.ty, exp) {
+                    self.sort_cmp_throws(h.span, err);
                     return self.adapt_trap_uncaught(h, exp, err);
                 }
                 self.proxy_fn_refused(&h);
@@ -520,6 +521,10 @@ impl FnCx<'_, '_> {
             let span = h.span;
             return Ok(self.mk(H::Upcast(Box::new(h)), exp, span));
         }
+        let h = match self.as_rejecting(h, exp) {
+            Ok(h) => return Ok(h),
+            Err(h) => h,
+        };
         if self.cx.class_of(exp).is_some() && self.cx.class_of(h.ty).is_some() {
             return self.upcast(h, exp).or_else(|h| self.widen_fresh(h, exp));
         }

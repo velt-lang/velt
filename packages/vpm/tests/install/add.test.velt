@@ -39,6 +39,19 @@ describe("velt add", () => {
     expect(installed.lockfile.get("lib")?.version).toBe("1.2.0");
   });
 
+  it("refuses a scoped name, which no registry has", async () => {
+    const w = new World();
+    w.depends("");
+    const before = readFileSync(join(w.app, "package.velt"));
+    const why = "`@acme/db` can't come from a registry: names there are `acme/db`";
+    expect(await fails(() => latestVersion(w.loc, "@acme/db"))).toBe(why);
+    const added = await fails(
+      async () => await addDependency(w.app, "@acme/db", version("1"), w.loc, PLAIN, noFormat),
+    );
+    expect(added).toBe(why);
+    expect(readFileSync(join(w.app, "package.velt"))).toBe(before);
+  });
+
   it("leaves the manifest as it was when the install or the formatting fails", async () => {
     const w = new World();
     await w.publish("lib", "1.2.0");

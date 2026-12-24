@@ -1,0 +1,22 @@
+// velt/mem (internal): `#collector` on a JS host (wasm32-unknown-unknown), whose programs have no
+// cycle collector: there is nothing to hold off, to collect or to count.
+
+export function timed(): void {}
+
+export function holdBegins(growth: u64): usize {
+  return 0;
+}
+
+export function holdEnds(h: usize): void {}
+
+export function collectAll(): void {}
+
+export function step(): bool {
+  return false;
+}
+
+export function paused(ns: u64): void {}
+
+export function stat(which: u32): u64 {
+  return 0;
+}

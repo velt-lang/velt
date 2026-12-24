@@ -531,6 +531,7 @@ impl<'h> Cx<'h> {
                 // On strings and numbers these only compare or format.
                 Callee::Intrinsic(
                     hir::Intrinsic::Hash
+                    | hir::Intrinsic::HashBySecret
                     | hir::Intrinsic::KeyEq
                     | hir::Intrinsic::IncludesEq
                     | hir::Intrinsic::Same
