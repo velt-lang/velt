@@ -19,7 +19,8 @@ impl FnCx<'_, '_> {
     /// `s ?? rhs` where `s` (checked from `lhs`) is never null: `s`, or for an array element
     /// read, the element when the index is in bounds and `rhs` otherwise. `exp` is the type
     /// expected of the result, `want` how its user takes it: one that only reads it
-    /// (`(s ?? rhs).length`) gets a value it drops ([`Self::value_of_its_own`], #6162).
+    /// (`(s ?? rhs).length`) gets a value it drops ([`Self::value_of_its_own`], #6162), one that
+    /// only tests it (`tested_nullish`) the places.
     pub(super) fn never_null_nullish(
         &mut self,
         lhs: &ast::Expr,
@@ -29,6 +30,7 @@ impl FnCx<'_, '_> {
         span: Span,
     ) -> hir::Expr {
         let ty = s.ty;
+        let tested = self.tested_nullish == Some(span);
         if let Some((stmts, cond, read)) = self.element_test(lhs) {
             let ast = mk(
                 E::Cond {
@@ -49,7 +51,7 @@ impl FnCx<'_, '_> {
         let mut s = s;
         if is_place(&s) {
             // A variable gives its value away on its last use, and shares it before.
-            let given = want == Want::Move || matches!(s.kind, hir::ExprKind::Local(..));
+            let given = want == Want::Move || !tested && matches!(s.kind, hir::ExprKind::Local(..));
             let mode = match given {
                 true => self.use_mode(ty, Want::Move),
                 false => self.use_mode(ty, Want::Borrow),
@@ -74,16 +76,28 @@ impl FnCx<'_, '_> {
             },
             None => s,
         };
-        match want {
-            Want::Move => e,
-            _ => self.value_of_its_own(e),
+        match want == Want::Move || tested {
+            true => e,
+            false => self.value_of_its_own(e),
         }
+    }
+
+    /// `f`, which checks `e` for a user that only tests it (`tested_nullish`).
+    pub(in crate::body) fn only_tested<R>(
+        &mut self,
+        e: &ast::Expr,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let outer = (self.tested_nullish).replace(super::object_builtins::strip_parens(e).span);
+        let r = f(self);
+        self.tested_nullish = outer;
+        r
     }
 
     /// `e` as a value of its own for a user that only reads it: code that runs meanwhile may give
     /// the variable or the field another one (`(this.items ?? []).forEach(() => { this.items =
     /// []; })`), or change it, as with any other call's result.
-    fn value_of_its_own(&mut self, mut e: hir::Expr) -> hir::Expr {
+    pub(super) fn value_of_its_own(&mut self, mut e: hir::Expr) -> hir::Expr {
         let (ty, span) = (e.ty, e.span);
         if self.cx.is_copy(ty) {
             return e;
@@ -534,6 +548,12 @@ impl FnCx<'_, '_> {
         )
         .then_some(t)
     }
+}
+
+/// Is `e` an `x ?? d`?
+pub(super) fn is_nullish(e: &ast::Expr) -> bool {
+    let e = super::object_builtins::strip_parens(e);
+    matches!(e.kind, E::Binary { op: B::Nullish, .. })
 }
 
 fn mk(kind: E, span: Span) -> ast::Expr {
