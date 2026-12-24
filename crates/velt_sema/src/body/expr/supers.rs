@@ -344,11 +344,10 @@ impl FnCx<'_, '_> {
             return Some(self.super_method_call(&key, &[value], None, span));
         }
         let mut stmts = vec![];
-        let takes = self.setter_param_ty(base, &prop.name);
-        let mut h = self.expr(&value, takes, Want::Move);
-        if let Some(ty) = takes {
-            h = self.coerce(h, ty);
-        }
+        let h = match self.setter_param_ty(base, &prop.name) {
+            Some(ty) => self.value_for(&value, ty),
+            None => self.expr(&value, None, Want::Move),
+        };
         let given = self.temp_ident("#super", h, &mut stmts);
         let set = self.super_method_call(&key, std::slice::from_ref(&given), None, span);
         stmts.push(hir::Stmt {

@@ -46,7 +46,8 @@ impl Parser<'_> {
         body
     }
 
-    /// The body of a class's method, accessor, constructor (`ctor`) or static block.
+    /// The body of a class's method, accessor, constructor (`ctor`) or static block; also that of
+    /// a declared function, whose `super` the type checker refuses.
     pub(super) fn parse_member_body(&mut self, ctor: bool) -> PResult<Block> {
         self.member_body = true;
         self.parse_body_of(ctor)

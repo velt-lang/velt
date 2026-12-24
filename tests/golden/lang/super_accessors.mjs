@@ -137,6 +137,9 @@ class Kept {
 }
 class Uses extends Kept {
   run() {
+    const q = super.c = "abc";
+    const last = (z) => super.c = z;
+    console.log(q.length, last("last").length, super.c);
     const r = super.c = null;
     const e = super.xs = [];
     e.push(4);

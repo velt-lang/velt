@@ -307,7 +307,7 @@ impl<'a> Parser<'a> {
         }
         sig.decorators = decorators;
         let this_param = self.this_param.take();
-        let body = self.parse_body_of(false)?;
+        let body = self.parse_member_body(false)?;
         // `this` in a function declaration is sema's to report, but for `this: void`. A
         // function whose body doesn't use `this` (or with overloads or a generator, not
         // supported yet) is called without it.
