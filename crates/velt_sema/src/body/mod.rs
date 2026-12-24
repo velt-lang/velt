@@ -165,6 +165,7 @@ use crate::resolve::TyEnv;
 
 pub(crate) use added_bodies::check_added;
 pub(crate) use defaults::param_defaults;
+pub(crate) use driver::field_init_type;
 pub(crate) use driver::{
     check_bodies, ensure_body, ensure_global, finish_bodies, holds_promise_by_value, printable,
     promise_in_state,
@@ -172,7 +173,6 @@ pub(crate) use driver::{
 pub(crate) use expr::REPORTED;
 pub(crate) use frame::Frame;
 pub(crate) use generated_bodies::check_generated;
-pub(crate) use driver::field_init_type;
 pub(crate) use local_kind::LocalKind;
 pub(crate) use once_errors::field_defaults;
 pub(crate) use pattern_defaults::UNDEFINED_OR;

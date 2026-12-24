@@ -73,6 +73,9 @@ pub(crate) fn error_count(cx: &ctx::Ctx) -> usize {
 /// throws inferred and moves checked ([`analyze_after_bodies`]).
 pub(crate) fn analyze_bodies(cx: &mut ctx::Ctx) {
     check_definitions(cx);
+    if crate::field_inference::starts_over(cx) || cx.load_refused() {
+        return;
+    }
     analyze_after_bodies(cx);
 }
 
