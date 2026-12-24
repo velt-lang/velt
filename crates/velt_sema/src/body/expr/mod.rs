@@ -68,6 +68,7 @@ mod callback;
 mod callback_sig;
 mod callback_wrap;
 mod cast_errors;
+mod cast_literal;
 mod cast_member;
 mod cast_member_held;
 mod cast_null;
@@ -288,6 +289,7 @@ mod object_own;
 mod object_prototypes;
 mod object_test;
 mod object_text;
+mod object_values;
 mod object_view_cast;
 mod operator_assign;
 mod operator_bigint;
@@ -412,6 +414,7 @@ pub(crate) mod virtual_defaults;
 mod void_results;
 mod widen_fresh;
 pub(crate) mod widening_consts;
+mod written_literals;
 mod written_order;
 
 use velt_common::Span;
@@ -508,6 +511,7 @@ impl FnCx<'_, '_> {
             false => h,
         };
         let h = self.shown_value(h, e.span);
+        let h = self.void_read(h, exp, want);
         self.note_key_alternative(e, &h);
         if self.logical_lhs.last() == Some(&e.span) {
             self.logical_lhs_tys.insert(e.span, h.ty);
