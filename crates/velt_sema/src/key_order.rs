@@ -9,6 +9,7 @@
 //! The order can differ between objects of one type when its literals disagree (one writes
 //! `a, b`, another `b, a`) or when code assigns one of its optional fields (`b.p = 2`, a
 //! `delete`: an absent key that becomes present goes last, so the order depends on what ran;
+//! a write through `any` counts for the types it may reach (`crate::key_order_writes`);
 //! sema notes each such assignment as an [`OPTIONAL_WRITE`] entry). Such a type is
 //! **per-object** ([`KeyOrders::per_object`]): each object carries its own order in a hidden word
 //! lowering adds to its layout. A type that cannot carry one ([`key_orders`]' `eligible`, or more
@@ -440,6 +441,10 @@ pub const PLAN_PROXY: u32 = u32::MAX - 4;
 /// (`{ ...a, ...b }` with an optional field): lowering leaves the key order word of its writes
 /// alone, as the word the literal got from its plan already places those keys.
 pub const SPREAD_RESULT: &str = "<spread result>";
+
+/// The name of the variable that holds a spread's source for the plan alone, where a later part of
+/// the literal may replace it (`body/expr/held_order.rs`).
+pub const HELD_SOURCE: &str = "<held source>";
 
 /// A step of a [`PLAN_SOURCE`]'s path: an element of an array, at the index in a variable
 /// (`(STEP_INDEX, index in SpreadLit::sources)`).

@@ -166,6 +166,7 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::NeedsTransfer
         | I::NeedsDrop
         | I::DropMayDispose
+        | I::GeneratorClosing
         | I::ModuleStateUsed
         | I::MayAlias
         | I::IsUnique
@@ -244,6 +245,7 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::AsyncGeneratorValue
         | I::AsyncGeneratorReturn
         | I::AsyncGeneratorDispose
+        | I::GeneratorDispose
         | I::SymbolStatic
         | I::SymbolRegistry
         // Weak maps and refs (std/prelude/weak.velt): a value a map drops (a replaced or deleted

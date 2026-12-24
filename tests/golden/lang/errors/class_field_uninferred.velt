@@ -1,13 +1,21 @@
-// A field without a type needs an initializer that states its type (a literal, `new C()` or an
-// array of literals); anything else asks for the annotation.
-function start(): i64 {
-  return 1;
+// A field without a type has the one its initializer is checked to have, which can't need the
+// field's own type (TS7022); an initializer with an error reports that.
+class Counter {
+  n = new Counter().n;
 }
 
-class Counter {
-  n = start();
+class Left {
+  a = new Right().b;
+}
+
+class Right {
+  b = new Left().a;
+}
+
+class Broken {
+  x = missing();
 }
 
 function main() {
-  console.log(new Counter().n);
+  console.log(new Counter().n, new Left().a, new Broken().x);
 }

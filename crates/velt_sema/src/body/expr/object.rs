@@ -22,6 +22,7 @@ impl FnCx<'_, '_> {
         span: Span,
     ) -> hir::Expr {
         let exp = self.array_expected(exp);
+        let exp = exp.map(|t| self.nested_member(elems, t).unwrap_or(t));
         self.beside_f32s(&[], |s| s.array_lit_in(elems, exp, span))
     }
 
@@ -193,6 +194,7 @@ impl FnCx<'_, '_> {
                         let h = self.lit(l, Some(elem), e.span, false);
                         self.coerce(h, elem)
                     }
+                    _ if self.may_return_promise(elem) => self.fn_element(e, elem),
                     _ => self.element_lit_coerce(e, elem),
                 },
             };
@@ -742,7 +744,10 @@ impl FnCx<'_, '_> {
             let kind = self.cx.adt(d).map_or(AdtKind::Struct, |a| a.kind);
             let watched = crate::anon::absent_is_null(&self.cx.ty, kind, &fields[i]);
             // Stored into the field's site (`throws::fn_flows`).
-            let site = self.cx.decl_site(fields[i].span, fields[i].declared);
+            let site = (self.cx.decl_site(fields[i].span, fields[i].declared)).or_else(|| {
+                let object = self.cx.fn_sites.target?;
+                self.cx.object_field_range(object, &pname.name)
+            });
             let h = self.stored_into(site, |s| {
                 s.field_value(pname, *value, Some(expected), watched)
             });

@@ -5,9 +5,11 @@
 // key (`Objects::record_accessors`). A program loads this module only when it mentions symbols,
 // property definitions, `Proxy` or `Reflect` (std/prelude/global/record_symbols.velt).
 
+import "./any_syms";
 import { objectPrototypeKey } from "velt/lang/hooks/record";
 import { recordShapedGet, recordShapedHas } from "velt/lang/hooks/record_shaped";
 import {
+  noteStdUse,
   recordShapedIs,
   recordViewDelete,
   recordViewGet,
@@ -18,6 +20,7 @@ import {
   recordViewSet,
 } from "velt/lang/intrinsics";
 import {
+  MAP_MARK,
   RECORD_ACCESSOR,
   RECORD_DEFINE_ACCESSOR,
   RECORD_DEFINE_DATA,
@@ -43,6 +46,7 @@ import {
   RECORD_SET_SYM,
   RECORD_SYMBOL_BAG,
 } from "velt/lang/hooks/keys";
+import { DEFINES } from "velt/lang/map/layout";
 
 /**
  * A property key, as in TypeScript's lib: a string, a number (converted to its string) or a
@@ -164,6 +168,7 @@ extend<K, V> Record<K, V> {
     configurable: bool,
     data: bool,
   ) {
+    noteStdUse("recordAccessors");
     const old = this[RECORD_ACCESSOR](key);
     if (old != null && !old[2]) {
       panic(`TypeError: Cannot redefine property: ${keyText(key)}`);
@@ -174,6 +179,7 @@ extend<K, V> Record<K, V> {
       const made: Map<K | symbol, [(() => V) | null, ((value: V) => void) | null, bool, bool]> = new Map();
       made.set(key, [get, set, configurable, data]);
       this.accessors = made;
+      this.entries[MAP_MARK](DEFINES);
     } else {
       t.set(key, [get, set, configurable, data]);
     }

@@ -8,13 +8,14 @@
 //! reads either of a function value keeps the identity of function values
 //! (`Boxing::fn_identity`), so the read looks through a wrapper at what it stands for.
 
+use velt_common::Span;
 use velt_sema::hir::{self, DefId, FloatTy, TyId, TyKind};
 
 use super::any_member::ST_OK;
 use super::glue::Glue;
 use super::kinds::ThunkKind;
 use super::operand::proj;
-use super::{cfunc, cint, Cx, FnLower, Work};
+use super::{cfunc, cint, Cx, FnLower, ScopeKind, Work};
 use crate::vir::{self, BinOp, Callee, FuncId, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
 /// What `console.log` calls a function, by its kind: plain, `async`, a generator, both.
@@ -42,8 +43,23 @@ fn value_def(work: &Work) -> Option<(DefId, bool)> {
 impl Cx<'_> {
     /// The glue `g` (`FnLength` or `FnName`), built last.
     fn fn_table(&mut self, g: Glue) -> FuncId {
+        let id = self.find_fn_table(g);
+        super::record::asked(
+            "callee",
+            || super::record::Said::Func(id),
+            || super::record::Said::List(vec![]),
+        );
+        id
+    }
+
+    fn find_fn_table(&mut self, g: Glue) -> FuncId {
         let unit = self.intern(TyKind::Unit);
-        let work = Work::Glue(g, unit);
+        self.fn_table_of(g, unit)
+    }
+
+    /// The glue `g` of type `ty`, built last.
+    fn fn_table_of(&mut self, g: Glue, ty: TyId) -> FuncId {
+        let work = Work::Glue(g, ty);
         if let Some(&f) = self.work_map.get(&work) {
             return f;
         }
@@ -59,6 +75,47 @@ impl Cx<'_> {
         for (fid, work) in std::mem::take(&mut self.fn_tables) {
             self.build_now(fid, &work);
         }
+    }
+
+    /// The functions that give the default of parameter `i`, of type `ty`, of the arrows that
+    /// have one a call through `any` fills in (`Program::arrow_defaults`), each with its arrow.
+    fn arrow_defaults(&mut self, i: u32, ty: TyId) -> Vec<(Span, DefId)> {
+        let all = self.hir.arrow_defaults().all();
+        let ty = self.canon(ty);
+        (all.iter().filter(|(_, k, _)| *k == i))
+            .filter(|(.., e)| {
+                let ret = self.fn_def(*e).ret;
+                self.canon(ret) == ty
+            })
+            .map(|&(at, _, e)| (at, e))
+            .collect()
+    }
+
+    /// The code of each function that is the value of an arrow of `arrows` or stands for one, with
+    /// that one's place in it, in a fixed order.
+    fn arrow_codes(&self, arrows: &[(Span, DefId)]) -> Vec<(FuncId, usize)> {
+        let mut out = vec![];
+        for (work, &fid) in &self.work_map {
+            let Some((mut d, thunk)) = value_def(work) else {
+                continue;
+            };
+            while let hir::Def::Fn(f) = self.hir.def(d) {
+                // Without a thunk, only a closure with captures has its code as a value.
+                if !thunk && f.captures.is_empty() {
+                    break;
+                }
+                if let Some(k) = arrows.iter().position(|(at, _)| *at == f.span) {
+                    out.push((fid, k));
+                    break;
+                }
+                match self.hir.fn_shapes().get(&f.span).and_then(|s| s.wraps) {
+                    Some(w) => d = w,
+                    None => break,
+                }
+            }
+        }
+        out.sort_by_key(|e| e.0 .0);
+        out
     }
 
     /// The code of each function that may be a value and its `(name, length, kind)`, in a fixed
@@ -92,7 +149,9 @@ impl Cx<'_> {
             let kind = u8::from(f.is_async) + 2 * u8::from(f.is_generator);
             out.push((fid, name.to_string(), shape.map_or(0, |s| s.length), kind));
         }
-        out.sort_by_key(|e| e.0 .0);
+        // By symbol: which was requested first is no order of the program's.
+        let symbol = |f: FuncId| self.funcs[f.0 as usize].as_ref().map(|f| f.symbol.as_str());
+        out.sort_by(|a, b| (symbol(a.0), a.0).cmp(&(symbol(b.0), b.0)));
         out
     }
 }
@@ -270,6 +329,96 @@ impl FnLower<'_, '_> {
         let f = self.cx.fn_def(def);
         let k = (f.captures.iter()).position(|c| f.body.locals[c.inner.0 as usize].name == name)?;
         Some(self.cx.env_header(def) + k as u32)
+    }
+
+    /// Has an arrow of the program a default for parameter `i` of type `ty` that a call through
+    /// `any` fills in?
+    pub(super) fn has_arrow_default(&mut self, i: u32, ty: TyId) -> bool {
+        !self.cx.arrow_defaults(i, ty).is_empty()
+    }
+
+    /// The default of parameter `i`, of type `ty`, of the function with code `code`, called through
+    /// `any` without it, into `slot`, and on to `done`; in the current block where it has none.
+    pub(super) fn arrow_default_into(
+        &mut self,
+        code: Operand,
+        (i, ty): (u32, TyId),
+        slot: &Place,
+        done: vir::BlockId,
+    ) {
+        let work = Work::Glue(Glue::ArrowDefault(i), ty);
+        let glue = self.cx.func_direct(work, self.mode);
+        let at = self.addr(slot.clone());
+        let found = Place::local(self.temp(Ty::Bool));
+        self.call(
+            Callee::Func(glue),
+            vec![code, at],
+            Some(found.clone()),
+            false,
+        );
+        let none = self.new_block();
+        self.branch(Operand::Copy(found), done, none);
+        self.switch_to(none);
+    }
+
+    /// The body of `Glue::ArrowDefault`: which of the defaults the arrow has is found by its code
+    /// (`Glue::ArrowCode`), when every function that became a value has its own.
+    pub(super) fn arrow_default_body(
+        &mut self,
+        code: vir::Local,
+        out: vir::Local,
+        i: u32,
+        ty: TyId,
+    ) {
+        let vt = self.cx.ty(ty);
+        let at = Place {
+            local: out,
+            proj: vec![Proj::Deref(vt)],
+        };
+        let table = self.cx.fn_table_of(Glue::ArrowCode(i), ty);
+        let which = Place::local(self.temp(Ty::U32));
+        self.call(
+            Callee::Func(table),
+            vec![Operand::Copy(Place::local(code))],
+            Some(which.clone()),
+            false,
+        );
+        let defaults = self.cx.arrow_defaults(i, ty);
+        let cases: Vec<vir::BlockId> = defaults.iter().map(|_| self.new_block()).collect();
+        let none = self.new_block();
+        self.terminate(Terminator::Switch {
+            value: Operand::Copy(which),
+            cases: (cases.iter().enumerate())
+                .map(|(k, b)| (k as i128 + 1, *b))
+                .collect(),
+            default: none,
+        });
+        for (b, (_, e)) in cases.into_iter().zip(defaults) {
+            self.switch_to(b);
+            // What it throws is reported as uncaught (sema has the arrow apply one that throws).
+            self.push_scope(ScopeKind::Uncaught);
+            let v = self.fn_props_scoped(|lw| lw.call_std_hook(e, vec![], vec![]));
+            self.scopes.pop();
+            self.store(at.clone(), v);
+            self.terminate(Terminator::Return(Self::ctrue()));
+        }
+        self.switch_to(none);
+        let none = Operand::Const(vir::Const::Bool(false), Ty::Bool);
+        self.terminate(Terminator::Return(none));
+    }
+
+    /// The body of `Glue::ArrowCode`: the place in `Cx::arrow_defaults` of the default of the
+    /// arrow with code `code`, from 1; 0 for any other function.
+    pub(super) fn arrow_code_body(&mut self, code: vir::Local, i: u32, ty: TyId) {
+        let arrows = self.cx.arrow_defaults(i, ty);
+        let codes = self.cx.arrow_codes(&arrows);
+        let slot = self.code_slot(code, codes.len());
+        for (f, k) in codes {
+            let next = self.on_code(code, f);
+            self.return_code(code, k as u32 + 1, &slot);
+            self.switch_to(next);
+        }
+        self.return_code(code, 0, &slot);
     }
 
     /// The block for code `code` equal to `f`'s (the current block when it is), the other

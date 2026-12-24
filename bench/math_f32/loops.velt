@@ -56,6 +56,24 @@ function exp(xs: f32[], out: f32[]): void {
   }
 }
 
+function log(xs: f32[], out: f32[]): void {
+  for (let i = 0; i < xs.length; i++) {
+    out[i] = Math.log(xs[i]) as f32;
+  }
+}
+
+function sin(xs: f32[], out: f32[]): void {
+  for (let i = 0; i < xs.length; i++) {
+    out[i] = Math.sin(xs[i]) as f32;
+  }
+}
+
+function tanh(xs: f32[], out: f32[]): void {
+  for (let i = 0; i < xs.length; i++) {
+    out[i] = Math.tanh(xs[i]) as f32;
+  }
+}
+
 const which = process.argv[2];
 const times = Number(process.argv[3]);
 const xs = fill(4096);
@@ -78,6 +96,12 @@ for (let k = 0; k < times; k++) {
     sign(xs, out);
   } else if (which == "exp") {
     exp(xs, out);
+  } else if (which == "log") {
+    log(xs, out);
+  } else if (which == "sin") {
+    sin(xs, out);
+  } else if (which == "tanh") {
+    tanh(xs, out);
   }
 }
 const ms = performance.now() - t0;

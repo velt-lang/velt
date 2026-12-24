@@ -85,6 +85,153 @@ talk to hosts the checkout names); `$VELT_REGISTRY` is always asked.
   filled in (`entry`, `dependencies: {}`, `paths: {}`); the other fields are printed only when
   present.
 
+## Package names
+
+A package's name is its import path: `velt/net/http/server` is what `velt add` installs and what
+`import` names (#6262). This section is the agreement between the registry, vpm and the loader.
+Where another section still describes less (one-word names, `@scope/name` in a registry), it says
+what is built today, and changes with the code.
+
+### Form
+- A name is one or more **segments** joined by `/`: `sqlite`, `acme/auth`, `velt/net/http/server`.
+  The first segment is the name's **root**. A segment is what a one-word name always was: a
+  lowercase letter, then lowercase letters and digits, words joined by single `-` or `_`, and no
+  Windows device name, in any position (`acme/con` is refused: each segment is a directory). There
+  are no capitals, so no two names differ only by case.
+- A segment has no `.` and a version always has one, which is how a path that holds both is read
+  (below).
+- A name with `/` has at most 128 characters, and so has every name a registry takes.
+- `velt` and `std` alone are nobody's package, and nothing is named `std/…` (the compiler's name for
+  std's own modules). `velt/…` is an ordinary name to the manifest reader; who may publish one is the
+  registry's to decide.
+- The same form serves packages that are never published. An application or a `path` dependency
+  usually has a one-word name, and needs no root.
+- A Velt name has no `@`. `@scope/name` is an npm package's: a key of `dependencies` may be one with a
+  `path`, `git` or `url` source, as today, but not with only a `version`, and a registry refuses one.
+- Two names that are equal once `-` is written `_` are one name to a registry, segment by segment, so
+  `my-app` and `my_app` can't be two roots.
+- The **last segment** names what a package builds when nothing else does: the executable, the
+  directory `velt new` makes, a `--host` build's directory. `-p <glob>` matches the whole name or the
+  last segment.
+
+### Which package an import names
+For a specifier that isn't relative or a `#name`, in every source file type, after the `paths` aliases
+(which never apply to `velt/…`):
+
+1. **std**, when it is `velt/…` and std has that module.
+2. **The importing package's own `dependencies`**: the longest name that is the whole specifier or its
+   first segments. The rest of the specifier is a module below that package's `src/`; no rest is
+   `src/lib`. A transitive dependency is never found this way. The longest match is final: when that
+   package has no such module, that is the error, and neither a shorter name nor npm is tried.
+3. **npm**, as "npm packages" below says.
+4. Otherwise one error for both: no dependency and no npm package provides it. When the specifier is
+   an official package's name or below it, the error says "`velt/net/http/server` is a separate
+   package: run `velt add velt/net/http/server`".
+
+When a dependency is chosen and an npm package would have resolved the same specifier, the dependency
+wins, with one warning per package and name (#2619).
+
+### Clashes
+- **A package and a module of another.** `acme` clashes with `acme/auth` when `acme` has a source file
+  `src/auth.*` or one anywhere below `src/auth/`; the same for any two names where one continues the
+  other. The loader checks every pair in the program's graph, whoever depends on them, and refuses
+  the program, naming both packages and the file. The root package is left out: nothing imports an
+  application by its name.
+- A registry refuses to publish either side of such a pair. It compares the version being published
+  with the newest version of the other that isn't yanked, so a package can move a module out into a
+  package of its own: publish the version without the module first. It takes the module paths from
+  the uploaded archive, and keeps them where it likes; the index doesn't carry them.
+- **A package and std.** No package has the path of a std module, or a path with std modules below it
+  (`velt/net` can't be a package; `velt/net/http/server` can, below `velt/net/http`). Std never gains a
+  module below an official package's name without taking over the whole package.
+
+### A package std has taken over
+A program never has half of a package from each side, so only whole packages move. When std has a
+module at a dependency's name:
+- a **registry** dependency, direct or transitive, is dropped by the resolver, and `velt install` says
+  so: "`velt/x` is part of std in velt <version>: the dependency isn't used and can be removed". It
+  leaves the lockfile; under `--locked` a lock that still has it needs to be updated, and that error
+  gives this reason. The entry may stay in `package.velt` for older toolchains;
+- a `path`, `git` or `url` dependency is an error, since dropping a source someone chose would hide
+  their code.
+
+### Which registry a root comes from
+```ts ignore
+registry: "https://registry.example.com",             // everything else
+registries: { acme: "https://packages.acme.example" },  // `acme` and `acme/…`
+```
+- `registries` maps a root (one segment; `velt` is allowed, `std` is not) to a registry URL, with the
+  rules of `registry`. Every package under the root, direct or transitive, is looked up there **only**:
+  a name missing there is an error, never looked for elsewhere. So a public package can't stand in for
+  a private one.
+- Only the root package's applies, or its workspace's (a member may not have the field), as with
+  `registry`. A dependency's own is ignored.
+- `$VELT_REGISTRY` replaces `registry` and the default but never a mapped root's registry.
+- `add`, `install`, `update`, `publish`, `yank` and `owner` ask the registry of the name they are given;
+  `search` and `login` without a URL ask `registry`. A token goes only to the registry it is stored for.
+- The lockfile's `source` stays `registry`, without a URL. The locked checksum is what refuses
+  another registry's package of the same name and version.
+
+### Where a name goes
+`<name>` is written with its `/`s wherever it is a path, and with `.` for each `/` where it has to be
+one file or directory name (`<file name>`: `acme.auth`; no segment has a `.`, so no two names share
+one, and a one-word name is unchanged).
+
+| Place | Path | `acme/auth` 1.2.0 |
+|---|---|---|
+| HTTP API | `/api/v1/<name>/…` | `/api/v1/acme/auth/1.2.0` |
+| A registry's static index | `index/<name>.json` | `index/acme/auth.json` |
+| A registry's archives | `blobs/sha256/<hex>` (no name in it) | |
+| A registry directory: index, owners | `<dir>/<name>/index.json`, `owners.json` | `acme/auth/index.json` |
+| … a version, its native bundles | `<dir>/<name>/<version>/`, `<version>.native/<triple>/` | `acme/auth/1.2.0/` |
+| The package cache | `<cache>/<file name>-<version>/` | `acme.auth-1.2.0/` |
+| … native bundles | `<cache>/native/<file name>-<version>/<triple>/` | `native/acme.auth-1.2.0/…` |
+| … C sources of git and url packages | `<cache>/git-native/<file name>/…`, `url-native/…` | `git-native/acme.auth/…` |
+| A C library built from `sources` | `velt_c_<file name, - as _>__<lib>` | `velt_c_acme.auth__<lib>` |
+| `package.velt`, `velt.lock.json`, `allowNative`, index entries | the name as it is | `"acme/auth"` |
+
+- The cache is flat because `<cache>/native/`, `git/` and `url/` are its own: a package `native/x`
+  would land among the bundles.
+- In a registry directory, `<dir>/acme/` holds both the package `acme` and the directories of the
+  packages under it. They don't meet: a version and the registry's own files have a `.` in
+  their names, and a segment has none.
+- A package with a `/` in its name may have `native` code (`@scope/name` still can't).
+
+**Reading an API path.** The name is not percent-encoded (`%2F` in one is a 400). After `/api/v1/`:
+1. if a part has a `.`, the first such part is the version: the name is everything before it, and what
+   follows is nothing, `yank`, `readme` or `native/<triple>`;
+2. else, if the last part is `index` (`GET`) or `owners` (`GET`), the name is everything before it;
+3. else, if the part before the last is `owners` (`PUT`, `DELETE`), the last is a user and the name is
+   everything before `owners`.
+
+A user's name has no `.` either, whatever it starts with (a GitHub login may start with a digit), so
+the same place in a path can't be read two ways, and `index` and `owners` may be segments:
+
+| Request | |
+|---|---|
+| `PUT /api/v1/acme/owners/4bob` | adds the user `4bob` to the owners of `acme` |
+| `PUT /api/v1/acme/owners/1.2.0` | publishes `acme/owners` 1.2.0 |
+| `PUT /api/v1/acme/owners/owners/4bob` | adds `4bob` to the owners of `acme/owners` |
+| `GET /api/v1/acme/index/index` | the index of `acme/index` |
+| `GET /api/v1/acme/owners` | the owners of `acme` |
+
+A part without a `.` where a version belongs (`GET /api/v1/acme/latest`) is a 400.
+The paths that are not a package's (`search`, `token`, `login…`) have none of these shapes. One-word
+names have the paths they always had.
+
+### Who owns a name
+- Publishing the first package under a free root claims the root for the publisher. Only a root's owners
+  add packages under it.
+- **A root's owners are the owners of the name that is the root alone**, whether or not a package of
+  that name is published: `GET /api/v1/acme/owners` and `<dir>/acme/owners.json` are the root `acme`'s.
+  There is no second list and no path of its own for roots (`/api/v1/scopes/…` goes).
+- A package under a root starts with its publisher as owner. Its owners publish its versions and change
+  its owners; the root's owners may do both for every package under the root.
+- A registry can reserve roots, which are then given out by hand: `velt` and `velvet` (the project's),
+  and misleading names such as `node` and `core`. That is the registry's list, not the manifest
+  reader's, so a private package called `core` stays valid.
+- A registry with accounts records owners by the account's id, and shows names.
+
 ## Scoped names
 - `name` and the keys of `dependencies` may be scoped, `@scope/name`, each part lowercase
   letters and digits (starting with either) joined by single `-` or `_`, not a Windows device
@@ -346,7 +493,7 @@ package directory inside it, which the record would still vouch for.
   changed (`install::native_changes`).
 
 ## Fields
-- `name` (`vpm::manifest::is_valid_package_name`): a lowercase letter, then lowercase letters,
+- `name` (`vpm::manifest::is_valid_package_name`; names with `/`: "Package names"): a lowercase letter, then lowercase letters,
   digits, `-` and `_`, with words joined by single `-` or `_` (never two in a row, nor at the
   end). `std` and `velt` and Windows device names (`con`, `nul`, `com1`, …) are reserved. A
   package's native exports are `velt_<package>__…`, two underscores, so they never meet the

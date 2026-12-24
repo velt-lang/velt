@@ -85,7 +85,8 @@ impl FnCx<'_, '_> {
         let mut writes: Vec<(Option<Span>, Vec<String>)> = vec![];
         // The keys in the order the literal adds them, for the order its object lists them in.
         let mut plan: Vec<super::key_order_sites::PlanItem> = vec![];
-        for p in props {
+        let mut held = vec![];
+        for (i, p) in props.iter().enumerate() {
             let new: Vec<(String, Value)> = match p {
                 ast::ObjectProp::Spread(e) => {
                     let before = lets.len();
@@ -110,7 +111,9 @@ impl FnCx<'_, '_> {
                     let seen = self.cx.object_copies.seen.len();
                     let fields = self.spread_fields(e, any, &mut lets, false);
                     // The source field each key reads, for the order the keys come in (#1593).
-                    plan.extend(self.plan_sources(&fields));
+                    let items = self.plan_sources(&fields);
+                    held.extend(self.held_sources(&fields, &items, (parts.len(), i, plan.len())));
+                    plan.extend(items);
                     looks.push((seen, self.cx.object_copies.seen.len(), e.span));
                     // Only the fields it surely sets: not an optional one, nor one of a source
                     // that may be missing (`T | undefined`, one branch of a conditional).
@@ -167,6 +170,7 @@ impl FnCx<'_, '_> {
                 }
             }
         }
+        self.hold_orders(held, props, &mut parts, &mut plan, &mut lets);
         self.order_written(parts, &mut entries, target.as_ref(), &mut lets);
         let mut lit = match target {
             Some((d, slots)) => self.spread_struct(d, slots, entries, exp, span, &mut lets),

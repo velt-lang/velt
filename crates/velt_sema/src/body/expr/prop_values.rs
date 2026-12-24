@@ -86,6 +86,7 @@ impl FnCx<'_, '_> {
         exp: Option<TyId>,
         plain: bool,
     ) -> hir::Expr {
+        self.note_answer(name, value, exp);
         // Where a union is expected (`union_context.rs`).
         let exp = exp.or_else(|| value.and_then(|v| self.context_of(v)));
         if let Some(h) = self.adapted_prop_fn(name, value, exp) {
@@ -93,7 +94,10 @@ impl FnCx<'_, '_> {
         }
         let h = match value {
             Some(v) => self.expr(v, exp, Want::Move),
-            None => self.ident_expr(name, exp, Want::Move),
+            None => {
+                let h = self.ident_expr(name, exp, Want::Move);
+                self.shown_value(h, name.span)
+            }
         };
         // A function not written here, stored as the property (`literal_this.rs`).
         self.stored_value(name, value, &h, plain);

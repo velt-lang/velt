@@ -84,13 +84,20 @@ impl Cx<'_> {
 
     /// Record that the program constructs a `Proxy`. Those the `Proxy` module itself makes
     /// don't count: its views exist only in a program that has proxiable types already, and the
-    /// one an array method runs on (`arrayMethodApply`) never reaches a typed value.
+    /// one an array method runs on (`arrayMethodApply`) never reaches a typed value. Neither does
+    /// `JSON.stringify` of a proxy (`jsonWriteProxy`), which holds the one it is given as `any`:
+    /// a build by units has it in every program that writes an `any` as JSON.
     pub(super) fn note_proxy_new(&mut self) {
         let own = self.cur_def.is_some_and(|d| match self.hir.def(d) {
-            hir::Def::Fn(f) => f.name.starts_with(velt_common::std_module!(lang_proxy)),
+            hir::Def::Fn(f) => {
+                f.name.starts_with(velt_common::std_module!(lang_proxy))
+                    || (f.name).starts_with(velt_common::std_module!(lang_hooks_proxy_json))
+            }
             _ => false,
         });
-        self.facts.proxy_new |= !own;
+        if !own {
+            self.facts.proxy_new.set();
+        }
     }
 
     /// Record an `AnyTo` to the concrete type `t` (rule 1 of #823's design: in a program that
@@ -346,7 +353,7 @@ impl FnLower<'_, '_> {
         let val = self.temp(fvt);
         // A value that owns something lands in a slot of its own, dropped later; the slot is
         // zero (nothing to drop) when the field was read directly.
-        let slot = self.cx.needs_drop(fty).then(|| {
+        let slot = self.cx.tracked(fty).then(|| {
             let slot = self.temp(fvt);
             self.zero_slot(&Place::local(slot), fvt);
             self.own_temp(slot, fty);
@@ -447,12 +454,13 @@ impl FnLower<'_, '_> {
     }
 
     /// The vtable of the class object `obj` of the proxiable class `cls` for a virtual call: a
-    /// proxy's comes from its target (an instance of the class, or a `TypeError`).
-    pub(super) fn proxy_obj_vtable(&mut self, obj: Operand, cls: TyId) -> Operand {
+    /// proxy's comes from its target (an instance of the class, or a `TypeError`). `member`: the method.
+    pub(super) fn proxy_obj_vtable(&mut self, obj: Operand, cls: TyId, member: &str) -> Operand {
         let out = self.temp(Ty::Ptr);
         self.proxy_split(
             &obj,
             |lw, u| {
+                lw.view_call_error(&u, member, false);
                 let pty = lw.cx.proxy_class_ty();
                 let any = lw.cx.any_ty();
                 let target = lw.proxy_hot_place(&u, pty, 0);
@@ -559,7 +567,9 @@ impl FnLower<'_, '_> {
     /// `get(target, "m", proxy)` first), which needs method values as `any`: a `TypeError`
     /// until then rather than a call that skips the trap. Without a `get` trap the method
     /// runs with `this` the proxy, as in JavaScript.
-    pub(super) fn proxy_method_check(&mut self, recv: &Operand) {
+    /// The view of a nothing (`null!`) has no member `name` (`setting`: to write): Node's
+    /// `TypeError`.
+    pub(super) fn proxy_method_check(&mut self, recv: &Operand, (name, setting): (&str, bool)) {
         if self.dead() {
             return;
         }
@@ -567,6 +577,7 @@ impl FnLower<'_, '_> {
         self.proxy_split(
             &recv,
             |lw, u| {
+                lw.view_call_error(&u, name, setting);
                 let pty = lw.cx.proxy_class_ty();
                 let TyKind::Adt(d, _) = lw.cx.kind(pty) else {
                     super::ice("the `Proxy` class")
@@ -731,12 +742,7 @@ impl FnLower<'_, '_> {
         self.branch(ok, good, bad);
         self.switch_to(bad);
         let ka = Operand::Copy(proj(&shown, Proj::Field(0)));
-        self.panic_with_key(
-            "TypeError: 'set' on proxy: trap returned falsish for property '",
-            &ka,
-            "'",
-        );
-        self.terminate(Terminator::Unreachable);
+        self.proxy_set_refused(data, pty, &ka);
         self.switch_to(good);
         self.drop_glue(shown, any);
         self.scopes.pop();

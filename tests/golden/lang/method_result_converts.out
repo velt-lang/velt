@@ -1,0 +1,16 @@
+2 s 3
+an true
+A
+4
+2 true
+5 3 object
+6 7 undefined 11 [ 9, 'pair' ] 10 maybe3
+never
+3 5 b 6
+6 1 11 object
+9 100 11 object
+5 base none object
+101 22 1
+[ 1 ] [ 'a', 'b' ] [ 1 ]
+[ 1, 2 ] [ 1, 2 ] [ 1, 2 ]
+{ a: 9, b: 2 } { a: 9, b: 2 } { a: 9, b: 2 }

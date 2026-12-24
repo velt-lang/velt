@@ -23,6 +23,7 @@ import {
   className,
   dynamicArms,
   extendsDate,
+  genericTest,
   rawEmpty,
   isDynamic,
   isRecursive,
@@ -48,6 +49,11 @@ function writeSubclasses(
   key: string,
   raw: bool,
 ): void {
+  const generic = genericTest(model, t, v);
+  if (generic.length > 0) {
+    const any = raw ? "writeJsonAnyRaw" : "writeJsonAny";
+    out.line(`if (${generic}) { ${any}(w, dynamicOf(${v}), ${key}); return; }`);
+  }
   for (let i = (t.subclasses.length as i64) - 1; i >= 0; i--) {
     const s = model.type(t.subclasses[i]);
     if (!writable(model, s.id, [], raw)) {
@@ -304,6 +310,10 @@ function writeResult(out: Output, model: Model, id: i64, v: string, key: string)
     // A typed proxy is written as the `any` it converts to, where one may stand for the type.
     if (r.mayBeProxy) {
       out.line(`if (isProxy(${v})) { writeJsonResult(w, dynamicOf(${v}), ${key}); return; }`);
+    }
+    const generic = genericTest(model, r, v);
+    if (generic.length > 0) {
+      out.line(`if (${generic}) { writeJsonResult(w, dynamicOf(${v}), ${key}); return; }`);
     }
     for (let i = (r.subclasses.length as i64) - 1; i >= 0; i--) {
       const s = model.type(r.subclasses[i]);

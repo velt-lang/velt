@@ -27,7 +27,8 @@ export abstract class HttpRequest {
   /// Whether the path (the target up to `?`) is `p`, without making a string.
   abstract pathIs(p: string): bool;
 
-  /// The path: the request target up to `?` (`/users/1`).
+  /// The path: the request target up to `?` (`/users/1`), without the `http://host` of an
+  /// absolute one.
   abstract path(): string;
 
   /// The query after `?`, without it, or `""`.

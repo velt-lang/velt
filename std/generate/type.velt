@@ -59,6 +59,12 @@ export class Type {
    */
   base: i64 = -1;
   subclasses: i64[] = [];
+  /**
+   * The generic classes `subclasses` leaves out, each with `any` for its type arguments. An object
+   * of one is told by `instanceof` with that type's `spelling`, and what it holds by reading it as
+   * an `any`, which has the object's own class.
+   */
+  genericSubclasses: i64[] = [];
   /** Members of an enum. */
   members: EnumMember[] = [];
   /**

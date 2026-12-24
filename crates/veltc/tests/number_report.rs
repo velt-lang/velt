@@ -150,3 +150,25 @@ fn an_index_up_to_a_length_inclusive_counts_in_integers() {
         assert!(!stderr.contains(index), "{index} stays a double: {stderr}");
     }
 }
+
+#[test]
+fn a_double_index_below_2_63_converts_signed() {
+    // An index that stays a double (computed from a `number[]` of fractions) goes through std's
+    // `floatIndex`, inlined: below 2^63 it converts as a signed number (one instruction), where
+    // the unsigned conversion up to 2^64 takes about ten; the test of 2^63 is that path's.
+    let src = "
+function main() {
+  const xs: number[] = [10, 20, 30];
+  const at: number[] = [2.5, 0.5, 1.5];
+  let t = 0;
+  for (let k = 0; k < at.length; k++) { t = t + xs[at[k] - 0.5]; }
+  console.log(t);
+}
+";
+    let (vir, _) = build(src, &["--release", "--emit", "vir"]);
+    // `, 9.22…e18`: not the `-9.22…e18` of a signed conversion elsewhere.
+    assert!(
+        vir.contains(", 9.223372036854776e18_f64"),
+        "no test of 2^63: {vir}"
+    );
+}

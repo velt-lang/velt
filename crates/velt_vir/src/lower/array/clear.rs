@@ -4,16 +4,43 @@
 //! out first, into an array of their own, and dropped there: the array is what it will be after
 //! the operation, and what the dispose does to it stays. Elsewhere they are dropped in place, and
 //! the array keeps its buffer.
+//!
+//! An array emptied that way gets its buffer back after the drops, if it still has none: a list
+//! that is emptied and filled again in every round allocates nothing (#6024). That writes to the
+//! array when a dispose may have released what holds it, so only where it is sure to be there
+//! still ([`FnLower::outlives_drops`]).
 
-use velt_sema::hir::TyId;
+use velt_sema::hir::{self, TyId};
 
 use super::super::operand::proj;
 use super::super::{cint, FnLower};
 use crate::vir::{BinOp, Operand, Place, Proj, Rvalue, Ty};
 
 impl FnLower<'_, '_> {
-    /// Drop elements `n..len` and set `len = n` (when `n < len`; module docs).
-    pub(in crate::lower) fn truncate(&mut self, arr: &Place, elem: TyId, n: Operand) {
+    /// Are the arrays `args` still where they are once their elements have run a dispose? A
+    /// method's `this` is: its caller holds it for the call (stabilize.rs). So is an array in a
+    /// field of `this`: its place starts at `this`, so given another array meanwhile, the field
+    /// is read again and that one is looked at.
+    pub(super) fn outlives_drops(&self, args: &[hir::Expr]) -> bool {
+        use hir::ExprKind as K;
+        let this = (self.cx.cur_def)
+            .map(|d| self.cx.fn_def(d))
+            .filter(|f| f.self_ty.is_some())
+            .and_then(|f| f.params.first().map(|p| p.local));
+        let is_this = |e: &hir::Expr| matches!(e.kind, K::Local(l, _) if Some(l) == this);
+        let in_this = |e: &hir::Expr| matches!(&e.kind, K::Field { base, .. } if is_this(base));
+        args.iter().all(|a| is_this(a) || in_this(a))
+    }
+
+    /// Drop elements `n..len` and set `len = n` (when `n < len`; module docs). `outlives`:
+    /// `arr` is still there after the drops.
+    pub(in crate::lower) fn truncate(
+        &mut self,
+        arr: &Place,
+        elem: TyId,
+        n: Operand,
+        outlives: bool,
+    ) {
         let len = self.rvalue_temp(Ty::U64, Rvalue::Use(Self::arr_field(arr, 1)));
         let shorter = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Lt, n.clone(), len.clone()));
         let (cut_bb, join) = (self.new_block(), self.new_block());
@@ -21,7 +48,7 @@ impl FnLower<'_, '_> {
         self.switch_to(cut_bb);
         if self.cx.drop_may_dispose(elem) {
             let out = self.take_tail(arr, elem, n, len);
-            self.drop_array(&out, elem);
+            self.drop_taken(&out, elem, arr, outlives);
             self.goto(join);
             self.switch_to(join);
             return;
@@ -68,6 +95,44 @@ impl FnLower<'_, '_> {
         out
     }
 
+    /// Drops the elements taken `out` of `arr`, and gives `arr` their buffer back when it
+    /// `outlives` them and has none by then (module docs).
+    fn drop_taken(&mut self, out: &Place, elem: TyId, arr: &Place, outlives: bool) {
+        if !outlives {
+            self.drop_array(out, elem);
+            return;
+        }
+        self.drop_array_then(out, elem, |lw| {
+            // A buffer of the array's own: a capacity is negative for one with an owner.
+            let cap = lw.rvalue_temp(Ty::I64, Rvalue::Cast(Self::arr_field(out, 2), Ty::I64));
+            let own = Rvalue::Binary(BinOp::Gt, cap, cint(0, Ty::I64));
+            let own = lw.rvalue_temp(Ty::Bool, own);
+            let (ask, len_bb) = (lw.new_block(), lw.new_block());
+            let (back, free, join) = (lw.new_block(), lw.new_block(), lw.new_block());
+            lw.branch(own, ask, free);
+            lw.switch_to(ask);
+            let none = |lw: &mut Self, field| {
+                let is = Rvalue::Binary(BinOp::Eq, Self::arr_field(arr, field), cint(0, Ty::U64));
+                lw.rvalue_temp(Ty::Bool, is)
+            };
+            let no_buffer = none(lw, 2);
+            lw.branch(no_buffer, len_bb, free);
+            lw.switch_to(len_bb);
+            let empty = none(lw, 1);
+            lw.branch(empty, back, free);
+            lw.switch_to(back);
+            let a = lw.cx.array_agg();
+            let (data, cap) = (Self::arr_field(out, 0), Self::arr_field(out, 2));
+            let emptied = Rvalue::Aggregate(a, vec![data, cint(0, Ty::U64), cap]);
+            lw.assign(arr.clone(), emptied);
+            lw.goto(join);
+            lw.switch_to(free);
+            lw.free_buffer(out, elem);
+            lw.goto(join);
+            lw.switch_to(join);
+        });
+    }
+
     /// `arr` moved into `out`, leaving it empty, without a buffer.
     fn take_all(&mut self, arr: &Place, out: &Place) {
         let a = self.cx.array_agg();
@@ -77,12 +142,13 @@ impl FnLower<'_, '_> {
     }
 
     /// `Intrinsic::ArrayClearPair`: both arrays emptied before an element of either is dropped,
-    /// where a drop may run code of the program; else each keeps its buffer.
-    pub(super) fn clear_pair(&mut self, a: (&Place, TyId), b: (&Place, TyId)) {
+    /// where a drop may run code of the program; else each keeps its buffer. `outlives`: both are
+    /// still there after the drops.
+    pub(super) fn clear_pair(&mut self, a: (&Place, TyId), b: (&Place, TyId), outlives: bool) {
         let elems = [a, b].map(|(p, t)| (p, self.elem_ty(t)));
         if !elems.iter().any(|&(_, e)| self.cx.drop_may_dispose(e)) {
             for (p, e) in elems {
-                self.truncate(p, e, cint(0, Ty::U64));
+                self.truncate(p, e, cint(0, Ty::U64), outlives);
             }
             return;
         }
@@ -90,10 +156,10 @@ impl FnLower<'_, '_> {
         let taken = elems.map(|(p, e)| {
             let out = Place::local(self.temp(agg));
             self.take_all(p, &out);
-            (out, e)
+            (out, e, p)
         });
-        for (out, e) in taken {
-            self.drop_array(&out, e);
+        for (out, e, p) in taken {
+            self.drop_taken(&out, e, p, outlives);
         }
     }
 }
