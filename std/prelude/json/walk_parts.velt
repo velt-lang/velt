@@ -1,0 +1,72 @@
+// Prelude (internal): what the walk of `JSON.stringify(value, replacer)` over an `any`
+// (this_walk.velt) uses at each value: how JSON data and numbers are read and written, the stack of
+// the values it is in, and which members an object has.
+
+import { StringBuilder } from "velt/text/string_builder";
+import { appendJsonNumber, appendJsonUint } from "velt/encoding/json/append";
+import { JsonValue } from "velt/prelude/json/json_value";
+import { identity } from "velt/reflect";
+
+/**
+ * From this index on, an object's entry names are those of all its members, with those that hold
+ * functions (velt_vir any_reflect.rs `ALL_MEMBERS`): 2^32. The name before is how many there are, ""
+ * for an object without such a member.
+ */
+export const __ALL_MEMBERS: i64 = 4294967296;
+
+/**
+ * A member of JSON data as the replacer gets it: a string, a number, a boolean or `null` as
+ * itself, an array or an object as the `JsonValue` it is.
+ */
+export function __jsonLive(m: JsonValue): any {
+  if (m.isNull()) {
+    return null;
+  }
+  if (m.isString()) {
+    return m.asString()!;
+  }
+  if (m.isNumber()) {
+    return m.asNumber()!;
+  }
+  if (m.isBool()) {
+    return m.asBool()!;
+  }
+  return m;
+}
+
+/**
+ * A number as its type writes it: an integer exactly, a float as JavaScript does (`null` when
+ * not finite).
+ */
+export function __writeNumber(w: StringBuilder, v: any, repr: string): void {
+  if (repr == "f64" || repr == "f32" || repr == "f16" || repr == "bf16") {
+    appendJsonNumber(w, v as f64);
+  } else if (repr.startsWith("u")) {
+    appendJsonUint(w, v as u64);
+  } else {
+    w.appendInt(v as i64);
+  }
+}
+
+/**
+ * Starts walking the members of `v`: Node's circular-structure `TypeError` when it is being
+ * walked already. The walk keeps its own stack of the values it is in, not the visit stack of
+ * velt/reflect, so a `JSON.stringify(this)` the replacer makes writes the holder as Node does.
+ */
+export function __enter(v: any, seen: u64[]): u64 throws TypeError {
+  const id = identity(v);
+  if (id != 0) {
+    if (seen.includes(id)) {
+      throw new TypeError("Converting circular structure to JSON");
+    }
+    seen.push(id);
+  }
+  return id;
+}
+
+/** Ends what `enter` started for the value with identity `id`. */
+export function __leave(id: u64, seen: u64[]): void {
+  if (id != 0) {
+    seen.pop();
+  }
+}

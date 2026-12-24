@@ -75,7 +75,7 @@ impl FnLower<'_, '_> {
         ty: TyId,
         (i, slot, slot_t, vt): (Operand, &Place, TyId, TyId),
     ) -> (Operand, Place, TyId) {
-        if slot_t != vt && !self.holds_view(vt) {
+        if slot_t != vt && !self.holds_nothing(vt) {
             let live = self.option_is_some(slot, slot_t);
             return (live, self.some_payload(slot, slot_t), vt);
         }
@@ -198,7 +198,7 @@ impl FnLower<'_, '_> {
             Entries::Set => (Some("Set"), "[Set]"),
         };
         let parts = (map, map_ty, kt, vt, entries);
-        if entries == Entries::Record && self.cx.hir.null_proto_records {
+        if entries == Entries::Record && self.cx.hir.null_proto_records() {
             // A record made by `Object.create(null)` (its map is marked): Node's
             // `[Object: null prototype] { ... }`, and `[Object: null prototype]` past the depth
             // limit.

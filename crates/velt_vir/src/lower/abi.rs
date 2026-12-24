@@ -53,6 +53,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             unset_deref: None,
             unset_exempt: None,
             changed: None,
+            scope_stores: None,
             known_fns: FxHashMap::default(),
             frozen_binds: false,
             read_target: false,
@@ -108,6 +109,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
             ctor_self: None,
             init_stack: vec![],
             frame_closures: FxHashSet::default(),
+            closure_written: FxHashSet::default(),
+            replacing: vec![],
+            const_closures: FxHashMap::default(),
             direct_siblings: FxHashMap::default(),
             called_here: FxHashSet::default(),
             caller_bound: FxHashSet::default(),
@@ -120,16 +124,21 @@ impl<'c, 'h> FnLower<'c, 'h> {
             joins: vec![],
             cancelling: false,
             proxy_routes: false,
+            held_orders: vec![],
+            spread_reads: None,
+            spread_vars: vec![],
             any_call_routes: false,
             cast_routes: false,
             slot_catch: false,
             finally_left: vec![],
             carrying_exits: 0,
             held_targets: vec![],
+            for_heads: vec![],
             pinned_base: None,
             user_body: false,
             uncaught_glue: super::frozen_mark::UncaughtVia::Inline,
             record_fill: 0,
+            copied_members: false,
             element: None,
             any_memo: None,
             items_up: None,
@@ -213,6 +222,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Work::ModuleDrop => Self::build_module_drop(cx),
             Work::StaticsDrop => Self::build_statics_drop(cx),
             Work::ModuleAccess(a) => Self::build_module_access(cx, *a),
+            Work::ModuleCopy => Self::build_module_copy(cx),
             Work::CExport(i) => Self::build_c_export(cx, *i),
             Work::CThunk(d, f) => Self::build_c_thunk(cx, *d, *f),
             Work::CTrampoline(c, k) => Self::build_c_trampoline(cx, *c, *k),
@@ -366,7 +376,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
         func.inline = inline;
         func.rare = rare;
         // `@targetFeature`'s set (sema and velt_vir share the features' table).
-        func.target = hir_prog.cpu_targets.get(&def).copied().unwrap_or_default();
+        func.target = hir_prog
+            .cpu_targets()
+            .get(&def)
+            .copied()
+            .unwrap_or_default();
         func
     }
 
@@ -439,7 +453,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 // A function that may run a hook of the program (sema's `runs_code`: `${q}` of
                 // a `q: T`, loose `==`, `JSON.stringify`, `console.log`, ...) may write an object
                 // whose class has one, while sema infers the param unchanged (#4475).
-                let hooked = self.cx.hir.runs_code.contains(&def) && self.cx.code_may_write(ty, 0);
+                let hooked =
+                    self.cx.hir.runs_code().contains(&def) && self.cx.code_may_write(ty, 0);
                 let written = decl.mutable || by_ref || hooked;
                 let a = self.cx.param_attrs(mode, ty, shape, written);
                 if a.noalias || a.frozen {
@@ -500,6 +515,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
         if let Some(env) = env {
             let env = self.wrapper_own_env(def, env);
             self.self_env = Some(env);
+            // Of a variable in a cell, another closure or the creator may assign it.
+            let cells = f.captures.iter().map(|c| c.inner);
+            self.closure_written = cells
+                .filter(|l| f.body.locals[l.0 as usize].boxed)
+                .collect();
             self.bind_captures(def, f, env, &mut info);
         }
         if let Some(r) = rest_tuple {
@@ -547,6 +567,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
     pub(super) fn declare_drop_flags(&mut self, f: &FnDef, scan: &super::flags::Scan) {
         for (i, &zero) in scan.zero_parts.iter().enumerate() {
             self.info[i].zero_parts = zero;
+            self.info[i].fate = scan.fate[i];
             self.info[i].assigned = scan.assigned[i];
         }
         for (i, &needs_flag) in scan.flagged.iter().enumerate() {
@@ -611,6 +632,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             if lazy_return {
                 self.lazy_call = true;
             }
+            self.note_spread_reads(s, (&block.stmts[i + 1..], block.value.as_deref()));
             self.stmt(s);
             if unit_super == Some(i) {
                 self.unit_super_inits();
@@ -749,6 +771,8 @@ impl LInfo {
             fixed: false,
             weak: None,
             cursor: None,
+            fate: super::flags::GOES,
+            held: false,
         }
     }
 }
