@@ -419,13 +419,6 @@ impl FnLower<'_, '_> {
                     let f = self.as_usize(f.clone());
                     Some(hooks::sched_fut_id(self, ty::USize::arg(f)).emit(self).op())
                 }
-                (Job::FutsStart, [futs, n, rdrop]) => {
-                    let (futs, rdrop) = (self.as_usize(futs.clone()), self.as_usize(rdrop.clone()));
-                    let n = ty::U64::arg(n.clone());
-                    hooks::sched_start_joins(self, ty::USize::arg(futs), n, ty::USize::arg(rdrop))
-                        .emit(self);
-                    None
-                }
                 (Job::FutsHandled, [futs, n, qdrop]) => {
                     let (futs, qdrop) = (self.as_usize(futs.clone()), self.as_usize(qdrop.clone()));
                     let n = n.clone();

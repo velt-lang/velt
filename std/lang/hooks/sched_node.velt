@@ -150,12 +150,6 @@ export function nodeOf(f: usize): usize {
   return f - N_HEAD;
 }
 
-/** Is node promise `f` neither started nor settled? */
-@inline("always")
-export function lazy(f: usize): bool {
-  return (m.load32(nodeOf(f) + N_FLAGS) & (STARTED | FINISHED)) === 0;
-}
-
 /** A node's poll (C calls it through the promise's header). */
 export function nodePoll(f: usize, cx: usize): u32 {
   return pollNode(f, cx, true);

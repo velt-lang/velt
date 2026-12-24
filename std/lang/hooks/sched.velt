@@ -200,23 +200,6 @@ export function schedStart(f: usize, rdrop: usize, rejecting: bool): void {
 }
 
 /**
- * The `n` promises at `futs`, about to be a combinator's, that are not started yet start now: only
- * a `Promise.all` that cannot reject is one, which settles without its microtask when a
- * combinator polls it on no task it knows (#6292). A promise of an async function runs already,
- * for which this costs its test.
- */
-export function schedStartJoins(futs: usize, n: u64, rdrop: usize): void {
-  const hdr = fnAddress(node.nodePoll);
-  const end = futs + (n as usize) * 8;
-  for (let at = futs; at !== end; at += 8) {
-    const f = m.ld(at);
-    if (m.ld(f) === hdr && node.lazy(f)) {
-      schedStart(f, rdrop, false);
-    }
-  }
-}
-
-/**
  * The owner gives up promise `f` without cancelling it: a lazy one starts
  * now (its result dropped quietly with `qdrop`), and keeps running; anything else is dropped.
  */

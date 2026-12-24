@@ -91,6 +91,38 @@ async function main(): Promise<void> {
   );
   console.log(await Promise.all([Promise.all([one(1), one(2)]), Promise.all([one(3)])]));
 
+  // A join that is held settles for everyone who waits for it, beside a combinator over it that
+  // settles first, and joins settle in the order they were made.
+  const all = (n: number): Promise<number[]> => Promise.all([one(n)]);
+  for (const over of ["race", "any", "all", "allSettled"]) {
+    const slow = Promise.all([later(3)]);
+    const list = [slow, Promise.all([one(1)])];
+    const outer: Promise<unknown> =
+      over === "race"
+        ? Promise.race(list)
+        : over === "any"
+          ? Promise.any(list)
+          : over === "all" ? Promise.all(list) : Promise.allSettled(list).then((l) => l.length);
+    const seen = slow.then((v) => {
+      log(`held ${String(v)}`);
+    });
+    const first = outer.then((v) => {
+      log(`outer ${String(v)}`);
+    });
+    log(`awaited ${String(await slow)}`);
+    await seen;
+    await first;
+    console.log(over, out.splice(0).join(", "));
+  }
+  const p = Promise.all([one(1)]);
+  const q = Promise.all([one(2)]);
+  console.log("made first", await Promise.race([q, p]), await q, await all(5));
+  const mixed = Promise.race([
+    Promise.all([Promise.resolve(15)]),
+    Promise.all([Promise.resolve(16), Promise.resolve("t")]),
+  ]);
+  console.log("a list and a tuple", await mixed);
+
   // Two timers due together: all that follows from the first one comes before the second's.
   const race = Promise.race([Promise.race([Promise.race([later(1)])]), Promise.race([later(2)])]);
   console.log("timers, race", await race);

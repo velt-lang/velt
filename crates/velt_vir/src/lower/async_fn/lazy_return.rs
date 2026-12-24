@@ -10,8 +10,8 @@
 //!   block, or the body's trailing value (no loop, no `try`/`finally` and no `using` around it:
 //!   their exits run code);
 //! - the call is of an async function, an async host function, a function value, a virtual or
-//!   interface method returning a promise (their callers start such a promise), or another
-//!   function whose returns are lazy;
+//!   interface method returning a promise (their callers start such a promise), another function
+//!   whose returns are lazy, or `Promise.all`, whose inputs run already (kept.rs);
 //! - nothing the return drops can run a `dispose` (`drops_dispose`): no owned param or local of
 //!   such a type, no argument of the call a temporary of one.
 //!
@@ -116,6 +116,8 @@ impl Cx<'_> {
             hir::Callee::Virtual { .. }
             | hir::Callee::Dyn { .. }
             | hir::Callee::ParamMethod { .. } => true,
+            // The join takes the promises over: no temporary of them is dropped here.
+            hir::Callee::Intrinsic(hir::Intrinsic::PromiseAll) => return true,
             _ => false,
         };
         callee_ok && !args.iter().any(|a| self.drops_temp(a))

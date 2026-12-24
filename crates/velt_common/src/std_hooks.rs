@@ -412,8 +412,6 @@ with_outside_hooks! {
     /// A promise started now (`(f, result_drop, rejecting)`), and one its owner gives up
     /// without cancelling it (`(f, quiet_drop)`).
     sched_start => lang_hooks_sched, "schedStart", sig((usize, usize, bool) -> void), lowered, prebuilt;
-    /// The `n` promises at `futs` that are not started, started: `(futs, n, result_drop)` (#6292).
-    sched_start_joins => lang_hooks_sched, "schedStartJoins", sig((usize, u64, usize) -> void), lowered, prebuilt;
     sched_detach => lang_hooks_sched, "schedDetach", sig((usize, usize) -> void), lowered, prebuilt;
     /// The hand-over of a promise to another task: `(f, transfer_glue)` (#2854).
     sched_transfer => lang_hooks_sched_node_transfer, "schedTransfer", sig((usize, usize) -> void), lowered, prebuilt;
