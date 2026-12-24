@@ -1,0 +1,60 @@
+// A predicate that takes more than its type says: the string is read as it is until a literal is needed.
+type Method = "GET" | "POST";
+
+function isMethod(s: string): s is Method {
+  return ["GET", "POST"].includes(s.toUpperCase());
+}
+
+function use(m: Method): string {
+  return "<" + m + ">";
+}
+
+function route(method: string): string {
+  if (!isMethod(method)) {
+    return "405";
+  }
+  return "200 " + method.toUpperCase();
+}
+
+console.log(route("GET"), route("get"), route("x"));
+
+function strict(method: string): string {
+  try {
+    return isMethod(method) ? use(method) : "405";
+  } catch (e) {
+    return "caught";
+  }
+}
+
+console.log(strict("GET"), strict("x"));
+
+function count(ws: string[]): Map<string, number> {
+  const m = new Map<string, number>();
+  let len = 0;
+  for (const w of ws) {
+    if (isMethod(w)) {
+      m.set(w, (m.get(w) ?? 0) + 1);
+      len += w.length;
+      const o = { w };
+      console.log(o, [w], `${w}`, w.at(0));
+    }
+  }
+  console.log(len);
+  return m;
+}
+
+console.log(count(["get", "POST", "get", "zz"]));
+
+function both(s: string): string {
+  if (isMethod(s) && s === "GET") {
+    const g: "GET" = s;
+    return g;
+  }
+  if (s === "POST" && isMethod(s)) {
+    const p: "POST" = s;
+    return p + "!";
+  }
+  return "-";
+}
+
+console.log(both("GET"), both("POST"), both("get"));

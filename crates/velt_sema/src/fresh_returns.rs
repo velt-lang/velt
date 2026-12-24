@@ -474,7 +474,7 @@ fn keeps_this(cx: &Ctx, m: DefId, memo: &mut FxHashMap<DefId, bool>) -> bool {
 
 /// The methods a call of slot `slot` on a `class` object may run: the class's own and every
 /// subclass's override.
-fn slot_methods(cx: &Ctx, class: DefId, slot: u32) -> Vec<DefId> {
+pub(crate) fn slot_methods(cx: &Ctx, class: DefId, slot: u32) -> Vec<DefId> {
     let extends = |i: usize| {
         let mut c = DefId(i as u32);
         for _ in 0..64 {
