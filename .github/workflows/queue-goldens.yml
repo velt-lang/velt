@@ -104,6 +104,12 @@ on:
           each shard checks first (crates/xtask/src/changed_first.rs).
         type: string
         default: ""
+      units:
+        description: >-
+          The goldens the change adds or edits, which each shard also checks by units in debug mode
+          (`--units`, crates/xtask/src/check/goldens.rs): ci.yml's `pr-golden` gives them.
+        type: string
+        default: ""
       fail-fast:
         description: >-
           A failed job cancels the caller's whole run (the merge queue; the nightly's jobs are
@@ -278,6 +284,7 @@ jobs:
           VELT_OS_SCOPE: ${{ inputs.scope }}
           VELT_OS_EXTRA: ${{ inputs.extra }}
           VELT_CHANGED_TESTS: ${{ inputs.changed }}
+          UNITS_GOLDENS: ${{ inputs.units }}
           # A golden's own time limit (crates/veltc/tests/golden.rs, default 120 s): its
           # `--release` run links the debug runtime the archive carries (#3095), and a heavy one
           # on a slow runner reached 120 s (std/abort_signal_timeout_dropped on macOS,
@@ -292,7 +299,7 @@ jobs:
             && 'all' || '4' }}
         run: >-
           cargo xtask check --full --part golden --archive golden.tar
-          ${{ inputs.fast && '--fast' || '' }}
+          ${{ inputs.fast && '--fast' || '' }} --units "$UNITS_GOLDENS"
       # For the push to main that follows (ci.yml's `clang-objects`): a failure here must not fail
       # the entry. A dispatched run too: a merge train's, whose tree the push may carry.
       - name: the objects clang compiled (Linux)
