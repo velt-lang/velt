@@ -47,8 +47,13 @@ impl Ctx<'_> {
         }
     }
 
+    /// May context `actual` be a slot's, though a part of it is unknown? One whose error types
+    /// only are, and a tuple of which a call around this one is still inferring the elements
+    /// (`new Map(pairs.map(([k, v]) => [k, v]))` expects a `[K, V][]`): an arrow's array literal
+    /// is a tuple by it.
     fn context_slot_ok(&self, actual: TyId) -> bool {
-        self.matching_context && !self.ty.has_error_outside_error_types(actual)
+        let shape = || matches!(self.ty.kind(actual), TyKind::Tuple(_));
+        self.matching_context && (shape() || !self.ty.has_error_outside_error_types(actual))
     }
 
     /// Bind unknown slots in `pat` from `actual`. Returns false on a structural mismatch (the
