@@ -255,7 +255,7 @@ impl Ctx<'_> {
         if let TyKind::Adt(d, args) = self.ty.kind(out).clone() {
             if let Some(r) = self.canon_anon(d, &args, depth) {
                 out = r;
-            } else if let Some(r) = self.canon_union(d, &args, depth) {
+            } else if let Some(r) = self.keeping_enums(|cx| cx.canon_union(d, &args, depth)) {
                 out = r;
             }
         }
@@ -308,7 +308,7 @@ impl Ctx<'_> {
                 kept.push(m);
             }
         }
-        let u = self.union_keeping_enums(&kept);
+        let u = self.union_of(&kept, false, velt_common::Span::DUMMY);
         (u != t).then_some(u)
     }
 

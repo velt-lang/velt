@@ -71,14 +71,20 @@ impl Ctx<'_> {
         self.union_with(members, nullable.then_some(Nothing::Null), span)
     }
 
-    /// The union of the members of a generic union at its arguments: `T | string` at `T = Kind`
+    /// The union of `members` where an enum stays apart from the `string` or `number` beside it.
+    pub(crate) fn union_keeping_enums(&mut self, members: &[TyId]) -> TyId {
+        self.keeping_enums(|cx| cx.union_of(members, false, Span::DUMMY))
+    }
+
+    /// `f`, where an enum in a union stays apart from the `string` or `number` beside it. The
+    /// union of a generic union's members at its arguments is made so: `T | string` at `T = Kind`
     /// stays a union, as lowering's variant holds the enum's member. Two of its values compare as
     /// strings (velt_vir `glue/eq_strings.rs`).
-    pub(crate) fn union_keeping_enums(&mut self, members: &[TyId]) -> TyId {
+    pub(crate) fn keeping_enums<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
         let outer = std::mem::replace(&mut self.type_level.keeps_enums, true);
-        let u = self.union_of(members, false, Span::DUMMY);
+        let r = f(self);
         self.type_level.keeps_enums = outer;
-        u
+        r
     }
 
     /// The bound or error type `written`, resolved to `ty`, with the enums that a union reduces to
@@ -96,10 +102,7 @@ impl Ctx<'_> {
         if is_primitive_name(written) || !parts.iter().any(|p| bases.contains(p)) {
             return ty;
         }
-        let outer = std::mem::replace(&mut self.type_level.keeps_enums, true);
-        let whole = self.resolve_type(written, env);
-        self.type_level.keeps_enums = outer;
-        whole
+        self.keeping_enums(|cx| cx.resolve_type(written, env))
     }
 
     /// The written error type `t` (`throws E`, `Promise<T, E>`).
