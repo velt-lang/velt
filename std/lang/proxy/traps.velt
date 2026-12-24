@@ -316,6 +316,13 @@ export function proxyText(v: any, hint: string, at: string): string {
  * `TypeError`s reach the program's `catch`.
  */
 export function proxyPrimitive(v: any, hint: string, at: string): any {
+  if (stdUsed("proxy")) {
+    return proxyOrPlain(v, hint, at);
+  }
+  return anyPrimitive(v, hint, at);
+}
+
+function proxyOrPlain(v: any, hint: string, at: string): any {
   // `Reflect.get` makes the inherited `toString` and `valueOf` only where this can run.
   noteStdUse("proxyPrimitive");
   if (!(v instanceof Proxy)) {

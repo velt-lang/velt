@@ -132,6 +132,20 @@ export function leave(tx: Tx, topic: string) {
   });
 }
 
+/**
+ * The connection broke (its peer reset it): `stream` is given back and its topics are left at once,
+ * as nothing can be sent or received on it any more. `close()` finds nothing left to do then.
+ */
+export function lose(stream: TcpStream, tx: Tx) {
+  const topics = tx.with((q) => q.lose());
+  for (const topic of topics) {
+    leave(tx, topic);
+  }
+  // A write in flight fails.
+  stream.abort();
+  stream.close();
+}
+
 /** `leave`, also taking `topic` off the connection's own list. */
 export function unsubscribe(tx: Tx, topic: string) {
   tx.with((q) => {

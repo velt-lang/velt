@@ -65,6 +65,31 @@ function shade(
   return color;
 }
 
+/**
+ * Under numbers and `bool`s, which a library passes from the uniform block or a constant of the
+ * pipeline. `fade` is in no condition around a read, and may come from the vertices.
+ */
+@gpu
+function variants(
+  albedo: Texture2D,
+  smooth: Sampler,
+  at: Vec2f,
+  shadows: bool,
+  layers: u32,
+  least: f32,
+  fade: f32,
+): Vec4f {
+  let color = Vec4f.splat(fade);
+  if (shadows) {
+    color += albedo.sample(smooth, at);
+  }
+  for (let k: u32 = 0; k < layers; k++) {
+    color += albedo.sample(smooth, at * (k as f32));
+  }
+  color += layer(albedo, smooth, at, least > 0.5 && !shadows);
+  return fade > 0.5 ? color : color * 0.5;
+}
+
 function uses<F>(code: GpuCode<F>): void {
   show(code);
   const uniform = code.params.filter((p) => p.uniform).map((p) => p.name);
@@ -86,5 +111,8 @@ const image = Texture2D.of(1, 1, [vec4f(0.5, 0.25, 1, 1)], []);
 const material: Material = { tint: vec4f(1, 1, 1, 1), textured: 3, layers: 2, cut: 0.5 };
 console.log(plain(image, {}, { power: 3 }, vec2f(1, 0)));
 console.log(shade(image, image, {}, material, { power: 2 }, vec2f(0, 1)));
+console.log(variants(image, {}, vec2f(0, 0), true, 2, 1, 1));
+console.log(variants(image, {}, vec2f(0, 0), false, 0, 1, 0.25));
 uses(gpuCode(plain));
 uses(gpuCode(shade));
+uses(gpuCode(variants));
