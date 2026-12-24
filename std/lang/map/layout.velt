@@ -35,7 +35,7 @@
 // Ownership: `set` takes ownership of the key and value. `get` returns the stored value like JS
 // (an object is shared — another reference to it — and numbers or strings are copied); `upsert`
 // / `update` change a value in place. `keys()`, `values()` and `entries()` return the stored
-// keys and values the same way; `forEach` borrows. A map holds at most 2^31 entries.
+// keys and values the same way; `forEach` borrows. A map holds at most 3/4 of `MAX_SLOTS` entries.
 //
 // Live iteration (JS order: entries added while a loop runs are visited, deleted ones are not):
 // `forEach`, `for...of` over a map (or its `keys()`, `values()`, `entries()`) and the iterators
@@ -60,15 +60,20 @@ export const FIB: u64 = 0x9e3779b97f4a7c15;
 export const POS_MASK: u64 = 0xffffffff;
 
 /**
- * Entries (tombstones included) a map may hold: keeps positions within `POS_MASK` and the index
- * at most 2^32 slots, so home slots (`shift` >= 32) come from the tag half of a slot word.
+ * The most slots an index may have. At 3/4 load, and with as many tombstones as live entries before a
+ * delete compacts them, that keeps the positions under `MAX_ENTRIES`, so that an insertion needn't
+ * check it.
  */
+export const MAX_SLOTS: usize = 0x40000000;
+
+/** Past every position of an entry (tombstones included), which stay within `POS_MASK`. */
 export const MAX_ENTRIES: usize = 0x80000000;
 
 /**
  * The top bit of `edits` marks the entries of a record made by `Object.create(null)`, which has
  * no prototype (`[MAP_MARK]`). `edits` is only ever compared for equality and incremented,
- * which keeps the bit; no map reaches 2^62 edits.
+ * which keeps the bit; no map reaches 2^56 edits (the bits from there up to `DEFINES` count the
+ * secrets the map drew, spread.velt).
  */
 export const NULL_PROTO: u64 = 0x8000000000000000;
 

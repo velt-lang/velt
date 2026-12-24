@@ -247,12 +247,35 @@ function body(req: InstanceRequest, out: Output, keyed: bool, raw: bool): void {
   }
 }
 
+/** Is `t` the prelude's `Error` or a class that extends it? */
+function isError(model: Model, t: Type): bool {
+  if (t.kind != "class") {
+    return false;
+  }
+  let at = t;
+  for (let n = 0; n < 64; n++) {
+    if (at.qualifiedName == "std/prelude/errors::Error") {
+      return true;
+    }
+    if (at.base < 0) {
+      return false;
+    }
+    at = model.type(at.base);
+  }
+  return false;
+}
+
 /**
  * `writeFields` of `v`, guarded when `t` can contain itself: writing it again inside itself is
  * Node's circular-structure error, and in the replacer's view (`raw`) it is cut there as `null`
  * (the walk throws that error when it reaches it, unless the replacer leaves it out).
  */
 function writeGuarded(out: Output, model: Model, t: Type, v: string, raw: bool): void {
+  // An error's own enumerable properties are known when it is written (`name`, once set).
+  if (isError(model, t)) {
+    out.line(`${raw ? "writeJsonAnyRaw" : "writeJsonAny"}(w, ${v}, "");`);
+    return;
+  }
   const recursive = isRecursive(model, t);
   if (recursive) {
     enterGuard(out, "true", v, raw);

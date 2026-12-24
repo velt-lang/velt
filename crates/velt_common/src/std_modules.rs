@@ -305,6 +305,7 @@ table! {
     ffi_held_lease => "ffi/held_lease",
     ffi_held_ptr => "ffi/held_ptr",
     /// `velt/gpu`: `@gpu`, `gpuCode` and what a call of it compiles to (docs/internals/design/gpu.md).
+    gpu => "gpu",
     gpu_gpu => "gpu/gpu",
     gpu_code => "gpu/code",
     gpu_vec2f => "gpu/vec2f",
@@ -322,6 +323,13 @@ table! {
     gpu_texture_2d => "gpu/texture_2d",
     gpu_writable_texture_2d => "gpu/writable_texture_2d",
     gpu_sampler => "gpu/sampler",
+    gpu_depth_texture_2d_array => "gpu/depth_texture_2d_array",
+    gpu_depth_texture_2d => "gpu/depth_texture_2d",
+    gpu_depth_texture_multisampled_2d => "gpu/depth_texture_multisampled_2d",
+    gpu_texture_2d_array => "gpu/texture_2d_array",
+    gpu_writable_texture_2d_array => "gpu/writable_texture_2d_array",
+    gpu_texture_cube => "gpu/texture_cube",
+    gpu_compare_sampler => "gpu/compare_sampler",
     /// `velt/host`: `HostRef`, the handle to a JS value host functions pass (https://veltlang.com/docs/reference/host-functions/).
     host => "host",
     host_host_ref => "host/host_ref",
