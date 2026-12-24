@@ -1,0 +1,166 @@
+// A class field in the place of its base class's method: calls through the base class call the
+// function the field holds, as in JavaScript, where the instance has the field (#6380). While the
+// field is not set yet, in the base class's constructor, they call the base class's method.
+class Base {
+  log: string[] = [];
+
+  constructor() {
+    this.log.push(`made ${this.step(1, "a")}`);
+  }
+
+  step(n: number, s: string): number | string {
+    return `base ${n}${s}`;
+  }
+
+  note(m: string): void {
+    this.log.push(`note ${m}`);
+  }
+
+  run(): string {
+    this.note("r");
+    return `${this.step(2, "b")}`;
+  }
+}
+
+// Fewer parameters, and a result that converts to the method's.
+class Few extends Base {
+  k = 10;
+  step = (n: number) => n + this.k;
+}
+
+// A result where the method gives none.
+class None extends Base {
+  notes = 0;
+  step = () => "none";
+  note = (m: string) => ++this.notes;
+}
+
+class Deep extends Few {
+  k = 20;
+
+  both(): string {
+    return `${super.run()} ${this.step(1)}`;
+  }
+}
+
+class Again extends Few {
+  step = (n: number) => -n;
+}
+
+class Cell<T> {
+  v: T;
+
+  constructor(v: T) {
+    this.v = v;
+  }
+
+  get(): T {
+    return this.v;
+  }
+
+  map(f: (t: T) => T): T {
+    return f(this.get());
+  }
+}
+
+class Counted<T> extends Cell<T> {
+  reads = 0;
+  get = (): T => {
+    this.reads++;
+    return this.v;
+  };
+}
+
+interface Shape {
+  area(): number;
+  name(): string;
+}
+
+class Square implements Shape {
+  area(): number {
+    return 4;
+  }
+
+  name(): string {
+    return "square";
+  }
+}
+
+class Named extends Square {
+  constructor(public name: () => string) {
+    super();
+  }
+}
+
+class Broken extends Square {
+  area = (): number => {
+    throw new Error("no area");
+  };
+}
+
+class Mine extends Error {
+  toString = (): string => "mine";
+}
+
+class Loader {
+  async load(n: number): Promise<number> {
+    return n;
+  }
+
+  async twice(): Promise<number> {
+    return (await this.load(2)) * 2;
+  }
+}
+
+class More extends Loader {
+  load = async (n: number): Promise<number> => n + 10;
+}
+
+class Off extends Loader {
+  load = async (): Promise<number> => {
+    throw new Error("off");
+  };
+}
+
+function through(b: Base): string {
+  return `${b.run()}, ${b.step(5, "z")}, ${b.log.join(" ")}`;
+}
+
+function show(s: Shape): string {
+  return `${s.name()} ${s.area()}`;
+}
+
+function message(e: unknown): string {
+  return e instanceof Error ? e.message : "?";
+}
+
+async function main(): Promise<void> {
+  console.log(through(new Base()));
+  console.log(through(new Few()));
+  const none = new None();
+  console.log(through(none), none.notes);
+  console.log(through(new Deep()), new Deep().both());
+  console.log(through(new Again()));
+  const f = new Few();
+  f.step = (n) => n * 100;
+  console.log(through(f), f.step(2));
+
+  const c = new Counted("s");
+  console.log(c.map((x) => x + "!"), c.get(), c.reads);
+  console.log(show(new Square()), show(new Named(() => "named")));
+  try {
+    show(new Broken());
+  } catch (e) {
+    console.log(message(e));
+  }
+  console.log(String(new Mine("x")), `${new Mine("y")}`);
+
+  console.log(await new Loader().twice(), await new More().twice());
+  try {
+    await new Off().twice();
+  } catch (e) {
+    console.log(message(e));
+  }
+}
+
+main();

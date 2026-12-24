@@ -239,6 +239,7 @@ fn layout_vtable(
         },
     };
     own_methods(cx, d, overridden, &mut vt, pending);
+    super::method_fields::check(cx, d);
     for (key, def) in super::abstract_fields::field_methods(cx, d) {
         if let Some(&slot) = vt.slots.get(&key) {
             vt.entries[slot as usize] = def;
