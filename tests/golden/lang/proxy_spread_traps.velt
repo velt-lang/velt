@@ -1,0 +1,51 @@
+// A spread of a typed proxy into an object of a fixed shape (#4711): the traps run as in Node,
+// each once, and the keys come in the order `ownKeys` lists them.
+interface P {
+  label: string;
+  n: number;
+  tag?: string;
+}
+
+const t: P = { label: "x", n: 1, tag: "q" };
+const log: string[] = [];
+const p: P = new Proxy(t, {
+  ownKeys(o) {
+    log.push("ownKeys");
+    return ["n", "tag", "label"];
+  },
+  getOwnPropertyDescriptor(o, k) {
+    log.push("gopd " + String(k));
+    return Reflect.getOwnPropertyDescriptor(o, k);
+  },
+  get(o, k, r) {
+    log.push("get " + String(k));
+    return Reflect.get(o, k, r);
+  },
+});
+const s = { ...p };
+console.log(s, Object.keys(s).join(), log.join("; "));
+console.log(JSON.stringify(s));
+log.length = 0;
+const s2 = { a: 1, ...p, label: "over", z: 2 };
+console.log(s2, log.join("; "));
+const s3: P = { n: 7, label: "d", ...p };
+console.log(s3, Object.keys(s3).join());
+delete p.tag;
+const s4 = { ...p };
+console.log(s4, "tag" in s4);
+console.log({ ...t }, { ...t, ...p }, { ...p, ...t });
+
+function mk(): P {
+  log.push("mk");
+  return p;
+}
+
+log.length = 0;
+console.log({ ...mk() }, log.join("; "));
+let o: P | undefined = p;
+console.log({ ...o, k: 1 });
+for (const c of [true, false]) {
+  const x: P | undefined = c ? p : undefined;
+  console.log({ ...x, k: 1 });
+  console.log({ ...(c ? p : t) });
+}
