@@ -28,3 +28,4 @@ setTimeout(
   },
   5000,
 );
+// timing: the first timer only comes after the run of the module; the second shows that the process ended before it
