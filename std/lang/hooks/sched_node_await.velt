@@ -28,6 +28,7 @@ import * as lk from "./sched_lock";
 import * as m from "./sched_mem";
 import * as micro from "./sched_micro";
 import * as nd from "./sched_node";
+import * as nc from "./sched_node_catch";
 import * as t from "./sched_task";
 import * as tr from "./sched_node_transfer";
 import * as wk from "./sched_wake";
@@ -109,7 +110,7 @@ function awaitedIdle(n: usize, cw: usize): void {
   // not sequentially consistent, but both sides reach the word with a swap: when that swap comes
   // first in the word's order, the store reads from it, and the decrement before it happens
   // before this read.
-  const busy = nd.FINISHED | nd.RUNNING | nd.QUEUED | nd.YIELDING | nd.CATCHES | nd.PANICKED;
+  const busy = nd.FINISHED | nd.RUNNING | nd.QUEUED | nd.YIELDING | nc.LENDS | nd.PANICKED;
   if (
     (m.load32(n + nd.N_FLAGS) & (nd.STARTED | busy)) !== nd.STARTED || m.load(n + nd.N_REFS) !== 2
   ) {

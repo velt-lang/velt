@@ -33,6 +33,7 @@ import * as all from "./sched_all";
 import * as m from "./sched_mem";
 import * as nd from "./sched_node";
 import * as aw from "./sched_node_await";
+import * as nc from "./sched_node_catch";
 import * as lost from "./sched_node_lost";
 import * as sh from "./sched_share";
 import * as ls from "./sched_share_listed";
@@ -92,7 +93,7 @@ export function awaits(n: usize, cw: usize): void {
 
 /** A started node's flags while it may wake by itself, or is gone or given up. */
 const BUSY: u32 =
-  nd.FINISHED | nd.RUNNING | nd.QUEUED | nd.YIELDING | nd.CATCHES | nd.PANICKED | nd.DETACHED;
+  nd.FINISHED | nd.RUNNING | nd.QUEUED | nd.YIELDING | nc.LENDS | nd.PANICKED | nd.DETACHED;
 /** `kidState`: the child holds no clone of its record. */
 const NONE: u32 = 0;
 /** `kidState`: the child is dead (module docs). */
