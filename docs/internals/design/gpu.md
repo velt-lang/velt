@@ -163,7 +163,9 @@ export struct GpuType {
 }
 
 export struct GpuField {
+  /** In Velt, and in the text. */
   name: string;
+  symbol: string;
   type: GpuType;
   /** In the graphics card's layout, and in Velt's memory. */
   offset: i64;
@@ -474,8 +476,7 @@ says where each field lies, by its name in Velt.
 
 **As a plain parameter** of the marked function a struct lies in the uniform block ("Values" above).
 
-Not yet: a struct as the result of the function `gpuCode` is called with, a table of the module, and
-compared as a whole.
+Not yet: a table of the module, and compared as a whole.
 
 ### Vectors and matrices
 
@@ -698,6 +699,61 @@ to the line together (`level.rs`):
   write `sampleLevel`. Values are followed through variables, helpers and their results.
 
 WGSL's validators ask for the same, but name a line of the text, and only when it is run.
+
+### From corners to pixels, and into images
+
+A marked function may return a struct: what a corner of a triangle hands to the pixels between them,
+or the colours of several images. The text returns it as it is. What makes it an entry point's output
+is the library's, and `gpuPassed` gives it the texts, as `gpuBlock` does for the uniform block:
+
+```ts ignore
+struct Corner { place: Vec4f; at: Vec2f; normal: Vec3f; material: u32 }
+
+@gpu
+function corner(mesh: readonly Vertex[], view: Mat4f, @index i: u32): Corner { … }
+
+@gpu
+function shade(from: Corner, albedo: Texture2D, smooth: Sampler): Vec4f { … }
+
+const { result } = gpuCode(corner);
+if (result != null) { // it isn't `void`
+  const passed = gpuPassed(result, {
+    builtins: { place: "position" },
+    mix: { normal: "perspective, centroid" },
+  });
+}
+```
+
+```wgsl
+struct gpu_Passed {
+  // passed.members
+  @builtin(position) gpu_0: vec4<f32>,
+  @location(0) gpu_1: vec2<f32>,
+  @location(1) @interpolate(perspective, centroid) gpu_2: vec3<f32>,
+  @location(2) @interpolate(flat) gpu_3: u32,
+}
+
+@vertex
+fn gpu_corners(@builtin(vertex_index) gpu_i: u32) -> gpu_Passed {
+  let gpu_result = corner_x1y2z3(…);
+  return gpu_Passed(…); // passed.give
+}
+
+@fragment
+fn gpu_pixels(gpu_in: gpu_Passed) -> @location(0) vec4<f32> {
+  return shade_a1b2c3(Corner_k3x9aa(…)); // passed.take
+}
+```
+
+- Each number, vector and column of a matrix has a `@location`, in their order, also in a struct in the
+  struct. `locations` says how many there are; a device promises 16.
+- **Which field is the position**, a sample mask or a depth, and how a field is mixed between corners, is
+  the library's rule, told by the fields' names. A name the struct doesn't have throws, so that a
+  misspelt one isn't left out in silence. Whole numbers are never mixed (`flat`): the rule of a struct
+  is for each `f32` in it, and one for a field without any throws, as does a builtin for a matrix or a
+  struct.
+- A `bool` in the struct is an error that says `u32`, as in the uniform block.
+- `GpuField.symbol` is a field's name in the text, which differs where WGSL keeps the name.
 
 ### What may be written
 
@@ -975,8 +1031,8 @@ These extend the design without changing it:
 
 - **Values of an enum type**, as parameters and in arrays.
 - **Leaving an outer loop** from an inner one or a `switch`.
-- **An array written pixel by pixel** in a loop over a texture, cube maps, layers and depth, and what
-  a function for pixels returns besides a vector.
+- **A pixel without a colour** (`discard`), and constants of a pipeline (`override`).
+- **An array written pixel by pixel** in a loop over a texture, cube maps, layers and depth.
 - **Atomics, workgroup memory and barriers.**
 - **Indices checked in debug builds:** the text notes the first bad index and its line in a small
   buffer the library reads. That buffer is one more name beginning with `velt_`, given in `GpuCode`.
