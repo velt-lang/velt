@@ -13,10 +13,11 @@
 //! - **a closure given to the task** (`spawn(work({ done: () => { c.n++; } }))`): a change it makes
 //!   to a capture.
 //!
-//! Only where the program uses the value afterwards: later in the body, in the next turn of a loop
-//! the value was made outside of, or where a closure captured it and shares it. A function that
-//! hands its own parameter to the task (`start(c) { return spawn(work(c)); }`) is judged where it
-//! is called ([`Handed`]).
+//! Only where the program is certain to use the changed value after the `spawn` ([`flow`]): on every
+//! way on from it, or somewhere the `spawn` always comes before, without another value assigned in
+//! between. A read of another field than the one changed is no such use. A function that hands its
+//! own parameter to the task (`start(c) { return spawn(work(c)); }`), and a closure that hands a
+//! capture to it, are judged where they are called ([`Handed`], [`Captured`]).
 
 use std::rc::Rc;
 
@@ -38,11 +39,10 @@ use super::reach::{plain, reaches, sharing};
 use super::targets::{self, Read, Target};
 
 mod body;
+mod flow;
 mod uses;
 
-use body::{
-    module_part, read_elsewhere, Assigned, Called, CallsOf, Handing, InitOf, Returned, Spawns, Used,
-};
+use body::{module_part, Assigned, Called, CallsOf, Handing, InitOf, Returned, Spawns, Used};
 use uses::Uses;
 
 /// What a function does with a parameter it hands to a task.
@@ -57,8 +57,11 @@ enum Use {
 /// The parameters each function hands to a task.
 type Handed = FxHashMap<DefId, Vec<(usize, Use)>>;
 
+/// The captures each closure hands to a task that changes them.
+type Captured = FxHashMap<DefId, Vec<Lost>>;
+
 /// The value a task gets a copy of.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Whose {
     Local(LocalId),
     /// A module variable's.
@@ -66,6 +69,7 @@ enum Whose {
 }
 
 /// A change found: the value the program goes on using, the place changed, the call changing it.
+#[derive(Clone)]
 struct Lost {
     root: Whose,
     place: String,
@@ -132,6 +136,7 @@ fn check_sites(
         report,
         lost: false,
         handed: FxHashMap::default(),
+        captured: FxHashMap::default(),
         grew: vec![],
         reported: FxHashSet::default(),
         uses: FxHashMap::default(),
@@ -156,11 +161,16 @@ fn check_sites(
         for &d in callers.get(&g).into_iter().flatten() {
             let mut calls = vec![];
             if let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] {
-                walk::block(&f.body.block, &mut CallsOf(g, &mut calls));
+                let (held, found) = (vec![], &mut calls);
+                walk::block(&f.body.block, &mut CallsOf { of: g, held, found });
             }
             for (args, at) in calls {
                 let of = all.handed.get(&g).cloned().unwrap_or_default();
-                in_body(cx, d, at, &mut all, |s| s.handed_on(&args, &of));
+                let captured = all.captured.get(&g).cloned().unwrap_or_default();
+                in_body(cx, d, at, &mut all, |s| {
+                    s.handed_on(&args, &of);
+                    s.captured_on(&args, &captured);
+                });
             }
         }
         if all.lost && !report {
@@ -177,7 +187,8 @@ struct All<'m> {
     report: bool,
     lost: bool,
     handed: Handed,
-    /// The functions whose entry in `handed` grew: their calls are to be looked at.
+    captured: Captured,
+    /// The functions whose entry in `handed` or `captured` grew: their calls are to be looked at.
     grew: Vec<DefId>,
     reported: FxHashSet<(Span, String)>,
     uses: FxHashMap<DefId, Uses>,
@@ -198,6 +209,7 @@ fn in_body(cx: &mut Ctx, d: DefId, at: Span, all: &mut All, find: impl Fn(&mut S
         report: say,
         lost,
         handed,
+        captured,
         grew,
         reported,
         ..
@@ -212,7 +224,7 @@ fn in_body(cx: &mut Ctx, d: DefId, at: Span, all: &mut All, find: impl Fn(&mut S
             f: &f,
             at,
             taint,
-            memo: &mut *memo,
+            memo,
             found: vec![],
             runs: vec![],
         };
@@ -236,24 +248,21 @@ fn in_body(cx: &mut Ctx, d: DefId, at: Span, all: &mut All, find: impl Fn(&mut S
     for l in runs {
         hand(param(l), Use::Runs);
     }
+    let mut kept = false;
     for x in found {
         let (name, ty, used) = match x.root {
             // A write to a frozen object throws, there as here.
             Whose::Local(l) if uses.freezes(l) => continue,
             Whose::Local(l) => {
                 let local = &f.body.locals[l.0 as usize];
-                // A captured value: the closure shares it with the body that made it.
-                let shared = param(l).is_some_and(|i| i < captures && f.captures[i].share);
-                let used = match shared {
-                    true => Some(Used::After),
-                    false => (uses.after(l, at, !x.place.contains('…')))
-                        .or_else(|| (uses.through(cx, &f, l, at, memo)).then_some(Used::Through)),
-                };
+                let whole = !x.place.contains('…');
+                let used = (uses.after(x.root, at, &fields(&local.name, &x.place), whole))
+                    .or_else(|| (uses.through(cx, &f, l, at, memo)).then_some(Used::Through));
                 (local.name.clone(), local.ty, used)
             }
             Whose::Global(g) => {
                 let Some(v) = cx.global(g) else { continue };
-                let used = read_elsewhere(cx, &f, g, at).then_some(Used::After);
+                let used = uses.after(x.root, at, &fields(&v.name, &x.place), true);
                 (v.name.clone(), v.ty, used)
             }
         };
@@ -268,9 +277,25 @@ fn in_body(cx: &mut Ctx, d: DefId, at: Span, all: &mut All, find: impl Fn(&mut S
             continue;
         }
         if let Whose::Local(l) = x.root {
+            if uses.reassigned(l) {
+                continue;
+            }
+            // A captured value: the body that made the closure may read it after its call.
+            if let Some(c) = param(l).filter(|p| *p < captures) {
+                let list = captured.entry(d).or_default();
+                let root = Whose::Local(f.captures[c].outer);
+                if !list.iter().any(|y| y.root == root) {
+                    list.push(Lost { root, ..x });
+                    kept = true;
+                }
+                continue;
+            }
             let rest = x.place.strip_prefix(&name).unwrap_or("").to_string();
             hand(param(l), Use::Changes(rest, x.via));
         }
+    }
+    if kept {
+        grew.push(d);
     }
     cx.defs[d.0 as usize] = Some(Def::Fn(f));
     all.uses.insert(d, uses);
@@ -572,13 +597,42 @@ impl Search<'_, '_, '_> {
         Whose::Local(self.taint.get(&l).map_or(l, |t| t.0.local))
     }
 
+    /// A call of a closure that hands the captures `of` to a task: by its name, or by an array's,
+    /// a `Map`'s or a `Set`'s method, which runs it at once.
+    fn captured_on(&mut self, call: &Handing, of: &[Lost]) {
+        let now = match call {
+            Handing::Own => true,
+            Handing::Callback(args) => args.first().is_some_and(|a| self.iterated(a.ty)),
+            Handing::Args(_) => false,
+        };
+        for x in of.iter().filter(|_| now) {
+            let Whose::Local(l) = x.root else { continue };
+            let root = self.whose(l);
+            self.found.push(Lost { root, ..x.clone() });
+        }
+    }
+
+    /// Is `ty` one whose methods call what they are given with its elements, before they return?
+    fn iterated(&self, ty: TyId) -> bool {
+        match self.cx.ty.kind(ty) {
+            TyKind::Array(_) => true,
+            TyKind::Adt(d, _) => (self.cx.adt(*d)).is_some_and(|a| {
+                self.cx.scopes[a.module].is_library && matches!(a.name.as_str(), "Map" | "Set")
+            }),
+            _ => false,
+        }
+    }
+
     /// A call of a function that hands the parameters `of` to a task.
     fn handed_on(&mut self, call: &Handing, of: &[(usize, Use)]) {
         for (p, u) in of {
             let given: Vec<&Expr> = match call {
                 Handing::Args(args) => args.get(*p).into_iter().collect(),
-                // A library's callback gets what the call's other arguments hold.
-                Handing::Callback(args) => args.iter().collect(),
+                // An array's method gives its callback what the array holds.
+                Handing::Callback(args) => (args.iter().take(1))
+                    .filter(|a| self.iterated(a.ty))
+                    .collect(),
+                Handing::Own => vec![],
             };
             let parts = matches!(call, Handing::Callback(_));
             for a in given {
@@ -633,6 +687,26 @@ fn unshared(e: &Expr) -> &Expr {
         E::Upcast(x) | E::WrapSome(x) | E::ToDyn { expr: x, .. } => unshared(x),
         _ => e,
     }
+}
+
+/// The fields from the value `name` on that `place` goes by, as far as they are known: `n` of `c.n`,
+/// `xs` of `c.xs[…].n`; none where `place` is written from another value.
+fn fields(name: &str, place: &str) -> Vec<String> {
+    let Some(rest) = place.strip_prefix(name).and_then(|r| r.strip_prefix('.')) else {
+        return vec![];
+    };
+    let mut out = vec![];
+    for part in rest.split('.') {
+        let known = part.find(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'));
+        let field = &part[..known.unwrap_or(part.len())];
+        if !field.is_empty() {
+            out.push(field.to_string());
+        }
+        if known.is_some() || field.is_empty() {
+            break;
+        }
+    }
+    out
 }
 
 fn report(cx: &mut Ctx, name: &str, ty: TyId, spawn: Span, x: &Lost, used: Used) {

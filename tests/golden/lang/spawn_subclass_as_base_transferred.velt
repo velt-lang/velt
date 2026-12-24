@@ -123,17 +123,14 @@ async function main() {
   names.set("a", new Cell());
   const c = new Cell();
   c.n = 5;
-  // Kept as `any` too: a task's change to a value read afterwards is an error (#2014).
-  const parts: any[] = [xs], maps: any[] = [names], cells: any[] = [c];
 
-  const deep = (): Deep => new Deep(parts[0] as number[], maps[0] as Map<string, Cell>, cells[0] as Cell);
   const p1 = spawn(run(new D(xs)));
-  const p2 = spawn(run(deep()));
-  const p3 = spawn(runAll([new D(parts[0] as number[]), new Mid(parts[0] as number[], maps[0] as Map<string, Cell>), deep()]));
-  const p4 = spawn(runMaybe(deep()));
-  const p5 = spawn(runHolder(new Holder(deep())));
+  const p2 = spawn(run(new Deep(xs, names, c)));
+  const p3 = spawn(runAll([new D(xs), new Mid(xs, names), new Deep(xs, names, c)]));
+  const p4 = spawn(runMaybe(new Deep(xs, names, c)));
+  const p5 = spawn(runHolder(new Holder(new Deep(xs, names, c))));
 
-  const busyN = busy(parts[0] as number[]);
+  const busyN = busy(xs);
   console.log(await p1, await p2, await p3, await p4, await p5);
-  console.log(busyN, parts[0].length, maps[0].size, cells[0].n);
+  console.log(busyN, xs.length, names.size, c.n);
 }

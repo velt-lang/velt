@@ -15,8 +15,9 @@ use crate::ownership::local_closures::walk::{self, Visit};
 
 use super::super::changes::{Memo, Root, Roots};
 use super::super::reach::{is_part, plain, reached_locals, reaches};
-use super::body::{declared, Used};
-use super::unshared;
+use super::body::{declared, locals_of, Used};
+use super::flow::{Flow, Read};
+use super::{unshared, Whose};
 
 /// Of so many values changed in one body it is asked whether they are read out of what holds them:
 /// each asks for a walk of the body.
@@ -25,38 +26,25 @@ const MAX_THROUGH: usize = 64;
 /// How often a body's locals are looked at for what they are made of, at most.
 const MAX_ROUNDS: usize = 32;
 
+/// Reads of a value, and the locals each names.
+type Reads = Vec<(usize, Vec<LocalId>)>;
+
 pub(super) struct Uses {
-    /// The first call at each span: the numbers of its first and last expression.
-    calls: FxHashMap<Span, (usize, usize)>,
-    /// The expressions that read each local, or make a closure that captures it.
-    reads: FxHashMap<LocalId, Vec<usize>>,
-    /// The bodies of the loops.
-    loops: Vec<Loop>,
-    /// The places read and the calls made ([`Uses::through`]).
-    places: Vec<(usize, Expr)>,
+    /// The order it runs in.
+    flow: Flow,
     /// The locals whose object the body freezes.
     frozen: FxHashSet<LocalId>,
     /// What each local is by itself, and what the values it was made of are ([`own_roots`]).
     pub own: Rc<Roots>,
     pub holders: Rc<Roots>,
-    /// The expressions that read each value asked about out of what holds it.
-    through: FxHashMap<LocalId, Vec<usize>>,
-}
-
-struct Loop {
-    from: usize,
-    to: usize,
-    /// The locals declared in it.
-    made: FxHashSet<LocalId>,
+    /// The reads of each value asked about out of what holds it, and the locals each names.
+    through: FxHashMap<LocalId, Reads>,
 }
 
 impl Uses {
     pub fn new(cx: &mut Ctx, f: &FnDef, memo: &mut Memo) -> Uses {
         let mut u = Uses {
-            calls: FxHashMap::default(),
-            reads: FxHashMap::default(),
-            loops: vec![],
-            places: vec![],
+            flow: Flow::new(cx, &f.body.block),
             frozen: FxHashSet::default(),
             own: Rc::default(),
             holders: Rc::default(),
@@ -67,7 +55,6 @@ impl Uses {
             &f.body.block,
             &mut Walk {
                 cx,
-                n: 0,
                 u: &mut u,
                 lets: &mut lets,
             },
@@ -82,21 +69,21 @@ impl Uses {
         self.frozen.contains(&l)
     }
 
-    /// Is local `l` used after the call at `at`: later in the body, or in the next turn of the loop
-    /// around the call, when it was made outside of that? `whole`: the task was given the value
+    /// Is `v` certain to be used after the call at `at`, which changes `fields` of it: later in the
+    /// body, or in the next turn of the loop around the call? `whole`: the task was given the value
     /// itself, not an element of it, of which the next turn may give another
     /// (`spawn(run(jobs[i]))`).
-    pub fn after(&self, l: LocalId, at: Span, whole: bool) -> Option<Used> {
-        let &(from, to) = self.calls.get(&at)?;
-        let reads = self.reads.get(&l)?;
-        if reads.last().is_some_and(|&r| r > to) {
-            return Some(Used::After);
-        }
-        let again = |x: &Loop| {
-            let inside = |n: usize| x.from <= n && n < x.to;
-            inside(from) && !x.made.contains(&l) && reads.iter().any(|&r| inside(r))
-        };
-        (whole && self.loops.iter().any(again)).then_some(Used::NextTurn)
+    pub fn after(&self, v: Whose, at: Span, fields: &[String], whole: bool) -> Option<Used> {
+        self.flow.after(v, at, fields, whole).map(|r| match r {
+            Read::Later => Used::After,
+            Read::Again => Used::NextTurn,
+        })
+    }
+
+    /// Is local `l` given another value somewhere? What holds the first one, and who gave it to a
+    /// parameter, doesn't see a change of the other.
+    pub fn reassigned(&self, l: LocalId) -> bool {
+        self.flow.reassigned(l)
     }
 
     /// Is the value of local `l` read after the call at `at` by another name (`const ys = xs;`), or
@@ -109,9 +96,9 @@ impl Uses {
         at: Span,
         memo: &mut Memo,
     ) -> bool {
-        let Some(&(_, to)) = self.calls.get(&at) else {
+        if self.reassigned(l) {
             return false;
-        };
+        }
         if !self.through.contains_key(&l) {
             if self.through.len() >= MAX_THROUGH {
                 return false;
@@ -119,10 +106,10 @@ impl Uses {
             let found = self.find_through(cx, f, l, memo);
             self.through.insert(l, found);
         }
-        self.through[&l].last().is_some_and(|&r| r > to)
+        self.flow.after_through(at, &self.through[&l])
     }
 
-    fn find_through(&self, cx: &mut Ctx, f: &FnDef, l: LocalId, memo: &mut Memo) -> Vec<usize> {
+    fn find_through(&self, cx: &mut Ctx, f: &FnDef, l: LocalId, memo: &mut Memo) -> Reads {
         let ty = f.body.locals[l.0 as usize].ty;
         let roots = Roots::from_iter([(l, (Root { local: l, ty }, true))]);
         let taint = reached_locals(cx, f, &roots, memo);
@@ -130,13 +117,13 @@ impl Uses {
             return vec![];
         }
         let mut out = vec![];
-        for (n, e) in &self.places {
+        for (n, e) in &self.flow.places {
             let itself = matches!(e.kind, E::Local(x, _) if x == l);
             let part = !itself
                 && !plain(cx, e.ty)
                 && reaches(cx, e, &taint, memo).is_some_and(|(_, direct)| direct);
             if part || gives_part(cx, e, ty, &taint, memo) {
-                out.push(*n);
+                out.push((*n, locals_of(cx, e)));
             }
         }
         out
@@ -232,32 +219,8 @@ fn own_roots(cx: &mut Ctx, f: &FnDef, lets: &[Let], own: bool, memo: &mut Memo) 
 
 struct Walk<'a, 'c> {
     cx: &'a Ctx<'c>,
-    /// The expressions seen so far.
-    n: usize,
     u: &'a mut Uses,
     lets: &'a mut Vec<Let>,
-}
-
-/// How many expressions there are in what `walk` goes through.
-fn count(walk: impl FnOnce(&mut dyn Visit)) -> usize {
-    struct Count(usize);
-    impl Visit for Count {
-        fn expr(&mut self, _: &Expr) {
-            self.0 += 1;
-        }
-    }
-    let mut c = Count(0);
-    walk(&mut c);
-    c.0
-}
-
-/// The locals the statements of a loop's body declare.
-struct Declared<'a>(&'a mut Vec<LocalId>);
-
-impl Visit for Declared<'_> {
-    fn stmt(&mut self, s: &Stmt) {
-        declared(s, self.0);
-    }
 }
 
 fn freezes(e: &Expr) -> Option<&[Expr]> {
@@ -272,11 +235,7 @@ fn freezes(e: &Expr) -> Option<&[Expr]> {
 
 impl Visit for Walk<'_, '_> {
     fn stmt(&mut self, s: &Stmt) {
-        let mut own = vec![];
-        declared(s, &mut own);
-        let (first, body) = match &s.kind {
-            S::While { cond, body, .. } => (count(|v| walk::expr(cond, v)), body),
-            S::ForOf { iter, body, .. } => (count(|v| walk::expr(iter, v)), body),
+        let of = match &s.kind {
             S::Let {
                 init: Some(e),
                 local,
@@ -291,83 +250,25 @@ impl Visit for Walk<'_, '_> {
                 });
                 return;
             }
-            _ => {
-                let of = match &s.kind {
-                    S::LetPat { init, .. } => locals_of(self.cx, init),
-                    _ => vec![],
-                };
-                self.lets.extend(own.into_iter().map(|local| Let {
-                    local,
-                    empty: false,
-                    of: of.clone(),
-                }));
-                return;
-            }
-        };
-        let iter = match &s.kind {
-            S::ForOf { iter, .. } => locals_of(self.cx, iter),
+            S::LetPat { init: e, .. } | S::ForOf { iter: e, .. } => locals_of(self.cx, e),
             _ => vec![],
         };
-        self.lets.extend(own.iter().map(|&local| Let {
+        let mut own = vec![];
+        declared(s, &mut own);
+        self.lets.extend(own.into_iter().map(|local| Let {
             local,
             empty: false,
-            of: iter.clone(),
+            of: of.clone(),
         }));
-        let from = self.n + first;
-        walk::block(body, &mut Declared(&mut own));
-        self.u.loops.push(Loop {
-            from,
-            to: from + count(|v| walk::block(body, v)),
-            made: own.into_iter().collect(),
-        });
     }
 
     fn expr(&mut self, e: &Expr) {
-        let n = self.n;
-        self.n += 1;
-        for l in read_by(self.cx, e) {
-            self.u.reads.entry(l).or_default().push(n);
-        }
-        if let Some(args) = freezes(e) {
-            for a in args {
-                if let E::Local(l, _) = unshared(a).kind {
-                    self.u.frozen.insert(l);
-                }
+        for a in freezes(e).into_iter().flatten() {
+            if let E::Local(l, _) = unshared(a).kind {
+                self.u.frozen.insert(l);
             }
         }
-        let call = matches!(e.kind, E::Call { .. });
-        if call && !self.u.calls.contains_key(&e.span) {
-            let to = n + count(|v| walk::expr(e, v)) - 1;
-            self.u.calls.insert(e.span, (n, to));
-        }
-        if call || matches!(e.kind, E::Local(..) | E::Field { .. } | E::Index { .. }) {
-            self.u.places.push((n, e.clone()));
-        }
     }
-}
-
-/// The local `e` is, or those the closure it makes captures.
-fn read_by(cx: &Ctx, e: &Expr) -> Vec<LocalId> {
-    match &e.kind {
-        E::Local(l, _) => vec![*l],
-        E::Closure(k) => match &cx.defs[k.0 as usize] {
-            Some(Def::Fn(k)) => k.captures.iter().map(|c| c.outer).collect(),
-            _ => vec![],
-        },
-        _ => vec![],
-    }
-}
-
-fn locals_of(cx: &Ctx, e: &Expr) -> Vec<LocalId> {
-    struct Reads<'a, 'c>(&'a Ctx<'c>, Vec<LocalId>);
-    impl Visit for Reads<'_, '_> {
-        fn expr(&mut self, e: &Expr) {
-            self.1.extend(read_by(self.0, e));
-        }
-    }
-    let mut v = Reads(cx, vec![]);
-    walk::expr(e, &mut v);
-    v.1
 }
 
 fn empty(cx: &Ctx, e: &Expr) -> bool {

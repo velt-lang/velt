@@ -6,11 +6,10 @@ use velt_common::Span;
 
 use crate::ctx::Ctx;
 use crate::hir::{
-    Callee, Def, DefId, Expr, ExprKind as E, FnDef, Intrinsic, LocalId, Pat, Stmt, StmtKind as S,
+    Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, LocalId, Pat, Stmt, StmtKind as S,
 };
 use crate::ownership::local_closures::walk::{self, Visit};
 
-use super::super::changes::in_library;
 use super::super::reach::bindings;
 use super::unshared;
 
@@ -24,28 +23,29 @@ pub(super) fn module_part(e: &Expr) -> Option<DefId> {
     }
 }
 
-/// Is module variable `g` read outside of the call at `at` in `f`?
-pub(super) fn read_elsewhere(cx: &Ctx, f: &FnDef, g: DefId, at: Span) -> bool {
-    struct Reads(DefId, Span, bool);
-    impl Visit for Reads {
+/// The local `e` is, or those the closure it makes captures.
+fn read_by(cx: &Ctx, e: &Expr) -> Vec<LocalId> {
+    match &e.kind {
+        E::Local(l, _) => vec![*l],
+        E::Closure(k) => match &cx.defs[k.0 as usize] {
+            Some(Def::Fn(k)) => k.captures.iter().map(|c| c.outer).collect(),
+            _ => vec![],
+        },
+        _ => vec![],
+    }
+}
+
+/// The locals read in `e`, those captured by its closures too.
+pub(super) fn locals_of(cx: &Ctx, e: &Expr) -> Vec<LocalId> {
+    struct Reads<'a, 'c>(&'a Ctx<'c>, Vec<LocalId>);
+    impl Visit for Reads<'_, '_> {
         fn expr(&mut self, e: &Expr) {
-            let inside =
-                e.span.file == self.1.file && self.1.lo <= e.span.lo && e.span.hi <= self.1.hi;
-            self.2 |= matches!(e.kind, E::Global(x) if x == self.0) && !inside;
+            self.1.extend(read_by(self.0, e));
         }
     }
-    let mut r = Reads(g, at, false);
-    walk::block(&f.body.block, &mut r);
-    let own = |d: &DefId| !in_library(cx, *d);
-    for d in cx.unit_fns().into_iter().filter(own) {
-        if r.2 {
-            break;
-        }
-        if let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] {
-            walk::block(&f.body.block, &mut r);
-        }
-    }
-    r.2
+    let mut v = Reads(cx, vec![]);
+    walk::expr(e, &mut v);
+    v.1
 }
 
 /// How a value is used after a call ([`super::uses::Uses::after`]).
@@ -150,25 +150,50 @@ pub(super) enum Handing {
     /// A call of a library's function given it, a closure (`xs.map((x) => spawn(work(x)))`): the
     /// other arguments.
     Callback(Vec<Expr>),
+    /// A call of the closure by the `const` that holds it (`go()`).
+    Own,
 }
 
 /// The calls of function `.0`, and those given it, a closure literal.
-pub(super) struct CallsOf<'a>(pub DefId, pub &'a mut Vec<(Handing, Span)>);
+pub(super) struct CallsOf<'a> {
+    pub of: DefId,
+    /// The locals that hold it.
+    pub held: Vec<LocalId>,
+    pub found: &'a mut Vec<(Handing, Span)>,
+}
 
 impl Visit for CallsOf<'_> {
+    fn stmt(&mut self, s: &Stmt) {
+        if let S::Let {
+            local,
+            init: Some(e),
+        } = &s.kind
+        {
+            if matches!(unshared(e).kind, E::Closure(k) if k == self.of) {
+                self.held.push(*local);
+            }
+        }
+    }
+
     fn expr(&mut self, e: &Expr) {
         let E::Call { callee, args } = &e.kind else {
             return;
         };
-        let itself = |x: &Expr| matches!(unshared(x).kind, E::Closure(k) if k == self.0);
+        let itself = |x: &Expr| matches!(unshared(x).kind, E::Closure(k) if k == self.of);
         match callee {
-            Callee::Def(d, _) if *d == self.0 => {
-                self.1.push((Handing::Args(args.clone()), e.span));
+            Callee::Def(d, _) if *d == self.of => {
+                self.found.push((Handing::Args(args.clone()), e.span));
             }
             _ if args.iter().any(itself) => {
                 let others = args.iter().filter(|a| !itself(a)).cloned().collect();
-                self.1.push((Handing::Callback(others), e.span));
+                self.found.push((Handing::Callback(others), e.span));
             }
+            Callee::Indirect(g) => match unshared(g).kind {
+                E::Local(l, _) if self.held.contains(&l) => {
+                    self.found.push((Handing::Own, e.span));
+                }
+                _ => {}
+            },
             _ => {}
         }
     }

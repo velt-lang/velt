@@ -167,12 +167,18 @@ uses the walk of the handlers' check, for the spawned function, an async closure
 (`spawn(async () => { c.add(1); })`), the call a plain closure returns (`spawn(go())` of
 `go = () => work(c)`) and the closures handed to the task.
 
-- **Afterwards** is later in the body: by the variable, by another name of it, or out of what holds
-  it (`jobs.push(job); spawn(run(job)); jobs.map((j) => j.out)`), and in the next turn of a loop
-  the value was made outside of, which gives it to another task. A last use, a fresh value and an
-  element of its own for each task are none.
+- **Afterwards** goes by the paths through the body (`spawned/flow.rs`, a graph of its reads,
+  assignments and calls), and only a use that is certain counts: the read always follows the
+  `spawn`, or the `spawn` always comes before the read. So the other branch of an `if`, the code
+  after an early `return` and a read under a condition of its own are none; nor is a read after
+  another value may have been assigned, or of another field than the one changed (`c.name` when `n`
+  changed).
+- **By which name**: the variable, another name of it, or what holds it (`jobs.push(job);
+  spawn(run(job)); jobs.map((j) => j.out)`). The next turn of a loop that gives the value to a task
+  again is a use of it; a last use, a fresh value and an element of its own for each task are none.
 - **A parameter handed on** (`start(c) { return spawn(work(c)); }`) is judged where the function is
-  called.
+  called, and a capture where the body that made the closure calls it, by its name or through an
+  array's method.
 - **Only what is known** (`Memo::exact`). A handler's check takes a part of a type that may be
   anything (`any`, a type parameter) to hold the captured value, and a call it can't see through to
   change it: a request can't be allowed to lose a write. A spawned call that changes nothing is
