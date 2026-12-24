@@ -452,6 +452,91 @@ export function last(xs: number[]): number { return xs[7]; }
     assert!(matches!(d.reload(&[("app.velt", app)]), Reload::Warm));
 }
 
+/// The views of an app as a UI library has them written: exported variables holding what the
+/// library's `component` makes of a setup arrow, whose parameter is destructured, which keeps
+/// state and returns the arrow that renders, with a component of the package in its JSX. An
+/// edited text, of the same length or another, in one of several of a file.
+#[test]
+fn an_edited_text_in_a_views_jsx_reloads_warm() {
+    let runtime = |name: &str| golden(&format!("_jsx_test_provider/{name}"));
+    let (jsx, render, types) = (runtime("jsx-runtime"), runtime("render"), runtime("types"));
+    let kit = "import { Element } from \"./render\";
+import { jsx } from \"./jsx-runtime\";
+export { render } from \"./render\";
+export class Signal {
+  value: number;
+  constructor(value: number) { this.value = value; }
+}
+export type Setup = { signal: (value: number) => Signal; name: string };
+export function component(setup: (ctx: Setup) => () => Element): () => Element {
+  return setup({ signal: (value) => new Signal(value), name: \"view\" });
+}
+export function Card(props: { title: string }): Element {
+  return jsx(\"b\", [], [], [props.title], null);
+}
+";
+    let app = "import { component, Card } from \"kit\";
+export const Buttons = component(({ signal }) => {
+  const count = signal(1);
+  const add = () => { count.value += 1; };
+  return () => {
+    add();
+    return <section><h2>Buttons</h2><Card title=\"Primary\" /><p>{count.value} clicks</p></section>;
+  };
+});
+export const Links = component(({ signal, name }) => {
+  const seen = signal(5);
+  return () => <nav class={name}>Links: {seen.value}</nav>;
+});
+export function last(xs: number[]): number { return xs[2]; }
+";
+    let main = "import { render } from \"kit\";
+import { Buttons, Links, last } from \"./buttons\";
+async function main() {
+  console.log(await render(Buttons()), await render(Links()), last([1, 2, 3]));
+}
+";
+    let files = [
+        ("main.velt", main),
+        ("buttons.velt", app),
+        (
+            "package.velt",
+            "import type { Package } from \"velt/package\";
+export const pkg: Package = {
+  name: \"gallery\",
+  version: \"0.1.0\",
+  dependencies: { kit: { path: \"_kit\" } },
+  jsx: { importSource: \"kit\" },
+};
+",
+        ),
+        (
+            "_kit/package.velt",
+            "import type { Package } from \"velt/package\";
+export const pkg: Package = { name: \"kit\", version: \"0.1.0\" };
+",
+        ),
+        ("_kit/index.velt", kit),
+        ("_kit/jsx-runtime.velt", &jsx),
+        ("_kit/render.velt", &render),
+        ("_kit/types.velt", &types),
+    ];
+    let mut d = Differential::start(&files).expect("the program builds");
+    let mut now = app.to_string();
+    for (from, to) in [
+        (">Buttons<", ">Bottoms<"),
+        (">Bottoms<", ">All of the buttons<"),
+        ("\"Primary\"", "\"One\""),
+        (" clicks</p>", " clicks</p>\n      <hr />"),
+        (">Links: ", ">Where to go: "),
+    ] {
+        assert!(now.contains(from), "{from}");
+        now = now.replacen(from, to, 1);
+        let out = d.reload(&[("buttons.velt", &now)]);
+        assert!(matches!(out, Reload::Warm), "{from}: {out:?}");
+    }
+}
+
 /// A module the source rewrites change (a generic arrow made a function, a parameter that is
 /// assigned): the edited code is checked as they leave it, here and in the functions beside it.
 #[test]

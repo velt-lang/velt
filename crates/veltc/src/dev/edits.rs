@@ -98,7 +98,7 @@ impl Snapshot {
             .map(|(_, f)| {
                 use std::hash::{Hash, Hasher};
                 let mut h = std::collections::hash_map::DefaultHasher::new();
-                f.text().hash(&mut h);
+                f.written().hash(&mut h);
                 (f.path.clone(), h.finish())
             })
             .collect();
