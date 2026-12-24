@@ -78,8 +78,10 @@ impl FnCx<'_, '_> {
     }
 
     /// Before a call of `Record`'s method `method`, with a string key or none, on a record of
-    /// type `t`: the body throws what the `Proxy` method behind it throws.
+    /// type `t`: the body throws what the `Proxy` method behind it throws, and what a view's
+    /// source refuses.
     pub(super) fn record_trap_src(&mut self, t: TyId, method: &str, span: Span) {
+        self.view_refusal_src(t, method, span);
         if let Some(name) = record_trap_method(method) {
             if self.record_errors_count(t, record_traps(method), span) {
                 self.proxy_src_named(name, span);
