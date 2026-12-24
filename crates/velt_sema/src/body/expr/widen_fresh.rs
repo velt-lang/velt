@@ -174,17 +174,23 @@ impl FnCx<'_, '_> {
         if self.detached {
             return Ok(self.detached_widening_error(&h, exp));
         }
-        let callees = fresh_callees(&h).unwrap_or_default();
+        self.check_fresh(&h, exp);
+        Ok(self.widen_owned(h, exp))
+    }
+
+    /// Has the functions checked that give `h`, which becomes a new value of type `to`: nothing
+    /// else may hold what they return (`crate::fresh_returns`).
+    fn check_fresh(&mut self, h: &hir::Expr, to: TyId) {
+        let callees = fresh_callees(h).unwrap_or_default();
         if !callees.is_empty() {
             let (span, from) = (h.span, h.ty);
             self.cx.fresh_checks.push(FreshCheck {
                 callees,
                 span,
                 from,
-                to: exp,
+                to,
             });
         }
-        Ok(self.widen_owned(h, exp))
     }
 
     /// The fresh record `h` where a record of another value type (or one or `null` /
@@ -206,6 +212,7 @@ impl FnCx<'_, '_> {
         if self.detached || k1 != k2 || v1 == v2 || self.try_coerce(probe, v2).is_err() {
             return Err(h);
         }
+        self.check_fresh(&h, target);
         let copy = self.with_temp("<record>", h, span, span, |s, r| {
             let spread = vec![ast::ObjectProp::Spread(r.clone())];
             let lit = super::setters::synth(ast::ExprKind::Object(spread), span);

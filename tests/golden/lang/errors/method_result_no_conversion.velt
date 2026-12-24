@@ -59,3 +59,13 @@ class Held implements Point {
 }
 const point: Point = new Held();
 point.at().x = 3;
+// A record of another value type is a new one too.
+interface Counts {
+  counts(): Record<string, number | string>;
+}
+class Tally implements Counts {
+  r: Record<string, number> = { a: 1 };
+  counts(): Record<string, number> {
+    return this.r;
+  }
+}

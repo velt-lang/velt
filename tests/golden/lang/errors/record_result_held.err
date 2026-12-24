@@ -1,0 +1,3 @@
+record_result_held.velt:15:46: error: cannot use the `Record<string, f64>` that `Store.all` returns as `Record<string, string | f64>`
+  = note: TypeScript allows this, but `Store.all` may return a value that other code still references as `Record<string, f64>` (a field, a parameter, a stored value); Velt would convert a copy, so writes through the `Record<string, string | f64>` would not reach it
+  = note: copy it instead: `{ ...(…) }` (a new `Record<string, string | f64>`)

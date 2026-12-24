@@ -17,13 +17,7 @@ use crate::resolve::TyEnv;
 /// the signature that doesn't fit.
 pub(crate) fn build(cx: &mut Ctx) {
     for (entry, unless) in std::mem::take(&mut cx.converted_results) {
-        if held_array(cx, entry) {
-            cx.error(unless.with_note(
-                "TypeScript allows this; Velt doesn't because an array becomes one of another element type only where nothing else holds it (a write through one would not show in the other), which can't be told of a method that may be overridden: declare the wider result `readonly`",
-            ));
-            continue;
-        }
-        let before = cx.diags.len();
+        let (before, checks) = (cx.diags.len(), cx.fresh_checks.len());
         // At the method's name, where the signature is wrong or a conversion is refused.
         let at = unless.labels.first().map(|l| l.span);
         let converts = convert(cx, entry, at);
@@ -31,27 +25,29 @@ pub(crate) fn build(cx: &mut Ctx) {
         if !converts || cx.diags[before..].iter().any(|d| d.is_error()) {
             cx.diags.truncate(before);
             cx.error(unless);
+            continue;
+        }
+        if let Some(to) = held(cx, checks) {
+            cx.fresh_checks.truncate(checks);
+            let d = unless.with_note(
+                "TypeScript allows this; Velt doesn't because it makes an array, a tuple or a record one of other element types only where nothing else holds it (a write through one would not show in the other), and a field holds it, as a method that may be overridden may",
+            );
+            cx.error(match cx.ty.array_elem(to) {
+                Some(_) => d.with_note("declare the wider array `readonly`"),
+                None => d,
+            });
         }
     }
 }
 
-/// Does entry `def` return the array another entry gives (the class's slot's, or that of a slot
-/// it overrides) as one of another element type? Of a method called by name, whether it returns
-/// an array that is held elsewhere is known (`crate::fresh_returns`).
-fn held_array(cx: &Ctx, def: hir::DefId) -> bool {
-    let want = cx.fn_info(def).ret;
-    let mutable = |t| matches!(cx.ty.kind(t), TyKind::Array(_)) && !cx.ty.is_readonly_array(t);
-    let Some(Def::Fn(f)) = &cx.defs[def.0 as usize] else {
-        return false;
-    };
-    let Some(S::Return(Some(value))) = f.body.block.stmts.last().map(|s| &s.kind) else {
-        return false;
-    };
-    let ExprKind::Call { callee, .. } = &value.kind else {
-        return false;
-    };
-    let entry = matches!(callee, hir::Callee::Def(d, _) if !cx.fn_info(*d).source.is_some());
-    entry && mutable(want) && mutable(value.ty)
+/// The type of a value converted since check number `since` which only a new value converts to,
+/// when what gives the value is another entry (the class's slot's, or that of a slot it
+/// overrides) or a field's getter. Of a method called by name, whether it returns a value that
+/// is held elsewhere is known (`crate::fresh_returns`).
+fn held(cx: &Ctx, since: usize) -> Option<TyId> {
+    let entry = |d: &hir::DefId| cx.try_fn(*d).is_some_and(|f| !f.source.is_some());
+    let mut checks = cx.fresh_checks[since..].iter();
+    checks.find(|c| c.callees.iter().any(entry)).map(|c| c.to)
 }
 
 /// Converts what entry `def` returns to its result type; false when it doesn't convert.
