@@ -317,6 +317,7 @@ impl<'m> Ctx<'m> {
             any_fields: FxHashMap::default(),
             any_uses: FxHashMap::default(),
             any_uses_found: FxHashMap::default(),
+            late_returns: Default::default(),
         }
     }
 }
