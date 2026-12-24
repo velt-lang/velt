@@ -480,12 +480,16 @@ impl FnCx<'_, '_> {
         // that member, whose reads are checked (`UnwrapVariant`).
         let nullable = self.cx.ty.opt_payload(self.local_ty(local)).is_some();
         let element = self.existing_field_token(inner);
-        let asserted = element.is_some_and(|t| self.f.asserted_paths.contains(&t));
+        let source = element.or_else(|| self.named_local(inner));
+        let asserted = source.is_some_and(|t| self.is_asserted(t));
         if !asserted && element.is_some_and(|t| self.element_may_move(t)) {
             self.f.element_copies.insert(local);
         }
         if let Some(vs) = self.member_source(inner).filter(|_| !nullable) {
             self.f.checked_copies.insert(local);
+            if asserted {
+                self.f.asserted_paths.insert(local);
+            }
             self.narrow(&Fact::Members(local, vs));
             return;
         }
