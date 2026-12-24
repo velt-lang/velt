@@ -137,15 +137,11 @@ export function enqueueNext(task: usize, w: usize): u64 {
  * Queues the reaction of waker `w` (a reference the queue takes), the awaiter of a promise that
  * finished on task `task`, as a credit entry (the waiter's step). Finished in a credited entry
  * without a step of its own (a promise `resolve` settled, which Node settled when `resolve` queued
- * that entry), the awaiter takes the entry's place (`enqueueNext`).
+ * that entry), the awaiter takes the entry's place (`enqueueNext`). Returns the entry's ticket.
  */
 @noInline
-export function enqueueReaction(task: usize, w: usize): void {
-  if (takeCredit(task)) {
-    enqueueNext(task, w);
-  } else {
-    enqueue(task, w, true);
-  }
+export function enqueueReaction(task: usize, w: usize): u64 {
+  return takeCredit(task) ? enqueueNext(task, w) : enqueue(task, w, true);
 }
 
 /** The ticket of the entry task `task` popped last (0: none yet). */
@@ -284,6 +280,28 @@ export function takeCredit(task: usize): bool {
     return true;
   }
   return false;
+}
+
+/**
+ * An input of a `Promise.all` compiled in place settled in this poll with `cx`. Others pending: the
+ * mark of where Node queues its reaction, after the executor's last ticket, or `mark` as it was
+ * when the entry running is that reaction (a credit). All `settled`: a credit is that of the last
+ * reaction, unless entries queued up to `mark` still wait, as a reaction then comes after them: it
+ * is taken away.
+ */
+export function reactionMark(cx: usize, mark: u64, settled: bool): u64 {
+  const e = t.exec();
+  const k = e === 0 ? 0 : wk.taskOf(m.ld(cx + 8));
+  if (k === 0) {
+    return mark;
+  }
+  if (!t.has(k, t.CREDIT)) {
+    return m.ld(e + t.E_TICKET) as u64;
+  }
+  if (settled && lastPopped(k) < (mark as usize)) {
+    t.flags(k, 0, t.CREDIT);
+  }
+  return mark;
 }
 
 /** `velt_sched_microtask`'s heap future: it completes at its turn in the task's queue. */

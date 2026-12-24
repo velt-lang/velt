@@ -342,6 +342,16 @@ export function schedAwaitTick(cx: usize): u64 {
   return micro.enqueue(k, m.wakerClone(w), false);
 }
 
+/**
+ * An `await Promise.all([a, b])` compiled in place, polled with `cx`: the mark to keep where an
+ * input settled and others are pending (sched_micro.velt `reactionMark`); once all `settled`, the
+ * step of the last reaction, as `schedAwaitTick`.
+ */
+export function schedAllTick(cx: usize, mark: u64, settled: bool): u64 {
+  const kept = micro.reactionMark(cx, mark, settled);
+  return settled ? schedAwaitTick(cx) : kept;
+}
+
 /** Has the step's turn come (1)? If not, it resumes `cx`'s waker. */
 export function schedAwaitReady(ticket: u64, cx: usize): u32 {
   const w = m.ld(cx + 8);

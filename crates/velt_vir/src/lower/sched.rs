@@ -354,7 +354,7 @@ impl FnLower<'_, '_> {
         if let Some(s) = observer_of(r) {
             self.cx.sched_observers.insert(s);
         }
-        if r == Job::AwaitTick {
+        if matches!(r, Job::AwaitTick | Job::AllTick) {
             self.cx.sched_steps = true;
         }
         let v = match (r, <[Operand; 5]>::try_from(args.clone())) {
@@ -448,6 +448,16 @@ impl FnLower<'_, '_> {
                             .emit(self)
                             .op(),
                     )
+                }
+                (Job::AllTick, [cx, mark, settled]) => {
+                    let cx = self.as_usize(cx.clone());
+                    let c = hooks::sched_all_tick(
+                        self,
+                        ty::USize::arg(cx),
+                        ty::U64::arg(mark.clone()),
+                        ty::Bool::arg(settled.clone()),
+                    );
+                    Some(c.emit(self).op())
                 }
                 // `Promise.all` over an array (sched_all.velt `schedAll`, #2944): `Job::All` has no
                 // result drop.
