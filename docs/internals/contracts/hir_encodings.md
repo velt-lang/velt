@@ -812,7 +812,7 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
 - `Intrinsic::Attempt` (`attempt(f)`): see `hir/intrinsic.rs`; lowering calls `f` with the Result
   ABI and converts `Ok(v)` / `Err(e)` into the call's type by widening (`T | E`), or `null` / the
   error for `E | null`.
-- `using x = e; rest` of a class value with a `[Symbol.dispose]()` hook (outside generators) is
+- `using x = e; rest` of a class value with a `[Symbol.dispose]()` hook is
   desugared by sema (`body/using.rs`, #3902): `rest` is a `Try` whose `catch` keeps the error
   leaving it (rethrown with its own type, or wrapped with the hook's as a `SuppressedError`, of
   std/lang/suppressed_error, which the parser imports as `__SuppressedError` into a module outside
@@ -2677,6 +2677,10 @@ The full contract of the `Intrinsic` variants whose doc in `hir/intrinsic.rs` is
   threw. For a generator that passes on another's values, which may be held elsewhere: `return()`
   closes that one too, a drop doesn't. Also the condition of an `if` that is the body's first
   statement, which an explicit close then runs for a generator that has not started.
+  Compiler-internal with an operand, `GeneratorClosing(true)`: also true where the generator is
+  dropped at a `yield`. The `finally` of a `using` is `[If { cond: GeneratorClosing(true), then: [],
+  els: dispose }]`: it may throw where the body goes on; where the generator stops, the value's
+  drop disposes of it.
 - `AsyncGeneratorReturn`: std only: `asyncGeneratorReturn<T, E>(g: AsyncGenerator<T, E> (modified)):
   Promise<bool>` (`Promise<void>` where sema builds it, `for await`), only as the operand of `await`
   — close it: a body at a `yield` runs its `finally` blocks and disposals (which may `await`) as if

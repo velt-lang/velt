@@ -361,7 +361,13 @@ impl FnCx<'_, '_> {
         Self::push(out, S::Block(block), span);
     }
 
-    fn intrinsic_hir(&self, i: Intrinsic, args: Vec<hir::Expr>, ty: TyId, span: Span) -> hir::Expr {
+    pub(super) fn intrinsic_hir(
+        &self,
+        i: Intrinsic,
+        args: Vec<hir::Expr>,
+        ty: TyId,
+        span: Span,
+    ) -> hir::Expr {
         let kind = H::Call {
             callee: Callee::Intrinsic(i),
             args,
