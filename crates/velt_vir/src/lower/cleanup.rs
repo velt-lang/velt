@@ -48,16 +48,6 @@ pub(super) struct Pads {
     pub(super) dropping: Vec<LocalId>,
 }
 
-impl Pads {
-    /// Is a pad, a drop or an awaited poll being lowered, whose pads own more than the scopes?
-    pub(super) fn busy(&self) -> bool {
-        self.inside
-            || self.awaited.is_some()
-            || !self.popped.is_empty()
-            || !self.dropping.is_empty()
-    }
-}
-
 /// What the program's lowering knows of cleanup pads (`Cx::unwinding`).
 #[derive(Default)]
 pub(super) struct Unwinding {
@@ -214,7 +204,7 @@ impl FnLower<'_, '_> {
     }
 
     /// What the code dropping `d` now depends on.
-    pub(super) fn entry_key(&self, d: &DropEntry) -> String {
+    fn entry_key(&self, d: &DropEntry) -> String {
         match d {
             DropEntry::Local(id) => {
                 let i = &self.info[id.0 as usize];

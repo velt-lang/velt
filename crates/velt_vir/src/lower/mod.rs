@@ -155,7 +155,6 @@ mod epoch_sections;
 mod error_keys;
 mod error_message;
 mod errors;
-mod exit_tails;
 mod expr;
 mod ext_exists;
 mod flags;
@@ -701,8 +700,6 @@ struct FnLower<'c, 'h> {
     items_up: Option<vir::Local>,
     /// The cleanup pads of this function (cleanup.rs).
     pads: cleanup::Pads,
-    /// The shared tails of this function's error exits (exit_tails.rs).
-    exit_tails: exit_tails::ExitTails,
     /// The operands of the expressions being lowered that are known not to diverge, by the
     /// address of their HIR expression, and the order they were added in, to remove them when
     /// their expression is done (never_operand.rs): each operand is looked through once.

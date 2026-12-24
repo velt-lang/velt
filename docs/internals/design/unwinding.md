@@ -284,17 +284,6 @@ handlers (a panic is not an error: user code never sees it), then the resume of 
 `VELT_UNWIND_PADS=0` turns the edges off in lowering. It exists for measuring (the same program
 with and without pads); a program built with it leaks what unwound frames own.
 
-#### Error exits
-
-A thrown error is no unwinding: it leaves by code of its own, which drops what the scopes it leaves
-own and jumps to the `catch`'s handler or returns `Err`. That code is a chain of links as a pad is
-(`crates/velt_vir/src/lower/exit_tails.rs`), cached by where it ends, what each link drops and the
-states it reads, so the errors of one function share it: written out at every place that may throw,
-a literal or spread of n fields that may each throw had n * n / 2 drops
-([#6744](https://github.com/velt-lang/velt/issues/6744)). An exit that runs a `finally` block, closes
-a generator or runs a `DropEntry::Run` is still written out, because that code may throw or await.
-In a program that catches panics, the calls in a link get their pads for the entries outside it.
-
 #### VIR
 
 - `Terminator::Call` has `unwind: Option<BlockId>` (`vir.rs` invariant 14). `Some(pad)`: when the
