@@ -41,6 +41,7 @@ mod js_writer;
 mod keeps_walk;
 mod kept_identity;
 mod keys;
+mod lent_texts;
 mod live_superset;
 mod m2_arrays;
 mod m2_classes;

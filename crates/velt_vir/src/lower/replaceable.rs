@@ -22,8 +22,8 @@ use super::callee_stores::Stores;
 use super::ctor_writes::LateWrites;
 use super::frame_envs::children;
 use super::known_calls::{Held, KnownCalls};
-use super::quiet::pure_intrinsic;
 use super::record::Say;
+use super::scan_intrinsics::{changes_array, runs_nothing};
 use super::Cx;
 
 /// The fields some code writes outside constructors.
@@ -86,6 +86,8 @@ pub(super) struct Scan {
     /// The place being marked is moved from.
     moving: bool,
     pub(super) tuples: bool,
+    /// An element of an array that holds something to release may be replaced or removed.
+    pub(super) arrays: bool,
     pub(super) keyed: bool,
     /// It calls a closure whose body is known.
     pub(super) closures: bool,
@@ -554,6 +556,11 @@ impl<'h> Cx<'h> {
                 self.scan_place(base, s);
                 s.moving = false;
             }
+            K::Index {
+                base,
+                mode: hir::UseMode::BorrowMut | hir::UseMode::Move,
+                ..
+            } => self.mark_array(base.ty, s),
             K::Await(_) => s.opaque = true,
             K::New { .. } if s.drops => {
                 self.scan_new(e.ty, s);
@@ -606,7 +613,12 @@ impl<'h> Cx<'h> {
                 // Two objects (or null) are compared by address.
                 Callee::Intrinsic(hir::Intrinsic::Same)
                     if s.drops && args.iter().all(|a| self.holds_object(a.ty, &s.targs)) => {}
-                Callee::Intrinsic(i) => s.opaque |= !runs_nothing(*i),
+                Callee::Intrinsic(i) => {
+                    s.opaque |= !runs_nothing(*i);
+                    if changes_array(*i) {
+                        args.iter().take(1).for_each(|a| self.mark_array(a.ty, s));
+                    }
+                }
                 Callee::Indirect(_)
                 | Callee::Virtual { .. }
                 | Callee::Dyn { .. }
@@ -688,6 +700,7 @@ impl<'h> Cx<'h> {
                 self.scan_place(base, s);
             }
             K::Index { base, index, .. } => {
+                self.mark_array(base.ty, s);
                 let moving = std::mem::take(&mut s.moving);
                 self.scan_expr(index, s);
                 s.moving = moving;
@@ -703,6 +716,19 @@ impl<'h> Cx<'h> {
                 s.moving = false;
                 self.scan_expr(p, s)
             }
+        }
+    }
+
+    /// An element of an array of type `t` may be replaced or removed.
+    fn mark_array(&mut self, t: TyId, s: &mut Scan) {
+        // Asked of what a callee or a scope does, not of the whole program.
+        if s.drops && !s.arrays {
+            let t = self.subst(t, &s.targs);
+            let number = |k: &TyKind| matches!(k, TyKind::Int(_) | TyKind::Float(_) | TyKind::Bool);
+            s.arrays = match self.kind(t) {
+                TyKind::Array(e) => !number(&self.kind(e)),
+                _ => true,
+            };
         }
     }
 
@@ -745,35 +771,4 @@ fn note_taken(e: &hir::Expr, s: &mut Scan) {
 pub(super) fn ctor_this(f: &hir::FnDef) -> Option<hir::LocalId> {
     let ctor = f.self_ty.is_some() && f.name.ends_with(".constructor");
     ctor.then(|| f.params.first().map(|p| p.local)).flatten()
-}
-
-/// Does intrinsic `i` run no code but its own, whatever it is given?
-fn runs_nothing(i: hir::Intrinsic) -> bool {
-    use hir::Intrinsic as I;
-    pure_intrinsic(i)
-        || matches!(
-            i,
-            I::Share
-                | I::HoldsNull
-                | I::IsExactClass
-                | I::NullAs
-                | I::Panic
-                | I::StrConcat
-                | I::ArrayWithCapacity
-                | I::ArrayZeroed
-                | I::ArrayPush
-                | I::ArrayPop
-                | I::ArraySwap
-                | I::ArrayRemove
-                | I::ArrayTruncate
-                | I::ArrayClearPair
-                | I::ArraySetLen
-                | I::ArrayReserve
-                | I::ArrayDataPtr
-                | I::MayAlias
-                | I::AddressArray
-                | I::StrbufPushAsciiWord
-                | I::StrStoreWords
-                | I::StrbufPushAsciiWords
-        )
 }
