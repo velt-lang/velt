@@ -17,12 +17,16 @@ import {
   anyValues,
   keySpellsSymbol,
   restAny,
-  restTaken,
   spreadAny,
 } from "velt/lang/hooks/any_object";
 import { askSymbol, sourceOf } from "velt/lang/hooks/extra_source";
 import { deleteOrThrow } from "velt/lang/hooks/proxy_delete";
-import { spreadProxy, spreadRecordSymbols, spreadSource } from "velt/lang/hooks/proxy_spread_any";
+import {
+  proxyEntries,
+  spreadProxy,
+  spreadRecordSymbols,
+  spreadSource,
+} from "velt/lang/hooks/proxy_spread_any";
 import { arrayIndex } from "velt/lang/hooks/record";
 import { noteStdUse, share, stdUsed } from "velt/lang/intrinsics";
 import {
@@ -37,8 +41,6 @@ import {
   PROXY_OWN_KEYS,
   PROXY_SELF,
   PROXY_SET,
-} from "velt/lang/hooks/keys";
-import {
   RECORD_SET,
   RECORD_SET_SYM,
   RECORD_SYM_DELETE,
@@ -50,12 +52,12 @@ import {
 /**
  * `{ ...o }` of an `any` `o` into `r`: a proxy's enumerable own entries, else `spreadAny`, and the
  * symbol keys of a record. Those of another object are members, which the compiler asks for
- * (`spreadAnySym`).
+ * (`spreadAnySym`). `o` is not narrowed: that would box the `Proxy` again (`proxyEntries`).
  */
 export function spreadAnyProxy(r: Record<string, any>, o: any): void {
-  if (o instanceof Proxy) {
-    spreadProxy(r, o, share(o as any));
-    return;
+  let proxy = o instanceof Proxy;
+  if (proxy) {
+    return spreadProxy(r, share(o), share(o));
   }
   spreadAny(r, o);
   if (o instanceof Record) {
@@ -137,26 +139,6 @@ export function anyEntriesProxy(o: any): [string, any][] {
     return proxyEntries(o, recv, null);
   }
   return anyEntries(o);
-}
-
-/**
- * The enumerable own entries of the proxy `p`, in Node's order: its keys, then for each string
- * key (but those a rest pattern took, `taken`) its property and, when that is enumerable, its
- * value. `recv` is `p` as the `any` it came in: boxing the `Proxy` again would count as the
- * program making one (velt_vir `note_proxy_new`), and every object type it converts an `any` to
- * would hold proxies (#4809).
- */
-function proxyEntries(p: Proxy, recv: any, taken: any): [string, any][] {
-  const out: [string, any][] = [];
-  for (const k of p[PROXY_OWN_KEYS]()) {
-    if (typeof k === "string" && (taken === null || !restTaken(taken, k))) {
-      const d = p[PROXY_GET_OWN_PROPERTY_DESCRIPTOR](k);
-      if (d !== undefined && d.enumerable === true) {
-        out.push([k, p[PROXY_GET](k, recv)]);
-      }
-    }
-  }
-  return out;
 }
 
 /**
