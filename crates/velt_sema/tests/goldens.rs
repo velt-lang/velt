@@ -646,6 +646,7 @@ fn goldens_with_real_parser() {
             path: "main".into(),
             is_std: false,
             package: None,
+            worker_class: Default::default(),
             extra: false,
             file: FileId(0),
             ast,

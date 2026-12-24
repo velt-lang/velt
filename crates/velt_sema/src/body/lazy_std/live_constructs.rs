@@ -359,10 +359,13 @@ pub(super) fn demand_gated(cx: &mut Ctx) -> bool {
 /// itself ([`may_cycle`]).
 pub(super) fn note_program_dyn(cx: &mut Ctx, into_any: &[(TyId, TyId)]) {
     for &(t, _) in into_any {
-        cx.ty.visit(t, &mut |k| {
-            cx.lazy.dyn_generic |= matches!(k, TyKind::Param(_));
-            cx.lazy.dyn_array |= matches!(k, TyKind::Array(_));
-        });
+        cx.lazy.dyn_generic |= cx.ty.mentions_param(t);
+        if !cx.lazy.dyn_array {
+            let mut array = false;
+            cx.ty
+                .visit(t, &mut |k| array |= matches!(k, TyKind::Array(_)));
+            cx.lazy.dyn_array = array;
+        }
     }
 }
 

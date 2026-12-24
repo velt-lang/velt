@@ -1,0 +1,9 @@
+// A literal made only of spreads lists its keys where the sources add them: an optional key the
+// first source lacks comes last, not where the type declares it (#5887). It went wrong only in a
+// program that has no other literal of the type with another order, so keep this one small.
+type P = { a: string; b?: string; c: string };
+const x: P = { a: "1", c: "1" };
+const y: P = { a: "2", b: "2", c: "2" };
+console.log(JSON.stringify({ ...x, ...y }));
+console.log(JSON.stringify({ ...x, ...y, ...y }));
+console.log(Object.keys({ ...x, ...y }).join());

@@ -111,7 +111,7 @@ export {
   tokenFor,
 } from "./registry/credentials";
 export { DEFAULT_REGISTRY, Locations, veltHome } from "./registry/locations";
-export { addNative, Bundles, publish } from "./registry/publish";
+export { addNative, Bundles, checkPublic, publish } from "./registry/publish";
 export { RemoteRegistry, Revoked } from "./registry/remote_registry";
 export { checksumOf, listFiles, pack, readFiles } from "./cache/contents";
 export { placeFiles } from "./files/place";

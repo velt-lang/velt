@@ -563,6 +563,7 @@ fn generated_module(
         // generated module defines, so its definitions are live roots (velt_sema `live_roots`),
         // which a dependency package's are not.
         package: None,
+        worker_class: Default::default(),
         extra: false,
     })
 }
@@ -606,6 +607,7 @@ fn copy_module(m: &SourceModule) -> SourceModule {
         jsx_runtime: m.jsx_runtime.clone(),
         lazy_bodies: m.lazy_bodies.clone(),
         package: m.package.clone(),
+        worker_class: m.worker_class,
         extra: m.extra,
     }
 }
