@@ -5,6 +5,7 @@
 //! generator, `body/expr/param_promise.rs`), nor in a program without a `catch` of its own, which
 //! ends in Node too.
 
+use rustc_hash::FxHashSet;
 use velt_common::{Diagnostic, Span};
 
 use crate::ctx::Ctx;
@@ -60,6 +61,45 @@ impl Ctx<'_> {
                 ))
                 .with_note("take the generator as a `Generator<T>` or an `AsyncGenerator<T>`: its errors are thrown where it is read"),
         )
+    }
+
+    /// Is `h` a call of a function whose errors are, so far, those of calls through `any`, counted
+    /// as throwing while bodies are checked (`AnyNow::live`)? Its own, or those of functions it
+    /// calls by name, as the `Proxy` method such a call may run.
+    pub(crate) fn throws_only_any_calls(&mut self, h: &hir::Expr) -> bool {
+        let ExprKind::Call {
+            callee: Callee::Def(d, _),
+            ..
+        } = &h.kind
+        else {
+            return false;
+        };
+        if !self.fn_sites.any_now.live {
+            return false;
+        }
+        let (mut todo, mut seen) = (vec![*d], FxHashSet::default());
+        let (mut any_call, mut other) = (false, vec![]);
+        while let Some(d) = todo.pop() {
+            if !seen.insert(d) {
+                continue;
+            }
+            let is_std = self.scopes[self.fn_info(d).module].is_std;
+            for s in &self.fn_info(d).throw_srcs {
+                match s {
+                    // What a proxy's traps throw, not known yet, is no compile error either.
+                    ThrowSrc::Direct(t, _) if is_std && self.err_var(*t).is_some() => {}
+                    ThrowSrc::AnyCall(_) => any_call = true,
+                    // One with a `throws` of its own throws that, whatever its body does.
+                    ThrowSrc::Call(g, ..) if self.fn_info(*g).declared_throws.is_none() => {
+                        todo.push(*g)
+                    }
+                    s => other.push(s.clone()),
+                }
+            }
+        }
+        let thrown = super::srcs_now(self, &other).map(|t| self.solved_type(t));
+        let never = self.ty.never;
+        any_call && self.error_outside(Some(never), thrown).is_none()
     }
 
     /// May the generator of `e` throw at all: do its values hold a promise, or does its function
