@@ -12,6 +12,7 @@ use velt_common::Span;
 
 use crate::hir::{AdtKind, Callee, DefId, Expr, ExprKind as E, Intrinsic, Lit, LocalId, TyKind};
 
+use super::super::module_installs::initializer;
 use super::super::{containers, types, unknown_callees};
 use super::{Graph, Node, To, UntypedCall, Walk, STORE, STORED};
 
@@ -318,6 +319,20 @@ impl Walk<'_, '_> {
             self.connect(n, to);
         }
         self.unknown(e, to);
+        // A constant of the program that is given a function, or an object of functions, is that
+        // one (`const handler = (k) => …; installOnWorkers(handler)`).
+        let cx = self.cx;
+        let program = (cx.global(d)).is_some_and(|g| !g.mutable && !cx.scopes[g.module].is_std);
+        if let (true, Some(init)) = (program, initializer(cx, d)) {
+            if let E::Closure(_) | E::FnRef(..) | E::AdtLit { .. } = init.kind {
+                // One that names itself through another is followed once.
+                if !self.g.consts.contains(&d) {
+                    self.g.consts.push(d);
+                    self.value(init, to);
+                    self.g.consts.pop();
+                }
+            }
+        }
     }
 
     /// `value` is stored in `place`, no local.

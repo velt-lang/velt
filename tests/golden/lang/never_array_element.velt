@@ -1,0 +1,10 @@
+// An element of a `never[]` read as a type without `undefined` compiles, and stops as any read out
+// of bounds does (#6294).
+const xs: never[] = [];
+if (xs.length > 0) {
+  const s: string = xs[0];
+  console.log(s, xs[0] === undefined, xs[0] ? 1 : 2);
+}
+console.log(xs.length);
+const n: number = xs[0];
+console.log(n);

@@ -13,9 +13,10 @@ mod any_prim;
 mod any_promise_cast;
 mod any_promise_members;
 mod any_record_cast;
-mod any_text;
+pub(crate) mod any_text;
 mod arg_order;
 mod args;
+mod args_rounds;
 mod array_arg_infer;
 mod array_callback_arg;
 mod array_ctor;
@@ -61,6 +62,7 @@ mod c_function;
 mod c_varargs;
 mod call;
 mod call_apply;
+mod call_signature;
 mod callables;
 mod callback;
 mod callback_sig;
@@ -128,6 +130,7 @@ mod dynamic_write_views;
 mod elem_from_any;
 mod element_store;
 mod element_value;
+mod empty_element;
 mod enum_values;
 mod env_globals;
 mod generic_dynamic;
@@ -163,7 +166,7 @@ mod fn_array;
 mod fn_bind;
 mod fn_bounds;
 mod fn_casts;
-pub(crate) mod fn_keys;
+mod fn_keys;
 mod fn_refs;
 mod fn_shape;
 mod fn_union_call;
@@ -221,8 +224,11 @@ mod json_callbacks;
 mod json_layout;
 pub(crate) mod jsx;
 mod kept_casts;
+mod key_casts;
+mod key_consts;
 mod key_index;
 mod key_order_sites;
+mod key_tests;
 mod late_let_update;
 mod lit;
 mod literal_iface;
@@ -333,6 +339,7 @@ mod record_view_cast;
 mod regex_args;
 mod regex_overrides;
 mod regexp_match_reads;
+mod rejecting_objects;
 mod rest_forms;
 mod rest_param_tuple;
 mod rest_shapes;
@@ -419,6 +426,8 @@ pub(crate) use call_apply::{is_member_read, read_root};
 pub(crate) use callables::{callable_writes, PendingWrites};
 pub(crate) use cast_member::{is_cast_member, CastTest};
 pub(crate) use kept_casts::{tested_init_cast, KeptCast};
+pub(crate) use key_tests::decide as key_reads_decide;
+pub use key_tests::{KeyBodies, KeyBody, KeyUse};
 pub(crate) use native_handle_args::CCall;
 pub(crate) use optional_chain::in_optional_chain;
 
@@ -499,6 +508,7 @@ impl FnCx<'_, '_> {
             false => h,
         };
         let h = self.shown_value(h, e.span);
+        self.note_key_alternative(e, &h);
         if self.logical_lhs.last() == Some(&e.span) {
             self.logical_lhs_tys.insert(e.span, h.ty);
         }
@@ -521,6 +531,7 @@ impl FnCx<'_, '_> {
         use ast::ExprKind as A;
         let span = e.span;
         self.keep_tested_casts(e);
+        self.note_key_uses(e, exp);
         if let Some(h) = self.literal_typed(e, exp) {
             return h;
         }
