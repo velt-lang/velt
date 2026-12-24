@@ -657,7 +657,8 @@ enums! {
         267 => DropMayDispose,
         268 => KeepsKeys,
         269 => KeptKey,
-        // Free: 175; the next new one is 270 (a tag is a `u16`, #4702).
+        270 => SpreadClaims,
+        // Free: 175; the next new one is 271 (a tag is a `u16`, #4702).
     }
 }
 

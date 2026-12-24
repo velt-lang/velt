@@ -1327,6 +1327,8 @@ made part by part, in the order the literal adds the keys: `extraSpread()`, then
 source that has kept keys. A kept key that the new type declares and no later part gives a value
 (`extraClaims(e, key)`, asked once the object is made) gives the field its value, `extraClaim(e,
 key)`, converted as `v as X` converts an `any`: a catchable `TypeError` where it doesn't fit.
+In a literal whose optional fields are set after it (`SpreadLit::finished_later`),
+`Intrinsic::SpreadClaims(x, fields...)` does so after them.
 
 The converted object is not the source (`t === src` is `false`, `true` in Node): a field of the
 type written on one is not seen on the other. So a member of the source's that uses `this` could

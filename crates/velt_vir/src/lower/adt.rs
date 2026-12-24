@@ -87,7 +87,7 @@ impl FnLower<'_, '_> {
         ops.extend(extras.or_else(|| self.no_extras(ty)));
         let v = self.build_agg(ty, ops);
         if made {
-            self.spread_claims(&v, spread, fields, ty);
+            self.spread_claims(&v, spread, fields.len(), ty);
         }
         v
     }

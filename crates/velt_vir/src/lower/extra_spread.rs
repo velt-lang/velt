@@ -9,15 +9,11 @@
 //! doesn't fit is that conversion's `TypeError`.
 
 use velt_sema::hir::{self, spread_lit::SpreadLit, TyId, TyKind};
-use velt_sema::key_order::{plan_parts, PlanPart};
+use velt_sema::key_order::{claimable, plan_parts, PlanPart};
 
 use super::hook_calls::{self as hooks, ty, Construct, HookTy};
 use super::{cint, FnLower, ScopeKind};
 use crate::vir::{BinOp, Const, Operand, Place, Proj, Rvalue, Ty, STR_AGG};
-
-/// What a spread stops with that would give such a value to a field another object spread there may
-/// lack, which is set only after the new object is made.
-const LATE: &str = "an object spread here has a key its type lacks, which gives a field of the new object its value that an object spread before may lack; this is not supported yet (#5360)";
 
 impl FnLower<'_, '_> {
     /// The hidden field (extra_keys.rs) of the object of `ty` the literal with `spread` makes, or
@@ -107,33 +103,42 @@ impl FnLower<'_, '_> {
     }
 
     /// The fields of the new object `v` of type `ty`, which [`Self::spread_extras`] gave kept keys,
-    /// that one of those is the value of (module docs). `fields`: the literal's.
+    /// that one of those is the value of (module docs), unless fields are set after it
+    /// ([`Self::spread_claims_after`]). `n`: its fields.
     pub(super) fn spread_claims(
         &mut self,
         v: &Operand,
         spread: Option<&SpreadLit>,
-        fields: &[hir::Expr],
+        n: usize,
         ty: TyId,
     ) {
-        let Some(s) = spread.filter(|s| s.copied.is_none() && !self.dead()) else {
-            return;
-        };
-        // The fields a source's type lacks, and those a source's type has.
-        let (mut claimed, mut late): (Vec<u32>, Vec<u32>) = (vec![], vec![]);
-        for p in plan_parts(&s.kept) {
-            match p {
-                PlanPart::Source { pairs, .. } => {
-                    let own = |i: &u32| pairs.iter().any(|p| p[0] == *i);
-                    claimed.extend((0..fields.len() as u32).filter(|i| !own(i)));
-                    late.extend(pairs.iter().map(|p| p[0]));
-                }
-                // Given a value after them.
-                PlanPart::Key(i) => claimed.retain(|c| *c != i),
-                PlanPart::Proxy { .. } => {}
+        let whole = |s: &&SpreadLit| s.copied.is_none() && !s.finished_later;
+        if let Some(s) = spread.filter(whole) {
+            if !self.dead() {
+                let at = self.place_of(v.clone(), ty);
+                self.claim_fields(&at, ty, claimable(&s.kept, n as u32));
             }
         }
-        claimed.sort_unstable();
-        claimed.dedup();
+    }
+
+    /// `SpreadClaims(x, fields...)`.
+    pub(super) fn spread_claims_after(&mut self, x: &hir::Expr, fields: &[hir::Expr]) -> Operand {
+        let ty = self.sub(x.ty);
+        if self.cx.extras_slot(ty).is_some() {
+            let at = self.place_expr(x);
+            let fields = fields.iter().filter_map(|f| match f.kind {
+                hir::ExprKind::Lit(hir::Lit::Int(i)) => u32::try_from(i).ok(),
+                _ => None,
+            });
+            if !self.dead() {
+                self.claim_fields(&at, ty, fields.collect());
+            }
+        }
+        super::unit()
+    }
+
+    /// Each field of `claimed` of the object of type `ty` at `at` that a kept key gives its value.
+    fn claim_fields(&mut self, at: &Place, ty: TyId, claimed: Vec<u32>) {
         if claimed.is_empty() {
             return;
         }
@@ -143,8 +148,7 @@ impl FnLower<'_, '_> {
         let names: Vec<String> = (self.cx.adt_def(d).fields.iter())
             .map(|f| f.name.clone())
             .collect();
-        let at = self.place_of(v.clone(), ty);
-        let Some(slot) = self.extras_place(&at, ty) else {
+        let Some(slot) = self.extras_place(at, ty) else {
             return;
         };
         let e = Operand::Copy(Place::local(
@@ -168,21 +172,7 @@ impl FnLower<'_, '_> {
             let (yes, no) = (self.new_block(), self.new_block());
             self.branch(claims, yes, no);
             self.switch_to(yes);
-            // One a source may lack is set after the literal, over this value.
-            let absent = |f: &hir::Expr| {
-                matches!(
-                    f.kind,
-                    hir::ExprKind::Call {
-                        callee: hir::Callee::Intrinsic(hir::Intrinsic::FieldAbsent),
-                        ..
-                    }
-                )
-            };
-            if s.finished_later && late.contains(&i) && absent(&fields[i as usize]) {
-                self.fault_type_error(LATE);
-            } else {
-                self.spread_claim(&e, name, (&at, ty), i);
-            }
+            self.spread_claim(&e, name, (at, ty), i);
             if !self.dead() {
                 self.goto(no);
             }
