@@ -72,6 +72,52 @@ function missing() {
             ...b ? t : {}
         })));
 }
+const given = ()=>({
+        retries: 2,
+        timeout: 50,
+        names: [
+            "a",
+            "b"
+        ],
+        more: 1
+    });
+function defaults() {
+    const opts = given();
+    const base = {
+        retries: 1,
+        timeout: 10,
+        names: [
+            "z"
+        ]
+    };
+    const m = {
+        ...base,
+        ...opts
+    };
+    m.names.push("c");
+    console.log(m, m.timeout + 1, m.names.length, Object.keys(m));
+    console.log(base, {
+        ...opts,
+        ...base
+    }, {
+        ...base,
+        ...opts,
+        timeout: 7
+    });
+    const own = {
+        retries: 3
+    };
+    for (const o of [
+        opts,
+        own
+    ]){
+        const { timeout, names } = {
+            ...base,
+            ...o
+        };
+        console.log(timeout, names);
+    }
+}
 function apart() {
     const t = src();
     const s = {
@@ -121,6 +167,7 @@ class Holder {
 spreads();
 rests();
 missing();
+defaults();
 apart();
 let cur = src();
 for(let i = 0; i < 3; i++){

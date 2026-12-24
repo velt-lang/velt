@@ -1325,7 +1325,8 @@ literal lists its parts (`SpreadLit::kept`), and its type keeps keys where a sou
 made part by part, in the order the literal adds the keys: `extraSpread()`, then
 `extraPlaced(e, keys)` for fields of the new type and `extraTaken(e, keys, own, fields, from)` for a
 source that has kept keys. A kept key that the new type declares and no later part gives a value
-(`extraClash(e)`) stops with a `TypeError`: its value may not fit the field.
+(`extraClaims(e, key)`, asked once the object is made) gives the field its value, `extraClaim(e,
+key)`, converted as `v as X` converts an `any`: a catchable `TypeError` where it doesn't fit.
 
 The converted object is not the source (`t === src` is `false`, `true` in Node): a field of the
 type written on one is not seen on the other. So a member of the source's that uses `this` could

@@ -34,6 +34,33 @@ function missing(): void {
   console.log([true, false].map((b) => ({ z: 1, ...(b ? t : {}) })));
 }
 
+// A key its type lacks that is a field of the new object gives that field its value.
+interface Opts {
+  retries?: number;
+}
+
+interface Full {
+  retries?: number;
+  timeout: number;
+  names: string[];
+}
+
+const given = (): any => ({ retries: 2, timeout: 50, names: ["a", "b"], more: 1 });
+
+function defaults(): void {
+  const opts: Opts = given();
+  const base: Full = { retries: 1, timeout: 10, names: ["z"] };
+  const m: Full = { ...base, ...opts };
+  m.names.push("c");
+  console.log(m, m.timeout + 1, m.names.length, Object.keys(m));
+  console.log(base, { ...opts, ...base }, { ...base, ...opts, timeout: 7 });
+  const own: Opts = { retries: 3 };
+  for (const o of [opts, own]) {
+    const { timeout, names } = { ...base, ...o };
+    console.log(timeout, names);
+  }
+}
+
 // Each has its own: a write or a `delete` in one is not seen in the other.
 function apart(): void {
   const t: T = src();
@@ -73,6 +100,7 @@ class Holder {
 spreads();
 rests();
 missing();
+defaults();
 apart();
 let cur: T = src();
 for (let i = 0; i < 3; i++) {

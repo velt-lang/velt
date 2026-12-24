@@ -293,6 +293,18 @@ impl FnCx<'_, '_> {
                 self.cx.key_orders.push((r, OPTIONAL_WRITE.to_vec()));
             }
         }
+        // A key a source keeps that its type lacks may be a field of the new object: its value
+        // is converted, which may fail (velt_vir `extra_spread.rs`).
+        let lacks = |keys: &[(String, u32)]| {
+            (fields.iter()).any(|f| keys.iter().all(|(n, _)| *n != f.name))
+        };
+        if keeps
+            && plan
+                .iter()
+                .any(|p| matches!(p, PlanItem::Source(_, _, k) if lacks(k)))
+        {
+            self.note_cast_fault();
+        }
         (sources, kept)
     }
 

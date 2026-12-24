@@ -83,8 +83,13 @@ impl FnLower<'_, '_> {
             ops.push(w);
         }
         // A literal has no other keys its type lacks (extra_keys.rs).
+        let made = extras.is_some();
         ops.extend(extras.or_else(|| self.no_extras(ty)));
-        self.build_agg(ty, ops)
+        let v = self.build_agg(ty, ops);
+        if made {
+            self.spread_claims(&v, spread, fields, ty);
+        }
+        v
     }
 
     pub(super) fn tuple(&mut self, es: &[hir::Expr], ty: TyId) -> Operand {

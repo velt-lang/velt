@@ -12,6 +12,7 @@
 // type (velt_common `Construct::ExtraKeys`), so that other programs don't load these hooks.
 
 import { hookCall, inspectNested } from "velt/lang/intrinsics";
+import { cold } from "velt/lang/intrinsics/decorators";
 
 /**
  * The index of `key` in `names`, or -1. A loop of its own: this module's code is checked in every
@@ -200,6 +201,7 @@ function arrayIndex(key: string): f64 {
 }
 
 /** The keys an object a spread makes has that its type lacks: none yet. */
+@cold
 export function extraSpread(): ExtraKeys {
   return new ExtraKeys(undefined);
 }
@@ -208,6 +210,7 @@ export function extraSpread(): ExtraKeys {
  * The keys `keys`, fields of the type of the object that has `e`, given a value by the next part
  * of its spread: one an object spread earlier had, and that object's type lacked, is a field now.
  */
+@cold
 export function extraPlaced(e: ExtraKeys, keys: string[]) {
   for (const k of keys) {
     extraDelete(e, k);
@@ -225,8 +228,9 @@ export function extraPlaced(e: ExtraKeys, keys: string[]) {
 /**
  * The object with the keys `keys` spread into the one that has `e`, whose type's fields are named
  * `fields`: `from` are those of `keys` that its type, with the fields `own`, lacks. One of them
- * that is of `fields` is in `e.gone` until a later part gives that field its value.
+ * that is of `fields` is in `e.gone` too until a later part gives that field its value.
  */
+@cold
 export function extraTaken(
   e: ExtraKeys,
   keys: string[],
@@ -239,20 +243,28 @@ export function extraTaken(
       extraPlaced(e, [k]);
       continue;
     }
-    if (indexIn(fields, k) >= 0) {
+    if (indexIn(fields, k) >= 0 && indexIn(e.gone, k) < 0) {
       e.gone.push(k);
-    } else {
-      extraPut(e, k, extraGet(from, k));
     }
+    extraPut(e, k, extraGet(from, k));
     if (indexIn(e.order, k) < 0) {
       e.order.push(k);
     }
   }
 }
 
-/** Has the object a spread made a field that should hold what a key of another type held? */
-export function extraClash(e: ExtraKeys): bool {
-  return e.gone.length > 0;
+/** Does a key the spread took give the field `key` its value? */
+@cold
+export function extraClaims(e: ExtraKeys, key: string): bool {
+  return indexIn(e.gone, key) >= 0;
+}
+
+/** The value of key `key`, which is a field's now (`extraClaims`). */
+@cold
+export function extraClaim(e: ExtraKeys, key: string): any {
+  const value = extraGet(e, key);
+  extraPlaced(e, [key]);
+  return value;
 }
 
 /** `console.log` of the object `x`, which keeps such keys: its members, each at depth `depth`. */

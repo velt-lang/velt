@@ -95,8 +95,10 @@ macro_rules! with_any_hooks {
             /// `(e, keys, own, fields, from)`: the next part is an object with the keys `keys`, those
             /// that aren't of its type's fields `own` in `from`; the new object's type's are `fields`.
             extra_taken => lang_hooks_extra_keys, "extraTaken", sig((&mut ExtraKeys, &[string], &[string], &[string], &ExtraKeys) -> void), lowered, constructs(ExtraKeys);
-            /// `(e)`: whether a key taken is one of the new type's fields, given no value since.
-            extra_clash => lang_hooks_extra_keys, "extraClash", sig((&ExtraKeys) -> bool), lowered, constructs(ExtraKeys);
+            /// `(e, key)`: whether a key taken gives that field of the new type its value.
+            extra_claims => lang_hooks_extra_keys, "extraClaims", sig((&ExtraKeys, &string) -> bool), lowered, constructs(ExtraKeys);
+            /// `(e, key)`: that value, which is the field's now.
+            extra_claim => lang_hooks_extra_keys, "extraClaim", sig((&mut ExtraKeys, move string) -> any), lowered, constructs(ExtraKeys);
             /// `(e, key)`: that key deleted through `any`.
             extra_delete => lang_hooks_extra_keys, "extraDelete", sig((&mut ExtraKeys, move string) -> void), lowered, constructs(ExtraKeys);
             /// `(e, own, have)`: all the keys of the object, whose type's fields are named `own`
