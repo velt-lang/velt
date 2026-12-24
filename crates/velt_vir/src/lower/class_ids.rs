@@ -31,6 +31,10 @@ pub(in crate::lower) struct ClassKey {
 impl Cx<'_> {
     /// The id and depth of class `d`.
     pub(in crate::lower) fn class_key(&mut self, d: DefId) -> ClassKey {
+        crate::lower::record::answer("class_key", d, || self.find_class_key(d))
+    }
+
+    fn find_class_key(&mut self, d: DefId) -> ClassKey {
         if self.lay.class_ids.is_none() {
             self.lay.class_ids = Some(self.class_keys());
         }

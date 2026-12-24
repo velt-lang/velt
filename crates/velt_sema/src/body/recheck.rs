@@ -10,8 +10,7 @@
 //!   meanwhile (`ensure_body` of a callee) don't depend on its locals, so they keep their
 //!   results: each one's additions form a contiguous part of the lists, recorded in its [`Frame`]
 //!   (`recheck_parts`), as those of what is made once per program ([`made_once`]) do. The
-//!   closures the first check created are created again, in the same order, by the next one,
-//!   which reuses their definitions (and names), so none is left behind.
+//!   closures it created are created again in order, their definitions (and names) reused.
 
 use super::recheck_parts::{keep_ranges, outermost, Lens, Part, PartOf};
 use crate::ctx::Ctx;
@@ -265,8 +264,11 @@ fn drop_since(cx: &mut Ctx, m: &Lens, keep: &[(Lens, Lens)]) -> Dropped {
             keep_ranges(&mut $list, $of(m), &ranges(&$of))
         };
     }
+    // Resolved again, so that what they note is noted again.
+    cx.type_level.expanded.types.clear();
     drop_from!(cx.diags, |l: &Lens| l.diags);
     drop_from!(cx.throw_checks, |l: &Lens| l.throw_checks);
+    drop_from!(cx.thread_local_uses, |l: &Lens| l.thread_local_uses);
     drop_from!(cx.fresh_checks, |l: &Lens| l.fresh_checks);
     drop_from!(cx.fn_hiding, |l: &Lens| l.fn_hiding);
     let c = &mut cx.object_copies;
@@ -727,6 +729,7 @@ mod tests {
         Lens {
             diags: 0,
             throw_checks: 0,
+            thread_local_uses: 0,
             fresh_checks: 0,
             fn_hiding: 0,
             object_copies: [0; 9],

@@ -53,6 +53,9 @@ pub(crate) struct Printer<'a> {
     /// Name offsets of the `readonly` abstract properties of the class being printed (getters
     /// without a setter, `decls::abstract_property`).
     readonly_properties: HashSet<u32>,
+    /// End offsets of the array and object literals that are assignment targets ending in a rest
+    /// element (`patterns::note_rest_targets`).
+    rest_targets: HashSet<u32>,
     /// The lines below safety comments that must not break before their last `unsafe`.
     kept_lines: Vec<KeptLine>,
 }
@@ -65,6 +68,7 @@ impl<'a> Printer<'a> {
             broken_jsx_bodies: HashSet::new(),
             var_ends: HashSet::new(),
             readonly_properties: HashSet::new(),
+            rest_targets: HashSet::new(),
             kept_lines,
         }
     }

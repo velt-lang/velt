@@ -218,6 +218,9 @@ impl Ctx<'_> {
         if let Some(e) = self.array_rest_key(t, k, key.span) {
             return e;
         }
+        if let Some(e) = self.element_type(t, k, key.span) {
+            return e;
+        }
         let op = "an indexed access type";
         let written = match &object.kind {
             ast::TypeExprKind::Named { path, .. } if path.len() == 1 => Some(path[0].name.clone()),
@@ -273,6 +276,28 @@ impl Ctx<'_> {
         match tys.as_slice() {
             [one] => *one,
             _ => self.union_of(&tys, false, key.span),
+        }
+    }
+
+    /// `T[number]` of an array or a tuple `t` (`(typeof KEYS)[number]`): its element type, the
+    /// union of a tuple's; `T[0]` of an array is the element type too, and its `T["length"]` a number.
+    fn element_type(&mut self, t: TyId, k: TyId, at: Span) -> Option<TyId> {
+        let elems = match self.ty.kind(t) {
+            TyKind::Array(e) => vec![*e],
+            TyKind::Tuple(es) => es.clone(),
+            _ => return None,
+        };
+        let array = matches!(self.ty.kind(t), TyKind::Array(_));
+        match self.lit_value(k) {
+            Some(LitValue::Str(s)) if array && s == "length" => return Some(self.ty.f64),
+            Some(LitValue::Float(..) | LitValue::Int(..)) if array => {}
+            None if k == self.ty.f64 => {}
+            _ => return None,
+        }
+        match elems.as_slice() {
+            [] => Some(self.ty.never),
+            [one] => Some(*one),
+            _ => Some(self.union_of(&elems, false, at)),
         }
     }
 
