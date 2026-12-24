@@ -20,10 +20,16 @@ fn size(n: usize, field: &str, prelude: &str) -> usize {
     f.blocks.iter().map(|b| b.stmts.len() + 1).sum()
 }
 
-/// Asserts that eight fields more cost the same after 8 fields as after 24.
-fn assert_linear(field: &str, prelude: &str) {
+/// Asserts that eight fields more cost the same after 8 fields as after 24, and at most `each`
+/// statements and blocks a field.
+fn assert_linear(field: &str, prelude: &str, each: usize) {
     let s = [8, 16, 24, 32].map(|n| size(n, field, prelude));
     let (first, last) = (s[1] - s[0], s[3] - s[2]);
+    assert!(
+        last <= 8 * each,
+        "{field}: a field costs {} statements and blocks",
+        last / 8
+    );
     assert!(
         last <= first + first / 10,
         "{field}: the code of 8, 16, 24 and 32 fields is {s:?}"
@@ -35,7 +41,7 @@ fn a_literal_of_calls_that_throw_grows_with_its_fields() {
     let may = "const base: any = {};\n\
         function may(at: number, n: number): string {\n\
           if (at === n) { throw new Error(\"step\" + n); }\n  return \"s\" + n;\n}";
-    assert_linear("may(at, #)", may);
+    assert_linear("may(at, #)", may, 20);
 }
 
 #[test]
@@ -43,7 +49,7 @@ fn a_literal_of_reads_through_a_proxy_grows_with_its_fields() {
     let proxy = "const base: any = new Proxy({ f1: \"x\" } as any, {\n\
           get(t: any, k: any, r: any): any { \
           if (k === \"f2\") { throw new Error(\"boom\"); } return Reflect.get(t, k, r); } });";
-    assert_linear("b.f# ?? a.f#", proxy);
+    assert_linear("b.f# ?? a.f#", proxy, 120);
 }
 
 #[test]
