@@ -334,6 +334,13 @@ impl FnCx<'_, '_> {
                 {
                     complete = true;
                     own = false;
+                    // Into `Record<string, number>`: each value converted, a `TypeError` for one
+                    // that is no number.
+                    let values = self.record_args(ty).filter(|a| a.0 == self.cx.ty.str_);
+                    if values.is_some_and(|(_, v)| self.cx.dynamic(v).is_none()) {
+                        self.spread_any_converted((t, ty), e, stmts);
+                        continue;
+                    }
                     match self.spread_any(recv, ty, e) {
                         Some(call) => call,
                         None => continue,

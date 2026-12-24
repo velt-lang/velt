@@ -57,10 +57,15 @@ const DEPTH: u32 = 8;
 impl FnCx<'_, '_> {
     /// Note the function types among the members of `exp`, the target of a conversion of a
     /// dynamic value (module docs): the fields of an object type, the elements of an array or
-    /// tuple, the members of a union or option. `exp` itself is converted here
-    /// (`dynamic_as_fn`).
+    /// tuple, the values of a record, the members of a union or option. `exp` itself is converted
+    /// here (`dynamic_as_fn`), unless it is a type parameter of the program's code, which may be a
+    /// function type where it is instantiated (#5708).
     pub(super) fn note_fn_views(&mut self, exp: TyId, span: Span) {
         self.cx.note_fn_views_in(exp, self.module, span);
+        let t = self.cx.ty.core(exp).unwrap_or(exp);
+        if matches!(self.cx.ty.kind(t), TyKind::Param(_)) && !self.cx.scopes[self.module].is_std {
+            self.cx.fn_views.generic.get_or_insert(self.module);
+        }
     }
 }
 
@@ -122,6 +127,10 @@ impl Ctx<'_> {
                 }
                 TyKind::Array(x) | TyKind::Option(x, _) => vec![x],
                 TyKind::Tuple(xs) => xs,
+                // A record's values (`any as Record<string, F>`).
+                TyKind::Adt(d, args) if self.prelude_adt("Record") == Some(d) => {
+                    args.get(1).copied().into_iter().collect()
+                }
                 TyKind::Adt(d, args) => match &self.info[d.0 as usize] {
                     DefInfo::Adt(a) if a.kind != AdtKind::Class => {
                         // Not a constructor type's (`new () => T`): a class is no function that is
@@ -164,11 +173,18 @@ pub(crate) fn make_dynamic_impls(cx: &mut Ctx) {
 fn make_fn_views(cx: &mut Ctx) {
     if let Some(module) = cx.fn_views.generic.take() {
         let mut keep = |cx: &mut Ctx, t: TyId| {
+            let own = cx.ty.core(t).unwrap_or(t);
             let fns = cx.fn_members(t);
-            fns.into_iter().any(|f| cx.has_type_params(f))
+            matches!(cx.ty.kind(own), TyKind::Param(_))
+                || fns.into_iter().any(|f| cx.has_type_params(f))
         };
         for t in crate::any_iface_sites::instantiated_targets(cx, &mut keep) {
             cx.note_fn_views_in(t, module, Span::DUMMY);
+            // What a type parameter is there.
+            let own = cx.ty.core(t).unwrap_or(t);
+            if matches!(cx.ty.kind(own), TyKind::FnPtr { .. }) {
+                cx.note_fn_view(own, module, Span::DUMMY);
+            }
         }
     }
     while let Some((t, module, span)) = cx.fn_views.pending.pop() {
