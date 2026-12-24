@@ -67,8 +67,9 @@ pub(crate) fn run<'m>(
     let (mut rounds, mut held) = (0, true);
     // The round that takes views of objects found too late, once taken (`late_views_round`).
     let mut late_views = false;
-    // What the check without kept literal types reported, once there is one with them.
+    // What the first check with errors reported, and what the ones after it are to assume.
     let mut before_kept = None;
+    let mut retries = body::kept_literals::retries::Retries::default();
     let generated = 'check: loop {
         loop {
             // A refused demand throws the check away (`Ctx::load_refused`): no more rounds.
@@ -160,23 +161,28 @@ pub(crate) fn run<'m>(
             continue 'check;
         }
         if recovered || cx.diags.iter().any(|d| d.is_error()) {
-            // Checked once more with the literal types some error asks for, whose errors are
-            // reported only when there are none (`crate::body::kept_literals`).
-            if let Some(kept) = crate::body::kept_literals::narrow(&mut cx) {
-                let refused = script_locals::refused(&cx, cx.root);
-                before_kept = Some((std::mem::take(&mut cx.diags), refused));
+            // Checked again with what some error asks for, whose errors are reported only when
+            // the first check had them too (`crate::body::kept_literals`).
+            let next = retries.next(&mut cx);
+            before_kept = Some(match before_kept.take() {
+                Some((before, refused)) => {
+                    let diags = std::mem::take(&mut cx.diags);
+                    (crate::body::kept_literals::reported(before, diags), refused)
+                }
+                None => {
+                    let refused = script_locals::refused(&cx, cx.root);
+                    (std::mem::take(&mut cx.diags), refused)
+                }
+            });
+            if let Some((round, kept)) = next {
                 assumed.borrow_mut().kept_literals = kept;
                 (first, kept_first) = (None, false);
                 let last = rounds == FN_SITE_ROUNDS;
-                (cx, entry) = new_cx("round: kept literals", held, &seeds, last, &views);
+                (cx, entry) = new_cx(round, held, &seeds, last, &views);
                 continue 'check;
             }
-            if let Some((diags, refused)) = before_kept {
-                let diags = crate::body::kept_literals::reported(diags, cx.diags);
-                return Err(Box::new(((None, diags), refused)));
-            }
-            let refused = script_locals::refused(&cx, cx.root);
-            return Err(Box::new(((None, cx.diags), refused)));
+            let (diags, refused) = before_kept.unwrap_or_default();
+            return Err(Box::new(((None, diags), refused)));
         }
         if let Some(out) = generating::stopped(generator) {
             return Err(Box::new(((out, cx.diags), Default::default())));
