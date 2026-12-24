@@ -200,6 +200,24 @@ describe("the publish policy", () => {
     expect(answer).toContain("`native` has no `c`");
   });
 
+  it("takes native code under the host's own roots where it takes no other", async () => {
+    const limits = new RegistryLimits();
+    limits.nativePackages = false;
+    limits.nativeRoots = ["velt"];
+    const r = new TestRegistry(limits);
+    const native = `native: { c: { x: { sources: ["native/a.c"] } } }`;
+    for (const name of ["velt/db/sqlite", "velt-db/sqlite", "acme/velt"]) {
+      const files = [
+        file("native/a.c", "int a(void) { return 1; }\n"),
+        ...packageFiles(name, "1.0.0", native),
+      ];
+      const sum = contentChecksum(files);
+      expect((await r.upload(name, "1.0.0", packArchive(files), sum)).status).toBe(
+        name == "velt/db/sqlite" ? 201 : 400,
+      );
+    }
+  });
+
   it("takes a package with native code only where the host accepts them", async () => {
     const upload = async (native: string, files: string[], accepts: bool): Promise<string> => {
       const limits = new RegistryLimits();

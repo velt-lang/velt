@@ -2,9 +2,11 @@
 //! pattern matching of generic signatures against concrete types (type-argument inference).
 
 mod any_twins;
+#[cfg(test)]
+mod mentions_tests;
 
 use crate::array_rest::ArrayRest;
-use crate::hir::{FloatTy, IntTy, Nothing, TyId, TyKind, TyTable};
+use crate::hir::{FloatTy, IntTy, Mentions, Nothing, TyId, TyKind, TyTable};
 use crate::type_walk::Walked;
 
 #[derive(Clone)]
@@ -201,7 +203,7 @@ impl Types {
         if let Some(&r) = self.readonly_arrays.get(&t) {
             return r;
         }
-        let r = self.table.twin(TyKind::Array(t));
+        let r = self.table.plain_twin(TyKind::Array(t));
         self.readonly_arrays.insert(t, r);
         self.readonly_elems.insert(r, t);
         r
@@ -233,7 +235,7 @@ impl Types {
             return v;
         }
         let k = self.kind(plain).clone();
-        let v = self.table.twin(k);
+        let v = self.table.plain_twin(k);
         self.void_unions.insert(plain, v);
         self.void_plains.insert(v, plain);
         v
@@ -438,6 +440,9 @@ impl Types {
 
     /// Does `t` mention `Error` anywhere (an unknown / failed part)?
     pub fn has_error(&self, t: TyId) -> bool {
+        if !self.table.may_mention(t, Mentions::ERROR) {
+            return false;
+        }
         let mut found = false;
         self.visit(t, &mut |k| found |= matches!(k, TyKind::Error));
         found
@@ -461,7 +466,7 @@ impl Types {
 
     /// Replace `Param(i)` by `args[i]` (params beyond `args` are kept).
     pub fn subst(&mut self, t: TyId, args: &[TyId]) -> TyId {
-        if args.is_empty() {
+        if args.is_empty() || !self.table.may_mention(t, Mentions::PARAM) {
             return t;
         }
         self.map(t, &mut |k| match k {
@@ -473,6 +478,9 @@ impl Types {
     /// Like [`Types::subst`] with partially known args; unknown ones become `Error`
     /// ("no constraint" when used as an expected type).
     pub fn subst_known(&mut self, t: TyId, slots: &[Option<TyId>]) -> TyId {
+        if !self.table.may_mention(t, Mentions::PARAM) {
+            return t;
+        }
         let error = self.error;
         self.map(t, &mut |k| match k {
             TyKind::Param(i) => slots.get(*i as usize).map(|s| s.unwrap_or(error)),
@@ -684,7 +692,9 @@ pub(crate) fn map_children(k: &TyKind, f: &mut dyn FnMut(TyId) -> TyId) -> TyKin
 
 /// The generic parameters `t` mentions, in order of first occurrence (appended to `out`).
 pub(crate) fn collect_params(ty: &Types, t: TyId, out: &mut Vec<u32>) {
-    collect_params_in(ty, t, out, &mut Walked::default());
+    if ty.table.may_mention(t, Mentions::PARAM) {
+        collect_params_in(ty, t, out, &mut Walked::default());
+    }
 }
 
 fn collect_params_in(ty: &Types, t: TyId, out: &mut Vec<u32>, walked: &mut Walked<()>) {
