@@ -97,6 +97,17 @@ pub(super) fn box_captures(cx: &mut Ctx, captures: FxHashMap<DefId, FxHashSet<Lo
     }
 }
 
+/// Mark captures (`Capture::inner`, by closure) as `Capture::counted`.
+pub(super) fn count_captures(cx: &mut Ctx, captures: &FxHashMap<DefId, FxHashSet<LocalId>>) {
+    for (d, ls) in captures {
+        if let Some(Def::Fn(f)) = &mut cx.defs[d.0 as usize] {
+            for c in f.captures.iter_mut().filter(|c| ls.contains(&c.inner)) {
+                c.counted = true;
+            }
+        }
+    }
+}
+
 /// The headline of the error for a variable that a closure created inside another closure
 /// assigns and that cannot live in a cell, after the variable's name.
 pub(crate) const NESTED_ASSIGN: &str =

@@ -1,0 +1,44 @@
+// `faultOf` says which index was outside, from the five numbers that a checked text leaves in
+// `velt_faults`. There is no regular expression here: std's `RegExp` is only in a program that has one.
+import { gpu, gpuCode } from "velt/gpu";
+
+const WEIGHTS: readonly f32[] = [0.25, 0.5, 0.25];
+
+@gpu
+function blur(from: readonly f32[], order: readonly i32[], to: f32[]): void {
+  for (let i = 0; i < to.length; i++) {
+    const own: f32[] = [0, 0, 0, 0];
+    let sum: f32 = 0;
+    for (let k: i32 = 0; k < 3; k++) {
+      sum += from[order[i] + k - 1] *
+        WEIGHTS[k];
+      own[k] = sum;
+    }
+    to[i] = own[order[0]];
+  }
+}
+
+const code = gpuCode(blur, "wgsl", { checked: true });
+console.log(code.faultOf([0, 0, 0, 0, 0]));
+
+/** Without the folder, which is where the test runs. */
+function told(numbers: u32[]): void {
+  const fault = code.faultOf(numbers);
+  const file = fault?.file.replaceAll("\\", "/").split("/").at(-1);
+  console.log(fault?.array, fault?.index, fault?.length, file, fault?.line);
+}
+
+/** The first number of each call of `velt_at`: the function it stands in. */
+const calls = code.text.split("velt_at(").slice(2);
+const item = Number.parseInt(calls[0].split("u")[0]) as u32;
+for (let check: u32 = 0; check < (calls.length as u32); check++) {
+  told([1, item, check, 0xffffffff, 4]);
+}
+console.log(code.faultOf([1, item + 1, 0, 9, 4]));
+// What a run of eight on a software device left, for an `order` with a -7 at 5.
+told([1, 793061837, 0, 4294967288, 8]);
+try {
+  code.faultOf([1]);
+} catch (e) {
+  console.log(e);
+}

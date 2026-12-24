@@ -42,7 +42,7 @@ export function finishRun(task: usize, n: usize, lent: usize): void {
       if (wk.taskOf(w) === task) {
         // Its awaiter is the task's root or another promise it drives: its reaction is queued
         // now, as Node queues a promise's reactions when it settles, and that entry is its step.
-        micro.enqueueReaction(task, w);
+        aw.reactsAt(n, micro.enqueueReaction(task, w));
       } else {
         m.wakeOwned(w);
       }

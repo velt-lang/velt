@@ -229,7 +229,6 @@ function body(req: InstanceRequest, out: Output, hook: bool): void {
     k == "boolean" ||
     k == "literal" ||
     k == "enum" ||
-    k == "void" ||
     k == "never" ||
     unwritten(t) ||
     k == "opaque" ||

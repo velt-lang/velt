@@ -22,10 +22,7 @@ pub(super) fn note_boxed(cx: &mut Ctx, into_any: &[(TyId, TyId)]) {
             continue;
         }
         // A value of a type parameter may be any such literal the program makes ([`generic`]).
-        let mut generic = false;
-        cx.ty
-            .visit(t, &mut |k| generic |= matches!(k, TyKind::Param(_)));
-        cx.lazy.literal_generic_box |= generic;
+        cx.lazy.literal_generic_box |= cx.ty.mentions_param(t);
         let mut names = vec![];
         literal_this_methods(cx, t, &mut FxHashSet::default(), &mut names);
         cx.lazy.literal_this_names.extend(names);

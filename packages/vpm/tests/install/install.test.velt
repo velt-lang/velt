@@ -277,20 +277,22 @@ describe("an index", () => {
     const lock = lockText(w);
     const path = join(w.loc.registry, "lib/index.json");
     const index = readFileSync(path);
-    const now = index.replace(
-      /"dependencies": \{[^}]*\}/,
-      `"dependencies": { "../other/escape": "^0.1" }`,
-    );
-    expect(now == index).toBe(false);
-    writeFileSync(path, now);
     uncache(w, "lib-0.1.0");
-    for (const options of [PLAIN, UPDATE]) {
-      expect(await w.error(options)).toBe(
-        `the registry \`${w.loc.registry}\` lists a dependency \`../other/escape\` for \`lib\` 0.1.0, which is not a valid package name; nothing was installed, report this to the registry's operators`,
+    for (const name of ["../other/escape", "@s/x"]) {
+      const now = index.replace(
+        /"dependencies": \{[^}]*\}/,
+        `"dependencies": { "${name}": "^0.1" }`,
       );
-      expect(existsSync(join(w.root, "home/other/escape-0.1.0"))).toBe(false);
-      expect(existsSync(join(w.loc.cache, "lib-0.1.0"))).toBe(false);
-      expect(lockText(w)).toBe(lock);
+      expect(now == index).toBe(false);
+      writeFileSync(path, now);
+      for (const options of [PLAIN, UPDATE]) {
+        expect(await w.error(options)).toBe(
+          `the registry \`${w.loc.registry}\` lists a dependency \`${name}\` for \`lib\` 0.1.0, which is not a valid package name; nothing was installed, report this to the registry's operators`,
+        );
+        expect(existsSync(join(w.root, "home/other/escape-0.1.0"))).toBe(false);
+        expect(existsSync(join(w.loc.cache, "lib-0.1.0"))).toBe(false);
+        expect(lockText(w)).toBe(lock);
+      }
     }
   });
 });

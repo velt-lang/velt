@@ -160,6 +160,8 @@ export const imports: Imports = {
     wasm: "./lang/hooks/cycles_owner_none.velt",
     default: "./lang/hooks/cycles_owner_sched.velt",
   },
+  /** The cycle collector as velt/mem `cycles` steers it: a JS host's programs have none. */
+  "#collector": { js: "./mem/collector_none.velt", default: "./mem/collector.velt" },
   "#stdout-os": {
     win32: "./lang/hooks/out_win32.velt",
     wasi: "./lang/hooks/out_wasi.velt",
