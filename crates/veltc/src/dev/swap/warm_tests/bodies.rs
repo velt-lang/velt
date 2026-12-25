@@ -321,3 +321,22 @@ function main() { console.log(f(), g()); }
     refused(&edit(src, "n = 1;", "n = 7;"), "a type declared");
     refused(&edit(src, "n = 5;", "n = 7;"), "a type declared");
 }
+
+/// What the first check kept by an expression's place is not read for what is there now: a `let`
+/// takes the wide type of a literal, and not of a constant of a literal type in the same place.
+#[test]
+fn an_edit_putting_another_value_in_the_place_of_a_literal_refuses() {
+    let src = "const K: 5 = 5;
+function f(): number {
+  const a = 5;
+  let x = a;
+  x = 7;
+  return x;
+}
+function main() { console.log(f(), K); }
+";
+    refused(
+        &edit(src, "const a = 5;", "const a = K;"),
+        "it reports something",
+    );
+}
