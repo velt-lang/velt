@@ -93,6 +93,10 @@ fn vir_with(name: &str, src: &str, set: &[(&str, &str)]) -> String {
     cmd.args(["build", "main.velt", "--emit", "vir"])
         .current_dir(dir.path());
     (cmd.env_remove("VELT_NO_OBJECT_VIEWS")).env_remove("VELT_VIEWS_ROUND");
+    // Unset, a program is built whole; any value builds it by units.
+    if set.iter().any(|v| v.0 == "VELT_VIEWS_ROUND") {
+        cmd.env_remove("VELT_UNITS");
+    }
     cmd.envs(set.iter().copied());
     let out = cmd.output().unwrap();
     assert!(
@@ -120,17 +124,17 @@ fn views_known_early_make_the_same_program() {
         let src = std::fs::read_to_string(golden).unwrap();
         // By units only the last one: std's unit is made anew each time.
         let last = name == "object_view_adds_field_proxy";
-        for units in ["0", "2"].into_iter().take(1 + usize::from(last)) {
+        let by_units = last.then_some(Some(("VELT_UNITS", "2")));
+        for units in [None].into_iter().chain(by_units) {
             let vir = |round: &str| {
-                vir_with(
-                    name,
-                    &src,
-                    &[("VELT_UNITS", units), ("VELT_VIEWS_ROUND", round)],
-                )
+                let set: Vec<_> = (units.into_iter())
+                    .chain([("VELT_VIEWS_ROUND", round)])
+                    .collect();
+                vir_with(name, &src, &set)
             };
             assert!(
                 vir("0") == vir("1"),
-                "{name}, units {units}: another program with views known early"
+                "{name}, {units:?}: another program with views known early"
             );
         }
     }
