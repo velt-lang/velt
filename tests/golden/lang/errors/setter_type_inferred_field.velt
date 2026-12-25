@@ -1,0 +1,29 @@
+// A setter without a type has that of the field its getter returns, inferred here (#6588).
+function two(): number {
+  return 2;
+}
+
+class C {
+  x = two();
+  #y = [two()];
+
+  get v() {
+    return this.x;
+  }
+
+  set v(n) {
+    this.x = n;
+  }
+
+  get w() {
+    return this.#y;
+  }
+
+  set w(n) {
+    this.#y = n;
+  }
+}
+const c = new C();
+c.v = "text";
+c.w = ["text"];
+type Hidden = C["#y"];

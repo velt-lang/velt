@@ -167,7 +167,7 @@ impl Ctx<'_> {
         }
         if let TyKind::Adt(d, _) = *self.ty.kind(t) {
             let private = |f: &FieldInfo| f.name == name && f.private_to.is_some();
-            if self.adt(d)?.fields.iter().any(private) {
+            if self.adt(d)?.fields.iter().any(private) || self.protected_field(d, name).is_some() {
                 return None;
             }
         }

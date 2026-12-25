@@ -1,3 +1,4 @@
+// check: no leaks
 // A proxy typed as an interface or object type answers `Object.keys`, `Object.hasOwn`,
 // `hasOwnProperty.call` and `in` with its traps, as in Node.
 interface Props {
@@ -48,4 +49,3 @@ show("shape in a", log, "a" in t);
 show("plain keys", log, Object.keys(raw));
 show("plain hasOwn b", log, Object.hasOwn(raw, "b"));
 show("plain in a", log, "a" in raw);
-// check: no leaks

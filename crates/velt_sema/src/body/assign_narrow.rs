@@ -60,7 +60,14 @@ impl FnCx<'_, '_> {
             H::Local(l, _) => Some(l),
             // A module variable: the members of the value, also of a union that is never null.
             H::Global(_) => self.switched_global(target),
-            _ if copy || never || matches!(v.kind, H::WrapSome(_)) => self.field_token(target),
+            // `s.v = c ? f() : g()`: each branch converted to the option on its own.
+            _ if copy
+                || never
+                || matches!(v.kind, H::WrapSome(_))
+                || (self.cx.ty.opt_payload(v.ty).is_some() && self.branches_present(v)) =>
+            {
+                self.field_token(target)
+            }
             _ => None,
         };
         let Some(t) = token else {

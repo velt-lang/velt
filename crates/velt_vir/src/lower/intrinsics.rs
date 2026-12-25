@@ -186,7 +186,9 @@ impl FnLower<'_, '_> {
                 }
                 match self.presence_place(f, &p) {
                     Some(fp) => Operand::Copy(fp),
-                    None => ice("`FieldPresent` of a field without a presence flag"),
+                    // Asked of a spread's source of a type no proxy or view is of, which sema
+                    // can't tell (`source_gives`): a field its type requires is there.
+                    None => Self::ctrue(),
                 }
             }
             (I::PrintErr, _) => self.print(2, args),
@@ -521,6 +523,9 @@ impl FnLower<'_, '_> {
             (I::AnySymbolField, [a, name]) => self.any_symbol_field(a, name),
             (I::AnyRecordSymbols, [a, like]) => self.any_record_symbols(a, like),
             (I::AnyProxyTarget, [a]) => self.any_proxy_target(a),
+            (I::AnyAccessor | I::AnyHasAccessor, [x, key, setter]) => {
+                self.any_accessor((x, key, setter), ty)
+            }
             (I::AnyZeroSign, [a]) => self.any_zero_sign(a),
             (I::NativeThreads, [library]) => self.native_threads(library, ty),
             (I::NoteStdUse, [name]) => {
@@ -676,6 +681,7 @@ impl FnLower<'_, '_> {
                 I::Spawn
                 | I::SpawnHandled
                 | I::PromiseLazy
+                | I::PromisesHandled
                 | I::Sleep
                 | I::YieldNow
                 | I::PromiseAll

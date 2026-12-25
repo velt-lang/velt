@@ -73,7 +73,7 @@ impl World {
             "target": TARGET,
             "registry": text(&self.loc.registry),
             "cache": text(&self.loc.cache),
-            "fromSource": false,
+            "fromSource": "",
             "locked": true,
             "workspace": null,
             "members": [],
@@ -164,7 +164,7 @@ fn another_environment_ends_a_record() {
         ("target", json!("aarch64-apple-darwin")),
         ("registry", json!("https://registry.example")),
         ("cache", json!("/elsewhere/cache")),
-        ("fromSource", json!(true)),
+        ("fromSource", json!("1")),
         ("workspace", json!("/elsewhere")),
         ("packages", json!(7)),
     ] {

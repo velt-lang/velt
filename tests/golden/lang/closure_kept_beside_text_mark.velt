@@ -1,0 +1,42 @@
+// A text or a number taken as a type parameter holds no closure, whatever the parameter is: the
+// closures the program keeps in fields stay told apart from the one that goes to another task.
+import { channel } from "velt/sync";
+
+type Options = { shown?: () => void };
+type Sent = { done: () => void };
+
+class Marks<K> {
+  list: K[] = [];
+
+  /** Adds a mark that is no key, whatever `K` is. */
+  mark(): number {
+    this.list.push("gone" as K);
+    return this.list.length;
+  }
+}
+
+class Keys<T> {
+  marks: Marks<T> = new Marks<T>();
+
+  drop(): number {
+    return this.marks.mark();
+  }
+}
+
+async function main(): Promise<void> {
+  let n = 0;
+  const kept: Options = {
+    shown: () => {
+      n += 1;
+    },
+  };
+  const ch = channel<Sent>(1);
+  await ch.send({ done: () => console.log("done") });
+  const got = await ch.receive();
+  got?.done();
+  kept.shown?.();
+  const keys = new Keys<string>();
+  console.log(keys.drop(), keys.drop(), n);
+}
+
+await main();

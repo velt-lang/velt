@@ -1,0 +1,78 @@
+// check: no leaks
+// The `TypeError` of a write the viewed object can't take (record_view_refused_caught.velt),
+// through records whose values are no `any`: a caller's `catch` takes it wherever the program
+// makes the view, also after the function that writes, by a generic function or in a field.
+class Named extends Error {
+  code: number;
+  constructor(code: number, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+function put(r: Record<string, number>, k: string, v: number): void {
+  const held = [k, k + "!"];
+  if (k === "") {
+    throw new Named(400, "empty");
+  }
+  r[k] = v;
+  console.log("put", held.length);
+}
+
+function drop(r: Record<string, string>, k: string): void {
+  delete r[k];
+}
+
+function merge(r: Record<string, string>, from: Record<string, string>): void {
+  Object.assign(r, from);
+}
+
+function tried(what: string, f: () => void): void {
+  try {
+    f();
+    console.log(what, "done");
+  } catch (e) {
+    console.log(what, e instanceof TypeError, (e as Error).message);
+  }
+}
+
+// Records of the program's own take every write.
+const own: Record<string, number> = {};
+tried("own", () => put(own, "a", 1));
+tried("own, empty", () => put(own, "", 1));
+try {
+  own["b"] = 2;
+  delete own["a"];
+} catch (e) {
+  console.log("not reached");
+}
+console.log(JSON.stringify(own));
+
+const o: any = { a: 1, b: 2 };
+const view = o as Record<string, number>;
+tried("fits", () => put(view, "a", 5));
+tried("new key", () => put(view, "c", 5));
+console.log(o.a, o.b);
+
+function as<T>(v: any): T {
+  return v as T;
+}
+
+const names: any = { x: "1", y: "2" };
+const byName = as<Record<string, string>>(names);
+tried("delete", () => drop(byName, "x"));
+tried("assign", () => merge(byName, { y: "3", z: "4" }));
+console.log(names.x, names.y);
+
+interface Product {
+  name: string;
+  tags: Record<string, string>;
+}
+
+const p: any = { name: "p", tags: { color: "red" } };
+const product = p as Product;
+tried("field", () => {
+  product.tags["size"] = "L";
+});
+product.tags["color"] = "blue";
+console.log(p.tags.color, product.tags["color"]);

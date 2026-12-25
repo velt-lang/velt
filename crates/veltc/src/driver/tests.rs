@@ -152,6 +152,31 @@ fn timings_show_each_recording_of_a_stage_its_own_memory() {
     assert_eq!(ends, want, "{text}");
 }
 
+/// A reload of `velt dev` counts from its own start: not the CPU time and the checks of the
+/// versions the process built before it.
+#[test]
+fn timings_of_a_reload_leave_out_what_came_before() {
+    let mut sess = Session::new();
+    sess.before = memory::Before {
+        cpu: Duration::from_millis(1000),
+        rounds: velt_sema::check_rounds(),
+    };
+    sess.std_files = vec![sess.sm.add("std/a.velt", "one\n")];
+    sess.timings.push(("sema", Duration::ZERO));
+    let end = memory::Reading {
+        rss: 1 << 20,
+        peak: 1 << 20,
+        cpu: Some(Duration::from_millis(1025)),
+    };
+    sess.memory = vec![("sema", end)];
+    let text = sess.render_timings();
+    assert_eq!(
+        text.matches("cpu 25 ms").count(),
+        2,
+        "sema and the total: {text}"
+    );
+}
+
 /// A stage's CPU time is what the process used from the end of the stage before to its own end;
 /// the total's, all it used.
 #[test]

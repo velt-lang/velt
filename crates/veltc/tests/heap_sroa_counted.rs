@@ -115,6 +115,41 @@ function main() {
 }
 "#;
 
+/// A counted class whose object refers to itself for a while, and which the cycle collector doesn't
+/// track, as its objects are a weak map's keys. (An object of a tracked class may join the
+/// collector's set when a release leaves it shared, so it stays on the heap.)
+const CYCLIC: &str = r#"class Cell {
+  v: number = 1;
+  next: Cell | null = null;
+}
+
+const seen = new WeakMap<Cell, number>();
+
+function keyed(n: number): number {
+  const c = new Cell();
+  c.v = n;
+  seen.set(c, n);
+  return (seen.get(c) ?? 0) + c.v;
+}
+
+function cyclic(n: number): number {
+  const c = new Cell();
+  c.v = n;
+  c.next = c;
+  const r = c.next!.v;
+  c.next = null;
+  return r;
+}
+
+function main() {
+  let s = 0;
+  for (let i = 0; i < 10; i++) {
+    s += keyed(i) + cyclic(i);
+  }
+  console.log(s);
+}
+"#;
+
 fn std_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std")
 }
@@ -185,16 +220,15 @@ fn an_object_a_weak_ref_holds_stays_on_the_heap() {
     let (out, err) = velt(WEAK, &["run", "--release"]);
     assert_eq!(out, "135\n", "{err}");
     let (made, _) = blocks(&err);
-    // `weakly`'s ten cells, and `cyclic`'s plain objects: behind the checking
-    // allocator a block is a call that stays (rt_abi.md "Memory"). Without it they are in locals
-    // (`cyclic_objects_are_not_allocated`).
+    // `weakly`'s ten cells, and `cyclic`'s: behind the checking allocator a block is a call that
+    // stays (rt_abi.md "Memory").
     assert_eq!(made, 20, "{err}");
     let (all, freed) = balance(&err);
     assert_eq!(all, freed, "{err}");
 }
 
 /// `cyclic`'s plain objects stay in locals, as before #1718, where nothing but the program's own
-/// code sees the allocation: `velt_main` (with `weakly` and `cyclic` inlined) allocates `weakly`'s
+/// code sees the allocation: `velt_main` (with `keyed` and `cyclic` inlined) allocates `keyed`'s
 /// cell only. Read from the optimized IR of a JS host's module, which never has std's checking
 /// allocator, whose call LLVM keeps.
 #[test]
@@ -205,7 +239,7 @@ fn cyclic_objects_are_not_allocated() {
     };
     let target = "wasm32-unknown-unknown";
     let (ir, err) = velt(
-        WEAK,
+        CYCLIC,
         &["build", "--release", "--emit", "llvm", "--target", target],
     );
     assert!(ir.contains("define "), "{err}");
