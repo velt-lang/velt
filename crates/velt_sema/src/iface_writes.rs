@@ -12,6 +12,8 @@
 //! Every implementation records how it stores each field ([`SetterSrc`]) when it is created;
 //! the setter methods are synthesized only once the interface is written through.
 
+mod through_upcasts;
+
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use velt_common::{Diagnostic, Span};
@@ -105,6 +107,17 @@ pub(crate) enum SetterSrc {
     Adapter {
         parts: Box<crate::body::expr::iface_adapt_slots::AdapterParts>,
         field: usize,
+    },
+    /// Field `name` (declared at `at`, of type `ty`) of a `Partial`, stored as the member of that
+    /// name of the interface `via.0`, which implementation `via.1` is of
+    /// (`crate::synth_ifaces::partial`): `undefined` stops with a `TypeError`.
+    Through {
+        d: DefId,
+        self_ty: TyId,
+        name: String,
+        at: Span,
+        ty: TyId,
+        via: (TyId, u32),
     },
     /// An object literal (at `span`) with a getter and no setter for field `name`.
     Missing { span: Span, name: String },
@@ -231,7 +244,11 @@ impl Ctx<'_> {
                 // A field read as a copy (`object_assigns.rs`): the copy-write check reports it.
                 Some(SetterSrc::Method { def, .. })
                     if self.object_impls.assign_setters.contains(def) => {}
-                Some(SetterSrc::Method { d, name, .. } | SetterSrc::GetterOnly { d, name, .. }) => {
+                Some(
+                    SetterSrc::Method { d, name, .. }
+                    | SetterSrc::GetterOnly { d, name, .. }
+                    | SetterSrc::Through { d, name, .. },
+                ) => {
                     let at = self.adt(*d).map_or(Span::DUMMY, |a| a.span);
                     found.push((at, name.clone(), Some(*d)));
                 }
@@ -443,84 +460,6 @@ impl Ctx<'_> {
         self.iface_writes.fields.contains_key(&(iface, field))
     }
 
-    /// Once every body is checked, for the interface conversions `pairs` (`a` to `b`,
-    /// `crate::synth_ifaces`): a field of `b` written through it (or a part of one) is written
-    /// through `a` too, whose implementations then give `b`'s setters. A field `a` gives with
-    /// a getter (`get k()`) can only be written whole, through its setter: a part of it
-    /// changed through `b` is an error, as for a class's accessor.
-    pub(crate) fn writes_through_upcasts(&mut self, pairs: &[(DefId, DefId)]) {
-        // Each is tried once: one that cannot be written through is reported once.
-        let mut tried: FxHashSet<DefId> = FxHashSet::default();
-        let mut parts: FxHashSet<(DefId, usize)> = FxHashSet::default();
-        let mut reported: FxHashSet<(DefId, usize)> = FxHashSet::default();
-        loop {
-            let mut changed = false;
-            for &(a, b) in pairs {
-                let Some(&span) = self.iface_writes.written.get(&b) else {
-                    continue;
-                };
-                let mut fields: Vec<(usize, Span)> = (self.iface_writes.fields.iter())
-                    .filter(|((i, _), _)| *i == b)
-                    .map(|(&(_, k), &at)| (k, at))
-                    .collect();
-                fields.sort_unstable_by_key(|f| f.0);
-                for (k, at) in fields {
-                    let part = self.iface_writes.parts.contains_key(&(b, k));
-                    let name = self
-                        .iface(b)
-                        .map_or(String::new(), |i| i.fields[k].name.clone());
-                    let ours =
-                        (self.iface(a)).and_then(|i| i.fields.iter().position(|f| f.name == name));
-                    match ours {
-                        Some(g) if part && parts.insert((a, g)) => {
-                            changed = true;
-                            self.mark_part_written(a, g, at);
-                        }
-                        Some(g) if !self.field_written(a, g) => {
-                            changed = true;
-                            self.note_field_written(a, g, at);
-                        }
-                        Some(_) => {}
-                        None if part => {
-                            let iname = self.iface_name(b);
-                            self.error(
-                                Diagnostic::error(
-                                    format!("a part of `{name}` is changed through `{iname}`, whose value gives `{name}` with a getter, which is not supported yet (#350)"),
-                                    at,
-                                )
-                                .with_note("Node changes the object the getter returns in place and never calls a setter; Velt reads a copy here and would have to write it back through a setter"),
-                            );
-                            self.iface_writes.parts.remove(&(b, k));
-                        }
-                        None => {
-                            let set = format!("set {name}");
-                            let setter = self
-                                .iface(a)
-                                .is_some_and(|i| i.methods.iter().any(|m| m.name == set));
-                            let readonly = self.iface(b).is_some_and(|i| i.fields[k].readonly);
-                            if !setter && !readonly && reported.insert((a, k)) {
-                                let iname = self.iface_name(b);
-                                self.error(
-                                    Diagnostic::error(
-                                        format!("`{name}` is written through `{iname}`, whose value gives `{name}` with a getter and no setter"),
-                                        at,
-                                    )
-                                    .with_note(format!("Node throws a `TypeError` here; add `set {name}(v)` to the object literal")),
-                                );
-                            }
-                        }
-                    }
-                }
-                if !self.iface_written(a) && tried.insert(a) && self.mark_iface_written(a, span) {
-                    changed = true;
-                }
-            }
-            if !changed {
-                return;
-            }
-        }
-    }
-
     /// Field `field` of `iface` (or a part of it) is written through the interface.
     pub(crate) fn note_field_written(&mut self, iface: DefId, field: usize, span: Span) {
         self.iface_writes
@@ -642,7 +581,9 @@ impl Ctx<'_> {
                 // A part of the field is written: it can't take that (reported from the writes
                 // left once every body is checked, `report_part_refusals`).
                 // Of an intersection's part, each write is checked (`crate::part_access`).
-                SetterSrc::Method { .. } | SetterSrc::GetterOnly { .. }
+                SetterSrc::Method { .. }
+                | SetterSrc::GetterOnly { .. }
+                | SetterSrc::Through { .. }
                     if self.iface_writes.parts.contains_key(&(iface, k))
                         && !self.part_ifaces.holds(iface) =>
                 {
@@ -681,6 +622,20 @@ impl Ctx<'_> {
                     ty,
                 } => defs.push(crate::collect::getters::getter_only_setter(
                     self, d, self_ty, &name, ty,
+                )),
+                SetterSrc::Through {
+                    d,
+                    self_ty,
+                    name,
+                    at,
+                    ty,
+                    via,
+                } => defs.push(crate::collect::optional_members::setter_through(
+                    self,
+                    (d, self_ty),
+                    (&name, at),
+                    ty,
+                    via,
                 )),
                 // It can't take a write: reported once a write through the interface is left
                 // (`report_setterless`).
@@ -788,5 +743,6 @@ crate::units::codec::enums! {
         4 => Adapter { parts, field },
         5 => Missing { span, name },
         6 => Unwritable { span, name, d, self_ty, ty },
+        7 => Through { d, self_ty, name, at, ty, via },
     }
 }
