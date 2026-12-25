@@ -3,11 +3,9 @@
 
 use velt_common::Span;
 
-use crate::hir::LocalId;
-
 use super::super::touched::{Into, ELEMENT};
 use super::super::Whose;
-use super::{meet, Access, Ask, Flow, Node, Walk, START};
+use super::{meet, Access, Ask, Flow, Loop, Node, Walk, START};
 
 /// A change of a part of a value.
 pub(in super::super) struct Later {
@@ -15,8 +13,12 @@ pub(in super::super) struct Later {
     pub fields: Vec<String>,
     /// By a library's method, which changes the array or `Map` at `fields` itself.
     pub method: bool,
+    /// Of one by a method: it changes how many elements the array has.
+    pub length: bool,
     /// It only adds to what is there.
     adds: bool,
+    /// It may give the part the value it has.
+    pub same: bool,
     pub span: Span,
 }
 
@@ -25,7 +27,7 @@ impl Flow {
     pub fn changes_of(
         &self,
         v: Whose,
-        ask: &mut dyn FnMut(Into) -> Vec<Vec<String>>,
+        ask: &mut dyn FnMut(Into) -> Vec<(Vec<String>, bool)>,
     ) -> Vec<Later> {
         let mut out = vec![];
         for (w, a, adds) in &self.stores {
@@ -35,7 +37,9 @@ impl Flow {
                     at,
                     fields,
                     method,
+                    length: self.lengths.contains(&span),
                     adds: *adds,
+                    same: self.same.contains(&span),
                     span,
                 });
             }
@@ -45,12 +49,14 @@ impl Flow {
                 let (Some(into), Some(p)) = (a.into, self.from(v, *w, &a.fields)) else {
                     continue;
                 };
-                for more in ask(into) {
+                for (more, same) in ask(into) {
                     out.push(Later {
                         at: a.at,
                         fields: p.iter().cloned().chain(more).collect(),
                         method: false,
+                        length: false,
                         adds: false,
+                        same,
                         span: a.span,
                     });
                 }
@@ -125,14 +131,30 @@ impl Flow {
     }
 
     /// Is `fields` of `v` asked in the condition of a loop that waits in each turn
-    /// (`while (!st.stop) { await …; }`), and never set by the body?
+    /// (`while (!st.stop) { await …; }`), which nothing else ends, and never set by the body?
     pub fn polls(&self, v: Whose, fields: &[String], ask: Ask) -> bool {
         self.reads_in(v, fields, ask, |f, r| {
             f.loops.iter().any(|l| {
                 let waits = f.awaits.iter().any(|a| l.has(a.0));
-                waits && l.from <= r && r <= l.body.0 && f.runs(r)
+                let asked = |n: Node| l.from <= n && n <= l.body.0;
+                waits && asked(r) && f.runs(r) && !f.ends_else(l, r, &asked)
             })
         })
+    }
+
+    /// May loop `l` end by something else than what its condition reads at `r`: a `break`, a
+    /// `return`, or another part of the condition (`!st.stop && i < 3`)?
+    fn ends_else(&self, l: &Loop, r: Node, asked: &dyn Fn(Node) -> bool) -> bool {
+        let test = l.body.0;
+        // The node behind the loop is among its own.
+        let behind = |m: Node| l.exit.is_some_and(|x| x.1 == m);
+        let out = |m: Node| !l.has(m) || behind(m);
+        let left =
+            (l.from..l.to).any(|n| n != test && !behind(n) && self.next[n].iter().any(|&m| out(m)));
+        let reads = self.reads.values().flatten();
+        let own = reads.clone().find(|a| a.at == r).map(|a| a.span);
+        left || reads.map(|a| a.at).any(|n| n != r && asked(n))
+            || (self.calls.iter()).any(|(s, c)| asked(c.at) && Some(*s) != own)
     }
 
     fn reads_in(
@@ -151,48 +173,14 @@ impl Flow {
         })
     }
 
-    /// Is a part of what `v` had at `fields` certain to be read after the change `c`?
-    pub fn used_after(&self, v: Whose, fields: &[String], c: &Later, ask: Ask) -> bool {
-        let seen = self.reached(c.at, &[]);
-        let written: Vec<Node> = (self.writes.get(&v).into_iter().flatten())
-            .filter(|(w, _)| w.sets(fields))
-            .map(|(w, _)| w.at)
-            .collect();
-        (self.reads.get(&v).into_iter().flatten()).any(|r| {
-            r.meets(fields)
-                && seen[r.at]
-                && r.touch(&[], ask).reads
-                && self.certain(c.at, r.at, &written, &[])
-        })
-    }
-
-    /// May one of the calls at `at`, or a call it isn't known what it does with `v`, come after the
-    /// change `c`, in a later turn of a loop too?
-    pub fn may_call_after(&self, v: Whose, c: &Later, at: &[Span]) -> bool {
-        let seen = self.reached(c.at, &[]);
-        let calls = at.iter().filter_map(|s| self.calls.get(s));
-        let unknown = self.unknown.get(&v).into_iter().flatten();
-        calls
-            .map(|x| x.at)
-            .chain(unknown.map(|u| u.at))
-            .any(|n| seen[n])
-    }
-
-    /// Is `l` the name of a part of another value?
-    pub fn is_part(&self, l: LocalId) -> bool {
-        self.parts.contains_key(&l)
-    }
-
-    /// Does the body read `fields` of `v`, itself or by what it gives it to?
-    pub fn reads_part(&self, v: Whose, fields: &[String], ask: Ask) -> bool {
-        (self.reads.get(&v).into_iter().flatten())
-            .any(|r| r.meets(fields) && r.touch(fields, ask).reads)
-    }
-
     /// Is `v`, which the body only changes and reads fields of, read nowhere after the changes `all`,
-    /// and by no other name?
+    /// and by no other name? A change whose own result the body goes on with is one it works with
+    /// (`const last = q.pop()`).
     pub fn unread_after(&self, v: Whose, all: &[Later]) -> bool {
         if self.parts.values().any(|(w, _)| *w == v) || self.unknown.contains_key(&v) {
+            return false;
+        }
+        if !all.iter().all(|c| self.dropped.contains(&c.span)) {
             return false;
         }
         (self.reads.get(&v).into_iter().flatten()).all(|r| {

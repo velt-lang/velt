@@ -1,19 +1,19 @@
 //! Changes the program makes to a value after it handed a copy of it to a task, or got a copy of one
-//! (#6552, #6553, #6554), where Node has the one object. Reported where that is plain in one body
+//! (#6552, #6554), where Node has the one object. Reported where that is plain in one body
 //! ([`super::flow`]); anything else stays the copy the documentation describes:
 //!
 //! - **after a `spawn`** (`const t = spawn(run(c)); c.n = 1; await t;`): the change comes before the
 //!   body waits for anything, and the task always reads that part after it waited; or the task asks
 //!   for it in the condition of a loop that waits (`while (!st.stop)`), and is awaited only later.
-//! - **after a send** (`await ch.send(c); c.n = 1; use(c)`): the value sent is changed and used again,
-//!   and code of the program that receives such a value reads that part. Not a change another send
-//!   of the value may follow, in the next turn of a loop too: it fills it again for that one.
 //! - **of what a `Mutex` gave back** (`const d = m.with((v) => v); d.n = 1;`): a change of the copy
-//!   that nothing reads.
+//!   that nothing reads, nor the result of.
+//!
+//! A change after a send on a channel (#6553) is none: the send waits, so the receiver may have read
+//! the value before the change, in Node too. Nor is an assignment that may store the value the field
+//! has ([`super::flow`]'s `same`).
 
 use std::rc::Rc;
 
-use rustc_hash::FxHashMap;
 use velt_common::{Diagnostic, Span};
 
 use crate::ctx::Ctx;
@@ -23,10 +23,8 @@ use crate::hir::{
 };
 use crate::ownership::local_closures::walk::{self, Visit};
 
-use super::super::change_messages::field_name;
 use super::super::changes::in_library;
 use super::super::labels::share_fix;
-use super::super::reach::bindings;
 use super::flow::{place, Flow, Later};
 use super::touched::{container, object, Changed, Into, Touched, ELEMENT};
 use super::{unshared, Whose, MAX_CALLS};
@@ -35,18 +33,13 @@ use super::{unshared, Whose, MAX_CALLS};
 enum Site {
     /// `spawn` of a call, or of an async closure.
     Task(Expr),
-    /// The argument of a call that sends it on a channel.
-    Sent(Expr),
     /// The local given what the callback of `with` on this lock returns.
     Locked(LocalId, TyId, DefId),
 }
 
-struct Sites<'a> {
-    senders: &'a FxHashMap<DefId, Vec<usize>>,
-    out: Vec<(Site, Span)>,
-}
+struct Sites(Vec<(Site, Span)>);
 
-impl Visit for Sites<'_> {
+impl Visit for Sites {
     fn stmt(&mut self, s: &Stmt) {
         let S::Let {
             local,
@@ -62,36 +55,27 @@ impl Visit for Sites<'_> {
         {
             if let [m, f] = args.as_slice() {
                 if let E::Closure(k) = unshared(f).kind {
-                    self.out.push((Site::Locked(*local, m.ty, k), e.span));
+                    self.0.push((Site::Locked(*local, m.ty, k), e.span));
                 }
             }
         }
     }
 
     fn expr(&mut self, e: &Expr) {
-        let E::Call { callee, args } = &e.kind else {
-            return;
-        };
-        match callee {
-            Callee::Intrinsic(Intrinsic::Spawn | Intrinsic::SpawnHandled) => {
-                if let Some(p) = args.first() {
-                    self.out.push((Site::Task(p.clone()), e.span));
-                }
+        if let E::Call {
+            callee: Callee::Intrinsic(Intrinsic::Spawn | Intrinsic::SpawnHandled),
+            args,
+        } = &e.kind
+        {
+            if let Some(p) = args.first() {
+                self.0.push((Site::Task(p.clone()), e.span));
             }
-            Callee::Def(g, _) => {
-                for &p in self.senders.get(g).into_iter().flatten() {
-                    if let Some(a) = args.get(p) {
-                        self.out.push((Site::Sent(a.clone()), e.span));
-                    }
-                }
-            }
-            _ => {}
         }
     }
 }
 
-/// Report such changes (module docs). `senders`: the functions that send a parameter on a channel.
-pub(crate) fn check_changes_after_handover(cx: &mut Ctx, senders: &FxHashMap<DefId, Vec<usize>>) {
+/// Report such changes (module docs).
+pub(crate) fn check_changes_after_handover(cx: &mut Ctx) {
     let fns: Vec<DefId> = (cx.unit_fns().into_iter())
         .filter(|&d| !in_library(cx, d))
         .collect();
@@ -100,12 +84,9 @@ pub(crate) fn check_changes_after_handover(cx: &mut Ctx, senders: &FxHashMap<Def
         let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] else {
             continue;
         };
-        let mut sites = Sites {
-            senders,
-            out: vec![],
-        };
+        let mut sites = Sites(vec![]);
         walk::block(&f.body.block, &mut sites);
-        if sites.out.is_empty() {
+        if sites.0.is_empty() {
             continue;
         }
         let Some(Def::Fn(f)) = cx.defs[d.0 as usize].take() else {
@@ -118,17 +99,9 @@ pub(crate) fn check_changes_after_handover(cx: &mut Ctx, senders: &FxHashMap<Def
             touched: &mut touched,
             found: vec![],
         };
-        // Where each value is sent.
-        let mut sends: Vec<(Whose, Span)> = vec![];
-        for (site, at) in &sites.out {
-            if let Site::Sent(a) = site {
-                sends.extend(place(b.cx, a).map(|(v, _)| (v, *at)));
-            }
-        }
-        for (site, at) in sites.out.iter().take(MAX_CALLS) {
+        for (site, at) in sites.0.iter().take(MAX_CALLS) {
             match site {
                 Site::Task(p) => b.task(p, *at),
-                Site::Sent(a) => b.sent(a, *at, &sends),
                 Site::Locked(l, m, k) => b.locked(*l, *m, *k),
             }
         }
@@ -184,7 +157,8 @@ impl Body<'_, '_> {
 
     fn changes(&mut self, v: Whose) -> Vec<Later> {
         let (cx, touched) = (self.cx, &mut *self.touched);
-        self.flow.changes_of(v, &mut |i| touched.certain(cx, i))
+        self.flow
+            .changes_of(v, &mut |i| touched.certain_or_same(cx, i))
     }
 
     fn task(&mut self, p: &Expr, at: Span) {
@@ -222,10 +196,13 @@ impl Body<'_, '_> {
                 continue;
             };
             let all = self.changes(v);
-            for c in &all {
+            for c in all.iter().filter(|c| !c.same) {
                 let Some(rest) = self.rest(ty, &before, c) else {
                     continue;
                 };
+                if self.flow.replaced_within(v, at, &c.fields) {
+                    continue;
+                }
                 if !self.flow.follows(v, at, c, &all) || !self.misses(into, &rest, at, c) {
                     continue;
                 }
@@ -259,7 +236,11 @@ impl Body<'_, '_> {
             if !matches!(self.cx.ty.kind(*at), TyKind::Array(_)) {
                 return None;
             }
-            // `xs[0]` stays what it was, `xs.length` and `xs.join()` don't.
+            // `xs[0]` stays what it was, `xs.length` and `xs.join()` don't, unless the method only
+            // changed the order, or what an element is.
+            if !c.length {
+                return None;
+            }
             rest.push("length".to_string());
         }
         (!rest.is_empty() && !rest.iter().any(|f| f == ELEMENT)).then_some(rest)
@@ -275,86 +256,6 @@ impl Body<'_, '_> {
         let ask = &mut |i, rest: &[String]| touched.of(cx, i, rest);
         self.flow.at_once(at, c) && flow.reads_late(v, fields, ask)
             || self.flow.before_it_ends(at, c) && flow.polls(v, fields, ask)
-    }
-
-    fn sent(&mut self, a: &Expr, at: Span, sends: &[(Whose, Span)]) {
-        let Some((v, before)) = self.handed(a) else {
-            return;
-        };
-        let Some((name, ty)) = self.named(v) else {
-            return;
-        };
-        let all = self.changes(v);
-        for c in &all {
-            let Some(rest) = self.rest(ty, &before, c) else {
-                continue;
-            };
-            // By any name of a value: which one a send gives isn't told apart from this one.
-            let others: Vec<Span> = (sends.iter())
-                .filter(|(w, _)| *w == v || matches!(w, Whose::Local(l) if self.flow.is_part(*l)))
-                .map(|(_, s)| *s)
-                .collect();
-            if self.flow.may_call_after(v, c, &others)
-                || !self.flow.follows(v, at, c, &all)
-                || !self.received(a.ty, &rest)
-            {
-                continue;
-            }
-            let (cx, touched) = (self.cx, &mut *self.touched);
-            let ask = &mut |i, rest: &[String]| touched.of(cx, i, rest);
-            if !self.flow.used_after(v, &before, c, ask) {
-                continue;
-            }
-            let msg = format!(
-                "`{name}` is changed after it was sent on a channel, which gave the receiver a copy: the receiver doesn't see the change"
-            );
-            let fix = share_fix(self.cx, &name, ty);
-            let d = Diagnostic::error(msg, c.span).with_label(at, "sent here");
-            self.say(
-                c.span,
-                d.with_note(format!(
-                    "change it before it is sent, send a new value each time, or {fix}"
-                )),
-            );
-            break;
-        }
-    }
-
-    /// Does code of the program read `fields` of a value of type `ty` it received from a channel?
-    fn received(&mut self, ty: TyId, fields: &[String]) -> bool {
-        let (cx, own) = (self.cx, self.f);
-        let mut got = Received {
-            cx,
-            ty,
-            field: &fields[0],
-            locals: vec![],
-            read: false,
-        };
-        walk::block(&own.body.block, &mut got);
-        let here = std::mem::take(&mut got.locals);
-        let ask = &mut |i, rest: &[String]| self.touched.of(cx, i, rest);
-        let reads = |l: &LocalId| self.flow.reads_part(Whose::Local(*l), fields, ask);
-        if got.read || here.iter().any(reads) {
-            return true;
-        }
-        for d in cx.unit_fns() {
-            if in_library(cx, d) {
-                continue;
-            }
-            let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] else {
-                continue;
-            };
-            walk::block(&f.body.block, &mut got);
-            if got.read {
-                return true;
-            }
-            for l in std::mem::take(&mut got.locals) {
-                if self.touched.of(cx, (d, l), fields).reads {
-                    return true;
-                }
-            }
-        }
-        false
     }
 
     fn locked(&mut self, l: LocalId, lock: TyId, k: DefId) {
@@ -374,7 +275,8 @@ impl Body<'_, '_> {
             return;
         }
         let all = self.changes(v);
-        let Some(c) = all.first().filter(|_| self.flow.unread_after(v, &all)) else {
+        let first = all.iter().find(|c| !c.same);
+        let Some(c) = first.filter(|_| self.flow.unread_after(v, &all)) else {
             return;
         };
         let (what, with) = match self.cx.is_rwlock(lock) {
@@ -390,89 +292,6 @@ impl Body<'_, '_> {
                 "change it inside `{with}`, which gets the value itself"
             )),
         );
-    }
-}
-
-/// The locals of type `ty` a body gets from a channel, and whether it reads `field` of what it gets
-/// right there (`(await ch.receive())!.n`).
-struct Received<'a, 'c> {
-    cx: &'a Ctx<'c>,
-    ty: TyId,
-    field: &'a str,
-    locals: Vec<LocalId>,
-    read: bool,
-}
-
-impl Received<'_, '_> {
-    fn gives(&self, e: &Expr) -> bool {
-        struct Calls<'a, 'c>(&'a Ctx<'c>, bool);
-        impl Visit for Calls<'_, '_> {
-            fn expr(&mut self, e: &Expr) {
-                if let E::Call { args, .. } = &e.kind {
-                    self.1 |= args.first().is_some_and(|a| channel(self.0, a.ty));
-                }
-            }
-        }
-        let mut c = Calls(self.cx, false);
-        walk::expr(e, &mut c);
-        c.1
-    }
-
-    fn of_type(&self, mut ty: TyId) -> bool {
-        while let TyKind::Option(t, _) = self.cx.ty.kind(ty) {
-            ty = *t;
-        }
-        ty == self.ty
-    }
-}
-
-impl Visit for Received<'_, '_> {
-    fn stmt(&mut self, s: &Stmt) {
-        if let S::Let {
-            local,
-            init: Some(e),
-        } = &s.kind
-        {
-            if self.of_type(e.ty) && self.gives(e) {
-                self.locals.push(*local);
-            }
-            // Another name of it, as after a test for `null`.
-            if let Some((Whose::Local(l), of)) = place(self.cx, e) {
-                if of.is_empty() && self.locals.contains(&l) {
-                    self.locals.push(*local);
-                }
-            }
-        }
-    }
-
-    fn expr(&mut self, e: &Expr) {
-        match &e.kind {
-            E::Field { base, index, .. } if self.of_type(base.ty) => {
-                let name = field_name(self.cx, base.ty, *index);
-                self.read |= name == self.field && self.gives(base);
-            }
-            E::Match { scrutinee, arms } if self.of_type(scrutinee.ty) => {
-                let got = match place(self.cx, scrutinee) {
-                    Some((Whose::Local(l), of)) => of.is_empty() && self.locals.contains(&l),
-                    _ => self.gives(scrutinee),
-                };
-                if got {
-                    self.locals
-                        .extend(arms.iter().flat_map(|a| bindings(&a.pat)));
-                }
-            }
-            _ => {}
-        }
-    }
-}
-
-/// Is `ty` a library's `Channel`, or a `shared` one?
-fn channel(cx: &Ctx, ty: TyId) -> bool {
-    match cx.ty.kind(ty) {
-        TyKind::Shared(t) => channel(cx, *t),
-        TyKind::Adt(d, _) => (cx.adt(*d))
-            .is_some_and(|a| cx.scopes[a.module].is_library && a.name.contains("Channel")),
-        _ => false,
     }
 }
 

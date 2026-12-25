@@ -1,0 +1,51 @@
+twoChannels:
+5
+0 1
+ack:
+3
+0
+ackTask:
+3
+7
+ackChannel:
+6
+local 9
+closeThen:
+3
+4
+returnedChannel:
+2
+4
+sendOtherField:
+sent 0
+sendLogRecv:
+done
+sendInBranch:
+5
+-1
+pool:
+got 1
+got 2
+got 3
+sendConstFields:
+8 0
+sendReceivedFirst:
+0 5
+reqReply:
+new0 answered
+producerDone:
+3 t
+finished
+twoMsgs:
+n 0
+8
+id 1
+kReply:
+t0 answered
+kJoin:
+t
+done
+kChannels:
+queued t 1
+kMarkSent:
+true

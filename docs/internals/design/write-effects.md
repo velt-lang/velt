@@ -190,7 +190,6 @@ here what isn't certain is no error.
 
 The other direction (`local_async/spawned/handed_over.rs`,
 [#6552](https://github.com/velt-lang/velt/issues/6552),
-[#6553](https://github.com/velt-lang/velt/issues/6553),
 [#6554](https://github.com/velt-lang/velt/issues/6554)): the program changes a value whose copy a
 task has, or the copy it got itself. On the same graph of a body, and an error only where both halves
 are certain:
@@ -198,16 +197,20 @@ are certain:
 - **After a `spawn`**: the change is on every way on from it. The task misses it when the body made
   the change before it waited for anything and the task always reads that part after it waited
   itself; or when the task asks for the part in the condition of a loop that waits
-  (`while (!st.stop)`) and is awaited only after the change.
-- **After a send on a channel**: the value sent is changed and used again, and code of the program
-  that receives such a value reads the part. A change that another send of the value may follow, the
-  next turn of a loop included, is none: each message is a copy, so the program fills an object or a
-  buffer again for the next one.
+  (`while (!st.stop)`), which nothing else ends, and is awaited only after the change. Of an array's
+  methods only `push`, `unshift`, `pop` and `shift` count: after `sort` or `fill` a task that reads
+  the length misses nothing.
 - **Of what `Mutex.with` gave back**, where the callback returns the locked value or a part of it: a
-  change of the copy when nothing reads the copy afterwards. Sorting it, or changing it to put it
-  back, is what a copy is for.
+  change of the copy when nothing reads the copy afterwards, nor what the change gives back (`const
+  last = q.pop()`). Sorting it, or changing it to put it back, is what a copy is for.
 
-A part changed more than once, and not only added to, may be back where it was, and is none.
+A change **after a send on a channel** ([#6553](https://github.com/velt-lang/velt/issues/6553)) is no
+error: the send waits, so the receiver may have read the value by then, in Node too, and which
+receiver gets it isn't known.
+
+A part changed more than once, and not only added to, may be back where it was, and is none. Nor is
+an assignment that may give a field the value it has (`flow/same.rs`): the field's own, or a literal
+that the field starts with, or that the body gives such a field elsewhere.
 
 ## Compilation
 

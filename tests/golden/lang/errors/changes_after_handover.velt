@@ -1,7 +1,5 @@
 // Changes the program makes to a value after a task got a copy of it, or to a copy it got, are lost
-// where Node has the one object: errors where that is plain (#6552, #6553, #6554).
-import { channel, type Channel } from "velt/sync";
-
+// where Node has the one object: errors where that is plain (#6552, #6554).
 class C {
   n = 0;
   xs: number[] = [];
@@ -34,10 +32,6 @@ async function poll(s: State): Promise<void> {
   }
 }
 
-async function put(ch: Channel<C>, c: C): Promise<void> {
-  await ch.send(c);
-}
-
 async function main(): Promise<void> {
   // After a `spawn`, before the task read it.
   const field = new C();
@@ -67,21 +61,6 @@ async function main(): Promise<void> {
   state.stop = true;
   await f;
 
-  // After a send, used again.
-  const ch = channel<C>(8);
-  const sent = new C();
-  await ch.send(sent);
-  sent.n = 6;
-  console.log(sent.n);
-  const again = new C();
-  await put(ch, again);
-  again.n = 7;
-  console.log(again.n);
-  const got = await ch.receive();
-  if (got !== null) {
-    console.log(got.n);
-  }
-
   // Of what the lock gave back.
   const m = shared(new Mutex(new C()));
   const copy = m.with((v) => v);
@@ -89,6 +68,11 @@ async function main(): Promise<void> {
   const part = m.with((v) => v.xs);
   part.push(1);
   console.log(m.with((v) => v.n + v.xs.length));
+  const held = shared(new Mutex([3, 1]));
+  const sorted = held.with((v) => v);
+  sorted.push(4);
+  sorted.sort();
+  console.log(held.with((v) => v.length));
 }
 
 main();
