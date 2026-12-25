@@ -1,0 +1,77 @@
+// A callback a function keeps in the object it returns, beside classes with a method of the same
+// type: a method that is only called is never what the callback holds.
+interface Button {
+  id: number;
+  onClick: (id: number) => void;
+}
+
+function button(id: number, onClick: (id: number) => void): Button {
+  return { id, onClick };
+}
+
+class Stack {
+  items: number[] = [];
+
+  push(n: number): void {
+    this.items.push(n);
+  }
+}
+
+const stack = new Stack();
+stack.push(1);
+const b = button(3, (id) => stack.push(id));
+b.onClick(b.id);
+stack?.push(5);
+console.log(stack.items.join());
+
+// The property has the method's name too, and a value of another function.
+interface Handler {
+  push: (n: number) => void;
+}
+
+function handler(push: (n: number) => void, on: boolean): Handler[] {
+  const other = on ? push : (n: number) => console.log("off", n);
+  return [{ push }, { push: other }];
+}
+
+for (const h of handler((n) => console.log("pushed", n), false)) {
+  h.push(7);
+}
+
+// An interface with a method that uses `this`, kept handlers in a list and in a class.
+interface Shape {
+  size: number;
+  scale(by: number): number;
+}
+
+const square: Shape = {
+  size: 2,
+  scale(by) {
+    return this.size * by;
+  },
+};
+
+class Menu {
+  private entries: { label: string; run: (by: number) => number }[] = [];
+
+  add(label: string, run: (by: number) => number): this {
+    this.entries.push({ label, run });
+    return this;
+  }
+
+  all(by: number): string {
+    return this.entries.map((e) => e.label + e.run(by)).join(" ");
+  }
+}
+
+console.log(
+  new Menu()
+    .add("a", (x) => x + 1)
+    .add("b", (x) => square.scale(x))
+    .all(10),
+);
+
+// Other functions read as values don't matter.
+const names = ["x", "y"].map(String);
+
+console.log(names.join("+"), Object.keys(b).join());

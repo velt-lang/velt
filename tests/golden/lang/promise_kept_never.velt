@@ -1,0 +1,33 @@
+// check: no leaks
+// A `Promise.all` or a race kept in a variable of `main` over a promise nobody can settle is given
+// back when its variable goes, with what the promise's function holds (#6292).
+async function stuck(n: number): Promise<number> {
+  const held = "held by one that never goes on, long enough for the heap " + n;
+  await new Promise<number>((resolve) => {});
+  if (n > 5) {
+    throw new Error(held);
+  }
+  return held.length;
+}
+
+async function turns(n: number): Promise<void> {
+  for (let i = 0; i < n; i++) {
+    await null;
+  }
+}
+
+async function main(): Promise<void> {
+  for (let i = 0; i < 3; i++) {
+    const all = Promise.all([stuck(i)]);
+    const raced = Promise.race([stuck(i), stuck(i + 1)]);
+    await turns(2);
+    console.log("round", i);
+  }
+  const first = stuck(9);
+  await turns(3);
+  const last = Promise.all([first]);
+  await turns(1);
+  console.log("end");
+}
+
+main();

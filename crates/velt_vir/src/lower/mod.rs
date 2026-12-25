@@ -48,6 +48,7 @@ mod any_has_builtin;
 mod any_iface;
 mod any_index_key;
 mod any_index_match;
+mod any_json_value;
 mod any_kept;
 mod any_keys;
 mod any_known_source;
@@ -171,6 +172,7 @@ mod lent_read;
 mod lent_variant;
 mod loop_cells;
 mod loop_element;
+mod loose;
 mod lower_profile;
 mod moved_args;
 mod native_threads;
@@ -196,6 +198,7 @@ mod fn_rest_tuple;
 mod fn_shapes;
 mod fresh_fns;
 mod frozen;
+mod generated_bodies;
 mod generic_lock_store;
 mod glue;
 mod half;
@@ -212,6 +215,7 @@ mod intrinsics;
 mod job;
 mod js_string;
 mod json;
+mod keep;
 mod key_any;
 mod key_order;
 mod key_order_names;
@@ -254,6 +258,7 @@ mod proxy_union;
 mod proxy_write;
 mod quiet;
 mod rc;
+mod rc_tracked;
 mod receiver;
 mod record;
 mod record_routed;
@@ -695,6 +700,11 @@ struct FnLower<'c, 'h> {
     /// Converting the members of an object copied into another layout (`any_object_fill`): no
     /// value is a union of number literals' (`any_holds_literal_member`).
     copied_members: bool,
+    /// The conversion being made takes a string as an object with its `length`
+    /// (`ObjectViews::strings`), until `any_string_fill` asks.
+    string_site: bool,
+    /// The object `any_object_fill` makes is of a string.
+    string_fill: bool,
     /// The element of the innermost loop over a shared array its conversion may take
     /// (loop_element.rs).
     element: Option<loop_element::Element>,

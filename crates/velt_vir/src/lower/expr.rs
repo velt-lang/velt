@@ -726,24 +726,7 @@ impl FnLower<'_, '_> {
                 .zip(&db.fields)
                 .all(|(f, g)| f.name == g.name);
         // Only a view: the target's call takes only `never` (sema's `never_call`).
-        same_names && self.call_takes_only_never(to)
-    }
-
-    /// Does callable object type `t`'s call (its first field, a function type) take only
-    /// `never`?
-    fn call_takes_only_never(&mut self, t: TyId) -> bool {
-        let Some(&f) = self.cx.adt_field_tys(t).first() else {
-            return false;
-        };
-        match self.cx.kind(f).clone() {
-            hir::TyKind::FnPtr { params, .. } => {
-                !params.is_empty()
-                    && params
-                        .iter()
-                        .all(|&p| matches!(self.cx.kind(p), hir::TyKind::Never))
-            }
-            _ => false,
-        }
+        same_names && self.cx.never_call(to)
     }
 
     /// Is the `Upcast` of a `from` to a `to` a copy of some of `from`'s fields (both object

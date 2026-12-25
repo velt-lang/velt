@@ -355,6 +355,10 @@ impl FnLower<'_, '_> {
             .ret_ty
             .unwrap_or_else(|| ice("a returned place without a return type"));
         let ty = self.cx.ty(ret);
+        // A type of one value (`"a"` of an `"a"[]`) has nothing to read.
+        if ty == crate::vir::Ty::Unit {
+            return unit();
+        }
         let t = self.temp(ty);
         self.assign(Place::local(t), Rvalue::Use(Operand::Copy(p)));
         Operand::Copy(Place::local(t))

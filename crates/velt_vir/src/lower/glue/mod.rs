@@ -16,6 +16,7 @@
 //! | ObjDropDisposed | `(obj: ptr)`                 | the same without its `[Symbol.dispose]()` hook, which ran already (`using`) |
 //! | CycleDispose | `(obj: ptr)`                    | a cycle-capable class object's `[Symbol.dispose]()` hook, alone (a collection's second pass, cycle_desc.rs) |
 //! | CycleFields | `(obj: ptr)`                     | its fields dropped, the block kept (the third pass) |
+//! | CycleGone | `(obj: ptr)`                       | the weak references to it cleared, for a class they may refer to |
 //! | CycleFree | `(obj: ptr)`                       | its block freed, the fields gone |
 //! | QueuedDrop | `(b: ptr)`                        | drop the value in heap box `b` and free it, or the boxed value `b` (drop_depth.rs) |
 //! | AnyArrayLoop | `(b: ptr)`                      | drop the `any[]` box `b` (its last reference) and the ones it holds, in a loop (any_array_drop.rs) |
@@ -140,6 +141,8 @@ pub(crate) enum Glue {
     CycleFields,
     /// `(obj)`: its block freed, for its descriptor.
     CycleFree,
+    /// `(obj)`: the weak references to it cleared, for its descriptor.
+    CycleGone,
     QueuedDrop,
     /// `(b)`: the `any[]` box `b`, its last reference, dropped in a loop (any_array_drop.rs).
     AnyArrayLoop,
@@ -231,6 +234,9 @@ pub(crate) enum Glue {
     /// `(data, desc, out) -> bool`: as `AnyNumericExact`, giving `false`, the `any` kept, where
     /// that stops: the key of a lookup (any_number.rs).
     AnyNumericFits,
+    /// `(data, desc, out) -> bool`: a function with properties held as another type of the same
+    /// ones, as the one whose call can't be made (any_unbox_slow/never_call.rs).
+    AnyNeverCall,
     /// `(data, desc, out, memo)`: the slow path of an `any` converted to the type, taking the
     /// `any` and writing the value or stopping with the `TypeError` (any_unbox_slow.rs); `memo`
     /// is the word of the calling conversion's memo (any_memo.velt), or null in the outermost.
@@ -305,6 +311,7 @@ impl Glue {
             Glue::CycleDispose => "cycledispose",
             Glue::CycleFields => "cyclefields",
             Glue::CycleFree => "cyclefree",
+            Glue::CycleGone => "cyclegone",
             Glue::QueuedDrop => "queueddrop",
             Glue::AnyArrayLoop => "anyarrayloop",
             Glue::ExtrasDrop => "extrasdrop",
@@ -364,6 +371,7 @@ impl Glue {
             Glue::Uncaught => "uncaught",
             Glue::AnyNumericExact => "anynumericexact",
             Glue::AnyNumericFits => "anynumericfits",
+            Glue::AnyNeverCall => "anynevercall",
             Glue::AnyUnbox => "anyunbox",
             Glue::AnyUnboxTry => "anyunboxtry",
             Glue::AnyUnboxKept => "anyunboxkept",
@@ -431,7 +439,9 @@ impl Glue {
             }
             // Called at their address by std with the object as one 64-bit word on every target
             // (cycles_collect.velt), as wasm32 checks an indirect call's signature.
-            Glue::CycleDispose | Glue::CycleFields | Glue::CycleFree => (vec![U64], Unit),
+            Glue::CycleDispose | Glue::CycleFields | Glue::CycleFree | Glue::CycleGone => {
+                (vec![U64], Unit)
+            }
             Glue::WeakRetain | Glue::WeakRelease => (vec![U64], Unit),
             Glue::AnyTruthy => (vec![Ptr], Bool),
             Glue::AnySame => (vec![Ptr, Ptr, U8], Bool),
@@ -451,9 +461,11 @@ impl Glue {
             Glue::AnyReflect => (vec![Ptr, U64, U64, Ptr, Ptr], U64),
             Glue::ProxyGet | Glue::ProxySet => (vec![Ptr, Ptr, Ptr], Unit),
             Glue::SpreadCopy => (vec![Ptr, Ptr, Ptr, Ptr, Bool], Ptr),
-            Glue::AnyIface | Glue::AnyIfaceMember | Glue::AnyNumeric | Glue::AnyNumericFits => {
-                (vec![Ptr, Ptr, Ptr], Bool)
-            }
+            Glue::AnyIface
+            | Glue::AnyIfaceMember
+            | Glue::AnyNumeric
+            | Glue::AnyNumericFits
+            | Glue::AnyNeverCall => (vec![Ptr, Ptr, Ptr], Bool),
             Glue::FnLength => (vec![Ptr], F64),
             Glue::FnName => (vec![Ptr, Ptr], Unit),
             Glue::FnKind => (vec![Ptr], U8),
@@ -496,7 +508,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::DataBitsHash => lw.data_bits_hash_body(args[0], ty),
             Glue::ObjDrop => lw.obj_drop_body(args[0], ty),
             Glue::ObjDropDisposed => lw.obj_drop_disposed_body(args[0], ty),
-            Glue::CycleDispose | Glue::CycleFields | Glue::CycleFree => {
+            Glue::CycleDispose | Glue::CycleFields | Glue::CycleFree | Glue::CycleGone => {
                 lw.cycle_part_body(g, args[0], ty);
             }
             Glue::QueuedDrop => lw.queued_drop_body(args[0], ty),
@@ -556,6 +568,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::ProxySet => lw.proxy_set_glue(args[0], args[1], args[2], ty),
             Glue::AnyIface => lw.any_iface_body(args[0], args[1], args[2], ty, false),
             Glue::AnyIfaceMember => lw.any_iface_body(args[0], args[1], args[2], ty, true),
+            Glue::AnyNeverCall => lw.any_never_call_body(args[0], args[1], args[2], ty),
             Glue::FnLength => lw.fn_length_body(args[0]),
             Glue::FnName => lw.fn_name_body(args[0], args[1]),
             Glue::FnKind => lw.fn_kind_body(args[0]),

@@ -1,0 +1,22 @@
+// A function that an initializer makes an `any` (a field's, a static one's, a module constant's):
+// read out as a type that lists fewer parameters, then widened, it would lose an argument (#6363).
+class Held {
+  a: any = (n: number = 9) => n;
+  static b: any = (s: string = "none") => s;
+}
+export const c: any = (x?: boolean) => x ?? false;
+
+const f = new Held().a as () => number;
+const f2: (n: number) => number = f;
+console.log(f2(5));
+
+const g = Held.b as () => string;
+const g2: (s: string) => string = g;
+console.log(g2("given"));
+
+function read(): boolean {
+  const h = c as () => boolean;
+  const h2: (x: boolean) => boolean = h;
+  return h2(true);
+}
+console.log(read());
