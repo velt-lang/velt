@@ -1,6 +1,7 @@
 //! The encoding of this module's types in a finished unit (`units::codec`): every field and
 //! variant, so a new one fails to build.
 
+use super::site_index::SiteIndex;
 use super::*;
 use crate::throws::record_views::RecordViews;
 use crate::throws::Wraps;
@@ -8,7 +9,7 @@ use crate::throws::Wraps;
 crate::units::codec::structs! {
     FnSites {
         common_param,
-        seeds, sites, seen, site_types, generic_sites, resolving, object_places, by_file, found, quiet, grew, sites_grew, indirect,
+        seeds, sites, seen, site_types, generic_sites, resolving, object_places, by_file, index, found, quiet, grew, sites_grew, indirect,
         indirect_sites, fn_methods, takes_errors,
         written, target, push, param_types, value_args, async_ret, promise_var_at, generator_ret,
         rejects, anon_written, alias_written, object_written, object_inside, async_args, closure_return, closure_rejects,
@@ -20,6 +21,9 @@ crate::units::codec::structs! {
         any_now, tdz_thrown, tdz_reads, tdz_strip, fn_value_seeded, any_patterns,
         value_stores, context_params, cast_sites, let_sets, closure_rets, closure_returns,
         held_promises, rejecting,
+    }
+    SiteIndex {
+        read, by_type, fns, others,
     }
     FnTypeSeeds {
         sites, hints, slots, part_slots, no_vars, proxy_sites, exact, closure_targets, methods,

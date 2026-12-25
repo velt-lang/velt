@@ -18,7 +18,6 @@ use velt_common::{Diagnostic, Span};
 use crate::body::places::set_place_mode;
 use crate::body::{FnCx, LocalKind, Want};
 use crate::hir::{self, DefId, LocalId, PatKind as P, TyId, TyKind, UseMode};
-use crate::units::asked::Question;
 
 /// How a (non-null) value of some type relates to a class.
 #[derive(Clone, Copy, Debug, PartialEq)]

@@ -21,6 +21,7 @@ mod portable;
 mod rename;
 mod rounds;
 mod seeding;
+mod site_index;
 mod site_match;
 #[cfg(test)]
 mod untyped_let_tests;
@@ -187,6 +188,8 @@ pub(crate) struct FnSites {
     pub(super) object_places: FxHashMap<TyId, Vec<Vec<Span>>>,
     /// `sites` by file, as indices into it.
     pub(crate) by_file: FxHashMap<velt_common::FileId, Vec<usize>>,
+    /// `sites` by what matches their types.
+    index: site_index::SiteIndex,
     /// `seeds` with what this check found added.
     pub(super) found: FnTypeSeeds,
     /// What a check without variables would have added to `found` for the stores the
