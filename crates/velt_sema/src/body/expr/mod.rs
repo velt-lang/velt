@@ -321,6 +321,7 @@ mod object_test;
 mod object_text;
 mod object_values;
 mod object_view_cast;
+pub(super) mod open_union_args;
 mod operator_assign;
 mod operator_bigint;
 mod operator_simd;
