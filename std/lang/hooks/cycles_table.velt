@@ -6,9 +6,9 @@
 // collector finds a child's descriptor here, by that address, and a child whose glue has no entry
 // is not of a cycle-capable type: the collector leaves it out of its graph. The glue of a counted
 // block that is no object of a tracked class (a shared array, an object of an object type) has the
-// word `BLOCK` for a descriptor: the collector looks through it (cycles_blocks.velt). A closure of a
-// function type that many closures have is in it by its environment's drop entry, with that
-// environment's trace glue (`envTrace`; velt_vir glue/trace_env.rs). The table is the
+// word `BLOCK` for a descriptor: the collector looks through it (cycles_blocks.velt). A closure that
+// a trace may come to is in it by its environment's drop entry, with that environment's trace glue
+// (`envTrace`; velt_vir glue/trace_env.rs). The table is the
 // program's: lowering emits it as read-only data in no order of addresses (cycles.velt
 // `cycleTableSet`), the first collection makes a sorted copy (`sortTable`; a program that collects
 // nothing allocates nothing for it), and it is read with no lock.

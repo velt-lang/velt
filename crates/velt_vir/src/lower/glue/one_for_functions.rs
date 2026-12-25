@@ -4,6 +4,10 @@
 //! function type it holds as one, with some 8 KB of such code each; the tables share it, under the
 //! name of the type `() => void`, or of `(x: any) => any` where the trace of weak maps visits the one
 //! kind of function and not the other.
+//!
+//! What a value does where it lies (`Glue::of_value`: dropped, copied, handed over) doesn't depend on
+//! what a trace visits, only how a box holds one does. So that glue is one for all types in every
+//! program, and one more for the optional functions.
 
 use velt_sema::hir::TyKind;
 
