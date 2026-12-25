@@ -21,6 +21,7 @@ mod clear_keeps_buffer;
 mod closure_group_code;
 mod const_arrays;
 mod control;
+mod counted_kinds;
 mod counted_seed;
 mod counted_start;
 mod cpu_checks;

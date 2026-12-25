@@ -9,6 +9,9 @@ use velt_sema::hir::{AdtKind, Def, DefId, TyId, TyKind};
 use super::{CountedSeed, Made};
 use crate::lower::{record, Cx};
 
+/// Before the name of an object type or a union that is written as its members.
+const SHAPE: &str = "shape ";
+
 impl Cx<'_> {
     /// The types of this program that `seed` names, by name: the one lowering uses of those
     /// spelled alike. A twin (`TyTable::twin`) is spelled as the type it stands for, and an
@@ -17,8 +20,9 @@ impl Cx<'_> {
     pub(super) fn seed_types(
         &mut self,
         seed: &CountedSeed,
-        defs: &FxHashMap<String, DefId>,
-    ) -> FxHashMap<String, TyId> {
+        defs: &FxHashMap<String, Vec<DefId>>,
+        numbers: &FxHashMap<DefId, u32>,
+    ) -> FxHashMap<String, Vec<TyId>> {
         let proxies = (seed.proxies.iter()).flat_map(|p| p.types.iter().chain(&p.traced));
         let parts = seed.made.values().flat_map(|(_, parts)| parts);
         let tables = seed.iface_tables.iter().map(|(.., t)| t);
@@ -32,19 +36,29 @@ impl Cx<'_> {
             .chain(parts)
             .chain(tables))
         .collect();
+        let mentioned = self.mentioned(wanted.iter().copied());
         let named: Vec<(String, TyId)> = (0..self.types.len())
             .map(|i| TyId(i as u32))
             .filter(|&t| self.types.get(self.raw_kind(t)) == Some(t))
-            .map(|t| (self.type_key(t), t))
+            .filter(|&t| self.may_be_named(&mentioned, t, 0))
+            .map(|t| (self.numbered_type(t, numbers), t))
             .filter(|(name, _)| wanted.contains(&name))
             .collect();
-        let mut found: FxHashMap<String, TyId> = FxHashMap::default();
+        let mut found: FxHashMap<String, Vec<TyId>> = FxHashMap::default();
         for (name, t) in named {
             let t = self.canon(t);
-            found.insert(name, t);
+            let all = found.entry(name).or_default();
+            if !all.contains(&t) {
+                all.push(t);
+            }
         }
         let mut shapes: FxHashMap<String, Vec<DefId>> = FxHashMap::default();
-        for i in 0..self.hir.all_defs(record::between()).len() {
+        let shaped = |(what, _): &(Made, _)| matches!(what, Made::Class(n) if n.starts_with(SHAPE));
+        let defs_now = match seed.made.values().any(shaped) {
+            true => self.hir.all_defs(record::between()).len(),
+            false => 0,
+        };
+        for i in 0..defs_now {
             let d = DefId(i as u32);
             if let Some(name) = self.shape_name(d) {
                 shapes.entry(name).or_default().push(d);
@@ -57,15 +71,19 @@ impl Cx<'_> {
                 if found.contains_key(name) {
                     continue;
                 }
-                let parts: Option<Vec<TyId>> =
-                    parts.iter().map(|p| found.get(p).copied()).collect();
+                // None of a name that two types have: which one it was made of isn't known.
+                let one = |p: &String| match found.get(p).map(Vec::as_slice) {
+                    Some([t]) => Some(*t),
+                    _ => None,
+                };
+                let parts: Option<Vec<TyId>> = parts.iter().map(one).collect();
                 let Some(parts) = parts else { continue };
                 for kind in self.made_kinds(what, parts, defs, &shapes) {
                     let t = self.intern(kind);
                     let t = self.canon(t);
                     // Several object types may be written alike.
                     if self.type_key(t) == *name {
-                        found.insert(name.clone(), t);
+                        found.insert(name.clone(), vec![t]);
                         break;
                     }
                 }
@@ -81,9 +99,9 @@ impl Cx<'_> {
     fn shape_name(&self, d: DefId) -> Option<String> {
         match self.hir.all_defs(record::between()).get(d.0 as usize)? {
             Def::Adt(a) if a.kind == AdtKind::Anon && a.generics > 0 => {
-                Some(format!("shape {}", a.name))
+                Some(format!("{SHAPE}{}", a.name))
             }
-            Def::Enum(e) if e.is_union && e.generics > 0 => Some(format!("shape {}", e.name)),
+            Def::Enum(e) if e.is_union && e.generics > 0 => Some(format!("{SHAPE}{}", e.name)),
             _ => None,
         }
     }
@@ -93,12 +111,11 @@ impl Cx<'_> {
         &self,
         what: &Made,
         parts: Vec<TyId>,
-        defs: &FxHashMap<String, DefId>,
+        defs: &FxHashMap<String, Vec<DefId>>,
         shapes: &FxHashMap<String, Vec<DefId>>,
     ) -> Vec<TyKind> {
         let of_def = |name: &String| {
-            let one = defs.get(name).map(std::slice::from_ref);
-            let all = one.or_else(|| shapes.get(name).map(Vec::as_slice));
+            let all = defs.get(name).or_else(|| shapes.get(name));
             // It may have other type parameters in this version.
             let takes = |d: &&DefId| {
                 let n = match self.hir.def(**d) {
