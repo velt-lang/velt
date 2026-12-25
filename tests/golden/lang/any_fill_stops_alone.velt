@@ -1,0 +1,24 @@
+// A conversion that would copy an object the program writes to later stops instead: nothing else
+// here gives the program the member slots of `any`s, so the check goes round once more without them.
+type Small = { a: { n: number } };
+class In { n = 1; k = 2; }
+class Out { a = new In(); z = 1; }
+
+function given(x: any): string {
+  try {
+    const s: Small = x;
+    write(s, 5);
+    return "written " + s.a.n;
+  } catch (e) {
+    return "stopped";
+  }
+}
+
+const o = new Out();
+console.log(given(o));
+console.log(o.a.n, o.z);
+
+// Checked after the conversion: the only write.
+function write(s: Small, n: number): void {
+  s.a = { n };
+}

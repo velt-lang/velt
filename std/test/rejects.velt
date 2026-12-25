@@ -21,7 +21,7 @@ export class Rejects<V, E> {
   }
 
   /** The matchers for the error, once the promise rejects (for matchers added with `extend`). */
-  async settled(): Promise<Expect<E>, unknown> {
+  async settled(): Promise<Expect<E>> throws unknown {
     let value: V;
     try {
       value = await this.promise;
@@ -35,7 +35,7 @@ export class Rejects<V, E> {
    * The promise rejects; with `expected`, with an error whose message contains it (a string)
    * or matches it (a `RegExp`).
    */
-  async toThrow(expected?: string | Pattern): Promise<void, unknown> {
+  async toThrow(expected?: string | Pattern): Promise<void> throws unknown {
     let rejected = false;
     let message = "";
     let text = "";
@@ -56,11 +56,11 @@ export class Rejects<V, E> {
     }
   }
 
-  async toBe(expected: E): Promise<void, unknown> {
+  async toBe(expected: E): Promise<void> throws unknown {
     (await this.settled()).toBe(expected);
   }
 
-  async toEqual(expected: E): Promise<void, unknown> {
+  async toEqual(expected: E): Promise<void> throws unknown {
     (await this.settled()).toEqual(expected);
   }
 }
