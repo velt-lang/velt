@@ -106,6 +106,7 @@ fn probe(
     root: usize,
     opts: crate::CheckOptions,
     wanted: &[usize],
+    scans: &std::sync::Mutex<crate::kept_scans::Scans>,
 ) -> Option<Probed> {
     /// Clears the question also when a rewrite panics.
     struct Asked;
@@ -116,17 +117,31 @@ fn probe(
     }
     PROBE.with(|p| *p.borrow_mut() = Some(wanted.to_vec()));
     let asked = Asked;
-    let _ = crate::check_timed(
-        modules,
-        root,
-        opts,
-        &[],
-        None,
-        None,
-        crate::SEMA_STACK_BUDGET,
-    );
+    let ask = || {
+        let _ = crate::check_timed(
+            modules,
+            root,
+            opts,
+            &[],
+            None,
+            None,
+            crate::SEMA_STACK_BUDGET,
+        );
+        PROBED.with(|p| p.borrow_mut().take())
+    };
+    // (A reload that panicked left them out.)
+    let mut scans = scans.lock().unwrap_or_else(|e| e.into_inner());
+    let found = crate::kept_scans::with(&mut scans, ask);
+    #[cfg(debug_assertions)]
+    {
+        let (kept, new) = (found.as_ref().map(|f| &f.facts), ask());
+        assert!(
+            kept == new.as_ref().map(|f| &f.facts),
+            "ICE: a source scan kept of a module is not what the module has"
+        );
+    }
     drop(asked);
-    PROBED.with(|p| p.borrow_mut().take())
+    found
 }
 
 /// Keep a clone of `cx`, whose bodies are checked and whose later passes are yet to run, for a
@@ -319,6 +334,7 @@ impl PendingKept {
             load_said: vec![],
             std_files: vec![],
             c: CRead::default(),
+            scans: Default::default(),
         })
     }
 }
@@ -347,6 +363,8 @@ pub struct KeptCheck {
     /// set, for a reload to tell them from the program's own.
     pub std_files: Vec<velt_common::FileId>,
     c: CRead,
+    /// What the source rewrites and scans of its last reload found in each module.
+    scans: std::sync::Mutex<crate::kept_scans::Scans>,
 }
 
 // SAFETY: as for `PendingKept`.
@@ -562,13 +580,14 @@ impl KeptCheck {
             &'a [SourceModule],
             &'a Assumed,
             &'a Copies,
+            &'a std::sync::Mutex<crate::kept_scans::Scans>,
         );
         // SAFETY: as in `reload_unchanged`; the edited modules are only read, and the copies are
         // only taken and put on sema's thread, while this thread waits for it.
         unsafe impl Sync for Shared<'_> {}
         impl<'a> Shared<'a> {
-            fn get(&self) -> (&Ctx<'static>, &'a [SourceModule], &Assumed, &Copies) {
-                (self.0, self.1, self.2, self.3)
+            fn get(&self) -> &Self {
+                self
             }
         }
         let Some(before) = self.owned.before.as_deref() else {
@@ -578,11 +597,12 @@ impl KeptCheck {
             return Err("a warning of the whole check".into());
         }
         let kept_said = &self.owned.ctx.diags;
-        let shared = Shared(before, modules, &self.owned.assumed, &self.copies);
+        let (copies, scans) = (&self.copies, &self.scans);
+        let shared = Shared(before, modules, &self.owned.assumed, copies, scans);
         let last = self.versions.borrow().last.clone();
         self.versions.borrow_mut().next = None;
         let (mut out, next) = crate::generating::on_sema_thread(|_| {
-            let (kept, modules, assumed, copies) = shared.get();
+            let &Shared(kept, modules, assumed, copies, scans) = shared.get();
             // `VELT_SEMA_TIMINGS`: the steps and passes of the reload.
             crate::timings::start();
             // Declared before the clone, which borrows the modules in it: dropped after it.
@@ -606,7 +626,7 @@ impl KeptCheck {
             let (Some(kept_facts), Some(answer)) = (
                 &cx.for_reload.source_facts,
                 crate::timings::pass("kept: probe", || {
-                    probe(modules, root, opts, &edited_modules)
+                    probe(modules, root, opts, &edited_modules, scans)
                 }),
             ) else {
                 return Err("the source rewrites and scans were not kept".into());

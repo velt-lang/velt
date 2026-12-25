@@ -253,13 +253,13 @@ pub(crate) fn add_stubs(
             worker_class: Default::default(),
             extra: true,
             file: id,
-            ast: velt_syntax::ast::Module {
+            ast: std::sync::Arc::new(velt_syntax::ast::Module {
                 items: vec![],
                 span: velt_common::Span::new(id, 0, 0),
                 jsx_import_source: None,
                 fn_names: Default::default(),
-            },
-            imports: vec![],
+            }),
+            imports: Default::default(),
             jsx_runtime: None,
             lazy_bodies: Default::default(),
         });
