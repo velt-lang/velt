@@ -388,7 +388,7 @@ fn demand_hooks(cx: &mut Ctx) -> bool {
     }
     let mut marked = false;
     for h in newly_demanded(before, now).filter(|h| !constructs::gated(h.name)) {
-        if super::hook_stubs::declared_lowered(cx, h) {
+        if super::hook_stubs::declared_lowered(cx, h) || crate::std_known::unneeded(cx, h) {
             continue;
         }
         cx.demand_std(&h.module());
