@@ -397,13 +397,18 @@ export const E_YTICK: usize = 1160;
  */
 export const E_CLOCK: usize = 1168;
 /**
- * Output this worker's thread holds back (sched_output.velt): 0 none; else the polls left until
- * the end of one looks at how long (1: the next), set to 1 by the thread's first write after a
- * publish (process.velt `firstWrite`).
+ * Output this worker's thread holds back (sched_output.velt): 0 none; else the count of its polls
+ * (`E_POLLS`) at whose end it looks at how long, set to 1 (the poll that runs) by the thread's
+ * first write after a publish (process.velt `firstWrite`).
  */
 export const E_HELD: usize = 1216;
-/** The size of a worker block: the fields above, then its isolate's (sched_isolate_fields.velt). */
-export const E_SIZE: usize = 1264;
+/**
+ * The polls left until the I/O tick when `E_TICK` counts down to an earlier look at the output held
+ * back (`E_HELD`, sched_tick.velt `countOn`): those after that look. 0: `E_TICK` counts to the I/O.
+ */
+export const E_HELD_REST: usize = 1264;
+/** The size of a worker block: the fields above and its isolate's (sched_isolate_fields.velt). */
+export const E_SIZE: usize = 1272;
 /** The spawns of a lazy worker 0's poll that go on `E_PREST`, which the monitor may take. */
 export const PEND_STACKED: usize = 64;
 /** `E_LAZY`'s states. */

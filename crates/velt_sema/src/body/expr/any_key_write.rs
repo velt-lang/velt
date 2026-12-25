@@ -494,7 +494,7 @@ fn reads_element(e: &ast::Expr) -> bool {
 }
 
 /// Does `e` assign no variable (nor a nested function in it, which may run in it)?
-fn assigns_nothing(e: &ast::Expr) -> bool {
+pub(super) fn assigns_nothing(e: &ast::Expr) -> bool {
     use ast::ExprKind as E;
     !holds(e, |e| matches!(e, E::Assign { .. } | E::Update { .. }))
 }
