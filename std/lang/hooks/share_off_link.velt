@@ -2,7 +2,7 @@
 // which a program with a function C calls (`@export`) needs: a share on a C library's own
 // thread, and one that installs a value on the workers (sched_isolate.velt), whose copies of a
 // promise are taken on several threads. `velt_main` arms it in the first (`shareOffArm`), the
-// install in the second, and the executor's share and identity (sched_share.velt) go through these
+// install in the second (sched_isolate_arm.velt), and the executor's share and identity (sched_share.velt) go through these
 // addresses, so any other program loads none of the hub. The link block's address is
 // `SHARE_OFF_LINK` (process_statics.velt).
 
