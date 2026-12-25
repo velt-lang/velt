@@ -14,7 +14,7 @@ use crate::hir::{
 use crate::visit_ref::{self, Visit};
 
 /// A path from a param to a place below it.
-pub(super) type Path = Vec<Proj>;
+pub(crate) type Path = Vec<Proj>;
 
 /// For each function whose stores are known: the paths, from any of its params (its captures
 /// too), of the places it may replace: assign a value that is not Copy to, change in place, or
@@ -76,19 +76,53 @@ impl Stores {
     /// The functions a call may run: a known function or closure, or each method a virtual
     /// call may choose.
     pub(super) fn callees(&self, cx: &Ctx, callee: &Callee, args: &[Expr]) -> Option<Vec<DefId>> {
-        match callee {
-            Callee::Def(d, _) => Some(vec![*d]),
-            Callee::Indirect(c) => match c.kind {
-                E::Closure(d) | E::FnRef(d, _) => Some(vec![d]),
-                E::Global(g) => crate::ownership::evidence::global_closure(cx, g).map(|d| vec![d]),
-                _ => None,
-            },
-            Callee::Virtual { slot } => {
-                let (class, _) = cx.class_of(args.first()?.ty)?;
-                self.virtuals.get(&(class, *slot)).cloned()
-            }
-            _ => None,
+        self.resolve(&called(cx, callee, args)?)
+    }
+
+    /// The functions `c` stands for in this program.
+    fn resolve(&self, c: &Called) -> Option<Vec<DefId>> {
+        let mut out = c.defs.clone();
+        for m in &c.chosen {
+            out.extend(self.virtuals.get(m)?);
         }
+        Some(out)
+    }
+}
+
+/// The functions calls may run: known ones, and those of the slots of classes that virtual calls
+/// choose from, which the classes of the program decide ([`Stores::resolve`]).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Called {
+    defs: Vec<DefId>,
+    chosen: Vec<(DefId, u32)>,
+}
+
+impl Called {
+    fn known(d: DefId) -> Called {
+        Called {
+            defs: vec![d],
+            chosen: vec![],
+        }
+    }
+}
+
+/// What a call of `callee` with `args` may run, when known.
+fn called(cx: &Ctx, callee: &Callee, args: &[Expr]) -> Option<Called> {
+    match callee {
+        Callee::Def(d, _) => Some(Called::known(*d)),
+        Callee::Indirect(c) => match c.kind {
+            E::Closure(d) | E::FnRef(d, _) => Some(Called::known(d)),
+            E::Global(g) => crate::ownership::evidence::global_closure(cx, g).map(Called::known),
+            _ => None,
+        },
+        Callee::Virtual { slot } => {
+            let (class, _) = cx.class_of(args.first()?.ty)?;
+            Some(Called {
+                defs: vec![],
+                chosen: vec![(class, *slot)],
+            })
+        }
+        _ => None,
     }
 }
 
@@ -103,42 +137,37 @@ pub(super) fn param_stores(cx: &mut Ctx) -> Stores {
         passed: FxHashSet::default(),
         generated: super::runs_code::generated_bodies(cx),
     };
-    let mut calls: FxHashMap<DefId, Vec<Call>> = FxHashMap::default();
-    // What each body tells `runs_code.rs`, found by the same walk.
-    let mut runs: Vec<(DefId, Runs)> = vec![];
+    let mut found = Found::default();
     // In a check by units, std's code the program has (`lazy_std::walks`): no other std
     // function is called, and one not here may replace anything.
     crate::body::lazy_std::prepare_walk(cx);
     for i in 0..cx.defs.len() {
-        if !crate::body::lazy_std::walks(cx, DefId(i as u32)) {
+        let d = DefId(i as u32);
+        if !crate::body::lazy_std::walks(cx, d) {
             continue;
         }
-        if !matches!(cx.defs[i], Some(Def::Fn(_))) {
-            continue;
-        }
-        let Some(Def::Fn(f)) = cx.defs.lift(i) else {
-            continue;
-        };
-        let (found, r, closures) = scan(cx, &stores, &f);
-        cx.defs.give_back(i, Def::Fn(f));
-        runs.push((DefId(i as u32), r));
-        (stores.passed).extend(closures.into_iter().filter(|c| !cx.fn_info(*c).escaping));
-        if cx.fn_info(DefId(i as u32)).kind == FnKind::Closure {
-            stores.values.push(DefId(i as u32));
-        }
-        if let Some((own, cs)) = found {
-            stores.of.insert(DefId(i as u32), own);
-            calls.insert(DefId(i as u32), cs);
+        if cx.kept_code(d).is_some() {
+            if crate::body::lazy_std::kept_check() {
+                let read = body_stores(cx, d);
+                let kept = cx.kept_code(d).and_then(|k| k.stores.as_ref());
+                assert_eq!(kept, read.as_ref(), "ICE: the stores kept of {i}");
+            }
+            if let Some(body) = cx.kept_code(d).and_then(|k| k.stores.as_ref()) {
+                found.add(&mut stores, d, body);
+            }
+        } else if let Some(body) = body_stores(cx, d) {
+            found.add(&mut stores, d, &body);
         }
     }
+    let Found { calls, runs } = found;
     // What a function replaces through a call: what the callee replaces below each argument.
     // A function calling one that may replace anything may too. A function is looked at again
     // only when one it calls changed, so a chain of 150,000 calls takes one pass, not one per
     // link.
     let mut callers: FxHashMap<DefId, Vec<DefId>> = FxHashMap::default();
     for (d, cs) in &calls {
-        for c in cs {
-            for callee in &c.callees {
+        for (callees, _) in cs {
+            for callee in callees {
                 callers.entry(*callee).or_default().push(*d);
             }
         }
@@ -152,13 +181,13 @@ pub(super) fn param_stores(cx: &mut Ctx) -> Stores {
         };
         let mut known = true;
         let mut changed = false;
-        'calls: for c in &calls[&d] {
-            for callee in &c.callees {
+        'calls: for (callees, places) in &calls[&d] {
+            for callee in callees {
                 let Some(below) = stores.of.get(callee) else {
                     known = false;
                     break 'calls;
                 };
-                for at in &c.at {
+                for at in places {
                     for p in below {
                         let mut whole = at.clone().unwrap_or_default();
                         if at.is_some() {
@@ -203,10 +232,76 @@ pub(super) struct Runs {
     pub callees: Vec<DefId>,
 }
 
+/// What the bodies say, in this program.
+#[derive(Default)]
+struct Found {
+    /// Each function's calls: what each may run, and where its arguments are.
+    calls: FxHashMap<DefId, Vec<(Vec<DefId>, Vec<Option<Path>>)>>,
+    /// What each body tells `runs_code.rs`.
+    runs: Vec<(DefId, Runs)>,
+}
+
+impl Found {
+    fn add(&mut self, stores: &mut Stores, d: DefId, body: &BodyStores) {
+        let callees = match body.runs {
+            true => None,
+            false => stores.resolve(&body.runs_callees),
+        };
+        let (runs, callees) = (callees.is_none(), callees.unwrap_or_default());
+        self.runs.push((d, Runs { runs, callees }));
+        stores.passed.extend(&body.passed);
+        if body.closure {
+            stores.values.push(d);
+        }
+        let Some((own, calls)) = &body.own else {
+            return;
+        };
+        let calls = calls
+            .iter()
+            .map(|c| Some((stores.resolve(&c.callees)?, c.at.clone())));
+        if let Some(calls) = calls.collect::<Option<Vec<_>>>() {
+            stores.of.insert(d, own.clone());
+            self.calls.insert(d, calls);
+        }
+    }
+}
+
+/// What the body of one function replaces and runs ([`scan`]).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct BodyStores {
+    /// What it replaces below its params, and its calls; `None` when it may replace anything.
+    own: Own,
+    /// It runs code not known where it is called itself (`runs_code.rs`).
+    runs: bool,
+    /// The functions it calls, constructs, or makes a value of (which what it gives them to may
+    /// call), as far as the walk went before it was known to run such code.
+    runs_callees: Called,
+    /// The closures it makes that are only passed to calls ([`Stores::passed`]).
+    passed: Vec<DefId>,
+    /// It is a closure.
+    closure: bool,
+}
+
+/// [`BodyStores`] of function `d`; `None` for another definition.
+pub(crate) fn body_stores(cx: &mut Ctx, d: DefId) -> Option<BodyStores> {
+    let i = d.0 as usize;
+    if !matches!(cx.defs.get(i), Some(Some(Def::Fn(_)))) {
+        return None;
+    }
+    let Some(Def::Fn(f)) = cx.defs.lift(i) else {
+        return None;
+    };
+    let closure = cx.fn_info(d).kind == FnKind::Closure;
+    let body = scan(cx, &f, closure);
+    cx.defs.give_back(i, Def::Fn(f));
+    Some(body)
+}
+
 /// A call in a body: the functions it may run, and where its arguments (and a called closure's
 /// captures) are below the caller's params (`None`: somewhere unknown).
-struct Call {
-    callees: Vec<DefId>,
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Call {
+    callees: Called,
     at: Vec<Option<Path>>,
 }
 
@@ -310,15 +405,14 @@ enum Root {
 }
 
 /// What a body replaces and its calls ([`scan`]); `None` when it may replace anything.
-type Own = Option<(Vec<Path>, Vec<Call>)>;
+pub(crate) type Own = Option<(Vec<Path>, Vec<Call>)>;
 
 /// What `f`'s own body replaces, and its calls; `None` when it may replace anything (it awaits,
 /// constructs, or calls a function not known where the call is written). And, from the same
-/// walk, what the body tells `runs_code.rs` ([`Runs`]), and the closures it makes.
-fn scan(cx: &mut Ctx, stores: &Stores, f: &FnDef) -> (Own, Runs, Vec<DefId>) {
+/// walk, what the body tells `runs_code.rs`.
+fn scan(cx: &mut Ctx, f: &FnDef, closure: bool) -> BodyStores {
     struct Scan<'a, 'm> {
         cx: &'a mut Ctx<'m>,
-        stores: &'a Stores,
         params: FxHashSet<LocalId>,
         /// Locals never assigned again, holding a value the function made.
         fresh: FxHashSet<LocalId>,
@@ -329,27 +423,31 @@ fn scan(cx: &mut Ctx, stores: &Stores, f: &FnDef) -> (Own, Runs, Vec<DefId>) {
         calls: Vec<Call>,
         known: bool,
         /// `runs_code.rs`'s answer, recorded at every node until it is known to run code.
-        runs: Runs,
-        closures: Vec<DefId>,
+        runs: bool,
+        runs_callees: Called,
+        passed: Vec<DefId>,
     }
     impl Scan<'_, '_> {
         /// `runs_code.rs`'s look at `e`: code run here, or the functions it may run.
         fn note_runs(&mut self, e: &Expr) {
             match &e.kind {
-                E::Await(_) => self.runs.runs = true,
+                E::Await(_) => self.runs = true,
                 // A closure or function made a value here may be called by what it is given to.
-                E::Closure(d) | E::FnRef(d, _) => self.runs.callees.push(*d),
+                E::Closure(d) | E::FnRef(d, _) => self.runs_callees.defs.push(*d),
                 E::New { def, .. } => {
                     let ctor = self.cx.adt(*def).and_then(|a| a.ctor);
-                    self.runs.callees.extend(ctor);
+                    self.runs_callees.defs.extend(ctor);
                 }
                 E::Call {
                     callee: Callee::Intrinsic(i),
                     args,
-                } => self.runs.runs = args.iter().any(|a| runs_methods(self.cx, *i, a)),
-                E::Call { callee, args } => match self.stores.callees(self.cx, callee, args) {
-                    Some(cs) => self.runs.callees.extend(cs),
-                    None => self.runs.runs = true,
+                } => self.runs = args.iter().any(|a| runs_methods(self.cx, *i, a)),
+                E::Call { callee, args } => match called(self.cx, callee, args) {
+                    Some(cs) => {
+                        self.runs_callees.defs.extend(cs.defs);
+                        self.runs_callees.chosen.extend(cs.chosen);
+                    }
+                    None => self.runs = true,
                 },
                 _ => {}
             }
@@ -440,9 +538,11 @@ fn scan(cx: &mut Ctx, stores: &Stores, f: &FnDef) -> (Own, Runs, Vec<DefId>) {
 
         fn expr(&mut self, e: &Expr) {
             if let E::Closure(d) = e.kind {
-                self.closures.push(d);
+                if !self.cx.fn_info(d).escaping {
+                    self.passed.push(d);
+                }
             }
-            if !self.runs.runs {
+            if !self.runs {
                 self.note_runs(e);
             }
             if !self.known || self.skip.contains(&(e as *const Expr)) {
@@ -486,7 +586,7 @@ fn scan(cx: &mut Ctx, stores: &Stores, f: &FnDef) -> (Own, Runs, Vec<DefId>) {
                         }
                         return;
                     }
-                    let Some(callees) = self.stores.callees(self.cx, callee, args) else {
+                    let Some(callees) = called(self.cx, callee, args) else {
                         self.known = false;
                         return;
                     };
@@ -531,7 +631,7 @@ fn scan(cx: &mut Ctx, stores: &Stores, f: &FnDef) -> (Own, Runs, Vec<DefId>) {
                         }
                     }
                     // A called closure replaces below what it captured too.
-                    for c in &callees {
+                    for c in &callees.defs {
                         let caps: Vec<LocalId> = match &self.cx.defs[c.0 as usize] {
                             Some(Def::Fn(g)) => g.captures.iter().map(|k| k.outer).collect(),
                             _ => vec![],
@@ -552,7 +652,6 @@ fn scan(cx: &mut Ctx, stores: &Stores, f: &FnDef) -> (Own, Runs, Vec<DefId>) {
     }
     let mut s = Scan {
         cx,
-        stores,
         params: f.params.iter().map(|p| p.local).collect(),
         fresh: FxHashSet::default(),
         locals: &f.body.locals,
@@ -560,16 +659,26 @@ fn scan(cx: &mut Ctx, stores: &Stores, f: &FnDef) -> (Own, Runs, Vec<DefId>) {
         paths: vec![],
         calls: vec![],
         known: true,
-        runs: Runs {
-            runs: false,
-            callees: vec![],
-        },
-        closures: vec![],
+        runs: false,
+        runs_callees: Called::default(),
+        passed: vec![],
     };
     visit_ref::block(&f.body.block, &mut s);
     // Before it copies its captures a collection of the cycle collector may run any dispose, as at a
     // `new` (velt_vir `cycle_safepoint_copying`).
     let known = s.known && !crate::transfer_starts::copies_captures(f);
-    let own = known.then_some((s.paths, s.calls));
-    (own, s.runs, s.closures)
+    BodyStores {
+        own: known.then_some((s.paths, s.calls)),
+        runs: s.runs,
+        runs_callees: s.runs_callees,
+        passed: s.passed,
+        closure,
+    }
+}
+
+// The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
+crate::units::codec::structs! {
+    BodyStores { own, runs, runs_callees, passed, closure, }
+    Called { defs, chosen, }
+    Call { callees, at, }
 }
