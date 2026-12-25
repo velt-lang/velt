@@ -36,6 +36,9 @@ static TRIAL_LOCALS: AtomicU64 = AtomicU64::new(0);
 static PART_IMPL_STEPS: AtomicU64 = AtomicU64::new(0);
 static MATCH_STEPS: AtomicU64 = AtomicU64::new(0);
 static GUARD_FLOW_STEPS: AtomicU64 = AtomicU64::new(0);
+static HELD_TYPES: AtomicU64 = AtomicU64::new(0);
+static SOURCE_LISTS: AtomicU64 = AtomicU64::new(0);
+static ELEMENT_FLOW_STEPS: AtomicU64 = AtomicU64::new(0);
 static TYPE_SPELLING: AtomicU64 = AtomicU64::new(0);
 
 /// Adds `n` to `counter`.
@@ -97,6 +100,16 @@ pub(crate) fn add_keyed_work(n: u64) {
     add(&KEYED, n);
 }
 
+/// Adds a type looked into for what its values hold (`crate::object_copies::holds_by`).
+pub(crate) fn add_held_type() {
+    add(&HELD_TYPES, 1);
+}
+
+/// A list of the types of the objects held as `any` was made.
+pub(crate) fn add_source_list() {
+    add(&SOURCE_LISTS, 1);
+}
+
 /// Adds `n` steps of the walk of a module's scopes for its decorators, or of a lookup in them.
 pub(crate) fn add_decorator_scope_steps(n: u64) {
     add(&DECORATOR_SCOPE_STEPS, n);
@@ -150,6 +163,11 @@ pub(crate) fn add_guard_flow_steps(n: u64) {
     add(&GUARD_FLOW_STEPS, n);
 }
 
+/// Adds `n` places and edges looked at to find where a value may get to (`element_flow`).
+pub(crate) fn add_element_flow_steps(n: usize) {
+    add(&ELEMENT_FLOW_STEPS, n as u64);
+}
+
 /// Adds `n` parts of types written in a canonical spelling (`canon_key`).
 pub(crate) fn add_type_spelling(n: u64) {
     add(&TYPE_SPELLING, n);
@@ -181,6 +199,11 @@ pub struct CheckWork {
     /// Summary entries applied, key sets combined and fields looked at by the check of stores by
     /// key, and function values tried against the type of a call through a function value.
     pub keyed: u64,
+    /// Types looked into for what their values hold (`object_copies::holds_by`).
+    pub held_types: u64,
+    /// Lists made of the types of the objects held as `any`, each of which may walk the program
+    /// (`view_classes`).
+    pub source_lists: u64,
     /// Remembered trials run, not counting those answered from memory (`trial_memo`).
     pub memo_trials: u64,
     /// Nodes the walk of a module's scopes for its decorators looked at, and regions its lookups
@@ -207,6 +230,9 @@ pub struct CheckWork {
     /// Expressions, names and scopes looked at to find the type guards that the errors of a check
     /// ask for (`body::asked_guards`).
     pub guard_flow_steps: u64,
+    /// Places and edges looked at to find which writes reach an element or an object held as a
+    /// dynamic value (`element_flow`).
+    pub element_flow_steps: u64,
     /// Parts of types written in the spellings that unions order their members by (`canon_key`).
     pub type_spelling: u64,
 }
@@ -222,6 +248,8 @@ pub fn check_work() -> CheckWork {
         left_out: LEFT_OUT.load(Ordering::Relaxed),
         exports: EXPORTS.load(Ordering::Relaxed),
         keyed: KEYED.load(Ordering::Relaxed),
+        held_types: HELD_TYPES.load(Ordering::Relaxed),
+        source_lists: SOURCE_LISTS.load(Ordering::Relaxed),
         memo_trials: MEMO_TRIALS.load(Ordering::Relaxed),
         decorator_scope_steps: DECORATOR_SCOPE_STEPS.load(Ordering::Relaxed),
         local_closure_steps: LOCAL_CLOSURE_STEPS.load(Ordering::Relaxed),
@@ -233,6 +261,7 @@ pub fn check_work() -> CheckWork {
         part_impl_steps: PART_IMPL_STEPS.load(Ordering::Relaxed),
         match_steps: MATCH_STEPS.load(Ordering::Relaxed),
         guard_flow_steps: GUARD_FLOW_STEPS.load(Ordering::Relaxed),
+        element_flow_steps: ELEMENT_FLOW_STEPS.load(Ordering::Relaxed),
         type_spelling: TYPE_SPELLING.load(Ordering::Relaxed),
     }
 }

@@ -14,6 +14,7 @@ use super::forwarders::{synth_method, Host, Target};
 use super::impl_sigs::check_method_sig;
 use super::lookup::{lookup_method, Found};
 use super::shapes::self_type;
+use crate::body::expr::converted_results::ConvertedResult;
 use crate::ctx::Ctx;
 use crate::defs::{Bound, IfaceMethod};
 use crate::hir::{DefId, ImplDef, TyId};
@@ -246,6 +247,10 @@ fn field_getters(
                 setters.push(src);
             }
         } else {
+            if let Some((_, ty)) = have {
+                // `kind = "circle" as const` is a `string` until something needs the literal.
+                cx.ask_literals(want, ty, p.span);
+            }
             let tn = cx.display(want);
             let (cname, iname) = (&p.cname, &p.iname);
             let mut d = Diagnostic::error(
@@ -424,8 +429,13 @@ fn impl_method(
             };
             let (host, names) = ((p.d, imp), (p.iname.as_str(), m.name.as_str()));
             let entry = super::covariant::entry(cx, host, names, entry, conv, pending);
-            if let Some(d) = later {
-                cx.converted_results.push((entry, d));
+            if let Some(unless) = later {
+                cx.converted_results.push(ConvertedResult {
+                    entry,
+                    method: def,
+                    site: cx.written_range(m.span),
+                    unless,
+                });
             }
             Some(entry)
         }

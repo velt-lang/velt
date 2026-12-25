@@ -31,11 +31,13 @@ impl FnCx<'_, '_> {
             );
             return self.error_expr(span);
         }
-        let (f, target) = match args {
-            [f] => (f, None),
-            [f, target] => (f, Some(target)),
+        let (f, target, options) = match args {
+            [f] => (f, None, None),
+            [f, target] => (f, Some(target), None),
+            [f, target, options] => (f, Some(target), Some(options)),
             _ => {
-                let msg = "`gpuCode` takes the name of a `@gpu` function and the target's name";
+                let msg =
+                    "`gpuCode` takes the name of a `@gpu` function, the target's name and options";
                 self.cx.err(msg, span);
                 return self.error_expr(span);
             }
@@ -48,18 +50,16 @@ impl FnCx<'_, '_> {
             self.cx.error(d);
             return self.error_expr(span);
         }
+        let Some(checked) = options.map_or(Some(false), checks) else {
+            let at = options.map_or(span, |o| o.span);
+            let d = Diagnostic::error("`gpuCode`'s options are written `{ checked: true }`", at)
+                .with_note("the code is made while compiling, so what they say must be known then");
+            self.cx.error(d);
+            return self.error_expr(span);
+        };
         let Some(def) = self.marked(f) else {
             return self.error_expr(span);
         };
-        let f_info = self.cx.fn_info(def);
-        let is_vector =
-            matches!(self.cx.ty.kind(f_info.ret), TyKind::Adt(d, _) if self.cx.gpu.is_vector(*d));
-        if self.cx.declared_struct(f_info.ret) && !is_vector {
-            let name = hir::declared_fn_name(&f_info.name).to_string();
-            let d = super::build::no_struct_result(&name, f_info.name_span, f.span);
-            self.cx.error(d);
-            return self.error_expr(span);
-        }
         let Some(Item::Def(made)) = self.cx.std_def(std_hook!(gpu_code_of)) else {
             self.cx
                 .err("ICE: velt/gpu's `gpuCodeOf` is not loaded", span);
@@ -70,7 +70,7 @@ impl FnCx<'_, '_> {
         let fn_ty = value.ty;
         let ty = self.cx.fn_info(code).ret;
         let ty = self.cx.subst(ty, &[fn_ty]);
-        self.cx.gpu.calls.push(def);
+        self.cx.gpu.calls.push((def, checked));
         let number = (self.cx.gpu.calls.len() - 1).to_string();
         let str_ty = self.cx.ty.str_;
         let strings = self.cx.ty.intern(TyKind::Array(str_ty));
@@ -133,10 +133,25 @@ impl FnCx<'_, '_> {
     }
 }
 
+/// What `{ checked: true }` says; `None` for anything that isn't written so.
+fn checks(options: &ast::Expr) -> Option<bool> {
+    let ast::ExprKind::Object(props) = &options.kind else {
+        return None;
+    };
+    match &props[..] {
+        [] => Some(false),
+        [ast::ObjectProp::KeyValue(name, value)] if name.name == "checked" => match &value.kind {
+            ast::ExprKind::Lit(ast::Lit::Bool(on)) => Some(*on),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// Makes the functions of the program that the functions given to `gpuCode` call with two arrays or
 /// more take them as a function value does: each may be the same as another.
 pub(crate) fn share_params(cx: &mut Ctx) {
-    let mut todo = cx.gpu.calls.clone();
+    let mut todo: Vec<DefId> = cx.gpu.calls.iter().map(|c| c.0).collect();
     let mut seen: FxHashSet<DefId> = todo.iter().copied().collect();
     while let Some(d) = todo.pop() {
         let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] else {

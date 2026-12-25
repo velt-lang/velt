@@ -58,19 +58,20 @@ pub(crate) use crate::fresh_returns::Holder;
 use crate::hir::{DefId, LocalId, TyId, TyKind};
 use crate::object_views::Why;
 
+mod built;
 mod call_local;
 mod call_results;
 mod sees;
 mod verdict;
 mod view_spreads;
-use built::built_types;
+use built::Built;
 use sees::sees;
 use verdict::Verdict;
 pub(crate) use view_spreads::ViewCast;
 mod added_hidden;
 mod alike;
-mod built;
 mod derived;
+pub(crate) mod holders;
 pub(crate) mod left_out;
 pub(crate) mod record_views;
 mod record_widen;
@@ -323,7 +324,10 @@ pub(crate) fn check(cx: &mut Ctx) {
             .filter(|w| !std.contains(&w.span.file))
             .map(|w| (w.ty, w.name.clone(), w.dynamic || w.view))
             .collect();
-        if !cx.object_impls.views.elements.is_empty() {
+        cx.note_looked(&seen);
+        if !cx.object_impls.views.elements.is_empty()
+            || !crate::element_flow::rows_targets(cx).is_empty()
+        {
             cx.object_impls.views.element_writes = crate::element_flow::element_writes(cx, &writes);
         }
     }
@@ -392,8 +396,8 @@ pub(crate) fn check(cx: &mut Ctx) {
         proxies && !c.generic && !c.record && c.span != Span::DUMMY && cx.class_of(c.to).is_none()
     };
     let built = match proxies {
-        true => built_types(cx),
-        false => vec![],
+        true => Built::of(cx),
+        false => Built::default(),
     };
     let mut viewed: Vec<(&Copy, Why)> = vec![];
     // The copies the loop below found a write or a look for.
@@ -429,7 +433,7 @@ pub(crate) fn check(cx: &mut Ctx) {
             }
             continue;
         }
-        let proxy_only = proxies && !c.record && !built.iter().any(|&t| related(cx, t, c.from));
+        let proxy_only = proxies && !c.record && !built.all.iter().any(|&t| related(cx, t, c.from));
         match found {
             None => {}
             Some(Verdict::RecordWrite(at)) => record_widen::report_write(cx, c, at),
@@ -465,6 +469,7 @@ pub(crate) fn check(cx: &mut Ctx) {
         generic: &generic,
         writes: &writes,
         looks: &looks,
+        built: &built.written,
         views: &views,
     };
     view_spreads::copies_seen_through_views(cx, (&copies, &mut flagged), &mut viewed, &uses);
@@ -635,7 +640,7 @@ struct Dynamic<'a> {
     /// [`holds`] of a type and a copy's type, whether a type can hold a dynamic value, and
     /// [`dynamic_holds`] of a generic copy, which depends only on its type.
     held: RefCell<FxHashMap<(TyId, TyId), bool>>,
-    dynamic: RefCell<FxHashMap<TyId, bool>>,
+    dynamic: RefCell<holders::Holders>,
     generic: RefCell<FxHashMap<TyId, bool>>,
 }
 
@@ -659,13 +664,8 @@ impl Dynamic<'_> {
 
     /// Can a value of type `t` hold a dynamic value (`any`, `unknown`, `object`)? Remembered.
     fn holds_dynamic(&self, cx: &mut Ctx, t: TyId) -> bool {
-        if let Some(&h) = self.dynamic.borrow().get(&t) {
-            return h;
-        }
         let is = &mut |cx: &mut Ctx, x| cx.dynamic(x).is_some();
-        let h = holds_by(cx, t, is, &mut FxHashSet::default());
-        self.dynamic.borrow_mut().insert(t, h);
-        h
+        self.dynamic.borrow_mut().holds(cx, t, is)
     }
 }
 
@@ -743,9 +743,17 @@ pub(crate) fn holds_by(
     if is(cx, t) {
         return true;
     }
+    held_parts(cx, t)
+        .into_iter()
+        .any(|p| holds_by(cx, p, is, seen))
+}
+
+/// The types of what a value of type `t` holds itself: its elements, members or fields.
+fn held_parts(cx: &mut Ctx, t: TyId) -> Vec<TyId> {
+    crate::check_work::add_held_type();
     // A brand (a record view, `crate::index_signatures`) holds what its base holds.
     if let Some(base) = cx.brand_base(t) {
-        return holds_by(cx, base, is, seen);
+        return vec![base];
     }
     let kind = cx.ty.kind(t).clone();
     let mut parts = crate::types::contents(&kind);
@@ -759,7 +767,7 @@ pub(crate) fn holds_by(
             .unwrap_or_default();
         parts.extend(fields.into_iter().map(|f| cx.subst(f, &args)));
     }
-    parts.into_iter().any(|p| holds_by(cx, p, is, seen))
+    parts
 }
 
 /// Is `t` an anonymous object type?

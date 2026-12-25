@@ -1,7 +1,7 @@
 //! The facts lowering records while it builds functions (`Cx::note_*`), which
 //! [`Cx::close_boxing`](super) turns into the next [`super::Boxing`].
 
-use velt_sema::hir::{DefId, TyId, TyKind};
+use velt_sema::hir::{self, DefId, TyId, TyKind};
 
 use crate::lower::{record, Cx};
 
@@ -43,7 +43,26 @@ impl Cx<'_> {
         if self.c_struct(t) || self.value_struct(t) {
             return;
         }
+        if self.is_dynamic(t) {
+            self.facts.any_write_keys.insert_name("");
+        }
         self.facts.identity.insert(t);
+    }
+
+    /// Record that member `key` (`None`: one known only at run time, or an element) is written
+    /// through `any`: the write must reach the object itself, so an object type converted to
+    /// `any` is then one counted object, never a copy (`note_dyn_identity`).
+    pub(in crate::lower) fn note_any_write(&mut self, key: Option<&str>) {
+        let any = self.any_ty();
+        self.facts.any_set.set();
+        match key {
+            Some(key) => {
+                self.inst.compared.insert(any);
+                self.facts.identity.insert(any);
+                self.facts.any_write_keys.insert_name(key);
+            }
+            None => self.note_identity(any),
+        }
     }
 
     /// Record that a value of type `t` (one of `in_place_parts`) may be changed in place by a
@@ -90,14 +109,9 @@ impl Cx<'_> {
         self.facts.rest_unwrap.set();
     }
 
-    /// Record that a member is written through `any`.
     /// A member slot is called in a program sema gave none (`Boxing::any_members`).
     pub(in crate::lower) fn note_any_member_call(&mut self) {
         self.facts.any_member_call.set();
-    }
-
-    pub(in crate::lower) fn note_any_set(&mut self) {
-        self.facts.any_set.set();
     }
 
     /// Record that a record view's source is written through its try-write slot.
@@ -174,9 +188,38 @@ impl Cx<'_> {
         next.class_instances.extend(built);
     }
 
+    /// Record that function type `t` is looked for in values held as `any` (any_same_fn.rs).
+    pub(in crate::lower) fn note_fn_asked(&mut self, t: TyId) {
+        self.facts.fns_asked.insert(t);
+    }
+
+    /// Fill `Boxing::direct_fns` from the tables this pass built.
+    pub(super) fn close_direct_fns(&self, next: &mut super::Boxing) {
+        let held = &self.facts.dyn_types;
+        let asked = self.facts.fns_asked.iter().copied();
+        next.direct_fns.extend(asked.filter(|t| held.contains(t)));
+    }
+
     /// Record that the function of overload set type `t` is held as `any`.
     pub(in crate::lower) fn note_set_fn(&mut self, t: TyId) {
         self.facts.set_fns.insert(t);
+    }
+
+    /// Do this pass's facts have wrappers, and functions with properties (callable objects, velt_sema
+    /// `callables.rs`) and function values held as `any` (`Boxing::callable_anys`)? A function made
+    /// from an `any` that holds one with properties is that one, held as `any` again: `"k" in f`
+    /// asks it so (velt_sema `expr/fn_keys.rs`).
+    pub(super) fn holds_callables(&self) -> bool {
+        let callable = |t: &TyId| match self.kind(*t) {
+            TyKind::Adt(d, _) => {
+                let fields = &self.adt_def(d).fields;
+                fields.first().is_some_and(|f| f.name == "#call")
+            }
+            _ => false,
+        };
+        let function = |t: &TyId| matches!(self.kind(*t), TyKind::FnPtr { .. });
+        let held = &self.facts.dyn_types;
+        self.facts.fn_wrapper.get() && held.iter().any(callable) && held.iter().any(function)
     }
 
     /// Do closures need an identity of their own (see [`Boxing::fn_identity`])?
@@ -194,16 +237,45 @@ impl Cx<'_> {
         }
         // Once values convert to `object` / `Function` (issue #926), which key collections by
         // identity, every dynamic type holds objects by identity: a value may reach `object`
-        // through `any` or `unknown` (`u as object`).
+        // through `any` or `unknown` (`u as object`). So may a write through `any`, for a type
+        // that has the key (`const u: unknown = o; (u as any).a = 1`, #6136).
         let identity = self.boxing.identity_dyns.contains(&dyn_ty)
             || (self.is_dynamic(dyn_ty)
                 && (self.boxing.any_identity.get()
                     || record::answer("narrow_identity", (), || {
                         (self.boxing.identity_dyns.all()).any(|d| self.is_narrow_dynamic(*d))
-                    })));
+                    })
+                    || record::answer("written_as_any", t, || self.written_as_any(t))));
         if identity && self.copied_object(t) {
             self.facts.identity.insert(t);
             self.facts.shares.insert(t);
+        }
+    }
+
+    /// May a write through `any` (`Boxing::any_write_keys`) change a value of the object type `t`
+    /// itself? (An object in it is written through an `any` made of that one, which is counted.)
+    fn written_as_any(&mut self, t: TyId) -> bool {
+        if self.boxing.any_write_keys.is_empty() {
+            return false;
+        }
+        // An object that keeps the keys its type lacks takes any (extra_keys.rs).
+        let extras = self.extras_part(t).is_some();
+        let keys = &self.boxing.any_write_keys;
+        // A placeholder stands for types with other fields.
+        if extras || keys.contains("") || self.mentions_ph(t) {
+            return true;
+        }
+        match self.kind(t) {
+            TyKind::Array(_) => keys.contains("length"),
+            TyKind::Adt(d, _) => {
+                let field = match self.hir.def(d) {
+                    hir::Def::Adt(a) => a.fields.iter().any(|f| keys.contains(&f.name)),
+                    _ => false,
+                };
+                let members = (self.hir.dyn_members().as_ref()).and_then(|m| m.get(&d));
+                field || members.is_some_and(|ms| ms.iter().any(|m| keys.contains(&m.name)))
+            }
+            _ => false,
         }
     }
 
@@ -315,12 +387,29 @@ impl Cx<'_> {
 
     /// Display names of the counted types (`VELT_DEBUG_COUNTED=1`, bench/rc_stats.ps1).
     pub(in crate::lower) fn counted_names(&self) -> Vec<String> {
-        let roots = self.boxing.roots.all().map(|d| match self.hir.def(*d) {
+        self.names_of(&self.boxing)
+    }
+
+    /// The names of the types counted in `next` and not in `before` (`VELT_LOWER_PROFILE`).
+    pub(in crate::lower) fn found_names(
+        &self,
+        before: &super::Boxing,
+        next: &super::Boxing,
+    ) -> Vec<String> {
+        let before = self.names_of(before);
+        let mut found = self.names_of(next);
+        found.retain(|n| !before.contains(n));
+        found
+    }
+
+    /// The counted types of `boxing`, by name.
+    fn names_of(&self, boxing: &super::Boxing) -> Vec<String> {
+        let roots = boxing.roots.all().map(|d| match self.hir.def(*d) {
             velt_sema::hir::Def::Adt(a) => format!("class {}", a.name),
             _ => "?".into(),
         });
-        let boxes = self.boxing.boxes.all().map(|&t| self.type_name(t));
-        let recursive = self.boxing.recursive.all().map(|d| match self.hir.def(*d) {
+        let boxes = boxing.boxes.all().map(|&t| self.type_name(t));
+        let recursive = boxing.recursive.all().map(|d| match self.hir.def(*d) {
             velt_sema::hir::Def::Adt(a) => format!("{} (recursive)", a.name),
             _ => "?".into(),
         });
