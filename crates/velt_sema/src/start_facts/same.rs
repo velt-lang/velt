@@ -1,0 +1,269 @@
+//! Is an edited program the one before up to places and renamed texts?
+//!
+//! Then a cold check of it goes the way the one before went, round by round, whatever a pass reads:
+//! the facts the one before ended with are those this one ends with. A text is renamed where the
+//! old one and the new one each stand nowhere else in the program, and nothing can tell them apart
+//! but by comparing them with a text: no name, key, type or path of a program has a space.
+//!
+//! The syntax trees are compared as they print themselves, without the places and the numbers of
+//! the expressions ([`Piece`]).
+
+use velt_common::FileId;
+
+/// One piece of a printed syntax tree.
+#[derive(PartialEq, Debug)]
+enum Piece<'a> {
+    /// A name, a number, a bracket, a separator.
+    Plain(&'a str),
+    /// A quoted text as printed, and whether it may be another in the same program ([`Tree::free`]).
+    Text(&'a str, bool),
+}
+
+/// Walks a printed tree, with where it is in it.
+struct Tree<'a> {
+    rest: &'a str,
+    /// The names of the values the walk is in, each with the field it is at and, of a binary
+    /// expression, whether it adds.
+    within: Vec<(&'a str, &'a str, bool)>,
+    /// The name just read, which a bracket after it opens.
+    name: &'a str,
+}
+
+/// What a text in one of these says is more than a value.
+const SAYS_MORE: &[&str] = &[
+    "Import",
+    "Decorator",
+    "TypeExpr",
+    "TypeAlias",
+    "Enum",
+    "Case",
+    "Generate",
+    "New",
+    "Jsx",
+    "JsxElement",
+    "JsxFragment",
+    "JsxAttr",
+    "Test",
+];
+
+impl<'a> Iterator for Tree<'a> {
+    type Item = Piece<'a>;
+
+    fn next(&mut self) -> Option<Piece<'a>> {
+        self.rest = self.rest.trim_start();
+        let c = self.rest.chars().next()?;
+        let len = match c {
+            '"' => quoted(self.rest),
+            _ if word(c) => self.rest.find(|c| !word(c)).unwrap_or(self.rest.len()),
+            _ => c.len_utf8(),
+        };
+        let (piece, rest) = self.rest.split_at(len);
+        self.rest = rest;
+        match c {
+            '"' => return Some(Piece::Text(piece, self.free())),
+            '{' | '(' | '[' => {
+                if c != '[' && matches!(self.name, "Span" | "NodeId") {
+                    let close = if c == '{' { '}' } else { ')' };
+                    let end = self.rest.find(close).map_or(self.rest.len(), |i| i + 1);
+                    // `Span { file: FileId(1), lo: 0, hi: 3 }`
+                    self.rest = &self.rest[end..];
+                    self.name = "";
+                    return self.next();
+                }
+                self.within.push((self.name, "", false));
+                self.name = "";
+            }
+            '}' | ')' | ']' => {
+                self.within.pop();
+                self.name = "";
+            }
+            ':' => {
+                if let Some(w) = self.within.last_mut() {
+                    w.1 = self.name;
+                }
+                self.name = "";
+            }
+            _ if word(c) => {
+                if let Some(w) = self.within.last_mut().filter(|w| w.1 == "op") {
+                    w.2 = piece == "Add";
+                }
+                self.name = piece;
+            }
+            _ => self.name = "",
+        }
+        Some(Piece::Plain(piece))
+    }
+}
+
+impl Tree<'_> {
+    /// Is the text here only a value: an argument of a call, or added to another?
+    fn free(&self) -> bool {
+        let n = self.within.len();
+        // `args: [Expr { kind: Lit(Str("…")) }]`, `rhs: Expr { kind: Lit(Str("…")) }`
+        let [.., (expr, "kind", _), ("Lit", ..), ("Str", ..)] = self.within[..] else {
+            return false;
+        };
+        let given = n >= 5 && self.within[n - 4].0.is_empty() && {
+            let (of, field, _) = self.within[n - 5];
+            of == "Call" && field == "args"
+        };
+        let added = n >= 4 && {
+            let (of, _, adds) = self.within[n - 4];
+            of == "Binary" && adds
+        };
+        expr == "Expr" && (given || added) && !self.within.iter().any(|w| SAYS_MORE.contains(&w.0))
+    }
+}
+
+fn word(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+/// The length of the quoted text `s` starts with.
+fn quoted(s: &str) -> usize {
+    let mut escaped = false;
+    for (i, c) in s.char_indices().skip(1) {
+        match c {
+            _ if escaped => escaped = false,
+            '\\' => escaped = true,
+            '"' => return i + 1,
+            _ => {}
+        }
+    }
+    s.len()
+}
+
+/// The texts, each as before and now, that `now` has another of than `was`; `None` where the two
+/// differ in more, or one doesn't parse.
+fn renamed(was: &str, now: &str) -> Option<Vec<(String, String)>> {
+    if was == now {
+        return Some(vec![]);
+    }
+    let print = |s: &str| {
+        let (m, d) = velt_syntax::parse_file(FileId(0), s);
+        (!d.iter().any(|d| d.is_error())).then(|| format!("{m:?}"))
+    };
+    let (a, b) = (print(was)?, print(now)?);
+    let tree = |rest| Tree {
+        rest,
+        within: vec![],
+        name: "",
+    };
+    let (mut a, mut b) = (tree(&a), tree(&b));
+    let mut out = vec![];
+    loop {
+        match (a.next(), b.next()) {
+            (None, None) => return Some(out),
+            (Some(x), Some(y)) if x == y => {}
+            (Some(Piece::Text(x, true)), Some(Piece::Text(y, true))) => {
+                let text = |t: &str| t[1..t.len() - 1].to_string();
+                out.push((text(x), text(y)));
+            }
+            _ => return None,
+        }
+    }
+}
+
+/// Can `t` be told from another such text only by comparing them: words, with a space between?
+fn telling_nothing(t: &str) -> bool {
+    let plain = |c: char| c.is_ascii_alphabetic() || matches!(c, ' ' | ',' | '.' | '!');
+    t.trim() == t && t.contains(' ') && t.chars().all(plain)
+}
+
+/// Is the program of the texts `now` that of the texts `was`, file by file (module docs)?
+pub(super) fn same(was: &[&str], now: &[&str]) -> bool {
+    let mut texts = vec![];
+    if was.len() != now.len() {
+        return false;
+    }
+    for (a, b) in was.iter().zip(now) {
+        match renamed(a, b) {
+            Some(r) => texts.extend(r),
+            None => return false,
+        }
+    }
+    let times = |all: &[&str], t: &str| all.iter().map(|s| s.matches(t).count()).sum::<usize>();
+    texts.iter().all(|(a, b)| {
+        telling_nothing(a)
+            && telling_nothing(b)
+            && times(was, a) == 1
+            && times(now, b) == 1
+            && times(was, b) == 0
+            && times(now, a) == 0
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn is_same(was: &str, now: &str) -> bool {
+        same(&[was], &[now])
+    }
+
+    const P: &str = "function f(a: string): string { return a + \" is here\"; }\nconsole.log(f(\"some words\"), 1);\n";
+
+    #[test]
+    fn places_and_plain_texts_may_change() {
+        assert!(is_same(P, P));
+        assert!(is_same(
+            P,
+            &format!("// above\n\n{}", P.replace("{ return", "{\n  return"))
+        ));
+        assert!(is_same(P, &P.replace("some words", "quite other words")));
+        assert!(
+            !is_same(P, &P.replace(" is here", " is there")),
+            "a space in front"
+        );
+        assert!(is_same(
+            &P.replace(" is here", "is here"),
+            &P.replace(" is here", "is not here")
+        ));
+    }
+
+    #[test]
+    fn anything_else_is_another_program() {
+        for (from, to) in [
+            ("some words", "words"),
+            ("some words", ""),
+            ("some words", "some 2 words"),
+            ("some words", "sóme words"),
+            (", 1", ", 2"),
+            ("console.log", "console.error"),
+            ("return a +", "return a + a +"),
+            ("(a: string)", "(a: \"x y\")"),
+        ] {
+            assert!(!is_same(P, &P.replace(from, to)), "{from} to {to}");
+        }
+    }
+
+    #[test]
+    fn a_text_that_stands_twice_or_says_more_is_kept() {
+        let twice = P.replace(", 1", ", \"some words\"");
+        assert!(!is_same(
+            &twice,
+            &twice.replacen("some words", "other words", 1)
+        ));
+        assert!(
+            !is_same(P, &P.replace("some words", "is here")),
+            "it is there already"
+        );
+        for says in [
+            "const k = \"some words\";",
+            "type T = \"some words\";",
+            "const o = { a: \"some words\" };",
+            "import { a } from \"some words\";",
+            "if (x === \"some words\") f(x);",
+            "f(new URL(\"some words\", b));",
+            "enum E { A = \"some words\" }",
+            "f(o[\"some words\"]);",
+            "f(`some words`);",
+        ] {
+            assert!(
+                !is_same(says, &says.replace("some words", "other words")),
+                "{says}"
+            );
+            assert!(is_same(says, &format!("\n{says}")), "{says}");
+        }
+    }
+}

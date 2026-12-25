@@ -1,8 +1,9 @@
 //! A check that starts from what the check before it ended with (#7066, step A of the kept check):
 //! the facts its last round began with, which the rounds before had found one after the other. Still
 //! behind a switch: `VELT_START_SAVE=<file>` writes them, `VELT_START_FROM=<file>` starts with them
-//! (`VELT_START_KINDS`: of some kinds only), and nothing asks yet whether this check would have
-//! found each of them.
+//! where the program is the one before but for places and texts ([`same`]): then a cold check finds
+//! the same facts. After any other edit the check starts cold. `VELT_START_ANY=1` starts with them
+//! after any edit, `VELT_START_KINDS` with some kinds only: to measure and to compare.
 //!
 //! The facts name places of the sources, and an edit moves every place after it in its file. So the
 //! texts of the program's files are kept beside them, and each place is moved as it is read back
@@ -10,6 +11,7 @@
 //! the check finds it again, by a round at most. Files go by the modules' paths.
 
 mod moves;
+mod same;
 
 use std::cell::RefCell;
 use std::sync::Mutex;
@@ -79,13 +81,17 @@ pub(crate) fn save() {
     let (bytes, files) = w.finish();
     let mut head = Writer::new();
     let sources = sources();
-    let table: Vec<(String, bool, String)> = (files.iter())
-        .map(|f| match sources.iter().find(|s| s.0 == *f) {
-            Some((_, path, std, text)) => (path.clone(), *std, text.clone()),
+    let entry = |s: &(FileId, String, bool, String)| (s.1.clone(), s.2, s.3.clone());
+    let mut table: Vec<(String, bool, String)> = (files.iter())
+        .map(|f| {
             // A file the check loaded itself: not found again, so what is in it is dropped.
-            None => (String::new(), false, String::new()),
+            let none = (String::new(), false, String::new());
+            sources.iter().find(|s| s.0 == *f).map_or(none, entry)
         })
         .collect();
+    // The program's other files, for `same`.
+    let rest = sources.iter().filter(|s| !s.2 && !files.contains(&s.0));
+    table.extend(rest.map(entry));
     drop(sources);
     table.enc(&mut head);
     let (head, _) = head.finish();
@@ -99,6 +105,23 @@ fn wants(kind: &str) -> bool {
     std::env::var("VELT_START_KINDS").map_or(true, |k| k.split(',').any(|x| x == kind))
 }
 
+/// Are the program's files in `table` those of `sources`, the texts the same but for places?
+fn is_same(table: &[(String, bool, String)], sources: &Sources) -> bool {
+    let was: Vec<_> = table.iter().filter(|f| !f.1 && !f.0.is_empty()).collect();
+    let now: Vec<_> = sources.iter().filter(|s| !s.2).collect();
+    let texts: Option<Vec<(&str, &str)>> = (was.iter())
+        .map(|w| {
+            let n = now.iter().find(|n| n.1 == w.0)?;
+            Some((w.2.as_str(), n.3.as_str()))
+        })
+        .collect();
+    let (was_len, now_len) = (was.len(), now.len());
+    texts.is_some_and(|t| {
+        let (was, now): (Vec<_>, Vec<_>) = t.into_iter().unzip();
+        was_len == now_len && same::same(&was, &now)
+    })
+}
+
 /// The facts of the file asked for, their places moved to those of `sources`.
 fn read() -> Option<Facts> {
     let sources = sources();
@@ -107,6 +130,9 @@ fn read() -> Option<Facts> {
     let mut head = Reader::new(all.get(4..4 + n)?, &[]);
     let table: Vec<(String, bool, String)> = Codec::dec(&mut head);
     if !head.done() {
+        return None;
+    }
+    if std::env::var_os("VELT_START_ANY").is_none() && !is_same(&table, &sources) {
         return None;
     }
     let (mut files, mut moved) = (vec![], vec![]);
