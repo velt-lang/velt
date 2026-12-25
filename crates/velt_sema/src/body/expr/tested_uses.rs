@@ -16,9 +16,31 @@ struct Uses {
     /// The uses that are fine, noted at the expression around each.
     fine: FxHashSet<Span>,
     goes_on: FxHashSet<String>,
+    /// `const x = w`, as `(w, x)`: `w` goes on where `x` does.
+    copies: Vec<(String, String)>,
 }
 
 impl Uses {
+    fn goes(&mut self, e: &ast::Expr) {
+        if let ast::ExprKind::Ident(i) = &e.kind {
+            self.goes_on.insert(i.name.clone());
+        }
+    }
+
+    /// The names whose value goes on, themselves or through a copy.
+    fn close(mut self) -> FxHashSet<String> {
+        loop {
+            let copies = std::mem::take(&mut self.copies);
+            let (gone, rest): (Vec<_>, Vec<_>) =
+                (copies.into_iter()).partition(|(_, x)| self.goes_on.contains(x));
+            if gone.is_empty() {
+                return self.goes_on;
+            }
+            self.goes_on.extend(gone.into_iter().map(|(w, _)| w));
+            self.copies = rest;
+        }
+    }
+
     fn is_fine(&mut self, e: &ast::Expr) {
         if let ast::ExprKind::Ident(_) = &e.kind {
             self.fine.insert(e.span);
@@ -33,9 +55,20 @@ fn is_literal(e: &ast::Expr) -> bool {
 
 impl<'a> visit::Visit<'a> for Uses {
     fn var_decl(&mut self, v: &'a ast::VarDecl) {
-        // A copy of it, which is asked for itself.
-        if let (ast::PatternKind::Ident(_), None, Some(e)) = (&v.pattern.kind, &v.ty, &v.init) {
-            self.is_fine(e);
+        if let (ast::PatternKind::Ident(x), None, Some(e)) = (&v.pattern.kind, &v.ty, &v.init) {
+            if let ast::ExprKind::Ident(w) = &e.kind {
+                self.copies.push((w.name.clone(), x.name.clone()));
+                self.is_fine(e);
+            }
+        }
+    }
+
+    fn stmt(&mut self, s: &'a ast::Stmt) {
+        // `switch (typeof w)`: its cases are the types the test left.
+        if let ast::StmtKind::Switch { discriminant, .. } = &s.kind {
+            if let ast::ExprKind::Unary { expr, .. } = &discriminant.kind {
+                self.goes(expr);
+            }
         }
     }
 
@@ -48,6 +81,12 @@ impl<'a> visit::Visit<'a> for Uses {
                     if let ast::ObjectProp::Shorthand(i) = p {
                         self.goes_on.insert(i.name.clone());
                     }
+                }
+            }
+            // Not walked as the other expressions are.
+            E::Arrow { params, .. } => {
+                for d in params.iter().filter_map(|p| p.default.as_ref()) {
+                    visit::walk_expr(d, self);
                 }
             }
             E::Template { exprs, .. } => exprs.iter().for_each(|x| self.is_fine(x)),
@@ -70,7 +109,12 @@ impl<'a> visit::Visit<'a> for Uses {
                     self.is_fine(rhs);
                 }
             }
-            E::Member { object, .. } => self.is_fine(object),
+            // `w?.m` is no check of what `w` is.
+            E::Member {
+                object,
+                optional: false,
+                ..
+            } => self.is_fine(object),
             E::Call { callee, args, .. } => {
                 let logs = matches!(&callee.kind, E::Member { object, .. }
                     if matches!(&object.kind, E::Ident(i) if i.name == "console"));
@@ -85,7 +129,7 @@ impl<'a> visit::Visit<'a> for Uses {
 
 impl FnCx<'_, '_> {
     /// Is every use of the names `name` of this function one that shows it, compares it with a
-    /// literal, copies it or asks for a member of it (module docs)?
+    /// literal, asks for a member of it (not `?.`) or copies it to such a name (module docs)?
     pub(in crate::body) fn only_shown_or_asked(&mut self, name: &str) -> bool {
         // Once for a function and the closures in it.
         let known =
@@ -97,8 +141,9 @@ impl FnCx<'_, '_> {
         if !self.walk_body(&mut uses) {
             return false;
         }
-        let only = !uses.goes_on.contains(name);
-        self.outer.first_mut().unwrap_or(&mut self.f).tested.goes_on = Some(uses.goes_on);
+        let goes_on = uses.close();
+        let only = !goes_on.contains(name);
+        self.outer.first_mut().unwrap_or(&mut self.f).tested.goes_on = Some(goes_on);
         only
     }
 }
