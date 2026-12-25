@@ -58,3 +58,55 @@ console.log(show(e));
 const k = new N();
 k.h = curry(k, (t, x) => t.v + x);
 console.log(show(k));
+
+// In a generic class, through a list and through a constraint.
+class H {
+  n = 1;
+  f: (() => unknown) | null = null;
+  fs: (() => number)[] = [];
+}
+
+class Hold<T> {
+  constructor(public v: T) {}
+  get: () => T = () => this.v;
+}
+
+const h = new H();
+h.f = new Hold(h).get;
+const h2 = h.clone();
+h2.n = 2;
+console.log(h.n, h2.n);
+
+function reg<T extends { n: number; fs: (() => number)[] }>(o: T): void {
+  o.fs.push(() => o.n);
+}
+
+const r = new H();
+reg(r);
+const r2 = r.clone();
+r2.n = 2;
+console.log(r.n, r2.n, r2.fs.length);
+
+function self<T>(l: T[], mk: (get: () => T[]) => T): void {
+  l.push(mk(() => l));
+}
+
+const l: (() => number)[] = [];
+self(l, (get) => () => get().length);
+const l2 = l.clone();
+l2.push(() => 0);
+console.log(l.length, l2.length);
+
+type O = { n: number; f?: () => number };
+
+function tie<T extends { n: number }>(o: T, put: (f: () => number) => void): void {
+  put(() => o.n);
+}
+
+const o: O = { n: 1 };
+tie(o, (f) => {
+  o.f = f;
+});
+const o2 = o.clone();
+o2.n = 2;
+console.log(o.n, o2.n);
