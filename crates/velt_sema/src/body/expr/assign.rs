@@ -209,6 +209,9 @@ impl FnCx<'_, '_> {
         wanted: bool,
         span: Span,
     ) -> hir::Expr {
+        if let Some(h) = self.super_assign(op, target, value, wanted, span) {
+            return h;
+        }
         if wanted && self.not_read_back(target, value) {
             if let Some(h) = self.element_assign_value(op, target, value, span) {
                 return h;
@@ -270,6 +273,9 @@ impl FnCx<'_, '_> {
         if let Some(h) = self.write_never_param(op.is_none(), target, value) {
             return (h, false);
         }
+        if let Some(h) = self.super_assign(op, target, value, as_value, span) {
+            return (h, as_value);
+        }
         if let Some(r) = self.logical_prelude(op, target, value, as_value, span) {
             return r;
         }
@@ -306,6 +312,11 @@ impl FnCx<'_, '_> {
             return r;
         }
         if let Some(op @ (ast::BinaryOp::And | ast::BinaryOp::Or | ast::BinaryOp::Nullish)) = op {
+            if !as_value {
+                if let Some(h) = self.method_kept(op, target, value, span) {
+                    return (h, false);
+                }
+            }
             let reported = self.cx.diags.len();
             let checked = self.assign_target(target, span);
             if let Some(AssignTarget::Setter(obj)) = checked {
@@ -639,6 +650,9 @@ impl FnCx<'_, '_> {
         span: Span,
     ) -> hir::Expr {
         self.note_target_use(target);
+        if let Some(h) = self.super_update(op, target, as_value && !prefix, as_value, span) {
+            return h;
+        }
         if let Some(h) = self.trusted_update(op, prefix, target, as_value, span) {
             return h;
         }

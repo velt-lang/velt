@@ -16,7 +16,12 @@ use crate::object_copies::{holders::Holders, holds_by, Seen};
 impl Ctx<'_> {
     /// Does a view's field of type `want` hold each value of the object's, of type `have`? The
     /// object types within that must fit in turn (none for the same type).
-    pub(super) fn wide_fit(&mut self, have: TyId, want: TyId) -> Option<Vec<(TyId, TyId)>> {
+    pub(super) fn wide_fit(
+        &mut self,
+        have: TyId,
+        want: TyId,
+        known: &mut Known,
+    ) -> Option<Vec<(TyId, TyId)>> {
         if !self.view_writes(have) {
             return None;
         }
@@ -33,7 +38,8 @@ impl Ctx<'_> {
                 return None;
             }
             let mut parts: Vec<(TyId, TyId)> = vec![];
-            for s in self.view_sources() {
+            let sources = (known.sources).get_or_insert_with(|| self.view_sources());
+            for &s in &*sources {
                 if s != core && self.may_be(s, core) && !parts.contains(&(s, core)) {
                     parts.push((s, core));
                 }
@@ -44,18 +50,10 @@ impl Ctx<'_> {
             return Some(vec![]);
         }
         let (h, w) = (self.view_core(have), self.view_core(want));
-        // Each nothing the object may hold is one of the view's type.
-        let holds = match (self.ty.nothing_of(have), self.ty.nothing_of(want)) {
-            (None, _) => true,
-            (Some(a), Some(b)) => {
-                (!a.has_null() || b.has_null()) && (!a.has_undefined() || b.has_undefined())
-            }
-            (Some(_), None) => false,
-        };
-        if !holds {
+        if !self.nothings_fit(have, want) {
             return None;
         }
-        if let Some(parts) = self.element_parts(h, w) {
+        if let Some(parts) = self.element_parts(h, w, known) {
             return Some(parts);
         }
         let of = self.union_members(h).unwrap_or_else(|| vec![h]);
@@ -93,14 +91,19 @@ impl Ctx<'_> {
     /// [`Self::wide_fit`] of an object's optional field of type `have` where the view's isn't: the
     /// objects of a literal's array have one type (`[{ t: "a", x: 1 }, { t: "b", y: 2 }]`), at which
     /// each lacks what the others have. A read of one that is absent stops, as its conversion does.
-    pub(super) fn present_fit(&mut self, have: TyId, want: TyId) -> Option<Vec<(TyId, TyId)>> {
+    pub(super) fn present_fit(
+        &mut self,
+        have: TyId,
+        want: TyId,
+        known: &mut Known,
+    ) -> Option<Vec<(TyId, TyId)>> {
         if !self.undefined_option(have) || !self.view_writes(have) {
             return None;
         }
         let core = self.view_core(have);
         match self.one_type(core, want) {
             true => Some(vec![]),
-            false => self.wide_fit(core, want),
+            false => self.wide_fit(core, want, known),
         }
     }
 
@@ -108,7 +111,12 @@ impl Ctx<'_> {
     /// elements, each a view as it is read (std/lang/hooks/array_view.velt). None for one without a
     /// type of its own (`[]`, an `any[]`), whose elements are seen as what they are, also at an array
     /// of anything else. Those of a union of object types are each a view at a member.
-    fn element_parts(&mut self, have: TyId, want: TyId) -> Option<Vec<(TyId, TyId)>> {
+    fn element_parts(
+        &mut self,
+        have: TyId,
+        want: TyId,
+        known: &mut Known,
+    ) -> Option<Vec<(TyId, TyId)>> {
         let (&TyKind::Array(h), &TyKind::Array(w)) = (self.ty.kind(have), self.ty.kind(want))
         else {
             return None;
@@ -116,15 +124,26 @@ impl Ctx<'_> {
         if matches!(self.ty.kind(h), TyKind::Never) || self.dynamic(h).is_some() {
             return Some(vec![]);
         }
-        if let Some(parts) = self.element_parts(h, w) {
+        if let Some(parts) = self.element_parts(h, w, known) {
             return Some(parts);
         }
         if self.objects_only(w) && self.union_members(self.view_core(w)).is_some() {
-            return self.wide_fit(h, w);
+            return self.wide_fit(h, w, known);
         }
         match self.view_fit((h, false), (w, false))? {
             Fit::Checked(part) => part.map(|p| vec![p]),
             _ => None,
+        }
+    }
+
+    /// Is each nothing (`null`, `undefined`) a value of type `have` may be one of type `want`?
+    pub(super) fn nothings_fit(&self, have: TyId, want: TyId) -> bool {
+        match (self.ty.nothing_of(have), self.ty.nothing_of(want)) {
+            (None, _) => true,
+            (Some(a), Some(b)) => {
+                (!a.has_null() || b.has_null()) && (!a.has_undefined() || b.has_undefined())
+            }
+            (Some(_), None) => false,
         }
     }
 

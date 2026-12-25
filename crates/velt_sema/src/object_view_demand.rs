@@ -128,6 +128,7 @@ impl Views {
             || !self.given.is_empty()
             || !self.elements.is_empty()
             || !self.pairs.is_empty()
+            || !self.casts.is_empty()
             || self.generic
     }
 }
@@ -303,7 +304,9 @@ impl Ctx<'_> {
     /// function is instantiated. A typed value's cast to an intersection (`a as A & B`) is paired
     /// with its target by its instantiations instead (`Ctx::generic_cast_views`).
     pub(crate) fn instantiated_view_targets(&mut self) -> Vec<TyId> {
-        if !self.object_impls.views.generic || self.object_impls.sources.is_empty() {
+        if !self.object_impls.views.generic
+            || self.object_impls.sources.is_empty() && !self.holds_lists_as_any()
+        {
             return vec![];
         }
         let mut keep = |cx: &mut Ctx, t: TyId| {
