@@ -22,7 +22,7 @@ export async function tunnel(
   authority: string,
   left: i64,
   signal: AbortSignal | null,
-): Promise<void, IoError | AbortError> {
+): Promise<void> throws IoError | AbortError {
   try {
     await ask(s, via, authority, left, signal);
   } catch (e) {
@@ -40,7 +40,7 @@ async function ask(
   authority: string,
   left: i64,
   signal: AbortSignal | null,
-): Promise<void, IoError | AbortError> {
+): Promise<void> throws IoError | AbortError {
   const deadline = (Date.now() as i64) + left;
   let head = `CONNECT ${authority} HTTP/1.1\r\nhost: ${authority}\r\n`;
   if (via.authorization.length > 0) {
