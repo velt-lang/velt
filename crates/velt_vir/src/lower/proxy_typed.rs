@@ -367,12 +367,11 @@ impl FnLower<'_, '_> {
                 }
                 let read = lw.view_length_read(&u, bty, (&name, fty), &Place::local(val));
                 lw.view_member_error(&u, &name, false);
-                if let Some(v) = lw.proxy_get_routed(&u, &name, fty) {
-                    // The trap's error routed as a call's (proxy_routed.rs).
-                    lw.assign(Place::local(slot.unwrap_or(val)), Rvalue::Use(v));
-                } else {
+                // The trap's error routed as a call's (proxy_routed.rs), or ending the process.
+                let dest = Place::local(slot.unwrap_or(val));
+                if !lw.proxy_get_routed(&u, &name, fty, &dest) {
                     let key = lw.proxy_key_addr(&name);
-                    let out = lw.addr(Place::local(slot.unwrap_or(val)));
+                    let out = lw.addr(dest);
                     let f = lw.cx.func(Work::Glue(Glue::ProxyGet, fty));
                     lw.call(Callee::Func(f), vec![u, key, out], None, false);
                 }

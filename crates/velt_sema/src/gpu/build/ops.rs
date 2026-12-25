@@ -3,9 +3,10 @@
 use velt_common::{Diagnostic, Span};
 
 use super::constant::plain_op;
+use super::sign::Sign;
 use super::{Builder, Val, R};
 use crate::gpu::fold::{self, Folded, NoValue};
-use crate::gpu::ir::{BinOp, Builtin, Expr, Lit, TextureOp, Ty, UnOp};
+use crate::gpu::ir::{BinOp, Builtin, Expr, Lit, Packed, TextureOp, Ty, UnOp};
 use crate::hir;
 
 impl Builder<'_, '_> {
@@ -92,9 +93,15 @@ impl Builder<'_, '_> {
         if op == BinOp::Rem && a.ty == Ty::I32 {
             return match folded {
                 Some(Ok(f)) => self.lit(f.value, span),
+                _ if self.is_from_0(&a.e) && self.is_from_0(&b.e) && b.known.is_some() => Ok(Val {
+                    e: Expr::Binary(op, Box::new(a.e), Box::new(b.e)),
+                    ty,
+                    known: None,
+                }),
                 _ => Ok(self.signed_rest(a, b)),
             };
         }
+        let inside = self.is_inside(op, &a, &b).then_some(Lit::Bool(true));
         let (a, b) = (Box::new(a.e), Box::new(b.e));
         let made = match (op, ty) {
             // No `&` and `|` of a `bool` where one isn't evaluated: neither has an effect.
@@ -107,9 +114,28 @@ impl Builder<'_, '_> {
             None => Ok(Val {
                 e: made,
                 ty,
-                known: None,
+                known: inside,
             }),
         }
+    }
+
+    /// Is `a op b` a bound that `a`, a whole number, always keeps: `a >= 0`, or `a < 4` for `i % 4`?
+    fn is_inside(&self, op: BinOp, a: &Val, b: &Val) -> bool {
+        let limit = match b.known {
+            Some(Lit::I32(n)) => u32::try_from(n).ok(),
+            Some(Lit::U32(n)) => Some(n),
+            _ => None,
+        };
+        match (op, limit) {
+            (BinOp::GtEq, Some(0)) => a.ty == Ty::U32 || self.is_from_0(&a.e),
+            (BinOp::Lt, Some(n)) => self.most(&a.e).is_some_and(|k| k < n),
+            _ => false,
+        }
+    }
+
+    /// Is `e`, a whole number, known not to be below 0?
+    fn is_from_0(&self, e: &Expr) -> bool {
+        self.sign(e) != Sign::Any || self.most(e).is_some()
     }
 
     /// `a % b` with a sign, as `a - b * (a / b)`: some graphics cards give another number for `%`
@@ -200,17 +226,20 @@ impl Builder<'_, '_> {
             Expr::Builtin(f, xs) => match f {
                 Builtin::Equal | Builtin::Any | Builtin::All => Ty::Bool,
                 Builtin::Dot | Builtin::Length | Builtin::Distance => Ty::F32,
+                Builtin::Pack(_) => Ty::U32,
+                Builtin::Unpack(Packed::Unorm8 | Packed::Snorm8) => Ty::Vec(4),
+                Builtin::Unpack(_) => Ty::Vec(2),
                 // `mix(a, b, t)` and `max(a, b)` give what they take.
                 _ => self.expr_ty(&xs[0]),
             },
             Expr::Vec(n, _) => Ty::Vec(*n),
-            Expr::List(t, _) | Expr::Held(t, _) => *t,
+            Expr::List(t, _) => *t,
             Expr::Mat(n, _) => Ty::Mat(*n),
             Expr::Column(x, _) => match self.expr_ty(x) {
                 Ty::Mat(n) => Ty::Vec(n),
                 ty => ty,
             },
-            Expr::Load(t, _) | Expr::Store(t, _) => *t,
+            Expr::Load(t, ..) | Expr::Store(t, ..) => *t,
             Expr::Ints(n, _) => Ty::Ints(*n),
             Expr::Bools(n, _) => Ty::Bools(*n),
             Expr::Texture(op, ..) => match op {

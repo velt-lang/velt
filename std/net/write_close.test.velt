@@ -3,6 +3,7 @@
 // failed with EBADF ("handle is closed"), every byte sent: the redis package's test of a large
 // reply in many reads, whose reader closes the stream once it has the reply, failed so on
 // Windows. As a Node write's callback that completed before a `destroy()`.
+import { IoError } from "velt/io";
 import { describe, expect, it } from "velt/test";
 import { streamPair, TcpStream } from "velt/net";
 import { channel } from "velt/sync";
@@ -29,7 +30,7 @@ async function outcome(a: TcpStream, data: string): Promise<string> {
     await a.write(data);
     return "ok";
   } catch (e) {
-    return e.code.clone();
+    return e instanceof IoError ? e.code : `${e}`;
   }
 }
 

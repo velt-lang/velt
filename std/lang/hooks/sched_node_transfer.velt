@@ -102,17 +102,20 @@ export function transfer(f: usize, glue: usize, hdrPoll: usize): bool {
     // for is shared on: dropped on the other task with the node, it would touch that hub from
     // there (sched_share_alias.velt `forget`). Its claim and its quiet drop keep the hub's block.
     al.forget(n);
+    al.wrapsAway(n);
   }
   return true;
 }
 
 /**
  * [`transfer`] of node `n`, a promise of this task's, with nothing to transfer: in line for one that
- * is in no list and stands for no other promise.
+ * is in no list and neither stands for nor wraps another promise.
  */
 @inline("always")
 export function handPlain(n: usize): void {
-  if ((m.load32(n + nd.N_FLAGS) & (ls.WAITS | lt.LISTED | al.ALIASED | HANDED_OVER)) === 0) {
+  if (
+    (m.load32(n + nd.N_FLAGS) & (ls.WAITS | lt.LISTED | al.ALIASED | al.WRAPS | HANDED_OVER)) === 0
+  ) {
     m.or32(n + nd.N_FLAGS, HANDED_OVER);
   } else {
     transfer(n + nd.N_HEAD, 0, fnAddress(nd.nodePoll));

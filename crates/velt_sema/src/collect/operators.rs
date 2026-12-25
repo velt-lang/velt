@@ -451,7 +451,7 @@ fn push_impl(cx: &mut Ctx, o: &Owner, iface: DefId, args: Vec<TyId>, methods: Ve
     }
     // Called through `Callee::ParamMethod`: the interface's borrow ABI.
     for &m in &methods {
-        cx.fn_info_mut(m).fixed_modes = true;
+        cx.fix_modes(m);
     }
     let methods = (methods.into_iter())
         .map(|m| crate::hand_back::value_entry(cx, m))

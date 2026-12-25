@@ -6,9 +6,9 @@
 // A set is a list of chunks of slots (cycles_slots.velt); a slot holds an object, its descriptor
 // and its count of references during a collection. Slots never move except when a
 // collection compacts the set, so an object's count word holds its slot's number: the object's
-// free empties its slot with one store (lowering inlines it, rc.rs `untrack`), without finding its
-// owner, and a collection finds a child's slot, and whether it is this set's, from the child
-// itself. An emptied slot stays until the next collection compacts the set, which also writes each
+// free empties its slot with one store (lowering inlines it, rc_tracked.rs `untrack`), without
+// finding its owner, and a collection finds a child's slot, and whether it is this set's, from the
+// child itself. An emptied slot stays until the next collection compacts the set, which also writes each
 // moved object's new number.
 //
 // A set also counts the objects that joined it since its last collection, and the count that

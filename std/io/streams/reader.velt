@@ -47,7 +47,7 @@ export class ReadableStreamDefaultReader<R> {
   }
 
   /** Cancels the stream (see `ReadableStream.cancel`). */
-  cancel(reason: CancelReason = null): Promise<void, unknown> {
+  cancel(reason?: CancelReason): Promise<void, unknown> {
     const c = this.ctl;
     if (c == null) {
       return Promise.reject<void>(invalidState("The reader is not attached to a stream"));

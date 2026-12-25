@@ -53,21 +53,19 @@ pub(super) fn is_race(p: &hir::Expr) -> bool {
 
 impl<'c, 'h> FnLower<'c, 'h> {
     /// The combinator promise `v` of concrete type `t` (built by intrinsic `i`) is kept as a
-    /// value: the startable heap future to start in its place, or `None` when there is nothing
-    /// to report (it cannot reject, or `i` is not a combinator) and it stays lazy.
+    /// value: the startable heap future to start in its place, or `None` when `i` is not a
+    /// combinator and it stays lazy.
     pub(super) fn kept_combinator(&mut self, i: Intrinsic, v: Operand, t: TyId) -> Option<Operand> {
         let race = match i {
             Intrinsic::PromiseAll => false,
             Intrinsic::PromiseRace | Intrinsic::PromiseAny => true,
             _ => return None,
         };
-        // Nothing to report when it cannot reject. On the executor in Velt a kept race is
-        // boxed all the same: handed to another task, its result is transferred by the box, a
-        // node its own task drives, as the race's children (that executor's nodes) are not the
+        // One that cannot reject is started too: polled first by whoever awaits it, it would settle
+        // without the microtask Node takes for it, and wake nobody else that holds it (#6292).
+        // A race is boxed: handed to another task, its result is transferred by the box, a node
+        // its own task drives, as the race's children (that executor's nodes) are not the
         // runtime's to mark (sched.velt `schedTransfer`, #2854).
-        if self.cx.promise_error(t).is_none() && !race {
-            return None;
-        }
         Some(if race { self.box_race(v, t) } else { v })
     }
 
@@ -149,7 +147,13 @@ impl<'c, 'h> FnLower<'c, 'h> {
 
     /// Starts the promise `v` of type `t`, kept as a value. One that can reject is watched for a
     /// rejection its owner has not claimed by the next microtask checkpoint, reported then as in Node.
+    ///
+    /// A program with a function type that returns a promise and no promise at all (an optional
+    /// `load?: () => Promise<T>` nobody gives) has no executor, and never gets here.
     pub(super) fn start_kept(&mut self, v: Operand, t: TyId) {
+        if !self.cx.executor_loaded() {
+            return;
+        }
         let drop = self.unclaimed_drop_fn(t);
         let start = match self.cx.promise_error(t) {
             Some(_) => Job::FutStartRejecting,
