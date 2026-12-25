@@ -23,11 +23,22 @@ import { noInline, noteStdUse, workerInstall } from "velt/lang/intrinsics";
 import { workerCount } from "./workers";
 
 /**
- * The installed values of the last snapshot (`current`), by install. Module state, so each worker's copy of module state holds its
- * own copy of each, made with the rest of it: what a value captures and what module state holds
- * stay the same objects in a worker, as they are in the program.
+ * The installed values of the last snapshot. An object, so that what holds it (`Change`) reaches
+ * them without naming module state, which a callback of a `Mutex` may not use.
  */
-let installed: unknown[] = [];
+class Values {
+  /** By install. */
+  list: unknown[] = [];
+  /** The number of the snapshot they are for. */
+  current: u64 = 0;
+}
+
+/**
+ * Module state, so each worker's copy of module state holds its own copy of each value, made with
+ * the rest of it: what a value captures and what module state holds stay the same objects in a
+ * worker, as they are in the program.
+ */
+let installed = new Values();
 
 /**
  * An installed value as `installed` keeps it. Nothing in it shows through the `unknown`, and it is
@@ -53,8 +64,6 @@ class Kept<T> {
 /** The panic of a task that starts too late. */
 const RELEASED = "Installed: a task can't be started after `release()`";
 
-/** The number of the snapshot `installed` is for. */
-let current: u64 = 0;
 /** Counts the installs: written by `installOnWorkers` to take the snapshot. */
 let count: i64 = 0;
 
@@ -82,16 +91,16 @@ export function installOnWorkers<T>(value: T): Installed<T> {
   // The compiler checks what the value captures (each worker runs a copy of it).
   const kept = new Kept<T>(workerInstall(value));
   // Those of an earlier snapshot aren't needed for this one; they go when this call ends.
-  const before = installed;
-  using change = new Change(before);
-  installed = isolateStarts() ? [...before] : [];
-  installed.push(kept);
-  const id = (installed.length - 1) as i64;
+  const before = installed.list;
+  using change = new Change(installed);
+  installed.list = isolateStarts() ? [...before] : [];
+  installed.list.push(kept);
+  const id = (installed.list.length - 1) as i64;
   schedIsolateAsk();
   takeSnapshot();
   const number = isolateTakenId();
   if (!isolateNested()) {
-    current = number;
+    installed.current = number;
     change.stays = true;
   }
   ended(before);
@@ -104,16 +113,18 @@ export function installOnWorkers<T>(value: T): Installed<T> {
  * that panics while the snapshot is taken leaves them as they were.
  */
 class Change {
+  private readonly values: Values;
   private readonly before: unknown[];
   stays: bool = false;
 
-  constructor(before: unknown[]) {
-    this.before = before;
+  constructor(values: Values) {
+    this.values = values;
+    this.before = values.list;
   }
 
   [Symbol.dispose](): void {
     if (!this.stays) {
-      installed = this.before;
+      this.values.list = this.before;
     }
   }
 }
@@ -196,7 +207,7 @@ export class Installed<T> {
       return;
     }
     using _claim = new Claim(this.gen);
-    const own = current === this.number ? take(this.id) : undefined;
+    const own = installed.current === this.number ? take(this.id) : undefined;
     isolateReach(this.gen);
     const kept = take(this.id);
     isolateReached();
@@ -222,8 +233,8 @@ export class Installed<T> {
 /** Takes value `id` out of the module state it reaches, in a call of its own (`isolateReach`). */
 @noInline
 function take(id: i64): unknown {
-  const value = installed[id];
-  installed[id] = undefined;
+  const value = installed.list[id];
+  installed.list[id] = undefined;
   return value;
 }
 
@@ -234,7 +245,7 @@ async function clear(id: i64): Promise<void> {
 
 /** The task of `Installed.spawnOn`: `run` with this worker's copy of value `id`. */
 async function start<T, R, E>(id: i64, run: (value: T) => Promise<R, E>): Promise<R> throws E {
-  return await run(Kept.value<T>(installed[id]));
+  return await run(Kept.value<T>(installed.list[id]));
 }
 
 /** The task of `Installed.spawnWith`: `run` with this worker's copy of value `id`, and `arg`. */
@@ -243,5 +254,5 @@ async function startWith<T, A, R, E>(
   arg: A,
   run: (value: T, arg: A) => Promise<R, E>,
 ): Promise<R> throws E {
-  return await run(Kept.value<T>(installed[id]), arg);
+  return await run(Kept.value<T>(installed.list[id]), arg);
 }
