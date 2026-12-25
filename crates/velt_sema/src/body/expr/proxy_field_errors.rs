@@ -17,9 +17,19 @@ use velt_syntax::ast;
 
 use super::proxy_refusals::{may_refuse, REFUSING};
 use crate::body::stmt_shapes::closure_def;
-use crate::body::FnCx;
-use crate::defs::DefInfo;
+use crate::body::{FnCx, Frame};
+use crate::ctx::Ctx;
+use crate::defs::{DefInfo, FnKind};
 use crate::hir::{self, DefId};
+use crate::resolve::TyEnv;
+use crate::units::asked::Question;
+
+/// [`FnCx::program_facts`] of the program, found if no body asked yet.
+pub(crate) fn settle_program_facts(cx: &mut Ctx) {
+    let env = TyEnv::new(cx.root, &[]);
+    let root = cx.root;
+    FnCx::new(cx, root, env, Frame::new(FnKind::Free, None)).program_facts();
+}
 
 impl FnCx<'_, '_> {
     /// Does the program's own code make a proxy whose handler may have a `get` or `set` trap
@@ -38,14 +48,17 @@ impl FnCx<'_, '_> {
 
     /// [`Self::find_traps`], `getter_only`, `json_errors` and `literal_receiver`, once per check.
     pub(super) fn program_facts(&mut self) -> u16 {
-        if let Some(all) = self.cx.object_copies.trap_proxies {
-            return all;
-        }
-        let all = self.find_traps()
-            | self.find_getter_only()
-            | self.find_json_code()
-            | self.find_receivers();
+        let all = match self.cx.object_copies.trap_proxies {
+            Some(all) => all,
+            None => {
+                self.find_traps()
+                    | self.find_getter_only()
+                    | self.find_json_code()
+                    | self.find_receivers()
+            }
+        };
         self.cx.object_copies.trap_proxies = Some(all);
+        self.cx.ask(Question::Facts(all));
         all
     }
 
