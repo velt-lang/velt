@@ -189,7 +189,7 @@ fn check_renaming(
         ];
         std::sync::Arc::new(kept::Facts::of(modules, &rest))
     });
-    if kept::probed(&facts.as_deref().cloned()) {
+    if kept::probed(facts.as_deref(), modules) {
         return ((None, vec![]), Default::default());
     }
     // What a round found it needed once it was too late to demand or check it.
