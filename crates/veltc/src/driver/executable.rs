@@ -126,8 +126,10 @@ pub(super) fn build_on_current_thread(
     } else {
         codegen_units()
     };
-    let (objects, cached) = backend
-        .emit_objects(&mut program, &cg, units, &mut steps)
+    let kept = kept_fns::emit(sess, &mut program, &cg, &mut steps);
+    let (objects, cached) = kept
+        .map(|done| done.map(|(object, stats)| (vec![object], Some(stats))))
+        .unwrap_or_else(|| backend.emit_objects(&mut program, &cg, units, &mut steps))
         .map_err(|e| BuildError::Failed(format!("code generation failed: {e}")))?;
     // The objects are all the rest of the build needs: the VIR is freed before they are written
     // and linked.

@@ -88,7 +88,7 @@ impl Cx<'_> {
     }
 
     /// `fid` tells `what` about `of` (record.rs `told_field`, `named`).
-    fn tell_again(&mut self, fid: FuncId, what: &str, of: &Said) -> Option<()> {
+    pub(super) fn tell_again(&mut self, fid: FuncId, what: &str, of: &Said) -> Option<()> {
         match what {
             // With a number it is there, or in the queue.
             "callee" => return FuncId::unsay(of).map(|_| ()),

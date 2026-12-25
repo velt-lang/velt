@@ -14,9 +14,11 @@ mod names_tests;
 mod statics;
 mod take;
 mod unsay;
+mod versions;
 mod works;
 
 pub(super) use again::report;
 pub(super) use beside::Beside;
-pub(super) use names::Names;
 pub(super) use unsay::Unsay;
+pub(super) use versions::Keeper;
+pub use versions::{KeptAndMade, KeptFunctions, KeptVersion, MadeFunction};

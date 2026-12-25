@@ -341,6 +341,15 @@ pub struct LowerOptions<'a> {
     pub entries: bool,
     /// What each function asked about the whole program (lower/record.rs), given here.
     pub asked: Option<&'a std::cell::RefCell<AskedProgram>>,
+    /// Functions earlier builds compiled, taken in place of lowering them again.
+    pub kept: Option<&'a Kept>,
+}
+
+/// The functions of earlier builds a lowering may take ([`LowerOptions::kept`]), and what it
+/// leaves for this build's code generation and for the next build.
+pub struct Kept {
+    pub from: std::sync::Arc<dyn KeptFunctions>,
+    pub out: std::cell::RefCell<KeptAndMade>,
 }
 
 /// A cycle-capable entry of a program, for the `perf/cycle-capable` lint
@@ -427,7 +436,8 @@ pub fn lower_with_cycle_sites(
 
 pub use lower::entries::PREFIX as ENTRY_PREFIX;
 pub use lower::{
-    other_types, AskedProgram, CountedSeed, Delta, FnAsked, KeptLowering, Refused, RECORDS_ASKED,
+    other_types, AskedProgram, CountedSeed, Delta, FnAsked, KeptAndMade, KeptFunctions,
+    KeptLowering, KeptVersion, MadeFunction, Refused, RECORDS_ASKED,
 };
 
 /// CONTRACT: lower a checked program. Infallible for any `Program` sema accepted

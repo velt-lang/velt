@@ -94,6 +94,8 @@ impl Cx<'_> {
     /// Lowers the functions again that got a "no" which is a "yes" in `next`, what the pass
     /// closed with, and gives what it closes with then.
     pub(super) fn again_late(&mut self, mut next: Boxing) -> Boxing {
+        // Another pass follows: nothing this one notes is kept.
+        super::record::off();
         let started = self.boxing.clone();
         for _ in 0..TIMES {
             // These answers alone: how values are held stays as it was for the whole pass, which

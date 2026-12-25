@@ -50,8 +50,8 @@ fn with<T>(src: &str, test: impl FnOnce(&mut Cx, &mut Names) -> T) -> T {
     };
     let (.., cx) = lower_program_kept(&p, &opts, false, true);
     let mut cx = cx.expect("the last pass's context");
+    cx.works = Some(cx.work_map.iter().map(|(w, f)| (*f, w.clone())).collect());
     let mut names = Names::of(&cx);
-    names.know_functions(&cx);
     test(&mut cx, &mut names)
 }
 

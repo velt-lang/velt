@@ -107,6 +107,8 @@ struct PassOptions {
     want_seed: bool,
     /// What the functions ask is recorded.
     records: bool,
+    /// Of every pass, not of the last alone.
+    records_all: bool,
 }
 
 /// The context of a pass that starts with the types `types` and the counted types `counted`.
@@ -137,8 +139,8 @@ fn start_cx<'h>(
     cx.entry_no_steps = of.entry_no_steps;
     cx.facts_only = of.facts_only;
     cx.may_sketch = of.facts_only && of.may_sketch;
-    // Not where what a function asked is kept.
-    cx.late.on = of.facts_only && !of.records;
+    // Not where every pass's questions are kept: lowered again, a function asks others.
+    cx.late.on = of.facts_only && !of.records_all;
     // The collector's lowering reads the cycle-capable set (`Cx::tracked_class`): a program
     // that has it computes the set on every pass (`ClosedCycles`).
     cx.report_sites = opts.cycle_sites || (opts.debug_report && debug_counted());
@@ -240,7 +242,8 @@ pub(super) fn lower_program_kept<'h>(
             facts_only,
             may_sketch,
             want_seed,
-            records: opts.asked.is_some() || beside,
+            records: opts.asked.is_some() || opts.kept.is_some() || beside,
+            records_all: opts.asked.is_some() || beside,
         };
         let mut cx = start_cx(hir, types, &counted, opts, of_pass, locs);
         if let (0, Some(seed)) = (pass, opts.counted_seed) {
@@ -259,16 +262,24 @@ pub(super) fn lower_program_kept<'h>(
             counted.record_shaped.extend(shaped.iter().copied());
             cx.boxing = counted.clone();
         }
-        match opts.asked.is_some() || beside {
+        match of_pass.records {
             true => record::start((cx.boxing.fields().into_iter()).chain(cx.facts.fields())),
             // One before this that was given up in the middle (`crate::refusing`) may still note.
-            false => record::off(),
+            false => drop(record::off()),
+        }
+        if let Some(kept) = opts.kept {
+            cx.works = Some(Default::default());
+            cx.keeper = Some(Box::new(keep::Keeper::new(&cx, kept.from.clone())));
         }
         cx.lower_all();
+        let keeper = cx.keeper.take();
+        if let (Some(k), true) = (&keeper, profile) {
+            k.report(pass, cx.funcs.len());
+        }
         lower_profile::end_pass(pass, pass_start.elapsed());
         if let Some(common) = common {
             // The same pass by a second context, from what the first one's functions asked and told.
-            let asked = record::stop();
+            let asked = record::stop().by_function();
             let handed = Handed::take(&mut cx);
             let len = common.len();
             let mut again = start_cx(hir, common, &counted, opts, of_pass, handed);
@@ -303,7 +314,7 @@ pub(super) fn lower_program_kept<'h>(
             return lower_program_kept(hir, &boxing::without_seed(opts), want_seed, keep);
         }
         if opts.asked.is_some() && (next != counted || cx.sketches()) {
-            let asked = record::stop();
+            let asked = record::stop().by_function();
             keep::report(&mut cx, &asked);
             asked_before.push(cx.said_by_functions(asked));
         }
@@ -379,9 +390,16 @@ pub(super) fn lower_program_kept<'h>(
                 eprintln!("velt: proxiable types: {}", cx.proxiable_names().join(", "));
             }
             if let Some(asked) = opts.asked {
-                let all = record::stop();
+                let all = record::stop().by_function();
                 keep::report(&mut cx, &all);
                 *asked.borrow_mut() = cx.said(all, std::mem::take(&mut asked_before));
+            }
+            if let (Some(kept), Some(keeper)) = (opts.kept, keeper) {
+                let records = record::stop();
+                if profile {
+                    eprintln!("velt-lower: pass {pass} recorded: {}", records.sizes());
+                }
+                *kept.out.borrow_mut() = keeper.finish(&mut cx, &records);
             }
             let mut diags = cx.nothing_clash_diagnostics();
             diags.extend(cx.too_large_diagnostics());

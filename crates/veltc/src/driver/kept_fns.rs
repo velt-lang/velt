@@ -1,0 +1,422 @@
+//! Functions compiled by earlier builds, taken in place of lowering and compiling them again
+//! (#5249): the store's versions (`velt_build_cache::versions`) as lowering looks them up
+//! (`velt_vir::KeptFunctions`) and as code generation takes them (`velt_codegen_cl::KeptCode`).
+//!
+//! Off without `VELT_KEPT_FUNCTIONS=1`.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use velt_build_cache::versions::{Answers, Kept, Pass, Version, VersionId, Writer};
+use velt_build_cache::{Cache, Key, KeyHasher};
+use velt_codegen_cl::{CacheStats, Code, CodegenOptions, KeptCode};
+use velt_vir::vir::{self, FuncId, StaticId};
+use velt_vir::{KeptAndMade, KeptFunctions, KeptVersion, LowerOptions};
+
+use super::{kept_scope, units_key, BuildOptions, Session};
+
+/// Of one build: from its load to its object.
+pub struct Build {
+    sources: Key,
+    lowered: Option<Lowered>,
+}
+
+struct Lowered {
+    cache: &'static Cache,
+    scope: Key,
+    store: Arc<Store>,
+    out: KeptAndMade,
+    /// The functions this build inlines, which every build lowers.
+    inlined: HashSet<String>,
+}
+
+/// The versions of the build's scope.
+pub(super) struct Store {
+    kept: Kept,
+    answers: Mutex<Answers>,
+    /// The versions found, by the number lowering has for each.
+    found: Mutex<Vec<VersionId>>,
+}
+
+impl KeptFunctions for Store {
+    fn start_pass(&self) {
+        *lock(&self.answers) = Answers::new(&self.kept);
+        lock(&self.found).clear();
+    }
+
+    fn find<'k>(
+        &'k self,
+        function: &[u8],
+        ask: &mut dyn FnMut(&[u8]) -> Option<Vec<u8>>,
+    ) -> Option<KeptVersion<'k>> {
+        let versions: Vec<_> = self.kept.versions(function).collect();
+        let mut answers = lock(&self.answers);
+        let id = (versions.into_iter()).find(|id| answers.fits(&self.kept, *id, 0, &mut *ask))?;
+        let (head, statics, _) = self.kept.outside(id)?;
+        let mut found = lock(&self.found);
+        found.push(id);
+        Some(KeptVersion {
+            id: found.len() as u32 - 1,
+            told: self.kept.told(id, 0)?,
+            head,
+            statics: list(statics.unwrap_or_default())?,
+        })
+    }
+}
+
+/// `names` as one text: each after its length.
+fn joined(names: &[Vec<u8>]) -> Vec<u8> {
+    let mut out = vec![];
+    for name in names {
+        out.extend((name.len() as u32).to_le_bytes());
+        out.extend(name);
+    }
+    out
+}
+
+/// The names of [`joined`].
+fn list(mut from: &[u8]) -> Option<Vec<&[u8]>> {
+    let mut out = vec![];
+    while !from.is_empty() {
+        let (len, rest) = from.split_first_chunk()?;
+        let (name, rest) = rest.split_at_checked(u32::from_le_bytes(*len) as usize)?;
+        out.push(name);
+        from = rest;
+    }
+    Some(out)
+}
+
+fn wanted() -> bool {
+    velt_vir::RECORDS_ASKED && std::env::var_os("VELT_KEPT_FUNCTIONS").is_some_and(|v| v == "1")
+}
+
+/// Note what the build's scope is of, where it may take and leave functions.
+pub(super) fn begin(sess: &mut Session, loaded: &velt_loader::Loaded) {
+    sess.kept_fns = None;
+    if wanted() {
+        let sources = units_key::std_sources(sess, loaded);
+        sess.kept_fns = sources.map(|sources| Build {
+            sources,
+            lowered: None,
+        });
+    }
+}
+
+/// The versions the build of `opts`, which lowers with `lower`, may take.
+pub(super) fn open(
+    sess: &Session,
+    opts: &BuildOptions,
+    lower: &LowerOptions,
+) -> Option<(Arc<Store>, Key, &'static Cache)> {
+    let build = sess.kept_fns.as_ref()?;
+    let settings = kept_scope::Settings::of(opts, lower)?;
+    let cache = crate::build_cache::cache()?;
+    let mut h = KeyHasher::new();
+    h.part(b"program");
+    h.part(&settings.std(&build.sources).0);
+    let input = std::fs::canonicalize(&opts.input).ok()?;
+    h.part(input.to_string_lossy().as_bytes());
+    let scope = h.finish();
+    let t = Instant::now();
+    let kept = cache.versions(&[scope]);
+    if std::env::var_os("VELT_LOWER_PROFILE").is_some() {
+        eprintln!(
+            "velt: {} kept versions read in {:?}",
+            kept.len(),
+            t.elapsed()
+        );
+    }
+    let answers = Mutex::new(Answers::new(&kept));
+    let store = Store {
+        kept,
+        answers,
+        found: Mutex::default(),
+    };
+    Some((Arc::new(store), scope, cache))
+}
+
+/// Keep what lowering took and made, until the code is.
+pub(super) fn lowered(
+    sess: &mut Session,
+    (store, scope, cache): (Arc<Store>, Key, &'static Cache),
+    out: KeptAndMade,
+) {
+    if let Some(build) = &mut sess.kept_fns {
+        build.lowered = Some(Lowered {
+            cache,
+            scope,
+            store,
+            out,
+            inlined: HashSet::new(),
+        });
+    }
+}
+
+/// The debug pipeline over a program with kept functions; `false`: it has none. An error when one of
+/// them was needed whole: its stand-in is no code.
+pub(super) fn optimize(
+    sess: &mut Session,
+    program: &mut vir::Program,
+    passes: &mut velt_opt::PassTimings,
+) -> Result<bool, String> {
+    let Some(l) = sess.kept_fns.as_mut().and_then(|b| b.lowered.as_mut()) else {
+        return Ok(false);
+    };
+    let mut calls = velt_opt::KeptCalls::default();
+    let found = lock(&l.store.found);
+    for (symbol, n) in &l.out.taken {
+        let of = l.store.kept.outside(found[*n as usize]);
+        let of = of.map(|(.., calls)| calls).unwrap_or_default();
+        let of = of
+            .into_iter()
+            .map(|c| String::from_utf8_lossy(c).into_owned());
+        calls.0.insert(symbol.clone(), of.collect());
+    }
+    drop(found);
+    let inlined = velt_opt::debug_inlined(&program.funcs);
+    l.inlined = (program.funcs.iter().zip(inlined))
+        .filter(|(_, inlined)| *inlined)
+        .map(|(f, _)| f.symbol.clone())
+        .collect();
+    let into = velt_opt::optimize_debug_noting(program, &calls, passes);
+    let inlined: HashSet<&str> = (into.iter())
+        .flat_map(|(_, callees)| callees.iter().map(String::as_str))
+        .collect();
+    if let Some((symbol, _)) = (l.out.taken.iter()).find(|(s, _)| inlined.contains(s.as_str())) {
+        return Err(format!("the kept function `{symbol}` was inlined"));
+    }
+    l.inlined.extend(inlined.into_iter().map(str::to_string));
+    hand_on(&mut l.out, &into);
+    Ok(true)
+}
+
+/// A caller's code depends on what each function inlined into it asked, and those inlined into
+/// that one: their questions are the caller's too, after its own. One that is never kept makes the
+/// caller so.
+fn hand_on(out: &mut KeptAndMade, inlined: &[(String, Vec<String>)]) {
+    let at: HashMap<&str, usize> = (out.made.iter().enumerate())
+        .map(|(i, f)| (f.symbol.as_str(), i))
+        .collect();
+    let mut into: HashMap<&str, Vec<&str>> = HashMap::new();
+    for (caller, callees) in inlined {
+        into.entry(caller)
+            .or_default()
+            .extend(callees.iter().map(String::as_str));
+    }
+    let mut more: Vec<(usize, Option<Vec<(u32, u32)>>)> = vec![];
+    for (caller, callees) in &into {
+        let Some(&caller_at) = at.get(caller) else {
+            continue;
+        };
+        let mut asked = out.made[caller_at].asked.clone();
+        let mut has: HashSet<(u32, u32)> = asked.iter().copied().collect();
+        let mut seen = HashSet::from([*caller]);
+        // In the order they were inlined.
+        let mut work: Vec<&str> = callees.iter().rev().copied().collect();
+        let mut whole = true;
+        while let Some(f) = work.pop() {
+            if !seen.insert(f) {
+                continue;
+            }
+            work.extend(into.get(f).into_iter().flatten().rev());
+            match at.get(f) {
+                Some(&f) => {
+                    let more = out.made[f].asked.iter().copied();
+                    asked.extend(more.filter(|q| has.insert(*q)));
+                }
+                None => whole = false,
+            }
+        }
+        more.push((caller_at, whole.then_some(asked)));
+    }
+    let mut never = HashSet::new();
+    for (i, asked) in more {
+        match asked {
+            Some(asked) => out.made[i].asked = asked,
+            None => _ = never.insert(i),
+        }
+    }
+    *(out.refused)
+        .entry("one inlined is never kept".into())
+        .or_default() += never.len();
+    let mut i = 0;
+    out.made.retain(|_| {
+        i += 1;
+        !never.contains(&(i - 1))
+    });
+}
+
+/// The kept code of a program's functions, and the code made of the others.
+struct Codes {
+    has: Vec<Option<Code>>,
+    wants: Vec<bool>,
+    named: HashMap<Vec<u8>, StaticId>,
+    names: HashMap<StaticId, Vec<u8>>,
+    made: Mutex<Vec<(FuncId, Code)>>,
+    refused: Mutex<BTreeMap<String, usize>>,
+}
+
+impl KeptCode for Codes {
+    fn code(&self, func: FuncId) -> Option<&Code> {
+        self.has.get(func.0 as usize)?.as_ref()
+    }
+
+    fn table(&self, name: &[u8]) -> Option<StaticId> {
+        self.named.get(name).copied()
+    }
+
+    fn wants(&self, func: FuncId) -> bool {
+        self.wants.get(func.0 as usize) == Some(&true)
+    }
+
+    fn table_name(&self, table: StaticId) -> Option<Vec<u8>> {
+        self.names.get(&table).cloned()
+    }
+
+    fn made(&self, func: FuncId, code: Result<Code, String>) {
+        match code {
+            Ok(code) => lock(&self.made).push((func, code)),
+            Err(why) => *lock(&self.refused).entry(why).or_default() += 1,
+        }
+    }
+}
+
+fn lock<T>(of: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    of.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Compile `program`, taking the kept functions' code and leaving the others' for later builds;
+/// `None`: this build does neither.
+pub(super) fn emit(
+    sess: &mut Session,
+    program: &mut vir::Program,
+    opts: &CodegenOptions,
+    timings: &mut Vec<(&'static str, Duration)>,
+) -> Option<Result<(Vec<u8>, CacheStats), String>> {
+    let l = sess.kept_fns.take()?.lowered?;
+    Some(l.emit(program, opts, timings))
+}
+
+impl Lowered {
+    fn emit(
+        self,
+        program: &mut vir::Program,
+        opts: &CodegenOptions,
+        timings: &mut Vec<(&'static str, Duration)>,
+    ) -> Result<(Vec<u8>, CacheStats), String> {
+        let start = Instant::now();
+        let codes = self.codes(program)?;
+        let read = start.elapsed();
+        timings.push(("kept code read", read));
+        let functions = crate::build_cache::Functions(self.cache);
+        let done =
+            velt_codegen_cl::emit_object_keeping(program, opts, Some(&functions), &codes, timings)?;
+        let start = Instant::now();
+        let written = self.write(program, &codes);
+        timings.push(("kept code written", start.elapsed()));
+        if std::env::var_os("VELT_LOWER_PROFILE").is_some() {
+            eprintln!(
+                "velt: {} functions: {} taken, {written} left for later; not kept: {:?} {:?}",
+                program.funcs.len(),
+                codes.has.iter().flatten().count(),
+                self.out.refused,
+                lock(&codes.refused),
+            );
+        }
+        Ok(done)
+    }
+
+    /// The code of the functions taken, read and checked.
+    fn codes(&self, program: &vir::Program) -> Result<Codes, String> {
+        let at: HashMap<&str, usize> = (program.funcs.iter().enumerate())
+            .map(|(i, f)| (f.symbol.as_str(), i))
+            .collect();
+        // One the optimizer found unused is not in the program any more.
+        let found = lock(&self.store.found);
+        let taken: Vec<(usize, VersionId)> = (self.out.taken.iter())
+            .filter_map(|(symbol, n)| Some((*at.get(symbol.as_str())?, found[*n as usize])))
+            .collect();
+        let ids: Vec<_> = taken.iter().map(|t| t.1).collect();
+        let read = self.store.kept.codes(&ids);
+        let each = taken
+            .len()
+            .div_ceil(velt_vir::parallel::jobs().max(1))
+            .max(1);
+        let one = |n: usize| {
+            let f = &program.funcs[taken[n].0];
+            let code = read.get(n).and_then(Code::from_bytes).ok_or("damaged");
+            let code = code.map_err(|e| format!("kept code of `{}`: {e}", f.symbol))?;
+            code.check()?;
+            code.fits(program, f)
+                .map_err(|e| format!("kept code of `{}`: {e}", f.symbol))?;
+            Ok::<_, String>((taken[n].0, code))
+        };
+        let parts: Vec<Result<Vec<_>, String>> = std::thread::scope(|s| {
+            let starts = (0..taken.len()).step_by(each);
+            let threads: Vec<_> = starts
+                .map(|from| {
+                    let (one, to) = (&one, (from + each).min(taken.len()));
+                    s.spawn(move || (from..to).map(one).collect())
+                })
+                .collect();
+            let done = threads.into_iter().map(|t| t.join());
+            done.map(|r| r.unwrap_or_else(|_| Err("ICE: reading kept code".into())))
+                .collect()
+        });
+        let mut has = vec![];
+        has.resize_with(program.funcs.len(), || None);
+        for part in parts {
+            for (i, code) in part? {
+                has[i] = Some(code);
+            }
+        }
+        let made: HashSet<&str> = self.out.made.iter().map(|m| m.symbol.as_str()).collect();
+        let wants = (program.funcs.iter())
+            .map(|f| {
+                let left = made.contains(f.symbol.as_str()) && !self.inlined.contains(&f.symbol);
+                // Start-up code is made anew in every build.
+                left && !f.baseline
+            })
+            .collect();
+        let statics = &self.out.statics;
+        Ok(Codes {
+            has,
+            wants,
+            named: statics.iter().map(|(s, n)| (n.clone(), *s)).collect(),
+            names: statics.iter().map(|(s, n)| (*s, n.clone())).collect(),
+            made: Mutex::default(),
+            refused: Mutex::default(),
+        })
+    }
+
+    /// Leave the functions made for later builds: how many.
+    fn write(&self, program: &vir::Program, codes: &Codes) -> usize {
+        let of: HashMap<&str, _> = (self.out.made.iter())
+            .map(|m| (m.symbol.as_str(), m))
+            .collect();
+        let text = |n: &u32| self.out.texts[*n as usize].as_slice();
+        let mut writer = Writer::new();
+        let mut count = 0;
+        for (func, code) in lock(&codes.made).iter() {
+            let made = of.get(program.funcs[func.0 as usize].symbol.as_str());
+            let (Some(made), Some(bytes)) = (made, code.to_bytes()) else {
+                continue;
+            };
+            writer.add(&Version {
+                function: &made.function,
+                passes: vec![Pass {
+                    asked: made.asked.iter().map(|(q, a)| (text(q), text(a))).collect(),
+                    told: made.told.iter().map(text).collect(),
+                }],
+                calls: code.callees().map(|(s, _)| s.as_bytes()).collect(),
+                signature: &made.head,
+                frame: Some(&joined(&code.tables)),
+                code: &bytes,
+            });
+            count += 1;
+        }
+        self.cache.keep_versions(&self.scope, &writer);
+        count
+    }
+}

@@ -159,6 +159,7 @@ fn world(
         executor_object: module_entry == prebuilt::EXECUTOR,
         entries: with_entries,
         asked: None,
+        kept: None,
     };
     let mut program = velt_vir::lower_checked(&hir, &lower).map_err(|d| {
         let shown: Vec<String> = d.iter().map(|d| d.render(&sess.sm)).collect();

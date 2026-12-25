@@ -140,6 +140,19 @@ impl Kept {
         self.files.get(id.file as usize)?.version(id.version)
     }
 
+    /// The signature and the frame of `id`, and what it calls.
+    pub fn outside(&self, id: VersionId) -> Option<(&[u8], Option<&[u8]>, Vec<&[u8]>)> {
+        let file = self.files.get(id.file as usize)?;
+        let (mut words, ..) = file.record(id.version)?;
+        let signature = file.text(words.next()?)?;
+        let frame = match words.next()? {
+            0 => None,
+            f => Some(file.text(f - 1)?),
+        };
+        let calls = words.list()?.map(|t| file.text(t));
+        Some((signature, frame, calls.collect::<Option<_>>()?))
+    }
+
     /// What `id` told in pass `pass`.
     pub fn told(&self, id: VersionId, pass: usize) -> Option<Vec<&[u8]>> {
         let file = self.files.get(id.file as usize)?;
@@ -526,8 +539,7 @@ impl Iterator for Words<'_> {
 }
 
 /// This program's answers in one pass, each question asked when a version first needs it, and once.
-pub struct Answers<'k> {
-    kept: &'k Kept,
+pub struct Answers {
     /// By question: the answer, once there was one. A question without one is asked again: it can
     /// make sense where another version asks it, after other answers.
     answers: Vec<Option<Box<[u8]>>>,
@@ -535,10 +547,10 @@ pub struct Answers<'k> {
     same: Vec<Option<bool>>,
 }
 
-impl<'k> Answers<'k> {
-    pub fn new(kept: &'k Kept) -> Answers<'k> {
+impl Answers {
+    /// Of the versions `kept`, which every call is given.
+    pub fn new(kept: &Kept) -> Answers {
         Answers {
-            kept,
             answers: vec![None; kept.questions.len()],
             same: vec![None; kept.files.iter().map(|f| f.question.len()).sum()],
         }
@@ -550,11 +562,12 @@ impl<'k> Answers<'k> {
     /// `None` when it can't, which fits no version.
     pub fn fits(
         &mut self,
+        kept: &Kept,
         id: VersionId,
         pass: usize,
         mut ask: impl FnMut(&[u8]) -> Option<Vec<u8>>,
     ) -> bool {
-        let Some(file) = self.kept.files.get(id.file as usize) else {
+        let Some(file) = kept.files.get(id.file as usize) else {
             return false;
         };
         let Some((mut asked, _)) = file.pass(id.version, pass) else {

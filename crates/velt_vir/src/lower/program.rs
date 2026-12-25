@@ -26,6 +26,8 @@ impl<'h> Cx<'h> {
             numbered: Default::default(),
             hir,
             beside: None,
+            keeper: None,
+            works: None,
             prelude_proxy: None,
             view_fn: None,
             nothing_carrier: None,
@@ -337,6 +339,9 @@ impl<'h> Cx<'h> {
         let id = FuncId(self.funcs.len() as u32);
         self.funcs.push(None);
         self.work_map.insert(work.clone(), id);
+        if let Some(works) = &mut self.works {
+            works.insert(id, work.clone());
+        }
         if self.user_site != velt_common::Span::DUMMY {
             self.fn_sites.insert(id, self.user_site);
             self.inst.outer_sites.insert(id, self.inst.site);
@@ -369,6 +374,25 @@ impl<'h> Cx<'h> {
         if let Some(mut from) = self.beside.take() {
             let code = from.take(self, fid, work);
             self.beside = Some(from);
+            // Asking may have built it (its own frame).
+            if self.funcs[fid.0 as usize].is_none() {
+                self.funcs[fid.0 as usize] = code;
+            }
+            if self.funcs[fid.0 as usize].is_some() {
+                self.building.remove(&fid);
+                return;
+            }
+        }
+        if self.keeper.is_some() && self.sketches() {
+            // Another pass follows: nothing this one notes is kept.
+            let vain = record::off();
+            if lower_profile_wanted() && vain.times > 0 {
+                eprintln!("velt-lower: recorded in vain: {}", vain.sizes());
+            }
+        }
+        if let Some(mut keeper) = self.keeper.take() {
+            let code = keeper.take(self, fid, work);
+            self.keeper = Some(keeper);
             // Asking may have built it (its own frame).
             if self.funcs[fid.0 as usize].is_none() {
                 self.funcs[fid.0 as usize] = code;
@@ -742,4 +766,8 @@ impl<'h> Cx<'h> {
         self.str_objects.insert(key, id);
         id
     }
+}
+
+fn lower_profile_wanted() -> bool {
+    std::env::var_os("VELT_LOWER_PROFILE").is_some()
 }

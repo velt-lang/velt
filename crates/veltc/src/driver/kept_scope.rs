@@ -67,6 +67,7 @@ impl Settings {
             executor_object,
             entries,
             asked: _,
+            kept: _,
         } = *lower;
         let target = opts.target();
         let native =

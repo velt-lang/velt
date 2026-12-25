@@ -15,6 +15,7 @@ use std::rc::Rc;
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_sema::hir::{Def, DefId, TyId};
 
+use super::marks::{Mark, Marks};
 use super::FuncId;
 use crate::vir::{AggId, Ty};
 
@@ -73,45 +74,95 @@ pub(super) struct Asked {
     /// lowering the function would have asked.
     pub questions: Questions,
     /// What it told the counted types (tell.rs): `(which fact, about what)`.
-    pub told: InOrder<(&'static str, Said)>,
+    pub told: Vec<(&'static str, Said)>,
     /// Why the function is the program's own, when it is.
     pub own: Option<(&'static str, &'static std::panic::Location<'static>)>,
 }
 
 /// Questions in the order asked, each once.
-pub(super) type Questions = InOrder<Question>;
+pub(super) type Questions = Vec<Question>;
 
 pub(super) type Question = (&'static str, Said, Said);
 
-/// What was noted, in the order it was, each once.
-#[derive(Clone, Debug)]
-pub(super) struct InOrder<T> {
-    list: Vec<T>,
-    seen: FxHashSet<T>,
+/// What the functions of a pass asked and told: marks (marks.rs), and a list of them per function.
+#[derive(Default)]
+pub(super) struct Records {
+    pub questions: Vec<Mark>,
+    pub facts: Vec<Mark>,
+    question_lists: Vec<u32>,
+    fact_lists: Vec<u32>,
+    functions: FxHashMap<FuncId, Record>,
+    /// How often a question was asked.
+    pub times: u64,
 }
 
-impl<T> Default for InOrder<T> {
-    fn default() -> Self {
-        InOrder {
-            list: vec![],
-            seen: FxHashSet::default(),
-        }
-    }
+/// Where a function's marks are, of [`Records`]' lists.
+#[derive(Clone, Copy, Default)]
+struct Record {
+    questions: (u32, u32),
+    facts: (u32, u32),
+    own: Option<(&'static str, &'static std::panic::Location<'static>)>,
 }
 
-impl<T: Clone + Eq + std::hash::Hash> InOrder<T> {
-    fn insert(&mut self, x: T) {
-        if self.seen.insert(x.clone()) {
-            self.list.push(x);
-        }
+impl Records {
+    /// Each function with why it is never kept, its questions and its facts, in the order made.
+    pub(super) fn functions(&self) -> Vec<(FuncId, Option<&'static str>, &[u32], &[u32])> {
+        let part = |all: &'_ [u32], (a, b): (u32, u32)| a as usize..(b as usize).min(all.len());
+        let mut out: Vec<_> = (self.functions.iter())
+            .map(|(f, r)| {
+                let questions = part(&self.question_lists, r.questions);
+                let facts = part(&self.fact_lists, r.facts);
+                let own = r.own.map(|(why, _)| why);
+                let own = own.or_else(|| {
+                    let varies = |q: &u32| self.questions[*q as usize].varies;
+                    let varies = self.question_lists[questions.clone()].iter().any(varies);
+                    varies.then_some("a question with two answers in a pass")
+                });
+                (
+                    *f,
+                    own,
+                    &self.question_lists[questions],
+                    &self.fact_lists[facts],
+                )
+            })
+            .collect();
+        out.sort_unstable_by_key(|r| r.0 .0);
+        out
     }
 
-    pub(super) fn len(&self) -> usize {
-        self.list.len()
+    /// The same as one [`Asked`] per function.
+    pub(super) fn by_function(&self) -> FxHashMap<FuncId, Asked> {
+        let all = self.functions().into_iter();
+        all.map(|(f, _, questions, facts)| {
+            let questions = questions.iter().map(|&q| {
+                let q = &self.questions[q as usize];
+                (q.what, q.of.clone(), q.is.clone())
+            });
+            let facts = facts.iter().map(|&t| {
+                let t = &self.facts[t as usize];
+                (t.what, t.of.clone())
+            });
+            let asked = Asked {
+                questions: questions.collect(),
+                told: facts.collect(),
+                own: self.functions[&f].own,
+            };
+            (f, asked)
+        })
+        .collect()
     }
 
-    pub(super) fn iter(&self) -> std::slice::Iter<'_, T> {
-        self.list.iter()
+    /// How large it is, for `VELT_LOWER_PROFILE`.
+    pub(super) fn sizes(&self) -> String {
+        format!(
+            "{} functions asked {} times: {} questions in lists, {} different; {} facts, {} different",
+            self.functions.len(),
+            self.times,
+            self.question_lists.len(),
+            self.questions.len(),
+            self.fact_lists.len(),
+            self.facts.len(),
+        )
     }
 }
 
@@ -125,12 +176,35 @@ pub(super) struct DefDigests<'h> {
 struct Recorder {
     /// Answers worked out from what the pass was told so far, which its order decides.
     early: FxHashSet<&'static std::panic::Location<'static>>,
-    /// The functions being built, innermost last, and between them the answers being worked out:
-    /// what each asked, whether questions were noted before, whether it is an answer.
-    open: Vec<(Asked, bool, bool)>,
-    done: FxHashMap<FuncId, Asked>,
+    /// The functions being built, innermost last.
+    open: Vec<Open>,
+    /// How many functions were begun: the innermost one's number is its `serial`.
+    begun: u32,
+    questions: Marks,
+    facts: Marks,
+    done: FxHashMap<FuncId, Record>,
     /// The names of the counted types' fields, by address (`Boxing::fields`).
     fields: FxHashMap<usize, &'static str>,
+}
+
+/// A function being built.
+struct Open {
+    serial: u32,
+    /// Where its marks start in [`Marks::open`].
+    questions: usize,
+    facts: usize,
+    own: Option<(&'static str, &'static std::panic::Location<'static>)>,
+    /// What was noted around it.
+    outer: State,
+}
+
+/// What is noted right now.
+#[derive(Clone, Copy, Default)]
+struct State {
+    asked: bool,
+    told: bool,
+    /// An answer is being worked out.
+    answer: bool,
 }
 
 /// Does this compiler record what functions ask: one built with debug assertions, or with the
@@ -138,16 +212,23 @@ struct Recorder {
 pub const RECORDS: bool = cfg!(any(debug_assertions, feature = "asked"));
 
 thread_local! {
-    /// Whether a lowering is recorded, and whether questions are noted right now.
+    /// Whether a lowering is recorded, and what is noted right now.
     static RECORDING: Cell<bool> = const { Cell::new(false) };
-    static ON: Cell<bool> = const { Cell::new(false) };
+    static STATE: Cell<State> = const {
+        Cell::new(State {
+            asked: false,
+            told: false,
+            answer: false,
+        })
+    };
     static RECORDER: RefCell<Recorder> = RefCell::default();
 }
 
 /// Note what is asked from now on; `fields` are the places of the counted types' fields.
 pub(super) fn start(fields: impl Iterator<Item = (usize, &'static str)>) {
     RECORDING.set(true);
-    ON.set(true);
+    // Between functions there is nobody to note it for.
+    STATE.set(State::default());
     RECORDER.with_borrow_mut(|r| {
         *r = Recorder {
             fields: fields.collect(),
@@ -156,21 +237,31 @@ pub(super) fn start(fields: impl Iterator<Item = (usize, &'static str)>) {
     });
 }
 
-/// Notes nothing from now on.
-pub(super) fn off() {
-    if recording() {
-        stop();
+/// Notes nothing from now on; what was noted is gone.
+pub(super) fn off() -> Records {
+    match recording() {
+        true => stop(),
+        false => Records::default(),
     }
 }
 
 /// Stop, with what each function asked.
-pub(super) fn stop() -> FxHashMap<FuncId, Asked> {
+pub(super) fn stop() -> Records {
     RECORDING.set(false);
-    ON.set(false);
+    STATE.set(State::default());
     RECORDER.with_borrow_mut(|r| {
         // What `early_answers` tells stays until the next pass.
-        r.open.clear();
-        std::mem::take(&mut r.done)
+        let early = std::mem::take(&mut r.early);
+        let all = std::mem::take(r);
+        r.early = early;
+        Records {
+            times: all.questions.asked,
+            questions: all.questions.all,
+            facts: all.facts.all,
+            question_lists: all.questions.done,
+            fact_lists: all.facts.done,
+            functions: all.done,
+        }
     })
 }
 
@@ -180,61 +271,81 @@ fn recording() -> bool {
     RECORDS && RECORDING.get()
 }
 
-/// Is no function being built, nor an answer worked out, as far as this records it?
-pub(super) fn between_functions() -> bool {
-    !recording() || RECORDER.with_borrow(|r| r.open.is_empty())
-}
-
 pub(super) fn enter() {
     if recording() {
         // Also in the middle of an answer (`pause`): a poll function is built where its frame
         // is asked for.
-        let outer = ON.replace(true);
-        RECORDER.with_borrow_mut(|r| r.open.push((Asked::default(), outer, false)));
+        let outer = STATE.replace(State {
+            asked: true,
+            told: true,
+            answer: false,
+        });
+        RECORDER.with_borrow_mut(|r| {
+            r.begun += 1;
+            r.open.push(Open {
+                serial: r.begun,
+                questions: r.questions.open.len(),
+                facts: r.facts.open.len(),
+                own: None,
+                outer,
+            });
+        });
     }
 }
 
 pub(super) fn leave(f: FuncId) {
     if recording() {
         RECORDER.with_borrow_mut(|r| {
-            let (asked, outer, _) = r.open.pop().unwrap_or_default();
-            ON.set(outer);
+            let Some(open) = r.open.pop() else { return };
+            STATE.set(open.outer);
             // A function whose view loops are versioned later asks in two goes.
-            let all = r.done.entry(f).or_default();
-            asked
-                .questions
-                .list
-                .into_iter()
-                .for_each(|q| all.questions.insert(q));
-            asked.told.list.into_iter().for_each(|t| all.told.insert(t));
-            all.own = all.own.or(asked.own);
+            let before = r.done.get(&f).copied();
+            let again = |marks: &mut Marks, start: usize, before: Option<(u32, u32)>| {
+                if let Some((a, b)) = before {
+                    let mut all = marks.done[a as usize..b as usize].to_vec();
+                    let more = marks.open[start..].iter().copied();
+                    let more: Vec<u32> = more.filter(|m| !all.contains(m)).collect();
+                    all.extend(more);
+                    marks.open.truncate(start);
+                    marks.open.extend(all);
+                }
+                marks.close(start)
+            };
+            let record = Record {
+                questions: again(
+                    &mut r.questions,
+                    open.questions,
+                    before.map(|b| b.questions),
+                ),
+                facts: again(&mut r.facts, open.facts, before.map(|b| b.facts)),
+                own: before.and_then(|b| b.own).or(open.own),
+            };
+            r.done.insert(f, record);
         });
     }
 }
 
 /// While it lives, what is asked and told is a table's (or another static's that is one per
 /// program), not the function's that first names it: every program builds its own.
-pub(super) struct Apart(bool);
+pub(super) struct Apart(Option<State>);
 
 pub(super) fn apart() -> Apart {
-    enter();
-    Apart(recording())
+    Apart(recording().then(|| STATE.replace(State::default())))
 }
 
 /// [`apart`] while an answer is worked out.
 fn apart_answer() -> Apart {
-    let a = apart();
-    RECORDER.with_borrow_mut(|r| r.open.last_mut().map(|f| f.2 = true));
-    a
+    let answer = State {
+        answer: true,
+        ..State::default()
+    };
+    Apart(recording().then(|| STATE.replace(answer)))
 }
 
 impl Drop for Apart {
     fn drop(&mut self) {
-        if self.0 {
-            RECORDER.with_borrow_mut(|r| {
-                let (_, outer, _) = r.open.pop().unwrap_or_default();
-                ON.set(outer);
-            });
+        if let Some(outer) = self.0 {
+            STATE.set(outer);
         }
     }
 }
@@ -242,11 +353,56 @@ impl Drop for Apart {
 /// Whether questions are noted now.
 #[inline(always)]
 pub(super) fn on() -> bool {
-    RECORDS && ON.get()
+    RECORDS && STATE.get().asked
 }
 
-fn note(f: impl FnOnce(&mut Asked)) {
-    RECORDER.with_borrow_mut(|r| r.open.last_mut().map(|(a, ..)| f(a)));
+/// Whether what is told is noted now.
+#[inline(always)]
+fn telling() -> bool {
+    RECORDS && STATE.get().told
+}
+
+/// Mark that the innermost function asked what `kind` finds the kind for, about `of`.
+fn note_mark(kind: impl FnOnce(&mut Recorder) -> u32, of: Said, is: impl FnOnce() -> Said) {
+    let found = RECORDER.with_borrow_mut(|r| {
+        let kind = kind(r);
+        let serial = r.open.last()?.serial;
+        Some(r.questions.mark(serial, kind, of))
+    });
+    match found {
+        Some((n, true)) => {
+            let is = is();
+            RECORDER.with_borrow_mut(|r| r.questions.all[n as usize].is = is);
+        }
+        // An answer is noted once: it has to be the same all through the pass.
+        Some((n, false)) if cfg!(debug_assertions) => {
+            let is = is();
+            RECORDER.with_borrow_mut(|r| {
+                let known = &mut r.questions.all[n as usize];
+                known.varies |= known.is != is;
+            });
+        }
+        _ => {}
+    }
+}
+
+/// [`note_mark`] of a fact it told.
+fn note_fact(kind: impl FnOnce(&mut Recorder) -> u32, of: Said) {
+    RECORDER.with_borrow_mut(|r| {
+        let kind = kind(r);
+        let Some(serial) = r.open.last().map(|o| o.serial) else {
+            return;
+        };
+        r.facts.mark(serial, kind, of);
+    });
+}
+
+fn note_own(why: &'static str, at: &'static std::panic::Location<'static>) {
+    RECORDER.with_borrow_mut(|r| {
+        if let Some(open) = r.open.last_mut() {
+            open.own.get_or_insert((why, at));
+        }
+    });
 }
 
 /// `what` was asked about `of`, and `is` is the answer. Here and below the test is inlined where
@@ -258,11 +414,10 @@ pub(super) fn asked(what: &'static str, of: impl FnOnce() -> Said, is: impl FnOn
     }
 }
 
-#[cold]
 #[inline(never)]
 fn note_asked(what: &'static str, of: impl FnOnce() -> Said, is: impl FnOnce() -> Said) {
-    let q = (what, of(), is());
-    note(|a| a.questions.insert(q));
+    let kind = |r: &mut Recorder| r.questions.kind_at(what.as_ptr() as usize, || what);
+    note_mark(kind, of(), is);
 }
 
 /// [`asked`] of the field of the counted types at `field`.
@@ -273,35 +428,36 @@ pub(super) fn asked_field<T>(field: &T, of: impl FnOnce() -> Said, is: impl FnOn
     }
 }
 
-#[cold]
 #[inline(never)]
 fn note_field(at: usize, of: impl FnOnce() -> Said, is: impl FnOnce() -> Said) {
-    match RECORDER.with_borrow(|r| r.fields.get(&at).copied()) {
-        Some(what) => note_asked(what, of, is),
-        None => own("a field without a name"),
-    }
+    let kind = |r: &mut Recorder| {
+        let fields = &r.fields;
+        let name = || fields.get(&at).copied().unwrap_or(NO_NAME);
+        r.questions.kind_at(at, name)
+    };
+    note_mark(kind, of(), is);
 }
+
+/// A field that `Boxing::fields` lacks: no build can ask it again (keep/again.rs).
+const NO_NAME: &str = "a field without a name";
 
 /// The function being built told the fact `of` in the field of the pass's facts at `field`: also
 /// while an answer is worked out.
 #[inline(always)]
 pub(super) fn told_field<T>(field: &T, of: impl FnOnce() -> Said) {
-    if recording() {
+    if telling() {
         note_told(field as *const T as usize, of());
     }
 }
 
-#[cold]
 #[inline(never)]
 fn note_told(at: usize, of: Said) {
-    RECORDER.with_borrow_mut(|r| {
-        let what = r
-            .fields
-            .get(&at)
-            .copied()
-            .unwrap_or("a fact without a name");
-        r.open.last_mut().map(|(a, ..)| a.told.insert((what, of)));
-    });
+    let kind = |r: &mut Recorder| {
+        let fields = &r.fields;
+        let name = || fields.get(&at).copied().unwrap_or("a fact without a name");
+        r.facts.kind_at(at, name)
+    };
+    note_fact(kind, of);
 }
 
 /// The function being built names function `f`, which its symbol says: what it does with its
@@ -309,22 +465,22 @@ fn note_told(at: usize, of: Said) {
 #[inline(always)]
 pub(super) fn called(f: FuncId) {
     if on() {
-        note(|a| a.told.insert(("callee", Said::Func(f))));
+        note_named("callee", Said::Func(f));
     }
 }
 
 /// The function being built names a static that is one per program: `what` of `of`.
 #[inline(always)]
 pub(super) fn named(what: &'static str, of: impl FnOnce() -> Said) {
-    if recording() {
+    if telling() {
         note_named(what, of());
     }
 }
 
-#[cold]
 #[inline(never)]
 fn note_named(what: &'static str, of: Said) {
-    note(|a| a.told.insert((what, of)));
+    let kind = |r: &mut Recorder| r.facts.kind_at(what.as_ptr() as usize, || what);
+    note_fact(kind, of);
 }
 
 /// A table worked out once for the program, whose readers ask it one question at a time. What
@@ -358,7 +514,7 @@ pub(super) fn between() -> Overview<'static> {
 pub(super) fn own(why: &'static str) {
     if on() {
         let at = std::panic::Location::caller();
-        note(|a| _ = a.own.get_or_insert((why, at)));
+        note_own(why, at);
     }
 }
 
@@ -368,16 +524,15 @@ pub(super) fn own(why: &'static str) {
 #[inline]
 #[track_caller]
 pub(super) fn so_far() {
-    if on() {
+    if recording() {
         let at = std::panic::Location::caller();
-        RECORDER.with_borrow_mut(|r| {
-            if let Some((a, _, answer)) = r.open.last_mut() {
-                a.own.get_or_insert(("what the pass was told so far", at));
-                if *answer {
-                    r.early.insert(at);
-                }
-            }
-        });
+        let now = STATE.get();
+        if now.asked {
+            note_own("what the pass was told so far", at);
+        }
+        if now.answer {
+            RECORDER.with_borrow_mut(|r| r.early.insert(at));
+        }
     }
 }
 
@@ -429,16 +584,22 @@ pub(super) fn stored_def(d: DefId, stored: bool) -> Said {
 }
 
 /// While it lives, nothing is noted: an answer is being worked out that is a question of its own.
-pub(super) struct Pause(bool);
+pub(super) struct Pause(Option<State>);
 
 pub(super) fn pause() -> Pause {
-    Pause(RECORDS && ON.replace(false))
+    Pause(recording().then(|| {
+        let now = STATE.get();
+        STATE.replace(State {
+            asked: false,
+            ..now
+        })
+    }))
 }
 
 impl Drop for Pause {
     fn drop(&mut self) {
-        if RECORDS {
-            ON.set(self.0);
+        if let Some(outer) = self.0 {
+            STATE.set(outer);
         }
     }
 }

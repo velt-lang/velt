@@ -1,0 +1,466 @@
+//! Functions an earlier build compiled ([`KeptFunctions`]) in place of lowering them again
+//! (`LowerOptions::kept`), and what a build hands over of those it lowered ([`KeptAndMade`]).
+//!
+//! A version is found by the name of what the function is built for, and taken when all it asked
+//! has the same answers here (take.rs). The program then has a stand-in for it: its symbol and
+//! signature, and one block that names what its code does, never run and never compiled, so that
+//! whatever walks the program finds what the function reaches.
+
+use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
+
+use rustc_hash::FxHashMap;
+
+use super::names::{get_bytes, get_text, put_bytes, Names};
+use crate::lower::marks::Mark;
+use crate::lower::record::{self, Records, Said, Say as _};
+use crate::lower::{work_defs::work_def, Cx, FuncId, Work};
+use crate::vir::{
+    BasicBlock, Const, Function, Inline, Linkage, LocalDecl, Operand, ParamAttrs, Place, Rvalue,
+    StaticId, Stmt, Terminator, Ty,
+};
+
+/// The functions kept from earlier builds. Names, questions and answers are bytes
+/// (`names.rs`) that mean the same in every program.
+pub trait KeptFunctions {
+    /// A pass of the lowering starts: what was answered before may have another answer.
+    fn start_pass(&self);
+    /// The version of `function` whose questions all get the answers it has, asking `ask` in the
+    /// order they were asked, and none after the first that differs.
+    fn find<'k>(
+        &'k self,
+        function: &[u8],
+        ask: &mut dyn FnMut(&[u8]) -> Option<Vec<u8>>,
+    ) -> Option<KeptVersion<'k>>;
+}
+
+/// A version of a function, found.
+pub struct KeptVersion<'k> {
+    /// The store's number for it.
+    pub id: u32,
+    pub told: Vec<&'k [u8]>,
+    /// [`MadeFunction::head`].
+    pub head: &'k [u8],
+    /// The statics its code names, by [`KeptAndMade::statics`]' names.
+    pub statics: Vec<&'k [u8]>,
+}
+
+/// What a lowering that was given kept functions leaves for code generation and for the store.
+#[derive(Default)]
+pub struct KeptAndMade {
+    /// The functions taken, by symbol, with the store's number of their version.
+    pub taken: Vec<(String, u32)>,
+    /// The functions lowered that another build may take.
+    pub made: Vec<MadeFunction>,
+    /// What [`MadeFunction`]s name by number.
+    pub texts: Vec<Vec<u8>>,
+    /// The statics that code names by number, by a name that means the same in every program.
+    pub statics: Vec<(StaticId, Vec<u8>)>,
+    /// Why the others can't be, with how many.
+    pub refused: BTreeMap<String, usize>,
+}
+
+/// A function that was lowered, for the store.
+pub struct MadeFunction {
+    pub symbol: String,
+    /// What it is built for.
+    pub function: Vec<u8>,
+    /// Its questions with their answers, in the order asked.
+    pub asked: Vec<(u32, u32)>,
+    pub told: Vec<u32>,
+    /// Its symbol and signature.
+    pub head: Vec<u8>,
+}
+
+/// The kept functions, as a pass takes them.
+pub(in crate::lower) struct Keeper {
+    from: std::sync::Arc<dyn KeptFunctions>,
+    names: Names,
+    /// What was read of what versions told, by where the store has it (a text is there once).
+    told: FxHashMap<(usize, usize), Option<Said>>,
+    taken: FxHashMap<FuncId, u32>,
+    statics: FxHashMap<Vec<u8>, StaticId>,
+    /// How it went (`VELT_LOWER_PROFILE`).
+    names_time: Duration,
+    questions: usize,
+    asking: Duration,
+    telling: Duration,
+    all: Duration,
+}
+
+impl Keeper {
+    pub(in crate::lower) fn new(cx: &Cx, from: std::sync::Arc<dyn KeptFunctions>) -> Keeper {
+        let start = Instant::now();
+        from.start_pass();
+        Keeper {
+            from,
+            names: Names::of(cx),
+            told: FxHashMap::default(),
+            taken: FxHashMap::default(),
+            statics: FxHashMap::default(),
+            names_time: start.elapsed(),
+            questions: 0,
+            asking: Duration::ZERO,
+            telling: Duration::ZERO,
+            all: Duration::ZERO,
+        }
+    }
+
+    /// The stand-in for `fid`, built for `work`, when a kept version of it fits; `None`: it is to
+    /// be lowered.
+    pub(in crate::lower) fn take(
+        &mut self,
+        cx: &mut Cx,
+        fid: FuncId,
+        work: &Work,
+    ) -> Option<Function> {
+        // What is asked here is no function's that happens to be built around this one.
+        let _apart = record::apart();
+        let _quiet = record::pause();
+        let start = Instant::now();
+        let taken = self.take_it(cx, fid, work);
+        self.all += start.elapsed();
+        taken
+    }
+
+    fn take_it(&mut self, cx: &mut Cx, fid: FuncId, work: &Work) -> Option<Function> {
+        let mut function = vec![];
+        self.names.write_work(cx, work, &mut function)?;
+        let from = self.from.clone();
+        let (names, questions, asking) = (&mut self.names, &mut self.questions, &mut self.asking);
+        let found = from.find(&function, &mut |question| {
+            let start = Instant::now();
+            *questions += 1;
+            let answer = answer(cx, names, question);
+            *asking += start.elapsed();
+            answer
+        })?;
+        let start = Instant::now();
+        // Read whole before the first is told: a function that is lowered tells it itself.
+        let mut told = Vec::with_capacity(found.told.len());
+        for &text in &found.told {
+            let at = (text.as_ptr() as usize, text.len());
+            let said = match self.told.get(&at) {
+                Some(said) => said.clone(),
+                None => {
+                    let said = self.names.read(cx, &mut &text[..]);
+                    self.told.insert(at, said.clone());
+                    said
+                }
+            };
+            let Said::List(of) = said? else { return None };
+            told.push(of);
+        }
+        let mut statics = Vec::with_capacity(found.statics.len());
+        for &name in &found.statics {
+            let known = self.statics.get(name).copied();
+            let id = match known {
+                Some(id) => id,
+                None => {
+                    let id = static_named(cx, &mut self.names, name)?;
+                    self.statics.insert(name.to_vec(), id);
+                    id
+                }
+            };
+            statics.push(id);
+        }
+        let mut code = read_head(found.head)?;
+        let mut names = vec![];
+        for of in &told {
+            let [Said::Text(what), of] = of.as_slice() else {
+                return None;
+            };
+            cx.tell_again(fid, what, of)?;
+            if let ("callee", Said::Func(f)) = (&**what, of) {
+                names.push(Const::Func(*f));
+            }
+        }
+        names.extend(statics.into_iter().map(Const::Static));
+        stand_in(&mut code, names);
+        if let Some(d) = work_def(work) {
+            cx.note_isolates(d);
+        }
+        self.taken.insert(fid, found.id);
+        self.telling += start.elapsed();
+        Some(code)
+    }
+
+    /// How the pass went (`VELT_LOWER_PROFILE`).
+    pub(in crate::lower) fn report(&self, pass: usize, of: usize) {
+        let ms = |d: Duration| d.as_secs_f64() * 1e3;
+        eprintln!(
+            "velt-lower: pass {pass} kept: {} of {of} functions taken, {} questions; {:.1} ms in all: {:.1} ms asking, {:.1} ms telling; {:.1} ms names before",
+            self.taken.len(),
+            self.questions,
+            ms(self.all),
+            ms(self.asking),
+            ms(self.telling),
+            ms(self.names_time),
+        );
+    }
+
+    /// What the last pass leaves, whose functions asked and told `records`.
+    pub(in crate::lower) fn finish(self, cx: &mut Cx, records: &Records) -> KeptAndMade {
+        let mut out = KeptAndMade::default();
+        let mut taken: Vec<_> = self.taken.iter().map(|(f, id)| (*f, *id)).collect();
+        taken.sort_unstable_by_key(|(f, _)| f.0);
+        for (f, id) in taken {
+            let func = cx.funcs[f.0 as usize].as_ref();
+            out.taken.extend(func.map(|f| (f.symbol.clone(), id)));
+        }
+        let start = Instant::now();
+        let mut texts = Texts::default();
+        let mut names = MarkNames {
+            questions: vec![None; records.questions.len()],
+            facts: vec![None; records.facts.len()],
+        };
+        for (f, own, questions, facts) in records.functions() {
+            if self.taken.contains_key(&f) {
+                continue;
+            }
+            let made = match own {
+                Some(why) => Err(why.to_string()),
+                None => self.made(cx, f, (records, questions, facts), &mut texts, &mut names),
+            };
+            match made {
+                Ok(made) => out.made.push(made),
+                Err(why) => *out.refused.entry(why).or_default() += 1,
+            }
+        }
+        if std::env::var_os("VELT_LOWER_PROFILE").is_some() {
+            eprintln!(
+                "velt-lower: {} functions for the store, {} texts, {} bytes, named in {:.1} ms",
+                out.made.len(),
+                texts.all.len(),
+                texts.all.iter().map(Vec::len).sum::<usize>(),
+                start.elapsed().as_secs_f64() * 1e3,
+            );
+        }
+        out.texts = texts.all;
+        out.statics = (self.statics.iter())
+            .map(|(name, id)| (*id, name.clone()))
+            .collect();
+        if !out.made.is_empty() {
+            for (id, (kind, key)) in cx.static_keys() {
+                let mut name = vec![];
+                put_bytes(kind.as_bytes(), &mut name);
+                if self.names.write(cx, &key, &mut name).is_some() {
+                    out.statics.push((id, name));
+                }
+            }
+            out.statics.sort_unstable();
+            out.statics.dedup();
+        }
+        out
+    }
+
+    fn made(
+        &self,
+        cx: &Cx,
+        f: FuncId,
+        (records, questions, facts): (&Records, &[u32], &[u32]),
+        texts: &mut Texts,
+        names: &mut MarkNames,
+    ) -> Result<MadeFunction, String> {
+        let code = cx.funcs[f.0 as usize].as_ref().ok_or("not built")?;
+        let mut function = vec![];
+        let named = self.names.write(cx, &Said::Func(f), &mut function);
+        named.ok_or("the function has no name")?;
+        let mut asked = Vec::with_capacity(questions.len());
+        for &q in questions {
+            let pair = names.questions[q as usize].get_or_insert_with(|| {
+                let Mark { what, of, is, .. } = &records.questions[q as usize];
+                let mut question = vec![];
+                put_bytes(what.as_bytes(), &mut question);
+                self.names.write(cx, of, &mut question)?;
+                let mut answer = vec![];
+                self.names.write(cx, is, &mut answer)?;
+                Some((texts.add(question), texts.add(answer)))
+            });
+            asked.push(pair.ok_or_else(|| {
+                let what = records.questions[q as usize].what;
+                format!("no name in what `{what}` asks or answers")
+            })?);
+        }
+        let mut told = Vec::with_capacity(facts.len());
+        for &t in facts {
+            let text = names.facts[t as usize].get_or_insert_with(|| {
+                let Mark { what, of, .. } = &records.facts[t as usize];
+                let mut fact = vec![];
+                let said = Said::List(vec![what.say(), of.clone()]);
+                self.names.write(cx, &said, &mut fact)?;
+                Some(texts.add(fact))
+            });
+            told.push(text.ok_or_else(|| {
+                let what = records.facts[t as usize].what;
+                format!("no name in what `{what}` tells")
+            })?);
+        }
+        Ok(MadeFunction {
+            symbol: code.symbol.clone(),
+            function,
+            asked,
+            told,
+            head: write_head(code).ok_or("a signature of its own kind")?,
+        })
+    }
+}
+
+/// The names of a pass's marks, once a function that has them needs them; `Some(None)`: it has
+/// none.
+struct MarkNames {
+    questions: Vec<Option<Option<(u32, u32)>>>,
+    facts: Vec<Option<Option<u32>>>,
+}
+
+/// The answer to `question` (what it asks, then about what) in this program.
+fn answer(cx: &mut Cx, names: &mut Names, mut question: &[u8]) -> Option<Vec<u8>> {
+    let what = get_text(&mut question)?;
+    let of = names.read(cx, &mut question)?;
+    let is = cx.ask_again(what, &of)?;
+    let mut out = vec![];
+    names.write(cx, &is, &mut out)?;
+    Some(out)
+}
+
+/// The static of `name`, made here where nobody asked for it yet.
+fn static_named(cx: &mut Cx, names: &mut Names, mut name: &[u8]) -> Option<StaticId> {
+    let kind = get_text(&mut name)?;
+    let key = names.read(cx, &mut name)?;
+    cx.static_of(kind, &key)
+}
+
+/// The questions, answers and facts of a lowering as bytes, each once.
+#[derive(Default)]
+struct Texts {
+    all: Vec<Vec<u8>>,
+    by_bytes: FxHashMap<Vec<u8>, u32>,
+}
+
+impl Texts {
+    fn add(&mut self, text: Vec<u8>) -> u32 {
+        if let Some(&known) = self.by_bytes.get(&text) {
+            return known;
+        }
+        let n = self.all.len() as u32;
+        self.all.push(text.clone());
+        self.by_bytes.insert(text, n);
+        n
+    }
+}
+
+/// The scalar types a signature has (`Ty::Agg` is never in one).
+const TYPES: [Ty; 14] = [
+    Ty::I8,
+    Ty::I16,
+    Ty::I32,
+    Ty::I64,
+    Ty::U8,
+    Ty::U16,
+    Ty::U32,
+    Ty::U64,
+    Ty::F32,
+    Ty::F64,
+    Ty::Bool,
+    Ty::Ptr,
+    Ty::V128,
+    Ty::Unit,
+];
+
+/// `f`'s symbol and signature, as [`read_head`] reads them; `None`: it is of a kind that is
+/// lowered in every build (called from C, or for CPUs with an extension).
+fn write_head(f: &Function) -> Option<Vec<u8>> {
+    if f.c_abi.is_some() || f.target != crate::simd::ExtSet::NONE || f.linkage == Linkage::Import {
+        return None;
+    }
+    let ty = |t: &Ty| TYPES.iter().position(|x| x == t).map(|at| at as u8);
+    let mut out = vec![];
+    put_bytes(f.symbol.as_bytes(), &mut out);
+    let flags = [
+        f.linkage == Linkage::Export,
+        f.is_poll,
+        f.cold,
+        f.rare,
+        f.stops_unwind,
+        f.inline == Inline::Always,
+        f.inline == Inline::Never,
+        !f.param_attrs.is_empty(),
+    ];
+    let bits = flags.iter().enumerate();
+    out.push(bits.fold(0, |all, (i, on)| all | u8::from(*on) << i));
+    out.push(ty(&f.ret)?);
+    let mut params = vec![];
+    for (i, p) in f.params.iter().enumerate() {
+        params.push(ty(p)?);
+        let name = f.locals.get(i).and_then(|l| l.name.as_deref());
+        put_bytes(name.unwrap_or("").as_bytes(), &mut params);
+        if let Some(a) = f.param_attrs.get(i) {
+            let flags = [a.noalias, a.readonly, a.frozen, a.nonnull];
+            let bits = flags.iter().enumerate();
+            params.push(bits.fold(0, |all, (i, on)| all | u8::from(*on) << i));
+            params.extend(a.dereferenceable.to_le_bytes());
+        }
+    }
+    put_bytes(&params, &mut out);
+    Some(out)
+}
+
+/// The function of [`write_head`], without a block.
+fn read_head(mut from: &[u8]) -> Option<Function> {
+    let mut f = Function::new(
+        get_text(&mut from)?.to_string(),
+        vec![],
+        Ty::Unit,
+        Linkage::Internal,
+    );
+    let (&flags, rest) = from.split_first()?;
+    let (&ret, mut rest) = rest.split_first()?;
+    let has = |i: u8| flags & (1 << i) != 0;
+    if has(0) {
+        f.linkage = Linkage::Export;
+    }
+    (f.is_poll, f.cold, f.rare, f.stops_unwind) = (has(1), has(2), has(3), has(4));
+    f.inline = match (has(5), has(6)) {
+        (true, _) => Inline::Always,
+        (_, true) => Inline::Never,
+        _ => Inline::Default,
+    };
+    f.ret = *TYPES.get(usize::from(ret))?;
+    let mut params = get_bytes(&mut rest)?;
+    while let Some((&ty, after)) = params.split_first() {
+        params = after;
+        let ty = *TYPES.get(usize::from(ty))?;
+        let name = get_text(&mut params)?;
+        let name = (!name.is_empty()).then(|| name.to_string());
+        f.params.push(ty);
+        f.locals.push(LocalDecl::new(ty, name));
+        if has(7) {
+            let (&bits, after) = params.split_first()?;
+            let (bytes, after) = after.split_first_chunk()?;
+            params = after;
+            let has = |i: u8| bits & (1 << i) != 0;
+            f.param_attrs.push(ParamAttrs {
+                noalias: has(0),
+                readonly: has(1),
+                frozen: has(2),
+                nonnull: has(3),
+                dereferenceable: u64::from_le_bytes(*bytes),
+            });
+        }
+    }
+    Some(f)
+}
+
+/// Gives `f` the block that names what its code does, and never returns.
+fn stand_in(f: &mut Function, names: Vec<Const>) {
+    let to = crate::vir::Local(f.locals.len() as u32);
+    f.locals.push(LocalDecl::new(Ty::Ptr, None));
+    let stmts = names.into_iter().map(|c| {
+        let value = Rvalue::Use(Operand::Const(c, Ty::Ptr));
+        Stmt::Assign(Place::local(to), value)
+    });
+    f.blocks = vec![BasicBlock {
+        stmts: stmts.collect(),
+        term: Terminator::Unreachable,
+    }];
+}

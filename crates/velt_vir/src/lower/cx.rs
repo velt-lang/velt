@@ -9,6 +9,11 @@ pub(super) struct Cx<'h> {
     /// The context that lowered this very pass before, whose functions are taken over
     /// (keep/beside.rs, `VELT_LOWER_BESIDE`).
     pub(super) beside: Option<Box<super::keep::Beside<'h>>>,
+    /// The functions kept from earlier builds, taken in place of lowering them
+    /// (keep/versions.rs, `LowerOptions::kept`).
+    pub(super) keeper: Option<Box<super::keep::Keeper>>,
+    /// With it: what each function is built for.
+    pub(super) works: Option<FxHashMap<FuncId, Work>>,
     /// The prelude's `Proxy` class type, once looked up (proxy_throws.rs).
     pub(super) prelude_proxy: Option<Option<TyId>>,
     /// The prelude's `Proxy.__view` (any_view.rs), once looked up.

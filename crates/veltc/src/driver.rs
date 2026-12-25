@@ -20,6 +20,7 @@ mod debug_runtime;
 mod executable;
 mod heap_hooks;
 mod host_modules;
+mod kept_fns;
 mod kept_scope;
 pub(crate) mod memory;
 mod optimize;
@@ -125,6 +126,8 @@ pub struct Session {
     pub std_files: Vec<velt_common::FileId>,
     /// The key std's unit is kept on disk under, found once (`units_key::units_std_key`).
     pub units_key: Option<u64>,
+    /// The functions earlier builds compiled (`kept_fns`).
+    pub kept_fns: Option<kept_fns::Build>,
     /// Every std file below the std root, listed once (`all_std::std_files_once`).
     pub std_file_list: Option<(PathBuf, Vec<PathBuf>)>,
     /// The last load has stubs of the std it doesn't reach (`all_std::load`).
@@ -373,6 +376,7 @@ fn compile_to_vir_linking(
     // What a check again starts from: the files and diagnostics from before this one.
     let before = (sess.sm.files().count(), sess.diagnostics.len());
     let loaded = units_lowering::load(sess, opts, &mut scope)?;
+    kept_fns::begin(sess, &loaded);
     let units = scope.units;
     let checked = check_loaded(sess, opts, &scope, loaded, before.1)?;
     let mut refused = None;
@@ -407,7 +411,7 @@ fn lower_checked(
     let seed_in = sess.counted_seed.take();
     let native_threads = sess.native_threads.clone();
     let asked = std::cell::RefCell::default();
-    let lower_opts = velt_vir::LowerOptions {
+    let mut lower_opts = velt_vir::LowerOptions {
         source_map: Some(&sm),
         std_root: std_root.as_deref(),
         // A debug compiler links the debug runtime, which checks that no two tasks use one
@@ -442,7 +446,15 @@ fn lower_checked(
             ),
         entries: false,
         asked: std_cache::asked::wanted().then_some(&asked),
+        kept: None,
     };
+    let store = (dest == VirFor::Link).then(|| kept_fns::open(sess, opts, &lower_opts));
+    let store = store.flatten();
+    let kept = store.as_ref().map(|s| velt_vir::Kept {
+        from: s.0.clone(),
+        out: Default::default(),
+    });
+    lower_opts.kept = kept.as_ref();
     let mut dev_opt = None;
     let lower = || -> Result<Result<vir::Program, Vec<velt_common::Diagnostic>>, BuildError> {
         let sites_of = match (sess.want_cycle_sites, hir.as_deref()) {
@@ -478,6 +490,9 @@ fn lower_checked(
     drop(located);
     sess.sm = sm;
     let lowered = units_lowering::refused(lowered, refused)?;
+    if let (Some(store), Some(kept)) = (store, kept) {
+        kept_fns::lowered(sess, store, kept.out.into_inner());
+    }
     // A lowering that gives no counted types (a splice) keeps them.
     if sess.counted_seed.is_none() {
         sess.counted_seed = seed_in;

@@ -17,7 +17,8 @@ use velt_sema::map_children;
 
 use super::Unsay;
 use crate::lower::record::{self, Said, Say};
-use crate::lower::{Cx, FuncId, LkMode, Work};
+use crate::lower::{Cx, LkMode, Work};
+use crate::vir::AggId;
 
 /// A name longer than this is none: a type's parts are written each time they come, so a type of
 /// types can be far longer than it is large.
@@ -45,8 +46,8 @@ pub(in crate::lower) struct Names {
     files: FxHashMap<String, Option<FileId>>,
     /// By what [`Names::write`] writes of one, made when the first is read.
     imps: Option<FxHashMap<Vec<u8>, Option<u32>>>,
-    /// What each function is built for, as far as `works_known` functions go.
-    works: FxHashMap<FuncId, Work>,
+    /// The texts of the pass's layouts so far.
+    layouts: std::cell::RefCell<FxHashMap<AggId, String>>,
 }
 
 impl Names {
@@ -68,14 +69,15 @@ impl Names {
         names
     }
 
-    /// Know what the functions of the pass are built for: before the first function is written.
-    pub(in crate::lower) fn know_functions(&mut self, cx: &Cx) {
-        self.works = (cx.work_map.iter()).map(|(w, f)| (*f, w.clone())).collect();
-    }
-
     /// Append `said` by name; `None`: it has none, and `out` is of no use.
     pub(in crate::lower) fn write(&self, cx: &Cx, said: &Said, out: &mut Vec<u8>) -> Option<()> {
         self.write_in(cx, said, out, 0)
+    }
+
+    /// [`Self::write`] of the function built for `work`.
+    pub(super) fn write_work(&self, cx: &Cx, work: &Work, out: &mut Vec<u8>) -> Option<()> {
+        out.push(FUNC);
+        self.write_in(cx, &work.say(), out, 1)
     }
 
     fn write_in(&self, cx: &Cx, said: &Said, out: &mut Vec<u8>, depth: u32) -> Option<()> {
@@ -108,7 +110,10 @@ impl Names {
             }
             Said::Agg(a) => {
                 out.push(LAYOUT);
-                put_bytes(cx.agg_text(*a, &mut FxHashMap::default()).as_bytes(), out);
+                put_bytes(
+                    cx.agg_text(*a, &mut self.layouts.borrow_mut()).as_bytes(),
+                    out,
+                );
             }
             Said::Content(d) => {
                 out.push(CONTENT);
@@ -116,7 +121,7 @@ impl Names {
             }
             Said::Func(f) => {
                 out.push(FUNC);
-                self.write_in(cx, &self.works.get(f)?.say(), out, depth + 1)?;
+                self.write_in(cx, &cx.works.as_ref()?.get(f)?.say(), out, depth + 1)?;
             }
             Said::Imp(i) => {
                 out.push(IMP);
@@ -184,10 +189,7 @@ impl Names {
     /// lowering the function would ask for too, also where a name is found missing half way. And
     /// only between functions: the one being built would be noted as naming what is read.
     pub(in crate::lower) fn read(&mut self, cx: &mut Cx, from: &mut &[u8]) -> Option<Said> {
-        debug_assert!(
-            record::between_functions(),
-            "a record read inside a function"
-        );
+        debug_assert!(!record::on(), "noted as the function's being built");
         self.read_in(cx, from, 0)
     }
 
@@ -344,18 +346,18 @@ fn get_num(from: &mut &[u8]) -> Option<u64> {
     None
 }
 
-fn put_bytes(bytes: &[u8], out: &mut Vec<u8>) {
+pub(super) fn put_bytes(bytes: &[u8], out: &mut Vec<u8>) {
     put_num(bytes.len() as u64, out);
     out.extend_from_slice(bytes);
 }
 
-fn get_bytes<'a>(from: &mut &'a [u8]) -> Option<&'a [u8]> {
+pub(super) fn get_bytes<'a>(from: &mut &'a [u8]) -> Option<&'a [u8]> {
     let len = usize::try_from(get_num(from)?).ok()?;
     let (bytes, rest) = from.split_at_checked(len)?;
     *from = rest;
     Some(bytes)
 }
 
-fn get_text<'a>(from: &mut &'a [u8]) -> Option<&'a str> {
+pub(super) fn get_text<'a>(from: &mut &'a [u8]) -> Option<&'a str> {
     std::str::from_utf8(get_bytes(from)?).ok()
 }
