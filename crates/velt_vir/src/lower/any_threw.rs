@@ -1,8 +1,8 @@
 //! Errors of functions called through `any` (#1938; hir_encodings.md "Member reads and calls").
 //! In a program whose calls through `any` throw (`Program::any_calls_throw`: it converts a
 //! throwing function to `any`, velt_sema `throws/any_calls.rs`), the `AnyApply` slot and the
-//! field and method branches of the `AnyCall` slot, a getter in the `AnyGet` slot and a setter in
-//! the `AnySet` slot call a throwing function with its error caught: boxed as an `any` into `*out`, the slot returns [`ST_THREW`]. At a call through `any`
+//! field and method branches of the `AnyCall` slot call a throwing function with its error
+//! caught: boxed as an `any` into `*out`, the slot returns [`ST_THREW`]. At a call through `any`
 //! in a user function (or one of the standard library modules that call through `any` on their
 //! caller's behalf, `ANY_CALL_MODULES`), sema counted an `any` thrown, and the status sends the
 //! error to the innermost `catch` or out of the function, as `throw` does; at any other caller
@@ -169,7 +169,7 @@ impl FnLower<'_, '_> {
     /// Does an `any` thrown here reach a `catch` that takes it, or leave a function that throws
     /// (what sema counted for a call through `any`; `route_error` converts it to the function's
     /// error type or reports it)? `route_error`'s search.
-    pub(super) fn routes_any_error(&mut self) -> bool {
+    fn routes_any_error(&mut self) -> bool {
         if !self.any_call_routes {
             return false;
         }
