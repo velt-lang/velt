@@ -1,0 +1,1 @@
+export class D { f(a: number, b = 2): string { return "D" + a + b; } m?: number; go(): string { return this.f(1, this.m); } }

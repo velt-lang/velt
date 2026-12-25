@@ -1,0 +1,2 @@
+import { D } from "lib"; class E extends D { override f(a: number, b = 3): string { return "E" + a + b; } }
+console.log(new E().go(), new D().go());
