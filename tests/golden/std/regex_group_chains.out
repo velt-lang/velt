@@ -22,3 +22,17 @@ undef undefined
 9 d d
 other
 undefined undefined
+1 false false true false
+2 false false true
+3 false false 
+4 false false false z
+1 false q true
+2 c
+1 t t t
+2 t t
+3 t t t
+4 t t
+5 t t t
+6 t t
+8  undefined t
+7 [ '', '', '' ]
