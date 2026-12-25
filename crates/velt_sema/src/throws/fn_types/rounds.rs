@@ -48,6 +48,18 @@ impl FnTypeSeeds {
         }
     }
 
+    /// The seeds of a check that starts over with the calls of `off` giving a wrapper back without
+    /// its errors (`Ctx::without_wrappers`).
+    pub(in crate::throws) fn with_wrappers_off(
+        now: &FnTypeSeeds,
+        off: crate::throws::WrapsOff,
+    ) -> Self {
+        FnTypeSeeds {
+            wrappers_off: off,
+            ..Self::kept_of(now)
+        }
+    }
+
     /// The seeds of a check that starts over without what sites took by their type alone.
     pub(in crate::throws) fn without_any_loose(now: &FnTypeSeeds) -> Self {
         FnTypeSeeds {
@@ -100,9 +112,11 @@ impl FnTypeSeeds {
     }
 
     /// Fresh seeds that keep only where `now` turns the errors of a typed proxy's fields and of
-    /// calls through `any` off.
+    /// calls through `any` off, and which functions give back a wrapper.
     fn kept_of(now: &FnTypeSeeds) -> Self {
         FnTypeSeeds {
+            wrappers: now.wrappers.clone(),
+            wrappers_off: now.wrappers_off.clone(),
             any_loose_off: now.any_loose_off,
             proxy_fields_off: now.proxy_fields_off,
             proxy_fields_off_in: now.proxy_fields_off_in.clone(),

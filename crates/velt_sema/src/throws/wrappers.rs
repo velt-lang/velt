@@ -40,7 +40,7 @@ use crate::ctx::Ctx;
 use crate::hir::{TyId, TyKind};
 use crate::types;
 
-pub(crate) use found::Wraps;
+pub(crate) use found::{Wraps, WrapsOff};
 
 /// The parameters (by name's span) whose type names a type parameter that their function may give
 /// a wrapper back as, and those of every other function of the program.
@@ -384,9 +384,16 @@ impl Ctx<'_> {
 }
 
 impl FnCx<'_, '_> {
-    /// The type arguments `args` of a call of `c`, those that a wrapper is given back as with what it
+    /// The type arguments `args` of the call of `c` at `call`, those that a wrapper is given back as with what it
     /// may throw (module docs).
-    pub(crate) fn wrapper_errors(&mut self, c: &Callable, mut args: Vec<TyId>) -> Vec<TyId> {
+    pub(crate) fn wrapper_errors(
+        &mut self,
+        c: &Callable,
+        mut args: Vec<TyId>,
+        call: Span,
+    ) -> Vec<TyId> {
+        let off = &self.cx.fn_sites.seeds.wrappers_off;
+        let off = off.all || off.calls.contains(&call);
         let mut given = vec![];
         types::collect_params(&self.cx.ty, c.ret, &mut given);
         for p in &c.params {
@@ -397,7 +404,11 @@ impl FnCx<'_, '_> {
                     continue;
                 };
                 self.note_wrapper_passed(p.span, t);
+                if off {
+                    continue;
+                }
                 if let Some(t) = self.wrapper_type(c, p.span, k as usize, t) {
+                    self.cx.fn_sites.wraps.widened.push((call, t));
                     args[k as usize] = t;
                 }
             }

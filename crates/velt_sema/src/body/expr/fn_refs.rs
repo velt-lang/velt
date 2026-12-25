@@ -116,6 +116,15 @@ impl FnCx<'_, '_> {
         if !slots.contains(&None) && args.contains(&self.cx.ty.error) {
             return self.error_expr(span); // a broken bound, reported
         }
+        // One that gives back a wrapper of what it is given (`p.then(limited)`, #6841).
+        let functions = |t: &TyId| matches!(self.cx.ty.kind(*t), TyKind::FnPtr { .. });
+        let args = match args.iter().any(functions) {
+            true => {
+                let c = self.fn_callable(d, name.to_string(), span);
+                self.wrapper_errors(&c, args, span)
+            }
+            false => args,
+        };
         let ty = self.cx.subst(fn_ty, &args);
         let ty = self.fn_value_errors(d, &args, ty, exp, span);
         crate::any_defaults::note_fn_value(self.cx, entry, &args, span);

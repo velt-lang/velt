@@ -14,6 +14,11 @@
 //! A call checked before the body that marks its function took the argument's type as it is: in a
 //! program whose calls through `any` throw, the program is checked again, knowing the marks
 //! (`FnTypeSeeds::wrappers`). A program without such a call is checked once.
+//!
+//! A type that takes the errors may not fit where the program puts the value (`const fs = [inc];
+//! fs.push(limited(inc))`: no written type is there to take them). Such a call gives the argument's
+//! type as it is in the next check ([`Ctx::without_wrappers`]), so that only its errors are missed,
+//! not those of every call through `any` (`Ctx::without_any_calls`).
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::Span;
@@ -26,6 +31,18 @@ use crate::types;
 /// What stands for the parameter of a function that isn't known: a call through a value.
 const ANY_FUNCTION: Span = Span::DUMMY;
 
+/// How many parts of a type are looked at for one that a wrapper's errors were added to.
+const MOST_PARTS: usize = 64;
+
+/// The calls that give the argument's type as it is, by their spans.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct WrapsOff {
+    pub(crate) calls: FxHashSet<Span>,
+    pub(crate) all: bool,
+    /// The errors stayed without any: they aren't the wrappers', which are given back again.
+    pub(crate) given_up: bool,
+}
+
 /// What one check finds of the functions that may give back a wrapper, each parameter by its
 /// name's span. The marks themselves are in `FnSites::found`.
 #[derive(Clone, Default)]
@@ -36,6 +53,10 @@ pub(crate) struct Wraps {
     pub(crate) passes: FxHashMap<Span, Vec<Span>>,
     /// By function, what its body added: a parameter it marks, and the one that is so because of.
     pub(crate) by: FxHashMap<DefId, Vec<(Span, Option<Span>)>>,
+    /// The calls whose result took the errors of a wrapper, and the type that has them.
+    pub(crate) widened: Vec<(Span, TyId)>,
+    /// Those of them a value of which didn't fit where it goes.
+    pub(crate) refused: FxHashSet<Span>,
 }
 
 impl Ctx<'_> {
@@ -98,6 +119,54 @@ impl Ctx<'_> {
         if late && !self.fn_sites.is_last() && self.any_calls_now() {
             self.fn_sites.grew = true;
         }
+    }
+
+    /// A value of type `found` doesn't fit where it goes.
+    pub(crate) fn note_wrapper_refused(&mut self, found: TyId) {
+        if self.fn_sites.wraps.widened.is_empty() {
+            return;
+        }
+        let mut parts = vec![found];
+        let mut seen = 0;
+        while seen < parts.len().min(MOST_PARTS) {
+            for t in types::children(self.ty.kind(parts[seen])) {
+                if !parts.contains(&t) {
+                    parts.push(t);
+                }
+            }
+            seen += 1;
+        }
+        let wraps = &mut self.fn_sites.wraps;
+        let of = wraps.widened.iter().filter(|(_, t)| parts.contains(t));
+        wraps.refused.extend(of.map(|w| w.0));
+    }
+
+    /// The seeds to check the program with again when this check has errors and some calls took
+    /// the errors of a wrapper: without those a value of which didn't fit, then without any, then
+    /// with them again (module docs).
+    pub(in crate::throws) fn without_wrappers(&self) -> Option<super::super::FnTypeSeeds> {
+        let sites = &self.fn_sites;
+        let was = &sites.seeds.wrappers_off;
+        if was.given_up {
+            return None;
+        }
+        let mut off = was.clone();
+        off.calls.extend(sites.wraps.refused.iter().copied());
+        if !sites.wraps.widened.is_empty() {
+            off.all = off.calls.len() == was.calls.len();
+        } else if off.all || !off.calls.is_empty() {
+            off = WrapsOff {
+                given_up: true,
+                ..Default::default()
+            };
+        } else {
+            return None;
+        }
+        crate::timings::mark("mark: any_calls started over without some wrappers");
+        Some(super::super::FnTypeSeeds::with_wrappers_off(
+            &sites.seeds,
+            off,
+        ))
     }
 
     /// What the body of `def` tells of the wrappers given back, to compare it before and after an

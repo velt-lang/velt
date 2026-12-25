@@ -16,6 +16,7 @@
 
 mod call_sites;
 mod codec;
+mod field_sites;
 mod portable;
 mod rename;
 mod rounds;
@@ -78,6 +79,8 @@ pub(crate) struct FnTypeSeeds {
     /// The parameters (by name span) whose function may give back a wrapper as the type of what it
     /// is given for them, as the types of the previous checks have it (`throws::wrappers::found`).
     pub(crate) wrappers: FxHashSet<Span>,
+    /// The calls that give a wrapper back without its errors (`Ctx::without_wrappers`).
+    pub(crate) wrappers_off: super::WrapsOff,
     /// By units, std's functions with a `catch` whose `try` throws more than std's unit found, as
     /// the previous check inferred it for the program: checked again (`crate::units::glue`).
     pub(crate) std_catches: FxHashSet<DefId>,
@@ -558,45 +561,6 @@ impl Ctx<'_> {
         });
         self.record_fn_site(span, module, s);
         self.ty.inferred_fns.insert(s);
-        s
-    }
-
-    /// The type of a field at `span` in module `module` without a written type, whose initializer is
-    /// of type `t`. A function type that throws already [`Ctx::untyped_let_site`] keeps as it is. The
-    /// initializer was checked before anything was known of calls through `any`: in a
-    /// program where they throw the type is a site, which takes their `any` too (`readonly get =
-    /// retry(load)`, where `retry` gives back a wrapper of `load`, #6841).
-    pub(crate) fn untyped_field_site(&mut self, t: TyId, span: Span, module: usize) -> TyId {
-        let s = self.untyped_let_site(t, span, module);
-        let TyKind::FnPtr {
-            params,
-            ret,
-            throws,
-            rest,
-        } = self.ty.kind(s).clone()
-        else {
-            return s;
-        };
-        if !self.any_calls_flagged() {
-            return s;
-        }
-        let taken = self.site_error(span, module);
-        let rejects = self.rejection_error(ret);
-        let own = rejects.unwrap_or(throws);
-        let all = self.join_errors(Some(own), taken).unwrap_or(own);
-        // A wrapper of a function returning a promise may throw its error when called, too.
-        let at_call = taken.filter(|&e| rejects.is_none() || self.any_type() == Some(e));
-        let ret = match rejects {
-            Some(_) => self.with_rejection_error(ret, all),
-            None => ret,
-        };
-        let s = self.ty.intern(TyKind::FnPtr {
-            params,
-            ret,
-            throws: at_call.map_or(throws, |_| all),
-            rest,
-        });
-        self.record_fn_site(span, module, s);
         s
     }
 

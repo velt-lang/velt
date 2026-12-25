@@ -2,7 +2,7 @@
 //! variant, so a new one fails to build.
 
 use super::*;
-use crate::throws::Wraps;
+use crate::throws::{Wraps, WrapsOff};
 
 crate::units::codec::structs! {
     FnSites {
@@ -21,13 +21,16 @@ crate::units::codec::structs! {
     }
     FnTypeSeeds {
         sites, hints, slots, part_slots, no_vars, proxy_sites, exact, closure_targets, methods,
-        any_calls_throw, any_sorts, wrappers, std_catches, base_reported, any_calls_off, any_calls_off_in,
+        any_calls_throw, any_sorts, wrappers, wrappers_off, std_catches, base_reported, any_calls_off, any_calls_off_in,
         any_calls_only, any_calls_from, any_calls_tried, proxy_fields_off,
         proxy_fields_off_in, no_early, any_loose, any_loose_off, tdz_stops, any_generators, any_rejects, origins,
         program_from,
     }
     Wraps {
-        asked, passes, by,
+        asked, passes, by, widened, refused,
+    }
+    WrapsOff {
+        calls, all, given_up,
     }
     AnyNow {
         live, dead, held, tried, flagged, deciding, unclear,
