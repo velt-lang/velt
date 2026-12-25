@@ -532,12 +532,18 @@ pub(crate) fn check(cx: &mut Ctx, recorded: crate::ownership::WeakCrossings) {
     }
     // The interfaces and classes whose values may hold a weak collection, and a class that
     // makes each one.
+    // `Error` says nothing of what an error holds where every one is an `Error`: what crosses is
+    // looked at when it does.
+    let unsaid = match crate::throws::common::common().rules {
+        true => cx.prelude_adt("Error"),
+        false => None,
+    };
     let mut hiding: FxHashSet<DefId> = FxHashSet::default();
     let mut why: FxHashMap<DefId, TyId> = FxHashMap::default();
     loop {
         let mut grew = false;
         for &(d, t) in &sources {
-            if !hiding.contains(&d) && cx.holds_weak_with(t, &hiding) {
+            if Some(d) != unsaid && !hiding.contains(&d) && cx.holds_weak_with(t, &hiding) {
                 hiding.insert(d);
                 why.insert(d, t);
                 grew = true;

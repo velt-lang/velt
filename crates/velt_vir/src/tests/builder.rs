@@ -558,6 +558,7 @@ impl PB {
             dyn_members: None,
             generator_throw: false,
             nothing_slots: false,
+            named_errors: Default::default(),
             any_calls_throw: false,
             refusals_caught: false,
             proxy_field_errors: false,

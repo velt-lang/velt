@@ -263,9 +263,10 @@ export function anyObjectTag(v: any): string {
 }
 
 /** `Object.prototype.toString.call(v)` of an `any` holding an instance of class `name`, whose tag Velt doesn't know. */
-export function anyTagUnsupported(name: string): string {
-  panic(
-    `TypeError: \`Object.prototype.toString.call\` of a ${name} through \`any\` is not supported yet (#924)`,
+export function anyTagUnsupported(name: string): string throws TypeError {
+  // Thrown, not a panic: the text of a thrown object is asked for where none may be (thrown.velt).
+  throw new TypeError(
+    `\`Object.prototype.toString.call\` of a ${name} through \`any\` is not supported yet (#924)`,
   );
 }
 

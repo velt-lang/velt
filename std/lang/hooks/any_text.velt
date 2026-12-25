@@ -126,7 +126,7 @@ export function anyText(v: any, at: string): string {
   if (t === "function") {
     if (at == "") {
       // The text of a thrown value (thrown.velt), which reports no call site.
-      return "[Function]";
+      return "a function";
     }
     // JavaScript writes the function's source text, which a compiled function doesn't keep.
     panic(

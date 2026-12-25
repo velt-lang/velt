@@ -95,7 +95,6 @@ table! {
     lang_hooks => "lang/hooks",
     lang_hooks_adapt => "lang/hooks/adapt",
     lang_hooks_any_array_methods => "lang/hooks/any_array_methods",
-    lang_hooks_any_generator_plain => "lang/hooks/any_generator_plain",
     lang_hooks_any_elements => "lang/hooks/any_elements",
     lang_hooks_any_generator_view => "lang/hooks/any_generator_view",
     lang_hooks_any_generators => "lang/hooks/any_generators",

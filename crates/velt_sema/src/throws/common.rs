@@ -302,27 +302,29 @@ impl Ctx<'_> {
     }
 
     fn certain_of(&mut self, srcs: &[ThrowSrc], seen: &mut FxHashSet<DefId>) -> Option<TyId> {
-        let common = self.common_error();
+        let (common, never) = (self.common_error(), self.ty.never);
         let mut certain = None;
         for s in srcs {
             let t = match s {
                 ThrowSrc::Direct(t, _) => Some(*t).filter(|t| Some(*t) != common),
+                // A `throw new Error(...)` (`own_clauses::mark`).
+                ThrowSrc::Through(t, _) if *t == never => common,
                 ThrowSrc::Call(g, targs, _) => {
                     let said = self.try_fn(*g).and_then(|f| f.declared_throws);
-                    // A closure's was opened with its type: its body says.
+                    // One opened with its type or its promise's: its body says.
                     let opened = |t: &DeclaredThrows| t.written.is_none() && t.ty == common;
-                    let t = match said.filter(|t| !t.from_body && !(common.is_some() && opened(t)))
-                    {
-                        Some(t) => t.written.or(t.ty).filter(|t| Some(*t) != common),
+                    let said = said.filter(|t| !t.from_body && !(common.is_some() && opened(t)));
+                    let t = match said {
+                        Some(t) => t.written.or(t.ty),
                         None if self.try_fn(*g).is_some() && seen.insert(*g) => {
                             let own = self.fn_info(*g).throw_srcs.clone();
                             self.certain_of(&own, seen)
                         }
                         None => None,
                     };
-                    // Its type arguments may be the common type.
-                    let t = t.map(|t| self.subst(t, targs));
-                    t.filter(|t| Some(*t) != common)
+                    // A type argument may be the common type, which says nothing.
+                    let given = t.map(|t| self.subst(t, targs));
+                    given.filter(|g| Some(*g) == t || Some(*g) != common)
                 }
                 ThrowSrc::Defaults(c, args, at) if seen.insert(*c) => {
                     let own = super::defaults_srcs(self, *c, args, *at);
@@ -347,9 +349,35 @@ impl Ctx<'_> {
         };
         f.throw_srcs.iter().any(|s| match s {
             ThrowSrc::Direct(t, _) => !self.no_errors(*t),
+            ThrowSrc::Through(t, _) => *t == self.ty.never,
             ThrowSrc::Call(g, ..) => self.says_error(*g, seen),
             _ => false,
         })
+    }
+
+    /// `hir::Program::named_errors`.
+    pub(crate) fn hook_errors(&mut self) -> std::collections::HashMap<DefId, TyId> {
+        if !common().types || self.lazy.on {
+            return Default::default();
+        }
+        let hooks: FxHashSet<String> = (velt_common::std_hooks::HOOKS.iter())
+            .map(|h| h.qualified())
+            .collect();
+        let fns: Vec<DefId> = (0..self.info.len() as u32)
+            .map(DefId)
+            .filter(|d| self.try_fn(*d).is_some_and(|f| hooks.contains(&f.name)))
+            .collect();
+        (fns.into_iter())
+            .filter_map(|d| {
+                // What its clause says, as a caller by name reads it.
+                let said = self.fn_info(d).declared_throws.filter(|t| !t.from_body);
+                let t = match said.and_then(|t| t.written) {
+                    Some(t) => Some(t),
+                    None => self.certain_error(d),
+                };
+                Some((d, self.canon_error(t)?))
+            })
+            .collect()
     }
 
     /// With `types`: does one of `srcs` call a function value whose body isn't known there, itself or
@@ -358,9 +386,8 @@ impl Ctx<'_> {
         srcs.iter().any(|s| {
             let of = match s {
                 ThrowSrc::Direct(t, _) => return self.common_error() == Some(*t),
-                ThrowSrc::AnyCall(_) | ThrowSrc::Indirect(..) | ThrowSrc::Through(..) => {
-                    return true
-                }
+                ThrowSrc::Through(t, _) => return *t != self.ty.never,
+                ThrowSrc::AnyCall(_) | ThrowSrc::Indirect(..) => return true,
                 ThrowSrc::Call(g, ..) => vec![*g],
                 ThrowSrc::Slot { iface, slot, .. } => {
                     let groups = self.throw_groups();

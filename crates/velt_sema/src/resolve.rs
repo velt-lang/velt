@@ -522,7 +522,11 @@ impl Ctx<'_> {
         let args: Vec<TyId> = args.iter().map(|a| self.resolve_type(a, env)).collect();
         if args.len() != arity {
             self.arity_error(name, arity, args.len(), t);
-            return Some(self.ty.error);
+            // `Promise<T, E>` is `Promise<T>` from here on: what uses it is right.
+            return Some(match name == "Promise" && args.len() == 2 {
+                true => self.promise_site(args[0], t.span, env.module),
+                false => self.ty.error,
+            });
         }
         let k = match name {
             "Array" => TyKind::Array(args[0]),
@@ -572,7 +576,13 @@ impl Ctx<'_> {
         if let Some(note) = crate::error_arguments::note(name, args) {
             d = d.with_note(note);
         }
-        self.error(d);
+        // An alias's type is resolved at each use.
+        let told = |x: &velt_common::Diagnostic| {
+            x.message == d.message && x.labels.first().is_some_and(|l| l.span == t.span)
+        };
+        if !self.diags.iter().any(told) {
+            self.error(d);
+        }
     }
 
     /// Does `item` name a type (an alias, class, struct, enum or interface)?

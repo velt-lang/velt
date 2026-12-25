@@ -67,6 +67,10 @@ export function thrownMessage(e: Thrown): string {
  * (no call site: `anyText`).
  */
 function thrownText(value: unknown): string {
+  if (typeof value === "function") {
+    // Its source text isn't kept, and `String` of it would end the program.
+    return "a function";
+  }
   try {
     return anyString(value, "");
   } catch {

@@ -137,6 +137,7 @@ impl FnLower<'_, '_> {
         self.push_scope(super::ScopeKind::Uncaught);
         self.call_code(code, vec![env], vec![Ty::Ptr], ret, throws);
         self.pop_scope();
+        self.terminate(vir::Terminator::Return(super::unit()));
     }
 
     /// `catchUnwindAt(code, arg)`: `velt_eh_try(code, arg)`, the C function at `code` called
