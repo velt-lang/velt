@@ -10,7 +10,10 @@
 //! available (or `VELT_DEV_POLL=1`, e.g. on network file systems that don't deliver them), the
 //! files' stamps and the directories' source file listings are polled every [`POLL`] instead.
 //! A change is reported once the files have been quiet for [`SETTLE`], so an editor's
-//! write-rename-touch sequence triggers one rebuild.
+//! write-rename-touch sequence triggers one rebuild; for a reload into a running program after
+//! [`FIRST`], as its host makes sure of what it read before it acts on it (`swap::settled`).
+//! A file that holds what the last build read of it is no change, whatever its time says
+//! (`contents`).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -20,13 +23,20 @@ use std::time::{Duration, Instant, SystemTime};
 use notify::event::{ModifyKind, RenameMode};
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher as _};
 
+mod contents;
 mod snapshot;
+pub use contents::contents_hash;
 pub use snapshot::Snapshot;
+
+use super::handover::ReadFile;
 
 /// Interval between checks.
 pub const POLL: Duration = Duration::from_millis(10);
 /// Quiet time after the last change before it is reported.
 pub const SETTLE: Duration = Duration::from_millis(30);
+/// Quiet time before a change is reported for a reload: an editor's truncate and write, or its
+/// rename, are over by then nearly always.
+pub const FIRST: Duration = Duration::from_millis(2);
 /// Set to `1` to poll instead of using the operating system's change notifications.
 pub const POLL_ENV: &str = "VELT_DEV_POLL";
 
@@ -49,6 +59,12 @@ pub struct Watcher {
     /// the snapshot doesn't cover is compared from the stamp it has when first watched, never
     /// counted as saved during the build because it is recent.
     written_once: Vec<PathBuf>,
+    /// What the last build read of the watched files, by hash, where known.
+    contents: HashMap<PathBuf, u64>,
+    /// The quiet time before a change is reported: [`SETTLE`] or [`FIRST`].
+    settle: Duration,
+    /// The watched files seen to change since the last build.
+    changed: BTreeSet<PathBuf>,
     /// When a change was first seen and not yet reported.
     dirty_since: Option<Instant>,
     /// Last time any file changed (for the settle delay).
@@ -59,6 +75,8 @@ pub struct Watcher {
 struct Notifier {
     watcher: RecommendedWatcher,
     events: Receiver<notify::Result<Event>>,
+    /// Taken from `events` by [`Watcher::wait`].
+    waiting: Vec<notify::Result<Event>>,
     watched: BTreeSet<PathBuf>,
 }
 
@@ -128,6 +146,9 @@ impl Watcher {
             notifier,
             aliases: HashMap::new(),
             written_once: Vec::new(),
+            contents: HashMap::new(),
+            settle: SETTLE,
+            changed: BTreeSet::new(),
             dirty_since: None,
             last_change: None,
         }
@@ -156,8 +177,9 @@ impl Watcher {
 
     /// Watch exactly `paths` from now on, as read by a build that started at `snap`: a file
     /// saved since (during the build) counts as changed right away.
-    pub fn set(&mut self, paths: impl IntoIterator<Item = PathBuf>, snap: &Snapshot) {
+    pub fn set(&mut self, paths: impl IntoIterator<Item = impl Into<ReadFile>>, snap: &Snapshot) {
         self.files.clear();
+        self.contents.clear();
         self.dirs.clear();
         self.appeared.clear();
         self.dirty_since = None;
@@ -167,9 +189,14 @@ impl Watcher {
 
     /// Also watch `paths`, as read by a build that started at `snap` (after a failed build:
     /// the files it read may differ from the last good build's, e.g. a newly added import).
-    pub fn add(&mut self, paths: impl IntoIterator<Item = PathBuf>, snap: &Snapshot) {
+    pub fn add(&mut self, paths: impl IntoIterator<Item = impl Into<ReadFile>>, snap: &Snapshot) {
+        self.changed.clear();
         let mut newer = false;
-        for p in paths {
+        for file in paths {
+            let ReadFile { path: p, contents } = file.into();
+            if let Some(hash) = contents {
+                self.contents.insert(p.clone(), hash);
+            }
             if self.files.contains_key(&p) {
                 continue;
             }
@@ -179,7 +206,11 @@ impl Watcher {
                 // may mean saved during the build, unless it is written only once.
                 None => {
                     let s = stamp(&p);
-                    newer |= !self.is_written_once(&p) && snap.maybe_saved_since(s);
+                    let recent = !self.is_written_once(&p) && snap.maybe_saved_since(s);
+                    if recent && !self.as_read(&p, s) {
+                        self.changed.insert(p.clone());
+                        newer = true;
+                    }
                     s
                 }
             };
@@ -218,7 +249,11 @@ impl Watcher {
                 let exempt = self.is_written_once(dir);
                 let known = snap.listing(dir).unwrap_or_else(|| {
                     let now = sources_in(dir);
-                    newer |= !exempt && now.iter().any(|f| snap.maybe_saved_since(stamp(f)));
+                    newer |= !exempt
+                        && (now.iter()).any(|f| {
+                            let s = stamp(f);
+                            snap.maybe_saved_since(s) && !self.as_read(f, s)
+                        });
                     now
                 });
                 self.dirs.insert(dir.clone(), known);
@@ -242,7 +277,7 @@ impl Watcher {
 
     /// Check once; `Some(first change time)` when changes have settled.
     pub fn poll(&mut self) -> Option<Instant> {
-        let changed = match self.notifier.as_ref().map(Notifier::changed_paths) {
+        let changed = match self.notifier.as_mut().map(Notifier::changed_paths) {
             Some(Ok(paths)) => self.check_paths(paths),
             Some(Err(())) => {
                 // Notifications failed (e.g. too many watches): poll from now on.
@@ -257,12 +292,38 @@ impl Watcher {
             self.last_change = Some(now);
         }
         match (self.dirty_since, self.last_change) {
-            (Some(first), Some(last)) if now.duration_since(last) >= SETTLE => {
+            (Some(first), Some(last)) if now.duration_since(last) >= self.settle => {
                 self.dirty_since = None;
                 Some(first)
             }
             _ => None,
         }
+    }
+
+    /// Whether the watched file `path`, last seen with stamp `old`, changed since.
+    fn look(&mut self, path: &Path, old: Option<Stamp>) -> bool {
+        let new = stamp(path);
+        if new == old {
+            return false;
+        }
+        self.files.insert(path.to_path_buf(), new);
+        if self.as_read(path, new) {
+            self.changed.remove(path);
+            return false;
+        }
+        self.changed.insert(path.to_path_buf());
+        true
+    }
+
+    /// How long a change must have been quiet before it is reported: [`FIRST`] with `at_once`,
+    /// else [`SETTLE`].
+    pub fn report_at_once(&mut self, at_once: bool) {
+        self.settle = if at_once { FIRST } else { SETTLE };
+    }
+
+    /// The watched files seen to change since the last build.
+    pub fn changed(&self) -> Vec<PathBuf> {
+        self.changed.iter().cloned().collect()
     }
 
     /// Notifications: whether any of `paths` is a watched file whose stamp changed, or a new
@@ -272,12 +333,8 @@ impl Watcher {
         let mut changed = false;
         for (seen, path) in paths {
             let path = self.key(path);
-            if let Some(old) = self.files.get_mut(&path) {
-                let new = stamp(&path);
-                if new != *old {
-                    *old = new;
-                    changed = true;
-                }
+            if let Some(&old) = self.files.get(&path) {
+                changed |= self.look(&path, old);
                 continue;
             }
             if !is_source(&path) {
@@ -325,12 +382,9 @@ impl Watcher {
         for (path, last) in self.appeared.iter_mut() {
             *last = stamp(path);
         }
-        for (path, old) in self.files.iter_mut() {
-            let new = stamp(path);
-            if new != *old {
-                *old = new;
-                changed = true;
-            }
+        let files: Vec<_> = self.files.iter().map(|(p, s)| (p.clone(), *s)).collect();
+        for (path, old) in files {
+            changed |= self.look(&path, old);
         }
         // A watched file that appears was counted above (notifications don't list it).
         let files = &self.files;
@@ -356,6 +410,7 @@ impl Notifier {
         Some(Notifier {
             watcher,
             events,
+            waiting: vec![],
             watched: BTreeSet::new(),
         })
     }
@@ -378,9 +433,9 @@ impl Notifier {
     /// The paths reported since the last call, in order, with what happened to them (reads
     /// are not changes); `Err` when the notifier reported an error and can no longer be
     /// trusted.
-    fn changed_paths(&self) -> Result<Vec<(Seen, PathBuf)>, ()> {
+    fn changed_paths(&mut self) -> Result<Vec<(Seen, PathBuf)>, ()> {
         let mut paths = vec![];
-        for event in self.events.try_iter() {
+        for event in self.waiting.drain(..).chain(self.events.try_iter()) {
             let event = event.map_err(|_| ())?;
             let seen = match event.kind {
                 EventKind::Access(_) => continue,

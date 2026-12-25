@@ -198,3 +198,65 @@ fn first_build_from_notifications() {
         first_build(true);
     }
 }
+
+/// What a build read of `path`, holding `text`.
+fn read_as(path: &Path, text: &str) -> ReadFile {
+    ReadFile {
+        path: path.to_path_buf(),
+        contents: Some(contents_hash(text.as_bytes())),
+    }
+}
+
+/// A file that holds what the last build read is no change: not one saved just before
+/// `velt dev` started, nor one saved with the same text.
+fn same_contents(notify: bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().join("main.velt");
+    std::fs::write(&main, "a").unwrap();
+    let mut w = Watcher::new(notify);
+    w.set([read_as(&main, "a")], &w.snapshot());
+    assert!(!wait(&mut w, SETTLE * 3), "saved before the start");
+    assert!(w.changed().is_empty());
+    std::fs::write(&main, "a").unwrap();
+    assert!(!wait(&mut w, SETTLE * 5), "saved with the same text");
+    std::fs::write(&main, "b").unwrap();
+    assert!(reported(&mut w), "another text of the same length");
+    assert_eq!(w.changed(), std::slice::from_ref(&main));
+    // The build read it before its last write.
+    let mut w = Watcher::new(notify);
+    w.set([read_as(&main, "half")], &w.snapshot());
+    assert!(reported(&mut w), "read half-written");
+    assert_eq!(w.changed(), std::slice::from_ref(&main));
+}
+
+#[test]
+fn same_contents_by_polling() {
+    same_contents(false);
+}
+
+#[test]
+fn same_contents_from_notifications() {
+    if Watcher::new(true).notifies() {
+        same_contents(true);
+    }
+}
+
+/// `wait` returns at the notification, not after its limit.
+#[test]
+fn a_notification_ends_the_wait() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().join("main.velt");
+    std::fs::write(&main, "a").unwrap();
+    let mut w = Watcher::new(true);
+    w.set([read_as(&main, "a")], &w.snapshot());
+    w.report_at_once(true);
+    if !w.notifies() {
+        return;
+    }
+    std::fs::write(&main, "b").unwrap();
+    let start = Instant::now();
+    while w.poll().is_none() {
+        w.wait(LOST);
+        assert!(start.elapsed() < LOST, "waited out its limit");
+    }
+}

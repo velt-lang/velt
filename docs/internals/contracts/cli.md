@@ -799,7 +799,8 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   supervisor. It watches every file the build read (std and path dependencies included) plus
   `package.velt`/`velt.lock.json`, and new source files (`.velt`, `.ts`, `.tsx`) in their
   directories (OS file notifications, checked against mtime and length; polling every 10 ms where
-  notifications fail or with `VELT_DEV_POLL=1`; 30 ms settle). The first start prints `velt dev:
+  notifications fail or with `VELT_DEV_POLL=1`; reported after 30 ms of quiet, for a hot swap 2 ms; a file
+  saved with the text the last build read is no change). The first start prints `velt dev:
   started in <n> ms`. On a change it builds the new version while the old one keeps running: a
   failed build prints its diagnostics and `velt dev: build failed (the previous version keeps
   running); waiting for changes`; a good one stops the old version (a stop request: SIGTERM on

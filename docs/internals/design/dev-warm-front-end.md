@@ -254,9 +254,6 @@ memory.
   newly reaches ([build-architecture.md](build-architecture.md) describes the unit split). Each
   whole-program pass states what it reads of other definitions, with a test comparing its output
   after an app edit with the cold build's; a pass that cannot state it stays whole-program.
-- **No settle delay.** With content hashes, the host starts the build at the first change
-  notification and restarts it if another write arrives, instead of waiting 30 ms
-  (`watch::SETTLE`) every time.
 - **Verify mode.** `VELT_DEV_VERIFY=1` also runs the cold front end on every reload and compares
   the swapped functions' VIR fingerprints and the diagnostics; the reload tests run in this mode
   in CI.

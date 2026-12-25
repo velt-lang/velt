@@ -1058,12 +1058,14 @@ The supervisor kills a program that has not exited 1.5 s after the stop request.
 
 ### 13.3 Build report (JIT host)
 One more request on the same dev channel, sent by `velt dev --host` (not by programs): `built ok\n`
-or `built failed\n`, then one line per source file the build read, then an empty line. After `ok`
+or `built failed\n`, then one line per source file the build read (the hash of the text it read, or `-`
+where it isn't known, a tab, the path), then an empty line. After `ok`
 the host blocks until the supervisor answers `go\n` (sent once the previous version has stopped),
 then runs the program.
 
 **Reload channel** (hot swap, [hot-reload.md](../design/hot-reload.md)): after `go` the host keeps
-that connection open. For each later version the supervisor writes `reload\n`; the host
+that connection open. For each later version the supervisor writes `reload\n`, one line
+per file it saw change and an empty line; the host
 builds the current sources while the program runs and answers `swapped <n>\n` (n functions
 swapped into the running program), `restart <reason>\n` (the program must restart to run the
 new version; nothing was changed) or `failed\n` (the build failed; the host printed the

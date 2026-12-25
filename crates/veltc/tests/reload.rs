@@ -237,6 +237,34 @@ fn a_body_edit_reloads_warm_when_turned_on() {
     assert!(log.contains("sema (warm)"), "no warm reload:\n{log}");
 }
 
+/// Files saved just before the start, as the first build read them, are no change: the first
+/// reload is the first edit's (a large program's edit waited for a reload that changed nothing).
+#[test]
+fn a_start_is_followed_by_no_reload_of_its_own() {
+    let dir = TestDir::new();
+    let case = root().join("tests/reload/hello_server/1");
+    apply(&case, dir.path());
+    let main = std::fs::read_to_string(case.join("main.velt")).unwrap();
+    // Beside the program, where nothing is watched before the first build has read it.
+    let lib = dir.path().join("lib");
+    std::fs::create_dir(&lib).unwrap();
+    save(&lib.join("word.velt"), "export const word = \"v1\";\n");
+    let main = main.replace("\"v1\"", "word + \"\"");
+    let main = format!("import {{ word }} from \"./lib/word\";\n{main}");
+    save(&dir.path().join("main.velt"), &main);
+    let dev = Dev::start(dir.path(), &["-v"]);
+    let ok = |r: Result<Instant, String>| r.unwrap_or_else(|e| panic!("{e}"));
+    ok(dev.wait_stderr(Mark::default(), "velt dev: started"));
+    save(&dir.path().join("main.velt"), main.replace("\"\"", "\"!\""));
+    ok(dev.wait_stderr(Mark::default(), "velt dev: hot-swapped"));
+    let log = dev.stderr_since(Mark::default());
+    let changed: Vec<_> = (log.iter())
+        .filter(|l| l.contains("velt dev: changed: ") || l.contains("no change to the program"))
+        .collect();
+    assert_eq!(changed.len(), 1, "{log:?}");
+    assert!(changed[0].ends_with("main.velt"), "{log:?}");
+}
+
 impl Run<'_> {
     fn check(&mut self, mark: Mark, e: &Expect) -> Result<(), String> {
         match e {

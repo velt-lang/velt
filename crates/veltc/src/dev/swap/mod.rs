@@ -4,6 +4,7 @@
 //! the new code through the trampolines (an HTTP server's next request runs the new handler);
 //! a future in flight finishes on the code of the version that started it.
 
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
@@ -39,7 +40,7 @@ pub fn serve_reloads(
     let spawned = std::thread::Builder::new()
         .name("velt-dev-reload".into())
         .spawn(move || {
-            while wait_reload(&channel).is_ok() {
+            while let Ok(changed) = wait_reload(&channel) {
                 step(Step::Started);
                 match crash.as_deref() {
                     Some("segv") => FAULT_IN_SWAP.store(true, Ordering::Relaxed),
@@ -50,10 +51,12 @@ pub fn serve_reloads(
                     // Native libraries are never swapped (or unloaded): start over.
                     Reloaded::Restart {
                         reason: "a native library changed".into(),
-                        files: source_files(opts.packages.as_ref()),
+                        files: (source_files(opts.packages.as_ref()).into_iter())
+                            .map(Into::into)
+                            .collect(),
                     }
                 } else {
-                    reload(&mut session, &opts, flags, &mut carried)
+                    reload(&mut session, &opts, flags, &mut carried, &changed)
                 };
                 step(Step::Done);
                 if reply_reload(&channel, &reply).is_err() {
@@ -152,25 +155,48 @@ pub fn kept_report(kept: &velt_sema::KeptCheck) -> String {
 
 /// Build the current sources and take them into the running program if possible.
 /// `carried`: what the running version leaves; a version that represents a value of the running
-/// one differently restarts.
+/// one differently restarts. `changed`: the files seen to change, if known. Sources that were still
+/// being written are built again (`settled`).
 fn reload(
     session: &mut DevSession,
     opts: &BuildOptions,
     flags: Report,
     carried: &mut Carried,
+    changed: &[PathBuf],
 ) -> Reloaded {
     let load = |sess: &Session| super::native::load_c_libraries(opts, &sess.c_libs);
-    reload_with(session, opts, flags, carried, load)
+    if flags.verbose && !changed.is_empty() {
+        let names: Vec<_> = changed.iter().map(|p| p.display().to_string()).collect();
+        crate::style::line(format_args!("velt dev: changed: {}", names.join(", ")));
+    }
+    for again in 0.. {
+        // Files that change all the time are taken as they are in the end.
+        let last = again == ATTEMPTS;
+        if let Some(done) = attempt(session, opts, flags, carried, (changed, last), load) {
+            return done;
+        }
+        if flags.verbose {
+            crate::style::line(format_args!("velt dev: the files changed meanwhile: again"));
+        }
+    }
+    unreachable!("ICE: the last attempt is always taken")
 }
 
-/// [`reload`], with `load` taking in what the new version needs after it built (its C libraries).
-fn reload_with(
+/// How often a reload is built again because its sources changed meanwhile.
+const ATTEMPTS: usize = 10;
+
+/// [`reload`] once, with `load` taking in what the new version needs after it built (its C
+/// libraries). `None`: it read files that were still being written, and the running program was not
+/// touched; never with `last` (the files seen to change, and whether to take them as they are).
+fn attempt(
     session: &mut DevSession,
     opts: &BuildOptions,
     flags: Report,
     carried: &mut Carried,
+    (edited, last): (&[PathBuf], bool),
     load: impl FnOnce(&Session) -> Result<(), String>,
-) -> Reloaded {
+) -> Option<Reloaded> {
+    let began = std::time::SystemTime::now();
     let verbose = flags.verbose;
     let mut sess = Session::new();
     sess.show_details = flags.details;
@@ -279,9 +305,14 @@ fn reload_with(
         carried.own = Some(own);
         carried.interfaces = interfaces;
     }
-    let mut files: Vec<_> = sess.sm.files().map(|(_, f)| f.path.clone()).collect();
-    files.extend(source_files(opts.packages.as_ref()));
-    files.extend(crate::driver::prebuilt_library_files());
+    let mut files = super::read_files(&sess);
+    let named = source_files(opts.packages.as_ref()).into_iter();
+    files.extend(named.map(Into::into));
+    files.extend(
+        crate::driver::prebuilt_library_files()
+            .into_iter()
+            .map(Into::into),
+    );
     let program = program.and_then(|p| {
         step(Step::Loading);
         load(&sess).map_err(crate::driver::BuildError::Failed)?;
@@ -291,15 +322,24 @@ fn reload_with(
         Ok(program) => program,
         Err(err) => {
             carried.seed = Some(running);
+            if !last && settled::unsettled(&sess, began) {
+                return None;
+            }
             report(&sess, verbose);
             failure_code(&err);
-            return Reloaded::Failed { files };
+            return Some(Reloaded::Failed { files });
         }
     };
-    carried.seed = next;
+    let again =
+        || settled::torn(&sess, edited) || (changed.is_some() && settled::unsettled(&sess, began));
+    if !last && again() {
+        carried.seed = Some(running);
+        return None;
+    }
     if let Some(reason) = changed {
+        carried.seed = next;
         report(&sess, verbose);
-        return Reloaded::Restart { reason, files };
+        return Some(Reloaded::Restart { reason, files });
     }
     step(Step::Swapping);
     if FAULT_IN_SWAP.load(Ordering::Relaxed) {
@@ -314,6 +354,13 @@ fn reload_with(
         Some(changed) => session.reload_changed(&program, &changed, &mut steps),
         None => session.reload_timed(&program, &mut steps),
     };
+    // A restart is decided before anything of the running version is touched.
+    let restarts = matches!(outcome, Ok(Reload::Restart(_)));
+    if restarts && !last && settled::unsettled(&sess, began) {
+        carried.seed = Some(running);
+        return None;
+    }
+    carried.seed = next;
     // The hook library's calls out reach the swapped-in version (`calls_out.rs`).
     crate::dev::calls_out::reloaded(session, &outcome);
     // The version taken in is what the next splice changes.
@@ -323,15 +370,29 @@ fn reload_with(
     sess.timings.push(("jit", start.elapsed()));
     sess.record_details("jit", &steps);
     report(&sess, verbose);
-    match outcome {
+    Some(match outcome {
         Ok(Reload::Swapped { functions }) => Reloaded::Swapped { functions, files },
         Ok(Reload::Restart(reason)) => Reloaded::Restart { reason, files },
         Err(e) => Reloaded::Restart {
             reason: format!("code generation failed: {e}"),
             files,
         },
-    }
+    })
 }
+
+/// For tests: [`attempt`] of sources that nobody writes meanwhile.
+#[cfg(test)]
+fn reload_with(
+    session: &mut DevSession,
+    opts: &BuildOptions,
+    flags: Report,
+    carried: &mut Carried,
+    load: impl FnOnce(&Session) -> Result<(), String>,
+) -> Reloaded {
+    attempt(session, opts, flags, carried, (&[], false), load).expect("the sources are written")
+}
+
+mod settled;
 
 #[cfg(test)]
 mod std_use_tests;

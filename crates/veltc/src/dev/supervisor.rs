@@ -28,7 +28,7 @@ use crate::commands::{build_options, failure_code, report};
 use crate::driver::{self, Artifact, BuildError, OutputPaths, Session};
 
 use crate::dev::handover::reload::{request_reload, Reloaded};
-use crate::dev::handover::Stream;
+use crate::dev::handover::{ReadFile, Stream};
 
 use super::child::{Launch, Running};
 use super::host::QUIET_ENV;
@@ -115,16 +115,16 @@ enum Wake {
 /// How one rebuild ended.
 enum Outcome {
     /// The new version runs; the build read these files.
-    Replaced(Vec<PathBuf>),
+    Replaced(Vec<ReadFile>),
     /// The running host swapped in this many changed functions; the build read these files.
-    Swapped(usize, Vec<PathBuf>),
+    Swapped(usize, Vec<ReadFile>),
     /// The running host could not take the new version (the reason), so it was restarted.
-    Restarted(String, Vec<PathBuf>),
+    Restarted(String, Vec<ReadFile>),
     /// The running host died (or stopped answering) during the reload, which it should never
     /// do (what happened); a new one runs the new version.
-    Recovered(String, Vec<PathBuf>),
+    Recovered(String, Vec<ReadFile>),
     /// The build failed; it read these files.
-    Failed(Vec<PathBuf>),
+    Failed(Vec<ReadFile>),
 }
 
 impl Supervisor {
@@ -195,6 +195,7 @@ impl Supervisor {
         };
         self.manifest_seen = manifest_stamps;
         let manifest = manifest_files(self.args.build.input.as_deref());
+        let manifest: Vec<ReadFile> = manifest.into_iter().map(ReadFile::from).collect();
         let ms = since.elapsed().as_millis();
         match outcome {
             Outcome::Replaced(files) => {
@@ -266,7 +267,7 @@ impl Supervisor {
             None
         };
         let reply = match &self.channel {
-            Some(channel) => request_reload(channel),
+            Some(channel) => request_reload(channel, &self.watcher.changed()),
             None => return self.rebuild_jit(spare),
         };
         match reply {
@@ -390,7 +391,7 @@ impl Supervisor {
         sess.verbose = self.args.build.verbose;
         let launch = self.build_exe(&mut sess);
         report(&sess, self.args.build.verbose);
-        let files: Vec<PathBuf> = sess.sm.files().map(|(_, f)| f.path.clone()).collect();
+        let files = super::read_files(&sess);
         let launch = match launch {
             Ok(launch) => launch,
             Err((err, output)) => {
@@ -470,7 +471,11 @@ impl Supervisor {
     fn wait_for_change(&mut self) -> Wake {
         let mut restart: Option<(Instant, i32)> = None;
         loop {
-            std::thread::sleep(POLL);
+            // The running host makes sure of what it reads (`swap`); a build that replaces the
+            // program reads files that have settled.
+            let reloads = self.channel.is_some() && self.running.is_some();
+            self.watcher.report_at_once(reloads);
+            self.watcher.wait(POLL);
             self.exit_if_interrupted();
             if let Some(since) = self.watcher.poll() {
                 self.quick_panics = 0;
