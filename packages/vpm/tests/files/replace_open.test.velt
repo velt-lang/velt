@@ -1,0 +1,117 @@
+// Replacing a file that someone has open, which Windows refuses until it is closed.
+
+import { existsSync, readFileSync, renameSync, writeFileSync } from "velt/fs";
+import { IoError } from "velt/io";
+import { platform } from "velt/os";
+import { join } from "velt/path";
+import { exec } from "velt/process/child";
+import { describe, expect, it } from "velt/test";
+import { writeAtomic } from "../../src/files/atomic";
+import { FileHandle } from "../../src/files/file_handle";
+import { retryBusy } from "../../src/files/retry_busy";
+import { tempDir } from "../extract/_archives";
+
+/** The code of the error `f` throws, or "". */
+function code(f: () => void): string {
+  try {
+    f();
+    return "";
+  } catch (e) {
+    return e instanceof IoError ? e.code : "another";
+  }
+}
+
+describe("retryBusy", () => {
+  it("tries again after longer and longer waits, then gives the error", () => {
+    for (const busy of ["EPERM", "EACCES", "EBUSY"]) {
+      const waits: i64[] = [];
+      let tries = 0;
+      const failing = () => {
+        tries++;
+        throw new IoError(busy, "open");
+      };
+      expect(code(() => retryBusy(failing, (ms) => waits.push(ms)))).toBe(busy);
+      expect(tries).toBe(waits.length + 1);
+      expect(waits.every((ms, i) => i == 0 || ms > waits[i - 1])).toBe(true);
+      const total = waits.reduce((sum, ms) => sum + ms, 0);
+      expect(total > 1000 && total < 2000).toBe(true);
+    }
+  });
+
+  it("is done with the first try that succeeds", () => {
+    let tries = 0;
+    retryBusy(
+      () => {
+        tries++;
+        if (tries < 3) {
+          throw new IoError("EBUSY", "open");
+        }
+      },
+      () => {},
+    );
+    expect(tries).toBe(3);
+  });
+
+  it("gives any other error at once", () => {
+    let waited = false;
+    const missing = () => {
+      throw new IoError("ENOENT", "missing");
+    };
+    expect(
+      code(
+        () => retryBusy(missing, () => {
+          waited = true;
+        }),
+      ),
+    ).toBe("ENOENT");
+    expect(waited).toBe(false);
+  });
+
+  it("replaces an open file once it is closed", () => {
+    const dir = tempDir();
+    const [from, to] = [join(dir, "new"), join(dir, "index.json")];
+    writeFileSync(from, "new");
+    writeFileSync(to, "old");
+    const reader = FileHandle.open(to, "read");
+    let waited = false;
+    retryBusy(
+      () => renameSync(from, to),
+      () => {
+        if (!waited) {
+          reader.close();
+        }
+        waited = true;
+      },
+    );
+    if (!waited) {
+      reader.close();
+    }
+    expect(readFileSync(to)).toBe("new");
+    // Only Windows refuses it.
+    expect(waited).toBe(platform() == "win32");
+  });
+});
+
+describe("writeAtomic on Windows", () => {
+  it("waits for another program that reads the file", async () => {
+    if (platform() != "win32") {
+      return;
+    }
+    const dir = tempDir();
+    const [path, open] = [join(dir, "index.json"), join(dir, "open")];
+    writeFileSync(path, "old");
+    const quoted = (p: string): string => `'${p.replaceAll("'", "''")}'`;
+    const reading = exec("powershell", [
+      "-NoProfile",
+      "-Command",
+      `$f = [IO.File]::Open(${quoted(path)}, 'Open', 'Read', 'ReadWrite, Delete'); Set-Content ${quoted(open)} x; Start-Sleep -Milliseconds 300; $f.Close()`,
+    ]);
+    // timing: the reader holds the file for 300 ms from here on, a quarter of what is waited at most.
+    while (!existsSync(open)) {
+      await sleep(10);
+    }
+    writeAtomic(path, "new");
+    expect(readFileSync(path)).toBe("new");
+    expect((await reading).code).toBe(0);
+  });
+});

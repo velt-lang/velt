@@ -1,7 +1,9 @@
 // velt/lang/hooks (internal): what looks at every slot of a tracked set of the cycle collector
 // (cycles_roots.velt): how many objects it holds, whether any, and its end.
 
-import { free, ld } from "./weak_mem";
+import { addressCallWord } from "velt/lang/intrinsics";
+import { RC_WEAK, free, ld, ld64, st64, vat, vlen } from "./weak_mem";
+import { D_GONE } from "./cycles_table";
 import {
   CH_END,
   CH_NEXT,
@@ -90,5 +92,28 @@ export function untrackAll(ts: usize): void {
       return;
     }
     ch = ld(ch + CH_NEXT);
+  }
+}
+
+/**
+ * Pins the garbage `dead` (pairs: object, descriptor) from pair `from` on. The weak references to
+ * all of it are cleared before a dispose runs, so none of them gives one an object back.
+ */
+export function pin(dead: usize, from: usize): void {
+  const n = vlen(dead) / 2;
+  for (let j = from; j < n; j++) {
+    const o = vat(dead, j * 2);
+    st64(o - 8, ld64(o - 8) + 1);
+    clearWeak(o, vat(dead, j * 2 + 1));
+  }
+}
+
+/** Clears the weak references to the garbage `o` with descriptor `d`, if it has any. */
+export function clearWeak(o: usize, d: usize): void {
+  if ((ld64(o - 8) & RC_WEAK) !== 0) {
+    // SAFETY: the object's glue, which every class weak references may refer to has.
+    unsafe {
+      addressCallWord(ld(d + D_GONE), o as u64);
+    }
   }
 }

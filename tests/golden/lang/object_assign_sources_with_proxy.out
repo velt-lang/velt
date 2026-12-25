@@ -1,0 +1,6 @@
+1
+{ id: 1, tag: 'a1' } { id: 2, tag: 'a2', n: 3 }
+{ id: 4, tag: 'a5', n: 7 }
+{ id: 3, tag: 'x', n: 7, more: 'a6' }
+{ first: 'a7', id: 3, tag: 'a8', n: 9 }
+{ id: 3, tag: 'x' } { id: 4, tag: 'y', n: 7 } show 1, show 2, show 5, show 6, show 7, show 8

@@ -98,21 +98,25 @@ async function handOver(p: Pair): Promise<number> {
 }
 
 async function main() {
-  // Still used afterwards: the whole graph is copied, sharing included.
+  // Still used afterwards (through an `any`: a task's change to a value read afterwards is an
+  // error, #2014): the whole graph is copied, sharing included.
   const p = new Pair(new Pt());
+  const pairs: any[] = [p];
   await spawn(check(p));
-  console.log(p.x === p.y, p.x.n);
+  console.log(pairs[0].x === pairs[0].y, pairs[0].x.n);
 
   // Handed over: the pair moves, and the point it reaches twice is copied once.
   const shared = new Pt();
+  const points: any[] = [shared];
   const q = new Pair(shared);
-  console.log(await spawn(handOver(q)), shared.n);
+  console.log(await spawn(handOver(q)), points[0].n);
 
   // Arrays and object types.
   const a = new Pt();
   const bag: Bag = { items: [a, a, new Pt()], first: a };
+  const bags: any[] = [bag];
   await spawn(checkBag(bag));
-  console.log(bag.items.map((p) => p.n));
+  console.log((bags[0] as Bag).items.map((p) => p.n));
 
   // A subclass behind a base-class field.
   const h = new Holder(new Derived(new Pt()));
