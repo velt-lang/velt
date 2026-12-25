@@ -50,8 +50,8 @@ pub(super) fn whole_again(
 }
 
 /// Load the program of a build in `scope`, which becomes the scope of a build by units when every
-/// build goes by units (`all_std::by_units`), and with `VELT_UNITS=auto` and a unit of std on
-/// disk where that pays ([`runs_tasks`]). Only the program's own load tells whether it pays, so
+/// build goes by units (`all_std::by_units`), and a debug build (`all_std::by_default`; every
+/// build with `VELT_UNITS=auto`) with a unit of std on disk where that pays ([`runs_tasks`]). Only the program's own load tells whether it pays, so
 /// such a program is loaded a second time, and one that would lose by the unit pays nothing for
 /// the question.
 ///
@@ -63,7 +63,8 @@ pub(super) fn load(
     opts: &BuildOptions,
     scope: &mut CheckScope,
 ) -> Result<velt_loader::Loaded, BuildError> {
-    if sess.generator_build || !(all_std::by_units() || all_std::auto()) {
+    let where_it_pays = all_std::auto() || all_std::by_default(opts, scope);
+    if sess.generator_build || !(all_std::by_units() || where_it_pays) {
         return super::load_stage(sess, opts, scope);
     }
     if all_std::by_units() {

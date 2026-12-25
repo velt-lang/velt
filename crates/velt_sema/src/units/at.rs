@@ -2,9 +2,9 @@
 //! units says what it did with it.
 //!
 //! With `VELT_UNITS=2` that is `VELT_UNITS_DISK`, and the check says on the standard error when
-//! no unit serves it. With `VELT_UNITS=auto` (`velt check` only) the driver gives the directory
-//! ([`units_auto`]), the build cache's. Such a check is silent, as the program's user asked for
-//! nothing (`VELT_UNITS_SAY` makes it speak).
+//! no unit serves it. In a debug build, and with `VELT_UNITS=auto` also in a check and a release
+//! build, the driver gives the directory ([`units_auto`]), the build cache's. Such a check is
+//! silent, as the program's user asked for nothing (`VELT_UNITS_SAY` makes it speak).
 
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -12,7 +12,7 @@ use std::sync::OnceLock;
 static AUTO: OnceLock<Option<PathBuf>> = OnceLock::new();
 
 /// This process checks by units where `dir` keeps a unit of std that serves the check
-/// (`VELT_UNITS=auto`), and as a whole program otherwise, without a word about it.
+/// (a debug build, `VELT_UNITS=auto`), and as a whole program otherwise, without a word about it.
 pub fn units_auto(dir: Option<PathBuf>) {
     let _ = AUTO.set(dir);
 }

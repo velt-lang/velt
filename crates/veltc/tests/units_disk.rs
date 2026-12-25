@@ -434,7 +434,7 @@ console.log(1);
                 .env("VELT_UNITS", "2")
                 .env("VELT_UNITS_DISK", &disk)
                 .env("VELT_UNITS_MAKE", "1"),
-            false => cmd.env_remove("VELT_UNITS"),
+            false => cmd.env("VELT_UNITS", "off"),
         };
         let said = String::from_utf8_lossy(&cmd.output().unwrap().stderr).into_owned();
         let loaded = said.contains("std's unit loaded from disk");
