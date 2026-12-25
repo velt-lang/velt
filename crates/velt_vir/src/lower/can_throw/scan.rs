@@ -15,8 +15,18 @@ pub(super) struct Scan<'p> {
     /// The named functions made values, and the closures, each with the value's type.
     pub made: Vec<(DefId, Vec<TyId>, TyId)>,
     pub closures: Vec<(DefId, TyId)>,
+    /// Does a `finally` block have a source, or is another generator embedded?
+    finally_throws: bool,
     /// In how many `try` blocks with a `catch` this is.
     caught: u32,
+}
+
+/// Is there a `finally` block in `b`, the body of a generator, that has something that may throw,
+/// or a loop over another generator, whose close may?
+pub(in crate::lower) fn finally_may_throw(p: &Program, b: &Block) -> bool {
+    let mut w = Scan::new(p);
+    w.block(b);
+    w.finally_throws
 }
 
 impl<'p> Scan<'p> {
@@ -27,6 +37,7 @@ impl<'p> Scan<'p> {
             made: vec![],
             closures: vec![],
             caught: 0,
+            finally_throws: false,
         }
     }
 
@@ -105,7 +116,14 @@ impl<'p> Scan<'p> {
                     self.block(b);
                 }
                 if let Some(b) = finally {
+                    // Alone: what is in it may be found in the body already.
+                    let found = std::mem::take(&mut self.found);
+                    let caught = std::mem::take(&mut self.caught);
                     self.block(b);
+                    self.finally_throws |= !self.found.is_empty();
+                    self.caught = caught;
+                    let own = std::mem::replace(&mut self.found, found);
+                    own.into_iter().for_each(|s| self.source(s));
                 }
             }
             S::Break(_) | S::Continue(_) => {}
@@ -179,7 +197,8 @@ impl<'p> Scan<'p> {
             Callee::Intrinsic(I::RecordViewSet | I::RecordViewDelete) => {
                 self.source(Source::Always);
             }
-            Callee::Intrinsic(_) => {
+            Callee::Intrinsic(i) => {
+                self.finally_throws |= matches!(i, I::GeneratorEmbed | I::YieldDelegate);
                 for a in args {
                     self.called(a.ty);
                     self.generator(a.ty);

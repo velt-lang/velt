@@ -98,6 +98,10 @@ impl Alike<'_> {
     }
 }
 
+/// Parameter `n` is `t`: the first type it meets. Where it meets another one too, the two types
+/// aren't one, or differ in what isn't compared; what throws by the parameter is then asked for a
+/// type that may be wrong only where nothing of `made` is `asked`. A parameter that meets none
+/// stays unbound, which [`fill`] makes a type alike to any.
 fn bind(binds: &mut Binds, n: u32, t: TyId) {
     let n = n as usize;
     if n < 64 {

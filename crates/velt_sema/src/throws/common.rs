@@ -173,7 +173,24 @@ impl Ctx<'_> {
         crate::types::collect_params(&self.ty, param, &mut names);
         let given = |s: &[Option<TyId>], n: u32| s.get(n as usize).is_some_and(|t| t.is_some());
         match (names.iter()).any(|&n| !given(slots, n) && given(context, n)) {
-            true => self.ty.without_error_types(expected),
+            true => match self.ty.kind(expected).clone() {
+                // What an arrow's parameters are is given, whatever its result may still be.
+                TyKind::FnPtr {
+                    params,
+                    ret,
+                    throws,
+                    rest,
+                } => {
+                    let ret = self.ty.without_error_types(ret);
+                    self.ty.intern(TyKind::FnPtr {
+                        params,
+                        ret,
+                        throws,
+                        rest,
+                    })
+                }
+                _ => self.ty.without_error_types(expected),
+            },
             false => expected,
         }
     }
@@ -187,6 +204,29 @@ impl Ctx<'_> {
         .chain(self.generator_class())
         .chain(self.async_generator_class())
         .collect()
+    }
+
+    /// With `types`: `d` is called by C, which takes no error. What it may throw through values ends the
+    /// program there; what it certainly throws is reported by the caller of this.
+    pub(crate) fn called_by_c(&mut self, d: crate::hir::DefId, span: crate::Span) {
+        if common().types && self.fn_info(d).declared_throws.is_none() {
+            self.fn_info_mut(d).declared_throws = Some(crate::defs::DeclaredThrows {
+                ty: None,
+                span,
+                from_body: false,
+            });
+        }
+    }
+
+    /// With `sets`: what `d` throws beside what calls through values may (the common type).
+    pub(super) fn certain_error(&mut self, d: crate::hir::DefId) -> Option<TyId> {
+        let common = self.common_error();
+        let mut certain = None;
+        for s in self.fn_info(d).throw_srcs.clone() {
+            let t = super::infer::src_final(self, &s).filter(|&t| Some(t) != common);
+            certain = self.join_errors(certain, t);
+        }
+        certain
     }
 
     /// With `types`: a written clause takes what calls through values throw too, the common type.

@@ -77,7 +77,7 @@ impl super::Cx<'_> {
     /// Error type of a call through interface method `slot` of `iface<args>`: sema's
     /// `InterfaceMethodDef::throws` (in the interface's type params) with the `Dyn`'s args. A
     /// promise slot never throws: its implementations reject the promise instead.
-    fn slot_throws(&mut self, iface: DefId, slot: u32, args: &[TyId]) -> Option<TyId> {
+    pub(super) fn slot_throws(&mut self, iface: DefId, slot: u32, args: &[TyId]) -> Option<TyId> {
         let hir::Def::Interface(idef) = self.hir.def(iface) else {
             ice("interface call on a non-interface")
         };

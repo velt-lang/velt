@@ -5,8 +5,9 @@ use std::rc::Rc;
 use velt_sema::hir::{DefId, TyId, TyKind};
 
 use super::CanThrow;
+use crate::lower::glue::SlotKey;
 use crate::lower::record;
-use crate::lower::Cx;
+use crate::lower::{ice, Cx};
 
 /// `VELT_CAN_THROW=0`: what a type says may be thrown is (to compare both).
 fn off() -> bool {
@@ -78,5 +79,78 @@ impl Cx<'_> {
         record::answer("slot_can_throw", (iface, slot), || {
             self.can_throw().slots.contains(&(iface, slot))
         })
+    }
+
+    /// The code of `d<targs>` goes where callers know only the type `place`, by which it throws
+    /// as `says`. They must agree: a caller that expects a plain result has no place for an error,
+    /// and the function would write over its frame. A wrong answer stops the compiler here, in
+    /// every build.
+    pub(in crate::lower) fn meets(
+        &mut self,
+        d: DefId,
+        targs: &[TyId],
+        says: Option<TyId>,
+        place: &str,
+    ) {
+        let own = self.call_sig(d, targs).1;
+        if own.is_some() != says.is_some() {
+            let (yes, no) = match own {
+                Some(_) => ("throws", "one that doesn't"),
+                None => ("doesn't throw", "one that does"),
+            };
+            ice(format_args!(
+                "`{}` {yes}, and {place} takes it for {no} (can_throw)",
+                self.fn_def(d).name
+            ));
+        }
+    }
+
+    /// [`meets`](Self::meets) of the methods of class `cls`'s table and those they override, whose
+    /// callers ask the method of the class they know.
+    pub(in crate::lower) fn overrides_meet(&mut self, cls: TyId) {
+        let TyKind::Adt(d, _) = self.kind(cls) else {
+            return;
+        };
+        let Some(base) = self.bases_of(cls).first().copied() else {
+            return;
+        };
+        let TyKind::Adt(b, _) = self.kind(base) else {
+            return;
+        };
+        let (own, over) = (&self.adt_def(d).vtable, &self.adt_def(b).vtable);
+        for (&m, &o) in own.iter().zip(over).filter(|(m, o)| m != o) {
+            let targs = self.method_targs(o, base);
+            let says = self.call_sig(o, &targs).1;
+            let targs = self.method_targs(m, cls);
+            self.meets(m, &targs, says, "a class's table");
+        }
+    }
+
+    /// [`meets`](Self::meets) of method `m`, in slot `slot` of the table of implementation `index`
+    /// for `ty`.
+    pub(in crate::lower) fn slot_meets(
+        &mut self,
+        index: u32,
+        slot: u32,
+        m: (DefId, &[TyId]),
+        ty: TyId,
+    ) {
+        let iargs = self.impl_iface_args(index, ty);
+        let iface = self.hir.imp(index).iface;
+        self.entry_meets(&(iface, iargs, slot), m);
+    }
+
+    /// [`meets`](Self::meets) of the code `d<targs>` in a table's slot.
+    pub(in crate::lower) fn entry_meets(&mut self, key: &SlotKey, (d, targs): (DefId, &[TyId])) {
+        let says = self.slot_throws(key.0, key.2, &key.1);
+        self.meets(d, targs, says, "an interface's table");
+    }
+
+    /// [`meets`](Self::meets) of a closure and the function type `ty` it is made with.
+    pub(in crate::lower) fn closure_meets(&mut self, d: DefId, targs: &[TyId], ty: TyId) {
+        if let TyKind::FnPtr { throws, .. } = self.kind(ty) {
+            let says = self.error_ty(Some(throws));
+            self.meets(d, targs, says, "its function type");
+        }
     }
 }

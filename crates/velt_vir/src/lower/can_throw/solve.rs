@@ -72,6 +72,8 @@ impl<'p, 't> Solver<'p, 't> {
             let d = DefId(i as u32);
             match def {
                 Def::Fn(f) => {
+                    #[cfg(debug_assertions)]
+                    super::stored::check(p, self.types, f);
                     let found = self.body(|w| w.block(&f.body.block));
                     if f.is_async || f.is_generator {
                         // Its errors are its promise's or its generator's, whose types say so.
