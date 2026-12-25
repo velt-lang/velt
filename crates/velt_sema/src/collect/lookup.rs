@@ -1,8 +1,9 @@
 //! Method lookup on a struct / class: its own methods, then those of each base class in turn, then
 //! the default methods of the interfaces they implement. A class's method always wins over a
 //! default, and what a base class has over what a class gets anew: `implements` changes no method
-//! the class has already (#7173).
+//! the class has already (#7173). Nor does a default accessor stand in for a field (#7232).
 
+use super::member_halves::field_wins;
 use crate::ctx::Ctx;
 use crate::defs::MethodRef;
 use crate::hir::{DefId, TyId, TyKind};
@@ -94,6 +95,9 @@ pub(crate) fn lookup_method(cx: &mut Ctx, d: DefId, args: &[TyId], name: &str) -
             let Some(def) = im.default else {
                 continue;
             };
+            if cx.adt(d).is_some_and(|a| field_wins(a, im)) {
+                continue;
+            }
             let iface_args = b.args.iter().map(|t| cx.subst(*t, &args)).collect();
             let implementor = cx.ty.intern(TyKind::Adt(d, args.clone()));
             default = Some(Found::Default {

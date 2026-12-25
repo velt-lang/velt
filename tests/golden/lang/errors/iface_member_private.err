@@ -1,0 +1,6 @@
+iface_member_private.velt:36:7: error: `A` does not implement `Go`: `go` is private (TypeScript's TS2420)
+iface_member_private.velt:38:7: error: `B` does not implement `Default`: `go` is private (TypeScript's TS2420)
+iface_member_private.velt:40:7: error: `C` does not implement `Named`: `name` is private (TypeScript's TS2420)
+iface_member_private.velt:42:7: error: `D` does not implement `Label`: `label` is private (TypeScript's TS2420)
+iface_member_private.velt:44:7: error: `E` does not implement `Default`: `go` is private (TypeScript's TS2420)
+iface_member_private.velt:53:7: error: `F` does not implement `Label`: `label` is private (TypeScript's TS2420)

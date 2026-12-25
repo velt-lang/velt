@@ -1,0 +1,33 @@
+// A field of another type than the interface's accessor (#7232).
+interface Label {
+  get label(): string {
+    return "default";
+  }
+}
+
+interface Pair {
+  get value(): string {
+    return "default";
+  }
+  set value(v: string) {}
+}
+
+class A implements Label {
+  label: number = 1;
+}
+
+class B implements Label {
+  label?: string;
+}
+
+class C implements Pair {
+  value: "a" | "b" = "a";
+}
+
+class Taken implements Label {}
+
+class D extends Taken {
+  label: number = 1;
+}
+
+function main() {}
