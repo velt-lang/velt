@@ -503,6 +503,7 @@ impl Glue {
                 (vec![Ptr, Ptr, Ptr, Ptr, Ptr], Bool)
             }
             Glue::AnyItemsFit => (vec![Ptr, Ptr], Bool),
+            Glue::AnyMembersFit => (vec![Ptr, U64], Bool),
             Glue::AnyElements => (vec![Ptr, U64, U64, Ptr], U8),
             Glue::AnyNumberError | Glue::Uncaught => (vec![Ptr], Unit),
             Glue::JsText => (vec![Ptr, Ptr], Unit),
@@ -625,6 +626,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 lw.any_unbox_try_body(&args, ty)
             }
             Glue::AnyItemsFit => lw.items_fit_body(args[0], args[1], ty),
+            Glue::AnyMembersFit => lw.members_fit_body(args[0], args[1], ty),
             Glue::AnyElements => lw.any_elements_body([args[0], args[1], args[2], args[3]], ty),
             Glue::AnyNumbersKept => lw.numbers_kept_body(args[0], ty),
             Glue::JsText => lw.js_text_body(args[0], a(1), ty),
