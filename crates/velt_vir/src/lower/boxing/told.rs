@@ -76,6 +76,7 @@ fields! {
     weak_ref_seeds
     weak_object
     dyn_types
+    fn_held
     dyn_held
     fns_asked
     object_types

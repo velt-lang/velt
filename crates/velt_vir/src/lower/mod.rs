@@ -116,7 +116,9 @@ pub use boxing::CountedSeed;
 pub use keep::{Found, KeptAndMade, KeptFunctions, KeptVersion, MadeFunction, NeverKept, PassEnd};
 pub use kept::{other_types, Delta, KeptLowering, Refused};
 use passes::lower_program_kept;
-pub(crate) use passes::{lower_program, lower_program_cycle_sites, lower_program_seeded};
+pub(crate) use passes::{
+    lower_program, lower_program_cycle_sites, lower_program_seeded, lower_program_started,
+};
 pub use record::RECORDS as RECORDS_ASKED;
 pub use record_text::{AskedProgram, FnAsked};
 mod c_call;
