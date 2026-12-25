@@ -52,6 +52,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::std_hooks::HookSet;
 use velt_sema::hir::{DefId, Nothing, TyId, TyKind};
 
+use super::seed_envs::{env_types, SeedEnv};
 use super::shapes::Shapes;
 use super::Boxing;
 use crate::lower::ask::Known;
@@ -86,6 +87,9 @@ pub struct CountedSeed {
     /// The implementation tables of each interface (its name) that the trace glue dispatches on:
     /// their implementation's index and type. Not compared: no live value carries them.
     iface_tables: Vec<(String, u32, String)>,
+    /// The closures the trace glue of a function value looks for. Not compared either: an
+    /// environment it does not find is left out.
+    envs: Vec<SeedEnv>,
     /// The sets never seeded but compared ([`CountedSeed::representation_change`]): live values
     /// carry them too (a weak-capable object's flag, a tagged proxy pointer). Weak-capable
     /// types and class hierarchies, then the types and hierarchies that may hold a proxy.
@@ -109,6 +113,14 @@ enum Made {
     Array,
     Option(Nothing),
     Tuple,
+    Promise,
+    /// A function type, its parameters before its result and what it throws; whether the last
+    /// parameter is a rest parameter.
+    Function(bool),
+    /// The value of this interface at its type arguments.
+    Value(String),
+    /// A type without parts, as the keys of closures have it (cycles_keys.rs).
+    Plain(TyKind),
 }
 
 /// The types and class hierarchies that may hold a proxy, and what finding them again would
@@ -345,8 +357,8 @@ impl Cx<'_> {
             // class read (`Cx::tracked_class`): the rest no code reads (`ClosedCycles`). None
             // where the build didn't compute the set.
             cycles,
-            // Not seeded: found again from each lowering's closures, like the weak sets.
-            env_traced: _,
+            env_traced,
+            // Not seeded: found again by each lowering, like the weak sets.
             weak_envs: _,
             built_classes,
             iface_traced,
@@ -424,7 +436,8 @@ impl Cx<'_> {
         tables.sort();
         let traced = built_classes.whole().iter();
         let traced = traced.chain(iface_traced.whole().values().flatten().map(|(_, t)| t));
-        let made = self.made_types(held.chain(proxy_traced.all()).chain(traced).copied());
+        let held = held.chain(proxy_traced.all()).chain(traced).copied();
+        let made = self.made_types(held.chain(env_types(env_traced.whole())));
         CountedSeed {
             made,
             types: vec![
@@ -444,6 +457,7 @@ impl Cx<'_> {
                 types(&mut built_classes.whole().iter()),
             ],
             iface_tables: tables,
+            envs: self.seed_envs(env_traced.whole()),
             defs: vec![
                 defs(&mut roots.all()),
                 defs(&mut recursive.all()),
@@ -534,6 +548,7 @@ impl Cx<'_> {
                 of.sort_by_key(|&(i, t)| (i, t.0));
             }
             b.iface_traced.set(tables);
+            b.env_traced.set(self.envs_of_seed(&seed.envs, &tys, &defs));
         }
         let d = |i: usize| {
             (seed.defs.get(i).into_iter().flatten()).filter_map(|n| defs.get(n).copied())
@@ -613,7 +628,8 @@ impl Cx<'_> {
             .flatten()
             .chain(proxies)
             .chain(parts)
-            .chain(tables))
+            .chain(tables)
+            .chain(seed.envs.iter().flat_map(SeedEnv::types)))
         .collect();
         let named: Vec<(String, TyId)> = (0..self.types.len())
             .map(|i| TyId(i as u32))
@@ -668,6 +684,22 @@ impl Cx<'_> {
             (Made::Array, &[e]) => TyKind::Array(e),
             (Made::Option(n), &[e]) => TyKind::Option(e, *n),
             (Made::Tuple, _) => TyKind::Tuple(parts),
+            (Made::Promise, &[t, e]) => TyKind::Promise(t, e),
+            (Made::Function(rest), [params @ .., ret, throws]) => TyKind::FnPtr {
+                params: params.to_vec(),
+                ret: *ret,
+                throws: *throws,
+                rest: *rest,
+            },
+            (Made::Value(name), _) => {
+                let d = *defs.get(name)?;
+                let velt_sema::hir::Def::Interface(i) = self.hir.def(d) else {
+                    return None;
+                };
+                (i.generics as usize == parts.len()).then_some(())?;
+                TyKind::Dyn(d, parts)
+            }
+            (Made::Plain(kind), []) => kind.clone(),
             _ => return None,
         })
     }
@@ -684,13 +716,30 @@ impl Cx<'_> {
                 continue;
             }
             let (what, parts) = match self.raw_kind(t) {
-                TyKind::Adt(d, args) if !args.is_empty() => match self.seed_def_name(*d) {
+                TyKind::Adt(d, args) => match self.seed_def_name(*d) {
                     Some(name) => (Made::Class(name), args.clone()),
                     None => continue,
                 },
                 TyKind::Array(e) => (Made::Array, vec![*e]),
                 TyKind::Option(e, n) => (Made::Option(*n), vec![*e]),
                 TyKind::Tuple(es) => (Made::Tuple, es.clone()),
+                TyKind::Promise(t, e) => (Made::Promise, vec![*t, *e]),
+                TyKind::FnPtr {
+                    params,
+                    ret,
+                    throws,
+                    rest,
+                } => {
+                    let parts = params.iter().chain([ret, throws]).copied().collect();
+                    (Made::Function(*rest), parts)
+                }
+                TyKind::Dyn(d, args) => match self.seed_def_name(*d) {
+                    Some(name) => (Made::Value(name), args.clone()),
+                    None => continue,
+                },
+                k @ (TyKind::Unit | TyKind::Never | TyKind::Error | TyKind::Bool | TyKind::Str) => {
+                    (Made::Plain(k.clone()), vec![])
+                }
                 _ => continue,
             };
             if let std::collections::btree_map::Entry::Vacant(e) = out.entry(self.type_key(t)) {
@@ -711,7 +760,7 @@ impl Cx<'_> {
 
     /// A definition's name in a seed: its qualified name, when it has one that names it alone
     /// (not an anonymous object type, which is structural and `recursive_objects` finds again).
-    fn seed_def_name(&self, d: DefId) -> Option<String> {
+    pub(super) fn seed_def_name(&self, d: DefId) -> Option<String> {
         use velt_sema::hir::{AdtKind, Def};
         match self.hir.all_defs().get(d.0 as usize)? {
             Def::Adt(a) if a.kind == AdtKind::Anon => None,

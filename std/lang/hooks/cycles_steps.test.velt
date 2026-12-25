@@ -12,18 +12,12 @@ import {
   cycleSafepoint,
   cycleStat,
   cycleUntrack,
+  ownSet,
 } from "velt/lang/hooks/cycles";
 import { DUE, STATE } from "velt/lang/hooks/cycles_due";
 import { beginHold, endHold, heldOff } from "velt/lang/hooks/cycles_holds";
 import { setOwnerSet } from "velt/lang/hooks/cycles_owner_sched";
-import {
-  FIRST_THRESHOLD,
-  TS_HOLDS,
-  TS_RUN,
-  joins,
-  newSet,
-  ownSet,
-} from "velt/lang/hooks/cycles_roots";
+import { FIRST_THRESHOLD, TS_HOLDS, TS_RUN, joins, newSet } from "velt/lang/hooks/cycles_roots";
 import { dropSet } from "velt/lang/hooks/cycles_walks";
 import { step } from "velt/lang/hooks/cycles_steps";
 import { R_CANDIDATES } from "velt/lang/hooks/cycles_notes";

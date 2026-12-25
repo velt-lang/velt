@@ -35,7 +35,8 @@ class Q {
   }
 }
 
-// No constructor, no dispose: its `new` runs nothing itself.
+// No constructor, no dispose: its `new` runs nothing itself. Its field is written later, so it is a
+// class a collection looks at.
 class Plain {
   p: Plain | null = null;
   n = 1;
@@ -60,6 +61,7 @@ const stay: Plain[] = [];
 
 function grow(): number {
   const p = new Plain();
+  p.p = stay.at(0) ?? null;
   stay.push(p);
   stay.push(p);
   stay.pop();
