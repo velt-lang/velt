@@ -439,6 +439,7 @@ impl DevSession {
                 }
                 let compiled: FxHashSet<&str> = keys.iter().map(String::as_str).collect();
                 self.move_positions(program, changed, &compiled);
+                self.tell(keys.len());
                 self.running = Some(facts);
                 self.tell(keys.len());
                 Ok(Reload::Swapped {
