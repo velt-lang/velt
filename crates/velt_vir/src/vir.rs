@@ -93,12 +93,14 @@ use std::fmt;
 mod debug;
 mod externs;
 mod host;
+mod int;
 mod intrinsic;
 mod print;
 mod trim;
 pub use debug::*;
 pub use externs::{CAbi, CParam, CRet, ExternFn};
 pub use host::{HostImport, HostValue, MANIFEST_SECTION};
+pub use int::Int;
 pub use intrinsic::Intrinsic;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -134,7 +136,7 @@ pub enum Ty {
     /// (as WebAssembly's `v128`). 8-byte aligned in memory, so backends load and store it
     /// unaligned. Only moved, passed, returned, loaded and stored; every operation on it is a
     /// call of a `velt_simd_*` extern that backends emit inline (rt_abi.md "SIMD"). Its only
-    /// constant is `Const::Int(0)`, all bits zero.
+    /// constant is `Const::int(0)`, all bits zero.
     V128,
     /// Zero-sized. Only valid as a function return type or the type of a dummy call destination.
     Unit,
@@ -425,7 +427,7 @@ pub struct LocalDecl {
     /// Source name for debugging, if any.
     pub name: Option<String>,
     /// The source variable this local holds, for debuggers (invariant 10).
-    pub debug: Option<LocalDebug>,
+    pub debug: Option<Box<LocalDebug>>,
     /// A pointer to a counted object it holds no reference of: the object it was read from keeps
     /// it alive (invariant 15).
     pub lent: bool,
@@ -522,7 +524,7 @@ impl Place {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Const {
     /// Integer of any int type, or `Ptr` (e.g. null = 0), or Bool as 0/1.
-    Int(i128),
+    Int(Int),
     Float(f64),
     Bool(bool),
     Unit,
@@ -532,6 +534,16 @@ pub enum Const {
     Func(FuncId),
     /// Address of an extern function (type `Ptr`).
     Extern(ExternId),
+}
+
+impl Const {
+    pub const ZERO: Const = Const::int(0);
+    pub const ONE: Const = Const::int(1);
+
+    /// The integer `v`.
+    pub const fn int(v: i128) -> Const {
+        Const::Int(Int::new(v))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -624,12 +636,27 @@ pub enum Stmt {
 pub enum Callee {
     Func(FuncId),
     Extern(ExternId),
-    /// Indirect call through a `Ptr` operand; signature given explicitly.
-    Ptr {
-        target: Operand,
-        params: Vec<Ty>,
-        ret: Ty,
-    },
+    /// Indirect call; behind a pointer, as few calls are and every terminator has room for one.
+    Ptr(Box<PtrCallee>),
+}
+
+/// An indirect call through a `Ptr` operand; signature given explicitly.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PtrCallee {
+    pub target: Operand,
+    pub params: Vec<Ty>,
+    pub ret: Ty,
+}
+
+impl Callee {
+    /// A call of `target`, a `Ptr`, with this signature.
+    pub fn ptr(target: Operand, params: Vec<Ty>, ret: Ty) -> Callee {
+        Callee::Ptr(Box::new(PtrCallee {
+            target,
+            params,
+            ret,
+        }))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

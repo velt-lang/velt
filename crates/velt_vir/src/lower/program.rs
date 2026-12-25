@@ -63,6 +63,7 @@ impl<'h> Cx<'h> {
             facts_only: false,
             may_sketch: false,
             sketched: 0,
+            late: Default::default(),
             cycle_facts: false,
             proxy_loaded: false,
             deferred: FxHashMap::default(),
@@ -127,6 +128,7 @@ impl<'h> Cx<'h> {
             glue_slots: Default::default(),
             locs: None,
             debug: None,
+            debug_std: false,
             tracked: FxHashMap::default(),
             tracked_size: FxHashMap::default(),
             quiet: FxHashMap::default(),
@@ -156,6 +158,7 @@ impl<'h> Cx<'h> {
             reaches_fn_memo: FxHashMap::default(),
             program_disposes: None,
             reaches_dispose_memo: FxHashMap::default(),
+            new_tags: FxHashMap::default(),
             fn_replaceable_memo: FxHashMap::default(),
             reenters_memo: FxHashMap::default(),
             dyn_modes_memo: FxHashMap::default(),
@@ -350,12 +353,14 @@ impl<'h> Cx<'h> {
             return;
         }
         self.glue_slots.enter(fid);
+        let outer_noes = self.late.enter();
         super::record::enter();
         if let Some(d) = work_def(work) {
             // Its body: one of the program makes the function the program's own.
             record::asked("body", || d.say(), || Said::Content(d, true));
         }
         record::asked("debug_info", || ().say(), || self.debug.is_some().say());
+        record::asked("debug_std", || ().say(), || self.debug_std.say());
         let deferred_mark = self.deferred_new.len();
         let outer = self.cur_def;
         if let Some(d) = work_def(work).filter(|d| self.hir.unchecked().contains(d)) {
@@ -422,6 +427,7 @@ impl<'h> Cx<'h> {
             log.push(fid);
         }
         self.building.remove(&fid);
+        self.late.leave(fid, work, outer_noes);
         super::record::leave(fid);
         self.glue_slots.leave();
         self.claim_deferred(fid, deferred_mark);

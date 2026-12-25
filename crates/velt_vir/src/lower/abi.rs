@@ -93,6 +93,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             apart_ret: None,
             raw_leaf: false,
             awaited_error: false,
+            in_any_error_glue: false,
             lazy_returns: vec![],
             awaited_call: false,
             awaited_result: None,

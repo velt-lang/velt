@@ -72,6 +72,18 @@ impl<T: Eq + Hash> Set<T> {
         yes
     }
 
+    /// Does the set have what `t` gives, which an empty one is not asked for? The question is
+    /// about that element alone: that the set is empty holds for the whole program, and a function
+    /// that asked it would be another in each program that has something there, whatever its own
+    /// types are.
+    #[inline]
+    pub(super) fn has(&self, t: impl FnOnce() -> T) -> bool
+    where
+        T: Say,
+    {
+        (record::on() || !self.0.is_empty()) && self.contains(&t())
+    }
+
     #[inline]
     pub(super) fn is_empty(&self) -> bool {
         let yes = self.0.is_empty();

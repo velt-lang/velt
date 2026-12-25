@@ -237,17 +237,17 @@ fn increment(cx: &Cx, defs: &Defs, i: Local) -> Option<((usize, usize), i64)> {
     let Some(Stmt::Assign(_, rv)) = stmts.get(*s) else {
         return None;
     };
-    let small = |k: &i128| {
-        i64::try_from(*k)
-            .ok()
-            .filter(|k| *k != 0 && k.abs() < SMALL)
-    };
+    let small = |k: i128| i64::try_from(k).ok().filter(|k| *k != 0 && k.abs() < SMALL);
     let of_i = |op: &Operand| local(cx, op, Ty::I32) == Some(i);
     let step = |rv: &Rvalue| match rv {
-        Rvalue::Binary(BinOp::Add, a, Operand::Const(Const::Int(k), _)) if of_i(a) => small(k),
-        Rvalue::Binary(BinOp::Add, Operand::Const(Const::Int(k), _), a) if of_i(a) => small(k),
+        Rvalue::Binary(BinOp::Add, a, Operand::Const(Const::Int(k), _)) if of_i(a) => {
+            small(k.get())
+        }
+        Rvalue::Binary(BinOp::Add, Operand::Const(Const::Int(k), _), a) if of_i(a) => {
+            small(k.get())
+        }
         Rvalue::Binary(BinOp::Sub, a, Operand::Const(Const::Int(k), _)) if of_i(a) => {
-            small(k).map(|k| -k)
+            small(k.get()).map(|k| -k)
         }
         _ => None,
     };
@@ -354,7 +354,7 @@ fn sum(
     }
     let of = |bases, counter, k| Sum { bases, counter, k };
     if let Operand::Const(Const::Int(k), Ty::I32) = op {
-        let k = i64::try_from(*k).ok().filter(|k| k.abs() < SMALL)?;
+        let k = i64::try_from(k.get()).ok().filter(|k| k.abs() < SMALL)?;
         return Some(of(vec![], false, k));
     }
     let l = local(cx, op, Ty::I32)?;
@@ -424,7 +424,7 @@ pub(super) fn apply(func: &mut Function, plan: &Plan) {
         let mut locs = func.locs.get(b).cloned();
         if plan.inc.0 == b {
             let op = if plan.down { BinOp::Sub } else { BinOp::Add };
-            let step = Operand::Const(Const::Int(plan.step.into()), Ty::U64);
+            let step = Operand::Const(Const::int(plan.step.into()), Ty::U64);
             let at = plan.inc.1 + 1;
             block.stmts.insert(at, bin(j, op, copy(j), step));
             if let Some(l) = locs.as_mut().filter(|l| at <= l.len()) {
@@ -447,7 +447,7 @@ fn copy(l: Local) -> Operand {
 }
 
 fn int(k: i64) -> Operand {
-    Operand::Const(Const::Int(k.into()), Ty::I64)
+    Operand::Const(Const::int(k.into()), Ty::I64)
 }
 
 /// `op as i64`, computed at the end of `stmts`.
@@ -474,7 +474,7 @@ fn front(func: &mut Function, plan: &Plan, fast: BlockId, j: Local, added: &[Add
     let bound = match &plan.bound {
         Operand::Const(Const::Int(k), _) => {
             let l = chain.local(Ty::I64);
-            let k = Operand::Const(Const::Int(*k), Ty::I64);
+            let k = Operand::Const(Const::int(k.get()), Ty::I64);
             stmts.push(Stmt::Assign(Place::local(l), Rvalue::Use(k)));
             l
         }
@@ -566,7 +566,7 @@ fn front(func: &mut Function, plan: &Plan, fast: BlockId, j: Local, added: &[Add
                 Rvalue::Cast(copy(total), Ty::U64)
             }
             // `k` modulo 2^64.
-            None => Rvalue::Use(Operand::Const(Const::Int((*k as u64).into()), Ty::U64)),
+            None => Rvalue::Use(Operand::Const(Const::int((*k as u64).into()), Ty::U64)),
         };
         stmts.push(Stmt::Assign(Place::local(*add), value));
     }

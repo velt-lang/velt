@@ -187,11 +187,13 @@ not a reason for another round.
   hook objects or std snapshot: std's parse and hook compile stay measured); and that host's
   own build, as a build without a shipped or cached host pays it, at 10k; and `velt check` and
   a debug build at 10k as a second run of a full release layout (prebuilt hooks, std snapshot,
-  the build cache on) meets them, for what the caches leave of std's cost per program; a
+  the build cache on) meets them, for what the caches leave of std's cost per program; and a
+  generated user interface (`bench/compile/scale/ui.py`), whose check takes several rounds:
+  `velt check`, a debug build again and one after a one-line edit; a
   stage, the functions or statements lowered, the IR lines or the peak memory growing more than
   2.1x per doubling of the lines, or anything past its budget in
   `bench/compile/scale/budgets.tsv` (instructions per line +3%, peak memory +10%, counts of the
-  code +1%), fails on `main` and opens, or comments on, the issue "nightly build-speed yardstick
+  code +1%, not one round of the check more), fails on `main` and opens, or comments on, the issue "nightly build-speed yardstick
   failed"; the budgets are written from the job's `yardstick` artifact with `yardstick.py
   --reuse --write-budgets`; `bench/compile/scale/yard_bisect.py <green> <red> --mode <mode>
   --size <size> --metric <row>` names the commits between two runs that grew a row, measuring
@@ -199,9 +201,10 @@ not a reason for another round.
   nightly" below). A dispatch on a branch
   files no issue for either guard. Pull requests that change velt_syntax, velt_sema, velt_vir,
   velt_opt, velt_codegen_cl or std run a part of it before merge (`pr-yardstick` in ci.yml,
-  `bench/compile/scale/yard_gate.py`, #5337): check and debug at 10k lines, head against base;
-  a stage more than 3% over the base fails, more than 0.5% warns, the budgets fail as in the
-  nightly, but only warn where the base is over them too (main's excess, the nightly's issue);
+  `bench/compile/scale/yard_gate.py`, #5337): check and debug at 10k lines and the user
+  interface after a one-line edit, head against base; a round of the check more than the base
+  fails, as do 1% more functions, 10% more memory and a stage more than 3% over the base; more
+  than 0.5% warns, the budgets fail as in the nightly, but only warn where the base is over them too (main's excess, the nightly's issue);
   the label `ci:yardstick-accepted`, which only the owner or a maintainer gives,
   accepts a head over the budgets when no stage grew more than 3% (re-run the job after adding
   it); a growth past 3% is the owner's call. `ci:yardstick-100k` adds the debug build at 100k.

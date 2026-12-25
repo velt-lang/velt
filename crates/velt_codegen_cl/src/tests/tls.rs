@@ -16,7 +16,7 @@ use crate::{DevSession, Reload};
 const VALUES: [(u32, u64); 4] = [(8, 0x80), (32, 0xFFFF_FFFD), (64, 0), (64, u64::MAX)];
 
 /// Per constant `i`: `get_<i>() -> U64` and `set_<i>(v: U64) -> U64` (giving 0).
-fn program() -> Program {
+pub(super) fn program() -> Program {
     let (mut pb, _) = ProgramBuilder::new();
     for (i, &(bits, init)) in VALUES.iter().enumerate() {
         let id = i as u64 + 10;

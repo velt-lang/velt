@@ -32,11 +32,7 @@ impl FnLower<'_, '_> {
         let rty = self.cx.intern(TyKind::Result(ret, err));
         let rv = self.cx.ty(rty);
         let res = self.temp(rv);
-        let callee = vir::Callee::Ptr {
-            target: code,
-            params: vec![Ty::Ptr, Ty::Ptr],
-            ret: Ty::Unit,
-        };
+        let callee = vir::Callee::ptr(code, vec![Ty::Ptr, Ty::Ptr], Ty::Unit);
         let out = self.addr(Place::local(res));
         self.call(callee, vec![env, out], None, false);
         let ut = self.cx.ty(u);

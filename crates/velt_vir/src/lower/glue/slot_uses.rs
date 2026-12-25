@@ -243,7 +243,7 @@ fn for_each_const(func: &Function, mut f: impl FnMut(&Const)) {
             Terminator::Call { callee, args, .. } => {
                 match callee {
                     Callee::Func(g) => op(&Operand::Const(Const::Func(*g), crate::vir::Ty::Ptr)),
-                    Callee::Ptr { target, .. } => op(target),
+                    Callee::Ptr(through) => op(&through.target),
                     Callee::Extern(_) => {}
                 }
                 args.iter().for_each(&mut op);

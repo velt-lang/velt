@@ -40,6 +40,9 @@ pub struct BuildOptions {
     /// Off for builds that only run (`velt run`, `velt test`): the backend also stores each
     /// assignment of a described variable to a stack slot (+7–15% instructions on benchmarks).
     pub debug_vars: bool,
+    /// Describe std's variables too (with `debug_vars`), which are most of a program's;
+    /// `VELT_DEBUG_STD=1` does so for any build.
+    pub debug_std: bool,
     /// `--no-generators`: an instance of a generated function that has no code is an error
     /// naming the generator that would write it, and no generator runs (`crate::generate`).
     pub no_generators: bool,

@@ -192,7 +192,7 @@ fn the_check_in_front_is_exact_for_every_form_of_the_counter_test() {
 
 /// Whether `f` holds the check in front of a copied loop: a comparison with `2^62`.
 fn has_check(p: &Program) -> bool {
-    let limit = Operand::Const(Const::Int(BOUND_LIMIT.into()), Ty::U64);
+    let limit = Operand::Const(Const::int(BOUND_LIMIT.into()), Ty::U64);
     (p.funcs[0].blocks.iter().flat_map(|b| &b.stmts))
         .any(|s| matches!(s, Stmt::Assign(_, Rvalue::Binary(BinOp::Le, _, n)) if *n == limit))
 }

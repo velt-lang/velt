@@ -21,7 +21,7 @@ fn line_of(func: usize, block: usize, stmt: usize) -> u32 {
 }
 
 /// `fib` with a source location on every statement and terminator, all in `fib.velt`.
-fn located_fib() -> Program {
+pub(super) fn located_fib() -> Program {
     let mut program = programs::fib().program;
     program.files = vec!["/src/fib.velt".into()];
     for (fi, f) in program.funcs.iter_mut().enumerate() {
@@ -204,6 +204,7 @@ fn objects_carry_line_tables() {
 fn fib_with_variables() -> Program {
     let mut program = located_fib();
     program.debug_types = vec![vir::DebugTy {
+        key: 0,
         name: "number".into(),
         kind: vir::DebugKind::Scalar(Ty::I64),
     }];
@@ -215,7 +216,7 @@ fn fib_with_variables() -> Program {
     for (local, name, line) in [(0, "n", 1), (6, "s", 5)] {
         let l = &mut fib.locals[local];
         l.name = Some(name.into());
-        l.debug = Some(vir::LocalDebug {
+        l.debug = Some(Box::new(vir::LocalDebug {
             decl: SrcLoc {
                 file: 0,
                 line,
@@ -225,7 +226,7 @@ fn fib_with_variables() -> Program {
             ty: vir::DebugTyId(0),
             by_ref: false,
             param: local == 0,
-        });
+        }));
     }
     program
 }
@@ -339,7 +340,7 @@ fn objects_describe_variables() {
 
 /// A build that is done with its program lets the backend free each function's code once it is
 /// compiled, before the object and its debug information are written: the object is the same, line
-/// tables and variables included, and the program keeps only its declarations.
+/// tables and variables included, and the program keeps only its functions' declarations.
 #[test]
 fn freeing_the_code_after_compiling_writes_the_same_object() {
     for program in [fib_with_variables(), located_fib()] {
@@ -359,13 +360,12 @@ fn freeing_the_code_after_compiling_writes_the_same_object() {
                 .iter()
                 .all(|f| f.blocks.is_empty() && f.locs.is_empty()));
             assert_eq!(freed.funcs.len(), program.funcs.len());
-            let locals = |p: &Program| {
-                format!(
-                    "{:?}",
-                    p.funcs.iter().map(|f| &f.locals).collect::<Vec<_>>()
-                )
+            // The callers' translation reads the parameters' declarations (`out_call`).
+            let params = |p: &Program| {
+                let of = |f: &vir::Function| format!("{:?}", &f.locals[..f.params.len()]);
+                p.funcs.iter().map(of).collect::<Vec<_>>()
             };
-            assert_eq!(locals(&freed), locals(&program));
+            assert_eq!(params(&freed), params(&program));
         }
     }
 }
@@ -379,7 +379,6 @@ fn declarations(n: u32, rows: &[(u32, u32)], size: u32) -> crate::debug_info::Fu
         col: 1,
     };
     crate::debug_info::FunctionLines {
-        id: cranelift_module::FuncId::from_u32(0),
         symbol: "_V4main".into(),
         name: "main".into(),
         external: false,
@@ -409,16 +408,22 @@ fn declarations(n: u32, rows: &[(u32, u32)], size: u32) -> crate::debug_info::Fu
 /// The size of `.debug_ranges` (DWARF 4: 16 bytes per range and per list end) of the unit
 /// describing `function`.
 fn ranges_size(function: crate::debug_info::FunctionLines) -> usize {
+    use crate::debug_info::{finished, unit, Types};
     use gimli::write::{Address, EndianVec, Sections};
     let program = fib_with_variables();
-    let mut unit = crate::debug_info::build_unit(
-        &program,
-        &[function],
-        |_| Address::Constant(0x1000),
-        Some(gimli::X86_64::RBP),
-    );
+    let types = Types::new(&program);
+    let frame = Some(gimli::X86_64::RBP);
+    let lines = finished(&function, &program.files, &types, frame);
+    let mut unit = unit::Unit::of(&program);
+    let described = unit::Described {
+        id: cranelift_module::FuncId::from_u32(0),
+        size: function.size,
+        func: FuncId(0),
+    };
+    unit.place(described, &lines, &types).unwrap();
     let mut sections = Sections::new(EndianVec::new(gimli::LittleEndian));
-    unit.write(&mut sections).unwrap();
+    unit.write(&mut sections, &|_| Address::Constant(0x1000))
+        .unwrap();
     sections.debug_ranges.slice().len()
 }
 
@@ -501,18 +506,20 @@ fn jit_image_describes_the_code() {
     )
     .unwrap();
     module.finalize_definitions().unwrap();
-    assert_eq!(built.lines.len(), program.funcs.len());
-    let addresses: Vec<u64> = (built.lines.iter())
+    assert_eq!(built.unit.functions.len(), program.funcs.len());
+    let addresses: Vec<u64> = (built.unit.functions.iter())
         .map(|f| module.get_finalized_function(f.id) as u64)
         .collect();
-    let image = jit::elf_image(&program, &built.lines, &addresses).unwrap();
+    let image = jit::elf_image(&program, &built.unit, &addresses).unwrap();
     let file = object::File::parse(&*image).unwrap();
 
     let start = *addresses.iter().min().unwrap();
     let text = file.section_by_name(".text").expect(".text");
     assert_eq!(text.address(), start);
-    for (f, &address) in built.lines.iter().zip(&addresses) {
-        let symbol = file.symbol_by_name(&f.symbol).expect("function symbol");
+    for (f, &address) in built.unit.functions.iter().zip(&addresses) {
+        let symbol = file
+            .symbol_by_name(&program.func(f.func).symbol)
+            .expect("symbol");
         assert_eq!(
             (symbol.address(), symbol.size()),
             (address, u64::from(f.size))
@@ -522,7 +529,7 @@ fn jit_image_describes_the_code() {
     let (names, rows) = read_dwarf(&file);
     assert_eq!(names.len(), program.funcs.len());
     for (address, _, _) in &rows {
-        let inside = (built.lines.iter().zip(&addresses))
+        let inside = (built.unit.functions.iter().zip(&addresses))
             .any(|(f, &a)| (a..a + u64::from(f.size)).contains(address));
         assert!(inside, "row at {address:#x} outside the code");
     }

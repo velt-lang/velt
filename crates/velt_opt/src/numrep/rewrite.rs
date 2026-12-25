@@ -108,9 +108,11 @@ impl Rewriter<'_> {
         }
         match op {
             Operand::Const(Const::Float(x), _) => {
-                Operand::Const(Const::Int(normalize(*x as i128, t)), t)
+                Operand::Const(Const::int(normalize(*x as i128, t)), t)
             }
-            Operand::Const(Const::Int(v), _) => Operand::Const(Const::Int(normalize(*v, t)), t),
+            Operand::Const(Const::Int(v), _) => {
+                Operand::Const(Const::int(normalize(v.get(), t)), t)
+            }
             _ => {
                 let from = self.ty_of(op);
                 if from.is_float() && !f.fits(t) {

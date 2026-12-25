@@ -112,8 +112,8 @@ impl Scan<'_> {
             Terminator::Call {
                 callee, args, dest, ..
             } => {
-                if let Callee::Ptr { target, .. } = callee {
-                    self.operand(target);
+                if let Callee::Ptr(through) = callee {
+                    self.operand(&through.target);
                 }
                 for a in args {
                     if !self.is_bare(a) {

@@ -11,12 +11,12 @@ use crate::{DevSession, Reload};
 
 /// A `velt dev` program with a static atomic (id 77, starting at 1): `bump` adds 1 to it, and
 /// `answer` returns its value plus `value`; `main` calls both and prints the answer.
-fn dev_program(value: i64, helper: bool) -> Program {
+pub(super) fn dev_program(value: i64, helper: bool) -> Program {
     named_program(value, helper, None)
 }
 
 /// [`dev_program`], its static atomic named `symbol` where given (as std's process statics are).
-fn named_program(value: i64, helper: bool, symbol: Option<&str>) -> Program {
+pub(super) fn named_program(value: i64, helper: bool, symbol: Option<&str>) -> Program {
     use velt_vir::vir::{BinOp, Ty::*};
     let (mut pb, rt) = ProgramBuilder::new();
     let add = AtomicCall::Rmw {

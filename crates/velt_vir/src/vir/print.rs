@@ -141,11 +141,12 @@ impl Program {
                 Some(e) => format!("extern#{} {}", id.0, e.symbol),
                 None => format!("extern#{}", id.0),
             },
-            Callee::Ptr {
-                target,
-                params,
-                ret,
-            } => format!("({target}: fn({}) -> {ret})", fmt_tys(params)),
+            Callee::Ptr(through) => format!(
+                "({}: fn({}) -> {})",
+                through.target,
+                fmt_tys(&through.params),
+                through.ret
+            ),
         }
     }
 

@@ -174,7 +174,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             let addr = lw.addr(atomic);
             let word = proj(&lw.operand_place(addr, Ty::Ptr), Proj::Deref(Ty::Ptr));
             let old = lw.copy_to_temp(Operand::Copy(word.clone()), Ty::Ptr);
-            let null = Operand::Const(Const::Int(0), Ty::Ptr);
+            let null = Operand::Const(Const::int(0), Ty::Ptr);
             lw.assign(word, Rvalue::Use(null));
             lw.drop_glue(Place::local(old), t);
         }

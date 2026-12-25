@@ -97,11 +97,9 @@ fn program(with: With) -> (Program, BlockId, BlockId) {
         call,
         Terminator::Call {
             callee: match with {
-                With::ThroughPointer => Callee::Ptr {
-                    target: copy_local(other),
-                    params: vec![Ty::Ptr, Ty::Ptr],
-                    ret: Ty::Unit,
-                },
+                With::ThroughPointer => {
+                    Callee::ptr(copy_local(other), vec![Ty::Ptr, Ty::Ptr], Ty::Unit)
+                }
                 _ => Callee::Func(g),
             },
             args: vec![copy_local(first), copy_local(r)],

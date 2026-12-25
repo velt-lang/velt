@@ -490,7 +490,7 @@ fn leaf_unless(program: &Program, func: &Function, goes: impl Fn(usize) -> bool)
                     .externs
                     .get(e.0 as usize)
                     .is_some_and(|e| e.noreturn),
-                Callee::Ptr { .. } => false,
+                Callee::Ptr(_) => false,
             },
             _ => true,
         })

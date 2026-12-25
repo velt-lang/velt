@@ -1,6 +1,7 @@
 //! What each body's check added, recorded for a kept check (`crate::kept`), and the bodies such a
 //! check forgets to check them again. How one check undoes a body's is `super`.
 
+use super::places::{each_list, Forget, PutBack};
 use super::*;
 
 /// What a body's check added, recorded for a kept check (crate `kept`, dev-warm-front-end.md
@@ -76,27 +77,37 @@ pub(crate) fn record_global(cx: &mut Ctx, d: DefId, start: Lens, closures: (Stri
 
 /// One body's own additions to a list, by index: `[start, end)` but for the segments of the
 /// bodies it checked meanwhile.
-type Own = (usize, usize, Vec<(usize, usize)>);
+pub(super) type Own = (usize, usize, Vec<(usize, usize)>);
 
-/// Drops `v`'s elements that lie in any of `own` (indices of `v` as it is) and returns them, in
-/// order; later elements move down. One pass, so every range is read against the same list.
-fn drop_own<T>(v: &mut Vec<T>, own: &[Own]) -> Vec<T> {
+/// Drops `v`'s elements that lie in any of `own` (indices of `v` as it is) and `go`, and returns
+/// them, in order; later elements move down. One pass, so every range is read against the same
+/// list. And where they stood: before which of the elements left, how many.
+pub(super) fn drop_own<T>(
+    v: &mut Vec<T>,
+    own: &[Own],
+    go: impl Fn(&T) -> bool,
+) -> (Vec<T>, Vec<(usize, usize)>) {
     let Some(from) = own.iter().map(|(s, _, _)| *s).min() else {
-        return vec![];
+        return (vec![], vec![]);
     };
     let tail = v.split_off(from.min(v.len()));
-    let mut dropped = vec![];
+    let (mut dropped, mut places) = (vec![], vec![]);
     for (i, x) in tail.into_iter().enumerate() {
         let i = from + i;
         let mine = |(s, e, keep): &Own| {
             (*s..*e).contains(&i) && !keep.iter().any(|&(a, b)| (a..b).contains(&i))
         };
-        match own.iter().any(mine) {
-            true => dropped.push(x),
-            false => v.push(x),
+        if !own.iter().any(mine) || !go(&x) {
+            v.push(x);
+            continue;
+        }
+        dropped.push(x);
+        match places.last_mut() {
+            Some((at, n)) if *at == v.len() => *n += 1,
+            _ => places.push((v.len(), 1)),
         }
     }
-    dropped
+    (dropped, places)
 }
 
 /// Undoes what the checks of `defs` added, by their records, so that `ensure_body` checks each
@@ -125,48 +136,58 @@ pub(crate) fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
             })
             .collect()
     };
-    drop_own(&mut cx.diags, &own(&|l| l.diags));
-    drop_own(&mut cx.throw_checks, &own(&|l| l.throw_checks));
-    drop_own(&mut cx.fn_sites.value_stores, &own(&|l| l.value_stores));
-    drop_own(&mut cx.fresh_checks, &own(&|l| l.fresh_checks));
-    drop_own(&mut cx.fn_hiding, &own(&|l| l.fn_hiding));
-    let copies = |i: usize| own(&move |l: &Lens| l.object_copies[i]);
-    let c = &mut cx.object_copies;
-    drop_own(&mut c.copies, &copies(0));
-    drop_own(&mut c.writes, &copies(1));
-    drop_own(&mut c.seen, &copies(2));
-    drop_own(&mut c.in_optional, &copies(3));
-    drop_own(&mut c.null_literals, &copies(4));
-    drop_own(&mut c.record_writes, &copies(5));
-    drop_own(&mut c.view_casts, &copies(6));
-    drop_own(&mut c.frozen, &copies(7));
-    drop_own(&mut c.defines, &copies(8));
-    drop_own(&mut c.left_out.made, &copies(9));
-    drop_own(&mut cx.fn_values, &own(&|l| l.fn_values));
-    drop_own(&mut cx.iface_writes.part_sites, &own(&|l| l.part_sites));
-    drop_own(&mut cx.iface_writes.write_sites, &own(&|l| l.write_sites));
-    drop_own(&mut cx.iface_writes.setterless, &own(&|l| l.setterless));
-    let own_fns = drop_own(&mut cx.fn_defs, &own(&|l| l.fn_defs));
-    let own_fns = keep_impl_fns(cx, own_fns);
-    let mut own_closures = drop_own(&mut cx.closure_defs, &own(&|l| l.closures));
-    let kept: Vec<DefId> = (own_closures.iter().copied())
+    // An adapter is made for whichever body needs it first and used by all: its functions stay.
+    // What the bodies made is made again as it was (`made_again.rs`).
+    let adapters: Vec<DefId> = (cx.iface_adapters.values())
+        .flat_map(|a| cx.impls[a.impl_index as usize].methods.clone())
+        .collect();
+    cx.object_impls.keep(adapters, vec![], vec![]);
+    let made: Vec<DefId> = own(&|l| l.defs)
+        .iter()
+        .flat_map(|(s, e, keep)| {
+            (*s..*e).filter(move |i| !keep.iter().any(|&(a, b)| (a..b).contains(i)))
+        })
+        .map(|i| DefId(i as u32))
+        .collect();
+    cx.offer_again(made.into_iter());
+    cx.rec.again.ends = records.iter().map(|(d, r)| (*d, r.end.defs)).collect();
+    let mut lists = Forget {
+        own: &own,
+        places: vec![],
+    };
+    each_list(cx, &mut lists);
+    drop_own(&mut cx.diags, &own(&|l| l.diags), |_| true);
+    // The functions of interface implementations stay (`super::keep_impl_fns`), and closures of
+    // theirs.
+    let mut fns = std::mem::take(&mut cx.fn_defs);
+    let go = |d: &DefId| !cx.object_impls.keeps(*d) && !cx.collected(*d);
+    let own_fns = lists.dropped(&mut fns, &|l| l.fn_defs, go);
+    cx.fn_defs = fns;
+    let mut closures = std::mem::take(&mut cx.closure_defs);
+    let before = closures.clone();
+    let own_closures = lists.dropped(&mut closures, &|l| l.closures, |c| {
+        !cx.object_impls.keeps(*c)
+    });
+    cx.closure_defs = closures;
+    let kept: Vec<DefId> = (before.into_iter())
         .filter(|c| cx.object_impls.keeps(*c))
         .collect();
-    own_closures.retain(|c| !kept.contains(c));
-    cx.closure_defs.extend(kept.iter().copied());
     for &c in &own_closures {
         forget_closure(cx, c);
     }
     // A generator's value wrapper (`gen_value.rs`) made by a forgotten check is made again by the
     // new one, with what its check adds (the copies of its coercions went with the old one's).
     (cx.generator_values).retain(|_, (c, _)| !own_closures.contains(c));
-    drop_own(&mut cx.rec.reported, &own(&|l| l.reported));
-    drop_own(&mut cx.rec.completed, &own(&|l| l.completed));
+    drop_own(&mut cx.rec.reported, &own(&|l| l.reported), |_| true);
+    drop_own(&mut cx.rec.completed, &own(&|l| l.completed), |_| true);
     cx.rec.completed.retain(|(d, _)| !defs.contains(d));
-    drop_own(&mut cx.rec.globals_done, &own(&|l| l.globals_done));
-    let consts = drop_own(&mut cx.kept_consts, &own(&|l| l.kept));
+    drop_own(&mut cx.rec.globals_done, &own(&|l| l.globals_done), |_| {
+        true
+    });
+    let consts = lists.dropped(&mut cx.kept_consts, &|l| l.kept, |_| true);
     crate::kept_consts::unkeep(cx, consts);
-    let values = drop_own(&mut cx.objects.class_values, &own(&|l| l.class_values));
+    let values = lists.dropped(&mut cx.objects.class_values, &|l| l.class_values, |_| true);
+    cx.rec.places = lists.places;
     cx.drop_class_values(values);
     for d in own_fns.iter().filter(|d| !own_closures.contains(d)) {
         drop_orphan(cx, *d);
@@ -201,6 +222,7 @@ pub(crate) fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
         (places.iter()).any(|p| p.file == s.file && p.lo <= s.lo && s.hi <= p.hi)
     };
     let inside = |s: &velt_common::Span| within(s, &places) && !within(s, &declared.0);
+    cx.offer_converts(inside);
     cx.fn_shapes.retain(|s, _| !inside(s));
     cx.frozen_elems.retain(|s| !inside(s));
     cx.loop_roots.retain(|s, _| !inside(s));
@@ -244,6 +266,21 @@ pub(crate) fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
         }
     }
     Ok(())
+}
+
+/// The bodies `forget_all` forgot are checked again: what they added stands where it did.
+pub(crate) fn put_back(cx: &mut Ctx) {
+    let mut back = PutBack(std::mem::take(&mut cx.rec.places).into_iter());
+    each_list(cx, &mut back);
+    back.back(&mut cx.fn_defs);
+    back.back(&mut cx.closure_defs);
+    back.back(&mut cx.kept_consts);
+    back.back(&mut cx.objects.class_values);
+}
+
+/// Why what the bodies checked again made isn't what it was, if it isn't (`made_again.rs`).
+pub(crate) fn made_otherwise(cx: &mut Ctx) -> Option<String> {
+    cx.made_otherwise()
 }
 
 /// Where the declarations in a piece of code are.
