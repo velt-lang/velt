@@ -153,6 +153,9 @@ pub(crate) struct Assumed {
     pub(crate) views: bool,
     /// An operation a view can't do was found (`Ctx::views_refused`): no conversion makes one.
     pub(crate) no_views: bool,
+    /// A record may be a view of an object, found only once the bodies were checked
+    /// (`Ctx::record_views_late`): the writes such a view refuses count from the start.
+    pub(crate) record_refusals: bool,
 }
 
 impl Assumed {
@@ -766,5 +769,6 @@ crate::units::codec::structs! {
     Assumed {
         frozen, record_views, left_out, made_ifaces, made_rounds, made_off, kept_literals, literal_unions, field_types,
         constructs, defs, record_conversion, tasks, hooks, module_state, promises, host_text, views, no_views,
+        record_refusals,
     }
 }

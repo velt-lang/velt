@@ -1,0 +1,116 @@
+//! May a record of the program be a view of an object (`o as Record<string, unknown>`, #379)?
+//! Such an object refuses a value it can't hold with a `TypeError` (#6523), and every write to a
+//! record with string keys may be that one: counted in each program, a function that fills a
+//! record throws, and one given where a function type's `throws` leaves `TypeError` out makes the
+//! program be checked again (`throws::proxy_fields`). So the writes count only where a view may be:
+//!
+//! - From the first round in a program whose source casts to a record or names a record of `any`
+//!   or `unknown` values, as nearly every program with such a view does ([`written`]).
+//! - Else once a conversion of an `any` to a type that is, holds or may stand for a record with
+//!   string keys was checked, as lowering makes views only there (velt_vir lower/record_view.rs):
+//!   in one more round, if there are such writes too ([`Ctx::record_views_late`]).
+
+use velt_syntax::{ast, visit};
+
+use crate::body::lazy_std::{self, Assumed};
+use crate::ctx::Ctx;
+use crate::hir::TyId;
+
+/// What a check knows of the program's views of objects as records.
+#[derive(Clone, Default)]
+pub(crate) struct RecordViews {
+    /// The writes count: what the source says, once asked, or what a round before found.
+    pub(super) expected: Option<bool>,
+    /// A conversion that may make a view was checked.
+    pub(super) made: bool,
+    /// A write was checked that didn't count.
+    pub(super) written: bool,
+}
+
+impl RecordViews {
+    /// Starts a round: `late` when one before found a view the source didn't tell of.
+    pub(crate) fn expect(&mut self, late: bool) {
+        if late {
+            self.expected = Some(true);
+        }
+    }
+
+    /// A write to a record that may be a view was checked, and didn't count.
+    pub(crate) fn uncounted(&mut self) {
+        self.written = true;
+    }
+}
+
+/// Does `t` name a record of `any` or `unknown` values, or (`cast`) any record?
+fn names_record(t: &ast::TypeExpr, cast: bool) -> bool {
+    use ast::TypeExprKind as T;
+    let value = match &t.kind {
+        T::Named { path, args } if path.len() == 1 && path[0].name == "Record" => args.get(1),
+        T::IndexSig { value, .. } => Some(&**value),
+        _ => return false,
+    };
+    let any = |v: &ast::TypeExpr| {
+        matches!(&v.kind, T::Named { path, .. }
+            if path.len() == 1 && matches!(path[0].name.as_str(), "any" | "unknown"))
+    };
+    cast || value.is_none_or(any)
+}
+
+/// Does the source of `m` tell of a view (module docs)?
+fn written(m: &ast::Module) -> bool {
+    struct Find {
+        found: bool,
+        cast: bool,
+    }
+    impl<'a> visit::Visit<'a> for Find {
+        fn ty(&mut self, t: &'a ast::TypeExpr) {
+            self.found |= names_record(t, self.cast);
+        }
+        fn expr(&mut self, e: &'a ast::Expr) {
+            if let ast::ExprKind::Cast { ty, .. } = &e.kind {
+                let mut inner = Find {
+                    found: false,
+                    cast: true,
+                };
+                visit::walk_type_expr(ty, &mut inner);
+                self.found |= inner.found;
+            }
+        }
+    }
+    let mut f = Find {
+        found: false,
+        cast: false,
+    };
+    visit::walk_module(m, &mut f);
+    f.found
+}
+
+impl Ctx<'_> {
+    /// Do the writes to the program's records count what a view's object refuses (module docs)?
+    pub(crate) fn record_views_refuse(&mut self) -> bool {
+        if let Some(known) = self.fn_sites.record_views.expected {
+            return known;
+        }
+        let mut own = self.modules.iter().filter(|m| !m.is_std);
+        let found = own.any(|m| written(&m.ast));
+        self.fn_sites.record_views.expected = Some(found);
+        found
+    }
+
+    /// The program's own code converts an `any` to type `t`.
+    pub(crate) fn note_record_view(&mut self, t: TyId) {
+        if !self.fn_sites.record_views.made {
+            self.fn_sites.record_views.made =
+                self.ty.mentions_param(t) || lazy_std::holds_string_record_once(self, t);
+        }
+    }
+
+    /// Is a round needed that counts the writes: this one checked some that didn't, and a
+    /// conversion that may make a view?
+    pub(crate) fn record_views_late(&self, assumed: &mut Assumed) -> bool {
+        let r = &self.fn_sites.record_views;
+        let late = r.made && r.written && r.expected != Some(true);
+        assumed.record_refusals |= late;
+        late
+    }
+}

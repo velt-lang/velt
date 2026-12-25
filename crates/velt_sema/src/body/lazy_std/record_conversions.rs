@@ -109,7 +109,7 @@ pub(crate) fn record_args(cx: &Ctx, t: TyId) -> Option<(TyId, TyId)> {
 
 /// [`holds_string_record`] of `t`, keeping the types a "no" looked at: none of them holds one
 /// either, and the walk asks again about the same types for every definition that has them.
-pub(super) fn holds_string_record_once(cx: &mut Ctx, t: TyId) -> bool {
+pub(crate) fn holds_string_record_once(cx: &mut Ctx, t: TyId) -> bool {
     let mut seen = FxHashSet::default();
     let holds = holds_string_record(cx, t, &mut seen);
     if !holds {

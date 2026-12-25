@@ -154,6 +154,10 @@ pub(crate) fn run<'m>(
                 // A union a field was refused in is one a function was found to return later.
                 let last = rounds == FN_SITE_ROUNDS;
                 (cx, entry) = new_cx("round: returned objects", held, &seeds, last, &views);
+            } else if error_count(&cx) == 0 && cx.record_views_late(&mut assumed.borrow_mut()) {
+                // A record may be a view of an object after all, whose refusals weren't counted.
+                let last = rounds == FN_SITE_ROUNDS;
+                (cx, entry) = new_cx("round: record refusals", held, &seeds, last, &views);
             } else if error_count(&cx) == 0
                 && body::lazy_std::too_late(&mut cx, &mut assumed.borrow_mut())
             {
@@ -323,6 +327,7 @@ pub(crate) fn assume(cx: &mut Ctx, a: &Assumed) {
     body::kept_literals::assume(cx, &a.kept_literals);
     body::literal_unions::assume(cx, &a.literal_unions);
     crate::field_inference::assume(cx, &a.field_types);
+    cx.fn_sites.record_views.expect(a.record_refusals);
 }
 
 /// [`crate::never_made::grown`] with the rounds' record of it.

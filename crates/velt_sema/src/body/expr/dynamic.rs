@@ -84,6 +84,7 @@ impl FnCx<'_, '_> {
             if self.record_of_strings(exp) {
                 self.cx.object_copies.dynamic_records = true;
             }
+            self.cx.note_record_view(exp);
         }
         match (from, to) {
             (None, None) => Err(h),
