@@ -1,0 +1,5096 @@
+{
+ "modules": {
+  "db/generated": {
+   "rowsExactI64": {
+    "params": [
+     "f64"
+    ],
+    "result": "bool",
+    "lines": 28,
+    "programs": [
+     "todo-api"
+    ]
+   }
+  },
+  "dev/handover_posix": {
+   "roundTrip": {
+    "params": [
+     "usize"
+    ],
+    "result": "i32",
+    "lines": 11712,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   }
+  },
+  "dev/stop": {
+   "drained": {
+    "params": [],
+    "result": "void",
+    "lines": 135,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "stopSignal": {
+    "params": [],
+    "result": "u64",
+    "lines": 11606,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "underDev": {
+    "params": [],
+    "result": "bool",
+    "lines": 16337,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "encoding/json/node_syntax": {
+   "isHex": {
+    "params": [
+     "i64"
+    ],
+    "result": "bool",
+    "lines": 51,
+    "programs": [
+     "todo-api"
+    ]
+   }
+  },
+  "encoding/json/reader_ops": {
+   "shortPath": {
+    "params": [
+     "string"
+    ],
+    "result": "string",
+    "lines": 13646,
+    "programs": [
+     "todo-api"
+    ]
+   }
+  },
+  "encoding/json/scan": {
+   "hexValue": {
+    "params": [
+     "u8"
+    ],
+    "result": "i64",
+    "lines": 41,
+    "programs": [
+     "todo-api"
+    ]
+   }
+  },
+  "encoding/json/scan_escape": {
+   "detailText": {
+    "params": [
+     "u8"
+    ],
+    "result": "string",
+    "lines": 142,
+    "programs": [
+     "todo-api"
+    ]
+   },
+   "blankComments": {
+    "params": [
+     "string"
+    ],
+    "result": "string",
+    "lines": 13558,
+    "programs": [
+     "todo-api"
+    ]
+   }
+  },
+  "encoding/json/writer": {
+   "writeString": {
+    "params": [
+     "string",
+     "string"
+    ],
+    "result": "void",
+    "lines": 14360,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "encoding/json/writer_number": {
+   "writeF64": {
+    "params": [
+     "string",
+     "f64"
+    ],
+    "result": "void",
+    "lines": 15330,
+    "programs": [
+     "todo-api"
+    ]
+   }
+  },
+  "encoding/string_bytes": {
+   "utf8Substring": {
+    "params": [
+     "string",
+     "usize",
+     "usize"
+    ],
+    "result": "string",
+    "lines": 12474,
+    "programs": [
+     "todo-api"
+    ]
+   }
+  },
+  "ffi/str_bytes": {
+   "strBytesOf": {
+    "params": [
+     "string"
+    ],
+    "result": "string",
+    "lines": 11192,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "byteLength": {
+    "params": [
+     "string"
+    ],
+    "result": "usize",
+    "lines": 28,
+    "programs": [
+     "todo-api"
+    ]
+   }
+  },
+  "fs/errors": {
+   "errnoLine": {
+    "params": [
+     "i32"
+    ],
+    "result": "string",
+    "lines": 20206,
+    "programs": [
+     "todo-api"
+    ]
+   }
+  },
+  "fs/fd/file_calls": {
+   "lastError": {
+    "params": [],
+    "result": "i32",
+    "lines": 22,
+    "programs": [
+     "todo-api"
+    ]
+   },
+   "closeFd": {
+    "params": [
+     "i32"
+    ],
+    "result": "i32",
+    "lines": 29,
+    "programs": [
+     "todo-api"
+    ]
+   }
+  },
+  "fs/fd/guards": {
+   "badPath": {
+    "params": [
+     "string"
+    ],
+    "result": "void",
+    "lines": 11580,
+    "programs": [
+     "todo-api"
+    ]
+   }
+  },
+  "fs/path_arg": {
+   "checkPathArg": {
+    "params": [
+     "string",
+     "string"
+    ],
+    "result": "void",
+    "lines": 22986,
+    "programs": [
+     "todo-api"
+    ]
+   }
+  },
+  "fs/whole/posix_calls": {
+   "writeFlags": {
+    "params": [
+     "bool"
+    ],
+    "result": "i32",
+    "lines": 870,
+    "programs": [
+     "todo-api"
+    ]
+   },
+   "readFlags": {
+    "params": [],
+    "result": "i32",
+    "lines": 808,
+    "programs": [
+     "todo-api"
+    ]
+   }
+  },
+  "fs/whole/pseudo_linux": {
+   "onKernelFs": {
+    "params": [
+     "i32"
+    ],
+    "result": "bool",
+    "lines": 91,
+    "programs": [
+     "todo-api"
+    ]
+   }
+  },
+  "fs/whole/pseudo_path": {
+   "kernelPath": {
+    "params": [
+     "string"
+    ],
+    "result": "bool",
+    "lines": 20137,
+    "programs": [
+     "todo-api"
+    ]
+   }
+  },
+  "lang/array/range": {
+   "clampPosition": {
+    "params": [
+     "i64",
+     "usize"
+    ],
+    "result": "usize",
+    "lines": 45,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "searchStart": {
+    "params": [
+     "number",
+     "usize"
+    ],
+    "result": "usize",
+    "lines": 59,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "lang/bytes/copy_args": {
+   "copyOutOfRange": {
+    "params": [
+     "string",
+     "string",
+     "number"
+    ],
+    "result": "never",
+    "lines": 23024,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "copyPosition": {
+    "params": [
+     "number"
+    ],
+    "result": "number",
+    "lines": 62,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "lang/bytes/encodings": {
+   "byteLengthIn": {
+    "params": [
+     "string",
+     "string"
+    ],
+    "result": "usize",
+    "lines": 17460,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "lang/bytes/move_c": {
+   "moveAt": {
+    "params": [
+     "usize",
+     "usize",
+     "usize"
+    ],
+    "result": "void",
+    "lines": 11263,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "lang/bytes/range_text": {
+   "stringTooLong": {
+    "params": [],
+    "result": "never",
+    "lines": 11207,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "finished": {
+    "params": [
+     "string"
+    ],
+    "result": "string",
+    "lines": 6,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "lowBytes": {
+    "params": [
+     "u64",
+     "usize"
+    ],
+    "result": "u64",
+    "lines": 24,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "wordAt": {
+    "params": [
+     "usize",
+     "usize",
+     "usize"
+    ],
+    "result": "u64",
+    "lines": 44,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   }
+  },
+  "lang/bytes/raw": {
+   "relative": {
+    "params": [
+     "i64",
+     "usize"
+    ],
+    "result": "usize",
+    "lines": 45,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "lang/dom_exception": {
+   "legacyCode": {
+    "params": [
+     "string"
+    ],
+    "result": "number",
+    "lines": 685,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "lang/hooks/array": {
+   "arrayLength": {
+    "params": [
+     "number"
+    ],
+    "result": "usize",
+    "lines": 11617,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "lang/hooks/clock": {
+   "perfNow": {
+    "params": [],
+    "result": "f64",
+    "lines": 163,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "dateNow": {
+    "params": [],
+    "result": "i64",
+    "lines": 123,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "clockStart": {
+    "params": [],
+    "result": "void",
+    "lines": 113,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   }
+  },
+  "lang/hooks/clock_linux": {
+   "monotonicNs": {
+    "params": [],
+    "result": "u64",
+    "lines": 100,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "lang/hooks/cpu": {
+   "cpuStart": {
+    "params": [],
+    "result": "void",
+    "lines": 1541,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   }
+  },
+  "lang/hooks/drop_queue": {
+   "dropDrain": {
+    "params": [],
+    "result": "void",
+    "lines": 123,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "dropQueue": {
+    "params": [
+     "usize",
+     "usize"
+    ],
+    "result": "void",
+    "lines": 11383,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   }
+  },
+  "lang/hooks/error": {
+   "containsBytes": {
+    "params": [
+     "string",
+     "string"
+    ],
+    "result": "bool",
+    "lines": 158,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "errorText": {
+    "params": [
+     "string",
+     "string"
+    ],
+    "result": "string",
+    "lines": 11410,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "endsWithError": {
+    "params": [
+     "string"
+    ],
+    "result": "bool",
+    "lines": 128,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   }
+  },
+  "lang/hooks/exit": {
+   "processStart": {
+    "params": [],
+    "result": "void",
+    "lines": 30,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   }
+  },
+  "lang/hooks/futex_linux": {
+   "wordWake": {
+    "params": [
+     "usize"
+    ],
+    "result": "void",
+    "lines": 763,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   }
+  },
+  "lang/hooks/heap": {
+   "heapAlloc": {
+    "params": [
+     "u64",
+     "u64"
+    ],
+    "result": "u64",
+    "lines": 11265,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "heapFree": {
+    "params": [
+     "u64",
+     "u64",
+     "u64"
+    ],
+    "result": "void",
+    "lines": 27,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "allocLarge": {
+    "params": [
+     "u64",
+     "u64"
+    ],
+    "result": "u64",
+    "lines": 11192,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "outOfMemory": {
+    "params": [
+     "u64"
+    ],
+    "result": "never",
+    "lines": 11192,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "arrayTooLong": {
+    "params": [],
+    "result": "never",
+    "lines": 11192,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "heapAllocZeroed": {
+    "params": [
+     "u64",
+     "u64"
+    ],
+    "result": "u64",
+    "lines": 11239,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "heapStart": {
+    "params": [],
+    "result": "void",
+    "lines": 16,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   }
+  },
+  "lang/hooks/inspect": {
+   "inspectStr": {
+    "params": [
+     "string",
+     "string"
+    ],
+    "result": "void",
+    "lines": 12868,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "pastDepth": {
+    "params": [
+     "u32"
+    ],
+    "result": "bool",
+    "lines": 17,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "inspectMore": {
+    "params": [
+     "string",
+     "u64"
+    ],
+    "result": "void",
+    "lines": 11284,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "inspectLength": {
+    "params": [
+     "string",
+     "u64"
+    ],
+    "result": "void",
+    "lines": 11309,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "openPlain": {
+    "params": [
+     "string",
+     "string",
+     "u32"
+    ],
+    "result": "bool",
+    "lines": 11224,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "lang/hooks/inspect_cycles": {
+   "inspectEnd": {
+    "params": [],
+    "result": "void",
+    "lines": 72,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "inspectBegin": {
+    "params": [],
+    "result": "void",
+    "lines": 26,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "inspectLeave": {
+    "params": [
+     "string"
+    ],
+    "result": "void",
+    "lines": 12332,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "openObject": {
+    "params": [
+     "string",
+     "string",
+     "u64",
+     "u32"
+    ],
+    "result": "bool",
+    "lines": 12383,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "inspectSave": {
+    "params": [],
+    "result": "u64",
+    "lines": 11317,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "inspectRestore": {
+    "params": [
+     "u64"
+    ],
+    "result": "void",
+    "lines": 180,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "lang/hooks/inspect_layout": {
+   "inspectLayout": {
+    "params": [
+     "string",
+     "u64"
+    ],
+    "result": "void",
+    "lines": 24106,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "lang/hooks/inspect_layout_text": {
+   "inspectAtomsSave": {
+    "params": [],
+    "result": "u64",
+    "lines": 19,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "inspectAtomsRestore": {
+    "params": [
+     "u64"
+    ],
+    "result": "void",
+    "lines": 105,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "inspectAtom": {
+    "params": [
+     "string",
+     "u64"
+    ],
+    "result": "void",
+    "lines": 11381,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "lang/hooks/json_fault": {
+   "jsonThrow": {
+    "params": [],
+    "result": "never",
+    "lines": 11628,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "jsonFaulted": {
+    "params": [],
+    "result": "bool",
+    "lines": 8,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "lang/hooks/many_walk": {
+   "manyPush": {
+    "params": [
+     "usize",
+     "usize"
+    ],
+    "result": "void",
+    "lines": 11328,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "manyDrain": {
+    "params": [],
+    "result": "void",
+    "lines": 119,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "manyAbort": {
+    "params": [],
+    "result": "void",
+    "lines": 65,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "lang/hooks/mem_raw": {
+   "ld32": {
+    "params": [
+     "usize"
+    ],
+    "result": "u32",
+    "lines": 8,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "ld": {
+    "params": [
+     "usize"
+    ],
+    "result": "usize",
+    "lines": 8,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "st": {
+    "params": [
+     "usize",
+     "usize"
+    ],
+    "result": "void",
+    "lines": 8,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "release": {
+    "params": [
+     "usize",
+     "usize"
+    ],
+    "result": "void",
+    "lines": 40,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "st32": {
+    "params": [
+     "usize",
+     "u32"
+    ],
+    "result": "void",
+    "lines": 8,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "zeroed": {
+    "params": [
+     "usize"
+    ],
+    "result": "usize",
+    "lines": 11236,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "alloc": {
+    "params": [
+     "usize"
+    ],
+    "result": "usize",
+    "lines": 11203,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   }
+  },
+  "lang/hooks/mutex": {
+   "mutexUnlock": {
+    "params": [
+     "usize"
+    ],
+    "result": "void",
+    "lines": 12300,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "mutexLock": {
+    "params": [
+     "usize"
+    ],
+    "result": "void",
+    "lines": 12212,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "lang/hooks/number": {
+   "u64ToString": {
+    "params": [
+     "u64",
+     "f64"
+    ],
+    "result": "string",
+    "lines": 12698,
+    "programs": [
+     "todo-api"
+    ]
+   }
+  },
+  "lang/hooks/number_float": {
+   "floatPush": {
+    "params": [
+     "string",
+     "f64"
+    ],
+    "result": "void",
+    "lines": 14467,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "floatText": {
+    "params": [
+     "f64"
+    ],
+    "result": "string",
+    "lines": 14137,
+    "programs": [
+     "todo-api"
+    ]
+   }
+  },
+  "lang/hooks/number_text": {
+   "uintText": {
+    "params": [
+     "u64"
+    ],
+    "result": "string",
+    "lines": 435,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "intPush": {
+    "params": [
+     "string",
+     "i64"
+    ],
+    "result": "void",
+    "lines": 12190,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "uintPush": {
+    "params": [
+     "string",
+     "u64"
+    ],
+    "result": "void",
+    "lines": 11910,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "intText": {
+    "params": [
+     "i64"
+    ],
+    "result": "string",
+    "lines": 537,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "numberInspectPush": {
+    "params": [
+     "string",
+     "f64"
+    ],
+    "result": "void",
+    "lines": 14186,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "lang/hooks/panic": {
+   "panicExit": {
+    "params": [
+     "string",
+     "bool"
+    ],
+    "result": "never",
+    "lines": 8481,
+    "programs": [
+     "tcp"
+    ]
+   }
+  },
+  "lang/hooks/process": {
+   "stdoutWrittenSince": {
+    "params": [],
+    "result": "bool",
+    "lines": 8,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "stdoutWritten": {
+    "params": [],
+    "result": "void",
+    "lines": 81,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   }
+  },
+  "lang/hooks/program_thread": {
+   "programThread": {
+    "params": [],
+    "result": "void",
+    "lines": 15,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   }
+  },
+  "lang/hooks/reactor_epoll": {
+   "errno": {
+    "params": [],
+    "result": "i32",
+    "lines": 11235,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "accept": {
+    "params": [
+     "i32",
+     "usize",
+     "usize"
+    ],
+    "result": "i32",
+    "lines": 67,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "prepare": {
+    "params": [
+     "i32"
+    ],
+    "result": "i32",
+    "lines": 11258,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   }
+  },
+  "lang/hooks/record": {
+   "arrayIndex": {
+    "params": [
+     "string"
+    ],
+    "result": "i64",
+    "lines": 141,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "lang/hooks/record_shaped": {
+   "shapeAt": {
+    "params": [
+     "u64"
+    ],
+    "result": "u64",
+    "lines": 8,
+    "programs": [
+     "todo-api"
+    ]
+   },
+   "freeOwnShape": {
+    "params": [
+     "u64"
+    ],
+    "result": "void",
+    "lines": 73,
+    "programs": [
+     "todo-api"
+    ]
+   }
+  },
+  "lang/hooks/rw_self": {
+   "releaseThread": {
+    "params": [],
+    "result": "usize",
+    "lines": 137,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   }
+  },
+  "lang/hooks/sched": {
+   "schedBox": {
+    "params": [
+     "usize",
+     "usize",
+     "usize",
+     "u64",
+     "u64"
+    ],
+    "result": "usize",
+    "lines": 85483,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "schedAwaitTick": {
+    "params": [
+     "usize"
+    ],
+    "result": "u64",
+    "lines": 11834,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "schedAwaitReady": {
+    "params": [
+     "u64",
+     "usize"
+    ],
+    "result": "u32",
+    "lines": 410,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "schedStart": {
+    "params": [
+     "usize",
+     "usize",
+     "bool"
+    ],
+    "result": "void",
+    "lines": 86171,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "schedMicrotask": {
+    "params": [],
+    "result": "usize",
+    "lines": 12088,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "schedSleep": {
+    "params": [
+     "i64"
+    ],
+    "result": "usize",
+    "lines": 86093,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "schedHandled": {
+    "params": [
+     "usize",
+     "u64",
+     "usize"
+    ],
+    "result": "void",
+    "lines": 28606,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "schedExit": {
+    "params": [
+     "i32"
+    ],
+    "result": "never",
+    "lines": 29108,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "schedTimerClear": {
+    "params": [
+     "u64"
+    ],
+    "result": "void",
+    "lines": 85430,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "schedKeepAliveRelease": {
+    "params": [],
+    "result": "void",
+    "lines": 85357,
+    "programs": [
+     "http_hello",
+     "http_hello",
+     "todo-api",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "schedKeepAliveAcquire": {
+    "params": [],
+    "result": "void",
+    "lines": 85366,
+    "programs": [
+     "http_hello",
+     "http_hello",
+     "todo-api",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "schedTimerNew": {
+    "params": [
+     "i64"
+    ],
+    "result": "u64",
+    "lines": 86280,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "schedUnrefDue": {
+    "params": [],
+    "result": "usize",
+    "lines": 85718,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "schedTimerTurn": {
+    "params": [
+     "u64",
+     "u64"
+    ],
+    "result": "usize",
+    "lines": 85623,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "schedTimerFree": {
+    "params": [
+     "u64"
+    ],
+    "result": "void",
+    "lines": 85477,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "schedPinned": {
+    "params": [
+     "i64"
+    ],
+    "result": "void",
+    "lines": 85731,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "schedModuleReady": {
+    "params": [
+     "usize",
+     "u64"
+    ],
+    "result": "void",
+    "lines": 167,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "schedBlockOn": {
+    "params": [
+     "usize",
+     "usize",
+     "u64"
+    ],
+    "result": "void",
+    "lines": 86453,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "schedFinish": {
+    "params": [
+     "i32"
+    ],
+    "result": "void",
+    "lines": 72603,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "schedModuleBlock": {
+    "params": [
+     "usize"
+    ],
+    "result": "usize",
+    "lines": 12414,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "schedLatchOpen": {
+    "params": [
+     "u64"
+    ],
+    "result": "void",
+    "lines": 28322,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "schedLatchFree": {
+    "params": [
+     "u64"
+    ],
+    "result": "void",
+    "lines": 140,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "schedLatchWait": {
+    "params": [
+     "u64"
+    ],
+    "result": "usize",
+    "lines": 12207,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "schedLatchNew": {
+    "params": [],
+    "result": "u64",
+    "lines": 11279,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "schedPeek": {
+    "params": [
+     "usize"
+    ],
+    "result": "u32",
+    "lines": 28367,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "lang/hooks/sched_blocking": {
+   "supported": {
+    "params": [],
+    "result": "bool",
+    "lines": 3,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "pop": {
+    "params": [
+     "usize"
+    ],
+    "result": "usize",
+    "lines": 50,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "unlock": {
+    "params": [
+     "usize"
+    ],
+    "result": "void",
+    "lines": 17,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "jobDone": {
+    "params": [
+     "usize"
+    ],
+    "result": "void",
+    "lines": 1012,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "pool": {
+    "params": [],
+    "result": "usize",
+    "lines": 11649,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "runJob": {
+    "params": [
+     "usize"
+    ],
+    "result": "void",
+    "lines": 11294,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "lock": {
+    "params": [
+     "usize"
+    ],
+    "result": "void",
+    "lines": 69,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "next": {
+    "params": [
+     "usize"
+    ],
+    "result": "usize",
+    "lines": 11998,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   }
+  },
+  "lang/hooks/sched_budget": {
+   "spend": {
+    "params": [],
+    "result": "bool",
+    "lines": 103,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "spent": {
+    "params": [],
+    "result": "bool",
+    "lines": 92,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "lang/hooks/sched_debug": {
+   "jobPlace": {
+    "params": [],
+    "result": "usize",
+    "lines": 30,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "holdJob": {
+    "params": [],
+    "result": "void",
+    "lines": 12705,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "landingPause": {
+    "params": [],
+    "result": "void",
+    "lines": 12718,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "handlePause": {
+    "params": [
+     "u64"
+    ],
+    "result": "void",
+    "lines": 12702,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "handleHeld": {
+    "params": [
+     "u64"
+    ],
+    "result": "bool",
+    "lines": 13,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "jobGave": {
+    "params": [],
+    "result": "void",
+    "lines": 10,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "jobsBeforeGave": {
+    "params": [
+     "usize"
+    ],
+    "result": "bool",
+    "lines": 15,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "landingHeld": {
+    "params": [],
+    "result": "bool",
+    "lines": 23,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   }
+  },
+  "lang/hooks/sched_end": {
+   "keepAcquire": {
+    "params": [
+     "usize"
+    ],
+    "result": "void",
+    "lines": 18,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   }
+  },
+  "lang/hooks/sched_io": {
+   "notReady": {
+    "params": [
+     "usize",
+     "u32"
+    ],
+    "result": "void",
+    "lines": 36,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "register": {
+    "params": [
+     "i32",
+     "u32",
+     "u32"
+    ],
+    "result": "usize",
+    "lines": 12376,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "due": {
+    "params": [
+     "usize"
+    ],
+    "result": "void",
+    "lines": 229,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "supported": {
+    "params": [],
+    "result": "bool",
+    "lines": 56,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   }
+  },
+  "lang/hooks/sched_io_table": {
+   "leave": {
+    "params": [
+     "usize"
+    ],
+    "result": "void",
+    "lines": 40,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "enter": {
+    "params": [
+     "u64"
+    ],
+    "result": "usize",
+    "lines": 12169,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "lock": {
+    "params": [
+     "usize"
+    ],
+    "result": "void",
+    "lines": 89,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "unlock": {
+    "params": [
+     "usize"
+    ],
+    "result": "void",
+    "lines": 34,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "handleOf": {
+    "params": [
+     "usize"
+    ],
+    "result": "u64",
+    "lines": 45,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "lookup": {
+    "params": [
+     "u64"
+    ],
+    "result": "usize",
+    "lines": 127,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   }
+  },
+  "lang/hooks/sched_io_wait": {
+   "now": {
+    "params": [],
+    "result": "u64",
+    "lines": 11687,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "satisfied": {
+    "params": [
+     "usize",
+     "u32",
+     "usize"
+    ],
+    "result": "bool",
+    "lines": 111,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "waitFor": {
+    "params": [
+     "u64",
+     "u32",
+     "u64",
+     "u64"
+    ],
+    "result": "usize",
+    "lines": 11472,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "waitAlso": {
+    "params": [
+     "u64",
+     "u32",
+     "u64",
+     "u64",
+     "usize"
+    ],
+    "result": "usize",
+    "lines": 11489,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "waitLinked": {
+    "params": [
+     "usize",
+     "u64",
+     "u32",
+     "u64",
+     "u64"
+    ],
+    "result": "usize",
+    "lines": 11573,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   }
+  },
+  "lang/hooks/sched_io_write": {
+   "endSource": {
+    "params": [
+     "usize",
+     "bool"
+    ],
+    "result": "void",
+    "lines": 12708,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "sendNow": {
+    "params": [
+     "usize",
+     "usize",
+     "usize"
+    ],
+    "result": "usize",
+    "lines": 11838,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "append": {
+    "params": [
+     "usize",
+     "usize",
+     "usize"
+    ],
+    "result": "void",
+    "lines": 11493,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   }
+  },
+  "lang/hooks/sched_mem": {
+   "load": {
+    "params": [
+     "usize"
+    ],
+    "result": "usize",
+    "lines": 9,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "load32": {
+    "params": [
+     "usize"
+    ],
+    "result": "u32",
+    "lines": 9,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "dec": {
+    "params": [
+     "usize"
+    ],
+    "result": "usize",
+    "lines": 9,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "store32": {
+    "params": [
+     "usize",
+     "u32"
+    ],
+    "result": "void",
+    "lines": 9,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "cas32": {
+    "params": [
+     "usize",
+     "u32",
+     "u32"
+    ],
+    "result": "u32",
+    "lines": 11,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "inc": {
+    "params": [
+     "usize"
+    ],
+    "result": "usize",
+    "lines": 9,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "yieldCore": {
+    "params": [],
+    "result": "void",
+    "lines": 11,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   }
+  },
+  "lang/hooks/sched_node": {
+   "nodeOf": {
+    "params": [
+     "usize"
+    ],
+    "result": "usize",
+    "lines": 6,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "nodePoll": {
+    "params": [
+     "usize",
+     "usize"
+    ],
+    "result": "u32",
+    "lines": 17808,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "lang/hooks/sched_node_catch": {
+   "panicOf": {
+    "params": [
+     "usize"
+    ],
+    "result": "usize",
+    "lines": 26,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "releasePromise": {
+    "params": [
+     "usize"
+    ],
+    "result": "void",
+    "lines": 14401,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "lang/hooks/sched_node_report": {
+   "schedQuiet": {
+    "params": [],
+    "result": "bool",
+    "lines": 8,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "schedUncaughtFirst": {
+    "params": [],
+    "result": "void",
+    "lines": 10,
+    "programs": [
+     "tcp"
+    ]
+   }
+  },
+  "lang/hooks/sched_node_transfer": {
+   "schedTransfer": {
+    "params": [
+     "usize",
+     "usize"
+    ],
+    "result": "void",
+    "lines": 32399,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "lang/hooks/sched_race": {
+   "schedRace": {
+    "params": [
+     "usize",
+     "u64",
+     "u64",
+     "usize",
+     "bool"
+    ],
+    "result": "usize",
+    "lines": 31154,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "lang/hooks/sched_share": {
+   "schedShare": {
+    "params": [
+     "usize",
+     "u64",
+     "usize",
+     "usize"
+    ],
+    "result": "usize",
+    "lines": 33034,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "lang/hooks/sched_share_alias": {
+   "schedWrapped": {
+    "params": [
+     "usize",
+     "usize"
+    ],
+    "result": "void",
+    "lines": 18321,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "schedFutAlias": {
+    "params": [
+     "usize",
+     "usize",
+     "usize"
+    ],
+    "result": "void",
+    "lines": 28588,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "schedBoxHandled": {
+    "params": [
+     "usize"
+    ],
+    "result": "bool",
+    "lines": 33,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "schedGivenBack": {
+    "params": [
+     "usize",
+     "usize"
+    ],
+    "result": "void",
+    "lines": 18326,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "lang/hooks/sched_signal": {
+   "watch": {
+    "params": [
+     "i32"
+    ],
+    "result": "bool",
+    "lines": 12840,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "unwatch": {
+    "params": [
+     "i32"
+    ],
+    "result": "bool",
+    "lines": 11385,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "readEnd": {
+    "params": [],
+    "result": "u64",
+    "lines": 12634,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "lang/hooks/sched_spawn": {
+   "schedSpawn": {
+    "params": [
+     "usize",
+     "usize",
+     "usize",
+     "u64",
+     "u64",
+     "u64",
+     "usize",
+     "usize",
+     "bool"
+    ],
+    "result": "usize",
+    "lines": 86406,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   }
+  },
+  "lang/hooks/sched_task": {
+   "exec": {
+    "params": [],
+    "result": "usize",
+    "lines": 21,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "main": {
+    "params": [],
+    "result": "usize",
+    "lines": 10,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   }
+  },
+  "lang/hooks/sched_yield": {
+   "schedYieldDrop": {
+    "params": [
+     "usize"
+    ],
+    "result": "void",
+    "lines": 360,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "schedYieldReady": {
+    "params": [
+     "usize",
+     "usize"
+    ],
+    "result": "u32",
+    "lines": 12614,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "schedYield": {
+    "params": [
+     "usize"
+    ],
+    "result": "usize",
+    "lines": 12214,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "lang/hooks/stdout": {
+   "writeStr": {
+    "params": [
+     "u32",
+     "string"
+    ],
+    "result": "void",
+    "lines": 11192,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "initOutput": {
+    "params": [],
+    "result": "void",
+    "lines": 87,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "threadEnd": {
+    "params": [],
+    "result": "void",
+    "lines": 11242,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "registerExitFlush": {
+    "params": [],
+    "result": "void",
+    "lines": 11616,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "flushForExit": {
+    "params": [],
+    "result": "void",
+    "lines": 11192,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "writeByte": {
+    "params": [
+     "u32",
+     "u8"
+    ],
+    "result": "void",
+    "lines": 11524,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   }
+  },
+  "lang/hooks/str_core": {
+   "strClone": {
+    "params": [
+     "string"
+    ],
+    "result": "string",
+    "lines": 61,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "strDrop": {
+    "params": [
+     "string"
+    ],
+    "result": "void",
+    "lines": 303,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "strConcat": {
+    "params": [
+     "string",
+     "string"
+    ],
+    "result": "string",
+    "lines": 11533,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "strbufNew": {
+    "params": [
+     "u64"
+    ],
+    "result": "string",
+    "lines": 11192,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   }
+  },
+  "lang/hooks/str_key": {
+   "strEquals": {
+    "params": [
+     "string",
+     "string"
+    ],
+    "result": "bool",
+    "lines": 395,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "strHash": {
+    "params": [
+     "string"
+    ],
+    "result": "u64",
+    "lines": 379,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "strHashBySecret": {
+    "params": [
+     "string",
+     "u64"
+    ],
+    "result": "u64",
+    "lines": 356,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "lang/hooks/thread_name": {
+   "nameThread": {
+    "params": [
+     "string"
+    ],
+    "result": "void",
+    "lines": 11895,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   }
+  },
+  "lang/hooks/thread_posix": {
+   "startDetached": {
+    "params": [
+     "usize",
+     "usize"
+    ],
+    "result": "bool",
+    "lines": 11752,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   }
+  },
+  "lang/hooks/thrown_at": {
+   "setSlot": {
+    "params": [
+     "usize"
+    ],
+    "result": "void",
+    "lines": 6,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "slot": {
+    "params": [],
+    "result": "usize",
+    "lines": 6,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   }
+  },
+  "lang/hooks/transfer": {
+   "xferFind": {
+    "params": [
+     "usize"
+    ],
+    "result": "usize",
+    "lines": 126,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "xferRecord": {
+    "params": [
+     "usize",
+     "usize"
+    ],
+    "result": "void",
+    "lines": 11526,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "xferBegin": {
+    "params": [],
+    "result": "void",
+    "lines": 10,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "xferEnd": {
+    "params": [],
+    "result": "void",
+    "lines": 264,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "xferDefer": {
+    "params": [
+     "usize",
+     "usize"
+    ],
+    "result": "u8",
+    "lines": 11429,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "xferKeeps": {
+    "params": [],
+    "result": "u8",
+    "lines": 43,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   }
+  },
+  "lang/hooks/uncaught": {
+   "uncaughtWrite": {
+    "params": [
+     "string"
+    ],
+    "result": "void",
+    "lines": 11200,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "uncaughtReport": {
+    "params": [],
+    "result": "void",
+    "lines": 83,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   }
+  },
+  "lang/hooks/unwind": {
+   "panicRaise": {
+    "params": [
+     "string"
+    ],
+    "result": "never",
+    "lines": 11192,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "lang/hooks/unwind_itanium": {
+   "panicText": {
+    "params": [
+     "usize"
+    ],
+    "result": "string",
+    "lines": 15405,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "lang/intrinsics/bits": {
+   "popcount64": {
+    "params": [
+     "u64"
+    ],
+    "result": "usize",
+    "lines": 6,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "ctz64": {
+    "params": [
+     "u64"
+    ],
+    "result": "usize",
+    "lines": 6,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "lang/map/spread": {
+   "secretFor": {
+    "params": [
+     "u64",
+     "u64"
+    ],
+    "result": "u64",
+    "lines": 11897,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "lang/map/table": {
+   "tooMany": {
+    "params": [],
+    "result": "void",
+    "lines": 11563,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "lang/number/integer": {
+   "pushI64": {
+    "params": [
+     "string",
+     "i64"
+    ],
+    "result": "void",
+    "lines": 12183,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "pushU64": {
+    "params": [
+     "string",
+     "u64"
+    ],
+    "result": "void",
+    "lines": 11903,
+    "programs": [
+     "todo-api"
+    ]
+   }
+  },
+  "lang/number/parse": {
+   "toNumber": {
+    "params": [
+     "string"
+    ],
+    "result": "f64",
+    "lines": 15615,
+    "programs": [
+     "todo-api"
+    ]
+   }
+  },
+  "lang/number/parse_int": {
+   "parseIntOf": {
+    "params": [
+     "string",
+     "i64"
+    ],
+    "result": "f64",
+    "lines": 16088,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "lang/random/os_linux": {
+   "fillRandomAt": {
+    "params": [
+     "usize",
+     "usize"
+    ],
+    "result": "void",
+    "lines": 11671,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "lang/sort/stable": {
+   "log2": {
+    "params": [
+     "usize"
+    ],
+    "result": "usize",
+    "lines": 22,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "isqrt": {
+    "params": [
+     "usize"
+    ],
+    "result": "usize",
+    "lines": 44,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "lang/string/buffer_alloc": {
+   "isOnly": {
+    "params": [
+     "usize"
+    ],
+    "result": "bool",
+    "lines": 13,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "growBuffer": {
+    "params": [
+     "usize",
+     "usize",
+     "usize",
+     "bool"
+    ],
+    "result": "usize",
+    "lines": 11192,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "addLone": {
+    "params": [
+     "u64",
+     "u64"
+    ],
+    "result": "u64",
+    "lines": 25,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "loneField": {
+    "params": [
+     "usize"
+    ],
+    "result": "u64",
+    "lines": 24,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "setLoneField": {
+    "params": [
+     "usize",
+     "u64"
+    ],
+    "result": "void",
+    "lines": 11,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "grown": {
+    "params": [
+     "usize",
+     "usize"
+    ],
+    "result": "usize",
+    "lines": 43,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "loneLessOne": {
+    "params": [
+     "u64"
+    ],
+    "result": "u64",
+    "lines": 17,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "copyBytes": {
+    "params": [
+     "usize",
+     "usize",
+     "usize"
+    ],
+    "result": "void",
+    "lines": 132,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "addHeader": {
+    "params": [
+     "usize",
+     "usize",
+     "usize",
+     "usize"
+    ],
+    "result": "usize",
+    "lines": 11192,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   }
+  },
+  "lang/string/buffer_count": {
+   "release": {
+    "params": [
+     "usize",
+     "usize",
+     "bool"
+    ],
+    "result": "void",
+    "lines": 209,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   }
+  },
+  "lang/string/builder": {
+   "clampedCap": {
+    "params": [
+     "u64"
+    ],
+    "result": "usize",
+    "lines": 15,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "moveUp": {
+    "params": [
+     "usize",
+     "usize",
+     "usize"
+    ],
+    "result": "void",
+    "lines": 50,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "lang/string/builder_push": {
+   "countUnits": {
+    "params": [
+     "usize",
+     "usize"
+    ],
+    "result": "usize",
+    "lines": 48,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "firstBytes": {
+    "params": [
+     "u64",
+     "usize"
+    ],
+    "result": "u64",
+    "lines": 19,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   }
+  },
+  "lang/string/case": {
+   "toLowerCase": {
+    "params": [
+     "string"
+    ],
+    "result": "string",
+    "lines": 15051,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "toUpperCase": {
+    "params": [
+     "string"
+    ],
+    "result": "string",
+    "lines": 15051,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "lang/string/code_units": {
+   "isHalfNeedle": {
+    "params": [
+     "string",
+     "usize"
+    ],
+    "result": "bool",
+    "lines": 160,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "nextUnit": {
+    "params": [
+     "string",
+     "u64"
+    ],
+    "result": "u64",
+    "lines": 86,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "lang/string/concat": {
+   "joined": {
+    "params": [
+     "string",
+     "usize",
+     "usize",
+     "usize",
+     "u64",
+     "bool"
+    ],
+    "result": "string",
+    "lines": 11192,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   }
+  },
+  "lang/string/fill": {
+   "padStart": {
+    "params": [
+     "string",
+     "i64",
+     "string"
+    ],
+    "result": "string",
+    "lines": 12492,
+    "programs": [
+     "todo-api"
+    ]
+   }
+  },
+  "lang/string/half_pos": {
+   "unitsText": {
+    "params": [
+     "string",
+     "u64",
+     "u64"
+    ],
+    "result": "string",
+    "lines": 12698,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "unitsAfter": {
+    "params": [
+     "string",
+     "u64",
+     "string",
+     "usize"
+    ],
+    "result": "u64",
+    "lines": 115,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "halfFindPos": {
+    "params": [
+     "string",
+     "string",
+     "u64"
+    ],
+    "result": "u64",
+    "lines": 2087,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "unitText": {
+    "params": [
+     "string",
+     "u64"
+    ],
+    "result": "string",
+    "lines": 11589,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "lang/string/join": {
+   "joinAt": {
+    "params": [
+     "usize",
+     "usize",
+     "string"
+    ],
+    "result": "string",
+    "lines": 13707,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "lang/string/needle_scan": {
+   "findBytes": {
+    "params": [
+     "string",
+     "string",
+     "usize",
+     "usize",
+     "usize"
+    ],
+    "result": "i64",
+    "lines": 2248,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "lang/string/positions": {
+   "charCodeAtWide": {
+    "params": [
+     "string",
+     "i64"
+    ],
+    "result": "i64",
+    "lines": 13211,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "sliceWide": {
+    "params": [
+     "string",
+     "i64",
+     "i64"
+    ],
+    "result": "string",
+    "lines": 14369,
+    "programs": [
+     "todo-api"
+    ]
+   }
+  },
+  "lang/string/replace": {
+   "replaceAll": {
+    "params": [
+     "string",
+     "string",
+     "string"
+    ],
+    "result": "string",
+    "lines": 16887,
+    "programs": [
+     "todo-api"
+    ]
+   }
+  },
+  "lang/string/search": {
+   "startsWith": {
+    "params": [
+     "string",
+     "string"
+    ],
+    "result": "bool",
+    "lines": 857,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "indexOf": {
+    "params": [
+     "string",
+     "string",
+     "i64"
+    ],
+    "result": "i64",
+    "lines": 17112,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "lastIndexOf": {
+    "params": [
+     "string",
+     "string",
+     "i64"
+    ],
+    "result": "i64",
+    "lines": 17086,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "endsWith": {
+    "params": [
+     "string",
+     "string"
+    ],
+    "result": "bool",
+    "lines": 813,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "includes": {
+    "params": [
+     "string",
+     "string",
+     "i64"
+    ],
+    "result": "bool",
+    "lines": 17559,
+    "programs": [
+     "todo-api"
+    ]
+   }
+  },
+  "lang/string/split": {
+   "piece": {
+    "params": [
+     "string",
+     "usize",
+     "usize"
+    ],
+    "result": "string",
+    "lines": 11260,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "lang/string/text_parts": {
+   "startsWithLow": {
+    "params": [
+     "usize",
+     "usize"
+    ],
+    "result": "bool",
+    "lines": 36,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "wideLone": {
+    "params": [
+     "u64",
+     "u64"
+    ],
+    "result": "u64",
+    "lines": 64,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "joinsEnd": {
+    "params": [
+     "string"
+    ],
+    "result": "bool",
+    "lines": 425,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "loneOf": {
+    "params": [
+     "string"
+    ],
+    "result": "u64",
+    "lines": 286,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "joinedText": {
+    "params": [
+     "usize",
+     "usize",
+     "u32",
+     "usize",
+     "usize",
+     "usize",
+     "usize",
+     "u64",
+     "usize"
+    ],
+    "result": "string",
+    "lines": 11192,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "joinedPair": {
+    "params": [
+     "usize",
+     "usize"
+    ],
+    "result": "u32",
+    "lines": 93,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "joinsBuffer": {
+    "params": [
+     "usize",
+     "usize",
+     "usize",
+     "usize"
+    ],
+    "result": "bool",
+    "lines": 128,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "countLone": {
+    "params": [
+     "usize",
+     "usize"
+    ],
+    "result": "u64",
+    "lines": 59,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "fitsInline": {
+    "params": [
+     "usize",
+     "usize"
+    ],
+    "result": "bool",
+    "lines": 15,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   }
+  },
+  "lang/string/trim": {
+   "trim": {
+    "params": [
+     "string"
+    ],
+    "result": "string",
+    "lines": 11801,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "trimEnd": {
+    "params": [
+     "string"
+    ],
+    "result": "string",
+    "lines": 11723,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   }
+  },
+  "lang/string/unit_string": {
+   "unitString": {
+    "params": [
+     "i64"
+    ],
+    "result": "string",
+    "lines": 129,
+    "programs": [
+     "todo-api"
+    ]
+   }
+  },
+  "lang/typed_array/out_of_bounds": {
+   "indexOutOfBounds": {
+    "params": [
+     "number",
+     "number"
+    ],
+    "result": "never",
+    "lines": 14521,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "native/error": {
+   "errorCodeName": {
+    "params": [
+     "i32"
+    ],
+    "result": "string",
+    "lines": 131,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   }
+  },
+  "net/fd_abort": {
+   "standing": {
+    "params": [
+     "usize",
+     "u64",
+     "usize"
+    ],
+    "result": "usize",
+    "lines": 86439,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "net/fd_accept": {
+   "closeListener": {
+    "params": [
+     "u64"
+    ],
+    "result": "void",
+    "lines": 13309,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "acceptOut": {
+    "params": [
+     "usize"
+    ],
+    "result": "bool",
+    "lines": 12445,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   }
+  },
+  "net/fd_acked": {
+   "acked": {
+    "params": [
+     "usize"
+    ],
+    "result": "u64",
+    "lines": 13100,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "net/fd_addr": {
+   "cText": {
+    "params": [
+     "usize"
+    ],
+    "result": "string",
+    "lines": 13843,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "isPort": {
+    "params": [
+     "string"
+    ],
+    "result": "bool",
+    "lines": 16002,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   }
+  },
+  "net/fd_io": {
+   "close": {
+    "params": [
+     "u64"
+    ],
+    "result": "void",
+    "lines": 13919,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "abort": {
+    "params": [
+     "u64"
+    ],
+    "result": "void",
+    "lines": 13672,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "handOff": {
+    "params": [],
+    "result": "void",
+    "lines": 11287,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   }
+  },
+  "net/fd_pair": {
+   "setPeer": {
+    "params": [
+     "u64",
+     "u64"
+    ],
+    "result": "void",
+    "lines": 12195,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "net/fd_ready": {
+   "readReady": {
+    "params": [
+     "usize"
+    ],
+    "result": "bool",
+    "lines": 11897,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "net/fd_socket": {
+   "peerOf": {
+    "params": [
+     "u64"
+    ],
+    "result": "string",
+    "lines": 15010,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "setOn": {
+    "params": [
+     "i32",
+     "i32",
+     "i32"
+    ],
+    "result": "void",
+    "lines": 11274,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "portOf": {
+    "params": [
+     "u64"
+    ],
+    "result": "u32",
+    "lines": 11677,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   }
+  },
+  "net/http/fetch/client/wire": {
+   "validName": {
+    "params": [
+     "string"
+    ],
+    "result": "bool",
+    "lines": 13508,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "net/http/fetch/header_text": {
+   "trimHttp": {
+    "params": [
+     "string"
+    ],
+    "result": "string",
+    "lines": 15306,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "isContentType": {
+    "params": [
+     "string"
+    ],
+    "result": "bool",
+    "lines": 15151,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "sameName": {
+    "params": [
+     "string",
+     "string"
+    ],
+    "result": "bool",
+    "lines": 15232,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "net/http/fetch/status": {
+   "statusText": {
+    "params": [
+     "number"
+    ],
+    "result": "string",
+    "lines": 703,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "net/http/h2/hpack_static": {
+   "staticNameIndex": {
+    "params": [
+     "string"
+    ],
+    "result": "i64",
+    "lines": 1075,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "staticStatusIndex": {
+    "params": [
+     "i64"
+    ],
+    "result": "i64",
+    "lines": 20,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "staticValue": {
+    "params": [
+     "i64"
+    ],
+    "result": "string",
+    "lines": 110,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "staticName": {
+    "params": [
+     "i64"
+    ],
+    "result": "string",
+    "lines": 439,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "net/listen": {
+   "spreadsConnections": {
+    "params": [],
+    "result": "bool",
+    "lines": 85375,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "net/offsets": {
+   "toIndex": {
+    "params": [
+     "number"
+    ],
+    "result": "number",
+    "lines": 25,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "clampTo": {
+    "params": [
+     "number",
+     "number"
+    ],
+    "result": "u64",
+    "lines": 76,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "net/sys_linux": {
+   "codeOf": {
+    "params": [
+     "i32"
+    ],
+    "result": "i32",
+    "lines": 28,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   }
+  },
+  "net/tcp_sched": {
+   "devHandover": {
+    "params": [],
+    "result": "bool",
+    "lines": 16393,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "listenerWorkers": {
+    "params": [
+     "u64"
+    ],
+    "result": "u64",
+    "lines": 85405,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "reusePortSpreads": {
+    "params": [],
+    "result": "bool",
+    "lines": 16470,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "net/tcp_stream": {
+   "asLimit": {
+    "params": [
+     "number"
+    ],
+    "result": "i64",
+    "lines": 23,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "net/url/encode": {
+   "encodeSet": {
+    "params": [
+     "string",
+     "i64"
+    ],
+    "result": "string",
+    "lines": 14344,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "isAscii": {
+    "params": [
+     "string"
+    ],
+    "result": "bool",
+    "lines": 75,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "decodeLenient": {
+    "params": [
+     "string",
+     "bool"
+    ],
+    "result": "string",
+    "lines": 14400,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "net/url/host": {
+   "scanDomain": {
+    "params": [
+     "string"
+    ],
+    "result": "i64",
+    "lines": 13491,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "endsInNumber": {
+    "params": [
+     "string"
+    ],
+    "result": "bool",
+    "lines": 13531,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "ipv4Number": {
+    "params": [
+     "string"
+    ],
+    "result": "i64",
+    "lines": 16141,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "isForbiddenDomainByte": {
+    "params": [
+     "i64"
+    ],
+    "result": "bool",
+    "lines": 184,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "isForbiddenHostByte": {
+    "params": [
+     "i64"
+    ],
+    "result": "bool",
+    "lines": 150,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "net/url/ipv6": {
+   "hexValue": {
+    "params": [
+     "i64"
+    ],
+    "result": "i64",
+    "lines": 49,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "net/url/parse": {
+   "cleanInput": {
+    "params": [
+     "string"
+    ],
+    "result": "string",
+    "lines": 21519,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "componentEnd": {
+    "params": [
+     "string",
+     "i64",
+     "bool",
+     "bool"
+    ],
+    "result": "i64",
+    "lines": 13457,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "net/url/path": {
+   "startsWithDrive": {
+    "params": [
+     "string",
+     "i64"
+    ],
+    "result": "bool",
+    "lines": 13450,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "isDriveLetter": {
+    "params": [
+     "string"
+    ],
+    "result": "bool",
+    "lines": 13378,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "isSep": {
+    "params": [
+     "string",
+     "i64",
+     "bool"
+    ],
+    "result": "bool",
+    "lines": 13308,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "dotSegment": {
+    "params": [
+     "string",
+     "i64",
+     "i64"
+    ],
+    "result": "i64",
+    "lines": 18548,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "isSerializedPath": {
+    "params": [
+     "string"
+    ],
+    "result": "bool",
+    "lines": 13866,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "net/url/scheme": {
+   "schemeEnd": {
+    "params": [
+     "string"
+    ],
+    "result": "i64",
+    "lines": 13476,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "isSpecial": {
+    "params": [
+     "string"
+    ],
+    "result": "bool",
+    "lines": 488,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "defaultPort": {
+    "params": [
+     "string"
+    ],
+    "result": "string",
+    "lines": 491,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "net/url/uri": {
+   "decodeURIComponent": {
+    "params": [
+     "string"
+    ],
+    "result": "string",
+    "lines": 14403,
+    "programs": [
+     "todo-api"
+    ]
+   }
+  },
+  "net/websocket/frame": {
+   "validCloseCode": {
+    "params": [
+     "i64"
+    ],
+    "result": "bool",
+    "lines": 51,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "headSize": {
+    "params": [
+     "i64",
+     "bool"
+    ],
+    "result": "i64",
+    "lines": 38,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "net/websocket/keep_alive": {
+   "atMost": {
+    "params": [
+     "number"
+    ],
+    "result": "i64",
+    "lines": 24,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "os/rt": {
+   "keepOsError": {
+    "params": [],
+    "result": "void",
+    "lines": 11202,
+    "programs": [
+     "todo-api"
+    ]
+   }
+  },
+  "prelude/bytes": {
+   "clamped": {
+    "params": [
+     "i64",
+     "usize"
+    ],
+    "result": "usize",
+    "lines": 26,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "relative": {
+    "params": [
+     "i64",
+     "usize"
+    ],
+    "result": "usize",
+    "lines": 45,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "writeOutOfRange": {
+    "params": [
+     "number",
+     "usize"
+    ],
+    "result": "never",
+    "lines": 23218,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "isByte": {
+    "params": [
+     "number"
+    ],
+    "result": "bool",
+    "lines": 32,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   }
+  },
+  "prelude/string": {
+   "sliceOf": {
+    "params": [
+     "string",
+     "i64",
+     "i64"
+    ],
+    "result": "string",
+    "lines": 14677,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "splitLimitOf": {
+    "params": [
+     "number"
+    ],
+    "result": "u32",
+    "lines": 54,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "asciiLen": {
+    "params": [
+     "string"
+    ],
+    "result": "u64",
+    "lines": 56,
+    "programs": [
+     "todo-api"
+    ]
+   }
+  },
+  "process/env_hidden": {
+   "hiddenVar": {
+    "params": [
+     "string",
+     "bool"
+    ],
+    "result": "bool",
+    "lines": 12347,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   }
+  },
+  "process/env_posix": {
+   "validName": {
+    "params": [
+     "string"
+    ],
+    "result": "bool",
+    "lines": 130,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   }
+  },
+  "process/exit": {
+   "exit": {
+    "params": [
+     "i32"
+    ],
+    "result": "void",
+    "lines": 16424,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "sync/channel": {
+   "freeRoom": {
+    "params": [
+     "usize"
+    ],
+    "result": "usize",
+    "lines": 11368,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "sync/channel_block": {
+   "popAt": {
+    "params": [
+     "usize"
+    ],
+    "result": "usize",
+    "lines": 100,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "unlock": {
+    "params": [
+     "usize"
+    ],
+    "result": "void",
+    "lines": 14,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "lockSlow": {
+    "params": [
+     "usize"
+    ],
+    "result": "void",
+    "lines": 11392,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "release": {
+    "params": [
+     "usize"
+    ],
+    "result": "void",
+    "lines": 100,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "count": {
+    "params": [
+     "usize"
+    ],
+    "result": "usize",
+    "lines": 15,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "closeBlock": {
+    "params": [
+     "usize"
+    ],
+    "result": "void",
+    "lines": 11684,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "closedLocked": {
+    "params": [
+     "usize"
+    ],
+    "result": "bool",
+    "lines": 16,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "hasRoom": {
+    "params": [
+     "usize"
+    ],
+    "result": "bool",
+    "lines": 37,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "pushAt": {
+    "params": [
+     "usize"
+    ],
+    "result": "usize",
+    "lines": 11514,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "wakeFirst": {
+    "params": [
+     "usize",
+     "usize"
+    ],
+    "result": "usize",
+    "lines": 113,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "queued": {
+    "params": [
+     "usize"
+    ],
+    "result": "usize",
+    "lines": 14,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "bounded": {
+    "params": [
+     "usize"
+    ],
+    "result": "bool",
+    "lines": 16,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "isClosed": {
+    "params": [
+     "usize"
+    ],
+    "result": "bool",
+    "lines": 17,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "newBlock": {
+    "params": [
+     "usize",
+     "usize"
+    ],
+    "result": "usize",
+    "lines": 11272,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "sync/channel_entry": {
+   "poll": {
+    "params": [
+     "usize",
+     "usize"
+    ],
+    "result": "u32",
+    "lines": 11880,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "drop": {
+    "params": [
+     "usize"
+    ],
+    "result": "void",
+    "lines": 11989,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "sync/channel_wait": {
+   "newCell": {
+    "params": [
+     "usize",
+     "usize",
+     "usize",
+     "usize"
+    ],
+    "result": "usize",
+    "lines": 11287,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "sync/channel_word": {
+   "wakeOwned": {
+    "params": [
+     "usize"
+    ],
+    "result": "void",
+    "lines": 28,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "sync/epoch/reclaim": {
+   "unpin": {
+    "params": [],
+    "result": "void",
+    "lines": 12245,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "pin": {
+    "params": [],
+    "result": "void",
+    "lines": 18118,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "register": {
+    "params": [],
+    "result": "u64",
+    "lines": 17946,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "collect": {
+    "params": [],
+    "result": "u64",
+    "lines": 15684,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "makeGarbage": {
+    "params": [
+     "u64"
+    ],
+    "result": "void",
+    "lines": 17946,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "sync/hand_off": {
+   "parkFuture": {
+    "params": [
+     "usize",
+     "bool"
+    ],
+    "result": "usize",
+    "lines": 11885,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "endBlock": {
+    "params": [
+     "usize"
+    ],
+    "result": "void",
+    "lines": 216,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   },
+   "release": {
+    "params": [
+     "usize"
+    ],
+    "result": "void",
+    "lines": 110,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   }
+  },
+  "sync/hand_off_waker": {
+   "wakeWaiter": {
+    "params": [
+     "usize"
+    ],
+    "result": "void",
+    "lines": 115,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   }
+  },
+  "sync/output": {
+   "publishMarked": {
+    "params": [],
+    "result": "void",
+    "lines": 11233,
+    "programs": [
+     "http_hello",
+     "todo-api",
+     "tcp"
+    ]
+   }
+  },
+  "task/catch_sched": {
+   "bodyCatching": {
+    "params": [
+     "bool"
+    ],
+    "result": "void",
+    "lines": 70,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "take": {
+    "params": [
+     "u64"
+    ],
+    "result": "u64",
+    "lines": 18016,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "arm": {
+    "params": [],
+    "result": "u64",
+    "lines": 16522,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "inlinePoll": {
+    "params": [
+     "usize",
+     "usize"
+    ],
+    "result": "u32",
+    "lines": 12865,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "settledDrop": {
+    "params": [
+     "usize"
+    ],
+    "result": "void",
+    "lines": 4,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "task/signal": {
+   "escaped": {
+    "params": [
+     "string"
+    ],
+    "result": "string",
+    "lines": 15599,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "withoutMark": {
+    "params": [
+     "string"
+    ],
+    "result": "string",
+    "lines": 15542,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "task/signal_core": {
+   "reason": {
+    "params": [
+     "usize"
+    ],
+    "result": "string",
+    "lines": 14852,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "link": {
+    "params": [
+     "usize",
+     "usize"
+    ],
+    "result": "bool",
+    "lines": 15881,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "create": {
+    "params": [],
+    "result": "usize",
+    "lines": 11270,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "never": {
+    "params": [
+     "usize"
+    ],
+    "result": "void",
+    "lines": 12046,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "endFollowing": {
+    "params": [
+     "usize"
+    ],
+    "result": "void",
+    "lines": 12081,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "task/signal_sched": {
+   "signalNew": {
+    "params": [],
+    "result": "u64",
+    "lines": 11276,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "signalFree": {
+    "params": [
+     "u64"
+    ],
+    "result": "void",
+    "lines": 604,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "signalAborted": {
+    "params": [
+     "u64"
+    ],
+    "result": "bool",
+    "lines": 24,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "signalRetain": {
+    "params": [
+     "u64"
+    ],
+    "result": "u64",
+    "lines": 20,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "signalAbort": {
+    "params": [
+     "u64",
+     "string"
+    ],
+    "result": "void",
+    "lines": 15629,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "signalEnd": {
+    "params": [
+     "u64"
+    ],
+    "result": "void",
+    "lines": 12063,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "signalFollowing": {
+    "params": [
+     "u64"
+    ],
+    "result": "u64",
+    "lines": 15960,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "task/signal_timeout": {
+   "timeoutMs": {
+    "params": [
+     "string"
+    ],
+    "result": "i64",
+    "lines": 20088,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "task/signal_wait": {
+   "waitFuture": {
+    "params": [
+     "usize",
+     "bool"
+    ],
+    "result": "usize",
+    "lines": 86004,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "task/workers": {
+   "workerCount": {
+    "params": [],
+    "result": "i64",
+    "lines": 85373,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "time/civil": {
+   "epochMsOf": {
+    "params": [
+     "i64",
+     "i64",
+     "i64",
+     "i64",
+     "i64",
+     "i64",
+     "i64"
+    ],
+    "result": "i64",
+    "lines": 11421,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "time/date_text": {
+   "parseDateText": {
+    "params": [
+     "string"
+    ],
+    "result": "f64",
+    "lines": 18121,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "time/date_value": {
+   "fullYear": {
+    "params": [
+     "f64"
+    ],
+    "result": "f64",
+    "lines": 29,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   },
+   "timeClip": {
+    "params": [
+     "f64"
+    ],
+    "result": "f64",
+    "lines": 33,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "time/format": {
+   "httpString": {
+    "params": [
+     "i64"
+    ],
+    "result": "string",
+    "lines": 18014,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  },
+  "time/local": {
+   "localToUtc": {
+    "params": [
+     "i64"
+    ],
+    "result": "i64",
+    "lines": 243,
+    "programs": [
+     "http_hello",
+     "todo-api"
+    ]
+   }
+  }
+ },
+ "state": {
+  "http_hello": {
+   "static#119": [
+    "_V3stdP3devP4stopN6listen$poll",
+    "_V3stdP3devP4stopN7drained",
+    "_V3stdP3devP4stopN8joinStop_LA"
+   ],
+   "static#125": [
+    "_V3stdP3devP4stopN6listen$poll",
+    "_V3stdP3devP4stopN7drained"
+   ],
+   "static#1339": [
+    "_V3stdP7processP10env__posixN6getEnv"
+   ],
+   "static#1763": [
+    "_V3stdP4syncP5epochP7reclaimN10tryAdvance",
+    "_V3stdP4syncP5epochP7reclaimN3pin",
+    "_V3stdP4syncP5epochP7reclaimN6retire_T173std_2fprelude_2fsync_3a_3aMutex_3cstd_2fprelude_2fmap_3a_3aMap_3cstring_2c_20shared_3cstd_2fprelude_2fsync_3a_3aMutex_3cstd_2fnet_2fwebsocket_2ftopics_3a_3aTopic_3e_3e_3e_3e",
+    "_V3stdP4syncP5epochP7reclaimN6retire_T39std_2fsync_2fepoch_2freclaim_3a_3aChunk"
+   ],
+   "static#2140": [
+    "_V3stdP4syncP5epochP7reclaimN10firstChunk",
+    "_V3stdP4syncP5epochP7reclaimN11makeGarbage",
+    "_V3stdP4syncP5epochP7reclaimN11withGarbage",
+    "_V3stdP4syncP5epochP7reclaimN8getState"
+   ],
+   "thread local 2515500327840120669": [
+    "_Gdrop_101std_2fnet_2fhttp_2ffetch_2frequest_3a_3aRequest_20_7c_20std_2fnet_2furl_2furl_3a_3aURL_20_7c_20string",
+    "_Gdrop_103std_2fprelude_2fatomic_3a_3aAtomic_3cOption_3cshared_3cstd_2fsync_2fepoch_2freclaim_3a_3aChunk_3e_3e_3e",
+    "_Gdrop_115std_2fio_2ferror_3a_3aIoError_20_7c_20std_2fprelude_2ferrors_3a_3aError_20_7c_20std_2ftask_2ferrors_3a_3aAbortError",
+    "_Gdrop_117std_2fio_2ferror_3a_3aIoError_20_7c_20std_2fprelude_2ferrors_3a_3aError_20_7c_20std_2fprelude_2ferrors_3a_3aTypeError"
+   ],
+   "thread local 438602405946215206": [
+    "_V3stdP4syncP5epochP7reclaimN3pin",
+    "_V3stdP4syncP5epochP7reclaimN5unpin",
+    "_V3stdP4syncP5epochP7reclaimN6retire_T173std_2fprelude_2fsync_3a_3aMutex_3cstd_2fprelude_2fmap_3a_3aMap_3cstring_2c_20shared_3cstd_2fprelude_2fsync_3a_3aMutex_3cstd_2fnet_2fwebsocket_2ftopics_3a_3aTopic_3e_3e_3e_3e",
+    "_V3stdP4syncP5epochP7reclaimN6retire_T39std_2fsync_2fepoch_2freclaim_3a_3aChunk"
+   ],
+   "thread local 5541027383450519985": [
+    "_Genv_transfer__V13http_2dserverP2h2P5serveN7serveH2N17_7bclosure_230_7d_T164std_2fio_2ferror_3a_3aIoError_20_7c_20std_2fprelude_2ferrors_3a_3aError_20_7c_20std_2fprelude_2ferrors_3a_3aRangeError_20_7c_20std_2fprelude_2ferrors_3a_3aTypeError",
+    "_Genv_transfer__V13http_2dserverP2h2P5serveN7serveH2N17_7bclosure_231_7d_T164std_2fio_2ferror_3a_3aIoError_20_7c_20std_2fprelude_2ferrors_3a_3aError_20_7c_20std_2fprelude_2ferrors_3a_3aRangeError_20_7c_20std_2fprelude_2ferrors_3a_3aTypeError",
+    "_Genv_transfer__V13http_2dserverP5http1P10connectionN10connectionN17_7bclosure_230_7d_T164std_2fio_2ferror_3a_3aIoError_20_7c_20std_2fprelude_2ferrors_3a_3aError_20_7c_20std_2fprelude_2ferrors_3a_3aRangeError_20_7c_20std_2fprelude_2ferrors_3a_3aTypeError",
+    "_Genv_transfer__V13http_2dserverP5http1P10connectionN10connectionN17_7bclosure_231_7d_T164std_2fio_2ferror_3a_3aIoError_20_7c_20std_2fprelude_2ferrors_3a_3aError_20_7c_20std_2fprelude_2ferrors_3a_3aRangeError_20_7c_20std_2fprelude_2ferrors_3a_3aTypeError"
+   ],
+   "thread local 876142890696361295": [
+    "_V3stdP4syncP5epochP7reclaimN6retire_T173std_2fprelude_2fsync_3a_3aMutex_3cstd_2fprelude_2fmap_3a_3aMap_3cstring_2c_20shared_3cstd_2fprelude_2fsync_3a_3aMutex_3cstd_2fnet_2fwebsocket_2ftopics_3a_3aTopic_3e_3e_3e_3e",
+    "_V3stdP4syncP5epochP7reclaimN6retire_T39std_2fsync_2fepoch_2freclaim_3a_3aChunk",
+    "_V3stdP4syncP5epochP7reclaimN6retire_T78std_2fprelude_2fsync_3a_3aMutex_3cstd_2fsync_2fepoch_2freclaim_3a_3aGarbage_3e"
+   ]
+  },
+  "todo-api": {
+   "static#144": [
+    "_V3stdP3devP4stopN6listen$poll",
+    "_V3stdP3devP4stopN7drained",
+    "_V3stdP3devP4stopN8joinStop_LA"
+   ],
+   "static#1452": [
+    "_V3stdP7processP10env__posixN6getEnv"
+   ],
+   "static#150": [
+    "_V3stdP3devP4stopN6listen$poll",
+    "_V3stdP3devP4stopN7drained"
+   ],
+   "static#1933": [
+    "_V3stdP4syncP5epochP7reclaimN10tryAdvance",
+    "_V3stdP4syncP5epochP7reclaimN3pin",
+    "_V3stdP4syncP5epochP7reclaimN6retire_T173std_2fprelude_2fsync_3a_3aMutex_3cstd_2fprelude_2fmap_3a_3aMap_3cstring_2c_20shared_3cstd_2fprelude_2fsync_3a_3aMutex_3cstd_2fnet_2fwebsocket_2ftopics_3a_3aTopic_3e_3e_3e_3e",
+    "_V3stdP4syncP5epochP7reclaimN6retire_T39std_2fsync_2fepoch_2freclaim_3a_3aChunk"
+   ],
+   "static#2403": [
+    "_V3stdP4syncP5epochP7reclaimN10firstChunk",
+    "_V3stdP4syncP5epochP7reclaimN11makeGarbage",
+    "_V3stdP4syncP5epochP7reclaimN11withGarbage",
+    "_V3stdP4syncP5epochP7reclaimN8getState"
+   ],
+   "thread local 2515500327840120669": [
+    "_Gdrop_101std_2fnet_2fhttp_2ffetch_2frequest_3a_3aRequest_20_7c_20std_2fnet_2furl_2furl_3a_3aURL_20_7c_20string",
+    "_Gdrop_103std_2fprelude_2fatomic_3a_3aAtomic_3cOption_3cshared_3cstd_2fsync_2fepoch_2freclaim_3a_3aChunk_3e_3e_3e",
+    "_Gdrop_115std_2fio_2ferror_3a_3aIoError_20_7c_20std_2fprelude_2ferrors_3a_3aError_20_7c_20std_2ftask_2ferrors_3a_3aAbortError",
+    "_Gdrop_117std_2fio_2ferror_3a_3aIoError_20_7c_20std_2fprelude_2ferrors_3a_3aError_20_7c_20std_2fprelude_2ferrors_3a_3aTypeError"
+   ],
+   "thread local 438602405946215206": [
+    "_V3stdP4syncP5epochP7reclaimN3pin",
+    "_V3stdP4syncP5epochP7reclaimN5unpin",
+    "_V3stdP4syncP5epochP7reclaimN6retire_T173std_2fprelude_2fsync_3a_3aMutex_3cstd_2fprelude_2fmap_3a_3aMap_3cstring_2c_20shared_3cstd_2fprelude_2fsync_3a_3aMutex_3cstd_2fnet_2fwebsocket_2ftopics_3a_3aTopic_3e_3e_3e_3e",
+    "_V3stdP4syncP5epochP7reclaimN6retire_T39std_2fsync_2fepoch_2freclaim_3a_3aChunk"
+   ],
+   "thread local 5541027383450519985": [
+    "_Genv_transfer__V13http_2dserverP2h2P5serveN7serveH2N17_7bclosure_230_7d_T164std_2fio_2ferror_3a_3aIoError_20_7c_20std_2fprelude_2ferrors_3a_3aError_20_7c_20std_2fprelude_2ferrors_3a_3aRangeError_20_7c_20std_2fprelude_2ferrors_3a_3aTypeError",
+    "_Genv_transfer__V13http_2dserverP2h2P5serveN7serveH2N17_7bclosure_231_7d_T164std_2fio_2ferror_3a_3aIoError_20_7c_20std_2fprelude_2ferrors_3a_3aError_20_7c_20std_2fprelude_2ferrors_3a_3aRangeError_20_7c_20std_2fprelude_2ferrors_3a_3aTypeError",
+    "_Genv_transfer__V13http_2dserverP5http1P10connectionN10connectionN17_7bclosure_230_7d_T164std_2fio_2ferror_3a_3aIoError_20_7c_20std_2fprelude_2ferrors_3a_3aError_20_7c_20std_2fprelude_2ferrors_3a_3aRangeError_20_7c_20std_2fprelude_2ferrors_3a_3aTypeError",
+    "_Genv_transfer__V13http_2dserverP5http1P10connectionN10connectionN17_7bclosure_231_7d_T164std_2fio_2ferror_3a_3aIoError_20_7c_20std_2fprelude_2ferrors_3a_3aError_20_7c_20std_2fprelude_2ferrors_3a_3aRangeError_20_7c_20std_2fprelude_2ferrors_3a_3aTypeError"
+   ],
+   "thread local 7752199001847807747": [
+    "_V3stdP2fsP2fdP5linuxN7closeFd",
+    "_V3stdP2fsP2fdP5posixN8openPath_LA",
+    "_V3stdP2fsP2fdP5posixN8statWith_LA",
+    "_V3stdP2fsP2fdP5posixN9lastError"
+   ],
+   "thread local 876142890696361295": [
+    "_V3stdP4syncP5epochP7reclaimN6retire_T173std_2fprelude_2fsync_3a_3aMutex_3cstd_2fprelude_2fmap_3a_3aMap_3cstring_2c_20shared_3cstd_2fprelude_2fsync_3a_3aMutex_3cstd_2fnet_2fwebsocket_2ftopics_3a_3aTopic_3e_3e_3e_3e",
+    "_V3stdP4syncP5epochP7reclaimN6retire_T39std_2fsync_2fepoch_2freclaim_3a_3aChunk",
+    "_V3stdP4syncP5epochP7reclaimN6retire_T78std_2fprelude_2fsync_3a_3aMutex_3cstd_2fsync_2fepoch_2freclaim_3a_3aGarbage_3e"
+   ]
+  },
+  "tcp": {
+   "static#168": [
+    "_V3stdP7processP10env__posixN6getEnv"
+   ],
+   "thread local 2515500327840120669": [
+    "_Genv_drop__V3stdP4langP5hooksP15sched__blockingN3runN17_7bclosure_230_7d_T3i32",
+    "_Genv_drop__V3stdP4langP5hooksP15sched__blockingN3runN17_7bclosure_230_7d_T46std_2fnative_2fresult_3a_3aIoResult_3cusize_3e",
+    "_V3stdP4langP5hooksP11drop__queueN9dropDrain",
+    "_V3stdP4langP5hooksP11drop__queueN9dropQueue"
+   ]
+  }
+ }
+}
