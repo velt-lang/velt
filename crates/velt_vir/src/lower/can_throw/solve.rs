@@ -3,6 +3,7 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_sema::hir::{self, Def, DefId, Mentions, Program, TyId, TyKind, TyTable};
 
+use super::super::any_proxy::PRELUDE_PROXY;
 use super::types::{alike, fill, Binds};
 use super::{may_throw, scan, CanThrow, Made, Source, CHAIN};
 
@@ -14,6 +15,8 @@ const MOST: usize = 24;
 enum Node {
     Fn(DefId),
     Slot(DefId, u32),
+    /// The body of an async function, for all its instances.
+    Body(DefId),
     Inits(DefId),
     /// The body of a generator function: what its steps throw.
     Steps(DefId),
@@ -37,6 +40,8 @@ pub(super) struct Solver<'p, 't> {
     generated: Vec<(TyId, DefId)>,
     /// The class of generators.
     generators: Option<DefId>,
+    /// Does the program have std's `Proxy`?
+    proxies: bool,
     /// Who throws when the node does.
     then: FxHashMap<Node, Vec<Node>>,
     /// The function types asked about.
@@ -59,6 +64,8 @@ impl<'p, 't> Solver<'p, 't> {
             generators: (0..p.defs.len() as u32)
                 .map(DefId)
                 .find(|&d| super::is_generator(p, d)),
+            proxies: (p.defs.iter())
+                .any(|d| matches!(d, Def::Adt(a) if !a.absent && a.name == PRELUDE_PROXY)),
             then: FxHashMap::default(),
             values: FxHashSet::default(),
             yes: FxHashSet::default(),
@@ -89,7 +96,9 @@ impl<'p, 't> Solver<'p, 't> {
                         // Its errors are its promise's or its generator's, whose types say so.
                         self.fixed.insert(d);
                         self.yes(Node::Fn(d));
-                        if f.is_generator && !f.is_async {
+                        if !f.is_generator {
+                            self.sources.push((Node::Body(d), found));
+                        } else if !f.is_async {
                             self.sources.push((Node::Steps(d), found));
                             self.steps(d, f);
                         }
@@ -203,8 +212,34 @@ impl<'p, 't> Solver<'p, 't> {
                 // A generic closure, called through a slot.
                 _ => _ = self.fixed.insert(d),
             }
+            self.rest_entry(d);
         }
         w.found
+    }
+
+    /// The rest entry closure `d`'s environment holds (`hir::FnWrapped`), which is called as a
+    /// value of its own type, `(...args: unknown[]) => R`, though the program makes none.
+    fn rest_entry(&mut self, d: DefId) {
+        use hir::FnWrapped as W;
+        let Some(W::Hidden(e) | W::HiddenLocal(_, e) | W::HiddenFn(_, _, e)) =
+            self.p.fn_wrappers.get(&d)
+        else {
+            return;
+        };
+        // Each function type with its own error type: the entry throws as the closure does.
+        let (Some(throws), Def::Fn(f)) = (self.p.types.one_error, self.p.def(*e)) else {
+            return;
+        };
+        let t = self.types.intern(TyKind::FnPtr {
+            params: (f.params.iter().skip(f.captures.len()))
+                .map(|p| p.ty)
+                .collect(),
+            ret: f.ret,
+            throws,
+            rest: true,
+        });
+        self.made.push((t, *e, None));
+        self.out.closures.entry(*e).or_insert(t);
     }
 
     /// The methods of a class's table and those they override.
@@ -222,6 +257,11 @@ impl<'p, 't> Solver<'p, 't> {
                 self.same(Node::Fn(b), Node::Fn(m));
             }
         }
+    }
+
+    /// Is `d` a method, in a program that has proxies?
+    fn proxied(&self, d: DefId) -> bool {
+        self.proxies && matches!(self.p.def(d), Def::Fn(f) if f.self_ty.is_some())
     }
 
     /// Does `n` have an answer per instance?
@@ -246,7 +286,7 @@ impl<'p, 't> Solver<'p, 't> {
                 return self.by.get(&Node::Inits(*d)).cloned().unwrap_or_default()
             }
             Source::Inits(d, Some(targs)) => (Node::Inits(*d), targs),
-            Source::Always | Source::Slot(..) => return vec![],
+            Source::Always | Source::Body(_) | Source::Slot(..) => return vec![],
         };
         let by = self.by.get(&n).cloned().unwrap_or_default();
         let binds: Binds = targs.iter().map(|&t| Some(t)).collect();
@@ -366,6 +406,9 @@ impl<'p, 't> Solver<'p, 't> {
                     Source::Always => self.yes(n),
                     Source::Fn(d, _) if self.out.closures.contains_key(d) => {}
                     Source::Fn(d, _) => self.edge(Node::Fn(*d), n),
+                    // A method called on a proxy may give another promise than its own.
+                    Source::Body(d) if self.proxied(*d) => self.yes(n),
+                    Source::Body(d) => self.edge(Node::Body(*d), n),
                     Source::Slot(d, s) => self.edge(Node::Slot(*d, *s), n),
                     Source::Inits(d, _) => self.edge(Node::Inits(*d), n),
                     Source::Value(_) => {}
@@ -444,8 +487,10 @@ impl<'p, 't> Solver<'p, 't> {
             .map(|i| self.yes.contains(&Node::Fn(DefId(i))))
             .collect();
         for n in &self.yes {
-            if let Node::Slot(d, s) = n {
-                self.out.slots.insert((*d, *s));
+            match n {
+                Node::Slot(d, s) => _ = self.out.slots.insert((*d, *s)),
+                Node::Body(d) => _ = self.out.bodies.insert(*d),
+                _ => {}
             }
         }
         for (n, by) in self.by {

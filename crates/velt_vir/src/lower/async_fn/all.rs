@@ -579,7 +579,7 @@ impl FnLower<'_, '_> {
                 let pty = self.sub(p.ty);
                 let quiet = matches!(self.cx.kind(pty), hir::TyKind::Promise(..))
                     && self.cx.promise_error(pty).is_none();
-                !quiet || self.may_throw(p)
+                !(quiet || self.calm_call(p)) || self.may_throw(p)
             }
             K::Unary { expr, .. }
             | K::Cast(expr)
