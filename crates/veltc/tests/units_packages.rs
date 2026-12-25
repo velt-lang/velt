@@ -280,3 +280,83 @@ fn a_package_s_bodies_know_the_methods_the_program_s_subclasses_declare() {
     }
     assert!(wrong.is_empty(), "{wrong}");
 }
+
+/// A package's functions change the arrays they are given, or keep them: whether an array may be
+/// frozen is for the program that gives it to say.
+const ARRAYS: &str = r#"export function pushed(xs: number[]): string {
+  try {
+    xs.push(3);
+  } catch (e) {
+    return "caught " + (e instanceof TypeError);
+  }
+  return "done";
+}
+export function set(xs: number[]): string {
+  try {
+    xs[0] = 9;
+  } catch (e) {
+    return "caught " + (e instanceof TypeError);
+  }
+  return "done";
+}
+export function sorted(xs: number[]): string {
+  try {
+    xs.sort((a, b) => b - a);
+  } catch (e) {
+    return "caught " + (e instanceof TypeError);
+  }
+  return "done";
+}
+export function added<T>(xs: T[], x: T): string {
+  try {
+    xs.push(x);
+  } catch (e) {
+    return "caught " + (e instanceof TypeError);
+  }
+  return "done";
+}
+export class Kept {
+  constructor(public xs: number[]) {}
+  add(): string {
+    try {
+      this.xs.push(4);
+    } catch (e) {
+      return "caught " + (e instanceof TypeError);
+    }
+    return "done";
+  }
+}
+export function held(o: { xs: number[] }): string {
+  try {
+    o.xs.push(5);
+  } catch (e) {
+    return "caught " + (e instanceof TypeError);
+  }
+  return "done";
+}
+"#;
+
+#[test]
+fn a_package_s_bodies_test_the_arrays_the_program_freezes() {
+    let dir = test_dir::TestDir::new();
+    let uses = "console.log(pushed(xs), xs.length);\nconsole.log(set(xs), xs[0]);\n\
+                console.log(sorted(xs), xs[0]);\nconsole.log(added(xs, 4), xs.length);\n\
+                console.log(new Kept(xs).add(), xs.length);\nconsole.log(held({ xs }), xs.length);\n";
+    let app = |freeze: &str| {
+        format!("import {{ added, held, Kept, pushed, set, sorted }} from \"lib\";\nconst xs: number[] = [1, 2];\n{freeze}{uses}")
+    };
+    write(dir.path(), "a", "n", &app(""));
+    std::fs::write(dir.path().join("lib/src/lib.velt"), ARRAYS).unwrap();
+    // The unit is made for a program that freezes nothing, and serves the one that does.
+    let free = same(dir.path());
+    assert_eq!(free.out, "done 3\ndone 9\ndone 9\ndone 4\ndone 5\ndone 6\n");
+    std::fs::write(
+        dir.path().join("app/main.velt"),
+        app("Object.freeze(xs);\n"),
+    )
+    .unwrap();
+    let frozen = same(dir.path());
+    let caught = "caught true 2\ncaught true 1\ncaught true 1\ncaught true 2\ncaught true 2\ncaught true 2\n";
+    assert_eq!(frozen.out, caught, "{}", frozen.said);
+    assert!(frozen.loaded, "{}", frozen.said);
+}
