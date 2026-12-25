@@ -1,8 +1,9 @@
-//! A copy of a tested element (velt_sema `moved_elements.rs`) shares its string once, however
-//! often it is read. Where the function the array was handed to only reads it, the element is
-//! checked once too, where it is copied, as if it had not been handed over. Where it may put
-//! another element there, each read of the copy is checked, in place (velt_vir
-//! `checked_place.rs`).
+//! A copy of a tested element (velt_sema `moved_elements.rs`) shares its string at most once,
+//! however often it is read. Where the function the array was handed to only reads it, the
+//! element is checked once, where it is copied, as if it had not been handed over, and takes no
+//! share: nothing can give the string back while the copy is read. Where the function may put
+//! another element there, the copy takes its share and each read of it is checked, in place
+//! (velt_vir `checked_place.rs`).
 
 mod no_window;
 mod test_dir;
@@ -46,7 +47,7 @@ fn body(v: &str, name: &str) -> String {
 }
 
 #[test]
-fn a_checked_copy_is_shared_once() {
+fn a_checked_copy_is_shared_at_most_once() {
     let dir = test_dir::TestDir::new();
     std::fs::write(dir.path().join("main.velt"), SRC).unwrap();
     let out = crate::no_window::command(env!("CARGO_BIN_EXE_velt"))
@@ -58,7 +59,7 @@ fn a_checked_copy_is_shared_once() {
     assert!(out.status.success(), "{err}");
     let v = String::from_utf8_lossy(&out.stdout);
     let copies = |f: &str| f.matches("strClone(").count() + f.matches("_Gshare_").count();
-    for (name, copied, checked) in [("_V9afterLook(", 1, 1), ("_V9afterMove(", 1, 2)] {
+    for (name, copied, checked) in [("_V9afterLook(", 0, 1), ("_V9afterMove(", 1, 2)] {
         let f = body(&v, name);
         assert_eq!(copies(&f), copied, "{name} copies the string:\n{f}");
         let panics = f.matches("panicExit").count();
