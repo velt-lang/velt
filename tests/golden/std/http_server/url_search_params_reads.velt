@@ -1,0 +1,43 @@
+// check: no leaks
+// A read of `searchParams` changes nothing of its URL (#6919): an async closure that may run on
+// another thread reads the one of a URL it captured, and so does a program that shares one. A
+// clone has its own pairs, and they are the clone's query.
+import { serve } from "http-server";
+
+class App {
+  base = new URL("http://h/?limit=5&a=1");
+  limit(): string {
+    return this.base.searchParams.get("limit") ?? "none";
+  }
+}
+
+async function main() {
+  const base = new URL("http://h/?a=1&b=2");
+  const app = new App();
+  const server = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
+    const own = new URL(req.url);
+    own.searchParams.append("from", base.searchParams.get("a") ?? "none");
+    return new Response(`${own.search} ${app.limit()} ${base.searchParams.toString()}`);
+  });
+  const res = await fetch(`http://127.0.0.1:${server.port}/x?q=1`);
+  console.log(await res.text());
+  await server.shutdown();
+
+  const s = shared(new URL("http://h/?a=1"));
+  console.log(s.searchParams.get("a"), s.searchParams.has("b"), s.searchParams.size, s.href);
+
+  const u = new URL("http://h/?a=1");
+  u.searchParams.set("a", "2");
+  const c = u.clone();
+  c.searchParams.set("a", "3");
+  console.log(u.href, c.href, c.searchParams.toString());
+  const list = [new URL("http://h/?a=1"), u];
+  console.log(list[0]!.searchParams.get("a"));
+  const copies = list.clone();
+  for (const copy of copies) {
+    copy.searchParams.append("copy", "1");
+  }
+  console.log(list.map(String).join(" "), copies.map(String).join(" "));
+}
+
+main();
