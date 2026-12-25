@@ -351,6 +351,8 @@ pub(crate) struct Frame {
     /// The tokens of array elements that were tested and may be other elements now
     /// (`moved_elements`).
     pub moved_elements: rustc_hash::FxHashSet<LocalId>,
+    /// What may have changed a tested place since its test (`expr::await_cleared`).
+    pub tested: super::expr::await_cleared::Tested,
     /// The tokens of paths tested through an assertion (`x!.kind`): what the test left is only
     /// asked for where that is needed, as a value that `!` gives has the declared type
     /// (`cast_narrowed`).
@@ -373,11 +375,9 @@ pub(crate) struct Frame {
     /// Where this function's own code last assigns each variable (`assign_ends`): closures
     /// created before that do not see the variable's narrowing.
     pub assign_ends: FxHashMap<String, super::assign_ends::Assigns>,
-    /// The variables whose every value up to a source offset is an `s[i]` of a string, `""` where
-    /// it is past the end (`expr/str_index.rs`), and that offset.
-    pub index_reads: FxHashMap<LocalId, u32>,
-    /// Those of them whose `s[i]` is known to be inside its string (`inside`).
-    pub inside_locals: rustc_hash::FxHashSet<LocalId>,
+    /// Where variables hold an `s[i]` of a string, `""` where it is past the end
+    /// (`expr/str_index.rs`).
+    pub index_reads: FxHashMap<LocalId, Vec<super::expr::index_locals::Held>>,
     /// In a method returning `this`, the names its body assigns something other than `this`
     /// (`assigned::assigned_but_this`): a `let` of `this` not among them holds `this`.
     pub assigned_but_this: Option<rustc_hash::FxHashSet<String>>,
@@ -575,6 +575,7 @@ impl Frame {
             literal_binding: None,
             checked_copies: Default::default(),
             moved_elements: Default::default(),
+            tested: Default::default(),
             asserted_paths: Default::default(),
             written_paths: Default::default(),
             nullable_paths: Default::default(),
@@ -583,7 +584,6 @@ impl Frame {
             null_kept: Default::default(),
             assign_ends: FxHashMap::default(),
             index_reads: Default::default(),
-            inside_locals: Default::default(),
             assigned_but_this: None,
             destructured_only: Default::default(),
             this_arrays: FxHashMap::default(),

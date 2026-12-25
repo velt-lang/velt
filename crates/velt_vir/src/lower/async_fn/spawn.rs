@@ -37,6 +37,11 @@ impl FnLower<'_, '_> {
         let st = self.cx.ty(slot);
         let rsize = cint(self.cx.size_align(st).0 as i128, Ty::U64);
         let res = self.cx.promise_result(pty);
+        // An error that ends only the task leaves a detached task's wrapper (value.rs) no result to
+        // drop: with one to drop, it keeps its slot (client_gone.rs).
+        let detached = detached
+            && !(self.cx.needs_drop(res)
+                && (self.cx.promise_error(pty)).is_some_and(|e| self.cx.may_be_client_gone(e)));
         let rt = self.cx.ty(res);
         let wrapped_size = cint(self.cx.size_align(rt).0 as i128, Ty::U64);
         let started = match &p.kind {

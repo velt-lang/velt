@@ -3,7 +3,8 @@
 //! at the operation. In std's method an error reaches no `catch` of the program: a conversion's
 //! `TypeError`, a value the source's record can't hold (any_record_misfit.rs) and a frozen
 //! source's write stop the program there. Here each is thrown to the `catch`, as a read of an
-//! array view throws its element's (`view_check_at`, #5314). A plain record, and whatever the
+//! array view throws its element's (`view_check_at`, #5314). So is what a getter of the source
+//! throws, whatever the record's values. A plain record, and whatever the
 //! source's own write leaves to std, takes std's method as before.
 
 use velt_sema::hir::{self, DefId, PassMode, TyId};
@@ -41,13 +42,15 @@ impl FnLower<'_, '_> {
             return arm;
         };
         let rty = self.sub(recv.ty);
-        let caught = self.cast_error_caught() || (set && self.routes_view_refusal());
+        // What a getter of the source throws (any_threw.rs; #3926).
+        let threw = get && self.cx.hir.any_calls_throw() && self.routes_any_error();
+        let caught = threw || self.cast_error_caught() || (set && self.routes_view_refusal());
         if !self.cx.record_view(rty) || !caught {
             return arm;
         }
         let any = self.cx.any_ty();
         // A read of `any` values converts nothing.
-        if get && self.cx.view_record_value(rty).is_none_or(|v| v == any) {
+        if get && !threw && self.cx.view_record_value(rty).is_none_or(|v| v == any) {
             return arm;
         }
         let (view, no) = (self.new_block(), self.new_block());
@@ -74,6 +77,9 @@ impl FnLower<'_, '_> {
         let owned_key = matches!(modes.get(1), Some(PassMode::Owned));
         let at = self.cx.ty(any);
         if get {
+            if owned_key {
+                self.own_place(kp.clone(), str_ty);
+            }
             let got = Place::local(self.temp(at));
             let have = self.new_block();
             let slow = self.view_get_own(&src, &kp, &got, have);
@@ -85,9 +91,6 @@ impl FnLower<'_, '_> {
             hooks::record_view_get_one(self, s, k).emit_end_to(self, got.clone());
             self.goto(have);
             self.switch_to(have);
-            if owned_key {
-                self.drop_glue(kp, str_ty);
-            }
             let v = self.view_value(got, ret, src);
             if let Operand::Copy(p) = &v {
                 self.take_temp(&p.clone());

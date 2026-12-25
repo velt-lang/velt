@@ -8,6 +8,19 @@ use crate::ast::*;
 use crate::lexer::{Kw, Tok};
 
 impl<'a> Parser<'a> {
+    /// A struct has no subclasses, so `protected` would mean `private`.
+    fn reject_protected(&mut self, member: &Member) {
+        let name = match member {
+            Member::Field(f) if f.is_protected => &f.name,
+            Member::Method(m) if m.is_protected => &m.decl.sig.name,
+            _ => return,
+        };
+        self.error(
+            "a `struct` has no `protected` members: nothing extends it, so use `private`",
+            name.span,
+        );
+    }
+
     /// Loops over `{ member* }`, skipping `;`/`,` separators; `member` parses one member.
     fn parse_members(&mut self, mut member: impl FnMut(&mut Self) -> PResult<()>) -> PResult<()> {
         self.expect(Tok::LBrace)?;
@@ -109,10 +122,12 @@ impl<'a> Parser<'a> {
         };
         let class = is_class.then(|| instance_type(&decl));
         let outer = std::mem::replace(&mut self.class_type, class);
+        let no_super = std::mem::take(&mut self.no_super);
         let members = self.parse_members(|p| {
             let member = p.parse_member()?;
             if !is_class {
                 p.reject_private_name(member_name(&member));
+                p.reject_protected(&member);
             }
             if let Member::Method(m) = &member {
                 if m.is_abstract && !is_abstract {
@@ -123,6 +138,12 @@ impl<'a> Parser<'a> {
                     p.error(msg, m.decl.sig.name.span);
                 }
             }
+            if let (Some(at), None) = (p.override_field.take(), &decl.extends) {
+                p.error(
+                    "`override` is not allowed on fields of a class that does not extend another (TypeScript's TS4112)",
+                    at,
+                );
+            }
             p.add_type_member(&mut decl, member);
             if let Some(setter) = p.abstract_setter.take() {
                 p.add_type_member(&mut decl, Member::Method(setter));
@@ -130,7 +151,9 @@ impl<'a> Parser<'a> {
             Ok(())
         });
         self.class_type = outer;
+        self.no_super = no_super;
         members?;
+        self.type_setters(&mut decl.methods, &decl.fields, &decl.name.name);
         Ok(decl)
     }
 
@@ -256,6 +279,7 @@ impl<'a> Parser<'a> {
                         readonly,
                         optional: true,
                         is_private: false,
+                        is_protected: false,
                         is_static: false,
                         decorators: vec![],
                         declared_only: false,
@@ -370,6 +394,7 @@ impl<'a> Parser<'a> {
             p.error("`extend` blocks can only add methods", span);
             Ok(())
         })?;
+        self.type_setters(&mut methods, &[], "");
         Ok(ExtendDecl {
             generics,
             target,

@@ -211,6 +211,20 @@ export function polls(): i64 {
   return g === 0 ? 0 : (m.loadRelaxed(g + t.E_POLLS) as i64);
 }
 
+/**
+ * What ran on worker 0 so far, from any thread: its task polls, and in them each microtask queued
+ * (its ticket, sched_micro.velt), each turn of a timer or a yield and each woken promise
+ * (sched_fire.velt `resume`, sched_run.velt `runWoken`), which take a ticket each. Worker 0's tickets
+ * start at 0.
+ */
+export function steps(): i64 {
+  const g = t.main();
+  if (g === 0) {
+    return 0;
+  }
+  return (m.loadRelaxed(g + t.E_POLLS) + m.loadRelaxed(g + t.E_TICKET)) as i64;
+}
+
 /** Worker 0's reactor block (0 before the executor starts): where the relay and `fd()` look. */
 export function reactorBlock(): usize {
   const g = t.main();

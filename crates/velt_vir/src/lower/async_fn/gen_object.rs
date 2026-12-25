@@ -121,7 +121,12 @@ impl Cx<'_> {
     }
 
     /// The table of instance `def<targs>` (built once per lowering pass).
-    fn gen_table(&mut self, def: DefId, targs: &[TyId], info: &AsyncInfo) -> StaticId {
+    pub(in crate::lower) fn gen_table(
+        &mut self,
+        def: DefId,
+        targs: &[TyId],
+        info: &AsyncInfo,
+    ) -> StaticId {
         record::named("generator", || (def, targs).say());
         if let Some(&s) = self.lay.gen_tables.get(&(def, targs.to_vec())) {
             return s;
@@ -148,6 +153,11 @@ impl Cx<'_> {
         if self.gen_traced() {
             let trace = self.func(Work::GenTrace(def, targs.to_vec()));
             relocs.push((super::TABLE_TRACE as u32, Const::Func(trace)));
+        }
+        let (_, e) = self.gen_args(self.fn_def(def), targs);
+        if self.error_ty(Some(e)).is_some() && self.hir.any_generator_casts() {
+            let error = self.func(Work::GenError(def, targs.to_vec()));
+            relocs.push((super::gen_error::TABLE_ERROR as u32, Const::Func(error)));
         }
         let len = relocs.iter().map(|r| r.0 as usize + 8).max().unwrap_or(0);
         let bytes = vec![0; len];

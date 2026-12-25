@@ -2,7 +2,14 @@
 // src/server/publish_policy.velt), and the upload's size limit.
 import { describe, expect, it } from "velt/test";
 import { utf8Encode } from "velt/encoding";
-import { ArchiveEntry, archiveKey, contentChecksum, packArchive, RegistryLimits } from "../src/lib";
+import {
+  ArchiveEntry,
+  archiveKey,
+  contentChecksum,
+  nativeLibrariesJson,
+  packArchive,
+  RegistryLimits,
+} from "../src/lib";
 import { file, packageFiles, rawArchive, TestRegistry } from "./_registry";
 
 // The answer to publishing `p` 1.0.0 as the archive of `extra` and p's files, written in the
@@ -258,7 +265,7 @@ describe("the publish policy", () => {
         return `${answer.status} ${answer.text}`;
       };
       expect(await upload()).toContain(
-        "400 cannot publish `p`: this registry serves no prebuilt native libraries, which `native.targets` in package.velt promises: take `targets` out, and whoever installs the package builds its sources with `VELT_NATIVE_FROM_SOURCE=1`",
+        "400 cannot publish `p`: this registry serves no prebuilt native libraries, which `native.targets` in package.velt promises: say with `native.prebuilt` where the package's release has them, or take `targets` out, and whoever installs the package builds its sources",
       );
       expect((await r.call("GET", "p/index")).status).toBe(404);
       expect(await r.blobs.get(archiveKey(contentChecksum(files)))).toBe(null);
@@ -266,6 +273,38 @@ describe("the publish policy", () => {
       expect(await upload()).toBe("201 published `p` 1.0.0\n");
     },
   );
+
+  it("takes a package whose release has the libraries, with their checksums", async () => {
+    const r = new TestRegistry();
+    const linux = "x86_64-unknown-linux-gnu";
+    const zero = `sha256:${"0".repeat(64)}`;
+    const sums = nativeLibrariesJson(new Map([[linux, { checksum: zero, archive: zero }]]));
+    const upload = async (url: string, libraries: string | null): Promise<string> => {
+      const native = `native: { targets: ["${linux}"], prebuilt: { url: "${url}" }, c: { x: { sources: ["native/a.c"] } } }`;
+      const files = packageFiles("p", "1.0.0", native);
+      if (libraries != null) {
+        files.push(file("native-libraries.json", libraries));
+        files.sort((a: ArchiveEntry, b: ArchiveEntry): i32 => (a.path < b.path ? -1 : 1));
+      }
+      const answer = await r.upload("p", "1.0.0", packArchive(files), contentChecksum(files));
+      return `${answer.status} ${answer.text}`;
+    };
+    const url = "https://example.com/v{version}/p-{triple}.bundle";
+    expect(await upload(url, null)).toContain(
+      "400 cannot publish `p`: the package has no native-libraries.json",
+    );
+    expect(await upload(url, nativeLibrariesJson(new Map()))).toContain("400 cannot publish `p`: ");
+    expect(await upload(url, "{}")).toContain("400 cannot publish `p`: invalid native-libraries");
+    expect(await upload("https://example.com/p", null)).toContain("400 package.velt: ");
+    const plain = [
+      file("native-libraries.json", sums),
+      ...packageFiles("p", "1.0.0", `native: { c: { x: { sources: ["native/a.c"] } } }`),
+    ];
+    const without = await r.upload("p", "1.0.0", packArchive(plain), contentChecksum(plain));
+    expect(without.text).toContain("is for a package with `native.prebuilt`");
+    expect((await r.call("GET", "p/index")).status).toBe(404);
+    expect(await upload(url, sums)).toBe("201 published `p` 1.0.0\n");
+  });
 
   it("takes a package with native code only where the host accepts them", async () => {
     const upload = async (native: string, files: string[], accepts: bool): Promise<string> => {
