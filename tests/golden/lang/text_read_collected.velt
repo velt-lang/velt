@@ -1,0 +1,124 @@
+// check: no leaks
+// A text read into a variable stays what it was where a `new` that follows collects garbage first,
+// and a dispose of the garbage replaces the field or the element the text was read from, in the
+// same function, in one it calls or in a callback. Expected output: Node's, which runs no dispose
+// here (text_read_collected.mjs).
+interface Row {
+  name: string;
+  note?: string;
+}
+
+class Table {
+  rows: Row[] = [];
+  names: string[] = [];
+  top: Row = { name: "" };
+  title: string = "";
+}
+
+const table = new Table();
+
+function fill(t: Table, word: string): void {
+  const text = (part: string) => word + " " + part + ", a text of more than twenty-three bytes";
+  t.rows = [{ name: text("row"), note: text("note") }];
+  t.names = [text("element")];
+  t.top = { name: text("top"), note: text("top note") };
+  t.title = text("title");
+}
+
+class Ring {
+  me: Ring | null = null;
+  [Symbol.dispose](): void {
+    // In place too: the arrays and objects are the same ones.
+    table.rows[0] = { name: "second row, a text of more than twenty-three bytes" };
+    table.names[0] = "second element, a text of more than twenty-three bytes";
+    table.top.name = "second top, a text of more than twenty-three bytes";
+    fill(table, "third");
+  }
+}
+
+class Plain {
+  me: Plain | null = null;
+}
+
+function plain(): number {
+  const p = new Plain();
+  p.me = p;
+  return p.me === null ? 1 : 0;
+}
+
+function byField(t: Table): string {
+  const s = t.title;
+  const p = new Plain();
+  p.me = p;
+  return s + "|" + ("another text of this length " + t.names.length).length;
+}
+function byModule(): string {
+  const s = table.title;
+  const p = new Plain();
+  p.me = p;
+  return s + "|" + ("another text of this length " + table.names.length).length;
+}
+function byElement(t: Table): string {
+  const s = t.names[0];
+  const n = plain();
+  return s + "|" + ("another text of this length " + n).length;
+}
+function byPath(t: Table): string {
+  const s = t.rows[0].name;
+  const top = t.top.name;
+  const n = plain();
+  return s + "|" + top + ("another text of this length " + n).length;
+}
+function byDefault(t: Table): string {
+  const s = t.rows[0].note ?? "none";
+  const { note = "none" } = t.top;
+  const n = plain();
+  return s + "|" + note + ("another text of this length " + n).length;
+}
+function byLoop(t: Table): string {
+  let out = "";
+  for (const row of t.rows) {
+    const s = row.name;
+    const note = row.note ?? "none";
+    const n = plain();
+    out += s + "|" + note + ("another text of this length " + n).length;
+  }
+  return out;
+}
+function byCallback(t: Table): string {
+  const s = t.title;
+  const name = t.rows[0].name;
+  const all = [1, 2].map((x) => x + plain());
+  return s + "|" + name + ("another text of this length " + all.length).length;
+}
+
+function byName(name: string, title: string): string {
+  const n = plain();
+  return name + "|" + title + ("another text of this length " + n).length;
+}
+
+const reads: [string, () => string][] = [
+  ["field", () => byField(table)],
+  ["module", () => byModule()],
+  ["element", () => byElement(table)],
+  ["path", () => byPath(table)],
+  ["default", () => byDefault(table)],
+  ["loop", () => byLoop(table)],
+  ["callback", () => byCallback(table)],
+  ["passed", () => byName(table.rows[0].name, table.title)],
+];
+for (const [name, read] of reads) {
+  let wrong = 0;
+  let said = "";
+  for (let i = 0; i < 10_000; i++) {
+    for (let k = 0; k < 2; k++) {
+      const r = new Ring();
+      r.me = r;
+    }
+    fill(table, "first");
+    const now = read();
+    if (i === 0) said = now;
+    if (now !== said) wrong++;
+  }
+  console.log(name, wrong, said);
+}

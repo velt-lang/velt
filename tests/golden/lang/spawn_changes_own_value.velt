@@ -1,0 +1,106 @@
+// check: no leaks
+// What a spawned call changes is no error (#2014) where the program doesn't use the value
+// afterwards, or only a copy is changed: the counterpart of errors/spawn_changes_used_value.
+class C {
+  n = 0;
+  xs: number[] = [];
+}
+
+interface Job {
+  id: number;
+  out: number;
+}
+
+async function fill(c: C): Promise<C> {
+  c.n = 5;
+  c.xs.push(1);
+  return c;
+}
+
+async function run(j: Job): Promise<number> {
+  j.out = j.id * 2;
+  return j.out;
+}
+
+async function sorted(xs: number[]): Promise<string> {
+  const own = xs.slice().sort((a, b) => a - b);
+  own.push(9);
+  return own.join();
+}
+
+async function total(c: C): Promise<number> {
+  const sum = { n: 0, of: c };
+  for (const x of c.xs) {
+    sum.n += x;
+  }
+  return sum.n + c.n;
+}
+
+interface Source {
+  next(): Promise<number>;
+}
+
+class Counts implements Source {
+  n = 0;
+  async next(): Promise<number> {
+    return ++this.n;
+  }
+}
+
+class Fixed implements Source {
+  async next(): Promise<number> {
+    return 7;
+  }
+}
+
+function pick(counts: boolean): Source {
+  return counts ? new Counts() : new Fixed();
+}
+
+async function main(): Promise<void> {
+  // The last use, and the result used instead.
+  const c = new C();
+  const d = await spawn(fill(c));
+  console.log(d.n, d.xs.length);
+
+  // Each task its own job, by element and by index.
+  const jobs: Job[] = [1, 2, 3].map((id) => ({ id, out: 0 }));
+  const outs: Promise<number>[] = [];
+  for (const j of jobs) {
+    outs.push(spawn(run(j)));
+  }
+  console.log((await Promise.all(outs)).join());
+  const more: Job[] = [4, 5].map((id) => ({ id, out: 0 }));
+  const mores: Promise<number>[] = [];
+  for (let i = 0; i < more.length; i++) {
+    mores.push(spawn(run(more[i])));
+  }
+  console.log((await Promise.all(mores)).join());
+
+  // A copy the task made, and a new object that holds the value.
+  const xs = [3, 1, 2];
+  console.log(await spawn(sorted(xs)), xs.join());
+  d.xs.push(4);
+  console.log(await spawn(total(d)), d.n);
+
+  // What else the value's holder has.
+  const kept: Job[] = [];
+  const job: Job = { id: 6, out: 0 };
+  kept.push(job);
+  const status = { done: 0, job };
+  console.log(await spawn(run(job)), kept.length);
+  status.done++;
+  console.log(status.done);
+
+  // The method that runs changes nothing.
+  const s = pick(false);
+  console.log(await spawn(s.next()), await s.next());
+
+  // Made in the loop.
+  for (let i = 0; i < 2; i++) {
+    const own = new C();
+    console.log(own.n, (await spawn(fill(own))).n);
+  }
+}
+
+main();

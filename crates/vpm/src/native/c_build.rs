@@ -39,6 +39,13 @@ const CFLAGS: &[&str] = &[
     "-I.",
 ];
 
+/// What a shared library is linked with ([`key`] has it for the targets that got it last). zig links
+/// parts of glibc (`stat`) and of its own runtime (a division of complex numbers) into it, with debug
+/// information that names directories of this machine, whatever [`CFLAGS`] say. zig drops that only
+/// with every name that isn't exported, so a debugger has no name for a `static` function of a
+/// shared library; the static library, which release builds link, has them.
+const STRIP: &str = "-s";
+
 /// The toolchain's header for native code that completes a `Completion<R>` (#2187 step 6).
 pub const VELT_H: &str = "velt.h";
 
@@ -46,7 +53,6 @@ pub const VELT_H: &str = "velt.h";
 const MAX_JOBS: usize = 16;
 
 /// What to build.
-#[derive(Clone, Debug)]
 pub struct CBuildRequest<'a> {
     /// Package root (contains package.velt and `native/`).
     pub root: &'a Path,
@@ -61,6 +67,8 @@ pub struct CBuildRequest<'a> {
     /// The toolchain's directory of `velt.h` (std/ffi/include), which sources include as
     /// `<velt.h>` to complete a `Completion<R>` (#2187 step 6); `None` where there is none.
     pub velt_h: Option<&'a Path>,
+    /// Told when the libraries are compiled, which can take a while: not when they are current.
+    pub compiling: &'a dyn Fn(),
 }
 
 /// The bundle of `req`: the one at `req.out` when its key is current, else built. One process at
@@ -76,6 +84,7 @@ pub fn build(req: CBuildRequest) -> Result<NativeLib, String> {
             return Ok(lib);
         }
     }
+    (req.compiling)();
     let home = crate::locations::velt_home()?;
     let zig = zig::zig(&home)?;
     let cache = home.join("cache").join("zig").join("build-cache");
@@ -146,6 +155,11 @@ fn key(req: &CBuildRequest) -> Result<String, String> {
     };
     add(zig::VERSION.as_bytes());
     add(CFLAGS.join(" ").as_bytes());
+    // Windows' always had it, and a crate's library is cargo's to link.
+    let compiled = |(_, c): (_, &CLibraryConfig)| c.crate_dir.is_none();
+    if !req.target.contains("windows") && req.manifest.c_source_libraries().any(compiled) {
+        add(STRIP.as_bytes());
+    }
     add(req.target.as_bytes());
     add(req.manifest.package.name.as_bytes());
     add(req.manifest.package.version.as_bytes());
@@ -483,6 +497,7 @@ fn link_shared(
         .collect();
     args.extend(["-o".to_string(), absolute(&shared)?]);
     args.extend(names.iter().cloned());
+    args.push(STRIP.to_string());
     if req.target.contains("apple") {
         args.push(format!("-Wl,-install_name,@rpath/{file}"));
         // A function the program exports (`@export("c_name")`, #2203 step 5) is the library's
@@ -492,10 +507,10 @@ fn link_shared(
     } else if let Some(import) = &files.import_lib {
         // Every function of the library, as elsewhere, without `__declspec(dllexport)`. clang
         // records zig's random temporary path in a Windows object whatever `-g0` says, so only
-        // the DLL is reproducible: `-s` drops that record and the debug database, and
+        // the DLL is reproducible: [`STRIP`] drops that record and the debug database, and
         // `SOURCE_DATE_EPOCH` sets its timestamp. Without `--out-implib`, the import library is
         // named after an object.
-        args.extend(["-s".to_string(), "-Wl,--export-all-symbols".to_string()]);
+        args.push("-Wl,--export-all-symbols".to_string());
         args.push(format!(
             "-Wl,--out-implib,{}",
             absolute(&bundle.join(import))?

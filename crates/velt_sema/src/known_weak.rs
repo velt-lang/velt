@@ -64,7 +64,7 @@ impl Ctx<'_> {
                 // A class's base classes cross with it: a field it inherits is the base's, which
                 // the lint asks about (velt_vir `cycles_lint.rs` keys a field by the class that
                 // declares it).
-                TyKind::Adt(d, args) if self.ty.args_too_deep(&args) && self.expansive(d) => {
+                TyKind::Adt(d, args) if self.grows_without_end(d, &args) => {
                     let mut cur = Some(d);
                     for _ in 0..64 {
                         let Some(c) = cur else { break };
@@ -127,6 +127,12 @@ impl Ctx<'_> {
             return false;
         }
         let parts: Vec<TyId> = match self.ty.kind(t).clone() {
+            // Only for a value that crosses, which is asked once the bodies are checked.
+            TyKind::Adt(d, _)
+                if hiding.is_some() && crate::names_cause::holds_no_cause(self, d) =>
+            {
+                return false
+            }
             TyKind::Adt(d, _) if what != Weak::Field && self.is_weak_class(d) => return true,
             TyKind::Adt(d, _) | TyKind::Dyn(d, _) if hiding.is_some_and(|h| h.contains(&d)) => {
                 return true
@@ -136,7 +142,7 @@ impl Ctx<'_> {
             TyKind::Dyn(..) => return false,
             // A growing type: the walk stops and `crate::expansive_types` reports it
             // (`ObjectState::expansive_cut`). A deep type that is not one is walked to its end.
-            TyKind::Adt(d, args) if self.ty.args_too_deep(&args) && self.expansive(d) => {
+            TyKind::Adt(d, args) if self.grows_without_end(d, &args) => {
                 self.objects.expansive_cut = Some(d);
                 return false;
             }
