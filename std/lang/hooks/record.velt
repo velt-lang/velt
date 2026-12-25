@@ -86,6 +86,13 @@ export function recordInMaybeNullProto<V>(key: string, r: Record<string, V>): bo
 }
 
 /**
+ * Before a name every object inherits (`toString`) in a key asked of a record held as `any` with
+ * `in`: is it one of the record's own that `defineProperty` made not enumerable (`Object.hasOwn`)? No
+ * key a program writes starts so.
+ */
+export const OWN_ASKED = "\uFFFFown:";
+
+/**
  * Is `key`, one of `objectPrototypeKey`'s names, a member `r` inherits: no own key of `r`, which
  * `Object.create(null)` didn't make (velt_vir any_record.rs)?
  */
