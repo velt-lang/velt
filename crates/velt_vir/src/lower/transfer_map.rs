@@ -22,6 +22,10 @@ use crate::vir::{BinOp, Operand, Place, Rvalue, Ty};
 /// What `xferFind` returns outside a transfer.
 pub(in crate::lower) const NO_TRANSFER: i128 = 1;
 
+/// The key in the map that says its copies stay on this thread ([`FnLower::xfer_begin_here`]): no
+/// object's address, nor another key of the map's (glue/closure_left.rs).
+const STAYS: i128 = 7;
+
 impl FnLower<'_, '_> {
     /// Can a transfer be open where this call runs? Not in a program built without std, nor in
     /// one whose live code starts none (sema demanded no transfer hook): then each call is its
@@ -38,6 +42,51 @@ impl FnLower<'_, '_> {
         if self.has_xfer() {
             _ = hooks::xfer_begin(self, Construct::Transfer).emit(self);
         }
+    }
+
+    /// The start of a copy that uses the map and stays on this thread (an explicit `clone()`,
+    /// the captures an async closure copies for a call): a function in it shares its variables
+    /// with the one it is copied from, as outside a transfer. `fns`: may it hold one? Inside a
+    /// transfer to another task it is part of that.
+    pub(in crate::lower) fn xfer_begin_here(&mut self, fns: bool) {
+        if !fns || !self.has_xfer() {
+            return self.xfer_begin();
+        }
+        let found = self.temp(Ty::Ptr);
+        self.xfer_find(cint(STAYS, Ty::Ptr), Place::local(found));
+        self.xfer_begin();
+        let outside = Rvalue::Binary(
+            BinOp::Eq,
+            Operand::Copy(Place::local(found)),
+            cint(NO_TRANSFER, Ty::Ptr),
+        );
+        let outside = self.rvalue_temp(Ty::Bool, outside);
+        let next = self.new_block();
+        self.when(outside, next);
+        self.xfer_record(cint(STAYS, Ty::Ptr), cint(STAYS, Ty::Ptr));
+        self.goto(next);
+        self.switch_to(next);
+    }
+
+    /// `f`, in a transfer to another task only: not outside one, nor in a copy that stays here
+    /// ([`Self::xfer_begin_here`]).
+    pub(in crate::lower) fn when_leaving(&mut self, f: impl FnOnce(&mut Self)) {
+        if !self.has_xfer() {
+            return;
+        }
+        let found = self.temp(Ty::Ptr);
+        self.xfer_find(cint(STAYS, Ty::Ptr), Place::local(found));
+        let leaving = Rvalue::Binary(
+            BinOp::Eq,
+            Operand::Copy(Place::local(found)),
+            cint(0, Ty::Ptr),
+        );
+        let leaving = self.rvalue_temp(Ty::Bool, leaving);
+        let next = self.new_block();
+        self.when(leaving, next);
+        f(self);
+        self.goto(next);
+        self.switch_to(next);
     }
 
     /// The start of a transfer keeping what a `read` callback's caller holds (caller_stores.rs).
