@@ -75,36 +75,54 @@ async function main() {
   const b: Base = new Derived();
   const r: Reader = new Impl();
   const p: Reader = ({ x: 7, label: "a struct label long enough to live on the heap" } as Pt);
+  // The receivers are kept as `any`: a task's change to a value read afterwards is an error
+  // (#2014).
+  const kept: any[] = [b];
+  const bs: Base[] = [];
+  for (let i = 0; i < 50; i++) {
+    bs.push(b);
+  }
   const tasks: Promise<i64>[] = [];
   for (let i = 0; i < 50; i++) {
-    tasks.push(spawn(b.read(1)));
+    tasks.push(spawn(bs[i].read(1)));
     tasks.push(spawn(r.read(2)));
     tasks.push(spawn(p.read(3)));
   }
-  console.log(await sum(tasks), b.n);
-  console.log(await b.read(1), await r.read(1), await p.read(1));
+  console.log(await sum(tasks), kept[0].n);
+  console.log(await (kept[0] as Base).read(1), await r.read(1), await p.read(1));
 
   // The receiver in a field, a Map value, an array element; a non-virtual method.
   const pl = new Plain();
   const h = new Holder();
   const m = new Map<string, Reader>();
   m.set("k", new Impl());
-  const xs: Base[] = [new Derived(), new Base()];
+  const two: Base[] = [new Derived(), new Base()];
+  const pls: Plain[] = [];
+  const hs: any[] = [];
+  const also: any[] = [];
+  const xs: Base[] = [];
+  for (let i = 0; i < 20; i++) {
+    pls.push(pl);
+    hs.push(h);
+    also.push(h);
+    xs.push(two[i % 2]);
+  }
+  const plain: any[] = [pl], holders: any[] = [h], bases: any[] = [two[0], two[1]];
   const more: Promise<i64>[] = [];
   for (let i = 0; i < 20; i++) {
-    more.push(spawn(pl.read(1)));
-    more.push(spawn(h.b.read(1)));
-    more.push(spawn(h.r.read(1)));
+    more.push(spawn(pls[i].read(1)));
+    more.push(spawn((hs[i] as Holder).b.read(1)));
+    more.push(spawn((also[i] as Holder).r.read(1)));
     const v = m.get("k");
     if (v != null) {
       more.push(spawn(v.read(1)));
     }
-    more.push(spawn(xs[i % 2].read(1)));
+    more.push(spawn(xs[i].read(1)));
   }
-  console.log(await sum(more), pl.n, h.b.n, xs[0].n, xs[1].n);
+  console.log(await sum(more), plain[0].n, holders[0].b.n, bases[0].n, bases[1].n);
   const v = m.get("k");
   if (v != null) {
-    console.log(await h.r.read(1), await v.read(1));
+    console.log(await (holders[0] as Holder).r.read(1), await v.read(1));
   }
 
   // The receiver's last use: moved into the call.

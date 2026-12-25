@@ -15,8 +15,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::FileId;
 use velt_sema::hir::{self, DefId};
 
-use super::program::work_def;
 use super::whole::Whole;
+use super::work_defs::work_def;
 use super::{Cx, Work};
 use crate::vir;
 use crate::LowerOptions;

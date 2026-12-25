@@ -1,0 +1,52 @@
+// What an object literal with accessors is refused for where data is expected (#6247): a required
+// member left out, one the type lacks, a spread beside them, a getter of another type, and a class
+// or a `Record` expected.
+type P = { a: number; b?: string };
+type Q = { a: number; b: string };
+
+class K {
+  a = 1;
+}
+
+const more = { b: "x" };
+const lacks: Q = {
+  get a() {
+    return 1;
+  },
+};
+const extra: P = {
+  get a() {
+    return 1;
+  },
+  zz: 3,
+};
+const spread: P = {
+  ...more,
+  get a() {
+    return 1;
+  },
+};
+const other: P = {
+  get a() {
+    return "s";
+  },
+};
+const klass: K = {
+  get a() {
+    return 2;
+  },
+};
+const record: Record<string, number> = {
+  get a() {
+    return 2;
+  },
+};
+const method: { n: number; inc(): void } = {
+  get n() {
+    return 1;
+  },
+  inc() {
+    console.log(this.n);
+  },
+};
+console.log(lacks, extra, spread, other, klass, record);

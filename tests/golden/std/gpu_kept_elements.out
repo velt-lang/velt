@@ -1,0 +1,106 @@
+[ '1 4 1', '0 5 0', '4 1 1', '5 0 2' ]
+[ '7 -2 1', '7 -2 1', '4 1 1', '5 0 2' ]
+[ '1 5 1', '4 1 1', '4 1 1', '5 1 2' ]
+struct velt_vec3f {
+  x: f32,
+  y: f32,
+  z: f32,
+}
+
+struct Body_numbers_q4hcx3 {
+  at: velt_vec3f,
+  speed: velt_vec3f,
+  kind: u32,
+}
+
+fn swapped_j8n7hp(i: u32) {
+  let a: Body_numbers_q4hcx3 = swapped_j8n7hp_all[i * 2u];
+  let b: Body_numbers_q4hcx3 = swapped_j8n7hp_all[i * 2u + 1u];
+  if ((a.speed.y > b.speed.y) || (a.kind > b.kind)) {
+    swapped_j8n7hp_all[i * 2u] = b;
+    swapped_j8n7hp_all[i * 2u + 1u] = a;
+  }
+}
+
+{"target":"wgsl","name":"swapped","symbol":"swapped_j8n7hp","params":[{"name":"all","symbol":"swapped_j8n7hp_all","kind":"buffer","written":true,"perRun":2,"index":false,"type":{"name":"Body_7w3ts5","stored":"Body_numbers_q4hcx3","size":28,"align":4,"stride":28,"sameInMemory":true,"fields":[{"name":"at","type":{"name":"vec3<f32>","stored":"velt_vec3f","size":12,"align":4,"stride":12,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4},{"name":"z","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":8,"memoryOffset":8}]},"offset":0,"memoryOffset":0},{"name":"speed","type":{"name":"vec3<f32>","stored":"velt_vec3f","size":12,"align":4,"stride":12,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4},{"name":"z","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":8,"memoryOffset":8}]},"offset":12,"memoryOffset":12},{"name":"kind","type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":24,"memoryOffset":24}]}},{"name":"i","symbol":"i","kind":"value","written":false,"perRun":0,"index":true,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}}],"loop":null,"result":null,"items":[{"name":"velt_vec3f","symbol":"velt_vec3f","text":"struct velt_vec3f {\n  x: f32,\n  y: f32,\n  z: f32,\n}\n","file":"vec3f.velt","lines":[]},{"name":"Body","symbol":"Body_numbers_q4hcx3","text":"struct Body_numbers_q4hcx3 {\n  at: velt_vec3f,\n  speed: velt_vec3f,\n  kind: u32,\n}\n","file":"gpu_kept_elements.velt","lines":[7,7,7,7,7]},{"name":"swapped","symbol":"swapped_j8n7hp","text":"fn swapped_j8n7hp(i: u32) {\n  let a: Body_numbers_q4hcx3 = swapped_j8n7hp_all[i * 2u];\n  let b: Body_numbers_q4hcx3 = swapped_j8n7hp_all[i * 2u + 1u];\n  if ((a.speed.y > b.speed.y) || (a.kind > b.kind)) {\n    swapped_j8n7hp_all[i * 2u] = b;\n    swapped_j8n7hp_all[i * 2u + 1u] = a;\n  }\n}\n","file":"gpu_kept_elements.velt","lines":[19,21,22,23,24,25,23,19]}]}
+{"block":"swapped","variable":"gpu_block","size":0,"members":"","fields":[]}
+struct velt_vec3f {
+  x: f32,
+  y: f32,
+  z: f32,
+}
+
+struct Body_numbers_q4hcx3 {
+  at: velt_vec3f,
+  speed: velt_vec3f,
+  kind: u32,
+}
+
+struct Pair_placed_n7qye3 {
+  weight: f32,
+  one: Body_numbers_q4hcx3,
+  size: vec2<f32>,
+}
+
+fn taken_ka5e81(least: f32, i: u32) {
+  let pair: Pair_placed_n7qye3 = taken_ka5e81_pairs[i];
+  if (pair.weight * pair.size.x > least) {
+    taken_ka5e81_out[i] = pair.one;
+  }
+}
+
+{"target":"wgsl","name":"taken","symbol":"taken_ka5e81","params":[{"name":"out","symbol":"taken_ka5e81_out","kind":"buffer","written":true,"perRun":1,"index":false,"type":{"name":"Body_7w3ts5","stored":"Body_numbers_q4hcx3","size":28,"align":4,"stride":28,"sameInMemory":true,"fields":[{"name":"at","type":{"name":"vec3<f32>","stored":"velt_vec3f","size":12,"align":4,"stride":12,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4},{"name":"z","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":8,"memoryOffset":8}]},"offset":0,"memoryOffset":0},{"name":"speed","type":{"name":"vec3<f32>","stored":"velt_vec3f","size":12,"align":4,"stride":12,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4},{"name":"z","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":8,"memoryOffset":8}]},"offset":12,"memoryOffset":12},{"name":"kind","type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":24,"memoryOffset":24}]}},{"name":"pairs","symbol":"taken_ka5e81_pairs","kind":"buffer","written":false,"perRun":1,"index":false,"type":{"name":"Pair_dnktjr","stored":"Pair_placed_n7qye3","size":40,"align":8,"stride":40,"sameInMemory":true,"fields":[{"name":"weight","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"one","type":{"name":"Body_7w3ts5","stored":"Body_numbers_q4hcx3","size":28,"align":4,"stride":28,"sameInMemory":true,"fields":[{"name":"at","type":{"name":"vec3<f32>","stored":"velt_vec3f","size":12,"align":4,"stride":12,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4},{"name":"z","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":8,"memoryOffset":8}]},"offset":0,"memoryOffset":0},{"name":"speed","type":{"name":"vec3<f32>","stored":"velt_vec3f","size":12,"align":4,"stride":12,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4},{"name":"z","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":8,"memoryOffset":8}]},"offset":12,"memoryOffset":12},{"name":"kind","type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":24,"memoryOffset":24}]},"offset":4,"memoryOffset":4},{"name":"size","type":{"name":"vec2<f32>","stored":"vec2<f32>","size":8,"align":8,"stride":8,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4}]},"offset":32,"memoryOffset":32}]}},{"name":"least","symbol":"least","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}}],"loop":{"name":"i","symbol":"i","count":0},"result":null,"items":[{"name":"velt_vec3f","symbol":"velt_vec3f","text":"struct velt_vec3f {\n  x: f32,\n  y: f32,\n  z: f32,\n}\n","file":"vec3f.velt","lines":[]},{"name":"Body","symbol":"Body_numbers_q4hcx3","text":"struct Body_numbers_q4hcx3 {\n  at: velt_vec3f,\n  speed: velt_vec3f,\n  kind: u32,\n}\n","file":"gpu_kept_elements.velt","lines":[7,7,7,7,7]},{"name":"Pair","symbol":"Pair_placed_n7qye3","text":"struct Pair_placed_n7qye3 {\n  weight: f32,\n  one: Body_numbers_q4hcx3,\n  size: vec2<f32>,\n}\n","file":"gpu_kept_elements.velt","lines":[13,13,13,13,13]},{"name":"taken","symbol":"taken_ka5e81","text":"fn taken_ka5e81(least: f32, i: u32) {\n  let pair: Pair_placed_n7qye3 = taken_ka5e81_pairs[i];\n  if (pair.weight * pair.size.x > least) {\n    taken_ka5e81_out[i] = pair.one;\n  }\n}\n","file":"gpu_kept_elements.velt","lines":[30,33,34,35,34,30]}]}
+{"block":"taken","variable":"gpu_block","size":4,"members":"  least: f32,\n","fields":["gpu_block.least"]}
+struct velt_vec3f {
+  x: f32,
+  y: f32,
+  z: f32,
+}
+
+struct Body_numbers_q4hcx3 {
+  at: velt_vec3f,
+  speed: velt_vec3f,
+  kind: u32,
+}
+
+struct Body_7w3ts5 {
+  at: vec3<f32>,
+  speed: vec3<f32>,
+  kind: u32,
+}
+
+fn velt_load3(v: velt_vec3f) -> vec3<f32> {
+  return vec3<f32>(v.x, v.y, v.z);
+}
+
+fn load_Body_numbers_k12nk0(v: Body_numbers_q4hcx3) -> Body_7w3ts5 {
+  return Body_7w3ts5(velt_load3(v.at), velt_load3(v.speed), v.kind);
+}
+
+fn velt_store3(v: vec3<f32>) -> velt_vec3f {
+  return velt_vec3f(v.x, v.y, v.z);
+}
+
+fn store_Body_numbers_t3rb3r(v: Body_7w3ts5) -> Body_numbers_q4hcx3 {
+  return Body_numbers_q4hcx3(velt_store3(v.at), velt_store3(v.speed), v.kind);
+}
+
+fn moved_53n70n(i: u32) {
+  let a: Body_7w3ts5 = load_Body_numbers_k12nk0(moved_53n70n_all[i]);
+  let b: Body_7w3ts5 = load_Body_numbers_k12nk0(moved_53n70n_all[i + 1u]);
+  var last: Body_7w3ts5 = load_Body_numbers_k12nk0(moved_53n70n_all[i]);
+  last = b;
+  var t_3: Body_7w3ts5;
+  if (a.kind == 1u) {
+    let t: vec3<f32> = a.speed;
+    let t_1: u32 = a.kind;
+    let t_2: vec3<f32> = a.at + a.speed;
+    t_3 = Body_7w3ts5(t_2, t, t_1);
+  } else {
+    t_3 = last;
+  }
+  moved_53n70n_out[i] = store_Body_numbers_t3rb3r(t_3);
+}
+
+{"target":"wgsl","name":"moved","symbol":"moved_53n70n","params":[{"name":"out","symbol":"moved_53n70n_out","kind":"buffer","written":true,"perRun":1,"index":false,"type":{"name":"Body_7w3ts5","stored":"Body_numbers_q4hcx3","size":28,"align":4,"stride":28,"sameInMemory":true,"fields":[{"name":"at","type":{"name":"vec3<f32>","stored":"velt_vec3f","size":12,"align":4,"stride":12,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4},{"name":"z","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":8,"memoryOffset":8}]},"offset":0,"memoryOffset":0},{"name":"speed","type":{"name":"vec3<f32>","stored":"velt_vec3f","size":12,"align":4,"stride":12,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4},{"name":"z","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":8,"memoryOffset":8}]},"offset":12,"memoryOffset":12},{"name":"kind","type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":24,"memoryOffset":24}]}},{"name":"all","symbol":"moved_53n70n_all","kind":"buffer","written":false,"perRun":1,"index":false,"type":{"name":"Body_7w3ts5","stored":"Body_numbers_q4hcx3","size":28,"align":4,"stride":28,"sameInMemory":true,"fields":[{"name":"at","type":{"name":"vec3<f32>","stored":"velt_vec3f","size":12,"align":4,"stride":12,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4},{"name":"z","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":8,"memoryOffset":8}]},"offset":0,"memoryOffset":0},{"name":"speed","type":{"name":"vec3<f32>","stored":"velt_vec3f","size":12,"align":4,"stride":12,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4},{"name":"z","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":8,"memoryOffset":8}]},"offset":12,"memoryOffset":12},{"name":"kind","type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":24,"memoryOffset":24}]}},{"name":"i","symbol":"i","kind":"value","written":false,"perRun":0,"index":true,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}}],"loop":null,"result":null,"items":[{"name":"velt_vec3f","symbol":"velt_vec3f","text":"struct velt_vec3f {\n  x: f32,\n  y: f32,\n  z: f32,\n}\n","file":"vec3f.velt","lines":[]},{"name":"Body","symbol":"Body_numbers_q4hcx3","text":"struct Body_numbers_q4hcx3 {\n  at: velt_vec3f,\n  speed: velt_vec3f,\n  kind: u32,\n}\n","file":"gpu_kept_elements.velt","lines":[7,7,7,7,7]},{"name":"Body","symbol":"Body_7w3ts5","text":"struct Body_7w3ts5 {\n  at: vec3<f32>,\n  speed: vec3<f32>,\n  kind: u32,\n}\n","file":"gpu_kept_elements.velt","lines":[7,7,7,7,7]},{"name":"velt_load3","symbol":"velt_load3","text":"fn velt_load3(v: velt_vec3f) -> vec3<f32> {\n  return vec3<f32>(v.x, v.y, v.z);\n}\n","file":"vec3f.velt","lines":[]},{"name":"Body","symbol":"load_Body_numbers_k12nk0","text":"fn load_Body_numbers_k12nk0(v: Body_numbers_q4hcx3) -> Body_7w3ts5 {\n  return Body_7w3ts5(velt_load3(v.at), velt_load3(v.speed), v.kind);\n}\n","file":"gpu_kept_elements.velt","lines":[7,7,7]},{"name":"velt_store3","symbol":"velt_store3","text":"fn velt_store3(v: vec3<f32>) -> velt_vec3f {\n  return velt_vec3f(v.x, v.y, v.z);\n}\n","file":"vec3f.velt","lines":[]},{"name":"Body","symbol":"store_Body_numbers_t3rb3r","text":"fn store_Body_numbers_t3rb3r(v: Body_7w3ts5) -> Body_numbers_q4hcx3 {\n  return Body_numbers_q4hcx3(velt_store3(v.at), velt_store3(v.speed), v.kind);\n}\n","file":"gpu_kept_elements.velt","lines":[7,7,7]},{"name":"moved","symbol":"moved_53n70n","text":"fn moved_53n70n(i: u32) {\n  let a: Body_7w3ts5 = load_Body_numbers_k12nk0(moved_53n70n_all[i]);\n  let b: Body_7w3ts5 = load_Body_numbers_k12nk0(moved_53n70n_all[i + 1u]);\n  var last: Body_7w3ts5 = load_Body_numbers_k12nk0(moved_53n70n_all[i]);\n  last = b;\n  var t_3: Body_7w3ts5;\n  if (a.kind == 1u) {\n    let t: vec3<f32> = a.speed;\n    let t_1: u32 = a.kind;\n    let t_2: vec3<f32> = a.at + a.speed;\n    t_3 = Body_7w3ts5(t_2, t, t_1);\n  } else {\n    t_3 = last;\n  }\n  moved_53n70n_out[i] = store_Body_numbers_t3rb3r(t_3);\n}\n","file":"gpu_kept_elements.velt","lines":[41,43,44,45,46,47,47,47,47,47,47,47,47,47,47,41]}]}
+{"block":"moved","variable":"gpu_block","size":0,"members":"","fields":[]}

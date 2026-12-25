@@ -319,6 +319,38 @@ console.log(s.area() + a.speak());
     }
 }
 
+/// A type the checker made a twin of (`TyTable::twin`: `string[]`, by the array literal that
+/// `firsts` returns) is counted in the next version when the seed names it. The twin was counted
+/// in its place, and lowering the view's helper, shared by shape, with the type uncounted was an
+/// ICE ("a placeholder's kind").
+#[test]
+fn a_seed_counts_a_type_that_has_a_twin() {
+    let source = program(
+        "function firsts(x: any): string[] {
+  const rows = x as string[][];
+  return [rows[0][0]];
+}
+const names: any = [[\"a\", \"b\"], [\"c\"]];",
+        "console.log(firsts(names).join());",
+    );
+    let lower = |seed: velt_vir::CountedSeed| {
+        let mut sess = Session::new();
+        sess.counted_seed = Some(seed);
+        let opts = BuildOptions {
+            input: PathBuf::from("main.velt"),
+            root_source: Some(source.clone()),
+            ..BuildOptions::default()
+        };
+        let p = driver::compile_for_jit(&mut sess, &opts).unwrap_or_else(|e| panic!("{e:?}"));
+        (p.to_string(), sess.counted_seed.take().expect("a seed"))
+    };
+    let (first, seed) = lower(velt_vir::CountedSeed::default());
+    let (second, again) = lower(seed.clone());
+    assert_eq!(again, seed);
+    let by_content = super::warm_harness::by_content;
+    assert!(by_content(&first) == by_content(&second), "another program");
+}
+
 #[test]
 fn a_dev_build_keeps_its_check_when_asked() {
     let source = program(
@@ -342,6 +374,53 @@ fn a_dev_build_keeps_its_check_when_asked() {
     let mut sess = Session::new();
     driver::compile_for_jit(&mut sess, &opts).unwrap_or_else(|e| panic!("{e:?}"));
     assert!(sess.kept.is_none());
+}
+
+/// A build that keeps its check gives the program of one that doesn't: the key orders of objects
+/// written through `any` (a word in each object) and the generic methods called through `any` were
+/// left out of it, so `velt dev -v` ran another program than `velt run`.
+#[test]
+fn a_build_that_keeps_its_check_is_the_same_program() {
+    let lang = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden/lang");
+    for name in ["copy_moved_local", "any_generic_methods"] {
+        let build = |keep: bool| {
+            let mut sess = Session::new();
+            sess.keep_check = keep;
+            sess.keep_lowering = keep;
+            sess.counted_seed = Some(velt_vir::CountedSeed::default());
+            let opts = BuildOptions {
+                input: lang.join(format!("{name}.velt")),
+                ..BuildOptions::default()
+            };
+            let p = driver::compile_for_jit(&mut sess, &opts).unwrap_or_else(|e| panic!("{e:?}"));
+            assert_eq!(sess.kept.is_some(), keep, "{name}");
+            super::warm_harness::by_content(&p.to_string())
+        };
+        assert!(build(true) == build(false), "{name}: another program");
+    }
+}
+
+/// An edit that gives objects a key order of their own, by the program's first write of an
+/// optional field through `any`, is checked cold: generated code has read the orders.
+#[test]
+fn an_edit_that_changes_the_key_orders_reloads_cold() {
+    const MAIN: &str = "interface Item { id: number; note?: string; }
+interface Other { nope: string; }
+function mark(x: any): void {
+  x.nope = \"written\";
+}
+function main() {
+  const o: Other = { nope: \"o\" };
+  const a: Item = { id: 1 };
+  const all: any[] = [o, a];
+  mark(all[0]);
+  console.log(Object.keys(a).join(), o.nope);
+}
+";
+    let edited = MAIN.replace("x.nope =", "x.note =");
+    let (warm, _) = warm_reload(&[("main.velt", MAIN)], &[("main.velt", &edited)]);
+    let why = warm.expect_err("a warm reload with other key orders");
+    assert!(why.contains("key orders"), "{why}");
 }
 
 /// A version built cold and kept, then a reload of `edited` from its kept check: the program,

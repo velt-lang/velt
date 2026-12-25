@@ -43,6 +43,7 @@ pub use parser::optional_types::or_undefined;
 pub use parser::script_names::{
     expr_free_uses, free_names as item_free_names, stmt_free_uses, FreeUse,
 };
+pub use parser::static_blocks::own_returns;
 
 /// The name of the identifier a hole of an array literal parses as (`[a, , b]`): empty, so it
 /// prints as nothing and no source can name it. Only a destructuring assignment target takes

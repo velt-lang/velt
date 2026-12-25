@@ -56,6 +56,7 @@ use velt_sema::hir::{self, DefId, PassMode, TyId};
 use std::rc::Rc;
 
 use super::all_early::{Elem, Started};
+use super::all_order::Runs;
 use super::AsyncInfo;
 use crate::lower::cleanup::Awaited;
 use crate::lower::flags::FlagScan;
@@ -139,6 +140,7 @@ impl FnLower<'_, '_> {
         // a poll would adopt it (sched_node.velt `pollNode`) while a later element can still
         // share it: its holders only wait for it, so nobody would drive it any more.
         let mut waits: Vec<Wait> = vec![];
+        let mut order: Vec<Runs> = vec![];
         // The elements' evaluation from the first child's first poll on is a synchronous run
         // under way, as a started promise's first run is: a child's `await` of a settled value
         // yields, so the later elements run before it goes on, as in Node (rt_abi_async.md
@@ -243,6 +245,7 @@ impl FnLower<'_, '_> {
             children.push(c);
             done.push(d);
             locs.push(loc);
+            order.push(self.runs(e, kind));
             waits.push(match early {
                 Some((_, turned)) => Wait::If(turned),
                 None if start && !call => Wait::Always,
@@ -320,7 +323,11 @@ impl FnLower<'_, '_> {
                 let (check, next) = (self.new_block(), self.new_block());
                 self.branch(Operand::Copy(Place::local(f)), next, check);
                 self.switch_to(check);
-                self.reject_if_err(i, &children, &done, elem, e, locs[i]);
+                let behind = match &mark {
+                    Some(_) => self.behind(i, &order),
+                    None => vec![],
+                };
+                self.reject_if_err(i, (&children, &done), (elem, e), locs[i], &behind);
                 self.goto(next);
                 self.switch_to(next);
             }
@@ -336,7 +343,7 @@ impl FnLower<'_, '_> {
             self.switch_to(check);
             self.assign(Place::local(f), Rvalue::Use(Self::cbool(false)));
             for (i, &loc) in locs.iter().enumerate() {
-                self.reject_if_err(i, &children, &done, elem, e, loc);
+                self.reject_if_err(i, (&children, &done), (elem, e), loc, &[]);
             }
             self.goto(next);
             self.switch_to(next);
@@ -362,15 +369,14 @@ impl FnLower<'_, '_> {
     }
 
     /// If child `i` finished with an `Err`, reject now (see the module docs). Continues where it
-    /// didn't.
+    /// didn't, or where one of those `behind` rejected before it (all_order.rs).
     fn reject_if_err(
         &mut self,
         i: usize,
-        children: &[Child],
-        done: &[Local],
-        elem: TyId,
-        err: TyId,
+        (children, done): (&[Child], &[Local]),
+        (elem, err): (TyId, TyId),
         loc: Option<Local>,
+        behind: &[(usize, bool)],
     ) {
         let c = &children[i];
         let Child::Heap(f) = c else { return };
@@ -384,6 +390,7 @@ impl FnLower<'_, '_> {
         let is_err = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, tag, cint(0, Ty::U8)));
         self.branch(is_err, err_bb, next);
         self.switch_to(err_bb);
+        self.wait_behind(*f, (children, done), behind, next);
         let own = self.copy_to_temp(Operand::Copy(res), rv);
         // Where the child threw it (its claim made that this thread's), for the raise below.
         let held = self.hold_throw_loc();
@@ -525,7 +532,7 @@ impl FnLower<'_, '_> {
                 let vals = self.async_args(args, &modes);
                 let local = self.temp(Ty::Agg(info.state));
                 if !self.dead() {
-                    self.init_state(&info, &Place::local(local), vals);
+                    self.init_state(&info, &Place::local(local), vals, false);
                 }
                 return Child::State {
                     def: *d,

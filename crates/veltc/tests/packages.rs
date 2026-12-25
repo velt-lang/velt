@@ -1,11 +1,10 @@
 //! The repository's packages (`packages/<name>/`, libraries that leave std and later move to
 //! repositories of their own, docs/internals/design/std-layout.md §3): `velt test` in each, as
-//! their users run it, one test per package ([`package_tests`]; packages/sqlite's files are split
-//! over eight, each running `velt test <file>` for its share in turn) in a debug build with the checking
+//! their users run it, one test per package ([`package_tests`]; the files of a slow one are split
+//! over several, each running `velt test <file>` for its share in turn) in a debug build with the checking
 //! allocator (`VELT_DEBUG_ALLOC=1`: a use after free or a double free aborts, and the block
 //! counters on: `VELT_RC_STATS=1`, so a test file that leaves a block unfreed fails). The release
-//! builds, most of the time, are ignored tests (`-- --ignored`), which the nightly run has, as is
-//! the debug build of packages/sqlite outside Linux (its flake run on Windows and macOS). A run
+//! builds, most of the time, are ignored tests (`-- --ignored`), which the nightly run has. A run
 //! (or shard) is killed after 10 minutes, 15 in release (`VELT_PACKAGES_TIMEOUT`, in seconds), and its
 //! report names the test files it had not reported yet. A package with C
 //! `sources` builds them with zig first (into `packages/<name>/target/velt-native/`, kept between
@@ -16,10 +15,8 @@
 //! as in the goldens: `velt check` of the program, in the package, must fail, and its output must
 //! contain every non-empty line of the `.err` (`velt test` runs only `*.test.velt` files).
 //!
-//! Tests that need a database server read its URL from the environment and do nothing without it:
-//! `VELT_TEST_PG_URL` (packages/postgres), `VELT_TEST_REDIS_URL`, `VELT_TEST_REDISS_URL` and
-//! `VELT_TEST_REDISS_CA` (packages/redis). `scripts/linux-check.sh --services` starts the servers
-//! and sets them, as CI does; without them this test says which were not set.
+//! The database packages are in a repository of their own (github.com/velt-lang/db), whose checks
+//! the nightly runs with this compiler (`db-packages` in .github/workflows/nightly.yml).
 //!
 //! packages/gui opens windows: its tests run on Linux only, against an X server of their own
 //! (`Xvfb`: GitHub's Ubuntu runners have it; without it they are skipped, except in CI), started
@@ -27,7 +24,6 @@
 //!
 //! Filter with `VELT_PACKAGES=<name>` (several separated by `,`).
 
-use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -62,8 +58,7 @@ fn packages(root: &Path) -> Vec<PathBuf> {
 
 /// How long one package's `velt test`, or one shard's runs, may take (`VELT_PACKAGES_TIMEOUT`,
 /// seconds): under CI's limit on a test (20 minutes, `.config/nextest.toml`), which doesn't say
-/// what hung, and several times what the slowest takes (a shard of packages/sqlite: 1.5 minutes
-/// in debug on 4 Linux cores).
+/// what hung, and several times what the slowest takes.
 fn limit(release: bool) -> Duration {
     let secs = std::env::var("VELT_PACKAGES_TIMEOUT").ok();
     let default = if release { 900 } else { 600 };
@@ -311,14 +306,6 @@ fn package_passes(name: &str, release: bool, shard: Option<(usize, usize)>) {
         eprintln!("skipped (VELT_PACKAGES)");
         return;
     };
-    let urls: &[&str] = match name {
-        "postgres" => &["VELT_TEST_PG_URL"],
-        "redis" => &["VELT_TEST_REDIS_URL", "VELT_TEST_REDISS_URL"],
-        _ => &[],
-    };
-    for var in urls.iter().filter(|v| std::env::var_os(v).is_none()) {
-        eprintln!("note: {var} is not set: the tests that need its server do nothing");
-    }
     // A package's two builds, and its shards, start one after the other: they share its
     // `target/`, and the builds of its C libraries.
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
@@ -381,30 +368,9 @@ package_tests! {
     gui = "gui",
     host_cloudflare = "host-cloudflare",
     http_server = "http-server",
-    postgres = "postgres",
-    redis = "redis",
     registry_conformance = "registry-conformance",
     registry_core = "registry-core",
     registry_server = "registry-server",
-    // Its 23 test files take about 470 s one after another in a debug build on Linux, several
-    // times that on Windows: eight shards, each well under the limit beside the other tests, and
-    // only on Linux; elsewhere the nightly flake run has them (`-- --include-ignored`).
-    #[cfg_attr(not(target_os = "linux"), ignore = "slow on Windows and macOS: the nightly run has it")]
-    sqlite_1 = "sqlite" in 1 of 8,
-    #[cfg_attr(not(target_os = "linux"), ignore = "slow on Windows and macOS: the nightly run has it")]
-    sqlite_2 = "sqlite" in 2 of 8,
-    #[cfg_attr(not(target_os = "linux"), ignore = "slow on Windows and macOS: the nightly run has it")]
-    sqlite_3 = "sqlite" in 3 of 8,
-    #[cfg_attr(not(target_os = "linux"), ignore = "slow on Windows and macOS: the nightly run has it")]
-    sqlite_4 = "sqlite" in 4 of 8,
-    #[cfg_attr(not(target_os = "linux"), ignore = "slow on Windows and macOS: the nightly run has it")]
-    sqlite_5 = "sqlite" in 5 of 8,
-    #[cfg_attr(not(target_os = "linux"), ignore = "slow on Windows and macOS: the nightly run has it")]
-    sqlite_6 = "sqlite" in 6 of 8,
-    #[cfg_attr(not(target_os = "linux"), ignore = "slow on Windows and macOS: the nightly run has it")]
-    sqlite_7 = "sqlite" in 7 of 8,
-    #[cfg_attr(not(target_os = "linux"), ignore = "slow on Windows and macOS: the nightly run has it")]
-    sqlite_8 = "sqlite" in 8 of 8,
     // Its files build and start the programs: many times as slow on Windows as elsewhere, where a
     // part of six took more than the limit. Of twelve, each has at most one of the slow files.
     velt_cli_1 = "velt-cli" in 1 of 12,
@@ -455,89 +421,4 @@ fn every_package_rejects_its_error_programs() {
             .collect()
     });
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
-}
-
-/// A program that closes its Redis client ends (packages/redis): a reader task left waiting on the
-/// socket has a pending read, which would keep the process alive forever after `main` returned. Against a stand-in
-/// server on a local port that answers every command with `+PONG`, so it needs no Redis.
-#[test]
-fn a_closed_redis_client_lets_the_program_end() {
-    let root = root();
-    if !packages(&root).iter().any(|p| p.ends_with("redis")) {
-        eprintln!("skipped (VELT_PACKAGES)");
-        return;
-    }
-    let server = std::net::TcpListener::bind("127.0.0.1:0").expect("listen");
-    let port = server.local_addr().unwrap().port();
-    std::thread::spawn(move || {
-        for conn in server.incoming() {
-            let Ok(mut conn) = conn else { return };
-            std::thread::spawn(move || {
-                let mut buf = [0u8; 4096];
-                // One command per read: the client sends one PING and waits for its reply.
-                while matches!(conn.read(&mut buf), Ok(n) if n > 0) {
-                    if conn.write_all(b"+PONG\r\n").is_err() {
-                        return;
-                    }
-                }
-            });
-        }
-    });
-    let tmp = test_dir::TestDir::new();
-    let app = tmp.path().join("app");
-    std::fs::create_dir_all(app.join("src")).unwrap();
-    let dep = root
-        .join("packages/redis")
-        .to_string_lossy()
-        .replace('\\', "/");
-    std::fs::write(
-        app.join("package.velt"),
-        format!(
-            "import type {{ Package }} from \"velt/package\";\n\nexport const pkg: Package = {{\n  name: \"app\",\n  version: \"0.1.0\",\n  allowNative: [\"redis\"],\n  dependencies: {{ redis: {{ path: \"{dep}\" }} }},\n}};\n"
-        ),
-    )
-    .unwrap();
-    std::fs::write(
-        app.join("src/main.velt"),
-        format!(
-            "import {{ connect }} from \"redis\";\n\nasync function main() {{\n  const c = await connect(\"redis://127.0.0.1:{port}\");\n  console.log(await c.ping());\n  c.close();\n  console.log(\"closed\");\n}}\n"
-        ),
-    )
-    .unwrap();
-    // Built first (zig may build the package's C libraries), then run with a deadline.
-    let exe = app.join(if cfg!(windows) { "app.exe" } else { "app" });
-    let built = no_window::command(env!("CARGO_BIN_EXE_velt"))
-        .args(["build", "-o"])
-        .arg(&exe)
-        .arg("src/main.velt")
-        .current_dir(&app)
-        .output()
-        .expect("run velt build");
-    assert!(
-        built.status.success(),
-        "velt build failed:\n{}",
-        String::from_utf8_lossy(&built.stderr)
-    );
-    let mut child = no_window::command(&exe)
-        .current_dir(&app)
-        .stdout(std::process::Stdio::piped())
-        .spawn()
-        .expect("run the program");
-    let start = Instant::now();
-    let status = loop {
-        if let Some(status) = child.try_wait().expect("wait") {
-            break Some(status);
-        }
-        if start.elapsed() > Duration::from_secs(30) {
-            let _ = child.kill();
-            let _ = child.wait();
-            break None;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    };
-    let mut stdout = String::new();
-    let _ = child.stdout.take().unwrap().read_to_string(&mut stdout);
-    assert_eq!(stdout, "PONG\nclosed\n");
-    let status = status.expect("the program did not end within 30 s of closing its client");
-    assert!(status.success(), "{status}");
 }

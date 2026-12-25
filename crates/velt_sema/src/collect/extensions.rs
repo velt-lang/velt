@@ -84,8 +84,16 @@ pub(super) fn extension<'m>(
             );
             continue;
         }
-        if meth.is_private {
-            cx.err("`private` is not allowed in `extend` blocks", name.span);
+        if meth.is_private || meth.is_protected {
+            let word = if meth.is_private {
+                "private"
+            } else {
+                "protected"
+            };
+            cx.err(
+                format!("`{word}` is not allowed in `extend` blocks"),
+                name.span,
+            );
         }
         let r = MethodRef {
             def,

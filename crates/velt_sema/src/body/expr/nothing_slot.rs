@@ -282,6 +282,7 @@ impl FnCx<'_, '_> {
     ) -> hir::Expr {
         self.chain_nothing = self.undefined_fits(exp, span);
         self.index_reads.chain = self.takes_undefined(exp, span);
+        self.index_reads.chain_past_end = self.takes_past_end(exp, span);
         self.optional_chain(object, span, f)
     }
 

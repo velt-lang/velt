@@ -29,6 +29,9 @@ enum Cause {
         at: Span,
         allowed: String,
     },
+    /// A function made where a value held as `any` was converted to a function type that throws
+    /// only `allowed`: no code of the program's to point at.
+    Converted { allowed: String },
     /// The check that follows the errors reports this.
     Error { message: String, at: Span },
 }
@@ -164,6 +167,11 @@ impl Ctx<'_> {
     /// `f`'s `throws`, which allows `allowed`, leaves out what a call through `any` throws.
     fn clause_cause(&self, f: DefId, allowed: TyId) -> Cause {
         let info = self.fn_info(f);
+        if info.name_span == Span::DUMMY {
+            return Cause::Converted {
+                allowed: self.display(allowed),
+            };
+        }
         Cause::Clause {
             name: match info.kind {
                 FnKind::Closure => "this function".to_string(),
@@ -356,6 +364,9 @@ impl Cause {
                 .with_note(format!(
                     "a call through `any` in {name} may throw anything, not only `{allowed}`: catch the error inside {name}, or leave out its `throws`"
                 )),
+            Cause::Converted { allowed } => d.with_note(ends).with_note(format!(
+                "a function held as `any` was converted to a function type that throws only `{allowed}` (a wrapper cast to the type of the function it wraps): what else it throws isn't caught, so catch that inside the wrapper"
+            )),
             Cause::Error { message, at } => d
                 .with_label(*at, message.clone())
                 .with_note(ends)

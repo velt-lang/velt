@@ -39,7 +39,7 @@ pub(super) fn list_dependencies(graph: Option<&PackageGraph>, file: &Path) -> Ve
 }
 
 /// How the language server loads the document at `root`.
-pub(super) fn load_options<'a>(
+pub(crate) fn load_options<'a>(
     root: &Path,
     overlay: &'a HashMap<PathBuf, String>,
     graph: Option<&'a PackageGraph>,

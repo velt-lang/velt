@@ -73,6 +73,10 @@ pub(crate) fn compute(cx: &mut Ctx) -> Vec<Instance> {
             // as a value it cannot handle (`_`).
             let mut clean = FxHashSet::default();
             found.retain(|(_, targs, _)| !reaches_error(cx, targs, &mut clean));
+            let mut plain = FxHashSet::default();
+            found.retain(|(d, targs, _)| {
+                !super::plain_data::does_without(cx, *d, targs, &mut plain)
+            });
             walked.found = Some((cx.defs.len(), found.clone()));
             found
         }
@@ -95,6 +99,10 @@ fn reaches_error(cx: &mut Ctx, targs: &[TyId], clean: &mut FxHashSet<TyId>) -> b
             return true;
         }
         if let TyKind::Adt(d, args) = &kind {
+            // Its fields never end: the program is refused for it (`crate::expansive_types`).
+            if cx.cut_growing(*d, args) {
+                continue;
+            }
             let fields: Vec<TyId> = (cx.adt(*d).into_iter())
                 .flat_map(|a| a.fields.iter().map(|f| f.ty))
                 .collect();

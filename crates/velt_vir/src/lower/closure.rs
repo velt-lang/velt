@@ -27,8 +27,9 @@ use crate::vir::{BinOp, Function, Local, Operand, Place, Proj, Rvalue, Terminato
 /// entries (module docs).
 pub(super) const ENV_HEADER: u32 = 3;
 
-mod fn_wrappers;
+pub(super) mod fn_wrappers;
 mod kept_copy;
+mod lent_adapter;
 mod rest_unwrap;
 
 impl super::Cx<'_> {
@@ -49,7 +50,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
     pub(super) fn borrowed_arg(&mut self, a: &hir::Expr) -> Operand {
         match a.kind {
             hir::ExprKind::Closure(def) => self.closure_value(def, a.ty, true),
-            _ => self.expr(a),
+            _ => match self.lent_adapter(a) {
+                Some(v) => v,
+                None => self.expr(a),
+            },
         }
     }
 
@@ -294,7 +298,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
         // A closure holding shared cells owns references too: a frame env of one would have a
         // drop entry, and sharing an env with a drop entry retains it as a heap env, so a kept
         // copy would point into this frame.
-        let owns = f.captures.iter().any(|c| c.mode == PassMode::Owned)
+        // An adapter's function stays this frame's (closure/lent_adapter.rs).
+        let lent = self.lent_capture.is_some();
+        let owns = !lent && f.captures.iter().any(|c| c.mode == PassMode::Owned)
             || !self.cell_captures(def).is_empty()
             || !self.weak_env_captures(def).is_empty();
         let heap = !in_frame && (owns || !borrowed) && self.cx.closure_env_is_heap(def);
@@ -313,10 +319,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 false => cint(0, Ty::Ptr),
             };
             // One that owns captures drops them with the closure value, and stays in place.
-            let owned = self
-                .frame_captures(def)
-                .iter()
-                .any(|c| c.1 == PassMode::Owned)
+            let captures = self.frame_captures(def);
+            let owned = !lent && captures.iter().any(|c| c.1 == PassMode::Owned)
                 || !self.cell_captures(def).is_empty()
                 || !self.weak_env_captures(def).is_empty();
             let d = match owned {
@@ -416,6 +420,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let header = self.cx.env_header(def);
         for (k, c) in f.captures.iter().enumerate() {
             let mut c = *c;
+            if let Some(v) = self.lent_capture.take() {
+                let slot = proj(&base, Proj::Field(header + k as u32));
+                self.assign(slot, Rvalue::Use(v));
+                continue;
+            }
             if from_own {
                 c.outer = hir::LocalId(k as u32);
                 c.share = true;
@@ -457,20 +466,15 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 // A frozen value is not counted or taken over: the env gets a copy (frozen.rs).
                 PassMode::Owned if self.frozen.contains(&c.outer) => {
                     let ty = self.info[c.outer.0 as usize].ty;
-                    let v = self.clone_value(Operand::Copy(outer), ty);
-                    self.maybe_transfer(v, ty)
+                    self.clone_value(Operand::Copy(outer), ty)
                 }
                 // Also a tuple out of a variable that does not own it (a borrowed parameter):
                 // sema moves it as a value, but it may be counted (boxing/tuples.rs).
                 PassMode::Owned if c.share || self.borrowed_tuple(c.outer) => {
                     let ty = self.info[c.outer.0 as usize].ty;
-                    let v = self.share_value(Operand::Copy(outer), ty);
-                    self.maybe_transfer(v, ty)
+                    self.share_value(Operand::Copy(outer), ty)
                 }
-                PassMode::Owned => {
-                    let ty = self.info[c.outer.0 as usize].ty;
-                    self.maybe_transfer(Operand::Copy(outer), ty)
-                }
+                PassMode::Owned => Operand::Copy(outer),
                 _ => {
                     // A copy the closure keeps: a tuple in it is the captured one, which a heap
                     // env holds a share of where its type is counted (`value_captures`). The
@@ -562,10 +566,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
     pub(super) fn capture_copy(&mut self, v: Operand, ty: TyId) -> Operand {
         self.cx.note_tuple_copy(ty);
         match self.cx.needs_drop(ty) {
-            true => {
-                let v = self.share_value(v, ty);
-                self.maybe_transfer(v, ty)
-            }
+            true => self.share_value(v, ty),
             false => v,
         }
     }

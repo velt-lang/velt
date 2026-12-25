@@ -1,5 +1,5 @@
-// An object the program freezes is no view: a write through one would reach the frozen object
-// (velt_sema `view_refusal.rs`).
+// A write through a view of an object the program freezes is refused by the object's frozen mark, and
+// one of its frozen part or array too (velt_sema `freezable.rs`).
 interface T {
   h: { a: number };
   n: number;

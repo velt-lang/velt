@@ -102,15 +102,20 @@ impl FnCx<'_, '_> {
     /// The function value `arg` adapted to the function type `expected`, when the two differ
     /// in a way TS allows (see the module docs): the value is evaluated once into a hidden local
     /// and wrapped. `mode` says what the callee does with it. `None` when no adapter is needed
-    /// (or `arg` is an arrow, which `closure` adapts).
+    /// (or `arg` is an arrow, which `closure` adapts, but for a timer's: `timer_task.rs`).
     pub(super) fn callback_adapter(
         &mut self,
         arg: &ast::Expr,
         expected: TyId,
         mode: CallbackMode,
     ) -> Option<hir::Expr> {
+        let task = mode == CallbackMode::Task;
         if as_arrow(arg).is_some() {
-            return None;
+            return if task {
+                self.task_value(arg, expected)
+            } else {
+                None
+            };
         }
         // `ns.f` (a function of a namespace import) is the function `f`, by name.
         let resolved = self
@@ -139,14 +144,19 @@ impl FnCx<'_, '_> {
         if let Some(h) = self.frameless_named_widened(arg, exp) {
             return Some(h);
         }
-        let task = mode == CallbackMode::Task;
         let to_void = want_ret == self.cx.ty.unit;
         // The result matters only for `void` (dropped), union results (widened) and tasks.
         let widening = {
             let inner = self.cx.ty.core(want_ret).unwrap_or(want_ret);
             inner != want_ret || self.cx.union_def(inner).is_some()
         };
-        let sig = self.named_fn_sig(arg, to_void || widening || task)?;
+        let Some(sig) = self.named_fn_sig(arg, to_void || widening || task) else {
+            return if task {
+                self.task_value(arg, exp)
+            } else {
+                None
+            };
+        };
         // A generic function is wrapped where the call drops an argument or converts the index:
         // the wrapper calls it by name, which infers its type parameters.
         let drops = !want.rest && !sig.rest && want.fixed > sig.params.len();
@@ -167,7 +177,8 @@ impl FnCx<'_, '_> {
         let drops_result = to_void && ret_known.is_some_and(|r| r != self.cx.ty.unit);
         let widens_result = ret_known.is_some_and(|r| self.result_widens(r, want_ret));
         // A sync function where a timer wants the promise to run: checked as an async arrow.
-        let becomes_task = task && !returns_promise;
+        // One whose promise holds a value is awaited in it, and the value dropped.
+        let becomes_task = task && !ret_known.is_some_and(|r| self.is_task(r));
         // A timer passes no arguments: required parameters that admit `undefined` get it.
         let undefined_args = match task && !want.rest && sig.required > n {
             true if self.admit_undefined(&sig.params[n..sig.required]) => sig.required - n,
@@ -323,7 +334,7 @@ impl FnCx<'_, '_> {
 
     /// The function value `arg` names, read once for a wrapper: a variable still used
     /// afterwards passes a copy (JS shares the function).
-    fn callback_value(&mut self, arg: &ast::Expr) -> hir::Expr {
+    pub(super) fn callback_value(&mut self, arg: &ast::Expr) -> hir::Expr {
         let v = self.expr(arg, None, Want::Move);
         if is_place(&v) {
             self.f.soft_moves.push(v.span);
@@ -681,7 +692,7 @@ impl FnCx<'_, '_> {
 
     /// The promise member of `ret` when `ret` is not a promise but a union (or `T | null`) with
     /// exactly one promise member.
-    fn promise_member(&mut self, ret: TyId) -> Option<TyId> {
+    pub(super) fn promise_member(&mut self, ret: TyId) -> Option<TyId> {
         if self.cx.ty.promise_payload(ret).is_some() || ret == self.cx.ty.error {
             return None;
         }
@@ -700,8 +711,7 @@ impl FnCx<'_, '_> {
     }
 
     /// For a call of a standard timer (`setTimeout`, …), whose callback is the promise to run:
-    /// notes the callback argument (`void_task` for an arrow, `task_callback` for any other
-    /// value), for `closure` and `callback_adapter`.
+    /// notes the callback argument (`task_callback`, and `void_task` for an arrow), for `closure` and `callback_adapter`.
     pub(super) fn std_callback_arg(&mut self, d: DefId, args: &[ast::Expr]) {
         let info = self.cx.fn_info(d);
         if !self.cx.scopes[info.module].is_std {
@@ -714,9 +724,9 @@ impl FnCx<'_, '_> {
         let Some(arg) = args.first() else {
             return;
         };
-        match as_arrow(arg) {
-            Some(a) => self.void_task = Some(a.span),
-            None => self.task_callback = Some(arg.span),
+        self.task_callback = Some(arg.span);
+        if let Some(a) = as_arrow(arg) {
+            self.void_task = Some(a.span);
         }
     }
 
@@ -730,7 +740,7 @@ impl FnCx<'_, '_> {
     }
 
     /// Is the arrow (its parts) a callback to check as an `async` one: not `async` (checked by
-    /// the caller), no parameters, no result type, and no `return` with a value?
+    /// the caller), no parameters, no result type but `void`, and no `return` with a value?
     pub(super) fn is_void_task(
         &self,
         params: &[ast::ArrowParam],
@@ -738,7 +748,7 @@ impl FnCx<'_, '_> {
         body: &ast::ArrowBody,
     ) -> bool {
         params.is_empty()
-            && ret.is_none()
+            && ret.as_ref().is_none_or(super::timer_task::is_void)
             && match body {
                 ast::ArrowBody::Expr(_) => true,
                 ast::ArrowBody::Block(b) => !b.stmts.iter().any(stmt_returns_value),

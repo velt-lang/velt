@@ -1,0 +1,63 @@
+// velt/lang/hooks (internal): what the `TypeError` says of a write that the object behind a record
+// view refuses (any_record.velt, #6523).
+
+// The answers of the object's own write (velt_vir lower/any_try_set.rs) that have words of their
+// own; any other is a value the field's type can't hold.
+const ABSENT: i32 = 6;
+const FROZEN: i32 = 7;
+const MISFIT: i32 = 8;
+const MEMBER: i32 = 9;
+const GETTER: i32 = 10;
+const SETTER: i32 = 11;
+const TYPED: i32 = 12;
+
+/**
+ * The message of the `TypeError` for a write of `v` under `k` that `t` refuses with `status`: Node's
+ * where Node has one; for a value the member's type can't hold, which Node stores, the member,
+ * what it holds and what it got.
+ */
+export function writeRefusal(t: any, k: string, v: any, status: i32): string {
+  if (status == FROZEN) {
+    return `Cannot assign to read only property '${k}' of object '#<Object>'`;
+  }
+  // A record of typed values: its own write left the message in the value's place.
+  if (status == MISFIT) {
+    return v as string;
+  }
+  if (status == ABSENT) {
+    return `Cannot add property ${k}, object is not extensible`;
+  }
+  if (status == GETTER) {
+    return `Cannot set property ${k} of #<Object> which has only a getter`;
+  }
+  if (status == TYPED) {
+    return `Cannot write '${k}' of a typed array through \`any\` yet (#924)`;
+  }
+  const got = kindOf(v);
+  if (status == MEMBER) {
+    return `Cannot set property '${k}' to ${got}: it is not a field`;
+  }
+  if (status == SETTER) {
+    return `Cannot set property '${k}' to ${got}: its setter doesn't take that value`;
+  }
+  const held = kindOf(Array.isArray(t) ? t[Number(k)] : t[k]);
+  if (held == got || held == "undefined" || held == "null") {
+    return `Cannot set property '${k}' to ${got}: its type doesn't take that value`;
+  }
+  return `Cannot set property '${k}' to ${got}: it holds ${held}`;
+}
+
+/** What `v` is, as `writeRefusal` names it. */
+function kindOf(v: any): string {
+  if (v === null) {
+    return "null";
+  }
+  if (v === undefined) {
+    return "undefined";
+  }
+  if (Array.isArray(v)) {
+    return "an array";
+  }
+  const t = typeof v;
+  return t == "object" ? "an object" : `a ${t}`;
+}

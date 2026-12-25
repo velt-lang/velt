@@ -54,6 +54,16 @@ pub fn dev_command(args: DevArgs) -> ExitCode {
     }
 }
 
+/// The source files the build of `sess` read, with what it read of them. One whose text nothing
+/// has read yet (most of std's) is not read for this.
+fn read_files(sess: &crate::driver::Session) -> Vec<handover::ReadFile> {
+    let files = sess.sm.files().map(|(_, f)| handover::ReadFile {
+        path: f.path.clone(),
+        contents: (!f.is_unread()).then(|| watch::contents_hash(f.written().as_bytes())),
+    });
+    files.collect()
+}
+
 /// `velt test --watch`: run the tests, then again after every change to a file they read.
 pub fn test_watch(mut run: impl FnMut() -> Result<Outcome, String>) -> ! {
     let mut watcher = watch::Watcher::default();
