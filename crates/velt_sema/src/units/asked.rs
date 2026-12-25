@@ -31,7 +31,7 @@ use rustc_hash::FxHashSet;
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::hir::{AdtKind, DefId, TyKind};
-use crate::units::Stage;
+use crate::units::{kind, Stage, NO_MODULE};
 
 /// A question of the whole program, asked by the check of a body.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -48,6 +48,14 @@ pub(crate) enum Question {
     Symbols,
     /// Which keys does the program test with `in` (`Ctx::in_keys`)?
     InKeys,
+    /// Which classes declare a `valueOf` ([`Ctx::classes_declaring`])?
+    ValueOf,
+    /// Which classes declare a `[Symbol.toPrimitive]` ([`Ctx::classes_declaring`])?
+    ToPrimitive,
+    /// Which classes declare a `toJSON` that may throw?
+    ToJson,
+    /// Does the program declare an interface?
+    Interfaces,
     /// Asked by a pass over the program after the bodies: such an answer is no part of a body, and
     /// each check runs its passes itself.
     Pass,
@@ -62,6 +70,10 @@ crate::units::codec::enums! {
         4 => Symbols,
         5 => InKeys,
         6 => Pass,
+        13 => ValueOf,
+        14 => ToPrimitive,
+        15 => ToJson,
+        16 => Interfaces,
     }
 }
 
@@ -77,6 +89,10 @@ impl Question {
             Question::Classes => own.classes,
             Question::Symbols => cx.modules.iter().any(|m| !m.is_std),
             Question::InKeys => !cx.in_keys.is_empty(),
+            Question::ValueOf => own.declares("valueOf"),
+            Question::ToPrimitive => own.declares("[Symbol.toPrimitive]"),
+            Question::ToJson => own.declares("toJSON"),
+            Question::Interfaces => own.interfaces,
             Question::Pass => false,
         }
     }
@@ -90,16 +106,25 @@ struct OwnTypes {
     ifaces: FxHashSet<DefId>,
     /// It has a class.
     classes: bool,
+    /// It has an interface.
+    interfaces: bool,
+    /// Those of [`NAMES`] that a class of it declares.
+    names: FxHashSet<&'static str>,
 }
+
+/// The methods whose classes a body asks for by name.
+const NAMES: [&str; 3] = ["valueOf", "[Symbol.toPrimitive]", "toJSON"];
 
 impl OwnTypes {
     fn of(cx: &Ctx) -> OwnTypes {
         let (mut bases, mut ifaces) = (FxHashSet::default(), FxHashSet::default());
-        let mut classes = false;
+        let (mut classes, mut interfaces) = (false, false);
+        let mut names = FxHashSet::default();
         for i in cx.unit_base.max(cx.both_std_end)..cx.info.len() as u32 {
             match &cx.info[i as usize] {
                 DefInfo::Adt(a) => {
                     classes |= a.kind == AdtKind::Class;
+                    names.extend(NAMES.iter().filter(|n| a.methods.contains_key(**n)));
                     let mut base = a.base;
                     while let Some(TyKind::Adt(b, _)) = base.map(|b| cx.ty.kind(b)) {
                         if !bases.insert(*b) {
@@ -108,7 +133,10 @@ impl OwnTypes {
                         base = cx.adt(*b).and_then(|b| b.base);
                     }
                 }
-                DefInfo::Iface(_) => _ = ifaces.insert(DefId(i)),
+                DefInfo::Iface(_) => {
+                    interfaces = true;
+                    ifaces.insert(DefId(i));
+                }
                 _ => {}
             }
         }
@@ -118,7 +146,13 @@ impl OwnTypes {
             bases,
             ifaces,
             classes,
+            interfaces,
+            names,
         }
+    }
+
+    fn declares(&self, name: &str) -> bool {
+        self.names.contains(name)
     }
 }
 
@@ -200,6 +234,33 @@ impl Ctx<'_> {
     pub(crate) fn types_asked(&self, q: Question) -> Vec<DefId> {
         self.ask(q);
         self.own_types()
+    }
+
+    /// The types that aren't std's: the program's, those of packages in a unit before it, and the
+    /// object types of that unit that the program has too. Told without reading one of the unit's
+    /// definitions. In a check that is not by units, every definition from the unit's base on.
+    fn own_types(&self) -> Vec<DefId> {
+        let base = self.unit_base;
+        let mut of_unit: Vec<DefId> = (self.shared_shapes.iter().copied())
+            .filter(|d| d.0 < base)
+            .collect();
+        // Std's unit alone has none of a package, which its summary tells without a look at each.
+        if self.units_stage == Stage::App && self.unit_sums.known.packages() {
+            let places = self.unit_sums.places.iter().enumerate();
+            of_unit.extend(
+                (places.take(base as usize))
+                    .filter(|(_, (k, m))| {
+                        matches!(*k, kind::ADT | kind::IFACE)
+                            && *m != NO_MODULE
+                            && !self.modules[*m as usize].is_std
+                    })
+                    .map(|(i, _)| DefId(i as u32)),
+            );
+        }
+        of_unit.sort_unstable();
+        of_unit.dedup();
+        of_unit.extend((base..self.info.len() as u32).map(DefId));
+        of_unit
     }
 }
 
