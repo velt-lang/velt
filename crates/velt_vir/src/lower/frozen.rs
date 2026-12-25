@@ -385,7 +385,7 @@ impl FnLower<'_, '_> {
             // Without captures the closure's own code takes no env (its value's code is a
             // thunk that drops it, closure.rs).
             0 => {
-                let (argv, params) = self.borrow_args(args, None, false, false);
+                let (argv, params) = self.borrow_args(args, None, false, None);
                 self.call_code(cfunc(code), argv, params, ret, throws)
             }
             _ => {
@@ -394,7 +394,7 @@ impl FnLower<'_, '_> {
                 let fp = self.place_of(fv, fty);
                 let env = Rvalue::Use(Operand::Copy(proj(&fp, Proj::Field(1))));
                 let env = self.rvalue_temp(Ty::Ptr, env);
-                self.call_ptr(cfunc(code), env, args, None, (ret, throws, false))
+                self.call_ptr(cfunc(code), env, args, None, (ret, throws, None))
             }
         };
         self.frozen_args = outer;

@@ -51,12 +51,15 @@ mod store_origins;
 mod tdz_stops;
 mod traps;
 mod union_names;
+mod value_origins;
 mod var_known;
 mod vars;
 mod walk;
 #[cfg(test)]
 mod walk_tests;
+mod wrappers;
 mod written_args;
+pub(crate) use wrappers::{gives_wrappers, Wrapped};
 mod written_params;
 
 use rustc_hash::FxHashSet;
@@ -71,6 +74,7 @@ pub(crate) use infer::{infer_all, slot_group_final as slot_throws, srcs_final};
 pub(crate) use inits::InitsSeen;
 pub(crate) use promise_sites::written_init_type;
 pub(crate) use recheck::{adds_errors, first_check_only};
+pub(crate) use value_origins::Origins;
 
 use crate::ctx::Ctx;
 use crate::defs::ThrowSrc;

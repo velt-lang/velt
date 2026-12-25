@@ -164,6 +164,15 @@ impl FnCx<'_, '_> {
                     let tag = self.typeof_value(expr, disc.span);
                     return self.value_scrut(tag, None, what, pre);
                 }
+                if let Some((x, ty)) = self.switched_element(expr) {
+                    let mut s = self.scrut(x, ScrutKind::TypeOf, None, what, pre);
+                    for slot in s.slots.iter_mut().filter(|x| x.member.is_some()) {
+                        slot.member = Some(ty);
+                        slot.name = format!("\"{}\"", self.cx.typeof_tag(ty));
+                    }
+                    return s;
+                }
+                self.asks_for_element(expr);
                 let null = self.may_be_cast_null(expr);
                 if null {
                     self.null_place(expr);
@@ -454,6 +463,7 @@ impl FnCx<'_, '_> {
             hir::ExprKind::Local(l, _) => self.allowed_members(*l),
             hir::ExprKind::Global(d) => self.live_global_members(*d),
             hir::ExprKind::UnwrapSome(base, _) => self.narrowed_live(base),
+            hir::ExprKind::Downcast(base) if base.ty == s.ty => self.narrowed_live(base),
             _ => None,
         }
     }

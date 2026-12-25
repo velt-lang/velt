@@ -1,6 +1,5 @@
-//! Members of declaration bodies: modifiers (`private public readonly static async override
-//! abstract`,
-//! accessors `get` / `set`, `protected` on a constructor only), fields
+//! Members of declaration bodies: modifiers (`private protected public readonly static async
+//! override abstract`, accessors `get` / `set`), fields
 //! (including optional `name?: T`), methods and constructors of `struct`/`class`/`extend`, and the
 //! fields and (optionally defaulted) methods of `interface`.
 
@@ -20,7 +19,6 @@ pub(super) struct Modifiers {
     is_private: bool,
     /// `public` is the default visibility; accepted for TypeScript familiarity.
     is_public: bool,
-    /// Only on a constructor: Velt has no `protected` members.
     is_protected: bool,
     is_getter: bool,
     is_setter: bool,
@@ -170,7 +168,6 @@ impl<'a> Parser<'a> {
             Tok::Str(_) if matches!(self.nth(1), Tok::LParen | Tok::Lt) => self.parse_prop_key()?,
             _ => self.parse_member_name()?,
         };
-        self.reject_protected(&mods, &name);
         let mods = self.private_name_mods(mods, &name);
         if literal && self.at_method_start() {
             self.reject_literal_method_name(&name);
@@ -230,6 +227,7 @@ impl<'a> Parser<'a> {
             },
             is_static: mods.is_static,
             is_private: mods.is_private,
+            is_protected: mods.is_protected,
             is_getter: mods.is_getter,
             is_setter: mods.is_setter,
             is_override: mods.is_override,
@@ -259,6 +257,7 @@ impl<'a> Parser<'a> {
             readonly: false,
             optional: true,
             is_private: mods.is_private,
+            is_protected: mods.is_protected,
             is_static: mods.is_static,
             decorators: vec![],
             declared_only: true,
@@ -288,9 +287,9 @@ impl<'a> Parser<'a> {
                     };
                     self.error(msg, m.decl.sig.name.span);
                 }
-                if m.is_private != mods.is_private {
+                if (m.is_private, m.is_protected) != (mods.is_private, mods.is_protected) {
                     self.error(
-                        "overload signatures must all be private or all be public (TypeScript's TS2385)",
+                        "overload signatures must all be public, private or protected (TypeScript's TS2385)",
                         sig.name.span,
                     );
                 }
@@ -315,7 +314,7 @@ impl<'a> Parser<'a> {
         if !name.is_private_name() {
             return mods;
         }
-        if mods.is_private || mods.is_public {
+        if mods.is_private || mods.is_public || mods.is_protected {
             self.error(
                 "an accessibility modifier cannot be used with a private name",
                 name.span,
@@ -325,17 +324,8 @@ impl<'a> Parser<'a> {
             self.error("'#constructor' is a reserved word", name.span);
         }
         mods.is_private = true;
+        mods.is_protected = false;
         mods
-    }
-
-    /// `protected` exists only on constructors (and constructor parameter properties).
-    fn reject_protected(&mut self, mods: &Modifiers, name: &Ident) {
-        if mods.is_protected {
-            self.error(
-                "Velt has no `protected` members: use `private` (this class only) or leave the member public; only a constructor can be `protected`",
-                name.span,
-            );
-        }
     }
 
     /// Accessor shapes: a getter takes no parameters or type parameters (its type may be
@@ -412,6 +402,7 @@ impl<'a> Parser<'a> {
             readonly: mods.readonly,
             optional,
             is_private: mods.is_private,
+            is_protected: mods.is_protected,
             is_static: mods.is_static,
             decorators: vec![],
             declared_only: mods.is_declare,
@@ -434,6 +425,7 @@ impl<'a> Parser<'a> {
             readonly: mods.readonly,
             optional: false,
             is_private: mods.is_private,
+            is_protected: mods.is_protected,
             is_static: mods.is_static,
             decorators: vec![],
             declared_only: false,
@@ -534,7 +526,12 @@ impl<'a> Parser<'a> {
         if literal && self.at_method_start() {
             self.reject_literal_method_name(&name);
         }
-        self.reject_protected(&mods, &name);
+        if mods.is_protected {
+            self.error(
+                "'protected' modifier cannot appear on a type member (TypeScript's TS1070)",
+                name.span,
+            );
+        }
         self.reject_private_name(&name);
         if self.at(Tok::Question) && matches!(self.nth(1), Tok::LParen | Tok::Lt) {
             // `m?(x: T): R`: an optional member of function type, `m?: (x: T) => R`.
@@ -549,6 +546,7 @@ impl<'a> Parser<'a> {
                 readonly: false,
                 optional: true,
                 is_private: false,
+                is_protected: false,
                 is_static: false,
                 decorators: vec![],
                 declared_only: false,

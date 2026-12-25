@@ -1,0 +1,26 @@
+// A function held as `any` and given back as the type of a function in an object, which throws only
+// a TypeError: another error isn't one, so a `catch` may miss it, and the compiler says so (#6528).
+const raw: any = (n: number) => {
+  if (n > 5) {
+    throw new TypeError(`k ${n}`);
+  }
+  return n;
+};
+
+function like<T>(sample: { f: T }, x: any): T {
+  return x as T;
+}
+
+const thrower = (n: number) => {
+  if (n > 1) {
+    throw new TypeError("own");
+  }
+  return n;
+};
+const h = like({ f: thrower }, raw);
+try {
+  console.log(h(1));
+  console.log(h(6));
+} catch (e) {
+  console.log("caught", String(e));
+}

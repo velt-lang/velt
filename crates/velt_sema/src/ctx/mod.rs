@@ -16,6 +16,7 @@ mod classes;
 pub(crate) mod def_table;
 mod extension_lookup;
 mod new;
+mod protected;
 mod scope;
 mod slots;
 
@@ -433,6 +434,8 @@ pub(crate) struct Ctx<'m> {
     /// The closures with a call through `any` whose error their function type can't take
     /// (`Frame::any_calls_kept`), which ends the program there (`throws::any_missed`).
     pub any_kept_fns: FxHashSet<DefId>,
+    /// The functions of the program that may give back a wrapper (`throws::wrappers`).
+    pub wrapped_params: Option<std::rc::Rc<crate::throws::Wrapped>>,
     /// The generators whose errors end the program, and where a promise held in a type parameter's
     /// value may throw (`throws::any_endings`).
     pub any_endings: Vec<crate::throws::any_endings::AnyEnding>,
@@ -628,6 +631,8 @@ pub(crate) struct Ctx<'m> {
     /// Methods some subclass overrides (`collect::ret_infer`): a result inferred from JS-number
     /// integers is a `number` (`f64`) there, which an override may return a fraction in.
     pub overridden: FxHashSet<DefId>,
+    /// The names of the program's `protected` members (`ctx/protected.rs`).
+    pub protected_names: FxHashSet<String>,
     /// The address of a local near the bottom of the checking thread's stack, and how much of
     /// the stack inferring return types may use above it (`body::returns::ret_of`).
     pub stack_base: usize,
@@ -679,6 +684,11 @@ pub(crate) struct Ctx<'m> {
     /// Per body being checked (innermost last): what the bodies it checked meanwhile added,
     /// and closures to create again (`body::recheck`).
     pub rechecks: Vec<crate::body::recheck::Frame>,
+    /// What the check found before generated code (`analysis::before_generated`), which a reload
+    /// compares: the generic methods called through `any`, by their type, and the types whose
+    /// objects carry their own key order for a write by another way than their type.
+    pub any_called_methods: Vec<(DefId, DefId)>,
+    pub dynamic_orders: Vec<DefId>,
     /// Each body's check, recorded for a kept check to check it again (`recheck::record`); `None`
     /// unless the check keeps itself (crate `kept`).
     pub body_records: Option<FxHashMap<DefId, crate::body::recheck::BodyRecord>>,

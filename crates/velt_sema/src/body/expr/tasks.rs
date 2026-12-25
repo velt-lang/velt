@@ -106,7 +106,11 @@ impl FnCx<'_, '_> {
     /// function takes one step and returns the awaited promise. A plain value of a union is
     /// returned at once, as `return 5` adds no steps in JS.
     pub(crate) fn async_returned(&mut self, e: &ast::Expr, ret: TyId) -> hir::Expr {
-        let h = self.expr(e, Some(ret), Want::Move);
+        let cleared = self.cleared_operand(e, ret == self.cx.ty.unit);
+        let h = match cleared {
+            Some(x) => self.as_is_expr(x, Some(ret), Want::Move),
+            None => self.expr(e, Some(ret), Want::Move),
+        };
         let span = h.span;
         // The promise is awaited after the enclosing `try` statements are left: what it
         // rejects with is thrown from the function, not into their `catch` blocks.
@@ -141,7 +145,10 @@ impl FnCx<'_, '_> {
         self.f.tries = tries;
         match h {
             Ok(h) if h.ty == self.cx.ty.never => h,
-            Ok(h) | Err(h) => self.coerce(h, ret),
+            Ok(h) | Err(h) => match cleared {
+                Some(x) => self.cleared_return(h, x, ret),
+                None => self.coerce(h, ret),
+            },
         }
     }
 
@@ -157,6 +164,7 @@ impl FnCx<'_, '_> {
         self.f.tries = tries;
         match h {
             Ok(h) if h.ty == self.cx.ty.never => h,
+            Ok(h) | Err(h) if ret == self.cx.ty.unit => self.dropped_value(h),
             Ok(h) | Err(h) => self.coerce(h, ret),
         }
     }
@@ -290,7 +298,7 @@ impl FnCx<'_, '_> {
             if e != self.cx.ty.never {
                 self.throw_src(ThrowSrc::Direct(e, h.span));
             }
-            self.await_site(h);
+            self.await_origins(h);
         }
     }
 
@@ -422,6 +430,7 @@ impl FnCx<'_, '_> {
     /// surface where its promise is awaited: the promise's type carries them (`ret` is
     /// `Promise<T, E>`, built from what `d` was known to throw; checked after inference).
     pub(crate) fn call_throws(&mut self, d: DefId, targs: &[TyId], ret: TyId, span: Span) {
+        self.note_effect();
         let f = self.cx.fn_info(d);
         if f.kind == FnKind::Extern || f.is_generator {
             // A generator's errors come out of `next()`, not out of the call creating it.

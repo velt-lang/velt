@@ -457,20 +457,15 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 // A frozen value is not counted or taken over: the env gets a copy (frozen.rs).
                 PassMode::Owned if self.frozen.contains(&c.outer) => {
                     let ty = self.info[c.outer.0 as usize].ty;
-                    let v = self.clone_value(Operand::Copy(outer), ty);
-                    self.maybe_transfer(v, ty)
+                    self.clone_value(Operand::Copy(outer), ty)
                 }
                 // Also a tuple out of a variable that does not own it (a borrowed parameter):
                 // sema moves it as a value, but it may be counted (boxing/tuples.rs).
                 PassMode::Owned if c.share || self.borrowed_tuple(c.outer) => {
                     let ty = self.info[c.outer.0 as usize].ty;
-                    let v = self.share_value(Operand::Copy(outer), ty);
-                    self.maybe_transfer(v, ty)
+                    self.share_value(Operand::Copy(outer), ty)
                 }
-                PassMode::Owned => {
-                    let ty = self.info[c.outer.0 as usize].ty;
-                    self.maybe_transfer(Operand::Copy(outer), ty)
-                }
+                PassMode::Owned => Operand::Copy(outer),
                 _ => {
                     // A copy the closure keeps: a tuple in it is the captured one, which a heap
                     // env holds a share of where its type is counted (`value_captures`). The
@@ -562,10 +557,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
     pub(super) fn capture_copy(&mut self, v: Operand, ty: TyId) -> Operand {
         self.cx.note_tuple_copy(ty);
         match self.cx.needs_drop(ty) {
-            true => {
-                let v = self.share_value(v, ty);
-                self.maybe_transfer(v, ty)
-            }
+            true => self.share_value(v, ty),
             false => v,
         }
     }

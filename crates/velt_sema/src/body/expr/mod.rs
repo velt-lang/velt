@@ -15,7 +15,7 @@ mod any_promise_members;
 mod any_record_cast;
 pub(crate) mod any_text;
 mod arg_order;
-mod args;
+pub(crate) mod args;
 mod args_rounds;
 mod array_arg_infer;
 mod array_callback_arg;
@@ -58,6 +58,7 @@ mod surrounded_defaults;
 mod thread_local;
 pub(crate) use assign_pattern::REPORTED;
 mod attempt;
+pub(crate) mod await_cleared;
 mod await_union;
 mod brand_members;
 mod builtins;
@@ -247,6 +248,7 @@ mod literal_receiver;
 mod literal_reserved_keys;
 mod literal_this;
 mod literal_this_result;
+mod protected;
 mod species;
 mod timer_task;
 mod tuple_to_array;
@@ -319,6 +321,7 @@ mod overload_parts;
 mod param_member;
 mod param_present;
 mod param_promise;
+mod past_end;
 mod per_use;
 mod primitive_statics;
 mod printable;
@@ -326,7 +329,7 @@ mod process;
 mod promise_array;
 mod promise_new;
 mod promise_same;
-mod promise_then;
+pub(crate) mod promise_then;
 mod promise_then_union;
 mod promise_tuple;
 mod promise_union;
@@ -577,6 +580,9 @@ impl FnCx<'_, '_> {
             push_rule::push_calls(e, &mut pushes);
         }
         self.void_pushes.extend(pushes);
+        if matches!(e.kind, A::Call { .. } | A::New { .. } | A::Assign { .. }) {
+            self.note_effect();
+        }
         if let Some(h) = self.short_circuit(e, exp, want) {
             return h;
         }
@@ -769,7 +775,10 @@ impl FnCx<'_, '_> {
             }
             A::StructLit { name, props } => self.struct_lit(name, props, exp, span),
             A::Spread(_) => self.unsupported_expr("spread arguments (`f(...xs)`)", span),
-            A::Await(inner) => self.await_expr(inner, exp, span),
+            A::Await(inner) => {
+                self.await_asks(inner, exp, span);
+                self.await_expr(inner, exp, span)
+            }
             A::Yield { arg, delegate } => self.yield_expr(arg.as_deref(), *delegate, span),
             // `xs as const`: TS narrows the type to literals and `readonly`; the value is the
             // same (`readonly_arrays::as_const`).
@@ -781,7 +790,10 @@ impl FnCx<'_, '_> {
                 self.this_cast_spans.insert(h.span);
                 h
             }
-            A::Cast { expr, ty } => self.cast(expr, ty, want, span),
+            A::Cast { expr, ty } => {
+                self.cast_asks(expr, ty);
+                self.cast(expr, ty, want, span)
+            }
             A::InstanceOf { expr, ty } => self.instanceof(expr, ty, span),
             A::Paren(inner) => self.expr(inner, exp, want),
             A::Unsafe(inner) => self.unsafe_expr(inner, exp, want),
