@@ -299,6 +299,11 @@ descriptor from the table (`Cx::cycle_desc_of`), so an object needs no word of i
 visit of such an object passes its own class's glue, by which the collector finds the descriptor.
 Tracking is decided for a hierarchy as a whole (`Cx::collected`).
 
+A hierarchy with links to itself pays what a single class with such links pays, also when it makes no
+garbage: the first release that leaves an object shared adds it to the set, and collections walk what
+is alive. A tree of 1,000,000 objects with a link to the parent takes 3.5 times the instructions to
+build, twice the time and 23% more memory (#6963).
+
 A tracked class also has to lie on a cycle the collector can walk, one of links its trace glue reports
 between classes it traces (`boxing/cycles_walked.rs`). The type graph has more: a class whose only way
 back to itself is a closure would cost at every release and free nothing.
@@ -545,6 +550,7 @@ objects was released while shared. These cycles are not freed yet (#3119 step D)
 | a closure's environment (`a.f = () => a.v`) or a captured variable's cell | it is a counted block whose trace glue is built only in a program with weak references |
 | a class whose dispose is also called explicitly or may keep `this`, and every class of its hierarchy | not tracked: its objects change their table when the dispose has run (`dispose_keeps.rs`) |
 | a function in an `any` | its trace glue reports nothing here |
+| a field of an interface type nothing reads, holding an object of a class the program never shares (`im.back = b; b.q = im`) | the class is not counted, so its value is in a box of the interface value's own, which `trace_iface` leaves out; once the program reads the field the class is counted and the cycle is freed |
 | a promise | its frame is not traced |
 | a generator object (`a.g = gen(a)`) | not tracked |
 | a lock-set or freezable class, one whose objects are a weak map's keys or values, and every class such a one refers to, through others too | its count word carries other marks |
