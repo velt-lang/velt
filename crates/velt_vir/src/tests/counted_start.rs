@@ -1,0 +1,231 @@
+//! A debug build starts from the counted types its last one left (`lower_started`): one pass, and
+//! the program a first build gives.
+
+use crate::lower::PASSES;
+use crate::{lower_started, CountedSeed, LowerOptions};
+
+use super::counted_seed::{
+    lower, reads, writes, COLLECTED, TWIN, V1, V3, V3_FN_COMPARED, WALK_V1, WALK_V2, WEAKREF_V1,
+    WEAK_V1, WEAK_V2,
+};
+use super::std_src::check_src;
+
+/// The program as the build after `last`'s lowers it (`lower_started`): its text, the seed it
+/// leaves, as the text the build cache holds, and the passes.
+fn build(src: &str, last: Option<&str>) -> (String, String, usize) {
+    let hir = check_src(src);
+    let seed = last.and_then(CountedSeed::from_text);
+    let opts = LowerOptions {
+        counted_seed: seed.as_ref(),
+        shapes: true,
+        ..Default::default()
+    };
+    let before = PASSES.with(|n| n.get());
+    let (program, seed) = lower_started(&hir, &opts).expect("lowered");
+    if let Err(errs) = crate::verify(&program) {
+        panic!("verify failed:\n{}", errs.join("\n"));
+    }
+    let passes = PASSES.with(|n| n.get()) - before;
+    (program.to_string(), seed.to_text(), passes)
+}
+
+/// Views of records read through `any`: instances shared by shape, whose types have placeholders
+/// (lower/shape/). They have no name another build knows.
+const SHAPED: &str = "type A = { a: number; b: string };
+type B = { c: string; d: number };
+function main() {
+  const ra: any = [{ a: 1, b: \"x\" }];
+  const rb: any = [{ c: \"y\", d: 2 }];
+  const va = ra as A[];
+  const vb = rb as B[];
+  console.log(va[0].a + vb[0].d);
+}
+";
+
+/// A second debug build lowers the program once, and gives the program the first gave.
+#[test]
+fn a_build_starts_from_the_last_ones_counted_types() {
+    for src in [
+        V1,
+        TWIN,
+        SHAPED,
+        COLLECTED,
+        WEAK_V1,
+        WALK_V1,
+        PROXIED,
+        LOCKED,
+        MAPPED,
+        FOUND_EARLY,
+        MADE,
+    ] {
+        let (first, left, _) = build(src, None);
+        let (second, again, passes) = build(src, Some(&left));
+        assert!(second == first, "the same program: {src}");
+        assert_eq!(again, left);
+        // A lock that only a weak class makes exclusive: always from nothing.
+        match [WEAK_V1, WALK_V1].contains(&src) {
+            true => assert_eq!(left, CountedSeed::default().to_text(), "{src}"),
+            false => assert_eq!(passes, 1, "the last build's types are the program's: {src}"),
+        }
+    }
+}
+
+/// `P` is counted in the first version, which links two of them. In the second one nothing
+/// shares one, but the glue that its counting brings does, so its count is its own reason.
+const LINKED: &str = "interface I { next(): I | null; id: number }
+class P implements I { id = 1; q: I | null = null; next(): I | null { return this.q; } }
+function main() {
+  const p = new P();
+  const r = new P();
+  p.q = r; r.q = p; console.log(p.next()?.next()?.id);
+}
+";
+const UNLINKED: &str = "interface I { next(): I | null; id: number }
+class P implements I { id = 1; q: I | null = null; next(): I | null { return this.q; } }
+function main() {
+  const p = new P();
+  const r = new P();
+  console.log(p.next() === null, r.id);
+}
+";
+
+/// After an edit a build counts what the program needs, and may count more: what an earlier version
+/// needed. It is one pass when the edit shares nothing new.
+#[test]
+fn a_build_after_an_edit_counts_no_less_than_a_first_build() {
+    // From, to, and whether the edit shares something new.
+    let edits = [
+        (V1, V3, false),
+        (LINKED, UNLINKED, false),
+        (V3_FN_COMPARED, V3, false),
+        (PROXIED, UNPROXIED, true),
+        (UNPROXIED, PROXIED, true),
+        (LOCKED, V3, true),
+        (MAPPED, V3, false),
+        (V3, V1, true),
+        (V1, SHAPED, true),
+        (WEAKREF_V1, V1, true),
+        (WALK_V1, WALK_V2, true),
+    ];
+    for (from, to, more) in edits {
+        let (_, left, _) = build(from, None);
+        let (_, cold, first) = build(to, None);
+        let (_, warm, passes) = build(to, Some(&left));
+        // The environments that trace glue walks are found again without the last weak map: a pass.
+        let unmapped = usize::from(from == MAPPED);
+        let most = if more { first } else { 1 } + unmapped;
+        assert!(passes <= most, "{passes} passes after\n{from}\nfor\n{to}");
+        let names = |text: &str| -> std::collections::BTreeSet<String> {
+            let named = text.lines().filter(|l| l.starts_with(' '));
+            named.map(str::to_string).collect()
+        };
+        let lost: Vec<_> = names(&cold).difference(&names(&warm)).cloned().collect();
+        assert!(lost.is_empty(), "{lost:?} after\n{from}\nfor\n{to}");
+    }
+}
+
+/// A lock whose value a weak or proxy fact makes exclusive is so in a build after an edit only
+/// where a first build says so: a reader that waited for another could wait for ever.
+#[test]
+fn a_build_after_an_edit_never_makes_a_read_exclusive() {
+    for (from, to) in [(WEAK_V1, WEAK_V2), (WALK_V1, WALK_V2)] {
+        let (_, left, _) = build(from, None);
+        // As `from` would leave it if its own lock weren't one.
+        let seed = lower(from, None).1.to_text();
+        let (cold, _, _) = build(to, None);
+        for left in [left, seed] {
+            let (warm, _, _) = build(to, Some(&left));
+            assert_eq!(writes(&warm), writes(&cold), "{to}");
+            assert_eq!(reads(&warm), reads(&cold), "{to}");
+        }
+    }
+}
+
+/// A lock that says nothing of a program's weak references and proxies keeps no program from
+/// starting: its value has none of them.
+const LOCKED: &str = "class Settings { n: number = 1; }
+class Item { name: string = \"a\"; }
+function main() {
+  const lock = new RwLock(new Settings());
+  lock.read((s) => console.log(s.n));
+  const item = new Item();
+  const weak = new WeakRef(item);
+  const state = new Proxy({ count: 0 }, { set(t, k, v) { (t as any)[k] = v; return true; } });
+  state.count = 2;
+  console.log(state.count, weak.deref() !== undefined);
+}
+";
+
+/// A weak map, whose trace glue looks into closures' environments and generators' frames; and a lock
+/// whose value has a function, so that its read is exclusive by its shape.
+const MAPPED: &str = "class Item { name: string = \"a\"; }
+class Handler { run: () => number = () => 1; }
+function* names(item: Item): Generator<string> { yield item.name; yield \"end\"; }
+function main() {
+  const item = new Item();
+  const seen = new WeakMap<Item, () => string>();
+  seen.set(item, () => item.name);
+  console.log(seen.get(item)?.() ?? \"none\", [...names(item)].length);
+  const lock = new RwLock(new Handler());
+  lock.read((h) => console.log(h.run()));
+}
+";
+
+/// A flag of it is found in a first build's first pass, and nothing asks for it in the last.
+const FOUND_EARLY: &str = include_str!("../../../../tests/golden/lang/any_view_channel.velt");
+
+/// Shared arrays of types that only lowering makes: maps, functions, promises, object types and
+/// unions at the type a generic function is called with.
+const MADE: &str = "class Holder<T> { items: T[]; constructor(items: T[]) { this.items = items; } }
+function count<T>(x: T): number {
+  const maps: Map<string, T>[] = [];
+  const m = new Holder(maps);
+  maps.push(new Map<string, T>());
+  m.items[0].set(\"a\", x);
+  const fns: ((x: T) => T)[] = [];
+  const f = new Holder(fns);
+  fns.push((y: T) => y);
+  const pairs: { key: string; value: T }[] = [];
+  const p = new Holder(pairs);
+  pairs.push({ key: \"k\", value: x });
+  const waits: Promise<T>[] = [];
+  const w = new Holder(waits);
+  waits.push(Promise.resolve(x));
+  const either: (T | Error)[] = [];
+  const e = new Holder(either);
+  either.push(x);
+  return m.items.length + f.items.length + p.items.length + w.items.length + e.items.length + maps[0].size;
+}
+class Point { x = 1; }
+function main() {
+  console.log(count(new Point()), count(4), count(\"s\"));
+}
+";
+
+/// [`PROXIED`] without its only proxy.
+const UNPROXIED: &str = "function main() {
+  const seen: string[] = [];
+  const state = { a: { b: 1 } };
+  console.log(state.a.b, seen.length);
+}
+";
+
+/// A program that makes a proxy.
+const PROXIED: &str = "function main() {
+  const seen: string[] = [];
+  const state = new Proxy({ a: { b: 1 } }, {
+    get(t, k) { seen.push(String(k)); return (t as any)[k]; },
+  });
+  console.log(state.a.b, seen.length);
+}
+";
+
+/// A damaged entry of the build cache is no seed.
+#[test]
+fn a_cut_off_seed_is_none() {
+    let (_, left, _) = build(V1, None);
+    assert!(CountedSeed::from_text(&left).is_some());
+    assert_eq!(CountedSeed::from_text(&left[..left.len() / 2]), None);
+    assert_eq!(CountedSeed::from_text("n\u{f6}t a seed"), None);
+    assert_eq!(CountedSeed::from_text(""), None);
+}

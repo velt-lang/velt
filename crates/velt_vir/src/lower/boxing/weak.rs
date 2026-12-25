@@ -46,6 +46,9 @@ impl Cx<'_> {
     /// Record that dynamic values hold values of the concrete type `t` (an `any` table).
     pub(in crate::lower) fn note_dyn_type(&mut self, t: TyId) {
         self.facts.dyn_types.insert(t);
+        if matches!(self.kind(t), TyKind::FnPtr { .. } | TyKind::Closure(_)) {
+            self.facts.fn_held.set();
+        }
     }
 
     /// Fill `Boxing::any_held` from the `any` tables this pass built.
