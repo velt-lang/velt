@@ -113,10 +113,11 @@ export function mapLiveDeepEquals<K, V>(m: Map<K, V>, other: Map<K, V>, deep: bo
 /**
  * Whether entry `e`, whose value is null and whose `V` includes null, is live (holds a null
  * value) rather than deleted: true when the map has no tombstones, else when a slot of the
- * index still points at it (a delete removes the entry's slot at once but leaves its key). It
- * probes from the home of the entry's key's current hash, so while the map has tombstones it
- * misses an entry whose tuple key changed since it was set (`forEach`, `for...of` and the
- * formatting and JSON glue then skip it; the bulk readers use `liveBits`).
+ * index still points at it (a delete removes the entry's slot at once, and leaves zeros for a key
+ * that needs dropping, which every `hash` takes). It probes from the home of the entry's key's
+ * current hash, so while the map has tombstones it misses an entry whose tuple key changed since
+ * it was set (`forEach`, `for...of` and the formatting and JSON glue then skip it; the bulk
+ * readers use `liveBits`).
  */
 export function mapLiveNull<K, V>(m: Map<K, V>, e: usize): bool {
   if (m.dead == 0) {
@@ -259,7 +260,8 @@ export function mapEntries<K, V>(m: Map<K, V>): [K, V][] {
   for (let e: usize = 0; e < m.entryKeys.length; e++) {
     if (holdsNull(nullAs<V>()) && m.entryValues[e] == null) {
       pushNullEntry(out, m.entryKeys[e]);
-    } else {
+    } else if (m.entryValues[e] != null) {
+      // Tested here: passing a deleted entry's key would read it.
       pushEntry(out, m.entryKeys[e], m.entryValues[e]);
     }
   }

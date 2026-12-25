@@ -415,14 +415,15 @@ export function started(task: usize, n: usize): void {
 }
 
 /**
- * Started node `n` of task `task`, its owner gone, lost a waker it held no other way (a promise
- * below it gave it back: `chained`, sched_join_dead.velt `after`): given up when its task's is its
- * only reference, as a run that leaves it so gives it up (`parked`, which holds the run's too).
+ * Started node `n`, its owner gone, lost a waker it held no other way (a promise below it gave it
+ * back: `chained`, sched_join_dead.velt `after`). When its task's is its only reference it is given
+ * up, but not here: the look that found it may be in the middle of a hub or of a join that its state
+ * holds. It is woken, and the run that follows leaves it the same way and gives it up (`parked`).
  */
 @noInline
-export function dropped(task: usize, n: usize): void {
+export function dropped(n: usize): void {
   if (unreachable(n, 1)) {
-    giveUp(task, n);
+    nw.nodeWakeByRef(n);
   }
 }
 
@@ -474,6 +475,11 @@ export function leaveOnHandOver(n: usize, fl: u32): void {
   if (e === 0 || m.ld(e + t.E_CURRENT) !== task) {
     return;
   }
+  leaveList(task, n, fl);
+}
+
+/** Listed node `n` (flags `fl`) of task `task` leaves its list, on the task's thread. */
+export function leaveList(task: usize, n: usize, fl: u32): void {
   m.and32(n + nd.N_FLAGS, ~(lt.LISTED | lt.NLINKED));
   lt.unlist(task, n, fl);
 }

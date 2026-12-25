@@ -535,7 +535,10 @@ impl Flow<'_, '_> {
                 args,
             } => self.std_element(*f, args),
             E::Call {
-                callee: Callee::Intrinsic(Intrinsic::ArrayPop | Intrinsic::ArrayRemove),
+                callee:
+                    Callee::Intrinsic(
+                        Intrinsic::ArrayPop | Intrinsic::ArrayRemove | Intrinsic::ArrayTake,
+                    ),
                 args,
             } if reads_element(self.cx, e) => {
                 args[1..].iter().for_each(|a| self.read(a));
