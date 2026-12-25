@@ -1,0 +1,8 @@
+3 6
+2 5.00
+aB 3
+{ n: 6, log: [ 'start', 'add', 'add', 'add' ] } 5
+[ 'x' ] 2
+true false
+6 6
+4 7

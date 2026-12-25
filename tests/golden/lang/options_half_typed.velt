@@ -1,0 +1,63 @@
+// An options object's arrow with only some of its parameters' types written: those give the type
+// arguments they name, and the others take theirs from the values of the other fields, literals
+// too. A store with an initial state and a reducer is written so.
+interface Options<S, A> {
+  init: S;
+  reduce(s: S, a: A): S;
+}
+interface Store<S, A> {
+  send(a: A): S;
+}
+function store<S, A>(o: Options<S, A>): Store<S, A> {
+  let s = o.init;
+  return {
+    send(a: A): S {
+      s = o.reduce(s, a);
+      return s;
+    },
+  };
+}
+
+const n: number = 1;
+const sum = store({ init: n, reduce: (s, a: number) => s + a });
+console.log(sum.send(2), sum.send(3));
+const lit = store({ init: 1, reduce: (s, a: number) => s * a });
+console.log(lit.send(2), lit.send(2.5).toFixed(2));
+const text = store({ init: "a", reduce: (s, a: string) => s + a.toUpperCase() });
+console.log(text.send("b"), text.send("c").length);
+
+type Action = { t: "add"; n: number } | { t: "reset" };
+const count = store({
+  init: { n: 0, log: ["start"] },
+  reduce: (s, a: Action) => ({
+    n: a.t === "add" ? s.n + a.n : 0,
+    log: [...s.log, a.t],
+  }),
+});
+count.send({ t: "add", n: 2 });
+count.send({ t: "add", n: 3 });
+console.log(count.send({ t: "add", n: 1 }), count.send({ t: "reset" }).log.length);
+
+const list = store({ init: [] as string[], reduce: (s, a: { v: string }) => [...s, a.v] });
+console.log(list.send({ v: "x" }), list.send({ v: "y" }).length);
+
+// As a method, and with both written.
+const method = store({
+  init: { on: false },
+  reduce(s, a: boolean) {
+    return { on: s.on !== a };
+  },
+});
+console.log(method.send(true).on, method.send(true).on);
+const first = store({ init: 5, reduce: (s: number, a: string) => (a === "up" ? s + 1 : s) });
+console.log(first.send("up"), first.send(""));
+
+// Nothing written beside literals: the result as well.
+interface Load<I, R> {
+  input: I;
+  run(i: I, times: number): R;
+}
+function load<I, R>(o: Load<I, R>): R {
+  return o.run(o.input, 2);
+}
+console.log(load({ input: "ab", run: (i, k) => i.repeat(k) }).length, load({ input: 3, run: (i, k) => i * k }) + 1);
