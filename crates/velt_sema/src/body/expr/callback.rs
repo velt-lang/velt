@@ -692,7 +692,7 @@ impl FnCx<'_, '_> {
 
     /// The promise member of `ret` when `ret` is not a promise but a union (or `T | null`) with
     /// exactly one promise member.
-    fn promise_member(&mut self, ret: TyId) -> Option<TyId> {
+    pub(super) fn promise_member(&mut self, ret: TyId) -> Option<TyId> {
         if self.cx.ty.promise_payload(ret).is_some() || ret == self.cx.ty.error {
             return None;
         }
