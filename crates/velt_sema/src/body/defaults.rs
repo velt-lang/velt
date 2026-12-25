@@ -3,7 +3,8 @@
 //! A default of a parameter of a dynamic type (`x: any = "d"`) is the exception: a passed
 //! `undefined` takes it too, and the function may be called through an interface, a base class
 //! or a function value whose signature does not know it. So the function applies it itself, at
-//! the start of its body (`default_prologue`), and its callers pass `undefined` for it.
+//! the start of its body (`default_prologue`), and its callers pass `undefined` for it. So does a
+//! constructor whose defaults must wait for the field initializers (`collect::ctor_defaults`).
 //! Interface methods have their own defaults (used for calls through interface values and
 //! bounded generics); an inherited interface method takes the defaults of the ancestor that
 //! declares it, substituted into the inheriting interface.
@@ -11,6 +12,7 @@
 use velt_common::Span;
 use velt_syntax::ast;
 
+use super::detached_closures::make_apart;
 use super::driver::detached;
 use super::{LocalKind, Want};
 use crate::ctx::Ctx;
@@ -61,7 +63,7 @@ fn check_param_defaults(cx: &mut Ctx, d: DefId) {
         if p.rest && matches!(cx.ty.kind(ty), crate::hir::TyKind::Param(_)) {
             continue;
         }
-        let h = match p.optional || (has_body && in_callee(cx, e, ty)) {
+        let mut h = match p.optional || (has_body && in_callee(cx, e, ty)) {
             true => optional_default(cx, module, &names, e, ty),
             false => check_default(cx, module, &names, (&name, owner, Some(at)), e, ty),
         };
@@ -77,6 +79,7 @@ fn check_param_defaults(cx: &mut Ctx, d: DefId) {
             };
             cx.generic_defaults.insert(h.span, g);
         }
+        make_apart(cx, &mut h, names.len());
         cx.fn_info_mut(d).params[i].default = Some(h);
     }
 }
@@ -137,7 +140,9 @@ pub(crate) fn default_at(
     // The function's own names, where the default writes one (`f as (x: T) => string`).
     let named = d.names.iter().cloned().zip(type_args.iter().copied());
     fcx.env.locals = named.collect();
-    fcx.expr_coerce(d.value, ty, Want::Move)
+    let mut h = fcx.expr_coerce(d.value, ty, Want::Move);
+    make_apart(cx, &mut h, caller.len());
+    h
 }
 
 /// Does `h` hold a closure?
@@ -163,7 +168,7 @@ fn check_default(
     fcx.owner = owner;
     // Stored into its parameter as an argument is (`arg_site`): a promise's error type there
     // takes what the default may reject with.
-    let site = param.and_then(|at| fcx.cx.decl_site(at, ty));
+    let site = param.and_then(|at| fcx.cx.store_site(at, ty));
     let h = fcx.stored_into(site, |fx| fx.expr_coerce(e, ty, Want::Move));
     // What the default may throw, which each call placing it throws too (`placed_default`).
     let throws = std::mem::take(&mut fcx.f.uncaught);
@@ -236,10 +241,12 @@ pub(crate) fn literal_method_default(
     ty: TyId,
     fn_name: &str,
 ) -> crate::hir::Expr {
-    match optional || in_callee(cx, e, ty) {
+    let mut h = match optional || in_callee(cx, e, ty) {
         true => optional_default(cx, module, &[], e, ty),
         false => check_default(cx, module, &[], (fn_name, None, None), e, ty),
-    }
+    };
+    make_apart(cx, &mut h, 0);
+    h
 }
 
 /// A default of a parameter whose type allows `undefined`: JavaScript applies it to a passed
@@ -257,6 +264,15 @@ fn undefined_default(cx: &mut Ctx, e: &ast::Expr, ty: TyId) {
         )
         .with_note("JavaScript applies it to a passed `undefined` too; test inside the function instead (`x ?? default`)"),
     );
+}
+
+/// Is the default `e` a `null` or `undefined` as written?
+pub(crate) fn gives_nothing(e: &ast::Expr) -> bool {
+    match &e.kind {
+        ast::ExprKind::Lit(ast::Lit::Null) => true,
+        ast::ExprKind::Paren(inner) => gives_nothing(inner),
+        _ => is_undefined(e),
+    }
 }
 
 pub(crate) fn is_undefined(e: &ast::Expr) -> bool {
@@ -287,25 +303,77 @@ pub(crate) fn arrow_defaults(
         let Some(ty) = cx.fn_info(closure).params.get(i).map(|p| p.ty) else {
             continue;
         };
-        let h = match p.optional || (has_body && in_callee(cx, e, ty)) {
+        let mut h = match p.optional || (has_body && in_callee(cx, e, ty)) {
             true => optional_default(cx, module, &[], e, ty),
             false => check_default(cx, module, &[], (&name, None, None), e, ty),
         };
+        make_apart(cx, &mut h, 0);
         cx.fn_info_mut(closure).params[i].default = Some(h);
     }
 }
 
+/// A parameter: its name, default, whether it is optional, its type as written and as its
+/// function has it.
+pub(crate) type OwnDefault<'p> = (
+    &'p ast::Ident,
+    Option<&'p ast::Expr>,
+    bool,
+    Option<&'p ast::TypeExpr>,
+    TyId,
+);
+
 impl super::FnCx<'_, '_> {
-    /// `let p = typeof p === "undefined" ? <default> : p;` for each parameter (its name, default,
-    /// whether it is optional, and its type) whose default the function applies itself
+    /// Default `e`, which the function applies itself, of a parameter of type `ty`, `inner |
+    /// undefined`: an `inner`, or `Err` where it may be `undefined` or is an `any`. Only a
+    /// parameter `written` with an `undefined` (or without a type) takes one; else the default is
+    /// an `inner`, as where a call places it: `t: number = xs[1]`.
+    pub(crate) fn own_default(
+        &mut self,
+        e: &ast::Expr,
+        ty: TyId,
+        inner: TyId,
+        written: Option<&ast::TypeExpr>,
+    ) -> Result<crate::hir::Expr, crate::hir::Expr> {
+        if written.is_some_and(|w| self.written_a_value(w)) {
+            let d = match self.adapted_fn_value(e, inner) {
+                Some(h) => h,
+                None => self.expr(e, Some(inner), Want::Move),
+            };
+            return match self.cx.dynamic(d.ty) {
+                Some(_) => Err(d),
+                None => Ok(self.coerce(d, inner)),
+            };
+        }
+        // Checked against the parameter's own type (`c ? [] : undefined` is one), then narrowed
+        // only when the value has no `undefined`.
+        let own = self.present_choice(e).then_some(inner);
+        let d = self.expr(e, Some(own.unwrap_or(ty)), Want::Move);
+        let undefined = (self.cx.ty.nothing_of(d.ty)).is_some_and(|n| n.has_undefined());
+        match undefined || self.cx.dynamic(d.ty).is_some() {
+            true => Err(d),
+            false => self.try_coerce(d, inner),
+        }
+    }
+
+    /// Is the parameter type `t`, but for the `undefined` the parser adds, one without
+    /// `undefined`? Its errors were reported with the signature.
+    fn written_a_value(&mut self, t: &ast::TypeExpr) -> bool {
+        let t = crate::resolve::written_type(t);
+        let mark = super::recheck::Mark::here(self.cx);
+        let (ty, _) = self.resolve_as(&t, false);
+        mark.rollback(self.cx);
+        !self.cx.ty.has_error(ty) && !(self.cx.ty.nothing_of(ty)).is_some_and(|n| n.has_undefined())
+    }
+
+    /// `let p = typeof p === "undefined" ? <default> : p;` for each parameter ([`OwnDefault`]) whose default the function applies itself
     /// (`in_callee`), appended to `out`: the start of the body, before destructured parameters
     /// are unpacked. The local hides the parameter, whose argument stays the caller's.
     pub(crate) fn default_prologue<'p>(
         &mut self,
-        params: impl IntoIterator<Item = (&'p ast::Ident, Option<&'p ast::Expr>, bool, TyId)>,
+        params: impl IntoIterator<Item = OwnDefault<'p>>,
         out: &mut Vec<crate::hir::Stmt>,
     ) {
-        for (name, default, optional, ty) in params {
+        for (name, default, optional, written, ty) in params {
             let Some(e) = default.filter(|e| !optional && in_callee(self.cx, e, ty)) else {
                 continue;
             };
@@ -324,29 +392,18 @@ impl super::FnCx<'_, '_> {
             let mut trusted = None;
             let (ty, then, value) = match undefined_only(self.cx, ty) {
                 Some(inner) => {
-                    // Checked against the parameter's own type (`c ? [] : undefined` is one),
-                    // then narrowed only when the value has no `undefined`.
-                    let d = self.expr(e, Some(ty), Want::Move);
-                    let may_be_undefined = self
-                        .cx
-                        .ty
-                        .nothing_of(d.ty)
-                        .is_some_and(|n| n.has_undefined());
-                    // An `any` default may hold `undefined` too (#2666): TypeScript types the
-                    // parameter `T`, so it stays a `T | undefined` read as a `T` where it is
-                    // used as one (`record_present`), as an open record's read is.
-                    let dynamic = self.cx.dynamic(d.ty).is_some();
-                    let narrowed = match may_be_undefined || dynamic {
-                        true => Err(d),
-                        false => self.try_coerce(d, inner),
-                    };
-                    match narrowed {
+                    let default = self.own_default(e, ty, inner, written);
+                    let dynamic = |d: &crate::hir::Expr| self.cx.dynamic(d.ty).is_some();
+                    match default {
                         Ok(then) => {
                             let value = synth(ast::ExprKind::NonNull(Box::new(param())));
                             (inner, then, value)
                         }
                         Err(d) => {
-                            trusted = dynamic.then_some(inner);
+                            // An `any` default may hold `undefined` too (#2666): TypeScript types the
+                            // parameter `T`, so it stays a `T | undefined` read as a `T` where it
+                            // is used as one (`record_present`), as an open record's read is.
+                            trusted = dynamic(&d).then_some(inner);
                             (ty, self.coerce(d, ty), param())
                         }
                     }
@@ -375,6 +432,25 @@ impl super::FnCx<'_, '_> {
                 span,
             });
         }
+    }
+}
+
+impl super::FnCx<'_, '_> {
+    /// Is default `e` a choice (`a ? 1 : 2`) whose value is never `undefined`? Checked against a
+    /// `T | undefined` it has that type whatever its branches are.
+    fn present_choice(&mut self, e: &ast::Expr) -> bool {
+        let mut choice = e;
+        while let ast::ExprKind::Paren(x) = &choice.kind {
+            choice = x;
+        }
+        if !matches!(choice.kind, ast::ExprKind::Cond { .. }) {
+            return false;
+        }
+        let own = self.trial_type(e);
+        own.is_some_and(|t| {
+            let undefined = (self.cx.ty.nothing_of(t)).is_some_and(|n| n.has_undefined());
+            !undefined && self.cx.dynamic(t).is_none() && !self.cx.ty.has_error(t)
+        })
     }
 }
 
@@ -461,10 +537,11 @@ fn own_iface_defaults(cx: &mut Ctx, d: DefId) {
                 continue;
             };
             let fname = format!("{qual}.{key}");
-            let h = match p.optional {
+            let mut h = match p.optional {
                 true => optional_default(cx, module, &names, e, ty),
                 false => check_default(cx, module, &names, (&fname, Some(d), None), e, ty),
             };
+            make_apart(cx, &mut h, names.len());
             iface_method_mut(cx, d, slot).params[k].default = Some(h);
         }
     }
@@ -517,7 +594,8 @@ fn inherited_iface_defaults(cx: &mut Ctx, d: DefId) {
         let Some((mut args, params)) = declaring else {
             continue;
         };
-        args.push(cx.ty.param(n));
+        // `d`'s implementor and the method's own parameters, as `collect::iface_extends` numbers them.
+        args.extend((0..=m.generics.len() as u32).map(|k| cx.ty.param(n + k)));
         for (k, p) in params.into_iter().enumerate() {
             let Some(mut h) = p.default else { continue };
             crate::visit::map_expr_types(&mut h, &mut |t| cx.subst(t, &args));

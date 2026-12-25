@@ -7,6 +7,20 @@
 use crate::ctx::Ctx;
 use crate::hir::{AdtKind, DefId, TyId, TyKind};
 
+/// Are `a` and `b` object types written out whose fields have other names? Then they are no one
+/// type, however they are compared: most pairs a program asks about, told before their fields are.
+pub(super) fn other_names(cx: &Ctx, a: TyId, b: TyId) -> bool {
+    let anon = |t: TyId| match *cx.ty.kind(t) {
+        TyKind::Adt(d, _) => cx.adt(d).filter(|x| x.kind == AdtKind::Anon),
+        _ => None,
+    };
+    let (Some(x), Some(y)) = (anon(a), anon(b)) else {
+        return false;
+    };
+    x.fields.len() != y.fields.len()
+        || (x.fields.iter()).any(|f| !y.fields.iter().any(|g| f.name == g.name))
+}
+
 /// Are `a` and `b` one type but for what the functions in them throw? Not for two constructor
 /// types (`new (n: number) => A`): a constructor value is the class whichever type it is given,
 /// so a conversion of one has no copy anyone could tell.

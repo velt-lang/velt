@@ -58,6 +58,9 @@ pub struct Summaries {
     /// The unit's functions that hand a parameter to a channel, with those parameters
     /// (`ownership::boundary`).
     pub(crate) senders: rustc_hash::FxHashMap<crate::hir::DefId, Vec<usize>>,
+    /// The unit's functions that install a parameter on the workers, with those parameters
+    /// (`ownership::boundary`, #5224).
+    pub(crate) installers: rustc_hash::FxHashMap<crate::hir::DefId, Vec<usize>>,
     /// The unit's code that reads a `shared` value (`Ctx::frozen_reads`, [`app_reads_shared`]).
     pub(crate) shared_readers: Users,
     /// What each of the unit's functions gives a type an error set from (`FnCx::throw_check`: a
@@ -203,7 +206,7 @@ pub(crate) fn place(info: &crate::defs::DefInfo) -> (u8, u32) {
 // The encoding of a finished unit (`codec`): every field, so a new one fails to build.
 codec::structs! {
     Summaries {
-        json_needs, state_facts, module_edges, senders, shared_readers, proxy_bodies, member_readers, typed_throws,
+        json_needs, state_facts, module_edges, senders, installers, shared_readers, proxy_bodies, member_readers, typed_throws,
         declared_modes, declared_now, trap_sites, copies, body_spans, copies_lens, left_out_calls, left_out_general, raised,
         converted, reads_direct_writes, methods_by_owner, subclasses, places, slots,
         generated_fns, host_fns, closures, private_fns, shares_lock, union_uses,
@@ -252,6 +255,8 @@ pub(crate) fn check_definitions(cx: &mut Ctx) {
         // the analyses that ask which std code the program has take what lazy std would have
         // loaded for it, as the app's stage of `VELT_UNITS=2` does, not all of std (#5128).
         cx.both_std_end = cx.defs.len() as u32;
+        // Asked for by std's bodies, before the program's constants had types.
+        cx.symbol_members = None;
         cx.unit_sums.places = cx.info.iter().map(place).collect();
         cx.unit_sums.slots = slots(cx);
         cx.freeze_defs();
@@ -262,6 +267,7 @@ pub(crate) fn check_definitions(cx: &mut Ctx) {
         // of `VELT_UNITS=2` does after `finish_std` (#3887).
         codec::unit::clear_memos(cx);
     }
+    own_names(cx);
     // The app's bodies see std's modes as declared, as in a whole-program check (`modes`).
     cx.unit_sums.declared_now = cx.units_stage == Stage::App;
     crate::timings::pass("units: app", || {
@@ -271,6 +277,7 @@ pub(crate) fn check_definitions(cx: &mut Ctx) {
         cx.move_seed_defs(cx.info.len());
         let from = crate::collect::collect_app(cx, &app);
         cx.collected_defs = cx.defs.len();
+        cx.move_hints(from.defs as usize);
         crate::decorators::check(cx, from.defs);
         crate::global_this::declare(cx);
         // What a check that expects views demands, as a whole-program check does before its
@@ -288,6 +295,19 @@ pub(crate) fn check_definitions(cx: &mut Ctx) {
     if cx.units_stage == Stage::Both {
         cx.thaw_defs();
     }
+}
+
+/// Before the app is checked: a type std names by an alias (`BlobPropertyBag` for `{ type?: string
+/// }`) keeps that name for messages only where the program loads the alias's module. Elsewhere the
+/// program's type is its own, shown as it is written, or by the program's alias of it.
+fn own_names(cx: &mut Ctx) {
+    let loaded = crate::body::lazy_std::first_loaded(cx);
+    let homes = &cx.gen.binding.alias_homes;
+    cx.alias_names.retain(|t, _| {
+        homes
+            .get(t)
+            .is_none_or(|&(m, ..)| loaded.get(m).copied().unwrap_or(true))
+    });
 }
 
 /// [`Summaries::slots`] of std's finished stage.
