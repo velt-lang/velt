@@ -277,8 +277,7 @@ impl Ctx<'_> {
     /// without the flag found throwing keeps its error type: it is the compile error it is there
     /// ([`Ctx::without_any_calls`]).
     pub(crate) fn kept_errors(&mut self, d: hir::DefId, t: Option<TyId>) -> Option<TyId> {
-        let any = self.any_type();
-        if t.is_none() || any.is_none() || !self.any_calls_flagged() {
+        if t.is_none() || self.any_type().is_none() || !self.any_calls_flagged() {
             return t;
         }
         if !crate::hooks::cannot_throw(self, d) {
