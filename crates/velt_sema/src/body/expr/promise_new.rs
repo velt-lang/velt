@@ -93,7 +93,7 @@ impl FnCx<'_, '_> {
         let type_args = self.promise_type_args("Promise.withResolvers", span, targs, expected);
         if type_args.is_empty() {
             self.cx.err(
-                "cannot infer the type of `Promise.withResolvers`: write `Promise.withResolvers<T>()` or `Promise.withResolvers<T, E>()`",
+                "cannot infer the type of `Promise.withResolvers`: write `Promise.withResolvers<T>()`",
                 span,
             );
             self.check_args_loose(args);

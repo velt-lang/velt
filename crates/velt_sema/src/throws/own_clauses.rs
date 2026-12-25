@@ -211,6 +211,10 @@ pub(super) fn check_members(cx: &mut Ctx, bound: &GroupBound, members: &[DefId])
             if cx.scopes[module].is_std || own.is_some_and(|t| t.written == Some(cx.ty.never)) {
                 continue;
             }
+            if let Some(m) = own.and_then(|t| t.written) {
+                wider_clause(cx, d, m, bound);
+                continue;
+            }
             if let Some((what, at)) = lets_out(cx, d, false) {
                 report_never(cx, d, bound.decl.span, what, at);
             }
@@ -224,6 +228,13 @@ pub(super) fn check_members(cx: &mut Ctx, bound: &GroupBound, members: &[DefId])
             continue;
         }
         let allowed = super::groups::member_bound(cx, &written, d);
+        // Its own clause may not say more either, whatever the body throws.
+        let own = cx.fn_info(d).declared_throws.and_then(|t| t.written);
+        let own = own.filter(|&t| t != cx.ty.never);
+        if let Some(m) = own.and_then(|t| cx.error_outside(allowed, Some(t))) {
+            wider_clause(cx, d, m, bound);
+            continue;
+        }
         let Some((m, at)) = allowed.and_then(|t| outside(cx, d, Some(t))) else {
             continue;
         };
@@ -241,6 +252,26 @@ pub(super) fn check_members(cx: &mut Ctx, bound: &GroupBound, members: &[DefId])
             ),
         );
     }
+}
+
+/// Reports that the clause of `d` names the error `m`, which the clause `bound` of the method it
+/// implements or overrides leaves out.
+fn wider_clause(cx: &mut Ctx, d: DefId, m: TyId, bound: &GroupBound) {
+    let f = cx.fn_info(d);
+    let at = f.declared_throws.map_or(f.name_span, |t| t.span);
+    let short = super::checks::short_name;
+    let (name, owner) = (short(&f.name), short(&bound.owner));
+    let mn = cx.display(m);
+    cx.error(
+        Diagnostic::error(
+            format!("`{name}` throws `{mn}`, but `{owner}` does not allow it"),
+            at,
+        )
+        .with_label(bound.decl.span, "the allowed errors are declared here")
+        .with_note(
+            "implementations and overrides may throw only what the method they implement declares",
+        ),
+    );
 }
 
 /// The first error that `d`, or a function it calls by name, throws and `clause` doesn't hold, and
