@@ -42,7 +42,16 @@ impl FnCx<'_, '_> {
         self.asked_proxy.set(true);
         match self.cx.units_stage {
             crate::units::Stage::Std => proxy_in_std_stage(&self.cx.modules[self.module].path),
-            _ => self.cx.loads_adt("Proxy"),
+            _ => {
+                let yes = self.cx.loads_adt("Proxy");
+                if !yes {
+                    crate::timings::mark(match self.cx.modules[self.module].is_std {
+                        true => "mark: views asked: Proxy in std",
+                        false => "mark: views asked: Proxy",
+                    });
+                }
+                yes
+            }
         }
     }
 
@@ -442,7 +451,9 @@ impl FnCx<'_, '_> {
     /// May a value be a typed proxy: one the program constructs, or a view of an object of
     /// another layout (`crate::object_view_demand`)?
     pub(crate) fn program_makes_proxies(&mut self) -> bool {
-        self.cx.object_impls.views.expected && self.uses_proxy() || self.constructs_proxies()
+        self.constructs_proxies()
+            || crate::object_view_demand::expected(self.cx, "mark: views asked: makes proxies")
+                && self.uses_proxy()
     }
 }
 
@@ -450,8 +461,9 @@ impl crate::ctx::Ctx<'_> {
     /// [`FnCx::program_makes_proxies`] after the bodies are checked: may a frozen object be written,
     /// or frozen, through a typed proxy or a view of it (`crate::freezable`)?
     pub(crate) fn sees_through_objects(&mut self) -> bool {
-        self.object_impls.views.expected && self.loads_adt("Proxy")
-            || self.program_constructs_proxies()
+        self.program_constructs_proxies()
+            || crate::object_view_demand::expected(self, "mark: views asked: sees through")
+                && self.loads_adt("Proxy")
     }
 
     /// [`FnCx::constructs_proxies`] after the bodies are checked.

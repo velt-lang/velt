@@ -150,6 +150,13 @@ impl Ctx<'_> {
         if any && all && (late || !self.object_impls.views.expected) {
             assumed.views = true;
             assumed.view_extends |= late;
+            let makes = self.program_constructs_proxies();
+            crate::timings::mark(match (makes, late) {
+                (true, true) => "mark: views late: own proxies, extends",
+                (true, false) => "mark: views late: own proxies",
+                (false, true) => "mark: views late: no proxies, extends",
+                (false, false) => "mark: views late: no proxies",
+            });
             return true;
         }
         if !all {

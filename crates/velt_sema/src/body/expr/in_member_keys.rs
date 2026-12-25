@@ -123,12 +123,15 @@ impl FnCx<'_, '_> {
     /// an object (`Views::extends`, #5791)? One of its objects may have a key no type of the
     /// interface's declares.
     pub(super) fn may_gain_keys(&self, t: TyId) -> bool {
-        self.cx.object_impls.views.extends
-            && match self.cx.ty.kind(t) {
-                TyKind::Dyn(i, _) => (self.cx.iface(*i))
-                    .is_some_and(|x| !x.methods.is_empty() && !self.cx.scopes[x.module].is_std),
-                _ => false,
-            }
+        let gains = match self.cx.ty.kind(t) {
+            TyKind::Dyn(i, _) => (self.cx.iface(*i))
+                .is_some_and(|x| !x.methods.is_empty() && !self.cx.scopes[x.module].is_std),
+            _ => false,
+        };
+        if gains && !self.cx.object_impls.views.extends {
+            crate::timings::mark("mark: views asked: gained keys");
+        }
+        gains && self.cx.object_impls.views.extends
     }
 
     /// The names a value of type `t` may have as members: `Object.prototype`'s, its type's,

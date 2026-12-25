@@ -166,7 +166,7 @@ pub(crate) fn frozen_peers(
     let mut types: Vec<TyId> = of(|h| matches!(h, Seen::Dynamic(_))).collect();
     let mut views: Vec<TyId> = of(|h| h == Seen::FromDynamic).collect();
     views.extend(&cx.object_impls.views.targets);
-    if cx.object_impls.views.expected {
+    if crate::object_view_demand::expected(cx, "mark: views asked: freezable") {
         // An object within a viewed one is seen as a view of it too (`w.part.x = 1`).
         views.extend(&cx.object_impls.views.elements);
         types = held(cx, types);

@@ -29,14 +29,17 @@ pub(super) fn note_demand(cx: &mut Ctx) {
     if live.present & bit != 0 {
         return;
     }
+    if !cx.object_impls.views.extends {
+        crate::timings::mark("mark: views asked: extends live");
+    }
     if cx.object_impls.views.extends {
         cx.lazy.live.present |= bit;
         return;
     }
     // Where conversions make views of the object, which have every key, only a record's fill
     // builds one (velt_vir `any_view.rs`, `any_record.rs`), and a spread of a view.
-    let views = &cx.object_impls.views;
-    let spread = views.expected && !views.spreads.is_empty();
+    let spread = !cx.object_impls.views.spreads.is_empty()
+        && crate::object_view_demand::expected(cx, "mark: views asked: live spread");
     if (live.makes_proxies || cx.nothing_slots) && !cx.objects.record_fills && !spread {
         return;
     }

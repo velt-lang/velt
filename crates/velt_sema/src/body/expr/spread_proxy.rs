@@ -307,6 +307,7 @@ impl FnCx<'_, '_> {
         let (entries, key) = self.proxy_spread_key(p, name, span);
         let v = hooks::proxy_spread_get(entries, key).emit(self, any, span);
         // A field read through a view may be a view in turn, as any read of it.
+        let _ = crate::object_view_demand::expected(self.cx, "mark: views asked: spread");
         let views = &mut self.cx.object_impls.views;
         if views.expected && !views.casts.contains(&v.span) {
             views.casts.push(v.span);
