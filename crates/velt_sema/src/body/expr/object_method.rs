@@ -204,7 +204,7 @@ impl FnCx<'_, '_> {
         let unit = self.cx.ty.unit;
         let mark = crate::body::recheck::Mark::here(self.cx);
         let frames = self.trial_frames();
-        let f = self.gen_closure(d, (unit, unit), None, true, span).ty;
+        let f = self.gen_closure(d, (unit, unit), None, None, true, span).ty;
         if mark.own_errors(self.cx) {
             return None;
         }
