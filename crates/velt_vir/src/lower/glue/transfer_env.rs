@@ -268,6 +268,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         // What it changes would be changed on a copy here (closure_left.rs).
         let left = lw.changed_captures(def, &caps, &cells);
         lw.watch_captured(def, &caps);
+        lw.watch_changed(def, targs, env, ea, &left);
         let (unique, shared) = (lw.new_block(), lw.new_block());
         let one = lw.count_is_one(Operand::Copy(Place::local(env)));
         lw.branch(one, unique, shared);
@@ -375,7 +376,6 @@ impl<'c, 'h> FnLower<'c, 'h> {
         lw.release_count(ev);
         lw.goto(unique);
         lw.switch_to(unique);
-        lw.watch_changed(def, targs, out, ea, &left);
         let base = proj(&Place::local(out), Proj::Deref(Ty::Agg(ea)));
         for (field, mode, ty) in caps {
             if mode != PassMode::Owned {

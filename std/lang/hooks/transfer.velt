@@ -185,6 +185,42 @@ function clearMap(t: usize): void {
 const WATCHED: usize = 1;
 
 /**
+ * Asks the watched objects of the `n` pairs at `list`, whose other references are released. The
+ * glue gives back one nothing else holds and clears its slot. One watched object may hold another,
+ * so this goes on, there and back, until none is given back; then the first one left is asked
+ * without the mark, and its glue reports it.
+ */
+function askWatched(list: usize, n: usize): void {
+  let freed = true;
+  let up = true;
+  while (freed) {
+    freed = false;
+    for (let i: usize = 0; i < n; i++) {
+      const at = list + (up ? i : n - 1 - i) * 2 * W;
+      if ((ld(at) & WATCHED) != 0) {
+        // SAFETY: as in `releaseDeferred`.
+        unsafe {
+          stateDrop(ld(at + W), at);
+        }
+        freed = freed || ld(at) == 0;
+      }
+    }
+    up = !up;
+  }
+  for (let i: usize = 0; i < n; i++) {
+    const at = list + i * 2 * W;
+    const object = ld(at);
+    if ((object & WATCHED) != 0) {
+      st(at, object - WATCHED);
+      // SAFETY: as above.
+      unsafe {
+        stateDrop(ld(at + W), at);
+      }
+    }
+  }
+}
+
+/**
  * Releases the references block `t` deferred, each through its drop glue; the watched objects
  * after all others, which may hold them.
  */
@@ -212,16 +248,8 @@ function releaseDeferred(t: usize): void {
       stateDrop(ld(at + W), at);
     }
   }
-  for (let i: usize = 0; watched && i < n; i++) {
-    const at = list + i * 2 * W;
-    const object = ld(at);
-    if ((object & WATCHED) != 0) {
-      st(at, object - WATCHED);
-      // SAFETY: as above.
-      unsafe {
-        stateDrop(ld(at + W), at);
-      }
-    }
+  if (watched) {
+    askWatched(list, n);
   }
   if (cap <= KEEP && ld(t + DEF) == 0) {
     st(t + DEF, list);

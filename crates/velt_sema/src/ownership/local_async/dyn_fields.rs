@@ -36,6 +36,7 @@ impl Propagation {
         }
         changed |= self.cross_any_stores(cx, g);
         self.dynamic.extend(dynamic.holders);
+        self.thrown.extend(dynamic.thrown);
         let sent = std::mem::take(&mut self.sent);
         let reads = std::mem::take(&mut self.reads);
         if dynamic.containers.is_empty() && sent.is_empty() && reads.is_empty() {
@@ -146,8 +147,7 @@ impl Propagation {
     }
 
     /// What the program made dynamic crosses for the reasons in `dynamic` since the last call
-    /// (`done`: how many of them and of `thrown` it saw), and for those in `thrown` what it threw.
-    /// False when there are none.
+    /// (`done`: how many of them it saw). False when there are none.
     pub(super) fn cross_made(&mut self, cx: &Ctx, g: &Graph, done: &mut usize) -> bool {
         // The first reason of the batch, or one that ranks before it: a node keeps the first
         // reason it gets, so one is enough.
@@ -200,15 +200,16 @@ impl Propagation {
         let untraced = untraced_value(cx, g, n)
             || g.std_given.contains(&n)
             || g.std_fed.binary_search(&n).is_ok();
+        if (untraced || g.opaque[n]) && types::throws_dynamic(cx, ty) {
+            self.thrown.push(w);
+        }
         if !untraced || !types::dynamic_root(cx, ty) {
             return;
         }
-        // A `catch` variable, or what is thrown on: a value the program threw, which the run time
-        // reports (module docs of `super`).
+        // A `catch` variable, or what is thrown on: a value the program threw.
         if g.caught.contains(&n) || matches!(w.made_dyn, Some((_, None))) {
-            return;
-        }
-        if matches!(g.nodes[n], Node::Local(..)) && followed(cx, ty) {
+            self.thrown.push(w);
+        } else if matches!(g.nodes[n], Node::Local(..)) && followed(cx, ty) {
             self.sent.push((n, given_by_std(g, n, w)));
         } else {
             self.dynamic.push(given_by_std(g, n, w));

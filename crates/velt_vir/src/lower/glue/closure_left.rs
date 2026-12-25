@@ -1,4 +1,4 @@
-//! An async closure that changes a variable it captured, handed to another task while the task that
+//! A closure that changes a variable it captured, handed to another task while the task that
 //! made it still uses the closure or the variable. The other task gets a copy (transfer_env.rs),
 //! so a change made on one side is not seen on the other, where in JavaScript both change one
 //! variable. The check refuses that where it sees the closure cross (velt_sema
@@ -44,7 +44,7 @@ const WATCHED: i128 = 1;
 const WATCHING: i128 = 3;
 
 impl<'c, 'h> FnLower<'c, 'h> {
-    /// The captured variables async closure `def` changes itself (`Program::closure_changes`);
+    /// The captured variables closure `def` changes itself (`Program::closure_changes`);
     /// one it changes through another closure it captured is that closure's to report.
     pub(super) fn changed_captures(
         &mut self,
@@ -52,7 +52,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         caps: &[(u32, PassMode, TyId)],
         cells: &[(u32, TyId)],
     ) -> Vec<Watched> {
-        let Some(changes) = self.cx.hir.closure_changes().get(&def) else {
+        let Some((_, changes)) = self.cx.hir.closure_changes().get(&def) else {
             return vec![];
         };
         let mut out = vec![];
@@ -89,8 +89,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
         }
     }
 
-    /// In the transfer entry, of the environment `env` that goes to the other task (a copy, or
-    /// the closure's own): the same for the variables in `left`.
+    /// In the transfer entry: the same for the variables in `left`, of the environment `env` as
+    /// the maker has it. A copy of it holds copies of the objects.
     pub(super) fn watch_changed(
         &mut self,
         def: DefId,
@@ -146,11 +146,12 @@ impl<'c, 'h> FnLower<'c, 'h> {
         }
     }
 
-    /// `f`, for async closure `def`; for a plain one only where an async closure that changes
-    /// something through it crosses ([`Self::watch_captured`]): one that crosses by itself runs on
-    /// a copy.
+    /// `f`, for a closure `def` that is reported wherever it crosses; for another only where an
+    /// async closure that changes something through it crosses ([`Self::watch_captured`]): by
+    /// itself it runs on a copy.
     fn when_watching(&mut self, def: DefId, f: impl FnOnce(&mut Self)) {
-        if self.cx.fn_def(def).is_async {
+        let alone = self.cx.hir.closure_changes().get(&def);
+        if alone.is_some_and(|(alone, _)| *alone) {
             return f(self);
         }
         let found = self.temp(Ty::Ptr);
@@ -237,7 +238,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
     }
 
     /// `(slot: ptr)`: the transfer that held the object in `slot` is over. Gives it back when
-    /// nothing else holds it, else reports closure `def`.
+    /// nothing else holds it, and clears `slot`; else reports closure `def`, or leaves it be while
+    /// `slot` has the mark ([`WATCHED`]): another watched object may hold it.
     pub(in crate::lower) fn build_env_left(
         cx: &'c mut Cx<'h>,
         def: DefId,
@@ -247,14 +249,25 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let mut lw = FnLower::bare(cx, targs.to_vec());
         let slot = lw.new_local(Ty::Ptr, Some("slot".into()));
         let place = proj(&Place::local(slot), Proj::Deref(Ty::Ptr));
-        let p = lw.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(place.clone())));
+        let word = lw.rvalue_temp(Ty::U64, Rvalue::Cast(Operand::Copy(place.clone()), Ty::U64));
+        let mark = Rvalue::Binary(BinOp::BitAnd, word.clone(), cint(WATCHED, Ty::U64));
+        let mark = lw.rvalue_temp(Ty::U64, mark);
+        let p = Rvalue::Binary(BinOp::Sub, word, mark.clone());
+        let p = lw.rvalue_temp(Ty::U64, p);
+        let p = lw.rvalue_temp(Ty::Ptr, Rvalue::Cast(p, Ty::Ptr));
         let one = lw.watched_alone(def, p.clone(), w);
         let (alone, held) = (lw.new_block(), lw.new_block());
+        let (last, done) = (lw.new_block(), lw.new_block());
         lw.branch(one, alone, held);
         lw.switch_to(held);
+        let zero = Rvalue::Binary(BinOp::Eq, mark, cint(0, Ty::U64));
+        let zero = lw.rvalue_temp(Ty::Bool, zero);
+        lw.branch(zero, last, done);
+        lw.switch_to(last);
         lw.report_left(def, w);
-        lw.goto(alone);
+        lw.goto(done);
         lw.switch_to(alone);
+        lw.assign(place.clone(), Rvalue::Use(p.clone()));
         match w {
             Watched::Env => {
                 let drop = cfunc(lw.cx.func(Work::EnvDrop(def, targs.to_vec())));
@@ -266,9 +279,12 @@ impl<'c, 'h> FnLower<'c, 'h> {
             }
             Watched::Object(field) => {
                 let ty = lw.captured_ty(def, field);
-                lw.drop_glue(place, ty);
+                lw.drop_glue(place.clone(), ty);
             }
         }
+        lw.assign(place, Rvalue::Use(cint(0, Ty::Ptr)));
+        lw.goto(done);
+        lw.switch_to(done);
         lw.terminate(Terminator::Return(unit()));
         let (kind, field) = match w {
             Watched::Env => ("env", 0),
@@ -285,7 +301,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// Reports closure `def`, which is another task's now and still in use where it was made.
     fn report_left(&mut self, def: DefId, w: Watched) {
         let changes = self.cx.hir.closure_changes().get(&def);
-        let mut changes = changes.into_iter().flatten();
+        let mut changes = changes.into_iter().flat_map(|(_, all)| all);
         let first = match w {
             Watched::Env => changes.next(),
             Watched::Cell(f) | Watched::Object(f) => {
@@ -304,7 +320,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Watched::Cell(_) | Watched::Object(_) => "the variable is",
         };
         self.panic_msg(&format!(
-            "an async closure that changes captured `{name}`{at} went to another task, and {still} still held by the task that made it: each would change a copy of its own; let go of it before, or share `{name}` with `shared(...)`"
+            "a closure that changes captured `{name}`{at} went to another task, and {still} still held by the task that made it: each would change a copy of its own; let go of it before, or share `{name}` with `shared(...)`"
         ));
     }
 }

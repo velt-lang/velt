@@ -1,2 +1,2 @@
-an async closure that changes captured `count`
-went to another task, and the closure is still held by the task that made it: each would change a copy of its own
+a closure that changes captured `count`
+still held by the task that made it: each would change a copy of its own
