@@ -8,6 +8,7 @@ export { D1BatchResult } from "./d1_batch_result";
 export { D1Database, D1ExecResult } from "./d1_database";
 export { D1Meta, D1PreparedStatement, D1Response, D1Result } from "./d1_prepared_statement";
 export { D1Value } from "./frame_writer";
+export { RowError } from "./row_error";
 export { R2Bucket, R2Conditional, R2ListOptions, R2PutOptions } from "./r2_bucket";
 export { R2HTTPMetadata, R2Object } from "./r2_object";
 export { R2ObjectBody } from "./r2_object_body";

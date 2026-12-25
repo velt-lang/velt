@@ -86,9 +86,13 @@ impl Cx<'_> {
                 }
                 (true, None) if self.statics_drop() => {}
                 (true, None) => {
-                    // Every function is built: every descriptor a release site needed is made.
+                    // Every function is built: every descriptor a release site needed is made. The
+                    // table names trace glue that no function asked for (of what a class refers to
+                    // that nothing constructs), and that glue may ask for more.
                     self.cycle_table_fill();
-                    return;
+                    if self.queue.is_empty() {
+                        return;
+                    }
                 }
                 (false, held) => {
                     self.held = held;
@@ -132,10 +136,17 @@ impl Cx<'_> {
     /// The type of the program's module state (a tuple of its slots' types), each anonymous
     /// object type in it canonical (`canon`), as code that reads or writes a slot sees it: a
     /// global's type as sema erased it (`{ value: T }` at `number`, from `Rw<number>`) and a
-    /// written type of the same shape are one type there (#4728).
+    /// written type of the same shape are one type there (#4728). A last element without a size,
+    /// that no value has, tells it from a tuple type of the program with the same elements, which
+    /// may be a counted object or have a view's word (#7028).
     pub(super) fn module_state_ty(&mut self) -> Option<hir::TyId> {
         let ty = self.hir.module_state()?.ty;
-        Some(self.canon(ty))
+        let ty = self.canon(ty);
+        let hir::TyKind::Tuple(mut slots) = self.kind(ty) else {
+            super::ice("module state is not a tuple")
+        };
+        slots.push(self.intern(hir::TyKind::Never));
+        Some(self.intern(hir::TyKind::Tuple(slots)))
     }
 
     /// The descriptor `{ size, align, init, drop, names }` of the program's module state.
