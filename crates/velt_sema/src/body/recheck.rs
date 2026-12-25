@@ -20,7 +20,7 @@ use velt_common::Diagnostic;
 
 #[path = "recheck_records.rs"]
 mod records;
-pub(crate) use records::{forget_all, record, recorded_at, BodyRecord};
+pub(crate) use records::{forget_all, record, record_global, recorded_at, BodyRecord};
 
 /// One body being checked (`Ctx::rechecks`, innermost last).
 #[derive(Clone, Default)]
@@ -249,7 +249,9 @@ fn drop_since(cx: &mut Ctx, m: &Lens, keep: &[(Lens, Lens)]) -> Dropped {
     // The records of the kept bodies follow their additions down the lists.
     if let Some(records) = &mut cx.body_records {
         for (start, end) in keep {
-            for (d, _) in &cx.rec.completed[start.completed..end.completed] {
+            let bodies = &cx.rec.completed[start.completed..end.completed];
+            let globals = &cx.rec.globals_done[start.globals_done..end.globals_done];
+            for d in bodies.iter().map(|(d, _)| d).chain(globals) {
                 if let Some(r) = records.get_mut(d) {
                     r.start = r.start.moved(m, keep);
                     r.end = r.end.moved(m, keep);
