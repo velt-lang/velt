@@ -1,0 +1,88 @@
+// check: no leaks
+// Weak map entries with `object` keys whose values lead back to their key through interface values of
+// several interfaces, through `any` and through `unknown` (#7196: one function walks the values of
+// all interfaces): each goes with its key while the map is alive.
+let freed = 0;
+
+class Part {
+  constructor(public id: number) {}
+  [Symbol.dispose](): void {
+    freed++;
+  }
+}
+
+interface Named {
+  label(): string;
+}
+
+interface Sized {
+  size(): number;
+}
+
+class Leaf implements Named, Sized {
+  part: Part;
+  named: Named | null = null;
+  sized: Sized | null = null;
+  held: any = null;
+  other: unknown = null;
+  constructor(id: number) {
+    this.part = new Part(id);
+  }
+  label(): string {
+    return `leaf ${this.part.id}`;
+  }
+  size(): number {
+    return this.part.id;
+  }
+}
+
+const kept = new WeakMap<object, any>();
+const WAYS = ["alone", "itself", "Named", "Sized", "any", "unknown", "Named as any", "in turn"];
+
+function entry(way: number, id: number): Leaf {
+  const key = new Leaf(id);
+  const value = new Leaf(id + 100);
+  const named: Named = key;
+  const sized: Sized = key;
+  switch (way) {
+    case 0:
+      break;
+    case 1:
+      kept.set(key, named);
+      return key;
+    case 2:
+      value.named = named;
+      break;
+    case 3:
+      value.sized = sized;
+      break;
+    case 4:
+      value.held = key;
+      break;
+    case 5:
+      value.other = key;
+      break;
+    case 6:
+      value.held = named;
+      break;
+    default: {
+      const mid = new Leaf(id + 200);
+      mid.sized = sized;
+      value.named = mid;
+    }
+  }
+  kept.set(key, value);
+  return key;
+}
+
+for (let way = 0; way < WAYS.length; way++) {
+  const before = freed;
+  for (let i = 0; i < 5; i++) {
+    const key = entry(way, i);
+    const value: Named = kept.get(key);
+    if (i === 4) {
+      console.log(WAYS[way], key.label(), value.label());
+    }
+  }
+  console.log("freed", freed - before);
+}

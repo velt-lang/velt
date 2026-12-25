@@ -40,6 +40,33 @@ impl Cx<'_> {
             && !self.lock_counted(c)
             && !self.proxiable(c)
     }
+
+    /// Is `ty` an interface whose tables keep `any` tables, which say what its values hold
+    /// (weak_object.rs)?
+    fn keeps_any_table(&self, ty: TyId) -> bool {
+        match self.kind(ty) {
+            TyKind::Dyn(d, _) => {
+                !self.is_dynamic(ty) && self.weak_object() && self.boxing.dyn_to_any.contains(&d)
+            }
+            _ => false,
+        }
+    }
+
+    /// The glue that walks an inline `ty` value. What a dynamic value holds is told by its
+    /// descriptor and what an interface value holds by its table's, whatever their types are, and
+    /// the walk compares it with every function type an `any` holds: one glue serves all dynamic
+    /// types and one all interfaces.
+    fn trace_in_glue(&mut self, ty: TyId) -> (Glue, TyId) {
+        if !matches!(self.kind(ty), TyKind::Dyn(..)) {
+            (Glue::TraceIn, ty)
+        } else if self.is_dynamic(ty) {
+            (Glue::TraceIn, self.any_ty())
+        } else if self.keeps_any_table(ty) {
+            (Glue::TraceTabled, self.any_ty())
+        } else {
+            (Glue::TraceIn, ty)
+        }
+    }
 }
 
 impl FnLower<'_, '_> {
@@ -86,6 +113,20 @@ impl FnLower<'_, '_> {
     ) {
         let place = self.deref_param(p, ty);
         self.trace_value(place, ty, (visit, cx));
+        self.terminate(Terminator::Return(unit()));
+    }
+
+    /// Body of `Glue::TraceTabled`: the interface value at `p`, read as the `any` (`ty`) it is laid
+    /// out like.
+    pub(super) fn trace_tabled_body(
+        &mut self,
+        p: vir::Local,
+        visit: vir::Local,
+        cx: vir::Local,
+        ty: TyId,
+    ) {
+        let place = self.deref_param(p, ty);
+        self.trace_dyn(place, (visit, cx), true);
         self.terminate(Terminator::Return(unit()));
     }
 
@@ -158,9 +199,7 @@ impl FnLower<'_, '_> {
                 self.trace_dyn(place, tv, false);
             }
             // An interface value whose tables keep `any` tables (weak_object.rs).
-            TyKind::Dyn(d, _)
-                if self.cx.weak_object() && self.cx.boxing.dyn_to_any.contains(&d) =>
-            {
+            TyKind::Dyn(..) if self.cx.keeps_any_table(ty) => {
                 self.trace_dyn(place, tv, true);
             }
             // Any other interface value: its table says which class it holds (trace_dyn.rs).
@@ -265,7 +304,8 @@ impl FnLower<'_, '_> {
                 Operand::Copy(Place::local(tv.0)),
                 Operand::Copy(Place::local(tv.1)),
             ];
-            self.call_glue(Glue::TraceIn, t, args);
+            let (glue, t) = self.cx.trace_in_glue(t);
+            self.call_glue(glue, t, args);
         }
     }
 

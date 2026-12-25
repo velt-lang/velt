@@ -61,6 +61,7 @@ mod module_append;
 mod mutex_held;
 mod new_may_collect;
 mod numeric;
+mod one_trace;
 mod param_attrs;
 mod pattern_parts;
 mod proxy_field_routes;
