@@ -281,6 +281,9 @@ fn infer_local_async_walked(cx: &mut Ctx) {
         }
     }
     record::record_closure_changes(cx, &g, &p.flags, !p.thrown.is_empty());
+    if std::env::var_os("VELT_GRAPH_REACH").is_some() {
+        record::print_reach(cx, &g, &p.flags);
+    }
     let reported = callbacks::check_crossing_callbacks(cx, &g, &p.flags);
     for &c in &g.skipped {
         finish(cx, c, true, None);

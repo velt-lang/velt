@@ -190,6 +190,98 @@ fn spawned_literal(p: &Expr) -> Vec<DefId> {
     }
 }
 
+/// A trial: how much of the program the closures that cross reach by calls.
+pub(super) fn print_reach(cx: &Ctx, g: &super::graph::Graph, flags: &[u8]) {
+    use crate::hir::Callee;
+    let size = |f: &crate::hir::FnDef| {
+        let mut n = 0usize;
+        visit::exprs(&f.body.block, &mut |_: &Expr| n += 1);
+        n
+    };
+    let body = |d: DefId| match &cx.defs[d.0 as usize] {
+        Some(Def::Fn(f)) if crate::body::lazy_std::walks(cx, d) => Some(f),
+        _ => None,
+    };
+    let mut slots: FxHashMap<String, Vec<DefId>> = FxHashMap::default();
+    let (mut all, mut all_size, mut own, mut own_size) = (0, 0, 0, 0);
+    for i in 0..cx.defs.len() {
+        let d = DefId(i as u32);
+        if let Some(f) = body(d) {
+            all += 1;
+            let s = size(f);
+            all_size += s;
+            if !in_library(cx, d) {
+                own += 1;
+                own_size += s;
+            }
+            if f.self_ty.is_some() {
+                let name = f.name.rsplit('.').next().unwrap_or("").to_string();
+                slots.entry(name).or_default().push(d);
+            }
+        }
+    }
+    let mut work: Vec<DefId> = (g.nodes.iter().zip(flags))
+        .filter_map(|(n, f)| match n {
+            super::graph::Node::Lit(c) if f & super::CROSSES != 0 && !in_library(cx, *c) => {
+                Some(*c)
+            }
+            _ => None,
+        })
+        .collect();
+    let seeds = work.len();
+    let mut seen = FxHashSet::default();
+    let (mut n, mut s, mut on, mut os) = (0, 0, 0, 0);
+    while let Some(d) = work.pop() {
+        let Some(f) = body(d).filter(|_| seen.insert(d)) else {
+            continue;
+        };
+        n += 1;
+        let z = size(f);
+        s += z;
+        if !in_library(cx, d) {
+            on += 1;
+            os += z;
+        }
+        visit::exprs(&f.body.block, &mut |e: &Expr| match &e.kind {
+            E::Closure(c) | E::FnRef(c, _) => work.push(*c),
+            E::Call { callee, args } => {
+                let name = match callee {
+                    Callee::Def(c, _) => {
+                        work.push(*c);
+                        None
+                    }
+                    Callee::Virtual { slot } => match cx.ty.kind(args[0].ty) {
+                        TyKind::Adt(d, _) => match &cx.defs[d.0 as usize] {
+                            Some(Def::Adt(a)) => a.vtable.get(*slot as usize).and_then(|m| {
+                                Some(cx.try_fn(*m)?.name.rsplit('.').next()?.to_string())
+                            }),
+                            _ => None,
+                        },
+                        _ => None,
+                    },
+                    Callee::Dyn { slot, .. } | Callee::ParamMethod { slot, .. } => {
+                        let iface = match (callee, args.first().map(|a| cx.ty.kind(a.ty))) {
+                            (Callee::ParamMethod { iface, .. }, _) => Some(*iface),
+                            (_, Some(TyKind::Dyn(d, _))) => Some(*d),
+                            _ => None,
+                        };
+                        iface.and_then(|d| match &cx.defs[d.0 as usize] {
+                            Some(Def::Interface(i)) => {
+                                i.methods.get(*slot as usize).map(|m| m.name.clone())
+                            }
+                            _ => None,
+                        })
+                    }
+                    _ => None,
+                };
+                work.extend(name.and_then(|n| slots.get(&n)).into_iter().flatten());
+            }
+            _ => {}
+        });
+    }
+    eprintln!("graph-reach: seeds {seeds}; bodies {n} of {all}, expressions {s} of {all_size}; the program's own {on} of {own}, {os} of {own_size}");
+}
+
 /// A trial: what [`super::infer_local_async`] leaves for a program it looks at no graph of.
 pub(super) fn without_graph(cx: &mut Ctx, plain: bool) {
     // The literal a `spawn` runs has one call, whose state takes its captures from where they are.
