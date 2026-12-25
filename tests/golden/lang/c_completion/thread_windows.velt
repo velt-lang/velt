@@ -116,13 +116,13 @@ async function main() {
   try {
     // SAFETY: the thread completes the call once.
     await unsafe { _beginthread$i32(failing, 0) };
-  } catch (e) {
+  } catch (e: any) {
     console.log("failed:", e.code, e.message);
   }
   try {
     // SAFETY: the thread completes the call once.
     await unsafe { _beginthread$text(notUtf8, 0) };
-  } catch (e) {
+  } catch (e: any) {
     console.log("failed:", e.code, e.message);
   }
   const fast: Promise<u8[]> = Promise.resolve<u8[]>([9]);

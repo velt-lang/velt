@@ -29,7 +29,7 @@ class C extends B {
   override go(x: number): number throws Failure {
     if (x > 10) {
       const f: Failure = new Large();
-      throw f;
+      throw f as any;
     }
     return table.check(x) as number;
   }
@@ -39,6 +39,6 @@ const b: B = new C();
 try {
   console.log(b.go(1));
   b.go(11);
-} catch (e) {
+} catch (e: any) {
   console.log("caught", e.reason());
 }

@@ -27,7 +27,7 @@ class A implements Via {
   go(x: number): number throws Failure {
     if (x > 10) {
       const f: Failure = new Large();
-      throw f;
+      throw f as any;
     }
     return table.check(x) as number;
   }
@@ -37,6 +37,6 @@ const v: Via = new A();
 try {
   console.log(v.go(1));
   v.go(11);
-} catch (e) {
+} catch (e: any) {
   console.log("caught", e.reason());
 }

@@ -15,7 +15,7 @@ const urls: { u: URL | null; v: URL | number }[] = [{ u: null, v: 2 }];
 console.log(JSON.stringify(urls as any));
 
 function fail(x: RegExp | string): void {
-  throw { x };
+  throw { x } as any;
 }
 try {
   fail("r");

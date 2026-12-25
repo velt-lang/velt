@@ -29,12 +29,12 @@ try {
     (x) => {
       if (x > 10) {
         const f: Failure = new Large();
-        throw f;
+        throw f as any;
       }
       return table.check(x) as number;
     },
     11,
   );
-} catch (e) {
+} catch (e: any) {
   console.log("caught", e.reason());
 }

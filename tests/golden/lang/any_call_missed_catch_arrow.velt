@@ -22,13 +22,13 @@ class Large implements Failure {
 const via = (x: number): number throws Failure => {
   if (x > 10) {
     const f: Failure = new Large();
-    throw f;
+    throw f as any;
   }
   return table.check(x) as number;
 };
 try {
   console.log(via(1));
   via(11);
-} catch (e) {
+} catch (e: any) {
   console.log("caught", e.reason());
 }

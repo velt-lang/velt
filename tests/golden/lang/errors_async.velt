@@ -69,7 +69,7 @@ async function main() {
   console.log(await report(fetchValue(35)));
   try {
     console.log("slow", await slow(3), await slow(7), await slow(50));
-  } catch (e) {
+  } catch (e: any) {
     console.log("slow failed:", e.ms);
   }
   try {

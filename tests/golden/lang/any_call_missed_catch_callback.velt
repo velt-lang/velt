@@ -22,7 +22,7 @@ class Large implements Failure {
 function via(x: number): number throws Failure {
   if (x > 10) {
     const f: Failure = new Large();
-    throw f;
+    throw f as any;
   }
   return table.check(x) as number;
 }
@@ -38,6 +38,6 @@ function twice(f: () => number): number {
 try {
   console.log(twice(() => via(1)));
   twice(() => via(11));
-} catch (e) {
+} catch (e: any) {
   console.log("caught", e.reason());
 }
