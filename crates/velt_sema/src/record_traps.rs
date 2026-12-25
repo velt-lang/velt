@@ -84,7 +84,10 @@ mod tests {
         assert_eq!(record_method("Records.get"), None);
         assert_eq!(record_method("get"), None);
         assert_eq!(std_method("WeakMap.get", "Map"), None);
-        assert_eq!(std_method("std/collections/set::Set<T>.has", "Set"), Some("has"));
+        assert_eq!(
+            std_method("std/collections/set::Set<T>.has", "Set"),
+            Some("has")
+        );
     }
 
     /// A name of `Record`'s methods on another type is an error of the compiler's own.
