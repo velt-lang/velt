@@ -1,0 +1,2 @@
+spread_field_lost_in.velt:8:21: error: this object literal is an `Options`, which has no fields `verbose`, `level` that it spreads, and this program lists the keys of an `Options`: Node would find them there
+spread_field_lost_in.velt:12:18: error: this object literal is an `Options`, which has no fields `verbose`, `level` that it spreads, and this program lists the keys of an `Options`: Node would find them there

@@ -158,6 +158,8 @@ pub enum Command {
         jobs: Option<usize>,
         /// `--no-cache`: run every test; keep and use no results.
         no_cache: bool,
+        /// `--no-fallback`: fail when the test files don't compile as one program.
+        no_fallback: bool,
     },
     /// `velt fmt [paths...] [--check]`: no paths → the current package's `src/` (or the cwd).
     Fmt { paths: Vec<PathBuf>, check: bool },

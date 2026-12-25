@@ -52,7 +52,7 @@ pub(crate) fn generic_entries(cx: &mut Ctx) {
             cx.any_generic_entries.insert(m, e);
         }
     }
-    cx.any_called_methods = called;
+    cx.for_reload.any_called_methods = called;
 }
 
 /// The methods of the program's types that may be called through `any`, by their type.

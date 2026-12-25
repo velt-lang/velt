@@ -10,6 +10,7 @@
 //! without adapters compiles as before.
 
 use velt_sema::hir::{self, AdtKind, TyId, TyKind};
+use velt_sema::iteration_wrappers::ITERATION_WRAPPERS;
 
 use super::operand::proj;
 use super::{cint, Cx, FnLower};
@@ -37,10 +38,12 @@ impl Cx<'_> {
         let hir::Def::Adt(a) = self.hir.def(d) else {
             return false;
         };
-        a.kind == AdtKind::Struct
-            && a.name.ends_with(" adapter")
-            && a.fields.len() == 1
-            && matches!(self.kind(a.fields[0].ty), TyKind::Dyn(..))
+        let named = match a.kind {
+            AdtKind::Struct => a.name.ends_with(" adapter"),
+            AdtKind::Class => ITERATION_WRAPPERS.contains(&a.name.as_str()),
+            _ => false,
+        };
+        named && a.fields.len() == 1 && matches!(self.kind(a.fields[0].ty), TyKind::Dyn(..))
     }
 
     /// Does the program convert an interface value to another instance of its interface?
@@ -52,7 +55,13 @@ impl Cx<'_> {
         if let Some(b) = self.lay.adapters {
             return b;
         }
-        let b = self.hir.all_impls().iter().any(|i| self.is_adapter(i.ty));
+        // The prelude's are in every program: one that makes some lists their types.
+        let class = |t: TyId| match self.kind(t) {
+            TyKind::Adt(d, _) => self.adt_def(d).kind == AdtKind::Class,
+            _ => false,
+        };
+        let b = (self.hir.all_impls().iter()).any(|i| self.is_adapter(i.ty) && !class(i.ty))
+            || (self.hir.counted_objects().all().iter()).any(|&t| class(t) && self.is_adapter(t));
         self.lay.adapters = Some(b);
         b
     }

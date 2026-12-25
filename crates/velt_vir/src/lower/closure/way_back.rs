@@ -4,6 +4,7 @@
 use velt_sema::hir::{DefId, PassMode, TyId, TyKind};
 
 use crate::lower::{Cx, FnLower};
+use crate::vir::Place;
 
 /// Whether an environment may lead back to itself (`FnLower::env_way_back`).
 pub(in crate::lower) enum WayBack {
@@ -51,6 +52,20 @@ impl Cx<'_> {
 }
 
 impl FnLower<'_, '_> {
+    /// The start of the transfer of the value of type `ty` at `place`, from its root: where it holds
+    /// one function and no more, that one is known (std's `FN`).
+    pub(in crate::lower) fn xfer_begin_root(&mut self, place: &Place, ty: TyId) {
+        let Some(path) = self.cx.one_fn_place(ty) else {
+            return self.xfer_begin();
+        };
+        let mut at = (place.clone(), ty);
+        for (field, inner) in path {
+            at = (self.field_place(&at.0, at.1, field), inner);
+        }
+        let (env, _) = self.closure_env(&at.0);
+        self.xfer_begin_fn(env);
+    }
+
     /// How a copy of an environment of closure `def` is looked up in the transfer map: where it may
     /// lead back to itself ([`Self::env_ring`]), or keeps a variable the function changes: given
     /// twice, it is one function there too, with one variable.

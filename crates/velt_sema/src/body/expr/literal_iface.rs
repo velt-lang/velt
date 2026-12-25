@@ -371,7 +371,12 @@ impl FnCx<'_, '_> {
             });
         }
         let n = self.bounds.len();
-        let d = self.new_own_iface(fields, n, span);
+        let names: Vec<String> = members.iter().map(slot_name).collect();
+        let place = (self.module, n, span);
+        let d = match self.cx.own_iface_again(&fields, &names, place) {
+            Some(d) => d,
+            None => self.new_own_iface(fields, n, span),
+        };
         let args: Vec<TyId> = (0..n as u32).map(|i| self.cx.ty.param(i)).collect();
         let dyn_ty = self.cx.ty.intern(TyKind::Dyn(d, args.clone()));
         // Signatures with what is written, results unknown (`error`) until inferred.
@@ -388,10 +393,7 @@ impl FnCx<'_, '_> {
                     (p.ty, p.mode) = (t, self.param_mode(t));
                 }
             }
-            let name = match m.is_setter {
-                true => format!("set {}", m.name),
-                false => m.name.clone(),
-            };
+            let name = slot_name(m);
             known.push(ret.is_some() || m.is_setter);
             if m.defined {
                 self.cx.defined_setters.insert((d, name.clone()));
@@ -477,6 +479,7 @@ impl FnCx<'_, '_> {
             p.mode = mode;
         }
         self.name_own_iface(d);
+        self.cx.own_iface_made(d);
         Some((d, args, dyn_ty))
     }
 
@@ -691,6 +694,14 @@ impl FnCx<'_, '_> {
         let i = iface_mut(self.cx, d);
         i.name.clone_from(&name);
         i.qual_name = name;
+    }
+}
+
+/// The name of the interface's method for member `m`.
+fn slot_name(m: &Member) -> String {
+    match m.is_setter {
+        true => format!("set {}", m.name),
+        false => m.name.clone(),
     }
 }
 

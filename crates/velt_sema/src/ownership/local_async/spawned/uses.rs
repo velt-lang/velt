@@ -99,6 +99,11 @@ impl Uses {
         self.flow.reassigned(l)
     }
 
+    /// [`Flow::replaced_within`].
+    pub fn replaced_within(&self, v: Whose, at: Span, fields: &[String]) -> bool {
+        self.flow.replaced_within(v, at, fields)
+    }
+
     /// May `fields` of `v` be set again after the call at `at` (`this.state = await spawn(…)`)?
     pub fn set_after(&self, v: Whose, at: Span, fields: &[String], ask: Ask) -> bool {
         self.flow.set_after(v, at, fields, ask)

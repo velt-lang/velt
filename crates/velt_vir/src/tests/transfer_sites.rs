@@ -19,6 +19,7 @@ const ENTRIES: &[&str] = &[
     ".xfer_begin()",
     ".xfer_begin_fn(",
     ".xfer_begin_here(",
+    ".xfer_begin_root(",
     ".xfer_keep_begin()",
     ".xfer_share_begin()",
     "Glue::TransferRoot,",
@@ -132,6 +133,18 @@ const SITES: &[(&str, &str, &str, Cover)] = &[
         Through(".reader_keep("),
     ),
     (
+        "closure/way_back.rs",
+        "xfer_begin_root",
+        ".xfer_begin()",
+        Through(".xfer_begin_root("),
+    ),
+    (
+        "closure/way_back.rs",
+        "xfer_begin_root",
+        ".xfer_begin_fn(",
+        Through(".xfer_begin_root("),
+    ),
+    (
         "glue/many.rs",
         "many_walk",
         ".xfer_begin()",
@@ -146,13 +159,7 @@ const SITES: &[(&str, &str, &str, Cover)] = &[
     (
         "glue/transfer.rs",
         "transfer_root_body",
-        ".xfer_begin()",
-        ROOT,
-    ),
-    (
-        "glue/transfer.rs",
-        "transfer_root_body",
-        ".xfer_begin_fn(",
+        ".xfer_begin_root(",
         ROOT,
     ),
     (

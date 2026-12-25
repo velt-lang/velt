@@ -114,12 +114,13 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// `f` transfers a value of type `ty` that the program gives its own `spawn`. The task works on a
-    /// copy of it: what an arrow in it changes of its own object is the copy's
+    /// `f` transfers a value of type `ty` that the program hands to a task as what it is: given to
+    /// `spawn`, or by its type (`Glue::TransferRoot`), not thrown or rejected with as an `any`. The
+    /// task works on a copy of it: what an arrow in it changes of its own object is the copy's
     /// (glue/closure_left.rs).
     pub(in crate::lower) fn xfer_given(&mut self, ty: TyId, f: impl FnOnce(&mut Self)) {
         let ty = self.sub(ty);
-        if self.in_std() || !self.has_xfer() || !self.cx.reaches_fn(ty) {
+        if !self.has_xfer() || !self.cx.reaches_fn(ty) {
             return f(self);
         }
         let on = |v| ty::U8::arg(cint(v, Ty::U8));
@@ -128,8 +129,8 @@ impl FnLower<'_, '_> {
         _ = hooks::xfer_spawned(self, Construct::Transfer, on(0)).emit(self);
     }
 
-    /// Is a value given to the program's own `spawn` transferred now ([`Self::xfer_given`])? Asked
-    /// in a program that can start a transfer.
+    /// Is such a value transferred now ([`Self::xfer_given`])? Asked in a program that can start a
+    /// transfer.
     pub(in crate::lower) fn xfer_is_given(&mut self) -> Operand {
         let v = hooks::xfer_is_spawned(self, Construct::Transfer)
             .emit(self)

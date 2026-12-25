@@ -37,6 +37,10 @@ pub(super) enum ExitTo {
     Caller(Option<Local>),
     /// Out of the function with this value (unit: the result holds it already).
     Return(Operand),
+    /// Out of an async function or generator that is cancelled where it waits.
+    Cancelled,
+    /// Out of a generator that is closed where it yielded.
+    Closed,
 }
 
 impl FnLower<'_, '_> {
@@ -95,49 +99,65 @@ impl FnLower<'_, '_> {
     /// Ends the block being filled with a jump to the links that leave the scopes `depth..below`
     /// for `to` (the ones from `below` on are left already).
     fn leave(&mut self, depth: usize, below: usize, to: &ExitTo, carried: Option<&Carried>) {
-        let (cur, loc) = (self.cur, self.loc);
-        let known = std::mem::take(&mut self.str_datas);
-        let kept: Vec<usize> = self.scopes.iter().map(|s| s.pad_keep).collect();
         // The innermost `finally` on the way: what is after it is behind its link.
         let fin = (depth..below).rev().find(|&i| {
             matches!(self.scopes[i].kind, ScopeKind::Finally(Some(_))) && !self.left_by_edge(i)
         });
-        let entries = self.owned_entries(fin.map_or(depth, |f| f + 1), below);
-        let mut key = String::new();
-        let mut next = match fin {
-            Some(f) => {
-                let b = self.finally_link(depth, f, to, carried);
-                let _ = write!(key, "{b:?}:");
-                b
-            }
-            None => self.end_link(to),
-        };
-        let _ = write!(key, "{to:?}:{}:", self.exit_mode());
+        let from = fin.map_or(depth, |f| f + 1);
+        let entries = self.owned_entries(from, below);
+        self.jump_to_links(from, &entries, |lw| match fin {
+            Some(f) => lw.finally_link(depth, f, to, carried),
+            None => lw.end_link(to),
+        });
+    }
+
+    /// Ends the block being filled, leaving the whole function, which is cancelled where it
+    /// waits: what every scope owns is dropped, without `finally` blocks (`emit_cancel_drops`).
+    /// Each `await` wrote out the drops of all values alive there, so a function that makes a
+    /// value before each of its `n` awaits had `n * n / 2` of them.
+    pub(super) fn cancel_exit(&mut self) {
+        if !self.may_share_exit() {
+            self.emit_cancel_drops();
+            return self.finish_cancel();
+        }
+        let entries = self.kept_entries(0..self.scopes.len());
+        self.jump_to_links(0, &entries, |lw| lw.end_link(&ExitTo::Cancelled));
+    }
+
+    /// Leaves a generator closed where it yielded, as `return;` there would. `false`: nothing was
+    /// emitted.
+    pub(super) fn close_exit(&mut self) -> bool {
+        let shared = self.may_share_exit();
+        if shared {
+            self.leave(0, self.scopes.len(), &ExitTo::Closed, None);
+        }
+        shared
+    }
+
+    /// Ends the block being filled with a jump to the links that drop `entries` (of the scopes
+    /// from `from` on, outermost first), the last going on to the block `end` gives.
+    fn jump_to_links(
+        &mut self,
+        from: usize,
+        entries: &[(usize, usize, DropEntry)],
+        end: impl FnOnce(&mut Self) -> BlockId,
+    ) {
+        let (cur, loc) = (self.cur, self.loc);
+        let known = std::mem::take(&mut self.str_datas);
+        let kept: Vec<usize> = self.scopes.iter().map(|s| s.pad_keep).collect();
+        let mut next = end(self);
+        // A link is what it drops and the link it goes on to, which says all that is outside it.
+        let mut outside = format!("{next:?}:{}", self.exit_mode());
         if self.cx.unwind_pads() {
             // A drop that panics unwinds through what the scopes outside own too.
-            key.push_str(&self.owned_key(0, fin.map_or(depth, |f| f + 1)));
-            key.push('|');
+            let _ = write!(outside, "{}|", self.owned_key(0, from));
         }
-        for (i, j, d) in &entries {
-            key.push_str(&self.link_key(d));
-            if let Some(&b) = self.pads.exits.get(&key) {
-                next = b;
-                continue;
-            }
-            let start = self.exit_block();
-            // A pad of a call in this drop drops the entries before it.
-            for (k, s) in self.scopes.iter_mut().enumerate() {
-                s.pad_keep = match k.cmp(i) {
-                    std::cmp::Ordering::Less => kept[k],
-                    std::cmp::Ordering::Equal => *j,
-                    std::cmp::Ordering::Greater => 0,
-                };
-            }
-            self.drop_entry(d);
-            self.goto(next);
-            self.keep_pattern(d);
-            self.pads.exits.insert(key.clone(), start);
-            next = start;
+        for (i, j, d) in entries {
+            let key = format!("{outside};{}", self.link_key(d));
+            let known = self.pads.exits.get(&key).copied();
+            next = known.unwrap_or_else(|| self.drop_link((*i, *j, d), &kept, next));
+            outside = format!("{next:?}");
+            self.pads.exits.insert(key, next);
         }
         for (s, k) in self.scopes.iter_mut().zip(kept) {
             s.pad_keep = k;
@@ -146,6 +166,29 @@ impl FnLower<'_, '_> {
         self.switch_to(cur);
         self.loc = loc;
         self.goto(next);
+    }
+
+    /// The link that drops `d`, entry `j` of scope `i`, and goes on to `next`; `kept` is what a
+    /// pad keeps of each scope at the place the exit starts.
+    fn drop_link(
+        &mut self,
+        (i, j, d): (usize, usize, &DropEntry),
+        kept: &[usize],
+        next: BlockId,
+    ) -> BlockId {
+        let start = self.exit_block();
+        // A pad of a call in this drop drops the entries before it.
+        for (k, s) in self.scopes.iter_mut().enumerate() {
+            s.pad_keep = match k.cmp(&i) {
+                std::cmp::Ordering::Less => kept[k],
+                std::cmp::Ordering::Equal => j,
+                std::cmp::Ordering::Greater => 0,
+            };
+        }
+        self.drop_entry(d);
+        self.goto(next);
+        self.keep_pattern(d);
+        start
     }
 
     /// The link that leaves the scopes `depth..=f` for `to`, running the `finally` block of scope
@@ -220,6 +263,8 @@ impl FnLower<'_, '_> {
                 self.error_return();
             }
             ExitTo::Return(v) => self.exit_return(v.clone()),
+            ExitTo::Cancelled => self.finish_cancel(),
+            ExitTo::Closed => self.finish_close(),
         }
         self.pads.exits.insert(key, b);
         b
@@ -236,13 +281,17 @@ impl FnLower<'_, '_> {
 
     /// What an exit drops of the scopes `from..to`: scope, index in it, entry.
     fn owned_entries(&self, from: usize, to: usize) -> Vec<(usize, usize, DropEntry)> {
-        (from..to)
-            .filter(|&i| !self.left_by_edge(i))
-            .flat_map(|i| {
-                let s = &self.scopes[i];
-                let kept = s.drops.iter().take(s.pad_keep).enumerate();
-                kept.map(move |(j, d)| (i, j, d.clone()))
-            })
+        self.kept_entries((from..to).filter(|&i| !self.left_by_edge(i)))
+    }
+
+    /// What `scopes` own that no exit has dropped yet, as [`Self::owned_entries`].
+    fn kept_entries(&self, scopes: impl Iterator<Item = usize>) -> Vec<(usize, usize, DropEntry)> {
+        let of = |i: usize| {
+            let s = &self.scopes[i];
+            let kept = s.drops.iter().take(s.pad_keep).enumerate();
+            kept.map(move |(j, d)| (i, j, d.clone()))
+        };
+        (scopes.flat_map(of))
             .filter(|(_, _, d)| self.drops_something(d))
             .collect()
     }
