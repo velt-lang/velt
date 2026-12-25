@@ -10,7 +10,7 @@
 //! (`Work::EnvClone`) with a share of the function. A `const` or a parameter nothing assigns keeps
 //! its value through the call, so it is not counted for it either.
 
-use velt_sema::hir::{self, DefId};
+use velt_sema::hir::{self, DefId, UseMode};
 
 use crate::lower::closure::fn_wrappers::Wrapper;
 use crate::lower::FnLower;
@@ -24,10 +24,14 @@ impl FnLower<'_, '_> {
             return None;
         };
         let (def, wrapped) = self.adapter_of(b)?;
-        let held = match unshared(wrapped) {
+        let from = unshared(wrapped);
+        let moved = matches!(from.kind, hir::ExprKind::Local(_, UseMode::Move));
+        let held = match self.fixed_local(from) && !moved {
             // Copied out of its place: the variable stays as it is until the call is over.
-            f if self.fixed_local(f) => self.expr(f),
-            _ => self.own_consumed(wrapped),
+            true => self.expr(from),
+            // Also a variable read for the last time, which gives its value away: this frame owns
+            // it until the call is over.
+            false => self.own_consumed(wrapped),
         };
         if self.dead() {
             return Some(held);
