@@ -5,10 +5,10 @@ iterable_protocol_types.velt:18:33: error: `IteratorResult` takes no return type
   = note: TypeScript allows this (`IteratorResult<T, TReturn>`, whose finished result carries a `string` value); Velt doesn't because generators and iterators return no value: a finished result is `{ done: true }`; write `IteratorResult<f64>`, and deliver a final value some other way (yield it, or store it where the caller can read it)
 
 iterable_protocol_types.velt:20:17: error: mismatched types
-  = note: expected Iterable<f64, any>, found string[]
-  = note: `string[]` does not declare `implements Iterable<f64, any>`
-  = note: `string[]` is an `Iterable<string, any>`, not an `Iterable<f64, any>`
+  = note: expected Iterable<f64>, found string[]
+  = note: `string[]` does not declare `implements Iterable<f64>`
+  = note: `string[]` is an `Iterable<string>`, not an `Iterable<f64>`
 
 iterable_protocol_types.velt:21:17: error: mismatched types
-  = note: expected Iterable<f64, any>, found f64
-  = note: `f64` does not declare `implements Iterable<f64, any>`
+  = note: expected Iterable<f64>, found f64
+  = note: `f64` does not declare `implements Iterable<f64>`
