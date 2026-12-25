@@ -58,7 +58,7 @@ pub(crate) use leases::check_leases;
 pub(crate) use local_async::components;
 pub(crate) use local_async::{
     app_props, check_changes_after_handover, check_crossing_changes, check_spawned_changes,
-    infer_local_async, record_changed_captures, subclasses, subclasses_from, Crossing,
+    infer_local_async, record_changed_captures, subclass_map, subclasses, subclasses_from, Crossing,
     ValueInstall,
 };
 pub(crate) use local_closures::{demote_local_closures, held_closures, held_closures_by};

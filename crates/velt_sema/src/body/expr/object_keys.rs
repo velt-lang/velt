@@ -447,15 +447,8 @@ impl FnCx<'_, '_> {
     /// The subclasses of class type `t`, deepest first (`None`: not a class, or no subclasses).
     pub(in crate::body) fn class_subclasses(&self, t: TyId) -> Option<Vec<DefId>> {
         let (d, _) = self.cx.class_of(t)?;
-        // Among the object type defs only: a scan of every def made this cost grow with the
-        // program's functions at each call. The order is the sort's below.
-        let adts = self.cx.classes_asked(Question::Subclasses(d));
-        let mut subs: Vec<(usize, DefId)> = (adts.iter().copied())
-            .filter(|&s| {
-                s != d
-                    && self.cx.adt(s).is_some_and(|a| a.kind == AdtKind::Class)
-                    && self.cx.class_extends(s, d)
-            })
+        // The order is the sort's below.
+        let mut subs: Vec<(usize, DefId)> = (self.cx.subclasses_asked(d).into_iter())
             .map(|s| (self.class_depth(s), s))
             .collect();
         subs.sort_by(|a, b| b.0.cmp(&a.0).then(a.1 .0.cmp(&b.1 .0)));

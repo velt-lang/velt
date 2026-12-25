@@ -339,9 +339,7 @@ fn adt_parts_where(
 /// In the app's stage of a check by units, std's classes come from its unit's summary (reading
 /// every definition would decode all of std's unit), those of the modules the program loads
 /// (`lazy_std::exists`), the app's added after them.
-pub(in crate::ownership) fn subclass_map(
-    cx: &Ctx,
-) -> FxHashMap<crate::hir::DefId, Vec<crate::hir::DefId>> {
+pub(crate) fn subclass_map(cx: &Ctx) -> FxHashMap<crate::hir::DefId, Vec<crate::hir::DefId>> {
     match cx.units_stage {
         crate::units::Stage::App => {
             let mut out = cx.unit_sums.subclasses.clone();
@@ -390,8 +388,7 @@ fn add_subclasses(
     }
 }
 
-/// Every class that extends `d`, directly or not: a walk over every definition, so what asks it of
-/// each type the program holds takes [`subclass_map`] once instead.
+/// Every class that extends `d`, directly or not.
 pub(crate) fn subclasses(cx: &Ctx, d: crate::hir::DefId) -> Vec<crate::hir::DefId> {
     if cx.units_stage == crate::units::Stage::App {
         // From std's summary and the app's definitions ([`subclass_map`]).
@@ -402,31 +399,7 @@ pub(crate) fn subclasses(cx: &Ctx, d: crate::hir::DefId) -> Vec<crate::hir::DefI
         out.extend(app.remove(&d).unwrap_or_default());
         return out;
     }
-    let base_of = |i: usize| match &cx.info[i] {
-        DefInfo::Adt(a) => a.base.and_then(|b| match cx.ty.kind(b) {
-            TyKind::Adt(bd, _) => Some(*bd),
-            _ => None,
-        }),
-        _ => None,
-    };
-    let mut out = vec![];
-    crate::check_work::add_class_steps(cx.info.len());
-    for i in crate::body::lazy_std::defs_of(cx, crate::units::kind::ADT) {
-        let mut b = base_of(i);
-        let mut hops = 0;
-        while let Some(bd) = b {
-            if bd == d {
-                out.push(crate::hir::DefId(i as u32));
-                break;
-            }
-            hops += 1;
-            if hops > 64 {
-                break;
-            }
-            b = base_of(bd.0 as usize);
-        }
-    }
-    out
+    cx.subclasses_of(d)
 }
 
 /// Does `t` mention a generic parameter?

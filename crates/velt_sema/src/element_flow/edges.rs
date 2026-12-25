@@ -1,7 +1,7 @@
 //! The edges of [`super::Flow`]: a walk of the program's own bodies.
 
 use crate::units::asked::Question;
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -41,6 +41,8 @@ pub(super) struct Edges<'a, 'm> {
     holding: RefCell<FxHashMap<TyId, Vec<u32>>>,
     names: RefCell<FxHashMap<String, u32>>,
     carries: RefCell<FxHashMap<TyId, bool>>,
+    /// The program's methods of each name, in definition order ([`Edges::methods`]).
+    by_name: OnceCell<FxHashMap<&'a str, Vec<DefId>>>,
     flow: Flow,
 }
 
@@ -72,6 +74,7 @@ pub(super) fn flow(
         holding: RefCell::default(),
         names: RefCell::default(),
         carries: RefCell::default(),
+        by_name: OnceCell::default(),
         flow: Flow::default(),
     };
     for d in own {
@@ -377,13 +380,21 @@ impl<'a> Edges<'a, '_> {
                     return vec![];
                 };
                 // (A std class's methods are not among the program's.)
-                (self.cx.defs_outside_std_unit(Question::Pass))
-                    .filter_map(|d| match &self.cx.info[d.0 as usize] {
-                        DefInfo::Adt(a) => a.methods.get(&m.name).map(|m| m.def),
-                        _ => None,
-                    })
-                    .filter(|d| self.fns.contains_key(d))
-                    .collect()
+                let by_name = self.by_name.get_or_init(|| {
+                    let mut out: FxHashMap<&str, Vec<DefId>> = FxHashMap::default();
+                    for d in self.cx.defs_outside_std_unit(Question::Pass) {
+                        let DefInfo::Adt(a) = &self.cx.info[d.0 as usize] else {
+                            continue;
+                        };
+                        for (name, m) in &a.methods {
+                            if self.fns.contains_key(&m.def) {
+                                out.entry(name).or_default().push(m.def);
+                            }
+                        }
+                    }
+                    out
+                });
+                by_name.get(m.name.as_str()).cloned().unwrap_or_default()
             }
             _ => vec![],
         }

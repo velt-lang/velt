@@ -73,6 +73,8 @@ mod stringify_args;
 mod struct_tuples;
 #[path = "scaling/untold_unions.rs"]
 mod untold_unions;
+#[path = "scaling/subclass_index.rs"]
+mod subclass_index;
 #[path = "scaling/wide_types.rs"]
 mod wide_types;
 #[path = "scaling/worker_held.rs"]

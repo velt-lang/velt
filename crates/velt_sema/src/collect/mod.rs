@@ -115,6 +115,7 @@ pub(crate) fn collect(cx: &mut Ctx) -> ItemDefs {
     // Before any type is resolved: `any | null` is `any` (crate::unions).
     crate::any::add_impl(cx);
     collect_items(cx, &items, Added::default());
+    cx.collected_classes(true);
     cx.bodies_ok = true;
     sigs::fill_deferred(cx);
     items
@@ -131,6 +132,7 @@ pub(crate) fn collect_std(cx: &mut Ctx) {
         ..Added::default()
     };
     collect_items(cx, &items, from);
+    cx.collected_classes(true);
     cx.bodies_ok = true;
     sigs::fill_deferred(cx);
 }
@@ -215,12 +217,14 @@ fn collect_added_in(cx: &mut Ctx, ms: &[usize], unit: Option<bool>) -> Added {
     if app {
         cx.bodies_ok = false;
     }
+    cx.collected_classes(false);
     declare::declare_added(cx, ms, &mut items);
     // An interface made of the added ones is filled once they are flattened, as at first.
     cx.unflattened_synth_ifaces();
     // A utility type in a field type asks for fields while shapes are being resolved.
     cx.shapes_done = false;
     collect_items(cx, &items, from);
+    cx.collected_classes(true);
     if unit.is_none() {
         vector_extends::check(cx, from);
     }

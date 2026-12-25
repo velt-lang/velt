@@ -426,12 +426,10 @@ impl Ctx<'_> {
             .all(|p| self.frozen_readable_in(p, frozen, seen))
     }
 
-    /// Does some class extend class `d`? Looked for among the object type defs (`adt_defs`): a
-    /// class with no subclass went through every def at each question.
+    /// Does some class extend class `d`?
     pub(crate) fn has_subclass(&self, d: DefId) -> bool {
-        let is_class = |s: DefId| self.adt(s).is_some_and(|a| a.kind == AdtKind::Class);
-        let of = || self.classes_asked(crate::units::asked::Question::Subclasses(d));
-        is_class(d) && (of().iter()).any(|&s| s != d && is_class(s) && self.class_extends(s, d))
+        let class = self.adt(d).is_some_and(|a| a.kind == AdtKind::Class);
+        class && !self.subclasses_asked(d).is_empty()
     }
 
     /// Does a value of type `t` hold a function value (in a field, element or payload)?

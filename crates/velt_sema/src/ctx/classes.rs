@@ -1,5 +1,7 @@
 //! The class hierarchy as the checking context sees it.
 
+use rustc_hash::FxHashMap;
+
 use crate::ctx::Ctx;
 use crate::hir::{AdtKind, DefId, TyId, TyKind};
 use crate::units::asked::Question;
@@ -11,6 +13,13 @@ use crate::units::asked::Question;
 pub(crate) struct AdtDefs {
     scanned: usize,
     adts: Vec<DefId>,
+    /// The base classes are resolved: no collection of modules is under way
+    /// ([`Ctx::collected_classes`]).
+    collected: bool,
+    /// Of the first `placed` of `adts`, the classes below each class, directly or not, in
+    /// definition order ([`Ctx::subclasses_of`]).
+    below: FxHashMap<DefId, Vec<DefId>>,
+    placed: usize,
 }
 
 /// The classes below a class, deepest first, each with the method its vtable calls at a slot
@@ -110,7 +119,7 @@ impl Ctx<'_> {
     /// gives the same list: no def can be made while the context is borrowed to read it.
     pub(crate) fn adt_defs(&self) -> std::cell::Ref<'_, Vec<DefId>> {
         if let Ok(mut memo) = self.adt_defs.try_borrow_mut() {
-            let AdtDefs { scanned, adts } = &mut *memo;
+            let AdtDefs { scanned, adts, .. } = &mut *memo;
             // By units, std's as its unit's summary lists them: reading a definition decodes it.
             let places = match self.units_stage {
                 crate::units::Stage::App => Some(&self.unit_sums.places),
@@ -128,6 +137,55 @@ impl Ctx<'_> {
             *scanned = self.info.len();
         }
         std::cell::Ref::map(self.adt_defs.borrow(), |m| &m.adts)
+    }
+
+    /// The classes of the program's modules, or of those added to it, are collected (`done`), or
+    /// about to be: until then a class's base may not be known.
+    pub(crate) fn collected_classes(&mut self, done: bool) {
+        let memo = self.adt_defs.get_mut();
+        memo.collected = done;
+        memo.below.clear();
+        memo.placed = 0;
+    }
+
+    /// The classes that extend class `d`, directly or not, in definition order: one walk over the
+    /// classes for all that ask, where each question went through every class of the program.
+    pub(crate) fn subclasses_of(&self, d: DefId) -> Vec<DefId> {
+        drop(self.adt_defs());
+        let base = |c: DefId| {
+            let base = self.adt(c).and_then(|a| a.base)?;
+            self.class_of(base).map(|(b, _)| b)
+        };
+        // Not while modules are collected, nor while a list of the object types is read.
+        if let Some(mut memo) = (self.adt_defs.try_borrow_mut().ok()).filter(|m| m.collected) {
+            let AdtDefs {
+                adts,
+                below,
+                placed,
+                ..
+            } = &mut *memo;
+            crate::check_work::add_class_steps(adts.len() - *placed);
+            for &s in &adts[*placed..] {
+                let class = self.adt(s).is_some_and(|a| a.kind == AdtKind::Class);
+                let mut cur = class.then(|| base(s)).flatten();
+                for _ in 0..64 {
+                    let Some(b) = cur else { break };
+                    below.entry(b).or_default().push(s);
+                    cur = base(b);
+                }
+            }
+            *placed = adts.len();
+            return below.get(&d).cloned().unwrap_or_default();
+        }
+        let adts = self.adt_defs();
+        crate::check_work::add_class_steps(adts.len());
+        (adts.iter().copied())
+            .filter(|&s| {
+                s != d
+                    && self.adt(s).is_some_and(|a| a.kind == AdtKind::Class)
+                    && self.class_extends(s, d)
+            })
+            .collect()
     }
 
     /// Is `t` a class instance type? Returns (class def, type args).
