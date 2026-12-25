@@ -44,7 +44,7 @@ impl Propagation {
             || std_node(cx, g, n)
             || !is_std(cx, call.owner)
             || !types::mentions_param(cx, g.tys[a])
-            || !self.passed.insert((a, n))
+            || !self.passed.insert((a, n, w.error))
         {
             return;
         }
