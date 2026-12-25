@@ -54,12 +54,12 @@ impl Cx<'_> {
 
     /// The word of [`SLOT_LENGTHS`]: bit `n % 64` is set where an accessor of `ty`, or of a class
     /// held as `ty`, has a name of `n` bytes.
-    pub(super) fn accessor_lengths(&self, ty: TyId) -> u64 {
+    pub(super) fn accessor_lengths(&mut self, ty: TyId) -> u64 {
         let &TyKind::Adt(d, _) = self.raw_kind(ty) else {
             return 0;
         };
         let mut classes = vec![d];
-        if self.is_class(ty) {
+        if self.is_class(ty) && self.has_subclasses(d) {
             let all = (0..self.hir.all_defs().len() as u32).map(DefId);
             classes.extend(all.filter(|&s| self.extends(s, d)));
         }

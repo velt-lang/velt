@@ -9,7 +9,7 @@
 //! literal itself runs the first, as before.
 //!
 //! A member whose body doesn't check with `this` an `any` is stored once: for another object it
-//! is a `TypeError`.
+//! is a `TypeError`. So is a member of a literal that such a second function makes.
 
 use velt_syntax::ast;
 
@@ -54,7 +54,10 @@ impl FnCx<'_, '_> {
         w: Written<'_>,
         stored: TyId,
     ) -> Option<(String, hir::Expr)> {
-        if self.cx.scopes[self.module].is_std || !self.passes_receivers() {
+        // Not in a try, whose answer is a type, nor in such a copy of a member around the literal:
+        // each level of nested literals would be checked twice as often as the one around it.
+        let skip = self.receiver_copy || self.cx.rec.keeping_tries > 0;
+        if skip || self.cx.scopes[self.module].is_std || !self.passes_receivers() {
             return None;
         }
         let (start, e) = match w {
@@ -89,7 +92,9 @@ impl FnCx<'_, '_> {
         let frames = self.trial_frames();
         let temps = self.call_temps.len();
         let saved = self.method_this.replace((e.span, any));
+        self.receiver_copy = true;
         let h = self.expr(e, Some(exp), Want::Move);
+        self.receiver_copy = false;
         self.method_this = saved;
         if mark.own_failed(self.cx) || self.cx.ty.has_error(h.ty) {
             mark.rollback_keeping_bodies(self.cx);

@@ -22,7 +22,10 @@ export function accessorOf(target: any, key: any, setter: bool): any {
   return anyAccessor(target, plainKey(key), setter);
 }
 
-/** Is the property `key` of `target` a getter or a setter? */
+/**
+ * Is the property `key` of `target` a getter or a setter? Its class's too, which JavaScript doesn't
+ * look at where `Reflect.set` writes a receiver's own property (it defines one on the object).
+ */
 export function accessorOn(target: any, key: any): boolean {
   return (
     (mayHaveAccessor(target, key, false) && accessorOf(target, share(key), false) !== undefined) ||
