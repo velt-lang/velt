@@ -103,7 +103,8 @@ impl FnLower<'_, '_> {
     /// program that only calls the function makes no `new` a collection could run at. The callee's
     /// own first statement might be one, so the same holds here as there.
     pub(in crate::lower) fn cycle_safepoint_copying(&mut self) {
-        if self.dead() || !self.cx.collects_cycles() || !self.has_cycle_roots() || self.in_std() {
+        // (Std's own code first: it is the same in a program that collects.)
+        if self.dead() || self.in_std() || !self.cx.collects_cycles() || !self.has_cycle_roots() {
             return;
         }
         hooks::cycle_safepoint(self, Construct::Cycles).emit(self);
