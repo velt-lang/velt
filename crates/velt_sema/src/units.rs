@@ -290,6 +290,7 @@ pub(crate) fn check_definitions(cx: &mut Ctx) {
         crate::body::check_added(cx, from);
         glue::check(cx, from.defs);
         crate::body::finish_bodies(cx, from.defs);
+        crate::field_inference::converted_partials(cx);
     });
     cx.unit_sums.declared_now = false;
     if cx.units_stage == Stage::Both {

@@ -54,6 +54,20 @@ pub(super) fn build_impls(
     pending
 }
 
+/// The implementation of `b` for class or struct `d`, made after those of its `implements`
+/// (`crate::synth_ifaces` `partial.rs`).
+pub(crate) fn impl_of(cx: &mut Ctx, d: DefId, b: &Bound) -> Option<u32> {
+    let (mut getters, mut pending) = (Getters::default(), vec![]);
+    let (imp, setters) = check_impl(cx, d, b, (&mut getters, &mut pending))?;
+    cx.impls.push(imp);
+    let index = cx.impls.len() as u32 - 1;
+    if let Some(setters) = setters {
+        cx.note_setters(index, setters);
+    }
+    super::covariant::finish(cx, pending);
+    Some(index)
+}
+
 /// A class overriding a generic method of an interface that a base class implements gets an
 /// implementation of its own: a call through a type-parameter bound (`s.area<U>(…)` with
 /// `S extends Sh`) runs the method of the receiver's nearest implementation, statically, so

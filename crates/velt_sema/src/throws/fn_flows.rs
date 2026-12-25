@@ -190,6 +190,18 @@ impl Ctx<'_> {
         }
     }
 
+    /// The site of the function type `t` made at `at` itself (a method's type in a `Partial`,
+    /// `crate::utility_partial`), else where the declaration named there writes it.
+    pub(crate) fn made_site(&self, at: Span, t: TyId) -> Option<Span> {
+        let core = self.site_core(t);
+        let made = (self.fn_sites.by_file.get(&at.file).into_iter().flatten())
+            .any(|&i| self.fn_sites.sites[i] == (at, core));
+        match made {
+            true => Some(at),
+            false => self.decl_site(at, t),
+        }
+    }
+
     /// The site a value of type `to` being stored is stored into, if it is known.
     pub(crate) fn target_site(&self, to: TyId) -> Option<Span> {
         let s = self.fn_sites.target?;

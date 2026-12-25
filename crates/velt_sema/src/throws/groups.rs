@@ -305,10 +305,12 @@ fn link_interfaces(cx: &mut Ctx, uf: &mut UnionFind, bounds: &mut Vec<(Node, Gro
         let (wf, hf) = (w.fields.len(), h.fields.len());
         for (j, f) in w.fields.iter().enumerate() {
             let method = |n: &str| h.methods.iter().position(|m| m.name == n);
+            let getter = |n: &str| h.methods.iter().position(|m| m.is_getter && m.name == n);
             // A getter (and setter) method fills a field's slots too (`upcast_impl`).
             let (get, set) = match h.fields.iter().position(|x| x.name == f.name) {
                 Some(s) => (Some(hn + s), Some(hn + hf + s)),
-                None => (method(&f.name), method(&format!("set {}", f.name))),
+                // (A method a `Partial` reads as a function is no member of its getter's group.)
+                None => (getter(&f.name), method(&format!("set {}", f.name))),
             };
             for (wat, hat) in [(wn + j, get), (wn + wf + j, set)] {
                 if let Some(hat) = hat {

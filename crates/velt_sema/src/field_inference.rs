@@ -15,7 +15,7 @@
 
 use std::rc::Rc;
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
@@ -67,6 +67,9 @@ enum Kept {
 #[derive(Clone, Default)]
 pub(crate) struct Found {
     types: Rc<FxHashMap<Span, Kept>>,
+    /// The interfaces (by their span) whose values the program converts to their `Partial`,
+    /// which is an interface then (`crate::synth_ifaces::partial`).
+    partials: Rc<FxHashSet<Span>>,
 }
 
 // std's unit is saved without: its classes have no such field.
@@ -107,6 +110,8 @@ pub(crate) struct FieldInference<'m> {
     next: Option<Found>,
     /// What the initializers no type was found for reported ([`report_errors`]).
     errors: Vec<Diagnostic>,
+    /// The conversions to a `Partial` this check refused: the interface's span, the value's.
+    partials: Vec<(Span, Span)>,
 }
 
 /// Is `f` written without a type its initializer states? The parser gives such a field an empty
@@ -160,6 +165,43 @@ pub(crate) fn starts_over(cx: &Ctx) -> bool {
     cx.field_inference.next.is_some()
 }
 
+/// Does the program convert values of the interface at `iface` to its `Partial`, as a check before
+/// found?
+pub(crate) fn partial_converted(cx: &Ctx, iface: Span) -> bool {
+    cx.field_inference.found.partials.contains(&iface)
+}
+
+/// A value of the interface at `iface` is converted to its `Partial` at `at`, an error unless the
+/// check starts over ([`converted_partials`]).
+pub(crate) fn note_partial(cx: &mut Ctx, iface: Span, at: Span) {
+    cx.field_inference.partials.push((iface, at));
+}
+
+/// Once the bodies are checked: the check starts over with the interfaces whose conversions to
+/// their `Partial` were refused, the errors of checks that were rolled back left out.
+pub(crate) fn converted_partials(cx: &mut Ctx) {
+    let noted = std::mem::take(&mut cx.field_inference.partials);
+    if noted.is_empty() || starts_over(cx) {
+        return;
+    }
+    let mut partials = (*cx.field_inference.found.partials).clone();
+    let had = partials.len();
+    let errors: FxHashSet<Span> = (cx.diags.iter().filter(|d| d.is_error()))
+        .flat_map(|d| d.labels.iter().map(|l| l.span))
+        .collect();
+    partials.extend(
+        (noted.iter())
+            .filter(|(_, at)| errors.contains(at))
+            .map(|(i, _)| *i),
+    );
+    if partials.len() > had {
+        cx.field_inference.next = Some(Found {
+            types: cx.field_inference.found.types.clone(),
+            partials: Rc::new(partials),
+        });
+    }
+}
+
 /// The type of field `f` of `class`, declared in `module`, from its initializer ([`unstated`],
 /// [`lacks_args`]): what the checks before found, else the error type until [`infer`].
 pub(crate) fn field_type<'m>(
@@ -205,6 +247,7 @@ pub(crate) fn infer(cx: &mut Ctx) {
     if types.len() > had {
         cx.field_inference.next = Some(Found {
             types: Rc::new(types),
+            partials: cx.field_inference.found.partials.clone(),
         });
         return;
     }

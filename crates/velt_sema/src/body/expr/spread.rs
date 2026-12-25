@@ -280,6 +280,7 @@ impl FnCx<'_, '_> {
         let hint = hint.or_else(|| self.cond_spread_hint(e));
         let h = self.expr(e, hint, Want::Borrow);
         let h = self.held_to_first(h);
+        let h = self.partial_own(h);
         if !record_ok && self.record_args(h.ty).is_some() {
             let tn = self.cx.display(h.ty);
             self.cx.error(

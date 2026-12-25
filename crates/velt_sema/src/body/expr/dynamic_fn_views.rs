@@ -206,6 +206,7 @@ pub(crate) fn make_dynamic_impls(cx: &mut Ctx) {
     make_fn_views(cx);
     super::iface_adapt_dynamic::make_dynamic_iface_adapters(cx);
     crate::object_ifaces::make_dynamic_object_impls(cx);
+    cx.make_partial_impls();
     make_fn_views(cx);
     // Before the passes that see every body (`lazy_std::finish_live`).
     if std::mem::take(&mut cx.fn_views.generators) {
