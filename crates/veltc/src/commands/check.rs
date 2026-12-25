@@ -18,7 +18,8 @@ use velt_common::{Diagnostic, Severity, SourceMap, Span};
 /// Directories of a package whose modules `velt check` checks (recursively). Other directories
 /// (`examples/`, `bench/`, scripts at the package root) hold standalone programs with their own
 /// `main`, checked one at a time with `velt check <file>`.
-const PACKAGE_DIRS: [&str; 2] = ["src", "tests"];
+const PACKAGE_DIRS: [&str; 2] = ["src", TESTS_DIR];
+const TESTS_DIR: &str = "tests";
 
 /// `velt check`: exit 0 when there are no errors, 1 when there are, 101 on an internal error.
 /// A lint finding at the error level (a ts-compat error, a `perf/…` rule at `deny`) is an error
@@ -28,6 +29,7 @@ pub fn check_command(args: &CheckArgs) -> ExitCode {
         return fix_command(args, mode);
     }
     let mut sess = Session::new();
+    sess.verbose = args.verbose;
     let (result, lint) = check_and_lint(&mut sess, args, false);
     report_and_exit(&sess, args, result, &lint, None)
 }
@@ -186,13 +188,20 @@ fn report_fixed(fixed: &lint::Fixed) {
     }
 }
 
-/// Check the current package for `target`, as `velt check --target <target>` does, into `sess`.
+/// Check the current package for `target`, as `velt check --target <target>` does, into `sess`, but
+/// not its `tests/`: they aren't published, and some hold programs that are meant not to compile.
 pub(super) fn check_package_for(sess: &mut Session, target: &str) -> Result<(), BuildError> {
     let args = CheckArgs {
         target: Some(target.to_string()),
         ..Default::default()
     };
-    check_input_or_package(sess, &args)
+    let tests = Project::current_root()
+        .map_err(BuildError::Failed)?
+        .join(TESTS_DIR);
+    let (opts, mut scope, mut same_path) = resolve(&args)?;
+    scope.extra_roots.retain(|f| !f.starts_with(&tests));
+    same_path.retain(|group| !group[0].starts_with(&tests));
+    check_scope(sess, &opts, &scope, &same_path)
 }
 
 /// std as a build for `target` loads it, with std's own C declarations checked against the C
@@ -211,11 +220,18 @@ pub(super) fn check_std_headers_for(sess: &mut Session, target: &str) -> Result<
 
 /// `velt check [<file>]`: the file and its imports, or the current package.
 fn check_input_or_package(sess: &mut Session, args: &CheckArgs) -> Result<(), BuildError> {
-    resolve(args).and_then(|(opts, scope, same_path)| {
-        let checked = driver::check_with(sess, &opts, &scope);
-        report_same_path(sess, &same_path, &opts.input);
-        with_same_path(checked, &same_path)
-    })
+    resolve(args).and_then(|(opts, scope, same_path)| check_scope(sess, &opts, &scope, &same_path))
+}
+
+fn check_scope(
+    sess: &mut Session,
+    opts: &driver::BuildOptions,
+    scope: &CheckScope,
+    same_path: &[Vec<PathBuf>],
+) -> Result<(), BuildError> {
+    let checked = driver::check_with(sess, opts, scope);
+    report_same_path(sess, same_path, &opts.input);
+    with_same_path(checked, same_path)
 }
 
 /// The lint findings on stderr, after the check's diagnostics.

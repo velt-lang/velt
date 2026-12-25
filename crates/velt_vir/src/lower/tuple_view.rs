@@ -279,6 +279,8 @@ impl FnLower<'_, '_> {
         let site = (self.cast_fail.site).replace((self.scopes.len() - 1, None, None));
         let held = (self.cast_fail.drop).take_if(|(q, _)| q == p);
         let class = self.tuple_view_class();
+        // Converted as a cast's: what a write keeps is noted after (any_kept.rs), read again then.
+        let members = std::mem::take(&mut self.keeps_members);
         let mut owed = vec![self.owe_drop(Place::local(r), class)];
         let mut parts = vec![self.proxy_tag(v.clone())];
         for (i, e) in self.tuple_elems(ty).into_iter().enumerate() {
@@ -288,6 +290,7 @@ impl FnLower<'_, '_> {
                 parts.push(self.owe_value(x, e, &mut owed));
             }
         }
+        self.keeps_members = members;
         for key in owed {
             self.take_run(key);
         }
