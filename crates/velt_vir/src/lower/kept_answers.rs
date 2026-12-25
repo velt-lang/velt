@@ -50,7 +50,7 @@
 //! it would change), the module state's slots (declarations), and `main`'s
 //! own signature (warm sema compares interfaces), and the statics table it registers
 //! (`statics_used`). The other code built once per program is
-//! built again by every splice: the module initializers (`Work::ModuleInit`), the function
+//! built again by every splice: the function
 //! tables and the function releasing the static atomics. (Removing the last start keeps a root
 //! task whose scheduler has nothing to run: the same output.)
 //!
