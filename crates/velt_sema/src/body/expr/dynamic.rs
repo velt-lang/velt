@@ -601,7 +601,9 @@ impl FnCx<'_, '_> {
         self.note_fn_views(exp, span);
         self.cx.note_dyn_object_target(exp);
         let h = self.share_if_place(h);
-        self.any_to_kept(h, exp, span)
+        let h = self.any_to_kept(h, exp, span);
+        self.note_list_view(&h);
+        h
     }
 
     /// `AnyTo` the type `t` of the owned `h`: where a number is kept or stops (`Frame::keep_ints`)

@@ -46,6 +46,7 @@ mod lit_members;
 mod literal_canon;
 mod never_call;
 mod never_write;
+mod range_faults;
 mod raw_memory;
 mod readonly_array_cast;
 pub(crate) mod readonly_nested;
@@ -80,6 +81,7 @@ mod closure_finish;
 mod closure_members;
 mod closure_sig;
 mod coerce;
+mod coerce_fns;
 mod coerce_generic;
 mod coerce_mismatch;
 mod coerce_vars;
@@ -412,6 +414,7 @@ mod union_view;
 mod union_write;
 mod unique_symbol_eq;
 mod unset_tests;
+mod viewed_elements;
 pub(crate) mod virtual_defaults;
 mod void_results;
 mod widen_fresh;
@@ -644,6 +647,9 @@ impl FnCx<'_, '_> {
             {
                 self.undefined_or(&args[0], &args[1], exp, span)
             }
+            A::Call { callee, args, .. } if matches!(&callee.kind, A::Ident(i) if i.name == super::REST_SYMBOLS) => {
+                self.rest_symbols((&args[0], &args[1]), &args[2..], span)
+            }
             // `Object.assign` onto a variable or field path gives that place itself, used as
             // the consumer wants it (`const r = Object.assign(t, s)` names `t`'s object).
             A::Call {
@@ -727,7 +733,11 @@ impl FnCx<'_, '_> {
                 more,
                 optional,
             } => match more.is_empty() {
-                true => self.index_expr(object, index, *optional, exp, want, span),
+                true => {
+                    let h = self.index_expr(object, index, *optional, exp, want, span);
+                    self.note_keyed_read(object, index, &h);
+                    h
+                }
                 false => self.multi_index_expr(object, index, more, *optional, span),
             },
             A::Arrow { .. } => self.closure(e, exp, true),
