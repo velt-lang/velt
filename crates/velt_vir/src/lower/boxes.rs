@@ -67,10 +67,19 @@ impl FnLower<'_, '_> {
         let weak = self.cx.weak_capable(t);
         self.release_of(p, t, weak, |lw| {
             inner(lw, &value);
-            lw.counted_free(q, payload);
+            lw.box_free(q, payload, t);
         });
         self.goto(done);
         self.switch_to(done);
+    }
+
+    /// Frees the box `p` of type `t`, its value dropped: out of its owner's tracked set first, when it
+    /// joined one.
+    pub(super) fn box_free(&mut self, p: Operand, payload: Ty, t: TyId) {
+        if self.cx.tracked_class(t) {
+            self.untrack(p.clone(), false);
+        }
+        self.counted_free(p, payload);
     }
 
     /// Deep copy of a boxed value at `src` into `dst`: a new box whose inline value is copied

@@ -67,6 +67,9 @@ pub(in crate::lower) struct CycleCapable {
     pub(in crate::lower) roots: FxHashSet<DefId>,
     /// Those of `roots` on a cycle the collector can walk (cycles_walked.rs): the ones it tracks.
     pub(in crate::lower) walked: FxHashSet<DefId>,
+    /// Those of `tys` on such a cycle that are object types: their boxes are tracked as objects of
+    /// a class are (`Cx::cycle_box`).
+    pub(in crate::lower) walked_boxes: FxHashSet<TyId>,
     /// What an `any` or `unknown` holds is on such a cycle: the trace glue looks into dynamic values
     /// (`Cx::traces_any`), and every `any` table says how (weak_object.rs).
     pub(in crate::lower) any_walked: bool,
@@ -99,7 +102,10 @@ pub(in crate::lower) struct ClosedCycles(pub(in crate::lower) Option<CycleCapabl
 
 impl PartialEq for ClosedCycles {
     fn eq(&self, other: &Self) -> bool {
-        let read = |c: &Self| c.0.as_ref().map(|c| (c.walked.clone(), c.any_walked));
+        let read = |c: &Self| {
+            c.0.as_ref()
+                .map(|c| (c.walked.clone(), c.walked_boxes.clone(), c.any_walked))
+        };
         read(self) == read(other)
     }
 }
@@ -176,6 +182,12 @@ impl Cx<'_> {
                 let root = self.class_root(d);
                 crate::lower::record::answer("cycle_class", root, || {
                     (self.boxing.cycles.0.as_ref()).is_some_and(|c| c.walked.contains(&root))
+                })
+            }
+            TyKind::Adt(..) if self.boxed(ty) => {
+                let t = self.ph_rep(ty);
+                crate::lower::record::answer("cycle_box", t, || {
+                    (self.boxing.cycles.0.as_ref()).is_some_and(|c| c.walked_boxes.contains(&t))
                 })
             }
             _ => false,
@@ -270,7 +282,7 @@ impl Cx<'_> {
                 Node::Dynamics => out.dynamics = true,
             }
         }
-        (out.walked, out.any_walked) = self.walked_roots(&g, &out.roots);
+        (out.walked, out.walked_boxes, out.any_walked) = self.walked_roots(&g, &out.roots);
         self.unreduced.truncate(mark);
         let disposed = self.disposed_parts(&g, &out.walked, &edges);
         (out, witnesses, disposed)

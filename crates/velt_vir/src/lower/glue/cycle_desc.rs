@@ -49,6 +49,12 @@ impl FnLower<'_, '_> {
     /// out of a field's drop during a collection is step E's (cycles.md).
     fn cycle_fields_body(&mut self, obj: vir::Local, ty: TyId) {
         let p = Place::local(obj);
+        if !self.cx.is_class(ty) {
+            let payload = self.cx.payload_ty(ty);
+            let at = self.operand_place(Operand::Copy(p), vir::Ty::Ptr);
+            self.drop_inline(&proj(&at, Proj::Deref(payload)), ty);
+            return self.terminate(Terminator::Return(unit()));
+        }
         self.leave_views(Operand::Copy(p.clone()), ty);
         let tys = self.cx.adt_field_tys(ty);
         for (i, t) in tys.into_iter().enumerate() {
@@ -128,7 +134,7 @@ impl FnLower<'_, '_> {
         if self.dead() {
             return;
         }
-        if !self.cx.collects_cycles() || self.cycle_roots().is_empty() {
+        if !self.cx.collects_cycles() || !self.has_cycle_roots() {
             return;
         }
         let roots = self.cycle_roots();
@@ -151,13 +157,21 @@ impl FnLower<'_, '_> {
 
     fn has_cycle_roots(&self) -> bool {
         record::answer("has_cycle_roots", (), || {
-            (self.cx.boxing.cycles.0.as_ref()).is_some_and(|c| !c.walked.is_empty())
+            (self.cx.boxing.cycles.0.as_ref())
+                .is_some_and(|c| !c.walked.is_empty() || !c.walked_boxes.is_empty())
         })
     }
 
     /// `Glue::CycleFree`: the block of `ObjDrop`, its fields gone.
     fn cycle_free_body(&mut self, obj: vir::Local, ty: TyId) {
-        self.object_free(Operand::Copy(Place::local(obj)), ty);
+        let p = Operand::Copy(Place::local(obj));
+        match self.cx.is_class(ty) {
+            true => self.object_free(p, ty),
+            false => {
+                let payload = self.cx.payload_ty(ty);
+                self.box_free(p, payload, ty);
+            }
+        }
         self.terminate(Terminator::Return(unit()));
     }
 }

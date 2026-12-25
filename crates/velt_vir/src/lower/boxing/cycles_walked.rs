@@ -23,11 +23,11 @@ impl Cx<'_> {
         &mut self,
         g: &Graph,
         roots: &FxHashSet<DefId>,
-    ) -> (FxHashSet<DefId>, bool) {
+    ) -> (FxHashSet<DefId>, FxHashSet<TyId>, bool) {
         let mut starts: Vec<TyId> = vec![];
         for n in &g.nodes {
             if let Node::Ty(t) = *n {
-                if self.counted(t) && self.root_in(t, roots).is_some() {
+                if self.counted(t) && (self.root_in(t, roots).is_some() || self.trackable_box(t)) {
                     starts.push(t);
                 }
             }
@@ -50,15 +50,32 @@ impl Cx<'_> {
         let starts: Vec<usize> = (0..nodes.len()).collect();
         let (comps, _) = cyclic_components(&starts, &mut |v| std::mem::take(&mut edges[v]));
         let mut walked = FxHashSet::default();
-        let mut any = false;
+        let (mut boxes, mut any) = (FxHashSet::default(), false);
         for i in comps.into_iter().flatten() {
             match nodes[i] {
+                RefNode::Ty(t) if self.trackable_box(t) => _ = boxes.insert(self.ph_rep(t)),
                 RefNode::Ty(t) if self.counted(t) => walked.extend(self.root_in(t, roots)),
                 RefNode::Ty(_) => {}
                 RefNode::Held => any = true,
             }
         }
-        (walked, any)
+        (walked, boxes, any)
+    }
+
+    /// Can the boxes of the object type `t` be tracked: no view, whose object is another, nor the
+    /// block behind a shaped record, nor one with a dispose, which the last release runs with the drop
+    /// of the fields?
+    fn trackable_box(&mut self, t: TyId) -> bool {
+        let TyKind::Adt(d, _) = self.kind(t) else {
+            return false;
+        };
+        matches!(self.hir.def(d), Def::Adt(a) if a.kind != AdtKind::Class)
+            && self.boxed(t)
+            && !self.tuple_view(t)
+            && !self.record_view(t)
+            && !self.is_record_shaped(t)
+            && !self.weak_capable(t)
+            && self.dispose_of(d).is_none()
     }
 
     /// Does a collection trace the objects of the counted type `t`: no class of a hierarchy it leaves

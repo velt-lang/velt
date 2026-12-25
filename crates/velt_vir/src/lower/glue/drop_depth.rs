@@ -304,7 +304,7 @@ impl FnLower<'_, '_> {
                 |lw| lw.queue_drop(boxed, glue),
                 |lw| {
                     lw.drop_inline(&value, ty);
-                    lw.counted_free(q, payload);
+                    lw.box_free(q, payload, ty);
                 },
             );
         });
