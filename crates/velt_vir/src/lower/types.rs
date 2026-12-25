@@ -301,14 +301,15 @@ impl<'h> Cx<'h> {
     }
 
     /// `look`, which only asks: for a whole table of the program, not for code. A type it can't
-    /// reduce is no error (`Cx::unreduced`), and [`Self::canon`] forgets what it made of it, so
-    /// that code which has the type gets its error.
+    /// reduce is no error (`Cx::unreduced`), and [`Self::canon`] forgets what it made of it and the
+    /// shapes with it, so that code which has the type gets its error, and no other code does.
     pub(super) fn asking<T>(&mut self, look: impl FnOnce(&mut Self) -> T) -> T {
-        let (mark, known) = (self.unreduced.len(), self.anon.memo.clone());
+        let (mark, known) = (self.unreduced.len(), self.anon.without_ops());
         let out = look(self);
         if self.unreduced.len() > mark {
             self.unreduced.truncate(mark);
-            self.anon.memo = known;
+            let ops = self.anon.ops.take();
+            self.anon = AnonShapes { ops, ..known };
         }
         out
     }
@@ -646,6 +647,20 @@ pub(super) struct AnonShapes {
     pub(super) recursive_shapes: FxHashMap<Vec<ShapeField>, TyId>,
     /// `hir::Program::type_ops` by canonical arguments (`Cx::reduce_op`), built on first miss.
     ops: Option<FxHashMap<TyId, TyId>>,
+}
+
+impl AnonShapes {
+    /// A copy, but of `ops`: sema's types, which no question changes.
+    fn without_ops(&self) -> AnonShapes {
+        AnonShapes {
+            memo: self.memo.clone(),
+            reps: self.reps.clone(),
+            union_reps: self.union_reps.clone(),
+            recursive: self.recursive.clone(),
+            recursive_shapes: self.recursive_shapes.clone(),
+            ops: None,
+        }
+    }
 }
 
 /// The name of a union view's variant (velt_sema `union_views.rs`).
