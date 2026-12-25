@@ -49,6 +49,7 @@
 
 mod any_array_drop;
 mod clone;
+pub(in crate::lower) mod closure_left;
 mod cycle_desc;
 mod demand;
 mod dispose_keeps;

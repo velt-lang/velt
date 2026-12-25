@@ -1,0 +1,40 @@
+// An async closure that changes what it captured and does reach a task: as a function returning
+// `unknown`, out of a wide union, and in what a promise held as a dynamic value resolves with.
+type Attr = string | number | null | ((e: number) => unknown);
+
+async function run(f: (n: number) => unknown): Promise<string> {
+  return String(f(1));
+}
+
+async function take(x: any): Promise<string> {
+  return typeof x;
+}
+
+async function main(): Promise<void> {
+  let a = 0;
+  const f: (e: number) => unknown = async () => {
+    a += 1;
+  };
+  console.log(await spawn(run(f)));
+
+  let b = 0;
+  const attr: Attr = async () => {
+    b += 1;
+  };
+  if (typeof attr === "function") {
+    console.log(await spawn(run(attr)));
+  }
+
+  let c = 0;
+  const made = async (): Promise<() => Promise<void>> => {
+    const inner = async (): Promise<void> => {
+      c += 1;
+    };
+    return inner;
+  };
+  const held: unknown = made();
+  console.log(await spawn(take(held)));
+  console.log(a, b, c);
+}
+
+await main();

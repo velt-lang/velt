@@ -36,7 +36,6 @@ impl Propagation {
         }
         changed |= self.cross_any_stores(cx, g);
         self.dynamic.extend(dynamic.holders);
-        self.thrown.extend(dynamic.thrown);
         let sent = std::mem::take(&mut self.sent);
         let reads = std::mem::take(&mut self.reads);
         if dynamic.containers.is_empty() && sent.is_empty() && reads.is_empty() {
@@ -149,7 +148,7 @@ impl Propagation {
     /// What the program made dynamic crosses for the reasons in `dynamic` since the last call
     /// (`done`: how many of them and of `thrown` it saw), and for those in `thrown` what it threw.
     /// False when there are none.
-    pub(super) fn cross_made(&mut self, cx: &Ctx, g: &Graph, done: &mut (usize, usize)) -> bool {
+    pub(super) fn cross_made(&mut self, cx: &Ctx, g: &Graph, done: &mut usize) -> bool {
         // The first reason of the batch, or one that ranks before it: a node keeps the first
         // reason it gets, so one is enough.
         let best = |ws: &[Why]| {
@@ -157,19 +156,16 @@ impl Propagation {
             rest.reduce(|best, w| if w.before(&best, cx) { w } else { best })
         };
         let mut more = false;
-        let dynamic = self.dynamic[done.0..].to_vec();
-        let threw = self.thrown[done.1..].to_vec();
-        *done = (self.dynamic.len(), self.thrown.len());
+        let dynamic = self.dynamic[*done..].to_vec();
+        *done = self.dynamic.len();
         // Whole, then what crosses as an error alone.
         for error in [false, true] {
             let of = |ws: &[Why]| -> Vec<Why> {
                 ws.iter().filter(|w| w.error == error).copied().collect()
             };
             let any = best(&of(&dynamic));
-            let thrown = best(&of(&threw));
             for d in &g.dynamic {
-                let why = any.or(thrown.filter(|_| d.ty.is_none()));
-                let (n, Some(why)) = (d.node, why) else {
+                let (n, Some(why)) = (d.node, any) else {
                     continue;
                 };
                 if self.may_add(n, Some(why)) {
@@ -182,12 +178,12 @@ impl Propagation {
                 }
             }
             // What a promise is rejected with by hand (`reject(f)`) is caught as a thrown value is.
-            if let Some(w) = any.or(thrown) {
+            if let Some(w) = any {
                 for s in g.settles.iter().filter(|s| s.rejects) {
                     self.flow(cx, g, s.node, None, w, false);
                 }
             }
-            more |= any.is_some() || thrown.is_some();
+            more |= any.is_some();
         }
         more
     }
@@ -204,16 +200,15 @@ impl Propagation {
         let untraced = untraced_value(cx, g, n)
             || g.std_given.contains(&n)
             || g.std_fed.binary_search(&n).is_ok();
-        if (untraced || g.opaque[n]) && types::throws_dynamic(cx, ty) {
-            self.thrown.push(w);
-        }
         if !untraced || !types::dynamic_root(cx, ty) {
             return;
         }
-        // A `catch` variable, or what is thrown on: a value the program threw.
+        // A `catch` variable, or what is thrown on: a value the program threw, which the run time
+        // reports (module docs of `super`).
         if g.caught.contains(&n) || matches!(w.made_dyn, Some((_, None))) {
-            self.thrown.push(w);
-        } else if matches!(g.nodes[n], Node::Local(..)) && followed(cx, ty) {
+            return;
+        }
+        if matches!(g.nodes[n], Node::Local(..)) && followed(cx, ty) {
             self.sent.push((n, given_by_std(g, n, w)));
         } else {
             self.dynamic.push(given_by_std(g, n, w));
