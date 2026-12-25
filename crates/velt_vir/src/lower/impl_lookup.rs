@@ -66,8 +66,8 @@ impl super::Cx<'_> {
                             || imp.generics == 0 && self.canon(h) == iargs[k]
                     })
                 };
-                if !self.hir.extension_impls().contains_key(&i)
-                    && used.iter().all(|&k| fits(k, &mut binds))
+                if used.iter().all(|&k| fits(k, &mut binds))
+                    && !self.hir.extension_impls().contains_key(&i)
                 {
                     return Some(i);
                 }
