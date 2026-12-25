@@ -51,7 +51,12 @@ impl UnitKnown {
             ..UnitKnown::default()
         };
         let mut ids = rustc_hash::FxHashMap::default();
-        for (def, r) in found.iter().filter(|(_, r)| r.flags & SKIPS_BEYOND != 0) {
+        // A generated function stays: the demand for its instances is of those the program's walk
+        // reaches (`Ctx::generated_fns`), and its generator reports the types it can't handle.
+        let skips = |(d, r): &&(DefId, Record)| {
+            r.flags & SKIPS_BEYOND != 0 && cx.generator_of(*d).is_none()
+        };
+        for (def, r) in found.iter().filter(skips) {
             let classes = *ids.entry(r.classes).or_insert_with(|| {
                 out.classes.push(set(r.classes));
                 out.classes.len() as u32 - 1
