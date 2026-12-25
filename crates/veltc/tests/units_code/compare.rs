@@ -225,6 +225,8 @@ impl Vir {
     /// - `f` calls directly what the whole build has inlined into it, and that function makes them.
     /// - `f` traces a proxy, which tests its target for each class whose objects have no table, and
     ///   by units more classes have one: their objects are traced through it (glue/trace_dyn.rs).
+    /// - `f` compares function values, which looks behind a wrapper only where the program makes one
+    ///   (`Boxing::fn_wrappers`): the whole build has the code for that, this program has none.
     fn excuse_calls(&self, whole: &Vir, symbol: &str, (f, w): (&Func, &Func)) -> bool {
         let missing = w.indirect - f.indirect;
         let inlined = f.direct.difference(&w.direct);
@@ -234,7 +236,11 @@ impl Vir {
             .map(|g| g.indirect)
             .sum();
         let traces = symbol.starts_with("_Gtrace_") && symbol.ends_with("proxy_3a_3aProxy");
-        there >= missing || traces && self.more_tables(whole) >= missing
+        let compares = symbol.starts_with("_Ganysame_") || symbol.starts_with("_Ganyhash_");
+        let wraps = |v: &Vir| v.fns.contains_key("_Gfn_root");
+        there >= missing
+            || traces && self.more_tables(whole) >= missing
+            || compares && missing == 1 && wraps(whole) && !wraps(self)
     }
 
     /// How many classes have a table in their objects here, and none in `whole`, whose objects have
@@ -458,6 +464,19 @@ mod tests {
         assert_eq!(faults(&of(table, 1), &of(bare, 3)), 1);
         assert_eq!(faults(&of(bare, 1), &of(bare, 2)), 1);
         assert_eq!(faults(&of(table, 1), &of(table, 2)), 1);
+    }
+
+    #[test]
+    fn functions_are_compared_as_they_are_only_where_none_is_wrapped() {
+        let same = |calls: &str| {
+            format!("fn#4 internal _Ganysame_4void(ptr) -> bool {{\n  bb0:\n{calls}}}\n")
+        };
+        let test = same("    _1 = call (_2: fn(ptr) -> bool)(_0) -> bb1\n");
+        let root = "fn#5 internal _Gfn_root(ptr) -> ptr {\n  bb0:\n    return ()\n}\n";
+        assert_eq!(faults(&same(""), &(test.clone() + root)), 0);
+        // The program makes a wrapper by units too, or the whole build none.
+        assert_eq!(faults(&(same("") + root), &(test.clone() + root)), 1);
+        assert_eq!(faults(&same(""), &test), 1);
     }
 
     #[test]
