@@ -77,7 +77,7 @@ impl FnLower<'_, '_> {
         let ga = self.addr(got.clone());
         let kp = self.place_of(kv, kt);
         let ka = self.addr(kp);
-        self.any_get_str(&data, &desc, ka, ga);
+        self.any_get_name(&data, &desc, "length", (ka, ga));
         let r = self.any_unbox(&got, from, ty);
         self.assign(out.clone(), Rvalue::Use(r));
         self.goto(done);

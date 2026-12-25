@@ -1,0 +1,63 @@
+// check: no leaks
+// Cycles through shared arrays, records and objects of which only such a block is still referred
+// to from outside: they are live, whatever the number of collections. The rest is garbage.
+// Expected output: Node's.
+type Link = { to: N; at: number };
+
+class N {
+  kids: N[] = [];
+  by: Record<string, N> = {};
+  link: Link | null = null;
+  readonly id: number;
+  readonly name: string;
+
+  constructor(id: number) {
+    this.id = id;
+    this.name = `node ${id}, a string on the heap`;
+  }
+}
+
+function ring(i: number): N {
+  const a = new N(i);
+  const b = new N(i + 1);
+  a.kids.push(b);
+  b.kids.push(a);
+  a.by["next"] = b;
+  b.by["next"] = a;
+  a.link = { to: b, at: i };
+  b.link = { to: a, at: i + 1 };
+  return a;
+}
+
+function sum(n: N): number {
+  return n.id + n.kids[0].id + n.kids[0].kids[0].id + (n.name.endsWith("heap") ? 1 : 0);
+}
+
+function main(): void {
+  const lists: N[][] = [];
+  const records: Record<string, N>[] = [];
+  const links: Link[] = [];
+  for (let i = 0; i < 20000; i++) {
+    const a = ring(i);
+    if (i % 300 === 0) {
+      lists.push(a.kids);
+    } else if (i % 300 === 100) {
+      records.push(a.by);
+    } else if (i % 300 === 200 && a.link !== null) {
+      links.push(a.link);
+    }
+  }
+  let t = 0;
+  for (const l of lists) {
+    t += sum(l[0]);
+  }
+  for (const r of records) {
+    t += sum(r["next"]);
+  }
+  for (const l of links) {
+    t += sum(l.to) + l.at;
+  }
+  console.log(lists.length, records.length, links.length, t);
+}
+
+main();

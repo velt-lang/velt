@@ -1,6 +1,6 @@
 // Disposes of cyclic garbage that give a part of it to another member: an array both then hold, and
-// a closure that captures a member. A collection does not look into either, so the objects they
-// refer to stay allocated; nothing stops the program, and no dispose runs twice. Node runs no
+// a closure that captures a member. A collection does not look into the closure, so the object it
+// captures stays allocated; nothing stops the program, and no dispose runs twice. Node runs no
 // dispose for garbage: there is no Node twin.
 let runs = 0;
 let twice = 0;

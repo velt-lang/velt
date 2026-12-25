@@ -281,7 +281,7 @@ is this algorithm over one small subgraph; the collector generalizes it to a roo
 its graph code.
 
 **Built:** the collector in std (`std/lang/hooks/cycles.velt`, `cycles_collect.velt`,
-`cycles_roots.velt`, `cycles_slots.velt`, `cycles_table.velt`, `cycles_due.velt`, `#cycles-owner`), with its tests on hand-built objects (`cycles.test.velt`,
+`cycles_blocks.velt`, `cycles_roots.velt`, `cycles_slots.velt`, `cycles_table.velt`, `cycles_due.velt`, `#cycles-owner`), with its tests on hand-built objects (`cycles.test.velt`,
 `cycles_test_objects.velt`); the task's set word (`T_CYCLES`) and its collection at the task's end
 in the executor (`sched_cycles.velt`): the executor's object is prebuilt for every program, so it
 reads no fact of the collector and never links it. It zeroes the word at a spawn, tests it when a
@@ -292,15 +292,20 @@ lock-set or freezable, whose count words carry other marks, and have no class ta
 keep their release, and a cycle of them stays allocated ("What stays allocated" below).
 
 A tracked class also has to lie on a cycle the collector can walk, one of links its trace glue reports
-between classes it traces (`boxing/cycles_walked.rs`). The type graph has more: the map behind a
-`Record<string, any>` may hold itself, but only through an `any`, where a collection stops, so
-tracking it would cost at every release and free nothing.
+between classes it traces (`boxing/cycles_walked.rs`). The type graph has more: a class whose only way
+back to itself is a closure or an interface value would cost at every release and free nothing.
+A cycle also needs an object that got a reference after it was made: a proxy's target, and the values
+an array's method was bound to, are older than the object that holds them, so those alone close none
+(`Cx::holds_older`). And a dynamic value leads to the types one is held at (`Facts::dyn_held`), not to
+those code only compares one with (`x as any[]`).
 
 Sema decides whether a program has the collector at all, before lowering knows which classes are
 counted (`lazy_std/live_counted.rs`, `Construct::Cycles`): where a live class lies on a cycle of
 classes by the types of their fields, or leads to one. Its edges are the same links, so a program
-whose classes hold one another in one direction only, or hold callbacks and `any` values, loads,
-checks and links nothing of the collector. The owner's module (`cycles_owner_sched.velt`) finds the
+whose classes hold one another in one direction only, or hold callbacks, loads,
+checks and links nothing of the collector. A dynamic value leads to every class that live code puts
+into one (`Lazy::dyn_held`), so a program has the collector too when such a class, or one it leads to,
+has a field that may hold an `any` (`counted::note_demand`). The owner's module (`cycles_owner_sched.velt`) finds the
 running task through `worker_here.velt`, which imports nothing of the executor: a program with the
 collector that runs no task loads none of the executor.
 
@@ -431,10 +436,10 @@ Node runs no finalizers at exit.
       joins the group, pinned and disposed of in turn. If a member is live now, a dispose stored or
       moved it outside the garbage (resurrection): the program panics, the way Swift traps an
       object retained during `deinit`. Not where a member of the garbage holds a block that refers
-      to objects of the set (an array two of them share now, `other.xs = this.xs` in a dispose) or
-      is of a class that `hides` references (a closure a dispose made captures a member): those
-      references count as from outside, so a live member may be garbage. The live members then
-      stay allocated, disposed of and pinned for good, and the rest is freed. So a dispose may hand
+      to objects of the set (the program may hold it too, `keep.xs = this.xs` in a dispose) or is
+      of a class that `hides` references (a closure a dispose made captures a member, and its
+      references count as from outside): the live members then stay allocated, disposed of and
+      pinned for good, and the rest is freed. So a dispose may hand
       an array of the garbage, or a closure over a member, on to a live object. A `Map` or `Set`
       that can hold members may not be handed on: it is an object of the garbage itself, and the
       program stops.
@@ -507,22 +512,40 @@ collection frees.
 **Arrays.** One alias of an array anywhere in the program (`const ks = n.kids`) makes every array of
 that type a counted block, a map's or a shaped record's own too. Trace glue that meets such an array
 reads its count: at 1 the reference that led there is the only one, and the elements are visited as
-the owner's (`Cx::traced_in_place`). An array with more references is visited itself, and as it is in
-no set, what it holds counts as referenced from outside. A program with weak references visits every
+the owner's (`Cx::traced_in_place`). An array with more references is visited itself (below). A program with weak references visits every
 counted array itself: the weak core walks the same glue and marks the blocks on the way to a key.
 
-**What stays allocated.** A collection frees a cycle whose every link is a field, an array only
-its owner refers to, a map, record, tuple or uncounted object between objects of tracked classes.
-These cycles are not freed yet (#3119 step D):
+**Blocks.** A shared array (one alias anywhere in the program, `const ks = n.kids`, makes every array
+of that element type counted), a shared record and a shared object of an object type are counted
+blocks of their own, of no class: no slot, in no set. A collection looks through them. Their trace
+glue has an entry in the program's table with the word 1 in place of a descriptor (`BLOCK`; lowering
+lists the types trace glue reports that lead to a tracked class, but no lock-set one). The first time
+the subtraction meets such a block it takes the block's count and traces what it holds; each reference
+to it found lowers that count, as an object's. A block with a count left is referenced from outside, so
+what it holds is live. The collection keeps these counts in a table by address
+(`cycles_blocks.velt`), made when it meets the first block and dropped before anything is freed: a
+collection that meets none, and a program that collects nothing, allocate nothing for it. A block is
+never freed by the collection itself: the garbage objects that hold it release it as their fields drop.
+
+**Dynamic values.** An `any`, `unknown` or `object` is its data and the `any` table of its type. Where
+a cycle a collection can walk goes through one (`CycleCapable::any_walked`, closed with the pass),
+every `any` table has one word more: the trace glue of the type whose object the data points to, 1 for
+an object that refers to nothing, 0 for a value that is no counted object (a number, a string, a boxed
+tuple or function). It is the word that says so where `object` is a weak key (lower/weak_object.rs).
+Trace glue then visits what a dynamic value holds as a field of that type; elsewhere it stops there,
+and the tables are as they were.
+
+**What stays allocated.** A collection frees a cycle whose every link is a field, an array, a map, a
+record, a tuple, a dynamic value or an object of an object type between objects of tracked classes, once one of those
+objects was released while shared. These cycles are not freed yet (#3119 step D):
 
 | Cycle through | Why |
 |---|---|
-| an array that two references lead to, or in a program with weak references, any array of a type the program shares | it is a counted block of its own, in no set: what it holds counts as referenced from outside |
-| objects of a tracked class, when only an array of the cycle was released while shared (`return a.kids` out of the function that made the cycle, and the array dropped later) | no member joined a set |
-| an object of an object type that is shared, one a conversion from `any` made that keeps the object it was made from included | as above |
-| a closure's environment (`a.f = () => a.v`) or a captured variable's cell | as above |
+| shared arrays, records or objects of object types only (`const o: Obj = { next: null }; o.next = o`), also when an object of a tracked class hangs off the cycle or holds it | they are in no set, so no collection starts from them, and one that frees their holder leaves them |
+| objects of a tracked class, when only a block of the cycle was released while shared (`return a.kids` out of the function that made the cycle, and the array dropped later) | as above: no member joined a set |
+| a closure's environment (`a.f = () => a.v`) or a captured variable's cell | it is a counted block whose trace glue is built only in a program with weak references |
 | a class with a table: one with a subclass, one implementing an interface that is used as a type, one whose dispose is also called explicitly or may keep `this` | not tracked |
-| an interface value, `any` or `unknown` | its trace glue reports nothing here |
+| an interface value, or a function in an `any` | its trace glue reports nothing here |
 | a promise | its frame is not traced |
 | a generator object (`a.g = gen(a)`) | not tracked |
 | a lock-set or freezable class, one whose objects are a weak map's keys or values, and every class such a one refers to, through others too | its count word carries other marks |

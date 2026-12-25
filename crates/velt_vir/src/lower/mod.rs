@@ -37,6 +37,7 @@ mod any_eq;
 mod any_eq_unboxed;
 mod any_errors;
 mod any_exact;
+mod any_field;
 mod any_fits;
 mod any_fn_props;
 mod any_generator;
@@ -55,12 +56,14 @@ mod any_known_source;
 mod any_length;
 mod any_literal;
 mod any_member;
+mod any_named_get;
 mod any_not_fn;
 mod any_nullish;
 mod any_number;
 mod any_object_fill;
 mod any_own;
 mod any_promise_cast;
+mod any_proto_key;
 mod any_proxy;
 mod any_ready;
 mod any_receiver;
@@ -137,6 +140,7 @@ mod cfg;
 mod checked_place;
 mod class_ids;
 mod class_order;
+mod class_statics;
 mod class_test;
 mod cleanup;
 mod closure;
@@ -696,6 +700,9 @@ struct FnLower<'c, 'h> {
     /// through `any` on its caller's behalf (`ANY_CALL_MODULES`): its calls through `any` throw
     /// what the callee throws, as velt_sema counts them (any_threw.rs).
     any_call_routes: bool,
+    /// Lowering a read through `any` by a name of the source that no object inherits
+    /// (any_named_get.rs `any_get_name`).
+    other_key: bool,
     /// The body of a function of a standard library module whose `catch` takes a conversion's
     /// `TypeError` (`CAST_CATCH_MODULES`), routed as in a user body (any_not_fn.rs).
     cast_routes: bool,
