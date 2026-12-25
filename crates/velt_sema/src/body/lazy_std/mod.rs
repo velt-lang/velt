@@ -536,11 +536,14 @@ pub(crate) fn reach(cx: &mut Ctx) {
         }
         // A std function C calls (`@export`) is live though no checked code refers to it; in a
         // walk of std's unit, only once its module is loaded, as in lazy std (`loaded_for`).
-        found.extend(
-            (cx.c_exports.iter())
-                .map(|e| e.def)
-                .filter(|&d| live::loaded_for(cx, d, None) && !crate::std_known::unseen(cx, d)),
-        );
+        let mut exported: FxHashSet<DefId> = (cx.c_exports.iter())
+            .map(|e| e.def)
+            .filter(|&d| live::loaded_for(cx, d, None) && !crate::std_known::unseen(cx, d))
+            .collect();
+        crate::entries::leave_exports(cx, &mut exported);
+        let from = found.len();
+        found.extend(exported);
+        found[from..].sort_unstable();
         if lowers {
             sched_hooks(cx, &mut found);
             module_hooks(cx, &mut found);
