@@ -235,6 +235,8 @@ pub(crate) enum Builtin {
     Length,
     Normalize,
     Reflect,
+    /// `[v, normal, eta]`, the last a number.
+    Refract,
     /// Of a matrix.
     Transpose,
 }

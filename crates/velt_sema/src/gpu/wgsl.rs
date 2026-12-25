@@ -51,6 +51,7 @@ fn builtin(f: Builtin) -> &'static str {
         Builtin::Smoothstep => "smoothstep",
         Builtin::Normalize => "normalize",
         Builtin::Reflect => "reflect",
+        Builtin::Refract => "refract",
         Builtin::Step => "step",
         Builtin::Exp2 => "exp2",
         Builtin::InverseSqrt => "inverseSqrt",

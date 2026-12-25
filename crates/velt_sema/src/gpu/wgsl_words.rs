@@ -227,6 +227,7 @@ pub(super) const USED: &[&str] = &[
     "smoothstep",
     "normalize",
     "reflect",
+    "refract",
     "step",
     "exp2",
     "inverseSqrt",
