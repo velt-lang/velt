@@ -1,0 +1,125 @@
+// In a class without a base class the field initializers run before the constructor, whose
+// parameter defaults are part of it; in a subclass the defaults run first, then `super(…)`, then
+// the fields (#6570).
+const log: string[] = [];
+
+function t(x: string): string {
+  log.push(x);
+  return x;
+}
+
+function show(what: string): void {
+  console.log(what + ": " + log.join(" "));
+  log.length = 0;
+}
+
+class A {
+  f: string = t("f");
+  constructor(p: string = t("p"), q: string = t("q")) {
+    log.push(`body(${p},${q})`);
+  }
+}
+
+class B extends A {
+  g: string = t("g");
+  constructor(r: string = t("r")) {
+    super(t("arg"));
+    log.push(`sub(${r})`);
+  }
+}
+
+class Inherits extends A {
+  h: string = t("h");
+}
+
+class Props {
+  f: string = t("f");
+  constructor(public p: string = t("p"), readonly q: string[] = [t("q")]) {
+    log.push(this.p + this.q.length);
+  }
+}
+
+class Unpacks {
+  f: string = t("f");
+  constructor({ a = t("a"), b }: { a?: string; b: number } = { b: t("whole").length }) {
+    log.push(a + b);
+  }
+}
+
+class Box<T> {
+  items: T[] = [];
+  first: string = t("first");
+  constructor(items: T[] = made<T>(), readonly name: string = t("name")) {
+    this.items = items;
+  }
+}
+
+function made<T>(): T[] {
+  t("made");
+  return [];
+}
+
+let count = 0;
+
+class Counter {
+  id = ++count;
+  constructor(public seen: number = count) {}
+}
+
+class Fails {
+  f: string = t("f");
+  constructor(public n: number = refuse()) {}
+}
+
+function refuse(): number {
+  t("refuse");
+  throw new Error("no number");
+}
+
+new A();
+show("none given");
+new A("x");
+show("one given");
+new A(undefined, "y");
+show("undefined given");
+const maybe: string | undefined = log.length > 5 ? "z" : undefined;
+new A(maybe, maybe);
+show("maybe undefined");
+new B();
+show("subclass");
+new Inherits("i");
+show("inherited constructor");
+const props = new Props();
+show("properties");
+console.log(props.p.length, props.q.join());
+new Unpacks();
+show("destructured");
+new Unpacks({ b: 7 });
+show("destructured, given");
+const box = new Box<number>();
+box.items.push(3);
+show("generic");
+console.log(box.items.length, box.name);
+console.log(new Counter().seen, new Counter(9).seen, new Counter().seen);
+try {
+  new Fails();
+} catch (e) {
+  console.log((e as Error).message);
+}
+show("throws");
+
+function local(): void {
+  class Inner {
+    f: string = t("in-f");
+    constructor(p: string = t("in-p")) {
+      log.push(p);
+    }
+  }
+  new Inner();
+}
+
+local();
+show("in a function");
+const make = (C: new (p?: string) => A): A => new C();
+make(A);
+show("as a value");

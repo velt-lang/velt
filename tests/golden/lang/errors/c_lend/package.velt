@@ -1,0 +1,8 @@
+import type { Package } from "velt/package";
+
+export const pkg: Package = {
+  name: "c-lend-errors",
+  version: "0.1.0",
+  dependencies: { buffers: { path: "_buffers" } },
+  allowNative: ["buffers"],
+};

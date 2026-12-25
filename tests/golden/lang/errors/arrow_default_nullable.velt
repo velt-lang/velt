@@ -1,0 +1,7 @@
+// A default that uses a variable around its arrow, for a parameter that may be `null`.
+function f(k: number | null) {
+  const a = (x = k) => x;
+  return a();
+}
+
+console.log(f(null));

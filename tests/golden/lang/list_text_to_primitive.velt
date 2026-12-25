@@ -1,0 +1,155 @@
+// Class instances with a `[Symbol.toPrimitive]` in the text of an array, a tuple or a union (#5402).
+// check: no leaks
+class Prim {
+  n: number;
+  constructor(n: number = 0) {
+    this.n = n;
+  }
+  [Symbol.toPrimitive](hint: string): string {
+    return `P${this.n}<${hint}>`;
+  }
+  toString(): string {
+    return "never";
+  }
+}
+
+class Num {
+  [Symbol.toPrimitive](hint: string): number {
+    return hint === "string" ? 7 : 8;
+  }
+}
+
+class NoArg {
+  [Symbol.toPrimitive](): string {
+    return "na";
+  }
+}
+
+class Base {
+  b: number = 1;
+}
+
+class Sub extends Base {
+  [Symbol.toPrimitive](h: string): string {
+    return "sub " + h;
+  }
+}
+
+class Sub2 extends Prim {
+  override toString(): string {
+    return "sub2";
+  }
+}
+
+class Plain {
+  toString(): string {
+    return "plain";
+  }
+}
+
+class PSub extends Plain {
+  [Symbol.toPrimitive](h: string): string {
+    return "psub";
+  }
+}
+
+const ps: Prim[] = [new Prim(1), new Prim(2)];
+console.log(ps.join("-"), String(ps), `${ps}`, "" + ps, ps.toString());
+const op: (Prim | null)[] = [new Prim(), null];
+console.log(op.join("-"));
+const ou: (Prim | undefined | null)[] = [undefined, new Prim(3), null];
+console.log(`${ou}`);
+const un: (Prim | number | string)[] = [new Prim(4), 5, "six"];
+console.log(un.join(), String(un));
+const nested: Prim[][] = [[new Prim(1)], [new Prim(2), new Prim(3)]];
+console.log(nested.join(";"), `${nested}`);
+const tup: [Prim, number, Num] = [new Prim(9), 1, new Num()];
+console.log(String(tup), `${tup}`, tup.join("/"));
+console.log([new Num(), new Num()].join(), [new NoArg()].join(), `${[new NoArg()]}`);
+const bs: Base[] = [new Base(), new Sub()];
+console.log(bs.join("|"), `${bs}`);
+const pl: Plain[] = [new Plain(), new PSub()];
+console.log(pl.join("|"), `${pl}`);
+console.log([new Sub2(6)].join());
+
+interface HasN {
+  n: number;
+  go(): void;
+}
+
+class HN implements HasN {
+  n: number = 5;
+  go(): void {}
+  [Symbol.toPrimitive](h: string): string {
+    return "hn " + h;
+  }
+}
+
+const hs: HasN[] = [new HN()];
+console.log(hs.join("|"), `${hs}`, String(hs[0]), "" + hs[0]);
+console.log(String(un[0]), `${un[0]}`, "" + un[0], un[0] + "z");
+let uu = "u";
+uu += un[0];
+console.log(uu);
+
+class VO {
+  valueOf(): number {
+    return 3;
+  }
+  toString(): string {
+    return "vo";
+  }
+}
+
+class VB {}
+
+class VS extends VB {
+  valueOf(): number {
+    return 4;
+  }
+}
+
+const vb: VB[] = [new VS()];
+console.log("" + [new VO()], "" + vb);
+const as: any[] = [new Prim(1), new Num()];
+console.log(as.join(), `${as}`);
+const ro: readonly Prim[] = ps;
+console.log(ro.join("+"));
+
+function gen<T>(xs: T[]): string {
+  return xs.join("~") + `${xs}` + String(xs);
+}
+
+console.log(gen(ps), gen(op), gen(pl));
+
+class Box<T> {
+  xs: T[] = [];
+  add(x: T): this {
+    this.xs.push(x);
+    return this;
+  }
+  text(): string {
+    return `[${this.xs}]`;
+  }
+}
+
+console.log(new Box<Prim>().add(new Prim(8)).text());
+
+async function f(): Promise<string> {
+  await Promise.resolve();
+  return ps.map((p) => p).join();
+}
+
+console.log(await f());
+let s = "s";
+s += ps;
+console.log(s, "x" + tup, ps + "y");
+console.log("a".concat(ps as any));
+const ob: { p: Prim[] } = { p: ps };
+console.log(`${ob.p}`, `${ob}`);
+console.log(
+  ps.reverse().join(),
+  new Set(ps).size,
+  [...new Set(ps)].join(),
+  Array.from(new Map([[1, new Prim(1)]]).values()).join(),
+);

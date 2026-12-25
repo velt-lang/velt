@@ -110,7 +110,8 @@ pub fn of_parsed(sm: SourceMap, file: FileId, ast: ast::Module) -> ModuleExports
     let module = SourceModule {
         path: "module".into(),
         is_std: false,
-        is_dependency: false,
+        package: None,
+        worker_class: Default::default(),
         extra: false,
         file,
         ast,

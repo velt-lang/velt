@@ -1,0 +1,9 @@
+export const ctx: any = { m: null };
+export let lt: any = { m: null };
+
+export function setM(v: any): void {
+  ctx.m = v;
+  lt.m = v;
+}
+
+export default ctx;

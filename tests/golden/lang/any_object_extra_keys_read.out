@@ -1,0 +1,12 @@
+literal 1 2 true false undefined
+created 1 2 true false undefined
+record 1 2 true false undefined
+back 1 2 true false undefined
+generic 1 2 true false undefined
+nested 1 2 true false undefined
+outer 3 true true
+written 1 20 true true 30
+called 40
+deleted true false undefined 30
+again 5 true
+plain 7 false undefined

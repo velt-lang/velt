@@ -1,0 +1,28 @@
+// A method returning a promise beside one that rejects may be written without `async` (#5539), but
+// not when it throws before it returns the promise: the call would throw, not the promise reject.
+class Net extends Error {}
+
+interface Api {
+  get(n: number): Promise<number>;
+}
+
+class Throws implements Api {
+  get(n: number): Promise<number> {
+    if (n > 50) {
+      throw new Net("sync");
+    }
+    return Promise.resolve(n);
+  }
+}
+
+class Rejects implements Api {
+  async get(n: number): Promise<number> {
+    if (n > 5) {
+      throw new Net("net");
+    }
+    return n;
+  }
+}
+
+const all: Api[] = [new Throws(), new Rejects()];
+console.log(all.length);

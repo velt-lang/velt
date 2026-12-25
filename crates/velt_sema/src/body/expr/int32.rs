@@ -1,7 +1,7 @@
 //! JavaScript's 32-bit integer operators on numbers (issue #521; design #525).
 //!
-//! When their operands are numbers (`f64`, or a type that converts to one exactly next to a
-//! number), `| & ^ << >> ~` apply ToInt32 to the operands and `>>>` applies ToUint32. They
+//! When their operands are numbers (`f64` or `f32`, or a type that converts to a number exactly
+//! next to one), `| & ^ << >> ~` apply ToInt32 to the operands and `>>>` applies ToUint32. They
 //! compile to 32-bit integer operations:
 //! - a number goes through the runtime's ToInt32 (`velt_math_to_int32`), which the backends
 //!   emit inline (one conversion on the common path), and which `numrep` drops where it proves
@@ -63,12 +63,13 @@ fn bitwise_op(op: ast::BinaryOp) -> Option<BinOp> {
 }
 
 impl FnCx<'_, '_> {
-    /// Are `l` and `r` numbers for the int32 operators: at least one is a `number`, and the
-    /// other one is too or converts to one exactly (`x | k` with `k: i32`)?
+    /// Are `l` and `r` numbers for the int32 operators: at least one is a `number` or an `f32`
+    /// (`Math.floor(x) | 0` with `x: f32`), and the other one is too or converts to one exactly
+    /// (`x | k` with `k: i32`)?
     fn js_numbers(&self, l: &hir::Expr, r: &hir::Expr) -> bool {
-        let f64_ = self.cx.ty.f64;
-        let number = |h: &hir::Expr| h.ty == f64_ || self.exact_in_number(h.ty);
-        (l.ty == f64_ || r.ty == f64_) && number(l) && number(r)
+        let ty = &self.cx.ty;
+        let number = |h: &hir::Expr| h.ty == ty.f64 || self.exact_in_number(h.ty);
+        (ty.is_float(l.ty) || ty.is_float(r.ty)) && number(l) && number(r)
     }
 
     /// `l op r` with JS semantics when `op` is a bitwise operator and both operands are numbers
@@ -95,9 +96,9 @@ impl FnCx<'_, '_> {
         self.js_numbers(l, r).then_some(bop)
     }
 
-    /// `~x` takes JS's 32-bit semantics: `x` is a number.
+    /// `~x` takes JS's 32-bit semantics: `x` is a number (an `f32` too).
     pub(super) fn js_bitnot_applies(&self, x: &hir::Expr) -> bool {
-        x.ty == self.cx.ty.f64
+        self.cx.ty.is_float(x.ty)
     }
 
     /// `~x` with JS semantics (`js_bitnot_applies` holds).
@@ -123,7 +124,7 @@ impl FnCx<'_, '_> {
         place: &hir::Expr,
         value: hir::Expr,
     ) -> Result<hir::Expr, hir::Expr> {
-        let number_place = place.ty == self.cx.ty.f64;
+        let number_place = self.cx.ty.is_float(place.ty);
         if bitwise_op(op).is_some() && number_place && self.js_numbers(place, &value) {
             Ok(value)
         } else {
@@ -132,7 +133,8 @@ impl FnCx<'_, '_> {
     }
 
     /// The value of `place op= value` (`js_bitwise_operands` holds; `cur` reads the place):
-    /// `place op value` with JS semantics (`x |= 0` stores ToInt32 of `x`).
+    /// `place op value` with JS semantics (`x |= 0` stores ToInt32 of `x`), rounded to an `f32`
+    /// where the place is one.
     pub(super) fn js_bitwise_assign(
         &mut self,
         op: ast::BinaryOp,
@@ -141,7 +143,12 @@ impl FnCx<'_, '_> {
         span: Span,
     ) -> hir::Expr {
         let bop = bitwise_op(op).expect("ICE: js_bitwise_assign on a non-bitwise operator");
-        self.int32_binary(bop, cur, value, span)
+        let place_ty = cur.ty;
+        let v = self.int32_binary(bop, cur, value, span);
+        match place_ty == v.ty {
+            true => v,
+            false => self.mk(H::Cast(Box::new(v)), place_ty, span),
+        }
     }
 
     /// `Math.imul(a, b)` and `Math.clz32(x)` on the prelude's `Math`: one 32-bit multiply or

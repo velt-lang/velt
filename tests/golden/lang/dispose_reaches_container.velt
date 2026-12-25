@@ -1,0 +1,238 @@
+// check: no leaks
+// Programs whose `[Symbol.dispose]` reaches the container that drops the object (#5714): they read
+// freed memory, freed elements twice or stopped in std.
+
+// reads the array being emptied
+class Reg {
+  items: Item[] = [];
+  n = 0;
+}
+
+class Item {
+  constructor(public reg: Reg, public id: string) {}
+  [Symbol.dispose](): void {
+    this.reg.n += this.reg.items.length;
+    for (const i of this.reg.items) {
+      this.reg.n += i.id.length;
+    }
+  }
+}
+
+function reads(): void {
+  const r = new Reg();
+  for (const k of ["a", "b", "c"]) {
+    r.items.push(new Item(r, k + "long text for the heap ...."));
+  }
+  r.items.length = 0;
+  console.log(r.n);
+}
+
+reads();
+
+// empties the map being emptied
+class Peer {
+  peers: Map<string, Peer> = new Map();
+  [Symbol.dispose](): void {
+    this.peers.clear();
+  }
+}
+
+const all = new Map<string, Peer>();
+const n = new Peer();
+n.peers = all;
+all.set("n", n);
+
+function empties(): void {
+  all.clear();
+  console.log(all.size);
+}
+
+empties();
+
+// takes itself out of the map being emptied
+class Reg3 {
+  items: Map<string, Item3> = new Map();
+}
+
+class Item3 {
+  constructor(public reg: Reg3, public id: string) {}
+  [Symbol.dispose](): void {
+    this.reg.items.delete(this.id);
+  }
+}
+
+function takes(): void {
+  const r = new Reg3();
+  for (const k of ["a", "b", "c"]) {
+    r.items.set(k, new Item3(r, k));
+  }
+  r.items.clear();
+  console.log(r.items.size);
+}
+
+takes();
+
+// a map compacts, and what drops with a deleted key adds others
+class K {
+  m: Map<K, number>;
+  n: number;
+  constructor(m: Map<K, number>, n: number) {
+    this.m = m;
+    this.n = n;
+  }
+  [Symbol.dispose](): void {
+    if (budget > 0) {
+      budget--;
+      this.m.set(new K(this.m, 1000 + budget), 1);
+    }
+    seen += this.m.size;
+  }
+}
+
+let budget = 300;
+let seen = 0;
+
+function compacts(): void {
+  const m = new Map<K, number>();
+  for (let i = 0; i < 400; i++) {
+    m.set(new K(m, i), i);
+  }
+  let k = 0;
+  while (m.size > 40 && k < 4000) {
+    for (const x of m.keys()) {
+      m.delete(x);
+      break;
+    }
+    k++;
+  }
+  let sum = 0;
+  for (const [a, v] of m) {
+    sum += a.n >= 1000 ? 1 : 0;
+  }
+  console.log(m.size, budget, sum > 0);
+  budget = 0;
+  m.clear();
+  console.log(m.size);
+}
+
+compacts();
+
+// a function captured, an `any` array and a `Set`
+class Held {
+  f: () => void;
+  constructor(f: () => void) {
+    this.f = f;
+  }
+  [Symbol.dispose](): void {
+    this.f();
+  }
+}
+
+function holds(): void {
+  const xs: (() => string)[] = [];
+  let n = 0;
+  const mk = (s: string): () => string => {
+    const r = new Held(() => {
+      n += xs.length;
+    });
+    const t = s.repeat(9);
+    return () => t + (r.f === null ? "" : "!");
+  };
+  for (const s of ["a", "b", "c"]) {
+    xs.push(mk(s));
+  }
+  console.log(xs[1]());
+  xs.length = 1;
+  console.log(n, xs.length);
+  xs.length = 0;
+  console.log(n);
+  const any: any = [
+    new Held(() => {
+      n += any.length;
+    }),
+    2,
+    3,
+  ];
+  any.length = 0;
+  console.log(n, any.length);
+  const set = new Set<Held>();
+  const held = [set];
+  set.add(
+    new Held(() => {
+      n += 100 * held[0].size;
+    }),
+  );
+  set.add(
+    new Held(() => {
+      n += 100 * held[0].size;
+    }),
+  );
+  set.clear();
+  console.log(n);
+}
+
+holds();
+
+// `copyWithin` and `fill` of an array cut short meanwhile
+class R {
+  xs: R[];
+  n: number;
+  constructor(xs: R[], n: number) {
+    this.xs = xs;
+    this.n = n;
+  }
+  [Symbol.dispose](): void {
+    cut++;
+    if (cut === when) {
+      this.xs.length = 1;
+    }
+  }
+}
+
+let cut = 0;
+let when = 0;
+
+function mk(): R[] {
+  const xs: R[] = [];
+  for (let i = 0; i < 8; i++) {
+    xs.push(new R(xs, i));
+  }
+  return xs;
+}
+
+function cuts(): void {
+  for (const w of [0, 1, 2, 3]) {
+    when = -1;
+    const a = mk();
+    cut = 0;
+    when = w;
+    a.copyWithin(3, 0, 5);
+    console.log("fwd", w, a.map((r) => r.n).join());
+    when = -1;
+    a.length = 0;
+    const b = mk();
+    cut = 0;
+    when = w;
+    b.copyWithin(0, 3);
+    console.log("back", w, b.map((r) => r.n).join());
+    when = -1;
+    b.length = 0;
+    const d = mk();
+    cut = 0;
+    when = w;
+    d.copyWithin(5, 0, 3);
+    console.log("apart", w, d.map((r) => r.n).join());
+    when = -1;
+    d.length = 0;
+    const c = mk();
+    const x = new R(c, 9);
+    cut = 0;
+    when = w;
+    c.fill(x);
+    console.log("fill", w, c.map((r) => r.n).join());
+    when = -1;
+    c.length = 0;
+  }
+}
+
+cuts();

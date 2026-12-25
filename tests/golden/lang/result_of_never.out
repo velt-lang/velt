@@ -1,0 +1,13 @@
+4 { ok: true, value: 4 }
+odd 7 { ok: false, error: 'odd 7' }
+bad number "x" { ok: false, error: 'bad number "x"' }
+true [ 'a1' ]
+[ 'e1', 'e2', 'e3' ]
+{ ok: false, error: 'z1' } { ok: false, error: 'z1' } { ok: false, error: 'z1' }
+{ state: 'done', data: [ 1 ], at: 1970-01-01T00:00:00.000Z } { state: 'failed', reason: 'negative' } { state: 'idle' }
+[ 'failed', 'idle', 'failed' ]
+2
+neg
+i1
+{ ok: false, error: 'm' } { ok: true, value: 'n2' } { ok: false, error: 'no' }
+{ ok: false, error: 'late' } { ok: true, value: 3 }

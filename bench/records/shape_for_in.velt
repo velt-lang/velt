@@ -1,0 +1,18 @@
+// Row for #379 records part 1a (`for...in` and a read of each key of a 6-key `Record<string, any>` literal). Count instructions (cachegrind), base and head compiler
+// with their std.
+type R = Record<string, number>;
+
+function main() {
+  let t = 0;
+  for (let i = 0; i < 100000; i++) {
+    const props: Record<string, any> = { id: i, cls: "row", title: "t", on: true, n: 2, m: 3 };
+    for (const k in props) {
+      if (typeof props[k] == "number") {
+        t += props[k] as number;
+      }
+    }
+  }
+  console.log(t);
+}
+
+main();

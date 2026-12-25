@@ -8,14 +8,17 @@ use super::operand::proj;
 use super::{cint, ice, unit, FnLower, VtableKey};
 use crate::vir::{Const, Operand, Place, Proj, Rvalue, Stmt, Ty};
 
+/// Where a literal is and what it says of the objects it is made from (`AdtLit::spread`).
+pub(super) type LitAt<'e> = (velt_common::Span, Option<&'e hir::spread_lit::SpreadLit>);
+
 impl FnLower<'_, '_> {
     /// `at`: the literal's span, which `hir::Program::literal_orders` gives the order it writes
-    /// its keys in by (key_order_word.rs).
+    /// its keys in by (key_order_word.rs), and its `SpreadLit`, whose sources a spread's plan reads.
     pub(super) fn adt_lit(
         &mut self,
         ty: TyId,
         fields: &[hir::Expr],
-        at: Option<velt_common::Span>,
+        (at, spread): LitAt,
     ) -> Operand {
         let ty = self.sub(ty);
         if self.cx.is_class(ty) {
@@ -28,6 +31,10 @@ impl FnLower<'_, '_> {
                     Some(read) => self.weak_store(p, v, read),
                     None => self.store(p, v),
                 }
+            }
+            // An object literal whose methods use `this`: no key its type lacks yet.
+            if let Some(slot) = self.extras_place(&obj, ty) {
+                self.store(slot, cint(0, Ty::Ptr));
             }
             return Operand::Copy(obj);
         }
@@ -42,15 +49,42 @@ impl FnLower<'_, '_> {
                 return self.build_agg(ty, vec![b]);
             }
         }
-        // A spread literal of a type whose objects each carry their own key order: its word,
-        // from its sources', read before the fields move them (spread_word.rs).
-        let plan = at
-            .and_then(|at| self.cx.spread_plan(at))
-            .filter(|_| self.cx.order_slot(ty).is_some());
-        let spread = plan.map(|p| self.spread_word(&p, fields, ty));
+        // A spread literal of a type whose objects each carry their own key order, or an object
+        // made of another one: its word, from its sources', read before the fields move them
+        // (spread_word.rs).
+        let copied = spread.is_some_and(|s| s.copied.is_some());
+        let word = match self.cx.order_slot(ty) {
+            Some(_) => self.made_word(at, spread, fields, ty),
+            None => None,
+        };
+        // The keys the objects spread here have and the new one's type lacks (extra_spread.rs).
+        let kept = spread.filter(|s| !s.kept.is_empty());
+        let late = kept.is_some_and(|s| s.quiet);
+        let (extras, kept_word) = match kept {
+            Some(s) if late => (None, self.spread_kept_word(s, ty)),
+            _ => (self.spread_extras(kept, ty), None),
+        };
+        // The new object's from here on: a throw in a field's value drops them.
+        let owned = match (&extras, self.cx.extras_ty()) {
+            (Some(Operand::Copy(p)), Some(t)) => {
+                self.own_place(p.clone(), t);
+                Some(p.clone())
+            }
+            _ => None,
+        };
         // A `presence` field given `FieldAbsent` is `null` with its flag clear; any other value
         // sets the flag (the flags are stored after the fields, `Cx::presence_slot`).
-        let mut ops = self.consume_each(fields);
+        let mut ops = match self.unread_set_fn(ty) {
+            true => {
+                let mut ops = self.consume_each(&fields[..fields.len() - 1]);
+                ops.push(unit());
+                ops
+            }
+            false => self.consume_each(fields),
+        };
+        if let Some(p) = owned {
+            self.take_temp(&p);
+        }
         for (i, f) in fields.iter().enumerate() {
             if self.cx.presence_slot(ty, i as u32).is_some() {
                 let absent = matches!(
@@ -64,11 +98,24 @@ impl FnLower<'_, '_> {
             }
         }
         // The order this literal writes its keys in, when each object of its type has its own.
-        let written = at.and_then(|at| self.cx.literal_order(at));
-        if let Some(w) = spread.or_else(|| self.order_operand(ty, written.as_deref())) {
+        let written = self.cx.literal_order(at).filter(|_| !copied);
+        if let Some(w) = word.or_else(|| self.order_operand(ty, written.as_deref())) {
             ops.push(w);
         }
-        self.build_agg(ty, ops)
+        // A literal has no other keys its type lacks (extra_keys.rs).
+        let made = extras.is_some();
+        ops.extend(extras.or_else(|| self.no_extras(ty)));
+        let v = self.build_agg(ty, ops);
+        match kept {
+            Some(s) if late && s.finished_later => {
+                self.spreads_late.push((at, s.clone(), kept_word))
+            }
+            Some(s) if s.finished_later => {}
+            Some(s) if late => self.spread_finish(&v, (s, kept_word), fields.len(), ty),
+            Some(s) if made => self.spread_claims(&v, s, fields.len(), ty),
+            _ => {}
+        }
+        v
     }
 
     pub(super) fn tuple(&mut self, es: &[hir::Expr], ty: TyId) -> Operand {
@@ -92,9 +139,16 @@ impl FnLower<'_, '_> {
         // (a spread): its keys in declaration order (key_order_word.rs). The fills from an
         // `any` build theirs with [`Self::filled_object`].
         let mut ops = ops;
-        if self.cx.order_slot(ty).is_some() && ops.len() + 1 == self.cx.part_types(ty).len() {
+        let parts = self.cx.part_types(ty).len();
+        let extras = self.cx.extras_slot(ty).is_some();
+        let before_extras = parts - usize::from(extras);
+        if self.cx.order_slot(ty).is_some() && ops.len() + 1 == before_extras {
             let w = self.order_operand(ty, None).unwrap_or_else(unit);
             ops.push(w);
+        }
+        // Nor the keys its type lacks (extra_keys.rs).
+        if extras && ops.len() == before_extras {
+            ops.extend(self.no_extras(ty));
         }
         let ops = self.stored_fields(ty, ops);
         let t = self.temp(Ty::Agg(a));
@@ -119,8 +173,13 @@ impl FnLower<'_, '_> {
             ice("an object type that is no aggregate")
         };
         if let Some(slot) = self.cx.order_slot(ty) {
-            if ops.len() != slot as usize + 1 {
+            if ops.len() < slot as usize + 1 {
                 ice("an object of a type with per-object key order filled without its word")
+            }
+        }
+        if let Some(slot) = self.cx.extras_slot(ty) {
+            if ops.len() != slot as usize + 1 {
+                ice("an object of a type that keeps extra keys filled without them")
             }
         }
         let t = self.temp(Ty::Agg(a));
@@ -186,12 +245,12 @@ impl FnLower<'_, '_> {
     /// The immortal `undefined` (`Cx::undefined_box`) costs two stores. Nothing is emitted for
     /// any other field, or where no constructor lets `this` escape.
     fn unset_dynamic_fields(&mut self, obj: &Place, ty: TyId, d: hir::DefId) {
-        if self.cx.hir.unset_fields.is_empty() {
+        if self.cx.hir.unset_fields().is_empty() {
             return;
         }
         let n = self.cx.adt_def(d).fields.len() as u32;
         for i in 0..n {
-            if !self.cx.hir.unset_fields.contains(&(d, i)) {
+            if !self.cx.hir.unset_fields().contains(&(d, i)) {
                 continue;
             }
             let fty = self.cx.member_ty(ty, i);
@@ -220,6 +279,7 @@ impl FnLower<'_, '_> {
         let TyKind::Adt(d, _) = self.cx.kind(ty) else {
             ice("new of a non-class type")
         };
+        self.cycle_safepoint(ty);
         let obj = self.alloc_object_raw(ty);
         self.own_half_built(obj.clone(), ty);
         let ctor = self.cx.adt_def(d).ctor;
@@ -237,13 +297,13 @@ impl FnLower<'_, '_> {
     pub(super) fn variant(&mut self, hir_ty: TyId, variant: u32, args: &[hir::Expr]) -> Operand {
         let ty = self.sub(hir_ty);
         let variant = match self.variant_at(hir_ty, variant, ty) {
-            super::types::VariantAt::Index(v) => v,
+            super::instance_unions::VariantAt::Index(v) => v,
             // The union collapsed to this member (`A | B` at `A = B`): the value itself.
             // Owned by a temporary, as a built union is: consumed, the consumer takes it; read
             // in place, it is dropped after the statement.
-            super::types::VariantAt::Whole => {
+            super::instance_unions::VariantAt::Whole => {
                 let v = self.consume(&args[0]);
-                if self.dead() || !self.cx.needs_drop(ty) {
+                if self.dead() || !self.cx.tracked(ty) {
                     return v;
                 }
                 let vt = self.cx.ty(ty);
@@ -251,7 +311,37 @@ impl FnLower<'_, '_> {
                 self.own_temp(t, ty);
                 return Operand::Copy(Place::local(t));
             }
+            // A union with a `void` member is an option: the `void`, run for what it does.
+            super::instance_unions::VariantAt::Nothing => {
+                self.consume(&args[0]);
+                return match self.dead() {
+                    true => unit(),
+                    false => self.none_value(ty),
+                };
+            }
+            super::instance_unions::VariantAt::Present(i) => {
+                let TyKind::Option(inner, _) = self.cx.kind(ty) else {
+                    ice("a present variant of a non-option type")
+                };
+                let v = match i {
+                    Some(v) => self.build_variant(inner, v, args),
+                    None => self.consume(&args[0]),
+                };
+                if self.dead() {
+                    return unit();
+                }
+                // The option takes over what the union's temporary owns.
+                if let Operand::Copy(p) = &v {
+                    self.take_temp(p);
+                }
+                return self.wrap_some_value(v, inner, ty);
+            }
         };
+        self.build_variant(ty, variant, args)
+    }
+
+    /// Variant `variant` of the enum or union `ty` holding `args`, in an owned temporary.
+    fn build_variant(&mut self, ty: TyId, variant: u32, args: &[hir::Expr]) -> Operand {
         let tag_ty = match self.cx.kind(ty) {
             TyKind::Adt(d, _) if self.cx.is_c_like_enum(d) => {
                 let disc = self.cx.enum_def(d).variants[variant as usize].discriminant;
@@ -321,7 +411,10 @@ impl FnLower<'_, '_> {
                 None => self.own_value(v, ty),
             },
             Ty::Bool => Operand::Const(Const::Bool(true), Ty::Bool),
-            _ => self.build_agg(ty, vec![Operand::Const(Const::Bool(true), Ty::Bool), v]),
+            _ => match self.wrap_some_nothing(v.clone(), it, ty) {
+                Some(o) => o,
+                None => self.build_agg(ty, vec![Operand::Const(Const::Bool(true), Ty::Bool), v]),
+            },
         }
     }
 
@@ -360,16 +453,20 @@ impl FnLower<'_, '_> {
         // would have unpacked (an option, a union, a literal type).
         let unpack = self.cx.is_any_impl(impl_index)
             && !self.is_object_ty(ty)
-            && matches!(
-                self.cx.kind(e.ty),
-                hir::TyKind::Param(_)
-                    | hir::TyKind::Op(
-                        hir::TyOp::Inline(_) | hir::TyOp::Alias(_) | hir::TyOp::TupleRest(_),
-                        _
-                    )
-            )
+            && (self.cx.is_json_value(cty)
+                || matches!(
+                    self.cx.kind(e.ty),
+                    hir::TyKind::Param(_)
+                        | hir::TyKind::Op(
+                            hir::TyOp::Inline(_) | hir::TyOp::Alias(_) | hir::TyOp::TupleRest(_),
+                            _
+                        )
+                ))
             && self.any_unpacks(cty);
         if let Some(r) = self.unset_soft_to_dyn(e, cty, (ty, impl_index)) {
+            return r;
+        }
+        if let Some(r) = self.str_lit_to_dyn(e, impl_index, ty) {
             return r;
         }
         let v = self.consume(e);
@@ -395,6 +492,12 @@ impl FnLower<'_, '_> {
             && self.cx.may_be_undefined_array(cty)
         {
             return self.undefined_array_to_dyn(v, cty, (ty, impl_index));
+        }
+        if self.cx.is_any_impl(impl_index) && self.cx.is_overload_set(cty) {
+            return self.set_as_any(v, cty);
+        }
+        if self.cx.unwraps_to_any(cty) && self.wraps_nothing(e) {
+            return self.value_to_dyn_boxed(v, cty, ty, impl_index);
         }
         self.value_to_dyn(v, cty, ty, impl_index)
     }
@@ -431,15 +534,28 @@ impl FnLower<'_, '_> {
         {
             return self.make_dyn_any(v, cty, ty);
         }
+        if self.cx.is_any_impl(impl_index) && self.cx.unwraps_to_any(cty) {
+            return self.fn_to_any(v, cty, (ty, impl_index));
+        }
+        self.value_to_dyn_boxed(v, cty, ty, impl_index)
+    }
+
+    /// `value_to_dyn` of a value held as it is.
+    pub(super) fn value_to_dyn_boxed(
+        &mut self,
+        v: Operand,
+        cty: TyId,
+        ty: TyId,
+        impl_index: u32,
+    ) -> Operand {
         let data = if self.cx.is_class(cty) || self.cx.boxed(cty) {
             v
         } else {
-            let vt = self.cx.ty(cty);
-            let b = self.dyn_box_alloc(cty);
-            let bp = self.operand_place(b.clone(), Ty::Ptr);
-            self.store(proj(&bp, Proj::Deref(vt)), v);
+            let b = self.dyn_box_new(v, cty);
             if self.cx.is_any_impl(impl_index) && self.fn_props(cty) {
                 // A declared function held as `any` is one function (any_fn_props.rs).
+                let vt = self.cx.ty(cty);
+                let bp = self.operand_place(b.clone(), Ty::Ptr);
                 self.fn_identity_into(&proj(&bp, Proj::Deref(vt)));
             }
             b

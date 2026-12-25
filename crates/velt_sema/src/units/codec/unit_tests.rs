@@ -69,6 +69,7 @@ fn round_trip(cx: &Ctx) -> Found {
         && (0..table.len() as u32).all(|i| {
             // A read-only array is a twin of `T[]`: its kind names `T[]`.
             decoded.ty.is_readonly_array(TyId(i)) == cx.ty.is_readonly_array(TyId(i))
+                && decoded.ty.array_rest_of(TyId(i)) == cx.ty.array_rest_of(TyId(i))
                 && (decoded.ty.is_readonly_array(TyId(i))
                     || table.get(table.kind(TyId(i))) == Some(TyId(i)))
         });

@@ -1,0 +1,9 @@
+// `readonly` cast away twice (#4885): a read by position tests the element, so a value of
+// another type stops the program where Node goes on with it.
+type Row = readonly [string, ...number[]];
+const r: Row = ["a", 1];
+const ro: readonly (string | number)[] = r;
+const xs = ro as (string | number)[];
+xs[0] = 5;
+console.log(xs.length, r[1]);
+console.log(r[0].length);

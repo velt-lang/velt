@@ -1,0 +1,85 @@
+// The argument of an atomic's operation frees or moves the array or object the atomic is in,
+// under another name (#6053): the operation is on the atomic it was called on.
+class Inner {
+  n: Atomic<u64> = new Atomic<u64>(1);
+  s = "inner";
+}
+
+class P {
+  at: Atomic<u64>[] = [new Atomic<u64>(1), new Atomic<u64>(2)];
+  grid: Atomic<i32>[][] = [[new Atomic<i32>(3)]];
+  parts: { n: Atomic<f64> }[] = [{ n: new Atomic<f64>(1.5) }];
+  o: Inner = new Inner();
+  text: Atomic<string>[] = [new Atomic<string>("a".repeat(20))];
+}
+
+function replace(q: P): u64 {
+  q.at = [];
+  q.grid = [];
+  q.parts = [];
+  q.o = new Inner();
+  q.text = [];
+  return 5;
+}
+
+function grow(q: P): u64 {
+  for (let i: u64 = 0; i < 100; i++) {
+    q.at.push(new Atomic<u64>(i));
+  }
+  return 5;
+}
+
+function run(p: P) {
+  const w = p;
+  console.log(w.at[1]!.add(grow(p)), p.at[1]!.load(), p.at.length);
+  console.log(w.at[0]!.compareExchange(1, grow(p)), p.at[0]!.load(), p.at.length);
+  const grid = p.grid[0]!;
+  console.log(w.grid[0]![0]!.exchange(replace(p) as i32), grid[0]!.load(), p.grid.length);
+  p.at = [new Atomic<u64>(8)];
+  const at = p.at;
+  w.at[0]!.store(replace(p));
+  console.log(at[0]!.load(), p.at.length);
+}
+
+const first = new P();
+run(first);
+const q = new P();
+const inner = q.o;
+const w = q;
+console.log(w.o.n.sub(replace(q) - 4), inner.n.load(), q.o.n.load());
+const r = new P();
+const part = r.parts[0]!;
+const v = r;
+console.log(v.parts[0]!.n.add(replace(r) as f64), part.n.load(), r.parts.length);
+const t = new P();
+const u = t;
+console.log(u.text[0]!.exchange(`${replace(t)}`), t.text.length);
+
+let xs: Atomic<u64>[] = [new Atomic<u64>(7)];
+
+function clear(): u64 {
+  xs = [];
+  return 5;
+}
+
+console.log(xs[0]!.max(clear()), xs.length);
+
+// An element the argument removes, and a loop over other atomics beside such a call.
+function removeLast(q: P): u64 {
+  q.at.pop();
+  return 5;
+}
+
+function twice(x: u64): u64 {
+  return x * 2;
+}
+
+const y = new P();
+const z = y;
+console.log(z.at[1]!.add(removeLast(y)), y.at.length);
+console.log(z.at[0]!.add(twice(4)), y.at[0]!.load());
+const own = [new Atomic<u64>(1), new Atomic<u64>(2)];
+for (const x of own) {
+  x.add(twice(1));
+}
+console.log(own[0]!.load(), own[1]!.load());

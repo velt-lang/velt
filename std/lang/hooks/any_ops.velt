@@ -3,6 +3,7 @@
 // goes through JavaScript's `ToPrimitive` here first (`anyToPrimitive`), and the operator then
 // runs on the primitive it gives.
 
+import { cold } from "velt/lang/intrinsics/decorators";
 import {
   anyIsList,
   anyIsPromise,
@@ -95,6 +96,20 @@ export function anyPrimitive(v: any, hint: string, at: string): any {
 }
 
 /**
+ * JavaScript's `ToPropertyKey(k)` of an `any` that holds no string, the key of a record's read or
+ * write in a program that has symbols: a string, or the symbol `k` or its object's primitive is.
+ * Cold: next to it the caller's code for a string, the common key, stays the hot code.
+ */
+@cold
+export function anyPropertyKey(k: any, at: string): any {
+  const p: any = typeof k === "object" && k !== null ? anyPrimitive(k, "string", at) : k;
+  if (typeof p === "symbol") {
+    return p;
+  }
+  return anyText(p, at);
+}
+
+/**
  * `ToPrimitive(v, hint)` of an object that is no class instance with a `[Symbol.toPrimitive]`,
  * `valueOf()` or `toString()`: an array as its `join`, an object literal by its own `valueOf` /
  * `toString` in the hint's order, another object as `Object.prototype.toString` writes it. A
@@ -139,14 +154,6 @@ export function anyPrimitivePlain(v: any, hint: string, at: string): any {
 export function anyPrimKeep(r: any, at: string): any {
   if (anyHoldsObject(r)) {
     throw new TypeError("Cannot convert object to primitive value");
-  }
-  return r;
-}
-
-/** `r` when it is a primitive, else what `next` gives (the next method `ToPrimitive` tries). */
-export function anyPrimThen(r: any, next: () => any): any {
-  if (anyHoldsObject(r)) {
-    return next();
   }
   return r;
 }

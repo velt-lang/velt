@@ -4,7 +4,8 @@
 import { utf8Valid } from "velt/encoding/utf8_valid";
 import { sharedValue } from "velt/lang/map/slots";
 import { FIB, POS_MASK } from "velt/lang/map/layout";
-import { utf8KeyEquals, utf8KeyHash } from "velt/lang/map/utf8_key";
+import { SPREAD } from "velt/lang/map/spread";
+import { utf8KeyEquals, utf8KeyHash, utf8KeyHashBySecret } from "velt/lang/map/utf8_key";
 
 /**
  * A map with string keys, looked up by the UTF-8 bytes of a key (Velt): a server reading keys
@@ -53,6 +54,9 @@ extend<V> Map<string, V> {
 function lookupUtf8<V>(m: Map<string, V>, key: u8[], p: u64): i64 {
   if (m.slots.length == 0) {
     return -1;
+  }
+  if (m.shift >= SPREAD) {
+    p = utf8KeyHashBySecret(key, m.secret);
   }
   const mask = m.slots.length - 1;
   let s = (p >> m.shift) as usize;

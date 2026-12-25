@@ -132,6 +132,10 @@ impl FnCx<'_, '_> {
                 return h;
             }
         }
+        // `C.f(args)` of a static getter `f`: what it returns, called.
+        if let Some(f) = self.static_getter_read(d, this_class, prop, span) {
+            return self.getter_called(f, prop, args, span);
+        }
         self.note_reflect_call(d, &prop.name, args, span);
         let cname = self.cx.adt(d).expect("ICE: adt").name.clone();
         // `JSON.parse(text)` with its type from the context (`as T`, an annotated variable):
@@ -166,8 +170,7 @@ impl FnCx<'_, '_> {
         };
         self.cx
             .rec_ref(prop.span, crate::ide::record::Target::Def(m.def));
-        let private_to = self.fn_private_to(m.def);
-        self.check_private(private_to, &prop.name, prop.span);
+        self.check_static_access(m.def, &prop.name, prop.span);
         let def = self.static_def_for(m.def, this_class);
         // velt/arch's instructions run only where the CPU has their feature.
         self.check_gated_call(def, &format!("{cname}.{}", prop.name), span);
@@ -225,6 +228,9 @@ impl FnCx<'_, '_> {
         }
         self.guard_async_defaults = self.async_fn(def);
         let ck = self.check_call(&c, slots, args, exp, span);
+        if cname == "Math" && self.cx.prelude_adt("Math") == Some(d) {
+            return self.math_call(def, &prop.name, args, ck, span);
+        }
         self.def_call(def, ck, span)
     }
 
@@ -354,8 +360,9 @@ impl FnCx<'_, '_> {
 
     /// The class's type parameters that a static method's signature doesn't use (always the
     /// case in TypeScript, where statics can't use them) default to `void`, so `Box.wrap(4)`
-    /// needs no type arguments, bounded (`class Box<T extends Named>`) or not: nothing of the
-    /// call depends on it, so its bound isn't checked.
+    /// needs no type arguments, bounded (by an interface or by
+    /// a type, `T extends A | B`) or not: nothing of the call depends on it, so its bound isn't
+    /// checked.
     pub(super) fn default_unused_owner_slots(&mut self, c: &mut Callable, owner_generics: usize) {
         let tys: Vec<TyId> = c.params.iter().map(|p| p.ty).chain([c.ret]).collect();
         let unused = self.unused_owner_slots(&tys, owner_generics);
@@ -365,6 +372,9 @@ impl FnCx<'_, '_> {
             c.defaults[i].get_or_insert(self.cx.ty.unit);
             if let Some(b) = c.bounds.get_mut(i) {
                 b.clear();
+            }
+            if let Some(b) = c.constraints.get_mut(i) {
+                *b = None;
             }
         }
     }

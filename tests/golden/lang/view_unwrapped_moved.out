@@ -1,0 +1,21 @@
+{ name: 'copy', n: 0 }
+true
+20 true
+{ name: 'item 2', n: 20, on: false } 2
+3
+true
+true
+true
+3 true
+true
+{ name: 'item 4', n: 4, on: false }
+true
+true
+false
+false
+false
+3 true
+false
+{ name: 'item 4', n: 4, on: false }
+false
+false

@@ -1,0 +1,40 @@
+// `find` returns the element its callback was given, whatever the callback did to the array (#5472).
+const turn = (q: string[]): void => {
+  q.reverse();
+};
+const drop = (q: string[]): void => {
+  q.shift();
+};
+
+function reversed(b: string[]): string {
+  return b.find((x) => {
+    turn(b);
+    return x.startsWith("first");
+  }) ??
+    "none";
+}
+
+function shifted(b: string[]): string {
+  return b.find((x) => {
+    drop(b);
+    return x.startsWith("first");
+  }) ??
+    "none";
+}
+
+function made(): string[] {
+  return [
+    "first, long enough for the heap",
+    "second, long enough for the heap",
+    "third, long enough for the heap",
+  ];
+}
+
+function main(): void {
+  const a = made();
+  console.log(reversed(a), a.join());
+  const b = made();
+  console.log(shifted(b), b.join());
+}
+
+main();

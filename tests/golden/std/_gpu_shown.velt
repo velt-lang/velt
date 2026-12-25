@@ -1,0 +1,34 @@
+// What `gpuCode` gives, printed for the goldens of velt/gpu: the text, then the whole value as one
+// line of JSON, with the file of each item by its name alone.
+import type { GpuCode, GpuLoop } from "velt/gpu";
+
+export function show<F>(code: GpuCode<F>): void {
+  console.log(code.text);
+  const items = code.items.map(
+    // Where std declares its vectors is no matter of a program's.
+    (i) => ({
+      ...i,
+      file: i.file.replaceAll("\\", "/").split("/").at(-1),
+      lines: i.symbol.startsWith("velt_") ? [] : i.lines,
+    }),
+  );
+  const { target, name, symbol, result } = code;
+  // Few have to be uniform, and `measured` shows in the text.
+  const params = code.params.map(({ uniform, measured, ...rest }) => rest);
+  const loop = shown(code.loop);
+  const all = JSON.stringify({ target, name, symbol, params, loop, result, items });
+  // A field is mostly called the same in the text.
+  const field = /"name":"(\w+)","symbol":"(\w+)","type"/g;
+  const said = all.replace(field, (f, n, symbol) => (n == symbol ? `"name":"${n}","type"` : f));
+  // Few structs lack some.
+  console.log(said.replaceAll(',"missingBytes":0', ""));
+}
+
+/** Most loops are over one thing, and the others have mostly no layers. */
+function shown(loop: GpuLoop | null): object | null {
+  if (loop == null || loop.layer != null) {
+    return loop;
+  }
+  const { layer, row, ...rest } = loop;
+  return row == null ? rest : { ...rest, row };
+}

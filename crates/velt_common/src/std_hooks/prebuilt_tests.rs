@@ -214,11 +214,14 @@ fn the_js_host_s_turns_are_in_the_executor_s_object_on_a_js_host_only() {
         assert!(h.prebuilt, "{}", h.name);
     }
 }
-/// Facts an object's code reads that no program of its target notes, so its object is right
-/// to leave their paths out: `foreignLoop` is noted only by the foreign loop's native
-/// modules (std/lang/hooks/foreign_loop_*.velt `prepare`), and the executor's object is
-/// WebAssembly's ([`for_target`]), where `#foreign-loop` is the variant that notes nothing.
-const NEVER_ON: &[(&str, &[&str])] = &[(EXECUTOR, &["foreignLoop"])];
+/// Facts an object's code reads that no program linking it notes, so its object is right to
+/// leave their paths out: `foreignLoop` is noted only by the foreign loop's native modules
+/// (std/lang/hooks/foreign_loop_*.velt `prepare`), and the executor's object is WebAssembly's
+/// ([`for_target`]), where `#foreign-loop` is the variant that notes nothing; `isolates` only by
+/// `installOnWorkers` (std/task/install.velt), whose module imports the executor's private
+/// sched_isolate_pin.velt, so a program that notes it compiles the executor and calls none of
+/// its object (module docs of `prebuilt.rs`, "State").
+const NEVER_ON: &[(&str, &[&str])] = &[(EXECUTOR, &["foreignLoop", "isolates"])];
 
 /// Every fact an object's code reads (`stdUsed("name")` in its private modules) is noted
 /// there too (`noteStdUse("name")`), on in its world ([`facts_on`]) or noted by no program

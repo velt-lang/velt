@@ -1,0 +1,101 @@
+// A closure that changes a variable it captured, stored in a field of an object that goes to
+// another task: refused however it gets into the field (#6013; closures kept elsewhere are not,
+// closure_kept_by_field). Each case has a function type of its own, so that none is refused for
+// another's field.
+import { channel } from "velt/sync";
+
+type Assigned = { f?: (a: string) => void };
+type Passed = { f?: (a: number) => void };
+type Read = { f?: (a: boolean) => void };
+type Hook = { hook: (a: boolean) => void };
+type Made = { f?: (a: string, b: string) => void };
+type Element = { f?: (a: number, b: number) => void };
+type Dynamic = { f?: (a: boolean, b: boolean) => void };
+
+class Base {
+  k = 1;
+}
+class Below extends Base {
+  f: (a: string, b: number) => void = () => {};
+}
+
+interface Holder {
+  run(): void;
+  f: ((a: number, b: string) => void) | null;
+}
+class Held implements Holder {
+  f: ((a: number, b: string) => void) | null = null;
+  run(): void {
+    this.f?.(1, "a");
+  }
+}
+
+function put(o: Passed, f: (a: number) => void): void {
+  o.f = f;
+}
+
+async function main() {
+  let n = 0;
+
+  const assigned: Assigned = {};
+  assigned.f = (a: string) => {
+    n += 1;
+  };
+  await channel<Assigned>().send(assigned);
+
+  const passed: Passed = {};
+  put(passed, (a: number) => {
+    n += 2;
+  });
+  await channel<Passed>().send({ ...passed });
+
+  const from: Hook = {
+    hook: (a: boolean) => {
+      n += 3;
+    },
+  };
+  const { hook } = from;
+  const read: Read = { f: hook };
+  await channel<Read>().send(read);
+
+  const makers = {
+    make: (by: number) => (a: string, b: string) => {
+      n += by;
+    },
+  };
+  const made: Made = { f: makers.make(4) };
+  await channel<Made>().send(made);
+
+  const all = [
+    (a: number, b: number) => {
+      n += 5;
+    },
+  ];
+  const element: Element = { f: all[0] };
+  await channel<Element>().send(element);
+
+  const seen: Dynamic = {};
+  const x: any = seen;
+  x.f = (a: boolean, b: boolean) => {
+    n += 6;
+  };
+  await channel<Dynamic>().send(seen);
+
+  const below = new Below();
+  below.f = (a: string, b: number) => {
+    n += 7;
+  };
+  const base: Base = below;
+  await channel<Base>().send(base);
+
+  const held = new Held();
+  const holder: Holder = held;
+  holder.f = (a: number, b: string) => {
+    n += 8;
+  };
+  await channel<Held>().send(held);
+
+  console.log(n);
+}
+
+await main();

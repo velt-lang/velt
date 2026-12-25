@@ -1,0 +1,82 @@
+// A library's buffer in memory of its own takes the elements of an array of the program's structs and
+// gives them back, though the library doesn't know their type (velt/ffi's `lendArray`): the array's
+// own memory crosses, with no copy on Velt's side.
+import { lendArray, lendArrayReadonly, Ptr } from "velt/ffi";
+
+declare c("c") function memcpy(to: Ptr<void>, from: Ptr<void>, n: usize): Ptr<void>;
+
+class Store<T> {
+  private bytes: u8[] = [];
+
+  write(xs: readonly T[]): void {
+    // SAFETY: `memcpy` writes the bytes `bytes` has, and keeps no address.
+    unsafe {
+      lendArrayReadonly(xs, (from, size) => {
+        this.bytes = Buffer.alloc(size);
+        lendArray(this.bytes, (to, room) => memcpy(to, from, room));
+      });
+    }
+  }
+
+  /** Into `xs`, from its start; gives the number of bytes. */
+  read(xs: T[]): usize {
+    // SAFETY: as in `write`; no more than either has.
+    return unsafe { lendArray(
+      xs,
+      (to, size) => lendArrayReadonly(this.bytes, (from, room) => {
+        const n = size < room ? size : room;
+        memcpy(to, from, n);
+        return n;
+      }),
+    ) };
+  }
+}
+
+struct Vec3 {
+  x: f32;
+  y: f32;
+  z: f32;
+}
+
+struct Body {
+  at: Vec3;
+  speed: Vec3;
+  id: u32;
+}
+
+const bodies = new Store<Body>();
+bodies.write([
+  { at: { x: 1, y: 2, z: 3 }, speed: { x: 0.5, y: 0, z: -1 }, id: 7 },
+  { at: { x: 4, y: 5, z: 6 }, speed: { x: 0, y: 1, z: 0 }, id: 9 },
+]);
+const none: Vec3 = { x: 0, y: 0, z: 0 };
+const back: Body[] = [
+  { at: none, speed: none, id: 0 },
+  { at: none, speed: none, id: 0 },
+];
+console.log(bodies.read(back), back);
+
+// An `any` converted to an array is a view of it: what C wrote goes on to the array behind it.
+const numbers = new Store<i32>();
+numbers.write([7, 8, 9]);
+const loose: any = [1, 2, 3];
+console.log(numbers.read(loose as i32[]), loose);
+
+// Also when the callback throws after C wrote.
+try {
+  const view = loose as i32[];
+  // SAFETY: as above; both have 12 bytes.
+  unsafe {
+    lendArray(view, (to, size) => {
+      lendArrayReadonly([4, 5, 6] as i32[], (from, _) => memcpy(to, from, size));
+      throw new Error("stopped");
+    });
+  }
+} catch (e) {
+  console.log((e as Error).message, loose);
+}
+
+const empty: Body[] = [];
+// SAFETY: nothing uses the address.
+const isNull = unsafe { lendArray(empty, (at, bytes) => [Ptr.addressOf(at) == 0, bytes == 0]) };
+console.log(bodies.read(empty), isNull);

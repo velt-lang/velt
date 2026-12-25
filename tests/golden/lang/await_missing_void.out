@@ -1,0 +1,42 @@
+true false object 7
+await null undefined null null
+await undefined null
+return null null null null
+yield null
+resolve null null
+then null null
+all [ null, null, undefined, null, 4 ]
+settled [
+  { status: 'fulfilled', value: null },
+  { status: 'fulfilled', value: undefined }
+]
+race null null
+await undefined undefined undefined 5
+await null undefined
+return undefined 5 undefined undefined
+yield undefined
+resolve undefined 5
+then undefined undefined
+all [ 5, undefined, null, undefined, 4 ]
+settled [
+  { status: 'fulfilled', value: undefined },
+  { status: 'fulfilled', value: null }
+]
+race undefined undefined
+await undefined undefined undefined undefined
+await 3 3
+return undefined undefined undefined 3
+yield undefined
+resolve undefined undefined
+then undefined 3
+all [ undefined, undefined, 3, 3, 4 ]
+settled [
+  { status: 'fulfilled', value: undefined },
+  { status: 'fulfilled', value: 3 }
+]
+race undefined undefined
+null null null undefined
+null null
+[ null, undefined ]
+for null
+for undefined

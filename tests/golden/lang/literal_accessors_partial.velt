@@ -1,0 +1,133 @@
+// check: no leaks
+// A literal with getters and setters as a `Partial<I>` of an interface with methods, one of them
+// around another (#6247): sigx's server context, whose `url`, `status` and `locals` come from the
+// inner context where it has them and from the outer one where not.
+function nested(): void {
+  interface Ctx {
+    url: string;
+    status(code: number): void;
+    locals: Record<string, unknown>;
+    readonly req: string;
+  }
+  function merged(outer: Ctx, inner: Partial<Ctx>): Partial<Ctx> {
+    return {
+      get url() {
+        return inner.url ?? outer.url;
+      },
+      set url(v) {
+        if (inner.url !== undefined) {
+          inner.url = v;
+        } else {
+          outer.url = v ?? "";
+        }
+      },
+      get status() {
+        return inner.status ?? outer.status;
+      },
+      get locals() {
+        return { ...outer.locals, ...(inner.locals ?? {}) };
+      },
+      get req() {
+        return outer.req;
+      },
+    };
+  }
+  const log: number[] = [];
+  const base: Ctx = {
+    url: "/base",
+    status(c) {
+      log.push(c);
+    },
+    locals: { a: 1 },
+    req: "R",
+  };
+  const m1 = merged(base, { locals: { b: 2 } });
+  const m2 = merged(base, m1);
+  console.log(m1.url, m2.url, m2.req, JSON.stringify(m2.locals ?? {}));
+  m2.url = "/new";
+  console.log(base.url, m1.url, m2.url);
+  m2.status?.(7);
+  m1.status?.(8);
+  console.log(log.join());
+  console.log(Object.keys(m2).join(), JSON.stringify(m2));
+}
+
+function one(): void {
+  interface Ctx {
+    url: string;
+    status(code: number): void;
+    locals: Record<string, unknown>;
+  }
+  let u = "/a";
+  const codes: number[] = [];
+  const outer: Ctx = {
+    url: "/o",
+    status(c) {
+      codes.push(c);
+    },
+    locals: {},
+  };
+  const m: Partial<Ctx> = {
+    get url() {
+      return u;
+    },
+    set url(v) {
+      u = v ?? "";
+    },
+    get status() {
+      return outer.status;
+    },
+    locals: {},
+  };
+  console.log(m.url, Object.keys(m).join());
+  m.url = "/b";
+  console.log(u, m.url);
+  m.status?.(404);
+  console.log(codes.join(), "status" in m, "zz" in m);
+}
+
+// A getter passes `this` on: the same object, as the type expected there.
+function passed(): void {
+  interface Ctx {
+    request: { url: string };
+    url: URL;
+    status(code: number): void;
+    locals: Record<string, unknown>;
+  }
+  function member(e: Partial<Ctx>, self: Partial<Ctx>): string {
+    return look(self);
+  }
+  function look(c: Partial<Ctx>): string {
+    return c.url?.href ?? "none";
+  }
+  const o: Partial<Ctx> = {
+    get url() {
+      return new URL("http://x/" + (this.locals === undefined));
+    },
+    get request() {
+      return { url: look(this) };
+    },
+    locals: undefined,
+  };
+  console.log(o.request?.url, look(o));
+  const seen: Partial<Ctx>[] = [];
+  const p: Partial<Ctx> = {
+    get status() {
+      seen.push(this);
+      return undefined;
+    },
+    locals: {},
+  };
+  p.status;
+  console.log(seen.length, seen[0] === p, "status" in p, "url" in p);
+  (p as Record<string, unknown>)["locals"] = { z: 1 };
+  console.log(JSON.stringify(p.locals ?? {}));
+  p.locals = undefined;
+  // It holds the object whose getter holds it.
+  seen.length = 0;
+  console.log(p.locals);
+}
+
+nested();
+passed();
+one();

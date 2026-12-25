@@ -1,0 +1,22 @@
+text t true false
+case text
+text t true false
+case text
+c c false false
+case d
+num other false true
+case num
+true b false false
+case d
+1 true false false false
+one
+1 true false false false
+one
+3 false true false false
+d
+2 false false true true
+hi
+4 3 0 true 1 2
+true false true false 2 1 false
+true,false,false true,false,false false,true,false
+true,false false,true

@@ -4,9 +4,11 @@
 
 import { anyArg, anyFnArg, anyIntArg } from "./any_methods";
 import { anyJoin, anyString, anyText } from "./any_text";
+import { anyToKept } from "velt/lang/intrinsics";
 
 // Arrays: `T` is the element type of the array held; arguments are converted to it as
-// `x as T` converts them (a value of another type is a `TypeError`), elements go to callbacks
+// `x as T` converts them (a value of another type is a `TypeError`; a number for an integer `T`
+// is kept or stops, as a write through `any` keeps it: `anyToKept`), elements go to callbacks
 // and back as `any`.
 
 /** The position `i` (`ToIntegerOrInfinity`, negative from the end) clamped to `0..=n`. */
@@ -19,7 +21,7 @@ function anyPos(i: i64, n: i64): i64 {
 
 export function anyArr_push<T>(a: T[], args: any[]): any {
   for (let k: i64 = 0; k < (args.length as i64); k++) {
-    a.push(args[k as usize] as T);
+    a.push(anyToKept<T>(args[k as usize], true));
   }
   return a.length as number;
 }
@@ -35,7 +37,7 @@ export function anyArr_shift<T>(a: T[], args: any[]): any {
 export function anyArr_unshift<T>(a: T[], args: any[]): any {
   const items: T[] = [];
   for (let k: i64 = 0; k < (args.length as i64); k++) {
-    items.push(args[k as usize] as T);
+    items.push(anyToKept<T>(args[k as usize], true));
   }
   a.unshift(...items);
   return a.length as number;
@@ -49,7 +51,7 @@ export function anyArr_splice<T>(a: T[], args: any[]): any {
   count = count < 0 ? 0 : count > n - start ? n - start : count;
   const items: T[] = [];
   for (let k: i64 = 2; k < (args.length as i64); k++) {
-    items.push(args[k as usize] as T);
+    items.push(anyToKept<T>(args[k as usize], true));
   }
   return a.splice(start, count, ...items);
 }
@@ -72,6 +74,17 @@ export function anyArr_copyWithin<T>(a: T[], args: any[]): any {
   const target = anyIntArg(args, 0, 0);
   const start = anyIntArg(args, 1, 0);
   a.copyWithin(target, start, anyIntArg(args, 2, 9223372036854775807));
+  return a;
+}
+
+export function anyArr_fill<T>(a: T[], args: any[]): any {
+  const x = anyToKept<T>(anyArg(args, 0), true);
+  const n = a.length as i64;
+  const start = anyPos(anyIntArg(args, 1, 0), n);
+  const end = anyPos(anyIntArg(args, 2, 9223372036854775807), n);
+  if (start < end) {
+    a.fill(x, start, end);
+  }
   return a;
 }
 
@@ -121,8 +134,11 @@ export function anyArr_concat<T>(a: T[], args: any[]): any {
   for (let k: i64 = 0; k < (args.length as i64); k++) {
     const x = args[k as usize];
     if (Array.isArray(x)) {
-      for (const y of x) {
-        out.push(y);
+      // By index: the steps of a loop over an `any` may throw, and the glue calls this as one that
+      // doesn't.
+      const n = x.length as number;
+      for (let i = 0; i < n; i++) {
+        out.push(x[i]);
       }
     } else {
       out.push(x);

@@ -1,0 +1,21 @@
+// Row for #379 records part 2a: string literals held as `any`, stored into `Record<string, any>`
+// literals the way JSX props are (class names, tags, titles), 200,000 times, read back and
+// compared with a literal. Count instructions (cachegrind), base and head compiler with their std.
+function main() {
+  let total = 0;
+  for (let i = 0; i < 200000; i++) {
+    const props: Record<string, any> = {
+      class: "row",
+      tag: (i & 1) == 0 ? "even" : "odd",
+      title: "item",
+      role: "listitem",
+    };
+    if (props.class === "row" && props.tag === "even") {
+      total += 1;
+    }
+    total += (props.title as string).length;
+  }
+  console.log(total);
+}
+
+main();

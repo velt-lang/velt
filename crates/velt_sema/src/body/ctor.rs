@@ -115,6 +115,7 @@ impl FnCx<'_, '_> {
             // is assigned, as in JavaScript: tsc requires neither an assignment nor one before a
             // read.
             .filter(|(_, fl)| !fl.has_default && !takes_undefined(&self.cx.ty, fl.ty))
+            .filter(|(_, fl)| !hir::set_flags::is_flag(&fl.name))
             .map(|(i, fl)| ((a.own_fields_start + i) as u32, fl.name.clone()))
             .collect();
         let class = a.name.clone();
@@ -208,7 +209,7 @@ impl FnCx<'_, '_> {
     /// The targets of the constructor's `this.f ??= v` / `||=`: their read of `f` is no read
     /// before its assignment, as tsc counts it (TS2565 doesn't apply). The slot holds what it
     /// gives: a class instance, `Map` or function field is tested (`ctor_logical`), any other
-    /// reads its zero, as the classes docs describe (the first of them in the body is an
+    /// is told by the flag beside it (`set_flags`; the first of them in the body is an
     /// assignment instead, `ctor_first_write`).
     fn logical_reads(&self) -> Vec<velt_common::Span> {
         (self.f.logical_targets.iter())
@@ -217,10 +218,25 @@ impl FnCx<'_, '_> {
             .collect()
     }
 
+    /// The logical assignments to the constructor's fields, also those in a closure it creates (its
+    /// frame is an outer one there).
+    fn ctor_logical_targets(&self) -> impl Iterator<Item = &(velt_common::Span, String, bool)> {
+        std::iter::once(&self.f)
+            .chain(self.outer.iter())
+            .flat_map(|f| f.logical_targets.iter())
+    }
+
+    /// Is the target at `span` one of the constructor's `this.f ??= v` / `||=` / `&&=`?
+    pub(super) fn ctor_target(&self, span: velt_common::Span) -> bool {
+        self.ctor_logical_targets().any(|(s, ..)| *s == span)
+    }
+
     /// A constructor's `this.f ??= v` / `this.f ||= v` (`ctor_first_write`): the first write of
     /// `f` is `this.f = v`; on a class instance, `Map` or function field, any other one is
     /// `if (FieldUnset(this.f)) this.f = v`, which is JavaScript's on the `undefined` such a slot
-    /// holds before it is assigned (a value of these types is never `null`, `0` or `false`).
+    /// holds before it is assigned (a value of these types is never `null`, `0` or `false`). A field
+    /// of another type is tested by the flag beside it (`collect/set_flags.rs`), and a set one takes the
+    /// operator as written.
     pub(super) fn ctor_logical(
         &mut self,
         op: Option<ast::BinaryOp>,
@@ -241,10 +257,7 @@ impl FnCx<'_, '_> {
         if !and && self.f.first_writes.contains(&target.span) {
             return Some(self.assign_as(None, target, value, as_value, span));
         }
-        // Also one in a closure the constructor creates (its frame is an outer one there).
-        let name = std::iter::once(&self.f)
-            .chain(self.outer.iter())
-            .flat_map(|f| f.logical_targets.iter())
+        let name = (self.ctor_logical_targets())
             .find(|(s, _, a)| *s == target.span && *a == and)
             .map(|(_, f, _)| f.clone())?;
         // The field's type as the target reads here (also in a closure, through its `this`).
@@ -257,7 +270,9 @@ impl FnCx<'_, '_> {
             T::Dyn(..) => crate::ctor_reads::dyn_slot(self.cx, fty),
             _ => false,
         };
-        if !slot {
+        // A value of any other type can't say that it is unset: the flag beside the field does.
+        let flagged = !slot && !and && crate::collect::set_flags::has_flag(self.cx, &place);
+        if !slot && !flagged {
             return None;
         }
         if let E::Field { mode, .. } = &mut place.kind {
@@ -273,7 +288,7 @@ impl FnCx<'_, '_> {
         // A set class, `Map` or function value is truthy and not nullish: `??=` / `||=` leave
         // it, `&&=` assigns. A type parameter may be another type (velt_vir `field_unset` is
         // false there), so a set field takes the assignment as written (`0 ||= 5` assigns).
-        let set = if matches!(self.cx.ty.kind(fty), T::Param(_)) {
+        let set = if flagged || matches!(self.cx.ty.kind(fty), T::Param(_)) {
             let diags = self.cx.diags.len();
             self.f.logical_plain = Some(target.span);
             let (h, _) = self.assign_as(op, target, value, false, span);

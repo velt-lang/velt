@@ -1,0 +1,48 @@
+3 3 true true
+4 5 6
+undefined none
+-1 8
+4 1 z,n
+x
+y
+1 2
+6 b
+[ 1, 2 ]
+2 2 2
+2 2 extra
+DEEP 1
+2 1
+n2 s3 none
+9 9.0 s,n
+9
+a 1-2
+12 4
+DFLT!
+2 [ 4, 5 ]
+6
+false on,count,s,xs,n
+1 13
+23 6
+true
+true undefined
+6
+gone true
+3
+null nul
+5
+1 true
+5 4
+1 t
+false false
+none
+{ a: [ 3 ], b: [ 1, 2 ] }
+{ x: 2, y: 1 }
+dyn s,on,xs,n,zz
+3 1
+9 2
+true 3
+8
+2 [ 1, 2 ] 4
+undefined 2 9
+2 q { n: 2, z: 'q' }
+12 tt 2 { n: 12, t: 'tt', q: 'qq' }

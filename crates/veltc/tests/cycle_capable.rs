@@ -3,6 +3,8 @@
 //! including the edges through closures, interface values, class hierarchies, uniquely owned
 //! objects and weak maps' entries. Counted types that cannot reach themselves stay out.
 
+#[path = "cycle_capable/computed.rs"]
+mod computed;
 mod no_window;
 mod test_dir;
 
@@ -931,52 +933,36 @@ fn recording_the_cycle_facts_adds_no_error_to_a_program_that_compiles() {
 }
 
 #[test]
-fn only_a_build_that_asks_for_the_set_computes_it_and_the_program_is_the_same() {
-    // No code generation reads the set yet: a build computes it only for the report (and the
-    // lint), since on every build the analysis cost 2.3% of a debug build's lowering at 10k
-    // lines and 8.8% at 100k (#5278). Asking changes nothing in the program.
-    let src = "class TreeNode {
-                 parent: TreeNode | null = null;
-                 children: TreeNode[] = [];
-                 add(c: TreeNode) { c.parent = this; this.children.push(c); }
-               }
-               function main() {
-                 const root = new TreeNode();
-                 const kid = new TreeNode();
-                 root.add(kid);
-                 const handlers: (() => number)[] = [];
-                 handlers.push((): number => handlers.length + root.children.length);
-                 console.log(handlers[0](), kid.parent === root);
-               }";
-    let profile = ("VELT_LOWER_PROFILE", "1");
-    let (plain, plain_err) = vir_and_stderr(src, &[profile]);
-    let (asked, asked_err) = vir_and_stderr(src, &[profile, ("VELT_DEBUG_COUNTED", "1")]);
-    let passes = |err: &str, what: &str| {
-        (err.lines())
-            .filter(|l| l.starts_with("velt-lower: pass ") && l.ends_with(what))
-            .count()
-    };
-    assert!(
-        passes(&plain_err, "cycle-capable set not computed") > 0,
-        "{plain_err}"
+fn json_trees_are_acyclic() {
+    // std marks `JsonTree` `@acyclic()` (copy-on-write: a node is never added below itself), so
+    // neither it nor an object's members, which reach themselves only through it, are traced.
+    let c = cycle_capable(
+        "function main() {
+           const a = JsonValue.object();
+           const b = JsonValue.array();
+           b.push(a);
+           a.set(\"b\", b);
+           const c = a.clone();
+           c.set(\"c\", a);
+           console.log(a.stringify(), c.stringify());
+         }",
     );
-    assert_eq!(
-        passes(&plain_err, "cycle-capable set computed"),
-        0,
-        "{plain_err}"
+    assert!(!c.contains("JsonTree"), "{c}");
+    assert!(!c.contains("TreeObject"), "{c}");
+}
+
+#[test]
+fn regex_trees_and_programs_are_acyclic() {
+    // std marks a pattern's syntax tree `Node` and its `Program` `@acyclic()` (each made over
+    // parts made before it), so compiling and running a pattern traces neither.
+    let c = cycle_capable(
+        "function main() {
+           const r = /(a|b)+c{2,}/g;
+           console.log(\"xabcc abacc\".replace(r, \"-\"));
+         }",
     );
-    assert!(
-        passes(&asked_err, "cycle-capable set computed") > 0,
-        "{asked_err}"
-    );
-    assert_eq!(passes(&asked_err, "set not computed"), 0, "{asked_err}");
-    let line = (asked_err.lines())
-        .find_map(|l| l.strip_prefix("velt: cycle-capable types:"))
-        .unwrap_or_else(|| panic!("no cycle-capable types reported:\n{asked_err}"));
-    assert!(has(line.trim(), "class TreeNode"), "{line}");
-    assert!(has_closures(line), "{line}");
-    assert_eq!(
-        plain, asked,
-        "the program's VIR depends on whether the set was asked for"
-    );
+    for name in ["Node", "Program"] {
+        let named = |e: &str| e == name || e.ends_with(&format!("::{name}"));
+        assert!(!c.split(", ").any(named), "{name}: {c}");
+    }
 }

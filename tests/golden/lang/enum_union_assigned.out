@@ -1,0 +1,18 @@
+Ktext Ktext Ktext text text text text
+4 text! TEXT t 4 true string
+Ktext
+Knum
+Ktext
+5 false
+other!
+Ktext Ktext Knum
+L2 3 -2 3 2.0
+L2
+3
+2
+text
+loop0
+set 3
+textnumtext,numtextL2Ktext none
+now other
+6 2 -2 2 4 4 text1 numtrue

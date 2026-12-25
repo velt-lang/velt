@@ -107,7 +107,11 @@ export struct ChildProcess {
 }
 
 /** Starts `program` with `args`. Stdio defaults to "inherit"; use "pipe" to talk to it. */
-export function spawn(program: string, args: string[] = [], opts: SpawnOptions = {}): ChildProcess {
+export function spawn(
+  program: string,
+  args: readonly string[] = [],
+  opts: SpawnOptions = {},
+): ChildProcess {
   const stdio = stdioBits(opts.stdin, 0) | stdioBits(opts.stdout, 2) | stdioBits(opts.stderr, 4);
   const spec = specOf(program, args, opts.cwd, opts.env, opts.clearEnv ?? false, stdio);
   const handle = startedOr(childSpawn(spec), program, args, false);

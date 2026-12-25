@@ -6,6 +6,7 @@
 //! definition here, and nothing later. The decorators the compiler acts on itself are [`known`]'s,
 //! [`export`]'s and [`layout`]'s.
 
+pub(crate) mod acyclic;
 mod consts;
 mod export;
 mod known;
@@ -112,10 +113,16 @@ pub(crate) fn decl_of<'m>(f: &FnInfo<'m>) -> Option<&'m ast::FnSig> {
 /// Check every declaration of a decorator, and every use, of the definitions from `from` on (a
 /// whole program's from 0, std modules added during the check from where they start).
 pub(crate) fn check<'m>(cx: &mut Ctx<'m>, from: u32) {
-    let mut seen = FxHashSet::default();
     let mut properties = AbstractProperties::default();
     let roles = known::Roles::find(cx);
     let export_role = export::role(cx);
+    let gpu_roles = crate::gpu::mark_roles(cx);
+    cx.gpu.code = crate::gpu::code_role(cx);
+    cx.gpu.vectors = crate::gpu::vector_roles(cx);
+    cx.gpu.matrices = crate::gpu::matrix_roles(cx);
+    cx.gpu.ints = crate::gpu::ints_roles(cx);
+    cx.gpu.masks = crate::gpu::mask_roles(cx);
+    cx.gpu.handles = crate::gpu::handle_roles(cx);
     for i in from as usize..cx.info.len() {
         let d = DefId(i as u32);
         match &cx.info[i] {
@@ -131,7 +138,11 @@ pub(crate) fn check<'m>(cx: &mut Ctx<'m>, from: u32) {
                 if sig.is_decorator {
                     check_declaration(cx, d, module, sig);
                 }
-                if decorated && seen.insert(sig as *const ast::FnSig as usize) {
+                if decorated
+                    && cx
+                        .decorated_checked
+                        .insert(sig as *const ast::FnSig as usize)
+                {
                     let property = properties.has(cx, d, sig);
                     function_uses(cx, d, module, kind, property, sig);
                     let is_abstract = properties.is_abstract(cx, d, sig);
@@ -139,6 +150,7 @@ pub(crate) fn check<'m>(cx: &mut Ctx<'m>, from: u32) {
                     known::variant(cx, roles, d, sig);
                     own::check(cx, d);
                     export::check(cx, export_role, d, sig);
+                    crate::gpu::check_mark(cx, gpu_roles, d, sig);
                 }
             }
             DefInfo::Adt(a) => {
@@ -147,9 +159,14 @@ pub(crate) fn check<'m>(cx: &mut Ctx<'m>, from: u32) {
                 };
                 let decorated = !decl.decorators.is_empty()
                     || decl.fields.iter().any(|f| !f.decorators.is_empty());
-                if decorated && seen.insert(decl as *const ast::TypeDecl as usize) {
+                if decorated
+                    && cx
+                        .decorated_checked
+                        .insert(decl as *const ast::TypeDecl as usize)
+                {
                     type_uses(cx, d, module, decl);
                     layout::check(cx, d, false);
+                    acyclic::check(cx, d);
                 }
             }
             DefInfo::Enum(e) => {
@@ -163,6 +180,7 @@ pub(crate) fn check<'m>(cx: &mut Ctx<'m>, from: u32) {
                 let target = DecoratorTarget::Def(d);
                 uses(cx, module, &decl.decorators, TYPE, Some(target));
                 layout::check(cx, d, true);
+                acyclic::check(cx, d);
             }
             _ => {}
         }

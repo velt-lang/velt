@@ -1,0 +1,53 @@
+// check: no leaks
+// Two arrays held as `any` are equal by their elements, whatever element types they have in Velt
+// (#6045): in Node an array has none, and a tuple is an array.
+
+class B {
+  k = 1;
+}
+
+class G extends B {
+  v = 2;
+}
+
+function both(name: string, a: any, b: any): void {
+  console.log(
+    name,
+    deepEqual(a, b),
+    deepEqual(b, a),
+    deepEqual([a], [b]),
+    deepEqual({ a }, { a: b }),
+  );
+}
+
+both("union", [1], [1] as (number | string)[]);
+both("any", [1, 2], [1, 2] as any[]);
+both("other value", [1, 2], [1, "2"] as any[]);
+both("other length", [1], [1, undefined] as any[]);
+both("empty", [] as number[], [] as string[]);
+both("base class", [new G()] as B[], [new G()]);
+both("other class", [new B()] as B[], [new G()]);
+both("null", [1, null] as (number | null)[], [1, null] as (number | string | null)[]);
+both("null, undefined", [undefined] as (number | undefined)[], [null] as (number | null)[]);
+both("tuple", [1, "a"] as [number, string], [1, "a"] as (number | string)[]);
+both("nested", [[1], [2]] as any[], [[1], [2]] as (number | string)[][]);
+both("objects", [{ x: 1 }], [{ x: 1 }] as { x: number | string }[]);
+both("NaN", [NaN], [NaN] as any[]);
+both("-0", [0], [-0] as any[]);
+both("typed array", new Uint8Array([1]), [1]);
+both("typed arrays", new Uint8Array([1]), new Uint16Array([1]));
+both("Buffer", Buffer.from([1]), [1]);
+both("object", [1], { "0": 1 });
+
+const p: any = new Proxy([1, 2], {});
+const q: any = new Proxy([1, 2] as (number | string)[], {});
+const plain: any = [1, 2] as any[];
+console.log(deepEqual(p, q), deepEqual(p, plain), deepEqual(plain, q));
+
+const ring: any[] = [1];
+ring.push(ring);
+const other: (any | number)[] = [1];
+other.push(other);
+console.log(deepEqual(ring as any, other as any));
+ring.pop();
+other.pop();

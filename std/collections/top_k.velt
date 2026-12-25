@@ -75,7 +75,9 @@ export class TopK<K> {
     this.scores.push(score);
     arraySwap(this.keys, 0, n);
     arraySwap(this.scores, 0, n);
-    arrayTruncate(this.keys, n);
+    // The key is dropped at the end, when the heap is whole again: a `[Symbol.dispose]` may look
+    // at it.
+    const lowest = this.keys.pop();
     arrayTruncate(this.scores, n);
     this.siftDown(0);
     return true;
@@ -83,8 +85,8 @@ export class TopK<K> {
 
   /** Removes every key; `k` stays. */
   clear() {
-    arrayTruncate(this.keys, 0);
     arrayTruncate(this.scores, 0);
+    arrayTruncate(this.keys, 0);
   }
 
   /**

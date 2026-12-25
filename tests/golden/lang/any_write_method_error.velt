@@ -1,0 +1,27 @@
+// A method that throws, called through `any` by a function written through `any`, and a method
+// read as a value and written so, as the only throwing functions the program holds as `any` (#5444).
+class Store {
+  get(n: number): string {
+    if (n > 5) throw new Error("get " + n);
+    return "ok " + n;
+  }
+}
+
+type Holder = { read: (n: number) => string };
+
+function main(): void {
+  const store = new Store();
+  const s: any = store;
+  const h: Holder = { read: (n) => "" };
+  const a: any = h;
+  a.read = (n: number): string => s.get(n);
+  for (const n of [1, 9]) {
+    try {
+      console.log(h.read(n));
+    } catch (e) {
+      console.log("caught " + String(e));
+    }
+  }
+}
+
+main();

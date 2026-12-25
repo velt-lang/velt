@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "allowNative": [
+    "buffers"
+  ],
+  "packages": [
+    {
+      "name": "buffers",
+      "version": "0.1.0",
+      "source": "path+_buffers"
+    }
+  ]
+}

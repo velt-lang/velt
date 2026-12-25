@@ -1,0 +1,105 @@
+// A texture that is written in a loop over its pixels: on the processor, and split into runs.
+import {
+  gpu,
+  gpuBlock,
+  gpuCode,
+  Texture2D,
+  vec2f,
+  vec2i,
+  vec4f,
+  WritableTexture2D,
+} from "velt/gpu";
+import type { GpuCode, Sampler, Vec2i, Vec4f } from "velt/gpu";
+import { show } from "./_gpu_shown";
+
+/** Darker towards the edges. */
+@gpu
+function vignette(out: WritableTexture2D, from: Texture2D, smooth: Sampler, strength: f32): void {
+  for (let y: i32 = 0; y < out.size().y; y++) {
+    for (let x: i32 = 0; x < out.size().x; x++) {
+      const at = vec2i(x, y);
+      const place = (vec2f(at) + 0.5) / vec2f(out.size());
+      const color = from.sampleLevel(smooth, place, 0);
+      const far = place.distance({ x: 0.5, y: 0.5 });
+      if (far > 0.5) {
+        continue;
+      }
+      out.store(at, vec4f(color.xyz * (1 - far * strength), color.w));
+    }
+  }
+}
+
+/** Helpers that write: they are passed the place, or the two numbers. */
+function plus(to: WritableTexture2D, at: Vec2i, color: Vec4f, by: f32): f32 {
+  to.store(at, color * by);
+  return by;
+}
+
+function put(to: WritableTexture2D, x: u32, y: u32, color: Vec4f): void {
+  to.store(vec2i(x as i32, y as i32), color);
+}
+
+/** `number`s that count, constants between the loops, two textures of one size, an array that is
+ * read and one all pixels add to. */
+@gpu
+function both(
+  a: WritableTexture2D,
+  table: readonly f32[],
+  b: WritableTexture2D,
+  scale: f32,
+  counts: u32[],
+): void {
+  const size = a.size();
+  const wide = size.x;
+  for (let row = 0; row < size.y; row++) {
+    const line = (row as f32) * scale;
+    for (let column = 0; column < wide; column++) {
+      const color = vec4f(column as f32, line, table[column], 1);
+      let n: f32 = 0;
+      for (let k = 0; k < 2; k++) {
+        n += plus(a, vec2i(column as i32, row as i32), color, k as f32);
+      }
+      put(b, column as u32, row as u32, color * n);
+      counts[(line as u32) + 1] += (column as u32) + 1;
+    }
+  }
+}
+
+function showBlock<F>(code: GpuCode<F>): void {
+  show(code);
+  const block = gpuBlock(code.params.filter((p) => p.kind == "value"));
+  console.log(code.params.map((p) => `${p.name} ${p.kind} ${p.type.name} ${p.written}`).join(", "));
+  const fields = block.fields.map((f) => f.value);
+  console.log(JSON.stringify({ block: code.name, variable: "gpu_block", ...block, fields }));
+}
+
+function reds(t: WritableTexture2D): string {
+  const [image, all]: [Texture2D, string[]] = [t.texture(), []];
+  const size = t.size();
+  for (let y: i32 = 0; y < size.y; y++) {
+    for (let x: i32 = 0; x < size.x; x++) {
+      all.push(`${image.load(vec2i(x, y), 0).x}`);
+    }
+  }
+  return `${size.x} x ${size.y}: ${all.join(" ")}`;
+}
+
+const white = vec4f(1, 1, 1, 1);
+const out = WritableTexture2D.of(4, 2);
+const early = out.texture();
+vignette(out, Texture2D.of(2, 2, [white, white, white, white]), {}, 1);
+console.log(reds(out), early.load(vec2i(1, 1), 0).x);
+const [a, b]: [WritableTexture2D, WritableTexture2D] = [
+  WritableTexture2D.of(2, 2),
+  WritableTexture2D.of(2, 2),
+];
+const counts: u32[] = [0, 0, 0, 0, 0];
+both(a, [10, 20], b, 3, counts);
+console.log(counts, reds(a), reds(b), a.texture().load(vec2i(1, 1), 0));
+try {
+  WritableTexture2D.of(0, 2);
+} catch (e) {
+  console.log(`${e}`);
+}
+showBlock(gpuCode(vignette));
+showBlock(gpuCode(both));

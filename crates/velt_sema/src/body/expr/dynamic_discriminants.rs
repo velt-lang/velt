@@ -34,7 +34,7 @@ impl FnCx<'_, '_> {
     /// has no such fields, or another member has them too.
     pub(super) fn discriminated_member_test(
         &mut self,
-        (tmp, dty): (LocalId, TyId),
+        (tmp, dty, u): (LocalId, TyId, TyId),
         m: TyId,
         members: &[TyId],
         reads: &mut Option<FieldReads>,
@@ -81,8 +81,17 @@ impl FnCx<'_, '_> {
         let x = self.mk(H::Local(tmp, UseMode::Borrow), dty, span);
         let share = self.intrinsic(Intrinsic::Share, vec![x], dty, span);
         // Converted as `x as M` converts it (an object of another object type is filled or
-        // viewed, an interface value converts through its implementation).
-        let value = self.cast_dynamic(share, m);
+        // viewed). An interface with methods through the union: an object whose fields may change
+        // is its view, or no value of it, never one member for good (velt_vir any_iface.rs
+        // `union_iface`).
+        self.cx.note_dyn_object_target(u);
+        let value = match self.cx.is_method_iface(m) {
+            true => {
+                self.cx.note_dyn_object_target(m);
+                self.intrinsic(Intrinsic::AnyTo, vec![share], u, span)
+            }
+            false => self.cast_dynamic(share, m),
+        };
         Some((test, value))
     }
 

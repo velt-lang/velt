@@ -1,0 +1,48 @@
+// An array of `async` functions with `T | Promise<T>` as their result that throw different
+// errors (#6208).
+type Step = (n: number) => string | Promise<string>;
+
+async function run(name: string, steps: Step[]): Promise<void> {
+  for (const s of steps) {
+    for (const n of [1, 2]) {
+      try {
+        console.log(name, await s(n));
+      } catch (e) {
+        console.log(name, e instanceof RangeError, (e as Error).name, (e as Error).message);
+      }
+    }
+  }
+}
+
+async function main(): Promise<void> {
+  const a: (n: number) => string | Promise<string> = async (n) => {
+    if (n > 1) {
+      throw new Error("a");
+    }
+    return "a";
+  };
+  const b: Step = async (n) => {
+    if (n > 1) {
+      throw new RangeError("b");
+    }
+    return "b";
+  };
+  const c = async (n: number) => {
+    if (n > 1) {
+      throw new TypeError("c");
+    }
+    return "c";
+  };
+  const plain: Step = (n) => "plain " + n;
+  await run("written", [a, b, plain]);
+  const steps: Step[] = [a, b, c, async (n) => (n > 1 ? JSON.parse("{") : "d"), plain];
+  await run("held", steps);
+  const only: ((n: number) => Promise<string>)[] = [c, async (n) => "e" + n];
+  for (const f of only) {
+    console.log("promises", await f(1));
+  }
+  const nested: { steps: Step[] } = { steps: [b, a] };
+  await run("nested", nested.steps);
+}
+
+main();

@@ -1,0 +1,12 @@
+// Module constants holding arrows that call each other, with a rest parameter as with fixed ones
+// (#3310): their written types are enough, as in TypeScript (#5932). Without a result type they
+// are refused (errors/arrow_constants_without_types.velt).
+const top = (...xs: number[]): number => (xs[0] <= 0 ? 0 : later(xs[0] - 1) + 1);
+const later = (n: number): number => (n <= 0 ? 0 : top(n - 1) + 1);
+
+const first = (x: number): number => (x <= 0 ? 0 : second(x - 1) + 1);
+const second = (n: number): number => (n <= 0 ? 0 : first(n - 1) + 1);
+
+function main() {
+  console.log(top(3), first(3));
+}

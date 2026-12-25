@@ -1,0 +1,147 @@
+// check: no leaks
+// The parameters of a function in an object literal where a union of object types is expected take
+// their types from the members that have the property, as in TypeScript.
+// Node twin: union_literal_fn_params.mjs.
+type Options = { onError?: (e: Error, info: string) => void; k?: number };
+type Ctx = { id: number };
+
+const first: Options | Ctx = {
+  onError: (e, info) => {
+    console.log(e.message, info.toUpperCase());
+  },
+};
+if ("onError" in first) {
+  first.onError?.(new Error("variable"), "a");
+}
+
+function use(o: Options | Ctx = { onError: (e) => console.log("default", e.message) }): void {
+  if ("onError" in o) {
+    o.onError?.(new Error("argument"), "b");
+  } else {
+    console.log("no handler");
+  }
+}
+
+use({ onError: (e, info) => console.log(e.message.length, info) });
+use({
+  onError(e) {
+    console.log("method", e.message);
+  },
+});
+use({ id: 1 });
+use();
+
+// Interfaces with methods, a class and a nullable parameter: the first call of a page renderer.
+interface RenderOptions {
+  onError?: (e: Error, info: string) => string;
+  streaming?: boolean;
+}
+
+interface RenderContext {
+  html: string[];
+  head(): string;
+  onError?: (e: Error, info: string) => string;
+}
+
+class App {
+  constructor(public name: string) {}
+}
+
+async function render(app: App | string, options?: RenderOptions | RenderContext): Promise<string> {
+  const name = typeof app === "string" ? app : app.name;
+  try {
+    if (name === "bad") {
+      throw new Error("render " + name);
+    }
+    return `<p>${name}</p>`;
+  } catch (e) {
+    return options?.onError?.(e as Error, "setup") ?? "none";
+  }
+}
+
+console.log(await render("ok", { onError: (e, info) => e.message + info }));
+console.log(await render(new App("bad"), { onError: (e, info) => `${info}: ${e.message}` }));
+console.log(await render("bad"));
+
+// Two members with the property: the same parameters, other results, or fewer parameters.
+type Num = { f: (n: number) => number; a?: string };
+type Text = { f: (n: number) => string; b?: string };
+const num: Num | Text = { f: (n) => n + 1 };
+const text: Num | Text = { f: (n) => n.toFixed(1) };
+console.log(num.f(1), text.f(2));
+
+type One = { g: (n: number) => string; a?: number };
+type Two = { g: (n: number, s: string) => string; b?: number };
+const two: One | Two = { g: (n, s) => n.toFixed(1) + s.length };
+if ("g" in two) {
+  console.log("two parameters");
+}
+
+// Told apart by a literal, in a literal that is no member's exactly.
+type Tagged =
+  | { kind: "n"; f: (n: number) => string; z?: number }
+  | { kind: "s"; f: (s: string) => string; z?: number }
+  | { id: number };
+const tagged: Tagged = { kind: "s", f: (s) => s.toUpperCase() };
+if ("kind" in tagged && tagged.kind === "s") {
+  console.log(tagged.f("tagged"));
+}
+
+// Functions in an array, a tuple, a nested literal and a branch; beside a spread.
+type Deep = {
+  list?: ((n: number) => number)[];
+  pair?: [number, (n: number) => string];
+  on?: { err?: (e: Error) => string; other?: number };
+  k?: number;
+};
+type Other = { on?: { err?: (e: Error) => string; other?: number }; id: number };
+const list: Deep | Ctx = { list: [(n) => n + 1, (n) => n * 2] };
+if ("list" in list) {
+  console.log(list.list?.map((f) => f(5)));
+}
+const pair: Deep | Ctx = { pair: [1, (n) => n.toFixed(2)] };
+if ("pair" in pair) {
+  console.log(pair.pair?.[1](3));
+}
+const deep: Deep | Other = { on: { err: (e) => e.message } };
+console.log(deep.on?.err?.(new Error("nested")));
+const yes = num.f(1) > 0;
+const branch: Deep | Other = { on: yes ? { err: (e) => e.message + "!" } : undefined };
+console.log(branch.on?.err?.(new Error("branch")));
+const base = { k: 4 };
+const spread: Options | Ctx = { ...base, onError: (e) => console.log("spread", e.message) };
+if ("onError" in spread) {
+  spread.onError?.(new Error("beside"), "c");
+}
+
+// A type parameter found from another argument.
+function apply<T>(v: T, o: { map?: (v: T) => T; k?: number } | Ctx): T {
+  return "map" in o && o.map ? o.map(v) : v;
+}
+
+console.log(
+  apply(3, { map: (v) => v * 2 }),
+  apply("q", { map: (v) => v + "!" }),
+  apply(1, { id: 2 }),
+);
+
+// The one member that can hold the literal takes it, whatever its property's type is.
+type Mixed = { f?: ((n: number) => string) | string | number; k?: number };
+const mixed: (Mixed | Ctx)[] = [{ f: (n) => n.toFixed(1) }, { f: "text" }, { f: 7 }, { id: 9 }];
+for (const m of mixed) {
+  if ("id" in m) {
+    console.log("id", m.id);
+  } else {
+    console.log(typeof m.f === "function" ? m.f(3) : m.f);
+  }
+}
+
+// Of two members with the literal's keys, the one whose properties hold its values.
+type Numbers = { w?: number[] };
+type Nullable = { w: string | null; g?: number };
+const nothing: Numbers | Nullable = { w: null };
+console.log(nothing.w);
+type Named = { k: string | number; v: number; g?: (n: number) => number };
+type Labelled = { k?: string; v: number };
+const five: Named | Labelled = { k: 5, v: 5 };
+console.log(five.k, five.v);

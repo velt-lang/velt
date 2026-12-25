@@ -1,0 +1,18 @@
+// What a type parameter's bound doesn't allow stays an error (#5819).
+function otherKeys<M extends object, N extends object, K extends keyof M>(m: M, n: N, k: K): keyof N {
+  return k;
+}
+function wide<M extends object, K extends keyof M>(m: M, k: K, any: keyof M): K {
+  return any;
+}
+function nullable<K extends string | null>(k: K): string {
+  return k;
+}
+function undefinedAsNull<K extends string | undefined>(k: K): string | null {
+  return k;
+}
+function unrelated<T, U, K extends T>(t: T, u: U, k: K): U {
+  return k;
+}
+console.log(otherKeys({ a: 1 }, { b: 1 }, "a"), wide({ a: 1 }, "a", "a"), nullable("a"));
+console.log(undefinedAsNull("a"), unrelated(1, 2, 3));

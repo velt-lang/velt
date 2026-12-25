@@ -1,0 +1,2 @@
+isolate_install_resource.velt:14:33: error: this value is installed on the workers, which each get a copy of it, but `Store` owns a resource (`[Symbol.dispose]`) and has no `clone()`
+  = note: give `Store` a `clone()` method that duplicates the resource (each worker then gets its own), or share one: `shared(new Mutex(…))`

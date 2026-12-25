@@ -111,9 +111,14 @@ impl FnLower<'_, '_> {
     /// (`Cx::kind`), whose own nothing is `undefined`. A union holds a nothing through the
     /// member it holds: `T | string | undefined` at `T = number | null` is `null` when its `T`
     /// member is (#1268).
-    fn null_into(&mut self, out: &Place, p: &Place, t: TyId, loose: bool) {
+    pub(super) fn null_into(&mut self, out: &Place, p: &Place, t: TyId, loose: bool) {
         if !self.may_be_null(t, loose) {
             self.assign(out.clone(), Rvalue::Use(bool_const(false)));
+            return;
+        }
+        // `void` at a type parameter: `undefined`, the one value it has.
+        if matches!(self.cx.kind(t), TyKind::Unit) {
+            self.assign(out.clone(), Rvalue::Use(bool_const(loose)));
             return;
         }
         if self.cx.is_dynamic(t) {
@@ -121,8 +126,8 @@ impl FnLower<'_, '_> {
             self.assign(out.clone(), Rvalue::Use(v));
             return;
         }
-        if self.holds_view(t) {
-            let v = self.view_nothing(Operand::Copy(p.clone()), loose);
+        if let Some(v) = self.view_ptr(p, t) {
+            let v = self.view_nothing(v, loose);
             self.assign(out.clone(), Rvalue::Use(v));
             return;
         }
@@ -180,6 +185,7 @@ impl FnLower<'_, '_> {
         }
         match self.cx.kind(t) {
             TyKind::Option(e, n) => loose || n.has_null() || self.may_be_null(e, loose),
+            TyKind::Unit => loose,
             TyKind::Adt(d, _) if self.cx.is_union(t) => {
                 let n = self.cx.enum_def(d).variants.len() as u32;
                 (0..n).any(|v| {
@@ -187,8 +193,28 @@ impl FnLower<'_, '_> {
                     tys.into_iter().any(|m| self.may_be_null(m, loose))
                 })
             }
-            _ => self.holds_view(t),
+            _ => self.holds_view(t) || self.iface_holds_view(t),
         }
+    }
+
+    /// The pointer to test for a view of a nothing in the value at `p` (of the concrete type
+    /// `t`), where `t` may be one: the value itself, or the object an interface value holds (its
+    /// data is an aligned pointer, tagged for a view only, as `make_dyn_any` reads it).
+    pub(super) fn view_ptr(&mut self, p: &Place, t: TyId) -> Option<Operand> {
+        if self.holds_view(t) {
+            return Some(Operand::Copy(p.clone()));
+        }
+        let data = || Operand::Copy(proj(p, Proj::Field(0)));
+        self.iface_holds_view(t).then(data)
+    }
+
+    /// Is `t` an interface whose value may hold a view of a nothing (a class's `null!` given as
+    /// an interface the class implements)?
+    pub(super) fn iface_holds_view(&mut self, t: TyId) -> bool {
+        matches!(self.cx.kind(t), TyKind::Dyn(..))
+            && !self.cx.is_dynamic(t)
+            && self.cx.has_proxies()
+            && self.cx.view_fn().is_some()
     }
 
     /// Is `t` a pointer that may be a view of a nothing (any_view.rs)?
@@ -208,8 +234,8 @@ impl FnLower<'_, '_> {
             self.assign(out.clone(), Rvalue::Use(v));
             return;
         }
-        if self.holds_view(t) {
-            let nil = self.view_nothing(Operand::Copy(p.clone()), true);
+        if let Some(v) = self.view_ptr(p, t) {
+            let nil = self.view_nothing(v, true);
             self.assign(out.clone(), Rvalue::Unary(crate::vir::UnOp::Not, nil));
             return;
         }
@@ -230,6 +256,8 @@ impl FnLower<'_, '_> {
             TyKind::Literal(l) => bool_const(lit_truthy(&l)),
             TyKind::Option(e, _) => return self.option_truthy_into(out, p, t, e),
             TyKind::Adt(..) if self.cx.is_union(t) => return self.union_truthy_into(out, p, t),
+            // A `JsonValue` is what it holds (any_json_value.rs).
+            _ if self.cx.is_json_value(t) => self.json_value_truthy(p),
             // A bigint is falsy when it is `0n` (bigint_eq.rs).
             TyKind::Adt(..) if self.is_bigint(t) => self.bigint_truthy(p, t),
             TyKind::Adt(d, _) if self.is_enum(t) && self.cx.is_c_like_enum(d) => {

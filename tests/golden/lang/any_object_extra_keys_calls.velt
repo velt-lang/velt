@@ -1,0 +1,62 @@
+// An `any` converted inside a call or a write through `any` keeps the keys its type lacks, as one
+// converted by the program's own code does (#5360): an argument of a function, a method or a
+// callback, the value of a setter or a typed field, at any depth.
+interface Slots {
+  d?: number;
+}
+
+const make = (): any => {
+  const s: any = Object.create(null);
+  s.d = 1;
+  s.head = 2;
+  return s;
+};
+const show = (s: Slots): string => {
+  const a: any = s;
+  return `${a.head} ${Object.keys(a).join()} ${s.d}`;
+};
+const run = (f: any, x: any): any => f(x);
+
+function declared(s: Slots): string {
+  return show(s);
+}
+
+console.log(run(show, make()), "|", run(declared, make()));
+console.log(run((c: { slots: Slots }) => show(c.slots), { slots: make() }));
+console.log(run((s: Slots[]) => show(s[0]), [make()]), "|", run((s?: Slots) => show(s!), make()));
+console.log(run((...s: Slots[]) => show(s[0]), make()), "|", run(() => show, 0)(make()));
+
+const list: any = [make(), make()];
+console.log(list.map((s: Slots) => show(s)));
+const table: Record<string, any> = { show };
+console.log(table.show(make()), "|", table["show"](make()));
+
+class Base {
+  read(s: Slots): string {
+    return show(s);
+  }
+}
+
+class Panel extends Base {
+  seen = "";
+  slots: Slots = {};
+  set content(s: Slots) {
+    this.seen = show(s);
+  }
+}
+
+const typed = new Panel();
+const panel: any = typed;
+console.log(panel.read(make()));
+panel.content = make();
+panel.slots = make();
+console.log(typed.seen, "|", show(typed.slots));
+const literal: any = { read: (s: Slots) => show(s), deep: { read: (s: Slots) => show(s) } };
+console.log(literal.read(make()), "|", literal.deep.read(make()));
+
+function component<P, S>(setup: (c: { props: P; slots: S }) => any): any {
+  return { setup };
+}
+
+const counted = component<{ n: number }, Slots>((c) => c.props.n + " " + show(c.slots));
+console.log(counted.setup({ props: { n: 3 }, slots: make() }));

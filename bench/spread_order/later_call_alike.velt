@@ -1,0 +1,17 @@
+// `{ ...list[i], n: next() }`: a spread before a call, of a type whose objects are all alike.
+type T = { id: number; title: string; done: boolean };
+const list: T[] = [];
+for (let i = 0; i < 64; i++) {
+  list.push({ id: i, title: "t" + i, done: false });
+}
+let k = 0;
+function next(): number {
+  k += list.length;
+  return k;
+}
+let sum = 0;
+for (let i = 0; i < 200000; i++) {
+  const r = { ...list[i & 63], n: next() };
+  sum += r.id + r.n;
+}
+console.log(sum);

@@ -1,0 +1,32 @@
+// An observer's callback may throw: the error is uncaught and ends the process, as in Node.
+// timing: the first timer only comes after the first callback, the second is never reached.
+const seen: string[] = [];
+
+function push(e: PerformanceEntry): void {
+  if (e.name === "bad") {
+    throw new Error("bad entry");
+  }
+  seen.push(e.name);
+}
+
+const idle = new PerformanceObserver((list) => list.getEntries().forEach(push));
+idle.disconnect();
+const o = new PerformanceObserver((list) => {
+  list.getEntries().forEach(push);
+  console.log(seen);
+});
+o.observe({ entryTypes: ["mark"] });
+performance.mark("good");
+setTimeout(
+  () => {
+    performance.mark("bad");
+  },
+  5,
+);
+setTimeout(
+  () => {
+    console.log("not reached");
+  },
+  5000,
+);
+// timing: the first timer only comes after the run of the module; the second shows that the process ended before it

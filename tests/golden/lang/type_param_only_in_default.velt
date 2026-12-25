@@ -1,0 +1,53 @@
+// check: no leaks
+// A type parameter that only a parameter's default gives values for is `unknown`, as in
+// TypeScript, and holds them.
+function uniq<T, K>(xs: T[], key: (x: T) => K = (x) => x as unknown as K): T[] {
+  const seen = new Set<K>();
+  return xs.filter((x) => {
+    const k = key(x);
+    if (seen.has(k)) {
+      return false;
+    }
+    seen.add(k);
+    return true;
+  });
+}
+
+function countBy<T, K>(xs: T[], key: (x: T) => K = (x) => String(x) as unknown as K): number[] {
+  const counts = new Map<K, number>();
+  for (const x of xs) {
+    counts.set(key(x), (counts.get(key(x)) ?? 0) + 1);
+  }
+  return [...counts.values()];
+}
+
+// Without a default no value of `K` can come: nothing changes for it.
+function hooked<K>(n: number, hook?: (n: number) => K): boolean {
+  return hook !== undefined && hook(n) !== undefined;
+}
+
+// Nor from a `null`.
+function called<K>(n: number, hook: ((n: number) => K) | null = null): number {
+  const hooks = [hook];
+  return hooks.filter((h) => h !== null).length + n;
+}
+
+class Index<T> {
+  constructor(private items: T[]) {}
+  size<K>(key: (x: T) => K = (x) => x as unknown as K): number {
+    return new Set(this.items.map(key)).size;
+  }
+}
+
+function main(): void {
+  console.log(
+    uniq([1, 1, 2]),
+    uniq(["a", "b", "a"]),
+    uniq([true, true]),
+    uniq<number, number>([3, 3]),
+  );
+  console.log(uniq([{ id: 1 }, { id: 1 }, { id: 2 }], (x) => x.id), uniq([{ id: 1 }, { id: 1 }]));
+  console.log(countBy([1, 2, 1]), countBy(["x"]), countBy([1, 2, 3], (x) => x % 2));
+  console.log(hooked(1), hooked(1, (n) => n + 1), called(1), called(1, String));
+  console.log(new Index(["a", "a", "b"]).size(), new Index([1, 2, 3]).size((x) => x > 1));
+}

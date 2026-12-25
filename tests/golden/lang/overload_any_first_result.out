@@ -1,0 +1,31 @@
+2 1
+str [ 'str' ]
+2
+3
+3
+4
+4
+[ 'STR', 'STR' ] 2 3
+4 4
+[ 'str', 'str', 'z' ] 4
+3
+4 number 4 3 str4
+3
+5
+1 { a: 'str', b: [ 4, 'str' ] }
+{ a: 4, b: 4 } { a: 4 }
+n 4
+str,b
+str
+4 str
+[ 'str', 'b' ]
+3
+3
+3
+3
+[ 1, 2 ]
+str Held { v: 'str' } true
+str 4
+typed b
+held str
+race str

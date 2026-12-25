@@ -62,7 +62,7 @@ export struct Layout {
   buf: ArrayBuffer;
   off: usize;
   len: usize;
-  values: number[] | null;
+  values: readonly number[] | null;
 }
 
 /**
@@ -70,7 +70,7 @@ export struct Layout {
  * `name`: `RangeError`s as in JS (V8's messages).
  */
 export function layout(
-  arg: number | ArrayBuffer | number[] | TypedArray,
+  arg: number | ArrayBuffer | readonly number[] | TypedArray,
   byteOffset: number,
   length: number | null | undefined,
   size: usize,
@@ -167,7 +167,7 @@ export class TypedArray extends BufferView {
 }
 
 /** Any element, of any kind, as a number (std only). */
-export function elementsOf(src: number[] | TypedArray): number[] {
+export function elementsOf(src: readonly number[] | TypedArray): readonly number[] {
   if (src instanceof TypedArray) {
     const out: number[] = [];
     for (let i: usize = 0; i < src.len; i++) {
@@ -269,7 +269,7 @@ export class @C@ extends TypedArray implements Iterable<number> {
    * `buffer` from `byteOffset` (a multiple of @N@), of `length` elements or up to its end.
    * `RangeError` as in JS for a negative length or a range outside the buffer.
    */
-  constructor(arg: number | ArrayBuffer | number[] | TypedArray = 0, byteOffset: number = 0, length?: number) {
+  constructor(arg: number | ArrayBuffer | readonly number[] | TypedArray = 0, byteOffset: number = 0, length?: number) {
     const l = layout(arg, byteOffset, length, @N@, @K@, "@C@");
     super(l.buf, l.off, l.len);
     const xs = l.values;
@@ -673,7 +673,7 @@ export class @C@ extends TypedArray implements Iterable<number> {
    * position `offset`; `RangeError` when they don't fit. A source sharing this array's buffer
    * is read before anything is written, as in JS.
    */
-  set(src: number[] | TypedArray, offset: number = 0) {
+  set(src: readonly number[] | TypedArray, offset: number = 0) {
     const at = toIndex(offset);
     const n = src instanceof TypedArray ? src.len : src.length as usize;
     if (at < 0 || (at as usize) + n > this.len) {

@@ -14,13 +14,18 @@ impl FnLower<'_, '_> {
     /// reference to an object no proxy stands for (an array, a function with properties, a
     /// class instance that is not proxiable)? A write into it (`c.xs[0] = 7`, `c.f.tag = "w"`)
     /// reads the field once, through the trap on a proxy, and writes into what it read: the
-    /// one object, as in JavaScript (`place_indices` evaluates it as a root).
+    /// one object, as in JavaScript (`place_indices` evaluates it as a root). Also the member of a
+    /// union it holds (`c.v[0] = 7` of a `v: string | string[]`).
     pub(super) fn proxy_field_root(&mut self, e: &hir::Expr) -> bool {
-        let hir::ExprKind::Field { base, index, .. } = &e.kind else {
+        let field = match &e.kind {
+            hir::ExprKind::UnwrapVariant { expr, .. } => expr,
+            _ => e,
+        };
+        let hir::ExprKind::Field { base, index, .. } = &field.kind else {
             return false;
         };
         let bty = self.sub(base.ty);
-        if !self.cx.proxiable(bty) || self.is_unit_field(bty, *index) {
+        if !self.cx.trapped_field(bty, *index) || self.is_unit_field(bty, *index) {
             return false;
         }
         let fty = self.sub(e.ty);
@@ -58,7 +63,7 @@ impl FnLower<'_, '_> {
     /// the assignment, as in a program without views (a `TypeError` where the original can't
     /// hold it).
     fn proxy_target(&mut self, e: &hir::Expr) -> Operand {
-        if self.cx.boxing.proxies_anywhere || !self.view_element(e) {
+        if self.cx.boxing.proxies_anywhere.get() || !self.view_element(e) {
             return self.expr(e);
         }
         match &e.kind {
@@ -107,7 +112,7 @@ impl FnLower<'_, '_> {
     /// Is field `index` of `base` read through a trap where `base` is a view?
     fn reads_proxy(&mut self, base: &hir::Expr, index: u32) -> bool {
         let t = self.sub(base.ty);
-        self.cx.proxiable(t) && !self.is_unit_field(t, index)
+        self.cx.trapped_field(t, index) && !self.is_unit_field(t, index)
     }
 
     /// Is a field of the place `e` one of those?
@@ -131,6 +136,9 @@ impl FnLower<'_, '_> {
     /// (a `get` trap reassigning the variable `s.f += 1` read). The hold is on the cold path.
     fn proxy_hold(&mut self, base: &hir::Expr, bty: TyId, value: &hir::Expr) -> Operand {
         let v = self.proxy_target(base);
+        if self.spread_result(base) {
+            return self.rvalue_temp(Ty::Ptr, Rvalue::Use(v));
+        }
         if self.may_write(value) {
             let s = self.share_value(v, bty);
             let o = self.own_value(s, bty);
@@ -149,6 +157,23 @@ impl FnLower<'_, '_> {
             |_| {},
         );
         v
+    }
+
+    /// [`proxy_split`](Self::proxy_split) for a write to a field of `base`, held at `ptr`. The
+    /// object a spread's fields are set on (`{ ...a, ...b }`) is one just made: no proxy or view
+    /// stands for it, and only `hot` is lowered (#6744: the other way was most of the code of
+    /// such a literal, once per field).
+    fn proxy_split_write(
+        &mut self,
+        base: Option<&hir::Expr>,
+        ptr: &Operand,
+        cold: impl FnOnce(&mut Self, Operand),
+        hot: impl FnOnce(&mut Self),
+    ) {
+        match base.is_some_and(|b| self.spread_result(b)) {
+            true => hot(self),
+            false => self.proxy_split(ptr, cold, hot),
+        }
     }
 
     /// Store the owned `v` into field `index` of the proxiable `bty` value at `base`, through
@@ -181,7 +206,12 @@ impl FnLower<'_, '_> {
         let fvt = self.cx.ty(fty);
         let val = self.copy_to_temp(v, fvt);
         let drops = self.cx.needs_drop(fty);
-        self.proxy_split(
+        let base = match &place.kind {
+            hir::ExprKind::Field { base, .. } => Some(&**base),
+            _ => None,
+        };
+        self.proxy_split_write(
+            base,
             ptr,
             |lw, u| {
                 if name.starts_with('#') {
@@ -200,18 +230,11 @@ impl FnLower<'_, '_> {
             |lw| {
                 let fp = lw.proxy_hot_place(ptr, bty, index);
                 let v = Operand::Copy(Place::local(val));
-                // `delete s.f`: the field's presence flag cleared, as `store_assigned_absent`
-                // clears it where the value is no proxy's.
-                let flag = match absent {
-                    true => lw.presence_place(place, &fp),
-                    false => None,
-                };
+                // `delete s.f`, as `store_assigned_absent` does it where the value is no proxy's.
+                let gone = absent.then(|| fp.clone());
                 lw.proxy_hot_store(place, fp, (bty, index), v, drops);
-                if let Some(fp) = flag {
-                    lw.assign(
-                        fp,
-                        Rvalue::Use(Operand::Const(crate::vir::Const::Bool(false), Ty::Bool)),
-                    );
+                if let Some(fp) = gone {
+                    lw.field_deleted(place, &fp);
                 }
             },
         );
@@ -253,7 +276,8 @@ impl FnLower<'_, '_> {
         let held = Place::local(self.copy_to_temp(v, xvt));
         let (name, fty) = self.proxy_field(bty, index);
         let drops = self.cx.needs_drop(fty);
-        self.proxy_split(
+        self.proxy_split_write(
+            Some(base),
             &ptr,
             |lw, u| {
                 if name.starts_with('#') {
@@ -273,6 +297,38 @@ impl FnLower<'_, '_> {
                 let fp = lw.proxy_hot_place(&ptr, bty, index);
                 lw.proxy_hot_store(place, fp, (bty, index), v, drops);
             },
+        );
+        super::unit()
+    }
+
+    /// `base.f = value` where `f` is of one literal (`t: "x"`), which has no storage: the value
+    /// goes to a proxy's `set` trap, and an object itself has nothing to store.
+    pub(super) fn proxy_assign_literal(
+        &mut self,
+        (base, bty, index): (&hir::Expr, TyId, u32),
+        value: &hir::Expr,
+    ) -> Operand {
+        let ptr = self.proxy_hold(base, bty, value);
+        self.consume(value);
+        if self.dead() {
+            return super::unit();
+        }
+        let (name, fty) = self.proxy_field(bty, index);
+        let val = self.param_slot(fty);
+        self.proxy_split_write(
+            Some(base),
+            &ptr,
+            |lw, u| {
+                if name.starts_with('#') {
+                    return lw.proxy_private(&name);
+                }
+                lw.view_member_error(&u, &name, true);
+                let key = lw.proxy_key_addr(&name);
+                let vp = lw.addr(val.clone());
+                let f = lw.cx.func(Work::Glue(Glue::ProxySet, fty));
+                lw.call(Callee::Func(f), vec![u, key, vp], None, false);
+            },
+            |_| {},
         );
         super::unit()
     }
@@ -313,7 +369,7 @@ impl FnLower<'_, '_> {
         }
         let v = self.detach(v, place.ty);
         let fty = self.sub(place.ty);
-        let out = match (want, self.cx.needs_drop(fty)) {
+        let out = match (want, self.cx.tracked(fty)) {
             (false, _) => super::unit(),
             (true, false) => {
                 let fvt = self.cx.ty(fty);
@@ -368,7 +424,7 @@ impl FnLower<'_, '_> {
             return super::unit();
         }
         let v = self.binop(op, Operand::Copy(Place::local(old)), r, place.ty, place.ty);
-        let v = match self.cx.needs_drop(fty) {
+        let v = match self.cx.tracked(fty) {
             true => self.take_owned(v),
             false => v,
         };

@@ -1,0 +1,48 @@
+// Spreads of proxies in proxies, of subclass instances and of keys only the traps list (#4711).
+class Node1 {
+  constructor(public v: number, public next: Node1 | null = null) {}
+  get dbl() {
+    return this.v * 2;
+  }
+}
+
+class Sub extends Node1 {
+  extra = "e";
+  constructor(v: number) {
+    super(v);
+  }
+}
+
+const wrap = <T extends object>(o: T): T => new Proxy(o, {
+  get: (t, k, r) => Reflect.get(t, k, r),
+});
+const n: Node1 = wrap(new Node1(1, new Node1(2)));
+const c = { ...n };
+console.log(c.v, c.next?.v, "dbl" in c);
+const s: Sub = wrap(new Sub(3));
+const { extra, ...r } = s;
+console.log(extra, r.v, r.next);
+const nn = { ...n.next!, v: 9 };
+console.log(nn.v, nn.next);
+type Tree = { val: number; kids: Tree[] };
+const t: Tree = wrap({ val: 1, kids: [wrap({ val: 2, kids: [] } as Tree)] } as Tree);
+const deep = (x: Tree): Tree => ({ ...x, val: x.val * 10, kids: x.kids.map(deep) });
+console.log(JSON.stringify(deep(t)));
+const cols = new Map<string, Tree>([["a", t]]);
+for (const [k, v] of cols) {
+  console.log(k, { ...v, val: 7 }.val, { ...cols.get("a")! }.kids.length);
+}
+let cnt = 0;
+const lazy: { a?: number; b?: number } = new Proxy({} as { a?: number; b?: number }, {
+  ownKeys: () => ["b", "a"],
+  getOwnPropertyDescriptor: (t, k) => ({
+    value: 0,
+    enumerable: true,
+    configurable: true,
+    writable: true,
+  }),
+  get: (t, k) => ++cnt,
+});
+console.log({ ...lazy }, { a: 100, ...lazy }, cnt);
+const { b, ...lr } = lazy;
+console.log(b, lr, cnt);

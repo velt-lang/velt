@@ -1,0 +1,63 @@
+// As any_object_extra_keys_later, of sources in variables, parameters, elements and fields, some of them
+// objects that had no such keys where the spread stands (#6319).
+// check: no leaks
+interface T {
+  a: number;
+  b?: string;
+}
+
+interface P {
+  k: string;
+}
+
+const src = (): any => ({ a: 1, x: 2 });
+const psrc: any = { k: "k", more: [1] };
+let count = 0;
+
+function local(): void {
+  const t: T = src();
+  const s = { ...t, q: (((t as any).late = 5), 1) };
+  console.log(s, t);
+  const u: T = { a: 2 };
+  const v = { ...u, q: (((u as any).late = 5), 1) };
+  console.log(v, u);
+  const bump = (): number => {
+    (t as any).late = ++count;
+    delete (t as any).x;
+    return count;
+  };
+  console.log({ ...t, q: bump() }, { ...t, r: bump(), ...u, z: bump() }, t);
+}
+
+local();
+
+function param(t: T): void {
+  const put = (): number => {
+    t.a = 9;
+    (t as any).more = 1;
+    return 0;
+  };
+  const w = { ...t, q: put() };
+  console.log(w, t);
+}
+
+param(src());
+param({ a: 4, b: "b" });
+const p: P = psrc;
+const list: P[] = [p, { k: "2" }];
+const twice = list.map((x, i) => ({ ...x, n: (((x as any).i = i), i) }));
+console.log(twice, list);
+
+class Holder {
+  t: T = src();
+  p: P = { k: "h" };
+  touch(): number {
+    (this.t as any).late = 1;
+    (this.p as any).late = 2;
+    return 3;
+  }
+}
+
+const h = new Holder();
+console.log({ ...h.t, ...h.p, z: h.touch() }, h);
+console.log({ ...h.t, ...h.p, z: h.touch() });

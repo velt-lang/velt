@@ -1,0 +1,89 @@
+// check: no leaks
+// `null` as an `any` is one immortal box (`Cx::null_box`, #379), shared by every thread: a task on
+// another worker receives it, copies it and drops it while this side does the same, and a value
+// under an `RwLock` holds it too. The `RwLock<Names>`, whose readers run at once, gives the
+// program a lock set, which keeps a box per copy of an `any` (any_borrowed.rs): its copies and
+// drops pass the immortal box by too. Nothing frees or counts the box, so nothing leaks, crashes
+// or reads a freed box.
+import { channel, Channel } from "velt/sync";
+import { currentWorker, workerCount } from "velt/task";
+
+class Cell {
+  v: any = null;
+  flag: boolean | null = null;
+}
+
+class Names {
+  names: string[] = ["a", "b"];
+}
+
+// The `boolean | null` an `any` holds, taken out of it.
+function toFlag(v: any): boolean | null {
+  return v as boolean | null;
+}
+
+// Copies of `v` pushed and dropped again and again.
+function churn(v: any): i64 {
+  let n: i64 = 0;
+  for (let round = 0; round < 300; round++) {
+    const copies: any[] = [];
+    for (let i = 0; i < 100; i++) {
+      copies.push(v);
+    }
+    if (copies[99] === null) {
+      n += copies.length as i64;
+    }
+  }
+  return n;
+}
+
+async function churnEach(ch: Channel<any>, ack: Channel<bool>): Promise<[string, i64, i64]> {
+  let n: i64 = 0;
+  let seen = "";
+  for await (const v of ch) {
+    await ack.send(true);
+    seen += `${typeof v}:${v} `;
+    n += churn(v);
+  }
+  return [seen, n, currentWorker()];
+}
+
+async function main(): Promise<void> {
+  const here = currentWorker();
+  const other = (here + 1) % workerCount();
+  const ch = channel<any>(1);
+  const ack = channel<bool>(1);
+  const task = spawn(churnEach(ch, ack), { worker: other });
+  let mine: i64 = 0;
+  for (let round = 0; round < 20; round++) {
+    const sent: any = round % 2 == 0 ? null : undefined;
+    await ch.send(sent);
+    await ack.receive();
+    mine += churn(null);
+  }
+  ch.close();
+  const [seen, theirs, worker] = await task;
+  console.log(seen.length, seen.slice(0, 30));
+  console.log(mine, theirs);
+  const lock = shared(new RwLock<Cell>(new Cell()));
+  const flags: (boolean | null)[] = [null, true];
+  for (let i = 0; i < 4; i++) {
+    lock.write((c) => {
+      c.v = i % 2 == 0 ? null : i;
+      c.flag = flags[i % 2];
+    });
+    const got = lock.read((c) => {
+      const v: any = c.v;
+      const f: any = c.flag;
+      return `${v}/${f}/${v === null}`;
+    });
+    console.log(got);
+  }
+  const names = shared(new RwLock<Names>(new Names()));
+  console.log(names.read((n) => n.names.length), churn(null), churn(flags[0]));
+  const owned: any[] = [null, flags[0], flags[1]];
+  console.log(toFlag(owned.pop()), toFlag(owned.pop()), toFlag(owned.pop()), toFlag(null));
+  // One worker (a single-core machine) has no other thread to cross to.
+  console.log("consumer on another worker:", workerCount() == 1 || worker != here);
+}
+main();

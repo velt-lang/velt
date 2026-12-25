@@ -1,0 +1,52 @@
+// check: no leaks
+// A member of a record viewed with named members that isn't what its type says is Velt's own check:
+// Node has none and prints the value. The `catch` of the same function takes the `TypeError`, also
+// where it uses the error and the record was given another name in the `try` (#5594).
+type O = { n: number } & Record<string, unknown>;
+
+function cast(r: Record<string, unknown>): void {
+  try {
+    const o = r as O;
+    console.log("n", o.n);
+  } catch (e) {
+    console.log("caught", (e as Error).name, (e as Error).message);
+  }
+}
+
+function named(o: O): void {
+  try {
+    const p = o;
+    console.log("n", p.n);
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
+}
+
+function inArray(o: O): void {
+  try {
+    const all = [o];
+    console.log("n", all[0].n);
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
+}
+
+function after(r: Record<string, unknown>): string {
+  try {
+    const o = r as O;
+    return `n ${o.n + 1}`;
+  } catch (e) {
+    console.log((e as Error).name);
+  }
+  return `still ${Object.keys(r).join()}`;
+}
+
+const text: Record<string, unknown> = { n: "text" };
+const none: Record<string, unknown> = {};
+const good: Record<string, unknown> = { n: 3 };
+for (const r of [good, text, none]) {
+  cast(r);
+  named(r as O);
+  inArray(r as O);
+  console.log(after(r));
+}

@@ -53,15 +53,25 @@ fn an_executors_resolve_throws_nothing_beside_a_user_value_of_its_type() {
     ok_src(&program("const k = r;\n    k(n);"));
 }
 
+/// [`program`] with a promise that names its error type: the executor may throw nothing else.
+fn named(body: &str) -> String {
+    program(body)
+        .replace("): Promise<number> {", "): Promise<number, Negative> {")
+        .replace("new Promise((", "new Promise<number, Negative>((")
+}
+
 #[test]
 fn an_assigned_executor_parameter_throws_what_its_values_may() {
-    // `r` holds `open` when it is called: its call throws `Refused`, which the executor's
+    // `r` holds `open` when it is called: its call throws `Refused`, which the promise's
     // `Negative` does not allow. The `Refused` comes with `open`'s type, which the assignment
     // brings into `r`'s, not from matching `r`'s type with the user's sites.
-    let e = err_src(&program("r = open;\n    r(n);"));
-    assert!(e.contains("throws `Refused`"), "{e}");
-    let e = err_src(&program(
-        "const swap = () => {\n      r = open;\n    };\n    swap();\n    r(n);",
-    ));
-    assert!(e.contains("throws `Refused`"), "{e}");
+    let assigned = "r = open;\n    r(n);";
+    let swapped = "const swap = () => {\n      r = open;\n    };\n    swap();\n    r(n);";
+    ok_src(&named("r(n);"));
+    for body in [assigned, swapped] {
+        let e = err_src(&named(body));
+        assert!(e.contains("throws `Refused`"), "{e}");
+        // Without a written error type the promise rejects with it (#4047).
+        ok_src(&program(body));
+    }
 }

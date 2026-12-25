@@ -1,0 +1,14 @@
+chain to a missing promise, call t12 t11 t10 t9 t8 [undefined 9] t7 t6 t5 t4 t3 t2 t1
+chain to undefined, call t12 t11 t10 t9 t8 [undefined 9] t7 t6 t5 t4 t3 t2 t1
+call, chain to undefined t12 t11 t10 t9 t8 [9 undefined] t7 t6 t5 t4 t3 t2 t1
+longer chain, call t12 t11 t10 t9 t8 t7 t6 [undefined 2] t5 t4 t3 t2 t1
+call, resolved later t12 t11 t10 t9 t8 t7 t6 [undefined 4] t5 t4 t3 t2 t1
+call, caught t12 t11 t10 t9 t8 t7 [undefined 3] t6 t5 t4 t3 t2 t1
+caught, call, resolved later t12 t11 t10 t9 t8 t7 [3 9 4] t6 t5 t4 t3 t2 t1
+chains t12 t11 t10 t9 t8 t7 t6 [1 8 5] t5 t4 t3 t2 t1
+resolved later, chain t12 t11 t10 t9 t8 t7 [4 8] t6 t5 t4 t3 t2 t1
+variables t12 t11 t10 t9 t8 [6 undefined] t7 t6 t5 t4 t3 t2 t1
+a rejection after a value t12 t11 t10 t9 t8 [Error: r2] t7 t6 t5 t4 t3 t2 t1
+calls t12 t11 t10 t9 t8 t7 [1 2] t6 t5 t4 t3 t2 t1
+calls of a closure t12 t11 t10 t9 t8 [1 2] t7 t6 t5 t4 t3 t2 t1
+125750

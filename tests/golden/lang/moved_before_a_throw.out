@@ -1,0 +1,27 @@
+1 long text on the heap for array
+2 long text on the heap for object
+3 long text on the heap for tuple
+4 long text on the heap for spread
+5 long text on the heap for call [ 'long text on the heap for call', 'fine' ]
+default long text on the heap for call
+6 long text on the heap for new
+super long text on the heap for new
+7 long text on the heap for map
+8 long text on the heap for template
+9 long text on the heap for return
+finally long text on the heap for return
+0
+long text on the heap for finally
+10
+11 long text on the heap for loop
+[ 'long text on the heap for loop', 'one' ]
+11 long text on the heap for round 1
+12 long text on the heap for a long text on the heap for b
+{
+  list: [ 'long text on the heap for list', '13' ],
+  part: { s: 'long text on the heap for part' }
+}
+14 long text on the heap for call 0 long text on the heap for call 1
+16, 17 long text on the heap for nested
+[ '18', 'long text on the heap for yield' ]
+19 long text on the heap for module

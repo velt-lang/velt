@@ -1,0 +1,6 @@
+// A type guard given to `filter` that answers wrongly: the element it lets through is checked, as
+// where a guard's answer narrows a variable. (Node goes on with the string.)
+const mixed: (string | number)[] = [1, "a"];
+console.log(mixed.length);
+const numbers = mixed.filter((x): x is number => x !== 1);
+console.log(numbers.map((n) => n.toFixed(1)).join());

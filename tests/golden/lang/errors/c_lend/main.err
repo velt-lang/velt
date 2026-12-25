@@ -1,0 +1,8 @@
+main.velt:35:3: error: an array of `Named` can't be lent to C as bytes
+  = note: in its field `name`, a `string` is no number: C takes the elements of an array of numbers, or of a `struct` of numbers
+main.velt:37:3: error: an array of `Lamp` can't be lent to C as bytes
+  = note: in its field `on`, a `boolean` is no number: C takes the elements of an array of numbers, or of a `struct` of numbers
+main.velt:38:17: error: an array of `Maybe` can't be lent to C as bytes
+  = note: in its field `y`, a `f32 | undefined` is no number: C takes the elements of an array of numbers, or of a `struct` of numbers
+main.velt:40:3: error: an array of `string` can't be lent to C as bytes
+  = note: a `string` is no number: C takes the elements of an array of numbers, or of a `struct` of numbers

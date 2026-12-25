@@ -304,7 +304,9 @@ impl Cx<'_> {
 
     /// The locals holding what the object holds, read out of it with no reference of their own
     /// (a loop's `const [o, n] of pairs`): the object keeps that alive, so using one uses the
-    /// object. A value with an increment of its own needs nothing from it, borrowed or not.
+    /// object. A value with an increment of its own needs nothing from it, borrowed or not; one
+    /// lowering lent (`LocalDecl::lent`) has none, whatever is counted through it: that count is
+    /// the one of what keeps the value (`kept.push(m)`).
     fn held(&self, fam: &Family) -> FxHashSet<Local> {
         let mut held: FxHashSet<Local> = FxHashSet::default();
         let through = |held: &FxHashSet<Local>, p: &Place| {
@@ -319,7 +321,7 @@ impl Cx<'_> {
                 if held.contains(&d.local)
                     || fam.members.contains(&d.local)
                     || fam.counts.contains(&d.local)
-                    || self.counted.contains(&d.local)
+                    || self.counted.contains(&d.local) && !self.func.locals[d.local.0 as usize].lent
                 {
                     continue;
                 }

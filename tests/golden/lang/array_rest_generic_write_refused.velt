@@ -1,0 +1,40 @@
+// A generic body's assignment to an element of `[X, ...A]` itself, at an array `A` (#4885): the
+// caller's value is a tuple seen through a read-only array, so it is an error at the call that
+// makes the instance. Node writes the caller's tuple.
+function setFirst<X, A extends readonly unknown[]>(t: [X, ...A], v: X): number {
+  t[0] = v;
+  return t.length;
+}
+function addFirst<A extends readonly unknown[]>(t: [number, ...A], by: number): number {
+  t[0] += by;
+  t[0]++;
+  return t[0];
+}
+function setSecond<A extends readonly unknown[]>(t: [string, number, ...A], v: number): void {
+  t[1] = v;
+  t[0] = t[0] + "!";
+}
+function swap<A extends readonly unknown[]>(t: [{ n: number }, ...A]): { n: number } {
+  const old = t[0];
+  t[0] = { n: old.n + 1 };
+  t[0].n *= 10;
+  return old;
+}
+
+const a: [string, number, number] = ["a", 1, 2];
+console.log(setFirst<string, number[]>(a, "changed"), a[0], a);
+
+const b: [number, number] = [1, 2];
+console.log(addFirst<number[]>(b, 5), b[0], b[1]);
+
+const c: [number, string, string] = [1, "x", "y"];
+console.log(addFirst<string[]>(c, 5), c);
+
+
+const e: [string, number, boolean] = ["e", 1, true];
+setSecond<boolean[]>(e, 42);
+console.log(e);
+
+const f: [{ n: number }, string] = [{ n: 1 }, "s"];
+const kept = swap<string[]>(f);
+console.log(f, kept.n);

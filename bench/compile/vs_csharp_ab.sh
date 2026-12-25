@@ -10,6 +10,7 @@
 # `target/debug/velt` (or `target/release/velt`) and `target/release/libvelt_support.a`. Prints
 # `<name> base=<n> head=<n> change=<%> outputs equal|DIFFER` lines. Needs valgrind.
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/../pinned_zig.sh"
 base=$1 head=$2 bench=$3 work=$4
 scale=${5:-20}
 shift $(($# < 5 ? $# : 5))

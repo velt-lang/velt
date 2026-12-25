@@ -1,0 +1,10 @@
+// So does an element of a union with an integer type, in a union with an array (#5849).
+const o: { s: (i32 | string)[] | string | null } = { s: null };
+const a: any = o;
+a.s = "text";
+console.log(o.s);
+a.s = ["a", 1];
+console.log((o.s as (i32 | string)[]).join());
+a.s = ["a", 1e10];
+console.log("written");
+console.log((o.s as (i32 | string)[])[1]);

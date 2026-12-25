@@ -1,0 +1,38 @@
+// `Promise.all` and the others of arrays and iterables whose elements are no promises, or may be
+// missing or other values (#5526).
+async function main() {
+  const xs: number[] = [1, 2];
+  console.log(await Promise.all(xs));
+  console.log(await Promise.race(xs), await Promise.any(xs));
+  console.log(await Promise.allSettled(xs));
+}
+
+async function missing() {
+  const m = new Map<string, Promise<number> | undefined>([
+    ["a", Promise.resolve(1)],
+    ["b", undefined],
+  ]);
+  console.log(await Promise.all(m.values()));
+}
+
+function* gen(): Generator<number> {
+  yield 1;
+  yield 2;
+}
+
+async function iterables() {
+  const s = new Set<Promise<number> | number>([Promise.resolve(1), 7]);
+  console.log(await Promise.all(s));
+  console.log(await Promise.allSettled(s));
+  console.log(
+    await Promise.race(s.values()),
+    await Promise.all(gen()),
+    await Promise.all(new Set(["a", "b"])),
+  );
+  const m = new Map([["k", 1]]);
+  console.log(await Promise.all(m));
+  console.log(await Promise.all(m.keys()));
+  console.log(await Promise.all("xyz"));
+}
+
+main().then(missing).then(iterables);

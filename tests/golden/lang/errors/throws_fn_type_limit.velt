@@ -1,7 +1,7 @@
 // The error types of function types written without `throws` (#1154) are inferred over at
-// most 9 checks of the program. A chain of closures that catch what a call through such a type
+// most 33 checks of the program. A chain of closures that catch what a call through such a type
 // throws and rethrow it through another variable moves the errors one closure per check, so
-// twelve of them reach the limit, and the closure where it stops says so (#1442).
+// thirty-six of them reach the limit, and the closure where it stops says so (#1442).
 class End extends Error {}
 
 function f0(g: () => number): number {
@@ -126,6 +126,281 @@ function f10(g: () => number): number {
 }
 
 function f11(g: () => number): number {
+  return f12(() => {
+    try {
+      return g() + 1;
+    } catch (e) {
+      const x = e;
+      throw x;
+    }
+  });
+}
+
+function f12(g: () => number): number {
+  return f13(() => {
+    try {
+      return g() + 1;
+    } catch (e) {
+      const x = e;
+      throw x;
+    }
+  });
+}
+
+function f13(g: () => number): number {
+  return f14(() => {
+    try {
+      return g() + 1;
+    } catch (e) {
+      const x = e;
+      throw x;
+    }
+  });
+}
+
+function f14(g: () => number): number {
+  return f15(() => {
+    try {
+      return g() + 1;
+    } catch (e) {
+      const x = e;
+      throw x;
+    }
+  });
+}
+
+function f15(g: () => number): number {
+  return f16(() => {
+    try {
+      return g() + 1;
+    } catch (e) {
+      const x = e;
+      throw x;
+    }
+  });
+}
+
+function f16(g: () => number): number {
+  return f17(() => {
+    try {
+      return g() + 1;
+    } catch (e) {
+      const x = e;
+      throw x;
+    }
+  });
+}
+
+function f17(g: () => number): number {
+  return f18(() => {
+    try {
+      return g() + 1;
+    } catch (e) {
+      const x = e;
+      throw x;
+    }
+  });
+}
+
+function f18(g: () => number): number {
+  return f19(() => {
+    try {
+      return g() + 1;
+    } catch (e) {
+      const x = e;
+      throw x;
+    }
+  });
+}
+
+function f19(g: () => number): number {
+  return f20(() => {
+    try {
+      return g() + 1;
+    } catch (e) {
+      const x = e;
+      throw x;
+    }
+  });
+}
+
+function f20(g: () => number): number {
+  return f21(() => {
+    try {
+      return g() + 1;
+    } catch (e) {
+      const x = e;
+      throw x;
+    }
+  });
+}
+
+function f21(g: () => number): number {
+  return f22(() => {
+    try {
+      return g() + 1;
+    } catch (e) {
+      const x = e;
+      throw x;
+    }
+  });
+}
+
+function f22(g: () => number): number {
+  return f23(() => {
+    try {
+      return g() + 1;
+    } catch (e) {
+      const x = e;
+      throw x;
+    }
+  });
+}
+
+function f23(g: () => number): number {
+  return f24(() => {
+    try {
+      return g() + 1;
+    } catch (e) {
+      const x = e;
+      throw x;
+    }
+  });
+}
+
+function f24(g: () => number): number {
+  return f25(() => {
+    try {
+      return g() + 1;
+    } catch (e) {
+      const x = e;
+      throw x;
+    }
+  });
+}
+
+function f25(g: () => number): number {
+  return f26(() => {
+    try {
+      return g() + 1;
+    } catch (e) {
+      const x = e;
+      throw x;
+    }
+  });
+}
+
+function f26(g: () => number): number {
+  return f27(() => {
+    try {
+      return g() + 1;
+    } catch (e) {
+      const x = e;
+      throw x;
+    }
+  });
+}
+
+function f27(g: () => number): number {
+  return f28(() => {
+    try {
+      return g() + 1;
+    } catch (e) {
+      const x = e;
+      throw x;
+    }
+  });
+}
+
+function f28(g: () => number): number {
+  return f29(() => {
+    try {
+      return g() + 1;
+    } catch (e) {
+      const x = e;
+      throw x;
+    }
+  });
+}
+
+function f29(g: () => number): number {
+  return f30(() => {
+    try {
+      return g() + 1;
+    } catch (e) {
+      const x = e;
+      throw x;
+    }
+  });
+}
+
+function f30(g: () => number): number {
+  return f31(() => {
+    try {
+      return g() + 1;
+    } catch (e) {
+      const x = e;
+      throw x;
+    }
+  });
+}
+
+function f31(g: () => number): number {
+  return f32(() => {
+    try {
+      return g() + 1;
+    } catch (e) {
+      const x = e;
+      throw x;
+    }
+  });
+}
+
+function f32(g: () => number): number {
+  return f33(() => {
+    try {
+      return g() + 1;
+    } catch (e) {
+      const x = e;
+      throw x;
+    }
+  });
+}
+
+function f33(g: () => number): number {
+  return f34(() => {
+    try {
+      return g() + 1;
+    } catch (e) {
+      const x = e;
+      throw x;
+    }
+  });
+}
+
+function f34(g: () => number): number {
+  return f35(() => {
+    try {
+      return g() + 1;
+    } catch (e) {
+      const x = e;
+      throw x;
+    }
+  });
+}
+
+function f35(g: () => number): number {
+  return f36(() => {
+    try {
+      return g() + 1;
+    } catch (e) {
+      const x = e;
+      throw x;
+    }
+  });
+}
+
+function f36(g: () => number): number {
   return g();
 }
 

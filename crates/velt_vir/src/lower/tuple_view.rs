@@ -32,13 +32,13 @@
 
 use velt_sema::hir::{self, TyId, TyKind};
 
-use super::any_set_site::ARRAY_ID;
 use super::array_view::{ViewFlush, ViewSync};
+use super::array_view_index::Reach;
 use super::boxing::Boxing;
 use super::hook_calls::{self as hooks, ty, HookTy};
 use super::operand::proj;
 use super::{cint, ice, Cx, FnLower};
-use crate::vir::{self, BinOp, Const, Operand, Place, Proj, Rvalue, Ty};
+use crate::vir::{self, Const, Operand, Place, Proj, Rvalue, Ty};
 
 const VIEW_CLASS: &str = velt_common::std_hook!(tuple_view);
 const VIEW_NEW: &str = velt_common::std_hook!(tuple_view_new);
@@ -116,42 +116,9 @@ impl Cx<'_> {
         // a conversion in its code (velt_sema `tuple_conversions.rs`); else std's, which doesn't
         // count.
         let glue_for_std = self.cur_def.is_none()
-            && !(self.hir.hooks_demanded)
+            && !(self.hir.hooks_demanded())
                 .contains(velt_common::std_hooks::hook_index::tuple_view_new);
         !std && !glue_for_std && matches!(self.raw_kind(t), TyKind::Tuple(_))
-    }
-
-    /// Does a drop of a value of `t` run no code of the program's: no class (a `[Symbol.dispose]`
-    /// may be anywhere below one), function value, interface or dynamic value, only strings,
-    /// numbers and the tuples, arrays, options and plain object types of them (a tuple view's
-    /// object, which its drop releases, runs none either)?
-    pub(super) fn drop_runs_no_code(&mut self, t: TyId) -> bool {
-        self.drop_runs_no_code_in(t, &mut vec![])
-    }
-
-    fn drop_runs_no_code_in(&mut self, t: TyId, seen: &mut Vec<TyId>) -> bool {
-        let t = self.ph_rep(t);
-        if !self.needs_drop(t) || seen.contains(&t) {
-            return true;
-        }
-        seen.push(t);
-        match self.kind(t) {
-            TyKind::Str => true,
-            TyKind::Array(e) if !self.array_view(t) => self.drop_runs_no_code_in(e, seen),
-            TyKind::Tuple(_) | TyKind::Option(..) | TyKind::Result(..) => {
-                let parts = self.part_types(t);
-                parts
-                    .into_iter()
-                    .all(|p| self.drop_runs_no_code_in(p, seen))
-            }
-            TyKind::Adt(d, _) if !self.is_class(t) && self.dispose_of(d).is_none() => {
-                let parts = self.part_types(t);
-                parts
-                    .into_iter()
-                    .all(|p| self.drop_runs_no_code_in(p, seen))
-            }
-            _ => false,
-        }
     }
 
     /// The view types implied by this pass's facts: the targets, each boxed, and the types of
@@ -162,8 +129,8 @@ impl Cx<'_> {
         }
         // Sema demands the hooks where the program's code may make a view (velt_sema
         // `tuple_conversions.rs`); a view type it missed would be a copy, never a view.
-        let demanded =
-            (self.hir.hooks_demanded).contains(velt_common::std_hooks::hook_index::tuple_view_new);
+        let demanded = (self.hir.hooks_demanded())
+            .contains(velt_common::std_hooks::hook_index::tuple_view_new);
         if !demanded {
             ice("a tuple view type in a program sema demanded no tuple view hooks for");
         }
@@ -216,7 +183,7 @@ impl FnLower<'_, '_> {
         let mark = self.view_writes_mark();
         self.target_barrier(bp, bty);
         if self.cx.tuple_view(bty) {
-            self.view_write_at(mark, bty, cint(i128::from(index), Ty::U64));
+            self.view_write_at(Reach::Through(mark), bty, cint(i128::from(index), Ty::U64));
         }
     }
 
@@ -227,7 +194,7 @@ impl FnLower<'_, '_> {
     }
 
     /// The type `TupleView`.
-    fn tuple_view_class(&mut self) -> TyId {
+    pub(super) fn tuple_view_class(&mut self) -> TyId {
         let d = self.cx.std_hook(VIEW_CLASS);
         self.cx.intern(TyKind::Adt(d, vec![]))
     }
@@ -239,7 +206,7 @@ impl FnLower<'_, '_> {
     }
 
     /// The view word of the inline value `hdr` of the view type `t`: `(is_view, untagged)`.
-    fn tuple_view_word(&mut self, hdr: &Place) -> (Operand, Operand) {
+    pub(super) fn tuple_view_word(&mut self, hdr: &Place) -> (Operand, Operand) {
         let w = self.rvalue_temp(
             Ty::Ptr,
             Rvalue::Use(Operand::Copy(proj(hdr, Proj::Field(0)))),
@@ -249,7 +216,7 @@ impl FnLower<'_, '_> {
     }
 
     /// The element types of the tuple type `t`.
-    fn tuple_elems(&mut self, t: TyId) -> Vec<TyId> {
+    pub(super) fn tuple_elems(&mut self, t: TyId) -> Vec<TyId> {
         match self.cx.kind(t) {
             TyKind::Tuple(es) => es,
             k => ice(format_args!("tuple view of {k:?}")),
@@ -267,9 +234,7 @@ impl FnLower<'_, '_> {
         out: &Place,
         done: vir::BlockId,
     ) {
-        let id = self.vtable_class_id(desc);
-        let want = cint(ARRAY_ID as i128, Ty::U64);
-        let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, id, want));
+        let is = self.holds_array(p, desc);
         let (yes, no) = (self.new_block(), self.new_block());
         self.branch(is, yes, no);
         self.switch_to(yes);
@@ -308,14 +273,31 @@ impl FnLower<'_, '_> {
         hooks::tuple_view_new(self, hooks::Construct::TupleView, ty::Any::moved(arg))
             .emit_to(self, Place::local(r));
         let v = Operand::Copy(Place::local(r));
+        // Until the view is built, an element's failure drops what the conversion holds on its
+        // way out: the view object, which has taken the `any`, and the elements converted so far
+        // (#5300). As a fill of an object does (any_object_fill.rs): a site and a scope of its own.
+        self.push_scope(super::ScopeKind::Block);
+        let site = (self.cast_fail.site).replace((self.scopes.len() - 1, None, None));
+        let held = (self.cast_fail.drop).take_if(|(q, _)| q == p);
+        let class = self.tuple_view_class();
+        // Converted as a cast's: what a write keeps is noted after (any_kept.rs), read again then.
+        let members = std::mem::take(&mut self.keeps_members);
+        let mut owed = vec![self.owe_drop(Place::local(r), class)];
         let mut parts = vec![self.proxy_tag(v.clone())];
         for (i, e) in self.tuple_elems(ty).into_iter().enumerate() {
             let cur = self.tuple_view_at(&v, i);
-            let x = self.any_unbox(&cur, any, e);
+            let x = self.any_unbox_view(&cur, any, e);
             if !self.cx.is_unit(e) {
-                parts.push(x);
+                parts.push(self.owe_value(x, e, &mut owed));
             }
         }
+        self.keeps_members = members;
+        for key in owed {
+            self.take_run(key);
+        }
+        self.pop_scope();
+        self.cast_fail.drop = held.or(self.cast_fail.drop.take());
+        self.cast_fail.site = site;
         let Ty::Agg(a) = self.cx.payload_ty(ty) else {
             ice("a tuple view's payload is no aggregate")
         };
@@ -414,7 +396,10 @@ impl FnLower<'_, '_> {
         self.drop_glue(cur.clone(), any);
         self.goto(join);
         self.switch_to(take);
-        let x = self.any_unbox(&cur, any, e);
+        let x = self.any_unbox_kept_if(&cur, e, |lw| {
+            let kept = lw.tuple_view_kept(v);
+            Operand::Copy(kept)
+        });
         let et = self.cx.ty(e);
         let x = Place::local(self.copy_to_temp(x, et));
         self.drop_glue(fp.clone(), e);
@@ -428,7 +413,7 @@ impl FnLower<'_, '_> {
     pub(super) fn tuple_view_flush(&mut self, bx: Operand, t: TyId, what: &ViewFlush) {
         let n = self.tuple_elems(t).len();
         let slots: Vec<usize> = match what {
-            ViewFlush::Slots(at) => at
+            ViewFlush::Slots(at) | ViewFlush::Stored(at) => at
                 .iter()
                 .filter_map(|o| match o {
                     Operand::Const(Const::Int(i), _) => Some(*i as usize),

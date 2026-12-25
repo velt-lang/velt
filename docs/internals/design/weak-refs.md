@@ -231,7 +231,9 @@ point): the key types of `WeakMap`s and `WeakSet`s and the target types of `Weak
 (an object type used as one is counted for its identity), and they, the counted types a weak
 map's value refers to, and everything the trace glue reaches from those through fields, elements
 and payloads stored inline are weak-capable. Classes are weak-capable per hierarchy (the root
-class), since a release through a base class type releases a subclass object. A program that
+class), since a release through a base class type releases a subclass object. What a `WeakRef` or a `weak`
+reference refers to is weak-capable alone: nothing is followed from it, and the cycle collector tracks
+it ([cycles.md](cycles.md) "Weak references"). A program that
 never names a weak collection has none, and its VIR is unchanged
 (`crates/veltc/tests/bench_programs.rs` checks every benchmark for it).
 
@@ -282,8 +284,10 @@ function has a case `TRACE_BIT | k` (`0x2000_0000`) for each `yield` `k` and one
 before the start, which visits what the close path of `k` would drop (the same drop entries and
 flags), with `cx` pointing to the glue's `(visit, ctx)`; `f$trace` skips a running, finished or
 closing generator (one whose tag has `DROP_BIT` or `CLOSE_BIT`). `shared` values are not looked
-into. So a glue never reads a field the dynamic type does not have. `lower/weak.rs` lowers the weak
-intrinsics and map value words.
+into. So a glue never reads a field the dynamic type does not have. A glue asks of each part
+whether it refers to a counted object at all; `lower/boxing/refs.rs` answers each type once per
+lowering pass, since a dynamic value's glue asks about every function type one may hold.
+`lower/weak.rs` lowers the weak intrinsics and map value words.
 
 ### Threads and `shared`
 

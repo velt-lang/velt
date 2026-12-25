@@ -1,0 +1,16 @@
+[ 1, 2 ]
+1 1
+[
+  { status: 'fulfilled', value: 1 },
+  { status: 'fulfilled', value: 2 }
+]
+[ 1, undefined ]
+[ 1, 7 ]
+[
+  { status: 'fulfilled', value: 1 },
+  { status: 'fulfilled', value: 7 }
+]
+1 [ 1, 2 ] [ 'a', 'b' ]
+[ [ 'k', 1 ] ]
+[ 'k' ]
+[ 'x', 'y', 'z' ]

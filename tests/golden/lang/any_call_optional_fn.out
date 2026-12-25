@@ -1,0 +1,9 @@
+true
+null: TypeError: a.g is not a function
+left out: TypeError: a.z is not a function
+true
+true
+g: Error: e9
+h: Error: e9
+text: TypeError: a.h is not a function
+true true

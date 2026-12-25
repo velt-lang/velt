@@ -1,13 +1,34 @@
-//! `FnCx`'s helpers for a value's use mode, the target of a `break` or `continue`, and
+//! `FnCx`'s helpers for new expressions, a local's type and kind, a value's use mode, the target of a `break` or `continue`, and
 //! what may throw at a point.
 
 use velt_common::{Diagnostic, Span};
 
-use super::{FnCx, Want};
+use super::{FnCx, LocalKind, Want};
 use crate::defs::ThrowSrc;
-use crate::hir::{TyId, UseMode};
+use crate::hir::{self, LocalId, TyId, UseMode};
 
 impl<'a, 'm> FnCx<'a, 'm> {
+    pub fn mk(&self, kind: hir::ExprKind, ty: TyId, span: Span) -> hir::Expr {
+        hir::Expr { kind, ty, span }
+    }
+
+    /// Error-typed placeholder expression.
+    pub fn error_expr(&self, span: Span) -> hir::Expr {
+        self.mk(hir::ExprKind::Lit(hir::Lit::Unit), self.cx.ty.error, span)
+    }
+
+    pub fn unit_expr(&self, span: Span) -> hir::Expr {
+        self.mk(hir::ExprKind::Lit(hir::Lit::Unit), self.cx.ty.unit, span)
+    }
+
+    pub fn local_ty(&self, l: LocalId) -> TyId {
+        self.f.locals[l.0 as usize].ty
+    }
+
+    pub fn local_kind(&self, l: LocalId) -> LocalKind {
+        self.f.kinds[l.0 as usize]
+    }
+
     /// Use mode of a value of type `ty` for the given consumer (places written or mutably
     /// borrowed are `BorrowMut` even for Copy types).
     pub fn use_mode(&mut self, ty: TyId, want: Want) -> UseMode {
@@ -79,6 +100,10 @@ impl<'a, 'm> FnCx<'a, 'm> {
     /// Record something that may throw at this point (caught by the innermost `try`, else
     /// propagated by the function).
     pub fn throw_src(&mut self, s: ThrowSrc) {
+        if self.any_calls_only_in(&s) {
+            self.note_any_off();
+            return;
+        }
         match self.f.tries.last_mut() {
             Some(t) => t.push(s),
             None => self.f.uncaught.push(s),

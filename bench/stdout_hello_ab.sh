@@ -8,6 +8,7 @@
 # Linux with valgrind; run base and head on the same machine. Each ref gets a worktree and a
 # target directory of its own under the work directory (default ~/velt-build/stdout-hello).
 set -eu
+. "$(dirname "${BASH_SOURCE[0]}")/pinned_zig.sh"
 base=$1
 head=$2
 W=${3:-$HOME/velt-build/stdout-hello}

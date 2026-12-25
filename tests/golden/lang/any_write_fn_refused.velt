@@ -1,0 +1,19 @@
+// A function that throws, written through `any` into a member whose type is written with
+// `throws never`: refused, naming what the type throws, as nothing else tells the two apart (#5444).
+type Quiet = { f: (n: number) => boolean throws never };
+
+function boom(n: number): boolean {
+  if (n > 5) throw new Error("e" + n);
+  return true;
+}
+
+function main(): void {
+  const q: Quiet = { f: (n: number): boolean => false };
+  const a: any = q;
+  const g: any = boom;
+  console.log(q.f(1));
+  a.f = g;
+  console.log("not reached");
+}
+
+main();

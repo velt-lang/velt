@@ -1,0 +1,84 @@
+// Spreads and `...rest` of typed proxies in async functions, generators, closures and unions, and of
+// many fields (#4711).
+type T = { a: number; b: string; c?: number };
+
+const p: T = new Proxy({ a: 1, b: "x" } as T, {
+  get: (t, k, r) => k === "b" ? "trap" : Reflect.get(t, k, r),
+});
+
+async function f(x: Promise<T>) {
+  const o = { ...(await x), d: 1 };
+  await null;
+  const { a, ...r } = await x;
+  return { o, a, r };
+}
+
+f(Promise.resolve(p)).then((v) => console.log(v));
+
+function* g(x: T): Generator<{ a: number; b: string; c?: number; n: number }> {
+  yield { ...x, n: 0 };
+  const { b, ...r } = x;
+  yield { ...r, n: 1, b };
+}
+
+for (const y of g(p)) {
+  console.log(y);
+}
+const cl = () => ({ ...p, a: 5 });
+console.log(cl());
+type U = { k: "a"; v: number } | { k: "b"; w: string };
+const u: U = new Proxy({ k: "a", v: 1 } as U, {});
+if (u.k === "a") {
+  console.log({ ...u, v: 2 });
+}
+const big = {
+  a1: 1,
+  a2: 2,
+  a3: 3,
+  a4: 4,
+  a5: 5,
+  a6: 6,
+  a7: 7,
+  a8: 8,
+  a9: 9,
+  a10: 10,
+  a11: 11,
+  a12: 12,
+  a13: 13,
+  a14: 14,
+  a15: 15,
+  a16: 16,
+  a17: 17,
+};
+
+type Big = typeof big;
+const bp: Big = new Proxy(big, {});
+console.log({ ...bp, a3: 0 });
+const { a1, a17, ...br } = bp;
+console.log(a1, a17, br);
+const fnp: { cb: (n: number) => number; m: Map<string, number>; d: string | null } = new Proxy(
+  { cb: (n: number) => n + 1, m: new Map([["k", 1]]), d: null },
+  {},
+);
+const fc = { ...fnp, k: 1 };
+console.log(fc.cb(1), fc.m.get("k"), fc.d);
+
+interface Base {
+  id: number;
+}
+
+interface Ext extends Base {
+  name: string;
+}
+
+const e: Ext = new Proxy({ id: 1, name: "n" } as Ext, {});
+const asBase: Base = e;
+console.log(asBase.id, Object.keys({ ...e }).join());
+const wider: { id: number | string } = { ...e };
+console.log(wider.id);
+const def: T = { a: 0, b: "d", c: 9, ...p };
+console.log(def);
+const und: T = new Proxy({ a: 1, b: "x", c: undefined } as T, {});
+console.log({ ...und }, "c" in { ...und });
+const fr = Object.freeze({ ...p });
+console.log(Object.isFrozen(fr), fr.b);

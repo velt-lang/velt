@@ -1,0 +1,24 @@
+aliased async 1
+aliased sync 1
+aliased, written 1
+or null 1
+or undefined 1
+or string 1
+given 1
+boxed 1
+boxed later 1
+in options 1
+sort 1,2,3
+toSorted 3,2,1
+aliased async caught true bad num
+aliased sync caught true bad num
+aliased, written caught true bad num
+or null caught true bad num
+or undefined caught true bad num
+or string caught true bad num
+given caught true bad num
+boxed caught true bad num
+boxed later caught true bad num
+in options caught true bad num
+sort caught true bad num
+toSorted caught true bad num

@@ -2,6 +2,8 @@
 // #926): the objects of classes and of kinds of values, and `x.constructor` of an `any`.
 
 import { anyHasOwn } from "./any_object";
+import { panicKeyText } from "./panic";
+import { anyIsPromise } from "velt/lang/intrinsics";
 import { cold } from "velt/lang/intrinsics/decorators";
 
 /**
@@ -35,6 +37,17 @@ export function classCallError(msg: any): void {
     panic(m);
   }
   throw new TypeError(m.startsWith("TypeError: ") ? m.slice(11) : m);
+}
+
+/**
+ * `throw new TypeError(before + key + after)`, `key` as a message shows it: a write that a proxy's
+ * trap or a frozen object refuses (velt_vir `any_not_fn.rs` `throw_type_error_key`). Cold: a
+ * function with many such writes stays small enough to be inlined. It gives an `any` it never
+ * makes: a hook whose signature has one is checked only in a program that holds an `any`.
+ */
+@cold
+export function keyTypeError(before: string, key: string, after: string): any {
+  throw new TypeError(before + panicKeyText(key) + after);
 }
 
 /**
@@ -87,9 +100,10 @@ export function anyNewClass(name: string): any {
 
 /**
  * `v.constructor` of an `any` (or `object`) `v` that holds no class instance: its kind's object
- * (`o` for an object, `a` an array, `n` a number, `s` a string, `b` a boolean, `f` a function).
+ * (`o` for an object, `a` an array, `n` a number, `s` a string, `b` a boolean, `f` a function,
+ * `p` a promise).
  */
-export function anyCtor(v: any, o: any, a: any, n: any, s: any, b: any, f: any): any {
+export function anyCtor(v: any, o: any, a: any, n: any, s: any, b: any, f: any, p: any): any {
   if (v === undefined || v === null) {
     panic(
       `TypeError: Cannot read properties of ${v === null ? "null" : "undefined"} (reading 'constructor')`,
@@ -110,6 +124,9 @@ export function anyCtor(v: any, o: any, a: any, n: any, s: any, b: any, f: any):
   }
   if (t === "function") {
     return f;
+  }
+  if (anyIsPromise(v)) {
+    return p;
   }
   if (t === "object") {
     // An own `constructor` property comes first, as in JavaScript.

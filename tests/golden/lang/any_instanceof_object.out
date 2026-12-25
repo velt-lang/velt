@@ -1,0 +1,18 @@
+true true true true
+true true false false false false
+object object
+object object
+object object
+function object
+object object
+string no
+object no
+undefined no
+number no
+symbol no
+object object
+boolean no
+true false false true false true
+A arr 2 obj 3 null
+true 1 false 2
+true true true true

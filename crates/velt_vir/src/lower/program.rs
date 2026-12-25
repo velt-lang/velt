@@ -4,45 +4,39 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::VecDeque;
 
-use velt_sema::hir::{self, DefId, TyId};
+use velt_sema::hir::{self, DefId};
 
 use super::layout::Layouts;
+pub(super) use super::numbering::Numbered;
+use super::record::{self, Said, Say};
 use super::rt::Rt;
+use super::whole::Whole;
+use super::work_defs::work_def;
 use super::{ice, Cx, Work};
 use crate::vir::Ty;
 use crate::vir::{self, AggLayout, ExternFn, ExternId, FuncId, Function, StaticData, StaticId};
 
-/// What [`Cx::number_of`] numbers.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub(super) enum Numbered {
-    /// A type a view, an error tag or a generic function's table names.
-    Type,
-    /// A source file.
-    File,
-    /// A definition.
-    Def,
-}
-
 impl<'h> Cx<'h> {
     /// A pass over `hir` with the type table `types` (the HIR's, plus what earlier passes
     /// interned) and the counted types `boxing`.
-    pub(super) fn new(
-        hir: &'h hir::Program,
-        types: hir::TyTable,
-        boxing: super::boxing::Boxing,
-    ) -> Self {
+    pub(super) fn new(hir: Whole<'h>, types: hir::TyTable, boxing: super::boxing::Boxing) -> Self {
         Cx {
+            rejecting: Default::default(),
             numbered: Default::default(),
             hir,
             prelude_proxy: None,
             view_fn: None,
+            nothing_carrier: None,
+            fn_views: None,
             std_fns: std::cell::OnceCell::new(),
             keeps_roots: std::cell::OnceCell::new(),
             link_slots: std::cell::OnceCell::new(),
             prelude_defs: std::cell::OnceCell::new(),
             weak_targets: std::cell::OnceCell::new(),
+            refs: Default::default(),
             to_primitive_classes: std::cell::OnceCell::new(),
             any_call_unions: std::cell::OnceCell::new(),
+            never_taken: std::cell::OnceCell::new(),
             cell_checks: false,
             heap_hooks: false,
             heap_checks: false,
@@ -64,6 +58,8 @@ impl<'h> Cx<'h> {
             no_await_steps: false,
             entry_no_steps: false,
             facts_only: false,
+            may_sketch: false,
+            sketched: 0,
             cycle_facts: false,
             deferred: FxHashMap::default(),
             deferred_new: vec![],
@@ -83,19 +79,24 @@ impl<'h> Cx<'h> {
             statics: vec![],
             module_desc: None,
             static_atomics: FxHashMap::default(),
-            slot_index: (hir.module_state.iter())
+            slot_index: (hir.module_state().iter())
                 .flat_map(|m| m.slots.iter().enumerate())
                 .map(|(i, &d)| (d, i as u32))
                 .collect(),
             fut_header: None,
             sched_tasks: false,
             sched_used: false,
+            isolates: false,
+            isolate_mark: None,
+            app_fn_values: Default::default(),
             sched_observers: Default::default(),
             sched_steps: false,
             module_hooks_declared: std::cell::OnceCell::new(),
             hook_externs: std::cell::OnceCell::new(),
             held: Some(vec![]),
             statics_table: None,
+            cycle_descs: Default::default(),
+            cycle_table: None,
             value_ids: FxHashMap::default(),
             reassigned_slots: None,
             assigned_fields: None,
@@ -124,13 +125,18 @@ impl<'h> Cx<'h> {
             tracked: FxHashMap::default(),
             tracked_size: FxHashMap::default(),
             quiet: FxHashMap::default(),
+            lazy_returns: FxHashMap::default(),
             field_writes: None,
             value_params: None,
             dispose_types: FxHashMap::default(),
+            known_calls: None,
             callee_stores: FxHashMap::default(),
+            plain_returns: FxHashMap::default(),
             callees: vec![],
             callee_ids: FxHashMap::default(),
             str_objects: FxHashMap::default(),
+            shapes_made: FxHashMap::default(),
+            str_box_words: FxHashMap::default(),
             symbol_records: Default::default(),
             boxing,
             facts: Default::default(),
@@ -142,10 +148,14 @@ impl<'h> Cx<'h> {
             own_clones: None,
             honoured_clones: FxHashMap::default(),
             reaches_fn_memo: FxHashMap::default(),
+            program_disposes: None,
+            reaches_dispose_memo: FxHashMap::default(),
+            fn_replaceable_memo: FxHashMap::default(),
             reenters_memo: FxHashMap::default(),
             dyn_modes_memo: FxHashMap::default(),
             mutex_memo: FxHashMap::default(),
             anon: Default::default(),
+            spellings: Default::default(),
             generated_canon: None,
             cur_def: None,
             cur_mode: super::LkMode::Plain,
@@ -154,6 +164,7 @@ impl<'h> Cx<'h> {
             by_mode_target: None,
             closure_parents: FxHashMap::default(),
             nothing_clashes: vec![],
+            too_large: vec![],
             atomic_copies: vec![],
             user_site: velt_common::Span::DUMMY,
             fn_sites: Default::default(),
@@ -171,7 +182,7 @@ impl<'h> Cx<'h> {
     /// queued on demand by `func`, so unused functions are never lowered.
     pub(super) fn seed_functions(&mut self) {
         // An async main is reached through its poll function (entry.rs), not its constructor.
-        match self.hir.entry {
+        match self.hir.entry() {
             Some(e) if self.is_async_fn(e) => self.func(Work::Poll(e, vec![])),
             Some(e) => self.func(Work::Fn(e, vec![])),
             None => return,
@@ -223,8 +234,7 @@ impl<'h> Cx<'h> {
         }
     }
 
-    /// The function built for `work`; queued for building on first request.
-    /// The function for `work`, whose address may be taken: it may run in any mode.
+    /// The function for `work` (queued for building on first request), whose address may be taken: it may run in any mode.
     pub(super) fn func(&mut self, work: Work) -> FuncId {
         self.func_in(work, super::LkMode::Checked)
     }
@@ -236,8 +246,7 @@ impl<'h> Cx<'h> {
     }
 
     /// The function for `read` callback literal `work` that code outside read mode calls
-    /// (`Work::ReadOwn`).
-    /// With `deep`, the literal is in a `Work::Deferred` instance (`FnLower::own_deep`).
+    /// (`Work::ReadOwn`). With `deep`, the literal is in a `Work::Deferred` instance (`FnLower::own_deep`).
     pub(super) fn func_read_own(&mut self, work: Work, deep: bool) -> FuncId {
         let work = match deep {
             true => Work::Deferred(Box::new(work)),
@@ -255,7 +264,14 @@ impl<'h> Cx<'h> {
     }
 
     fn func_in(&mut self, work: Work, mode: super::LkMode) -> FuncId {
+        let id = self.find_func_in(work, mode);
+        record::called(id);
+        id
+    }
+
+    fn find_func_in(&mut self, work: Work, mode: super::LkMode) -> FuncId {
         use super::LkMode as M;
+        let work = self.one_for_functions(work);
         // At a placeholder type inside a shared instance: a dictionary entry (shape/).
         if let Some(id) = self.shape_work(&work, mode) {
             return id;
@@ -274,6 +290,7 @@ impl<'h> Cx<'h> {
                 | Work::Main
                 | Work::ModuleInit(..)
                 | Work::ModuleDrop
+                | Work::ModuleCopy
                 | Work::StaticsDrop
                 | Work::CExport(_)
                 | Work::CThunk(..)
@@ -313,47 +330,6 @@ impl<'h> Cx<'h> {
         id
     }
 
-    /// A number for the type, file or definition `id`, for a symbol or a key in the program, in
-    /// the order lowering meets them: never the id itself, which depends on what sema loaded and
-    /// when, and the VIR must not (docs/internals/design/lazy-std.md "Loading on demand").
-    pub(super) fn number_of(&mut self, kind: Numbered, id: u32) -> u32 {
-        let next = self.numbered.len() as u32 + 1;
-        *self.numbered.entry((kind, id)).or_insert(next)
-    }
-
-    /// `work` for an instance of a generated function built from its generated definition
-    /// instead (`hir::Program::generated`; docs/internals/design/source-generators.md).
-    fn generated_instance(&mut self, mut work: Work) -> Work {
-        if self.hir.generated.is_empty() {
-            return work;
-        }
-        if self.generated_canon.is_none() {
-            // Work items carry canonical type arguments (one type per anonymous shape), which
-            // the instances' own may not be (a generic object type at its arguments).
-            let hir = self.hir;
-            let entries: Vec<_> = (hir.generated.iter())
-                .map(|((g, targs), body)| {
-                    let targs = targs.iter().map(|t| self.canon(*t)).collect();
-                    ((*g, targs), *body)
-                })
-                .collect();
-            self.generated_canon = Some(canonical_generated(entries));
-        }
-        let map = self.generated_canon.as_ref().expect("ICE: made above");
-        if let Some((d, targs)) = work_target(&mut work) {
-            if let Some(&body) = map.get(&(*d, targs.clone())) {
-                *d = body;
-                targs.clear();
-            } else if map.keys().any(|(g, _)| g == d) {
-                let name = &self.fn_def(*d).name;
-                ice(format_args!(
-                    "no generated code for an instance of `{name}`"
-                ));
-            }
-        }
-        work
-    }
-
     /// Build the function for `work` now unless it is already built or being built (in which
     /// case the caller sees no result: recursion through eagerly built poll functions).
     pub(super) fn build_now(&mut self, fid: FuncId, work: &Work) {
@@ -361,9 +337,15 @@ impl<'h> Cx<'h> {
             return;
         }
         self.glue_slots.enter(fid);
+        super::record::enter();
+        if let Some(d) = work_def(work) {
+            // Its body: one of the program makes the function the program's own.
+            record::asked("body", || d.say(), || Said::Content(d, true));
+        }
+        record::asked("debug_info", || ().say(), || self.debug.is_some().say());
         let deferred_mark = self.deferred_new.len();
         let outer = self.cur_def;
-        if let Some(d) = work_def(work).filter(|d| self.hir.unchecked.contains(d)) {
+        if let Some(d) = work_def(work).filter(|d| self.hir.unchecked().contains(d)) {
             let name = &self.fn_def(d).name;
             ice(format_args!(
                 "`{name}` was left unchecked: no checked code reaches it"
@@ -371,6 +353,7 @@ impl<'h> Cx<'h> {
         }
         if let Some(d) = work_def(work) {
             self.assert_live(d);
+            self.note_isolates(d);
         }
         self.cur_def = work_def(work).or(outer);
         let site = self.fn_sites.get(&fid).copied();
@@ -426,6 +409,7 @@ impl<'h> Cx<'h> {
             log.push(fid);
         }
         self.building.remove(&fid);
+        super::record::leave(fid);
         self.glue_slots.leave();
         self.claim_deferred(fid, deferred_mark);
     }
@@ -438,7 +422,7 @@ impl<'h> Cx<'h> {
     pub(super) fn assert_live(&self, d: DefId) {
         if self
             .hir
-            .live
+            .live()
             .as_ref()
             .is_some_and(|live| !live.contains(&d))
         {
@@ -477,22 +461,25 @@ impl<'h> Cx<'h> {
 
     pub(super) fn rt(&mut self, r: Rt) -> ExternId {
         let (sym, params, ret, noreturn) = r.sig();
-        if self.heap_hooks && !self.extern_map.contains_key(sym) {
-            self.heap_hook_for(r);
+        if self.heap_hooks {
+            self.heap_hook_for(r, sym);
         }
         self.extern_sym(sym, params, ret, noreturn)
     }
 
     /// With `heap_hooks`, std's hook that takes the place of the allocator call `r` once the
     /// optimizer is done (`velt_opt::heap_calls`), lowered with the first such call.
-    fn heap_hook_for(&mut self, r: Rt) {
+    fn heap_hook_for(&mut self, r: Rt, sym: &str) {
         let name = match r {
             Rt::Alloc => velt_common::std_hook!(heap_alloc),
             Rt::Realloc => velt_common::std_hook!(heap_realloc),
             Rt::Free => velt_common::std_hook!(heap_free),
-            _ => return,
         };
-        self.lower_heap_hook(name);
+        record::named("heap_hook", || name.say());
+        if !self.extern_map.contains_key(sym) {
+            let _apart = record::apart();
+            self.lower_heap_hook(name);
+        }
     }
 
     /// With `heap_checks`, std's `heapExit`, which takes the place of every call of `endProcess`
@@ -503,7 +490,7 @@ impl<'h> Cx<'h> {
 
     fn lower_heap_hook(&mut self, name: &str) {
         let def = self.std_hook(name);
-        if self.hir.unchecked.contains(&def) {
+        if self.hir.unchecked().contains(&def) {
             ice(format_args!("std hook `{name}` left unchecked"))
         }
         self.func_for(def, vec![]);
@@ -682,100 +669,5 @@ impl<'h> Cx<'h> {
         });
         self.str_objects.insert(s.to_string(), id);
         id
-    }
-}
-
-/// The function `work` builds an instance (or a part) of.
-/// The function and type arguments `work` builds code for.
-pub(super) fn work_target(work: &mut Work) -> Option<(&mut DefId, &mut Vec<TyId>)> {
-    match work {
-        Work::Checked(w)
-        | Work::Read(w)
-        | Work::ReadOwn(w)
-        | Work::ByMode(w)
-        | Work::Deferred(w) => work_target(w),
-        Work::Fn(d, a)
-        | Work::Thunk(_, d, a)
-        | Work::EnvDrop(d, a)
-        | Work::EnvDropFrame(d, a)
-        | Work::EnvClone(d, a)
-        | Work::EnvTrace(d, a)
-        | Work::EnvTransfer(d, a)
-        | Work::Tracked(d, a, _)
-        | Work::Frozen(d, a, _, _, _)
-        | Work::Poll(d, a)
-        | Work::AsyncDrop(d, a)
-        | Work::AsyncCloseStart(d, a)
-        | Work::GenThrow(d, a)
-        | Work::GenReturn(d, a)
-        | Work::ValuePoll(d, a)
-        | Work::ValueDrop(d, a)
-        | Work::GenNew(d, a)
-        | Work::GenFree(d, a)
-        | Work::GenTrace(d, a) => Some((d, a)),
-        _ => None,
-    }
-}
-
-pub(super) fn work_def(work: &Work) -> Option<DefId> {
-    match work {
-        Work::Checked(w)
-        | Work::Read(w)
-        | Work::ReadOwn(w)
-        | Work::ByMode(w)
-        | Work::Deferred(w) => work_def(w),
-        Work::Fn(d, _)
-        | Work::Thunk(_, d, _)
-        | Work::EnvDrop(d, _)
-        | Work::EnvDropFrame(d, _)
-        | Work::EnvClone(d, _)
-        | Work::EnvTrace(d, _)
-        | Work::EnvTransfer(d, _)
-        | Work::Tracked(d, _, _)
-        | Work::Frozen(d, _, _, _, _)
-        | Work::Poll(d, _)
-        | Work::AsyncDrop(d, _)
-        | Work::AsyncCloseStart(d, _)
-        | Work::GenThrow(d, _)
-        | Work::GenReturn(d, _)
-        | Work::ValuePoll(d, _)
-        | Work::ValueDrop(d, _)
-        | Work::GenNew(d, _)
-        | Work::GenFree(d, _)
-        | Work::GenTrace(d, _) => Some(*d),
-        _ => None,
-    }
-}
-
-/// The generated definitions by canonical instance (`hir::Program::generated` with canonical
-/// type arguments). Two instances can have one canonical form, such as two unions that erase to
-/// one layout, and their generated bodies are then the same code; which one is used must not
-/// depend on the map's iteration order (#2243: it changed from run to run), so the smallest
-/// `DefId` wins.
-fn canonical_generated(
-    entries: impl IntoIterator<Item = ((DefId, Vec<TyId>), DefId)>,
-) -> FxHashMap<(DefId, Vec<TyId>), DefId> {
-    let mut map: FxHashMap<(DefId, Vec<TyId>), DefId> = FxHashMap::default();
-    for (key, body) in entries {
-        let kept = map.entry(key).or_insert(body);
-        *kept = (*kept).min(body);
-    }
-    map
-}
-
-#[cfg(test)]
-mod canonical_generated_tests {
-    use super::*;
-
-    /// Two instances with one canonical form: whatever order they come in, the same body.
-    #[test]
-    fn the_same_body_whatever_the_order() {
-        let key = (DefId(7), vec![TyId(3)]);
-        let a = ((key.clone(), DefId(20)), (key.clone(), DefId(12)));
-        let other = ((DefId(7), vec![TyId(4)]), DefId(30));
-        let forward = canonical_generated([a.0.clone(), a.1.clone(), other.clone()]);
-        let backward = canonical_generated([other, a.1, a.0]);
-        assert_eq!(forward, backward);
-        assert_eq!(forward[&key], DefId(12));
     }
 }

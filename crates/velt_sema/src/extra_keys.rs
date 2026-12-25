@@ -1,0 +1,418 @@
+//! The object types whose objects keep the keys their type lacks (#5360,
+//! `hir::Program::extra_keys`): Node's object keeps every key it was given, and a Velt object
+//! type has the fields it declares, so an object a conversion from `any` builds (`v as T`, a
+//! typed parameter given an `any`, the `{} as D` record's) keeps the source's other keys in a
+//! hidden field of its own (velt_vir `extra_keys.rs`, std/lang/hooks/extra_keys.velt). The types
+//! are those the program's conversions target, a generic one's as each site instantiating it
+//! makes it, or a call or write through `any` does (`any_iface_sites::taken`), and the object types of their fields, which the same conversion fills (to the depth
+//! a fill goes, velt_vir `any_record::FILL_DEPTH`). A type is one only where a value the program holds as `any`, or
+//! writes through one, may have a key it lacks (`any_iface_sites::key_sources`). So are the types
+//! of the objects a view adds a field to (`crate::view_refusal`, #5791). A program with none has
+//! the slot nowhere.
+
+use rustc_hash::{FxHashMap, FxHashSet};
+
+use crate::any_iface_sites::taken::Targets;
+use crate::any_iface_sites::{key_sources, KeySources};
+use crate::ctx::Ctx;
+use crate::hir::{
+    AdtKind, Def, DefId, DynMember, DynMemberKind, Expr, ExprKind as E, FnDef, LocalId, ThisUse,
+    TyId, TyKind, TyOp,
+};
+use crate::key_order::{plan_parts, PlanPart};
+use crate::visit_ref;
+
+/// How deep the fields of a target are followed: velt_vir's `FILL_DEPTH`.
+const FILL_DEPTH: u32 = 4;
+
+/// May a conversion the program's live code makes, to one of `targets`, build an object with keys
+/// its type lacks, from what live code, std's included, holds as `any` (`held`) and the keys it
+/// writes through one (`written`)? `keyed`: live code has a record or a map.
+pub(crate) fn may_exceed(
+    cx: &mut Ctx,
+    targets: Targets,
+    held: Vec<TyId>,
+    written: &[Option<String>],
+    keyed: bool,
+) -> bool {
+    let sources = KeySources::live(cx, held, written, keyed);
+    // A target known per instantiation may be a type without the keys.
+    let generic = targets.types.iter().any(|&t| cx.has_type_params(t));
+    (generic && sources.any_key())
+        || (targets_of(cx, targets).into_iter()).any(|d| sources.may_exceed(cx, d))
+}
+
+/// The types of [`may_exceed`]'s `targets` whose objects may have such keys: with one known per
+/// instantiation, every type of the program's that can keep them.
+pub(crate) fn keepers(
+    cx: &mut Ctx,
+    mut targets: Targets,
+    held: Vec<TyId>,
+    written: &[Option<String>],
+    keyed: bool,
+) -> FxHashSet<DefId> {
+    let sources = KeySources::live(cx, held, written, keyed);
+    targets.any |= targets.types.iter().any(|&t| cx.has_type_params(t));
+    let all = targets_of(cx, targets).into_iter();
+    let all = all.filter(|&d| sources.may_exceed(cx, d)).collect();
+    with_spreads(cx, all)
+}
+
+/// The twin `readonly::erase` gives `d`, also one holding read-only arrays.
+pub(crate) fn twin_of(cx: &Ctx, d: DefId) -> Option<DefId> {
+    let t = cx.readonly_twins.get(&d).map(|t| t.0);
+    let t = t.map(|t| cx.array_twins.get(&t).copied().unwrap_or(t));
+    t.or_else(|| cx.array_twins.get(&d).copied())
+}
+
+/// The types `keepers`, and those of the objects the program spreads one of them into (`{ ...t }`,
+/// `const { a, ...rest } = t`), which take its keys (`SpreadLit::kept`).
+fn with_spreads(cx: &Ctx, mut keepers: FxHashSet<DefId>) -> FxHashSet<DefId> {
+    if keepers.is_empty() {
+        return keepers;
+    }
+    // Each spread's result, and its sources.
+    let mut spreads: Vec<(DefId, Vec<DefId>)> = vec![];
+    // By units, those of the std code the program reaches: reading the others decodes them.
+    for d in crate::body::lazy_std::walked(cx, cx.defs.len()) {
+        let Some(Def::Fn(f)) = &cx.defs[d] else {
+            continue;
+        };
+        visit_ref::exprs(&f.body.block, &mut |e: &Expr| {
+            if let E::AdtLit { def, spread, .. } = &e.kind {
+                let kept = spread.as_deref().map_or(&[][..], |s| &s.kept);
+                let into = [Some(*def), twin_of(cx, *def)].into_iter().flatten();
+                for d in into.filter(|d| !kept.is_empty() && keeps(cx, *d)) {
+                    spreads.push((d, crate::key_order::plan_sources(kept).collect()));
+                }
+            }
+        });
+    }
+    let mut more = true;
+    while more {
+        more = false;
+        for (d, from) in &spreads {
+            let has = |s: &DefId| {
+                keepers.contains(s) || twin_of(cx, *s).is_some_and(|t| keepers.contains(&t))
+            };
+            more |= from.iter().any(has) && keepers.insert(*d);
+        }
+    }
+    keepers
+}
+
+/// May a conversion of an `any` to `t` build an object whose type keeps extra keys: an object
+/// type, a type known per instantiation, or one holding either (an option, an array, a union)?
+pub(crate) fn may_keep(cx: &Ctx, t: TyId) -> bool {
+    let mut seen = FxHashSet::default();
+    may_keep_in(cx, t, &mut seen)
+}
+
+fn may_keep_in(cx: &Ctx, t: TyId, seen: &mut FxHashSet<TyId>) -> bool {
+    if !seen.insert(t) || seen.len() > 256 {
+        return false;
+    }
+    match cx.ty.kind(t).clone() {
+        TyKind::Param(_) | TyKind::Op(TyOp::Intersect, _) => true,
+        TyKind::Adt(d, _) if keeps(cx, d) => true,
+        TyKind::Adt(d, _) => key_sources::payloads(cx, d)
+            .into_iter()
+            .any(|p| may_keep_in(cx, p, seen)),
+        TyKind::Array(e) | TyKind::Option(e, _) => may_keep_in(cx, e, seen),
+        _ => false,
+    }
+}
+
+/// The types an `any` converted to `t` (an option, an array, a union) may build: its payloads,
+/// elements and members, with `t`'s arguments.
+fn members(cx: &mut Ctx, t: TyId) -> Vec<TyId> {
+    match cx.ty.kind(t).clone() {
+        TyKind::Array(e) | TyKind::Option(e, _) => vec![e],
+        TyKind::Adt(d, args) => {
+            let payloads: Vec<TyId> = key_sources::payloads(cx, d);
+            payloads
+                .into_iter()
+                .map(|p| match args.is_empty() {
+                    true => p,
+                    false => cx.subst(p, &args),
+                })
+                .collect()
+        }
+        _ => vec![],
+    }
+}
+
+/// May a value of the struct `d` be copied as plain bits (`Ctx::is_copy`), for some type
+/// arguments? Ownership has let such copies be made without a share of what the value holds, so
+/// it can hold no reference to a source.
+fn may_be_bits(cx: &Ctx, d: DefId, depth: u32) -> bool {
+    let bits = |t: TyId| match cx.ty.kind(t) {
+        TyKind::Str
+        | TyKind::Array(_)
+        | TyKind::Map(..)
+        | TyKind::Promise(..)
+        | TyKind::FnPtr { .. }
+        | TyKind::Closure(_)
+        | TyKind::Dyn(..)
+        | TyKind::Shared(_) => false,
+        TyKind::Adt(d, _) => match cx.adt(*d) {
+            Some(a) => a.kind == AdtKind::Struct && (depth >= 32 || may_be_bits(cx, *d, depth + 1)),
+            None => true,
+        },
+        _ => true,
+    };
+    cx.adt(d)
+        .is_some_and(|a| a.fields.iter().all(|f| bits(f.ty)))
+}
+
+/// Is `d` an object type of the program's (an anonymous one, a field-only interface's, a
+/// `struct` that is never copied as plain bits), not a class, whose objects can keep extra keys?
+/// An object literal whose methods use `this` is one too, though its hidden type is a class.
+pub(crate) fn keeps(cx: &Ctx, d: DefId) -> bool {
+    let Some(a) = cx.adt(d) else {
+        return false;
+    };
+    let object = a.kind == AdtKind::Anon
+        || (a.kind == AdtKind::Struct && !may_be_bits(cx, d, 0))
+        || (a.kind == AdtKind::Class && cx.literal_structs.contains(&d))
+        || cx.field_only_of.contains_key(&d);
+    object
+        && (!a.fields.is_empty() || a.kind == AdtKind::Anon)
+        && !crate::any_iface_sites::std_def(cx, d)
+        && !(a.fields.iter()).any(|f| f.name.starts_with('#'))
+}
+
+/// The object types a conversion to one of `targets` builds: those that can keep extra keys
+/// ([`keeps`]) among them and their fields, every one of the program's where any may be.
+fn targets_of(cx: &mut Ctx, targets: Targets) -> Vec<DefId> {
+    if targets.any {
+        // Of a finished unit, std's (`crate::units`), only the shapes the program has too: reading
+        // each of its definitions to be told it is std's would decode it.
+        let base = cx.unit_base;
+        let mut defs: Vec<DefId> = (cx.shared_shapes.iter().copied())
+            .filter(|d| d.0 < base)
+            .collect();
+        defs.sort_unstable();
+        defs.extend((base..cx.info.len() as u32).map(DefId));
+        defs.retain(|&d| keeps(cx, d));
+        return defs;
+    }
+    let mut out: Vec<DefId> = vec![];
+    let mut seen: FxHashSet<TyId> = FxHashSet::default();
+    let mut todo: Vec<(TyId, u32)> = targets.types.into_iter().map(|t| (t, 0)).collect();
+    while let Some((t, depth)) = todo.pop() {
+        if depth > FILL_DEPTH || !seen.insert(t) {
+            continue;
+        }
+        match cx.ty.kind(t).clone() {
+            TyKind::Adt(d, args) if keeps(cx, d) => {
+                if !out.contains(&d) {
+                    out.push(d);
+                }
+                let fields: Vec<TyId> = (key_sources::fields(cx, d).into_iter())
+                    .map(|(_, t)| t)
+                    .collect();
+                for f in fields {
+                    let f = match args.is_empty() {
+                        true => f,
+                        false => cx.subst(f, &args),
+                    };
+                    todo.push((f, depth + 1));
+                }
+            }
+            _ => {
+                let parts = members(cx, t);
+                todo.extend(parts.into_iter().map(|c| (c, depth)));
+            }
+        }
+    }
+    out
+}
+
+/// The object types whose objects keep the keys their type lacks (module docs), sorted, and the
+/// object types held as `any` they may be converted from. Nothing in a program whose own code
+/// converts no `any` to an object type, or holds no value as `any` that has a key such a type
+/// lacks.
+pub(crate) fn program_types(
+    cx: &mut Ctx,
+    demanded: &velt_common::hook_demand::HookSet,
+    extended: &[DefId],
+) -> (Vec<DefId>, Vec<TyId>) {
+    let from = velt_common::std_hooks::hook_index::extra_from;
+    if !demanded.contains(from) || cx.any.is_none() {
+        return Default::default();
+    }
+    let mut keep = |cx: &mut Ctx, t: TyId| may_keep(cx, t);
+    let (targets, sources) = crate::any_iface_sites::conversions_and_keys(cx, &mut keep);
+    let mut out = targets_of(cx, targets);
+    out.retain(|&d| sources.may_exceed(cx, d));
+    out.extend(extended);
+    if out.is_empty() {
+        return Default::default();
+    }
+    out = with_spreads(cx, out.into_iter().collect())
+        .into_iter()
+        .collect();
+    out.sort_unstable();
+    out.dedup();
+    (out, sources.objects)
+}
+
+fn field_names(cx: &Ctx, d: DefId) -> Vec<String> {
+    (cx.adt(d).into_iter())
+        .flat_map(|a| a.fields.iter().map(|f| f.name.clone()))
+        .collect()
+}
+
+/// The definitions of the object types that a view adds a field to (`Views::extended`), with
+/// every one that is the same type once lowered, sorted.
+pub(crate) fn extended(cx: &mut Ctx) -> Vec<DefId> {
+    let types = std::mem::take(&mut cx.object_impls.views.extended);
+    let mut out: Vec<DefId> = vec![];
+    if types.is_empty() {
+        return out;
+    }
+    // The types that can keep keys, by the names of their fields.
+    let mut alike: FxHashMap<Vec<String>, Vec<DefId>> = FxHashMap::default();
+    for d in (0..cx.info.len() as u32).map(DefId) {
+        if keeps(cx, d) {
+            alike.entry(field_names(cx, d)).or_default().push(d);
+        }
+    }
+    for t in types {
+        let TyKind::Adt(own, args) = cx.ty.kind(t).clone() else {
+            continue;
+        };
+        out.push(own);
+        if !args.is_empty() {
+            continue;
+        }
+        for &d in alike.get(&field_names(cx, own)).into_iter().flatten() {
+            if d == own {
+                continue;
+            }
+            let other = cx.ty.intern(TyKind::Adt(d, vec![]));
+            if cx.one_type(other, t) {
+                out.push(d);
+            }
+        }
+    }
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+/// `hir::Program::source_members`, of `members` (`Program::dyn_members`) in a program whose types
+/// `keepers` keep extra keys.
+pub(crate) fn source_members(
+    cx: &Ctx,
+    members: &FxHashMap<DefId, Vec<DynMember>>,
+    keepers: &[DefId],
+) -> Vec<(DefId, ThisUse)> {
+    let mut out: Vec<(DefId, ThisUse)> = vec![];
+    for (&d, ms) in members {
+        if crate::any_iface_sites::std_def(cx, d) {
+            continue;
+        }
+        for m in ms {
+            match (m.kind, this_use(cx, m.def, keepers)) {
+                (DynMemberKind::Getter, uses) => out.push((m.def, uses)),
+                (DynMemberKind::Setter, _) => out.push((m.def, ThisUse::Yes)),
+                (DynMemberKind::Method, uses) if uses != ThisUse::No => out.push((m.def, uses)),
+                _ => {}
+            }
+        }
+    }
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+/// How the code of the method or accessor `f` uses its object, its first parameter.
+fn this_use(cx: &Ctx, f: DefId, keepers: &[DefId]) -> ThisUse {
+    const THIS: LocalId = LocalId(0);
+    /// `fields`: the names of its fields read or written. `seen`: how often it is named.
+    struct This<'c, 'a> {
+        cx: &'c Ctx<'a>,
+        fields: Vec<String>,
+        seen: usize,
+        captured: bool,
+    }
+    impl This<'_, '_> {
+        /// The name of the object's field that `e` is.
+        fn field(&self, e: &Expr) -> Option<String> {
+            let E::Field { base, index, .. } = &e.kind else {
+                return None;
+            };
+            if !matches!(base.kind, E::Local(THIS, _)) {
+                return None;
+            }
+            let TyKind::Adt(d, _) = self.cx.ty.kind(base.ty) else {
+                return None;
+            };
+            let f = self.cx.adt(*d)?.fields.get(*index as usize)?;
+            Some(f.name.clone())
+        }
+    }
+    impl visit_ref::Visit for This<'_, '_> {
+        fn local(&mut self, l: LocalId) {
+            self.seen += usize::from(l == THIS);
+        }
+        fn expr(&mut self, e: &Expr) {
+            if let Some(name) = self.field(e) {
+                self.fields.push(name);
+            }
+            // A closure's captures are its own: one of the object uses it.
+            if let E::Closure(c) = &e.kind {
+                self.captured |=
+                    fn_def(self.cx, *c).is_none_or(|c| c.captures.iter().any(|k| k.outer == THIS));
+            }
+        }
+    }
+    fn fn_def<'c>(cx: &'c Ctx, d: DefId) -> Option<&'c FnDef> {
+        match cx.defs.get(d.0 as usize) {
+            Some(Some(Def::Fn(f))) => Some(f),
+            _ => None,
+        }
+    }
+    let Some(f) = fn_def(cx, f) else {
+        return ThisUse::Yes;
+    };
+    let mut v = This {
+        cx,
+        fields: vec![],
+        seen: 0,
+        captured: false,
+    };
+    visit_ref::block(&f.body.block, &mut v);
+    let kept = |name: &String| {
+        (keepers.iter()).all(|&d| {
+            cx.adt(d)
+                .is_some_and(|a| a.fields.iter().all(|f| f.name != *name))
+        })
+    };
+    match v.seen {
+        _ if v.captured => ThisUse::Yes,
+        0 => ThisUse::No,
+        n if n == v.fields.len() && v.fields.iter().all(kept) => ThisUse::KeptKeys,
+        _ => ThisUse::Yes,
+    }
+}
+
+/// The fields, of the `n` of a spread literal with the parts `kept` (`SpreadLit::kept`), that a key
+/// some source keeps may be the value of: those the source's type lacks, given no value after it.
+pub fn claimable(kept: &[u32], n: u32) -> Vec<u32> {
+    let mut claimed: Vec<u32> = vec![];
+    for p in plan_parts(kept) {
+        match p {
+            PlanPart::Source { pairs, .. } => {
+                claimed.extend((0..n).filter(|i| pairs.iter().all(|p| p[0] != *i)));
+            }
+            PlanPart::Key(i) => claimed.retain(|c| *c != i),
+            PlanPart::Proxy { .. } => {}
+        }
+    }
+    claimed.sort_unstable();
+    claimed.dedup();
+    claimed
+}

@@ -95,14 +95,18 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         counted_objects,
         assigned_objects,
         unset_fields,
+        kept_closures,
         freezable,
         disposed_explicitly,
         changes_held,
+        closure_changes,
         runs_code,
         code_written,
+        code_writes_values,
         weak_crossed,
         glue_bodies,
         null_proto_records,
+        void_members_kept,
         record_fills,
         fn_shapes,
         module_state,
@@ -120,6 +124,9 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         any_calls_throw,
         proxy_field_errors,
         any_generators,
+        any_generator_casts,
+        closes_delegates,
+        gives_cause,
         upcasts,
         upcast_impls,
         cpu_targets,
@@ -141,8 +148,14 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         c_callbacks,
         key_orders,
         literal_orders,
+        arrow_defaults,
         fn_wrappers,
         added_keys,
+        extra_keys,
+        extra_sources,
+        any_rejecting,
+        source_members,
+        symbol_members,
     } = p;
     let n = types.len() as u32;
     let kinds: Vec<_> = (0..n).map(|t| types.kind(hir::TyId(t))).collect();
@@ -156,14 +169,18 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         ("counted_objects", one(counted_objects)),
         ("assigned_objects", set(assigned_objects)),
         ("unset_fields", set(unset_fields)),
+        ("kept_closures", set(kept_closures)),
         ("freezable", set(freezable)),
         ("disposed_explicitly", set(disposed_explicitly)),
         ("changes_held", set(changes_held)),
+        ("closure_changes", set(closure_changes)),
         ("runs_code", set(runs_code)),
         ("code_written", set(code_written)),
+        ("code_writes_values", one(code_writes_values)),
         ("weak_crossed", set(weak_crossed)),
         ("glue_bodies", set(glue_bodies)),
         ("null_proto_records", one(null_proto_records)),
+        ("void_members_kept", one(void_members_kept)),
         ("record_fills", one(record_fills)),
         ("fn_shapes", set(fn_shapes)),
         ("module_state", one(module_state)),
@@ -179,6 +196,9 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
             one((any_calls_throw, proxy_field_errors)),
         ),
         ("any_generators", one(any_generators)),
+        ("any_generator_casts", one(any_generator_casts)),
+        ("closes_delegates", one(closes_delegates)),
+        ("gives_cause", one(gives_cause)),
         ("upcasts", set(upcasts)),
         ("upcast_impls", set(upcast_impls)),
         ("cpu_targets", set(cpu_targets)),
@@ -199,8 +219,14 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         ("c_callbacks", one(c_callbacks)),
         ("key_orders", one(key_orders)),
         ("literal_orders", one(literal_orders)),
+        ("arrow_defaults", one(arrow_defaults)),
         ("fn_wrappers", set(fn_wrappers)),
         ("added_keys", one(added_keys)),
+        ("extra_keys", one(extra_keys)),
+        ("extra_sources", one(extra_sources)),
+        ("any_rejecting", one(any_rejecting)),
+        ("source_members", one(source_members)),
+        ("symbol_members", one(symbol_members)),
     ]
 }
 
@@ -221,7 +247,14 @@ fn build(
     if cx.lazy.check_only && cx.units_stage == crate::units::Stage::App {
         cx.defs.absent_unread();
     }
+    cx.pair_literal_views();
+    let instances: Vec<_> = generated.keys().cloned().collect();
+    crate::timings::pass("key_order_seen", || {
+        crate::key_order_seen::forget_unseen(&mut cx, &instances)
+    });
     let type_names = readonly::erase(&mut cx, &mut generated);
+    let instances = crate::key_order_shapes::shape_orders(&cx, &cx.key_orders);
+    cx.key_orders.extend(instances);
     cx.debug_distinct_variants();
     let module_state = module_state::build(&mut cx, entry);
     let type_ops = type_level::lowered_ops(&mut cx);
@@ -229,19 +262,44 @@ fn build(
     let union_shapes = anon::concrete_unions(&cx);
     let dyn_members = any::dyn_members(&mut cx);
     let (array_methods_open, any_call_names) = body::expr::proxy_method_values::finish(&mut cx);
-    crate::delegate_close::finish(&mut cx, &any_call_names);
+    let closes_delegates = crate::delegate_close::finish(&mut cx, &any_call_names);
+    let gives_cause = crate::names_cause::gives_cause(&cx);
     let (upcasts, upcast_impls) = cx.upcast_tables();
     let extension_impls = collect::ext_impls::hir_bounds(&cx);
     let dyn_bounds = collect::ext_impls::dyn_bounds(&mut cx);
     let live = body::lazy_std::live_defs(&mut cx, &unchecked);
+    let mut any_call_names = any_call_names;
+    any_call_names.extend(body::lazy_std::own_json_used(&cx));
     let any_calls_throw = cx.any_calls_flagged();
     let proxy_field_errors = cx.fn_sites.proxy_fields;
     let any_generators = cx.any_generators();
+    let any_generator_casts = cx.any_generator_casts;
+    let any_rejecting = (std::mem::take(&mut cx.fn_sites.rejecting).into_iter())
+        .map(|t| cx.erase_type(t))
+        .collect();
     let c_callbacks = c_callbacks(&cx);
+    let string_sites = cx.string_sites();
     let code_written = crate::ownership::code_written(&cx);
+    let extended = crate::extra_keys::extended(&mut cx);
+    let (extra_keys, extra_sources) =
+        crate::extra_keys::program_types(&mut cx, &hooks_demanded, &extended);
+    let source_members = match (&dyn_members, extra_keys.is_empty()) {
+        (Some(m), false) => crate::extra_keys::source_members(&cx, m, &extra_keys),
+        _ => vec![],
+    };
+    let symbol_members = match cx.objects.record_fills {
+        true => cx.symbol_members().to_vec(),
+        false => vec![],
+    };
     // The walks above substitute the arguments of the types they reach, which interns records
     // no code has (#4883): they get their definitions too.
     finalize::build_late_adts(&mut cx, built);
+    let gpu_made = match cx.std_def(velt_common::std_hook!(gpu_code_of)) {
+        Some(ctx::Item::Def(d)) => Some(d),
+        _ => None,
+    };
+    let gpu_printed = std::mem::take(&mut cx.gpu.printed);
+    let kept_closures = crate::ownership::kept_closures(&cx);
     let ctx::Ctx {
         ty,
         defs,
@@ -252,12 +310,14 @@ fn build(
         disposed_explicitly,
         unset_fields,
         changes_held,
-        runs_code,
+        closure_changes,
+        reaches_writes,
         weak_crossed,
         glue_bodies,
         objects,
         any,
         gen_throw,
+        void_members_kept,
         super_calls,
         cpu_targets,
         generic_called,
@@ -269,8 +329,8 @@ fn build(
         ..
     } = cx;
     let any_fn_views = fn_views.into_program();
-    let object_views = object_impls.views.into_program();
-    let program = hir::Program {
+    let object_views = (object_impls.views).into_program(extended, string_sites);
+    let mut program = hir::Program {
         types: ty.table,
         defs: (defs.into_vec().into_iter())
             .map(|d| d.expect("ICE: definition left unfilled without an error"))
@@ -283,15 +343,19 @@ fn build(
         counted_objects,
         assigned_objects: assigned_objects.into_iter().collect(),
         unset_fields: unset_fields.into_iter().collect(),
+        kept_closures,
         freezable: objects.freezable.iter().copied().collect(),
         disposed_explicitly: disposed_explicitly.into_iter().collect(),
         changes_held: changes_held.into_iter().collect(),
-        runs_code: runs_code.into_iter().collect(),
-        code_written: code_written.into_iter().collect(),
+        closure_changes: closure_changes.into_iter().collect(),
+        runs_code: reaches_writes.into_iter().collect(),
+        code_written: code_written.classes.into_iter().collect(),
+        code_writes_values: code_written.values,
         weak_crossed: weak_crossed.into_iter().collect(),
         glue_bodies: glue_bodies.into_iter().collect(),
         fn_shapes: fn_shapes.into_iter().collect(),
         null_proto_records: objects.null_proto_records,
+        void_members_kept,
         record_fills: objects.record_fills,
         module_state,
         type_ops: type_ops.into_iter().collect(),
@@ -307,6 +371,9 @@ fn build(
         any_calls_throw,
         proxy_field_errors,
         any_generators,
+        any_generator_casts,
+        closes_delegates,
+        gives_cause,
         super_calls: super_calls.into_iter().collect(),
         upcasts,
         upcast_impls,
@@ -334,10 +401,21 @@ fn build(
             k.dedup();
             k
         },
+        extra_keys,
+        extra_sources,
+        any_rejecting,
+        source_members,
+        symbol_members,
         added_keys: {
             let mut k = cx.added_hidden.clone();
             k.sort_unstable();
             k
+        },
+        arrow_defaults: {
+            let mut l = std::mem::take(&mut cx.arrow_defaults);
+            l.sort_unstable_by_key(|(s, i, _)| (s.file.0, s.lo, s.hi, *i));
+            l.dedup_by_key(|(s, i, _)| (*s, *i));
+            l
         },
         literal_orders: {
             let mut l = std::mem::take(&mut cx.literal_orders);
@@ -346,7 +424,71 @@ fn build(
             l
         },
     };
+    crate::gpu::fill(&mut program, gpu_made, &gpu_printed);
+    sort_c_exports(&mut program);
     (program, diags)
+}
+
+/// The program's `@export` functions in a fixed order, whatever order they were checked in: std's
+/// are checked when a module is added, which is earlier when a signature's `typeof f` checks
+/// `f`'s body early (#6407), and the program's code is the same either way. The program's own
+/// come first, in the order they are declared; then std's, by their functions' names, which start
+/// with their modules' paths (a std module's file number depends on when it was loaded). The
+/// index an `exportedAddress(f)` holds (`Intrinsic::ExportedAddress`) follows.
+fn sort_c_exports(p: &mut hir::Program) {
+    let keys: Vec<_> = (p.c_exports.iter())
+        .map(|e| {
+            let name = match p.def(e.def) {
+                hir::Def::Fn(f) => f.name.clone(),
+                _ => String::new(),
+            };
+            match name.starts_with("std/") {
+                false => (false, e.span.file, e.span.lo, String::new()),
+                true => (true, Default::default(), 0, name),
+            }
+        })
+        .collect();
+    let mut order: Vec<usize> = (0..p.c_exports.len()).collect();
+    order.sort_by(|&a, &b| keys[a].cmp(&keys[b]));
+    if order.iter().enumerate().all(|(i, &o)| i == o) {
+        return;
+    }
+    let mut new_index = vec![0u128; order.len()];
+    for (n, &o) in order.iter().enumerate() {
+        new_index[o] = n as u128;
+    }
+    let mut old: Vec<Option<hir::CExport>> = std::mem::take(&mut p.c_exports)
+        .into_iter()
+        .map(Some)
+        .collect();
+    p.c_exports = (order.iter())
+        .map(|&o| {
+            old[o]
+                .take()
+                .expect("ICE: sort_c_exports: an export taken twice")
+        })
+        .collect();
+    for d in p.defs.iter_mut() {
+        let hir::Def::Fn(f) = d else {
+            continue;
+        };
+        crate::visit::exprs_mut(&mut f.body.block, &mut |e| {
+            let hir::ExprKind::Call {
+                callee: hir::Callee::Intrinsic(hir::Intrinsic::ExportedAddress),
+                args,
+            } = &mut e.kind
+            else {
+                return;
+            };
+            if let [hir::Expr {
+                kind: hir::ExprKind::Lit(hir::Lit::Int(i)),
+                ..
+            }] = &mut args[..]
+            {
+                *i = new_index[*i as usize];
+            }
+        });
+    }
 }
 
 /// Does the program hand C Velt code to call: an `@export`, a `CFunction` conversion or a

@@ -1,0 +1,134 @@
+// Members of literals with an accessor that are the first to use a class, a function with a
+// default, or a generator as a value, next to functions that use the same one.
+class C {
+  v = 3;
+  m(k: number) {
+    return this.v + k;
+  }
+}
+
+function make(n: number): any {
+  return {
+    get v() {
+      return n;
+    },
+    next() {
+      const c: new () => C = C;
+      return new c().m(n) + other();
+    },
+  };
+}
+
+function other(): number {
+  const c: new () => C = C;
+  const f: any = withDefault;
+  return new c().m(1) + f();
+}
+
+function withDefault(g: () => number = () => 5): number {
+  return g();
+}
+
+function make2(n: number): any {
+  return {
+    get v() {
+      return n;
+    },
+    next() {
+      const f: any = withDefault;
+      return f() + other() + n;
+    },
+  };
+}
+
+function* count(n: any = 2): Generator<number> {
+  for (let i = 0; i < n; i++) {
+    yield i;
+  }
+}
+
+function all(): number {
+  const g: any = count;
+  return [...g()].length;
+}
+
+function make3(n: number): any {
+  return {
+    get v() {
+      return n;
+    },
+    next() {
+      const g: any = count;
+      return [...g(3)].length + all();
+    },
+  };
+}
+
+console.log(make(4).next(), make2(4).next(), make3(4).next(), other(), all());
+
+// The same in the second check of a function whose local becomes an integer.
+class D<T> {
+  constructor(public x: T) {}
+  g() {
+    return this.x;
+  }
+}
+
+function next(n: number): number {
+  return n + 1;
+}
+
+function whole(q: i64): number {
+  return Number(q);
+}
+
+function twice(): any {
+  let i = 0;
+  const r: any = (() => {
+    const c: new (x: number) => D<number> = D;
+    return new c(4).g();
+  })();
+  const w = next(3);
+  i = 2;
+  return [r, whole(i), w];
+}
+
+console.log(String(twice()));
+
+// A generator first read as a value in an argument tried against overloads, and against a rest
+// parameter's tuple.
+function shown(f: () => string): string;
+function shown(f: () => number): string;
+function shown(f: any): string {
+  return String(f());
+}
+
+function rest<T extends any[]>(...xs: T): T {
+  return xs;
+}
+
+function* some(n: any = 2): Generator<number> {
+  for (let i = 0; i < n; i++) {
+    yield i;
+  }
+}
+
+function* more(n: any = 2): Generator<number> {
+  for (let i = 0; i < n; i++) {
+    yield i;
+  }
+}
+
+console.log(
+  shown(() => {
+    const g: any = some;
+    return [...g(3)].length;
+  }),
+  rest(
+    ((): number => {
+      const g: any = more;
+      return [...g(4)].length;
+    })(),
+    "a",
+  ),
+);

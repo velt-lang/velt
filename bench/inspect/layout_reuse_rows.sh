@@ -9,6 +9,7 @@
 #
 # Prints `<program> <command> base=<n> head=<n> <change>` per build row, then programs_ab.sh's.
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/../pinned_zig.sh"
 [ $# -eq 3 ] || { echo "usage: bench/inspect/layout_reuse_rows.sh WORK A=TREE=VELT B=TREE=VELT" >&2; exit 2; }
 WORK=$1
 mkdir -p "$WORK"

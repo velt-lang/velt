@@ -1,0 +1,9 @@
+// A class's field of a union of literals is written through a view of the instance, as a plain
+// object's is (`lang/object_view_literal_written`).
+const _q: any = { q: 1 }; _q.q;
+class A { f: "a" | "b" = "a"; g = 1; }
+const a = new A();
+const v = a as unknown as { f: "a" | "b"; g: number };
+v.f = "b";
+v.g = 2;
+console.log(v.f, v.g, a.f, a.g);

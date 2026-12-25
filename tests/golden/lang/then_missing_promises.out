@@ -1,0 +1,33 @@
+- 0
+then 0,undefined,1,2,3,4,5,6,7,8
+then value 0,7,1,2,3,4,5,6,7,8
+then named 0,undefined,1,2,3,4,5,6,7,8
+then rejected 0,1,caught first,2,3,4,5,6,7,8
+then void 0,undefined,1,2,3,4,5,6,7,8
+then both 0,undefined,1,2,undefined,3,4,5,6,7,8
+catch 0,undefined,1,2,4,3,4,5,6,7,8
+finally 0,1,2,5,3,4,5,6,7,8
+throws 0,1,caught thrown,2,3,4,5,6,7,8
+chain 0,1,2,none,3,4,5,6,7,8
+- 1
+then 0,1,2,p,3,4,5,6,7,8
+then value 0,1,2,8,3,4,5,6,7,8
+then named 0,1,2,p,3,4,5,6,7,8
+then rejected 0,1,caught first,2,3,4,5,6,7,8
+then void 0,1,2,p,3,4,5,6,7,8
+then both 0,1,2,p,3,4,5,6,p,7,8
+catch 0,1,2,p,3,4,4,5,6,7,8
+finally 0,1,2,5,3,4,5,6,7,8
+throws 0,1,2,p,3,4,5,6,7,8
+chain 0,1,2,3,4,p,5,6,7,8
+- 2
+then 0,1,2,3,caught no,4,5,6,7,8
+then value 0,7,1,2,3,4,5,6,7,8
+then named 0,1,2,3,caught no,4,5,6,7,8
+then rejected 0,1,caught first,2,3,4,5,6,7,8
+then void 0,1,2,3,caught no,4,5,6,7,8
+then both 0,1,2,3,caught no,4,5,6,7,8
+catch 0,1,2,3,caught no,4,5,6,7,8
+finally 0,1,2,3,caught no,4,5,6,7,8
+throws 0,1,2,3,caught no,4,5,6,7,8
+chain 0,1,2,3,4,c no,5,6,7,8

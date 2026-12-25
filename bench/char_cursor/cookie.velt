@@ -1,0 +1,29 @@
+// #2223: getCookies on a 64 KiB Cookie header with one character that is not ASCII (cookie_ascii.velt: none)
+import { getCookies, Headers } from "velt/net/http";
+
+function header(wide: boolean): string {
+  const parts: string[] = [];
+  let n = 0;
+  let i = 0;
+  while (n < 65536) {
+    const p = `name${i}=value${i}value${i}`;
+    parts.push(p);
+    n += p.length + 2;
+    i++;
+  }
+  if (wide) {
+    parts[parts.length >> 1] = "café=crème";
+  }
+  return parts.join("; ");
+}
+
+function main() {
+  const wide = process.argv.length < 9; // read at run time, not folded
+  const h = new Headers();
+  h.set("cookie", header(wide));
+  let total = 0;
+  for (let r = 0; r < 20; r++) {
+    total += Object.keys(getCookies(h)).length;
+  }
+  console.log(wide, total);
+}

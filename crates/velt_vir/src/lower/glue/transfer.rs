@@ -124,6 +124,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
     fn transfer_object(&mut self, place: &Place, ty: TyId, d: DefId) {
         let obj = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(place.clone())));
         let done = self.new_block();
+        self.extras_split((place, ty), done, |lw, src, tag, any| {
+            lw.transfer_in_place(src.clone(), any);
+            lw.extras_put_back(place, src, tag);
+        });
         let nn = self.non_null(obj.clone());
         self.when(nn, done);
         if self.cx.has_header(d) {
@@ -170,7 +174,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 _ => {
                     let op = lw.operand_place(o, Ty::Ptr);
                     lw.panic_if_strict_object(&op, ty);
-                    for (i, t) in lw.cx.adt_field_tys(ty).into_iter().enumerate() {
+                    for (i, t) in lw.cx.part_types(ty).into_iter().enumerate() {
                         let fp = lw.field_place(&op, ty, i as u32);
                         lw.many_check(fp, t);
                     }
@@ -220,7 +224,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         }
         // A record view arrives as a plain record of its mirror (record_view.rs).
         self.record_view_detach(&Place::local(obj), ty);
-        let tys = self.cx.adt_field_tys(ty);
+        let tys = self.cx.part_types(ty);
         for (i, t) in tys.into_iter().enumerate() {
             let fp = self.field_place(&Place::local(obj), ty, i as u32);
             self.transfer_in_place(fp, t);
@@ -296,6 +300,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.switch_to(unique);
         // Moved out of a `read` callback: no longer the reader's own (locks.rs).
         self.leave_read(p.clone(), ty);
+        // Moved to another task: out of this task's tracked set (std's cycles.velt).
+        if self.cx.tracked_class(ty) {
+            self.untrack(p.clone(), true);
+        }
         self.unless_kept_before(p.clone(), done, entered);
         let pp = self.operand_place(p, Ty::Ptr);
         let value = proj(&pp, Proj::Deref(payload));
@@ -357,9 +365,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
             self.goto(now);
         }
         self.switch_to(now);
-        if self.cx.weak_capable(ty) || self.cx.freezable(ty) {
+        if self.cx.weak_capable(ty) || self.cx.freezable(ty) || self.cx.cycle_class(ty) {
             // A weakly held object's count word is not its count (weak-refs.md), nor a frozen
-            // one's (a uniqueness test never sees it unique, frozen_mark.rs): release it with
+            // one's (a uniqueness test never sees it unique, frozen_mark.rs), and a
+            // tracked one leaves its set or joins one (rc_tracked.rs `release_tracked`): release it with
             // the full sequence, which frees it if this was its last reference.
             let p = self.operand_place(v, Ty::Ptr);
             self.drop_glue(p, ty);
@@ -657,7 +666,6 @@ impl<'c, 'h> FnLower<'c, 'h> {
     pub(in crate::lower) fn holds_lock_set(&mut self, ty: TyId) -> bool {
         let parts = match self.cx.kind(ty) {
             TyKind::Array(e) => vec![e],
-            _ if self.cx.is_class(ty) => self.cx.adt_field_tys(ty),
             _ => self.cx.part_types(ty),
         };
         parts.into_iter().any(|t| self.cx.reaches_lock_set(t))
@@ -667,7 +675,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// by a copy, to std's transfer map: it is released when the transfer ends, so the
     /// object stays alive (and keeps its count) while copies are looked up by address. True if
     /// so; outside a transfer the caller releases it.
-    fn defer_release(&mut self, v: Operand, ty: TyId) -> Operand {
+    pub(in crate::lower) fn defer_release(&mut self, v: Operand, ty: TyId) -> Operand {
         // Run when this transfer ends, on this thread: in this function's mode.
         let drop = cfunc(self.cx.func_direct(Work::Glue(Glue::Drop, ty), self.mode));
         self.xfer_defer(v, drop)
@@ -688,6 +696,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let one = self.unique_of(p.clone(), ty);
         self.branch(one, go, look);
         self.switch_to(look);
+        self.xfer_open(go);
         self.xfer_find(p, found.clone());
         let f = Operand::Copy(found);
         let n = self.cast_to(f.clone(), Ty::Ptr, Ty::U64);

@@ -62,6 +62,7 @@ impl Ctx<'_> {
     }
 
     fn resolve_form(&mut self, t: &ast::TypeExpr, env: &TyEnv) -> TyId {
+        self.note_object_written(t);
         match &t.kind {
             ast::TypeExprKind::Void => self.ty.unit,
             // `x is T` returns a `boolean`; `asserts x is T` returns nothing (it throws instead
@@ -80,7 +81,9 @@ impl Ctx<'_> {
                 let e = self.resolve_type(e, env);
                 self.ty.array(e)
             }
-            ast::TypeExprKind::Tuple(ts) => self.resolve_tuple(ts, env),
+            ast::TypeExprKind::Tuple { elems, readonly } => {
+                self.resolve_tuple(elems, *readonly, env)
+            }
             ast::TypeExprKind::Function { .. } => self.resolve_function_type(t, env),
             ast::TypeExprKind::TupleRest(_) => {
                 self.error(
@@ -116,7 +119,7 @@ impl Ctx<'_> {
                 Some(v) => self.lit_type(v),
                 None => self.ty.error,
             },
-            ast::TypeExprKind::Object(fields) => self.resolve_object(fields, env),
+            ast::TypeExprKind::Object(fields) => self.resolve_object_place(fields, env),
             ast::TypeExprKind::IndexSig {
                 fields, key, value, ..
             } => self.resolve_index_sig(fields, &key.ty, value, env),
@@ -124,7 +127,7 @@ impl Ctx<'_> {
                 let lowered = crate::call_sigs::lower(sigs, members, t.span);
                 self.resolve_type(&lowered, env)
             }
-            ast::TypeExprKind::Query(path) => self.resolve_query(t, path, env),
+            ast::TypeExprKind::Query(path) => self.resolve_named_query(t, path, env),
             ast::TypeExprKind::KeyOf(inner) => self.resolve_keyof(t, inner, env),
             ast::TypeExprKind::Weak(inner) => self.weak_misplaced(t, inner, env),
             ast::TypeExprKind::Conditional(c) => self.resolve_conditional(t, c, env),
@@ -224,8 +227,10 @@ impl Ctx<'_> {
             nothing = Some(nothing.map_or(n, |m| m.join(n)));
         }
         self.join_site_twins(&members, sites);
+        self.known_beside_alias(&mut members, env);
         let u = self.union_with(&members, nothing, t.span);
-        match void && !members.is_empty() {
+        // (`undefined | void` is `undefined`.)
+        match void && !(members.is_empty() && nothing == Some(Nothing::Undefined)) {
             true => self.ty.void_union(u),
             false => u,
         }
@@ -260,12 +265,8 @@ impl Ctx<'_> {
             }
             // A namespace declaration's member that is missing or not exported (TS2694).
             let (ns, member) = name.rsplit_once('.').unwrap_or_default();
-            let prefix = format!("{ns}.");
             let is_namespace = !self.scopes[env.module].namespaces.contains_key(ns)
-                && self.scopes[env.module]
-                    .items
-                    .keys()
-                    .any(|k| k.starts_with(&prefix));
+                && self.scopes[env.module].items.has_members(ns);
             match is_namespace {
                 true => self.err(
                     format!("namespace `{ns}` has no exported member `{member}`"),
@@ -533,9 +534,13 @@ impl Ctx<'_> {
             }
             "Promise" => {
                 let e = args.get(1).copied().unwrap_or(self.ty.never);
-                if let Some(w) = written.get(1) {
-                    self.no_void_error(e, w.span);
-                }
+                let e = match written.get(1) {
+                    Some(w) => {
+                        self.no_void_error(e, w.span);
+                        self.with_enum_members(e, w, env)
+                    }
+                    None => e,
+                };
                 let e = self.canon_error(Some(e)).unwrap_or(self.ty.never);
                 TyKind::Promise(args[0], e)
             }
@@ -619,6 +624,8 @@ impl Ctx<'_> {
             self.ty.intern(TyKind::Adt(object, args))
         } else if is_iface {
             self.ty.intern(TyKind::Dyn(d, args))
+        } else if let Some(view) = self.view_type(d, &args) {
+            view
         } else {
             self.ty.intern(TyKind::Adt(d, args))
         }

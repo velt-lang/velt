@@ -1,0 +1,43 @@
+// A function that throws an `any`, kept and run by a generic function on another task, takes
+// along what the program throws, not every value it made dynamic: an async closure that changes
+// what it captured, held as `any` and never thrown, stays where it is, and the program compiles.
+type Job = (n: number) => number throws any;
+
+function check(n: number): number {
+  if (n > 1) {
+    throw new RangeError("too many: " + n);
+  }
+  return n;
+}
+
+function keepAndSpawn<T>(x: T, use: (x: T) => void): Promise<void> {
+  const box: T[] = [x];
+  const v = box[0];
+  const task = spawn(async () => {
+    use(v);
+  });
+  return task;
+}
+
+async function main(): Promise<void> {
+  let clicks = 0;
+  const props: any = {
+    onClick: async () => {
+      clicks++;
+    },
+  };
+  await props.onClick();
+  await keepAndSpawn<Job>(check, (run) => {
+    for (const n of [1, 2]) {
+      try {
+        console.log("job", run(n));
+      } catch (e) {
+        console.log("job", (e as Error).message);
+      }
+    }
+  });
+  await props.onClick();
+  console.log("clicks", clicks);
+}
+
+await main();

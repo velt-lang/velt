@@ -64,7 +64,8 @@ impl FnCx<'_, '_> {
             }
             None => self.expr(v, None, crate::body::Want::Borrow),
         };
-        // A `U | null`: the member's pattern inside a non-null one.
+        // A `U | null`: the member's pattern inside a non-null one, a `U | null | undefined`'s inside
+        // two (it holds a `U | null`).
         let core = self.cx.ty.core(x.ty).filter(|c| *c != x.ty);
         let u = core.unwrap_or(x.ty);
         let members = self.cx.union_members(u).map(|m| m.len());
@@ -96,10 +97,15 @@ impl FnCx<'_, '_> {
             u,
             span,
         );
-        let pat = match core {
-            Some(_) => self.pat(hir::PatKind::Some(Box::new(member)), x.ty, span),
-            None => member,
-        };
+        let mut options = vec![];
+        let mut held = x.ty;
+        while let Some(payload) = core.and_then(|_| self.cx.ty.opt_payload(held)) {
+            options.push(held);
+            held = payload;
+        }
+        let pat = options.into_iter().rev().fold(member, |inner, option| {
+            self.pat(hir::PatKind::Some(Box::new(inner)), option, span)
+        });
         let arms = vec![
             hir::Arm {
                 pat,

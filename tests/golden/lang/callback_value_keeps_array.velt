@@ -1,0 +1,68 @@
+// A callback gives the walked array to a function value read from a field, which keeps it and
+// grows it: the walk reads the elements it had, as Node does. The function value is a closure
+// in a module constant's initializer, stored by the function or constructor it is passed to.
+type Row = { name: string; n: number };
+type Hook = { run: (rows: Row[]) => number };
+
+let kept: Row[] | null = null;
+
+function grow(): void {
+  if (kept !== null && kept.length < 5) {
+    for (let i = 0; i < 9; i++) {
+      kept.push({ name: "added", n: i });
+    }
+  }
+}
+
+function hook(run: (rows: Row[]) => number): Hook {
+  return { run: run };
+}
+
+class Holder {
+  constructor(public run: (rows: Row[]) => number) {}
+}
+
+const made = hook((rows) => {
+  kept = rows;
+  return 1;
+});
+const held = new Holder((rows) => {
+  kept = rows;
+  return 1;
+});
+
+class Table {
+  rows: Row[] = [
+    { name: "a first name long enough for the heap", n: 1 },
+    { name: "a second name long enough for the heap", n: 2 },
+  ];
+}
+
+function throughMade(rows: Row[]): string {
+  let text = "";
+  rows.forEach((row) => {
+    made.run(rows);
+    grow();
+    text += row.name + row.n + ";";
+  });
+  return text;
+}
+
+function throughHeld(rows: Row[]): string {
+  let text = "";
+  rows.forEach((row) => {
+    held.run(rows);
+    grow();
+    text += row.name + row.n + ";";
+  });
+  return text;
+}
+
+function main(): void {
+  const first = new Table();
+  console.log(throughMade(first.rows), first.rows.length);
+  const second = new Table();
+  console.log(throughHeld(second.rows), second.rows.length);
+}
+
+main();

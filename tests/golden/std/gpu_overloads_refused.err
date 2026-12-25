@@ -1,0 +1,11 @@
+gpu_overloads_refused.velt:32:15: error: `scaled` calls `[Symbol.mul]`, which has overloads: this can't run on the graphics card
+  = note: nothing there tells the types of a value apart: write a function for each
+  = note: `scaled` is marked `@gpu`
+
+gpu_overloads_refused.velt:33:13: error: `scaled` calls `size`, which has overloads: this can't run on the graphics card
+  = note: nothing there tells the types of a value apart: write a function for each
+  = note: `scaled` is marked `@gpu`
+
+gpu_overloads_refused.velt:25:10: error: `helper` calls `size`, which has overloads: this can't run on the graphics card
+  = note: nothing there tells the types of a value apart: write a function for each
+  = note: called from `scaled`, marked `@gpu`

@@ -81,3 +81,31 @@ fn a_changed_veltc_test_file_is_checked_on_windows() {
         "crates/veltc/tests/std_scheduler_carry.rs"
     ));
 }
+
+/// #5381 added crates/veltc/tests/startup_order.rs, which names packages/http-server without
+/// being in `package_users::USERS` (added since, so its file list here is without that): the
+/// test that says so is xtask's, no crate the change touched, and stopped a train of ten. The
+/// tests that compare the repository's files with lists run whatever is tested.
+#[test]
+fn any_tested_change_runs_the_tests_of_the_repository_s_lists() {
+    for files in [
+        include_str!("plan_cases/pr5381.txt"),
+        "crates/veltc/tests/startup_order.rs",
+        "crates/velt_common/src/lib.rs",
+        "crates/velt_lsp/src/hover.rs",
+        "packages/http-server/src/lib.velt",
+        "tests/golden/lang/foo.velt",
+        "examples/apps/chat/package.velt",
+        "std/net/index.test.velt",
+        "README.md",
+    ] {
+        let plan = repo_plan(files);
+        let tests = plan.filterset().expect(files);
+        assert!(!plan.full && !plan.all_tests, "{files}");
+        for repository in ["package(xtask)", "binary_id(veltc::standards)"] {
+            assert!(tests.contains(repository), "{files}: {tests}");
+        }
+    }
+    // std selects every test already.
+    runs_every_test_and_golden(&repo_plan("std/net/index.velt"));
+}

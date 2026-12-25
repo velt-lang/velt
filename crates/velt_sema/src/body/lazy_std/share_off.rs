@@ -60,8 +60,8 @@ fn exports_to_c(cx: &Ctx) -> bool {
 }
 
 /// Does one of `types`, which the program's own code uses (a local, a class it makes, an object
-/// literal), hold a promise, itself or in a part (an element, a field, a member of a tuple, a
-/// `Map`'s key or value), within 8 levels: a copy of one lowers a share? When none does, adds them
+/// literal), hold a promise, itself or in a part (an element, a field, a member of a tuple or of a
+/// union, a `Map`'s key or value), within 8 levels: a copy of one lowers a share? When none does, adds them
 /// to `none`, the types known to hold none. Each part is looked at once, nearest first: classes
 /// that name each other have far more paths than types.
 pub(super) fn holds_promise<'a>(cx: &'a Ctx, types: &[TyId], none: &mut FxHashSet<TyId>) -> bool {
@@ -100,6 +100,10 @@ pub(super) fn holds_promise<'a>(cx: &'a Ctx, types: &[TyId], none: &mut FxHashSe
                 TyKind::Adt(d, targs) => {
                     for f in cx.adt(*d).into_iter().flat_map(|a| &a.fields) {
                         part(f.ty, targs);
+                    }
+                    // A union's members, an enum's payloads: a copy of the value copies the one it has.
+                    for v in cx.enum_info(*d).into_iter().flat_map(|e| &e.variants) {
+                        v.payload.iter().for_each(|p| part(*p, targs));
                     }
                 }
                 _ => {}

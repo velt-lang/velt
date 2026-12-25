@@ -1,0 +1,98 @@
+// The places the closure that is called again can be (#5571): a field, a method of an object
+// literal, a class instance's field, its own name; and the object it changes a param or an
+// object with an array in it.
+type Row = { name: string };
+
+function read(rows: Row[], f: () => void): string {
+  const row = rows[0];
+  f();
+  return `${row.name}, now ${rows[0].name} of ${rows.length}`;
+}
+
+function change(rows: Row[], by: string): void {
+  for (let i = 0; i < 9; i++) {
+    rows.push({ name: `${by} ${i}, long enough for the heap` });
+  }
+  rows[0] = { name: `${by}, another first row on the heap` };
+}
+
+type Runner = { run: (n: number) => string };
+
+let runner: Runner | null = null;
+
+function inField(rows: Row[]): Runner {
+  return {
+    run: (n) => {
+      if (n === 0) {
+        change(rows, "field");
+        return "";
+      }
+      return read(rows, () => {
+        runner!.run(0);
+      });
+    },
+  };
+}
+
+interface Walker {
+  walk(n: number): string;
+}
+
+let walker: Walker | null = null;
+
+function inMethod(): Walker {
+  const own = { rows: [{ name: "a row of an object, on the heap" }] };
+  return {
+    walk(n: number): string {
+      if (n === 0) {
+        own.rows = [{ name: "a row of another array, on the heap" }];
+        return "";
+      }
+      return read(own.rows, () => {
+        walker!.walk(0);
+      });
+    },
+  };
+}
+
+class Table {
+  show: (n: number) => string;
+  constructor(name: string) {
+    const own: Row[] = [{ name }];
+    this.show = (n) => {
+      if (n === 0) {
+        change(own, "class");
+        return "";
+      }
+      return read(own, () => {
+        this.show(0);
+      });
+    };
+  }
+}
+
+function byName(): (n: number) => string {
+  const own: Row[] = [{ name: "a row of a named closure, on the heap" }];
+  const again = (n: number): string => {
+    if (n === 0) {
+      change(own, "name");
+      return "";
+    }
+    const row = own[0];
+    again(0);
+    return `${row.name}, now ${own[0].name} of ${own.length}`;
+  };
+  return again;
+}
+
+function main(): void {
+  runner = inField([{ name: "a row of a param, on the heap" }]);
+  console.log(runner.run(1));
+  walker = inMethod();
+  console.log(walker.walk(1));
+  const table = new Table("a row of a class, long enough for the heap");
+  console.log(table.show(1));
+  console.log(byName()(1));
+}
+
+main();

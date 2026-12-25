@@ -1,0 +1,28 @@
+// velt/net (internal): `plain`, TLS records before encryption starts.
+
+import { MAX_PLAIN } from "velt/net/tls/record_reader";
+
+/**
+ * Plaintext records of `type` with `content` (16 KiB each, a TLS 1.2 server's flight may be more),
+ * record version 3.`minor`.
+ */
+export function plain(type: u8, content: u8[], minor: u8): u8[] {
+  const out: u8[] = [];
+  let off: usize = 0;
+  while (off < content.length || off == 0) {
+    const len = content.length - off < MAX_PLAIN ? content.length - off : MAX_PLAIN;
+    out.push(type);
+    out.push(3);
+    out.push(minor);
+    out.push(((len >> 8) & 0xff) as u8);
+    out.push((len & 0xff) as u8);
+    for (let i: usize = 0; i < len; i++) {
+      out.push(content[off + i]);
+    }
+    off += len;
+    if (len == 0) {
+      break;
+    }
+  }
+  return out;
+}

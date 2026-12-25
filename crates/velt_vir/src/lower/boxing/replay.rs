@@ -5,28 +5,20 @@
 //! per-type instances would have recorded. Entries over concrete types and the program-wide
 //! flags stay as recorded.
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 use std::hash::Hash;
 use velt_sema::hir::TyId;
 
 use super::Facts;
 use crate::lower::fresh_fns::FnKey;
-use crate::vir::FuncId;
+use crate::lower::tell::Notes;
 
-/// A set of type pairs to add to, and the set to add.
-type PairSets<'a> = (&'a mut FxHashSet<(TyId, TyId)>, &'a FxHashSet<(TyId, TyId)>);
+/// Pairs of types to add to, and the ones to add.
+type PairSets<'a> = (&'a mut Notes<(TyId, TyId)>, &'a Notes<(TyId, TyId)>);
 
 /// Moves the entries of `from` that `pick` names into `to`.
-fn take<T: Clone + Eq + Hash>(
-    from: &mut FxHashSet<T>,
-    to: &mut FxHashSet<T>,
-    pick: &dyn Fn(&T) -> bool,
-) {
-    let picked: Vec<T> = from.iter().filter(|x| pick(x)).cloned().collect();
-    for x in picked {
-        from.remove(&x);
-        to.insert(x);
-    }
+fn take<T: Clone + Eq + Hash>(from: &mut Notes<T>, to: &mut Notes<T>, pick: &dyn Fn(&T) -> bool) {
+    from.take(to, pick);
 }
 
 fn key_tys(k: &FnKey) -> Vec<TyId> {
@@ -55,6 +47,7 @@ impl Facts {
         let key = |k: &FnKey| key_tys(k).into_iter().any(ph);
         take(&mut self.shares, &mut out.shares, &one);
         take(&mut self.projections, &mut out.projections, &two);
+        take(&mut self.parts_out, &mut out.parts_out, &two);
         take(&mut self.identity, &mut out.identity, &one);
         take(&mut self.upcasts, &mut out.upcasts, &two);
         take(&mut self.identity_borrows, &mut out.identity_borrows, &one);
@@ -80,6 +73,7 @@ impl Facts {
         take(&mut self.captures, &mut out.captures, &one);
         take(&mut self.vtable_types, &mut out.vtable_types, &one);
         take(&mut self.weak_seeds, &mut out.weak_seeds, &one);
+        take(&mut self.weak_ref_seeds, &mut out.weak_ref_seeds, &one);
         take(&mut self.dyn_types, &mut out.dyn_types, &one);
         take(&mut self.object_types, &mut out.object_types, &one);
         take(&mut self.proxy_targets, &mut out.proxy_targets, &one);
@@ -93,6 +87,11 @@ impl Facts {
         take(
             &mut self.record_view_targets,
             &mut out.record_view_targets,
+            &one,
+        );
+        take(
+            &mut self.record_shaped_targets,
+            &mut out.record_shaped_targets,
             &one,
         );
         take(
@@ -120,21 +119,13 @@ impl Facts {
             (&mut self.fn_read_params, &mut out.fn_read_params),
         ];
         for (from, to) in by_fn {
-            let picked: Vec<FuncId> = (from.iter())
-                .filter(|(_, ts)| ts.iter().any(|&t| ph(t)))
-                .map(|(f, _)| *f)
-                .collect();
-            for f in picked {
-                if let Some(ts) = from.remove(&f) {
-                    to.insert(f, ts);
-                }
-            }
+            from.take(to, &|ts| ts.iter().any(|&t| ph(t)));
         }
         out
     }
 
     /// The shared types (`note_share`) these facts name.
-    pub(in crate::lower) fn shared_types(&self) -> &FxHashSet<TyId> {
+    pub(in crate::lower) fn shared_types(&self) -> &Notes<TyId> {
         &self.shares
     }
 
@@ -156,11 +147,13 @@ impl Facts {
             &other.captures,
             &other.vtable_types,
             &other.weak_seeds,
+            &other.weak_ref_seeds,
             &other.dyn_types,
             &other.object_types,
             &other.proxy_targets,
             &other.array_view_targets,
             &other.record_view_targets,
+            &other.record_shaped_targets,
             &other.tuple_view_targets,
             &other.tuple_view_sources,
             &other.lock_values,
@@ -169,6 +162,7 @@ impl Facts {
         }
         for s in [
             &other.projections,
+            &other.parts_out,
             &other.upcasts,
             &other.proxy_casts,
             &other.proxy_reads,
@@ -200,7 +194,7 @@ impl Facts {
     pub(in crate::lower) fn add_mapped(&mut self, other: &Facts, map: &FxHashMap<TyId, TyId>) {
         let m = |t: &TyId| *map.get(t).unwrap_or(t);
         let mut mf = |t: TyId| m(&t);
-        let sets: [(&mut FxHashSet<TyId>, &FxHashSet<TyId>); 17] = [
+        let sets: [(&mut Notes<TyId>, &Notes<TyId>); 19] = [
             (&mut self.shares, &other.shares),
             (&mut self.identity, &other.identity),
             (&mut self.identity_borrows, &other.identity_borrows),
@@ -210,11 +204,16 @@ impl Facts {
             (&mut self.captures, &other.captures),
             (&mut self.vtable_types, &other.vtable_types),
             (&mut self.weak_seeds, &other.weak_seeds),
+            (&mut self.weak_ref_seeds, &other.weak_ref_seeds),
             (&mut self.dyn_types, &other.dyn_types),
             (&mut self.object_types, &other.object_types),
             (&mut self.proxy_targets, &other.proxy_targets),
             (&mut self.array_view_targets, &other.array_view_targets),
             (&mut self.record_view_targets, &other.record_view_targets),
+            (
+                &mut self.record_shaped_targets,
+                &other.record_shaped_targets,
+            ),
             (&mut self.tuple_view_targets, &other.tuple_view_targets),
             (&mut self.tuple_view_sources, &other.tuple_view_sources),
             (&mut self.lock_values, &other.lock_values),
@@ -222,8 +221,9 @@ impl Facts {
         for (to, from) in sets {
             to.extend(from.iter().map(m));
         }
-        let pairs: [PairSets; 4] = [
+        let pairs: [PairSets; 5] = [
             (&mut self.projections, &other.projections),
+            (&mut self.parts_out, &other.parts_out),
             (&mut self.upcasts, &other.upcasts),
             (&mut self.proxy_casts, &other.proxy_casts),
             (&mut self.proxy_reads, &other.proxy_reads),

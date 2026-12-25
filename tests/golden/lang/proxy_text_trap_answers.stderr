@@ -1,0 +1,1 @@
+panic: TypeError: the `get` trap of this proxy answered 'toString' with something other than the method itself, which is not supported yet (#823)

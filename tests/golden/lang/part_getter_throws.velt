@@ -1,0 +1,110 @@
+// check: no leaks
+// A generic function reads a member of an intersection's part (`P & { extra: string }`) that is a
+// getter of the class given: what the getter throws reaches the `catch` around the read, the
+// function's caller, and the promise of an async function (#5583).
+class Bad {
+  get extra(): string {
+    throw new Error("bad");
+  }
+}
+
+class Good extends Bad {
+  override get extra(): string {
+    return "good";
+  }
+}
+
+class Third {
+  n = 0;
+  get extra(): string {
+    this.n++;
+    if (this.n === 3) {
+      throw new RangeError(`read ${this.n}`);
+    }
+    return `ok ${this.n}`;
+  }
+}
+
+class Of<T> {
+  value: T;
+  constructor(value: T) {
+    this.value = value;
+  }
+  get extra(): string {
+    throw new TypeError(`of ${this.value}`);
+  }
+}
+
+class Field {
+  extra = "field";
+}
+
+function caught<P>(p: P & { extra: string }): string {
+  try {
+    return p.extra;
+  } catch (e) {
+    return `caught ${(e as Error).message}`;
+  }
+}
+
+function optional<P>(p: P & { extra?: string }): string {
+  try {
+    return p.extra ?? "none";
+  } catch (e) {
+    return `caught ${(e as Error).message}`;
+  }
+}
+
+function bare<P>(p: P & { extra: string }): string {
+  return p.extra;
+}
+
+function destructured<P>(p: P & { extra: string }): string {
+  try {
+    const { extra } = p;
+    return extra;
+  } catch (e) {
+    return "caught";
+  } finally {
+    console.log("finally");
+  }
+}
+
+async function later<P>(p: P & { extra: string }): Promise<string> {
+  await null;
+  return p.extra;
+}
+
+class Holder<P> {
+  p: P & { extra: string };
+  constructor(p: P & { extra: string }) {
+    this.p = p;
+  }
+  read(): string {
+    try {
+      return this.p.extra;
+    } catch (e) {
+      return `caught ${(e as Error).name}`;
+    }
+  }
+}
+
+console.log(caught<Bad>(new Bad()), caught<Good>(new Good()), caught<Bad>(new Good()));
+const third = new Third();
+console.log(caught<Third>(third), caught<Third>(third), caught<Third>(third), caught<Third>(third));
+console.log(caught<Of<number>>(new Of(3)), caught<Of<string>>(new Of("s")));
+console.log(caught<Field>(new Field()), caught<{ extra: string }>({ extra: "plain" }));
+console.log(optional<Bad>(new Bad()), optional<Good>(new Good()), optional<Field>(new Field()));
+try {
+  console.log(bare<Bad>(new Bad()));
+} catch (e) {
+  console.log("outer", (e as Error).message);
+}
+console.log(destructured<Bad>(new Bad()), destructured<Good>(new Good()));
+console.log(new Holder<Bad>(new Bad()).read(), new Holder<Good>(new Good()).read());
+console.log(await later<Good>(new Good()));
+try {
+  await later<Bad>(new Bad());
+} catch (e) {
+  console.log("rejected", (e as Error).message);
+}

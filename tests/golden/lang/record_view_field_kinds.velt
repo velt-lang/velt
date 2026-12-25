@@ -1,0 +1,131 @@
+// A value a field's type takes, written through an object cast to `Record<string, any>`, reaches
+// the object, whatever kind the type is (#5655), and so do the writes after it: numbers of every
+// width, literal types, enums, arrays and records of another element type, tuples, functions.
+// Node twin: record_view_field_kinds.mjs.
+enum Level {
+  Low,
+  High = 5,
+}
+
+enum Name {
+  A = "a",
+  B = "b",
+}
+
+type Point = { x: number };
+
+class Box {
+  mode: "on" | "off" = "off";
+  step: 1 | 2 = 1;
+  got = "";
+  set level(v: 1 | 2 | "max") {
+    this.got = "level " + v;
+  }
+}
+
+type F = {
+  half: f16;
+  brain: bf16;
+  digit: 1 | 2 | 3;
+  digitOr: 1 | 2 | null;
+  digitOpt?: 1 | 2;
+  mixed: "a" | 1 | string[];
+  yes: true | null;
+  one: 7;
+  word: "x" | "y" | null;
+  wordOpt?: "x" | "y";
+  level: Level;
+  name: Name;
+  levelOr: Level | null;
+  xs: number[];
+  ints: i32[];
+  rows: number[][];
+  words: ("x" | "y")[];
+  tuple: [number, string];
+  rec: Record<string, number>;
+  counts: Record<string, i32>;
+  point: Point;
+  pointOr: Point | null;
+  fn: (x: number) => number;
+  either: number[] | string;
+  intOr: i32 | string;
+  last: string;
+};
+const t: F = {
+  half: 1,
+  brain: 1,
+  digit: 1,
+  digitOr: null,
+  mixed: "a",
+  yes: null,
+  one: 7,
+  word: null,
+  level: Level.Low,
+  name: Name.A,
+  levelOr: null,
+  xs: [1],
+  ints: [1],
+  rows: [],
+  words: [],
+  tuple: [1, "a"],
+  rec: { a: 1 },
+  counts: { a: 1 },
+  point: { x: 1 },
+  pointOr: null,
+  fn: (x) => x,
+  either: "e",
+  intOr: 1,
+  last: "",
+};
+const r = t as Record<string, any>;
+r["half"] = 2.5;
+r["brain"] = 2.5;
+r["digit"] = 2;
+r["digitOr"] = 1;
+r["digitOpt"] = 2;
+r["mixed"] = 1;
+r["yes"] = true;
+r["one"] = 7;
+r["word"] = "x";
+r["wordOpt"] = "y";
+r["level"] = Level.High;
+r["name"] = Name.B;
+r["levelOr"] = Level.High;
+r["last"] = "1";
+console.log(t.half, t.brain, t.digit, t.digitOr, t.digitOpt, t.mixed, t.yes, t.one);
+console.log(t.word, t.wordOpt, t.level === Level.High, t.name === Name.B, t.levelOr, t.last);
+r["xs"] = [];
+r["ints"] = [4, 5];
+r["rows"] = [[1], []];
+r["words"] = ["x", "y"];
+r["tuple"] = [2, "b"];
+r["rec"] = { b: 2 };
+r["counts"] = { c: 3 };
+r["point"] = { x: 2, y: 3 };
+r["pointOr"] = { x: 4 };
+r["fn"] = () => 9;
+r["either"] = [];
+r["intOr"] = "text";
+r["last"] = "2";
+console.log(t.xs, t.ints, t.rows, t.words, t.tuple, t.rec, t.counts);
+console.log(t.point.x, t.pointOr, t.fn(1), t.either, t.intOr, t.last);
+t.xs.push(6);
+console.log(r["xs"].length, t.xs);
+for (const k of ["digitOr", "yes", "word", "levelOr", "pointOr"]) {
+  r[k] = null;
+}
+r["digitOpt"] = undefined;
+r["mixed"] = ["m"];
+r["intOr"] = 12;
+r["last"] = "3";
+console.log(t.digitOr, t.digitOpt, t.mixed, t.yes, t.word, t.levelOr, t.pointOr, t.intOr, t.last);
+
+const box = new Box();
+const held: any = box;
+const rb = held as Record<string, any>;
+rb["mode"] = "on";
+rb["step"] = 2;
+rb["level"] = 2;
+console.log(box.mode, box.step, box.got);
+rb["level"] = "max";
+console.log(box.got);

@@ -1,0 +1,91 @@
+// check: no leaks
+// As any_held_promises.velt, for an interface's field, a declared type without a cast, a parameter,
+// a class's field, a type written with a type parameter, and `(m as Record<string, T>)[k]` read at
+// once, of promises and of functions that throw (#5937).
+interface Task {
+  name: string;
+  run: Promise<number>;
+}
+
+const tasks: any = [
+  { name: "a", run: Promise.resolve(1) },
+  { name: "b", run: Promise.reject(new TypeError("no")) },
+];
+
+async function tasksRun(): Promise<void> {
+  for (const t of tasks as Task[]) {
+    try {
+      console.log(t.name, await t.run);
+    } catch (e) {
+      console.log(t.name, (e as Error).name);
+    }
+  }
+  const first: Task = tasks[1];
+  const n = await first.run.catch(() => -1);
+  console.log(n);
+  const q = tasks[0] as { run: Promise<number> | null; name: string };
+  console.log(await q.run);
+  const map = new Map<string, Promise<number>>();
+  map.set("x", tasks[1].run as Promise<number>);
+  try {
+    console.log(await map.get("x"));
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+  const maybe = tasks[1].run as (Promise<number> | number | undefined);
+  try {
+    console.log(await maybe);
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+}
+
+const bag: any = { r: Promise.reject(new Error("r")), m: { k: Promise.reject(new Error("mk")) } };
+
+type Box<T> = { r: Promise<T> };
+
+class Kept {
+  p: Promise<string>;
+  constructor(b: any) {
+    this.p = b.r as Promise<string>;
+  }
+}
+
+const read = (o: { r: Promise<string> }): Promise<string> => o.r;
+
+function fails(): string {
+  throw new Error("called");
+}
+
+const fns: any = { a: fails, b: () => "fine" };
+
+async function others(): Promise<void> {
+  const box = bag as Box<string>;
+  for (const get of [() => box.r, () => new Kept(bag).p, () => read(bag)]) {
+    try {
+      console.log(await get());
+    } catch (e) {
+      console.log((e as Error).message);
+    }
+  }
+  try {
+    console.log(await (bag.m as Record<string, Promise<string>>)["k"]!);
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+  const gone = (bag.m as Record<string, Promise<string>>).k!;
+  await gone.catch((e: unknown) => console.log("catch", (e as Error).message));
+  try {
+    console.log((fns as Record<string, () => string>)["b"]!());
+    console.log((fns as Record<string, () => string>)["a"]!());
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+}
+
+async function main(): Promise<void> {
+  await tasksRun();
+  await others();
+}
+
+main();

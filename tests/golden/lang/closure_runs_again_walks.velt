@@ -1,0 +1,68 @@
+// A closure walks an array only it holds, and the code it runs meanwhile calls it again, which
+// makes the array longer and replaces its first element (#5571).
+type Row = { name: string; n: number };
+
+let hook: (n: number) => string = (n) => "";
+
+function maker(walk: number): (n: number) => string {
+  const own: Row[] = [
+    { name: "a first row, long enough for the heap", n: 1 },
+    { name: "a second row, long enough for the heap", n: 2 },
+  ];
+  return (n) => {
+    if (n === 0) {
+      for (let i = 0; i < 5 && own.length < 9; i++) {
+        own.push({ name: `row ${i}, long enough for the heap`, n: i });
+      }
+      own[0] = { name: "another first row, on the heap", n: 0 };
+      return "";
+    }
+    let t = "";
+    if (walk === 0) {
+      for (const row of own) {
+        hook(0);
+        t += `${row.name}; `;
+      }
+    } else if (walk === 1) {
+      const row = own[0];
+      hook(0);
+      t = `${row.name}, now ${own[0].name}`;
+    } else if (walk === 2) {
+      own.forEach((row) => {
+        hook(0);
+        t += `${row.name}; `;
+      });
+    } else if (walk === 3) {
+      t = own
+        .map((row) => {
+          hook(0);
+          return row.name;
+        })
+        .join("; ");
+    } else if (walk === 4) {
+      const row = own.find((row) => {
+        hook(0);
+        return row.n === 1;
+      });
+      t = row === undefined ? "none" : row.name;
+    } else {
+      t = own.reduce(
+        (sum, row) => {
+          hook(0);
+          return `${sum}${row.name}; `;
+        },
+        "",
+      );
+    }
+    return `${t} (${own.length})`;
+  };
+}
+
+function main(): void {
+  for (let walk = 0; walk < 6; walk++) {
+    hook = maker(walk);
+    console.log(hook(1));
+  }
+}
+
+main();

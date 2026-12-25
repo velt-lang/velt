@@ -1,0 +1,18 @@
+// A subclass's object held as its generic base class at wider type arguments (#5867), where a use
+// doesn't work through the base yet (a generic method).
+// The errors say which way out there is.
+abstract class Base<T> {
+  abstract parse(v: unknown): T;
+  map<U>(f: (v: T) => U): U {
+    return f(this.parse(1));
+  }
+}
+
+class Str extends Base<string> {
+  parse(v: unknown): string {
+    return String(v);
+  }
+}
+
+const b: Base<any> = new Str();
+console.log(b.map((x) => x + "!"));

@@ -1,0 +1,4 @@
+callable_cast_named_fn.velt:11:11: error: cannot cast a function the program names to `Opt`: the cast would be an object of its own, which the function and another cast of it don't share
+callable_cast_named_fn.velt:14:11: error: cannot cast a function the program names to `Opt`: the cast would be an object of its own, which the function and another cast of it don't share
+callable_cast_named_fn.velt:20:14: error: cannot cast a function the program names to `Opt`: the cast would be an object of its own, which the function and another cast of it don't share
+  = note: in TypeScript the cast is the function itself; cast it where it is made (`((…) => …) as Opt`, or the call that returns it), and use that value

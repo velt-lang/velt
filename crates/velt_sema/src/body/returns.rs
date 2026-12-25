@@ -32,9 +32,11 @@ pub(crate) struct ReturnSite {
 
 #[derive(Default, Clone)]
 pub(crate) struct Returns {
-    values: Vec<Value>,
+    pub(super) values: Vec<Value>,
     /// `return null` / `return undefined` (typed once the result is known).
     nulls: Vec<Span>,
+    /// Those of them that give `undefined`.
+    undefined: Vec<Span>,
     /// Which nothings those `return`s give (`None` while there are none).
     nothing: Option<Nothing>,
     /// `return;`
@@ -45,10 +47,12 @@ pub(crate) struct Returns {
 }
 
 #[derive(Clone)]
-struct Value {
+pub(super) struct Value {
     /// Widened type of the returned value (`"a"` → `string`).
-    ty: TyId,
-    span: Span,
+    pub(super) ty: TyId,
+    pub(super) span: Span,
+    /// It is an object literal (`expr::differing_objects`).
+    literal: bool,
 }
 
 /// Has inferring result types used up its stack budget (`Ctx::stack_budget`)? Each body checked
@@ -136,10 +140,12 @@ pub(crate) fn ret_of(cx: &mut Ctx, d: DefId, at: Span) -> TyId {
         }
     }
     // A deferred std function is checked before its first call is (`lazy_std`): what a caller's
-    // check learns from the callee's body is there, as when every body was checked first.
+    // check learns from the callee's body is there, as when every body was checked first. Std's
+    // own code learns nothing from one that is known (`std_known`).
     if cx.fn_info(d).state == BodyState::Unchecked
         && super::lazy_std::deferred(cx, d)
         && !stack_exhausted(cx)
+        && !(crate::std_known::skips(cx, d) && known_to_caller(cx, d))
     {
         ensure_body(cx, d);
     }
@@ -167,6 +173,12 @@ pub(crate) fn ret_of(cx: &mut Ctx, d: DefId, at: Span) -> TyId {
             r
         }
     }
+}
+
+/// Is the body being checked std's, and `d`'s result type written?
+fn known_to_caller(cx: &Ctx, d: DefId) -> bool {
+    let std = |c: &DefId| cx.modules[cx.fn_info(*c).module].is_std;
+    matches!(cx.fn_info(d).ret_source, RetSource::Known) && cx.checking.last().is_some_and(std)
 }
 
 /// While type queries fill deferred signatures (`collect::sigs::fill_pending`): `d`'s result is
@@ -228,21 +240,25 @@ pub(crate) fn check_deferred(cx: &mut Ctx) {
                 cx.subst(r, &args)
             }
         };
-        if !cx.same_ty(have, want) && !cx.ty.has_error(have) && !cx.ty.has_error(want) {
+        if !cx.same_result(have, want) && !cx.ty.has_error(have) && !cx.ty.has_error(want) {
             cx.err(c.message, c.span);
         }
     }
 }
 
 impl FnCx<'_, '_> {
-    /// The value `e` returned from a body whose result type is `ret`. A callback of the JS API
-    /// returning a number (a comparator) may return an integer of any type: it converts. A
-    /// predicate of the JS API may return any value: it is tested for truthiness.
+    /// The value `e` returned from a body of result type `ret`. A comparator of the JS API may
+    /// return an integer of any type, which converts, and a predicate any value: its truthiness.
     pub(crate) fn returned(&mut self, e: &ast::Expr, ret: TyId) -> hir::Expr {
         if self.f.truthy_returns {
             return self.cond(e);
         }
-        if self.f.int_returns_number {
+        if self.f.truthy_any && ret == self.cx.ty.bool_ {
+            return self.trap_answer(e, ret);
+        }
+        let adopts = self.f.is_async && self.f.yield_ty.is_none() && self.adopts_promise(ret);
+        // (An async callback's `return` takes a promise too: `async_returned`.)
+        if self.f.int_returns_number && !adopts {
             // Its own type first: `x.n != y.n ? y.n - x.n : -1` with `n: i64` is an `i64`.
             let h = self.expr(e, None, Want::Move);
             if self.cx.ty.is_int(h.ty) {
@@ -253,7 +269,7 @@ impl FnCx<'_, '_> {
         if let Some(h) = self.undefined_returned(e, ret) {
             return h;
         }
-        if self.f.is_async && self.f.yield_ty.is_none() && self.adopts_promise(ret) {
+        if adopts {
             return self.async_returned(e, ret);
         }
         // In an arrow asserted to a function type, TypeScript compares the result it infers
@@ -272,8 +288,12 @@ impl FnCx<'_, '_> {
             .then_some(self.f.return_site.closure_at)
             .flatten();
         let outer = std::mem::replace(&mut self.cx.fn_sites.closure_return, at);
+        self.null_place(e);
         let h = self.stored_into(site, |s| s.expr_coerce(e, ret, Want::Move));
         self.cx.fn_sites.closure_return = outer;
+        if let Some(at) = at {
+            self.note_closure_return(at, &h);
+        }
         h
     }
 
@@ -419,8 +439,11 @@ impl FnCx<'_, '_> {
         };
         if let Some(n) = nothing_of_lit(e) {
             self.cx.writes_undefined |= n.has_undefined() && !self.cx.scopes[self.module].is_std;
-            self.f.returns.nulls.push(e.span);
             let r = &mut self.f.returns;
+            r.nulls.push(e.span);
+            if n.has_undefined() {
+                r.undefined.push(e.span);
+            }
             r.nothing = Some(r.nothing.map_or(n, |m| m.join(n)));
             return Some(self.mk(H::Lit(hir::Lit::Null), self.cx.ty.error, e.span));
         }
@@ -437,7 +460,16 @@ impl FnCx<'_, '_> {
                     .find(|t| *t != never)
             })
             .flatten()
-            .or(self.f.ret_shape);
+            .or_else(|| self.result_shape(e));
+        if let Some(h) = self.cleared_void_return(e) {
+            self.f.returns.promises = true;
+            self.f.returns.values.push(Value {
+                ty: self.cx.ty.unit,
+                span: h.span,
+                literal: false,
+            });
+            return Some(h);
+        }
         // `return log.push(s)` gives nothing here.
         self.inferred_result(e);
         let outer = std::mem::replace(&mut self.cx.rec.in_return, true);
@@ -453,7 +485,13 @@ impl FnCx<'_, '_> {
                 self.f.returns.promises = true;
                 (t, true)
             }
-            None => (h.ty, false),
+            None => match self.union_value(h.ty, h.span) {
+                Some(t) => {
+                    self.f.returns.promises = true;
+                    (t, true)
+                }
+                None => (h.ty, false),
+            },
         };
         // An `any` or `unknown` an async body returns may hold a promise to adopt (#924,
         // `CoerceReturns`).
@@ -471,6 +509,7 @@ impl FnCx<'_, '_> {
         self.f.returns.values.push(Value {
             ty: wide,
             span: h.span,
+            literal: super::expr::is_object_literal(e),
         });
         Some(h)
     }
@@ -482,6 +521,14 @@ impl FnCx<'_, '_> {
             return None;
         }
         self.cx.ty.promise_payload(t)
+    }
+
+    /// [`Self::promise_value`] of a promise that may be missing, or among other values.
+    pub(crate) fn union_value(&mut self, t: TyId, span: Span) -> Option<TyId> {
+        if !self.f.is_async || self.f.yield_ty.is_some() {
+            return None;
+        }
+        self.awaited_union(t, span)
     }
 
     /// The promise `h` returned where an async body's inferred result is its value type `t`
@@ -498,11 +545,20 @@ impl FnCx<'_, '_> {
     /// every returned value to it.
     pub(crate) fn finish_inferred_ret(&mut self, block: &mut hir::Block) -> TyId {
         let mut r = std::mem::take(&mut self.f.returns);
+        self.late_returned(&r.values, block.span);
         self.undefined_returns(&mut r, block);
         let ty = self.common_ret(&r, block);
         self.f.ret = Some(ty);
         if r.promises || !r.nulls.is_empty() || r.values.iter().any(|v| v.ty != ty) {
-            visit::block(block, &mut CoerceReturns { fcx: self, to: ty });
+            let undefined = r.undefined;
+            visit::block(
+                block,
+                &mut CoerceReturns {
+                    fcx: self,
+                    to: ty,
+                    undefined,
+                },
+            );
         }
         ty
     }
@@ -531,6 +587,7 @@ impl FnCx<'_, '_> {
                 .push(Span::new(block.span.file, block.span.hi, block.span.hi));
             return;
         }
+        r.undefined.extend(&r.bare);
         r.nulls.append(&mut r.bare);
         visit::block(block, &mut BareReturns { fcx: self });
     }
@@ -575,6 +632,9 @@ impl FnCx<'_, '_> {
         let span = r.nulls.first().or(r.values.first().map(|v| &v.span));
         let span = span.copied().unwrap_or(block.span);
         let core = self.common_type(&tys, span);
+        if r.values.iter().all(|v| v.literal || v.ty == never) {
+            self.cx.returns_literals(core);
+        }
         if r.nulls.is_empty() || core == error {
             return core;
         }
@@ -609,7 +669,7 @@ impl FnCx<'_, '_> {
     }
 
     /// Does a value of type `t` convert to `to` implicitly (as `coerce` would)?
-    fn converts(&mut self, t: TyId, to: TyId) -> bool {
+    pub(super) fn converts(&mut self, t: TyId, to: TyId) -> bool {
         if t == to {
             return true;
         }
@@ -641,43 +701,14 @@ impl FnCx<'_, '_> {
         }
         false
     }
-
-    /// A function declared to return `never` must not reach its end, as in TypeScript
-    /// (TS2534): its callers take it as never returning, so a reachable end would return where
-    /// nothing follows. Reports it; whether it did.
-    pub(super) fn never_end_reachable(
-        &mut self,
-        name: &str,
-        ret: TyId,
-        span: Span,
-        block: &hir::Block,
-    ) -> bool {
-        // An `async` one too (`Promise<never>`, `ret` its value type): awaited, it is taken as
-        // never settling, so code after the `await` is unreachable (#4357). As in TypeScript, an
-        // `await` of another never-settling promise doesn't end the body (#4382).
-        let reachable = ret == self.cx.ty.never
-            && self.f.yield_ty.is_none()
-            && !crate::flow::block_ends_tsc(block, &self.cx.ty, &self.f.locals);
-        if reachable {
-            let short = name.rsplit("::").next().unwrap_or(name);
-            self.cx.error(
-                Diagnostic::error(
-                    format!(
-                        "function `{short}` returns `never`, so it cannot have a reachable end point"
-                    ),
-                    span,
-                )
-                .with_note("throw, loop forever or call a `never` function on every path"),
-            );
-        }
-        reachable
-    }
 }
 
 /// Converts every `return` value of a body to the inferred result type.
 struct CoerceReturns<'f, 'a, 'm> {
     fcx: &'f mut FnCx<'a, 'm>,
     to: TyId,
+    /// The `return`s that give `undefined`, by the place of their value.
+    undefined: Vec<Span>,
 }
 
 impl VisitMut for CoerceReturns<'_, '_, '_> {
@@ -686,7 +717,14 @@ impl VisitMut for CoerceReturns<'_, '_, '_> {
             return;
         };
         if matches!(e.kind, H::Lit(hir::Lit::Null)) && e.ty == self.fcx.cx.ty.error {
-            e.ty = self.to;
+            let which = match self.undefined.contains(&e.span) {
+                true => Nothing::Undefined,
+                false => Nothing::Null,
+            };
+            *e = match self.fcx.cx.dynamic(self.to) {
+                Some(_) => self.fcx.dynamic_nothing(which, self.to, e.span),
+                None => self.fcx.nothing_value(which, self.to, e.span),
+            };
             return;
         }
         if self.fcx.promise_value(e.ty).is_some() && self.fcx.promise_value(self.to).is_none() {
@@ -695,6 +733,14 @@ impl VisitMut for CoerceReturns<'_, '_, '_> {
             let stored = self.fcx.inferred_promise_return(h, self.to);
             self.fcx.f.adopt_stmt = false;
             s.kind = S::Expr(stored);
+            return;
+        }
+        if self.fcx.union_value(e.ty, e.span).is_some()
+            && self.fcx.union_value(self.to, e.span).is_none()
+        {
+            let placeholder = self.fcx.mk(H::Lit(hir::Lit::Unit), self.to, e.span);
+            let h = std::mem::replace(e, placeholder);
+            *e = self.fcx.inferred_union_return(h, self.to);
             return;
         }
         // An `any` or `unknown` returned from an async body whose inferred result is one: the
@@ -734,7 +780,7 @@ impl VisitMut for BareReturns<'_, '_, '_> {
 
 /// `null` (possibly parenthesized).
 /// `null` / `undefined` (possibly parenthesized): which nothing it is.
-fn nothing_of_lit(e: &ast::Expr) -> Option<Nothing> {
+pub(super) fn nothing_of_lit(e: &ast::Expr) -> Option<Nothing> {
     match &e.kind {
         ast::ExprKind::Lit(ast::Lit::Null) => Some(Nothing::Null),
         ast::ExprKind::Lit(ast::Lit::Undefined) => Some(Nothing::Undefined),

@@ -1,0 +1,107 @@
+// `instanceof Promise` finds the promise a `() => void | Promise<void>` returned to generic code, also
+// in a program that writes a `T | X | null` (#5795).
+type Slot<T> = { value: T | Error | null };
+const s: Slot<number> = { value: 1 };
+console.log(s.value);
+type MaybeP = void | Promise<void>;
+type H = () => MaybeP;
+const m = (b: boolean): H => () => {
+  if (b) {
+    return Promise.resolve();
+  }
+};
+
+function k<R>(f: () => R | Promise<R>): string {
+  const r = f();
+  if (r instanceof Promise) {
+    return "promise";
+  }
+  return r === undefined ? "undefined" : "value";
+}
+
+function give<R>(f: () => R | Promise<R>): R | Promise<R> {
+  return f();
+}
+
+const back: MaybeP = give(m(true));
+console.log(
+  back instanceof Promise,
+  give(m(false)) === undefined,
+  give(m(true)) instanceof Promise,
+);
+
+async function settle<R>(f: () => R | Promise<R>): Promise<string> {
+  const r = await f();
+  return r === undefined ? "u" : "v";
+}
+
+console.log(
+  await settle(m(true)),
+  await settle(m(false)),
+  await settle(async () => 3),
+  await settle(() => 4),
+);
+
+class Bus<R> {
+  hs: (() => R | Promise<R>)[] = [];
+  on(h: () => R | Promise<R>): void {
+    this.hs.push(h);
+  }
+  count(): number {
+    let n = 0;
+    for (const h of this.hs) {
+      if (h() instanceof Promise) {
+        n++;
+      }
+    }
+    return n;
+  }
+}
+
+const b = new Bus<void>();
+b.on(m(true));
+b.on(m(false));
+b.on(async () => {});
+b.on(() => {});
+console.log(b.count());
+console.log(
+  k(m(false)),
+  k(m(true)),
+  k(() => {}),
+  k(async () => {}),
+  k(() => 1),
+  k(() => Promise.resolve(1)),
+  k((): number | undefined => undefined),
+);
+
+function arg<R>(r: R | Promise<R>): string {
+  return r instanceof Promise ? "p" : typeof r;
+}
+
+console.log(arg(m(true)()), arg(m(false)()));
+
+function wrap<R>(f: (x: number) => R | Promise<R>): (x: number) => R | Promise<R> {
+  return (x) => f(x);
+}
+
+const w: (x: number) => MaybeP = wrap((x: number): MaybeP => {
+  if (x > 1) {
+    return Promise.resolve();
+  }
+});
+console.log(w(2) instanceof Promise, w(1));
+
+function memo<R>(f: () => R | Promise<R>): () => R | Promise<R> {
+  let done = false;
+  let v: R | Promise<R> | undefined;
+  return () => {
+    if (!done) {
+      v = f();
+      done = true;
+    }
+    return v as (R | Promise<R>);
+  };
+}
+
+const once = memo(m(false));
+console.log(once() === undefined, once() instanceof Promise, memo(m(true))() instanceof Promise);

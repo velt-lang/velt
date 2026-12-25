@@ -1,0 +1,78 @@
+// check: no leaks
+// An object converted from an `any` keeps the keys its type lacks (#5360): `Object.keys`,
+// `for…in`, `in` and `Object.hasOwn` of the typed object find them, in the object's order.
+interface T {
+  d?: number;
+  q?: string;
+}
+
+type R = { d: number };
+
+const src = (): any => ({ x: "a", d: 1, y: [1, 2] });
+
+function keys(): void {
+  const t: T = src();
+  const own: T = { q: "s", d: 2 };
+  const r: R = src();
+  const one: R = { d: 4 };
+  console.log(Object.keys(t), Object.keys(own), Object.keys(r), Object.keys(one));
+  for (const x of [t, own]) {
+    let o = "";
+    for (const k in x) {
+      o += `${k} `;
+    }
+    console.log(o, Object.keys(x).length);
+  }
+}
+
+function tests(): void {
+  const t: T = src();
+  const own: T = { q: "s", d: 2 };
+  const r: R = src();
+  console.log("x" in t, "x" in own, "y" in r, "d" in t, "q" in t, "x" in (src() as T));
+  for (const k of ["x", "z", "d", "toString"]) {
+    console.log(k, k in t, k in own, k in r);
+  }
+  console.log(Object.hasOwn(t, "x"), Object.hasOwn(own, "x"), Object.hasOwn(t, "toString"));
+  console.log(Object.prototype.hasOwnProperty.call(r, "y"));
+}
+
+function branch(v: T | null): string {
+  if (v === null) {
+    return "null";
+  }
+  if ("x" in v) {
+    return `x of ${Object.keys(v).join()}`;
+  }
+  return `none of ${Object.keys(v).join()}`;
+}
+
+function changed(): void {
+  const t: T = src();
+  const a: any = t;
+  a.added = 1;
+  console.log(Object.keys(t), "added" in t);
+  delete a.x;
+  console.log(Object.keys(t), "x" in t);
+}
+
+async function later(t: T): Promise<string> {
+  let o = "";
+  for (const k in t) {
+    o += k;
+    await null;
+  }
+  return o;
+}
+
+// The members of a union are told apart by the keys their types have.
+type Circle = { kind: "circle"; r: number };
+type Square = { kind: "square"; side: number };
+const area = (s: Circle | Square): number => ("r" in s ? s.r * 3 : s.side * s.side);
+
+keys();
+tests();
+console.log(branch(src()), branch({ d: 1 }), branch(null));
+changed();
+console.log(await later(src()));
+console.log(area({ kind: "circle", r: 2 }), area({ kind: "square", side: 3 }));

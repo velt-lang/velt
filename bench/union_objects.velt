@@ -1,0 +1,65 @@
+// Searches and `Map` lookups over a union whose members may hold one object (#5379), a row per
+// argument (union_objects_rows.sh): `hit` finds an object under its own member, `cross` one held
+// under the other member, `miss` none; `map` looks keys up under both. `plain` is `miss` in a
+// union whose members never share one.
+class Animal {
+  id: number;
+  constructor(id: number) {
+    this.id = id;
+  }
+}
+
+class Dog extends Animal {
+  age = 1;
+}
+
+class Rock {
+  id: number;
+  constructor(id: number) {
+    this.id = id;
+  }
+}
+
+function search<T>(xs: T[], ys: T[], n: number): number {
+  let found = 0;
+  for (let i = 0; i < n; i++) {
+    if (xs.indexOf(ys[i % ys.length]) >= 0) {
+      found++;
+    }
+  }
+  return found;
+}
+
+function lookups(m: Map<Animal | Dog, number>, ys: (Animal | Dog)[], n: number): number {
+  let sum = 0;
+  for (let i = 0; i < n; i++) {
+    sum += m.get(ys[i % ys.length]) ?? 0;
+  }
+  return sum;
+}
+
+const dogs: Dog[] = [];
+for (let i = 0; i < 100; i++) {
+  dogs.push(new Dog(i));
+}
+const asDogs: (Animal | Dog)[] = dogs.map((d): Animal | Dog => d);
+const asAnimals: (Animal | Dog)[] = dogs.map((d): Animal | Dog => d as Animal);
+const which = process.argv[2] ?? "";
+if (which === "hit") {
+  console.log(search(asDogs, asDogs, 200000));
+} else if (which === "cross") {
+  console.log(search(asDogs, asAnimals, 200000));
+} else if (which === "miss") {
+  const others = [0, 1, 2].map((i): Animal | Dog => new Animal(i));
+  console.log(search(asDogs, others, 200000));
+} else if (which === "plain") {
+  const mixed = dogs.map((d): Rock | Dog => d);
+  const rocks = [0, 1, 2].map((i): Rock | Dog => new Rock(i));
+  console.log(search(mixed, rocks, 200000));
+} else {
+  const m = new Map<Animal | Dog, number>();
+  for (const d of asDogs) {
+    m.set(d, 1);
+  }
+  console.log(lookups(m, which === "mapcross" ? asAnimals : asDogs, 3000000));
+}

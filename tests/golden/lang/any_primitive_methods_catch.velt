@@ -1,0 +1,87 @@
+// The `TypeError` of an object whose `valueOf()` and `toString()` both return objects goes to the
+// `catch` around the operator, or the `in` with it as the key (#5441); a method that returns a
+// primitive ends the search in the hint's order.
+const s = Symbol("s");
+
+class Bad {
+  toString(): any {
+    return {};
+  }
+  valueOf(): any {
+    return {};
+  }
+}
+
+class Text {
+  toString(): any {
+    return "7";
+  }
+  valueOf(): any {
+    return {};
+  }
+}
+
+class Value {
+  toString(): any {
+    return () => 1;
+  }
+  valueOf(): any {
+    return 7;
+  }
+}
+
+class OnlyValue {
+  valueOf(): any {
+    return [];
+  }
+}
+
+const r: Record<string, number> = { "7": 1 };
+
+function test(label: string, run: () => any): void {
+  console.log(label, run());
+}
+
+function each(k: any): void {
+  test("in", () => {
+    try {
+      return k in r;
+    } catch (e) {
+      return "caught " + (e as Error).message;
+    }
+  });
+  test("plus", () => {
+    try {
+      return k + 1;
+    } catch (e) {
+      return "caught " + (e as Error).message;
+    }
+  });
+  test("times", () => {
+    try {
+      return k * 2;
+    } catch (e) {
+      return "caught " + (e as Error).message;
+    }
+  });
+  test("less", () => {
+    try {
+      return k < 8;
+    } catch (e) {
+      return "caught " + (e as Error).message;
+    }
+  });
+  test("equal", () => {
+    try {
+      return k == 7;
+    } catch (e) {
+      return "caught " + (e as Error).message;
+    }
+  });
+}
+
+each(new Bad());
+each(new Text());
+each(new Value());
+each(new OnlyValue());
+console.log((s as any) in r);

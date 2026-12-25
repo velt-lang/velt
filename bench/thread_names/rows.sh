@@ -4,6 +4,7 @@
 # Usage: rows.sh <velt> <base std> <head std> [runs]. VELT_RESCUE=0: no monitor rescues, so the
 # counts don't depend on how the OS schedules the threads; with 1 and 4 workers.
 set -e
+. "$(dirname "${BASH_SOURCE[0]}")/../pinned_zig.sh"
 VELT=$1
 BASE_STD=$2
 HEAD_STD=$3

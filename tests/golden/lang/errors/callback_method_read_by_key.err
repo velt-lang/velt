@@ -1,0 +1,1 @@
+callback_method_read_by_key.velt:10:23: error: the value of property `run` is a function not written in the literal, and it has the type of method `m1`, which may use `this`, so it is not supported yet

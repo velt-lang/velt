@@ -69,14 +69,7 @@ export class ChaCha20Poly1305 implements Aead {
    * throws `CryptoError`, before writing anything, unless `start <= end` and the tag fits in `buf`.
    */
   sealInPlace(nonce: u8[], aad: u8[], buf: u8[], start: usize, end: usize) {
-    checkNonce(nonce);
-    checkSealRange("ChaCha20-Poly1305", buf, start, end);
-    chachaCheckLength((end - start) as u64);
-    this.begin(nonce, aad);
-    chachaXorInPlace(this.state, 1, buf, start, end);
-    this.mac.updatePadded(buf, start, end);
-    this.lengths(aad.length, end - start);
-    this.mac.finishInto(buf, end);
+    chachaSealRange(this, nonce, aad, buf, start, end);
   }
 
   /**
@@ -85,22 +78,7 @@ export class ChaCha20Poly1305 implements Aead {
    * `start <= end <= buf.length`.
    */
   openInPlace(nonce: u8[], aad: u8[], buf: u8[], start: usize, end: usize): bool {
-    checkNonce(nonce);
-    checkOpenRange("ChaCha20-Poly1305", buf, start, end);
-    if (end < start + 16) {
-      return false;
-    }
-    const n = end - 16;
-    chachaCheckLength((n - start) as u64);
-    this.begin(nonce, aad);
-    this.mac.updatePadded(buf, start, n);
-    this.lengths(aad.length, n - start);
-    this.mac.finishInto(this.scratch, 0);
-    if (!tagMatches(this.scratch, buf, n)) {
-      return false;
-    }
-    chachaXorInPlace(this.state, 1, buf, start, n);
-    return true;
+    return chachaOpenRange(this, nonce, aad, buf, start, end);
   }
 
   // The nonce (checked) in the state, the one-time Poly1305 key, the additional data absorbed.
@@ -117,6 +95,60 @@ export class ChaCha20Poly1305 implements Aead {
     velt_simd_u8x16_store(velt_simd_u64x2_as_u8x16(l), this.scratch, 0);
     this.mac.updatePadded(this.scratch, 0, 16);
   }
+}
+
+/**
+ * `ChaCha20Poly1305.sealInPlace`, as this class does it. TLS's records call this, not the
+ * method: what a method of `Aead` throws includes the errors of a program's own `Aead`
+ * (velt/net/tls/record_cipher).
+ */
+export function chachaSealRange(
+  aead: ChaCha20Poly1305,
+  nonce: u8[],
+  aad: u8[],
+  buf: u8[],
+  start: usize,
+  end: usize,
+): void throws CryptoError {
+  checkNonce(nonce);
+  checkSealRange("ChaCha20-Poly1305", buf, start, end);
+  chachaCheckLength((end - start) as u64);
+  aead.begin(nonce, aad);
+  chachaXorInPlace(aead.state, 1, buf, start, end);
+  aead.mac.updatePadded(buf, start, end);
+  aead.lengths(aad.length, end - start);
+  aead.mac.finishInto(buf, end);
+}
+
+/**
+ * `ChaCha20Poly1305.openInPlace`, as this class does it. TLS's records call this, not the
+ * method: what a method of `Aead` throws includes the errors of a program's own `Aead`
+ * (velt/net/tls/record_cipher).
+ */
+export function chachaOpenRange(
+  aead: ChaCha20Poly1305,
+  nonce: u8[],
+  aad: u8[],
+  buf: u8[],
+  start: usize,
+  end: usize,
+): bool throws CryptoError {
+  checkNonce(nonce);
+  checkOpenRange("ChaCha20-Poly1305", buf, start, end);
+  if (end < start + 16) {
+    return false;
+  }
+  const n = end - 16;
+  chachaCheckLength((n - start) as u64);
+  aead.begin(nonce, aad);
+  aead.mac.updatePadded(buf, start, n);
+  aead.lengths(aad.length, n - start);
+  aead.mac.finishInto(aead.scratch, 0);
+  if (!tagMatches(aead.scratch, buf, n)) {
+    return false;
+  }
+  chachaXorInPlace(aead.state, 1, buf, start, n);
+  return true;
 }
 
 function checkNonce(nonce: u8[]) {

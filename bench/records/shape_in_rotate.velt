@@ -1,0 +1,18 @@
+// Row for #379 records part 1a (`k in r`, then `r[k]`, over 7 rotating keys of a 6-key literal). Count instructions (cachegrind), base and head compiler
+// with their std.
+type R = Record<string, number>;
+
+function main() {
+  const r: R = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6 };
+  const keys: string[] = ["one", "nope", "three", "six", "x", "two", "five"];
+  let t = 0;
+  for (let i = 0; i < 1000000; i++) {
+    const k = keys[i % keys.length];
+    if (k in r) {
+      t += r[k]!;
+    }
+  }
+  console.log(t);
+}
+
+main();

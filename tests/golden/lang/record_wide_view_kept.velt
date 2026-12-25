@@ -1,0 +1,85 @@
+// check: no leaks
+// A record kept as a record of a wider value type is the one record, as in JavaScript: a later
+// write, delete or `defineProperty` on either name shows through the other (#5518).
+interface Meta {
+  name?: string;
+  [key: string]: string | undefined;
+}
+type Wide = Record<string, string | boolean | undefined>;
+
+const held: Wide[] = [];
+function keep(r: Wide): void {
+  held.push(r);
+}
+function setAll<V>(r: Record<string, V>, v: V): void {
+  for (const k in r) r[k] = v;
+}
+
+// Written, deleted and defined through the narrower type.
+function source(): void {
+  const attrs: Record<string, string | undefined> = { a: "x", b: "y" };
+  keep(attrs);
+  attrs["a"] = "z";
+  attrs["c"] = "added";
+  console.log(held[0]["a"], Object.keys(held[0]).join());
+  delete attrs["b"];
+  console.log("b" in held[0], Reflect.deleteProperty(attrs, "c"), "c" in held[0]);
+  Object.defineProperty(attrs, "a", { value: "defined", enumerable: true, writable: true, configurable: true });
+  console.log(held[0]["a"]);
+  setAll(attrs, "all");
+  console.log(held[0]["a"]);
+  const d: any = attrs;
+  d["a"] = "any";
+  console.log(held[0]["a"], JSON.stringify(held[0]));
+}
+
+// Through the wider type, with values the record can hold.
+function wide(): void {
+  const attrs: Record<string, string | undefined> = { a: "1" };
+  keep(attrs);
+  held[1]["b"] = "2";
+  held[1]["a"] = undefined;
+  console.log(Object.keys(attrs).join(), attrs["a"], attrs["b"]);
+  const h: any = held[1];
+  h.c = "3";
+  delete held[1]["a"];
+  console.log(JSON.stringify(attrs), attrs === (held[1] as unknown));
+  Object.assign(held[1], { d: "4" });
+  console.log(attrs["d"], Object.entries(attrs).length);
+}
+
+// A record with named members, and one whose values are numbers.
+function named(): void {
+  const meta: Meta = { name: "a" };
+  keep(meta);
+  meta.name = "b";
+  console.log(held[2]["name"]);
+  const nums: Record<string, number> = { a: 1 };
+  const as: Record<string, string | number> = nums;
+  as["b"] = 2;
+  nums["a"] += 10;
+  console.log(nums["b"], as["a"], Object.values(as).join());
+}
+
+// The rest of a pattern, declared outside the loop, captured or kept elsewhere.
+const rests: Record<string, string | undefined>[] = [];
+function rest(style: Meta): () => string {
+  const { name, ...rest } = style;
+  rests.push(rest);
+  for (let i = 0; i < 2; i++) {
+    keep(rest);
+    rest["turn"] = String(i);
+  }
+  console.log(name, held.length, held[3]["turn"], held[3] === held[4], rests[0]["turn"]);
+  return () => String(rest["turn"]);
+}
+
+function main(): void {
+  source();
+  wide();
+  named();
+  const later = rest({ name: "n", turn: "none" });
+  held[4]["turn"] = "last";
+  console.log(later());
+}
+main();

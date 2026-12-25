@@ -1,0 +1,95 @@
+// check: no leaks
+// `o.g(x)` through `any` where `g` is a getter that returns a function (#5478).
+const log: string[] = [];
+
+class C {
+  n = 2;
+  get plain() {
+    log.push("get");
+    return 5;
+  }
+  get g(): (x: number) => number {
+    log.push("g");
+    return (x) => x * this.n;
+  }
+  get dyn(): any {
+    return (a: any, ...rest: any[]) => [a, rest.length];
+  }
+  get maybe(): ((x: string) => string) | undefined {
+    return this.n > 2 ? (x) => x + "?" : undefined;
+  }
+  get asy() {
+    return async (x: number): Promise<number> => {
+      if (x > 3) {
+        throw new Error("big " + x);
+      }
+      return x + this.n;
+    };
+  }
+  get thrower(): () => number {
+    return () => {
+      throw new RangeError("inner");
+    };
+  }
+  get bad(): () => number {
+    throw new RangeError("getter");
+  }
+}
+
+class D<T> extends C {
+  constructor(public v: T) {
+    super();
+  }
+  get both(): (y: T) => T[] {
+    return (y) => [this.v, y];
+  }
+}
+
+const c: any = new C();
+const d: any = new D<string>("s") as C;
+console.log(c.g(6), d.g(7), c.dyn(1, 2, 3), d.both("t"));
+
+function kinds(i: number): string {
+  try {
+    if (i === 0) {
+      c.plain();
+    }
+    if (i === 1) {
+      return c.maybe("x");
+    }
+    if (i === 2) {
+      return c.thrower();
+    }
+    if (i === 3) {
+      return c.bad();
+    }
+    c.n = 3;
+    return c.maybe("x");
+  } catch (e) {
+    return (e as Error).name + " " + (e as Error).message;
+  }
+}
+
+for (let i = 0; i < 5; i++) {
+  console.log(kinds(i));
+}
+const o: any = {
+  k: 3,
+  get h() {
+    return (s: string) => s + this.k;
+  },
+};
+console.log(o.h("a"), o["h"]("b"));
+const key: string = "g";
+console.log(c[key](2), log.join());
+
+async function main() {
+  console.log(await c.asy(1));
+  try {
+    await c.asy(9);
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+}
+
+main();

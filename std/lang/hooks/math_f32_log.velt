@@ -1,0 +1,73 @@
+// velt/lang/hooks (internal): `Math.log`, `log2` and `log10` of an `f32`, with the bits of
+// `Math.fround(Math.f(x))` in JavaScript for every `f32` and no branches: see math_f32_exp.velt.
+
+import { inline } from "velt/lang/intrinsics";
+import { f64Bits, f64FromBits } from "velt/lang/intrinsics/bits";
+import { pick } from "velt/lang/hooks/math_f32_bits";
+
+const LN2_HI: f64 = 6.93147180369123816490e-01;
+const LN2_LO: f64 = 1.90821492927058770002e-10;
+const INV_LN2: f64 = 1.44269504088896338700e+00;
+const LOG10_2_HI: f64 = 3.01029995663611771306e-01;
+const LOG10_2_LO: f64 = 3.69423907715893078616e-13;
+const INV_LN10: f64 = 4.34294481903251816668e-01;
+
+// A positive x is 2^k * (1 + f) with sqrt(2)/2 < 1 + f < sqrt(2). `half` is f*f/2, and log(1 + f)
+// is f - (half - tail), from 2*atanh(s) with s = f / (2 + f).
+struct Parts {
+  k: f64;
+  f: f64;
+  half: f64;
+  tail: f64;
+}
+
+@inline("always")
+function parts(d: f64): Parts {
+  const bits = f64Bits(d);
+  // The exponent, biased, of x / (sqrt(2)/2).
+  const e = (bits + 0x00095f619980c433) >> 52;
+  const f = f64FromBits(bits - (e << 52) + 0x3ff0000000000000) - 1.0;
+  // `e` in the low bits of 2^52 is the number 2^52 + e.
+  const k = f64FromBits(e | 0x4330000000000000) - 4503599627371519.0;
+  const s = f / (2.0 + f);
+  const z = s * s;
+  const w = z * z;
+  const a = (2.0 / 3.0 + z * (2.0 / 5.0)) + w * (2.0 / 7.0 + z * (2.0 / 9.0));
+  const b = (2.0 / 11.0 + z * (2.0 / 13.0)) + w * (2.0 / 15.0 + z * (2.0 / 17.0));
+  const r = z * (a + w * w * (b + w * w * (2.0 / 19.0 + z * (2.0 / 21.0))));
+  const half = 0.5 * f * f;
+  return { k, f, half, tail: s * (half + r) };
+}
+
+// The logarithm `y` of `d` where `d` is positive and finite: -Infinity for 0, NaN below it, and
+// Infinity and NaN as they are.
+@inline("always")
+function special(d: f64, y: f64): f32 {
+  const finite = pick(d <= 3.5e38, y, d);
+  return pick(d < 0.0, NaN, pick(d == 0.0, -Infinity, finite)) as f32;
+}
+
+/** `Math.log(x)`. */
+@inline("always")
+export function logF32(x: f32): f32 {
+  const d = x as f64;
+  const p = parts(d);
+  return special(d, p.k * LN2_HI - ((p.half - (p.tail + p.k * LN2_LO)) - p.f));
+}
+
+/** `Math.log2(x)`. */
+@inline("always")
+export function log2F32(x: f32): f32 {
+  const d = x as f64;
+  const p = parts(d);
+  return special(d, p.k + INV_LN2 * (p.f - (p.half - p.tail)));
+}
+
+/** `Math.log10(x)`. */
+@inline("always")
+export function log10F32(x: f32): f32 {
+  const d = x as f64;
+  const p = parts(d);
+  const y = p.k * LOG10_2_LO + INV_LN10 * (p.f - (p.half - p.tail));
+  return special(d, p.k * LOG10_2_HI + y);
+}

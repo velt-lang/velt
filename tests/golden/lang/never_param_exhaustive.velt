@@ -1,0 +1,46 @@
+// check: no leaks
+// `const _exhaustive: never = x` and an exhaustive check that data outside its type reaches (#5414).
+function store(e: never): string {
+  const x: Error = e;
+  return x.message;
+}
+
+function strict(x: never): string {
+  const y: never = x;
+  const z: never = y;
+  return "kept " + typeof y + String(z);
+}
+
+console.log((store as any)(new Error("m")));
+try {
+  console.log((strict as any)(1));
+} catch (e) {
+  console.log("caught", (e as Error).message);
+}
+
+function mustThrow(x: never): never {
+  const _exhaustive: never = x;
+  throw new RangeError("no case for " + JSON.stringify(_exhaustive));
+}
+
+type Op = "add" | "sub";
+
+function apply(op: Op, a: number, b: number): number {
+  if (op === "add") {
+    return a + b;
+  }
+  if (op === "sub") {
+    return a - b;
+  }
+  return mustThrow(op);
+}
+
+const loose = apply as unknown as (op: string, a: number, b: number) => number;
+console.log(loose("sub", 5, 2));
+for (const bad of [{ k: 1 }, [1], "x", null]) {
+  try {
+    (mustThrow as any)(bad);
+  } catch (e) {
+    console.log((e as Error).name, (e as Error).message);
+  }
+}

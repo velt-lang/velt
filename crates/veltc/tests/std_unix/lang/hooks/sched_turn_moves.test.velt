@@ -15,11 +15,20 @@
 // - a run begun as a new turn at an earlier flip is old for this one (the epoch tag, `runOld`);
 // - a push to another worker's inbox after a flip the pusher's look missed flips again
 //   (`pushedAway`), and a wake of a task running or queued marks it (`wokeOn`), one of a yielded
-//   root's too (`WOKE`).
+//   root's too (`WOKE`);
+// - the first run of old work since a flip is marked before its worker's acknowledgement is seen
+//   (`running`, #4293): another thread tries the decision in between;
+// - a worker that wakes during a decision's look at it, and takes a task queued before the flip,
+//   does not count as parked with nothing to run (`looked`, #4293).
 // The tests open the gate (a decision waits) for their own calls only, and put back this worker's
 // own counts after. Run from a copy of std by crates/veltc/tests/std_scheduler_handed_promises.rs
 // (macOS and Linux: the scheduler's modules don't link on Windows).
+import { export as cExport } from "velt/ffi/export";
+import { Ptr } from "velt/ffi/ptr";
+import { exportedAddress } from "velt/lang/intrinsics";
 import { describe, expect, it } from "velt/test";
+import * as th from "#sched-thread";
+import * as dbg from "./sched_debug";
 import * as m from "./sched_mem";
 import * as q from "./sched_queue";
 import * as sr from "./sched_relax";
@@ -150,6 +159,50 @@ function free(blocks: usize[], tasks: usize[]): void {
   for (const w of blocks) {
     m.release(w, t.E_SIZE);
   }
+}
+
+/** The other threads' block: the executor, its worker, the gate waited at, and the answer. */
+const DECIDER: usize = 32;
+const D_EX: usize = 0;
+const D_WORKER: usize = 8;
+const D_GATE: usize = 16;
+const D_ANSWER: usize = 24;
+
+/** `D_ANSWER` (`decidesOnAck`): old work holds the decision, or nothing does. */
+const HELD: usize = 1;
+const DECIDES: usize = 2;
+
+/** Another thread: tries the decision as soon as the worker's acknowledgement is seen. */
+@cExport("test_decides_on_ack")
+function decidesOnAck(arg: Ptr<u8> | null): Ptr<u8> | null {
+  const a = m.addr(arg);
+  const ex = m.ld(a + D_EX);
+  const g = m.ld(a + D_GATE);
+  while (m.load(m.ld(a + D_WORKER) + t.E_TURN_ACK) !== g) {
+    m.yieldCore();
+  }
+  const decides = ta.looked(ex, g) && ta.counted(ex);
+  if (decides) {
+    tw.decidingEnds();
+  }
+  m.storeRelease(a + D_ANSWER, decides ? DECIDES : HELD);
+  return null;
+}
+
+/** Another thread, as the block's worker: wakes and takes its inbox once a decision looks at it. */
+@cExport("test_wakes_and_takes")
+function wakesAndTakes(arg: Ptr<u8> | null): Ptr<u8> | null {
+  const a = m.addr(arg);
+  const w = m.ld(a + D_WORKER);
+  // timing: well inside the 50 ms the window `looked` holds the decision.
+  const until = performance.now() + 15;
+  while (performance.now() < until) {
+    m.yieldCore();
+  }
+  m.cas32(w + t.E_PARK, 1, 0);
+  // Popped to run, not marked yet.
+  m.storeRelease(a + D_ANSWER, m.takeStack(w + t.E_INBOX));
+  return null;
 }
 
 describe("velt/lang/hooks moves between workers", () => {
@@ -599,6 +652,72 @@ describe("velt/lang/hooks the turn's work", () => {
     m.st(w + t.E_NEXT, 0);
     restore(s);
     free([w], []);
+    m.release(ex, t.E_SIZE + 8);
+  });
+
+  it("marks the old work it is about to run before its acknowledgement is seen (#4293)", () => {
+    const s = save();
+    const w = worker();
+    const ex = executor([w]);
+    m.st(ex + t.E_HR_SEQ, 5);
+    // Taken off `w`'s queue before the flip: in no queue at the acknowledgement.
+    const k = task();
+    ta.flip(ex);
+    // The window `acked` holds this thread once it acknowledged, while the other decides.
+    dbg.HANDLE_PAUSE.store(dbg.ACKED);
+    const a = m.zeroed(DECIDER);
+    m.st(a + D_EX, ex);
+    m.st(a + D_WORKER, w);
+    m.st(a + D_GATE, tw.gate());
+    // SAFETY: `decidesOnAck` is `@export`ed as `void* f(void*)`, what `pthread_create` calls.
+    expect(th.startDetached(unsafe { exportedAddress(decidesOnAck) }, a)).toBe(true);
+    expect(tw.running(w, k, t.SCHEDULED, 1)).toBe(tw.DECIDE);
+    dbg.HANDLE_PAUSE.store(0);
+    while (m.load(a + D_ANSWER) === 0) {
+      m.yieldCore();
+    }
+    expect(m.load(a + D_ANSWER) === HELD).toBe(true);
+    // The run's end counts: now the decision comes.
+    expect(ta.drained(ex, true)).toBe(0);
+    expect(tw.flushOld(w)).toBe(true);
+    expect(ta.drained(ex, true)).toBe(5);
+    restore(s);
+    m.release(a, DECIDER);
+    free([w], [k]);
+    m.release(ex, t.E_SIZE + 8);
+  });
+
+  it("sees the work of a worker that wakes during its look (#4293)", () => {
+    const s = save();
+    const w = worker();
+    const ex = executor([w]);
+    m.st(ex + t.E_HR_SEQ, 5);
+    // Queued on a parked worker before the flip, the wake still to come.
+    const k = task();
+    m.st32(w + t.E_PARK, 1);
+    m.pushStack(w + t.E_INBOX, k, t.T_NEXT);
+    ta.flip(ex);
+    const a = m.zeroed(DECIDER);
+    m.st(a + D_WORKER, w);
+    dbg.HANDLE_PAUSE.store(dbg.LOOKED);
+    // SAFETY: `wakesAndTakes` is `@export`ed as `void* f(void*)`, what `pthread_create` calls.
+    expect(th.startDetached(unsafe { exportedAddress(wakesAndTakes) }, a)).toBe(true);
+    const early = ta.looked(ex, tw.gate());
+    dbg.HANDLE_PAUSE.store(0);
+    while (m.load(a + D_ANSWER) === 0) {
+      m.yieldCore();
+    }
+    expect(early).toBe(false);
+    expect(m.ld(a + D_ANSWER) === k).toBe(true);
+    // Awake with the task: still not decided, until its run is over.
+    expect(ta.drained(ex, true)).toBe(0);
+    expect(tw.running(w, k, t.SCHEDULED, 1)).toBe(tw.DECIDE);
+    expect(ta.drained(ex, true)).toBe(0);
+    expect(tw.flushOld(w)).toBe(true);
+    expect(ta.drained(ex, true)).toBe(5);
+    restore(s);
+    m.release(a, DECIDER);
+    free([w], [k]);
     m.release(ex, t.E_SIZE + 8);
   });
 });

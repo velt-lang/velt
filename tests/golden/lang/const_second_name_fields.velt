@@ -1,0 +1,131 @@
+// As `const_second_name_calls`, a callback that uses both names, in code that belongs to no
+// function: a class's field initializers and `static` blocks, and next to them a method of an object
+// literal and a default parameter.
+let made = 0;
+const text = (s: string): string => `${s} ${"-".repeat(20)} ${made++}`;
+let held: string[] = [];
+// Fills memory given back too early.
+const churn = (): void => {
+  held = [];
+  for (let i = 0; i < 12; i++) {
+    held.push(text("c"));
+  }
+};
+
+function run(f: () => void): void {
+  f();
+}
+
+type Arrow = { b: Uint8Array; l: string[]; arrowId: number };
+
+class ArrowHolder {
+  go: (xs: Arrow[]) => void = (xs: Arrow[]): void => {
+    const w = xs[0];
+    [1].forEach(() => {
+      const b = xs[0].b;
+      const l = xs[0].l;
+      w.b = new Uint8Array([2]);
+      w.l = [text("new")];
+      churn();
+      console.log("arrow", b[0], l.join());
+    });
+  };
+}
+
+new ArrowHolder().go([{ b: new Uint8Array([1]), l: [text("a")], arrowId: 1 }]);
+
+type StaticField = { b: Uint8Array; l: string[]; staticFieldId: number };
+
+class StaticFieldHolder {
+  static go: (xs: StaticField[]) => void = (xs: StaticField[]): void => {
+    const w = xs[0];
+    run(() => {
+      [1].forEach(() => {
+        const b = xs[0].b;
+        const l = xs[0].l;
+        w.b = new Uint8Array([2]);
+        w.l = [text("new")];
+        churn();
+        console.log("staticField", b[0], l.join());
+      });
+    });
+  };
+}
+
+StaticFieldHolder.go([{ b: new Uint8Array([1]), l: [text("a")], staticFieldId: 1 }]);
+
+type Block = { b: Uint8Array; l: string[]; blockId: number };
+
+class BlockHolder {
+  static {
+    const xs: Block[] = [{ b: new Uint8Array([1]), l: [text("a")], blockId: 1 }];
+    const w = xs[0];
+    [1].forEach(() => {
+      const b = xs[0].b;
+      const l = xs[0].l;
+      w.b = new Uint8Array([2]);
+      w.l = [text("new")];
+      churn();
+      console.log("block", b[0], l.join());
+    });
+  }
+}
+
+new BlockHolder();
+
+type FieldObject = { b: Uint8Array; l: string[]; fieldObjectId: number };
+
+class FieldObjectHolder {
+  ops: { go: (xs: FieldObject[]) => void } = {
+    go: (xs: FieldObject[]): void => {
+      const w = xs[0];
+      run(() => {
+        const b = xs[0].b;
+        const l = xs[0].l;
+        w.b = new Uint8Array([2]);
+        w.l = [text("new")];
+        churn();
+        console.log("fieldObject", b[0], l.join());
+      });
+    },
+  };
+}
+
+new FieldObjectHolder().ops.go([{ b: new Uint8Array([1]), l: [text("a")], fieldObjectId: 1 }]);
+
+type Method = { b: Uint8Array; l: string[]; methodId: number };
+const literal = {
+  go(xs: Method[]): void {
+    const w = xs[0];
+    run(() => {
+      const b = xs[0].b;
+      const l = xs[0].l;
+      w.b = new Uint8Array([2]);
+      w.l = [text("new")];
+      churn();
+      console.log("method", b[0], l.join());
+    });
+  },
+};
+literal.go([{ b: new Uint8Array([1]), l: [text("a")], methodId: 1 }]);
+
+type Param = { b: Uint8Array; l: string[]; paramId: number };
+
+function param(
+  xs: Param[],
+  go: () => void = (): void => {
+    const w = xs[0];
+    run(() => {
+      const b = xs[0].b;
+      const l = xs[0].l;
+      w.b = new Uint8Array([2]);
+      w.l = [text("new")];
+      churn();
+      console.log("param", b[0], l.join());
+    });
+  },
+): void {
+  go();
+}
+
+param([{ b: new Uint8Array([1]), l: [text("a")], paramId: 1 }]);

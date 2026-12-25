@@ -61,7 +61,9 @@ fn erased_fits(a: &ast::TypeExpr, b: &ast::TypeExpr, names: &[&str], depth: u32)
             all(x, y)
         }
         (K::Array(x), K::Array(y)) => erased_fits(x, y, names, depth + 1),
-        (K::Tuple(xs), K::Tuple(ys)) | (K::Union(xs), K::Union(ys)) => all(xs, ys),
+        (K::Tuple { elems: xs, .. }, K::Tuple { elems: ys, .. }) | (K::Union(xs), K::Union(ys)) => {
+            all(xs, ys)
+        }
         (
             K::Function {
                 params: p, ret: r, ..

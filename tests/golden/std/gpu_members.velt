@@ -1,0 +1,67 @@
+// The code `gpuCode` (velt/gpu) prints for a field of a constant object and for a member of an enum:
+// its value, as the program only reads them.
+import { gpu, gpuCode, index } from "velt/gpu";
+import { show } from "./_gpu_shown";
+
+const GRID = { width: 4, height: 3, cell: { size: 0.5, on: true }, edge: -1 };
+const SETTINGS = { runs: 3, factor: 1 / 4 } as const;
+const TYPED: { readonly mask: u32; readonly gain: f32 } = { mask: 0xff, gain: 1.5 };
+
+struct Size {
+  width: u32;
+  scale: f32;
+}
+
+const SIZE: Size = { width: GRID.width as u32, scale: TYPED.gain };
+const STEP: f32 = GRID.cell.size as f32;
+
+enum Kind {
+  Empty,
+  Wall = 5,
+  Water,
+  Hole = -2,
+}
+
+class Limits {
+  static readonly most: u32 = 9;
+}
+
+/** `GRID.width` elements for each run. */
+@gpu
+function cells(out: f32[], kinds: readonly u32[], count: u32): void {
+  for (let i = 0; i < count; i++) {
+    for (let k = 0; k < GRID.width; k++) {
+      out[i * GRID.width + k] = (GRID.cell.size as f32) * (k as f32) + STEP;
+    }
+    if (kinds[i] == (Kind.Wall as u32) && GRID.cell.on) {
+      out[i * GRID.width] = SIZE.scale * TYPED.gain;
+    }
+  }
+}
+
+function weight(kind: u32): i32 {
+  switch (kind) {
+    case Kind.Empty as u32:
+      return Kind.Hole as i32;
+    case Kind.Water as u32:
+      return GRID.edge as i32;
+    default:
+      return (SETTINGS.runs as i32) + ((SETTINGS.factor * 8) as i32);
+  }
+}
+
+@gpu
+function weights(out: i32[], kinds: readonly u32[], @index i: u32): void {
+  out[i] = weight(kinds[i] & TYPED.mask) * ((SIZE.width + Limits.most) as i32);
+}
+
+const out: f32[] = [0, 0, 0, 0, 0, 0, 0, 0];
+cells(out, [0, 5], 2);
+console.log(out);
+const sums: i32[] = [0, 0, 0];
+for (let i: u32 = 0; i < 3; i++) {
+  weights(sums, [0, 5, 6], i);
+}
+console.log(sums, GRID.height);
+show(gpuCode(cells));
+show(gpuCode(weights));

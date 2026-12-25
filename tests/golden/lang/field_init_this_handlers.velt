@@ -1,0 +1,29 @@
+// Handlers in arrow fields, called through `any` too, and an initializer that throws (#329).
+class Emitter {
+  handlers: ((s: string) => void)[] = [];
+  on = (h: (s: string) => void) => {
+    this.handlers.push(h);
+    return this.handlers.length;
+  };
+  emit = (s: string) => this.handlers.forEach((h) => h(s));
+}
+
+const e = new Emitter();
+e.on((s) => console.log("one", s));
+console.log(e.on((s) => console.log("two", s)));
+e.emit("a");
+const loose: any = e;
+loose.emit("b");
+
+class Fails {
+  v = this.fail();
+  fail(): number {
+    throw new RangeError("not made");
+  }
+}
+
+try {
+  new Fails();
+} catch (e) {
+  console.log((e as Error).message);
+}

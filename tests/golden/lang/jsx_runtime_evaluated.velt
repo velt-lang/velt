@@ -1,0 +1,8 @@
+// @jsxImportSource ./_jsx_runtime_evaluated
+// A module with JSX imports its runtime as if its first line did: the runtime and what it imports
+// are evaluated before the module's own imports, and a module it names only for a type is not
+// evaluated, so none of its constants are made.
+import { made, panel } from "./_jsx_runtime_evaluated/panel";
+
+console.log("main");
+console.log(made, panel("p"), <box side={2} />);

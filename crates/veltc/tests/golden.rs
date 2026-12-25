@@ -64,6 +64,8 @@
 //!   together), and must print the same: for programs whose paths an environment switch selects
 //!   (`VELT_SIMD_DISABLE=sha`: `velt/simd`'s emulation and std's portable code on a CPU that has
 //!   the instructions, #1330; `VELT_THREADS=1 VELT_RESCUE=1`: one worker with the stall rescue).
+//! - A `// check:` line that asks for something else, or stands after the first 10 lines, fails the
+//!   golden: nothing would read it (`golden_checks::unread_checks`).
 //!
 //! - `VELT_GOLDEN_PASSED=<file>` passes a run by identity: a run whose key (what it builds, links
 //!   and runs with, `golden_skip`) the file lists is not built or run again; `VELT_GOLDEN_RECORD=
@@ -72,7 +74,8 @@
 //!
 //! Filter with `VELT_GOLDEN=<substring>` (several separated by `,`: a file matching any of them
 //! runs), or `VELT_GOLDEN_FILE=<file>` (one substring per line). `VELT_GOLDEN_SHARD=<i>/<n>` checks only the i-th of n interleaved shards (1-based), so
-//! CI can spread the goldens over several machines. A program running longer than
+//! CI can spread the goldens over several machines. The goldens `VELT_CHANGED_TESTS` lists are checked
+//! first, and a failure among them ends the run (`golden_first`). A program running longer than
 //! `VELT_GOLDEN_TIMEOUT` seconds (default 120) is killed, with every process it started, and
 //! fails. Builds go to `target/golden-work` (or `VELT_GOLDEN_WORK`); each program's outputs are
 //! deleted after it runs. Programs are checked on `VELT_GOLDEN_JOBS` worker threads (default:
@@ -97,11 +100,13 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 mod golden_checks;
+mod golden_first;
 mod golden_sample;
 mod golden_skip;
 mod rc_stats;
 use golden_checks::{
-    alloc_report, heap_block_limit, leak_allowance, leaked_blocks, too_many_blocks,
+    alloc_report, heap_block_limit, leak_allowance, leaked_blocks, too_many_blocks, unread_checks,
+    FIRST_LINES,
 };
 use golden_sample::{hook_objects, path_hash, release_backend};
 use golden_skip::Checked;
@@ -181,10 +186,17 @@ fn golden() {
     let files = shard(files);
 
     let strict = std::env::var("VELT_GOLDEN_STRICT").is_ok();
+    let mut failures = vec![];
     let mut skipped: Vec<String> = vec![];
     let mut runnable = vec![];
     for f in &files {
         let rel = f.strip_prefix(&root).unwrap().display().to_string();
+        let src = std::fs::read_to_string(f).unwrap_or_default();
+        failures.extend(
+            unread_checks(&src)
+                .into_iter()
+                .map(|e| format!("{rel}: {e}")),
+        );
         match (missing_required_env(f), missing_capability(f, &work)) {
             (Some(missing), _) => skipped.push(format!("{rel} (needs ${missing})")),
             (None, Some(missing)) => skipped.push(format!("{rel} (needs {missing})")),
@@ -193,12 +205,33 @@ fn golden() {
     }
     let known = known_failing::known_failing();
     let skip = golden_skip::Skip::from_env(&root, Path::new(velt));
-    let results = run_parallel(velt, &runnable, &work, skip.as_ref());
+    let changed = golden_first::move_changed_to_front(&mut runnable);
+    let (first, rest) = runnable.split_at(changed);
+    let mut results = run_parallel(velt, first, &work, skip.as_ref());
+    if changed > 0 {
+        let failures: Vec<&str> = (first.iter().zip(&results))
+            .filter(|((f, rel), _)| {
+                let known = known.contains_key(rel.replace('\\', "/").as_str());
+                strict || !known && !is_pending(f, &root)
+            })
+            .flat_map(|(_, (checked, _))| checked.errs.iter().map(String::as_str))
+            .collect();
+        println!(
+            "golden: the change's own {changed} goldens first: {} failures",
+            failures.len()
+        );
+        assert!(
+            failures.is_empty(),
+            "\n{}\n\nThe change's own goldens fail: the shard's other {} were not checked.\n",
+            failures.join("\n\n"),
+            rest.len()
+        );
+    }
+    results.extend(run_parallel(velt, rest, &work, skip.as_ref()));
     report_slowest(&runnable, &results);
     let mut passed_keys = std::collections::BTreeSet::new();
     let mut by_identity = vec![];
     let results = results.into_iter().map(|(checked, _)| checked);
-    let mut failures = vec![];
     let mut pending_failures = 0;
     let mut known_failures = 0;
     for ((f, rel), checked) in runnable.iter().zip(results) {
@@ -241,6 +274,8 @@ fn golden() {
         pending_failures,
         known_failures
     );
+    // Each failure starts `<rel>: `, `<rel> [mode]: ` or `<rel> passes: ` on a line of its own:
+    // scripts/golden-units-failures.py (the nightly's issues per golden) finds them by that.
     if !failures.is_empty() {
         panic!(
             "
@@ -622,7 +657,7 @@ fn env_line(file: &Path, prefix: &str) -> Option<EnvVar> {
     let src = std::fs::read_to_string(file).ok()?;
     let rest = src
         .lines()
-        .take(10)
+        .take(FIRST_LINES)
         .find_map(|l| l.trim().strip_prefix(prefix))?;
     let vars: EnvVar = (rest.split_whitespace())
         .filter_map(|kv| kv.split_once('='))

@@ -155,7 +155,7 @@ export function startError(
   code: i32,
   message: string,
   program: string,
-  args: string[],
+  args: readonly string[],
   sync: bool,
 ): IoError {
   const e = osErrnoOf(message);
@@ -173,7 +173,7 @@ export function startError(
   }
   const errno: number = windows ? uvWindowsErrno(name) : -(e as number);
   if (sync) {
-    return new SpawnError(name, errno, `spawnSync ${program}`, program, args.clone());
+    return new SpawnError(name, errno, `spawnSync ${program}`, program, (args as string[]).clone());
   }
   const onChild =
     name == "EACCES" ||
@@ -184,14 +184,14 @@ export function startError(
   if (!onChild) {
     return new SpawnError(name, errno, "spawn", null, null);
   }
-  return new SpawnError(name, errno, `spawn ${program}`, program, args.clone());
+  return new SpawnError(name, errno, `spawn ${program}`, program, (args as string[]).clone());
 }
 
 /** The value of start result `r`; throws its `startError` if it failed. */
 export function startedOr<T>(
   r: IoResult<T>,
   program: string,
-  args: string[],
+  args: readonly string[],
   sync: bool,
 ): T throws IoError {
   if (r.code != 0) {

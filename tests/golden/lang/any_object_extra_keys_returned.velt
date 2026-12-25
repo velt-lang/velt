@@ -1,0 +1,25 @@
+// A converted object keeps a key only a value that came back through `any` has: one a function, a
+// method, a promise or a map held as `any` gives (#5360).
+interface Slots {
+  d?: number;
+}
+
+interface Full {
+  d?: number;
+  head?: number;
+}
+
+const full = (): Full => ({ d: 1, head: 2 });
+const show = (s: Slots): string => {
+  const a: any = s;
+  return `${a.head} ${Object.keys(a).join()} ${s.d}`;
+};
+
+const give: any = full;
+console.log(show(give()));
+const kept: any = new Map([[1, full()]]);
+console.log(show(kept.get(1)));
+const later: any = Promise.resolve(full());
+later.then((x: any) => console.log(show(x)));
+const task: any = async () => full();
+task().then((x: any) => console.log(show(x)));

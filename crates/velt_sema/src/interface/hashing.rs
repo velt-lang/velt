@@ -141,6 +141,7 @@ impl<'p> Hashing<'p> {
                 let class = matches!(self.p.def(*d), Def::Adt(a) if a.kind == hir::AdtKind::Class);
                 !class || depth == 0
             }
+            TyKind::Array(_) | TyKind::Tuple(_) if self.p.code_writes_values => true,
             TyKind::Array(e) | TyKind::Option(e, _) | TyKind::Shared(e) => {
                 self.may_hold_hooked(*e, depth + 1)
             }
@@ -183,6 +184,11 @@ impl<'p> Hashing<'p> {
         let sig = (self.ty(*ret), self.opt_ty(*throws), self.opt_ty(*self_ty));
         sig.hash(&mut s);
         let changes_held = p.changes_held.contains(&d);
+        p.closure_changes.contains_key(&d).hash(&mut s);
+        if let Some((alone, changes)) = p.closure_changes.get(&d) {
+            alone.hash(&mut s);
+            changes.iter().for_each(|(name, _)| name.hash(&mut s));
+        }
         // Lowering reads `runs_code` only for a param a hook may write (velt_vir param_attrs.rs
         // `code_may_write`): elsewhere a call of code not known here moves no hash.
         let hookable = (params.iter().map(|p| p.ty))
@@ -198,8 +204,14 @@ impl<'p> Hashing<'p> {
         )
             .hash(&mut s);
         // `outer` and `inner` are locals of the enclosing function's body and of this one.
-        for hir::Capture { mode, share, .. } in captures {
-            (mode, share).hash(&mut s);
+        for hir::Capture {
+            mode,
+            share,
+            counted,
+            ..
+        } in captures
+        {
+            (mode, share, counted).hash(&mut s);
         }
         let fresh = p.fresh_closures.get(&d).map(|c| match *c {
             hir::FreshClosure::New(t) => (0u8, self.ty(t), 0),
@@ -222,10 +234,15 @@ impl<'p> Hashing<'p> {
         });
         wraps.hash(&mut s);
         p.lock_free_callbacks.contains(&d).hash(&mut s);
+        p.kept_closures.contains(&d).hash(&mut s);
         p.cpu_targets.get(&d).hash(&mut s);
         let shape = p.fn_shapes.get(span);
         let shape = shape.map(|sh| (&sh.name, sh.length, self.opt_name(sh.wraps)));
         shape.hash(&mut s);
+        let defaults = (p.arrow_defaults.iter()).filter(|(at, ..)| at == span);
+        for (_, i, e) in defaults {
+            (i, self.name(*e)).hash(&mut s);
+        }
         s.finish()
     }
 

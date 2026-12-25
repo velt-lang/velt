@@ -1,0 +1,13 @@
+// `new` of a class held as `any` with a spread whose element for an integer parameter is not an
+// integer stops, as a write through `any` of it does, instead of cutting it to `4` (#5420;
+// JavaScript keeps `4.5`).
+class P {
+  v: i32;
+  constructor(v: i32) {
+    this.v = v;
+  }
+}
+
+const K: any = P;
+const args: any[] = [4.5];
+console.log(new K(...args).v);

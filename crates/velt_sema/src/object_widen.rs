@@ -391,6 +391,7 @@ impl Ctx<'_> {
                     type_args: vec![],
                     fields: vec![arg.clone()],
                     converted: crate::hir::Conversion::No,
+                    spread: None,
                 },
                 ty: cell,
                 span,

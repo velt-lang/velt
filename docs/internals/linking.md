@@ -94,7 +94,7 @@ executables, `velt_crt_dll.obj` for DLLs with `-DVELT_CRT_DLL`):
 | `_DllMainCRTStartup` | a DLL's entry | the same initializers, and the DLL's own `atexit` table |
 | `_tls_used`, `_tls_index` | every `thread_local` (Rust's and C++'s) | the TLS directory: template bounds (`.tls`, `.tls$ZZZ`), index slot, callbacks (`.CRT$XL*`) |
 | `__dyn_tls_on_demand_init`, `__tls_guard` | mimalloc, which MSVC compiles as C++ | runs C++ `thread_local` initializers (`.CRT$XD*`) once per thread |
-| `__security_cookie`, `__security_check_cookie`, `__GSHandlerCheck`, `__report_rangecheckfailure` | mimalloc, and packages' C code compiled with MSVC's default `/GS` (such as the `sqlite` package's) | a random cookie at start, `__fastfail` on mismatch |
+| `__security_cookie`, `__security_check_cookie`, `__GSHandlerCheck`, `__report_rangecheckfailure` | mimalloc, and packages' C code compiled with MSVC's default `/GS` (such as the `velt/db/sqlite` package's) | a random cookie at start, `__fastfail` on mismatch |
 | `` type_info::`vftable' `` | Rust's MSVC panic type descriptor | a vtable never called (exception matching compares names) |
 | `std::get_new_handler` | mimalloc's `operator new` | no handler |
 | `atexit` | the runtime's C code | `_crt_atexit` (executables), the module's table (DLLs) |
@@ -132,6 +132,10 @@ glibc 2.31 or newer (the release toolchains' baseline, Debian 11).
 - Arguments: `-pie --dynamic-linker <loader> --eh-frame-hdr -z relro -z noexecstack
   --hash-style=gnu --build-id`, the stubs `--as-needed`. `--allow-shlib-undefined`, because a
   package's shared library may bind newer versions.
+- **Other system libraries** (`links: ["z"]`) are the host's: `-L` for `$LIBRARY_PATH` and the
+  directories distributions keep 64-bit libraries in (`host_libs.rs`), given only for the host and
+  only when the program names a library the kit has no stub for. glibc still comes from the kit,
+  whose files are named by path. Linking needs the development package's `lib<name>.so`.
 - **Outline-atomics helpers (arm64).** LLVM's code for arm64 Linux calls `__aarch64_cas4_acq`
   and its like (`-moutline-atomics`). velt_support's archive has them (compiler-rt's
   `aarch64/lse.S`, one object per helper); the kit has `libgcc_s.so`'s stubs, not `libgcc.a`. A link names the archive
@@ -147,6 +151,21 @@ The kit is musl's `crt1.o`, `crti.o`, `crtbegin.o`, `crtend.o`, `crtn.o`, `libc.
 The program's objects are the same as for glibc. musl is a target pack (`velt target add x86_64-unknown-linux-musl`), not part of the
 Linux toolchain archives.
 
+`velt build --static` (and `velt run --static`) is the documented way to ask for one: the musl
+target of this machine's architecture, or of `--target`'s when that names a Linux target
+(veltc `cli/build.rs` `static_target`); off Linux without a Linux `--target` it is an error.
+glibc stays the default (#5224: the owner's choice). An idle hello server is about 2.2 MB
+resident against 4-5 MB with glibc, but a static executable gives up what the system's C
+library does at run time:
+- **Name lookups:** musl's resolver reads `/etc/hosts` and `/etc/resolv.conf` only. There are
+  no NSS modules: `.local` names (mDNS), `myhostname`, LDAP/SSSD users, and systemd-resolved
+  only through its stub resolver address.
+- **Shared libraries:** no `dlopen`, and native packages link their static libraries only.
+  A package that needs a distribution's shared library (OpenSSL, libpq, …) doesn't link.
+- **Locales:** musl's locale support is minimal (UTF-8 and C).
+`scripts/smoke-clean.sh` builds and runs a hello HTTP server with `--static` where the
+host's musl target pack is installed (release.yml).
+
 ## macOS (`*-apple-darwin`)
 
 `ld64.lld` with the kit as the SDK (`-syslibroot`): `usr/lib/libSystem.tbd` and the `CoreFoundation`
@@ -158,7 +177,10 @@ the SDK's stubs. Programs need more than the runtime imports: compiled code call
 directly (`fmod` and the other math functions, `memcpy`, …). The stubs hold names only (no code, no
 other content of Apple's SDK files); whether the list of names may be shipped is the same question
 as for Zig, which ships Apple's `.tbd` files themselves. lld signs arm64 executables ad hoc, as
-Apple's `ld` does. `-platform_version macos <min> <min>` with the runtime's minimums (11.0 arm64,
+Apple's `ld` does. A library or framework the kit has no stub for comes from the SDK of the command
+line tools or Xcode, as a second `-syslibroot` after the kit (`host_libs.rs`). lld refuses a stub that
+names a target it doesn't know (`arm64e.x1-macos` in the macOS 27 SDK), so the stubs the program
+needs, with those they re-export, are first copied without such targets (`macos_sdk.rs`). `-platform_version macos <min> <min>` with the runtime's minimums (11.0 arm64,
 10.12 x86_64), or `MACOSX_DEPLOYMENT_TARGET` when it is newer.
 
 A native package's library that needs another system library or framework fails to link with

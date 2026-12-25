@@ -1,0 +1,16 @@
+4 big -4
+1 small -1
+4 big -4
+9 big -9
+4 1 2
+9 3 2
+9
+[ 'a', 'b' ] [ 'b' ]
+undefined true 4
+undefined true 1
+two false 2
+true none no
+false 4 yes
+[ 3, 2 ]
+{ a: 10 } { a: 20 } true undefined
+[ 'number', 'string', 'number' ] 20

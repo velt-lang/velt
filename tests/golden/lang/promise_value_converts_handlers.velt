@@ -1,0 +1,96 @@
+// check: no leaks
+// A converted promise with several handlers settles when its own does, and runs them in the order
+// they were added, as in Node (#6158).
+class An {
+  name = "an";
+}
+
+class Dog extends An {
+  bark = 1;
+}
+
+const log: string[] = [];
+
+async function num(steps: number): Promise<number> {
+  for (let i = 0; i < steps; i++) {
+    await null;
+  }
+  return steps;
+}
+
+async function dog(steps: number): Promise<Dog> {
+  for (let i = 0; i < steps; i++) {
+    await null;
+  }
+  return new Dog();
+}
+
+async function bad(): Promise<Dog> {
+  await null;
+  throw new Error("bad");
+}
+
+function ticks(n: number): Promise<void> {
+  let p = Promise.resolve();
+  for (let i = 0; i < n; i++) {
+    p = p.then(() => {
+      log.push("t" + i);
+    });
+  }
+  return p;
+}
+
+async function use(tag: string, p: Promise<An | null>): Promise<void> {
+  log.push(tag + (await p)?.name);
+}
+
+async function show(done: Promise<void>): Promise<void> {
+  await done;
+  console.log(log.join(" "));
+  log.length = 0;
+}
+
+async function main(): Promise<void> {
+  const n: Promise<number | string> = num(2);
+  n.then((v) => log.push("a" + v));
+  n.finally(() => log.push("b"));
+  n.then(() => log.push("c"));
+  await show(ticks(6));
+
+  const all = [use("d", dog(1)), use("e", dog(2))];
+  const p: Promise<An> = dog(2);
+  all.push(use("f", p), use("g", p), use("h", p));
+  await show(ticks(6));
+  await Promise.all(all);
+
+  const cache = new Map<string, Promise<An>>();
+  const load = (key: string): Promise<An> => {
+    let found = cache.get(key);
+    if (!found) {
+      cache.set(key, (found = dog(2)));
+    }
+    return found;
+  };
+  load("k").then((x) => log.push("i" + x.name));
+  load("k").then((x) => log.push("j" + x.name));
+  await show(ticks(6));
+
+  const lost: Promise<An | null> = bad();
+  lost.catch((e) => log.push("k" + (e as Error).message));
+  lost.then(() => log.push("never"), () => log.push("l"));
+  await show(ticks(6));
+
+  const own = num(1);
+  const wide: Promise<number | null> = own;
+  own.then(() => log.push("m"));
+  wide.then(() => log.push("n"));
+  own.then(() => log.push("o"));
+  await show(ticks(6));
+
+  const first = await Promise.race<An | string>([dog(3), Promise.resolve("early")]);
+  console.log(first);
+  const both = await Promise.all<number | string>([num(1), Promise.resolve("s")]);
+  console.log(both, await Promise.all<number | null>([num(1), Promise.resolve(null)]));
+}
+
+main();

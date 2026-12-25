@@ -1,19 +1,8 @@
 // Interface values converted to their `unknown` instances that an adapter refuses say why
-// (#1185): an interface type argument (converting `unknown` to an interface, #924) and a generic
-// class holding `unknown`.
-interface Shape {
-  area(): number;
-}
+// (#1185): a generic class holding `unknown`.
 interface Handler<T, R> {
   handle(t: T): R;
 }
-class H implements Handler<Shape, number> {
-  handle(t: Shape): number {
-    return t.area();
-  }
-}
-const h: Handler<Shape, number> = new H();
-const all: Handler<unknown, unknown>[] = [h];
 class Box<T> {
   constructor(public v: T) {}
 }
@@ -24,4 +13,4 @@ class BH implements Handler<Box<number>, number> {
 }
 const bh: Handler<Box<number>, number> = new BH();
 const boxed: Handler<Box<unknown>, unknown>[] = [bh];
-console.log(all.length, boxed.length);
+console.log(boxed.length);

@@ -279,6 +279,59 @@ fn std_diagnostics_with(src: &str, opts: velt_sema::CheckOptions) -> String {
     l.render(&d)
 }
 
+/// The elements `lendArray` gives C are numbers or structs of them, whatever the generic code
+/// between says: C could write bytes that are no `bool`, pointer or string.
+#[test]
+fn an_array_lent_to_c_holds_numbers() {
+    let lend = |t: &str| {
+        std_diagnostics(&format!(
+            "import {{ lendArray, lendArrayReadonly, Ptr }} from \"velt/ffi\";
+             struct V {{ x: f32; y: f64; }}
+             struct Body {{ at: V; id: u32; }}
+             struct Pair<T> {{ a: T; b: T; }}
+             struct Named {{ at: V; name: string; }}
+             struct Maybe {{ x?: f32; }}
+             class C {{ x: f32 = 0; }}
+             declare c struct P {{ a: i32; }}
+             function save<T>(xs: readonly T[]): void {{
+               // SAFETY: a test of the checks only; never run.
+               unsafe {{ lendArrayReadonly(xs, (_, n) => n) }};
+             }}
+             function load<T>(xs: T[]): void {{
+               // SAFETY: a test of the checks only; never run.
+               unsafe {{ lendArray(xs, (_, n) => n) }};
+             }}
+             export function use(xs: {t}[]): void {{ save(xs); load(xs); }}
+             function main() {{}}"
+        ))
+    };
+    for t in ["u8", "f16", "f64", "Body", "Pair<f32>", "Pair<V>", "P"] {
+        let e = lend(t);
+        assert!(!e.contains("error"), "{t}: {e}");
+    }
+    for (t, why) in [
+        ("string", "a `string` is no number"),
+        ("boolean", "a `boolean` is no number"),
+        ("Ptr<u8>", "a `Ptr<u8>` is no number"),
+        ("Named", "in its field `name`, a `string` is no number"),
+        (
+            "Pair<boolean>",
+            "in its field `a`, a `boolean` is no number",
+        ),
+        (
+            "Maybe",
+            "in its field `x`, a `f32 | undefined` is no number",
+        ),
+        ("C", "a `C` is no `struct`"),
+        ("u8[]", "a `u8[]` is no number"),
+    ] {
+        let e = lend(t);
+        let msg = format!("an array of `{t}` can't be lent to C as bytes");
+        assert_eq!(e.matches(&msg).count(), 2, "{t}: {e}");
+        assert!(e.contains(why), "{t}: {e}");
+    }
+}
+
 /// `Ptr.read` and `Ptr.write` move a number, `bool`, a C pointer or a C struct (#3094), also
 /// through a type parameter.
 #[test]

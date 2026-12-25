@@ -1,0 +1,10 @@
+{ a: 2, b: 'l2', c: 3 } v0,p.keys,p.get a,p.get b,v1,q.keys,q.get b,q.get a,q.get c,v2
+{ z: 1, a: 1, b: 'x', y: 3 } v1,v2,p.keys,p.get a,p.get b,v3
+{ a: 11, b: 'x' } p.keys,p.get a,p.get b,p.get a
+{ a: 11, b: 'x!' } p.keys,p.get a,p.get b,p.get a
+{
+  t: { a: 10, b: 's' },
+  ts: [ { a: 2, b: 'i', c: 3 }, { b: 'i', a: 2, c: 3 } ]
+} p.keys,p.get a,p.get b,q.keys,q.get b,q.get a,q.get c,p.keys,p.get a,p.get b
+{ inner: { a: 10, b: 'x' }, arr: [ { b: 'y', a: 2, c: 3 } ] } 7
+{ a: 2, b: 'y', c: 3 } q.get a,q.keys,q.get b,q.get c,p.keys,p.get a,p.get b

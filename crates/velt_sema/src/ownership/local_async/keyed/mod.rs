@@ -48,6 +48,7 @@ mod flow;
 mod prepare;
 
 use apply::{summarize, Joins, Node, Pending, Shape, Shapes, Summary};
+pub(crate) use flow::components;
 use flow::{Flows, Payloads};
 use prepare::{may_store, prepare};
 

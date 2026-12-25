@@ -1,0 +1,34 @@
+2 true true { n: 2 }
+a null true
+b { n: 2 } false
+a null
+b { n: 2 }
+[ 'a', 'b' ] [ null, { n: 2 } ] [ [ 'a', null ], [ 'b', { n: 2 } ] ]
+Map(2) { 'a' => null, 'b' => { n: 2 } } Map(2) { 'a' => null, 'b' => { n: 2 } } 2
+{ value: null, done: false } { value: { n: 2 }, done: false } { value: undefined, done: true }
+Map(2) { 'a' => { n: 1 }, 'b' => { n: 2 } }
+true false Map(1) { 'b' => { n: 2 } }
+30 30 10
+80 10 true false
+0 Map(0) {}
+0 { n: 0 }
+1 null
+2 { n: 2 }
+3 null
+6 { n: 6 }
+7 null
+20 null
+2 true Set(2) { null, { n: 1 } }
+null
+{ n: 1 }
+true true Set(1) { { n: 1 } }
+2 a key long enough for the heap two Map(2) {
+  null => 'a key long enough for the heap two',
+  Key { id: 1 } => 'b'
+}
+{ a: null, c: { n: 2 } } [ 'a', 'c' ] [ null, { n: 2 } ] [ [ 'a', null ], [ 'c', { n: 2 } ] ] true
+a true
+c false
+{ a: null, c: { n: 2 }, d: { n: 4 } } {"a":null,"c":{"n":2}}
+2 Map(2) { 'b' => { n: 2 }, 'z' => null }
+{ a: null, c: { n: 2 } } true [ 'a', 'c' ]

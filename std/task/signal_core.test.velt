@@ -1,26 +1,35 @@
 // velt/task (tests): std's abort signals under the executor in Velt (signal_core.velt): waits
 // woken by an abort, waits dropped before it, signals derived from others (`AbortSignal.any`),
 // also of derived ones and freed before their sources abort, and aborts racing on other workers.
-// The leak counters check that every signal, link and wait is given back.
+// and signals nothing can abort any more. The leak counters check that every signal, link and wait is given back.
 import { describe, expect, it } from "velt/test";
 import { promiseAt } from "velt/lang/intrinsics";
-import * as c from "velt/task/signal_core";
 import {
   signalAbort,
   signalAborted,
   signalAny,
+  signalEnd,
   signalFree,
   signalNew,
   signalReason,
   signalRetain,
   signalWait,
 } from "velt/task/signal_sched";
+import { waitFuture } from "velt/task/signal_wait";
 
 // Aborts `s` (its own reference) after the caller's waits are pending, then gives it back.
 async function abortLater(s: u64, reason: string): Promise<void> {
   await Promise.resolve();
   signalAbort(s, reason);
   signalFree(s);
+}
+
+// Waits for `s`, whose reference it is given: the wait has one of its own.
+async function waits(s: u64): Promise<void> {
+  const wait = signalWait(s, false);
+  signalFree(s);
+  await wait;
+  panic("a signal nothing can abort was aborted");
 }
 
 describe("signal_core", () => {
@@ -50,7 +59,7 @@ describe("signal_core", () => {
   it("lets go of a wait dropped before the abort", async () => {
     // Dropped unpolled: its reference keeps the signal until then.
     const s = signalNew();
-    const w = c.waitFuture(s as usize, true);
+    const w = waitFuture(s as usize, true);
     signalFree(s);
     dropWait(w);
     // Polled (linked, a keep-alive reference held), then dropped by a race it loses.
@@ -58,6 +67,22 @@ describe("signal_core", () => {
     await Promise.race([signalWait(s2, true), Promise.resolve()]);
     signalAbort(s2, "late");
     signalFree(s2);
+  });
+
+  it("lets go of the waits for a signal nothing can abort", async () => {
+    const s = signalNew();
+    const any = signalAny([s]);
+    // Neither completes; the functions waiting are given up.
+    void waits(signalRetain(s));
+    void spawn(waits(signalRetain(any)));
+    await Promise.resolve();
+    signalEnd(s);
+    // A wait that comes later takes no waker either.
+    await Promise.race([signalWait(s, false), Promise.resolve()]);
+    void waits(signalAny([s, any]));
+    expect(signalAborted(any)).toBe(false);
+    signalFree(any);
+    signalFree(s);
   });
 
   it("aborts derived signals with the first source's reason", async () => {

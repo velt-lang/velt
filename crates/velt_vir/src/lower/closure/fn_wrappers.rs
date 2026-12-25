@@ -14,6 +14,11 @@
 //! converted to a function type holds (`KIND_ANY`), whose table says `FN_VALUE_ID` in its class
 //! id word when it holds a function value.
 //!
+//! An `any` may hold a function with properties (`Object.assign(fn, { … })`), an object to lowering.
+//! A wrapper of that `any` is a function without them, so where the wrapper is held as an `any`
+//! again, that is the `any` it wraps ([`FnLower::fn_to_any`], #5477): `"stamp" in f`, `f === held`
+//! and a read of `stamp` see the one function, as in JavaScript.
+//!
 //! What reads an environment through a function value takes the bit off first
 //! ([`FnLower::closure_env`]): the drop, clone, share, transfer and many-threads glue of
 //! function values, which put it back on the copy they make, and a wrapper's own code
@@ -50,7 +55,12 @@ pub(super) const KIND_HIDDEN: i128 = 3;
 /// doesn't list (`hir::FnWrapped::HiddenLocal`, `HiddenFn`, #4681), whose environment holds the
 /// code of its rest entry after the wrapped value (`{ entry code, 0 }`, `ENTRY`).
 pub(super) const KIND_HIDDEN_WRAP: i128 = 4;
-/// The field of a hidden wrapper's environment holding its rest entry's code (`KIND_HIDDEN_WRAP`).
+/// A wrapper of an `any` (`KIND_ANY`, followed as it is) with a rest entry (velt_sema
+/// `hidden_entry.rs` `dynamic_entry`), held as `KIND_HIDDEN_WRAP`'s is. The last kind: from
+/// `KIND_REST` on, `IsRestWrapper` is true, and from `KIND_HIDDEN_WRAP` on, `ENTRY` is there.
+const KIND_HIDDEN_ANY: i128 = 5;
+/// The field of a hidden wrapper's environment holding its rest entry's code (`KIND_HIDDEN_WRAP`,
+/// `KIND_HIDDEN_ANY`).
 pub(super) const ENTRY: u32 = 5;
 
 /// The class id word of the `any` table of a function type in a program whose wrappers keep the
@@ -84,7 +94,7 @@ impl Cx<'_> {
     /// captures that function value (or an `any`) by move, or calls a named function and
     /// captures nothing.
     pub(in crate::lower) fn fn_wrapper(&self, def: DefId) -> Option<Wrapper> {
-        let w = self.hir.fn_wrappers.get(&def)?;
+        let w = self.hir.fn_wrappers().get(&def)?;
         let f = self.fn_def(def);
         if f.is_async || f.is_generator {
             return None;
@@ -124,11 +134,11 @@ impl Cx<'_> {
     /// The rest entry of wrapper `def` of a function taking parameters its type doesn't list
     /// (`KIND_HIDDEN_WRAP`), in a program that tests for rest wrappers.
     pub(in crate::lower) fn wrapper_entry(&self, def: DefId) -> Option<DefId> {
-        let e = match self.hir.fn_wrappers.get(&def)? {
+        let e = match self.hir.fn_wrappers().get(&def)? {
             FnWrapped::HiddenLocal(_, e) | FnWrapped::HiddenFn(_, _, e) => *e,
             _ => return None,
         };
-        if !self.boxing.rest_wrappers || self.fn_wrapper(def).is_none() {
+        if !self.boxing.rest_wrappers.get() || self.fn_wrapper(def).is_none() {
             return None;
         }
         self.same_entry_captures(def, e);
@@ -155,9 +165,9 @@ impl Cx<'_> {
     /// wrapper, a hidden arrow or a wrapper with a rest entry in one that tests for them
     /// (`Boxing::rest_wrappers`; a hidden arrow in no other).
     pub(in crate::lower) fn marked_wrapper(&self, def: DefId) -> Option<Wrapper> {
-        let rest = self.boxing.rest_wrappers;
+        let rest = self.boxing.rest_wrappers.get();
         let w = self.fn_wrapper(def)?;
-        let marked = match (self.boxing.fn_wrappers, rest) {
+        let marked = match (self.boxing.fn_wrappers.get(), rest) {
             (true, _) => rest || !matches!(w, Wrapper::Hidden(_)),
             (false, true) => {
                 matches!(w, Wrapper::Rest | Wrapper::Hidden(_)) || self.wrapper_entry(def).is_some()
@@ -170,15 +180,23 @@ impl Cx<'_> {
     /// [`Cx::marked_wrapper`] whose environment layout closure `def` has: a hidden arrow's rest
     /// entry runs on that arrow's environment.
     fn layout_wrapper(&self, def: DefId) -> Option<Wrapper> {
-        match self.hir.fn_wrappers.get(&def) {
+        match self.hir.fn_wrappers().get(&def) {
             Some(FnWrapped::Entry(h)) => self.marked_wrapper(*h),
             _ => self.marked_wrapper(def),
         }
     }
 
+    /// May a function value of type `ty` stand for an `any` that holds a function with properties
+    /// (module docs)?
+    pub(in crate::lower) fn unwraps_to_any(&self, ty: TyId) -> bool {
+        self.boxing.callable_anys.get()
+            && self.boxing.fn_wrappers.get()
+            && matches!(self.kind(ty), TyKind::FnPtr { .. })
+    }
+
     /// Do some function values carry the wrapper bit (`marked_wrapper`)?
     pub(in crate::lower) fn tags_envs(&self) -> bool {
-        self.boxing.fn_wrappers || self.boxing.rest_wrappers
+        self.boxing.fn_wrappers.get() || self.boxing.rest_wrappers.get()
     }
 
     /// The header fields of closure `def`'s environment in front of its captures: drop, clone
@@ -205,7 +223,7 @@ impl Cx<'_> {
             _ => vec![],
         };
         // A hidden wrapper's entry, after its one capture or named function's value.
-        let of = match self.hir.fn_wrappers.get(&def) {
+        let of = match self.hir.fn_wrappers().get(&def) {
             Some(FnWrapped::Entry(w)) => *w,
             _ => def,
         };
@@ -217,7 +235,13 @@ impl Cx<'_> {
 
     /// The layout of a hidden wrapper's environment (`KIND_HIDDEN_WRAP`): the header, the wrapped
     /// value and the entry.
-    pub(super) fn hidden_wrapper_env_agg(&mut self) -> AggId {
+    pub(in crate::lower) fn hidden_wrapper_env_agg(&mut self) -> AggId {
+        crate::lower::record::answer("hidden_wrapper_env", (), || {
+            self.find_hidden_wrapper_env_agg()
+        })
+    }
+
+    fn find_hidden_wrapper_env_agg(&mut self) -> AggId {
         if let Some(a) = self.lay.fn_hidden_wrapper_env {
             return a;
         }
@@ -230,7 +254,11 @@ impl Cx<'_> {
 
     /// The layout every wrapper's environment starts with: the header and the wrapped value (a
     /// function value or an `any`, two words either way).
-    pub(super) fn wrapper_env_agg(&mut self) -> AggId {
+    pub(in crate::lower) fn wrapper_env_agg(&mut self) -> AggId {
+        crate::lower::record::answer("wrapper_env", (), || self.find_wrapper_env_agg())
+    }
+
+    fn find_wrapper_env_agg(&mut self) -> AggId {
         if let Some(a) = self.lay.fn_wrapper_env {
             return a;
         }
@@ -246,16 +274,16 @@ impl Cx<'_> {
     /// its identity and any other object by its address (record_view.rs `record_view_key`).
     pub(in crate::lower) fn fn_value_id(&self, ty: TyId) -> Option<u64> {
         let f = matches!(self.kind(ty), TyKind::FnPtr { .. } | TyKind::Closure(_));
-        let marked = self.boxing.fn_wrappers || !self.boxing.record_views.is_empty();
+        let marked = self.boxing.fn_wrappers.get() || !self.boxing.record_views.is_empty();
         (marked && f).then_some(FN_VALUE_ID)
     }
 }
 
 impl<'c, 'h> FnLower<'c, 'h> {
     /// The env parameter `env` of closure `def`'s code, the wrapper bit taken off when `def` is
-    /// a marked wrapper (its values have it).
+    /// a marked wrapper, or the rest entry of one (its values have it).
     pub(in crate::lower) fn wrapper_own_env(&mut self, def: DefId, env: Local) -> Local {
-        if self.cx.marked_wrapper(def).is_none() {
+        if self.cx.layout_wrapper(def).is_none() {
             return env;
         }
         let bare = self.untag_env(Operand::Copy(Place::local(env)));
@@ -275,7 +303,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Some(_) => {
                 self.cx.note_fn_wrapper();
                 if matches!(
-                    self.cx.hir.fn_wrappers.get(&def),
+                    self.cx.hir.fn_wrappers().get(&def),
                     Some(FnWrapped::HiddenLocal(..) | FnWrapped::HiddenFn(..))
                 ) {
                     self.cx.note_rest_wrapper();
@@ -293,6 +321,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         };
         let entry = self.cx.wrapper_entry(def);
         let kind = match w {
+            Wrapper::CapturedAny if entry.is_some() => KIND_HIDDEN_ANY,
             Wrapper::CapturedAny => KIND_ANY,
             Wrapper::Rest => KIND_REST,
             Wrapper::Hidden(_) => KIND_HIDDEN,
@@ -393,7 +422,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         b: &Place,
         same: Operand,
     ) -> Operand {
-        if !self.cx.boxing.fn_wrappers {
+        if !self.cx.boxing.fn_wrappers.get() {
             return same;
         }
         let _ = same;
@@ -484,7 +513,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// The function value at `place`, or, when it has the wrapper bit, the function it leads
     /// to (out of line): what a key's hash sees, the words of any value that is no wrapper.
     pub(in crate::lower) fn fn_root_out_of_line(&mut self, place: &Place) -> Place {
-        if !self.cx.boxing.fn_wrappers {
+        if !self.cx.boxing.fn_wrappers.get() {
             return place.clone();
         }
         let ca = self.cx.closure_agg();
@@ -569,7 +598,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// stand for (module docs): what `===` and a key's hash see. Its environment never has the
     /// wrapper bit.
     pub(in crate::lower) fn fn_root(&mut self, place: &Place) -> Place {
-        if !self.cx.boxing.fn_wrappers {
+        if !self.cx.boxing.fn_wrappers.get() {
             return place.clone();
         }
         let ca = self.cx.closure_agg();
@@ -598,8 +627,12 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let ep = self.operand_place(bare.clone(), Ty::Ptr);
         let base = proj(&ep, Proj::Deref(Ty::Agg(wa)));
         let kind = Operand::Copy(proj(&base, Proj::Field(KIND)));
-        let any = cint(KIND_ANY, Ty::Ptr);
-        let is_any = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, kind.clone(), any));
+        let mut is_kind = |k: i128| {
+            let eq = Rvalue::Binary(BinOp::Eq, kind.clone(), cint(k, Ty::Ptr));
+            self.rvalue_temp(Ty::Bool, eq)
+        };
+        let (plain, entered) = (is_kind(KIND_ANY), is_kind(KIND_HIDDEN_ANY));
+        let is_any = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::BitOr, plain, entered));
         let other = self.new_block();
         self.branch(is_any, held, other);
         // A hidden arrow is no wrapper: the root, without the bit.
@@ -623,6 +656,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
         // so nothing reads its environment through a tagged pointer.
         self.switch_to(strip);
         self.assign(proj(&cur, Proj::Field(1)), Rvalue::Use(bare));
+        // The closure and its rest entry run on one environment, which tells them from any other.
+        let none = Rvalue::Use(cint(0, Ty::Ptr));
+        self.assign(proj(&cur, Proj::Field(0)), none);
         self.goto(done);
         self.switch_to(body_any);
         let data = Operand::Copy(proj(&any, Proj::Field(0)));
@@ -633,6 +669,78 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.goto(head);
         self.switch_to(done);
         cur
+    }
+
+    /// Is function value `e` a declared function, or a closure made here (or by the `let` of the
+    /// variable it is) that is no wrapper? It needs no test, and without one LLVM may still see
+    /// that nothing keeps the environment.
+    pub(in crate::lower) fn wraps_nothing(&mut self, e: &velt_sema::hir::Expr) -> bool {
+        use velt_sema::hir::ExprKind;
+        let made = match e.kind {
+            ExprKind::FnRef(..) => return true,
+            ExprKind::Closure(d) => Some(d),
+            ExprKind::Local(l, _) => self.let_closure(l),
+            _ => None,
+        };
+        made.is_some_and(|d| self.cx.marked_wrapper(d).is_none())
+    }
+
+    /// The owned function value `v` of type `cty` as an `any` `ty` (through `impl_index`): the
+    /// `any` it wraps where that holds a function with properties, else the function.
+    pub(in crate::lower) fn fn_to_any(
+        &mut self,
+        v: Operand,
+        cty: TyId,
+        (ty, impl_index): (TyId, u32),
+    ) -> Operand {
+        let vt = self.cx.ty(ty);
+        let out_local = self.temp(vt);
+        let out = Place::local(out_local);
+        let closure = self.cx.ty(cty);
+        let p = Place::local(self.copy_to_temp(v, closure));
+        let env = Operand::Copy(proj(&p, Proj::Field(1)));
+        let bit = self.env_bit(env);
+        let tagged = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, bit, cint(0, Ty::I64)));
+        let (wraps, held) = (self.new_block(), self.new_block());
+        let (plain, done) = (self.new_block(), self.new_block());
+        self.branch(tagged, wraps, plain);
+        // The root of a wrapper of such an `any`, or of a hidden arrow, is its environment, with no
+        // code (`fn_root`).
+        self.switch_to(wraps);
+        let root = self.fn_root_call(&p);
+        let (code, env) = (proj(&root, Proj::Field(0)), proj(&root, Proj::Field(1)));
+        let own = self.new_block();
+        let coded = self.non_null(Operand::Copy(code));
+        self.branch(coded, plain, own);
+        self.switch_to(own);
+        let wa = self.cx.wrapper_env_agg();
+        let ep = self.operand_place(Operand::Copy(env), Ty::Ptr);
+        let base = proj(&ep, Proj::Deref(Ty::Agg(wa)));
+        let kind = Operand::Copy(proj(&base, Proj::Field(KIND)));
+        let hidden = cint(KIND_HIDDEN, Ty::Ptr);
+        let hidden = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, kind, hidden));
+        self.branch(hidden, plain, held);
+        self.switch_to(held);
+        let wrapped = proj(&base, Proj::Field(WRAPPED));
+        let w = |k: u32| Rvalue::Use(Operand::Copy(proj(&wrapped, Proj::Field(k))));
+        let any = Place::local(self.temp(vt));
+        self.assign(proj(&any, Proj::Field(0)), w(0));
+        self.assign(proj(&any, Proj::Field(1)), w(1));
+        let share = self.share_value(Operand::Copy(any), ty);
+        self.assign(out.clone(), Rvalue::Use(share));
+        self.drop_glue(p.clone(), cty);
+        self.goto(done);
+        self.switch_to(plain);
+        let r = self.value_to_dyn_boxed(Operand::Copy(p), cty, ty, impl_index);
+        // The value made here is the joined one's, which owns it.
+        let owned = matches!(&r, Operand::Copy(rp) if self.take_temp(rp));
+        self.assign(out.clone(), Rvalue::Use(r));
+        self.goto(done);
+        self.switch_to(done);
+        if owned {
+            self.own_temp(out_local, ty);
+        }
+        Operand::Copy(out)
     }
 
     /// Do the `any` tables `xa` and `xb` both hold function values (`FN_VALUE_ID`)?

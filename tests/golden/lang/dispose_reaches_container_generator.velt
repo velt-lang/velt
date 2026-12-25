@@ -1,0 +1,104 @@
+// Dropping a suspended generator runs its `finally` blocks, which may read and change the container
+// it is dropped from, as a `[Symbol.dispose]` may (dispose_reaches_container.velt). No class here
+// has a dispose of its own.
+import { Deque } from "velt/collections";
+
+let onDrop: ((i: number) => void) | null = null;
+let dropped: number[] = [];
+
+function* items(i: number): Generator<number> {
+  try {
+    yield i;
+  } finally {
+    dropped.push(i);
+    const f = onDrop;
+    onDrop = null;
+    if (f !== null) {
+      f(i);
+    }
+  }
+}
+
+function item(i: number): Generator<number> {
+  const g = items(i);
+  g.next();
+  return g;
+}
+
+function report(name: string, size: number) {
+  console.log(name, size, dropped.sort((a, b) => a - b).join());
+  dropped = [];
+}
+
+function list(n: number): Generator<number>[] {
+  const xs: Generator<number>[] = [];
+  for (let i = 0; i < n; i++) {
+    xs.push(item(i));
+  }
+  return xs;
+}
+
+function fill() {
+  const xs = list(9);
+  onDrop = () => {
+    xs.length = 3;
+  };
+  xs.fill(item(100), 1, 8);
+  report("fill", xs.length);
+}
+
+function copyWithin() {
+  const xs = list(9);
+  onDrop = () => {
+    xs.length = 3;
+  };
+  xs.copyWithin(0, 4);
+  report("copyWithin", xs.length);
+}
+
+function length() {
+  const xs = list(4);
+  onDrop = () => {
+    xs.push(item(50));
+  };
+  xs.length = 0;
+  report("length", xs.length);
+}
+
+function mapClear() {
+  const m = new Map<string, Generator<number>>();
+  for (let i = 0; i < 9; i++) {
+    m.set("k" + i, item(i));
+  }
+  let seen = -1;
+  onDrop = () => {
+    seen = m.size;
+    m.set("new", item(60));
+  };
+  m.clear();
+  console.log("seen", seen, m.has("new"), m.has("k1"));
+  report("Map.clear", m.size);
+}
+
+function dequeClear() {
+  const d = new Deque<Generator<number>>();
+  for (let i = 0; i < 5; i++) {
+    d.pushBack(item(i));
+  }
+  onDrop = () => {
+    d.pushBack(item(70));
+  };
+  d.clear();
+  report("Deque.clear", d.length as number);
+}
+
+fill();
+report("fill, end", 0);
+copyWithin();
+report("copyWithin, end", 0);
+length();
+report("length, end", 0);
+mapClear();
+report("Map.clear, end", 0);
+dequeClear();
+report("Deque.clear, end", 0);

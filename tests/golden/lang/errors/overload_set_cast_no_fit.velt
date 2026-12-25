@@ -1,0 +1,18 @@
+// A cast between overloaded function types where a signature of the target fits none of the
+// source's stays an error, as in TypeScript (TS2352), and so does an assignment (TS2322).
+interface Two {
+  (x: number): number;
+  (x: string): string;
+}
+
+interface Other {
+  (x: string): string;
+  (x: boolean): boolean;
+}
+
+const two = ((x: any): any => x) as Two;
+const a = two as Other;
+const b: Other = two;
+const c = two as (x: boolean) => boolean;
+const d: (x: boolean) => boolean = two;
+console.log(a("a"), b("b"), c(true), d(true));

@@ -1,0 +1,43 @@
+// A class instance is no value of an interface with methods that its class doesn't declare, also in
+// a program that makes a proxy (#5948): the conversion through `any` a proxy has stops when it runs.
+type R = Record<string, number>;
+const r =
+  new Proxy({ a: 1 } as R, {
+    set(t: any, k: any, v: any): boolean {
+      return true;
+    },
+  }) as R;
+
+class C {
+  constructor(public x: R) {}
+  m(): number {
+    return 1;
+  }
+}
+
+interface I {
+  m(): number;
+}
+
+const i: I = new C(r);
+
+function take(v: I): void {
+  console.log(v.m());
+}
+
+take(new C(r));
+
+interface F {
+  x: R;
+}
+
+const f: F = new C(r);
+console.log(f.x.a);
+
+class D implements I {
+  m(): number {
+    return 2;
+  }
+}
+
+take(new D());

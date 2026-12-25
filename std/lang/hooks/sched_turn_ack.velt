@@ -4,6 +4,7 @@
 // flip and the decision (`flip`, `drained`).
 
 import { inline, noInline, stdUsed } from "velt/lang/intrinsics";
+import * as dbg from "./sched_debug";
 import * as m from "./sched_mem";
 import * as hr from "./sched_node_handed";
 import * as q from "./sched_queue";
@@ -311,7 +312,7 @@ export function looked(g: usize, now: usize, self: usize = 0): bool {
     const w = workerOf(g, i);
     if (
       m.load(w + t.E_TURN_ACK) !== now &&
-      !(m.load32(w + t.E_PARK) !== 0 && idle(w)) &&
+      !parkedEmpty(w) &&
       !inLaterTurn(w) &&
       !(w === self && startsLaterTurn(w))
     ) {
@@ -423,7 +424,21 @@ function workerOf(g: usize, i: usize): usize {
   return m.ld(m.ld(g + t.E_WORKERS) + 8 * i);
 }
 
-/** Has parked worker `w` nothing to run or offer? */
+/**
+ * Is worker `w` parked with nothing to run or offer? Its queues first, then the park word: a
+ * worker that wakes takes the word down before it takes its inbox, so queues it emptied for a run
+ * whose task it has not marked yet are seen with the word down. The other way round, one that
+ * woke between the two looks counted as parked and empty (#4293).
+ */
+function parkedEmpty(w: usize): bool {
+  if (!idle(w)) {
+    return false;
+  }
+  dbg.handlePause(dbg.LOOKED);
+  return m.load32(w + t.E_PARK) !== 0;
+}
+
+/** Has worker `w` nothing to run or offer? */
 function idle(w: usize): bool {
   const a = m.load(w + t.E_INBOX) | m.load(w + t.E_HEAD) | m.load(w + t.E_IHEAD);
   return (a | m.load(w + t.E_NEXT) | m.load(w + t.E_OFFER)) === 0;

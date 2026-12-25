@@ -1,0 +1,15 @@
+[ 'x', 'd', 'y' ] [ 'q', 'd' ] [ 'x', 'd', 'y' ] [ 'd' ]
+x d y  3
+q d  2
+true false true true false true
+x true false true
+z false false false
+d true true true
+toString true true true
+true false false
+true
+x of x,d,y none of d null
+[ 'x', 'd', 'y', 'added' ] true
+[ 'd', 'y', 'added' ] false
+xdy
+6 9

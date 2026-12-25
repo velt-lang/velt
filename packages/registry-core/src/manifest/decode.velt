@@ -9,6 +9,7 @@ import { decodeLint } from "./lint_config";
 import { hasSources } from "./native_config";
 import { Manifest } from "./manifest";
 import { Problems } from "./problems";
+import { decodeRegistries } from "./registries";
 import { ManifestError } from "./manifest_error";
 import { parseManifest } from "./parser";
 import { decodeHost, decodeHostModules, decodeImports, decodeNative } from "./sections";
@@ -78,12 +79,20 @@ class Decoder {
           this.p.check(checkEntry(s));
           m.entry = s;
         }
+      } else if (key == "private") {
+        if (v.kind == DataKind.Bool) {
+          m.isPrivate = v.bool;
+        } else {
+          this.p.problems.push(`\`private\` must be a boolean, not ${v.describe()}`);
+        }
       } else if (key == "registry") {
         const s = this.p.string(v, "registry");
         if (s != null) {
           this.p.check(checkRegistry(s));
           m.registry = s;
         }
+      } else if (key == "registries") {
+        m.registries = decodeRegistries(this.p, v);
       } else if (key == "dependencies") {
         m.dependencies = decodeDependencies(this.p, v);
       } else if (key == "paths") {

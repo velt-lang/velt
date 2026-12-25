@@ -1,0 +1,29 @@
+// check: no leaks
+// A method that takes a `NativeHandle` and is called through `any`: its argument may be such a
+// handle held as `any`, so the code that reads a member of one is made. The class's private
+// `readonly` field was an internal compiler error there (#6442). (The goldens that make a handle
+// are in lang/c_handles.)
+import { NativeHandle } from "velt/ffi";
+
+class Group {
+  has(_h: NativeHandle<void>): bool {
+    return true;
+  }
+
+  size(): number {
+    return 2;
+  }
+}
+
+const x: any = new Group();
+console.log(x.size());
+// Not called: no handle is made here.
+if (x.size() > 2) {
+  console.log(x.has(null));
+}
+
+const group = new Group();
+const holder: any = { get: () => group };
+for (const key of Object.keys(holder)) {
+  console.log(key, holder[key]().size());
+}

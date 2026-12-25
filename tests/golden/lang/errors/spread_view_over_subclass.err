@@ -1,0 +1,1 @@
+spread_view_over_subclass.velt:13:20: error: a value of type `A` is used as a `Style`, and this program spreads it into an object with a field `z`: Node's spread would copy the object's `z` over that field

@@ -10,10 +10,12 @@
 //!   can spell), each of that signature's function type: [`Ctx::overload_set_parts`]. A call
 //!   through the value tries the fields in order and calls the first that accepts the
 //!   arguments, as a call of `f` itself does (`body::expr::overload_sets`); `f` used where the
-//!   set is expected is the object of its signatures' values.
+//!   set is expected is the object of its signatures' values. The last field, [`SET_FN`], is the
+//!   function itself as an `any`: what the set is once held as `any` or `unknown` (velt_vir
+//!   `set_identity.rs`), so a call through `any` and a cast back reach the one function.
 //!
 //! The type comes from the declaration alone, so the signature needs a written result type,
-//! and each parameter a plain one (no optional or default parameters); for any other form
+//! and no parameter a default (an optional one is a `T | undefined`); for any other form
 //! `None`, and the caller keeps its error.
 
 use velt_common::Span;
@@ -28,10 +30,15 @@ pub(crate) fn set_field(k: usize) -> String {
     format!("#{k}")
 }
 
+/// The last field of an overload set's object type: the function the set was made from.
+pub(crate) const SET_FN: &str = "#fn";
+
 /// Is `name` the name of a field of an overload set's object type?
 pub(crate) fn is_set_field(name: &str) -> bool {
-    name.strip_prefix('#')
-        .is_some_and(|k| !k.is_empty() && k.bytes().all(|b| b.is_ascii_digit()))
+    name == SET_FN
+        || name
+            .strip_prefix('#')
+            .is_some_and(|k| !k.is_empty() && k.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// Is `k` a key the compiler wrote into an object literal (an empty span): a callable
@@ -73,6 +80,7 @@ impl Ctx<'_> {
             let t = self.declared_sig_type(s, span)?;
             fields.push((set_field(k), t));
         }
+        fields.push((SET_FN.to_string(), self.any_type()?));
         self.overload_sets = true;
         Some(self.anon_type(&fields, module))
     }
@@ -106,7 +114,7 @@ impl Ctx<'_> {
         let plain = sig
             .params
             .iter()
-            .all(|p| !p.optional && p.default.is_none());
+            .all(|p| p.optional || p.rest || p.default.is_none());
         if sig.ret.is_none() || sig.is_async || sig.is_generator || sig.this_param.is_some() {
             return None;
         }
@@ -123,11 +131,7 @@ impl Ctx<'_> {
         let TyKind::Adt(d, _) = self.ty.kind(t) else {
             return false;
         };
-        self.adt(*d).is_some_and(|a| {
-            a.kind == AdtKind::Anon
-                && !a.fields.is_empty()
-                && (a.fields.iter().enumerate()).all(|(k, f)| f.name == set_field(k))
-        })
+        self.adt(*d).is_some_and(|a| set_len(a).is_some())
     }
 
     /// The signatures' function types of overload set type `t` (module docs), in order; `None`
@@ -137,18 +141,19 @@ impl Ctx<'_> {
             return None;
         };
         let a = self.adt(d)?;
-        if a.kind != AdtKind::Anon || a.fields.is_empty() {
-            return None;
-        }
-        let named = a
-            .fields
-            .iter()
-            .enumerate()
-            .all(|(k, f)| f.name == set_field(k));
-        if !named {
-            return None;
-        }
-        let tys: Vec<TyId> = a.fields.iter().map(|f| f.ty).collect();
+        let n = set_len(a)?;
+        let tys: Vec<TyId> = a.fields[..n].iter().map(|f| f.ty).collect();
         Some(tys.into_iter().map(|t| self.subst(t, &args)).collect())
     }
+}
+
+/// The number of signatures of the overload set type `a`: anonymous, with fields `#0`, `#1`, …
+/// and [`SET_FN`] last; `None` when it is no set's.
+pub(crate) fn set_len(a: &crate::defs::AdtInfo) -> Option<usize> {
+    let (last, sigs) = a.fields.split_last()?;
+    let named = a.kind == AdtKind::Anon
+        && !sigs.is_empty()
+        && last.name == SET_FN
+        && (sigs.iter().enumerate()).all(|(k, f)| f.name == set_field(k));
+    named.then_some(sigs.len())
 }

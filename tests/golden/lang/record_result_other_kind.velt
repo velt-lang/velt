@@ -1,0 +1,10 @@
+// A value the record a call returns has no room for, written into the call's result as a record
+// of a wider value type (#5945): the result stays a copy, which takes the value, and the program
+// goes on.
+const defaults: Record<string, string> = { host: "local" };
+function options(): Record<string, string> {
+  return defaults;
+}
+const o: Record<string, string | number> = options();
+o["port"] = 80;
+console.log(o["port"], o["host"], Object.keys(o).join());

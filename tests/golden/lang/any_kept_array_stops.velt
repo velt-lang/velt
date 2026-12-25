@@ -1,0 +1,8 @@
+// An array with a number no integer is, written through `any` to an `i32[]` field, stops as the
+// number itself does, instead of storing `2` (#5849).
+const o: { x: i32[] } = { x: [] };
+const a: any = o;
+a.x = [1, 2];
+console.log(o.x.join());
+a.x = [1, 2.5];
+console.log(o.x.join());

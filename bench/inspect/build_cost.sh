@@ -9,6 +9,7 @@
 # Each side is NAME=TREE=VELT as in rows.sh. Prints `row<TAB>side<TAB>value`, one line per row
 # and side; the sides take turns.
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/../pinned_zig.sh"
 [ $# -ge 3 ] || { echo "usage: bench/inspect/build_cost.sh WORK NAME=TREE=VELT ... -- PROGRAM ..." >&2; exit 2; }
 WORK=$1; shift
 mkdir -p "$WORK"

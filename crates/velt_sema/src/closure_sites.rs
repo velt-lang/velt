@@ -163,7 +163,7 @@ pub fn closure_sites(p: &Program) -> ClosureSites {
 /// The methods that keep an argument in their receiver (`args[0]`): an array's `push`,
 /// `unshift`, `splice` and `fill`, a map's `set`, a set's `add`. A call of any other function,
 /// a free one included, stores nothing (`includes`, `indexOf` only read).
-const STORING: [&str; 6] = ["push", "unshift", "splice", "fill", "set", "add"];
+pub(crate) const STORING: [&str; 6] = ["push", "unshift", "splice", "fill", "set", "add"];
 
 /// Is a call of `callee` one of [`STORING`] on its receiver?
 fn storing(p: &Program, callee: &Callee) -> bool {

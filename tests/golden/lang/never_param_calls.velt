@@ -1,0 +1,157 @@
+// check: no leaks
+// The value of a parameter declared `never` belongs to the call that passed it: other calls while
+// the arguments are evaluated or converted, defaults, forwarded calls (#5414).
+function label(x: never): string {
+  return "L" + String(x);
+}
+
+function two(a: never, s: string): string {
+  return String(a) + "/" + s;
+}
+
+function three(a: never, s: string, b: never): string {
+  return `${a}/${s}/${b}`;
+}
+
+function nested(x: never, y: never): string {
+  return three(x, label(y) + three(y, "in", x), y) + two(y, two(x, label(y)));
+}
+
+console.log((nested as any)("p", "q"));
+
+function mix(x: never, o: { a: number }): string {
+  return String(x) + o.a;
+}
+
+const source: any = {
+  get a(): number {
+    console.log((label as any)("getter"));
+    return 4;
+  },
+};
+console.log((mix as any)("outer", source));
+
+function dflt(x: never, y: string = "none" + 1): string {
+  return String(x) + y;
+}
+
+console.log((dflt as any)("v"), (dflt as any)("v", "w"));
+const arrow = (x: never, y: string = label(x)): string => String(x) + y;
+console.log((arrow as any)("ar"));
+
+interface Chain {
+  add(x: never): Chain;
+  text(x: never): string;
+}
+
+class List implements Chain {
+  items: string[] = [];
+  add(x: never): this {
+    this.items.push(String(x));
+    return this;
+  }
+  text(x: never): string {
+    return this.items.join() + String(x);
+  }
+  ended(x: never, end: string = "end" + 1): string {
+    return this.text(x) + end;
+  }
+  static of(x: never, y: string = "s" + 1): string {
+    return String(x) + y;
+  }
+}
+
+const list: Chain = new List();
+console.log((list as any).add(1).add(2).text(3), (list as any).ended(4), (List.of as any)("st"));
+
+function through(c: Chain, x: never): string {
+  return c.add(x).text(x);
+}
+
+console.log((through as any)(list, "t"));
+
+function pick(c: boolean, x: never, y: never): string {
+  const copy = x;
+  const never: never = c ? x : y;
+  return label(c ? x : y) + label(x as never) + label(y!) + label(copy) + label(never);
+}
+
+console.log((pick as any)(true, 1, 2), (pick as any)(false, 1, 2));
+
+class Unexpected extends Error {
+  constructor(x: never) {
+    super("unexpected " + JSON.stringify(x));
+  }
+}
+
+function fail(x: never): never {
+  throw new Unexpected(x);
+}
+
+try {
+  (fail as any)({ kind: "tri" });
+} catch (e) {
+  console.log((e as Error).message);
+}
+
+function thrower(): string {
+  throw new Error("thrown");
+}
+
+function throwing(x: never): string {
+  try {
+    return two(x, thrower());
+  } catch (e) {
+    return (e as Error).message + " " + String(x);
+  }
+}
+
+console.log((throwing as any)("kept" + 1));
+
+async function slow(x: never, s: string): Promise<string> {
+  const before = String(x);
+  await null;
+  return before + s + String(x);
+}
+
+async function pair(x: never, y: never): Promise<string> {
+  const both = await Promise.all([slow(x, label(y)), slow(y, label(x))]);
+  const p = slow(x, "1");
+  const q = slow(y, "2");
+  return both.join() + (await p) + (await q) + (await slow(x, await slow(y, "in")));
+}
+
+(pair as any)("x", "y").then((s: string) => console.log(s));
+Promise.resolve(3)
+  .then(label as unknown as (x: number) => string)
+  .then((v) => console.log(v));
+
+// Field initializers run before the constructor's body, and may call another such function.
+const tagged: any = label;
+
+class First {
+  tag: string = tagged("init");
+  got: string;
+  constructor(x: never, y: string = tagged("default")) {
+    this.got = String(x) + y;
+  }
+}
+
+class Second extends First {
+  more: string = tagged("more");
+}
+
+class Third extends First {
+  own: string = tagged("own");
+  constructor(x: never) {
+    super(x);
+    this.own += String(x);
+  }
+}
+
+function made(x: never): string {
+  const all = [new First(x), new Second(x), new Third(x)];
+  return all.map((f) => f.tag + f.got).join() + new Second(x).more + new Third(x).own;
+}
+
+console.log((made as any)("c"));

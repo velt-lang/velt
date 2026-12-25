@@ -1,0 +1,76 @@
+// Functions written through `any` into places whose type lists fewer parameters, then widened
+// (#5946): their results, errors, identity, captures and rest parameters, and an async one.
+type Ev = { x: number };
+type Slots = { f: () => number; g?: () => string; list: (() => void)[] };
+
+function call1(h: (e: Ev) => number): number {
+  return h({ x: 5 });
+}
+
+function call2(h: (e: Ev, s: string) => string): string {
+  return h({ x: 5 }, "s");
+}
+
+function callv(h: (e: Ev) => void): void {
+  h({ x: 9 });
+}
+
+let log: string[] = [];
+const big: number[] = [1, 2, 3];
+const fx: any = (e: Ev): number => e.x + big.length;
+const gx: any = (e?: Ev, s?: string): string => (e ? e.x : "-") + "/" + (s ?? "-");
+const rest: any = (...all: unknown[]): string => JSON.stringify(all);
+const bad: any = (e: Ev): number => {
+  throw new Error("bad " + e.x);
+};
+const s: Slots = { f: () => 1, list: [] };
+const a: any = s;
+console.log(call1(s.f));
+a.f = fx;
+console.log(call1(s.f), a.f === fx, s.f === s.f);
+a.g = gx;
+console.log(call2(s.g!), s.g!());
+a.g = rest;
+console.log(call2(s.g!), s.g!());
+a.f = bad;
+try {
+  console.log(call1(s.f));
+} catch (e) {
+  console.log((e as Error).message);
+}
+a.list.push((e: Ev) => {
+  log.push("l" + e.x);
+});
+a.list.push(() => {
+  log.push("none");
+});
+for (const h of s.list) {
+  callv(h);
+}
+console.log(log.join());
+const m = new Set<() => number>();
+m.add(s.f);
+console.log(m.has(s.f), m.size);
+
+class C {
+  on: () => void = () => {};
+  fire(): void {
+    callv(this.on);
+  }
+}
+
+const c = new C();
+const ca: any = c;
+ca.on = (e: Ev) => console.log("C", e.x);
+c.fire();
+ca["o" + "n"] = (e: Ev) => console.log("C2", e.x);
+c.fire();
+const later: Record<string, () => Promise<number>> = {};
+const la: any = later;
+la.p = async (e: Ev) => e.x * 2;
+
+async function callp(h: (e: Ev) => Promise<number>): Promise<number> {
+  return await h({ x: 21 });
+}
+
+console.log(await callp(later.p!));

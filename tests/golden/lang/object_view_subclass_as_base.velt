@@ -1,0 +1,92 @@
+// An object of a subclass held as its base class and cast through `any` to an object type
+// (#5492): the object type views the one object, so a write reaches it.
+interface Pt {
+  n: number;
+}
+
+interface Named {
+  name: string;
+  n: number;
+}
+
+class Base {
+  cry(): string {
+    return "b";
+  }
+}
+
+class Sub extends Base {
+  n = 1;
+}
+
+class Deep extends Sub {
+  name = "d";
+}
+
+class Other extends Base {
+  m = 5;
+}
+
+abstract class Shape {
+  abstract area(): number;
+}
+
+class Square extends Shape {
+  constructor(public n: number) {
+    super();
+  }
+  area(): number {
+    return this.n * this.n;
+  }
+}
+
+class Holder<T> {
+  constructor(public v: T) {}
+}
+
+class NumHolder extends Holder<number> {
+  n = 7;
+}
+
+const s = new Sub();
+const b: Base = s;
+const p = b as any as Pt;
+p.n = 3;
+console.log("one", s.n, p.n, b.cry());
+
+const d = new Deep();
+const asBase: Base = d;
+const asSub: Sub = d;
+const x = asBase as unknown as Named;
+const y = asSub as any as Named;
+x.name = "e";
+y.n = 9;
+console.log("two", d.name, d.n, x.n, y.name, x === y);
+
+const sq = new Square(2);
+const shape: Shape = sq;
+const q = shape as unknown as Pt;
+q.n = 4;
+console.log("abstract", sq.area(), shape.area(), q.n);
+
+const nh = new NumHolder(1);
+const h: Holder<number> = nh;
+const r = h as unknown as Pt;
+r.n = 8;
+console.log("generic", nh.n, r.n, h.v);
+
+const all: Base[] = [new Sub(), new Deep(), new Other()];
+for (const e of all) {
+  if (e instanceof Sub) {
+    const v = e as unknown as Pt;
+    v.n += 1;
+    console.log("loop", e.n, v.n);
+  } else {
+    console.log("loop", (e as Other).m);
+  }
+}
+
+const held: any = s;
+const again = held as Pt;
+again.n = 11;
+console.log("same", s.n, p.n, held === s, again === p);

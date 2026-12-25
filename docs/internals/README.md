@@ -28,7 +28,7 @@ and the test tiers, see [CONTRIBUTING.md](../../CONTRIBUTING.md).
    typed HIR. The same passes answer editor queries (`velt_sema::ide`). A program is checked again,
    whole, while the error sets of function types written without `throws` grow, and once more with
    sharing when a held borrow caused an error (the checks after that one share too;
-   `check_on_current_thread` in `lib.rs`). `VELT_SEMA_TIMINGS=1` prints each pass's time in each of
+   `check_on_current_thread` in `whole_check.rs`). `VELT_SEMA_TIMINGS=1` prints each pass's time in each of
    these rounds to stderr. Work that only reads the AST or the HIR runs on several threads
    (`par.rs`): the source rewrites and scans in front of the check (each module on its own) and the
    move check's per-function dataflow (`moves`). Their results are applied in order, so the output
@@ -62,6 +62,9 @@ and the test tiers, see [CONTRIBUTING.md](../../CONTRIBUTING.md).
    throwing call's `Result`, split into one local per slot its variants use), `sroa`, `dce`,
    `thread_tags` (a jump into the test of an inlined callee's `Result` tag that the jumping
    block just set goes where the tag sends it) and `simplify_cfg`; then `dead_funcs`,
+   `box_parts` (a function that is left and returns a counted object it has just made, such as a
+   tuple of a type the program changes in place, gives its parts to a caller that only reads them:
+   the caller makes the object, which `heap_sroa` then replaces) and a last `heap_sroa`;
    `fits_pair` (two `fits` tests of one index as one test) and the counted part of
    `borrowed_copies` (below); then
    `module_state` (a function asks the runtime for the module state block once per call, not
@@ -91,7 +94,9 @@ and the test tiers, see [CONTRIBUTING.md](../../CONTRIBUTING.md).
    argument, but the merged call instruction carries the first site's debug location, so a
    debugger or a backtrace shows that line for every merged check); `null_exits` (a call of a
    function that returns at once when a pointer it is passed points at null, as every drop
-   glue does, tests that pointer first, so dropping a null field costs no call); `heap_calls`
+   glue does, tests that pointer first, so dropping a null field costs no call); `return_slots`
+   (a call whose result the function only returns writes it to the function's own return slot,
+   not to a temporary that is copied, so LLVM can make the call a jump); `heap_calls`
    (allocations of a constant size call std's allocator hooks, `std/lang/hooks/heap.velt`, when
    lowering included them: release builds for native targets); and
    `dead_funcs` again at the end. Five change how objects and numbers are
@@ -135,7 +140,8 @@ and the test tiers, see [CONTRIBUTING.md](../../CONTRIBUTING.md).
    simplification, `numrep`, and removal of unused functions (`dead_funcs`).
 6. **Generate code**: Cranelift for debug builds and the `velt dev` JIT (its IR verifier runs in
    the compiler's own debug builds or with `VELT_CL_VERIFY=1`; `VELT_CL_REGALLOC=single_pass`
-   trades slower programs for faster builds); textual LLVM IR,
+   trades slower programs for faster builds; a struct of up to four numbers whose address goes
+   nowhere is kept in registers, one per field, `function/fields.rs`); textual LLVM IR,
    compiled by clang (`-O3`, or `VELT_LLVM_OPT`, for release builds; unoptimized for `--backend
    llvm`) and, for WebAssembly, by LLVM's `opt` and `llc`. Large programs are split into codegen
    units that clang compiles in parallel (`velt_codegen_llvm::units`), placed by content: call
@@ -153,8 +159,8 @@ The **runtime** is std: native programs have no Rust runtime since #2196 M5, onl
 `velt_support`'s archive (mimalloc, which std's heap hooks call, and the compiler helpers). The
 standard library does its own I/O (file system, sockets, timers, processes) on its executor's
 reactor (`std/lang/hooks/reactor_*.velt`). TLS (`std/net/tls`) and HTTP are
-written in Velt (`std/net/http`), and the database drivers are packages (`packages/sqlite`,
-`packages/postgres`, `packages/redis`). On native targets the executor that runs tasks, microtasks
+written in Velt (`std/net/http`), and the database drivers are packages in a repository
+of their own ([velt-lang/db](https://github.com/velt-lang/db)). On native targets the executor that runs tasks, microtasks
 and timers is written in Velt (`std/lang/hooks/sched.velt`): lowering calls its hooks where it would
 call the runtime's executor (`crates/velt_vir/src/lower/sched.rs`); no runtime has a future of its
 own. WebAssembly has no runtime crate: its programs run on the same executor in Velt, on their one
@@ -183,6 +189,7 @@ thread, and link velt_support's archive (LLVM's compiler-rt helpers) and wasi-li
 | `vpm` | what the compiler reads of packages: manifests, the lockfile, npm packages, C libraries, the graph an install recorded |
 | `velt_toolchain` | what it shares with `velt`: the pinned zig, the `velt` requirement, asking `velt` for an install |
 | `veltc` | the compiler's program: driver, dev supervisor and host, test runner |
+| `velt_gpu_check` | tests only: the WGSL in the goldens of velt/gpu through naga |
 | `xtask` | repository tooling: the quality gate and its check selection (`cargo xtask`) |
 
 The rest of the toolchain is written in Velt:
@@ -260,6 +267,8 @@ whether it is implemented, partly implemented, accepted or proposed.
 - [Intrinsics](design/intrinsics.md): SIMD, CPU features and the math operations std builds on.
 - [Packages that compile to hardware](design/package-machine-code.md): inlining decorators,
   CPU gating, vendor instructions and layout decorators for packages; `@intrinsic` stays std's.
+- [Functions that run on the graphics card](design/gpu.md): `@gpu` and `gpuCode`, checked by the
+  compiler and printed as WGSL.
 - [Atomics](design/atomics.md): atomic values, `shared` references, epochs and `ConcurrentMap`.
 - [Generic instances shared by shape](design/shape-sharing.md).
 - [Native code through `declare c` and `unsafe`](design/c-ffi.md): calling C and the platform's
@@ -285,8 +294,9 @@ whether it is implemented, partly implemented, accepted or proposed.
 - [Source generators](design/source-generators.md): Velt code that generates Velt code at
   build time.
 - [The JSON engine](design/json-engine.md),
-  [the regular expression engine](design/regex-engine.md),
-  [a SQLite engine in Velt](design/sqlite-engine.md) and [HTTP/2](design/http2.md).
+  [the regular expression engine](design/regex-engine.md) and [HTTP/2](design/http2.md).
+- [Known HTTP security problems](design/http-security.md): each kind, what Velt does about it and
+  its test.
 - [Velt on Cloudflare Workers](design/cloudflare-workers.md).
 
 **Packages and tooling**
@@ -317,8 +327,8 @@ whether it is implemented, partly implemented, accepted or proposed.
 - **Documentation tests**: every `ts` code block in the repository's own user-facing Markdown (the
   README, the docs of `packages/http-server` and `packages/web`) is compiled
   (`crates/veltc/tests/docs.rs`); the user documentation on the website checks its examples itself.
-- **Reload tests** (`tests/reload/`), **differential tests** against Node (`tests/difftest/`),
-  and **fuzzing** (`fuzz/`).
+- **Reload tests** (`tests/reload/`), **differential tests** against Node (`tests/difftest/`; the
+  HTTP server's reading of damaged requests, `tests/httpdiff/`), and **fuzzing** (`fuzz/`).
 - **Benchmarks** in `bench/`, with results in [bench/RESULTS.md](../../bench/RESULTS.md) and
   [bench/web/RESULTS.md](../../bench/web/RESULTS.md).
 - **Measuring compile time.** Count instructions retired (cachegrind in a Linux VM, or

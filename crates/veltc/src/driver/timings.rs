@@ -5,13 +5,22 @@ use std::time::Duration;
 use super::{memory, Session};
 
 impl Session {
+    /// An empty session of a `velt dev` reload: its timings count from here, not from the start of
+    /// the process, which has built other versions before.
+    pub fn of_reload() -> Self {
+        Session {
+            before: memory::Before::now(),
+            ..Self::default()
+        }
+    }
+
     /// Per-stage timing report for `--verbose` (with each stage's breakdown for `--timings`).
     pub fn render_timings(&self) -> String {
         let total: Duration = self.timings.iter().map(|(_, d)| *d).sum();
         let mut s = String::new();
         let mut readings = self.memory.iter().peekable();
-        // The CPU time at the end of the stage before (from the process's start for the first).
-        let mut cpu_before = std::time::Duration::ZERO;
+        // The CPU time at the end of the stage before (from the session's start for the first).
+        let mut cpu_before = self.before.cpu;
         for (name, d) in self
             .timings
             .iter()
@@ -25,8 +34,9 @@ impl Session {
             ));
             let cpu_now = reading.and_then(|r| r.cpu);
             let cpu = match name {
-                // The whole process's, to the last stage's end.
-                "total" => self.memory.last().and_then(|(_, r)| r.cpu),
+                // The whole session's, to the last stage's end.
+                "total" => (self.memory.last().and_then(|(_, r)| r.cpu))
+                    .map(|c| c.saturating_sub(self.before.cpu)),
                 _ => cpu_now.map(|c| c.saturating_sub(cpu_before)),
             };
             cpu_before = cpu_now.unwrap_or(cpu_before);
@@ -56,20 +66,22 @@ impl Session {
         }
         // Nothing loaded (a stamp said the build is unchanged): nothing to say about it.
         if !self.std_files.is_empty() {
+            // Each file counted once: std's files are in both sums.
+            let counts: Vec<usize> = (self.sm.files()).map(|(_, f)| lines(f)).collect();
             let std_lines: usize = (self.std_files.iter())
-                .map(|f| lines(self.sm.get(*f)))
+                .map(|f| counts.get(f.0 as usize).copied().unwrap_or(0))
                 .sum();
             s.push_str(&format!("velt: {std_lines} std lines loaded\n"));
             // The rest: the program's own modules, its packages' and generated code, so a report
             // shows how much of what a build checks is std (#2943).
-            let all: usize = (self.sm.files()).map(|(_, f)| lines(f)).sum();
+            let all: usize = counts.iter().sum();
             s.push_str(&format!(
                 "velt: {} other lines loaded\n",
                 all.saturating_sub(std_lines)
             ));
             s.push_str(&format!(
                 "velt: {} sema rounds\n",
-                velt_sema::check_rounds()
+                velt_sema::check_rounds().saturating_sub(self.before.rounds)
             ));
         }
         s
@@ -81,6 +93,51 @@ impl Session {
 fn lines(file: &velt_common::SourceFile) -> usize {
     match file.is_unread() {
         true => 0,
-        false => file.text().lines().count(),
+        false => line_count(file.text()),
+    }
+}
+
+/// `text.lines().count()`, from its newline bytes, counted into a byte per chunk of 240: the
+/// compiler compares and adds 16 bytes at a time. `lines()`, or a count into `usize` (each byte
+/// widened to 64 bits, 4 at a time), cost 18M instructions of every `-v` check of 10k lines
+/// (#5249).
+fn line_count(text: &str) -> usize {
+    let newlines: usize = (text.as_bytes().chunks(240))
+        .map(|c| usize::from(c.iter().map(|&b| u8::from(b == b'\n')).sum::<u8>()))
+        .sum();
+    newlines + usize::from(!text.is_empty() && !text.ends_with('\n'))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::line_count;
+
+    #[test]
+    fn line_count_is_the_count_of_lines() {
+        let texts = [
+            "",
+            "\n",
+            "\n\n",
+            "a",
+            "a\n",
+            "a\nb",
+            "a\nb\n",
+            "a\r\nb\r\n",
+            "a\r\nb",
+            "\r",
+            "\r\n",
+            "a\n\n\nb",
+            "é\nü",
+            "\n\na",
+        ];
+        // Across chunks, and chunks of nothing but newlines.
+        let long = [
+            "\n".repeat(600),
+            "ab\n".repeat(500),
+            "x".repeat(1000) + "\ny",
+        ];
+        for text in texts.iter().copied().chain(long.iter().map(String::as_str)) {
+            assert_eq!(line_count(text), text.lines().count(), "{text:?}");
+        }
     }
 }

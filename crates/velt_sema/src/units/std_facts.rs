@@ -36,15 +36,14 @@ pub(crate) struct StdFacts {
 const MAGIC: &str = "velt-std-facts 1";
 
 /// Where the facts of std's sources for this check are kept: `None` without a key or
-/// `VELT_UNITS_DISK`.
+/// directory of units.
 pub(crate) fn path(opts: CheckOptions) -> Option<PathBuf> {
     path_for(opts.std_key?)
 }
 
 /// [`path`] for the key of std's sources `key`.
 pub(crate) fn path_for(key: u64) -> Option<PathBuf> {
-    let dir = std::env::var_os("VELT_UNITS_DISK")?;
-    Some(PathBuf::from(dir).join(format!("{key:016x}{}", suffix())))
+    super::at::path(&format!("{key:016x}{}", suffix()))
 }
 
 /// The end of the name of every facts file of this compiler's unit format: `-<format>.facts`.
@@ -55,17 +54,14 @@ fn suffix() -> String {
     format!("-{format:016x}.facts")
 }
 
-/// Does `VELT_UNITS_DISK` hold the facts of std's unit for any key of std's sources, in this
+/// Does the directory of units (`super::at`) hold the facts of std's unit for any key, in this
 /// compiler's format? Without any, no unit on disk can serve a check, whatever its key.
 pub(crate) fn any_kept() -> bool {
-    let Some(dir) = std::env::var_os("VELT_UNITS_DISK") else {
-        return false;
-    };
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return false;
-    };
     let suffix = suffix();
-    (entries.flatten()).any(|e| e.file_name().to_str().is_some_and(|n| n.ends_with(&suffix)))
+    let kept = |e: std::fs::DirEntry| e.file_name().to_str().is_some_and(|n| n.ends_with(&suffix));
+    (super::at::dir().iter())
+        .filter_map(|dir| std::fs::read_dir(dir).ok())
+        .any(|entries| entries.flatten().any(kept))
 }
 
 /// The facts of all of std, from the modules as `call_sigs` read them (`call_sigs_input`) and

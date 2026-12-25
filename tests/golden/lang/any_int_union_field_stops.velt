@@ -1,0 +1,11 @@
+// A write through `any` of a number that is no integer to an `i32 | string` field stops as one to
+// an `i32` field does, instead of storing `2` (#5563).
+class P {
+  v: i32 | string = 1;
+}
+const p = new P();
+const a: any = p;
+a.v = "text";
+a.v = 7;
+a.v = 2.5;
+console.log(p.v);

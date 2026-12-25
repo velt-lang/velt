@@ -1,0 +1,48 @@
+// Functions whose rest parameter a conditional type decides, made by a cast (sigx's
+// `ServerFnCallable`, #5217): a call passes the arguments of the type at its type arguments.
+type Args<S> = [S] extends [void] ? [] : [S];
+
+interface Callable<A extends unknown[], R> {
+  (...args: A): Promise<R>;
+  key: string;
+}
+function serve<S = void, R = unknown>(f: (input: S) => R): Callable<[S] extends [void] ? [] : [S], R> {
+  const c = (async (...args: unknown[]) => f(args[0] as S)) as unknown as Callable<[S] extends [void] ? [] : [S], R>;
+  c.key = "k";
+  return c;
+}
+
+function byAlias<S>(f: (input: S) => number): (...args: Args<S>) => number {
+  return ((...args: unknown[]) => {
+    console.log("args", args.length);
+    return f(args[0] as S);
+  }) as unknown as (...args: Args<S>) => number;
+}
+function written<S>(f: (input: S) => number): (...args: [S] extends [void] ? [] : [S]) => number {
+  return ((...args: unknown[]) => f(args[0] as S)) as any as (...args: [S] extends [void] ? [] : [S]) => number;
+}
+function named<S>(f: (input: S) => number): (...args: Args<S>) => number {
+  const g = (...args: unknown[]): number => f(args[0] as S);
+  return g as unknown as (...args: Args<S>) => number;
+}
+function count<A extends unknown[]>(): (...args: A) => number {
+  return ((...args: unknown[]) => args.length) as unknown as (...args: A) => number;
+}
+
+interface Point {
+  x: number;
+  y: number;
+}
+
+async function main(): Promise<void> {
+  const double = serve((n: number) => n * 2);
+  const hello = serve<void, string>(() => "hello");
+  const sum = serve((p: Point) => p.x + p.y);
+  console.log(await double(21), await hello(), await sum({ x: 1, y: 2 }), double.key);
+
+  console.log(byAlias((n: number) => n * 2)(21), byAlias((s: string) => s.length)("four"));
+  console.log(byAlias<void>(() => 5)());
+  console.log(written((n: number) => n + 1)(1), named((p: Point) => p.y)({ x: 1, y: 9 }));
+  console.log(count<[string, number]>()("a", 1), count<[]>()(), count<[number]>()(3));
+}
+main();

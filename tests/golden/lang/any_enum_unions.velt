@@ -1,0 +1,134 @@
+// Enums in unions, containers and generic code held as `any` (#5653).
+enum Mode {
+  A,
+  B,
+  C = 7,
+}
+
+enum Col {
+  Red = "red",
+  Blue = "blue",
+}
+
+interface I {
+  m: Mode;
+  c?: Col;
+  u: Mode | string;
+  w: Col | number | null;
+  l: Mode[];
+  mp: Map<Mode, Col>;
+  st: Set<Col>;
+  f: (m: Mode) => Col;
+  nest: { m: Mode };
+}
+
+function mk(): any {
+  return { m: 1, c: "blue", u: "s", w: "red", l: [0, 7], nest: { m: 7 } };
+}
+
+const v =
+  mk() as {
+    m: Mode;
+    c?: Col;
+    u: Mode | string;
+    w: Col | number | null;
+    l: Mode[];
+    nest: { m: Mode };
+  };
+console.log(v.m === Mode.B, v.c === Col.Blue, v.u, v.w === Col.Red, v.l[1] === Mode.C, v.nest.m, v);
+const a: any = v;
+a.u = 7;
+console.log(v.u === Mode.C, v.u);
+a.u = "z";
+console.log(v.u);
+a.w = 5;
+console.log(v.w);
+a.w = "blue";
+console.log(v.w === Col.Blue);
+a.w = null;
+console.log(v.w);
+const i: I = {
+  m: Mode.A,
+  u: Mode.C,
+  w: Col.Red,
+  l: [],
+  mp: new Map([[Mode.B, Col.Red]]),
+  st: new Set([Col.Blue]),
+  f: (m) => (m === Mode.C ? Col.Blue : Col.Red),
+  nest: { m: Mode.B },
+};
+const x: any = i;
+console.log(x.mp.get(1), x.st.has("blue"), x.f(7), x.f(Mode.A), x.nest.m, x.u, x.w);
+x.nest.m = 7;
+x.l.push(7);
+x.mp.set(7, "blue");
+x.st.add("red");
+console.log(i.nest.m === Mode.C, i.l, i.mp.get(Mode.C), i.st.size, [...i.st]);
+
+function id<T>(t: T): any {
+  return t;
+}
+
+console.log(id(Mode.C), id(Col.Blue), id([Mode.A, Mode.C]), id({ q: Col.Red }), typeof id(Mode.A));
+
+function field<T>(t: T, k: string): any {
+  return (t as any)[k];
+}
+
+console.log(
+  field(i, "m"),
+  field({ c: Col.Red }, "c"),
+  field({ c: Col.Red as (Col | undefined) }, "c"),
+);
+
+async function later(o: any): Promise<any> {
+  await Promise.resolve();
+  return o.m;
+}
+
+console.log(await later(i));
+
+function* gen(): Generator<Mode> {
+  yield Mode.A;
+  yield Mode.C;
+}
+
+for (const q of gen()) {
+  const qa: any = q;
+  console.log(qa);
+}
+console.log("m" in x, delete x.c, Object.entries(x.nest), structuredClone(i.nest), { ...x.nest });
+
+class Base<T> {
+  v: T;
+  constructor(v: T) {
+    this.v = v;
+  }
+  get g(): T {
+    return this.v;
+  }
+  set g(n: T) {
+    this.v = n;
+  }
+  swap(n: T): T {
+    const o = this.v;
+    this.v = n;
+    return o;
+  }
+  static make(m: Mode): Mode {
+    return m;
+  }
+}
+
+const b: any = new Base<Mode>(Mode.C);
+console.log(b.v, b.g, b.swap(1), b.v);
+b.g = 0;
+console.log(b.v);
+const bc: any = new Base<Col | undefined>(undefined);
+console.log(bc.v);
+bc.v = "red";
+console.log(bc.g);
+const [d0, d1]: any = [Mode.A, Col.Red];
+console.log(d0, d1);
+const { m: mm = 9, zz = 8 }: any = i;
+console.log(mm, zz);

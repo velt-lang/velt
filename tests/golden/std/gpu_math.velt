@@ -1,0 +1,75 @@
+// `Math` on `f32`s in a `@gpu` function: the graphics card's own functions, and what is printed where
+// they mean something else (`pow` of a number below 0, `round`).
+import { gpu, gpuCode, index } from "velt/gpu";
+import { show } from "./_gpu_shown";
+
+const HALF: f32 = 0.5;
+
+@gpu
+function maths(o: f32[], a: readonly f32[], b: readonly f32[], @index i: u32): void {
+  const x = a[i];
+  const y = b[i];
+  const k = i * 24;
+  o[k] = Math.abs(x) + Math.sign(x) * 10.0;
+  o[k + 1] = Math.min(x, y, 1.5);
+  o[k + 2] = Math.max(x, y);
+  o[k + 3] = Math.floor(x) + Math.ceil(y) * 100.0;
+  o[k + 4] = Math.round(x) + Math.trunc(y) * 100.0;
+  o[k + 5] = Math.sqrt(Math.abs(y));
+  o[k + 6] = Math.sin(x) + Math.cos(y);
+  o[k + 7] = Math.tan(x * 0.1);
+  o[k + 8] = Math.atan2(y, x) + Math.atan(x);
+  o[k + 9] = Math.asin(Math.sin(x) * 0.9) + Math.acos(Math.cos(y) * 0.9);
+  o[k + 10] = Math.exp(x * 0.25) + Math.log(Math.abs(y) + 1.0) + Math.log2(Math.abs(x) + 1.0);
+  o[k + 11] = Math.sinh(x * 0.1) + Math.cosh(y * 0.1) + Math.tanh(x);
+  o[k + 12] = Math.asinh(x) + Math.acosh(Math.abs(y) + 1.0) + Math.atanh(Math.sin(x) * 0.5);
+  // A base below 0, which the graphics card's `pow` doesn't take.
+  o[k + 13] = Math.pow(x, 2.0);
+  o[k + 14] = Math.pow(x, 3.0) * 0.01;
+  o[k + 15] = Math.pow(x, 4.0) * 0.001;
+  o[k + 16] = Math.pow(x, Math.round(y * 0.3));
+  o[k + 17] = Math.pow(Math.abs(x), 0.5) + Math.pow(x + y, 1.0) + Math.pow(x, 0.0);
+  o[k + 18] = Math.hypot(x, y) + Math.hypot(x, y, 2.0);
+  o[k + 19] = Math.fround(x) + (Math.PI as f32) * Math.sqrt(HALF);
+  o[k + 20] = Math.round(ties(i)) + Math.pow(2.0, 10.0 * HALF);
+  o[k + 21] = x ** 3.0 * 0.01;
+  o[k + 22] = mix(x, y, smooth(0.0, 1.0, Math.abs(x) * 0.1));
+  o[k + 23] = clamp(x, -1.0, 1.0) + Math.min(y) - Math.max(y);
+}
+
+/** Halves, and the largest number below one: `floor(x + 0.5)` would give 1 for it. */
+function ties(i: u32): f32 {
+  return i % 9 === 0 ? 0.49999997 : (i as f32) * 0.5 - 4.0;
+}
+
+function clamp(x: f32, low: f32, high: f32): f32 {
+  return Math.min(Math.max(x, low), high);
+}
+
+function mix(a: f32, b: f32, t: f32): f32 {
+  return a * (1.0 - t) + b * t;
+}
+
+function smooth(low: f32, high: f32, x: f32): f32 {
+  const t = clamp((x - low) / (high - low), 0.0, 1.0);
+  return t * t * (3.0 - 2.0 * t);
+}
+
+const a: f32[] = [-2.5, 0.0, 1.5, 7.25];
+const b: f32[] = [3.0, -1.0, 0.25, -6.5];
+const o: f32[] = [];
+while (o.length < 96) {
+  o.push(0.0);
+}
+for (let i: u32 = 0; i < 4; i++) {
+  maths(o, a, b, i);
+}
+for (let i = 0; i < 4; i++) {
+  console.log(
+    o
+      .slice(i * 24, i * 24 + 24)
+      .map((x) => x.toFixed(3))
+      .join(" "),
+  );
+}
+show(gpuCode(maths));

@@ -81,12 +81,13 @@ pub struct TestFunctions {
     /// which queues one registration (`velt/test/suite`); they don't count as running code.
     pub queued: usize,
     /// It imports `describe`, `it`, `test` or a hook, so it may have tests that only running it
-    /// lists (`--filter` can't rule it out).
+    /// lists (`--filter` can't rule it out; nor a file that imports a module which does, see
+    /// `registering`).
     pub registers: bool,
 }
 
 /// The functions of `velt/test` that register tests and hooks.
-const REGISTERING: [&str; 7] = [
+pub(super) const REGISTERING: [&str; 7] = [
     "describe",
     "it",
     "test",
@@ -97,7 +98,7 @@ const REGISTERING: [&str; 7] = [
 ];
 
 /// The modules that export them.
-const TEST_MODULES: [&str; 2] = [velt_common::std_specifier!(test), "vitest"];
+pub(super) const TEST_MODULES: [&str; 2] = [velt_common::std_specifier!(test), "vitest"];
 
 /// The local names `module` imports the [`REGISTERING`] functions under.
 fn registering_names(module: &ast::Module) -> Vec<String> {

@@ -1,0 +1,4 @@
+module code runs once
+hits 12, box 2, same box true, child sees 12, stays true
+every worker the same: true
+main: 100 50 true

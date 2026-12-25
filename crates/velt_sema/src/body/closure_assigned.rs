@@ -17,6 +17,7 @@ use velt_syntax::ast;
 
 use super::narrow::Fact;
 use super::FnCx;
+use crate::any::Dynamic;
 use crate::hir::LocalId;
 
 /// A fact not assumed because a closure assigns its variable: the note for errors at the reads
@@ -54,8 +55,11 @@ impl FnCx<'_, '_> {
     /// field path of one): then it is not assumed, and the reads in its scope are noted.
     pub(crate) fn refuse_fact(&mut self, fact: &Fact) -> bool {
         let (l, class) = match fact {
-            Fact::NonNull(l) | Fact::Members(l, _) | Fact::Excludes(l, _) => (*l, None),
+            Fact::NonNull(l) | Fact::Members(l, _) | Fact::Excludes(l, _) | Fact::NotBool(l, _) => {
+                (*l, None)
+            }
             Fact::Class(l, t) => (*l, Some(*t)),
+            Fact::Literals(l, _) | Fact::HasKey(l, _) => (*l, None),
         };
         // A `weak` local: no fact about it holds (`body::weak_locals`).
         if self.token_path(l).is_none() && self.is_weak_local(l) {
@@ -183,6 +187,7 @@ impl FnCx<'_, '_> {
         if matches!(
             inner.kind,
             ast::ExprKind::Ident(_)
+                | ast::ExprKind::Await(_)
                 | ast::ExprKind::Member {
                     optional: false,
                     ..
@@ -194,21 +199,30 @@ impl FnCx<'_, '_> {
         ) {
             self.raw_read = Some(inner.span);
         }
+        self.null_tested(inner);
         // A test of `(u as M).f`: its truthiness where a `bool` is expected, else its value as
         // it is (`x == null`, `x ?? y`, `x?.f`).
         let test = match exp == Some(self.cx.ty.bool_) {
             true => crate::body::expr::CastTest::Truthy,
             false => crate::body::expr::CastTest::AsIs,
         };
-        let test = crate::body::expr::is_cast_member(inner).then_some((inner.span, test));
+        let test = self.is_cast_member(inner).then_some((inner.span, test));
         let outer = std::mem::replace(&mut self.cast_member_test, test);
         let tested = (exp == Some(self.cx.ty.bool_)).then_some(inner.span);
         let outer_test = std::mem::replace(&mut self.test_span, tested);
+        if tested.is_some() {
+            if let Some(h) = self.tested_element(inner) {
+                (self.test_span, self.cast_member_test) = (outer_test, outer);
+                self.raw_read = None;
+                return h;
+            }
+            self.asks_for_element(inner);
+        }
         let h = self.expr(e, exp, want);
         self.test_span = outer_test;
         self.cast_member_test = outer;
         self.raw_read = None;
-        h
+        self.empty_element(h)
     }
 
     /// Capture `inner` of a variable `name` that a closure assigns was not given the narrowing
@@ -217,10 +231,10 @@ impl FnCx<'_, '_> {
         &mut self,
         inner: LocalId,
         name: &str,
-        n: (bool, Option<Vec<u32>>, Option<crate::hir::TyId>),
+        n: super::locals::Narrowing,
     ) {
         let fact = match n {
-            (_, _, Some(t)) => Fact::Class(inner, t),
+            (_, _, Some(k)) => k.fact(inner),
             (_, Some(vs), _) => Fact::Members(inner, vs),
             (true, _, _) => Fact::NonNull(inner),
             _ => return,
@@ -239,6 +253,7 @@ impl FnCx<'_, '_> {
     fn refusal_note(&mut self, fact: &Fact, name: &str, what: &str) -> String {
         let target = match fact {
             Fact::Class(_, t) => Some(*t),
+            Fact::Literals(..) | Fact::NotBool(..) | Fact::HasKey(..) => None,
             Fact::NonNull(l) | Fact::Excludes(l, _) => self.cx.ty.opt_payload(self.local_ty(*l)),
             Fact::Members(l, vs) => match vs.as_slice() {
                 [v] => {
@@ -353,7 +368,7 @@ fn copy_name(hint: &str, name: &str) -> String {
 
 impl FnCx<'_, '_> {
     /// Is `let name: T;` (`ann`, without an initializer) a variable a closure assigns, whose
-    /// type does not hold `undefined`? JavaScript reads `undefined` from it until it is
+    /// type does not hold `undefined` (as `any` and `unknown` do)? JavaScript reads `undefined` from it until it is
     /// assigned, and TypeScript does not check reads in closures (nor `x!`) for that; Velt holds
     /// it as a `T | undefined` that starts `undefined` and checks each read
     /// ([`Self::late_let_read`]).
@@ -370,6 +385,7 @@ impl FnCx<'_, '_> {
             && !self.cx.ty.is_bottom(t)
             && t != self.cx.ty.unit
             && !self.cx.ty.nothing_of(t).is_some_and(|n| n.has_undefined())
+            && !matches!(self.cx.dynamic(t), Some(Dynamic::Any | Dynamic::Unknown))
             && self.f.closure_assigned.contains_key(&name.name)
     }
 

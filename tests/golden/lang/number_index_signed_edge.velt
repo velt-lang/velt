@@ -1,0 +1,16 @@
+// An array index given as a `number` converts through a signed 64-bit number below 2^63 (std's
+// `floatIndex`; std/number_index_edges has every edge, caught one by one). Here, on every target
+// (wasm32 too): -0 and whole numbers index as usual, a write at the length appends, and the
+// largest index below 2^63 reaches the bounds check as itself, which stops the program where Node
+// reads `undefined` (the last line).
+function main(): void {
+  const xs: number[] = [10, 20, 30];
+  const edges: number[] = [-0, 0, 2];
+  for (const x of edges) {
+    console.log(xs[x]);
+  }
+  xs[edges.length] = 40;
+  console.log(xs.join(","));
+  const big = 2 ** 63 - 1024;
+  console.log(xs[big]);
+}

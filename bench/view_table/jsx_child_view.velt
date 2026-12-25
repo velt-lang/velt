@@ -1,0 +1,34 @@
+// An `any` holding an array of nodes read as a recursive JSX child union and mapped per element,
+// as sigx's normalizeChildren does: each round converts the array to a view type afresh, and the
+// view goes at the round's end.
+interface VNode {
+  type: any;
+  props: Record<string, any>;
+  key: string | number | null;
+  children: VNode[];
+}
+type JSXChild = VNode | string | number | boolean | null | undefined | JSXChild[];
+function text(s: string): VNode {
+  return { type: "t", props: {}, key: null, children: [] };
+}
+function normalizeChild(c: JSXChild): VNode {
+  if (c == null || c === false || c === true) return text("");
+  if (typeof c === "string" || typeof c === "number") return text(String(c));
+  if (Array.isArray(c)) return text("frag");
+  return c as VNode;
+}
+function normalizeChildren(children: JSXChild): VNode[] {
+  if (Array.isArray(children)) return children.map(normalizeChild);
+  return [];
+}
+function main() {
+  const v: VNode = { type: "div", props: {}, key: null, children: [] };
+  const held: any = [v, v, v, v, v, v];
+  let n = 0;
+  for (let i = 0; i < 1000; i++) {
+    const out = normalizeChildren(held as JSXChild);
+    n += out.length;
+  }
+  console.log(n);
+}
+main();

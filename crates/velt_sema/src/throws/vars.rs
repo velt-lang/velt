@@ -167,6 +167,10 @@ impl Ctx<'_> {
                 if self.union_def(t).is_some() {
                     parts.extend(self.union_members(t).unwrap_or_default());
                 }
+                if let Some((fixed, rest)) = self.ty.array_rest_of(t) {
+                    parts.extend(fixed);
+                    parts.push(*rest);
+                }
                 // The fields of an anonymous object type are part of the type.
                 if let Some((d, _)) = self.anon_of(t) {
                     parts.extend(self.anon_field_tys(d));
@@ -187,6 +191,10 @@ impl Ctx<'_> {
             self.ty.never
         } else if !self.mentions_err_var(t) {
             t
+        } else if let Some(r) = self.map_array_rest(t, &mut |cx, x| cx.plain_type(x)) {
+            r
+        } else if let Some(r) = self.map_kept_union(t, &mut |cx, x| cx.plain_type(x)) {
+            r
         } else if let Some(orig) = self.union_members(t) {
             let ms: Vec<TyId> = orig.iter().map(|m| self.plain_type(*m)).collect();
             self.solved_union(&orig, &ms)
@@ -230,6 +238,12 @@ impl Ctx<'_> {
         if !self.mentions_err_var(t) {
             return t;
         }
+        if let Some(r) = self.map_array_rest(t, &mut |cx, x| cx.plain_seeded(x)) {
+            return r;
+        }
+        if let Some(r) = self.map_kept_union(t, &mut |cx, x| cx.plain_seeded(x)) {
+            return r;
+        }
         if let Some(orig) = self.union_members(t) {
             let ms: Vec<TyId> = orig.iter().map(|m| self.plain_seeded(*m)).collect();
             return self.solved_union(&orig, &ms);
@@ -258,7 +272,7 @@ impl Ctx<'_> {
     /// }`) is not: deferred types over it are reduced for the instances sema saw, so it keeps
     /// its def, and a mismatch it may cause is an error, which a check without variables then
     /// decides.
-    fn seen_anon(&self, d: DefId) -> Option<()> {
+    pub(super) fn seen_anon(&self, d: DefId) -> Option<()> {
         let a = self.adt(d)?;
         (a.kind == AdtKind::Anon && a.generics.names.is_empty() && !self.reaches_itself(d))
             .then_some(())
@@ -391,7 +405,7 @@ impl Ctx<'_> {
                 .fold(true, |ok, (x, y)| self.same_ty(*x, *y) && ok)
     }
 
-    fn unify_parts(&mut self, a: TyId, b: TyId, depth: u32) {
+    pub(super) fn unify_parts(&mut self, a: TyId, b: TyId, depth: u32) {
         if a == b || depth > 32 {
             return;
         }
@@ -417,7 +431,7 @@ impl Ctx<'_> {
             let va: Vec<u32> = self.vars_of(a);
             let vb: Vec<u32> = self.vars_of(b);
             if va.is_empty() && vb.is_empty() {
-                return;
+                return self.unify_members(a, b, depth);
             }
             if self.plain_type(a) != self.plain_type(b) {
                 self.fn_sites.var_sets.unsupported = true;
@@ -661,7 +675,11 @@ impl Ctx<'_> {
         if !self.mentions_err_var(t) {
             return t;
         }
-        let s = if let Some(orig) = self.union_members(t) {
+        let s = if let Some(r) = self.map_array_rest(t, &mut |cx, x| cx.solved_type(x)) {
+            r
+        } else if let Some(r) = self.map_kept_union(t, &mut |cx, x| cx.solved_type(x)) {
+            r
+        } else if let Some(orig) = self.union_members(t) {
             let ms: Vec<TyId> = orig.iter().map(|m| self.solved_type(*m)).collect();
             self.solved_union(&orig, &ms)
         } else {
@@ -680,7 +698,7 @@ impl Ctx<'_> {
     /// later than the type it would be without variables: a new union def made here orders
     /// each member by the earlier of the two ids, the order it has without variables (and the
     /// order of its variants in VIR).
-    fn solved_union(&mut self, orig: &[TyId], ms: &[TyId]) -> TyId {
+    pub(crate) fn solved_union(&mut self, orig: &[TyId], ms: &[TyId]) -> TyId {
         let before = self.unions.len();
         let u = self.error_union(ms).unwrap_or(self.ty.never);
         if self.unions.len() == before {
@@ -754,6 +772,7 @@ impl Ctx<'_> {
             let ps: Vec<_> = ms.into_iter().filter_map(|m| self.port_type(m)).collect();
             self.add_seed(span, ps);
         }
+        self.bring_value_stores();
     }
 }
 

@@ -9,6 +9,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
+mod c_source_platforms;
 mod no_window;
 #[allow(dead_code)]
 mod reload_support;
@@ -19,10 +20,12 @@ mod zig_env;
 const HEADER: &str = "#include <stddef.h>\n\nint tiny_answer(void);\nsize_t tiny_len(const char *s);\ndouble tiny_root(double x);\nconst char *tiny_built(void);\n";
 
 /// `ANSWER` comes from the manifest's `defines`, and the rest from the C library and libm.
-/// `tiny_built` holds the source's path and the clock, which a build must not let in.
+/// `tiny_built` holds the source's path and the clock, which a build must not let in, and `stat` is
+/// a part of glibc that zig compiles into the library, with paths of its own; a division of complex
+/// numbers brings zig's runtime, which has some too.
 fn source(answer_offset: i32) -> String {
     format!(
-        "#include \"tiny.h\"\n#include \"tiny_more.inc\"\n#include <math.h>\n#include <string.h>\n\nint tiny_answer(void) {{ return ANSWER + MORE + {answer_offset}; }}\nsize_t tiny_len(const char *s) {{ return strlen(s); }}\ndouble tiny_root(double x) {{ return sqrt(x); }}\nconst char *tiny_built(void) {{ return __FILE__ \" \" __DATE__ \" \" __TIME__; }}\n"
+        "#include \"tiny.h\"\n#include \"tiny_more.inc\"\n#include <math.h>\n#include <string.h>\n#include <sys/stat.h>\n\nint tiny_answer(void) {{ return ANSWER + MORE + {answer_offset}; }}\nsize_t tiny_len(const char *s) {{ return strlen(s); }}\ndouble tiny_root(double x) {{ return sqrt(x); }}\nconst char *tiny_built(void) {{ return __FILE__ \" \" __DATE__ \" \" __TIME__; }}\nint tiny_is_there(const char *path) {{ struct stat s; return stat(path, &s) == 0; }}\ndouble _Complex tiny_ratio(double _Complex a, double _Complex b) {{ return a / b; }}\n"
     )
 }
 
@@ -175,6 +178,68 @@ fn a_package_s_c_sources_build_and_link_in_every_mode() {
     let dev = reload_support::Dev::start_with_env(&app, &[], &env);
     dev.wait_stdout(reload_support::Mark::default(), "9")
         .unwrap_or_else(|e| panic!("{e}"));
+}
+
+/// A zig that builds nothing: it writes the files it is asked for, and fails while a file `fail` is
+/// beside it.
+#[cfg(unix)]
+const EMPTY_ZIG: &str = r#"#!/bin/sh
+[ "$1" = version ] && { echo 0.17.1; exit 0; }
+[ -e "$(dirname "$0")/fail" ] && exit 1
+[ "$1" = ar ] && { : > "$3"; exit 0; }
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o) : > "$2" ;;
+    -MF) echo "deps: native/one.c" > "$2" ;;
+  esac
+  shift
+done
+"#;
+
+/// zig builds a target's C runtime with the first library for it, minutes for Windows: `velt` says so
+/// before, for each target, until one was built with the cache there is (#6856).
+#[cfg(unix)]
+#[test]
+fn the_first_library_for_a_target_is_said_to_take_longer() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = test_dir::TestDir::new();
+    let home = dir.path().join("home");
+    let zig = dir.path().join("bin/zig");
+    std::fs::create_dir_all(dir.path().join("bin")).unwrap();
+    std::fs::write(&zig, EMPTY_ZIG).unwrap();
+    std::fs::set_permissions(&zig, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let one = dir.path().join("one");
+    std::fs::create_dir_all(one.join("src")).unwrap();
+    std::fs::create_dir_all(one.join("native")).unwrap();
+    std::fs::write(one.join("package.velt"), "export const pkg: Package = { name: \"one\", version: \"0.1.0\", native: { c: { one: { sources: [\"native/one.c\"], unchecked: true } } } };\n").unwrap();
+    std::fs::write(one.join("src/lib.velt"), "export const n = 1;\n").unwrap();
+    let build = |target: &str, source: &str| {
+        std::fs::write(one.join("native/one.c"), source).unwrap();
+        let args = ["native", "build", "--target", target];
+        velt(&one, &home, &[("VELT_ZIG", zig.to_str().unwrap())], &args)
+    };
+    let first = |o: &Output, target: &str| {
+        text(o).contains(&format!(
+            "Building the C runtime for {target}, kept for later builds"
+        ))
+    };
+    let (linux, arm) = ("x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu");
+    // One that failed leaves nothing for later ones.
+    let fail = dir.path().join("bin/fail");
+    std::fs::write(&fail, "").unwrap();
+    let o = build(linux, "int a;");
+    assert!(!o.status.success() && first(&o, linux), "{}", text(&o));
+    std::fs::remove_file(&fail).unwrap();
+    let o = ok(build(linux, "int a;"));
+    assert!(first(&o, linux), "{}", text(&o));
+    let o = ok(build(linux, "int b;"));
+    assert!(!text(&o).contains("C runtime"), "{}", text(&o));
+    let o = ok(build(arm, "int b;"));
+    assert!(first(&o, arm), "{}", text(&o));
+    // The cache removed: built again.
+    std::fs::remove_dir_all(home.join("cache/zig")).unwrap();
+    let o = ok(build(linux, "int c;"));
+    assert!(first(&o, linux), "{}", text(&o));
 }
 
 /// The one directory under `bundles`, a build's target.
@@ -531,8 +596,16 @@ fn format_of(bytes: &[u8]) -> &'static str {
 /// other times, give the same bytes.
 #[test]
 fn every_target_cross_builds_reproducibly() {
-    let Some(_zig) = zig() else { return };
+    let Some(zig) = zig() else { return };
     let dir = test_dir::TestDir::new();
+    // Two builds here share zig and its cache, so their being the same doesn't show a path of this
+    // machine in both.
+    let of_this_machine = [
+        "first/tiny",
+        "elsewhere/deeper",
+        zig.parent().and_then(Path::to_str).unwrap(),
+        "velt-native",
+    ];
     let home = home_with_zig_cache(dir.path());
     let targets = [
         ("x86_64-unknown-linux-gnu", "elf"),
@@ -566,6 +639,10 @@ fn every_target_cross_builds_reproducibly() {
         );
         for ((name, a), (_, b)) in built[0].iter().zip(&built[1]) {
             assert!(a == b, "{target}: `{name}` differs between two builds");
+            for path in of_this_machine {
+                let holds = a.windows(path.len()).any(|w| w == path.as_bytes());
+                assert!(!holds, "{target}: `{name}` holds `{path}`");
+            }
         }
         let shared = built[0]
             .iter()
@@ -588,7 +665,8 @@ fn every_target_cross_builds_reproducibly() {
 
 /// The package published with its bundles to a registry, then added by a program on a machine with
 /// no zig: `allowNative` is asked for, the prebuilt library is fetched and verified, and it builds
-/// and runs in debug and release. A target nobody published says what to do.
+/// and runs in debug and release. A target nobody published is built from the sources, with zig,
+/// unless the user says never.
 #[test]
 fn a_published_package_needs_no_zig() {
     let Some(_zig) = zig() else { return };
@@ -636,19 +714,25 @@ fn a_published_package_needs_no_zig() {
     let cached = home.join("cache/packages");
     let sources = find_file(&cached, "tiny.c");
     assert!(sources.is_some() || find_file(&home.join("registry"), "tiny.c").is_some());
-    let o = velt(
-        &user,
-        &home,
-        &no_zig,
-        &["build", "--target", "x86_64-unknown-linux-musl"],
+    let musl = |envs: &[(&str, &str)]| {
+        let args = ["build", "--target", "x86_64-unknown-linux-musl"];
+        let o = velt(&user, &home, envs, &args);
+        assert!(!o.status.success(), "{}", text(&o));
+        text(&o)
+    };
+    let out = musl(&no_zig);
+    assert!(
+        out.contains("Building native library of `tiny` 0.1.0 for x86_64-unknown-linux-musl"),
+        "{out}"
     );
-    let out = text(&o);
-    assert!(!o.status.success(), "{out}");
+    assert!(out.contains("no-such-zig"), "{out}");
+    let out = musl(&[no_zig[0], ("VELT_NATIVE_FROM_SOURCE", "0")]);
     assert!(
         out.contains("no prebuilt native library for x86_64-unknown-linux-musl"),
         "{out}"
     );
-    assert!(out.contains("VELT_NATIVE_FROM_SOURCE=1"), "{out}");
+    assert!(out.contains("VELT_NATIVE_FROM_SOURCE=0"), "{out}");
+    assert!(!out.contains("no-such-zig"), "{out}");
 }
 
 /// C variables (`declare c("tiny") let`, docs/internals/design/c-ffi.md "C variables"): the
@@ -836,134 +920,4 @@ fn find_file(dir: &Path, name: &str) -> Option<PathBuf> {
         }
     }
     None
-}
-
-/// `platforms.linux` adds a source and a define on Linux, the build and the header check alike:
-/// `tiny_platform` is only in that source and declared only under the define, and `TINY_PLATFORM`
-/// is the define's value in the header. Under `win32` instead, this Linux build has neither.
-#[cfg(target_os = "linux")]
-#[test]
-fn platforms_add_sources_and_defines_on_their_targets() {
-    let Some(_zig) = zig() else { return };
-    let dir = test_dir::TestDir::new();
-    let home = home_with_zig_cache(dir.path());
-    let app = project(dir.path());
-    let tiny = dir.path().join("tiny");
-    std::fs::write(
-        tiny.join("native/tiny.h"),
-        format!("{HEADER}#ifdef TINY_OS\nint tiny_platform(void);\n#define TINY_PLATFORM TINY_OS\n#else\n#define TINY_PLATFORM 0\n#endif\n"),
-    )
-    .unwrap();
-    std::fs::write(
-        tiny.join("native/linux.c"),
-        "#include \"tiny.h\"\n\nint tiny_platform(void) { return TINY_OS + 1; }\n",
-    )
-    .unwrap();
-    let lib = format!("{LIB}\ndeclare c(\"tiny\") function tiny_platform(): i32;\ndeclare c const TINY_PLATFORM: i32;\n\nexport function platform(): i32 {{\n  // SAFETY: it takes nothing and reads nothing.\n  return unsafe {{ tiny_platform() }};\n}}\n\nexport function platformConstant(): i32 {{\n  return TINY_PLATFORM;\n}}\n");
-    std::fs::write(tiny.join("src/lib.velt"), lib).unwrap();
-    std::fs::write(
-        app.join("src/main.velt"),
-        "import { platform, platformConstant } from \"tiny\";\n\nfunction main() {\n  console.log(platform());\n  console.log(platformConstant());\n}\n",
-    )
-    .unwrap();
-    let manifest = std::fs::read_to_string(tiny.join("package.velt")).unwrap();
-    let linux = manifest.replace(
-        "defines: {",
-        "platforms: { linux: { sources: [\"native/linux.c\"], defines: { TINY_OS: \"1000\" } } }, defines: {",
-    );
-    assert_ne!(manifest, linux);
-    std::fs::write(tiny.join("package.velt"), &linux).unwrap();
-    assert_eq!(run_host(&app, &home, &[], false), "1001\n1000\n");
-    std::fs::write(
-        tiny.join("package.velt"),
-        linux.replace("linux: {", "win32: {"),
-    )
-    .unwrap();
-    let o = velt(&app, &home, &[], &["run"]);
-    assert!(!o.status.success(), "{}", text(&o));
-    assert!(text(&o).contains("tiny_platform"), "{}", text(&o));
-}
-
-/// Windows: a `platforms.win32` source that calls shlwapi compiles with the entry's define, and
-/// its `links: ["shlwapi"]` reach the DLL, which debug and release builds both load (Windows has
-/// no static C library). shlwapi, not user32: the DLL's link brings user32 unasked.
-#[cfg(windows)]
-#[test]
-fn win32_sources_and_links_build_and_link() {
-    let Some(_zig) = zig() else { return };
-    let dir = test_dir::TestDir::new();
-    let home = home_with_zig_cache(dir.path());
-    let app = project(dir.path());
-    let tiny = dir.path().join("tiny");
-    std::fs::write(
-        tiny.join("native/tiny.h"),
-        format!("{HEADER}#ifdef TINY_WIN\nint tiny_win(void);\n#endif\n"),
-    )
-    .unwrap();
-    // `PathFindExtensionA` is shlwapi's alone: the extension of "main.velt" is ".velt".
-    std::fs::write(
-        tiny.join("native/win.c"),
-        "#include <windows.h>\n#include <shlwapi.h>\n#include <string.h>\n#include \"tiny.h\"\n\nint tiny_win(void) {\n  const char *ext = PathFindExtensionA(\"main.velt\");\n  if (strcmp(ext, \".velt\") != 0) return -1;\n  return TINY_WIN + (int)strlen(ext);\n}\n",
-    )
-    .unwrap();
-    let lib = format!("{LIB}\ndeclare c(\"tiny\") function tiny_win(): i32;\n\nexport function win(): i32 {{\n  // SAFETY: it takes nothing and reads nothing.\n  return unsafe {{ tiny_win() }};\n}}\n");
-    std::fs::write(tiny.join("src/lib.velt"), lib).unwrap();
-    std::fs::write(
-        app.join("src/main.velt"),
-        "import { win } from \"tiny\";\n\nfunction main() {\n  console.log(win());\n}\n",
-    )
-    .unwrap();
-    let manifest = std::fs::read_to_string(tiny.join("package.velt")).unwrap();
-    let win32 = manifest.replace(
-        "defines: {",
-        "platforms: { win32: { sources: [\"native/win.c\"], defines: { TINY_WIN: \"1000\" }, links: [\"shlwapi\"] } }, defines: {",
-    );
-    assert_ne!(manifest, win32);
-    std::fs::write(tiny.join("package.velt"), &win32).unwrap();
-    assert_eq!(run_host(&app, &home, &[], false), "1005\n");
-    assert_eq!(run_host(&app, &home, &[], true), "1005\n");
-}
-
-/// macOS: a `platforms.darwin` Objective-C source compiles against the macOS SDK, and its
-/// `framework:` link reaches the program, in debug (the shared library) and release (the static
-/// one).
-#[cfg(target_os = "macos")]
-#[test]
-fn darwin_objective_c_sources_and_frameworks_build_and_link() {
-    let Some(_zig) = zig() else { return };
-    let dir = test_dir::TestDir::new();
-    let home = home_with_zig_cache(dir.path());
-    let app = project(dir.path());
-    let tiny = dir.path().join("tiny");
-    std::fs::write(
-        tiny.join("native/tiny.h"),
-        format!("{HEADER}#ifdef TINY_MAC\nint tiny_mac(void);\n#endif\n"),
-    )
-    .unwrap();
-    std::fs::write(
-        tiny.join("native/mac.m"),
-        "#import <Foundation/Foundation.h>\n#include \"tiny.h\"\n\nint tiny_mac(void) {\n  @autoreleasepool {\n    NSString *s = [NSString stringWithFormat:@\"%@-%d\", @\"cocoa\", TINY_MAC];\n    return (int)[s length];\n  }\n}\n",
-    )
-    .unwrap();
-    let lib = format!("{LIB}\ndeclare c(\"tiny\") function tiny_mac(): i32;\n\nexport function mac(): i32 {{\n  // SAFETY: it takes nothing and reads nothing.\n  return unsafe {{ tiny_mac() }};\n}}\n");
-    std::fs::write(tiny.join("src/lib.velt"), lib).unwrap();
-    std::fs::write(
-        app.join("src/main.velt"),
-        "import { mac } from \"tiny\";\n\nfunction main() {\n  console.log(mac());\n}\n",
-    )
-    .unwrap();
-    let manifest = std::fs::read_to_string(tiny.join("package.velt")).unwrap();
-    let darwin = manifest.replace(
-        "defines: {",
-        "platforms: { darwin: { sources: [\"native/mac.m\"], defines: { TINY_MAC: \"1000\" }, links: [\"framework:Foundation\"] } }, defines: {",
-    );
-    assert_ne!(manifest, darwin);
-    std::fs::write(tiny.join("package.velt"), &darwin).unwrap();
-    // "cocoa-1000": Foundation formatted it.
-    assert_eq!(run_host(&app, &home, &[], false), "10\n");
-    assert_eq!(run_host(&app, &home, &[], true), "10\n");
-    // An SDKROOT that is no SDK is named, before zig runs.
-    let o = velt(&app, &home, &[("SDKROOT", "/nonexistent-sdk")], &["run"]);
-    assert!(!o.status.success(), "{}", text(&o));
-    assert!(text(&o).contains("is no macOS SDK"), "{}", text(&o));
 }

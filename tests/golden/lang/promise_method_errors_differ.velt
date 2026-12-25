@@ -1,0 +1,101 @@
+// Implementations of one interface method whose promises reject with different errors, object literals too.
+class A extends Error {}
+
+class B extends A {}
+
+class N extends Error {
+  code = 7;
+}
+
+async function ha(n: number): Promise<number> {
+  if (n > 3) {
+    throw new B("ha" + n);
+  }
+  return n;
+}
+
+interface Api {
+  get(n: number): Promise<number>;
+}
+
+class I implements Api {
+  get(n: number): Promise<number> {
+    return ha(n);
+  }
+}
+
+class J implements Api {
+  async get(n: number): Promise<number> {
+    if (n > 5) {
+      throw new N("net");
+    }
+    return n;
+  }
+}
+
+class K implements Api {
+  get(n: number): Promise<number> {
+    return Promise.resolve(n * 2);
+  }
+}
+
+class L implements Api {
+  get(n: number): Promise<number> {
+    return new Promise((res, rej) => {
+      if (n > 5) {
+        rej(new A("l"));
+      } else {
+        res(n);
+      }
+    });
+  }
+}
+
+async function main() {
+  for (const x of [new I(), new J(), new K(), new L()] as Api[]) {
+    for (const n of [1, 9]) {
+      try {
+        console.log(await x.get(n));
+      } catch (e) {
+        console.log(e instanceof N ? "N" + e.code : e instanceof B ? "B" : "A", String(e));
+      }
+    }
+  }
+  const direct = await new K().get(4);
+  console.log(direct);
+  await new I().get(8).catch((e) => console.log("caught", String(e)));
+}
+
+async function hm(n: number): Promise<number> {
+  if (n > 3) {
+    throw new N("hm" + n);
+  }
+  return n;
+}
+
+const lits: Api[] = [
+  new K(),
+  {
+    get(n) {
+      return ha(n + 1);
+    },
+  },
+  {
+    get: async (n) => {
+      if (n > 2) {
+        throw new N("n");
+      }
+      return n;
+    },
+  },
+  { get: (n) => Promise.resolve(n) },
+  { get: hm },
+  { get: (n) => new Promise((res, rej) => (n > 2 ? rej(new A("p")) : res(n))) },
+];
+main().then(async () => {
+  for (const n of [1, 9]) {
+    for (const x of lits) {
+      await x.get(n).then((v) => console.log(v), (e) => console.log(e instanceof A, String(e)));
+    }
+  }
+});

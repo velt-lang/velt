@@ -1,0 +1,130 @@
+// What an element's `[Symbol.toPrimitive]` does while a list is written: errors a `catch` takes, order, changes of the array (#5402).
+// check: no leaks
+class Obj {
+  [Symbol.toPrimitive](_h: string): any {
+    return {};
+  }
+}
+
+class Sym {
+  [Symbol.toPrimitive](_h: string): any {
+    return Symbol("q");
+  }
+}
+
+const os: Obj[] = [new Obj()];
+const ss: (Sym | null)[] = [null, new Sym()];
+
+function join(): string {
+  try {
+    return os.join();
+  } catch (e) {
+    return "caught " + (e instanceof TypeError);
+  }
+}
+
+function tmpl(): string {
+  try {
+    return `${os}`;
+  } catch (e) {
+    return (e as Error).message;
+  }
+}
+
+function plus(): string {
+  try {
+    return "" + ss;
+  } catch (e) {
+    return (e as Error).message;
+  }
+}
+
+function nested(): string {
+  try {
+    return [os, os].join(";");
+  } catch (e) {
+    return (e as Error).message;
+  }
+}
+
+console.log(join(), "|", tmpl(), "|", plus(), "|", nested());
+
+async function a(): Promise<void> {
+  try {
+    await Promise.resolve();
+    console.log(`${ss}`);
+  } catch (e) {
+    console.log("async", (e as Error).message);
+  }
+}
+
+await a();
+const log: string[] = [];
+
+class L {
+  n: number;
+  constructor(n: number) {
+    this.n = n;
+  }
+  [Symbol.toPrimitive](h: string): string {
+    log.push(h + this.n);
+    return String(this.n);
+  }
+}
+
+const ls = [new L(1), new L(2)];
+console.log(`${log.length}${ls}${log.length}${ls[0]}`, log.join());
+console.log([1, 2].map((n) => new L(n)) + "!", log.length);
+
+class R {
+  n: number;
+  constructor(n: number) {
+    this.n = n;
+  }
+  [Symbol.toPrimitive](_h: string): string {
+    rs = [];
+    return "r" + this.n;
+  }
+}
+
+let rs: R[] = [new R(1), new R(2)];
+console.log(rs.join("-"), rs.length);
+rs = [new R(3), new R(4)];
+console.log(`${rs}`, rs.length);
+const f = { xs: [new R(5), new R(6)] };
+console.log(f.xs.join("+"));
+
+class S {
+  n: number;
+  constructor(n: number) {
+    this.n = n;
+  }
+  [Symbol.toPrimitive](_h: string): string {
+    ys.length = 1;
+    return "s" + this.n;
+  }
+}
+
+const ys: S[] = [new S(1), new S(2), new S(3)];
+console.log(`${ys}`);
+ys.push(new S(5));
+console.log(ys.join("-"));
+
+class Q {
+  n: number;
+  constructor(n: number) {
+    this.n = n;
+  }
+  [Symbol.toPrimitive](_h: string): string {
+    for (let i = 0; i < 50; i++) {
+      ts.push([new Q(7), new Q(8)]);
+    }
+    return "q" + this.n;
+  }
+}
+
+const ts: [Q, Q][] = [
+  [new Q(1), new Q(2)],
+  [new Q(3), new Q(4)],
+];
+console.log(`${ts}`, ts.length);

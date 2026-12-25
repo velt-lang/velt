@@ -1,0 +1,84 @@
+// A function value cast to a function type written without `throws`: what it throws is caught
+// where the cast function is called, as for a variable of that type (#5684).
+interface Ctx {
+  signal?: string;
+}
+
+type Step = (n: number) => number;
+
+const src: any = {
+  load(x: any): number {
+    if (x === "bad") {
+      throw new RangeError("load " + x);
+    }
+    return 1;
+  },
+};
+
+// Passed on by a generic function.
+function start<T>(f: (arg: unknown, ctx: Ctx) => Promise<T>, key: unknown): Promise<T> {
+  return f(key, {});
+}
+
+function useData<T>(fetcher: (arg: any, ctx: Ctx) => Promise<T>, key: unknown): Promise<T> {
+  return start(fetcher as (arg: unknown, ctx: Ctx) => Promise<T>, key);
+}
+
+function load(arg: any, ctx: Ctx): Promise<number> {
+  return Promise.resolve(src.load(arg) as number);
+}
+
+// Called where it is cast, kept in a variable, a field and an array, returned.
+function half(n: any): number {
+  if (n % 2 !== 0) {
+    throw new RangeError("odd " + n);
+  }
+  return src.load(n) + n / 2;
+}
+
+function pick(): Step {
+  return half as (n: number) => number;
+}
+
+class Holder {
+  step: Step;
+  constructor(s: (n: any) => number) {
+    this.step = s as Step;
+  }
+}
+
+function attempt(name: string, f: () => number): void {
+  try {
+    console.log(name, f());
+  } catch (e) {
+    console.log(name, "caught", (e as Error).message);
+  }
+}
+
+async function main(): Promise<void> {
+  for (const key of ["x", "bad"]) {
+    try {
+      console.log(await useData(load, key));
+    } catch (e) {
+      console.log("caught", (e as Error).message);
+    }
+  }
+  const kept = half as (n: number) => number;
+  const holder = new Holder(half);
+  const steps = [half as Step, ((n: any) => half(n + 1)) as Step];
+  for (const n of [4, 5]) {
+    attempt("called", () => (half as (n: number) => number)(n));
+    attempt("variable", () => kept(n));
+    attempt("returned", () => pick()(n));
+    attempt("field", () => holder.step(n));
+    attempt("first", () => steps[0](n));
+    attempt("second", () => steps[1](n));
+    try {
+      console.log("here", kept(n), (half as Step)(n));
+    } catch (e) {
+      console.log("here caught", (e as Error).message);
+    }
+  }
+}
+
+main();

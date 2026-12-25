@@ -1,0 +1,22 @@
+// `===` of an `any` and an enum member, a literal type or a bigint: equal to the string or number it is.
+
+enum Kind { Text = "text", Div = "div" }
+enum Num { A, B = 7 }
+enum Mixed { X = "x", Y = "y" }
+type Tag = "text" | "div";
+type Flag = true;
+function txt(v: any, s: string, t: Tag, n: number): string {
+  return [v === s, s === v, v === t, t === v, v === "text", v === n, n === v, v === Kind.Text, Kind.Text === v, v === Num.B, v === Mixed.X, v === Mixed.Y, v === true, v === (7 as 7)].map((b) => (b ? "1" : "0")).join("");
+}
+function main() {
+  const tag: Tag = "text";
+  const flag: Flag = true;
+  const opt: string | undefined = ["text"][0];
+  const un: string | number | boolean = ["text", 7][1];
+  const vals: any[] = [Kind.Text, Kind.Div, Num.A, Num.B, Mixed.X, Mixed.Y, tag, flag, "text", 7, 3, "x", opt, un, BigInt(7), true];
+  for (const v of vals) console.log(txt(v, "te" + "xt", "text", 7));
+  const u: unknown = Kind.Div;
+  console.log(u === "div", "div" === u, u === Kind.Div, u !== Kind.Text);
+  const big: any = BigInt(7);
+  console.log(big === BigInt(7), big === 7, big === BigInt(7));
+}

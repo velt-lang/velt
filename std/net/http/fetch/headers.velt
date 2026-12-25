@@ -38,7 +38,10 @@ import {
  * `Headers`, an object literal (`{ "content-type": "text/plain" }`), or name-value pairs
  * (`[["accept", "text/html"], ["accept", "application/json"]]`, repeats kept).
  */
-export type HeadersInit = Headers | Record<string, string> | [string, string][];
+export type HeadersInit =
+  | Headers
+  | Record<string, string>
+  | (readonly (readonly [string, string])[]);
 
 export class Headers {
   // `[name, value, …]`: lowercase names, trimmed values; with `one`, the entries after the

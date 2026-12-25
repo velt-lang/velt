@@ -1,0 +1,145 @@
+// check: no leaks
+// A type argument whose fields are narrower than an object-type bound's, and a union whose members
+// all have them, as TypeScript takes them (#5846).
+// Node twin: bound_narrower_fields.mjs.
+type Action = { type: "add"; text: string } | { type: "undo" };
+
+function kind<A extends { type: string }>(a: A): string {
+  return a.type;
+}
+
+const undo: Action = { type: "undo" };
+const some: Action[] = [undo, { type: "add", text: "long enough to be allocated" }];
+console.log(kind(undo), some.map((a) => kind(a)));
+
+interface User {
+  id: number;
+  name: string;
+}
+
+function key<T extends { id: number | string }>(t: T): string {
+  return `${t.id}`;
+}
+
+class Account {
+  id = 5;
+  owner = "o";
+}
+
+const user: User = { id: 1, name: "a" };
+console.log(key(user), key({ id: "text" }), key(new Account()));
+
+// Fields that may be null or missing, literal numbers, `unknown` and a subclass.
+function either<T extends { v: string | number | null; w?: string | number }>(t: T): string {
+  return `${t.v}/${t.w}`;
+}
+
+const text: { v: string } = { v: "some text" };
+const both: { v: number | null; w: string } = { v: null, w: "w" };
+const maybe: { v: 1 | 2; w?: number } = { v: 2 };
+console.log(either(text), either(both), either(maybe));
+
+class Animal {
+  constructor(public name: string) {}
+  hi(): string {
+    return "hi " + this.name;
+  }
+}
+
+class Dog extends Animal {
+  override hi(): string {
+    return super.hi() + ", woof";
+  }
+}
+
+function greet<T extends { pet: Animal }>(t: T): string {
+  return t.pet.hi();
+}
+
+function held<T extends { data: unknown; more?: unknown }>(t: T): string {
+  return `${typeof t.data} ${typeof t.more}`;
+}
+
+const home: { pet: Dog; rooms: number } = { pet: new Dog("rex"), rooms: 2 };
+const nested: { data: { x: number } } = { data: { x: 1 } };
+console.log(greet(home), held(nested), held({ data: "s" }));
+
+// Generic classes and callbacks over a union: a store and an event bus.
+type Event =
+  | { type: "click"; x: number; at: Date }
+  | { type: "key"; code: string; at: Date }
+  | { type: "none"; at: Date };
+
+class Bus<E extends { type: string; at: Date }> {
+  private handlers: Map<string, ((e: E) => void)[]> = new Map<string, ((e: E) => void)[]>();
+  on(type: string, h: (e: E) => void): void {
+    const list = this.handlers.get(type) ?? [];
+    list.push(h);
+    this.handlers.set(type, list);
+  }
+  emit(e: E): number {
+    for (const h of this.handlers.get(e.type) ?? []) {
+      h(e);
+    }
+    return e.at.getTime();
+  }
+}
+
+const bus = new Bus<Event>();
+bus.on("click", (e) => {
+  if (e.type === "click") {
+    console.log("x", e.x);
+  }
+});
+bus.on("key", (e) => console.log(e.type));
+console.log(
+  bus.emit({ type: "click", x: 3, at: new Date(5) }),
+  bus.emit({ type: "key", code: "a code to allocate", at: new Date(6) }),
+  bus.emit({ type: "none", at: new Date(7) }),
+);
+
+type Act = { type: "inc"; by: number } | { type: "reset" };
+
+function createStore<S, A extends { type: string }>(reduce: (s: S, a: A) => S, init: S) {
+  let state = init;
+  const log: string[] = [];
+  return {
+    dispatch(a: A): void {
+      log.push(a.type);
+      state = reduce(state, a);
+    },
+    get: (): S => state,
+    log,
+  };
+}
+
+const store = createStore((s: number, a: Act) => (a.type === "inc" ? s + a.by : 0), 1);
+store.dispatch({ type: "inc", by: 4 });
+console.log(store.get());
+store.dispatch({ type: "reset" });
+console.log(store.get(), store.log);
+
+// A member that every part of a union bound has.
+type Add = { type: "add"; text: string; n: number };
+type Undo = { type: "undo"; n: number };
+
+function step<A extends (Add | Undo)>(a: A, log: string[]): A {
+  log.push(a.type + a.n);
+  if (a.type === "add") {
+    log.push("is add");
+  }
+  switch (a.type) {
+    case "undo":
+      log.push("undone");
+      break;
+    default:
+      log.push("other");
+  }
+  return a;
+}
+
+const steps: string[] = [];
+const add: Add = { type: "add", text: "some long text value", n: 2 };
+const added = step(add, steps);
+step<Add | Undo>({ type: "undo", n: 5 }, steps);
+console.log(added.text, steps);

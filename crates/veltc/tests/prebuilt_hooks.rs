@@ -487,6 +487,12 @@ const ALONE: &[(&str, &str, &str)] = &[
         "false true\n",
     ),
     (
+        "lang_hooks_cycles",
+        "for (let i = 0; i < 5000; i++) {\n    const a = new Ring();\n    a.next = new Ring();\n    \
+         a.next.next = a;\n  }\n  console.log(\"rings\");",
+        "rings\n",
+    ),
+    (
         "lang_hooks_weak",
         "const k = { a: 1 };\n  const w = new WeakMap<object, number>();\n  w.set(k, 7);\n  \
          console.log(w.get(k));",
@@ -504,7 +510,8 @@ const ALONE: &[(&str, &str, &str)] = &[
     ),
     (
         "lang_string_join",
-        "console.log([text, text].join(\"-\"));",
+        // Kept in a variable: a literal joined in place needs no `join`.
+        "const both = [text, text];\n  console.log(both.join(\"-\"));",
         "été-été\n",
     ),
     (
@@ -544,10 +551,12 @@ fn a_program_reaching_one_module_links_its_object() {
         let import = match *module {
             "lang_hooks_process_argv" => "import { args } from \"velt/process\";\n",
             "lang_hooks_module_blocks" => "let count = Number(\"3\");\n",
+            "lang_hooks_cycles" => "class Ring {\n  next: Ring | null = null;\n}\n",
             _ => "",
         };
         let src = format!(
-            "{import}function word(): string {{\n  return [\"é\", \"t\", \"é\"].join(\"\");\n}}\n\
+            "{import}function word(): string {{\n  const parts = [\"é\", \"t\", \"é\"];\n  \
+             return parts.join(\"\");\n}}\n\
              function main() {{\n  const text = word();\n  {body}\n}}\n"
         );
         let both = *module == "lang_hooks_mutex_slow";

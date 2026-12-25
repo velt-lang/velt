@@ -1,0 +1,94 @@
+// An `any` converted to a union with a struct (#5687): the struct member is told from the others,
+// so a function that can throw, held as `any` and read back with its own type, can be called.
+// Node twin: any_struct_union.mjs.
+struct Node {
+  id: i64;
+}
+
+struct Mark {
+  id: i64;
+  name: string;
+}
+
+type Element = Node | string;
+type Either = Node | Mark | null;
+
+interface Shape {
+  area(): number;
+}
+
+class Square implements Shape {
+  side = 2;
+  area(): number {
+    return this.side * this.side;
+  }
+}
+
+function fails(n: i64): Element {
+  if (n > 5) {
+    throw new Error("too many");
+  }
+  return n > 2 ? "text" : { id: n };
+}
+
+type Slots = { head: () => Element };
+
+function show(slots: any): void {
+  const e = (slots as Slots).head();
+  console.log(typeof e, typeof e === "string" ? e : e.id);
+}
+
+show({ head: () => fails(1) });
+show({ head: () => fails(3) });
+try {
+  show({ head: () => fails(9) });
+} catch (e) {
+  console.log((e as Error).message);
+}
+const list: any = [() => fails(2), () => fails(4)];
+for (const f of list as (() => Element)[]) {
+  const e = f();
+  console.log(typeof e === "string" ? e : e.id);
+}
+
+function either(k: number): Either {
+  if (k > 9) {
+    throw new Error("k");
+  }
+  return k === 0 ? null : k === 1 ? ({ id: 1 } as Node) : ({ id: 2, name: "m" } as Mark);
+}
+
+const held: any = (k: number) => either(k);
+const back = held as (k: number) => Either;
+for (const k of [0, 1, 2]) {
+  const v = back(k);
+  console.log(v === null ? "null" : v.id);
+}
+
+// The value itself, and a struct beside an interface, a class, an array and numbers.
+const values: any[] = [{ id: 7 } as Node, "s", new Square(), 4, [1, 2]];
+for (const v of values) {
+  const x = v as (Node | string | number | number[] | Square);
+  if (typeof x === "string") {
+    console.log("string", x);
+  } else if (typeof x === "number") {
+    console.log("number", x);
+  } else if (Array.isArray(x)) {
+    console.log("array", x.length);
+  } else if (x instanceof Square) {
+    console.log("square", x.area());
+  } else {
+    console.log("node", x.id);
+  }
+}
+const mark: any = { id: 3, name: "long enough to be allocated" } as Mark;
+const again = mark as (Mark | string);
+console.log(typeof again === "string" ? again : again.name, mark.id);
+for (const v of [mark, { id: 5 } as Node, new Square(), null] as any[]) {
+  const x = v as (Node | Mark | Shape | null);
+  console.log(x === null ? "null" : typeof x);
+}
+type Held = { v: Node | string; w?: Mark | null };
+const rec: any = { v: { id: 9 } as Node, w: { id: 1, name: "q" } as Mark };
+const h = rec as Held;
+console.log(typeof h.v === "string" ? h.v : h.v.id, h.w?.name);

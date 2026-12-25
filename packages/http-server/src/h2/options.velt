@@ -2,6 +2,7 @@
 // defaults.
 
 import { WebSocketKeepAlive } from "velt/net/websocket";
+import { WRITE_MS } from "../unsent";
 
 /// An HTTP/2 connection's limits.
 export type H2Options = {
@@ -22,6 +23,9 @@ export type H2Options = {
   /// Milliseconds a request's body may take to arrive, from its head (300000, as HTTP/1.1's
   /// `requestTimeout`): a handler reading it after that gets `IoError` `ETIMEDOUT` (408).
   requestTimeout: i64;
+  /// Milliseconds a client may take nothing of what is to be sent, on the connection or on a stream
+  /// whose window it keeps closed (60000; 0: no limit, `writeTimeout`).
+  writeTimeout: number;
   /// What watches the server's WebSockets (`webSocketIdleTimeout`), if anything does.
   webSockets?: WebSocketKeepAlive | null;
 };
@@ -41,5 +45,6 @@ export function h2Options(
     maxBodySize: maxBodySize,
     idleTimeout: idleTimeout,
     requestTimeout: requestTimeout,
+    writeTimeout: WRITE_MS,
   };
 }

@@ -1,0 +1,92 @@
+// What refuses a write to a proxy (#5474): a trap whose answer is falsy, `undefined` where it reaches
+// its end included, for a key that is a string or a symbol only when the program runs. The caller's
+// `catch` takes the `TypeError`, as in Node.
+type R = Record<string, number>;
+
+function attempt(name: string, f: () => void): void {
+  try {
+    f();
+    console.log(name, "done");
+  } catch (e) {
+    console.log(name, String(e));
+  }
+}
+
+function put(x: any, k: string | symbol): void {
+  x[k] = 1;
+}
+
+function write(x: R, v: number): void {
+  x.a = v;
+}
+
+function trap(t: any, k: any, v: any): any {
+  return undefined;
+}
+
+function main(): void {
+  const no: any = new Proxy(
+    { n: 1 },
+    {
+      set(t: any, k: string | symbol, v: any): boolean {
+        return false;
+      },
+    },
+  );
+
+  attempt("string key", () => put(no, "n"));
+  attempt("symbol key", () => put(no, Symbol("q")));
+  const plain: any = { n: 0 };
+  put(plain, "n");
+  console.log(plain);
+
+  const silent =
+    new Proxy({ a: 1 } as R, {
+      set(t: any, k: any, v: any): any {
+        t[k] = v;
+      },
+    }) as R;
+  attempt("no return", () => write(silent, 2));
+  const some =
+    new Proxy({ a: 1 } as R, {
+      set(t: any, k: any, v: any): any {
+        if (v > 1) {
+          return true;
+        }
+      },
+    }) as R;
+  attempt("some return true", () => write(some, 2));
+  attempt("some return nothing", () => write(some, 0));
+  const arrow = new Proxy({ a: 1 } as R, { set: (t: any, k: any, v: any): any => v }) as R;
+  attempt("truthy number", () => write(arrow, 3));
+  attempt("zero", () => write(arrow, 0));
+
+  const named = new Proxy({ a: 1 } as R, { set: trap }) as R;
+  attempt("named trap", () => write(named, 3));
+  const thrown =
+    new Proxy({ a: 1 } as R, {
+      set(t: any, k: any, v: any): boolean {
+        throw new RangeError("no " + k);
+      },
+    }) as R;
+  attempt("throws", () => write(thrown, 3));
+
+  const gone =
+    new Proxy({ a: 1 } as R, {
+      deleteProperty(t: any, k: any): any {
+        delete t[k];
+      },
+    }) as R;
+  attempt("delete", () => {
+    delete gone.a;
+  });
+  const has =
+    new Proxy({ a: 1 } as R, {
+      has(t: any, k: any): any {
+        return k === "x" ? "yes" : "";
+      },
+    }) as R;
+  console.log("x" in has, "a" in has);
+}
+
+main();

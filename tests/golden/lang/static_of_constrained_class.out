@@ -1,0 +1,7 @@
+[ 1.5 ] [ 'a' ] 0 [ 'm' ]
+1 [ 's' ] v 7
+2 { id: 1, n: 'x' } 1 s
+s
+0 [ 'a', 'b' ]
+RangeError: too big: 2
+[ 5 ]

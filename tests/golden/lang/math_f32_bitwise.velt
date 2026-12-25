@@ -1,0 +1,77 @@
+// The bitwise operators take an `f32` as they take a `number` (#3375): JavaScript's ToInt32 of its
+// exact value, so that `Math.floor(x) | 0` works whether `x` is an `f32` or a `number`. NaN and the
+// infinities give 0. The expected output is math_f32_bitwise.mjs's under Node.
+
+function each(x: f32, i: i32, n: number): void {
+  console.log(x | 0, ~~x, ~x, x >>> 0, x >> 1, x << 2, x & 255, x ^ 3, 7 & x, 1 << (x & 7));
+  console.log(
+    Math.floor(x) | 0,
+    Math.round(x) & 255,
+    ~~Math.abs(x),
+    Math.floor(x) >> 1,
+    Math.trunc(x) >>> 24,
+  );
+  console.log(
+    Math.max(0, Math.min(255, x)) | 0,
+    (x * 255) | 0,
+    (x + x) | 0,
+    x | x,
+    x | i,
+    i & x,
+    x | n,
+    n ^ x,
+  );
+  // Every bit of the literal: it isn't rounded to an `f32`.
+  console.log(
+    x | 16777217,
+    x & (16777216 + 1),
+    33554433 ^ x,
+    x & 0xffffffff,
+    (Math.sqrt(x) * 16777216) & 16777215,
+  );
+}
+
+function assigned(f: f32): void {
+  let whole = Math.floor(f);
+  whole |= 0;
+  let masked = Math.abs(f);
+  masked &= 6;
+  let shifted: f32 = f;
+  shifted <<= 3;
+  let unsigned: f32 = f;
+  unsigned >>>= 0;
+  let odd: f32 = 0;
+  odd |= 16777217;
+  const xs: f32[] = [f, 2.5];
+  let at = 0;
+  xs[at++] ^= 5;
+  xs[1] >>= 1;
+  let sum = 0;
+  sum |= f;
+  console.log(whole, masked, shifted, unsigned, odd, xs, at, sum);
+}
+
+for (const x of [
+  7.6,
+  -7.6,
+  0,
+  -0.0,
+  0.99,
+  2147483648,
+  -2147483904,
+  4294967296,
+  3e9,
+  1e20,
+  -1e38,
+  NaN,
+  Infinity,
+  -Infinity,
+]) {
+  each(x as f32, 9, 21.7);
+}
+for (const x of [7.6, -7.6, 300.5, 3e9, NaN]) {
+  assigned(x as f32);
+}
+const pixel: f32[] = [0.2, 0.5, 1.7];
+const [r, g, b] = pixel.map((v) => Math.min(255, Math.round(v * 255)) | 0);
+console.log(((r << 16) | (g << 8) | b).toString(16), pixel[(pixel[2] | 0)]);

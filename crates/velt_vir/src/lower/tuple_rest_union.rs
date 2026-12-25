@@ -79,8 +79,8 @@ impl FnLower<'_, '_> {
             super::ice("a union tuple's place that is no field")
         };
         let index = *index;
-        // A store's own target (`assign_expr` sets it): nothing to test there.
-        self.unset_exempt.take_if(|s| *s == e.span);
+        // A store's own target (`assign_expr` sets it): nothing to test or read there.
+        let store = self.unset_exempt.take_if(|s| *s == e.span).is_some();
         let bty = (self.tuple_rest_union(base)).unwrap_or_else(|| super::ice("no union of tuples"));
         // Written in place, as a plain tuple's field place notes it (boxing/tuples.rs): each
         // member's tuple type is boxed, so a union made of a caller's tuple holds that tuple,
@@ -90,14 +90,22 @@ impl FnLower<'_, '_> {
         }
         let bp = self.place_expr_with(base, pre);
         let barrier = !self.captured_root(base);
-        self.union_field_place(&bp, bty, index, barrier)
+        self.union_field_target(&bp, bty, index, barrier, store)
     }
 
     /// The place of field `index` of the member union `bty` at `bp` holds, and its type: the
     /// target of a pointer each member's arm sets to its own field. With `barrier` (a place
     /// formed as a store's target, or on the way to one), each arm writes back what a tuple view
     /// or lock of its member needs, as `place_expr_with` does for one tuple.
-    fn union_field_place(&mut self, bp: &Place, bty: TyId, index: u32, barrier: bool) -> Place {
+    /// `store`: the place is the one stored to ([`Self::field_target`]).
+    fn union_field_target(
+        &mut self,
+        bp: &Place,
+        bty: TyId,
+        index: u32,
+        barrier: bool,
+        store: bool,
+    ) -> Place {
         let (_, vt) = self.union_element_ty(bty, index);
         let at = Place::local(self.temp(Ty::Ptr));
         // Assigned on every path: the switch over the members has a default edge.
@@ -105,10 +113,7 @@ impl FnLower<'_, '_> {
         self.assign(at.clone(), Rvalue::Use(null));
         self.for_each_variant_total(bp, bty, |lw, _, parts| {
             if let [(pp, pt)] = parts.as_slice() {
-                if barrier {
-                    lw.field_target_barrier(pp, *pt, index);
-                }
-                let fp = lw.field_place(pp, *pt, index);
+                let fp = lw.field_target(pp, *pt, index, barrier, store);
                 let a = lw.addr(fp);
                 lw.assign(at.clone(), Rvalue::Use(a));
             }

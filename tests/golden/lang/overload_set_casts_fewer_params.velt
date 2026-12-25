@@ -1,0 +1,51 @@
+// A function of fewer parameters than a signature is a value of the overloaded type, called with
+// the ones it takes; a member of function type in a result written `T & { ... }` converts too.
+interface Two {
+  (x: number, y: string): number;
+  (x: string, y: string): string;
+  (x: boolean): boolean;
+}
+
+const two = ((x: any): any => x) as Two;
+console.log(two(1, "a"), two("b", "c"), two(true));
+
+interface Swap {
+  (x: boolean): boolean;
+  (x: string, y: string): string;
+}
+
+const swap = two as Swap;
+console.log(swap("d", "e"), swap(false));
+type Signal<T> = T & { $set: (newValue: T) => void };
+
+function signal<T extends object>(t: T): Signal<T>;
+function signal(t: any): any {
+  return {
+    a: t.a,
+    $set(n: any) {
+      console.log("got", n.a);
+    },
+  };
+}
+
+const o = signal({ a: 1 });
+console.log(o.a);
+o.$set({ a: 5 });
+
+interface F {
+  <T extends object>(t: T): Signal<T>;
+}
+
+function signal4(t: any): any {
+  return {
+    a: t.a,
+    $set: (n: any) => {
+      console.log("got", n.a);
+    },
+  };
+}
+
+const g4 = signal4 as F;
+const o4 = g4({ a: 1 });
+console.log(o4.a);
+o4.$set({ a: 5 });

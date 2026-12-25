@@ -1,0 +1,35 @@
+// Slots set by name on an `Object.create(null)` object reach a parameter whose type lists only
+// some of them, also inside a context object that is destructured (#5360): the others are read
+// back and called through `any`. Its Node twin is the `.mjs`.
+
+type Slots = { default?: () => number[] };
+type Context = { slots: Slots; n: number };
+
+function makeSlots(names: string[]): any {
+  const slots: any = Object.create(null);
+  for (const name of names) {
+    const n = name.length;
+    slots[name] = () => [n];
+  }
+  return slots;
+}
+
+function read(s: Slots): string {
+  const a: any = s;
+  return `${a.head?.()} ${s.default?.()} ${a.foot?.()}`;
+}
+
+function setup(ctx: Context): any {
+  const { slots } = ctx;
+  return slots;
+}
+
+console.log(read(makeSlots([])));
+console.log(read(makeSlots(["default"])));
+console.log(read(makeSlots(["default", "head"])));
+console.log(read(makeSlots(["head", "default", "foot"])));
+
+const made: any = setup({ slots: makeSlots(["head", "default"]), n: 1 } as any);
+console.log(made.head?.(), made.default?.(), made.foot?.());
+const plain: any = setup({ slots: { default: () => [1], foot: () => [3] }, n: 2 } as any);
+console.log(plain.foot?.(), plain.default?.(), "foot" in plain, "head" in plain);

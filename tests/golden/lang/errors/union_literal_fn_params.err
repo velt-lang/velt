@@ -1,0 +1,2 @@
+union_literal_fn_params.velt:7:7: error: type annotations needed for parameter `v`
+union_literal_fn_params.velt:13:7: error: type annotations needed for parameter `v`

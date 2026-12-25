@@ -6,6 +6,9 @@
 // `velt_simd_f32x8_*` functions below have no runtime implementation, the compiler emits them
 // inline (rt_abi.md "SIMD"); they take the vector by address.
 
+import { inline } from "velt/lang/intrinsics";
+import "velt/simd/math";
+
 declare function velt_simd_f32x8_splat(x: f32): f32x8;
 declare function velt_simd_f32x8_load(from: f32[], at: u64): f32x8;
 declare function velt_simd_f32x8_store(v: f32x8, to: f32[], at: u64);
@@ -168,5 +171,77 @@ export struct f32x8 {
       velt_simd_f32x4_lane(s, 1) +
       velt_simd_f32x4_lane(s, 2) +
       velt_simd_f32x4_lane(s, 3);
+  }
+}
+
+// `Math`'s functions (velt/simd/math, which has those of `f32x4`). They are here and not there
+// because a module that adds to a struct of another can't be loaded in the middle of a check
+// (velt_loader std_index): a program with TLS would be checked twice.
+
+extend f32x8 {
+  /** `e` to the power of each lane: `Math.exp(x)` lane by lane, the same bits. */
+  @inline("always")
+  exp(): f32x8 {
+    return f32x8.join(this.low().exp(), this.high().exp());
+  }
+
+  /** `e` to the power of each lane, minus 1: `Math.expm1(x)` lane by lane, the same bits. */
+  @inline("always")
+  expm1(): f32x8 {
+    return f32x8.join(this.low().expm1(), this.high().expm1());
+  }
+
+  /** The natural logarithm of each lane: `Math.log(x)` lane by lane, the same bits. */
+  @inline("always")
+  log(): f32x8 {
+    return f32x8.join(this.low().log(), this.high().log());
+  }
+
+  /** The base 2 logarithm of each lane: `Math.log2(x)` lane by lane, the same bits. */
+  @inline("always")
+  log2(): f32x8 {
+    return f32x8.join(this.low().log2(), this.high().log2());
+  }
+
+  /** The base 10 logarithm of each lane: `Math.log10(x)` lane by lane, the same bits. */
+  @inline("always")
+  log10(): f32x8 {
+    return f32x8.join(this.low().log10(), this.high().log10());
+  }
+
+  /** The sine of each lane, in radians: `Math.sin(x)` lane by lane, the same bits. */
+  @inline("always")
+  sin(): f32x8 {
+    return f32x8.join(this.low().sin(), this.high().sin());
+  }
+
+  /** The cosine of each lane, in radians: `Math.cos(x)` lane by lane, the same bits. */
+  @inline("always")
+  cos(): f32x8 {
+    return f32x8.join(this.low().cos(), this.high().cos());
+  }
+
+  /** The tangent of each lane, in radians: `Math.tan(x)` lane by lane, the same bits. */
+  @inline("always")
+  tan(): f32x8 {
+    return f32x8.join(this.low().tan(), this.high().tan());
+  }
+
+  /** The hyperbolic sine of each lane: `Math.sinh(x)` lane by lane, the same bits. */
+  @inline("always")
+  sinh(): f32x8 {
+    return f32x8.join(this.low().sinh(), this.high().sinh());
+  }
+
+  /** The hyperbolic cosine of each lane: `Math.cosh(x)` lane by lane, the same bits. */
+  @inline("always")
+  cosh(): f32x8 {
+    return f32x8.join(this.low().cosh(), this.high().cosh());
+  }
+
+  /** The hyperbolic tangent of each lane: `Math.tanh(x)` lane by lane, the same bits. */
+  @inline("always")
+  tanh(): f32x8 {
+    return f32x8.join(this.low().tanh(), this.high().tanh());
   }
 }

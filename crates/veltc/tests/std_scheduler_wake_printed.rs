@@ -1,6 +1,8 @@
 //! What a poll printed before it woke a task comes out before what the woken task prints, when a
 //! rescue moves that task to another worker while the poll still runs (#4184; a wake on a shared
-//! worker publishes first, std/lang/hooks/sched_wake.velt `schedule`).
+//! worker publishes first, std/lang/hooks/sched_wake.velt `schedule`). And what it printed before a
+//! promise it handed over settled comes out before what the other task prints once it finds the
+//! promise settled, without a wake (#5575; std/lang/hooks/sched_node_transfer.velt).
 
 use sched_workers_support::{build_and_run_with, has_threads};
 
@@ -95,6 +97,63 @@ fn runs_in_order(program: &str, wakes: usize, threads: &str) {
     }
 }
 
+/// The promise handed over is an async call's.
+#[test]
+fn a_line_printed_before_a_handed_promise_settles_comes_first() {
+    settles_in_order("const p = prints();", 8);
+}
+
+/// It is rejected.
+#[test]
+fn a_line_printed_before_a_handed_promise_rejects_comes_first() {
+    settles_in_order("const p = throwsUp();", 8);
+}
+
+/// Its resolver settles it, in the poll that printed.
+#[test]
+fn a_line_printed_before_a_handed_promise_is_resolved_comes_first() {
+    let src = SETTLED
+        .replace("$STATE", "const RESOLVE: (() => void)[] = [];")
+        .replace("$FIRST", "console.log(\"main line\");\n  RESOLVE[0]();");
+    let make = "const { promise: p, resolve } = Promise.withResolvers<number>();\n  \
+                RESOLVE.push(() => resolve(1));";
+    settled_in_order(&src, make, 8);
+}
+
+/// It is made of others (`then`, `Promise.all`).
+#[test]
+fn a_line_printed_before_a_handed_derived_promise_settles_comes_first() {
+    settles_in_order("const p = prints().then((x) => x + 1);", 12);
+    settles_in_order(
+        "const p = Promise.all([prints(), Promise.resolve(2)]).then((x) => x[0]);",
+        16,
+    );
+}
+
+/// [`settled_in_order`] with nothing but the promise added to [`SETTLED`].
+fn settles_in_order(make: &str, hops: usize) {
+    let src = SETTLED.replace("$STATE", "").replace("$FIRST", "");
+    settled_in_order(&src, make, hops);
+}
+
+/// Runs `program` with the promise `make` declares as `p`, settled within `hops` microtasks, on
+/// four workers: `main`'s line comes before the claimer's.
+fn settled_in_order(program: &str, make: &str, hops: usize) {
+    if !has_threads() {
+        return;
+    }
+    let dir = test_dir::TestDir::new();
+    let src = format!("{program}{UNTIL}")
+        .replace("$MAKE", make)
+        .replace("$HOPS", &hops.to_string());
+    for run in 0..RUNS {
+        let env = [("VELT_DEBUG_ALLOC", "1")];
+        let got = build_and_run_with(dir.path(), "settled", &src, "4", &env);
+        let want = (0, "main line\nclaimed\nmain done\n".to_string());
+        assert_eq!(got, want, "run {run}: {make}");
+    }
+}
+
 /// The programs' spins: bounded, so a rescue that moves nothing fails the test with a line saying
 /// what it waited for, where it would hang.
 const UNTIL: &str = r#"
@@ -107,6 +166,55 @@ function until(what: string, ready: () => bool): void {
       process.exit(1);
     }
   }
+}
+"#;
+
+/// `main` prints and its promise settles in one poll, which goes on until the claimer, on another
+/// worker, found the promise settled and printed.
+const SETTLED: &str = r#"const DONE = new Atomic<i64>(0);
+const CLAIMED = new Atomic<i64>(0);
+$STATE
+
+async function prints(): Promise<number> {
+  await Promise.resolve(0);
+  console.log("main line");
+  return 1;
+}
+
+async function throwsUp(): Promise<number> {
+  await Promise.resolve(0);
+  console.log("main line");
+  throw new Error("thrown");
+}
+
+async function holds(): Promise<void> {
+  $FIRST
+  for (let i = 0; i < $HOPS; i++) {
+    await Promise.resolve(0);
+  }
+  DONE.store(1);
+  // Still in the poll that printed.
+  until("the claimer on another worker", () => CLAIMED.load() !== 0);
+}
+
+async function claimer(q: Promise<number>): Promise<void> {
+  // Awaited once settled only: no wake.
+  until("the settlement", () => DONE.load() !== 0);
+  try {
+    await q;
+  } catch (e) {}
+  console.log("claimed");
+  // A poll later, so that line is published (its poll's end) when `main` reads this.
+  await yieldNow();
+  CLAIMED.store(1);
+}
+
+async function main() {
+  $MAKE
+  const a = spawn(claimer(p));
+  await holds();
+  await a;
+  console.log("main done");
 }
 "#;
 

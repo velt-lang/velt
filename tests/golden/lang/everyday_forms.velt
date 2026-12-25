@@ -1,0 +1,72 @@
+// check: no leaks
+// Forms ordinary TypeScript writes (#6080): `+s`, a timer cleared before it is set, `Array(n)`.
+const m = "2024-01-02".match(/(\d+)-(\d+)-(\d+)/);
+if (m) {
+  const [, y, mo, d] = m;
+  console.log(+y + 1, +mo * 2, -+d);
+}
+const some: string | null = "a1".slice(1);
+const mixed: (string | number | boolean)[] = ["7", 2, true, " 5 ", "x", ""];
+console.log(+some, mixed.map((v) => +v), +"0x1f", +false, +"1e3");
+const at = new Date(5);
+console.log(+at, +at - +new Date(2), +new Date(1) + 1);
+let calls = 0;
+const next = () => "" + ++calls;
+console.log(+next(), calls);
+const sorted = ["10", "9", "1"].sort((a, b) => +a - +b);
+console.log(sorted, sorted.reduce((s, x) => s + +x, 0));
+const literal: "1" | "2" = calls ? "1" : "2";
+console.log(+literal);
+
+let timer: ReturnType<typeof setTimeout> | undefined;
+const later = (text: string) => {
+  clearTimeout(timer);
+  timer = setTimeout(() => console.log(text), 1);
+};
+later("first");
+later("second");
+let tick: ReturnType<typeof setInterval> | undefined;
+clearInterval(tick);
+
+console.log(
+  [...Array(3).keys()],
+  [...new Array(2).keys()],
+  Array(3).fill(0),
+  Array<string>(2).fill("a"),
+);
+const size = 4;
+console.log(
+  [...Array(size)].map((_, i) => i * i),
+  [...new Array(size - 1)].map((_) => "x").join(""),
+);
+for (const i of Array(2).keys()) {
+  console.log(i);
+}
+const grid = [...Array(2)].map(() => Array(3).fill("."));
+grid[1][2] = "#";
+console.log(grid.map((r) => r.join("")).join("\n"));
+console.log(Array.of(7), Array.of("a", "b").length, Array(+next()).fill(1), calls);
+
+// The iterators of an array's indices and elements.
+const letters = ["a" + size, "b", "c"];
+for (const i of letters.keys()) {
+  if (i === 0) {
+    letters.push("d");
+  }
+  console.log(i, letters[i], i / 2);
+}
+const keys = letters.keys();
+console.log(keys.next(), [...keys], keys.next(), Array.from(letters.values()), [...[].keys()]);
+const readonly: readonly string[] = letters;
+console.log([...readonly.keys()].map((i) => i + 1), readonly.values().next().value);
+{
+  // Names of the program's own are not what these forms use.
+  const Number = (x: unknown): string => typeof x;
+  const text = "4" + size;
+  console.log(+text + 1, Number(text));
+}
+const counted = (Array: number) => [...new globalThis.Array(Array).keys()].length;
+console.log(counted(2));
+const own = (Array: (n: number) => { fill(x: number): string; keys(): string }) =>
+  Array(3).fill(1) + Array(2).keys();
+console.log(own((n) => ({ fill: (x) => "f" + n + x, keys: () => "k" + n })));

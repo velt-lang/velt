@@ -23,6 +23,9 @@ pub(crate) struct Generics {
     /// a type argument must be assignable to it (`crate::constraints`). Empty when no parameter
     /// has one.
     pub constraints: Vec<Option<TyId>>,
+    /// Per parameter, whether it is a `const` one (`function f<const T>(x: T)`): up to the last
+    /// that is, so empty when none is.
+    pub consts: Vec<bool>,
 }
 
 impl Generics {
@@ -33,6 +36,15 @@ impl Generics {
     pub fn push(&mut self, name: &str) {
         self.names.push(name.to_string());
         self.bounds.push(vec![]);
+    }
+
+    /// [`Self::push`] of the written parameter `p`.
+    pub fn push_param(&mut self, p: &velt_syntax::ast::GenericParam) {
+        self.push(&p.name.name);
+        if p.constant {
+            self.consts.resize(self.names.len() - 1, false);
+            self.consts.push(true);
+        }
     }
 }
 
@@ -305,6 +317,13 @@ pub(crate) struct FnInfo<'m> {
     /// writes or hands to a function that may change it), which changes the enclosing
     /// variable's object (`ownership::evidence`).
     pub modified_captures: u64,
+    /// The bits of `modified_params` that hold whatever a function value given the parameter
+    /// itself does: what the body or a known callee writes, or gives a function value a part of
+    /// (`ownership::evidence`, `Evidence::written`). What function values write counts on its
+    /// own (`ownership::exclusive::runs_code`).
+    pub written_params: u64,
+    /// As `written_params`, of `modified_captures`.
+    pub written_captures: u64,
     /// Bit `i`: parameter `i` is a function value lent to the body (std's `@lent`): called only
     /// with values the body makes, never with its other arguments or what they hold, and never
     /// kept. The callback rule (`crate::ownership::patch`, `evidence`) passes it by at its

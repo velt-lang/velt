@@ -1,0 +1,23 @@
+// Fields without a type of a union alias that names itself (#1495).
+type J = string | number | null | J[] | { [k: string]: J };
+type T<V> = V | T<V>[];
+
+function parse(): J {
+  return { a: [1, null, "x"] };
+}
+
+function tree(): T<string> {
+  return ["a", ["b"]];
+}
+
+class R {
+  v = parse();
+  t = tree();
+  all = [parse()];
+}
+
+const r = new R();
+console.log(r.v, r.t, r.all);
+r.v = null;
+r.t = "z";
+console.log(r.v, r.t);

@@ -33,11 +33,14 @@ mod coff_run;
 mod fast_ld;
 mod hook_library;
 mod host;
+mod host_libs;
 pub mod kit;
 mod lld;
 mod macos_ld;
+mod macos_sdk;
 mod native;
 mod shared;
+mod startup_order;
 mod system;
 pub mod wasm;
 
@@ -185,6 +188,11 @@ fn link_with_system(req: &LinkRequest, os: TargetOs) -> Result<(), String> {
             if let Some(fast) = &fast {
                 let mut cmd = unix_linker();
                 cmd.args(&fast.args).args(&args);
+                // Kept to the end of the link, as `fast`.
+                let order = startup_order::file(req, os).filter(|_| fast.lld);
+                if let Some(order) = &order {
+                    cmd.args(order.lld_args(true));
+                }
                 if run_linker(cmd).is_ok() {
                     return Ok(());
                 }
@@ -251,6 +259,19 @@ fn link_with_bundled(req: &LinkRequest, b: &bundled::Bundled, os: TargetOs) -> R
         coff_run::run_coff_linker(cmd, args, req.output)?;
     } else {
         cmd.args(args);
+        // Kept to the end of the link, as `order`.
+        let host = match os {
+            TargetOs::MacOs => host_libs::macos_libs(req, &b.kit)?,
+            _ => None,
+        };
+        if let Some(host) = &host {
+            cmd.args(&host.search);
+            cmd.args(host.roots.iter().flat_map(|r| r.args()));
+        }
+        let order = startup_order::file(req, os);
+        if let Some(order) = &order {
+            cmd.args(order.lld_args(false));
+        }
         run_linker(cmd)?;
     }
     if os == TargetOs::Windows {

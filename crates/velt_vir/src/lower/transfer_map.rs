@@ -14,10 +14,12 @@
 //! front (`VELT_EAGER_STD`) the map's module is in the program though nothing demanded it.
 
 use velt_common::std_hooks::hook_index;
+use velt_sema::hir::TyId;
 
 use super::hook_calls::{self as hooks, ty, Construct, HookTy};
 use super::{cint, FnLower};
-use crate::vir::{BinOp, Operand, Place, Rvalue, Ty};
+use crate::tls::TlsCall;
+use crate::vir::{BinOp, BlockId, Operand, Place, Rvalue, Ty};
 
 /// What `xferFind` returns outside a transfer.
 pub(in crate::lower) const NO_TRANSFER: i128 = 1;
@@ -29,7 +31,7 @@ impl FnLower<'_, '_> {
     /// loaded module lacks is an internal error (`std_hook_if_loaded`), not transfers left out.
     pub(in crate::lower) fn has_xfer(&mut self) -> bool {
         let begin = velt_common::std_hook!(xfer_begin);
-        (self.cx.hir.hooks_demanded).contains(hook_index::xfer_begin)
+        (self.cx.hir.hooks_demanded()).contains(hook_index::xfer_begin)
             && self.cx.std_hook_if_loaded(begin).is_some()
     }
 
@@ -54,6 +56,29 @@ impl FnLower<'_, '_> {
         }
     }
 
+    /// `f` transfers a value of type `ty` that the program gives its own `spawn`. The task works on a
+    /// copy of it: what an arrow in it changes of its own object is the copy's
+    /// (glue/closure_left.rs).
+    pub(in crate::lower) fn xfer_given(&mut self, ty: TyId, f: impl FnOnce(&mut Self)) {
+        let ty = self.sub(ty);
+        if self.in_std() || !self.has_xfer() || !self.cx.reaches_fn(ty) {
+            return f(self);
+        }
+        let on = |v| ty::U8::arg(cint(v, Ty::U8));
+        _ = hooks::xfer_spawned(self, Construct::Transfer, on(1)).emit(self);
+        f(self);
+        _ = hooks::xfer_spawned(self, Construct::Transfer, on(0)).emit(self);
+    }
+
+    /// Is a value given to the program's own `spawn` transferred now ([`Self::xfer_given`])? Asked
+    /// in a program that can start a transfer.
+    pub(in crate::lower) fn xfer_is_given(&mut self) -> Operand {
+        let v = hooks::xfer_is_spawned(self, Construct::Transfer)
+            .emit(self)
+            .op();
+        self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, v, cint(0, Ty::U8)))
+    }
+
     /// The end of a transfer: the outermost forgets the copies and releases what it deferred.
     pub(in crate::lower) fn xfer_end(&mut self) {
         if self.has_xfer() {
@@ -69,6 +94,26 @@ impl FnLower<'_, '_> {
             false => cint(0, Ty::U8),
         };
         self.assign(dest, Rvalue::Use(v));
+    }
+
+    /// In a program that installs values on workers, goes on only where a transfer is under way on
+    /// this thread, else to `none`: std's `DEPTH`, read in line. The types of its module variables
+    /// are copied across threads there (module_copy.rs), so every clone of one asks, also where
+    /// nothing else in the program hands such an object to a thread. Elsewhere `xfer_find` asks.
+    pub(in crate::lower) fn xfer_open(&mut self, none: BlockId) {
+        if !self.cx.std_used("isolates") || !self.has_xfer() {
+            return;
+        }
+        let id = crate::tls::stable_id(crate::tls::XFER_DEPTH_SLOT);
+        let depth = TlsCall::Get {
+            id,
+            bits: 32,
+            init: 0,
+        };
+        let depth = self.tls_call(depth, vec![]);
+        let open = Rvalue::Binary(BinOp::Ne, depth, cint(0, Ty::U32));
+        let open = self.rvalue_temp(Ty::Bool, open);
+        self.when(open, none);
     }
 
     /// Into `dest` (a pointer): the copy made of the counted object `obj` in this transfer, null

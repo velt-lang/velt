@@ -454,3 +454,52 @@ fn debug_objects_are_the_same_on_any_number_of_threads() {
         assert!(object(jobs) == one, "{jobs} threads made another object");
     }
 }
+
+/// A chain of `links` interfaces: a value of the first one held as `any`, each one's `next()`
+/// giving the one after, so a value of every one of them can reach an `any`. `based`: `next` is
+/// inherited from a generic class, and the interface it gives only stands in its type argument.
+fn interface_chain(links: usize, based: bool) -> String {
+    let mut src = String::new();
+    if based {
+        src.push_str(
+            "abstract class Base<T> { abstract make(): T; next(): T { return this.make(); } }\n",
+        );
+    }
+    for i in 0..links {
+        let next = (i + 1) % links;
+        let (extends, method) = match based {
+            true => (format!(" extends Base<I{next}>"), "make"),
+            false => (String::new(), "next"),
+        };
+        src.push_str(&format!(
+            "interface I{i} {{ n: number; next(): I{next}; }}\n\
+             class C{i}{extends} implements I{i} {{ n = {i}; {method}(): I{next} {{ return new C{next}(); }} }}\n"
+        ));
+    }
+    src.push_str("const a: any = new C0();\nconsole.log(a.next().next().n);\n");
+    src
+}
+
+/// The interfaces that reach an `any` one through another are found in one lowering pass
+/// (velt_vir `boxing/dyn_to_any.rs`): the passes over the program don't grow with the chain.
+/// They took one per link, and a chain of 80 stopped the compiler ("did not converge").
+#[test]
+fn a_chain_of_interfaces_reaching_any_takes_no_more_passes() {
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    let passes = |links: usize, based: bool| {
+        std::fs::write(dir.join("chain.velt"), interface_chain(links, based)).unwrap();
+        let args = ["build", "--emit=vir", "chain.velt"];
+        let o = velt(dir, &args, &[("VELT_LOWER_PROFILE", "1")]);
+        let err = text(&o.stderr);
+        assert!(o.status.success(), "{links} links: {err}");
+        err.lines().filter(|l| l.contains(": view loops")).count()
+    };
+    for based in [false, true] {
+        let short = passes(3, based);
+        assert!(short > 0, "no pass was reported");
+        for links in [20, 40, 80, 160] {
+            assert_eq!(passes(links, based), short, "{links} links, based: {based}");
+        }
+    }
+}

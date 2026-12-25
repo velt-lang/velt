@@ -15,8 +15,11 @@ use rustc_hash::FxHashSet;
 use velt_sema::hir::{self, ExprKind as E, StmtKind as S};
 
 use super::cint;
+use super::flags::FlagScan;
 use super::hook_calls::{self as hooks, ty, HookTy};
 use super::operand::proj;
+use super::record::{self, Say as _};
+use super::whole::Whole;
 use super::{Cx, FnLower, ScopeKind, Work};
 use crate::vir::{
     self, Const, Function, Operand, Place, Proj, Rvalue, StaticData, StaticId, Terminator, Ty,
@@ -27,6 +30,9 @@ use crate::vir::{
 pub(super) enum Access {
     /// `(slot: u64) -> ptr`: the block, to reach slot `slot` (checked to be initialized).
     State,
+    /// `State` for a slot of a `workers.process` module (#5224): in a program with isolates the
+    /// block `main` uses, under the module lock, also from a worker's isolate.
+    Process,
     /// `() -> ptr`: the block, allocated and initialized on the first access, unchecked.
     Block,
     /// `(state: ptr, n: u64)`: slots up to `n` may be read from now on.
@@ -79,7 +85,11 @@ impl Cx<'_> {
                     self.queue.extend(held);
                 }
                 (true, None) if self.statics_drop() => {}
-                (true, None) => return,
+                (true, None) => {
+                    // Every function is built: every descriptor a release site needed is made.
+                    self.cycle_table_fill();
+                    return;
+                }
                 (false, held) => {
                     self.held = held;
                     return;
@@ -92,9 +102,30 @@ impl Cx<'_> {
         self.held.as_ref().is_some_and(|h| !h.is_empty())
     }
 
+    /// Building definition `d`: is it std's `schedIsolateAsk`, which velt/task's
+    /// `installOnWorkers` calls (#5224)? Then the program installs values on the workers, and its
+    /// module state goes through the isolates' hooks, built after every other function.
+    pub(super) fn note_isolates(&mut self, d: hir::DefId) {
+        if self.isolates {
+            return;
+        }
+        let mark = match self.isolate_mark {
+            Some(m) => m,
+            None => {
+                let name = velt_common::std_hook!(sched_isolate_ask);
+                let m = self.std_hook_if_loaded(name);
+                self.isolate_mark = Some(m);
+                m
+            }
+        };
+        self.isolates = mark == Some(d);
+    }
+
     /// Does the program run on the executor in Velt (a task or timer hook called)? Then module
     /// state goes through its hooks.
     pub(super) fn module_sched(&self) -> bool {
+        // As the program's functions so far have it: what asks is built again.
+        super::record::own("module_sched");
         self.sched_used || self.sched_tasks
     }
 
@@ -103,19 +134,20 @@ impl Cx<'_> {
     /// global's type as sema erased it (`{ value: T }` at `number`, from `Rw<number>`) and a
     /// written type of the same shape are one type there (#4728).
     pub(super) fn module_state_ty(&mut self) -> Option<hir::TyId> {
-        let ty = self.hir.module_state.as_ref()?.ty;
+        let ty = self.hir.module_state()?.ty;
         Some(self.canon(ty))
     }
 
     /// The descriptor `{ size, align, init, drop, names }` of the program's module state.
     fn module_desc(&mut self) -> StaticId {
+        record::named("module", || ().say());
         if let Some(d) = self.module_desc {
             return d;
         }
+        let _apart = record::apart();
         let ms = self
             .hir
-            .module_state
-            .as_ref()
+            .module_state()
             .unwrap_or_else(|| super::ice("module state slot without module state"));
         let slots = ms.slots.clone();
         let ty = self
@@ -181,7 +213,17 @@ impl FnLower<'_, '_> {
         let Some(e) = init else {
             super::ice("a `let` without an initializer in a global's initializer")
         };
-        self.declare_init_binding(local, e.ty, false);
+        // A spread literal finished in it is told by its name (key_order_word.rs).
+        let name = (e.finished_later()).then_some(velt_sema::key_order::SPREAD_RESULT);
+        self.declare_init(local, e.ty, false, name);
+        // Moved on one branch alone (`Intrinsic::AnyToExact`'s fallback takes the `any`).
+        let i = local.0 as usize;
+        let ty = self.info[i].ty;
+        let flagged = self.init_flagged.get(i) == Some(&true);
+        if flagged && self.info[i].droppable && self.cx.needs_drop(ty) {
+            self.info[i].flag = Some(self.new_local(Ty::Bool, Some(format!("init.{i}.dropflag"))));
+            self.info[i].zero_parts = true;
+        }
     }
 
     /// A local a pattern binds in a global's initializer (`init_locals`: the `??`, `!` and
@@ -194,14 +236,25 @@ impl FnLower<'_, '_> {
         ty: hir::TyId,
         by_ref: bool,
     ) {
+        self.declare_init(local, ty, by_ref, None);
+    }
+
+    fn declare_init(
+        &mut self,
+        local: hir::LocalId,
+        ty: hir::TyId,
+        by_ref: bool,
+        name: Option<&str>,
+    ) {
         let i = local.0 as usize;
         let ty = self.sub(ty);
         let (t, indirect) = match self.cx.ty(ty) {
             Ty::Agg(_) if by_ref => (Ty::Ptr, true),
             t => (t, false),
         };
-        let vir = (t != Ty::Unit).then(|| self.new_local(t, Some(format!("init.{i}"))));
-        let droppable = vir.is_some() && !by_ref && self.cx.needs_drop(ty);
+        let name = name.map_or_else(|| format!("init.{i}"), str::to_string);
+        let vir = (t != Ty::Unit).then(|| self.new_local(t, Some(name)));
+        let droppable = vir.is_some() && !by_ref && self.cx.tracked(ty);
         let li = super::LInfo::new(vir, ty, indirect, droppable, super::LState::Uninit);
         if self.info.len() <= i {
             self.info.resize_with(i + 1, || {
@@ -217,7 +270,11 @@ impl FnLower<'_, '_> {
         // The descriptor now, so that the initializers it names are built with the rest of the
         // program, before the access functions decide.
         self.cx.module_desc();
-        let f = self.cx.func(Work::ModuleAccess(Access::State));
+        let access = match self.cx.process_slot(slot) {
+            true => Access::Process,
+            false => Access::State,
+        };
+        let f = self.cx.func(Work::ModuleAccess(access));
         let p = self.temp(Ty::Ptr);
         let args = vec![cint(slot as i128, Ty::U64)];
         self.call(vir::Callee::Func(f), args, Some(Place::local(p)), false);
@@ -225,8 +282,22 @@ impl FnLower<'_, '_> {
     }
 
     /// [`Self::module_block`]'s function: the executor in Velt's hook or the runtime's entry.
-    fn state_through(&mut self, slot: Operand) -> Operand {
+    /// `process`: for a slot of a `workers.process` module, the block `main` uses also in a
+    /// worker's isolate.
+    fn state_through(&mut self, slot: Operand, process: bool) -> Operand {
         let desc = self.cx.module_desc();
+        if self.cx.module_sched() && self.cx.isolates && !process {
+            // A worker's own copy in its isolate (sched_isolate.velt), else the shared block.
+            let (d, c) = (self.desc_arg(desc), self.module_copy_arg());
+            let b = hooks::sched_module_state_iso(
+                self,
+                ty::USize::arg(d),
+                ty::USize::arg(c),
+                ty::U64::arg(slot),
+            );
+            let b = b.emit(self).op();
+            return self.rvalue_temp(Ty::Ptr, Rvalue::Cast(b, Ty::Ptr));
+        }
         if self.cx.module_sched() {
             // The executor in Velt's workers keep the module lock (sched_module.velt).
             let d = self.desc_arg(desc);
@@ -260,7 +331,7 @@ impl FnLower<'_, '_> {
         self.slot_in(block, slot)
     }
 
-    fn slot_in(&mut self, block: Operand, slot: u32) -> Place {
+    pub(super) fn slot_in(&mut self, block: Operand, slot: u32) -> Place {
         let ty = self.cx.module_state_ty();
         let ty = ty.unwrap_or_else(|| super::ice("module state slot without module state"));
         let vt = self.cx.ty(ty);
@@ -270,6 +341,10 @@ impl FnLower<'_, '_> {
 
     /// The slot of global `d` when it is a module-level `let`.
     pub(super) fn slot_of(&self, d: hir::DefId) -> Option<u32> {
+        crate::lower::record::answer("slot", d, || self.find_slot_of(d))
+    }
+
+    fn find_slot_of(&self, d: hir::DefId) -> Option<u32> {
         self.cx.slot_index.get(&d).copied()
     }
 
@@ -290,6 +365,10 @@ impl FnLower<'_, '_> {
     /// nothing reassigns (a module `const`, or a `let` only changed in place) keeps its value
     /// while any call runs: only what lies inside it may be replaced.
     pub(super) fn slot_reassigned(&mut self, d: hir::DefId) -> bool {
+        crate::lower::record::answer("slot_reassigned", d, || self.find_slot_reassigned(d))
+    }
+
+    fn find_slot_reassigned(&mut self, d: hir::DefId) -> bool {
         if self.slot_of(d).is_none() {
             return false;
         }
@@ -306,8 +385,7 @@ impl FnLower<'_, '_> {
     pub(super) fn build_module_init(cx: &mut Cx<'_>, from: u32, to: u32) -> Function {
         let (all, deferred) = cx
             .hir
-            .module_state
-            .as_ref()
+            .module_state()
             .map(|m| (m.slots.clone(), m.deferred))
             .unwrap_or_default();
         let len = all.len();
@@ -328,6 +406,10 @@ impl FnLower<'_, '_> {
             lw.push_scope(ScopeKind::Block);
             // An imported module's top-level statements are a call of a throwing function
             // (sema `module_scripts`), like any initializer that may throw.
+            lw.init_flagged = match velt_sema::rebase_detached_locals(&g.init, 0) {
+                Some((_, n)) => FlagScan::flagged_in(lw.cx.hir, &g.init, n as usize),
+                None => vec![],
+            };
             let v = lw.consume(&g.init);
             // A `weak` module `let`'s slot takes its value's slot (weak_globals.rs); the block
             // starts zeroed, a null slot.
@@ -370,6 +452,14 @@ impl FnLower<'_, '_> {
         self.rvalue_temp(Ty::U64, Rvalue::Cast(p, Ty::U64))
     }
 
+    /// The address of the module state's copy glue (`Work::ModuleCopy`), as a hook's `usize`
+    /// argument: the isolates' hooks copy the block with it (sched_isolate.velt).
+    fn module_copy_arg(&mut self) -> Operand {
+        let f = self.cx.func(Work::ModuleCopy);
+        let p = Operand::Const(Const::Func(f), Ty::Ptr);
+        self.rvalue_temp(Ty::U64, Rvalue::Cast(p, Ty::U64))
+    }
+
     /// The module state block, allocated and initialized on the first access, without the
     /// check that a slot is initialized (rt_abi.md "Module state").
     fn whole_block(&mut self) -> Operand {
@@ -383,6 +473,12 @@ impl FnLower<'_, '_> {
     /// [`Self::whole_block`]'s function: the executor in Velt's hook or the runtime's entry.
     fn block_through(&mut self) -> Operand {
         let desc = self.cx.module_desc();
+        if self.cx.module_sched() && self.cx.isolates {
+            let (d, c) = (self.desc_arg(desc), self.module_copy_arg());
+            let b = hooks::sched_module_block_iso(self, ty::USize::arg(d), ty::USize::arg(c));
+            let b = b.emit(self).op();
+            return self.rvalue_temp(Ty::Ptr, Rvalue::Cast(b, Ty::Ptr));
+        }
         if self.cx.module_sched() {
             let d = self.desc_arg(desc);
             let b = hooks::sched_module_block(self, ty::USize::arg(d))
@@ -407,7 +503,7 @@ impl FnLower<'_, '_> {
     /// Initialize the module state before `main` runs, as Node evaluates the modules first
     /// (the root file's slots excepted: its `main` initializes them, `init_slots`).
     pub(super) fn init_module_state(&mut self) {
-        if self.cx.hir.module_state.is_some() {
+        if self.cx.hir.module_state().is_some() {
             self.whole_block();
         }
     }
@@ -432,9 +528,9 @@ fn ready_count(n: usize, len: usize) -> i128 {
 
 /// The globals some function body or global initializer assigns as a whole (one walk over the
 /// program, only for a program with module state).
-pub(super) fn reassigned_slots(hir: &hir::Program) -> FxHashSet<hir::DefId> {
+pub(super) fn reassigned_slots(hir: Whole<'_>) -> FxHashSet<hir::DefId> {
     let mut out = FxHashSet::default();
-    if hir.module_state.is_none() {
+    if hir.module_state().is_none() {
         return out;
     }
     walk_writes(hir, &mut |_, e| {
@@ -450,8 +546,8 @@ pub(super) fn reassigned_slots(hir: &hir::Program) -> FxHashSet<hir::DefId> {
 /// Call `f` with every expression of every function body and global initializer that may
 /// write a place (an assignment, a compound assignment, a call, an `await`), and the definition it is in
 /// (each closure's body is a function of its own, walked with the others).
-pub(super) fn walk_writes(hir: &hir::Program, f: &mut dyn FnMut(hir::DefId, &hir::Expr)) {
-    for (i, def) in hir.defs.iter().enumerate() {
+pub(super) fn walk_writes(hir: Whole<'_>, f: &mut dyn FnMut(hir::DefId, &hir::Expr)) {
+    for (i, def) in hir.all_defs().iter().enumerate() {
         let d = hir::DefId(i as u32);
         let mut g = |e: &hir::Expr| f(d, e);
         match def {
@@ -467,6 +563,11 @@ pub(super) fn walk_writes(hir: &hir::Program, f: &mut dyn FnMut(hir::DefId, &hir
 pub(super) fn walk_block_all(b: &hir::Block, f: &mut dyn FnMut(&hir::Expr)) {
     let mut each = |e: &hir::Expr| all(e, f);
     stmts_of(b, &mut each);
+}
+
+/// [`walk_block_all`] over one expression.
+pub(super) fn walk_expr_all(e: &hir::Expr, f: &mut dyn FnMut(&hir::Expr)) {
+    all(e, f);
 }
 
 fn all(e: &hir::Expr, f: &mut dyn FnMut(&hir::Expr)) {
@@ -578,11 +679,16 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let mut lw = FnLower::bare(cx, vec![]);
         lw.push_scope(ScopeKind::Block);
         let (name, params, ret) = match a {
-            Access::State => {
+            Access::State | Access::Process => {
                 let slot = lw.new_local(Ty::U64, Some("slot".into()));
-                let b = lw.state_through(Operand::Copy(Place::local(slot)));
+                let process = a == Access::Process;
+                let b = lw.state_through(Operand::Copy(Place::local(slot)), process);
                 lw.terminate(Terminator::Return(b));
-                ("_Gmodule_state", vec![Ty::U64], Ty::Ptr)
+                let name = match process {
+                    true => "_Gmodule_state_process",
+                    false => "_Gmodule_state",
+                };
+                (name, vec![Ty::U64], Ty::Ptr)
             }
             Access::Block => {
                 let b = lw.block_through();

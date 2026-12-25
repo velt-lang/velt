@@ -105,13 +105,14 @@ namespace; submodules exist only for large or optional parts with their own docu
 | `velt/ffi` | what crosses to C functions declared with `declare c` |
 | `velt/fs` | file system access, `FileReader`, `FileWriter` |
 | `velt/generate` | source generators ([source generators](source-generators.md)) |
+| `velt/gpu` | `@gpu`, functions that run on the graphics card, and `gpuCode` ([design](gpu.md)) |
 | `velt/half` | `f16[]` and `bf16[]` in bulk |
 | `velt/hash` | a stable non-cryptographic hash |
 | `velt/host`, `velt/host/worker` | `HostRef`, JS values host functions pass; a host build's request queue |
 | `velt/io` | `IoError`, WHATWG streams |
 | `velt/jsx`, `velt/jsx/jsx-runtime`, `velt/jsx/attrs` | server-side rendering of JSX, the JSX provider, the HTML attribute types |
 | `velt/math` | integer helpers, `BigInt` |
-| `velt/mem` | facts about how values are stored, `Arena` |
+| `velt/mem` | facts about how values are stored, `Arena`, `cycles` (when the cycle collector runs) |
 | `velt/native` | the Velt side of a native package |
 | `velt/net`, `velt/net/dns`, `velt/net/udp` | TCP and TLS; name resolution; UDP |
 | `velt/net/http`, `velt/net/http/h2` | the HTTP client and the web types both sides share (`fetch`, `Request`, `Response`, `Headers`); HTTP/2 framing and HPACK |
@@ -223,12 +224,12 @@ entries that are fixed already.
 
 ### 8. Libraries live outside std
 
-std is the core. Database drivers and the HTTP server are packages under `packages/`, written
-only on public std APIs, so that anyone could write them: `packages/sqlite` (the driver and the
-pure-Velt engine), `packages/postgres`, `packages/redis` and `packages/http-server` (HTTP/1.1,
-HTTP/2, TLS; `serve` with web-standard handlers, and a WebSocket server). Each has `src/lib.velt`
+std is the core. The HTTP server (`packages/http-server`: HTTP/1.1, HTTP/2, TLS; `serve` with
+web-standard handlers, and a WebSocket server) is a package under `packages/`, and the database
+drivers (`velt/db/sqlite`, `velt/db/postgres`, `velt/db/redis`) are packages in [velt-lang/db](https://github.com/velt-lang/db), all written only on
+public std APIs, so that anyone could write them. Each has `src/lib.velt`
 (its API, named re-exports), `tests/`, a `README.md`, and `native/` and `docs/` where it needs
-them; `crates/veltc/tests/packages.rs` runs `velt test` in every package. What the drivers and the
+them; `crates/veltc/tests/packages.rs` runs `velt test` in every package here. What the drivers and the
 server need from std is public API: `velt/db` decodes rows and binds parameters, `velt/net/http`
 has the server-side parts of `Request` and `Response`, `velt/net/http/h2` the HTTP/2 framing, and
 `velt/dev` the graceful stop on reload.

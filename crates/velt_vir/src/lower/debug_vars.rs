@@ -7,8 +7,12 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::Span;
 use velt_sema::hir::{self, AdtKind, FloatTy, FnDef, TyId, TyKind};
 
+use super::record::{self, Say as _};
 use super::{ice, Cx, FnLower};
 use crate::vir::{DebugField, DebugKind, DebugTy, DebugTyId, DebugVariant, LocalDebug, SrcLoc, Ty};
+
+/// The longest type name written inside another's (`Cx::part_name`), in bytes.
+const LONG_NAME: usize = 200;
 
 /// The debug types of a program being lowered (`Program::debug_types`).
 #[derive(Default)]
@@ -24,10 +28,13 @@ pub(super) struct DebugTypes {
 impl Cx<'_> {
     /// The debug type of the concrete type `t`, described on first use.
     pub(super) fn debug_ty(&mut self, t: TyId) -> DebugTyId {
+        record::named("debug_type", || t.say());
         let d = self.debug_types();
         if let Some(&id) = d.memo.get(&t) {
             return id;
         }
+        let _apart = record::apart();
+        let d = self.debug_types();
         // Registered before its parts, so a type reached again through itself (a class with a
         // field of its own type) refers to this entry.
         let id = DebugTyId(d.types.len() as u32);
@@ -206,6 +213,21 @@ impl Cx<'_> {
         name
     }
 
+    /// The name of `t` inside another type's: `…` for a long one, which would repeat there what
+    /// it holds, and what that holds, at every mention (#5597).
+    fn part_name(&mut self, t: TyId) -> String {
+        let name = self.debug_name(t);
+        if name.len() <= LONG_NAME {
+            return name;
+        }
+        match self.kind(t) {
+            TyKind::Adt(d, _) if matches!(self.hir.def(d), hir::Def::Adt(a) if a.kind == AdtKind::Anon) => {
+                "{ … }".into()
+            }
+            _ => "…".into(),
+        }
+    }
+
     /// [`debug_name`](Self::debug_name) of a type not being named yet.
     fn spell(&mut self, t: TyId) -> String {
         match self.kind(t) {
@@ -218,7 +240,7 @@ impl Cx<'_> {
             TyKind::Unit => "void".into(),
             TyKind::Never => "never".into(),
             TyKind::Array(e) => {
-                let elem = self.debug_name(e);
+                let elem = self.part_name(e);
                 let grouped = matches!(self.kind(e), TyKind::Option(..)) || self.is_union(e);
                 match grouped {
                     true => format!("({elem})[]"),
@@ -227,7 +249,7 @@ impl Cx<'_> {
             }
             TyKind::Map(k, v) => self.debug_name_args("Map".into(), &[k, v]),
             TyKind::Tuple(es) => format!("[{}]", self.debug_names(&es, ", ")),
-            TyKind::Option(x, n) => format!("{}{}", self.debug_name(x), n.suffix()),
+            TyKind::Option(x, n) => format!("{}{}", self.part_name(x), n.suffix()),
             TyKind::Result(a, b) => self.debug_name_args("Result".into(), &[a, b]),
             TyKind::Promise(x, _) => self.debug_name_args("Promise".into(), &[x]),
             TyKind::Shared(x) => self.debug_name_args("shared".into(), &[x]),
@@ -244,7 +266,7 @@ impl Cx<'_> {
                     let fs: Vec<String> = names
                         .into_iter()
                         .zip(tys)
-                        .map(|(n, ft)| format!("{n}: {}", self.debug_name(ft)))
+                        .map(|(n, ft)| format!("{n}: {}", self.part_name(ft)))
                         .collect();
                     format!("{{ {} }}", fs.join("; "))
                 }
@@ -262,7 +284,7 @@ impl Cx<'_> {
     }
 
     fn debug_names(&mut self, ts: &[TyId], sep: &str) -> String {
-        let names: Vec<String> = ts.iter().map(|&a| self.debug_name(a)).collect();
+        let names: Vec<String> = ts.iter().map(|&a| self.part_name(a)).collect();
         names.join(sep)
     }
 

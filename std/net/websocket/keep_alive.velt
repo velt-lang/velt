@@ -89,11 +89,8 @@ export class WebSocketKeepAlive {
 
   /** Watches nothing yet. */
   constructor(opts: KeepAliveOptions = {}) {
-    const pingMs = (opts.pingInterval ?? 30000) as i64;
-    const idleMs = (opts.idleTimeout ?? 120000) as i64;
-    this.watch = shared(
-      new Mutex<Watch>(new Watch(pingMs < 0 ? 0 : pingMs, idleMs < 0 ? 0 : idleMs)),
-    );
+    const pingMs = atMost(opts.pingInterval ?? 30000);
+    this.watch = shared(new Mutex<Watch>(new Watch(pingMs, atMost(opts.idleTimeout ?? 120000))));
   }
 
   /**
@@ -132,6 +129,11 @@ export class WebSocketKeepAlive {
       }
     });
   }
+}
+
+/** A time of the options in milliseconds, 0 (off) for a negative one and past 31 years (`Infinity`). */
+function atMost(ms: number): i64 {
+  return ms > 0 && ms <= 1e12 ? (ms as i64) : 0;
 }
 
 // Ticks until nothing is left to watch or the keep-alive is stopped. Its one wait is on `due`,

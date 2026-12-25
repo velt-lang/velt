@@ -1,0 +1,51 @@
+// An async arrow that awaits is a constant like any other, though code above it names it.
+function outer(): Promise<number> {
+  return inner(2);
+}
+
+const inner = async (n: number): Promise<number> => {
+  await Promise.resolve();
+  return n * 2;
+};
+console.log(await outer());
+let h = async (): Promise<string> => {
+  await Promise.resolve();
+  return "a";
+};
+const swap = (): void => {
+  h = async () => {
+    await Promise.resolve();
+    return "b";
+  };
+};
+swap();
+console.log(await h());
+const use = async (): Promise<number> => (await inner(1));
+console.log(await use(), await run());
+
+async function run(): Promise<number> {
+  return (await use()) + 1;
+}
+
+// One that a closure changes stays beside the awaited value it reads.
+const base = await Promise.resolve(3);
+let held = async (): Promise<number> => {
+  await Promise.resolve();
+  return base;
+};
+const change = (): void => {
+  held = async () => {
+    await Promise.resolve();
+    return base + 1;
+  };
+};
+console.log(await held());
+change();
+console.log(await held());
+// Named by an arrow above it.
+const total = async (): Promise<number> => (await later(2)) + (await later(3));
+const later = async (n: number): Promise<number> => {
+  await Promise.resolve();
+  return n * 10;
+};
+console.log(await total());

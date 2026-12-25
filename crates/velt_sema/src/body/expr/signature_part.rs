@@ -27,9 +27,15 @@ impl FnCx<'_, '_> {
         if part == found {
             return None;
         }
-        let what = match self.cx.holds_fn(part) {
-            true => " (a function)",
-            false => "",
+        let function = self.cx.is_callable_object(part)
+            || matches!(
+                self.cx.ty.kind(part),
+                TyKind::FnPtr { .. } | TyKind::Closure(_)
+            );
+        let what = match (function, self.cx.holds_fn(part)) {
+            (true, _) => " (a function)",
+            (false, true) => " (which holds a function)",
+            (false, false) => "",
         };
         let (p, i) = (self.cx.display(part), self.cx.display(into));
         Some(format!(

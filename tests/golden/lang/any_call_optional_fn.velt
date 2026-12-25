@@ -1,0 +1,55 @@
+// A member that may hold a function or not (`f?: F`, `F | null`, `string | F`), called through
+// `any` (#5444): the function it holds is called, and its error reaches the caller; `null`,
+// `undefined` and a string are no functions.
+type F = (n: number) => boolean;
+type C = { f?: F; g: F | null; h?: string | F; z?: F };
+
+function boom(n: number): boolean {
+  if (n > 5) throw new Error("e" + n);
+  return true;
+}
+
+function main(): void {
+  const c: C = { f: (n) => n > 0, g: null };
+  const a: any = c;
+  console.log(a.f(1));
+  try {
+    a.g(1);
+  } catch (e) {
+    console.log("null: " + e);
+  }
+  try {
+    a.z(1);
+  } catch (e) {
+    console.log("left out: " + e);
+  }
+  a.g = boom;
+  a.h = boom;
+  for (const n of [1, 9]) {
+    try {
+      console.log(a.g(n));
+    } catch (e) {
+      console.log("g: " + e);
+    }
+    try {
+      console.log(a.h(n));
+    } catch (e) {
+      console.log("h: " + e);
+    }
+  }
+  a.h = "s";
+  try {
+    a.h(1);
+  } catch (e) {
+    console.log("text: " + e);
+  }
+  // It replaces itself while it runs.
+  const tag = "t" + a.h;
+  a.f = (n: number): boolean => {
+    a.f = undefined;
+    return tag.length > n;
+  };
+  console.log(a.f(1), a.f === undefined);
+}
+
+main();

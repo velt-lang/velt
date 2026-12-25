@@ -1,0 +1,33 @@
+// A function taking an argument, written through `any` into a place typed `() => void`, read back and
+// handed on where a handler takes the argument (#5946): Node passes it to the function, and so does
+// Velt, from a record, an object, an array and a class.
+type Ev = { x: number };
+const heard: any = (e: Ev): void => console.log("heard", e.x);
+const two: any = (e: Ev, n?: number): void => console.log("two", e.x, n);
+const all: Record<string, () => void> = { a: () => console.log("a"), b: () => {} };
+const self: any = all;
+type Props = { onPress?: () => void };
+
+function press(h: ((e: Ev) => unknown) | undefined): void {
+  h?.({ x: 1 });
+}
+
+const p: Props = { onPress: () => console.log("pressed") };
+press(p.onPress);
+self.c = heard;
+self["d"] = two;
+press(all.c);
+press(all.d);
+const q: Props = { onPress: all.c };
+press(q.onPress);
+const held: any = q;
+held.onPress = two;
+press(q.onPress);
+type Rows = { on: () => void }[];
+const rows: Rows = [{ on: () => console.log("row") }];
+const anyRows: any = rows;
+anyRows[0].on = heard;
+for (const r of rows) {
+  press(r.on);
+}
+console.log(self.c === all.c);

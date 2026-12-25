@@ -8,6 +8,7 @@ use velt_syntax::ast;
 use super::iface_call::IfaceSlot;
 use super::method::Resolved;
 use super::setters::synth;
+use super::to_string_calls::radix_literal;
 use crate::body::places::set_place_mode;
 use crate::body::{FnCx, Want};
 use crate::hir::{self, Callee, DefId, ExprKind as H, PassMode, TyId, TyKind, UseMode};
@@ -27,6 +28,10 @@ impl FnCx<'_, '_> {
             Ok(h) => return h,
             Err(recv) => recv,
         };
+        // A `Record` method the compiler calls (std's symbols name it): a proxy's traps' errors.
+        if prop.name.starts_with('\u{FFFF}') {
+            self.record_trap_src(recv.ty, &prop.name, span);
+        }
         // `xs.reduce(f)` without an initial value: TypeScript's other overload, std's
         // `[ARRAY_REDUCE_FIRST]` (array_nested.velt), and the same for `reduceRight`.
         let first = match prop.name.as_str() {
@@ -48,6 +53,10 @@ impl FnCx<'_, '_> {
             Err(recv) => recv,
         };
         let recv = match self.brand_tag_call(recv, prop, args, span) {
+            Ok(h) => return h,
+            Err(recv) => recv,
+        };
+        let recv = match self.record_view_call(recv, prop, args, span) {
             Ok(h) => return h,
             Err(recv) => recv,
         };
@@ -110,6 +119,10 @@ impl FnCx<'_, '_> {
         self.literal_use_number(&recv);
         // `s.replace(/a/g, "b")`: std/regex's method for a regex argument (`regex_args`).
         if recv.ty == self.cx.ty.str_ {
+            // `s.replace(p, …)` with a `p` that may be a string or a `RegExp` at run time.
+            if self.any_pattern(prop, args) {
+                return self.any_pattern_call(recv, prop, args, span);
+            }
             // `s.replace("a", (m, offset) => …)`: a function as the replacement of a string
             // pattern is std's hook too, called with the same arguments.
             let regex = self.regex_string_call(prop, args);
@@ -232,6 +245,16 @@ impl FnCx<'_, '_> {
             self.check_args_loose(args);
             return self.error_expr(span);
         }
+        let recv = match list_text && writes_list && !getter {
+            true => match self.primitive_list_text(recv, args.first()) {
+                Ok(text) => return text,
+                Err(recv) => recv,
+            },
+            false => recv,
+        };
+        if writes_list {
+            self.note_primitive_elements(recv.ty);
+        }
         if writes_list && self.list_meets_symbol(recv.ty, 0) {
             // A symbol's `ToString` throws Node's `TypeError` (js_list.rs), which lowering throws
             // to a `catch` here that takes one, as for a call through `any` (#4376).
@@ -258,6 +281,10 @@ impl FnCx<'_, '_> {
         // (#3061). The twin is the same array for lowering.
         let mut recv = recv;
         recv.ty = self.cx.ty.mutable_twin(recv.ty);
+        let recv = match self.flat_of_tuples(recv, prop, args, span) {
+            Ok(h) => return h,
+            Err(recv) => recv,
+        };
         let Some(r) = self.resolve_method(recv.ty, &prop.name) else {
             // A method of an interface every member of a union extends.
             // `xs.slice(1)` on a `number[] | string[]` (#5142).
@@ -349,7 +376,11 @@ impl FnCx<'_, '_> {
         }
         self.check_extension_ambiguity(&r, &prop.name, prop.span);
         self.check_private(self.method_private_to(&r), &prop.name, prop.span);
+        self.check_method_protected(recv.ty, &r, prop);
         self.rec_method(prop.span, &r);
+        if getter {
+            self.proxy_field_src(recv.ty, false, span);
+        }
         if self.is_getter(&r) && !getter {
             // `o.g(args)` with `g` a getter: TypeScript reads the getter and calls what it returns
             // (#2762). A getter returning no function is an error naming the fix.
@@ -364,6 +395,9 @@ impl FnCx<'_, '_> {
                 )
                 .with_note(format!("read it as a property: `.{}`", prop.name)),
             );
+        }
+        if let Some(f) = self.field_called_as_typed(&recv, &r, prop, args, span) {
+            return self.call_value(f, args, span);
         }
         match r {
             Resolved::Def {
@@ -428,7 +462,7 @@ impl FnCx<'_, '_> {
                     iface_args,
                     slot,
                     rest: method.rest,
-                    method,
+                    method: *method,
                 };
                 self.iface_call(recv, s, type_args, args, exp, span)
             }
@@ -475,6 +509,7 @@ impl FnCx<'_, '_> {
         let outer = std::mem::replace(&mut self.cx.fn_sites.push, stored);
         let mark = self.undefined_args.len();
         self.guard_async_defaults = self.async_fn(def);
+        self.f32_receiver = self.f32_places(&recv);
         let mut ck = self.check_call(&c, slots, args, exp, span);
         if self.cx.fn_info(def).this.is_some() {
             self.note_left_out((def, false), args, span, mark);
@@ -637,6 +672,7 @@ impl FnCx<'_, '_> {
             d = d.with_note(self.unreadable_shared_note(recv.ty));
         } else if let Some(note) = self.narrowing_note(recv.ty) {
             d = d.with_note(note);
+            self.cx.ask_told_apart(recv.ty);
         } else if let Some(note) = self.unnarrowed_note(recv.span) {
             d = d.with_note(note);
         } else if self.is_record_read(&recv) {
@@ -722,28 +758,6 @@ impl FnCx<'_, '_> {
 }
 
 impl FnCx<'_, '_> {
-    /// `x.toString()` on a union (#1275): every member has it, and on each of them it gives
-    /// what `String(x)` does (a class's own `toString`, a primitive's text), so it is written
-    /// as `String(x)`. `Err` gives `recv` back for a type that is not such a union (an array
-    /// member is written as `String(x)` writes an array only outside a union).
-    fn union_to_string(&mut self, recv: hir::Expr, span: Span) -> Result<hir::Expr, hir::Expr> {
-        let Some(members) = self.cx.union_members(recv.ty) else {
-            return Err(recv);
-        };
-        let plain = members.iter().all(|&m| {
-            !matches!(self.cx.ty.kind(m), TyKind::Array(_))
-                && self.cx.ty.nothing_of(m).is_none()
-                && self.cx.dynamic(m).is_none()
-        });
-        if !plain {
-            return Err(recv);
-        }
-        let part = self.js_text(recv, "`x.toString()`");
-        Ok(self.concat_parts(vec![part], span))
-    }
-}
-
-impl FnCx<'_, '_> {
     /// Can a value of type `t` be called (`v(args)`)? A function value, a generic function, a
     /// callable object, or a `Function` / `any`.
     pub(super) fn callable_value(&self, t: TyId) -> bool {
@@ -756,14 +770,5 @@ impl FnCx<'_, '_> {
                 self.cx.dynamic(t),
                 Some(crate::any::Dynamic::Function | crate::any::Dynamic::Any)
             )
-    }
-}
-
-/** Is `e` an integer literal of 2 to 36, a radix `toString` always takes? */
-fn radix_literal(e: &ast::Expr) -> bool {
-    match &e.kind {
-        ast::ExprKind::Paren(inner) => radix_literal(inner),
-        ast::ExprKind::Lit(ast::Lit::Int { value, .. }) => (2..=36).contains(value),
-        _ => false,
     }
 }

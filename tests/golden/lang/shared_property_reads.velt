@@ -1,0 +1,194 @@
+// A property that every member of a union has is read from the value that is there now, also where a
+// test narrowed the element or field before a call or a write changed it, as in JavaScript.
+type J = { kind: "a"; n: number } | { kind: "b"; s: string };
+const queue: J[] = [
+  { kind: "a", n: 1 },
+  { kind: "a", n: 2 },
+  { kind: "b", s: "x" },
+];
+while (queue[0].kind === "a") {
+  queue.shift();
+  console.log(queue[0].kind);
+}
+const es: J[] = [
+  { kind: "a", n: 1 },
+  { kind: "b", s: "x" },
+];
+if (es[0].kind === "a") {
+  es.shift();
+  const kind: string = es[0].kind;
+  console.log(kind);
+}
+type M =
+  | { kind: "a"; n: number; v: number }
+  | { kind: "b"; s: string; v: string }
+  | { kind: "c"; v: string };
+
+const mk = (): M[] => [
+  { kind: "a", n: 1, v: 1 },
+  { kind: "b", s: "x", v: "y" },
+  { kind: "c", v: "z" },
+];
+
+function drop(q: M[]): void {
+  q.shift();
+}
+
+function show(s: string): string {
+  return "<" + s + ">";
+}
+
+const q = mk();
+if (q[0].kind === "a") {
+  drop(q);
+  console.log(q[0].kind, `${q[0].kind}`, "k" + q[0].kind, show(q[0].kind), q[0].v);
+}
+const r = mk();
+if (r[0].kind === "a") {
+  const i = 0;
+  r[i] = { kind: "c", v: "w" };
+  console.log(r[0].kind, r[0].kind.length);
+}
+const w = mk();
+if (w[0].kind !== "c") {
+  w.reverse();
+  const k: string = w[0].kind;
+  console.log(k, w[0].kind.length, w[0].kind.toUpperCase());
+}
+const u = mk();
+if (u[0].kind === "a") {
+  const n: number = u[0].v;
+  const kk: "a" = u[0].kind;
+  console.log(n, kk, u[0].v.toFixed(1), u[0].n);
+  const { v, n: m } = u[0];
+  console.log(v, m);
+  const { kind, ...rest } = u[0];
+  console.log(kind, rest);
+}
+
+class Box {
+  x: M = { kind: "a", n: 1, v: 1 };
+  swap(): void {
+    this.x = { kind: "b", s: "x", v: "y" };
+  }
+}
+
+const b = new Box();
+if (b.x.kind === "a") {
+  b.swap();
+  console.log(b.x.kind, `${b.x.kind}`, b.x.v);
+}
+const rec: Record<string, M> = { p: { kind: "a", n: 1, v: 1 } };
+for (const k in rec) {
+  if (rec[k].kind === "a") {
+    rec[k] = { kind: "c", v: "z" };
+  }
+  console.log(rec[k].kind);
+}
+const tup: [M, number] = [{ kind: "a", n: 1, v: 1 }, 2];
+const setT = (): void => {
+  tup[0] = { kind: "c", v: "t" };
+};
+if (tup[0].kind === "a") {
+  setT();
+  console.log(tup[0].kind, tup[0].kind === "a" ? "still" : "no");
+}
+switch (q[0].kind) {
+  case "b":
+    drop(q);
+    console.log(q[0].kind);
+}
+
+async function later(): Promise<void> {
+  const a = mk();
+  if (a[0].kind === "a") {
+    await Promise.resolve();
+    a.shift();
+    console.log(a[0].kind, `<${a[0].kind}>`);
+  }
+}
+
+later();
+
+class P {
+  t: "p" | "q" = "p";
+  id = 1;
+  only = 3;
+}
+
+class R {
+  t: "p" | "q" = "q";
+  id = 2;
+}
+
+const xs: (P | R)[] = [new P(), new R()];
+if (xs[0] instanceof P) {
+  console.log(xs[0].only);
+  xs.shift();
+  console.log(xs[0].t, xs[0].id);
+  const id: number = xs[0].id;
+  console.log(id);
+}
+
+interface S1 {
+  kind: "s";
+  f(): number;
+}
+
+interface S2 {
+  kind: "t";
+  f(): number;
+}
+
+const ys: (S1 | S2)[] = [
+  { kind: "s", f: () => 1 },
+  { kind: "t", f: () => 2 },
+];
+if (ys[0].kind === "s") {
+  ys.shift();
+  console.log(ys[0].kind);
+}
+const zs: ({ ok: true; v: number } | { ok: false; e: string })[] = [
+  { ok: true, v: 1 },
+  { ok: false, e: "bad" },
+];
+while (zs.length > 0 && zs[0].ok) {
+  zs.shift();
+  console.log(zs[0].ok);
+}
+
+// A variable without a type has the type the test left.
+const names: Record<"a" | "b", number> = { a: 1, b: 2 };
+
+function onlyA(k: "a"): string {
+  return "A" + k;
+}
+
+const ks: M[] = [{ kind: "a", n: 1, v: 1 }];
+if (ks[0].kind === "a") {
+  const k = ks[0].kind;
+  const o = { kind: ks[0].kind, n: 2, v: 3 };
+  const j: M = o;
+  console.log(onlyA(k), onlyA(ks[0].kind), j.kind);
+}
+if (ks[0].kind !== "c") {
+  const { kind } = ks[0];
+  console.log(names[kind], names[ks[0].kind]);
+  const k = ks[0].kind;
+  switch (k) {
+    case "a":
+      console.log("first");
+      break;
+    case "b":
+      break;
+    default:
+      const n: never = k;
+      console.log(n);
+  }
+}
+const bs: ({ b: true; v: number } | { b: false })[] = [{ b: true, v: 1 }];
+if (bs[0].b) {
+  const b = bs[0].b;
+  const t: true = b;
+  console.log(t);
+}

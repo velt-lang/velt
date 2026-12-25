@@ -1,0 +1,97 @@
+// check: no leaks
+// A `let` of type `unknown` or `any` without a value is `undefined` until a closure assigns it,
+// also where a getter or another closure reads it first (#5507).
+function start() {
+  let value: unknown;
+  let other: any;
+  let third: unknown = undefined;
+  Promise.resolve(3).then((v) => {
+    value = v;
+    other = { v };
+    third = [v];
+  });
+  return {
+    get value() {
+      return value;
+    },
+    get other() {
+      return other;
+    },
+    third: () => third,
+    kind: () => typeof value,
+    has: () => value !== undefined && other != null,
+    or: () => (value ?? "none") as unknown,
+  };
+}
+
+const s = start();
+
+function show() {
+  console.log(s.value, s.other, s.third(), s.kind(), s.has(), s.or());
+}
+
+show();
+let top: unknown;
+
+function readTop() {
+  return top;
+}
+
+console.log(readTop());
+setTimeout(
+  () => {
+    top = "set";
+  },
+  0,
+);
+
+class Cell<T> {
+  get: () => T | undefined;
+  set: (v: T) => void;
+  constructor() {
+    let held: any;
+    this.get = () => held;
+    this.set = (v) => {
+      held = v;
+    };
+  }
+}
+
+const c = new Cell<string>();
+console.log(c.get());
+c.set("a");
+console.log(c.get());
+
+function counter() {
+  let n: any;
+  const inc = () => {
+    n = (n ?? 0) + 1;
+    return n;
+  };
+  const peek = () => n;
+  return { inc, peek };
+}
+
+const k = counter();
+console.log(k.peek(), k.inc(), k.inc(), k.peek());
+
+function compound() {
+  let t: any;
+  const add = (x: string) => {
+    t += x;
+  };
+  add("b");
+  return () => t;
+}
+
+console.log(compound()());
+
+async function main() {
+  await null;
+  await null;
+  show();
+  await new Promise<void>((r) => setTimeout(r, 1));
+  console.log(readTop());
+}
+
+main();

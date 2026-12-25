@@ -1,0 +1,15 @@
+// Row for #379 records part 1a (reads by computed key of an 8-key literal's last keys). Count instructions (cachegrind), base and head compiler
+// with their std.
+type R = Record<string, number>;
+
+function main() {
+  const r: R = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8 };
+  const keys: string[] = ["eight", "seven", "six", "five"];
+  let t = 0;
+  for (let i = 0; i < 1000000; i++) {
+    t += r[keys[i % keys.length]] ?? 1;
+  }
+  console.log(t);
+}
+
+main();

@@ -10,7 +10,7 @@ export class File extends Blob {
   #name: string = "";
   #modified: i64 = 0;
 
-  constructor(parts: BlobPart[], name: string, options?: FilePropertyBag) {
+  constructor(parts: readonly BlobPart[], name: string, options?: FilePropertyBag) {
     super(parts, { type: options == null ? "" : (options.type ?? "") });
     this.#name = name;
     const at = options == null ? null : options.lastModified;

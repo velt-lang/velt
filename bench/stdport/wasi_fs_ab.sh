@@ -10,6 +10,7 @@
 # Each checkout is built into its target dir first (release velt, velt_support, and
 # velt_support for wasm32-wasip1). Needs: cargo, valgrind, wasmtime, the wasm32-wasip1 target.
 set -u
+. "$(dirname "${BASH_SOURCE[0]}")/../pinned_zig.sh"
 [ $# -eq 5 ] || { sed -n '8p' "$0"; exit 2; }
 declare -A TREE=([base]=$1 [head]=$3) TARGET=([base]=$2 [head]=$4)
 W=$5

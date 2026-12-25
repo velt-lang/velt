@@ -1,0 +1,6 @@
+{ a: true, b: 2, c: 1 } [ 'a', 'b', 'c' ] {"a":true,"b":2,"c":1}
+{ b: 2, c: 1, a: true } [ 'b', 'c', 'a' ] {"b":2,"c":1,"a":true}
+{ c: 1, b: 2, a: true } [ 'c', 'b', 'a' ] {"c":1,"b":2,"a":true}
+{ a: true, c: 1, b: 2 } [ 'a', 'c', 'b' ] {"a":true,"c":1,"b":2}
+{ b: 2, a: true } [ 'b', 'a' ] {"b":2,"a":true}
+[ 'h', 'v' ] {"v":1,"h":{"b":2,"a":true}}

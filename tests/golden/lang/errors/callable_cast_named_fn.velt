@@ -1,0 +1,20 @@
+// A function the program names (a variable, a function a callable object was passed as) cast to
+// a callable object type is refused: in TypeScript the cast is the function itself, so a second
+// cast, a comparison or a member written through one sees it; here each cast would be an object
+// of its own. Node prints `true`, `x true`, then `one`.
+interface Opt {
+  (n: number): string;
+  label?: string;
+}
+
+const f = (n: number): string => "f" + n;
+const r = f as Opt;
+console.log((r as unknown) === (f as unknown));
+r.label = "x";
+const q = f as Opt;
+console.log(q.label, r === q);
+
+const o = ((n: number): string => "x" + n) as Opt;
+o.label = "one";
+const plain: (n: number) => string = o;
+console.log((plain as Opt).label);

@@ -21,7 +21,7 @@
 
 use velt_common::Diagnostic;
 
-use super::impls::check_method_sig;
+use super::impl_sigs::check_method_sig;
 use crate::ctx::Ctx;
 use crate::defs::Bound;
 use crate::hir::{DefId, ImplBound, ImplDef, TyId, TyKind};
@@ -212,7 +212,7 @@ fn check(cx: &mut Ctx, e: usize, b: &Bound, span: velt_common::Span) -> Option<I
             (Some(r), _) => {
                 check_method_sig(cx, r.def, &owner_args, (m, &iname), &full_args, None, None);
                 // Called through `Callee::ParamMethod`: the interface's borrow ABI.
-                cx.fn_info_mut(r.def).fixed_modes = true;
+                cx.fix_modes(r.def);
                 methods.push(r.def);
             }
             (None, Some(def)) => methods.push(def),

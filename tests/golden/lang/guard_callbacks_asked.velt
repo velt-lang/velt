@@ -1,0 +1,54 @@
+// The narrowed type of a `filter` with a type guard where only some calls need it: from another
+// function, a module constant, a member, and beside a variable of the same name that keeps the
+// elements' own type.
+type Doc = { kind: "doc"; size: number };
+type Dir = { kind: "dir"; count: number };
+type Entry = Doc | Dir;
+
+const entries: Entry[] = [
+  { kind: "doc", size: 3 },
+  { kind: "dir", count: 1 },
+  { kind: "doc", size: 2 },
+];
+const count = (es: Entry[]): number => es.length;
+const sum = (ds: Doc[]): number => ds.reduce((a, d) => a + d.size, 0);
+
+function docs(es: Entry[]) {
+  return es.filter((e) => e.kind === "doc");
+}
+
+const all = entries.filter((e) => e.kind === "dir");
+
+class Folder {
+  docs() {
+    return entries.filter((e): e is Doc => e.kind === "doc");
+  }
+}
+
+function first(): number {
+  const found = docs(entries);
+  return found[0]!.size;
+}
+
+function second(): number {
+  const found = entries.filter((e) => e.kind === "doc");
+  return count(found);
+}
+
+function third(): number {
+  return all[0]!.count;
+}
+
+console.log(first(), second(), third(), sum(new Folder().docs()));
+const box = { dirs: entries.filter((e) => e.kind === "dir"), rest: 1 };
+console.log(box.dirs.map((d) => d.count).join(), box.rest);
+const show = (d: Doc): void => console.log(d.size);
+entries.filter((e) => e.kind === "doc").forEach(show);
+const isDoc = (e: Entry): e is Doc => e.kind === "doc";
+for (const e of entries) {
+  if (isDoc(e)) {
+    console.log(e.size);
+  } else {
+    console.log(e.count);
+  }
+}

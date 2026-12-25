@@ -9,6 +9,7 @@
 use velt_common::Span;
 use velt_syntax::ast;
 
+use super::downcast::Instance;
 use super::setters::synth;
 use crate::any::Dynamic;
 use crate::body::narrow::Fact;
@@ -78,15 +79,16 @@ impl FnCx<'_, '_> {
         args: &[ast::Expr],
     ) -> Option<(Vec<Fact>, Vec<Fact>)> {
         let arg = self.dynamic_is_array_arg(callee, args)?;
-        Some((self.dynamic_to_any_fact(arg), vec![]))
+        let facts = match self.own_dynamic_local(arg) {
+            Some(l) => self.dynamic_to_any_fact(l),
+            None => vec![],
+        };
+        Some((facts, vec![]))
     }
 
     /// `x` (an `unknown` variable) reads as an `any` where a test that leaves its type open
     /// holds; nothing for an `any` variable, which already does.
-    pub(crate) fn dynamic_to_any_fact(&mut self, e: &ast::Expr) -> Vec<Fact> {
-        let Some(l) = self.own_dynamic_local(e) else {
-            return vec![];
-        };
+    fn dynamic_to_any_fact(&mut self, l: hir::LocalId) -> Vec<Fact> {
         let t = self.local_ty(l);
         match (self.cx.dynamic(t), self.any_ty()) {
             (Some(Dynamic::Unknown | Dynamic::Object), Some(any)) => vec![Fact::Class(l, any)],
@@ -94,12 +96,29 @@ impl FnCx<'_, '_> {
         }
     }
 
+    /// The facts of `typeof l === tag` for an `any` / `unknown` variable `l` (also a `case` of
+    /// `switch (typeof l)`): it reads as the type the tag names.
+    pub(crate) fn dynamic_tag_facts(&mut self, l: hir::LocalId, tag: &str) -> Vec<Fact> {
+        let unknown = self.cx.dynamic(self.local_ty(l)) == Some(Dynamic::Unknown);
+        let t = match tag {
+            "number" => self.cx.ty.f64,
+            "string" => self.cx.ty.str_,
+            "boolean" => self.cx.ty.bool_,
+            "symbol" => self.cx.ty.intern(hir::TyKind::Symbol),
+            "bigint" => self.cx.bigint_type(),
+            "undefined" if unknown => self.cx.ty.undefined(),
+            // TypeScript's `Function` (issue #926): called through the descriptor.
+            "function" => return self.dynamic_to_function_fact(l),
+            // TypeScript's `object | null` (issue #926), which is `object` here.
+            "object" => return self.dynamic_to_object_fact(l),
+            _ => return vec![],
+        };
+        vec![Fact::Class(l, t)]
+    }
+
     /// `x` (an `unknown` variable) reads as an `object` where `typeof x === "object"` holds
     /// (TypeScript's `object | null`; issue #926).
-    pub(crate) fn dynamic_to_object_fact(&mut self, e: &ast::Expr) -> Vec<Fact> {
-        let Some(l) = self.own_dynamic_local(e) else {
-            return vec![];
-        };
+    fn dynamic_to_object_fact(&mut self, l: hir::LocalId) -> Vec<Fact> {
         let t = self.local_ty(l);
         let Some(defs) = self.cx.any else {
             return vec![];
@@ -113,17 +132,14 @@ impl FnCx<'_, '_> {
 
     /// `x` reads as a `Function` where `typeof x === "function"` holds, as in TypeScript, when
     /// it is an `unknown` (issue #926); an `object` reads as an `any` there, and an `any` stays.
-    pub(crate) fn dynamic_to_function_fact(&mut self, e: &ast::Expr) -> Vec<Fact> {
-        let Some(l) = self.own_dynamic_local(e) else {
-            return vec![];
-        };
+    fn dynamic_to_function_fact(&mut self, l: hir::LocalId) -> Vec<Fact> {
         let t = self.local_ty(l);
         match (self.cx.dynamic(t), self.cx.any) {
             (Some(Dynamic::Unknown), Some(defs)) => {
                 let function = self.cx.ty.intern(hir::TyKind::Dyn(defs.function, vec![]));
                 vec![Fact::Class(l, function)]
             }
-            _ => self.dynamic_to_any_fact(e),
+            _ => self.dynamic_to_any_fact(l),
         }
     }
 
@@ -143,6 +159,8 @@ impl FnCx<'_, '_> {
             ("number", _) => self.cx.ty.f64,
             ("string", _) => self.cx.ty.str_,
             ("boolean", _) => self.cx.ty.bool_,
+            ("symbol", _) => self.cx.ty.intern(hir::TyKind::Symbol),
+            ("bigint", _) => self.cx.bigint_type(),
             ("function", Dynamic::Unknown) => {
                 self.cx.ty.intern(hir::TyKind::Dyn(defs.function, vec![]))
             }
@@ -175,6 +193,24 @@ impl FnCx<'_, '_> {
         typed(self, u).then(|| (vec![Fact::Class(token, target)], vec![]))
     }
 
+    /// Facts of `x.f instanceof C` on a field path of type `unknown` or `object`: it reads as a
+    /// `C` where the test holds, checked again at each read (`FnCx::narrowed_field`). An `any`
+    /// reads its members as it is.
+    pub(crate) fn dynamic_instance_field(
+        &mut self,
+        e: &ast::Expr,
+        class: hir::DefId,
+    ) -> Option<(Vec<Fact>, Vec<Fact>)> {
+        let (token, _, u, _) = self.field_with_members(e)?;
+        if self.cx.dynamic(u).is_none_or(|d| d == Dynamic::Any) {
+            return None;
+        }
+        match self.instance_kind(u, class) {
+            Ok(Instance::Maybe(target)) => Some((vec![Fact::Class(token, target)], vec![])),
+            _ => None,
+        }
+    }
+
     /// The type an `any` / `unknown` value `t` narrows to by `instanceof` of the generic class
     /// `class`: `any` (TypeScript's `C<any>`), since the type arguments of the instance held are
     /// known only at run time.
@@ -191,6 +227,121 @@ impl FnCx<'_, '_> {
         let t = self.local_ty(l);
         self.cx.dynamic(t)?;
         self.any_ty()
+    }
+
+    /// Facts of `x === test`, `x` a variable of type `unknown`: where it holds, `x` reads as the
+    /// value it equals, as in TypeScript. `None` where `test` is no value of a primitive type.
+    pub(crate) fn unknown_eq_facts(
+        &mut self,
+        x: &ast::Expr,
+        test: &ast::Expr,
+    ) -> Option<Vec<Fact>> {
+        let l = self.own_dynamic_local(x)?;
+        if self.cx.dynamic(self.local_ty(l)) != Some(Dynamic::Unknown) {
+            return None;
+        }
+        self.eq_value_type(test).map(|t| vec![Fact::Class(l, t)])
+    }
+
+    /// The type a value has that equals (`===`) `test`: the literal's, also of a constant that
+    /// is one, a `number` for a number, or the primitive type of a variable. `None` for any
+    /// other expression, and for a variable of a union, which TypeScript doesn't narrow by.
+    pub(crate) fn eq_value_type(&mut self, test: &ast::Expr) -> Option<TyId> {
+        let test = match &test.kind {
+            ast::ExprKind::Paren(x) => return self.eq_value_type(x),
+            _ => test,
+        };
+        let id = match &test.kind {
+            ast::ExprKind::Ident(id) => Some(id),
+            _ => None,
+        };
+        let lit = crate::body::narrow::literal_of(test).or_else(|| self.const_lit(id?));
+        if let Some(l) = lit {
+            return Some(match l.lit {
+                ast::Lit::Str(s) => self.cx.lit_type(hir::LitValue::Str(s)),
+                ast::Lit::Bool(b) => self.cx.lit_type(hir::LitValue::Bool(b)),
+                ast::Lit::Int { .. } | ast::Lit::Float { .. } => self.cx.ty.f64,
+                _ => return None,
+            });
+        }
+        let t = self.peek_local_ty(&id?.name)?;
+        (self.cx.union_members(t).is_none() && self.is_value_type(t)).then_some(t)
+    }
+
+    /// The type a value of type `unknown` has whose `typeof` is the string `test`: also `object`
+    /// (TypeScript's `object | null`) and `Function`.
+    pub(crate) fn typeof_value_type(&mut self, test: &ast::Expr) -> Option<TyId> {
+        let ast::Lit::Str(tag) = crate::body::narrow::literal_of(test)?.lit else {
+            return None;
+        };
+        let defs = self.cx.any?;
+        Some(match tag.as_str() {
+            "string" => self.cx.ty.str_,
+            "number" => self.cx.ty.f64,
+            "boolean" => self.cx.ty.bool_,
+            "object" => self.cx.ty.intern(hir::TyKind::Dyn(defs.object, vec![])),
+            "function" => self.cx.ty.intern(hir::TyKind::Dyn(defs.function, vec![])),
+            _ => return None,
+        })
+    }
+
+    /// The read `e` of an `unknown` a guard's `x is T` narrowed, converted as `x as T` is: an
+    /// object with more keys than `T` stays the one object, and what a generator or a function
+    /// throws, which `T` can't say, reaches a `catch` (#6754).
+    pub(super) fn guarded_as_cast(&mut self, e: hir::Expr, target: TyId) -> hir::Expr {
+        // A function of the very type is read where it is, and only another is shared
+        // (`exact_or_forwarding`).
+        let value = match self.cx.ty.kind(target) {
+            hir::TyKind::FnPtr { .. } => e,
+            _ => self.share_if_place(e),
+        };
+        let h = self.cast_dynamic(value, target);
+        self.note_view_cast(&h);
+        h
+    }
+
+    /// Is a value of type `t` more than a primitive or an instance of a class: a function, an
+    /// object, a record, an interface, an array, a generator or a union with one?
+    pub(crate) fn converts_as_cast(&mut self, t: TyId) -> bool {
+        match self.cx.ty.kind(t) {
+            // In a `try`, one of other parameter types is refused where it is read, for the `catch`
+            // to take the `TypeError`, which the closure calling it would not give it.
+            hir::TyKind::FnPtr { .. } => return self.f.catch_depth == 0,
+            hir::TyKind::Array(_) | hir::TyKind::Tuple(_) => return true,
+            hir::TyKind::Adt(..) if self.cx.is_object_type(t) => return true,
+            hir::TyKind::Adt(..) if self.record_args(t).is_some() => return true,
+            // An interface with methods, which an object literal may be too.
+            hir::TyKind::Dyn(..) if self.cx.dynamic(t).is_none() => return true,
+            _ => {}
+        }
+        !self.cx.generators_in(t).is_empty()
+            || self.cx.union_members(t).is_some() && !self.is_value_type(t)
+    }
+
+    /// Is `t` a string, number, boolean or literal type, or a union of those?
+    fn is_value_type(&mut self, t: TyId) -> bool {
+        match self.cx.ty.kind(t) {
+            hir::TyKind::Str
+            | hir::TyKind::Bool
+            | hir::TyKind::Int(_)
+            | hir::TyKind::Float(_)
+            | hir::TyKind::Literal(_) => true,
+            _ => (self.cx.union_members(t))
+                .is_some_and(|ms| ms.into_iter().all(|m| self.is_value_type(m))),
+        }
+    }
+
+    /// What the `unknown` local `l` reads as where it is a value of type `a` or one of type `b`
+    /// ([`Self::eq_value_type`]).
+    pub(crate) fn unknown_values_join(
+        &mut self,
+        l: hir::LocalId,
+        a: TyId,
+        b: TyId,
+    ) -> Option<TyId> {
+        self.cx.dynamic(self.local_ty(l))?;
+        (self.is_value_type(a) && self.is_value_type(b))
+            .then(|| self.cx.union_of(&[a, b], false, Span::DUMMY))
     }
 
     /// `Number.isFinite(x)`, `Number.isNaN(x)`, `Number.isInteger(x)` and
@@ -292,6 +443,9 @@ impl FnCx<'_, '_> {
         want: Want,
         span: Span,
     ) -> Option<hir::Expr> {
+        if let Some(h) = self.known_key_member(object, prop, want, span) {
+            return Some(h);
+        }
         // Most reads are in scopes no test narrowed to a type.
         if want == Want::BorrowMut || self.f.scopes.iter().all(|s| s.classes.is_empty()) {
             return None;
@@ -327,8 +481,128 @@ impl FnCx<'_, '_> {
             Ok(h) | Err(h) => h,
         };
         match self.dynamic_get(boxed, &prop.name, want, span) {
-            Ok(read) => Some(self.cast_dynamic(read, fty)),
+            Ok(read) => {
+                let h = self.cast_dynamic(read, fty);
+                self.note_view_cast(&h);
+                Some(h)
+            }
             Err(_) => Some(self.error_expr(span)),
         }
+    }
+
+    /// The fact `"key" in x` gives where it holds and `x`, a variable or a field path, is an
+    /// `object` here: `x.key` is an `unknown` then, as TypeScript's `object & Record<"key",
+    /// unknown>` has it.
+    pub(super) fn object_key_fact(&mut self, key: &str, x: &ast::Expr) -> Option<Fact> {
+        let t = self.peek_ty(x)?;
+        if self.cx.dynamic(t) != Some(Dynamic::Object) {
+            return None;
+        }
+        let l = match self.named_local(x) {
+            Some(l) => l,
+            None => self.field_token(x)?,
+        };
+        let known = self.known_keys.iter().position(|k| k == key);
+        let k = known.unwrap_or_else(|| {
+            self.known_keys.push(key.to_string());
+            self.known_keys.len() - 1
+        });
+        Some(Fact::HasKey(l, k as u32))
+    }
+
+    /// The type of the last field of `path` from local `root` where a test found it in the
+    /// `object` before it ([`Self::object_key_fact`]).
+    pub(crate) fn known_key_ty(&mut self, root: hir::LocalId, path: &[String]) -> Option<TyId> {
+        let (key, before) = path.split_last()?;
+        let k = self.known_keys.iter().position(|k| k == key)? as u32;
+        let l = match before.is_empty() {
+            true => root,
+            false => self.find_token(root, before)?,
+        };
+        let defs = self.cx.any.filter(|_| self.knows_key(l, k))?;
+        Some(self.cx.ty.intern(hir::TyKind::Dyn(defs.unknown, vec![])))
+    }
+
+    /// Did a test find `key` in the `object` that `x`, a variable or a field path, holds?
+    fn key_known(&mut self, x: &ast::Expr, key: &str) -> bool {
+        let Some(k) = self.known_keys.iter().position(|k| k == key) else {
+            return false;
+        };
+        let l = self.key_local(x);
+        l.is_some_and(|l| self.knows_key(l, k as u32))
+    }
+
+    /// The string `index` is: a literal, or a `const` of one.
+    pub(super) fn constant_key(&mut self, index: &ast::Expr) -> Option<String> {
+        let ast::ExprKind::Ident(id) = &index.kind else {
+            return super::member::literal_key(index);
+        };
+        match self.const_lit(id)?.lit {
+            ast::Lit::Str(s) => Some(s),
+            _ => None,
+        }
+    }
+
+    fn key_local(&mut self, x: &ast::Expr) -> Option<hir::LocalId> {
+        // `x!` of an `x` that is an object.
+        let x = match &x.kind {
+            ast::ExprKind::NonNull(x) => x,
+            _ => x,
+        };
+        match self.named_local(x) {
+            Some(l) => Some(l),
+            None => self.existing_field_token(x),
+        }
+    }
+
+    /// The keys tests found in the `object` that `x` holds, as facts of local `to`, given it.
+    pub(crate) fn key_facts(&mut self, x: &ast::Expr, to: hir::LocalId) -> Vec<Fact> {
+        if self.known_keys.is_empty() {
+            return vec![];
+        }
+        let Some(l) = self.key_local(x) else {
+            return vec![];
+        };
+        let all = 0..self.known_keys.len() as u32;
+        let known: Vec<u32> = all.filter(|&k| self.knows_key(l, k)).collect();
+        known.into_iter().map(|k| Fact::HasKey(to, k)).collect()
+    }
+
+    /// `x["k"]` where `"k" in x` holds: `x.k`.
+    pub(super) fn known_key_index(
+        &mut self,
+        object: &ast::Expr,
+        index: &ast::Expr,
+        want: Want,
+        span: Span,
+    ) -> Option<hir::Expr> {
+        let prop = ast::Ident {
+            name: self.constant_key(index)?,
+            span: index.span,
+        };
+        self.known_key_member(object, &prop, want, span)
+    }
+
+    /// `x.key` where `"key" in x` holds ([`Self::object_key_fact`]): the member read as an `any`
+    /// reads it, an `unknown`.
+    pub(in crate::body) fn known_key_member(
+        &mut self,
+        object: &ast::Expr,
+        prop: &ast::Ident,
+        want: Want,
+        span: Span,
+    ) -> Option<hir::Expr> {
+        if want == Want::BorrowMut || !self.key_known(object, &prop.name) {
+            return None;
+        }
+        let defs = self.cx.any?;
+        let unknown = self.cx.ty.intern(hir::TyKind::Dyn(defs.unknown, vec![]));
+        let any = self.any_ty()?;
+        let obj = self.expr(object, None, Want::Borrow);
+        let (Ok(boxed) | Err(boxed)) = self.coerce_dynamic(obj, any, true);
+        let (Ok(read) | Err(read)) = self.dynamic_get(boxed, &prop.name, want, span);
+        let h = self.cast_dynamic(read, unknown);
+        let h = self.narrowed_field(object, prop, h, want, None);
+        Some(self.downcast_field(object, prop, h))
     }
 }

@@ -15,11 +15,12 @@ use crate::defs::{BodyState, FnSource};
 use crate::hir::DefId;
 
 /// The declarations, by address, whose bodies std's unit keeps: those of its functions that are
-/// the program's glue or ask for `Proxy`, and of those with a `catch`, whose variable's type is the program's when
-/// it makes more of what the `try` calls throw (`Ctx::std_catches_grown`).
+/// the program's glue or ask for `Proxy`, and of those whose types name what their calls throw (a
+/// `catch` variable's, a `Promise<T, E>`'s), which are the program's when it makes them throw
+/// more (`Ctx::std_types_grown`).
 pub(super) fn sources(cx: &Ctx) -> FxHashSet<usize> {
     (cx.glue_bodies.iter())
-        .chain(cx.unit_sums.caught.keys())
+        .chain(cx.unit_sums.typed_throws.keys())
         .chain(&cx.unit_sums.proxy_bodies)
         .filter_map(|&d| match cx.try_fn(d)?.source.get()? {
             FnSource::Decl(decl) => Some(decl as *const _ as usize),
@@ -84,12 +85,18 @@ pub(crate) fn after_generated(cx: &mut Ctx) {
     if !cx.units || cx.units_stage == super::Stage::Std {
         return;
     }
+    // Checked as the bodies of [`check`] are: with std's modes as declared, and a body one of them
+    // asks what it throws first (`before_throws`), or a `catch` around its call would have the
+    // error type of std's unit in every round (`ownToJSON`, which calls `callWith`, below it).
+    let app = cx.units_stage == super::Stage::App;
+    let declared = std::mem::replace(&mut cx.unit_sums.declared_now, app);
     // A whole-program check checks a std body once, when its walk first reaches it: the ones
     // [`check`] checked are not checked again for the modules the instances load.
     if check_from(cx, cx.unit_base, false) {
         crate::body::lazy_std::reach(cx);
         crate::body::returns::check_deferred(cx);
     }
+    cx.unit_sums.declared_now = declared;
 }
 
 /// Check std's body `d`, the program's glue, for the program. The closures its last check made
@@ -172,7 +179,12 @@ pub(crate) fn before_throws(cx: &mut Ctx, d: DefId) {
 /// Did std's stage check body `d`, which asked whether the program has `Proxy`, with another
 /// answer than this program's (`FnCx::uses_proxy`, `proxy_in_std_stage`)?
 fn proxy_differs(cx: &Ctx, d: DefId) -> bool {
-    let module = cx.try_fn(d).map(|f| f.module);
+    // The module from the unit's summary: a program asks this of each such body, and reading
+    // their records would decode them all.
+    let module = match cx.unit_sums.places.get(d.0 as usize) {
+        Some(&(super::kind::FN, m)) => Some(m as usize),
+        _ => cx.try_fn(d).map(|f| f.module),
+    };
     let path = module
         .and_then(|m| cx.modules.get(m))
         .map(|m| m.path.as_str());

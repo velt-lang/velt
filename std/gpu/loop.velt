@@ -1,0 +1,30 @@
+// velt/gpu (internal): the loop of a `@gpu` function that the graphics card runs a turn at a time.
+
+/**
+ * The loop of a `@gpu` function without an `@index`: `for (let i = 0; i < ys.length; i++) { … }`.
+ * Each run is one turn, and the printed function takes the number of the turn as its last
+ * parameter, a `u32` behind those of `GpuCode.params`.
+ */
+export struct GpuLoop {
+  /** The loop variable's name in Velt, for messages. */
+  name: string;
+  /** The last parameter's name in the text. */
+  symbol: string;
+  /**
+   * The place in `GpuCode.params` of what counts the runs: a buffer gives its number of elements, a
+   * value itself. That value may be an `i32` below 0, which is no run at all, as in the loop. A
+   * `WritableTexture2D` or `WritableTexture2DArray` gives its pixels, a run for each.
+   */
+  count: u32;
+  /**
+   * For a loop over the pixels of a texture, `for (let y …) { for (let x …) { … } }`: the name in the
+   * text of one more parameter, a `u32` behind `symbol`. That one is the pixel's column then, and this
+   * its row. `null` for any other loop.
+   */
+  row: string | null;
+  /**
+   * For one over the pixels of an array of textures, with `for (let layer …)` around both: the name of
+   * the parameter behind `row`, for the layer. The runs are as many as pixels in all layers together.
+   */
+  layer: string | null = null;
+}

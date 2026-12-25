@@ -1,0 +1,6 @@
+// `push` through `any` of a number that is not an integer onto an integer array stops, as a
+// write through `any` of it does, instead of cutting it to `2` (#5420; JavaScript keeps `2.5`).
+const xs: i32[] = [1];
+const a: any = xs;
+a.push(2.5);
+console.log(xs.join(","));

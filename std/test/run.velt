@@ -33,15 +33,15 @@ export async function runRegistered() {
     }
     process.exit(result.teardownFailed ? 1 : 0);
   } else if (plan != null) {
-    const ok = await runPlan(JSON.parse<Plan>(readFileSync(plan)));
+    const code = await runPlan(JSON.parse<Plan>(readFileSync(plan)));
     // The runner itself: every test process has ended, so nothing is pending and `main` returns
     // (exit code 0). The runtime then frees the module state, and with the block counters on its
     // report is the runner's own, exact: an exit would leave what these frames hold counted.
-    if (ok) {
+    if (code == 0) {
       return;
     }
     // A failed run ends itself, as a program's own `process.exit`: its report gets no verdict.
-    processExit(1);
+    processExit(code);
   } else {
     let failed = false;
     for (const f of files) {

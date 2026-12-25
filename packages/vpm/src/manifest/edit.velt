@@ -1,6 +1,6 @@
-// vpm: `velt add`'s change of a `package.velt`: the dependency is put into the text where it belongs
-// and everything else, comments too, stays as it is. `velt fmt` lays the result out, which is up to
-// the caller.
+// vpm: `velt add`'s and `velt remove`'s changes of a `package.velt`: the dependency is put into the text
+// where it belongs, or taken out, and everything else, comments too, stays as it is. `velt fmt` lays the
+// result out, which is up to the caller.
 
 import {
   checkDependencyName,
@@ -139,6 +139,71 @@ export function withDependency(
   }
   const out = apply(text, changes);
   check(out, `${MANIFEST_FILE} with \`${name}\`: `);
+  return out;
+}
+
+const NEWLINE: u8 = 10;
+const STAR: u8 = 42;
+const COMMA: u8 = 44;
+const SLASH: u8 = 47;
+
+// Where the comma of the property that ends at `at` is, past blanks and comments; null when it has none.
+function commaAfter(bytes: u8[], at: i64): i64 | null {
+  let i = at;
+  while (i < bytes.length) {
+    if (bytes[i] == COMMA) {
+      return i;
+    }
+    const next = i + 1 < bytes.length ? bytes[i + 1] : 0;
+    if (bytes[i] == SLASH && next == SLASH) {
+      while (i < bytes.length && bytes[i] != NEWLINE) {
+        i += 1;
+      }
+    } else if (bytes[i] == SLASH && next == STAR) {
+      i += 2;
+      while (i + 1 < bytes.length && !(bytes[i] == STAR && bytes[i + 1] == SLASH)) {
+        i += 1;
+      }
+      i += 2;
+    } else if (bytes[i] > 32) {
+      return null;
+    } else {
+      i += 1;
+    }
+  }
+  return null;
+}
+
+/** The manifest `text` without its dependency `name`. `velt fmt` still has to lay the text out. */
+export function withoutDependency(text: string, name: string): string throws VpmError {
+  check(text, `${MANIFEST_FILE}: `);
+  let out = "";
+  try {
+    const dependencies = parseManifest(text).get("dependencies");
+    const key = dependencies?.keySpan(name) ?? null;
+    const value = dependencies?.get(name) ?? null;
+    if (key == null || value == null) {
+      const names = dependencies?.keys ?? [];
+      const has =
+        names.length == 0 ? "none" : names.map((n: string): string => `\`${n}\``).join(", ");
+      throw new VpmError(
+        `\`${name}\` is not in the \`dependencies\` of ${MANIFEST_FILE}, which has ${has}`,
+      );
+    }
+    // With its comma, wherever that is, and the blanks between; a comment between them stays.
+    const bytes = utf8Encode(text);
+    const comma = commaAfter(bytes, value.span.hi);
+    if (comma == null) {
+      out = apply(text, [{ lo: key.lo, hi: value.span.hi, text: "" }]);
+    } else {
+      const between = utf8DecodeLossy(bytes.slice(value.span.hi, comma));
+      const kept = between.trim() == "" ? "" : between;
+      out = apply(text, [{ lo: key.lo, hi: comma + 1, text: kept }]);
+    }
+  } catch (e) {
+    throw e instanceof VpmError ? e : new VpmError(`${MANIFEST_FILE}: ${(e as Error).message}`);
+  }
+  check(out, `${MANIFEST_FILE} without \`${name}\`: `);
   return out;
 }
 

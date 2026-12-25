@@ -1,0 +1,16 @@
+undefined null 3 undefined
+undefined { x: 1 } undefined
+null s
+undefined 2 undefined
+{ n: 1 } undefined
+[ 1, 'x' ] [ 2 ] 4 a
+undefined undefined null
+undefined 5 undefined q
+null null null 3
+null undefined v 2
+z undefined k
+[ 1, undefined, undefined, null ]
+object { p: [ 1 ] }
+undefined undefined
+[ 's' ]
+undefined 1

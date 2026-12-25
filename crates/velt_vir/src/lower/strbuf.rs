@@ -8,6 +8,7 @@ use velt_sema::hir::{TyId, TyKind};
 use super::hook_calls::{self as hooks, ty, Construct, HookTy};
 use super::operand::proj;
 use super::{cint, FnLower};
+use crate::atomic::{AtomicCall, Order};
 use crate::vir::{self, BinOp, Const, Operand, Place, Proj, Rvalue, Stmt, Ty, STR_AGG};
 
 /// The longest literal text appended with the inline fast path (longer text is one call).
@@ -15,6 +16,9 @@ const INLINE_PUSH_MAX: usize = 32;
 
 /// `StringBuilder.append`, whose literal arguments are appended inline.
 const STRING_BUILDER_APPEND: &str = "std/text/string_builder::StringBuilder.append";
+
+/// The class whose text `append` adds to.
+const STRING_BUILDER: &str = "std/text/string_builder::StringBuilder";
 
 impl FnLower<'_, '_> {
     /// A fresh empty builder local with room for `cap` bytes (0 = allocate on first push),
@@ -99,6 +103,49 @@ impl FnLower<'_, '_> {
         write: impl FnOnce(&mut Self, Operand),
         slow_path: impl FnOnce(&mut Self),
     ) {
+        self.push_ascii_fast(buf, n, false, write, slow_path)
+    }
+
+    /// Append the literal `text` to the string at `buf` that an assignment appends to
+    /// (`s += "…" + x`, append.rs): ASCII of up to [`INLINE_PUSH_MAX`] bytes with the builder's
+    /// fast path inline, which here also tests that the buffer has no other holder (its count
+    /// is 1, as std's `isOnly` reads it). Unlike a builder's, a string's buffer may be shared
+    /// by another string that appends too (`t = s; s += "a"; t += "b"`): both would write past
+    /// the same text. Anything else is std's `strPushText`, as [`push_text`](Self::push_text).
+    pub(super) fn push_text_onto(&mut self, buf: &Operand, text: &str) {
+        if text.len() < 2 || !text.is_ascii() || text.len() > INLINE_PUSH_MAX {
+            return self.push_text(buf, text);
+        }
+        let n = text.len() as u64;
+        let sid = self.cx.static_bytes(text.as_bytes().to_vec(), 1);
+        let p = Operand::Const(Const::Static(sid), Ty::Ptr);
+        let w1 = cint((n * 0x1_0000_0001) as i128, Ty::U64);
+        let (b, p2) = (buf.clone(), p.clone());
+        self.push_ascii_fast(
+            buf,
+            n,
+            true,
+            |lw, dst| {
+                lw.push_stmt(Stmt::MemCopy {
+                    dst,
+                    src: p,
+                    size: n,
+                })
+            },
+            |lw| lw.push_text_call(b, p2, w1),
+        );
+    }
+
+    /// [`push_ascii_inline`](Self::push_ascii_inline), with the fast path also requiring the
+    /// buffer's count to be 1 when `only`.
+    fn push_ascii_fast(
+        &mut self,
+        buf: &Operand,
+        n: u64,
+        only: bool,
+        write: impl FnOnce(&mut Self, Operand),
+        slow_path: impl FnOnce(&mut Self),
+    ) {
         let p = Place {
             local: self.copy_to_temp(buf.clone(), Ty::Ptr),
             proj: vec![Proj::Deref(Ty::Agg(STR_AGG))],
@@ -121,6 +168,24 @@ impl FnLower<'_, '_> {
         let (fast, slow, done) = (self.new_block(), self.new_block(), self.new_block());
         self.branch(ok, fast, slow);
         self.switch_to(fast);
+        if only {
+            // The buffer's count, 8 bytes before its first byte in either kind of heap buffer
+            // (std/lang/string/prefix.velt `COUNT`), read as `isOnly` reads it.
+            let at = self.u64_op(BinOp::Sub, w0.clone(), cint(8, Ty::U64));
+            let at = self.rvalue_temp(Ty::Ptr, Rvalue::Cast(at, Ty::Ptr));
+            let count = self.atomic_call(
+                AtomicCall::Load {
+                    bits: 64,
+                    order: Order::Acquire,
+                },
+                vec![at],
+            );
+            let one =
+                self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, count, cint(1, Ty::U64)));
+            let unique = self.new_block();
+            self.branch(one, unique, slow);
+            self.switch_to(unique);
+        }
         let data = self.rvalue_temp(Ty::Ptr, Rvalue::Cast(w0, Ty::Ptr));
         let dst = self.rvalue_temp(Ty::Ptr, Rvalue::Binary(BinOp::PtrAdd, data, len));
         write(self, dst);
@@ -411,6 +476,18 @@ impl FnLower<'_, '_> {
         self.assign(proj(p, Proj::Field(2)), Rvalue::Use(w2));
     }
 
+    /// Is the place `e` the text of a `StringBuilder`? std's code passes it as a `string` to
+    /// functions that append to it, and it is private: whoever is given it gets the builder.
+    pub(super) fn builder_text(&mut self, e: &velt_sema::hir::Expr) -> bool {
+        let velt_sema::hir::ExprKind::Field { base, index: 0, .. } = &e.kind else {
+            return false;
+        };
+        let TyKind::Adt(d, _) = self.kind(base.ty) else {
+            return false;
+        };
+        matches!(self.cx.hir.def(d), velt_sema::hir::Def::Adt(a) if a.name == STRING_BUILDER)
+    }
+
     /// `b.append("text")` on a `StringBuilder` (string-building.md "Inline appends", #1677):
     /// literal ASCII text appended with the builder's fast path inline, as `JSON.stringify`'s glue
     /// appends its literal text ([`Self::push_ascii_inline`] says why a shared buffer needs no
@@ -433,7 +510,7 @@ impl FnLower<'_, '_> {
             return None;
         }
         let recv_ty = self.sub(recv.ty);
-        let (argv, _) = self.borrow_args(std::slice::from_ref(recv), None, false, false);
+        let (argv, _) = self.borrow_args(std::slice::from_ref(recv), None, false, None);
         let obj = self.copy_to_temp(argv.into_iter().next()?, Ty::Ptr);
         let field = self.field_place(&Place::local(obj), recv_ty, 0);
         let buf = self.addr(field);

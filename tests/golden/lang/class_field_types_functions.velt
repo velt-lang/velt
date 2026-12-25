@@ -1,0 +1,61 @@
+// Arrow fields without a type: what they throw is caught, and one that throws may replace them (#1495).
+class E1 {
+  h = () => {
+    throw new Error("boom");
+  };
+  g = (n: number) => {
+    if (n > 1) {
+      throw new RangeError("r");
+    }
+    return n;
+  };
+  p = async (n: number) => {
+    if (n > 1) {
+      throw new Error("late");
+    }
+    return n + 1;
+  };
+  q = () => 1;
+}
+
+const e = new E1();
+try {
+  e.h();
+} catch (x) {
+  console.log((x as Error).message);
+}
+try {
+  e.g(2);
+} catch (x) {
+  console.log((x as Error).message);
+}
+console.log(e.g(1), await e.p(1));
+try {
+  await e.p(2);
+} catch (x) {
+  console.log((x as Error).message);
+}
+e.q = () => {
+  throw new TypeError("swapped");
+};
+try {
+  console.log(e.q());
+} catch (x) {
+  console.log((x as Error).message);
+}
+
+function f() {
+  class L {
+    z = { a: 1 };
+    k = [1, 2].length;
+  }
+  return new L();
+}
+
+console.log(f().z, f().k);
+
+class O {
+  y = Math.min(4, 5);
+}
+
+console.log(new O().y);

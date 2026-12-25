@@ -29,6 +29,7 @@ use crate::defs::ParamSig;
 use crate::hir::{self, DefId, ExprKind as H, ImplDef, PassMode, TyId, TyKind};
 
 /// How a literal property is written.
+#[derive(Clone, Copy)]
 pub(super) enum Written<'e> {
     /// `k: v`, or `{ k }` (`None`).
     Value(Option<&'e ast::Expr>),
@@ -294,6 +295,7 @@ impl FnCx<'_, '_> {
                             continue;
                         }
                         let g = self.method_generic_type(&raw, n_iface, &iargs, key.span);
+                        self.note_literal_params(&raw.params, v);
                         let h = self.prop_value(&key, v, Some(g), false);
                         let h = self.coerce(h, g);
                         // Its own written parameter types take what the interface's do.
@@ -313,6 +315,7 @@ impl FnCx<'_, '_> {
                         let params = m.params.iter().map(|p| p.ty).collect();
                         exp = self.fn_type_rest(params, m.ret, Some(t), m.rest);
                     }
+                    self.note_literal_params(&m.params.clone(), v);
                     let (h, this) = match v {
                         Some(v) => self.slot_fn(v, exp, (iface, slot), dyn_ty),
                         None => (self.slot_shorthand(&key, exp, (iface, slot)), false),
@@ -362,6 +365,9 @@ impl FnCx<'_, '_> {
                 }
             }
             this_values.resize(values.len(), takes);
+            let stored = values.last().filter(|_| takes && ok).map(|v| v.1.ty);
+            values.extend(stored.and_then(|t| self.receiver_member(&key.name, w, t)));
+            this_values.resize(values.len(), false);
         }
         // An optional field given only a setter reads as `undefined` (#4000).
         let at = (iface, dyn_ty, n_methods);
@@ -404,8 +410,12 @@ impl FnCx<'_, '_> {
             }
             if *optional {
                 let index = values.len() as u32;
-                let null = self.mk(H::Lit(hir::Lit::Null), *ty, span);
-                values.push((name.clone(), null));
+                // `b?: unknown` left out: the dynamic `undefined`, as in any object literal.
+                let nothing = match self.cx.dynamic(*ty) {
+                    Some(_) => self.dynamic_nothing(hir::Nothing::Undefined, *ty, span),
+                    None => self.mk(H::Lit(hir::Lit::Null), *ty, span),
+                };
+                values.push((name.clone(), nothing));
                 this_values.push(false);
                 slots[n_methods + fi] = Some(Slot::Value(index));
             } else if ok {
@@ -665,6 +675,7 @@ impl FnCx<'_, '_> {
                 type_args,
                 fields,
                 converted: hir::Conversion::No,
+                spread: None,
             },
             ty,
             span,
@@ -685,7 +696,7 @@ impl FnCx<'_, '_> {
     }
 
     /// `fn_type`, ending in a rest parameter when `rest`.
-    fn fn_type_rest(
+    pub(super) fn fn_type_rest(
         &mut self,
         params: Vec<TyId>,
         ret: TyId,
@@ -710,6 +721,10 @@ impl FnCx<'_, '_> {
             (None, TyKind::Promise(v, e)) if e == self.cx.ty.never => {
                 let unknown = self.cx.ty.error;
                 self.cx.ty.promise_rejecting(v, unknown)
+            }
+            // With one, that is what the promise rejects with (`collect::sigs::promise_throws`).
+            (Some(throws), TyKind::Promise(v, e)) if e == self.cx.ty.never => {
+                self.cx.ty.promise_rejecting(v, throws)
             }
             _ => m.ret,
         };
@@ -769,6 +784,9 @@ impl FnCx<'_, '_> {
                     TyKind::Promise(w, f) if w == v => self.cx.ty.promise_rejecting(v, f),
                     _ => m.ret,
                 }
+            }
+            (Some(throws), TyKind::Promise(v, e), Some(_)) if e == self.cx.ty.never => {
+                self.cx.ty.promise_rejecting(v, throws)
             }
             _ => m.ret,
         };

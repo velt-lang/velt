@@ -1,0 +1,12 @@
+isolate_app_state_late_other.velt:13:3: error: `assigned` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_other.velt:13:3: `assigned` is assigned here, after the install
+isolate_app_state_late_other.velt:35:11: this call starts that work, and nothing awaits it on every path to the install
+isolate_app_state_late_other.velt:18:3: error: `inPlace` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_other.velt:18:3: `inPlace` is assigned here, after the install
+isolate_app_state_late_other.velt:39:11: this call starts that work, and nothing awaits it on every path to the install
+isolate_app_state_late_other.velt:23:3: error: `reduced` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_other.velt:23:3: `reduced` is assigned here, after the install
+isolate_app_state_late_other.velt:42:9: this call starts that work, and nothing awaits it on every path to the install
+isolate_app_state_late_other.velt:28:3: error: `listed` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_other.velt:28:3: `listed` is assigned here, after the install
+isolate_app_state_late_other.velt:32:62: this call starts that work, and nothing awaits it on every path to the install

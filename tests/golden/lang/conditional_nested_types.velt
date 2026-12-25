@@ -1,0 +1,49 @@
+// A conditional in a branch of another has the type its own branches give (#5636): the other
+// branch's type is no more than a hint for it, as in TypeScript.
+class A {
+  code = 1;
+  name = "s";
+  maybe: string | null = null;
+}
+
+class B {
+  n = 2;
+}
+
+const a = new A();
+
+function is(x: number, y: number): boolean {
+  return x === y;
+}
+
+function pick(k: number): void {
+  const mixed = is(k, 0) ? a.code : is(k, 1) ? a.name : 0;
+  const text: number | string = mixed;
+  console.log(text, typeof mixed);
+  console.log(is(k, 0) ? a.code : is(k, 1) ? a.code + 1 : "?");
+  console.log(is(k, 0) ? a.name : is(k, 1) ? a.code : "x");
+  console.log(is(k, 0) ? a.name : is(k, 1) ? a.code : 0);
+  console.log(is(k, 0) ? a.code : is(k, 1) ? 1 : a.name);
+  console.log(is(k, 0) ? a.code : is(k, 1) ? true : a.maybe);
+  console.log((is(k, 0) ? a.name : is(k, 1) ? 1 : 2) === 2);
+  console.log(
+    is(k, 2) ? a.code : is(k, 0) ? (is(k, 1) ? "in" : 5) : is(k, 1) ? [1, 2].length : "last",
+  );
+  console.log(is(k, 0) ? (is(k, 1) ? a.name : a.code) : a.name);
+  console.log(is(k, 0) ? a.code : (is(k, 1) ? 2 : 3) / 2);
+  console.log(String(is(k, 0) ? a : is(k, 1) ? null : "none").length);
+}
+
+for (const k of [0, 1, 2]) {
+  pick(k);
+}
+
+function shown(e: unknown): string {
+  return String(e instanceof A ? e.code : e instanceof B ? e.n : "?");
+}
+
+function held(e: any): string {
+  return `${e instanceof A ? e.code : e instanceof B ? "b" : 0}`;
+}
+
+console.log(shown(a), shown(new B()), shown(1), held(a), held(new B()), held(1));

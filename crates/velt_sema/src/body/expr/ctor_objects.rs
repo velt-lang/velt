@@ -16,7 +16,8 @@
 //! instance gets its kind's object, one each: `Object` (an object literal or a record; the
 //! prelude class `Object`'s object, so `=== Object` holds), `Array`, `Number` (also what the name
 //! `Number` gives where a dynamic value is expected; it converts as `Number(s)` when called),
-//! `String` (the prelude class `String`'s), `Boolean` and `Function`. A record made by
+//! `String` (the prelude class `String`'s), `Boolean`, `Function`, and `Promise` (what that name
+//! gives there too). A record made by
 //! `Object.create(null)` has no `constructor`: `undefined`. A class declared in a function or a
 //! block is one class per run in JavaScript, which one object can't be: naming it as a plain
 //! value is an error, and its instances' `constructor` a `TypeError`, both saying it is not
@@ -35,7 +36,9 @@ use crate::hir::{self, AdtKind, DefId, TyId, TyKind};
 use crate::hook_calls::{self as hooks, ty, HookTy};
 
 /// The kinds of values that hold no class instance, in the order `anyCtor` takes their objects.
-const KINDS: [&str; 6] = ["Object", "Array", "Number", "String", "Boolean", "Function"];
+const KINDS: [&str; 7] = [
+    "Object", "Array", "Number", "String", "Boolean", "Function", "Promise",
+];
 
 impl FnCx<'_, '_> {
     /// Class `d` named where a value of the dynamic type `exp` is expected: its object
@@ -115,12 +118,12 @@ impl FnCx<'_, '_> {
         }
         let record = self.cx.prelude_adt("Record");
         let object = kinds[0].clone();
-        let Ok([k0, k1, k2, k3, k4, k5]) = <[ast::Expr; KINDS.len()]>::try_from(kinds) else {
+        let Ok([k0, k1, k2, k3, k4, k5, k6]) = <[ast::Expr; KINDS.len()]>::try_from(kinds) else {
             panic!("ICE: one object per kind");
         };
         let fallback = |v| {
-            let [k0, k1, k2, k3, k4, k5] = [k0, k1, k2, k3, k4, k5].map(ty::Any::of);
-            hooks::any_ctor(ty::Any::of(v), k0, k1, k2, k3, k4, k5)
+            let [k0, k1, k2, k3, k4, k5, k6] = [k0, k1, k2, k3, k4, k5, k6].map(ty::Any::of);
+            hooks::any_ctor(ty::Any::of(v), k0, k1, k2, k3, k4, k5, k6)
         };
         let h = self.dynamic_class_match_where(
             obj,
@@ -172,26 +175,31 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// `Number` named where an `any`, `unknown`, `object` or `Function` is expected: the
-    /// `Number` kind's object, which `n.constructor` of a number is (module docs). `None` for
-    /// another name, or a `Number` of the program's own.
+    /// `Number` or `Promise` named where an `any`, `unknown`, `object` or `Function` is expected:
+    /// that kind's object, which `n.constructor` of a number, and `p.constructor` of a promise, is
+    /// (module docs). `None` for another name, or one of the program's own.
     pub(super) fn kind_name_value(
         &mut self,
         id: &ast::Ident,
         exp: Option<TyId>,
         want: Want,
     ) -> Option<hir::Expr> {
-        if crate::global_this::global_spelling(&id.name) != "Number" || self.is_local_name(&id.name)
-        {
+        let kind = match crate::global_this::global_spelling(&id.name) {
+            "Number" => "Number",
+            "Promise" => "Promise",
+            _ => return None,
+        };
+        if self.is_local_name(&id.name) {
             return None;
         }
         let exp = exp?;
         self.cx.dynamic(exp)?;
-        let prelude = self.cx.prelude.get("Number").cloned();
-        if prelude.is_none() || self.lookup_item(&id.name, id.span) != prelude {
+        let prelude = self.cx.prelude.get(kind).cloned();
+        if (kind == "Number" && prelude.is_none()) || self.lookup_item(&id.name, id.span) != prelude
+        {
             return None;
         }
-        let h = self.kind_object("Number", id.span)?;
+        let h = self.kind_object(kind, id.span)?;
         let h = match want {
             Want::Move => h,
             _ => self.share_if_place(h),
@@ -217,6 +225,7 @@ impl FnCx<'_, '_> {
             "Array" => self.cx.ty.array(any),
             "Number" => self.cx.ty.f64,
             "Boolean" => self.cx.ty.bool_,
+            "Promise" => self.cx.ty.str_,
             _ => self.cx.ty.unit,
         };
         let key = (object, self.cx.ty.fn_ptr(vec![], tag));
@@ -323,7 +332,7 @@ impl FnCx<'_, '_> {
 
     /// The constant under `key` in `objects.class_values`, made on first use in the module of
     /// class `owner` with initializer `init` (of type `ty`, when given); read as `want` says.
-    fn ctor_global(
+    pub(super) fn ctor_global(
         &mut self,
         key: (DefId, TyId),
         owner: DefId,
@@ -339,6 +348,7 @@ impl FnCx<'_, '_> {
         let a = self.cx.adt(owner)?;
         let (module, qual, decl) = (a.module, a.qual_name.clone(), a.span);
         let n = self.cx.objects.class_values.len();
+        let once = crate::body::recheck::Once::start(self.cx);
         let init = {
             let mut fcx = crate::body::driver::detached(self.cx, module, &[]);
             fcx.fn_name = format!("{qual}#ctor{n}");
@@ -375,6 +385,7 @@ impl FnCx<'_, '_> {
             .cx
             .alloc_def(Span::DUMMY, DefInfo::Global(Box::new(info)));
         self.cx.objects.class_values.push((key, g));
+        once.done(self.cx);
         Some(self.global_read(g, want, span))
     }
 }
@@ -390,7 +401,7 @@ fn class_object_args(printed: &str, msg: String, name: &str, span: Span) -> (Str
 
 type Str = crate::hook_calls::Arg<ty::Str, ast::Expr>;
 
-fn ident_expr(name: &str, span: Span) -> ast::Expr {
+pub(super) fn ident_expr(name: &str, span: Span) -> ast::Expr {
     synth(
         ast::ExprKind::Ident(ast::Ident {
             name: name.into(),
@@ -400,7 +411,7 @@ fn ident_expr(name: &str, span: Span) -> ast::Expr {
     )
 }
 
-fn arrow_param(name: &str, rest: bool, span: Span) -> ast::ArrowParam {
+pub(super) fn arrow_param(name: &str, rest: bool, span: Span) -> ast::ArrowParam {
     ast::ArrowParam {
         name: ast::Ident {
             name: name.into(),
@@ -414,7 +425,7 @@ fn arrow_param(name: &str, rest: bool, span: Span) -> ast::ArrowParam {
     }
 }
 
-fn call_ident(f: &str, args: Vec<ast::Expr>, span: Span) -> ast::Expr {
+pub(super) fn call_ident(f: &str, args: Vec<ast::Expr>, span: Span) -> ast::Expr {
     synth(
         ast::ExprKind::Call {
             callee: Box::new(ident_expr(f, span)),

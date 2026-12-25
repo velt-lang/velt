@@ -1,0 +1,73 @@
+// An overloaded function's value held as `any` or `unknown` is the function itself: called there,
+// compared, and cast to another set of signatures (#5461). A value that is no function is a
+// `TypeError` at the cast.
+function sig(t: number): number;
+function sig(t: string): string;
+function sig(t: any): any {
+  return t;
+}
+
+interface Fn {
+  (i: number, name: string): number;
+  (i: string, name: string): string;
+  (i: number): number;
+  (i: string): string;
+}
+
+const f =
+  function (i: any, name?: string): any {
+    return i;
+  } as Fn;
+const u0: any = f;
+console.log(u0(6), u0("x"), typeof u0);
+const h0 = u0 as (t: string) => string;
+console.log(h0("y"));
+const u: unknown = f;
+const g = u as typeof sig;
+console.log(g(6), g("x"));
+const u2: any = (x: any): any => x;
+const h = u2 as typeof sig;
+console.log(h("y"), h(3));
+const o: any = { f, n: 1 };
+console.log(o.f(1), o.f("z"));
+const q = o as { f: typeof sig; n: number };
+console.log(q.f(3), q.f("w"), q.n);
+const l: any = [f, sig];
+const ll = l as typeof sig[];
+console.log(ll[0](1), ll[1]("b"), ll.length);
+const mu: any = f;
+const opt = mu as (typeof sig | undefined);
+console.log(opt ? opt(8) : "none");
+const no: any = undefined;
+const opt2 = no as (typeof sig | undefined);
+console.log(opt2 === undefined);
+const un = mu as (typeof sig | string);
+if (typeof un === "function") {
+  console.log(un("u"));
+} else {
+  console.log("s", un);
+}
+
+function impl(x: any): any {
+  return typeof x === "number" ? x * 2 : x + x;
+}
+
+interface D {
+  (x: number): number;
+  (x: string): string;
+}
+
+const d = impl as D;
+console.log(d(2), d("a"));
+const held: any = d;
+console.log(held === (impl as any), held(4), typeof held);
+const back = held as D;
+console.log(back(5), back("c"));
+console.log(held.name);
+const v: any = { a: 1 };
+try {
+  const k = v as typeof sig;
+  console.log(k(1));
+} catch (e) {
+  console.log(e instanceof TypeError);
+}

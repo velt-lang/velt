@@ -14,10 +14,7 @@ pub(super) fn units_std_key(
     scope: &CheckScope,
     loaded: &loader::Loaded,
 ) -> Option<u64> {
-    let on = scope.units
-        && std::env::var_os("VELT_UNITS").is_some_and(|v| v == "2")
-        && std::env::var_os("VELT_UNITS_DISK").is_some();
-    if !on {
+    if !scope.units || !velt_sema::units_on_disk() {
         return None;
     }
     if let Some(key) = sess.units_key {
@@ -93,9 +90,9 @@ struct HashMemo {
 const HASH_MEMO: &str = "std-file-hashes";
 
 impl HashMemo {
-    /// The memo beside std's unit (`VELT_UNITS_DISK`).
+    /// The memo beside std's unit (`all_std::units_dir`).
     fn open() -> HashMemo {
-        HashMemo::in_dir(std::env::var_os("VELT_UNITS_DISK").map(std::path::PathBuf::from))
+        HashMemo::in_dir(super::all_std::units_dir())
     }
 
     /// The memo in directory `dir`; with none, one that keeps nothing.

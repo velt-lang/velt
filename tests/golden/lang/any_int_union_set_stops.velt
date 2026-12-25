@@ -1,0 +1,6 @@
+// `set` through `any` of a key that is no integer on a `Map` whose keys are `i32 | string` stops
+// instead of storing it as `2` (#5563; JavaScript keeps `2.5`).
+const m: any = new Map<i32 | string, i32>();
+m.set("a", 1).set(3, 2);
+m.set(2.5, m.size);
+console.log(m.has(2));

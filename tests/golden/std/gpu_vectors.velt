@@ -1,0 +1,67 @@
+// The vectors of velt/gpu on the processor: structs of `f32`, with operators part by part, a number
+// on either side of one, and the methods a graphics card has functions for.
+import { Vec2f, Vec3f, Vec4f, vec2f, vec3f, vec4f } from "velt/gpu";
+
+const v = vec3f(1, 2, 3);
+const w: Vec3f = { x: -1, y: 0.5, z: 2 };
+const k: f32 = 0.5;
+
+// Operators: with another vector, with a number written out, with an `f32`.
+console.log(v + w, v - w, v * w, v / w, -v);
+console.log(v + 1, v - 1, v * 2, v / 2, 1 + v, 1 - v, 2 * v, 6 / v);
+console.log(v * k, k * v, v * (k + v.x), (v + w) * k - v / k);
+let sum = v;
+sum += w;
+sum *= 2;
+sum -= v * k;
+sum /= k;
+console.log(sum, v == vec3f(1, 2, 3), v == w);
+
+// Each operand once, the left one first.
+const order: string[] = [];
+
+function next(name: string, x: f32): f32 {
+  order.push(name);
+  return x;
+}
+
+function make(name: string): Vec2f {
+  order.push(name);
+  return vec2f(3, 4);
+}
+
+console.log(make("a") * next("b", 2) + next("c", 1) / make("d"), order.join(""));
+
+// Parts, and one vector made of another.
+const q = vec4f(v, 4);
+console.log(q, q.xy, q.zw, q.xyz, v.xy, vec4f(q.zw, 7, 8), vec3f(q.xy, 9), vec4f(1, 2, 3, 4) == q);
+console.log(Vec2f.splat(1), Vec3f.splat(k), Vec4f.splat(-2));
+
+// Products and lengths.
+console.log(
+  v.dot(w),
+  v.xy.dot(w.xy),
+  q.dot(Vec4f.splat(1)),
+  v.cross(w),
+  vec3f(1, 0, 0).cross(vec3f(0, 1, 0)),
+);
+console.log(
+  vec3f(2, 3, 6).length(),
+  vec2f(3, 4).length(),
+  v.distance(w),
+  vec3f(0, 3, 4).normalize(),
+);
+console.log(vec2f(1, -1).reflect(vec2f(0, 1)), Vec2f.splat(0).normalize());
+
+// Part by part, with a vector or a number.
+const none = Vec2f.splat(NaN as f32);
+console.log(v.min(w), v.min(2), v.max(w), v.max(k * 5));
+console.log(v.clamp(w, v), v.clamp(1.5, 2.5), v.clamp(3, 2), (v * 9).clamp(0, 1));
+console.log(v.mix(w, 0), v.mix(w, 0.5), v.mix(w, 1), v.mix(w, vec3f(0, 1, 0.5)));
+console.log(v.step(2), v.step(w), none.step(0), Vec2f.splat(0).step(none));
+console.log(w.abs(), w.floor(), w.fract(), q.sqrt(), Vec2f.splat(0).exp(), v.pow(2), v.pow(w));
+
+// Twelve bytes in an array: a struct as any other.
+const at: Vec3f[] = [v, w, { x: 7, y: 8, z: 9 }];
+at[1] = at[1] + at[2] * 2;
+console.log(at, { ...v, y: 0 } as Vec3f);

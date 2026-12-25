@@ -28,7 +28,48 @@ declare c("fl") function fl_wake_context(): Ptr<void>;
 // The loop woke: the executor runs what is ready, and says when it next needs to.
 @ffi.export("fl_on_wake")
 function onWake(): i64 {
-  return ForeignLoop.runReady();
+  return counting.load() === 0 ? ForeignLoop.runReady() : countedTurns();
+}
+
+// The scenario `polls`: what `ForeignLoop.polls()` said of the turns (atomics: a function C calls
+// can't use other module state).
+const counting = new Atomic<i64>(0);
+const steps = new Atomic<i64>(0);
+const missed = new Atomic<i64>(0);
+const quiet = new Atomic<i64>(0);
+
+/** A turn that may run the task of `step()`, then turns until one has nothing ready: on a slow
+ * machine the next step's timer can be due already, but the steps come to an end. */
+function countedTurns(): i64 {
+  const before = ForeignLoop.polls();
+  const had = steps.load();
+  const first = ForeignLoop.runReady();
+  const after = ForeignLoop.polls();
+  if (after < before || (steps.load() > had && after === before)) {
+    missed.add(1);
+  }
+  let last = after;
+  let next = ForeignLoop.runReady();
+  for (let i = 0; i < 100 && ForeignLoop.polls() !== last; i++) {
+    last = ForeignLoop.polls();
+    next = ForeignLoop.runReady();
+  }
+  if (ForeignLoop.polls() === last) {
+    quiet.add(1);
+  }
+  return next;
+}
+
+export function countPolls(): void {
+  counting.store(1);
+}
+
+export function step(): void {
+  steps.add(1);
+}
+
+export function pollCounts(): string {
+  return `${steps.load()} steps, ${missed.load()} turns that ran one uncounted, some that ran none: ${quiet.load() > 0}`;
 }
 
 // An input event, on the first thread between `runReady()`s: the handler can't await, the task

@@ -10,6 +10,8 @@
 # own checks never ran (on 2026-12-07 five trains failed on breaks the PRs' checks select) costs
 # every other PR in it a rerun. `--no-pr-ci` skips this, for emergencies only, and says so.
 #
+# The merged tree must pass scripts/tree-check.sh (file sizes, FORMAT numbers), or nothing is pushed.
+#
 # State: $VELT_TRAINS_DIR (default ~/.velt-trains) gets <name>.txt with `branch`, `base`, one
 # "<pr> <head sha>" line per PR, and `run <id>`.
 # Where the merge is built: in a temporary worktree of this repository, or, with
@@ -57,6 +59,10 @@ for ph in $heads; do
   [ "\$(git rev-parse FETCH_HEAD)" = "\$sha" ] || { echo "MOVED #\$pr"; cd - >/dev/null; git worktree remove --force "\$W"; exit 1; }
   git -c core.hooksPath=/dev/null merge -q --no-ff --no-edit -m "train: #\$pr" \$sha >/dev/null 2>&1 || { echo "CONFLICT #\$pr"; git merge --abort; cd - >/dev/null; git worktree remove --force "\$W"; exit 1; }
 done
+if ! checked=\$(bash scripts/tree-check.sh "\$base"); then
+  echo "\$checked" | sed 's/^/TREE /'; cd - >/dev/null; git worktree remove --force "\$W"; exit 1
+fi
+echo "\$checked"
 git push -q origin HEAD:refs/heads/$name
 echo "BASE \$base"
 cd - >/dev/null; git worktree remove --force "\$W"
@@ -70,7 +76,7 @@ else
 fi
 echo "$out"
 base=$(echo "$out" | awk '/^BASE /{print $2}')
-[ -n "$base" ] || { echo "train not built: $(echo "$out" | grep -E "CONFLICT|MOVED" | tail -1)"; exit 1; }
+[ -n "$base" ] || { echo "train not built: $(echo "$out" | grep -E "CONFLICT|MOVED|TREE" | tail -1)"; exit 1; }
 { echo "branch $name"; echo "base $base"; for ph in $heads; do echo "${ph%%:*} ${ph#*:}"; done; } > "$dir/$name.txt"
 gh workflow run ci --repo $repo --ref "$name" >/dev/null
 # The run takes a moment to appear; wait for it rather than guessing.

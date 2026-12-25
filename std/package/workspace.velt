@@ -15,6 +15,9 @@ export type Workspace = {
   velt?: string;
   /// The registry of every member, as a package's `registry` field. Members leave it out.
   registry?: string;
+  /// The registry of every package under a root, as a package's `registries` field. Members leave it
+  /// out.
+  registries?: Record<string, string>;
   /// Requirements the members share: a member's `json: "workspace"` uses the `json` entry here.
   /// A member depends on another member with `name: "workspace"`.
   dependencies?: Record<string, Dependency>;

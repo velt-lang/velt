@@ -13,6 +13,7 @@
 #
 # Without a velt path it builds velt (release) first. Needs python3.
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/../../pinned_zig.sh"
 LINES=${1:-100000}
 VELT=${2:-}
 HERE=$(cd "$(dirname "$0")" && pwd)

@@ -1,0 +1,24 @@
+alone [ 'x', 'y' ] 1
+before [ 'x', 'y', 'q' ] 1
+after [ 'q', 'x', 'y' ] 1
+two [ 'x', 'y', 'x', 'y' ] 2
+arguments p,x,y,q 1
+a field [ 'f', 'g' ] 2
+a getter [ 'r', 'q' ] 1
+new [ 'l', 2 ] 0
+pop [ 'c', 'a', 1 ] 0
+a map [ 'm', 'q' ] 1
+an index [ 't0', 't2', 1 ] 0
+an index by a call [ 't1', 'q' ] 1
+an element of a call [ 'a', 'b', 'changed', 'z' ] 0
+a call [ 'a', 'b', 'changed', 'z' ] 0
+twice [
+  's',    'a',
+  'b',    'changed',
+  'z',    'changed',
+  'a',    'b',
+  'late', 'late'
+] 0
+a proxy [ 'l', 'q' ] 0
+its traps [ 'list' ] 0
+await [ 'x', 'y', 'q' ] 1

@@ -1,0 +1,9 @@
+one true 1 1
+map 1 false true
+two true false 1 2
+extends true true 1 1
+extends true true true 1
+abstract true true 1 1
+generic true true 1 1
+param true true false
+switch same same other other

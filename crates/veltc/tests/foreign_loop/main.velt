@@ -2,7 +2,8 @@
 // (descriptor, callback, none), `[3]` the scenario: `all` (timers, a socket, a wake from another
 // worker, a modal loop, a C thread's task, an event whose handler's task awaits), `exit`
 // (`process.exit` while the loop runs), `order` (two runs asked for at once), `leave` (`main`
-// returns while it runs), `throw` (`main` throws while it runs), and the misuses that stop the program: `misuse-run` (`run` off the
+// returns while it runs), `polls` (`ForeignLoop.polls()` grows in the turns that run a task and in no
+// other), `throw` (`main` throws while it runs), and the misuses that stop the program: `misuse-run` (`run` off the
 // first thread), `misuse-poll` (`runReady()` from a task's own call into the loop),
 // `misuse-thread` (`runReady()` on another thread), `misuse-none` (`runReady()` before any run).
 import { connect, listen } from "velt/net";
@@ -119,6 +120,24 @@ async function main() {
     }
     console.log("main throws while the loop runs");
     throw new Error("boom");
+  }
+  if (scenario === "polls") {
+    const stepping = spawn(
+      async () => {
+        fl.countPolls();
+        for (let i = 0; i < 5; i++) {
+          // timing: each step runs in a turn of the loop of its own, however late.
+          await sleep(1);
+          fl.step();
+        }
+        fl.quit();
+      },
+      { on: firstThread },
+    );
+    const turns = await ForeignLoop.run(() => fl.run(watch), wake);
+    await stepping;
+    console.log(fl.pollCounts());
+    return;
   }
   if (scenario === "order") {
     // Two runs asked for before either is entered: the first asked for runs first, and the

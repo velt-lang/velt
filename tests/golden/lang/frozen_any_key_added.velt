@@ -1,0 +1,21 @@
+// check: no leaks
+// A key added through `any` to a frozen object is Node's `TypeError`, which a `catch` takes, also in
+// a program that writes no field the object has (#6119).
+const made: { n: number } = Object.freeze({ n: 1 });
+
+interface Point {
+  x: number;
+}
+
+const point: Point = { x: 2 };
+Object.freeze(point);
+
+for (const o of [made, point] as any[]) {
+  try {
+    o.extra = 4;
+    console.log("added");
+  } catch (e) {
+    console.log(e instanceof TypeError, (e as Error).message);
+  }
+}
+console.log(made, point);

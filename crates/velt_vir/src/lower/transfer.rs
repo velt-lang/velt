@@ -89,7 +89,6 @@ impl Cx<'_> {
             TyKind::Promise(r, e) => vec![r, e],
             // The object behind it may be of any subclass, with fields of its own.
             TyKind::Adt(d, _) if self.is_class(t) && self.has_subclasses(d) => return true,
-            TyKind::Adt(..) if self.is_class(t) => self.adt_field_tys(t),
             _ => self.part_types(t),
         };
         parts
@@ -118,7 +117,7 @@ impl Cx<'_> {
             return false;
         }
         let parts = match self.kind(t) {
-            TyKind::Dyn(d, _) if self.hir.function == Some(d) => vec![],
+            TyKind::Dyn(d, _) if self.hir.function() == Some(d) => vec![],
             TyKind::Closure(_) | TyKind::FnPtr { .. } => vec![],
             // `any`, `unknown` and `object` may hold any value.
             _ if self.is_dynamic(t) => return true,
@@ -134,11 +133,10 @@ impl Cx<'_> {
                     // A generic subclass: what it holds depends on its arguments.
                     return true;
                 };
-                let mut parts = self.adt_field_tys(t);
+                let mut parts = self.part_types(t);
                 parts.extend(subs);
                 parts
             }
-            TyKind::Adt(..) if self.is_class(t) => self.adt_field_tys(t),
             TyKind::Array(e) | TyKind::Shared(e) => vec![e],
             TyKind::Map(k, v) => vec![k, v],
             TyKind::Promise(r, e) => vec![r, e],
@@ -154,11 +152,11 @@ impl Cx<'_> {
     }
 
     /// The types that implement interface `d`, or `None` when an impl is generic.
-    fn implementor_tys(&mut self, d: DefId) -> Option<Vec<TyId>> {
+    pub(super) fn implementor_tys(&mut self, d: DefId) -> Option<Vec<TyId>> {
         let impls = self.impls_of(d);
         let mut tys = vec![];
         for &i in impls.iter() {
-            let imp = &self.hir.impls[i as usize];
+            let imp = self.hir.imp(i);
             if imp.generics != 0 {
                 return None;
             }
@@ -168,9 +166,9 @@ impl Cx<'_> {
     }
 
     /// The types of the classes that extend class `d` directly, or `None` when one is generic.
-    fn subclass_tys(&mut self, d: DefId) -> Option<Vec<TyId>> {
+    pub(super) fn subclass_tys(&mut self, d: DefId) -> Option<Vec<TyId>> {
         let mut subs = vec![];
-        for (i, def) in self.hir.defs.iter().enumerate() {
+        for (i, def) in self.hir.all_defs().iter().enumerate() {
             let hir::Def::Adt(a) = def else { continue };
             if !matches!(a.base.map(|b| self.raw_kind(b)), Some(TyKind::Adt(b, _)) if *b == d) {
                 continue;
@@ -191,6 +189,10 @@ impl Cx<'_> {
     /// glue/many.rs)? A `shared<T>` was checked when it was made; a promise's result is not
     /// reachable from it.
     pub(super) fn reaches_fn(&mut self, t: TyId) -> bool {
+        super::record::answer("reaches_fn", t, || self.find_reaches_fn(t))
+    }
+
+    fn find_reaches_fn(&mut self, t: TyId) -> bool {
         if let Some(&r) = self.reaches_fn_memo.get(&t) {
             return r;
         }
@@ -228,6 +230,10 @@ impl Cx<'_> {
     /// object of `t`: a part that reaches a function value (a closure may capture the object), a
     /// subclass's fields, or a part that holds a `t` again (glue/many.rs counts such objects)?
     pub(super) fn walk_reenters(&mut self, t: TyId) -> bool {
+        super::record::answer("walk_reenters", t, || self.find_walk_reenters(t))
+    }
+
+    fn find_walk_reenters(&mut self, t: TyId) -> bool {
         if let Some(&r) = self.reenters_memo.get(&t) {
             return r;
         }
@@ -244,10 +250,7 @@ impl Cx<'_> {
                 return true;
             }
         }
-        let parts = match self.is_class(t) {
-            true => self.adt_field_tys(t),
-            false => self.part_types(t),
-        };
+        let parts = self.part_types(t);
         let mut seen = FxHashSet::default();
         (parts.into_iter()).any(|p| self.reaches_fn(p) || self.holds_type(p, t, &mut seen))
     }
@@ -286,7 +289,6 @@ impl Cx<'_> {
             TyKind::Shared(_) | TyKind::Promise(..) => return false,
             TyKind::Array(e) => vec![e],
             TyKind::Map(k, v) => vec![k, v],
-            TyKind::Adt(..) if self.is_class(p) => self.adt_field_tys(p),
             _ => self.part_types(p),
         };
         parts.into_iter().any(|q| self.holds_type(q, t, seen))
@@ -298,11 +300,11 @@ impl Cx<'_> {
     /// and its fields are followed in turn (#4154: a walk that took any class with a subclass for
     /// one reaching a function followed a cycle back through it). `None` when a subclass is
     /// generic: its fields depend on type arguments `t` doesn't give.
-    fn class_family_fields(&mut self, t: TyId) -> Option<Vec<TyId>> {
+    pub(super) fn class_family_fields(&mut self, t: TyId) -> Option<Vec<TyId>> {
         let TyKind::Adt(d, _) = self.kind(t) else {
             return Some(self.part_types(t));
         };
-        let mut parts = self.adt_field_tys(t);
+        let mut parts = self.part_types(t);
         for s in self.subclasses(d) {
             let hir::Def::Adt(a) = self.hir.def(s) else {
                 continue;
@@ -387,7 +389,7 @@ impl Cx<'_> {
     pub(super) fn clone_may_change(&mut self, t: TyId) -> bool {
         let exempt = self.is_regexp(t);
         self.own_clone(t)
-            .is_some_and(|m| !exempt || self.hir.changes_held.contains(&m))
+            .is_some_and(|m| !exempt || self.hir.changes_held().contains(&m))
     }
 
     /// Can a deep copy of a `t` call a class's own `clone()` (`own_clone`), or hold a promise?
@@ -410,7 +412,6 @@ impl Cx<'_> {
             TyKind::Adt(..) if self.own_clone(t).is_some() => return true,
             TyKind::Array(e) => vec![e],
             TyKind::Adt(d, _) if self.is_class(t) && self.has_subclasses(d) => return true,
-            TyKind::Adt(..) if self.is_class(t) => self.adt_field_tys(t),
             _ => self.part_types(t),
         };
         parts
@@ -461,7 +462,6 @@ impl Cx<'_> {
             TyKind::Adt(..) if honour_clones && self.own_clone(t).is_some() => return None,
             TyKind::Adt(d, _) if self.dispose_of(d).is_some() => return Some(t),
             TyKind::Array(e) => vec![e],
-            TyKind::Adt(..) if self.is_class(t) => self.adt_field_tys(t),
             _ => self.part_types(t),
         };
         parts
@@ -477,6 +477,10 @@ impl Cx<'_> {
     /// shallow `clone()` cannot leave a deep copy sharing objects (a copy for another thread
     /// least of all).
     pub(super) fn own_clone(&mut self, t: TyId) -> Option<DefId> {
+        super::record::answer("own_clone", t, || self.find_own_clone(t))
+    }
+
+    fn find_own_clone(&mut self, t: TyId) -> Option<DefId> {
         let TyKind::Adt(d, _) = self.kind(t) else {
             return None;
         };
@@ -505,6 +509,10 @@ impl Cx<'_> {
 
     /// Does a base class of the class `t` declare a `clone()` (which `t` doesn't honour)?
     pub(super) fn inherits_clone(&mut self, t: TyId) -> bool {
+        super::record::answer("inherits_clone", t, || self.find_inherits_clone(t))
+    }
+
+    fn find_inherits_clone(&mut self, t: TyId) -> bool {
         let TyKind::Adt(mut d, _) = self.kind(t) else {
             return false;
         };
@@ -529,7 +537,7 @@ impl Cx<'_> {
 
     fn find_own_clones(&self) -> FxHashMap<DefId, DefId> {
         let mut out = FxHashMap::default();
-        for (i, def) in self.hir.defs.iter().enumerate() {
+        for (i, def) in self.hir.all_defs().iter().enumerate() {
             let hir::Def::Fn(f) = def else { continue };
             let Some(TyKind::Adt(owner, _)) = f.self_ty.map(|t| self.raw_kind(t).clone()) else {
                 continue;
@@ -552,17 +560,6 @@ impl Cx<'_> {
 }
 
 impl FnLower<'_, '_> {
-    /// An owned argument of an async call: transferred when the call starts a spawned task.
-    pub(super) fn maybe_transfer(&mut self, v: Operand, ty: TyId) -> Operand {
-        match self.transfer_args {
-            true => {
-                let ty = self.sub(ty);
-                self.transfer_value(v, ty)
-            }
-            false => v,
-        }
-    }
-
     /// A borrow-ABI argument `v` (of type `ty`, still owned by the caller) for a spawned call:
     /// a copy for the task in a temporary of the enclosing scope when it can reach a counted
     /// object. The caller keeps its reference, so everything reachable is copied.

@@ -11,9 +11,14 @@ export type CsvWriteOptions = {
   crlf?: bool;
 };
 
-// Whether `field` must be quoted: it contains the delimiter, a quote or a line break.
-function needsQuotes(field: string, delim: string): bool {
-  return field.includes(delim) ||
+// A byte order mark, which a reader skips at the start of the text.
+const BOM: i64 = 0xfeff;
+
+// Whether `field` must be quoted: it contains the delimiter, a quote or a line break, or, as the
+// text's `first` field, starts with a byte order mark.
+function needsQuotes(field: string, delim: string, first: bool): bool {
+  return (first && field.charCodeAt(0) == BOM) ||
+    field.includes(delim) ||
     field.includes("\"") ||
     field.includes("\n") ||
     field.includes("\r");
@@ -31,7 +36,8 @@ export function stringifyCsv(rows: string[][], opts: CsvWriteOptions = {}): stri
   for (const row of rows) {
     const fields: string[] = arrayWithCapacity(row.length);
     for (const f of row) {
-      fields.push(needsQuotes(f, delim) ? `"${f.replaceAll("\"", "\"\"")}"` : f.clone());
+      const first = lines.length == 0 && fields.length == 0;
+      fields.push(needsQuotes(f, delim, first) ? `"${f.replaceAll("\"", "\"\"")}"` : f.clone());
     }
     lines.push(fields.join(delim));
   }

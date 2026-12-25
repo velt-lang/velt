@@ -100,7 +100,7 @@ impl FnLower<'_, '_> {
     /// caller's containers are then the variables it captured through each callback around it
     /// from the code outside them all (`caller_capture`).
     pub(super) fn own_nested(&self) -> bool {
-        let parent = |d: Option<DefId>| d.and_then(|d| self.cx.closure_parents.get(&d).copied());
+        let parent = |d: Option<DefId>| d.and_then(|d| self.cx.closure_parent(d));
         self.own_captures
             && matches!(
                 parent(parent(self.read_callback_def()).and_then(|p| p.0)),
@@ -114,7 +114,7 @@ impl FnLower<'_, '_> {
     /// depend on which instance of the callback made its value last).
     fn read_callback_def(&self) -> Option<DefId> {
         let mut def = self.cx.cur_def?;
-        while let Some(&(Some(p), false)) = self.cx.closure_parents.get(&def) {
+        while let Some((Some(p), false)) = self.cx.closure_parent(def) {
             def = p;
         }
         Some(def)
@@ -131,7 +131,7 @@ impl FnLower<'_, '_> {
         let mut var = root;
         // A closure only called in its callback (`read_callback_def`): the variable is the
         // caller's when the callback captured it too, not when it is the callback's own.
-        while let Some(&(Some(p), false)) = self.cx.closure_parents.get(&def) {
+        while let Some((Some(p), false)) = self.cx.closure_parent(def) {
             let f = self.cx.fn_def(def);
             let Some(c) = f.captures.iter().find(|c| c.inner == var) else {
                 return false;
@@ -148,15 +148,15 @@ impl FnLower<'_, '_> {
             // The code calling the outermost callback, outside read mode for counting: its
             // variables are the caller's, declared there or captured by it (a closure
             // such as `const run = () => a.read(…)`).
-            if !matches!(self.cx.closure_parents.get(&def), Some((_, true))) {
+            if !matches!(self.cx.closure_parent(def), Some((_, true))) {
                 return true;
             }
             let f = self.cx.fn_def(def);
             let Some(c) = f.captures.iter().find(|c| c.inner == var) else {
                 return false;
             };
-            match self.cx.closure_parents.get(&def) {
-                Some(&(Some(p), true)) => (var, def) = (c.outer, p),
+            match self.cx.closure_parent(def) {
+                Some((Some(p), true)) => (var, def) = (c.outer, p),
                 _ => return false,
             }
         }
@@ -423,7 +423,7 @@ impl FnLower<'_, '_> {
     /// The parameter of this `read` callback naming the lock's value, if this is one.
     fn lock_value(&self) -> Option<LocalId> {
         let def = self.cx.cur_def?;
-        if !matches!(self.cx.closure_parents.get(&def), Some((_, true))) {
+        if !matches!(self.cx.closure_parent(def), Some((_, true))) {
             return None;
         }
         match self.cx.hir.def(def) {
@@ -442,7 +442,7 @@ impl FnLower<'_, '_> {
         };
         let (mut var, mut levels) = (root, 0u64);
         loop {
-            let callback = matches!(self.cx.closure_parents.get(&def), Some((_, true)));
+            let callback = matches!(self.cx.closure_parent(def), Some((_, true)));
             let f = self.cx.fn_def(def);
             let Some(c) = f.captures.iter().find(|c| c.inner == var) else {
                 // Declared here: a callback's own variable (a reader's container; not this
@@ -455,7 +455,7 @@ impl FnLower<'_, '_> {
                     n => n,
                 };
             };
-            let parent = self.cx.closure_parents.get(&def).and_then(|p| p.0);
+            let parent = self.cx.closure_parent(def).and_then(|p| p.0);
             let (true, Some(p)) = (callback, parent) else {
                 return OUTSIDE;
             };

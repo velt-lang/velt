@@ -1,0 +1,54 @@
+// Values held as `any` across a hot swap (#5220): `/slow` makes them, waits until `/release`, and
+// gives them to `look`, which the edit replaced meanwhile; what the replaced `made` returns then
+// goes through the code of the request, still the first version's. Both tell what a value is by
+// its type's table.
+import { channel } from "velt/sync";
+import { serve } from "http-server";
+
+class Point {
+  x: number;
+  constructor(x: number) {
+    this.x = x;
+  }
+  twice(): number {
+    return this.x * 2;
+  }
+}
+
+type Pair = { a: number; b: string };
+
+function made(): any[] {
+  const pair: Pair = { a: 2, b: "pair" };
+  return ["text", 2, true, null, pair, [1, "two"], (n: number) => n + 2, new Point(2)];
+}
+
+function look(xs: any[], by: string): string {
+  const p = xs[7];
+  const f = xs[6];
+  const back = xs[4] as Pair;
+  const first = `look 2 ${by} ${xs[0] as string} ${(xs[1] as number) + 1} ${xs[2] as boolean} ${xs[3] === null} ${xs[4].b} ${back.a} ${(xs[5] as any[]).length}`;
+  return `${first} ${f(1)} ${p instanceof Point} ${p.twice()} ${typeof xs[0] + typeof xs[6]} ${xs[0] === "text"} ${JSON.stringify(xs[4])}`;
+}
+
+async function main() {
+  const gate = channel<bool>();
+  const server = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
+    const path = new URL(req.url).pathname;
+    if (path == "/slow") {
+      const xs = made();
+      console.log("waiting");
+      await gate.receive();
+      const now = made();
+      const p = now[7];
+      const there = `${now[0] as string} ${now[4].b} ${p instanceof Point} ${now[6](1)}`;
+      return new Response(`${look(xs, "old")} / ${there}`);
+    }
+    if (path == "/release") {
+      await gate.send(true);
+      return new Response("released");
+    }
+    return new Response(look(made(), "new"));
+  });
+  console.log(`listening on ${server.port}`);
+  await sleep(1000000000);
+}

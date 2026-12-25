@@ -1,0 +1,3 @@
+fewer_param_hide_any_write.velt:22:9: error: a `(Ev) => void` converts to `(Ev, f64 | undefined) => void` by passing it only the first arguments, and this program makes a `(Ev) => void` from a function taking parameters `(Ev) => void` doesn't list
+fewer_param_hide_any_write.velt:14:7: error: a `() => void` converts to `(Ev, f64 | undefined) => void` by passing it only the first arguments, and this program makes a `() => void` from a function taking parameters `() => void` doesn't list
+fewer_param_hide_any_write.velt:17:50: error: a `() => void` converts to `(Ev, ...f64[]) => void` by passing it only the first arguments, and this program makes a `() => void` from a function taking parameters `() => void` doesn't list

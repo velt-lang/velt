@@ -1,0 +1,27 @@
+key 0 null 0
+key 2 a string that is long enough for the heap 41
+key 3 null 0
+null
+a string that is long enough for the heap
+null
+key 0 null
+key 2 a string that is long enough for the heap
+key 3 null
+key 0 missing
+key 2 a string that is long enough for the heap
+key 0 null true
+key 2 2.5 false
+key 3 0 false
+key 0 none
+key 2 2+3
+key 0 nobody
+key 2 there
+key 0 null object
+key 2 4 number
+key 3 a string that is long enough for the heap string
+key 0 first
+key 2 a string that is long enough for the heap
+null
+a string that is long enough for the heap
+43 43
+202

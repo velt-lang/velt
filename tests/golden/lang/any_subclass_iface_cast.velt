@@ -1,0 +1,69 @@
+// check: no leaks
+// An object held as its base class, cast through `any` to an interface only its own class, generic or
+// not, implements (#5673).
+interface Shape {
+  area(): number;
+}
+
+interface Box<T> {
+  get(): T;
+}
+
+class Base {
+  id = 0;
+}
+
+class Sq extends Base implements Shape {
+  constructor(public s: number) {
+    super();
+  }
+  area(): number {
+    return this.s * this.s;
+  }
+}
+
+class Big extends Sq {
+  override area(): number {
+    return 100 + super.area();
+  }
+}
+
+class Holder<T> extends Base implements Shape, Box<T> {
+  constructor(public v: T) {
+    super();
+  }
+  area(): number {
+    return -1;
+  }
+  get(): T {
+    return this.v;
+  }
+}
+
+const all: Base[] = [
+  new Sq(3),
+  new Big(2),
+  new Holder<string>("h"),
+  new Holder<number>(4),
+  new Base(),
+];
+for (const b of all) {
+  const x: any = b;
+  if (x.id !== undefined && b !== all[4]) {
+    const sh = x as Shape;
+    console.log(sh.area(), (sh as any) === x, sh instanceof Base);
+  } else {
+    console.log("no area", x.id);
+  }
+}
+const h = all[2] as any as Box<string>;
+console.log(h.get());
+const u: unknown = all[3];
+const g = u as Box<number>;
+console.log(g.get() + 1);
+
+function areas(xs: Base[]): number[] {
+  return xs.slice(0, 4).map((x) => (x as any as Shape).area());
+}
+
+console.log(areas(all));

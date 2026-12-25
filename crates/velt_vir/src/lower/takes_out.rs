@@ -8,6 +8,7 @@
 //! callback's own code too: read mode hands that closure's env, and the caller's objects in it,
 //! over once, however many closures share it.
 
+use super::whole::Whole;
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_sema::hir::{self, Callee, DefId, Expr, ExprKind as E, Intrinsic, LocalId, StmtKind as S};
 
@@ -23,7 +24,7 @@ use velt_sema::hir::{self, Callee, DefId, Expr, ExprKind as E, Intrinsic, LocalI
 /// from, when it is one `def` captured). Any other capture (an object, an interface value, a
 /// type parameter's) routes the closure, without asking what it may reach.
 pub(super) fn runs_own(
-    hir: &hir::Program,
+    hir: Whole<'_>,
     def: DefId,
     mut scalar: impl FnMut(Option<LocalId>, velt_sema::hir::TyId) -> bool,
 ) -> bool {
@@ -61,7 +62,7 @@ impl super::FnLower<'_, '_> {
                 self.cx.counted(ty) && !self.cx.lock_counted(ty)
             }
             hir::TyKind::Dyn(iface, _) => {
-                let impls: Vec<(u32, velt_sema::hir::TyId)> = (self.cx.hir.impls.iter())
+                let impls: Vec<(u32, velt_sema::hir::TyId)> = (self.cx.hir.all_impls().iter())
                     .filter(|i| i.iface == iface)
                     .map(|i| (i.generics, i.ty))
                     .collect();
@@ -75,7 +76,7 @@ impl super::FnLower<'_, '_> {
     }
 }
 
-fn scan(hir: &hir::Program, def: DefId) -> Option<Scan<'_>> {
+fn scan(hir: Whole<'_>, def: DefId) -> Option<Scan<'_>> {
     let hir::Def::Fn(f) = hir.def(def) else {
         return None;
     };
@@ -98,7 +99,7 @@ fn scan(hir: &hir::Program, def: DefId) -> Option<Scan<'_>> {
 }
 
 struct Scan<'h> {
-    hir: &'h hir::Program,
+    hir: Whole<'h>,
     captured: FxHashSet<LocalId>,
     /// The body's captures: its variable → the one of the function making it.
     outer_of: FxHashMap<LocalId, LocalId>,
@@ -286,7 +287,9 @@ impl Scan<'_> {
             return false;
         };
         let takes = match callee {
-            Callee::Intrinsic(Intrinsic::ArrayPop | Intrinsic::ArrayRemove) => true,
+            Callee::Intrinsic(
+                Intrinsic::ArrayPop | Intrinsic::ArrayRemove | Intrinsic::ArrayTake,
+            ) => true,
             Callee::Def(d, _) => matches!(self.hir.def(*d), hir::Def::Fn(f)
                 if [".shift", ".splice", ".pop"].iter().any(|m| f.name.ends_with(m))),
             _ => false,

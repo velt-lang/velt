@@ -160,6 +160,13 @@ const SCENARIOS: &[(&str, i32, &str, &str, bool)] = &[
         "",
         false,
     ),
+    (
+        "polls",
+        0,
+        "5 steps, 0 turns that ran one uncounted, some that ran none: true\n",
+        "",
+        false,
+    ),
     ("throw", 1, THROWS, "Uncaught Error: boom", false),
     (
         "misuse-run",

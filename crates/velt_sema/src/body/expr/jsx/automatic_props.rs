@@ -20,7 +20,7 @@ use super::attrs::{attr_name, str_lit_ast};
 use super::automatic::Factory;
 use super::automatic_decl::Declared;
 use super::children::{child_span, real_children};
-use super::component::synthetic;
+use super::component::{synthetic, TypeParams};
 use super::key::is_key;
 use super::props::{is_arrow_attr, is_arrow_child};
 use super::provider::Provider;
@@ -73,7 +73,7 @@ pub(super) struct BuiltProps {
 
 impl FnCx<'_, '_> {
     /// The props object of `el` for factory `f`, checked against `decl` (type parameters
-    /// `slot_names`, `tag` in messages). `key`: statements evaluated at that attribute's place.
+    /// `params`, `tag` in messages). `key`: statements evaluated at that attribute's place.
     #[allow(clippy::too_many_arguments)] // the element, its runtime, and what it is checked against
     pub(super) fn element_props(
         &mut self,
@@ -81,7 +81,7 @@ impl FnCx<'_, '_> {
         f: &Factory,
         el: &ast::JsxElement,
         mut decl: Declared,
-        slot_names: &[String],
+        params: &TypeParams,
         tag: &str,
         key: Option<(usize, Vec<hir::Stmt>)>,
         drop_key: bool,
@@ -91,10 +91,10 @@ impl FnCx<'_, '_> {
         let ty = self.cx.ty.intern(TyKind::Adt(f.record, rec_args.clone()));
         let span = el.span;
         let t = self.new_local("<props>", ty, false, span, LocalKind::Temp);
-        let mut slots = vec![None; slot_names.len()];
+        let mut slots = vec![None; params.names.len()];
         if let Some(at) = super::props::type_args_span(el) {
             let n = slots.len();
-            self.explicit_type_args(&mut slots, n, &el.type_args, (&[], &[]), at);
+            self.explicit_type_args(&mut slots, n, &el.type_args, (&params.defaults, &[]), at);
         }
         let mut parts: Vec<(usize, Part)> = vec![];
         let mut given: Vec<(String, TyId)> = vec![];
@@ -215,15 +215,15 @@ impl FnCx<'_, '_> {
             self.missing_declared(&decl, &given, name_span);
         }
         let inferred = slots.clone();
-        // A type parameter no prop gives a value is `unknown`, as in TypeScript.
+        // A type parameter no prop gives a value is its default, or `unknown` without one, as in
+        // TypeScript.
         let unknown = self.cx.any.map(|defs| TyKind::Dyn(defs.unknown, vec![]));
         if let Some(u) = unknown.map(|k| self.cx.ty.intern(k)) {
-            slots
-                .iter_mut()
-                .filter(|s| s.is_none())
-                .for_each(|s| *s = Some(u));
+            (slots.iter_mut().enumerate())
+                .filter(|(k, s)| s.is_none() && params.defaults.get(*k).is_none_or(Option::is_none))
+                .for_each(|(_, s)| *s = Some(u));
         }
-        let type_args = self.solve_props_slots(slot_names, tag, el.span, &slots);
+        let type_args = self.solve_props_slots(params, tag, el.span, &slots);
         if let Some((at, stmts)) = key {
             parts.push((at, Part::Stmts(stmts)));
         }

@@ -1,0 +1,40 @@
+// A `catch` that reads a number of one of two classes, or a text, takes the errors of the
+// program's calls through `any` (#5636): so does every other `catch` in the program.
+class E1 extends Error {
+  code = 1;
+}
+
+class E2 extends Error {
+  n = 2;
+}
+
+const v0 = (): void => {
+  throw new E1("v");
+};
+const v1 = (): void => {
+  throw new E2("w");
+};
+const q = (f: (s: string) => void): void => {
+  f("i");
+};
+const held: any = { v0, v1, q };
+const run = (f: () => any): void => {
+  try {
+    f();
+  } catch (e) {
+    console.log("run", String(e instanceof E1 ? e.code : e instanceof E2 ? e.n : "?"));
+  }
+};
+try {
+  held.v0();
+  console.log("ok");
+} catch (e) {
+  console.log("caught", (e as Error).message);
+}
+run(
+  () => q((s) => {
+    console.log(s);
+  }),
+);
+run(() => held.v1());
+run(() => held.v0());

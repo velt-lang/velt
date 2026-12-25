@@ -49,7 +49,7 @@ impl FnLower<'_, '_> {
         ) {
             return self.mutex_call(r, args);
         }
-        if !self.cx.hir.hooks_demanded.contains(hook_index::lk_mode) {
+        if !self.cx.hir.hooks_demanded().contains(hook_index::lk_mode) {
             return self.rw_without_lock(r, args, dest);
         }
         let c = Construct::RwLock;
@@ -110,7 +110,12 @@ impl FnLower<'_, '_> {
     /// every program that locks a `Mutex`: one it did not (a hand-built program) is an internal
     /// error, as no runtime has a lock.
     fn mutex_call(&mut self, r: LockCall, args: Vec<Operand>) {
-        if !self.cx.hir.hooks_demanded.contains(hook_index::mutex_lock) {
+        if !self
+            .cx
+            .hir
+            .hooks_demanded()
+            .contains(hook_index::mutex_lock)
+        {
             ice("a Mutex lock in a program sema demanded no Mutex hooks for");
         }
         let [lock] = <[Operand; 1]>::try_from(args)

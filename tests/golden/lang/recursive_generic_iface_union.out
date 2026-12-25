@@ -1,0 +1,2 @@
+3 { leaf: true }
+{ v: 'a', next: null }

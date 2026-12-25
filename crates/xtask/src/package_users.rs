@@ -36,8 +36,9 @@ pub(crate) const USERS: &[Users] = &[
         // the `--host` builds
         // of `serve` (`workers`), a kept-alive connection served under the executor in Velt
         // (`std_scheduler_net`), a plain `serve` that must build no TLS server
-        // (`std_scheduler_tls`), and the server a client's `fetch` must not wait for
-        // (`fetch_idle_exit`).
+        // (`std_scheduler_tls`), the server a client's `fetch` must not wait for
+        // (`fetch_idle_exit`), and a release server whose start-up functions come first
+        // (`startup_order`).
         binaries: &[
             "std_tests",
             "bench_programs",
@@ -50,6 +51,7 @@ pub(crate) const USERS: &[Users] = &[
             "std_scheduler_net",
             "std_scheduler_tls",
             "fetch_idle_exit",
+            "startup_order",
         ],
     },
     // `--host` builds (`workers`, `cloudflare` and `workerd` copy it beside their fixtures) and
@@ -77,24 +79,6 @@ pub(crate) const USERS: &[Users] = &[
         package: "registry-conformance",
         goldens: &[],
         binaries: &["docs"],
-    },
-    // The database benchmarks (bench/db, bench/sqlite, bench/web, ...).
-    Users {
-        package: "sqlite",
-        goldens: &[],
-        binaries: &["bench_programs"],
-    },
-    // The benchmarks, and the documentation (`docs` compiles snippets against it: no native code).
-    Users {
-        package: "postgres",
-        goldens: &[],
-        binaries: &["bench_programs", "docs"],
-    },
-    // The benchmarks, and the documentation (`docs` compiles snippets against it: no native code).
-    Users {
-        package: "redis",
-        goldens: &[],
-        binaries: &["bench_programs", "docs"],
     },
 ];
 
@@ -149,7 +133,8 @@ mod tests {
                 .collect();
             let quoted = manifest[..i].rfind('"').is_some_and(|q| {
                 let between = &manifest[q + 1..i];
-                between.chars().all(|c| c == '.' || c == '/')
+                // Nothing before it: a package's place in another repository (`git`).
+                !between.is_empty() && between.chars().all(|c| c == '.' || c == '/')
             });
             if quoted && !name.is_empty() && !out.contains(&name) {
                 out.push(name);
@@ -184,8 +169,9 @@ mod tests {
     #[test]
     fn manifests_name_their_path_dependencies() {
         let text = r#"dependencies: { "http-server": { path: "../../packages/http-server" },
-            sqlite: { path: "../packages/sqlite" } }, // see packages/redis"#;
-        assert_eq!(path_dependencies(text), ["http-server", "sqlite"]);
+            gui: { path: "../packages/gui" },
+            sqlite: { git: "https://h/db", path: "packages/sqlite" } }, // see packages/web"#;
+        assert_eq!(path_dependencies(text), ["http-server", "gui"]);
     }
 
     /// Each program depending on a package by path is tested when the package changes.
@@ -211,9 +197,10 @@ mod tests {
                     runs(&plan, "bench_programs")
                 } else if dir.starts_with("examples/") {
                     runs(&plan, "example_apps")
-                } else if dir == "tests/stress/" {
-                    // The run-time stress programs (tests/stress/README.md) are the nightly's:
-                    // its `stress-rt` job builds and runs them on every OS, not a change's plan.
+                } else if dir == "tests/stress/" || dir == "tests/httpdiff/" {
+                    // The nightly's, not a change's plan: the run-time stress programs
+                    // (tests/stress/README.md), which its `stress-rt` job builds and runs on every
+                    // OS, and the HTTP server against Node's (tests/httpdiff/README.md).
                     true
                 } else {
                     false

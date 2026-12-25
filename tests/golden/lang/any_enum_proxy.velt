@@ -1,0 +1,85 @@
+// Fields of an enum type through a `Proxy` with `get` and `set` traps (#5653).
+// check: no leaks
+enum Mode {
+  A,
+  B,
+}
+
+enum Col {
+  Red = "red",
+  Blue = "blue",
+}
+
+enum Mix {
+  N = 2,
+  S = 5,
+}
+
+interface I {
+  m: Mode;
+  c: Col;
+  x: Mix;
+  o?: Mode;
+  n: Mode | null;
+  a: Mode[];
+  r: Record<string, Col>;
+  t: [Mode, Col];
+}
+
+function live<T extends object>(raw: T): T {
+  return new Proxy(raw as any, {
+    get(t: any, k: string | symbol): any {
+      return Reflect.get(t, k);
+    },
+    set(t: any, k: string | symbol, v: any): boolean {
+      console.log("set", String(k), v);
+      t[k] = v;
+      return true;
+    },
+  }) as T;
+}
+
+const raw: I = {
+  m: Mode.B,
+  c: Col.Blue,
+  x: Mix.S,
+  n: Mode.A,
+  a: [Mode.A, Mode.B],
+  r: { k: Col.Blue },
+  t: [Mode.B, Col.Red],
+};
+const p = live<I>(raw);
+console.log(p.m === Mode.B, p.c, p.x, p.o, p.n, p.a[1], p.r.k, p.t[0]);
+p.m = Mode.A;
+p.c = Col.Red;
+p.x = Mix.N;
+p.o = Mode.B;
+p.n = null;
+p.a = [Mode.B];
+p.r = { z: Col.Red };
+console.log(raw.m, raw.c, raw.x, raw.o, raw.n, raw.a, raw.r);
+
+class K {
+  m: Mode = Mode.B;
+  c: Col = Col.Red;
+  get g(): Mode {
+    return this.m;
+  }
+}
+
+const k = live(new K());
+console.log(k.m, k.c);
+k.m = Mode.A;
+k.c = Col.Blue;
+console.log(k.m, k.c);
+const { m, c } = p;
+console.log(m, c);
+p.m = Mode.B;
+console.log(p.m, raw.m);
+switch (p.c) {
+  case Col.Red:
+    console.log("red");
+    break;
+  default:
+    console.log("other");
+}

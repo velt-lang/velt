@@ -1,0 +1,19 @@
+1
+false false
+true true
+Cannot assign to read only property 'a' of object '#<Object>'
+Cannot assign to read only property 'b' of object '#<Object>'
+Cannot assign to read only property 'a' of object '#<Object>'
+1 x 1
+true
+Cannot assign to read only property 'a' of object '#<Object>'
+1
+true true
+Cannot assign to read only property 'a' of object '#<Object>'
+6
+Cannot assign to read only property 'a' of object '#<Object>'
+1 true true
+9 10 false false
+true
+Cannot assign to read only property 'size' of object '#<Object>'
+1

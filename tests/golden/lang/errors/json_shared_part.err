@@ -1,0 +1,8 @@
+json_shared_part.velt:40:13: error: cannot convert to or from JSON: `A` contains a bigint
+  = note: JavaScript's `JSON.stringify` throws on a bigint (`TypeError: Do not know how to serialize a BigInt`); write its text instead (`String(b)`)
+
+json_shared_part.velt:41:13: error: cannot convert to or from JSON: `B` contains a bigint
+  = note: JavaScript's `JSON.stringify` throws on a bigint (`TypeError: Do not know how to serialize a BigInt`); write its text instead (`String(b)`)
+
+json_shared_part.velt:42:13: error: cannot convert to or from JSON: `B[]` contains a bigint
+  = note: JavaScript's `JSON.stringify` throws on a bigint (`TypeError: Do not know how to serialize a BigInt`); write its text instead (`String(b)`)

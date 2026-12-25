@@ -1,0 +1,73 @@
+// A predicate `k is keyof T` narrows a `string` to a key: `o[k]` reads and writes the field.
+interface Conf {
+  host: string;
+  port: number;
+}
+
+const conf: Conf = { host: "h", port: 1 };
+
+function isKey(k: string): k is keyof Conf {
+  return k in conf;
+}
+
+function g3(s: string): string | number {
+  if (isKey(s)) {
+    return conf[s];
+  }
+  return 0;
+}
+
+console.log(g3("port"));
+const cnt = { a: 0, b: 0 };
+
+function isC(s: string): s is keyof typeof cnt {
+  return s in cnt;
+}
+
+for (const s of "abcab".split("")) {
+  if (isC(s)) {
+    cnt[s]++;
+    cnt[s] += 2;
+    cnt[(s)] = cnt[s] * 2;
+  } else {
+    console.log("no", s);
+  }
+}
+console.log(cnt);
+const one = { z: 3, y: "k" };
+
+function isZ(s: string): s is "z" {
+  return s === "z";
+}
+
+function rz(s: string): number {
+  return isZ(s) ? one[s] : -1;
+}
+
+console.log(rz("z"), rz("y"));
+const arr = ["left", "z"];
+for (const s of arr) {
+  if (isZ(s)) {
+    const f = () => one[s] + 1;
+    console.log(f(), [1, 2].map((n) => n + one[s]));
+  }
+}
+
+class Box {
+  w = 1;
+  h = 2;
+  set(k: string, v: number): boolean {
+    if (!isDim(k)) {
+      return false;
+    }
+    this[k] = v;
+    return true;
+  }
+}
+
+function isDim(k: string): k is "w" | "h" {
+  return k === "w" || k === "h";
+}
+
+const bx = new Box();
+console.log(bx.set("w", 9), bx.set("q", 1), bx);

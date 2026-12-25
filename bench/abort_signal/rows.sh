@@ -7,6 +7,7 @@
 # Needs valgrind. Use a release velt with its release runtime (`cargo build --release -p veltc
 # -p velt_support`).
 set -uo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/../pinned_zig.sh"
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 VELT=$1 BASE=$2 HEAD=$3 RUNS=${4:-1}

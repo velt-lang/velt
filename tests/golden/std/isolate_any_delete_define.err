@@ -1,0 +1,12 @@
+isolate_any_delete_define.velt:15:5: error: request handlers change `box`, but each worker would have its own copy of it
+isolate_any_delete_define.velt:5:1: `box` is declared here
+isolate_any_delete_define.velt:15:5: `delete box.…` changes `box` here, in code that runs on every worker
+isolate_any_delete_define.velt:14:16: the handler is installed on the workers here
+isolate_any_delete_define.velt:16:5: error: request handlers change a property of the function `gone`, but each worker would have its own copy of it
+isolate_any_delete_define.velt:7:10: `gone` is declared here
+isolate_any_delete_define.velt:16:5: `delete gone.…` changes `gone` here, in code that runs on every worker
+isolate_any_delete_define.velt:14:16: the handler is installed on the workers here
+isolate_any_delete_define.velt:17:5: error: request handlers change a property of the function `defined`, but each worker would have its own copy of it
+isolate_any_delete_define.velt:9:10: `defined` is declared here
+isolate_any_delete_define.velt:17:5: `Object.defineProperty(…)` changes `defined`, or a value it holds, here, in code that runs on every worker
+isolate_any_delete_define.velt:14:16: the handler is installed on the workers here

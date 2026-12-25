@@ -80,6 +80,22 @@ fn readonly_array_and_tuple_types() {
     assert_eq!(alias_ty(&m, 0), "ReadonlyArray<number>");
     assert_eq!(alias_ty(&m, 1), "[string, number]");
     assert_eq!(alias_ty(&m, 2), "ReadonlyArray<[string, V]>");
+    let m = parse_ok(
+        "type A = readonly [string, ...number[]]; type B = [string, ...number[]]; type C = readonly (readonly [V])[];",
+    );
+    let marked = |t: &TypeExpr| match &t.kind {
+        TypeExprKind::Tuple { readonly, .. } => *readonly,
+        k => panic!("not a tuple type: {k:?}"),
+    };
+    let alias = |i: usize| match &m.items[i].kind {
+        ItemKind::TypeAlias(a) => a.ty.clone(),
+        k => panic!("not an alias: {k:?}"),
+    };
+    assert!(marked(&alias(0)) && !marked(&alias(1)));
+    let TypeExprKind::Named { args, .. } = alias(2).kind else {
+        panic!("not a read-only array");
+    };
+    assert!(marked(&args[0]));
     assert_eq!(
         errors("type R = readonly string;"),
         vec!["'readonly' type modifier is only permitted on array and tuple literal types"]
@@ -329,6 +345,53 @@ fn computed_keys_are_spreads_of_the_prelude_function() {
         errors("const o = { [a.b]() { return 1; } };"),
         vec!["a method name in an object literal must be a well-known symbol (`[Symbol.iterator]`) or a module constant (`[KEY]`), not an expression"]
     );
+}
+
+#[test]
+fn an_accessor_of_an_object_literal_needs_a_key_the_compiler_knows() {
+    let e = expr("x = { get [\"b\"]() { return 1; }, set [KEY](v) {}, get [E.A]() { return 2; } }");
+    let ExprKind::Assign { value, .. } = &e.kind else {
+        panic!("not an assignment: {e:?}");
+    };
+    let ExprKind::Object(props) = &value.kind else {
+        panic!("not an object literal");
+    };
+    let names: Vec<&str> = (props.iter())
+        .filter_map(|p| match p {
+            ObjectProp::KeyValue(k, _) => Some(k.name.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(names, ["b", "[KEY]", "[E.A]"]);
+    // A key that is an expression: a spread of `computedKey(key, objectGet(…))`.
+    let m = parse_ok("const o = { get [a + b]() { return 1; }, set [f()](v) {}, c: 1 };");
+    let ItemKind::Var(v) = &m.items[0].kind else {
+        panic!("not a constant");
+    };
+    let Some(ExprKind::Object(props)) = v.init.as_ref().map(|e| &e.kind) else {
+        panic!("not an object literal");
+    };
+    let called = |e: &Expr| match &e.kind {
+        ExprKind::Call { callee, args, .. } => match &callee.kind {
+            ExprKind::Ident(f) => (f.name.clone(), args.clone()),
+            _ => panic!("not a call by name"),
+        },
+        _ => panic!("not a call"),
+    };
+    for (p, f) in props.iter().zip([OBJECT_GET_FN, OBJECT_SET_FN]) {
+        let ObjectProp::Spread(e) = p else {
+            panic!("not a spread: {p:?}");
+        };
+        let (name, args) = called(e);
+        assert_eq!((name.as_str(), args.len()), (COMPUTED_KEY_FN, 2));
+        assert_eq!(called(&args[1]).0, f);
+    }
+    assert_eq!(
+        errors("const o = { get [Symbol.toStringTag]() { return \"x\"; } };"),
+        vec!["a getter or setter named by a well-known symbol is not supported in an object literal yet: declare a class with it"]
+    );
+    // Members named `get` and `set`.
+    parse_ok("const o = { get: 1, set() {}, x: { get() { return 1; } } };");
 }
 
 #[test]
@@ -707,4 +770,16 @@ fn object_literal_methods_take_this() {
         !errors("x = { get v(this) { return 1; } };").is_empty(),
         "a written parameter named `this` is no method's `this`"
     );
+}
+
+#[test]
+fn const_type_parameters_are_marked() {
+    let m = parse_ok("function f<const K extends string[], T, const U = T>(k: K): void {}");
+    let ItemKind::Function(f) = &m.items[0].kind else {
+        panic!()
+    };
+    let marked: Vec<(&str, bool)> = (f.sig.generics.iter())
+        .map(|g| (g.name.name.as_str(), g.constant))
+        .collect();
+    assert_eq!(marked, [("K", true), ("T", false), ("U", true)]);
 }

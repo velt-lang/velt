@@ -1,0 +1,9 @@
+// So does an array pushed onto an array of arrays held as `any` (#5849).
+const g: i32[][] = [];
+const a: any = g;
+const row: any = [1];
+a.push(row as i32[], [2]);
+console.log(g.length, g[1][0]);
+a.push([2.5]);
+console.log(g.length);
+console.log(g[2][0]);

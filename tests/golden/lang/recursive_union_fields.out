@@ -1,0 +1,20 @@
+b { t: 'b', u: { t: 'a', k: 1 } }
+5 true 5
+{"t":"b","u":null}
+1001
+2
+none { t: 'b' }
+3 { t: 'b', u: { t: 'a', k: 3 } }
+number 7
+string s
+object 4
+{ next: { next: 3 } }
+true
+120
+-10
+a>b>a>done
+2 0 { v: 'x', l: { v: 'y', l: null, r: null }, r: null }
+a-b-c
+4 { items: [ 'a', null, { n: 1 }, { items: [Array] } ] }
+3 { kids: [ 'a', 'b', { kids: [Array] } ] }
+5

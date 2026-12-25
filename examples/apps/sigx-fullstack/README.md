@@ -6,7 +6,7 @@ API with validation, an in-memory store, and the client build served by the same
 server code is written once (`src/`) and runs on Velt (`server/main.velt`) or on Node
 (`node/server.mjs`), so the two can be compared byte for byte.
 
-sigx comes from npm (`sigx`, `@sigx/server-renderer`, `@sigx/server` 1.0.2). Velt reads the
+sigx comes from npm (`sigx`, `@sigx/server-renderer`, `@sigx/server` 1.1.4). Velt reads the
 TypeScript sources the packages ship in `node_modules`, as Node resolves them; no sigx code is
 copied or patched here.
 
@@ -16,7 +16,7 @@ needs](#what-velt-still-needs), each with an issue. The part without sigx (the J
 static files, `server/api-only.velt`) builds and passes its checks, also under `velt dev`.
 
 ```
-package.json          sigx 1.0.2 from npm; Vite, @sigx/vite and Playwright for the build and the test
+package.json          sigx 1.1.4 from npm; Vite, @sigx/vite and Playwright for the build and the test
 package.velt          the Velt package: entry server/main.velt, jsx importSource "sigx", sigx's defines
 index.html            the template (<!--ssr-outlet-->)
 vite.config.ts        sigx() + sigxServer(): the client build (dist/client), server-function stubs
@@ -125,7 +125,7 @@ crashed the swapped program and forced a restart (#5220).
 
 ## What Velt still needs
 
-The whole app on the Velt server waits on these (sigx 1.0.2, Velt main 4133b0e4):
+The whole app on the Velt server waits on these (written down with sigx 1.0.2, Velt main 4133b0e4):
 
 - [ ] #5212: `velt check` never finishes on `@sigx/runtime-core`'s `useData` overloads (a
   recursive union walked without a visited set). Every program that imports `sigx` hits it.

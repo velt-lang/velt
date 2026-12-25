@@ -8,11 +8,11 @@
 //! glue under node, in the turns it drives.
 //!
 //! Needs the rustup targets (`rustup target add wasm32-wasip1 wasm32-unknown-unknown`), LLVM's
-//! `opt`/`llc` (`rustup component add llvm-tools`), wasmtime and node; each part is skipped with
-//! a note when its tools are missing. Filter with `VELT_GOLDEN=<substring>` (several separated
-//! by `,`). With `VELT_WASM_PREBUILT=1` (CI's shards, which run this test from an archive of
-//! another job's build: crates/xtask/src/golden_archive.rs) the runtime libraries are already
-//! built, and a missing tool fails the test instead of skipping it.
+//! `opt`/`llc` (`rustup component add llvm-tools`), wasmtime and node; without them a test fails,
+//! or is skipped if asked for (tests/missing_tool). Filter with `VELT_GOLDEN=<substring>`
+//! (several separated by `,`). With `VELT_WASM_PREBUILT=1` (CI's shards,
+//! which run this test from an archive of another job's build: crates/xtask/src/golden_archive.rs)
+//! the runtime libraries are already built, and a missing tool always fails the test.
 //!
 //! The wasm32-wasip1 goldens are split into [`SHARDS`] test functions (every `SHARDS`-th file of
 //! the sorted list), spread by the test runner over its threads with everything else; in each,
@@ -189,8 +189,10 @@ fn run_all(
 /// fewer ([`wasmtime_shards_cover_every_golden_once`]). With 8 shards of about 505 files each
 /// (2026-12-18), the shards that compiled the executor into every program took 2270 to 2700 s in
 /// the nightly's Linux test job, beside the other long tests, and one reached that profile's
-/// 2700 s limit (.config/nextest.toml); the shards that linked its object took about 1070 s.
-const SHARDS: usize = 16;
+/// 2700 s limit (.config/nextest.toml); the shards that linked its object took about 1070 s. With 16
+/// they reached 318 files each (2026-12-24). A multiple of the CI jobs that share them (8 on Linux
+/// and Windows, `WASM_SHARDS` in crates/xtask/src/os.rs), so each job gets as many.
+const SHARDS: usize = 24;
 
 /// The files one shard may run (each twice, debug and `--release`): at the 12-18 nightly's rate,
 /// about 3.2 s a file with half of them compiling the executor in, about 1000 s, well under the
@@ -281,6 +283,14 @@ wasi_shards! {
     goldens_under_wasmtime_shard_13 = 13,
     goldens_under_wasmtime_shard_14 = 14,
     goldens_under_wasmtime_shard_15 = 15,
+    goldens_under_wasmtime_shard_16 = 16,
+    goldens_under_wasmtime_shard_17 = 17,
+    goldens_under_wasmtime_shard_18 = 18,
+    goldens_under_wasmtime_shard_19 = 19,
+    goldens_under_wasmtime_shard_20 = 20,
+    goldens_under_wasmtime_shard_21 = 21,
+    goldens_under_wasmtime_shard_22 = 22,
+    goldens_under_wasmtime_shard_23 = 23,
 }
 
 /// The shards together run every wasm32-wasip1 golden exactly once, and none runs more than

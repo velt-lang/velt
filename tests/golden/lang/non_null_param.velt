@@ -1,0 +1,110 @@
+// `x!` of a `T | undefined` in generic code (#5862): where the instance's `T` holds `undefined` or
+// `null` (`unknown`, `any`, `U | undefined`, `U | null`), it is a value of `T` and given, as in Node.
+// Node twin: non_null_param.mjs.
+function bang<T>(m: Map<string, T>, k: string): T {
+  return m.get(k)!;
+}
+
+function first<T>(xs: T[]): T {
+  return xs.at(0)!;
+}
+
+function opt<T>(v?: T): T {
+  return v!;
+}
+
+function nullable<T>(v: T | null): T {
+  return v!;
+}
+
+function both<T>(v?: T | null): T {
+  return v!;
+}
+
+const mu = new Map<string, unknown>([
+  ["a", undefined],
+  ["b", null],
+  ["c", 3],
+]);
+console.log(bang(mu, "a"), bang(mu, "b"), bang(mu, "c"), bang(mu, "z"));
+const ma = new Map<string, any>([
+  ["a", undefined],
+  ["c", { x: 1 }],
+]);
+console.log(bang(ma, "a"), bang(ma, "c"), bang(ma, "z"));
+const mn = new Map<string, string | null>([
+  ["a", null],
+  ["b", "s"],
+]);
+console.log(bang(mn, "a"), bang(mn, "b"));
+const mo = new Map<string, number | undefined>([
+  ["a", undefined],
+  ["b", 2],
+]);
+console.log(bang(mo, "a"), bang(mo, "b"), bang(mo, "z"));
+type Shape = { n: number };
+const shapes = new Map<string, Shape | undefined>([
+  ["a", { n: 1 }],
+  ["b", undefined],
+]);
+console.log(bang(shapes, "a"), bang(shapes, "b"));
+const lists = new Map<string, any[]>([["a", [1, "x"]]]);
+console.log(bang(lists, "a"), first<any[]>([[2]]), first([4]), first(["a"]));
+console.log(first<unknown>([]), first<any>([undefined, 1]), first<unknown>([null]));
+console.log(opt<unknown>(), opt<any>(5), opt<string | undefined>(), opt("q"));
+console.log(
+  nullable<unknown>(null),
+  nullable<any>(null),
+  nullable<string | null>(null),
+  nullable(3),
+);
+console.log(both<unknown>(null), both<unknown>(), both<any>("v"), both<number>(2));
+
+class Cell<T> {
+  v?: T;
+  constructor(v?: T) {
+    if (v !== undefined) {
+      this.v = v;
+    }
+  }
+  force(): T {
+    return this.v!;
+  }
+  async later(): Promise<T> {
+    await null;
+    return this.v!;
+  }
+}
+
+console.log(new Cell<unknown>("z").force(), new Cell<unknown>().force(), new Cell("k").force());
+
+class Store<T> {
+  private items: Map<string, T> = new Map<string, T>();
+  set(k: string, v: T): this {
+    this.items.set(k, v);
+    return this;
+  }
+  *all(ks: string[]): Generator<T> {
+    for (const k of ks) {
+      yield this.items.get(k)!;
+    }
+  }
+  each(ks: string[], f: (v: T) => void): void {
+    ks.forEach((k) => f(this.items.get(k)!));
+  }
+}
+
+const store = new Store<unknown>()
+  .set("a", 1)
+  .set("u", undefined)
+  .set("n", null)
+  .set("o", { p: [1] });
+console.log([...store.all(["a", "u", "z", "n"])]);
+store.each(["o", "z"], (v) => console.log(typeof v, v));
+console.log([...new Store<string>().set("a", "s").all(["a"])]);
+
+async function main(): Promise<void> {
+  console.log(await new Cell<unknown>().later(), await new Cell<any>(1).later());
+}
+
+main();

@@ -1,0 +1,6 @@
+// `splice` through `any` inserting a number a `u8` can't hold stops, as a write through `any` of
+// it does, instead of cutting it (#5420; JavaScript keeps `300`).
+const bs: u8[] = [1, 2];
+const b: any = bs;
+b.splice(1, 0, 300);
+console.log(bs.join(","));

@@ -1,0 +1,20 @@
+true
+{ x: 0, label: 'origin' } { x: 0, label: 'origin' } { x: 0, label: 'origin' } { x: 2, label: 'two' }
+true true true
+false false false true
+origin undefined two
+25 4
+true true true
+3 4 true
+none none { a: 1, b: 2 }
+true false false true
+true true false true
+{ x: 0, label: 'origin' } { x: 5 } true
+{ x: 0, label: 'origin' } { x: 5 } true 6
+{ n: 2, kids: [] } true no tree
+2
+0 3
+1 4
+307
+9 true 0
+true true 0

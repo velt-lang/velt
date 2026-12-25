@@ -4,73 +4,95 @@
 // Node, where the spawned function starts in the poll itself (issue #4455). Three tasks on worker
 // 0 wait on channels that a task on worker 1 sends to, A, B and C, while worker 0 runs a long
 // poll; that poll spawned `claim` first, then made `long` go on, whose result `claim` waits for.
-// The sends came through worker 0's inbox and ran first: `A B C resolved`. The monitor's moves
-// are off: the long poll is a stall to it, and a move may reorder wakes (#4454).
+// The sends came through worker 0's inbox and ran first: `A B C resolved`. The long poll ends as
+// soon as the sends are made, while the other worker's task ends too: when it rejected, some rounds
+// ran `A B C caught` (issue #5733), so each case runs 20 times. The monitor's moves are off:
+// the long poll is a stall to it, and a move may reorder wakes (#4454).
 // Node twin: task_spawned_before_inbox.mjs.
 import { Channel, channel } from "velt/sync";
 
+/** Set once `long` runs its long poll. */
 const STARTED = new Atomic<i64>(0);
-
-function spin(ms: number): void {
-  const end = performance.now() + ms;
-  while (performance.now() < end) {}
-}
+/** Set once the sends have been made: the long poll goes on until then. */
+const SENT = new Atomic<i64>(0);
 
 async function long(go: Promise<void>, fails: bool): Promise<number> {
   await go;
   STARTED.store(1);
-  spin(200);
+  while (SENT.load() === 0) {}
   if (fails) {
     throw new Error("late");
   }
   return 1;
 }
 
-async function ticker(woken: Channel<i64>, name: string): Promise<void> {
+async function ticker(woken: Channel<i64>, name: string, ran: Channel<string>): Promise<void> {
   await woken.receive();
-  console.log(name);
+  ran.trySend(name);
 }
 
 async function waker(a: Channel<i64>, b: Channel<i64>, c: Channel<i64>): Promise<void> {
-  const end = performance.now() + 10000;
-  while (STARTED.load() === 0 && performance.now() < end) {}
+  while (STARTED.load() === 0) {}
   a.trySend(1);
   b.trySend(2);
   c.trySend(3);
+  SENT.store(1);
 }
 
-async function claim(q: Promise<number>): Promise<void> {
+async function claim(q: Promise<number>, ran: Channel<string>): Promise<void> {
   try {
     await q;
-    console.log("resolved");
+    ran.trySend("resolved");
   } catch (e) {
-    console.log("caught");
+    ran.trySend("caught");
   }
 }
 
-async function run(fails: bool): Promise<void> {
+/** One round: what ran, in order. */
+async function run(fails: bool): Promise<string> {
   STARTED.store(0);
+  SENT.store(0);
+  const ran = channel<string>(4);
   const go = Promise.withResolvers<void>();
   const a = channel<i64>(1);
   const b = channel<i64>(1);
   const c = channel<i64>(1);
   const q = long(go.promise, fails);
-  const ta = spawn(ticker(a, "A"), { worker: 0 });
-  const tb = spawn(ticker(b, "B"), { worker: 0 });
-  const tc = spawn(ticker(c, "C"), { worker: 0 });
+  const ta = spawn(ticker(a, "A", ran), { worker: 0 });
+  const tb = spawn(ticker(b, "B", ran), { worker: 0 });
+  const tc = spawn(ticker(c, "C", ran), { worker: 0 });
   const w = spawn(waker(a, b, c), { worker: 1 });
   await yieldNow();
-  const tq = spawn(claim(q), { worker: 0 });
+  const tq = spawn(claim(q, ran), { worker: 0 });
   go.resolve();
   await w;
   await ta;
   await tb;
   await tc;
   await tq;
+  const order: string[] = [];
+  for (let i = 0; i < 4; i++) {
+    order.push((await ran.receive()) ?? "closed");
+  }
+  return order.join(" ");
+}
+
+/** Prints every order 20 rounds ran in, once each. */
+async function rounds(fails: bool): Promise<void> {
+  const orders: string[] = [];
+  for (let i = 0; i < 20; i++) {
+    const order = await run(fails);
+    if (!orders.includes(order)) {
+      orders.push(order);
+    }
+  }
+  for (const order of orders) {
+    console.log(order);
+  }
 }
 
 async function main(): Promise<void> {
-  await spawn(run(false), { worker: 0 });
-  await spawn(run(true), { worker: 0 });
+  await spawn(rounds(false), { worker: 0 });
+  await spawn(rounds(true), { worker: 0 });
   console.log("after");
 }

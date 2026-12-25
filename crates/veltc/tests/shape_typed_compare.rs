@@ -11,8 +11,9 @@ mod test_dir;
 
 use std::path::Path;
 
-/// Views of several element types (several shapes), each read twice at one index. For the
-/// number views the second read finds the element in the mirror and counts. The views of a
+/// Views of several element types (several shapes). Each reads every element first: a mirror holds
+/// only what was read, and copies of it in the other places. Then, after `filled`, element 0 again:
+/// for the number views that read finds the element in the mirror and counts. The views of a
 /// nullable string, a nullable object and a union take another path at run time and print
 /// nothing: they are here because lowering the comparison for their shapes asks other
 /// questions of the placeholder (how a value is shared: `shares_as_counted`), which was the
@@ -20,7 +21,11 @@ use std::path::Path;
 /// across a call asks whether such an object is copied (`copied_object`, #5063).
 const VIEWS: &str = "
 function twice<T>(xs: T[]): T {
-  const x = xs[xs.length - 1];
+  let x = xs[xs.length - 1];
+  for (let i = xs.length - 2; i >= 0; i--) {
+    x = xs[i];
+  }
+  console.log(\"filled\");
   return xs[0] === x ? x : xs[0];
 }
 const floats: any = [0, -0, NaN, 1.5, 0];
@@ -88,7 +93,8 @@ function mirrorIndex(): usize {
 }
 ";
 
-/// `velt run` of [`VIEWS`] with the patched std in `dir` and `VELT_SHAPES=shapes`.
+/// `velt run` of [`VIEWS`] with the patched std in `dir` and `VELT_SHAPES=shapes`: the line that
+/// follows each `filled` (the counts of the reads before it are of a mirror not filled yet).
 fn run(dir: &Path, shapes: &str) -> String {
     let mut cmd = crate::no_window::command(env!("CARGO_BIN_EXE_velt"));
     cmd.args(["run", "main.velt"])
@@ -98,7 +104,12 @@ fn run(dir: &Path, shapes: &str) -> String {
     let out = cmd.output().unwrap();
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "VELT_SHAPES={shapes}:\n{stderr}");
-    String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n")
+    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+    let lines: Vec<&str> = stdout.lines().collect();
+    (lines.windows(2))
+        .filter(|w| w[0] == "filled" && w[1] != "filled")
+        .map(|w| format!("{}\n", w[1]))
+        .collect()
 }
 
 #[test]

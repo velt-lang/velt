@@ -1,0 +1,34 @@
+// check: no leaks
+// A resource's `clone()` may hold its copy in a second place while it fills it in: the copy joins
+// the collector's set when that place lets go, and is still the only reference's when it is
+// returned, so it goes to the other task (#5544).
+class Peer {
+  id: i64;
+  other: Peer | null = null;
+
+  constructor(id: i64) {
+    this.id = id;
+  }
+
+  clone(): Peer {
+    const copy = new Peer(this.id + 100);
+    const both = [copy, copy];
+    both[1].id += both.length;
+    return copy;
+  }
+
+  [Symbol.dispose]() {
+    console.log("release", this.id);
+  }
+}
+
+async function use(p: Peer): Promise<i64> {
+  return p.id;
+}
+
+async function main() {
+  const a = new Peer(1);
+  const all = [a];
+  console.log("task saw", await spawn(use(a)));
+  console.log("main has", all[0].id);
+}

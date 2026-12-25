@@ -100,6 +100,27 @@ extend<N extends Comparable<N>> Expect<N> {
   }
 }
 
+extend<N extends Numeric> Expect<N> {
+  /**
+   * `actual` is `expected` to `digits` decimals, for results that are rarely exact: they are
+   * less than `10 ** -digits / 2` apart (0.005 for the default 2; -1 allows less than 5). An
+   * infinity is close to itself only, and `NaN` to nothing.
+   */
+  toBeCloseTo(expected: number, digits: number = 2) {
+    const actual = Number(this.actual);
+    // `Infinity - Infinity` is `NaN`.
+    const infinite = actual === expected && Math.abs(actual) === Infinity;
+    const difference = infinite ? 0 : Math.abs(actual - expected);
+    const allowed = infinite ? 0 : 10 ** -digits / 2;
+    const why = `received difference is ${difference}, but expected ${allowed}`;
+    this.check(
+      infinite || difference < allowed,
+      `expected ${show(this.actual)} to be close to ${show(expected)}, ${why}`,
+      `expected ${show(this.actual)} to not be close to ${show(expected)}, ${why}`,
+    );
+  }
+}
+
 extend<R, E> Expect<() => R throws E> {
   /**
    * Calling `actual` throws; with `expected`, an error whose message contains it (a string) or

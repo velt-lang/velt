@@ -1,0 +1,63 @@
+// check: no leaks
+// An object of a generic class held as a base class, through `any`: its own members, casts to an
+// object type (one object) and to its class, printing and `instanceof` (#5504).
+interface Pt {
+  v: number;
+}
+
+class B {
+  k = 1;
+  name = "b";
+}
+
+class G<T> extends B {
+  constructor(public v: T) {
+    super();
+  }
+  get twice(): T[] {
+    return [this.v, this.v];
+  }
+  hi(): string {
+    return `hi ${this.v}`;
+  }
+  set(v: T): void {
+    this.v = v;
+  }
+}
+
+class H<T> extends G<T> {
+  w = "w";
+}
+
+class N extends H<boolean> {
+  z = 9;
+}
+
+const g = new G<number>(2);
+const h = new H<string>("hs");
+const n = new N(true);
+const all: B[] = [new B(), g, h, n, new G<string>("gs")];
+for (const b of all) {
+  const x: any = b;
+  console.log(x.k, x.v, x.w, x.z, x.twice);
+  console.log("v" in x, "w" in x, Object.keys(x).join());
+  console.log(JSON.stringify(x), x);
+  console.log(x instanceof G, x instanceof H, x instanceof N, x instanceof B);
+  if ("v" in x) {
+    console.log(x.hi());
+  }
+
+  console.log(Object.entries(x).length);
+}
+const xg: any = all[1];
+xg.v = 10;
+xg.set(xg.v + 1);
+console.log(g.v, xg === (g as any));
+const back = xg as G<number>;
+console.log(back.v, back === g);
+const hx: any = all[2];
+console.log((hx as G<string>).v, (hx as H<string>).w);
+const h2: any = h;
+console.log((h2 as G<string>).v);
+const u: unknown = all[4];
+console.log((u as { v: string }).v);

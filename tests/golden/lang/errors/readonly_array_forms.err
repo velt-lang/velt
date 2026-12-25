@@ -1,0 +1,10 @@
+readonly_array_forms.velt:45:3: error: method `items` must have the same signature as in `Reader`
+readonly_array_forms.velt:46:3: error: method `either` must have the same signature as in `Reader`
+readonly_array_forms.velt:51:3: error: method `either` must have the same signature as in `Reader`
+readonly_array_forms.velt:31:12: error: method `either` does not have the same signature as the base class method it overrides
+readonly_array_forms.velt:34:13: error: method `rows` does not have the same signature as the base class method it overrides
+readonly_array_forms.velt:9:7: error: `Gives` must have a field `list: f64[]` to implement `Wants`
+readonly_array_forms.velt:10:3: error: method `either` has a different signature than required by `Wants`
+readonly_array_forms.velt:13:4: error: method `rows` has a different signature than required by `Wants`
+readonly_array_forms.velt:64:5: error: mismatched types
+readonly_array_forms.velt:66:39: error: the type `{ p: string | readonly f64[] }` cannot be assigned to `{ p: string | f64[] }`: a 'readonly' array in it would be a mutable one (TypeScript's TS4104)

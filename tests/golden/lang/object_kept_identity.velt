@@ -1,0 +1,223 @@
+// check: no leaks
+// An object made once and kept is itself each time the program reaches it (#5602), also when all
+// it holds is numbers and booleans and it is kept inside an optional, a union, a tuple or another
+// object: each type here is compared by identity in one place and shared in one way.
+type A = { an: number };
+
+let a: A | null = null;
+const lazyA = (): A => (a ??= { an: 1 });
+
+type B = { bn: number };
+
+let b: B | undefined;
+
+function onceB(): B {
+  if (!b) {
+    b = { bn: 2 };
+  }
+  return b!;
+}
+
+type C = { cn: number; ok: boolean };
+
+function lazy(make: () => C): () => C {
+  let kept: C | null = null;
+  return () => {
+    if (kept === null) {
+      kept = make();
+    }
+    return kept;
+  };
+}
+
+type P = { pn: number };
+type E = { p: P; hits: number };
+
+const cache = new Map<string, E>();
+
+function get(k: string): P {
+  let e = cache.get(k);
+  if (!e) {
+    cache.set(k, (e = { p: { pn: 1 }, hits: 0 }));
+  }
+  return e.p;
+}
+
+type D = { dn: number };
+
+const byKey = new Map<number, D>();
+
+function cached(k: number): D {
+  const found = byKey.get(k);
+  if (found) {
+    return found;
+  }
+  const made: D = { dn: k };
+  byKey.set(k, made);
+  return made;
+}
+
+type F = { fx: number };
+
+class Holder {
+  private one: F | null = null;
+  private static two: F | null = null;
+  get value(): F {
+    return (this.one ??= { fx: 1 });
+  }
+  method(): F {
+    if (this.one === null) {
+      this.one = { fx: 2 };
+    }
+    return this.one;
+  }
+  static shared(): F {
+    return (Holder.two ??= { fx: 3 });
+  }
+}
+
+type G = { v: { gn: number } };
+
+let g: G | null = null;
+
+function inner(): { gn: number } {
+  if (!g) {
+    g = { v: { gn: 1 } };
+  }
+  return g.v;
+}
+
+type H = { hn: number };
+
+let pair: [H, number] | null = null;
+
+function first(): H {
+  if (!pair) {
+    pair = [{ hn: 1 }, 2];
+  }
+  return pair[0];
+}
+
+type I = { kind: "i"; n: number };
+type J = { kind: "j"; m: number };
+
+let either: I | J | null = null;
+
+function one(): I | J {
+  if (!either) {
+    either = { kind: "i", n: 1 };
+  }
+  return either;
+}
+
+type K = { kn: number };
+
+const slots: (K | null)[] = [null, null];
+
+function slot(i: number): K {
+  return (slots[i] ??= { kn: i });
+}
+
+type L = { ln: number };
+
+let l: L | null = null;
+
+async function later(): Promise<L> {
+  await Promise.resolve();
+  if (!l) {
+    l = { ln: 1 };
+  }
+  return l;
+}
+
+type M = { mn: number };
+
+let m: M | null = null;
+const getM = (): M => (m ??= { mn: 1 });
+
+type N = { nn: number };
+
+let n: N | null = null;
+const getN = (): N => (n ??= { nn: 1 });
+
+function same<T>(x: T, y: T): boolean {
+  return x === y;
+}
+
+type O = { on: number };
+
+let o: O | null = null;
+const getO = (): O => (o ??= { on: 1 });
+
+function indexIn<T>(xs: T[], x: T): number {
+  return xs.indexOf(x);
+}
+
+type Q = { qn: number };
+
+let q: Q | null = null;
+const getQ = (): Q => (q ??= { qn: 1 });
+
+type R = { rn: number };
+type Wrap = { r?: R; more: number };
+
+const wrap: Wrap = { more: 1 };
+
+function optional(): R {
+  if (!wrap.r) {
+    wrap.r = { rn: 1 };
+  }
+  return wrap.r!;
+}
+
+type S = { sn: number };
+
+let s: S | null = null;
+const getS = (): S => (s ??= { sn: 1 });
+
+function which(x: S): string {
+  switch (x) {
+    case getS():
+      return "the one";
+    default:
+      return "another";
+  }
+}
+
+async function main() {
+  console.log("??=", lazyA() === lazyA(), lazyA() !== lazyA());
+  const b1 = onceB();
+  const b2 = onceB();
+  console.log("if", b1 === b2, Object.is(b1, b2));
+  const made = lazy(() => ({ cn: 1, ok: true }));
+  const other = lazy(() => ({ cn: 1, ok: true }));
+  console.log("closure", made() === made(), made() === other());
+  console.log("map", get("a") === get("a"), get("a") === get("b"));
+  console.log("map value", cached(1) === cached(1), cached(1) === cached(2));
+  const h = new Holder();
+  console.log(
+    "class",
+    h.value === h.value,
+    h.value === h.method(),
+    Holder.shared() === Holder.shared(),
+  );
+  console.log("inside", inner() === inner());
+  console.log("tuple", first() === first());
+  console.log("union", one() === one());
+  console.log("element", slot(0) === slot(0), slot(0) === slot(1));
+  console.log("async", (await later()) === (await later()));
+  console.log(
+    "array",
+    [getM()].includes(getM()),
+    [getM(), getM()].indexOf(getM()),
+    [getM()].includes({ mn: 1 }),
+  );
+  console.log("generic", same(getN(), getN()), same(getN(), { nn: 1 }), indexIn([getO()], getO()));
+  const seen = new Set<Q>([getQ(), getQ(), { qn: 1 }]);
+  const counts = new Map<Q, string>([[getQ(), "kept"]]);
+  console.log("keys", seen.size, seen.has(getQ()), counts.get(getQ()));
+  console.log("field", optional() === optional());
+  console.log("switch", which(getS()), which({ sn: 1 }));
+}
+
+await main();

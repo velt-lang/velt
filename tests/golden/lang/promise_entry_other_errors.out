@@ -1,0 +1,35 @@
+1
+2
+2
+3
+1
+rejected remote
+memory a
+memory none
+{ key: 'r', list: [ 'one', 'two' ] }
+closed
+done
+logged memory a
+rejected no none
+{ key: 'r', list: [ 'one', 'two', 'logged' ] }
+closed
+closed the log
+done
+rejected text a
+rejected text none
+rejected record r 3
+rejected close
+memory none
+rejected no none
+logged memory generic
+rejected text generic
+made 3
+then 0 0
+failed 2 remote
+step 1
+then 1 2
+step 2
+[ 'fulfilled', 'fulfilled', 'rejected' ]
+step 3
+step 4
+[ 'memory all', 'logged memory all' ]

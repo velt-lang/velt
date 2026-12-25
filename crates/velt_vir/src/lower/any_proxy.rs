@@ -281,12 +281,16 @@ impl FnLower<'_, '_> {
         self.terminate(Terminator::Return(st));
     }
 
-    /// The type of velt/lang/proxy's `ArrayMethod`, when the program has it.
+    /// The type of velt/lang/proxy's `ArrayMethod`, when the program makes one (its constructor
+    /// notes it): asking for its table elsewhere would compile the array methods it runs.
     pub(super) fn array_method_ty(&mut self) -> Option<TyId> {
+        if !self.cx.std_used("arrayMethod") {
+            return None;
+        }
         let d = self
             .cx
             .hir
-            .defs
+            .all_defs()
             .iter()
             .position(|d| matches!(d, hir::Def::Adt(a) if a.name == PRELUDE_ARRAY_METHOD))?;
         Some(self.cx.intern(TyKind::Adt(hir::DefId(d as u32), vec![])))
@@ -307,7 +311,7 @@ impl FnLower<'_, '_> {
             return;
         };
         let any = self.cx.any_ty();
-        let imp = self.cx.hir.any_impl.unwrap_or(0);
+        let imp = self.cx.hir.any_impl().unwrap_or(0);
         let mdesc = self.vtable_addr(VtableKey::Impl(imp, m));
         let is_m = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, fdesc, mdesc));
         let (yes, no) = (self.new_block(), self.new_block());
@@ -354,12 +358,7 @@ impl FnLower<'_, '_> {
         self.switch_to(bad);
         // The key is a boxed string (`proxy_key`): its data is the string's address.
         let ka = Operand::Copy(proj(&shown, vir::Proj::Field(0)));
-        self.panic_with_key(
-            "TypeError: 'set' on proxy: trap returned falsish for property '",
-            &ka,
-            "'",
-        );
-        self.terminate(Terminator::Unreachable);
+        self.proxy_set_refused(data, ty, &ka);
         self.switch_to(good);
         self.drop_glue(shown, any);
         self.ret_status(ST_OK);

@@ -111,7 +111,9 @@ impl Names {
             TyKind::Op(crate::hir::TyOp::ErrSite(_), _) => "Error".to_string(),
             TyKind::Op(crate::hir::TyOp::TupleRest(k), args) => {
                 let parts: Vec<String> = args.iter().map(|t| self.show(*t, param)).collect();
-                crate::tuple_rest::shown(&parts, *k)
+                let array = (args.get(*k as usize))
+                    .is_some_and(|p| matches!(self.table.kind(*p), TyKind::Array(_)));
+                crate::tuple_rest::shown(&parts, *k, array)
             }
             TyKind::Op(crate::hir::TyOp::Spread | crate::hir::TyOp::Assign, args) => {
                 let parts: Vec<String> = args

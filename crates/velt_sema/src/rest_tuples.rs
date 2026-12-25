@@ -39,7 +39,7 @@ impl Ctx<'_> {
 pub(crate) fn decided_rest(t: &ast::TypeExpr) -> bool {
     match &t.kind {
         ast::TypeExprKind::Conditional(c) => decided_rest(&c.then) || decided_rest(&c.else_),
-        ast::TypeExprKind::Tuple(ts) => ts
+        ast::TypeExprKind::Tuple { elems: ts, .. } => ts
             .iter()
             .any(|e| matches!(e.kind, ast::TypeExprKind::TupleOptional(_))),
         _ => false,
@@ -69,7 +69,10 @@ fn tuples_by_count(t: &ast::TypeExpr) -> ast::TypeExpr {
             c.else_ = tuples_by_count(&c.else_);
             K::Conditional(c)
         }
-        K::Tuple(ts) => {
+        K::Tuple {
+            elems: ts,
+            readonly,
+        } => {
             let Some(first) = ts
                 .iter()
                 .position(|e| matches!(e.kind, K::TupleOptional(_)))
@@ -92,7 +95,10 @@ fn tuples_by_count(t: &ast::TypeExpr) -> ast::TypeExpr {
             }
             let members = (first..=elems.len())
                 .map(|n| ast::TypeExpr {
-                    kind: K::Tuple(elems[..n].to_vec()),
+                    kind: K::Tuple {
+                        elems: elems[..n].to_vec(),
+                        readonly: *readonly,
+                    },
                     span: t.span,
                 })
                 .collect();

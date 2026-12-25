@@ -69,6 +69,10 @@ impl FnCx<'_, '_> {
         self.hoist_indices(&mut place, &mut stmts);
         let cur = self.place_read(&place, Want::Borrow);
         let r = match op {
+            _ if self.cx.ty.any_fallbacks.contains_key(&v.ty) => {
+                let at = (cur.span, v.span);
+                self.held_binary(op, (cur, v), at, span)
+            }
             ast::BinaryOp::Add => self.dynamic_concat(cur, v, span),
             _ => self.dynamic_arith(op, cur, v, span),
         };

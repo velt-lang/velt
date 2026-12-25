@@ -1,0 +1,263 @@
+// A type guard given to `filter`, `find` or `findLast` narrows what they give, as in TypeScript.
+type Doc = { kind: "file"; size: number };
+type Dir = { kind: "dir"; count: number };
+type Link = { kind: "link"; to: string };
+type Entry = Doc | Dir | Link;
+
+const entries = (): Entry[] => [
+  { kind: "file", size: 3 },
+  { kind: "dir", count: 1 },
+  { kind: "link", to: "a" },
+  { kind: "file", size: 4 },
+];
+const isDoc = (e: Entry): e is Doc => e.kind === "file";
+const isLink: (e: Entry) => e is Link = (e): e is Link => e.kind === "link";
+
+function isDir(e: Entry): e is Dir {
+  return e.kind === "dir";
+}
+
+class Guards {
+  static isLink(e: Entry): e is Link {
+    return e.kind === "link";
+  }
+}
+
+function written(es: Entry[]) {
+  // An arrow, a constant, a function and a static method.
+  console.log(
+    es
+      .filter((e): e is Doc => e.kind === "file")
+      .map((f) => f.size)
+      .join(),
+  );
+  console.log(
+    es
+      .filter(isDoc)
+      .filter((f) => f.size > 3)
+      .map((f) => f.size)
+      .join(),
+  );
+  console.log(es.filter(isDir).map((d) => d.count).join());
+  console.log(es.filter(isLink)[0]!.to, es.filter(Guards.isLink)[0]!.to);
+  // With the index, and with the array.
+  console.log(
+    es
+      .filter((e, i): e is Doc => i > 0 && e.kind === "file")
+      .map((f) => f.size)
+      .join(),
+  );
+  console.log(es.filter((e, i, all): e is Doc => i + 1 < all.length && e.kind === "file").length);
+  const some: readonly Entry[] = es;
+  console.log(some.filter(isDoc).length);
+  // A constant's guard narrows in a condition too, also in a closure.
+  const local = (e: Entry): e is Link => e.kind === "link";
+  const text = (e: Entry) => (local(e) ? e.to : isDoc(e) ? e.size : e.count);
+  console.log(es.map(text).join());
+  try {
+    es.filter((e): e is Doc => {
+      if (e.kind === "link") {
+        throw new Error("a link to " + e.to);
+      }
+      return e.kind === "file";
+    });
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+}
+
+function inferred(es: Entry[]) {
+  // An arrow whose test tells the types apart.
+  console.log(
+    es
+      .filter((e) => e.kind === "file")
+      .map((f) => f.size)
+      .join(),
+  );
+  for (const e of es.filter((e) => e.kind !== "dir")) {
+    console.log(e.kind === "file" ? e.size : e.to);
+  }
+  for (const e of es.filter((e) => e.kind === "file" || e.kind === "link")) {
+    console.log(e.kind === "file" ? e.size : e.to);
+  }
+  console.log(
+    es
+      .filter((e) => {
+        return isDoc(e);
+      })
+      .map((f) => f.size)
+      .join(),
+  );
+  const numbers: (number | null)[] = [1, null, 5];
+  const known: number[] = numbers.filter((x) => x !== null);
+  console.log(known.join());
+  // No guard: a number may fail the test, so what it gives still takes a `null`.
+  const large = numbers.filter((x) => x !== null && x > 3);
+  large.push(null);
+  console.log(large.length);
+  const three: (number | null | undefined)[] = [1, null, undefined, 5];
+  console.log(
+    three
+      .filter((x) => x != null)
+      .map((x) => x + 1)
+      .join(),
+  );
+  const two: (number | undefined)[] = three.filter((x) => x !== null);
+  console.log(two.length, two[1]);
+  const mixed: (string | number | null)[] = ["a", 1, null, "bc"];
+  console.log(
+    mixed
+      .filter((x) => typeof x === "string")
+      .map((x) => x.length)
+      .join(),
+  );
+  const lists: (number | number[])[] = [1, [2, 3]];
+  console.log(lists.filter((x) => Array.isArray(x)).map((x) => x.length).join());
+  const anything: unknown[] = [1, "a", null, "bc"];
+  console.log(
+    anything
+      .filter((x) => typeof x === "string")
+      .map((x) => x.length)
+      .join(),
+  );
+  const letters: ("a" | "b" | "c")[] = ["a", "b", "c", "a"];
+  const values: Record<"a" | "b", number> = { a: 1, b: 2 };
+  console.log(
+    letters
+      .filter((x) => x === "a" || x === "b")
+      .map((x) => values[x])
+      .join(),
+  );
+}
+
+function found(es: Entry[]) {
+  const f = es.find(isDoc);
+  console.log(f?.size, es.findLast(isDoc)?.size, es.find((e) => e.kind === "link")!.to);
+  console.log(es.filter((e) => e.kind !== "file").find(isLink)?.to);
+  console.log([es[1]!].find(isDoc));
+  const numbers: (number | null)[] = [null, 7];
+  const n = numbers.find((x) => x !== null);
+  console.log(n === undefined ? "none" : n + 1);
+  console.log(numbers.find((x) => x === null));
+  // The same objects.
+  console.log(f! === es[0], es.filter(isDoc)[1] === es[3]);
+  f!.size = 11;
+  es.filter(isDoc)[1]!.size = 12;
+  console.log(JSON.stringify(es));
+}
+
+class Animal {
+  name = "animal";
+}
+
+class Dog extends Animal {
+  bark = "woof";
+}
+
+class Puppy extends Dog {
+  age = 1;
+}
+
+interface Shape {
+  area(): number;
+}
+
+class Square implements Shape {
+  side = 2;
+  area() {
+    return this.side * this.side;
+  }
+}
+
+class Dot implements Shape {
+  area() {
+    return 0;
+  }
+}
+
+function classes() {
+  const animals: (Animal | null)[] = [new Animal(), new Dog(), null, new Puppy()];
+  console.log(
+    animals
+      .filter((a) => a instanceof Dog)
+      .map((d) => d.bark)
+      .join(),
+  );
+  console.log(animals.find((a) => a instanceof Puppy)?.age);
+  const shapes: Shape[] = [new Dot(), new Square()];
+  console.log(
+    shapes
+      .filter((s) => s instanceof Square)
+      .map((s) => s.side)
+      .join(),
+  );
+  // Made of the type the context asks for.
+  const squares: (Square | null)[] = [new Square(), null];
+  const all: Shape[] = squares.filter((s) => s !== null);
+  all.push(new Dot());
+  console.log(all.map((s) => s.area()).join());
+}
+
+function present<T>(x: T | null | undefined): x is T {
+  return x != null;
+}
+
+function compact<T>(xs: (T | null | undefined)[]): T[] {
+  return xs.filter((x): x is T => x != null);
+}
+
+function generic() {
+  const words: (string | null)[] = ["a", null, "bc"];
+  console.log(words.filter(present).map((w) => w.length).join(), words.find(present)!.length);
+  console.log(words.some(present), words.every(present), words.findLastIndex(present));
+  console.log(compact([1, null, 2]).join(), compact(["a", undefined]).join());
+}
+
+// What takes the elements' own type still gets it.
+function onlyFiles(es: Entry[]): Entry[] {
+  const files = es.filter(isDoc);
+  return files;
+}
+
+function count(es: Entry[]): number {
+  return es.length;
+}
+
+function wide(es: Entry[]) {
+  const files: Entry[] = es.filter(isDoc);
+  files.push({ kind: "dir", count: 2 });
+  console.log(files.length, onlyFiles(es).length, count(es.filter((e) => e.kind !== "dir")));
+  let rest = es;
+  rest = rest.filter(isDoc);
+  rest.push({ kind: "dir", count: 3 });
+  console.log(rest.length);
+}
+
+// A guard that looks at one field lets every member with the type's fields through, as they are.
+type Sized = { size: number };
+type Named = { size: number; name: string };
+type Other = { other: string };
+
+function fields() {
+  const all: (Sized | Named | Other)[] = [{ size: 1 }, { size: 2, name: "b" }, { other: "c" }];
+  const sized = all.filter((x): x is Sized => "size" in x);
+  console.log(sized.map((x) => x.size).join(), sized[1]! === all[1]!, JSON.stringify(sized));
+  const last = all.findLast((x): x is Sized => "size" in x)!;
+  last.size = 7;
+  console.log(JSON.stringify(all));
+  console.log(all.filter((x): x is Named => "name" in x)[0]!.name);
+}
+
+function optional(es?: Entry[]) {
+  console.log(es?.filter(isDoc).map((f) => f.size).join(), es?.find(isLink)?.to);
+}
+
+written(entries());
+inferred(entries());
+found(entries());
+classes();
+generic();
+wide(entries());
+fields();
+optional(entries());
+optional();

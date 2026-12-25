@@ -1,0 +1,5 @@
+sync 1 2 true false
+awaited 8 9 true false
+written 8 9 true true
+all 1 x true false
+all 2 undefined false false

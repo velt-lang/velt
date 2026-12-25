@@ -1,0 +1,8 @@
+RangeError: set a
+TypeError: get bad
+TypeError: 'set' on proxy: trap returned falsish for property 'a'
+RangeError: typed n
+RangeError: set a
+resolved first
+caught RangeError: set a
+awaited true

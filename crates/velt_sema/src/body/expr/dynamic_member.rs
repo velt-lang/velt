@@ -23,9 +23,14 @@ impl FnCx<'_, '_> {
     /// (`lazy_std::called_by_name`: the `any` hooks, `Proxy` and `Reflect`, the prelude, ...)
     /// don't count, but their test files do: their dynamic operations run for an operation of
     /// the program's own code on an `any`, which counts there (`proxy.rs`, `any_text.rs`).
+    /// Nor does `lazy_std::OWN_JSON_MODULE`, which counts once an own `toJSON` is found.
     pub(crate) fn note_dyn_members(&mut self) {
         let m = &self.cx.modules[self.module];
+        if m.path == crate::body::lazy_std::OWN_JSON_MODULE {
+            return;
+        }
         let by_name = crate::body::lazy_std::called_by_name(&m.path) && !m.path.ends_with(".test");
+        self.cx.members_asked |= !m.is_std;
         if !m.is_std || !by_name {
             self.cx.note_dyn_members(self.body_def);
         }
@@ -67,7 +72,7 @@ impl FnCx<'_, '_> {
                 set_place_mode(&mut obj, UseMode::Borrow);
                 let any = match d {
                     Dynamic::Function => self.any_ty(),
-                    _ => Some(obj.ty),
+                    _ => Some(self.cx.ty.without_fallbacks(obj.ty, false)),
                 };
                 self.note_dyn_members();
                 Ok((obj, any))
@@ -210,7 +215,7 @@ impl FnCx<'_, '_> {
     }
 
     /// `obj.name` / `obj["name"]` on an `any`: `Err(obj)` when `obj` is not dynamic.
-    pub(crate) fn dynamic_get(
+    pub(super) fn dynamic_get_plain(
         &mut self,
         obj: hir::Expr,
         name: &str,
@@ -244,7 +249,7 @@ impl FnCx<'_, '_> {
 
     /// `obj[index]` on an `any`: a string key reads the member it names, a number key the
     /// element, an `any` key either by its `typeof` at run time.
-    pub(crate) fn dynamic_index(
+    pub(super) fn dynamic_index_plain(
         &mut self,
         obj: hir::Expr,
         index: &ast::Expr,
@@ -278,13 +283,14 @@ impl FnCx<'_, '_> {
                 return Ok(self.error_expr(span));
             }
             let key = self.key_lit(&name, index.span);
-            if !self.uses_proxy() {
+            let own = super::dynamic_write::own_symbol_key(&name);
+            if !self.uses_proxy() && !own {
                 return Ok(self.any_op(Intrinsic::AnyGet, vec![obj, key], any, span));
             }
-            // A proxy's `get` trap sees the symbol itself (`anyGetSym`).
+            // A proxy's `get` trap sees the symbol itself (`anyGetSym`), and so does a record's
+            // table of symbol keys (`anyGetSymPlain`, #5353).
             let sym = self.expr(index, None, Want::Borrow);
-            let call = hooks::any_get_sym(ty::Any::of(obj), ty::Str::of(key), ty::Symbol::of(sym));
-            return Ok(call.emit(self, any, span));
+            return Ok(self.any_symbol_get((obj, key, sym), any, span));
         }
         let k = self.expr(index, None, Want::Borrow);
         let Some(any) = any else {
@@ -337,7 +343,7 @@ impl FnCx<'_, '_> {
     }
 
     /// `recv.name(args)` on an `any`: `Err(recv)` when `recv` is not dynamic.
-    pub(crate) fn dynamic_method_call(
+    pub(super) fn dynamic_method_call_plain(
         &mut self,
         recv: hir::Expr,
         prop: &ast::Ident,
@@ -349,7 +355,14 @@ impl FnCx<'_, '_> {
                 return Ok(h);
             }
         }
-        let typed_callbacks = self.narrowed_dynamic_instance(&recv);
+        // A string's `replace` with a pattern of type `any` (`any_pattern_call`): its function's
+        // parameters need no types either.
+        let text = matches!(&recv.kind, H::ToDyn { expr, .. } if expr.ty == self.cx.ty.str_);
+        let overloaded = self.is_overload_any(&recv, span);
+        let typed_callbacks = text
+            || overloaded
+            || self.narrowed_dynamic_instance(&recv)
+            || self.read_from_any_caught(&recv);
         let promise_member = self.promise_member_named(&prop.name, &recv);
         let (recv, any) = self.dynamic_receiver(recv, Some(Some(&prop.name)))?;
         let Some(any) = any else {
@@ -386,7 +399,9 @@ impl FnCx<'_, '_> {
             return Ok(self.any_apply_method(recv, key, text, args, any, span));
         }
         let outer = self.any_callback;
+        let was = std::mem::replace(&mut self.overload_any.callbacks, overloaded);
         let boxed = self.dynamic_args(args, any, typed_callbacks);
+        self.overload_any.callbacks = was;
         self.any_callback = outer;
         let Some(boxed) = boxed else {
             return Ok(self.error_expr(span));
@@ -401,6 +416,33 @@ impl FnCx<'_, '_> {
             return Ok(self.promise_member_call(recv, &prop.name, boxed, any, span, call));
         }
         Ok(call(self, recv, boxed))
+    }
+
+    /// Is `recv` read out of a `catch` variable that calls through `any` may have made an `any`
+    /// (`Frame::any_caught`)? `e.items.map((i) => …)` compiles where the variable has the type of
+    /// what the `try` throws itself, so the arrow takes `any` parameters here.
+    fn read_from_any_caught(&self, recv: &hir::Expr) -> bool {
+        let mut inner = recv;
+        while !self.f.any_caught.is_empty() {
+            inner = match &inner.kind {
+                H::Local(l, _) => return self.f.any_caught.contains(l),
+                H::Downcast(x) => x.as_ref(),
+                H::Call {
+                    callee:
+                        hir::Callee::Intrinsic(
+                            Intrinsic::AnyGet
+                            | Intrinsic::AnyIndex
+                            | Intrinsic::AnyCall
+                            | Intrinsic::AnyTo
+                            | Intrinsic::Share,
+                        ),
+                    args,
+                } if !args.is_empty() => &args[0],
+                H::Block(hir::Block { value: Some(v), .. }) => v.as_ref(),
+                _ => return false,
+            };
+        }
+        false
     }
 
     /// Is `recv` a variable declared `object` or `unknown` that a test narrowed to an instance

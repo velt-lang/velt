@@ -2,7 +2,8 @@
 //! types stop growing only find them and leave out the versions of view loops, which are made
 //! once the last pass is done (deferred_versions.rs), with no pass more. The VIR is the VIR of
 //! lowering every pass whole (`VELT_LOWER_WHOLE`), and the view loops are versioned in the last
-//! pass only.
+//! pass only. A pass that has met a type to count, so another follows, builds only the calls of a
+//! body from there on.
 
 mod no_window;
 mod test_dir;
@@ -111,6 +112,228 @@ fn a_program_without_view_loops_is_lowered_as_before() {
         passes(&err).len(),
         passes(&err_whole).len(),
         "{err}\n{err_whole}"
+    );
+    assert!(
+        vir == all_whole,
+        "the VIR differs from lowering every pass whole"
+    );
+}
+
+/// Per pass of the profile, how many functions it built as their calls alone.
+fn calls_alone(stderr: &str) -> Vec<usize> {
+    (stderr.lines())
+        .filter_map(|l| l.strip_suffix(" functions built as their calls alone"))
+        .filter_map(|l| l.rsplit_once(": ")?.1.parse().ok())
+        .collect()
+}
+
+/// A class shared between tasks (counted only after the first pass finds the shares), `async`
+/// functions holding values across a suspension, and a generator.
+const TASKS: &str = r#"
+class Log {
+  lines: string[] = [];
+  add(line: string): void {
+    this.lines.push(line);
+  }
+}
+
+async function step(log: Log, name: string, n: number): Promise<number> {
+  const text = `${name}${n}`;
+  await sleep(0);
+  log.add(text);
+  return n * 2;
+}
+
+function* count(to: number): Generator<number> {
+  for (let i = 0; i < to; i++) {
+    yield i;
+  }
+}
+
+const log = new Log();
+let sum = 0;
+for (const n of count(3)) {
+  const [a, b] = await Promise.all([step(log, "a", n), step(log, "b", n)]);
+  sum += a + b;
+}
+console.log(sum, log.lines.length);
+"#;
+
+#[test]
+fn a_pass_that_another_follows_builds_only_the_calls_of_bodies() {
+    let (vir, err) = lower(TASKS, &[("VELT_LOWER_PROFILE", "1")]);
+    let left = calls_alone(&err);
+    assert!(
+        left.len() >= 2,
+        "expected passes that grow the counted types:\n{err}"
+    );
+    assert!(left[0] > 0, "the first pass built every body:\n{err}");
+    assert_eq!(left.last(), Some(&0), "the program lacks bodies:\n{err}");
+    let whole_env = [("VELT_LOWER_WHOLE", "1"), ("VELT_LOWER_PROFILE", "1")];
+    let (all_whole, err_whole) = lower(TASKS, &whole_env);
+    assert_eq!(calls_alone(&err_whole), vec![0; left.len()], "{err_whole}");
+    assert!(
+        vir == all_whole,
+        "the VIR differs from lowering every pass whole"
+    );
+}
+
+/// A class whose instance is shared, so the first pass is not the last, and `await`s nothing
+/// observes: only `main` runs.
+const AWAITS_ALONE: &str = "
+class Log {
+  lines: string[] = [];
+}
+async function add(log: Log, line: string): Promise<number> {
+  await sleep(0);
+  log.lines.push(line);
+  return log.lines.length;
+}
+async function main() {
+  const log = new Log();
+  const same = log;
+  await add(log, \"a\");
+  console.log(await add(same, \"b\"), log.lines);
+}
+";
+
+/// The call of a step an `await` takes (std/lang/hooks/sched.velt).
+const STEP: &str = "schedAwaitTick";
+
+/// The lines of a profile that say why a complete program was lowered again.
+fn again(stderr: &str) -> Vec<&str> {
+    (stderr.lines())
+        .filter_map(|l| Some(l.split_once(" again: ")?.1))
+        .collect()
+}
+
+/// That nothing observes the `await` steps is known after the first pass, so the second leaves
+/// them out, with no pass of its own for it.
+#[test]
+fn await_steps_nothing_observes_take_no_pass_of_their_own() {
+    let (vir, err) = lower(AWAITS_ALONE, &[("VELT_LOWER_PROFILE", "1")]);
+    assert_eq!(again(&err), Vec::<&str>::new(), "{err}");
+    assert_eq!(growth(&err).len(), 1, "{err}");
+    assert_eq!(passes(&err).len(), 2, "{err}");
+    let steps = |vir: &str| vir.contains(STEP);
+    assert!(!steps(&vir), "the program takes steps");
+    // A promise started and not awaited at once does observe them.
+    let started = AWAITS_ALONE.replace(
+        "await add(log, \"a\");",
+        "const p = add(log, \"a\");\n  await p;",
+    );
+    let (vir, err) = lower(&started, &[("VELT_LOWER_PROFILE", "1")]);
+    assert_eq!(passes(&err).len(), 2, "{err}");
+    assert!(steps(&vir), "the program takes no steps");
+}
+
+/// A promise only a class's `clone()` starts, which is lowered once a pass has found that its
+/// objects are copied: the steps left out until then are back in the program.
+#[test]
+fn a_promise_found_in_the_last_pass_brings_the_await_steps_back() {
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/golden/std/");
+    let golden = format!("{root}catch_panic_in_clone_cycle.velt");
+    let src = std::fs::read_to_string(golden).unwrap();
+    let (vir, err) = lower(&src, &[("VELT_LOWER_PROFILE", "1")]);
+    assert_eq!(
+        again(&err),
+        ["something observes the await steps left out"],
+        "{err}"
+    );
+    assert!(vir.contains(STEP), "the program takes no steps");
+}
+
+/// The first pass starts from the types of the program's record literals, so what std shares of a
+/// shaped record is found with it and not a pass later.
+#[test]
+fn a_record_literal_takes_no_pass_more() {
+    let (vir, err) = lower(RECORD_READ, &[("VELT_LOWER_PROFILE", "1")]);
+    assert_eq!(growth(&err).len(), 1, "{err}");
+    assert_eq!(passes(&err).len(), 2, "{err}");
+    assert!(vir.contains(SHAPED), "the record has no shape");
+}
+
+/// A record read by its key, which shares its `RecordShaped`.
+const RECORD_READ: &str = "
+const ages: Record<string, number> = { ada: 36, alan: 41 };
+let k = \"ada\";
+console.log(ages[k]);
+";
+
+/// Reads a key of a shaped record (std/lang/hooks/record_shaped.velt).
+const SHAPED: &str = "recordShapedGet";
+
+/// Reads a record without a shape, and has a function of its own with a literal.
+const RECORD_FILLED: &str = "
+function literal(): number {
+  const r: Record<string, number> = { a: 1, b: 2 };
+  return r[\"a\"] ?? 0;
+}
+const ages: Record<string, number> = {};
+let k = \"ada\";
+ages[k] = 36;
+console.log(ages[k]);
+";
+
+/// A literal in a function nothing calls, as a package has many, doesn't make the program's
+/// records of its type shaped ones, and costs no pass.
+#[test]
+fn a_record_literal_in_a_function_never_called_shapes_no_record() {
+    let (vir, err) = lower(RECORD_FILLED, &[("VELT_LOWER_PROFILE", "1")]);
+    assert_eq!(again(&err), Vec::<&str>::new(), "{err}");
+    assert!(!vir.contains(SHAPED), "the record has a shape");
+}
+
+/// Nor does one in code that is called and never lowered, which the first pass took for one of
+/// the program's: the pass is thrown away.
+#[test]
+fn a_record_literal_in_code_left_out_shapes_no_record() {
+    let src = RECORD_FILLED.replace(
+        "console.log(ages[k]);",
+        "console.log(ages[k]);\nif (false) {\n  console.log(literal());\n}",
+    );
+    let (vir, err) = lower(&src, &[("VELT_LOWER_PROFILE", "1")]);
+    assert_eq!(
+        again(&err),
+        ["a record type taken for a shaped one is none"],
+        "{err}"
+    );
+    assert!(!vir.contains(SHAPED), "the record has a shape");
+}
+
+/// Shared classes, so the first pass is not the last, and a tuple parameter whose callee writes
+/// the tuple: that the type is counted is known from the calls of functions already built.
+const TUPLE_PARAM: &str = "
+class D {
+  n = 1;
+}
+class S {
+  p: [number, number] = [1, 2];
+  w(): void {
+    this.p[0] += 10;
+  }
+}
+function r(s: S, p: [number, number]): number {
+  s.w();
+  return p[0];
+}
+const d = new D();
+const e = d;
+e.n++;
+const s = new S();
+console.log(r(s, s.p), d.n);
+";
+
+#[test]
+fn a_tuple_a_callee_writes_is_found_in_a_pass_that_another_follows() {
+    let (vir, err) = lower(TUPLE_PARAM, &[("VELT_LOWER_PROFILE", "1")]);
+    assert!(calls_alone(&err)[0] > 0, "the pass was whole:\n{err}");
+    let whole_env = [("VELT_LOWER_WHOLE", "1"), ("VELT_LOWER_PROFILE", "1")];
+    let (all_whole, err_whole) = lower(TUPLE_PARAM, &whole_env);
+    assert_eq!(
+        passes(&err).len(),
+        passes(&err_whole).len(),
+        "a pass more:\n{err}\n{err_whole}"
     );
     assert!(
         vir == all_whole,
@@ -251,4 +474,46 @@ fn shared_instances_keep_the_fixpoint() {
     );
     let (whole, _) = lower(SHARED_VIEWS, &[("VELT_LOWER_WHOLE", "1")]);
     assert!(vir == whole, "VIR differs from lowering every pass whole");
+}
+
+/// Object types that each name the one before twice double their fields at every step, and the
+/// zero a `null` of one leaves in its payload was written field by field (#5657): fourteen took
+/// a build seconds, twenty never ended. It is one block now.
+#[test]
+fn a_null_of_nested_object_types_is_one_block() {
+    let statements = |levels: usize| {
+        let mut src = "type L0 = { a: string; b: number };\n".to_string();
+        for i in 1..levels {
+            src += &format!("type L{i} = {{ l: L{p}; r: L{p} }};\n", p = i - 1);
+        }
+        src += &format!(
+            "function f(x: L{} | null): number {{\n  return x === null ? 1 : 0;\n}}\nconsole.log(f(null));\n",
+            levels - 1
+        );
+        let (vir, _) = lower(&src, &[]);
+        vir.lines().filter(|l| l.contains(" = ")).count()
+    };
+    let (few, many) = (statements(8), statements(18));
+    assert!(many <= few + 100, "{few} for 8 levels, {many} for 18");
+}
+
+/// The same for types that are small as values, at a depth with a billion mentions: lowering's
+/// walks over a type look at each part once.
+#[test]
+fn thirty_levels_of_function_and_map_types_are_built() {
+    for body in ["(a: L#, b: L#) => L#", "Map<string, [L#, L#]>"] {
+        let mut src = "type L0 = { v: number };\n".to_string();
+        for i in 1..30 {
+            let used = body.replace("L#", &format!("L{}", i - 1));
+            src += &format!("type L{i} = {used};\n");
+        }
+        src += "function id<T>(x: T): T { return x; }
+async function g(): Promise<L29 | null> { return null; }
+const xs: L29[] = [];
+let u: L29 | undefined;
+console.log(xs.map((q) => id(q)).length, id(u) === undefined);
+g().then((r) => console.log(r === null));
+";
+        lower(&src, &[]);
+    }
 }

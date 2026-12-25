@@ -17,8 +17,9 @@
 //!   through a function-typed parameter of the function making it that nothing assigns (so its
 //!   value is one of those; a parameter the body or a closure in it may reassign is unknown).
 //!   Any other call through a value, an interface or class method slot, an operation on
-//!   `any`, `new`, an async function or a generator makes the set unknown: the copy is checked
-//!   as any other.
+//!   `any`, an async function or a generator makes the set unknown: the copy is checked as any
+//!   other. So does a value given to std or an intrinsic whose own code may run there, a getter,
+//!   `toString`, `toJSON` or a generator's body ([`Reach::outside`]).
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -26,8 +27,8 @@ use velt_common::Span;
 
 use crate::ctx::Ctx;
 use crate::hir::{
-    Callee, Def, DefId, Expr, ExprKind as E, FnDef, LocalId, PassMode, Stmt, StmtKind as S, TyId,
-    TyKind, UseMode,
+    AdtKind, Callee, Def, DefId, Expr, ExprKind as E, FnDef, Intrinsic, LocalId, PassMode, Stmt,
+    StmtKind as S, TyId, TyKind, UseMode,
 };
 use crate::visit_ref::{self, Visit};
 
@@ -191,6 +192,21 @@ impl Sites<'_> {
     }
 }
 
+/// The functions the record copy at `span` is given to straight, each with the parameter.
+pub(super) fn params_given(cx: &Ctx, span: Span) -> Vec<(DefId, usize)> {
+    let wanted: FxHashSet<Span> = std::iter::once(span).collect();
+    let mut sites = Sites {
+        wanted: &wanted,
+        calls: vec![],
+    };
+    for i in cx.defs_holding(std::iter::once(span)) {
+        if let Some(Some(Def::Fn(f))) = cx.defs.get(i) {
+            visit_ref::block(&f.body.block, &mut sites);
+        }
+    }
+    sites.calls.iter().map(|c| (c.callee, c.param)).collect()
+}
+
 /// The function a call's argument gives, if it is a closure or a function.
 fn given(a: &Expr) -> Option<DefId> {
     match &a.kind {
@@ -211,7 +227,7 @@ fn local_of(e: &Expr) -> Option<LocalId> {
     }
 }
 
-fn fn_def<'a>(cx: &'a Ctx, d: DefId) -> Option<&'a FnDef> {
+pub(super) fn fn_def<'a>(cx: &'a Ctx, d: DefId) -> Option<&'a FnDef> {
     match cx.defs.get(d.0 as usize) {
         Some(Some(Def::Fn(f))) => Some(f),
         _ => None,
@@ -376,6 +392,7 @@ fn keeps(i: crate::hir::Intrinsic) -> bool {
         i,
         I::Share
             | I::Hash
+            | I::HashBySecret
             | I::KeyEq
             | I::KeyOf
             | I::KeyWrite
@@ -513,7 +530,9 @@ pub(super) fn reach(cx: &Ctx, callee: DefId, given: &[DefId]) -> Option<Vec<Span
         if f.is_async || f.is_generator {
             return None;
         }
-        bodies.push(f.span);
+        // A declared function's `span` is its signature (with the parameter defaults); a
+        // closure's holds its body too.
+        bodies.extend([f.span, f.body.block.span]);
         // A parameter the body (or a closure capturing it) may assign holds what was assigned,
         // not only what the callers gave: a call through it is unknown. Not
         // `LocalDef::mutable`: mutation inference also sets it on a callback parameter whose
@@ -528,10 +547,13 @@ pub(super) fn reach(cx: &Ctx, callee: DefId, given: &[DefId]) -> Option<Vec<Span
             .map(|p| p.local)
             .filter(|l| !rebound.all && !rebound.locals.contains(l))
             .collect();
+        let std = (cx.try_fn(d)).is_some_and(|i| cx.scopes[i.module].is_std);
         let mut r = Reach {
             cx,
+            std,
             params: &written,
             calls: vec![],
+            inits: vec![],
             unknown: false,
         };
         visit_ref::block(&f.body.block, &mut r);
@@ -539,6 +561,7 @@ pub(super) fn reach(cx: &Ctx, callee: DefId, given: &[DefId]) -> Option<Vec<Span
             return None;
         }
         todo.extend(r.calls);
+        bodies.extend(r.inits);
     }
     Some(bodies)
 }
@@ -570,9 +593,13 @@ impl Visit for Rebound<'_> {
 /// The calls one body makes (`reach`).
 struct Reach<'a> {
     cx: &'a Ctx<'a>,
+    /// The body is std's: what it is given was judged where the program calls it.
+    std: bool,
     /// The function's written parameters: a call through one of them calls what its callers give.
     params: &'a FxHashSet<LocalId>,
     calls: Vec<DefId>,
+    /// The field initializers its `new`s run, which are in no function's body.
+    inits: Vec<Span>,
     unknown: bool,
 }
 
@@ -581,9 +608,18 @@ impl Visit for Reach<'_> {
         match &e.kind {
             E::Call { callee, args } => {
                 match callee {
-                    Callee::Def(d, _) => self.calls.push(*d),
+                    Callee::Def(d, _) => {
+                        self.calls.push(*d);
+                        let info = self.cx.try_fn(*d);
+                        if info.is_some_and(|i| self.cx.scopes[i.module].is_std) {
+                            self.outside(args);
+                        }
+                    }
                     Callee::Indirect(c) if self.param(c) => {}
-                    Callee::Intrinsic(i) if !crate::effects::runs_user_code(*i) => {}
+                    Callee::Intrinsic(Intrinsic::Share) => {}
+                    Callee::Intrinsic(i) if !crate::effects::runs_user_code(*i) => {
+                        self.outside(args)
+                    }
                     _ => self.unknown = true,
                 }
                 self.passed(args);
@@ -594,10 +630,13 @@ impl Visit for Reach<'_> {
                     self.unknown = true;
                     return;
                 };
+                // Dropping it runs its `[Symbol.dispose]`.
+                self.unknown |= a.methods.keys().any(|m| m.contains("ispose"));
                 self.calls.extend(a.ctor);
                 let inits = (a.fields.iter().filter_map(|f| f.default.as_ref()))
                     .chain(a.redefined.iter().filter_map(|r| r.init.as_ref()));
                 for x in inits {
+                    self.inits.push(x.span);
                     visit_ref::expr(x, self);
                 }
                 self.passed(args);
@@ -606,9 +645,22 @@ impl Visit for Reach<'_> {
             _ => {}
         }
     }
+
+    fn stmt(&mut self, s: &Stmt) {
+        if let S::ForOf { iter, .. } = &s.kind {
+            self.outside(std::slice::from_ref(iter));
+        }
+    }
 }
 
 impl Reach<'_> {
+    /// The values `args` given to std or an intrinsic: unknown when reading one may run code of
+    /// the program (functions given are looked at by [`Self::passed`]).
+    fn outside(&mut self, args: &[Expr]) {
+        self.unknown |= !self.std
+            && (args.iter()).any(|a| !is_fn(self.cx, a) && !quiet(self.cx, a.ty, &mut vec![]));
+    }
+
     /// Is `c` one of the function's own parameters (also optional, called as `f?.()`)?
     fn param(&self, c: &Expr) -> bool {
         local_of(c).is_some_and(|l| self.params.contains(&l))
@@ -625,6 +677,56 @@ impl Reach<'_> {
             }
         }
     }
+}
+
+/// Does reading a `t` and all it holds (`JSON.stringify`, `join`, `for...of`) run no code of the
+/// program? Not where it may hold an instance of a class of the program's, an object with methods,
+/// accessors or functions, a value typed by an interface or `any`, or an iterator.
+fn quiet(cx: &Ctx, t: TyId, seen: &mut Vec<TyId>) -> bool {
+    if seen.contains(&t) {
+        return true;
+    }
+    seen.push(t);
+    let kind = cx.ty.kind(t);
+    let held = match kind {
+        TyKind::Dyn(..) | TyKind::FnPtr { .. } | TyKind::Closure(_) | TyKind::Param(_) => {
+            return false
+        }
+        TyKind::Adt(d, args) => {
+            let container = ["Record", "Map", "Set"];
+            if container.iter().any(|n| cx.prelude_adt(n) == Some(*d)) {
+                args.clone()
+            } else if let Some(e) = cx.enum_info(*d) {
+                (e.variants.iter().flat_map(|v| v.payload.iter().copied()))
+                    .chain(args.iter().copied())
+                    .collect()
+            } else if let Some((base, _)) = cx.record_view(t) {
+                vec![base]
+            } else {
+                match cx.adt(*d) {
+                    // A class of std that nothing extends (`RegExp`, `Atomic`) has std's methods
+                    // only: they run what it holds. A generator holds its body.
+                    Some(a)
+                        if match cx.scopes[a.module].is_std {
+                            true => {
+                                !cx.is_generator_class(*d)
+                                    && (a.kind != AdtKind::Class || !cx.has_subclass(*d))
+                            }
+                            false => a.kind != AdtKind::Class && a.methods.is_empty(),
+                        } =>
+                    {
+                        (a.fields.iter().map(|f| f.ty))
+                            .chain(args.iter().copied())
+                            .filter(|&f| !matches!(cx.ty.kind(f), TyKind::Param(_)))
+                            .collect()
+                    }
+                    _ => return false,
+                }
+            }
+        }
+        k => crate::types::contents(k),
+    };
+    held.into_iter().all(|p| quiet(cx, p, seen))
 }
 
 /// Is `e` a function value (of a function or closure type, also optional)?

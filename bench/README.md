@@ -18,8 +18,11 @@ results of the suites at this level and the lessons from past optimization work;
 | `program_instr.sh`, `two_compilers_instr.sh` | instructions of chosen programs built by two refs, or by two `velt` binaries |
 | `vir_diff.sh`, `vir_identical.sh` | whether two compilers emit the same VIR for the benchmarks |
 | `check_instr.sh`, `module_state_instr.sh`, `counted_field_args.sh` | instruction A/Bs of `velt check` and of specific program shapes |
+| `listener_calls.sh` | instructions and wall time of `listeners.velt` and `listeners_writer.velt` (stored functions called with their owner) built by two compilers |
 | `rc_stats.ps1` | reference-count operations of each benchmark (`VELT_RC_STATS=1`, debug runtime) |
 | `debug_alloc_runs.sh`, `debug_goldens_time.sh` | the cost of the checking allocator (`VELT_DEBUG_ALLOC=1`) |
+| `sigx_counts/` | instructions and allocations per request of a page server, and an instruction A/B of three compilers (valgrind): [README](sigx_counts/README.md) |
+| `alloc_sites/` | the allocations of a release build by call site (macOS): [README](alloc_sites/README.md) |
 | `symbols.sh`, `extended_layouts_mem.sh` | single-question measurements (symbols; memory of extended layouts) |
 
 ## Suites
@@ -31,6 +34,7 @@ results of the suites at this level and the lessons from past optimization work;
 | `async/`, `iter/`, `timers/` | async functions, generators and channels, timer precision | [RESULTS](RESULTS.md#async-benchasync) |
 | `json/` | JSON parse and stringify, and the canada / citm / twitter corpora | [RESULTS](RESULTS.md#json-benchjson) |
 | `stdport/` | standard-library components against the Rust crate for the same job | [README](stdport/README.md) |
+| `math_f32/` | `Math` functions of `f32`s: loops over an `f32[]` against C, two compilers (`loops.sh`), and every `f32` through each against the `number` function rounded (`exhaustive.velt`) | the files' headers |
 | `structs/` | the `struct` value type against classes, flat arrays and Rust | [README](structs/README.md) |
 | `strings_utf16/` | non-ASCII string workloads against Node | [README](strings_utf16/README.md) |
 | `shared/` | `shared<T>` reads, `RwLock` against `Mutex` | [README](shared/README.md) |
@@ -39,12 +43,13 @@ results of the suites at this level and the lessons from past optimization work;
 | `http/` | HTTP server scaling, middleware, TLS, and the fetch client | [RESULTS](http/RESULTS.md) |
 | `websocket/` | a WebSocket echo and broadcast server against Node, Bun and Rust | [README](websocket/README.md) |
 | `chat/` | a chat app (auth, JSON, SQLite, rooms) in Velt, Go, Bun and Node | [README](chat/README.md), [SPEC](chat/SPEC.md) |
-| `db/`, `sqlite/`, `feed/` | database clients against Node and Rust; SQLite rows; the feed API | [db README](db/README.md), [feed README](feed/README.md) |
+| `feed/` | the feed API on SQLite | [README](feed/README.md) |
 | `reload/` | `velt dev`: save to first response | [RESULTS](reload/RESULTS.md) |
 | `perf_lint/` | the programs behind `velt check --perf`'s rules | [README](perf_lint/README.md) |
 | `showcase/` | one run of every comparison on one machine, for the website | [README](showcase/README.md) |
 | `compile/`, `spread_order/`, `test_runner/`, `testspeed/` | compile time and memory, `velt test` throughput | [RESULTS](RESULTS.md#compile-time) |
 | `simd/`, `simd_bytes/`, `half/`, `crypto/` | SIMD kernels, `f16`, byte search and decoding, HKDF/HMAC | |
+| `sigx_page/` | no measurement: do pages made with sigx still build, print what Node prints, and in how many check rounds (`check.sh`) |
 | `any_matrix/`, `any_ops/`, `any_text/`, `key_order/`, `map_null/`, `union_view/`, `virtual_defaults/`, `array_view/`, `typed_array/`, `proxy/`, `ops/`, `inspect/`, `regex/`, `fs/`, `concurrent_map/`, `btree/`, `atomics/`, `fetch/`, `sigx/` | single-feature measurements (instruction counts or timings, some against Rust); each folder's script or program header says what it measures | |
 
 ## Performance docs

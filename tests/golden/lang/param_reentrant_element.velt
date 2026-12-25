@@ -1,0 +1,33 @@
+// As param_reentrant_object.velt, with an element of an array the closure owns (#5375).
+
+class Point {
+  x: number = 0;
+  tag: string = "a";
+}
+
+function sum(p: Point, f: (n: number) => number): number {
+  let t = 0;
+  for (let i = 0; i < 5; i++) {
+    f(0);
+    t += p.x;
+  }
+  return t;
+}
+
+function run(): number {
+  const own = [new Point(), new Point()];
+  const g = (n: number): number => {
+    if (n === 0) {
+      own[1].x++;
+      return 0;
+    }
+    return sum(own[1], g);
+  };
+  return g(1);
+}
+
+function main(): void {
+  console.log(run());
+}
+
+main();

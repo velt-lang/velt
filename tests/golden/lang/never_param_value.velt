@@ -1,0 +1,86 @@
+// check: no leaks
+// The value a parameter declared `never` gets from a call through `any` or a cast to another function
+// type: the function sees it, as in JavaScript (#5414).
+type Shape = { kind: "sq"; s: number } | { kind: "ci"; r: number };
+
+function assertNever(x: never): never {
+  throw new Error("unexpected " + JSON.stringify(x));
+}
+
+function label(x: never): string {
+  return "reached " + String(x);
+}
+
+const f = label as unknown as (x: number) => string;
+console.log(f(1));
+const g: any = label;
+console.log(g("s"), g(null), g(), g([1, 2]));
+try {
+  (assertNever as any)({ kind: "tri" });
+} catch (e) {
+  console.log((e as Error).message);
+}
+
+function two(a: never, n: number, b: never): string {
+  return `${a}-${n}-${b}`;
+}
+
+console.log((two as any)("a", 2, "b"), (two as any)(undefined, 1));
+const arrow = (x: never): string => typeof x + `${x}`;
+console.log((arrow as any)(true), (arrow as any)(undefined));
+
+class K {
+  p = "p";
+  m(x: never): string {
+    return this.p + String(x);
+  }
+  static s(x: never, y: never): string {
+    return relay(x, y) + relay(y, x);
+  }
+}
+
+function relay(a: never, b: never): string {
+  return [a, b].join("+");
+}
+
+const k: any = new K();
+console.log(k.m(5), k.m({ a: 1 }));
+console.log((relay as any)(1, 2));
+
+function pass(x: never): string {
+  return label(x) + "|" + relay(x, x);
+}
+
+console.log((pass as any)(7), (K.s as any)(1, 2));
+
+function later(x: never): () => string {
+  return () => label(x) + String(x);
+}
+
+const l = (later as any)("z");
+console.log(l(), l());
+
+async function slow(x: never): Promise<string> {
+  await null;
+  return "slow " + String(x);
+}
+
+function area(s: Shape): number {
+  switch (s.kind) {
+    case "sq":
+      return s.s * s.s;
+    case "ci":
+      return 3 * s.r * s.r;
+    default:
+      return assertNever(s);
+  }
+}
+
+console.log(area({ kind: "sq", s: 2 }));
+
+async function main() {
+  const both = [(slow as any)("a"), (slow as any)("b")];
+  console.log(await both[0], await both[1]);
+}
+
+main();

@@ -13,7 +13,7 @@ import { arrayRemove } from "velt/lang/intrinsics";
 /** Runs `program` with `args` to completion; resolves with its exit code and output. */
 export async function exec(
   program: string,
-  args: string[] = [],
+  args: readonly string[] = [],
   opts: ExecOptions = {},
 ): Promise<ExecResult> {
   const spec = specOf(program, args, opts.cwd, opts.env, opts.clearEnv ?? false, 0);
@@ -22,7 +22,11 @@ export async function exec(
 }
 
 /** `exec` that blocks the calling thread (for scripts and CLIs). */
-export function execSync(program: string, args: string[] = [], opts: ExecOptions = {}): ExecResult {
+export function execSync(
+  program: string,
+  args: readonly string[] = [],
+  opts: ExecOptions = {},
+): ExecResult {
   const spec = specOf(program, args, opts.cwd, opts.env, opts.clearEnv ?? false, 0);
   return resultOf(startedOr(outputSync(spec, opts.input ?? ""), program, args, true));
 }

@@ -1,0 +1,119 @@
+// What a proxy's trap throws during a typed record operation leaves the function it is written
+// in, whatever that is (#5424), and one with a narrower type of errors keeps the others' errors.
+type Rec = Record<string, number>;
+
+function pick<V>(r: Record<string, V>, k: string): V | undefined {
+  return r[k];
+}
+
+class Holder {
+  r: Rec;
+  constructor(r: Rec) {
+    this.r = r;
+  }
+  get a(): number {
+    return this.r.a;
+  }
+}
+
+async function later(r: Rec): Promise<number> {
+  await Promise.resolve(0);
+  return r.a;
+}
+
+function* each(r: Rec): Generator<number> {
+  yield r.a;
+}
+
+function order(r: Rec): string {
+  const log: string[] = [];
+  const k = (): string => {
+    log.push("key");
+    return "a";
+  };
+  const v = (): number => {
+    log.push("value");
+    return 1;
+  };
+  try {
+    r[k()] = v();
+  } catch (e) {
+    log.push((e as Error).message);
+  }
+  return log.join(" ");
+}
+
+function byA(x: Rec, y: Rec): number {
+  return (x.a ?? 0) - (y.a ?? 0);
+}
+
+async function main() {
+  const p: any = new Proxy(
+    { a: 1 },
+    {
+      get(t: any, k: string | symbol): any {
+        throw new Error("get " + String(k));
+      },
+      set(t: any, k: string | symbol, v: any): boolean {
+        throw new Error("set " + String(k) + v);
+      },
+    },
+  );
+  const r = p as Rec;
+  const u = p as Record<string, string | number>;
+  const d = p as Record<string, any>;
+  try {
+    console.log(pick(r, "x"));
+  } catch (e) {
+    console.log("generic", (e as Error).message);
+  }
+  try {
+    console.log(new Holder(r).a);
+  } catch (e) {
+    console.log("getter", (e as Error).message);
+  }
+  try {
+    console.log(await later(r));
+  } catch (e) {
+    console.log("async", (e as Error).message);
+  }
+  try {
+    for (const x of each(r)) {
+      console.log(x);
+    }
+  } catch (e) {
+    console.log("generator", (e as Error).message);
+  }
+  try {
+    console.log(u["s"]);
+  } catch (e) {
+    console.log("union", (e as Error).message);
+  }
+  try {
+    console.log(d["s"]);
+  } catch (e) {
+    console.log("any", (e as Error).message);
+  }
+  try {
+    console.log([1, 2].map((n) => r["m" + n]).length);
+  } catch (e) {
+    console.log("closure", (e as Error).message);
+  }
+  let done = "";
+  try {
+    try {
+      r.x ??= 3;
+    } finally {
+      done = "finally";
+    }
+  } catch (e) {
+    console.log(done, (e as Error).message);
+  }
+  console.log(order(r));
+  // A comparator, whose type allows no error, keeps the errors above.
+  const xs: Rec[] = [{ a: 3 }, { a: 2 }];
+  xs.sort(byA);
+  console.log(xs.map((x) => x.a).join());
+}
+
+main();

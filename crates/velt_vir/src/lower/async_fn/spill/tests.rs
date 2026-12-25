@@ -17,6 +17,8 @@ fn func(locals: usize, blocks: Vec<BasicBlock>) -> Function {
         ty,
         name: None,
         debug: None,
+        lent: false,
+        counts_live: false,
     };
     Function {
         symbol: "t$poll".into(),
@@ -481,7 +483,7 @@ fn interference_matches_all_pairs_over_the_swept_liveness() {
         let s = Susp {
             extra: vec![(seed as usize % nb, (seed as usize * 3) % nb)],
             starts: vec![1 % nb],
-            inputs: vec![seed as usize % n],
+            inputs: vec![seed as usize % n, (seed as usize * 5 + 1) % n],
         };
         // Every local spilled, or two thirds of them.
         let mut spilled = Bits::new(n);
@@ -505,20 +507,26 @@ fn interference_matches_all_pairs_over_the_swept_liveness() {
                 );
             }
         }
+        // The constructor writes both arguments, whether the body reads them or not (#5761).
+        let (a, b) = (s.inputs[0], s.inputs[1]);
+        assert!(
+            got.conflict(a, b) || a == b || !spilled.get(a) || !spilled.get(b),
+            "seed {seed}: the inputs {a} and {b} share a slot"
+        );
     }
 }
 
 #[test]
 fn the_lowest_free_offset_is_the_one_searching_again_after_each_bump_finds() {
     let mut x: u64 = 0x2545_F491_4F6C_DD1D;
-    let mut rnd = move |m: u32| {
+    let mut rnd = move |m: u64| {
         x ^= x << 13;
         x ^= x >> 7;
         x ^= x << 17;
-        (x % u64::from(m)) as u32
+        x % m
     };
     for _ in 0..3000 {
-        let busy: Vec<(u32, u32)> = (0..rnd(12)).map(|_| (rnd(64), rnd(24))).collect();
+        let busy: Vec<(u64, u64)> = (0..rnd(12)).map(|_| (rnd(64), rnd(24))).collect();
         let (base, align, size) = (rnd(16), 1 << rnd(4), rnd(20));
         // The search the layout did before: any overlapping one, bump past it, again.
         let mut off = base.next_multiple_of(align);

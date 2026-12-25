@@ -5,6 +5,7 @@
 // wait as Node per kind of close (`waitOut`). The source's lock is held while it is touched,
 // never across an `await`.
 
+import { IoResult } from "velt/native/result";
 import { IoStatus } from "velt/native/status";
 import { promiseAt } from "velt/lang/intrinsics";
 import { utf8Encode } from "velt/encoding/utf8";
@@ -14,7 +15,8 @@ import * as tb from "velt/lang/hooks/sched_io_table";
 import * as wt from "velt/lang/hooks/sched_io_wait";
 import * as wa from "velt/lang/hooks/sched_io_waiter";
 import * as wr from "velt/lang/hooks/sched_io_write";
-import { aborted, closed, ok, osError } from "velt/net/fd_socket";
+import { aborted, closed, failed, ok, osError, value } from "velt/net/fd_socket";
+import { acked } from "velt/net/fd_acked";
 import { addressOf, check, checkNow, handOff } from "velt/net/fd_io";
 
 /**
@@ -74,6 +76,58 @@ export async function writeRange(h: u64, data: u8[], start: u64, end: u64): Prom
 export async function writeText(h: u64, data: string): Promise<IoStatus> {
   const bytes = utf8Encode(data);
   return await writeRange(h, bytes, 0, bytes.length as u64);
+}
+
+/** The longest time without progress that is one, in milliseconds (31 years): more is no limit. */
+const MAX_MS: i64 = 1000000000000;
+
+/**
+ * `drained` unless the peer takes nothing for `ms` milliseconds: 1 once at most `max` buffered
+ * bytes are still to send, 0 when it acknowledged none (`acked`) for that long. Each time it did,
+ * the time starts again. It is looked at four times in `ms`, so a peer that takes nothing is given
+ * up after `ms` and a quarter at the latest.
+ */
+export async function drainedWithin(h: u64, max: u64, ms: i64): Promise<IoResult<u8>> {
+  const limit = ((ms < 0 ? 0 : ms > MAX_MS ? 0 : ms) as u64) * 1000000;
+  let seen: u64 = 0;
+  // When it was last seen to take some; 0 before the first look.
+  let since: u64 = 0;
+  while (true) {
+    const s = tb.enter(h);
+    const st = check(s);
+    if (st.code !== 0) {
+      if (s !== 0) {
+        tb.leave(s);
+      }
+      return failed(st, 0);
+    }
+    if (wt.satisfied(s, io.K_DRAINED, max as usize)) {
+      tb.leave(s);
+      return value(1);
+    }
+    let deadline: u64 = 0;
+    if (ms <= MAX_MS) {
+      const now = wt.now();
+      const n = acked(s);
+      if (since === 0 || n !== seen) {
+        seen = n;
+        since = now;
+      } else if (now - since >= limit) {
+        tb.leave(s);
+        return value(0);
+      }
+      const look = now + limit / 4 + 1;
+      deadline = look < since + limit ? look : since + limit;
+    }
+    const f = wt.waitLinked(s, h, io.K_DRAINED, max, deadline);
+    tb.leave(s);
+    // SAFETY: `waitLinked` makes a heap future, given up to the promise; its result is an i64.
+    const end = await unsafe { promiseAt<i64>(f) };
+    if (end !== wa.NOT_OUT) {
+      const after = end === wa.OUT ? ok() : end === wa.ABORTED ? aborted() : osError(end as i32);
+      return after.code === 0 ? value(1) : failed(after, 0);
+    }
+  }
 }
 
 /** Resolves once at most `max` buffered bytes are still to send. */

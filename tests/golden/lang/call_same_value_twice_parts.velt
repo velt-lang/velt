@@ -1,0 +1,202 @@
+// One value passed twice in a call: whole and part, a base class, an interface, a view of a buffer,
+// narrowed and defaulted operands (#5467).
+class C implements I {
+  v = [1, 2, 3];
+  s: string = "s".repeat(30);
+  f: C | null = null;
+  go(): string {
+    return this.s;
+  }
+}
+
+class D extends C {
+  d = 1;
+}
+
+interface I {
+  go(): string;
+}
+
+class Fn {
+  cb: (c: Fn) => string = (c: Fn) => "x";
+  s: string = "f".repeat(30);
+}
+
+type U = { k: "a"; c: C } | { k: "b"; c: C } | { k: "c"; n: number };
+
+function fresh(): C {
+  const z = new C();
+  z.s = "z";
+  return z;
+}
+
+function drop(a: C): void {
+  const k: C[] = [a];
+  k.length = 0;
+}
+
+function g(a: C, b: C): string {
+  drop(a);
+  const z = fresh();
+  return b.s + z.s;
+}
+
+function gd(a: D, b: C): string {
+  drop(a);
+  const z = fresh();
+  return b.s + z.s;
+}
+
+function gi(a: C, b: I): string {
+  drop(a);
+  const z = fresh();
+  return b.go() + z.s;
+}
+
+function gn(a: C, b: C | null): string {
+  drop(a);
+  const z = fresh();
+  return (b === null ? "null" : b.s) + z.s;
+}
+
+function gb(a: Uint8Array, b: Uint8Array): string {
+  const k: Uint8Array[] = [a];
+  k.length = 0;
+  const z = new Uint8Array(64).fill(9);
+  return b.join() + z.length;
+}
+
+function gs(a: C[], b: C): string {
+  const k: C[][] = [a];
+  k.length = 0;
+  const z = fresh();
+  return b.s + z.s;
+}
+
+function pick(u: U): string {
+  return u.k === "c" ? "n" : g(u.c, u.k === "a" ? u.c : u.c);
+}
+
+function three(n: number): C | null {
+  return n > 0 ? new C() : null;
+}
+
+function main(): void {
+  {
+    const d = new D();
+    console.log(gd(d, d));
+  }
+  {
+    const c = new C();
+    console.log(gi(c, c));
+  }
+  {
+    const c = new C();
+    console.log(gn(c, c));
+  }
+  {
+    const c = new C();
+    console.log(g(c, c as C));
+  }
+  {
+    const c: I = new C();
+    const k = (a: I, b: I): string => {
+      const q: I[] = [a];
+      q.length = 0;
+      const z = fresh();
+      return b.go() + z.s;
+    };
+    console.log(k(c, c));
+  }
+  {
+    const b = new Uint8Array([1, 2, 3]);
+    console.log(gb(b, b.subarray(1, 3)));
+  }
+  {
+    const b = new Uint8Array([1, 2, 3]);
+    console.log(gb(b.subarray(1, 3), b));
+  }
+  {
+    const u: U = { k: "a", c: new C() };
+    console.log(pick(u));
+  }
+  {
+    const cs = [new C()];
+    console.log(gs(cs, cs[0]));
+  }
+  {
+    const c = new C();
+    c.f = new C();
+    console.log(g(c, c.f));
+  }
+  {
+    const c = new C();
+    c.f = new C();
+    console.log(g(c, c.f ?? c));
+  }
+  {
+    const c = new C();
+    console.log(g(c, c.f ?? c));
+  }
+  {
+    const c = new C();
+    c.f = new C();
+    console.log(gn(c, c?.f));
+  }
+  {
+    const c = three(1);
+    if (c) {
+      console.log(g(c, c));
+    }
+  }
+  {
+    const c = three(1);
+    console.log(gn(c!, c));
+  }
+  {
+    const t = new Fn();
+    t.cb = (c: Fn) => {
+      const k: Fn[] = [c];
+      k.length = 0;
+      const z = fresh();
+      return t.s + z.s;
+    };
+    console.log(t.cb(t));
+  }
+  {
+    const f = new Fn();
+    const own = f.s;
+    const p = {
+      f,
+      h: (a: Fn): string => {
+        const k: Fn[] = [a];
+        k.length = 0;
+        fresh();
+        return own;
+      },
+    };
+    console.log(p.h(p.f));
+  }
+  {
+    const cs = [new C(), new C()];
+    const run = (a: C[], i: number): string => {
+      const k: C[][] = [a];
+      k.length = 0;
+      const z = fresh();
+      return z.s + i;
+    };
+    console.log(run(cs, cs.length), run([new C()], 2));
+  }
+  {
+    const s = "k".repeat(30);
+    const h = (a: string, b: string): string => {
+      const k: string[] = [a];
+      k.length = 0;
+      const z = "y".repeat(30);
+      return b + z;
+    };
+    console.log(h(s, s), h(s, s.trim()));
+  }
+}
+
+main();

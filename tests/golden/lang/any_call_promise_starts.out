@@ -1,0 +1,39 @@
+10
+20
+30
+50
+60
+70
+in drop
+1
+in keep
+2
+in void
+3
+in obj
+4
+in meth
+5
+in await
+out drop
+out keep
+out void
+out obj
+out meth
+out await
+await
+6
+keep
+7
+in cbv
+after cbv
+9
+in cbw
+kept cbw
+10
+out cbv
+out cbw
+cbw
+11
+rej
+770

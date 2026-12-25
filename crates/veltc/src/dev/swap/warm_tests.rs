@@ -11,6 +11,9 @@ use crate::driver::{self, BuildOptions, Session};
 
 use super::warm_harness::{by_content, mutate, Rng};
 
+mod lazy_return;
+mod plain_tuples;
+
 /// A cold build kept, and the reloads of edits from it, each compared with a cold build.
 struct Differential {
     dir: tempfile::TempDir,

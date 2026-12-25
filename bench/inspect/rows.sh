@@ -10,6 +10,7 @@
 # an empty VELT_HOME, the build cache and stamp off and one thread, so that nothing a run leaves
 # behind counts in the next one, and the sides take turns (a compile row repeats within about 0.03%).
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/../pinned_zig.sh"
 [ $# -ge 2 ] || { echo "usage: bench/inspect/rows.sh WORK NAME=TREE=VELT ..." >&2; exit 2; }
 WORK=$1; shift
 mkdir -p "$WORK"

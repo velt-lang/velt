@@ -1,0 +1,60 @@
+// An `any` that a write through `any` puts into an array, a map, a set, a record or a generic class's
+// field keeps the keys the element type lacks, as Node's object does (#5360).
+interface Slots {
+  d?: number;
+}
+
+const make = (): any => {
+  const s: any = Object.create(null);
+  s.d = 1;
+  s.head = 2;
+  return s;
+};
+const show = (a: any): string => `${a.head} ${Object.keys(a).join()}`;
+
+const list: Slots[] = [];
+const a: any = list;
+a.push(make());
+a.unshift(make());
+a.push(make(), make());
+a[0] = make();
+a.splice(1, 1, make());
+console.log(list.map((s) => show(s)).join(" | "));
+
+const map = new Map<string, Slots>();
+(map as any).set("k", make());
+console.log(show(map.get("k")));
+
+const set = new Set<Slots>();
+(set as any).add(make());
+console.log(show([...set][0]));
+
+const record: Record<string, Slots> = {};
+const r: any = record;
+r.k = make();
+for (const key of ["l", "m"]) {
+  r[key] = make();
+}
+console.log(show(record["k"]), "|", show(record["l"]), "|", show(record["m"]));
+
+const nested: Slots[][] = [[]];
+const n: any = nested;
+n[0].push(make());
+n.push([make()]);
+console.log(show(nested[0][0]), "|", show(nested[1][0]));
+
+class Box<T> {
+  value: T | null = null;
+  all: T[] = [];
+  put(x: T): void {
+    this.value = x;
+  }
+}
+
+const box = new Box<Slots>();
+const b: any = box;
+b.put(make());
+console.log(show(box.value));
+b.value = make();
+b.all.push(make());
+console.log(show(box.value), "|", show(box.all[0]));

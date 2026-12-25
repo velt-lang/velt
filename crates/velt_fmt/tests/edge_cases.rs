@@ -515,3 +515,11 @@ fn a_default_applied_in_the_function_keeps_its_written_type() {
     let out = velt_fmt::format_source(src).unwrap();
     assert_eq!(out, "const t = (hex: string, openssl: bool = false): string => hex;\n\nfunction f(a: i64, b: i64 = a * 2): i64 {\n  return a + b;\n}\n\nconst g = (x: string | undefined = \"d\"): string => x;\n");
 }
+
+/// `new.target`, which the parser gives as `this.constructor`, is printed as written.
+#[test]
+fn new_target_is_kept() {
+    let src = "class A {\n  name: string;\n  constructor() {\n    this.name = new.target.name;\n    const c = () => new.target === A || this.constructor === A;\n  }\n}\n";
+    let out = velt_fmt::format_source(src).unwrap();
+    assert_eq!(out, src);
+}

@@ -1,0 +1,9 @@
+// A write through a bound's field that is wider than the type argument's own: TypeScript lets
+// `u.id` become a string here (#5846).
+function rename<T extends { id: number | string }>(t: T): void {
+  t.id = "x";
+}
+
+const user: { id: number; name: string } = { id: 1, name: "a" };
+rename(user);
+console.log(user.id);

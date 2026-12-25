@@ -1,0 +1,31 @@
+// `x || a` with `a: any` where a `string` is wanted converts `a` there, checked at run time (#5458),
+// as an `any` written alone does. Node, which has no types at run time, keeps the number.
+type Left = { s: string; u?: string };
+
+function declared(o: Left, a: any): void {
+  try {
+    const v: string = o.s || a;
+    console.log("declared", v);
+  } catch (e) {
+    console.log("declared", (e as Error).message);
+  }
+}
+
+function take(v: string): number {
+  return v.length;
+}
+
+function passed(o: Left, a: any): void {
+  try {
+    console.log("passed", take(o.s || a), take(o.u ?? a));
+  } catch (e) {
+    console.log("passed", (e as Error).message);
+  }
+}
+
+declared({ s: "" }, "text");
+declared({ s: "" }, 1);
+declared({ s: "left" }, 1);
+passed({ s: "" }, "text");
+passed({ s: "" }, 1);
+passed({ s: "left", u: "l" }, 1);

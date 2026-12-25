@@ -1,0 +1,93 @@
+[ 6, 12, 18 ]
+[
+   7, 17, 27, -1, 31, 41,
+  -1, -1, 55, -1, -1, -1,
+  -1, -1
+]
+[
+  0, 8,  -1, -2,
+  4, 8, -17
+]
+[ 7, 12, 19 ]
+[ 1, 0.5, 21.5, 2, 0.5, 42.5 ]
+fn rise_73b5aa(dt: f32, i: u32) {
+  rise_73b5aa_y[i] = rise_73b5aa_y[i] + rise_73b5aa_speed[i] * dt;
+}
+
+{"target":"wgsl","name":"rise","symbol":"rise_73b5aa","params":[{"name":"y","symbol":"rise_73b5aa_y","kind":"buffer","written":true,"perRun":1,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"speed","symbol":"rise_73b5aa_speed","kind":"buffer","written":false,"perRun":1,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"dt","symbol":"dt","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}}],"loop":{"name":"i","symbol":"i","count":0},"result":null,"items":[{"name":"rise","symbol":"rise_73b5aa","text":"fn rise_73b5aa(dt: f32, i: u32) {\n  rise_73b5aa_y[i] = rise_73b5aa_y[i] + rise_73b5aa_speed[i] * dt;\n}\n","file":"gpu_loop.velt","lines":[8,11,8]}]}
+const TABLE_gfat82: array<f32, 4> = array<f32, 4>(1.0f, 2.0f, 3.0f, 4.0f);
+
+fn put_4803vc(at: u32, x: f32) {
+  all_e6z07j_y[at] = x;
+}
+
+fn all_e6z07j(count: u32, wide: i32, i: u32) {
+  let half: f32 = all_e6z07j_a[0u] / 2.0f;
+  var k: i32 = wide * 2i;
+  if ((i == 3u) || (i + 1u >= 10u)) {
+    return;
+  }
+  var s: f32 = all_e6z07j_a[i + 1u] + all_e6z07j_a[2u + i] + half;
+  for (var j: i32 = 0i; j < k; j += 1i) {
+    if (s > 100.0f) {
+      return;
+    }
+    if (j == 5i) {
+      break;
+    }
+    if (j == 4i) {
+      continue;
+    }
+    s += TABLE_gfat82[i % 4u] + f32(i);
+  }
+  let at: u32 = i;
+  put_4803vc(at, s);
+}
+
+{"target":"wgsl","name":"all","symbol":"all_e6z07j","params":[{"name":"y","symbol":"all_e6z07j_y","kind":"buffer","written":true,"perRun":1,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"a","symbol":"all_e6z07j_a","kind":"buffer","written":false,"perRun":0,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"count","symbol":"count","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"wide","symbol":"wide","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"i32","stored":"i32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}}],"loop":{"name":"i","symbol":"i","count":2},"result":null,"items":[{"name":"TABLE","symbol":"TABLE_gfat82","text":"const TABLE_gfat82: array<f32, 4> = array<f32, 4>(1.0f, 2.0f, 3.0f, 4.0f);\n","file":"gpu_loop.velt","lines":[6]},{"name":"put","symbol":"put_4803vc","text":"fn put_4803vc(at: u32, x: f32) {\n  all_e6z07j_y[at] = x;\n}\n","file":"gpu_loop.velt","lines":[15,16,15]},{"name":"all","symbol":"all_e6z07j","text":"fn all_e6z07j(count: u32, wide: i32, i: u32) {\n  let half: f32 = all_e6z07j_a[0u] / 2.0f;\n  var k: i32 = wide * 2i;\n  if ((i == 3u) || (i + 1u >= 10u)) {\n    return;\n  }\n  var s: f32 = all_e6z07j_a[i + 1u] + all_e6z07j_a[2u + i] + half;\n  for (var j: i32 = 0i; j < k; j += 1i) {\n    if (s > 100.0f) {\n      return;\n    }\n    if (j == 5i) {\n      break;\n    }\n    if (j == 4i) {\n      continue;\n    }\n    s += TABLE_gfat82[i % 4u] + f32(i);\n  }\n  let at: u32 = i;\n  put_4803vc(at, s);\n}\n","file":"gpu_loop.velt","lines":[21,23,24,25,26,25,28,29,30,31,30,33,34,33,36,37,36,39,29,41,42,21]}]}
+fn signed_cwacs3(i: u32) {
+  let n: i32 = i32(arrayLength(&signed_cwacs3_y));
+  let i_1: i32 = i32(i);
+  let me: i32 = i_1;
+  let t: i32 = signed_cwacs3_y[me] & 3i;
+  switch (t) {
+    case 0i: {
+      return;
+    }
+    case 1i: {
+      signed_cwacs3_y[me] = 7i;
+    }
+    default: {
+      signed_cwacs3_y[me] -= i_1 * 2i;
+    }
+  }
+  signed_cwacs3_y[me] += 1i;
+}
+
+{"target":"wgsl","name":"signed","symbol":"signed_cwacs3","params":[{"name":"y","symbol":"signed_cwacs3_y","kind":"buffer","written":true,"perRun":1,"index":false,"type":{"name":"i32","stored":"i32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}}],"loop":{"name":"i","symbol":"i","count":0},"result":null,"items":[{"name":"signed","symbol":"signed_cwacs3","text":"fn signed_cwacs3(i: u32) {\n  let n: i32 = i32(arrayLength(&signed_cwacs3_y));\n  let i_1: i32 = i32(i);\n  let me: i32 = i_1;\n  let t: i32 = signed_cwacs3_y[me] & 3i;\n  switch (t) {\n    case 0i: {\n      return;\n    }\n    case 1i: {\n      signed_cwacs3_y[me] = 7i;\n    }\n    default: {\n      signed_cwacs3_y[me] -= i_1 * 2i;\n    }\n  }\n  signed_cwacs3_y[me] += 1i;\n}\n","file":"gpu_loop.velt","lines":[47,49,49,51,52,52,53,54,53,55,56,55,52,59,52,52,61,47]}]}
+fn other_wwt7hs(i: u32) {
+  other_wwt7hs_y[i] = other_wwt7hs_x[i] * i + other_wwt7hs_x[arrayLength(&other_wwt7hs_x) - 1u - i];
+}
+
+{"target":"wgsl","name":"other","symbol":"other_wwt7hs","params":[{"name":"y","symbol":"other_wwt7hs_y","kind":"buffer","written":true,"perRun":1,"index":false,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"x","symbol":"other_wwt7hs_x","kind":"buffer","written":false,"perRun":1,"index":false,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}}],"loop":{"name":"i","symbol":"i","count":1},"result":null,"items":[{"name":"other","symbol":"other_wwt7hs","text":"fn other_wwt7hs(i: u32) {\n  other_wwt7hs_y[i] = other_wwt7hs_x[i] * i + other_wwt7hs_x[arrayLength(&other_wwt7hs_x) - 1u - i];\n}\n","file":"gpu_loop.velt","lines":[66,69,66]}]}
+const PARTS_eedwww: u32 = 3u;
+
+fn put_pdsf1r(at: u32, x: f32) {
+  points_s1veac_to[at] = x;
+}
+
+fn points_s1veac(high: f32, i: u32) {
+  points_s1veac_to[i * 3u] = points_s1veac_from[i];
+  points_s1veac_to[1u + i * 3u] = high;
+  let at: u32 = i * PARTS_eedwww;
+  put_pdsf1r(at + 2u, points_s1veac_to[at] + points_s1veac_to[at + 1u] + points_s1veac_ends[i * 2u + 1u]);
+}
+
+{"target":"wgsl","name":"points","symbol":"points_s1veac","params":[{"name":"to","symbol":"points_s1veac_to","kind":"buffer","written":true,"perRun":3,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"from","symbol":"points_s1veac_from","kind":"buffer","written":false,"perRun":1,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"ends","symbol":"points_s1veac_ends","kind":"buffer","written":false,"perRun":2,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"high","symbol":"high","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}}],"loop":{"name":"i","symbol":"i","count":1},"result":null,"items":[{"name":"PARTS","symbol":"PARTS_eedwww","text":"const PARTS_eedwww: u32 = 3u;\n","file":"gpu_loop.velt","lines":[74]},{"name":"put","symbol":"put_pdsf1r","text":"fn put_pdsf1r(at: u32, x: f32) {\n  points_s1veac_to[at] = x;\n}\n","file":"gpu_loop.velt","lines":[15,16,15]},{"name":"points","symbol":"points_s1veac","text":"fn points_s1veac(high: f32, i: u32) {\n  points_s1veac_to[i * 3u] = points_s1veac_from[i];\n  points_s1veac_to[1u + i * 3u] = high;\n  let at: u32 = i * PARTS_eedwww;\n  put_pdsf1r(at + 2u, points_s1veac_to[at] + points_s1veac_to[at + 1u] + points_s1veac_ends[i * 2u + 1u]);\n}\n","file":"gpu_loop.velt","lines":[76,79,80,81,82,76]}]}
+fn once_4h1wea() {
+  if (arrayLength(&once_4h1wea_y) > 1u) {
+    once_4h1wea_y[0u] = 1.0f;
+  }
+}
+
+{"target":"wgsl","name":"once","symbol":"once_4h1wea","params":[{"name":"y","symbol":"once_4h1wea_y","kind":"buffer","written":true,"perRun":0,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}}],"loop":null,"result":null,"items":[{"name":"once","symbol":"once_4h1wea","text":"fn once_4h1wea() {\n  if (arrayLength(&once_4h1wea_y) > 1u) {\n    once_4h1wea_y[0u] = 1.0f;\n  }\n}\n","file":"gpu_loop.velt","lines":[87,89,90,89,87]}]}

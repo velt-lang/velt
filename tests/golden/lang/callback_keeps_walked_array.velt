@@ -1,0 +1,269 @@
+// A callback stores the array its method walks under another name, through which the array then
+// grows: the buffer the walk reads moves (#5472). The element stays what the callback was given,
+// as in Node, whatever way the array was stored, and an element added is not visited.
+
+type R = { s: string; n: number };
+
+let kept: R[] | null = null;
+const byName = new Map<string, R[]>();
+const lists: R[][] = [];
+
+const storeConst = (q: R[]): void => {
+  kept = q;
+};
+
+function store(q: R[]): void {
+  kept = q;
+}
+
+function same(q: R[]): R[] {
+  return q;
+}
+
+function add(q: R[]): void {
+  for (let i = 0; i < 9; i++) {
+    q.push({ s: `added ${i}, longer than a short string`, n: i });
+  }
+}
+
+function grow(): void {
+  if (kept !== null && kept.length < 5) {
+    add(kept);
+  }
+}
+
+function make(): R[] {
+  return [
+    { s: "the first text, on the heap", n: 1 },
+    { s: "the second text, on the heap", n: 2 },
+  ];
+}
+
+function each(a: R[], f: (x: R) => void): void {
+  const n = a.length;
+  for (let i = 0; i < n; i++) {
+    f(a[i]);
+  }
+}
+
+function variableCase(b: R[]): string {
+  let t = "";
+  b.forEach((x) => {
+    kept = b;
+    grow();
+    t += x.s + x.n;
+  });
+  return t;
+}
+
+function functionCase(b: R[]): string {
+  let t = "";
+  b.forEach((x) => {
+    store(b);
+    grow();
+    t += x.s + x.n;
+  });
+  return t;
+}
+
+function constantCase(b: R[]): string {
+  let t = "";
+  b.forEach((x) => {
+    storeConst(b);
+    grow();
+    t += x.s + x.n;
+  });
+  return t;
+}
+
+function resultCase(b: R[]): string {
+  let t = "";
+  b.forEach((x) => {
+    kept = same(b);
+    grow();
+    t += x.s + x.n;
+  });
+  return t;
+}
+
+function mapCase(b: R[]): string {
+  let t = "";
+  b.forEach((x) => {
+    byName.set("a", b);
+    const k = byName.get("a");
+    if (k !== undefined && k.length < 5) {
+      add(k);
+    }
+    t += x.s + x.n;
+  });
+  return t;
+}
+
+function listCase(b: R[]): string {
+  let t = "";
+  b.forEach((x) => {
+    if (lists.length == 0) {
+      lists.push(b);
+      add(lists[0]);
+    }
+    t += x.s + x.n;
+  });
+  return t;
+}
+
+function nestedCase(b: R[]): string {
+  let t = "";
+  b.forEach((x) => {
+    [1].forEach(() => {
+      kept = b;
+    });
+    grow();
+    t += x.s + x.n;
+  });
+  return t;
+}
+
+function calledCase(b: R[]): string {
+  let t = "";
+  b.forEach((x) => {
+    const g = () => {
+      kept = b;
+    };
+    g();
+    grow();
+    t += x.s + x.n;
+  });
+  return t;
+}
+
+function ownCase(b: R[]): string {
+  let t = "";
+  each(b, (x) => {
+    kept = b;
+    grow();
+    t += x.s + x.n;
+  });
+  return t;
+}
+
+function mappedCase(b: R[]): string {
+  let t = "";
+  t = b
+    .map((x) => {
+      kept = b;
+      grow();
+      return x.s + x.n;
+    })
+    .join();
+  return t;
+}
+
+function someCase(b: R[]): string {
+  let t = "";
+  b.some((x) => {
+    kept = b;
+    grow();
+    t += x.s;
+    return false;
+  });
+  return t;
+}
+
+function everyCase(b: R[]): string {
+  let t = "";
+  b.every((x) => {
+    kept = b;
+    grow();
+    t += x.s;
+    return true;
+  });
+  return t;
+}
+
+function reduceCase(b: R[]): string {
+  let t = "";
+  t = b.reduce(
+    (a, x) => {
+      kept = b;
+      grow();
+      return a + x.s;
+    },
+    "",
+  );
+  return t;
+}
+
+function findIndexCase(b: R[]): string {
+  let t = "";
+  t += b.findIndex((x) => {
+    kept = b;
+    grow();
+    t += x.s;
+    return x.n == 2;
+  });
+  return t;
+}
+
+function flatMapCase(b: R[]): string {
+  let n = 0;
+  const t = b.flatMap((x) => {
+    n++;
+    kept = b;
+    grow();
+    return [x.s];
+  });
+  return t.join() + n;
+}
+
+function filterCase(b: R[]): string {
+  let t = "";
+  t = b
+    .filter((x) => {
+      kept = b;
+      grow();
+      t += x.s;
+      return x.n > 1;
+    })
+    .map((x) => x.s)
+    .join();
+  return t;
+}
+
+// Two params that are one array: the callback walks one and stores the other.
+function twoCase(b: R[], c: R[]): string {
+  let t = "";
+  b.forEach((x) => {
+    kept = c;
+    grow();
+    t += x.s + x.n;
+  });
+  return t;
+}
+
+function show(name: string, run: (b: R[]) => string): void {
+  kept = null;
+  const b = make();
+  console.log(`${name}: ${run(b)} ${b.length}`);
+}
+
+function main(): void {
+  show("variable", variableCase);
+  show("function", functionCase);
+  show("constant", constantCase);
+  show("result", resultCase);
+  show("map", mapCase);
+  show("list", listCase);
+  show("nested", nestedCase);
+  show("called", calledCase);
+  show("own", ownCase);
+  show("mapped", mappedCase);
+  show("some", someCase);
+  show("every", everyCase);
+  show("reduce", reduceCase);
+  show("findIndex", findIndexCase);
+  show("flatMap", flatMapCase);
+  show("filter", filterCase);
+  show("two", (b) => twoCase(b, b));
+}
+
+main();

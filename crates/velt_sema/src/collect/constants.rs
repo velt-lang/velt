@@ -13,6 +13,9 @@ use crate::hir::DefId;
 /// `static [readonly] NAME: T = e;` fields: a module constant (or `let`) each, named `Type.NAME`.
 pub(super) fn declare_statics<'m>(cx: &mut Ctx<'m>, m: usize, owner: DefId, t: &'m ast::TypeDecl) {
     for f in t.fields.iter().filter(|f| f.is_static) {
+        if f.is_protected {
+            cx.protected_names.insert(f.name.name.clone());
+        }
         let owner_qual = cx
             .adt(owner)
             .map(|a| a.qual_name.clone())
@@ -28,7 +31,8 @@ pub(super) fn declare_statics<'m>(cx: &mut Ctx<'m>, m: usize, owner: DefId, t: &
             init: None,
             state: BodyState::Unchecked,
             src: GlobalSrc {
-                ann: Some(&f.ty),
+                // Without a type its initializer states, it is the checked initializer's.
+                ann: (!crate::field_inference::unstated(f)).then_some(&f.ty),
                 init: f.default.as_ref(),
                 span: f.span,
                 owner: Some(owner),

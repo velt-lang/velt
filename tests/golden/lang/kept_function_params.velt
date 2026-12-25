@@ -1,0 +1,94 @@
+// The same through other parameters: optional, rest, destructured, second, of a table or an async
+// callee (#1417).
+type L = (s: string) => void;
+
+const kept: L[] = [];
+// handed on through two callees, a wrapper of another type, an interface, a generic holder, optional and any
+const inner = (h: L) => {
+  kept.push(h);
+  return () => kept[kept.length - 1] === h;
+};
+const outer = (h: L) => inner(h);
+console.log(outer((s) => console.log(s))());
+const wide: (h: (s: string) => void, extra?: number) => () => boolean = (h) => inner(h);
+console.log(wide((s) => {})());
+
+interface Reg {
+  add(h: L): boolean;
+}
+
+class R implements Reg {
+  all: Set<L> = new Set<L>();
+  add(h: L) {
+    this.all.add(h);
+    return this.all.has(h);
+  }
+}
+
+const r: Reg = new R();
+console.log(r.add((s) => {}));
+const opt = (h?: L) => {
+  if (!h) {
+    return false;
+  }
+  kept.push(h);
+  return kept[kept.length - 1] === h;
+};
+console.log(opt((s) => {}), opt());
+const second = (n: number, h: L) => {
+  kept.push(h);
+  return kept.indexOf(h) === kept.length - 1;
+};
+console.log(second(1, (s) => {}));
+const many = (...hs: L[]) => {
+  kept.push(...hs);
+  return kept[kept.length - 1] === hs[hs.length - 1];
+};
+console.log(many((s) => {}, (s) => {}));
+const obj = ({ h }: { h: L }) => {
+  kept.push(h);
+  return kept[kept.length - 1] === h;
+};
+console.log(obj({ h: (s) => {} }));
+const later = (h: L) => {
+  const g = () => {
+    kept.push(h);
+    return kept[kept.length - 1] === h;
+  };
+  return g();
+};
+console.log(later((s) => {}));
+const tbl: { [k: string]: (h: L) => boolean } = {
+  a: (h) => {
+    kept.push(h);
+    return kept[kept.length - 1] === h;
+  },
+};
+console.log(tbl["a"]((s) => {}));
+
+async function as(reg: (h: L) => Promise<boolean>) {
+  return await reg((s) => {});
+}
+
+console.log(
+  await as(async (h) => {
+    kept.push(h);
+    await null;
+    return kept[kept.length - 1] === h;
+  }),
+);
+
+interface Put<T> {
+  put(t: T): boolean;
+}
+
+class Box<T> implements Put<T> {
+  items: T[] = [];
+  put(t: T): boolean {
+    this.items.push(t);
+    return this.items.includes(t);
+  }
+}
+
+const bx: Put<L> = new Box<L>();
+console.log(bx.put((s) => {}));

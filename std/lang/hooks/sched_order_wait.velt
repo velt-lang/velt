@@ -36,7 +36,7 @@ export function nudge(k: u32, e: usize, parking: bool): void {
   if (waiter === e || (waiter === 0 && parking)) {
     return;
   }
-  const w = waiter !== 0 ? waiter : sp.sleepingHelper(e);
+  const w = waiter !== 0 ? waiter : sp.helperOrNew(e);
   if (w !== 0) {
     wk.unpark(w);
   }
@@ -132,7 +132,7 @@ export function handOff(e: usize): void {
 function handOffOn(e: usize): void {
   const b = l.order();
   if (b !== 0 && near(b, sl.clock())) {
-    const w = sp.sleepingHelper(e);
+    const w = sp.helperOrNew(e);
     if (w !== 0) {
       wk.unpark(w);
     }
@@ -150,7 +150,7 @@ export function handOffAsleep(e: usize): void {
   }
   const b = l.order();
   if (b !== 0 && m.load(b + l.O_WAKE_AT) !== 0 && m.load(b + l.O_WAITER) === 0) {
-    const w = sp.sleepingHelper(e);
+    const w = sp.helperOrNew(e);
     if (w !== 0) {
       wk.unpark(w);
     }
@@ -174,7 +174,7 @@ export function watch(now: u64): void {
 function watchOn(now: u64): void {
   const b = l.order();
   if (b !== 0 && near(b, now)) {
-    const w = sp.sleepingHelper(0);
+    const w = sp.helperOrNew(0);
     if (w !== 0) {
       wk.unpark(w);
     }

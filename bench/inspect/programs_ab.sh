@@ -8,6 +8,7 @@
 # Each side is NAME=TREE=VELT as in rows.sh. Prints `program<TAB>side<TAB>instructions` per side,
 # then `program<TAB>same|DIFF`.
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/../pinned_zig.sh"
 [ $# -ge 4 ] || { echo "usage: bench/inspect/programs_ab.sh WORK A=TREE=VELT B=TREE=VELT -- PROGRAM ..." >&2; exit 2; }
 WORK=$1; shift
 mkdir -p "$WORK"

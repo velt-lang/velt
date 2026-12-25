@@ -6,7 +6,7 @@
 //! train on Windows, where the test waits on how the OS schedules threads.
 //!
 //! A file that is a module of other test files (`tests/common/…`, a `mod.rs`) is not a test
-//! binary, and the binaries that sweep a whole corpus ([`CORPUS`]) take minutes a run: both are
+//! binary, and the binaries of [`CORPUS`] (most sweep a whole corpus) take minutes a run: both are
 //! left to the gate's single run.
 
 use std::path::{Path, PathBuf};
@@ -15,7 +15,9 @@ use std::process::Command;
 use crate::check::{cargo, show, workspace_args};
 
 /// Test binaries that check every golden, example, package or std file (or a large sample):
-/// one run takes minutes, so the merge queue's single run checks them, not `repeat`.
+/// one run takes minutes, so the merge queue's single run checks them, not `repeat`. The scaling
+/// tests are as long (140 s of CPU time, one test at a time), and all but one of them count
+/// work, which is the same in every run.
 pub const CORPUS: &[&str] = &[
     "crates/veltc/tests/golden.rs",
     "crates/veltc/tests/wasm_goldens.rs",
@@ -37,12 +39,13 @@ pub const CORPUS: &[&str] = &[
     "crates/velt_sema/tests/goldens.rs",
     "crates/velt_sema/tests/m2_goldens.rs",
     "crates/velt_sema/tests/m3_goldens.rs",
+    "crates/velt_sema/tests/scaling.rs",
     "crates/velt_tscompat/tests/oracle.rs",
 ];
 
 /// Whether `path` is a Rust integration test binary `repeat` runs: `crates/<crate>/tests/<name>.rs`
 /// directly in `tests/` (a file in a subdirectory, or `mod.rs`, is a module of other tests), and
-/// not one of the [`CORPUS`] sweeps. xtask's own tests are its unit tests, which the plan runs.
+/// not one of [`CORPUS`]. xtask's own tests are its unit tests, which the plan runs.
 pub fn is_rust_test(path: &str) -> bool {
     let Some(rest) = path.strip_prefix("crates/") else {
         return false;
@@ -154,6 +157,7 @@ mod tests {
         assert!(!is_rust_test("crates/veltc/src/driver.rs"));
         assert!(!is_rust_test("crates/xtask/tests/plan.rs"));
         assert!(!is_rust_test("crates/veltc/tests/golden.rs"));
+        assert!(!is_rust_test("crates/velt_sema/tests/scaling.rs"));
         assert!(!is_rust_test("crates/veltc/tests/golden.velt"));
         assert!(!is_rust_test("tests/golden/lang/a.rs"));
     }

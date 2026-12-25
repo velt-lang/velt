@@ -1,0 +1,91 @@
+// check: no leaks
+// A tree whose children point back at their parent, and a list linked both ways: each link is a
+// reference cycle, which the cycle collector frees once nothing outside holds the structure
+// (#3119). Expected output: Node's.
+class TreeNode {
+  parent: TreeNode | null = null;
+  firstChild: TreeNode | null = null;
+  nextSibling: TreeNode | null = null;
+  label: string;
+  constructor(label: string) {
+    this.label = label;
+  }
+  add(child: TreeNode): TreeNode {
+    child.parent = this;
+    child.nextSibling = this.firstChild;
+    this.firstChild = child;
+    return child;
+  }
+}
+
+class Link {
+  prev: Link | null = null;
+  next: Link | null = null;
+  value: number;
+  constructor(value: number) {
+    this.value = value;
+  }
+}
+
+function pathOf(n: TreeNode): string {
+  let path = n.label;
+  let p = n.parent;
+  while (p !== null) {
+    path = p.label + "/" + path;
+    p = p.parent;
+  }
+  return path;
+}
+
+function buildTree(depth: number, at: TreeNode): void {
+  if (depth === 0) {
+    return;
+  }
+  for (let i = 0; i < 3; i++) {
+    buildTree(depth - 1, at.add(new TreeNode(at.label + i)));
+  }
+}
+
+function sumList(n: number): number {
+  const head = new Link(0);
+  let tail = head;
+  for (let i = 1; i < n; i++) {
+    const l = new Link(i);
+    l.prev = tail;
+    tail.next = l;
+    tail = l;
+  }
+  // Walk back from the tail, through the `prev` links.
+  let total = 0;
+  let at: Link | null = tail;
+  while (at !== null) {
+    total += at.value;
+    at = at.prev;
+  }
+  return total;
+}
+
+/** A tree of three, of which only one child stays referenced. */
+function keepOne(): TreeNode {
+  const root = new TreeNode("k");
+  const kept = root.add(new TreeNode("k0"));
+  root.add(new TreeNode("k1"));
+  return kept;
+}
+
+function main() {
+  for (let round = 0; round < 50; round++) {
+    const root = new TreeNode("r");
+    buildTree(4, root);
+    let leaf = root;
+    while (leaf.firstChild !== null) {
+      leaf = leaf.firstChild;
+    }
+    if (round === 0) {
+      console.log(pathOf(leaf));
+    }
+  }
+  console.log(sumList(10000));
+  // A node kept by the program while its tree's other nodes go.
+  console.log(pathOf(keepOne()));
+}

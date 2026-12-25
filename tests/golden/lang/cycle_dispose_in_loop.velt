@@ -1,0 +1,124 @@
+// check: no leaks
+// A collection runs the disposes of any class, at a `new`: what a loop, a cursor or a parameter
+// reads without a count of its own is held across one. `Q`'s dispose empties or replaces what is
+// being read. Node runs no dispose for garbage: there is no Node twin.
+class Leaf {
+  b: Leaf | null = null;
+  v = 1;
+}
+
+class Item {
+  next: Item | null = null;
+  leaf: Leaf = new Leaf();
+  name: string;
+
+  constructor(n: string) {
+    this.name = n + "?";
+  }
+}
+
+class Holder {
+  list: Item[] = [];
+  one: Item | null = null;
+}
+
+const h = new Holder();
+let emptied = 0;
+
+class Q {
+  o: Q | null = null;
+
+  [Symbol.dispose](): void {
+    emptied++;
+    h.list.length = 0;
+    h.one = null;
+  }
+}
+
+// No constructor, no dispose: its `new` runs nothing itself.
+class Plain {
+  p: Plain | null = null;
+  n = 1;
+}
+
+function junk(): void {
+  const a = new Q();
+  const b = new Q();
+  a.o = b;
+  b.o = a;
+}
+
+function fill(n: number): void {
+  for (let i = 0; i < n; i++) {
+    h.list.push(new Item("n" + i));
+  }
+  h.one = new Item("one");
+}
+
+// Objects that stay, each left shared by a release, so a collection becomes due.
+const stay: Plain[] = [];
+
+function grow(): number {
+  const p = new Plain();
+  stay.push(p);
+  stay.push(p);
+  stay.pop();
+  return p.n;
+}
+
+function released(hh: Holder, first: Leaf): number {
+  let s = 0;
+  let cur: Leaf = first;
+  cur.b = first.b;
+  for (const it of hh.list) {
+    cur = it.leaf;
+    s += it.name.length;
+  }
+  return s + cur.v;
+}
+
+function allocates(hh: Holder): number {
+  let s = 0;
+  for (const it of hh.list) {
+    s += grow();
+    s += it.name.length;
+  }
+  return s;
+}
+
+function read(it: Item, n: number): number {
+  let s = 0;
+  for (let i = 0; i < n && emptied === 0; i++) {
+    s += grow();
+  }
+  return s + it.name.length;
+}
+
+function field(hh: Holder, n: number): number {
+  const it = hh.one;
+  if (it === null) {
+    return -1;
+  }
+  let s = 0;
+  for (let i = 0; i < n && emptied === 0; i++) {
+    s += grow();
+  }
+  return s + it.name.length;
+}
+
+function round(name: string, f: () => number): void {
+  emptied = 0;
+  fill(20000);
+  junk();
+  const r = f();
+  console.log(name, r > 0, emptied > 0);
+  h.list.length = 0;
+  h.one = null;
+  stay.length = 0;
+}
+
+// No `new` in the loop: nothing is collected there, whatever it releases.
+round("released", () => released(h, new Leaf()));
+round("allocates", () => allocates(h));
+round("argument", () => (h.one === null ? 1 : read(h.one, 3000000)));
+round("field", () => (h.one === null ? 1 : field(h, 3000000)));

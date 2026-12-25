@@ -1,0 +1,72 @@
+// `===` of an `any` / `unknown` and a string, boolean, number or symbol: the typed operand is
+// compared where it is, in the order written, whatever the `any` holds.
+
+const COMMENT: unique symbol = Symbol("comment");
+const TEXT: unique symbol = Symbol.for("text");
+
+interface Node {
+  type: any;
+  key: unknown;
+}
+
+const log: string[] = [];
+
+function seen<T>(name: string, v: T): T {
+  log.push(name);
+  return v;
+}
+
+function kind(n: Node): string {
+  if (n.type === COMMENT) return "comment";
+  if (TEXT === n.type) return "text";
+  if (n.type === "div" || "span" === n.type) return "element";
+  if (n.type === true) return "on";
+  if (n.type === 1) return "one";
+  return "other";
+}
+
+function matches(v: unknown, s: string, b: boolean, n: number, y: symbol): string {
+  return [v === s, s === v, v === b, b === v, v === n, n === v, v === y, y === v, v !== s, n !== v]
+    .map((x) => (x ? "1" : "0"))
+    .join("");
+}
+
+function main() {
+  const types: any[] = [COMMENT, TEXT, "div", "span", "p", true, false, 1, 1.5, "1", null, undefined, {}, () => 1];
+  for (const type of types) {
+    console.log(kind({ type, key: null }));
+  }
+
+  const text = ["te", "xt"].join("");
+  const local = Symbol("local");
+  const values: unknown[] = [text, "text", "", true, false, 0, -0, NaN, 7, local, Symbol("local"), null, undefined, [], {}];
+  for (const v of values) {
+    console.log(matches(v, text, true, 7, local), matches(v, "", false, 0, COMMENT), matches(v, "x", false, NaN, TEXT));
+  }
+
+  // Left to right, each operand once.
+  console.log(seen<any>("a", 1) === seen<number>("b", 1), seen<string>("c", "s") === seen<any>("d", "s"), log.join(""));
+
+  // An operand that changes what the other one was read from.
+  const node: Node = { type: "a", key: "k" };
+  const rename = (): string => {
+    node.type = "b";
+    return "a";
+  };
+  console.log(node.type === rename(), node.type);
+  let name = "x";
+  const change = (): any => {
+    name = "y";
+    return "x";
+  };
+  console.log(name === change(), name);
+
+  // Strings made for the comparison are freed after it.
+  let hits = 0;
+  for (let i = 0; i < 1000; i++) {
+    const v: any = `item ${i % 10}`;
+    if (v === `item ${i % 7}`) hits++;
+    if (`item ${i % 3}` !== v) hits++;
+  }
+  console.log(hits);
+}

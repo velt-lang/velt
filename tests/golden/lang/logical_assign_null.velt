@@ -1,0 +1,74 @@
+// `null` on the right of `&&=` has the target's type (#5802): a variable, a parameter, a field, an
+// element, a module variable and an accessor, of arrays, objects, tuples, maps and functions.
+type P = { x: number; y: number };
+type S = { q: string[] | null; p: P | null; s: string | null; m: Map<string, number> | null };
+const s: S = { q: ["a"], p: { x: 1, y: 2 }, s: "x", m: new Map() };
+s.q &&= null;
+s.p &&= null;
+s.s &&= null;
+s.m &&= null;
+console.log(s.q, s.p, s.s, s.m);
+s.q &&= null;
+console.log(s.q);
+let t: string[] | null = ["x"];
+t &&= null;
+console.log(t);
+t ||= ["z", "w"];
+console.log(t.length);
+
+function param(p: P | null): P | null {
+  p &&= null;
+  return p;
+}
+
+console.log(param({ x: 1, y: 1 }), param(null));
+
+function through(p: { x: P | null }): void {
+  p.x &&= null;
+}
+
+const px: { x: P | null } = { x: { x: 1, y: 1 } };
+through(px);
+console.log(px.x);
+const xs: (P | null)[] = [{ x: 3, y: 3 }, null];
+xs[0] &&= null;
+xs[1] &&= null;
+console.log(xs[0], xs[1]);
+
+function locals(): void {
+  let tuple: [number, number] | null = [1, 2];
+  tuple &&= null;
+  let map: Map<string, number> | null = new Map();
+  map &&= null;
+  let f: (() => number) | null = () => 3;
+  f &&= null;
+  let either: P | string | null = { x: 1, y: 1 };
+  either &&= null;
+  let u: P | undefined = { x: 1, y: 1 };
+  u &&= undefined;
+  console.log(tuple, map, f === null, either, u);
+}
+
+locals();
+
+class A {
+  private held: P | null = { x: 1, y: 1 };
+  static shared: number[] | null = [1];
+  get v(): P | null {
+    return this.held;
+  }
+  set v(p: P | null) {
+    console.log("set", p);
+    this.held = p;
+  }
+}
+
+const o = new A();
+o.v &&= null;
+o.v &&= null;
+A.shared &&= null;
+console.log(o.v, A.shared);
+let n: P | null = null;
+n ||= null;
+n ??= null;
+console.log(n);

@@ -1,0 +1,140 @@
+// An accessor that `Object.defineProperty` gives a record is one through `any` too: a read gave
+// `undefined` and a write went past the setter (#6004).
+
+type Binding = [any, string];
+
+// SignalX's shape: a model processor reads and writes the property of an object it is handed.
+function target(obj: any, key: string, write: (v: any) => void): Record<string, any> {
+  const t: Record<string, any> = { id: 1 };
+  Object.defineProperty(t, key, {
+    get: () => obj[key],
+    set: (v: any) => {
+      write(v);
+    },
+    configurable: true,
+  });
+  return t;
+}
+
+function processor(binding: Binding): (v: any) => void {
+  const [o, k] = binding;
+  console.log("read", o[k], k in o);
+  return (v: any) => {
+    o[k] = v;
+  };
+}
+
+function through(u: unknown): unknown {
+  const a = u as any;
+  return a.k;
+}
+
+function main() {
+  const state: any = { name: "a", n: 1 };
+  const log: string[] = [];
+  for (const key of ["name", "n"]) {
+    const t = target(state, key, (v: any) => {
+      log.push(key + "=" + v);
+      state[key] = v;
+    });
+    const write = processor([t, key]);
+    write(key === "n" ? 7 : "b");
+    console.log(state[key], t[key], (t as any)[key], Object.keys(t).join());
+  }
+  console.log(log.join());
+
+  const st = { v: 1 };
+  const r: Record<string, any> = {};
+  Object.defineProperty(r, "k", {
+    get: () => st.v,
+    set: (v: any) => {
+      st.v = v;
+    },
+    configurable: true,
+  });
+  const a: any = r;
+  console.log(a.k, a["k"], through(r), "k" in a, "z" in a, a.z);
+  a.k = 6;
+  a["k"] += 1;
+  a.other = "o";
+  console.log(st.v, r["k"], a.k, r["other"], a.other, Object.keys(a).join());
+
+  // A getter alone, a hidden value, a function called through it.
+  const g: Record<string, any> = {};
+  Object.defineProperty(g, "twice", { get: () => st.v * 2, configurable: true });
+  Object.defineProperty(g, "hidden", {
+    value: "h",
+    enumerable: false,
+    writable: true,
+    configurable: true,
+  });
+  Object.defineProperty(g, "fn", { get: () => (x: number) => x + st.v, configurable: true });
+  const b: any = g;
+  console.log(b.twice, b.hidden, b.fn(1), JSON.stringify(b), Object.keys(b).length);
+  b.hidden = "changed";
+  console.log(g["hidden"], b.hidden);
+
+  // Records without an accessor in the same program.
+  const plain: Record<string, any> = { x: 1 };
+  const p: any = plain;
+  p.y = 2;
+  console.log(p.x, p.y, p.none, "x" in p, Object.keys(p).join());
+}
+
+main();
+
+// `delete` through `any` removes the accessor; what is written after it is a value of its own.
+const gone: Record<string, any> = { p: 1 };
+const under = { v: 1 };
+Object.defineProperty(gone, "k", {
+  get: () => under.v,
+  set: (v: any) => {
+    under.v = v;
+  },
+  configurable: true,
+});
+const g: any = gone;
+delete g.k;
+console.log("k" in g, g.k, Object.keys(g).join());
+g.k = 5;
+console.log(g.k, under.v, Object.keys(g).join());
+delete g.p;
+delete g.missing;
+console.log(Object.keys(g).join());
+
+const fixed: Record<string, any> = {};
+Object.defineProperty(fixed, "f", { get: () => 7, configurable: false });
+const x: any = fixed;
+try {
+  delete x.f;
+  console.log("deleted");
+} catch (e) {
+  console.log((e as Error).message);
+}
+console.log(x.f);
+
+// `in`, with a property defined on a record that grows, shrinks or has no prototype.
+const grown: Record<string, any> = {};
+for (let i = 0; i < 3; i++) {
+  grown["k" + i] = i;
+}
+Object.defineProperty(grown, "h", { get: () => 2, configurable: true });
+const grownAny: any = grown;
+delete grown.k1;
+for (let i = 5; i < 40; i++) {
+  grown["k" + i] = i;
+}
+console.log(
+  "h" in grownAny,
+  "k1" in grownAny,
+  "k39" in grownAny,
+  "toString" in grownAny,
+  "z" in grownAny,
+);
+delete grownAny.h;
+console.log("h" in grownAny, "toString" in grownAny, Object.keys(grown).length);
+const bare: Record<string, any> = Object.create(null);
+Object.defineProperty(bare, "h", { get: () => 1, configurable: true });
+const bareAny: any = bare;
+bare.a = 1;
+console.log("h" in bareAny, "a" in bareAny, "toString" in bareAny, "z" in bareAny);

@@ -21,15 +21,38 @@ use crate::body::FnCx;
 use crate::hir::{TyId, TyKind};
 
 impl FnCx<'_, '_> {
+    /// Does no argument (`given`: their types) say anything of type parameter `k`: is each parameter
+    /// whose type mentions it left out, or given nothing but `null` and `undefined`?
+    fn left_out(&mut self, c: &Callable, given: &[TyId], k: u32) -> bool {
+        c.params.iter().enumerate().all(|(i, p)| {
+            let nothing = given.get(i).is_none_or(|&t| {
+                let t = self.cx.ty.array_elem(t).unwrap_or(t);
+                t == self.cx.ty.unit || self.cx.ty.core(t) == Some(self.cx.ty.never)
+            });
+            nothing || nested_member_only(self.cx, p.ty, k) == Some(false)
+        })
+    }
+
     /// Slots nothing inferred take their defaults (while the slots before them are known); an
     /// error type parameter nothing fixed (it appears only as a promise's or function's error
-    /// type) is `never`.
+    /// type) is `never`. `given`: the types of the arguments.
     pub(super) fn default_slots(
         &mut self,
         c: &Callable,
         slots: &mut [Option<TyId>],
+        given: &[TyId],
         signature_result: Option<TyId>,
     ) {
+        let in_signature = self.signature_body().is_some();
+        let unknown = self
+            .cx
+            .any
+            .map(|d| self.cx.ty.intern(TyKind::Dyn(d.unknown, vec![])));
+        // By a type (`T extends string`) or an interface or `object` (`T extends object`).
+        let constrained = |k: usize| {
+            c.constraints.get(k).copied().flatten().is_some()
+                || c.bounds.get(k).is_some_and(|b| !b.is_empty())
+        };
         for (k, slot) in slots.iter_mut().enumerate() {
             if slot.is_some() || c.defaults.get(k).is_some_and(|d| d.is_some()) {
                 continue;
@@ -51,9 +74,24 @@ impl FnCx<'_, '_> {
                 }
                 any_member
             };
-            if unconstrained_error || member_only() {
-                *slot = Some(self.cx.ty.never);
-            }
+            let member = !unconstrained_error && member_only();
+            // Not where the function makes values of it: by a default of the parameter (`k: K |
+            // undefined = n as unknown as K`), or in its body where every such parameter is left
+            // out (`k ?? (n as unknown as K)`). It is `unknown` then (below).
+            let made = member
+                && !in_signature
+                && !constrained(k)
+                && (self.left_out(c, given, k as u32)
+                    || (c.params.iter()).any(|p| {
+                        self.cx.sigq.defaulted_params.contains(&p.span)
+                            && union_member_only(self.cx, p.ty, k as u32) == Some(true)
+                    }));
+            // Set here, for a default below that names it (`<A, B = A[]>`).
+            *slot = match unconstrained_error || member && !made {
+                true => Some(self.cx.ty.never),
+                false if made => unknown,
+                false => None,
+            };
         }
         for k in 0..slots.len() {
             let Some(Some(d)) = c.defaults.get(k) else {
@@ -83,24 +121,24 @@ impl FnCx<'_, '_> {
         // tuple with an array rest, which is not supported yet (#943). Only where the result
         // doesn't have it: `never` there would let any use of the result through (`R |
         // undefined` would be `undefined`). An unconstrained one in the result is `unknown`, as
-        // TypeScript infers it; a constrained one stays unknown ("cannot infer"). Not for an
+        // TypeScript infers it; a constrained one stays unknown ("cannot infer"). Also `unknown`:
+        // an unconstrained one whose parameters are all left out (`key?: (x: T) => K`), as the
+        // function may make values of it itself (`key ?? ((x: T) => x as unknown as K)`). Not for an
         // overload signature calling its implementation: a slot it leaves open is `void` below.
-        let in_signature = self.signature_body().is_some();
         let tys: Vec<TyId> = c.params.iter().map(|p| p.ty).collect();
         let mut in_result = vec![];
         crate::types::collect_params(&self.cx.ty, c.ret, &mut in_result);
-        let unknown = self
-            .cx
-            .any
-            .map(|d| self.cx.ty.intern(TyKind::Dyn(d.unknown, vec![])));
+        let known = slots.to_vec();
         for (k, slot) in slots.iter_mut().enumerate() {
             if in_signature || slot.is_some() || c.defaults.get(k).is_some_and(Option::is_some) {
                 continue;
             }
             let mut inside = false;
             for &t in &tys {
+                let member = union_member_only(self.cx, t, k as u32) == Some(true);
                 match nested_member_only(self.cx, t, k as u32) {
                     Some(b) => inside |= b,
+                    None if member => inside = true,
                     None => {
                         inside = false;
                         break;
@@ -110,10 +148,22 @@ impl FnCx<'_, '_> {
             if !inside {
                 continue;
             }
-            let constrained = c.constraints.get(k).copied().flatten().is_some();
+            // Values of it come from a parameter's own default (`key: (x: T) => K = (x) => x as
+            // unknown as K`).
+            let made = c.params.iter().find(|p| {
+                self.cx.sigq.defaulted_params.contains(&p.span)
+                    && (nested_member_only(self.cx, p.ty, k as u32) == Some(true)
+                        || union_member_only(self.cx, p.ty, k as u32) == Some(true))
+            });
+            if let Some(p) = made {
+                *slot = self.nothing_inferred(c, k, &known, p.span);
+                continue;
+            }
+            let left_out = self.left_out(c, given, k as u32);
             *slot = match in_result.contains(&(k as u32)) {
+                _ if left_out && !constrained(k) => unknown,
                 false => Some(self.cx.ty.never),
-                true if !constrained => unknown,
+                true if !constrained(k) => unknown,
                 true => None,
             };
         }
@@ -528,7 +578,10 @@ impl FnCx<'_, '_> {
         known: &mut [Option<TyId>],
         open: &mut OpenSlots,
     ) {
-        let core = self.cx.ty.core(pty).unwrap_or(pty);
+        let core = match strip_parens(arg).kind {
+            ast::ExprKind::Arrow { .. } => self.arrow_type(pty),
+            _ => self.cx.ty.core(pty).unwrap_or(pty),
+        };
         match &strip_parens(arg).kind {
             ast::ExprKind::Arrow {
                 type_params,
@@ -645,6 +698,7 @@ impl FnCx<'_, '_> {
                             if self.leaves_out(core, key, value) =>
                         {
                             if let Some((_, t)) = self.field_of(core, &key.name) {
+                                let t = self.arrow_type(t);
                                 if let Some(found) = self.remembered_type(value) {
                                     self.cx.match_ty(t, found, known);
                                 }
@@ -676,8 +730,11 @@ impl FnCx<'_, '_> {
                             };
                             for (name, from) in names {
                                 if let Some((_, t)) = self.field_of(core, &name) {
+                                    let from = self.cx.subst(from, &targs);
+                                    if self.is_plain_member(t, from) {
+                                        continue;
+                                    }
                                     if open.keep_named(self.cx, t) {
-                                        let from = self.cx.subst(from, &targs);
                                         self.cx.match_ty(t, from, known);
                                     }
                                 }
@@ -688,53 +745,6 @@ impl FnCx<'_, '_> {
                 }
             }
             _ => {}
-        }
-    }
-
-    /// Field `name` of the object type `core` given `value`, next to a context-sensitive arrow:
-    /// the type parameters its type names are inferred from `value`.
-    fn sibling_candidate(
-        &mut self,
-        core: TyId,
-        name: &str,
-        value: &ast::Expr,
-        known: &mut [Option<TyId>],
-        open: &mut OpenSlots,
-    ) {
-        let Some((_, t)) = self.field_of(core, name) else {
-            return;
-        };
-        // A literal for a tuple with a spread (`{ t: ["a", 1] }` for `{ t: [string, ...A] }`):
-        // on its own it is an array, which a spread can't take; the argument's check types it as
-        // the tuple (`args`, `type_level.open_rest`) and infers the spread from that.
-        if self.cx.has_tuple_rest(t) && super::tuple_rest_lit::holds_literal(value) {
-            return;
-        }
-        // A literal that is a member of its own of the field's union (`{ v: false }` for `{ v: T |
-        // false }`): the member takes it, so it is a candidate for no type parameter
-        // (member_fields.rs), where on its own it widens (`boolean`) and would fix `T`.
-        // So is a nothing the field's type holds (`{ v: null }` for `{ v: T | null }`).
-        if self.literal_member(t, value).is_some() || self.nothing_lit_held(value, t) {
-            return;
-        }
-        // A nested literal (`{ in: { v: "none" } }`): each of its fields is a candidate or not on
-        // its own, as these are; typed as a whole, its literals would widen.
-        if let ast::ExprKind::Object(props) = &strip_parens(value).kind {
-            let inner = self.cx.ty.core(t).unwrap_or(t);
-            let plain = (props.iter()).all(|p| matches!(p, ast::ObjectProp::KeyValue(..)));
-            if plain && self.adt_of(inner).is_some() {
-                for p in props {
-                    if let ast::ObjectProp::KeyValue(key, v) = p {
-                        self.sibling_candidate(inner, &key.name, v, known, open);
-                    }
-                }
-                return;
-            }
-        }
-        if open.keep_named(self.cx, t) {
-            if let Some(found) = self.remembered_type(value) {
-                self.cx.match_ty(t, found, known);
-            }
         }
     }
 }
@@ -750,7 +760,7 @@ pub(super) struct OpenSlots {
 
 impl OpenSlots {
     /// Adds the type parameters `t` names to `keep`: are there any?
-    fn keep_named(&mut self, cx: &crate::ctx::Ctx<'_>, t: TyId) -> bool {
+    pub(super) fn keep_named(&mut self, cx: &crate::ctx::Ctx<'_>, t: TyId) -> bool {
         let before = self.keep.len();
         crate::types::collect_params(&cx.ty, t, &mut self.keep);
         self.keep.len() > before

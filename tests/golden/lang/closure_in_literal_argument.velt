@@ -1,0 +1,101 @@
+// A closure inside an object or array argument that reads what another argument of the call
+// lends (#5589): it holds a reference of its own, as one passed directly does.
+type P = { inside?: () => number };
+type F = (p: P) => number;
+
+function call(c: F, p: P): number {
+  return c(p);
+}
+
+function two(a: () => number, b: () => number): number {
+  return a() + b();
+}
+
+function fns() {
+  let k = 1;
+  const box: F = (p) => k + (p.inside?.() ?? 0);
+  console.log(call(box, { inside: () => call(box, {}) }));
+  console.log(two(() => call(box, {}), () => call(box, { inside: () => 5 })));
+  const arr = [box];
+  console.log(call(arr[0], { inside: () => arr[0]({}) + arr.length }));
+  const o = { f: box };
+  console.log(call(o.f, { inside: () => o.f({}) }));
+}
+
+type B = { k?: () => number; ks?: (() => number)[] };
+
+class C {
+  n = 1;
+  bump(): void {
+    this.n++;
+  }
+}
+
+function rd(c: C, b: B): number {
+  const before = c.n;
+  const v = (b.k?.() ?? 0) + (b.ks ?? []).reduce((a, f) => a + f(), 0);
+  return before * 100 + v * 10 + c.n;
+}
+
+function sum(xs: number[], b: B): number {
+  let t = 0;
+  for (const x of xs) {
+    t += x;
+    t += b.k?.() ?? 0;
+  }
+  return t + xs.length;
+}
+
+const kept: B[] = [];
+
+function keep(xs: number[], b: B): number {
+  kept.push(b);
+  return xs.length;
+}
+
+function objects() {
+  const c = new C();
+  console.log(rd(c, { k: () => c.n }), rd(c, { ks: [() => c.n, () => c.n + 1] }));
+  const xs = [1, 2, 3];
+  console.log(sum(xs, { k: () => xs.length }), sum(xs, { k: () => xs.reduce((a, b) => a + b) }));
+  console.log(keep(xs, { k: () => xs.length }));
+  xs.push(4);
+  console.log(kept[0].k!(), xs.length);
+  const s = "text" + xs.length;
+  const pre = (a: string, b: B) => a.length + (b.k?.() ?? 0);
+  console.log(pre(s, { k: () => s.length }), s);
+  const o = { a: "x" + xs.length, v: [1] };
+  const g = (p: { a: string; v: number[] }, b: B) => p.a + p.v.length + (b.k?.() ?? 0);
+  console.log(g(o, { k: () => o.v.length + o.a.length }), o.a);
+}
+
+type T = { k: () => string };
+type N = { v: string; next: N | null };
+
+function shown(n: N, b: T): string {
+  return n.v + b.k();
+}
+
+function nest(n: N, b: T[]): string {
+  return b.map((x) => x.k()).join() + n.v;
+}
+
+async function later(n: N, b: T): Promise<string> {
+  await null;
+  return n.v + b.k();
+}
+
+async function texts() {
+  const n: N = { v: "a", next: { v: "b", next: null } };
+  console.log(shown(n, { k: () => n.v }));
+  console.log(nest(n, [{ k: () => n.v }, { k: () => shown(n, { k: () => n.v }) }]));
+  const p = later(n, { k: () => n.v + "-" });
+  console.log(await p, await later(n, { k: () => n.v }));
+  const m = new Map([["q", 1]]);
+  const f = (x: Map<string, number>, b: T) => x.size + b.k();
+  console.log(f(m, { k: () => String(m.get("q")) }), m.size);
+}
+
+fns();
+objects();
+texts();

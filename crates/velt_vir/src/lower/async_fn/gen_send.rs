@@ -3,13 +3,14 @@
 //!
 //! - `next(value)` (`GeneratorResumeWith`) resumes with the *resume input* `cx` pointing to the
 //!   caller's value (a plain `next()` passes null). The resume block of a `yield` whose type is
-//!   `N` (a `Generator<T, E, N>`) copies the value from there; with a null `cx` it is the
+//!   `N` (a `Generator<T, E, N>`) shares the value from there, the same object as the caller's
+//!   (#6196); with a null `cx` it is the
 //!   `yield`'s second argument (`undefined`), or a panic when `N` has no `undefined`.
 //! - `throw(error)` (`GeneratorThrow`, only in a program that may call it:
 //!   `Program::generator_throw`) calls the instance's throw function ([`Work::GenThrow`]),
 //!   which sets [`THROW_BIT`] in the tag and resumes with `cx` pointing to the error (an
 //!   `any`). Dispatch case `THROW_BIT | k` of `yield` `k` inside a `try` with a `catch` throws
-//!   a copy of it there; elsewhere it runs the close path (as `return()` does) and reports
+//!   it there; elsewhere it runs the close path (as `return()` does) and reports
 //!   [`GEN_REJECTED`]: the caller throws the error itself. So do a generator that has not
 //!   started (its arguments are dropped) and a finished one.
 
@@ -35,7 +36,7 @@ pub(super) const TABLE_THROW: i128 = 24;
 impl Cx<'_> {
     /// Does the generator being lowered handle errors thrown in (`throw()`)?
     pub(super) fn throws_in(&self) -> bool {
-        self.hir.generator_throw
+        self.hir.generator_throw()
     }
 }
 
@@ -82,7 +83,7 @@ impl FnLower<'_, '_> {
             self.drop_glue(Place::local(d), nt);
         }
         let cp = self.operand_place(cx, Ty::Ptr);
-        let v = self.clone_value(Operand::Copy(proj(&cp, Proj::Deref(vt))), nt);
+        let v = self.share_value(Operand::Copy(proj(&cp, Proj::Deref(vt))), nt);
         self.assign(Place::local(out), Rvalue::Use(v));
         self.goto(join);
         self.switch_to(join);
@@ -109,13 +110,13 @@ impl FnLower<'_, '_> {
     fn thrown_here(&mut self) {
         let caught =
             (self.scopes.iter()).any(|s| matches!(s.kind, crate::lower::ScopeKind::Try { .. }));
-        let any = (caught && self.cx.hir.any_impl.is_some()).then(|| self.cx.any_ty());
+        let any = (caught && self.cx.hir.any_impl().is_some()).then(|| self.cx.any_ty());
         match any {
             Some(any) => {
                 let vt = self.cx.ty(any);
                 let cx = self.poll_cx();
                 let cp = self.operand_place(cx, Ty::Ptr);
-                let e = self.clone_value(Operand::Copy(proj(&cp, Proj::Deref(vt))), any);
+                let e = self.share_value(Operand::Copy(proj(&cp, Proj::Deref(vt))), any);
                 let t = self.copy_to_temp(e, vt);
                 self.route_error(Operand::Copy(Place::local(t)), any);
             }
@@ -240,12 +241,7 @@ impl FnLower<'_, '_> {
     /// `GeneratorResumeWith(g, value)`: like `GeneratorResume`, with `cx` pointing to `value`.
     pub(in crate::lower) fn gen_resume_with(&mut self, g: &hir::Expr, v: &hir::Expr) -> Operand {
         let gr = self.gen_ref(g);
-        let vt = self.vty(v.ty);
-        let val = self.expr(v);
-        let at = match vt {
-            Ty::Unit => cint(0, Ty::Ptr),
-            _ => self.operand_addr(val, vt),
-        };
+        let at = self.resume_input(v);
         let r = self.gen_step(&gr, at);
         self.gen_result(g, &gr, r, 0)
     }
@@ -259,12 +255,27 @@ impl FnLower<'_, '_> {
             return cint(GEN_REJECTED, Ty::U32);
         }
         let gr = self.gen_ref(g);
-        let et = self.vty(e.ty);
-        let ev = self.expr(e);
-        let at = self.operand_addr(ev, et);
+        let at = self.resume_input(e);
         let r = self.call_gen_throw(&gr, at);
         self.gen_result(g, &gr, r.clone(), 0);
         r
+    }
+
+    /// Where the value `v` passed in is, for the body to share (module docs). A frozen one must not
+    /// be counted: the body gets a copy (frozen.rs).
+    fn resume_input(&mut self, v: &hir::Expr) -> Operand {
+        let vt = self.vty(v.ty);
+        let mut val = self.expr(v);
+        if vt == Ty::Unit {
+            return cint(0, Ty::Ptr);
+        }
+        if self.frozen_root(v) {
+            self.note_frozen_copy(v);
+            let ty = self.sub(v.ty);
+            let copy = self.clone_value(val, ty);
+            val = self.own_value(copy, ty);
+        }
+        self.operand_addr(val, vt)
     }
 
     /// Call the throw function of generator `gr` with the error at `at`: the resume code.

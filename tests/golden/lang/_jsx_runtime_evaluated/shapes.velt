@@ -1,0 +1,12 @@
+export type Shape = { name: string };
+
+function shout(what: string): string {
+  console.log("never evaluated:", what);
+  return what;
+}
+
+const KIND = shout("shapes constant");
+
+export function kind(): string {
+  return KIND;
+}

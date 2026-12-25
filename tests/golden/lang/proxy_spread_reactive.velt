@@ -1,0 +1,40 @@
+// The reactive objects' pattern: a cache of proxies, tracked reads, nested objects wrapped on read. (#4711)
+type Address = { city: string; zip?: string };
+type User = { name: string; address: Address; tags: { t: string } };
+
+const cache = new WeakMap<object, object>();
+const reads: string[] = [];
+
+function reactive<T extends object>(o: T): T {
+  const c = cache.get(o);
+  if (c) {
+    return c as T;
+  }
+  const p = new Proxy(o, {
+    get(t, k, r) {
+      const v: any = Reflect.get(t, k, r);
+      reads.push(String(k));
+      return v !== null && typeof v === "object" ? reactive(v) : v;
+    },
+    set(t, k, v, r) {
+      reads.push("set " + String(k));
+      return Reflect.set(t, k, v, r);
+    },
+  });
+  cache.set(o, p);
+  return p;
+}
+
+const u = reactive<User>({ name: "n", address: { city: "c" }, tags: { t: "t" } });
+const s = { ...u, name: "m" };
+console.log(reads.splice(0).join());
+console.log(s.address.city, s.address === u.address, s.tags.t);
+const moved = { ...u, address: { ...u.address, city: "d" } };
+reads.splice(0);
+console.log(moved.address, u.address.city);
+const { address: { city, ...more }, ...others } = u;
+console.log(city, more, others.name, others.tags.t);
+u.address.zip = "1";
+console.log({ ...u.address });
+u.address = { ...u.address, city: "x" };
+console.log(u.address.city, u.address.zip);

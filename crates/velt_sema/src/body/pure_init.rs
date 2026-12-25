@@ -135,6 +135,18 @@ pub(crate) fn has_call(e: &Expr) -> bool {
     }
 }
 
+/// Does initializer `e` make an object the program can change and put it into a dynamic value
+/// (`const ctx: any = { m: null }`, `const xs: any[] = [{ n: 1 }]`)?
+pub(crate) fn boxes_object(cx: &Ctx, e: &Expr) -> bool {
+    let mut found = false;
+    crate::visit_ref::exprs_in(e, &mut |x: &Expr| {
+        if let H::ToDyn { expr, .. } = &x.kind {
+            found |= cx.dynamic(x.ty).is_some() && mutable_identity(cx, expr.ty);
+        }
+    });
+    found
+}
+
 /// Is module constant `d` a table (an array literal stored once as read-only data)? Not once it
 /// is module state (`crate::kept_consts::keep`).
 pub(crate) fn is_table(cx: &Ctx, d: DefId) -> bool {
@@ -656,8 +668,11 @@ fn effect_of(i: Intrinsic) -> Option<String> {
         | I::ArrayPop
         | I::ArraySwap
         | I::ArrayRemove
+        | I::ArrayTake
         | I::ArrayTruncate
+        | I::ArrayClearPair
         | I::Hash
+        | I::HashBySecret
         | I::KeyEq
         | I::KeyOf
         | I::IncludesEq
@@ -673,6 +688,8 @@ fn effect_of(i: Intrinsic) -> Option<String> {
         | I::KeyWrite
         | I::NeedsTransfer
         | I::NeedsDrop
+        | I::DropMayDispose
+        | I::GeneratorClosing
         | I::ModuleStateUsed
         | I::MayAlias
         | I::HoldsNull
@@ -687,6 +704,7 @@ fn effect_of(i: Intrinsic) -> Option<String> {
         | I::NoteStdUse
         | I::StdUsed
         | I::HoldsDynamic
+        | I::HoldsString
         | I::HoldsDynamicOrClass
         | I::FnCapturesNothing
         | I::FnLength

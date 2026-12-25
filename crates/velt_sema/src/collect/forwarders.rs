@@ -374,11 +374,14 @@ fn forward_body(
         } else {
             UseMode::Borrow
         };
-        args.push(hir::Expr {
-            kind: H::Local(LocalId(i as u32 + 1), mode),
-            ty: p.ty,
-            span,
-        });
+        args.push(crate::body::never_params::forwarded(
+            cx,
+            hir::Expr {
+                kind: H::Local(LocalId(i as u32 + 1), mode),
+                ty: p.ty,
+                span,
+            },
+        ));
     }
     let mut call = hir::Expr {
         kind: H::Call { callee, args },
@@ -443,22 +446,135 @@ pub(crate) fn await_forwarded(cx: &mut Ctx, def: DefId, ret: TyId, err: TyId, sp
     {
         p.mode = sig.map_or(PassMode::Owned, |s| s.mode);
     }
-    for s in &mut f.body.block.stmts {
-        if let hir::StmtKind::Return(Some(e)) = &mut s.kind {
-            let call = std::mem::replace(
-                e,
-                hir::Expr {
+    await_returned(&mut f.body.block.stmts, v, Some(ret));
+}
+
+/// The returns among `stmts` give what the promise they returned gives, a `v`: the promise is a
+/// `ret`, or of its call's own type (a base class's method called first,
+/// `method_fields::base_call`).
+fn await_returned(stmts: &mut [hir::Stmt], v: TyId, ret: Option<TyId>) {
+    for s in stmts {
+        match &mut s.kind {
+            hir::StmtKind::Return(Some(e)) => {
+                let span = e.span;
+                let null = hir::Expr {
                     kind: H::Lit(hir::Lit::Null),
                     ty: v,
                     span,
-                },
-            );
-            let call = hir::Expr { ty: ret, ..call };
-            *e = hir::Expr {
-                kind: H::Await(Box::new(call)),
-                ty: v,
-                span,
-            };
+                };
+                let call = std::mem::replace(e, null);
+                let ty = ret.unwrap_or(call.ty);
+                *e = hir::Expr {
+                    kind: H::Await(Box::new(hir::Expr { ty, ..call })),
+                    ty: v,
+                    span,
+                };
+            }
+            hir::StmtKind::Expr(hir::Expr {
+                kind: H::If { then, .. },
+                ..
+            }) => {
+                if let H::Block(b) = &mut then.kind {
+                    await_returned(&mut b.stmts, v, None);
+                }
+            }
+            _ => {}
         }
+    }
+}
+
+/// Is `def` a synthesized method that returns the promise a method gives, called by another
+/// entry only (`short_overrides::forwarding`)? What it throws rejects that promise.
+pub(crate) fn forwards_promise(cx: &Ctx, def: DefId) -> bool {
+    let Some(f) = cx.try_fn(def) else {
+        return false;
+    };
+    let entry = !f.is_async && !f.source.is_some() && f.this.is_some();
+    entry
+        && matches!(f.throw_srcs[..], [ThrowSrc::Call(..)])
+        && cx.ty.promise_payload(f.ret).is_some()
+        && forwarded(cx, def).is_some_and(|e| matches!(e.kind, H::Call { .. }))
+}
+
+/// What synthesized method `def` returns the result of: its call, also where it was converted
+/// before.
+fn forwarded<'c>(cx: &'c Ctx, def: DefId) -> Option<&'c hir::Expr> {
+    let Some(Def::Fn(f)) = &cx.defs[def.0 as usize] else {
+        return None;
+    };
+    let hir::StmtKind::Return(Some(e)) = &f.body.block.stmts.last()?.kind else {
+        return None;
+    };
+    match &e.kind {
+        H::Call {
+            callee: Callee::Intrinsic(hir::Intrinsic::PromiseWiden),
+            args,
+        } => args.first(),
+        _ => Some(e),
+    }
+}
+
+/// Synthesized method `def`, in a dispatch group whose promises reject with `group`: what it calls
+/// is in a group of its own (the overrides of a class's method, where `def` is the class's entry
+/// for an interface), whose promises may reject with less. `def` returns the promise as one of its
+/// own group's (`Intrinsic::PromiseWiden`), the type its callers read (throws/groups.rs
+/// `Group::promise`).
+pub(crate) fn widen_forwarded(cx: &mut Ctx, def: DefId, group: Option<TyId>) {
+    let info = cx.fn_info(def);
+    let (ret, target) = match info.throw_srcs[..] {
+        [ThrowSrc::Call(m, ..)] if !info.source.is_some() => (info.ret, m),
+        _ => return,
+    };
+    let Some(v) = cx.ty.promise_payload(ret) else {
+        return;
+    };
+    // The value of the promise called for may be narrower (`covariant::Conv::Promise`).
+    let called = forwarded(cx, def).and_then(|e| cx.ty.promise_payload(e.ty));
+    // A synchronous method's promise also rejects with what its own result type holds. The
+    // entry's holds that of the method it stands for.
+    let never = cx.ty.never;
+    let given = cx.fn_info(target).ret;
+    let e = cx.ty.promise_error(given);
+    let given = match e.is_some_and(|e| !cx.mentions_params(e)) {
+        true => given,
+        false => ret,
+    };
+    let written = cx.ty.promise_error(given).filter(|e| *e != never);
+    let own = cx.fn_throws(target);
+    let own = cx.join_errors(own, written);
+    let mut promise = |v: TyId, e: Option<TyId>| {
+        let e = cx.canon_error(e.filter(|e| *e != never));
+        cx.ty.promise_rejecting(v, e.unwrap_or(never))
+    };
+    let (from, to) = (promise(called.unwrap_or(v), own), promise(v, group));
+    if from == to {
+        return;
+    }
+    let Some(Def::Fn(f)) = &mut cx.defs[def.0 as usize] else {
+        return;
+    };
+    for s in &mut f.body.block.stmts {
+        let hir::StmtKind::Return(Some(e)) = &mut s.kind else {
+            continue;
+        };
+        // Finished before, with the errors known then (`units::raised`).
+        let call = match std::mem::replace(&mut e.kind, H::Lit(hir::Lit::Null)) {
+            H::Call {
+                callee: Callee::Intrinsic(hir::Intrinsic::PromiseWiden),
+                mut args,
+            } => args.remove(0).kind,
+            kind => kind,
+        };
+        let call = hir::Expr {
+            kind: call,
+            ty: from,
+            span: e.span,
+        };
+        e.kind = H::Call {
+            callee: Callee::Intrinsic(hir::Intrinsic::PromiseWiden),
+            args: vec![call],
+        };
+        e.ty = to;
+        f.ret = to;
     }
 }

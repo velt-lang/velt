@@ -42,10 +42,12 @@ how long a new executable takes to start (`packages/velt-cli/src/tools/hello.vel
   directory glob, so imports into std or path dependencies are covered. A new source file
   (`.velt`, `.ts`, `.tsx`) in one of their directories counts too: it may be the module a failed
   build was missing. Changes come from OS notifications (the `notify` crate, each checked against
-  the file's modification time and length), or from polling every 10 ms where notifications are
-  unavailable or `VELT_DEV_POLL=1`. A change is reported once the files have been quiet for 30 ms
-  (`watch::SETTLE`), so an editor's write-rename-touch sequence triggers one rebuild
-  (`crates/veltc/src/dev/watch/`).
+  the file's modification time and length, and its text against the hash of what the last build
+  read: one saved with the same text is no change), or from polling every 10 ms where
+  notifications are unavailable or `VELT_DEV_POLL=1`. A change that replaces the program is
+  reported once the files have been quiet for 30 ms (`watch::SETTLE`), so an editor's
+  write-rename-touch sequence triggers one rebuild; one for a hot swap after 2 ms
+  (`watch::FIRST`), as the host makes sure of what it read (`crates/veltc/src/dev/watch/`).
 - It **rebuilds while the old version keeps serving.** On a compile error it prints the
   diagnostics and keeps the old program; on success it replaces it.
 - **Socket handover**: the supervisor owns the listening sockets, so a restart never refuses a
@@ -103,6 +105,24 @@ closure code pointers, function values). Each reload JIT-compiles the changed fu
 new module and stores the new code pointers into the slots. Old code is never freed during a
 session; after 200 swaps the host restarts to reclaim it.
 
+**What counts as the same type.** A definition both versions have is compared by what the source
+says of it (velt_vir `lower/boxing/shapes.rs`): a class's, `struct`'s or interface's fields with
+their names and types, in order, its base and its table's slots; an enum's members and their values;
+a function's parameter, result and error types, and what a closure captures; the type of a
+module-level `let`. A named type inside another is compared once, at its own definition. The compiled
+layouts are not enough: an object is a pointer whatever its class and an array three words whatever
+its elements, so new code would read a `Count` as a `Text`. An edit of a function's body, a new
+method, class or function, and another default value change no type. When in doubt it restarts: that
+is always right, a swap is only faster.
+
+**One table per type.** What an `any` or an interface value holds is told by the address of its
+type's table, and a value one version's code made reaches another's: a request that waited during
+the edit calls new code, and new code's result goes back to it. So a version doesn't define a table
+the session has already, by contents (`Canon::static_fingerprint`): it imports that one
+(`DevSession::tables`). Two tables of one program with the same contents are told apart by nothing
+a later version could use, so those are not shared. An edit that changes the table of a type both
+versions have restarts, as no code would take the values of both (#5220).
+
 **Continuations are pinned to the version that created their state.** An async function's
 `poll`/`drop` functions depend on its state layout, which comes from liveness analysis, so almost
 any edit to the body changes it; and a parent state machine embeds the states of the children it
@@ -112,19 +132,22 @@ its own version. Changing a child therefore recompiles the parents that embed it
 **new** calls (new requests, newly spawned tasks) run the new code, and futures already in flight
 finish on the old code: the right behavior for a server.
 
-**Which edits hot-swap.** The host has the old and new VIR in memory and compares them per
-function key. It restarts when an existing aggregate layout changed (live objects have the old
-shape), a closure's environment layout changed, a function's signature changed (old frames would
-call the new code with the old ABI), `main`'s already-executed part changed, a key that live data
-may still reference disappeared, closures were renumbered, an ambiguous key changed, or a value
-would be represented differently (a class one version counts and the other does not, closures
-that gain or lose an identity). Everything else swaps: function bodies, handler logic, new
-functions and types, string and constant changes, and async bodies (through pinning). Module
-state is never migrated: it is kept as it is, or started over (decision 2).
+**Which edits hot-swap.** The host has the old and new VIR in memory and compares them per function
+key. It restarts when a type changed whose values may be alive ("What counts as the same type"), a
+closure's environment layout changed, a function's signature changed (old frames would call the new
+code with the old ABI), `main`'s already-executed part changed, a key that live data may still
+reference disappeared, closures were renumbered, an ambiguous key changed, or a value would be
+represented differently (a class one version counts and the other does not, closures that gain or
+lose an identity). Everything else swaps: function bodies, handler logic, new functions and types,
+string and constant changes, and async bodies (through pinning). Module state is never migrated: it
+is kept as it is, or started over (decision 2).
 
 **Stable function keys.** A function's key does not depend on compilation order: generic
 instances spell out their type arguments (`sum<i64>`), glue is keyed by its type's name, and
 closures are `<fn>::{closure#N}` (stable while the closures in a function keep their order).
+A type is spelled by what it is made of, never by a number a check gave it, and a larger part of it
+that is mentioned again is written once: `{ p: #0={ … }; q: #0 }` (velt_vir
+`lower/type_spelling.rs`).
 
 ### Phase 4: a warm front end
 
@@ -187,16 +210,18 @@ optionally *code* to define:
 **Classification** (`crates/velt_codegen_cl/src/dev/classify.rs`; the fingerprint is
 `velt_vir::fingerprint`, `Mode::HotReload`): each function key gets a 128-bit fingerprint of its
 code that does not depend on ids (async state aggregates are fingerprinted by name, so code
-embedding a child's state is recompiled through its reference to the child's pinned `poll`
-instead). Before classification, the `veltc` host compares lowering's counted types and the weak
-and proxy sets it records for this comparison (`CountedSeed::representation_change`: `class Node
-is now counted`, `the identity of function values changed`). Then the restart rules run in order,
-each with its message:
+embedding a child's state is recompiled through its reference to the child's pinned `poll` instead).
+Before classification, the `veltc` host compares lowering's counted types and the weak and proxy
+sets, and the types, it records for this comparison (`CountedSeed::representation_change`: `class
+Node is now counted`, `the identity of function values changed`). Then the restart rules run in
+order, each with its message:
 
 | Rule | Message |
 |---|---|
 | an ambiguous key changed | `` `k` has an ambiguous name `` |
+| a field's type, its place or a member changed | `the type of Holder.part changed`, `the fields of Holder changed` |
 | a layout name lost a structure and gained another | `Point gained a field`, `the captures of main::{closure#0} changed` |
+| the table of a type changed (its entries, or its class's number) | `the table of Point changed` |
 | the module state's layout changed | `module state gained a slot` |
 | a signature changed | `the signature of greet changed` |
 | one of `main`'s keys changed | `main changed (it already ran)` |
@@ -210,11 +235,17 @@ not: a changed layout restarts, see decision 2).
 **Supervisor and host** ([rt_abi_async.md §13](../contracts/rt_abi_async.md)): after `go`, the
 host keeps its build-report connection; on a change the supervisor sends `reload` there, the host
 builds on a background thread while the program runs, and answers `swapped <n>`,
-`restart <reason>` or `failed`. A restart runs the front end twice (once in the running host to
-decide, once in the new host). After a reload that restarted, the same kind of edit likely
+`restart <reason>` or `failed`. The request comes at the first notice of a change, so an editor
+may still be writing. A version one of whose files holds another text by the time it is built is
+not swapped in but built again. A failure or a restart is answered only once every file the build
+read has been quiet for 30 ms and holds what was read, and a file that was missing is still not
+there, so a half-written or half-renamed file shows no error
+(`crates/veltc/src/dev/swap/settled.rs`). A restart runs the front end twice (once in the
+running host to decide, once in the new host). After a reload that restarted, the same kind of edit likely
 follows, so on Linux and Apple platforms the next host starts together with the next `reload`
 request instead of after the answer: both builds run in parallel, and on `swapped` or `failed`
-the spare host is killed before it ran any user code. After a swap no spare starts: a second
+the spare host is killed before it ran any user code. So is one whose report
+names a file that holds another text by then. After a swap no spare starts: a second
 front end beside the running host's only slows the swap down. The spare prints nothing about its
 build (`VELT_DEV_QUIET`; the running host reports the same build), and the supervisor tells its
 build report from a stale one by the peer's process id (`SO_PEERCRED`, `LOCAL_PEERPID`). Windows

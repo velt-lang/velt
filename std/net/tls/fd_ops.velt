@@ -15,6 +15,7 @@ import {
   tcpAccept,
   tcpClose,
   tcpDrained,
+  tcpDrainedWithin,
   tcpListenerClose,
   tcpReadable,
   tcpReadableWithin,
@@ -281,6 +282,16 @@ export async function drained(s: u64, max: u64): Promise<IoStatus> {
   }
   await settle(c);
   return await tcpDrained(c.with((x) => x.socket()), max);
+}
+
+/** `drained` unless the peer takes nothing for `ms` milliseconds (fd_write.velt `drainedWithin`). */
+export async function drainedWithin(s: u64, max: u64, ms: i64): Promise<IoResult<u8>> {
+  const c = findConn(s);
+  if (c == null) {
+    return fs.failed(fs.closed(), 0);
+  }
+  await settle(c);
+  return await tcpDrainedWithin(c.with((x) => x.socket()), max, ms);
 }
 
 /** Writes `data[start..end]` on TLS stream `s`; resolves once it is sent. */

@@ -29,9 +29,11 @@ mod c_struct;
 mod classes;
 mod comparable;
 mod constants;
-mod covariant;
+pub(crate) mod covariant;
+mod ctor_defaults;
 mod declare;
 mod default_snapshots;
+pub(crate) mod enum_values;
 mod export_walk;
 pub(crate) mod exports;
 pub(crate) mod ext_fn_errors;
@@ -44,17 +46,27 @@ pub(crate) mod fill_defaults;
 pub(crate) mod forwarders;
 mod generator_sig;
 pub(crate) mod getters;
+mod hidden_accessors;
 pub(crate) mod host_sig;
 pub(crate) mod iface_extends;
+mod impl_sigs;
 pub(crate) mod impls;
 mod imports;
 mod iterable;
 mod lookup;
+mod method_fields;
+mod narrow_overrides;
 mod nested;
 mod operators;
+pub(crate) mod optional_members;
 mod program_slots;
+mod protected;
+mod readonly_props;
+mod readonly_sigs;
 pub(crate) mod ret_infer;
+pub(crate) mod same_shape;
 mod script_imports;
+pub(crate) mod set_flags;
 pub(crate) mod shapes;
 mod short_overrides;
 pub(crate) mod sigs;
@@ -71,7 +83,7 @@ pub(crate) use exports::export_of;
 pub(crate) use generator_sig::expr_result_args;
 pub(crate) use lookup::{lookup_method, Found};
 pub(crate) use nested::NestedItem;
-pub(crate) use shapes::self_type;
+pub(crate) use shapes::{is_string_enum, self_type};
 
 /// The def allocated for each module-level and nested item.
 pub(crate) type ItemDefs = Vec<DefId>;
@@ -154,14 +166,16 @@ fn collect_items(cx: &mut Ctx, items: &ItemDefs, from: Added) {
     cx.fill_synth_ifaces();
     field_only::fill(cx, from.defs);
     iface_extends::check_narrowed(cx);
-    classes::check_classes(cx, from.defs);
+    let narrowed = classes::check_classes(cx, from.defs);
     extend_shadow::check(cx, from);
     static_this::copy_statics(cx, from.defs);
-    impls::build_impls(cx, from);
+    let pending = impls::build_impls(cx, from, narrowed);
     ext_impls::build(cx, from.extensions);
     comparable::extension_impls(cx, from.extensions);
     iterable::extension_impls(cx, from.extensions);
+    covariant::finish(cx, pending);
     operators::check(cx, from);
+    crate::throws::slot_generators::share(cx, from.defs);
 }
 
 /// Collect std modules `ms`, added to the check once its bodies are being reached

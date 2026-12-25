@@ -7,9 +7,9 @@
 
 use velt_sema::hir::{self, TyKind};
 
+use super::instance_unions::VariantAt;
 use super::operand::proj;
 use super::sequence::Later;
-use super::types::VariantAt;
 use super::{cint, FnLower};
 use crate::vir::{Const, Operand, Place, Proj, Rvalue, Ty};
 
@@ -36,7 +36,7 @@ impl FnLower<'_, '_> {
         let ty = self.sub(a.ty);
         let variant = match self.variant_at(a.ty, *variant, ty) {
             VariantAt::Index(v) => v,
-            VariantAt::Whole => return None,
+            VariantAt::Whole | VariantAt::Nothing | VariantAt::Present(_) => return None,
         };
         match self.cx.kind(ty) {
             TyKind::Adt(d, _) if !self.cx.is_c_like_enum(d) => {}

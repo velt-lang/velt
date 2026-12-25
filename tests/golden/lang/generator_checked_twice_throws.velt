@@ -1,0 +1,41 @@
+// A generator's body that is checked again (`n` is an integer once its use is seen) throws what
+// the last check found, not what the first one did too.
+function total(n: i64): i64 {
+  return n;
+}
+function* count(k: i64): Generator<i64> throws i64 {
+  let n = 0;
+  while (n < k) {
+    yield total(n);
+    n += 1;
+  }
+  throw n;
+}
+try {
+  for (const x of count(2)) console.log(x);
+} catch (e) {
+  console.log("threw", e);
+}
+class Counter {
+  *count(k: i64): Generator<i64> {
+    let n = 0;
+    while (n < k) {
+      yield total(n);
+      n += 1;
+    }
+    throw n;
+  }
+}
+class More extends Counter {
+  override *count(k: i64): Generator<i64> {
+    yield 10;
+    yield* super.count(k);
+  }
+}
+for (const c of [new Counter(), new More()] as Counter[]) {
+  try {
+    for (const x of c.count(1)) console.log(x);
+  } catch (e) {
+    console.log("threw", e);
+  }
+}

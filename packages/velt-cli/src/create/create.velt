@@ -7,7 +7,7 @@ import { editorFiles, editorNamed } from "../templates/editor";
 import { Template, templateFiles, templateNamed, templates } from "../templates/templates";
 import { line, paint, status } from "../terminal/style";
 import { toolchainInfo } from "../toolchain/compiler";
-import { checkName as nameProblem, Version } from "registry-core";
+import { checkName as nameProblem, lastSegment, Version } from "registry-core";
 import { existsSync } from "velt/fs";
 import { basename, join } from "velt/path";
 import { absolute, below, findPackageRoot, isDirectory, pinFor, VpmError } from "vpm";
@@ -89,11 +89,12 @@ export function parseInit(args: string[]): InitArgs throws UsageError {
   return { kind: "package", name, template: template ?? templates()[0], force };
 }
 
-/** Makes the package `args.name` in `cwd`. */
+/** Makes the package `args.name` in `cwd`, in a directory called its last segment. */
 export function createPackage(args: NewArgs, cwd: string): void throws VpmError {
   const { name, template } = args;
   checkName(name);
-  const root = join(cwd, name);
+  const dir = lastSegment(name);
+  const root = join(cwd, dir);
   if (existsSync(root)) {
     throw new VpmError(
       `\`${root}\` already exists (to turn an existing directory into a package, run \`velt init\` inside it)`,
@@ -101,7 +102,7 @@ export function createPackage(args: NewArgs, cwd: string): void throws VpmError 
   }
   writeFiles(root, filesFor(template, name), false);
   status("Created", `${kindOf(template)} package \`${name}\` (${template.name} template)`);
-  next([`cd ${name}`, ...template.next]);
+  next([`cd ${dir}`, ...template.next]);
 }
 
 /** Makes `cwd` a package, or adds an editor's files. */

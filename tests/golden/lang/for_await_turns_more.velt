@@ -1,0 +1,239 @@
+// The turns of `for_await_turns` for other sources, patterns and ways out: maps, strings, iterators,
+// generators of promises or that throw, labels, `switch`, `finally`, and at the top level.
+type L = string[];
+
+const T = async (name: string, f: (l: L) => Promise<number | void>): Promise<void> => {
+  const log: L = [];
+  const tick = async (): Promise<void> => {
+    for (let i = 0; i < 16; i++) {
+      log.push("t" + i);
+      await null;
+    }
+  };
+  const r = f(log).then(
+    (v) => {
+      log.push("END" + (v ?? ""));
+    },
+    (e) => {
+      log.push("ERR " + (e as Error).message);
+    },
+  );
+  const t = tick();
+  await r;
+  await t;
+  console.log(name + ": " + log.join(" "));
+};
+const later = async (v: number, n: number): Promise<number> => {
+  for (let i = 0; i < n; i++) {
+    await null;
+  }
+  return v;
+};
+
+class P {
+  constructor(public a: number, public b: string) {}
+}
+
+function* prom(l: L): Generator<Promise<number>> {
+  try {
+    yield later(1, 0);
+    l.push("gn");
+    yield later(2, 3);
+  } finally {
+    l.push("gf");
+  }
+}
+
+function* boom(l: L): Generator<number> {
+  yield 1;
+  l.push("gb");
+  throw new Error("boom");
+}
+
+class It implements Iterable<string> {
+  [Symbol.iterator](): Iterator<string> {
+    let i = 0;
+    return {
+      next: (): IteratorResult<string> =>
+        i < 2 ? { value: "i" + i++, done: false } : { value: undefined, done: true },
+    };
+  }
+}
+
+async function main(): Promise<void> {
+  await T("destr", async (l: L): Promise<number | void> => {
+    const ps = [new P(1, "x"), new P(2, "y")];
+    Promise.resolve().then(() => {
+      ps[1].b = "z";
+    });
+    for await (const { a, b } of ps) {
+      l.push(a + b);
+    }
+    l.push("done");
+  });
+  await T("map", async (l: L): Promise<number | void> => {
+    for await (const [k, v] of new Map([
+      ["a", 1],
+      ["b", 2],
+    ])) {
+      l.push(k + v);
+    }
+    l.push("done");
+  });
+  await T("string", async (l: L): Promise<number | void> => {
+    for await (const c of "hé") {
+      l.push(c);
+    }
+    l.push("done");
+  });
+  await T("entries", async (l: L): Promise<number | void> => {
+    for await (const [i, c] of ["p", "q"].entries()) {
+      l.push(i + c);
+    }
+    l.push("done");
+  });
+  await T("nested", async (l: L): Promise<number | void> => {
+    outer: for await (const a of [1, 2]) {
+      for await (const b of [3, 4]) {
+        l.push(`${a}${b}`);
+        if (a === 1) {
+          continue outer;
+        }
+        break outer;
+      }
+    }
+    l.push("done");
+  });
+  await T("switch", async (l: L): Promise<number | void> => {
+    for await (const a of [1, 2, 3]) {
+      switch (a) {
+        case 1:
+          break;
+        case 2:
+          l.push("two");
+          break;
+        default:
+          l.push("d");
+      }
+      l.push("s" + a);
+    }
+    l.push("done");
+  });
+  await T("finally", async (l: L): Promise<number | void> => {
+    for await (const a of [1, 2]) {
+      try {
+        l.push("b" + a);
+        break;
+      } finally {
+        l.push("f" + a);
+      }
+    }
+    l.push("done");
+  });
+  await T("genprom", async (l: L): Promise<number | void> => {
+    for await (const v of prom(l)) {
+      l.push("v" + v);
+    }
+    l.push("done");
+  });
+  await T("genprombreak", async (l: L): Promise<number | void> => {
+    for await (const v of prom(l)) {
+      l.push("v" + v);
+      if (v === 1) {
+        break;
+      }
+    }
+    l.push("done");
+  });
+  await T("genboom", async (l: L): Promise<number | void> => {
+    for await (const v of boom(l)) {
+      l.push("v" + v);
+    }
+    l.push("done");
+  });
+  await T("iterable", async (l: L): Promise<number | void> => {
+    for await (const v of new It()) {
+      l.push(v);
+    }
+    l.push("done");
+  });
+  await T("iterbreak", async (l: L): Promise<number | void> => {
+    for await (const v of new It()) {
+      l.push(v);
+      break;
+    }
+    l.push("done");
+  });
+  await T("mixed", async (l: L): Promise<number | void> => {
+    const xs: (Promise<number> | number | null)[] = [1, later(2, 1), null];
+    for await (const v of xs) {
+      l.push("v" + v);
+    }
+    l.push("done");
+  });
+  await T("anys", async (l: L): Promise<number | void> => {
+    const xs: unknown[] = [1, later(2, 1), "s"];
+    for await (const v of xs) {
+      l.push("v" + String(v));
+    }
+    l.push("done");
+  });
+  await T("inner await", async (l: L): Promise<number | void> => {
+    for await (const v of [1, 2]) {
+      await null;
+      l.push("v" + v);
+    }
+    l.push("done");
+  });
+  await T("let", async (l: L): Promise<number | void> => {
+    let s = 0;
+    for await (let v of [1, 2]) {
+      v += 1;
+      s += v;
+    }
+    l.push("s" + s);
+    return s;
+  });
+  await T("grow", async (l: L): Promise<number | void> => {
+    const xs = [1];
+    Promise.resolve().then(() => {
+      xs.push(9);
+    });
+    for await (const v of xs) {
+      l.push("v" + v);
+    }
+    l.push("done");
+  });
+  await T("two", async (l: L): Promise<number | void> => {
+    for await (const v of [1]) {
+      l.push("v" + v);
+    }
+    for await (const v of [2]) {
+      l.push("v" + v);
+      if (v === 2) {
+        break;
+      }
+    }
+    l.push("done");
+  });
+  await T("tuple", async (l: L): Promise<number | void> => {
+    const t: [number, Promise<number>, string] = [1, Promise.resolve(2), "3"];
+    for await (const v of t) {
+      l.push("v" + v);
+    }
+    l.push("done");
+  });
+}
+
+await main();
+const top: string[] = [];
+(async () => {
+  for (let i = 0; i < 6; i++) {
+    top.push("o" + i);
+    await null;
+  }
+})();
+for await (const v of [1, 2]) {
+  top.push("v" + v);
+}
+console.log(top.join(" "));

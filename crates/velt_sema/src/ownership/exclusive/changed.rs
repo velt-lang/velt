@@ -12,7 +12,9 @@
 //! moves the object or changes it while being evaluated. A closure that assigns the variable or
 //! takes the object over keeps the conflict (`modifies_capture`, after the call is checked). A
 //! closure that changes its own param may change the object through it too (`grid.forEach((row)
-//! => row.push(grid.length))`): that is what the `const` form does as well.
+//! => row.push(grid.length))`): that is what the `const` form does as well. So may one that calls a
+//! changing method of a captured interface value (`ctx.onMounted(() => ctx.onUnmounted(f))`, #6517).
+//! For a class instance or an array that holds only where the callee just keeps the closure.
 
 use super::uses::{Access, Use};
 use super::ArgUses;
@@ -22,9 +24,11 @@ use crate::hir::{DefId, LocalId};
 /// passes the callee mutably borrowed or borrowed, taken out of `uses` to be shared: the
 /// closure holds another reference to the object, as a `const` bound to it first would. `None`
 /// when a use of such a variable rules it out (a move, a change while an argument is evaluated),
-/// or when there is none.
+/// or when there is none. `kept`: the callee only keeps the closures it is given, so one made
+/// inside an argument (the rest array of `hs.unshift(() => { this.n++; })`) is as one passed itself.
 pub(super) fn share_changed_captures(
     uses: &mut ArgUses,
+    kept: bool,
     by_reference: impl Fn(LocalId) -> bool,
 ) -> Option<Vec<(DefId, LocalId)>> {
     let capture = |u: &Use| -> Option<(DefId, LocalId)> {
@@ -32,6 +36,14 @@ pub(super) fn share_changed_captures(
         let whole = u.place.proj.is_empty() && u.access != Access::Unique;
         (whole && by_reference(outer)).then_some((c, outer))
     };
+    if kept {
+        for (direct, nested) in uses.iter_mut() {
+            let (made, other) =
+                (std::mem::take(nested).into_iter()).partition(|u| capture(u).is_some());
+            *nested = other;
+            direct.extend::<Vec<Use>>(made);
+        }
+    }
     let mut taken = vec![];
     for i in 0..uses.len() {
         let mut k = 0;

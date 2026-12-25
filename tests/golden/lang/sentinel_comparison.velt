@@ -1,0 +1,43 @@
+// `x === (false as unknown as T)` asks whether a value is something its type says it never is: the
+// literal is compared as it is, no `T` is made of it (#6097).
+type VNode = { type: string; key: string | null };
+
+class Item {
+  constructor(readonly n: number) {}
+}
+
+function mount(v: VNode): string {
+  if (v == null || v === (false as unknown as VNode) || v === (true as unknown as VNode)) {
+    return "nothing";
+  }
+  return v.type;
+}
+
+function known(i: Item): string {
+  return i !== (null as unknown as Item) && i !== (0 as unknown as Item) ? "item " + i.n : "none";
+}
+
+function either(s: string | number): string {
+  if (("off" as unknown as number) === s) {
+    return "off";
+  }
+  return s == (undefined as unknown as string) ? "undefined" : `on ${s}`;
+}
+
+function generic<T>(x: T, none: T): boolean {
+  return x === none || x === (0 as unknown as T);
+}
+
+let calls = 0;
+
+function next(): Item {
+  calls++;
+  return new Item(calls);
+}
+
+console.log(mount({ type: "p", key: null }), known(new Item(3)));
+console.log(either("off"), either("x"), either(4));
+console.log(generic(0, 1), generic(2, 1), generic("a", "a"), generic(new Item(1), new Item(1)));
+console.log(next() === (false as any as Item), next() != ((1 as unknown) as Item), calls);
+const held: any = false;
+console.log(held === (false as unknown as VNode), held !== (true as unknown as VNode));

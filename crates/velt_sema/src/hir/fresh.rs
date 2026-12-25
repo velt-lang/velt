@@ -1,6 +1,19 @@
-//! `Program::fresh_closures` (#943) and `Program::fn_wrappers` (#2688).
+//! `Program::fresh_closures` (#943), `Program::fn_wrappers` (#2688) and `Program::fn_shapes`.
 
 use super::{DefId, LocalId, TyId};
+
+/// What JavaScript says of a function as a value (`hir::Program::fn_shapes`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FnShape {
+    /// `f.name` where the qualified name doesn't say it: a function literal's, given or
+    /// inferred from where it stands. `None`: a declared function's, or an anonymous one's.
+    pub name: Option<String>,
+    /// `f.length`: the parameters before the first with a default or a rest parameter.
+    pub length: u32,
+    /// A closure sema made around this function, to fit a function type: it reads as that
+    /// function does.
+    pub wraps: Option<DefId>,
+}
 
 /// The function a closure sema made around another function value to fit a function type
 /// stands for (`Program::fn_wrappers`): the wrapper is that function in JavaScript, so the

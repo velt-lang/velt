@@ -395,9 +395,9 @@ impl FnCx<'_, '_> {
     pub(super) fn assertion_hint(&mut self, e: &ast::Expr, target: TyId) -> TyId {
         match e.kind {
             ast::ExprKind::Array(..) | ast::ExprKind::NumArray(..) | ast::ExprKind::Object(..) => {
-                self.cx.erase_unique(target)
+                self.cx.erase_unique_literal(target)
             }
-            _ => target,
+            _ => self.with_arm_nothings(e, target),
         }
     }
 

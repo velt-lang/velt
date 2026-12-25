@@ -1,0 +1,44 @@
+// An `any` converted to a union's member, or to an object type inside an interface's field, keeps
+// the keys that type lacks, as Node's object does (#5360).
+interface Slots {
+  d?: number;
+}
+
+type Alias = { d?: number };
+
+const make = (): any => {
+  const s: any = Object.create(null);
+  s.d = 1;
+  s.head = 2;
+  return s;
+};
+const show = (a: any): string => `${a.head} ${Object.keys(a).join()}`;
+const run = (f: any, x: any): any => f(x);
+
+console.log(run((s: Slots | string) => (typeof s === "string" ? s : show(s)), make()));
+console.log(run((s: Slots | string) => (typeof s === "string" ? s : show(s)), "text"));
+console.log(run((s: Slots | null) => show(s), make()));
+console.log(run((s: Alias | number[]) => show(s), make()));
+
+interface Outer {
+  one: Slots;
+  many: Slots[];
+  maybe?: Slots;
+  either: Slots | string;
+}
+
+type OuterAlias = { one: Slots };
+
+const source: any = { one: make(), many: [make()], maybe: make(), either: make(), extra: 3 };
+const outer: Outer = source;
+const alias: OuterAlias = source;
+console.log(
+  show(outer.one),
+  "|",
+  show(outer.many[0]),
+  "|",
+  show(outer.maybe),
+  "|",
+  show(outer.either),
+);
+console.log(show(alias.one), "|", (outer as any).extra, (alias as any).extra);

@@ -16,10 +16,11 @@
 //! test, and its test's result is read by the branch only.
 
 use velt_vir::vir::{
-    BinOp, BlockId, Const, Function, Local, Operand, Place, Rvalue, Stmt, Terminator,
+    BinOp, BlockId, Const, Function, Local, Operand, Place, Rvalue, SrcLoc, Stmt, Terminator,
 };
 
 use crate::locals::Usage;
+use crate::srclocs::push_stmt;
 use crate::visit::{derefs, successors};
 
 /// The most statements a joining block may have in front of its test (each case gets a copy).
@@ -65,9 +66,18 @@ pub(crate) fn run(func: &mut Function) -> bool {
             if !func.blocks[c].stmts.iter().all(kept) {
                 continue;
             }
-            let block = &mut func.blocks[c];
-            block.stmts.extend(copied);
-            block.term = Terminator::Goto(target);
+            // Each copy keeps the location of the statement it copies (`func.locs`, vir.rs
+            // invariant 8: one per statement, then the terminator's).
+            let at: Vec<Option<SrcLoc>> = match func.locs.get(join.0 as usize) {
+                Some(locs) => (0..copied.len())
+                    .map(|i| locs.get(i).copied().flatten())
+                    .collect(),
+                None => vec![],
+            };
+            for (i, st) in copied.into_iter().enumerate() {
+                push_stmt(func, c, st, at.get(i).copied().flatten());
+            }
+            func.blocks[c].term = Terminator::Goto(target);
             changed = true;
         }
     }

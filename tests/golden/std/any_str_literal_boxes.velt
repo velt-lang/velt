@@ -1,0 +1,55 @@
+// check: no leaks
+// String literals of the program held as `any` (#379 records part 2a): one box per distinct
+// literal, shared by every use, in records, arrays, closures and other tasks, compared, narrowed,
+// copied by a spread and dropped many times; and the same text built at run time beside them.
+import { channel } from "velt/sync";
+
+function describe(v: any): string {
+  if (typeof v == "string") {
+    return "s:" + (v as string) + ":" + (v as string).length;
+  }
+  return "other:" + typeof v;
+}
+
+async function main() {
+  const kept: any[] = [];
+  let same = 0;
+  for (let i = 0; i < 200; i++) {
+    const props: Record<string, any> = { id: i, cls: "row", title: "t", tag: i % 2 == 0 ? "even" : "odd" };
+    if (props.cls === "row") {
+      same++;
+    }
+    if (i % 50 == 0) {
+      kept.push(props.cls);
+      kept.push(props.tag);
+    }
+  }
+  console.log(same, kept.length, kept.join(","));
+  const built: any = ["r", "o", "w"].join("");
+  const lit: any = "row";
+  console.log(lit === built, built === "row", describe(lit), describe(built), typeof lit);
+  const arr: any[] = ["a", "b", "a", "row", ""];
+  console.log(arr.map((x) => describe(x)).join(" "));
+  const f = (): any => "from a closure";
+  console.log(f(), f() === f());
+  const src: Record<string, any> = { k: "row", n: 1, e: "" };
+  const copy: Record<string, any> = { ...src };
+  console.log(JSON.stringify(copy), JSON.stringify({ a: "x", b: ["row", "x"] } as Record<string, any>));
+  const ch = channel<any>();
+  const t = spawn(
+    (async () => {
+      const got: string[] = [];
+      for (let j = 0; j < 3; j++) {
+        const v = await ch.receive();
+        got.push(describe(v));
+      }
+      return got.join(" ");
+    })(),
+  );
+  await ch.send("row");
+  await ch.send("x");
+  await ch.send("row");
+  console.log(await t);
+}
+
+main();

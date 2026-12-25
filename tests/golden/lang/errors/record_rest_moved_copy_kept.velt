@@ -1,8 +1,7 @@
-// The rest of a record pattern copied where a record of wider values is expected stays an error
-// when something can still see the original: the rest is also kept elsewhere, it is declared
-// outside the loop that copies it (one record, copied each turn), a closure captures it, or the
-// program deletes a key from it after the call (the callee may keep the copy, which would miss
-// the delete: Node prints `size,flag undefined` for `deletedAfter`). The accepted form is
+// The rest of a record pattern given to a function that writes a boolean to it, which the rest has
+// no room for, is an error when something can still see the rest: it is also kept elsewhere, it
+// is declared outside the loop that gives it, a closure captures it, or the program deletes a key
+// from it after the call. Where nothing can, the function gets a copy of the wider type:
 // lang/record_rest_moved_copy.velt.
 
 interface Style {

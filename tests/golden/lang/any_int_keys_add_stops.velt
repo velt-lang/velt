@@ -1,0 +1,5 @@
+// `add` through `any` of a number past the end of a `Set`'s `u8` stops instead of storing `44`
+// (#5563; JavaScript keeps `300`).
+const s: any = new Set<u8>();
+s.add(300);
+console.log(s.size);

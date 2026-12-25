@@ -1,0 +1,40 @@
+[ 'red', 'green' ] [ 'Red', 'Green' ]
+red,green
+green undefined true [ 'red' ]
+red green
+[ '0', '5', '6', 'A', 'B', 'C' ] [ 'A', 'B', 'C', 0, 5, 6 ] 6 { '0': 'A', '5': 'B', '6': 'C', A: 0, B: 5, C: 6 }
+0
+5
+6
+A
+B
+C
+B 6 true
+[ 0, 5, 6 ]
+A B C
+3 7 RW Exec 12 {
+  '0': 'None',
+  '1': 'Read',
+  '2': 'Write',
+  '3': 'RW',
+  '4': 'Exec',
+  '7': 'All',
+  None: 0,
+  Read: 1,
+  Write: 2,
+  Exec: 4,
+  RW: 3,
+  All: 7
+}
+8 1
+green red undefined [ 'red', 'green', 0, 7 ] 0
+[ 4, 'Y', 'X', 'pq,r', 'pq' ] [ 4, undefined, 'X', 'pq,r', 'pq' ]
+[ [ '9', 'Z' ], 'Z' ]
+[
+  [ '4', 'C' ],
+  [ '8', 'A' ],
+  [ '15', 'B' ],
+  [ 'A', 8 ],
+  [ 'B', 15 ],
+  [ 'C', 4 ]
+]

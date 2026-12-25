@@ -38,8 +38,8 @@ pub(crate) fn check(
         return;
     }
     // The program's closures, with what they capture: a function value crossing may be one.
-    let closures: Vec<(DefId, Vec<Captured>)> = (0..cx.defs.len())
-        .map(|i| DefId(i as u32))
+    let closures: Vec<(DefId, Vec<Captured>)> = (cx.unit_base..cx.defs.len() as u32)
+        .map(DefId)
         .filter(|&d| {
             cx.try_fn(d).is_some_and(|f| {
                 f.kind == crate::defs::FnKind::Closure && !cx.scopes[f.module].is_std

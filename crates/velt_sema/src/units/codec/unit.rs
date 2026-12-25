@@ -21,7 +21,7 @@ use crate::SourceModule;
 
 /// The version of the encoding: the first bytes of every encoded unit, before the checksum of
 /// the rest ([`checksum`]).
-pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\x22";
+pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\x61";
 
 /// The fields of `Ctx` a unit saves (`save`), in order, then those it does not: `skip` (the
 /// caller's, what every check installs again), `memo` (built again on demand: one built over a
@@ -42,6 +42,8 @@ macro_rules! unit_fields {
         pub(crate) fn clear_memos(cx: &mut Ctx) {
             $(cx.$m = Default::default();)*
             cx.iface_writes.forget_names();
+            // The keys `defineProperty` hides: the program's brands are not std's.
+            cx.objects.hidden = None;
         }
 
         /// Encode the saved fields of `cx`, with the bytes each took.
@@ -87,10 +89,10 @@ unit_fields! {
         fn_shapes, ty, defs, info, std_stubs, def_spans, scopes, prelude, prelude_type_keys, unit_sums,
         aliases, extensions, impls, iface_writes, part_ifaces, synth_ifaces, generic_fns,
         generic_called, union_views, any, ext_impls, ext_by_iface, anon, readonly_twins,
-        array_twins,
+        array_twins, any_fields, any_generic_entries,
         any_unknown_views, literal_this_ifaces, objects, brands, brand_keys, generic_brands, unique_symbols,
         record_views, field_only, field_only_of, primitive_guards, writes_undefined,
-        nothing_slots, shaped, laid_out, counted_objects, disposed_explicitly, changes_held, weak_crossed,
+        nothing_slots, shaped, laid_out, counted_objects, disposed_explicitly, changes_held, closure_changes, weak_crossed,
         lock_free_callbacks,
         module_scripts, state_refused, lazy, unions, recursive_unions, generic_recursive,
         recursive_union_insts, alias_names, generic_overrides, getter_only_setters,
@@ -108,52 +110,81 @@ unit_fields! {
         var_union_matches,
     ],
     // Saved in part (`special`).
-    special: [sigq, type_level],
+    special: [sigq, type_level, gen],
     skip: [
+        // The program's own functions.
+        literal_unions, tag_tests, catches_as_written,
         // The caller's (`decode_unit`), or set again by every check that uses the unit.
-        modules, root, gen, units, wasm32, import_targets, unit_imports, loads,
-        loads_added, unit_base, both_std_end, program_walk, copies_checked, unit_glue, units_stage,
-        stack_base, stack_budget, held_borrows, ide, body_records, source_facts, std_missed,
-        never_call_memo,
+        modules, root, units, wasm32, import_targets, unit_imports, loads, std_known,
+        make_std_known,
+        // Of the program's classes: a std field without a stated type has it written.
+        field_inference,
+        loads_added, unit_base, both_std_end, program_walk, copies_checked, members_asked, takes_never, unit_glue, units_stage,
+        stack_base, stack_budget, held_borrows, ide, any_called_methods, dynamic_orders, body_records, source_facts, std_missed,
+        // std has none.
+        protected_names,
+        never_call_memo, open_unions,
         missing_hooks,
-        kept_demand,
+        // The syntax of defaults, which a unit's functions don't keep.
+        generic_defaults, defaults_open, adding,
+        kept_demand, write_refusals,
+        // Made after the bodies of every check of a program (`any_defaults::arrows`).
+        arrow_defaults,
         // What the source rewrites found, installed again by every check.
-        promoted_consts, asserted_rmw, global_props, generic_arrow_fns, generic_arrow_all,
+        promoted_consts, asserted_rmw, read_bases, wider_bases, global_props, generic_arrow_fns, generic_arrow_all,
         unsafe_arrow_fns, c_async_fns, alias_blocked, kept_nested, closure_groups, group_names,
-        has_overloads, gen_throw, overloaded_methods, ns_private, global_namespaces, recovered,
+        has_overloads, gen_throw, void_members_kept, in_keys, overloaded_methods, ns_private, global_namespaces, recovered,
         // Set again by the app's collection (`collect::collect_app`).
         shapes_done, bodies_ok, collected_defs,
         // std's own: read or taken only by std's bodies' check and std's passes after the
         // bodies, never by a later unit's (whose passes look at their unit's functions,
         // `Ctx::unit_fns`). A unit is saved once std is a check of its own, after those passes.
         thread_local_uses, throw_checks, loop_roots, closure_defs, rec,
+        // No class of std fills an interface's field with a method.
+        method_filled,
+        // The marks and calls of the unit being checked: std has none.
+        gpu,
         // Read only by the check of the constructor that made the closure, in the same unit.
         this_free_closures,
+        // Read only by the check of the bodies of the same unit's generators.
+        slot_errors,
         // Found again over every function by each check's `ownership::exclusive` pass.
-        runs_code, hooked_classes,
+        runs_code, reaches_writes, hooked_classes,
+        // Addresses of this process's syntax; a later unit's `decorators::check` starts after a
+        // decoded unit's definitions, never at them.
+        decorated_checked,
     ],
     memo: [
-        marked_aliases, ext_lookup, impl_index, ext_memo, ext_exists_memo, ext_memo_impls,
-        canon_memo, canon_errors, error_member_memo, error_outside_memo, canon_keys, primitive_statics, classes_below, groups,
-        shared_memo, pure_fns, subclasses, native_libraries, value_of_classes,
-        decorator_scopes, export_memo, crossing_seen, units_walked, units_walked_defs, erase_twins,
-        prelude_classes, adt_defs, ordered_classes, key_order_seen,
+        throwing_to_json, marked_aliases, wrapped_params, ext_lookup, impl_index, ext_memo, ext_exists_memo, ext_memo_impls,
+        canon_memo, canon_errors, error_member_memo, error_outside_memo, canon_keys, canon_parts, primitive_statics, classes_below, groups,
+        shared_memo, pure_fns, subclasses, native_libraries, element_movers, cause_given, any_reasons, value_of_classes, to_primitive_classes,
+        decorator_scopes, export_memo, crossing_seen, units_walked, units_walked_defs, erase_twins, without_readonly,
+        prelude_classes, adt_defs, ordered_classes, key_order_seen, erasure,
+        written_literals,
+        // The program's constants are not known while std is checked.
+        symbol_members, list_view_holders,
     ],
     empty: [
         // State within one pass or one body's check, empty when a unit is finished.
         bad_key_sites, closure_constraints, adapter_uses, in_blanket, impl_scope,
-        narrowed_fields, query_locals, checking_unused_aliases, shaping,
+        narrowed_fields, narrowed_methods, query_locals, checking_unused_aliases, shaping,
         assigned_objects, unset_fields, ctor_this_calls, replaced_unions, module_slots, global_cycles,
-        fn_value_depth,
+        fn_value_depth, any_generator_casts, types_shown, cast_range,
         typing_globals, display_params, dropped_closures, frozen_elems,
-        literal_hosts, literal_display,
+        literal_hosts, method_getters, literal_display,
         iface_generators, copy_diags, copy_uses, unwraps, reported_captures, reported_mutations,
-        in_shared, crossing_callbacks, matching_context, checking, ret_checks, overridden,
-        moved_consts, borrow_pass_errors, fresh_checks, fn_hiding, param_field_writes,
+        unless_converts, converted_results, converted_params,
+        in_shared, texts_written, crossing_callbacks, value_installs, matching_context, match_walk,
+        checking, ret_checks, overridden,
+        moved_consts, borrow_pass_errors, body_errors, throws_errors, fresh_checks, fn_hiding, param_field_writes,
+        any_calls_off_at, own_catches, catch_spans, any_off_catches, any_off_fns, any_kept_fns,
+        any_endings, held_errors,
         param_proxy_targets, deferred_ts_returns, rechecks, literal_types,
-        literal_found, late_consts, group_defs, readonly_widening,
+        literal_found, number_joins, any_uses, any_uses_found, late_returns, key_bodies, late_consts, group_defs, readonly_widening,
+        recursive,
         // The app's alone: empty in std's unit.
-        jsx_providers, jsx_refusals, poisoned, added_defs, union_written, decl_spelling,
+        jsx_providers, jsx_refusals, once_diags, poisoned, added_defs, union_written, decl_spelling,
+        shared_shapes,
     ],
 }
 
@@ -200,6 +231,23 @@ mod fresh {
         }
     }
 
+    impl Fresh for crate::throws::recursive_types::Recursive {
+        fn shape(&self) -> String {
+            format!("{} {}", self.same.len(), self.wrapping.len())
+        }
+    }
+    impl Fresh for crate::infer::MatchWalk {
+        fn shape(&self) -> String {
+            self.known.shape()
+        }
+    }
+
+    impl<T: Copy + Fresh> Fresh for std::cell::Cell<T> {
+        fn shape(&self) -> String {
+            self.get().shape()
+        }
+    }
+
     impl<T: Fresh> Fresh for std::cell::RefCell<T> {
         fn shape(&self) -> String {
             self.borrow().shape()
@@ -227,7 +275,7 @@ mod special {
     }
 
     /// The deferred signatures are filled and the flags reset once collection is done: only
-    /// the read-only parameters stay.
+    /// the read-only parameters and those with a default stay.
     impl Part for SigQueries<'_> {
         fn enc_part(&self, w: &mut Writer) {
             let SigQueries {
@@ -236,15 +284,30 @@ mod special {
                 deferred_sigs: _,
                 filling_sigs: _,
                 readonly_params,
+                defaulted_params,
                 erase_generics: _,
                 in_field: _,
                 field_erased: _,
                 param_props: _,
             } = self;
             readonly_params.enc(w);
+            defaulted_params.enc(w);
         }
         fn dec_part(&mut self, r: &mut Reader) {
             self.readonly_params = Codec::dec(r);
+            self.defaulted_params = Codec::dec(r);
+        }
+    }
+
+    /// Where each top-level alias of std is declared: the app's check keeps a type's alias of
+    /// std for messages only where the program loads that module (`units::own_names`), and
+    /// generated code names the type by it. The rest is the caller's or the generation's own.
+    impl Part for crate::generated::Gen<'_> {
+        fn enc_part(&self, w: &mut Writer) {
+            self.binding.alias_homes.enc(w);
+        }
+        fn dec_part(&mut self, r: &mut Reader) {
+            self.binding.alias_homes = Codec::dec(r);
         }
     }
 
@@ -256,6 +319,8 @@ mod special {
             let type_level::State {
                 alias_site: _,
                 ptr_site: _,
+                open_union: _,
+                keeps_enums: _,
                 ptr_refused,
                 ptr_refusals,
                 ptr_refused_types,
@@ -266,6 +331,7 @@ mod special {
                 deferring: _,
                 stuck: _,
                 callable_params: _,
+                mentioned: _,
                 op_sites,
                 failed_sites,
                 op_modules,
@@ -277,6 +343,7 @@ mod special {
                 inline,
                 alias_canon,
                 alias_shapes,
+                expanded: _,
             } = self;
             op_sites.enc(w);
             failed_sites.enc(w);
@@ -471,14 +538,24 @@ impl Codec for Types {
             // The inverse of `readonly_elems`: built again when decoding.
             readonly_arrays: _,
             readonly_elems,
+            array_rests,
+            // From `array_rests` and `readonly_elems`: built again when decoding.
+            array_rest_ids: _,
             // The inverse of `void_plains`: built again when decoding.
             void_unions: _,
             void_plains,
+            // The inverse of `any_fallbacks`: built again when decoding.
+            any_twins: _,
+            // Only the program's code makes one, never std's.
+            overload_anys: _,
+            any_fallbacks,
         } = self;
         // Before the table: a read-only array is a twin of `T[]` (`TyTable::twin`), and a
         // `T | void` one of `T | undefined`, which interning its kind again would not give back.
         readonly_elems.enc(w);
+        array_rests.enc(w);
         void_plains.enc(w);
+        any_fallbacks.enc(w);
         w.uint(table.len() as u64);
         for i in 0..table.len() as u32 {
             table.kind(TyId(i)).enc(w);
@@ -492,9 +569,18 @@ impl Codec for Types {
 
     fn dec(r: &mut Reader) -> Self {
         let readonly_elems: rustc_hash::FxHashMap<TyId, TyId> = Codec::dec(r);
-        let readonly_arrays = readonly_elems.iter().map(|(&a, &e)| (e, a)).collect();
+        let array_rests: rustc_hash::FxHashMap<TyId, crate::array_rest::ArrayRest> = Codec::dec(r);
+        let readonly_arrays = (readonly_elems.iter())
+            .filter(|(a, _)| !array_rests.contains_key(a))
+            .map(|(&a, &e)| (e, a))
+            .collect();
+        let array_rest_ids = (array_rests.iter())
+            .filter_map(|(t, parts)| Some(((*readonly_elems.get(t)?, parts.clone()), *t)))
+            .collect();
         let void_plains: rustc_hash::FxHashMap<TyId, TyId> = Codec::dec(r);
         let void_unions = void_plains.iter().map(|(&v, &p)| (p, v)).collect();
+        let any_fallbacks: rustc_hash::FxHashMap<TyId, (TyId, TyId)> = Codec::dec(r);
+        let any_twins = any_fallbacks.iter().map(|(&t, &(_, f))| (f, t)).collect();
         let n = r.len();
         let mut table = TyTable::new();
         for i in 0..n as u32 {
@@ -502,7 +588,9 @@ impl Codec for Types {
             if r.failed {
                 break;
             }
-            let twin = readonly_elems.contains_key(&TyId(i)) || void_plains.contains_key(&TyId(i));
+            let twin = readonly_elems.contains_key(&TyId(i))
+                || void_plains.contains_key(&TyId(i))
+                || any_fallbacks.contains_key(&TyId(i));
             let id = match twin {
                 true => table.twin(k),
                 false => table.intern(k),
@@ -533,8 +621,13 @@ impl Codec for Types {
             inferred_fns: Codec::dec(r),
             readonly_arrays,
             readonly_elems,
+            array_rests,
+            array_rest_ids,
             void_unions,
             void_plains,
+            any_twins,
+            any_fallbacks,
+            overload_anys: Default::default(),
         }
     }
 }

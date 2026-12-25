@@ -1,0 +1,47 @@
+// Generic object types whose fields are also written out, one a field of the other (#5635): a
+// value of one form is a value of the other, the same object.
+interface B<T> {
+  v: T;
+  k: T;
+}
+
+interface D<T> {
+  v: T;
+  f0: B<T> | null;
+}
+
+const y: B<number> = { v: 1, k: 2 };
+const u: { v: number; k: number } = y;
+const x: D<number> = { v: 1, f0: y };
+const w: { v: number; f0: B<number> | null } = x;
+console.log(x === w, u === y);
+w.f0!.k = 7;
+console.log(y.k, x.f0!.k, JSON.stringify(w));
+
+// An array as the field.
+interface C<T> {
+  k: T;
+}
+
+interface E<T> {
+  f0: C<T>[];
+}
+
+const one: { k: number } = { k: 1 };
+const from: E<number> = { f0: [] };
+const to: { f0: C<number>[] } = from;
+to.f0.push(one);
+console.log(from.f0.length, from === to, from.f0[0] === one);
+
+// Three deep, in a union and a map.
+type Pair<T> = { a: T; b: T };
+interface Deep<T> {
+  m: Map<string, Pair<T>>;
+  u: Pair<T> | string;
+  e: E<T>;
+}
+const pair: { a: string; b: string } = { a: "x", b: "y" };
+const deep: Deep<string> = { m: new Map([["p", pair]]), u: pair, e: { f0: [{ k: "k" }] } };
+const same: { m: Map<string, Pair<string>>; u: Pair<string> | string; e: E<string> } = deep;
+same.m.get("p")!.a = "z";
+console.log(same === deep, pair.a, typeof same.u === "string" ? "text" : same.u.a, same.e.f0[0]!.k);

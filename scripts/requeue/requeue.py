@@ -11,7 +11,7 @@ usage:
                                                that stays out (nothing when no job failed)
 
 The decision is `requeue` only when every job that failed or was cancelled, other than the jobs
-that only summarize others (`ci`, `golden (<os>) / goldens`), carries one of the annotations
+that only summarize others (`ci`, `golden (<os>) / goldens`, `tests (<os>) / tests`), carries one of the annotations
 GitHub writes when it, not the job, failed (INFRASTRUCTURE below) and ran no step that failed.
 Anything else (a failed step, the fail-fast annotation, a time limit, a cancellation by a person
 or by the fail-fast action) keeps the pull request out of the queue: a real failure is never
@@ -51,7 +51,7 @@ INFRASTRUCTURE = {
 }
 
 # Jobs that only report on others: they fail because another job did.
-SUMMARY = re.compile(r"^(ci|golden \(.*\) / goldens)$")
+SUMMARY = re.compile(r"^(ci|golden \(.*\) / goldens|tests \(.*\) / tests)$")
 
 FAILED = {"failure", "cancelled", "timed_out", "startup_failure"}
 

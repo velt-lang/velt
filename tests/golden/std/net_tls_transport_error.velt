@@ -1,0 +1,52 @@
+// A program's own transport under TLS that throws an error of its own type: the handshake fails
+// with an `IoError` naming it, whether writing or reading fails, and an `IoError` of the
+// transport comes through as it is (#5249).
+import { ByteStream, startTls } from "velt/net";
+import { IoError } from "velt/io";
+
+class Broken extends Error {}
+
+class Failing implements ByteStream {
+  onWrite: bool;
+  io: bool;
+
+  constructor(onWrite: bool, io: bool) {
+    this.onWrite = onWrite;
+    this.io = io;
+  }
+
+  fail(what: string): void {
+    if (this.io) {
+      throw new IoError("ECONNRESET", `${what}: reset`);
+    }
+    throw new Broken(`${what} broke`);
+  }
+
+  async readInto(buf: Uint8Array): Promise<number | null> {
+    this.fail(`read of ${buf.length > 0}`);
+    return null;
+  }
+
+  async writeBytes(data: u8[] | Uint8Array, start: number, end?: number): Promise<void> {
+    if (this.onWrite) {
+      this.fail(`write from ${start}`);
+    }
+  }
+
+  async halfClose(): Promise<void> {}
+
+  close(): void {
+    console.log("closed");
+  }
+}
+
+for (const onWrite of [true, false]) {
+  for (const io of [true, false]) {
+    try {
+      await startTls(new Failing(onWrite, io), { serverName: "example.com" });
+      console.log("connected");
+    } catch (e) {
+      console.log(e instanceof IoError, e instanceof IoError ? e.code : "", e.message);
+    }
+  }
+}

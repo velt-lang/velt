@@ -137,15 +137,11 @@ export function enqueueNext(task: usize, w: usize): u64 {
  * Queues the reaction of waker `w` (a reference the queue takes), the awaiter of a promise that
  * finished on task `task`, as a credit entry (the waiter's step). Finished in a credited entry
  * without a step of its own (a promise `resolve` settled, which Node settled when `resolve` queued
- * that entry), the awaiter takes the entry's place (`enqueueNext`).
+ * that entry), the awaiter takes the entry's place (`enqueueNext`). Returns the entry's ticket.
  */
 @noInline
-export function enqueueReaction(task: usize, w: usize): void {
-  if (takeCredit(task)) {
-    enqueueNext(task, w);
-  } else {
-    enqueue(task, w, true);
-  }
+export function enqueueReaction(task: usize, w: usize): u64 {
+  return takeCredit(task) ? enqueueNext(task, w) : enqueue(task, w, true);
 }
 
 /** The ticket of the entry task `task` popped last (0: none yet). */
@@ -284,6 +280,68 @@ export function takeCredit(task: usize): bool {
     return true;
   }
   return false;
+}
+
+/**
+ * An input of a `Promise.all` compiled in place settled in this poll with `cx`, others being
+ * pending: the place in the queue of the reaction Node queues for it now, a ticket no entry has;
+ * or `place` as it was when the entry running is that reaction (a credit).
+ */
+export function reactionPlace(cx: usize, place: u64): u64 {
+  const e = t.exec();
+  const k = e === 0 ? 0 : wk.taskOf(m.ld(cx + 8));
+  if (k === 0 || t.has(k, t.CREDIT)) {
+    return place;
+  }
+  const ticket = m.ld(e + t.E_TICKET) + 1;
+  m.st(e + t.E_TICKET, ticket);
+  return ticket as u64;
+}
+
+/**
+ * All inputs of that `Promise.all` settled, the last in an entry that is its reaction (a credit):
+ * is the reaction at `place` (`reactionPlace`) still to come? Then it is the last one: `cx`'s waker
+ * is queued there, and the credit is gone.
+ */
+export function reactionAt(cx: usize, place: u64): bool {
+  const w = m.ld(cx + 8);
+  const k = place === 0 || t.exec() === 0 ? 0 : wk.taskOf(w);
+  if (k === 0 || !t.has(k, t.CREDIT) || lastPopped(k) >= (place as usize)) {
+    return false;
+  }
+  t.flags(k, 0, t.CREDIT);
+  insert(k, m.wakerClone(w), place as usize);
+  return true;
+}
+
+/** Queues waker `w` (a reference the queue takes) on `task` before the entries after `ticket`. */
+@noInline
+function insert(task: usize, w: usize, ticket: usize): void {
+  const q = queue(task);
+  const len = m.ld(q + Q_LEN);
+  if (len === m.ld(q + Q_CAP)) {
+    grow(q);
+  }
+  const buf = m.ld(q + Q_BUF);
+  const head = m.ld(q + Q_HEAD);
+  const mask = m.ld(q + Q_CAP) - 1;
+  let i = len;
+  while (i > 0) {
+    const from = buf + 16 * ((head + i - 1) & mask);
+    const raw = m.ld(from + 8);
+    if ((raw & ~(CREDIT as usize)) < ticket) {
+      break;
+    }
+    const to = buf + 16 * ((head + i) & mask);
+    m.st(to, m.ld(from));
+    m.st(to + 8, raw);
+    i--;
+  }
+  const at = buf + 16 * ((head + i) & mask);
+  m.st(at, w);
+  m.st(at + 8, ticket);
+  m.st(q + Q_LEN, len + 1);
+  m.st32(task + t.T_WORD, m.ld32(task + t.T_WORD) + 1);
 }
 
 /** `velt_sched_microtask`'s heap future: it completes at its turn in the task's queue. */

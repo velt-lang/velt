@@ -1,0 +1,3 @@
+isolate_handler_changes_captured_object.velt:8:5: error: this closure changes captured `seen`, but each worker runs its own copy of it
+isolate_handler_changes_captured_object.velt:7:16: but it is installed on the workers here, and each worker runs its own copy
+  = note: a change one worker makes would not be seen on the others: share it in a `Mutex`: `const seen = shared(new Mutex(...))`, changed with `seen.with(...)`

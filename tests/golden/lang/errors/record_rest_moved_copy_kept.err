@@ -1,10 +1,11 @@
-record_rest_moved_copy_kept.velt:23:25: error: a `Record<string, string | undefined>` converts to `Record<string, boolean | string | undefined>` by copying its entries, and this program writes to a record of one of the two types, which the other would not see
-record_rest_moved_copy_kept.velt:14:3: written here
-record_rest_moved_copy_kept.velt:30:27: error: a `Record<string, string | undefined>` converts to `Record<string, boolean | string | undefined>` by copying its entries, and this program writes to a record of one of the two types, which the other would not see
-record_rest_moved_copy_kept.velt:14:3: written here
-record_rest_moved_copy_kept.velt:38:30: error: a `Record<string, string | undefined>` converts to `Record<string, boolean | string | undefined>` by copying its entries, and this program writes to a record of one of the two types, which the other would not see
-record_rest_moved_copy_kept.velt:14:3: written here
-record_rest_moved_copy_kept.velt:52:20: error: a `Record<string, string | undefined>` converts to `Record<string, boolean | string | undefined>` by copying its entries, and this program writes to a record of one of the two types, which the other would not see
-record_rest_moved_copy_kept.velt:14:3: written here
-record_rest_moved_copy_kept.velt:61:17: error: a `Record<string, string | undefined>` converts to `Record<string, boolean | string | undefined>` by copying its entries, and this program writes to a record of one of the two types, which the other would not see
-record_rest_moved_copy_kept.velt:14:3: written here
+record_rest_moved_copy_kept.velt:22:25: error: the function this `Record<string, string | undefined>` is given to writes a `boolean` to it, which a `Record<string, string | undefined>` cannot hold
+record_rest_moved_copy_kept.velt:13:3: written here
+record_rest_moved_copy_kept.velt:29:27: error: the function this `Record<string, string | undefined>` is given to writes a `boolean` to it, which a `Record<string, string | undefined>` cannot hold
+record_rest_moved_copy_kept.velt:13:3: written here
+record_rest_moved_copy_kept.velt:37:30: error: the function this `Record<string, string | undefined>` is given to writes a `boolean` to it, which a `Record<string, string | undefined>` cannot hold
+record_rest_moved_copy_kept.velt:13:3: written here
+record_rest_moved_copy_kept.velt:51:20: error: the function this `Record<string, string | undefined>` is given to writes a `boolean` to it, which a `Record<string, string | undefined>` cannot hold
+record_rest_moved_copy_kept.velt:44:3: written here
+record_rest_moved_copy_kept.velt:60:17: error: the function this `Record<string, string | undefined>` is given to writes a `boolean` to it, which a `Record<string, string | undefined>` cannot hold
+record_rest_moved_copy_kept.velt:44:3: written here
+= note: TypeScript allows this and the record then holds a value its own type does not have; pass a copy, `{ ...x }`, or declare the record as

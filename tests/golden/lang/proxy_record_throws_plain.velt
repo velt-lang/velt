@@ -1,0 +1,156 @@
+// A record operation in a program whose proxy traps throw, on a plain record and on a proxy through
+// the same function: what the proxy's way makes is not dropped on the plain record's (#5424).
+type R = Record<string, any>;
+
+interface Row {
+  id: string;
+  n: number;
+}
+
+const target: R = {
+  a: 1,
+  s: "one text " + 1,
+  list: ["l" + 1, "l" + 2],
+  o: { deep: "d" + 1 },
+  nil: null,
+};
+const p: R = new Proxy(target, {
+  get(t: any, k: any): any {
+    if (k === "bad") {
+      throw new Error("no get");
+    }
+    return Reflect.get(t, k);
+  },
+  set(t: any, k: any, v: any): boolean {
+    if (k === "bad") {
+      throw new Error("no set");
+    }
+    return Reflect.set(t, k, v);
+  },
+  has(t: any, k: any): boolean {
+    if (k === "bad") {
+      throw new Error("no has");
+    }
+    return Reflect.has(t, k);
+  },
+  deleteProperty(t: any, k: any): boolean {
+    if (k === "bad") {
+      throw new Error("no delete");
+    }
+    return Reflect.deleteProperty(t, k);
+  },
+});
+const plain: R = { a: 2, s: "plain text " + 2, list: ["p" + 1], o: { deep: "e" + 2 }, nil: null };
+
+function read(r: R, k: string): string {
+  try {
+    return String(r[k]);
+  } catch (e) {
+    return "caught " + (e as Error).message;
+  }
+}
+
+function held(r: R, k: string): any {
+  let v: any = "none";
+  try {
+    v = r[k];
+  } catch (e) {
+    v = "caught " + (e as Error).message;
+  }
+  return v;
+}
+
+function write(r: R, k: string, v: any): string {
+  try {
+    r[k] = v;
+    return "wrote " + k;
+  } catch (e) {
+    return "caught " + (e as Error).message;
+  }
+}
+
+function has(r: R, k: string): string {
+  try {
+    return k in r ? "has " + k : "no " + k;
+  } catch (e) {
+    return "caught " + (e as Error).message;
+  }
+}
+
+function remove(r: R, k: string): string {
+  try {
+    delete r[k];
+    return "deleted " + k;
+  } catch (e) {
+    return "caught " + (e as Error).message;
+  }
+}
+
+function nested(r: R, ks: string[]): string {
+  const one = (k: string): string => {
+    const again = (): string => read(r, k) + "/" + String(held(r, k) === undefined);
+    return again();
+  };
+  try {
+    return ks.map(one).join() + ":" + String(r[ks[0]]);
+  } catch (e) {
+    return "outer " + (e as Error).message;
+  }
+}
+
+async function later(r: R, k: string): Promise<string> {
+  try {
+    const v = r[k];
+    await null;
+    return String(v) + String(r[k]);
+  } catch (e) {
+    return "caught " + (e as Error).message;
+  }
+}
+
+for (const r of [plain, p, plain]) {
+  for (const k of ["a", "s", "list", "o", "nil", "missing", "bad"]) {
+    console.log(k, read(r, k), held(r, k));
+  }
+  console.log(
+    write(r, "s", "new " + r.a),
+    write(r, "list", ["w" + 1, "w" + 2]),
+    write(r, "bad", { x: "o" + 1 }),
+  );
+  console.log(
+    write(r, "num", 7),
+    write(r, "nothing", null),
+    write(r, "obj", { x: "o" + 2 }),
+    read(r, "s"),
+    held(r, "obj"),
+  );
+  console.log(has(r, "s"), has(r, "missing"), has(r, "bad"));
+  console.log(remove(r, "s"), remove(r, "bad"), has(r, "s"));
+  console.log(nested(r, ["a", "list", "bad"]), nested(r, ["bad"]));
+}
+const rows: Record<string, Row> = { r1: { id: "row" + 1, n: 1 } };
+const texts: Record<string, string> = { t: "typed " + 1 };
+const lists: Record<string, string[]> = { l: ["in " + 1] };
+
+function typed(k: string): string {
+  try {
+    return rows[k].id + "," + texts["t"] + "," + lists["l"].join();
+  } catch (e) {
+    return "caught";
+  }
+}
+
+console.log(typed("r1"));
+console.log(
+  await later(plain, "o"),
+  await later(p, "a"),
+  await later(p, "bad"),
+  await later(plain, "list"),
+);
+let sum = 0;
+for (let i = 0; i < 200; i++) {
+  const r = i % 3 === 0 ? p : plain;
+  write(r, "k" + (i % 5), "value " + i);
+  sum += read(r, "k" + (i % 5)).length + read(r, i % 7 === 0 ? "bad" : "a").length;
+}
+console.log(sum);

@@ -30,7 +30,7 @@ use super::{cint, Cx, FnLower};
 use crate::vir::{BinOp, Operand, Place, Proj, Rvalue, Ty};
 
 /// The shape of a hierarchy's order record (module docs).
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(super) struct Record {
     /// The bits of each field (the count and every rank): enough for the hierarchy's most rank
     /// slots, at least 4.
@@ -87,11 +87,15 @@ impl Cx<'_> {
         let hir = self.hir;
         self.lay
             .ordered
-            .get_or_insert_with(|| class_order_slot_counts(hir))
+            .get_or_insert_with(|| class_order_slot_counts(hir.program()))
     }
 
     /// The order record of an object of class `d`, if it has one.
     pub(super) fn class_record(&mut self, d: DefId) -> Option<Record> {
+        crate::lower::record::answer("class_record", d, || self.find_class_record(d))
+    }
+
+    fn find_class_record(&mut self, d: DefId) -> Option<Record> {
         let slots = *self.ordered_classes().get(&d)?;
         let bits = (usize::BITS - slots.leading_zeros()).max(4);
         let per = 64 / bits;

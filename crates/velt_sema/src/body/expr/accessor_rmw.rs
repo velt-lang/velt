@@ -65,9 +65,19 @@ impl FnCx<'_, '_> {
         };
         let mut stmts = vec![];
         self.push_scope();
+        let part = self
+            .iface_field_of(obj.ty, &prop.name)
+            .is_some_and(|f| f.part);
         let recv = self.receiver_once(obj, object, later, &mut stmts);
-        let e = self.accessor_rmw_in(recv, prop, rmw, as_value, span, &mut stmts);
+        // A member of an intersection's part is narrowed as a field is (`crate::part_access`).
+        let mut present = !matches!(rmw, Rmw::Logical(..));
+        let narrowed = (part && present).then_some(object);
+        let to = (as_value, &mut present, narrowed);
+        let e = self.accessor_rmw_in(recv, prop, rmw, to, span, &mut stmts);
         self.pop_scope();
+        if part {
+            self.part_member_assigned(object, prop, present, None);
+        }
         e
     }
 
@@ -76,7 +86,7 @@ impl FnCx<'_, '_> {
         recv: hir::Expr,
         prop: &ast::Ident,
         rmw: Rmw,
-        as_value: bool,
+        (as_value, present, narrowed): (bool, &mut bool, Option<&ast::Expr>),
         span: Span,
         stmts: &mut Vec<hir::Stmt>,
     ) -> hir::Expr {
@@ -87,7 +97,10 @@ impl FnCx<'_, '_> {
                 let msg = super::asserted_rmw::ASSERT_MSG;
                 self.checked_present(read, msg, None, false, span)
             }
-            Ok(read) => read,
+            Ok(read) => match narrowed {
+                Some(object) => self.narrowed_field(object, prop, read, Want::Borrow, None),
+                None => read,
+            },
             Err(_) => return self.error_expr(span),
         };
         let old_ty = old_val.ty;
@@ -143,7 +156,9 @@ impl FnCx<'_, '_> {
                     old,
                     old_ty,
                 };
-                return self.logical_value(recv, prop, v, lv, span, stmts);
+                let e = self.logical_value(recv, prop, v, lv, span, stmts);
+                *present = op != ast::BinaryOp::And && self.cx.ty.opt_payload(e.ty).is_none();
+                return e;
             }
             Rmw::Logical(op, v) => (v.clone(), Some(self.decides(op, old_ref(), span))),
         };
@@ -152,6 +167,11 @@ impl FnCx<'_, '_> {
             Some(new) => new,
             None => self.expr(&value, Some(old_ty), Want::Move),
         };
+        if let Rmw::Logical(op, _) = rmw {
+            *present = op != ast::BinaryOp::And
+                && self.cx.ty.opt_payload(new_val.ty).is_none()
+                && self.cx.dynamic(new_val.ty).is_none();
+        }
         let new = self.bind_temp(NEW, new_val, &mut set);
         let call = self.setter_call(recv, prop, &new_ref, span);
         set.push(stmt(hir::StmtKind::Expr(call), span));
@@ -346,7 +366,7 @@ impl FnCx<'_, '_> {
 
     /// `v` converted to `ty`, except that for a nullable `ty` a value that is never null keeps
     /// its non-null type (TypeScript's type of the expression; the setter call wraps it).
-    fn value_for(&mut self, v: &ast::Expr, ty: hir::TyId) -> hir::Expr {
+    pub(super) fn value_for(&mut self, v: &ast::Expr, ty: hir::TyId) -> hir::Expr {
         let h = self.expr_coerce(v, ty, Want::Move);
         match h.kind {
             H::WrapSome(inner) => *inner,
@@ -383,7 +403,7 @@ impl FnCx<'_, '_> {
     /// Is `obj` a variable that no call can assign another object to: a module `const`, or a
     /// local of this function that no closure assigns? (A field, or a module `let`, may be
     /// assigned by the getter that runs before the setter.)
-    fn only_written_here(&self, obj: &hir::Expr) -> bool {
+    pub(super) fn only_written_here(&self, obj: &hir::Expr) -> bool {
         match obj.kind {
             H::Global(d) => self.cx.global(d).is_some_and(|g| !g.mutable),
             H::Local(l, _) => {
@@ -398,7 +418,7 @@ impl FnCx<'_, '_> {
 
     /// Is `obj` a `const` of this function? Nothing evaluated later can make it name another
     /// object, so it needs no temporary (one would count a reference per statement).
-    fn const_local(&self, obj: &hir::Expr) -> bool {
+    pub(super) fn const_local(&self, obj: &hir::Expr) -> bool {
         let H::Local(l, _) = obj.kind else {
             return false;
         };
@@ -453,6 +473,11 @@ impl FnCx<'_, '_> {
         let l = self.new_local(name, ty, false, span, LocalKind::Temp);
         let scope = self.f.scopes.last_mut().expect("ICE: no scope");
         scope.names.insert(name.to_string(), l);
+        // `(xs ??= v)[i] = x` with a `v` that is `any` (`nullish_assigned_read`): still tested
+        // where it is used.
+        if matches!(init.kind, H::Block(_)) {
+            self.note_trusted_local(l, None, Some(&init));
+        }
         let init = Some(init);
         stmts.push(stmt(hir::StmtKind::Let { local: l, init }, span));
         l

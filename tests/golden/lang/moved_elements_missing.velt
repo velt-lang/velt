@@ -1,0 +1,7 @@
+// An element that is needed as what a test left, after another was moved there: an error, as in JavaScript.
+const last: (string | null)[] = ["a", null];
+if (last[0] !== null) {
+  last.shift();
+  console.log(last[0]);
+  console.log(last[0].length);
+}

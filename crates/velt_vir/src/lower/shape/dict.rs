@@ -6,6 +6,7 @@
 
 use velt_sema::hir::TyId;
 
+use super::super::record::{self, Say};
 use super::super::{Cx, Work};
 use super::{Entry, PSEUDO_BASE};
 use crate::vir::{Const, FuncId, StaticData, StaticId};
@@ -16,6 +17,9 @@ pub(super) const HEADER: u32 = 24;
 impl Cx<'_> {
     /// The dictionary of shared instance `inst` for concrete `targs` (built once).
     pub(super) fn dict_for(&mut self, inst: FuncId, targs: Vec<TyId>) -> StaticId {
+        record::named("dictionary", || (inst, &targs).say());
+        // What it holds is the shared body's to say, which is the program's own (`start_shared`).
+        let _apart = record::apart();
         if let Some(&s) = self.shapes.dicts.get(&(inst, targs.clone())) {
             return s;
         }
@@ -85,6 +89,13 @@ impl Cx<'_> {
         i
     }
 
+    /// Every dictionary, with its shared instance and concrete types.
+    pub(in crate::lower) fn all_dicts(
+        &self,
+    ) -> impl Iterator<Item = (&(FuncId, Vec<TyId>), StaticId)> {
+        self.shapes.dicts.iter().map(|(k, s)| (k, *s))
+    }
+
     /// The functions the dictionaries of shared instance `f` hold, which its body calls
     /// through them; `None` when `f` is not a shared instance.
     pub(in crate::lower) fn shape_callees(&self, f: FuncId) -> Option<Vec<FuncId>> {
@@ -145,7 +156,7 @@ impl Cx<'_> {
                 **b = self.subst_work(b, map);
             }
             Work::Glue(_, t) => *t = self.replace_tys(*t, map),
-            other => match super::super::program::work_target(other) {
+            other => match super::super::work_defs::work_target(other) {
                 Some((_, a)) => {
                     let new: Vec<TyId> = a.clone();
                     *a = new.iter().map(|&t| self.replace_tys(t, map)).collect();

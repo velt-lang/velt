@@ -1,0 +1,37 @@
+// check: no leaks
+// A reference cycle held by the module's state until the program ends: dropping the state at the
+// normal end leaves the cycle unreachable, and the collection at exit frees it, so the leak check
+// balances (#3119). Expected output: Node's.
+class Ring {
+  next: Ring | null = null;
+  id: number;
+  constructor(id: number) {
+    this.id = id;
+  }
+}
+
+function ring(n: number): Ring {
+  const first = new Ring(0);
+  let last = first;
+  for (let i = 1; i < n; i++) {
+    const r = new Ring(i);
+    last.next = r;
+    last = r;
+  }
+  last.next = first;
+  return first;
+}
+
+let held: Ring = ring(5);
+
+function main() {
+  let at: Ring | null = held;
+  const ids: number[] = [];
+  for (let i = 0; i < 7 && at !== null; i++) {
+    ids.push(at.id);
+    at = at.next;
+  }
+  console.log(ids.join(" "));
+  held = ring(3);
+  console.log(held.next !== null && held.next.next !== null && held.next.next.next === held);
+}

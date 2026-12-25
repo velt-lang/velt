@@ -5,14 +5,14 @@ commands are the Rust program `veltc` beside it, which `velt` becomes; how the t
 [install-record.md](install-record.md).
 
 ```
-velt build [<file.velt>] [-o <out>] [--release] [-g] [--backend cranelift|llvm] [--target <triple> | --host <package>] [--cpu <name>] [--emit vir|llvm|obj|exe] [--report numbers] [--locked] [--no-generators] [--json] [-v] [--timings]
-velt run   [<file.velt>] [--release] [-g] [--target <triple>] [--cpu <name>] [--backend cranelift|llvm] [--report numbers] [--locked] [--no-generators] [-v] [--timings] [-- <program args>...]
+velt build [<file.velt>] [-o <out>] [--release] [-g] [--backend cranelift|llvm] [--target <triple> | --host <package>] [--static] [--cpu <name>] [--emit vir|llvm|obj|exe] [--report numbers] [--locked] [--no-generators] [--json] [-v] [--timings]
+velt run   [<file.velt>] [--release] [-g] [--target <triple>] [--static] [--cpu <name>] [--backend cranelift|llvm] [--report numbers] [--locked] [--no-generators] [-v] [--timings] [-- <program args>...]
 velt check [<file.velt>] [--target <triple>] [--perf [--deps]] [--fix[=safe|review]] [--json] [--locked] [--no-generators] [-v]
 velt check --ts-compat [<file|dir>...] [--fix[=safe|review]] [--json] [--locked] [-v]
 velt check --std [--json] [-v]
 velt dev   [<file.velt>] [--exe [--release] [-g] [--cpu <name>] [--backend <name>]] [--locked] [-v] [--timings] [-- <program args>...]
-velt test  [<file|dir>] [--filter <text> [--exact]] [--release] [--cpu <name>] [--locked] [--jobs <n> | -j <n>] [--no-cache] [--watch]
-velt test  [<file|dir>] [--filter <text> [--exact]] [--release] [--cpu <name>] [--locked] --no-run [--json]
+velt test  [<file|dir>] [--filter <text> [--exact] [--pass-with-no-tests]] [--release] [--cpu <name>] [--locked] [--jobs <n> | -j <n>] [--no-cache] [--watch]
+velt test  [<file|dir>] [--filter <text> [--exact] [--pass-with-no-tests]] [--release] [--cpu <name>] [--locked] --no-run [--json]
 velt new   <name> [--template app|cli|api|websocket|lib] [--lib]
 velt init  [--template <t>] [--name <name>] [--force]
 velt init  --editor vscode [--dir <d>] # only .vscode/launch.json + extensions.json, kept if present
@@ -25,18 +25,19 @@ velt completions bash|zsh|fish|powershell
 velt help  [<command>]                 # = velt <command> --help
 velt add   <pkg>[@<req>] [--path <dir>]
 velt add   <https-url> [--path <dir>]  # a release archive; velt add pins its sha256
+velt remove <pkg>                      # takes it out of package.velt and installs
 velt install [--locked]
 velt update
 velt publish [--native-artifacts <dir>] [--native-only]
 velt manifest [--json]
-velt native build [--target <triple>]
+velt native build [--target <triple>] [--archive <dir>]
 velt native headers [--std]
 velt target list | add <triple>... [--from <file> [--unverified]] | remove <triple>...
 velt search <text> [--json]
 velt login [<registry-url>] [--device | --token-stdin]
 velt logout [<registry-url>]
 velt yank <pkg>@<version> [--undo]
-velt owner list <pkg|@scope> | add <pkg|@scope> <user> | remove <pkg|@scope> <user>
+velt owner list <pkg> | add <pkg> <user> | remove <pkg> <user>
 velt fmt [<file|dir>...] [--check]
 velt lsp [--stdio]                     # language server (VS Code extension: editors/vscode)
 velt playground [--port <n>] [--host <addr>]   # browser playground (default 127.0.0.1:8090)
@@ -52,7 +53,7 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   current dir, object file next to it. If the file lives inside a package, its deps are installed
   first.
 - **Package mode** (no file argument): finds `package.velt` upward from the cwd, builds its entry,
-  output `<pkg>/target/velt/<name>[.exe]`. Library-only packages can't be run.
+  output `<pkg>/target/velt/<name>[.exe]`, where `<name>` is the package name's last segment. Library-only packages can't be run.
 - `build --json`: instead of diagnostics on stderr, one JSON document on stdout:
   `{"executable": string|null, "debugInfo": bool|null, "lldbScript": string|null, "diagnostics",
   "errors", "warnings"}`. `executable` is the absolute path of the linked program (`null` on
@@ -71,7 +72,7 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   `--workspace`, `-p <glob>` / `--package <glob>` (repeatable; `-p=`/`--package=` too),
   `--affected [<base>]` (`--affected=<base>`) and `--fail-fast`; `run` and `dev` take `-p
   <member>` (`run`: only before its file, whose following arguments are the program's). A glob
-  matches a member's name, or a scoped name's part after the `/`. They are read before the
+  matches a member's name, or its last segment (`server` of `acme/server`). They are read before the
   command's own options (`commands::members::intercept`): outside a workspace they are an error,
   and so is a file argument with them. Without them, those five commands at a workspace root
   outside its packages select every member (`run`/`dev` there: an error listing the runnable
@@ -83,14 +84,16 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   members it depends on, output captured and printed per member under `Member <name> (<dir>)` /
   `Failed …`, then `Finished `velt <cmd>` on <n> members: <p> passed`; with failures the line
   starts with `error:` instead and adds `, <f> failed (<names>)[, <s> skipped after a failure
-  (<names>)]`. A failure stops starting further members only with `--fail-fast`. Exit code: the first failed member's, else 0. `build` skips members with no entry
+  (<names>)]`, and `, <u> without a test that matches` for a `test --filter`. A failure stops starting further members only with `--fail-fast`. Exit code: the first failed member's, else 0. `build` skips members with no entry
   (libraries). `--affected` takes `git diff --name-only --relative <base>` plus untracked files
   below the workspace root, each owned by its innermost member except under its `target/` (the
   workspace file or lockfile: every member), plus the members that depend on them; without a base,
   `git merge-base HEAD @{upstream}`, and an error when `CI` is set.
 - `test --filter <text>`: only the tests whose name contains `<text>` run (`--exact`: only the
-  test named `<text>`; a file with none is skipped; no match at all prints ``no tests match
-  `<text>` `` and exits 0). `test --no-run`: builds each test file's harness without running it,
+  test named `<text>`; a file with none is skipped, unless it or a module it
+  imports may register tests with `velt/test`, which only running it lists; no match at all prints
+  ``no tests match `<text>` `` and exits 5, or 0 with `--pass-with-no-tests`, also spelled
+  `--passWithNoTests`; on several members, only when none of them has a match). `test --no-run`: builds each test file's harness without running it,
   into `target/velt/test/debug/` (with variables for debuggers, as `velt build`), and prints the
   executables' paths; with `--json`, one document on stdout: `{"harnesses": [{"file",
   "executable", "tests", "env", "debugInfo"}], "lldbScript", "diagnostics", "errors", "warnings"}`
@@ -230,6 +233,12 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   the glue (`velt:…`, declared only by std) nor exactly one package declaring it provides is an
   error. `velt run --host` is an error ("`velt run` cannot run a `--host` build: …").
   `-p <member> --host <p>` takes `<p>` as the option's value.
+- **`--static`** (`velt build`, `velt run`): a static Linux executable: the target becomes
+  `<arch>-unknown-linux-musl`, of `--target <arch>-unknown-linux-gnu|musl`, else of this machine on
+  Linux ([linking.md](../linking.md)). Needs that target's pack (`velt target add`). Errors:
+  another OS without `--target` ("add `--target <arch>-unknown-linux-musl`"; `velt run` names
+  `velt build --static --target …`), a target that isn't
+  Linux, with `--host`. `velt dev` doesn't take it.
 - `playground`: serves a page where programs are edited, compiled
   on the server to `wasm32-unknown-unknown` (`POST /api/compile[?release=1]`, body = source →
   `200 application/wasm` or `422` diagnostics text with paths as `main.velt`; another method on
@@ -282,9 +291,9 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   package's registry (local, or remote: owners only). Resolution skips yanked versions unless
   `velt.lock.json` pins them; `add` without a version picks the newest stable version not yanked
   (the newest pre-release not yanked if there is no stable one).
-- `owner list|add|remove <pkg|@scope> [<user>]`: a package's owners on a registry
-  server, or with `@scope` (no `/name`) a scope's (`/api/v1/scopes/<scope>/owners`, registry-core
-  servers); `list` prints one per line on stdout; an error for a local registry.
+- `owner list|add|remove <pkg> [<user>]`: a package's owners on a registry
+  server; a name of one segment (`acme`) stands for its root, whose owners add packages under it
+  (`acme/…`); `list` prints one per line on stdout; an error for a local registry.
 - `add @scope/name[@<req>]`: the version's `@` is the one after the scope's.
 - `add <url> [--path <dir>]`: an `https://` (or `http://`) URL of a release archive (any other
   scheme is an error pointing at `git` dependencies). It downloads the archive once, writes a
@@ -322,8 +331,10 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   token. `logout` first revokes the stored token on the registry (`DELETE /api/v1/token` with it:
   2xx revoked, 401 already invalid, 404/405 a server that keeps it, which is a warning, as
   is a failed request), then removes the entry either way. Writes to a registry server
-  (`publish`, `yank`, `owner add|remove`) send `$VELT_REGISTRY_TOKEN` if set, else the token
-  stored for exactly that registry, else none. A token is never sent (nor stored) for a plain
+  (`publish`, `yank`, `owner add|remove`) send `$VELT_REGISTRY_TOKEN` when
+  `$VELT_REGISTRY` is that registry's URL, else the token stored for exactly that registry, else
+  none. The URL in a manifest never says where the variable's token goes: when it was held back and the
+  write is refused (401), the error says so. A token is never sent (nor stored) for a plain
   `http://` URL whose host is not loopback (a host part with `@`, `?`, `#` or `\` is never
   loopback); that is an error.
 - `search <text> [--json]`: `name  version  description` lines on stdout (columns
@@ -491,7 +502,8 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   `<target dir>/velt-build-cache`, limit 500M from `.cargo/config.toml`); the root gets a
   `CACHEDIR.TAG` on the first write when it is new, empty or holds only what the cache makes (a
   directory with other files is used, never adopted), and `velt clean --cache` and garbage
-  collection act only on a root that has it, removing only layout directories, `warm/` and the
+  collection act only on a root that has it, removing only layout directories, `warm/`,
+  `generate-host/` (source generators' hosts, counted and collected by the time of their `lock`) and the
   marker (the root too when it is then empty); layout `v5/<kind>/` (keys are BLAKE3 hashes)
   with kinds `cl` (Cranelift compiled functions, Cranelift's incremental-cache key with the
   Cranelift version), `stdfn` (the std cache below: objects of single std functions, file
@@ -523,9 +535,18 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   before the path is handed out; stored, and removed when damaged, under `<kind>/files.lock`.
   Their time of use is the sidecar's: the file keeps its size and time while it is cached. Limit
   `$VELT_BUILD_CACHE_SIZE` (`parse_size`: `500M`, `2G`, bytes; default 2 GiB) on the disk space
-  the files take (allocated blocks), enforced after a build that stored entries, at most hourly
-  (`gc-stamp`): entries used least recently go until 3/4 of it, packs with a quarter unreferenced
-  are rewritten, and other layout directories are removed. The directory must be writable only
+  the files take (allocated blocks), enforced when a command that compiled or checked and stored
+  entries ends: each adds what it stored to the count in `size` (bytes, and what the last collection
+  left, under that file's lock), and one that finds it past the limit, or the last collection
+  (`gc-stamp`) more than an hour ago, collects, under `gc.lock`: entries used least recently, and the
+  files a kind keeps itself (`<kind>/own/`, std's snapshots) by their modification time, which reading
+  them renews, go until 3/4 of it, packs with a quarter unreferenced are rewritten, and other layout
+  directories are removed. A file entry whose path was handed out in the last hour stays, as a build
+  may still link it; if such files alone are past the limit, the next collection is when the cache has
+  grown by a quarter of the limit, or an hour later. The count is then what the collection left; where
+  it can't be written, only the hourly look remains. The limit holds between builds: one that runs may
+  go past it. The
+  directory must be writable only
   by trusted users: entries are used as they are. A hit refreshes its time of use
   when that is over an hour old. `-v` appends
   `(<n> of <m> functions|codegen units from the build cache)` to the codegen line, and a `stamp`
@@ -780,7 +801,8 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   supervisor. It watches every file the build read (std and path dependencies included) plus
   `package.velt`/`velt.lock.json`, and new source files (`.velt`, `.ts`, `.tsx`) in their
   directories (OS file notifications, checked against mtime and length; polling every 10 ms where
-  notifications fail or with `VELT_DEV_POLL=1`; 30 ms settle). The first start prints `velt dev:
+  notifications fail or with `VELT_DEV_POLL=1`; reported after 30 ms of quiet, for a hot swap 2 ms; a file
+  saved with the text the last build read is no change). The first start prints `velt dev:
   started in <n> ms`. On a change it builds the new version while the old one keeps running: a
   failed build prints its diagnostics and `velt dev: build failed (the previous version keeps
   running); waiting for changes`; a good one stops the old version (a stop request: SIGTERM on
@@ -833,7 +855,7 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   is not exported or takes parameters is reported and skipped. Tests registered at run time with
   `describe`, `it` and `test` (`velt/test`, or `vitest`) run too. Prints `ok <name>` / `FAILED
   <name>` and a summary; exit 1 on any failure. Test binaries in `<pkg or cwd>/target/velt/test/`.
-- `new` creates `<name>/` with `package.velt`, `src/main.velt` (or `src/lib.velt` with `--lib`),
+- `new` creates `<name>/` (for `acme/tool`, `tool/`) with `package.velt`, `src/main.velt` (or `src/lib.velt` with `--lib`),
   `.gitignore` and `.gitattributes` (`*.velt linguist-language=TypeScript`).
 - **Templates**: `new --template <t>` (default `app`; `--lib` = `--template
   lib`) also writes `README.md` and `tests/*.test.velt`; every template builds, passes `velt test`
@@ -845,7 +867,8 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   dependency on the Velt repository, at the toolchain's release tag (on `main` for a toolchain
   built from another commit). `lib`: `src/lib.velt` exports with `/** */` doc comments for `velt
   doc`, and a manifest with a `description` to edit. Templates are in the toolchain's
-  `share/velt/templates/`; `{{name}}` in them becomes the package name.
+  `share/velt/templates/`; `{{name}}` in them becomes the program's name (the package
+  name's last segment), in a library the package name, and `{{directory}}` its directory's.
 - `init`: the same files in the current directory; the package is named after the
   directory (lower-cased, each run of other characters → one `-`, a lone `_` kept) unless
   `--name`. Files the template would
@@ -883,6 +906,10 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   a note, exit 0; no warm-up directory → error. The launcher runs `velt cache warm --background`
   after installing a toolchain, as do `scripts/install.*` and `scripts/get-velt.*` (ignoring
   failures).
+  Not in the background, it first writes the cache's table of what std's functions throw
+  (`std-known`, as `cache std-snapshot` writes a toolchain's) when neither the cache's nor the
+  toolchain's is of the std as it is now, and prints `velt: std's functions are known (<s>s)`;
+  a std that doesn't check is only noted.
 - `cache hooks --out <dir> [--target <triple>]` (additive, #3262; for packaging a release, not in
   `velt help`): compiles the object of every prebuilt hook module from the std this `velt` finds,
   for `<triple>` (default: the host) and its default CPU, and writes `<dir>/<triple>/<module
@@ -901,17 +928,19 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   links that file in place (with the cache on too: it is not copied into the cache). The
   statistics then say `velt: prebuilt hooks: <module>: object found (shipped)`.
 - `cache generator-host --out <dir>` (additive; for packaging a release, not in `velt help`):
-  builds the generator host of std's JSON generators from the std this `velt` finds, in a build
-  cache of its own (the user's is neither read nor written), and writes `<dir>/<host
-  triple>/<source key>/host` (`host.exe` on Windows) and its `manifest`, `<dir>` being a
-  toolchain's `lib/generate-host`; then `velt: wrote the generator host to <path>` on stderr.
-  No host built → `error: …`, exit 1. The manifest: `velt shipped generator host 1`, `compiler
-  <version line>`, `host <content hash of the executable>`, one `file <content hash> <path below
-  the std root, /-separated>` per std file the host's build read, and `end`. An installed `velt`
-  whose build cache has no host for a source of std's generators runs the toolchain's host of
-  that source when the manifest is whole, its version line is this `velt`'s, the executable
-  hashes as recorded and every listed file hashes as recorded; it is never copied into the
-  cache.
+  builds one generator host with all of std's generators (JSON's, `velt/db`'s, deep equality's)
+  from the std this `velt` finds, in a build cache of its own (the user's is neither read nor
+  written), and writes `<dir>/<host triple>/<source key>/host` (`host.exe` on Windows) and its
+  `manifest`, `<dir>` being a toolchain's `lib/generate-host`; then `velt: wrote the generator
+  host to <path>` on stderr. No host built → `error: …`, exit 1. The manifest: `velt shipped
+  generator host 2`, `compiler <version line>`, `host <content hash of the executable>`, one
+  `serves <generator module> <function>` per generated function std declares, one `file <content
+  hash> <path below the std root, /-separated>` per std file the host's build read, and `end`. An
+  installed `velt` whose build cache has no host of its own for the std generators a program needs
+  runs the toolchain's when the manifest is whole, it serves all of them, its version line is this
+  `velt`'s, the executable hashes as recorded and every listed file hashes as recorded; it is
+  never copied into the cache. One that does not run (this machine can't start it) is left for a
+  host the build cache builds, with a line under `-v`.
 - `cache std-snapshot --out <dir>` (additive; for packaging a release, not in `velt help`):
   parses every std file this `velt` finds (`*.test.velt` left out) and writes their sources and
   parses to `<dir>/std.snapshot`, `<dir>` being a toolchain's `lib/std-snapshot`, for this
@@ -919,6 +948,9 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   A load over `<prefix>/std` with the build cache on takes from it the std files the cache's own
   snapshot lacks, each only while the file's bytes are the entry's source, and the cache's
   snapshot keeps them from then on (velt_loader `std_snapshot.rs`).
+  It also checks that std and writes what its functions throw to `<dir>/std.known`, then `velt:
+  wrote what std's functions throw to <path> (<n> KB)`: `velt check` looks at fewer of std's
+  bodies with it ([lazy std](../design/lazy-std.md)). A std that doesn't check is an error, exit 1.
 - `completions <shell>`: prints a completion script for bash, zsh, fish or PowerShell
   (`pwsh` accepted) covering commands, options, `--template`/`--editor`/`--backend`/`--emit`
   values, the actions of `registry` and `owner`, and files. The scripts are generated from the
@@ -947,16 +979,20 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   (or copies it into a local directory registry).
 - Native libraries (native_abi.md): `build`, `run`, `check`, `dev`, `test` and the LSP
   install the C libraries packages build from `sources` or a `crate` for the target (prebuilt and
-  verified, or built for path packages, and for missing targets when `VELT_NATIVE_FROM_SOURCE=1`:
+  verified, or built for path packages, and for missing targets as `$VELT_NATIVE_FROM_SOURCE` says:
   C sources with zig, a crate with cargo, which runs the crate's build scripts);
+  the first build for a target with zig's cache prints
+  `Building the C runtime for <triple>, kept for later builds (this can take a few minutes)`;
   `add`/`install`/`update` print one
   `Native: `<pkg>` <ver> runs native code (prebuilt, checksum verified, <triple>)` line per package
   with a prebuilt bundle. `native build` writes the current package's bundle
   to `<pkg>/target/velt-native/<triple>/` (default: the host). `native headers` checks the
-  package's C declarations against their headers on every target and records the result in
+  package's C declarations (its `tests/` aside) against their headers on every target and records the result in
   `c-headers.json`; `--std` checks the standard library's own and records nothing. `publish` adds
   a bundle for every `native.targets` entry, from `--native-artifacts <dir>/<triple>/` or
-  `target/velt-native/<triple>/` (built with zig when missing), and fails if one is missing;
+  `target/velt-native/<triple>/` (built with zig when missing), and fails if one is missing; without targets it publishes the
+  sources only, which whoever installs the package builds; with `native.prebuilt` the package's release
+  has them (native_abi.md);
   `--native-only` adds bundles for targets not yet published to the published version.
 - `fmt` formats in place (no paths: the package's `package.velt` and the `.velt`/`.ts`/`.tsx`
   files of `src/`, or all `.velt` under cwd outside a package; a directory path: its `.velt`
@@ -985,8 +1021,10 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   - `VELT_STD` (std root), `VELT_HOME` (default `~/.velt`), `VELT_SHARE` (the `share/velt`
     directory: the warm-up programs, `velt new`'s templates, the playground's page).
   - `VELT_REGISTRY` (an `http(s)://` URL or a directory; default the package's `registry`, else
-    https://registry.veltpm.com), `VELT_REGISTRY_TOKEN` (a token for every registry server,
-    overriding `velt login`; for CI), `VELT_CA_FILE` (a PEM file of extra CA certificates to trust
+    https://registry.veltpm.com), `VELT_REGISTRY_TOKEN` (the token of the registry server
+    `VELT_REGISTRY` names, overriding `velt login`; for CI), `VELT_DENY_DEFAULT_REGISTRY` (set: no
+    request goes to the public registry, however its URL is spelled; `.cargo/config.toml` sets it for
+    this repository's tests), `VELT_CA_FILE` (a PEM file of extra CA certificates to trust
     for `https://` registries).
   - `VELT_SUPPORT_LIB` (the archive programs link),
     `VELT_LINKER` (`bundled`, `system`, or a linker program).

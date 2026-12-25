@@ -1,0 +1,86 @@
+// Less usual uses of velt/gpu's vectors in a `@gpu` function: helpers that write, methods a program
+// adds, generic structs, constants that overflow, and a struct of one's own beside them.
+import { gpu, gpuCode, index, Vec2f, Vec3f, vec2f, vec3f, vec4f } from "velt/gpu";
+import { show } from "./_gpu_shown";
+
+extend Vec3f {
+  /** A method of the program's own. */
+  lifted(by: f32): Vec3f {
+    return { ...this, y: this.y + by };
+  }
+}
+
+struct Pair<T> {
+  a: T;
+  b: T;
+}
+
+struct Vec3 {
+  x: f32;
+  y: f32;
+  z: f32;
+
+  [Symbol.add](o: Vec3): Vec3 {
+    return { x: this.x + o.x, y: this.y + o.y, z: this.z + o.z };
+  }
+}
+
+const UP: Vec3f = { x: 0, y: 1, z: 0 };
+const PAIR: Pair<Vec2f> = { a: vec2f(1, 2), b: Vec2f.splat(3) };
+
+/** Gives the old number and writes a new one. */
+function next(xs: f32[], i: u32): f32 {
+  const x = xs[i];
+  xs[i] = x * 2 + 1;
+  return x;
+}
+
+function swap<T>(p: Pair<T>): Pair<T> {
+  return { a: p.b, b: p.a };
+}
+
+function pick(v: Vec3f, k: i32): f32 {
+  switch (k) {
+    case 0:
+      return v.x;
+    case 1:
+      return v.y;
+    default:
+      return v.z;
+  }
+}
+
+@gpu
+function rest(xs: f32[], own: Vec3[], pairs: Pair<Vec3f>[], @index i: u32): void {
+  // In the order they are written: each reads what the one before left.
+  const v = vec3f(next(xs, i), next(xs, i), xs[i]) + UP.lifted(next(xs, i)) * xs[i];
+  const both = swap<Vec2f>({ a: v.xy, b: PAIR.a * next(xs, i) });
+  own[i] = own[i] + { x: both.a.x, y: both.b.y, z: PAIR.b.dot(both.a) };
+  const [p, q] = [pairs[i].a, pairs[i].b.x];
+  pairs[i] = swap<Vec3f>({
+    a: p.cross(UP),
+    b: Vec3f.splat(q) - vec3f(own[i].x, own[i].y, own[i].z),
+  });
+  // Constants alone, one of them past the largest number.
+  const huge = (Vec3f.splat(3e38) * 10).min(Vec3f.splat(5)) + (UP - 1) / 4;
+  let sum: f32 = 0;
+  for (let k: i32 = 0; k < 3; k++) {
+    sum += pick(huge, k) * pick(vec3f(1, 10, 100), k);
+  }
+  const last = i > 0 && UP == vec3f(0, 1, 0) ? vec4f(1, sum, next(xs, i), 0) : vec4f(UP, sum);
+  xs[i] = last.dot(vec4f(1, 2, 4, 8)) + (2 - last).w;
+}
+
+const xs: f32[] = [1, 2];
+const own: Vec3[] = [
+  { x: 1, y: 1, z: 1 },
+  { x: 2, y: 2, z: 2 },
+];
+const pairs: Pair<Vec3f>[] = [
+  { a: vec3f(1, 2, 3), b: vec3f(4, 5, 6) },
+  { a: vec3f(-1, 0, 2), b: vec3f(7, 8, 9) },
+];
+rest(xs, own, pairs, 0);
+rest(xs, own, pairs, 1);
+console.log(xs, own, pairs);
+show(gpuCode(rest));

@@ -1,0 +1,161 @@
+// An array view kept past its conversion: a read of an element the original got later, not of the view's
+// type, throws its `TypeError` to a `catch` of the reading function (#5314). Node reads `undefined` there.
+// check: no leaks
+interface Leaf {
+  v: number;
+}
+
+function leaf(v: any): any {
+  return { v: v };
+}
+
+const arr: any[] = [leaf(1), leaf(2), leaf(3)];
+const kept: Leaf[] = arr as Leaf[];
+console.log(kept[1].v, kept.length);
+arr[1] = 42;
+arr.push("x");
+
+function one(i: number): string {
+  try {
+    return `v ${kept[i].v}`;
+  } catch (e) {
+    return `caught ${e instanceof TypeError} ${(e as Error).message}`;
+  }
+}
+
+console.log(one(0));
+console.log(one(1));
+console.log(one(2));
+console.log(one(3));
+
+function sum(): number {
+  let s = 0;
+  try {
+    for (const k of kept) {
+      s += k.v;
+    }
+  } catch (e) {
+    return -s;
+  }
+  return s;
+}
+
+console.log(sum());
+
+function keep(): string {
+  try {
+    const k = kept[1];
+    return "kept " + k.v;
+  } catch (e) {
+    return "no k";
+  }
+}
+
+console.log(keep());
+
+function pop(): string {
+  try {
+    return "popped " + kept.pop()!.v;
+  } catch {
+    return "no pop";
+  }
+}
+
+console.log(pop(), arr.length);
+
+function all(): string {
+  try {
+    return kept.map((k) => k.v).join();
+  } catch (e) {
+    return "map: " + (e instanceof TypeError);
+  }
+}
+
+function spread(): string {
+  try {
+    return [...kept].length + "";
+  } catch (e) {
+    return "spread";
+  }
+}
+
+function destr(): string {
+  try {
+    const [a, b] = kept;
+    return `${a.v} ${b.v}`;
+  } catch (e) {
+    return "destr";
+  }
+}
+
+console.log(destr());
+
+function str(): string {
+  try {
+    const ks = arr as string[];
+    return ks[0];
+  } catch (e) {
+    return "str";
+  }
+}
+
+console.log(str());
+
+async function later(): Promise<string> {
+  try {
+    await Promise.resolve();
+    return "a " + kept[1].v;
+  } catch (e) {
+    return "async caught";
+  } finally {
+    console.log("fin");
+  }
+}
+
+console.log(await later());
+
+function nested(): string {
+  try {
+    try {
+      return "n" + kept[1].v;
+    } finally {
+      console.log("inner");
+    }
+  } catch (e) {
+    return "outer";
+  }
+}
+
+console.log(nested());
+
+function re(): string {
+  try {
+    try {
+      return "n" + kept[1].v;
+    } catch (e) {
+      throw new RangeError("again");
+    }
+  } catch (e) {
+    return (e as Error).name;
+  }
+}
+
+console.log(re());
+arr[1] = leaf(9);
+arr.length = 3;
+console.log(one(1), sum(), all(), spread());
+
+class Holder {
+  ks: Leaf[] = kept;
+  at(i: number): number {
+    try {
+      return this.ks[i].v;
+    } catch {
+      return -1;
+    }
+  }
+}
+
+const h = new Holder();
+arr[2] = null;
+console.log(h.at(0), h.at(2));

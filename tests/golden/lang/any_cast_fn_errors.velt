@@ -1,0 +1,30 @@
+// A function held as `any` asserted to a function type written in another place, itself or as a
+// member of an object or array type (#5444): the types may differ in what they throw alone.
+type A = (n: number) => boolean;
+type B = (n: number) => boolean;
+type Holder = { name: string; f: (n: number) => boolean };
+
+const a: A = (n: number): boolean => {
+  if (n > 5) throw new Error("e" + n);
+  return true;
+};
+
+function show(f: (n: number) => boolean): void {
+  try {
+    console.log(f(1));
+    f(9);
+  } catch (e) {
+    console.log("caught " + e);
+  }
+}
+
+function main(): void {
+  const x: any = a;
+  show(x as B);
+  const o: any = { name: "x", f: a, extra: 1 };
+  show((o as Holder).f);
+  const l: any = [a];
+  show((l as ((n: number) => boolean)[])[0]!);
+}
+
+main();

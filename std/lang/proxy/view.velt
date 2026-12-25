@@ -1,0 +1,53 @@
+// velt/lang/proxy (internal): the operations of a view (`Proxy[PROXY_VIEW]`; velt_vir
+// `lower/any_view.rs`) in a program that makes no proxy of its own. A view has no traps, so each
+// is the operation on the object it views, as `Reflect` does it. A program with `new Proxy` runs
+// them through the handler instead (index.velt, `stdUsed("proxy")`): only there is the code of
+// the traps, of `Reflect` and of the array methods that run through them compiled.
+
+import { anyDeletePlain } from "velt/lang/hooks/any_object";
+import { arrayIndex } from "velt/lang/hooks/record";
+import { anyTrySet } from "velt/lang/intrinsics";
+
+// The keys are strings: a field of the view's type, one that is a symbol by the name it keys
+// (velt_sema's `symbols.rs`). A key known only when the program runs, a symbol too, is one of an
+// `any`, which holds the object and not its view.
+
+// The element of the array `target` that `key` names, or -1. A view of a `null!`
+// (hir_encodings.md "A nothing in a slot") makes every conversion a view, an array's too.
+function element(target: any, key: string): number {
+  return Array.isArray(target) ? (arrayIndex(key) as number) : -1;
+}
+
+/**
+ * `view[key]`. Of a view of a nothing it is Node's `TypeError`, as the read of any `null` is:
+ * `Cannot read properties of null (reading 'k')`.
+ */
+export function viewGet(target: any, key: string): any {
+  const i = element(target, key);
+  return i >= 0 ? target[i] : target[key];
+}
+
+/** `view[key] = value`; `false` where a frozen object refuses it. */
+export function viewSet(target: any, key: string, value: any): boolean {
+  const i = element(target, key);
+  if (i >= 0) {
+    target[i] = value;
+    return true;
+  }
+  return anyTrySet<bool, any>(target, key, value);
+}
+
+/** `key in view`. */
+export function viewHas(target: any, key: string): boolean {
+  const i = element(target, key);
+  if (i >= 0) {
+    return i < (target.length as number);
+  }
+  // A name a well-known symbol's member is kept under is no key of an object (`keySpellsSymbol`).
+  return key in target && !key.startsWith("[Symbol.");
+}
+
+/** `delete view[key]`; whether the key is gone. */
+export function viewDelete(target: any, key: string): boolean {
+  return anyDeletePlain(target, key);
+}

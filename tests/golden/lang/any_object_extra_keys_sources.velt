@@ -1,0 +1,48 @@
+// What an object converted from `any` keeps the keys its type lacks from (#5360): a class
+// instance, an object in an array, an option or a union, one written after the conversion (Node's
+// one object), one converted twice, and keys holding `undefined` and `null`. Its Node twin is the
+// `.mjs`.
+
+type P = { a: number };
+type W = { items: P[]; one: P | null; u: P | string };
+
+class C {
+  a: number = 1;
+  b: string = "cb";
+}
+
+function back(x: P): any {
+  return x;
+}
+
+function show(label: string, g: any): void {
+  console.log(label, g.a, g.b, "b" in g, "zz" in g, g.zz);
+}
+
+show("class", back(new C() as any));
+
+const w: any = {
+  items: [
+    { a: 1, b: 2 },
+    { a: 3, b: 4 },
+  ],
+  one: { a: 5, b: 6 },
+  u: { a: 7, b: 8 },
+};
+const tw = w as W;
+for (const it of tw.items) {
+  show("item", it as any);
+}
+show("option", tw.one as any);
+show("union", tw.u as any);
+
+const src: any = { a: 1, b: 2 };
+const t = back(src);
+src.b = 50;
+console.log("source written", t.b);
+show("twice", back(back(src)));
+
+const n: any = back({ a: 1, b: undefined } as any);
+console.log("undefined", n.b, "b" in n);
+const m: any = back({ a: 1, b: null } as any);
+console.log("null", m.b, "b" in m);

@@ -48,12 +48,12 @@ fn an_export_s_calls_abort_when_a_panic_unwinds_into_them() {
     for (triple, personality, pad) in [
         (
             "x86_64-unknown-linux-gnu",
-            "@__gcc_personality_v0",
+            "@velt_eh_stop_unwind",
             "landingpad { ptr, i32 } cleanup",
         ),
         (
             "aarch64-unknown-linux-gnu",
-            "@__gcc_personality_v0",
+            "@velt_eh_stop_unwind",
             "landingpad { ptr, i32 } cleanup",
         ),
         (
@@ -61,8 +61,8 @@ fn an_export_s_calls_abort_when_a_panic_unwinds_into_them() {
             "@__gcc_personality_v0",
             "landingpad { ptr, i32 } cleanup",
         ),
-        // The musl kit has no libgcc, so `__gcc_personality_v0` would be undefined at the link:
-        // the module defines its own.
+        // The module defines its own on Linux: the musl kit has no libgcc, and glibc's would bring
+        // the unwinder into every program (#5514).
         (
             "x86_64-unknown-linux-musl",
             "@velt_eh_stop_unwind",
@@ -94,7 +94,7 @@ fn an_export_s_calls_abort_when_a_panic_unwinds_into_them() {
             f.contains(pad) && f.contains("call void @abort()"),
             "{triple}:\n{f}"
         );
-        let has = match triple.ends_with("musl") {
+        let has = match triple.contains("linux") {
             true => format!("define linkonce_odr hidden i32 {personality}("),
             false => format!("declare i32 {personality}(...)"),
         };
@@ -169,17 +169,20 @@ fn with_cleanup_pad(name: &str, stops_unwind: bool) -> Program {
     pb.finish()
 }
 
-/// A function has one personality: an export keeps only its abort pad (the C library's
-/// personality), as its cleanups could only run before the `abort`; any other function lands at its cleanup pad
+/// A function has one personality: an export keeps only its abort pad (that pad's personality), as
+/// its cleanups could only run before the `abort`; any other function lands at its cleanup pad
 /// with Velt's personality and resumes.
 #[test]
 fn an_export_s_unwind_edges_go_to_its_abort_pad() {
-    for triple in ["x86_64-unknown-linux-gnu", "aarch64-apple-darwin"] {
+    for (triple, personality) in [
+        ("x86_64-unknown-linux-gnu", "@velt_eh_stop_unwind"),
+        ("aarch64-apple-darwin", "@__gcc_personality_v0"),
+    ] {
         let ir = emit_ir(&with_cleanup_pad("ex_pads", true), triple).unwrap();
         let f = define(&ir, "ex_pads");
         let first = f.lines().next().unwrap();
         assert!(
-            first.contains("personality ptr @__gcc_personality_v0"),
+            first.contains(&format!("personality ptr {personality}")),
             "{triple}:\n{f}"
         );
         assert!(f.contains("unwind label %velt.abort"), "{triple}:\n{f}");

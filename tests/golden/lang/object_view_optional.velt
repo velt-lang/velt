@@ -1,0 +1,23 @@
+// A view of an object without one of the view's optional fields is that object, not a copy
+// (#4711).
+interface H {
+  isServer: boolean;
+  url?: string;
+}
+
+interface W {
+  h: H;
+  z: string;
+}
+
+const o = { z: "z", h: { isServer: true, extra: [1] }, more: 3 };
+const u: unknown = o;
+const w = u as W;
+o.h.isServer = false;
+console.log(w.h.isServer, w.h);
+w.h.isServer = true;
+console.log(o.h.isServer, o, w);
+console.log(Object.keys(w.h).join(), JSON.stringify(w), "url" in w.h);
+for (const k in w.h) {
+  console.log(k);
+}

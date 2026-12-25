@@ -45,6 +45,51 @@ impl Ctx<'_> {
         false
     }
 
+    /// Reports a `t` whose elements C can't read and write in an array of generic code (velt/ffi's
+    /// `lendArray`): one that isn't a number type or a struct of numbers, for which any bytes are
+    /// a value and whose layout is C's. True if it reported.
+    pub(crate) fn c_bytes_refused(&mut self, t: TyId, span: Span) -> bool {
+        if self.ty.has_error(t) || matches!(self.ty.kind(t), TyKind::Param(_)) {
+            return false;
+        }
+        let Some(why) = self.not_bytes(t, 0) else {
+            return false;
+        };
+        let shown = self.display(t);
+        self.error(
+            Diagnostic::error(
+                format!("an array of `{shown}` can't be lent to C as bytes"),
+                span,
+            )
+            .with_note(format!(
+                "{why}: C takes the elements of an array of numbers, or of a `struct` of numbers"
+            )),
+        );
+        true
+    }
+
+    /// Why any bytes C writes for a `t`, `depth` structs deep, aren't a value of it.
+    fn not_bytes(&mut self, t: TyId, depth: u32) -> Option<String> {
+        if self.ty.is_int(t) || self.ty.is_float(t) || self.ty.is_storage_float(t) {
+            return None;
+        }
+        let plain = self.declared_struct(t) || self.is_c_struct_ty(t);
+        let TyKind::Adt(d, args) = self.ty.kind(t).clone() else {
+            return Some(format!("a `{}` is no number", self.display(t)));
+        };
+        if !plain || depth >= 32 {
+            return Some(format!("a `{}` is no `struct`", self.display(t)));
+        }
+        let fields: Vec<(String, TyId)> = self.adt(d).map_or(vec![], |a| {
+            (a.fields.iter()).map(|f| (f.name.clone(), f.ty)).collect()
+        });
+        fields.into_iter().find_map(|(name, f)| {
+            let f = self.subst(f, &args);
+            self.not_bytes(f, depth + 1)
+                .map(|why| format!("in its field `{name}`, {why}"))
+        })
+    }
+
     /// Is `t` a number type, `bool`, a C pointer (`T | null | undefined` isn't one word) or a C
     /// struct?
     fn c_memory_ty(&self, t: TyId) -> bool {

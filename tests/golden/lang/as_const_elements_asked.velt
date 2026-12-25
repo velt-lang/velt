@@ -1,0 +1,41 @@
+// What needs the literal types of an array literal's elements (#5562): a key, a bound, a function
+// passed by name, a field of a union's member, a variable away from the array.
+type Dir = "ltr" | "rtl";
+type Ev = { type: "a"; x: number } | { type: "b"; y: string };
+const o = { a: 1, b: 2 };
+for (const k of ["a" as const, "b" as const]) {
+  console.log(o[k]);
+}
+
+function bounded<T extends Dir>(x: T): T {
+  return x;
+}
+
+const xs = ["ltr" as const];
+console.log(bounded(xs[0]));
+
+function short(d: Dir): string {
+  return d === "ltr" ? "L" : "R";
+}
+
+console.log(["ltr" as const, "rtl" as const].map(short));
+for (const d of ["ltr" as const, "rtl" as const]) {
+  console.log(short(d));
+}
+for (const t of ["a" as const]) {
+  const e: Ev = { type: t, x: 1 };
+  console.log(e);
+}
+const dirs = ["ltr" as const, "rtl" as const];
+const [first, ...others] = dirs;
+const again = first;
+let last: Dir = again;
+last = others[0];
+console.log(short(again), last);
+const byName = { dirs };
+byName.dirs.forEach((d, i) => {
+  console.log(i, short(d));
+});
+const numbers = [1 as const, 2 as const];
+const one: 1 | 2 = numbers[0];
+console.log(one);

@@ -26,6 +26,7 @@ impl FnLower<'_, '_> {
                 return self.proxy_compound(op, place, (base, *index), value);
             }
         }
+        self.note_replaced_owner(place, value);
         if op == hir::BinOp::Add {
             if let Some(done) = self.str_append_compound(place, value) {
                 return done;
@@ -60,7 +61,7 @@ impl FnLower<'_, '_> {
         // On strings (`s += t`) this is a concat into a fresh temp that replaces the old value.
         let v = self.binop(op, l, r, place.ty, place.ty);
         let ty = self.sub(place.ty);
-        let owns = self.cx.needs_drop(ty);
+        let owns = self.cx.tracked(ty);
         let v = if owns { self.take_owned(v) } else { v };
         match local {
             Some(id) => {
@@ -72,7 +73,8 @@ impl FnLower<'_, '_> {
                 if owns {
                     self.drop_glue(p.clone(), ty);
                 }
-                self.assign(p, Rvalue::Use(v));
+                self.assign(p.clone(), Rvalue::Use(v));
+                self.mark_written(place, &p);
             }
         }
         unit()
@@ -91,24 +93,30 @@ impl FnLower<'_, '_> {
         let (mut pre, held) = (VecDeque::new(), self.held_targets.len());
         self.assign_target_indices(place, value, &mut pre);
         let later = self.later_of(value);
-        let pin = self.pin_target(place, &pre, later);
+        let pin = self.pin_target(place, &pre, (&[value], later));
+        // This place is only read: a view is written back for the one stored to, once.
+        let mark = self.view_writes_mark();
         let first = self.place_expr_with(place, &mut pre.clone());
+        if let Some(w) = &mut self.view_writes {
+            w.truncate(mark);
+        }
         let l = self.share_value(Operand::Copy(first), ty);
         let l = self.own_value(l, ty);
         let r = self.expr(value);
         let v = self.binop(op, l, r, place.ty, place.ty);
-        let v = match self.cx.needs_drop(ty) {
+        let v = match self.cx.tracked(ty) {
             true => self.take_owned(v),
             false => v,
         };
         let vt = self.cx.ty(ty);
         let v = Operand::Copy(Place::local(self.copy_to_temp(v, vt)));
-        let p = self.place_expr_with(place, &mut pre);
+        let p = self.place_after(pin.as_ref(), place, &mut pre);
         self.held_targets.truncate(held);
         let unstored = v.clone();
         let write = |this: &mut Self, p: Place| {
             let old = this.copy_to_temp(Operand::Copy(p.clone()), vt);
-            this.assign(p, Rvalue::Use(v));
+            this.assign(p.clone(), Rvalue::Use(v));
+            this.mark_written(place, &p);
             this.drop_glue(Place::local(old), ty);
         };
         self.write_pinned(pin, p, write, |this| this.drop_unstored(&unstored, ty));

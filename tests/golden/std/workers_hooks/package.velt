@@ -1,0 +1,8 @@
+import type { Package } from "velt/package";
+
+// Programs that give a package a function it keeps in its module state (#5423).
+export const pkg: Package = {
+  name: "workers-hooks",
+  version: "0.1.0",
+  dependencies: { hooks: { path: "_hooks" } },
+};

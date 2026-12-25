@@ -1,0 +1,367 @@
+// A function in a field or an element that is replaced while it runs, through its argument or by an
+// argument's own code: the call keeps the function it started with (#5475). Each case has a class of
+// its own: one that is shared anywhere in the program is counted everywhere.
+function own(): string {
+  return "own ".repeat(10);
+}
+
+function fill(): string {
+  return "zz".repeat(20);
+}
+
+// param
+class T1 {
+  cb: (t: T1) => string = (t: T1) => "none";
+  opt: ((t: T1) => string) | null = null;
+  run(): string {
+    return this.cb(this);
+  }
+}
+
+function case1(): void {
+  const o = own();
+  const t = new T1();
+  t.cb = (c: T1) => {
+    c.cb = (d: T1) => "new";
+    const z = fill();
+    return o + z.length;
+  };
+  console.log(t.cb(t));
+  console.log(t.cb(t));
+}
+
+// method this.cb(this)
+class T2 {
+  cb: (t: T2) => string = (t: T2) => "none";
+  opt: ((t: T2) => string) | null = null;
+  run(): string {
+    return this.cb(this);
+  }
+}
+
+function case2(): void {
+  const o = own();
+  const t = new T2();
+  t.cb = (c: T2) => {
+    c.cb = (d: T2) => "new";
+    const z = fill();
+    return o + z.length;
+  };
+  console.log(t.run());
+  console.log(t.run());
+}
+
+// set to null
+class T3 {
+  cb: (t: T3) => string = (t: T3) => "none";
+  opt: ((t: T3) => string) | null = null;
+  run(): string {
+    return this.cb(this);
+  }
+}
+
+function case3(): void {
+  const o = own();
+  const t = new T3();
+  t.opt = (c: T3) => {
+    c.opt = null;
+    const z = fill();
+    return o + z.length;
+  };
+  console.log(t.opt!(t));
+  console.log(t.opt === null);
+}
+
+// null via ?.
+class T4 {
+  cb: (t: T4) => string = (t: T4) => "none";
+  opt: ((t: T4) => string) | null = null;
+  run(): string {
+    return this.cb(this);
+  }
+}
+
+function case4(): void {
+  const o = own();
+  const t = new T4();
+  t.opt = (c: T4) => {
+    c.opt = null;
+    const z = fill();
+    return o + z.length;
+  };
+  console.log(t.opt?.(t));
+  console.log(t.opt?.(t));
+}
+
+// timer
+class Box5 {
+  f: () => string = () => "none";
+}
+
+async function case5(): Promise<void> {
+  const o = own();
+  const b = new Box5();
+  b.f = () => {
+    b.f = () => "new";
+    const z = fill();
+    return o + z.length;
+  };
+  await new Promise<void>((r) => {
+    setTimeout(
+      () => {
+        console.log(b.f());
+        r();
+      },
+      0,
+    );
+  });
+  console.log(b.f());
+}
+
+// narrowed if
+class T6 {
+  cb: (t: T6) => string = (t: T6) => "none";
+  opt: ((t: T6) => string) | null = null;
+  run(): string {
+    return this.cb(this);
+  }
+}
+
+function case6(): void {
+  const o = own();
+  const t = new T6();
+  t.opt = (c: T6) => {
+    c.opt = null;
+    const z = fill();
+    return o + z.length;
+  };
+  if (t.opt) {
+    console.log(t.opt(t));
+  }
+  console.log(t.opt === null);
+}
+
+// optional swap
+class T7 {
+  cb: (t: T7) => string = (t: T7) => "none";
+  opt: ((t: T7) => string) | null = null;
+  run(): string {
+    return this.cb(this);
+  }
+}
+
+function swap7(t: T7): T7 {
+  t.cb = (d: T7) => "new";
+  t.opt = null;
+  return t;
+}
+
+function case7(): void {
+  const o = own();
+  const t = new T7();
+  t.opt = (c: T7) => {
+    const z = fill();
+    return o + z.length;
+  };
+  console.log(t.opt?.(swap7(t)));
+  console.log(t.opt === null);
+}
+
+// swap arg
+class T8 {
+  cb: (t: T8) => string = (t: T8) => "none";
+  opt: ((t: T8) => string) | null = null;
+  run(): string {
+    return this.cb(this);
+  }
+}
+
+function swap8(t: T8): T8 {
+  t.cb = (d: T8) => "new";
+  t.opt = null;
+  return t;
+}
+
+function case8(): void {
+  const o = own();
+  const t = new T8();
+  t.cb = (c: T8) => {
+    const z = fill();
+    return o + z.length;
+  };
+  console.log(t.cb(swap8(t)));
+  console.log(t.cb(t));
+}
+
+// assign arg
+class T9 {
+  cb: (t: T9) => string = (t: T9) => "none";
+  opt: ((t: T9) => string) | null = null;
+  run(): string {
+    return this.cb(this);
+  }
+}
+
+function case9(): void {
+  const o = own();
+  const t = new T9();
+  t.cb = (c: T9) => {
+    const z = fill();
+    return o + z.length;
+  };
+  console.log(t.cb((t.cb = (d: T9) => "new", t)));
+  console.log(t.cb(t));
+}
+
+// for of elements
+class Fs10 {
+  fs: ((a: Fs10) => string)[] = [];
+}
+
+function case10(): void {
+  const o = own();
+  const q = new Fs10();
+  q.fs.push((a: Fs10) => {
+    a.fs.length = 0;
+    a.fs.push((b: Fs10) => "new");
+    const z = fill();
+    return o + z.length;
+  });
+  for (const f of q.fs.slice()) {
+    console.log(f(q));
+  }
+  console.log(q.fs[0](q));
+}
+
+// for of live
+class Fs11 {
+  fs: ((a: Fs11) => string)[] = [];
+}
+
+function case11(): void {
+  const o = own();
+  const q = new Fs11();
+  q.fs.push((a: Fs11) => {
+    a.fs[0] = (b: Fs11) => "new";
+    const z = fill();
+    return o + z.length;
+  });
+  for (const f of q.fs) {
+    console.log(f(q));
+  }
+  console.log(q.fs[0](q));
+}
+
+// element
+class Fs12 {
+  fs: ((a: Fs12) => string)[] = [];
+}
+
+function case12(): void {
+  const o = own();
+  const q = new Fs12();
+  q.fs.push((a: Fs12) => {
+    a.fs[0] = (b: Fs12) => "new";
+    const z = fill();
+    return o + z.length;
+  });
+  console.log(q.fs[0](q));
+  console.log(q.fs[0](q));
+}
+
+// element pop
+class Fs13 {
+  fs: ((a: Fs13) => string)[] = [];
+}
+
+function case13(): void {
+  const o = own();
+  const q = new Fs13();
+  q.fs.push((a: Fs13) => {
+    a.fs.pop();
+    const z = fill();
+    return o + z.length;
+  });
+  console.log(q.fs[0](q));
+  console.log(q.fs.length);
+}
+
+// interface
+interface IH14 {
+  h: (x: IH14) => string;
+}
+
+function case14(): void {
+  const o = own();
+  const h: IH14 = {
+    h: (x: IH14) => {
+      x.h = (y: IH14) => "new";
+      const z = fill();
+      return o + z.length;
+    },
+  };
+  console.log(h.h(h));
+  console.log(h.h(h));
+}
+
+// nested holder
+class T15 {
+  cb: (t: T15) => string = (t: T15) => "none";
+  opt: ((t: T15) => string) | null = null;
+  run(): string {
+    return this.cb(this);
+  }
+}
+
+function case15(): void {
+  const o = own();
+  const n = { t: new T15() };
+  n.t.cb = (c: T15) => {
+    c.cb = (d: T15) => "new";
+    const z = fill();
+    return o + z.length;
+  };
+  console.log(n.t.cb(n.t));
+  console.log(n.t.cb(n.t));
+}
+
+// owner replaced
+class Box16 {
+  f: () => string = () => "none";
+}
+
+type N16 = { t: Box16 | null; h: (x: N16) => string };
+
+function case16(): void {
+  const o = own();
+  const n: N16 = { t: null, h: (x: N16) => "none" };
+  n.h = (x: N16) => {
+    x.h = (y: N16) => "new";
+    x.t = new Box16();
+    const z = fill();
+    return o + z.length;
+  };
+  console.log(n.h(n));
+  console.log(n.h(n));
+}
+
+async function main(): Promise<void> {
+  case1();
+  case2();
+  case3();
+  case4();
+  await case5();
+  case6();
+  case7();
+  case8();
+  case9();
+  case10();
+  case11();
+  case12();
+  case13();
+  case14();
+  case15();
+  case16();
+}
+
+main();

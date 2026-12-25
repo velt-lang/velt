@@ -27,7 +27,10 @@ pub(crate) fn check(cx: &mut Ctx, entry: Option<DefId>) {
         .into_iter()
         .flatten()
         .collect();
-    if locks.is_empty() || !cx.defs.iter().any(|d| shares_lock(cx, d.as_ref(), &locks)) {
+    // A unit's functions not read yet are as its own check left them, which noted whether any
+    // shares a lock (`units::Summaries::shares_lock`): the look decodes none of them.
+    let shared = cx.unit_sums.shares_lock || any_shares(cx, &locks);
+    if locks.is_empty() || !shared {
         return;
     }
     let mut found: Vec<(Span, TyId)> = vec![];
@@ -98,6 +101,21 @@ fn reached(e: &Expr, work: &mut Vec<DefId>) {
 /// Is `t` the prelude's `Mutex` or `RwLock` itself?
 fn is_lock(cx: &Ctx, t: TyId, locks: &[DefId]) -> bool {
     matches!(cx.ty.kind(t), TyKind::Adt(d, _) if locks.contains(d))
+}
+
+/// Does any function of std's unit, just checked, share a lock in a capture
+/// (`units::Summaries::shares_lock`)?
+pub(crate) fn in_unit(cx: &mut Ctx) -> bool {
+    let locks: Vec<DefId> = [cx.mutex_ty(), cx.rwlock_ty()]
+        .into_iter()
+        .flatten()
+        .collect();
+    any_shares(cx, &locks)
+}
+
+/// Does any definition read so far share a lock in a capture?
+fn any_shares(cx: &Ctx, locks: &[DefId]) -> bool {
+    (cx.defs.iter_read()).any(|(_, d)| shares_lock(cx, d.as_ref(), locks))
 }
 
 /// Does `d` share a lock in a capture (a quick look before the walk)?

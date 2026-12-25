@@ -33,7 +33,7 @@ of the C signature, and a wrong one corrupts memory. So the design has three par
 crosses** (types and their lowering), **checking the declaration against the library's
 headers**, and **marking and confining the code that relies on it** (`unsafe`, `allowNative`).
 
-`packages/sqlite` is the worked example: it calls SQLite's C API directly, each call one direct C
+The `velt/db/sqlite` package of [velt-lang/db](https://github.com/velt-lang/db) is the worked example: it calls SQLite's C API directly, each call one direct C
 call with no glue layer, no handle table and no lock in between, and passes strings without
 copying them:
 
@@ -367,6 +367,40 @@ const got = unsafe { recv(fd, data.subarray(filled, end), (end - filled) as usiz
 
 An unsafe `addressOf(xs, i): Ptr<T>` is deliberately absent: it would hand Velt code a raw
 address into an array that a later `push` may move.
+
+### Elements of any type: `lendArray`
+
+A C function has no type parameters, so a library that is generic over the elements, as one that
+fills a graphics card's buffers is, can't declare `const Body *` for a struct only its caller
+knows. For a C function that takes a `void *` it lends the array's own memory:
+
+```ts
+declare c("webgpu") function wgpuQueueWriteBuffer(
+  queue: Ptr<Queue>, buffer: Ptr<GpuBuffer>, offset: u64, data: Ptr<void>, size: usize): void;
+
+function write<T>(queue: Ptr<Queue>, buffer: Ptr<GpuBuffer>, xs: readonly T[]): void {
+  // SAFETY: the queue copies the bytes before it returns.
+  unsafe {
+    lendArrayReadonly(xs, (at, bytes) => wgpuQueueWriteBuffer(queue, buffer, 0, at, bytes));
+  }
+}
+```
+
+- `lendArrayReadonly(xs, use)` and `lendArray(xs, use)` (velt/ffi, `std/ffi/lend.velt`, both unsafe)
+  call `use` with the address of the first element and the number of bytes, and give what it
+  returns. Nothing is copied. The array is held until `use` returned, whatever `use` drops (the
+  functions are never inlined, so the optimizer sees a call that uses it); that
+  `use` doesn't change it and that C doesn't keep the address is the caller's promise. An empty array
+  gives an address that isn't `NULL`, and 0 bytes.
+- `lendArray` is for memory C writes: it takes no `readonly` array, and a view (an `any` converted to
+  `T[]`) gives the elements back to the array behind it, also when `use` throws. An array frozen while the program runs
+  (`Object.freeze`) is written without an error.
+- `T` is a number type or a `struct`, plain or `declare c`, whose fields are numbers or such structs. A
+  plain struct lies in memory as the same struct of C: its fields in their order, each at a multiple
+  of its alignment, and any bytes are a value of it. The bytes between fields go
+  along and may be anything, which matters to code that hashes or sends them. Any other `T` is an error where the generic
+  function is called with it (velt_sema `c_memory.rs`): C could write bytes that are no `bool`,
+  pointer or string.
 
 ### C structs
 
@@ -836,8 +870,9 @@ function onRow(n: i32, row: Ptr<u8> | null): i32 { … }
 - **Panics never unwind into C**: one that reaches the export ends the process. The function is
   `vir::Function::stops_unwind`. In LLVM every call in it is an `invoke` whose landing pad
   aborts, as clang does for `noexcept` and Rust for `extern "C"` (`landingpad … cleanup` with
-  the C library's `__gcc_personality_v0` against glibc and macOS, and against musl, whose kit has no
-  libgcc, with one the module defines, `velt_eh_stop_unwind`; a `cleanuppad` under
+  the C library's `__gcc_personality_v0` on macOS, and on Linux with one the module defines,
+  `velt_eh_stop_unwind`, as the musl kit has no libgcc and glibc's brings in the unwinder; a
+  `cleanuppad` under
   `__C_specific_handler` on Windows); an `invoke` is never a tail call, so the frame always exists to stop at. Cranelift on
   Linux and macOS emits no unwind information for it, so the unwinder cannot pass it; Cranelift
   on Windows x64 names a language handler (`velt_eh_stop`, `crates/velt_codegen_cl/src/eh_seh.rs`)
@@ -1058,8 +1093,9 @@ Every library is a logical name in `native.c`, with one source per target:
   The name is checked to be at most 64 bytes and never a linker flag or a file. Every build links
   the libraries the program's declarations name (`-lname`, `-framework Name`, `name.lib`), and
   `velt dev` opens them (`dlopen` with `RTLD_GLOBAL`, `LoadLibraryA`). The bundled linker's kits
-  have only the platform's own libraries, so another system library links with the system
-  linker.
+  have only the platform's own libraries; another one is searched on the host, after the kit
+  (`velt_link` `host_libs.rs`): in `$LIBRARY_PATH` and the distribution's directories on Linux,
+  in the SDK of the Xcode command line tools on macOS. A build for another target has none.
 - **`sources`**: `.c` files under `native/` with optional `defines` and `includes` (directories
   under `native/` searched for `#include <...>` after the package root, for vendored sources
   written for an include path: `-Inative/glfw/include`), and `platforms`: by build condition
@@ -1071,8 +1107,12 @@ Every library is a logical name in `native.c`, with one source per target:
   code). The header check reads the headers with the target's lists. Built by `velt native build`
   with the pinned `zig cc` for any target from any machine (macOS 11 on arm64 and 10.12 on
   x86_64, glibc 2.17). The build is reproducible: `-O2 -g0 -fPIC -ffunction-sections`, run in the
-  package root with relative paths and `SOURCE_DATE_EPOCH=0`, so two builds in other directories
-  give the same bytes. A library that has Objective-C sources or a `framework:` link on an Apple
+  package root with relative paths and `SOURCE_DATE_EPOCH=0`, and shared libraries are linked with
+  `-s` (zig's parts of glibc and its runtime bring debug information with its paths; the names of
+  functions that aren't exported go with it), so two builds in other directories give the same
+  bytes, on any Linux machine. On Windows zig rounds `long double` constants of its C library for
+  x86_64 Windows, so libraries that others compare are built on Linux. A library that has
+  Objective-C sources or a `framework:` link on an Apple
   target compiles against the macOS SDK (`SDKROOT`, else `xcrun --show-sdk-path`; Cocoa's headers
   and those they include are the SDK's, which zig does not ship): its headers come before zig's,
   its version is part of the bundle's key, and without one the build says so. A source may read
@@ -1084,7 +1124,8 @@ Every library is a logical name in `native.c`, with one source per target:
   unchanged. Libraries are built when a program links or loads them
   (`crates/veltc/src/native/c_sources.rs`), never at install. `velt publish` builds every
   `targets` entry, and installs fetch and verify the bundles
-  ([native_abi.md](../contracts/native_abi.md)), so users never run zig. Building a git or url package from source instead
+  ([native_abi.md](../contracts/native_abi.md)); a registry package's C sources are built on the user's
+  machine only for a target it has no bundle for. Building a git or url package from source
   needs `VELT_NATIVE_FROM_SOURCE=1`, which runs zig on its C sources here.
 - **`crate`**: a Rust crate under `native/` (`crate: "native/md"`, its `Cargo.toml` and
   `Cargo.lock`), whose `#[no_mangle] pub extern "C"` items are the library, declared with
@@ -1151,6 +1192,9 @@ Every library is a logical name in `native.c`, with one source per target:
 - **Linking**: debug builds link the shared library (with an rpath), release builds the static
   archive, and musl programs always the static one. Windows links the DLL in both modes: zig's
   Windows objects are MinGW's, and a DLL brings its own C runtime behind its import library.
+  A shared library built on Linux doesn't record the system libraries it calls (`links`): the
+  program that links it records them, though it calls none of them itself (`records_all` in
+  velt_link).
   `velt dev` loads the shared library with `RTLD_GLOBAL`; a change under `native/` restarts the
   host.
 - **`c`, the C library**, is predefined: libc, libSystem, or the UCRT on Windows; WASI's libc on
@@ -1161,7 +1205,7 @@ Every library is a logical name in `native.c`, with one source per target:
   (`crates/veltc/src/native/c_decls.rs`). A static library adds only what a program calls, so
   this costs nothing when unused.
 
-`packages/sqlite` builds SQLite's amalgamation from `native/` with the options rusqlite's
+The `velt/db/sqlite` package builds SQLite's amalgamation from its `native/` with the options rusqlite's
 `bundled` build uses as `defines`, and declares its `SQLITE_*` constants with `declare c const`.
 
 ### std's system calls

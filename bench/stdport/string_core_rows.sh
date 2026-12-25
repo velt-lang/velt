@@ -22,6 +22,7 @@
 # toolchain ships), where by default it is off and every std module a program reaches is compiled
 # into it.
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/../pinned_zig.sh"
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 BASE_VELT=$1
 BASE_TREE=$(cd "$2" && pwd)

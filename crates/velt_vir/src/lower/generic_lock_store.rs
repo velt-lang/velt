@@ -11,6 +11,7 @@
 use velt_common::{Diagnostic, Span};
 use velt_sema::hir::{self, Callee, DefId, ExprKind as E, Intrinsic, LocalId, PassMode};
 
+use super::whole::Whole;
 use super::FnLower;
 
 impl FnLower<'_, '_> {
@@ -75,7 +76,7 @@ impl FnLower<'_, '_> {
 /// constructor's arguments, a literal's elements, either branch), and the same in the closures
 /// the body makes, whose captures of those locals stand for the parameters too.
 fn scan(
-    hir: &hir::Program,
+    hir: Whole<'_>,
     b: &hir::Block,
     map: &[(LocalId, LocalId)],
     stores: &mut Vec<(LocalId, hir::TyId, Span)>,

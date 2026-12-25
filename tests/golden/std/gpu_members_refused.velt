@@ -1,0 +1,49 @@
+// Fields of constants that aren't known to stay one number.
+import { gpu } from "velt/gpu";
+
+const CHANGED = { width: 3 };
+const PASSED = { width: 3 };
+const HALF = { size: 0.5, name: "half", list: [1, 2] };
+
+enum Name {
+  A = "a",
+}
+
+function widen(x: { width: number }): void {
+  x.width += 1;
+}
+
+@gpu
+function changed(y: u32[]): void {
+  for (let i = 0; i < y.length; i++) {
+    y[i] = CHANGED.width as u32;
+  }
+}
+
+@gpu
+function passed(y: u32[]): void {
+  for (let i = 0; i < y.length; i++) {
+    y[i] = PASSED.width as u32;
+  }
+}
+
+@gpu
+function wide(y: f32[]): void {
+  for (let i = 0; i < y.length; i++) {
+    const half = HALF.size;
+    y[i] = HALF.name.length as f32;
+    y[i] = HALF.list[0] as f32;
+  }
+}
+
+@gpu
+function named(y: u32[]): void {
+  for (let i = 0; i < y.length; i++) {
+    const a = Name.A;
+  }
+}
+
+function main(): void {
+  CHANGED.width = 4;
+  widen(PASSED);
+}

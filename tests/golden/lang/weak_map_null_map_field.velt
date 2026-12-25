@@ -1,0 +1,27 @@
+// A weak map whose values have a field that may be a map or `null`: a pointer, null for none, as
+// the walk of the value's references reads it (#379).
+class Item {
+  constructor(public id: number) {}
+}
+class Part {
+  constructor(public item: Item) {}
+}
+class V {
+  m: Map<symbol, Item> | null = null;
+}
+const refs: WeakRef<Item>[] = [];
+function put(w: WeakMap<Item, V>, i: number): void {
+  const a = new Item(i);
+  refs.push(new WeakRef(a));
+  const o = new V();
+  
+  w.set(a, o);
+}
+function main(): void {
+  const w = new WeakMap<Item, V>();
+  for (let i = 0; i < 3; i++) put(w, i);
+  let alive = 0;
+  for (const r of refs) if (r.deref() !== undefined) alive++;
+  console.log("alive", alive);
+}
+main();

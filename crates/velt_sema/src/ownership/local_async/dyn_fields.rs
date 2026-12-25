@@ -4,9 +4,10 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::ctx::Ctx;
-use crate::hir::DefId;
+use crate::hir::{DefId, TyId};
 
 use super::containers::{followed, Containers};
+use super::from_std::given_by_std;
 use super::graph::{
     field_key, untraced_field, untraced_value, FieldKey, Graph, Node, Why, CROSSES,
 };
@@ -23,17 +24,19 @@ impl Propagation {
         dynamic: types::Dynamic,
     ) -> bool {
         let mut changed = false;
+        self.cross_filled(g, &dynamic.fields);
         let keyed = (dynamic.fields.into_iter()).map(|(name, w)| {
             let key = w.field.and_then(|(d, i)| field_key(cx, d, i));
             (key.unwrap_or(FieldKey::Name(name)), w)
         });
-        for (key, w) in by_name(cx, keyed.collect()) {
+        for (key, w) in by_name(cx, keyed) {
             for n in g.field_nodes(&key) {
                 changed |= self.cross_stored(cx, g, n, w);
             }
         }
         changed |= self.cross_any_stores(cx, g);
         self.dynamic.extend(dynamic.holders);
+        self.thrown.extend(dynamic.thrown);
         let sent = std::mem::take(&mut self.sent);
         let reads = std::mem::take(&mut self.reads);
         if dynamic.containers.is_empty() && sent.is_empty() && reads.is_empty() {
@@ -53,6 +56,7 @@ impl Propagation {
             };
             let exact = Why {
                 via: Some(g.tys[n]),
+                given: None,
                 ..w
             };
             let put = held.local(d, l);
@@ -71,12 +75,54 @@ impl Propagation {
         changed
     }
 
+    /// The functions the program stores in the fields of a function type of crossing objects
+    /// cross with them (#6013); an open field's are told by its type, which goes to `fns`. Whether a
+    /// flag changed.
+    pub(super) fn cross_fn_fields(
+        &mut self,
+        cx: &Ctx,
+        g: &Graph,
+        fns: &mut FxHashMap<TyId, Why>,
+        dynamic: &mut types::Dynamic,
+    ) -> bool {
+        let mut changed = false;
+        let found = std::mem::take(&mut dynamic.fn_fields);
+        for ((key, ty), w) in by_name(cx, found.into_iter().map(|(k, t, w)| ((k, t.0), w))) {
+            if !g.fn_fields.is_open(&key) {
+                changed |= self.cross_fn_field(g, &key, w);
+                continue;
+            }
+            if fns.get(&TyId(ty)).is_none_or(|old| w.before(old, cx)) {
+                fns.insert(TyId(ty), w);
+            }
+        }
+        changed
+    }
+
+    /// Node `n` crosses: the functions of the fields read into it do.
+    pub(super) fn cross_read_fields(&mut self, g: &Graph, n: usize, w: Why) {
+        for key in g.fn_fields.read_into(n) {
+            self.cross_fn_field(g, key, w);
+        }
+    }
+
+    fn cross_fn_field(&mut self, g: &Graph, key: &FieldKey, w: Why) -> bool {
+        let mut changed = false;
+        for n in g.fn_fields.nodes_of(key) {
+            if self.flags[n] & CROSSES == 0 {
+                self.set(n, CROSSES, Some(w));
+                changed = true;
+            }
+        }
+        changed
+    }
+
     /// What is stored in a member of an `any` crosses with the object, where the graph shows the
     /// object crossing (`m.data = o; o.f = …`).
     fn cross_any_stores(&mut self, cx: &Ctx, g: &Graph) -> bool {
         let mut changed = false;
         for s in &g.any_stores {
-            if self.flags[s.value] & CROSSES != 0 {
+            if !self.may_add(s.value, None) {
                 continue;
             }
             let mut seen = FxHashSet::default();
@@ -87,7 +133,8 @@ impl Propagation {
                     continue;
                 }
                 if self.flags[n] & CROSSES != 0 {
-                    why = self.why[n];
+                    // What a member of it holds is no error alone.
+                    why = self.why[n].map(|w| Why { error: false, ..w });
                     break;
                 }
                 work.extend(g.srcs[n].iter().map(|&(m, _)| m));
@@ -99,6 +146,48 @@ impl Propagation {
         changed
     }
 
+    /// What the program made dynamic crosses for the reasons in `dynamic` since the last call
+    /// (`done`: how many of them it saw). False when there are none.
+    pub(super) fn cross_made(&mut self, cx: &Ctx, g: &Graph, done: &mut usize) -> bool {
+        // The first reason of the batch, or one that ranks before it: a node keeps the first
+        // reason it gets, so one is enough.
+        let best = |ws: &[Why]| {
+            let rest = ws.iter().copied();
+            rest.reduce(|best, w| if w.before(&best, cx) { w } else { best })
+        };
+        let mut more = false;
+        let dynamic = self.dynamic[*done..].to_vec();
+        *done = self.dynamic.len();
+        // Whole, then what crosses as an error alone.
+        for error in [false, true] {
+            let of = |ws: &[Why]| -> Vec<Why> {
+                ws.iter().filter(|w| w.error == error).copied().collect()
+            };
+            let any = best(&of(&dynamic));
+            for d in &g.dynamic {
+                let (n, Some(why)) = (d.node, any) else {
+                    continue;
+                };
+                if self.may_add(n, Some(why)) {
+                    let w = Why {
+                        via: None,
+                        made_dyn: Some((d.span, d.ty)),
+                        ..why
+                    };
+                    self.flow(cx, g, n, None, w, true);
+                }
+            }
+            // What a promise is rejected with by hand (`reject(f)`) is caught as a thrown value is.
+            if let Some(w) = any {
+                for s in g.settles.iter().filter(|s| s.rejects) {
+                    self.flow(cx, g, s.node, None, w, false);
+                }
+            }
+            more |= any.is_some();
+        }
+        more
+    }
+
     /// The value of node `n` crosses: one of a dynamic type that the graph can't trace
     /// (`for (const k of KEPT)` over an `unknown[]`) holds what was made dynamic (#2865), or what
     /// its container does; one it traces crosses where its values come from instead.
@@ -106,15 +195,24 @@ impl Propagation {
         if g.reads.contains_key(&n) {
             self.reads.push((n, w));
         }
+        self.cross_given(cx, g, n, w);
         let ty = g.tys[n];
-        let untraced = untraced_value(cx, g, n) || g.std_fed.binary_search(&n).is_ok();
+        let untraced = untraced_value(cx, g, n)
+            || g.std_given.contains(&n)
+            || g.std_fed.binary_search(&n).is_ok();
+        if (untraced || g.opaque[n]) && types::throws_dynamic(cx, ty) {
+            self.thrown.push(w);
+        }
         if !untraced || !types::dynamic_root(cx, ty) {
             return;
         }
-        if matches!(g.nodes[n], Node::Local(..)) && followed(cx, ty) {
-            self.sent.push((n, w));
+        // A `catch` variable, or what is thrown on: a value the program threw.
+        if g.caught.contains(&n) || matches!(w.made_dyn, Some((_, None))) {
+            self.thrown.push(w);
+        } else if matches!(g.nodes[n], Node::Local(..)) && followed(cx, ty) {
+            self.sent.push((n, given_by_std(g, n, w)));
         } else {
-            self.dynamic.push(w);
+            self.dynamic.push(given_by_std(g, n, w));
         }
     }
 
@@ -141,10 +239,10 @@ impl Propagation {
 
     /// The value of node `n`, stored in what crosses, crosses.
     fn cross_stored(&mut self, cx: &Ctx, g: &Graph, n: usize, w: Why) -> bool {
-        if self.flags[n] & CROSSES != 0 {
+        if !self.may_add(n, Some(w)) || !self.flow(cx, g, n, None, Why { field: None, ..w }, false)
+        {
             return false;
         }
-        self.set(n, CROSSES, Some(Why { field: None, ..w }));
         let mut reads = vec![];
         if untraced_field(cx, g, n, &mut reads) {
             self.dynamic.push(w);
@@ -155,7 +253,10 @@ impl Propagation {
 }
 
 /// The first reason for each name (or field key), in their order.
-fn by_name<K: Ord + std::hash::Hash>(cx: &Ctx, all: Vec<(K, Why)>) -> Vec<(K, Why)> {
+fn by_name<K: Ord + std::hash::Hash>(
+    cx: &Ctx,
+    all: impl IntoIterator<Item = (K, Why)>,
+) -> Vec<(K, Why)> {
     let mut best: FxHashMap<K, Why> = FxHashMap::default();
     for (name, w) in all {
         let old = best.entry(name).or_insert(w);

@@ -1,0 +1,53 @@
+// Wider parameters (`method_wider_parameters`) of async methods, methods that throw and methods
+// with defaults, and arguments of unions, collections, tuples and functions (#5885).
+type U = { k: "a"; n: number } | { k: "b"; s: string };
+interface Named { name: string; hi(): string; }
+class P implements Named { constructor(public name: string) {} hi(): string { return "hi " + this.name; } }
+interface H<T> {
+  go(x: T): Promise<number>;
+  def(x: number): number;
+  thr(x: string): number;
+  u(x: { k: "a"; n: number }): string;
+  nm(x: P): string;
+  cb(f: (x: string) => number): number;
+  tup(x: [number, string]): number;
+  mp(x: Map<string, number>): number;
+  arr(x: number[]): number;
+}
+class A<T> implements H<T> {
+  kept: (T | null)[] = [];
+  async go(x: T | null): Promise<number> { this.kept.push(x); await Promise.resolve(); return this.kept.length; }
+  def(x: number = 4): number { return x; }
+  thr(x: string | number): number { if (typeof x === "string") throw new Error("no " + x); return x; }
+  u(x: U): string { return x.k === "a" ? "n" + x.n : x.s; }
+  nm(x: Named): string { return x.hi(); }
+  cb(f: (x: string) => number | string): number { return String(f("abc")).length; }
+  tup(x: readonly (number | string)[]): number { return x.length; }
+  mp(x: ReadonlyMap<string, number> | null): number { return x ? x.size : 0; }
+  arr(x: readonly (number | null)[]): number { return x.reduce<number>((a, b) => a + (b ?? 0), 0); }
+}
+async function main(): Promise<void> {
+  const a = new A<string>();
+  const h: H<string> = a;
+  console.log(await h.go("x"), await h.go("y"), a.kept);
+  console.log(h.def(3), a.def(), a.def(undefined));
+  try { h.thr("s"); } catch (e) { console.log((e as Error).message); }
+  console.log(a.thr(3), h.u({ k: "a", n: 2 }), h.nm(new P("p")), h.cb((x) => x.length * 1000));
+  try { h.cb(() => { throw new RangeError("cb"); }); } catch (e) { console.log(e instanceof RangeError); }
+  console.log(h.tup([1, "a"]), h.mp(new Map([["a", 1]])), h.arr([1, 2]));
+}
+main();
+function via<X extends H<string>>(x: X): string { return x.u({ k: "a", n: 9 }) + x.def(1); }
+console.log(via(new A<string>()));
+for (let i = 0; i < 3; i++) { const h: H<P> = new A<P>(); h.go(new P("q" + i)).then((n) => console.log(n)); }
+// A default that uses an earlier parameter is the method's own to apply.
+interface Two {
+  m(a: number, b: number): number;
+}
+class Own implements Two {
+  m(a: number, b: number = a + 5): number {
+    return a + b;
+  }
+}
+const two: Two = new Own();
+console.log(two.m(1, 5), new Own().m(1));

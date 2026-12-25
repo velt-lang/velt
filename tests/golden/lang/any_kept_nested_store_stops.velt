@@ -1,0 +1,11 @@
+// An array inside one whose other elements a store replaced keeps its numbers (#5849).
+class O {
+  n: i32[][] = [];
+}
+const o = new O();
+const a: any = o;
+a.n = [[1.5], [3]];
+o.n.push([4]);
+o.n[1] = [5];
+console.log(o.n[1][0], o.n[2][0]);
+console.log(o.n[0][0]);

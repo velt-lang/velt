@@ -1,0 +1,5 @@
+export const BASE = "/fn";
+export const LIMIT = 3;
+export const EXACT = "x" as const;
+export const MODE: "on" | "off" = "off";
+export const NAMES = ["a", "b"];

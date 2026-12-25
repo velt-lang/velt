@@ -68,7 +68,9 @@ fn completion_and_hover_come_from_the_schema() {
             "description",
             "keywords",
             "entry",
+            "private",
             "registry",
+            "registries",
             "paths",
             "imports",
             "hostModules",
@@ -79,7 +81,8 @@ fn completion_and_hover_come_from_the_schema() {
             "nativeThreads",
             "tsCompat",
             "lint",
-            "build"
+            "build",
+            "workers"
         ]
     );
 

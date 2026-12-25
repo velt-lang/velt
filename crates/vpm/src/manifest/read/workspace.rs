@@ -29,6 +29,7 @@ impl Reader<'_> {
             member_spans: vec![],
             toolchain: None,
             registry: None,
+            registries: Default::default(),
             dependencies: BTreeMap::new(),
         };
         let Some(fields) = self.object(value, "the workspace") else {
@@ -53,6 +54,7 @@ impl Reader<'_> {
                         ws.registry = Some(s.to_string());
                     }
                 }
+                "registries" => ws.registries = self.registries(v),
                 "dependencies" => ws.dependencies = self.workspace_dependencies(v),
                 _ => self.unknown_key(key, schema::WORKSPACE),
             }

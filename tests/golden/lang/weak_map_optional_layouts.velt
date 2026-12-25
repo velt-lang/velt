@@ -1,0 +1,112 @@
+// A weak map entry whose value refers back to its key through a value that may be `null`, in each
+// layout one has: a pointer (an object only its owner refers to, a shared one), a tagged value (a
+// tuple, an array, a string or an object), a part of another. Each entry goes with
+// its key while the map is alive.
+let freed = 0;
+class Item {
+  constructor(public id: number) {}
+  [Symbol.dispose](): void {
+    freed++;
+  }
+}
+
+// Only its holder refers to one.
+class Part {
+  constructor(public item: Item) {}
+}
+
+class Holder {
+  part: Part | null = null;
+  item: Item | null = null;
+  pair: [Item, number] | null = null;
+  list: Item[] | null = null;
+  parts: (Part | null)[] = [];
+  union: Item | string | null = null;
+  either: Part | Item | null = null;
+  back: (() => number) | null = null;
+  inner: { part: Part | null; deep: [Part | null, number] | null } | null = null;
+}
+
+function holder(i: number, a: Item): Holder {
+  const h = new Holder();
+  switch (i) {
+    case 0:
+      h.part = new Part(a);
+      break;
+    case 1:
+      h.item = a;
+      break;
+    case 2:
+      h.pair = [a, 1];
+      break;
+    case 3:
+      h.list = [a, a];
+      break;
+    case 4:
+      h.parts = [null, new Part(a)];
+      break;
+    case 5:
+      h.union = a;
+      break;
+    case 6:
+      h.either = new Part(a);
+      break;
+    case 7:
+      h.back = () => a.id;
+      break;
+    case 8:
+      h.inner = { part: new Part(a), deep: null };
+      break;
+    case 9:
+      h.inner = { part: null, deep: [new Part(a), 2] };
+      break;
+  }
+  return h;
+}
+
+function holders(m: WeakMap<Item, Holder>, i: number): number {
+  const a = new Item(i);
+  m.set(a, holder(i, a));
+  return m.get(a) === undefined ? 0 : 1;
+}
+
+// The same as the values of record literals, kept in their shape's slots.
+function records(
+  parts: WeakMap<Item, Record<string, Part | null>>,
+  items: WeakMap<Item, Record<string, Item | null>>,
+  plain: WeakMap<Item, Record<string, Part>>,
+  unions: WeakMap<Item, Record<string, Item | string>>,
+  pairs: WeakMap<Item, Record<string, [Part | null, number]>>,
+  i: number,
+): number {
+  const a = new Item(i);
+  parts.set(a, { x: new Part(a), y: null, z: new Part(a) });
+  const b = new Item(i);
+  items.set(b, { x: b, y: null, z: b });
+  const c = new Item(i);
+  plain.set(c, { x: new Part(c), y: new Part(c), z: new Part(c) });
+  const d = new Item(i);
+  unions.set(d, { x: d, y: "text", z: d });
+  const e = new Item(i);
+  pairs.set(e, { x: [new Part(e), 1], y: [null, 2], z: [new Part(e), 3] });
+  return parts.get(a)!["x"]!.item.id + Object.keys(pairs.get(e)!).length;
+}
+
+function main(): void {
+  const m = new WeakMap<Item, Holder>();
+  for (let i = 0; i < 11; i++) {
+    const before = freed;
+    const had = holders(m, i);
+    console.log(i, had, freed - before);
+  }
+  const parts = new WeakMap<Item, Record<string, Part | null>>();
+  const items = new WeakMap<Item, Record<string, Item | null>>();
+  const plain = new WeakMap<Item, Record<string, Part>>();
+  const unions = new WeakMap<Item, Record<string, Item | string>>();
+  const pairs = new WeakMap<Item, Record<string, [Part | null, number]>>();
+  const before = freed;
+  let n = 0;
+  for (let i = 0; i < 3; i++) n += records(parts, items, plain, unions, pairs, i);
+  console.log(n, freed - before);
+}
+main();

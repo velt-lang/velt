@@ -1,0 +1,28 @@
+gpu_discard_refused.velt:16:13: error: `asks` calls `lit`, whose result is of type `f32 | null`: this can't run on the graphics card
+  = note: nothing there is `null` or `undefined`: say so with a `bool` beside it
+  = note: `asks` is marked `@gpu`
+
+gpu_discard_refused.velt:23:3: error: `calls` calls `cut`, whose result is of type `Vec4f | null`: this can't run on the graphics card
+  = note: nothing there is `null` or `undefined`: say so with a `bool` beside it
+  = note: `calls` is marked `@gpu`
+
+gpu_discard_refused.velt:29:10: error: `hands_on` calls `cut`, whose result is of type `Vec4f | null`: this can't run on the graphics card
+  = note: nothing there is `null` or `undefined`: say so with a `bool` beside it
+  = note: `hands_on` is marked `@gpu`
+
+gpu_discard_refused.velt:34:30: error: `keeps` uses a value of type `Vec4f | null`: this can't run on the graphics card
+  = note: nothing there is `null` or `undefined`: say so with a `bool` beside it
+  = note: `keeps` is marked `@gpu`
+
+gpu_discard_refused.velt:38:1: error: `undefined_is_none` returns `undefined`: this can't run on the graphics card
+  = note: a pixel without a colour is `null`: write `| null`, and return that
+  = note: `undefined_is_none` is marked `@gpu`
+
+gpu_discard_refused.velt:44:10: error: `numbered` returns `null`, a pixel without a colour, in a function that numbers its runs with `@index`: this can't run on the graphics card
+  = note: a colour, or none, is what a function for pixels gives: write to an array instead
+  = note: `numbered` is marked `@gpu`
+
+gpu_discard_refused.velt:56:27: error: this reads a texture with `sample` under a condition that may differ between two pixels: this can't run on the graphics card
+  = note: the graphics card takes the level from four pixels beside each other, which all have to come here: read the texture before the condition, or write `sampleLevel` with a level; a condition of constants and of the structs, numbers and `bool`s the marked function takes is the same for every pixel
+  = note: a pixel it returned `null` for has to go on to the read, but goes through no loop: read the texture before the `return null`, or before the loop
+  = note: `in_a_loop` is marked `@gpu`

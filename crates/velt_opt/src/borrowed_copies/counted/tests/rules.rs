@@ -16,11 +16,14 @@ fn a_member_address_handed_to_a_function_that_is_not_glue_keeps_the_count() {
 fn a_value_read_out_of_the_object_and_used_after_a_freeing_call_keeps_the_count() {
     // `r = this.data; r.count++; o = r.first; [freeing(this)]; y = o.len; release r; return y`:
     // `o` has no reference of its own, and the last thing keeping it is `r`'s (`for (const [o, n]
-    // of pairs)`). Its count of its own (`shared`) needs nothing from `r`.
-    for (free, shared, borrows) in [
-        (false, false, true),
-        (true, false, false),
-        (true, true, true),
+    // of pairs)`). Its count of its own (`shared`) needs nothing from `r`, unless lowering lent
+    // `o` (`LocalDecl::lent`): then the count is another's (`kept.push(o)`).
+    for (free, shared, lent, borrows) in [
+        (false, false, false, true),
+        (true, false, false, false),
+        (true, true, false, true),
+        (false, true, true, true),
+        (true, true, true, false),
     ] {
         let mut k = kit();
         let mut fb = FuncBuilder::export("f", &[Ty::Ptr], Ty::U64);
@@ -48,12 +51,14 @@ fn a_value_read_out_of_the_object_and_used_after_a_freeing_call_keeps_the_count(
             false => exit,
         };
         fb.ret(exit, copy_local(y));
-        let f = k.pb.add(fb.finish());
+        let mut func = fb.finish();
+        func.locals[o.0 as usize].lent = lent;
+        let f = k.pb.add(func);
         let p = k.pb.finish();
         assert_eq!(
             decide(p, f, &[[q, q2]]),
             vec![borrows],
-            "free {free} shared {shared}"
+            "free {free} shared {shared} lent {lent}"
         );
     }
 }

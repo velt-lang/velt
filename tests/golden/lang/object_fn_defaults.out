@@ -1,0 +1,17 @@
+plain run 2
+plain held 3
+run 2
+held 3
+direct 1
+short 1
+loose 1
+loose 7
+list 0
+plain list 1
+5,4
+6
+10
+w5,e5,m5-none w7 m1ynone
+9 9 true none
+a b k t other
+4,2,l,r,t6,u1 -4 8

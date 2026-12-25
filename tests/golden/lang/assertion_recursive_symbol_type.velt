@@ -1,0 +1,59 @@
+// `{ … } as T` for a `T` that holds itself and has the `typeof` of a symbol constant (#6175).
+const Text = Symbol("text");
+const Group: unique symbol = Symbol("group");
+const BRAND: unique symbol = Symbol("brand");
+
+type Tree = { type: string | typeof Text | typeof Group; text?: string; kids: Tree[] };
+
+function none(): Tree[] {
+  return [];
+}
+
+function leaf(text: string): Tree {
+  return { type: Text, text, kids: none() } as Tree;
+}
+
+function make(type: Tree["type"], ...kids: Tree[]): Tree {
+  return { type, kids, [BRAND]: true } as Tree;
+}
+
+function show(t: Tree): string {
+  if (t.type === Text) {
+    return t.text ?? "";
+  }
+  const inner = t.kids.map(show).join("");
+  return t.type === Group ? inner : `<${String(t.type)}>${inner}</${String(t.type)}>`;
+}
+
+console.log(show(make("p", leaf("a"), make(Group, leaf("b"), make("i", leaf("c"))))));
+console.log((make("p") as any)[BRAND], (leaf("a") as any)[BRAND]);
+
+type Chain = { mark: typeof Text; next: Chain | null };
+const last = { mark: Text, next: null } as Chain;
+const first = { mark: Text, next: last } as Chain;
+console.log(first.next === last, first.mark === Text, last.next);
+
+const nested = { type: Group, kids: [{ type: "b", kids: none() }, leaf("x")] } as Tree;
+console.log(show(nested), nested.kids.length);
+
+type Doc = { root: Tree; kind: typeof Group };
+const doc = { root: nested, kind: Group } as Doc;
+console.log(doc.root === nested, show(doc.root));
+const maybe = { mark: Text, next: first } as Chain | null;
+console.log(maybe?.next?.next === last);
+
+// Values that differ in the symbol's type alone, one level written out.
+type Loose = { root: { mark: symbol; next: Chain | null } };
+const loose: Loose = { root: { mark: Text, next: first } };
+const tight = loose as { root: Chain };
+console.log(tight.root.mark === Text, tight.root.next === first);
+const maybeTight = loose as { root: Chain } | null;
+console.log(maybeTight?.root.next === first);
+const back = tight as Loose;
+console.log(back.root.mark === Text);
+const long: { mark: symbol; next: { mark: symbol; next: Chain | null } | null } = {
+  mark: Text,
+  next: { mark: Text, next: last },
+};
+const chain = long as Chain;
+console.log(chain.next?.next === last, chain.mark === Text);

@@ -1,0 +1,49 @@
+// Functions that never return, as values of a type that says so: an arrow that throws, one that
+// calls such a function, one that loops until it throws, one taking fewer parameters, in a field,
+// as an argument and as an arm of `?:` (#4929 refuses only those that give a value).
+type Fail = (why: string) => never;
+type Steps = { stop: () => never };
+
+function fail(why: string): never {
+  throw new Error(why);
+}
+
+function run(f: () => never): string {
+  try {
+    f();
+  } catch (e) {
+    return (e as Error).message;
+  }
+}
+
+function pick(c: boolean): Fail {
+  return c
+    ? fail
+    : (why) => {
+        throw new Error("other " + why);
+      };
+}
+
+function main() {
+  const throws: () => never = () => {
+    throw new Error("arrow");
+  };
+  const calls: () => never = () => fail("called");
+  const loops: () => never = () => {
+    let n = 0;
+    while (true) {
+      n++;
+      if (n > 3) throw new Error("loop " + n);
+    }
+  };
+  const fewer: Fail = () => fail("fewer");
+  const s: Steps = { stop: () => fail("field") };
+  console.log(run(throws), run(calls), run(loops), run(s.stop));
+  console.log(
+    run(() => fewer("x")),
+    run(() => pick(true)("a")),
+    run(() => pick(false)("b")),
+  );
+}
+
+main();

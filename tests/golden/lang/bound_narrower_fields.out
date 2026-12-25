@@ -1,0 +1,10 @@
+undo [ 'undo', 'add' ]
+1 text 5
+some text/undefined null/w 2/undefined
+hi rex, woof object undefined string undefined
+x 3
+key
+5 6 7
+5
+0 [ 'inc', 'reset' ]
+some long text value [ 'add2', 'is add', 'other', 'undo5', 'undone' ]

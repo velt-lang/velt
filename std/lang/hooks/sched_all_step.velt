@@ -5,7 +5,7 @@
 // reaction, `J_TICKET`), and one that settles otherwise is ready a step later unless the
 // reaction's turn (`J_MADE`) has passed.
 
-import { inline } from "velt/lang/intrinsics";
+import { inline, noInline } from "velt/lang/intrinsics";
 import * as al from "./sched_all";
 import * as m from "./sched_mem";
 import * as micro from "./sched_micro";
@@ -17,6 +17,13 @@ import * as wk from "./sched_wake";
  * yet (tickets never reach it).
  */
 export const PEND: usize = 1 << 63;
+
+/**
+ * The top bit of a child's ticket (`C_TICKET`; tickets never reach it): it woke in a credited
+ * entry, which is Node's reaction on it, so it comes before the children whose entries are still
+ * queued; the ticket is the entry of the awaiter's own step (sched_all.velt `allWakeByRef`).
+ */
+export const REACTED: usize = 1 << 63;
 
 /**
  * Does join `j`, being made on worker `e` (0 off the workers), look at its children now, as
@@ -42,7 +49,7 @@ export function subscribes(j: usize, e: usize): bool {
 export function stepReached(j: usize, cx: usize): bool {
   const w = m.ld(cx + 8);
   const k = t.exec() === 0 ? 0 : wk.taskOf(w);
-  if (k === 0 || micro.reached(k, m.ld(j + al.J_TICKET) as u64, w)) {
+  if (k === 0 || micro.reached(k, (m.ld(j + al.J_TICKET) & ~REACTED) as u64, w)) {
     m.st(j + al.J_TICKET, 0);
     return true;
   }
@@ -99,4 +106,112 @@ export function settledPoll(j: usize, cx: usize): u32 {
     return 1;
   }
   return stepReached(j, cx) ? 1 : 0;
+}
+
+/** Join `j` settled in the reaction of a child whose wake queued the awaiter's step, `ticket`. */
+export function settledAt(j: usize, cx: usize, ticket: usize): u32 {
+  m.st(j + al.J_TICKET, ticket);
+  return stepReached(j, cx) ? 1 : 0;
+}
+
+/** [`childTurn`]: the child's reaction is still queued. */
+export const LATER: usize = ~0;
+
+/**
+ * Join or race `j`'s children woken since its last poll, taken off the ready stack: those whose
+ * reaction ran when they woke (`REACTED`) go before the children still waiting, the others after
+ * them, each group in wake order (`J_FIRST` to `J_LAST`). Is any there? One batch a poll: a child
+ * woken during it runs at the next poll. The children waiting are not walked: there may be
+ * thousands, with a poll for each.
+ */
+export function takeReady(j: usize): bool {
+  let c = m.takeStack(j + al.J_READY);
+  if (c !== 0) {
+    // The stack is newest first: turned into wake order.
+    const newest = c;
+    let prev: usize = 0;
+    let marks: usize = 0;
+    while (c !== 0) {
+      const next = m.ld(c + al.C_NEXT);
+      marks = marks | m.ld(c + al.C_TICKET);
+      m.st(c + al.C_NEXT, prev);
+      prev = c;
+      c = next;
+    }
+    if ((marks & REACTED) === 0) {
+      append(j, prev, newest);
+    } else {
+      reactedFirst(j, prev);
+    }
+  }
+  return m.ld(j + al.J_FIRST) !== 0;
+}
+
+/** The children from `first` to `last` go after those of join or race `j` that wait. */
+@inline("always")
+function append(j: usize, first: usize, last: usize): void {
+  const end = m.ld(j + al.J_LAST);
+  if (end === 0) {
+    m.st(j + al.J_FIRST, first);
+  } else {
+    m.st(end + al.C_NEXT, first);
+  }
+  m.st(j + al.J_LAST, last);
+}
+
+/** `takeReady` of the children from `c` on, in wake order, where some `REACTED`. */
+@noInline
+function reactedFirst(j: usize, c: usize): void {
+  let first: usize = 0;
+  let last: usize = 0;
+  while (c !== 0) {
+    const next = m.ld(c + al.C_NEXT);
+    m.st(c + al.C_NEXT, 0);
+    if ((m.ld(c + al.C_TICKET) & REACTED) !== 0) {
+      if (last === 0) {
+        first = c;
+      } else {
+        m.st(last + al.C_NEXT, c);
+      }
+      last = c;
+    } else {
+      append(j, c, c);
+    }
+    c = next;
+  }
+  const rest = m.ld(j + al.J_FIRST);
+  m.st(last + al.C_NEXT, rest);
+  m.st(j + al.J_FIRST, first);
+  if (rest === 0) {
+    m.st(j + al.J_LAST, last);
+  }
+}
+
+/**
+ * Has the turn of `c`, the first of join or race `j`'s waiting children, come for the awaiter
+ * polling it with `cx`: the entry its wake queued (`C_TICKET`)? If not (`LATER`), that entry is the
+ * one the next poll waits for (`J_TICKET`). Else `c` is off the list before its poll (a wake during
+ * it queues it again), and the result is the ticket of the awaiter's own step where the child's
+ * reaction ran as it woke (`REACTED`), or 0. `turn`: the ticket whose turn this poll is (0: none
+ * known), which nothing up to it needs to look for in the queue.
+ */
+@inline("always")
+export function childTurn(j: usize, c: usize, cx: usize, turn: usize): usize {
+  const ticket = m.ld(c + al.C_TICKET);
+  if (ticket > turn && (ticket & REACTED) === 0) {
+    const w = m.ld(cx + 8);
+    const k = t.exec() === 0 ? 0 : wk.taskOf(w);
+    if (k !== 0 && !micro.reached(k, ticket as u64, w)) {
+      m.st(j + al.J_TICKET, ticket);
+      return LATER;
+    }
+  }
+  const next = m.ld(c + al.C_NEXT);
+  m.st(j + al.J_FIRST, next);
+  if (next === 0) {
+    m.st(j + al.J_LAST, 0);
+  }
+  m.st(c + al.C_TICKET, 0);
+  m.swap(c + al.C_QUEUED, 0);
+  return (ticket & REACTED) === 0 ? 0 : ticket & ~REACTED;
 }

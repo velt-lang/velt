@@ -1,0 +1,68 @@
+// A constructor's field after `this.f ??= v`, `||=` and `&&=`: assigned, and narrowed as in a method
+// (#5801). A parameter's value, a declared one, an initializer's, a base class's, in an `if` and in
+// a closure.
+type P = { x: number };
+
+class Lists {
+  list?: number[];
+  given: number[] | null;
+  start: P | null = null;
+  text: string | null = null;
+  map: Map<string, number> | undefined;
+  n: number | null = null;
+  constructor(given: number[] | null) {
+    this.list ??= [];
+    this.list.push(1);
+    this.given = given;
+    this.given ??= [];
+    this.given.push(2);
+    this.start ||= { x: 3 };
+    this.start.x++;
+    this.text ||= "abc";
+    this.map ??= new Map();
+    this.map.set("k", 5);
+    this.n ||= 4;
+    const n: number = this.n;
+    console.log(
+      this.list.length,
+      this.given.join(),
+      this.start.x,
+      this.text.length,
+      this.map.size,
+      n,
+    );
+    this.given &&= [...this.given, 6];
+    this.given ??= [7];
+    console.log(this.given.join());
+  }
+}
+
+new Lists(null);
+new Lists([8, 9]);
+
+class Base {
+  items: string[] | null = null;
+}
+
+class Derived extends Base {
+  own: P | null;
+  constructor(own: P | null, more: boolean) {
+    super();
+    this.items ??= ["base"];
+    this.items.push("derived");
+    this.own = own;
+    if (more) {
+      this.own ??= { x: 1 };
+      this.own.x += 10;
+    }
+    const later = (): number => {
+      this.own ??= { x: 100 };
+      return this.own.x;
+    };
+    console.log(this.items.join(), later(), later());
+  }
+}
+
+new Derived(null, true);
+new Derived(null, false);
+new Derived({ x: 5 }, true);

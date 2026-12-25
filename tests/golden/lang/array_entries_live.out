@@ -1,0 +1,45 @@
+0 a text that is long enough for the heap 1
+1 a text that is long enough for the heap 2
+2 a text that is long enough for the heap 10
+3 a text that is long enough for the heap 21
+0 1 3
+1 2 3
+2 9 3
+0ap a1 1new11 2new22 3new33 
+0 a text that is long enough for the heap 1
+1 a text that is long enough for the heap 2
+0 a text that is long enough for the heap 3 0
+1 a text that is long enough for the heap 4 0
+0 a text that is long enough for the heap 5 0
+1 a text that is long enough for the heap 6 0
+0 a text that is long enough for the heap 7 false
+1 a text that is long enough for the heap 8 true
+2 added true
+0 a text that is long enough for the heap 1 2
+1  10 3
+2 101 0
+0 a text that is long enough for the heap c 1
+1 a text that is long enough for the heap d 2
+2 z 5
+0 a text that is long enough for the heap c 2
+1 a text that is long enough for the heap d 2
+2 z 2
+3 y 2
+0 11
+1 12
+2 15
+3 16
+1 own 1
+2 own 2
+3 own 3
+4 own 4
+0 0 22
+1 0 23
+1 1 24
+0a text that is long enough for the heap c,1a text that is long enough for the heap d,2z,3y
+a text that is long enough for the heap 10
+a text that is long enough for the heap g1
+a text that is long enough for the heap g2
+a text that is long enough for the heap 8
+0 a text that is long enough for the heap 9
+1 a text that is long enough for the heap after

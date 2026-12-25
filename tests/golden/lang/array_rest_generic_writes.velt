@@ -1,0 +1,63 @@
+// check: no leaks
+// Writes a generic body makes into an element of `[X, ...A]` at an array `A` reach the
+// caller's value, a tuple or a tuple with an array rest (#4885). The output is Node's.
+function inc<A extends readonly unknown[]>(t: readonly [{ n: number; xs: number[] }, ...A]): void {
+  t[0].n *= 10;
+  t[0].n++;
+  t[0].xs.push(3);
+  t[0].xs[0] += 1;
+}
+const f: [{ n: number; xs: number[] }, string] = [{ n: 1, xs: [1] }, "s"];
+inc<string[]>(f);
+console.log(f);
+const g: readonly [{ n: number; xs: number[] }, ...string[]] = [{ n: 1, xs: [1] }, "s"];
+inc(g);
+console.log(g);
+function setIn<A extends readonly unknown[]>(t: [[number, number], ...A]): void { t[0][1] = 9; t[0][0]++; }
+const h: [[number, number], string] = [[1, 2], "s"];
+setIn<string[]>(h);
+console.log(h);
+function pushFirst<A extends readonly unknown[]>(t: readonly [string[], ...A], s: string): void {
+  t[0].push(s);
+  t[0][0] = "z";
+}
+const k: [string[], number] = [["p"], 1];
+pushFirst<number[]>(k, "q");
+console.log(k[0].join(), k);
+type P = readonly [string[], ...number[]];
+const d: [string[], number] = [["p"], 1];
+const view: P = d;
+view[0].push("q");
+view[0][0] = "z";
+console.log(d[0].join(), view[0].join(), d);
+// Past the first element of the part, with an index that has an effect.
+let calls = 0;
+function next(): number {
+  calls++;
+  return 2;
+}
+function later<A extends readonly unknown[]>(t: readonly [number[], string[][], ...A], i: number): void {
+  t[0][next()] = 30;
+  t[0][next()] += 3;
+  t[1][1][i] = "w";
+}
+const e: readonly [number[], string[][], ...boolean[]] = [[1, 2, 3], [["a"], ["b", "c"]], true];
+later(e, 1);
+console.log(e, calls);
+// The index runs before a right-hand side with an effect, and the element is still the part's.
+function ordered<A extends readonly unknown[]>(t: readonly [number[], { xs: number[] }, ...A], i: number): void {
+  t[0][i] = next();
+  t[0][i] += next();
+  t[1].xs[i] = next();
+}
+const o: readonly [number[], { xs: number[] }, ...boolean[]] = [[1, 2], { xs: [3, 4] }, true];
+ordered(o, 1);
+console.log(o, calls);
+// An element taken out of the part is another reference to it.
+function keep<X, A extends readonly unknown[]>(t: readonly [X, ...A]): X[] {
+  const x = t[0];
+  return [x, t[0]];
+}
+const kept = keep(e);
+kept[0].push(4);
+console.log(e[0].length, kept[0] === kept[1], kept[1] === e[0]);

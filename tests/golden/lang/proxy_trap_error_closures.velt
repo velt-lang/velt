@@ -1,0 +1,269 @@
+// check: no leaks
+// What a proxy's trap throws in a function stored as a type written without `throws` reaches the
+// `catch` around its call (#5474): the type takes the error, as it does one of a call through
+// `any` (#5451) and one the function throws itself. It ended the program as uncaught.
+type TT = { a: string; b: string };
+
+class E1 extends Error {}
+
+const o: TT = { a: "x", b: "y" };
+const p =
+  new Proxy(o as any, {
+    set(t: any, k: any, v: any): boolean {
+      throw new E1("no set " + String(k));
+    },
+    get(t: any, k: any): any {
+      if (k === "b") {
+        throw new E1("no get " + String(k));
+      }
+      return t[k];
+    },
+  }) as TT;
+
+function check(name: string, f: () => void): void {
+  try {
+    f();
+    console.log(name, "nothing thrown");
+  } catch (e) {
+    console.log(name, (e as Error).message, e instanceof E1);
+  }
+}
+
+class C {
+  cb: (r: TT) => string = (r) => "none";
+  opt: ((r: TT) => string) | null = null;
+  run(r: TT): string {
+    return this.cb(r);
+  }
+}
+
+interface H {
+  on(r: TT): string;
+}
+
+type Opts = { get?: (r: TT) => string; list: { f: (r: TT) => string }[] };
+
+type R = Record<string, number>;
+
+// given to a function
+function case1(): void {
+  function run(f: (r: TT) => string, r: TT): string {
+    return f(r);
+  }
+  check("read", () => {
+    run((r) => r.b, p);
+  });
+  check("write", () => {
+    run(
+      (r) => {
+        r.a = "z";
+        return "w";
+      },
+      p,
+    );
+  });
+  check("fine", () => {
+    console.log(run((r) => r.a, p));
+  });
+}
+
+// a named function
+function case2(): void {
+  function run(f: (r: TT) => string, r: TT): string {
+    return f(r);
+  }
+  function readB(r: TT): string {
+    return r.b;
+  }
+  check("named", () => {
+    run(readB, p);
+  });
+}
+
+// returned
+function case3(): void {
+  function writer(raw: TT): (v: string) => void {
+    return (v: string) => {
+      raw.a = v;
+    };
+  }
+  check("returned", () => writer(p)("z"));
+  const w = writer(p);
+  check("held", () => w("q"));
+}
+
+// in a field, an element and a `Map`
+function case4(): void {
+  const c = new C();
+  c.cb = (r) => r.b;
+  c.opt = (r) => r.b + "!";
+  check("field", () => {
+    c.run(p);
+  });
+  check("optional", () => {
+    c.opt?.(p);
+  });
+  const ls: ((r: TT) => string)[] = [(r) => r.a, (r) => r.b];
+  check("element", () => {
+    for (const l of ls) {
+      l(p);
+    }
+  });
+  const m = new Map<string, (r: TT) => string>();
+  m.set("k", (r) => r.b);
+  check("map", () => {
+    m.get("k")!(p);
+  });
+}
+
+// in an interface, an optional member and nested objects
+function case5(): void {
+  const h: H = { on: (r) => r.b };
+  check("iface", () => {
+    h.on(p);
+  });
+
+  const os: Opts = { get: (r) => r.b, list: [{ f: (r) => r.b }] };
+  check("opts", () => {
+    os.get!(p);
+  });
+  check("deep", () => {
+    os.list[0].f(p);
+  });
+}
+
+// with a `catch` of its own, nested and wrapped
+function case6(): void {
+  function run(f: (r: TT) => string, r: TT): string {
+    return f(r);
+  }
+  check("own catch", () => {
+    console.log(
+      run(
+        (r) => {
+          try {
+            return r.b;
+          } catch (e) {
+            return "caught " + (e as Error).message;
+          }
+        },
+        p,
+      ),
+    );
+  });
+  check("nested", () => {
+    run((r) => run((q) => q.b, r), p);
+  });
+  function twice(f: (r: TT) => string): (r: TT) => string {
+    return (r) => f(r) + f(r);
+  }
+  check("wrapped", () => {
+    twice((r) => r.b)(p);
+  });
+}
+
+// reading a record
+function case7(): void {
+  const r =
+    new Proxy({ a: 1 } as R, {
+      get(t: any, k: any): any {
+        if (k === "b") {
+          throw new E1("rec " + String(k));
+        }
+        return t[k];
+      },
+    }) as R;
+  function run(f: (r: R) => string, r: R): string {
+    return f(r);
+  }
+  check("record", () => {
+    run((q) => String(q.b), r);
+  });
+  check("record in", () => {
+    run((q) => String("a" in q), r);
+  });
+}
+
+// chosen, replaced, a default and spread
+function case8(): void {
+  const flag = Math.random() < 2;
+  const f: (r: TT) => string = flag ? (r) => r.b : (r) => r.a;
+  check("cond", () => {
+    f(p);
+  });
+  let g: (r: TT) => string = (r) => r.a;
+  g = (r) => r.b;
+  check("let", () => {
+    g(p);
+  });
+  function dflt(r: TT, h: (r: TT) => string = (r) => r.b): string {
+    return h(r);
+  }
+  check("default", () => {
+    dflt(p);
+  });
+  const spread = [...[(r: TT): string => r.b]];
+  check("spread", () => {
+    spread[0](p);
+  });
+}
+
+// beside an error of its own
+function case9(): void {
+  function run(f: (r: TT) => string, r: TT): string {
+    return f(r);
+  }
+  check("throws another", () => {
+    run(
+      (r) => {
+        if (r.a === "x") {
+          throw new RangeError("own");
+        }
+        return r.b;
+      },
+      p,
+    );
+  });
+  check("trap", () => {
+    run(
+      (r) => {
+        if (r.a === "no") {
+          throw new RangeError("own");
+        }
+        return r.b;
+      },
+      p,
+    );
+  });
+  function quiet(f: (r: TT) => string, r: TT): string {
+    try {
+      return f(r);
+    } catch {
+      return "quiet";
+    }
+  }
+  console.log(quiet((r) => r.b, p), quiet((r) => r.a, p));
+  const plain: TT = { a: "1", b: "2" };
+  console.log(run((r) => r.b, plain));
+}
+
+// an async function
+async function last(): Promise<void> {
+  const f: (r: TT) => Promise<string> = async (r) => r.b;
+  try {
+    await f(p);
+  } catch (e) {
+    console.log("async", (e as Error).message);
+  }
+}
+
+case1();
+case2();
+case3();
+case4();
+case5();
+case6();
+case7();
+case8();
+case9();
+last();

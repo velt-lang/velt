@@ -1,0 +1,7 @@
+[ true, 'y' ] [ true, 'y', 'z' ] [ [ true, 3 ] ]
+[ false, false, true, 'w' ] [ true, 'y' ]
+[ true, 4, 'true', true ] [ true, 'y' ] [ null, true, 'q' ]
+[ true, 'y' ] [ true, 4 ]
+[ true, false, 'e', false ]
+[ true, false, true ] true false
+147

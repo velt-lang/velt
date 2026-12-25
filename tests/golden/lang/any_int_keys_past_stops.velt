@@ -1,0 +1,5 @@
+// `add` through `any` of a `u64` past the end of `i64` stops instead of storing `-1` (#5563).
+const top: u64 = 18446744073709551615;
+const s: any = new Set<i64>();
+s.add(top);
+console.log(s.size);

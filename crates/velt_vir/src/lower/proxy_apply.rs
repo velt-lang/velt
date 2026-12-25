@@ -25,6 +25,7 @@
 use velt_sema::hir::TyId;
 
 use super::any::{TAG_NULL, TAG_UNDEFINED};
+use super::any_awaited::Awaits;
 use super::any_member::{SLOT_APPLY, SLOT_CALL, ST_OK, ST_UNSUPPORTED};
 use super::glue::VtableKey;
 use super::operand::proj;
@@ -48,7 +49,7 @@ pub(super) enum ProxyThis {
 impl FnLower<'_, '_> {
     /// Whether the `any` descriptor `desc` is a proxy's (`pty`: `Proxy`).
     pub(super) fn desc_is_proxy(&mut self, desc: Operand, pty: TyId) -> Operand {
-        let imp = self.cx.hir.any_impl.unwrap_or(0);
+        let imp = self.cx.hir.any_impl().unwrap_or(0);
         let pdesc = self.vtable_addr(VtableKey::Impl(imp, pty));
         self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc, pdesc))
     }
@@ -106,7 +107,7 @@ impl FnLower<'_, '_> {
                 Place::local(self.copy_to_temp(v, avt))
             }
             ProxyThis::Undefined => {
-                let imp = self.cx.hir.any_impl.unwrap_or(0);
+                let imp = self.cx.hir.any_impl().unwrap_or(0);
                 let u = self.dynamic_undefined_moved(imp, any);
                 Place::local(self.copy_to_temp(u, avt))
             }
@@ -367,7 +368,7 @@ impl FnLower<'_, '_> {
                 self.share_value(Operand::Copy(proj(&tp, Proj::Deref(avt))), any)
             }
             None => {
-                let imp = self.cx.hir.any_impl.unwrap_or(0);
+                let imp = self.cx.hir.any_impl().unwrap_or(0);
                 self.dynamic_undefined_moved(imp, any)
             }
         };
@@ -427,11 +428,11 @@ impl FnLower<'_, '_> {
         &mut self,
         (data, desc, key): (&Operand, &Operand, &Operand),
         (argv, argc, out): (&Operand, &Operand, vir::Local),
+        awaits: Awaits,
     ) -> Operand {
         let oa = self.addr(Place::local(out));
-        let a = [data, key, argv, argc, &oa].map(|x| x.clone()).to_vec();
-        let p = vec![Ty::Ptr, Ty::Ptr, Ty::Ptr, Ty::U64, Ty::Ptr];
-        let st = self.any_slot(desc.clone(), SLOT_CALL, a, p);
+        let receiver = (data.clone(), desc.clone(), Some(key.clone()));
+        let st = self.any_call_slot(receiver, (argv.clone(), argc.clone(), oa), awaits);
         self.proxy_trap_member((data, desc), st, (argv, argc, out))
     }
 
@@ -523,7 +524,7 @@ impl FnLower<'_, '_> {
         self.switch_to(found);
         let any = self.cx.any_ty();
         let avt = self.cx.ty(any);
-        let imp = self.cx.hir.any_impl.unwrap_or(0);
+        let imp = self.cx.hir.any_impl().unwrap_or(0);
         let u = self.dynamic_undefined_moved(imp, any);
         let op = self.operand_place(out.clone(), Ty::Ptr);
         self.assign(proj(&op, Proj::Deref(avt)), Rvalue::Use(u));

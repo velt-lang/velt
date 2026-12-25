@@ -1,0 +1,9 @@
+77 2
+78 true
+5 5
+6 6
+{ v: 'z', c: [ null, { v: 'b', c: [] } ] } { v: 'b', c: [] }
+7 { v: 2, next: null }
+1 8 1 8
+3 true {"v":8,"next":{"v":2,"next":null}}
+8

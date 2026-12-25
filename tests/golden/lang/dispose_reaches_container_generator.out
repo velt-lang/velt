@@ -1,0 +1,11 @@
+fill 3 1,2,3,4,5,6,7,8
+fill, end 0 0,100
+copyWithin 3 0,3,5,6,7,8
+copyWithin, end 0 1,2,4
+length 1 0,1,2,3
+length, end 0 50
+seen 0 true false
+Map.clear 1 0,1,2,3,4,5,6,7,8
+Map.clear, end 0 60
+Deque.clear 1 0,1,2,3,4
+Deque.clear, end 0 70

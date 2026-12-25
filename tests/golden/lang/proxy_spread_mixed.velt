@@ -1,0 +1,47 @@
+// Typed proxies among other spreads, in conditions, callbacks and patterns (#4711).
+type A = { x: number; y?: string };
+
+const p: A = new Proxy({ x: 1 } as A, {});
+const q: A = new Proxy({ y: "q", x: 2 } as A, { has: () => true });
+console.log({ y: "a", ...p }, { ...p, ...q }, { ...q, ...p });
+const cond = p.x > 0;
+console.log({ x: 0, ...(cond ? p : undefined) }, { ...(cond ? q : p), w: 1 });
+const arr: A[] = [p, q];
+for (const a of arr) {
+  console.log({ ...a, z: a.x });
+}
+console.log(arr.map(({ x, ...r }) => r));
+const wide: { x: number | string; y?: string } = { x: "w", ...p };
+console.log(wide);
+const drop: A = new Proxy({ x: 1, y: "h" } as A, { ownKeys: () => ["y"] });
+console.log({ x: 7, ...drop }, { y: "k", x: 8, ...drop });
+let n = 0;
+const calls = (): A => {
+  n++;
+  return p;
+};
+console.log({ ...calls(), k: 1 }, n);
+const reduced = arr.reduce((acc, a) => ({ ...acc, ...a }), { x: 0 } as A);
+console.log(reduced);
+const asAny: any = { ...q };
+console.log(asAny, Object.keys(asAny));
+
+interface Wrap {
+  a: A;
+  list: A[];
+}
+
+const w: Wrap = new Proxy({ a: q, list: arr }, {});
+console.log({ ...w.a }, { ...w.list[1] }, { ...w }.list.length);
+const { a: { x: ix, ...ir }, ...wr } = w;
+console.log(ix, ir, wr.list.length);
+let rr: { y?: string };
+let xx: number;
+({ x: xx, ...rr } = q);
+console.log(xx, rr);
+
+function param({ x = 3, ...o }: A = p) {
+  return [x, o];
+}
+
+console.log(param(), param(q));

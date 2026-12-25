@@ -1,0 +1,40 @@
+looks 5 clear 0 bad 0 empty true
+looks 5 delete 4 bad 0 empty true
+looks 5 drain 0 bad 0 empty true
+looks 5 replace 5 bad 0 empty true
+deletes others 5 clear 0 bad 0 empty true
+deletes others 5 delete 0 bad 0 empty true
+deletes others 5 drain 0 bad 0 empty true
+deletes others 5 replace 1 bad 0 empty true
+deletes itself 5 clear 0 bad 0 empty true
+deletes itself 5 delete 4 bad 0 empty true
+deletes itself 5 drain 0 bad 0 empty true
+deletes itself 5 replace 3 bad 0 empty true
+adds 5 clear 4 bad 0 empty true
+adds 5 delete 5 bad 0 empty true
+adds 5 drain 4 bad 0 empty true
+adds 5 replace 7 bad 0 empty true
+clears 5 clear 0 bad 0 empty true
+clears 5 delete 0 bad 0 empty true
+clears 5 drain 0 bad 0 empty true
+clears 5 replace 1 bad 0 empty true
+looks 90 clear 0 bad 0 empty true
+looks 90 delete 89 bad 0 empty true
+looks 90 drain 0 bad 0 empty true
+looks 90 replace 90 bad 0 empty true
+deletes others 90 clear 0 bad 0 empty true
+deletes others 90 delete 83 bad 0 empty true
+deletes others 90 drain 0 bad 0 empty true
+deletes others 90 replace 86 bad 0 empty true
+deletes itself 90 clear 0 bad 0 empty true
+deletes itself 90 delete 89 bad 0 empty true
+deletes itself 90 drain 0 bad 0 empty true
+deletes itself 90 replace 60 bad 0 empty true
+adds 90 clear 4 bad 0 empty true
+adds 90 delete 90 bad 0 empty true
+adds 90 drain 4 bad 0 empty true
+adds 90 replace 94 bad 0 empty true
+clears 90 clear 0 bad 0 empty true
+clears 90 delete 0 bad 0 empty true
+clears 90 drain 0 bad 0 empty true
+clears 90 replace 29 bad 0 empty true

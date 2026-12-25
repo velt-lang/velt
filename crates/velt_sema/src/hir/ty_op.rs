@@ -22,6 +22,9 @@ pub enum TyOp {
     /// Never a value's type: the requirement that an `Upcast` from the first argument to the
     /// second keeps one object type at every instantiation (reduced to the second, #350). One
     /// per conversion written (sema's conversion #n), so each is reported where it is.
+    /// Also the requirement that the first argument implements the interface of an intersection's
+    /// part, the second (`crate::part_access`), and with one argument, a tuple, that no source
+    /// of an `Object.assign`, of these types, is a class with subclasses.
     Convert(u32),
     /// A conditional, mapped, indexed access, `keyof` or utility type written in a generic
     /// definition, not in an alias, that needs its type parameters (`{ [K in keyof M]: V<M[K]> }`

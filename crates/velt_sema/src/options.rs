@@ -37,6 +37,9 @@ pub struct CheckOptions {
     /// program doesn't reach are left absent, not given the stubs lowering reads
     /// (`lazy_std::units_stubs`). Additive.
     pub check_only: bool,
+    /// Keep what this check, of all of std, finds of its functions for other checks
+    /// (`crate::std_known`, [`crate::std_known::take_made`]). Additive.
+    pub make_std_known: bool,
 }
 
 impl Default for CheckOptions {
@@ -50,6 +53,7 @@ impl Default for CheckOptions {
             jit: false,
             std_stubs: false,
             check_only: false,
+            make_std_known: false,
         }
     }
 }

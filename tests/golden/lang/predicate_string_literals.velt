@@ -1,0 +1,81 @@
+// A predicate `s is "left" | "right"` (or `s is keyof T`) narrows a `string` to those literals.
+type Side = "left" | "right";
+
+function isSide(s: string): s is Side {
+  return s === "left" || s === "right";
+}
+
+function turn(s: Side): Side {
+  return s === "left" ? "right" : "left";
+}
+
+const word: string = "left";
+console.log(isSide(word) ? turn(word) : "none");
+
+function f(w: string): string {
+  if (!isSide(w)) {
+    return "not " + w;
+  }
+  const s = w;
+  return turn(s) + s.length + (s === "left") + `${w}`;
+}
+
+console.log(f("left"), f("right"), f("up"));
+
+function g(w: string | undefined): Side | null {
+  if (w && isSide(w)) {
+    return w;
+  }
+  if (w !== undefined && isSide(w)) {
+    return turn(w);
+  }
+  return null;
+}
+
+console.log(g("left"), g(undefined), g("x"));
+
+function u(w: string | number): string {
+  if (typeof w === "string" && isSide(w)) {
+    return turn(w);
+  }
+  return "u" + w;
+}
+
+console.log(u("right"), u(3), u("z"));
+const all: Side[] = [];
+for (const w of ["left", "x", "right"]) {
+  if (isSide(w)) {
+    all.push(w);
+  }
+}
+console.log(all);
+const r: Record<Side, number> = { left: 1, right: 2 };
+
+function look(k: string): number {
+  return isSide(k) ? r[k] : -1;
+}
+
+console.log(look("left"), look("q"));
+
+function sw(w: string): number {
+  if (isSide(w)) {
+    switch (w) {
+      case "left":
+        return 1;
+      case "right":
+        return 2;
+    }
+  }
+  return 0;
+}
+
+console.log(sw("right"), sw("n"));
+let v = "left" as string;
+if (isSide(v)) {
+  v = "other";
+  console.log(v);
+}
+while (!isSide(v)) {
+  v = v === "other" ? "right" : "other";
+}
+console.log(turn(v));

@@ -1,0 +1,131 @@
+// Type predicates and comparisons narrow fields; a call that changes the field shows where it is printed.
+type Side = "left" | "right";
+
+const isSide = (s: string): s is Side => s === "left" || s === "right";
+
+function turn(s: Side): Side {
+  return s === "left" ? "right" : "left";
+}
+
+function isNum(x: string | number): x is number {
+  return typeof x === "number";
+}
+
+interface O {
+  side: string;
+  opt?: string;
+  v: string | number;
+  w?: string | number | null;
+}
+
+function a(o: O): string {
+  if (isSide(o.side)) {
+    return turn(o.side);
+  }
+  if (o.opt && isSide(o.opt)) {
+    return "opt " + turn(o.opt);
+  }
+  return isNum(o.v) ? "n" + (o.v + 1) : "s" + o.v.length;
+}
+
+console.log(
+  a({ side: "left", v: 0 }),
+  a({ side: "q", opt: "right", v: 0 }),
+  a({ side: "q", v: 1 }),
+  a({ side: "q", v: "abc" }),
+);
+
+function b(o: O): number {
+  if (!isNum(o.v)) {
+    return o.v.length;
+  }
+  const k = o.v;
+  return k * 2;
+}
+
+console.log(b({ side: "", v: 4 }), b({ side: "", v: "xyz" }));
+
+function c(o: O): Side | "none" {
+  if (o.side === "left" || o.side === "right") {
+    return turn(o.side);
+  }
+  if (o.opt === "left") {
+    return o.opt;
+  }
+  return "none";
+}
+
+console.log(c({ side: "right", v: 0 }), c({ side: "", opt: "left", v: 0 }), c({ side: "", v: 0 }));
+
+class Box {
+  constructor(public dir: string, public n: string | number) {}
+  go(): Side {
+    if (isSide(this.dir)) {
+      const d = this.dir;
+      return turn(d);
+    }
+    if (this.dir === "up") {
+      this.dir = "left";
+    }
+    return this.dir === "left" ? this.dir : "right";
+  }
+  inc(): number {
+    if (isNum(this.n)) {
+      this.n = this.n + 1;
+    }
+    return isNum(this.n) ? this.n : -1;
+  }
+}
+
+const bx = new Box("up", 1);
+console.log(bx.go(), bx.go(), bx.inc(), bx.inc(), new Box("", "s").inc());
+
+interface Cat {
+  k: "cat";
+  meow: number;
+}
+
+interface Dog {
+  k: "dog";
+  bark: number;
+}
+
+const isCat = (p: Cat | Dog): p is Cat => p.k === "cat";
+
+function d(h: { pet: Cat | Dog }): number {
+  return isCat(h.pet) ? h.pet.meow : h.pet.bark;
+}
+
+console.log(d({ pet: { k: "cat", meow: 1 } }), d({ pet: { k: "dog", bark: 2 } }));
+const conf = { left: 1, right: 2 };
+
+function e(o: O): number {
+  return isSide(o.side) ? conf[o.side] : 0;
+}
+
+console.log(e({ side: "right", v: 0 }), e({ side: "zz", v: 0 }));
+
+function deep(r: { o: O }): string {
+  if (isSide(r.o.side) && r.o.side === "left") {
+    return turn(r.o.side);
+  }
+  return isNum(r.o.v) ? r.o.v.toFixed(1) : r.o.v;
+}
+
+console.log(
+  deep({ o: { side: "left", v: 1 } }),
+  deep({ o: { side: "x", v: 1 } }),
+  deep({ o: { side: "x", v: "str" } }),
+);
+
+function sw(o: O): string {
+  switch (o.side) {
+    case "left":
+    case "right":
+      return "side " + o.side;
+    default:
+      return "other";
+  }
+}
+
+console.log(sw({ side: "left", v: 0 }));

@@ -1,26 +1,19 @@
 //! Class fields without a type annotation (`count = 0;`, `done = false;`, TS infers the type):
 //! the parser takes the type from the initializer when it states it plainly — a literal (`0` and
 //! `0.5` are `number`s, `"a"` / templates `string`, `true` `bool`, a suffix names its type), `new
-//! C<T>(…)`, or an array literal of such elements. Anything else needs `name: T = …`.
+//! C<T>(…)`, or an array literal of such elements. For anything else the
+//! type checker finds it ([`field_type_of`]).
 
-use super::Parser;
 use crate::ast::*;
 
-impl Parser<'_> {
-    /// The type field initializer `e` states, or an error (`None`).
-    pub(super) fn field_type_of(&mut self, name: &Ident, e: &Expr) -> Option<TypeExpr> {
-        let ty = stated_type(e);
-        if ty.is_none() {
-            self.error(
-                format!(
-                    "cannot infer the type of field `{}` from its initializer; write `{}: T = ...`",
-                    name.name, name.name
-                ),
-                e.span,
-            );
-        }
-        ty
-    }
+/// The type of a field written without one, from its initializer `e`: the one it states, else an
+/// empty type query at the initializer's place, which stands for the type `e` is checked to have
+/// (velt_sema `field_inference`).
+pub(super) fn field_type_of(e: &Expr) -> TypeExpr {
+    stated_type(e).unwrap_or(TypeExpr {
+        kind: TypeExprKind::Query(vec![]),
+        span: e.span,
+    })
 }
 
 /// The type initializer `e` plainly states (see the module docs).
@@ -88,7 +81,7 @@ pub(super) fn stated_type(e: &Expr) -> Option<TypeExpr> {
 }
 
 /// Do two stated types name the same type (plain names and arrays of them)?
-fn same_type(a: &TypeExpr, b: &TypeExpr) -> bool {
+pub(super) fn same_type(a: &TypeExpr, b: &TypeExpr) -> bool {
     match (&a.kind, &b.kind) {
         (
             TypeExprKind::Named { path: pa, args: aa },

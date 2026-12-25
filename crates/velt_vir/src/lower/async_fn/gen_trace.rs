@@ -30,16 +30,16 @@ use crate::lower::{cfunc, cint, ice, unit, Cx, FnLower, LState, Work};
 use crate::vir::{self, BinOp, Function, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
 /// Byte offset of `f$trace` in a generator's table (after resume, close, free and the slot of
-/// close-start or throw), present in a program with weak references.
+/// close-start or throw), present in a program with weak maps.
 pub(in crate::lower) const TABLE_TRACE: i128 = 32;
 
 /// The tag bits from `TRACE_BIT` up.
 const HIGH_BITS: i128 = 0xE000_0000;
 
 impl Cx<'_> {
-    /// Does a generator's table have `f$trace` (a program with weak references)?
+    /// Does a generator's table have `f$trace` (a program with weak maps)?
     pub(in crate::lower) fn gen_traced(&self) -> bool {
-        self.has_weak()
+        self.weak_graph()
     }
 }
 
@@ -166,7 +166,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let (Some(l), ty) = (info.vir, info.ty) else {
             return;
         };
-        if !self.cx.boxing.weak_envs || self.cx.weak_refs_inline(None, ty).is_empty() {
+        if !self.cx.boxing.weak_envs.get() || !self.cx.refers(ty) {
             return;
         }
         let glue = cfunc(self.cx.func(Work::Glue(Glue::WeakBoxTrace, ty)));
@@ -182,11 +182,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
         gty: TyId,
         tv: (vir::Local, vir::Local),
     ) {
-        let holds = (self.cx.boxing.gen_types.get(&gty).cloned()).unwrap_or_default();
-        if !holds
-            .iter()
-            .any(|&t| !self.cx.weak_refs_inline(None, t).is_empty())
-        {
+        let holds = (self.cx.boxing.gen_types.of(&gty).cloned()).unwrap_or_default();
+        if !holds.iter().any(|&t| self.cx.refers(t)) {
             return;
         }
         let obj = Operand::Copy(o.clone());

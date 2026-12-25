@@ -66,7 +66,7 @@ impl FnLower<'_, '_> {
         if !self.cx.adt_def(d).name.starts_with(std) || self.reflect_typed_array(d) {
             return false;
         }
-        (0..self.cx.hir.defs.len()).any(|i| {
+        (0..self.cx.hir.all_defs().len()).any(|i| {
             let s = DefId(i as u32);
             matches!(self.cx.hir.def(s), hir::Def::Adt(a) if a.kind == hir::AdtKind::Class)
                 && s != d
@@ -281,7 +281,7 @@ impl FnLower<'_, '_> {
         while let Some(c) = cur {
             let a = self.cx.adt_def(c);
             let full = format!("{}.{name}", a.name);
-            let found = self.cx.hir.defs.iter().position(|x| match x {
+            let found = self.cx.hir.all_defs().iter().position(|x| match x {
                 hir::Def::Fn(f) => f.name == full && f.self_ty.is_some(),
                 _ => false,
             });

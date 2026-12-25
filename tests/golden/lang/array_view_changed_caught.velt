@@ -1,0 +1,93 @@
+// Views of arrays read in a `try`, their originals changed in between: an element is checked where
+// it is read, and is fine again once the original has one of its type (#5314).
+// check: no leaks
+const src: any[] = [{ v: 1 }, { v: 2 }, { v: 3 }];
+const xs = src as { v: number }[];
+const ns0: any[] = [1, 2];
+const ns = ns0 as number[];
+
+function a(i: number): string {
+  try {
+    return "v" + xs[i].v;
+  } catch (e) {
+    return (e as Error).message;
+  }
+}
+
+console.log(a(0), a(2));
+src[2] = 5;
+console.log(a(2), a(1), a(2));
+src[2] = { v: 9 };
+console.log(a(2));
+src.push("s");
+console.log(xs.length, a(3), a(3));
+
+function b(): number {
+  let t = 0;
+  try {
+    for (const n of ns) {
+      t += n;
+    }
+    for (let i = 0; i < ns.length; i++) {
+      t += ns[i];
+    }
+  } catch (e) {
+    return -t;
+  }
+  return t;
+}
+
+console.log(b());
+ns0.push(3);
+console.log(b());
+ns0[1] = "x";
+console.log(b());
+ns0[1] = 2;
+console.log(b());
+ns.push(4);
+console.log(ns0, b());
+
+function c(): string {
+  try {
+    const [p, ...q] = ns;
+    return p + ":" + q.join();
+  } catch (e) {
+    return "c";
+  }
+}
+
+console.log(c());
+ns0[2] = null;
+console.log(c());
+ns0[2] = 7;
+console.log(c());
+
+function d(): string {
+  try {
+    ns[1] = 20;
+    ns[0] += 1;
+    ns.sort((x, y) => y - x);
+    return ns.join() + "|" + ns0.join();
+  } catch (e) {
+    return "d";
+  }
+}
+
+console.log(d());
+
+async function f(): Promise<string> {
+  try {
+    await null;
+    for (const x of xs) {
+      await null;
+      if (x.v === 2) {
+        src[2] = true;
+      }
+    }
+    return "all";
+  } catch (e) {
+    return "async " + (e instanceof TypeError);
+  }
+}
+
+console.log(await f());

@@ -1,0 +1,15 @@
+// A promise rejected with a part of the lock's value puts it into the error of `Promise.any`.
+class Store {
+  xs: number[] = [1];
+}
+
+async function main() {
+  const lk = new RwLock(new Store());
+  const ps: Promise<number>[] = [];
+  lk.read((s) => {
+    ps.push(Promise.any([Promise.reject<number>(s.xs)]));
+  });
+  console.log(ps.length);
+}
+
+main();

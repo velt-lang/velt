@@ -27,8 +27,8 @@ pub(super) fn load_options<'a>(
         host_condition: opts.host.as_ref().map(|h| h.config.condition.clone()),
         debug_runtime: super::debug_runtime::debug_runtime(),
         check_variants: opts.check_variants,
-        // A check by units loads every std file; std's variants are compared by `velt check --std`.
-        skip_std_variants: scope.units,
+        // A program can't change std's variants: `velt check --std` compares them.
+        skip_std_variants: scope.units || !scope.eager_std,
         extra_roots: &scope.extra_roots,
         std_ast_cache: crate::build_cache::std_ast_cache(),
         // By units with std's unit on disk the modules a demand could ask for are its stubs
@@ -66,6 +66,8 @@ pub(crate) struct StdLoad<'a> {
     /// The prebuilt hook modules' objects the build may link instead of loading the modules
     /// (`std_cache::prebuilt`, `velt_sema::Loads::prebuilt`).
     pub(crate) prebuilt: Option<&'a super::std_cache::Finder>,
+    /// What the check knows of std's functions without their bodies (`std_known`).
+    pub(crate) known: Option<&'a velt_sema::std_known::StdKnown>,
     /// The build's recording of what it looks at (`vpm::probe`, for the stamp), which the type
     /// checker's thread, where demanded modules load, does not have: the loads record with it
     /// here, and what they noted joins the recording when this is dropped.
@@ -78,7 +80,10 @@ impl<'a> StdLoad<'a> {
         (state, base): (&'a mut loader::LoadState, &'a [velt_sema::SourceModule]),
         generator_build: bool,
         (opts, scope): (&'a BuildOptions, &'a CheckScope),
-        prebuilt: Option<&'a super::std_cache::Finder>,
+        (prebuilt, known): (
+            Option<&'a super::std_cache::Finder>,
+            Option<&'a velt_sema::std_known::StdKnown>,
+        ),
     ) -> Self {
         StdLoad {
             state,
@@ -90,9 +95,16 @@ impl<'a> StdLoad<'a> {
             served: vec![],
             refused: vec![],
             prebuilt,
+            known,
             carried: vpm::probe::carry(),
             seen: Default::default(),
         }
+    }
+
+    /// Whether the check covers modules besides those the program reaches: `velt check` of a
+    /// package, which checks all of its modules and tests.
+    pub(crate) fn whole_package(&self) -> bool {
+        !self.scope.extra_roots.is_empty()
     }
 
     /// The files of the std modules in `modules` and of those `more` served
@@ -114,7 +126,12 @@ impl<'a> StdLoad<'a> {
         // helpers' and the walks through `any`'s, the hook of an object literal's method read
         // as a value (velt_sema `lazy_std/literal_method.rs`), `Proxy`'s, which views of
         // objects demand, and the conversions `BigInt(x)` calls (velt_sema
-        // `body/expr/bigint_call.rs`) of velt/math's `BigInt`, whose module doesn't name them;
+        // `body/expr/bigint_call.rs`) of velt/math's `BigInt`, whose module doesn't name them,
+        // and `{ ...r }`'s variant for a program that can define properties on records
+        // (velt_sema `record_literal.rs`), which only the programs that load `Record`'s
+        // defined properties demand, so it is no module loaded up front (`ON_DEMAND_MODULES`),
+        // nor is that of a literal with an accessor whose key is known at run time (velt_sema
+        // `body/expr/run_time_accessors.rs`), as it would load `Proxy` for every program;
         // anything else demanded is not served, as without a loader.
         let executor_only: Vec<String>;
         let demanded = match loader::demand_std_on() {
@@ -129,6 +146,8 @@ impl<'a> StdLoad<'a> {
                             || velt_sema::object_views_module(p)
                             || p.as_str() == velt_common::std_module!(lang_this_fn_literal_method)
                             || p.as_str() == velt_common::std_module!(prelude_bigint_convert)
+                            || p.as_str() == velt_common::std_module!(lang_record_spread_defined)
+                            || p.as_str() == velt_common::std_module!(lang_hooks_proxy_literal)
                     })
                     .cloned()
                     .collect();
@@ -156,7 +175,27 @@ impl<'a> StdLoad<'a> {
             }
             None => load_more(),
         };
-        if !batch.refused.is_empty() {
+        // A module the table of std's functions was not made from: the program is checked again
+        // with it loaded up front, and so without the table (`std_known::open`).
+        let same = |m: &velt_sema::SourceModule| {
+            let table = self.known.filter(|_| m.is_std);
+            table.is_none_or(|t| super::std_known::is_same(t, self.state, &sess.sm, m))
+        };
+        let other = batch.modules.iter().find(|m| !same(m));
+        if let Some(m) = other {
+            super::std_known::trace(|| format!("given up: demanded another {}", m.path));
+        }
+        // The same for what a demanded module runs beyond what is loaded, once the check counts on it.
+        let known = self.known.filter(|t| other.is_none() && t.knows_beyond());
+        let beyond = known.is_none_or(|t| {
+            let std = batch.modules.iter().filter(|m| m.is_std);
+            super::std_known::beyond_is_same(
+                t,
+                self.state,
+                &std.map(|m| &*m.path).collect::<Vec<_>>(),
+            )
+        });
+        if !batch.refused.is_empty() || other.is_some() || !beyond {
             self.refused.extend(demanded.iter().cloned());
             return refusal(demanded);
         }

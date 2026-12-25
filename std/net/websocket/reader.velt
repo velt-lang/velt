@@ -27,21 +27,14 @@ import {
   validCloseCode,
 } from "velt/net/websocket/frame";
 import { textOf, utf8Prefix } from "velt/net/websocket/text";
-import {
-  BINARY,
-  CLOSE,
-  CLOSED,
-  FAIL,
-  PING,
-  READ,
-  RELEASED,
-  Step,
-  TEXT,
-  WAIT,
-} from "velt/net/websocket/step";
+import { BINARY, CLOSE, CLOSED, FAIL, PING, READ, Step, TEXT, WAIT } from "velt/net/websocket/step";
 
 /** Largest message accepted (64 MiB, as most servers). */
 export const MAX_MESSAGE: i64 = 67108864;
+
+/** `Reader.code`: the peer's close frame had none; the connection ended without a close frame. */
+const NO_CODE: i64 = 1005;
+const ABNORMAL: i64 = 1006;
 
 /** A connection's receiving side: the bytes read and not yet parsed, and a fragmented message. */
 export class Reader {
@@ -72,6 +65,9 @@ export class Reader {
    * that fails then is the connection's end, as the peer's close is.
    */
   cut: bool = false;
+  /** Why the messages ended (`WebSocket.closeCode`, `closeReason`); 0 while they have not. */
+  code: i64 = 0;
+  reason: string = "";
 
   constructor(fromClient: bool, prefix: u8[]) {
     this.fromClient = fromClient;
@@ -93,18 +89,26 @@ export class Reader {
     }
   }
 
+  /** The messages ended with `code` and `reason`: the first that says so counts. */
+  ended(code: i64, reason: string) {
+    if (this.code == 0) {
+      this.code = code;
+      this.reason = reason;
+    }
+  }
+
   private fail(code: i64, what: string): Step {
     this.done = true;
+    this.ended(code, what);
     this.buf.take();
     this.pos = 0;
     return new Step(FAIL, what, [], code);
   }
 
-  /** The next message in the buffer, or what stands in the way. `first`: the caller's first step. */
-  next(first: bool): Step {
+  /** The next message in the buffer, or what stands in the way. */
+  next(): Step {
     if (this.released) {
-      // A receive that was waiting when the handle was released sees the connection end.
-      return new Step(first ? RELEASED : CLOSED);
+      return new Step(CLOSED);
     }
     while (true) {
       if (this.done) {
@@ -136,16 +140,25 @@ export class Reader {
         // Answered with the peer's code (RFC 6455 §5.5.1); a malformed close frame is a
         // protocol error (1002), a reason that isn't UTF-8 is 1007.
         let reply: i64 = 1000;
-        if (f.len == 1) {
+        if (f.len == 0) {
+          this.ended(NO_CODE, "");
+        } else if (f.len == 1) {
           reply = 1002;
-        } else if (f.len >= 2) {
+        } else {
           const data = this.buf.data;
           const code = ((data[f.start] as i64) << 8) | (data[f.start + 1] as i64);
-          reply =
-            !validCloseCode(code)
-              ? 1002
-              : utf8Prefix(data, f.start + 2, f.end) != f.len - 2 ? 1007 : code;
+          const reason = textOf(data, f.start + 2, f.end);
+          if (!validCloseCode(code)) {
+            reply = 1002;
+          } else if (reason == null) {
+            reply = 1007;
+          } else {
+            reply = code;
+            this.ended(code, reason);
+          }
         }
+        // A close frame that is malformed.
+        this.ended(reply, "invalid close frame");
         this.done = true;
         this.buf.take();
         this.pos = 0;
@@ -234,6 +247,7 @@ export class Reader {
     this.heard = true;
     if (chunk.length == 0) {
       this.done = true;
+      this.ended(ABNORMAL, "");
     } else if (this.pos >= (this.buf.data.length as i64)) {
       this.buf.adopt(chunk);
       this.pos = 0;

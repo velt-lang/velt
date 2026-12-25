@@ -1,0 +1,22 @@
+// Long pieces: `slice` of 100 bytes, which shares its source's buffer, and of 24 bytes, a copy in
+// a buffer of its own, and `split` into 80-byte fields (std/lang/string/byte_slice.velt
+// `longPiece`). slice_short.velt has the short ones: what makes those cheaper must not cost these.
+function main() {
+  const s = "0123456789".repeat(20);
+  let n = 0;
+  for (let i = 0; i < 1000000; i++) {
+    n += s.slice(i % 7, (i % 7) + 100).length;
+  }
+  for (let i = 0; i < 300000; i++) {
+    n += s.slice(i % 7, (i % 7) + 24).length;
+  }
+  const fields: string[] = [];
+  for (let i = 0; i < 200; i++) {
+    fields.push("abcdefgh".repeat(10));
+  }
+  const line = fields.join(",");
+  for (let i = 0; i < 1000; i++) {
+    n += line.split(",").length;
+  }
+  console.log(n);
+}

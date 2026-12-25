@@ -1,0 +1,54 @@
+// A call's result cast to a callable object type (also behind `as unknown`), its members
+// written right after: sigx's `callWith() as ServerFnCallable<…>` in @sigx/server. A function
+// the program names is refused (errors/callable_cast_named_fn).
+interface Runner {
+  (n: number): string;
+  label: string;
+  runs?: number;
+}
+
+type Callable<A extends unknown[], R> = ((...args: A) => Promise<R>) & {
+  with(tag?: string): (...args: A) => Promise<R>;
+  key: string;
+};
+
+function fromFactory(): Runner {
+  const make = (): ((n: number) => string) => (n: number): string => `g${n}`;
+  const r = make() as Runner;
+  r.label = "factory";
+  r.runs = 1;
+  return r;
+}
+
+function fromCall(): Runner {
+  const make = (prefix: string) => (n: number): string => `${prefix}${n}`;
+  const r = make("c") as Runner;
+  r.label = "call";
+  return r;
+}
+
+function throughUnknown(): Runner {
+  const make = (): ((n: number) => string) => (n: number): string => `u${n}`;
+  const r = make() as unknown as Runner;
+  r.label = "unknown";
+  return r;
+}
+
+function callable<A extends unknown[]>(f: (...args: A) => string): Callable<A, string> {
+  const callWith = (tag?: string) => (...args: A): Promise<string> =>
+    Promise.resolve(`${tag ?? "plain"}:${f(...args)}`);
+  const c = callWith() as Callable<A, string>;
+  c.with = callWith;
+  c.key = "k";
+  return c;
+}
+
+async function main() {
+  for (const r of [fromFactory(), fromCall(), throughUnknown()]) {
+    console.log(r(7), r.label, r.runs ?? "none");
+  }
+  const c = callable((a: number, b: number) => String(a + b));
+  console.log(await c(1, 2), await c.with("t")(3, 4), c.key);
+}
+
+main();

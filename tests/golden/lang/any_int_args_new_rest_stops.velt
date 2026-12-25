@@ -1,0 +1,12 @@
+// `new` of a class held as `any` with a number that is not an integer for an element of an
+// integer rest parameter stops, as a write through `any` of it does, instead of cutting it to
+// `2` (#5420; JavaScript keeps `2.5`).
+class S {
+  vs: i32[];
+  constructor(...vs: i32[]) {
+    this.vs = vs;
+  }
+}
+
+const N: any = S;
+console.log(new N(1, 2.5).vs.join(","));

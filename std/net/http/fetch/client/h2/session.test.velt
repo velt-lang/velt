@@ -28,6 +28,18 @@ const REFUSE: i64 = 1;
 const DROP: i64 = 2;
 /// A WINDOW_UPDATE of 0 on the request's stream (a stream error).
 const ZERO_WINDOW: i64 = 3;
+/// Before the answer: 3,000 PINGs, 3,000 DATA frames without data, or 3,000 responses 100, at once.
+const PINGS: i64 = 4;
+const EMPTY_DATA: i64 = 5;
+const INFORMATIONAL: i64 = 6;
+/// A response's head in 200 CONTINUATION frames without data, then its end.
+const CONTINUATIONS: i64 = 7;
+/// Before the answer: 3,000 PINGs, 100 at a time, each hundred once the one before is answered.
+const PINGS_ANSWERED: i64 = 8;
+/// Before the answer: more window for the stream, then SETTINGS that take it past the largest.
+const WINDOW_TOO_LARGE: i64 = 9;
+/// A response whose body comes a byte at a time, 900 PINGs before each.
+const PINGS_AND_DATA: i64 = 10;
 
 /// A running server: its port, and how many requests (HEADERS) it received.
 class RawServer {
@@ -82,6 +94,27 @@ async function serveConn(conn: TcpStream, actions: i64[], requests: shared<i64>)
   const dec = new HpackDecoder();
   let buf: u8[] = [];
   let preface = false;
+  // PINGs still to send in hundreds, the answers the last hundred lacks, and the stream answered then.
+  let hundreds: i64 = 0;
+  let lacking: i64 = 0;
+  let after: i64 = 0;
+  const answer = (id: i64) => {
+    const at = w.beginHeaders();
+    enc.begin(w);
+    enc.field(w, ":status", "200");
+    w.endHeaders(at, id, 0, 16384);
+    const ok: u8[] = [111u8, 107u8];
+    w.data(id, 1, ok, 0, 2);
+  };
+  const pings = (n: i64) => {
+    w.reserve(17 * n);
+    for (let i: i64 = 0; i < n; i++) {
+      w.header(8, 6, 0, 0);
+      for (let k = 0; k < 8; k++) {
+        w.byte(k as i64);
+      }
+    }
+  };
   try {
     w.settings([]);
     await flush(conn, w);
@@ -114,6 +147,15 @@ async function serveConn(conn: TcpStream, actions: i64[], requests: shared<i64>)
         buf = buf.slice(9 + len);
         if (type == 4 && (flags & 1) == 0) {
           w.settingsAck();
+        } else if (type == 6 && lacking > 0) {
+          lacking--;
+          if (lacking == 0 && hundreds > 0) {
+            hundreds--;
+            lacking = 100;
+            pings(100);
+          } else if (lacking == 0) {
+            answer(after);
+          }
         } else if (type == 1) {
           // Decoded for the HPACK table (the client sends no padding or priority).
           dec.decode(payload, 0, len, new FieldList());
@@ -127,13 +169,57 @@ async function serveConn(conn: TcpStream, actions: i64[], requests: shared<i64>)
             w.rstStream(id, 7);
           } else if (action == ZERO_WINDOW) {
             w.windowUpdate(id, 0);
+          } else if (action == PINGS_ANSWERED) {
+            hundreds = 29;
+            lacking = 100;
+            after = id;
+            pings(100);
           } else {
-            const at = w.beginHeaders();
-            enc.begin(w);
-            enc.field(w, ":status", "200");
-            w.endHeaders(at, id, 0, 16384);
-            const ok: u8[] = [111u8, 107u8];
-            w.data(id, 1, ok, 0, 2);
+            if (action == PINGS) {
+              pings(3000);
+            } else if (action == EMPTY_DATA || action == INFORMATIONAL) {
+              const at = w.beginHeaders();
+              enc.begin(w);
+              enc.field(w, ":status", action == EMPTY_DATA ? "200" : "100");
+              w.endHeaders(at, id, 0, 16384);
+              w.reserve(14 * 3000);
+              for (let i = 0; i < 3000; i++) {
+                if (action == EMPTY_DATA) {
+                  w.header(0, 0, 0, id);
+                } else {
+                  // `:status: 100` as a literal that is not added to the table.
+                  w.header(5, 1, 4, id);
+                  for (const b of [0x08, 3, 49, 48, 48] as i64[]) {
+                    w.byte(b);
+                  }
+                }
+              }
+            } else if (action == CONTINUATIONS) {
+              w.header(0, 1, 0, id);
+              for (let i = 0; i < 200; i++) {
+                w.header(0, 9, 0, id);
+              }
+              // `:status: 200`, from the static table.
+              w.header(1, 9, 4, id);
+              w.byte(0x88);
+              w.header(0, 0, 1, id);
+              continue;
+            } else if (action == PINGS_AND_DATA) {
+              const at = w.beginHeaders();
+              enc.begin(w);
+              enc.field(w, ":status", "200");
+              w.endHeaders(at, id, 0, 16384);
+              const one: u8[] = [120u8];
+              for (let i = 0; i < 10; i++) {
+                pings(900);
+                w.data(id, i == 9 ? 1 : 0, one, 0, 1);
+              }
+              continue;
+            } else if (action == WINDOW_TOO_LARGE) {
+              w.windowUpdate(id, 65535);
+              w.settings([4, 0x7fffffff]);
+            }
+            answer(id);
           }
         }
       }
@@ -188,6 +274,33 @@ describe("HTTP/2 fetch retries", () => {
     expect(bad.includes("a bad WINDOW_UPDATE (PROTOCOL_ERROR)")).toBe(true);
     expect(await timeout(outcome(server.url, "GET"), 10000)).toBe("200 ok");
     expect(server.requests.get()).toBe(2);
+    server.close();
+  });
+});
+
+describe("HTTP/2 fetch and a server that sends too much", () => {
+  const cases: [string, i64, string][] = [
+    ["PINGs", PINGS, "too many frames"],
+    ["PINGs between the bytes of a body", PINGS_AND_DATA, "too many frames"],
+    ["DATA frames without data", EMPTY_DATA, "too many frames"],
+    ["informational responses", INFORMATIONAL, "too many frames"],
+    ["CONTINUATION frames", CONTINUATIONS, "too many CONTINUATION frames"],
+    ["window", WINDOW_TOO_LARGE, "a stream window above 2^31-1"],
+  ];
+  for (const [what, action, message] of cases) {
+    it(`ends the connection: ${what}`, async () => {
+      const server = await startRaw([action, ANSWER]);
+      // Not sent again: a POST may have been processed.
+      const got = await timeout(outcome(server.url, "POST"), 10000);
+      expect(got).toContain(message);
+      expect(await timeout(outcome(server.url, "GET"), 10000)).toBe("200 ok");
+      server.close();
+    });
+  }
+
+  it("goes on for as many PINGs when their answers are read", async () => {
+    const server = await startRaw([PINGS_ANSWERED]);
+    expect(await timeout(outcome(server.url, "POST"), 10000)).toBe("200 ok");
     server.close();
   });
 });

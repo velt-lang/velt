@@ -1,0 +1,17 @@
+initializer RangeError: load 9
+interface 1
+interface 1
+?? 1
+object 1
+field's closure 1
+array's closure 1
+??= 1
+all 2
+interface RangeError: load 9
+interface TypeError: local 9
+?? RangeError: load 9
+object RangeError: load 9
+field's closure RangeError: load 9
+array's closure RangeError: load 9
+??= RangeError: load 9
+all RangeError: load 9

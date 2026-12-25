@@ -1,0 +1,119 @@
+// A function keeps the callback it is given through `f!` or a `typeof` test: the callback reads the
+// variables of the function that made it after that one has returned, as in Node.
+class Cell<T> {
+  constructor(private get: () => T) {}
+  read(): T {
+    return this.get();
+  }
+}
+
+type Options<T> = { get: () => T };
+
+function asserted(from: (() => string) | null): Cell<string> {
+  return new Cell(from!);
+}
+
+function handsOn(from: () => string): Cell<string> {
+  return asserted(from);
+}
+
+function overloaded<T>(from: () => T): Cell<T>;
+function overloaded<T>(from: Options<T>): Cell<T>;
+function overloaded<T>(from: (() => T) | Options<T>): Cell<T> {
+  return new Cell<T>(typeof from === "function" ? from : from.get);
+}
+
+function either(first: () => string, second: () => string, one: boolean): Cell<string> {
+  return new Cell(one ? first : second);
+}
+
+function pass(first: () => string, second: () => string, one: boolean): Cell<string> {
+  return either(first, second, one);
+}
+
+// Called again after it was kept.
+function twice(from: (() => string) | null): string {
+  const c = new Cell(from!);
+  return c.read() + from!();
+}
+
+function passTwice(from: () => string): string {
+  return twice(from);
+}
+
+// Through a union with other members, and an arrow function that keeps it.
+type Loose = (() => string) | string | null;
+
+const loose: { value: Loose }[] = [];
+
+function keepLoose(value: Loose): void {
+  loose.push({ value });
+}
+
+function handLoose(value: Loose, none: boolean): void {
+  keepLoose(none ? null : value);
+}
+
+const arrow = (from: (() => string) | null): Cell<string> => new Cell(from!);
+
+function toArrow(from: () => string): Cell<string> {
+  return arrow(from);
+}
+
+interface Registry {
+  add(f: (() => string) | null): void;
+  all(): string;
+}
+
+class List implements Registry {
+  private fns: (() => string)[] = [];
+  add(f: (() => string) | null): void {
+    this.fns.push(f!);
+  }
+  all(): string {
+    return this.fns.map((f) => f()).join(" ");
+  }
+}
+
+function addTo(r: Registry, f: () => string): void {
+  r.add(f);
+}
+
+function make(v: string): Cell<string>[] {
+  return [
+    handsOn(() => v + "1"),
+    overloaded(() => v + "2"),
+    overloaded({ get: () => v + "3" }),
+    pass(() => v + "4", () => v + "5", v.length > 1),
+    pass(() => v + "6", () => v + "7", v.length < 1),
+  ];
+}
+
+function nested(v: string): Cell<Cell<string>> {
+  return overloaded(() => overloaded(() => v));
+}
+
+function fill(r: Registry, v: string): void {
+  addTo(r, () => v + "8");
+  r.add(() => v + "9");
+}
+
+const name = "n" + [1, 2].length;
+const cells = make(name);
+
+function more(v: string): Cell<string> {
+  handLoose(() => v + "a", v === "");
+  return toArrow(() => v + "b");
+}
+
+const last = more(name);
+const list = new List();
+fill(list, name);
+const deep = nested(name);
+// Something else on the stack and the heap meanwhile.
+const noise = Array.from({ length: 50 }, (_, i) => "x".repeat(i));
+console.log(cells.map((c) => c.read()).join(" "), noise.length);
+console.log(deep.read().read(), list.all());
+console.log(passTwice(() => name + "!"));
+const held = loose[0].value;
+console.log(typeof held === "function" ? held() : "none", last.read());

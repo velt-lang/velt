@@ -1,25 +1,77 @@
-// velt/encoding/json (internal): the key order word of the objects `JSON.parse<T>` reads, when
-// each object of a type lists its keys in an order of its own (`Type.perObject`, #1593): the
-// readers generated per type (generate/read_object.velt) call this, so that the work is written
-// once here rather than as a line per field of every such type (#5116).
+// velt/encoding/json (internal): `JsonKeys`, the order of the keys of an object `JSON.parse<T>`
+// reads, when each object of a type lists its keys in an order of its own (`Type.perObject`,
+// #1593): the readers generated per type (generate/read_object.velt) call it, so that the work is
+// written once here rather than as a line per field of every such type (#5116).
 //
-// The word holds the count of the listed keys in its low 4 bits and then each key's field index,
-// 4 bits each (key `k` in bits `4 + 4k`).
+// The order is a word: the count of the listed keys in its low 4 bits and then each key's field
+// index, 4 bits each (key `k` in bits `4 + 4k`), for up to 15 fields.
+
+/** The word of an object whose keys are the first `n` fields, in declaration order. */
+function declared(n: i64): u64 {
+  return (0xedcba98765432100 & (0xffffffffffffffff >> ((60 - 4 * n) as u64))) | (n as u64);
+}
 
 /**
- * The word `ord` of an object of `n` fields being read, without its count: the fields whose keys
- * were read are in it (set in `got`, bit `i` for field `i`), the next one goes at bit `sh`. Adds
- * the fields no key named after them, in declaration order (called when a key was missing: an
- * absent optional field).
+ * The keys of one object read so far. Most texts name an object's keys in declaration order:
+ * while an object's do, they are only counted.
  */
-export function jsonKeysFilled(ord: u64, got: u64, sh: u64, n: u64): u64 {
-  let out = ord;
-  let at = sh;
-  for (let i: u64 = 0; i < n; i++) {
-    if (((got >> i) & 1) == 0) {
-      out = out | (i << at);
+export struct JsonKeys {
+  /** The number of keys while they come in declaration order, none left out; then -1. */
+  next: i64;
+  /** From then on: the fields' indices in the order read, without the count. */
+  ord: u64;
+  /** The fields in `ord`: bit `i` for field `i`. */
+  got: u64;
+  /** The bit of `ord` the next index goes to. */
+  at: u64;
+
+  /** No key read yet. */
+  static none(): JsonKeys {
+    return { next: 0, ord: 0, got: 0, at: 4 };
+  }
+
+  /**
+   * The keys after that of field `i` was read. A repeated key keeps its first place, as in
+   * JavaScript.
+   */
+  note(i: i64): JsonKeys {
+    if (i == this.next) {
+      return { ...this, next: i + 1 };
+    }
+    let { ord, got, at } = this;
+    if (this.next >= 0) {
+      const n = this.next as u64;
+      ord = declared(this.next) & ~15;
+      got = (1 << n) - 1;
+      at = 4 + 4 * n;
+    }
+    const bit: u64 = 1 << (i as u64);
+    if ((got & bit) == 0) {
+      got = got | bit;
+      ord = ord | ((i as u64) << at);
       at += 4;
     }
+    return { next: -1, ord, got, at };
   }
-  return out;
+
+  /**
+   * The word of the object, of `n` fields, once its text is read: the fields no key named (absent
+   * optional ones) follow those read, in declaration order.
+   */
+  word(n: i64): u64 {
+    if (this.next >= 0) {
+      return declared(n);
+    }
+    let out = this.ord;
+    let at = this.at;
+    if (at != ((4 + 4 * n) as u64)) {
+      for (let i: u64 = 0; i < (n as u64); i++) {
+        if (((this.got >> i) & 1) == 0) {
+          out = out | (i << at);
+          at += 4;
+        }
+      }
+    }
+    return out | (n as u64);
+  }
 }

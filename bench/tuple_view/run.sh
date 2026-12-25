@@ -14,6 +14,7 @@
 # The VIR of programs without views: bench/vir_diff.sh <base velt> <head velt> (no_view must
 # not differ; view_types and view_loop do).
 set -eu
+. "$(dirname "${BASH_SOURCE[0]}")/../pinned_zig.sh"
 label=$1
 tree=$(cd "$2" && pwd)
 velt=$3

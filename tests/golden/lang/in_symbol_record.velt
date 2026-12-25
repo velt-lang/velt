@@ -1,0 +1,22 @@
+// A well-known symbol in a record held as an `any`, in a program without a proxy and `Reflect`: the
+// record's symbol keys are asked, not its strings (#5612).
+// Node twin: in_symbol_record.mjs.
+const r: any = { q: 1 } as Record<string, number>;
+console.log(Symbol.iterator in r, Symbol.asyncIterator in r, "q" in r);
+
+function isIterable(x: any): boolean {
+  return x != null && typeof x === "object" && Symbol.iterator in x;
+}
+
+const q: Record<string, string> = { a: "b" };
+q["[Symbol.iterator]"] = "text";
+console.log(
+  isIterable(q),
+  isIterable([1]),
+  isIterable(new Map<string, number>()),
+  isIterable(null),
+);
+
+const keyed: Record<string, any> = { a: 1 };
+keyed[Symbol.iterator] = () => 1;
+console.log(isIterable(keyed), Symbol.toStringTag in (keyed as any), Object.keys(keyed).join());

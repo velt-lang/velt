@@ -7,18 +7,20 @@
 
 import { sha256 } from "velt/crypto";
 import { EncodingError, hexEncode, utf8Decode } from "velt/encoding";
-import { isValidDependencyName } from "../names";
 import { Version } from "../semver/version";
 import { PackageChange } from "../stores/package_change";
 import { PackageRecord } from "../stores/package_record";
+import { RootRecord } from "../stores/root_record";
 import { archiveKey } from "../stores/static_files";
-import { authorize, isPublished, ownerOf, writer } from "./access";
+import { authorizeRecord, isPublished, ownerOf, writer } from "./access";
 import { text } from "./answer";
 import { Caller } from "./caller";
 import { commitChange, indexPaths } from "./commit";
 import { Refusal } from "./refusal";
 import { RegistryLimits } from "./registry_limits";
+import { isRegistryName } from "./registry_name";
 import { RegistryStores } from "./registry_stores";
+import { holdRoot, rootRecord } from "./roots";
 import { uploadBody } from "./upload_body";
 
 function notPublished(name: string, version: string): Refusal {
@@ -28,6 +30,7 @@ function notPublished(name: string, version: string): Refusal {
 // The change making `sum` package `name` `version`'s README, from its record; null when it is.
 function readmeChange(
   record: PackageRecord | null,
+  root: RootRecord | null,
   caller: Caller,
   name: string,
   version: string,
@@ -36,7 +39,7 @@ function readmeChange(
   if (record == null) {
     throw notPublished(name, version);
   }
-  authorize(record, name, caller);
+  authorizeRecord(record, root, name, caller);
   const index = record.index.copy();
   const entry = index.entry(version);
   if (entry == null) {
@@ -48,6 +51,7 @@ function readmeChange(
   entry.readme = sum;
   const change = new PackageChange(name, record.revision, index);
   change.changed = [entry];
+  holdRoot(change, root);
   return change;
 }
 
@@ -59,7 +63,7 @@ export async function putReadme(
   name: string,
   version: string,
 ): Promise<Response> {
-  if (!isValidDependencyName(name) || !Version.isValid(version)) {
+  if (!isRegistryName(name) || !Version.isValid(version)) {
     return text(400, "invalid package name or version");
   }
   // Only an owner gets a body read.
@@ -80,7 +84,7 @@ export async function putReadme(
   const sum = `sha256:${hexEncode(sha256(body))}`;
   // Checked before the text is stored, so a refused one stores nothing.
   const now = await stores.db.record(name);
-  readmeChange(now, await writer(stores, req), name, normal, sum);
+  readmeChange(now, await rootRecord(stores, name), await writer(stores, req), name, normal, sum);
   // By its checksum, as an archive: one that loses a race leaves a file nothing names.
   await stores.blobs.putIfAbsent(archiveKey(sum), body);
   await commitChange(
@@ -90,6 +94,7 @@ export async function putReadme(
     // Each try asks who the caller is again: a token taken away meanwhile stops here.
     async (record: PackageRecord | null): Promise<PackageChange | null> => readmeChange(
       record,
+      await rootRecord(stores, name),
       await writer(stores, req),
       name,
       normal,
@@ -105,7 +110,7 @@ export async function getReadme(
   name: string,
   version: string,
 ): Promise<Response> {
-  if (!isValidDependencyName(name) || !Version.isValid(version)) {
+  if (!isRegistryName(name) || !Version.isValid(version)) {
     return text(400, "invalid package name or version");
   }
   const normal = Version.parse(version).toString();

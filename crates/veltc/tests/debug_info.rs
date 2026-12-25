@@ -53,6 +53,25 @@ fn llvm_ir_has_debug_metadata_unless_plain_release() {
     );
 }
 
+/// A release build with debug info runs every optimizer pass with source locations, and the
+/// verifier checks each block still has one per statement after them. The golden's iterator
+/// literal reaches `decided_tests`, which copies statements into a switch's case blocks: they
+/// lost their locations, and the build stopped with a VIR verification ICE.
+#[test]
+fn g_release_keeps_a_location_per_statement_through_the_optimizer() {
+    let ir = crate::no_window::command(env!("CARGO_BIN_EXE_velt"))
+        .args(["build", "--emit", "llvm", "--release", "-g"])
+        .arg("tests/golden/lang/iterator_literal_debug_locs.velt")
+        .current_dir(root())
+        .output()
+        .expect("run velt");
+    assert!(
+        ir.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ir.stderr)
+    );
+}
+
 #[test]
 fn g_release_binary_maps_addresses_to_velt_lines() {
     let Some(clang) = velt_codegen_llvm::find_clang() else {

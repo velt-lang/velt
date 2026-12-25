@@ -14,6 +14,15 @@ mod dense {
         pub entry: Vec<Option<Vec<Lat>>>,
     }
 
+    fn meet_into(entry: &mut Option<Vec<Lat>>, st: &[Lat]) -> bool {
+        let old = entry.clone();
+        *entry = Some(match &old {
+            None => st.to_vec(),
+            Some(old) => old.iter().zip(st).map(|(o, &x)| o.meet(x)).collect(),
+        });
+        *entry != old
+    }
+
     impl Dense {
         pub fn of(aggs: &[AggLayout], statics: &[StaticData], func: &Function) -> Option<Dense> {
             let cands = candidates(statics, func)?;

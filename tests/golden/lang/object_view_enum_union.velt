@@ -1,0 +1,6 @@
+// A view with a field of a union with an enum in it (#4709, #5653).
+enum E { A, B }
+const o = { f: E.A as E | string, g: 1, h: 0 };
+console.log(o.f);
+const v = o as unknown as { f: E | string; g: number };
+console.log(v.g);

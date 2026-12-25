@@ -1,0 +1,97 @@
+// check: no leaks
+// `Object.freeze` and `Object.isFrozen` of a typed proxy or a view of an object go to the object
+// behind it (#4730), in a program that makes a `Proxy`: a write to the object, through the view or
+// through another one, is then Node's `TypeError`. Before, the freeze had no effect and the write
+// went through. Node twin: freeze_through_view.mjs.
+type Full = { a: number; b: string };
+type Part = { a: number };
+
+const proxy = new Proxy({ a: 1 }, {});
+console.log(proxy.a);
+const message = (e: unknown): string => (e as Error).message;
+
+// The view frozen.
+const one: Full = { a: 1, b: "x" };
+const part = one as unknown as Part;
+console.log(Object.isFrozen(part), Object.isFrozen(one));
+Object.freeze(part);
+console.log(Object.isFrozen(part), Object.isFrozen(one));
+try {
+  one.a = 3;
+} catch (e) {
+  console.log(message(e));
+}
+try {
+  one.b = "y";
+} catch (e) {
+  console.log(message(e));
+}
+try {
+  part.a = 4;
+} catch (e) {
+  console.log(message(e));
+}
+console.log(one.a, one.b, part.a);
+
+// The object frozen, written through its view.
+const two: Full = { a: 1, b: "x" };
+const seen = two as unknown as Part;
+Object.freeze(two);
+console.log(Object.isFrozen(seen));
+try {
+  seen.a = 5;
+} catch (e) {
+  console.log(message(e));
+}
+console.log(two.a);
+
+// In a function that freezes what it is given: a view, and an object of the type itself.
+function lock(p: Part): Part {
+  return Object.freeze(p);
+}
+
+const three: Full = { a: 1, b: "x" };
+const locked = lock(three as unknown as Part);
+console.log(Object.isFrozen(locked), Object.isFrozen(three));
+const own: Part = { a: 6 };
+lock(own);
+try {
+  own.a = 7;
+} catch (e) {
+  console.log(message(e));
+}
+console.log(own.a);
+
+// A typed proxy, and one of a proxy: the target.
+const target: Part = { a: 1 };
+const typed: Part = new Proxy(new Proxy(target, {}), {});
+Object.freeze(typed);
+try {
+  target.a = 8;
+} catch (e) {
+  console.log(message(e));
+}
+console.log(target.a, Object.isFrozen(target), Object.isFrozen(typed));
+
+// Another object of the type stays as it is.
+const free: Part = { a: 1 };
+free.a = 9;
+const loose = { a: 1, b: "z" } as unknown as Part;
+loose.a = 10;
+console.log(free.a, loose.a, Object.isFrozen(free), Object.isFrozen(loose));
+
+// An object of an interface with only fields is one too.
+interface Named {
+  name: string;
+  size: number;
+}
+
+const named: Named = { name: "n", size: 1 };
+Object.freeze(named as unknown as { size: number });
+console.log(Object.isFrozen(named));
+try {
+  named.size = 2;
+} catch (e) {
+  console.log(message(e));
+}
+console.log(named.size);

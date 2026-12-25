@@ -9,6 +9,7 @@
 
 use std::path::Path;
 use std::process::{Command, ExitCode};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::commands::{argv_env, ARGV_VAR, SCRIPT_VAR};
 use crate::driver::{self, stamp, Artifact, BuildError, BuildOptions, Session};
@@ -37,26 +38,57 @@ pub(super) struct Host {
     _lock: Option<std::fs::File>,
 }
 
-/// The host for the generators `src` imports (`root`: its virtual path, which their relative
-/// imports resolve from). `Err`: the host does not build, with its diagnostics as text.
-pub(super) fn prepare(
+/// The toolchain's host did not run in this process: the rest of its builds don't try it again.
+static SHIPPED_FAILED: AtomicBool = AtomicBool::new(false);
+
+/// Runs the host for the generators `src` imports on `input` ([`Host::run`]). `root`: its virtual
+/// path, which their relative imports resolve from; `serves`: their modules and functions, for
+/// std's; `verbose`: say when the toolchain's host did not run. `Err`: the host does not build,
+/// with its diagnostics as text, or fails.
+///
+/// The toolchain's host of std's generators ([`super::shipped`]) runs while the build cache has
+/// none of its own. One that fails may be one this machine can't start (a mount without execute
+/// rights, another C library, a scanner that stops it), which looks like any other exit once the
+/// system's loader ran, so the program's own is built and has the last word.
+pub(super) fn run(
     root: &Path,
     src: &str,
+    serves: &[(String, String)],
     packages: Option<&vpm::PackageGraph>,
-) -> Result<Host, String> {
-    // The toolchain's host of std's generators, while the build cache has none of its own
-    // ([`super::shipped`]).
-    let cached = home(root, src).is_some_and(|h| h.join(super::shipped::EXE).is_file());
-    if let Some((exe, files)) = (!cached).then(|| super::shipped::find(root, src)).flatten() {
-        let mut command = Command::new(exe);
+    (input, verbose): (&str, bool),
+) -> Result<(Vec<u8>, Vec<String>), process::RunError> {
+    let own = SHIPPED_FAILED.load(Ordering::Relaxed)
+        || home(root, src).is_some_and(|h| h.join(super::shipped::EXE).is_file());
+    let shipped = (!own).then(|| super::shipped::find(root, serves)).flatten();
+    if let Some((exe, files)) = shipped {
+        let mut command = Command::new(&exe);
         command.env_remove(ARGV_VAR).env_remove(SCRIPT_VAR);
-        return Ok(Host {
+        let host = Host {
             command,
             files,
             inputs: None,
             _lock: None,
-        });
+        };
+        match host.run(input) {
+            Err(process::RunError::Failed(why)) => {
+                SHIPPED_FAILED.store(true, Ordering::Relaxed);
+                if verbose {
+                    eprintln!(
+                        "velt: the toolchain's generator host did not run, building one: {}: {}",
+                        exe.display(),
+                        why.trim_end()
+                    );
+                }
+            }
+            ran => return ran,
+        }
     }
+    let host = prepare(root, src, packages).map_err(process::RunError::Failed)?;
+    host.run(input)
+}
+
+/// The host built for `src` ([`run`]).
+fn prepare(root: &Path, src: &str, packages: Option<&vpm::PackageGraph>) -> Result<Host, String> {
     match executable(root, src, packages) {
         Some(built) => built,
         None => {
@@ -86,9 +118,11 @@ fn executable(
     // Builds of the same host (two `velt` processes) take turns; a host runs under a shared
     // lock, so it is never rebuilt while it runs.
     let _ = std::fs::create_dir_all(&home);
-    let lock = std::fs::File::create(home.join("lock")).ok();
+    let lock = std::fs::File::create(home.join(velt_build_cache::HOST_LOCK)).ok();
     if let Some(l) = &lock {
         let _ = l.lock();
+        // Used now, for the cache's collection.
+        let _ = l.set_modified(std::time::SystemTime::now());
     }
     // Its source, for `velt cache generator-host` ([`super::shipped::ship`]).
     if std::fs::read_to_string(home.join(SOURCE)).ok().as_deref() != Some(src) {
@@ -103,7 +137,11 @@ fn executable(
     };
     let mut sess = Session::new();
     sess.generator_build = true;
+    let before = velt_build_cache::Cache::host_bytes(&home);
     let built = stamp::required(|| driver::build(&mut sess, &opts));
+    if let Some(cache) = crate::build_cache::cache() {
+        cache.host_built(&home, before);
+    }
     let exe = match built {
         Ok(Artifact::Executable(p)) => p,
         Ok(_) => return Some(Err("the generator host is not an executable".into())),
@@ -142,7 +180,7 @@ fn home(root: &Path, src: &str) -> Option<std::path::PathBuf> {
         root.as_os_str().as_encoded_bytes(),
         src.as_bytes(),
     ]);
-    Some(dir.join("generate-host").join(&key.hex()[..32]))
+    Some(dir.join(velt_build_cache::HOSTS).join(&key.hex()[..32]))
 }
 
 /// `velt __generate-host <root>`, whose program's arguments (std/process/args_read.velt) are

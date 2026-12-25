@@ -1,0 +1,38 @@
+// Two closures module state holds share a variable they captured. Each worker has a copy of both and
+// of the variable (#5224), so one that code on the workers calls would count in that copy, where
+// Node counts in `main`'s: an error (#5423). `workers/copies_cells.velt` lets each worker keep its
+// own.
+import { installOnWorkers, workerCount } from "velt/task";
+
+const bumps: (() => number)[] = [];
+const reads: (() => number)[] = [];
+
+function counter(start: number): void {
+  let n = start;
+  bumps.push((): number => {
+    n += 1;
+    return n;
+  });
+  reads.push((): number => n);
+}
+
+async function main() {
+  counter(10);
+  bumps[0]();
+  const inst = installOnWorkers((k: number): number => k);
+  bumps[0]();
+  const seen: string[] = [];
+  for (let w = 0; w < workerCount(); w++) {
+    seen.push(
+      await inst.spawnOn(w, async (f: (k: number) => number): Promise<string> => {
+        const a = bumps[0]();
+        const b = bumps[0]();
+        return `${a} ${b} ${reads[0]()}`;
+      }),
+    );
+  }
+  console.log("main", bumps[0](), reads[0]());
+  console.log("workers", seen.every((s: string): boolean => s === "12 13 13"));
+}
+
+await main();

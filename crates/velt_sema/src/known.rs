@@ -39,6 +39,15 @@ const ASYNC_RESULTS: [&str; 3] = ["AsyncIterator", "AsyncIterable", "AsyncIterab
 /// generic type that grows as it recurses (`class A<T> { next: A<T[]> }`) has no end.
 pub(crate) const MAX_LEVELS: u32 = 32;
 
+/// The internal error of a hook the compiler calls whose module is not loaded.
+fn missing_hook(hook: &Hook) -> String {
+    format!(
+        "ICE: std's `{}` ({}) is not loaded, which the compiler calls",
+        hook.item,
+        hook.module()
+    )
+}
+
 impl Ctx<'_> {
     /// `interface Comparable<T> { compareTo(other: T): i64 }` from the prelude.
     pub fn comparable_iface(&self) -> Option<DefId> {
@@ -178,27 +187,42 @@ impl Ctx<'_> {
                     && !self.missing_hooks.contains(&hook.name)
                 {
                     self.missing_hooks.push(hook.name);
-                    let msg = format!(
-                        "ICE: std's `{}` ({}) is not loaded, which the compiler calls",
-                        hook.item,
-                        hook.module()
-                    );
-                    self.error(velt_common::Diagnostic::error(msg, span));
+                    self.error(velt_common::Diagnostic::error(missing_hook(hook), span));
                 }
                 None
             }
         }
     }
 
+    /// Reports the hooks [`Self::hook_fn`] did not find whose error was dropped with a try that
+    /// failed for it (`body::recheck::Mark::rollback`): the check went on without the hook, and
+    /// the program would do something else than it says (#5593).
+    pub(crate) fn report_missing_hooks(&mut self) {
+        for name in self.missing_hooks.clone() {
+            let hook = velt_common::std_hooks::HOOKS
+                .iter()
+                .find(|h| h.name == name);
+            let Some(msg) = hook.map(missing_hook) else {
+                continue;
+            };
+            if !self.diags.iter().any(|d| d.message == msg) {
+                self.error(velt_common::Diagnostic::error(msg, Span::DUMMY));
+            }
+        }
+    }
+
     /// Does the private field `private_to`/`name` hold data that JSON may skip? Only the
-    /// prelude `Error`'s `#name` (behind `e.name`) and `#stack` (behind `e.stack`): they are no
-    /// runtime handles, so error classes keep their JSON form (written without them, as Node
-    /// leaves out a `name` from the prototype and the non-enumerable `stack`; decoded with their
-    /// defaults).
+    /// prelude `Error`'s `#name` and `#named` (behind `e.name`) and `#extras` (behind `e.stack` and
+    /// `e.cause`), and `AggregateError`'s `#errors`: they are no runtime handles, so error classes
+    /// keep their JSON form (written without them, as Node leaves out a `name` from the prototype
+    /// and the non-enumerable `stack`, `cause` and `errors`; decoded with their defaults).
     pub(crate) fn plain_private(&self, private_to: Option<DefId>, name: &str) -> bool {
-        (name == "#name" || name == "#stack")
-            && private_to.is_some()
-            && private_to == self.prelude_adt("Error")
+        let class = match name {
+            "#name" | "#named" | "#extras" => "Error",
+            "#errors" => "AggregateError",
+            _ => return false,
+        };
+        private_to.is_some() && private_to == self.prelude_adt(class)
     }
 
     /// An ADT exported by the prelude under `name`, or the compiler hook class with qualified
@@ -367,7 +391,7 @@ impl Ctx<'_> {
             }
             // A growing type: the walk stops and `crate::expansive_types` reports it
             // (`ObjectState::expansive_cut`). A deep type that is not one is walked to its end.
-            TyKind::Adt(d, args) if self.ty.args_too_deep(&args) && self.expansive(d) => {
+            TyKind::Adt(d, args) if self.grows_without_end(d, &args) => {
                 self.objects.expansive_cut = Some(d);
                 return true;
             }
@@ -388,12 +412,6 @@ impl Ctx<'_> {
         parts
             .into_iter()
             .all(|p| self.frozen_readable_in(p, frozen, seen))
-    }
-
-    /// Is `d` a generic type that refers to itself at a growing type argument? Asked only of a
-    /// type whose arguments nest deeper than `types::MAX_ARG_DEPTH`.
-    pub(crate) fn expansive(&self, d: DefId) -> bool {
-        crate::expansive_types::is_expansive(self, d)
     }
 
     /// Does some class extend class `d`? Looked for among the object type defs (`adt_defs`): a
@@ -419,7 +437,7 @@ impl Ctx<'_> {
             TyKind::Shared(_) | TyKind::Dyn(..) => return false,
             // A growing type: the walk stops and `crate::expansive_types` reports it
             // (`ObjectState::expansive_cut`). A deep type that is not one is walked to its end.
-            TyKind::Adt(d, args) if self.ty.args_too_deep(&args) && self.expansive(d) => {
+            TyKind::Adt(d, args) if self.grows_without_end(d, &args) => {
                 self.objects.expansive_cut = Some(d);
                 return false;
             }
@@ -456,7 +474,7 @@ impl Ctx<'_> {
             TyKind::Shared(_) | TyKind::FnPtr { .. } | TyKind::Dyn(..) => return false,
             // A growing type: the walk stops and `crate::expansive_types` reports it
             // (`ObjectState::expansive_cut`). A deep type that is not one is walked to its end.
-            TyKind::Adt(d, args) if self.ty.args_too_deep(&args) && self.expansive(d) => {
+            TyKind::Adt(d, args) if self.grows_without_end(d, &args) => {
                 self.objects.expansive_cut = Some(d);
                 return false;
             }
@@ -588,7 +606,7 @@ impl Ctx<'_> {
             TyKind::Adt(d, _) if Some(d) == self.atomic_ty() => return true,
             // A growing type: the walk stops and `crate::expansive_types` reports it
             // (`ObjectState::expansive_cut`). A deep type that is not one is walked to its end.
-            TyKind::Adt(d, args) if self.ty.args_too_deep(&args) && self.expansive(d) => {
+            TyKind::Adt(d, args) if self.grows_without_end(d, &args) => {
                 self.objects.expansive_cut = Some(d);
                 return false;
             }
@@ -753,11 +771,15 @@ impl Ctx<'_> {
         let m = a.methods.get("clone").filter(|m| !m.is_static)?;
         let f = self.try_fn(m.def)?;
         let returns_self = matches!(self.ty.kind(f.ret), TyKind::Adt(r, _) if *r == d);
-        // As the app's passes raised it, for a finished unit's (`units::raised`).
-        let throws = f.declared_throws.is_some()
-            || self
-                .fn_throws(m.def)
-                .is_some_and(|e| !matches!(self.ty.kind(e), TyKind::Never));
+        // The type counts, not that there is a clause: `throws never` throws nothing, and a check
+        // that knows std's functions without their bodies writes what each throws there, `never`
+        // too (`std_known`). Without one, as the app's passes raised it, for a finished unit's
+        // (`units::raised`).
+        let throws = match f.declared_throws {
+            Some(clause) => clause.ty,
+            None => self.fn_throws(m.def),
+        };
+        let throws = throws.is_some_and(|e| !matches!(self.ty.kind(e), TyKind::Never));
         (f.owner == Some(d) && f.params.is_empty() && !f.is_async && !throws && returns_self)
             .then_some(m.def)
     }

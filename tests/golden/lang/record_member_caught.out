@@ -1,0 +1,14 @@
+n 3
+n 3
+n 3
+n 4
+caught TypeError the value is not a number (it is a string)
+caught the value is not a number (it is a string)
+caught the value is not a number (it is a string)
+TypeError
+still n
+caught TypeError the value is not a number (it is undefined)
+caught the value is not a number (it is undefined)
+caught the value is not a number (it is undefined)
+TypeError
+still 

@@ -1,7 +1,7 @@
 //! Statements: assignments of rvalues, aggregate construction, memory copies and fills
 //! (`llvm.memcpy` / `llvm.memmove` / `llvm.memset`).
 
-use velt_vir::vir::{AggId, Intrinsic, Operand, Place, Rvalue, Stmt, Ty};
+use velt_vir::vir::{AggId, BinOp, Intrinsic, Operand, Place, Rvalue, Stmt, Ty};
 
 use super::{Emitter, Loc, Val};
 use crate::types::{abi_ret, abi_type, aggregate, global_name};
@@ -57,7 +57,12 @@ impl Emitter<'_> {
         let val = match rvalue {
             Rvalue::Use(op) => self.operand(op)?.0,
             Rvalue::Unary(op, a) => Val::Scalar(self.unary(*op, a)?),
-            Rvalue::Binary(op, a, b) => Val::Scalar(self.binary(*op, a, b)?),
+            Rvalue::Binary(op, a, b) => {
+                if *op == BinOp::Add && self.reads_live_count(a) {
+                    self.assume_live(a)?;
+                }
+                Val::Scalar(self.binary(*op, a, b)?)
+            }
             Rvalue::Cast(a, to) => {
                 let (v, from) = self.scalar(a)?;
                 Val::Scalar(self.cast(&v, from, *to)?)

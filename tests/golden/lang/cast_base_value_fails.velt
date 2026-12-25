@@ -1,0 +1,15 @@
+// The cast of a value that is no instance of the class stops, as for a variable.
+class Base {
+  b = 1;
+}
+
+class Sub extends Base {
+  s = 2;
+}
+
+function make(sub: boolean): Base {
+  return sub ? new Sub() : new Base();
+}
+
+console.log((make(true) as Sub).s);
+console.log((make(false) as Sub).s);

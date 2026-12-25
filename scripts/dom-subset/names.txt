@@ -75,7 +75,9 @@ HTMLInputElement.type
 HTMLInputElement.value
 HTMLInputElement.checked
 HTMLInputElement.valueAsNumber
+HTMLTextAreaElement.type
 HTMLTextAreaElement.value
+HTMLSelectElement.type
 HTMLSelectElement.value
 HTMLSelectElement.multiple
 HTMLSelectElement.options

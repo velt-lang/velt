@@ -1,0 +1,54 @@
+// Types that depend on the types by position of tuples with an array rest whose arrays are
+// the same: generic code has one instance for them (#4885).
+type Row = readonly [string, ...number[]];
+type Back = readonly [number, ...string[]];
+function head<R extends readonly unknown[]>(r: R): R[0] {
+  return r[0];
+}
+const a: Row = ["a", 1];
+const b: Back = [5, "q"];
+const s: string = head(a);
+const n: number = head(b);
+type Sel<T> = T extends Row ? { a: string } : { b: number };
+function sel<T>(v: T, k: Sel<T>): Sel<T> {
+  return k;
+}
+const x = sel(a, { a: "row" });
+const y = sel(b, { b: 2 });
+class Cell<R extends readonly unknown[]> {
+  h: R[1];
+  constructor(h: R[1]) {
+    this.h = h;
+  }
+}
+const c = new Cell<Row>(1);
+const d = new Cell<Back>("a");
+type Kind<T> = T extends { r: Row } ? string : number;
+class Held<T> {
+  h: Kind<T>;
+  constructor(t: T, h: Kind<T>) {
+    this.h = h;
+  }
+}
+const e = new Held<{ r: Row }>({ r: a }, "s");
+const f = new Held<{ r: Back }>({ r: b }, 4);
+console.log(s, n, x.a, y.b, c.h, d.h, e.h, f.h);
+type Of<F> = F extends (r: Row) => void ? "row" : 7;
+function pick<F>(f: F, k: Of<F>): string {
+  return String(k);
+}
+const takesRow = (r: Row): void => {};
+const takesBack = (r: Back): void => {};
+pick(takesRow, "row");
+pick(takesBack, 7);
+interface Source<T> {
+  next(): T;
+}
+type From<T> = T extends Source<Row> ? "row" : 7;
+function from<T>(s: T, k: From<T>): string {
+  return String(k);
+}
+function both(r: Source<Row>, b: Source<Back>): void {
+  from(r, "row");
+  from(b, 7);
+}

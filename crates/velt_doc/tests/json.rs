@@ -150,6 +150,20 @@ fn check_links(doc: &Value) -> (Vec<String>, Vec<String>) {
     (broken, unresolved)
 }
 
+/// A package's document has its version, after the title; std's has none.
+#[test]
+fn a_package_has_its_version() {
+    let inputs = velt_doc::inputs_from_dir(&dir().join("pkg"), "velt/kv").expect("fixture");
+    let package = velt_doc::package_json("velt/kv", "0.1.0", &inputs);
+    let doc: Value = serde_json::from_str(&package).expect("valid JSON");
+    assert_eq!(
+        (&doc["title"], &doc["version"]),
+        (&"velt/kv".into(), &"0.1.0".into())
+    );
+    let std: Value = serde_json::from_str(&velt_doc::api_json("std", &inputs)).expect("JSON");
+    assert_eq!(std.get("version"), None);
+}
+
 #[test]
 fn fixture_package_snapshot() {
     let inputs = velt_doc::inputs_from_dir(&dir().join("pkg"), "pkg").expect("fixture");

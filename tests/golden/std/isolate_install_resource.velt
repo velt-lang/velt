@@ -1,0 +1,18 @@
+// A value installed on the workers (#5224) that owns a resource without `clone()`: each worker
+// gets its own copy of the value, and this one can't be copied (E4).
+import { installOnWorkers } from "velt/task";
+
+class Store {
+  name: string = "store";
+
+  [Symbol.dispose]() {
+    console.log("disposed");
+  }
+}
+
+async function main() {
+  const inst = installOnWorkers(new Store());
+  console.log(await inst.spawnOn(0, async (s: Store): Promise<string> => s.name));
+}
+
+await main();

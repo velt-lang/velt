@@ -1,0 +1,88 @@
+// A later part of the literal takes the spread object out of where it was: the keys keep the
+// order that object had. The program makes a proxy of the type, and the objects differ in order.
+type P = { a: number; s: string; list: number[]; o?: { z: number }; t?: string };
+const mk = (n: number): P => ({ a: n, s: "s".repeat(n), list: [n, n], o: { z: n } });
+const back = (n: number): P => ({ t: "t", list: [n], s: "b".repeat(n), a: n });
+
+function fromArray(): string {
+  const arr: P[] = [mk(4), mk(2)];
+  const r = { ...arr[0], n: arr.splice(0, 1).length };
+  const arr2: P[] = [back(5), mk(3)];
+  const r2 = { ...arr2[0], n: arr2.splice(0, 1).length };
+  return JSON.stringify(r) + JSON.stringify(r2) + arr.length + arr2.length;
+}
+
+function drop(o: { p: P | undefined }): number {
+  o.p = undefined;
+  // New objects where the old one was.
+  const more = [mk(1), back(2), mk(3)];
+  return more.length;
+}
+
+// As `arr.splice(0, 1).length`, with new objects of the other order where the old one was.
+const kept: P[] = [];
+function take(arr: P[], other: (n: number) => P): number {
+  const n = arr.splice(0, 1).length;
+  for (let i = 0; i < 2000; i++) {
+    kept.push(other(i % 5));
+  }
+  return n;
+}
+
+function fromArrayReused(): string {
+  const arr: P[] = [mk(4), mk(2)];
+  const r = { ...arr[0], n: take(arr, back) };
+  const arr2: P[] = [back(5), mk(3)];
+  const r2 = { ...arr2[0], n: take(arr2, mk), a: 0 };
+  const box: { p: P } = { p: back(6) };
+  const r3 = { ...box.p, n: ((box.p = mk(1)), take([mk(2)], mk)) };
+  return JSON.stringify(r) + JSON.stringify(r2) + JSON.stringify(r3);
+}
+
+function fromField(): string {
+  const o: { p: P | undefined } = { p: back(6) };
+  const r = { ...o.p, n: drop(o) };
+  const q: { p: P | undefined } = { p: mk(6) };
+  const r2 = { n: 0, ...q.p, a: drop(q), s: "s" + drop(q) };
+  return JSON.stringify(r) + JSON.stringify(r2);
+}
+
+function fromLocal(): string {
+  let x = back(7);
+  const r = { ...x, a: ((x = mk(1)), x.a) };
+  let y: P | undefined = back(8);
+  const r2 = { ...y, ...((y = undefined), mk(2)), a: 0 };
+  return JSON.stringify(r) + JSON.stringify(r2) + (y === undefined);
+}
+
+function twoSources(): string {
+  const arr: P[] = [back(3)];
+  const gone: P = new Proxy<P>(mk(2), {
+    ownKeys(t) {
+      arr.length = 0;
+      return Reflect.ownKeys(t);
+    },
+  });
+  return JSON.stringify({ ...arr[0], ...gone, a: 9 });
+}
+
+async function later(): Promise<string> {
+  const arr: P[] = [back(4)];
+  const wait = (): Promise<number> => new Promise((r) => setTimeout(() => r(arr.splice(0, 1).length), 1));
+  const r = { ...arr[0], n: await wait() };
+  return JSON.stringify(r) + arr.length;
+}
+
+async function main(): Promise<void> {
+  const p: P = new Proxy<P>(mk(1), {});
+  console.log(JSON.stringify({ ...p }));
+  for (let i = 0; i < 2; i++) {
+    console.log(fromArray());
+    console.log(fromArrayReused());
+    console.log(fromField());
+    console.log(fromLocal());
+    console.log(twoSources());
+    console.log(await later());
+  }
+}
+main();

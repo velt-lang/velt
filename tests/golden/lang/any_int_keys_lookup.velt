@@ -1,0 +1,80 @@
+// `has`, `get` and `delete` through `any` with a key the collection's type can't hold: the key is
+// not there, as in JavaScript. `2.5` was cut to `2`, so `delete(2.5)` removed the key 2 (#5563).
+class Key {
+  n: i32;
+  constructor(n: i32) {
+    this.n = n;
+  }
+}
+
+class Other {
+  n: string = "o";
+}
+
+class Named extends Map<i32, string> {
+  label: string = "named";
+}
+
+function show(name: string, c: any, keys: any[]) {
+  for (const k of keys) {
+    console.log(name, typeof k, String(k), c.has(k), c.get(k), c.delete(k), c.size);
+  }
+}
+
+function showSet(name: string, c: any, keys: any[]) {
+  for (const k of keys) {
+    console.log(name, typeof k, String(k), c.has(k), c.delete(k), c.size);
+  }
+}
+
+const odd: any[] = [2.5, -2.5, NaN, Infinity, 4294967298, "2", "x" + "y", BigInt(2), true, null, undefined];
+
+show("i32", new Map<i32, string>([[2, "two"], [0, "zero"]]), odd);
+show("i32", new Map<i32, string>([[2, "two"], [0, "zero"]]), [2, -0]);
+show("named", new Named([[2, "two"]]), [2.5, "2", 2]);
+show("nullable", new Map<i32 | null, i32>([[2, 20], [null, 30]]), [2.5, "2", null, 2]);
+show("union", new Map<i32 | string, i32>([[2, 20], ["2", 22]]), [2.5, true, NaN, "2", 2]);
+show("string", new Map<string, i32>([["2", 2]]), [2, 2.5, true, null, "3", "2"]);
+show("bigint", new Map<bigint, string>([[BigInt(2), "two"]]), [2, 2.5, "2", BigInt(2)]);
+show("number", new Map<number, i32>([[2.5, 1], [NaN, 2], [0, 3]]), ["2.5", BigInt(2), 2.5, NaN, -0]);
+
+showSet("u8", new Set<u8>([44, 255, 0]), [300, -1, 256, 44.5, 44, 255, -0]);
+showSet("i32", new Set<i32>([2]), odd);
+showSet("bool", new Set<boolean>([true]), [1, "true", true]);
+
+// 64-bit integers past 2^53, where a `number` is not the integer next to it.
+const past: i64 = 9007199254740993;
+const top: u64 = 18446744073709551615;
+const minus: i64 = -1;
+showSet("i64", new Set<i64>([past, minus]), [9007199254740992, top, past, minus]);
+showSet("u64", new Set<u64>([top]), [18446744073709551616, minus, top]);
+
+// Objects are found by identity; a value of another class is not there.
+const k = new Key(1);
+const objects: any = new Map<Key, string>([[k, "k"]]);
+console.log(objects.has(new Other()), objects.get(new Other()), objects.delete(5), objects.size);
+console.log(objects.has(new Key(1)), objects.has(k), objects.get(k), objects.delete(k), objects.size);
+
+// No key, and arguments after it.
+const m: any = new Map<i32, string>([[2, "two"]]);
+console.log(m.has(), m.get(), m.delete());
+const nulls: any = new Set<i32 | null>([null, 1]);
+console.log(nulls.has(), nulls.delete(), nulls.has(undefined), nulls.has(null), nulls.size);
+const gaps: any = new Map<string | undefined, i32>([[undefined, 7]]);
+console.log(gaps.has(), gaps.get(), gaps.has(null), gaps.delete(), gaps.size);
+console.log(m.has(2.5, "a" + m.size), m.get("z", [1], 3), m.delete(2.5, {}), m.has(2, "more"));
+
+// A weak collection's keys are objects.
+const w: any = new WeakMap<Key, string>();
+w.set(k, "weak");
+console.log(w.has(k), w.get(k), w.has(new Key(1)), w.delete(k), w.has(k));
+
+// An array's searches compare the value as it is.
+const xs: any = [2, 0, 7] as i32[];
+const bs: any = [44, 0] as u8[];
+const ls: any = [past, 1] as i64[];
+for (const x of [2.5, 2, -0, NaN, "2", BigInt(2), null, undefined] as any[]) {
+  console.log(String(x), xs.includes(x), xs.indexOf(x), xs.lastIndexOf(x));
+}
+console.log(bs.includes(300), bs.indexOf(300), bs.includes(44), bs.lastIndexOf(-212));
+console.log(ls.includes(9007199254740994), ls.includes(past), ls.indexOf(past), ls.indexOf(1.5));

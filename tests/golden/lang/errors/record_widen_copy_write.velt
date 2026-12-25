@@ -1,5 +1,6 @@
-// A record where a record of a wider value type is expected is a copy, which a write through
-// the wider type shows (Node prints true: one record).
+// A function that writes a value to its parameter which the record given has no room for (Node
+// prints true: the record then holds a boolean its own type does not have). Written where the
+// check can't see the record, it is a `TypeError` at run time (lang/record_wide_view_misfit.velt).
 function mark(r: Record<string, string | boolean | undefined>): void {
   r["seen"] = true;
 }

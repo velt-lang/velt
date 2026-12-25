@@ -1,0 +1,74 @@
+// check: no leaks
+// `"key" in f` for a function value (#5477): the function is asked, with the properties a function
+// with properties has where it is held as its plain function type, or was given through `any`.
+type Getter = () => string;
+
+function named(key: string | Getter): boolean {
+  return typeof key === "function" && "stamp" in key;
+}
+
+const plain: Getter = () => "a";
+const stamped: Getter = Object.assign(() => "b", { stamp: "x" });
+
+function main() {
+  console.log(named("s"), named(plain), named(stamped));
+  rest();
+}
+
+function rest() {
+  const t = Object.assign(() => "t", { tag: "v" }) as Tagged;
+  const u: Getter = t;
+  const w = Object.assign(() => "w", {}) as Tagged;
+
+  const fs: Getter[] = [stamped, u, w, () => "c"];
+  for (const f of fs) {
+    console.log("stamp" in f, "tag" in f, "zz" in f, "length" in f, "toString" in f, f());
+  }
+
+  console.log("tag" in declared, "tag" in t, "tag" in w);
+
+  function has(p: P): string {
+    if (typeof p.get === "function" && !("stamp" in p.get)) {
+      return "plain";
+    }
+    return typeof p.get === "string" ? "str" : "stamped";
+  }
+  console.log(has({ get: stamped }), has({ get: "s" }), has({ get: () => "z" }));
+  function made(i: number): Getter {
+    return i % 2 ? Object.assign(() => "m" + i, { stamp: i }) : () => "m" + i;
+  }
+  let n = 0;
+  for (let i = 0; i < 100; i++) {
+    if ("stamp" in made(i)) {
+      n++;
+    }
+  }
+  console.log(n);
+  const d: Getter = () => "d";
+  (d as any).stamp = 1;
+  console.log("stamp" in d);
+  class K {
+    cb: Getter = () => "k";
+    test(): boolean {
+      return "stamp" in this.cb;
+    }
+  }
+  const k = new K();
+  console.log(k.test());
+  k.cb = stamped;
+  console.log(k.test());
+}
+
+interface Tagged {
+  (): string;
+  tag?: string;
+  stamp?: number;
+}
+
+type P = { get: Getter | string; opt?: Getter };
+
+function declared() {
+  return "n";
+}
+
+main();

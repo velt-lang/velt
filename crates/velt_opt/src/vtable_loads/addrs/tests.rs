@@ -7,7 +7,7 @@ use super::super::slot_loads;
 use super::*;
 use crate::testkit::builder::*;
 use velt_vir::vir::Ty::*;
-use velt_vir::vir::{AggId, BlockId, Callee, ExternId};
+use velt_vir::vir::{AggId, BlockId, Callee, ExternId, Program};
 
 mod random;
 
@@ -463,4 +463,38 @@ fn aggregates_of_another_shape_forget_what_they_copy() {
         end(fb, b);
     });
     assert_eq!(nested_write, 0);
+}
+
+/// `n` times: a table's address, joined over two paths, read in the block after them.
+fn joins_in_a_row(n: usize) -> (Env, Function) {
+    let mut env = env();
+    let mut fb = FuncBuilder::export("main", &[Bool, Ptr], Unit);
+    let mut b = fb.block();
+    for _ in 0..n {
+        let x = fb.local(Ptr);
+        let (l, r, join) = (fb.block(), fb.block(), fb.block());
+        fb.branch(b, fb.param(0), l, r);
+        for side in [l, r] {
+            fb.assign(side, x, Rvalue::Use(address(env.vtable)));
+            fb.goto(side, join);
+        }
+        load_slot(&mut fb, join, copy_local(x));
+        b = join;
+    }
+    end(&mut fb, b);
+    let func = fb.finish();
+    env.pb.add(func.clone());
+    (env, func)
+}
+
+/// Entry states of all slots of every block took 10 GB on a `main` of 24,000 blocks (#5880).
+#[test]
+fn entry_states_grow_with_the_function_not_with_its_square() {
+    let n = 500;
+    let (env, func) = joins_in_a_row(n);
+    let p = Program::clone(&env.pb.p);
+    assert_eq!(slot_loads(&p.aggs, &p.statics, &func).len(), n);
+    let addrs = Addrs::of(&p.aggs, &p.statics, &func).expect("there are loads to fold");
+    let held: usize = addrs.entry.iter().flatten().map(Vec::len).sum();
+    assert!(held <= func.blocks.len(), "{held} slots held in all");
 }

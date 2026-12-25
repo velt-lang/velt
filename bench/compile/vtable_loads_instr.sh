@@ -12,6 +12,7 @@
 # --release). The pass's instructions are the self cost of the functions and source lines under
 # vtable_loads in the cachegrind output; helpers outside it, memcpy and the allocator are not.
 set -uo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/../pinned_zig.sh"
 velt=$1 std=$2 root=$3 out=$4
 shift 4
 names=("$@")

@@ -1,0 +1,27 @@
+ap RangeError get boom
+ap write TypeError 'set' on proxy: trap returned falsish for property 'a'
+held write TypeError 'set' on proxy: trap returned falsish for property 'a'
+held read RangeError get boom
+method TypeError 'set' on proxy: trap returned falsish for property 'a'
+iface TypeError 'set' on proxy: trap returned falsish for property 'a'
+getter RangeError get boom
+setter TypeError 'set' on proxy: trap returned falsish for property 'a'
+static TypeError 'set' on proxy: trap returned falsish for property 'a'
+async 'set' on proxy: trap returned falsish for property 'a'
+catch 'set' on proxy: trap returned falsish for property 'a'
+then 'set' on proxy: trap returned falsish for property 'a'
+gen TypeError 'set' on proxy: trap returned falsish for property 'a'
+forEach TypeError 'set' on proxy: trap returned falsish for property 'a'
+map TypeError 'set' on proxy: trap returned falsish for property 'a'
+finally
+finally TypeError 'set' on proxy: trap returned falsish for property 'a'
+rethrow TypeError 'set' on proxy: trap returned falsish for property 'a'
+some TypeError 'set' on proxy: trap returned falsish for property 'a'
+compound TypeError 'set' on proxy: trap returned falsish for property 'a'
+logical TypeError 'set' on proxy: trap returned falsish for property 'zz'
+destruct TypeError 'set' on proxy: trap returned falsish for property 'a'
+table TypeError 'set' on proxy: trap returned falsish for property 'a'
+any push TypeError 'set' on proxy: trap returned falsish for property 'a'
+false
+reflect no
+fine no

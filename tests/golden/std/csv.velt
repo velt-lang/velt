@@ -73,6 +73,16 @@ function writing() {
   console.log(JSON.stringify(stringifyCsv([])), JSON.stringify(stringifyCsv([[""]])));
   const back = parseCsv(stringifyCsv([["x", "a\r\nb"]], { crlf: true }));
   console.log(JSON.stringify(back));
+  // A first field that starts with a byte order mark is quoted: the reader skips a bare one.
+  for (const first of ["\u{FEFF}", "\u{FEFF}abc", "a\u{FEFF}"]) {
+    const marked = [
+      [first, "\u{FEFF}"],
+      ["\u{FEFF}", "x"],
+    ];
+    const text = stringifyCsv(marked);
+    console.log(text.startsWith("\""), text.length, parseCsv(text)[0][0].length);
+    console.log(JSON.stringify(parseCsv(text)) == JSON.stringify(marked));
+  }
 }
 
 function main() {

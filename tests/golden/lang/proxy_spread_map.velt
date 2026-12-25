@@ -1,0 +1,53 @@
+// Typed proxies spread into literals and taken apart with `...rest`, as an app updates its list:
+// the traps run in Node's order, as often (#4711).
+type Todo = { id: number; title: string; done: boolean };
+
+function logged<T extends object>(o: T, log: string[]): T {
+  return new Proxy(o, {
+    get(t, k, r) {
+      log.push(`get ${String(k)}`);
+      return Reflect.get(t, k, r);
+    },
+    ownKeys(t) {
+      log.push("ownKeys");
+      return Reflect.ownKeys(t);
+    },
+    getOwnPropertyDescriptor(t, k) {
+      log.push(`gopd ${String(k)}`);
+      return Reflect.getOwnPropertyDescriptor(t, k);
+    },
+  });
+}
+
+const log: string[] = [];
+const base: Todo = { id: 1, title: "a", done: false };
+const todo: Todo = logged(base, log);
+const next = { ...todo, done: true };
+console.log(next.id, next.title, next.done, JSON.stringify(next));
+console.log(log.splice(0).join(","));
+const todos: Todo[] = [
+  todo,
+  logged({ id: 2, title: "b", done: false }, log),
+  { id: 3, title: "c", done: false },
+];
+const id = 2;
+const mapped = todos.map((t) => t.id === id ? { ...t, done: true } : t);
+console.log(log.splice(0).join(","));
+console.log(JSON.stringify(mapped.map((t) => t.title + t.done)));
+log.splice(0);
+const { id: tid, ...rest } = todo;
+console.log(tid, JSON.stringify(rest), Object.keys(rest).join());
+console.log(log.splice(0).join(","));
+
+function strip({ title, ...others }: Todo) {
+  return others;
+}
+
+console.log(JSON.stringify(strip(todo)));
+console.log(log.splice(0).join(","));
+const plain = { ...todos[2], title: "z" };
+console.log(JSON.stringify(plain), log.length);
+const copy: Todo = { ...todo };
+console.log(JSON.stringify(copy), log.splice(0).join(","));
+const two = { ...{ ...todo, done: true }, ...todos[1] };
+console.log(JSON.stringify(two), log.splice(0).join(","));

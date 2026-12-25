@@ -125,6 +125,12 @@ fn spell_depth(cx: &mut Ctx, t: TyId, depth: u32, params: bool) -> Option<String
             LitValue::Float(_, bits) => float_literal(bits),
             LitValue::Bool(b) => b.to_string(),
         },
+        TyKind::Array(_) if cx.ty.array_rest_of(t).is_some() => {
+            let (fixed, rest) = cx.ty.array_rest_of(t)?.clone();
+            let fixed = all(cx, &fixed, depth, params)?.join(", ");
+            let rest = spell_depth(cx, rest, d1, params)?;
+            format!("readonly [{fixed}, ...({rest})[]]")
+        }
         // A read-only array is spelled read-only (#3061), or generated code could change it.
         TyKind::Array(e) if cx.ty.is_readonly_array(t) => {
             format!("readonly ({})[]", spell_depth(cx, e, d1, params)?)

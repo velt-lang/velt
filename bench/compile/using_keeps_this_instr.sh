@@ -11,6 +11,7 @@
 # Each side builds with its own release `velt` and reads its own std. Prints
 # `<row> base=<n> head=<n> <change>`, after checking both programs print the same.
 set -uo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/../pinned_zig.sh"
 bt=$(cd "$1" && pwd) bv=$2 ht=$(cd "$3" && pwd) hv=$4
 w=${5:-$(mktemp -d)}
 mkdir -p "$w"

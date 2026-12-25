@@ -11,6 +11,12 @@ export type HttpServeOptions = {
   maxHeadSize?: number;
   /** The most headers a request may have (431 beyond them). Default 100. */
   maxHeaders?: number;
+  /**
+   * The most connections open at once, idle ones and WebSockets too: one more is closed as it is
+   * accepted, as with Node's `server.maxConnections`, so 0 lets none in. Default: no limit but the
+   * system's.
+   */
+  maxConnections?: number;
   /** The largest request body accepted, in bytes (413 beyond it). Default 8 MiB. */
   maxBodySize?: number;
   /**
@@ -30,6 +36,14 @@ export type HttpServeOptions = {
    * 300000, as Node's `requestTimeout`.
    */
   requestTimeout?: number;
+  /**
+   * Milliseconds a client may take nothing of what was written to it before its connection is
+   * closed (over HTTP/2, also a stream's window kept closed, which resets the stream): a client
+   * that never reads its response. One that reads slowly is not closed. The handler's write
+   * throws `IoError` `ETIMEDOUT` (`ECONNRESET` for a reset stream), and `signal()` aborts. Default
+   * 60000, as nginx's `send_timeout`; 0 (or `Infinity`) never closes one for that, as Node's `server.timeout`.
+   */
+  writeTimeout?: number;
   /**
    * Serve HTTP/2 too (default true): over TLS when the client chooses it with ALPN ("h2"),
    * over plain TCP when it starts with the HTTP/2 preface (h2c with prior knowledge).

@@ -18,6 +18,11 @@ use crate::vir::{Terminator, Ty};
 impl Cx<'_> {
     /// Wrapper layout of throwing async function `def<targs>` and its inner-state field index.
     fn value_wrap(&mut self, def: DefId, targs: &[TyId], info: &AsyncInfo) -> (AggId, u32) {
+        let find = || self.find_value_wrap(def, targs, info);
+        crate::lower::record::answer("value_wrap", (def, targs), find)
+    }
+
+    fn find_value_wrap(&mut self, def: DefId, targs: &[TyId], info: &AsyncInfo) -> (AggId, u32) {
         let key = (def, targs.to_vec());
         if let Some(&w) = self.lay.value_wraps.get(&key) {
             return w;
@@ -130,6 +135,15 @@ impl<'c, 'h> FnLower<'c, 'h> {
         lw.switch_to(err_bb);
         let ev = lw.cx.view(rty, 1);
         let ep = proj(&proj(&rp, Proj::Cast(ev)), Proj::Field(1));
+        // A client that left ends the task without a result (client_gone.rs; none needs a drop).
+        if let Some(gone) = lw.client_gone_test(&ep, err) {
+            let (gone_bb, loud_bb) = (lw.new_block(), lw.new_block());
+            lw.branch(gone, gone_bb, loud_bb);
+            lw.switch_to(gone_bb);
+            lw.drop_glue(ep.clone(), err);
+            lw.terminate(Terminator::Return(cint(1, Ty::U32)));
+            lw.switch_to(loud_bb);
+        }
         // A rejection that waits for a turn's end came first: reported first (#4271).
         lw.uncaught_first();
         lw.report_uncaught(&ep, err);

@@ -1,0 +1,25 @@
+inc: cannot call c.inc: it uses `this`, and an object converted from `any` is not the object it was converted from
+twice: cannot read this property: its getter uses `this`, and an object converted from `any` is not the object it was converted from
+greet hi you
+kind counter
+0 0 true true
+sub greet sub you0
+add: cannot call lit.add: it uses `this`, and an object converted from `any` is not the object it was converted from
+plain 8
+dbl: cannot read this property: its getter uses `this`, and an object converted from `any` is not the object it was converted from
+up 4
+arrow 2
+4
+overwritten 101
+chain: cannot call again.inc: it uses `this`, and an object converted from `any` is not the object it was converted from
+after write: cannot read this property: its getter uses `this`, and an object converted from `any` is not the object it was converted from
+none: lit.nope is not a function
+mb b! 1 2 [ 4, 5 ]
+cannot call k.own: it uses `this`, and an object converted from `any` is not the object it was converted from
+both threw
+set xb
+via threw
+m after a write threw new
+chain threw
+mb
+after a delete threw

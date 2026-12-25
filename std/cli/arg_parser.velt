@@ -104,7 +104,7 @@ export class ArgParser {
    * Parses `args` (without the program path). Throws `CliError` on unknown options, missing
    * option values and values given to flags.
    */
-  parse(args: string[]): ParsedArgs {
+  parse(args: readonly string[]): ParsedArgs {
     const run = new ArgRun();
     let i: usize = 0;
     while (i < args.length) {
@@ -139,7 +139,7 @@ export class ArgParser {
   }
 
   // `a` (= `args[i - 1]`) is `--name`, `--name=value` or `--no-name`; returns the next index.
-  private parseLong(run: ArgRun, a: string, args: string[], i: usize): usize {
+  private parseLong(run: ArgRun, a: string, args: readonly string[], i: usize): usize {
     const eq = a.indexOf("=");
     const name = eq < 0 ? a.slice(2) : a.slice(2, eq);
     const k = this.find(name);
@@ -173,7 +173,7 @@ export class ArgParser {
 
   // `a` (= `args[i - 1]`) is a cluster of short flags, possibly ending in an option; returns
   // the next index.
-  private parseShort(run: ArgRun, a: string, args: string[], i: usize): usize {
+  private parseShort(run: ArgRun, a: string, args: readonly string[], i: usize): usize {
     const len = a.length as i64;
     for (let j: i64 = 1; j < len; j++) {
       const ch = a.slice(j, j + 1);

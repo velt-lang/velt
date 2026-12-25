@@ -1,0 +1,35 @@
+// A library whose buffers hold elements of a type only the program knows.
+import { lendArray, lendArrayReadonly, Ptr } from "velt/ffi";
+
+declare c("c") function memcpy(to: Ptr<void>, from: Ptr<void>, n: usize): Ptr<void>;
+
+export class GpuArray<T> {
+  private bytes: u8[] = [];
+
+  write(xs: readonly T[]): void {
+    // SAFETY: `memcpy` writes the bytes `bytes` has, and keeps no address.
+    unsafe {
+      lendArrayReadonly(xs, (from, size) => {
+        this.bytes = Buffer.alloc(size);
+        lendArray(this.bytes, (to, room) => memcpy(to, from, room));
+      });
+    }
+  }
+
+  read(xs: T[]): void {
+    // SAFETY: as in `write`.
+    unsafe {
+      lendArray(xs, (to, size) => {
+        if (size == (this.bytes.length as usize)) {
+          lendArrayReadonly(this.bytes, (from, _) => memcpy(to, from, size));
+        }
+      });
+    }
+  }
+}
+
+export function filled<T>(xs: readonly T[]): GpuArray<T> {
+  const a = new GpuArray<T>();
+  a.write(xs);
+  return a;
+}

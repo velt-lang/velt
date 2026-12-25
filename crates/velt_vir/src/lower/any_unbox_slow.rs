@@ -4,7 +4,7 @@
 //! entries, an array view, a copy of an object's members, a number of another numeric type)
 //! and stops with the `TypeError` when none applies. For a union target it is what follows the
 //! comparisons with its members' descriptors (any_set.rs `any_unbox_union`): an object
-//! implementing an interface member, a view of an object or array of another type as a member,
+//! implementing an interface member, a function of another type as a function member, a view of an object or array of another type as a member,
 //! or the `TypeError`. velt_sema refuses the view of a tuple whose elements two of those
 //! tests could take (body/expr/tuple_to_array.rs `taken_twice`): a test added here, or another
 //! order of them, goes there too.
@@ -24,8 +24,11 @@
 //! `catch` of its function takes that `TypeError` (#4712), the site calls `Glue::AnyUnboxTry`
 //! instead, which gives back the message rather than stopping, and throws it there.
 
+mod never_call;
+mod union_fn_view;
 mod union_literal_fields;
 mod union_number;
+mod union_promise;
 mod union_record_view;
 
 use velt_sema::hir::{TyId, TyKind};
@@ -49,6 +52,9 @@ impl FnLower<'_, '_> {
         done: BlockId,
     ) {
         if self.unbox_outlined(from, ty) {
+            if self.cast_fail.miss.is_some() {
+                return self.any_unbox_try_miss(p, ty, out, done);
+            }
             if self.routes_type_error() {
                 return self.any_unbox_try_call(p, ty, out, done);
             }
@@ -80,9 +86,11 @@ impl FnLower<'_, '_> {
     /// The call of `Glue::AnyUnbox` of `ty` for the `any` at `p`, which it takes: the value is
     /// written to `out`, then on to `done`. The glue returns only with a value.
     fn any_unbox_rest_call(&mut self, p: &Place, ty: TyId, out: &Place, done: BlockId) {
-        let f = self
-            .cx
-            .func_direct(Work::Glue(Glue::AnyUnbox, ty), self.mode);
+        let glue = match self.keeps_members && self.builds_integers(ty) {
+            true => Glue::AnyUnboxKept,
+            false => Glue::AnyUnbox,
+        };
+        let f = self.cx.func_direct(Work::Glue(glue, ty), self.mode);
         let vt = self.cx.ty(ty);
         let slot = Place::local(self.temp(vt));
         let memo = match self.any_memo {
@@ -116,7 +124,7 @@ impl FnLower<'_, '_> {
         match shared {
             Some((slot, at)) => self.cast_failed_boxed(slot, at),
             None => {
-                self.throw_type_error_text(super::any_not_fn::TypeErrorText::Boxed(msg));
+                self.throw_type_error_text(msg);
             }
         }
     }
@@ -140,12 +148,33 @@ impl FnLower<'_, '_> {
         self.emit_return(Some(Operand::Const(vir::Const::Bool(false), Ty::Bool)));
     }
 
+    /// As [`Self::any_unbox_try_pass`] for a lookup's key (any_errors.rs `cast_missed`): one that
+    /// doesn't convert is not there, and its message is dropped.
+    fn any_unbox_try_miss(&mut self, p: &Place, ty: TyId, out: &Place, done: BlockId) {
+        let any = self.cx.any_ty();
+        let avt = self.cx.ty(any);
+        let msg = Place::local(self.temp(avt));
+        self.any_unbox_try_glue(p, ty, &msg, out, done);
+        let held = self.cast_fail.drop.take_if(|(q, _)| q == p);
+        self.cast_failed_with(msg);
+        self.cast_fail.drop = held.or(self.cast_fail.drop.take());
+    }
+
     /// The call of `Glue::AnyUnboxTry` of `ty` for the `any` at `p`, its message to `msg`: the
     /// value written to `out`, then on to `done`; the current block is then the one it failed in.
-    fn any_unbox_try_glue(&mut self, p: &Place, ty: TyId, msg: &Place, out: &Place, done: BlockId) {
-        let f = self
-            .cx
-            .func_direct(Work::Glue(Glue::AnyUnboxTry, ty), self.mode);
+    pub(super) fn any_unbox_try_glue(
+        &mut self,
+        p: &Place,
+        ty: TyId,
+        msg: &Place,
+        out: &Place,
+        done: BlockId,
+    ) {
+        let glue = match self.keeps_members && self.builds_integers(ty) {
+            true => Glue::AnyUnboxTryKept,
+            false => Glue::AnyUnboxTry,
+        };
+        let f = self.cx.func_direct(Work::Glue(glue, ty), self.mode);
         let vt = self.cx.ty(ty);
         let slot = Place::local(self.temp(vt));
         let memo = match self.any_memo {
@@ -289,6 +318,29 @@ impl FnLower<'_, '_> {
         self.switch_to(ok);
     }
 
+    /// Where the conversion's site takes a string as an object with its `length`
+    /// (`ObjectViews::strings`), and the `any` at `p` holds one: that object, into `out`, and on to
+    /// `done`. Any other value goes on in the current block.
+    pub(super) fn any_string_fill(
+        &mut self,
+        p: &Place,
+        from: TyId,
+        ty: TyId,
+        out: &Place,
+        done: BlockId,
+    ) {
+        if !std::mem::take(&mut self.string_site) {
+            return;
+        }
+        let outer = self.cast_fail.drop.replace((p.clone(), from));
+        let site = self.cast_fail.site.replace((self.scopes.len(), None, None));
+        self.string_fill = true;
+        self.any_object_fill(p, (from, None), ty, out, done);
+        self.string_fill = false;
+        self.cast_fail.drop = outer;
+        self.cast_fail.site = site;
+    }
+
     /// The slow path written out here (module docs).
     fn any_unbox_rest_here(&mut self, p: &Place, from: TyId, ty: TyId, out: &Place, done: BlockId) {
         let outer = self.cast_fail.drop.replace((p.clone(), from));
@@ -314,6 +366,8 @@ impl FnLower<'_, '_> {
                 TyKind::Adt(d, _) => self.cx.enum_def(d).variants.len() as u32,
                 _ => 0,
             };
+            // A function with properties as one whose call can't be made (never_call.rs).
+            self.union_never_call(p, ty, n, out, done);
             self.union_array_view(p, desc.clone(), ty, n, out, done);
             // An object of another type whose literal fields name a member
             // (union_literal_fields.rs), before one taken as a record member, which any object is.
@@ -321,22 +375,32 @@ impl FnLower<'_, '_> {
             self.union_literal_fields(p, from, ty, n, out, done);
             // Another proxy as a member its target fits, the same object (proxy_union.rs).
             self.union_proxy(p, desc.clone(), ty, n, out, done);
+            // A promise of another type as the promise member (union_promise.rs), before one taken
+            // as a record member.
+            self.union_promise((p, from), ty, n, out, done);
             // An object as a record member (union_record_view.rs).
             self.union_record_view(p, desc.clone(), ty, n, out, done);
             // An object implementing an interface member (`s as Named | Sided`, #3073).
             self.union_iface(p, ty, n, out, done);
+            // A function of another type as the function member (union_fn_view.rs).
+            self.union_fn_view(p, desc.clone(), ty, n, out, done);
             // A number of another numeric type as the number member (union_number.rs).
             self.union_number(p, ty, n, out, done);
-            if self.cx.boxing.proxies_anywhere {
+            if self.cx.boxing.proxies_anywhere.get() {
                 self.union_object_view(p, desc.clone(), ty, n, out, done);
             } else {
                 // An object of another type as an object member, built from its members.
                 self.union_object_fill(p, from, ty, n, out, done);
             }
+            self.any_nothing_part(p, ty, out, done);
             self.drop_refused(p, from);
             self.any_type_error(desc, ty);
             return;
         }
+        // A function with properties as one whose call can't be made (never_call.rs).
+        self.any_to_never_call(p, ty, out, done);
+        // A primitive as the `JsonValue` that holds it (any_json_value.rs).
+        self.any_to_json_value(p, from, ty, out, done);
         // A promise of another type, converted when it settles (any_promise_cast.rs).
         self.any_to_promise(p, from, ty, out, done);
         // A record built by `{} as D` (sema's `empty_as_deferred`) where `D` is an object type.
@@ -347,8 +411,10 @@ impl FnLower<'_, '_> {
         self.any_to_fn_view(p, ty, desc.clone(), out, done);
         // An object implementing the interface, or the interface at other type arguments.
         self.any_to_iface(p, ty, out, done);
-        let views = self.cx.proxiable(ty) && self.cx.boxing.proxies_anywhere;
+        self.any_nothing_part(p, ty, out, done);
+        let views = self.cx.proxiable(ty) && self.cx.boxing.proxies_anywhere.get();
         if views {
+            self.note_viewed(from);
             // A proxy converted to a type that may hold one: the tagged `Proxy` object.
             let err = self.new_block();
             let data = Operand::Copy(proj(p, Proj::Field(0)));

@@ -1,0 +1,92 @@
+// check: no leaks
+// Elements that may be both `null` and `undefined`, read by their position (#4885). The
+// output is Node's.
+interface Pt {
+  n: number;
+}
+
+type R = readonly [string, ...(number | null | undefined)[]];
+const r: R = ["a", 1, null, undefined];
+const y = r[1];
+console.log(y, r[2], r[3]);
+const [a, b, ...c] = r;
+console.log(a, b, c);
+type P = readonly [string, ...(Pt | null | undefined)[]];
+
+function read(p: P): void {
+  const [s, q, ...more] = p;
+  console.log(s, q, more.length, p[1]?.n ?? -1);
+}
+
+read(["a", undefined, null]);
+read(["a", null]);
+read(["a", { n: 1 }]);
+type First = readonly [string | null | undefined, ...number[]];
+
+function first(x?: string | null): First {
+  return [x, 1];
+}
+
+console.log(first()[0], first(null)[0], first("k")[0]);
+const pt: Pt = { n: 1 };
+const t: [string, Pt | null | undefined] = ["t", pt];
+const view: P = t;
+const e = view[1];
+if (e) {
+  e.n = 6;
+}
+console.log(pt.n, t[1]?.n);
+t[1] = null;
+console.log(view[1]);
+t[1] = undefined;
+console.log(view[1], view.length);
+
+// In generic code, where the element type is wider than the part's.
+function push<A extends readonly unknown[]>(t: readonly [Pt, ...A], n: number): number {
+  t[0].n += n;
+  return t[0].n;
+}
+
+const wide: readonly [Pt, ...(string | null | undefined)[]] = [pt, "w", null, undefined];
+console.log(push(wide, 4), wide[0].n, pt.n, wide[1], wide[2], wide[3]);
+wide[0].n = 1;
+console.log(pt.n);
+// A literal type next to its base, which may be `undefined`.
+type Key = "a" | "b";
+const keys: [string | undefined, Key, Key] = ["s", "b", "a"];
+const named: readonly [string | undefined, ...Key[]] = keys;
+let same = 0;
+for (const k of named) {
+  if (k === "b") {
+    same++;
+  }
+}
+console.log(named[0], named[1], named[1] === "b", same);
+keys[0] = undefined;
+const back: readonly [Key, ...(string | undefined)[]] = ["a", undefined, "c"];
+console.log(named[0], back[0], back[1], back[2] === "c");
+// The same conversion written as a cast.
+const xs: readonly (string | number | null | undefined)[] = ["a", 1, null, undefined];
+const cast = (i: number): number | null | undefined => xs[i] as (number | null | undefined);
+console.log(cast(1), cast(2), cast(3));
+const lone: (string | number | null)[] = [null, 2];
+console.log(lone[0] as (number | null | undefined), lone[1] as (number | null | undefined));
+// An element that is an object or nothing is the object itself, in a union that has other types
+// too: a write through it reaches the object.
+const own: Pt = { n: 1 };
+const reads: readonly [string, ...(Pt | null | undefined)[]] = ["r", own, null, undefined];
+const got = reads[1];
+if (got) {
+  got.n = 7;
+}
+const [, again, gone, missing] = reads;
+if (again) {
+  again.n += 1;
+}
+console.log(own.n, got === own, again === own, gone, missing);
+const lead: readonly [Pt | null | undefined, ...string[]] = [own, "x"];
+const led = lead[0];
+if (led) {
+  led.n += 1;
+}
+console.log(own.n, led === own, lead[1]);

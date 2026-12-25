@@ -7,8 +7,8 @@
 //! named members' types (a "record view"). Each named member's type must be assignable to `V`
 //! (TypeScript's TS2411; an optional one with its `undefined`). A named member reads as its
 //! declared type (an optional one with `undefined`), checked at run time because an index write
-//! may store another `V`; next to `any` or `unknown` values only a required one does, and an
-//! optional one reads as `V`. Any other key reads as `V`. A key of Velt's integer types is an
+//! may store another `V`; next to `any` values only a required one does, and an
+//! optional one reads as `any`. Any other key reads as `V`. A key of Velt's integer types is an
 //! error saying it is not supported yet. A `number` key is a string key, as in JavaScript
 //! (`[id: number]: V` is `Record<string, V>`; `r[1]` is `r["1"]`).
 
@@ -87,7 +87,7 @@ impl Ctx<'_> {
     /// The record `base` viewed with the named members of object type `tag` (module docs): a
     /// brand of the record (`crate::brands`), so it is that record for everything but reading
     /// a required named member, and lowering sees the record. A `tag` that mentions type
-    /// parameters gives the record itself (its members read as `V`).
+    /// parameters is viewed again at their arguments (`brands_at`).
     pub(crate) fn record_view_type(
         &mut self,
         base: TyId,
@@ -95,11 +95,6 @@ impl Ctx<'_> {
         module: usize,
         span: Span,
     ) -> TyId {
-        let mut params = vec![];
-        crate::types::collect_params(&self.ty, tag, &mut params);
-        if !params.is_empty() {
-            return base;
-        }
         let view = self.brand_type(base, tag, module, span);
         if let TyKind::Adt(d, _) = self.ty.kind(view) {
             self.record_views.insert(*d, tag);
@@ -121,14 +116,18 @@ impl Ctx<'_> {
 
     /// The type named member `name` of record view `t` reads as: its declared type, with
     /// `undefined` for an optional one. `None` for another key, and for an optional member next
-    /// to `any` or `unknown` values (it reads as the record's `V`, #930).
+    /// to `any` values (it reads as an `any`, #930).
     pub(crate) fn record_view_member(&mut self, t: TyId, name: &str) -> Option<TyId> {
         let (base, tag) = self.record_view(t)?;
-        let TyKind::Adt(d, _) = self.ty.kind(tag) else {
+        let TyKind::Adt(d, args) = self.ty.kind(tag).clone() else {
             return None;
         };
-        let f = self.adt(*d)?.fields.iter().find(|f| f.name == name)?;
+        let f = self.adt(d)?.fields.iter().find(|f| f.name == name)?;
         let (ty, optional) = (f.ty, f.optional);
+        let ty = match args.is_empty() {
+            true => ty,
+            false => self.subst(ty, &args),
+        };
         if !optional {
             return Some(ty);
         }
@@ -136,10 +135,7 @@ impl Ctx<'_> {
             return None;
         };
         let v = *args.get(1)?;
-        if matches!(
-            self.dynamic(v),
-            Some(crate::any::Dynamic::Any | crate::any::Dynamic::Unknown)
-        ) {
+        if self.dynamic(v) == Some(crate::any::Dynamic::Any) {
             return None;
         }
         let undefined = self.ty.undefined();
@@ -149,14 +145,40 @@ impl Ctx<'_> {
     /// Is every named member of object type `tag` (written as `fields`) assignable to the index
     /// signature's values `v`? Reports each one that is not (TypeScript's TS2411).
     fn named_members_fit(&mut self, tag: TyId, fields: &[ast::ObjectTypeField], v: TyId) -> bool {
+        let misfits = self.named_member_misfits(tag, v);
+        for (name, read) in &misfits {
+            let span = fields
+                .iter()
+                .find(|f| f.name.name == *name)
+                .map_or(fields[0].name.span, |f| f.name.span);
+            self.named_member_misfit(name, *read, v, span);
+        }
+        misfits.is_empty()
+    }
+
+    /// The error for member `name` of type `read`, which a record of `v` can't have.
+    pub(crate) fn named_member_misfit(&mut self, name: &str, read: TyId, v: TyId, span: Span) {
+        let (shown, values) = (self.display(read), self.display(v));
+        self.error(
+            Diagnostic::error(
+                format!("the member `{name}` of type `{shown}` is not assignable to the index signature's type `{values}`"),
+                span,
+            )
+            .with_note("every named member is also a key of the index signature, so its type must be one of the values' types (an optional member's includes `undefined`)"),
+        );
+    }
+
+    /// The members of object type `tag` whose type is not assignable to a record's values `v`,
+    /// with the type each reads as.
+    pub(crate) fn named_member_misfits(&mut self, tag: TyId, v: TyId) -> Vec<(String, TyId)> {
         if matches!(
             self.dynamic(v),
             Some(crate::any::Dynamic::Any | crate::any::Dynamic::Unknown)
         ) {
-            return true;
+            return vec![];
         }
         let TyKind::Adt(d, _) = self.ty.kind(tag) else {
-            return true;
+            return vec![];
         };
         let members: Vec<(String, TyId, bool)> = match self.adt(*d) {
             Some(a) => a
@@ -164,9 +186,9 @@ impl Ctx<'_> {
                 .iter()
                 .map(|f| (f.name.clone(), f.ty, f.optional))
                 .collect(),
-            None => return true,
+            None => return vec![],
         };
-        let mut ok = true;
+        let mut out = vec![];
         for (name, ty, optional) in members {
             let read = match optional {
                 true => {
@@ -178,21 +200,9 @@ impl Ctx<'_> {
             if self.ty.has_error(read) || self.form_assignable(read, v) {
                 continue;
             }
-            ok = false;
-            let span = fields
-                .iter()
-                .find(|f| f.name.name == name)
-                .map_or(fields[0].name.span, |f| f.name.span);
-            let (shown, values) = (self.display(read), self.display(v));
-            self.error(
-                Diagnostic::error(
-                    format!("the member `{name}` of type `{shown}` is not assignable to the index signature's type `{values}`"),
-                    span,
-                )
-                .with_note("every named member is also a key of the index signature, so its type must be one of the values' types (an optional member's includes `undefined`)"),
-            );
+            out.push((name, read));
         }
-        ok
+        out
     }
 }
 

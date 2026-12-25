@@ -1,0 +1,186 @@
+// `maxConnections`: one connection more than that is closed as it is accepted, and one that ends
+// makes room for another, also one a handler took over (a WebSocket).
+import { HttpRequest, HttpResponse, serve, serveHttp, upgradeConnection } from "../src/lib";
+import { acceptWebSocket, upgradeWebSocket } from "../src/websocket";
+import { connect, TcpStream } from "velt/net";
+import { connectWebSocket, WebSocket } from "velt/net/websocket";
+import { timeout } from "velt/task";
+import { describe, expect, it } from "velt/test";
+
+const handler = async (req: HttpRequest, res: HttpResponse) => {
+  res.send("ok");
+};
+
+/// Sends a request on `c`: the status of its answer, or "closed".
+async function ask(
+  c: TcpStream,
+  request: string = "GET / HTTP/1.1\r\nHost: x\r\n\r\n",
+): Promise<string> {
+  try {
+    await c.write(request);
+    const got = await timeout(c.read(4096), 10000);
+    return got == null || got.length == 0 ? "closed" : new TextDecoder().decode(got).slice(9, 12);
+  } catch (e) {
+    return "closed";
+  }
+}
+
+/// What a new connection to `addr` is answered.
+async function another(addr: string): Promise<string> {
+  const c = await connect(addr);
+  const answer = await ask(c);
+  c.close();
+  return answer;
+}
+
+/// The same once the server found out by itself that a connection ended, or after 10 s.
+async function anotherLater(addr: string): Promise<string> {
+  const start = Date.now();
+  let answer = await another(addr);
+  while (answer == "closed" && Date.now() - start < 10000) {
+    answer = await another(addr);
+  }
+  return answer;
+}
+
+/// Serves `ws` to its end.
+async function drain(ws: WebSocket) {
+  try {
+    while ((await ws.receive()) != null) {}
+  } catch (e) {
+    // The client is gone.
+  }
+  await ws.close();
+}
+
+describe("maxConnections", () => {
+  it("closes one more connection, and takes another once one ended", async () => {
+    const server = await serveHttp({ port: 0, maxConnections: 2 }, handler);
+    const addr = `127.0.0.1:${server.port}`;
+    const a = await connect(addr);
+    expect(await ask(a)).toBe("200");
+    const b = await connect(addr);
+    expect(await ask(b)).toBe("200");
+    const c = await connect(addr);
+    expect(await ask(c)).toBe("closed");
+    c.close();
+    // Those open go on.
+    expect(await ask(a)).toBe("200");
+    b.close();
+    expect(await anotherLater(addr)).toBe("200");
+    a.close();
+    await server.shutdown();
+  });
+
+  it("sets no limit by default", async () => {
+    const server = await serveHttp({ port: 0 }, handler);
+    const open: TcpStream[] = [];
+    for (let i = 0; i < 50; i++) {
+      const c = await connect(`127.0.0.1:${server.port}`);
+      expect(await ask(c)).toBe("200");
+      open.push(c);
+    }
+    for (const c of open) {
+      c.close();
+    }
+    await server.shutdown();
+  });
+
+  it("counts a connection a handler took over until it is closed", async () => {
+    const server = await serve({ port: 0, maxConnections: 1 }, async (
+      req: Request,
+    ): Promise<Response> => {
+      if (new URL(req.url).pathname != "/up") {
+        return new Response("ok");
+      }
+      const up = upgradeConnection(req, "raw");
+      const s = up.stream;
+      spawn(async () => {
+        while ((await s.readString()) != "") {}
+        s.close();
+      });
+      return up.response;
+    });
+    const addr = `127.0.0.1:${server.port}`;
+    const c = await connect(addr);
+    const up = "GET /up HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: raw\r\n\r\n";
+    expect(await ask(c, up)).toBe("101");
+    // Its task ends some time after the answer: it counts before and after.
+    for (let i = 0; i < 20; i++) {
+      expect(await another(addr)).toBe("closed");
+    }
+    c.close();
+    expect(await anotherLater(addr)).toBe("200");
+    await server.shutdown();
+  });
+
+  it("counts WebSockets under serve", async () => {
+    const server = await serve({ port: 0, maxConnections: 2 }, async (
+      req: Request,
+    ): Promise<Response> => {
+      if (new URL(req.url).pathname != "/ws") {
+        return new Response("ok");
+      }
+      const up = upgradeWebSocket(req);
+      spawn(drain(up.socket));
+      return up.response;
+    });
+    const addr = `127.0.0.1:${server.port}`;
+    const open: WebSocket[] = [];
+    for (let i = 0; i < 20; i++) {
+      try {
+        open.push(await connectWebSocket(`ws://${addr}/ws`));
+      } catch (e) {
+        // Closed as it was accepted.
+      }
+    }
+    expect(open.length).toBe(2);
+    await open[0].close();
+    expect(await anotherLater(addr)).toBe("200");
+    await open[1].close();
+    await server.shutdown();
+  });
+
+  it("counts a WebSocket under serveHttp", async () => {
+    const server = await serveHttp({ port: 0, maxConnections: 1 }, async (
+      req: HttpRequest,
+      res: HttpResponse,
+    ) => {
+      if (!req.pathIs("/ws")) {
+        res.send("ok");
+        return;
+      }
+      const ws = acceptWebSocket(req, res);
+      if (ws != null) {
+        await drain(ws);
+      }
+    });
+    const addr = `127.0.0.1:${server.port}`;
+    const ws = await connectWebSocket(`ws://${addr}/ws`);
+    expect(await another(addr)).toBe("closed");
+    await ws.close();
+    expect(await anotherLater(addr)).toBe("200");
+    await server.shutdown();
+  });
+
+  it("is taken as Node takes it", async () => {
+    const got: string[] = [];
+    for (const maxConnections of [0, -1, 1, 2.5, NaN, Infinity]) {
+      const server = await serveHttp({ port: 0, maxConnections }, handler);
+      const open: TcpStream[] = [];
+      let served = 0;
+      for (let i = 0; i < 4; i++) {
+        const c = await connect(`127.0.0.1:${server.port}`);
+        served += (await ask(c)) == "200" ? 1 : 0;
+        open.push(c);
+      }
+      got.push(`${maxConnections}: ${served}`);
+      for (const c of open) {
+        c.close();
+      }
+      await server.shutdown();
+    }
+    // Node 22's `http.createServer` serves as many.
+    expect(got).toEqual(["0: 0", "-1: 0", "1: 1", "2.5: 3", "NaN: 4", "Infinity: 4"]);
+  });
+});

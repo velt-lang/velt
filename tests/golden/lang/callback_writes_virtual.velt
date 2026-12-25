@@ -1,0 +1,41 @@
+// A callback gives the array it walks to an override that grows it (#5472). A program of its own: an array of a type that another
+// reference may change protects every array of that type.
+const grow = (q: string[]): void => {
+  for (let i = 0; i < 40; i++) {
+    q.push("a text long enough for the heap " + i);
+  }
+};
+
+class V {
+  go(q: string[]): void {}
+}
+
+class Grows extends V {
+  override go(q: string[]): void {
+    grow(q);
+  }
+}
+
+function made(k: number): V {
+  return k > 0 ? new Grows() : new V();
+}
+
+function f(b: string[]): string {
+  let t = "";
+  b.forEach((x) => {
+    const v = made(1);
+    v.go(b);
+    t += x.slice(-6);
+  });
+  return t;
+}
+
+function main(): void {
+  const a: string[] = [];
+  for (let i = 0; i < 3; i++) {
+    a.push("a text long enough for the heap " + i);
+  }
+  console.log(f(a), a.length);
+}
+
+main();

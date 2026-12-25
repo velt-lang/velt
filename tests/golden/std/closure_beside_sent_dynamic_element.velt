@@ -24,7 +24,15 @@ async function main() {
       clicks += 1;
     },
   };
-  const handlers: any[] = [props.onClick];
+  // A literal of several keys: they are kept in a static shape, as those of `props` are.
+  const more: any = {
+    id: 1,
+    label: "b",
+    onClick: () => {
+      clicks += 1;
+    },
+  };
+  const handlers: any[] = [props.onClick, more.onClick];
   const ch = channel<Msg>(1);
   const t = spawn(
     (async () => {
@@ -70,6 +78,8 @@ async function main() {
   }
   const rec: Record<string, any> = { r: 5 };
   m.data = rec["r"];
+  const wide: Record<string, any> = { r: 5, s: "six", t: 7 };
+  m.data = wide["t"];
   const kept = new Kept();
   kept.all.push(6);
   m.data = kept.all[0];
@@ -78,5 +88,6 @@ async function main() {
 
   await ch.send(m);
   handlers[0]();
+  handlers[1]();
   console.log(await t, clicks);
 }

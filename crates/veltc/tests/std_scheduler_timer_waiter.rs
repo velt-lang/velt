@@ -32,87 +32,74 @@ import * as m from "velt/lang/hooks/sched_mem";
 import * as l from "velt/lang/hooks/sched_order_list";
 import * as t from "velt/lang/hooks/sched_task";
 
-/** Does worker `i` wait for the time of Node's timer order (`O_WAITER`)? */
-export function waitsForTimers(i: usize): bool {
+/**
+ * Does worker `i` sleep (its park word at 1) while no worker waits for the time of Node's timer
+ * order (`O_WAITER`)?
+ */
+export function sleepsAndNobodyWaits(i: usize): bool {
   const b = l.order();
-  return b !== 0 && m.load(b + l.O_WAITER) === t.worker(i);
-}
-
-/** Does worker `i` sleep (its park word at 1) without waiting for the order's time? */
-export function sleepsWithoutTime(i: usize): bool {
-  return m.load32(t.worker(i) + t.E_PARK) === 1 && !waitsForTimers(i);
+  return m.load32(t.worker(i) + t.E_PARK) === 1 && b !== 0 && m.load(b + l.O_WAITER) === 0;
 }
 "#;
 
+/// What the copy of std has changed, so that the case below comes by itself (file, text, new
+/// text):
+/// - worker 0 never waits for the order's time. Which worker takes that role as both park is a
+///   race otherwise, and worker 0 kept it once it had it;
+/// - no worker wakes by itself to give memory back, which would look at the timers too.
+const STAGED: [(&str, &str, &str); 2] = [
+    (
+        "lang/hooks/sched_order_wait.velt",
+        "  const was = m.cas(b + l.O_WAITER, 0, e);\n",
+        "  if (e === t.worker(0)) {\n    return timeout;\n  }\n  const was = m.cas(b + l.O_WAITER, 0, e);\n",
+    ),
+    (
+        "lang/hooks/sched_trim.velt",
+        "  const cut = trim();\n",
+        "  const cut: i64 = -1;\n",
+    ),
+];
+
+/// Prints "fired" or "late" ([`a_timer_comes_while_the_only_awake_worker_runs_a_long_poll`]).
 const LONG_POLL: &str = r#"
-import { sleepsWithoutTime, waitsForTimers } from "velt/zz_probe";
+import { sleepsAndNobodyWaits } from "velt/zz_probe";
 
 const FIRED = new Atomic<i64>(0);
-const SEEN = new Atomic<i64>(0);
 
-/** How long worker 1 spins at most (ms): the timer fires within it only by the monitor's look. */
-const SPIN = 3000;
+/** Far longer than any pause of a machine (ms), and within the test's limit. */
+const LATE = 30000;
 
 /**
- * Sleeps in steps until worker 0 saw it wait for the timer and sleeps without the time; spins.
- * The spin's length, or -1 when worker 0 never slept so, or -2 when the timer fired first.
+ * On worker 1, one poll: until worker 0 sleeps, then until the timer fires. "early" when it fired
+ * before worker 0 slept.
  */
-async function busyAfterSleep(): Promise<number> {
-  let steps = 0;
-  while (true) {
-    await sleep(10);
+async function longPoll(): Promise<string> {
+  while (!sleepsAndNobodyWaits(0)) {
     if (FIRED.load() === 1) {
-      return -2;
-    }
-    if (SEEN.load() === 1 && sleepsWithoutTime(0)) {
-      break;
-    }
-    steps++;
-    if (steps === 1000) {
-      return -1;
+      return "early";
     }
   }
   const s = Date.now();
-  while (FIRED.load() === 0 && Date.now() - s < SPIN) {}
-  return FIRED.load() === 1 ? Date.now() - s : SPIN;
-}
-
-/**
- * Keeps worker 0 running until worker 1 waits for the timer (10 s at most: a watchdog). "seen",
- * "fired" when the timer fired first (its order is then empty: nobody waits for it), or "never".
- */
-async function untilWorker1Waits(): Promise<string> {
-  const s = Date.now();
-  while (!waitsForTimers(1) && FIRED.load() === 0 && Date.now() - s < 10000) {}
-  if (!waitsForTimers(1)) {
-    return FIRED.load() === 1 ? "fired" : "never";
+  while (FIRED.load() === 0) {
+    if (Date.now() - s > LATE) {
+      return "late";
+    }
   }
-  SEEN.store(1);
-  return "seen";
+  return "fired";
 }
 
 async function main() {
-  setTimeout(() => {
-    FIRED.store(1);
-  }, 1000);
-  const busy = spawn(busyAfterSleep(), { worker: 1 });
-  const waits = await spawn(untilWorker1Waits(), { worker: 0 });
-  if (waits === "fired") {
-    await busy;
-    console.log("not staged: the timer fired before worker 1 waited for it");
-    return;
-  }
-  if (waits === "never") {
-    console.log("worker 1 never waited for the timer");
-    return;
-  }
-  const took = await busy;
-  if (took === -2) {
-    console.log("not staged: the timer fired before worker 0 slept without the time");
-  } else if (took < 0) {
-    console.log("worker 0 never slept without the time");
-  } else {
-    console.log(took < SPIN ? "fired during the spin" : `late: the spin gave up after ${took} ms`);
+  // A timer that fired before worker 0 slept is set again with twice the time.
+  for (let due = 200; ; due *= 2) {
+    FIRED.store(0);
+    setTimeout(() => {
+      FIRED.store(1);
+    }, due);
+    const r = await spawn(longPoll(), { worker: 1 });
+    if (r !== "early") {
+      console.log(r);
+      return;
+    }
   }
 }
 "#;
@@ -130,22 +117,14 @@ fn copy_tree(from: &Path, to: &Path) {
     }
 }
 
-/// Two workers. `main` sets a timer of 1 s (its callback runs in `main`'s task, homed on worker 0)
-/// and a task pinned to worker 1 sleeps in steps of 10 ms, then spins until the timer fired (3 s at
-/// most). Worker 1 parks for each step and becomes the worker that waits for Node's timers;
-/// worker 0 runs a task until it reads worker 1 in that role in the order's block (whichever parks
-/// first takes it, and on some machines worker 0 parked first, waited for the time itself, and the
-/// case below never came), then parks, so it sleeps with no time. Worker 1 leaves its steps only at
-/// a wake that finds worker 0 so (its park word up, not the waiter): no step depends on how soon a
-/// thread runs (a fixed 50 ms sleep missed worker 0's look on a loaded CI runner). Then worker 1
-/// has given the role up and spins: with the time far off it wakes nobody to take the role, and
-/// only the monitor's look, once the time is near, wakes worker 0 to wait for it
-/// (sched_order_wait.velt `watch`). Without the look the timer fires only after the spin gave up.
+/// Two workers, the timer's callback in `main`'s task, homed on worker 0. The case: the timer waits,
+/// worker 0 sleeps, no worker waits for the timer's time, and worker 1, the only one awake, stays in
+/// one poll past that time. Then only the monitor's look, once the time is near, wakes worker 0 for
+/// it (sched_order_wait.velt `watch`); without the look the timer fires after the poll.
 ///
-/// Only while the timer waits does a worker take the role: one that fired before the case was set
-/// (startup took 250 ms on a loaded runner, when the timer was of 250 ms) left nobody to wait for
-/// it, and worker 0 looked for worker 1 in the role until its watchdog. Such a run says so and is
-/// not judged; of five runs, every other one is, and at least one must be.
+/// Nothing is left to chance or to a machine's speed (#5614): in this copy of std worker 0 takes no
+/// role and does not wake by itself ([`STAGED`]), so it sleeps until the monitor wakes it, however
+/// late a loaded machine lets either run, and the poll goes on until the timer has fired.
 #[test]
 fn a_timer_comes_while_the_only_awake_worker_runs_a_long_poll() {
     if !cfg!(any(unix, windows)) {
@@ -157,6 +136,14 @@ fn a_timer_comes_while_the_only_awake_worker_runs_a_long_poll() {
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std"),
         &std_dir,
     );
+    for (file, text, new) in STAGED {
+        let path = std_dir.join(file);
+        let source = std::fs::read_to_string(&path)
+            .unwrap()
+            .replace("\r\n", "\n");
+        assert_eq!(source.matches(text).count(), 1, "{file}: {text}");
+        std::fs::write(&path, source.replace(text, new)).unwrap();
+    }
     std::fs::create_dir_all(std_dir.join("zz_probe")).unwrap();
     std::fs::write(std_dir.join("zz_probe/index.velt"), PROBE).unwrap();
     let file = dir.path().join("long_poll.velt");
@@ -174,8 +161,7 @@ fn a_timer_comes_while_the_only_awake_worker_runs_a_long_poll() {
         .output()
         .unwrap();
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
-    let mut judged = 0;
-    for run in 0..5 {
+    for run in 0..3 {
         let mut child = command(&exe)
             .env("VELT_THREADS", "2")
             .stdout(Stdio::piped())
@@ -195,12 +181,6 @@ fn a_timer_comes_while_the_only_awake_worker_runs_a_long_poll() {
         let out = String::from_utf8_lossy(&o.stdout).replace("\r\n", "\n");
         let stderr = String::from_utf8_lossy(&o.stderr);
         assert!(o.status.success(), "run {run}: {out}{stderr}");
-        if out.starts_with("not staged:") {
-            eprintln!("run {run}: {}", out.trim_end());
-            continue;
-        }
-        assert_eq!(out, "fired during the spin\n", "run {run}");
-        judged += 1;
+        assert_eq!(out, "fired\n", "run {run}");
     }
-    assert!(judged > 0, "no run set the case up before the timer fired");
 }

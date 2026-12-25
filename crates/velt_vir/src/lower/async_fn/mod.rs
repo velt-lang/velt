@@ -26,17 +26,21 @@ mod all;
 mod all_child;
 pub(in crate::lower) mod all_early;
 mod all_frame;
+mod all_order;
 mod all_settle;
 pub(crate) mod await_order;
+mod client_gone;
 mod context;
 mod ctor;
 mod foreign_promise;
+mod gen_error;
 mod gen_object;
 mod gen_send;
 mod gen_trace;
 pub(in crate::lower) use gen_trace::TABLE_TRACE;
 mod generator;
 mod kept;
+mod lazy_return;
 mod lazy_union;
 mod spawn;
 mod spill;
@@ -49,6 +53,7 @@ mod tasks;
 mod value;
 mod widen;
 
+use super::record::{self, Say as _};
 use rustc_hash::FxHashMap;
 
 pub(super) use generator::GenLocal;
@@ -96,6 +101,17 @@ pub(super) struct AsyncInfo {
     pub ctx: Option<u32>,
 }
 
+/// A generator whose body an explicit close runs before its first `next()`.
+#[derive(Clone, Copy)]
+pub(super) struct Unstarted {
+    /// Whether such a close runs the body.
+    flag: Local,
+    /// Where the body starts.
+    start: BlockId,
+    /// The body's first `if` read the flag.
+    asked: bool,
+}
+
 /// Per-function state while lowering a poll function.
 pub(super) struct AsyncCx {
     state: Local,
@@ -113,6 +129,9 @@ pub(super) struct AsyncCx {
     /// it runs ends the close with `GEN_RETURNED`, so `return(v)` through `any` gives
     /// `undefined` as JavaScript does.
     closing: bool,
+    /// Of a generator that an explicit close runs before it started (generator.rs
+    /// `close_unstarted`).
+    unstarted: Option<Unstarted>,
     /// The locals holding the parameters and captures, which the state gives the body
     /// (spill.rs stores them): nothing in the body assigns them.
     inputs: Vec<Local>,
@@ -128,6 +147,13 @@ pub(super) struct AsyncCx {
     awaited: Vec<Local>,
 }
 
+impl AsyncCx {
+    /// Is a generator's close path being lowered?
+    pub(super) fn closing(&self) -> bool {
+        self.closing
+    }
+}
+
 impl Cx<'_> {
     /// The awaited result type `T` of an async function (`ret` is `Promise<T>`, or `T`).
     pub(super) fn async_result(&self, f: &FnDef) -> TyId {
@@ -140,6 +166,17 @@ impl Cx<'_> {
     /// Layout of `def<targs>`'s state, building its poll function now if needed. `None` while
     /// that poll function is itself being built (a recursive await), so callers box instead.
     pub(super) fn async_info(&mut self, def: DefId, targs: &[TyId]) -> Option<AsyncInfo> {
+        let info = crate::lower::record::answer("frame", (def, targs), || {
+            self.find_async_info(def, targs)
+        });
+        if info.is_none() {
+            // It is being built: one that calls itself through others, begun at any of them.
+            crate::lower::record::own("a frame that is being built");
+        }
+        info
+    }
+
+    fn find_async_info(&mut self, def: DefId, targs: &[TyId]) -> Option<AsyncInfo> {
         let key = (def, targs.to_vec());
         if let Some(i) = self.asyncs.get(&key) {
             return Some(i.clone());
@@ -177,6 +214,7 @@ impl Cx<'_> {
     /// Build `f$poll` and record the state layout in `asyncs`.
     fn poll_fn(&mut self, def: DefId, targs: &[TyId]) -> vir::Function {
         let f = self.fn_def(def);
+        let mut sketched = None;
         let (mut func, inputs, result, ctx, awaited) = {
             let mut lw = FnLower::bare(self, targs.to_vec());
             let inputs = lw.lower_poll_body(def, f);
@@ -184,6 +222,9 @@ impl Cx<'_> {
             let ctx = lw.asyncx.as_ref().and_then(|a| a.ctx).map(|c| c.frame);
             let awaited = lw.asyncx.as_mut().map(|a| std::mem::take(&mut a.awaited));
             let sym = format!("{}$poll", lw.cx.instance_symbol(&f.name, targs));
+            if lw.cx.sketches() {
+                sketched = Some(lw.locals.iter().map(|l| l.ty).collect::<Vec<_>>());
+            }
             (
                 lw.finish(sym, vec![Ty::Ptr, Ty::Ptr], Ty::U32),
                 inputs,
@@ -194,7 +235,10 @@ impl Cx<'_> {
         };
         let mut stored: Vec<Local> = inputs.iter().flatten().copied().collect();
         stored.extend(ctx);
-        let (state, fields) = spill::spill(self, &mut func, result, &f.name, &stored, &awaited);
+        let (state, fields) = match &sketched {
+            Some(locals) => spill::sketch(self, locals, result, &f.name, &stored),
+            None => spill::spill(self, &mut func, result, &f.name, &stored, &awaited),
+        };
         func.is_poll = true;
         func.param_attrs = self.poll_param_attrs(state);
         let inputs = inputs
@@ -209,6 +253,10 @@ impl Cx<'_> {
             result,
             ctx: ctx.and_then(|l| fields.get(&l).copied()),
         };
+        // Whoever creates it goes by this. The state of a body thrown away is another.
+        let sketches = self.sketches();
+        record::asked("sketches", || ().say(), || sketches.say());
+        record::named("frame_is", || (def, targs, &info).say());
         self.asyncs.insert((def, targs.to_vec()), info);
         func
     }
@@ -231,7 +279,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         };
         self.ret_ty = Some(self.sub(result));
         self.throws = self.cx.fn_throws(f, &targs);
-        self.entry_no_steps = self.cx.entry_no_steps && self.cx.hir.entry == Some(def);
+        self.entry_no_steps = self.cx.hir.is_entry(def) && self.cx.entry_takes_no_steps();
         self.out_ptr = Some(state);
         let start = self.new_block();
         self.live[start.0 as usize] = true;
@@ -242,11 +290,28 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 TyKind::Adt(d, _) => self.cx.adt_def(d).name.ends_with(" literal"),
                 _ => false,
             });
+        // A first `next()` clears the flag an explicit close sets.
+        let (mut entry, mut unstarted) = (start, None);
+        if Self::closes_unstarted(f) {
+            entry = self.new_block();
+            self.live[entry.0 as usize] = true;
+            self.switch_to(entry);
+            let flag = self.temp(Ty::Bool);
+            let no = Operand::Const(vir::Const::Bool(false), Ty::Bool);
+            self.assign(Place::local(flag), Rvalue::Use(no));
+            self.goto(start);
+            unstarted = Some(Unstarted {
+                flag,
+                start,
+                asked: false,
+            });
+        }
         self.asyncx = Some(AsyncCx {
             forwarder,
             state,
             cx,
-            cases: vec![(0, start)],
+            unstarted,
+            cases: vec![(0, entry)],
             next_tag: 1,
             generator: f.is_generator,
             async_gen: f.is_generator && f.is_async,
@@ -310,7 +375,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 Ty::Agg(_) if by_ref => (Some(self.new_local(Ty::Ptr, Some(name))), true),
                 t => (Some(self.new_local(t, Some(name))), false),
             };
-            let droppable = mode == PassMode::Owned && vir.is_some() && self.cx.needs_drop(ty);
+            // A copy with a counted tuple in it holds a share (ctor.rs `capture_copy`).
+            let droppable = !by_ref && vir.is_some() && self.cx.tracked(ty);
             let mut li = LInfo::new(vir, ty, indirect, droppable, LState::Init);
             li.weak = weak;
             info[p.local.0 as usize] = Some(li);
@@ -341,7 +407,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// VIR type of the result region at offset 0 of the state.
     fn result_region(&mut self) -> Ty {
         let ret = self.ret_ty.unwrap_or_else(|| super::ice("ret"));
-        match self.throws {
+        let throws = match self.in_generator() {
+            true => Some(self.cx.gen_slot_error(self.throws)),
+            false => self.throws,
+        };
+        match throws {
             Some(e) => {
                 let r = self.cx.intern(TyKind::Result(ret, e));
                 self.cx.ty(r)
@@ -455,6 +525,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.terminate(Terminator::Return(cint(done, Ty::U32)));
         self.switch_to(saved);
         self.cancel_cases(0, d);
+        self.close_unstarted(d);
         if self.in_generator() {
             self.throw_start_cases(f);
             self.trace_start_case(f);

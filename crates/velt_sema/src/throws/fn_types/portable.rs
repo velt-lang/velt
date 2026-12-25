@@ -76,6 +76,8 @@ impl Ctx<'_> {
                     .collect::<Option<Vec<_>>>()?;
                 Portable::Dyn(*d, span, args)
             }
+            // As a tuple: no portable form.
+            TyKind::Array(_) if self.ty.array_rest_of(t).is_some() => return None,
             TyKind::Array(e) => Portable::Array(
                 Box::new(self.port(*e, depth + 1)?),
                 self.ty.is_readonly_array(t),

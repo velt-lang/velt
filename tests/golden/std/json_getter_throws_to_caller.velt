@@ -1,0 +1,109 @@
+// What a getter of an object throws while `JSON.stringify` reads it reaches the `catch` of a caller
+// of the function that writes, as in JavaScript (#6534): also a getter that reads another one, and
+// a `toJSON` that reads one. A getter of a class is no member of the object's own and isn't read.
+class Bad extends Error {
+  code = 7;
+}
+
+const lit = {
+  a: 1,
+  get b(): string {
+    throw new Bad("literal");
+  },
+};
+const base = {
+  v: 1,
+  get w(): string {
+    return lit.b;
+  },
+};
+
+class N {
+  toJSON(): object {
+    return { z: this.z };
+  }
+  get z(): number {
+    throw new Bad("in toJSON");
+  }
+}
+
+interface Plain {
+  readonly a: number;
+  id(): string;
+}
+
+const plain: Plain = {
+  get a() {
+    return 1;
+  },
+  id() {
+    return "plain";
+  },
+};
+Object.defineProperty(plain, "a", {
+  enumerable: true,
+  get(): number {
+    throw new Bad("defined");
+  },
+});
+
+function save(v: unknown): string {
+  return JSON.stringify(v);
+}
+
+function typed(v: typeof lit): string {
+  return JSON.stringify(v);
+}
+
+function nested(v: unknown): string {
+  return JSON.stringify({ x: [v] }, null, 2);
+}
+
+function gen<T>(v: T): string {
+  return JSON.stringify(v);
+}
+
+class W {
+  body(): string {
+    return JSON.stringify(lit);
+  }
+}
+
+function check(name: string, f: () => string): void {
+  try {
+    console.log(name, f());
+  } catch (e) {
+    console.log(name, e instanceof Bad ? "Bad " + e.message : "other " + String(e));
+  }
+}
+
+check("literal", () => save(lit));
+check("typed", () => typed(lit));
+check("nested", () => nested(lit));
+check("generic", () => gen(lit));
+check("method", () => new W().body());
+check("reads", () => save(base));
+check("toJSON", () => save(new N()));
+check("defined", () => save(plain));
+check(
+  "fine",
+  () => save({
+    get ok() {
+      return 1;
+    },
+  }),
+);
+check("fine2", () => save({ q: "z" }));
+console.log(
+  [{ k: 2 }, { k: 1 }]
+    .sort((a, b) => JSON.stringify(a) < JSON.stringify(b) ? -1 : 1)
+    .map((x) => x.k)
+    .join(),
+);
+(async () => {
+  try {
+    await (async () => save(lit))();
+  } catch (e) {
+    console.log("async", String(e));
+  }
+})();

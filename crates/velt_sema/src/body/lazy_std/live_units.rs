@@ -29,12 +29,14 @@ pub(crate) fn walk_units_program(cx: &mut Ctx, entry: Option<DefId>) -> FxHashSe
     // what it loaded; a module live code reaches into is loaded then too (`Ctx::demand_std`).
     let loaded = units_loaded_modules(cx);
     cx.lazy.live.units_loaded = loaded.clone();
+    note_std_subclasses(cx, &loaded);
     // The module state of the modules loaded: a std module lazy std does not load has none
     // (`module_state::build` keeps the live slots). A std module that is only imported by one of
     // them, with no live code of its own, has state nothing can read: none here, where a
     // whole-program check initializes it.
     mark_slots(cx, &loaded);
     seed_units(cx, base, &loaded);
+    super::own_json::own_json_root(cx, base);
     super::super::units_restart(cx);
     walk_units_on(cx, loaded)
 }
@@ -58,6 +60,7 @@ fn walk_units_more(cx: &mut Ctx, from: usize) -> FxHashSet<DefId> {
     // A module slot or C export added since, of a loaded module.
     mark_slots(cx, &loaded);
     super::roots::seed_units_from(cx, from.max(program_base(cx) as usize));
+    super::own_json::own_json_root(cx, from.max(program_base(cx) as usize));
     if new.contains(&true) {
         units_loaded_more(cx, &loaded, &new);
         seed_units_named(cx, program_base(cx) as usize, &new);
@@ -67,7 +70,7 @@ fn walk_units_more(cx: &mut Ctx, from: usize) -> FxHashSet<DefId> {
 
 /// Notes the subclasses among the program's definitions from `from` on (`Lazy::subclasses`, which
 /// lazy std fills as it plans the check): live with their base, as what a value of its type may be.
-/// Not std's: most are of modules the program doesn't load.
+/// Not std's: most are of modules the program doesn't load ([`note_std_subclasses`]).
 fn note_subclasses(cx: &mut Ctx, from: usize) {
     for i in from..cx.info.len() {
         let DefInfo::Adt(a) = &cx.info[i] else {
@@ -80,6 +83,31 @@ fn note_subclasses(cx: &mut Ctx, from: usize) {
         let subclasses = cx.lazy.subclasses.entry(base).or_default();
         subclasses.push(DefId(i as u32));
     }
+}
+
+/// Notes std's subclasses in the `new` modules the walk loaded, as [`note_subclasses`] does the
+/// program's: `DOMException` is live with `Error` in a program that loads its module, whose
+/// members the glue of an `Error` held as `any` asks each subclass for. Gives those
+/// whose base is live already, which the walk is past.
+fn note_std_subclasses(cx: &mut Ctx, new: &[bool]) -> Vec<DefId> {
+    let mut late = vec![];
+    for (base, subclasses) in &cx.unit_sums.subclasses {
+        let of_new = (subclasses.iter().copied()).filter(|s| {
+            (cx.unit_sums.places.get(s.0 as usize))
+                .is_some_and(|p| new.get(p.1 as usize).copied().unwrap_or(false))
+        });
+        let of_new: Vec<DefId> = of_new.collect();
+        if of_new.is_empty() {
+            continue;
+        }
+        if cx.lazy.live.adts.contains(base) {
+            late.extend(&of_new);
+        }
+        let noted = cx.lazy.subclasses.entry(*base).or_default();
+        noted.extend(of_new);
+    }
+    late.sort();
+    late
 }
 
 /// The loop of [`walk_units_program`] from its seeds, with the modules `loaded` so far.
@@ -399,6 +427,30 @@ pub(crate) fn program_walk<T>(cx: &mut Ctx, f: impl FnOnce(&mut Ctx) -> T) -> T 
     out
 }
 
+/// Runs `f`, which asks what live code does (`Lazy::live`), such as which types it converts an `any`
+/// to: in a check by units, with the state the program's walk ended in, as the check's own has
+/// nothing of it ([`units_live_set`]).
+pub(super) fn as_walked<T>(cx: &mut Ctx, f: impl FnOnce(&mut Ctx) -> T) -> T {
+    if !cx.units || cx.units_stage == crate::units::Stage::Std {
+        return f(cx);
+    }
+    program_walk(cx, |cx| {
+        if walk_base(cx).is_none() {
+            return f(cx);
+        }
+        units_live_set(cx);
+        let Some(mut walked) = cx.units_walked.as_ref().map(|w| w.lazy.clone()) else {
+            return f(cx);
+        };
+        // What the walk reached, for `f` to ask ([`walks`]).
+        walked.units_live_memo = cx.lazy.units_live_memo.clone();
+        let saved = std::mem::replace(&mut cx.lazy, *walked);
+        let out = f(cx);
+        cx.lazy = saved;
+        out
+    })
+}
+
 /// [`walk_base`], or `Ctx::unit_base` where there is none.
 fn program_base(cx: &Ctx) -> u32 {
     walk_base(cx).unwrap_or(cx.unit_base)
@@ -408,7 +460,7 @@ fn program_base(cx: &Ctx) -> u32 {
 #[derive(Clone)]
 pub(crate) struct UnitsWalked {
     /// Lazy std's state at the walk's end.
-    lazy: Box<super::super::Lazy>,
+    pub(in super::super) lazy: Box<super::super::Lazy>,
     /// How many definition records there were: the walk saw those below it.
     seen: usize,
 }
@@ -436,13 +488,13 @@ fn walk_units_live_set(cx: &mut Ctx) -> FxHashSet<DefId> {
         lazy: Box::new(cx.lazy.clone()),
         seen: cx.info.len(),
     });
-    // A hook waiting for what the program does (a record hook, a fallback) that nothing
-    // needed: lazy std leaves it unchecked, so its code is not the program's.
+    // A hook waiting for what the program does (a record hook, a float hook, a fallback) that
+    // nothing needed: lazy std leaves it unchecked, so its code is not the program's.
     let needed = |cx: &Ctx, d: &DefId| {
-        cx.lazy.record_hooks
-            && super::super::RECORD_HOOKS
-                .iter()
-                .any(|h| cx.prelude_fn(h) == Some(*d))
+        let is = |h: &str| cx.prelude_fn(h) == Some(*d);
+        let mut float = velt_common::std_hooks::on_demand(velt_common::std_hooks::ON_DEMAND_FLOAT);
+        cx.lazy.record_hooks && super::super::RECORD_HOOKS.iter().any(|h| is(h))
+            || cx.lazy.float_text && float.any(|h| is(&h))
     };
     let waiting: Vec<DefId> = (cx.lazy.live.waiting.iter())
         .filter(|d| !needed(cx, d))
@@ -601,6 +653,7 @@ pub(crate) fn units_loaded_modules(cx: &Ctx) -> Vec<bool> {
         velt_common::std_module!(lang_hooks_heap),
         velt_common::std_module!(lang_hooks_any_methods),
         velt_common::std_module!(lang_hooks_any_array_methods),
+        velt_common::std_module!(lang_hooks_any_string_patterns),
     ]
     .into_iter()
     .chain(proxy)
@@ -610,6 +663,12 @@ pub(crate) fn units_loaded_modules(cx: &Ctx) -> Vec<bool> {
         }
     }
     loaded
+}
+
+/// The modules lazy std loads for the program before its bodies are checked: those it starts from
+/// ([`units_loaded_modules`]) and what they import.
+pub(crate) fn first_loaded(cx: &Ctx) -> Vec<bool> {
+    import_closure(cx, &units_loaded_modules(cx))
 }
 
 /// Is `module` one of the prelude's (`std/prelude/…`) that the program loads: not a global loaded
@@ -659,4 +718,6 @@ fn units_loaded_more(cx: &mut Ctx, loaded: &[bool], new: &[bool]) {
     for m in found {
         mark(cx, m);
     }
+    let late = note_std_subclasses(cx, new);
+    super::live_types_of(cx, vec![], late);
 }

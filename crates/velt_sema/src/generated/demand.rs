@@ -73,6 +73,10 @@ pub(crate) fn compute(cx: &mut Ctx) -> Vec<Instance> {
             // as a value it cannot handle (`_`).
             let mut clean = FxHashSet::default();
             found.retain(|(_, targs, _)| !reaches_error(cx, targs, &mut clean));
+            let mut plain = FxHashSet::default();
+            found.retain(|(d, targs, _)| {
+                !super::plain_data::does_without(cx, *d, targs, &mut plain)
+            });
             walked.found = Some((cx.defs.len(), found.clone()));
             found
         }
@@ -95,6 +99,10 @@ fn reaches_error(cx: &mut Ctx, targs: &[TyId], clean: &mut FxHashSet<TyId>) -> b
             return true;
         }
         if let TyKind::Adt(d, args) = &kind {
+            // Its fields never end: the program is refused for it (`crate::expansive_types`).
+            if cx.cut_growing(*d, args) {
+                continue;
+            }
             let fields: Vec<TyId> = (cx.adt(*d).into_iter())
                 .flat_map(|a| a.fields.iter().map(|f| f.ty))
                 .collect();
@@ -478,7 +486,7 @@ fn propagate(
             if gt.iter().any(|t| depth(cx, *t, &mut depths) > MAX_DEPTH) {
                 continue;
             }
-            if gt.iter().any(|t| has_param(cx, *t)) {
+            if gt.iter().any(|t| cx.ty.mentions_param(*t)) {
                 let n = needs.entry(*f).or_default();
                 if !n.iter().any(|(d, a, b)| *d == g && *a == gt && *b == bits) {
                     n.push((g, gt, bits));
@@ -571,7 +579,7 @@ fn dyn_method_args(cx: &mut Ctx, from: usize) -> Vec<(String, Vec<TyId>)> {
     }
     let mut out: Vec<(String, Vec<TyId>)> = vec![];
     for (iface, slot, targs) in calls {
-        if targs.iter().any(|t| has_param(cx, *t)) {
+        if targs.iter().any(|t| cx.ty.mentions_param(*t)) {
             continue;
         }
         let Some(name) = cx
@@ -616,11 +624,4 @@ fn depth(cx: &mut Ctx, t: TyId, memo: &mut FxHashMap<TyId, u32>) -> u32 {
     }
     memo.insert(t, most);
     most
-}
-
-fn has_param(cx: &Ctx, t: TyId) -> bool {
-    match cx.ty.kind(t) {
-        TyKind::Param(_) => true,
-        k => children(k).into_iter().any(|c| has_param(cx, c)),
-    }
 }

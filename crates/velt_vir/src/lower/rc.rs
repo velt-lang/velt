@@ -5,7 +5,7 @@
 //! Inline code only — no runtime calls on the hot paths — except for the lock set
 //! (boxing/locks.rs), whose objects readers of an `RwLock` share: their count operations go
 //! through read_mode.velt's `lk*` hooks, which leave the shared ones alone in a `read` callback (the `_of`
-//! variants, given the object's type).
+//! variants, given the object's type). Those of the cycle collector's objects are in rc_tracked.rs.
 
 use super::boxing::ShareKind;
 use super::hook_calls::{self as hooks, ty, Construct, HookTy};
@@ -88,13 +88,37 @@ impl FnLower<'_, '_> {
             None => place,
         };
         let p = self.count_ptr(Operand::Copy(ptr), t);
-        let c = self.count_place(p);
-        self.assign(
-            out.clone(),
-            Rvalue::Binary(BinOp::Eq, Operand::Copy(c), cint(1, Ty::U64)),
-        );
+        let one = self.alone(p, t);
+        self.assign(out.clone(), Rvalue::Use(one));
         self.goto(done);
         self.switch_to(done);
+        Operand::Copy(out)
+    }
+
+    /// Does nothing but the one reference `p` lead to the (non-null) counted object of type `t`? Its
+    /// count is 1, and it is no array view: the array one stands for is reached through the `any` it
+    /// was made from as well, and another conversion of that is the same view, which brings its
+    /// elements up to date in place.
+    pub(super) fn alone(&mut self, p: Operand, t: TyId) -> Operand {
+        let one = self.unique_of(p.clone(), t);
+        if !self.cx.array_view(t) {
+            return one;
+        }
+        let payload = self.cx.payload_ty(t);
+        let obj = self.operand_place(p, Ty::Ptr);
+        let out = Place::local(self.temp(Ty::Bool));
+        // A branch, which a loop's copy for plain arrays leaves out (view_unswitch/).
+        let view = self.view_tagged(&proj(&obj, Proj::Deref(payload)));
+        let (yes, no, join) = (self.new_block(), self.new_block(), self.new_block());
+        self.branch(view, yes, no);
+        self.switch_to(yes);
+        let never = Operand::Const(crate::vir::Const::Bool(false), Ty::Bool);
+        self.assign(out.clone(), Rvalue::Use(never));
+        self.goto(join);
+        self.switch_to(no);
+        self.assign(out.clone(), Rvalue::Use(one));
+        self.goto(join);
+        self.switch_to(join);
         Operand::Copy(out)
     }
 
@@ -215,6 +239,14 @@ impl FnLower<'_, '_> {
         weak: bool,
         last: impl FnOnce(&mut Self),
     ) {
+        // A tracked cycle-capable class: the plain release, the collector finding its garbage
+        // among the objects it tracks from their allocation (`object_alloc`); an object in no
+        // set (sent from another task) joins this task's when it stays shared.
+        if self.cx.tracked_class(ty) {
+            let desc = self.cx.cycle_desc(ty);
+            let desc = super::glue::static_addr(desc);
+            return self.release_tracked(p, desc, weak, last);
+        }
         if self.cx.freezable(ty) {
             // Never lock-set (boxing/locks.rs): the count compared without the frozen bit.
             return match weak {
@@ -295,11 +327,13 @@ impl FnLower<'_, '_> {
     /// an `RwLock` never sees an object it shares as unique.
     pub(super) fn unique_of(&mut self, p: Operand, ty: TyId) -> Operand {
         if !self.cx.lock_counted(ty) {
-            let c = self.count_place(p);
-            return self.rvalue_temp(
-                Ty::Bool,
-                Rvalue::Binary(BinOp::Eq, Operand::Copy(c), cint(1, Ty::U64)),
-            );
+            let c = Operand::Copy(self.count_place(p));
+            if self.cx.tracked_class(ty) {
+                let weak = self.cx.weak_capable(ty);
+                return self.tracked_unique(c, weak);
+            }
+            let one = Rvalue::Binary(BinOp::Eq, c, cint(1, Ty::U64));
+            return self.rvalue_temp(Ty::Bool, one);
         }
         let one = self.temp(Ty::U8);
         let q = p.clone();
@@ -431,6 +465,7 @@ impl FnLower<'_, '_> {
     /// One more reference to the (non-null) counted object `p`.
     pub(super) fn retain(&mut self, p: Operand) {
         let c = self.count_place(p);
+        self.locals[c.local.0 as usize].counts_live = true;
         let n = self.rvalue_temp(
             Ty::U64,
             Rvalue::Binary(BinOp::Add, Operand::Copy(c.clone()), cint(1, Ty::U64)),

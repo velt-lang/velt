@@ -8,6 +8,7 @@
 #
 #   bench/json/replacer_tree_ab.sh VELT BASE_REF WORKDIR
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/../pinned_zig.sh"
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 VELT=$1
 REF=$2

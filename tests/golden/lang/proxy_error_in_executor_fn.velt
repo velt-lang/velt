@@ -1,0 +1,67 @@
+// What a proxy's trap throws or refuses in an arrow function that a promise's executor makes and
+// calls rejects the promise, as an error thrown there does (#5948). Same output as Node.
+type R = Record<string, number>;
+
+const r =
+  new Proxy({ a: 1 } as R, {
+    set(t: any, k: any, v: any): boolean {
+      if (v > 5) {
+        throw new RangeError("no");
+      }
+      return false;
+    },
+  }) as R;
+const show = (e: unknown): void => console.log("rejected", String(e));
+await new Promise<void>((resolve) => {
+  [1].forEach((x) => {
+    r.a = x;
+  });
+  resolve();
+}).catch(show);
+await new Promise<void>((resolve) => {
+  const f = () => {
+    r.a = 1;
+  };
+  f();
+  resolve();
+}).catch(show);
+await new Promise<number>((resolve, reject) => {
+  const f = () => {
+    r.a = 9;
+  };
+  const g = () => f();
+  g();
+  resolve(1);
+}).then((x) => console.log(x), show);
+const kept: (() => void)[] = [];
+await new Promise<void>((resolve) => {
+  kept.push(() => {
+    console.log("later");
+  });
+  const safe = () => {
+    try {
+      r.a = 9;
+    } catch (e) {
+      console.log("inside", String(e));
+    }
+  };
+  safe();
+  resolve();
+}).then(() => console.log("done"));
+kept[0]!();
+
+async function work(n: number): Promise<number> {
+  return await new Promise<number>((resolve) => {
+    const w = (v: number) => {
+      r.b = v;
+      return v;
+    };
+    resolve(w(n));
+  });
+}
+
+try {
+  await work(2);
+} catch (e) {
+  show(e);
+}

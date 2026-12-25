@@ -1,0 +1,110 @@
+// The texts `Date.parse` and `new Date(text)` take: the standard's format, and what Node makes of
+// the others. A text without a zone is local time, so it is shown by its local fields.
+// check: no leaks
+
+function pad(n: number): string {
+  return String(n).padStart(2, "0");
+}
+
+function local(texts: string[]): void {
+  for (const text of texts) {
+    const d = new Date(text);
+    const date = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    const time = `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+    console.log(JSON.stringify(text), `${date} ${time}.${d.getMilliseconds()}`);
+  }
+}
+
+function utc(texts: string[]): void {
+  for (const text of texts) {
+    console.log(JSON.stringify(text), JSON.stringify(new Date(text)));
+  }
+}
+
+console.log("everyday forms");
+local([
+  "2024/06/05",
+  "6/5/2024",
+  "06-05-2024",
+  "2024-6-5",
+  "Jun 5, 2024",
+  "June 5, 2024 3:04 PM",
+  "5 June 2024",
+  "5-Jun-2024",
+  "Wed Jun 05 2024 10:20:30",
+  "2024-06-05 10:20",
+  "2024-06-05 10:20:30.5",
+  "2024/06/05 10:20:30:400",
+  "2024-06-05T10:20",
+  "June 2024",
+  "12:30 Jun 5 2024",
+]);
+
+console.log("years of two digits, a day alone, a day past the month's end");
+local(["1/1/49", "1/1/50", "Jun 5 99", "Feb 29", "Feb 30 2024", "2024/02/31"]);
+
+console.log("am and pm");
+local([
+  "Jun 5 2024 12:00 AM",
+  "Jun 5 2024 12:00 pm",
+  "Jun 5 2024 1:02:03 pm",
+  "Jun 5 2024 11:59pm",
+]);
+
+console.log("zones");
+utc([
+  "Wed, 05 Jun 2024 10:20:30 GMT",
+  "Wed Jun 05 2024 10:20:30 GMT-0700 (Pacific Daylight Time)",
+  "29 Feb 2024 10:00 GMT+0200",
+  "Jun 5 2024 10:20 +02:30",
+  "Jun 5 2024 10:20 EST",
+  "Jun 5 2024 10:20 PDT",
+  "Jun 5 2024 10:20 UTC+3",
+  "2024/06/05 10:20Z",
+  "2024-06-05 10:20:30.123456+0530",
+]);
+
+console.log("the standard's format");
+utc([
+  "2024",
+  "2024-06",
+  "2024-06-05",
+  "2024-02-30",
+  "0099-01-01",
+  "2024-06-05T10:20Z",
+  "2024-06-05T10:20:30Z",
+  "2024-06-05T10:20:30.1Z",
+  "2024-06-05T10:20:30.123456789Z",
+  "2024-06-05T10:20+05:30",
+  "2024-06-05T10:20:30.007-0130",
+  "2024-06-05t10:20z",
+  "2024-06-05T24:00Z",
+  "-000001-01-01T00:00:00Z",
+  "+275760-09-13T00:00:00.000Z",
+]);
+
+console.log("words and parentheses before the first number");
+utc(["on Wed (the 5th (of) 6) June 5 2024 0:00 GMT", "\u00a0Jun\ufeff5\t2024 0:0 Z"]);
+
+console.log("no dates");
+utc([
+  "",
+  "junk",
+  "2024-13-01",
+  "2024-06-05T10",
+  "2024-06-05T10:60Z",
+  "2024-06-05T24:01Z",
+  "2024-06-05T10:20:60Z",
+  "2024-06-05T10:20:30.Z",
+  "2024-06-05T10:20:30Zx",
+  "2024-06-05T1:20",
+  "-000000-01-01T00:00:00Z",
+  "+275760-09-13T00:00:00.001Z",
+  "13/32/2024",
+  "Jun 5 2024 13:00 PM",
+  "Jun 5 2024 25:00",
+  "Jun 5 2024 noon",
+  "Jun 5 2024 10:20 +12345",
+  "1 2 3 4",
+  "5th June 2024",
+]);

@@ -15,6 +15,7 @@
 # (Cranelift) instead: no IR to compare, and the pads row counts nothing. HEAD_STD gives the head
 # a std of its own (a change to std as well), at the price of differing panic locations.
 set -uo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/pinned_zig.sh"
 base=$1 head=$2 std=$3
 shift 3
 N=${N:-9}

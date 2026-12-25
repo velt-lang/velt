@@ -1,0 +1,6 @@
+200 8 row,even,row,even,row,even,row,even
+true true s:row:3 s:row:3 string
+s:a:1 s:b:1 s:a:1 s:row:3 s::0
+from a closure true
+{"k":"row","n":1,"e":""} {"a":"x","b":["row","x"]}
+s:row:3 s:x:1 s:row:3

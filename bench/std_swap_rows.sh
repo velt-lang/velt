@@ -13,6 +13,7 @@
 # it, run for two seconds: a server's start-up and idle). A file is copied beside itself, so its
 # package's relative paths still resolve. Prints `<program> build|run base=<n> head=<n> <%>`.
 set -u
+. "$(dirname "${BASH_SOURCE[0]}")/pinned_zig.sh"
 : "${VELT:?set VELT to a release velt}" "${WORK:?set WORK to a work directory}"
 base_std=$1
 head_std=$2

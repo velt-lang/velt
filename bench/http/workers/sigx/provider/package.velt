@@ -1,6 +1,6 @@
 import type { Package } from "velt/package";
 
-// The stand-in while sigx 1.0.2 itself doesn't build on Velt (#5212, #5231): the same pages
+// The stand-in from when sigx itself didn't build on Velt (#5212, #5231): the same pages
 // (copies of ../src made by build.sh) rendered by the sigx provider written in Velt (examples/apps/sigx-ssr), which produces
 // sigx's server-rendered HTML. The aliases point sigx's module names at it.
 export const pkg: Package = {

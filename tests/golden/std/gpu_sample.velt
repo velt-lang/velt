@@ -1,0 +1,118 @@
+// `Texture2D.sample`, a level the graphics card takes from neighbouring pixels: where it may stand,
+// and what a library learns from it. On the processor it reads level 0.
+import { gpu, gpuBlock, gpuCode, Texture2D, Vec4f, vec2f, vec4f } from "velt/gpu";
+import type { GpuCode, Sampler, Vec2f } from "velt/gpu";
+import { show } from "./_gpu_shown";
+
+struct Material {
+  tint: Vec4f;
+  textured: u32;
+  layers: u32;
+  cut: f32;
+}
+
+struct Light {
+  power: f32;
+}
+
+/** Under no condition: nothing has to be uniform. */
+@gpu
+function plain(albedo: Texture2D, smooth: Sampler, light: Light, at: Vec2f): Vec4f {
+  const color = albedo.sample(smooth, at * 2);
+  return at.x > 0.5 ? color * light.power : color;
+}
+
+function layer(from: Texture2D, by: Sampler, at: Vec2f, on: bool): Vec4f {
+  if (on) {
+    return from.sample(by, at);
+  }
+  return Vec4f.splat(1);
+}
+
+function has(m: Material, bit: u32): bool {
+  return (m.textured & bit) != 0;
+}
+
+/** Under conditions of a struct: in the function, a constant, a helper, a loop and behind `&&`. */
+@gpu
+function shade(
+  albedo: Texture2D,
+  rough: Texture2D,
+  smooth: Sampler,
+  material: Material,
+  light: Light,
+  at: Vec2f,
+): Vec4f {
+  let color = material.tint;
+  const textured = has(material, 1);
+  if (textured) {
+    color *= albedo.sample(smooth, at);
+  }
+  color *= layer(rough, smooth, at, material.layers > 1);
+  for (let k: u32 = 0; k < material.layers; k++) {
+    if (k == 3) {
+      break;
+    }
+    color += rough.sample(smooth, at * (k as f32)) * 0.125;
+  }
+  if (has(material, 2) && albedo.sample(smooth, at).w < material.cut) {
+    return Vec4f.splat(0);
+  }
+  // What may differ between pixels is no matter behind the last read.
+  if (at.y > 0.5) {
+    return color * light.power;
+  }
+  return color;
+}
+
+/**
+ * Under numbers and `bool`s, which a library passes from the uniform block or a constant of the
+ * pipeline. `fade` is in no condition around a read, and may come from the vertices.
+ */
+@gpu
+function variants(
+  albedo: Texture2D,
+  smooth: Sampler,
+  at: Vec2f,
+  shadows: bool,
+  layers: u32,
+  least: f32,
+  fade: f32,
+): Vec4f {
+  let color = Vec4f.splat(fade);
+  if (shadows) {
+    color += albedo.sample(smooth, at);
+  }
+  for (let k: u32 = 0; k < layers; k++) {
+    color += albedo.sample(smooth, at * (k as f32));
+  }
+  color += layer(albedo, smooth, at, least > 0.5 && !shadows);
+  return fade > 0.5 ? color : color * 0.5;
+}
+
+function uses<F>(code: GpuCode<F>): void {
+  show(code);
+  const uniform = code.params.filter((p) => p.uniform).map((p) => p.name);
+  const { fields, ...block } = gpuBlock(code.params.filter((p) => p.kind == "value"));
+  const values = fields.map((f) => f.value);
+  const { name, pixelOnly } = code;
+  const about = {
+    block: name,
+    variable: "gpu_block",
+    pixelOnly,
+    uniform,
+    ...block,
+    fields: values,
+  };
+  console.log(JSON.stringify(about));
+}
+
+const image = Texture2D.of(1, 1, [vec4f(0.5, 0.25, 1, 1)], []);
+const material: Material = { tint: vec4f(1, 1, 1, 1), textured: 3, layers: 2, cut: 0.5 };
+console.log(plain(image, {}, { power: 3 }, vec2f(1, 0)));
+console.log(shade(image, image, {}, material, { power: 2 }, vec2f(0, 1)));
+console.log(variants(image, {}, vec2f(0, 0), true, 2, 1, 1));
+console.log(variants(image, {}, vec2f(0, 0), false, 0, 1, 0.25));
+uses(gpuCode(plain));
+uses(gpuCode(shade));
+uses(gpuCode(variants));

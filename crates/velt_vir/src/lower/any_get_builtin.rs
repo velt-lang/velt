@@ -129,6 +129,21 @@ impl FnLower<'_, '_> {
         max: u64,
         read: impl FnOnce(&mut Self, Operand, vir::BlockId),
     ) {
+        self.on_index_key(key, max, read, |lw| {
+            lw.any_nothing_into(Nothing::Undefined, out);
+            lw.ret_status(ST_OK);
+        });
+    }
+
+    /// [`index_key`](Self::index_key) with `no_index` for what a key that starts with a digit
+    /// and is no canonical index does (ending its block), where `at`, given the index, may go too.
+    pub(in crate::lower) fn on_index_key(
+        &mut self,
+        key: vir::Local,
+        max: u64,
+        at: impl FnOnce(&mut Self, Operand, vir::BlockId),
+        no_index: impl FnOnce(&mut Self),
+    ) {
         let max_digits = max.to_string().len() as i128;
         let k = Operand::Copy(Place::local(key));
         let c = self.str_lead_bytes(&k, 1);
@@ -139,7 +154,7 @@ impl FnLower<'_, '_> {
         let (digits, other) = (self.new_block(), self.new_block());
         self.branch(digit, digits, other);
         self.switch_to(digits);
-        let undef = self.new_block();
+        let none = self.new_block();
         let p = proj(&Place::local(key), Proj::Deref(Ty::Agg(STR_AGG)));
         let n = self.str_bytes(&p);
         let text = self.str_data(&p);
@@ -149,7 +164,7 @@ impl FnLower<'_, '_> {
             Rvalue::Binary(BinOp::Gt, n.clone(), cint(max_digits, Ty::U64)),
         );
         let fits = self.new_block();
-        self.branch(long, undef, fits);
+        self.branch(long, none, fits);
         self.switch_to(fits);
         let zero = self.rvalue_temp(
             Ty::Bool,
@@ -161,7 +176,7 @@ impl FnLower<'_, '_> {
         );
         let lead = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::BitAnd, zero, more));
         let scan = self.new_block();
-        self.branch(lead, undef, scan);
+        self.branch(lead, none, scan);
         self.switch_to(scan);
         let (i, v) = (self.temp(Ty::U64), self.temp(Ty::U64));
         self.assign(Place::local(i), Rvalue::Use(cint(0, Ty::U64)));
@@ -184,7 +199,7 @@ impl FnLower<'_, '_> {
             Rvalue::Binary(BinOp::Ge, d.clone(), cint(10, Ty::U64)),
         );
         let add = self.new_block();
-        self.branch(bad, undef, add);
+        self.branch(bad, none, add);
         self.switch_to(add);
         let vv = Operand::Copy(Place::local(v));
         let ten = self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::Mul, vv, cint(10, Ty::U64)));
@@ -201,12 +216,11 @@ impl FnLower<'_, '_> {
             Rvalue::Binary(BinOp::Gt, idx.clone(), cint(max as i128, Ty::U64)),
         );
         let small = self.new_block();
-        self.branch(big, undef, small);
+        self.branch(big, none, small);
         self.switch_to(small);
-        read(self, idx, undef);
-        self.switch_to(undef);
-        self.any_nothing_into(Nothing::Undefined, out);
-        self.ret_status(ST_OK);
+        at(self, idx, none);
+        self.switch_to(none);
+        no_index(self);
         self.switch_to(other);
     }
 

@@ -1,0 +1,34 @@
+// After a write to a key its type lacks, an object converted from `any` still has its source's
+// other keys (#5360): the members its class gives it, and a key added to the source later. Its
+// Node twin is the `.mjs`.
+
+class C {
+  a = 1;
+  b = "cb";
+  m() {
+    return "m";
+  }
+  get g() {
+    return 7;
+  }
+}
+
+type P = { a: number };
+
+function pass(x: P): any {
+  return x;
+}
+
+const c: any = new C();
+const t = pass(c);
+console.log(t.b, t.m(), t.g, "m" in t, "g" in t);
+t.x = 1;
+console.log(t.b, t.g, "m" in t, "g" in t, t.m());
+const s: any = Object.create(null);
+s.a = 1;
+s.b = 2;
+const u = pass(s);
+u.c = 3;
+s.later = 4;
+console.log(u.b, u.c, u.later);
+console.log(delete u.b, u.b, "b" in u, u.later);

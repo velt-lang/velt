@@ -1,0 +1,11 @@
+// `new` through `any` with a number that is no integer for an `i32 | string` parameter stops
+// instead of passing `3` (#5563).
+class K {
+  v: i32 | string;
+  constructor(v: i32 | string) {
+    this.v = v;
+  }
+}
+const C: any = K;
+console.log(new C(4).v + new C("x").v);
+console.log(new C(3.5).v);

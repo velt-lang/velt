@@ -9,6 +9,7 @@
 # Prints `<label> <row> <mode> instr=<n>` per row, and appends them to <out.tsv> if given. Run it
 # for base and head on one machine and compare.
 set -eu
+. "$(dirname "${BASH_SOURCE[0]}")/pinned_zig.sh"
 label=$1
 tree=$(cd "$2" && pwd)
 velt=$3

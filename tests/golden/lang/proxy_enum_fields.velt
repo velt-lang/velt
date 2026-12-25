@@ -1,0 +1,56 @@
+// Enum fields of a typed proxy, read and written through its traps: a member is the number or the
+// string it stands for, also as a member of a union.
+enum Color {
+  Red,
+  Green,
+  Blue = 7,
+}
+
+enum Dir {
+  Up = "up",
+  Down = "down",
+}
+
+interface Paint {
+  c: Color;
+  d: Dir;
+  either: Color | string;
+  way: Dir | number | null;
+  maybe?: Dir;
+}
+
+const log: string[] = [];
+const target: Record<string, any> = { c: 0, d: "up", either: 7, way: "down" };
+const p =
+  new Proxy(target as any, {
+    get: (o: any, k: any) => o[k],
+    set: (o: any, k: any, v: any) => {
+      log.push(`${k}=${v}:${typeof v}`);
+      o[k] = v;
+      return true;
+    },
+  }) as Paint;
+console.log(
+  p.c === Color.Red,
+  p.d === Dir.Up,
+  p.either === Color.Blue,
+  p.way === Dir.Down,
+  p.maybe,
+);
+p.c = Color.Green;
+p.d = Dir.Down;
+p.either = Color.Red;
+p.way = 4;
+p.maybe = Dir.Up;
+console.log(log.join(" "));
+console.log(p.c, p.d, p.either, p.way, p.maybe);
+p.either = "text";
+p.way = null;
+console.log(p.either, p.way, target.either, target.c);
+switch (p.c) {
+  case Color.Green:
+    console.log("green");
+    break;
+  default:
+    console.log("other", p.c);
+}

@@ -22,7 +22,7 @@ use velt_common::{Diagnostic, Span};
 use crate::hir::{Block, Expr, Pat, PatKind, UseMode};
 use crate::visit;
 
-use super::uses::{Access, Collector, Place, Proj, Use};
+use super::uses::{inner_aliases, Access, Collector, Place, Proj, Use};
 
 /// Is `outer` the place `inner` or a place that contains it (so modifying `outer` may
 /// reallocate or free `inner`)?
@@ -127,10 +127,29 @@ pub(super) fn replaces_bound(uses: &[Use], iter: &Place, binding: &Pat) -> bool 
         && uses.iter().any(|u| {
             u.access != Access::Shared
                 && bound.iter().any(|(b, exact)| match exact {
+                    true if u.named && u.place.proj.len() >= b.proj.len() => false,
                     true => contains(&u.place, b),
                     false => u.place.overlaps(b),
                 })
         })
+}
+
+/// The same through a name the body binds by reference (`const it = xs[0]; it.f = …`).
+pub(super) fn replaced_through_names(
+    col: &Collector,
+    iter: &Place,
+    binding: &Pat,
+    body: &mut Block,
+) -> bool {
+    let Some(aliases) = inner_aliases(col, body.stmts.iter()) else {
+        return false;
+    };
+    let col = Collector {
+        aliases: &aliases,
+        names: true,
+        ..*col
+    };
+    replaces_bound(&body_uses(&col, body), iter, binding)
 }
 
 /// The places the borrowing bindings of `pat` (matched against `place`) refer to: exact, or

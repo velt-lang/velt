@@ -1,6 +1,6 @@
 // registry-server: whether a registry directory can be served as it is.
 
-import { compareUtf8, isValidDependencyName, normalizedName } from "registry-core";
+import { compareUtf8, isValidPackageName, normalizedName } from "registry-core";
 import { readDirSync } from "velt/fs";
 import { INDEX_FILE, LEGACY_INDEX_FILE, legacyIndexError, packageNames, VpmError } from "vpm";
 
@@ -14,7 +14,7 @@ function nameProblems(root: string): string[] {
   const problems: string[] = [];
   const seen: Map<string, string> = new Map();
   for (const name of names) {
-    if (!isValidDependencyName(name)) {
+    if (!isValidPackageName(name)) {
       problems.push(`\`${name}\` is no longer a valid package name`);
       continue;
     }

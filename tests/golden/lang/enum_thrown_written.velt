@@ -1,0 +1,82 @@
+// The same with the error types written (#5739): `throws Str | string`, `Promise<T, Str | string>`.
+// check: no leaks
+enum Str {
+  On = "on",
+  Off = "off",
+}
+
+enum Num {
+  A,
+  B,
+}
+
+type E = Str | string;
+type N = Num | number;
+
+function fail(k: number): void throws Str | string {
+  if (k === 1) {
+    throw Str.Off;
+  }
+  throw "text";
+}
+
+for (const k of [0, 1]) {
+  try {
+    fail(k);
+  } catch (e) {
+    console.log(e, e === Str.Off, e === "text");
+  }
+}
+
+async function g(k: number): Promise<number, Str | string> {
+  if (k) {
+    throw Str.Off;
+  }
+  throw "text";
+}
+
+for (const k of [0, 1]) {
+  try {
+    await g(k);
+  } catch (e) {
+    console.log(e, e === Str.Off);
+  }
+}
+
+function failN(k: number): void throws N | Error {
+  if (k === 1) {
+    throw Num.B;
+  }
+  if (k === 2) {
+    throw new Error("q");
+  }
+  throw 9;
+}
+
+for (const k of [0, 1, 2]) {
+  try {
+    failN(k);
+  } catch (e) {
+    console.log(String(e), e === Num.B);
+  }
+}
+
+function failS(k: number): void throws string {
+  throw "s";
+}
+
+function both(k: number): void throws Str | string {
+  if (k) {
+    throw Str.On;
+  }
+  failS(k);
+}
+
+const h: (k: number) => void throws Str | string = both;
+for (const k of [0, 1]) {
+  try {
+    h(k);
+  } catch (e) {
+    console.log(e);
+  }
+}

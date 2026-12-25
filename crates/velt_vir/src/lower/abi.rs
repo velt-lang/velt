@@ -27,10 +27,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
             many_strict: false,
             many_scoped: false,
             locals: vec![],
-            blocks: vec![],
+            // Most functions have a few blocks: room for them at once, not grown to in steps.
+            blocks: Vec::with_capacity(8),
             half_locals: Default::default(),
             inline_calls: vec![],
-            block_locs: vec![],
+            block_locs: Vec::with_capacity(8),
             loc: None,
             caller_loc: None,
             caller_arg: None,
@@ -44,6 +45,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             throws: None,
             div_zero_bbs: vec![],
             ref_bindings: FxHashSet::default(),
+            held_fns: FxHashMap::default(),
             frozen: FxHashSet::default(),
             frozen_args: false,
             proj_hold: None,
@@ -51,15 +53,22 @@ impl<'c, 'h> FnLower<'c, 'h> {
             unset_deref: None,
             unset_exempt: None,
             changed: None,
+            scope_stores: None,
+            refers: FxHashMap::default(),
             known_fns: FxHashMap::default(),
             frozen_binds: false,
             read_target: false,
             owner_write: false,
+            outlives_drops: false,
             view_writes: None,
             mirror_drop: false,
             any_context: None,
             cast_fail: Default::default(),
             any_write: false,
+            any_exact_args: false,
+            keeps_members: false,
+            first_items: 0,
+            any_fn_code: None,
             view_loops: Default::default(),
             str_datas: vec![],
             lk_mode: None,
@@ -79,14 +88,25 @@ impl<'c, 'h> FnLower<'c, 'h> {
             scope_ends: FxHashMap::default(),
             asyncx: None,
             lazy_call: false,
+            raw_leaf: false,
+            awaited_error: false,
+            lazy_returns: vec![],
+            awaited_call: false,
+            awaited_result: None,
             view_widen: false,
+            spread_last: false,
             retain_hops: false,
             pending_borrows: vec![],
+            held_atomics: vec![],
             share_binds: false,
             read_copy: false,
             binds_copy: false,
-            stable_binds: false,
-            transfer_args: false,
+            ref_binds: Default::default(),
+            part_written: false,
+            part_private: 0,
+            part_stores: None,
+            plain_tuples: FxHashSet::default(),
+            instance: None,
             transfer_call: false,
             proxy_recv: None,
             super_call: false,
@@ -96,12 +116,18 @@ impl<'c, 'h> FnLower<'c, 'h> {
             key_mode: false,
             bits_mode: false,
             init_locals: None,
+            init_flagged: vec![],
             ctor_self: None,
             init_stack: vec![],
             frame_closures: FxHashSet::default(),
+            closure_written: FxHashSet::default(),
+            replacing: vec![],
+            const_closures: FxHashMap::default(),
             direct_siblings: FxHashMap::default(),
             called_here: FxHashSet::default(),
             caller_bound: FxHashSet::default(),
+            closure_assigned: None,
+            closure_changed: None,
             self_env: None,
             in_reflect: false,
             ref_loads: false,
@@ -110,15 +136,31 @@ impl<'c, 'h> FnLower<'c, 'h> {
             joins: vec![],
             cancelling: false,
             proxy_routes: false,
+            held_orders: vec![],
+            kept_now: FxHashMap::default(),
+            named_again: FxHashMap::default(),
+            spread_reads: None,
+            spreads_late: vec![],
+            spread_vars: vec![],
             any_call_routes: false,
             cast_routes: false,
+            refusing: false,
             slot_catch: false,
             finally_left: vec![],
+            carrying_exits: 0,
             held_targets: vec![],
+            for_heads: vec![],
+            pinned_base: None,
             user_body: false,
             uncaught_glue: super::frozen_mark::UncaughtVia::Inline,
             record_fill: 0,
+            copied_members: false,
+            string_site: false,
+            string_fill: false,
+            element: None,
             any_memo: None,
+            items_up: None,
+            fits_depth: None,
             pads: Default::default(),
             never_clean: Default::default(),
             never_clean_added: Vec::new(),
@@ -131,14 +173,23 @@ impl<'c, 'h> FnLower<'c, 'h> {
         lw
     }
 
+    /// The function `work` asks for; an internal error of it names the function or type.
     pub(super) fn build(cx: &'c mut Cx<'h>, work: &Work) -> Function {
+        velt_common::ice::noting(
+            cx,
+            |cx| FnLower::build_work(cx, work),
+            |cx| cx.place_of(work),
+        )
+    }
+
+    fn build_work(cx: &'c mut Cx<'h>, work: &Work) -> Function {
         match work {
             // `Cx::build_now` builds the inner `Work` in checked mode.
             Work::Checked(w)
             | Work::Read(w)
             | Work::ReadOwn(w)
             | Work::ByMode(w)
-            | Work::Deferred(w) => Self::build(cx, w),
+            | Work::Deferred(w) => Self::build_work(cx, w),
             Work::Fn(def, targs) => Self::lower_fn(cx, *def, targs, None, 0, &[]),
             Work::Tracked(def, targs, at) => Self::lower_fn(cx, *def, targs, Some(*at), 0, &[]),
             Work::Frozen(def, targs, mask, at, fns) => {
@@ -151,6 +202,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Work::EnvClone(def, targs) => Self::build_env_clone(cx, *def, targs),
             Work::EnvTrace(def, targs) => Self::build_env_trace(cx, *def, targs),
             Work::EnvTransfer(def, targs) => Self::build_env_transfer(cx, *def, targs),
+            Work::EnvLeft(def, targs, w) => Self::build_env_left(cx, *def, targs, *w),
             Work::FnRoot => Self::build_fn_root(cx),
             Work::FnSame => Self::build_fn_same(cx),
             Work::Oob(signed) => Self::build_oob(cx, *signed),
@@ -170,6 +222,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Work::AsyncCloseStart(def, targs) => Self::build_close_start(cx, *def, targs),
             Work::GenThrow(def, targs) => Self::build_gen_throw(cx, *def, targs),
             Work::GenReturn(def, targs) => Self::build_gen_return(cx, *def, targs),
+            Work::GenError(def, targs) => Self::build_gen_error(cx, *def, targs),
             Work::ValuePoll(def, targs) => Self::build_value_poll(cx, *def, targs),
             Work::ValueDrop(def, targs) => Self::build_value_drop(cx, *def, targs),
             Work::AllPoll(t) => Self::build_all_poll(cx, *t),
@@ -190,6 +243,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Work::ModuleDrop => Self::build_module_drop(cx),
             Work::StaticsDrop => Self::build_statics_drop(cx),
             Work::ModuleAccess(a) => Self::build_module_access(cx, *a),
+            Work::ModuleCopy => Self::build_module_copy(cx),
             Work::CExport(i) => Self::build_c_export(cx, *i),
             Work::CThunk(d, f) => Self::build_c_thunk(cx, *d, *f),
             Work::CTrampoline(c, k) => Self::build_c_trampoline(cx, *c, *k),
@@ -244,7 +298,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
         if f.is_async {
             return Self::build_async_new(cx, def, targs);
         }
+        let instance = (f.captures.is_empty()).then(|| cx.callee_id(def, targs));
         let mut lw = FnLower::bare(cx, targs.to_vec());
+        lw.instance = instance;
         // The prologue (binding params and captures, copying modified params, making cells) has
         // no source location: a debugger stopping at a function's first located code finds its
         // params and captures bound. `lower_body` locates the code from there on.
@@ -291,12 +347,19 @@ impl<'c, 'h> FnLower<'c, 'h> {
             .filter_map(|k| Some((f.params.get(k.param as usize)?.local, k.clone())))
             .collect();
         lw.declare_drop_flags(f, &scan);
-        if !lw.cx.by_ref_params.contains(&(def, lw.targs.clone())) {
+        if !lw.cx.by_ref_param(def, &lw.targs) {
             for p in &f.params {
                 lw.copy_modified_param(f, p);
+                let i = p.local.0 as usize;
+                // One in a cell gets its share as the cell is made (cells.rs `box_param`).
+                if scan.assigned[i] && !f.body.locals[i].boxed {
+                    lw.own_assigned_param(p);
+                }
             }
         }
         let abi = lw.cx.ret_abi(ret, lw.throws);
+        lw.lazy_returns = lw.cx.lazy_returns_of(def, f);
+        lw.call_same_fn(def, f);
         lw.lower_body(f);
         lw.by_mode_done();
         lw.describe_locals(f, f.params.len());
@@ -305,11 +368,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
         match caller {
             // `_L` never follows a mangled name or `_T` list, so instances stay distinct.
             Some(super::srcloc::ARG_LOC) => symbol.push_str("_LA"),
-            // The file by the order lowering meets it, not its `FileId`: what else is loaded, and
-            // when (lazy-std.md "Loading on demand"), does not change the symbol.
             Some(at) => {
-                let file = lw.cx.number_of(super::program::Numbered::File, at.file);
-                symbol.push_str(&format!("_L{}_{}_{}", file, at.line, at.col))
+                let file = lw.cx.file_tag(at.file);
+                symbol.push_str(&format!("_L{file:x}_{}_{}", at.line, at.col))
             }
             None => {}
         }
@@ -335,7 +396,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
         func.inline = inline;
         func.rare = rare;
         // `@targetFeature`'s set (sema and velt_vir share the features' table).
-        func.target = hir_prog.cpu_targets.get(&def).copied().unwrap_or_default();
+        func.target = hir_prog
+            .cpu_targets()
+            .get(&def)
+            .copied()
+            .unwrap_or_default();
         func
     }
 
@@ -351,7 +416,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             self.new_local(Ty::Ptr, Some("env".into()))
         });
         let captured: FxHashSet<_> = f.captures.iter().map(|c| c.inner).collect();
-        let by_ref = self.cx.by_ref_params.contains(&(def, self.targs.clone()));
+        let by_ref = self.cx.by_ref_param(def, &self.targs);
         // Params passed in a register (`reg_param`): (HIR local, VIR param, its slot layout).
         let mut in_regs: Vec<(usize, Vec<Local>, RegParam)> = vec![];
         // A rest parameter that is a tuple here, taken as its elements (`rest_tuple_params.rs`).
@@ -408,7 +473,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 // A function that may run a hook of the program (sema's `runs_code`: `${q}` of
                 // a `q: T`, loose `==`, `JSON.stringify`, `console.log`, ...) may write an object
                 // whose class has one, while sema infers the param unchanged (#4475).
-                let hooked = self.cx.hir.runs_code.contains(&def) && self.cx.code_may_write(ty, 0);
+                let hooked =
+                    self.cx.hir.runs_code().contains(&def) && self.cx.code_may_write(ty, 0);
                 let written = decl.mutable || by_ref || hooked;
                 let a = self.cx.param_attrs(mode, ty, shape, written);
                 if a.noalias || a.frozen {
@@ -417,7 +483,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 attrs.push(a);
                 self.new_local(pt, Some(decl.name.clone()))
             });
-            let droppable = p.mode == PassMode::Owned && self.cx.needs_drop(ty);
+            let droppable = p.mode == PassMode::Owned && self.cx.tracked(ty);
             let mut li = LInfo::new(vir, ty, indirect, droppable, LState::Init);
             li.fixed = p.mode == PassMode::Copy && !by_ref && !decl.mutable;
             info[p.local.0 as usize] = Some(li);
@@ -469,6 +535,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
         if let Some(env) = env {
             let env = self.wrapper_own_env(def, env);
             self.self_env = Some(env);
+            // Of a variable in a cell, another closure or the creator may assign it.
+            let cells = f.captures.iter().map(|c| c.inner);
+            self.closure_written = cells
+                .filter(|l| f.body.locals[l.0 as usize].boxed)
+                .collect();
             self.bind_captures(def, f, env, &mut info);
         }
         if let Some(r) = rest_tuple {
@@ -495,7 +566,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 let vir = (vt != Ty::Unit).then(|| self.new_local(vt, Some(ld.name.clone())));
                 let cursor = ld.cursor.then(|| self.bare_cursor(t, cell));
                 let bare = cursor == Some(true);
-                let droppable = cell || vir.is_some() && !by_ref && !bare && self.cx.needs_drop(ty);
+                let droppable = cell || vir.is_some() && !by_ref && !bare && self.cx.tracked(ty);
                 let mut li = LInfo::new(vir, ty, indirect, droppable, LState::Uninit);
                 li.cursor = cursor;
                 li.cell = cell;
@@ -516,9 +587,13 @@ impl<'c, 'h> FnLower<'c, 'h> {
     pub(super) fn declare_drop_flags(&mut self, f: &FnDef, scan: &super::flags::Scan) {
         for (i, &zero) in scan.zero_parts.iter().enumerate() {
             self.info[i].zero_parts = zero;
+            self.info[i].fate = scan.fate[i];
+            self.info[i].assigned = scan.assigned[i];
         }
         for (i, &needs_flag) in scan.flagged.iter().enumerate() {
-            if self.info[i].droppable && needs_flag {
+            let ty = self.info[i].ty;
+            let frees = self.info[i].cell || self.cx.needs_drop(ty);
+            if self.info[i].droppable && needs_flag && frees {
                 let name = format!("{}.dropflag", f.body.locals[i].name);
                 let fl = self.new_local(Ty::Bool, Some(name));
                 self.info[i].flag = Some(fl);
@@ -541,8 +616,12 @@ impl<'c, 'h> FnLower<'c, 'h> {
         };
         self.proxy_routes = self.user_body || in_module(&velt_common::std_modules::PROXY_MODULES);
         self.any_call_routes =
-            self.user_body || in_module(&velt_common::std_modules::ANY_CALL_MODULES);
+            self.user_body || in_module(velt_common::std_modules::ANY_CALL_MODULES);
         self.cast_routes = in_module(&velt_common::std_modules::CAST_CATCH_MODULES);
+        // Before a param moves into its cell: a state dropped unstarted still holds the value.
+        if self.asyncx.is_some() {
+            self.cancel_before_start(f);
+        }
         // Outermost scope: owned params, dropped on every return.
         self.push_scope(ScopeKind::Block);
         for p in &f.params[f.captures.len()..] {
@@ -554,15 +633,13 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 self.register_local_drop(p.local);
             }
         }
-        if self.asyncx.is_some() {
-            self.cancel_before_start(f);
-        }
         self.push_scope(ScopeKind::Block);
         self.enter_span(f.span);
         self.note_scope_ends(&f.body.block, true);
+        let block = &f.body.block;
+        let taken = self.never_params_taken(&block.stmts);
         self.ctor_entry_inits();
         let unit_super = self.unit_super_at(f);
-        let block = &f.body.block;
         // `return <union holding the promise of the body's only call>;` as the whole body: that
         // promise is left unstarted for the caller (async_fn/lazy_union.rs).
         let lazy_return = match (&block.stmts[..], &block.value) {
@@ -574,11 +651,15 @@ impl<'c, 'h> FnLower<'c, 'h> {
             },
             _ => false,
         };
-        for (i, s) in block.stmts.iter().enumerate() {
+        for (i, s) in block.stmts.iter().enumerate().skip(taken) {
             if lazy_return {
                 self.lazy_call = true;
             }
+            let rest = (&block.stmts[i + 1..], block.value.as_deref());
+            self.note_spread_reads(s, rest);
+            self.note_awaited_join(s, rest);
             self.stmt(s);
+            self.lazy_call = false;
             if unit_super == Some(i) {
                 self.unit_super_inits();
             }
@@ -595,7 +676,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 if block.stmts.is_empty() && self.asyncx.is_none() && self.lazy_union_body(v) {
                     self.lazy_call = true;
                 }
+                // A call's promise returned unstarted (async_fn/lazy_return.rs).
+                self.lazy_call |= self.lazy_return(v);
                 let op = self.consume(v);
+                self.lazy_call = false;
                 self.emit_return(Some(op));
             } else {
                 self.expr(v);
@@ -643,6 +727,21 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.info[l].indirect = false;
     }
 
+    /// A `Copy` param with a counted tuple in it that the body gives another value: the function
+    /// owns what the variable holds (a share of the caller's, then what it is given), which each
+    /// assignment releases. One it only reads or changes in place is lent.
+    fn own_assigned_param(&mut self, p: &hir::Param) {
+        let i = p.local.0 as usize;
+        let (ty, held) = (self.info[i].ty, self.info[i].vir);
+        if p.mode != PassMode::Copy || self.info[i].in_cell || !self.cx.needs_drop(ty) {
+            return;
+        }
+        let Some(l) = held else { return };
+        let v = self.share_value(Operand::Copy(Place::local(l)), ty);
+        self.assign(Place::local(l), Rvalue::Use(v));
+        self.info[i].droppable = true;
+    }
+
     /// The function's declared result is `void`/`never` (possibly wrapped in a `Result`).
     fn returns_unit(&mut self) -> bool {
         let r = self.ret_ty.unwrap_or_else(|| ice("ret"));
@@ -653,7 +752,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
     pub(super) fn out_place(&mut self) -> Place {
         let out = self.out_ptr.unwrap_or_else(|| ice("no out pointer"));
         let ret = self.ret_ty.unwrap_or_else(|| ice("ret"));
-        match self.throws {
+        match self.out_error() {
             Some(e) => {
                 let r = self.cx.intern(TyKind::Result(ret, e));
                 let rv = self.cx.ty(r);
@@ -670,33 +769,6 @@ impl<'c, 'h> FnLower<'c, 'h> {
                     proj: vec![Proj::Deref(rv)],
                 }
             }
-        }
-    }
-}
-
-impl LInfo {
-    pub(super) fn new(
-        vir: Option<crate::vir::Local>,
-        ty: TyId,
-        indirect: bool,
-        droppable: bool,
-        state: LState,
-    ) -> Self {
-        LInfo {
-            vir,
-            ty,
-            indirect,
-            droppable,
-            flag: None,
-            state,
-            moved_fields: vec![],
-            zero_parts: false,
-            cell: false,
-            in_cell: false,
-            gen: None,
-            fixed: false,
-            weak: None,
-            cursor: None,
         }
     }
 }

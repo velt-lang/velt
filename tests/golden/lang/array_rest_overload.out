@@ -1,0 +1,5 @@
+ref votes
+str plain
+getter 2 byId 1
+getter 4 list 3
+getter falsy

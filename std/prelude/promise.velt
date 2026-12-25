@@ -1,12 +1,10 @@
-// Prelude: `Promise.allSettled` and `Promise.any` (https://veltlang.com/docs/reference/async/). The compiler compiles
-// `Promise.allSettled(ps)` and `Promise.any(ps)` to calls of `promiseAllSettled` / `promiseAny`.
+// Prelude: `Promise.allSettled` (https://veltlang.com/docs/reference/async/). The compiler compiles
+// `Promise.allSettled(ps)` to a call of `promiseAllSettled`, and `Promise.any(ps)` to one of
+// `promiseAny` (velt/lang/promise/any).
 
-import { firstFulfilled } from "velt/lang/intrinsics";
-import { ERROR_NAME } from "velt/lang/hooks/error";
 import { Settled, adopted, notAdopted, settledOf } from "velt/lang/promise/steps";
 import {
   newBlock,
-  raceTakesStep,
   runExecutor,
   settledAtCall,
   settlement,
@@ -16,24 +14,13 @@ import {
 /** How `Promise.allSettled` reports one promise (`E`: what the promise rejects with). */
 export type PromiseSettledResult<T, E> = Settled<T, E>;
 
-/** Thrown by `Promise.any` when no promise fulfills (JS: `AggregateError`). */
-export class AggregateError extends Error {
-  /** An error with the given `message`. */
-  constructor(message: string) {
-    super(message);
-    // Its `name`, as on its prototype in JavaScript: written to `Error`'s `#name`, never through
-    // the accessor a subclass may override.
-    this[ERROR_NAME]("AggregateError");
-  }
-}
-
 /**
  * `Promise.allSettled(ps)`: waits for every promise and reports each outcome, in order. The
  * promises already run concurrently (they started when created), so awaiting them one by one
  * settles when the last one does.
  */
 export async function promiseAllSettled<T, E>(
-  ps: Promise<T, E>[],
+  ps: readonly Promise<T, E>[],
 ): Promise<PromiseSettledResult<T, E>[]> {
   const out: PromiseSettledResult<T, E>[] = [];
   if (ps.length == 0) {
@@ -67,31 +54,6 @@ export async function promiseAllSettled<T, E>(
 }
 
 /**
- * `Promise.any(ps)`: the first promise to fulfill; `AggregateError` when all of them reject
- * (or the array is empty).
- */
-export async function promiseAny<T, E>(ps: Promise<T, E>[]): Promise<T> throws AggregateError {
-  if (ps.length == 0) {
-    throw new AggregateError("All promises were rejected");
-  }
-  // Node settles in the callback it runs for the deciding promise, a microtask later: the race
-  // takes that step under the executor in Velt (std/lang/hooks/sched_race.velt), else it is
-  // taken here.
-  try {
-    const v = await firstFulfilled(ps);
-    if (!raceTakesStep()) {
-      await velt_sched_microtask();
-    }
-    return v;
-  } catch (e) {
-    if (!raceTakesStep()) {
-      await velt_sched_microtask();
-    }
-    throw new AggregateError("All promises were rejected");
-  }
-}
-
-/**
  * `new Promise<T, E>((resolve, reject) => ...)`: the compiler compiles the constructor to a call
  * of `promiseNew`. The executor runs at once and is released before anything waits, so
  * it can't keep the promise pending through a cycle; `resolve` and `reject` may be stored and
@@ -106,13 +68,6 @@ export function promiseNew<T, E>(
   const b = newBlock<T, E>(1);
   runExecutor<T, E>(executor, b);
   return settlement<T, E>(b);
-}
-
-/** `new Promise<T>((resolve) => ...)`: an executor that only resolves. */
-export function promiseNewResolveOnly<T>(
-  executor: (resolve: (value: T) => void) => void,
-): Promise<T> {
-  return promiseNew<T, never>((resolve, reject) => executor(resolve));
 }
 
 /**
@@ -202,7 +157,7 @@ function trapUncaught<E>(e: E): never {
 }
 
 // Rejects with `e`.
-async function rethrow<E>(e: E): Promise<void, E> {
+async function rethrow<E>(e: E): Promise<void> throws E {
   throw e;
 }
 

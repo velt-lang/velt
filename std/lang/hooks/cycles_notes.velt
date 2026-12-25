@@ -1,0 +1,64 @@
+// velt/lang/hooks (internal): what a collection in steps keeps (cycles_steps.velt): its block, and
+// the notes in the slots of the set it searches, which are the slots' counts (cycles_slots.velt
+// `slotRefs`).
+
+import { inline } from "velt/lang/intrinsics";
+import { numberOf, REFS_LIVE, setOfSlot, setSlotRefs, slotAt, slotRefs } from "./cycles_slots";
+
+// The search's block, a set's `TS_RUN`:
+/** the set, the pass, */
+export const R_SET: usize = 0;
+export const R_PHASE: usize = 8;
+/** the cursor: its chunk and slot (LINK and GROUPS: a candidate's index), */
+export const R_CHUNK: usize = 16;
+export const R_AT: usize = 24;
+/** where the next object moves down to (COMPACT), */
+export const R_TO_CHUNK: usize = 32;
+export const R_TO: usize = 40;
+/** the live objects still to trace, */
+export const R_STACK: usize = 48;
+/** the candidates' slots, and two words for each: its parent in its group's tree, and the next in the ring of the group's members, */
+export const R_CANDIDATES: usize = 56;
+export const R_LINKS: usize = 64;
+/** the objects the search saw and freed, and the set's joins that are not the program's since. */
+export const R_HELD: usize = 72;
+export const R_FREED: usize = 80;
+export const R_JOINS: usize = 88;
+/** The members of a group being checked (cycles_group.velt). */
+export const R_MEMBERS: usize = 96;
+export const RUN: usize = 104;
+
+/** The notes in a slot: an object that joined since the search began, */
+export const NEW: usize = 0;
+/** one the search knows, plus the references to it that are not from the set, */
+export const ONE: usize = 1;
+/** and a candidate, plus its index. */
+export const GROUPED: usize = 0x8000_0000;
+
+/** Notes `k` references to the object in slot `s`; so many that a note can't hold them: it's live. */
+export function note(s: usize, k: usize): void {
+  setSlotRefs(s, k < GROUPED - ONE ? ONE + k : REFS_LIVE);
+}
+
+/** The slot of `o`, if it is in `set` and its note is `ONE` or more references; else 0. */
+export function noteOf(o: usize, set: usize): usize {
+  const n = numberOf(o);
+  if (n === 0) {
+    return 0;
+  }
+  const s = slotAt(n);
+  if (setOfSlot(s, n) !== set) {
+    return 0;
+  }
+  const v = slotRefs(s);
+  return v >= ONE && v < GROUPED ? s : 0;
+}
+
+/** One reference less in the note of slot `s` (`noteOf`), if it has any left. */
+@inline("always")
+export function lower(s: usize): void {
+  const v = slotRefs(s);
+  if (v > ONE) {
+    setSlotRefs(s, v - 1);
+  }
+}

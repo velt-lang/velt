@@ -1,0 +1,8 @@
+trap m
+argument
+trap name
+t:1
+trap m
+trap name
+t:2
+o:1 new 2

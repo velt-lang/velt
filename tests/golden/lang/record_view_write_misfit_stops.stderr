@@ -1,0 +1,1 @@
+TypeError: the value of 'b' is not a number (it is a string): the object is a Record<string, number>

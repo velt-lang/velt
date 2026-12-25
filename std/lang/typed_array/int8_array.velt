@@ -25,6 +25,7 @@ import { layout } from "velt/lang/typed_array/layout";
 import { indexOutOfBounds } from "velt/lang/typed_array/out_of_bounds";
 import { TypedInspect } from "velt/lang/typed_array/typed_inspect";
 import {
+  ARRAY_ENTRY_AT,
   INSPECT,
   TYPED_ARRAY_GET,
   TYPED_ARRAY_KIND,
@@ -50,7 +51,7 @@ export class Int8Array extends TypedArray implements Iterable<number> {
    * `RangeError` as in JS for a negative length or a range outside the buffer.
    */
   constructor(
-    arg: number | ArrayBuffer | number[] | TypedArray = 0,
+    arg: number | ArrayBuffer | (readonly number[]) | TypedArray = 0,
     byteOffset: number = 0,
     length?: number,
   ) {
@@ -245,6 +246,11 @@ export class Int8Array extends TypedArray implements Iterable<number> {
       out.push([i as number, this.get(i)]);
     }
     return out;
+  }
+
+  /** The pair of `entries()` at `i`, which must be below the length: what a loop over them reads. */
+  [ARRAY_ENTRY_AT](i: usize): [number, number] {
+    return [i as number, this.get(i)];
   }
 
   /** The indexes, 0 to `length - 1` (JS returns an iterator). */
@@ -472,7 +478,7 @@ export class Int8Array extends TypedArray implements Iterable<number> {
    * position `offset`; `RangeError` when they don't fit. A source sharing this array's buffer
    * is read before anything is written, as in JS.
    */
-  set(src: number[] | TypedArray, offset: number = 0) {
+  set(src: (readonly number[]) | TypedArray, offset: number = 0) {
     const at = toIndex(offset);
     const n = src instanceof TypedArray ? src.len : src.length as usize;
     if (at < 0 || (at as usize) + n > this.len) {

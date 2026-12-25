@@ -9,9 +9,9 @@
 // (unlike `Map`, which shares stored objects).
 
 import {
+  arrayClearPair,
   arrayRemove,
   arraySwap,
-  arrayTruncate,
   arrayWithCapacity,
   needsDrop,
 } from "velt/lang/intrinsics";
@@ -66,15 +66,16 @@ export class SortedMap<K extends Comparable<K>, V> {
     if (i < 0) {
       return false;
     }
-    arrayRemove(this.sortedKeys, i as usize);
-    arrayRemove(this.vals, i as usize);
+    // Dropped at the end, when both lists are without the entry: a `[Symbol.dispose]` may look
+    // at the map.
+    const oldKey = arrayRemove(this.sortedKeys, i as usize);
+    const oldValue = arrayRemove(this.vals, i as usize);
     return true;
   }
 
   /** Removes every entry. */
   clear() {
-    arrayTruncate(this.sortedKeys, 0);
-    arrayTruncate(this.vals, 0);
+    arrayClearPair(this.sortedKeys, this.vals);
   }
 
   /** Clones of the keys, ascending. */

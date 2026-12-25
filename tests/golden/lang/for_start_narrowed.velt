@@ -1,0 +1,224 @@
+// The variable of a `for` loop that starts with a value of a narrower type than it is declared
+// with (#5591): its type is the declared one again once the loop goes round, unless every value
+// it gets is of the narrower type too. The list walks ran off the end of the list.
+class N {
+  v: number;
+  next: N | null;
+  constructor(v: number, next: N | null = null) {
+    this.v = v;
+    this.next = next;
+  }
+}
+
+const list = new N(1, new N(2, new N(3)));
+
+function truthy(h: N): number {
+  let s = 0;
+  for (let p: N | null = h; p; p = p.next) {
+    s += p.v;
+  }
+  return s;
+}
+
+function declaredBefore(h: N): string {
+  let s = 0;
+  let p: N | null;
+  for (p = h; p; p = p.next) {
+    s += p.v;
+  }
+  return p === null ? `ended ${s}` : "not";
+}
+
+function negated(h: N): number {
+  let s = 0;
+  for (let p: N | null = h; !!p; p = p.next) {
+    s += p.v;
+  }
+  return s;
+}
+
+function inTheBody(h: N): number {
+  let s = 0;
+  for (let p: N | null = h;; p = p.next) {
+    if (!p) {
+      break;
+    }
+    s += p.v;
+  }
+  return s;
+}
+
+function steppedInTheBody(h: N): number {
+  let s = 0;
+  for (let p: N | null = h; p;) {
+    s += p.v;
+    p = p.next;
+  }
+  return s;
+}
+
+function withContinue(h: N): number {
+  let s = 0;
+  for (let p: N | null = h; p; p = p.next) {
+    if (p.v === 2) {
+      continue;
+    }
+    s += p.v;
+  }
+  return s;
+}
+
+function nullAtContinue(h: N): number {
+  let s = 0;
+  for (let p: N | null = h; p;) {
+    s += p.v;
+    if (p.v === 2) {
+      p = null;
+      continue;
+    }
+    p = new N(p.v + 1);
+  }
+  return s;
+}
+
+function inASwitch(h: N): number {
+  let s = 0;
+  for (let p: N | null = h; p; p = p.next) {
+    switch (p.v) {
+      case 2:
+        continue;
+      default:
+        s += p.v;
+    }
+  }
+  return s;
+}
+
+function nested(h: N): number {
+  let s = 0;
+  for (let p: N | null = h; p; p = p.next) {
+    for (let q: N | null = p; q; q = q.next) {
+      s += q.v;
+    }
+  }
+  return s;
+}
+
+function chained(h: N): number {
+  let s = 0;
+  for (let p: N | null = h; p?.v; p = p.next) {
+    s += p.v;
+  }
+  return s;
+}
+
+function captured(h: N): number {
+  const fs: (() => number)[] = [];
+  for (let p: N | null = h; p; p = p.next) {
+    const q = p;
+    fs.push(() => q.v * 2);
+  }
+  return fs.reduce((a, f) => a + f(), 0);
+}
+
+function element(xs: N[]): number {
+  let s = 0;
+  for (let p: N | null = xs[0]!; p; p = p.next) {
+    s += p.v;
+  }
+  return s;
+}
+
+console.log(truthy(list), declaredBefore(list), negated(list), inTheBody(list));
+console.log(steppedInTheBody(list), withContinue(list), nullAtContinue(list), inASwitch(list));
+console.log(nested(list), chained(list), captured(list), element([list]));
+
+interface O {
+  v: number;
+  next?: O;
+}
+
+function optional(h: O): number {
+  let s = 0;
+  for (let p: O | undefined = h; p; p = p.next) {
+    s += p.v;
+  }
+  return s;
+}
+
+console.log(optional({ v: 1, next: { v: 4 } }));
+
+function* values(h: N): Generator<number> {
+  for (let p: N | null = h; p; p = p.next) {
+    yield p.v;
+  }
+}
+
+console.log([...values(list)].join());
+
+async function later(h: N): Promise<number> {
+  let s = 0;
+  for (let p: N | null = h; p; p = p.next) {
+    s += await Promise.resolve(p.v);
+  }
+  return s;
+}
+
+let whole = 0;
+for (let p: N | null = list; p; p = p.next) {
+  whole += p.v;
+}
+console.log(whole);
+
+// A union: the test is made each time.
+function union(h: string): string {
+  let out = "";
+  for (let t: string | number = h; typeof t === "string"; t = t.length > 1 ? t.slice(1) : 7) {
+    out += t;
+  }
+  return out;
+}
+
+console.log(union("abc"));
+
+// Every value is of the start's type: the variable keeps it.
+const longer = (c: string): string => c + "b";
+
+function kept(): string {
+  let out = "";
+  for (let c: string | null = "a"; c.length < 4; c = longer(c)) {
+    out += c.length;
+  }
+  for (let c: string | null = "a"; c.length < 4;) {
+    out += c.length;
+    c = longer(c);
+  }
+  for (let c: string | null = "a"; c.length < 6;) {
+    c = longer(c);
+    if (c.length === 3) {
+      continue;
+    }
+    out += c.length;
+    c = longer(c);
+  }
+  for (let t: string | number = 1; t < 5; t += 2) {
+    out += t * 2;
+  }
+  return out;
+}
+
+console.log(kept());
+
+function leftNull(h: N, at: number): string {
+  let p: N | null;
+  for (p = h; p.v < 9; p = new N(p.v + 1)) {
+    if (p.v === at) {
+      p = null;
+      break;
+    }
+  }
+  return p ? `n${p.v}` : "null";
+}
+
+console.log(leftNull(list, 2), leftNull(list, 99));
+later(list).then((n) => console.log(n));

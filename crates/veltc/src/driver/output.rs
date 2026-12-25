@@ -165,6 +165,7 @@ pub(super) fn link_stage(
         &native.map_err(BuildError::Failed)?,
         &crate::native::c_link_args(&sess.c_libs, target),
     )
+    .map_err(|e| crate::native::explain_missing_libraries(e, packages, &sess.c_libs, target))
     .map_err(BuildError::Failed)?;
     sess.record("link", t);
     if linked == crate::link::Linked::UpToDate {

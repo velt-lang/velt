@@ -24,6 +24,7 @@ use velt_syntax::ast::{self, ExprKind as E, ItemKind as I, StmtKind as S};
 use velt_syntax::visit::{self, Visit};
 
 use crate::ast_walk::children_mut;
+use crate::ast_walk_mut::MutWalk;
 use crate::SourceModule;
 
 /// The prefix of a renamed parameter (module docs).
@@ -98,7 +99,8 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> Option<Copied> {
         let module = SourceModule {
             path: m.path.clone(),
             is_std: m.is_std,
-            is_dependency: m.is_dependency,
+            package: m.package.clone(),
+            worker_class: m.worker_class,
             extra: m.extra,
             file: m.file,
             ast: ast::Module {
@@ -313,121 +315,7 @@ struct Rw {
     renamed: Vec<String>,
 }
 
-impl Rw {
-    fn item(&mut self, item: &mut ast::Item) {
-        match &mut item.kind {
-            I::Function(f) => self.func(f),
-            I::Struct(t) | I::Class(t) => {
-                for e in t.fields.iter_mut().filter_map(|f| f.default.as_mut()) {
-                    self.expr(e);
-                }
-                if let Some(c) = &mut t.constructor {
-                    self.func(c);
-                }
-                for m in &mut t.methods {
-                    self.func(&mut m.decl);
-                }
-            }
-            I::Extend(e) => e.methods.iter_mut().for_each(|m| self.func(&mut m.decl)),
-            I::Interface(i) => {
-                for b in i.methods.iter_mut().filter_map(|m| m.body.as_mut()) {
-                    self.block(b);
-                }
-            }
-            I::Var(v) => {
-                if let Some(e) = &mut v.init {
-                    self.expr(e);
-                }
-            }
-            I::Augment(a) => a.items.iter_mut().for_each(|i| self.item(i)),
-            I::Namespace(n) => n.items.iter_mut().for_each(|i| self.item(i)),
-            I::Import(_) | I::Enum(_) | I::TypeAlias(_) | I::ExternFn(_) => {}
-        }
-    }
-
-    fn func(&mut self, f: &mut ast::FnDecl) {
-        for e in f.sig.params.iter_mut().filter_map(|p| p.default.as_mut()) {
-            self.expr(e);
-        }
-        self.block(&mut f.body);
-    }
-
-    fn block(&mut self, b: &mut ast::Block) {
-        for s in &mut b.stmts {
-            self.stmt(s);
-        }
-    }
-
-    fn opt_expr(&mut self, e: Option<&mut ast::Expr>) {
-        if let Some(e) = e {
-            self.expr(e);
-        }
-    }
-
-    fn stmt(&mut self, s: &mut ast::Stmt) {
-        match &mut s.kind {
-            S::Var(v) => self.opt_expr(v.init.as_mut()),
-            S::Expr(e) | S::Throw(e) | S::Return(Some(e)) => self.expr(e),
-            S::If { cond, then, els } => {
-                self.expr(cond);
-                self.block(then);
-                if let Some(e) = els {
-                    self.stmt(e);
-                }
-            }
-            S::While { cond, body } | S::DoWhile { body, cond } => {
-                self.expr(cond);
-                self.block(body);
-            }
-            S::For {
-                init,
-                cond,
-                update,
-                body,
-            } => {
-                if let Some(i) = init {
-                    self.stmt(i);
-                }
-                self.opt_expr(cond.as_mut());
-                self.opt_expr(update.as_mut());
-                self.block(body);
-            }
-            S::ForOf { iter, body, .. } => {
-                self.expr(iter);
-                self.block(body);
-            }
-            S::Block(b) | S::Unsafe(b) => self.block(b),
-            S::Labeled { body, .. } => self.stmt(body),
-            S::Switch {
-                discriminant,
-                cases,
-            } => {
-                self.expr(discriminant);
-                for c in cases {
-                    self.opt_expr(c.test.as_mut());
-                    for s in &mut c.body {
-                        self.stmt(s);
-                    }
-                }
-            }
-            S::Try {
-                body,
-                catch,
-                finally,
-            } => {
-                self.block(body);
-                if let Some((_, c)) = catch {
-                    self.block(c);
-                }
-                if let Some(f) = finally {
-                    self.block(f);
-                }
-            }
-            S::Item(item) => self.item(item),
-            S::Return(None) | S::Break(_) | S::Continue(_) | S::Empty => {}
-        }
-    }
-
+impl MutWalk for Rw {
     fn expr(&mut self, e: &mut ast::Expr) {
         let renames = renamed(e);
         match &mut e.kind {
@@ -464,17 +352,6 @@ impl Rw {
             _ => {}
         }
         children_mut(e, &mut |c| self.expr(c));
-    }
-
-    /// The body and the parameters' defaults of an arrow.
-    fn arrow_inside(&mut self, params: &mut [ast::ArrowParam], body: &mut ast::ArrowBody) {
-        match body {
-            ast::ArrowBody::Block(b) => self.block(b),
-            ast::ArrowBody::Expr(x) => self.expr(x),
-        }
-        for d in params.iter_mut().filter_map(|p| p.default.as_mut()) {
-            self.expr(d);
-        }
     }
 }
 

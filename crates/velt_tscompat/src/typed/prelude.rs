@@ -25,6 +25,7 @@ pub(crate) const TS_GLOBALS: &[&str] = &[
     "AsyncIterator",
     "Date",
     "Error",
+    "ErrorOptions",
     "EvalError",
     "Generator",
     "Infinity",
@@ -217,7 +218,6 @@ pub(crate) const VELT_GLOBALS: &[VeltOnly] = &[
     ("promiseFinallyAsyncThrows", "use `p.finally(…)`"),
     ("promiseFinallyThrows", "use `p.finally(…)`"),
     ("promiseNew", "use `new Promise(…)`"),
-    ("promiseNewResolveOnly", "use `new Promise(…)`"),
     ("promiseReject", "use `Promise.reject(…)`"),
     ("promiseResolve", "use `Promise.resolve(…)`"),
     ("promiseResolveVoid", "use `Promise.resolve()`"),
@@ -269,6 +269,7 @@ pub(crate) const VELT_GLOBALS: &[VeltOnly] = &[
 /// Members TypeScript's baseline has on the same owner, with the same meaning.
 #[cfg(test)]
 pub(crate) const TS_MEMBERS: &[(&str, &[&str])] = &[
+    ("AggregateError", &["errors"]),
     (
         "Array",
         &[
@@ -289,6 +290,7 @@ pub(crate) const TS_MEMBERS: &[(&str, &[&str])] = &[
             "includes",
             "indexOf",
             "join",
+            "keys",
             "lastIndexOf",
             "map",
             "reduce",
@@ -302,6 +304,7 @@ pub(crate) const TS_MEMBERS: &[(&str, &[&str])] = &[
             "toSorted",
             "toSpliced",
             "toString",
+            "values",
             "with",
             // Builtins.
             "length",
@@ -383,7 +386,8 @@ pub(crate) const TS_MEMBERS: &[(&str, &[&str])] = &[
             "valueOf",
         ],
     ),
-    ("Error", &["message", "name", "stack", "toString"]),
+    ("Error", &["cause", "message", "name", "stack", "toString"]),
+    ("ErrorOptions", &["cause"]),
     ("JSON", &["parse", "stringify"]),
     (
         "Map",

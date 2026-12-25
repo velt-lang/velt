@@ -10,7 +10,7 @@
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use velt_common::Span;
+use velt_common::{std_hook, Span};
 
 use crate::ctx::Ctx;
 use crate::hir::{
@@ -137,7 +137,7 @@ fn bindings(p: &Pat, out: &mut Vec<LocalId>) {
 }
 
 /// Intrinsics that neither keep their arguments nor give them back.
-fn keeps_nothing(i: Intrinsic) -> bool {
+pub(crate) fn keeps_nothing(i: Intrinsic) -> bool {
     matches!(
         i,
         Intrinsic::Print
@@ -146,6 +146,7 @@ fn keeps_nothing(i: Intrinsic) -> bool {
             | Intrinsic::KeyEq
             | Intrinsic::IncludesEq
             | Intrinsic::Hash
+            | Intrinsic::HashBySecret
             | Intrinsic::Clone
             | Intrinsic::AnyStrictEq
             | Intrinsic::AnyLooseEq
@@ -153,11 +154,15 @@ fn keeps_nothing(i: Intrinsic) -> bool {
             | Intrinsic::AnyTruthy
             | Intrinsic::AnyTag
             | Intrinsic::AnyUnboundMethod
+            | Intrinsic::AnyHasAccessor
             | Intrinsic::AnyToNumber
             | Intrinsic::Identity
             | Intrinsic::ToAny
             | Intrinsic::InspectNested
             | Intrinsic::IsTypedProxy
+            | Intrinsic::KeepsKeys
+            | Intrinsic::KeptKey
+            | Intrinsic::SpreadClaims
             | Intrinsic::IsExactClass
             | Intrinsic::AnyReflectInfo
             | Intrinsic::AnyReflectCount
@@ -173,6 +178,7 @@ fn reads_receiver(i: Intrinsic) -> bool {
     matches!(
         i,
         Intrinsic::AnyGet
+            | Intrinsic::AnyAccessor
             | Intrinsic::AnyIndex
             | Intrinsic::AnyHas
             | Intrinsic::AnyKeys
@@ -180,6 +186,8 @@ fn reads_receiver(i: Intrinsic) -> bool {
             | Intrinsic::AnySet
             | Intrinsic::AnySetIndex
             | Intrinsic::AnyIsList
+            | Intrinsic::AnyRecordSymbols
+            | Intrinsic::AnySymbolField
             | Intrinsic::AnyIsArray
             | Intrinsic::AnyTo
             | Intrinsic::AnyToExact
@@ -191,7 +199,6 @@ fn reads_receiver(i: Intrinsic) -> bool {
 /// `Reflect.getOwnPropertyDescriptor` (whose descriptor holds the value) and the hooks of
 /// `Object.hasOwn` of an `any`. Like [`reads_receiver`]'s intrinsics, they keep neither.
 pub(crate) fn key_readers(cx: &Ctx) -> Vec<(DefId, bool)> {
-    use velt_common::std_hook;
     let reflect = [
         (reflect_static(cx, "has"), false),
         (reflect_static(cx, "get"), true),
@@ -222,6 +229,24 @@ fn reflect_static(cx: &Ctx, name: &str) -> Option<DefId> {
         .map(|m| m.def)
 }
 
+/// The std hooks that read the entries of a proxy where a spread of one stands
+/// (`body/expr/spread_proxy.rs`). They run only for a proxy, and a copy is a plain object: none
+/// goes on to a trap through them.
+fn proxy_readers(cx: &Ctx) -> Vec<DefId> {
+    let hooks = [
+        std_hook!(proxy_spread),
+        std_hook!(proxy_spread_uncaught),
+        std_hook!(proxy_spread_fields),
+        std_hook!(proxy_spread_fields_uncaught),
+    ];
+    (hooks.into_iter())
+        .filter_map(|h| match cx.std_def(h) {
+            Some(crate::ctx::Item::Def(d)) => Some(d),
+            _ => None,
+        })
+        .collect()
+}
+
 /// The flow edges of a program: each store's possible destinations.
 struct Edges<'a> {
     f: DefId,
@@ -231,6 +256,8 @@ struct Edges<'a> {
     /// [`key_readers`]: a call keeps only its arguments after the key (`Reflect.get`'s
     /// receiver, which a proxy's trap or a getter is given).
     key_readers: &'a [(DefId, bool)],
+    /// [`proxy_readers`]: a call takes no copy.
+    proxy_readers: &'a [DefId],
     to: FxHashMap<Store, Vec<Store>>,
 }
 
@@ -303,6 +330,10 @@ impl Visit for Edges<'_> {
             },
             E::Call {
                 callee: Callee::Def(d, _),
+                ..
+            } if self.proxy_readers.contains(d) => {}
+            E::Call {
+                callee: Callee::Def(d, _),
                 args,
             } if self.key_readers.iter().any(|r| r.0 == *d) => {
                 (args.iter().skip(2)).for_each(|a| self.flow(a, Store::Heap))
@@ -373,11 +404,13 @@ impl CopyFlow {
             }
         }
         let key_readers = key_readers(cx);
+        let proxy_readers = proxy_readers(cx);
         let mut edges = Edges {
             f: GLOBAL,
             copies,
             params: &params,
             key_readers: &key_readers,
+            proxy_readers: &proxy_readers,
             to: FxHashMap::default(),
         };
         for (i, d) in cx.defs.iter().enumerate() {

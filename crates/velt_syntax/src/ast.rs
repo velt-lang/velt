@@ -139,6 +139,8 @@ pub struct ImportName {
 #[derive(Clone, Debug)]
 pub struct GenericParam {
     pub name: Ident,
+    /// `const T`: the literals a call passes for `T` are typed as written with `as const`.
+    pub constant: bool,
     /// `T extends A & B`
     pub bounds: Vec<TypeExpr>,
     /// `T = Default` (used where a call, `new` or type annotation leaves `T` out).
@@ -259,8 +261,12 @@ pub enum TypeExprKind {
     },
     /// `T[]`
     Array(Box<TypeExpr>),
-    /// `[A, B]`
-    Tuple(Vec<TypeExpr>),
+    /// `[A, B]`, or `readonly [A, B]` (`readonly`, #4885: it matters to a tuple with an array
+    /// rest, `readonly [A, ...B[]]`; any other tuple type means the same with and without it).
+    Tuple {
+        elems: Vec<TypeExpr>,
+        readonly: bool,
+    },
     /// `...T` in a tuple type (a variadic tuple type, `[string, ...A]`): `T`'s elements. Only
     /// a direct element of [`TypeExprKind::Tuple`].
     TupleRest(Box<TypeExpr>),
@@ -324,6 +330,8 @@ pub enum TypeExprKind {
     /// `typeof x`, `typeof ns.f`, `typeof obj.field` (a type query: the type of a value).
     /// `Query(vec![])` is the placeholder for a query the parser already reported (`typeof
     /// import("m")`, `typeof f<T>`); sema resolves it to the error type without a diagnostic.
+    /// As the type of a class field, at the place of its initializer: the field is written
+    /// without a type and has the one the initializer is checked to have (`x = f();`).
     Query(Vec<Ident>),
     /// `keyof T`: the union of `T`'s keys.
     KeyOf(Box<TypeExpr>),

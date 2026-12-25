@@ -1,0 +1,3 @@
+intersection_part_write.velt:4:3: error: this generic function writes `extra` as a member of `{ extra: string | f64 }`, which a `{ extra: string }` can't take at this instantiation: not supported yet (#350)
+  = note: the object's own `extra` has another type, so TypeScript lets the write store a value it can't hold; give both the same type
+  = note: in `set` at this instantiation: `P = { extra: string }`

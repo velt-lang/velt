@@ -1,0 +1,127 @@
+// Structs as plain parameters of a `@gpu` function (velt/gpu): the text, and the uniform block that
+// `gpuBlock` lays the values out in. A struct lies there as its numbers, the same bytes as in Velt's
+// memory, and the entry point makes it of them.
+import { gpu, gpuBlock, gpuCode, index } from "velt/gpu";
+import type { GpuBlock, GpuCode, GpuField, GpuType } from "velt/gpu";
+import { show } from "./_gpu_shown";
+
+struct Vec3 {
+  x: f32;
+  y: f32;
+  z: f32;
+
+  [Symbol.sub](o: Vec3): Vec3 {
+    return { x: this.x - o.x, y: this.y - o.y, z: this.z - o.z };
+  }
+
+  dot(o: Vec3): f32 {
+    return this.x * o.x + this.y * o.y + this.z * o.z;
+  }
+}
+
+struct Camera {
+  eye: Vec3;
+  zoom: f32;
+  forward: Vec3;
+  layer: u32;
+}
+
+// Names the text can't use, and a struct whose only field is one.
+struct Paint<T> {
+  from: T;
+  $to: T;
+  shift: i32;
+}
+
+struct Only {
+  at: Vec3;
+}
+
+/** Between numbers, in every place of the block, one struct also in an array. */
+@gpu
+function shade(
+  out: f32[],
+  scale: f32,
+  camera: Camera,
+  flipped: bool,
+  at: readonly Vec3[],
+  paint: Paint<f32>,
+  light: Vec3,
+  gpu_x: i32,
+): void {
+  const right = camera.forward.dot(light);
+  for (let i = 0; i < out.length; i++) {
+    const depth = (at[i] - camera.eye).dot(camera.forward) * camera.zoom;
+    const near = depth < scale ? paint.from : paint.$to;
+    out[i] =
+      (flipped ? -near : near) + right + (camera.layer as f32) + ((paint.shift + gpu_x) as f32);
+  }
+}
+
+/** One that is assigned, one that isn't used, and the number of the run between them. */
+@gpu
+function follow(out: Vec3[], to: Only, @index i: u32, unused: Paint<u32>): void {
+  if (i > 0) {
+    to = { at: out[i] - to.at };
+  }
+  out[i] = to.at;
+}
+
+/** No array: for each pixel, as a library calls it. */
+@gpu
+function lit(camera: Camera, normal: Vec3): f32 {
+  return Math.max(-camera.forward.dot(normal), 0) * camera.zoom;
+}
+
+function places(type: GpuType, at: i64): string {
+  const one = (f: GpuField): string =>
+    f.type.fields.length == 0
+      ? `${f.name} ${at + f.offset}`
+      : `${f.name} { ${places(f.type, at + f.offset)} }`;
+  return type.fields.map(one).join(", ");
+}
+
+/** The code, and the block of what the caller gives. */
+function showBlock<F>(code: GpuCode<F>, variable?: string): void {
+  show(code);
+  const values = code.params.filter((p) => p.kind == "value" && !p.index);
+  const block: GpuBlock = variable == null ? gpuBlock(values) : gpuBlock(values, variable);
+  console.log(`struct {\n${block.members}} // ${block.size} bytes`);
+  for (const { param, offset, value } of block.fields) {
+    const { size, align, sameInMemory } = param.type;
+    console.log(`${param.name} at ${offset}, ${size} bytes, ${align}, ${sameInMemory}: ${value}`);
+    if (param.type.fields.length > 0) {
+      console.log(`  ${places(param.type, offset)}`);
+    }
+  }
+  // For the check of the whole module.
+  console.log(
+    JSON.stringify({
+      block: code.name,
+      variable: variable ?? "gpu_block",
+      ...block,
+      fields: block.fields.map((f) => f.value),
+    }),
+  );
+}
+
+const camera: Camera = {
+  eye: { x: 1, y: 2, z: 3 },
+  zoom: 0.5,
+  forward: { x: 0, y: 0, z: -1 },
+  layer: 2,
+};
+const out: f32[] = [0, 0];
+const at: Vec3[] = [
+  { x: 1, y: 2, z: 1 },
+  { x: 0, y: 0, z: -9 },
+];
+shade(out, 1.5, camera, true, at, { from: 10, $to: 20, shift: -3 }, { x: 0, y: 1, z: 0.25 }, 7);
+console.log(out);
+for (let i: u32 = 0; i < 2; i++) {
+  follow(at, { at: { x: 5, y: 6, z: 7 } }, i, { from: 1, $to: 2, shift: 3 });
+}
+console.log(at, lit(camera, { x: 0, y: 0, z: 1 }));
+showBlock(gpuCode(shade));
+showBlock(gpuCode(follow));
+showBlock(gpuCode(lit), "gpu_pixel");

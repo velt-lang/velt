@@ -32,27 +32,64 @@ impl FnLower<'_, '_> {
         shared: bool,
         drops: bool,
     ) {
-        let flag = match is_field_absent(value) {
-            true => self.presence_place(place, &p),
-            false => None,
-        };
-        // A class's declared field: its rank goes (class_order.rs).
-        let class = match (is_field_absent(value), &place.kind) {
-            (true, hir::ExprKind::Field { base, index, .. }) => {
-                let bt = self.sub(base.ty);
-                self.cx.is_class(bt).then_some((bt, *index, p.clone()))
-            }
-            _ => None,
-        };
+        let absent = is_field_absent(value).then(|| p.clone());
         self.store_assigned(place, p, v, ty, shared, drops);
-        if let Some(fp) = flag {
+        if let Some(p) = absent {
+            self.field_deleted(place, &p);
+        }
+    }
+
+    /// After the store of `Intrinsic::FieldAbsent` into the HIR `place` (at VIR place `p`): the
+    /// field is no key of its object any more.
+    pub(super) fn field_deleted(&mut self, place: &hir::Expr, p: &Place) {
+        if let Some(fp) = self.presence_place(place, p) {
             self.assign(
                 fp,
                 Rvalue::Use(Operand::Const(Const::Bool(false), Ty::Bool)),
             );
         }
-        if let Some((bt, index, fp)) = class {
-            self.class_order_deleted(&fp, bt, index);
+        // A class's declared field: its rank goes (class_order.rs).
+        if let hir::ExprKind::Field { base, index, .. } = &place.kind {
+            let bt = self.sub(base.ty);
+            if self.cx.is_class(bt) {
+                self.class_order_deleted(p, bt, *index);
+            }
+        }
+    }
+
+    /// Whether field `f` is present where a proxy tells: of a spread's source as it was read, and
+    /// of an object that may be a proxy by its `has` trap. `None`: by its flag.
+    pub(super) fn proxy_has_field(&mut self, f: &hir::Expr) -> Option<Operand> {
+        let hir::ExprKind::Field { base, index, .. } = &f.kind else {
+            return None;
+        };
+        let bt = self.sub(base.ty);
+        if let Some(gives) = self.source_gives(base, *index) {
+            return Some(gives);
+        }
+        let proxy = self.cx.proxiable(bt) && !self.is_spread_source(base);
+        proxy.then(|| self.proxy_field_present(base, bt, *index))
+    }
+
+    /// The flag a store to the HIR `place` (at VIR place `p`) sets (`Cx::written_slot`).
+    pub(super) fn written_place(&mut self, place: &hir::Expr, p: &Place) -> Option<Place> {
+        let hir::ExprKind::Field { base, index, .. } = &place.kind else {
+            return None;
+        };
+        let bt = self.sub(base.ty);
+        let slot = self.cx.written_slot(bt, *index)?;
+        let mut fp = p.clone();
+        match fp.proj.last_mut() {
+            Some(Proj::Field(f)) => *f = slot,
+            _ => super::ice("a flag of a field place without a field projection"),
+        }
+        Some(fp)
+    }
+
+    /// Sets the flag of the HIR `place` after a store at `p`, if it has one.
+    pub(super) fn mark_written(&mut self, place: &hir::Expr, p: &Place) {
+        if let Some(fp) = self.written_place(place, p) {
+            self.assign(fp, Rvalue::Use(FnLower::ctrue()));
         }
     }
 

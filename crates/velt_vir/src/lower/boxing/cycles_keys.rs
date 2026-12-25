@@ -21,6 +21,7 @@
 //! its interface) has no key; every function value may lead to those.
 
 use velt_sema::hir::{DefId, TyId, TyKind};
+use velt_sema::Walked;
 
 use crate::lower::{Cx, FnLower};
 
@@ -65,12 +66,13 @@ impl Cx<'_> {
                 throws,
                 rest,
             } => {
-                let params = params.iter().map(|&p| self.key_ty(p, 0)).collect();
+                let walked = &mut Walked::default();
+                let params = params.iter().map(|&p| self.key_ty(p, walked)).collect();
                 let ret = match self.kind(ret) {
                     TyKind::Never => self.intern(TyKind::Unit),
-                    _ => self.key_ty(ret, 0),
+                    _ => self.key_ty(ret, walked),
                 };
-                let throws = self.key_ty(throws, 0);
+                let throws = self.key_ty(throws, walked);
                 Some(CycleKey::Fixed(params, ret, throws, rest))
             }
             TyKind::Dyn(d, _) if self.is_generic_fn_value(t) => Some(CycleKey::Generic(d)),
@@ -80,11 +82,11 @@ impl Cx<'_> {
 
     /// `t` with every error-set site (`TyKind::Op`) replaced by one marker, `TyKind::Error`
     /// (no value of a lowered program has that type), wherever it appears.
-    fn key_ty(&mut self, t: TyId, depth: u32) -> TyId {
-        if depth > 16 {
-            return t;
+    fn key_ty(&mut self, t: TyId, walked: &mut Walked<TyId>) -> TyId {
+        if let Some(k) = walked.known(t) {
+            return k;
         }
-        let w = |cx: &mut Self, x: TyId| cx.key_ty(x, depth + 1);
+        let mut w = |cx: &mut Self, x: TyId| cx.key_ty(x, walked);
         let k = match self.kind(t) {
             TyKind::Op(..) => TyKind::Error,
             TyKind::FnPtr {
@@ -109,7 +111,9 @@ impl Cx<'_> {
             TyKind::Shared(e) => TyKind::Shared(w(self, e)),
             _ => return t,
         };
-        self.intern(k)
+        let k = self.intern(k);
+        walked.done(t, k);
+        k
     }
 
     /// Record that a table of interface `iface` was built for the concrete type `t`.

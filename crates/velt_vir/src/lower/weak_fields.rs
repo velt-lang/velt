@@ -63,10 +63,13 @@ impl Cx<'_> {
         let TyKind::Adt(d, _) = self.kind(ty) else {
             return tys;
         };
+        // The keys the object keeps that its type lacks (extra_keys.rs).
+        let extras = self.extras_part(ty);
         let fields = &self.adt_def(d).fields;
         (tys.into_iter().zip(fields))
             .filter(|(_, f)| !f.weak)
             .map(|(t, _)| t)
+            .chain(extras)
             .collect()
     }
 
@@ -75,13 +78,17 @@ impl Cx<'_> {
     /// while its count stays above 0 (rc.rs `release_weak`); any other weak-capable type's goes
     /// to `weakRelease` at once, which is right for every object.
     pub(super) fn slot_target(&self, t: TyId) -> bool {
+        crate::lower::record::answer("slot_target", t, || self.find_slot_target(t))
+    }
+
+    fn find_slot_target(&self, t: TyId) -> bool {
         let TyKind::Adt(d, _) = self.raw_kind(t) else {
             return false;
         };
         let d = *d;
         let targets = self.weak_targets.get_or_init(|| {
             let mut out = FxHashSet::default();
-            for def in &self.hir.defs {
+            for def in self.hir.all_defs() {
                 let hir::Def::Adt(a) = def else { continue };
                 for f in a.fields.iter().filter(|f| f.weak) {
                     if let TyKind::Option(t, _) = self.raw_kind(f.ty) {
@@ -106,7 +113,7 @@ impl Cx<'_> {
         };
         self.note_identity(t);
         self.note_share(t);
-        self.note_weak_seed(t);
+        self.note_weak_target(t);
         if self.proxiable(t) {
             let pty = self.proxy_class_ty();
             self.note_weak_seed(pty);
@@ -114,7 +121,7 @@ impl Cx<'_> {
         if self.counted(t) && self.ty(t) == Ty::Ptr {
             return Some(t);
         }
-        self.facts.unmet = true;
+        self.facts.unmet.set();
         None
     }
 }
@@ -146,19 +153,22 @@ impl FnLower<'_, '_> {
     }
 
     /// `let l = init` of the `weak` local `l`: its slot 0, then `init`'s slot (`weak_store`). A
-    /// variable a closure shares holds the slot in its cell (cells.rs, weak_captures.rs).
-    pub(super) fn weak_let(&mut self, local: hir::LocalId, init: Option<&hir::Expr>) {
+    /// variable a closure shares holds the slot in its cell (cells.rs, weak_captures.rs). Whether the
+    /// scope owns it already (`let_cell`).
+    pub(super) fn weak_let(&mut self, local: hir::LocalId, init: Option<&hir::Expr>) -> bool {
         let (Some(read), Some(l)) = (
             self.info[local.0 as usize].weak,
             self.info[local.0 as usize].vir,
         ) else {
-            return;
+            return false;
         };
-        match self.info[local.0 as usize].cell {
-            true if !self.dead() => self.new_cell(local),
-            true => {}
-            false => self.assign(Place::local(l), Rvalue::Use(cint(0, Ty::Ptr))),
-        }
+        let owned = match self.info[local.0 as usize].cell {
+            true => self.let_cell(local, init),
+            false => {
+                self.assign(Place::local(l), Rvalue::Use(cint(0, Ty::Ptr)));
+                false
+            }
+        };
         if let Some(e) = init {
             self.push_scope(super::ScopeKind::Temps);
             let v = self.consume(e);
@@ -168,6 +178,7 @@ impl FnLower<'_, '_> {
             }
             self.pop_scope();
         }
+        owned
     }
 
     /// `x = value` of the `weak` local or module `let` `x` (`None` for another target):

@@ -65,8 +65,9 @@ impl Cx<'_> {
                         {
                             if *weak_fix && self.held_back(&g, &members, &edges, *a, *t) {
                                 let hir = self.hir;
-                                let uses = uses
-                                    .get_or_insert_with(|| velt_sema::back_links::field_uses(hir));
+                                let uses = uses.get_or_insert_with(|| {
+                                    velt_sema::back_links::field_uses(hir.program())
+                                });
                                 let u = uses.get(&key).cloned().unwrap_or_default();
                                 *no_fix = match (u.narrowed, u.destructured) {
                                     _ if !u.back_link() => None,
@@ -106,7 +107,7 @@ impl Cx<'_> {
     /// (`hir::Program::weak_crossed`)? A subclass's value that crosses records the class that
     /// declares the field too: the crossing check reaches it through the cycle's own fields.
     fn crossed(&self, d: DefId) -> bool {
-        self.hir.weak_crossed.contains(&d)
+        self.hir.weak_crossed().contains(&d)
     }
 
     /// Is a field of class `a` of type `target` (`B | null`) a back reference: does `B` hold `a`
@@ -248,7 +249,7 @@ impl Cx<'_> {
     /// the closures between), and the variable there.
     fn declaring(&self, sites: &Sites, mut f: DefId, mut l: LocalId) -> (DefId, LocalId) {
         // Each step goes to an enclosing function: as deep as closures nest.
-        for _ in 0..self.hir.defs.len() {
+        for _ in 0..self.hir.all_defs().len() {
             let Some(site) = sites.closures.get(&f) else {
                 break;
             };
@@ -274,7 +275,7 @@ impl Cx<'_> {
         let mut chain = vec![def];
         while let Some(&last) = chain.last() {
             match sites.closures.get(&last) {
-                Some(s) if s.parent != p && chain.len() <= self.hir.defs.len() => {
+                Some(s) if s.parent != p && chain.len() <= self.hir.all_defs().len() => {
                     chain.push(s.parent)
                 }
                 _ => break,
@@ -300,7 +301,8 @@ impl Cx<'_> {
         function: bool,
     ) -> bool {
         let hir = self.hir;
-        let sites = sites.get_or_insert_with(|| velt_sema::closure_sites::closure_sites(hir));
+        let sites =
+            sites.get_or_insert_with(|| velt_sema::closure_sites::closure_sites(hir.program()));
         let Some((p, var, chain)) = self.declared(sites, def, cap) else {
             return false;
         };

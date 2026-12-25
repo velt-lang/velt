@@ -1,0 +1,25 @@
+writeFileSync: [0 255 128 10 13 65]
+appendFileSync: [0 255 128 10 13 65 1 2]
+appendFileSync makes: [7 0 8]
+writeFile: [200 201]
+appendFile: [200 201 202]
+appendFile makes: [9]
+text after bytes: [200 201 202 195 169 33]
+nothing appended: [200 201 202 195 169 33]
+writeFileSync of nothing: []
+writeFile of nothing: []
+big writeFileSync 3000017 true
+big writeFile 3000017 true
+big appendFile 6000034
+Uint8Array: [10 11 12 13 14 15 16 17]
+a part and a DataView: [12 13 14 16 17]
+a part and a Uint16Array: [15 16 17 12 13 14 15]
+an empty part: []
+changed after the call: [1 2 3]
+into missing: ENOENT ENOENT: no such file or directory, open 'velt_fs_write_bytes_tmp/no/such.bin'
+append into missing: ENOENT ENOENT: no such file or directory, open 'velt_fs_write_bytes_tmp/no/such.bin'
+a 0 in the path: ERR_INVALID_ARG_VALUE The argument 'path' must be a string, Uint8Array, or URL without null bytes. Received 'a/x00b'
+to a directory EISDIR true
+append to a directory EISDIR true
+async into missing ENOENT ENOENT: no such file or directory, open 'velt_fs_write_bytes_tmp/no/such.bin'
+async append to a directory EISDIR

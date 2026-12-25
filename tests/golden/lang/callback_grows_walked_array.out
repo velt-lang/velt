@@ -1,0 +1,9 @@
+forEach the first text, long enoughthe second text, long enoughthe third text, long enough 30
+map first text, long enough,second text, long enough,third text, long enough 30
+filter the first text, long enough,the second text, long enough,the third text, long enough 30
+find the second text, long enough 21
+findIndex 2 30
+some the first text, long enoughthe second text, long enoughthe third text, long enough 30
+every the first text, long enoughthe second text, long enoughthe third text, long enough 30
+reduce the first text, long enoughthe second text, long enoughthe third text, long enough 30
+forEachPop the first text, long enoughthe second text, long enough 1

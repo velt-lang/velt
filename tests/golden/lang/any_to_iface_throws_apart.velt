@@ -1,0 +1,49 @@
+// A literal held as `any` may be two interfaces with the same members. What a class that
+// implements the one throws is not thrown by calls through the other.
+class Big extends Error {}
+
+interface A {
+  readonly v: number;
+  k(x: number): number;
+}
+
+interface B {
+  readonly v: number;
+  k(x: number): number;
+}
+
+class Checked implements A {
+  readonly v: number = 1;
+  k(x: number): number {
+    if (x > 100) {
+      throw new Big("big");
+    }
+    return x;
+  }
+}
+
+function make(n: number): any {
+  return {
+    get v() {
+      return n;
+    },
+    k(x: any): any {
+      return x + n;
+    },
+  };
+}
+
+const a: A = new Checked();
+const b = make(2) as B;
+const c = make(3) as A;
+
+function once(f: (x: number) => number throws never): number {
+  return f(1);
+}
+
+console.log(a.k(1), b.k(2), c.k(3), once((x) => b.k(x) + b.v));
+try {
+  console.log(a.k(101));
+} catch (e) {
+  console.log((e as Error).message);
+}

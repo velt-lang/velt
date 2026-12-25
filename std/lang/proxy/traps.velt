@@ -283,6 +283,27 @@ function proxyApplyOther(f: any, list: any): any {
   return out;
 }
 
+/**
+ * The object whose type names members by symbols that the proxy `o` lists as its own: the innermost
+ * target, where no `ownKeys` trap answers for it. `undefined` for another, and for what is no proxy.
+ */
+export function proxySymbolHolder(o: any): any {
+  if (!(o instanceof Proxy)) {
+    return undefined;
+  }
+  if (o.handlerOf().ownKeys != null) {
+    return undefined;
+  }
+  let target = o[PROXY_TARGET]();
+  while (target instanceof Proxy) {
+    if (target.handlerOf().ownKeys != null) {
+      return undefined;
+    }
+    target = target[PROXY_TARGET]();
+  }
+  return target;
+}
+
 /** The innermost target of the proxy `list`, for the typed array test; `undefined` for another. */
 export function proxyInnermost(list: any): any {
   if (!(list instanceof Proxy)) {
@@ -316,6 +337,13 @@ export function proxyText(v: any, hint: string, at: string): string {
  * `TypeError`s reach the program's `catch`.
  */
 export function proxyPrimitive(v: any, hint: string, at: string): any {
+  if (stdUsed("proxy")) {
+    return proxyOrPlain(v, hint, at);
+  }
+  return anyPrimitive(v, hint, at);
+}
+
+function proxyOrPlain(v: any, hint: string, at: string): any {
   // `Reflect.get` makes the inherited `toString` and `valueOf` only where this can run.
   noteStdUse("proxyPrimitive");
   if (!(v instanceof Proxy)) {

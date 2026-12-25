@@ -55,7 +55,7 @@ set `CARGO_PROFILE_DEV_DEBUG=full` when you want to inspect local variables in a
 | `cargo test --workspace --test golden` | the end-to-end tests: every `tests/golden/**/*.velt` with an expected `.out`, built and run in debug and release mode, the release builds of one golden in 4 through LLVM and of the others through Cranelift (`VELT_GOLDEN_LLVM=all`: every one through LLVM, as the Linux merge queue does; filter with `VELT_GOLDEN=m1/strings`) |
 | `cargo test -p veltc --test std_tests` | the standard library's tests: `velt test <dir>` of the directories of test files of `tests/std/<module>/` (black-box) and of `std/` (its white-box `*.test.velt` files), in debug mode with a leak check and in release mode, split into eight shards (filter with `VELT_STD_TESTS=http`, `VELT_STD_TESTS=std` for the white-box ones) |
 | `cargo test -p veltc --test docs` | the documentation tests: every `ts` code block in `README.md` and the http-server package's `README.md` and `docs/` must compile (filter with `VELT_DOCS=<file:line>`); the user docs are on the website, which checks its own examples |
-| `cargo test -p veltc --test packages` | `velt test` in each of the repository's packages (`packages/<name>/`, the database drivers), one test per package, in debug mode with a leak check (packages/sqlite on Linux only; elsewhere with `-- --include-ignored`); with `-- --ignored` in release mode, as the nightly run does; the database tests need `VELT_TEST_PG_URL`, `VELT_TEST_REDIS_URL` (and `VELT_TEST_REDISS_URL` + `_CA`), which `scripts/linux-check.sh --services` sets (filter with `VELT_PACKAGES=sqlite`) |
+| `cargo test -p veltc --test packages` | `velt test` in each of the repository's packages (`packages/<name>/`), one test per package, in debug mode with a leak check; with `-- --ignored` in release mode, as the nightly run does (filter with `VELT_PACKAGES=web`). The database packages are in [velt-lang/db](https://github.com/velt-lang/db), whose `scripts/check.sh` the nightly runs with `main`'s compiler |
 | `cargo test -p veltc --test example_apps` | `velt test --locked` for every example application with tests (`examples/apps/<app>/tests/`), each in a copy of the app (filter with `VELT_EXAMPLE_APPS=chat,seek`) |
 | `cargo test -p veltc --test standards` | the coding standards below (file sizes) |
 | `cargo clippy -p <crate> --all-targets -- -D warnings` | lints |
@@ -76,6 +76,10 @@ directory fail the run too). The debug runs use the runtime's checking allocator
 pointer, a write, a double free) or overflow aborts with `velt debug-alloc: …`, and a captured
 variable's cell used by two tasks (a closure assigning it reached another task or HTTP request
 without a copy) aborts with `velt debug-cells: …` (rt_abi.md "Counted objects").
+
+The tests that run WebAssembly need its Rust targets, LLVM's `opt`/`llc`, wasmtime and node.
+Without one of them they fail; `VELT_MISSING_TOOLS=skip`, which `cargo xtask check` sets, skips
+them with a line `ignored, NOT RUN: <what is missing>`.
 
 velt_syntax's robustness test (`prefixes_never_panic_*`) cuts the goldens and parses what comes
 before and after each cut, which must never panic. It cuts the kitchen sink and the goldens in
@@ -107,7 +111,8 @@ The quality gate is `cargo xtask check` (crates/xtask), with two ways to run it:
   one changes, and `npm ci` plus `npm test` (tsc and the unit tests) of the VS Code extension when
   `editors/vscode/` changes (skipped without npm, except in CI). A Rust file where only comments
   changed runs the tests and doctests of its crate (and of the crates compiling its sources),
-  clippy, `veltc`'s unit tests and the file-size test (`standards`), nothing else. The WebAssembly
+  clippy and `veltc`'s unit tests. Whatever is tested, `xtask`'s tests and the file-size test
+  (`standards`) run too: they compare files anywhere in the repository with lists. The WebAssembly
   goldens (`wasm_goldens`, about half of the test time) run only for changes to WebAssembly code
   (a path containing `wasm`, or LLVM's target setup) and for changed goldens; the nightly run
   checks them all on Linux, Windows and macOS. Changes to the build, the toolchain, CI or the
@@ -125,8 +130,7 @@ The quality gate is `cargo xtask check` (crates/xtask), with two ways to run it:
   not in the lint-and-test job (`VELT_WASM_GOLDENS=skip`). On Windows, `-Linux` also builds and tests the committed `HEAD` in
   WSL (`scripts/test-linux.sh`, in a clone at `~/velt-linux`; run the script with `--dir
   /mnt/d/...` to keep it on the bigger disk, see below);
-  `scripts/linux-check.sh` runs the gate in Docker from macOS or Linux (`--services` starts
-  PostgreSQL and Redis so the database tests run).
+  `scripts/linux-check.sh` runs the gate in Docker from macOS or Linux.
 
 **Tests that order events by timing** pass on an idle machine and fail on a loaded one, often only
 on Windows or macOS, and then in the merge queue, where they drop other people's pull requests.
@@ -145,7 +149,7 @@ Two checks catch them before that:
   generator host the run's own 300 s limit (`VELT_GENERATOR_TIMEOUT`, unless set): a test whose
   heavy work has a fixed wall-clock limit (a hang guard, as in `units_goldens.rs`) may allow more
   time under it, never a test that orders events by timing. Pull requests run it 50 times per file in the
-  `test` job on Linux, from that job's build, and the changed Rust integration test files
+  `test` job on Linux (`steps` when the tests run in shards), from that job's build, and the changed Rust integration test files
   (`crates/<crate>/tests/<name>.rs`, not the sweeps of a whole corpus: `CORPUS` in
   `crates/xtask/src/repeat_rust.rs`) 20 times in a Windows job (`--rust-only`) that starts only
   for them. Run it yourself before pushing a new test that waits on a
@@ -233,7 +237,9 @@ Enforced by review, clippy and `cargo test -p veltc --test standards`:
 
 - **File size**: source files aim for fewer than 400 lines; the hard limit is 800 lines (1000 for
   test files). Past that, split by concern into a module directory (`expr/mod.rs`, `expr/call.rs`,
-  `expr/ops.rs`, …).
+  `expr/ops.rs`, …). Every pull request keeps the files it changes under the limit; only the check
+  of the whole tree allows 50 lines more, so that pull requests that pass it together don't stop a
+  train, and the next one that changes such a file splits it.
 - **One concern per module.** Name modules after what they do (`lexer`, `resolve`, `drops`,
   `abi`), never `utils`, `misc` or `helpers`. `mod.rs` and `lib.rs` hold the public surface and
   the wiring, not the bulk of the logic.
@@ -424,15 +430,24 @@ Reference the issue it resolves (`Closes #123`), and go through the self-check b
 opening it.
 
 - **CI**: every approved pull request runs the checks its changes need (as `scripts/check.sh` selects
-  them) on Linux, as three parallel jobs: lint, test and golden; a change to OS-specific code
+  them) on Linux, as three parallel jobs: lint, test and golden (the tests and the goldens in shards when
+  the change selects most of them); a change to OS-specific code
   (below) is also linted (fmt, clippy) on Windows, and on macOS when the queue checks it there,
   so `cfg(windows)`-only findings show before the queue. The test files the change adds or edits
   run many times at once under load (`cargo xtask repeat`), Rust integration test files
   (`crates/<crate>/tests/<name>.rs`) on Windows too. The label `ci:full` makes them check everything (add it before
-  pushing, or close and reopen the pull request). A change to velt_sema's `throws/`, the
+  pushing, or close and reopen the pull request). The goldens the change adds or edits are also
+  checked by units (`VELT_UNITS=2`, the checker as the nightly's `golden-units` runs it for every
+  golden): `VELT_UNITS=2 VELT_GOLDEN=<name> cargo test --workspace --test golden` runs one here.
+  A change to velt_sema's `throws/`, the
   site_vars test or its programs also compares every program with and without error-set
   variables (`pr-site-vars`, 4 shards, about 16 minutes), not the one in 8 the other runs
-  compare. When a pull
+  compare. A change to velt_syntax, velt_sema, velt_vir,
+  velt_opt, velt_codegen_cl or std also runs the build-speed yardstick against its base (`pr-yardstick`:
+  `velt check` and a debug build at 10k lines; `ci:yardstick-100k` adds 100k): a stage more
+  than 3% slower per line fails, more than 0.5% is a warning in the job's summary for the
+  review, and the nightly's budgets apply as they do there (one main is over already only
+  warns: the nightly reports it). When a pull
   request is approved, the maintainer who approves it adds the label `ci:approved`, which starts
   those checks (a push starts none; run `scripts/check.sh` locally),
   and adds it to the **merge queue** in the same step (`gh pr merge <n> --auto`): the queue runs the whole gate against the pull
@@ -450,8 +465,8 @@ opening it.
   (`crates/xtask/src/os_subset.rs`). A merge train runs everything on Linux and the same choice
   on Windows and macOS.
   A scheduled run checks the whole gate on Windows and macOS once a day and opens an issue when
-  it fails, and a tag checks it again before a release. A nightly run adds PostgreSQL and Redis
-  so the database tests run too.
+  it fails, and a tag checks it again before a release. A nightly run adds the checks
+  of the database packages (velt-lang/db), with PostgreSQL and Redis.
 - Pull requests are **squash-merged**: the pull request **title and description become the commit
   message** on `main` (`sema: infer throws through closures in recursive functions`). Keep the
   description to what changed, why, and how it was tested: no tool-generated footers, session

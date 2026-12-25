@@ -238,7 +238,7 @@ export function handOverAll(g: usize, k: usize, helper: usize, moving: usize): v
 }
 
 /**
- * The tasks that may move of the older half (rounded up) of the stack at `head` (what a lazy
+ * The older half (rounded up) of the tasks that may move on the stack at `head` (what a lazy
  * worker 0's poll spawned), oldest first. The others go back on the stack in their order, under
  * what the poll pushed meanwhile: a pinned spawn keeps its place ahead of the spawns after it, and
  * the worker joins them to its queue in the order they were spawned (#4492). Sent back through
@@ -246,18 +246,12 @@ export function handOverAll(g: usize, k: usize, helper: usize, moving: usize): v
  */
 export function halfOfStack(head: usize): usize {
   const all = q.reverse(m.takeStack(head));
-  let n: usize = 0;
-  let k = all;
-  while (k !== 0) {
-    n++;
-    k = m.ld(k + t.T_NEXT);
-  }
-  let want = (n + 1) / 2;
+  let want = tq.halfMovable(all);
   // `taken` oldest first; `back` newest first, as the stack holds tasks.
   let taken: usize = 0;
   let takenLast: usize = 0;
   let back: usize = 0;
-  k = all;
+  let k = all;
   while (k !== 0) {
     const next = m.ld(k + t.T_NEXT);
     if (want > 0 && t.movable(k)) {
@@ -268,12 +262,10 @@ export function halfOfStack(head: usize): usize {
         m.st(takenLast + t.T_NEXT, k);
       }
       takenLast = k;
+      want--;
     } else {
       m.st(k + t.T_NEXT, back);
       back = k;
-    }
-    if (want > 0) {
-      want--;
     }
     k = next;
   }

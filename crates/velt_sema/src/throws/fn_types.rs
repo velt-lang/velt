@@ -17,6 +17,7 @@
 mod call_sites;
 mod codec;
 mod portable;
+mod rename;
 mod rounds;
 mod site_match;
 #[cfg(test)]
@@ -46,6 +47,10 @@ pub(crate) struct FnTypeSeeds {
     /// declaration span: a call through the slot counts them from the start
     /// ([`Ctx::slot_hint`]).
     pub(super) slots: FxHashMap<(DefId, u32), (Span, Vec<Portable>)>,
+    /// The same for the interfaces made of intersections' object parts while bodies are checked
+    /// (`P & { extra: string }`, `crate::intersection_members`), which each check makes anew: by
+    /// the part as written.
+    pub(super) part_slots: FxHashMap<(String, u32), Vec<Portable>>,
     /// The sites closures were created for, by the closures' spans, found through the
     /// variable of the function type each was checked against: a check without variables
     /// knows them only from here. Closures made at one span (a signature's adapters) each pick
@@ -78,6 +83,18 @@ pub(crate) struct FnTypeSeeds {
     /// The program is checked as one that converts no throwing function to `any`, whatever it
     /// converts (`Ctx::without_any_calls`).
     pub(super) any_calls_off: bool,
+    /// The functions (by declaration span) and `try` bodies whose calls through `any` throw
+    /// nothing (`throws::any_call_fns`).
+    pub(crate) any_calls_off_in: FxHashSet<Span>,
+    /// The functions (by declaration span) that throw nothing in a check with `any_calls_off`
+    /// and are only called by name: a call of one in `any_calls_off_in` throws nothing.
+    pub(crate) any_calls_only: FxHashSet<Span>,
+    /// In a check with `any_calls_off`: where the check before it reported errors, and the
+    /// functions it refused (`FnSites::proxy_refused`), from which the next one's
+    /// `any_calls_off_in` is found when this one reports no error.
+    pub(super) any_calls_from: Option<(Vec<Span>, FxHashSet<Span>)>,
+    /// How many checks had an `any_calls_off_in`.
+    pub(super) any_calls_tried: u32,
     /// A typed proxy's field reads throw nothing, their trap's error ending the process as
     /// uncaught (`Ctx::without_proxy_fields`).
     pub(crate) proxy_fields_off: bool,
@@ -87,16 +104,32 @@ pub(crate) struct FnTypeSeeds {
     /// A check that found the flag while bodies were checked, and the program converting no
     /// throwing function after all: this one finds it after inference only (`Ctx::any_calls_now`).
     pub(super) no_early: bool,
+    /// Sites took `any`'s errors by their type alone (`Ctx::seed_loose_promises`).
+    pub(super) any_loose: bool,
+    /// No site does: a check in which some did has errors (`Ctx::without_any_calls`).
+    pub(super) any_loose_off: bool,
     /// A value the program converts to `any` may hold a generator (`Ctx::any_generators`): an
     /// array pattern on an `any` takes a generator's values one at a time through std's
     /// `AnyTake` (`body/any_take.rs`). Without it, one known only after inference, the pattern
     /// reads by index, as it reads an array, and a program found to hold one is checked again.
     pub(crate) any_generators: bool,
+    /// So may one hold a promise that rejects (`Ctx::note_held_promises`): the promises in the
+    /// types an `any` is converted to take `any`'s errors.
+    pub(super) any_rejects: bool,
+    /// The program converts an object to a record of values that are no `any`, or may
+    /// (`Ctx::note_record_views`): a write of such a record may be refused.
+    pub(crate) record_views: bool,
+    /// Where a promise is taken out of a value of a type parameter's type that an instance can
+    /// hold one in (`throws::held_params`): it rejects with an `any`.
+    pub(crate) held_in: FxHashSet<Span>,
     /// The late `const`s (by name span) whose reads before the assignment stop the program, as
     /// an uncaught error does, instead of throwing (`throws::tdz_stops`).
     pub(crate) tdz_stops: FxHashSet<Span>,
     /// Where the sets' members were stored from, for diagnostics (`throws::store_origins`).
     pub(super) origins: super::store_origins::StoreOrigins,
+    /// By units, where the program's definitions started in the check these sets name them
+    /// from (`fn_types::rename`).
+    program_from: Option<u32>,
 }
 
 /// Where a check stands on `FnTypeSeeds::any_calls_throw` before inference ends, when its
@@ -132,10 +165,16 @@ pub(crate) struct FnSites {
     /// Every site resolved, with its type (in its own generic context).
     pub(super) sites: Vec<(Span, TyId)>,
     seen: FxHashSet<(Span, TyId)>,
+    /// The types of `sites`, and those of them written with type parameters.
+    site_types: FxHashSet<TyId>,
+    generic_sites: Vec<TyId>,
     /// The sites resolved while a written union's member is (`Ctx::join_site_twins`).
     pub(super) resolving: Option<Vec<Span>>,
+    /// The sites each place resolved through where an object type is written
+    /// (`Ctx::join_object_sites`).
+    pub(super) object_places: FxHashMap<TyId, Vec<Vec<Span>>>,
     /// `sites` by file, as indices into it.
-    pub(super) by_file: FxHashMap<velt_common::FileId, Vec<usize>>,
+    pub(crate) by_file: FxHashMap<velt_common::FileId, Vec<usize>>,
     /// `seeds` with what this check found added.
     pub(super) found: FnTypeSeeds,
     /// What a check without variables would have added to `found` for the stores the
@@ -146,8 +185,23 @@ pub(crate) struct FnSites {
     pub(super) var_values: FxHashSet<TyId>,
     /// A user module calls through `any` (`throws::any_calls`).
     pub(crate) any_calls: bool,
+    /// A user module converts an `any` to a promise type (`Ctx::seed_any_promise`).
+    pub(crate) any_promises: bool,
+    /// The promise types an `any` was converted to where no site is known, with the closure
+    /// whose `return` it was, if one (`Ctx::seed_loose_promises`).
+    pub(super) any_loose: Vec<(Option<Span>, TyId)>,
+    /// The closures whose rejections reached the site they were stored into
+    /// (`Ctx::bind_stored_fn`).
+    pub(super) any_bound: FxHashSet<Span>,
     /// A user body counted a typed proxy's field read as throwing (`FnCx::proxy_field_src`).
     pub(crate) proxy_fields: bool,
+    /// A user body counted a write its object may refuse as throwing (`FnCx::view_refusal_src`).
+    pub(crate) view_refusals: bool,
+    /// One wasn't counted, as the program was not known to make a view of an object
+    /// (`FnTypeSeeds::record_views`).
+    pub(crate) uncounted_views: bool,
+    /// The places of `FnTypeSeeds::held_in` this check doesn't know of: they reject with nothing.
+    pub(crate) held_params: FxHashSet<Span>,
     /// The functions (by declaration span) refused as values where a function type allows no
     /// throw (`FnCx::proxy_fn_refused`).
     pub(crate) proxy_refused: FxHashSet<Span>,
@@ -176,6 +230,12 @@ pub(crate) struct FnSites {
     /// An array pattern on an `any` read by index, this check not knowing of a generator held
     /// as `any` (`FnTypeSeeds::any_generators`).
     pub(crate) any_patterns: bool,
+    /// The promises in the types an `any` was converted to, this check not knowing of one held as
+    /// `any` that rejects (`FnTypeSeeds::any_rejects`): the sites known for it, else the closure
+    /// that returned it, and its type.
+    pub(super) held_promises: Vec<(Vec<Span>, Option<Span>, TyId)>,
+    /// The value types of those promises, once it knows of one (`hir::Program::any_rejecting`).
+    pub(crate) rejecting: Vec<TyId>,
     /// Structural matches of a converted value's errors (its type, the sites, the errors),
     /// added at the end of the check unless the value reached a site through its variable
     /// ([`Ctx::flush_structural`]).
@@ -222,6 +282,11 @@ pub(crate) struct FnSites {
     /// Pages` with `type Pages = Record<string, Promise<string>>`): that use's sites are in the
     /// body (`Ctx::site_in`).
     pub alias_written: crate::units::codec::lazy_map::LazyMap<Span, Span>,
+    /// Where the fields of an object type are written, by the type's span: each field's name and
+    /// type (`Ctx::note_object_written`).
+    pub(super) object_written: FxHashMap<Span, Vec<(String, Span)>>,
+    /// Where the object type of a type holding one is written (`{ … }[]`, `Opts<T> | null`).
+    pub(super) object_inside: FxHashMap<Span, Span>,
     /// Async closures checked for a function type with a promise member in its result: the
     /// argument's span and the closure's (`promise_sites`).
     pub async_args: Vec<(Span, Span)>,
@@ -234,11 +299,32 @@ pub(crate) struct FnSites {
     /// The site each closure was created for by the variable of the function type it was
     /// checked against: exact where spans are shared (a signature's adapters, #3033).
     pub(super) closure_defs: FxHashMap<DefId, Span>,
+    /// The closures behind each of `found.closure_targets`, by the closures' span and the site:
+    /// a target whose closures were all made by checks that are undone goes with them.
+    pub(super) target_defs: FxHashMap<(Span, Span), FxHashSet<DefId>>,
+    /// The closures that also stand for those made at other spans (`Ctx::note_shared_closure`).
+    pub(super) shared_closures: FxHashMap<Span, Vec<Span>>,
     /// The closures that end in a rest parameter (`(...args) => …`): their function types do.
     pub rest_closures: FxHashSet<DefId>,
     /// Where the values of each site are stored (an argument read from a parameter), so what
     /// is stored into a site is stored into those too.
     pub(super) flows: FxHashMap<Span, Vec<Span>>,
+    /// The values stored into sites whose errors are known to come from somewhere.
+    pub(crate) value_stores: Vec<super::value_origins::ValueStore>,
+    /// Where the types that closures' parameters have from their context are written, by the span
+    /// of the parameter's name (`value_origins`).
+    pub(super) context_params: FxHashMap<Span, Span>,
+    /// Where the function type of an assertion (`f as (x: number) => Promise<T>`) is written, by
+    /// the span of the value (`value_origins`).
+    pub(super) cast_sites: FxHashMap<Span, Span>,
+    /// Where the result types of the closures that write one are written (`value_origins`).
+    pub(crate) closure_rets: FxHashMap<DefId, Span>,
+    /// The promises that closures without a written result type return, by the closure's span:
+    /// where their errors come from and their type (`value_origins`).
+    pub(super) closure_returns: FxHashMap<Span, Vec<(super::Origins, TyId)>>,
+    /// What the values of each `let` without a type that is no site come with, by the span of its
+    /// name (`value_origins`): its type is its initializer's, so no check starts with these.
+    pub(super) let_sets: FxHashMap<Span, Vec<Portable>>,
     /// How many errors were added to `found`.
     pub added: usize,
     pub(super) last: bool,
@@ -327,11 +413,7 @@ impl Ctx<'_> {
         let never = self.ty.never;
         let ret_span = ret.span;
         let throws_clause = throws;
-        let err = throws.map(|t| {
-            let e = self.resolve_type(t, env);
-            self.no_void_error(e, t.span);
-            e
-        });
+        let err = throws.map(|t| self.resolve_error(t, env));
         // `Promise<T>` with a written `throws E`: the promise rejects with `E` and nothing else
         // (https://veltlang.com/docs/reference/async/ "Errors"), so `E` is what an argument's promise rejects with,
         // not one member of a union with the inferred rejections of a `Promise<T>` site.
@@ -347,7 +429,10 @@ impl Ctx<'_> {
         // A trap of std/proxy gets a variable in every check with variables, unless the previous
         // check seeded its set; the program's own sites only in a check without seeds.
         let gets_var = match self.scopes.get(env.module).is_some_and(|s| s.is_std) {
-            true => self.fn_sites.use_vars && !self.fn_sites.seeds.sites.contains_key(&span),
+            true => {
+                self.fn_sites.use_vars && !self.fn_sites.seeds.sites.contains_key(&span)
+                    || self.frozen_trap_var(span)
+            }
             false => self.fn_sites.user_vars,
         };
         // A `Promise<T>` result written without an error type has a variable of its own
@@ -560,6 +645,9 @@ impl Ctx<'_> {
         if self.fn_sites.seen.insert((span, t)) {
             let i = self.fn_sites.sites.len();
             self.fn_sites.sites.push((span, t));
+            if self.fn_sites.site_types.insert(t) && self.has_type_params(t) {
+                self.fn_sites.generic_sites.push(t);
+            }
             self.fn_sites.by_file.entry(span.file).or_default().push(i);
         }
     }
@@ -655,6 +743,18 @@ impl Ctx<'_> {
         let e = self.error_union(&members);
         self.fn_sites.indirect.insert(t, e);
         e
+    }
+
+    /// Did this check start with error `m` in the sets of `sites` (some)?
+    pub(super) fn sites_had(&self, sites: &[Span], m: TyId) -> bool {
+        let Some(m) = self.port_thrown(m) else {
+            return false;
+        };
+        let had = |s| {
+            let set = self.fn_sites.seeds.sites.get(s);
+            set.is_some_and(|v| v.contains(&m))
+        };
+        !sites.is_empty() && sites.iter().all(had)
     }
 
     /// Add `members` to the seeds of site `s`.

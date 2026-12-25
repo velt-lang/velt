@@ -1,0 +1,36 @@
+// A length, a size and an index of the standard library are numbers: `as` saturates them where
+// the integer type is too small, the same with and without a name (#5988).
+const xs: number[] = [];
+for (let i = 0; i < 300; i++) xs.push(i);
+const n = xs.length;
+console.log("u8", xs.length as u8, n as u8);
+console.log("u8, then u32", (xs.length as u8) as u32, (n as u8) as u32);
+console.log("i8, then i64", (xs.length as i8) as i64, (n as i8) as i64);
+console.log("i8, then number", (xs.length as i8) as number, (n as i8) as number);
+console.log("i64, then u8", (xs.length as i64) as u8, (n as i64) as u8);
+
+const text = "é€".repeat(20000);
+const m = text.length;
+console.log("i16", text.length as i16, m as i16);
+console.log("i16, then i32", (text.length as i16) as i32, (m as i16) as i32);
+console.log("u16", text.length as u16, m as u16);
+console.log("a character", text.charCodeAt(1) as u8, text.charCodeAt(1) as i8, text.charCodeAt(1) as u16);
+
+const seen = new Map<number, number>();
+for (const x of xs) seen.set(x, x);
+console.log("size", seen.size as u8, (seen.size as u8) as u32, new Set(xs).size as i8);
+
+const at = xs.indexOf(-1);
+console.log("no index", xs.indexOf(-1) as u8, at as u8, xs.indexOf(-1) as i8, at as i8);
+console.log("no index", xs.indexOf(-1) as u32, at as u32, xs.indexOf(-1) as i32, at as i32);
+console.log("no index", xs.indexOf(-1) as usize, at as usize, xs.indexOf(-1) as i64, at as i64);
+
+for (let i = 298; i < 300; i++) console.log("loop", i as u8, (i as u8) as u32, (i as i8) as i32);
+xs.forEach((_, i) => {
+  if (i === 299) console.log("callback", i as u8, (i as u8) as u32, (i as i8) as number);
+});
+
+const low: i32 = -70000;
+const wide: i64 = 9223372036854775807;
+console.log("made a number", (low as number) as i16, (low as number) as u16, (wide as number) as i32);
+console.log("integers wrap", low as i16, low as u16, wide as i32, 300 as u8);

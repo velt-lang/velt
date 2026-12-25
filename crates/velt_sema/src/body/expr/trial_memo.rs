@@ -5,7 +5,10 @@
 //! - a trial is answered once per expression, expected type and types of the locals it names;
 //! - inside such a trial, nothing is kept and only types are read, so an arrow already checked
 //!   there with the same inputs gives its type without its body being checked again, and so does
-//!   one tried for what it returns (`arrow_tried`) when that fits what is now expected.
+//!   one tried for what it returns (`arrow_tried`) when that fits what is now expected;
+//! - the bodies of functions a trial had checked on demand stay checked
+//!   (`Mark::rollback_keeping_bodies`), so a chain of functions that each try a value calling the
+//!   next one is checked once (#5545).
 //!
 //! The real check of an argument is not affected: it runs once, outside every trial.
 //!
@@ -15,9 +18,12 @@
 
 use velt_syntax::ast;
 
+use crate::body::cast_narrowed::tested;
 use crate::body::frame::Frame;
-use crate::body::{FnCx, LocalId, Want};
-use crate::hir::{self, Nothing, TyId, TyKind};
+use crate::body::narrow::literal_facts::Known;
+use crate::body::recheck::Mark;
+use crate::body::{Excluded, FnCx, LocalId, Want};
+use crate::hir::{self, TyId, TyKind};
 
 /// A local an expression names, as it reads at that point: what decides how the expression checks.
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -25,9 +31,11 @@ pub(crate) struct NamedLocal {
     ty: TyId,
     /// Narrowed to its payload.
     payload: bool,
-    excluded: Vec<Nothing>,
+    /// By a test, not only by assigning a cast (`FnCx::cast_narrowed`).
+    tested: bool,
+    excluded: Vec<Excluded>,
     members: Option<Vec<u32>>,
-    class: Option<TyId>,
+    class: Option<Known>,
 }
 
 impl NamedLocal {
@@ -37,6 +45,7 @@ impl NamedLocal {
         NamedLocal {
             ty,
             payload: scopes().any(|s| s.narrowed.contains(&l)),
+            tested: scopes().any(|s| s.narrowed.contains(&tested(l))),
             excluded: scopes()
                 .flat_map(|s| s.excluded.iter())
                 .filter(|(x, _)| *x == l)
@@ -48,7 +57,7 @@ impl NamedLocal {
             }),
             class: scopes().rev().find_map(|s| {
                 let known = s.classes.iter().rev().find(|(x, _)| *x == l);
-                known.map(|(_, t)| *t)
+                known.map(|(_, t)| t.clone())
             }),
         }
     }
@@ -98,7 +107,9 @@ impl FnCx<'_, '_> {
         }
         crate::check_work::add_memo_trial();
         self.memo_trials += 1;
-        let answer = self.trial_with(check);
+        self.cx.rec.keeping_tries += 1;
+        let answer = self.trial_undone_by(Mark::rollback_keeping_bodies, check);
+        self.cx.rec.keeping_tries -= 1;
         self.memo_trials -= 1;
         self.trial_answers.insert(key, answer);
         answer

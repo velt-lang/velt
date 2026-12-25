@@ -1,0 +1,84 @@
+// A type parameter that nothing in an object literal gives takes its default (or `unknown`), also
+// where a field's type is a union with a member that doesn't name it: `t: "t"` for `string | ((p: P)
+// => string)` says nothing of `P` (#5851).
+interface Opt<P = string> {
+  t: string | ((p: P) => string);
+  app: (p: P) => string;
+}
+
+function make<P = string>(o: Opt<P>): string {
+  return typeof o.t === "string" ? o.t : "f";
+}
+
+const text = "w" + String(1);
+const base = { t: "z" };
+console.log(make({ t: "t", app: () => "a" }), make({ app: () => "a", t: text }));
+console.log(make({ t: () => "x", app: () => "a" }), make({ ...base, app: () => "a" }));
+console.log(make({ t: "q", app: (p: number) => "a" + p }), make({ t: "q", app: (p) => "a" + p }));
+console.log(make({ t: (p: number) => "x" + p, app: () => "a" }));
+
+// The shape of a server's `createFetchHandler`.
+interface FetchHandlerOptions<Platform = unknown> {
+  template: string | ((platform: Platform) => string | Promise<string>);
+  app: (url: string, platform: Platform) => string;
+  onError?: (e: unknown, platform: Platform) => void;
+}
+
+function createFetchHandler<Platform = unknown>(
+  options: FetchHandlerOptions<Platform>,
+): (url: string, platform: Platform) => Promise<string> {
+  return async (url, platform) => {
+    const t =
+      typeof options.template === "string" ? options.template : await options.template(platform);
+    return t + options.app(url, platform);
+  };
+}
+
+const html = "<html>";
+console.log(await createFetchHandler({ template: html, app: () => "app" })("/a", 1));
+console.log(
+  await createFetchHandler({ template: html, app: (url) => "app" + url, onError: () => {} })(
+    "/b",
+    null,
+  ),
+);
+console.log(
+  await createFetchHandler({ template: (p: number) => "n" + p, app: () => "app" })("/c", 5),
+);
+
+// What another field gives is still taken, and a nested literal is one too.
+interface Two<A, B> {
+  x: string | ((a: A) => B);
+  y: (b: B) => A;
+}
+
+function two<A = number, B = string>(o: Two<A, B>): string {
+  return typeof o.x;
+}
+
+console.log(two({ x: "a", y: () => 1 }), two({ x: () => 5, y: () => true }));
+
+interface Outer<P> {
+  inner: Opt<P>;
+}
+
+function outer<P = number>(o: Outer<P>): string {
+  return typeof o.inner.t;
+}
+
+console.log(outer({ inner: { t: "a", app: () => "b" } }));
+
+class K {
+  n = 3;
+}
+
+interface Held<T> {
+  v: K | ((x: T) => K);
+  f: (x: T) => string;
+}
+
+function held<T>(o: Held<T>): number {
+  return o.v instanceof K ? o.v.n : 0;
+}
+
+console.log(held({ v: new K(), f: () => "r" }), held({ v: () => new K(), f: (x) => "r" }));

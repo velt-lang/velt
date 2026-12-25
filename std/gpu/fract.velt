@@ -1,0 +1,6 @@
+// velt/gpu (internal): a function of one number that graphics cards have and `Math` doesn't.
+
+/** What `x` has above its `Math.floor`: 0.25 for 1.25, and 0.75 for -1.25. */
+export function fract(x: f32): f32 {
+  return x - Math.floor(x);
+}

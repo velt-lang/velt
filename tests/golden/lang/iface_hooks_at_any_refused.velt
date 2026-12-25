@@ -1,0 +1,27 @@
+// A hook taking an interface type, called through its object at `any` type arguments with an object
+// that is no implementation of it: a `TypeError` that says so (Node passes the object on).
+interface Named<T> {}
+
+interface Box {
+  title: string;
+  focus(): void;
+}
+
+interface Hooks<El = any> extends Named<El> {
+  show?(el: El): string;
+}
+
+class Other {
+  size = 3;
+}
+
+const typed: Hooks<Box> = {
+  show(el) {
+    return el.title;
+  },
+};
+const hooks: Hooks = typed;
+console.log("before");
+if (hooks.show) {
+  console.log(hooks.show(new Other()));
+}

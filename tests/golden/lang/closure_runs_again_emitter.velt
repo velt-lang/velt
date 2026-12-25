@@ -1,0 +1,41 @@
+// A listener adds a listener while the one closure that holds the list calls them (#5571).
+type Listener = (event: string) => void;
+
+function emitter(): (add: Listener | null, event: string) => number {
+  const listeners: Listener[] = [];
+  return (add, event) => {
+    if (add !== null) {
+      listeners.push(add);
+      return listeners.length;
+    }
+    for (const listener of listeners) {
+      listener(event);
+    }
+    return listeners.length;
+  };
+}
+
+function main(): void {
+  const emit = emitter();
+  let added = 0;
+  emit(
+    (event) => {
+      console.log(`first: ${event}`);
+      if (added < 3) {
+        added++;
+        const name = `late ${added}`;
+        emit(
+          (later) => {
+            console.log(`${name}: ${later}`);
+          },
+          "",
+        );
+      }
+    },
+    "",
+  );
+  console.log(emit(null, "one"));
+  console.log(emit(null, "two"));
+}
+
+main();

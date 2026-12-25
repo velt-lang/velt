@@ -1,0 +1,66 @@
+// check: no leaks
+// An optional field beside a type parameter (`P & { extra?: S }`) reads as `S | undefined` in a
+// generic body, whatever kind of type `S` is. Expected output: Node's.
+class K {
+  v = 7;
+  name = "k";
+}
+
+function read<P, S>(props: P & { extra?: S }): S | undefined {
+  return props.extra;
+}
+
+function orNull<P, S>(props: P & { extra?: S }): S | null {
+  return props.extra ?? null;
+}
+
+function req<P, S>(props: P & { extra: S }): S {
+  return props.extra;
+}
+
+type Size = { size: number };
+console.log(
+  read<Size, string>({ size: 1, extra: "a" }),
+  read<Size, string>({ size: 1 }),
+  read<Size, string>({ size: 1, extra: undefined }),
+);
+console.log(read<Size, number>({ size: 1, extra: 3 }), read<Size, number>({ size: 1 }));
+console.log(read<Size, boolean>({ size: 1, extra: false }), read<Size, boolean>({ size: 1 }));
+const k = new K();
+console.log(read<Size, K>({ size: 1, extra: k }) === k, read<Size, K>({ size: 1 }));
+const arr = [1, 2];
+console.log(
+  read<Size, number[]>({ size: 1, extra: arr }) === arr,
+  read<Size, number[]>({ size: 1 }),
+);
+console.log(
+  read<Size, () => number>({ size: 1, extra: () => 5 })?.(),
+  read<Size, () => number>({ size: 1 }) === undefined,
+);
+console.log(
+  read<Size, string | number>({ size: 1, extra: 4 }),
+  read<Size, string | number>({ size: 1, extra: "s" }),
+  read<Size, string | number>({ size: 1 }),
+);
+console.log(
+  read<Size, string | null>({ size: 1, extra: null }),
+  read<Size, string | null>({ size: 1 }),
+  read<Size, string | null>({ size: 1, extra: "n" }),
+);
+console.log(
+  read<Size, { x: number }>({ size: 1, extra: { x: 3 } }),
+  read<Size, [number, string]>({ size: 1, extra: [1, "t"] }),
+);
+console.log(orNull<Size, string>({ size: 1, extra: "a" }), orNull<Size, string>({ size: 1 }));
+console.log(orNull<Size, number>({ size: 1, extra: 3 }), orNull<Size, number>({ size: 1 }));
+console.log(
+  req<Size, string | undefined>({ size: 1, extra: undefined }),
+  req<Size, number | null>({ size: 1, extra: null }),
+  req<Size, K>({ size: 1, extra: k }).v,
+);
+console.log(read({ size: 1, extra: "inferred" }), read({ size: 2, extra: 9 }));
+console.log(
+  1,
+  read<Size, Date>({ size: 1 }),
+  read<Size, Map<string, number>>({ size: 1, extra: new Map([["a", 1]]) }),
+);

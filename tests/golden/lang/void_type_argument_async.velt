@@ -1,0 +1,179 @@
+// `void` as a type argument of `R | Promise<R>` in generic, async and class code (#5374), and what
+// `R` is inferred as from `void | Promise<void>`.
+async function run<R>(f: () => R | Promise<R>): Promise<R> {
+  const r = f();
+  if (r instanceof Promise) {
+    console.log("p");
+    return await r;
+  }
+  console.log("v");
+  return r;
+}
+
+async function runs() {
+  await run(() => {});
+  await run(async () => {});
+  await run(() => {
+    console.log("body");
+  });
+  const s = await run(() => "str");
+  console.log(s);
+  const t = await run(async () => 5);
+  console.log(t);
+  const cb: () => void | Promise<void> = () => {};
+  await run(cb);
+  await run<void>(cb);
+  const fs: Array<() => void | Promise<void>> = [
+    () => {},
+    async () => {
+      console.log("as");
+    },
+  ];
+  for (const f of fs) {
+    await run(f);
+  }
+}
+
+class Emitter<T> {
+  private hs: ((v: T) => void | Promise<void>)[] = [];
+  on(h: (v: T) => void | Promise<void>): () => void {
+    this.hs.push(h);
+    return () => {
+      this.hs = this.hs.filter((x) => x !== h);
+    };
+  }
+  async emit(v: T): Promise<number> {
+    let n = 0;
+    for (const h of this.hs) {
+      const r = h(v);
+      if (r) {
+        await r;
+        n++;
+      }
+    }
+    return n;
+  }
+}
+
+type Hook<A, R> = (a: A) => R | Promise<R>;
+
+class Reg<A, R> {
+  hooks: Map<string, Hook<A, R>> = new Map<string, Hook<A, R>>();
+  add(k: string, h: Hook<A, R>): this {
+    this.hooks.set(k, h);
+    return this;
+  }
+  async all(a: A): Promise<R[]> {
+    const out: R[] = [];
+    for (const [k, h] of this.hooks) {
+      const x = h(a);
+      out.push(x instanceof Promise ? await x : x);
+    }
+    return out;
+  }
+}
+
+async function classes() {
+  const e = new Emitter<number>();
+  e.on((v) => {
+    console.log("sync", v);
+  });
+  const off = e.on(async (v) => {
+    console.log("async", v);
+  });
+  console.log(await e.emit(1));
+  off();
+  console.log(await e.emit(2));
+  const r = new Reg<number, void>()
+    .add("a", (x) => {
+      console.log("a", x);
+    })
+    .add("b", async (x) => {
+      console.log("b", x);
+    });
+  console.log((await r.all(3)).length);
+  const q = new Reg<number, string>().add("a", (x) => "s" + x).add("b", async (x) => "p" + x);
+  console.log(await q.all(4));
+}
+
+async function run2<R>(f: () => R | Promise<R>): Promise<R> {
+  const r = f();
+  if (r instanceof Promise) {
+    console.log("p");
+    return await r;
+  }
+  console.log("v");
+  return r;
+}
+
+async function inferred() {
+  const f: () => void | Promise<void> = async () => {
+    console.log("as");
+  };
+  await run2(f);
+  const g: () => string | Promise<string> = async () => "s";
+  console.log(await run2(g));
+  const h: () => number | undefined | Promise<number | undefined> = async () => 1;
+  console.log(await run2(h));
+}
+
+class Regs<A, R> {
+  hooks: Hook<A, R>[] = [];
+  async all(a: A): Promise<R[]> {
+    const out: R[] = [];
+    for (const h of this.hooks) {
+      const x = h(a);
+      out.push(x instanceof Promise ? await x : x);
+    }
+    return out;
+  }
+}
+
+async function lists() {
+  const r = new Regs<number, void>();
+  r.hooks.push(
+    (x) => {
+      console.log("a", x);
+    },
+    async (x) => {
+      console.log("b", x);
+    },
+  );
+  console.log((await r.all(3)).length);
+}
+
+interface H<R> {
+  run(x: number): R | Promise<R>;
+}
+
+class Adds implements H<void> {
+  n = 0;
+  run(x: number) {
+    this.n += x;
+  }
+}
+
+class Logs implements H<void> {
+  async run(x: number) {
+    console.log("B", x);
+  }
+}
+
+async function go<R>(h: H<R>): Promise<R> {
+  return await h.run(3);
+}
+
+async function methods() {
+  const a = new Adds();
+  await go(a);
+  await go(new Logs());
+  console.log(a.n);
+  const h: H<void> = a;
+  const q = h.run(2);
+  console.log(q === undefined, a.n);
+  if (q) {
+    await q;
+  }
+}
+
+runs().then(classes).then(inferred).then(lists).then(methods);

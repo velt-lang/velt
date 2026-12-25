@@ -2,16 +2,18 @@
 //! table and the statuses): fields, getters and methods of struct / class / object types by
 //! name (`Program::dyn_members`), `length` and elements of arrays, `length` of strings, and
 //! calls of function values. A class object seen through a base class's table is handed to
-//! its own class's glue (its class id), so subclass members are found too. An unsafe member
+//! its own class's glue (any_subclass.rs), so subclass members are found too. An unsafe member
 //! (`DynMemberKind::Unsafe`) is never called: its name is a `TypeError` naming it.
 
 use velt_sema::hir::{self, DefId, DynMember, DynMemberKind, Nothing, TyId, TyKind};
 
-use super::any_member::{SLOT_APPLY, ST_CLASS_CALL, ST_NOT_FN, ST_OK, ST_UNSUPPORTED};
+use super::any_awaited::Awaits;
+use super::any_member::{ST_CLASS_CALL, ST_NOT_FN, ST_OK, ST_UNSUPPORTED};
 use super::any_proxy::ProxyKey;
 use super::glue::Glue;
+use super::hook_calls::{self as hooks, HookTy};
 use super::operand::proj;
-use super::{cint, FnLower, Work};
+use super::{cint, FnLower};
 use crate::vir::{self, BinOp, Callee, Operand, Place, Proj, Rvalue, Terminator, Ty, STR_AGG};
 
 pub(super) use velt_sema::js_protos::OBJECT_PROTO;
@@ -48,80 +50,6 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// For a class whose objects may be of a subclass: return the result of glue `g` of the
-    /// object's own class (a generic subclass: `ST_UNSUPPORTED`). Continues in the block for
-    /// an object of `d` itself.
-    pub(super) fn any_subclass_dispatch(
-        &mut self,
-        g: Glue,
-        ty: TyId,
-        d: DefId,
-        params: &[vir::Local],
-    ) {
-        self.any_subclass_dispatch_as(g, ty, d, params, (Ty::U8, ST_UNSUPPORTED));
-    }
-
-    /// [`any_subclass_dispatch`](Self::any_subclass_dispatch) of a glue whose result has VIR
-    /// type `ret`, answering `unsupported` for an object of a generic subclass.
-    pub(super) fn any_subclass_dispatch_as(
-        &mut self,
-        g: Glue,
-        ty: TyId,
-        d: DefId,
-        params: &[vir::Local],
-        (ret, unsupported): (Ty, i128),
-    ) {
-        if !self.cx.is_class(ty) || !self.cx.has_header(d) {
-            return;
-        }
-        if !self.cx.has_subclasses(d) {
-            return;
-        }
-        let mut subs = vec![];
-        for i in 0..self.cx.hir.defs.len() {
-            let s = DefId(i as u32);
-            if let hir::Def::Adt(a) = self.cx.hir.def(s) {
-                // A `declare c type` has no class id and no subclasses (#4125).
-                if a.kind == hir::AdtKind::Class && !a.c_type && self.cx.extends(s, d) {
-                    let generics = a.generics;
-                    subs.push((self.cx.class_id(s), s, generics));
-                }
-            }
-        }
-        let vt = self.obj_vtable(Operand::Copy(Place::local(params[0])), ty);
-        let id = self.vtable_class_id(vt);
-        let own = self.new_block();
-        let blocks: Vec<_> = subs.iter().map(|_| self.new_block()).collect();
-        let cases = subs
-            .iter()
-            .zip(&blocks)
-            .map(|((cid, _, _), b)| (*cid as i128, *b))
-            .collect();
-        // `own` is reached by the class id of `d` itself (the cases list the subclasses only).
-        self.terminate(Terminator::Switch {
-            value: id,
-            cases,
-            default: own,
-        });
-        for ((_, s, generics), b) in subs.into_iter().zip(blocks) {
-            self.switch_to(b);
-            if generics != 0 {
-                self.terminate(Terminator::Return(cint(unsupported, ret)));
-                continue;
-            }
-            let sty = self.cx.intern(TyKind::Adt(s, vec![]));
-            let f = self.cx.func(Work::Glue(g, sty));
-            let out = Place::local(self.temp(ret));
-            let args = params
-                .iter()
-                .map(|&p| Operand::Copy(Place::local(p)))
-                .collect();
-            self.call(Callee::Func(f), args, Some(out.clone()), false);
-            self.terminate(Terminator::Return(Operand::Copy(out)));
-        }
-        self.switch_to(own);
-    }
-
     /// Stop on the unsafe member `name` (`DynMemberKind::Unsafe`): no `unsafe` block can be around
     /// a dynamic access.
     pub(super) fn any_unsafe_member(&mut self, name: &str) {
@@ -133,9 +61,13 @@ impl FnLower<'_, '_> {
 
     /// The members of `d` by name (`Program::dyn_members`).
     pub(super) fn dyn_members_of(&self, d: DefId) -> Vec<DynMember> {
+        crate::lower::record::answer("dyn_members_of", d, || self.find_dyn_members_of(d))
+    }
+
+    fn find_dyn_members_of(&self, d: DefId) -> Vec<DynMember> {
         self.cx
             .hir
-            .dyn_members
+            .dyn_members()
             .as_ref()
             .and_then(|m| m.get(&d).cloned())
             .unwrap_or_default()
@@ -143,43 +75,53 @@ impl FnLower<'_, '_> {
 
     /// The members of `d` a call through `any` may reach: `dyn_members_of`, or, in a program
     /// that has no members by name (`Program::dyn_members` is `None`: only std's hook modules
-    /// use members of an `any`), std class `d`'s methods under std's own symbol keys that such a
-    /// call names (`std/lang/hooks/any_walk.velt`'s `[MAP_CURSOR]()` of a `Map`'s iterator). No
+    /// use members of an `any`), the methods of `d`, or of a base class, that std declares under its
+    /// own symbol keys and such a call names (`std/lang/hooks/any_walk.velt`'s `[MAP_WALK]()` of a
+    /// `Map`, or `[SET_WALK]()` of a class that extends `Set`). No
     /// program can name those keys (std-layout.md §10b), and the methods are live with their class.
     fn call_members_of(&mut self, d: DefId) -> Vec<DynMember> {
-        if self.cx.hir.dyn_members.is_some() {
+        if self.cx.hir.dyn_members().is_some() {
             return self.dyn_members_of(d);
         }
-        let (class, generics) = {
-            let a = self.cx.adt_def(d);
-            (a.name.clone(), a.generics)
-        };
-        if !velt_common::std_modules::is_std(&class) {
-            return vec![];
-        }
-        let keys: Vec<String> = (self.cx.boxing.any_call_keys.iter())
+        let generics = self.cx.adt_def(d).generics;
+        let keys: Vec<String> = (self.cx.boxing.any_call_keys.all())
             .filter(|k| k.starts_with('\u{FFFF}'))
             .cloned()
             .collect();
+        if keys.is_empty() {
+            return vec![];
+        }
         let args: Vec<TyId> = (0..generics)
             .map(|k| self.cx.intern(TyKind::Param(k)))
             .collect();
-        let owner = self.cx.intern(TyKind::Adt(d, args));
-        let mut out = vec![];
-        for key in keys {
-            let full = format!("{class}.{key}");
-            let found = self.cx.hir.defs.iter().position(|f| match f {
-                hir::Def::Fn(f) => f.name == full && f.self_ty.is_some(),
-                _ => false,
-            });
-            if let Some(i) = found {
-                out.push(DynMember {
-                    name: key,
-                    kind: DynMemberKind::Method,
-                    def: DefId(i as u32),
-                    owner,
-                    rest: false,
+        let own = self.cx.intern(TyKind::Adt(d, args));
+        let mut out: Vec<DynMember> = vec![];
+        for owner in self.cx.self_and_bases(own) {
+            let TyKind::Adt(c, _) = self.cx.kind(owner) else {
+                continue;
+            };
+            let class = self.cx.adt_def(c).name.clone();
+            if !velt_common::std_modules::is_std(&class) {
+                continue;
+            }
+            for key in &keys {
+                if out.iter().any(|m| m.name == *key) {
+                    continue;
+                }
+                let full = format!("{class}.{key}");
+                let found = self.cx.hir.all_defs().iter().position(|f| match f {
+                    hir::Def::Fn(f) => f.name == full && f.self_ty.is_some(),
+                    _ => false,
                 });
+                if let Some(i) = found {
+                    out.push(DynMember {
+                        name: key.clone(),
+                        kind: DynMemberKind::Method,
+                        def: DefId(i as u32),
+                        owner,
+                        rest: false,
+                    });
+                }
             }
         }
         out
@@ -204,8 +146,7 @@ impl FnLower<'_, '_> {
             rest,
         } = self.cx.kind(fty)
         else {
-            self.any_drop_args(argv, 0, argc);
-            return self.ret_status(ST_UNSUPPORTED);
+            return self.set_apply(fp, fty, (argv, argc), out);
         };
         // A function returning a promise is called from its apply slot only in a program that
         // calls a value held as `any` (`Boxing::any_applies`); a field's is called by name.
@@ -213,7 +154,7 @@ impl FnLower<'_, '_> {
         // A function that never returns (`() => { throw e; }`) has no result to box.
         let never = matches!(self.cx.kind(ret), TyKind::Never);
         let unboxable = !never && !self.cx.any_boxable(ret);
-        if unboxable || (promise && !field && !self.cx.boxing.any_applies) {
+        if unboxable || (promise && !field && !self.cx.boxing.any_applies.get()) {
             self.any_drop_args(argv, 0, argc);
             return self.ret_status(ST_UNSUPPORTED);
         }
@@ -225,15 +166,9 @@ impl FnLower<'_, '_> {
         // What the function throws leaves the slot with `ST_THREW` in a program whose calls
         // through `any` throw, and as uncaught in another (any_threw.rs).
         let throws = self.cx.error_ty(Some(throws));
-        let slots = match (rest, params.split_last()) {
-            // A rest parameter gets the arguments past the fixed ones, packed (`any_rest`).
-            (true, Some((&last, fixed))) => {
-                let mut slots = self.any_fixed_params(argv, argc, fixed);
-                slots.push(self.any_rest_arg(argv, argc, fixed.len() as u64, last));
-                slots
-            }
-            _ => self.any_params(argv, argc, &params),
-        };
+        self.any_fn_code = Some(Operand::Copy(proj(fp, Proj::Field(0))));
+        let slots = self.any_method_params(None, rest, (argv, argc), &params);
+        self.any_fn_code = None;
         let held = field.then(|| {
             let v = self.share_value(Operand::Copy(fp.clone()), fty);
             let vt = self.cx.ty(fty);
@@ -307,6 +242,7 @@ impl FnLower<'_, '_> {
     /// results in a scope of their own; every one is moved into a box before returning.
     pub(super) fn any_member_glue(&mut self, g: Glue, args: &[vir::Local], ty: TyId) {
         self.push_scope(super::ScopeKind::Block);
+        self.take_awaited(g, args);
         match (g, args) {
             (Glue::AnyGet, &[d, k, o]) => self.any_get_body(d, k, o, ty),
             (Glue::AnyIndex, &[d, i, o]) => self.any_index_body(d, i, o, ty),
@@ -367,14 +303,11 @@ impl FnLower<'_, '_> {
                 // A left-out optional field `q?: T` is JavaScript's `undefined` (its type's own
                 // nothing, whether absent or present).
                 let optional = f.optional;
-                let anon = self.cx.adt_def(d).kind == hir::AdtKind::Anon;
                 if let Some((cell, value)) = self.cx.cell_field(ty, i as u32) {
                     let fp = self.field_place(&vp, ty, i as u32);
                     self.any_get_cell(&fp, (fty, cell, value), &outp);
-                } else if anon && matches!(self.cx.kind(fty), TyKind::Unit) {
-                    self.void_field_panic(name);
-                    self.ret_status(ST_UNSUPPORTED);
                 } else if self.cx.any_boxable(fty) {
+                    self.check_void_field(name, fty);
                     let fp = self.field_place(&vp, ty, i as u32);
                     // A field a constructor let escape unset reads `undefined` (unset_reads.rs).
                     self.when_unset(&fp, ty, i as u32, |lw| {
@@ -405,7 +338,10 @@ impl FnLower<'_, '_> {
                 self.switch_to(next);
             }
             for m in self.dyn_members_of(d) {
-                if m.kind.is_setter() || fields.contains(&m.name) {
+                if m.kind.is_setter() || hidden_field(&m) || fields.contains(&m.name) {
+                    continue;
+                }
+                if self.cx.std_only(&m) {
                     continue;
                 }
                 let next = self.on_key(key, &m.name);
@@ -414,7 +350,8 @@ impl FnLower<'_, '_> {
                     self.switch_to(next);
                     continue;
                 }
-                let throwing = m.kind == DynMemberKind::Getter;
+                // (A method is not called here, only read.)
+                let throwing = matches!(m.kind, DynMemberKind::Getter | DynMemberKind::Method);
                 match (m.kind, self.ready_with(ty, &m, throwing)) {
                     (DynMemberKind::Getter, Some(r)) => {
                         let this = self.any_this(data, ty);
@@ -432,10 +369,8 @@ impl FnLower<'_, '_> {
             }
             // `Array.prototype`'s methods (any_array_proto.rs).
             self.array_prototype_member(data, key, &outp, ty);
-            // A property `defineProperty` added (any_added_props.rs).
-            if self.added_props() {
-                self.added_get(data, key, &outp);
-            }
+            // A key its type lacks, a property `defineProperty` added (extra_keys.rs).
+            self.extra_or_added_get((data, key), &outp, ty);
             return self.any_get_fallback(key, &outp);
         }
         match self.cx.kind(ty) {
@@ -537,6 +472,16 @@ impl FnLower<'_, '_> {
                 self.ret_status(ST_OK);
             }
             TyKind::Tuple(es) => self.any_tuple_index(data, i, &outp, ty, &es),
+            // The unit there, or `undefined`, where the program's own code reads an element.
+            TyKind::Str
+                if self.cx.std_used(super::any_member::ANY_INDEX)
+                    && (self.cx).std_hook_callable(velt_common::std_hook!(any_string_index)) =>
+            {
+                let s = hooks::ty::Str::arg(Operand::Copy(Place::local(data)));
+                let i = hooks::ty::F64::arg(Operand::Copy(Place::local(i)));
+                hooks::any_string_index(self, s, i).emit_to(self, outp);
+                self.ret_status(ST_OK);
+            }
             TyKind::Adt(..) if self.is_regexp_match(ty) => self.any_index_match(data, i, &outp, ty),
             TyKind::Adt(d, _) if self.reflect_typed_array(d) => {
                 self.any_index_typed((data, i), &outp, ty, d)
@@ -547,9 +492,10 @@ impl FnLower<'_, '_> {
                 self.any_nothing_into(Nothing::Undefined, &outp);
                 self.ret_status(ST_OK);
             }
-            // A record's key "0" (later); no field of a fixed shape is named by a number.
+            // A record's key "0" comes later.
             TyKind::Adt(..) if self.prelude_record(ty).is_some() => self.ret_status(ST_UNSUPPORTED),
             TyKind::Adt(..) if self.plain_adt(ty).is_some() => {
+                self.any_index_as_key(Glue::AnyGet, (data, i, out), ty);
                 self.any_nothing_into(Nothing::Undefined, &outp);
                 self.ret_status(ST_OK);
             }
@@ -578,7 +524,6 @@ impl FnLower<'_, '_> {
             return self.any_record_call((data, key, argv, argc, out), ty);
         }
         let outp = self.any_out(out);
-        // A record's function values (later).
         let adt = self
             .plain_adt(ty)
             .filter(|_| self.prelude_record(ty).is_none());
@@ -586,7 +531,8 @@ impl FnLower<'_, '_> {
             self.any_drop_args(argv, 0, argc);
             return self.ret_status(ST_UNSUPPORTED);
         };
-        self.any_subclass_dispatch(Glue::AnyCall, ty, d, &[data, key, argv, argc, out]);
+        let n = self.subclass_count(argc, d);
+        self.any_subclass_dispatch(Glue::AnyCall, ty, d, &[data, key, argv, n, out]);
         self.any_class_call((data, key, argv, argc), (ty, d), &outp);
         let vp = self.any_value_place(data, ty);
         let fields = self.member_fields(d);
@@ -601,7 +547,7 @@ impl FnLower<'_, '_> {
             }
             let next = self.on_key(key, name);
             let fty = self.cx.member_ty(ty, i as u32);
-            if matches!(self.cx.kind(fty), TyKind::FnPtr { .. }) {
+            if matches!(self.cx.kind(fty), TyKind::FnPtr { .. }) || self.cx.is_overload_set(fty) {
                 let fp = self.field_place(&vp, ty, i as u32);
                 // A function field a constructor let escape unset is `undefined`: not a
                 // function, as Node says (unset_reads.rs).
@@ -628,26 +574,24 @@ impl FnLower<'_, '_> {
                 let held = Place::local(self.copy_to_temp(v, vt));
                 let (fd, fdesc) = self.any_parts(Operand::Copy(held.clone()), fty);
                 self.this_fn_method_call((&held, fty, &fd, &fdesc), (data, argv, argc, out), ty);
-                let a = [argv, argc, out].map(|l| Operand::Copy(Place::local(l)));
-                let a = vec![fd, a[0].clone(), a[1].clone(), a[2].clone()];
-                let p = vec![Ty::Ptr, Ty::Ptr, Ty::U64, Ty::Ptr];
-                let st = self.any_slot(fdesc, SLOT_APPLY, a, p);
+                let [v, c, o] = [argv, argc, out].map(|l| Operand::Copy(Place::local(l)));
+                let st = self.any_call_slot((fd, fdesc, None), (v, c, o), Awaits::AsCalled);
                 self.drop_glue(held, fty);
                 self.terminate(Terminator::Return(st));
+            } else if self.may_hold_fn(fty) {
+                self.any_call_held(&vp, (ty, d, i), fty, (argv, argc, out));
             } else {
                 self.any_drop_args(argv, 0, argc);
-                let st = if self.cx.any_boxable(fty) {
-                    ST_NOT_FN
-                } else {
-                    ST_UNSUPPORTED
-                };
-                self.ret_status(st);
+                self.ret_status(match self.cx.any_boxable(fty) {
+                    true => ST_NOT_FN,
+                    false => ST_UNSUPPORTED,
+                });
             }
             self.switch_to(next);
         }
         for m in self.call_members_of(d) {
             let field = fields.contains(&m.name) && !this_methods.contains(&m.name);
-            if m.kind.is_setter() || field || !self.cx.any_called(&m.name) {
+            if m.kind.is_setter() || field || hidden_field(&m) || !self.cx.any_calls(&m) {
                 continue;
             }
             let next = self.on_key(key, &m.name);
@@ -658,8 +602,10 @@ impl FnLower<'_, '_> {
             }
             self.generator_return_value(&m.name, (ty, d), (data, argv, argc), &outp);
             self.generator_next_value(&m.name, (ty, d), (data, argv, argc), &outp);
-            let throwing = m.kind == DynMemberKind::Method;
-            match (m.kind, self.ready_with(ty, &m, throwing)) {
+            match (m.kind, self.ready_with(ty, &m, true)) {
+                (DynMemberKind::Getter, Some(r)) => {
+                    self.any_call_getter(&r, ty, (data, argv, argc, out));
+                }
                 (DynMemberKind::Method, Some(r)) => {
                     let f = self.cx.fn_def(r.def);
                     let params: Vec<TyId> = f.params[1..]
@@ -669,16 +615,9 @@ impl FnLower<'_, '_> {
                         .into_iter()
                         .map(|t| self.cx.subst(t, &r.targs))
                         .collect();
-                    let args = match (m.rest, params.split_last()) {
-                        // A rest parameter gets the arguments past the fixed ones, packed
-                        // (`any_rest`), as a function value's does.
-                        (true, Some((&last, fixed))) => {
-                            let mut args = self.any_fixed_params(argv, argc, fixed);
-                            args.push(self.any_rest_arg(argv, argc, fixed.len() as u64, last));
-                            args
-                        }
-                        _ => self.any_params(argv, argc, &params),
-                    };
+                    let miss = self.any_lookup(r.def, &params);
+                    let args = self.any_method_params(Some(r.def), m.rest, (argv, argc), &params);
+                    self.cast_fail.miss = None;
                     let this = self.any_this(data, ty);
                     match self.slot_catches(r.throws) {
                         Some(e) => {
@@ -690,6 +629,10 @@ impl FnLower<'_, '_> {
                         None => self.any_invoke(&r, this, args, &outp),
                     }
                     self.ret_status(ST_OK);
+                    if let Some(miss) = miss {
+                        self.any_lookup_missed(miss, r.def, (argv, argc), &outp);
+                        self.ret_status(ST_OK);
+                    }
                 }
                 _ => {
                     self.any_drop_args(argv, 0, argc);
@@ -698,6 +641,8 @@ impl FnLower<'_, '_> {
             }
             self.switch_to(next);
         }
+        // A key the object has that its type lacks (extra_keys.rs).
+        self.extras_call((data, key, argv, argc, out), ty);
         // A property `defineProperty` added, before `Object.prototype`'s (any_added_props.rs).
         self.added_call((data, key, argv, argc, out), ty);
         for name in OBJECT_PROTO {
@@ -720,6 +665,13 @@ impl FnLower<'_, '_> {
     ) {
         let outp = self.any_out(out);
         match self.cx.kind(ty) {
+            // A function whose call can't be made (`(...args: never) => R`), or one with properties
+            // seen as such: no value of that type is in an `any` a program calls but as the
+            // function it is (velt_sema `never_call.rs`), and nothing is its arguments' array.
+            _ if self.cx.rest_of_never(ty) => {
+                self.any_drop_args(argv, 0, argc);
+                self.ret_status(ST_UNSUPPORTED);
+            }
             TyKind::FnPtr { .. } => {
                 let fp = self.any_value_place(data, ty);
                 self.any_apply_rest(&fp, ty, false, (argv, argc), &outp);
@@ -774,7 +726,7 @@ impl FnLower<'_, '_> {
         (argv, argc): (vir::Local, vir::Local),
         out: &Place,
     ) -> bool {
-        let Some(tag) = self.class_object_tag(fty) else {
+        let Some(tag) = self.cx.class_object_tag(fty) else {
             return false;
         };
         let hook = match self.cx.kind(tag) {
@@ -796,4 +748,11 @@ impl FnLower<'_, '_> {
         self.ret_status(ST_CLASS_CALL);
         true
     }
+}
+
+/// Is `m`, no field a program can name (`member_fields`), the entry of a `readonly` one: a
+/// `private readonly` field of a standard-library class? Its `def` is the class, no method, and
+/// the value has no such property.
+fn hidden_field(m: &DynMember) -> bool {
+    m.kind == DynMemberKind::ReadonlyField
 }

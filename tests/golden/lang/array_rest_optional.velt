@@ -1,0 +1,27 @@
+// check: no leaks
+// A rest whose elements may be `undefined`, and reads past the end where `T | undefined` is
+// expected, which give `undefined` (#4885). The output is Node's.
+interface Pt { x: number }
+const w: readonly [string, ...(Pt | undefined)[]] = ["a", { x: 1 }, undefined];
+const e = w[1];
+console.log(e?.x, w[1]?.x, w[2]?.x, w[9]?.x, w[0].length, w[2] === undefined, w.length);
+const r: readonly [string, ...number[]] = ["a", 1];
+const far: number | undefined = r[9];
+const near: number | undefined = r[1];
+const first: string | undefined = r[0];
+console.log(far, near, first);
+function get(t: readonly [string, ...number[]]): number | undefined { return t[4]; }
+console.log(get(r), get(["a", 1, 2, 3, 4]));
+const nl: readonly [string | null, ...number[]] = [null, 3];
+console.log(nl[0], nl[1] + 1);
+const [h, ...rest] = w;
+console.log(h, rest.length, rest[0]?.x, rest[1]);
+// A value that may be `null` converts as its payload does.
+const pair: [string, number] = ["t", 1];
+function row(b: boolean): readonly [string, ...number[]] | null { return b ? r : null; }
+function tuple(b: boolean): [string, number] | null { return b ? pair : null; }
+const more: readonly [string, ...number[]] | null | undefined = row(true);
+const none: readonly [string, ...number[]] | null | undefined = row(false);
+const viewed: readonly [string, ...number[]] | null = tuple(true);
+pair[1] = 8;
+console.log(more?.[0], none, viewed, viewed?.[1], tuple(false));

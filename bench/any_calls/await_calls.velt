@@ -1,0 +1,62 @@
+// Calls through `any` of an async function that does nothing else, 100,000 per shape: `await`ed
+// at once (`f(i)`, a member of an object literal, a method, an element), kept and then awaited,
+// and given to `Promise.all`. A call awaited at once leaves its promise to the `await` (velt_vir
+// `any_awaited.rs`); any other starts it. Run one shape: `await_calls <shape>`.
+import { args } from "velt/process";
+
+const N: number = 100000;
+
+class Service {
+  async run(n: number): Promise<number> {
+    return n + 1;
+  }
+}
+
+async function shape(name: string): Promise<number> {
+  const f: any = async (n: number): Promise<number> => n + 1;
+  const o: any = { run: f };
+  const c: any = new Service();
+  const l: any = [f];
+  let s = 0;
+  if (name === "call") {
+    for (let i = 0; i < N; i++) {
+      s += await f(i);
+    }
+  } else if (name === "member") {
+    for (let i = 0; i < N; i++) {
+      s += await o.run(i);
+    }
+  } else if (name === "method") {
+    for (let i = 0; i < N; i++) {
+      s += await c.run(i);
+    }
+  } else if (name === "element") {
+    for (let i = 0; i < N; i++) {
+      s += await l[0](i);
+    }
+  } else if (name === "kept") {
+    for (let i = 0; i < N; i++) {
+      const p = f(i);
+      s += await p;
+    }
+  } else if (name === "all") {
+    const xs: number[] = [];
+    for (let i = 0; i < 100; i++) {
+      xs.push(i);
+    }
+    for (let k = 0; k < N / 100; k++) {
+      const r = await Promise.all(xs.map((x): Promise<number> => f(x) as Promise<number>));
+      s += r.length;
+    }
+  }
+  return s;
+}
+
+async function main(): Promise<void> {
+  const names = args().length > 0 ? args() : ["call", "member", "method", "element", "kept", "all"];
+  for (const name of names) {
+    console.log(name, await shape(name));
+  }
+}
+
+main();

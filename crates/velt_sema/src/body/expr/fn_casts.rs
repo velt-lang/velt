@@ -20,10 +20,13 @@ impl FnCx<'_, '_> {
     pub(super) fn fn_through_top(
         &mut self,
         expr: &ast::Expr,
-        target: TyId,
+        (target, written): (TyId, &ast::TypeExpr),
         want: Want,
+        span: Span,
     ) -> Option<hir::Expr> {
-        if !matches!(self.cx.ty.kind(target), TyKind::FnPtr { .. }) {
+        let fixed = matches!(self.cx.ty.kind(target), TyKind::FnPtr { .. });
+        let to_set = self.cx.is_overload_set(target);
+        if !fixed && !to_set && !(self.cx.overload_sets && self.cx.is_generic_fn(target)) {
             return None;
         }
         let ast::ExprKind::Cast { expr: x, ty } = &strip_parens(expr).kind else {
@@ -31,7 +34,18 @@ impl FnCx<'_, '_> {
         };
         let top = matches!(&ty.kind, ast::TypeExprKind::Named { path, args }
             if args.is_empty() && path.len() == 1 && matches!(path[0].name.as_str(), "unknown" | "any"));
-        if !top || !is_path(x) {
+        if top && self.cx.overload_sets {
+            if let Some(h) = self.set_through_top(x, target, to_set, want) {
+                return Some(h);
+            }
+        }
+        if !top || !fixed {
+            return None;
+        }
+        if self.undecided_rest(target) {
+            return self.with_undecided_rest(x, (target, written), want, span);
+        }
+        if !is_path(x) {
             return None;
         }
         // A brand is its primitive at run time: a function returning (or taking) a `symbol` is
@@ -54,6 +68,72 @@ impl FnCx<'_, '_> {
         mark.rollback(self.cx);
         self.restore_trial_frames(frames);
         None
+    }
+
+    /// Is `t` a function type whose rest parameter the type parameters in scope decide (`...args:
+    /// A`, `...args: [S] extends [void] ? [] : [S]`, also through an alias)?
+    fn undecided_rest(&self, t: TyId) -> bool {
+        let TyKind::FnPtr { params, rest, .. } = self.cx.ty.kind(t) else {
+            return false;
+        };
+        let last = params.last().filter(|_| *rest);
+        last.is_some_and(|p| matches!(self.cx.ty.kind(*p), TyKind::Param(_) | TyKind::Op(..)))
+    }
+
+    /// `x as unknown as F` for a function type `F` with an undecided rest parameter: as `x as F`
+    /// where that checks. The test for `F` at run time takes a function of the parameters `F` has
+    /// once its type arguments are known, which `x`, written `(...args: unknown[]) => R`, is not
+    /// (#5217). `None`, with nothing reported: it doesn't check.
+    fn with_undecided_rest(
+        &mut self,
+        x: &ast::Expr,
+        target: (TyId, &ast::TypeExpr),
+        want: Want,
+        span: Span,
+    ) -> Option<hir::Expr> {
+        let mark = crate::body::recheck::Mark::here(self.cx);
+        let frames = self.trial_frames();
+        let h = self.type_assertion(x, target, want, span);
+        if !mark.own_failed(self.cx) {
+            return Some(h);
+        }
+        mark.rollback(self.cx);
+        self.restore_trial_frames(frames);
+        None
+    }
+
+    /// `f as unknown as F` where `f` is an overload set, or a function and `F` (`target`) a set:
+    /// converted directly where the signatures fit, as `f as F` is (`overload_set_casts`), so a
+    /// call costs no more through the cast. `None`: another form, or none fits: the function
+    /// goes through `any` then.
+    fn set_through_top(
+        &mut self,
+        x: &ast::Expr,
+        target: TyId,
+        to_set: bool,
+        want: Want,
+    ) -> Option<hir::Expr> {
+        let call = matches!(&strip_parens(x).kind, ast::ExprKind::Call { .. });
+        if !call && !is_path(x) {
+            return None;
+        }
+        // An overloaded function's name takes its set's type from the target.
+        let hint = (!call).then_some(target);
+        let direct = |s: &mut Self| {
+            let h = s.expr(x, hint, want);
+            let own = s.cx.call_type(h.ty).unwrap_or(h.ty);
+            let is_fn = matches!(s.cx.ty.kind(own), TyKind::FnPtr { .. });
+            match s.cx.is_overload_set(own) || (to_set && is_fn) {
+                true if h.ty == target => Some(h),
+                true => s.try_coerce(h, target).ok(),
+                false => None,
+            }
+        };
+        let fits = self.trial_with(|s| direct(s).map_or(s.cx.ty.error, |h| h.ty));
+        if fits != Some(target) {
+            return None;
+        }
+        direct(self)
     }
 
     /// `f as unknown as G` (or `as any`) for a generic function type `G` (#943): a generic

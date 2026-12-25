@@ -32,6 +32,8 @@ pub(crate) struct RecState {
     pub in_return: bool,
     /// Bodies checked so far, in order, and whether their return type was inferred.
     pub(super) completed: Vec<(DefId, bool)>,
+    /// How many tries are being checked whose bodies are kept (`Mark::rollback_keeping_bodies`).
+    pub keeping_tries: u32,
     /// Module constants and `let`s checked so far, in order.
     pub(super) globals_done: Vec<DefId>,
 }
@@ -48,6 +50,7 @@ pub(crate) struct Pending {
 /// `d`'s return type is needed at `at` while its body, which decides it, is being checked.
 pub(crate) fn placeholder(cx: &mut Ctx, d: DefId, at: Span) {
     let start = cx.checking.iter().position(|x| *x == d).unwrap_or(0);
+    super::recheck::read_open(cx, start);
     let p = Pending {
         at,
         in_return: cx.rec.in_return,
@@ -105,14 +108,16 @@ fn report_cycle(cx: &mut Ctx, d: DefId, p: &Pending) {
     } else {
         "method"
     };
+    let from = match f.is_generator {
+        true => "`yield`s",
+        false => "`return` expressions",
+    };
     let why = if chain.len() <= 1 {
-        format!(
-            "its return type is inferred from its `return` expressions, which use `{name}` itself"
-        )
+        format!("its return type is inferred from its {from}, which use `{name}` itself")
     } else {
         chain.push(format!("`{name}`"));
         format!(
-            "its return type is inferred from its `return` expressions, which use it again: {}",
+            "its return type is inferred from its {from}, which use it again: {}",
             chain.join(" → ")
         )
     };

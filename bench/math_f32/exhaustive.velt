@@ -1,0 +1,98 @@
+// Every `f32` (2^32 of them) through each `Math` function that has one of its own, against the
+// `number` function rounded once, `Math.fround(Math.f(x))`: the same bits, or both NaN. Run it in
+// both modes after a change to the operations (velt_vir `MathOp::FloorF32` and the others)
+// or to an algorithm:
+//   velt run --release bench/math_f32/exhaustive.velt
+// Arguments: the first of the 256 blocks of 2^24 values to check, and how many (default: all).
+
+function differs(a: f32, b: f32): boolean {
+  return a.toBits() != b.toBits() && !(a != a && b != b);
+}
+
+function check(from: u32, count: u32): u32[] {
+  const bad: u32[] = [0, 0, 0, 0, 0, 0, 0];
+  for (let i: u32 = 0; i < count; i++) {
+    const x = f32.fromBits(from + i);
+    const n = x as number;
+    if (differs(Math.sqrt(x), Math.sqrt(n) as f32)) {
+      bad[0]++;
+    }
+    if (differs(Math.abs(x), Math.abs(n) as f32)) {
+      bad[1]++;
+    }
+    if (differs(Math.floor(x), Math.floor(n) as f32)) {
+      bad[2]++;
+    }
+    if (differs(Math.ceil(x), Math.ceil(n) as f32)) {
+      bad[3]++;
+    }
+    if (differs(Math.trunc(x), Math.trunc(n) as f32)) {
+      bad[4]++;
+    }
+    if (differs(Math.round(x), Math.round(n) as f32)) {
+      bad[5]++;
+    }
+    if (differs(Math.sign(x), Math.sign(n) as f32)) {
+      bad[6]++;
+    }
+  }
+  return bad;
+}
+
+// The functions that compute in `f64` with algorithms of their own (std/lang/hooks/math_f32_exp.velt),
+// whose results round to the same `f32`s as the ports of fdlibm.
+function checkSlow(from: u32, count: u32): u32[] {
+  const bad: u32[] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+  for (let i: u32 = 0; i < count; i++) {
+    const x = f32.fromBits(from + i);
+    if (differs(Math.exp(x), Math.exp(x as number) as f32)) {
+      bad[0]++;
+    }
+    if (differs(Math.expm1(x), Math.expm1(x as number) as f32)) {
+      bad[1]++;
+    }
+    if (differs(Math.sinh(x), Math.sinh(x as number) as f32)) {
+      bad[2]++;
+    }
+    if (differs(Math.cosh(x), Math.cosh(x as number) as f32)) {
+      bad[3]++;
+    }
+    if (differs(Math.tanh(x), Math.tanh(x as number) as f32)) {
+      bad[4]++;
+    }
+    if (differs(Math.log(x), Math.log(x as number) as f32)) {
+      bad[5]++;
+    }
+    if (differs(Math.log2(x), Math.log2(x as number) as f32)) {
+      bad[6]++;
+    }
+    if (differs(Math.log10(x), Math.log10(x as number) as f32)) {
+      bad[7]++;
+    }
+    if (differs(Math.sin(x), Math.sin(x as number) as f32)) {
+      bad[8]++;
+    }
+    if (differs(Math.cos(x), Math.cos(x as number) as f32)) {
+      bad[9]++;
+    }
+    if (differs(Math.tan(x), Math.tan(x as number) as f32)) {
+      bad[10]++;
+    }
+  }
+  return bad;
+}
+
+const first = Number(process.argv[2] ?? "0");
+const blocks = Number(process.argv[3] ?? "256");
+const names = ["sqrt", "abs", "floor", "ceil", "trunc", "round", "sign"];
+const slow = ["exp", "expm1", "sinh", "cosh", "tanh", "log", "log2", "log10", "sin", "cos", "tan"];
+const total: number[] = [...names, ...slow].map(() => 0);
+for (let b = first; b < first + blocks; b++) {
+  const from = (b * 16777216) as u32;
+  const bad = [...check(from, 16777216), ...checkSlow(from, 16777216)];
+  bad.forEach((n, i) => {
+    total[i] += n;
+  });
+}
+console.log(`${blocks * 16777216} values`);
+[...names, ...slow].forEach((name, i) => console.log(name, total[i]));

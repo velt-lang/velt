@@ -3,36 +3,42 @@
 //! record_view.rs tries first. For a class instance or an object type it decides every key:
 //! - a field that takes the value as it is gets it, the old value dropped, with `ST_OK`: a value
 //!   of the field's own type (`any_holds_own`), any value in an `any` field, a string of a string
-//!   literal type's;
-//! - a setter, or a field that takes the value after a conversion (`value_accepts`: a number into
-//!   an integer field, a nothing into an option, a value one member of a union takes), answers
+//!   literal type's, a number converted to the field's number type as `AnySet` does, a value of a
+//!   field of a type `AnySet` has no conversion to (an enum, a union with a literal);
+//! - a setter, or a field that takes the value after another conversion (any_fits.rs: a nothing
+//!   into an option, a value one member of a union takes, an array of another type), answers
 //!   `ST_SLOW`, and std writes it through `AnySet` as without a view;
-//! - a value the field's type can't hold, a method, a getter alone, `constructor` or a
-//!   `readonly` field answers `ST_KIND`: the view becomes the copy that takes it
-//!   (std/lang/hooks/any_record.velt, module docs);
+//! - a value the field's type can't hold and a `readonly` field (`ST_KIND`), a method and
+//!   `constructor` (`ST_MEMBER`), a getter alone (`ST_GETTER`), a value a setter can't take
+//!   (`ST_SETTER`) and a typed array (`ST_TYPED`): std raises a `TypeError`
+//!   (std/lang/hooks/record_refusal.velt `writeRefusal`);
 //! - a key the shape has no member for answers `ST_ABSENT`: std stops with Node's `TypeError`
-//!   for an object that takes no new keys (#4472);
+//!   for an object that takes no new keys (#4472); `ST_SLOW` where the type's objects keep keys it
+//!   lacks (#5360), which take it;
 //! - a field of a frozen object (a freezable type's mark, frozen_mark.rs) answers
 //!   `ST_FROZEN_FIELD`: the view's write site throws Node's `TypeError` (record_view.rs).
 //!
-//! A record takes a value of its own type under any key the same way; another source (an array,
-//! a proxy) answers `ST_UNSUPPORTED`, and std decides. `*v` is the caller's unless the answer is
+//! For a record it is the record's own write of a value of its value type; a value that type
+//! can't hold answers `ST_MISFIT` (any_record_misfit.rs), any other `ST_UNSUPPORTED`.
+//!
+//! A record takes a value of its own type under any key the same way. An array answers `ST_KIND`
+//! for a value its elements don't take. Another source (a proxy), or another value of an array,
+//! answers `ST_UNSUPPORTED`, and std decides. `*v` is the caller's unless the answer is
 //! `ST_OK`. So a write the source takes costs one call and the key's comparisons, with no test
 //! before it.
 
-use velt_sema::hir::{DynMemberKind, LitValue, TyId, TyKind};
+use velt_sema::hir::{DynMemberKind, FloatTy, LitValue, TyId, TyKind};
 
-use super::any::{TAG_NULL, TAG_NUMBER, TAG_STRING, TAG_UNDEFINED};
+use super::any_fits::Fits;
 use super::any_member::{ST_OK, ST_UNSUPPORTED};
 use super::glue::Glue;
-use super::operand::proj;
-use super::{cint, FnLower};
-use crate::vir::{self, BinOp, Const, Operand, Place, Proj, Rvalue, Ty, STR_AGG};
+use super::FnLower;
+use crate::vir::{self, Operand, Place, Proj, Rvalue};
 
 /// The slot of `Glue::AnyTrySet`.
 pub(super) const SLOT_TRY_SET: i128 = 19;
-/// A value no member of that key takes (a primitive or object the field's type can't hold, a
-/// method): the view becomes the copy that takes it.
+/// A value the field's type can't hold, or a `readonly` field: std raises a `TypeError`, as for the
+/// four statuses after `ST_FROZEN_FIELD`.
 pub(super) const ST_KIND: i128 = 4;
 /// A value a setter, or the field after a conversion, takes: std writes it through `AnySet`.
 pub(super) const ST_SLOW: i128 = 5;
@@ -41,6 +47,17 @@ pub(super) const ST_ABSENT: i128 = 6;
 /// A field of a frozen object (`Object.freeze`, #2623): not written; the view's write site throws
 /// Node's `TypeError` (record_view.rs).
 pub(super) const ST_FROZEN_FIELD: i128 = 7;
+/// A value the source, a record of typed values, can't hold (`any_record_misfit.rs`, #5343): not
+/// written; the `TypeError`'s message is in its place, and the view's write site stops with it.
+pub(super) const ST_MISFIT: i128 = 8;
+/// A member that is no field: a method, `constructor`.
+pub(super) const ST_MEMBER: i128 = 9;
+/// A getter with no setter.
+pub(super) const ST_GETTER: i128 = 10;
+/// A value a setter's parameter can't hold.
+pub(super) const ST_SETTER: i128 = 11;
+/// A typed array, whose elements are not written through `any` yet (#924).
+pub(super) const ST_TYPED: i128 = 12;
 
 impl FnLower<'_, '_> {
     /// The body of `Glue::AnyTrySet` for `ty` (module docs).
@@ -58,6 +75,7 @@ impl FnLower<'_, '_> {
             // A record takes any key: its `[RECORD_SET]`, of a value of its own type.
             if !self.cx.is_dynamic(val) {
                 if !self.holds_as_is(val) {
+                    self.record_misfit((key, v), ty, val);
                     return self.ret_status(ST_UNSUPPORTED);
                 }
                 let any = self.cx.any_ty();
@@ -66,10 +84,14 @@ impl FnLower<'_, '_> {
                 let (take, other) = (self.new_block(), self.new_block());
                 self.branch(ok, take, other);
                 self.switch_to(other);
+                self.record_misfit((key, v), ty, val);
                 self.ret_status(ST_UNSUPPORTED);
                 self.switch_to(take);
             }
             return self.any_set_record(data, key, v, ty, (k, val), true);
+        }
+        if let TyKind::Array(e) = self.cx.kind(ty) {
+            return self.element_kind(v, e);
         }
         let Some((d, _)) = self.plain_adt(ty) else {
             return self.ret_status(ST_UNSUPPORTED);
@@ -116,41 +138,41 @@ impl FnLower<'_, '_> {
                     let pt = f.params.get(1).map(|p| p.ty);
                     pt.map(|t| self.cx.subst(t, &r.targs))
                 })
-                .filter(|&pt| self.cx.any_unboxable(pt));
+                .filter(|&pt| self.cx.any_unboxable(pt) || self.fit_only(pt));
             match pt {
-                Some(pt) => {
-                    let vpl = self.any_out(v);
-                    let ok = self.value_accepts(&vpl, pt);
-                    self.status_if(ok, ST_SLOW, ST_KIND);
-                }
-                None => self.ret_status(ST_KIND),
+                Some(pt) => self.slow_if_fits(v, pt, ST_SETTER),
+                None => self.ret_status(ST_SETTER),
             }
             self.switch_to(next);
         }
-        // A method, a getter alone, `constructor`: the copy.
-        let mut other: Vec<&str> = (members.iter())
+        // A getter alone, a method, `constructor`.
+        let mut other: Vec<(&str, i128)> = (members.iter())
             .filter(|m| m.kind != DynMemberKind::Setter && !fields.contains(&m.name))
-            .map(|m| m.name.as_str())
+            .map(|m| match m.kind {
+                DynMemberKind::Getter => (m.name.as_str(), ST_GETTER),
+                _ => (m.name.as_str(), ST_MEMBER),
+            })
             .collect();
-        other.push("constructor");
+        other.push(("constructor", ST_MEMBER));
         other.sort_unstable();
-        other.dedup();
-        for name in other {
+        other.dedup_by_key(|(name, _)| *name);
+        for (name, status) in other {
             let next = self.on_key(key, name);
-            self.ret_status(ST_KIND);
+            self.ret_status(status);
             self.switch_to(next);
         }
-        // A standard library class's built-in members (`in` finds them on its prototype), and a
-        // typed array's elements: the copy, as before.
+        // A standard library class's built-in members (`in` finds them on its prototype).
         if let Some(b) = self.class_builtin(d) {
             if b.typed_len.is_some() {
-                return self.ret_status(ST_KIND);
+                return self.ret_status(ST_TYPED);
             }
-            self.has_names(key, b.names, ST_KIND);
-            self.has_names(key, b.extra, ST_KIND);
+            self.has_names(key, b.names, ST_MEMBER);
+            self.has_names(key, b.extra, ST_MEMBER);
         }
-        // A key the shape has no member for.
-        self.ret_status(ST_ABSENT);
+        // A key the shape has no member for: one of those the object keeps, or a new one of them,
+        // for a type whose objects keep keys it lacks (extra_keys.rs), which `AnySet` writes.
+        let kept = self.cx.extras_slot(ty).is_some();
+        self.ret_status(if kept { ST_SLOW } else { ST_ABSENT });
     }
 
     /// The write of the `any` at `*v` to field `i` of the `ty` at `vp` (module docs).
@@ -159,23 +181,32 @@ impl FnLower<'_, '_> {
         let any = self.cx.any_ty();
         let avt = self.cx.ty(any);
         let vpl = self.any_out(v);
-        let plain = self.cx.presence_slot(ty, i).is_none();
+        let plain = self.cx.written_slot(ty, i).is_none();
         let dynamic = self.cx.is_dynamic(fty);
         let literal = self.str_literals(fty).is_some();
+        let number = self.converts_number(fty);
+        let own = number || self.holds_as_is(fty);
         // Stored here: a value of the field's own type, any value in an `any` field, a string
         // of a literal type's (which `AnySet` doesn't write).
-        if plain && (dynamic || literal || (self.cx.any_unboxable(fty) && self.holds_as_is(fty))) {
-            let ok = match dynamic {
-                true => Self::ctrue(),
-                false => self.value_accepts(&vpl, fty),
-            };
+        if plain && (dynamic || literal || (self.cx.any_unboxable(fty) && own)) {
             let (take, other) = (self.new_block(), self.new_block());
-            self.branch(ok, take, other);
+            match (dynamic, literal || number) {
+                (true, _) => self.goto(take),
+                (false, true) => {
+                    self.when_fits(&vpl, fty, Fits::Field, take);
+                    self.goto(other);
+                }
+                (false, false) => {
+                    let ok = self.any_holds_own(&vpl, any, fty);
+                    self.branch(ok, take, other);
+                }
+            }
             self.switch_to(take);
             let tmp = Place::local(self.copy_to_temp(Operand::Copy(vpl.clone()), avt));
             let val = match (dynamic, literal) {
                 (true, _) => Operand::Copy(tmp),
                 (false, true) => self.any_unbox(&tmp, any, fty),
+                (false, false) if number => self.any_set_value(v, fty),
                 (false, false) => self.any_take_own(&tmp, fty),
             };
             let fp = self.field_place(vp, ty, i);
@@ -189,103 +220,67 @@ impl FnLower<'_, '_> {
                 return self.ret_status(ST_KIND);
             }
         }
+        if self.fit_only(fty) {
+            return self.set_fit_field(vp, v, (ty, i));
+        }
         if !self.cx.any_unboxable(fty) {
             return self.ret_status(ST_KIND);
         }
-        let ok = self.value_accepts(&vpl, fty);
-        self.status_if(ok, ST_SLOW, ST_KIND);
+        self.slow_if_fits(v, fty, ST_KIND);
     }
 
-    /// Ends the block with status `yes` where `ok`, else `no`.
-    fn status_if(&mut self, ok: Operand, yes: i128, no: i128) {
-        let (a, b) = (self.new_block(), self.new_block());
-        self.branch(ok, a, b);
-        self.switch_to(a);
-        self.ret_status(yes);
-        self.switch_to(b);
-        self.ret_status(no);
-    }
-
-    /// Whether a field (or setter parameter) of type `t` takes the `any` at `vp`, as it is or
-    /// converted by `AnySet` without a `TypeError`: a value of its own type (`any_holds_own`), a
-    /// number for an integer type, a nothing an option has, a value one member of a union takes,
-    /// one of a string literal type's strings. A value of another type gives `false`.
-    pub(super) fn value_accepts(&mut self, vp: &Place, t: TyId) -> Operand {
+    /// The write of the `any` at `*v` to field `i` of the `ty` at `vp`, of a type `AnySet` has no
+    /// conversion to (any_fits.rs `fit_only`).
+    fn set_fit_field(&mut self, vp: &Place, v: vir::Local, (ty, i): (TyId, u32)) {
+        let fty = self.cx.member_ty(ty, i);
+        let vpl = self.any_out(v);
+        let take = self.new_block();
+        self.when_fits(&vpl, fty, Fits::Field, take);
+        self.ret_status(ST_KIND);
+        self.switch_to(take);
         let any = self.cx.any_ty();
-        let desc = Operand::Copy(proj(vp, Proj::Field(1)));
-        if self.cx.is_dynamic(t) {
-            return Self::ctrue();
-        }
-        if let Some(lits) = self.str_literals(t) {
-            let tag = self.any_tag_of(desc);
-            let is_str = Rvalue::Binary(BinOp::Eq, tag, cint(TAG_STRING as i128, Ty::U64));
-            let is_str = self.rvalue_temp(Ty::Bool, is_str);
-            let (test, no, join) = (self.new_block(), self.new_block(), self.new_block());
-            let out = Place::local(self.temp(Ty::Bool));
-            self.branch(is_str, test, no);
-            self.switch_to(test);
-            let data = Operand::Copy(proj(vp, Proj::Field(0)));
-            let mut any_eq = Operand::Const(Const::Bool(false), Ty::Bool);
-            for l in &lits {
-                let lit = self.str_lit(l);
-                let la = self.operand_addr(lit, Ty::Agg(STR_AGG));
-                let eq = self.str_eq(data.clone(), la);
-                any_eq = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::BitOr, any_eq, eq));
+        let avt = self.cx.ty(any);
+        let tmp = Place::local(self.copy_to_temp(Operand::Copy(vpl), avt));
+        let val = self.fit_value(&tmp, fty);
+        let fp = self.field_place(vp, ty, i);
+        let order = self.order_before_write(&fp, ty, i);
+        // An optional field that keeps "absent" apart is present once written, as in `AnySet`.
+        if let Some(slot) = self.cx.written_slot(ty, i) {
+            let mut flag = fp.clone();
+            if let Some(Proj::Field(x)) = flag.proj.last_mut() {
+                *x = slot;
             }
-            self.assign(out.clone(), Rvalue::Use(any_eq));
-            self.goto(join);
-            self.switch_to(no);
-            self.assign(
-                out.clone(),
-                Rvalue::Use(Operand::Const(Const::Bool(false), Ty::Bool)),
-            );
-            self.goto(join);
-            self.switch_to(join);
-            return Operand::Copy(out);
+            self.assign(flag, Rvalue::Use(Self::ctrue()));
         }
-        match self.cx.kind(t) {
-            TyKind::Int(_) => {
-                let tag = self.any_tag_of(desc);
-                let n = Rvalue::Binary(BinOp::Eq, tag, cint(TAG_NUMBER as i128, Ty::U64));
-                return self.rvalue_temp(Ty::Bool, n);
-            }
-            TyKind::Option(inner, n) => {
-                let tag = self.any_tag_of(desc);
-                let own = match (n.has_null(), n.has_undefined()) {
-                    (true, true) => Rvalue::Binary(BinOp::Le, tag, cint(TAG_NULL as i128, Ty::U64)),
-                    (true, false) => {
-                        Rvalue::Binary(BinOp::Eq, tag, cint(TAG_NULL as i128, Ty::U64))
-                    }
-                    _ => Rvalue::Binary(BinOp::Eq, tag, cint(TAG_UNDEFINED as i128, Ty::U64)),
-                };
-                let nothing = self.rvalue_temp(Ty::Bool, own);
-                let inner = self.value_accepts(vp, inner);
-                return self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::BitOr, nothing, inner));
-            }
-            _ => {}
-        }
-        if self.cx.is_union(t) {
-            let n = match self.cx.kind(t) {
-                TyKind::Adt(d, _) => self.cx.enum_def(d).variants.len() as u32,
-                _ => 0,
-            };
-            let mut out = Operand::Const(Const::Bool(false), Ty::Bool);
-            for k in 0..n {
-                for pt in self.cx.variant_tys(t, k) {
-                    let one = self.value_accepts(vp, pt);
-                    out = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::BitOr, out, one));
-                }
-            }
-            return out;
-        }
-        if self.holds_as_is(t) {
-            return self.any_holds_own(vp, any, t);
-        }
-        Operand::Const(Const::Bool(false), Ty::Bool)
+        self.any_replace(fp, val, fty);
+        self.order_written(order);
+        self.ret_status(ST_OK);
+    }
+
+    /// Ends the block with `ST_SLOW` where a field or setter parameter of type `t` takes the `any`
+    /// at `*v`, else with `other`.
+    fn slow_if_fits(&mut self, v: vir::Local, t: TyId, other: i128) {
+        let vpl = self.any_out(v);
+        let yes = self.new_block();
+        self.when_fits(&vpl, t, Fits::Field, yes);
+        self.ret_status(other);
+        self.switch_to(yes);
+        self.ret_status(ST_SLOW);
+    }
+
+    /// Of an array of `e`s: `ST_KIND` where an element doesn't take the `any` at `*v`, else
+    /// `ST_UNSUPPORTED`, and std writes it. The key may name none of its elements, which std tells.
+    fn element_kind(&mut self, v: vir::Local, e: TyId) {
+        let vpl = self.any_out(v);
+        let fits = self.new_block();
+        self.when_fits(&vpl, e, Fits::Field, fits);
+        self.ret_status(ST_KIND);
+        self.switch_to(fits);
+        self.ret_status(ST_UNSUPPORTED);
     }
 
     /// The strings of `t` when it is a string literal type or a union of them.
-    fn str_literals(&mut self, t: TyId) -> Option<Vec<String>> {
+    pub(super) fn str_literals(&mut self, t: TyId) -> Option<Vec<String>> {
         if let TyKind::Literal(LitValue::Str(s)) = self.cx.kind(t) {
             return Some(vec![s.to_string()]);
         }
@@ -309,11 +304,27 @@ impl FnLower<'_, '_> {
         Some(out)
     }
 
+    /// Is `t` a number type other than `number`, whose value an `any` holds as a `number`: an
+    /// integer type, `f32` or a storage float?
+    fn converts_number(&self, t: TyId) -> bool {
+        matches!(
+            self.cx.kind(t),
+            TyKind::Int(_) | TyKind::Float(FloatTy::F32 | FloatTy::F16 | FloatTy::BF16)
+        )
+    }
+
     /// Does a value of type `t` held by an `any` have one test that it is a `t` as it is
-    /// (`any_holds_own`), with no conversion (not a union, an option, a string literal type,
-    /// `void` or a dynamic type)?
+    /// (`any_holds_own`), with no conversion (not a union, an option, an enum, a string literal
+    /// type, `void`, a dynamic type or a number type but `number`)?
     fn holds_as_is(&mut self, t: TyId) -> bool {
+        if self.converts_number(t) {
+            return false;
+        }
         if self.cx.is_dynamic(t) || self.cx.is_union(t) || self.cx.ty(t) == crate::vir::Ty::Unit {
+            return false;
+        }
+        // An enum's member is held as its number or string.
+        if self.any_unboxes_enum(t).is_some() {
             return false;
         }
         !matches!(

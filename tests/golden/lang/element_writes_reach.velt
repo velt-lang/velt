@@ -1,0 +1,159 @@
+// The elements of a cast array, record or tuple are the objects themselves where a write may
+// reach one (#5879), by whatever way: a result, a parameter, a module variable, a closure, a
+// field, a `Map`, a pattern, a generator, an
+// `any`; and an object within one.
+interface User {
+  name: string;
+  age: number;
+}
+
+const rows = [
+  { name: "a", age: 1, id: 1 },
+  { name: "b", age: 2, id: 2 },
+];
+const db: any = { rows };
+
+function first(us: User[]): User {
+  return us[0];
+}
+
+function birthday(u: User): void {
+  u.age++;
+}
+
+birthday(first(db.rows as User[]));
+console.log(rows[0].age);
+let cur: User | null = null;
+
+function pick(i: number): void {
+  cur = (db.rows as User[])[i];
+}
+
+pick(1);
+if (cur) {
+  (cur as User).age = 50;
+}
+console.log(rows[1].age);
+(db.rows as User[]).forEach((u) => {
+  u.age += 1;
+});
+console.log(rows.map((r) => r.age).join());
+
+class Sel {
+  u: User | undefined = undefined;
+  set(us: User[]): void {
+    this.u = us.find((x) => x.name === "b");
+  }
+}
+
+const sel = new Sel();
+sel.set(db.rows as User[]);
+if (sel.u) {
+  sel.u.age = 9;
+}
+console.log(rows[1].age);
+const [p, q] = db.rows as User[];
+p.age = 70;
+q.age += 1;
+console.log(rows.map((r) => r.age).join());
+
+type Row = { o: { k: number }; n: number };
+
+const src: any = [
+  { o: { k: 1, z: 2 }, n: 1, x: "q" },
+  { o: { k: 3, z: 4 }, n: 2, x: "r" },
+];
+for (const e of src as Row[]) {
+  e.o.k += 76;
+}
+const o = (src as Row[])[0].o;
+o.k++;
+console.log(JSON.stringify(src));
+const byKey = new Map<string, Row>();
+for (const r of src as Row[]) {
+  byKey.set("k" + r.n, r);
+}
+byKey.get("k2")!.n = 20;
+const later = (r: Row) => () => {
+  r.n = 30;
+};
+later((src as Row[])[0])();
+console.log(src[0].n, src[1].n);
+const again: any = (src as Row[])[1];
+again.n = 40;
+console.log(src[1].n);
+const record: any = { a: { n: 1, o: { k: 1 }, x: 1 } };
+const rows2 = record as Record<string, Row>;
+rows2["a"].n = 6;
+for (const v of Object.values(rows2)) {
+  v.n++;
+}
+const pair: any = [{ n: 1, o: { k: 1 }, x: 2 }, "s"];
+const [head] = pair as [Row, string];
+head.n = 8;
+console.log(record.a.n, pair[0].n);
+
+// Through a generator, and after an array of other objects took one in.
+function* each(): Generator<Row> {
+  yield (src as Row[])[0];
+}
+
+for (const r of each()) {
+  r.n = 50;
+}
+const mixed: Row[] = [{ n: 0, o: { k: 0 } }];
+const alias = mixed;
+alias.push((src as Row[])[1]);
+mixed[1].n = 60;
+
+class Held {
+  rows: Row[] = [];
+  last: Row | null = null;
+}
+
+const held = new Held();
+held.rows = src as Row[];
+held.last = held.rows[0];
+held.last.o.k = 5;
+console.log(JSON.stringify(src), mixed[0].n);
+
+// Through helpers that other calls give other objects, a generic class's object, static fields.
+function eachOf<T>(xs: T[], f: (x: T) => void): void {
+  for (const x of xs) {
+    f(x);
+  }
+}
+
+class Box<T> {
+  private items: T[] = [];
+  add(x: T): this {
+    this.items.push(x);
+    return this;
+  }
+  each(f: (x: T) => void): void {
+    this.items.forEach((x) => f(x));
+  }
+}
+
+const others: Row[] = [{ n: 0, o: { k: 0 } }];
+eachOf(others, (r) => {
+  r.n = -1;
+});
+eachOf(src as Row[], (r) => {
+  r.n = 70;
+});
+new Box<Row>().add(others[0]).each((r) => {
+  r.o.k = -2;
+});
+new Box<Row>().add((src as Row[])[1]).each((r) => {
+  r.o.k = 71;
+});
+const table = { p: { n: 1, o: { k: 1 }, x: 1 } };
+const held2: any = table;
+
+class Statics {
+  static one: Row = (held2 as Record<string, Row>)["p"]!;
+}
+
+Statics.one.n = 72;
+console.log(JSON.stringify(src), JSON.stringify(others), table.p.n);

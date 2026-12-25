@@ -1,0 +1,129 @@
+// check: no leaks
+// A `null!` where an interface with methods is expected that no class implements, only object
+// literals (#5855): sigx's `const ctx: Ctx = { app: null! }`. It stopped the program with "the
+// value is not an App (it is null)". As in Node it is `null` to every test, two of them are the
+// same value (also as keys), a member used on it is a `TypeError`, and the slot takes an object
+// later. `null as any` and `undefined as any` there are the same.
+interface Base {
+  id(): number;
+}
+
+interface App extends Base {
+  name: string;
+  hello(): string;
+}
+
+interface Ctx {
+  app: App;
+  list: App[];
+}
+
+class Holder {
+  app: App = null!;
+}
+
+function make(n: string): App {
+  return {
+    name: n,
+    hello() {
+      return "hi " + this.name;
+    },
+    id() {
+      return n.length;
+    },
+  };
+}
+
+function show(a: App): string {
+  return a === null ? "null" : a.hello();
+}
+
+function same<T>(x: T, y: T): boolean {
+  return x === y;
+}
+
+function text(e: unknown): string {
+  return (e as Error).name + ": " + (e as Error).message;
+}
+
+function tests(ctx: Ctx) {
+  console.log(ctx.app === null, ctx.app == null, !ctx.app, show(ctx.app), typeof ctx.app);
+  console.log(ctx.app ?? "none", (ctx.app || ctx.list[1]).hello(), ctx.app?.hello(), ctx.app?.name);
+  console.log(ctx.app, String(ctx.app), JSON.stringify({ a: ctx.app }));
+  console.log(ctx.list.length, ctx.list[0] === null, show(ctx.list[1]));
+  const b: Base = ctx.app;
+  const n: App | null = ctx.app;
+  const u: any = ctx.app;
+  console.log(b === null, b?.id(), n === null, n, u === null, u);
+  console.log({ ...ctx }.app === null);
+}
+
+function errors(ctx: Ctx) {
+  try {
+    ctx.app.hello();
+  } catch (e) {
+    console.log(text(e));
+  }
+  try {
+    console.log(ctx.app.name);
+  } catch (e) {
+    console.log(text(e));
+  }
+  try {
+    ctx.app.name = "x";
+  } catch (e) {
+    console.log(text(e));
+  }
+}
+
+function identity() {
+  const a: App = null!;
+  const b: App = null!;
+  const c: App = undefined!;
+  const d = make("d");
+  console.log(a === b, a === c, a === d, d === d, a !== b, same(a, b), same(a, c), same(a, d));
+  console.log([a, d].indexOf(b), [d, a].includes(b), new Set([a, b, d]).size);
+  const m = new Map<App, number>([
+    [a, 1],
+    [d, 2],
+  ]);
+  console.log(m.get(b), m.get(d), m.has(c));
+}
+
+function filled(ctx: Ctx) {
+  const before = ctx.app;
+  ctx.app = make("z");
+  console.log(show(ctx.app), ctx.app.name, ctx.app.id(), ctx.app === before);
+  ctx.app.name = "y";
+  console.log(ctx.app.hello(), before === null);
+  ctx.app = null as any;
+  console.log(ctx.app === null);
+  ctx.app = null as unknown as App;
+  console.log(ctx.app === null);
+  ctx.app = undefined as any;
+  console.log(ctx.app === undefined, ctx.app == null);
+  const h = new Holder();
+  console.log(h.app === null);
+  h.app = make("h");
+  console.log(show(h.app));
+}
+
+async function later(h: Holder): Promise<string> {
+  const a = h.app;
+  h.app = null!;
+  await Promise.resolve(0);
+  return a.hello() + " " + (h.app === null);
+}
+
+async function main(): Promise<void> {
+  const ctx: Ctx = { app: null!, list: [null!, make("l")] };
+  tests(ctx);
+  errors(ctx);
+  identity();
+  filled(ctx);
+  const h = new Holder();
+  h.app = make("later");
+  console.log(await later(h));
+}
+
+await main();

@@ -68,6 +68,7 @@ impl FnCx<'_, '_> {
             js_api: false,
             rest: false,
             defaults: f.generics.defaults.clone(),
+            consts: vec![],
         };
         let n = c.slot_names.len();
         let mut slots = vec![None; n];
@@ -107,9 +108,14 @@ impl FnCx<'_, '_> {
             ));
             return self.error_expr(span);
         }
-        let Some(args) = self.raw_memory_args(i, &ck.type_args, ck.args, span) else {
+        let Some(mut args) = self.raw_memory_args(i, &ck.type_args, ck.args, span) else {
             return self.error_expr(span);
         };
+        if i == Intrinsic::AnyTo {
+            // `anyToKept(value, kept)`: the conversion takes its `any` owned, as `value as T` does.
+            let value = args.remove(0);
+            args.insert(0, self.share_if_place(value));
+        }
         let e = self.intrinsic(i, args, ck.ret, span);
         if i == Intrinsic::SpawnHandled {
             self.spawned_promises(&e);
@@ -217,6 +223,7 @@ impl FnCx<'_, '_> {
             js_api: false,
             rest: false,
             defaults: vec![],
+            consts: vec![],
         }
     }
 
@@ -246,6 +253,7 @@ impl FnCx<'_, '_> {
             js_api: false,
             rest: false,
             defaults: vec![],
+            consts: vec![],
         }
     }
 
@@ -295,11 +303,11 @@ impl FnCx<'_, '_> {
             I::Sleep => (vec![(i64_, C)], ty.promise(unit), false),
             I::YieldNow => (vec![], ty.promise(unit), false),
             I::PromiseAll => {
-                let ps = ty.array(pt);
+                let ps = ty.readonly_array(pt);
                 let arr = ty.array(t);
                 (vec![(ps, O)], ty.promise_rejecting(arr, e), true)
             }
-            I::PromiseRace => (vec![(ty.array(pt), O)], pt, true),
+            I::PromiseRace => (vec![(ty.readonly_array(pt), O)], pt, true),
             I::PerfNow => (vec![], ty.f64, false),
             I::DateNow => (vec![], i64_, false),
             I::SharedAdd => (vec![(shared, B), (t, C)], t, true),

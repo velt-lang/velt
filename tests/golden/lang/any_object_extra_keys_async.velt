@@ -1,0 +1,34 @@
+// A program with async code keeps the keys an object converted from `any` has that its type lacks
+// (#5360): std's promises hold values as `any` too, which must not switch the keeping off. Its
+// Node twin is the `.mjs`.
+
+type P = { a: number };
+
+function show(label: string, g: any): void {
+  console.log(label, g.a, g.b, "b" in g, "c" in g);
+}
+
+async function later(x: any): Promise<P> {
+  await Promise.resolve();
+  return x as P;
+}
+
+function now(x: P): any {
+  return x;
+}
+
+async function main(): Promise<void> {
+  show("sync", now({ a: 1, b: 2 } as any));
+  const r: any = await later({ a: 8, b: 9 });
+  show("awaited", r);
+  const source: any = await Promise.resolve({ a: 8, b: 9 });
+  const w = now(source);
+  w.c = 3;
+  show("written", w);
+  const both = await Promise.all([later({ a: 1, b: "x" }), later({ a: 2 })]);
+  for (const p of both) {
+    show("all", p as any);
+  }
+}
+
+await main();

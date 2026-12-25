@@ -1,0 +1,8 @@
+variable: the first text, on the heap1the second text, on the heap2 11
+getter: the first text, on the heap1the second text, on the heap2 11
+self: the first text, on the heap1the second text, on the heap2 11
+method: the first text, on the heap1the second text, on the heap2 11
+pattern: the first text, on the heap1the second text, on the heap2 11
+list: the first text, on the heap1the second text, on the heap2 11
+object: the first text, on the heap1the second text, on the heap2 11
+closure: the first text, on the heap1the second text, on the heap2 11

@@ -57,8 +57,8 @@ impl<'a> Printer<'a> {
             }
             out.push(hardline());
             for c in self.comments.take_before(next) {
-                out.push(text(c.text));
-                out.push(hardline());
+                let start = self.keep_after(Some(&c));
+                out.push(cat![c.text, hardline(), start]);
             }
         }
         let decorators = match early.take() {
@@ -96,6 +96,7 @@ impl<'a> Printer<'a> {
             (true, k) => format!("{}* ", k.trim_end()),
         };
         group(cat![
+            self.keep_until(sig.name.span.lo, sig.name.span.lo + 1),
             keyword,
             self.prop_key(&sig.name),
             generics,
@@ -126,7 +127,7 @@ impl<'a> Printer<'a> {
             Some(p) if is_method_this(&p.name) => &params[1..],
             _ => params,
         };
-        let list = self.list(
+        let mut list = self.list(
             params,
             end,
             |p| (p.span.lo, p.span.hi),
@@ -163,11 +164,10 @@ impl<'a> Printer<'a> {
                 if param.rest {
                     return cat![mods, "...", name, ": ", p.ty(&param.ty)];
                 }
-                // `status = 302`: the type comes from the default (it has the default's span).
-                let inferred = param
-                    .default
-                    .as_ref()
-                    .is_some_and(|d| d.span == param.ty.span);
+                // `status = 302`: the type comes from the default (it has the default's span);
+                // `set x(v)`: from the getter (it has the name's).
+                let inferred = param.ty.span == param.name.span
+                    || (param.default.as_ref()).is_some_and(|d| d.span == param.ty.span);
                 // A default the function applies itself has the parser's `| undefined`
                 // (zero-width), which `ty_optional` leaves out.
                 let mut doc = if inferred {
@@ -183,6 +183,7 @@ impl<'a> Printer<'a> {
                 doc
             },
         );
+        list.ends_in_rest = params.last().is_some_and(|p| p.rest);
         delimited("(", list, ")", false)
     }
 
@@ -202,10 +203,9 @@ impl<'a> Printer<'a> {
         let docs = generics
             .iter()
             .map(|g| {
-                // `<const T>` (the AST does not keep the `const`).
-                let name = match crate::source::word_before(self.src, g.name.span.lo) {
-                    Some("const") => format!("const {}", g.name.name),
-                    _ => g.name.name.clone(),
+                let name = match g.constant {
+                    true => format!("const {}", g.name.name),
+                    false => g.name.name.clone(),
                 };
                 let head = if g.bounds.is_empty() {
                     text(name)
@@ -242,9 +242,9 @@ impl<'a> Printer<'a> {
             Some(p) if is_method_this(&p.name) => &params[1..],
             _ => params,
         };
-        let list = self.list(
+        let mut list = self.list(
             params,
-            ret.map_or(body_lo, |r| r.span.lo),
+            ret.map_or_else(|| self.arrow_params_end(body, body_lo), |r| r.span.lo),
             |p| {
                 let hi = p.ty.as_ref().map_or(p.name.span.hi, |t| t.span.hi);
                 let hi = p.default.as_ref().map_or(hi, |d| d.span.hi.max(hi));
@@ -262,7 +262,10 @@ impl<'a> Printer<'a> {
                 }
                 let dots = if param.rest { "..." } else { "" };
                 // A default the arrow applies itself has the parser's `| undefined` (zero-width).
-                let ty = match &param.ty {
+                // `(a: number, b = a)`: `b`'s type comes from its default, whose span it has.
+                let default_span = param.default.as_ref().map(|d| d.span);
+                let written = (param.ty.as_ref()).filter(|t| Some(t.span) != default_span);
+                let ty = match written {
                     Some(ty) if param.default.is_some() => cat![": ", p.ty_optional(ty)],
                     Some(ty) => cat![": ", p.ty(ty)],
                     None => nil(),
@@ -275,9 +278,16 @@ impl<'a> Printer<'a> {
                 cat![dots, name, ty, default]
             },
         );
+        list.ends_in_rest = params.last().is_some_and(|p| p.rest);
         let asyncness = if is_async { "async " } else { "" };
         let type_params = self.generic_params(type_params);
-        let ret = self.return_type(ret);
+        let ret = match ret {
+            // `(): ((string[]) => void) => body`: without them the first `=>` is the arrow's.
+            Some(ty) if method.is_none() && self.ends_in_unnamed_params(ty) => {
+                cat![": (", self.ty(ty), ")"]
+            }
+            ret => self.return_type(ret),
+        };
         let throws = self.throws_clause(throws);
         // An object-literal method `name(params) { body }` (parsed as `name: (params) => {}`).
         if let (Some(name), ArrowBody::Block(b)) = (method, body) {
@@ -305,13 +315,29 @@ impl<'a> Printer<'a> {
         }
     }
 
+    /// Where the comments of an arrow's parameters end when it has no return type: at its body,
+    /// but at `=>` when the body has a safety comment, which stays right above it.
+    fn arrow_params_end(&self, body: &ArrowBody, body_lo: u32) -> u32 {
+        if !matches!(body, ArrowBody::Expr(_)) || !self.starts_kept_line(body_lo) {
+            return body_lo;
+        }
+        let mut before = self.src.get(..body_lo as usize).unwrap_or("");
+        while let Some(at) = before.rfind("=>") {
+            if !self.comments.covers(at as u32) {
+                return at as u32;
+            }
+            before = &before[..at];
+        }
+        body_lo
+    }
+
     /// `head body` where `body` is an expression after `=>`: on the same line if it breaks
     /// nicely by itself (calls, literals, blocks...), else indented on the next line when long.
     pub(super) fn body_after(&mut self, head: Doc, body: &Expr) -> Doc {
         if super::jsx::is_jsx_layout(body) {
             return cat![head, " ", self.expr_jsx_parens(body)];
         }
-        if breaks_itself(body) {
+        if breaks_itself(body) && !self.starts_kept_line(body.span.lo) {
             return cat![head, " ", self.expr(body)];
         }
         group(cat![head, indent(cat![line(), self.expr_no_indent(body)])])

@@ -188,7 +188,7 @@ impl super::Cx<'_> {
             return vec![];
         }
         // Where the types whose instances are one value are written.
-        let span = (self.hir.arg_free_generic_fns.iter())
+        let span = (self.hir.arg_free_generic_fns().all())
             .filter_map(|d| match self.hir.def(*d) {
                 hir::Def::Interface(i) => Some(i.span),
                 _ => None,

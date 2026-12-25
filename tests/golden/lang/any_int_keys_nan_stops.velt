@@ -1,0 +1,4 @@
+// `add` through `any` of `NaN` on a `Set` of `i32` stops instead of storing `0` (#5563).
+const s: any = new Set<i32>();
+s.add(NaN);
+console.log(s.size);

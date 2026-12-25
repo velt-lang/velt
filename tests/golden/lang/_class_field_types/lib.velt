@@ -1,0 +1,13 @@
+export class Inner {
+  v = { k: [1, 2] };
+  twice = (n: number) => n * 2;
+}
+
+export function mk() {
+  return new Inner();
+}
+
+export enum Mode {
+  On = "on",
+  Off = "off",
+}

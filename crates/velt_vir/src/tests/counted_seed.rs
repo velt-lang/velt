@@ -77,6 +77,28 @@ fn a_seed_carries_over_to_an_edited_version() {
     );
 }
 
+/// An array literal beside the array type it is given to: the checker makes a twin of `string[]`
+/// (`TyTable::twin`), which has the same name in a seed.
+const TWIN: &str = "function firsts(xs: string[]): string[] { return [xs[0]]; }
+function main() {
+  const a: string[] = [\"a\"];
+  const b = a;
+  const grow = () => { b.push(\"b\"); };
+  grow();
+  console.log(a.length, firsts(a).length);
+}
+";
+
+/// A seed's name counts the type itself, not its twin, which the first pass would find again.
+#[test]
+fn a_seed_names_a_type_and_not_its_twin() {
+    let (cold, seed, _) = lower(TWIN, None);
+    let (warm, again, warm_passes) = lower(TWIN, Some(&seed));
+    assert_eq!(warm_passes, 1, "the seed's types are the program's");
+    assert_eq!(again, seed);
+    assert!(warm == cold, "the same program with and without the seed");
+}
+
 /// [`V1`] after an edit that stops sharing `Node`: one binding, no closure.
 const V3: &str = "class Node { v: number = 0; next: Node | null = null; }
 function main() {
@@ -154,7 +176,7 @@ fn a_stale_seed_never_makes_a_read_exclusive() {
     );
 }
 
-/// A `Config` shared through a second binding (counted), a `WeakRef` of a `Holder` of a
+/// A `Config` shared through a second binding (counted), a `WeakMap` whose key is a `Holder` of a
 /// `Config`, and an `RwLock` of a `Config`: the weak walk from `Holder` reaches the counted
 /// `Config`, which becomes weak-capable, so the lock's `read` is exclusive.
 const WALK_V1: &str = "class Config { n: number = 1; }
@@ -165,10 +187,11 @@ function main() {
   b.n = 2;
   console.log(a.n);
   const h = new Holder();
-  const w = new WeakRef(h);
+  const w = new WeakMap<Holder, number>();
+  w.set(h, 1);
   const lk = new RwLock(new Config());
   lk.read((x) => console.log(x.n));
-  console.log(w.deref() !== undefined);
+  console.log(w.has(h));
 }
 ";
 
@@ -181,10 +204,11 @@ function main() {
   a.n = 2;
   console.log(a.n);
   const h = new Holder();
-  const w = new WeakRef(h);
+  const w = new WeakMap<Holder, number>();
+  w.set(h, 1);
   const lk = new RwLock(new Config());
   lk.read((x) => console.log(x.n));
-  console.log(w.deref() !== undefined);
+  console.log(w.has(h));
 }
 ";
 
@@ -200,6 +224,19 @@ fn a_seeded_class_the_weak_walk_reaches_never_makes_a_read_exclusive() {
     let (warm, warm_seed, _) = lower(WALK_V2, Some(&seed));
     assert!(warm == cold, "v2 with v1's seed is lowered as without it");
     assert_eq!(warm_seed, cold_seed);
+}
+
+/// Nothing is followed from the target of a `WeakRef`: a lock of a class that it leads to is read
+/// beside others.
+#[test]
+fn a_class_a_weak_refs_target_leads_to_is_read_beside_others() {
+    let src = WALK_V1
+        .replace("new WeakMap<Holder, number>()", "new WeakRef(h)")
+        .replace("  w.set(h, 1);\n", "")
+        .replace("w.has(h)", "w.deref() !== undefined");
+    let (v, seed, _) = lower(&src, None);
+    assert!(seed.names("adt Config"), "Config is counted");
+    assert!(reads(&v) && !writes(&v));
 }
 
 /// What the dev host restarts for instead of swapping (#2653): `next` lowered from `prev`'s seed,
@@ -295,4 +332,116 @@ function main() {
 fn a_class_that_stops_being_weak_capable_is_a_representation_change() {
     let reason = change(WEAKREF_V1, WEAKREF_V2).expect("a change");
     assert!(reason.ends_with("is no longer weak-capable"), "{reason}");
+}
+
+/// A program whose values of `Holder`, in `Outer` and as they are, live as long as `kept`.
+const TYPES: &str = "class Text { words: string[] = []; }
+class Count { n: number = 7; }
+enum Mood { Good, Bad }
+interface Shape { area(): number; name(): string; }
+class Square implements Shape { area(): number { return 1; } name(): string { return \"sq\"; } }
+class Holder {
+  part: Count = new Count();
+  text: Text = new Text();
+  list: number[] = [1];
+  x: number = 1;
+  y: number = 2;
+  mood: Mood = Mood.Bad;
+}
+type Outer = { inner: Holder };
+let kept: Outer[] = [];
+function show(h: Holder, n: number): string { return `${h.x} ${n}`; }
+function main() {
+  kept = [{ inner: new Holder() }];
+  const s: Shape = new Square();
+  const seen = kept[0].inner;
+  const log = () => { console.log(seen.x); };
+  log();
+  console.log(show(seen, seen.y), s.area(), s.name(), seen.mood === Mood.Good, seen.text.words.length, seen.list.length);
+}
+";
+
+/// What is asked of a type is its fields, not its layout: an object is a pointer whatever its
+/// class, so none of these edits changes a layout (#5220).
+#[test]
+fn an_edit_of_a_type_is_a_representation_change() {
+    for (from, to, reason) in [
+        (
+            "part: Count = new Count();\n  text: Text = new Text();",
+            "part: Text = new Text();\n  text: Text = new Text();",
+            "the type of Holder.part changed",
+        ),
+        (
+            "list: number[] = [1];",
+            "list: string[] = [];",
+            "the type of Holder.list changed",
+        ),
+        (
+            "x: number = 1;\n  y: number = 2;",
+            "y: number = 2;\n  x: number = 1;",
+            "the fields of Holder changed",
+        ),
+        (
+            "part: Count = new Count();",
+            "part: Count = new Count();\n  more: number = 0;",
+            "Holder gained a field",
+        ),
+        (
+            "Good, Bad",
+            "Bad, Good",
+            "the members of Mood changed",
+        ),
+        (
+            "area(): number; name(): string;",
+            "name(): string; area(): number;",
+            "the members of Shape changed",
+        ),
+        (
+            "h: Holder, n: number): string",
+            "h: Holder, n: number | string): string",
+            "the signature of show changed",
+        ),
+        (
+            "type Outer = { inner: Holder };",
+            "type Outer = { inner: Holder; more?: number };",
+            "the type of a module state slot changed",
+        ),
+        (
+            "const seen = kept[0].inner;",
+            "const seen = { x: 1, y: 2, mood: Mood.Bad, part: new Count(), text: new Text(), list: [1] };",
+            "the captures of main::{closure#0} changed",
+        ),
+    ] {
+        let next = TYPES.replacen(from, to, 1);
+        assert_ne!(next, TYPES, "{from}");
+        let next = match reason.contains("captures") {
+            true => next.replacen("show(seen, seen.y)", "show(new Holder(), 2)", 1),
+            false => next,
+        };
+        assert_eq!(change(TYPES, &next).as_deref(), Some(reason), "{to}");
+    }
+}
+
+#[test]
+fn an_edit_of_code_is_no_representation_change() {
+    for (from, to) in [
+        ("n: number = 7;", "n: number = 8;"),
+        (
+            "class Count {",
+            "class New { z: number = 1; }\nclass Count {",
+        ),
+        (
+            "n: number = 7;",
+            "n: number = 7; twice(): number { return this.n * 2; }",
+        ),
+        ("return `${h.x} ${n}`;", "return `${h.x + 1} ${n}`;"),
+        (
+            "function main() {",
+            "function more(): number { return 1; }\nfunction main() {",
+        ),
+    ] {
+        let next = TYPES.replacen(from, to, 1);
+        assert_ne!(next, TYPES, "{from}");
+        assert_eq!(change(TYPES, &next), None, "{to}");
+    }
 }

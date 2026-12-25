@@ -1,0 +1,31 @@
+const 5
+reverse 5
+parameter 5
+let 5
+nested 5 5
+boolean true
+replaced 2 9
+replaced 3 9
+replaced through a name 2 9
+replaced in a call 2 9
+loop 1 5
+loop 5 6
+loop 6 7
+closure 2 3
+two names 2 1
+number 1 7 1
+tuple 5 2
+tuple itself [ 5, 6 ] [ 5, 6 ]
+this 5
+static 5
+generator 1
+generator 5
+union 5
+module 5
+module 6
+element 5
+element 9 6
+callback 5
+argument 3
+optional 5
+async 5

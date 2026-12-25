@@ -148,7 +148,7 @@ fn mentions_in(cx: &Ctx, module: usize, t: &ast::TypeExpr, depth: u32) -> bool {
         K::Array(t) | K::TupleRest(t) | K::TupleOptional(t) | K::Weak(t) | K::KeyOf(t) => {
             mentions_in(cx, module, t, depth + 1)
         }
-        K::Tuple(ts) | K::Union(ts) | K::Intersection(ts) => any(ts),
+        K::Tuple { elems: ts, .. } | K::Union(ts) | K::Intersection(ts) => any(ts),
         K::Function { params, ret, .. } => any(params) || mentions_in(cx, module, ret, depth + 1),
         K::GenericFunction { ty, .. } | K::Construct { ty, .. } => {
             mentions_in(cx, module, ty, depth + 1)

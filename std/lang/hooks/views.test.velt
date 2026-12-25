@@ -119,4 +119,39 @@ describe("views", () => {
     // Object views are another table.
     expect(viewGet(obj)).toBe(0);
   });
+
+  it("keeps the views of many objects and types apart", () => {
+    // One map for all of them (views_map.velt): it grows past its first slots, and each removal
+    // shifts the entries after it back, which must keep every other entry findable.
+    const key = (i: usize): usize => (0x20_0000 + i * 64) | 1;
+    const value = (i: usize, ty: u64): usize => i * 8 + (ty as usize);
+    for (let i: usize = 1; i <= 200; i++) {
+      for (let ty: u64 = 1; ty <= 3; ty++) {
+        arrayViewPut(key(i), ty, value(i, ty));
+      }
+    }
+    for (let i: usize = 1; i <= 200; i++) {
+      // The odd objects lose their view of type 2, the multiples of three all of theirs.
+      if (i % 2 === 1) {
+        recordViewRemove(key(i), 2, value(i, 2));
+      }
+      if (i % 3 === 0) {
+        for (let ty: u64 = 1; ty <= 3; ty++) {
+          recordViewRemove(key(i), ty, value(i, ty));
+        }
+      }
+    }
+    let found: usize = 0;
+    for (let i: usize = 1; i <= 200; i++) {
+      for (let ty: u64 = 1; ty <= 3; ty++) {
+        const gone = i % 3 === 0 || (ty === 2 && i % 2 === 1);
+        if (arrayViewGet(key(i), ty) === (gone ? 0 : value(i, ty))) {
+          found++;
+        }
+        recordViewRemove(key(i), ty, value(i, ty));
+      }
+    }
+    expect(found).toBe(600);
+    expect(arrayViewGet(key(1), 1)).toBe(0);
+  });
 });

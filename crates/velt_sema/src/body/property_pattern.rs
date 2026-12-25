@@ -31,7 +31,7 @@ impl FnCx<'_, '_> {
         })
     }
 
-    /// When the object pattern `fields` takes a method out of `init` (checked from `e`; `const
+    /// When the object pattern `fields` takes a method out of `init`, or a key of a record (checked from `e`; `const
     /// { insert } = options;`), the value to take it apart from by member expressions
     /// (`pattern_defaults.rs` `object_decls`), so that a method is read as a function value
     /// (`method_value.rs`): `e` itself when it is a variable or a path of fields (read in place,
@@ -44,9 +44,12 @@ impl FnCx<'_, '_> {
         out: &mut Vec<hir::Stmt>,
     ) -> Option<ast::Expr> {
         let ty = init.ty;
-        if !fields
-            .iter()
-            .any(|(key, _)| self.is_method_value(ty, &key.name))
+        // A record's too: each is declared as `const id = r.id` is, whose reads and tests know a
+        // value that may be missing (`record_present.rs`).
+        if self.record_args(ty).is_none()
+            && !fields
+                .iter()
+                .any(|(key, _)| self.is_method_value(ty, &key.name))
         {
             return None;
         }

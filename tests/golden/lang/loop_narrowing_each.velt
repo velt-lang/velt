@@ -1,0 +1,128 @@
+// check: no leaks
+// A loop that takes what is known from one variable keeps what is known of the others: a list walk
+// with a counter.
+class N {
+  v = 1;
+  next: N | null = null;
+}
+
+function chain(n: number): N | null {
+  let h: N | null = null;
+  for (let i = 0; i < n; i++) {
+    const x = new N();
+    x.v = i;
+    x.next = h;
+    h = x;
+  }
+  return h;
+}
+
+function count(h: N | null): number {
+  let count: number | undefined = 0;
+  let cur: N | null = h;
+  if (cur === null) {
+    return -1;
+  }
+  while (cur !== null) {
+    count++;
+    cur = cur.next;
+  }
+  return count;
+}
+
+function words(xs: (string | null)[]): string {
+  let last: string | null = "a";
+  let seen: string | null = "none";
+  for (const x of xs) {
+    last = last.toUpperCase() + (x ?? "-");
+    seen = x;
+  }
+  return last + " " + last.length + " " + (seen === null ? "null" : seen);
+}
+
+function many(h: N | null): string {
+  let a: number | null = 0;
+  let b: string | undefined = "";
+  let c: number | null = 1;
+  let p: N | null = h;
+  let q: N | null = h;
+  do {
+    a += 1;
+    b = b + a;
+    c = p ? p.v : null;
+    p = p ? p.next : null;
+    q = q === null ? null : q.next;
+  } while (p);
+  return `${a.toFixed(1)} ${b.length} ${c === null ? "null" : c} ${q === null}`;
+}
+
+class S {
+  total: number | null = null;
+  cur: N | null = null;
+  run(h: N | null): number {
+    this.total = 0;
+    this.cur = h;
+    while (this.cur !== null) {
+      this.total++;
+      this.cur = this.cur.next;
+    }
+    return this.total;
+  }
+}
+
+function nested(h: N | null): string {
+  let rows: number | undefined = 0;
+  let cells: number | null = 0;
+  let r: N | null = h;
+  while (r) {
+    let c: N | null = h;
+    let inner: string | null = "";
+    for (; c; c = c.next) {
+      cells++;
+      inner = inner + c.v;
+    }
+    rows += inner.length;
+    r = r.next;
+  }
+  return rows.toString() + " " + cells.toFixed(0);
+}
+
+console.log(count(chain(3)), count(null), words(["x", null, "y"]), words([null]));
+console.log(many(chain(3)), "|", many(null), new S().run(chain(4)), nested(chain(3)));
+
+// `++` and `+=` take the value of a field a cast narrowed, as a loop does.
+class Updates {
+  n: number | null = null;
+  s: string | null = null;
+  u: string | number | null = null;
+  go(x: unknown, y: unknown): string {
+    this.n = x as number;
+    this.n++;
+    const a = this.n++ + ++this.n;
+    this.n *= 2;
+    this.s = y as string;
+    this.s += "z";
+    this.s += 1;
+    for (let i = 0; i < 2; i++) {
+      this.n -= 1;
+      this.s += i;
+      this.n--;
+    }
+    return a + " " + this.n + " " + this.s;
+  }
+}
+
+function updated(x: unknown): string {
+  let c: number | null = null;
+  const clear = (): void => {
+    c = null;
+  };
+  c = x as number;
+  c++;
+  c += 2;
+  const before = `${c}`;
+  clear();
+  return before + (c === null);
+}
+
+console.log(new Updates().go(1, "a"), updated(5));

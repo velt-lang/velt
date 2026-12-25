@@ -1,0 +1,30 @@
+// check: no leaks
+// Types by position in generic code, where tuples with an array rest whose arrays are the same
+// agree on them, or name the element with a type parameter (#4885). The output is Node's.
+type Row = readonly [string, ...number[]];
+type Back = readonly [number, ...string[]];
+function rest<R extends readonly unknown[]>(r: R, at: R[1]): R[1] {
+  return at;
+}
+const a: Row = ["a", 1];
+const two: readonly [string, number, ...(string | number)[]] = ["b", 2, "c"];
+console.log(rest(a, 7), rest(two, 8));
+function head<X, A extends readonly unknown[]>(t: readonly [X, ...A]): X {
+  return t[0];
+}
+const b: Back = [5, "q"];
+const s: string = head(a);
+const n: number = head(b);
+console.log(s.length, n + 1);
+interface Branch {
+  items: readonly [string, ...Tree[]];
+}
+type Tree = number | Branch;
+const tree: Tree = { items: ["a", 5, { items: ["b"] }] };
+function show(t: Tree): string {
+  if (typeof t === "number") return String(t);
+  let out = t.items[0];
+  for (const e of t.items) out += typeof e === "string" ? "" : "(" + show(e) + ")";
+  return out;
+}
+console.log(show(tree));

@@ -1,0 +1,30 @@
+// check: no leaks
+// `cycle_ring_in_shaped_record.velt`'s rings where the program shares an array of the records'
+// values, which makes the slot array of each such record a counted block: it is still the
+// record's own, and the collector follows it (#3119).
+let gone = 0;
+
+class Node {
+  kids: Record<string, Node> | null = null;
+  constructor(public name: string) {}
+  [Symbol.dispose](): void {
+    gone++;
+  }
+}
+
+function pair(): void {
+  const a = new Node("a");
+  const b = new Node("b");
+  a.kids = { other: b, me: a, again: b };
+  b.kids = { other: a, me: b, again: a };
+}
+
+function main() {
+  const list = [new Node("c")];
+  const alias = list;
+  alias.push(new Node("d"));
+  for (let i = 0; i < 5000; i++) {
+    pair();
+  }
+  console.log(gone >= 4000, list.length);
+}

@@ -1,0 +1,37 @@
+[ 1, 'x', true ] [ [ 'b', 1 ], [ 'a', 'x' ], [ 'c', true ] ]
+[ 2, 1 ] [ [ 'y', 2 ], [ 'x', 1 ] ] [ 1, 2, 3 ]
+6
+b 1 number
+a x string
+c true boolean
+[ 1, 's' ] [ [ 'n', 1 ], [ 's', 's' ] ]
+[ 4, 'r' ] 2
+[ 1, 'x' ] [ [ 'a', 1 ], [ 'b', 2 ], [ 'c', true ] ]
+3 1
+x=1&y=2
+[ 1, 2 ] 2
+[ 'nine', 'ten', 'z' ]
+3 { a: 2, b: 4 }
+AB
+ab
+id:1,name:n,tags:2
+red #F00
+blue #00F
+true 2
+3
+{ a: { n: 2 }, b: { n: 3 } }
+[ 1, 2 ]
+[ 'b' ]
+[ true, 1 ]
+[ 1.5, 2 ] [ [ 'x', 1.5 ], [ 'y', 2 ] ]
+caught
+caught g
+f true
+hand
+[ true, 1, 'g1', 1 ] [ [ '7', true ], [ 'b', 1 ], [ 'a', 'g2' ], [ 'w', 2 ] ] [ '7', 'b', 'a', 'w' ]
+4 true
+2 [ 'k', 'inc' ]
+1
+hi
+[ 1, undefined ]
+[ 1 ]

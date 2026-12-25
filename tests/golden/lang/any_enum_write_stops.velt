@@ -1,0 +1,8 @@
+// Only the number of a member is one: another value stops at the write (Node keeps it).
+enum Mode { A, B }
+const i: { m: Mode; u: Mode | string } = { m: Mode.A, u: "s" };
+const x: any = i;
+x.u = 1; console.log(i.u);
+x.m = 1; console.log(i.m);
+x.m = "no";
+console.log(i.m);

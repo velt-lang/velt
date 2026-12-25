@@ -1,6 +1,102 @@
-// An integer has no `-0`.
-class C { a: i32 = 1; }
+// check: no leaks
+// A `-0` written through `any` to an integer is `0`, as an argument's is: no integer type holds
+// `-0`, and nothing of the number is lost (#5433). A `number` keeps it.
+class C {
+  a: i32 = 1;
+  b: u8 = 1;
+  c: i64 = 1;
+  d: u64 = 1;
+  e: i32 | string = 1;
+  f: i32 | null = 1;
+  n: number = 1;
+  put(v: i32): void {
+    this.a = v;
+  }
+}
 const c = new C();
 const x: any = c;
+const zero = Math.round(-0.2);
+console.log(Object.is(zero, -0));
+x.a = zero;
+x.b = zero;
+x.c = zero;
+x.d = zero;
+x.e = zero;
+x.f = zero;
+x.n = zero;
+console.log(c.a, c.b, c.c === 0, c.d === 0, c.e, c.f, Object.is(c.n, -0));
 x.a = -0;
 console.log(c.a);
+
+// By a key, in an array, a record, an object literal, and as an argument.
+c.a = 2;
+const k: any = "a";
+x[k] = zero;
+console.log(c.a);
+const xs: i32[] = [1, 2];
+const xa: any = xs;
+xa[0] = zero;
+xa.push(zero);
+console.log(xs);
+const r: Record<string, i32> = { p: 1 };
+const xr: any = r;
+xr.p = zero;
+xr.q = zero;
+console.log(r);
+const o = { w: 3 as i32 };
+const xo: any = o;
+xo.w = zero;
+console.log(o);
+c.a = 4;
+x.put(zero);
+console.log(c.a);
+
+// Compound assignments, a map's key, an array and a tuple held, a type parameter, `Reflect.set`
+// and a proxy.
+class D {
+  a: i32 = 1;
+  m = new Map<i32, string>();
+  s: i32[] = [];
+  t: [i32, string] = [1, "a"];
+}
+class G<T> {
+  v: T;
+  constructor(v: T) {
+    this.v = v;
+  }
+}
+const d = new D();
+const y: any = d;
+y.a += -1;
+y.a *= -0.5;
+console.log(d.a);
+y.m.set(zero, "p");
+console.log(d.m, y.m.get(-0), y.m.has(0));
+y.s = [1, zero];
+y.t[0] = zero;
+console.log(d.s, d.t);
+const g = new G<i32>(3);
+const yg: any = g;
+yg.v = zero;
+console.log(g.v);
+d.a = 5;
+Reflect.set(d, "a", zero as any);
+console.log(d.a);
+const proxied: any = new Proxy(d, {});
+proxied.a = 7;
+proxied.a = zero;
+console.log(d.a);
+
+// In a member of an object, one in an array and one passed as an argument.
+class F {
+  p: { n: i32 } = { n: 1 };
+  q: { n: i32 }[] = [];
+  take(x: { n: i32 }): i32 {
+    return x.n;
+  }
+}
+const f = new F();
+const yf: any = f;
+yf.p = { n: zero, more: 1 };
+yf.q = [{ n: zero, more: 1 }];
+console.log(f.p.n, f.q[0].n, yf.take({ n: zero, more: 1 }));

@@ -1,0 +1,240 @@
+// One value passed twice in a call: classes, interfaces, unions, generics, closures and generators (#5467).
+function id<T>(x: T): T {
+  return x;
+}
+
+function gen<T>(a: T, b: T, f: (t: T) => string): string {
+  const k: T[] = [a];
+  k.length = 0;
+  const z = "zz".repeat(20);
+  return f(b) + z.length;
+}
+
+class C implements Named {
+  hi(): void {}
+  v = [1, 2, 3];
+  name: string = "n".repeat(30);
+  static s(a: C, b: C): string {
+    const k: C[] = [a];
+    k.length = 0;
+    const z = new C();
+    z.name = "x";
+    return b.name + z.name;
+  }
+  chain(o: C): C {
+    const k: C[] = [o];
+    k.length = 0;
+    return this;
+  }
+  get me(): C {
+    return this;
+  }
+}
+
+class D extends C {
+  e: C;
+  constructor(a: C, b: C) {
+    super();
+    const k: C[] = [a];
+    k.length = 0;
+    const z = new C();
+    z.name = "x";
+    this.e = z;
+    this.name = b.name + z.name;
+  }
+}
+
+interface Named {
+  name: string;
+  hi(): void;
+}
+
+function dy(a: Named, b: Named): string {
+  const k: Named[] = [a];
+  k.length = 0;
+  const z = new C();
+  z.name = "x";
+  return b.name + z.name;
+}
+
+function dc(a: C, b: Named): string {
+  const k: C[] = [a];
+  k.length = 0;
+  const z = new C();
+  z.name = "x";
+  return b.name + z.name;
+}
+
+function op(a: C | null, b: C | undefined): string {
+  const k: (C | null)[] = [a];
+  k.length = 0;
+  const z = new C();
+  z.name = "x";
+  return (b ? b.name : "none") + z.name;
+}
+
+type S = { kind: "a"; c: C } | { kind: "b"; n: number };
+
+function un(a: C, s: S): string {
+  const k: C[] = [a];
+  k.length = 0;
+  const z = new C();
+  z.name = "x";
+  return (s.kind === "a" ? s.c.name : "b") + z.name;
+}
+
+function three(a: C, b: C, c: C): string {
+  const k: C[] = [a, c];
+  k.length = 0;
+  const z = new C();
+  z.name = "x";
+  return b.name + z.name;
+}
+
+function mp(m: Map<string, C>, c: C): string {
+  const k: Map<string, C>[] = [m];
+  k.length = 0;
+  const z = new C();
+  z.name = "x";
+  return c.name + z.name;
+}
+
+function cbs(a: C, f: () => string, g: () => string): string {
+  const k: C[] = [a];
+  k.length = 0;
+  const z = new C();
+  z.name = "x";
+  return f() + g() + z.name;
+}
+
+function wr(a: number[], f: () => void): number {
+  const k: number[][] = [a];
+  k.length = 0;
+  f();
+  return k.length;
+}
+
+function* gn(a: C, b: C): Generator<string> {
+  const k: C[] = [a];
+  k.length = 0;
+  yield b.name;
+}
+
+function dflt(a: C, b: C = a): string {
+  const k: C[] = [a];
+  k.length = 0;
+  const z = new C();
+  z.name = "x";
+  return b.name + z.name;
+}
+
+function main(): void {
+  {
+    const c = new C();
+    console.log("generic", gen(c, c, (x) => x.name));
+    const s = "s".repeat(30);
+    console.log(gen(s, s, (x) => x));
+  }
+  {
+    const c = new C();
+    console.log("static", C.s(c, c));
+  }
+  {
+    const c = new C();
+    console.log("chain", c.chain(c).chain(c).name, C.s(c.me, c));
+  }
+  {
+    const c = new C();
+    console.log("super", new D(c, c).name);
+    const d = new D(c, c);
+    console.log(C.s(d, d), d.e.name);
+  }
+  {
+    const c = new C();
+    console.log("iface", dy(c, c), dc(c, c));
+  }
+  {
+    const c: Named = new C();
+    console.log("iface value", dy(c, c));
+  }
+  {
+    const c = new C();
+    console.log("null", op(c, c));
+  }
+  {
+    const s: S = { kind: "a", c: new C() };
+    if (s.kind === "a") {
+      console.log("union", un(s.c, s));
+    }
+  }
+  {
+    const c = new C();
+    console.log("three", three(c, c, c));
+  }
+  {
+    const m = new Map<string, C>([["a", new C()]]);
+    console.log("map", mp(m, m.get("a")!));
+  }
+  {
+    const c = new C();
+    console.log("closures", cbs(c, () => c.name, () => c.v.join()));
+  }
+  {
+    const xs = [1];
+    console.log(
+      "write",
+      wr(xs, () => {
+        xs.push(2);
+      }),
+      xs.join(),
+    );
+  }
+  {
+    const c = new C();
+    for (const s of gn(c, c)) {
+      console.log("gen", s);
+    }
+  }
+  {
+    const c = new C();
+    console.log("default", dflt(c));
+  }
+  {
+    const c = new C();
+    const f = C.s;
+    console.log("fn value", f(c, c));
+  }
+  {
+    const c = new C();
+    const fs = [(a: C) => C.s(a, c)];
+    console.log("stored closure", fs[0](c));
+  }
+  {
+    const c = new C();
+    console.log(
+      "ternary",
+      C.s(c, Math.random() >= 0 ? c : new C()),
+      C.s(Math.random() >= 0 ? c : new C(), c),
+    );
+  }
+  {
+    const c = new C();
+    console.log("nullish", C.s(c, (null as C | null) ?? c));
+  }
+  {
+    const c = new C();
+    console.log("assign expr", C.s(c, (c.name = "w".repeat(20), c)));
+  }
+  {
+    const cs = [new C(), new C()];
+    const [p, q] = cs;
+    console.log("destructured", C.s(p, p), C.s(cs[0], p), three(p, q, p));
+  }
+  {
+    const c = new C();
+    const o = { c, d: c };
+    console.log("obj", C.s(o.c, o.d), C.s(c, o.c));
+  }
+}
+
+main();

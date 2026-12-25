@@ -35,6 +35,7 @@ pub(crate) fn merge(cx: &mut Ctx) {
             .map(|(e, b)| (*e, *b))
             .collect();
         crate::collect::extended_layouts::redirect_twins(&mut cx.readonly_twins, &redirect);
+        cx.without_readonly = Default::default();
         let added = cx.objects.layouts.families[&base].added.clone();
         let mut names = field_names(cx, base);
         let mut defs: Vec<FieldDef> = vec![];

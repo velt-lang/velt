@@ -1,0 +1,23 @@
+// A weak map entry whose value is a closure that captured a record literal that refers back to the
+// key goes with the key (#379).
+class Item {
+  constructor(public id: number) {}
+}
+function f(a: Item): () => number {
+  const r: Record<string, Item> = { self: a, b: a, c: a };
+  return () => r["self"].id;
+}
+const refs: WeakRef<Item>[] = [];
+function put(m: WeakMap<Item, () => number>, i: number): void {
+  const a = new Item(i);
+  refs.push(new WeakRef(a));
+  m.set(a, f(a));
+}
+function main(): void {
+  const m = new WeakMap<Item, () => number>();
+  for (let i = 0; i < 3; i++) put(m, i);
+  let alive = 0;
+  for (const r of refs) if (r.deref() !== undefined) alive++;
+  console.log("alive", alive);
+}
+main();

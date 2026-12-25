@@ -250,23 +250,44 @@ freezable type is never in a lock set, so bits 61 and 62's read-mode meanings (`
 
 **Count word.** A counted object's count word holds, from the top: bit 63 `RC_WEAK` and bit 62
 `RC_GATED` (weak references, below; bit 62 and bit 61 are `LOCAL` and `STORED` of a lock-set
-type's read mode instead), bit 60 `RC_FROZEN` (above), bit 59 `RC_BUFFERED` (the cycle collector,
-below), and the count proper in bits 0..58 (std's `RC_COUNT`). A count at or above `RC_IMMORTAL`
+type's read mode instead), bit 60 `RC_FROZEN` (above), and the count proper in bits 0..58 (std's `RC_COUNT`). A count at or above `RC_IMMORTAL`
 (`1 << 40`, velt_vir `undefined_array.rs` `IMMORTAL`) marks a block that is never freed (static
-data, the `undefined` box): the cold release paths in std never write such a word (it may be
-read-only), and the cycle collector never buffers, decrements, frees or enters such a block. A
-static block with a count (a static string box) uses that count.
+data, the `undefined` box, the box a string literal held as `any` shares, velt_vir `str_box.rs`):
+the cold release paths in std never write such a word (it may be read-only), and the cycle
+collector never decrements, frees or enters such a block. A static block with a count
+(a static string box) uses that count.
 
-**Cycle collector** (#3119; [cycles.md](../design/cycles.md) "The collector"; std
-`std/lang/hooks/cycles*.velt`). `RC_BUFFERED` is set while the object is a possible root in a
-task's root set (its count was left above 0 since the last collection). A uniqueness test of a
-transfer compares the whole word with 1, so a buffered object never moves to another task in
-place. The collector is reached through `cycleRelease(obj, desc) -> bool` (the cold path of a
-cycle-capable type's release, given the caller's reference: true = it was the last one of an
-unbuffered object, the caller drops and frees it; false = it was released), and finds a child's
-descriptor by its trace glue in the program's table (`cycleTableSet(at, n)`: `n` pairs `(trace,
-descriptor)` sorted by trace). A descriptor is four words: trace glue, dispose glue (0: none),
-field drop glue, free glue; the last three take the object as one 64-bit word.
+**Cycle collector** (#3119; [cycles.md](../design/cycles.md) "Tracked sets"; std
+`std/lang/hooks/cycles*.velt`). An object of a tracked cycle-capable class (velt_vir
+`boxing/cycles.rs` `tracked_class`) has the header of any counted object, one count word, and no
+marks in it: bits 0 to 33 are its count, bits 34 to 61 the number of its slot in its owner's
+tracked set, 0 in none. So a uniqueness test of such an object leaves the upper bits out, and a
+retain adds 1 as elsewhere. Allocation writes the count 1 and zeroes the payload (a collection may
+reach the object through a field before its constructor has written the others). At its release a
+count of 1 is the last reference; any other is decremented, and an object with no slot then joins the running owner's set through `cycleAdopt(obj, desc)` (cold; it notes
+that a collection is due and never collects). A due collection starts in `cycleSafepoint()`,
+called before the allocation of each `new` of a tracked class in the program's own code (never
+std's), and before a call copies what its closure captured (cycles.md). Code of the program that a drop runs (a dispose hook, the close of an embedded generator)
+is called between `cycleHold()` and `cycleUnhold()`, also when a panic leaves it: no collection
+starts in between. Its free, and a transfer that moves it in place to another task, empties its slot
+inline: the slot's first word (its object) is set to 0, and a moved object's slot number too. A
+slot is two words, object and descriptor, whose upper 16 bits are a count used by collections (0 in
+an emptied one's first word). Slot `n` is at
+`T[n >> 15] + 16 * (n & 0x7fff)`, `T` a table of segments std makes: the program has a writable
+word for `T`'s address, which std sets before it hands out a number, and again when it replaces
+a full `T` by a larger copy (the old one stays allocated).
+While a collection in steps is under way (cycles.md "A collection in steps"), that count is a note of
+the search, and slots move only in its first pass; compiled code reads neither.
+The collector finds a child's descriptor by its trace glue in the program's table
+(`cycleTableSet(at, n, slots)`: `n` pairs `(trace, descriptor)` sorted by trace; `slots`: the
+program's word for `T`). A descriptor is six
+words: trace glue, dispose glue (0: the class has no `[Symbol.dispose]()`), field drop glue, free
+glue (the last three take the object as one 64-bit word), and 1 where an object may hold
+references its trace glue does not report (a function's captures, an `any`), else 0, and the glue that clears the weak references to the
+object (`weakGone`; 0: the class is no target of any). An object of a class that `WeakRef`s and `weak`
+references alone refer to may have `RC_WEAK` set above its slot's number: its last release calls
+`weakGone` before the drop, and a uniqueness test takes in that bit. Not tracked,
+so a cycle through only such blocks stays allocated: cycles.md "What stays allocated".
 
 **The vtable word.** An object whose class has a vtable (its first field, which `Callee::Virtual`
 calls and the drop glue of a class with subclasses read; hir_encodings.md) gets that word from its
@@ -320,7 +341,8 @@ the object's thread-local values (`velt_tls_data_<id>`). Design:
   held. Bit 62 (`RC_GATED`) is set besides once its record has a release gate (a weak map key, or
   an object on an entry's path back to its key): a release of an object without one needs the
   core only when it frees the object. The count proper is bits 0..58 (std's `RC_COUNT`); bit 60
-  is a frozen object's `RC_FROZEN` and bit 59 a possible root's `RC_BUFFERED` (above), which the core keeps when it clears its own bits. Retain is unchanged
+  is a frozen object's `RC_FROZEN`. The core keeps every bit but its own two (a tracked object's
+  slot number is among them, "Cycle collector" above). Retain is unchanged
   (`count += 1`).
 - **Release** of a *weak-capable* type (decided program-wide: weak keys, `WeakRef` targets, `weak`
   targets and every type reachable from a weak map's key and value types): `c = count; if (int64_t)c
@@ -391,6 +413,7 @@ the object's thread-local values (`velt_tls_data_<id>`). Design:
 | `weakRefDrop` | `(r: u32)` | |
 | `weakSlot` | `(obj: usize) -> usize` | the slot of a `weak T` reference to `obj`, a block `[count: usize][target: usize]` shared by every weak reference to it, with its count raised by one (the caller's); does not count `obj`; the slot's target reads 0 once `obj` was freed; 0 (`null`) gives 0, without the lock |
 | `weakSlotDrop` | `(slot: usize)` | gives up a reference to `slot`; 0 is none; takes no lock |
+| `weakGone` | `(obj: usize)` | an object of a class the cycle collector tracks is about to be freed: it leaves every `WeakRef` and `weak` slot, and loses `RC_WEAK` |
 | `weakRelease` | `(obj: usize) -> bool` | cold release of an object with `RC_WEAK` set, given the caller's reference: true = it was the last one (the object has left every map and `WeakRef`; the caller drops and frees it), false = the count was decremented (and an ephemeron cycle the object belonged to may have been freed; the release sequence makes a decrement of an object without `RC_GATED` itself); panics (ICE) when the object has no record |
 
 ## Symbols
@@ -584,7 +607,13 @@ which rounds by MXCSR: the same bits, since Velt never changes MXCSR from round-
 that does, through a native package, changes these conversions too).
 `sqrt_f32(x: f32): f32` is not a conversion: the correctly rounded f32 square root (LLVM's
 `llvm.sqrt.f32`, Cranelift's `sqrt`), which lowering emits for `Math.sqrt(x) as f16` (or
-`as bf16`) of a value of that format, before the one narrowing (`velt_vir` `lower/half.rs`).
+`as bf16`) of a value of that format, before the one narrowing (`velt_vir` `lower/half.rs`), and
+for `Math.sqrt` of an `f32`.
+`floor_f32 ceil_f32 trunc_f32 round_f32 fabs_f32 sign_f32` (`(f32) -> f32`) and `min_f32 max_f32`
+(`(f32, f32) -> f32`) are the `Math` functions of `f32`s (#3375), as is `sqrt_f32`: each gives the
+bits of the f64 operation rounded once, computed in f32 (bench/math_f32/exhaustive.velt compares
+them on every `f32`). `min_f32` and `max_f32` are NaN if either value is, and order `-0` below `0`:
+one instruction on arm64 and WebAssembly, comparisons on x86-64.
 `fma_f64(a: f64, b: f64, c: f64): f64` is `a * b + c` rounded once (IEEE 754's
 fusedMultiplyAdd): LLVM's `llvm.fma.f64` and Cranelift's `fma`, one instruction where the target
 has FMA (arm64, x86-64 with `--cpu x86-64-v3`, a function gated on `fma-x86`) and C's `fma`
@@ -905,7 +934,9 @@ one copy, the object's or the loaded module's. velt_opt's pass (#1571) knows the
 `velt_module_state` returns the process's module state block, for an access to slot `slot`:
 allocated zeroed with `size`/`align` and filled by `init` on the first call (the block is current
 while `init` runs). `init` calls `velt_module_ready(state, i + 1)` after it stored slot `i`
-(`u64::MAX` after the last slot); it stops before the root file's slots, which the root file's
+(`u64::MAX` after the last slot), which the word before the block then holds: compiled code that
+has the block reads there how many of its slots are initialized, without a further call (velt_opt
+`module_state`). `init` stops before the root file's slots, which the root file's
 `main` initializes where its statements reach them, on the block `velt_module_block` returns
 (the same block, allocated and initialized the same way, without the slot check). An access to a
 slot whose initializer has not run yet (through a function an earlier initializer or statement
@@ -945,6 +976,22 @@ Within one call of a compiled function (until the poll ends, or until `main`'s r
 `main` returns), a successful `velt_module_state(desc, s)` stays valid for every slot `<= s`:
 the same block, still initialized up to `s`, with the lock still held. The compiler reuses it
 instead of calling again (`velt_opt` `module_state`), so a runtime change must keep this.
+
+**Isolates** (#5224). A program whose code calls std's `schedIsolateAsk` (velt/task
+`installOnWorkers`, which lowering sees when it builds that function: velt_vir `module_state.rs`
+`note_isolates`) reaches module state through `schedModuleStateIso(desc, copy, slot)` and
+`schedModuleBlockIso(desc, copy)` (std/lang/hooks/sched_isolate.velt), where `copy` is the program's copy glue
+`_Gmodule_copy(dst, src, n)`: each slot of block `src` below `n` cloned into block `dst`, zeroed
+(a `weak` slot left empty), in a transfer the caller opens, so a value two slots reach is copied
+once. A task flagged `ISOLATED` (sched_isolate_fields.velt) is in its worker's isolate: its accesses reach
+that worker's copy of the block, made from a snapshot on the first one, without the module lock;
+every other access is the one above, and the first one after an install's ask takes the snapshot
+(the lock held). A program that never installs keeps the hooks above and builds no copy glue.
+Within one call the block stays valid as above: a task in an isolate never leaves its worker.
+Function properties held as `any` are the isolate's too (its own table, reached without the
+table's lock: "Function properties" below), so `schedModuleTouch` and `schedModuleWith` take no
+module lock in an isolate. At a normal end with the debug counters on, the workers' copies, the
+snapshot and their identities are dropped with the shared block.
 
 ## Process statics
 
@@ -1095,9 +1142,9 @@ records a view just made, copied or transferred, unless `obj` has one already;
 `viewRemove(obj, view)` forgets the entry if it is `view`'s. A view's transfer glue removes its
 entry before its `#target` may be replaced by a copy for another thread and puts it under the new
 `#target` afterwards; its clone glue puts the copy under the copied target. One table for the
-process, behind a lock (a task moves between worker threads at an `await`): two address maps
-(std/lang/hooks/fn_props_map.velt) in static atomics' words, whose blocks are freed as they
-empty.
+process, behind a lock (a task moves between worker threads at an `await`): two maps in static
+atomics' words (this one an address map, std/lang/hooks/fn_props_map.velt; the array views' one
+below keyed by pairs, std/lang/hooks/views_map.velt), whose blocks are freed as they empty.
 
 Record views (velt_vir `lower/record_view.rs`) use the array views' table below, one per object
 and record type (records of two value types are laid out differently, so one object's views as
@@ -1110,13 +1157,14 @@ header, as `arrayViewRemove` does), before it releases the source.
 
 The `arrayView*` hooks keep a second table the same way for array views (velt_vir
 `lower/array_view.rs`, hir_encodings.md "Array views"): from (`arr`, the data pointer of the
-`any` holding the original array; `ty`, a number the compiler gives the view type, unique
-within the program) to `view`, the view's box: per array, a map of its views by `ty + 1`. A
-conversion asks it first and records the view it makes; the view's drop glue removes the entry,
-and so does a transfer that turns the view into a plain array in place. `arrayViewRemove` takes
-the view's view object (the `ArrayView`, untagged) and removes the entry if it is that object's
-view: if the entry's box header holds `object | 1`. So the view's own box is never an argument,
-and the backend need not assume that a call may change a box of a view type.
+`any` holding the original array; `ty`, a number the compiler gives the view type, unique within
+the program) to `view`, the view's box: one map for all arrays, keyed by (`arr`, `ty + 1`). The
+map keeps the size its most entries at once needed until the last one goes. A conversion asks it
+first and records the view it makes; the view's drop glue removes the entry, and so does a
+transfer that turns the view into a plain array in place. `arrayViewRemove` takes the view's
+view object (the `ArrayView`, untagged) and removes the entry if it is that object's view: if
+the entry's box header holds `object | 1`. So the view's own box is never an argument, and the
+backend need not assume that a call may change a box of a view type.
 
 Tuple views (velt_vir `lower/tuple_view.rs`, hir_encodings.md "Tuple views") use the same
 table, with the view's box as `view` and the tuple view type's number as `ty`. The box's first
@@ -1195,7 +1243,18 @@ shared as any `any` is and transferred through its table's transfer entry (as th
 transfer, which the checks see at the function), never under the table's lock. One table for the
 process, behind its own lock, which never yields the core (a source generator may write through
 `any`); its words are static atomics, its blocks the compiled code's allocator's (counted, and
-given back as the table empties). Its entries take `Ptr<u8>`, pointer-sized on every target.
+given back as the table empties). Its entries take `Ptr<u8>`, pointer-sized on every target. A
+worker's isolate (#5224, "Isolates" above) keeps the entries of the functions its tasks make or
+copy, and its identities, in maps of its own, which only its thread reaches and so without the
+lock (std/lang/hooks/fn_props_open.velt); a function leaving it for another thread takes its entry
+to the process's map. As a worker's copy of module state is made, its copy glue
+(`_Gmodule_copy`) calls `fnPropOwned(code)` for each declared function of
+`hir::ModuleState::fns` whose value the program takes: the worker's identity of it is marked
+(the word after the environment's header), and from then on `fnPropSet` on it answers 6 there
+(the slot's 11, `ST_FN_IN_WORKER`: a `TypeError` at the write site), a definition 3 and
+`fnPropDelete` false; `fnPropIndex` answers -2 for a property the program changed after the
+snapshot (the member slot's 5, `ST_FN_CHANGED`: a `TypeError` where it is read or called), and
+`in` and `Object.keys` panic with that text (std/lang/hooks/fn_props_late.velt, #5423).
 
 ## Added properties
 
@@ -1239,6 +1298,124 @@ value whose type declares a field named as a key the program adds non-enumerable
 `hir::Program::added_keys`: a generic cast whose value's type lacks a member of the target
 (velt_vir `any_cast_lacks.rs`, #4957) counts one of them as possibly there, as an optional
 member, and leaves the cast to the run-time conversion, which reads it through `AnyGet`.
+
+## Extra keys
+
+The keys an object has that its type lacks (#5360; velt_sema `extra_keys.rs`, velt_vir
+`lower/extra_keys.rs`). Node's object keeps every key it was given; an object a conversion from
+`any` builds (`v as T`, a typed parameter given an `any`, the `{} as D` record's) keeps the source's
+other keys too. The types whose objects do are `hir::Program::extra_keys`: the targets of the
+program's conversions of an `any` to an object type (a generic one's as each instantiation makes
+it), those a call or write through `any` makes (the parameters of each function and method a value
+held as `any` is, has or returns, its setters, its fields that are written through `any`, and the
+elements, keys and values of an array, map, set or record; `any_iface_sites/taken.rs`), the object
+types among a union's members, and their object fields' types, to the depth a fill goes, where a
+value the program holds as `any` may have a key the type lacks (an object type with another field, a
+record or a map) or the program writes another key through `any` (`any_iface_sites/key_sources.rs`;
+where a value's types grow without end, past the bounds of the calls through `any`, any key counts
+as possible and every such type as a target). So are the types of the objects a write through a view
+adds a field to (#5791, velt_sema `view_refusal.rs` `extended_by`), an object literal whose methods use
+`this` among them, though its hidden type is a class. Never a program's class, a function with
+properties or a type std declares. In a program with proxies a proxiable type is one only when records fill objects: its
+conversions make views. Each object of such a type has one more field after its presence flags and
+its order word (after the fields of a literal that is a class), a pointer whose low three bits say what it points to (velt_vir
+`lower/extra_tags.rs`): 0 is a nullable reference to std's counted class `ExtraKeys`
+(std/lang/hooks/extra_keys.velt), null while the object has no source; `n` is the data of an `any`
+holding the source, an object or record of the `n`th type of `Program::extra_sources` with a key
+such a type lacks (at most seven, whose data is at a multiple of 8), whose table is so known. An
+`ExtraKeys` holds any other source as an `any`. The keys are read in the source, as Node's converted
+value is the source, one added later and the members its class gives it too. The first write or
+delete of such a key makes an `ExtraKeys`, which has what is written and deleted over the source's
+keys.
+A literal, a copy that is no fill and a struct built in code have it null. The field's type is
+`ExtraKeys | null`: drop, clone, share, transfer, the walk of a value going to many threads and
+trace glue treat a tagged pointer as the `any` it stands for. In a program whose lock readers hold
+objects uncounted no pointer is tagged.
+
+The object and record fills compare the source's table with those of up to eight types of
+`Program::extra_sources`: the object goes into the field itself, or null does where the type has
+only the target's keys and keeps none itself (no key can be added to its objects). An object of
+any other type is kept by `extraFrom(src)`. A member such a type has as a string, a number, a
+boolean or an object of the target's very type is read from the object, not through its table
+(velt_vir `lower/any_known_source.rs`). A `for…of` over a shared array whose body does nothing with
+its element but convert it gives the object its own reference to it (velt_vir
+`lower/loop_element.rs`). Two limits follow from the source being kept: it, and all it holds,
+lives as long as the converted object, as in Node; and only sources of the first seven such types
+of a program are kept without an allocation. The `AnyGet` slot of a type that keeps keys reads a key its members don't have
+in the source with `extraRead(src, key)`, or in an `ExtraKeys` with `extraGet(e, key)` (`undefined`
+for none), and an `AnyCall` calls it on the source, unless it was written through the object. The
+`AnyHas`, `AnyCall` and `AnyDelete` slots ask `extraIndex(e, key)`: the index of a key that was
+written, -2 for one of the source's, by `in`, -1 for none; so does `AnyGet` in a program that uses
+`in`, to tell a key holding `undefined` from none. `extraAt(e, key, i)` is a share of its value and
+`extraDelete(e, key)` deletes it. All this comes before the properties `Object.defineProperty`
+added ("Added properties") and `Object.prototype`. The `AnySet` slot writes such a key with
+`extraPut(e, key, value)`, or, for an object with no source yet, stores `extraNew(key, value)` in
+the field, where a type that keeps none stops with the fixed shape's `TypeError` (#924). The
+`AnyKeys` slot lists them too, in the source's order (`extraKeyNames(e, own, have)`; a field that
+was absent at the conversion comes after the source's keys). Static field reads and writes never
+read the field. The hooks are loaded where the program's own code converts an `any` to a type that
+may get such a key (`Construct::ExtraKeys`).
+
+What writes all the members of such an object goes by those keys too (velt_vir
+`lower/extra_lists.rs`). Reflection's entries of one that has kept keys are all its keys
+(`AnyReflect`'s count, names and values), so std's JSON and deep equality of an `any` see them. The
+generated writers and comparisons of a type whose objects may have some (the model's
+`Type.keepsKeys`) ask `Intrinsic::KeepsKeys(x)` first, a test of the field for null, `false` for a
+type without it, and go on with the `any` the object converts to; an object without kept keys
+keeps the generated path. `console.log` calls `extraInspect(buf, x, depth)` for its members, inside
+the depth limit and the cycle check every object has. Two things are the type's and not the
+source's: `console.log` shows no class name or `[Object: null prototype]`, and deep equality of two
+converted objects doesn't compare their prototypes.
+
+`Object.keys(x)` of the typed object, and `for…in` and `Object.hasOwn`, which use it, list the kept
+keys as the `AnyKeys` slot does (`Intrinsic::KeysInOrder`). `k in x` of a key the type lacks is
+`Intrinsic::KeptKey(x, k)`: `false` for a type whose objects keep none, else the test of the field
+and the `AnyHas` slot. A union's members are told apart by the keys their types have, so `in` on
+one looks at those alone.
+
+An object spread takes the kept keys along (velt_vir `lower/extra_spread.rs`): `{ ...t, k: v }`,
+the rest of a pattern, and an object made of another one by a conversion between object types. The
+literal lists its parts (`SpreadLit::kept`), and its type keeps keys where a source's does
+(velt_sema `extra_keys::with_spreads`). When a source has some, the new object's `ExtraKeys` is
+made part by part, in the order the literal adds the keys: `extraSpread()`, then
+`extraPlaced(e, keys)` for fields of the new type and `extraTaken(e, keys, own, fields, from)` for a
+source that has kept keys. A kept key that the new type declares and no later part gives a value
+(`extraClaims(e, key)`, asked once the object is made) gives the field its value, `extraClaim(e,
+key)`, converted as `v as X` converts an `any`: a catchable `TypeError` where it doesn't fit.
+A view that is spread has no such field: the object made of its entries (`Glue::SpreadCopy`) gets
+one, `extraEntries(list, from, own)`, where they have keys its type lacks.
+Where no value of the literal runs code of the program (`SpreadLit::quiet`), the object is made as one
+without kept keys, and the sources' hidden fields are looked at last, or-ed in one test: an object
+that gets none costs that test. In a literal whose optional fields are set after it
+(`SpreadLit::finished_later`), `Intrinsic::SpreadClaims(x, fields...)` is the end of the object.
+The drop of the hidden field is out of line (`Glue::ExtrasDrop`) and counts its own depth, so the drop
+of an object without kept keys is that of a type that keeps none, and a test.
+
+The converted object is not the source (`t === src` is `false`, `true` in Node): a field of the
+type written on one is not seen on the other. So a member of the source's that uses `this` could
+run on neither, and stops with a catchable `TypeError` that says why: calling such a method,
+reading a key whose getter does, and writing a key that has an accessor. One that uses only kept
+keys (keys no type of `Program::extra_keys` has as a field) runs on the source while no kept key
+was written or deleted through the object. A member that doesn't use `this` runs as it is, and a
+function a key holds as a value is called with the converted object as `this`, as in Node.
+velt_sema tells which members use `this` (`Program::source_members`, a `ThisUse` for each that
+does or is an accessor), and slot 20 of the `any` table, `AnyMember (data, key: *string) -> u8`
+(velt_vir `lower/extra_members.rs`), gives the answer for a key of the source; the tables have it
+where the program has such members or calls through `any`.
+
+A write into an element of an array view (`views[i].x = 1` with `views` an `arr as unknown as
+T[]`) puts the element back in the array without its extra keys, so an array whose elements need
+them stops with the `TypeError` of a missing key instead of getting a copy (`extras_aside`).
+
+A number key (`x[5]`) is looked up as its text (`extraKeyText`, `any_index_key.rs`). Limits:
+
+- A `struct` that may be copied as plain bits (every field `Copy`, for some type arguments) has no
+  such field and keeps only its own: ownership lets its copies be made without a share.
+- The object refers to its source, so `const t = pass(s); s.back = t` is a cycle, which reference
+  counting doesn't free.
+- `x as T` written on an `any` whose value goes straight back to `any` may stay the source object
+  itself, with nothing converted: a write reaches the source, and a new key on a literal's fixed
+  shape is refused (#924), where an object a typed parameter built takes it.
 
 ## Output
 Standard output and standard error are std's (std/lang/hooks/stdout.velt, #2196): lowering calls

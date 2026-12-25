@@ -1,0 +1,14 @@
+// An overload signature whose argument the implementation can't take, where the part that
+// doesn't convert is a tuple holding a function (errors/overload_misfit_part.velt has the
+// function itself): the note says the part holds one.
+interface Ref<R> {
+  (): R;
+  key: string;
+}
+
+function useKey<R>(key: () => (readonly [Ref<R>, string]) | null): string;
+function useKey(key: () => string | null): string {
+  return key() ?? "none";
+}
+
+console.log(useKey(() => null));

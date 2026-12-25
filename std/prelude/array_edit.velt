@@ -11,9 +11,12 @@ import {
   arraySwap,
   arrayTruncate,
   arrayWithCapacity,
+  dropMayDispose,
+  mayAlias,
   share,
 } from "velt/lang/intrinsics";
 import { arrayLength } from "velt/lang/hooks/array";
+import { ARRAY_ENTRY_AT } from "velt/lang/hooks/keys";
 import { checkRange, clampPosition, reverseRange } from "velt/lang/array/range";
 
 // Doc comments adapted from TypeScript's lib.*.d.ts (Apache-2.0, © Microsoft); see NOTICE.
@@ -82,14 +85,25 @@ extend<T> Array<T> {
       return this;
     }
     const count = hi - from < len - to ? hi - from : len - to;
+    // An element replaced may be dropped, and its `[Symbol.dispose]` shorten the array (as in
+    // `fill`): what is past the length then is left out.
+    const shrinks = dropMayDispose(this[0]) && mayAlias(this);
     if (from < to && to < from + count) {
       // Back to front, so no element is overwritten before it is copied.
       for (let i = count; i > 0; i--) {
+        if (shrinks && to + i > this.length) {
+          continue;
+        }
         this[to + i - 1] = share(this[from + i - 1]);
       }
       return this;
     }
+    // The one of the two positions further on.
+    const ahead = from < to ? to : from;
     for (let i: usize = 0; i < count; i++) {
+      if (shrinks && ahead + i >= this.length) {
+        break;
+      }
       this[to + i] = share(this[from + i]);
     }
     return this;
@@ -255,8 +269,8 @@ extend<T> Array<T> {
   }
 
   /**
-   * `[index, element]` pairs (see header). JS returns an iterator; an array
-   * serves the same `for (const [i, x] of xs.entries())` loops.
+   * `[index, element]` pairs (see header). JS returns an iterator; here it is an array of them.
+   * A `for (const [i, x] of xs.entries())` loop makes none: it walks `xs` itself, as in JS.
    */
   entries(): [usize, T][] {
     const out: [usize, T][] = arrayWithCapacity(this.length);
@@ -264,6 +278,11 @@ extend<T> Array<T> {
       out.push([i, share(this[i])]);
     }
     return out;
+  }
+
+  /** The pair of `entries()` at `i`, which must be below the length: what a loop over them reads. */
+  [ARRAY_ENTRY_AT](i: usize): [usize, T] {
+    return [i, share(this[i])];
   }
 
   /**

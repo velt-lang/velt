@@ -1,0 +1,80 @@
+// A promise held as `any` that rejects, stored as a `Promise<T>` where the type that takes it is
+// not written at the store (#5489): behind an interface, on the right of `??`, in a returned
+// object, in closures held by a field or an array, in a field's initializer. Awaiting it throws,
+// as in Node.
+const api: any = {
+  load: async (n: number): Promise<number> => {
+    if (n > 5) throw new RangeError("load " + n);
+    return n;
+  },
+};
+
+interface Source {
+  get(n: number): Promise<number>;
+}
+
+class Remote implements Source {
+  get(n: number): Promise<number> {
+    return api.load(n);
+  }
+}
+
+class Local implements Source {
+  async get(n: number): Promise<number> {
+    if (n > 5) throw new TypeError("local " + n);
+    return n;
+  }
+}
+
+function or(p: Promise<number> | undefined, n: number): Promise<number> {
+  return p ?? api.load(n);
+}
+
+interface Reply {
+  body: Promise<number>;
+  status: number;
+}
+
+function reply(n: number): Reply {
+  return { body: api.load(n), status: 200 };
+}
+
+class Client {
+  load: (n: number) => Promise<number> = (n) => api.load(n);
+  first: Promise<number> = api.load(9);
+}
+
+async function show(name: string, f: () => Promise<number>): Promise<void> {
+  try {
+    console.log(name, await f());
+  } catch (e) {
+    console.log(name, String(e));
+  }
+}
+
+async function main(): Promise<void> {
+  const sources: Source[] = [new Remote(), new Local()];
+  const client = new Client();
+  const loads: ((n: number) => Promise<number>)[] = [(n) => api.load(n)];
+  const kept: Record<string, Promise<number>> = {};
+  await show("initializer", () => client.first);
+  for (const n of [1, 9]) {
+    for (const s of sources) {
+      await show("interface", () => s.get(n));
+    }
+    await show("??", () => or(undefined, n));
+    await show("object", () => reply(n).body);
+    await show("field's closure", () => client.load(n));
+    await show("array's closure", () => loads[0]!(n));
+    await show("??=", () => {
+      kept["k" + n] ??= api.load(n);
+      return kept["k" + n]!;
+    });
+    await show("all", async () => {
+      const all = await Promise.all([api.load(1), api.load(n)] as Promise<number>[]);
+      return all[0]! + all[1]!;
+    });
+  }
+}
+
+main();

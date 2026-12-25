@@ -1,0 +1,45 @@
+// check: no leaks
+// `x as T` of a `T | null | undefined` (#5632): as `T`, as a type with one of the two nothings,
+// and as a nothing alone; also of a type parameter, whose values may themselves be `null`.
+type Both = number | null | undefined;
+const value = (k: number): Both => (k === 0 ? null : k === 1 ? undefined : 7);
+const mixed = (k: number): string | number | null | undefined =>
+  (k === 0 ? null : k === 1 ? undefined : k === 2 ? "s" : 7);
+const text = (k: number): string | null | undefined =>
+  (k === 0 ? null : k === 1 ? undefined : "t" + k);
+const list = (k: number): number[] | null | undefined =>
+  (k === 0 ? null : k === 1 ? undefined : [k]);
+
+function param<T>(x: T | null | undefined): T {
+  return x as T;
+}
+
+console.log(value(2) as number, value(2) as number | null, value(0) as number | null);
+console.log(value(2) as (number | undefined), value(1) as (number | undefined));
+console.log(
+  value(0) as null,
+  value(1) as undefined,
+  value(0) as (null | undefined),
+  value(1) as (null | undefined),
+);
+console.log(
+  text(2) as string,
+  text(3) as string | null,
+  text(0) as string | null,
+  text(1) as (string | undefined),
+);
+console.log(
+  (list(2) as number[]).length,
+  (list(3) as number[] | null)?.length,
+  list(1) as (number[] | undefined),
+);
+console.log(
+  mixed(2) as string,
+  mixed(2) as string | null,
+  mixed(0) as string | null,
+  mixed(3) as number,
+);
+console.log(param(value(2)), param("a"), param<string>(text(4)), param(list(5)));
+console.log(param<number | null>(null), param<unknown>(null), param<unknown>(undefined));
+const kept = text(6);
+console.log((kept as string).length, kept);

@@ -1,0 +1,39 @@
+// check: heap blocks at most 2450
+// check: no leaks
+// `k in r` of a key a shaped record lacks (#379): the answer is Node's (a key of the object
+// prototype is `in` a literal), and the record stays shaped, as a JSX runtime's
+// `'children' in props` needs. Before, the null-prototype test behind it turned the record into
+// a map, five blocks more per iteration below (2,832 blocks in all; 2,332 now). The keyed form
+// (a key of type `string | symbol`) keeps the shape too.
+// Twin: record_shaped_in.mjs.
+
+function keyOf(i: number): string | symbol {
+  return i % 2 == 0 ? "children" : Symbol("children");
+}
+
+let found = 0;
+let size = 0;
+for (let i = 0; i < 100; i++) {
+  const props: Record<string, any> = { row: i, label: "a heap string, not an inline one" };
+  if ("children" in props) {
+    found += 100;
+  }
+  if ("toString" in props) {
+    found += 1;
+  }
+  const k = keyOf(i);
+  if (k in props) {
+    found += 1000;
+  }
+  const copy: Record<string, any> = { ...props };
+  delete copy.label;
+  size += Object.keys(props).length + Object.keys(copy).length + props.row;
+}
+console.log(found, size);
+
+const r: Record<string, any> = { a: 1, b: "two" };
+console.log("a" in r, "c" in r, "toString" in r, "constructor" in r, "__proto__" in r);
+console.log(Object.keys(r).join(","), JSON.stringify(r));
+const bare: Record<string, any> = Object.create(null);
+bare.a = 1;
+console.log("a" in bare, "toString" in bare, Object.keys(bare).join(","));

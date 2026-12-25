@@ -3,13 +3,13 @@
 //! (or context-fixed) `throws` keep it; dispatch groups get their bound or the union of what
 //! their members throw.
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use velt_common::Span;
 
 use super::InitsSeen;
 use crate::ctx::Ctx;
-use crate::defs::ThrowSrc;
+use crate::defs::{BodyState, ThrowSrc};
 use crate::hir::{Def, DefId, TyId, TyKind};
 
 /// Fill `FnInfo::throws` of every checked function, then check written clauses and the error
@@ -58,7 +58,7 @@ fn infer_fns(cx: &mut Ctx, fns: &[DefId]) {
         // inference and its checks run again with them, from the state before inference.
         let saved = super::any_calls::Before::save(cx);
         let groups = settle(cx, fns, None);
-        cx.std_catches_grown(&groups);
+        cx.std_types_grown(&groups);
         super::checks::check_all(cx, fns, &groups);
         let again = super::any_calls::note(cx, dead, saved.is_some());
         match saved {
@@ -67,7 +67,19 @@ fn infer_fns(cx: &mut Ctx, fns: &[DefId]) {
         }
     }
     cx.note_any_generators();
-    cx.record_recursion_hints(fns);
+    cx.note_record_views();
+    cx.note_held_promises();
+    cx.note_held_params();
+    // The next check starts from clean seeds when this one counted the calls through `any` too
+    // early (`any_calls::note`): what this one's functions throw holds that `any`, which a
+    // `catch` variable thrown on would make the program's own.
+    let sites = &cx.fn_sites;
+    if sites.found.no_early == sites.seeds.no_early {
+        cx.record_recursion_hints(fns);
+    }
+    if cx.make_std_known {
+        crate::std_known::make(cx, fns);
+    }
 }
 
 /// The error types of `fns` as a fixpoint; the dispatch groups they were found with.
@@ -123,9 +135,9 @@ fn start(cx: &mut Ctx, fns: &[DefId], std_end: Option<u32>) -> super::groups::Gr
 /// Grow the error types of `fns`, and of the finished unit's functions `std_fns`, until none
 /// changes.
 fn fixpoint(cx: &mut Ctx, fns: &[DefId], std_fns: &[DefId], groups: &super::groups::Groups) {
-    let mut guarded = Guarded::new(cx, fns);
     let all: Vec<DefId> = fns.iter().chain(std_fns).copied().collect();
     let mut work = Worklist::new(cx, &all, groups);
+    let mut guarded = Guarded::new(cx, fns, &work);
     let mut round = 0;
     loop {
         // The functions to evaluate: all of them at first, and all again after the stored
@@ -144,6 +156,10 @@ fn fixpoint(cx: &mut Ctx, fns: &[DefId], std_fns: &[DefId], groups: &super::grou
                 let t = member_final(cx, m);
                 let t = cx.kept_errors(m, t);
                 acc = cx.join_errors(acc, t);
+                if g.promise {
+                    let t = returned_rejection(cx, m);
+                    acc = cx.join_errors(acc, t);
+                }
             }
             for &m in &g.members {
                 if set_throws(cx, m, acc) {
@@ -152,7 +168,7 @@ fn fixpoint(cx: &mut Ctx, fns: &[DefId], std_fns: &[DefId], groups: &super::grou
                 }
             }
         }
-        if super::checks::seed_stored(cx, fns) {
+        if super::checks::seed_stored(cx, fns) | cx.seed_value_stores() {
             round = 0;
             changed = true;
         }
@@ -271,17 +287,21 @@ impl Worklist {
 /// function carries the bits of the parameters whose guards it lies under, carried through
 /// calls as the requirement passes carry theirs (`inst_sites::carry_guard`); a member reaching a
 /// call that makes a guarded parameter an object type is dropped. Without this a function that
-/// calls itself as `f({ value: x })` in such a branch would grow its error type without end.
+/// calls itself as `f({ value: x })` in such a branch would grow its error type without end, and
+/// so would two that call each other: the generic functions in a call cycle with such a one
+/// carry the bits too (#5844).
 #[derive(Default)]
 struct Guarded {
-    /// The guarded `then` blocks of each such function, with their parameters' bits.
+    /// The guarded `then` blocks of each such function, with their parameters' bits (none in one
+    /// that only calls such a function). A function whose error type is written, or its dispatch
+    /// group's, is not here: that type stands for what it throws.
     ranges: FxHashMap<DefId, Vec<(Span, u64)>>,
     /// The members of each such function's error type, with their guard bits.
     members: FxHashMap<DefId, Vec<(TyId, u64)>>,
 }
 
 impl Guarded {
-    fn new(cx: &mut Ctx, fns: &[DefId]) -> Guarded {
+    fn new(cx: &mut Ctx, fns: &[DefId], work: &Worklist) -> Guarded {
         let mut g = Guarded::default();
         if !cx.primitive_guards {
             return g;
@@ -320,7 +340,38 @@ impl Guarded {
                 g.ranges.insert(d, r.out);
             }
         }
+        let open: FxHashSet<DefId> = work.open.iter().copied().collect();
+        g.ranges.retain(|d, _| open.contains(d));
+        g.add_cycles(cx, work);
         g
+    }
+
+    /// Adds the generic functions that a function with guards calls, and that call one, directly
+    /// or through others.
+    fn add_cycles(&mut self, cx: &Ctx, work: &Worklist) {
+        let mut called: FxHashSet<DefId> = FxHashSet::default();
+        let mut todo: Vec<DefId> = self.ranges.keys().copied().collect();
+        while let Some(d) = todo.pop() {
+            for s in &cx.fn_info(d).throw_srcs {
+                if let ThrowSrc::Call(g, ..) = s {
+                    if called.insert(*g) {
+                        todo.push(*g);
+                    }
+                }
+            }
+        }
+        let mut todo: Vec<DefId> = self.ranges.keys().copied().collect();
+        while let Some(d) = todo.pop() {
+            for &i in work.callers.get(&d).into_iter().flatten() {
+                let c = work.open[i as usize];
+                let generic = matches!(cx.defs.get(c.0 as usize),
+                    Some(Some(Def::Fn(f))) if f.generics > 0);
+                if generic && called.contains(&c) && !self.ranges.contains_key(&c) {
+                    self.ranges.insert(c, vec![]);
+                    todo.push(c);
+                }
+            }
+        }
     }
 
     /// The guard bits of a source at `span` in `d`.
@@ -343,6 +394,9 @@ impl Guarded {
                 ThrowSrc::Call(g, targs, _) if self.ranges.contains_key(g) => {
                     let callee = self.members.get(g).cloned().unwrap_or_default();
                     for (m, need) in callee {
+                        if super::slot_generators::unsayable(cx, *g, m, targs) {
+                            continue;
+                        }
                         let Some(bits) = crate::inst_sites::carry_guard(cx, need, targs, site)
                         else {
                             continue;
@@ -392,6 +446,18 @@ pub(super) fn member_final(cx: &mut Ctx, d: DefId) -> Option<TyId> {
         Some(decl) => cx.canon_error(decl.ty),
         None => own_final(cx, d),
     }
+}
+
+/// What the promise that synchronous member `d` of a promise group returns rejects with: its
+/// `Promise<T>` holds it (`promise_sites`), its body doesn't throw it. The `async` members beside it
+/// reject with it too, as their callers read one type (`Group::promise`).
+pub(super) fn returned_rejection(cx: &mut Ctx, d: DefId) -> Option<TyId> {
+    let f = cx.fn_info(d);
+    if f.is_async || f.is_getter || !f.source.is_some() {
+        return None;
+    }
+    let (e, never) = (cx.ty.promise_error(f.ret)?, cx.ty.never);
+    (e != never && !cx.mentions_params(e)).then_some(e)
 }
 
 /// What `d`'s body throws, with the current error types of its callees.
@@ -444,7 +510,16 @@ fn src_final_in(cx: &mut Ctx, s: &ThrowSrc, visited: &mut InitsSeen) -> Option<T
         }
         // A finished unit's function as the app's passes raised it (`units::raised`).
         ThrowSrc::Call(g, targs, _) => {
-            (cx.try_fn(*g).and_then(|_| cx.fn_throws(*g)), targs.clone())
+            // One that says what it throws and whose body no code of the program needed checked (a
+            // std function another one calls, with nothing but its type used: `ReturnType<typeof
+            // setTimeout>`, #6742) isn't among the functions inferred.
+            let said = cx.try_fn(*g).filter(|f| f.state == BodyState::Unchecked);
+            let said = said.and_then(|f| f.declared_throws).and_then(|t| t.ty);
+            let t = said.or_else(|| cx.try_fn(*g).and_then(|_| cx.fn_throws(*g)));
+            (
+                super::slot_generators::sayable(cx, *g, t, targs),
+                targs.clone(),
+            )
         }
         ThrowSrc::Slot {
             iface, slot, args, ..
@@ -462,7 +537,7 @@ fn src_final_in(cx: &mut Ctx, s: &ThrowSrc, visited: &mut InitsSeen) -> Option<T
 
 /// What a call through slot `slot` of `iface`, written without a `throws` clause, throws (in
 /// the interface's terms): its group's error type.
-pub(super) fn slot_group_final(cx: &mut Ctx, iface: DefId, slot: u32) -> Option<TyId> {
+pub(crate) fn slot_group_final(cx: &mut Ctx, iface: DefId, slot: u32) -> Option<TyId> {
     let groups = cx.throw_groups();
     let member = groups
         .slot_group(iface, slot)

@@ -207,8 +207,7 @@ impl FnCx<'_, '_> {
     /// Is `t` a number literal type or a union of them, of `i64`s, `f64`s or both (`1 | 2`,
     /// `2.5`, `1 | 2.5`)?
     pub(super) fn number_literal_type(&mut self, t: TyId) -> bool {
-        let w = self.cx.widened(t);
-        (w != t && (w == self.cx.ty.f64 || w == self.cx.ty.i64)) || self.mixed_number_literal(t)
+        self.cx.number_literal_type(t)
     }
 
     /// `h`, of an integer literal type or a union of them (`5`, `0 | 1`: an `i64` underneath),
@@ -269,6 +268,7 @@ impl FnCx<'_, '_> {
     /// underneath) is the `number` it is in TypeScript, so `-n` of 0 is `-0` and `~n` is
     /// JavaScript's 32-bit not (#3784). Any other value as it is.
     pub(super) fn unary_literal_operand(&mut self, h: hir::Expr) -> hir::Expr {
+        let h = self.enum_as_number(h);
         if self.mixed_number_literal(h.ty) {
             return self.mixed_as_number(h);
         }
@@ -283,22 +283,9 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// Is `t` a union of unsuffixed integer and float literals, both (`0 | 1 | 2.5`)? Its
-    /// members have two base types, `i64` and `f64`, so [`Ctx::widened`] leaves it as it is,
-    /// though in TypeScript each member, and so the union, is a `number` (#3815).
+    /// [`Ctx::mixed_number_literal`](crate::ctx::Ctx::mixed_number_literal).
     pub(super) fn mixed_number_literal(&mut self, t: TyId) -> bool {
-        let Some(members) = self.cx.union_members(t) else {
-            return false;
-        };
-        let (mut int, mut float) = (false, false);
-        for m in members {
-            match self.cx.lit_value(m) {
-                Some(hir::LitValue::Int(hir::IntTy::I64, _)) => int = true,
-                Some(hir::LitValue::Float(hir::FloatTy::F64, _)) => float = true,
-                _ => return false,
-            }
-        }
-        int && float
+        self.cx.mixed_number_literal(t)
     }
 
     /// `h` as the `number` it is when it is of a union of integer and float literals
@@ -318,9 +305,12 @@ impl FnCx<'_, '_> {
         w != t && w == self.cx.ty.i64
     }
 
-    /// `h` of a string literal type or a union of them (`"x" | "y"`) as the `string` it is, for
+    /// `h` of a string literal type, a union of them (`"x" | "y"`) or a string enum as the `string` it is, for
     /// what reads a string's characters: `for...of`, `s[0]`, `[...s]`.
     pub(crate) fn widen_str_literals(&mut self, h: hir::Expr) -> hir::Expr {
+        if self.is_string_enum(h.ty) {
+            return self.string_enum_to_str(h);
+        }
         match h.ty != self.cx.ty.str_ && self.cx.widened(h.ty) == self.cx.ty.str_ {
             true => self.widen_value(h),
             false => h,
@@ -332,7 +322,16 @@ impl FnCx<'_, '_> {
     /// `extend` block on it). A number literal's are `number`'s (`n.toFixed(1)` on `n: 0 | 1`,
     /// #3867; a union of integer and float literals too, `k.toFixed(2)` on `k: 1 | 2.5`), and an
     /// integer one keeps `i64`'s methods `number` has not.
+    /// An enum value's are its string's or number's (`kind.length`).
     pub(crate) fn widen_literal_receiver(&mut self, h: hir::Expr, name: &str) -> hir::Expr {
+        if let Some(base) = self.cx.enum_base(h.ty) {
+            let own = self.method_exists(h.ty, name);
+            let has = base == self.cx.ty.str_ || self.method_exists(base, name);
+            return match has && !own {
+                true => self.try_coerce(h, base).unwrap_or_else(|h| h),
+                false => h,
+            };
+        }
         if !self.cx.has_literal_member(h.ty)
             || (self.cx.widened(h.ty) == h.ty && !self.mixed_number_literal(h.ty))
         {
@@ -379,6 +378,11 @@ impl FnCx<'_, '_> {
             })
             .unwrap_or_default();
         let (span, sty) = (h.span, h.ty);
+        self.f.enum_values.insert(span, sty);
+        if let H::Variant { variant, .. } = h.kind {
+            // `Kind.Text`: its string.
+            return self.str_lit(&values[variant as usize], span);
+        }
         let arms = values
             .iter()
             .enumerate()

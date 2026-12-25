@@ -1,0 +1,19 @@
+class Holder {
+  list: string[] | null = null;
+}
+
+function field(h: Holder): void {
+  h.list ??= ["a"];
+}
+
+function element(xs: (string[] | null)[]): void {
+  xs[1] ||= ["b"];
+}
+
+const h = new Holder();
+const xs: (string[] | null)[] = [null, null];
+for (let i = 0; i < 2; i++) {
+  field(h);
+  element(xs);
+}
+console.log(h.list!.length, xs[1]!.length);

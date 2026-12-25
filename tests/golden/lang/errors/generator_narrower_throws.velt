@@ -1,0 +1,39 @@
+// A generator that throws doesn't stand for a method whose result throws nothing: the caller
+// of that method would not know of the error. Written as an `Iterable<T>` it is refused too.
+interface Source {
+  all(): Iterable<string>;
+}
+class Gen implements Source {
+  *all(): Generator<string> {
+    yield "a";
+    throw new Error("gen");
+  }
+}
+class Base {
+  all(): Iterable<string> {
+    return ["base"];
+  }
+  some(): Iterable<string> {
+    return ["base"];
+  }
+}
+class Over extends Base {
+  override *all(): Generator<string> {
+    yield "a";
+    throw new Error("over");
+  }
+  override *some(): Generator<string, Error> {
+    yield "a";
+    throw new Error("over");
+  }
+}
+class Wrong implements Source {
+  *all(): Generator<number> {
+    yield 1;
+  }
+}
+class Items extends Base {
+  override all(): number[] {
+    return [1];
+  }
+}

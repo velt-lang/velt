@@ -21,9 +21,24 @@ impl Nothing {
         }
     }
 
+    /// The nothings of `(T | self) & (T | other)`, if any.
+    pub fn meet(self, other: Nothing) -> Option<Nothing> {
+        match (self, other) {
+            (Nothing::Both, n) | (n, Nothing::Both) => Some(n),
+            _ => (self == other).then_some(self),
+        }
+    }
+
     /// Does `other` allow every nothing `self` does?
     pub fn within(self, other: Nothing) -> bool {
         self == other || other == Nothing::Both
+    }
+
+    /// The nothings of `self`, one by one.
+    pub fn each(self) -> impl Iterator<Item = Nothing> {
+        [Nothing::Null, Nothing::Undefined]
+            .into_iter()
+            .filter(move |n| n.within(self))
     }
 
     pub fn has_null(self) -> bool {

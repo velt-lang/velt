@@ -27,8 +27,10 @@ pub(super) struct LInfo {
     pub(super) moved_fields: Vec<u32>,
     /// Parts moved out of this local are replaced by their all-zero ("nothing to drop") value
     /// instead of being recorded in `moved_fields`: set when the static record would be wrong
-    /// on some path (drop flags, a field move in a conditional region).
+    /// on some path (drop flags, a field move or a later assignment in a conditional region).
     pub(super) zero_parts: bool,
+    /// The body gives it another value after its declaration (`l = …`).
+    pub(super) assigned: bool,
     /// The local is a shared cell (cells.rs): `vir` holds the cell pointer. When the local is
     /// `droppable` this function owns a reference, and dropping the local releases it (a
     /// captured cell's reference belongs to the closure environment).
@@ -39,6 +41,9 @@ pub(super) struct LInfo {
     /// The local holds a generator's state inline (async_fn/generator.rs): `vir` is the state;
     /// dropping the local closes the generator.
     pub(super) gen: Option<async_fn::GenLocal>,
+    /// The local of a loop over a direct call of this generator holds its object: a state inside
+    /// itself has no layout.
+    pub(super) gen_object: Option<velt_sema::hir::DefId>,
     /// Nothing changes the value while the function runs: a variable of its own (not a cell,
     /// not an alias of an element) or a `Copy` param that nothing assigns (`LocalDef::mutable`
     /// false: no assignment anywhere, closures and nested functions included). A call passes
@@ -52,6 +57,13 @@ pub(super) struct LInfo {
     /// `Some(false)`, in a program where a field read may run a proxy trap, counts what it is
     /// given (its values are borrowed places all the same).
     pub(super) cursor: Option<bool>,
+    /// Whether the local holds the value it is given to the end of its scope (`flags::Scan`).
+    pub(super) fate: u8,
+    /// A binding by reference whose object lives to the end of its scope: held by a count of its
+    /// own, or by what it was read from (lent_read.rs `held_place`).
+    pub(super) held: bool,
+    /// Whether the local's option holds a value, tested where it is declared (checked_place.rs).
+    pub(super) some: Option<vir::Local>,
 }
 
 /// A pending drop obligation.

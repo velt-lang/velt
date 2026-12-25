@@ -177,10 +177,13 @@ function writeOwnOrder(out: Output, model: Model, t: Type, v: string, raw: bool)
     }
     out.line(`switch (at) {`);
     for (const f of looped) {
-      out.line(`case ${fieldIndex(t, f)}: {`);
+      // A member always written declares no local, so its case needs no block.
+      out.line(`case ${fieldIndex(t, f)}:${bare ? "" : " {"}`);
       writeMember(out, model, f, v, raw, numbers, bare);
       out.line(`break;`);
-      out.line(`}`);
+      if (!bare) {
+        out.line(`}`);
+      }
     }
     out.line(`}`);
     if (numbers) {

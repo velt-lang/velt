@@ -73,7 +73,7 @@ impl FnCx<'_, '_> {
         }
         // No result type written or expected: the yield type is inferred (`yield_infer`).
         if sig.ret.is_none() && self.expected_gen_result(exp, sig.is_async) == self.cx.ty.unit {
-            let declared = sig.throws.as_ref().map(|t| self.resolve(t));
+            let declared = sig.throws.as_ref().map(|t| self.resolve_error(t));
             let unit = self.cx.ty.unit;
             return self.gen_closure(d, (unit, unit), declared, true, span);
         }
@@ -90,7 +90,7 @@ impl FnCx<'_, '_> {
         let Some((t, e, written)) = crate::collect::expr_result_args(self.cx, ret, sig) else {
             return self.error_expr(span);
         };
-        let mut declared = sig.throws.as_ref().map(|t| self.resolve(t));
+        let mut declared = sig.throws.as_ref().map(|t| self.resolve_error(t));
         if written {
             declared = self.cx.join_errors(declared, Some(e));
         }
@@ -107,19 +107,6 @@ impl FnCx<'_, '_> {
         match self.cx.generator_result_kind(ret) {
             Some((_, _, a)) if a == is_async => ret,
             _ => self.cx.ty.unit,
-        }
-    }
-
-    /// `AsyncGenerator<t>` / `Generator<t>`: the result of a generator expression yielding `t`
-    /// with no result type written.
-    fn inferred_gen_result(&mut self, t: TyId, is_async: bool) -> TyId {
-        let never = self.cx.ty.never;
-        if is_async {
-            return self.cx.async_generator_ty(t, never);
-        }
-        match self.cx.generator_class() {
-            Some(g) => self.cx.ty.intern(TyKind::Adt(g, vec![t, never, never])),
-            None => self.cx.ty.error,
         }
     }
 
@@ -166,7 +153,7 @@ impl FnCx<'_, '_> {
         frame.escaping = true;
         frame.is_async = sig.is_async;
         frame.yield_ty = Some(t);
-        frame.infer_yields = infer.then(Vec::new);
+        frame.infer_yields = infer.then(Default::default);
         frame.type_guards = self.f.type_guards.clone();
         let n = self.cx.generator_next_ty(ret);
         frame.next_ty = (!self.cx.ty.is_bottom(n)).then_some(n);
@@ -202,7 +189,7 @@ impl FnCx<'_, '_> {
             true => {
                 let t = self.finish_inferred_yields(&mut block, span);
                 self.f.yield_ty = Some(t);
-                self.inferred_gen_result(t, sig.is_async)
+                self.cx.inferred_generator(t, sig.is_async)
             }
             false => ret,
         };
@@ -217,7 +204,10 @@ impl FnCx<'_, '_> {
             .as_ref()
             .or(sig.ret.as_ref())
             .map_or(span, |t| t.span);
+        // As a closure's (`closure_in`): the functions it calls run when it does.
+        self.cx.fn_value_depth += 1;
         let err = self.closure_error(def, declared, &frame, clause);
+        self.cx.fn_value_depth -= 1;
         let never = self.cx.ty.never;
         let result = self.cx.with_generator_error(ret, err.unwrap_or(never));
         let fn_ty = self.cx.ty.intern(TyKind::FnPtr {

@@ -1,0 +1,8 @@
+// Imports the module that imports it, and has a list of its own.
+import { NUMBERS } from "./lists";
+
+const LATE: number[] = [...[10], ...[20, 30]];
+
+export function later(): number[] {
+  return [...LATE, ...NUMBERS];
+}

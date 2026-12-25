@@ -1,0 +1,27 @@
+// A field written through `P & { n: number }` at an interface `P` one of whose values has only a
+// getter for it: Node throws a `TypeError` for that value.
+interface M {
+  n: number;
+  area(): number;
+}
+
+function set<P>(props: P & { n: number }): number {
+  props.n = 5;
+  return props.n;
+}
+
+const m: M = {
+  get n() {
+    return 1;
+  },
+  area() {
+    return this.n;
+  },
+};
+const k: M = {
+  n: 1,
+  area() {
+    return this.n;
+  },
+};
+console.log(set<M>(k), m.n);

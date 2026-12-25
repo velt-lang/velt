@@ -1,0 +1,167 @@
+// One value passed twice in a call, under narrowing, in loops, through bindings and parts of it (#5467).
+function id(x: number[]): number[] {
+  return x;
+}
+
+class T {
+  v: number[] = [1, 2, 3];
+  kids: T[] = [];
+  cb: (t: T) => string = (t: T) => "none";
+}
+
+function idt(x: T): T {
+  return x;
+}
+
+function gt(a: T, b: T): string {
+  const n = idt(a).v.length;
+  const z = [9, 9, 9];
+  return b.v.join() + n + z.length;
+}
+
+function ln(a: number[], b: number[]): string {
+  const n = id(a).length;
+  const z = [9, 9, 9];
+  return b.join() + n + z.length;
+}
+
+function eat(a: number[]): number {
+  const n = id(a).length;
+  const z = [9, 9];
+  return n - z.length;
+}
+
+function two(b: number[], n: number): string {
+  const z = [9, 9, 9];
+  return b.join() + n + z.length;
+}
+
+function eats(s: string): string {
+  const k: string[] = [s];
+  k.length = 0;
+  return "Q".repeat(90).slice(0, 2);
+}
+
+function mk(): T {
+  return new T();
+}
+
+function str(): string {
+  return "long text ".repeat(9);
+}
+
+function opt(o: T | null): string {
+  return o === null ? "null" : gt(o, o);
+}
+
+function sw(o: number[] | string): string {
+  if (typeof o === "string") {
+    return o;
+  }
+  return ln(o, o);
+}
+
+let mt = mk();
+
+function main(): void {
+  {
+    const xs = [[1, 2], [3]];
+    let r = "";
+    for (const x of xs) {
+      r += ln(x, x);
+    }
+    console.log("for", r);
+  }
+  {
+    const t = mk();
+    t.kids.push(mk());
+    for (const k of t.kids) {
+      console.log("elem", gt(t, k), gt(k, t));
+    }
+  }
+  {
+    const t = mk();
+    const k = t.v;
+    console.log("let", ln(k, t.v), ln(t.v, k));
+  }
+  {
+    const t = mk();
+    const { v } = t;
+    console.log("pat", ln(v, t.v));
+  }
+  {
+    const xs = [1, 2, 3];
+    console.log("nested", two(xs, eat(xs)));
+  }
+  {
+    const xs = [1, 2, 3];
+    console.log("index", xs[eat(xs)]);
+  }
+  {
+    const xs = [1, 2, 3];
+    xs[eat(xs)] = 7;
+    console.log("assign", xs.join());
+  }
+  {
+    const s = str();
+    console.log("concat", s + eats(s));
+  }
+  {
+    const s = str();
+    console.log("template", `${s}${eats(s)}`);
+  }
+  {
+    const s = str();
+    console.log("compare", s === eats(s), s < eats(s));
+  }
+  {
+    let s = str();
+    s += eats(s);
+    console.log("compound", s);
+  }
+  {
+    const t = mk();
+    t.cb = (u: T) => {
+      const q = idt(u).v.length;
+      return "cb" + q;
+    };
+    console.log("method value", t.cb(t));
+  }
+  {
+    const t = mk();
+    console.log("optional", opt(t));
+  }
+  {
+    console.log("union", sw([1, 2, 3]));
+  }
+  {
+    const t: T | null = mk();
+    console.log("opt chain", ln(t.v, t?.v ?? []));
+  }
+  {
+    const xs = [1, 2, 3];
+    console.log("order", [ln(xs, xs), ln(xs, xs)].join("|"));
+  }
+  {
+    const m = new Map<string, number>();
+    const k = str();
+    m.set(k, (m.get(k) ?? 0) + 1);
+    m.set(k, m.get(k)! + 1);
+    console.log("map", m.get(k));
+  }
+  console.log("module", gt(mt, mt));
+  mt = mk();
+  console.log(mt.v.join());
+  {
+    const xs = [1, 2, 3];
+    console.log("deep", two(xs, eat(id(id(xs)))));
+  }
+  {
+    const p = [] as number[][];
+    const xs = [1, 2, 3];
+    p.push(xs);
+    console.log("array", ln(p[0], xs), ln(xs, p[0]));
+  }
+}
+
+main();

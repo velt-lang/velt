@@ -6,13 +6,16 @@
 use velt_sema::hir::{self, DefId, TyId, TyKind};
 
 use super::cycles::CycleCapable;
+use crate::lower::record::{self, Say};
 use crate::lower::{Cx, FnLower};
 
 impl FnLower<'_, '_> {
     /// Record `e`'s location when it makes a value: `new`, an object, array or tuple literal, a
     /// closure.
     pub(in crate::lower) fn note_alloc_site(&mut self, e: &hir::Expr) {
-        if !self.cx.cycle_facts {
+        let noted = self.cx.cycle_facts;
+        record::asked("cycle_facts", || ().say(), || noted.say());
+        if !noted {
             return;
         }
         use hir::ExprKind as K;

@@ -11,13 +11,13 @@ pub enum Intrinsic {
     PrintErr,
     /// 1 int/float/bool/Str arg → owned `Str` (JS float formatting: `1`, `1.5`, `NaN`).
     ToString,
-    /// `(e: borrow T) -> string` (`errorText`): what the report of `e` thrown and not caught writes
-    /// after `Uncaught ` and before the location: Node's header for an `Error` (`ParseError: bad`),
-    /// any other value as `console.log` prints it. `velt/test` reports a failed test with it.
+    /// `(e: borrow T) -> string` (`errorText`): what an uncaught report writes for `e`: Node's header
+    /// for an `Error` (`ParseError: bad`), else what `console.log` prints. For `velt/test`.
     ErrorText,
-    /// `() -> string` (`throwLoc`): ` at <path>:<line>:<col>` of the last `throw` on this thread,
-    /// as an uncaught report ends, or `""` when not known (read it first thing in the `catch`).
+    /// `() -> string` (`throwLoc`): ` at <path>:<line>:<col>` of this thread's last `throw`, or `""`.
     ThrowLoc,
+    /// `(e: T) -> never` (`uncaught`): the report of `e` thrown and not caught, then exit 1.
+    Uncaught,
     /// `(x: borrow T) -> string` (`inspect`): Node's `util.inspect(x)` (`'a'`, `[ 1, 2 ]`, `{ a: 1
     /// }`: as `console.log` prints it in an array), for messages with values (a failed `assertEq`).
     Inspect,
@@ -53,8 +53,11 @@ pub enum Intrinsic {
     ArraySwap,
     /// `(xs (modified), i: usize) -> T` remove + shift left, bounds-checked
     ArrayRemove,
-    /// `(xs (modified), len: usize)` drop elements past `len`
-    ArrayTruncate,
+    ArrayTake, // std only: `(xs (modified), i) -> T`, bounds-checked; its slot is left all zeros.
+    ArrayTruncate, // `(xs (modified), len: usize)`: drops the elements past `len`.
+    /// std only: `(a: A[] (modified), b: B[] (modified))` both arrays emptied, then the elements
+    /// dropped: a `[Symbol.dispose]` run by a drop finds neither of them (`Map`'s keys and values).
+    ArrayClearPair,
     /// std only: `(dst (modified), d: usize, src: borrow T[], s: usize, n: usize)` — the bits of
     /// `src[s..s + n)` written to `dst[d..d + n)` (both bounds-checked, different arrays): nothing
     /// dropped or shared, `src` keeps stale copies. A raw move for algorithms keeping each element
@@ -94,31 +97,30 @@ pub enum Intrinsic {
     /// std only (std/collections/btree): `(xs: borrow T[], i: usize)`, a hint that `xs[i]` is read
     /// soon, so the CPU starts loading its cache line. Not bounds-checked: a prefetch never faults;
     /// an index past the end wastes it. Lowered to the `velt_simd_prefetch` extern of the element's
-    /// address (rt_abi.md "SIMD"): `llvm.prefetch` in LLVM, nothing in Cranelift. Additive.
+    /// address (rt_abi.md "SIMD"), nothing in Cranelift. Additive.
     ArrayPrefetch,
     /// std only (std/collections/btree): `(xs (modified), lo: usize, hi: usize)`, rotates
     /// `xs[lo..=hi]` one slot up (`xs[hi]` moves to `lo`) by one `memmove` (`hi` bounds-checked;
-    /// nothing when `lo >= hi`). A permutation: every element stays owned once, so it moves
-    /// elements of any type, where a loop of moves would count or check each one. Additive.
+    /// nothing when `lo >= hi`): a permutation, so every element stays owned once. Additive.
     ArrayRotateRight,
     /// std only: as `ArrayRotateRight`, one slot down: the element at `lo` moves to `hi`. Additive.
     ArrayRotateLeft,
-    /// std only (`xs.swapIn`, std/prelude/array_nested.velt): `(xs: T[][] (modified), a: usize, i:
-    /// usize, b: usize, j: usize)`, exchanges `xs[a][i]` and `xs[b][j]` (all four bounds-checked):
-    /// the bits of two elements, nothing copied or dropped, also between two inner arrays, which
-    /// one call may not otherwise change both of. Additive.
+    /// std only (`xs.swapIn`, std/prelude/array_nested.velt): `(xs: T[][] (modified), a, i, b, j:
+    /// usize)`, exchanges the bits of `xs[a][i]` and `xs[b][j]` (all four bounds-checked), also of
+    /// two inner arrays, which one call may not otherwise change both of. Additive.
     ArraySwapNested,
     /// `xs.subarray(begin, end)` as a C or host function buffer argument: a borrowed view, no
     /// copy (details: hir_encodings.md). Additive (#1718).
     Subarray,
     /// `(i64) -> i64`, the value itself: the `compareTo` call of an ordering operator on a type
-    /// parameter (`a < b` with `T extends Comparable<T>`, sema's `compare_via`), marked so that
-    /// lowering compares a float `T` directly (NaN unordered, as JS's `<`). A `compareTo` call the
-    /// program writes (`a.compareTo(b) < 0`) is not marked and keeps NaN ordered.
+    /// parameter (`a < b` with `T extends Comparable<T>`, sema's `compare_via`): lowering compares a
+    /// float `T` directly (NaN unordered, as JS's `<`), unlike in a `compareTo` the program writes.
     ParamOrdering,
     /// `(x: borrow T) -> u64` compiler-generated hash matching `KeyEq` (`Map`/`Set` keys): numbers,
     /// bool and strings by value, objects by identity, unions, options and tuples part by part
     Hash,
+    /// `(x: borrow T, secret: u64) -> u64`, `Hash` by a map's secret, a string's made with it.
+    HashBySecret,
     /// `(a: borrow T, b: borrow T) -> bool` JS SameValueZero (`keyEq`, `Map`/`Set` keys): `Same`,
     /// but float `NaN` equals itself and `0` equals `-0`; objects by identity (as `Hash` does).
     KeyEq,
@@ -161,11 +163,10 @@ pub enum Intrinsic {
     /// or assigned to one (`delete o.a`): the field is absent (`null`, its presence flag clear)
     FieldAbsent,
     /// `(field: borrow T | null) -> bool`, `field` a `Field` place of a `presence` field: whether
-    /// it is present (written, or given in the literal that made the object)
+    /// it is present (written, or given in its literal; `crate::spread_sources`: a proxy's key).
     FieldPresent,
-    /// `(v: T) -> T`, `T` in `Program::freezable` or an array type (#3513): `Object.freeze(v)` of
-    /// a value made before, `v` with its frozen mark set (rt_abi.md `RC_FROZEN`): its type's
-    /// checked writes throw (#2623)
+    /// `(v: T) -> T`, `T` in `Program::freezable` or an array type (#3513): `Object.freeze(v)` of a
+    /// value made before, its frozen mark set (`RC_FROZEN`): its type's checked writes throw (#2623)
     Freeze,
     /// `(v: borrow T) -> bool`: `Object.isFrozen(v)`, a freezable value's or array's mark (#3513);
     /// true for a primitive and for a frozen literal's type (readonly fields), else false (#2623)
@@ -185,6 +186,9 @@ pub enum Intrinsic {
     /// does a `T` own anything dropping it releases (strings, arrays, objects, closures with a heap
     /// environment)? If not, a bit copy is an independent value. The value is not evaluated.
     NeedsDrop,
+    /// std only: `dropMayDispose<T>(value: borrow T) -> bool`, a constant: may dropping a `T` run a
+    /// `[Symbol.dispose]` of the program's? The value is not evaluated.
+    DropMayDispose,
     /// std only (std/lang/intrinsics/task.velt): `moduleStateUsed() -> bool`, a constant: has the
     /// program module state (`Program::module_state`) or functions that may have properties through
     /// `any`, so its tasks may take the module lock (rt_abi.md "Module state")? velt/net's
@@ -193,7 +197,7 @@ pub enum Intrinsic {
     /// std only (std/prelude/array.velt): `mayAlias<T>(value: borrow T) -> bool`, a constant: can a
     /// value of type `T` that a call borrows be reached through another reference while the call
     /// runs (lowering counts the type, or borrows values of it inside counted objects)? Only then
-    /// can a callback change it. The value is not evaluated.
+    /// can a callback change it; a frozen value never changes. The value is not evaluated.
     MayAlias,
     /// std only: `isUnique<T>(value: borrow T) -> bool` (hir_encodings.md "Sharing").
     IsUnique,
@@ -234,9 +238,10 @@ pub enum Intrinsic {
     /// primitive? Only in a type predicate's condition (hir_encodings.md, same section).
     MayHoldPrimitive,
     /// Compiler-internal (#1462): `(probe: borrow T) -> bool`, a constant: is the type `T` is
-    /// instantiated with `any`, `unknown` or `object`? The probe is not evaluated. The condition of
-    /// the `if` that writes a `T` value's text (hir_encodings.md "Text of a type parameter").
+    /// instantiated with `any`, `unknown` or `object`? (hir_encodings.md "Text of a type parameter")
     HoldsDynamic,
+    /// `(probe: borrow T) -> bool`, as `HoldsDynamic`: may a `T` be a string?
+    HoldsString,
     /// Compiler-internal (#1462): `(probe: borrow T) -> bool`, `HoldsDynamic` or `T` a class: the
     /// condition of the text of a `T` value in a string `+`, which asks a class instance for its
     /// `valueOf()` first. The probe is not evaluated.
@@ -279,6 +284,7 @@ pub enum Intrinsic {
     /// `spawn(p: Promise<T>): Promise<T>` — start now on the runtime, returns a join handle.
     Spawn,
     SpawnHandled, // `spawnHandled(p)` (std): `spawn(p)`, its rejection the caller's to handle.
+    PromisesHandled, // `promisesHandled(ps)` (std): marks a combinator's inputs (hir_encodings.md).
     PromiseLazy, // `lazyPromise(p)` (std): `p` as `await` takes it, not started (hir_encodings.md).
     /// `sleep(ms: i64): Promise<void>`
     Sleep,
@@ -288,8 +294,7 @@ pub enum Intrinsic {
     PromiseAll,
     /// `Promise.race(ps: Promise<T, E>[]): Promise<T, E>`: the first to settle; others still run.
     PromiseRace,
-    /// std only: `firstFulfilled(ps: Promise<T, E>[]): Promise<T, E>` — the first to fulfill, or
-    /// the last rejection when all reject (std/prelude/promise.velt `promiseAny`).
+    /// std only, `firstFulfilled(ps)`: the first to fulfill, or the last rejection (`promiseAny`).
     PromiseAny,
     /// Compiler-internal (no source syntax): the location of the call's span as a string,
     /// `"path:line:col"` (the site of a `new Promise`, std/prelude/promise.velt).
@@ -553,13 +558,11 @@ pub enum Intrinsic {
     /// std only: `generatorValue<T, E>(g: Generator<T, E> (modified)): T` — move the value of the
     /// last `yield` out of the slot (once, after `GeneratorResume` returned true).
     GeneratorValue,
-    /// std only: `generatorReturn<T, E>(g: Generator<T, E> (modified)): u32` — close it: a
-    /// suspended body runs its `finally` blocks and `using` disposals as if the `yield` were a
-    /// `return`. 0: closed; 1: closed by a `return` in a `finally`; 2: running, not closed.
+    /// std only: `generatorReturn<T, E, N>(g (modified)): u32`: close it, as if its paused `yield`
+    /// were a `return`. 0: closed; 1: closed by a `return` in a `finally`; 2: running, not closed.
     GeneratorReturn,
-    /// std only: `generatorResumeWith<T, E, N>(g: Generator<T, E, N> (modified), value: N
-    /// (borrowed)): bool`, throws `E` — `next(value)`: like `GeneratorResume`, and the paused
-    /// `yield` evaluates to (a copy of) `value`; a generator that has not started ignores it.
+    /// std only: `generatorResumeWith<T, E, N>(g (modified), value: N (borrowed)): bool`, throws
+    /// `E`: `next(value)`, the paused `yield`'s value (details: hir_encodings.md).
     GeneratorResumeWith,
     /// std only: `generatorThrow<T, E, N>(g (modified), error: any (borrowed)): u32`, throws `E`:
     /// resumes the body with `error` thrown at the paused `yield` (details: hir_encodings.md).
@@ -567,9 +570,8 @@ pub enum Intrinsic {
     /// Compiler-internal: `(g: Generator<T, E, N> (modified)): bool`, throws `E`: one step of
     /// `yield* g` that passes `next(value)` and `throw(e)` on to `g` (details: hir_encodings.md).
     YieldDelegate,
-    /// Compiler-internal: `(call: owned) -> Generator<T, E>`, the initializer of the hidden local
-    /// of a `for...of` over a direct generator call (`for (x of gen(a))`): lowering keeps the
-    /// generator's state inline in that local instead of a heap object.
+    /// Compiler-internal: `(call: owned) -> Generator<T, E>`, the hidden local of a `for...of` over
+    /// a direct generator call (`for (x of gen(a))`), which holds the generator's state inline.
     GeneratorEmbed,
     // Async generators (hir_encodings.md "Async generators")
     /// std only: `asyncGeneratorResume<T, E>(g: AsyncGenerator<T, E> (modified)): Promise<bool,
@@ -581,10 +583,13 @@ pub enum Intrinsic {
     /// std only: `asyncGeneratorReturn<T, E>(g (modified)): Promise<bool>`, only under `await`:
     /// closes `g` as if its paused `yield` were a `return` (details: hir_encodings.md).
     AsyncGeneratorReturn,
-    /// std only: `asyncGeneratorDispose<T, E>(g: AsyncGenerator<T, E> (modified))`: close it
-    /// without awaiting (its drop): as `AsyncGeneratorReturn`, except a body whose cleanup at that
-    /// `yield` would `await` is cancelled (drops only, like a cancelled async function).
+    /// std only: `asyncGeneratorDispose<T, E>(g (modified))`: `AsyncGeneratorReturn` for its drop,
+    /// which awaits nothing: cleanup that would `await` is cancelled (hir_encodings.md).
     AsyncGeneratorDispose,
+    /// `generatorClosing(): bool`: does `return()` close it now (hir_encodings.md)? `(true)`: or a drop.
+    GeneratorClosing,
+    /// std only: `generatorDispose<T, E, N>(g (modified)): u32`: `GeneratorReturn` for its drop.
+    GeneratorDispose,
     // Weak references (std/prelude/weak.velt; rt_abi.md "Weak references")
     /// std only: `weakMapSet<K, V>(m: u32, key: borrow K, value: owned V): u32` — store `value`
     /// for the object `key` in weak map `m`, creating the map first when `m` is 0 (with `K`'s and
@@ -600,8 +605,7 @@ pub enum Intrinsic {
     WeakMapDelete,
     /// std only: `weakMapValue<V>(w: u64): V`: a `WeakMapGet` word's value, taking its reference.
     WeakMapValue,
-    /// std only: `weakRefNew<T>(target: borrow T): u32` — a `WeakRef` slot of the object
-    /// `target`, which is counted and weak-capable.
+    /// std only: `weakRefNew<T>(target: borrow T): u32`: a `WeakRef` slot of a counted object.
     WeakRefNew,
     /// std only: `weakRefDeref<T>(r: u32): T | null`: the target (counted), or null once freed.
     WeakRefDeref,
@@ -612,35 +616,27 @@ pub enum Intrinsic {
     WeakRefDrop,
     // Record views (#379; std/prelude/record.velt, lower/record_view.rs): a record converted from
     // an `any` with `any` values views its object; no code where no conversion makes a view.
-    /// std only: `recordViewSync<K, V>(r: borrow Record<K, V>)` — a view's mirror rebuilt from
-    /// its source, in the source's order.
+    /// std only, each as std/lang/intrinsics/record_view.velt declares and documents it.
     RecordViewSync,
-    /// std only: `recordViewIs<K, V>(r: borrow Record<K, V>): bool` — whether `r` is a view:
-    /// `false` in a record type no conversion makes a view.
     RecordViewIs,
-    /// std only: `recordViewGet<K, V>(r: borrow Record<K, V>, key: borrow K): V | undefined` —
-    /// the view `r`'s source's own entry `key` through `any`, or `undefined`.
     RecordViewGet,
-    /// std only: `recordViewHas<K, V>(r: borrow Record<K, V>, key: borrow K, enumerable: bool):
-    /// bool` — whether the view `r`'s source has the own key `key` (`enumerable`: an enumerable
-    /// one, one descriptor read).
     RecordViewHas,
-    /// std only: `recordViewIn<K, V>(r: borrow Record<K, V>, key: borrow K): bool` — `key in` the
-    /// view `r`'s source through `any`: its own keys and what it inherits (a class's methods).
     RecordViewIn,
-    /// std only: `recordViewSet<K, V>(r: borrow Record<K, V>, key: borrow K, value: owned V)`:
-    /// `value` written to the view `r`'s source through `any` (a `TypeError` if it can't hold it).
     RecordViewSet,
-    /// std only: `recordViewDelete<K, V>(r: borrow Record<K, V>, key: borrow K)` — `key` deleted
-    /// from the view `r`'s source through `any`.
     RecordViewDelete,
-    /// std only: `recordViewKeys<K, V, E>(r: borrow Record<K, V>, own: bool): E[]` —
-    /// `Object.keys` of the view `r`'s source, `E = string` (`own`: `E = string | symbol`, its
-    /// own string and symbol keys, no descriptor read).
     RecordViewKeys,
-    /// std only: `recordViewProxy<K, V>(r: borrow Record<K, V>): bool` — whether the view `r`'s
-    /// source is a proxy, whose traps take the symbol keys too.
     RecordViewProxy,
+    /// sema only (#379, velt_vir lower/record_shaped.rs): `(keys…) -> u64`, a literal's shape.
+    RecordShapeOf,
+    /// std only, each as std/lang/intrinsics/record_shaped.velt declares and documents it.
+    RecordShapeLen,
+    RecordShapeKey,
+    RecordShapeTag,
+    RecordShapeKeyStr,
+    RecordShapedIs,
+    RecordShapedOf,
+    RecordShapedPut,
+    RecordShapedClear,
 
     // The dynamic `any` / `unknown` (#924; hir_encodings.md "any and unknown"). Its operand is a
     // `TyKind::Dyn` of the prelude's `any` or `unknown`, built by `ToDyn` with `Program::any_impl`.
@@ -648,11 +644,15 @@ pub enum Intrinsic {
     /// `TypeError` naming the expected and found types. `T`: a concrete type, a class or subclass,
     /// `U | null` (`null`, `undefined` give `null`), `any` or `unknown`. An optional literal `text:
     /// string` starts the `TypeError` (`TypeError: <text>: …`; hir_encodings.md "any and unknown").
+    /// A `bool` in its place instead (std's `anyToKept`, #5420), where true: a number converted to an
+    /// integer type is kept or stops as a write through `any` keeps it (`TypeError: the number
+    /// written through `any` doesn't fit the type <t>`), not cut to an integer (`-0` is 0, as
+    /// for any argument). Additive.
     AnyTo,
     /// `(x: borrow any) -> T | undefined` (`Expr::ty`, an option of the function type `T`), made by
     /// sema only: the function `x` holds (a new reference to it) when it is of exactly type `T`,
     /// else `undefined`. A conversion of an `any` to a function type gives that function itself,
-    /// and otherwise a closure calling it through `any`. Additive (#379).
+    /// and otherwise a closure calling it through `any`. Of a struct type: a copy of it (#379).
     AnyToExact,
     /// `(x: borrow any) -> string`: JavaScript's `typeof x`.
     AnyTypeof,
@@ -697,7 +697,9 @@ pub enum Intrinsic {
     AnySetIndex,
     /// `(x: borrow any, key: borrow string | any) -> bool`: `key in x` (an `any` key holding a
     /// number: as its string): whether the held value has it (a proxy's `has` trap); a `TypeError`
-    /// for `null` / `undefined` or values not supported yet. Sets `Program::dyn_members`.
+    /// for `null` / `undefined` or values not supported yet. Sets `Program::dyn_members`. A third
+    /// argument `true`: a string key names no symbol's member; a symbol: `key` is the name of its
+    /// member (hir_encodings.md).
     AnyHas,
     /// std only: `(x: borrow any, key: borrow string) -> bool`, `delete x[key]` of a value that is
     /// not a proxy (std/lang/proxy/index.velt, `Reflect.deleteProperty`): a record's entry is
@@ -706,7 +708,7 @@ pub enum Intrinsic {
     AnyDelete,
     /// std only: `(x: borrow unknown) -> Promise<unknown, unknown> | undefined`. Additive.
     AnyPromise,
-    /// `(x: borrow T) -> bool`: `x instanceof Promise`, by its table if dynamic. Additive.
+    /// `(x: borrow T) -> bool`: `x instanceof Promise`, by its table if dynamic (of a type parameter: `, true`).
     AnyIsPromise,
     /// std only: `(name: string literal) -> bool`, a constant: can the program call array method
     /// `name` through `any`, so its generic algorithm on a proxy can run (velt/lang/proxy/array)?
@@ -716,10 +718,12 @@ pub enum Intrinsic {
     /// std only: `(x: borrow any) -> bool`: does `x` hold an `any[]` itself (not a view, a proxy or
     /// another array)? A comparison of its descriptor.
     AnyIsList,
-    /// std only: `(x: borrow any) -> any`: the target of the `Proxy` `x` holds, else `x` (shared).
-    AnyProxyTarget,
-    /// std only: `(x: borrow any) -> i32`: `1` for a `0`, `-1` for a `-0`, else `0`. Inline.
-    AnyZeroSign,
+    AnyRecordSymbols, // std only: `(x: borrow any, like: borrow Record<string, V>) -> bool`: any_exact.rs
+    AnySymbolField,   // `(x: borrow any, name: string) -> bool`: velt_vir `any_symbol_fields.rs`.
+    AnyProxyTarget, // std only: `(x: borrow any) -> any`: the target of the `Proxy` `x`, else `x`.
+    AnyAccessor, // std only: `(x, key: borrow any, setter: bool) -> any`: velt_vir `any_receiver.rs`.
+    AnyHasAccessor, // The same `-> bool`: may it have one?
+    AnyZeroSign, // std only: `(x: borrow any) -> i32`: `1` for a `0`, `-1` for a `-0`, else `0`.
     /// std only: `(name: string literal)`: nothing runs. Where it is lowered, the program can reach
     /// this code, so `StdUsed(name)` is true for the whole program.
     NoteStdUse,
@@ -729,6 +733,12 @@ pub enum Intrinsic {
     /// `T` is a typed proxy (velt_vir's tagged pointer, proxy_typed.rs); `false` for a type that
     /// cannot hold one. A test of a bit, so a plain value keeps its own code path.
     IsTypedProxy,
+    KeptKey, // `(x: borrow T, k: string, else?: bool) -> bool`: is `k` one of them, else `else`?
+    /// `(x: borrow mut T, i: integer literal...)`, after the fields of the spread literal `x` that are
+    /// set after it, one that takes kept keys (#5360): the object is given them where the literal is
+    /// `SpreadLit::quiet`, and each field `i` that such a key is the value of its value.
+    SpreadClaims,
+    KeepsKeys, // `(x: borrow T) -> bool` (`keepsKeys`): has object `x` keys `T` lacks (#5360)?
     /// `(x: borrow T) -> u64`: the identity of the value `x` (velt/reflect `identity`): the address
     /// of a class object, a boxed value or an array, the data pointer of an `any` that holds an
     /// object, an array or a function; 0 for a value without one (a number, a string, a struct
@@ -759,18 +769,11 @@ pub enum Intrinsic {
     /// for `null` / `undefined` or a value not supported yet. Sets `Program::dyn_members`.
     AnyKeys,
     /// `(x: borrow T, keys: string[]) -> string[]`: `Object.keys(x)` of a value of the struct or
-    /// object type `def`, `keys` being its keys in declaration order (array indices first, a
-    /// present test for each optional one). The program's object literals may write the type's
-    /// keys in another order, known once every body is checked (`Program::key_orders`): lowering
-    /// builds the list from `x`'s fields in that order then, else it is `keys`. Additive (#1593).
+    /// object type `def`, `keys` being its keys in declaration order (#1593, hir_encodings.md).
     KeysInOrder(super::DefId),
-    /// `(x: borrow T) -> u64`: the key order word of `x`, a value of a struct or object type,
-    /// as generated code reads it (`__keyOrder(x)`, velt_sema `generated::key_order_word`): the
-    /// number of fields in bits 0..4, the field index of the `k`-th key in bits `4 + 4k`. A type
-    /// whose objects carry no order of their own answers its declaration order. Additive (#1593).
-    /// `(x: borrow T, k: u64) -> u64` (`__keyOrder(x, k)`), also for a class whose objects
-    /// order their declared fields: the field index of the `k`-th key, the absent declared fields
-    /// after the present keys, and the field count past the end. Additive (#4866).
+    /// `(x: borrow T) -> u64` (`__keyOrder(x)`): the key order word of `x`, a value of a struct or
+    /// object type (#1593); `(x: borrow T, k: u64) -> u64` (`__keyOrder(x, k)`), also for a class:
+    /// the field index of the `k`-th key (#4866). Additive; both are in hir_encodings.md.
     KeyOrderWord,
     KeyOrderSet, // `(x: borrow T, w: u64)`: generated code's `__setKeyOrder` (hir_encodings.md).
     /// `(x: borrow any) -> i64`: the `typeof` tag of the value held, as a number (0 `undefined`, 1
@@ -786,6 +789,7 @@ pub enum Intrinsic {
     /// integer literals in range (sema checks them), so they are part of the operation: lowering
     /// calls the `velt_simd_<T>_shuffle_<i0>_<i1>…` extern (`velt_vir::simd`).
     SimdShuffle(super::SimdTy, [u8; 16]),
+    WorkerInstall, // std's `installOnWorkers`: a copy per worker (#5224, hir_encodings.md).
     /// `(library: string) -> usize` (`nativeThreads`, velt/ffi's async C calls, #2187 step 6b):
     /// the most threads the pool of C library `library` runs as the manifests set it (the
     /// root's `nativeThreads`, else the package's `native.c.<lib>.threads`), 0 where neither

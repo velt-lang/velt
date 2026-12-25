@@ -1,0 +1,16 @@
+opt {"n":0,"s":"y"} n,s
+opt {"s":"x","n":1} s,n
+ctor {"n":0,"s":"y"}
+ctor {"s":"x","n":1}
+arg {"n":0,"s":"y"} {"n":0,"s":"y","more":false}
+arg {"s":"x","n":1} {"s":"x","n":1,"more":false}
+arr [{"n":0,"s":"y"},{"s":"x","n":1},{"more":true,"s":"q"},{"s":"r","n":1}]
+async {"n":0,"s":"y"} {"s":"x","n":1}
+widen t,v v,t
+union {"n":0,"s":"y","k":"l"} {"k":"l","s":"x","n":1}
+null {"s":"x","n":1}
+gen {"t":1,"l":{"s":"x","n":1}} {"t":"a","l":{"n":0,"s":"y"}}
+req {"b":"b","a":1} b,a { b: 'b', a: 1 }
+req {"a":1,"b":"b"} a,b { a: 1, b: 'b' }
+req2 {"b":"b","a":3}
+req2 {"a":3,"b":"b"}

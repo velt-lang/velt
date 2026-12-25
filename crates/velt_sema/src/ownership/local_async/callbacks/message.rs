@@ -1,6 +1,7 @@
 //! The diagnostic: where code on another thread calls the closure, and the fix-it declaration.
 
 use super::*;
+use crate::ownership::fn_values::made_of;
 
 /// Where a handler calls a function value that may be closure `c` (of type `ty`), as written
 /// (`i.onChange`), with the call's span: in a request's closure first, else in another closure
@@ -50,24 +51,16 @@ pub(super) fn call_site(
         let request = requests.contains(&d);
         // An argument that may be `c`: `tick`, or a closure capturing it (`setTimeout(tick, 0)`
         // passes the adapter `async () => tick()`).
-        let passes1 = |x: &Expr| match x.kind {
-            E::Local(l, _) => g
-                .ids
-                .get(&Node::Local(d, l))
-                .is_some_and(|&n| flows(n, lit.as_slice())),
-            E::Closure(w) => {
-                matches!(&cx.defs[w.0 as usize], Some(Def::Fn(wf)) if wf.captures.iter().any(|k| {
-                    g.ids
-                        .get(&Node::Local(d, k.outer))
-                        .is_some_and(|&n| flows(n, lit.as_slice()))
-                }))
-            }
-            _ => false,
+        let from_c = |l: &LocalId| {
+            (g.ids.get(&Node::Local(d, *l))).is_some_and(|&n| flows(n, lit.as_slice()))
         };
         let passes = |x: &Expr| match &x.kind {
+            E::Local(l, _) => from_c(l),
             // The adapter is made in a block (`{ let f = tick; async () => f() }`).
-            E::Block(b) => b.value.as_ref().is_some_and(|v| passes1(v)),
-            _ => passes1(x),
+            _ => made_of(x).iter().any(|w| {
+                matches!(&cx.defs[w.0 as usize], Some(Def::Fn(wf))
+                    if wf.captures.iter().any(|k| from_c(&k.outer)))
+            }),
         };
         each_expr(&f.body.block, &mut |e: &Expr| {
             // `c` passed to a library, which calls it.
@@ -275,7 +268,13 @@ pub(super) fn report(
     init: Option<String>,
     why: Why,
 ) {
+    let installed = why.boundary == Boundary::Install;
     let mut d = match &call {
+        Some((callee, span)) if installed => Diagnostic::error(
+            format!("this code runs on every worker and calls `{callee}`, which changes `{name}`"),
+            *span,
+        )
+        .with_label(at, format!("`{name}` is changed here")),
         Some((callee, span)) => Diagnostic::error(
             format!(
                 "this code runs on another thread and calls `{callee}`, which changes `{name}`"

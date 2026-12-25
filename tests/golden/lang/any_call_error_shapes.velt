@@ -1,0 +1,110 @@
+// check: no leaks
+// The errors of calls through `any` in an arrow passed to a generic function reach the caller's
+// `catch` for every way the arrow's result type is written (#5845).
+const lib: any = {
+  num(x: any): any {
+    if (x === "bad") throw new RangeError("bad num");
+    return 1;
+  },
+};
+type MaybePromise<T> = T | Promise<T>;
+type Result<T> = MaybePromise<T> | undefined;
+
+async function aliased<T>(body: () => MaybePromise<T>): Promise<T> {
+  return await body();
+}
+async function orNull<T>(body: () => Promise<T | null>): Promise<T | null> {
+  return await body();
+}
+async function orUndefined<T>(body: () => Promise<T | undefined>): Promise<T | undefined> {
+  return await body();
+}
+async function orString<T>(body: () => Promise<T | string>): Promise<T | string> {
+  return await body();
+}
+async function given<A, T>(a: A, body: (a: A) => Promise<T | null>): Promise<T | null> {
+  return await body(a);
+}
+function boxed<T>(body: () => { v: T }): { v: T } {
+  return body();
+}
+async function boxedLater<T>(body: () => Promise<{ v: T }>): Promise<{ v: T }> {
+  return await body();
+}
+async function inOptions<T>(o: { name: string; body: () => Result<T> }): Promise<T | undefined> {
+  return await o.body();
+}
+
+function show(name: string, e: unknown): void {
+  console.log(name, "caught", e instanceof RangeError, (e as Error).message);
+}
+
+async function main(): Promise<void> {
+  for (const k of ["ok", "bad"]) {
+    try {
+      console.log("aliased async", await aliased(async () => lib.num(k) as number));
+    } catch (e) {
+      show("aliased async", e);
+    }
+    try {
+      console.log("aliased sync", await aliased(() => lib.num(k) as number));
+    } catch (e) {
+      show("aliased sync", e);
+    }
+    try {
+      console.log("aliased, written", await aliased<number>(() => lib.num(k) as number));
+    } catch (e) {
+      show("aliased, written", e);
+    }
+    try {
+      console.log("or null", await orNull(async () => lib.num(k) as number));
+    } catch (e) {
+      show("or null", e);
+    }
+    try {
+      console.log("or undefined", await orUndefined(async () => lib.num(k) as number));
+    } catch (e) {
+      show("or undefined", e);
+    }
+    try {
+      console.log("or string", await orString(async () => lib.num(k) as number));
+    } catch (e) {
+      show("or string", e);
+    }
+    try {
+      console.log("given", await given(k, async (x) => lib.num(x) as number));
+    } catch (e) {
+      show("given", e);
+    }
+    try {
+      console.log("boxed", boxed(() => ({ v: lib.num(k) as number })).v);
+    } catch (e) {
+      show("boxed", e);
+    }
+    try {
+      const b = await boxedLater(async () => ({ v: lib.num(k) as number }));
+      console.log("boxed later", b.v);
+    } catch (e) {
+      show("boxed later", e);
+    }
+    try {
+      const r = await inOptions({ name: "o", body: async () => lib.num(k) as number });
+      console.log("in options", r);
+    } catch (e) {
+      show("in options", e);
+    }
+    const xs = [3, 1, 2];
+    try {
+      xs.sort((a, b) => (lib.num(k) as number) * (a - b));
+      console.log("sort", xs.join());
+    } catch (e) {
+      show("sort", e);
+    }
+    try {
+      console.log("toSorted", xs.toSorted((a, b) => (lib.num(k) as number) * (b - a)).join());
+    } catch (e) {
+      show("toSorted", e);
+    }
+  }
+}
+main();

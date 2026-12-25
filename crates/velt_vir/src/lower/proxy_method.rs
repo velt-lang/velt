@@ -23,46 +23,50 @@
 
 use velt_sema::hir::{self, AdtKind, DefId, TyId, TyKind};
 
-use super::any_proxy::ProxyKey;
 use super::any_ready::Ready;
 use super::glue::VtableKey;
 use super::operand::proj;
-use super::{cfunc, cint, Cx, FnLower, ScopeKind, ThunkKind, Work};
+use super::{cfunc, cint, Cx, FnLower, Glue, ScopeKind, ThunkKind, Work};
 use crate::vir::{
-    BinOp, Callee, Const, Operand, Place, Proj, Rvalue, StaticData, StaticId, Terminator, Ty,
+    self, BinOp, Callee, Const, Operand, Place, Proj, Rvalue, StaticData, StaticId, Terminator, Ty,
 };
 
 impl Cx<'_> {
-    /// The function type of the method `def<targs>` read as a value (its parameters after
-    /// `this`), or `None` when no such value is made (generic, throwing, a generator).
+    /// The function type of the method `def<targs>` read as a value, or `None` when no such value is
+    /// made (generic, a generator). The value only tells which method it is, and its code never calls it
+    /// (module docs), so it doesn't have the method's own type: that one's parameters and result would
+    /// all get the glue of what an `any` holds, for every method of every class an `any` may reach.
+    /// It is `() => void` for all.
     pub(super) fn method_value_ty(&mut self, def: DefId, targs: &[TyId]) -> Option<TyId> {
         let f = self.fn_def(def);
         if f.generics as usize > targs.len() || f.is_generator || f.params.is_empty() {
             return None;
         }
-        let (ret, throws) = self.call_sig(f);
-        let throws = throws.map(|e| self.subst(e, targs));
-        if self.error_ty(throws).is_some() {
-            return None;
-        }
-        let params: Vec<TyId> = f.params[1..]
-            .iter()
-            .map(|p| p.ty)
-            .collect::<Vec<_>>()
-            .into_iter()
-            .map(|t| self.subst(t, targs))
-            .collect();
+        let (ret, _) = self.call_sig(f);
         let ret = self.subst(ret, targs);
         if !self.any_boxable(ret) {
             return None;
         }
-        let throws = self.intern(TyKind::Never);
+        let (ret, throws) = (self.intern(TyKind::Unit), self.intern(TyKind::Never));
         Some(self.intern(TyKind::FnPtr {
-            params,
+            params: vec![],
             ret,
             throws,
             rest: false,
         }))
+    }
+
+    /// The code of a method read as a value (`ThunkKind::Unbound`), of the type every one has
+    /// ([`Self::method_value_ty`]): one of its own for each method, as its address tells which it is.
+    /// It stops, as there is no `this`, and takes its env only: a call has none of the method's arguments.
+    pub(super) fn unbound_thunk(&mut self, def: DefId, targs: &[TyId]) -> vir::Function {
+        let name = self.fn_def(def).name.clone();
+        let mut lw = FnLower::bare(self, targs.to_vec());
+        lw.new_local(Ty::Ptr, Some("env".into()));
+        let sym = format!("_Gthunk_unbound_{}", lw.cx.instance_symbol(&name, targs));
+        lw.panic_msg("TypeError: calling a method read as a value is not supported yet (#823)");
+        lw.terminate(Terminator::Unreachable);
+        lw.finish(sym, vec![Ty::Ptr], Ty::Unit)
     }
 
     /// The method instances a virtual call at `slot` on a value of class `cls` may run: the
@@ -73,7 +77,7 @@ impl Cx<'_> {
         };
         let root = self.class_root(d);
         let mut tys = vec![cls];
-        for i in 0..self.hir.defs.len() as u32 {
+        for i in 0..self.hir.all_defs().len() as u32 {
             let x = DefId(i);
             let class = matches!(self.hir.def(x), hir::Def::Adt(a)
                 if a.kind == AdtKind::Class && a.generics == 0);
@@ -176,7 +180,7 @@ impl FnLower<'_, '_> {
             return;
         }
         if !self.method_readable(def, &targs) {
-            return self.proxy_method_check(recv);
+            return self.proxy_method_check(recv, (&self.method_name(def), false));
         }
         let name = self.method_name(def);
         self.proxy_method_get(recv, &name, &[(def, targs)], None);
@@ -200,11 +204,27 @@ impl FnLower<'_, '_> {
             return;
         }
         if !self.method_readable(m, &targs) {
-            return self.proxy_method_check(recv);
+            return self.proxy_method_check(recv, (&self.method_name(m), false));
         }
         let name = self.method_name(m);
         let cands = self.cx.proxy_slot_cands(cls, slot);
         self.proxy_method_get(recv, &name, &cands, Some(entry));
+    }
+
+    /// Before the text of the object `obj` of class `ty` from its `toString()` or `valueOf()`, `def`:
+    /// the `get` trap's read of the method when `obj` is a proxy (of a proxy typed as a base class,
+    /// whose own type has no such method, #6073).
+    pub(super) fn proxy_text_get(&mut self, obj: vir::Local, def: DefId, ty: TyId) {
+        if !self.cx.proxiable(ty) || self.cx.fn_def(def).self_ty.is_none() {
+            return;
+        }
+        let recv = Operand::Copy(Place::local(obj));
+        let targs = self.cx.method_targs(def, ty);
+        if !self.method_readable(def, &targs) {
+            return self.proxy_method_check(&recv, (&self.method_name(def), false));
+        }
+        let name = self.method_name(def);
+        self.proxy_method_get(&recv, &name, &[(def, targs)], None);
     }
 
     /// Can the method `def<targs>` be read as a value (so a `get` trap's answer can be checked
@@ -238,7 +258,16 @@ impl FnLower<'_, '_> {
     /// The property name of the method `def` (its name after the class's).
     fn method_name(&self, def: DefId) -> String {
         let name = &self.cx.fn_def(def).name;
-        name.rsplit('.').next().unwrap_or(name).to_string()
+        let name = name.rsplit('.').next().unwrap_or(name);
+        slot_member(name).0.to_string()
+    }
+
+    /// The property name of the method at `slot` of the class `cls`.
+    pub(super) fn slot_method_name(&self, cls: TyId, slot: u32) -> String {
+        let TyKind::Adt(d, _) = self.cx.kind(cls) else {
+            super::ice("a virtual call on a non-class")
+        };
+        self.method_name(self.cx.adt_def(d).vtable[slot as usize])
     }
 
     /// Before a call of the method `name` on the receiver `recv` of a proxiable class (module
@@ -256,6 +285,13 @@ impl FnLower<'_, '_> {
             return;
         }
         let recv = self.rvalue_temp(Ty::Ptr, Rvalue::Use(recv.clone()));
+        // A method only std can name (a loop's `[MAP_ADVANCE](c)`): no property a trap answers
+        // for, so none is asked. As a value its parameters would be converted (any_glue.rs
+        // `any_get_body`).
+        if (cands.first()).is_some_and(|(m, _)| self.cx.std_only_method(name, *m)) {
+            let nothing = |lw: &mut Self, u| lw.view_call_error(&u, name, false);
+            return self.proxy_split(&recv, nothing, |_| {});
+        }
         let entry = entry.map(|e| self.rvalue_temp(Ty::Ptr, Rvalue::Use(e.clone())));
         self.proxy_split(
             &recv,
@@ -271,7 +307,7 @@ impl FnLower<'_, '_> {
         cands: &[(DefId, Vec<TyId>)],
         entry: Option<&Operand>,
     ) {
-        self.view_member_error(&u, name, false);
+        self.view_call_error(&u, name, false);
         let pty = self.cx.proxy_class_ty();
         let TyKind::Adt(pd, _) = self.cx.kind(pty) else {
             super::ice("the `Proxy` class")
@@ -291,21 +327,13 @@ impl FnLower<'_, '_> {
         self.push_scope(ScopeKind::Block);
         let any = self.cx.any_ty();
         let avt = self.cx.ty(any);
-        let data = self.copy_to_temp(u, Ty::Ptr);
-        let ka = self.proxy_key_addr(name);
-        let kl = self.copy_to_temp(ka, Ty::Ptr);
-        let k = self.proxy_key(ProxyKey::Str(kl));
-        let r = self.proxy_receiver(data, pty);
+        let key = self.proxy_key_addr(name);
         let res = Place::local(self.temp(avt));
-        if !self.proxy_invoke(
-            velt_common::std_key!(proxy_get),
-            data,
-            pty,
-            vec![(k, any), (r, any)],
-            &res,
-        ) {
-            super::ice("the `Proxy` class without `[PROXY_GET]`");
-        }
+        let out = self.addr(res.clone());
+        // By a call: written out, the read and the report of an error nothing takes are some 150
+        // lines at every method call on a class a proxy may stand for.
+        let get = self.cx.func(Work::Glue(Glue::ProxyGet, any));
+        self.call(Callee::Func(get), vec![u, key, out], None, false);
         let fd = self.copy_to_temp(Operand::Copy(proj(&res, Proj::Field(0))), Ty::Ptr);
         let fdesc = Operand::Copy(proj(&res, Proj::Field(1)));
         let ok = Place::local(self.temp(Ty::Bool));
@@ -313,7 +341,7 @@ impl FnLower<'_, '_> {
             ok.clone(),
             Rvalue::Use(Operand::Const(Const::Bool(false), Ty::Bool)),
         );
-        let imp = self.cx.hir.any_impl.unwrap_or(0);
+        let imp = self.cx.hir.any_impl().unwrap_or(0);
         for (def, targs) in cands {
             let Some(fty) = self.cx.method_value_ty(*def, targs) else {
                 continue;
@@ -370,20 +398,20 @@ impl FnLower<'_, '_> {
     pub(super) fn converted_lit(
         &mut self,
         ty: TyId,
-        fields: &[hir::Expr],
+        (fields, at): (&[hir::Expr], super::adt::LitAt),
         strict: bool,
     ) -> Operand {
         let Some(base) = fields.iter().find_map(copied_source) else {
-            return self.adt_lit(ty, fields, None);
+            return self.adt_lit(ty, fields, at);
         };
         let (from, to) = (self.sub(base.ty), self.sub(ty));
         self.cx.note_proxy_cast(from, to);
         if self.dead() {
-            return self.adt_lit(ty, fields, None);
+            return self.adt_lit(ty, fields, at);
         }
         if !(self.cx.proxiable(from) && self.cx.proxiable(to)) {
             if !strict {
-                return self.adt_lit(ty, fields, None);
+                return self.adt_lit(ty, fields, at);
             }
             self.refuse_copy();
             return self.zero_value(Ty::Ptr);
@@ -405,7 +433,7 @@ impl FnLower<'_, '_> {
             self.push_scope(ScopeKind::Block);
             // The copy is registered as a temporary, as `adt_lit` leaves it: moved into `out`,
             // which is registered instead once both paths meet.
-            let c = self.adt_lit(ty, fields, None);
+            let c = self.adt_lit(ty, fields, at);
             if let Operand::Copy(p) = &c {
                 self.take_temp(&p.clone());
             }
@@ -438,5 +466,16 @@ fn copied_source(f: &hir::Expr) -> Option<&hir::Expr> {
             args,
         } => args.first().and_then(copied_source),
         _ => None,
+    }
+}
+
+/// The member the interface slot (or the class's method for one) named `name` reads, and whether
+/// it sets it: `<dyn go>` is the entry for `go`, `<n>` the getter of a field, `<set n>` its setter.
+pub(super) fn slot_member(name: &str) -> (&str, bool) {
+    let inside = |p: &str| name.strip_prefix(p).and_then(|n| n.strip_suffix('>'));
+    match (inside("<dyn "), inside("<set "), inside("<")) {
+        (Some(n), ..) => (n, false),
+        (_, Some(n), _) => (n.strip_suffix("()").unwrap_or(n), true),
+        (.., n) => (n.unwrap_or(name), false),
     }
 }

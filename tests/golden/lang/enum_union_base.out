@@ -1,0 +1,36 @@
+a==E true true false
+E==a true true false
+a!=E false false true
+a==lit true true false
+a== loose true true false
+b==E true true false
+E==b true true false
+b!=E false false true
+b==lit true true false
+b loose true true false
+aa true,true,false true,true,false false,false,true
+bb true,true,false true,true,false false,false,true
+sw T T ? N N
+swn L L ? H H
+inc true true 0 0 1 1 true true 0 0
+incn true true 0 0 0
+map 2 2 2 false
+set 2 true true
+setn 2 true true
+mapn x 1
+mapn y 1
+c true,false,false,true true,false,false,true false,true,true,false false,true,true,false false,false,false,false
+gen true true true
+any true,true,true,true true,true,true,true true,true,true,true true,true,true,true
+anyE true true true true
+any1 true true true true
+field true true false
+field true true
+typeof string string string
+str text text zz
+m true false
+e-u true true false
+null true
+narrow text
+s true true
+n true true

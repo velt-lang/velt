@@ -7,17 +7,20 @@
 //! fails to build (so its errors are its own). Each file runs in a process of its own, up to
 //! `--jobs` of them at once ([`exec`]), and their output is printed in file order.
 //!
-//! `--filter <text>` keeps the tests whose name contains it (`--exact`: is it). `--no-run` builds
+//! `--filter <text>` keeps the tests whose name contains it (`--exact`: is it); when it matches none,
+//! the exit code is [`NO_TESTS`] (`--pass-with-no-tests`: 0). `--no-run` builds
 //! the harnesses without running them, with variables for debuggers, into
 //! `target/velt/test/debug/` (a harness being debugged must not block the next run's link), and
 //! lists them (`--json`: as JSON, which the VS Code extension's "Debug test" reads).
 
 mod cache;
 pub(crate) mod discover;
+mod grouping;
 mod harness;
 pub(crate) mod member_stamp;
+mod registering;
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -28,6 +31,11 @@ use super::build::{failure_code, report};
 use super::project::Project;
 use crate::driver::{self, BuildOptions, Session};
 use crate::style::{paint, Stream, Style};
+use grouping::{common_dir, groups, import_spec};
+
+/// The exit code when `--filter` matches no test. The runner (std/test/run.velt) and `velt test` on
+/// a workspace's members (packages/velt-cli `run_members.velt`) know it too.
+const NO_TESTS: u8 = 5;
 
 /// `FAILED`, red on a terminal.
 fn failed() -> String {
@@ -43,6 +51,8 @@ pub struct TestOptions {
     pub filter: Option<String>,
     /// With `filter`: only the test with exactly that name.
     pub exact: bool,
+    /// `--pass-with-no-tests`: a filter that matches no test is a pass.
+    pub pass_with_no_tests: bool,
     /// Build the harnesses without running them.
     pub no_run: bool,
     /// With `no_run`: list them as JSON on stdout.
@@ -81,6 +91,8 @@ struct Run<'o> {
     diagnostics: Vec<Value>,
     /// The modules the test files import, as read so far.
     scanned: discover::Scanned,
+    /// Those looked at for tests registered at run time.
+    registering: registering::Registering,
     /// The package's root, where a run whose every result is kept leaves its member stamp
     /// (`member_stamp`); `None` outside a package.
     root: Option<PathBuf>,
@@ -92,6 +104,8 @@ struct Run<'o> {
 pub struct Outcome {
     /// Every test built and passed.
     pub passed: bool,
+    /// `--filter` matched no test, and nothing else failed.
+    pub unmatched: bool,
     /// Files to watch for `--watch`: sources the builds read, test files, and the package
     /// manifest and lockfile. (Each run discovers test files anew, so a new test file is picked
     /// up with the next change.)
@@ -105,6 +119,12 @@ pub fn test_command(path: Option<&Path>, opts: &TestOptions, watch: bool) -> Exi
     }
     match run_all(path, opts) {
         Ok(Outcome { passed: true, .. }) => ExitCode::SUCCESS,
+        Ok(Outcome {
+            unmatched: true, ..
+        }) if opts.pass_with_no_tests => ExitCode::SUCCESS,
+        Ok(Outcome {
+            unmatched: true, ..
+        }) => ExitCode::from(NO_TESTS),
         Ok(_) => ExitCode::from(1),
         Err(msg) if opts.json => {
             let failure = json!({"severity": "error", "message": msg, "location": null,
@@ -156,7 +176,8 @@ pub fn run_all(path: Option<&Path>, opts: &TestOptions) -> Result<Outcome, Strin
     if files.is_empty() && opts.json {
         print_json(&[], vec![]);
         return Ok(Outcome {
-            passed: true,
+            passed: opts.filter.is_none(),
+            unmatched: opts.filter.is_some(),
             watched,
         });
     }
@@ -167,7 +188,8 @@ pub fn run_all(path: Option<&Path>, opts: &TestOptions) -> Result<Outcome, Strin
             search.display()
         );
         return Ok(Outcome {
-            passed: true,
+            passed: opts.filter.is_none(),
+            unmatched: opts.filter.is_some(),
             watched,
         });
     }
@@ -197,29 +219,34 @@ pub fn run_all(path: Option<&Path>, opts: &TestOptions) -> Result<Outcome, Strin
         harnesses: vec![],
         diagnostics: vec![],
         scanned: discover::Scanned::default(),
+        registering: registering::Registering::default(),
         listed,
     };
     let mut planned = vec![];
     for file in &files {
         planned.extend(run.plan(file)?);
     }
+    let mut unmatched = false;
     if let (Some(filter), 0, false) = (&opts.filter, run.selected, run.registers) {
+        // A file that doesn't parse has been reported and fails the run.
+        unmatched = run.failed == 0;
         if !opts.json {
             eprintln!("no tests match `{filter}`");
         }
-        // Nothing to build or run, and no summary of nothing; a file that doesn't parse has
-        // been reported and fails the run.
+        // Nothing to build or run, and no summary of nothing.
         if !opts.no_run {
             return Ok(Outcome {
-                passed: run.failed == 0,
+                passed: false,
+                unmatched,
                 watched: run.watched,
             });
         }
     }
     if !opts.no_run {
-        let passed = run.run(&planned)?;
+        let code = run.run(&planned)?;
         return Ok(Outcome {
-            passed,
+            passed: code == Some(0),
+            unmatched: code == Some(i32::from(NO_TESTS)),
             watched: run.watched,
         });
     }
@@ -234,7 +261,8 @@ pub fn run_all(path: Option<&Path>, opts: &TestOptions) -> Result<Outcome, Strin
         }
     }
     Ok(Outcome {
-        passed: run.failed == 0,
+        passed: run.failed == 0 && !unmatched,
+        unmatched,
         watched: run.watched,
     })
 }
@@ -275,6 +303,9 @@ impl Run<'_> {
             found.skipped.retain(|(t, _)| self.selects(t));
             // Tests registered at run time are filtered there.
             if found.tests.is_empty() && !found.registers {
+                found.registers = self.may_register(file)?;
+            }
+            if found.tests.is_empty() && !found.registers {
                 return Ok(None);
             }
         }
@@ -289,11 +320,12 @@ impl Run<'_> {
 
     /// Build the harnesses for `planned` and run them: `velt/test` in a harness without test
     /// files runs every file, as the plan it is handed says, prints the report and exits with
-    /// the run's verdict. Returns whether every test passed.
-    fn run(&mut self, planned: &[Planned]) -> Result<bool, String> {
+    /// the run's verdict. Returns its exit code ([`NO_TESTS`] when the filter matched none),
+    /// `None` when it was killed.
+    fn run(&mut self, planned: &[Planned]) -> Result<Option<i32>, String> {
         // Without test files, so no test file's module code (or what it imports) runs in it.
         let Some(runner) = self.build_harness(&[]) else {
-            return Ok(false);
+            return Ok(Some(1));
         };
         // For each file: the harness it is in, and its index there.
         let mut built: Vec<Option<(PathBuf, usize)>> = vec![None; planned.len()];
@@ -369,7 +401,7 @@ impl Run<'_> {
         let passed = status.as_ref().is_ok_and(|s| s.success());
         self.leave_member_stamp(planned, &built, &harnesses, passed);
         let status = status.map_err(|e| format!("cannot run `{}`: {e}", runner.display()))?;
-        Ok(status.success())
+        Ok(status.code())
     }
 
     /// After a run in a package: a member stamp when it `passed` with every file's result kept
@@ -517,6 +549,16 @@ impl Run<'_> {
         Ok(Some(found))
     }
 
+    /// Whether running the program of `file`, which parses, may register tests.
+    fn may_register(&mut self, file: &Path) -> Result<bool, String> {
+        let src = std::fs::read_to_string(file)
+            .map_err(|e| format!("cannot read `{}`: {e}", file.display()))?;
+        let (module, _) = velt_syntax::parse_file(FileId(0), &src);
+        Ok(self
+            .registering
+            .reached(file, &module, self.packages.as_ref()))
+    }
+
     /// `--no-run`: build the harness for `p` alone and record it.
     fn build_only(&mut self, p: &Planned) {
         let (file, found) = (&p.file, &p.found);
@@ -550,7 +592,8 @@ impl Run<'_> {
                     "debugInfo": opts.has_line_info(),
                 }));
             }
-            Err(_) => self.failed += found.tests.len(),
+            // One that only registers has tests, how many isn't known.
+            Err(_) => self.failed += found.tests.len().max(1),
         }
     }
 
@@ -663,29 +706,6 @@ fn keep_passed(
     }
 }
 
-/// Which files of `planned` share a harness: those that only declare, in one; each other one
-/// alone. Of two files with the same module path (`a.test.ts` and `a.test.velt` side by side,
-/// which one program cannot import both of), the second is alone too.
-fn groups(planned: &[Planned]) -> Vec<Vec<usize>> {
-    let mut shared = vec![];
-    let mut alone = vec![];
-    let mut paths = HashSet::new();
-    for (i, p) in planned.iter().enumerate() {
-        let path = p.file.with_file_name(&p.module_name);
-        if p.found.runs_code || !paths.insert(path) {
-            alone.push(vec![i]);
-        } else {
-            shared.push(i);
-        }
-    }
-    let mut groups = vec![];
-    if !shared.is_empty() {
-        groups.push(shared);
-    }
-    groups.extend(alone);
-    groups
-}
-
 /// The indexes in `files` of the test files `sess` reported an error in.
 fn files_with_errors(sess: &Session, files: &[&Planned]) -> Vec<usize> {
     let same = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
@@ -703,79 +723,9 @@ fn files_with_errors(sess: &Session, files: &[&Planned]) -> Vec<usize> {
     broken
 }
 
-/// The deepest directory holding every one of `files`.
-fn common_dir<'p>(mut files: impl Iterator<Item = &'p Path>) -> PathBuf {
-    let parent = |f: &Path| f.parent().unwrap_or(Path::new("")).to_path_buf();
-    let mut dir = files.next().map(parent).unwrap_or_default();
-    for f in files {
-        while !f.starts_with(&dir) {
-            match dir.parent() {
-                Some(up) => dir = up.to_path_buf(),
-                None => return PathBuf::new(),
-            }
-        }
-    }
-    dir
-}
-
-/// `./sub/a.test.velt`: how a harness in `dir` imports `file`.
-fn import_spec(dir: &Path, file: &Path) -> String {
-    let rel = file.strip_prefix(dir).unwrap_or(file);
-    let parts: Vec<String> = rel
-        .components()
-        .map(|c| c.as_os_str().to_string_lossy().into_owned())
-        .collect();
-    format!("./{}", parts.join("/"))
-}
-
 fn artifact_path(artifact: driver::Artifact) -> PathBuf {
     match artifact {
         driver::Artifact::Executable(p) => vpm::relpath::absolute(&p),
         other => unreachable!("ICE: test harness built {other:?}"),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn planned(file: &str, runs_code: bool) -> Planned {
-        let name = Path::new(file).file_name().unwrap().to_string_lossy();
-        Planned {
-            file: PathBuf::from(file),
-            module_name: vpm::sources::strip_source_extension(&name)
-                .unwrap()
-                .to_string(),
-            found: discover::TestFunctions {
-                runs_code,
-                ..Default::default()
-            },
-        }
-    }
-
-    #[test]
-    fn files_that_only_declare_share_a_harness() {
-        let files = [
-            planned("p/tests/a.test.velt", false),
-            planned("p/tests/b.test.velt", true),
-            planned("p/src/c.test.velt", false),
-            // Same module path as `a.test.velt`: one program can't import both.
-            planned("p/tests/a.test.ts", false),
-        ];
-        assert_eq!(groups(&files), [vec![0, 2], vec![1], vec![3]]);
-        assert_eq!(groups(&files[1..2]), [vec![0]]);
-    }
-
-    #[test]
-    fn harness_goes_where_it_can_import_every_file() {
-        let (a, c) = (
-            Path::new("p/tests/a.test.velt"),
-            Path::new("p/src/x/c.test.velt"),
-        );
-        assert_eq!(common_dir([a].into_iter()), Path::new("p/tests"));
-        let dir = common_dir([a, c].into_iter());
-        assert_eq!(dir, Path::new("p"));
-        assert_eq!(import_spec(&dir, c), "./src/x/c.test.velt");
-        assert_eq!(import_spec(Path::new("p/tests"), a), "./a.test.velt");
     }
 }

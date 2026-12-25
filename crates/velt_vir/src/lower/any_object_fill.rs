@@ -5,15 +5,19 @@
 //! from the object's members, each read as through `any` and converted as `AnyTo` converts it:
 //! an optional member it lacks is absent, a required one a `TypeError` (the conversion of
 //! `undefined`). The result is a new object: a later write to one is not seen through the other.
+//! A member of a union of number literals (`1 | 2`) is a `TypeError`: where a view works, the
+//! conversion makes one (velt_sema view_refusal.rs), and such a write isn't lost without a word.
 //! A `struct` (a value, never a view) is filled the same way in a program with proxies too:
 //! `{ key: "k", value: 1 }` reaching a `set` trap as `unknown`, then `v as Entry` (#4383).
 //! A function is an object too: an object type (not a function with properties) is filled from
 //! a function's properties (any_fn_props.rs), also in a program with proxies, since a function
 //! is never a view: sigx's `(dispose as { __sigxDisposed?: boolean }).__sigxDisposed`.
+//! So is a string at a type with its `length`, where only members of the result are read
+//! (`ObjectViews::strings`): anything else would tell the new object from the string.
 
 use velt_sema::hir::{self, TyId};
 
-use super::any::{TAG_FUNCTION, TAG_OBJECT};
+use super::any::{TAG_FUNCTION, TAG_OBJECT, TAG_STRING};
 use super::any_cast_lacks::Getter;
 use super::glue::Glue;
 use super::hook_calls::{self as hooks, ty as hty, Construct, HookTy};
@@ -46,6 +50,8 @@ impl FnLower<'_, '_> {
         let objects = self.object_fills(ty, src.is_some());
         let callable = (self.cx.adt_def(d).fields.first()).is_some_and(|f| f.name == "#call");
         let functions = !callable && self.fills_with(ty, src.is_some(), true);
+        // At a site that takes a string, only one: the rest of the conversion takes any other value.
+        let strings = std::mem::take(&mut self.string_fill) && functions;
         if !(objects || functions) {
             return;
         }
@@ -65,6 +71,7 @@ impl FnLower<'_, '_> {
             lw.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, tag.clone(), c))
         };
         let is_obj = match (objects, functions) {
+            _ if strings => is(self, TAG_STRING),
             (true, false) => is(self, want),
             (false, _) => is(self, TAG_FUNCTION),
             (true, true) => {
@@ -104,9 +111,12 @@ impl FnLower<'_, '_> {
         }
         let any = self.cx.any_ty();
         let avt = self.cx.ty(any);
+        let names: Vec<String> = fields.iter().map(|(n, _)| n.clone()).collect();
+        let known = self.known_source(&desc, ty, &names);
         let tys = self.cx.adt_field_tys(ty);
         let filling = self.record_fill;
         self.record_fill += 1;
+        let copied = std::mem::replace(&mut self.copied_members, true);
         // No route for a trap's error out of the conversion: in a program with proxies (known
         // from the second pass of lowering on) the fill is not made.
         let routes = std::mem::replace(&mut self.proxy_routes, false);
@@ -118,9 +128,23 @@ impl FnLower<'_, '_> {
                 // The function itself, checked as the call signature's type.
                 let f = self.share_value(Operand::Copy(p.clone()), any);
                 self.assign(tmp.clone(), Rvalue::Use(f));
-                ops.push(self.any_unbox(&tmp, any, fty));
+                ops.push(self.any_unbox_member(&tmp, fty));
                 continue;
             }
+            // Read from an object of a known type without a box (any_known_source.rs).
+            let read = match &known {
+                Some(k)
+                    if src.is_none()
+                        && !self.cx.is_unit(fty)
+                        && self.cx.cell_field(ty, i as u32).is_none() =>
+                {
+                    let vt = self.cx.ty(fty);
+                    let (val, read) = (Place::local(self.temp(vt)), self.new_block());
+                    self.known_member((k, &data), (name, fty), &val, read)
+                        .then_some((val, read))
+                }
+                _ => None,
+            };
             let ta = self.addr(tmp.clone());
             let key = self.str_lit(name);
             let ka = self.operand_addr(key, Ty::Agg(crate::vir::STR_AGG));
@@ -138,7 +162,13 @@ impl FnLower<'_, '_> {
                 None => self.any_get_str(&data, &desc, ka, ta),
             }
             if !optional {
-                let v = self.any_unbox(&tmp, any, fty);
+                let mut v = self.any_unbox_member(&tmp, fty);
+                if let Some((val, read)) = read {
+                    self.assign(val.clone(), Rvalue::Use(v));
+                    self.goto(read);
+                    self.switch_to(read);
+                    v = Operand::Copy(val);
+                }
                 if !self.cx.is_unit(fty) {
                     let v = self.owe_value(v, fty, &mut owed);
                     ops.push(v);
@@ -147,10 +177,11 @@ impl FnLower<'_, '_> {
             }
             // An optional member: absent while the object's reads as `undefined`.
             let vt = self.cx.ty(fty);
-            let (val, flag) = (
-                Place::local(self.temp(vt)),
-                Place::local(self.temp(Ty::Bool)),
-            );
+            let flag = Place::local(self.temp(Ty::Bool));
+            let (val, direct) = match read {
+                Some((val, read)) => (val, Some(read)),
+                None => (Place::local(self.temp(vt)), None),
+            };
             let t = self.any_tag_of(Operand::Copy(proj(&tmp, Proj::Field(1))));
             let undef = cint(super::any::TAG_UNDEFINED as i128, Ty::U64);
             let missing = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, t, undef));
@@ -158,7 +189,7 @@ impl FnLower<'_, '_> {
             self.branch(missing, absent, present);
             self.switch_to(absent);
             self.drop_glue(tmp.clone(), any);
-            let none = match self.cx.hir.any_impl.filter(|_| self.cx.is_dynamic(fty)) {
+            let none = match self.cx.hir.any_impl().filter(|_| self.cx.is_dynamic(fty)) {
                 Some(imp) => self.dynamic_undefined_moved(imp, fty),
                 None => self.none_value(fty),
             };
@@ -172,13 +203,13 @@ impl FnLower<'_, '_> {
             let v = match self.cx.cell_field(ty, i as u32) {
                 // Held out of line: a new cell holding the value.
                 Some((cell, value)) => {
-                    let inner = self.any_unbox(&tmp, any, value);
+                    let inner = self.any_unbox_member(&tmp, value);
                     let obj = self.alloc_object_raw(cell);
                     let fp = self.field_place(&obj, cell, 0);
                     self.store(fp, inner);
                     Operand::Copy(obj)
                 }
-                None => self.any_unbox(&tmp, any, fty),
+                None => self.any_unbox_member(&tmp, fty),
             };
             self.assign(val.clone(), Rvalue::Use(v));
             self.assign(
@@ -186,6 +217,14 @@ impl FnLower<'_, '_> {
                 Rvalue::Use(Operand::Const(Const::Bool(true), Ty::Bool)),
             );
             self.goto(join);
+            if let Some(read) = direct {
+                self.switch_to(read);
+                self.assign(
+                    flag.clone(),
+                    Rvalue::Use(Operand::Const(Const::Bool(true), Ty::Bool)),
+                );
+                self.goto(join);
+            }
             self.switch_to(join);
             if !self.cx.is_unit(fty) {
                 // A field held out of line holds its cell when present: not owed (it would leak on
@@ -200,17 +239,23 @@ impl FnLower<'_, '_> {
             }
         }
         self.record_fill = filling;
+        self.copied_members = copied;
         self.proxy_routes = routes;
         ops.extend(flags);
         // The object's key order, when `ty`'s objects carry one (key_order_word.rs).
-        let names: Vec<String> = fields.iter().map(|(n, _)| n.clone()).collect();
         let keys_of = src.map(|(s, _)| s);
         ops.extend(self.fill_order_word((&data, &desc, keys_of), ty, &names));
+        // The keys the object has that `ty` lacks, when it keeps them (extra_keys.rs).
+        self.take_run(owed.remove(0));
+        let extras = self.fill_extras((p, from), ty, known.as_ref());
         for key in owed {
             self.take_run(key);
         }
         self.cast_fail.drop = held.or(self.cast_fail.drop.take());
-        self.drop_glue(p.clone(), from);
+        match extras {
+            Some(e) => ops.push(e),
+            None => self.drop_glue(p.clone(), from),
+        }
         let v = match made {
             Some((b, key)) => {
                 self.take_run(key);
@@ -228,8 +273,8 @@ impl FnLower<'_, '_> {
 
     /// In `AnyTo` to the union `ty` (`n` variants) of the `any` at `p` (of type `from`, owned)
     /// that holds none of its members, in a program without proxies: an object of another type
-    /// built as the union's first member [`Self::any_object_fill`] fills, into `out`, and on to
-    /// `done`, as sema's conversion of a union in the program's own code does member by member
+    /// built as the first member it fits (any_union_object.rs) of those [`Self::any_object_fill`]
+    /// fills, into `out`, and on to `done`, as sema's conversion of a union in the program's own code does member by member
     /// (`o as Leaf | string`). Glue converts a union this way where the target is a type
     /// argument (`cur as T` of an array view's element, #5312); anything else goes on in the
     /// current block. With proxies it is a view (any_view.rs `union_object_view`).
@@ -242,30 +287,24 @@ impl FnLower<'_, '_> {
         out: &Place,
         done: BlockId,
     ) {
-        for v in 0..n {
-            let [pt] = self.cx.variant_tys(ty, v)[..] else {
-                continue;
-            };
-            if !self.object_fills(pt, false) {
-                continue;
-            }
-            let vt = self.cx.ty(pt);
-            let val = Place::local(self.temp(vt));
-            let made = self.new_block();
-            self.any_object_fill(p, (from, None), pt, &val, made);
-            let other = self.new_block();
-            self.goto(other);
-            self.switch_to(made);
-            let vp = proj(out, Proj::Cast(self.cx.view(ty, v)));
-            self.assign(
-                proj(&vp, Proj::Field(0)),
-                Rvalue::Use(cint(v as i128, Ty::U32)),
-            );
-            self.assign(proj(&vp, Proj::Field(1)), Rvalue::Use(Operand::Copy(val)));
-            self.goto(done);
-            self.switch_to(other);
-            return;
-        }
+        let members: Vec<(u32, TyId)> = (0..n)
+            .filter_map(|v| match self.cx.variant_tys(ty, v)[..] {
+                [pt] if self.object_fills(pt, false) => Some((v, pt)),
+                _ => None,
+            })
+            .collect();
+        self.union_object_member(p, ty, &members, |lw, v, pt| {
+            let vt = lw.cx.ty(pt);
+            let val = Place::local(lw.temp(vt));
+            let made = lw.new_block();
+            lw.any_object_fill(p, (from, None), pt, &val, made);
+            let other = lw.new_block();
+            lw.goto(other);
+            lw.switch_to(made);
+            lw.union_member_into(ty, v, val, out);
+            lw.goto(done);
+            lw.switch_to(other);
+        });
     }
 }
 
@@ -331,7 +370,7 @@ impl FnLower<'_, '_> {
 
     /// Register the drop of the value at `place` (of type `t`) for a panic's way out of the
     /// conversion, until [`take_run`](Self::take_run) with the key returned.
-    fn owe_drop(&mut self, place: Place, t: TyId) -> vir::Local {
+    pub(super) fn owe_drop(&mut self, place: Place, t: TyId) -> vir::Local {
         let key = self.temp(Ty::Bool);
         let drop: super::cleanup::Awaited =
             std::rc::Rc::new(move |lw| lw.drop_glue(place.clone(), t));
@@ -341,7 +380,7 @@ impl FnLower<'_, '_> {
 
     /// The converted member `v` (of type `t`) in a local of its own, owed as
     /// [`owe_drop`](Self::owe_drop) says.
-    fn owe_value(&mut self, v: Operand, t: TyId, owed: &mut Vec<vir::Local>) -> Operand {
+    pub(super) fn owe_value(&mut self, v: Operand, t: TyId, owed: &mut Vec<vir::Local>) -> Operand {
         let vt = self.cx.ty(t);
         let l = self.copy_to_temp(v, vt);
         owed.push(self.owe_drop(Place::local(l), t));
@@ -390,8 +429,9 @@ impl FnLower<'_, '_> {
         // trap's error would need a route out of the conversion. A function with properties
         // has no view (`add_proxiable`): it is filled from the function.
         let viewless = value || function || self.cx.is_function_object(ty);
-        !((self.cx.hir.dyn_members.is_none() && !direct)
-            || (self.cx.boxing.proxies_anywhere && !viewless)
+        !((self.cx.hir.dyn_members().is_none() && !direct)
+            || self.cx.uncopied(ty)
+            || (self.cx.boxing.proxies_anywhere.get() && !viewless)
             || self.record_fill >= super::any_record::FILL_DEPTH
             || !(a.kind == hir::AdtKind::Anon || value)
             || a.fields.is_empty()
@@ -436,7 +476,7 @@ impl FnLower<'_, '_> {
         let o = Operand::Copy(Place::local(obj));
         let vt = self.obj_vtable(o.clone(), src);
         let entry = self.dispatch(vt, i128::from(slot));
-        let v = self.call_ptr(entry, o, &[], Some(&modes), (r.ret, None, false));
+        let v = self.call_ptr(entry, o, &[], Some(&modes), (r.ret, None, None));
         self.any_box_result(v, &r, out);
     }
 

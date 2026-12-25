@@ -51,6 +51,7 @@
 // Only programs that hand promises over carry this (`stdUsed("handedRejections")`).
 
 import { inline, noInline, stdUsed } from "velt/lang/intrinsics";
+import * as dbg from "./sched_debug";
 import * as m from "./sched_mem";
 import * as t from "./sched_task";
 import * as ta from "./sched_turn_ack";
@@ -413,10 +414,15 @@ function runningSlow(w: usize, k: usize, was: u32, mode: u32): u32 {
   const fresh = (m.load32(k + t.T_SKIPPED) & TURN) === 0 && tf.freshQueued(k, was);
   if (m.ld(w + t.E_TURN_ACK) !== g) {
     // The first run since the flip: what this worker holds is old work, this task too (taken from
-    // its queues just now), unless a yield queued it.
-    const held = ta.ack(w, g);
+    // its queues just now), unless a yield queued it. This task is in no queue `ack` looks at, so
+    // its mark comes first: once the acknowledgement is stored, a decision on another worker
+    // takes this worker's marks as complete, and would report a rejection this task claims (#4293).
     if (!fresh) {
       mark(w, k);
+    }
+    const held = ta.ack(w, g);
+    if (!fresh) {
+      dbg.handlePause(dbg.ACKED);
     } else if (held) {
       // A later turn's task, popped before the turn's work this worker holds (a task the turn
       // spawned here): the acknowledgement's order (`to.deciding`) came after that pop, so the

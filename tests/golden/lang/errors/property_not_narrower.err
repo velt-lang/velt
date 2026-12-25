@@ -1,0 +1,8 @@
+property_not_narrower.velt:8:7: error: `Fields` must have a field `size: string | f64` to implement `Item`
+property_not_narrower.velt:8:7: error: `Fields` must have a field `tag: string` to implement `Item`
+property_not_narrower.velt:8:7: error: `Fields` must have a field `count: f64` to implement `Item`
+property_not_narrower.velt:22:7: error: `Keeps` must have a field `pair: [f64, string | null]` to implement `Kept`
+  = note: TypeScript allows this; Velt doesn't because it makes an array or a tuple one of other element types only where nothing else holds it (a write through one would not show in the other), and a field holds it, as a method that may be overridden may
+property_not_narrower.velt:22:7: error: `Keeps` must have a field `list: (string | f64)[]` to implement `Kept`
+  = note: TypeScript allows this; Velt doesn't because it makes an array or a tuple one of other element types only where nothing else holds it (a write through one would not show in the other), and a field holds it, as a method that may be overridden may
+  = note: declare the wider array `readonly`

@@ -1,0 +1,15 @@
+// Spreads of plain objects in a program that also makes a proxy of their type (#4711):
+// `{ ...t, id: i }` of a type with an optional field, its literals in two orders.
+type T = { id: number; title: string; tag?: string };
+const pr: T = new Proxy<T>({ id: 1, title: "a" }, {});
+let sum = pr.id;
+const list: T[] = [];
+for (let i = 0; i < 64; i++) {
+  list.push(i % 2 ? { id: i, title: "t" + i } : { title: "t" + i, tag: "g", id: i });
+}
+for (let i = 0; i < 200000; i++) {
+  const t = list[i & 63];
+  const n: T = { ...t, id: i };
+  sum += n.id + (n.tag === undefined ? 0 : 1);
+}
+console.log(sum);

@@ -1,0 +1,17 @@
+right none
+right left up ?z
+right [ 'right' ]
+left null
+right left left
+other leftx k
+h 1! -
+{ left: 2, right: 1 }
+[ 'other', 'a', 'zz', 'zz', 'a' ]
+{ mode: 'dev', n: 1 } undefined
+Aa b changed right
+[ 'left' ]
+right no
+right
+right null
+right
+Error: bad

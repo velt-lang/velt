@@ -1,0 +1,132 @@
+// A generic object type's key order (key_order_generic.velt) through mapped types, a source that
+// may be missing, a conditional spread, unions, containers and the type parameter itself.
+// Node twin: key_order_generic_uses.mjs.
+type Pt = { x?: number; y?: number };
+
+function pick<T>(p: Partial<Bag<T>>, v: T) {
+  return { ...p, v };
+}
+
+type Bag<T> = { v: T; n: number; s: string };
+console.log(
+  JSON.stringify(pick<number>({ s: "s", n: 1 }, 2)),
+  JSON.stringify(pick<string>({ n: 1 }, "q")),
+);
+
+function upd<T>(b: Bag<T>, p: Partial<Bag<T>>): Bag<T> {
+  return { ...b, ...p };
+}
+
+console.log(
+  JSON.stringify(upd<number>({ s: "s", v: 1, n: 2 }, { n: 3 })),
+  JSON.stringify(upd<number>({ v: 1, n: 2, s: "s" }, { s: "t", n: 3 })),
+);
+const a1: any = upd<number>({ s: "s", v: 1, n: 2 }, { n: 3 });
+console.log(Object.keys(a1).join(), a1, JSON.stringify(a1));
+
+function rest<T>(o: { a?: T; b?: T; c: number }) {
+  const { c, ...r } = o;
+  return { ...r, d: c };
+}
+
+console.log(
+  JSON.stringify(rest<number>({ c: 1, b: 2, a: 3 })),
+  JSON.stringify(rest<string>({ a: "a", c: 1, b: "b" })),
+);
+
+function maybe<T>(o: { t?: T; w?: number } | undefined, t: T) {
+  return { ...o, t };
+}
+
+console.log(
+  JSON.stringify(maybe<number>({ w: 1 }, 2)),
+  JSON.stringify(maybe<number>(undefined, 2)),
+);
+
+function cond<T>(o: { t?: T; w?: number }, t: T, f: boolean) {
+  return { ...(f ? { w: 5 } : {}), ...o, t };
+}
+
+console.log(
+  JSON.stringify(cond<number>({}, 2, true)),
+  JSON.stringify(cond<number>({ w: 1 }, 2, false)),
+);
+type W<T> = {
+  p1?: T;
+  p2?: number;
+  p3?: number;
+  p4?: number;
+  p5?: number;
+  p6?: number;
+  p7?: number;
+  p8?: number;
+  p9?: number;
+  q1?: number;
+  q2?: number;
+  q3?: number;
+  q4?: number;
+  q5?: number;
+};
+
+function wide<T>(w: W<T>, t: T): W<T> {
+  return { ...w, p1: t };
+}
+
+console.log(JSON.stringify(wide<number>({ q5: 1, p9: 2, p2: 3 }, 4)));
+
+interface Named {
+  name(): string;
+}
+
+class Q implements Named {
+  name() {
+    return "q";
+  }
+}
+
+function nm<T extends Named>(t: T) {
+  const o: { t?: T; w?: number } = { w: 1 };
+  return { ...o, t };
+}
+
+console.log(Object.keys(nm(new Q())).join());
+type Msg<T> = { type: "ok"; at?: number; data?: T } | { type: "err"; e: string };
+
+function ok<T>(m: Msg<T>, d: T): Msg<T> {
+  return m.type === "ok" ? { ...m, data: d } : m;
+}
+
+console.log(
+  JSON.stringify(ok<number>({ at: 1, type: "ok" }, 5)),
+  JSON.stringify(ok<string>({ type: "ok" }, "d")),
+  JSON.stringify(ok<string>({ e: "x", type: "err" }, "d")),
+);
+
+function red<S extends { n?: number; m?: number }>(s: S, k: number): S {
+  return { ...s, n: k };
+}
+
+let st: { n?: number; m?: number } = { m: 1 };
+st = red(st, 2);
+st = red(st, 3);
+console.log(JSON.stringify(st), st);
+const lst = [{ w: 1 }, { w: 2 }].map((o) => maybe<string>(o, "s"));
+console.log(JSON.stringify(lst), lst);
+const m2 = new Map<string, { t?: number; w?: number }>();
+m2.set("a", maybe<number>({ w: 3 }, 1));
+console.log(JSON.stringify(m2.get("a")!));
+const plain: { t: number; w?: number } = { w: 1, t: 2 };
+console.log(JSON.stringify(plain), JSON.stringify(maybe(plain, 3)));
+
+function* pairs<A>(xs: A[]): Generator<{ i?: number; a: A }> {
+  let k = 0;
+  for (const a of xs) {
+    yield { a, ...{ i: k++ } };
+  }
+}
+
+for (const p of pairs(["x", "y"])) {
+  console.log(JSON.stringify(p));
+}
+const tup: [{ t?: number; w?: number }, number] = [maybe<number>({ w: 1 }, 2), 1];
+console.log(JSON.stringify(tup));

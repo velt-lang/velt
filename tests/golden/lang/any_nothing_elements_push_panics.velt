@@ -1,0 +1,8 @@
+// An array whose elements are `null` alone (its type comes from a variable) has no room for
+// another value: `push` through an `any` stops, instead of losing it.
+const nulls = [null];
+const o: any = { nulls };
+o.nulls.push(null);
+console.log(nulls.length);
+o.nulls.push(5);
+console.log("not reached");

@@ -8,9 +8,10 @@
 
 use velt_common::Span;
 
-use crate::body::places::{is_path, set_place_mode};
-use crate::body::FnCx;
-use crate::hir::{self, ExprKind as H, TyKind};
+use super::truthiness::Test;
+use crate::body::places::{is_path, is_place, set_place_mode};
+use crate::body::{FnCx, LocalKind, Want};
+use crate::hir::{self, ExprKind as H, TyId, TyKind, UseMode};
 
 impl FnCx<'_, '_> {
     /// `mayBeUndefined(s)` where `s` is an array path, which the test reads again.
@@ -90,9 +91,29 @@ impl FnCx<'_, '_> {
         self.bool_if_undefined(&held, false, fold)
     }
 
-    /// `l || r` on an object, which is always truthy: `l`, or `r` (of `l`'s type) where `l` is
-    /// the `undefined` box.
-    pub(super) fn object_or(&mut self, l: hir::Expr, r: hir::Expr) -> hir::Expr {
+    /// Is every value of type `t` truthy: an object, an array, a function, a literal other than
+    /// `0`, `""` and `false`?
+    pub(crate) fn always_truthy(&mut self, t: TyId) -> bool {
+        matches!(self.test_of(t), Test::Object | Test::Const(true))
+    }
+
+    /// `l || r` on an object, which is always truthy: `l`, used as `want`, or `r` (of `l`'s type)
+    /// where `l` is the `undefined` box or a view of a nothing (`null!`).
+    pub(super) fn object_or(
+        &mut self,
+        mut l: hir::Expr,
+        r: hir::Expr,
+        want: Want,
+        span: Span,
+    ) -> hir::Expr {
+        if r.ty == l.ty && self.uses_proxy() && self.may_hold_nothing(l.ty) {
+            return self.nothing_default(l, r, span);
+        }
+        match want {
+            Want::Move => self.force_move(&mut l),
+            Want::BorrowMut if is_place(&l) => set_place_mode(&mut l, UseMode::BorrowMut),
+            Want::Borrow | Want::BorrowMut => {}
+        }
         if r.ty != l.ty {
             return l;
         }
@@ -100,9 +121,43 @@ impl FnCx<'_, '_> {
         self.or_if_undefined(&held, |_| r, l)
     }
 
+    /// `l && r` where either may be a view of a nothing (`null!`): `null` at `r`'s type where `l`
+    /// is one, else `r`.
+    fn nothing_and(&mut self, mut l: hir::Expr, r: hir::Expr, any: TyId) -> hir::Expr {
+        let (span, b) = (l.span.to(r.span), self.cx.ty.bool_);
+        let mut stmts = vec![];
+        if is_place(&l) {
+            set_place_mode(&mut l, UseMode::Borrow);
+        } else {
+            self.force_move(&mut l);
+            let (ty, at) = (l.ty, l.span);
+            let t = self.new_local("<operand>", ty, false, at, LocalKind::Temp);
+            let kind = hir::StmtKind::Let {
+                local: t,
+                init: Some(l),
+            };
+            stmts.push(hir::Stmt { kind, span: at });
+            l = self.mk(H::Local(t, UseMode::Borrow), ty, at);
+        }
+        let ty = r.ty;
+        let null = self.dynamic_nothing(hir::Nothing::Null, any, span);
+        let kind = H::If {
+            cond: Box::new(self.intrinsic(hir::Intrinsic::IsNullish, vec![l], b, span)),
+            then: Box::new(self.intrinsic(hir::Intrinsic::AnyTo, vec![null], ty, span)),
+            els: Box::new(r),
+        };
+        let e = self.mk(kind, ty, span);
+        self.with_temps_value(stmts, e)
+    }
+
     /// `l && r` on an object: `r` after `l`, or `l` itself (of `r`'s type) where it is the
     /// `undefined` box.
     pub(super) fn object_and(&mut self, l: hir::Expr, r: hir::Expr) -> hir::Expr {
+        if self.uses_proxy() && self.may_hold_nothing(l.ty) && self.may_hold_nothing(r.ty) {
+            if let Some(any) = self.any_ty() {
+                return self.nothing_and(l, r, any);
+            }
+        }
         let (held, same) = (l.clone(), r.ty == l.ty);
         let fold = self.after_effects(l, r);
         if !same {

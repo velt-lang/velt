@@ -1,7 +1,10 @@
-// The Node twin of promise_all_shared_spawned_rejection.velt: a spawn is the promise itself.
+// The Node twin of promise_all_shared_spawned_rejection.velt: a spawn is the promise itself. Node
+// ends the program when a rejection has no handler at the end of a turn, where a spawned task's is
+// its join handle's, so here `main` joins without waiting for the children to finish.
 const yieldNow = () => new Promise((resolve) => setImmediate(resolve));
 const spawn = (p) => p;
 class Failed extends Error {}
+let caught = false;
 
 async function hot(name, x) {
   await yieldNow();
@@ -12,7 +15,7 @@ async function hot(name, x) {
 }
 
 async function late(name, x) {
-  for (let i = 0; i < 20; i++) {
+  while (!caught) {
     await yieldNow();
   }
   if (x < 0) {
@@ -21,15 +24,9 @@ async function late(name, x) {
   return x;
 }
 
-function wait(ms) {
-  const start = performance.now();
-  while (performance.now() - start < ms) {}
-}
-
 async function main() {
   try {
-    const d = [spawn(hot("s1", -1)), spawn(hot("s2", 3)), spawn(hot("s3", -2))];
-    wait(100);
+    const d = [spawn(hot("s", -1)), spawn(hot("ok", 3)), spawn(hot("s", -2))];
     await Promise.all(d);
     console.log(d.length);
   } catch (e) {
@@ -37,19 +34,18 @@ async function main() {
   }
   try {
     const d = [spawn(hot("t1", -1)), spawn(late("t2", -2))];
-    wait(100);
     await Promise.all(d);
     console.log(d.length);
   } catch (e) {
     console.log("caught", (e).message);
   }
+  caught = true;
   const ws = [spawn(hot("u1", 1)), spawn(hot("u2", 2))];
   const xs = await Promise.all(ws);
   console.log(xs.length, ws.length);
   for (let i = 0; i < 40; i++) {
     await yieldNow();
   }
-  wait(100);
   console.log("end");
 }
 

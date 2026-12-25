@@ -27,15 +27,23 @@ pub(super) enum ComponentFn {
     Value(hir::Expr),
 }
 
+/// The type parameters of a component: their names, and the defaults of those that have one
+/// (`V = T`).
+#[derive(Default)]
+pub(super) struct TypeParams {
+    pub names: Vec<String>,
+    pub defaults: Vec<Option<TyId>>,
+}
+
 /// A resolved component.
 pub(super) struct Component {
     pub func: ComponentFn,
     /// The props type `P` (`{}` for a function without parameters); it mentions the component's
-    /// own type parameters (`slot_names`) for a generic component.
+    /// own type parameters (`type_params`) for a generic component.
     pub props: TyId,
     /// The component's result type (in terms of its type parameters).
     pub ret: TyId,
-    pub slot_names: Vec<String>,
+    pub type_params: TypeParams,
     pub is_async: bool,
     /// Stable identity for hydration markers: `"<module path>#<Name>"`.
     pub identity: String,
@@ -328,7 +336,7 @@ impl FnCx<'_, '_> {
                 props: any,
                 ret: any,
                 func: ComponentFn::Value(value),
-                slot_names: vec![],
+                type_params: TypeParams::default(),
                 is_async: false,
                 identity: format!("{}#{tag}", self.cx.modules[self.module].path),
             });
@@ -366,7 +374,7 @@ impl FnCx<'_, '_> {
             func: ComponentFn::Value(value),
             props,
             ret,
-            slot_names: vec![],
+            type_params: TypeParams::default(),
             is_async: self.cx.ty.promise_payload(ret).is_some(),
             identity: format!("{}#{tag}", self.cx.modules[self.module].path),
         })
@@ -440,7 +448,10 @@ impl FnCx<'_, '_> {
             },
             props,
             ret: c.ret,
-            slot_names: c.slot_names,
+            type_params: TypeParams {
+                names: c.slot_names,
+                defaults: c.defaults,
+            },
             is_async: self.cx.ty.promise_payload(c.ret).is_some(),
             identity,
         })

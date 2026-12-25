@@ -1,0 +1,16 @@
+// 200,000 plain objects used as a type of another layout, in a program that also makes a proxy of
+// their type and whose objects carry their own key order.
+type P = { a: number; b: string; c?: number };
+const one: P = { a: 1, b: "x" };
+const two: P = { b: "y", a: 2, c: 3 };
+const pr: P = new Proxy<P>({ a: 5, b: "p" }, {});
+const list: P[] = [];
+for (let i = 0; i < 64; i++) {
+  list.push(i % 2 ? { a: i, b: "t" } : { b: "u", a: i, c: 1 });
+}
+const f = (o: Partial<P>): number => (o.a ?? 0) + (o.c ?? 0);
+let sum = pr.a + one.a + two.a;
+for (let i = 0; i < 200000; i++) {
+  sum += f(list[i & 63]);
+}
+console.log(sum, Object.keys(two).join());

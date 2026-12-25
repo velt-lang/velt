@@ -1,0 +1,116 @@
+// check: no leaks
+// Forms ordinary programs are written with (#6080).
+
+// A string or an array: its length, an element and the methods both have.
+type Names = string | string[];
+const first = (n: Names) => n[0];
+const size = (n: Names) => n.length;
+const has = (n: Names, s: string) => n.includes(s);
+const tail = (n: Names) => n.slice(1);
+for (const n of ["abc", ["x", "yz"]] as Names[]) {
+  console.log(first(n), size(n), has(n, "x"), n.indexOf("yz"), tail(n), n.at(-1));
+}
+const mixed = (v: string | number[], i: number) => v[i];
+console.log(mixed("ab", 1), mixed([7, 8], 1));
+let made = 0;
+const make = (): Names => {
+  made++;
+  return made % 2 ? "one" : ["two"];
+};
+console.log(make().length, make()[0], made);
+
+// The element type of a constant list.
+const OPS = ["+", "-"] as const;
+type Op = (typeof OPS)[number];
+interface Bin {
+  op: Op;
+  l: Expr;
+  r: Expr;
+}
+type Expr = Bin | number;
+const evaluate = (e: Expr): number => {
+  if (typeof e === "number") {
+    return e;
+  }
+  return e.op === "+" ? evaluate(e.l) + evaluate(e.r) : evaluate(e.l) - evaluate(e.r);
+};
+console.log(evaluate({ op: "-", l: { op: "+", l: 1, r: 2 }, r: 5 }));
+type Row = { id: number }[];
+const row: Row[number] = { id: 1 };
+const either: [string, number][number] = 2;
+console.log(row, either);
+
+// `String` and `Date.now` as values.
+const text: (n: number) => string = String;
+console.log([1, 2.5].map(String), text(3), [null, true].map(String).join(), text.name);
+function stamped(now: () => number = Date.now) {
+  return now();
+}
+const clock = { now: Date.now };
+const started: number = clock.now();
+console.log(stamped() >= started, stamped(() => 5), Date.now === Date.now, Date.now.name);
+const same = (now: () => number = Date.now) => now === Date.now;
+console.log(same(), same(() => 1));
+const typeName = (v: unknown) => typeof v;
+function keyed<T>(x: T, key: (x: T) => string = String, kind: ((x: T) => string) | null = typeName) {
+  return key(x) + ":" + kind?.(x);
+}
+console.log(keyed(1), keyed("a"), keyed([1, 2]), keyed(true, (b) => (b ? "yes" : "no"), null));
+class Cache<K, V> {
+  readonly map = new Map<string, V>();
+  constructor(private readonly key: (k: K) => string = String) {}
+  get(k: K, make: (k: K) => V): V {
+    const id = this.key(k);
+    const known = this.map.get(id);
+    if (known !== undefined) {
+      return known;
+    }
+    const value = make(k);
+    this.map.set(id, value);
+    return value;
+  }
+}
+const cache = new Cache<number, string>();
+console.log(cache.get(1, (k) => "v" + k), cache.get(1, () => "other"), [...cache.map.keys()]);
+
+// `new.target`.
+class AppError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = new.target.name;
+  }
+}
+class NotFound extends AppError {}
+class Shape {
+  constructor() {
+    const what = () => new.target.name;
+    console.log(what(), new.target === Shape);
+  }
+}
+class Square extends Shape {}
+new Shape();
+new Square();
+console.log(new AppError("a").name, new NotFound("b").name);
+
+// A caught value and a match taken apart.
+try {
+  throw new NotFound("page");
+} catch ({ name, message }: any) {
+  console.log(name, message);
+}
+try {
+  const broken: number[] = JSON.parse("{");
+  console.log(broken);
+} catch ({ name }: any) {
+  console.log(name);
+}
+const [, digits, unit = "none", sign = "+"] = /(\d+)(x)?(-)?/.exec("a12x")!;
+console.log(digits, unit, sign);
+for (const [whole, n, u] of "1h20m".matchAll(/(\d+)([hm])/g)) {
+  console.log(whole, Number(n) + 1, u);
+}
+const match = "k=v".match(/(\w)=(\w)/);
+if (match) {
+  const [, key, value] = match;
+  console.log(key + value);
+}

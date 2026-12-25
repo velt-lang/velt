@@ -218,9 +218,16 @@ fn run_sema(analysis: &mut Analysis, more: Option<MoreLoads>) -> Vec<String> {
             }
             analysis.ide = Some(ide);
         }
-        Err(_) if !loaded_cleanly => {}
+        Err(_) if !loaded_cleanly => {
+            velt_common::ice::take();
+        }
         Err(_) => {
-            let span = Span::new(analysis.file(), 0, 0);
+            // At the innermost statement of the document it was checking.
+            let file = analysis.file();
+            let places = velt_common::ice::take();
+            let mut here = places.iter().map(|p| p.span).filter(|s| s.file == file);
+            let span = here.find(|s| *s != Span::DUMMY);
+            let span = span.unwrap_or(Span::new(file, 0, 0));
             let msg = "internal compiler error in semantic analysis (please report it)";
             analysis.diagnostics.push(Diagnostic::error(msg, span));
         }
@@ -232,7 +239,8 @@ fn copy_module(m: &SourceModule) -> SourceModule {
     SourceModule {
         path: m.path.clone(),
         is_std: m.is_std,
-        is_dependency: m.is_dependency,
+        package: m.package.clone(),
+        worker_class: m.worker_class,
         extra: m.extra,
         file: m.file,
         ast: m.ast.clone(),
@@ -253,7 +261,8 @@ fn standalone(path: &Path, overlay: &HashMap<PathBuf, String>, msg: String) -> A
     let module = SourceModule {
         path: "main".into(),
         is_std: false,
-        is_dependency: false,
+        package: None,
+        worker_class: Default::default(),
         extra: false,
         file,
         ast,

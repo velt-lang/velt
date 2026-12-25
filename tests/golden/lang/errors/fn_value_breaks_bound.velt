@@ -1,0 +1,12 @@
+// A generic function used as a value whose inferred type argument breaks its bound: an error, as in a call.
+interface Sized {
+  size: number;
+}
+
+function largest<T extends Sized>(a: T, b: T): T {
+  return a.size >= b.size ? a : b;
+}
+
+console.log([1, 2].reduce(largest));
+const f: (a: string, b: string) => string = largest;
+console.log(f("a", "b"));

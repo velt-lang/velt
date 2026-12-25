@@ -73,7 +73,7 @@ impl FnCx<'_, '_> {
 /// Is every branch of `e` a tuple or array type (a conditional's, recursively)?
 fn listy(e: &ast::TypeExpr) -> bool {
     match &e.kind {
-        K::Tuple(_) | K::Array(_) => true,
+        K::Tuple { .. } | K::Array(_) => true,
         K::Conditional(c) => listy(&c.then) && listy(&c.else_),
         _ => false,
     }

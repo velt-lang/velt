@@ -1,0 +1,99 @@
+// Fields, elements, parameters and results of a literal type (`"on" | "off"`, `1 | 2`, `true`), read
+// and written through `any` and a `Proxy` (#924): the value of the type that the `any` holds.
+// Node twin: any_literal_fields.mjs.
+type Mode = "on" | "off";
+type Switch = { mode: Mode; level: 1 | 2; ratio: 0.5 | 1.5; sure: true | "no"; next?: Mode; last: Mode | null };
+
+function flip(m: Mode): Mode {
+  return m === "on" ? "off" : "on";
+}
+function step(n: 1 | 2): 1 | 2 {
+  return n === 1 ? 2 : 1;
+}
+
+class Lamp {
+  mode: Mode = "on";
+  readonly kind: "lamp" = "lamp";
+  set(m: Mode): Mode {
+    this.mode = m;
+    return m;
+  }
+  get current(): Mode {
+    return this.mode;
+  }
+  set current(m: Mode) {
+    this.mode = m;
+  }
+  maybe(m?: Mode): Mode | undefined {
+    return m;
+  }
+}
+
+const s: Switch = { mode: "on", level: 1, ratio: 0.5, sure: true, next: "off", last: null };
+const a: any = s;
+a.mode = "off";
+a.level = 2;
+a.ratio = 1.5;
+a.sure = "no";
+a.next = "on";
+a.last = "off";
+console.log(s, a.mode, a.level, a.next);
+a.last = null;
+a["mode"] = "on";
+for (const k of ["mode", "next"]) a[k] = flip(a[k] as Mode);
+console.log(s.mode, s.next, s.last);
+
+const f: any = flip;
+console.log(f("off"), f(f("off")));
+const o: any = { flip, step };
+console.log(o.flip("on"), o.step(1), o.step(o.step(1)));
+const typed = o.flip as (m: Mode) => Mode;
+console.log(typed("on"));
+
+const lamp = new Lamp();
+const l: any = lamp;
+l.mode = "off";
+console.log(lamp.mode, l.current, l.kind);
+const tagged: { tag: "t"; ok: true; n: 1 } = { tag: "t", ok: true, n: 1 };
+const ta: any = tagged;
+ta.tag = "t";
+ta.ok = true;
+ta.n = 1;
+console.log(tagged, ta.tag, ta.ok, ta.n);
+console.log(l.set("on"), lamp.mode);
+l.current = "off";
+console.log(lamp.mode, l.maybe("on"), l.maybe());
+
+const p = new Proxy(s as any, {}) as Switch;
+p.mode = "on";
+p.level = 1;
+console.log(s.mode, s.level, p.mode, p.level);
+const traced = new Proxy({ mode: "on", level: 1 } as any, {
+  get(t: any, k: string | symbol): any {
+    return t[k];
+  },
+  set(t: any, k: string | symbol, v: any): boolean {
+    t[k] = v;
+    return true;
+  },
+}) as { mode: Mode; level: 1 | 2 };
+traced.mode = flip(traced.mode);
+traced.level = step(traced.level);
+console.log(traced.mode, traced.level);
+
+const modes: Mode[] = ["on", "off"];
+const ms: any = modes;
+ms[0] = "off";
+ms.push("on");
+console.log(modes);
+const same: "a"[] = ["a"];
+const sa: any = same;
+sa[0] = "a";
+sa.push("a");
+console.log(same, sa[1]);
+const byName: Record<string, Mode> = { x: "on" };
+const r: any = byName;
+r.x = "off";
+r.y = "on";
+console.log(byName);
+console.log(JSON.stringify(a), Object.keys(a).join());

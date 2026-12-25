@@ -1,0 +1,124 @@
+// A method with a mutable array implements or overrides one with a read-only array, as in
+// TypeScript: in its result and inside it. In a parameter it is the other way round (#5884).
+interface Repo<T> {
+  all(): readonly T[];
+}
+class Mem<T> implements Repo<T> {
+  private items: T[] = [];
+  add(x: T): void {
+    this.items.push(x);
+  }
+  all(): T[] {
+    return this.items;
+  }
+}
+const m = new Mem<string>();
+m.add("a");
+const r: Repo<string> = m;
+console.log(r.all());
+// The class's own type still gives the mutable array, and both are one array.
+m.all().push("b");
+console.log(r.all(), r.all().length);
+
+interface Shapes {
+  generic(): ReadonlyArray<number>;
+  nullable(q: boolean): readonly number[] | null;
+  maybe(q: boolean): readonly string[] | undefined;
+  nested(): readonly (readonly number[])[];
+  field(): { l: readonly number[] };
+  later(): Promise<readonly number[]>;
+  byName(): Map<string, readonly number[]>;
+  sure(): readonly number[] | null;
+}
+class All implements Shapes {
+  generic(): Array<number> {
+    return [1];
+  }
+  nullable(q: boolean): number[] | null {
+    return q ? [2] : null;
+  }
+  maybe(q: boolean): string[] | undefined {
+    return q ? ["x"] : undefined;
+  }
+  nested(): number[][] {
+    return [[3], [4, 5]];
+  }
+  field(): { l: number[] } {
+    return { l: [6] };
+  }
+  async later(): Promise<number[]> {
+    return [7];
+  }
+  byName(): Map<string, number[]> {
+    return new Map([["k", [8]]]);
+  }
+  sure(): number[] {
+    return [9];
+  }
+}
+const s: Shapes = new All();
+console.log(s.generic(), s.nullable(true), s.nullable(false), s.maybe(true), s.maybe(false));
+console.log(s.nested(), s.field().l, s.byName().get("k"), s.sure());
+
+class Base {
+  m(): readonly number[] {
+    return [];
+  }
+  take(xs: number[], ys: string[][]): string {
+    return `base ${xs.length} ${ys.length}`;
+  }
+  first(xs: number[], n: number): number {
+    return xs.length + n;
+  }
+  failing(q: boolean): Promise<readonly number[]> {
+    return q ? Promise.reject(new Error("base")) : Promise.resolve([0]);
+  }
+}
+class Over extends Base {
+  own: number[] = [1];
+  override m(): number[] {
+    return this.own;
+  }
+  override take(xs: readonly number[], ys: readonly (readonly string[])[]): string {
+    return `over ${xs.length} ${ys.length}`;
+  }
+  // Fewer parameters too.
+  override first(xs: readonly number[]): number {
+    return xs.length;
+  }
+  override async failing(q: boolean): Promise<number[]> {
+    if (q) throw new Error("over");
+    return [1, 2];
+  }
+}
+const o = new Over();
+const b: Base = o;
+o.m().push(2);
+console.log(b.m(), b.take([1, 2], [["y"]]), b.first([1, 2, 3], 10));
+
+abstract class Shelter<T> {
+  abstract list(): readonly T[];
+  abstract put(xs: T[]): number;
+  count(): number {
+    return this.list().length + this.put([]);
+  }
+}
+class Kennel extends Shelter<string> {
+  list(): string[] {
+    return ["rex", "fido"];
+  }
+  put(xs: readonly string[]): number {
+    return xs.length + 1;
+  }
+}
+console.log(new Kennel().count());
+
+s.later().then(async (xs) => {
+  console.log(xs);
+  console.log(await b.failing(false));
+  try {
+    await b.failing(true);
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+});

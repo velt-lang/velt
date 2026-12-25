@@ -1,0 +1,15 @@
+// check: no leaks
+// A union of tuple types with an array rest of one element type (#4885): one array type, whose
+// elements read as that union, also at the positions before the rest. The output is Node's.
+type A = readonly [string, ...number[]];
+type B = readonly [number, ...string[]];
+function show(x: A | B): string {
+  const h = x[0];
+  return typeof h === "string" ? "A:" + h + x.length : "B:" + (h + 1);
+}
+const a: A = ["a", 1];
+const b: B = [2, "z"];
+console.log(show(a), show(b));
+const ab: A | B = Math.random() < 2 ? b : a;
+console.log(ab[0], ab.length, ab.indexOf("z"), ab.includes(2));
+export {};

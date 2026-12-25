@@ -195,6 +195,18 @@ fn linked(o: &Output) -> bool {
     found && err.contains("objects linked")
 }
 
+/// The build `served` linked the executor's object, which the build `filled` was to store: else
+/// what both said (why the lookup took no object, or why the fill stored none).
+#[track_caller]
+fn assert_linked(served: &Output, filled: &Output, what: &str) {
+    assert!(
+        linked(served),
+        "{what}: no executor object linked\n{}\n--- the build that was to store it:\n{}",
+        text(&served.stderr),
+        text(&filled.stderr)
+    );
+}
+
 /// The std lines a `-v` build says it loaded.
 fn std_lines(o: &Output) -> usize {
     let err = text(&o.stderr);
@@ -226,7 +238,7 @@ fn an_async_wasm_program_calls_the_executor_s_object() {
     for mode in [&[][..], &["--release"]] {
         let served = velt(dir, "a.velt", TASKS, mode, &[]);
         assert_eq!(text(&served.stdout), TASKS_OUT, "{mode:?}");
-        assert!(linked(&served), "{mode:?}\n{}", text(&served.stderr));
+        assert_linked(&served, &filled, &format!("{mode:?}"));
         // The executor is some 20,000 lines of std, and the program loads none of them.
         assert!(
             std_lines(&served) + 15_000 < std_lines(&off),
@@ -284,7 +296,7 @@ fn a_js_host_program_calls_the_executor_s_object() {
     for mode in [&[][..], &["--release"]] {
         let served = js_host(dir, TASKS, mode, &[]);
         assert_eq!(text(&served.stdout), TASKS_OUT, "{mode:?}");
-        assert!(linked(&served), "{mode:?}\n{}", text(&served.stderr));
+        assert_linked(&served, &filled, &format!("{mode:?}"));
         assert!(
             std_lines(&served) + 15_000 < std_lines(&off),
             "{mode:?}: {} std lines with the object, {} without",
@@ -347,11 +359,46 @@ fn a_program_with_executor_internals_links_no_executor_object() {
     }
     let tmp = test_dir::TestDir::new();
     let dir = tmp.path();
-    velt(dir, "a.velt", TASKS, &[], &[FILL]);
-    assert!(linked(&velt(dir, "a.velt", TASKS, &[], &[])));
+    let filled = velt(dir, "a.velt", TASKS, &[], &[FILL]);
+    assert_linked(&velt(dir, "a.velt", TASKS, &[], &[]), &filled, "tasks");
     let signal = velt(dir, "s.velt", SIGNAL, &[], &[]);
     assert_eq!(text(&signal.stdout), SIGNAL_OUT);
     assert!(!linked(&signal), "{}", text(&signal.stderr));
+}
+
+/// A program that installs a value on the workers (velt/task, #5224).
+const INSTALL: &str = r#"import { installOnWorkers } from "velt/task";
+
+async function main() {
+  const inst = installOnWorkers((k: number): number => k + 1);
+  const r = await inst.spawnOn(0, async (f: (k: number) => number): Promise<number> => f(1));
+  console.log(`worker answered ${r}`);
+}
+
+await main();
+"#;
+
+/// A program that installs on the workers loads the isolates' modules, private to the executor's
+/// object (velt_common `prebuilt.rs`), so it compiles the executor with them in place of the
+/// object, whose isolate hooks are those of a program without isolates; and its snapshot of
+/// module state runs on wasm32, where the copy glue's call by address once trapped.
+#[test]
+fn a_program_that_installs_on_the_workers_links_no_executor_object() {
+    if !ready() {
+        return;
+    }
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    velt(dir, "a.velt", TASKS, &[], &[FILL]);
+    assert!(linked(&velt(dir, "a.velt", TASKS, &[], &[])));
+    let install = velt(dir, "i.velt", INSTALL, &[], &[]);
+    assert_eq!(
+        text(&install.stdout),
+        "worker answered 2\n",
+        "{}",
+        text(&install.stderr)
+    );
+    assert!(!linked(&install), "{}", text(&install.stderr));
 }
 
 /// A debug build that links the object checks cells in the executor's table, as one that
@@ -364,10 +411,10 @@ fn a_debug_build_with_the_object_checks_cells_in_the_executor_s_table() {
     }
     let tmp = test_dir::TestDir::new();
     let dir = tmp.path();
-    velt(dir, "c.velt", CELLS, &[], &[FILL]);
+    let filled = velt(dir, "c.velt", CELLS, &[], &[FILL]);
     let served = velt(dir, "c.velt", CELLS, &[], &[]);
     assert_eq!(text(&served.stdout), "a\n");
-    assert!(linked(&served), "{}", text(&served.stderr));
+    assert_linked(&served, &filled, "served");
     let wasm = std::fs::read(dir.join("target/velt/c.wasm")).unwrap();
     let names = |what: &[u8]| wasm.windows(what.len()).any(|w| w == what);
     assert!(
@@ -390,10 +437,10 @@ fn the_executor_s_object_writes_through_the_program_s_writer() {
     }
     let tmp = test_dir::TestDir::new();
     let dir = tmp.path();
-    build(dir, "u.velt", UNCAUGHT, &[], &[FILL]);
+    let filled = build(dir, "u.velt", UNCAUGHT, &[], &[FILL]);
     for mode in [&[][..], &["--release"]] {
         let served = build(dir, "u.velt", UNCAUGHT, mode, &[]);
-        assert!(linked(&served), "{mode:?}\n{}", text(&served.stderr));
+        assert_linked(&served, &filled, &format!("{mode:?}"));
         let ran = run(dir, "u.velt");
         assert!(!ran.status.success(), "{mode:?}");
         assert_eq!(text(&ran.stdout), "start\nbefore\n", "{mode:?}");

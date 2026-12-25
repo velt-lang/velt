@@ -1,0 +1,60 @@
+// A member of an object part of `P & { … }` read in generic code, where its type is a
+// conditional type of `P` (#5588).
+type SlotsOf<P> = P extends { slots?: infer S } ? S : {};
+type Given<P> = P & { slots?: SlotsOf<P> };
+
+function make<P>(): (given: Given<P>) => any {
+  return (given: Given<P>) => given.slots as any;
+}
+
+const show = make<{ title: string }>();
+
+function main() {
+  console.log(show({ title: "t" }) === undefined);
+}
+
+type E<P> = P extends { slots: number } ? number : { q: number };
+
+function both<P, Q>(g: P & { s?: E<P>; t: E<Q>[] }): number {
+  return g.t.length + (g.s === undefined ? 0 : 10);
+}
+
+type Pick2<P> = P extends string ? "s" : P extends number ? "n" : { o: P };
+
+function tag<P, T>(x: T & { v: P; w: Pick2<P> }): Pick2<P> {
+  return x.w;
+}
+
+type Nulls<P> = { [X in keyof P]: P[X] | null };
+
+function orig<P>(x: P & { orig?: Nulls<P>; key: keyof P }): any {
+  console.log(String(x.key));
+  return x.orig;
+}
+
+type Named<P> = P & { slots?: SlotsOf<P>; children?: string[] };
+
+class Comp<P> {
+  constructor(private r: (g: Named<P>) => string) {}
+  run(g: Named<P>): string {
+    return this.r(g) + (g.children?.join("+") ?? "-");
+  }
+}
+
+function more() {
+  console.log(both<{ slots: number }, { k: 1 }>({ slots: 1, s: 5, t: [{ q: 1 }] }));
+  console.log(both<{ a: number }, { slots: number }>({ a: 1, t: [1, 2, 3] }));
+  console.log(both<{ a: number }, { k: number }>({ a: 1, s: { q: 1 }, t: [] }));
+  console.log(tag<number, { a: number }>({ a: 1, v: 1, w: "n" }));
+  console.log(tag<boolean, { a: number }>({ a: 1, v: true, w: { o: false } }).o);
+  console.log(orig<{ a: number }>({ a: 1, orig: { a: null }, key: "a" }));
+  console.log(orig<{ a: number }>({ a: 1, key: "a" }));
+  const c = new Comp<{ title: string; slots: { head: () => string } }>(
+    (g) => g.title + g.slots.head(),
+  );
+  const slots = { head: () => "H" };
+  console.log(c.run({ title: "a", slots }), c.run({ title: "b", slots, children: ["x", "y"] }));
+}
+
+main();
+more();

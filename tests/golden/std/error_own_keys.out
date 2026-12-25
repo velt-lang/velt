@@ -1,0 +1,30 @@
+{} {}  
+{} {}  
+{"status":404,"name":"Status"} {"status":404,"name":"Status"} status,name status,name
+{"status":2,"name":"Status","detail":["d"]} {"status":2,"name":"Status","detail":["d"]} status,name,detail status,name,detail
+{"first":1,"name":"Named","last":2} {"first":1,"name":"Named","last":2} first,name,last first,name,last
+{"code":7} {"code":7} code code
+{"message":"given by the class","k":true} {"message":"given by the class","k":true} message,k message,k
+{"x":1,"name":"Sometimes"} {"x":1,"name":"Sometimes"} x,name x,name
+{"x":1} {"x":1} x x
+{"text":"Written: written"} {"text":"Written: written"} name name
+{"inner":{"code":7},"none":null} {"inner":{"code":7},"none":null} inner,none,left inner,none,left
+{"status":1,"name":"Status"} [ 'status', 'name' ] {"s":{"status":1,"name":"Status"},"all":[{"first":1,"name":"Named","last":2}]} [ 'first', 'name', 'last' ]
+{"name":"Named","last":2} {
+ "error": {
+  "first": 1,
+  "name": "Named",
+  "last": 2
+ }
+}
+{"ok":false,"error":{"status":1,"name":"Status"}}
+{} []
+{"name":"Late"} [ 'name' ] Late: late late
+{"status":2,"name":"Status","detail":["d"]} detailed
+{}
+{"before":1,"name":"Declared","after":2} [ 'before', 'name', 'after' ]
+[ 'name', 'extra' ] {"name":"Teller","extra":1} told true
+[ 'name' ] {"name":"Plain"} plain true
+true true false
+true true true
+false false

@@ -1,0 +1,23 @@
+// A 64-bit integer written through an object cast to a record reaches a field whose union holds it,
+// exact past 2^53 (#5420): the test asked the `number` it rounds to.
+const t: { v: i64 | string; o: i64 | null; u: u64 | string; xs: (i64 | string)[] } = {
+  v: 1,
+  o: 1,
+  u: 1,
+  xs: [],
+};
+const r = t as Record<string, any>;
+const top: i64 = 9223372036854775807;
+const odd: i64 = 9007199254740993;
+r["v"] = top;
+r["o"] = top;
+r["u"] = odd;
+console.log(t.v, t.o, t.u);
+r["v"] = odd;
+r["u"] = 12;
+console.log(t.v, t.o, t.u, r["v"]);
+r["o"] = null;
+r["v"] = "text";
+console.log(t.v, t.o);
+r["xs"] = [top, 3, "x"];
+console.log(t.xs.join(","));

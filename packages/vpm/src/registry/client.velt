@@ -19,17 +19,18 @@ import { INDEX_FILE, packageNames, readIndexFile } from "./registry_dir";
 import { lockRegistry } from "./registry_lock";
 import { RemoteRegistry } from "./remote_registry";
 
-/** The index of package `name` in `loc`'s registry, or null when it was never published. */
+/** The index of package `name` in its registry, or null when it was never published. */
 export async function readIndex(
   loc: Locations,
   name: string,
   limits: HttpLimits = DEFAULT_LIMITS,
 ): Promise<PackageIndex | null> throws VpmError {
-  const url = loc.remote;
+  const from = loc.forName(name);
+  const url = from.remote;
   if (url != null) {
     return await new RemoteRegistry(url, limits).index(name);
   }
-  return readIndexFile(loc.registry, name);
+  return readIndexFile(from.registry, name);
 }
 
 /** Writes the index `index` in `loc`'s directory registry. */
@@ -78,7 +79,7 @@ export function searchEntries(root: string): SearchEntry[] {
 }
 
 /**
- * Yanks `name` `version` in `loc`'s registry, or brings it back. A yanked version can still be
+ * Yanks `name` `version` in its registry, or brings it back. A yanked version can still be
  * downloaded, so a lockfile that has it keeps working, but nothing new is resolved to it.
  */
 export async function yank(
@@ -96,7 +97,7 @@ export async function yank(
   } catch (e) {
     throw new VpmError(`\`${version}\` is not a version: ${e.message}`);
   }
-  const url = loc.remote;
+  const url = loc.forName(name).remote;
   if (url != null) {
     await new RemoteRegistry(url).yank(name, exact, yanked);
     return;

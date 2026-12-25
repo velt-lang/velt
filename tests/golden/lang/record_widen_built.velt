@@ -1,0 +1,39 @@
+// check: no leaks
+// A record a function builds and returns is new, however it is filled: it converts to a record
+// of another value type.
+function tested(k: string): Record<string, number> {
+  const r: Record<string, number> = {};
+  if (!(k in r)) r[k] = 1;
+  return r;
+}
+function own(k: string): Record<string, number> {
+  const r: Record<string, number> = { a: 0 };
+  if (!Object.hasOwn(r, k)) r[k] = 1;
+  delete r.a;
+  return r;
+}
+function counted(xs: string[]): Record<string, number> {
+  const r: Record<string, number> = {};
+  for (const x of xs) r[x] = (r[x] ?? 0) + 1;
+  for (const k in r) r[k] *= 10;
+  return r;
+}
+function listed(k: string): Record<string, number> {
+  const r: Record<string, number> = {};
+  r[k] ??= 5;
+  r.n = Object.keys(r).length;
+  return r;
+}
+function mapped(ks: string[]): Record<string, number> {
+  return Object.fromEntries(ks.map((k) => [k, k.length]));
+}
+const all: Record<string, unknown>[] = [
+  tested("k"),
+  own("k"),
+  counted(["x", "y", "x"]),
+  listed("k"),
+  mapped(["ab", "c"]),
+];
+const one: Record<string, number | string> = counted(["z"]);
+one.z = "changed";
+console.log(all, one);

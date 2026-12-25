@@ -17,6 +17,9 @@
 //! | 14 | the await slot of a promise's table (any_await.rs), with the executor loaded |
 //! | 15 | `AnyDelete` (any_delete.rs), when the prelude deletes a property through `any` |
 //! | 18 | `AnyReflect` (any_reflect.rs), when the program reflects on `any` values (velt/reflect) |
+//! | 20 | `AnyMember` (extra_members.rs), when converted objects keep extra keys |
+//! | 21 | `AnyAccessor` (any_receiver.rs), when `Reflect` passes a receiver |
+//! | 22 | the lengths of the names slot 21 has, an integer (any_receiver.rs) |
 //!
 //! Tables are built per concrete type and memoized, so two values of one type have the same
 //! table: a checked conversion compares one pointer.
@@ -25,6 +28,7 @@ use velt_sema::hir::{self, TyId, TyKind};
 
 use super::glue::{Glue, VtableKey};
 use super::hook_calls::{self as hooks, ty, Construct, HookTy};
+use super::operand::proj;
 use super::{cint, Cx, FnLower, Work};
 use crate::vir::{
     self, BinOp, Callee, Const, Operand, Place, Proj, Rvalue, Terminator, Ty, STR_AGG,
@@ -77,14 +81,15 @@ pub(super) const FOUND: [&str; 8] = [
 impl Cx<'_> {
     /// Is `t` `any`, `unknown`, `object` or `Function`?
     pub(super) fn is_dynamic(&self, t: TyId) -> bool {
-        let Some(i) = self.hir.any_impl else {
+        let Some(i) = self.hir.any_impl() else {
             return false;
         };
-        let any = self.hir.impls[i as usize].iface;
+        let any = self.hir.imp(i).iface;
         match self.raw_kind(t) {
             TyKind::Dyn(d, args) if args.is_empty() => {
                 *d == any
-                    || [self.hir.unknown, self.hir.object, self.hir.function].contains(&Some(*d))
+                    || [self.hir.unknown(), self.hir.object(), self.hir.function()]
+                        .contains(&Some(*d))
             }
             _ => false,
         }
@@ -95,7 +100,7 @@ impl Cx<'_> {
     /// static `ToString` (a `Function` is not written as a dynamic value's text)?
     pub(super) fn holds_dynamic(&mut self, t: TyId) -> bool {
         match self.raw_kind(t).clone() {
-            TyKind::Dyn(d, _) if self.hir.function == Some(d) => false,
+            TyKind::Dyn(d, _) if self.hir.function() == Some(d) => false,
             TyKind::Array(e) | TyKind::Option(e, _) => self.holds_dynamic(e),
             TyKind::Tuple(es) => es.iter().any(|e| self.holds_dynamic(*e)),
             TyKind::Adt(d, _) if matches!(self.hir.def(d), hir::Def::Enum(e) if e.is_union) => {
@@ -110,19 +115,24 @@ impl Cx<'_> {
     }
 
     /// [`Self::holds_dynamic`], or a class instance (`Intrinsic::HoldsDynamicOrClass`). A union
-    /// (`"x" | "y"`, an `Adt` of an enum definition) is neither.
+    /// (`"x" | "y"`, an `Adt` of an enum definition) is neither. A class instance inside `null` /
+    /// `undefined` (`C | null`) is one too: as an `any`, the nothing is written as such (#5385).
     pub(super) fn holds_dynamic_or_class(&mut self, t: TyId) -> bool {
         let class = |d: &hir::Def| matches!(d, hir::Def::Adt(a) if a.kind == hir::AdtKind::Class);
+        let mut core = t;
+        while let TyKind::Option(e, _) = self.raw_kind(core) {
+            core = *e;
+        }
         self.holds_dynamic(t)
-            || matches!(self.raw_kind(t), TyKind::Adt(d, _) if class(self.hir.def(*d)))
+            || matches!(self.raw_kind(core), TyKind::Adt(d, _) if class(self.hir.def(*d)))
     }
 
     /// Is `t` `object` or `Function` (issue #926)?
     pub(super) fn is_narrow_dynamic(&self, t: TyId) -> bool {
         match self.raw_kind(t) {
             TyKind::Dyn(d, args) if args.is_empty() => {
-                self.hir.any_impl.is_some()
-                    && [self.hir.object, self.hir.function].contains(&Some(*d))
+                self.hir.any_impl().is_some()
+                    && [self.hir.object(), self.hir.function()].contains(&Some(*d))
             }
             _ => false,
         }
@@ -130,7 +140,7 @@ impl Cx<'_> {
 
     /// Is `index` the implementation of `any` for every type?
     pub(super) fn is_any_impl(&self, index: u32) -> bool {
-        self.hir.any_impl == Some(index)
+        self.hir.any_impl() == Some(index)
     }
 
     /// The `typeof` tag of a value of the concrete type `t` held by an `any`.
@@ -156,8 +166,8 @@ impl Cx<'_> {
     /// of its interface are converted to `any`: the `any` table of `ty`, so the conversion
     /// keeps the data pointer and swaps the table (`make_dyn_any`).
     pub(super) fn any_table_entry(&mut self, index: u32, ty: TyId) -> Option<Const> {
-        let any = self.hir.any_impl?;
-        let iface = self.hir.impls[index as usize].iface;
+        let any = self.hir.any_impl()?;
+        let iface = self.hir.imp(index).iface;
         if !self.boxing.dyn_to_any.contains(&iface) || self.is_dynamic(ty) {
             return None;
         }
@@ -187,7 +197,7 @@ impl Cx<'_> {
         // `SLOT_NUMBER` (any_exact.rs, `any_numeric_body`, `any_key_number`, `===` of two
         // numbers) call it only on a value tagged as a number. Booleans' and numbers' entries
         // are a few instructions.
-        if self.boxing.any_number
+        if self.boxing.any_number.get()
             || matches!(
                 self.raw_kind(ty),
                 TyKind::Bool | TyKind::Int(_) | TyKind::Float(_)
@@ -199,19 +209,20 @@ impl Cx<'_> {
             ));
         }
         e.extend(self.any_member_entries(ty));
-        if self.boxing.any_keys {
+        if self.boxing.any_keys.get() {
             let f = Const::Func(self.func(Work::Glue(Glue::AnyKeys, ty)));
             e.push((super::any_keys::SLOT_KEYS, f));
         }
-        if self.boxing.any_try_writes {
+        if self.boxing.any_try_writes.get() {
             let f = Const::Func(self.func(Work::Glue(Glue::AnyTrySet, ty)));
             e.push((super::any_try_set::SLOT_TRY_SET, f));
         }
-        if self.boxing.any_reflect {
+        if self.boxing.any_reflect.get() {
             let f = Const::Func(self.func(Work::Glue(Glue::AnyReflect, ty)));
             e.push((super::any_reflect::SLOT_REFLECT, f));
         }
         e.extend(self.any_await_entry(ty));
+        e.extend(self.accessor_entry(ty));
         e
     }
 }
@@ -245,11 +256,7 @@ impl FnLower<'_, '_> {
         } else if self.cx.value_struct(ty) {
             // A `struct` value has no identity (#641): each conversion boxes a copy, compared
             // by content.
-            let (x, y) = (
-                Operand::Copy(Place::local(a)),
-                Operand::Copy(Place::local(b)),
-            );
-            self.call_glue(Glue::BitsEq, ty, vec![x, y])
+            self.data_bits_eq(a, b, ty)
         } else if let Some(v) = self.any_bigint_same(a, b, ty) {
             v
         } else if let Some(v) = self.this_fn_same(a, b, ty) {
@@ -345,8 +352,7 @@ impl FnLower<'_, '_> {
         };
         self.cx.note_dyn_to_any(iface);
         let p = self.place_of(v, cty);
-        // The object an adapter wraps, not the adapter (adapters.rs): `any` reads and writes
-        // its members and compares its identity, as Node sees the one object.
+        // The object an adapter wraps, not the adapter (adapters.rs): Node has only the one.
         let p = self.owned_unwrapped(p, cty);
         let data = Operand::Copy(proj(&p, Proj::Field(0)));
         let table = Operand::Copy(proj(&p, Proj::Field(1)));
@@ -373,7 +379,7 @@ impl FnLower<'_, '_> {
         let b = self.alloc(vt);
         let bp = self.operand_place(b.clone(), Ty::Ptr);
         self.store(proj(&bp, Proj::Deref(vt)), Operand::Copy(p));
-        let imp = self.cx.hir.any_impl.unwrap_or(0);
+        let imp = self.cx.hir.any_impl().unwrap_or(0);
         let own = self.vtable_addr(VtableKey::Impl(imp, cty));
         self.assign(Place::local(d_out), Rvalue::Use(b));
         self.assign(Place::local(t_out), Rvalue::Use(own));
@@ -389,13 +395,11 @@ impl FnLower<'_, '_> {
     /// The `(data, descriptor)` of the `any` operand `v`.
     pub(super) fn any_parts(&mut self, v: Operand, ty: TyId) -> (Operand, Operand) {
         let p = self.place_of(v, ty);
-        (
-            Operand::Copy(proj(&p, Proj::Field(0))),
-            Operand::Copy(proj(&p, Proj::Field(1))),
-        )
+        let part = |i| Operand::Copy(proj(&p, Proj::Field(i)));
+        (part(0), part(1))
     }
 
-    /// The `typeof` tag of descriptor `desc` (its tag word without [`TAG_ARRAY_BIT`]).
+    /// The `typeof` tag of descriptor `desc` (its tag word without the bits above it).
     pub(super) fn any_tag_of(&mut self, desc: Operand) -> Operand {
         let word = self.any_tag_word(desc);
         let mask = cint(TAG_MASK as i128, Ty::U64);
@@ -444,7 +448,7 @@ impl FnLower<'_, '_> {
     /// Does the `any` at `p` hold a string?
     pub(super) fn any_holds_str(&mut self, p: &Place) -> Operand {
         let desc = Operand::Copy(proj(p, Proj::Field(1)));
-        let imp = self.cx.hir.any_impl.unwrap_or(0);
+        let imp = self.cx.hir.any_impl().unwrap_or(0);
         let str_ty = self.cx.str_ty();
         let want = self.vtable_addr(VtableKey::Impl(imp, str_ty));
         self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc, want))
@@ -514,6 +518,7 @@ impl FnLower<'_, '_> {
             self.cx.note_tuple_view_source(src);
         }
         self.note_array_view_of_tuple(a, ty);
+        self.note_nothing_iface(a, ty);
         if let Some(v) = self.any_length_read(a, ty) {
             return v;
         }
@@ -523,7 +528,10 @@ impl FnLower<'_, '_> {
         if let Some(v) = self.any_to_borrowed(a, ty) {
             return v;
         }
-        let v = self.consume(a);
+        let v = match self.take_element(a, ty) {
+            Some(v) => v,
+            None => self.consume(a),
+        };
         if self.dead() {
             let vt = self.cx.ty(ty);
             return self.zero_value(vt);
@@ -548,10 +556,12 @@ impl FnLower<'_, '_> {
         }
         let fvt = self.cx.ty(from);
         let p = Place::local(self.copy_to_temp(v, fvt));
-        let r = match self.cx.view_site(a.span) {
-            true => self.any_unbox_view(&p, from, ty),
-            false => self.any_unbox(&p, from, ty),
-        };
+        // `args[k] as T` of `push` and its like (std/lang/hooks/any_array_methods.velt).
+        if !self.user_body && matches!(self.cx.raw_kind(written), TyKind::Param(_)) {
+            self.stop_unless_nothing(&p, from, ty);
+        }
+        let r = self.any_unbox_at(&p, from, ty, a.span);
+        let r = self.argument_kept(r, from, ty);
         self.own_value(r, ty)
     }
 
@@ -685,13 +695,9 @@ impl FnLower<'_, '_> {
         let data = if self.cx.is_class(t) || self.cx.boxed(t) {
             v
         } else {
-            let vt = self.cx.ty(t);
-            let b = self.dyn_box_alloc(t);
-            let bp = self.operand_place(b.clone(), Ty::Ptr);
-            self.store(proj(&bp, Proj::Deref(vt)), v);
-            b
+            self.dyn_box_new(v, t)
         };
-        let imp = self.cx.hir.any_impl.unwrap_or(0);
+        let imp = self.cx.hir.any_impl().unwrap_or(0);
         let table = self.vtable_addr(VtableKey::Impl(imp, t));
         self.build_agg(ty, vec![data, table])
     }
@@ -704,8 +710,8 @@ impl FnLower<'_, '_> {
         if self.cx.is_union(ty) {
             return self.any_unbox_union(p, from, ty);
         }
-        if let TyKind::Literal(hir::LitValue::Str(lit)) = self.cx.kind(ty) {
-            return self.any_unbox_str_literal(p, from, ty, &lit);
+        if let TyKind::Literal(l) = self.cx.kind(ty) {
+            return self.any_unbox_literal(p, from, ty, &l);
         }
         // A C-like or string enum is boxed as its member's number or string (any_enum.rs).
         if let Some(d) = self.any_unboxes_enum(ty) {
@@ -754,7 +760,7 @@ impl FnLower<'_, '_> {
             // dropped on the `null` path too (where it was never written) and drop the value
             // a second time on this one.
             let some = match vt {
-                Ty::Ptr => v,
+                Ty::Ptr => self.unboxed_some(v, inner, ty),
                 Ty::Bool => Operand::Const(Const::Bool(true), Ty::Bool),
                 Ty::Agg(a) => self.rvalue_temp(
                     vt,
@@ -775,15 +781,12 @@ impl FnLower<'_, '_> {
         self.assign(out.clone(), Rvalue::Use(v));
         self.goto(done);
         self.switch_to(bad_bb);
+        // A generator of another error type (any_generator.rs).
+        self.any_to_generator(p, ty, &out, done);
+        self.any_string_fill(p, from, ty, &out, done);
         // Every other way the value converts, or the `TypeError` (any_unbox_slow.rs).
         self.any_unbox_rest(p, from, ty, &out, done);
         self.switch_to(done);
         Operand::Copy(out)
     }
-}
-
-fn proj(p: &Place, pr: Proj) -> Place {
-    let mut p = p.clone();
-    p.proj.push(pr);
-    p
 }

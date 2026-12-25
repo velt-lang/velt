@@ -146,6 +146,8 @@ pub enum Command {
         filter: Option<String>,
         /// `--exact`: only the test whose name is the filter.
         exact: bool,
+        /// `--pass-with-no-tests`: `--filter` may match nothing.
+        pass_with_no_tests: bool,
         /// `--no-run`: build the test harnesses (for a debugger) without running them.
         no_run: bool,
         /// `--json` (with `--no-run`): report the harnesses as JSON.
@@ -172,7 +174,7 @@ pub enum Command {
         out: PathBuf,
         target: Option<String>,
     },
-    /// `velt cache generator-host --out <dir>`: write the host of std's JSON generators and its
+    /// `velt cache generator-host --out <dir>`: write the host of std's generators and its
     /// manifest into `<dir>/<target>`, as a toolchain carries it in `lib/generate-host` (for
     /// packaging a release).
     CacheGeneratorHost { out: PathBuf },

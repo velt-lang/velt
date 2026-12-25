@@ -1,0 +1,73 @@
+// Turns of a loop may add to one element at once only where nobody can tell which came first.
+import { gpu } from "velt/gpu";
+
+@gpu
+function reads(counts: u32[], xs: readonly u32[]): void {
+  for (let i = 0; i < xs.length; i++) {
+    if (counts[i] < 3) {
+      counts[xs[i]] += 1;
+    }
+  }
+}
+
+@gpu
+function uses(next: u32[], out: u32[]): void {
+  for (let i = 0; i < out.length; i++) {
+    out[i] = next[0]++;
+  }
+}
+
+@gpu
+function mixes(counts: u32[], xs: readonly u32[]): void {
+  for (let i = 0; i < xs.length; i++) {
+    counts[xs[i]] += 1;
+    counts[xs[i] + 1] |= 1;
+  }
+}
+
+function clear(counts: u32[]): void {
+  counts[0] = 0;
+}
+
+@gpu
+function writes(counts: u32[], xs: readonly u32[]): void {
+  for (let i = 0; i < xs.length; i++) {
+    counts[xs[i]] -= 1;
+    clear(counts);
+  }
+}
+
+@gpu
+function sums(total: f32[], xs: readonly f32[]): void {
+  for (let i = 0; i < xs.length; i++) {
+    total[0] += xs[i];
+  }
+}
+
+@gpu
+function long(total: u32[], xs: readonly u32[]): void {
+  for (let i = 0; i < xs.length; i++) {
+    total[0] = total[0] + xs[i];
+  }
+}
+
+@gpu
+function times(total: u32[], xs: readonly u32[]): void {
+  for (let i = 0; i < xs.length; i++) {
+    total[0] *= xs[i];
+  }
+}
+
+function next(counts: u32[]): u32 {
+  counts[1] += 1;
+  return 1;
+}
+
+@gpu
+function inside(counts: u32[], xs: readonly u32[]): void {
+  for (let i = 0; i < xs.length; i++) {
+    counts[0] += next(counts);
+  }
+}
+
+function main(): void {}

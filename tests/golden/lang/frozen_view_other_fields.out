@@ -1,0 +1,11 @@
+a Cannot assign to read only property 'a' of object '#<Object>'
+b Cannot assign to read only property 'b' of object '#<Object>'
+1 2 true
+put
+put Cannot assign to read only property 'b' of object '#<Object>'
+[{"a":1,"b":10,"c":"z"},{"a":3,"b":4,"c":"y"},{"a":5,"z":7}]
+q Cannot assign to read only property 'b' of object '#<Object>'
+2 1 true
+d Cannot assign to read only property 'd' of object '#<Object>'
+1 d
+1

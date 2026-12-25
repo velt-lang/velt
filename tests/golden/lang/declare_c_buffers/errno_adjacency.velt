@@ -11,7 +11,7 @@ import { lastOsError } from "velt/os";
 declare c("c", { errno: true }) function open(
   path: readonly u8[],
   oflag: i32,
-  ...args: CVarArgs,
+  ...args: CVarArgs
 ): i32;
 declare c("c", { errno: true }) function close(fd: i32): i32;
 declare c("c") function close$quiet(fd: i32): i32;

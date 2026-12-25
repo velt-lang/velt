@@ -12,7 +12,8 @@
 //! parameters, `const f = (...xs: T[]) => body;`, the function `function f(...xs: T[]) { return body; }`: a function value cannot take
 //! rest arguments yet (#943), a function can. Local ones stay closures (a nested function
 //! cannot capture locals), which `body::expr::closure` reports. An arrow constant naming
-//! itself becomes a function too, at module level and in bodies ([`recursive`]).
+//! itself becomes a function too, at module level and in bodies, and so do the constants of a
+//! module that call each other ([`recursive`]).
 
 mod local;
 mod recursive;
@@ -51,12 +52,17 @@ pub(crate) fn lift(modules: &[SourceModule]) -> Option<Lifted> {
         let has: Vec<bool> = (m.ast.items.iter())
             .map(|i| local::item_has_local(i, &types, k))
             .collect();
+        // Std declares its functions as functions.
+        let cyclic = match m.is_std {
+            true => FxHashSet::default(),
+            false => recursive::calling_each_other(&m.ast),
+        };
         let any = has.contains(&true)
-            || (m.ast.items.iter()).any(|i| as_function(i, k, &types).is_some());
-        (has, any)
+            || !cyclic.is_empty()
+            || (m.ast.items.iter()).any(|i| as_function(i, k, &types, false).is_some());
+        (has, cyclic, any)
     });
-    let any = scanned.iter().any(|(_, any)| *any);
-    let has_local: Vec<Vec<bool>> = scanned.into_iter().map(|(has, _)| has).collect();
+    let any = scanned.iter().any(|(_, _, any)| *any);
     if !any {
         return None;
     }
@@ -64,7 +70,7 @@ pub(crate) fn lift(modules: &[SourceModule]) -> Option<Lifted> {
     let mut module_fns = vec![];
     let mut lift_item = |k: usize, j: usize, i: &ast::Item| {
         locals.module = k;
-        let (mut i, has) = match as_function(i, k, &types) {
+        let (mut i, has) = match as_function(i, k, &types, scanned[k].1.contains(&j)) {
             Some(f) => {
                 if let ast::ItemKind::Function(f) = &f.kind {
                     if !f.sig.is_generator {
@@ -74,7 +80,7 @@ pub(crate) fn lift(modules: &[SourceModule]) -> Option<Lifted> {
                 let has = local::item_has_local(&f, &types, k);
                 (f, has)
             }
-            None => (i.clone(), has_local[k][j]),
+            None => (i.clone(), scanned[k].0[j]),
         };
         if has {
             locals.item(&mut i);
@@ -87,7 +93,8 @@ pub(crate) fn lift(modules: &[SourceModule]) -> Option<Lifted> {
         .map(|(k, m)| SourceModule {
             path: m.path.clone(),
             is_std: m.is_std,
-            is_dependency: m.is_dependency,
+            package: m.package.clone(),
+            worker_class: m.worker_class,
             extra: m.extra,
             file: m.file,
             ast: ast::Module {
@@ -116,11 +123,13 @@ pub(crate) fn lift(modules: &[SourceModule]) -> Option<Lifted> {
 
 /// A module-level `const f = <T>(x: T): R => body;` as `function f<T>(x: T): R { return body; }`
 /// (`: R` only when the arrow has it); likewise a constant of a generic function type
-/// ([`typed`]) of module `module`.
+/// ([`typed`]) of module `module`, and an arrow constant naming itself or in a cycle of them
+/// (`cyclic`, [`recursive`]).
 fn as_function(
     item: &ast::Item,
     module: usize,
     types: &typed::GenericFnTypes,
+    cyclic: bool,
 ) -> Option<ast::Item> {
     let ast::ItemKind::Var(v) = &item.kind else {
         return None;
@@ -134,7 +143,10 @@ fn as_function(
                 .flatten()
         })
         .or_else(|| lifted_arrow(v, true))
-        .or_else(|| recursive::recursive_arrow(v))?;
+        .or_else(|| match cyclic {
+            true => recursive::plain_arrow(v),
+            false => recursive::recursive_arrow(v),
+        })?;
     Some(ast::Item {
         kind: ast::ItemKind::Function(f),
         exported: item.exported,
@@ -267,7 +279,8 @@ mod tests {
         let m = SourceModule {
             path: "main".into(),
             is_std: false,
-            is_dependency: false,
+            package: None,
+            worker_class: Default::default(),
             extra: false,
             file: FileId(0),
             ast,
@@ -328,7 +341,8 @@ mod tests {
             let m = SourceModule {
                 path: "main".into(),
                 is_std: false,
-                is_dependency: false,
+                package: None,
+                worker_class: Default::default(),
                 extra: false,
                 file: FileId(0),
                 ast,

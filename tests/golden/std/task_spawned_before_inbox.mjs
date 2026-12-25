@@ -14,23 +14,17 @@ function channel() {
   };
 }
 
-function spin(ms) {
-  const end = performance.now() + ms;
-  while (performance.now() < end) {}
-}
-
 async function long(go, fails) {
   await go;
-  spin(200);
   if (fails) {
     throw new Error("late");
   }
   return 1;
 }
 
-async function ticker(woken, name) {
+async function ticker(woken, name, ran) {
   await woken.receive();
-  console.log(name);
+  ran.push(name);
 }
 
 function waker(a, b, c) {
@@ -44,38 +38,53 @@ function waker(a, b, c) {
   );
 }
 
-async function claim(q) {
+async function claim(q, ran) {
   try {
     await q;
-    console.log("resolved");
+    ran.push("resolved");
   } catch (e) {
-    console.log("caught");
+    ran.push("caught");
   }
 }
 
 async function run(fails) {
+  const ran = [];
   const go = Promise.withResolvers();
   const a = channel();
   const b = channel();
   const c = channel();
   const q = long(go.promise, fails);
-  const ta = spawn(ticker(a, "A"));
-  const tb = spawn(ticker(b, "B"));
-  const tc = spawn(ticker(c, "C"));
+  const ta = spawn(ticker(a, "A", ran));
+  const tb = spawn(ticker(b, "B", ran));
+  const tc = spawn(ticker(c, "C", ran));
   await yieldNow();
   const w = spawn(waker(a, b, c));
-  const tq = spawn(claim(q));
+  const tq = spawn(claim(q, ran));
   go.resolve();
   await w;
   await ta;
   await tb;
   await tc;
   await tq;
+  return ran.join(" ");
+}
+
+async function rounds(fails) {
+  const orders = [];
+  for (let i = 0; i < 20; i++) {
+    const order = await run(fails);
+    if (!orders.includes(order)) {
+      orders.push(order);
+    }
+  }
+  for (const order of orders) {
+    console.log(order);
+  }
 }
 
 async function main() {
-  await spawn(run(false));
-  await spawn(run(true));
+  await spawn(rounds(false));
+  await spawn(rounds(true));
   console.log("after");
 }
 

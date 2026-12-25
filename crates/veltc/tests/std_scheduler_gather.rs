@@ -64,6 +64,7 @@ async function actor(calls: Channel<i64>, answers: Channel<i64>): Promise<void> 
 }
 
 const ACTORS = 16;
+const BURSTS = 50;
 
 // The caller, pinned to worker 0: the burst can't move it, so an actor away from worker 0 is
 // away from its caller.
@@ -76,28 +77,34 @@ async function caller(): Promise<void> {
     answers.push(channel<i64>(1));
     actors.push(spawn(actor(calls[a], answers[a])));
   }
-  // The burst: worker 0's queue waits long, so it offers tasks, actors among them.
-  const gate = shared(new Gate());
-  const busyOnes: Promise<void>[] = [];
-  for (let i = 0; i < 8; i++) {
-    busyOnes.push(spawn(busy(gate)));
-  }
+  // Bursts until one spread actors. In a burst worker 0's queue waits long, so it offers tasks,
+  // actors among them, but only to a worker that sleeps: when the busy tasks settle on every
+  // worker first, that burst moves no actor however long it goes on, so it ends and the next
+  // begins with the workers asleep again.
   let spread = 0;
-  // Every actor called at once, then the answers: all of them queue with the busy tasks. Until
-  // a round finds actors away (40 rounds at least: an offer takes a window or two).
-  for (let r = 0; r < 400 && (r < 40 || spread == 0); r++) {
-    spread = 0;
-    for (let a = 0; a < ACTORS; a++) {
-      await calls[a].send(r);
+  for (let burst = 0; burst < BURSTS && spread == 0; burst++) {
+    const gate = shared(new Gate());
+    const busyOnes: Promise<void>[] = [];
+    for (let i = 0; i < 8; i++) {
+      busyOnes.push(spawn(busy(gate)));
     }
-    for (let a = 0; a < ACTORS; a++) {
-      if ((await answers[a].receive()) != 0) {
-        spread++;
+    // Every actor called at once, then the answers: all of them queue with the busy tasks (an
+    // offer takes a window or two).
+    for (let r = 0; r < 40; r++) {
+      spread = 0;
+      for (let a = 0; a < ACTORS; a++) {
+        await calls[a].send(r);
+      }
+      for (let a = 0; a < ACTORS; a++) {
+        if ((await answers[a].receive()) != 0) {
+          spread++;
+        }
       }
     }
+    gate.stop.store(1);
+    await Promise.all(busyOnes);
+    await sleep(5);
   }
-  gate.stop.store(1);
-  await Promise.all(busyOnes);
   // Low rate: a call per actor, then a pause in which their workers go back to sleep.
   let away = 0;
   for (let r = 0; r < 80; r++) {

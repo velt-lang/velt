@@ -1,0 +1,115 @@
+// check: no leaks
+// An `async` arrow in an object literal, where the field's type is `() => T | Promise<T>`: `T` is
+// the promise's value, and what the arrow throws reaches the caller's `catch` (#5845).
+class Refused extends Error {
+  constructor(what: string) {
+    super(what);
+    this.name = "Refused";
+  }
+}
+function work(what: string, bad: boolean): number {
+  if (bad) throw new Refused(what);
+  return what.length;
+}
+
+type MaybePromise<T> = T | Promise<T>;
+type Task<T> = { name: string; body: () => MaybePromise<T> };
+interface Job<T> {
+  body: () => T | Promise<T>;
+}
+
+async function plain(o: { body: () => number | Promise<number> }): Promise<number> {
+  return await o.body();
+}
+async function inline<T>(o: { body: () => T | Promise<T> }): Promise<T> {
+  return await o.body();
+}
+async function named<T>(o: Task<T>): Promise<T> {
+  return await o.body();
+}
+async function job<T>(o: Job<T>): Promise<T> {
+  return await o.body();
+}
+async function two<T>(o: { a: () => T | Promise<T>; b: () => T | Promise<T> }): Promise<T[]> {
+  return [await o.a(), await o.b()];
+}
+async function nested<T>(o: {
+  p?: Promise<string>;
+  inner: { body: () => T | Promise<T> };
+}): Promise<T> {
+  return await o.inner.body();
+}
+async function all<T>(tasks: Task<T>[]): Promise<T[]> {
+  const out: T[] = [];
+  for (const t of tasks) out.push(await t.body());
+  return out;
+}
+async function maybe<T>(t: Task<T> | null): Promise<T | null> {
+  return t ? await t.body() : null;
+}
+
+function show(name: string, e: unknown): void {
+  console.log(name, "caught", e instanceof Refused, (e as Error).message);
+}
+
+async function main(): Promise<void> {
+  for (const bad of [false, true]) {
+    const o: Job<number> = { body: async () => work("local", bad) };
+    try {
+      console.log("local", await o.body());
+    } catch (e) {
+      show("local", e);
+    }
+    try {
+      console.log("plain", await plain({ body: async () => work("plain", bad) }));
+    } catch (e) {
+      show("plain", e);
+    }
+    try {
+      const r = await inline({ body: async () => work("inline", bad) });
+      console.log("inline", r + 1);
+    } catch (e) {
+      show("inline", e);
+    }
+    try {
+      const r = await named({ name: "n", body: async () => work("named", bad) });
+      console.log("named", r + 1);
+    } catch (e) {
+      show("named", e);
+    }
+    try {
+      const r = await job({ body: async () => work("job", bad) });
+      console.log("job", r + 1);
+    } catch (e) {
+      show("job", e);
+    }
+    try {
+      const r = await two({ b: async () => work("two", bad), a: () => 7 });
+      console.log("two", r.join());
+    } catch (e) {
+      show("two", e);
+    }
+    try {
+      const r = await nested({ inner: { body: async () => work("nested", bad) } });
+      console.log("nested", r + 1);
+    } catch (e) {
+      show("nested", e);
+    }
+    try {
+      const r = await all([
+        { name: "a", body: () => 1 },
+        { name: "b", body: async () => work("all", bad) },
+      ]);
+      console.log("all", r.join());
+    } catch (e) {
+      show("all", e);
+    }
+    try {
+      const r = await maybe({ name: "m", body: async () => work("maybe", bad) });
+      console.log("maybe", r);
+    } catch (e) {
+      show("maybe", e);
+    }
+  }
+}
+main();

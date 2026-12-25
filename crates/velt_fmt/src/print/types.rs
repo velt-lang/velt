@@ -31,8 +31,8 @@ impl<'a> Printer<'a> {
                 cat![path.join("."), self.type_args(args)]
             }
             TypeExprKind::Array(elem) => cat![self.ty_operand(elem), "[]"],
-            TypeExprKind::Tuple(elems) => {
-                // Element labels (`[kind: string]`) and `readonly` are not in the AST.
+            TypeExprKind::Tuple { elems, readonly } => {
+                // Element labels (`[kind: string]`) are not in the AST.
                 let docs = elems
                     .iter()
                     .map(|e| {
@@ -44,7 +44,7 @@ impl<'a> Printer<'a> {
                     })
                     .collect();
                 let tuple = cat!["[", join(&text(", "), docs), "]"];
-                if is_readonly_op(slice(self.src, t.span)) {
+                if *readonly {
                     cat!["readonly ", tuple]
                 } else {
                     tuple
@@ -361,9 +361,8 @@ impl<'a> Printer<'a> {
             | TypeExprKind::GenericFunction { .. }
             | TypeExprKind::Construct { .. } => cat!["(", self.ty(t), ")"],
             // `(readonly T[])[]`
-            TypeExprKind::Named { .. } | TypeExprKind::Tuple(_)
-                if is_readonly_op(slice(self.src, t.span)) =>
-            {
+            TypeExprKind::Tuple { readonly: true, .. } => cat!["(", self.ty(t), ")"],
+            TypeExprKind::Named { .. } if is_readonly_op(slice(self.src, t.span)) => {
                 cat!["(", self.ty(t), ")"]
             }
             _ => self.ty(t),
@@ -437,6 +436,31 @@ impl<'a> Printer<'a> {
     }
 
     /// A function type's parameters, the last one a rest parameter (`...xs: T[]`) when `rest`.
+    /// Does `t`, printed as an arrow's result type, end in a function type whose `(` would start
+    /// a type in parentheses there (velt_syntax `result_types`): its first parameter is written
+    /// as a type with no name, and that type is not itself a name (`(string[]) => void`)?
+    pub(super) fn ends_in_unnamed_params(&self, t: &TypeExpr) -> bool {
+        match &t.kind {
+            TypeExprKind::Function { params, ret, .. } => {
+                let unnamed = params.first().is_some_and(|p| {
+                    let named = fn_type_param_name(self.src, p.span.lo).is_some()
+                        || optional_label(self.src, p.span.lo).is_some();
+                    let name = matches!(&p.kind, TypeExprKind::Named { path, args }
+                        if path.len() == 1 && args.is_empty());
+                    !named && !name
+                });
+                unnamed || self.ends_in_unnamed_params(ret)
+            }
+            // The `(` after `new` or type parameters always starts the parameters.
+            TypeExprKind::GenericFunction { ty, .. } | TypeExprKind::Construct { ty, .. } => {
+                matches!(&ty.kind, TypeExprKind::Function { ret, .. } if self.ends_in_unnamed_params(ret))
+            }
+            TypeExprKind::Conditional(c) => self.ends_in_unnamed_params(&c.else_),
+            TypeExprKind::Predicate { ty: Some(ty), .. } => self.ends_in_unnamed_params(ty),
+            _ => false,
+        }
+    }
+
     fn fn_type_params(&mut self, params: &[TypeExpr], rest: bool) -> Vec<Doc> {
         let n = params.len();
         params

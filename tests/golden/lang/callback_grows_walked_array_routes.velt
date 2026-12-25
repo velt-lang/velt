@@ -1,0 +1,221 @@
+// A callback changes the array it is called over through an arrow function that takes the array as
+// its param, reached in several ways (#5472). Each has an object type of its own, stored in the
+// array itself: one array of a type that another reference may change protects them all.
+
+// Two calls deep.
+type E1 = { s: string; n1: number };
+
+const add1 = (q: E1[]): void => {
+  for (let k = 0; k < 9; k++) {
+    q.push({ s: "later, long enough for the heap", n1: 0 });
+  }
+};
+const more1 = (q: E1[]): void => {
+  add1(q);
+};
+
+function run1(b: E1[]): string {
+  let t = "";
+  b.forEach((x) => {
+    more1(b);
+    t += x.s;
+  });
+  return t;
+}
+
+// A declaration that calls the arrow function.
+type E2 = { s: string; n2: number };
+
+const add2 = (q: E2[]): void => {
+  for (let k = 0; k < 9; k++) {
+    q.push({ s: "later, long enough for the heap", n2: 0 });
+  }
+};
+
+function step2(q: E2[]): void {
+  add2(q);
+}
+
+function run2(b: E2[]): string {
+  let t = "";
+  b.forEach((x) => {
+    step2(b);
+    t += x.s;
+  });
+  return t;
+}
+
+// A function value not known where it is called.
+type E3 = { s: string; n3: number };
+
+const add3 = (q: E3[]): void => {
+  for (let k = 0; k < 9; k++) {
+    q.push({ s: "later, long enough for the heap", n3: 0 });
+  }
+};
+const all3 = [add3];
+
+function run3(b: E3[]): string {
+  let t = "";
+  b.forEach((x) => {
+    all3[0](b);
+    t += x.s;
+  });
+  return t;
+}
+
+// A callback inside the callback.
+type E4 = { s: string; n4: number };
+
+const add4 = (q: E4[]): void => {
+  for (let k = 0; k < 9; k++) {
+    q.push({ s: "later, long enough for the heap", n4: 0 });
+  }
+};
+
+function run4(b: E4[]): string {
+  let t = "";
+  b.forEach((x) => {
+    [1].forEach((k) => {
+      add4(b);
+    });
+    t += x.s;
+  });
+  return t;
+}
+
+// A program's own method that takes a callback.
+type E5 = { s: string; n5: number };
+
+const add5 = (q: E5[]): void => {
+  for (let k = 0; k < 9; k++) {
+    q.push({ s: "later, long enough for the heap", n5: 0 });
+  }
+};
+
+function each5(q: E5[], g: (x: E5) => void): void {
+  const n = q.length;
+  for (let k = 0; k < n; k++) {
+    g(q[k]);
+  }
+}
+
+function run5(b: E5[]): string {
+  let t = "";
+  each5(b, (x) => {
+    add5(b);
+    t += x.s;
+  });
+  return t;
+}
+
+// The elements are removed.
+type E6 = { s: string; n6: number };
+
+const cut6 = (q: E6[]): void => {
+  while (q.length > 0) {
+    q.pop();
+  }
+};
+
+function run6(b: E6[]): string {
+  let t = "";
+  b.forEach((x) => {
+    cut6(b);
+    t += x.s;
+  });
+  return t;
+}
+
+// Object types, stored in the array.
+type E7 = { s: string; n: number };
+
+const add7 = (q: E7[]): void => {
+  for (let k = 0; k < 9; k++) {
+    q.push({ s: "later, long enough for the heap", n: k });
+  }
+};
+
+function run7(b: E7[]): string {
+  let t = "";
+  b.forEach((x) => {
+    add7(b);
+    t += x.s;
+  });
+  return t;
+}
+
+// The array is a field of the object the callback changes.
+class Holder {
+  items: string[] = ["first, long enough for the heap", "second, long enough for the heap"];
+  all(): string {
+    let t = "";
+    this.items.forEach((x) => {
+      grow(this);
+      t += x;
+    });
+    return t;
+  }
+}
+
+const grow = (h: Holder): void => {
+  for (let k = 0; k < 9; k++) {
+    h.items.push("later, long enough for the heap");
+  }
+};
+const reset = (h: Holder): void => {
+  h.items = ["new, long enough for the heap"];
+};
+
+function replaced(h: Holder): string {
+  return h.items
+    .map((x) => {
+      reset(h);
+      return x;
+    })
+    .join();
+}
+
+function main(): void {
+  const b1: E1[] = [
+    { s: "first, long enough for the heap", n1: 0 },
+    { s: "second, long enough for the heap", n1: 0 },
+  ];
+  console.log(1, run1(b1), b1.length);
+  const b2: E2[] = [
+    { s: "first, long enough for the heap", n2: 0 },
+    { s: "second, long enough for the heap", n2: 0 },
+  ];
+  console.log(2, run2(b2), b2.length);
+  const b3: E3[] = [
+    { s: "first, long enough for the heap", n3: 0 },
+    { s: "second, long enough for the heap", n3: 0 },
+  ];
+  console.log(3, run3(b3), b3.length);
+  const b4: E4[] = [
+    { s: "first, long enough for the heap", n4: 0 },
+    { s: "second, long enough for the heap", n4: 0 },
+  ];
+  console.log(4, run4(b4), b4.length);
+  const b5: E5[] = [
+    { s: "first, long enough for the heap", n5: 0 },
+    { s: "second, long enough for the heap", n5: 0 },
+  ];
+  console.log(5, run5(b5), b5.length);
+  const b6: E6[] = [
+    { s: "first, long enough for the heap", n6: 0 },
+    { s: "second, long enough for the heap", n6: 0 },
+  ];
+  console.log(6, run6(b6), b6.length);
+  const b7: E7[] = [
+    { s: "first, long enough for the heap", n: 1 },
+    { s: "second, long enough for the heap", n: 2 },
+  ];
+  console.log(7, run7(b7), b7.length);
+  const h = new Holder();
+  console.log("field", h.all(), h.items.length);
+  const g = new Holder();
+  console.log("replaced", replaced(g), g.items.length);
+}
+
+main();

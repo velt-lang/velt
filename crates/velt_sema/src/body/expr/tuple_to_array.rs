@@ -20,13 +20,18 @@
 //! A tuple inside the tuple may be one other code holds, so where an array is expected for it,
 //! only a read-only one will do, also in a fresh tuple.
 
+use rustc_hash::FxHashSet;
 use velt_common::{Diagnostic, Span};
 
 use crate::any::Dynamic;
 use crate::body::FnCx;
 use crate::ctx::Ctx;
 use crate::fresh_returns::fresh_callees;
-use crate::hir::{self, DefId, ExprKind as H, LitValue, TyId, TyKind};
+use crate::hir::{self, DefId, ExprKind as H, TyId, TyKind};
+
+/// Why a view is refused ([`FnCx::unread_elements`]) for an object whose optional member may be
+/// there as `undefined`, which the view's type doesn't hold.
+const UNDEFINED_MEMBER: &str = "with an optional member of an object inside it, which may be `undefined` where that is not expected";
 
 impl FnCx<'_, '_> {
     /// Is `from` a tuple type each of whose elements converts to the element type of the array
@@ -40,7 +45,7 @@ impl FnCx<'_, '_> {
         xs.into_iter().all(|x| self.tuple_element_fits(x, u))
     }
 
-    fn tuple_element_fits(&mut self, x: TyId, u: TyId) -> bool {
+    pub(super) fn tuple_element_fits(&mut self, x: TyId, u: TyId) -> bool {
         let dynamic = matches!(self.cx.dynamic(u), Some(Dynamic::Any | Dynamic::Unknown));
         let branded = self.cx.brand_base(x).is_some_and(|b| b == u);
         if dynamic || branded || self.converts_to(x, u) {
@@ -64,7 +69,8 @@ impl FnCx<'_, '_> {
         h: hir::Expr,
         wide: TyId,
     ) -> Result<hir::Expr, hir::Expr> {
-        if !self.tuple_fits_array(h.ty, wide) || self.cx.holds_lock(h.ty) {
+        let converts = self.tuple_fits_array(h.ty, wide);
+        if !(converts || self.tuple_viewed(h.ty, wide)) || self.cx.holds_lock(h.ty) {
             return Err(h);
         }
         // A value made up to ask whether one type converts to another (an object's field, an
@@ -76,10 +82,11 @@ impl FnCx<'_, '_> {
         // A tuple of a type parameter's values converts per instantiation: not a view.
         let generic = self.cx.has_type_params(h.ty) || self.cx.has_type_params(wide);
         let rebuild = match fresh_callees(&h) {
-            Some(callees) => generic || (callees.is_empty() && !self.detached),
+            Some(callees) => generic || callees.is_empty(),
             None => false,
         };
-        if rebuild {
+        // Elements that only a view reads (`viewed_elements.rs`) are not converted one by one.
+        if rebuild && converts {
             return self.widen_fresh(h, wide);
         }
         if generic {
@@ -88,13 +95,49 @@ impl FnCx<'_, '_> {
         if self.unread_elements(h.ty, wide).is_some() {
             return Err(h);
         }
+        self.viewed_tuple(h, wide)
+    }
+
+    /// Is `from` a tuple type each of whose elements reads as the element type of the array type
+    /// `to` through a view (`viewed_elements.rs`)?
+    fn tuple_viewed(&mut self, from: TyId, to: TyId) -> bool {
+        let (TyKind::Tuple(xs), &TyKind::Array(u)) =
+            (self.cx.ty.kind(from).clone(), self.cx.ty.kind(to))
+        else {
+            return false;
+        };
+        xs.into_iter().all(|x| self.element_viewed(x, u))
+    }
+
+    /// Does an array of `t`s have a view as a read-only array of `u`s for what is inside its
+    /// elements: a tuple as a read-only array (`readonly (readonly (string | number)[])[]`), or
+    /// what `viewed_elements.rs` has?
+    pub(super) fn elements_viewed(&mut self, t: TyId, u: TyId) -> bool {
+        !self.cx.holds_lock(t)
+            && !self.cx.has_type_params(t)
+            && !self.cx.has_type_params(u)
+            && self.element_viewed(t, u)
+            && self.unread_in(&[t], u).is_none()
+    }
+
+    /// A view of the tuple (or array) `h` as the array type `wide`. `Err(h)` in generic code,
+    /// or for a made-up value (above).
+    pub(super) fn viewed_tuple(
+        &mut self,
+        h: hir::Expr,
+        wide: TyId,
+    ) -> Result<hir::Expr, hir::Expr> {
+        let generic = self.cx.has_type_params(h.ty) || self.cx.has_type_params(wide);
+        if generic || matches!(h.kind, H::Lit(hir::Lit::Unit)) {
+            return Err(h);
+        }
         self.keep_viewed(&h);
         self.through_any(h, wide)
     }
 
     /// Why the tuple type `from` has no view as the array type `to`: an element, also of a
-    /// tuple inside it, whose value can't be read out of an `any` as its type yet (an enum, a
-    /// number or boolean literal), or can be read as two members of the union it becomes
+    /// tuple, array or object inside it, whose value can't be read out of an `any` as its type
+    /// yet (an enum), or can be read as two members of the union it becomes
     /// ([`Self::taken_twice`]). `None` when it has one.
     fn unread_elements(&mut self, from: TyId, to: TyId) -> Option<&'static str> {
         let (TyKind::Tuple(xs), &TyKind::Array(u)) =
@@ -102,45 +145,60 @@ impl FnCx<'_, '_> {
         else {
             return None;
         };
+        self.unread_in(&xs, u)
+    }
+
+    /// [`Self::unread_elements`] for a tuple of `xs` as an array of `u`s.
+    pub(super) fn unread_in(&mut self, xs: &[TyId], u: TyId) -> Option<&'static str> {
+        self.unread_parts(xs, u, &mut FxHashSet::default())
+    }
+
+    /// [`Self::unread_in`], `seen` the pairs of types looked inside already.
+    fn unread_parts(
+        &mut self,
+        xs: &[TyId],
+        u: TyId,
+        seen: &mut FxHashSet<(TyId, TyId)>,
+    ) -> Option<&'static str> {
         let members = self.members_or_self(u);
         let parts: Vec<TyId> = (xs.iter()).flat_map(|&x| self.members_or_self(x)).collect();
-        let number = |cx: &Ctx, t: TyId| {
-            let value = cx.lit_value(t);
-            matches!(value, Some(LitValue::Int(..) | LitValue::Float(..)))
-        };
-        // The `any` of a number literal has the literal's number type, which `number` alone
-        // takes, and a union with `number` in it does not.
-        if members.iter().any(|&m| number(self.cx, m))
-            || (members.len() > 1 && parts.iter().any(|&p| number(self.cx, p)))
-        {
-            return Some("with elements of a number literal type");
-        }
-        let boolean = |&m: &TyId| matches!(self.cx.lit_value(m), Some(LitValue::Bool(_)));
-        if members.iter().any(boolean) {
-            return Some("with elements of a boolean literal type");
-        }
         if self.cx.enum_in(u) || xs.iter().any(|&x| self.cx.enum_in(x)) {
             return Some("with elements of an enum type");
         }
-        if parts.iter().any(|&p| self.taken_twice(p, &members)) {
+        // Read back out of an `any`, whose values have no types by position.
+        if self.cx.holds_array_rest(u, 0) {
+            return Some("with elements that have a tuple type with an array rest");
+        }
+        if (parts.iter())
+            .any(|&p| self.taken_twice(p, &members) || self.record_or_object(p, &members))
+        {
             return Some("with elements that fit two members of the union");
         }
         // Read as its generic base class, whose test takes no subclass (`own_test_takes`).
         let untaken = parts.iter().any(|&p| {
-            self.cx.class_of(p).is_some() && !members.iter().any(|&m| self.own_test_takes(p, m))
+            self.cx.class_of(p).is_some()
+                && !(members.iter())
+                    .any(|&m| self.own_test_takes(p, m) || self.viewed_inside(p, m).is_some())
         });
         if untaken {
             return Some("with elements of a subclass of a generic class");
         }
-        let core = self.cx.ty.core(u).unwrap_or(u);
-        // Inside a union (`readonly (readonly Level[] | string)[]`) too, where the tuple is not
-        // a member itself.
-        let arrays = self.readonly_members(core);
-        let members = self.cx.union_members(core).unwrap_or_default();
-        xs.into_iter()
-            .filter(|x| !members.contains(x))
-            .flat_map(|x| arrays.iter().map(move |&a| (x, a)))
-            .find_map(|(x, a)| self.unread_elements(x, a))
+        // Inside an array, a tuple or an object that is viewed as another type itself.
+        for p in parts.into_iter().filter(|p| !members.contains(p)) {
+            for &m in &members {
+                if !seen.insert((p, m)) || self.cx.erased_alike(p, m) {
+                    continue;
+                }
+                let why = self.viewed_inside(p, m).and_then(|i| match i.undefined {
+                    true => Some(UNDEFINED_MEMBER),
+                    false => self.unread_parts(&i.parts, i.read_as, seen),
+                });
+                if why.is_some() {
+                    return why;
+                }
+            }
+        }
+        None
     }
 
     /// May the read of an element of type `x` take it as two of the union's `members`? A view
@@ -160,7 +218,7 @@ impl FnCx<'_, '_> {
 
     /// May a value of type `x` be one of the type `m` itself: an instance of the class or of a
     /// subclass (`x` may be its base class, or an interface one of them implements), or the
-    /// string of a string literal type? A generic class (`Box<number>`) takes only its own type,
+    /// value of a literal type? A generic class (`Box<number>`) takes only its own type,
     /// not a subclass.
     fn own_test_takes(&mut self, x: TyId, m: TyId) -> bool {
         if m == x {
@@ -168,14 +226,14 @@ impl FnCx<'_, '_> {
         }
         let iface = match *self.cx.ty.kind(x) {
             TyKind::Dyn(iface, _) => Some(iface),
-            TyKind::Adt(..) | TyKind::Literal(LitValue::Str(_)) => None,
+            TyKind::Adt(..) | TyKind::Literal(_) => None,
             _ => return false,
         };
         let class = self.cx.class_of(m);
         if iface.is_none() && class.as_ref().is_some_and(|(_, args)| !args.is_empty()) {
             return false;
         }
-        if self.converts_to(x, m) || self.converts_to(m, x) {
+        if self.converts_to(x, m) || self.converts_to(m, x) || self.cx.never_call_view(x, m) {
             return true;
         }
         match (iface, class) {
@@ -203,36 +261,20 @@ impl FnCx<'_, '_> {
                 None => array,
             },
             TyKind::Dyn(..) => iface.is_some(),
-            _ => !array && self.cx.is_object_ty(x) && self.record_args(m).is_some(),
+            // A function with properties is a function in the `any`, which no record takes.
+            _ => {
+                !array
+                    && self.cx.is_object_ty(x)
+                    && !self.cx.is_callable_object(x)
+                    && self.record_args(m).is_some()
+            }
         }
     }
 
     /// The members of the union `t` (or of its payload), or the type itself.
-    fn members_or_self(&mut self, t: TyId) -> Vec<TyId> {
+    pub(super) fn members_or_self(&mut self, t: TyId) -> Vec<TyId> {
         let core = self.cx.ty.core(t).unwrap_or(t);
         self.cx.union_members(core).unwrap_or_else(|| vec![core])
-    }
-
-    /// The read-only array types among `t`'s members (`t` itself when it is no union).
-    fn readonly_members(&mut self, t: TyId) -> Vec<TyId> {
-        let mut members = self.cx.union_members(t).unwrap_or_else(|| vec![t]);
-        members.retain(|&m| self.cx.ty.is_readonly_array(m));
-        members
-    }
-
-    /// [`Self::tuple_fits_array`], or it would if a tuple inside `from` converted to a read-only
-    /// array that is a member of a union, as TypeScript has it: what the report calls a limit.
-    fn tuple_fits_in_union(&mut self, from: TyId, to: TyId) -> bool {
-        let (TyKind::Tuple(xs), &TyKind::Array(u)) =
-            (self.cx.ty.kind(from).clone(), self.cx.ty.kind(to))
-        else {
-            return false;
-        };
-        let core = self.cx.ty.core(u).unwrap_or(u);
-        let arrays = self.readonly_members(core);
-        xs.into_iter().all(|x| {
-            self.tuple_element_fits(x, u) || arrays.iter().any(|&a| self.tuple_fits_in_union(x, a))
-        })
     }
 
     /// A view is of the one tuple Node evaluates: the module constants in `h` are kept in the
@@ -278,7 +320,7 @@ impl FnCx<'_, '_> {
             return true;
         }
         let in_union = !self.tuple_fits_array(found.ty, arr);
-        if in_union && !self.tuple_fits_in_union(found.ty, arr) {
+        if in_union && !self.tuple_viewed(found.ty, arr) {
             return false;
         }
         let TyKind::Array(elem) = *self.cx.ty.kind(arr) else {
@@ -290,7 +332,6 @@ impl FnCx<'_, '_> {
             true => "in generic code",
             false => match self.unread_elements(found.ty, arr) {
                 Some(why) => why,
-                None if in_union => "with a tuple inside it where a union is expected",
                 None if to_readonly => return false,
                 None => "",
             },
@@ -304,6 +345,10 @@ impl FnCx<'_, '_> {
         );
         let core = self.cx.ty.core(elem).unwrap_or(elem);
         let copy = match self.place_text(found) {
+            _ if why == UNDEFINED_MEMBER => {
+                "write the object in a literal that leaves the member out where it is `undefined`"
+                    .into()
+            }
             _ if in_union
                 || (!why.is_empty() && matches!(self.cx.ty.kind(core), TyKind::Array(_))) =>
             {
@@ -344,29 +389,8 @@ impl FnCx<'_, '_> {
             self.cx.match_ty(pat, actual, slots);
             return;
         };
-        let union = self.elements_union(&xs);
+        let union = self.cx.elements_union(&xs, Span::DUMMY);
         self.cx.match_ty(elem, union, slots);
-    }
-
-    /// The union of a tuple's element types `xs`: the element type of the array it is.
-    fn elements_union(&mut self, xs: &[TyId]) -> TyId {
-        let xs = self.cx.one_error_set(xs);
-        let mut types: Vec<TyId> = vec![];
-        for &x in &xs {
-            // A literal type next to its base is that base (`["a", string]`).
-            let base = match self.number_literal_type(x) {
-                true => self.cx.ty.f64,
-                false => self.cx.widened(x),
-            };
-            if !types.contains(&x) && (base == x || !xs.contains(&base)) {
-                types.push(x);
-            }
-        }
-        match types[..] {
-            [] => self.cx.ty.never,
-            [one] => one,
-            _ => self.cx.union_of(&types, false, Span::DUMMY),
-        }
     }
 
     /// The one type of the promises `xs` (`promise_array`), `None` for other elements.
@@ -395,7 +419,7 @@ impl FnCx<'_, '_> {
         });
         let elem = match wanted.or_else(|| self.promises_union(&xs)) {
             Some(u) => u,
-            None => self.elements_union(&xs),
+            None => self.cx.elements_union(&xs, Span::DUMMY),
         };
         let arr = self.cx.ty.array(elem);
         let h = self.share_if_place(h);
@@ -416,37 +440,6 @@ impl crate::visit_ref::Visit for Constants {
 }
 
 impl Ctx<'_> {
-    /// `xs` with the types in them, members of unions too, that are one type but for the
-    /// error-set variables of the function types inside made one, whose set has the errors of
-    /// all: two members of a union written `() => void` would become one type when the sets are
-    /// solved, after values were made as one or the other.
-    pub(crate) fn one_error_set(&mut self, xs: &[TyId]) -> Vec<TyId> {
-        if !xs.iter().any(|&x| self.mentions_err_var(x)) {
-            return xs.to_vec();
-        }
-        let mut kept: Vec<TyId> = vec![];
-        xs.iter()
-            .map(|&x| {
-                let nothing = self.ty.nothing_of(x);
-                let core = self.ty.core(x).unwrap_or(x);
-                let members = self.union_members(core).unwrap_or_else(|| vec![core]);
-                let one: Vec<TyId> = (members.iter())
-                    .map(|&m| match kept.iter().find(|&&k| self.same_ty(m, k)) {
-                        Some(&k) => k,
-                        None => {
-                            kept.push(m);
-                            m
-                        }
-                    })
-                    .collect();
-                match one == members {
-                    true => x,
-                    false => self.union_with(&one, nothing, Span::DUMMY),
-                }
-            })
-            .collect()
-    }
-
     /// Does a freshness check recorded after the first `from` rebuild a tuple as an array?
     pub(crate) fn rebuilds_tuple(&self, from: usize) -> bool {
         (self.fresh_checks.iter().skip(from)).any(|c| {

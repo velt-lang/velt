@@ -1,0 +1,11 @@
+generator_override_errors.velt:15:13: error: the generator of `Other.all` throws `TypeError`, but that of `Written.all`, which it overrides, throws `RangeError`
+generator_override_errors.velt:18:13: error: the generator of `Other.some` throws `RangeError`, but that of `Written.some`, which it overrides, throws `RangeError | TypeError`
+generator_override_errors.velt:23:13: error: the generator of `More.all` throws `TypeError`, but that of `Written.all`, which it overrides, throws `RangeError`
+generator_override_errors.velt:36:13: error: the generator of `Over.each` throws `Error`, but that of `Base.each`, which it overrides, throws nothing
+generator_override_errors.velt:47:13: error: the generator of `Two.both` throws `TypeError`, but that of `Pair.both`, which it overrides, throws `RangeError`
+generator_override_errors.velt:66:13: error: the generator of `Loud.all` throws `Error`, but that of `Quiet.all`, which it overrides, throws nothing
+generator_override_errors.velt:83:13: error: the generator of `Noisy.each` throws `Error`, but that of `Still.each`, which it overrides, throws nothing
+generator_override_errors.velt:105:13: error: the generator of `With.one` throws `Bad<S>`, but that of `Plain.one`, which it overrides, throws nothing
+generator_override_errors.velt:124:13: error: the generator of `Third.all` throws `Error`, but that of `Second.all`, which it overrides, throws nothing
+generator_override_errors.velt:149:13: error: the generator of `Three.all` throws `TypeError`, but that of `Middle.all`, which it overrides, throws `RangeError`
+generator_override_errors.velt:152:13: error: the generator of `Three.each` throws `Error`, but that of `Middle.each`, which it overrides, throws nothing

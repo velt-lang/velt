@@ -8,6 +8,7 @@
 // drop glue treats as "owns nothing", so dropping a failed result is safe. Operations without a
 // value return `IoStatus` (velt/native/status).
 
+import { IoError } from "velt/io/error";
 import { ioError } from "velt/native/error";
 
 // For the std modules that still import them from here: `IoStatus` and `checkIo` are defined in
@@ -21,7 +22,7 @@ export struct IoResult<T> {
 }
 
 /** The value of a successful result; throws `IoError` otherwise. */
-export function unwrapIo<T>(r: IoResult<T>): T {
+export function unwrapIo<T>(r: IoResult<T>): T throws IoError {
   if (r.code != 0) {
     throw ioError(r.code, r.message);
   }

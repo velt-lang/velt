@@ -1,0 +1,29 @@
+// check: no leaks
+// Tuples with an array rest in module constants, fields, optional parameters and maps (#4885).
+// The output is Node's.
+const g: readonly [string, ...number[]] = ["glob", 1, 2];
+const deep: { a: { t: readonly [string, ...number[]] }[] } = { a: [{ t: ["d", 4] }] };
+function readG(): string { return g[0] + g[1]! + g.length; }
+console.log(readG(), deep.a[0].t[0], deep.a[0].t[1]! + 1);
+class S { static t: readonly [string, ...number[]] = ["st", 8]; t: readonly [string, ...number[]]; constructor() { this.t = ["inst"]; } set(n: number): void { this.t = [this.t[0], ...this.t.slice(1).map(Number), n]; } }
+const s = new S(); s.set(3); s.set(4);
+console.log(S.t[0], s.t, s.t[0].length);
+const m: [string, number][] = [["a", 1], ["b", 2]];
+const rows: (readonly [string, ...number[]])[] = m.map((p): readonly [string, ...number[]] => p);
+m[0][1] = 50;
+console.log(rows[0], rows.length);
+function lastOf(r: readonly [string, ...number[]], i: number): string | number { return r[i]!; }
+console.log(lastOf(g, 0), lastOf(g, 2));
+try { const bad: readonly [string, ...number[]] = ["x", 1]; console.log(bad[1]! / 2); } catch { console.log("no"); }
+function opt(r?: readonly [string, ...number[]]): string { return r === undefined ? "none" : r[0]; }
+console.log(opt(), opt(g), opt(["lit", 1]));
+function dflt(r: readonly [string, ...number[]] = ["dd", 1]): number { return r.length; }
+console.log(dflt(), dflt(g));
+let total = 0;
+for (let i = 0; i < 1000; i++) { const r: readonly [string, ...number[]] = ["n" + i, i, i + 1]; const [n, ...v] = r; total += n.length + v[0]! + r[2]!; }
+console.log(total);
+const cmp = g[0] === "glob" && g[1] === 1;
+console.log(cmp, g[0] < "h", -g[1]!, g[1]! ** 3);
+export {};
+const byKey = new Map<string, readonly [string, ...number[]]>([["k", g]]);
+console.log(byKey.get("k")![0], byKey.get("k")![1], byKey.get("z")?.[0]);

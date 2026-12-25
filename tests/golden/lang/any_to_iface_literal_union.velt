@@ -1,0 +1,87 @@
+// A union of interfaces with methods, told apart by a literal member, of an object held as an
+// `any` whose member changes after the conversion (#5840): each read sees the object's own.
+interface Base<T> {
+  match<R>(arms: { pending: () => R; ready: (v: T) => R }): R | undefined;
+  refresh(): Promise<void>;
+}
+interface Pending<T> extends Base<T> {
+  readonly state: "pending";
+  readonly value: null;
+}
+interface Ready<T> extends Base<T> {
+  readonly state: "ready";
+  readonly value: T;
+}
+type State<T> = Pending<T> | Ready<T>;
+
+function provide(this: any, load: () => Promise<unknown>) {
+  const s = { state: "pending" as "pending" | "ready", data: null as unknown };
+  const loaded = load().then((v) => {
+    s.state = "ready";
+    s.data = v;
+  });
+  return {
+    get state() {
+      return s.state;
+    },
+    get value() {
+      return s.data;
+    },
+    match(arms: { pending: () => any; ready: (v: any) => any }) {
+      return s.state === "ready" ? arms.ready(s.data) : arms.pending();
+    },
+    refresh: () => loaded,
+  };
+}
+function use<T>(load: () => Promise<T>): State<T> {
+  const instance: any = { provide };
+  return instance.provide(load) as State<T>;
+}
+
+interface Named {
+  go(): string;
+}
+interface Off extends Named {
+  readonly state: "off";
+  readonly value: null;
+}
+interface On extends Named {
+  readonly state: "on";
+  readonly value: string;
+}
+type Switch = Off | On;
+
+async function main() {
+  const u = use(async () => "hi");
+  const say = () => u.match({ pending: () => "...", ready: (v) => v + "!" });
+  console.log(u.state, u.value, say());
+  await u.refresh();
+  console.log(u.state, u.value, say());
+
+  const s = { state: "off" as "off" | "on", data: null as string | null };
+  const held: any = {
+    get state() {
+      return s.state;
+    },
+    get value() {
+      return s.data;
+    },
+    go: () => s.state,
+  };
+  const w = held as Switch;
+  console.log(w.state, w.value, w.go());
+  s.state = "on";
+  s.data = "light";
+  console.log(w.state, w.value, w.go());
+  if (w.state === "on") {
+    console.log(w.value.length);
+  }
+  switch (w.state) {
+    case "off":
+      console.log("it is off");
+      break;
+    case "on":
+      console.log("it is on:", w.value);
+  }
+}
+main();

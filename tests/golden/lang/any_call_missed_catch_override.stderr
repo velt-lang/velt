@@ -1,0 +1,3 @@
+any_call_missed_catch_override.velt:39:1: warning: this `catch` misses what a function called through `any` throws
+`C.go` may throw only `Failure`
+such an error ends the program as uncaught here

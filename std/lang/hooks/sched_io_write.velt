@@ -172,6 +172,15 @@ export function flush(s: usize): void {
   }
 }
 
+/**
+ * `flush` without waiting for the socket's writable event, which comes only once a good part of
+ * the kernel's buffer is free.
+ */
+export function flushNow(s: usize): void {
+  m.st32(s + io.S_READY, m.ld32(s + io.S_READY) | io.WRITE);
+  flush(s);
+}
+
 /** Source `s` has nothing more to send: a big buffer given back, a pending shutdown or close. */
 @inline("always")
 function settled(s: usize): void {

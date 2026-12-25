@@ -92,3 +92,13 @@ export function codeOf(e: i32): i32 {
       return 99;
   }
 }
+
+/**
+ * The socket option that tells what a peer acknowledged (std/net/fd_acked.velt): `TCP_INFO` of
+ * `IPPROTO_TCP`, whose `tcpi_bytes_acked`, a `u64`, is 120 bytes in.
+ */
+export const ACKED_LEVEL: i32 = 6;
+export const ACKED_NAME: i32 = 11;
+export const ACKED_AT: usize = 120;
+/** Whether that is what is still to be acknowledged instead. */
+export const ACKED_LEFT: bool = false;

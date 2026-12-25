@@ -1,0 +1,60 @@
+// check: no leaks
+// A tuple with no view as a tuple type with an array rest (errors/array_rest_tuple_errors.velt),
+// its elements written in a literal as the error says (#4885): classes and interfaces where one
+// part of the type takes another's values too, also a record or an array next to an interface, a
+// subclass of a generic class, boolean and number literals. The output is Node's.
+type Json = string | number | boolean | null | readonly Json[] | { readonly [key: string]: Json };
+class Animal {
+  name = "animal";
+}
+
+interface Loud {
+  cry(): string;
+}
+
+class Dog extends Animal {
+  age = 1;
+}
+
+class Cat extends Animal implements Loud {
+  cry(): string {
+    return "mew";
+  }
+}
+
+const down: [Dog, Animal] = [new Dog(), new Animal()];
+const down1: readonly [Dog, ...Animal[]] = [down[0], down[1]];
+console.log(down1[0].age, down1[1].name, down1[0] === down[0]);
+const up: [Animal, Dog] = [new Animal(), new Dog()];
+const up1: readonly [Animal, ...Dog[]] = [up[0], up[1]];
+const [first, ...dogs] = up1;
+console.log(first.name, dogs[0].age, up1[1].age);
+const loud: [Loud, Cat] = [new Cat(), new Cat()];
+const loud1: readonly [Loud, ...Cat[]] = [loud[0], loud[1]];
+console.log(loud1[0].cry(), loud1[1].name);
+const yes: [true, false] = [true, false];
+const yes1: readonly [true, ...false[]] = [yes[0], yes[1]];
+console.log(yes1[0], yes1[1], yes1.length);
+const two: [number, 2 | string] = [1, 2];
+const two1: readonly [number, ...(number | string)[]] = [two[0], two[1]];
+console.log(two1[0], two1[1], typeof two1[1]);
+const json: [Loud, Json] = [new Cat(), { k: ["j"] }];
+const json1: readonly [Loud, ...Json[]] = [json[0], json[1]];
+console.log(json1[0].cry(), json1[0] === json[0], JSON.stringify(json1[1]));
+const jsons: [Json, Loud] = ["j", new Cat()];
+const jsons1: readonly [Json, ...Loud[]] = [jsons[0], jsons[1]];
+const [head, ...louds] = jsons1;
+console.log(head, louds[0].cry(), jsons1[1].cry());
+const lists: [Iterable<number>, string[]] = [[7, 8], ["s"]];
+const lists1: readonly [Iterable<number>, ...string[][]] = [lists[0], lists[1]];
+console.log([...lists1[0]].join(), lists1[1][0]);
+class Box<T> {
+  constructor(public value: T) {}
+}
+class Crate extends Box<number> {}
+const crates: [Crate, string] = [new Crate(1), "s"];
+const crates1: readonly [Box<number>, ...string[]] = [crates[0], crates[1]];
+console.log(crates1[0].value, crates1[0] === crates[0], crates1[1]);
+for (const a of down1) {
+  console.log(a.name);
+}

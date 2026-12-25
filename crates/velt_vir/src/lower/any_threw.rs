@@ -26,7 +26,7 @@ impl FnLower<'_, '_> {
     /// In a slot: the error type of a function it calls that throws `throws`, when the slot
     /// carries that error back (module docs).
     pub(super) fn slot_catches(&self, throws: Option<TyId>) -> Option<TyId> {
-        throws.filter(|_| self.cx.hir.any_calls_throw)
+        throws.filter(|_| self.cx.hir.any_calls_throw())
     }
 
     /// In a slot writing its result to the `any` at `out`: `call` (a call that throws `throws`)
@@ -89,7 +89,7 @@ impl FnLower<'_, '_> {
     /// sema counted it (`routed`: a call through `any`, in a body that routes them), or reported as
     /// uncaught. Continues in the block for another status.
     pub(super) fn any_threw_check(&mut self, st: &Operand, out: &Place, routed: bool) {
-        if !self.cx.hir.any_calls_throw || self.dead() {
+        if !self.cx.hir.any_calls_throw() || self.dead() {
             return;
         }
         let threw = self.rvalue_temp(
@@ -137,9 +137,10 @@ impl FnLower<'_, '_> {
             self.any_threw_check(&st, out, routed);
         }
         if let Some((text, thrown)) = not_fn {
+            self.uses_this_check(&st, Some(text), thrown);
             let nf = self.rvalue_temp(
                 Ty::Bool,
-                Rvalue::Binary(BinOp::Eq, st, super::cint(ST_NOT_FN, Ty::U8)),
+                Rvalue::Binary(BinOp::Eq, st.clone(), super::cint(ST_NOT_FN, Ty::U8)),
             );
             let (yes, no) = (self.new_block(), self.new_block());
             self.branch(nf, yes, no);
@@ -154,6 +155,9 @@ impl FnLower<'_, '_> {
             self.switch_to(no);
         }
         let (before, key, after) = unsupported;
+        if let Some(k) = key {
+            self.fn_changed_check(&st, k);
+        }
         match key {
             Some(k) => self.panic_with_key(before, k, after),
             None => self.panic_msg(&format!("{before}{after}")),

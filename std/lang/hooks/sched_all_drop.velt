@@ -1,9 +1,10 @@
 // velt/lang/hooks (internal): the drop of `Promise.all`'s join (sched_all.velt). Its unfinished
 // children are given up, the results it holds in the caller's buffer and hasn't handed on are
-// dropped, then its reference goes (#4229).
+// dropped, then its reference goes (#4229). A rejection gives them up the same way.
 
-import { stateDrop } from "velt/lang/intrinsics";
+import { futDrop, noInline, stateDrop } from "velt/lang/intrinsics";
 import * as al from "./sched_all";
+import * as jd from "./sched_join_dead";
 import * as m from "./sched_mem";
 
 /**
@@ -13,7 +14,7 @@ import * as m from "./sched_mem";
 export function joinDrop(j: usize): void {
   const state = m.ld(j + al.J_STATE);
   if (state === al.RUNNING) {
-    al.giveUpAll(j);
+    giveUpAll(j);
   }
   if (state === al.RUNNING || state === al.COMPLETE) {
     dropHeld(j, state === al.COMPLETE);
@@ -49,6 +50,53 @@ function dropHeld(j: usize, complete: bool): void {
     // SAFETY: a rejection moved to slot 0 (`rejectWith`), not handed on.
     unsafe {
       stateDrop(rdrop, results);
+    }
+  }
+}
+
+/**
+ * Child `i` of join `j` rejected (its result in slot `i`): the result moves to slot 0, the other
+ * unfinished children are given up in array order, the other finished results are dropped.
+ */
+@noInline
+export function rejectWith(j: usize, i: usize): void {
+  const size = m.ld(j + al.J_SIZE);
+  const results = m.ld(j + al.J_RESULTS);
+  const rdrop = m.ld(j + al.J_RDROP);
+  const n = m.ld(j + al.J_N);
+  // As the runtime's join: the unfinished children are given up first, then the other finished
+  // results are dropped.
+  giveUpAll(j);
+  for (let k: usize = 0; k < n; k++) {
+    const c = al.kid(j, k);
+    if (m.ld(c + al.C_DONE) !== 0) {
+      m.st(c + al.C_DONE, 0);
+      if (rdrop !== 0) {
+        // SAFETY: slot `k` holds child `k`'s result, which nobody else owns.
+        unsafe {
+          stateDrop(rdrop, results + k * size);
+        }
+      }
+    }
+  }
+  if (i !== 0) {
+    m.copy(results, results + i * size, size);
+  }
+  m.st(j + al.J_STATE, al.COMPLETE);
+}
+
+/** The unfinished children of join `j`, given up (dropped) in array order. */
+function giveUpAll(j: usize): void {
+  const n = m.ld(j + al.J_N);
+  for (let k: usize = 0; k < n; k++) {
+    const c = al.kid(j, k);
+    const f = m.ld(c + al.C_FUT);
+    if (f !== 0) {
+      jd.leave(c);
+      // SAFETY: the join owns `f`; a started promise runs on without its handle.
+      unsafe {
+        futDrop(f);
+      }
     }
   }
 }

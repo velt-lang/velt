@@ -1,0 +1,8 @@
+200 GET 200 GET 405
+<GET> 405
+{ w: 'get' } [ 'get' ] get g
+{ w: 'POST' } [ 'POST' ] POST P
+{ w: 'get' } [ 'get' ] get g
+10
+Map(2) { 'get' => 2, 'POST' => 1 }
+GET POST! -

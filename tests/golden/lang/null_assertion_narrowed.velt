@@ -1,0 +1,176 @@
+// A `null!` stored as a `T | null` that is narrowed to `T` and then moved: into a call, a result, an array, a
+// closure, a field, an async result, a generator. It was freed too early (#5855).
+interface A {
+  n: number;
+  s: string;
+  go(): number;
+}
+
+class C implements A {
+  n: number = 2;
+  s: string = "a" + 1;
+  go(): number {
+    return 1;
+  }
+}
+
+class C2 extends C {
+  override go(): number {
+    return 9;
+  }
+}
+
+class D {
+  m: string = "d" + 1;
+}
+
+const z: C = null!;
+
+function t1(v: C): void {
+  const y: A | null = v;
+  console.log(f(y));
+}
+
+t1(z);
+t1(new C());
+
+function t2(v: C): void {
+  const y: A | null = v;
+  console.log(g(y));
+}
+
+t2(z);
+t2(new C());
+
+function t3(v: C): A {
+  const y: A | null = v;
+  return y;
+}
+
+console.log(t3(z) === null, t3(new C()).s);
+
+function t5(v: C): A[] {
+  const y: A | null = v;
+  return [y, y];
+}
+
+console.log(t5(z)[1] === null, t5(new C())[1].s);
+
+function t6(v: C): () => A {
+  const y: A | null = v;
+  return () => y;
+}
+
+console.log(t6(z)() === null, t6(new C())().s);
+
+class H {
+  c: A;
+  constructor(v: C) {
+    const y: A | null = v;
+    this.c = y;
+  }
+}
+
+console.log(new H(z).c === null, new H(new C()).c.s);
+
+function t7(v: C): void {
+  const y: C | D | null = v;
+  console.log(un(y), u(y));
+}
+
+t7(z);
+t7(new C());
+
+function t8(v: C): (C | D)[] {
+  const y: C | D | null = v;
+  return [y, y];
+}
+
+console.log(t8(z)[0] === null, u(t8(new C())[1]));
+
+async function as(v: C): Promise<A | null> {
+  await null;
+  const y: A | null = v;
+  return y;
+}
+
+async function main(): Promise<void> {
+  console.log(await as(z), (await as(new C()))?.s);
+}
+
+main();
+
+function f(a: A | null): string {
+  return a === null ? "null" : a.s;
+}
+
+function g(a: A): string {
+  return a === null ? "null" : a.s;
+}
+
+function u(a: C | D): string {
+  return a === null ? "null" : a instanceof C ? a.s : a.m;
+}
+
+function un(a: C | D | null): string {
+  return a === null ? "null" : a instanceof C ? a.s : a.m;
+}
+
+function c1(v: C): C[] {
+  const y: C | null = v;
+  return [y];
+}
+
+console.log(c1(z)[0] === null, c1(new C())[0].s);
+
+async function c2(v: C): Promise<C | null> {
+  await null;
+  const y: C | null = v;
+  return y;
+}
+
+console.log(await c2(z), (await c2(new C()))?.s);
+
+async function a1(v: C): Promise<string> {
+  const y: A | null = v;
+  await null;
+  if (y === null) {
+    return "null";
+  }
+  await null;
+  return y.s;
+}
+
+async function a2(v: C): Promise<A | null> {
+  const y: A | null = v;
+  await Promise.resolve(1);
+  return y;
+}
+
+function* gen(v: C): Generator<A | null> {
+  const y: A | null = v;
+  yield y;
+  yield y;
+}
+
+async function more(): Promise<void> {
+  console.log(
+    await a1(z),
+    await a1(new C()),
+    await a2(z),
+    (await a2(new C()))?.s,
+    [...gen(z)],
+    [...gen(new C())].map((x) => x?.s),
+  );
+  const ps = await Promise.all([a2(z), a2(new C())]);
+  console.log(ps.map((x) => x === null));
+  setTimeout(
+    () => {
+      const y: A | null = z;
+      console.log(y === null);
+    },
+    0,
+  );
+}
+
+more();

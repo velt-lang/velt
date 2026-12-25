@@ -1,0 +1,26 @@
+// The name `typeOf` gives a type without one of its own is the whole text, also when a union in it
+// is written with `|` (#5617); a class with hooks keeps them.
+import { typeOf } from "velt/reflect";
+
+class Named {
+  toString(): string {
+    return "named";
+  }
+}
+
+function show(v: any): void {
+  const t = typeOf(v);
+  console.log(t.kind, t.name, t.hooks);
+}
+
+function main() {
+  show([1, "x"] as (string | number)[]);
+  show([null, 1] as (number | null)[]);
+  show([[1], ["x"]] as (string | number)[][]);
+  show(["a|b", "c"] as ("a|b" | "c")[]);
+  show([1, "x"] as [number | string, string]);
+  show([1, 2]);
+  show((x: number | string): string | null => null);
+  show(new Named());
+  show([new Named(), null] as (Named | null)[]);
+}

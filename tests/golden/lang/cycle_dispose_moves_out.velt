@@ -1,0 +1,35 @@
+// A dispose that moves an object of the garbage out of it leaves every count as it was: only the
+// references counted again after the disposes show that the program still reaches it, which stops
+// the program instead of freeing the object (cycles.md "The collector").
+let keep: N | null = null;
+
+class N {
+  other: N | null = null;
+  tag: string;
+
+  constructor(t: string) {
+    this.tag = t + "!";
+  }
+
+  [Symbol.dispose](): void {
+    if (keep === null) {
+      keep = this.other;
+      this.other = null;
+    }
+  }
+}
+
+function make(i: number): void {
+  const a = new N("a" + i);
+  const b = new N("b" + i);
+  a.other = b;
+  b.other = a;
+}
+
+console.log("start");
+for (let i = 0; i < 6000; i++) {
+  make(i);
+}
+if (keep !== null) {
+  console.log("not reached", keep.tag);
+}

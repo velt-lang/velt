@@ -1,0 +1,17 @@
+variable: the first text, on the heap1the second text, on the heap2 11
+function: the first text, on the heap1the second text, on the heap2 11
+constant: the first text, on the heap1the second text, on the heap2 11
+result: the first text, on the heap1the second text, on the heap2 11
+map: the first text, on the heap1the second text, on the heap2 11
+list: the first text, on the heap1the second text, on the heap2 11
+nested: the first text, on the heap1the second text, on the heap2 11
+called: the first text, on the heap1the second text, on the heap2 11
+own: the first text, on the heap1the second text, on the heap2 11
+mapped: the first text, on the heap1,the second text, on the heap2 11
+some: the first text, on the heapthe second text, on the heap 11
+every: the first text, on the heapthe second text, on the heap 11
+reduce: the first text, on the heapthe second text, on the heap 11
+findIndex: 1 11
+flatMap: the first text, on the heap,the second text, on the heap2 11
+filter: the second text, on the heap 11
+two: the first text, on the heap1the second text, on the heap2 11

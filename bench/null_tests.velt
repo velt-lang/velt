@@ -1,0 +1,49 @@
+// Tests of nullable and literal-typed fields of objects several owners hold (so they are counted):
+// `n.next != null`, `switch (n.kind)`. Each reads the field and keeps nothing, so none should
+// change a count (velt_vir match_shares).
+class Node {
+  id: number;
+  label: string | null;
+  next: Node | null = null;
+  constructor(id: number, label: string | null) {
+    this.id = id;
+    this.label = label;
+  }
+}
+function inner(n: Node): boolean {
+  return n.next != null;
+}
+function weight(n: Node): number {
+  switch (n.label) {
+    case null:
+      return 1;
+    case "even":
+      return 2;
+    default:
+      return 3;
+  }
+}
+function main() {
+  const all: Node[] = [];
+  const byId = new Map<number, Node>();
+  for (let i = 0; i < 1000; i++) {
+    const n = new Node(i, i % 3 === 0 ? null : i % 2 === 0 ? "even" : "a label on the heap, number " + i);
+    if (i > 0 && i % 10 !== 0) {
+      all[i - 1].next = n;
+    }
+    all.push(n);
+    byId.set(i, n);
+  }
+  let links = 0;
+  let total = 0;
+  for (let round = 0; round < 200; round++) {
+    for (const n of all) {
+      if (inner(n)) {
+        links++;
+      }
+      total += weight(n);
+    }
+  }
+  console.log(links, total, byId.size);
+}
+main();

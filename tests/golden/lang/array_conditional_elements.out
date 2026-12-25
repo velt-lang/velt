@@ -1,0 +1,16 @@
+x y
+[ 'x', false ] x-false [ 'a', 'b' ] [ false, 'b', null ]
+[ 'x', 'y' ] x, [ 'x', undefined ]
+[ 'x', 's' ] [ 'x', 'none' ] [ 'x', 5 ] [ 1, 'q' ]
+[ 'x', null ] [ 'x', 'p' ] [ 'x', [ 'in' ] ]
+[ 'x', { k: 1 } ] [ { k: 1 }, { k: 2 } ] [ { k: 1 }, false ]
+x y x z
+[ 'x', 'y' ]
+[ 'x', 'y', 'z' ] [ 'a', 'b', false ] [ 'a', 'b' ]
+[ 'x', 'y', null, 7 ] 4
+string
+string
+object
+number
+a c
+X,Y,K

@@ -1,0 +1,41 @@
+// `Object.assign` from object values (#5355: each source's keys copied in the order it lists
+// them): into a fresh `Record`, into an object of the source's type, and from a class instance
+// (copied in declaration order), each 300k times; parsed sources list their keys in the order
+// of their text, literal ones in declaration order.
+
+interface P {
+  id: number;
+  name: string;
+  score: number;
+  tag?: string;
+}
+
+class C {
+  id = 1;
+  name = "c";
+  score = 2;
+}
+
+function main() {
+  const texts = ['{"name":"a","id":1,"score":3}', '{"id":2,"score":4,"name":"b","tag":"t"}'];
+  const parsed: P[] = texts.map((t) => JSON.parse<P>(t));
+  const literal: P[] = [
+    { id: 3, name: "c", score: 5 },
+    { id: 4, name: "d", score: 6, tag: "u" },
+  ];
+  const all: P[] = [...parsed, ...literal];
+  const c = new C();
+  let n = 0;
+  let h = 0;
+  for (let i = 0; i < 300000; i++) {
+    const src = all[i & 3];
+    const r = Object.assign({} as Record<string, number | string>, src);
+    n += Object.keys(r).length;
+    const o: P = { id: 0, name: "", score: 0 };
+    Object.assign(o, src);
+    h = (h * 31 + o.score + o.name.length) % 1000003;
+    const rc = Object.assign({} as Record<string, number | string>, c);
+    n += Object.keys(rc).length;
+  }
+  console.log(n, h);
+}

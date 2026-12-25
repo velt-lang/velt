@@ -1,0 +1,1 @@
+arrow_default_nullable.velt:3:18: error: a parameter default that uses `this` or a variable around the function cannot be `null` yet

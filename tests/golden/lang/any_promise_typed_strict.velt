@@ -1,0 +1,14 @@
+// A promise held as `any`, used as a `Promise<T>`, in a program where nothing held as `any` can
+// fail: its `await` adds no error, so a `throws` clause that names others holds (#5489).
+const api: any = { load: async (n: number): Promise<number> => n };
+
+async function strict(p: Promise<number>): Promise<number> throws RangeError {
+  const q: Promise<number> = api.load(2);
+  return (await p) + (await q);
+}
+
+async function main(): Promise<void> {
+  console.log(await strict(api.load(1)));
+}
+
+main();

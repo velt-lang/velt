@@ -45,6 +45,7 @@ impl FnCx<'_, '_> {
             type_args: vec![t],
             fields: ck.args,
             converted: Conversion::No,
+            spread: None,
         };
         self.mk(kind, ck.ret, span)
     }

@@ -1,0 +1,22 @@
+// check: no leaks
+// `[X, ...A]` at an array `A` as a class field, a result, a getter's result and an alias
+// (#4885). The output is Node's.
+function wrap<A extends readonly unknown[]>(t: readonly [string, ...A]): { v: readonly [string, ...A] } { return { v: t }; }
+function pass<A extends readonly unknown[]>(t: readonly [string, ...A]): readonly [string, ...A] { return wrap(t).v; }
+const r: readonly [string, ...number[]] = ["a", 1];
+console.log(wrap(r).v[0], pass(r)[1], pass(r) === r);
+function cb<A extends readonly unknown[]>(get: () => readonly [string, ...A]): string { const t = get(); return t[0] + t.length; }
+console.log(cb(() => r), cb<number[]>(() => ["q", 1, 2]));
+const getter = (): readonly [string, ...number[]] => ["g", 5];
+console.log(cb(getter));
+class Holder<A extends readonly unknown[]> { constructor(readonly t: readonly [string, ...A]) {} head(): string { return this.t[0]; } size(): number { return this.t.length; } }
+const h = new Holder<number[]>(["hold", 1, 2]);
+console.log(h.head(), h.size(), h.t[1]);
+type Pair<X, A extends readonly unknown[]> = readonly [X, ...A];
+const pq: Pair<string, number[]> = ["alias", 1];
+console.log(pq[0], pq.length);
+function three<A extends readonly unknown[]>(t: readonly [string, ...A], f: (t: readonly [string, ...A]) => number): number { return f(t); }
+console.log(three(r, (t) => t.length + t[0].length));
+async function later<A extends readonly unknown[]>(t: readonly [string, ...A]): Promise<string> { await null; return t[0]; }
+console.log(await later(r));
+export {};

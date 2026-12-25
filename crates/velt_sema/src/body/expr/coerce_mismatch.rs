@@ -9,10 +9,12 @@ use crate::hir::{self, ExprKind as H, Nothing, TyId, TyKind};
 
 impl FnCx<'_, '_> {
     pub fn report_mismatch(&mut self, expected: TyId, found: &hir::Expr) {
+        self.note_f32_mismatch(expected, found.ty);
         // `reject(v)` of a promise without a written error type, a union with a `Promise<T>`
         // member or a closure's `return`: the program is checked again with what was stored
         // there, which drops this report (`throws::promise_sites`).
         // What they add to sites is stored there by this value (`throws::store_origins`).
+        let before = self.cx.fn_sites.added;
         self.cx.storing_at(found.span, |cx| {
             cx.seed_reject(found.ty, expected);
             cx.seed_reject_fn(found.ty, expected);
@@ -31,7 +33,9 @@ impl FnCx<'_, '_> {
         if self.any_sort_mismatch(found) {
             return;
         }
-        let seeded = self.cx.fn_sites.fn_value_seeded == Some(found.ty);
+        // Nor when something was added just now: the next check says whether that was the cause.
+        let seeded =
+            self.cx.fn_sites.fn_value_seeded == Some(found.ty) || self.cx.fn_sites.added != before;
         if self.cx.holds_fn(found.ty) && !seeded {
             let decls = match self.tdz_thrown.is_empty() {
                 false => self.tdz_thrown.clone(),
@@ -51,6 +55,11 @@ impl FnCx<'_, '_> {
             if self.refuse_tuple_rest(found.ty, &what, found.span) {
                 return;
             }
+        }
+        self.cx.ask_literals(expected, found.ty, found.span);
+        self.cx.ask_defaults(expected, found.ty);
+        if self.array_rest_error(expected, found) {
+            return;
         }
         // A read-only array where a mutable one is expected (#3061): TypeScript's TS4104 (also
         // the elaboration of its TS2322 and TS2345). Before the widening report, which says
@@ -110,6 +119,13 @@ impl FnCx<'_, '_> {
         }
         if self.partial_conversion_error(expected, found.ty, found.span) {
             return;
+        }
+        // Which member an array would be isn't kept (`crate::array_rest`).
+        if !self.cx.array_rests_union(found.ty) && self.cx.array_rests_union(expected) {
+            let advice = "give the value one member's type first (a `const` annotated with that tuple type), then use the `const`";
+            return self
+                .cx
+                .array_rests_union_error("converting to", expected, advice, found.span);
         }
         let e = self.cx.display(expected);
         let f = self.cx.display(found.ty);
@@ -171,6 +187,8 @@ impl FnCx<'_, '_> {
                 }
             }
         }
+        d = self.gpu_number_note(expected, found, d);
+        d = self.gpu_struct_note(expected, found, d);
         if self.numbers_for_bytes(expected, found.ty) {
             d = d.with_note(
                 "a `number[]` is not a byte array (`u8[]`): `Uint8Array.from(xs)` converts its numbers to bytes as JavaScript does (256 is 0, -1 is 255), or declare the array `u8[]`",
@@ -181,6 +199,9 @@ impl FnCx<'_, '_> {
         }
         if let Some(note) = self.signature_part_note(expected, found.ty) {
             d = d.with_note(note);
+        }
+        if self.cx.names_itself(expected) && self.cx.holds_itself(found.ty) {
+            d = d.with_note("a value of a type that names itself is used as another such type only when the two are equal but for their names: converting it to a wider one would convert what its functions return again at every call, which is not supported yet");
         }
         if let Some(note) = self.packs_absent_note(expected, found.ty) {
             d = d.with_note(note);
@@ -220,6 +241,9 @@ impl FnCx<'_, '_> {
             d = d.with_note(format!(
                 "`{e}` is a branded `{b}`: {from} does not convert to it; brand a value with `x as {e}`"
             ));
+        }
+        if let Some(note) = self.cx.wider_base_note(expected, found.ty) {
+            d = d.with_note(note);
         }
         if let Some(note) = self.class_to_data_note(expected, found) {
             d = d.with_note(format!("`{e}` has only fields, so it is a data type, like `type {e} = {{ … }}`: a class instance is shared by reference and is not one"))

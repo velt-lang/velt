@@ -1,0 +1,30 @@
+// check: no leaks
+// A tuple of a class and its subclass passed for a `readonly T[]`: `T` is the base class, as
+// tsc infers it, and the view reads the same objects (#4885). The output is Node's.
+class Shape {
+  area(): number {
+    return 0;
+  }
+}
+class Circle extends Shape {
+  override area(): number {
+    return 3;
+  }
+}
+function first<T>(xs: readonly T[]): T {
+  return xs[0];
+}
+function find<T>(xs: readonly T[], x: T): string {
+  return xs.indexOf(x) + "/" + xs.lastIndexOf(x) + " " + xs.includes(x) + " " + xs.length;
+}
+const c = new Circle();
+const pair: [Shape, Circle] = [c, c];
+const f = first(pair);
+console.log(f === pair[0], f === c, f.area(), f instanceof Circle);
+console.log(find(pair, c), find(pair, pair[1]), find(pair, new Shape()));
+const s = new Shape();
+const mixed: [Shape, Circle] = [s, c];
+console.log(find(mixed, s), find(mixed, c), first(mixed) === s);
+mixed[0] = c;
+console.log(find(mixed, c), first(mixed) === c);
+export {};

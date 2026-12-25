@@ -1,0 +1,117 @@
+// A class whose promise method is overridden implements an interface beside another
+// implementation that rejects: a call through the interface awaits what each of them returns,
+// though the class's own promises can't reject, or reject with less (#5781).
+class Net extends Error {}
+class Io extends Error {}
+
+const show = async (run: () => Promise<unknown>): Promise<void> => {
+  try {
+    console.log(await run());
+  } catch (e) {
+    console.log("rejected", (e as Error).message);
+  }
+};
+
+interface Source {
+  get(n: number): Promise<number>;
+}
+class Plain implements Source {
+  get(n: number): Promise<number> {
+    return Promise.resolve(n);
+  }
+}
+class More extends Plain {
+  override get(n: number): Promise<number> {
+    return super.get(n).then((v) => v + 1);
+  }
+}
+class Remote implements Source {
+  async get(n: number): Promise<number> {
+    if (n > 1) throw new Net("remote");
+    return n;
+  }
+}
+const sources: Source[] = [new Plain(), new More(), new Remote()];
+for (const s of sources) {
+  await show(() => s.get(1));
+  await show(() => s.get(2));
+}
+
+// Every method `async`, one override with an error of its own, texts and objects.
+interface Store {
+  text(key: string): Promise<string>;
+  record(key: string, n: number): Promise<{ key: string; list: string[] }>;
+  close(): Promise<void>;
+}
+class Memory implements Store {
+  async text(key: string): Promise<string> {
+    return "memory " + key;
+  }
+  // Fewer parameters than the interface's.
+  async record(key: string): Promise<{ key: string; list: string[] }> {
+    await null;
+    return { key, list: ["one", "two"] };
+  }
+  async close(): Promise<void> {
+    console.log("closed");
+  }
+}
+class Logged extends Memory {
+  override async text(key: string): Promise<string> {
+    if (key === "none") throw new Io("no " + key);
+    return "logged " + (await super.text(key));
+  }
+  override async record(key: string): Promise<{ key: string; list: string[] }> {
+    const r = await super.record(key);
+    r.list.push("logged");
+    return r;
+  }
+  override async close(): Promise<void> {
+    await super.close();
+    console.log("closed the log");
+  }
+}
+class Failing implements Store {
+  async text(key: string): Promise<string> {
+    throw new Net("text " + key);
+  }
+  async record(key: string, n: number): Promise<{ key: string; list: string[] }> {
+    throw new RangeError(`record ${key} ${n}`);
+  }
+  async close(): Promise<void> {
+    throw new Net("close");
+  }
+}
+const stores: Store[] = [new Memory(), new Logged(), new Failing()];
+for (const s of stores) {
+  await show(() => s.text("a"));
+  await show(() => s.text("none"));
+  await show(() => s.record("r", 3));
+  await show(async () => {
+    await s.close();
+    return "done";
+  });
+}
+// The class's own calls, and a type parameter's.
+const memories: Memory[] = [new Memory(), new Logged()];
+for (const m of memories) await show(() => m.text("none"));
+const textOf = async <T extends Store>(s: T): Promise<string> => await s.text("generic");
+await show(() => textOf(new Logged()));
+await show(() => textOf(new Failing()));
+
+// The order of what runs is that of the promises themselves.
+const made = sources.map((s, i) => s.get(i));
+console.log("made", made.length);
+made.forEach((p, i) => {
+  p.then(
+    (v) => console.log("then", i, v),
+    (e) => console.log("failed", i, (e as Error).message),
+  );
+});
+Promise.resolve()
+  .then(() => console.log("step 1"))
+  .then(() => console.log("step 2"))
+  .then(() => console.log("step 3"))
+  .then(() => console.log("step 4"));
+console.log((await Promise.allSettled(made)).map((r) => r.status));
+await show(() => Promise.all(stores.slice(0, 2).map((s) => s.text("all"))));

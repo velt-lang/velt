@@ -10,13 +10,17 @@ use std::time::Duration;
 
 use common::programs::{err_src, ok_src};
 
-/// The errors of `src`, failing the test if checking takes more than a few seconds.
+/// Checking these programs takes seconds, or never ends when the growth isn't noticed: past this it
+/// counts as never. Far above the seconds because a CI runner can stand still for 30 at a time.
+const HANG: Duration = Duration::from_secs(120);
+
+/// The errors of `src`, failing the test if checking doesn't end.
 fn quick_errors(src: &'static str) -> String {
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
         let _ = tx.send(err_src(src));
     });
-    rx.recv_timeout(Duration::from_secs(30))
+    rx.recv_timeout(HANG)
         .expect("checking a growing generic recursion did not finish")
 }
 
@@ -128,7 +132,7 @@ fn growing_field_initializers_in_two_ways_finish() {
     std::thread::spawn(move || {
         let _ = tx.send(common::programs::load_src(src).check().1.len());
     });
-    rx.recv_timeout(Duration::from_secs(30))
+    rx.recv_timeout(HANG)
         .expect("checking growing field initializers did not finish");
 }
 
@@ -163,7 +167,7 @@ fn a_long_error_union_is_shortened_in_messages() {
     assert!(e.len() < 2000, "{e}");
 }
 
-/// `src` checks without errors, failing the test if checking takes more than a few seconds.
+/// `src` checks without errors, failing the test if checking doesn't end.
 fn quick_ok(src: &'static str) {
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
@@ -177,7 +181,7 @@ fn quick_ok(src: &'static str) {
         );
     });
     let e = rx
-        .recv_timeout(Duration::from_secs(30))
+        .recv_timeout(HANG)
         .expect("checking a guarded generic recursion did not finish");
     assert!(e.is_empty(), "unexpected diagnostics:\n{e}");
 }

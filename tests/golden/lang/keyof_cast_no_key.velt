@@ -1,0 +1,232 @@
+// A text asserted to `keyof typeof o` that is no key of `o` reads `undefined`, never another
+// field: where the place takes an `undefined`, and where the program tests the read (#6231).
+const o = { a: 1, b: 2 };
+
+type Key = keyof typeof o;
+
+function get(s: string): number | undefined {
+  return o[s as Key];
+}
+
+console.log(get("a"), get("b"), get("zz"), get(""));
+
+// Fields of several types, a class, a record with fixed keys, one field, optional fields.
+const mixed = { n: 1, s: "two", l: [3] };
+
+function kind(s: string): string {
+  const v = mixed[s as keyof typeof mixed];
+  if (typeof v === "number") {
+    return `number ${v + 1}`;
+  }
+  if (typeof v === "string") {
+    return `string ${v.length}`;
+  }
+  if (Array.isArray(v)) {
+    return `list ${v.length}`;
+  }
+  return `none ${v}`;
+}
+
+console.log(kind("n"), kind("s"), kind("l"), kind("zz"));
+
+class Point {
+  x = 1;
+  y = 2;
+}
+
+const p = new Point();
+const byName = (s: string): number => p[s as ("x" | "y")] ?? -1;
+console.log(byName("x"), byName("y"), byName("z"));
+
+const sizes: Record<"s" | "m", number> = { s: 1, m: 2 };
+const size = (s: string): number | undefined => sizes[s as ("s" | "m")];
+console.log(size("s"), size("m"), size("l"));
+
+const one = { only: "x" };
+const single = (s: string): string => one[s as keyof typeof one] ?? "none";
+console.log(single("only"), single("other"));
+
+interface Options {
+  host?: string;
+  port?: number;
+}
+
+const options: Options = { host: "h" };
+const option = (s: string): string | number | undefined => options[s as keyof Options];
+console.log(option("host"), option("port"), option("path"));
+
+const nullable: { a: number | null; b: number | null } = { a: null, b: 3 };
+for (const s of ["a", "b", "c"]) {
+  const k = s as keyof typeof nullable;
+  console.log(s, nullable[k] === null, nullable[k] === undefined, nullable[k] ?? 0);
+}
+
+// Every test.
+function tests(s: string): string {
+  const out: string[] = [];
+  if (o[s as Key]) {
+    out.push("if");
+  }
+  if (!o[s as Key]) {
+    out.push("not");
+  }
+  if (o[s as Key] === undefined) {
+    out.push("undefined");
+  }
+  if (o[s as Key] != null) {
+    out.push("present");
+  }
+  if (o[s as Key] === 2) {
+    out.push("two");
+  }
+  if (o[s as Key] < 2) {
+    out.push("less");
+  }
+  if (o[s as Key] && s !== "") {
+    out.push("and");
+  }
+  out.push(o[s as Key] ? "yes" : "no", typeof o[s as Key], String(o[s as Key]), `${o[s as Key]}`);
+  out.push(String(o[s as Key] || 7));
+  return out.join(" ");
+}
+
+for (const s of ["a", "b", "zz"]) {
+  console.log(tests(s));
+}
+console.log(o["zz" as string as Key]);
+
+// `?.`, and a value tested after it is declared.
+const nested = { a: { n: 1, tag: "x" }, b: { n: 2, tag: "y" } };
+const deep = (s: string): number | undefined => nested[s as Key]?.n;
+console.log(deep("a"), deep("zz"));
+
+function tag(s: string): string {
+  const v = nested[s as Key];
+  if (!v) {
+    return "unknown " + s;
+  }
+  v.n += 10;
+  return v.tag + v.n;
+}
+
+console.log(tag("b"), tag("zz"), nested.b.n);
+
+function push(s: string): string[] {
+  const out: string[] = [];
+  const v = nested[s as Key];
+  if (v !== undefined && v.n > 0) {
+    out.push(v.tag);
+  }
+  return out;
+}
+
+console.log(push("a"), push("zz"));
+const handlers = { add: (a: number, b: number) => a + b, sub: (a: number, b: number) => a - b };
+
+function run(op: string): number {
+  const h = handlers[op as keyof typeof handlers];
+  if (h === undefined) {
+    throw new Error("unknown " + op);
+  }
+  return h(5, 3);
+}
+
+console.log(run("add"), run("sub"), handlers["mul" as string as keyof typeof handlers]?.(1, 1));
+try {
+  run("mul");
+} catch (e) {
+  console.log((e as Error).message);
+}
+
+// The key is evaluated once, and may be an `any`, an `unknown`, a `string | undefined` or a wider union.
+let calls = 0;
+
+function key(): string {
+  calls++;
+  return "zz";
+}
+
+console.log(o[key() as Key] ?? "none", calls);
+const anyKey = (k: any): number | undefined => o[k as Key];
+const unknownKey = (k: unknown): number | undefined => o[k as Key];
+const maybeKey = (k: string | undefined): number | undefined => o[k as Key];
+const widerKey = (k: "a" | "zz"): number | undefined => o[k as Key];
+console.log(
+  anyKey("a"),
+  anyKey(5),
+  unknownKey("b"),
+  unknownKey(null),
+  maybeKey(undefined),
+  widerKey("a"),
+  widerKey("zz"),
+);
+
+// A key that a guard found, and keys that are no text.
+function guarded(s: string): number {
+  return s in o ? o[s as Key] : -1;
+}
+
+function isKey(s: string): s is Key {
+  return s in o;
+}
+
+function byGuard(s: string): number {
+  if (isKey(s)) {
+    return o[s];
+  }
+  return -1;
+}
+
+console.log(guarded("a"), guarded("zz"), byGuard("b"), byGuard("zz"));
+let sum = 0;
+for (const k of Object.keys(o) as Key[]) {
+  sum += o[k];
+}
+for (const k in o) {
+  sum += o[k as Key];
+}
+console.log(sum);
+
+// Where the read is a `number`, as TypeScript types it, it stays one.
+const found = ["a", "b"].map((s) => o[s as Key]).map((n) => n + 1);
+const list = [o["a" as string as Key], 5];
+const sorted = ["b", "a"].sort((x, y) => o[x as Key] - o[y as Key]);
+console.log(found, list, sorted, ["a", "zz"].map((s) => o[s as Key] ?? s));
+
+// An object that is a call's value or an optional one, a getter, and a type parameter's value.
+let made = 0;
+
+function make(): typeof o {
+  made++;
+  return o;
+}
+
+console.log(make()["b" as string as Key], make()["z" as string as Key] ?? "none", made);
+const chained = { a: { b: { c: 1 } } };
+const walk = (x: string, y: string, z: string): number | undefined =>
+  chained[x as "a"]?.[y as "b"]?.[z as "c"];
+console.log(walk("a", "b", "c"), walk("x", "b", "c"), walk("a", "y", "c"), walk("a", "b", "z"));
+
+class Counter {
+  count = 4;
+  get twice(): number {
+    return this.count * 2;
+  }
+}
+
+const counter = new Counter();
+const read = (s: string): number | undefined => counter[s as ("count" | "twice")];
+console.log(read("count"), read("twice"), read("thrice"));
+
+function field<T extends { a: number }>(x: T, s: string): number | undefined {
+  return x[s as "a"];
+}
+
+console.log(field({ a: 1, b: 3 }, "a"), field({ a: 1 }, "zz"));
+
+// The text of the key is the value's own, whatever `String` names.
+function shadowed(String: (x: any) => string, k: any): number | undefined {
+  return o[k as Key];
+}
+
+console.log(shadowed(() => "b", "a"), shadowed(() => "b", "zz"));

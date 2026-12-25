@@ -1,0 +1,2 @@
+in_any_key_refused.velt:5:13: error: the left operand of `in` must be a string, a number or a symbol, found `unknown` (TypeScript's TS2322)
+in_any_key_refused.velt:8:13: error: `in` with a key known only at run time is not supported on `{ a: f64 }`

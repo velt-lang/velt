@@ -1,0 +1,8 @@
+// velt/net (internal): `transportError`, the `IoError` a TLS connection fails with.
+
+import { IoError } from "velt/io/error";
+
+/** The `IoError` that `e`, what a transport or a record threw, fails the connection with. */
+export function transportError(e: unknown): IoError {
+  return e instanceof IoError ? e : new IoError("EPROTO", `TLS: ${e}`);
+}

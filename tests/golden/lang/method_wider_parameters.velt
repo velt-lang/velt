@@ -1,0 +1,54 @@
+// Methods that take wider parameters than the ones they implement or override, as in TypeScript
+// (#5885): a call through the interface or base class converts the arguments.
+class An { name = "an"; }
+class Dog extends An { bark = 1; }
+interface Sink {
+  num(x: number): void;
+  str(x: string): string;
+  dog(x: Dog, n: number): number | string;
+  any(x: number[], y: { a: number }): number;
+  iter(x: number[]): number;
+  fn(f: (x: number) => void): void;
+  lit(x: "a" | "b"): string;
+  few(x: Dog, y: number, z: string): An;
+  opt(x: string): number;
+  many(x: number, ...rest: string[]): void;
+}
+class C implements Sink {
+  seen: unknown[] = [];
+  num(x: number | string): void { this.seen.push(x); console.log(typeof x === "number" ? x + 1 : x.length); }
+  str(x: string | null): string { return x === null ? "null" : x + "!"; }
+  dog(x: An | null, n: number | undefined): number { return (x?.name.length ?? 0) + (n ?? 0); }
+  any(x: unknown, y: unknown): number { this.seen.push(x); this.seen.push(y); return this.seen.length; }
+  iter(x: Iterable<number>): number { let s = 0; for (const v of x) s += v; return s; }
+  fn(f: (x: number) => unknown): void { console.log(typeof f(3)); }
+  lit(x: string): string { return x.toUpperCase(); }
+  few(x: An): Dog { return x instanceof Dog ? x : new Dog(); }
+  opt(x?: string): number { return x === undefined ? -1 : x.length; }
+  many(x: number | string): void { console.log("many", x); }
+}
+const c = new C();
+const s: Sink = c;
+const d = new Dog();
+s.num(1); console.log(s.str("s"), s.dog(d, 2), s.iter([1, 2, 3]), s.lit("a"), s.few(d, 1, "") === d, s.opt("abc"));
+const xs = [1]; const o = { a: 5 };
+console.log(s.any(xs, o)); xs.push(2); console.log(c.seen, c.seen[1] === xs, c.seen[2] === o);
+s.fn((x) => { console.log("f", x); });
+s.many(1, "a", "b");
+c.num("direct"); console.log(c.str(null), c.dog(null, undefined), c.opt());
+abstract class Base<T> {
+  abstract put(x: T): string;
+  take(x: number, y: T): T | null { return null; }
+  run(x: T): string { return this.put(x) + String(this.take(1, x)); }
+}
+class NumBase extends Base<number> {
+  put(x: number | string): string { return "p" + x; }
+  override take(x: number | null, y: unknown): number { return x ?? 7; }
+}
+class Lower extends NumBase {
+  override put(x: unknown): string { return "low" + typeof x + super.put("q"); }
+}
+class Own<T> extends Base<T> { put(x: T | null): string { return x === null ? "none" : "own"; } }
+const bs: Base<number>[] = [new NumBase(), new Lower(), new Own<number>()];
+for (const b of bs) console.log(b.run(3), b.put(4), b.take(2, 2));
+const nb: NumBase = new Lower(); console.log(nb.put("z"), nb.take(null, "x"));

@@ -1,6 +1,6 @@
 // velt/lang/hooks (internal): the root task of `main` on the executor in Velt, begun and ended,
 // and the end of the program once the tasks left are done: the parts the loop that runs them
-// shares, worker 0's (sched.velt `schedBlockOn`, `schedFinish`) and a JS host's turns
+// shares, worker 0's (sched_root_loop.velt, for sched.velt `schedBlockOn`, `schedFinish`) and a JS host's turns
 // (sched_host.velt), which run the same steps in calls of the host instead of one loop.
 
 import { inline, noInline, stdUsed } from "velt/lang/intrinsics";

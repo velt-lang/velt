@@ -1,0 +1,26 @@
+now 4
+statement
+awaited 4
+typed 4
+passed 4
+plain 4
+either 4
+either now 4
+either typed 4
+retry 5
+queue 4
+now caught load bad
+statement caught load bad
+awaited caught load bad
+typed caught load bad
+passed caught load bad
+plain caught load bad
+either caught load bad
+either now caught load bad
+either typed caught load bad
+  try 1 load bad
+  try 2 load bad
+retry caught load bad
+queue caught load bad
+-1
+text [ 'fine', 'bad' ]

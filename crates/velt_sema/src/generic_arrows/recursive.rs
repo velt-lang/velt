@@ -8,12 +8,32 @@
 //! writes none, from the constant's function type annotation
 //! (`const fib: (n: number) => number = (n) => …`). An arrow using `this` keeps the enclosing
 //! `this`, which a function would not: it stays a closure.
+//!
+//! So are the arrow constants of a module that call each other (#5932): `const isEven = (n:
+//! number): boolean => … isOdd(n - 1);` and `const isOdd = (n: number): boolean => … isEven(n -
+//! 1);`, also through functions and other constants ([`calling_each_other`]). As closure values,
+//! the type of each would need the other's first. One that writes no result type is one of them
+//! where its result follows from those that do; in a cycle of such arrows alone it stays a
+//! closure, which is reported, as TypeScript does (TS7022, TS7023).
+
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use velt_syntax::ast;
+
+use crate::nested_closures::scan;
+use crate::ownership::components;
 
 /// The function the arrow constant `v` declares when the arrow is not generic, names the
 /// constant in its body, and has (or gets from `v`'s annotation) typed parameters.
 pub(super) fn recursive_arrow(v: &ast::VarDecl) -> Option<ast::FnDecl> {
+    let f = plain_arrow(v)?;
+    let scan = scan::scan_fn(&f);
+    (scan.refs.contains(&f.sig.name.name) && !scan.this).then_some(f)
+}
+
+/// The function the arrow constant `v` declares when the arrow is not generic and has (or gets
+/// from `v`'s annotation) typed parameters.
+pub(super) fn plain_arrow(v: &ast::VarDecl) -> Option<ast::FnDecl> {
     let ast::PatternKind::Ident(name) = &v.pattern.kind else {
         return None;
     };
@@ -86,7 +106,7 @@ pub(super) fn recursive_arrow(v: &ast::VarDecl) -> Option<ast::FnDecl> {
             span: e.span,
         },
     };
-    let f = ast::FnDecl {
+    Some(ast::FnDecl {
         sig: ast::FnSig {
             name: name.clone(),
             generics: vec![],
@@ -106,9 +126,104 @@ pub(super) fn recursive_arrow(v: &ast::VarDecl) -> Option<ast::FnDecl> {
         },
         body,
         overloads: vec![],
+    })
+}
+
+/// The arrow constants of `m` (by item) that become functions as they call each other: those
+/// without a type of their own, with typed parameters, on a cycle of the module's functions and
+/// constants, whose results are written or follow from written ones.
+pub(super) fn calling_each_other(m: &ast::Module) -> FxHashSet<usize> {
+    let arrows: Vec<usize> = (m.items.iter().enumerate())
+        .filter(|(_, i)| matches!(&i.kind, ast::ItemKind::Var(v) if typed_arrow(v).is_some()))
+        .map(|(j, _)| j)
+        .collect();
+    if arrows.is_empty() {
+        return FxHashSet::default();
+    }
+    let named: FxHashMap<&str, usize> = (m.items.iter().enumerate())
+        .filter_map(|(j, i)| match &i.kind {
+            ast::ItemKind::Function(f) => Some((f.sig.name.name.as_str(), j)),
+            ast::ItemKind::Var(v) if v.init.is_some() => match &v.pattern.kind {
+                ast::PatternKind::Ident(n) => Some((n.name.as_str(), j)),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect();
+    // Only what an arrow reaches is scanned.
+    let mut stays = FxHashSet::default();
+    let mut scanned: FxHashSet<usize> = FxHashSet::default();
+    let mut edges: Vec<Vec<u32>> = vec![vec![]; m.items.len()];
+    let mut todo = arrows.clone();
+    while let Some(j) = todo.pop() {
+        if !scanned.insert(j) {
+            continue;
+        }
+        let s = match &m.items[j].kind {
+            ast::ItemKind::Function(f) => scan::scan_fn(f),
+            ast::ItemKind::Var(ast::VarDecl { init: Some(e), .. }) => scan::scan_expr(e),
+            _ => continue,
+        };
+        if s.this {
+            stays.insert(j);
+        }
+        let to = (s.refs.iter())
+            .filter(|n| !s.binds.contains(*n))
+            .filter_map(|n| named.get(n.as_str()).copied());
+        for k in to {
+            todo.push(k);
+            edges[j].push(k as u32);
+        }
+    }
+    let cyclic = on_cycles(&edges);
+    if !arrows.iter().any(|&j| cyclic[j]) {
+        return FxHashSet::default();
+    }
+    // Without those whose result is written, a cycle left is one of results that need each other.
+    let known = |j: usize| match &m.items[j].kind {
+        ast::ItemKind::Function(f) => f.sig.ret.is_some(),
+        ast::ItemKind::Var(v) => v.ty.is_some() || typed_arrow(v) == Some(true),
+        _ => false,
     };
-    let scan = crate::nested_closures::scan::scan_fn(&f);
-    (scan.refs.contains(&name.name) && !scan.this).then_some(f)
+    let open: Vec<Vec<u32>> = (edges.iter().enumerate())
+        .map(|(j, to)| match known(j) {
+            true => vec![],
+            false => to.clone(),
+        })
+        .collect();
+    let open = on_cycles(&open);
+    (arrows.into_iter())
+        .filter(|j| cyclic[*j] && !open[*j] && !stays.contains(j))
+        .collect()
+}
+
+/// Which nodes of the graph with these `edges` are on a cycle with another.
+fn on_cycles(edges: &[Vec<u32>]) -> Vec<bool> {
+    let (part_of, parts) = components(edges);
+    let mut size = vec![0; parts];
+    part_of.iter().for_each(|&c| size[c as usize] += 1);
+    part_of.iter().map(|&c| size[c as usize] > 1).collect()
+}
+
+/// Is `v` a constant without a type that is an arrow with the type of each parameter written,
+/// and is its result's written too?
+fn typed_arrow(v: &ast::VarDecl) -> Option<bool> {
+    match v.init.as_ref().map(|e| &e.kind) {
+        Some(ast::ExprKind::Arrow {
+            type_params,
+            params,
+            ret,
+            ..
+        }) if v.kind == ast::VarKind::Const
+            && v.ty.is_none()
+            && matches!(v.pattern.kind, ast::PatternKind::Ident(_))
+            && type_params.is_empty()
+            && params.iter().all(|p| p.ty.is_some() && !p.rest) =>
+        {
+            Some(ret.is_some())
+        }
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -150,5 +265,44 @@ mod tests {
         );
         let src = "const f: (n: number, m: number) => number = (n) => f(n, n);";
         assert!(recursive_arrow(&decl(src)).is_none());
+    }
+
+    fn cyclic(src: &str) -> Vec<usize> {
+        let (m, d) = velt_syntax::parse_file(FileId(0), src);
+        assert!(d.is_empty(), "{d:?}");
+        let mut c: Vec<usize> = calling_each_other(&m).into_iter().collect();
+        c.sort_unstable();
+        c
+    }
+
+    #[test]
+    fn lifts_arrows_calling_each_other() {
+        let (even, odd) = (
+            "const even = (n: number): boolean => n === 0 || odd(n - 1);",
+            "const odd = (n: number): boolean => n !== 0 && even(n - 1);",
+        );
+        assert_eq!(cyclic(&format!("{even}\n{odd}")), [0, 1]);
+        // One result follows from the other; through a function; beside one that only calls them.
+        let odd = "const odd = (n: number) => n !== 0 && even(n - 1);";
+        assert_eq!(cyclic(&format!("{even}\n{odd}")), [0, 1]);
+        let odd = "function odd(n: number) { return n !== 0 && even(n - 1); }";
+        assert_eq!(cyclic(&format!("{even}\n{odd}")), [0]);
+        // A constant with a type stays one; `even`'s result follows from it.
+        let even = "const even = (n: number) => n === 0 || odd(n - 1);";
+        let odd = "const odd: (n: number) => boolean = (n) => n !== 0 && even(n - 1);";
+        assert_eq!(cyclic(&format!("{even}\n{odd}")), [0]);
+        let user = "const both = (n: number): boolean => even(n) && odd(n);";
+        assert_eq!(cyclic(&format!("{even}\n{odd}\n{user}")), [0]);
+    }
+
+    #[test]
+    fn leaves_arrows_whose_results_need_each_other() {
+        let even = "const even = (n: number) => n === 0 || odd(n - 1);";
+        let odd = "const odd = (n: number) => n !== 0 && even(n - 1);";
+        assert!(cyclic(&format!("{even}\n{odd}")).is_empty());
+        // `odd` here is the parameter.
+        let even = "const even = (odd: number): boolean => odd === 0;";
+        let odd = "const odd = (n: number): boolean => even(n);";
+        assert!(cyclic(&format!("{even}\n{odd}")).is_empty());
     }
 }

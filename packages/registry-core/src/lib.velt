@@ -8,16 +8,21 @@ export {
   checkDependencyName,
   checkName,
   checkUserName,
-  guardedScope,
+  fileNameOf,
+  isRoot,
   isValidDependencyName,
   isValidPackageName,
   isValidScopePart,
+  isValidSegment,
   isValidUserName,
   isWindowsDeviceName,
+  lastSegment,
+  MAX_NAME,
   normalizedName,
-  scopeOf,
+  rootOf,
   splitScoped,
 } from "./names";
+export { joinName } from "./server/api_path";
 export { SemverError } from "./semver/semver_error";
 export { Version } from "./semver/version";
 export { ArchiveError } from "./archive_error";
@@ -29,6 +34,7 @@ export {
   isSafePath,
   LEGACY_MANIFEST_FILE,
   MANIFEST_FILE,
+  NATIVE_LIBRARIES_FILE,
   OLD_MANIFEST_FILE,
   packArchive,
   readArchive,
@@ -44,6 +50,13 @@ export { HostConfig } from "./manifest/host_config";
 export { LintConfig } from "./manifest/lint_config";
 export { Manifest } from "./manifest/manifest";
 export { hasSources, NativeConfig } from "./manifest/native_config";
+export { prebuiltFile, prebuiltUrl, prebuiltUrlProblem } from "./manifest/prebuilt_url";
+export {
+  librariesOf,
+  nativeLibrariesJson,
+  parseNativeLibraries,
+  ReleasedLibrary,
+} from "./native/native_libraries";
 export { checkPrefix, escaped, gitIdentity, prefixMatches } from "./manifest/source_url";
 export {
   archiveUrlProblem,
@@ -69,8 +82,9 @@ export { NameReservations } from "./stores/name_reservations";
 export { Reservation } from "./stores/reservation";
 export { PackageChange } from "./stores/package_change";
 export { PackageRecord } from "./stores/package_record";
-export { ScopeChange } from "./stores/scope_change";
-export { ScopeRecord } from "./stores/scope_record";
+export { RootChange } from "./stores/root_change";
+export { RootClaim } from "./stores/root_claim";
+export { RootRecord } from "./stores/root_record";
 export { SearchEntry } from "./stores/search_entry";
 export { StoredFile } from "./stores/stored_file";
 export { archiveKey, indexKey } from "./stores/static_files";
@@ -91,7 +105,7 @@ export { Registry } from "./server/registry";
 export { RegistryLimits } from "./server/registry_limits";
 export { RegistryStores } from "./server/registry_stores";
 export { rankPackages, searchJson } from "./server/search";
-export { reservationKeys } from "./server/reserved";
+export { reservationKey } from "./server/reserved";
 export { MemoryBlobStore } from "./memory/memory_blob_store";
 export { MemoryMetadataDb } from "./memory/memory_metadata_db";
 export { MemoryNameReservations } from "./memory/memory_name_reservations";
@@ -102,7 +116,7 @@ export { tokens } from "./manifest/lexer";
 export { Token, TokenKind } from "./manifest/token";
 // For a server that answers requests of its own beside `Registry`'s (`registry-server`'s native
 // libraries), with the same callers, refusals and upload limits.
-export { NATIVE_TARGETS } from "./manifest/checks";
+export { checkNativeTarget, isRegistryUrl, NATIVE_TARGETS } from "./manifest/checks";
 export { authorize, ownerOf, writer } from "./server/access";
 export {
   archive as archiveAnswer,
@@ -110,5 +124,7 @@ export {
   text as textAnswer,
 } from "./server/answer";
 export { publishPathProblem } from "./server/publish_policy";
+export { shownPath } from "./shown_path";
 export { Refusal } from "./server/refusal";
+export { isRegistryName } from "./server/registry_name";
 export { uploadBody } from "./server/upload_body";

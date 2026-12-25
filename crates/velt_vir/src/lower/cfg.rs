@@ -143,6 +143,24 @@ impl FnLower<'_, '_> {
         dest: Option<Place>,
         noreturn: bool,
     ) {
+        // A function value called in read mode may write what sema cannot see (boxing/locks.rs).
+        if !self.dead()
+            && self.mode == super::LkMode::Read
+            && matches!(callee, vir::Callee::Ptr { .. })
+        {
+            self.cx.facts.read_indirect.set();
+        }
+        self.call_known(callee, args, dest, noreturn);
+    }
+
+    /// [`Self::call`] of a function known not to write what sema cannot see.
+    pub(super) fn call_known(
+        &mut self,
+        callee: vir::Callee,
+        args: Vec<Operand>,
+        dest: Option<Place>,
+        noreturn: bool,
+    ) {
         if self.dead() {
             return;
         }
@@ -172,10 +190,6 @@ impl FnLower<'_, '_> {
                 let op = vir::Intrinsic::Math(op);
                 return self.assign(d.clone(), Rvalue::Intrinsic(op, args));
             }
-        }
-        // A function value called in read mode may write what sema cannot see (boxing/locks.rs).
-        if self.mode == super::LkMode::Read && matches!(callee, vir::Callee::Ptr { .. }) {
-            self.cx.facts.read_indirect = true;
         }
         let unwind = self.cleanup_pad(&callee);
         let next = self.new_block();
@@ -209,7 +223,7 @@ impl FnLower<'_, '_> {
             return;
         }
         let index = velt_common::std_hooks::hook_index::panic_raise;
-        if self.cx.hir.hooks_demanded.contains(index) {
+        if self.cx.hir.hooks_demanded().contains(index) {
             hooks::panic_raise(self, Construct::CatchUnwind, ty::Str::arg(msg)).emit(self);
         } else {
             let flush = Operand::Const(Const::Bool(!self.in_writer()), Ty::Bool);
@@ -247,6 +261,14 @@ impl FnLower<'_, '_> {
             self.check_half_bits(&symbol);
         }
         self.build_div_zero_blocks();
+        if self.cx.sketches() {
+            self.cx.sketched += 1;
+            return Function {
+                blocks: self.calls_alone(),
+                locals: self.locals,
+                ..Function::new(symbol, params, ret, Linkage::Internal)
+            };
+        }
         if !self.cx.facts_only || self.asyncx.is_some() {
             // A poll function's body is analysed for its state (async_fn/spill), which the
             // calls creating it build: it is always whole.
@@ -287,8 +309,12 @@ impl FnLower<'_, '_> {
         }
         let map = |b: BlockId| remap[b.0 as usize].unwrap_or_else(|| ice("jump to a dead block"));
         let with_locs = self.cx.locs.is_some();
-        let mut blocks = vec![];
-        let mut locs = vec![];
+        let live = self.live.iter().filter(|l| **l).count();
+        // The size growing one by one ends at, without the steps: inlining appends a callee's
+        // blocks to these, so a list without room is copied there.
+        let room = live.next_power_of_two().max(4);
+        let mut blocks = Vec::with_capacity(room);
+        let mut locs = Vec::with_capacity(if with_locs { room } else { 0 });
         let pending = self.blocks.into_iter().zip(self.block_locs);
         for (i, ((stmts, term), (mut stmt_locs, term_loc))) in pending.enumerate() {
             if self.live[i] {

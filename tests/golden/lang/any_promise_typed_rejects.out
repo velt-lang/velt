@@ -1,0 +1,16 @@
+closure 1
+variable 1
+argument 2
+return 1
+field 1
+array 2
+arrow's argument 2
+arrow's closure 1
+closure RangeError: load 9
+variable RangeError: load 9
+argument RangeError: load 9
+return RangeError: load 9
+field RangeError: load 9
+array RangeError: load 9
+arrow's argument RangeError: load 9
+arrow's closure RangeError: load 9

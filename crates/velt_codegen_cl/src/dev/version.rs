@@ -7,6 +7,7 @@
 use std::time::{Duration, Instant};
 
 use cranelift_jit::{JITBuilder, JITModule};
+use rustc_hash::FxHashMap;
 use velt_vir::vir;
 
 use crate::module::{build_module, DevFunction, Naming};
@@ -25,8 +26,8 @@ pub(crate) struct Version {
     pub module: JITModule,
     pub code: Vec<Option<usize>>,
     pub trampolines: Vec<Option<usize>>,
-    /// The address of [`Inputs::wanted_static`].
-    pub wanted_static: Option<usize>,
+    /// The address of each of [`Inputs::wanted_statics`].
+    pub statics: FxHashMap<usize, usize>,
 }
 
 /// What a version is compiled from, besides the program.
@@ -41,12 +42,12 @@ pub(crate) struct Inputs<'a> {
     pub first: bool,
     /// Describe the code to debuggers (`debug_info::jit`).
     pub debug_info: bool,
-    /// A static of the program this version imports under a symbol (in `imports`) instead of
-    /// defining it: the running version's module state descriptor, whose block it shares.
-    pub shared_static: Option<(usize, &'a str)>,
-    /// A static this version defines whose address the session keeps (its module state
-    /// descriptor, when it does not share the running one).
-    pub wanted_static: Option<usize>,
+    /// The statics of the program this version imports under a symbol (in `imports`) instead of
+    /// defining them, by index: an earlier version's module state descriptor, whose block it
+    /// shares, and the tables that are the same.
+    pub shared_statics: &'a FxHashMap<usize, String>,
+    /// The statics this version defines whose address the session keeps, by index.
+    pub wanted_statics: &'a [usize],
 }
 
 /// Compile `program` as described by `inputs`, appending the time of each step to `timings`.
@@ -61,8 +62,8 @@ pub(crate) fn compile(
         runtime,
         first,
         debug_info,
-        shared_static,
-        wanted_static,
+        shared_statics,
+        wanted_statics,
     } = *inputs;
     let start = Instant::now();
     // JIT code runs on this machine: its own CPU features.
@@ -87,7 +88,7 @@ pub(crate) fn compile(
         &mut module,
         &*isa,
         program,
-        &Naming::Dev(names, shared_static),
+        &Naming::Dev(names, shared_statics),
     )?;
     #[cfg(all(windows, target_arch = "x86_64"))]
     let unwind = crate::unwind::jit_windows::JitUnwind::stage(&mut module, &built.unwind)?;
@@ -122,13 +123,15 @@ pub(crate) fn compile(
         .zip(&built.references)
         .map(|(name, &id)| name.trampoline.as_ref().map(|_| address(id)))
         .collect();
-    let wanted_static = (wanted_static.and_then(|i| built.statics.get(i)))
-        .map(|&id| module.get_finalized_data(id).0 as usize);
+    let statics = (wanted_statics.iter())
+        .filter_map(|&i| Some((i, *built.statics.get(i)?)))
+        .map(|(i, id)| (i, module.get_finalized_data(id).0 as usize))
+        .collect();
     Ok(Version {
         module,
         code,
         trampolines,
-        wanted_static,
+        statics,
     })
 }
 

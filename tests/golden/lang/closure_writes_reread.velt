@@ -1,0 +1,101 @@
+// A callee known where it is called (a module-level `const` closure, a closure literal) that
+// writes the object it is given: the caller's caller reads the object again after the call, in a
+// loop, in a release build too (#5375: `run`'s `b` was `readonly frozen` and the loads moved out
+// of the loop, so the totals were 0 or garbage). Only known callees here: an unknown one in the
+// same program protects the class everywhere (closure_writes_reread_values.velt has those).
+
+class Part {
+  n: number = 0;
+}
+
+class Box {
+  part: Part = new Part();
+  count: number = 0;
+  bumpSelf(k: number): void {
+    this.count = this.count + k;
+    if (k === 0) {
+      this.part = new Part();
+    }
+    this.part.n = this.part.n + 1;
+  }
+}
+
+function bumpFn(b: Box, k: number): void {
+  b.count = b.count + k;
+  if (k === 0) {
+    b.part = new Part();
+  }
+  b.part.n = b.part.n + 1;
+}
+
+const viaConst = (b: Box, k: number): void => {
+  bumpFn(b, k);
+};
+
+const writesItself = (b: Box, k: number): void => {
+  b.count = b.count + k;
+  if (k === 0) {
+    b.part = new Part();
+  }
+  b.part.n = b.part.n + 1;
+};
+
+function stepConst(b: Box, k: number): number {
+  const before = b.count + b.part.n;
+  viaConst(b, k);
+  return b.count + b.part.n - before;
+}
+
+function stepItself(b: Box, k: number): number {
+  const before = b.count + b.part.n;
+  writesItself(b, k);
+  return b.count + b.part.n - before;
+}
+
+function stepLiteral(b: Box, k: number): number {
+  const before = b.count + b.part.n;
+  ((x: Box, j: number): void => {
+    x.count = x.count + j;
+    x.part.n = x.part.n + 1;
+  })(b, k);
+  return b.count + b.part.n - before;
+}
+
+function runConst(b: Box, rounds: number): number {
+  let total = 0;
+  for (let i = 0; i < rounds; i++) {
+    total += stepConst(b, i & 7);
+  }
+  return total;
+}
+
+function runItself(b: Box, rounds: number): number {
+  let total = 0;
+  for (let i = 0; i < rounds; i++) {
+    total += stepItself(b, i & 7);
+  }
+  return total;
+}
+
+function runLiteral(b: Box, rounds: number): number {
+  let total = 0;
+  for (let i = 0; i < rounds; i++) {
+    total += stepLiteral(b, i & 7);
+  }
+  return total;
+}
+
+function show(name: string, total: number, b: Box): void {
+  console.log(name, total, b.count, b.part.n);
+}
+
+function main(): void {
+  const a = new Box();
+  show("const", runConst(a, 2000), a);
+  const c = new Box();
+  show("itself", runItself(c, 2000), c);
+  const d = new Box();
+  show("literal", runLiteral(d, 2000), d);
+}
+
+main();

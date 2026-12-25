@@ -21,6 +21,9 @@ pub(super) struct Later {
     pub(super) only: Option<hir::LocalId>,
     /// Change memory: a call, an assignment, `new`, `await` (`velt_sema::effects`).
     pub(super) memory: bool,
+    /// Convert an `any`, which throws to a `catch` of this function when it holds another kind of
+    /// value.
+    pub(super) converts: bool,
 }
 
 impl Later {
@@ -40,12 +43,18 @@ impl Later {
             locals: writes_local(e, writes),
             only,
             memory: may_change_memory(e),
+            converts: false,
         }
     }
 
     /// Does it do anything an earlier operand must be held against?
     pub(super) fn any(self) -> bool {
         self.locals || self.memory
+    }
+
+    /// May they throw to a `catch`, past what earlier operands own?
+    pub(super) fn may_throw(self) -> bool {
+        self.memory || self.converts
     }
 
     /// Both effects.
@@ -60,6 +69,7 @@ impl Later {
             locals: self.locals || o.locals,
             only,
             memory: self.memory || o.memory,
+            converts: self.converts || o.converts,
         }
     }
 
@@ -127,8 +137,9 @@ pub(super) fn assigns_local(e: &hir::Expr, l: hir::LocalId) -> bool {
 
 /// Does `f` hold for an operand of `e`, for the shapes whose operands are all the evaluation
 /// does ([`may_move_local`](FnLower::may_move_local), [`assigns_local`]): unary and binary
-/// operators, casts and wraps, field and index reads, conditionals, array literals and calls
-/// (their arguments, and the function value of an indirect call)? `None` for any other shape.
+/// operators, casts and wraps, field and index reads, conditionals, literals of arrays, objects,
+/// tuples and variants, and calls and constructor calls (their arguments, and the function value
+/// of an indirect call)? `None` for any other shape.
 pub(super) fn any_operand(e: &hir::Expr, f: &mut dyn FnMut(&hir::Expr) -> bool) -> Option<bool> {
     use hir::ExprKind as K;
     Some(match &e.kind {
@@ -146,7 +157,11 @@ pub(super) fn any_operand(e: &hir::Expr, f: &mut dyn FnMut(&hir::Expr) -> bool) 
         K::Call { callee, args } => {
             args.iter().any(&mut *f) || matches!(callee, hir::Callee::Indirect(c) if f(c))
         }
-        K::ArrayLit(xs) => xs.iter().any(f),
+        K::ArrayLit(xs)
+        | K::Tuple(xs)
+        | K::AdtLit { fields: xs, .. }
+        | K::Variant { args: xs, .. }
+        | K::New { args: xs, .. } => xs.iter().any(f),
         K::ConstArray(c) => c.elem_exprs(e.span.file).any(|x| f(&x)),
         _ => return None,
     })
@@ -353,6 +368,13 @@ impl FnLower<'_, '_> {
                 acc = acc || self.read_runs_code(e);
             }
         }
+        if es.len() > 1 && self.routes_type_error() {
+            let mut acc = false;
+            for (l, e) in out.iter_mut().zip(es).rev() {
+                l.converts = acc;
+                acc = acc || super::literal_moves::converts_any(e);
+            }
+        }
         out
     }
 
@@ -384,9 +406,9 @@ impl FnLower<'_, '_> {
     fn reads_proxy_or_view(&mut self, e: &hir::Expr) -> bool {
         use hir::ExprKind as K;
         match &e.kind {
-            K::Field { base, .. } => {
+            K::Field { base, index, .. } => {
                 let bt = self.sub(base.ty);
-                self.cx.proxiable(bt) || self.reads_proxy_or_view(base)
+                self.cx.trapped_field(bt, *index) || self.reads_proxy_or_view(base)
             }
             K::Index { base, index, .. } => {
                 let bt = self.sub(base.ty);
@@ -413,6 +435,14 @@ impl FnLower<'_, '_> {
                 callee: hir::Callee::Intrinsic(_),
                 args,
             } => args.iter().any(|a| self.reads_proxy_or_view(a)),
+            // `a ?? b` among them.
+            K::Match { scrutinee, arms } => {
+                self.reads_proxy_or_view(scrutinee)
+                    || arms.iter().any(|a| {
+                        (a.guard.as_ref()).is_some_and(|g| self.reads_proxy_or_view(g))
+                            || self.reads_proxy_or_view(&a.body)
+                    })
+            }
             _ => false,
         }
     }
@@ -461,7 +491,7 @@ impl FnLower<'_, '_> {
         }
         if later.memory && !self.dead() {
             let ty = self.sub(e.ty);
-            if self.cx.needs_drop(ty) && !self.through_counted(e, ty) {
+            if self.cx.tracked(ty) && !self.through_counted(e, ty) {
                 self.in_shared_cell(e);
             }
         }
@@ -513,7 +543,7 @@ impl FnLower<'_, '_> {
         if !owned && self.cx.holds_atomic(cty, &mut seen) {
             return op;
         }
-        if owned || !self.cx.needs_drop(cty) || !self.cx.shares_as_counted(cty) {
+        if owned || !self.cx.tracked(cty) || !self.cx.shares_as_counted(cty) {
             // Owned already, owning nothing, or holding an uncounted object: a later operand
             // reaches such an object only through a counted container or a shared cell, and
             // either makes its type counted, so the bitwise copy (the same object) stays valid.
@@ -626,6 +656,10 @@ impl FnLower<'_, '_> {
             K::ArrayLit(es) => es.iter().any(|x| self.reaches_objects(x)),
             K::ConstArray(c) => c.elem_exprs(e.span.file).any(|x| self.reaches_objects(&x)),
             K::Field { base, .. } => self.read_runs_code(e) || self.reaches_objects(base),
+            // `xs[i]` by a number: the index is checked by a function of std's.
+            K::Index { base, index, .. } => {
+                self.read_runs_code(e) || self.reaches_objects(base) || self.reaches_objects(index)
+            }
             _ => true,
         }
     }
@@ -694,84 +728,4 @@ impl FnLower<'_, '_> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{later_each_in, writes_local, written_local, Later, Written};
-    use velt_common::Span;
-    use velt_sema::hir::{Callee, DefId, Expr, ExprKind as H, Lit, LocalId, TyId, UseMode};
-
-    fn mk(kind: H) -> Expr {
-        Expr {
-            kind,
-            ty: TyId(0),
-            span: Span::default(),
-        }
-    }
-
-    fn local() -> Expr {
-        mk(H::Local(LocalId(0), UseMode::Borrow))
-    }
-
-    /// `xs[0]`.
-    fn element() -> Expr {
-        mk(H::Index {
-            base: Box::new(local()),
-            index: Box::new(mk(H::Lit(Lit::Int(0)))),
-            mode: UseMode::Borrow,
-        })
-    }
-
-    #[test]
-    fn reads_write_no_local() {
-        // `cmp(xs[b], xs[a])`: the second element read does not make the first one held.
-        assert!(!writes_local(&element(), &|_| Written::Unknown));
-        assert!(!writes_local(
-            &mk(H::UnwrapSome(Box::new(element()), UseMode::Borrow)),
-            &|_| Written::Unknown
-        ));
-        assert_eq!(
-            later_each_in(&[element(), element()], &|_| Written::Unknown),
-            vec![Later::default(); 2]
-        );
-    }
-
-    #[test]
-    fn a_call_through_a_value_may_write_a_local() {
-        let call = mk(H::Call {
-            callee: Callee::Indirect(Box::new(local())),
-            args: vec![],
-        });
-        assert!(writes_local(&call, &|_| Written::Unknown));
-        assert!(Later::of(&call).any());
-    }
-
-    #[test]
-    fn a_new_writes_what_its_closures_may() {
-        // `new Handler(() => other.n)`: the constructor may run the closure, which writes a
-        // local only if it assigns one it captures.
-        let new = mk(H::New {
-            def: DefId(0),
-            type_args: vec![],
-            args: vec![mk(H::Closure(DefId(1)))],
-        });
-        assert!(!writes_local(&new, &|_| Written::Nothing));
-        assert!(writes_local(&new, &|_| Written::Unknown));
-        assert!(Later::of(&new).locals);
-    }
-
-    #[test]
-    fn a_closure_writes_the_variable_it_assigns() {
-        // `run(() => { k++; ... })`: only `k`, so a part read before it from another variable
-        // needs no hold (literal_moves.rs).
-        let k = LocalId(7);
-        let call = mk(H::Call {
-            callee: Callee::Def(DefId(0), vec![]),
-            args: vec![mk(H::Closure(DefId(1)))],
-        });
-        let one = |_: DefId| Written::One(k);
-        let later = Later::of_in(&call, &one);
-        assert!(later.locals && later.may_write(k) && !later.may_write(LocalId(0)));
-        let two = mk(H::Tuple(vec![call.clone(), mk(H::Closure(DefId(2)))]));
-        let each = |d: DefId| Written::One(LocalId(d.0));
-        assert_eq!(written_local(&two, &each), Written::Unknown);
-    }
-}
+mod tests;

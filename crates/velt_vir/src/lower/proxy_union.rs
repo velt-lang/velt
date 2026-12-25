@@ -56,7 +56,7 @@ impl FnLower<'_, '_> {
         // target has: what a plain object of the target's type would convert to, its literal
         // fields already tried (`union_literal_fields`). The target is read directly, so no
         // trap runs, as a cast runs none in JavaScript.
-        let imp = self.cx.hir.any_impl.unwrap_or(0);
+        let imp = self.cx.hir.any_impl().unwrap_or(0);
         for &(v, m) in &members {
             let own = self.vtable_addr(VtableKey::Impl(imp, m));
             let td = Operand::Copy(proj(&target, Proj::Field(1)));
@@ -139,8 +139,8 @@ impl FnLower<'_, '_> {
     /// for an `any` holding a `Proxy` object, its target's class (module docs).
     pub(super) fn any_instance_test(&mut self, place: &Place, ty: TyId, class: DefId) -> Operand {
         // `instanceof Proxy` (std's own test) is of the `Proxy` object itself.
-        let proxy = self.cx.boxing.proxy_class;
-        let proxies = self.cx.boxing.proxies_anywhere && proxy.is_some_and(|d| d != class);
+        let proxy = self.cx.boxing.proxy_class.get();
+        let proxies = self.cx.boxing.proxies_anywhere.get() && proxy.is_some_and(|d| d != class);
         if !proxies || !self.cx.is_dynamic(ty) {
             return self.instance_test(place, ty, class);
         }

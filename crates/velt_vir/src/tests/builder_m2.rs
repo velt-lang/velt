@@ -143,6 +143,7 @@ pub(super) fn adt_lit(def: DefId, fields: Vec<Expr>, ty: TyId) -> Expr {
             type_args: vec![],
             fields,
             converted: velt_sema::hir::Conversion::No,
+            spread: None,
         },
         ty,
     )
@@ -271,6 +272,7 @@ pub(super) fn closure_def(
             inner: l,
             mode: *mode,
             share: false,
+            counted: false,
         });
         inner.push(l);
     }

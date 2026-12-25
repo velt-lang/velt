@@ -68,7 +68,7 @@ describe("velt owner", () => {
 
   it("says its usage otherwise", () => {
     const usage =
-      "usage: velt owner list <pkg|@scope> | velt owner add <pkg|@scope> <user> | velt owner remove <pkg|@scope> <user>";
+      "usage: velt owner list <pkg> | velt owner add <pkg> <user> | velt owner remove <pkg> <user>";
     const wrong: string[][] = [
       [],
       ["list"],

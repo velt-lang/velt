@@ -1,0 +1,66 @@
+- 0
+await undefined undefined,0,1,2,3,4,5,6,7,8
+await unknown undefined undefined,0,1,2,3,4,5,6,7,8
+await plain undefined undefined,0,1,2,3,4,5,6,7,8
+all literal 0,undefined undefined,number 1,1,2,3,4,5,6,7,8
+all array 0,undefined undefined,string v,1,2,3,4,5,6,7,8
+all spread 0,undefined undefined,object,1,2,3,4,5,6,7,8
+race 0,undefined undefined,1,2,3,4,5,6,7,8
+race array 0,undefined undefined,1,2,3,4,5,6,7,8
+any 0,undefined undefined,1,2,3,4,5,6,7,8
+settled 0,undefined undefined,undefined undefined,1,2,3,4,5,6,7,8
+resolve undefined undefined,0,1,2,3,4,5,6,7,8
+return undefined undefined,0,1,2,3,4,5,6,7,8
+return block 0,undefined undefined,undefined undefined,1,2,3,4,5,6,7,8
+field undefined undefined,0,1,2,3,4,5,6,7,8
+undefined undefined
+- 1
+await string v,0,1,2,3,4,5,6,7,8
+await unknown object,0,1,2,3,4,5,6,7,8
+await plain string v,0,1,2,3,4,5,6,7,8
+all literal 0,string v,number 1,1,2,3,4,5,6,7,8
+all array 0,string v,string v,1,2,3,4,5,6,7,8
+all spread 0,object,object,1,2,3,4,5,6,7,8
+race 0,string v,1,2,3,4,5,6,7,8
+race array 0,string v,1,2,3,4,5,6,7,8
+any 0,object,1,2,3,4,5,6,7,8
+settled 0,string v,undefined undefined,1,2,3,4,5,6,7,8
+resolve string v,0,1,2,3,4,5,6,7,8
+return 0,1,string v,2,3,4,5,6,7,8
+return block 0,1,2,object,undefined undefined,3,4,5,6,7,8
+field string v,0,1,2,3,4,5,6,7,8
+string v
+- 2
+await 0,caught no,1,2,3,4,5,6,7,8
+await unknown 0,caught no,1,2,3,4,5,6,7,8
+await plain 0,caught no,1,2,3,4,5,6,7,8
+all literal 0,1,caught no,2,3,4,5,6,7,8
+all array 0,1,caught no,2,3,4,5,6,7,8
+all spread 0,1,caught no,2,3,4,5,6,7,8
+race 0,1,caught no,2,3,4,5,6,7,8
+race array 0,1,caught no,2,3,4,5,6,7,8
+any 0,1,caught all,2,3,4,5,6,7,8
+settled 0,rejected,undefined undefined,1,2,3,4,5,6,7,8
+resolve 0,caught no,1,2,3,4,5,6,7,8
+return 0,1,2,caught no,3,4,5,6,7,8
+return block 0,1,2,caught no,3,4,5,6,7,8
+field 0,caught no,1,2,3,4,5,6,7,8
+caught no
+- 3
+await object null,0,1,2,3,4,5,6,7,8
+await unknown object null,0,1,2,3,4,5,6,7,8
+await plain number 5,0,1,2,3,4,5,6,7,8
+all literal 0,object null,number 1,1,2,3,4,5,6,7,8
+all array 0,object null,string v,1,2,3,4,5,6,7,8
+all spread 0,object null,object,1,2,3,4,5,6,7,8
+race 0,object null,1,2,3,4,5,6,7,8
+race array 0,number 5,1,2,3,4,5,6,7,8
+any 0,object null,1,2,3,4,5,6,7,8
+settled 0,object null,undefined undefined,1,2,3,4,5,6,7,8
+resolve object null,0,1,2,3,4,5,6,7,8
+return object null,0,1,2,3,4,5,6,7,8
+return block 0,object null,undefined undefined,1,2,3,4,5,6,7,8
+field object null,0,1,2,3,4,5,6,7,8
+object null
+number 1,string y,undefined undefined,object null,undefined undefined,late
+undefined undefined 3

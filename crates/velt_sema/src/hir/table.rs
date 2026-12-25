@@ -5,7 +5,30 @@ use super::{Nothing, TyId, TyKind};
 #[derive(Clone, Debug, Default)]
 pub struct TyTable {
     kinds: Vec<TyKind>,
+    /// Per type, what it may mention ([`Mentions`]).
+    mentions: Vec<Mentions>,
     map: rustc_hash::FxHashMap<TyKind, TyId>,
+}
+
+/// What a type may mention, itself or in a part of it at any depth: found once, when the type is
+/// made, so a walk that looks for one of these knows where there is none.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Mentions(u8);
+
+impl Mentions {
+    /// `TyKind::Param`.
+    pub const PARAM: Mentions = Mentions(1);
+    /// `TyKind::Op`.
+    pub const OP: Mentions = Mentions(2);
+    /// `TyKind::Ptr`.
+    pub const PTR: Mentions = Mentions(4);
+    /// `TyKind::Error`.
+    pub const ERROR: Mentions = Mentions(8);
+    const ALL: Mentions = Mentions(15);
+
+    fn and(self, o: Mentions) -> Mentions {
+        Mentions(self.0 | o.0)
+    }
 }
 
 impl TyTable {
@@ -33,19 +56,61 @@ impl TyTable {
         if let Some(&id) = self.map.get(&kind) {
             return id;
         }
-        let id = TyId(self.kinds.len() as u32);
-        self.kinds.push(kind.clone());
+        let mentions = self.mentions_of(&kind);
+        let id = self.push(kind.clone(), mentions);
         self.map.insert(kind, id);
         id
     }
 
-    /// A second type of kind `kind`, distinct from the one `intern` gives (which stays the one
-    /// the kind names): a twin that sema checks differently and replaces with the interned type
-    /// before lowering (a read-only array, `Types::readonly_array`). Lowering never sees one.
-    pub fn twin(&mut self, kind: TyKind) -> TyId {
+    fn push(&mut self, kind: TyKind, mentions: Mentions) -> TyId {
         let id = TyId(self.kinds.len() as u32);
         self.kinds.push(kind);
+        self.mentions.push(mentions);
         id
+    }
+
+    /// What a type of kind `kind` mentions, by what its parts do.
+    fn mentions_of(&self, kind: &TyKind) -> Mentions {
+        let of = |ts: &[TyId]| {
+            (ts.iter()).fold(Mentions::default(), |m, t| {
+                m.and((self.mentions.get(t.0 as usize)).map_or(Mentions::ALL, |m| *m))
+            })
+        };
+        match kind {
+            TyKind::Param(_) => Mentions::PARAM,
+            TyKind::Error => Mentions::ERROR,
+            TyKind::Op(_, ts) => Mentions::OP.and(of(ts)),
+            TyKind::Ptr(t) => Mentions::PTR.and(of(&[*t])),
+            TyKind::Adt(_, ts) | TyKind::Dyn(_, ts) | TyKind::Tuple(ts) => of(ts),
+            TyKind::Array(t) | TyKind::Option(t, _) | TyKind::Shared(t) => of(&[*t]),
+            TyKind::Map(a, b) | TyKind::Result(a, b) | TyKind::Promise(a, b) => of(&[*a, *b]),
+            TyKind::FnPtr {
+                params,
+                ret,
+                throws,
+                ..
+            } => of(params).and(of(&[*ret, *throws])),
+            _ => Mentions::default(),
+        }
+    }
+
+    /// May `t` mention `what`? False only where it doesn't.
+    pub fn may_mention(&self, t: TyId, what: Mentions) -> bool {
+        self.mentions[t.0 as usize].0 & what.0 != 0
+    }
+
+    /// A second type of kind `kind`, distinct from the one `intern` gives (which stays the one
+    /// the kind names): a twin that sema checks differently and replaces with the interned type
+    /// before lowering (a read-only array, `Types::readonly_array`). Lowering never sees one. It
+    /// may mention anything ([`Self::may_mention`]): what it stands for is not all in its kind.
+    pub fn twin(&mut self, kind: TyKind) -> TyId {
+        self.push(kind, Mentions::ALL)
+    }
+
+    /// [`Self::twin`] of a kind that has all the twin mentions.
+    pub fn plain_twin(&mut self, kind: TyKind) -> TyId {
+        let mentions = self.mentions_of(&kind);
+        self.push(kind, mentions)
     }
 
     /// The type a `WrapSome` / `UnwrapSome` / `PatKind::Some` of option type `t` holds: `T` of

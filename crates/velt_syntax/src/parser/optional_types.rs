@@ -24,7 +24,7 @@ pub(super) fn optional_param(ty: TypeExpr) -> TypeExpr {
 /// `T | undefined` for the written type of an optional parameter or field (`name?: T`), keeping
 /// `T`'s span; the added `undefined` is zero-width, at the end of `T`. A type that already
 /// admits `undefined` stays as it is.
-pub(super) fn or_undefined(ty: TypeExpr) -> TypeExpr {
+pub fn or_undefined(ty: TypeExpr) -> TypeExpr {
     if has_undefined(&ty) {
         return ty;
     }

@@ -1,0 +1,18 @@
+read a true
+b b b id
+read 1 true
+7 7 7 id
+name=b,n=7
+1 1 1 true false undefined
+7 7 7 o o other
+14 h 8 {} 0
+changed changed
+1 2 undefined true x,y
+false undefined p
+5 1 p,k
+k
+Cannot delete property 'f' of #<Object>
+7
+true false true true false
+false true 37
+true true false false

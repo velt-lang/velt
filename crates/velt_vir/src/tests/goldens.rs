@@ -494,12 +494,12 @@ fn snapshot_greet() {
     _16 = &_15
     call fn#6 _V3stdP4langP5hooksP9str__coreN9strbufNew(_14, _16) -> bb1
   bb1:
-    _17 = cast static#17 as u64
+    _17 = cast static#15 as u64
     call fn#7 _V3stdP4langP5hooksP9str__coreN11strPushText(_16, _17, 30064771079_u64) -> bb2
   bb2:
-    call fn#9 _V3stdP4langP5hooksP9str__coreN9strAppend(_16, _0) -> bb3
+    call fn#15 _V3stdP4langP5hooksP9str__coreN9strAppend(_16, _0) -> bb3
   bb3:
-    call fn#15 _V3stdP4langP5hooksP9str__coreN11strPushByte(_16, 33_u8) -> bb4
+    call fn#9 _V3stdP4langP5hooksP9str__coreN11strPushByte(_16, 33_u8) -> bb4
   bb4:
     (*_1 as agg#0) = _15
     return ()

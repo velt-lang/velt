@@ -31,7 +31,7 @@ declare c("c") function openat$fdw(
   fd: i32,
   path: readonly u8[],
   oflag: i32,
-  ...args: CVarArgs,
+  ...args: CVarArgs
 ): i32;
 declare c("c") function close$fdw(fd: i32): i32;
 declare c("c") function read$fdw(fd: i32, buf: u8[], nbyte: usize): isize;

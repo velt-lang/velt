@@ -44,6 +44,12 @@ impl FnCx<'_, '_> {
         // is the function it wraps (`hir::Program::fn_wrappers`), as in JavaScript.
         let func = |s: &Self, t: TyId| matches!(s.cx.ty.kind(t), TyKind::FnPtr { .. });
         let funcs = func(self, l.ty) && func(self, r.ty);
+        // A union of classes and a class they extend (`v === base` with `v: Dog | Cat`, #6016):
+        // the union converts to that class.
+        let base = self.union_as_base(l.ty, r.ty);
+        if let Some(to) = base.or_else(|| self.union_as_base(r.ty, l.ty)) {
+            return (self.coerce(l, to), self.coerce(r, to));
+        }
         if l.ty == r.ty || !(funcs || object(self, l.ty) && object(self, r.ty)) {
             return (l, r);
         }
@@ -67,6 +73,26 @@ impl FnCx<'_, '_> {
             });
         }
         both
+    }
+
+    /// The class `b`, with the nothings of both types, when `u` is a union of classes that all
+    /// extend it: the type to compare the two at.
+    fn union_as_base(&mut self, u: TyId, b: TyId) -> Option<TyId> {
+        let nothing = match (self.cx.ty.nothing_of(u), self.cx.ty.nothing_of(b)) {
+            (Some(x), Some(y)) => Some(x.join(y)),
+            (x, y) => x.or(y),
+        };
+        let u = self.cx.ty.core(u).unwrap_or(u);
+        let b = self.cx.ty.core(b).unwrap_or(b);
+        let (base, _) = self.cx.class_of(b)?;
+        let members = self.cx.union_members(u)?;
+        let extend = members
+            .iter()
+            .all(|&m| (self.cx.class_of(m)).is_some_and(|(d, _)| self.cx.class_extends(d, base)));
+        extend.then(|| match nothing {
+            Some(n) => self.cx.ty.option_of(b, n),
+            None => b,
+        })
     }
 
     /// Is `v` a record type with `string` keys and `any` values (what `x as Record<string, any>`
@@ -171,6 +197,19 @@ impl FnCx<'_, '_> {
         Ok(self.intrinsic(hir::Intrinsic::AnyTo, ops, target, span))
     }
 
+    /// [`Self::related_iface_cast`] to an interface that extends `h`'s and adds a required member.
+    pub(super) fn extending_iface_cast(
+        &mut self,
+        h: hir::Expr,
+        target: TyId,
+        span: velt_common::Span,
+    ) -> Result<hir::Expr, hir::Expr> {
+        if !self.related_ifaces(h.ty, target) || !self.adds_required(h.ty, target) {
+            return Err(h);
+        }
+        self.related_iface_cast(h, target, span)
+    }
+
     /// The first member of `target` when `target` is a union of std `lib.dom` interfaces each
     /// related to `from`'s (`related_ifaces`), and `from` is one too. Only there: converting to
     /// the first member would stop a program whose value is another member, and no `lib.dom`
@@ -236,7 +275,7 @@ impl FnCx<'_, '_> {
         if x == y || std(self.cx, x) || std(self.cx, y) {
             return false;
         }
-        for d in (0..self.cx.info.len() as u32).map(DefId) {
+        for d in (self.cx.unit_base..self.cx.info.len() as u32).map(DefId) {
             if d == x || d == y {
                 continue;
             }

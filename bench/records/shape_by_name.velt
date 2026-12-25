@@ -1,0 +1,14 @@
+// Row for #379 records part 1a (reads by name of an 8-key literal). Count instructions (cachegrind), base and head compiler
+// with their std.
+type R = Record<string, number>;
+
+function main() {
+  let t = 0;
+  for (let i = 0; i < 1000000; i++) {
+    const r: R = { one: i, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8 };
+    t += (r.eight ?? 0) + (r.one ?? 0);
+  }
+  console.log(t);
+}
+
+main();

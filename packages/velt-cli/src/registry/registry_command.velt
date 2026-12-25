@@ -146,7 +146,7 @@ async function giveToken(root: string, name: string, add: bool): Promise<void> t
   const token = add ? await addUser(root, name) : await rotateToken(root, name);
   status(
     add ? "Added" : "Replaced",
-    `the token of \`${name}\` (shown once; the user stores it with \`velt login <registry-url>\`, or sets $VELT_REGISTRY_TOKEN in CI)`,
+    `the token of \`${name}\` (shown once; the user stores it with \`velt login <registry-url>\`, or in CI sets $VELT_REGISTRY to the URL and $VELT_REGISTRY_TOKEN to the token)`,
   );
   console.log(token);
 }

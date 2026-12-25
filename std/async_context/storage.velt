@@ -29,20 +29,20 @@ export class AsyncLocalStorage<T> {
     return inFrame(frameWith(contextFrame<Frame>(), this.#id, store, true), fn);
   }
 
-  /** Calls `fn` with this storage unset (`getStore()` is `null` in it), as `run` does. */
+  /** Calls `fn` with this storage unset (`getStore()` is `undefined` in it), as `run` does. */
   exit<R, E>(fn: () => R throws E): R throws E {
     return inFrame(frameWith(contextFrame<Frame>(), this.#id, null, false), fn);
   }
 
-  /** This storage's value in the current context, or `null` outside any `run` of it. */
-  getStore(): T | null {
+  /** This storage's value in the current context, or `undefined` outside any `run` of it. */
+  getStore(): T | undefined {
     const f = contextFrame<Frame>();
     if (f == null) {
-      return null;
+      return undefined;
     }
     const i = f.find(this.#id);
     if (i < 0) {
-      return null;
+      return undefined;
     }
     return f.values[i as usize] as T;
   }

@@ -1,0 +1,15 @@
+// check: no leaks
+// An overloaded generic function in a field of type `typeof f`, called through `any` (#5453).
+function signal<T extends (number | string)>(target: T): { value: T };
+function signal<T extends object>(target: T): T;
+function signal(target: any): any {
+  return typeof target === "object" ? target : { value: target };
+}
+
+interface Ctx {
+  signal: typeof signal;
+}
+
+const ctx: Ctx = { signal: signal };
+const s = (ctx.signal as any)(3);
+console.log(s.value);

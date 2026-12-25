@@ -1,0 +1,91 @@
+// Conversions to a type with more, or optional, fields keep the object's own key order (#5592),
+// wherever the value goes: a variable, an argument, a field, an element, a promise.
+// Node twin: key_order_converted_places.mjs.
+type L = { n?: number; s?: string };
+type LM = { n?: number; s?: string; more?: boolean };
+
+function mkL(k: number): L {
+  return k === 0 ? { n: 0, s: "y" } : { s: "x", n: 1 };
+}
+
+for (const k of [0, 1]) {
+  const m: LM = mkL(k);
+  console.log("opt", JSON.stringify(m), Object.keys(m).join());
+}
+
+class Holder {
+  l: LM;
+  constructor(l: L) {
+    this.l = l;
+  }
+}
+
+for (const k of [0, 1]) {
+  console.log("ctor", JSON.stringify(new Holder(mkL(k)).l));
+}
+
+function arg(m: LM): string {
+  return JSON.stringify(m);
+}
+
+for (const k of [0, 1]) {
+  console.log("arg", arg(mkL(k)), arg({ ...mkL(k), more: false }));
+}
+const arr: LM[] = [mkL(0), mkL(1), { more: true, s: "q" }, { s: "r", n: 1 }];
+console.log("arr", JSON.stringify(arr));
+
+async function pa(k: number): Promise<LM> {
+  await null;
+  return mkL(k);
+}
+
+console.log("async", JSON.stringify(await pa(0)), JSON.stringify(await pa(1)));
+
+interface Bx<T> {
+  v: T;
+  t: number;
+}
+
+function mb<T>(v: T, f: boolean): Bx<T> {
+  return f ? { t: 1, v } : { v, t: 2 };
+}
+
+interface Nm {
+  hi(): string;
+}
+
+class C1 implements Nm {
+  hi() {
+    return "c";
+  }
+}
+
+const w3: Bx<Nm> = mb(new C1(), true);
+const w4: Bx<Nm> = mb(new C1(), false);
+console.log("widen", Object.keys(w3).join(), Object.keys(w4).join());
+type U = { k: "l"; n?: number; s?: string } | { k: "o"; z: number };
+
+function mu(k: number): U {
+  return k > 0 ? { k: "l", ...mkL(k) } : { ...mkL(k), k: "l" };
+}
+
+console.log("union", JSON.stringify(mu(0)), JSON.stringify(mu(1)));
+const nul: LM | null = 1 > 0 ? mkL(1) : null;
+console.log("null", JSON.stringify(nul));
+const g = <T>(t: T, k: number): { t: T; l: LM } => ({ t, l: mkL(k) });
+console.log("gen", JSON.stringify(g(1, 1)), JSON.stringify(g("a", 0)));
+type R = { a: number; b: string };
+type RO = { a?: number; b?: string };
+
+function mr(f: boolean): R {
+  return f ? { b: "b", a: 1 } : { a: 1, b: "b" };
+}
+
+for (const f of [true, false]) {
+  const o: RO = mr(f);
+  console.log("req", JSON.stringify(o), Object.keys(o).join(), o);
+}
+for (const f of [true, false]) {
+  const o: RO = { ...mr(f), a: 3 };
+  console.log("req2", JSON.stringify(o));
+}

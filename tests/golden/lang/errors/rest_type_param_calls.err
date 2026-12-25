@@ -1,0 +1,8 @@
+rest_type_param_calls.velt:3:10: error: a function value whose rest parameter is typed by a type parameter (`...args: A`) takes a spread of an `A` there
+  = note: what `A` holds is known only where the function is used: pass its value on (`f(...args)`)
+rest_type_param_calls.velt:7:10: error: a function value whose rest parameter is typed by a type parameter (`...args: A`) takes a spread of an `A` there
+  = note: what `A` holds is known only where the function is used: pass its value on (`f(...args)`)
+rest_type_param_calls.velt:11:10: error: a function value whose rest parameter is typed by a type parameter (`...args: A`) takes a spread of an `A` there
+  = note: what `A` holds is known only where the function is used: pass its value on (`f(...args)`)
+rest_type_param_calls.velt:15:10: error: a function value whose rest parameter is typed by a type parameter (`...args: A`) takes a spread of an `A` there
+  = note: what `A` holds is known only where the function is used: pass its value on (`f(...args)`)

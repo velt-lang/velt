@@ -1,0 +1,14 @@
+field x,y {"b":["x","y"]}
+ReadonlyArray x {"b":["x"],"n":1}
+whole 3 [1,2,3]
+annotated true,false
+nested 2,0,1 [[1,2],[],[3]]
+recursive b,c {"tags":["a"],"kids":[{"tags":["b","c"],"kids":[]}]}
+optional 1 undefined {"a":[1],"b":null}
+optional undefined 2,3 {"b":[2,3]}
+union string false "s"
+union object true [1,2]
+union object false {"k":["z"]}
+record 1,2 {"a":[1,2],"b":[]}
+elements a,b 1 2 {"e":["a","b"],"d":[{"x":1}],"t":["y",2]}
+generic q

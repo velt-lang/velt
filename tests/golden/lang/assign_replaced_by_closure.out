@@ -1,0 +1,17 @@
+cls 9 1
+lone 1
+obj 9 1
+arr 9,2 1,2
+larr 1,2
+read 2 4 3,4
+rec {"a":1}
+twice 1
+inner 1
+passed 1
+each 2
+deep 1
+strs ac b
+same 9
+val 9 9 1
+tup 2z
+loop 31 gen 1 a aw 1

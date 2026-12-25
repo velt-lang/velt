@@ -6,11 +6,11 @@
 //! not blink out at each edit). Requests never wait for a job.
 
 use std::collections::HashMap;
-use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::Receiver;
 use lsp_types::Url;
+use velt_common::ice::caught;
 use velt_common::{Diagnostic, Diagnostics};
 
 use super::Server;
@@ -90,10 +90,10 @@ impl Server<'_> {
                 continue;
             };
             let (path, version) = (doc.path.clone(), doc.version);
-            let job = catch_unwind(AssertUnwindSafe(|| {
+            let job = caught(|| {
                 let root = analysis.root;
                 (self.loader).slow_diagnostics(&path, &analysis.sm, &analysis.modules, root)
-            }));
+            });
             let Ok(Some(job)) = job else {
                 continue;
             };
@@ -103,7 +103,7 @@ impl Server<'_> {
                 .stack_size(crate::SERVER_STACK_BYTES)
                 .spawn(move || {
                     // A crash in the job costs its findings, not the server.
-                    let found = catch_unwind(AssertUnwindSafe(job)).unwrap_or_default();
+                    let found = caught(job).unwrap_or_default();
                     let _ = tx.send(found);
                 });
             if spawned.is_ok() {

@@ -1,0 +1,6 @@
+action: swap
+get /: look 2 new text 3 true true pair 2 2 3 true 4 stringfunction true {"a":2,"b":"pair"}
+jit get /release: released
+jit await /slow: look 2 old text 2 true true pair 1 2 3 true 2 stringfunction true {"a":1,"b":"pair"} / text pair true 3
+jit background: /slow
+jit stdout: waiting

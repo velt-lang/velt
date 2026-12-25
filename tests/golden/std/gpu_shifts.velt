@@ -1,0 +1,32 @@
+// `xs[i] <<= 1` with the count written out is JavaScript's shift of 32 bits: `>>=` keeps the sign bit
+// of a `u32`'s bits, too. A count in a variable shifts the element's own type.
+import { gpu, gpuCode, index } from "velt/gpu";
+import { show } from "./_gpu_shown";
+
+function half(i: u32): u32 {
+  return i / 2;
+}
+
+@gpu
+function shifts(n: u32[], s: i32[], k: u32, @index i: u32): void {
+  n[i] <<= 1;
+  n[i + 1] >>= 2;
+  n[i + 2] >>>= 3;
+  n[i * 3] <<= 33;
+  n[4] = 300 << 2;
+  n[(i as i32) + 4] ^= 9;
+  s[i] <<= 5;
+  s[i + 1] >>= 1;
+  s[i + 2] >>>= 30;
+  s[i] |= 1;
+  s[1] &= 255;
+  n[i + 1] <<= k;
+  s[4] >>= k as i32;
+  n[half(i)] <<= 1;
+}
+
+const n: u32[] = [2147483655, 4026531845, 4026531840, 3000000000, 77];
+const s: i32[] = [-7, -9, -1, 4, -1000];
+shifts(n, s, 3, 0);
+console.log(n, s);
+show(gpuCode(shifts));

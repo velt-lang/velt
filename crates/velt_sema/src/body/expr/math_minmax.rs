@@ -3,7 +3,8 @@
 //! left to right. The prelude's `Math.min` takes the values past the second as a rest array,
 //! which a call builds on the heap each time; this keeps calls in loops allocation-free whether
 //! or not the inliner reaches them (#1570). A spread argument (`Math.min(...xs)`), no argument,
-//! a single argument and more than [`MAX_TREE_ARGS`] arguments keep the ordinary call.
+//! a single argument and more than [`MAX_TREE_ARGS`] arguments keep the ordinary call. Of `f32`s
+//! (`math_f32.rs`) the tree is of `minF32` / `maxF32`, on `f32`s.
 
 use velt_common::Span;
 use velt_syntax::ast;
@@ -65,6 +66,30 @@ impl FnCx<'_, '_> {
             .iter()
             .map(|a| self.expr_coerce(a, f64_, Want::Move))
             .collect();
+        let (d, ty, vals) = match self.math_args_f32(args, vals, span) {
+            Ok(vals) => match self.math_minmax_f32(helper == ix::math_min2, span) {
+                Some(d) => (d, self.f32_ty(), vals),
+                // A check that loads no module (the editor's): the numbers' function, rounded.
+                None => {
+                    let vals = vals.into_iter().map(|h| self.widened(h)).collect();
+                    let number = self.minmax_tree(d, f64_, vals, span)?;
+                    let f32_ = self.f32_ty();
+                    return Some(self.mk(H::Cast(Box::new(number)), f32_, span));
+                }
+            },
+            Err(vals) => (d, f64_, vals),
+        };
+        self.minmax_tree(d, ty, vals, span)
+    }
+
+    /// The calls of `d`, a minimum or maximum of two values of type `ty`, that give that of `vals`.
+    fn minmax_tree(
+        &mut self,
+        d: hir::DefId,
+        ty: hir::TyId,
+        vals: Vec<hir::Expr>,
+        span: Span,
+    ) -> Option<hir::Expr> {
         // A balanced tree, not a chain: `min2(min2(a, b), min2(c, d))`. Its leaves are the
         // arguments in source order and call arguments are evaluated left to right, so each
         // argument is still evaluated (and converted to a number) once, in order; `min2` /
@@ -82,7 +107,7 @@ impl FnCx<'_, '_> {
                             callee: hir::Callee::Def(d, vec![]),
                             args: vec![a, b],
                         },
-                        f64_,
+                        ty,
                         span,
                     ),
                     None => a,

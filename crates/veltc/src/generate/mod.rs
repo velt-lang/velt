@@ -63,8 +63,11 @@ pub(crate) fn check(
     // Absolute: the offer is the program's, not that of whichever program has the same path
     // relative to its working directory.
     let root_path = (modules.get(root)).map(|m| vpm::relpath::absolute(&sess.sm.get(m.file).path));
-    let offer_key = (declares.then_some(root_path).flatten())
-        .and_then(|p| cache::offer_key(&p, opts.require_main, opts.eager_std));
+    let offer_key = (declares.then_some(root_path).flatten()).and_then(|p| {
+        let whole_package = more.0.as_ref().is_some_and(|m| m.whole_package());
+        let (main, std) = (opts.require_main, opts.eager_std);
+        cache::offer_key(&p, main, std, whole_package, opts.check_only)
+    });
     if let Some(offer) = offer_key.as_ref().and_then(cache::load_offer) {
         let mark = sess.diagnostics.len();
         let files = offer.generator_files.clone();
@@ -80,6 +83,9 @@ pub(crate) fn check(
         sess.pending_kept = None;
         // Not covered: forget what checking with it reported, and start from scratch.
         sess.diagnostics.truncate(mark);
+        if !sess.globals_wanted.is_empty() {
+            return None;
+        }
     }
     let mut st = Rounds::default();
     let program = rounds(
@@ -135,6 +141,7 @@ fn check_without_generators(
     let t = Instant::now();
     let has_more = more.is_some();
     let finder = more.as_ref().and_then(|m| m.prebuilt);
+    let known = more.as_ref().and_then(|m| m.known);
     let linked = |hook: usize| finder.is_some_and(|f| f.linked(hook));
     let prebuilt = finder.map(|_| &linked as &velt_sema::PrebuiltFn);
     let shared = std::sync::Mutex::new((&mut *sess, more));
@@ -147,6 +154,7 @@ fn check_without_generators(
         run: &serve,
         kept,
         prebuilt,
+        known,
     });
     let (out, diags) =
         velt_sema::check_generating(modules, root, opts, &GenInput::default(), &[], None, loads);
@@ -196,13 +204,18 @@ fn check_offered(
             return None;
         }
         let declaring = Declaring::of(modules, &[]);
-        sources.push(generated_module(declaring, &f.module, &f.path, file, ast)?);
+        let module = generated_module(declaring, &f.module, &f.path, file, ast)?;
+        want_globals(sess, declaring, &f.module, (&f.text, &module.ast));
+        sources.push(module);
         input.files.push(file);
         input.modules.push(GenModule {
             path: f.path,
             declaring: f.module,
             access: f.access,
         });
+    }
+    if !sess.globals_wanted.is_empty() {
+        return None;
     }
     input.instances = offer.instances;
     // Generated code a check would rewrite (`needs_rewrite`) is checked as a program module.
@@ -215,6 +228,7 @@ fn check_offered(
     let t = Instant::now();
     let has_more = more.is_some();
     let finder = more.as_ref().and_then(|m| m.prebuilt);
+    let known = more.as_ref().and_then(|m| m.known);
     let linked = |hook: usize| finder.is_some_and(|f| f.linked(hook));
     let prebuilt = finder.map(|_| &linked as &velt_sema::PrebuiltFn);
     let shared = std::sync::Mutex::new((&mut *sess, more));
@@ -227,6 +241,7 @@ fn check_offered(
         run: &serve,
         kept,
         prebuilt,
+        known,
     });
     let keep = shared.lock().ok()?.0.keep_check;
     let ((out, diags), pending) = match keep {
@@ -290,6 +305,7 @@ fn rounds(
 ) -> Option<hir::Program> {
     let has_more = more.is_some();
     let finder = more.as_ref().and_then(|m| m.prebuilt);
+    let known = more.as_ref().and_then(|m| m.known);
     let linked = |hook: usize| finder.is_some_and(|f| f.linked(hook));
     let prebuilt = finder.map(|_| &linked as &velt_sema::PrebuiltFn);
     let keep = sess.keep_check;
@@ -320,6 +336,7 @@ fn rounds(
             run: &serve,
             kept,
             prebuilt,
+            known,
         });
         // The first check of the program's own modules, with nothing generated yet, can be
         // kept (`velt_sema::kept`).
@@ -494,6 +511,7 @@ fn generate_now(
         let Some(gm) = generated_module(current, &g.declaring, &path, file, ast) else {
             continue;
         };
+        want_globals(sess, current, &g.declaring, (&g.text, &gm.ast));
         let module = GenModule {
             path: path.clone(),
             declaring: g.declaring.clone(),
@@ -512,6 +530,9 @@ fn generate_now(
             text: g.text,
             access: g.access,
         });
+    }
+    if !sess.globals_wanted.is_empty() {
+        return None;
     }
     for inst in &mut generated.instances {
         inst.body_module = module_path(&inst.module, batch_no);
@@ -556,13 +577,30 @@ fn generated_module(
         // The program's, as for a std generator's module (`is_std: false`): lowering builds what a
         // generated module defines, so its definitions are live roots (velt_sema `live_roots`),
         // which a dependency package's are not.
-        is_dependency: false,
+        package: None,
+        worker_class: Default::default(),
         extra: false,
     })
 }
 
 fn file_path_of(sm: &velt_common::SourceMap, file: FileId) -> String {
     sm.get(file).path.display().to_string()
+}
+
+/// Note the globals (velt_loader `globals`) not loaded that the code `text`, generated for module
+/// `declaring` of `modules` and parsed as `ast`, uses: this check ends, and the program is loaded
+/// again with them (`sema_stage`). What std's generators write uses what their std module imports.
+fn want_globals(
+    sess: &mut Session,
+    modules: Declaring,
+    declaring: &str,
+    (text, ast): (&str, &velt_syntax::ast::Module),
+) {
+    if !declaring.starts_with(velt_common::std_modules::CANONICAL_PREFIX) {
+        let own = modules.modules.iter().find(|m| m.path == declaring);
+        let used = (sess.later_globals).used_by(text, ast, own.map(|m| &m.ast));
+        sess.globals_wanted.extend(used);
+    }
 }
 
 /// Whether module `m` declares a generated function.
@@ -599,7 +637,8 @@ fn copy_module(m: &SourceModule) -> SourceModule {
         imports: m.imports.clone(),
         jsx_runtime: m.jsx_runtime.clone(),
         lazy_bodies: m.lazy_bodies.clone(),
-        is_dependency: m.is_dependency,
+        package: m.package.clone(),
+        worker_class: m.worker_class,
         extra: m.extra,
     }
 }

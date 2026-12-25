@@ -8,8 +8,8 @@ use velt_common::Span;
 
 use crate::ctx::Ctx;
 use crate::hir::{
-    Callee, Def, DefId, Expr, ExprKind as E, FnDef, Intrinsic, LocalId, Pat, PatKind, Stmt,
-    StmtKind as S, TyKind, UseMode,
+    AdtKind, Callee, Def, DefId, Expr, ExprKind as E, FnDef, Intrinsic, LocalId, Pat, PatKind,
+    Stmt, StmtKind as S, TyId, TyKind, UseMode,
 };
 use crate::visit::{self, VisitMut};
 
@@ -20,12 +20,12 @@ use crate::visit::{self, VisitMut};
 /// `any` value), a share of it passed anywhere, or a closure it creates. Unknown cases count as
 /// modifying.
 ///
-/// With `inside`, changing the inside of a class instance or an array the name holds (calling a
-/// method that changes it, writing a field or an element) is not modifying it: the closures
-/// given to the call are its only users of the object ([`super::share_object_captures`]), so,
-/// as an argument that changes the inside of an object another argument passes by reference
-/// (the module's rules), the closure shares the object, which JS shares too (#4967). Assigning
-/// the name or taking the object over is modifying it still.
+/// With `inside`, changing the inside of a class instance, an interface value or an array the name
+/// holds (calling a method that changes it, writing a field or an element) is not modifying it:
+/// the closures given to the call are its only users of the object
+/// ([`super::share_object_captures`]), so, as an argument that changes the inside of an object
+/// another argument passes by reference (the module's rules), the closure shares the object, which
+/// JS shares too (#4967). Assigning the name or taking the object over is modifying it still.
 pub(super) fn modifies_capture(
     cx: &Ctx,
     c: DefId,
@@ -47,6 +47,7 @@ pub(super) fn modifies_capture(
     let mut aliases = Aliasing {
         cx,
         f,
+        inside,
         names: FxHashSet::from_iter([cap.inner]),
         inits: FxHashSet::default(),
         grew: false,
@@ -106,6 +107,8 @@ pub(super) fn alias_root(e: &Expr) -> Option<LocalId> {
 struct Aliasing<'a, 'm> {
     cx: &'a Ctx<'m>,
     f: &'a FnDef,
+    /// As `modifies_capture`'s.
+    inside: bool,
     names: FxHashSet<LocalId>,
     /// Spans of the initializers that bind a name (a share there is that name's).
     inits: FxHashSet<Span>,
@@ -120,13 +123,21 @@ impl Aliasing<'_, '_> {
     fn bind(&mut self, l: LocalId) {
         let ty = self.f.body.locals[l.0 as usize].ty;
         // A string read out of the capture is a value of its own: nothing done to it changes
-        // the capture (#5049).
+        // the capture (#5049). So is a function (`[...this.subs]`, #5850), and with `inside` an
+        // object, whose own inside may change.
         let own = self.cx.class_of(ty).is_some()
-            || matches!(self.cx.ty.kind(ty), TyKind::Dyn(..))
-            || self.cx.is_string_value(ty);
+            || matches!(self.cx.ty.kind(ty), TyKind::Dyn(..) | TyKind::FnPtr { .. })
+            || self.cx.is_string_value(ty)
+            || self.inside && self.is_object(ty);
         if !own && self.names.insert(l) {
             self.grew = true;
         }
+    }
+
+    /// Is `ty` an object literal's type?
+    fn is_object(&self, ty: TyId) -> bool {
+        matches!(self.cx.ty.kind(ty), TyKind::Adt(d, _)
+            if self.cx.adt(*d).is_some_and(|a| a.kind == AdtKind::Anon))
     }
 
     fn bind_pat(&mut self, p: &Pat) {
@@ -184,7 +195,7 @@ struct Changes<'a, 'm> {
 /// to, while the name itself keeps the same object?
 fn by_reference(cx: &Ctx, f: &FnDef, l: LocalId) -> bool {
     let ty = f.body.locals[l.0 as usize].ty;
-    cx.class_of(ty).is_some() || matches!(cx.ty.kind(ty), TyKind::Array(_))
+    cx.class_of(ty).is_some() || matches!(cx.ty.kind(ty), TyKind::Array(_) | TyKind::Dyn(..))
 }
 
 impl Changes<'_, '_> {

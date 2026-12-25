@@ -1,0 +1,9 @@
+// A field written through `P & { extra: string | number }` where `P` holds it as a narrower type:
+// TypeScript lets the write store a value the object's own field can't hold.
+function set<P>(props: P & { extra: string | number }): void {
+  props.extra = 3;
+}
+
+const o: { extra: string } = { extra: "a" };
+set<{ extra: string }>(o);
+console.log(o.extra);

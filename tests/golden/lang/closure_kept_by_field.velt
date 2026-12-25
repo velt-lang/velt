@@ -1,0 +1,99 @@
+// A closure that changes what it captured is refused when an object holding it goes to another
+// task (errors/closure_crosses_by_field), and only then: here objects with functions of the same
+// type go to one, and the closures that change `n` are kept elsewhere (#6013): in an array, a
+// map, a set, a record, another object type, a class, a class with a field of the same name.
+import { channel } from "velt/sync";
+
+type Options = { shown?: () => void };
+type Hooks = { done: () => void };
+
+class Ends {
+  readonly all: (() => void)[] = [];
+
+  add(end: () => void): void {
+    this.all.push(end);
+  }
+}
+
+class Slider {
+  shown: () => void = () => {};
+  onChange: ((v: number) => void) | null = null;
+}
+
+function make(shown: (() => void) | null = null): Options {
+  return { shown: shown ?? undefined };
+}
+
+function set(o: Options, f: () => void): void {
+  o.shown = f;
+}
+
+async function main() {
+  const c = channel<Options>();
+  let n = 0;
+
+  const ends = new Ends();
+  ends.add(() => {
+    n += 1;
+  });
+  const named = new Map<string, () => void>();
+  named.set("a", () => {
+    n += 10;
+  });
+  const each = new Set<() => void>();
+  each.add(() => {
+    n += 100;
+  });
+  const byKey: Record<string, () => void> = {};
+  byKey.b = () => {
+    n += 1000;
+  };
+  const hooks: Hooks = {
+    done: () => {
+      n += 10000;
+    },
+  };
+  const slider = new Slider();
+  slider.shown = () => {
+    n += 100000;
+  };
+  slider.onChange = (v) => {
+    n += v;
+  };
+
+  // By a literal, by an assignment, through a function, copied, from another object's field.
+  const say = (what: string) => () => console.log(what);
+  const assigned: Options = {};
+  assigned.shown = say("assigned");
+  const passed: Options = {};
+  set(passed, say("passed"));
+  const first: Options = { shown: say("copied") };
+  const other = { hook: say("read") };
+  const { hook } = other;
+  const sent: Options[] = [
+    { shown: say("literal") },
+    assigned,
+    passed,
+    { ...first },
+    { shown: other.hook },
+    { shown: hook },
+    make(say("made")),
+    make(),
+  ];
+  for (const o of sent) {
+    await c.send(o);
+    const got = await c.receive();
+    got?.shown?.();
+  }
+
+  ends.all[0]();
+  named.get("a")?.();
+  each.forEach((f) => f());
+  byKey.b();
+  hooks.done();
+  slider.shown();
+  slider.onChange?.(1000000);
+  console.log(n);
+}
+
+await main();

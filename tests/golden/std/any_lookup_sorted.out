@@ -1,0 +1,10 @@
+sorted 2.5 false undefined false true
+sorted 300 false undefined false true
+sorted 2 false undefined false true
+sorted null false undefined false true
+sorted 2 true two true false
+btree 2.5 false undefined false true
+btree 300 false undefined false true
+btree 2 false undefined false true
+btree null false undefined false true
+btree 2 true two true false

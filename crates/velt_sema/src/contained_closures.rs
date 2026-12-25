@@ -18,7 +18,7 @@ use crate::weak_threads::peel;
 /// The contained closures of the program's own code (std's closures are never matched).
 pub(crate) fn contained(cx: &Ctx) -> FxHashSet<DefId> {
     let mut out = FxHashSet::default();
-    for i in 0..cx.defs.len() {
+    for i in cx.unit_base as usize..cx.defs.len() {
         let d = DefId(i as u32);
         let std = cx.try_fn(d).is_none_or(|f| cx.scopes[f.module].is_std);
         let Some(Def::Fn(f)) = &cx.defs[i] else {

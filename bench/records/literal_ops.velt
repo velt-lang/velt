@@ -1,0 +1,24 @@
+// Row for #379 records part 1a: record literals with keys written as names (shaped), made and
+// used the way JSX props are, 200,000 times: reads by name, `in`, a write of a key the literal
+// has, `Object.keys`, a spread into a new object and `JSON.stringify` of one in 16. Count
+// instructions (cachegrind), base and head compiler with their std.
+function main() {
+  let total = 0;
+  let text = 0;
+  for (let i = 0; i < 200000; i++) {
+    const props: Record<string, any> = { id: i, class: "row", title: "t", selected: false };
+    if ("title" in props && props.class == "row") {
+      total += props.id as number;
+    }
+    props.selected = (i & 1) == 0;
+    total += Object.keys(props).length;
+    const copy: Record<string, any> = { ...props };
+    total += copy.selected ? 1 : 0;
+    if ((i & 15) == 0) {
+      text += JSON.stringify(props).length;
+    }
+  }
+  console.log(total, text);
+}
+
+main();

@@ -1,0 +1,31 @@
+// check: no leaks
+// `x["m"](…)` of an `any` calls the member as `x.m(…)` does (#5478).
+class G {
+  v = "a";
+  static made = 0;
+  up(x: string): string {
+    return this.v + x;
+  }
+  get f() {
+    return (n: number) => n + this.v;
+  }
+}
+
+const x: any = new G();
+console.log(x["up"]("c"), x["f"](2), x?.["up"]("d"));
+const o: any = { "a-b": (n: number) => n * 2, n: 1, inner: { go: (s: string) => s + "!" } };
+console.log(o["a-b"](4), o.inner["go"]("x"));
+try {
+  o["missing"](1);
+} catch (e) {
+  console.log((e as Error).message);
+}
+const s: any = "abc";
+console.log(s["toUpperCase"](), s["slice"](1));
+const xs: any = [1, 2];
+xs["push"](5);
+console.log(xs, xs["map"]((v: number) => v * 2));
+// An array index is an element.
+const fs: any = [(n: number) => n + 1, (n: number) => n * 10];
+const holder: any = { fs, "7": (n: number) => -n };
+console.log(fs["1"](3), holder.fs["0"](3), holder["7"](4));

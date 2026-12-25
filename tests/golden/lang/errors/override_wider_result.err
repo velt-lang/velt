@@ -1,0 +1,5 @@
+override_wider_result.velt:25:3: error: method `get` does not have the same signature as the base class method it overrides
+override_wider_result.velt:28:12: error: method `find` does not have the same signature as the base class method it overrides
+override_wider_result.velt:31:12: error: method `maybe` does not have the same signature as the base class method it overrides
+override_wider_result.velt:34:12: error: method `num` does not have the same signature as the base class method it overrides
+override_wider_result.velt:37:16: error: method `size` does not have the same signature as the base class method it overrides

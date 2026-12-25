@@ -1,0 +1,16 @@
+// A value made by a generic function whose result takes `P & { c?: string }`, called in its own
+// initializer's closure. Expected output: Node's.
+function component<P>(f: (again: bool) => string): (p: P & { c?: string }) => string {
+  return (p: P & { c?: string }) => f(false) + (p.c ?? "");
+}
+
+const R = component<{ n: i64 }>((again) => again ? R({ n: 0 }) : "one");
+console.log(R({ n: 2 }));
+
+function counted<P>(f: (again: bool) => string): (p: P & { c?: string }) => string {
+  let k = 0;
+  return (p: P & { c?: string }) => f(k++ < 2) + (p.c ?? "-");
+}
+
+const Twice = counted<{ n: i64 }>((again) => again ? "<" + Twice({ n: 0, c: "in" }) + ">" : "one");
+console.log(Twice({ n: 2 }), Twice({ n: 1, c: "x" }));

@@ -1,0 +1,96 @@
+// check: no leaks
+// A weak map entry whose key or value holds a closure over a value that may be `null` (#5859): the
+// entry is walked through what the closure captured, by value and as a variable it assigns, and
+// goes with its key while the map is alive.
+let freed = 0;
+class Item {
+  constructor(public id: number) {}
+  [Symbol.dispose](): void {
+    freed++;
+  }
+}
+
+// Only its holder refers to one.
+class Part {
+  readonly #item: Item;
+  constructor(item: Item) {
+    this.#item = item;
+  }
+  get id(): number {
+    return this.#item.id;
+  }
+}
+class Key {
+  f: () => number = () => 0;
+}
+
+function capture(i: number, on: boolean, a: Item): () => number {
+  switch (i) {
+    case 0: {
+      const part = on ? new Part(a) : null;
+      return () => part?.id ?? 0;
+    }
+    case 1: {
+      const part = on ? new Part(a) : undefined;
+      return () => part?.id ?? 0;
+    }
+    case 2: {
+      let part = on ? new Part(a) : null;
+      return () => {
+        const id = part?.id ?? 0;
+        part = id < 0 ? null : part;
+        return id;
+      };
+    }
+    case 3: {
+      const item = on ? a : null;
+      return () => item?.id ?? 0;
+    }
+    case 4: {
+      const parts = on ? [new Part(a), null] : null;
+      return () => parts?.[0]?.id ?? 0;
+    }
+    case 5: {
+      const pair: [Part | null, number] | null = on ? [new Part(a), 1] : null;
+      return () => pair?.[0]?.id ?? 0;
+    }
+    case 6: {
+      const either: Part | Item | string | null = on ? new Part(a) : null;
+      return () => (either instanceof Part ? either.id : 0);
+    }
+    case 7: {
+      const map = on ? new Map<string, Part | null>([["a", new Part(a)], ["b", null]]) : null;
+      return () => map?.get("a")?.id ?? 0;
+    }
+    case 8: {
+      const set = on ? new Set<Item>([a]) : null;
+      return () => (set?.has(a) ? a.id : 0);
+    }
+    case 9: {
+      const ref = on ? new WeakRef(a) : null;
+      return () => ref?.deref()?.id ?? 0;
+    }
+    default: {
+      const f = on ? capture(0, true, a) : null;
+      return () => f?.() ?? 0;
+    }
+  }
+}
+
+const KINDS = 11;
+const byKey = new WeakMap<Key, number>();
+const back = new WeakMap<Item, () => number>();
+function round(i: number, on: boolean): string {
+  const k = new Key();
+  k.f = capture(i, on, new Item(i + 1));
+  byKey.set(k, i);
+  const own = new Item(i + 100);
+  back.set(own, capture(i, on, own));
+  return `${byKey.get(k)} ${k.f()} ${back.get(own)?.()}`;
+}
+
+for (let i = 0; i < KINDS; i++) {
+  const before = freed;
+  const lines = [round(i, true), round(i, false)];
+  console.log(lines.join(", "), "freed", freed - before);
+}

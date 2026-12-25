@@ -1,0 +1,4 @@
+overload_set_cast_no_fit.velt:14:11: error: cannot cast `Two` as `Other`
+overload_set_cast_no_fit.velt:15:18: error: mismatched types
+overload_set_cast_no_fit.velt:16:11: error: cannot cast `Two` as `(boolean) => boolean`
+overload_set_cast_no_fit.velt:17:36: error: mismatched types

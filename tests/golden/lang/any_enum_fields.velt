@@ -1,0 +1,77 @@
+// Fields, elements and results of an enum type read and written through `any` (#5653).
+// check: no leaks
+enum Mode {
+  A,
+  B,
+}
+
+enum Col {
+  Red = "red",
+  Blue = "blue",
+}
+
+enum Mix {
+  N = 2,
+  S = 5,
+}
+
+interface I {
+  m: Mode;
+  c: Col;
+  x: Mix;
+  o?: Mode;
+  n: Mode | null;
+  u: Mode | string;
+  a: Mode[];
+  t: [Mode, Col];
+  r: Record<string, Col>;
+}
+
+const i: I = {
+  m: Mode.B,
+  c: Col.Blue,
+  x: Mix.S,
+  n: Mode.A,
+  u: "red",
+  a: [Mode.A, Mode.B],
+  t: [Mode.B, Col.Red],
+  r: { k: Col.Blue },
+};
+const x: any = i;
+for (const k of ["m", "c", "x", "o", "n", "u"]) {
+  console.log(k, x[k], typeof x[k]);
+}
+console.log(x.a[1], x.t[0], x.t[1], x.r.k);
+console.log(JSON.stringify(x), x);
+console.log(Object.values(x).length, x.m === Mode.B, x.c === "blue");
+x.m = 0;
+x.c = "red";
+x.n = null;
+x.x = 5;
+x.o = 1;
+console.log(i.m === Mode.A, i.c, i.n, i.x, i.o);
+x.a[0] = 1;
+x.t[1] = "blue";
+x.r.z = "red";
+console.log(i.a, i.t, i.r);
+
+class K {
+  m: Mode = Mode.B;
+  c: Col = Col.Red;
+  get g(): Mode {
+    return this.m;
+  }
+  set s(v: Col) {
+    this.c = v;
+  }
+  f(m: Mode): Col {
+    return m === Mode.A ? Col.Red : Col.Blue;
+  }
+}
+
+const kk = new K();
+const y: any = kk;
+console.log(y.m, y.c, y.g, y.f(1));
+y.s = "blue";
+console.log(kk.c);
+console.log({ ...x }.m, Object.entries(y));

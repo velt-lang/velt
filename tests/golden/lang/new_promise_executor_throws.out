@@ -1,0 +1,16 @@
+throw: RangeError: own
+2
+call: TooLow low -2 3
+untyped: TooLow low -3 3
+void: TooLow low -4 3
+returned 1
+returned: TooLow low -5 3
+both 1
+both: RangeError: high
+both: TooLow low -6 3
+field: TooLow low -7 3
+resolved first: 4
+rejected first: RangeError: rejected
+catch: TooLow low -10 3
+0
+nested: TooLow low -11 3

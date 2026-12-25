@@ -1,0 +1,6 @@
+module 2
+local 2
+string 2
+element 2
+generic 1 a 1
+iface {"i":2}

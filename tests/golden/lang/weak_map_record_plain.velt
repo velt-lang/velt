@@ -1,0 +1,19 @@
+// The plainest weak map of record literals that refer to their keys, with nothing that reads one
+// back: it compiles, and each entry goes with its key while the map is alive (#379).
+class Item {
+  constructor(public id: number) {}
+}
+const refs: WeakRef<Item>[] = [];
+function put(m: WeakMap<Item, Record<string, Item>>, i: number): void {
+  const a = new Item(i);
+  refs.push(new WeakRef(a));
+  m.set(a, { self: a, b: a, c: a });
+}
+function main(): void {
+  const m = new WeakMap<Item, Record<string, Item>>();
+  for (let i = 0; i < 3; i++) put(m, i);
+  let alive = 0;
+  for (const r of refs) if (r.deref() !== undefined) alive++;
+  console.log("alive", alive);
+}
+main();

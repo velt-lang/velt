@@ -2,7 +2,7 @@
 //! pointers are checked), which lets objects be zero-initialized before their constructor runs.
 //! A struct/class with a `[Symbol.dispose]()` hook (`AdtDef::dispose`) runs it before its fields drop.
 
-use velt_sema::hir::{TyId, TyKind};
+use velt_sema::hir::{self, TyId, TyKind};
 
 use super::{Glue, SLOT_DROP};
 use crate::lower::operand::proj;
@@ -82,6 +82,38 @@ impl FnLower<'_, '_> {
         self.switch_to(join);
     }
 
+    /// Release the object `obj` of the class `ty`, which is not null.
+    fn drop_class(&mut self, obj: Operand, ty: TyId, d: hir::DefId) {
+        if self.cx.counted(ty) {
+            let o = obj.clone();
+            let weak = self.cx.weak_capable(ty);
+            self.release_of(obj, ty, weak, |lw| lw.drop_object(o, ty, d));
+        } else {
+            self.drop_object(obj, ty, d);
+        }
+    }
+
+    /// `Glue::ExtrasDrop`, bracketed (drop_depth.rs): the kept keys of an object, at `*p`, an `ExtraKeys` or a source object
+    /// (extra_tags.rs).
+    pub(super) fn extras_drop_body(&mut self, p: vir::Local, ty: TyId) {
+        let place = self.deref_param(p, ty);
+        let at = place.clone();
+        self.bracket(
+            |lw| lw.queue_value(at, ty),
+            |lw| {
+                let done = lw.new_block();
+                lw.extras_split((&place, ty), done, |lw, src, _, any| lw.drop_glue(src, any));
+                if let TyKind::Adt(d, _) = lw.cx.kind(ty) {
+                    let obj = lw.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(place)));
+                    lw.drop_class(obj, ty, d);
+                }
+                lw.goto(done);
+                lw.switch_to(done);
+            },
+        );
+        self.terminate(Terminator::Return(unit()));
+    }
+
     /// Release the parts of the value at `place` (the structural step behind `Glue::Drop`).
     pub(super) fn drop_expand(&mut self, place: &Place, ty: TyId) {
         if self.cx.boxed(ty) {
@@ -90,16 +122,15 @@ impl FnLower<'_, '_> {
         match self.cx.kind(ty) {
             TyKind::Str => self.str_drop(place.clone()),
             TyKind::Adt(d, _) if self.cx.is_class(ty) => {
-                let obj = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(place.clone())));
                 let done = self.new_block();
+                let obj = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(place.clone())));
                 let nn = self.non_null(obj.clone());
                 self.when(nn, done);
-                if self.cx.counted(ty) {
-                    let o = obj.clone();
-                    let weak = self.cx.weak_capable(ty);
-                    self.release_of(obj, ty, weak, |lw| lw.drop_object(o, ty, d));
+                if self.cx.is_extra_keys(ty) {
+                    let p = self.read_addr(place.clone(), Ty::Ptr);
+                    self.call_glue(Glue::ExtrasDrop, ty, vec![p]);
                 } else {
-                    self.drop_object(obj, ty, d);
+                    self.drop_class(obj, ty, d);
                 }
                 self.goto(done);
                 self.switch_to(done);
@@ -284,7 +315,17 @@ impl FnLower<'_, '_> {
         self.switch_to(done);
     }
 
-    fn drop_array(&mut self, arr: &Place, e: TyId) {
+    pub(in crate::lower) fn drop_array(&mut self, arr: &Place, e: TyId) {
+        self.drop_array_then(arr, e, |lw| lw.free_buffer(arr, e));
+    }
+
+    /// Drops the elements of `arr`; `end` does what is to be done with its buffer.
+    pub(in crate::lower) fn drop_array_then(
+        &mut self,
+        arr: &Place,
+        e: TyId,
+        end: impl FnOnce(&mut Self),
+    ) {
         // A view releases its view object instead (array_view.rs).
         self.view_drop(arr, e, |lw| {
             if lw.cx.needs_drop(e) {
@@ -308,7 +349,7 @@ impl FnLower<'_, '_> {
                     lw.pads.popped.truncate(held);
                 });
             }
-            lw.free_buffer(arr, e);
+            end(lw);
         });
     }
 
@@ -354,6 +395,14 @@ impl FnLower<'_, '_> {
     /// Run the type's `[Symbol.dispose]()` hook (if it has one) on the value `this` points to (the
     /// object pointer for classes), before its fields are dropped.
     pub(super) fn call_dispose(&mut self, this: Operand, ty: TyId) {
+        self.leave_views(this.clone(), ty);
+        self.call_dispose_hook(this, ty);
+    }
+
+    /// What a value of type `ty` holds outside its fields and gives up before they drop: a view's
+    /// source, a shaped record's slots. A slot's value may run a dispose hook of the program, which
+    /// is held from collecting like any other (`call_dispose_hook`).
+    pub(super) fn leave_views(&mut self, this: Operand, ty: TyId) {
         let TyKind::Adt(d, _) = self.cx.kind(ty) else {
             return;
         };
@@ -364,9 +413,26 @@ impl FnLower<'_, '_> {
             let r = self.record_place(this.clone());
             self.record_view_drop(&r, ty);
         }
+        // A shaped record releases its shape and slots (record_shaped.rs).
+        if self.cx.record_shaped(ty) {
+            let r = self.record_place(this);
+            self.record_shaped_drop(&r, ty);
+        }
+    }
+
+    /// The hook alone (`call_dispose`). It may allocate while the drop it is part of is under way:
+    /// no collection starts until it returns.
+    pub(super) fn call_dispose_hook(&mut self, this: Operand, ty: TyId) {
+        let TyKind::Adt(d, _) = self.cx.kind(ty) else {
+            return;
+        };
         let Some(m) = self.cx.dispose_of(d) else {
             return;
         };
+        self.held_from_collecting(|lw| lw.dispose_hook_call(this, ty, m));
+    }
+
+    fn dispose_hook_call(&mut self, this: Operand, ty: TyId, m: velt_sema::hir::DefId) {
         let targs = self.cx.method_targs(m, ty);
         let fd = self.cx.fn_def(m);
         let (ret, throws) = self.cx.call_sig(fd);
@@ -406,7 +472,7 @@ impl FnLower<'_, '_> {
                 .popped
                 .push(DropEntry::Disposing(p.clone(), ty, 0));
             self.call_dispose(Operand::Copy(p.clone()), ty);
-            let tys = self.cx.adt_field_tys(ty);
+            let tys = self.cx.part_types(ty);
             for (i, t) in tys.into_iter().enumerate() {
                 let rest = DropEntry::Disposing(p.clone(), ty, i as u32 + 1);
                 *self
@@ -434,7 +500,7 @@ impl FnLower<'_, '_> {
         self.pads
             .popped
             .push(DropEntry::Disposing(p.clone(), ty, 0));
-        let tys = self.cx.adt_field_tys(ty);
+        let tys = self.cx.part_types(ty);
         for (i, t) in tys.into_iter().enumerate() {
             let rest = DropEntry::Disposing(p.clone(), ty, i as u32 + 1);
             *self
@@ -483,32 +549,25 @@ impl FnLower<'_, '_> {
         if self.cx.is_class(ty) || self.cx.boxed(ty) {
             self.drop_glue(Place::local(data), ty);
         } else if self.cx.shared_dyn_box(ty) {
-            // A shared box (any_borrowed.rs): the last reference drops and frees it.
+            // A shared box (any_borrowed.rs): the last reference drops and frees it. The
+            // immortal `undefined` or `null` (`Cx::immortal_box`) has no count and is never freed.
             let vt = self.cx.ty(ty);
             let d = Operand::Copy(Place::local(data));
+            let skip = self.unless_immortal_box(d.clone(), ty);
             self.release(d.clone(), |lw| {
                 let p = lw.deref_param(data, ty);
                 lw.drop_glue(p, ty);
                 lw.counted_free(d, vt);
             });
+            if let Some(done) = skip {
+                self.goto(done);
+                self.switch_to(done);
+            }
         } else {
             let vt = self.cx.ty(ty);
-            // The immortal `undefined` (`Cx::undefined_box`) is never freed.
-            let undefined = (self.cx.kind(ty).clone(), self.cx.intern(TyKind::Bool));
-            let skip = match undefined {
-                (TyKind::Option(b, n), bool_)
-                    if b == bool_ && n == velt_sema::hir::Nothing::Undefined =>
-                {
-                    let s = Operand::Const(vir::Const::Static(self.cx.undefined_box()), Ty::Ptr);
-                    let d = Operand::Copy(Place::local(data));
-                    let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(vir::BinOp::Eq, d, s));
-                    let (done, free) = (self.new_block(), self.new_block());
-                    self.branch(is, done, free);
-                    self.switch_to(free);
-                    Some(done)
-                }
-                _ => None,
-            };
+            // The immortal `undefined` or `null` (`Cx::immortal_box`) is never freed.
+            let d = Operand::Copy(Place::local(data));
+            let skip = self.unless_immortal_box(d, ty);
             let p = self.deref_param(data, ty);
             self.drop_glue(p, ty);
             self.free(Operand::Copy(Place::local(data)), vt);

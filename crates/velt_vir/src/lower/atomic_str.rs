@@ -28,7 +28,7 @@ impl FnLower<'_, '_> {
         let str_vt = self.cx.ty(str_ty);
         match (i, args) {
             (I::AtomicLoad, [a, o]) => {
-                let (p, _, bits) = self.atomic_word(a);
+                let (p, _, bits) = self.atomic_word(a, &[]);
                 let order = super::atomic::order(o);
                 if async_body {
                     self.epoch_call(super::epoch_sections::PIN);
@@ -102,10 +102,11 @@ impl FnLower<'_, '_> {
 
     /// Box the string `v` and swap it into the word of `a`; the old box, now the caller's.
     fn str_exchange(&mut self, a: &hir::Expr, v: &hir::Expr, order: Order) -> Operand {
-        let (p, _, bits) = self.atomic_word(a);
+        let (p, _, bits) = self.atomic_word(a, std::slice::from_ref(v));
         let v = self.consume(v);
         let b = self.box_str(v);
         let w = self.cast_to(b, Ty::Ptr, Ty::U64);
+        let p = self.settled_atomic(p);
         let call = AtomicCall::Rmw {
             op: Rmw::Xchg,
             bits,
@@ -128,8 +129,9 @@ impl FnLower<'_, '_> {
         box_ty: TyId,
         async_body: bool,
     ) -> Operand {
-        let (p, _, bits) = self.atomic_word(a);
-        let p = self.rvalue_temp(Ty::Ptr, Rvalue::Use(p));
+        // `v` may free the atomic, `e` too: the one that may is looked at.
+        let frees = if self.may_change_memory(v) { v } else { e };
+        let (p, _, bits) = self.atomic_word(a, std::slice::from_ref(frees));
         // Only read: sema's share of a place argument is not needed.
         let e = match &e.kind {
             K::Call {
@@ -144,6 +146,8 @@ impl FnLower<'_, '_> {
         let new_box = self.box_str(v);
         let new_word = self.cast_to(new_box.clone(), Ty::Ptr, Ty::U64);
         let new_word = self.rvalue_temp(Ty::U64, Rvalue::Use(new_word));
+        let p = self.settled_atomic(p);
+        let p = self.rvalue_temp(Ty::Ptr, Rvalue::Use(p));
         let out = self.temp(Ty::Bool);
         if async_body {
             self.epoch_call(super::epoch_sections::PIN);

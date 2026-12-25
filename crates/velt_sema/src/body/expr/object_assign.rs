@@ -164,8 +164,8 @@ impl FnCx<'_, '_> {
             .map(|src| self.expr(src, exp, Want::Borrow))
             .collect();
         for s in &checked {
-            // A source's keys copied, as a spread's (`Ctx::spread_at`).
-            self.cx.note_copied_keys(s.ty);
+            // A source's keys copied (`Ctx::assigned_at`).
+            self.cx.note_assigned(s.ty);
         }
         let never = self.cx.ty.never;
         if let Some(at) = checked.iter().position(|s| s.ty == never) {
@@ -213,9 +213,9 @@ impl FnCx<'_, '_> {
                 self.named_temp(&sname, s, &mut lets);
                 SourceCopy::Keys(keys)
             };
-            bound.push((src, sname, copy));
+            bound.push((src, sname, sty, copy));
         }
-        for (src, sname, copy) in bound {
+        for (src, sname, sty, copy) in bound {
             let keys = match copy {
                 SourceCopy::MaybeRecord => {
                     // A record target is the temporary `tname` (never written in place).
@@ -232,6 +232,10 @@ impl FnCx<'_, '_> {
                 }
                 SourceCopy::Keys(keys) => keys,
             };
+            // Each key's copy, then all of them in the order the source lists its keys
+            // (object_assign_order.rs). A present `undefined` a key's target can't hold fails
+            // before any of the source's keys is copied.
+            let mut copies = vec![];
             for (key, optional) in keys {
                 if let Some(fields) = &fields {
                     if !fields.contains(&key) {
@@ -363,8 +367,9 @@ impl FnCx<'_, '_> {
                         span,
                     },
                 };
-                self.stmt(&stmt, &mut lets);
+                copies.push((key, stmt));
             }
+            self.copy_in_order(&sname, sty, tty, record, copies, span, &mut lets);
         }
         // The place itself, read after the writes, as the consumer wants it.
         let t_read = match &in_place {
@@ -589,6 +594,10 @@ impl FnCx<'_, '_> {
             }
             _ => unreachable!("ICE: record source is a temporary"),
         };
+        let target = match self.record_trap_assign(target, &arg, span) {
+            Ok(h) => return h,
+            Err(target) => target,
+        };
         self.record_call(target, velt_common::std_key!(record_extend), &[arg], span)
     }
 
@@ -654,11 +663,7 @@ impl FnCx<'_, '_> {
         span: Span,
     ) -> Option<Vec<(String, bool)>> {
         if self.class_subclasses(t).is_some() || matches!(self.cx.ty.kind(t), TyKind::Dyn(..)) {
-            let tn = self.cx.display(t);
-            self.cx.err(
-                format!("`Object.assign` from a `{tn}`, which may hold an instance of another class, is not supported yet"),
-                span,
-            );
+            self.cx.other_class_source(t, span);
             return None;
         }
         let keys = self.object_key_names(t, span)?;

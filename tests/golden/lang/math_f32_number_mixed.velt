@@ -1,0 +1,10 @@
+// A `number` variable, `as number` or an integer next to an `f32` keeps a call of `Math` a
+// `number` (#3375).
+function f(x: f32, n: number, i: i32): f32 {
+  const a: f32 = Math.max(x, n);
+  const b: f32 = Math.sqrt(x as number);
+  const c: f32 = Math.min(x, i);
+  return a + b + c;
+}
+
+console.log(f(1, 2, 3));

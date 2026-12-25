@@ -323,11 +323,71 @@ fn jsx_may_start(bytes: &[u8], i: usize) -> bool {
 
 /// Does a `/` at `i` start a regular expression literal (no operand before it)?
 fn regex_may_start(bytes: &[u8], i: usize) -> bool {
-    let prev = bytes[..i].iter().rev().find(|c| !c.is_ascii_whitespace());
-    matches!(
-        prev,
-        None | Some(b'(' | b',' | b'=' | b':' | b'[' | b'!' | b'&' | b'|' | b'?')
-    )
+    let before = bytes[..i].trim_ascii_end();
+    // `x! / 2`, `f()! / 2`: a non-null assertion follows its operand directly in the corpus.
+    let asserted = before.strip_suffix(b"!").and_then(|x| x.last());
+    if asserted.is_some_and(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'$' | b')' | b']'))
+    {
+        return false;
+    }
+    // `for (const x of /b/…)`: an operand is before the keyword, none before a variable `of`.
+    let bound = before.strip_suffix(b" of").and_then(|x| x.last());
+    if bound.is_some_and(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'$' | b']' | b'}')) {
+        return true;
+    }
+    let words: [&[u8]; 2] = [b"return", b"case"];
+    if let Some(rest) = words.iter().find_map(|w| before.strip_suffix(*w)) {
+        // Not a longer name's end (`myreturn / 2`) or a member (`x.return / 2`).
+        return !rest
+            .last()
+            .is_some_and(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'$' | b'.' | b'#'));
+    }
+    before.ends_with(b"=>")
+        || matches!(
+            before.last(),
+            None | Some(b'(' | b',' | b'=' | b':' | b'[' | b'!' | b'&' | b'|' | b'?' | b'{' | b';')
+        )
+}
+
+#[test]
+fn a_slash_starts_a_regex_only_where_no_operand_is_before_it() {
+    let starts = |src: &str| {
+        let at = src.find('/').expect("the text has a slash");
+        regex_may_start(src.as_bytes(), at)
+    };
+    for src in [
+        "/b/",
+        "const p = (): any => /b/;",
+        "const p = () =>\n  /b/;",
+        "return /b/;",
+        "{ return  /b/; }",
+        "{ /b/.test(s); }",
+        "f(); /b/.test(s);",
+        "s.replace(/b/, x)",
+        "c ? /b/ : a",
+        "const re = /b/;",
+        "a && !/b/.test(s)",
+        "case /b/.test(s): f();",
+        "for (const x of /b/.exec(s)) f();",
+    ] {
+        assert!(starts(src), "a regex: {src}");
+    }
+    for src in [
+        "(a + b) / 2",
+        "n / 2",
+        "n/2",
+        "xs[0] / 2",
+        "4 / 2",
+        "n! / 2",
+        "f()! / 2",
+        "a > /b/",
+        "myreturn / 2",
+        "it.return / 2",
+        "it.case / 2",
+        "1 + of / 2",
+    ] {
+        assert!(!starts(src), "no regex: {src}");
+    }
 }
 
 /// The byte after the regular expression literal starting at `i` (body and flags).

@@ -7,6 +7,7 @@
 //! a variant whose fields decode from zeros without recursing.
 
 use super::{enums, structs};
+use crate::hir::spread_lit::SpreadLit;
 use crate::hir::*;
 
 structs! {
@@ -16,7 +17,8 @@ structs! {
         shares_captures, body, throws, span,
     }
     Param { local, ty, mode }
-    Capture { outer, inner, mode, share }
+    Capture { outer, inner, mode, share, counted }
+    SpreadLit { sources, finished_later, copied, kept, quiet }
     Body { locals, block }
     LocalDef { name, ty, mutable, boxed, weak, cursor, span }
     ExternFnDef { name, symbol, params, ret, is_async, host, c, is_decorator, span }
@@ -40,8 +42,8 @@ structs! {
     ImplDef { ty, generics, iface, iface_args, methods }
     // Bodies.
     Block { stmts, value, span }
+    // `Expr`: content.rs.
     Stmt { kind, span }
-    Expr { kind, ty, span }
     Arm { pat, guard, body }
     Pat { kind, ty, span }
     ConstArray { elem, values }
@@ -50,7 +52,8 @@ structs! {
     FnShape { name, length, wraps }
     DynMember { name, kind, def, owner, rest }
     ImplBound { param, iface, args }
-    ModuleState { ty, slots, deferred }
+    // `process` (#5224) came without a new `FORMAT`: std's unit holds no program's module state.
+    ModuleState { ty, slots, deferred, process, fns }
     Decorator { def, args, span }
     CExport { def, name, params, ret, span }
 }
@@ -147,7 +150,7 @@ enums! {
         12 => FnRef(a, b),
         13 => Field { base, index, mode },
         14 => Index { base, index, mode },
-        15 => AdtLit { def, type_args, fields, converted },
+        15 => AdtLit { def, type_args, fields, converted, spread },
         16 => Variant { def, type_args, variant, args },
         17 => ArrayLit(a),
         18 => ConstArray(a),
@@ -641,9 +644,34 @@ enums! {
         253 => IsRestWrapper,
         254 => RestOf,
         255 => RecordViewProxy,
+        256 => RecordShapeOf,
+        257 => RecordShapeLen,
+        258 => RecordShapeKey,
+        259 => RecordShapedIs,
+        260 => RecordShapedOf,
+        261 => RecordShapedPut,
+        262 => RecordShapedClear,
         263 => NativeThreads,
-        // Free: 175 and 256-262 (claimed by the record shapes, #379); the next new one is 264 (a
-        // tag is a `u16`, #4702).
+        264 => RecordShapeTag,
+        265 => RecordShapeKeyStr,
+        266 => ArrayClearPair,
+        267 => DropMayDispose,
+        175 => GeneratorClosing,
+        268 => GeneratorDispose,
+        269 => KeepsKeys,
+        270 => KeptKey,
+        271 => SpreadClaims,
+        272 => AnyRecordSymbols,
+        273 => AnySymbolField,
+        274 => HashBySecret,
+        275 => HoldsString,
+        276 => WorkerInstall,
+        277 => Uncaught,
+        278 => ArrayTake,
+        279 => PromisesHandled,
+        280 => AnyAccessor,
+        281 => AnyHasAccessor,
+        // The next new one is 282 (a tag is a `u16`, #4702).
     }
 }
 

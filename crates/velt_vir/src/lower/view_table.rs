@@ -26,7 +26,7 @@ impl Cx<'_> {
     /// the hook isn't there. A view made of unchecked hooks would call their stubs, whose
     /// parameters keep the modes they were declared with (#5000).
     pub(in crate::lower) fn views_demanded(&self, new: &str) -> bool {
-        (self.hir.hooks_demanded).contains(hook_index::view_get)
+        (self.hir.hooks_demanded()).contains(hook_index::view_get)
             && self.std_hook_live(new).is_some()
     }
 }
@@ -35,7 +35,7 @@ impl FnLower<'_, '_> {
     /// Can a view exist where this runs: did sema demand the table, and does the program have it?
     pub(in crate::lower) fn views_on(&mut self) -> bool {
         let get = velt_common::std_hook!(view_get);
-        (self.cx.hir.hooks_demanded).contains(hook_index::view_get)
+        (self.cx.hir.hooks_demanded()).contains(hook_index::view_get)
             && self.cx.std_hook_if_loaded(get).is_some()
     }
 

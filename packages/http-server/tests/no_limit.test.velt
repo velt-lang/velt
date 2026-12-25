@@ -1,0 +1,50 @@
+// The time limits of `serveHttp` set to `Infinity`, or to more than a clock holds: no limit. `NaN` is
+// the default.
+import { HttpRequest, HttpResponse, HttpServeOptions, serveHttp } from "../src/lib";
+import { connect } from "velt/net";
+import { timeout } from "velt/task";
+import { describe, expect, it } from "velt/test";
+import { Client, endOf } from "./h2/_h2";
+
+/// What a request gets whose connection, head and body each keep the server waiting a little.
+async function slowly(opts: HttpServeOptions): Promise<string> {
+  const server = await serveHttp(opts, async (req: HttpRequest, res: HttpResponse) => {
+    res.send(await req.bodyText());
+  });
+  const c = await connect(`127.0.0.1:${server.port}`);
+  const pieces = ["POST / HTTP/1.1\r\nHo", "st: x\r\nContent-Length: 2\r\n\r\na", "b"];
+  for (const p of pieces) {
+    // timing: a wait a limit that wrapped cuts short
+    await sleep(20);
+    await c.write(p);
+  }
+  const got = Buffer.from(await timeout(c.read(4096), 10000)).toString();
+  c.close();
+  const h = await Client.open(server.port);
+  // timing: a wait a limit that wrapped cuts short
+  await sleep(20);
+  h.headers(1, [":method", "POST", ":scheme", "http", ":path", "/", ":authority", "x"], false);
+  await h.flush();
+  // timing: a wait a limit that wrapped cuts short
+  await sleep(20);
+  h.frame(0, 1, 1, [99]);
+  await h.flush();
+  const h2 = await timeout(h.until((f) => f.type == 7 || endOf(1)(f)), 10000);
+  h.close();
+  await server.shutdown();
+  return `${got.slice(9, 12)} ${got.slice(-2)} | ${h2.replaceAll("\n", " ")}`;
+}
+
+describe("a time limit of Infinity, or NaN", () => {
+  const served = "200 ab | HEADERS 1 :status=200 DATA 1 es 1:c";
+  for (const ms of [Infinity, 1.8e19, 9223372036854775000, NaN]) {
+    it(`cuts nothing short: ${ms}`, async () => {
+      expect(await slowly({ port: 0, idleTimeout: ms })).toBe(served);
+      expect(await slowly({ port: 0, headersTimeout: ms })).toBe(served);
+      expect(await slowly({ port: 0, requestTimeout: ms })).toBe(served);
+      expect(await slowly({ port: 0, writeTimeout: ms })).toBe(served);
+      const sockets = { webSocketPingInterval: ms, webSocketIdleTimeout: ms };
+      expect(await slowly({ port: 0, ...sockets })).toBe(served);
+    });
+  }
+});

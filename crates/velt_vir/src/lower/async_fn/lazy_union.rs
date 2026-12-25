@@ -52,7 +52,7 @@ impl FnLower<'_, '_> {
     }
 
     /// Whether `t` is a promise type (a placeholder whose representative is not known: no).
-    fn is_promise_ty(&mut self, t: TyId) -> bool {
+    pub(in crate::lower) fn is_promise_ty(&mut self, t: TyId) -> bool {
         let r = self.cx.ph_rep(t);
         !self.cx.is_ph(r) && matches!(self.cx.raw_kind(r), TyKind::Promise(..))
     }
@@ -105,15 +105,27 @@ impl FnLower<'_, '_> {
             self.branch(is, yes, next);
             self.switch_to(yes);
             let f = Operand::Copy(proj(&vp, Proj::Field(1)));
-            let drop = self.unclaimed_drop_fn(m);
-            let start = match self.cx.promise_error(m) {
-                Some(_) => Job::FutStartRejecting,
-                None => Job::FutStart,
-            };
-            self.sched_job(start, vec![f, drop], None);
+            self.start_promise(&f, m);
             self.goto(next);
             self.switch_to(next);
         }
+    }
+
+    /// The promise `v` of type `t`, kept as a value, is started: a no-op for one started already,
+    /// and for a `t` that is no promise.
+    pub(in crate::lower) fn start_promise(&mut self, v: &Operand, t: TyId) {
+        // Without an executor no promise is ever made.
+        if !(self.cx).std_hook_callable(velt_common::std_hook!(sched_start))
+            || !self.is_promise_ty(t)
+        {
+            return;
+        }
+        let drop = self.unclaimed_drop_fn(t);
+        let start = match self.cx.promise_error(t) {
+            Some(_) => Job::FutStartRejecting,
+            None => Job::FutStart,
+        };
+        self.sched_job(start, vec![v.clone(), drop], None);
     }
 
     /// Whether `match scrutinee { arms }` is velt_sema's `await` of a union holding a promise

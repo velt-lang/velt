@@ -27,7 +27,16 @@ impl Translator<'_, '_> {
         let Some(decl) = self.function.locals.get(index) else {
             bail!("unknown local _{index}")
         };
+        let mut proj = &p.proj[..];
         let mut loc = match self.storage[index] {
+            Storage::Fields(_) => Loc::Fields(p.local, 0, decl.ty),
+            Storage::Pointer(to, offset) => match proj.split_first() {
+                Some((Proj::Deref(ty), rest)) => {
+                    proj = rest;
+                    Loc::Fields(to, offset, *ty)
+                }
+                _ => bail!("ICE: _{index} only names a place, and is used as a value"),
+            },
             Storage::Var(v) => Loc::Var(v, decl.ty),
             Storage::Value(local) => Loc::Value(local, decl.ty),
             Storage::Slot(slot, over) => {
@@ -42,10 +51,13 @@ impl Translator<'_, '_> {
             }
             Storage::Unit => Loc::Unit,
         };
-        for proj in &p.proj {
+        for proj in proj {
             loc = self.project(loc, proj)?;
         }
-        Ok(loc)
+        match loc {
+            Loc::Fields(local, offset, ty) => self.field_register(local, offset, ty),
+            loc => Ok(loc),
+        }
     }
 
     fn project(&mut self, loc: Loc, proj: &Proj) -> CodegenResult<Loc> {
@@ -53,6 +65,13 @@ impl Translator<'_, '_> {
             (Proj::Field(n), Loc::Mem(base, offset, Ty::Agg(id))) => {
                 let (field_ty, field_offset) = self.field(id, *n)?;
                 Loc::Mem(base, add_offset(offset, field_offset)?, field_ty)
+            }
+            (Proj::Field(n), Loc::Fields(local, offset, Ty::Agg(id))) => {
+                let (field_ty, field_offset) = self.field(id, *n)?;
+                Loc::Fields(local, offset + field_offset, field_ty)
+            }
+            (Proj::Cast(id), Loc::Fields(local, offset, _)) => {
+                Loc::Fields(local, offset, Ty::Agg(*id))
             }
             (Proj::Deref(pointee), l) if l.ty() == Ty::Ptr => {
                 let Val::Scalar(ptr) = self.read(l)? else {
@@ -107,6 +126,8 @@ impl Translator<'_, '_> {
                     Val::Scalar(self.builder.ins().load(t, mem_flags(), base, offset))
                 }
             },
+            Loc::Fields(local, _, Ty::V128) => Val::Scalar(self.pack(local)?),
+            Loc::Fields(local, offset, ty) => Val::Fields(self.read_fields(local, offset, ty)?),
             Loc::Unit => Val::Unit,
         })
     }
@@ -137,8 +158,8 @@ impl Translator<'_, '_> {
             (Loc::Var(v, ty), Val::Scalar(x)) => {
                 self.check_scalar_type(x, ty)?;
                 self.builder.def_var(v, x);
-                if let Some(&slot) = self.shadows.by_var.get(&v.index()) {
-                    self.builder.ins().stack_store(x, slot, 0);
+                if let Some(&(slot, at)) = self.shadows.by_var.get(&v.index()) {
+                    self.builder.ins().stack_store(x, slot, at);
                 }
             }
             (Loc::Value(local, ty), Val::Scalar(x)) => {
@@ -146,8 +167,8 @@ impl Translator<'_, '_> {
                 if self.values[local as usize].replace(x).is_some() {
                     self.demote.push(local);
                 }
-                if let Some(&slot) = self.shadows.by_local.get(&local) {
-                    self.builder.ins().stack_store(x, slot, 0);
+                if let Some(&(slot, at)) = self.shadows.by_local.get(&local) {
+                    self.builder.ins().stack_store(x, slot, at);
                 }
             }
             (Loc::Mem(base, offset, Ty::Agg(id)), Val::Agg(src)) => {
@@ -159,6 +180,31 @@ impl Translator<'_, '_> {
             (Loc::Mem(base, offset, ty), Val::Scalar(x)) => {
                 self.check_scalar_type(x, ty)?;
                 self.builder.ins().store(mem_flags(), x, base, offset);
+            }
+            (Loc::Mem(base, offset, Ty::Agg(_)), Val::Fields(values)) => {
+                for &(at, _, v) in values.as_slice() {
+                    let at = add_offset(offset, at)?;
+                    self.builder.ins().store(mem_flags(), v, base, at);
+                }
+            }
+            (Loc::Fields(local, _, Ty::V128), Val::Scalar(vector)) => {
+                self.check_scalar_type(vector, Ty::V128)?;
+                self.unpack(local, vector)?;
+            }
+            (Loc::Fields(local, offset, ty @ Ty::Agg(_)), Val::Agg(src)) => {
+                self.write_fields((local, offset, ty), |t, at, ty| {
+                    let at = add_offset(0, at)?;
+                    let field = scalar_type(ty);
+                    Ok(t.builder.ins().load(field, mem_flags(), src, at))
+                })?;
+            }
+            (Loc::Fields(local, offset, ty @ Ty::Agg(_)), Val::Fields(values)) => {
+                self.write_fields((local, offset, ty), |_, at, ty| {
+                    match values.as_slice().iter().find(|v| (v.0, v.1) == (at, ty)) {
+                        Some(v) => Ok(v.2),
+                        None => bail!("ICE: a struct without a {ty:?} at {at} is assigned"),
+                    }
+                })?;
             }
             (Loc::Unit, _) | (_, Val::Unit) => {}
             (l, _) => bail!("value/place kind mismatch for a place of type {:?}", l.ty()),

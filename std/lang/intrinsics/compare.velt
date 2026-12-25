@@ -13,6 +13,21 @@ import type { Owned } from "./modes";
 export declare function hash<T>(value: T): u64;
 
 /**
+ * Where a map with the secret `secret` (odd) places the key `value` (std/lang/map/spread.velt),
+ * agreeing with `keyEq`: a string, whatever `T` is, by a hash made with the secret, any other key by its `hash` times
+ * the secret.
+ */
+@intrinsic
+export declare function hashBySecret<T>(value: T, secret: u64): u64;
+
+/**
+ * A constant: may a `T` be a string (`string`, `string | null`, another union with it, `any`)?
+ * `probe` is not evaluated, and the branch of an `if` on it that can't run is not compiled.
+ */
+@intrinsic
+export declare function holdsString<T>(probe: T): bool;
+
+/**
  * JavaScript's SameValueZero, the `Map` and `Set` key comparison: `===` with floats compared so
  * that `NaN` equals itself and `0` equals `-0`. Objects compare by identity, as `hash` hashes
  * them.

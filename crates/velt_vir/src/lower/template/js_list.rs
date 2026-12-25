@@ -11,7 +11,7 @@ use velt_sema::hir::{TyId, TyKind};
 
 use super::super::glue::Glue;
 use super::super::operand::proj;
-use super::super::{cint, unit, FnLower};
+use super::super::{cint, unit, FnLower, ScopeKind};
 use crate::vir::{BinOp, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
 impl FnLower<'_, '_> {
@@ -23,12 +23,25 @@ impl FnLower<'_, '_> {
         match self.cx.kind(ty) {
             TyKind::Array(e) => self.push_js_array(buf, place, ty, e),
             TyKind::Tuple(tys) => {
+                // Writing one element may run the program's code, which may free what holds the
+                // tuple (an array it grows): the others are read from a share.
+                let runs = tys.len() > 1 && self.runs_text_method(ty);
+                let mut held = place.clone();
+                if runs {
+                    self.push_scope(ScopeKind::Temps);
+                    let shared = self.share_value(Operand::Copy(place.clone()), ty);
+                    let shared = self.own_value(shared, ty);
+                    held = self.place_of(shared, ty);
+                }
                 for (i, &t) in tys.iter().enumerate() {
                     if i > 0 {
                         self.push_text(buf, ",");
                     }
-                    let p = self.field_place(place, ty, i as u32);
+                    let p = self.field_place(&held, ty, i as u32);
                     self.push_js_element(buf, &p, t);
+                }
+                if runs {
+                    self.pop_scope();
                 }
             }
             TyKind::Option(e, n) if self.js_list_payload(e) => {
@@ -58,6 +71,48 @@ impl FnLower<'_, '_> {
             }
             _ => self.format_top(buf, place, ty),
         }
+    }
+
+    /// The elements (of type `e`, writing one runs the program's code) of the array of content
+    /// `arr`, which the caller keeps alive, with `sep` (the address of a string; `None`: ",")
+    /// between them, as JavaScript's `join` reads them: as many as there are at the start, one
+    /// that is gone when its turn comes written as nothing.
+    pub(super) fn push_running_list(
+        &mut self,
+        buf: &Operand,
+        arr: &Place,
+        e: TyId,
+        sep: Option<Operand>,
+    ) {
+        let len = Operand::Copy(proj(arr, Proj::Field(1)));
+        let start = self.rvalue_temp(Ty::U64, Rvalue::Use(len.clone()));
+        let k = self.temp(Ty::U64);
+        self.assign(Place::local(k), Rvalue::Use(cint(0, Ty::U64)));
+        self.count_loop(k, start, |lw, k| {
+            let first = lw.rvalue_temp(
+                Ty::Bool,
+                Rvalue::Binary(BinOp::Eq, k.clone(), cint(0, Ty::U64)),
+            );
+            let (sep_bb, elem_bb) = (lw.new_block(), lw.new_block());
+            lw.branch(first, elem_bb, sep_bb);
+            lw.switch_to(sep_bb);
+            match &sep {
+                Some(a) => lw.push_str(buf, a.clone()),
+                None => lw.push_text(buf, ","),
+            }
+            lw.goto(elem_bb);
+            lw.switch_to(elem_bb);
+            let there = lw.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Lt, k.clone(), len));
+            let (yes, next) = (lw.new_block(), lw.new_block());
+            lw.branch(there, yes, next);
+            lw.switch_to(yes);
+            let p = lw.elem_place(arr, k, e);
+            lw.push_js_element(buf, &p, e);
+            if !lw.dead() {
+                lw.goto(next);
+            }
+            lw.switch_to(next);
+        });
     }
 
     /// Whether [`push_js_string`](Self::push_js_string) writes values of `ty` as a JS list.
@@ -97,6 +152,17 @@ impl FnLower<'_, '_> {
 
     /// The elements joined with ",", each as [`push_js_element`](Self::push_js_element) writes it.
     fn push_js_array_inline(&mut self, buf: &Operand, place: &Place, ty: TyId, e: TyId) {
+        if self.runs_primitive(e) {
+            // An element's `[Symbol.toPrimitive]` may replace the variable holding the array.
+            self.push_scope(ScopeKind::Temps);
+            let shared = self.share_value(Operand::Copy(place.clone()), ty);
+            let shared = self.own_value(shared, ty);
+            let held = self.place_of(shared, ty);
+            let arr = self.content(&held, ty);
+            self.push_running_list(buf, &arr, e, None);
+            self.pop_scope();
+            return;
+        }
         let arr = self.content(place, ty);
         let len = Operand::Copy(proj(&arr, Proj::Field(1)));
         let k = self.temp(Ty::U64);

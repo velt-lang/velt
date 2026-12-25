@@ -1,0 +1,14 @@
+// A number passed through `any` to an integer parameter of a function value (an arrow held as
+// `any`, and one in an object's field) converts as a write through `any` does (#2533): kept, or
+// the `TypeError` for 4.5 to an `i32`, where it was cut to 4 before.
+let got: i32 = 0;
+const f = (v: i32) => {
+  got = v;
+};
+const g: any = f;
+g(4);
+console.log(got);
+const o: any = { h: (n: u8) => n + 1 };
+console.log(o.h(254));
+g(4.5);
+console.log(got);

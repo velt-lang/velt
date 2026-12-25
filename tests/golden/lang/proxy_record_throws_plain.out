@@ -1,0 +1,39 @@
+a 2 2
+s plain text 2 plain text 2
+list p1 [ 'p1' ]
+o [object Object] { deep: 'e2' }
+nil null null
+missing undefined undefined
+bad undefined undefined
+wrote s wrote list wrote bad
+wrote num wrote nothing wrote obj new 2 { x: 'o2' }
+has s no missing has bad
+deleted s deleted bad no s
+2/false,w1,w2/false,undefined/true:2 undefined/true:undefined
+a 1 1
+s one text 1 one text 1
+list l1,l2 [ 'l1', 'l2' ]
+o [object Object] { deep: 'd1' }
+nil null null
+missing undefined undefined
+bad caught no get caught no get
+wrote s wrote list caught no set
+wrote num wrote nothing wrote obj new 1 { x: 'o2' }
+has s no missing caught no has
+deleted s caught no delete no s
+1/false,w1,w2/false,caught no get/false:1 outer no get
+a 2 2
+s undefined undefined
+list w1,w2 [ 'w1', 'w2' ]
+o [object Object] { deep: 'e2' }
+nil null null
+missing undefined undefined
+bad undefined undefined
+wrote s wrote list wrote bad
+wrote num wrote nothing wrote obj new 2 { x: 'o2' }
+has s no missing has bad
+deleted s deleted bad no s
+2/false,w1,w2/false,undefined/true:2 undefined/true:undefined
+row1,typed 1,in 1
+[object Object][object Object] 11 caught no get w1,w2w1,w2
+2162

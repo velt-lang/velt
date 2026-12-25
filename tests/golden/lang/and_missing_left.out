@@ -1,0 +1,36 @@
+value undefined null undefined
+null undefined null undefined
+undefined undefined null undefined
+call undefined null undefined
+void undefined null undefined
+chain undefined null undefined
+literal undefined null undefined null
+undefined true object true object true
+value 1 1 null
+null null null null
+undefined undefined undefined null
+call 7 7 null
+void undefined undefined null
+chain undefined undefined null
+literal null null undefined undefined
+number false number false undefined false
+value undefined 1 1
+null undefined null null
+undefined undefined undefined undefined
+call undefined 7 7
+void undefined undefined undefined
+chain undefined undefined undefined
+literal undefined null undefined undefined
+undefined true number false undefined false
+undefined null undefined undefined
+object null undefined undefined undefined [ undefined, null ] { a: undefined, b: null }
+1 1 3 0
+number 0 undefined undefined 1 [ 1, 2 ] { a: 1, b: 2 }
+null undefined thrown thrown
+undefined b null b
+undefined null undefined null 1
+[ undefined ] [ undefined, 1 ] [ null, 1 ]
+undefined 1 undefined
+null null
+undefined null {"y":null}
+undefined 9 undefined null

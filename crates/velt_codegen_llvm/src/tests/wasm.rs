@@ -83,10 +83,10 @@ fn wasm_objects_through_zig() {
         eprintln!("note: VELT_ZIG not set; skipping wasm objects through zig");
         return;
     };
-    for (target, optimize) in [("wasm32-wasip1", false), ("wasm32-unknown-unknown", true)] {
+    for (target, level) in [("wasm32-wasip1", "-O0"), ("wasm32-unknown-unknown", "-O3")] {
         let ir = emit_ir(&sample(), target).unwrap();
         let target = crate::target::normalize(target).unwrap();
-        let obj = crate::llc::compile_with_zig(zig.as_ref(), &ir, &target, optimize).unwrap();
+        let obj = crate::llc::compile_with_zig(zig.as_ref(), &ir, &target, level).unwrap();
         assert_eq!(&obj[..4], b"\0asm", "{}", target.triple);
     }
 }

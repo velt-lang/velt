@@ -142,6 +142,12 @@ export class Pool<K extends Comparable<K>, V> {
   // Last, so that the fields every operation reads keep their places.
   /** The key of the entry a live filler is (`liveFill`), else empty. */
   fillOwner: K[] = [];
+  /**
+   * The keys and values a delete or a replacing insert takes out, until the tree is whole again
+   * (`hold`): empty between operations, and always for numbers and strings.
+   */
+  heldKeys: K[] = [];
+  heldVals: V[] = [];
 
   // ─────────────── searching ───────────────
 

@@ -1,0 +1,80 @@
+// What a proxy's trap throws, or refuses, in the executor of a `new Promise` rejects the promise
+// (#5948), as anything else thrown there does.
+type R = Record<string, number>;
+type P = { n: number };
+
+const throws =
+  new Proxy({ a: 1 } as R, {
+    get(t: any, k: any): any {
+      if (k === "bad") {
+        throw new TypeError("get " + k);
+      }
+      return t[k];
+    },
+    set(t: any, k: any, v: any): boolean {
+      throw new RangeError("set " + k);
+    },
+  }) as R;
+const refuses =
+  new Proxy({ a: 1 } as R, {
+    set(t: any, k: any, v: any): boolean {
+      return false;
+    },
+  }) as R;
+const typed: P = new Proxy(
+  { n: 1 },
+  {
+    set(t: any, k: any, v: any): boolean {
+      throw new RangeError("typed " + k);
+    },
+  },
+);
+
+function write(r: R): void {
+  r.a = 2;
+}
+
+async function main(): Promise<void> {
+  const says = (e: unknown): void => console.log(String(e));
+  await new Promise<void>((resolve) => {
+    throws.a = 2;
+    resolve();
+  }).catch(says);
+  await new Promise<number>((resolve) => {
+    resolve(throws.bad);
+  }).then((n) => console.log(n), says);
+  await new Promise<void>((resolve) => {
+    refuses.a = 2;
+    resolve();
+  }).catch(says);
+  await new Promise<void>((resolve) => {
+    typed.n = 2;
+    resolve();
+  }).catch(says);
+  await new Promise<void>((resolve) => {
+    write(throws);
+    resolve();
+  }).catch(says);
+  await new Promise<void>((resolve) => {
+    resolve();
+    throws.a = 3;
+  }).then(() => console.log("resolved first"));
+  await new Promise<void>((resolve) => {
+    try {
+      throws.a = 2;
+    } catch (e) {
+      console.log("caught", String(e));
+    }
+    resolve();
+  });
+  try {
+    await new Promise<void>((resolve) => {
+      throws.a = 2;
+      resolve();
+    });
+  } catch (e) {
+    console.log("awaited", e instanceof RangeError);
+  }
+}
+
+main();

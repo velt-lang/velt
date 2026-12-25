@@ -64,8 +64,12 @@ use flow::Flow;
 pub use report::{Unnarrowed, Why};
 pub(crate) use simplify::self_comparisons;
 
-/// The prelude's `xs[i]` with a float `i` (`std/prelude/math.velt`).
-const FLOAT_INDEX: &str = velt_common::std_hook!(float_index);
+/// std's `xs[i]` with a float `i` (`std/lang/hooks/number.velt`): the one that panics for what is no
+/// index, and the one that gives a position no array has. The same for a whole number from 0 up.
+const FLOAT_INDEX: [&str; 2] = [
+    velt_common::std_hook!(float_index),
+    velt_common::std_hook!(float_position),
+];
 
 /// The prelude's int32 helpers (`std/prelude/math.velt`), inlined in debug builds too so that
 /// `numrep` sees their integer paths.
@@ -130,7 +134,7 @@ impl<'p> Env<'p> {
         aggs: &[AggLayout],
         params: params::ParamFacts,
     ) -> Env<'p> {
-        let float_index = instances_of(funcs, &[FLOAT_INDEX]);
+        let float_index = instances_of(funcs, &FLOAT_INDEX);
         let char_code_at = instances_of(funcs, &[flow::CHAR_CODE_AT]);
         let array = aggs
             .iter()

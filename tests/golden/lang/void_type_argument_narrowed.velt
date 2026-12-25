@@ -1,0 +1,74 @@
+// `void` as a type argument where `instanceof` or `typeof` left only the type parameter: it is `undefined`.
+function k<R>(f: () => R | Promise<R>): string {
+  const r = f();
+  if (r instanceof Promise) {
+    return "promise";
+  }
+  return r === undefined ? "undefined" : "value";
+}
+
+const m = (b: boolean): () => void | Promise<void> => () => {
+  if (b) {
+    return Promise.resolve();
+  }
+};
+console.log(
+  k(m(false)),
+  k(m(true)),
+  k((): void => {}),
+  k(() => 4),
+  k((): number | undefined => undefined),
+  k((): undefined => undefined),
+  k((): null => null),
+);
+
+function k2<R>(f: () => R | Promise<R>): string {
+  const r = f();
+  if (!(r instanceof Promise)) {
+    return r === undefined ? "undefined" : "value";
+  } else {
+    return "promise";
+  }
+}
+
+console.log(k2(m(false)), k2(m(true)), k2((): void => {}), k2(() => "s"));
+
+function k3<R>(f: () => R | Promise<R>): boolean {
+  const r = f();
+  return !(r instanceof Promise) && r === undefined;
+}
+
+console.log(k3(m(false)), k3(m(true)), k3((): void => {}), k3(() => 0));
+
+function one<R>(v: R | string): string {
+  if (typeof v === "string") {
+    return "string";
+  }
+  return v === undefined ? "undefined" : v !== undefined ? "value" : "?";
+}
+
+console.log(one<void>(undefined), one<number>(3), one<void>("x"));
+
+function k4<R>(f: () => R | Promise<R>): string {
+  const r = f();
+  if (r instanceof Promise) {
+    return "p";
+  }
+  const v = r;
+  return `${v === undefined} ${v == null} ${v === null} ${typeof v} ${v ?? "dflt"} ${String(v)} ${v ? 1 : 2} ${undefined === v}`;
+}
+
+console.log(k4((): void => {}), k4(m(false)), k4(() => 5));
+
+function k5<R>(v: R): string {
+  return `${v === undefined} ${v == null} ${typeof v} ${v !== null}`;
+}
+
+console.log(k5(undefined), k5(3));
+
+function k6<R>(f: () => R): boolean {
+  const v = f();
+  return v === undefined;
+}
+
+console.log(k6((): void => {}), k6(() => 1));

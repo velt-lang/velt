@@ -1,0 +1,101 @@
+// Weak map entries whose value holds a record literal that refers back to the key: given as it is,
+// or in a class, an object, an array, a map, another record, a tuple, a closure, a field that may
+// be `null`. Each goes with its key while the map is alive, and those whose key is kept stay (#379).
+let freed = 0;
+class Item {
+  constructor(public id: number) {}
+  [Symbol.dispose](): void {
+    freed++;
+  }
+}
+type Rec = Record<string, Item>;
+
+const kept: Item[] = [];
+
+/** Three entries whose key goes and one whose key is kept: how many items were freed. */
+function run<V>(name: string, make: (a: Item) => V): void {
+  const m = new WeakMap<Item, V>();
+  const before = freed;
+  for (let i = 0; i < 3; i++) add(m, make, new Item(i));
+  const k = new Item(9);
+  kept.push(k);
+  add(m, make, k);
+  console.log(name, freed - before, m.has(k), m.get(k) !== undefined);
+}
+function add<V>(m: WeakMap<Item, V>, make: (a: Item) => V, a: Item): void {
+  m.set(a, make(a));
+}
+
+class InCtor {
+  constructor(public r: Rec) {}
+}
+class Later {
+  r: Rec = {};
+}
+class Maybe {
+  r?: Rec;
+}
+class Maps {
+  m: Map<string, Item> | null = null;
+}
+
+function grown(a: Item): Rec {
+  const r: Rec = { x: a, y: a, z: a };
+  grow(r, a);
+  return r;
+}
+function grow(r: Rec, a: Item): void {
+  r["later"] = a;
+}
+function shrunk(a: Item): Rec {
+  const r = grown(a);
+  cut(r, "x");
+  return r;
+}
+function cut(r: Rec, k: string): void {
+  delete r[k];
+}
+
+function main(): void {
+  run<Rec>("record", (a) => ({ x: a, y: a, z: a }));
+  run<InCtor>("class", (a) => new InCtor({ x: a, y: a, z: a }));
+  run<Later>("written later", (a) => {
+    const l = new Later();
+    l.r = { x: a, y: a, z: a };
+    return l;
+  });
+  run<{ r: Rec }>("object", (a) => ({ r: { x: a, y: a, z: a } }));
+  run<Rec[]>("array", (a) => [{ x: a, y: a, z: a }, { x: a, y: a, z: a }]);
+  run<Map<string, Rec>>("map", (a) => new Map([["k", { x: a, y: a, z: a }]]));
+  run<Record<string, Rec>>("records", (a) => ({
+    p: { x: a, y: a, z: a },
+    q: { x: a, y: a, z: a },
+    r: { x: a, y: a, z: a },
+  }));
+  run<[number, Rec]>("tuple", (a) => [1, { x: a, y: a, z: a }]);
+  run<Maybe>("optional field", (a) => {
+    const o = new Maybe();
+    o.r = { x: a, y: a, z: a };
+    return o;
+  });
+  run<() => number>("closure", (a) => {
+    const r: Rec = { x: a, y: a, z: a };
+    return () => r["x"].id;
+  });
+  run<Record<string, Item | string>>("union", (a) => ({ x: a, y: "text", z: a }));
+  run<Record<string, Item[]>>("arrays", (a) => ({ x: [a, a], y: [], z: [a] }));
+  run<Record<string, Item | null>>("optional", (a) => ({ x: a, y: null, z: a }));
+  run<Rec>("copy", (a) => {
+    const r: Rec = { x: a, y: a, z: a };
+    return { ...r };
+  });
+  run<Rec>("later key", grown);
+  run<Rec>("deleted key", shrunk);
+  // No record: a map in a field that may be `null`.
+  run<Maps>("map or null", (a) => {
+    const o = new Maps();
+    o.m = new Map([["k", a]]);
+    return o;
+  });
+}
+main();

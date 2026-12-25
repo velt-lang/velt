@@ -1,0 +1,118 @@
+// An error an element's `[Symbol.toPrimitive]` throws leaves the list's text and reaches a `catch` (#5402).
+// check: no leaks
+class Thr {
+  n: number;
+  constructor(n: number = 0) {
+    this.n = n;
+  }
+  [Symbol.toPrimitive](h: string): string {
+    if (this.n < 0) {
+      return "ok" + this.n;
+    }
+    throw new RangeError("thrown " + h + this.n);
+  }
+}
+
+function t(w: string, f: () => string): void {
+  try {
+    console.log(w, f());
+  } catch (e) {
+    console.log(w, (e as Error).name, (e as Error).message);
+  }
+}
+
+const xs = [new Thr(-1), new Thr(2)];
+const tp: [Thr, number] = [new Thr(3), 1];
+const nn: (Thr | null)[] = [null, new Thr(-2), new Thr(4)];
+const ne: Thr[][] = [[new Thr(-1)], [new Thr(5)]];
+const un: (Thr | string)[] = ["s", new Thr(6)];
+const u1: Thr | string = un[1];
+const ok: Thr[] = [new Thr(-1), new Thr(-2)];
+const ol: Thr[] | null = xs;
+const on: Thr[] | null = null;
+t("join", () => xs.join("-"));
+t("tmpl", () => `${xs}`);
+t("string", () => String(xs));
+t("plus", () => "" + xs);
+t("tuple", () => `${tp}`);
+t("null", () => nn.join());
+t("nested", () => ne.join(";"));
+t("union list", () => un.join());
+t("union", () => `${u1}`);
+t("union +", () => "" + u1);
+t("toString", () => xs.toString());
+t("ok", () => ok.join("|") + `${ok}`);
+t("opt", () => `${ol}` + `${on}`);
+t("opt null", () => `${on}`);
+t("ro", () => (xs as readonly Thr[]).join());
+
+function direct(): string {
+  try {
+    return xs.join();
+  } catch (e) {
+    return "caught " + (e as Error).message;
+  }
+}
+
+console.log(direct());
+
+async function as(): Promise<string> {
+  await Promise.resolve();
+  return `${xs}`;
+}
+
+try {
+  await as();
+} catch (e) {
+  console.log("async", (e as Error).message);
+}
+const log: string[] = [];
+
+function sep(): string {
+  log.push("sep");
+  return "+";
+}
+
+class L {
+  [Symbol.toPrimitive](h: string): string {
+    log.push(h);
+    return "l";
+  }
+}
+
+const ls = [new L(), new L()];
+console.log(ls.join(sep()), log.join());
+
+class G<T> {
+  v: T;
+  constructor(v: T) {
+    this.v = v;
+  }
+  [Symbol.toPrimitive](h: string): string {
+    return `G${this.v}`;
+  }
+}
+
+const gs: G<number>[] = [new G(1), new G(2)];
+console.log(gs.join(), `${gs}`);
+
+class H2 extends G<string> {}
+
+console.log([new H2("h")].join());
+
+function* gen(): Generator<string> {
+  yield `${ok}`;
+  yield ok.join();
+}
+
+for (const s of gen()) {
+  console.log(s);
+}
+const w: { l: Thr[] } = { l: ok };
+console.log(w.l.join(), `${w.l}`, w.l.map((q) => `${q}`).join());
+const f2 = ok;
+let acc = "";
+for (let i = 0; i < 3; i++) {
+  acc += f2;
+}
+console.log(acc);

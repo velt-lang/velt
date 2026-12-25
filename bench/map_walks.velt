@@ -1,0 +1,79 @@
+// for...of over Maps, one kind per run: big, small, entries, keys, or (any other word) a map
+// whose entries were renumbered by deletes before the walk.
+class P {
+  v: number;
+  constructor(v: number) {
+    this.v = v;
+  }
+}
+
+function sum(m: Map<string, P>): number {
+  let t = 0;
+  for (const p of m.values()) {
+    t += p.v;
+  }
+  return t;
+}
+
+function sumEntries(m: Map<string, P>): number {
+  let t = 0;
+  for (const [k, p] of m) {
+    t += p.v + k.length;
+  }
+  return t;
+}
+
+function sumKeys(m: Map<number, number>): number {
+  let t = 0;
+  for (const k of m.keys()) {
+    t += k;
+  }
+  return t;
+}
+
+function make(n: number): Map<string, P> {
+  const m = new Map<string, P>();
+  for (let i = 0; i < n; i++) {
+    m.set("k" + i, new P(i));
+  }
+  return m;
+}
+
+const which = process.argv[2] ?? "renumbered";
+let t = 0;
+if (which === "big") {
+  const m = make(20000);
+  for (let r = 0; r < 200; r++) {
+    t += sum(m);
+  }
+} else if (which === "small") {
+  const m = make(4);
+  for (let r = 0; r < 500000; r++) {
+    t += sum(m);
+  }
+} else if (which === "entries") {
+  const m = make(20000);
+  for (let r = 0; r < 100; r++) {
+    t += sumEntries(m);
+  }
+} else if (which === "keys") {
+  const m = new Map<number, number>();
+  for (let i = 0; i < 20000; i++) {
+    m.set(i, i);
+  }
+  for (let r = 0; r < 200; r++) {
+    t += sumKeys(m);
+  }
+} else {
+  const m = make(20000);
+  for (let i = 0; i < 20000; i += 3) {
+    m.delete("k" + i);
+  }
+  for (let i = 0; i < 9000; i++) {
+    m.set("n" + i, new P(i));
+  }
+  for (let r = 0; r < 200; r++) {
+    t += sum(m);
+  }
+}
+console.log(t);

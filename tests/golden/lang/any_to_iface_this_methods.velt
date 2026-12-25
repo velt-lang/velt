@@ -1,0 +1,71 @@
+// Literals held as `any` whose methods use `this`, with an accessor or a field, cast to an
+// interface: `this` is the literal itself.
+interface Counter {
+  readonly v: number;
+  m(): number;
+}
+
+function getter(n: number): any {
+  return {
+    get v() {
+      return n;
+    },
+    m(): any {
+      return this.v;
+    },
+  };
+}
+
+function field(n: number): any {
+  return {
+    v: n,
+    m(): any {
+      this.v++;
+      return this.v;
+    },
+  };
+}
+
+const g = getter(3) as Counter;
+console.log(g.v, g.m());
+const held = field(5);
+const f = held as Counter;
+console.log(f.m(), f.v, f.m(), held.v);
+
+// `this` returned, kept in a variable and used in a callback.
+interface Chain {
+  readonly items: string;
+  add(x: string): Chain;
+  each<R>(f: (x: string) => R): R[];
+  total(by: (x: string) => number): number;
+}
+
+function chain(): any {
+  const xs: string[] = [];
+  return {
+    get items() {
+      return xs.join(",");
+    },
+    add(x: any): any {
+      xs.push(x);
+      return this;
+    },
+    each(f: any): any {
+      const self = this;
+      return self.items.split(",").map((x: string) => f(x));
+    },
+    total(by: any): any {
+      return xs
+        .map((x) => by(x) + (this.items.length > 0 ? 1 : 0))
+        .reduce((a: number, b: number) => a + b, 0);
+    },
+  };
+}
+
+const c = chain() as Chain;
+console.log(c.add("a").add("bc").items, c.add("d") === c);
+console.log(
+  c.each((x) => x.length).join(" "),
+  c.each((x) => x + "!").join(" "),
+  c.total((x) => x.length),
+);

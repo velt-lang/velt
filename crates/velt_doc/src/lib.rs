@@ -137,9 +137,18 @@ pub fn write_api_docs(
 
 /// The documentation of `inputs` (titled `title`) as JSON ([`json`]).
 pub fn api_json(title: &str, inputs: &[Input]) -> String {
+    json_of(title, None, inputs)
+}
+
+/// [`api_json`] of the package `name` at `version`.
+pub fn package_json(name: &str, version: &str, inputs: &[Input]) -> String {
+    json_of(name, Some(version), inputs)
+}
+
+fn json_of(title: &str, version: Option<&str>, inputs: &[Input]) -> String {
     let modules = extract_all(inputs);
     let files: Vec<String> = inputs.iter().map(|i| i.file.clone()).collect();
-    json::api_json(title, &modules, &files).pretty()
+    json::api_json(title, version, &modules, &files).pretty()
 }
 
 /// The documentation of `inputs`, with re-exports resolved among them.

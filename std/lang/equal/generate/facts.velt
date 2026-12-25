@@ -231,3 +231,44 @@ export function inlineable(model: Model, t: Type): bool {
   }
   return true;
 }
+
+/**
+ * The type two members `x` and `y` of a union compare as when they may hold one object (#5379):
+ * the base class of two related classes, whose comparison goes by the objects' own class, or
+ * the interface of the two, compared by what it holds. -1 when they hold no common object.
+ */
+export function comparedAs(model: Model, x: i64, y: i64): i64 {
+  const a = model.type(x);
+  const b = model.type(y);
+  if (a.kind == "class" && b.kind == "class") {
+    return extendsClass(model, x, y) ? y : extendsClass(model, y, x) ? x : -1;
+  }
+  if (a.kind == "interface" && (b.kind == "interface" || b.kind == "class" || b.kind == "object")) {
+    return x;
+  }
+  return b.kind == "interface" && (a.kind == "class" || a.kind == "object") ? y : -1;
+}
+
+/**
+ * The comparison of two objects of which one has keys its type lacks: as the `any` they convert to,
+ * which lists them.
+ */
+export function keptKeysEqual(a: string, b: string, deep: bool): string {
+  const any = `equalDynamic(dynamicOf(${a}), dynamicOf(${b}), ${deep ? "true" : "false"})`;
+  return `if (keepsKeys(${a}) || keepsKeys(${b})) { return ${any}; }`;
+}
+
+/**
+ * The condition under which `a` or `b`, of class type `t`, is an instance of a generic subclass whose
+ * type arguments `t` doesn't give, "" when there is none: what it holds is read as an `any`.
+ */
+export function genericTest(model: Model, t: Type, a: string, b: string): string {
+  const tests: string[] = [];
+  for (const id of t.genericSubclasses) {
+    const g = model.type(id);
+    if (g.privateField.length == 0) {
+      tests.push(`${a} instanceof ${g.spelling} || ${b} instanceof ${g.spelling}`);
+    }
+  }
+  return tests.join(" || ");
+}

@@ -7,6 +7,7 @@
 #
 # ROWS="a b" picks rows; HANDOVER=1 hands one promise over first in each row's `main`. Prints `row<TAB>base<TAB>head<TAB>change` per row, and `DIFF` when the outputs differ.
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/../pinned_zig.sh"
 VELT=$1 BS=$2 HS=$3 WORK=$4
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 mkdir -p "$WORK"

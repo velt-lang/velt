@@ -1,0 +1,80 @@
+// check: no leaks
+// A parameter written with only a default has the type TypeScript infers for it, also from the
+// parameters before it, a member of the class, and the defaults in its own pattern. And a pair an
+// arrow returns is one where pairs are expected (#6080).
+interface Conf {
+  host: string;
+  port?: number;
+}
+class Base {
+  base = 3;
+  get doubled(): number {
+    return this.base * 2;
+  }
+}
+class Server<T> extends Base {
+  private tag = "t";
+  conf: Conf = { host: "h" };
+  items: T[] = [];
+  constructor(public size = 4, public next = size + 1) {
+    super();
+  }
+  length(k: string, n = k.length, b = this.base): number {
+    return n + b;
+  }
+  add(x: T, xs = this.items, tag = this.tag, d = this.doubled): string {
+    xs.push(x);
+    return tag + xs.length + d;
+  }
+  address(c = this.conf): string {
+    return c.host + (c.port ?? "");
+  }
+  static clamp(a: number, big = a > 1, c = a > 1 ? a : 0): string {
+    return String(big) + c;
+  }
+}
+
+function all(k: string, n = k.length, s = k + n, xs = [n], not = !n): string {
+  return s + xs.join() + not;
+}
+function slice(xs: number[], from = 0, to = xs.length): string {
+  return xs.slice(from, to).join();
+}
+function pair(a: number, p = { a, b: a + 1 }): number {
+  return p.a + p.b;
+}
+function format(n: number, { digits = 2, unit = "" } = {}): string {
+  return n.toFixed(digits) + unit;
+}
+function given({ a, b = 1 } = { a: 4 }): number {
+  return a + b;
+}
+function padded(t: string, { sep = t, pad: width = t.length } = {}): string {
+  return t + sep + width;
+}
+async function later({ ms = 0, nested: { deep = "d" } = {} } = {}): Promise<string> {
+  return deep + ms;
+}
+const sum = (a: number, b = a * 2, c = a + b) => a + b + c;
+const joined = ({ a = 1, b = "x" } = {}) => a + b;
+
+async function main(): Promise<void> {
+  const s = new Server<string>();
+  console.log(s.size, s.next, new Server<number>(1).next, new Server<number>(1, 9).next);
+  console.log(s.length("four"), s.length("x", 10), s.length("x", 10, 20));
+  console.log(s.add("a"), s.add("b"), s.add("c", ["z"], "u", 1), s.address());
+  console.log(Server.clamp(1), Server.clamp(2), Server.clamp(1, true, 5));
+  console.log(all("ab"), all("ab", 5), all("ab", 5, "z", [1, 2], true));
+  console.log(slice([1, 2, 3]), slice([1, 2, 3], 1), slice([1, 2, 3], 0, 1), pair(1));
+  console.log(format(1.234), format(1.234, { digits: 1 }), format(1, { digits: 0, unit: "m" }));
+  console.log(format(2, undefined), given(), given({ a: 1 }), given({ a: 1, b: 9 }));
+  console.log(padded("ab"), padded("ab", { pad: 9 }), await later(), await later({ nested: {} }));
+  console.log(sum(1), sum(1, 5), sum(1, 5, 6), joined(), joined({ a: 5 }));
+
+  const pairs: [string, number][] = [["a", 1], ["b", 2]];
+  const upper = new Map(pairs.map(([k, v]) => [k.toUpperCase(), v]));
+  console.log([...upper.keys()].join(), upper.get("B")! + 1);
+  const byName = Object.fromEntries(["a", "b"].map((k, i) => [k, i]));
+  console.log(JSON.stringify(byName), byName["b"] + 1);
+}
+main();

@@ -68,7 +68,7 @@ impl Looks<'_> {
                 callee: Callee::Intrinsic(Intrinsic::AnyHas),
                 args,
             } => {
-                if let [o, k] = &args[..] {
+                if let [o, k, ..] = &args[..] {
                     if let Some(x) = self.looked_at(o, e.span) {
                         self.in_look(direct, (x.ty, k), e.span, false);
                     }
@@ -80,7 +80,7 @@ impl Looks<'_> {
                 callee: Callee::Intrinsic(Intrinsic::AnyGet),
                 args,
             } => {
-                if let [o, k] = &args[..] {
+                if let [o, k, ..] = &args[..] {
                     if let Some(x) = self.looked_at(o, e.span) {
                         self.in_look(direct, (x.ty, k), e.span, true);
                     }
@@ -139,6 +139,8 @@ impl Looks<'_> {
                     Intrinsic::WeakRefNew => (Seen::Key, &args[..]),
                     // Hashing a key of std's `Map` (and so `Set`).
                     Intrinsic::Hash => (Seen::Key, &args[..]),
+                    // The secret, a number, comes second.
+                    Intrinsic::HashBySecret => (Seen::Key, args.get(..1).unwrap_or(&[])),
                     _ => return,
                 };
                 for a in keys {

@@ -1,0 +1,3 @@
+generic_base_wider_refused.velt:17:22: error: mismatched types
+  = note: expected Base<any>, found Str
+  = note: `Str` is a `Base<string>`, and not every use of a `Base<any>` works on one yet: declare an interface with the methods they share, which the class implements, and use its type instead (`interface I<T> { … }`, `I<any>`)

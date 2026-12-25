@@ -195,16 +195,22 @@ pub(crate) fn emit_unit_capped(
             .get(i)
             .ok_or_else(|| format!("ICE: unit defines unknown function #{i}"))?;
         bodies.push('\n');
-        emit_function(
+        velt_vir::noting(
             &mut bodies,
-            (program, &names),
-            (func, i),
-            how,
-            caps,
-            &mut intrinsics,
-            debug.as_mut(),
-            target,
-            program_features.as_deref(),
+            |bodies| {
+                emit_function(
+                    bodies,
+                    (program, &names),
+                    (func, i),
+                    how,
+                    caps,
+                    &mut intrinsics,
+                    debug.as_mut(),
+                    target,
+                    program_features.as_deref(),
+                )
+            },
+            |_| velt_vir::working_on("compiling", func),
         )
         .map_err(|e| format!("codegen: in function `{}`: {e}", func.symbol))?;
     }

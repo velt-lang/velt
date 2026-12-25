@@ -1,0 +1,56 @@
+// `filter` keeps, and `findLast` returns, the element the callback was given, whatever the callback
+// did to the array (#5472).
+const pop = (q: string[]): void => {
+  q.pop();
+};
+const drop = (q: string[]): void => {
+  q.shift();
+};
+const turn = (q: string[]): void => {
+  q.reverse();
+};
+const put = (q: string[]): void => {
+  q[0] = "new first, long enough for the heap";
+  q[q.length - 1] = "new last, long enough for the heap";
+};
+const clear = (q: string[]): void => {
+  q.length = 0;
+};
+
+function kept(b: string[], change: (q: string[]) => void): string {
+  return b
+    .filter((x) => {
+      change(b);
+      return true;
+    })
+    .join();
+}
+
+function last(b: string[], change: (q: string[]) => void): string {
+  return (
+    b.findLast((x) => {
+      change(b);
+      return true;
+    }) ??
+    "none"
+  );
+}
+
+function made(): string[] {
+  return [
+    "first, long enough for the heap",
+    "second, long enough for the heap",
+    "third, long enough for the heap",
+  ];
+}
+
+function main(): void {
+  for (const change of [pop, drop, turn, put, clear]) {
+    const a = made();
+    console.log(kept(a, change), "|", a.join());
+    const b = made();
+    console.log(last(b, change), "|", b.join());
+  }
+}
+
+main();

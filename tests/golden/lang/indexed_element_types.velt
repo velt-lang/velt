@@ -1,0 +1,74 @@
+// T[number], T[0] and T["length"] of arrays and tuples: the element types.
+const KEYS = ["x", "y"] as const;
+
+type Key = typeof KEYS[number];
+const k: Key = "x";
+type T = [string, number];
+const s: T[0] = "a";
+const v: T[number] = 2;
+console.log(k, s, v);
+const tbl: Record<Key, number> = { x: 1, y: 2 };
+for (const q of KEYS) {
+  console.log(q, tbl[q]);
+}
+
+function isKey(s: string): s is Key {
+  return (KEYS as readonly string[]).includes(s);
+}
+
+for (const w of ["x", "z"]) {
+  console.log(isKey(w) ? tbl[w] : "no " + w);
+}
+const SIZES = [1, 2, 3] as const;
+
+type Size = typeof SIZES[number];
+const sz: Size = 2;
+console.log(sz + 1);
+const OPTS = [
+  { id: "a", n: 1 },
+  { id: "b", n: 2 },
+];
+
+type Opt = typeof OPTS[number];
+const op: Opt = { id: "c", n: 3 };
+console.log(op);
+
+interface Data {
+  items: { id: number; tags: string[] }[];
+  pair: [boolean, Date];
+}
+
+type Item = Data["items"][number];
+type Tag = Data["items"][number]["tags"][number];
+const it: Item = { id: 1, tags: ["t"] };
+const tg: Tag = "u";
+console.log(it, tg);
+type Elem<A extends readonly unknown[]> = A[number];
+const e1: Elem<number[]> = 4;
+const e2: Elem<[string, boolean]> = true;
+console.log(e1, e2);
+
+function first<A extends readonly unknown[]>(a: A): A[number] {
+  return a[0];
+}
+
+console.log(first([5, 6]), first(["q"]));
+type RO = readonly string[];
+const r: RO[number] = "ro";
+const n: string[]["length"] = 3;
+const z: number[][0] = 8;
+console.log(r, n, z);
+type Fn = (a: string, b: number) => void;
+const pa: Parameters<Fn>[number] = 5;
+console.log(pa);
+const MIX = [1, "b", true] as const;
+
+type Mix = typeof MIX[number];
+const mx: Mix[] = [true, "b", 1];
+console.log(mx);
+type Bare = typeof KEYS[number];
+const b: Bare = "y";
+console.log(b);
+type Mapped = { [K in Key]: K[] };
+const mp: Mapped = { x: ["x"], y: [] };
+console.log(mp);

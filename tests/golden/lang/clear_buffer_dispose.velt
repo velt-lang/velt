@@ -1,0 +1,230 @@
+// check: no leaks
+// A list or map emptied while a `[Symbol.dispose]` of an element changes, replaces or releases it
+// (#6024): its buffer goes back to it only where it is still there, and what the dispose put in
+// stays. Nothing here may be read or freed twice.
+class Owner {
+  acts: Act[] = [];
+  rows: Act[][] = [];
+  mixed: any[] = [];
+  byName: Map<string, Act> = new Map<string, Act>();
+  n = 0;
+  name = "owner of a long enough name to be on the heap";
+}
+
+const held: { o: Owner | null } = { o: null };
+
+class Act {
+  constructor(public o: Owner, public what: string = "") {}
+  [Symbol.dispose](): void {
+    const o = this.o;
+    o.n++;
+    switch (this.what) {
+      case "refill":
+        for (let i = 0; i < 20; i++) {
+          o.acts.push(new Act(o));
+        }
+        break;
+      case "replace":
+        o.acts = [new Act(o), new Act(o)];
+        break;
+      case "release":
+        held.o = null;
+        break;
+      case "again":
+        o.acts.push(new Act(o));
+        o.acts.length = 0;
+        break;
+      case "map":
+        o.byName.set("b", new Act(o));
+        break;
+      case "other map":
+        o.byName = new Map([["c", new Act(o)]]);
+        break;
+      case "clear map":
+        o.byName.clear();
+        break;
+      case "look":
+        o.name += ` ${o.rows.length}${o.mixed.length}`;
+        break;
+      case "mix":
+        o.mixed.push("added while it was emptied");
+        break;
+    }
+  }
+}
+
+function lists(): void {
+  for (const what of ["refill", "replace", "again", ""]) {
+    const o = new Owner();
+    o.acts.push(new Act(o));
+    o.acts.push(new Act(o, what));
+    o.acts.push(new Act(o));
+    o.acts.length = 0;
+    const left = o.acts.length;
+    o.acts.push(new Act(o));
+    console.log(what, left, o.acts.length, o.n);
+    o.acts.length = 0;
+    console.log(o.acts.length, o.n);
+  }
+}
+
+// the object the list or map is in goes, the last time anything names it
+function releases(): void {
+  held.o = new Owner();
+  held.o!.acts.push(new Act(new Owner(), "release"));
+  held.o!.acts.length = 0;
+  console.log("released", held.o === null);
+  held.o = new Owner();
+  held.o!.byName.set("a", new Act(new Owner(), "release"));
+  held.o!.byName.clear();
+  console.log(held.o === null);
+  held.o = new Owner();
+  held.o!.byName.set("a", new Act(new Owner(), "release"));
+  held.o!.byName.delete("a");
+  console.log(held.o === null);
+}
+
+function maps(): void {
+  for (const what of ["map", "other map", "clear map", ""]) {
+    for (const remove of [true, false]) {
+      const o = new Owner();
+      o.byName.set("a", new Act(o, what));
+      if (remove) {
+        o.byName.delete("a");
+      } else {
+        o.byName.clear();
+      }
+      console.log(what, [...o.byName.keys()].join(), o.n);
+      o.byName.set("z", new Act(o));
+      console.log([...o.byName.keys()].join(), o.byName.has("a"));
+      o.byName.clear();
+    }
+  }
+}
+
+// lists of lists, cut short, and lists of anything
+function shapes(): void {
+  const o = new Owner();
+  for (let i = 0; i < 4; i++) {
+    o.rows.push([new Act(o, "look")]);
+  }
+  o.rows.length = 2;
+  o.rows.length = 0;
+  o.mixed.push("text on the heap, long enough", 1);
+  o.mixed.push(new Act(o, "mix"));
+  o.mixed.length = 0;
+  console.log(o.name, o.mixed);
+  o.mixed.length = 0;
+  for (let i = 0; i < 3; i++) {
+    o.mixed.push(i, { i });
+    o.mixed.length = 1;
+  }
+  console.log(o.mixed);
+}
+
+// The field's list goes, or becomes another, while a method of the object empties it; one list
+// has two names, so such lists are objects of their own.
+class Shelf {
+  acts?: Taken[] = [];
+  more: Taken[] | null = [];
+  own: Taken[] = [];
+  n = 0;
+  clear(): void {
+    if (this.acts !== undefined) {
+      this.acts.length = 0;
+    }
+    if (this.more) {
+      this.more.length = 0;
+    }
+    this.own.length = 0;
+  }
+}
+
+class Taken {
+  constructor(public s: Shelf | null, public what: string) {}
+  [Symbol.dispose](): void {
+    const s = this.s;
+    if (s === null) {
+      return;
+    }
+    s.n++;
+    if (this.what === "gone") {
+      s.acts = undefined;
+      s.more = null;
+      s.own = [];
+    } else if (this.what === "other") {
+      s.acts = [new Taken(null, "")];
+      s.more = [new Taken(null, "")];
+      s.own = [new Taken(null, "")];
+    }
+  }
+}
+
+function shelves(): void {
+  const both = new Shelf();
+  const named = new Shelf();
+  named.own = both.own;
+  named.own.push(new Taken(null, ""));
+  console.log(both.own.length);
+  for (const what of ["gone", "other", ""]) {
+    for (let at = 0; at < 3; at++) {
+      const s = new Shelf();
+      const t = [new Taken(s, what), new Taken(s, "")];
+      if (at === 0) {
+        s.acts = t;
+      } else if (at === 1) {
+        s.more = t;
+      } else {
+        s.own = t;
+      }
+      s.clear();
+      console.log(what, at, s.acts?.length, s.more?.length, s.own.length, s.n);
+      s.own.push(new Taken(null, "x"));
+      console.log(s.own[s.own.length - 1]!.what);
+    }
+  }
+}
+
+// A variable's list or map, or a field's map, becomes `undefined` while it is emptied: it stays so.
+let listed: Unset[] | undefined = undefined;
+let mapped: Map<string, Unset> | undefined = undefined;
+
+class Index {
+  byName?: Map<string, Unset> = new Map<string, Unset>();
+}
+
+class Unset {
+  constructor(public at: Index | null) {}
+  [Symbol.dispose](): void {
+    listed = undefined;
+    mapped = undefined;
+    if (this.at !== null) {
+      this.at.byName = undefined;
+    }
+  }
+}
+
+function unsets(): void {
+  for (let i = 0; i < 2; i++) {
+    listed = [new Unset(null), new Unset(null)];
+    listed.length = 0;
+    console.log(listed === undefined);
+    mapped = new Map([["a", new Unset(null)]]);
+    mapped.clear();
+    console.log(mapped === undefined);
+    mapped = new Map([["a", new Unset(null)]]);
+    mapped.delete("a");
+    console.log(mapped === undefined);
+    const x = new Index();
+    x.byName!.set("a", new Unset(x));
+    x.byName!.clear();
+    console.log(x.byName === undefined);
+  }
+}
+
+lists();
+releases();
+maps();
+shapes();
+shelves();
+unsets();

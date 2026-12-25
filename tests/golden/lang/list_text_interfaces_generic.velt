@@ -1,0 +1,18 @@
+// A generic list's text at an interface type, in a program that uses no `any` (#5402).
+interface G {
+  go(): void;
+}
+
+class A implements G {
+  go(): void {}
+  toString(): string {
+    return "A!";
+  }
+}
+
+function j<T>(xs: T[]): string {
+  return xs.join("+");
+}
+
+const gs: G[] = [new A()];
+console.log(j(gs), j([1, 2]));

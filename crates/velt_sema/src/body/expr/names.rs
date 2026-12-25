@@ -1,15 +1,15 @@
 //! Name expressions: locals (narrowed `T | null` locals read as `UnwrapSome`, union locals
 //! narrowed to one member as `UnwrapVariant`, locals narrowed to a subclass by `instanceof` as
-//! `Downcast`), `this`, module
-//! constants (`Global`) and named functions used as values (`FnRef`).
+//! `Downcast`), `this`, module constants (`Global`) and named functions used as values (`FnRef`).
 
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
 use crate::body::{FnCx, Want};
 use crate::ctx::Item;
-use crate::defs::{DefInfo, FnKind};
+use crate::defs::DefInfo;
 use crate::hir::{self, DefId, ExprKind as H, LocalId, TyId, TyKind, UseMode};
+use crate::hook_calls::{self as hooks, ty, HookTy};
 
 impl FnCx<'_, '_> {
     pub(crate) fn local_expr(&mut self, l: LocalId, want: Want, span: Span) -> hir::Expr {
@@ -18,6 +18,9 @@ impl FnCx<'_, '_> {
             self.note_trusted_read(l, span);
         }
         let ty = self.local_ty(l);
+        if let Some(h) = self.cast_null_read(l, want, span) {
+            return h;
+        }
         // A `weak` local reads its target, never narrowed (`body::weak_locals`).
         if self.is_weak_local(l) {
             return self.weak_local_read(l, ty, span);
@@ -42,7 +45,10 @@ impl FnCx<'_, '_> {
         {
             return self.late_let_read(l, ty, want, span);
         }
-        if payload.is_some() && reassigned {
+        // An awaited value that may be a nothing is narrowed further like any other variable, its
+        // reads checked (`await_cleared`).
+        let checked = payload.is_some() && self.is_awaited_local(l);
+        if payload.is_some() && reassigned && (!checked || self.raw_read == Some(span)) {
             if self.raw_read == Some(span) {
                 let mode = self.use_mode(ty, want);
                 return self.mk(H::Local(l, mode), ty, span);
@@ -76,6 +82,25 @@ impl FnCx<'_, '_> {
             return self.three_state_without_null(base, want == Want::Move);
         }
         let mut member = self.narrowed_member(l, payload.unwrap_or(ty), payload.is_some());
+        if self.open_held(l, payload.unwrap_or(ty)).is_some()
+            && (payload.is_some() || self.cx.ty.opt_payload(ty).is_none())
+        {
+            self.view_receiver = false;
+            let read = if want == Want::BorrowMut {
+                Want::Borrow
+            } else {
+                want
+            };
+            let mode = self.use_mode(ty, read);
+            let mut e = self.mk(H::Local(l, mode), ty, span);
+            if let Some(p) = payload {
+                let base = self.mk(H::Local(l, UseMode::Borrow), ty, span);
+                let base = self.checked_base(base, checked);
+                let mode = self.use_mode(p, read);
+                e = self.unwrap_present(base, mode, span);
+            }
+            return self.open_held_view(l, e).unwrap_or_else(|e| e);
+        }
         // The object of a member read: a union that may hold a view stays the union (narrowed),
         // whose reads give the view an arm of its own (`union_view`).
         if std::mem::take(&mut self.view_receiver)
@@ -103,7 +128,8 @@ impl FnCx<'_, '_> {
         } else {
             UseMode::Borrow
         };
-        let mut e = self.mk(H::Local(l, base_mode), ty, span);
+        let e = self.mk(H::Local(l, base_mode), ty, span);
+        let mut e = self.checked_base(e, checked);
         if let Some(p) = payload {
             let mode = match member {
                 Some(_) => base_mode,
@@ -168,6 +194,7 @@ impl FnCx<'_, '_> {
         let mut e = self.mk(H::Local(l, mode), ty, span);
         if let Some(p) = payload {
             let base = self.mk(H::Local(l, UseMode::Borrow), ty, span);
+            let base = self.checked_base(base, self.is_awaited_local(l));
             let inner = self.use_mode(p, want);
             e = self.unwrap_present(base, inner, span);
         }
@@ -190,6 +217,21 @@ impl FnCx<'_, '_> {
             // `Array.isArray(x)` on a value of a type parameter: the value, as an `any`.
             return self.generic_as_any(e).unwrap_or_else(|e| e);
         }
+        let e = match self.open_instance_view(l, e, target) {
+            Ok(h) => return h,
+            Err(e) => e,
+        };
+        if self.cx.dynamic(target) == Some(crate::any::Dynamic::Any)
+            && self.cx.union_def(e.ty).is_some()
+        {
+            // `isFoo(x)` on a union no member of which is a `Foo` (`predicate_unrelated`): the
+            // object it was converted from, as an `any`, which has the members `Foo` asks for and
+            // is the one a write goes to in Node.
+            let span = e.span;
+            let share = self.share_if_place(e);
+            let value = self.coerce(share, target);
+            return hooks::any_original(ty::Any::of(value)).emit(self, target, span);
+        }
         if !self.downcast_applies(e.ty, target) {
             // `typeof x === "string"` on a `T | string` (`typeof_facts`).
             return self.open_view(l, e, target).unwrap_or_else(|e| e);
@@ -199,10 +241,15 @@ impl FnCx<'_, '_> {
             // `instanceof` of a generic class on an `any`: it stays an `any`.
             return e;
         }
+        if self.cx.dynamic(e.ty).is_some() && self.converts_as_cast(target) {
+            return self.guarded_as_cast(e, target);
+        }
         if self.cx.dynamic(e.ty).is_some() && self.cx.class_of(target).is_none() {
             // `typeof x === "number"` on an `any`: the value it holds, checked (crate::any).
             let share = self.share_if_place(e);
-            return self.intrinsic(hir::Intrinsic::AnyTo, vec![share], target, span);
+            let h = self.intrinsic(hir::Intrinsic::AnyTo, vec![share], target, span);
+            self.note_list_view(&h);
+            return h;
         }
         self.mk(H::Downcast(Box::new(e)), target, span)
     }
@@ -295,6 +342,12 @@ impl FnCx<'_, '_> {
         exp: Option<TyId>,
         want: Want,
     ) -> hir::Expr {
+        if crate::enum_keys::objects::names_of(&id.name).is_some() {
+            return match self.enum_names(id) {
+                Ok(d) => self.def_value(d, id, exp, want),
+                Err(plain) => self.ident_expr(&plain, exp, want),
+            };
+        }
         if self.untyped_use(id, false) {
             return self.error_expr(id.span);
         }
@@ -308,7 +361,7 @@ impl FnCx<'_, '_> {
             }
             let e = match self.checked_copy_read(l, exp, want, id.span) {
                 Some(e) => e,
-                None => self.local_expr(l, want, id.span),
+                None => self.local_read(l, exp, want, id.span),
             };
             self.view_receiver = false;
             return self.late_checked_read(e, checks);
@@ -335,6 +388,9 @@ impl FnCx<'_, '_> {
                 id.span,
             );
             return self.error_expr(id.span);
+        }
+        if let Some(f) = self.boolean_value(id, exp) {
+            return f;
         }
         match crate::global_this::global_spelling(&id.name) {
             "console" | "process" | "panic" | "Math" | "spawn" | "sleep" | "yieldNow"
@@ -473,8 +529,17 @@ impl FnCx<'_, '_> {
                     .adt(d)
                     .is_some_and(|a| a.kind == hir::AdtKind::Class) =>
             {
+                if self.cx.prelude_adt("String") == Some(d) {
+                    if let Some(f) = self.conversion_value(id, exp) {
+                        return f;
+                    }
+                }
                 self.class_value(d, id, exp, want)
                     .unwrap_or_else(|| self.error_expr(span))
+            }
+            DefInfo::Enum(_) if self.cx.enum_object(d).is_some() => {
+                let object = self.cx.enum_object(d).expect("ICE: checked above");
+                self.def_value(object, id, exp, want)
             }
             _ => {
                 self.cx
@@ -576,215 +641,6 @@ impl FnCx<'_, '_> {
             let err = mc::error(&name, part.as_deref(), span);
             mc::report(self.cx, d, span, err);
         }
-    }
-
-    /// A named function used as a value; generic ones take their type args from `exp`.
-    pub(super) fn fn_ref(&mut self, d: DefId, id: &ast::Ident, exp: Option<TyId>) -> hir::Expr {
-        let span = id.span;
-        let f = self.cx.fn_info(d);
-        if f.intrinsic.is_some() {
-            let what = format!("intrinsic `{}` cannot be used as a value", f.name);
-            self.cx.error(
-                Diagnostic::error(what, span)
-                    .with_note("the compiler emits each call of it in place: call it directly"),
-            );
-            return self.error_expr(span);
-        }
-        if crate::decorators::decl_of(f).is_some() {
-            self.reject_decorator_value(&id.name, span);
-            return self.error_expr(span);
-        }
-        if f.kind == FnKind::Extern {
-            self.cx.err(
-                format!("external function `{}` cannot be used as a value", id.name),
-                span,
-            );
-            return self.error_expr(span);
-        }
-        if self.gated_value(d, &id.name, span)
-            || self.type_test_value(d, &id.name, span)
-            || self.reject_unsafe_value(d, &id.name, span)
-        {
-            return self.error_expr(span);
-        }
-        let f = self.cx.fn_info(d);
-        let slots = vec![None; f.generics.len()];
-        // A generic function where a generic function value is expected, or where no function
-        // type to instantiate it at is: the value of its own generic function type (#943).
-        // Where an `any` is expected it is instantiated at `any` (`fn_ref_slots`).
-        let to_any =
-            self.hint(exp).and_then(|t| self.cx.dynamic(t)) == Some(crate::any::Dynamic::Any);
-        if !slots.is_empty() && !to_any {
-            let want = self.hint(exp).filter(|t| self.cx.is_generic_fn(*t));
-            // Without an expected type, an overloaded function is its implementation (and has
-            // no one generic type of its own).
-            let own = |s: &mut Self| match s.overloaded(d) {
-                true => None,
-                false => s.own_generic_type(d, exp, span),
-            };
-            if let Some(g) = want.or_else(|| own(self)) {
-                return self.generic_fn_value(d, id, g);
-            }
-        }
-        if let Some(h) = self.generator_value(d, None, &slots, exp, span) {
-            return h;
-        }
-        self.fn_ref_slots(d, &id.name, slots, exp, span)
-    }
-
-    /// The function named function `d` is as a value, with its result and whether it is async:
-    /// `d`'s entry that fills in its defaults (`any_defaults::value_entry`), or `d`. An async
-    /// function's entry returns the promise its call does, and is no async function itself.
-    pub(crate) fn fn_value_def(&mut self, d: DefId, span: Span) -> (DefId, TyId, bool) {
-        let ret = crate::body::returns::ret_of(self.cx, d, span);
-        let is_async = self.cx.fn_info(d).is_async;
-        let promise = match is_async {
-            true => self.async_call_ret(d, ret),
-            // A generator's errors are its result's `E`, as `fn_value_type` gives them.
-            false if self.is_generator_fn(d) => {
-                let at = self.cx.fn_info(d).name_span;
-                let never = self.cx.ty.never;
-                let e = crate::body::returns::throws_now(self.cx, d, &[], at).unwrap_or(never);
-                self.cx.with_generator_error(ret, e)
-            }
-            false => ret,
-        };
-        let entry = crate::any_defaults::value_entry(self.cx, d, promise);
-        match entry == d {
-            true => (d, ret, is_async),
-            false => (entry, promise, false),
-        }
-    }
-
-    /// Function `d` (named `name` in messages) used as a value: the type arguments in `slots`,
-    /// the others from `exp`.
-    pub(crate) fn fn_ref_slots(
-        &mut self,
-        d: DefId,
-        name: &str,
-        mut slots: Vec<Option<TyId>>,
-        exp: Option<TyId>,
-        span: Span,
-    ) -> hir::Expr {
-        self.reject_unsafe_value(d, name, span);
-        let (entry, ret, is_async) = self.fn_value_def(d, span);
-        let params = (self.cx.fn_info(entry).params.iter())
-            .map(|p| p.ty)
-            .collect::<Vec<_>>();
-        // What the value throws: the function's errors and its defaults' (the entry's).
-        let fn_ty = self.fn_value_type(entry, params, ret, is_async);
-        if let Some(e) = self.hint(exp) {
-            self.cx.match_ty(fn_ty, e, &mut slots);
-            // Called through an `any`, each call passes `any`s: the type parameters are `any`.
-            if self.cx.dynamic(e) == Some(crate::any::Dynamic::Any) {
-                slots.iter_mut().for_each(|s| *s = s.or(Some(e)));
-            }
-        }
-        let args: Vec<TyId> = slots
-            .iter()
-            .map(|s| s.unwrap_or(self.cx.ty.error))
-            .collect();
-        if slots.iter().any(Option::is_none) {
-            self.cx.error(
-                Diagnostic::error(
-                    format!("cannot infer the type arguments of generic function `{name}`"),
-                    span,
-                )
-                .with_note("use it where a function type is expected, e.g. `const f: (x: i64) => i64 = ...`"),
-            );
-        }
-        let ty = self.cx.subst(fn_ty, &args);
-        let ty = self.fn_value_errors(d, &args, ty, exp, span);
-        crate::any_defaults::note_fn_value(self.cx, entry, &args, span);
-        self.mk(H::FnRef(entry, args), ty, span)
-    }
-
-    /// The function type of named function `d` used as a value, with what it is known to throw
-    /// (an async function's promise rejects with it).
-    pub(super) fn fn_value_type(
-        &mut self,
-        d: DefId,
-        params: Vec<TyId>,
-        ret: TyId,
-        is_async: bool,
-    ) -> TyId {
-        let never = self.cx.ty.never;
-        let (ret, throws) = if is_async {
-            (self.async_call_ret(d, ret), never)
-        } else if self.is_generator_fn(d) {
-            // Calling a generator only creates it: its errors are the result's `E`.
-            let at = self.cx.fn_info(d).name_span;
-            let e = crate::body::returns::throws_now(self.cx, d, &[], at).unwrap_or(never);
-            (self.cx.with_generator_error(ret, e), never)
-        } else {
-            let at = self.cx.fn_info(d).name_span;
-            let throws = crate::body::returns::throws_now(self.cx, d, &[], at).unwrap_or(never);
-            (ret, throws)
-        };
-        self.cx.ty.intern(TyKind::FnPtr {
-            params,
-            ret,
-            throws,
-            rest: crate::body::defaults::has_rest(self.cx, d),
-        })
-    }
-
-    /// A synchronous function value takes the error type the context expects when it throws
-    /// less (lowering's function-value thunk converts its errors); the final error type of `d`
-    /// is checked against the one used here.
-    pub(super) fn fn_value_errors(
-        &mut self,
-        d: DefId,
-        args: &[TyId],
-        ty: TyId,
-        exp: Option<TyId>,
-        span: Span,
-    ) -> TyId {
-        let TyKind::FnPtr {
-            params,
-            ret,
-            throws,
-            rest,
-        } = self.cx.ty.kind(ty).clone()
-        else {
-            return ty;
-        };
-        let wanted = match self.hint(exp).map(|e| self.cx.ty.kind(e).clone()) {
-            Some(TyKind::FnPtr { throws: t, .. }) if !self.cx.ty.has_error(t) => Some(t),
-            _ => None,
-        };
-        let never = self.cx.ty.never;
-        let fits = |s: &mut Self, w: TyId| {
-            let (w, t) = (s.cx.canon_error(Some(w)), s.cx.canon_error(Some(throws)));
-            s.cx.error_outside(w, t).is_none()
-        };
-        let is_generator = self.is_generator_fn(d);
-        let is_async = self.cx.fn_info(d).is_async || is_generator;
-        let throws = match wanted {
-            Some(w) if !is_async && fits(self, w) => w,
-            _ => throws,
-        };
-        let observed = if is_generator {
-            self.cx
-                .generator_result(ret)
-                .and_then(|(_, a)| a.get(1).copied())
-        } else if is_async {
-            self.cx.ty.promise_error(ret)
-        } else {
-            Some(throws)
-        };
-        self.cx.throw_checks.push(crate::throws::ThrowCheck {
-            srcs: vec![crate::defs::ThrowSrc::Call(d, args.to_vec(), span)],
-            observed: observed.filter(|t| *t != never),
-            exact: is_async,
-            span,
-        });
-        self.cx.ty.intern(TyKind::FnPtr {
-            params,
-            ret,
-            throws,
-            rest,
-        })
     }
 }
 

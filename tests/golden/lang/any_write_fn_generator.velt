@@ -1,0 +1,46 @@
+// A generator function that throws, written through `any` into a member returning a `Generator`
+// written without an error type (#5444): what its body throws leaves the loop over it, and a loop
+// left early closes it. An async one too.
+type Holder = {
+  sync: (() => Generator<number>) | null;
+  asynchronous?: (n: number) => AsyncGenerator<number>;
+};
+
+async function main(): Promise<void> {
+  const h: Holder = { sync: null };
+  const a: any = h;
+  a.sync = function* (): Generator<number> {
+    try {
+      yield 1;
+      yield 2;
+      throw new Error("gen");
+    } finally {
+      console.log("closed");
+    }
+  };
+  try {
+    for (const v of h.sync!()) console.log(v);
+  } catch (e) {
+    console.log("caught " + e);
+  }
+  for (const v of h.sync!()) {
+    console.log("first " + v);
+    break;
+  }
+  a.asynchronous = async function* (n: number): AsyncGenerator<number> {
+    yield n;
+    throw new Error("agen");
+  };
+  try {
+    for await (const v of h.asynchronous!(7)) console.log(v);
+  } catch (e) {
+    console.log("caught " + e);
+  }
+  // One that doesn't throw.
+  a.sync = function* (): Generator<number> {
+    yield 5;
+  };
+  console.log([...h.sync!()].join());
+}
+
+main();

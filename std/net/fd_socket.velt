@@ -245,24 +245,64 @@ export function discard(h: u64, s: usize): void {
 }
 
 /**
- * `listen("host:port")`: the listener's handle; with `reusePort`, bound with `SO_REUSEPORT` where
- * the OS has it, so other listeners may bind the same port (`listen`'s `reusePort`).
+ * Whether the address of getaddrinfo's entry `ai` is free, listeners that share their port
+ * included: bound without `SO_REUSEPORT` and closed again. Port 0 becomes the port it got, in `ai`.
+ * It never listens: a client that connected to a listener closed right after would be accepted
+ * by the OS and then reset, where one that comes before the real listener is refused.
  */
-export async function listenOn(addr: string, reusePort: bool = false): Promise<IoResult<u64>> {
+function claim(ai: usize): IoStatus {
+  // SAFETY: no precondition.
+  const fd = unsafe { socket(m.ld32(ai + AI_FAMILY) as i32, SOCK_STREAM | r.SOCKET_FLAGS, 0) };
+  if (fd < 0) {
+    return osError(r.errno());
+  }
+  setOn(fd, sys.SOL_SOCKET, sys.SO_REUSEADDR);
+  const at = m.ld(ai + sys.AI_ADDR);
+  // SAFETY: the address and its length from getaddrinfo's entry.
+  const bound = unsafe { bind(fd, m.ptrTo<sockaddr>(at), m.ld32(ai + AI_ADDRLEN)) };
+  const st = bound !== 0 ? osError(r.errno()) : ok();
+  if (st.code === 0) {
+    const len = m.zeroed(8);
+    m.st32(len, m.ld32(ai + AI_ADDRLEN));
+    // SAFETY: the entry's address, which has room for one of its own family, and its length.
+    unsafe {
+      getsockname(fd, m.ptrTo<sockaddr>(at), m.ptrTo<u32>(len));
+    }
+    m.release(len, 8);
+  }
+  closeFd(fd);
+  return st;
+}
+
+/**
+ * `listen("host:port")`: the listener's handle; with `reusePort`, bound with `SO_REUSEPORT` where
+ * the OS has it, so other listeners may bind the same port (`listen`'s `reusePort`); with `exclusive`
+ * too, only where no other listener has the port yet (`claim`).
+ */
+export async function listenOn(
+  addr: string,
+  reusePort: bool = false,
+  exclusive: bool = false,
+): Promise<IoResult<u64>> {
   const found = await resolve(addr, true);
   if (found.code !== 0) {
     return failed({ code: found.code, message: found.message }, 0);
   }
   const ai = found.value;
-  // SAFETY: no precondition.
-  const fd = unsafe { socket(m.ld32(ai + AI_FAMILY) as i32, SOCK_STREAM | r.SOCKET_FLAGS, 0) };
-  let st = ok();
-  if (fd < 0) {
-    st = osError(r.errno());
-  } else {
+  const shares = reusePort && sys.SO_REUSEPORT !== 0;
+  let st = shares && exclusive ? claim(ai) : ok();
+  let fd: i32 = -1;
+  if (st.code === 0) {
+    // SAFETY: no precondition.
+    fd = unsafe { socket(m.ld32(ai + AI_FAMILY) as i32, SOCK_STREAM | r.SOCKET_FLAGS, 0) };
+    if (fd < 0) {
+      st = osError(r.errno());
+    }
+  }
+  if (fd >= 0) {
     const prep = r.prepare(fd);
     setOn(fd, sys.SOL_SOCKET, sys.SO_REUSEADDR);
-    if (reusePort && sys.SO_REUSEPORT !== 0) {
+    if (shares) {
       setOn(fd, sys.SOL_SOCKET, sys.SO_REUSEPORT);
     }
     if (prep !== 0) {

@@ -1,0 +1,151 @@
+// check: no leaks
+// A record given to a function that takes a record of a wider value type is the one record, as in
+// JavaScript, also where the call writes it under another name, compares it or keeps it (#5518).
+// It is copied for the call only where nothing could tell (`record_copy_call_local`).
+interface Meta {
+  name?: string;
+  [key: string]: string | undefined;
+}
+type Wide = Record<string, string | boolean | undefined>;
+
+function show(obj: Wide): string {
+  return Object.entries(obj)
+    .map(([k, v]) => `${k}=${String(v)}`)
+    .join(" ");
+}
+
+// Written through another parameter, in the loop that reads it.
+function inLoop(obj: Wide, m: Meta): string {
+  let s = "";
+  for (const k in obj) {
+    m["content"] = "new";
+    s += String(obj[k]);
+  }
+  return s;
+}
+
+// In a function the callee calls, and in a field initializer its `new` runs.
+function write(m: Meta): void {
+  m["content"] = "written";
+}
+function inCallee(obj: Wide, m: Meta): string {
+  write(m);
+  return String(obj["content"]);
+}
+const shared: Meta = { name: "a", content: "b" };
+class Writer {
+  done: string | undefined = (shared["content"] = "by the field");
+}
+function inInit(obj: Wide): string {
+  const w = new Writer();
+  return String(w.done) + ", " + String(obj["content"]);
+}
+
+// Through an object that holds the record, a container, a method.
+class Holder {
+  #r: Meta;
+  constructor(r: Meta) {
+    this.#r = r;
+  }
+  put(v: string): void {
+    this.#r["content"] = v;
+  }
+}
+function held(obj: Wide, h: Holder, list: Meta[], byName: Map<string, Meta>): string {
+  let s = "";
+  h.put("held");
+  s += String(obj["content"]);
+  for (const r of list) r["content"] = "listed";
+  s += " " + String(obj["content"]);
+  for (const [, r] of byName) r["content"] = "mapped";
+  return s + " " + String(obj["content"]);
+}
+
+// In a callback the call runs: a field, through `any`, through a function read from a field.
+function after(obj: Wide, before: () => void): string {
+  before();
+  return show(obj);
+}
+let shown: any = null;
+const hooks: { before: () => void } = { before: () => {} };
+function hooked(obj: Wide): string {
+  hooks.before();
+  return Object.keys(obj).join(",");
+}
+
+// A function parameter that is assigned before it is called.
+let bumped: any = null;
+function bump(): void {
+  bumped.name = "bumped";
+}
+function reassigned(obj: Wide, n: number, cb: () => void): string {
+  if (n > 0) cb = bump;
+  cb();
+  return String(obj["name"]);
+}
+function run(f: () => void): void {
+  f();
+}
+function captured(obj: Wide, cb: () => void): string {
+  run(() => {
+    cb = bump;
+  });
+  cb();
+  return String(obj["name"]);
+}
+
+// A getter and a `toJSON` that std's code reads.
+class Json {
+  constructor(private r: Meta) {}
+  toJSON(): string {
+    this.r["content"] = "by toJSON";
+    return "json";
+  }
+}
+function serialized(obj: Wide, j: Json): string {
+  return JSON.stringify([j]) + String(obj["content"]);
+}
+
+// Compared, kept, and given on as the original's own type.
+let seen: unknown = null;
+function same(obj: Wide): boolean {
+  return obj === seen;
+}
+let last: Wide | null = null;
+function remember(obj: Wide): boolean {
+  const s = obj === last;
+  last = obj;
+  return s;
+}
+
+function main(): void {
+  const a: Meta = { name: "a", content: "b" };
+  console.log(inLoop(a, a), inCallee(a, a), a.content);
+  console.log(inInit(shared));
+  console.log(held(a, new Holder(a), [a], new Map([["k", a]])));
+
+  const m: Meta = { name: "a" };
+  console.log(after(m, () => {
+    m.name = "b";
+  }));
+  shown = m;
+  console.log(after(m, () => {
+    shown.name = "c";
+  }));
+  hooks.before = () => {
+    shown.extra = "x";
+  };
+  console.log(hooked(m));
+  bumped = m;
+  console.log(reassigned(m, 0, () => {}), reassigned(m, 1, () => {}), m.name);
+  m.name = "a";
+  console.log(captured(m, () => {}), m.name);
+  console.log(serialized(m, new Json(m)));
+
+  seen = m;
+  console.log(same(m), same({ ...m }));
+  console.log(remember(m), remember(m));
+  shown.name = "later";
+  console.log(last?.["name"], show(m));
+}
+main();

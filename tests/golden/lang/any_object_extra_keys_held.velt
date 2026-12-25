@@ -1,0 +1,47 @@
+// The keys an object converted from `any` keeps (#5360) where the value came to be an `any`
+// through a type parameter or an interface, which don't say what keys it has. Its Node twin is
+// the `.mjs`.
+
+type P = { a: number };
+type N = { in: P };
+
+interface Named {
+  hi(): string;
+}
+
+class Im implements Named {
+  hi() {
+    return "hi";
+  }
+  a = 1;
+  own = "own";
+}
+
+class Deep implements Named {
+  hi() {
+    return "hi";
+  }
+  a = 2;
+  in: { a: number; x: number } = { a: 5, x: 6 };
+  rec: Record<string, any> = { a: 7, y: 8 };
+}
+
+function box<T>(v: T): any {
+  return v;
+}
+
+function pass(x: P): any {
+  return x;
+}
+
+function passN(x: N): any {
+  return x;
+}
+
+const i: Named = new Im();
+console.log(pass(i as any).own);
+const d: Named = new Deep();
+console.log(passN(d as any).in.x);
+console.log(pass((d as any).rec).y);
+console.log(pass(box({ a: 1, gen: "g" })).gen);
+console.log(pass(box([{ a: 1, el: "e" }])[0]).el);

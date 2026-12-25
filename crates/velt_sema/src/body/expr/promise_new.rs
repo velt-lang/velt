@@ -1,7 +1,9 @@
-//! `new Promise<T, E>((resolve, reject) => …)`: a call of the prelude's `promiseNew` (or
-//! `promiseNewResolveOnly` for a one-parameter executor), unless a class named `Promise` is in
-//! scope. `T` and `E` come from the type arguments, else from the expected type; without either,
-//! `E` is `never` and `reject` cannot be called.
+//! `new Promise<T, E>((resolve, reject) => …)`: a call of the prelude's `promiseNew` (an executor
+//! may leave out `reject`, or both), unless a class named `Promise` is in scope. `T` and `E` come from the
+//! type arguments, else from the expected type. Without a written `E` the promise rejects with
+//! what `reject` is called with and what the executor throws (#4047), as JavaScript's does: both
+//! add to the errors of its site (`FnCx::open_reject`). Without any type, `promiseNew`'s own are
+//! inferred from the executor.
 //!
 //! The executor must be an arrow-function literal: its `resolve` and `reject` are heap closures
 //! the prelude makes, so the literal may keep them (`FnInfo::keeps_fn_params`).
@@ -29,7 +31,7 @@ impl FnCx<'_, '_> {
         if self.lookup_item("Promise", class.span).is_some() {
             return None;
         }
-        let Some(params) = executor_params(args) else {
+        if executor_params(args).is_none() {
             self.cx.error(
                 Diagnostic::error(
                     "the executor of `new Promise` must be an arrow function, as in `new Promise((resolve, reject) => …)`",
@@ -39,29 +41,53 @@ impl FnCx<'_, '_> {
             );
             self.check_args_loose(args);
             return Some(self.error_expr(span));
-        };
+        }
         // Its `resolve` and `reject` are the prelude's (`throws::std_values`).
         self.note_executor_params(&args[0]);
-        let hint = self.hint(exp);
+        let hint = self.promise_hint(exp);
         let mut type_args = self.promise_type_args(class.span, targs, hint);
         // Without a written error type it rejects with what `reject` is called with.
         let mut pushed = false;
-        if targs.len() < 2 && params == 2 && type_args.len() == 2 {
+        if targs.len() < 2 && type_args.len() == 2 {
             (type_args[1], pushed) = self.open_reject(type_args[0], type_args[1], span);
         }
-        let (name, type_args) = match params {
-            1 => (
-                "promiseNewResolveOnly",
-                &type_args[..type_args.len().min(1)],
-            ),
-            _ => ("promiseNew", &type_args[..]),
-        };
-        let mut call = self.prelude_call(name, "new Promise", type_args, &args[..1], hint, span);
+        let outer = self.open_executor.take();
+        if pushed {
+            self.open_executor = Some(unparen(&args[0]).span);
+        }
+        let mut call = self.prelude_call(
+            "promiseNew",
+            "new Promise",
+            &type_args,
+            &args[..1],
+            hint,
+            span,
+        );
+        self.open_executor = outer;
         if pushed {
             self.cx.fn_sites.rejects.pop();
         }
-        self.finish_promise_new(&mut call);
+        self.finish_promise_new(&mut call, pushed.then_some(span));
         Some(call)
+    }
+
+    /// What is expected of a promise made where `exp` is: the promise of a union (`T | Promise<T>`,
+    /// as in an async function's `return`), else `exp`.
+    fn promise_hint(&mut self, exp: Option<TyId>) -> Option<TyId> {
+        match exp.and_then(|t| self.promise_member(t)) {
+            None => self.hint(exp),
+            own => own,
+        }
+    }
+
+    /// What is expected of `e`, returned from an async function of result `ret`: that, or for a
+    /// promise made on the spot (`makes_promise`), whose type comes from here, either.
+    pub(super) fn returned_hint(&mut self, e: &ast::Expr, ret: TyId) -> TyId {
+        if !makes_promise(e) || self.cx.dynamic(ret).is_some() {
+            return ret;
+        }
+        let promise = self.cx.ty.promise(ret);
+        self.cx.union_of(&[ret, promise], false, e.span)
     }
 
     /// `Promise.withResolvers<T, E>()`: a call of the prelude's `promiseWithResolvers`. `T` and
@@ -115,7 +141,7 @@ impl FnCx<'_, '_> {
             );
         }
         let mut type_args: Vec<TyId> = targs.iter().take(1).map(|t| self.resolve(t)).collect();
-        let hint = self.hint(exp);
+        let hint = self.promise_hint(exp);
         let what = format!("Promise.{which}");
         if which == "resolve" {
             if args.is_empty() && type_args.is_empty() {
@@ -236,8 +262,8 @@ impl FnCx<'_, '_> {
         type_args
     }
 
-    /// The executor literal may keep its parameters.
-    fn finish_promise_new(&mut self, call: &mut hir::Expr) {
+    /// The executor literal may keep its parameters, and throws into the promise's site `site`.
+    fn finish_promise_new(&mut self, call: &mut hir::Expr, site: Option<Span>) {
         let H::Call { args, .. } = &mut call.kind else {
             return;
         };
@@ -247,6 +273,9 @@ impl FnCx<'_, '_> {
         }) = args.first()
         {
             self.cx.fn_info_mut(*def).keeps_fn_params = true;
+            if let Some(s) = site {
+                self.cx.throws_into_promise(*def, s);
+            }
         }
     }
 }
@@ -277,6 +306,24 @@ fn never_a_promise(e: &ast::Expr) -> bool {
     }
 }
 
+/// Is `e` a promise made on the spot whose type comes from where it stands: `new Promise(…)`,
+/// `Promise.resolve(…)` or `reject`, or an `a ?? b` that may give one?
+fn makes_promise(e: &ast::Expr) -> bool {
+    use ast::{BinaryOp as B, ExprKind as E};
+    match &unparen(e).kind {
+        E::New { class, .. } => promise_class(class).is_some_and(|targs| targs.is_empty()),
+        E::Call { callee, .. } => matches!(&callee.kind, E::Member { object, prop, .. }
+            if matches!(prop.name.as_str(), "resolve" | "reject")
+                && matches!(&object.kind, E::Ident(name) if name.name == "Promise")),
+        E::Binary {
+            op: B::Or | B::Nullish,
+            rhs,
+            ..
+        } => makes_promise(rhs),
+        _ => false,
+    }
+}
+
 /// The type arguments of `Promise<…>` if `class` names `Promise`.
 fn promise_class(class: &ast::TypeExpr) -> Option<&[ast::TypeExpr]> {
     let ast::TypeExprKind::Named { path, args } = &class.kind else {
@@ -288,18 +335,20 @@ fn promise_class(class: &ast::TypeExpr) -> Option<&[ast::TypeExpr]> {
     }
 }
 
-/// The parameter count (1 or 2) of the one argument if it is an arrow literal (parentheses
-/// allowed).
-fn executor_params(args: &[ast::Expr]) -> Option<usize> {
-    let [arg] = args else { return None };
-    let mut e = arg;
+/// `e` out of its parentheses.
+fn unparen(mut e: &ast::Expr) -> &ast::Expr {
     while let ast::ExprKind::Paren(inner) = &e.kind {
         e = inner;
     }
-    match &e.kind {
-        ast::ExprKind::Arrow { params, .. } if (1..=2).contains(&params.len()) => {
-            Some(params.len())
-        }
+    e
+}
+
+/// The parameter count (0 to 2) of the one argument if it is an arrow literal (parentheses
+/// allowed).
+fn executor_params(args: &[ast::Expr]) -> Option<usize> {
+    let [arg] = args else { return None };
+    match &unparen(arg).kind {
+        ast::ExprKind::Arrow { params, .. } if params.len() <= 2 => Some(params.len()),
         _ => None,
     }
 }

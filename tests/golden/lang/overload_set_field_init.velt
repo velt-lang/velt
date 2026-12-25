@@ -1,0 +1,47 @@
+// An overload set made in the initializer of a static or an instance field, and at module level: the
+// function it calls is owned by every signature of it.
+interface S {
+  (x: number): string;
+  (x: string): string;
+}
+
+interface R {
+  (x: string): string;
+  (x: number): string;
+}
+
+function cl(p: string): (x: any) => any {
+  return (x: any): any => p + x;
+}
+
+class K {
+  static s: S = cl("abc") as S;
+  static r: R = K.s as R;
+  static one: (x: number) => string = K.s;
+  static u: R = (K.s as unknown) as R;
+}
+
+class I {
+  s: S = cl("inst") as S;
+  t: R = (cl("two") as S) as R;
+  n: S | null = cl("opt") as S;
+  q: S = cl("implicit");
+}
+
+function main() {
+  const one = K.s;
+  console.log(one(1));
+  K.s = cl("def") as S;
+  const two = K.s;
+  console.log(two(2), one("z"), K.r("r"), K.r(4), K.one(7), K.u("u"));
+  const i = new I();
+  const j = new I();
+  console.log(i.s(1), j.s("q"), i.t("t"), i.q(3), i.n ? i.n("n") : "none");
+  i.s = j.t as unknown as S;
+  console.log(i.s(5), j.t(6));
+}
+
+main();
+const top: S = cl("top");
+const top2 = top as R;
+console.log(top(1), top2("b"));

@@ -1,0 +1,19 @@
+// A `() => void` handed on where a handler takes an argument, beside a `Record<string, () => void>`
+// and a function with a parameter that are held as `any` (#5946): the keys a record literal writes
+// are no writes through `any`.
+type Ev = { x: number };
+const heard: any = (e: Ev): void => console.log(e.x);
+const all: Record<string, () => void> = { a: () => console.log("a"), b: () => {} };
+const self: any = all;
+const n = Object.keys(self as object).length;
+console.log(Object.keys(all).join());
+
+type Props = { onPress?: () => void };
+
+function press(h: ((e: Ev) => unknown) | undefined): void {
+  h?.({ x: 1.0 });
+}
+
+const p: Props = { onPress: () => console.log("pressed") };
+press(p.onPress);
+heard({ x: 2.0 });

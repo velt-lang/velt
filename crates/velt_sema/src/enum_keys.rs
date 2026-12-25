@@ -4,7 +4,12 @@
 //! spells it for a numeric enum (`[Kind.A]` is `"0"`), as in TypeScript. The value is read from
 //! the enum's declaration, so a key resolves before the enum's members are collected.
 
-use crate::collect::shapes::{const_int, const_str};
+#[path = "enum_objects.rs"]
+pub(crate) mod objects;
+pub(crate) use objects::after_initializers as rewrite;
+
+use crate::collect::enum_values::{enum_values, is_string_enum};
+use crate::collect::shapes::const_str;
 use crate::ctx::{Ctx, Item};
 
 impl Ctx<'_> {
@@ -16,27 +21,11 @@ impl Ctx<'_> {
             return None;
         };
         let decl = self.enum_info(d).filter(|e| !e.is_union)?.decl?;
-        let is_string = (decl.variants.iter()).any(|v| {
-            v.discriminant
-                .as_ref()
-                .is_some_and(|e| const_str(e).is_some())
-        });
-        let mut next = 0i64;
-        for v in &decl.variants {
-            let value = match (&v.discriminant, is_string) {
-                (Some(e), true) => const_str(e)?,
-                (None, true) => return None,
-                (Some(e), false) => {
-                    next = const_int(e)?;
-                    next.to_string()
-                }
-                (None, false) => next.to_string(),
-            };
-            if v.name.name == member {
-                return (!crate::reserved_key(&value)).then_some(value);
-            }
-            next = next.wrapping_add(1);
-        }
-        None
+        let at = decl.variants.iter().position(|v| v.name.name == member)?;
+        let value = match is_string_enum(decl) {
+            true => const_str(decl.variants[at].discriminant.as_ref()?)?,
+            false => enum_values(decl)[at]?.to_string(),
+        };
+        (!crate::reserved_key(&value)).then_some(value)
     }
 }

@@ -1,7 +1,7 @@
 //! The `velt` type package (`velt doc --std --format types`) under the oracle's pinned `tsc`:
 //! every public module's declarations compile under `strict`, a client's `import type` gets
 //! the real types, and a client that misuses them is rejected. Like the Node samples it runs
-//! only with `VELT_TSC_ORACLE` set (the nightly oracle job).
+//! only with `VELT_TSC_ORACLE` set (the nightly oracle job), but for one check that needs no `tsc`.
 
 use std::path::Path;
 use std::process::{Command, Output};
@@ -154,4 +154,46 @@ fn type_package_compiles_and_types_clients() {
             "expected {code} on line {line}:\n{out}"
         );
     }
+}
+
+/// TypeScript's `IterableIterator<T>` has a `[Symbol.iterator]()` that gives an
+/// `IterableIterator<T>`: a class of the package that implements it and declares an `Iterator<T>`
+/// there is an error in every client that checks its libraries (#6373). Checked without `tsc`, so
+/// that a pull request sees it.
+#[test]
+fn iterable_iterators_of_the_package_give_iterable_iterators() {
+    let tmp = test_dir::TestDir::new();
+    let o = velt(
+        tmp.path(),
+        &["doc", "--std", "--format", "types", "-o", "types"],
+    );
+    assert!(o.status.success(), "{}", stderr(&o));
+    let mut classes = 0;
+    let mut paths = vec![tmp.path().join("types")];
+    while let Some(path) = paths.pop() {
+        if path.is_dir() {
+            paths.extend(std::fs::read_dir(&path).unwrap().map(|e| e.unwrap().path()));
+            continue;
+        }
+        if !path.to_string_lossy().ends_with(".d.ts") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).unwrap();
+        let mut class = None;
+        for line in text.lines() {
+            if line.contains("class ") {
+                let iterable = line.contains("IterableIterator<");
+                class = iterable.then_some(line);
+                classes += usize::from(iterable);
+            }
+            let Some(class) = class else { continue };
+            assert!(
+                !line.contains("[Symbol.iterator](): Iterator<")
+                    && !line.contains("[Symbol.asyncIterator](): AsyncIterator<"),
+                "{}: {class}\n{line}",
+                path.display()
+            );
+        }
+    }
+    assert!(classes > 0, "no class of the package implements it");
 }

@@ -1,0 +1,98 @@
+// check: no leaks
+// A key, value or element of a `shared` map or set that may be `undefined`, taken by a loop and
+// converted to a type that allows `null` (or another member) as well: the map keeps its entry, and
+// the converted value is a copy. Each walk runs twice, so that a released entry would show.
+class Item {
+  readonly name: string;
+  constructor(name: string) {
+    this.name = name;
+  }
+}
+
+type Entry = string | undefined;
+type Wide = string | null | undefined;
+type Any = string | Item | null | undefined;
+
+const long = "a string that is long enough for the heap ";
+let values = shared(
+  new Map<string, Entry>([
+    ["a", long + 1],
+    ["b", undefined],
+  ]),
+);
+let keys = shared(
+  new Map<Entry, number>([
+    [long + 2, 1],
+    [undefined, 2],
+  ]),
+);
+let members = shared(new Set<Entry>([long + 3, undefined]));
+let items = shared(new Set<Item | undefined>([new Item(long + 4), undefined]));
+let either = shared(
+  new Map<string, string | Item | undefined>([
+    ["a", long + 5],
+    ["b", new Item(long + 6)],
+    ["c", undefined],
+  ]),
+);
+
+function show(v: Wide): string {
+  return `${v} ${(v ?? "").length}`;
+}
+
+function name(v: Any): string {
+  return v instanceof Item ? v.name : String(v);
+}
+
+function walks(): void {
+  for (const [k, v] of values) {
+    console.log(k, show(v));
+  }
+  for (const v of values.values()) {
+    const w: Wide = v;
+    console.log(show(w), show(w));
+  }
+  for (const [k, n] of keys) {
+    console.log(show(k), n);
+  }
+  for (const v of members) {
+    const list: Wide[] = [v];
+    console.log(list.length, show(list[0]));
+  }
+  for (const v of items) {
+    console.log(name(v));
+  }
+  for (const [k, v] of either) {
+    const w: Any = v;
+    console.log(k, name(w));
+  }
+}
+
+function* each(): Generator<Wide> {
+  for (const v of members) {
+    yield v;
+  }
+}
+
+async function later(v: Wide): Promise<string> {
+  await Promise.resolve();
+  return show(v);
+}
+
+async function walked(): Promise<string> {
+  let all = "";
+  for (const [k, v] of values) {
+    all += k + (await later(v)) + ";";
+  }
+  return all;
+}
+
+async function main() {
+  walks();
+  walks();
+  for (const v of each()) {
+    console.log(show(v));
+  }
+  console.log(await walked());
+  console.log(await spawn(walked()));
+}

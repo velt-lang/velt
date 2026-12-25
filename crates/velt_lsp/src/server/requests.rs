@@ -1,8 +1,6 @@
 //! Request dispatch: each handler runs isolated (a panic becomes an `InternalError` response) and
 //! answers from the document's up-to-date analysis.
 
-use std::panic::{catch_unwind, AssertUnwindSafe};
-
 use lsp_server::{ErrorCode, Request, Response};
 use lsp_types::request::{
     CodeActionRequest, CodeLensRequest, Completion, DocumentHighlightRequest,
@@ -22,6 +20,7 @@ use lsp_types::{
 };
 use serde::de::DeserializeOwned;
 use serde_json::Value;
+use velt_common::ice::caught;
 use velt_common::Span;
 
 use super::Server;
@@ -99,7 +98,7 @@ enum RequestError {
 impl Server<'_> {
     pub(super) fn request(&mut self, req: Request) {
         let Request { id, method, params } = req;
-        let result = catch_unwind(AssertUnwindSafe(|| self.dispatch(&method, params)));
+        let result = caught(|| self.dispatch(&method, params));
         let response = match result {
             Ok(Ok(value)) => Response::new_ok(id, value),
             Ok(Err(RequestError::MethodNotFound)) => Response::new_err(

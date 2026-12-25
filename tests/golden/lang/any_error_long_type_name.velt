@@ -1,0 +1,29 @@
+// The name of a type in a conversion's `TypeError` ends with `...` where it would be very long:
+// each of these aliases names the one before three times (#5741).
+type F0 = number;
+type F1 = (a: F0, b: F0) => F0;
+type F2 = (a: F1, b: F1) => F1;
+type F3 = (a: F2, b: F2) => F2;
+type F4 = (a: F3, b: F3) => F3;
+type F5 = (a: F4, b: F4) => F4;
+type F6 = (a: F5, b: F5) => F5;
+type F7 = (a: F6, b: F6) => F6;
+type F8 = (a: F7, b: F7) => F7;
+
+const text: any = { no: "array" };
+try {
+  const f: F1[] = text;
+  console.log(f.length);
+} catch (e) {
+  console.log((e as Error).message);
+}
+try {
+  const f: F8[] = text;
+  console.log(f.length);
+} catch (e) {
+  const m = (e as Error).message;
+  console.log(m.length < 20_000, m.includes("..."));
+}
+const fs: F8[] = [];
+const held: any = fs;
+console.log(held.length);

@@ -23,6 +23,13 @@ export declare function arrayZeroed<T>(n: usize): T[];
 export declare function arrayTruncate<T>(xs: Mut<T[]>, length: usize): void;
 
 /**
+ * Drops all elements of both arrays, which are both empty before the first drop: a
+ * `[Symbol.dispose]` it runs finds none of them.
+ */
+@intrinsic
+export declare function arrayClearPair<A, B>(a: Mut<A[]>, b: Mut<B[]>): void;
+
+/**
  * Sets the length to `length` (growing the capacity when it is smaller) without dropping or
  * initializing any element: slots past the old length must be written (`arrayMove`) before they
  * are read, and slots that are not owned any more must be cut off with it before the array is
@@ -58,6 +65,14 @@ export declare function arraySwapNested<T>(
 /** Removes element `i` (bounds-checked) and returns it; the elements after it move down. */
 @intrinsic
 export declare function arrayRemove<T>(xs: Mut<T[]>, i: usize): T;
+
+/**
+ * Takes element `i` (bounds-checked) out and returns it. Its slot stays, all zeros: the state of a
+ * `T` that holds nothing, so dropping, copying or moving the array does nothing for it. The slot
+ * must not be read as a `T` (a class's `T` there is a null pointer).
+ */
+@intrinsic
+export declare function arrayTake<T>(xs: Mut<T[]>, i: usize): T;
 
 /**
  * Rotates `xs[lo..=hi]` one slot up by one memory move: the element at `hi` moves to `lo` and the
@@ -118,7 +133,7 @@ export declare function arrayBytesWritten<T>(xs: Mut<T[]>): void;
 
 /** `xs.length * sizeof(T)`: how many bytes `xs`'s elements are. `T` as for `arrayDataAddress`. */
 @intrinsic
-export declare function arrayByteLength<T>(xs: T[]): usize;
+export declare function arrayByteLength<T>(xs: readonly T[]): usize;
 
 /**
  * Copies `n * sizeof(T)` bytes of `src`, starting at byte index `s` (not an element index), as

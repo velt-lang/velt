@@ -1,0 +1,312 @@
+// An assignment to a tuple's element writes into the tuple the target named, also where the value
+// puts another tuple in its place (#5608): JavaScript fixes the tuple before the value runs. Every
+// case has a tuple type of its own, as a type the program copies is one object everywhere.
+// Node twin: tuple_assign_owner_first.mjs.
+type P0 = [number, string, number];
+
+let l0: P0 = [1, "a", 0];
+const h0 = (): string => {
+  l0 = [2, "z", 0];
+  return "q";
+};
+l0[1] = h0();
+console.log("let", l0[0], l0[1]);
+type P1 = [number, string, string];
+
+function local1() {
+  let t: P1 = [1, "a", ""];
+  const r = (): string => {
+    t = [2, "z", ""];
+    return "q";
+  };
+  t[1] = r();
+  console.log("captured", t);
+  t[1] += r();
+  console.log("op", t);
+}
+
+local1();
+type P2 = [number, string, boolean];
+
+class C2 {
+  t: P2 = [1, "a", true];
+  h(): string {
+    this.t = [2, "z", true];
+    return "q";
+  }
+  n(): number {
+    this.t = [5, "n", true];
+    return 7;
+  }
+  go() {
+    this.t[1] = this.h();
+    console.log("field", this.t);
+    this.t[0] += this.n();
+    console.log("field op", this.t);
+  }
+}
+
+new C2().go();
+type P3 = [number, string, number, number];
+
+const xs3: P3[] = [
+  [1, "a", 0, 0],
+  [3, "c", 0, 0],
+];
+const hx3 = (): string => {
+  xs3[0] = [2, "z", 0, 0];
+  return "q";
+};
+xs3[0][1] = hx3();
+console.log("element", xs3);
+let n4: [number, number, number, string] = [5, 6, 0, ""];
+const hn4 = (): number => {
+  n4 = [5, 6, 0, ""];
+  return 5;
+};
+n4[1] += hn4();
+console.log("plus", n4);
+n4[0] -= hn4();
+console.log("minus", n4);
+n4[0] *= hn4();
+console.log("mul", n4);
+type Q5 = [number | null, string];
+
+let q: Q5 = [null, "a"];
+const hq5 = (): number => {
+  q = [null, "b"];
+  return 4;
+};
+q[0] ??= hq5();
+console.log("nullish", q);
+type Z6 = [number, string];
+
+let z: Z6 = [0, ""];
+const hz6 = (): number => {
+  z = [0, "r"];
+  return 3;
+};
+const hs6 = (): string => {
+  z = [9, ""];
+  return "s";
+};
+z[0] ||= hz6();
+console.log("or", z);
+z = [1, "x"];
+z[0] &&= hz6();
+console.log("and", z);
+z = [1, ""];
+z[1] ||= hs6();
+console.log("or2", z);
+type P7 = [number, string, string, string];
+
+async function am7() {
+  let t: P7 = [1, "a", "", ""];
+  const r = async (): Promise<string> => {
+    t = [2, "z", "", ""];
+    return "q";
+  };
+  t[1] = await r();
+  console.log("await", t);
+  t[1] += await r();
+  console.log("await op", t);
+}
+
+await am7();
+type P8 = [number, string, string, boolean];
+
+class D8 {
+  t: P8 = [1, "a", "", true];
+  async h(): Promise<string> {
+    await null;
+    this.t = [2, "z", "", true];
+    return "q";
+  }
+  async go() {
+    this.t[1] = await this.h();
+    console.log("await field", this.t);
+  }
+}
+
+await new D8().go();
+type P9 = [number, string, boolean, number];
+
+function* gen9(o: { t: P9 }): Generator<number, void, string> {
+  o.t[1] = yield 1;
+  console.log("yield", o.t);
+}
+
+const go9 = { t: [1, "a", true, 0] as P9 };
+const it = gen9(go9);
+it.next();
+go9.t = [2, "z", true, 0];
+it.next("q");
+
+function gt10<T>(a: T, b: T, c: T): [number, T, boolean, string] {
+  let t: [number, T, boolean, string] = [1, a, true, ""];
+  const r = (): T => {
+    t = [2, b, true, ""];
+    return c;
+  };
+  t[1] = r();
+  return t;
+}
+
+console.log("generic", gt10("a", "z", "q"), gt10(1, 2, 3));
+type P11 = [number, string, boolean, boolean];
+let deep11: { a: { t: P11 } } = { a: { t: [1, "a", true, true] } };
+const hd11 = (): string => {
+  deep11.a.t = [2, "z", true, true];
+  return "q";
+};
+deep11.a.t[1] = hd11();
+console.log("deep", JSON.stringify(deep11));
+type P12 = [number, string, number, number, number];
+
+let nt12: [P12, number] = [[1, "a", 0, 0, 0], 1];
+const hnt12 = (): string => {
+  nt12 = [[2, "z", 0, 0, 0], 2];
+  return "q";
+};
+nt12[0][1] = hnt12();
+console.log("nested", nt12);
+const hnt212 = (): string => {
+  nt12[0] = [3, "y", 0, 0, 0];
+  return "q";
+};
+nt12[0][1] = hnt212();
+console.log("nested2", nt12);
+let i13 = 0;
+let ks: [number, number, number, number, string] = [1, 2, 0, 0, ""];
+const hk13 = (): number => {
+  ks = [7, 8, 0, 0, ""];
+  return 0;
+};
+ks[0] = ks[1] = hk13();
+console.log("chain", ks);
+type P14 = [number, string, number, number, boolean];
+let l14: P14 = [1, "a", 0, 0, true];
+[l14[0], l14[1]] = [((l14 = [8, "eight", 0, 0, true]), 4), "p"];
+console.log("pattern", l14);
+type P15 = [number, string, number, string, number];
+
+class S15 {
+  static t: P15 = [1, "a", 0, "", 0];
+  static h(): string {
+    S15.t = [2, "z", 0, "", 0];
+    return "q";
+  }
+}
+
+S15.t[1] = S15.h();
+console.log("static", S15.t);
+type P16 = [number, string, number, string, string];
+
+interface Src16 {
+  next(): string;
+}
+
+class Im16 implements Src16 {
+  constructor(public o: { t: P16 }) {}
+  next() {
+    this.o.t = [2, "z", 0, "", ""];
+    return "q";
+  }
+}
+
+const io16: { t: P16 } = { t: [1, "a", 0, "", ""] };
+const im: Src16 = new Im16(io16);
+io16.t[1] = im.next();
+console.log("interface", io16.t);
+type P17 = [number, string, number, string, boolean];
+
+class G217 {
+  t: P17 = [1, "a", 0, "", true];
+  get nx(): string {
+    this.t = [2, "z", 0, "", true];
+    return "q";
+  }
+  go() {
+    this.t[1] = this.nx;
+    console.log("getter", this.t);
+  }
+}
+
+new G217().go();
+type P18 = [number, string, number, boolean, number];
+
+let ar18: P18[] = [[1, "a", 0, true, 0]];
+const har18 = (): string => {
+  ar18 = [[2, "z", 0, true, 0]];
+  return "q";
+};
+ar18[0][1] = har18();
+console.log("array", ar18);
+type P19 = [number, string, number, boolean, string];
+
+function par19(t: P19, f: () => string): P19 {
+  t[1] = f();
+  return t;
+}
+
+let pt19: P19 = [1, "a", 0, true, ""];
+console.log(
+  "param",
+  par19(pt19, () => {
+    pt19 = [2, "z", 0, true, ""];
+    return "q";
+  }),
+  pt19,
+);
+let big20: [string[], { k: number }] = [["a"], { k: 1 }];
+const hb20 = (): string[] => {
+  big20 = [["b"], { k: 2 }];
+  return ["c"];
+};
+big20[0] = hb20();
+console.log("owned", JSON.stringify(big20));
+type P21 = [number, string, string, number, number];
+
+function loop21(): P21 {
+  let t: P21 = [0, "", "", 0, 0];
+  const r = (i: number): string => {
+    if (i % 2 === 0) {
+      t = [i, "n", "", 0, 0];
+    }
+    return "v" + i;
+  };
+  for (let i = 0; i < 5; i++) {
+    t[1] = r(i);
+  }
+  return t;
+}
+
+console.log("loop", loop21());
+type P22 = [number, string, string, number, string];
+let no22: P22 = [1, "a", "", 0, ""];
+const hno22 = (): string => "q";
+no22[1] = hno22();
+console.log("kept", no22);
+type P23 = [number, string, string, number, boolean];
+
+let th23: P23 = [1, "a", "", 0, true];
+const hth23 = (): string => {
+  th23 = [2, "z", "", 0, true];
+  throw new Error("x");
+};
+try {
+  th23[1] = hth23();
+} catch (e) {
+  console.log("throw", th23);
+}
+type P24 = [number, string, string, string, number];
+const cond24 = (c: boolean): string => {
+  let t: P24 = [1, "a", "", "", 0];
+  const r = (): string => {
+    t = [2, "z", "", "", 0];
+    return "q";
+  };
+  t[1] = c ? r() : "no";
+  return JSON.stringify(t);
+};
+console.log("cond", cond24(true), cond24(false));

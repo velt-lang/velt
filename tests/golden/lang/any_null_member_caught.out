@@ -1,0 +1,10 @@
+got 1 TypeError: Cannot read properties of null (reading 'q') TypeError: Cannot read properties of undefined (reading 'q')
+got 2 caught caught
+got 4 true Cannot read properties of null (reading '1') true Cannot read properties of undefined (reading '1.5')
+got x Cannot read properties of null (reading 'a b')
+set text Cannot set properties of null (setting 'q') Cannot set properties of undefined (setting 'q')
+set text 0 Cannot set properties of null (setting '2')
+got 2 Cannot read properties of null (reading 'm') 1
+got 1 type range 301
+1,-,s,-
+got 1 Cannot read properties of null (reading 'q')

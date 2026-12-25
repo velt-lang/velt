@@ -39,8 +39,16 @@
 //! float registers for its caller, or none (x86-64 System V). An integer has registers that
 //! stay as they are over a call, so it keeps the detour.
 //!
-//! An append outside every loop is left as it is: copying what it reaches would copy most of the
-//! function, for code that runs once.
+//! **A loop too large to copy** (a matrix written element by element, inlined twice, is over
+//! 1,200 statements) gets only the second copy, of the rest of an iteration, at most
+//! [`MAX_REST`]. It goes on at the loop's own head: the loop keeps the calls, but the way through
+//! an iteration that appends nothing meets none of them, so the values it holds in registers stay
+//! there and `check_spans` can test the indexes of its writes at once.
+//!
+//! **Appends outside every loop**, [`MIN_OUTSIDE`] or more of them, are treated the same: what
+//! follows the first of them, at most [`MAX_TAIL`] and without a loop, is copied to the function's
+//! end. A function that writes a few elements is often called from a loop it isn't inlined into.
+//! One append alone is left as it is.
 //!
 //! A function grows by at most its own size or [`MAX_COPIED`], whichever is more, in
 //! statements and terminators; the loops are taken smallest first while they fit.
@@ -58,6 +66,15 @@ pub(crate) const MAX_COPY_LOOP: usize = 8;
 
 /// The most statements and terminators copied into a function smaller than this.
 pub(crate) const MAX_COPIED: usize = 2000;
+
+/// The fewest appends outside every loop that what follows them is copied for.
+pub(crate) const MIN_OUTSIDE: usize = 2;
+
+/// The most statements and terminators copied of an iteration whose loop is too large to copy.
+pub(crate) const MAX_REST: usize = 4000;
+
+/// The most statements and terminators copied for appends outside every loop.
+pub(crate) const MAX_TAIL: usize = 1500;
 
 /// Per function of the program, whether it is an append (`velt_vir::ARRAY_APPEND_PREFIX`).
 pub(crate) fn appends(funcs: &[Function]) -> Vec<bool> {
@@ -240,7 +257,8 @@ pub(crate) fn run(
     }
     by_loop.sort_by_key(|(l, _)| loops[*l].size);
     let mut budget = MAX_COPIED.max(weight(&vec![true; n]));
-    let mut plans: Vec<(&Loop, Vec<bool>, Vec<usize>)> = vec![];
+    // Per loop: the rest of its iterations, its appends, and whether the loop is copied too.
+    let mut plans: Vec<(&Loop, Vec<bool>, Vec<usize>, bool)> = vec![];
     let mut restarts: Vec<usize> = vec![];
     for (l, sites) in by_loop {
         let lp = &loops[l];
@@ -252,17 +270,39 @@ pub(crate) fn run(
         if cost <= budget {
             budget -= cost;
             restarts.extend(&again);
-            plans.push((lp, after, sites));
+            plans.push((lp, after, sites, true));
+            continue;
+        }
+        // Too large: only the rest of an iteration, which goes on at the loop's own head. An append
+        // in the head has no rest (that is the whole loop) and stays as it is.
+        let sites: Vec<usize> = sites.into_iter().filter(|&s| s != lp.head).collect();
+        let after = rest(func, lp, &sites);
+        let cost = weight(&after);
+        if !sites.is_empty() && cost <= budget.min(MAX_REST) {
+            budget -= cost;
+            plans.push((lp, after, sites, false));
         }
     }
-    if plans.is_empty() {
+    // The appends outside every loop: what follows the first of them runs in a copy too, once
+    // one of them appended (module doc).
+    let outside: Vec<usize> = (sites.iter().copied())
+        .filter(|&s| doms.dominates(s, s) && !loops.iter().any(|l| l.body[s]))
+        .collect();
+    let tail = after_appends(func, &loops, &outside)
+        .filter(|tail| outside.len() >= MIN_OUTSIDE && weight(tail) <= budget.min(MAX_TAIL));
+    if plans.is_empty() && tail.is_none() {
         return false;
     }
     // All copies are made from the blocks as they are, before any append is sent to its twin.
     let mut twins: Vec<(usize, BlockId)> = vec![];
-    for (lp, after, sites) in &plans {
-        let whole = copy_region(func, n, &lp.body, &|_| None);
-        let head = BlockId(whole[lp.head].expect("ICE: a loop's head is in its copy"));
+    for (lp, after, sites, whole) in &plans {
+        let head = match whole {
+            true => {
+                let copy = copy_region(func, n, &lp.body, &|_| None);
+                BlockId(copy[lp.head].expect("ICE: a loop's head is in its copy"))
+            }
+            false => BlockId(lp.head as u32),
+        };
         let tail = copy_region(func, n, after, &|i| (i == lp.head).then_some(head));
         for &s in sites {
             let twin = match restarts.contains(&s) {
@@ -270,6 +310,13 @@ pub(crate) fn run(
                 false => BlockId(tail[s].expect("ICE: an append is in the rest of its iteration")),
             };
             twins.push((s, twin));
+        }
+    }
+    if let Some(tail) = &tail {
+        let copy = copy_region(func, n, tail, &|_| None);
+        for &s in &outside {
+            let twin = copy[s].expect("ICE: an append is in the copy of what follows it");
+            twins.push((s, BlockId(twin)));
         }
     }
     for (s, twin) in twins {
@@ -281,7 +328,24 @@ pub(crate) fn run(
             *locs = vec![at];
         }
     }
-    !plans.is_empty()
+    true
+}
+
+/// The blocks from the appends `outside` (blocks in no loop) on, to the function's end; `None`
+/// where a loop is among them.
+fn after_appends(func: &Function, loops: &[Loop], outside: &[usize]) -> Option<Vec<bool>> {
+    let mut body = vec![false; func.blocks.len()];
+    let mut work = outside.to_vec();
+    while let Some(b) = work.pop() {
+        if b >= body.len() || std::mem::replace(&mut body[b], true) {
+            continue;
+        }
+        if loops.iter().any(|l| l.body[b]) {
+            return None;
+        }
+        work.extend((successors(&func.blocks[b].term).iter()).map(|t| t.0 as usize));
+    }
+    Some(body)
 }
 
 /// Whether a float local that a loop inside `lp` sets is live after one of the appends (the blocks

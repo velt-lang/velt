@@ -51,6 +51,13 @@ impl Printer<'_> {
     /// An element or fragment (prettier's `printJsxElementInternal`): on one line if it fits
     /// and nothing forces a break, else the children go on their own lines between the tags.
     pub(super) fn jsx_element(&mut self, el: &JsxElement) -> Doc {
+        // On a line that must not break, an element stays as written: its children's line
+        // breaks can't become spaces, which are text.
+        if self.on_kept_line(el.span.lo) {
+            self.comments.skip_until(el.span.hi);
+            let end = self.keep_until(el.span.lo, el.span.hi);
+            return cat![end, slice(self.src, el.span)];
+        }
         let name = el.name.as_ref().map(JsxName::to_source).unwrap_or_default();
         let open_end = el
             .children

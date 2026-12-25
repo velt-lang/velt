@@ -1,0 +1,10 @@
+1 long text on the heap for array
+2 long text on the heap for array
+3 long text on the heap for array
+4 long text on the heap for call
+5 long text on the heap for call
+finally long text on the heap for return
+[ '6', 'long text on the heap for return' ]
+7 long text on the heap for promise
+[ '8', 'long text on the heap for yield' ]
+9 long text on the heap for module

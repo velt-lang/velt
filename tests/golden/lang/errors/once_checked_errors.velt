@@ -1,0 +1,37 @@
+// The errors of a module constant, a static field and a field default are reported when their
+// first use is in an expression that is checked more than once (`xs[0]` of a field's default).
+const xs: number[] = ["a"];
+
+class First {
+  a: number = xs[0];
+}
+
+const o = { ys: ["b"] as number[] };
+
+class Second {
+  a: number = o.ys[0];
+}
+
+class Kept {
+  static v: number[] = ["c"];
+}
+
+class Third {
+  a: number = Kept.v[0];
+}
+
+interface A {
+  n: number;
+}
+
+class C implements A {
+  n: number = 2;
+}
+
+const as: A[] = [new C()];
+
+class Fourth {
+  a: A = as[0];
+}
+
+console.log(new First().a, new Second().a, new Third().a, new Fourth().a.n);

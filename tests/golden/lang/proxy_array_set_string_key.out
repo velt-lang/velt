@@ -1,0 +1,5 @@
+A,B 2 0,1,length,1
+A,B,c,d 2,3,length
+c,B,A length,0,2
+A,c 2
+[ 'A' ] 6

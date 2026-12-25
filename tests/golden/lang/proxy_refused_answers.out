@@ -1,0 +1,12 @@
+string key TypeError: 'set' on proxy: trap returned falsish for property 'n'
+symbol key TypeError: 'set' on proxy: trap returned falsish for property 'Symbol(q)'
+{ n: 1 }
+no return TypeError: 'set' on proxy: trap returned falsish for property 'a'
+some return true done
+some return nothing TypeError: 'set' on proxy: trap returned falsish for property 'a'
+truthy number done
+zero TypeError: 'set' on proxy: trap returned falsish for property 'a'
+named trap TypeError: 'set' on proxy: trap returned falsish for property 'a'
+throws RangeError: no a
+delete TypeError: 'deleteProperty' on proxy: trap returned falsish for property 'a'
+true false

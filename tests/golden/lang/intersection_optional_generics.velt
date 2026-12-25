@@ -1,0 +1,87 @@
+// check: no leaks
+// Optional fields beside type parameters in every kind of generic function: several parts and
+// parameters, a default, arrows, methods, classes, async functions, generators and nested calls.
+// Expected output: Node's.
+function pq<P, Q>(x: P & Q & { extra?: string; n?: number }): string {
+  return `${x.extra} ${x.n}`;
+}
+
+function three<P>(x: P & { a?: number } & { b?: string }): string {
+  return `${x.a} ${x.b}`;
+}
+
+function rev<P>(x: { a?: number; z: boolean } & P): string {
+  return `${x.a} ${x.z}`;
+}
+
+function def<P = { size: number }>(x: P & { a?: number }): number | undefined {
+  return x.a;
+}
+
+const arrow = <P>(x: P & { a?: number }): number => x.a ?? -1;
+
+class Box {
+  get<P>(x: P & { a?: string }): string {
+    return x.a ?? "none";
+  }
+  static s<P>(x: P & { a?: string }): string | undefined {
+    return x.a;
+  }
+}
+
+class G<P> {
+  constructor(public p: P & { a?: string }) {}
+  read(): string | undefined {
+    return this.p.a;
+  }
+}
+
+async function later<P>(x: P & { a?: string }): Promise<string | undefined> {
+  await Promise.resolve();
+  return x.a;
+}
+
+function outer<P>(x: P & { a?: number }): string {
+  return `${inner(x)}/${inner<P>(x)}/${x.a}`;
+}
+
+function inner<P>(x: P & { a?: number }): number {
+  return x.a ?? 0;
+}
+
+function* gen<P>(x: P & { a?: number }): Generator<number | undefined> {
+  yield x.a;
+  yield 2;
+}
+
+async function main() {
+  console.log(
+    pq<{ p: number }, { q: string }>({ p: 1, q: "q", extra: "e", n: 4 }),
+    pq<{ p: number }, { q: string }>({ p: 1, q: "q" }),
+  );
+  console.log(
+    three<{ size: number }>({ size: 1, a: 2, b: "b" }),
+    three<{ size: number }>({ size: 1 }),
+    three({ size: 1, b: "q" }),
+  );
+  console.log(
+    rev<{ s: string }>({ s: "s", z: true }),
+    rev<{ s: string }>({ s: "s", z: false, a: 0 }),
+  );
+  console.log(outer<{ s: string }>({ s: "s", a: 6 }), outer<{ s: string }>({ s: "s" }));
+  console.log(def({ size: 1, a: 5 }), def<{ k: string }>({ k: "" }));
+  console.log(arrow<{ s: string }>({ s: "s", a: 3 }), arrow<{ s: string }>({ s: "s" }));
+  console.log(
+    new Box().get<{ s: string }>({ s: "s", a: "box" }),
+    Box.s<{ s: string }>({ s: "s" }),
+    new G<{ s: string }>({ s: "s", a: "g" }).read(),
+    new G<{ s: string }>({ s: "s" }).read(),
+  );
+  console.log(
+    await later<{ s: string }>({ s: "s", a: "later" }),
+    await later<{ s: string }>({ s: "s" }),
+  );
+  console.log(inner<{ s: string }>({ s: "s", a: 8 }), [...gen<{ s: string }>({ s: "s", a: 8 })]);
+}
+
+main();

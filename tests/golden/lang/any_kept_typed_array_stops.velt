@@ -1,0 +1,9 @@
+// So does a `number[]` with a number past the end of the type (#5849).
+const o: { x: u8[] } = { x: [] };
+const a: any = o;
+const xs: number[] = [1, 255];
+a.x = xs;
+console.log(o.x.join());
+xs.push(300);
+a.x = xs;
+console.log(o.x.join());

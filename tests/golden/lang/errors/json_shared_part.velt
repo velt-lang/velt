@@ -1,0 +1,42 @@
+// What `JSON.stringify` can't write is found wherever it is, also in a type that several others
+// refer to, behind types that refer to each other, and after types that are fine (#5597).
+type Fine = { x: number; again: Fine | null };
+type Big = { n: bigint };
+
+interface A {
+  fine: Fine;
+  b: B | null;
+  same: Fine;
+}
+
+interface B {
+  a: A | null;
+  fine: Fine;
+  c: C | null;
+}
+
+interface C {
+  a: A | null;
+  b: B | null;
+  big: Big;
+}
+
+interface D {
+  a: E | null;
+  b: E | null;
+  fine: Fine;
+}
+
+interface E {
+  d: D | null;
+  fine: [Fine, Fine];
+}
+
+const c: C | null = null;
+const a: A = { fine: { x: 1, again: null }, b: null, same: { x: 2, again: null } };
+const b: B = { a, fine: a.fine, c };
+const d: D = { a: null, b: { d: null, fine: [a.fine, a.same] }, fine: a.fine };
+console.log(JSON.stringify(d));
+console.log(JSON.stringify(a));
+console.log(JSON.stringify(b));
+console.log(JSON.stringify([b, b]));

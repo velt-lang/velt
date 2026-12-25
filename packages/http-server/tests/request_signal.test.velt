@@ -1,0 +1,123 @@
+// When a request's signal ends (`req.signal` over HTTP/1.1): the server closing aborts the signals
+// of the requests in progress, streamed responses and upgraded connections among them, and leaves
+// that of a request that is over, so what a handler left waiting for it is given up.
+import { utf8Encode } from "velt/encoding";
+import { BodyStream } from "velt/net/http";
+import { connect } from "velt/net";
+import { connectWebSocket, WebSocket } from "velt/net/websocket";
+import { timeout } from "velt/task";
+import { describe, expect, it } from "velt/test";
+import { serve } from "../src/lib";
+import { upgradeWebSocket } from "../src/websocket";
+import { arrivals, arrive, Gate, gate, shut } from "./_gate";
+
+const LIMIT: i64 = 10000;
+
+type Heard = Shared<Mutex<string[]>>;
+
+async function hear(signal: AbortSignal, what: string, heard: Heard): Promise<void> {
+  await signal.whenAborted();
+  heard.with((h) => {
+    h.push(what);
+  });
+}
+
+async function* oneThenWait(signal: AbortSignal): AsyncGenerator<u8[], never> {
+  yield utf8Encode("one");
+  await signal.whenAborted();
+}
+
+async function session(ws: WebSocket, signal: AbortSignal, joined: Gate, left: Gate) {
+  arrive(joined);
+  await signal.whenAborted();
+  arrive(left);
+  await ws.close();
+}
+
+describe("a request's signal", () => {
+  it("is not aborted by the server closing once the request is over", async () => {
+    const heard = shared(new Mutex<string[]>([]));
+    const said = heard.clone();
+    const server = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
+      void hear(req.signal, new URL(req.url).pathname, said.clone());
+      return new Response("ok");
+    });
+    // One connection serves them, kept open.
+    for (const path of ["/a", "/b", "/c"]) {
+      expect(await (await fetch(`http://127.0.0.1:${server.port}${path}`)).text()).toBe("ok");
+    }
+    await timeout(server.shutdown(), LIMIT);
+    expect(heard.with((h) => h.length)).toBe(0);
+  });
+
+  it("ends with a request that has an Upgrade header and is not upgraded", async () => {
+    const heard = shared(new Mutex<string[]>([]));
+    const said = heard.clone();
+    const server = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
+      void hear(req.signal, "upgrade", said.clone());
+      return new Response("ok");
+    });
+    const c = await connect(`127.0.0.1:${server.port}`);
+    for (let i = 0; i < 3; i++) {
+      await c.write("GET / HTTP/1.1\r\nhost: x\r\nupgrade: h2c\r\n\r\n");
+      let got = "";
+      while (!got.endsWith("ok")) {
+        got += await c.readString();
+      }
+    }
+    await timeout(server.shutdown(), LIMIT);
+    c.close();
+    expect(heard.with((h) => h.length)).toBe(0);
+  });
+
+  it("is aborted by the server closing while the handler works", async () => {
+    const working = gate();
+    const inside = working.clone();
+    const heard = shared(new Mutex<string[]>([]));
+    const said = heard.clone();
+    const server = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
+      const signal = req.signal;
+      void hear(signal, "left waiting", said.clone());
+      arrive(inside);
+      await signal.whenAborted();
+      return new Response("stopped");
+    });
+    const answer = fetch(`http://127.0.0.1:${server.port}/`);
+    await timeout(arrivals(working), LIMIT);
+    const closing = server.shutdown();
+    expect(await (await timeout(answer, LIMIT)).text()).toBe("stopped");
+    await timeout(closing, LIMIT);
+    expect(heard.with((h) => h.join())).toBe("left waiting");
+    shut(working);
+  });
+
+  it("is aborted by the server closing while the response streams", async () => {
+    const server = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
+      return new Response(BodyStream.from(oneThenWait(req.signal)));
+    });
+    const res = await fetch(`http://127.0.0.1:${server.port}/`);
+    const text = res.text();
+    const closing = server.shutdown();
+    expect(await timeout(text, LIMIT)).toBe("one");
+    await timeout(closing, LIMIT);
+  });
+
+  it("is aborted by the server closing on an upgraded connection", async () => {
+    const [joined, left] = [gate(), gate()];
+    const [j, l] = [joined.clone(), left.clone()];
+    const server = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
+      const up = upgradeWebSocket(req);
+      void spawn(session(up.socket, req.signal, j.clone(), l.clone()));
+      return up.response;
+    });
+    const ws = await connectWebSocket(`ws://127.0.0.1:${server.port}/`);
+    await timeout(arrivals(joined), LIMIT);
+    const closing = server.shutdown();
+    await timeout(arrivals(left), LIMIT);
+    expect(await ws.receive()).toBeNull();
+    await ws.close();
+    await timeout(closing, LIMIT);
+    shut(joined);
+    shut(left);
+  });
+});

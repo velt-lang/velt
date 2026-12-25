@@ -1,0 +1,212 @@
+// A function that changes a variable it captured, in a value that std's generic code makes where it
+// is sent on a channel (a record literal, `slice()`, `Object.values(...)`): the receiving task
+// would change a copy, where Node changes the variable, so each is an error, as it is for a value
+// held in a variable first. Each case has a function type of its own.
+import { channel } from "velt/sync";
+
+class C0 {
+  c0 = 0;
+}
+
+type F0 = (c: C0) => void;
+
+class C1 {
+  c1 = 0;
+}
+
+type F1 = (c: C1) => void;
+
+class C2 {
+  c2 = 0;
+}
+
+type F2 = (c: C2) => void;
+
+class C3 {
+  c3 = 0;
+}
+
+type F3 = (c: C3) => void;
+
+class C4 {
+  c4 = 0;
+}
+
+type F4 = (c: C4) => void;
+
+class C5 {
+  c5 = 0;
+}
+
+type F5 = (c: C5) => void;
+
+class C6 {
+  c6 = 0;
+}
+
+type F6 = (c: C6) => void;
+
+class C7 {
+  c7 = 0;
+}
+
+type F7 = (c: C7) => void;
+
+class C8 {
+  c8 = 0;
+}
+
+type F8 = (c: C8) => void;
+
+class C9 {
+  c9 = 0;
+}
+
+type F9 = (c: C9) => void;
+
+class C10 {
+  c10 = 0;
+}
+
+type F10 = (c: C10) => void;
+
+class C11 {
+  c11 = 0;
+}
+
+type F11 = (c: C11) => void;
+
+class C12 {
+  c12 = 0;
+}
+
+type F12 = (c: C12) => void;
+
+class C13 {
+  c13 = 0;
+}
+
+type F13 = (c: C13) => void;
+
+class C14 {
+  c14 = 0;
+}
+
+type F14 = (c: C14) => void;
+
+class C15 {
+  c15 = 0;
+}
+
+type F15 = (c: C15) => void;
+
+async function main() {
+  // A record literal, however many keys it has.
+  let n0 = 0;
+  const hit0: F0 = () => {
+    n0 += 1;
+  };
+  await channel<Record<string, F0>>().send({ a: hit0 });
+  console.log(n0);
+  let n1 = 0;
+  const hit1: F1 = () => {
+    n1 += 1;
+  };
+  await channel<Record<string, F1>>().send({ a: hit1, b: hit1, c: hit1 });
+  console.log(n1);
+  // A record literal in another.
+  let n2 = 0;
+  const hit2: F2 = () => {
+    n2 += 1;
+  };
+  await channel<Record<string, Record<string, F2>>>().send({ o: { a: hit2 } });
+  console.log(n2);
+  // An array in one, and a spread.
+  let n3 = 0;
+  const hit3: F3 = () => {
+    n3 += 1;
+  };
+  await channel<Record<string, F3[]>>().send({ a: [hit3] });
+  console.log(n3);
+  let n4 = 0;
+  const hit4: F4 = () => {
+    n4 += 1;
+  };
+  const r4: Record<string, F4> = { a: hit4 };
+  await channel<Record<string, F4>>().send({ ...r4, b: hit4 });
+  console.log(n4);
+  // Arrays std makes of others.
+  let n5 = 0;
+  const hit5: F5 = () => {
+    n5 += 1;
+  };
+  await channel<F5[]>().send([hit5].slice());
+  console.log(n5);
+  let n6 = 0;
+  const hit6: F6 = () => {
+    n6 += 1;
+  };
+  await channel<F6[]>().send([hit6, hit6].filter((_, i) => i > 0));
+  console.log(n6);
+  let n7 = 0;
+  const hit7: F7 = () => {
+    n7 += 1;
+  };
+  await channel<F7[]>().send([1].map(() => hit7));
+  console.log(n7);
+  let n8 = 0;
+  const hit8: F8 = () => {
+    n8 += 1;
+  };
+  const none8: F8[] = [];
+  await channel<F8[]>().send(none8.concat([hit8]));
+  console.log(n8);
+  // The values and entries of a record.
+  let n9 = 0;
+  const hit9: F9 = () => {
+    n9 += 1;
+  };
+  const r9: Record<string, F9> = { a: hit9 };
+  await channel<F9[]>().send(Object.values(r9));
+  console.log(n9);
+  let n10 = 0;
+  const hit10: F10 = () => {
+    n10 += 1;
+  };
+  const r10: Record<string, F10> = { a: hit10 };
+  await channel<[string, F10][]>().send(Object.entries(r10));
+  console.log(n10);
+  let n11 = 0;
+  const hit11: F11 = () => {
+    n11 += 1;
+  };
+  await channel<Record<string, F11>>().send(Object.fromEntries([["a", hit11]]));
+  console.log(n11);
+  // Literals that are no call of std.
+  let n12 = 0;
+  const hit12: F12 = () => {
+    n12 += 1;
+  };
+  await channel<F12[]>().send([hit12]);
+  console.log(n12);
+  let n13 = 0;
+  const hit13: F13 = () => {
+    n13 += 1;
+  };
+  await channel<[F13, number]>().send([hit13, 1]);
+  console.log(n13);
+  let n14 = 0;
+  const hit14: F14 = () => {
+    n14 += 1;
+  };
+  await channel<Map<string, F14>>().send(new Map([["a", hit14]]));
+  console.log(n14);
+  let n15 = 0;
+  const hit15: F15 = () => {
+    n15 += 1;
+  };
+  await channel<{ f: F15 }>().send({ f: hit15 });
+  console.log(n15);
+}
+
+await main();

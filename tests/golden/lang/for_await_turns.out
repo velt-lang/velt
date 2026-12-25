@@ -1,0 +1,12 @@
+plain: t0 t1 v1 t2 t3 v2 t4 t5 done t6 END t7 t8 t9 t10 t11 t12 t13
+empty: t0 t1 done t2 END t3 t4 t5 t6 t7 t8 t9 t10 t11 t12 t13
+break: t0 t1 v1 t2 done t3 END t4 t5 t6 t7 t8 t9 t10 t11 t12 t13
+return: t0 t1 v1 t2 t3 END7 t4 t5 t6 t7 t8 t9 t10 t11 t12 t13
+throw: t0 t1 v1 t2 t3 ERR body t4 t5 t6 t7 t8 t9 t10 t11 t12 t13
+promises: t0 t1 v1 t2 t3 v2 t4 t5 v3 t6 t7 done t8 END t9 t10 t11 t12 t13
+reject: t0 t1 v1 t2 t3 t4 ERR bad t5 t6 t7 t8 t9 t10 t11 t12 t13
+gen: g1 t0 t1 v1 g2 t2 t3 v2 g3 gf t4 t5 done t6 END t7 t8 t9 t10 t11 t12 t13
+genbreak: g1 t0 t1 v1 gf t2 t3 done t4 END t5 t6 t7 t8 t9 t10 t11 t12 t13
+genthrow: g1 t0 t1 v1 gf t2 t3 t4 ERR body t5 t6 t7 t8 t9 t10 t11 t12 t13
+cont: t0 t1 t2 t3 v2 t4 t5 done t6 END t7 t8 t9 t10 t11 t12 t13
+set: t0 t1 v1 t2 t3 done t4 END t5 t6 t7 t8 t9 t10 t11 t12 t13

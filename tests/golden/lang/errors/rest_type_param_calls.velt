@@ -1,0 +1,18 @@
+// A function value whose rest parameter is a type parameter takes a spread of its type alone.
+function direct<A extends unknown[], R>(f: (...args: A) => R): R {
+  return f(1, 2);
+}
+
+function none<A extends unknown[], R>(f: (...args: A) => R): R {
+  return f();
+}
+
+function other<A extends unknown[], B extends unknown[], R>(f: (...args: A) => R, b: B): R {
+  return f(...b);
+}
+
+function short<A extends unknown[], R>(f: (x: number, ...args: A) => R, args: A): R {
+  return f(...args);
+}
+
+console.log(direct(() => 1), none(() => 2), other(() => 3, []), short(() => 4, []));

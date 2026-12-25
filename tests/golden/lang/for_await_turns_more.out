@@ -1,0 +1,20 @@
+destr: t0 t1 1x t2 t3 2z t4 t5 done t6 END t7 t8 t9 t10 t11 t12 t13 t14 t15
+map: t0 t1 a1 t2 t3 b2 t4 t5 done t6 END t7 t8 t9 t10 t11 t12 t13 t14 t15
+string: t0 t1 h t2 t3 é t4 t5 done t6 END t7 t8 t9 t10 t11 t12 t13 t14 t15
+entries: t0 t1 0p t2 t3 1q t4 t5 done t6 END t7 t8 t9 t10 t11 t12 t13 t14 t15
+nested: t0 t1 t2 t3 13 t4 t5 t6 t7 t8 23 t9 t10 done t11 END t12 t13 t14 t15
+switch: t0 t1 s1 t2 t3 two s2 t4 t5 d s3 t6 t7 done t8 END t9 t10 t11 t12 t13 t14 t15
+finally: t0 t1 b1 f1 t2 done t3 END t4 t5 t6 t7 t8 t9 t10 t11 t12 t13 t14 t15
+genprom: t0 t1 v1 gn t2 t3 t4 t5 t6 v2 gf t7 t8 done t9 END t10 t11 t12 t13 t14 t15
+genprombreak: t0 t1 v1 gf t2 t3 done t4 END t5 t6 t7 t8 t9 t10 t11 t12 t13 t14 t15
+genboom: t0 t1 v1 gb t2 t3 ERR boom t4 t5 t6 t7 t8 t9 t10 t11 t12 t13 t14 t15
+iterable: t0 t1 i0 t2 t3 i1 t4 t5 done t6 END t7 t8 t9 t10 t11 t12 t13 t14 t15
+iterbreak: t0 t1 i0 t2 done t3 END t4 t5 t6 t7 t8 t9 t10 t11 t12 t13 t14 t15
+mixed: t0 t1 v1 t2 t3 v2 t4 t5 vnull t6 t7 done t8 END t9 t10 t11 t12 t13 t14 t15
+anys: t0 t1 v1 t2 t3 v2 t4 t5 vs t6 t7 done t8 END t9 t10 t11 t12 t13 t14 t15
+inner await: t0 t1 t2 v1 t3 t4 t5 v2 t6 t7 done t8 END t9 t10 t11 t12 t13 t14 t15
+let: t0 t1 t2 t3 t4 t5 s5 t6 END5 t7 t8 t9 t10 t11 t12 t13 t14 t15
+grow: t0 t1 v1 t2 t3 v9 t4 t5 done t6 END t7 t8 t9 t10 t11 t12 t13 t14 t15
+two: t0 t1 v1 t2 t3 t4 t5 v2 t6 done t7 END t8 t9 t10 t11 t12 t13 t14 t15
+tuple: t0 t1 v1 t2 t3 v2 t4 t5 v3 t6 t7 done t8 END t9 t10 t11 t12 t13 t14 t15
+o0 o1 o2 v1 o3 o4 v2 o5

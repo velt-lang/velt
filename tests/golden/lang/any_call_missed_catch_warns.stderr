@@ -1,0 +1,3 @@
+any_call_missed_catch_warns.velt:37:1: warning: this `catch` misses what a function called through `any` throws
+`via` may throw only `Failure`
+such an error ends the program as uncaught here

@@ -1,0 +1,15 @@
+// A program that decodes and writes JSON keeps the keys an object converted from `any` has that
+// its type lacks (#5360): std's JSON code holds records as `any`, which must not switch the
+// keeping off. Its Node twin is the `.mjs`.
+
+type P = { a: number };
+type In = { n: number; tags: string[] };
+
+function pass(x: P): any {
+  return x;
+}
+
+const parsed: In = JSON.parse('{"n":4,"tags":["x","y"]}');
+const g: any = pass({ a: parsed.n, b: parsed.tags, c: { d: 1 } } as any);
+console.log(g.a, g.b, "b" in g, g.c.d, "z" in g);
+console.log(JSON.stringify(g.b), JSON.stringify(g.c), JSON.stringify(parsed));

@@ -1,0 +1,7 @@
+{ at: 'x' }
+[ 'a' ] 1
+Holder { h: 1 }
+Map(1) { 'k' => true }
+[ 1, 'p', [length]: 2 ]
+{ deep: [ { w: 'w' } ] }
+[ { kind: 'none' } ]

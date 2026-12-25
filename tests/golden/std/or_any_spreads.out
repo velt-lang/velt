@@ -1,0 +1,64 @@
+nm! c 2 nm! 2 NM
+new
+n
+4
+nm! 2 5
+m
+-1 NM
+c 3
+nm 2 c [ 4, 2, 3 ]
+m
+1 { a: 1 }
+nm  c
+2 [ 2, 1 ] 1
+d 2
+k
+[ 1, 'nm' ] 2
+[ 'nm' ]
+2 1 nm!
+2 nm! nm
+nm
+nm! 2 c
+nm
+nm nm
+nm,nm 2
+1
+5 later!
+1
+4 a
+nmx1 nm-1
+nm
+nm2 q2 q7
+nm z
+nm! 2 false
+nm
+2
+2 [ 'nm', 'nm' ]
+2 nm!
+nm!
+1
+2
+2
+2 b
+b
+{ k: 1, z: 1 }
+1
+1
+1 true 1 {"k":1}
+2
+nm!
+2 nm!
+nm! 2
+nm false 2
+nm!
+2
+1
+{ a: 'nm' }
+{ k1: 'nm' }
+nm 2
+1 2
+2
+nm
+nm [ 2 ]
+[ 1, 2, 3 ] 3 1 [ 3, 1, 2, 9 ] true 3 3 [ 0, 0, 0 ] 1
+0

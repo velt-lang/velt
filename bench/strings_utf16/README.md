@@ -18,6 +18,7 @@ generated with the same LCG in both, so runs are deterministic; each prints one 
 | `json` | `JSON.stringify` and `JSON.parse<Item[]>` (Node: `JSON.parse`) of 50k objects whose strings hold accents, CJK and emoji, 3 rounds |
 | `append` | 20 strings of about 190k characters, each built by 100k `s += piece` appends of non-ASCII pieces, with a strided `charCodeAt` checksum (the in-place append of #381) |
 | `append_char` | 1M one-character `s += "x"` appends onto one string (a tokenizer's or escaper's loop), with a strided checksum |
+| `escape` | sigx's `escapeHtml` (`charCodeAt` scan, `substring` pieces appended, `& < > " '`) of text nodes of 16 to 80 characters cut from three 50k-character texts like `char_code_at`'s with one character in 30 to escape, 20 rounds |
 | `append_halves` | 100k `s += hi; s += lo` pairs of surrogate halves, each low half joining the high one before it into one code point in place, with a strided checksum |
 
 ## Running

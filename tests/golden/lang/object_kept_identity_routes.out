@@ -1,0 +1,9 @@
+unknown true
+any true true
+iface true true
+find true false 2 1
+spread false 1
+destructure true true false
+gen true true
+param true true
+getter true true

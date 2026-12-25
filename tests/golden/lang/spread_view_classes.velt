@@ -1,0 +1,34 @@
+// Spreads of views of class instances: a class's methods and private fields are no properties a
+// spread copies, so the result is Node's. Node twin: spread_view_classes.mjs.
+type Style = { width?: number; height?: number };
+interface Shape {
+  height: number;
+  area(): number;
+}
+class C implements Shape {
+  height = 2;
+  area(): number {
+    return this.height;
+  }
+}
+class D implements Shape {
+  height = 3;
+  #p = 1;
+  area(): number {
+    return this.height + this.#p;
+  }
+}
+
+const made = new Proxy({ a: 1 }, {});
+function set(s: Style): void {
+  s.width = 2;
+}
+function spread(s: Style): Style {
+  return { ...s };
+}
+const shapes: Shape[] = [new C(), new D()];
+for (const s of shapes) {
+  const r = spread(s);
+  set(r);
+  console.log(JSON.stringify(r), Object.keys(r).join(), r.height, s.area(), made.a);
+}

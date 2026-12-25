@@ -4,6 +4,7 @@
 # counted by cachegrind (instructions), arguments `a b` (k-nucleotide: a fasta on stdin).
 # Prints `<program> base=<n> head=<n> <change %>` to rows.log. 4 programs at a time.
 set -u
+. "$(dirname "${BASH_SOURCE[0]}")/../pinned_zig.sh"
 S=${WORK:-~/velt-build/record-rest}; W=${TREE:-$PWD}; R=$S/rowsrr; mkdir -p $R
 L=$R/rows.log; : > $L
 BASE=$S/stdbase/std; HEAD=$W/std; VB=$S/abrr/base/velt; VH=$S/rel/release/velt

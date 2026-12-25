@@ -14,6 +14,7 @@
 # A program is a .velt file or a directory (its main.velt). Prints
 # `<row> <program> base=<n> head=<n> change=<%>` lines. Needs valgrind.
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/../pinned_zig.sh"
 base=$1 base_std=$2 head=$3 head_std=$4 work=$5
 shift 5
 mkdir -p "$work"

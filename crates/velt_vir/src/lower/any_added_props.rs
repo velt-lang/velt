@@ -22,7 +22,7 @@ impl FnLower<'_, '_> {
     /// std hook, also for a unit of a program that adds none.
     pub(super) fn added_props(&self) -> bool {
         let index = velt_common::std_hooks::hook_index::added_index;
-        self.cx.hir.hooks_demanded.contains(index)
+        self.cx.hir.hooks_demanded().contains(index)
     }
 
     /// Look `key` up among the properties added to the object at `data`: the current block

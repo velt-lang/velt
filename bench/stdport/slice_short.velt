@@ -1,0 +1,10 @@
+// Short pieces: `slice` of 5 bytes of a heap string, an inline copy with no call and no
+// allocation (std/lang/string/byte_slice.velt `byteSlice`). slice_long.velt has the long ones.
+function main() {
+  const s = "0123456789".repeat(20);
+  let n = 0;
+  for (let i = 0; i < 2000000; i++) {
+    n += s.slice(i % 7, (i % 7) + 5).length;
+  }
+  console.log(n);
+}

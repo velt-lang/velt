@@ -1,0 +1,48 @@
+// An async function called where its promise is dropped, through `any` or as a `() => void` written
+// or passed through `any` (#5444): it runs at the call, up to its first `await`, and to its end
+// later, as a typed write's does.
+type Holder = { run: () => void };
+
+class Emitter {
+  handlers: ((n: number) => void)[] = [];
+  on(f: (n: number) => void): void {
+    this.handlers.push(f);
+  }
+  emit(n: number): void {
+    for (const h of this.handlers) h(n);
+  }
+}
+
+async function main(): Promise<void> {
+  const h: Holder = { run: () => {} };
+  const a: any = h;
+  a.run = async (): Promise<void> => {
+    console.log("run");
+    await null;
+    console.log("run later");
+  };
+  h.run();
+  const e = new Emitter();
+  const ae: any = e;
+  ae.on(async (n: number): Promise<number> => {
+    console.log("on " + n);
+    await null;
+    console.log("on later " + n);
+    return n;
+  });
+  e.emit(3);
+  const f: any = async (n: string): Promise<void> => {
+    console.log("called " + n);
+    await null;
+    console.log("later " + n);
+  };
+  f("statement");
+  const cast = f as (n: string) => void;
+  cast("cast");
+  const kept: any = f("kept");
+  console.log("end");
+  await kept;
+  console.log("awaited");
+}
+
+main();

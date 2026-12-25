@@ -1,0 +1,16 @@
+closure_crosses_by_field.velt:42:5: error: this function can be called on another thread, and it changes `n`
+closure_crosses_by_field.velt:44:9: but it is stored in an `Assigned`, which is sent on a channel here
+closure_crosses_by_field.velt:48:5: error: this function can be called on another thread, and it changes `n`
+closure_crosses_by_field.velt:50:9: but it is stored in a `Passed`, which is sent on a channel here
+closure_crosses_by_field.velt:54:7: error: this function can be called on another thread, and it changes `n`
+closure_crosses_by_field.velt:59:9: but it is stored in a `Read`, which is sent on a channel here
+closure_crosses_by_field.velt:71:7: error: this function can be called on another thread, and it changes `n`
+closure_crosses_by_field.velt:75:9: but it is stored in an `Element`, which is sent on a channel here
+closure_crosses_by_field.velt:80:5: error: this function can be called on another thread, and it changes `n`
+closure_crosses_by_field.velt:82:9: but it is stored in a `Dynamic`, which is sent on a channel here
+closure_crosses_by_field.velt:86:5: error: this function can be called on another thread, and it changes `n`
+closure_crosses_by_field.velt:89:9: but it is stored in a `Base`, which is sent on a channel here
+closure_crosses_by_field.velt:94:5: error: this function can be called on another thread, and it changes `n`
+closure_crosses_by_field.velt:96:9: but it is stored in a `Held`, which is sent on a channel here
+closure_crosses_by_field.velt:63:7: error: this function can be called on another thread, and it changes `n`
+closure_crosses_by_field.velt:67:9: but it is stored in a `Made`, which is sent on a channel here

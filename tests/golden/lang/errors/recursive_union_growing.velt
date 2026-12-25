@@ -1,0 +1,16 @@
+// A generic type that holds itself at a growing type argument through a union (#5554) is an
+// error, also where `JSON.stringify` or an alias's object type reaches it: the check of each of
+// these never ended.
+interface Next<T> {
+  v: T;
+  next: Next<T[]> | { end: true } | null;
+}
+const a: Next<number> = { v: 1, next: null };
+console.log(JSON.stringify(a));
+
+type Grow<T> = { v: T; next: Grow<T[]> | null } | { end: true };
+function grow(): void {
+  const b: Grow<number> = { end: true };
+  console.log("end" in b);
+}
+grow();

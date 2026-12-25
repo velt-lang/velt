@@ -1,0 +1,65 @@
+import type { GpuCode } from "velt/gpu";
+
+export type Named = { name: string; bits: u32[] };
+
+export function floats(name: string, xs: readonly f32[]): Named {
+  const bits: u32[] = [];
+  for (const x of xs) {
+    bits.push(x.toBits());
+  }
+  return { name, bits };
+}
+
+export function ints(name: string, xs: readonly i32[]): Named {
+  const bits: u32[] = [];
+  for (const x of xs) {
+    bits.push(x as u32);
+  }
+  return { name, bits };
+}
+
+export function words(name: string, xs: readonly u32[]): Named {
+  const bits: u32[] = [];
+  for (const x of xs) {
+    bits.push(x);
+  }
+  return { name, bits };
+}
+
+function listed(xs: Named[], more: string): string {
+  return "{" +
+    xs.map((x) => JSON.stringify(x.name) + ":[" + x.bits.join(",") + "]").join(",") +
+    more +
+    "}";
+}
+
+/** `values` and `more` are written as JSON properties. */
+export function job<F>(
+  title: string,
+  code: GpuCode<F>,
+  count: u32,
+  before: Named[],
+  after: Named[],
+  values: string,
+  more: string,
+): void {
+  const params = code.params
+    .map(
+      (p) => JSON.stringify([
+        p.name,
+        p.symbol,
+        p.kind,
+        p.index ? "i" : p.written ? "w" : "",
+        p.type.name,
+      ]),
+    )
+    .concat(
+      code.loop == null
+        ? []
+        : [JSON.stringify([code.loop.name, code.loop.symbol, "value", "i", "u32"])],
+    )
+    .join(",");
+  console.log(
+    `{"title":${JSON.stringify(title)},"text":${JSON.stringify(code.text)},"symbol":"${code.symbol}","params":[${params}],"count":${count},"data":${listed(before, values)},"after":${listed(after, "")}${more}}`,
+  );
+}

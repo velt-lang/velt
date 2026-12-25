@@ -1,0 +1,54 @@
+//! Where std's unit is kept on disk (`super::disk`, `super::std_facts`), and whether a check by
+//! units says what it did with it.
+//!
+//! With `VELT_UNITS=2` that is `VELT_UNITS_DISK`, and the check says on the standard error when
+//! no unit serves it. With `VELT_UNITS=auto` (`velt check` only) the driver gives the directory
+//! ([`units_auto`]), the build cache's. Such a check is silent, as the program's user asked for
+//! nothing (`VELT_UNITS_SAY` makes it speak).
+
+use std::path::PathBuf;
+use std::sync::OnceLock;
+
+static AUTO: OnceLock<Option<PathBuf>> = OnceLock::new();
+
+/// This process checks by units where `dir` keeps a unit of std that serves the check
+/// (`VELT_UNITS=auto`), and as a whole program otherwise, without a word about it.
+pub fn units_auto(dir: Option<PathBuf>) {
+    let _ = AUTO.set(dir);
+}
+
+/// std checked as a check of its own (its rounds and passes), then the app's rounds from a copy
+/// of it: `VELT_UNITS=2` and [`units_auto`].
+pub(crate) fn stage2() -> bool {
+    AUTO.get().is_some() || std::env::var_os("VELT_UNITS").is_some_and(|v| v == "2")
+}
+
+/// The directory std's unit is kept in: `VELT_UNITS_DISK`, or that of [`units_auto`].
+pub(crate) fn dir() -> Option<PathBuf> {
+    match std::env::var_os("VELT_UNITS_DISK") {
+        Some(dir) => Some(PathBuf::from(dir)),
+        None => AUTO.get().cloned().flatten(),
+    }
+}
+
+/// Is std's unit of this process's checks by units kept on disk?
+pub fn units_on_disk() -> bool {
+    stage2() && dir().is_some()
+}
+
+/// Where file `name` is kept; `None` when std's unit is not kept on disk.
+pub(crate) fn path(name: &str) -> Option<PathBuf> {
+    Some(dir()?.join(name))
+}
+
+/// Does a check by units say nothing about them?
+pub(crate) fn quiet() -> bool {
+    AUTO.get().is_some() && std::env::var_os("VELT_UNITS_SAY").is_none()
+}
+
+/// Say `text` on the standard error, unless the check is [`quiet`].
+pub fn units_say(text: std::fmt::Arguments) {
+    if !quiet() {
+        eprintln!("velt-units: {text}");
+    }
+}

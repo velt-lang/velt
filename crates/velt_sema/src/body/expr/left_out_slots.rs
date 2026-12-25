@@ -99,12 +99,25 @@ impl FnCx<'_, '_> {
         let Some((_, t)) = self.field_of(core, &key.name) else {
             return false;
         };
-        let t = self.cx.ty.core(t).unwrap_or(t);
+        let t = self.arrow_type(t);
         match self.cx.ty.kind(t) {
             TyKind::FnPtr {
                 params: ptys, rest, ..
             } => !rest && params.len() < ptys.len(),
             _ => false,
+        }
+    }
+
+    /// What an arrow is where `t` is expected: the one function type of a union (`string | ((p: P)
+    /// => string)`), else `t` without its nothing.
+    pub(super) fn arrow_type(&mut self, t: TyId) -> TyId {
+        let core = self.cx.ty.core(t).unwrap_or(t);
+        let members = self.cx.union_members(core).unwrap_or_default();
+        let is_fn = |m: &TyId| matches!(self.cx.ty.kind(*m), TyKind::FnPtr { .. });
+        let mut fns = members.into_iter().filter(is_fn);
+        match (fns.next(), fns.next()) {
+            (Some(f), None) => f,
+            _ => core,
         }
     }
 }

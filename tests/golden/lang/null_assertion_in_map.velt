@@ -1,0 +1,69 @@
+// `null!` stored in a `Map`, a `Set` or a `Record` of objects is an entry like any other: it
+// counts, iterates, prints and copies, and as a key it is the same key each time (#5806).
+type Item = { n: number };
+class Key {
+  constructor(public id: number) {}
+}
+const item = (n: number): Item => ({ n });
+const text = (s: string | number): string => "a key long enough for the heap " + s;
+
+const m = new Map<string, Item>();
+m.set("a", null!);
+m.set("b", item(2));
+m.set("a", null!);
+console.log(m.size, m.has("a"), m.get("a") == null, m.get("b"));
+for (const [k, v] of m) console.log(k, v, v === null);
+m.forEach((v, k) => console.log(k, v));
+console.log([...m.keys()], [...m.values()], [...m.entries()]);
+console.log(m, new Map(m), structuredClone(m).size);
+const values = m.values();
+console.log(values.next(), values.next(), values.next());
+m.set("a", item(1));
+console.log(m);
+m.set("a", null!);
+console.log(m.delete("a"), m.delete("a"), m);
+
+// With deleted entries among them, and grown past them.
+const many = new Map<string, Item>();
+for (let i = 0; i < 40; i++) many.set(text(i), i % 3 === 0 ? null! : item(i));
+for (let i = 0; i < 40; i += 4) many.delete(text(i));
+const nulls = (): number => [...many.values()].filter((v) => v === null).length;
+console.log(many.size, [...many.keys()].length, nulls());
+for (let i = 40; i < 90; i++) many.set(text(i), item(i));
+console.log(many.size, nulls(), many.has(text(3)), many.has(text(0)));
+for (const k of [...many.keys()]) many.delete(k);
+console.log(many.size, many);
+
+// Changed while a loop runs.
+const walked = new Map<number, Item>();
+for (let i = 0; i < 8; i++) walked.set(i, i % 2 ? null! : item(i));
+for (const [k, v] of walked) {
+  if (k === 3) {
+    walked.delete(5);
+    walked.delete(4);
+    walked.set(20, null!);
+  }
+  console.log(k, v);
+}
+
+const s = new Set<Item>([null!, item(1), null!]);
+console.log(s.size, s.has(null!), s);
+for (const x of s) console.log(x);
+console.log(s.isSupersetOf(new Set<Item>([null!])), s.delete(null!), s);
+
+const keyed = new Map<Key, string>([[null!, text("one")]]);
+keyed.set(new Key(1), "b");
+keyed.set(null!, text("two"));
+console.log(keyed.size, keyed.get(null!), keyed);
+
+const r: Record<string, Item> = { a: null!, b: item(1) };
+delete r["b"];
+r["c"] = item(2);
+console.log(r, Object.keys(r), Object.values(r), Object.entries(r), "a" in r);
+for (const k in r) console.log(k, r[k] == null);
+console.log({ ...r, d: item(4) }, JSON.stringify(r));
+
+const held: any = m.set("z", null!);
+console.log(held.size, held);
+const record: any = r;
+console.log(record, record.a == null, Object.keys(record));

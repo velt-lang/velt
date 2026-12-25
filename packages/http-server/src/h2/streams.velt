@@ -9,6 +9,7 @@
 // when it returns is given back at once.
 
 import {
+  CANCEL,
   COMPRESSION_ERROR,
   END_STREAM,
   FLOW_CONTROL_ERROR,
@@ -22,6 +23,8 @@ import {
   STREAM_CLOSED,
 } from "velt/net/http/h2";
 import { H2Connection } from "./connection";
+import { readsBegin, readsOver } from "./far_reader";
+import { closeSink } from "./far_writer";
 import { endBody, pumpAll, pumpStream, writeHead } from "./outbound";
 import { H2Request } from "./request";
 import { H2Response } from "./response";
@@ -311,11 +314,20 @@ export function startHandlers(c: H2Connection) {
 }
 
 /// Marks the streams whose request body is past its deadline (`requestTimeout`) and wakes their
-/// handlers, whose reads then throw `ETIMEDOUT` (408); computes the next deadline.
+/// handlers, whose reads then throw `ETIMEDOUT` (408); resets those whose response waited for
+/// window for `writeTimeout`; computes the next deadline.
 export function expire(c: H2Connection) {
   const now = Date.now();
   let next: i64 = 9007199254740991;
+  const stuck: i64[] = [];
   for (const s of c.streams.values()) {
+    if (s.queued && !s.reset) {
+      if (s.windowBy <= now) {
+        stuck.push(s.id);
+        continue;
+      }
+      next = s.windowBy < next ? s.windowBy : next;
+    }
     if (s.remoteEnded || s.late || s.reset) {
       continue;
     }
@@ -327,6 +339,9 @@ export function expire(c: H2Connection) {
     }
   }
   c.nextDeadline = next;
+  for (const id of stuck) {
+    streamError(c, id, CANCEL);
+  }
 }
 
 /// Decodes a block nobody keeps (HPACK state only).
@@ -356,12 +371,14 @@ function trailers(c: H2Connection, s: H2Stream, flags: i64, src: u8[], start: i6
 async function serve(c: H2Connection, s: H2Stream) {
   const req = new H2Request(c, s);
   const res = new H2Response(c, s);
+  readsBegin(c, s);
   await c.handler(req, res);
   try {
     await res.complete();
   } catch (e) {
     // The stream was reset or the connection ended meanwhile.
   }
+  closeSink(s);
   // A tunnel's data is the tunnel's (h2/tunnel.velt), also after the handler returned.
   if (!s.reset && s.tunnel == null) {
     giveBack(c, s);
@@ -374,6 +391,7 @@ async function serve(c: H2Connection, s: H2Stream) {
     }
   }
   s.running = false;
+  readsOver(c, s);
   if (c.streams.get(s.id) !== s) {
     c.recycle(s);
   }

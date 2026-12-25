@@ -12,6 +12,10 @@ pub(crate) struct AdtDefs {
     adts: Vec<DefId>,
 }
 
+/// The classes below a class, deepest first, each with the method its vtable calls at a slot
+/// (`Ctx::classes_below`).
+pub(crate) type ClassesBelow = std::rc::Rc<[(DefId, DefId)]>;
+
 impl Ctx<'_> {
     /// The defs that are object types, by [`AdtDefs`] (made up to date first). Called again while
     /// a list it gave is still read (a search for subclasses asking whether a class has any), it
@@ -19,8 +23,17 @@ impl Ctx<'_> {
     pub(crate) fn adt_defs(&self) -> std::cell::Ref<'_, Vec<DefId>> {
         if let Ok(mut memo) = self.adt_defs.try_borrow_mut() {
             let AdtDefs { scanned, adts } = &mut *memo;
+            // By units, std's as its unit's summary lists them: reading a definition decodes it.
+            let places = match self.units_stage {
+                crate::units::Stage::App => &self.unit_sums.places[..],
+                _ => &[],
+            };
             for i in *scanned..self.info.len() {
-                if matches!(self.info[i], crate::defs::DefInfo::Adt(_)) {
+                let adt = match places.get(i) {
+                    Some((kind, _)) => *kind == crate::units::kind::ADT,
+                    None => matches!(self.info[i], crate::defs::DefInfo::Adt(_)),
+                };
+                if adt {
                     adts.push(DefId(i as u32));
                 }
             }

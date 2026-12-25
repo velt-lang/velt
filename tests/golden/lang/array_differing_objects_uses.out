@@ -1,0 +1,50 @@
+200{"errors":[{"field":"a","msg":"m"},{"field":"b"}]}
+200[{"id":1},{"id":2,"name":"x"}]
+1 2 undefined [{"n":1},{"n":"x","b":2}]
+{"items":[{"n":1},{"n":2,"b":2}]}
+undefined 2 2 [ { n: 1 }, { n: 2, b: 2 } ]
+{"list":[{"a":1},{"b":"s"}]} { list: [ { a: 1 }, { b: 's' } ] }
+[{"b":1,"a":2},{"a":3,"b":4,"c":5},{"c":6}] c false true
+3
+[ { id: 1 }, { id: 2, name: 'n' } ]
+set [ { id: 1, name: 'set' }, { id: 2, name: 'x' } ]
+[ { n: 1 }, { m: 2 } ] 2
+[{"n":1},{"m":2},3]
+[ { n: 1 }, { n: 2, b: { c: [Array] } } ] [{"n":1},{"n":2,"b":{"c":[1,"x"]}}]
+1,2 6
+1 none
+2 two
+{
+ "routes": [
+  {
+   "path": "/",
+   "exact": true
+  },
+  {
+   "path": "/a",
+   "children": [
+    {
+     "path": "b"
+    },
+    {
+     "path": "c",
+     "lazy": true
+    }
+   ]
+  }
+ ]
+} 2 undefined true
+3 undefined
+[{"a":1},{"5":"five","b-c":2}] 5|b-c
+[{"a":1,"b":"x"},{"b":"y","a":2}] [ { a: 1, b: 'x' }, { b: 'y', a: 2 } ]
+aundefinedundefined,b2undefined,c1true
+false true { a: 1, c: 1 }
+[ { a: 1 }, { b: [ 1 ] } ]
+3 [ { a: 1 }, { a: 2, b: 3 } ]
+0 x
+2
+3
+1
+2
+3 2
+[ { r: 1 }, { r: 2, e: 'bad' } ]

@@ -1,0 +1,235 @@
+// check: no leaks
+// A caught conversion of an `any` to a tuple type whose element fails gives back what it held: the
+// original and the elements converted before it (#5300). Node checks nothing there, so it prints the
+// members as they are.
+interface Leaf {
+  v: number;
+  w: string;
+}
+
+interface Pair {
+  a: Leaf;
+  b: Leaf;
+}
+
+function leaf(v: any, w: any): any {
+  return { v: v, w: w };
+}
+
+// The first element fails.
+function f1(o: any): string {
+  try {
+    const r = o as [Leaf, Leaf];
+    return `ok ${r[0].v + r[1].v}`;
+  } catch (e) {
+    return `caught ${e instanceof TypeError}`;
+  }
+}
+
+// The second: the first is converted already.
+function f2(o: any): string {
+  try {
+    const r = o as [Leaf, Leaf];
+    return `ok ${r[0].v + r[1].v}`;
+  } catch (e) {
+    return `caught ${e instanceof TypeError}`;
+  }
+}
+
+// The third of three.
+function f3(o: any): string {
+  try {
+    const r = o as [Leaf, Leaf, Leaf];
+    return `ok ${r[0].v}`;
+  } catch (e) {
+    return `caught ${e instanceof TypeError}`;
+  }
+}
+
+// An element that is not there.
+function f4(o: any): string {
+  try {
+    const r = o as [Leaf, Leaf];
+    return `ok ${r[0].v}`;
+  } catch (e) {
+    return `caught ${e instanceof TypeError}`;
+  }
+}
+
+// A converted string.
+function f5(o: any): string {
+  try {
+    const r = o as [string, number];
+    return `ok ${r[0]}`;
+  } catch (e) {
+    return `caught ${e instanceof TypeError}`;
+  }
+}
+
+// Numbers: only the original is held.
+function f6(o: any): string {
+  try {
+    const r = o as [number, number];
+    return `ok ${r[0]}`;
+  } catch (e) {
+    return `caught ${e instanceof TypeError}`;
+  }
+}
+
+// A tuple in the tuple.
+function f7(o: any): string {
+  try {
+    const r = o as [Leaf, [Leaf, Leaf]];
+    return `ok ${r[0].v}`;
+  } catch (e) {
+    return `caught ${e instanceof TypeError}`;
+  }
+}
+
+// A tuple in an object.
+function f8(o: any): string {
+  try {
+    const r = o as { t: [Leaf, Leaf] };
+    return `ok ${r.t[0].v}`;
+  } catch (e) {
+    return `caught ${e instanceof TypeError}`;
+  }
+}
+
+// Objects in the tuple.
+function f9(o: any): string {
+  try {
+    const r = o as [Pair, Pair];
+    return `ok ${r[0].a.v}`;
+  } catch (e) {
+    return `caught ${e instanceof TypeError}`;
+  }
+}
+
+// Again and again.
+function f10(o: any): string {
+  let n = 0;
+  for (let i = 0; i < 3; i++) {
+    try {
+      const r = o as [Leaf, string, Leaf];
+      n += r[0].v;
+    } catch (e) {
+      n += 100;
+    }
+  }
+  return `n ${n}`;
+}
+
+// A member of a union type.
+function f11(o: any): string {
+  try {
+    const r = o as [Leaf, string | number];
+    return `ok ${r[0].v}`;
+  } catch (e) {
+    return `caught ${e instanceof TypeError}`;
+  }
+}
+
+// A tuple of another type.
+function f12(o: any): string {
+  try {
+    const r = o as [Leaf, number];
+    return `ok ${r[1]}`;
+  } catch (e) {
+    return `caught ${e instanceof TypeError}`;
+  }
+}
+
+function typed(): [Leaf, string] {
+  return [{ v: 1, w: "w" }, "x"];
+}
+
+// The original is still used after the failure.
+function f13(o: any): string {
+  try {
+    const r = o as [Leaf, Leaf];
+    return `ok ${r[0].v}`;
+  } catch (e) {
+    return `caught ${o.length} ${o[0].v}`;
+  }
+}
+
+// Converted twice: one value.
+function f14(o: any): string {
+  try {
+    const r = o as [Leaf, Leaf];
+    const q = o as [Leaf, Leaf];
+    return `ok ${r === q} ${r[0].v}`;
+  } catch (e) {
+    return `caught`;
+  }
+}
+
+// One that fits.
+function f15(o: any): string {
+  try {
+    const r = o as [Leaf, Leaf];
+    return `ok ${r[0].v + r[1].v}`;
+  } catch (e) {
+    return `caught ${e instanceof TypeError}`;
+  }
+}
+
+function main(): void {
+  {
+    console.log(f1([leaf("x", "w"), leaf(1, "w")] as any[]));
+  }
+  {
+    console.log(f2([leaf(1, "w"), leaf("x", "w")] as any[]));
+  }
+  {
+    console.log(f3([leaf(1, "w"), leaf(2, "w"), leaf("x", "w")] as any[]));
+  }
+  {
+    console.log(f4([leaf(1, "w")] as any[]));
+  }
+  {
+    console.log(f5(["long text ".repeat(9), "x"] as any[]));
+  }
+  {
+    console.log(f6([1, "x"] as any[]));
+  }
+  {
+    console.log(f7([leaf(1, "w"), [leaf(1, "w"), leaf("x", "w")]] as any[]));
+  }
+  {
+    console.log(f8({ t: [leaf(1, "w"), leaf("x", "w")] } as any));
+  }
+  {
+    console.log(
+      f9(
+        [
+          { a: leaf(1, "w"), b: leaf(1, "w") },
+          { a: leaf(1, "w"), b: leaf("x", "w") },
+        ] as any[],
+      ),
+    );
+  }
+  {
+    console.log(f10([leaf(1, "w"), "long text ".repeat(9), leaf("x", "w")] as any[]));
+  }
+  {
+    console.log(f11([leaf(1, "w"), leaf(2, "w")] as any[]));
+  }
+  {
+    console.log(f12(typed() as any));
+  }
+  {
+    console.log(
+      ((src: any) => f13(src) + " " + src.length + " " + src[1].v)([leaf(1, "w"), leaf("x", "w")]),
+    );
+  }
+  {
+    console.log(f14([leaf(1, "w"), leaf(2, "w")] as any[]));
+  }
+  {
+    console.log(f15([leaf(1, "w"), leaf(2, "w")] as any[]));
+  }
+}
+
+main();

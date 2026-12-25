@@ -5,9 +5,12 @@ import {
   asyncGeneratorResume,
   asyncGeneratorReturn,
   asyncGeneratorValue,
+  generatorClosing,
+  inline,
 } from "velt/lang/intrinsics";
-import { GENERATOR_RETURN_VALUE } from "velt/lang/hooks/keys";
+import { GENERATOR_RETURN_VALUE, INSPECT } from "velt/lang/hooks/keys";
 import { iteratorDone } from "velt/lang/iterator/done";
+import { endUncaught } from "velt/lang/iterator/uncaught";
 
 /**
  * An async generator (`async function*`, https://veltlang.com/docs/reference/functions/ "Async generators"): what
@@ -38,7 +41,7 @@ export class AsyncGenerator<T, E = never> implements AsyncIterator<T, E>, AsyncI
    * Runs the body up to its next `yield` (awaiting what it awaits) and resolves to that value,
    * or a `done` result; rejects with what the body throws. Calls are queued, in call order.
    */
-  async next(): Promise<IteratorResult<T>, E> {
+  async next(): Promise<IteratorResult<T>> throws E {
     const mine = await this.takeTurn();
     try {
       if (await asyncGeneratorResume(this)) {
@@ -75,7 +78,7 @@ export class AsyncGenerator<T, E = never> implements AsyncIterator<T, E>, AsyncI
   async [GENERATOR_RETURN_VALUE](value: any, none: any): Promise<{
     value: any;
     done: boolean;
-  }, any> {
+  }> throws any {
     // `none` is the `undefined` the call slot passes (see `Generator`'s).
     const mine = await this.takeTurn();
     try {
@@ -141,12 +144,19 @@ export class AsyncGenerator<T, E = never> implements AsyncIterator<T, E>, AsyncI
 
   // The call that got `mine` from `takeTurn` finished: wake the next one, if any. The latch
   // is released by the call that opens it (a waiting call holds its own reference).
+  @inline("always")
   private passTurn(mine: u64) {
+    // Nearly always: it ran alone.
+    if (mine == 0 && this.#head == 0) {
+      this.#running = 0;
+      return;
+    }
+    this.passOn(mine);
+  }
+
+  // `passTurn` with a call in line, or that waited in it.
+  private passOn(mine: u64) {
     if (mine == 0) {
-      if (this.#head == 0) {
-        this.#running = 0;
-        return;
-      }
       velt_sched_latch_open(this.#head);
       velt_sched_latch_free(this.#head);
       this.#head = 0;
@@ -177,22 +187,68 @@ declare async function velt_sched_latch_wait(latch: u64): Promise<void>;
 // error type, so the compiler passes its values through a generator of the wider type, as it
 // widens a promise. Only what the inner generator throws converts to `F` (`generatorWiden`).
 async function* asyncGeneratorWiden<T, E, F>(g: AsyncGenerator<T, E>): AsyncGenerator<T, F> {
-  while (true) {
-    const r = await asyncGeneratorWidenStep<T, E, F>(g);
-    if (r.done) {
-      return;
+  if (generatorClosing()) {
+    await g.return();
+    return;
+  }
+  try {
+    while (true) {
+      const r = await asyncGeneratorWidenStep<T, E, F>(g);
+      if (r.done) {
+        return;
+      }
+      yield r.value;
     }
-    yield r.value;
+  } finally {
+    // `g` may be held elsewhere: closed with this generator, not dropped with it.
+    if (generatorClosing()) {
+      await g.return();
+    }
   }
 }
 
 // The next result of `g` (`asyncGeneratorWiden`), what it throws converted to `F`.
 async function asyncGeneratorWidenStep<T, E, F>(
   g: AsyncGenerator<T, E>,
-): Promise<IteratorResult<T>, F> {
+): Promise<IteratorResult<T>> throws F {
   try {
     return await g.next();
   } catch (e) {
     throw e as F;
   }
+}
+
+// An async generator that may throw what a function called through `any` does, as an iterable
+// whose type names no error: `EndingGenerator` (iter.velt) for async ones.
+class EndingAsyncGenerator<T, E> implements AsyncIterator<T>, AsyncIterable<T>, AsyncIterableIterator<T> {
+  #g: AsyncGenerator<T, E>;
+
+  constructor(g: AsyncGenerator<T, E>) {
+    this.#g = g;
+  }
+
+  async next(): Promise<IteratorResult<T>> {
+    try {
+      return await this.#g.next();
+    } catch (e) {
+      endUncaught<E>(e);
+    }
+  }
+
+  async return(): Promise<IteratorResult<T>> {
+    return await this.#g.return();
+  }
+
+  [Symbol.asyncIterator](): AsyncIterator<T> {
+    return this;
+  }
+
+  // Printed as Node prints an async generator.
+  [INSPECT](): string {
+    return "Object [AsyncGenerator] {}";
+  }
+}
+
+function asyncGeneratorEnding<T, E>(g: AsyncGenerator<T, E>): EndingAsyncGenerator<T, E> {
+  return new EndingAsyncGenerator<T, E>(g);
 }

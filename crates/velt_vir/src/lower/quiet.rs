@@ -59,6 +59,12 @@ impl Cx<'_> {
     /// quiet once the cycle resolves: its `false` is memoized too. That is conservative (a
     /// call shares where it could have borrowed), never unsound.
     pub(super) fn quiet_as(&mut self, def: DefId, level: Quiet) -> bool {
+        super::record::answer("quiet", (def, level as u32), || {
+            self.find_quiet_as(def, level)
+        })
+    }
+
+    fn find_quiet_as(&mut self, def: DefId, level: Quiet) -> bool {
         if let Some(&q) = self.quiet.get(&(def, level)) {
             return q;
         }

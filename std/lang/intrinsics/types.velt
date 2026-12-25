@@ -60,6 +60,14 @@ export declare function needsTransfer<T>(value: T): bool;
 export declare function needsDrop<T>(value: T): bool;
 
 /**
+ * Whether dropping a `T` may run a `[Symbol.dispose]` of the program's, which may read or change
+ * the container the value is dropped from. A constant, so what only such a dispose needs costs
+ * other programs nothing.
+ */
+@intrinsic
+export declare function dropMayDispose<T>(value: T): bool;
+
+/**
  * For a function value: whether its environment is null, which only closures without captures
  * and named functions have (a program that compares function values gives every closure an
  * environment, so it is false there). Such a function reaches no variable of its caller.

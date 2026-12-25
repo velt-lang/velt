@@ -1,0 +1,51 @@
+// Deep equality compares the keys an object converted from `any` has that its type lacks, as
+// Node compares the objects themselves (#5360), and an optional field a value held as `any` has no
+// key for counts for nothing.
+interface Slots {
+  d?: number;
+}
+
+type Outer = { slots: Slots; list: Slots[] };
+
+const make = (): any => {
+  const s: any = {} as Record<string, any>;
+  s.d = 1;
+  s.head = "h";
+  s.more = { z: [1, 2] };
+  return s;
+};
+
+const slots: Slots = make();
+const other = make();
+other.more.z.push(3);
+const changed: Slots = other;
+const plain: Slots = { d: 1 };
+
+console.log(deepEqual(slots, make() as Slots), deepEqual(slots, changed));
+console.log(deepEqual(slots, plain), deepEqual(plain, slots), deepEqual(plain, { d: 1 } as Slots));
+console.log(deepEqual(slots as any, make()), deepEqual(make(), slots as any));
+const a: Outer = { slots, list: [slots] };
+const b: Outer = { slots: make(), list: [make()] };
+const c: Outer = { slots: make(), list: [plain] };
+console.log(deepEqual(a, b), deepEqual(a, c));
+console.log(deepEqual(new Map([["k", slots]]), new Map([["k", make() as Slots]])));
+
+// In another order, and written through the object.
+const turned: any = {} as Record<string, any>;
+turned.more = { z: [1, 2] };
+turned.head = "h";
+turned.d = 1;
+console.log(deepEqual(slots, turned as Slots));
+const w: any = slots;
+w.added = 1;
+console.log(deepEqual(slots, make() as Slots));
+delete w.added;
+console.log(deepEqual(slots, make() as Slots));
+
+// Absent fields.
+const none: Slots = {};
+const empty: any = {};
+const unset: any = {} as Record<string, any>;
+unset.d = undefined;
+console.log(deepEqual(none as any, empty), deepEqual(empty, none as any));
+console.log(deepEqual(unset, none as any), deepEqual(none as any, unset));

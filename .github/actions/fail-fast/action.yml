@@ -6,6 +6,8 @@ description: >-
   wait for and delaying the result. The job needs `actions: write`. Cancelling the run cancels
   this job too, so it ends as cancelled, not failed: the annotation says which job failed (its
   failed step is marked in the log).
+  A run on a `train-*` branch (several pull requests checked together before they land) goes on: it
+  should show everything that fails, not one failure in each run.
 inputs:
   job:
     description: The job's name, for the annotation.
@@ -18,5 +20,11 @@ runs:
         GH_TOKEN: ${{ github.token }}
         JOB: ${{ inputs.job }}
       run: |
+        case "$GITHUB_REF_NAME" in
+          train-*)
+            echo "::error title=${JOB} failed::${JOB} failed (see its failed step)."
+            exit 0
+            ;;
+        esac
         echo "::error title=${JOB} failed::${JOB} failed (see its failed step); cancelling the rest of the run."
         gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" || true

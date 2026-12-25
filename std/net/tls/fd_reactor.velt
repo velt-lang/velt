@@ -65,6 +65,7 @@ export function installReactorOps(): void {
     writeLaterRange,
     tryWriteRange,
     drained,
+    drainedWithin,
     writeRange,
     shutdown,
     alpn,
@@ -149,6 +150,15 @@ async function drained(s: u64, max: u64): Promise<IoStatus> {
     return await ops.drained(s, max);
   } catch (e) {
     return status(e);
+  }
+}
+
+async function drainedWithin(s: u64, max: u64, ms: i64): Promise<IoResult<u8>> {
+  try {
+    return await ops.drainedWithin(s, max, ms);
+  } catch (e) {
+    const st = status(e);
+    return { code: st.code, message: st.message, value: 0 };
   }
 }
 

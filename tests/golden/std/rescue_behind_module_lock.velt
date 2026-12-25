@@ -1,0 +1,59 @@
+// check: only with VELT_THREADS=2
+// The stall monitor moves a task that waits behind one whose poll waits for module state (issue
+// #5785). A long poll on worker 0 holds module state; on worker 1 a task needs it, so its poll
+// waits, and a task that doesn't is queued behind it. The monitor moved tasks only from a worker
+// whose thread computes, so that one waited for the whole poll, with a spare worker to run it.
+
+let held = 0;
+
+const HOLDS = new Atomic<i64>(0);
+const RAN = new Atomic<i64>(0);
+
+/** Keeps module state for its poll, until `free` ran on another worker: whether it did. */
+async function slow(): Promise<bool> {
+  held++;
+  HOLDS.store(1);
+  // timing: a bound for a task that never moves.
+  const end = performance.now() + 5000;
+  while (RAN.load() === 0 && performance.now() < end) {}
+  return RAN.load() === 1;
+}
+
+async function needs(): Promise<void> {
+  held++;
+}
+
+async function free(): Promise<void> {
+  RAN.store(1);
+}
+
+/** On worker 1: queues both once `slow` holds module state. */
+async function parent(): Promise<void> {
+  while (HOLDS.load() === 0) {
+    await yieldNow();
+  }
+  const a = spawn(needs());
+  const b = spawn(free());
+  await a;
+  await b;
+}
+
+async function round(): Promise<bool> {
+  HOLDS.store(0);
+  RAN.store(0);
+  const p = spawn(parent(), { worker: 1 });
+  const s = spawn(slow(), { worker: 0 });
+  const moved = await s;
+  await p;
+  return moved;
+}
+
+async function main(): Promise<void> {
+  let moved = 0;
+  for (let i = 0; i < 5; i++) {
+    if (await round()) {
+      moved++;
+    }
+  }
+  console.log(`${moved} of 5 moved, ${held}`);
+}

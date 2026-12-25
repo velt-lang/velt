@@ -1,0 +1,191 @@
+// Text a handler takes from a request and puts into a response cannot add to the response's head or
+// to its events: a header's value, the content type of a stream, a cookie, a redirect, a trailer, a
+// field of a Server-Sent Event. Over HTTP/1.1 and HTTP/2, whose fields hold no line end either.
+import { HttpRequest, HttpResponse, serve, serveHttp } from "../src/lib";
+import { BodyStream, setCookie } from "velt/net/http";
+import { connect } from "velt/net";
+import { describe, expect, it } from "velt/test";
+import { TEST_CA, TEST_CERT, TEST_KEY } from "./_tls";
+
+const ADDED = "\r\nx-added: 1\r\n\r\nadded";
+
+async function* pieces(): AsyncGenerator<u8[]> {
+  yield [97];
+}
+
+function chunks(): BodyStream {
+  return BodyStream.from(pieces());
+}
+
+/// Every way a `serveHttp` handler gives a header or a trailer text, by the request's path; the
+/// error it throws is the body.
+async function plain(req: HttpRequest, res: HttpResponse) {
+  try {
+    const path = req.path();
+    if (path == "/value") {
+      res.header("x-a", `a${ADDED}`);
+    } else if (path == "/name") {
+      res.header(`x-a${ADDED}`, "a");
+    } else if (path == "/type") {
+      res.header("content-type", `text/plain${ADDED}`);
+    } else if (path == "/stream") {
+      const s = await res.stream(`text/plain${ADDED}`);
+      await s.end();
+    } else if (path == "/send-stream") {
+      await res.sendStream(chunks(), `text/plain${ADDED}`);
+    } else if (path == "/send-stream-length") {
+      await res.sendStream(chunks(), `text/plain${ADDED}`, 1);
+    } else if (path == "/trailer") {
+      res.addTrailers([["x-t", `a${ADDED}`]]);
+    } else if (path == "/trailer-name") {
+      res.addTrailers([[`x-t${ADDED}`, "a"]]);
+    }
+  } catch (e) {
+    if (!res.sent()) {
+      res.send(e.name);
+      return;
+    }
+  }
+  if (!res.sent()) {
+    res.send("not refused");
+  }
+}
+
+/// The same with a web-standard handler.
+function web(req: Request): Response {
+  const path = new URL(req.url).pathname;
+  if (path == "/value") {
+    return new Response("a", { headers: { "x-a": `a${ADDED}` } });
+  }
+  if (path == "/name") {
+    return new Response("a", { headers: { [`x-a${ADDED}`]: "a" } });
+  }
+  if (path == "/redirect") {
+    return Response.redirect(`/a${ADDED}`);
+  }
+  if (path == "/reason") {
+    // HTTP/1.1 sends the status's own reason phrase.
+    return new Response("a", { statusText: `OK${ADDED}` });
+  }
+  if (path == "/blob") {
+    return new Response(new Blob(["a"], { type: `text/plain${ADDED}` }));
+  }
+  const res = new Response("a");
+  try {
+    setCookie(res.headers, { name: "a", value: "b", path: `/${ADDED}` });
+  } catch (e) {
+    return new Response(e.name);
+  }
+  return res;
+}
+
+const tls = { cert: TEST_CERT, key: TEST_KEY };
+
+for (const protocol of ["HTTP/1.1", "HTTP/2"]) {
+  describe(`a line end in what a handler sends over ${protocol}`, () => {
+    /// The response of `path`: status, whether the added header is there, and the body.
+    async function got(port: number, path: string): Promise<string> {
+      const base = protocol == "HTTP/2" ? `https://localhost:${port}` : `http://127.0.0.1:${port}`;
+      const r = await fetch(base + path, { ca: TEST_CA, redirect: "manual" });
+      return `${r.status} ${r.headers.has("x-added")} ${await r.text()}`;
+    }
+
+    it("is refused in a serveHttp handler's headers, content types and trailers", async () => {
+      const server =
+        protocol == "HTTP/2"
+          ? await serveHttp({ port: 0, tls }, plain)
+          : await serveHttp({ port: 0 }, plain);
+      try {
+        const paths = [
+          "/value",
+          "/name",
+          "/type",
+          "/stream",
+          "/send-stream",
+          "/send-stream-length",
+          "/trailer",
+          "/trailer-name",
+        ];
+        for (const path of paths) {
+          expect(`${path} ${await got(server.port, path)}`).toBe(`${path} 200 false TypeError`);
+        }
+      } finally {
+        await server.shutdown();
+      }
+    });
+
+    it("is refused in a serve handler's response, or not sent", async () => {
+      const server =
+        protocol == "HTTP/2" ? await serve({ port: 0, tls }, web) : await serve({ port: 0 }, web);
+      try {
+        const port = server.port;
+        expect(await got(port, "/value")).toBe("500 false Internal Server Error");
+        expect(await got(port, "/name")).toBe("500 false Internal Server Error");
+        expect(await got(port, "/redirect")).toBe("500 false Internal Server Error");
+        expect(await got(port, "/cookie")).toBe("200 false TypeError");
+        expect(await got(port, "/reason")).toBe("200 false a");
+        // As in the standard: a type with such a character is no type.
+        expect(await got(port, "/blob")).toBe("200 false a");
+      } finally {
+        await server.shutdown();
+      }
+    });
+  });
+}
+
+describe("a line break in a Server-Sent Event", () => {
+  it("starts another data or comment line, and is refused in an event's name and id", async () => {
+    const server = await serveHttp({ port: 0 }, async (req: HttpRequest, res: HttpResponse) => {
+      const s = await res.sse();
+      // A client ends a line at CR LF, LF or CR.
+      await s.send("a\revent: b\n\nid: 1\r\ndata: c\r\r", "e", "1");
+      await s.comment("a\r\rdata: b\ndata: c");
+      for (const bad of ["a\nb", "a\rb", "a\r\nb"]) {
+        try {
+          await s.send("x", bad);
+        } catch (e) {
+          await s.send(`event ${e.name}`);
+        }
+        try {
+          await s.send("x", "e", bad);
+        } catch (e) {
+          await s.send(`id ${e.name}`);
+        }
+      }
+      await s.end();
+    });
+    try {
+      const refused = "data: event TypeError\n\ndata: id TypeError\n\n";
+      const text = await (await fetch(`http://127.0.0.1:${server.port}/`)).text();
+      expect(text).toBe(
+        "event: e\nid: 1\ndata: a\ndata: event: b\ndata: \ndata: id: 1\ndata: data: c\ndata: \ndata: \n\n" +
+          ": a\n: \n: data: b\n: data: c\n\n" +
+          refused.repeat(3),
+      );
+    } finally {
+      await server.shutdown();
+    }
+  });
+});
+
+describe("a body the client did not send right", () => {
+  // `serve` answers it as `serveHttp` does, and doesn't log it as a failure of the handler.
+  it("gets 400 when malformed and 413 past maxBodySize, also from serve", async () => {
+    const server = await serve(
+      { port: 0, maxBodySize: 4 },
+      async (req: Request): Promise<Response> => new Response(await req.text()),
+    );
+    try {
+      const url = `http://127.0.0.1:${server.port}/`;
+      expect((await fetch(url, { method: "POST", body: "12345" })).status).toBe(413);
+      expect((await fetch(url, { method: "POST", body: "1234" })).status).toBe(200);
+      const c = await connect(`127.0.0.1:${server.port}`);
+      await c.write("POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\nx\r\n");
+      const text = await c.readString();
+      c.close();
+      expect(text.split("\r\n")[0]).toBe("HTTP/1.1 400 Bad Request");
+    } finally {
+      await server.shutdown();
+    }
+  });
+});

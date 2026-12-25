@@ -1,0 +1,104 @@
+// What an array that a `@gpu` function makes can't do: it is a variable there, with the length it is
+// written with, and the function's own.
+import { gpu, index, Texture2D } from "velt/gpu";
+import type { Sampler, Vec2f } from "velt/gpu";
+
+function total(xs: readonly f32[]): f32 {
+  return xs[0] + xs[1];
+}
+
+function pair(x: f32): f32[] {
+  return [x, x];
+}
+
+@gpu
+function passes(out: f32[], x: f32, @index i: u32): void {
+  const two = [x, x];
+  out[i] = total(two);
+}
+
+@gpu
+function passes_new(out: f32[], x: f32, @index i: u32): void {
+  out[i] = total([x, x]);
+}
+
+@gpu
+function grows(out: f32[], x: f32, @index i: u32): void {
+  const two = [x, x];
+  two.push(x);
+  out[i] = two[1];
+}
+
+@gpu
+function sorts(out: f32[], x: f32, @index i: u32): void {
+  const two = [x, x];
+  out[i] = two.reduce((a, b) => a + b, 0);
+}
+
+@gpu
+function returned(out: f32[], x: f32, @index i: u32): void {
+  out[i] = pair(x)[0];
+}
+
+@gpu
+function twice(out: f32[], x: f32, @index i: u32): void {
+  const two = [x, x];
+  const same = two;
+  out[i] = same[0];
+}
+
+@gpu
+function another(out: f32[], x: f32, @index i: u32): void {
+  let two = [x, x];
+  two = [x, 1];
+  out[i] = two[0];
+}
+
+@gpu
+function outside(out: f32[], x: f32, @index i: u32): void {
+  const two = [x, x];
+  out[i] = two[2];
+}
+
+@gpu
+function empty(out: f32[], x: f32, @index i: u32): void {
+  const none: f32[] = [];
+  out[i] = none.length as f32 + x;
+}
+
+@gpu
+function nested(out: f32[], x: f32, @index i: u32): void {
+  const table = [
+    [x, x],
+    [x, x],
+  ];
+  out[i] = table[1][0];
+}
+
+@gpu
+function wide(out: f32[], @index i: u32): void {
+  const numbers = [0.5, 1.5];
+  out[i] = numbers[i % 2] as f32;
+}
+
+// An element differs between two pixels when one of them may; `scale` alone would do.
+@gpu
+function under_an_element(a: Texture2D, by: Sampler, at: Vec2f, scale: f32): f32 {
+  const same = [scale, scale * 2];
+  const first = same[1] > 0 ? a.sample(by, at).x : 0;
+  const mixed = [scale, at.x];
+  if (mixed[0] > 0) {
+    return first + a.sample(by, at).x;
+  }
+  return first;
+}
+
+// One for all turns, which run at once.
+@gpu
+function before_the_loop(out: f32[], x: f32): void {
+  const two = [x, x];
+  for (let i = 0; i < out.length; i++) {
+    two[0] += 1;
+    out[i] = two[0];
+  }
+}

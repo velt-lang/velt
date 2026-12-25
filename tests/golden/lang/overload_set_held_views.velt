@@ -1,0 +1,23 @@
+// An overload set held as `any` is called with a tuple or a record only its implementation's type
+// names: the argument is viewed as one.
+function f(x: number): number;
+function f(x: string): string;
+function f(x: any, t?: [number, string]): any {
+  return t ? t[1] + t[0] : x;
+}
+
+const s: typeof f = f;
+const u: any = s;
+const xs: any = [1, "z"];
+console.log(u(1), u(2, xs));
+
+function g(x: number): number;
+function g(x: string): string;
+function g(x: any, t?: Record<string, number>): any {
+  return t ? t["k"] : x;
+}
+
+const s2: typeof g = g;
+const u2: any = s2;
+const o: any = { k: 7 };
+console.log(u2(1), u2(2, o));

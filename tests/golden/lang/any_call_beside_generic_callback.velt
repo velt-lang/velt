@@ -1,0 +1,167 @@
+// What a function called through `any` throws reaches the `catch` around the call when the
+// program also holds functions whose types only look like a generic callback's (#5615): one that
+// takes a callback, `(fn: () => void) => void`, beside `(data: T) => void`.
+class SetupError extends Error {}
+
+interface Mounted {
+  el: string;
+}
+
+interface Ctx {
+  name: string;
+  onMounted(fn: (ctx: Mounted) => void): void;
+  onCreated(fn: () => void): void;
+}
+
+type Setup = (ctx: Ctx) => () => string;
+
+class Topic<T> {
+  subs: ((data: T) => void)[] = [];
+  subscribe(handler: (data: T) => void): void {
+    this.subs.push(handler);
+  }
+  publish(data: T): void {
+    for (const s of this.subs) {
+      s(data);
+    }
+  }
+}
+
+function outside(name: string): never {
+  throw new SetupError(name + " outside of setup");
+}
+
+let current: Ctx | null = null;
+
+function onMounted(fn: (ctx: Mounted) => void): void {
+  if (current) {
+    current.onMounted(fn);
+  } else {
+    outside("onMounted");
+  }
+}
+
+function onCreated(fn: () => void): void {
+  if (current) {
+    current.onCreated(fn);
+  } else {
+    outside("onCreated");
+  }
+}
+
+// A renderer's component context, and a component that takes its hooks out of it.
+function mount(setup: Setup): string {
+  const mounted: ((c: Mounted) => void)[] = [];
+  const created: (() => void)[] = [];
+  const ctx =
+    {
+      name: "ctx",
+      onMounted: (fn: (ctx: Mounted) => void) => {
+        mounted.push(fn);
+      },
+      onCreated: (fn: () => void) => {
+        created.push(fn);
+      },
+    } as unknown as Ctx;
+  current = ctx;
+  const render = setup(ctx);
+  current = null;
+  for (const f of created) {
+    f();
+  }
+  for (const f of mounted) {
+    f({ el: "div" });
+  }
+  return render();
+}
+
+const Portal: Setup = ({ onMounted, onCreated }) => {
+  onMounted(({ el }) => {
+    console.log("mounted", el);
+  });
+  onCreated(() => {
+    console.log("created");
+  });
+  return () => "portal";
+};
+const Hooks: Setup = (ctx) => {
+  onMounted((c) => {
+    console.log("hook", c.el, ctx.name);
+  });
+  onCreated(() => {
+    console.log("hook created");
+  });
+  return () => "hooks";
+};
+
+// A write by a computed key may store a function in any member.
+function patch(o: any, key: string, value: any): void {
+  o[key] = value;
+}
+
+const style: any = { color: "" };
+patch(style, "color", "red");
+console.log(mount(Portal), style.color, mount(Hooks));
+
+function attempt(f: () => void): void {
+  try {
+    f();
+  } catch (e) {
+    console.log("caught", e instanceof SetupError, (e as Error).message);
+  }
+}
+
+const topic = new Topic<string>();
+topic.subscribe((s) => {
+  if (s === "bad") {
+    outside(s);
+  }
+  console.log("got", s);
+});
+const held: any = { topic, Portal, onMounted, onCreated, outside };
+held.topic.publish("a");
+try {
+  held.topic.publish("bad");
+} catch (e) {
+  console.log("caught", e instanceof SetupError, (e as Error).message);
+}
+attempt(() => held.topic.publish("bad"));
+attempt(() => held.onMounted(() => {}));
+attempt(() => held.onCreated(() => {}));
+attempt(() => held.outside("held"));
+
+// Two members of one function type: one is given a function that throws, the other never is.
+interface Loud {
+  run: (fn: () => void) => void;
+}
+
+interface Quiet {
+  run: (fn: () => void) => void;
+}
+
+const loud: Loud = {
+  run: (fn) => {
+    fn();
+  },
+};
+const quiet: Quiet = {
+  run: (fn) => {
+    fn();
+  },
+};
+patch(loud, "run", (fn: () => void) => {
+  fn();
+  outside("loud");
+});
+attempt(
+  () => loud.run(() => {
+    console.log("in loud");
+  }),
+);
+quiet.run(() => {
+  console.log("in quiet");
+});
+const anyQuiet: any = quiet;
+anyQuiet.run(() => {
+  console.log("quiet through any");
+});

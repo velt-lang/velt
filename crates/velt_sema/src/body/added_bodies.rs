@@ -6,10 +6,11 @@ use crate::hir::DefId;
 
 /// The bodies checked before [`super::lazy_std::reach`], of the definitions from `from` on.
 pub(super) fn check_bodies_from(cx: &mut Ctx, from: u32) {
+    crate::collect::optional_members::build_method_getters(cx);
     super::literal_hosts::find(cx, from);
     let all: Vec<DefId> = (from..cx.info.len() as u32).map(DefId).collect();
     for &d in &all {
-        super::driver::field_defaults(cx, d);
+        super::field_defaults(cx, d);
     }
     // Interface methods' defaults before a module constant's initializer may call one
     // (`const P = wrap(() => el.scrollIntoView())`, `arg?` inherited from `Element`).
@@ -40,6 +41,8 @@ pub(super) fn check_bodies_from(cx: &mut Ctx, from: u32) {
 /// module's definitions, which is fine only because each is memoized (`ensure_body`,
 /// `ensure_global`, `param_defaults`): keep them so.
 pub(crate) fn check_added(cx: &mut Ctx, from: crate::collect::Added) {
+    cx.adding += 1;
     crate::body::expr::virtual_defaults::build_fill_bodies(cx, from.defs);
     check_bodies_from(cx, from.defs);
+    cx.adding -= 1;
 }

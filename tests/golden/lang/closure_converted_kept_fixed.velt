@@ -1,0 +1,108 @@
+// check: no leaks
+// A converted closure kept by a callee whose parameters are always borrowed (an interface's or an
+// overridden method, a function value), by a field initializer or in a literal, converted twice,
+// or one of two (#5596).
+type W = string | number | null;
+
+interface Sink {
+  add(k: () => W): void;
+  addMaybe(k?: () => W): void;
+}
+
+class List implements Sink {
+  all: (() => W)[] = [];
+  add(k: () => W): void {
+    this.all.push(k);
+  }
+  addMaybe(k?: () => W): void {
+    if (k !== undefined) {
+      this.all.push(k);
+    }
+  }
+}
+
+class Doubled extends List {
+  override add(k: () => W): void {
+    this.all.push(k);
+    super.add(k);
+  }
+}
+
+class Pair {
+  constructor(public a: () => W, public b: (() => W) | null) {}
+}
+
+type Box = { get: () => W; also?: () => W };
+
+function names(i: number): string[] {
+  return [`a${i}`, `b${i}`];
+}
+
+function fill(s: Sink, n: string[]): void {
+  s.add((): string | null => n[0]);
+  s.addMaybe((): string | null => n[1]);
+  s.addMaybe();
+}
+
+function pair(n: string[]): Pair {
+  return new Pair((): string | null => n[0], (): string | null => n[1]);
+}
+
+function box(n: string[]): Box {
+  return { get: (): string | null => n[0], also: (): string | null => n[1] };
+}
+
+const wider: (() => W | boolean)[] = [];
+
+function keepWider(k: () => W | boolean): void {
+  wider.push(k);
+}
+
+function widen(k: () => W): void {
+  keepWider(k);
+}
+
+function twice(n: string[]): void {
+  widen((): string | null => n[0]);
+}
+
+const kept: (() => W)[] = [];
+
+function choose(n: string[], first: boolean): void {
+  const add = (k: () => W): void => {
+    kept.push(k);
+  };
+  add(first ? (): string | null => n[0] : (): string => n[1]);
+  add((): string | null => n[1]);
+}
+
+function each(n: string[], use: (k: () => W) => void): void {
+  use((): string | null => n[0]);
+}
+
+function overwrite(depth: number): number {
+  const a = [depth, depth + 1, depth + 2, depth + 3];
+  return depth === 0 ? a[0] : overwrite(depth - 1) + a[3];
+}
+
+function main() {
+  const list = new List();
+  fill(list, names(1));
+  const doubled = new Doubled();
+  fill(doubled, names(2));
+  const p = pair(names(3));
+  const b = box(names(4));
+  twice(names(5));
+  choose(names(6), true);
+  choose(names(7), false);
+  each(names(8), (k) => kept.push(k));
+  overwrite(50);
+  console.log(list.all.map((k) => k()));
+  console.log(doubled.all.map((k) => k()));
+  console.log(p.a(), p.b?.());
+  console.log(b.get(), b.also?.());
+  console.log(wider[0]());
+  console.log(kept.map((k) => k()));
+}
+
+main();

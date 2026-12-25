@@ -168,7 +168,8 @@ function* range(n: i64): Generator<i64> {
 ```
 
 - `function*` (and `*name()`, `static *name()`, `*[Symbol.iterator]()` methods) is a generator.
-  Its declared result is required and is `Generator<T, E>`, `Iterator<T, E>` or
+  Its declared result, or without one the `Generator<T>` its `yield`s give (velt_sema
+  `body/yield_infer.rs`), is `Generator<T, E>`, `Iterator<T, E>` or
   `Iterable<T, E>` (or `IterableIterator<T, E>` / `IteratorObject<T, E>`, `known.rs`
   `SYNC_RESULTS`). A written `E` is a `throws` clause; otherwise `E` is inferred from the body
   like any `throws` (`collect/generator_sig.rs`, `body/generators.rs`). The call only creates
@@ -200,12 +201,17 @@ function* range(n: i64): Generator<i64> {
   the inner iterator; over a generator (a call or a `Generator` value) the loop closes it in a
   `finally` that returns when a `return` in the inner generator's `finally` ended that close,
   so `return(v)` through `any` gives `undefined` there, as JavaScript does (sync and async).
-  Only `return(v)` through `any` can see it, so a program that calls no `return` through `any`
-  keeps the plain loop (sema `delegate_close.rs`).
+  That close also reaches a generator that others hold (`yield* held`), through every generator
+  in between; one that is only dropped leaves `held` as it is, so it goes on where it was. A
+  program that calls no `return` through `any` and has no `yield*` of a generator value keeps
+  the plain loop (sema `delegate_close.rs`).
 - **Widening.** A generator that throws `E` is accepted where a generator that throws a wider
   `F` is expected, as TypeScript allows: the compiler passes its values through a generator of
   the wider type (`generatorWiden` in `std/prelude/iter.velt`), as it widens a promise. An
   error a caller injects with `throw()` leaves the wrapper as it came.
+  A generator that throws only what a call through `any` does, or a promise held in a value it
+  yields, is accepted as an iterable that names no error too: in an iterator (`EndingGenerator`)
+  that reports such an error as uncaught (with a warning where one can come).
 
 **Compilation** (`crates/velt_vir/src/lower/async_fn/generator.rs`, `gen_object.rs`,
 `gen_send.rs`):
@@ -292,8 +298,10 @@ async function main() {
   `[Symbol.asyncIterator]()` it is section 2's protocol loop with `await <it>.next()` and, on
   early exit, `await <it>.return()`. Over a direct async generator call it is the embedded loop
   below. Over a sync source (an array, an iterable, a generator) it is `for...of` with each
-  value awaited when the element type is a promise; an array of promises is consumed (its
-  promises move out). A sync `for...of` over an async iterable says to use `for await`.
+  value awaited, a promise or not; an array of promises is consumed (its promises move out).
+  JavaScript waits for an async iterator over the sync one, so other code gets two turns before
+  each round and at the end (the second after a promise settled), and where the loop is left early
+  one, or two for a generator (`FnCx::turns`). A turn costs a test where nothing else is queued. A sync `for...of` over an async iterable says to use `for await`.
 - `yield* src` in an async generator is `for await (const v of src) yield v;`: async
   iterables, and sync ones as in JavaScript.
 - `yield p` with `p: Promise<T, E2>` is `yield (await p)`, as in JavaScript (`expr/tasks.rs`
@@ -368,9 +376,9 @@ caller (section 4): no allocation per item, the same runtime calls as the pull l
 | `FileReader` (`std/fs/file_reader.velt`) | `async *lines(): AsyncGenerator<string, IoError>` | remaining lines | `IoError` |
 | `velt/process` (`std/process/stdin.velt`) | `export async function* lines()` | remaining lines of stdin | `IoError` |
 | `WebSocket` (`std/net/websocket/socket.velt`) | `implements AsyncIterable<WsMessage, IoError>` | messages until the peer closed | `IoError` |
-| `RedisSubscriber` (`packages/redis/src/subscriber.velt`) | `implements AsyncIterable<RedisMessage, RedisError>` | messages until `close()` | `RedisError` |
+| `RedisSubscriber` (velt-lang/db, `packages/redis/src/subscriber.velt`) | `implements AsyncIterable<RedisMessage, RedisError>` | messages until `close()` | `RedisError` |
 | `Ticker` (`std/time/ticker.velt`) | `implements AsyncIterable<i64>` | tick numbers 1, 2, … until stopped | `never` |
-| `CopyReader` (`packages/postgres/src/copy_reader.velt`) | `implements AsyncIterable<string, PgError>` | `read()` chunks to the end | `PgError` |
+| `CopyReader` (velt-lang/db, `packages/postgres/src/copy_reader.velt`) | `implements AsyncIterable<string, PgError>` | `read()` chunks to the end | `PgError` |
 
 `FileReader` and stdin have a `lines()` method rather than being iterable themselves: a reader
 also reads bytes and chunks, so the line view is named, like Node's `filehandle.readLines()`.
@@ -411,8 +419,9 @@ write `E`. The prelude defines:
 
 `Map`'s `keys()`, `values()` and `entries()` return `MapIterator<K>`, `MapIterator<V>` and
 `MapIterator<[K, V]>`, and `Set`'s `SetIterator<T>` (and `SetIterator<[T, T]>`): prelude classes
-holding a `MapWalk<T>` (std/lang/map/walk.velt) and a cursor, so they have only their own type
-argument and work through `any` too. Like JavaScript's they have no `return()`.
+holding a `MapWalk<T>` (std/lang/map/walk.velt) and a cursor of a type the loops over maps don't
+share (`IteratorCursor`, std/lang/map/cursor.velt: an iterator held as an `any` would put every
+loop's on the heap), so they have only their own type argument and work through `any` too. Like JavaScript's they have no `return()`.
 
 ES2025's iterator helpers on them (`map`, `filter`, `flatMap`, `take`, `drop`, `reduce`, `some`,
 `every`, `find`, `forEach`; `toArray` is a method) are functions of
@@ -595,7 +604,7 @@ The generator's state is embedded in the filling loop, so the only allocation is
 | `[Symbol.iterator](): Counter[]` | `` `[Symbol.iterator]()` must return an `Iterator<T>`, found `Counter[]` `` |
 | a loop over `Iterable<T, Read>` in a function `throws Other` | `` `f` throws `Read`, which its `throws` clause does not allow `` |
 | `next()` throwing in `implements Iterator<i64>` | `` `C.next` throws `Read`, but `Iterator.next` does not allow it `` |
-| `function* g() { ... }` | `a generator must declare its return type` |
+| `function* g() { yield* g(); }` | `` function `g` needs a return type annotation ``: its result would be inferred from itself |
 | `return 2;` in a generator | `a generator cannot return a value` |
 | `const x = yield 1;` without `N` | `` the value of `yield` cannot be used ``, suggesting `Generator<T, void, N>` |
 | `g.next(5)` without `N` | `` `next()` takes no argument `` |
@@ -626,8 +635,8 @@ and what to write.
   itself. `finally` blocks of an async generator may `await` when it is closed with `return()`;
   an async generator dropped without `return()` cancels such cleanup instead of running it
   (JavaScript never runs it at all).
-- `for await` over a sync source awaits only promise elements; it adds no suspension per
-  element, so a loop over plain values does not yield to other work as JavaScript's would.
+- `for await` over an `Iterable<T>` that is left early gives other code one turn, also where the
+  iterable is a generator (JavaScript: two): which it is isn't known there.
 - Leaving a loop over a std source does not close the source (Node's stream iterators destroy
   the stream).
 - Destructuring an iterable that has fewer values than the pattern panics like a short array

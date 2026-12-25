@@ -1,0 +1,11 @@
+// A union of tuple types with an array rest of different element types through a generic alias
+// (#4885): a destructuring of it and an array literal converting to it are not supported yet,
+// as for a written one (array_rest_union.velt).
+type Either<A, B> = A | B;
+type Aliased = Either<readonly ["add", ...number[]], readonly ["say", ...string[]]>;
+function runAliased(c: Aliased): number {
+  const [h, ...rest] = c;
+  return h.length + rest.length;
+}
+const ok: readonly ["say", ...string[]] = ["say", "x"];
+console.log(runAliased(ok), runAliased(["add", 1]));

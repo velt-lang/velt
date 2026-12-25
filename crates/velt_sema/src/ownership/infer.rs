@@ -27,6 +27,7 @@ use crate::hir::{
 use crate::visit::{self, VisitMut};
 
 pub(crate) fn infer_modes(cx: &mut Ctx) {
+    crate::std_known::modes(cx);
     // The unit's functions (`crate::units`): a finished unit's modes are settled.
     let fns: Vec<DefId> = (cx.unit_fns().into_iter())
         .filter(|d| cx.defs[d.0 as usize].is_some())
@@ -82,6 +83,7 @@ fn fixpoint(
     // Errors found while patching, reported in definition order (not visiting order).
     let mut errors = vec![];
     let mut changed = vec![];
+    let disposes = super::exclusive::Disposes::default();
     // Bodies are revisited only after a real mode change, and modes only grow, so this ends
     // after a few visits per body; the cap only stops a runaway loop (an ICE).
     let (mut visits, cap) = (0, 64 * fns.len() + 10_000);
@@ -107,9 +109,13 @@ fn fixpoint(
         let mut flipped = false;
         let body_changed = with_body(cx, d, |cx, f| {
             let borrowed = super::fn_values::borrowed_fn_locals(cx, d, f);
-            let patched =
-                super::patch::patch_calls(cx, &mut f.body.block, &borrowed, &mut reported);
-            let inferred = infer_body(cx, d, f, &mut flipped) | patched;
+            let patched = super::patch::patch_calls(
+                cx,
+                (&mut f.body.block, f.is_async),
+                &borrowed,
+                &mut reported,
+            );
+            let inferred = infer_body(cx, d, f, &disposes, &mut flipped) | patched;
             forced = super::kept_fns::force_roots(cx, d, f);
             inferred
         });
@@ -249,7 +255,13 @@ fn through_class(cx: &Ctx, e: &Expr) -> bool {
 
 /// Infers `d`'s modes from its body `f`. `flipped`: whether a borrowed binding became a move,
 /// which only the next visit's `moved_roots` sees.
-fn infer_body(cx: &mut Ctx, d: DefId, f: &mut FnDef, flipped: &mut bool) -> bool {
+fn infer_body(
+    cx: &mut Ctx,
+    d: DefId,
+    f: &mut FnDef,
+    disposes: &super::exclusive::Disposes,
+    flipped: &mut bool,
+) -> bool {
     let soft: FxHashSet<Span> = cx.fn_info(d).soft_moves.iter().copied().collect();
     let (mut moved, assigned) = moved_roots(cx, &f.body.block, &soft);
     // Parameters that must own their closure (`super::kept_fns`).
@@ -259,8 +271,10 @@ fn infer_body(cx: &mut Ctx, d: DefId, f: &mut FnDef, flipped: &mut bool) -> bool
             .map(|p| p.local)
             .filter(|l| cx.kept_fns.forced.contains(&(d, *l))),
     );
+    // A param only moved into a cursor `let` stays borrowed (`exclusive::cursor_params`).
+    let cursor_roots = super::exclusive::cursor_param_moves(cx, disposes, f);
     let mut changed = false;
-    let fixed = cx.fn_info(d).fixed_modes;
+    let fixed = cx.has_fixed_modes(d);
     let has_this = cx.fn_info(d).this.is_some();
     // `new` keeps the object it constructs: a constructor only borrows `this`, and what it
     // keeps of it (a closure capturing `this`, `list.push(this)`) becomes a share (#328).
@@ -268,7 +282,12 @@ fn infer_body(cx: &mut Ctx, d: DefId, f: &mut FnDef, flipped: &mut bool) -> bool
     let first = f.captures.len();
     for (i, p) in f.params.iter().enumerate().skip(first) {
         let borrowed = matches!(p.mode, PassMode::Borrow | PassMode::BorrowMut);
-        if fixed || !borrowed || !moved.contains(&p.local) || (ctor && has_this && i == 0) {
+        if fixed
+            || !borrowed
+            || !moved.contains(&p.local)
+            || cursor_roots.contains(&p.local)
+            || (ctor && has_this && i == 0)
+        {
             continue;
         }
         // The HIR params keep their checked modes until `sync_params`: only a change of the
@@ -377,8 +396,41 @@ impl VisitMut for Flip<'_> {
 
 /// Consume place `e` (through `Upcast` / `WrapSome`); returns whether a mode changed.
 pub(crate) fn force_move(cx: &mut Ctx, e: &mut Expr, errors: &mut Vec<Diagnostic>) -> bool {
-    if let (E::Block(_), Some(def)) = (&e.kind, super::fn_values::literal_arg(e)) {
-        return super::fn_values::escape_closure(cx, def);
+    // The closures a converted or chosen function value is made of are kept with it.
+    let mut escaped = false;
+    if let E::Block(_) | E::If { .. } | E::Match { .. } = &e.kind {
+        let made = super::fn_values::made_of(e);
+        for &def in &made {
+            escaped |= super::fn_values::escape_closure(cx, def);
+        }
+        if matches!(e.kind, E::Block(_)) && !made.is_empty() {
+            return escaped;
+        }
+    }
+    // So is the function a choice gives, `f!` and `typeof f === "function" ? f : o.get` too, and
+    // the one a union is made of: a parameter it comes from must own its closure.
+    if super::fn_values::holds_fn(cx, e.ty) {
+        match &mut e.kind {
+            E::If { then, els, .. } => {
+                escaped |= force_move(cx, then, errors);
+                return escaped | force_move(cx, els, errors);
+            }
+            E::Match { arms, .. } => {
+                for a in arms {
+                    escaped |= force_move(cx, &mut a.body, errors);
+                }
+                return escaped;
+            }
+            E::Variant { args, .. } => {
+                for a in args {
+                    if super::fn_values::holds_fn(cx, a.ty) {
+                        escaped |= force_move(cx, a, errors);
+                    }
+                }
+                return escaped;
+            }
+            _ => {}
+        }
     }
     match &mut e.kind {
         E::Upcast(inner) | E::Downcast(inner) | E::WrapSome(inner) => force_move(cx, inner, errors),
@@ -430,7 +482,7 @@ pub(crate) fn force_move(cx: &mut Ctx, e: &mut Expr, errors: &mut Vec<Diagnostic
             // (`m.set("x", N.a)`, `new Box(K!.a)`): a copy where TypeScript shares it.
             per_use_part(cx, e, errors);
             if !is_place(e) {
-                return false;
+                return escaped;
             }
             let m = if cx.is_copy(e.ty) {
                 UseMode::Copy
@@ -541,7 +593,7 @@ fn current_mode(e: &Expr) -> Option<UseMode> {
         | E::Index { mode: m, .. }
         | E::UnwrapSome(_, m)
         | E::UnwrapVariant { mode: m, .. } => Some(m),
-        E::Downcast(ref x) => current_mode(x),
+        E::Downcast(ref x) | E::Upcast(ref x) => current_mode(x),
         _ => None,
     }
 }

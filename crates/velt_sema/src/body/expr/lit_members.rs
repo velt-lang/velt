@@ -13,7 +13,7 @@
 use velt_common::Span;
 use velt_syntax::ast;
 
-use crate::body::FnCx;
+use crate::body::{FnCx, Want};
 use crate::hir::{self, FloatTy, LitValue, PatKind as P, TyId, TyKind};
 
 /// The value of a number literal: an integer, or a float that is not one.
@@ -42,6 +42,74 @@ fn same_num(a: Num, b: Num) -> bool {
 }
 
 impl FnCx<'_, '_> {
+    /// The left operand `left` of `a && b` (`a || b`) as its value, when it is a `boolean`: it is
+    /// `false` there (`true`). As that literal where the type expected has it and no `boolean`:
+    /// `on && "y"` as a `string | false` (#5619). `left` itself otherwise.
+    pub(super) fn boolean_operand(
+        &mut self,
+        left: hir::Expr,
+        truthy: bool,
+        exp: Option<TyId>,
+    ) -> hir::Expr {
+        let b = self.cx.ty.bool_;
+        let Some(exp) = exp.filter(|_| left.ty == b) else {
+            return left;
+        };
+        let core = self.cx.ty.core(exp).unwrap_or(exp);
+        let members = self.cx.union_members(core).unwrap_or_else(|| vec![core]);
+        let lit = self.cx.lit_type(hir::LitValue::Bool(truthy));
+        if members.contains(&b) || !members.contains(&lit) {
+            return left;
+        }
+        // As the literal written there converts.
+        let value = ast::ExprKind::Lit(ast::Lit::Bool(truthy));
+        let value = super::setters::synth(value, left.span);
+        self.expr_coerce(&value, exp, Want::Move)
+    }
+
+    /// The value `left` of `c && x` on the left of `||`, where it is truthy: an `x`, so the type
+    /// of `c` is none of its members (`(c && x) || undefined` is an `X | undefined`, #6029).
+    pub(super) fn truthy_and(&mut self, lhs: &ast::Expr, left: hir::Expr) -> hir::Expr {
+        let ast::ExprKind::Binary {
+            op: ast::BinaryOp::And,
+            lhs: c,
+            rhs: x,
+        } = &super::object_builtins::strip_parens(lhs).kind
+        else {
+            return left;
+        };
+        let Some(members) = self.cx.union_members(left.ty) else {
+            return left;
+        };
+        let Some(x) = self.type_within(lhs, x) else {
+            return left;
+        };
+        let x = self.cx.ty.core(x).unwrap_or(x);
+        let held = self.cx.union_members(x).unwrap_or_else(|| vec![x]);
+        let mut falsy = vec![];
+        super::nothing_slot::falsy_values(c, &mut falsy);
+        let mut rest = members.clone();
+        for c in falsy {
+            let Some(t) = self.type_within(lhs, c) else {
+                return left;
+            };
+            let t = self.cx.widened(self.cx.ty.core(t).unwrap_or(t));
+            if !held.contains(&t) {
+                rest.retain(|m| *m != t);
+            }
+        }
+        if rest.is_empty() || rest.len() == members.len() {
+            return left;
+        }
+        let to = match rest[..] {
+            [m] => m,
+            _ => self.cx.union_of(&rest, false, left.span),
+        };
+        let span = left.span;
+        self.narrowing_assertion(left, to, span)
+            .unwrap_or_else(|h| h)
+    }
+
     /// The member of union `u` a literal pattern / operand belongs to, or the note of the
     /// mismatch (naming `u`).
     pub(crate) fn lit_member(
@@ -172,10 +240,37 @@ impl FnCx<'_, '_> {
         lit_span: Span,
         span: Span,
     ) -> Option<(hir::Pat, Vec<u32>)> {
-        let found = self.number_lit_members(u, lit)?;
+        let enums = self.enum_lit_members(u, lit);
+        let found = match self.number_lit_members(u, lit) {
+            Some(found) => found,
+            None if enums.is_empty() => return None,
+            // `"a"` of `Kind | "a"`, `1` of `Level | 1`: a literal-type member too, or the plain
+            // `string` (`number`) beside the enum in a set of thrown types.
+            None => match self.lit_member_quiet(u, lit.clone()) {
+                Some((v, m)) if self.cx.lit_value(m).is_some() => vec![(v, m, None)],
+                Some((v, m)) => {
+                    let l = self.pat_lit(lit, m, lit_span);
+                    l.map(|l| (v, m, Some(l))).into_iter().collect()
+                }
+                None => vec![],
+            },
+        };
         let (def, _) = self.cx.union_def(u)?;
         let mut pats = vec![];
         let mut variants = vec![];
+        for (variant, m, k) in enums {
+            let TyKind::Adt(def_, _) = *self.cx.ty.kind(m) else {
+                continue;
+            };
+            let member = P::Variant {
+                def: def_,
+                variant: k,
+                args: vec![],
+            };
+            let args = vec![self.pat(member, m, lit_span)];
+            pats.push(self.pat(P::Variant { def, variant, args }, u, span));
+            variants.push(variant);
+        }
         for (variant, m, l) in found {
             let lp = match l {
                 Some(l) => self.pat(P::Lit(l), m, lit_span),
@@ -192,6 +287,46 @@ impl FnCx<'_, '_> {
             _ => self.pat(P::Or(pats), u, span),
         };
         Some((p, variants))
+    }
+
+    /// The enum members of union `u` with a member of the value of `lit`, each with that member. A
+    /// string literal only where one is a member of `u` too: against an enum alone it is an error,
+    /// as in TypeScript.
+    pub(crate) fn enum_lit_members(
+        &mut self,
+        u: TyId,
+        lit: &ast::SignedLit,
+    ) -> Vec<(u32, TyId, u32)> {
+        let members = self.cx.union_members(u).unwrap_or_default();
+        if !members.iter().any(|m| self.cx.enum_base(*m).is_some()) {
+            return vec![];
+        }
+        let mut out = vec![];
+        let number = self.lit_number(lit);
+        let string = match &lit.lit {
+            ast::Lit::Str(s) if self.lit_member_quiet(u, lit.clone()).is_some() => Some(s),
+            _ => None,
+        };
+        for (v, m) in members.into_iter().enumerate() {
+            let TyKind::Adt(d, _) = self.cx.ty.kind(m) else {
+                continue;
+            };
+            let Some(e) = self.cx.enum_info(*d) else {
+                continue;
+            };
+            let held = e
+                .variants
+                .iter()
+                .position(|x| match (&x.str_value, number) {
+                    (Some(s), _) => Some(s) == string,
+                    (None, Some(n)) => same_num(Num::Int(x.discriminant.into()), n),
+                    (None, None) => false,
+                });
+            if let Some(k) = held.filter(|_| self.cx.enum_base(m).is_some()) {
+                out.push((v as u32, m, k as u32));
+            }
+        }
+        out
     }
 
     /// The exact value of a number literal (a suffix gives its type: `0.1f32` is the `f32`

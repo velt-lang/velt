@@ -21,7 +21,7 @@ import { pumpAll } from "./outbound";
 /// error. Unknown identifiers are ignored.
 export function applyPeerSettings(c: H2Connection, at: i64, length: i64): bool {
   const b = c.rbuf;
-  let windowChanged = false;
+  let window = c.peerInitialWindow;
   for (let i = at; i < at + length; i += 6) {
     const id = ((b[i] as i64) << 8) | (b[i + 1] as i64);
     const v = readU32(b, i + 2);
@@ -37,16 +37,7 @@ export function applyPeerSettings(c: H2Connection, at: i64, length: i64): bool {
         c.fail(FLOW_CONTROL_ERROR, "SETTINGS_INITIAL_WINDOW_SIZE above 2^31-1");
         return false;
       }
-      const delta = v - c.peerInitialWindow;
-      c.peerInitialWindow = v;
-      for (const s of c.streams.values()) {
-        s.sendWindow += delta;
-        if (s.sendWindow > MAX_WINDOW) {
-          c.fail(FLOW_CONTROL_ERROR, "a stream window above 2^31-1");
-          return false;
-        }
-      }
-      windowChanged = delta > 0;
+      window = v;
     } else if (id == SETTINGS_MAX_FRAME_SIZE) {
       if (v < MIN_MAX_FRAME_SIZE || v > MAX_MAX_FRAME_SIZE) {
         c.fail(PROTOCOL_ERROR, "SETTINGS_MAX_FRAME_SIZE out of range");
@@ -55,8 +46,20 @@ export function applyPeerSettings(c: H2Connection, at: i64, length: i64): bool {
       c.peerMaxFrame = v;
     }
   }
+  // Once a frame: it may set the window thousands of times, and each would visit every stream.
+  const delta = window - c.peerInitialWindow;
+  if (delta != 0) {
+    c.peerInitialWindow = window;
+    for (const s of c.streams.values()) {
+      s.sendWindow += delta;
+      if (s.sendWindow > MAX_WINDOW) {
+        c.fail(FLOW_CONTROL_ERROR, "a stream window above 2^31-1");
+        return false;
+      }
+    }
+  }
   c.out.settingsAck();
-  if (windowChanged) {
+  if (delta > 0) {
     pumpAll(c);
   }
   return true;

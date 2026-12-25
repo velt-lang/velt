@@ -1,0 +1,71 @@
+// check: no leaks
+// A generic method called through an interface: a type parameter nothing infers is its default,
+// and an inherited method's constraints, defaults and left-out rest arguments are in terms of the
+// interface that inherits it.
+interface Base<T> {
+  all: T[];
+  pick<K extends T>(k: K, ...rest: K[]): number;
+  opt<A = T>(...rest: A[]): A[];
+  first<A = number>(a?: A, ...rest: A[]): string;
+  two<A, C = A[]>(a: A, ...rest: C[]): C[];
+}
+interface Named<X, Y> extends Base<Y> {
+  x: X;
+}
+
+const named: Named<string, number> = {
+  x: "x",
+  all: [],
+  pick<K extends number>(k: K, ...rest: K[]): number {
+    return k + rest.length;
+  },
+  opt<A = number>(...rest: A[]): A[] {
+    return rest;
+  },
+  first<A = number>(a?: A, ...rest: A[]): string {
+    return `${typeof a} ${rest.length}`;
+  },
+  two<A, C = A[]>(a: A, ...rest: C[]): C[] {
+    return rest;
+  },
+};
+
+// Nothing to infer from.
+const none: number[] = named.opt();
+none.push(1, 2);
+console.log(none, named.first(), named.opt().length);
+const lists: string[][] = named.two("a");
+lists.push(["b"]);
+console.log(lists);
+
+// Inferred, or written.
+console.log(named.opt("s", "t"), named.first("a"), named.first("a", "b"), named.first<string>());
+console.log(named.two<string>("a", ["b"]), named.opt<boolean>(), named.opt<boolean>(true));
+console.log(named.pick(4), named.pick(4, 5, 6));
+
+// Through the interface it is declared in.
+const base: Base<number> = named;
+const more = base.opt();
+more.push(7);
+console.log(more, base.first(), base.pick(1), base.all.length);
+
+// A class.
+class Box implements Base<string> {
+  all: string[] = ["z"];
+  pick<K extends string>(k: K, ...rest: K[]): number {
+    return k.length + rest.length;
+  }
+  opt<A = string>(...rest: A[]): A[] {
+    return rest;
+  }
+  first<A = number>(a?: A, ...rest: A[]): string {
+    return `box ${typeof a}`;
+  }
+  two<A, C = A[]>(a: A, ...rest: C[]): C[] {
+    return rest;
+  }
+}
+const boxed: Base<string> = new Box();
+const words = boxed.opt();
+words.push("one more word than fits in line");
+console.log(words, boxed.first(), boxed.pick("abc"), boxed.two(1).length);

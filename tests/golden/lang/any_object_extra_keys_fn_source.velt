@@ -1,0 +1,49 @@
+// An object with a function whose errors only its call's types tell is held as `any` in a program
+// whose conversions keep extra keys (#5360).
+interface Slots {
+  d?: number;
+}
+
+function component<S>(setup: (c: { slots: S }) => any): any {
+  return { setup };
+}
+
+const plain = component<Slots>((c) => c.slots.d);
+const named = component<Slots>((c) => (c.slots as any).d);
+console.log(plain.setup({ slots: { d: 3 } }), named.setup({ slots: { d: 4 } }));
+
+const read = (s: Slots): any => (s as any).head;
+const source: any = { d: 1, head: 2 };
+console.log(read(source));
+
+// Converted itself, with a key its type lacks.
+interface Made {
+  name?: string;
+}
+
+const made: any = component<Slots>(() => 5);
+const typed: Made = made;
+console.log((typed as any).setup({ slots: {} }), Object.keys(typed as any));
+
+// Such a function deeper in the object, and one that throws.
+function deep<S>(f: (c: { s: S }) => any): any {
+  return { a: { list: [{ f }] } };
+}
+
+console.log(deep<number>((c) => c.s).a.list[0].f({ s: 6 }));
+
+function checked<T>(f: (t: T) => T): any {
+  return { f };
+}
+
+const limited = checked<number>((t) => {
+  if (t > 5) {
+    throw new RangeError("too much");
+  }
+  return t;
+});
+try {
+  console.log(limited.f(1), limited.f(9));
+} catch (e: any) {
+  console.log(e.message);
+}

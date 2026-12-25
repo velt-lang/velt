@@ -35,8 +35,9 @@ use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
 use super::setters::synth;
+use crate::body::recheck::Mark;
 use crate::body::{FnCx, LocalKind, Want};
-use crate::ctx::Item;
+use crate::ctx::{Ctx, Item};
 use crate::hir::{self, DefId, ExprKind as H, Intrinsic, TyId, TyKind};
 use crate::hook_calls::{self as hooks, ty, HookTy};
 
@@ -132,6 +133,9 @@ impl FnCx<'_, '_> {
         if name == "hasOwn" {
             if let Some(h) = self.any_has_own(args, span) {
                 return Some(h);
+            }
+            if self.any_key_of_record(args) {
+                return Some(self.has_own(args, "Object.hasOwn", span));
             }
         }
         if name == "getPrototypeOf" && self.first_arg_dynamic(args) {
@@ -404,6 +408,7 @@ impl FnCx<'_, '_> {
         }
         crate::body::pure_init::check_identity(self.cx, [&l, &r]);
         let (l, r) = (self.unbrand(l), self.unbrand(r));
+        let (l, r) = self.enum_operands(l, r, true);
         let (l, r) = self.nullable_operands(l, r);
         let (l, r) = self.union_operands(l, r);
         let (l, r) = self.identity_operands(l, r);
@@ -460,7 +465,7 @@ impl FnCx<'_, '_> {
         if self.cx.ty.is_bottom(h.ty) {
             return self.bottom_operand(vec![], h, span);
         }
-        // No object of the type is read through a view (`crate::view_refusal`).
+        // Which objects of the type may be views depends on it (`crate::view_refusal`).
         if !self.cx.scopes[self.module].is_std {
             self.cx.object_impls.views.frozen.push(h.ty);
         }
@@ -487,6 +492,7 @@ impl FnCx<'_, '_> {
             // A freezable type's value (`crate::freezable`): its mark set.
             if self.cx.frozen_checked(h.ty) {
                 let t = h.ty;
+                self.cx.frozen_through_proxy(span);
                 return self.intrinsic(Intrinsic::Freeze, vec![h], t, span);
             }
             return h;
@@ -622,15 +628,22 @@ impl FnCx<'_, '_> {
 
     /// The type `check` gives, without keeping anything of the check (`None`: it has errors).
     pub(crate) fn trial_with(&mut self, check: impl FnOnce(&mut Self) -> TyId) -> Option<TyId> {
-        let mark = crate::body::recheck::Mark::here(self.cx);
+        self.trial_undone_by(Mark::rollback, check)
+    }
+
+    /// [`Self::trial_with`], its check undone by `undo`.
+    pub(crate) fn trial_undone_by(
+        &mut self,
+        undo: fn(&Mark, &mut Ctx),
+        check: impl FnOnce(&mut Self) -> TyId,
+    ) -> Option<TyId> {
+        let mark = Mark::here(self.cx);
         let frames = self.trial_frames();
-        let diags = self.cx.diags.len();
         let temps = self.call_temps.len();
         let ty = check(self);
         // Only its own: an error of a body it checked on demand is that body's (#4945).
         let failed = mark.own_failed(self.cx);
-        mark.rollback(self.cx);
-        self.cx.diags.truncate(diags);
+        undo(&mark, self.cx);
         self.call_temps.truncate(temps);
         self.restore_trial_frames(frames);
         (!failed).then_some(ty)
@@ -704,7 +717,7 @@ impl FnCx<'_, '_> {
             return self.error_expr(span);
         };
         // `in`, printing and `structuredClone` test the mark only when the scan of the modules
-        // (`calls_object_create_null`) found this call.
+        // (`source_scans`) found this call.
         // A form the scan doesn't see would make a record those don't tell apart.
         if !self.cx.objects.null_proto_records && !self.cx.scopes[self.module].is_std {
             self.cx.err(

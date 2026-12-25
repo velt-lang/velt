@@ -1,0 +1,79 @@
+// check: no leaks
+// A part of a value several tasks read, given to a call beside the value itself, where the code
+// may keep such a part under another name: the call gets the part, not a copy of it, so it is
+// `===` to the one it finds (#5472). By a function, a constructor, from a callback, for an array
+// in an object, and in a function the value is only passed on by.
+class Item {
+  id: i64;
+  tags: string[];
+  constructor(id: i64) {
+    this.id = id;
+    this.tags = [`n${id}`, "all"];
+  }
+}
+
+class Store {
+  items: Item[] = [];
+}
+
+function given(item: Item): Item {
+  return item;
+}
+
+function find(s: Store, item: Item): i64 {
+  for (const i of s.items) {
+    if (i === item) {
+      return given(s.items[0]).id + i.id;
+    }
+  }
+  return -1;
+}
+
+function findTags(s: Store, tags: string[]): i64 {
+  for (const i of s.items) {
+    if (i.tags === tags) {
+      return given(s.items[0]).id + i.id;
+    }
+  }
+  return -1;
+}
+
+class Finder {
+  at: i64 = -1;
+  constructor(s: Store, item: Item) {
+    for (const i of s.items) {
+      if (i === item) {
+        this.at = given(s.items[0]).id + i.id;
+      }
+    }
+  }
+}
+
+function through(s: Store): i64 {
+  return find(s, s.items[4]);
+}
+
+async function work(s: shared<Store>): Promise<string> {
+  let each: i64 = 0;
+  s.items.forEach((i) => {
+    each += find(s, i);
+  });
+  return `${find(s, s.items[2])} ${new Finder(s, s.items[3]).at} ${findTags(s, s.items[1].tags)} ${through(s)} ${each}`;
+}
+
+async function main() {
+  const st = new Store();
+  for (let i: i64 = 0; i < 6; i++) {
+    st.items.push(new Item(i));
+  }
+  const alias = st.items;
+  const s = shared(st);
+  const tasks: Promise<string>[] = [];
+  for (let k = 0; k < 4; k++) {
+    tasks.push(spawn(work(s)));
+  }
+  const rs = await Promise.all(tasks);
+  console.log(alias.length, rs.join(", "));
+}
+
+main();

@@ -76,7 +76,7 @@ pub(super) fn override_ret(
         });
         return true;
     }
-    cx.same_ty(have, want)
+    cx.same_result(have, want)
 }
 
 /// The result of method `def` implementing an interface method whose result is `want` (in
@@ -92,13 +92,11 @@ pub(super) fn impl_ret(
     if !is_pending(cx, def) {
         let have = cx.fn_info(def).ret;
         let have = cx.subst(have, owner_args);
-        return cx.same_ty(have, want);
+        // A promise of a narrower value converts in the table entry (`Conv::Promise`).
+        let have = super::covariant::promise_as(cx, have, want).unwrap_or(have);
+        return cx.same_result(have, want);
     }
-    let identity = owner_args
-        .iter()
-        .enumerate()
-        .all(|(i, t)| *t == cx.ty.param(i as u32));
-    if identity && cx.fn_info(def).ret_source == RetSource::Body {
+    if own_context(cx, owner_args) && cx.fn_info(def).ret_source == RetSource::Body {
         let f = cx.fn_info_mut(def);
         f.ret = want;
         f.ret_source = RetSource::Known;
@@ -112,4 +110,28 @@ pub(super) fn impl_ret(
         message,
     });
     true
+}
+
+/// Do `owner_args` map a method's own context to itself (a method of the implementing type)?
+fn own_context(cx: &mut Ctx, owner_args: &[TyId]) -> bool {
+    owner_args
+        .iter()
+        .enumerate()
+        .all(|(i, t)| *t == cx.ty.param(i as u32))
+}
+
+/// Generator method `def` without a written result, implementing an interface method whose result
+/// is `want` (`Iterator<T>`): a `Generator<T>`, or an `AsyncGenerator<T>`, of the same `T`.
+pub(super) fn generator_ret(cx: &mut Ctx, (def, owner_args): (DefId, &[TyId]), want: TyId) {
+    if cx.fn_info(def).ret_source != RetSource::Body || !own_context(cx, owner_args) {
+        return;
+    }
+    let is_async = cx.fn_info(def).is_async_gen;
+    let Some((_, args, _)) = cx.generator_result_kind(want).filter(|k| k.2 == is_async) else {
+        return;
+    };
+    let ret = cx.inferred_generator(args[0], is_async);
+    let f = cx.fn_info_mut(def);
+    f.ret = ret;
+    f.ret_source = RetSource::Known;
 }

@@ -1,0 +1,112 @@
+// check: no leaks
+// A release that finds a collection due never starts it: the object being dropped still lists
+// the fields it freed, and so does the live owner of a map, record, tuple or object being
+// replaced. The next `new` starts it. Each `d` is first shared when it is stored, after the last
+// collection, so the release of it inside the drop is the one that joins a set.
+class Leaf {
+  back: P | null = null;
+  s = "x";
+}
+
+class Inner {
+  first: Leaf | null = null;
+  second: Leaf | null = null;
+}
+
+class P {
+  a: Leaf | null = null;
+  b: Leaf | null = null;
+  inner: Inner = new Inner();
+  pair: [Leaf | null, Leaf | null] = [null, null];
+  map: Map<number, Leaf> = new Map();
+  rec: Record<string, Leaf> = {};
+}
+
+const keep: Leaf[] = [];
+const held: P[][] = [];
+
+// `p` left shared by a release: it is in a set.
+function join(q: P[], p: P): void {
+  q.push(p);
+  q.push(p);
+  q.pop();
+}
+
+function kept(): Leaf {
+  const d = new Leaf();
+  keep.push(d);
+  return d;
+}
+
+function fields(): void {
+  const q: P[] = [];
+  join(q, new P());
+  const d = kept();
+  q[0].a = new Leaf();
+  q[0].b = d;
+}
+
+function inner(): void {
+  const q: P[] = [];
+  join(q, new P());
+  const d = kept();
+  q[0].inner.first = new Leaf();
+  q[0].inner.second = d;
+}
+
+function tuple(): void {
+  const q: P[] = [];
+  join(q, new P());
+  const d = kept();
+  q[0].pair = [new Leaf(), d];
+}
+
+function mapCleared(): void {
+  const q: P[] = [];
+  join(q, new P());
+  const d = kept();
+  q[0].map.set(1, new Leaf());
+  q[0].map.set(2, d);
+  q[0].map.clear();
+  held.push(q);
+}
+
+function mapReplaced(): void {
+  const q: P[] = [];
+  join(q, new P());
+  const d = kept();
+  q[0].map.set(1, new Leaf());
+  q[0].map.set(2, d);
+  q[0].map = new Map();
+  held.push(q);
+}
+
+function recordReplaced(): void {
+  const q: P[] = [];
+  join(q, new P());
+  const d = kept();
+  q[0].rec["a"] = new Leaf();
+  q[0].rec["b"] = d;
+  q[0].rec = {};
+  held.push(q);
+}
+
+function run(name: string, one: () => void): void {
+  for (let i = 0; i < 9000; i++) {
+    one();
+  }
+  let s = 0;
+  for (const k of keep) {
+    s += k.s.length;
+  }
+  console.log(name, s, held.length);
+  keep.length = 0;
+  held.length = 0;
+}
+
+run("fields", fields);
+run("inner", inner);
+run("tuple", tuple);
+run("map cleared", mapCleared);
+run("map replaced", mapReplaced);
+run("record replaced", recordReplaced);

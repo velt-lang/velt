@@ -1,0 +1,12 @@
+let old text, long enough for the heap,a text, long enough for the heap,b new
+let end 3 new
+elem r0 text, long enough for the heap,a text, long enough for the heap,b
+elem end 3
+pair r0 text, long enough for the heap,a text, long enough for the heap,b
+loop new
+arrow 3 old text, long enough for the heap,a text, long enough for the heap,b
+param 3 new
+default old text, long enough for the heap,a text, long enough for the heap,b
+gen 3
+gen 5
+async old text, long enough for the heap,a text, long enough for the heap,b

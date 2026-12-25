@@ -27,6 +27,7 @@ import {
   slotStore,
   slotTake,
 } from "velt/lang/intrinsics";
+import { idsHere } from "./fn_props_here";
 import { alloc, copy, free } from "./fn_props_mem";
 import { ld, ld64, st, st64 } from "./weak_mem";
 
@@ -43,15 +44,25 @@ export function propsField(): usize {
   return atomicAddress(PROPS);
 }
 
-/** The field holding the map of identities by code, changed with the lock held. */
+/**
+ * The field holding the map of identities by code, changed with the lock held: the process's, or
+ * in a worker's isolate that worker's (fn_props_here.velt, #5224).
+ */
 @inline("always")
 export function idsField(): usize {
+  const here = idsHere();
+  return here !== 0 ? here : atomicAddress(IDS);
+}
+
+/** The field holding the process's map of identities, whatever this thread's is. */
+export function processIdsField(): usize {
   return atomicAddress(IDS);
 }
 
 /**
  * An entry: the environment's own drop and transfer entries (words), then its item vector, then
- * how many of its items are not enumerable (while none is, the keys are the items, in order).
+ * how many of its items are not enumerable (while none is, the keys are the items, in order),
+ * then the environment's own clone entry.
  */
 export const E_DROP: usize = 0;
 export const E_TRANSFER: usize = 8;
@@ -59,7 +70,8 @@ const E_LEN: usize = 16;
 const E_CAP: usize = 24;
 const E_ITEMS: usize = 32;
 const E_HIDDEN: usize = 40;
-const ENTRY: usize = 48;
+const E_CLONE: usize = 48;
+const ENTRY: usize = 56;
 
 /**
  * Takes the table's lock. It is held for a lookup or a change of one entry, so a thread that
@@ -98,10 +110,14 @@ export function unlock(): void {
   }
 }
 
-/** A new entry without properties, keeping the environment's entries `drop` and `transfer`. */
-export function newEntry(drop: u64, transfer: u64): usize {
+/**
+ * A new entry without properties, keeping the environment's entries `drop`, `clone` and
+ * `transfer`.
+ */
+export function newEntry(drop: u64, clone: u64, transfer: u64): usize {
   const e = alloc(ENTRY);
   st(e + E_DROP, drop as usize);
+  st(e + E_CLONE, clone as usize);
   st(e + E_TRANSFER, transfer as usize);
   return e;
 }
@@ -110,6 +126,12 @@ export function newEntry(drop: u64, transfer: u64): usize {
 @inline("always")
 export function entryDrop(e: usize): u64 {
   return ld64(e + E_DROP);
+}
+
+/** The environment's own clone entry kept in entry `e`. */
+@inline("always")
+export function entryClone(e: usize): u64 {
+  return ld64(e + E_CLONE);
 }
 
 /** The environment's own transfer entry kept in entry `e`. */
@@ -321,6 +343,37 @@ export function transferValue(item: usize): void {
 export function transferredCopy(item: usize): usize {
   const copy = newItem(itemName(item), itemValue(item), itemFlags(item));
   transferValue(copy);
+  return copy;
+}
+
+/**
+ * The byte offset of the clone entry in an `any` value's table, `(data) -> data`, a deep copy
+ * (`SLOT_CLONE`, of the hidden slots: velt_vir `glue/vtable.rs`).
+ */
+const TABLE_CLONE: usize = 64;
+
+/**
+ * A new item with a share of item `item`'s name and a deep copy of its value, as the clone of the
+ * function holding it copies its members (`fn_props_env.velt` `cloneWithProps`): for the copies
+ * of module state a worker's isolate gets (#5224), and `.clone()`.
+ */
+export function clonedCopy(item: usize): usize {
+  const at = item + valueAt();
+  const table = ld(at + 8);
+  const f = table === 0 ? 0 : ld(table + TABLE_CLONE);
+  if (f === 0) {
+    // Nothing to copy (a value without a table, or one copied by sharing it).
+    return newItem(itemName(item), itemValue(item), itemFlags(item));
+  }
+  const copy = alloc(flagsAt() + 8);
+  // SAFETY: a fresh block with room for the name and the value (an `any`: its data word, then
+  // its table's); the value's own clone entry, given its data word, makes the copy's data.
+  unsafe {
+    slotStore<string>(copy, itemName(item));
+    st(copy + valueAt(), addressCall(f, ld(at)));
+  }
+  st(copy + valueAt() + 8, table);
+  st64(copy + flagsAt(), itemFlags(item));
   return copy;
 }
 

@@ -1,0 +1,92 @@
+// A number that meets the `f32`s of one `Math` call makes that call one of numbers, and no other
+// (#3375): the digits of the rest are those of `f32`s. The same names are used in each function on
+// purpose. The Node twin is math_f32_elsewhere.mjs.
+function untouched(x: f32, xs: f32[]): void {
+  const v = xs.map((e) => Math.sqrt(e));
+  const set = new Set([Math.sqrt(x)]);
+  const o = { a: Math.cbrt(x), f: Math.sqrt(x) };
+  const get = () => Math.sqrt(x);
+  console.log(v, set, o, get());
+}
+
+function pushed(x: f32, n: number, xs: f32[]): void {
+  const before = Math.sqrt(x);
+  const v = xs.map((e) => Math.sqrt(e));
+  v.push(n);
+  const after = xs.map((e) => Math.cbrt(e));
+  console.log(before, v, after);
+}
+
+function added(x: f32, n: number): void {
+  const set = new Set([Math.sqrt(x)]);
+  set.add(n);
+  if (n > 0) {
+    const set = new Set([Math.sqrt(x)]);
+    console.log(set);
+  } else {
+    const set = [Math.sqrt(x)];
+    console.log(set);
+  }
+  console.log(set);
+}
+
+function member(x: f32, n: number): void {
+  const o = {
+    f: Math.sqrt(x),
+    set(v: number) {
+      this.f = v;
+    },
+  };
+  o.set(n);
+  const other = { f: Math.sqrt(x) };
+  console.log(o, other);
+}
+
+function returned(x: f32): { a: number } {
+  const made = () => {
+    const part = Math.sqrt(x);
+    console.log(part);
+    return { a: Math.sqrt(x) };
+  };
+  const o = made();
+  return o;
+}
+
+function mapped(xs: f32[], ns: number[]): void {
+  const v = xs.map((e) => Math.sqrt(e)).concat(ns.map((v) => v * 2));
+  const named = xs.map((e) => Math.sqrt(e)).concat(ns.map(twice));
+  console.log(v, named);
+}
+
+function twice(v: number): number {
+  return v * 2;
+}
+
+type Change = (v: number) => number;
+
+function parameter(xs: f32[], ns: number[], f: (v: number) => number): void {
+  console.log(xs.map((e) => Math.sqrt(e)).concat(ns.map(f)));
+}
+
+function aliased(xs: f32[], ns: number[], f: Change): void {
+  console.log(xs.map((e) => Math.sqrt(e)).concat(ns.map(f)));
+}
+
+function builtIn(xs: f32[], ns: number[]): void {
+  console.log(xs.map((e) => Math.sqrt(e)).concat(ns.map(Math.abs)));
+}
+
+function converted(xs: f32[], ns: number[]): void {
+  console.log(xs.map((e) => Math.sqrt(e)).concat(ns.map(Number)));
+}
+
+untouched(2, [2, 3]);
+pushed(2, 0.5, [2, 3]);
+added(2, 0.5);
+member(2, 0.5);
+console.log(returned(2));
+mapped([2, 3], [0.5]);
+parameter([2, 3], [0.5], twice);
+aliased([2, 3], [0.5], twice);
+builtIn([2, 3], [-0.5]);
+converted([2, 3], [0.5]);

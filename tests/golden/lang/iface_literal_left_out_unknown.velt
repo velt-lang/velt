@@ -1,0 +1,102 @@
+// check: no leaks
+// An object literal made as an interface with a method may leave out an optional member of type
+// `unknown`, `any` or `object`: it reads as `undefined`, and can be written later (#5766).
+interface Ctx {
+  plan?: unknown;
+  id(): number;
+}
+interface Loose {
+  held?: any;
+  part?: object;
+  name?: string;
+  get(): string;
+}
+interface Generic<T> {
+  value?: T;
+  other?: unknown;
+  id(): number;
+}
+interface Inner {
+  extra?: any;
+  f(): string;
+}
+interface Outer {
+  inner: Inner;
+  opt?: Inner;
+  plan?: object;
+  g(): string;
+}
+interface Sub extends Ctx {
+  more?: any;
+  count: number | null;
+}
+
+class Whole implements Ctx {
+  plan?: unknown;
+  n = 2;
+  id(): number {
+    return this.n;
+  }
+}
+
+function make<T>(n: number): Generic<T> {
+  return { id: () => n };
+}
+function nested(s: string): Outer {
+  return { inner: { f: () => s }, g: () => s + "!" };
+}
+const arrow = (): Ctx => ({ id: () => 6 });
+function filled(s: Sub): string {
+  s.plan = s.plan ?? "set";
+  return `${s.id()} ${s.plan} ${s.more} ${s.count}`;
+}
+async function later(n: number): Promise<Ctx> {
+  await null;
+  return n > 1 ? { id: () => n } : { id: () => n, plan: "p" + n };
+}
+
+const c: Ctx = { id: () => 3 };
+console.log(c.id(), c.plan, c.plan === undefined);
+c.plan = ["w" + c.id()];
+console.log(c.plan);
+
+const l: Loose = { get: () => "g" };
+console.log(l.get(), l.held, l.part, l.name, l.held?.x);
+l.held = { x: "x" + l.get() };
+l.part = { y: 1 };
+console.log(l.held.x, l.part);
+
+const all: Ctx[] = [
+  new Whole(),
+  { id: () => 3 },
+  {
+    id() {
+      return 4;
+    },
+    plan: "p",
+  },
+  { id: () => 5, plan: undefined },
+  { id: () => 6, plan: null },
+];
+for (const x of all) console.log(x.id(), x.plan, x.plan === undefined);
+
+const texts: Generic<string> = { id: () => 1 };
+const unknowns: Generic<unknown> = { id: () => 2 };
+const anys = make<any>(3);
+const numbers = make<number>(4);
+console.log(texts.value, unknowns.value, anys.value, numbers.value, anys.other, numbers.id());
+
+const o = nested("a");
+console.log(o.inner.f(), o.inner.extra, o.g(), o.opt, o.plan);
+o.opt = { f: () => "z", extra: [4] };
+console.log(o.opt?.f(), o.opt?.extra);
+
+console.log(filled({ id: () => 7, count: null }), filled({ id: () => 8, count: 1, plan: "own" }));
+const { plan } = arrow();
+console.log(plan);
+
+async function main(): Promise<void> {
+  const [a, b] = [await later(1), await later(2)];
+  console.log(a.id(), a.plan, b.id(), b.plan);
+}
+main();

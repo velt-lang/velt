@@ -1,0 +1,44 @@
+// A program whose first check already finds that its calls through `any` throw is checked again
+// without knowing it. What the functions of a recursion threw in the first check is not carried
+// over: a `catch` variable thrown on would be an `any` of the program's own there, which the
+// clause of `checked` doesn't allow, and no `catch` of the program would take one.
+class Refused extends Error {}
+
+function positive(n: number): number {
+  if (n < 0) {
+    throw new Refused("negative: " + n);
+  }
+  return n;
+}
+
+const f: any = positive;
+let passed = 0;
+
+function walk(n: number): number {
+  try {
+    return n > 3 ? again(n - 1) : (f(n - 3) as number);
+  } catch (e) {
+    passed++;
+    throw e;
+  }
+}
+
+function again(n: number): number {
+  return walk(n);
+}
+
+function checked(n: number): number throws Error {
+  return walk(n);
+}
+
+console.log(checked(3));
+try {
+  checked(2);
+} catch (e) {
+  console.log("checked", e instanceof Refused, e.message, passed);
+}
+try {
+  f(-4);
+} catch (e) {
+  console.log("direct", (e as Error).message);
+}

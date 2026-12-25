@@ -10,7 +10,7 @@ use super::Printer;
 use crate::comments::Comment;
 use crate::doc::{
     break_parent, cat, concat, group, group_broken, hardline, if_break, indent, join, line,
-    line_suffix, softline, text, Doc,
+    line_suffix, nil, softline, text, Doc,
 };
 use crate::source::blank_line_before;
 
@@ -53,6 +53,11 @@ pub(super) struct ListDocs {
     pub(super) dangling: Vec<Comment>,
     /// Some entry carries a comment (disables special layouts such as argument hugging).
     pub(super) has_comments: bool,
+    /// The last entry is a rest parameter or a rest element: TypeScript and JavaScript allow no
+    /// comma after it (TS1013). A spread (`f(...xs,)`, `[...xs,]`) may have one.
+    pub(super) ends_in_rest: bool,
+    /// `keep_next` when the list ends in a safety comment for the line of its closing bracket.
+    pub(super) next: Doc,
 }
 
 impl<'a> Printer<'a> {
@@ -73,25 +78,38 @@ impl<'a> Printer<'a> {
             inline: false,
         };
         for (i, entry) in entries.iter().enumerate() {
-            let (lo, hi) = range(entry);
+            let (lo, mut hi) = range(entry);
+            let next_lo = entries.get(i + 1).map_or(end, |n| range(n).0);
+            // `let a = 1, b = 2;`: the first declaration's range is the whole one's, and each
+            // variable is printed as its own. What stands before the next one is that one's.
+            let shared = next_lo < hi;
+            if shared {
+                let comma = self.comments.code_end(src, next_lo).saturating_sub(1);
+                hi = self.comments.code_end(src, comma);
+            }
             let forced = i > 0 && forced_blank(&entries[i - 1], entry);
             let leading = self.comments.take_before(lo);
             for (k, c) in leading.iter().enumerate() {
                 out.comment(src, c, forced && k == 0);
             }
             out.separate((forced && leading.is_empty()) || blank_line_before(src, lo));
+            out.parts.push(self.keep_after(leading.last()));
             out.parts.push(print(self, entry));
-            let next_lo = entries.get(i + 1).map_or(end, |n| range(n).0);
             let mut trailing = self.comments.take_before(hi);
-            trailing.extend(self.comments.take_trailing(src, hi, next_lo, true));
+            trailing.extend(self.comments.take_trailing(src, hi, next_lo, !shared));
+            let mut ended = false;
             for c in trailing {
-                out.parts.push(text(" "));
+                // Nothing can follow a `//` comment on its line.
+                out.parts.push(if ended { hardline() } else { text(" ") });
+                ended = !c.is_block;
                 out.parts.push(text(c.text));
             }
         }
-        for c in self.comments.take_before(end) {
-            out.comment(src, &c, false);
+        let last = self.comments.take_before(end);
+        for c in &last {
+            out.comment(src, c, false);
         }
+        out.parts.push(self.keep_below(last.last()));
         concat(out.parts)
     }
 
@@ -108,6 +126,8 @@ impl<'a> Printer<'a> {
             items: vec![],
             dangling: vec![],
             has_comments: false,
+            ends_in_rest: false,
+            next: nil(),
         };
         for (i, entry) in entries.iter().enumerate() {
             let (lo, hi) = range(entry);
@@ -123,6 +143,9 @@ impl<'a> Printer<'a> {
             } else {
                 vec![]
             };
+            if !own_line.is_empty() {
+                out.next = self.keep_below(own_line.last());
+            }
             out.has_comments |= !leading.is_empty() || !trailing.is_empty() || !own_line.is_empty();
             parts.extend(trailing.iter().map(end_of_line_comment));
             parts.extend(own_line.iter().map(|c| {
@@ -136,6 +159,7 @@ impl<'a> Printer<'a> {
         if entries.is_empty() {
             out.dangling = self.comments.take_before(end);
             out.has_comments = !out.dangling.is_empty();
+            out.next = self.keep_below(out.dangling.last());
         }
         out
     }
@@ -151,7 +175,7 @@ fn end_of_line_comment(c: &Comment) -> Doc {
 }
 
 /// `open entries close` as one group: flat (`(a, b)`, `{ a, b }` with `spaced`), or one entry per
-/// line with a trailing comma.
+/// line with a trailing comma (none after a rest entry).
 pub(super) fn delimited(open: &str, list: ListDocs, close: &str, spaced: bool) -> Doc {
     delimited_with(open, list, close, spaced, false)
 }
@@ -165,13 +189,14 @@ pub(super) fn delimited_with(
     force_break: bool,
 ) -> Doc {
     if list.items.is_empty() {
-        return dangling(open, &list.dangling, close, spaced);
+        return dangling(open, &list.dangling, list.next, close, spaced);
     }
     let edge = if spaced { line() } else { softline() };
     let contents = cat![
         open,
         indent(cat![edge.clone(), join(&cat![",", line()], list.items)]),
-        if_break(",", ""),
+        last_comma(list.ends_in_rest),
+        list.next,
         edge,
         close
     ];
@@ -182,8 +207,17 @@ pub(super) fn delimited_with(
     }
 }
 
+/// The comma after the last entry of a list with one entry per line.
+pub(super) fn last_comma(ends_in_rest: bool) -> Doc {
+    if ends_in_rest {
+        nil()
+    } else {
+        if_break(",", "")
+    }
+}
+
 /// An empty list, keeping the comments inside it (`{ /* c */ }` with `spaced`).
-pub(super) fn dangling(open: &str, comments: &[Comment], close: &str, spaced: bool) -> Doc {
+fn dangling(open: &str, comments: &[Comment], next: Doc, close: &str, spaced: bool) -> Doc {
     if comments.is_empty() {
         return cat![open, close];
     }
@@ -191,13 +225,14 @@ pub(super) fn dangling(open: &str, comments: &[Comment], close: &str, spaced: bo
     let forced = if comments.iter().any(Comment::needs_newline) {
         break_parent()
     } else {
-        crate::doc::nil()
+        nil()
     };
     let edge = if spaced { line() } else { softline() };
     group(cat![
         open,
         indent(cat![edge.clone(), join(&line(), texts)]),
         forced,
+        next,
         edge,
         close
     ])

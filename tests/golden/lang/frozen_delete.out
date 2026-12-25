@@ -1,0 +1,9 @@
+true Cannot delete property 'a' of #<Object>
+1 {"a":1,"b":"x"} true
+Cannot delete property 'a' of #<Object>
+Cannot delete property 'a' of #<Object>
+false true {"a":1,"b":"x"} {"b":"y","in":{"k":"k"}}
+Cannot delete property 'a' of #<Object>
+false,true
+[{"a":1,"b":"p","in":{}},{"b":"q"}] false
+Cannot assign to read only property 'a' of object '#<Object>'

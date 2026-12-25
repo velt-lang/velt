@@ -1,0 +1,66 @@
+// check: no leaks
+// `instanceof Object` and `instanceof Function` of dynamic, generic, union and typed values (#5410).
+const xs: any = [1, 2];
+const o: any = { a: 1 };
+
+class C {}
+
+const c: any = new C();
+const f: any = () => 1;
+const m: any = new Map<string, number>();
+const d: any = new Date(0);
+const s: any = "s";
+const n: any = null;
+const u: any = undefined;
+const nm: any = 4;
+console.log(xs instanceof Object, o instanceof Object, c instanceof Object, f instanceof Object);
+console.log(
+  m instanceof Object,
+  d instanceof Object,
+  s instanceof Object,
+  n instanceof Object,
+  u instanceof Object,
+  nm instanceof Object,
+);
+
+class D extends C {}
+
+function wide(v: unknown): string {
+  if (v instanceof Object) {
+    return typeof v + " object";
+  }
+  return typeof v + " no";
+}
+
+for (const v of [xs, o, new D(), f, m, s, n, u, nm, Symbol("q"), Promise.resolve(1), true]) {
+  console.log(wide(v));
+}
+
+function gen<T>(v: T): boolean {
+  return v instanceof Object;
+}
+
+console.log(gen([1]), gen("a"), gen(3), gen({ a: 1 }), gen(null), gen(() => 2));
+
+function mixed(v: string | number[] | { q: number } | null): string {
+  if (v instanceof Object) {
+    return Array.isArray(v) ? "arr " + v.length : "obj " + v.q;
+  }
+  return v === null ? "null" : v.toUpperCase();
+}
+
+console.log(mixed("a"), mixed([1, 2]), mixed({ q: 3 }), mixed(null));
+let count = 0;
+
+function next(): any {
+  count++;
+  return [count];
+}
+
+console.log(next() instanceof Object, count, !(next() instanceof Object), count);
+console.log(
+  [1] instanceof Object,
+  { a: 1 } instanceof Object,
+  new C() instanceof Object,
+  f instanceof Function,
+);

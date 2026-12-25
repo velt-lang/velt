@@ -36,6 +36,8 @@ pub(crate) struct AnyDefs {
     pub imp: Option<u32>,
     /// A member of an `any` is read or called somewhere (`Program::dyn_members`).
     pub members: bool,
+    /// Checked code does so, not only a hook the program may need (`Ctx::note_hook_members`).
+    pub used: bool,
     /// User code puts a class instance with a text method in an `any`, and calls `concat` on a
     /// string or an `any`: std writes the values that takes as `String(x)` does, calling the
     /// instance's `toString()` through `any`. Both make `members` (`Ctx::note_text_use`).
@@ -90,6 +92,7 @@ pub(crate) fn add_impl(cx: &mut Ctx) {
         function,
         imp: None,
         members: false,
+        used: false,
         held_text: false,
         concat: false,
     });
@@ -136,6 +139,16 @@ impl Ctx<'_> {
         // one would let a write reach the read-only array.
         if self.ty.is_readonly_array(a) != self.ty.is_readonly_array(b) {
             return false;
+        }
+        // Nor are tuples with array rests whose types by position differ, or one and an array.
+        match (self.ty.array_rest_of(a), self.ty.array_rest_of(b)) {
+            (None, None) => {}
+            (Some((xs, x)), Some((ys, y))) => {
+                return xs.len() == ys.len()
+                    && self.any_unknown_equal(*x, *y)
+                    && (xs.iter().zip(ys)).all(|(x, y)| self.any_unknown_equal(*x, *y));
+            }
+            _ => return false,
         }
         let top = |t: TyId| matches!(self.dynamic(t), Some(Dynamic::Any) | Some(Dynamic::Unknown));
         if top(a) && top(b) {
@@ -351,9 +364,11 @@ pub(crate) fn dyn_members(cx: &mut Ctx) -> Option<FxHashMap<DefId, Vec<DynMember
             .map(|k| cx.ty.intern(TyKind::Param(k)))
             .collect();
         let mut members: Vec<DynMember> = vec![];
-        // The instance's fields (its bases' too): a field is an own property, so an accessor of
-        // the same name in the class chain (a base's `get x()` under a subclass's `x = 5`) is
-        // never reached through `any`, as in Node.
+        // The instance's fields (its bases' too): a field is an own property, so an accessor or
+        // a method of the same name in the class chain (a base's `get x()` under a subclass's
+        // `x = 5`, the one made for a field that implements an abstract member,
+        // `collect/abstract_fields.rs`) is never reached through `any`, as in Node. An object
+        // literal's method using `this` is both: the field holds it, the method says how.
         let fields: Vec<String> = cx.adt(d).map_or(vec![], |a| {
             a.fields.iter().map(|f| f.name.clone()).collect()
         });
@@ -373,6 +388,7 @@ pub(crate) fn dyn_members(cx: &mut Ctx) -> Option<FxHashMap<DefId, Vec<DynMember
                 // `Error`'s `message` accessor and its overrides (`crate::error_message`): no
                 // program can name the key, and `message` through `any` calls the hook.
                 .filter(|(k, _)| k.as_str() != crate::error_message::KEY)
+                .filter(|(_, m)| !crate::names_cause::unwritable(cx, m.def))
                 .map(|(k, m)| (k.clone(), m.def))
                 .collect();
             own.sort();
@@ -400,7 +416,8 @@ pub(crate) fn dyn_members(cx: &mut Ctx) -> Option<FxHashMap<DefId, Vec<DynMember
                     continue;
                 }
                 let accessor = is_setter_key(&key) || cx.fn_info(def).is_getter;
-                if accessor && fields.contains(&name) {
+                let own = accessor || !cx.literal_structs.contains(&d);
+                if own && fields.contains(&name) {
                     continue;
                 }
                 // A call through `any` gives the method's result, the receiver for one that
@@ -605,6 +622,7 @@ impl Ctx<'_> {
     pub(crate) fn note_dyn_members(&mut self, by: Option<DefId>) {
         if let Some(a) = &mut self.any {
             a.members = true;
+            a.used = true;
         }
         // std's bodies in one context too, before std's end is marked (`Ctx::both_std_end`).
         let std_bodies = match self.units_stage {
@@ -614,6 +632,16 @@ impl Ctx<'_> {
         };
         if std_bodies {
             self.unit_sums.member_readers.note(by);
+        }
+    }
+
+    /// As [`Self::note_dyn_members`], for the hooks of records an `any` converts to, which a
+    /// program may need that uses no member itself.
+    pub(crate) fn note_hook_members(&mut self) {
+        let used = self.any.is_some_and(|a| a.used);
+        self.note_dyn_members(None);
+        if let Some(a) = &mut self.any {
+            a.used = used;
         }
     }
 
@@ -633,6 +661,6 @@ impl Ctx<'_> {
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     AnyDefs {
-        any, unknown, object, function, imp, members, held_text, concat,
+        any, unknown, object, function, imp, members, used, held_text, concat,
     }
 }

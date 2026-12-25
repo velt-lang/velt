@@ -1,0 +1,32 @@
+// A promise of a class where one of its base class, of an interface it implements or of a wider
+// type is expected, as in TypeScript (#5885): the same promise, its value converted.
+interface Named { name: string; hi(): string; }
+class An { name = "an"; }
+class Dog extends An implements Named { bark = 1; hi(): string { return "hi " + this.name; } }
+class Err1 extends Error {}
+const kept = new Dog();
+async function dog(): Promise<Dog> { return kept; }
+async function maybe(x: boolean): Promise<Dog | null> { return x ? new Dog() : null; }
+async function bad(): Promise<Dog> { await Promise.resolve(); throw new Err1("bad"); }
+async function lit(): Promise<"a" | "b"> { return "a"; }
+function given(p: Promise<An>): Promise<An> { return p; }
+async function name(p: Promise<An | null>): Promise<string> { return (await p)?.name ?? "none"; }
+async function main(): Promise<void> {
+  const d = dog();
+  const p: Promise<An> = d;
+  console.log((p as unknown) === (d as unknown), (await p) === kept, (await d).bark, (await p) instanceof Dog);
+  const n: Promise<Named> = dog();
+  console.log((await n).hi());
+  console.log(await name(maybe(true)), await name(maybe(false)), await name(dog()));
+  try { await given(bad()); } catch (e) { console.log(e instanceof Err1, (e as Error).message); }
+  const s: Promise<string> = lit();
+  console.log((await s).toUpperCase());
+  const all: Promise<An>[] = [dog(), Promise.resolve(new An())];
+  console.log((await Promise.all(all)).map((x) => x.name));
+  const fs: (() => Promise<An>)[] = [dog, async () => new An()];
+  for (const f of fs) console.log((await f()).name);
+  const m = new Map<string, Promise<An>>(); m.set("k", dog()); console.log((await m.get("k"))?.name);
+  class Repo { find(): Promise<An> { return dog(); } }
+  console.log((await new Repo().find()).name);
+}
+main();

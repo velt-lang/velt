@@ -16,11 +16,14 @@ import {
   readBytes as wholeBytes,
   readText as wholeText,
   statOf,
-  writeText,
+  writeRange,
 } from "#fs-whole";
 import { Done, take } from "velt/fs/whole/done";
 import { list, listTyped, make, removeAt } from "#fs-tree";
 import { kernelFileBytes } from "#fs-pseudo";
+import { utf8Encode } from "velt/encoding/utf8";
+import { ViewBytes } from "velt/lang/bytes/view_bytes";
+import { VIEW_RANGE } from "velt/lang/hooks/keys";
 
 // Whole files (`#fs-whole`), the async forms on the blocking pool. The path is checked on the
 // calling thread, so the work on the pool only returns: a 0 in it is Node's
@@ -70,14 +73,47 @@ export async function readBytes(path: string): Promise<u8[]> {
   return take(await hookCall<Done<u8[]>>("sched_blocking_run", () => wholeBytes(c, path)));
 }
 
-/** Writes `data` (truncating, or `append`ing), creating the file if missing. */
-export function writeSync(path: string, data: string, append: bool) {
-  take(writeText(cOf(path), path, data, append));
+/**
+ * Writes `data` (truncating, or `append`ing), creating the file if missing: a string as UTF-8,
+ * bytes and what a view views from their own memory.
+ */
+export function writeSync(path: string, data: string | (readonly u8[]) | ViewBytes, append: bool) {
+  const c = cOf(path);
+  if (data instanceof ViewBytes) {
+    const r = data[VIEW_RANGE]();
+    take(writeRange(c, path, r.bytes, r.start, r.end, append));
+    return;
+  }
+  const bytes = typeof data == "string" ? utf8Encode(data) : data;
+  take(writeRange(c, path, bytes, 0, bytes.length as usize, append));
 }
 
-export async function write(path: string, data: string, append: bool): Promise<void> {
+export async function write(
+  path: string,
+  data: string | (readonly u8[]) | ViewBytes,
+  append: bool,
+): Promise<void> {
   const c = cOf(path);
-  take(await hookCall<Done<bool>>("sched_blocking_run", () => writeText(c, path, data, append)));
+  const bytes = ownBytes(data);
+  const end = bytes.length as usize;
+  take(
+    await hookCall<Done<bool>>(
+      "sched_blocking_run",
+      () => writeRange(c, path, bytes, 0, end, append),
+    ),
+  );
+}
+
+/** The bytes to write in a new array, which the caller can't change while the pool writes it. */
+function ownBytes(data: string | (readonly u8[]) | ViewBytes): u8[] {
+  if (typeof data == "string") {
+    return utf8Encode(data);
+  }
+  if (data instanceof ViewBytes) {
+    const r = data[VIEW_RANGE]();
+    return r.bytes.slice(r.start as i64, r.end as i64);
+  }
+  return data.slice(0);
 }
 
 /** `stat` (`follow`) or `lstat`. */

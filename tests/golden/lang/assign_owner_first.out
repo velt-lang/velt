@@ -1,0 +1,55 @@
+field and variable: true
+no other name: null
+a const on the right: true
+append in a loop: 4
+narrowed: true
+two fields: true true
+two variables: true null
+a field as owner: true
+another owner: true
+two variables only: true
+element and variable: true
+array replaced: true
+two fields of one object: true
+captured: true
+parameter: true null
+twice: 3 null
+both orders: 1234
+in parentheses: true true null
+value of the chain: true true
+value of a longer chain: true true true null
+null: null null null
+captured, value: true true
+as an argument: true true
+returned: true null
++=: 11 10 true
+-=: -6 7
+text +=: ssx s
+template +=: s7! s
+??=: true null 7
+||=: 7 7
+&&=: 7 7
+conditional: 9 9
+++ before: 5 2 4
+element of a field: [7,2,3] [1,2,3]
+value, number: 4 4 3
+value, text: ss ss s
+value, ??=: true true
+deeper field: 3 null
+deeper field, chain: true null
+index: [0,2,0,0] 2
+index in the value: [0,4,0,2] 2
+key: {"a":2} bb
+index in the owner: true null
+array element: [8,2] [7,8]
+swap: true true null
+pattern: 1 6
+object literal: 2
+object literal, value: 7 2
+object type: true null 1
+module: true null
+method: 0123
+yield: true null
+await: true null
+await, index: [1,0]
+await, +=: 13 4

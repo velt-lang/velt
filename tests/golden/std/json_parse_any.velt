@@ -1,0 +1,89 @@
+// `JSON.parse` where nothing says the type, or it is `any` or `unknown` (#924): the value the text
+// holds, as JavaScript makes it, also as a part of a typed value.
+const show = (text: string): void => {
+  const v = JSON.parse(text);
+  console.log(v, typeof v, Array.isArray(v), JSON.stringify(v));
+};
+
+for (const text of [
+  "1",
+  '"a"',
+  "null",
+  "true",
+  "[]",
+  "{}",
+  " [1 , 2 ] ",
+  "-0",
+  "1e3",
+  '"\\u00e9"',
+]) {
+  show(text);
+}
+show('{"a":{"b":[{"c":null}]},"2":"b","1":"a"}');
+
+// Malformed text is Node's kind of error.
+for (const text of ["", "{", "[1,]", '{"a":1,}', "nul", "01", '"x', "1 2", '{"a" 1}']) {
+  try {
+    show(text);
+  } catch (e) {
+    console.log(e instanceof SyntaxError);
+  }
+}
+
+// The value is an ordinary object: read, written, tested.
+const o = JSON.parse('{"x":1,"__proto__":{"y":1},"x":3,"constructor":4,"":5,"list":[1]}');
+console.log(Object.keys(o).join("|"), o.x, o[""], "x" in o, "z" in o, o.nope === undefined);
+o.list.push("two");
+delete o.x;
+o.more = { n: 1 };
+console.log(JSON.stringify(o.list), o.x === undefined, o.more.n + 1);
+const table = JSON.parse("[[1,2],[3,[4]],{}]") as any;
+table[0].push(9);
+console.log(table[0].length, table[1][1][0], table.length, [...table[0]]);
+
+// Named, returned, cast, destructured.
+const n: any = JSON.parse('{"id":7}');
+const u: unknown = JSON.parse("[1,2]");
+if (Array.isArray(u)) {
+  console.log(n.id, u.length);
+}
+const load = (text: string): unknown => JSON.parse(text);
+const loaded = load('{"ok":true}');
+if (typeof loaded === "object" && loaded !== null) {
+  console.log((loaded as Record<string, unknown>).ok);
+}
+const inner = JSON.parse('{"a":{"n":4}}').a as { n: number };
+const { a, ...rest } = JSON.parse('{"a":1,"b":2,"c":3}') as any;
+console.log(inner.n + 1, a, rest);
+
+// Inside a type that is checked.
+interface Message {
+  type: string;
+  payload: unknown;
+  tags: unknown[];
+  extra: Record<string, unknown>;
+  meta?: any;
+  opt?: unknown;
+  gone: any;
+}
+
+const text =
+  '{"type":"t","payload":{"a":[1,{"b":2}]},"tags":[1,"x",null],"extra":{"k":[1]},"meta":null}';
+const m = JSON.parse(text) as Message;
+console.log(m.payload, m.tags, m.extra, m.meta, m.opt === undefined, m.gone === undefined);
+console.log(JSON.stringify(m) === text);
+const list = JSON.parse('[{"v":1},{"v":[2]}]') as { v: any }[];
+console.log(list.map((x) => x.v));
+const map = new Map<string, unknown>(
+  Object.entries(JSON.parse('{"q":1}') as Record<string, unknown>),
+);
+console.log(map);
+
+// Deep.
+let deep = JSON.parse("[".repeat(100) + "]".repeat(100));
+let levels = 0;
+while (deep.length > 0) {
+  deep = deep[0];
+  levels++;
+}
+console.log(levels);

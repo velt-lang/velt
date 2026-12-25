@@ -20,6 +20,7 @@
 //! called when the closure value is dropped. Its clone and transfer entries are null: nothing
 //! copies or transfers a closure that is only called.
 
+use super::whole::Whole;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use velt_sema::hir::{self, Callee, DefId, Expr, ExprKind as E, Intrinsic, LocalId, StmtKind as S};
@@ -43,7 +44,7 @@ pub(super) struct Found {
 /// `Intrinsic::ClosureSibling` locals of a group member's body that are only ever called
 /// (with the member they hold): such a call goes straight to that member's code with the
 /// running closure's env (callee.rs `call_indirect`), and the local is never made.
-pub(super) fn scan(hir: &hir::Program, f: &hir::FnDef) -> Found {
+pub(super) fn scan(hir: Whole<'_>, f: &hir::FnDef) -> Found {
     let mut s = Scan {
         hir,
         lets: FxHashMap::default(),
@@ -106,7 +107,7 @@ pub(super) fn group_member(f: &hir::FnDef) -> bool {
 }
 
 struct Scan<'h> {
-    hir: &'h hir::Program,
+    hir: Whole<'h>,
     /// Locals initialized with a closure literal.
     lets: FxHashMap<LocalId, DefId>,
     /// Locals initialized with `Intrinsic::ClosureSibling`.

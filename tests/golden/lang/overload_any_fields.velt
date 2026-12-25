@@ -1,0 +1,313 @@
+// The result of an overloaded function called with an `any` (#5817) in an object literal's field, spread
+// into one, or passed where an object type with fewer fields is expected: it is the first signature's
+// result there, also where the literal is returned, nested, destructured or in an array. An object and
+// an instance of a class. The Node twin is overload_any_fields.mjs.
+type R = { v: string; xs: string[] };
+
+function box(t: string): R;
+function box(t: number): { v: number; xs: number[] };
+function box(t: any): any {
+  return typeof t === "string"
+    ? { v: t as string, xs: [t as string, "b"] }
+    : { v: t as number, xs: [t as number] };
+}
+
+class P {
+  constructor(public v: string, public xs: string[]) {}
+}
+
+class Q {
+  constructor(public v: number, public xs: number[]) {}
+}
+
+function make(t: string): P;
+function make(t: number): Q;
+function make(t: any): any {
+  return typeof t === "string"
+    ? new P(t as string, [t as string, "b"])
+    : new Q(t as number, [t as number]);
+}
+
+const s: any = "str";
+
+async function objects() {
+  {
+    let t: string | null = null;
+    function f() {
+      return { b: box(s) };
+    }
+    t = f().b.v;
+    console.log(t.length);
+  }
+  {
+    let t: string | null = null;
+    function f() {
+      return { b: box(s) };
+    }
+    console.log([...f().b.xs.entries()].length);
+  }
+  {
+    let t: string | null = null;
+    const f = () => ({ b: box(s), n: 1 });
+    const r = f();
+    t = r.b.v;
+    console.log(t.length);
+  }
+  {
+    let t: string | null = null;
+    const o = { a: { b: box(s) } };
+    t = o.a.b.v;
+    console.log(t.length);
+  }
+  {
+    let t: string | null = null;
+    const { b } = { b: box(s) };
+    t = b.v;
+    console.log(t.length);
+  }
+  {
+    let t: string | null = null;
+    function f() {
+      return { b: box(s) };
+    }
+    const { b } = f();
+    t = b.v;
+    console.log(t.length);
+  }
+  {
+    let t: string | null = null;
+    t = [{ b: box(s) }][0]!.b.v;
+    console.log(t.length);
+  }
+  {
+    let t: string | null = null;
+    const m = [1, 2].map((n) => ({ n, b: box(s) }));
+    t = m[1]!.b.v;
+    console.log(t.length, m[0]!.n);
+  }
+  {
+    let t: string | null = null;
+    const o = { b: box(s) };
+    const q = o;
+    t = q.b.v;
+    console.log(t.length, q === o);
+  }
+  {
+    let t: string | null = null;
+    function h() {
+      const o = { b: box(s) };
+      return o;
+    }
+    t = h().b.v;
+    console.log(t.length);
+  }
+  {
+    let t: string | null = null;
+    async function g() {
+      return { b: box(s) };
+    }
+    await g().then((o) => {
+      t = o.b.v;
+      console.log(t.length);
+    });
+  }
+  {
+    let t: string | null = null;
+    function id<T>(x: T): { x: T } {
+      return { x };
+    }
+    t = id(box(s)).x.v;
+    console.log(t.length);
+  }
+  {
+    let t: string | null = null;
+    const f = (c: boolean) => c ? { b: box(s) } : null;
+    const r = f(true);
+    if (r) {
+      t = r.b.v;
+      console.log(t.length);
+    }
+  }
+  {
+    let t: string | null = null;
+    const o = { ...box(s) };
+    t = o.v;
+    console.log(t.length, o.xs.length);
+  }
+  {
+    let t: string | null = null;
+    const o = { a: 1, ...box(s), v: "zz" };
+    t = o.v;
+    console.log(t.length, o.a);
+  }
+  {
+    let t: string | null = null;
+    const b = box(s);
+    const o = { b, c: 1 };
+    t = o.b.v;
+    console.log(t.length, o);
+  }
+  {
+    let t: string | null = null;
+    const o: any = { ...box(s), k: box(s) };
+    console.log(o.v, o.k.v);
+  }
+  {
+    let t: string | null = null;
+    function id<T>(x: T): { x: T }[] {
+      return [{ x }];
+    }
+    t = id(box(s))[0]!.x.v;
+    console.log(t.length);
+  }
+  {
+    let t: string | null = null;
+    function u(x: { v: string }) {
+      return x.v.length;
+    }
+    const b = box(s);
+    console.log(u(b));
+  }
+  {
+    let t: string | null = null;
+    function u(x: { v: string }) {
+      return x.v.length;
+    }
+    console.log(u(box(s)));
+  }
+}
+
+async function instances() {
+  {
+    let t: string | null = null;
+    function f() {
+      return { b: make(s) };
+    }
+    t = f().b.v;
+    console.log(t.length);
+  }
+  {
+    let t: string | null = null;
+    function f() {
+      return { b: make(s) };
+    }
+    console.log([...f().b.xs.entries()].length);
+  }
+  {
+    let t: string | null = null;
+    const f = () => ({ b: make(s), n: 1 });
+    const r = f();
+    t = r.b.v;
+    console.log(t.length);
+  }
+  {
+    let t: string | null = null;
+    const o = { a: { b: make(s) } };
+    t = o.a.b.v;
+    console.log(t.length);
+  }
+  {
+    let t: string | null = null;
+    const { b } = { b: make(s) };
+    t = b.v;
+    console.log(t.length);
+  }
+  {
+    let t: string | null = null;
+    function f() {
+      return { b: make(s) };
+    }
+    const { b } = f();
+    t = b.v;
+    console.log(t.length);
+  }
+  {
+    let t: string | null = null;
+    t = [{ b: make(s) }][0]!.b.v;
+    console.log(t.length);
+  }
+  {
+    let t: string | null = null;
+    const m = [1, 2].map((n) => ({ n, b: make(s) }));
+    t = m[1]!.b.v;
+    console.log(t.length, m[0]!.n);
+  }
+  {
+    let t: string | null = null;
+    const o = { b: make(s) };
+    const q = o;
+    t = q.b.v;
+    console.log(t.length, q === o);
+  }
+  {
+    let t: string | null = null;
+    function h() {
+      const o = { b: make(s) };
+      return o;
+    }
+    t = h().b.v;
+    console.log(t.length);
+  }
+  {
+    let t: string | null = null;
+    async function g() {
+      return { b: make(s) };
+    }
+    await g().then((o) => {
+      t = o.b.v;
+      console.log(t.length);
+    });
+  }
+  {
+    let t: string | null = null;
+    function id<T>(x: T): { x: T } {
+      return { x };
+    }
+    t = id(make(s)).x.v;
+    console.log(t.length);
+  }
+  {
+    let t: string | null = null;
+    const f = (c: boolean) => c ? { b: make(s) } : null;
+    const r = f(true);
+    if (r) {
+      t = r.b.v;
+      console.log(t.length);
+    }
+  }
+  {
+    let t: string | null = null;
+    const o = { ...make(s) };
+    t = o.v;
+    console.log(t.length, o.xs.length);
+  }
+  {
+    let t: string | null = null;
+    const o = { a: 1, ...make(s), v: "zz" };
+    t = o.v;
+    console.log(t.length, o.a);
+  }
+  {
+    let t: string | null = null;
+    const b = make(s);
+    const o = { b, c: 1 };
+    t = o.b.v;
+    console.log(t.length, o);
+  }
+  {
+    let t: string | null = null;
+    const o: any = { ...make(s), k: make(s) };
+    console.log(o.v, o.k.v);
+  }
+  {
+    let t: string | null = null;
+    function id<T>(x: T): { x: T }[] {
+      return [{ x }];
+    }
+    t = id(make(s))[0]!.x.v;
+    console.log(t.length);
+  }
+}
+
+await objects();
+await instances();

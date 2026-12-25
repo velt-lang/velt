@@ -118,6 +118,10 @@ export function blockFree(p: u64, size: u64, align: u64): void {
 @inline("always")
 export function blockStart(): void {}
 
+/** Nothing to count: only the checking variant has counters. */
+@inline("always")
+export function blockKept(): void {}
+
 /** `blockTrim` gives nothing back: a worker going to sleep doesn't trim (sched_trim.velt). */
 export const BLOCK_TRIMS: bool = false;
 

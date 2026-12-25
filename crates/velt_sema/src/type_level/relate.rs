@@ -40,6 +40,25 @@ impl Ctx<'_> {
         self.relate(s, p, &mut Slots::new(0))
     }
 
+    /// [`Self::relate`] for a tuple `p` with an array rest: a tuple, with one or without, whose
+    /// elements fit by position. Any other array may have fewer elements.
+    fn relate_to_array_rest(&mut self, s: TyId, p: TyId, slots: &mut Slots) -> bool {
+        let Some(target) = self.ty.array_rest_of(p).cloned() else {
+            return false;
+        };
+        let (fixed, rest) = match (self.ty.array_rest_of(s).cloned(), self.ty.kind(s)) {
+            (Some((fixed, rest)), _) => (fixed, Some(rest)),
+            (None, TyKind::Tuple(xs)) => (xs.clone(), None),
+            _ => return false,
+        };
+        fixed.len() >= target.0.len()
+            && (fixed.iter().enumerate()).all(|(i, x)| {
+                let y = Self::array_rest_at(&target, i);
+                self.relate(*x, y, slots)
+            })
+            && rest.is_none_or(|r| self.relate(r, target.1, slots))
+    }
+
     /// Does `null` / `undefined` extend `p`?
     pub(super) fn relate_nothing(&self, n: Nothing, p: TyId) -> bool {
         if matches!(self.dynamic(p), Some(Dynamic::Any | Dynamic::Unknown)) {
@@ -152,6 +171,9 @@ impl Ctx<'_> {
                 matches!((num_value(&a), num_value(&b)), (Some(x), Some(y)) if x == y)
             }
             (TyKind::Literal(v), _) => self.lit_base(&v) == p,
+            (_, TyKind::Array(_)) if self.ty.array_rest_of(p).is_some() => {
+                self.relate_to_array_rest(s, p, slots)
+            }
             // A read-only array is no mutable one (#3061); a mutable one is a read-only one.
             (TyKind::Array(a), TyKind::Array(b)) => {
                 (!self.ty.is_readonly_array(s) || self.ty.is_readonly_array(p))
@@ -194,6 +216,11 @@ impl Ctx<'_> {
                 };
                 ok && self.relate(sr, pr, slots)
             }
+            // A function with members is its function (`crate::callables`).
+            (TyKind::Adt(..), TyKind::FnPtr { .. }) => match self.call_type(s) {
+                Some(f) => self.relate(f, p, slots),
+                None => false,
+            },
             (_, TyKind::Adt(..)) if self.record_type_args(p).is_some() => {
                 self.relate_to_record(s, p, slots)
             }
@@ -211,6 +238,13 @@ impl Ctx<'_> {
                     None => false,
                 }
             }
+            // A subclass's object as a class's view (`crate::class_views`).
+            (TyKind::Adt(..), TyKind::Dyn(pd, pa)) if self.is_view(pd) => {
+                match self.find_impl(s, pd) {
+                    Some((_, sa, _)) => sa.iter().zip(&pa).all(|(x, y)| self.relate(*x, *y, slots)),
+                    None => false,
+                }
+            }
             _ => false,
         }
     }
@@ -221,7 +255,31 @@ impl Ctx<'_> {
         if self.dynamic(s) == Some(Dynamic::Any) || self.has_type_params(c) {
             return true;
         }
+        let s = self.without_optional_params(s, c).unwrap_or(s);
         self.relate(s, c, &mut Slots::default())
+    }
+
+    /// Function type `s` (or a function with members') with the parameters function type `c` lists,
+    /// when it has more and a call may leave those out (`(x: number, y?: string) => …` for a `(x:
+    /// number) => …`).
+    fn without_optional_params(&mut self, s: TyId, c: TyId) -> Option<TyId> {
+        let s = self.call_type(s).unwrap_or(s);
+        let (TyKind::FnPtr { params: want, .. }, TyKind::FnPtr { params, .. }) =
+            (self.ty.kind(c), self.ty.kind(s))
+        else {
+            return None;
+        };
+        let more = params.get(want.len()..).filter(|m| !m.is_empty())?;
+        let may_miss = |t: &TyId| self.ty.nothing_of(*t).is_some_and(|n| n.has_undefined());
+        if !more.iter().all(may_miss) {
+            return None;
+        }
+        let n = want.len();
+        let mut kind = self.ty.kind(s).clone();
+        if let TyKind::FnPtr { params, .. } = &mut kind {
+            params.truncate(n);
+        }
+        Some(self.ty.intern(kind))
     }
 
     /// Is `p` an `infer` placeholder or a wildcard (which take `null` and `undefined` too)?

@@ -1,0 +1,49 @@
+{"a":1}
+{"a":1,"b":2}
+caught p.b
+caught p.toJSON
+nested {"p":{"x":1},"q":{"y":2}}
+> n.toJSON, n keys, n.p, p.toJSON, p keys, p.x, n.q, q.toJSON, q keys, q.y
+nested outer q caught p keys
+> n.toJSON, n keys, n.p, p.toJSON, p keys
+nested p caught p.x
+> n.toJSON, n keys, n.p, p.toJSON, p keys, p.x
+nested q caught q.y
+> n.toJSON, n keys, n.p, p.toJSON, p keys, p.x, n.q, q.toJSON, q keys, q.y
+array [{"x":1},{"y":2}]
+> p.toJSON, p keys, p.x, q.toJSON, q keys, q.y
+object {"one":{"x":1},"two":{"y":2},"hooked":"h1"}
+> p.toJSON, p keys, p.x, q.toJSON, q keys, q.y, toJSON 1
+indent {
+ "p": {
+  "x": 1
+ },
+ "q": {
+  "y": 2
+ }
+}
+> p.toJSON, p keys, p.x, q.toJSON, q keys, q.y
+array p.x
+> p.toJSON, p keys, p.x
+object p.x
+> p.toJSON, p keys, p.x
+indent p.x
+> p.toJSON, p keys, p.x
+any {"a":1,"h":"h2"}
+> o.toJSON, o keys, o.a, o.u, o.h, toJSON 2
+any i.z
+> o.toJSON, o keys, o.a, i.toJSON, i keys, i.z
+any [1,"two",null]
+> l.toJSON, l.length, l.0, l.1, l.2
+any l.1
+> l.toJSON, l.length, l.0, l.1
+any f keys
+> f.toJSON, f keys
+any w.b
+> v.toJSON, v keys, v.a, w.toJSON, w keys, w.b
+own 7
+a string
+Converting circular structure to JSON
+async late.a
+rejected late keys
+finally f.a

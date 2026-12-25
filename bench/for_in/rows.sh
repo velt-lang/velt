@@ -5,6 +5,7 @@
 # Usage: for_in_rows.sh <base velt> <base std> <head velt> <head std> <out dir>
 # Prints `<program> base=<n> head=<n> <change %> <same-output|OUTPUT-DIFFERS>` to <out>/rows.log.
 set -u
+. "$(dirname "${BASH_SOURCE[0]}")/../pinned_zig.sh"
 VB=$1; BASE=$2; VH=$3; HEAD=$4; R=$5; mkdir -p $R
 L=$R/rows.log; : > $L
 cd "$(dirname "$0")/../.."

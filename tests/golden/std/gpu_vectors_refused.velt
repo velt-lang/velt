@@ -1,0 +1,15 @@
+// What the operators of velt/gpu's vectors don't take: each error says what to write.
+import { vec2f, vec3f } from "velt/gpu";
+import type { Vec3f } from "velt/gpu";
+
+const v = vec3f(1, 2, 3);
+const wide = 0.5;
+const whole: i32 = 2;
+
+console.log(v * wide);
+console.log(wide * v);
+console.log(v + whole);
+console.log(v + vec2f(1, 2));
+console.log(v % 2);
+v.x = 1;
+const two: Vec3f = vec2f(1, 2);

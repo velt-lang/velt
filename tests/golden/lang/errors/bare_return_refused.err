@@ -1,0 +1,5 @@
+bare_return_refused.velt:5:11: error: function `closure` must return a value of type `unknown` on every path
+bare_return_refused.velt:3:10: error: function `b` must return a value of type `unknown` on every path
+bare_return_refused.velt:9:16: error: function `h` must return a value of type `unknown` on every path
+bare_return_refused.velt:13:5: error: mismatched types
+bare_return_refused.velt:19:3: error: mismatched types

@@ -1,0 +1,262 @@
+// One value passed twice in a call, as an owned and as a borrowed argument: the callee may free the
+// first while it still reads the second (#5467).
+function id(x: number[]): number[] {
+  return x;
+}
+
+function idp(x: P): P {
+  return x;
+}
+
+class P {
+  constructor(public n: number, public s: string) {}
+  child: number[] = [7, 8];
+  self(): P {
+    return this;
+  }
+  add(o: P): string {
+    const n = this.self().n;
+    const q = new P(9, "zz" + n);
+    return o.n + o.s + q.s;
+  }
+  both(a: P, b: P): string {
+    const n = idp(a).n;
+    const q = new P(5, "q" + n);
+    return b.s + this.s + q.s;
+  }
+}
+
+type O = { v: number[] };
+
+function g(a: number[], b: number[]): string {
+  const n = id(a).length;
+  const z = [9, 9, 9];
+  return b.join() + " " + n + z.length;
+}
+
+function g2(b: number[], a: number[]): string {
+  const n = id(a).length;
+  const z = [9, 9, 9];
+  return b.join() + " " + n + z.length;
+}
+
+function gf(a: number[], b: () => string): string {
+  const n = id(a).length;
+  const z = [9, 9, 9];
+  return b() + " " + n + z.length;
+}
+
+function go(a: number[], b: O): string {
+  const n = id(a).length;
+  const z = [9, 9, 9];
+  return b.v.join() + " " + n + z.length;
+}
+
+function store(a: P[], c: P): void {
+  a.push(c);
+  a.length = 0;
+}
+
+function gs(a: P, b: P): string {
+  const q: P[] = [];
+  store(q, a);
+  const z = new P(1, "zz" + a.n);
+  return b.s + z.s;
+}
+
+function gp(a: P, b: number[]): string {
+  const n = idp(a).n;
+  const z = [9, 9];
+  return b.join() + n + z.length;
+}
+
+function mk(): P {
+  return new P(3, "ab" + String(Math.floor(2.5)));
+}
+
+function arr(): number[] {
+  return [1, 2, 3];
+}
+
+function param(xs: number[]): string {
+  return g(xs, xs);
+}
+
+function pick(c: boolean): string {
+  const xs = arr();
+  const ys = arr();
+  ys.push(4);
+  return g(c ? xs : ys, xs);
+}
+
+function pick2(c: boolean): string {
+  const xs = arr();
+  const ys = arr();
+  ys.push(4);
+  return g2(xs, c ? xs : ys);
+}
+
+function pick3(c: boolean): string {
+  const xs = arr();
+  const ys = arr();
+  return g(xs, c ? xs : ys);
+}
+
+class H {
+  t: string;
+  constructor(a: number[], b: number[]) {
+    const n = id(a).length;
+    const z = [9, 9, 9];
+    this.t = b.join() + n + z.length;
+  }
+}
+
+function rest(a: number[], ...r: number[][]): string {
+  const n = id(a).length;
+  const z = [9, 9, 9];
+  return r[0].join() + n + z.length;
+}
+
+async function ag(a: number[], b: number[]): Promise<string> {
+  const n = id(a).length;
+  await null;
+  const z = [9, 9, 9];
+  return b.join() + n + z.length;
+}
+
+function str(a: string, b: string): string {
+  const k: string[] = [a];
+  k.length = 0;
+  const z = "zzzz".repeat(12);
+  return b + z.length;
+}
+
+async function main(): Promise<void> {
+  {
+    const xs = arr();
+    console.log("two", g(xs, xs));
+  }
+  {
+    const xs = arr();
+    console.log("owned second", g2(xs, xs));
+  }
+  {
+    const xs = arr();
+    console.log("closure", gf(xs, () => xs.join()));
+  }
+  {
+    const xs = arr();
+    const f = () => xs.join();
+    console.log("held closure", gf(xs, f));
+  }
+  {
+    const xs = arr();
+    const f = () => xs.join();
+    const h = () => f();
+    console.log("held twice", gf(xs, () => h()));
+  }
+  {
+    const o: O = { v: arr() };
+    console.log("part", go(o.v, o));
+  }
+  {
+    const p = mk();
+    console.log("whole and part", gp(p, p.child));
+  }
+  {
+    const p = mk();
+    console.log("receiver", p.add(p));
+  }
+  {
+    const p = mk();
+    console.log("three", p.both(p, p));
+  }
+  {
+    const p = mk();
+    console.log("stored", gs(p, p));
+  }
+  {
+    const ps = [mk()];
+    console.log("element", gs(ps[0], ps[0]), gp(ps[0], ps[0].child));
+  }
+  console.log("param", param(arr()));
+  console.log(
+    "pick",
+    pick(true),
+    pick(false),
+    pick2(true),
+    pick2(false),
+    pick3(true),
+    pick3(false),
+  );
+  {
+    const xs = arr();
+    console.log("new", new H(xs, xs).t);
+  }
+  {
+    const xs = arr();
+    console.log("rest", rest(xs, xs));
+  }
+  {
+    const xs = arr();
+    console.log("async", await ag(xs, xs));
+  }
+  {
+    const xs = arr();
+    console.log(
+      "called closure",
+      ((a: number[]) => {
+        const n = id(a).length;
+        const z = [9, 9, 9];
+        return xs.join() + n + z.length;
+      })(xs),
+    );
+  }
+  {
+    const xs = arr();
+    const f = (a: number[]) => {
+      const n = id(a).length;
+      const z = [9, 9, 9];
+      return xs.join() + n + z.length;
+    };
+    console.log("called held", f(xs));
+  }
+  {
+    const s = "long text ".repeat(9);
+    console.log("string", str(s, s));
+  }
+  {
+    let xs: number[] | null = arr();
+    if (xs !== null) {
+      console.log("narrowed", g(xs, xs));
+    }
+  }
+  {
+    const t: [number[], number[]] = [arr(), [4]];
+    console.log("tuple", g(t[0], t[0]), g(t[0], t[1]));
+  }
+  {
+    let r = "";
+    for (let i = 0; i < 2; i++) {
+      const xs = arr();
+      xs.push(i);
+      r += g(xs, xs);
+    }
+    console.log("loop", r);
+  }
+  {
+    const xs = arr();
+    const u: number[][] = [xs];
+    console.log("alias", g(xs, u[0]));
+  }
+  {
+    const xs = arr();
+    try {
+      console.log("try", g(xs, xs));
+    } catch {
+      console.log("no");
+    }
+  }
+}
+
+main();

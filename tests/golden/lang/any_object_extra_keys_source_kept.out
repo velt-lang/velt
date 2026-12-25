@@ -1,0 +1,22 @@
+source written 1 first name, on the heap written to the source true false
+0 1 undefined one true
+1 2 undefined two false
+2 3 undefined three false
+3 4 undefined four false
+4 5 undefined five false
+5 6 undefined six false
+6 7 undefined seven false
+7 8 undefined eight false
+8 9 undefined nine false
+9 10 undefined ten false
+10 11 no other key undefined false
+record of a 1 undefined undefined false false
+record of a, name 1 n undefined false false
+record with b 1 n 2 true false
+record b deleted 1 n undefined false false
+3 undefined 3
+added later 1 undefined 5 true false
+true 12 12
+true 5
+tag 3 tag 2 tag 0 2
+1 1

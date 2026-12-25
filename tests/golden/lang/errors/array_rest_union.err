@@ -1,0 +1,10 @@
+array_rest_union.velt:8:9: error: destructuring `Cmd`, a union of tuple types with an array rest, is not supported yet (#4885)
+array_rest_union.velt:17:9: error: destructuring with `[...]` is not supported yet (#943) on `readonly [X, ...T[]]`, a tuple with a spread of a type parameter
+array_rest_union.velt:11:17: error: converting to `Cmd`, a union of tuple types with an array rest, is not supported yet (#4885)
+array_rest_union.velt:13:15: error: converting to `Cmd`, a union of tuple types with an array rest, is not supported yet (#4885)
+array_rest_union.velt:38:39: error: mismatched types
+array_rest_union.velt:39:39: error: mismatched types
+array_rest_union.velt:40:38: error: mismatched types: expected `readonly [Dog, ...Pet[]]`, found `readonly Pet[]`
+array_rest_union.velt:57:38: error: the tuple type `readonly [Hound, Animal, ...Pet[]]` is not supported yet with elements that fit two members of the union (#5379)
+array_rest_union.velt:58:29: error: the tuple type `readonly [Hound, ...(Named | Pet)[]]` is not supported yet with elements that fit two members of the union (#5379)
+array_rest_union.velt:15:17: error: the tuple type `readonly [string, ...f64[]]` can't be indexed with a negative value

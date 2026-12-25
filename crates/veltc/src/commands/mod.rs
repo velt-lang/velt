@@ -7,7 +7,7 @@
 
 mod answers;
 mod build;
-mod check;
+pub(crate) mod check;
 mod clean;
 pub mod cpu;
 mod doc;
@@ -83,6 +83,7 @@ pub fn execute(cmd: Command) -> ExitCode {
             watch,
             filter,
             exact,
+            pass_with_no_tests,
             no_run,
             json,
             cpu,
@@ -94,6 +95,7 @@ pub fn execute(cmd: Command) -> ExitCode {
                 locked,
                 filter,
                 exact,
+                pass_with_no_tests,
                 no_run,
                 json,
                 cpu,

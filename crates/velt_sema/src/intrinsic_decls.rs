@@ -37,18 +37,26 @@ use Intrinsic as I;
 pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     // any.velt
     ("anyDelete", Op(I::AnyDelete)),
+    // An `AnySet` of type `bool`, whether it was written, or `string`, why it was refused.
+    ("anyTrySet", Op(I::AnySet)),
     ("anyPromise", Op(I::AnyPromise)),
     ("anyIsPromise", Op(I::AnyIsPromise)),
     ("holdsDynamic", Op(I::HoldsDynamic)),
+    ("holdsString", Op(I::HoldsString)),
     ("anyIsList", Op(I::AnyIsList)),
+    ("anyRecordSymbols", Op(I::AnyRecordSymbols)),
     ("anyProxyTarget", Op(I::AnyProxyTarget)),
+    ("anyHasAccessor", Op(I::AnyHasAccessor)),
+    ("anyAccessor", Op(I::AnyAccessor)),
     ("anyZeroSign", Op(I::AnyZeroSign)),
     ("anyMethodCalled", Op(I::AnyMethodCalled)),
     ("anyToPrimitive", AnyToPrimitive),
+    ("anyToKept", Op(I::AnyTo)),
     ("noteStdUse", Op(I::NoteStdUse)),
     ("stdUsed", Op(I::StdUsed)),
     // array.velt
     ("arrayByteLength", Op(I::ArrayByteLength)),
+    ("arrayClearPair", Op(I::ArrayClearPair)),
     ("arrayCopyBytes", Op(I::ArrayCopyBytes)),
     ("arrayDataAddress", Op(I::ArrayDataAddress)),
     ("arrayReadAddress", Op(I::ArrayReadAddress)),
@@ -62,6 +70,7 @@ pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     ("arraySetLen", Op(I::ArraySetLen)),
     ("arraySwap", Op(I::ArraySwap)),
     ("arraySwapNested", Op(I::ArraySwapNested)),
+    ("arrayTake", Op(I::ArrayTake)),
     ("arrayTruncate", Op(I::ArrayTruncate)),
     ("arrayWithCapacity", Op(I::ArrayWithCapacity)),
     ("arrayZeroed", Op(I::ArrayZeroed)),
@@ -76,6 +85,7 @@ pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     ("atomicStore", Op(I::AtomicStore)),
     // compare.velt
     ("hash", Op(I::Hash)),
+    ("hashBySecret", Op(I::HashBySecret)),
     ("includesEq", Op(I::IncludesEq)),
     ("keyEq", Op(I::KeyEq)),
     ("keyOf", Op(I::KeyOf)),
@@ -86,6 +96,8 @@ pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     ("asyncGeneratorValue", Op(I::AsyncGeneratorValue)),
     ("generatorResume", Op(I::GeneratorResume)),
     ("generatorResumeWith", Op(I::GeneratorResumeWith)),
+    ("generatorClosing", Op(I::GeneratorClosing)),
+    ("generatorDispose", Op(I::GeneratorDispose)),
     ("generatorReturn", Op(I::GeneratorReturn)),
     ("generatorThrow", Op(I::GeneratorThrow)),
     ("generatorValue", Op(I::GeneratorValue)),
@@ -101,6 +113,7 @@ pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     // ownership.velt
     ("share", Op(I::Share)),
     ("transfer", Op(I::Transfer)),
+    ("workerInstall", Op(I::WorkerInstall)),
     // reflect.velt
     ("anyReflectCount", Op(I::AnyReflectCount)),
     ("anyReflectHook", Op(I::AnyReflectHook)),
@@ -110,6 +123,7 @@ pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     ("anyReflectValue", Op(I::AnyReflectValue)),
     ("identity", Op(I::Identity)),
     ("isTypedProxy", Op(I::IsTypedProxy)),
+    ("keepsKeys", Op(I::KeepsKeys)),
     ("toAny", Op(I::ToAny)),
     // inline.velt
     // report.velt
@@ -117,6 +131,7 @@ pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     ("inspect", Op(I::Inspect)),
     ("inspectNested", Op(I::InspectNested)),
     ("throwLoc", Op(I::ThrowLoc)),
+    ("uncaught", Op(I::Uncaught)),
     // native.velt
     ("nativeThreads", Op(I::NativeThreads)),
     // simd.velt
@@ -189,6 +204,7 @@ pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     ("firstFulfilled", Op(I::PromiseAny)),
     ("spawnHandled", Op(I::SpawnHandled)),
     ("lazyPromise", Op(I::PromiseLazy)),
+    ("promisesHandled", Op(I::PromisesHandled)),
     ("moduleStateUsed", Op(I::ModuleStateUsed)),
     // thread_local.velt
     ("threadLocalGet", Op(I::ThreadLocalGet)),
@@ -206,6 +222,7 @@ pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     ("mayAlias", Op(I::MayAlias)),
     ("isUnique", Op(I::IsUnique)),
     ("needsDrop", Op(I::NeedsDrop)),
+    ("dropMayDispose", Op(I::DropMayDispose)),
     ("needsTransfer", Op(I::NeedsTransfer)),
     ("nullAs", Op(I::NullAs)),
     // record_view.velt
@@ -218,6 +235,14 @@ pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     ("recordViewProxy", Op(I::RecordViewProxy)),
     ("recordViewSet", Op(I::RecordViewSet)),
     ("recordViewSync", Op(I::RecordViewSync)),
+    ("recordShapeKey", Op(I::RecordShapeKey)),
+    ("recordShapeKeyStr", Op(I::RecordShapeKeyStr)),
+    ("recordShapeLen", Op(I::RecordShapeLen)),
+    ("recordShapeTag", Op(I::RecordShapeTag)),
+    ("recordShapedClear", Op(I::RecordShapedClear)),
+    ("recordShapedIs", Op(I::RecordShapedIs)),
+    ("recordShapedOf", Op(I::RecordShapedOf)),
+    ("recordShapedPut", Op(I::RecordShapedPut)),
     // weak.velt
     ("weakMapDelete", Op(I::WeakMapDelete)),
     ("weakMapDrop", Op(I::WeakMapDrop)),

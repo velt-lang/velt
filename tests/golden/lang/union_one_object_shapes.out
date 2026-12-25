@@ -1,0 +1,11 @@
+adapt true true true 1 0 2
+proxy 0 true false
+proxy2 true -1 1 true
+proxy3 true 1
+map v0 v0 3 false
+field true false false true
+generic 1 1
+nested true 0
+p p no
+unknown true true
+setops true 1 1

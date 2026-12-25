@@ -1,0 +1,99 @@
+// An `async` handler that calls a function through `any` and throws an error of its own that its
+// promise's written errors leave out: the error is reported, as in a handler that calls nothing
+// through `any`. A `catch` would read it as the written one.
+class MyErr extends Error {
+  code = 7;
+}
+
+const guard = (k: string): void => {
+  if (k === "bad") {
+    throw new TypeError("refused " + k);
+  }
+};
+const hook: any = guard;
+let count = 0;
+
+function note(k: string): void {
+  hook(k);
+}
+
+function own(): void {
+  note("ok");
+  if (count === 0) {
+    throw new RangeError("own");
+  }
+}
+
+async function use(p: Promise<number, MyErr> | number): Promise<void> {
+  try {
+    await p;
+  } catch (e) {
+    console.log(e.code, e.message);
+  }
+}
+
+function go(f: () => Promise<number, MyErr> | number): Promise<void> {
+  return use(f());
+}
+
+function never(f: () => Promise<number, never> | number): unknown {
+  return f();
+}
+
+type Handlers = { press?: () => Promise<void, MyErr> | void };
+
+function handlers(h: Handlers): Handlers {
+  return h;
+}
+
+await go(() => {
+  note("ok");
+  return 1;
+});
+await go(async () => {
+  note("ok");
+  throw new MyErr("written");
+});
+await go(async () => {
+  note("ok");
+  if (count === 0) {
+    throw new RangeError("mine");
+  }
+  return 1;
+});
+await go(async () => {
+  own();
+  return 1;
+});
+await go(async () => {
+  try {
+    note("ok");
+    throw new RangeError("again");
+  } catch (e) {
+    throw e;
+  }
+});
+never(() => {
+  note("ok");
+  return 1;
+});
+never(async () => {
+  note("ok");
+  if (count === 0) {
+    throw "a string";
+  }
+  return 2;
+});
+handlers({
+  press: () => {
+    note("ok");
+  },
+});
+handlers({
+  press: async () => {
+    note("ok");
+    if (count === 0) {
+      throw new RangeError("pressed");
+    }
+  },
+});

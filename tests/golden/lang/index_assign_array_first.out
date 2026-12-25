@@ -1,0 +1,18 @@
+text += ["first text 1","second text 1 and more"] ["first text 20","second text 20"] 0
+text += v ["first text 1!","second text 1"] ["first text 7","second text 7"] first text 1!
+nums += [6,2] [20,21] 0
+nums |= [5,2] [20,21] 0
+nums >>>= [0,2] [7,8] 0
+nums ++ [2,2] [7,8] 1
+nums -- [0,2] [7,8] 0
+small ^= [2,2] [7,8] 0
+small ++ [2,2] [7,8] 1
+mixed -= [-4,2] [20,21] 0
+mixed ++ [2,2] [7,8] 0
+floats |= {"0":7,"1":2} {"0":7,"1":8} 0
+grid |= [[1,11]] [[7,8]] 0
+row |= [[9,2]] [[7,8]] 0
+pairs += [[1,"p and more"]] [[20,"p"]] 0
+box += {"list":["boxed 1 and more"]} {"list":["boxed 20"]} 0
+objects ++ [{"n":2}] [{"n":7}] 1
+a,b! c,d

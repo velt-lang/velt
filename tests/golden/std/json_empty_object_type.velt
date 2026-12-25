@@ -1,0 +1,9 @@
+// `JSON.stringify` of a type holding an object type without members, and one with a member only.
+interface C {
+  name: string;
+  props: {};
+}
+
+const c: C = { name: "a", props: {} };
+console.log(JSON.stringify(c));
+console.log(JSON.stringify([{ e: {} }, { e: {} }]));

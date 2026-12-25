@@ -1,0 +1,38 @@
+// `await` of an optional `Promise<unknown>` or `Promise<any>`: the result is an `unknown`, which holds
+// `undefined` or `null` where there is no promise (#5484).
+async function main() {
+  const a: any = { st: "k", p: Promise.resolve("v") };
+  const r = a as { st: string; p?: Promise<unknown> };
+  console.log(r.st, await r.p);
+  const e = {} as { p?: Promise<unknown>; q?: Promise<any> };
+  console.log(await e.p, await e.q, await e?.p);
+  const opt = (b: boolean): Promise<unknown> | undefined => b ? Promise.resolve(3) : undefined;
+  const nul = (b: boolean): Promise<unknown> | null => b ? Promise.resolve(null) : null;
+  console.log(
+    await opt(true),
+    await opt(false),
+    await nul(true),
+    await nul(false),
+    (await nul(false)) === null,
+    (await opt(false)) === undefined,
+  );
+  const mixed = (k: number): Promise<void> | Promise<unknown> | undefined =>
+    k === 0 ? undefined : k === 1 ? Promise.resolve() : Promise.resolve("m");
+  console.log(await mixed(0), await mixed(1), await mixed(2));
+  const either = (k: number): Promise<unknown> | string => k ? Promise.resolve([k]) : "plain";
+  console.log(await either(0), await either(2));
+  async function adopt(b: boolean): Promise<unknown> {
+    return opt(b);
+  }
+  console.log(await adopt(true), await adopt(false));
+  const m = new Map<string, Promise<unknown>>([["a", Promise.resolve(1)]]);
+  console.log(await m.get("a"), await m.get("b"));
+  const bad = (): Promise<unknown> | undefined => Promise.reject(new Error("no"));
+  try {
+    await bad();
+  } catch (x) {
+    console.log((x as Error).message);
+  }
+}
+
+main();

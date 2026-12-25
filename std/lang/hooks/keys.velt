@@ -16,6 +16,8 @@ export const INSPECT = Symbol.for("nodejs.util.inspect.custom");
 export const TYPED_ARRAY_KIND = Symbol.for("velt.typedArray.kind");
 /** `xs[i]` of an array where JS reads `undefined` past the end. */
 export const ARRAY_GET = Symbol("arrayGet");
+/** Arrays: `[i, xs[i]]`, what a `for...of` over `xs.entries()` reads at each step. */
+export const ARRAY_ENTRY_AT = Symbol("arrayEntryAt");
 /** `xs.reduce(f)` without an initial value: the first element starts the accumulation. */
 export const ARRAY_REDUCE_FIRST = Symbol("arrayReduceFirst");
 /** `xs.reduceRight(f)` without an initial value: the last element starts the accumulation. */
@@ -30,6 +32,8 @@ export const VIEW_SIZE = Symbol("viewSize");
 export const VIEW_EMPTY_TEXT = Symbol("viewEmptyText");
 /** Buffer views: the bytes `Buffer.from` makes of one. */
 export const VIEW_BYTES = Symbol("viewBytes");
+/** Buffer views: the memory one is of, and its range in it. */
+export const VIEW_RANGE = Symbol("viewRange");
 
 /** `JsonValue`: appends what `console.log` prints for the value to a string builder. */
 export const JSON_INSPECT = Symbol("jsonInspect");
@@ -37,10 +41,22 @@ export const JSON_INSPECT = Symbol("jsonInspect");
 export const JSON_WRITE = Symbol("jsonWrite");
 /** `JsonValue` (static): one value read by a JSON reader, as decoders read a `JsonValue`. */
 export const JSON_FROM_READER = Symbol("jsonFromReader");
+/** `JsonValue`: its kind (`TREE_*`, std/encoding/json/tree.velt). */
+export const JSON_KIND = Symbol("jsonKind");
+/** `JsonValue`: a number's value, a boolean's as 1 or 0. */
+export const JSON_NUMBER = Symbol("jsonNumber");
+/** `JsonValue`: a string's text. */
+export const JSON_TEXT = Symbol("jsonText");
+/** `JsonValue` (static): the value of a `null`, boolean, number or string. */
+export const JSON_OF_PRIMITIVE = Symbol("jsonOfPrimitive");
 /** `Map`: a cursor before the first entry of a live `for...of` loop. */
 export const MAP_CURSOR = Symbol("mapCursor");
 /** `Map`: moves a cursor to the next live entry. */
 export const MAP_ADVANCE = Symbol("mapAdvance");
+/** `Map`: the walk over its entries of a loop over one held as `any`. */
+export const MAP_WALK = Symbol("mapWalk");
+/** `Set`: the iterator a loop over one held as `any` walks, a subclass's own if it has one. */
+export const SET_WALK = Symbol("setWalk");
 /** `Map`: the key of the entry a cursor is at. */
 export const MAP_KEY_AT = Symbol("mapKeyAt");
 /** `Map`: the value of the entry a cursor is at. */
@@ -49,16 +65,24 @@ export const MAP_VALUE_AT = Symbol("mapValueAt");
 export const MAP_ENTRY_AT = Symbol("mapEntryAt");
 /** `Map`: is the entry at a position live? */
 export const MAP_LIVE_AT = Symbol("mapLiveAt");
-/** `MapIterator`, `SetIterator`: one step of a loop that walks the iterator's map directly. */
+/** `MapIterator`, `SetIterator`: brings the cursor of a loop that walks the iterator's map to it. */
+export const MAP_LOAD = Symbol("mapLoad");
+/** The same: leaves the iterator done after its last value; closes an iterator helper. */
 export const MAP_STEP = Symbol("mapStep");
+/** The same: takes the iterator where that cursor moved. */
+export const MAP_STORE = Symbol("mapStore");
+/** The same and iterator helpers: the next step of a loop through `any`; false once done. */
+export const ANY_NEXT = Symbol("anyNext");
+/** The same: the value `ANY_NEXT` moved to, as an `any`. */
+export const ANY_VALUE = Symbol("anyValue");
 /** `Generator`, `AsyncGenerator`: `return(value)` called through `any`, closing with `value`. */
 export const GENERATOR_RETURN_VALUE = Symbol("generatorReturnValue");
 /** `Map`: the value of a key known to be present. */
 export const MAP_AT = Symbol("mapAt");
-/** `Map`: marks a record's map as made by `Object.create(null)`. */
-export const MAP_MARK_NULL_PROTO = Symbol("mapMarkNullProto");
-/** `Map`: was the map marked by `MAP_MARK_NULL_PROTO`? */
-export const MAP_IS_NULL_PROTO = Symbol("mapIsNullProto");
+/** `Map`: marks a record's map (`NULL_PROTO`, `DEFINES` of `velt/lang/map/layout`). */
+export const MAP_MARK = Symbol("mapMark");
+/** `Map`: was the map marked with one of these by `MAP_MARK`? */
+export const MAP_IS_MARKED = Symbol("mapIsMarked");
 /** `Map`: does the newest key start with a digit? */
 export const MAP_NEWEST_KEY_DIGIT = Symbol("mapNewestKeyDigit");
 /** `Map`: the positions of the live entries. */
@@ -71,10 +95,6 @@ export const THIS_FN_BIND = Symbol("thisFnBind");
 export const THIS_FN_SAME = Symbol("thisFnSame");
 /** `ThisFn`: the hash agreeing with `THIS_FN_SAME`. */
 export const THIS_FN_HASH = Symbol("thisFnHash");
-/** `Proxy`: what `getGetter` does for the compiler and `Reflect`. */
-export const PROXY_GET_GETTER = Symbol("proxyGetGetter");
-/** `Proxy`: what `readsGetter` does for the compiler and `Reflect`. */
-export const PROXY_READS_GETTER = Symbol("proxyReadsGetter");
 /** `Proxy`: what `view` does for the compiler and `Reflect`. */
 export const PROXY_VIEW = Symbol("proxyView");
 /** `Proxy`: what `isView` does for the compiler and `Reflect`. */
@@ -146,6 +166,8 @@ export const RECORD_EXTEND = Symbol("recordExtend");
 export const RECORD_EXTEND_FROM = Symbol("recordExtendFrom");
 /** `Record`: what `extendMaybe` does for the compiler. */
 export const RECORD_EXTEND_MAYBE = Symbol("recordExtendMaybe");
+/** `Record`: the symbol-keyed entries `RECORD_EXTEND` copies last. */
+export const RECORD_EXTEND_SYMBOLS = Symbol("recordExtendSymbols");
 /** `Record`: what `get` does for the compiler. */
 export const RECORD_GET = Symbol("recordGet");
 /** `Record`: what `has` does for the compiler. */
@@ -156,6 +178,11 @@ export const RECORD_IN_ANY = Symbol("recordInAny");
 export const RECORD_IS_NULL_PROTO = Symbol("recordIsNullProto");
 /** `Record`: what `keyNames` does for the compiler. */
 export const RECORD_KEY_NAMES = Symbol("recordKeyNames");
+/** `Record`: a view of a proxy as JSON writes it (std/lang/hooks/proxy_record.velt). */
+export const RECORD_JSON = Symbol("recordJson");
+/** `Record`: the keys JSON writes for such a view, and the value of one, read when written. */
+export const RECORD_JSON_KEYS = Symbol("recordJsonKeys");
+export const RECORD_JSON_AT = Symbol("recordJsonAt");
 /** `Record`: the start of `for (k in r)`, a walk of its keys (std/prelude/record_walk.velt). */
 export const RECORD_KEY_WALK = Symbol("recordKeyWalk");
 /** `Record`: the next step of a `for (k in r)` walk. */
@@ -177,6 +204,8 @@ export const RECORD_SIZE = Symbol("recordSize");
  * `Object.defineProperty` defined, which a spread leaves out.
  */
 export const RECORD_SPREAD_TAKES = Symbol("recordSpreadTakes");
+/** `Record`: a shaped record turned into a plain one (std/lang/hooks/record_shaped.velt). */
+export const RECORD_UNSHAPE = Symbol("recordUnshape");
 /** `Record`: what `values` does for the compiler. */
 export const RECORD_VALUES = Symbol("recordValues");
 /** `Record`: what `accessor` does for the compiler. */
@@ -209,6 +238,8 @@ export const RECORD_HAS_SYM = Symbol("recordHasSym");
 export const RECORD_IN_KEYED = Symbol("recordInKeyed");
 /** `Record`: what `ownKeys` does for the compiler. */
 export const RECORD_OWN_KEYS = Symbol("recordOwnKeys");
+/** `Record`: its symbol keys with their values (std/lang/record/reflect.velt). */
+export const RECORD_SYMBOL_ENTRIES = Symbol("recordSymbolEntries");
 /** `Record`: what `ownSymbols` does for the compiler. */
 export const RECORD_OWN_SYMBOLS = Symbol("recordOwnSymbols");
 /** `Record`: what `putAccessor` does for the compiler. */
@@ -229,6 +260,8 @@ export const RECORD_SYM_SET = Symbol("recordSymSet");
 export const RECORD_SYM_HAS = Symbol("recordSymHas");
 /** `Record`: what `symDelete` does for the compiler. */
 export const RECORD_SYM_DELETE = Symbol("recordSymDelete");
+/** `Record`: what `symEntries` does for the compiler. */
+export const RECORD_SYM_ENTRIES = Symbol("recordSymEntries");
 /** `ObjectPrototype`: `key in p`. */
 export const PROTOTYPE_HAS_KEY = Symbol("prototypeHasKey");
 /** `ObjectPrototype`: `===`. */

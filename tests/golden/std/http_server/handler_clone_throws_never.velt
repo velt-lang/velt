@@ -1,0 +1,24 @@
+// check: no leaks
+// A handler that captures a resource runs on a copy of it on each worker, made by the resource's
+// `clone()`: one that says it throws nothing (`throws never`) counts, as one without a clause does.
+import { HttpRequest, HttpResponse, serveHttp } from "http-server";
+
+class Handle {
+  constructor(public id: number) {}
+  clone(): Handle throws never {
+    return new Handle(this.id);
+  }
+  [Symbol.dispose]() {}
+}
+
+async function main() {
+  const h = new Handle(7);
+  const server = await serveHttp({ port: 0 }, async (req: HttpRequest, res: HttpResponse) => {
+    res.send(`handle ${h.id}`);
+  });
+  const got = await fetch(`http://127.0.0.1:${server.port}/`);
+  console.log(await got.text());
+  server.close();
+}
+
+main();

@@ -11,9 +11,11 @@ use std::rc::Rc;
 
 use velt_sema::hir::{self, DefId, PassMode, TyId, TyKind};
 
+use super::boxing::ShareKind;
 use super::operand::proj;
+use super::spawn_args::SpawnedOn;
 use super::{cfunc, cint, ice, FnLower, ThunkKind, Work};
-use crate::vir::{self, Operand, Place, Proj, Rvalue, Ty};
+use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Ty};
 
 impl super::Cx<'_> {
     /// Unify a (possibly generic) pattern type with a concrete type, binding `Param(i)`.
@@ -122,9 +124,22 @@ impl super::Cx<'_> {
     /// Indexes into `Program::impls` of the impls of `iface`, in program order (indexed once,
     /// since programs may hold thousands of impls of one interface).
     pub(super) fn impls_of(&mut self, iface: DefId) -> Rc<[u32]> {
+        crate::lower::record::answer_as(
+            "impls_of",
+            iface,
+            || self.find_impls_of(iface),
+            |found| {
+                super::record::Said::List(
+                    found.iter().map(|&i| super::record::Said::Imp(i)).collect(),
+                )
+            },
+        )
+    }
+
+    fn find_impls_of(&mut self, iface: DefId) -> Rc<[u32]> {
         let index = self.iface_impls.get_or_insert_with(|| {
             let mut by_iface: FxHashMap<DefId, Vec<u32>> = FxHashMap::default();
-            for (i, imp) in self.hir.impls.iter().enumerate() {
+            for (i, imp) in self.hir.all_impls().iter().enumerate() {
                 by_iface.entry(imp.iface).or_default().push(i as u32);
             }
             by_iface.into_iter().map(|(k, v)| (k, v.into())).collect()
@@ -135,7 +150,7 @@ impl super::Cx<'_> {
     /// Method `slot` of impl `index` for concrete `ty`: the def and its type args. A default
     /// method takes the interface args plus the implementor as its last type param.
     pub(super) fn impl_method(&mut self, index: u32, ty: TyId, slot: u32) -> (DefId, Vec<TyId>) {
-        let imp = &self.hir.impls[index as usize];
+        let imp = self.hir.imp(index);
         let (iface, pattern, generics) = (imp.iface, imp.ty, imp.generics);
         let method = imp.methods[slot as usize];
         let hir::Def::Interface(idef) = self.hir.def(iface) else {
@@ -199,6 +214,7 @@ impl FnLower<'_, '_> {
         };
         let adapt = (wanted != own).then_some(wanted).flatten();
         let thunk = self.cx.func(Work::Thunk(ThunkKind::Env(adapt), def, targs));
+        self.cx.note_fn_value(def, thunk);
         let a = self.cx.closure_agg();
         self.rvalue_temp(
             Ty::Agg(a),
@@ -228,19 +244,23 @@ impl FnLower<'_, '_> {
     }
 
     /// Call `target(first, args…)` with the borrow ABI; `modes` are the callee's param modes
-    /// (`this` first) when known; `transfer`: the call starts a spawned task (its arguments are
-    /// copied for it, transfer.rs).
+    /// (`this` first) when known; `on`: the call starts a spawned task (it and the arguments are
+    /// copied for it, spawn_args.rs, and `first` is what the copy gives).
     pub(super) fn call_ptr(
         &mut self,
         target: Operand,
         first: Operand,
         args: &[hir::Expr],
         modes: Option<&[PassMode]>,
-        (ret, throws, transfer): (TyId, Option<TyId>, bool),
+        (ret, throws, mut on): (TyId, Option<TyId>, Option<SpawnedOn>),
     ) -> Operand {
         let receiver_mut = modes.is_some_and(|m| m.first() == Some(&PassMode::BorrowMut));
         let arg_modes = modes.map(|m| m.get(1..).unwrap_or_default());
-        let (mut argv, mut params) = self.borrow_args(args, arg_modes, receiver_mut, transfer);
+        let (mut argv, mut params) = self.borrow_args(args, arg_modes, receiver_mut, on.as_mut());
+        let first = match on {
+            Some(on) => self.spawned_first(on),
+            None => first,
+        };
         argv.insert(0, first);
         params.insert(0, Ty::Ptr);
         let abi = self.cx.ret_abi(ret, throws);
@@ -274,7 +294,10 @@ impl FnLower<'_, '_> {
         ty: TyId,
         transfer: bool,
     ) -> Operand {
-        if !transfer {
+        // `f(...args)` of an `f: (...args: A) => R` where `A` is a tuple: its elements are
+        // arguments of their own (`rest_tuple_args.rs`), which only the calls below pass.
+        let spread = self.rest_tuple_arg(f, args);
+        if !transfer && !spread {
             if let Some(v) = self.proxy_field_call(f, args, ty) {
                 return v;
             }
@@ -291,10 +314,11 @@ impl FnLower<'_, '_> {
                 let code = self.cx.func(Work::Fn(def, self.targs.clone()));
                 let env = Operand::Copy(Place::local(env));
                 let ret = self.sub(ty);
-                return self.call_ptr(cfunc(code), env, args, None, (ret, throws, false));
+                self.spread_last = spread;
+                return self.call_ptr(cfunc(code), env, args, None, (ret, throws, None));
             }
         }
-        if !transfer {
+        if !transfer && !spread {
             if let Some(v) = self.call_known_fn(f, args, ty, throws) {
                 return v;
             }
@@ -304,30 +328,30 @@ impl FnLower<'_, '_> {
             let fp = self.place_of(fv, fty);
             let (code, env) = self.shared_call_env(&fp, fty);
             let ret = self.sub(ty);
-            return self.call_ptr(code, env, args, None, (ret, throws, false));
+            self.spread_last = spread;
+            return self.call_ptr(code, env, args, None, (ret, throws, None));
         }
+        let ret_ty = self.sub(ty);
+        let waits = matches!(self.kind(ret_ty), TyKind::Promise(..));
         let fv = match transfer {
-            // A spawned call: the callee's state takes its captures from the environment (an
-            // async closure copies them, or shares a resource that cannot be copied,
-            // async_fn/ctor.rs `take_capture`), so it gets an environment of the task's own:
-            // the function value itself when this was its last use (sema made the callee a
-            // soft move; a unique environment moves), else a copy.
+            // A spawned call: transferred with the arguments (spawn_args.rs).
             true => {
                 let v = self.consume(f);
-                let v = self.transfer_value(v, fty);
                 self.own_value(v, fty)
             }
             // A function value read from a holder another reference reaches (a field of a
             // counted object, an element, a shared cell): the call may replace it there
             // (`this.f = …` in the function itself), which would drop its environment while it
-            // runs. It runs on a share instead, dropped after the statement.
-            false if self.callee_replaceable(f) => {
+            // runs. It runs on a share instead, dropped after the statement. So does one whose
+            // holder nothing else reaches when an argument hands the holder on or replaces the
+            // function (`t.cb(t)`, `t.cb(swap(t))`).
+            false if self.callee_replaceable(f) || self.callee_handed(f, args, waits) => {
                 let v = self.expr(f);
-                let s = self.share_value(v, fty);
-                self.own_value(s, fty)
+                self.held_fn(v, fty)
             }
             false => self.expr(f),
         };
+        let on = transfer.then(|| SpawnedOn::new(fv.clone(), fty));
         let fp = self.place_of(fv, fty);
         let code = self.rvalue_temp(
             Ty::Ptr,
@@ -339,7 +363,8 @@ impl FnLower<'_, '_> {
         );
         let ret = self.sub(ty);
         // The callee is unknown: every non-Copy argument is a plain borrow.
-        self.call_ptr(code, env, args, None, (ret, throws, transfer))
+        self.spread_last = spread;
+        self.call_ptr(code, env, args, None, (ret, throws, on))
     }
 
     /// The code and environment for a call of the function in a `shared` box at `fp`. Every thread
@@ -362,6 +387,7 @@ impl FnLower<'_, '_> {
         let entry = self.env_transfer_entry(held.clone());
         let has = self.non_null(entry.clone());
         self.when(has, done);
+        self.cycle_safepoint_copying();
         let copy = self.env_call_copy(entry, held.clone());
         self.assign(Place::local(own), Rvalue::Use(copy));
         self.goto(done);
@@ -391,6 +417,57 @@ impl FnLower<'_, '_> {
         (code, Operand::Copy(Place::local(env)))
     }
 
+    /// A share of the function value `v` (of type `fty`), held while a call runs it. The counted
+    /// environment it shares (null: none) is also in a local of its own, for
+    /// [`release_held_fn`](Self::release_held_fn).
+    fn held_fn(&mut self, v: Operand, fty: TyId) -> Operand {
+        if self.cx.share_kind(fty) != ShareKind::Closure {
+            let s = self.share_value(v, fty);
+            return self.own_value(s, fty);
+        }
+        self.cx.note_share(fty);
+        self.cx.note_tuple_copy(fty);
+        let vt = self.cx.ty(fty);
+        let src = self.operand_place(v, vt);
+        let (held, env) = (self.temp(vt), self.temp(Ty::Ptr));
+        self.share_closure(&src, &Place::local(held), Some(env));
+        self.held_fns.insert(held, env);
+        self.own_temp(held, fty);
+        Operand::Copy(Place::local(held))
+    }
+
+    /// Drop the share [`held_fn`](Self::held_fn) took, of the counted environment in `env`. The
+    /// function's holder nearly always has it still, so the count goes down here, without the
+    /// call of the environment's drop function that dropping any function value makes. That one
+    /// runs for the last reference, and for a weakly held environment (`RC_WEAK` is the sign
+    /// bit, rc.rs `release_as`). Nothing else of the function value is needed after the call.
+    pub(super) fn release_held_fn(&mut self, env: vir::Local) {
+        let hdr = self.cx.closure_agg();
+        let env = Operand::Copy(Place::local(env));
+        let done = self.new_block();
+        let counted = self.non_null(env.clone());
+        self.when(counted, done);
+        let c = self.count_place(env.clone());
+        let n = self.rvalue_temp(Ty::U64, Rvalue::Use(Operand::Copy(c.clone())));
+        let s = self.rvalue_temp(Ty::I64, Rvalue::Cast(n.clone(), Ty::I64));
+        let shared = Rvalue::Binary(BinOp::Gt, s, cint(1, Ty::I64));
+        let shared = self.rvalue_temp(Ty::Bool, shared);
+        let (dec, last) = (self.new_block(), self.new_block());
+        self.branch(shared, dec, last);
+        self.switch_to(last);
+        let ep = self.operand_place(env.clone(), Ty::Ptr);
+        let head = proj(&ep, Proj::Deref(Ty::Agg(hdr)));
+        let drop_fn = Rvalue::Use(Operand::Copy(proj(&head, Proj::Field(0))));
+        let drop_fn = self.rvalue_temp(Ty::Ptr, drop_fn);
+        self.call_entry(drop_fn, vec![env], vec![Ty::Ptr], Ty::Unit);
+        self.goto(done);
+        self.switch_to(dec);
+        let m = self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::Sub, n, cint(1, Ty::U64)));
+        self.assign(c, Rvalue::Use(m));
+        self.goto(done);
+        self.switch_to(done);
+    }
+
     /// Is the function value `e` read from a place the call may replace: one reached through a
     /// counted object (a field, an element), or rooted in a variable held in a shared cell or a
     /// module `let`'s slot? A variable of this function or a parameter, and anything inside them
@@ -408,6 +485,78 @@ impl FnLower<'_, '_> {
             }
             K::UnwrapSome(base, _) | K::UnwrapVariant { expr: base, .. } | K::Downcast(base) => {
                 self.callee_replaceable(base)
+            }
+            _ => false,
+        }
+    }
+
+    /// May the arguments `args` replace the function value `f` in the field or element it is read
+    /// from, or hand its holder to the function, which may (`t.cb(t)`, #5475)? For a holder no
+    /// other reference reaches ([`callee_replaceable`](Self::callee_replaceable) tells). An
+    /// argument that leads to the holder, or to what holds the holder, leads to the function too,
+    /// so one whose type reaches no function (`h.cmp(a, b)` of two records) hands nothing on.
+    /// Nor does one whose way to the function no function value of the program writes
+    /// ([`kept_by_all`](Self::kept_by_all)); `waits`: the call makes a promise, during which
+    /// other code runs.
+    fn callee_handed(&mut self, f: &hir::Expr, args: &[hir::Expr], waits: bool) -> bool {
+        if !self.in_holder(f) {
+            return false;
+        }
+        let mut handed = false;
+        for a in args {
+            // The argument's own code may replace the function.
+            if self.reaches_objects(a) {
+                return true;
+            }
+            let ty = self.sub(a.ty);
+            handed |= self.cx.reaches_fn(ty);
+        }
+        handed && (waits || !self.kept_by_all(f, args))
+    }
+
+    /// Does no code called through a function value write what holds the function value `f`, the
+    /// objects `f` is read through, or one the arguments lead to a function through (sema's
+    /// `Program::code_written` and `code_writes_values`: what each closure, function used as a
+    /// value and hook of the program writes, itself or through what it calls, and all that is
+    /// reached below)? Whatever `f` is then, it cannot replace or drop itself.
+    fn kept_by_all(&mut self, f: &hir::Expr, args: &[hir::Expr]) -> bool {
+        use hir::ExprKind as K;
+        let mut at = f;
+        let mut holders = 0;
+        loop {
+            at = match &at.kind {
+                K::Field { base, .. } | K::Index { base, .. } => {
+                    let ty = self.sub(base.ty);
+                    if self.cx.code_may_write(ty, 0) {
+                        return false;
+                    }
+                    holders += 1;
+                    base
+                }
+                K::UnwrapSome(base, _)
+                | K::UnwrapVariant { expr: base, .. }
+                | K::Downcast(base) => base,
+                // A name bound to a part of an object, which the name does not tell.
+                K::Local(l, _) if self.ref_bindings.contains(l) => return false,
+                K::Local(..) if holders > 0 => break,
+                _ => return false,
+            }
+        }
+        args.iter().all(|a| {
+            let ty = self.sub(a.ty);
+            !self.cx.fn_replaceable_in(ty)
+        })
+    }
+
+    /// Is the function value `f` read from a field or an element, or through a name bound to one
+    /// (`t.cb?.(t)`)?
+    fn in_holder(&self, f: &hir::Expr) -> bool {
+        use hir::ExprKind as K;
+        match &f.kind {
+            K::Field { .. } | K::Index { .. } => true,
+            K::Local(l, _) => self.ref_bindings.contains(l),
+            K::UnwrapSome(base, _) | K::UnwrapVariant { expr: base, .. } | K::Downcast(base) => {
+                self.in_holder(base)
             }
             _ => false,
         }

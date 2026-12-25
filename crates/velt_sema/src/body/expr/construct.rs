@@ -133,6 +133,7 @@ impl FnCx<'_, '_> {
                     // (`class S extends Set<string>`: `values: T[] = []`, issue #1096).
                     if let Some(e) = p.default.as_mut().filter(|_| owner != d) {
                         crate::visit::map_expr_types(e, &mut |t| self.cx.subst(t, &oargs));
+                        crate::body::defaults::inherited_default(self.cx, e, &oargs);
                     }
                 }
                 ctor_args = oargs;
@@ -157,6 +158,7 @@ impl FnCx<'_, '_> {
             js_api: false,
             rest: ctor.is_some_and(|c| crate::body::defaults::has_rest(self.cx, c)),
             defaults: self.cx.adt_param_defaults(d),
+            consts: names.consts,
         };
         self.collect_iterable_args = self.takes_iterable(d);
         self.weak_key_args = Some(d) == self.cx.prelude_adt("WeakRef");

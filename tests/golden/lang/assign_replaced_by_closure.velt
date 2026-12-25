@@ -1,0 +1,243 @@
+// A write goes to the object the target named before the value ran, also where a closure of the same
+// function, called for the value, puts another object in the variable (#5608): class objects,
+// object literals, arrays, records and tuples; an array read before its index. Closures that borrow
+// the variable, nested, passed on, async.
+// Node twin: assign_replaced_by_closure.mjs.
+class C {
+  v = 1;
+  w: { n: number } = { n: 1 };
+}
+
+function cls(): string {
+  let t = new C();
+  const old = t;
+  const r = (): number => {
+    t = new C();
+    return 9;
+  };
+  t.v = r();
+  t.v += r();
+  return `${old.v} ${t.v}`;
+}
+
+function lone(): string {
+  let t = new C();
+  const r = (): number => {
+    t = new C();
+    return 9;
+  };
+  t.v = r();
+  t.v += r();
+  return `${t.v}`;
+}
+
+function obj(): string {
+  let t = { v: 1 };
+  const old = t;
+  const r = (): number => {
+    t = { v: 1 };
+    return 9;
+  };
+  t.v = r();
+  return `${old.v} ${t.v}`;
+}
+
+function arr(): string {
+  let t = [1, 2];
+  const old = t;
+  const r = (): number => {
+    t = [1, 2];
+    return 9;
+  };
+  t[0] = r();
+  t[1] += r();
+  return `${old.join()} ${t.join()}`;
+}
+
+function larr(): string {
+  let t = [1, 2];
+  const r = (): number => {
+    t = [1, 2];
+    return 9;
+  };
+  t[0] = r();
+  t[1] += r();
+  return t.join();
+}
+
+function read(): string {
+  let t = [1, 2];
+  const r = (): number => {
+    t = [3, 4];
+    return 1;
+  };
+  const a = t[r()];
+  return `${a} ${t[r()]} ${t.join()}`;
+}
+
+function rec(): string {
+  let t: Record<string, number> = { a: 1 };
+  const r = (): number => {
+    t = { a: 1 };
+    return 9;
+  };
+  t.a = r();
+  t["a"] += r();
+  return JSON.stringify(t);
+}
+
+function twice(): string {
+  let t = new C();
+  const s = (): void => {
+    t = new C();
+  };
+  const r = (): number => {
+    s();
+    return 9;
+  };
+  t.v = r();
+  return `${t.v}`;
+}
+
+function inner(): string {
+  let t = new C();
+  const r = (): number => {
+    const q = (): void => {
+      t = new C();
+    };
+    q();
+    return 9;
+  };
+  t.v = r();
+  return `${t.v}`;
+}
+
+function passed(): string {
+  let t = new C();
+  const run = (f: () => number): number => f();
+  t.v = run(() => {
+    t = new C();
+    return 9;
+  });
+  return `${t.v}`;
+}
+
+function each(): string {
+  let t = [0];
+  t[0] = [1, 2].map((x) => {
+    t = [x];
+    return x * 10;
+  })[1];
+  return t.join();
+}
+
+function deep(): string {
+  let t = new C();
+  const r = (): number => {
+    t = new C();
+    return 9;
+  };
+  t.w.n = r();
+  return `${t.w.n}`;
+}
+
+function strs(): string {
+  let t = { s: "a" };
+  const o = t;
+  const r = (): string => {
+    t = { s: "b" };
+    return "c";
+  };
+  t.s += r();
+  return `${o.s} ${t.s}`;
+}
+
+function loop(): number {
+  let t = new C();
+  let n = 0;
+  const next = (i: number): number => {
+    if (i % 3 === 0) {
+      t = new C();
+    }
+    return i;
+  };
+  for (let i = 0; i < 10; i++) {
+    t.v = next(i);
+    n += t.v;
+  }
+  return n;
+}
+
+function same(): string {
+  let t = new C();
+  const r = (): number => {
+    t.v = 5;
+    return 9;
+  };
+  t.v = r();
+  return `${t.v}`;
+}
+
+async function aw(): Promise<string> {
+  let t = new C();
+  const r = async (): Promise<number> => {
+    t = new C();
+    return 9;
+  };
+  t.v = await r();
+  return `${t.v}`;
+}
+
+function val(): string {
+  let t = new C();
+  const old = t;
+  const r = (): number => {
+    t = new C();
+    return 9;
+  };
+  const x = (t.v = r());
+  return `${x} ${old.v} ${t.v}`;
+}
+
+function tup(): string {
+  let t: [number, string] = [1, "a"];
+  const r = (): string => {
+    t = [2, "z"];
+    return "q";
+  };
+  t[1] = r();
+  t[1] += r();
+  return t[0] + t[1];
+}
+
+function gen<T>(a: T, b: T): T {
+  let t: { v: T } = { v: a };
+  const r = (): T => {
+    t = { v: a };
+    return b;
+  };
+  t.v = r();
+  return t.v;
+}
+
+for (const [n, f] of [
+  ["cls", cls],
+  ["lone", lone],
+  ["obj", obj],
+  ["arr", arr],
+  ["larr", larr],
+  ["read", read],
+  ["rec", rec],
+  ["twice", twice],
+  ["inner", inner],
+  ["passed", passed],
+  ["each", each],
+  ["deep", deep],
+  ["strs", strs],
+  ["same", same],
+  ["val", val],
+  ["tup", tup],
+] as [string, () => string][]) {
+  console.log(n, f());
+}
+console.log("loop", loop(), "gen", gen(1, 2), gen("a", "b"), "aw", await aw());

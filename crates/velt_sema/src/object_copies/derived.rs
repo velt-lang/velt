@@ -32,6 +32,34 @@ pub(super) fn report_looks(
     in_keys: &[String],
     looks: &Dynamic,
 ) {
+    let lost = lost_of(cx, copies);
+    each_look(
+        cx,
+        (copies, &lost),
+        flagged,
+        spread_into,
+        (seen, in_keys),
+        looks,
+        &mut |cx, (c, _), into, look| report_derived(cx, c, into, look, in_keys),
+    );
+}
+
+/// What takes a copy with the fields it lost, the literal it was spread into with the spread, and
+/// the look at that.
+pub(super) type Report<'a> =
+    &'a mut dyn FnMut(&mut Ctx, (&Copy, &[String]), (TyId, Span), (TyId, Span, Seen));
+
+/// Give `report` each copy (not `flagged`) whose object literal it was spread into
+/// (`spread_into`, [`derived_targets`]) the program looks at. `lost`: the fields each left out.
+pub(super) fn each_look(
+    cx: &mut Ctx,
+    (copies, lost): (&[Copy], &[Vec<String>]),
+    flagged: &[bool],
+    spread_into: &[Vec<(TyId, Span)>],
+    (seen, in_keys): (&[(TyId, Span, Seen)], &[String]),
+    looks: &Dynamic,
+    report: Report,
+) {
     for (ci, c) in copies.iter().enumerate() {
         if flagged[ci] {
             continue;
@@ -70,7 +98,7 @@ pub(super) fn report_looks(
         let mut best: Option<Found> = None;
         for &(r, _) in &spread_into[ci] {
             for &(t, span, how) in seen {
-                if !shows_derived(cx, c, r, (t, how), in_keys, looks) {
+                if !shows_derived(cx, (c, &lost[ci]), r, (t, how), in_keys, looks) {
                     continue;
                 }
                 let rank = near(at, span);
@@ -80,7 +108,7 @@ pub(super) fn report_looks(
             }
         }
         if let Some((_, into, look)) = best {
-            report_derived(cx, c, into, look, in_keys);
+            report(cx, (c, &lost[ci]), into, look);
         }
     }
 }
@@ -140,7 +168,7 @@ pub(super) fn spreads(cx: &mut Ctx, t: TyId, target: TyId) -> bool {
 }
 
 /// The fields of `c`'s source its copy leaves out: Node's spread copies them too.
-fn lost_fields(cx: &mut Ctx, c: &Copy) -> Vec<String> {
+pub(super) fn lost_fields(cx: &mut Ctx, c: &Copy) -> Vec<String> {
     let TyKind::Adt(d, _) = cx.ty.kind(c.from).clone() else {
         return vec![];
     };
@@ -152,6 +180,11 @@ fn lost_fields(cx: &mut Ctx, c: &Copy) -> Vec<String> {
         .into_iter()
         .filter(|f| !c.fields.contains(f))
         .collect()
+}
+
+/// [`lost_fields`] of each copy.
+pub(super) fn lost_of(cx: &mut Ctx, copies: &[Copy]) -> Vec<Vec<String>> {
+    copies.iter().map(|c| lost_fields(cx, c)).collect()
 }
 
 /// Does type `t` declare field `f`?
@@ -168,10 +201,11 @@ fn declares(cx: &mut Ctx, t: TyId, f: &str) -> bool {
 /// copy left out and nothing written after the spread sets it: Node's spread copies the
 /// original's value over the earlier one (`{ b: 9, ...x }.b` reads the original's `b`), so a read
 /// shows the copy. Computed to a fixed point, since a copy whose source is one of these types is
-/// not [`exempt`].
+/// not [`exempt`]. `lost`: the fields each copy left out ([`lost_of`]).
 pub(super) fn derived_targets(
     cx: &mut Ctx,
     copies: &[Copy],
+    lost: &[Vec<String>],
     all_spreads: &[SpreadInto],
 ) -> Derived {
     let n = copies.len();
@@ -188,8 +222,8 @@ pub(super) fn derived_targets(
                 continue;
             }
             // Each target with the source's fields its objects still lack.
-            let lost = lost_fields(cx, c);
-            let mut work: Vec<(TyId, Option<Span>, Vec<String>)> = vec![(c.to, None, lost)];
+            let mut work: Vec<(TyId, Option<Span>, Vec<String>)> =
+                vec![(c.to, None, lost[ci].clone())];
             // A spread that is an error by itself: the one nearest the copy (types, not values,
             // tie them, so every spread of the copy's type counts).
             let mut over: Option<((bool, u32), Span, String)> = None;
@@ -260,9 +294,9 @@ pub(super) fn report_spread_over(cx: &mut Ctx, c: &Copy, at: Span, field: &str) 
 /// ([`derived_targets`])? Printing, serializing or listing the keys of a value holding one, an
 /// `in` test of one for a key the original has, converting a value holding one to a dynamic type,
 /// or spreading one where the result's type is not known (generic code, JSX props).
-fn shows_derived(
+pub(super) fn shows_derived(
     cx: &mut Ctx,
-    c: &Copy,
+    (c, lost): (&Copy, &[String]),
     r: TyId,
     (t, how): (TyId, Seen),
     in_keys: &[String],
@@ -280,9 +314,7 @@ fn shows_derived(
             let k = &in_keys[i as usize];
             related(cx, t, r)
                 && cx.declared_presence(r, k) == Some(crate::symbols::Presence::No)
-                && cx
-                    .declared_presence(c.from, k)
-                    .is_some_and(|p| p != crate::symbols::Presence::No)
+                && (lost.contains(k) || declares(cx, c.from, k))
         }
         Seen::Spread(None) => related(cx, t, r),
         Seen::Spread(Some(_)) | Seen::Identity | Seen::Key | Seen::FromDynamic => false,

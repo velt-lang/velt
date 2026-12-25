@@ -1,0 +1,3 @@
+intersection_part_method_read.velt:9:10: error: this generic function reads `onClick` as a function-typed member, which is a method of the class at this instantiation (`C & { onClick?: (f64) => string }`): not supported yet (#350)
+  = note: pass an object with a function for `onClick` (`{ onClick: (…) => c.onClick(…) }`), or declare it in the class as a field
+  = note: in `r` at this instantiation: `P = C`

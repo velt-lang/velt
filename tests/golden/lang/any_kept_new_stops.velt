@@ -1,0 +1,12 @@
+// So does an array passed to a constructor called through `any` (#5849).
+class K {
+  m: i32[];
+  constructor(m: i32[]) {
+    this.m = m;
+  }
+}
+const C: any = K;
+console.log(new C([1, 2]).m.length);
+const c: K = new C([2.5]);
+console.log(c.m.length);
+console.log(c.m[0]);

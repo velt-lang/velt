@@ -1,0 +1,10 @@
+High Low [ 'soft', 'loud' ] 4
+shadowed none true
+s
+l
+loud true
+true
+true false
+true {"Soft":"soft","Loud":"loud"} {"1":"Low","10":"High","Low":1,"High":10}
+[ 'soft', 'loud' ] High undefined Low
+[ 'Lo', 'Hi', 1, 5 ] Hi [ '1', '5', 'Lo', 'Hi' ] Lo [ 'Soft', 'Loud' ]

@@ -1,14 +1,16 @@
-//! Replacer and reviver callbacks written in place (`JSON.stringify(v, (k, v: JsonValue) => …)`,
-//! `value.revive(…)`): until #924 gives `any` its JavaScript meaning, the value parameter must be
-//! written `v: JsonValue`. Typed from context it would be a `JsonValue` too, and code testing it
+//! `JSON.parse(text, reviver)`, and the callbacks that get each value as a `JsonValue`, written in
+//! place (`JSON.stringify(v, (k, v: JsonValue) => …)`, `value.revive(…)`): the value parameter must
+//! be written `v: JsonValue`. Typed from context it would be a `JsonValue` too, and code testing it
 //! as a JavaScript value (`typeof v === "number"`) would compile and quietly do less than in
 //! Node; written out, the type says what the callback gets.
 
-use velt_common::Diagnostic;
+use velt_common::std_hooks::{hook_index as ix, HOOKS};
+use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
+use super::object_builtins::strip_parens;
 use crate::any::Dynamic;
-use crate::body::FnCx;
+use crate::body::{FnCx, Want};
 use crate::hir::{self, TyKind};
 
 impl FnCx<'_, '_> {
@@ -75,27 +77,67 @@ impl FnCx<'_, '_> {
         Some(false)
     }
 
-    /// `JSON.parse(text, reviver)` with a function written in place: an error until #924 (the
-    /// second argument is the options); `None` for any other second argument.
+    /// `JSON.parse(text, reviver)`: a call of the hook that gives the reviver each value as an
+    /// `any`; `None` when the second argument is no function (it is the options then).
     pub(super) fn json_parse_reviver(
         &mut self,
-        a: &ast::Expr,
-        span: velt_common::Span,
+        type_args: &[ast::TypeExpr],
+        args: &[ast::Expr],
+        span: Span,
     ) -> Option<hir::Expr> {
-        if !matches!(
-            a.kind,
-            ast::ExprKind::Arrow { .. } | ast::ExprKind::Function(_)
-        ) {
-            return None;
+        let a = strip_parens(&args[1]);
+        let hook = match &a.kind {
+            ast::ExprKind::Arrow { .. } => ix::json_parse_revived,
+            _ => {
+                // Checked again below, with the reviver's type for what it leaves out.
+                let errors = self.cx.diags.len();
+                let ty = self.expr(a, None, Want::Borrow).ty;
+                self.cx.diags.truncate(errors);
+                match self.cx.ty.kind(ty) {
+                    TyKind::FnPtr { .. } | TyKind::Closure(_) => ix::json_parse_revived,
+                    _ if matches!(self.cx.dynamic(ty), Some(Dynamic::Function)) => {
+                        ix::json_parse_revived_this
+                    }
+                    _ if matches!(a.kind, ast::ExprKind::Function(_)) => ix::json_parse_revived,
+                    _ => return None,
+                }
+            }
+        };
+        // One that takes a `JsonValue` belongs to `revive`: these get the values themselves.
+        if self.takes_json_value(a) {
+            self.cx.error(
+                Diagnostic::error(
+                    "the reviver of `JSON.parse` gets each value itself, not a `JsonValue`",
+                    a.span,
+                )
+                .with_note("write its value parameter `any` (or leave the type out), or parse the document as a `JsonValue` and revive that: `JSON.parseValue(text).revive((key: string, v: JsonValue) => …)`"),
+            );
+            return Some(self.error_expr(span));
         }
-        self.cx.error(
-            Diagnostic::error(
-                "`JSON.parse(text, reviver)` is not supported yet: it needs `any` to have its JavaScript meaning (#924)",
-                a.span,
-            )
-            .with_note("parse the document as a `JsonValue` and revive that: `JSON.parseValue(text).revive((key: string, v: JsonValue) => …)`")
-            .with_note("`JSON.parse`'s second argument is its options (`{ maxDepth, comments, trailingCommas }`)"),
-        );
-        Some(self.error_expr(span))
+        let Some(def) = self.cx.hook_fn(&HOOKS[hook], span) else {
+            return Some(self.error_expr(span));
+        };
+        let c = self.fn_callable(def, "`JSON.parse`".to_string(), span);
+        let slots = vec![None; c.slot_names.len()];
+        let ck = self.check_call(&c, slots, args, None, span);
+        let value = self.def_call(def, ck, span);
+        Some(match type_args {
+            [t] => {
+                let env = self.env.clone();
+                let ty = self.cx.resolve_type(t, &env);
+                self.coerce(value, ty)
+            }
+            _ => value,
+        })
+    }
+
+    /// Is `a` a function written in place whose value parameter is written `JsonValue`?
+    fn takes_json_value(&mut self, a: &ast::Expr) -> bool {
+        let ty = match &a.kind {
+            ast::ExprKind::Arrow { params, .. } => params.get(1).and_then(|p| p.ty.clone()),
+            ast::ExprKind::Function(f) => f.sig.params.get(1).map(|p| p.ty.clone()),
+            _ => None,
+        };
+        ty.is_some_and(|t| self.names_json_value(&t))
     }
 }

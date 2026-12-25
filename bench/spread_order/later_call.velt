@@ -1,0 +1,20 @@
+// `{ ...list[i], n: next() }`: a spread before a call, of a type whose objects list their keys in two
+// orders and have an optional one (#5808).
+type T = { id: number; title: string; done: boolean; tag?: string };
+const list: T[] = [];
+for (let i = 0; i < 64; i++) {
+  list.push(i % 2 === 0 ? { id: i, title: "t" + i, done: false } : { tag: "x", done: true, title: "u" + i, id: i });
+}
+let k = 0;
+function next(): number {
+  k += list.length;
+  return k;
+}
+let sum = 0;
+let keys = "";
+for (let i = 0; i < 200000; i++) {
+  const r = { ...list[i & 63], n: next() };
+  sum += r.id + r.n;
+  if (i % 50000 === 1) keys += JSON.stringify(r);
+}
+console.log(sum, keys);

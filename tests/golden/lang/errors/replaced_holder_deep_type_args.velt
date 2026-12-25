@@ -1,0 +1,299 @@
+// Fourteen calls that each pass `{ value: T }` on: the last one replaces `arr.inner`, whose type only
+// that chain of calls makes.
+type Hold<T> = { inner: T };
+
+function f15<T>(arr: Hold<T>, v: T): void {
+  arr.inner = v;
+}
+
+function f14<T>(arr: Hold<{ value: T }>, v: { value: T }): void {
+  f15<{ value: T }>(arr, v);
+}
+
+function f13<T>(arr: Hold<{ value: { value: T } }>, v: { value: { value: T } }): void {
+  f14<{ value: T }>(arr, v);
+}
+
+function f12<T>(
+  arr: Hold<{ value: { value: { value: T } } }>,
+  v: { value: { value: { value: T } } },
+): void {
+  f13<{ value: T }>(arr, v);
+}
+
+function f11<T>(
+  arr: Hold<{ value: { value: { value: { value: T } } } }>,
+  v: { value: { value: { value: { value: T } } } },
+): void {
+  f12<{ value: T }>(arr, v);
+}
+
+function f10<T>(
+  arr: Hold<{ value: { value: { value: { value: { value: T } } } } }>,
+  v: { value: { value: { value: { value: { value: T } } } } },
+): void {
+  f11<{ value: T }>(arr, v);
+}
+
+function f9<T>(
+  arr: Hold<{ value: { value: { value: { value: { value: { value: T } } } } } }>,
+  v: { value: { value: { value: { value: { value: { value: T } } } } } },
+): void {
+  f10<{ value: T }>(arr, v);
+}
+
+function f8<T>(
+  arr: Hold<{ value: { value: { value: { value: { value: { value: { value: T } } } } } } }>,
+  v: { value: { value: { value: { value: { value: { value: { value: T } } } } } } },
+): void {
+  f9<{ value: T }>(arr, v);
+}
+
+function f7<T>(
+  arr: Hold<{
+    value: { value: { value: { value: { value: { value: { value: { value: T } } } } } } };
+  }>,
+  v: { value: { value: { value: { value: { value: { value: { value: { value: T } } } } } } } },
+): void {
+  f8<{ value: T }>(arr, v);
+}
+
+function f6<T>(
+  arr: Hold<{
+    value: {
+      value: { value: { value: { value: { value: { value: { value: { value: T } } } } } } };
+    };
+  }>,
+  v: {
+    value: {
+      value: { value: { value: { value: { value: { value: { value: { value: T } } } } } } };
+    };
+  },
+): void {
+  f7<{ value: T }>(arr, v);
+}
+
+function f5<T>(
+  arr: Hold<{
+    value: {
+      value: {
+        value: { value: { value: { value: { value: { value: { value: { value: T } } } } } } };
+      };
+    };
+  }>,
+  v: {
+    value: {
+      value: {
+        value: { value: { value: { value: { value: { value: { value: { value: T } } } } } } };
+      };
+    };
+  },
+): void {
+  f6<{ value: T }>(arr, v);
+}
+
+function f4<T>(
+  arr: Hold<{
+    value: {
+      value: {
+        value: {
+          value: { value: { value: { value: { value: { value: { value: { value: T } } } } } } };
+        };
+      };
+    };
+  }>,
+  v: {
+    value: {
+      value: {
+        value: {
+          value: { value: { value: { value: { value: { value: { value: { value: T } } } } } } };
+        };
+      };
+    };
+  },
+): void {
+  f5<{ value: T }>(arr, v);
+}
+
+function f3<T>(
+  arr: Hold<{
+    value: {
+      value: {
+        value: {
+          value: {
+            value: { value: { value: { value: { value: { value: { value: { value: T } } } } } } };
+          };
+        };
+      };
+    };
+  }>,
+  v: {
+    value: {
+      value: {
+        value: {
+          value: {
+            value: { value: { value: { value: { value: { value: { value: { value: T } } } } } } };
+          };
+        };
+      };
+    };
+  },
+): void {
+  f4<{ value: T }>(arr, v);
+}
+
+function f2<T>(
+  arr: Hold<{
+    value: {
+      value: {
+        value: {
+          value: {
+            value: {
+              value: { value: { value: { value: { value: { value: { value: { value: T } } } } } } };
+            };
+          };
+        };
+      };
+    };
+  }>,
+  v: {
+    value: {
+      value: {
+        value: {
+          value: {
+            value: {
+              value: { value: { value: { value: { value: { value: { value: { value: T } } } } } } };
+            };
+          };
+        };
+      };
+    };
+  },
+): void {
+  f3<{ value: T }>(arr, v);
+}
+
+function f1<T>(
+  arr: Hold<{
+    value: {
+      value: {
+        value: {
+          value: {
+            value: {
+              value: {
+                value: {
+                  value: { value: { value: { value: { value: { value: { value: T } } } } } };
+                };
+              };
+            };
+          };
+        };
+      };
+    };
+  }>,
+  v: {
+    value: {
+      value: {
+        value: {
+          value: {
+            value: {
+              value: {
+                value: {
+                  value: { value: { value: { value: { value: { value: { value: T } } } } } };
+                };
+              };
+            };
+          };
+        };
+      };
+    };
+  },
+): void {
+  f2<{ value: T }>(arr, v);
+}
+
+const arr: Hold<{
+  value: {
+    value: {
+      value: {
+        value: {
+          value: {
+            value: {
+              value: {
+                value: { value: { value: { value: { value: { value: { value: number } } } } } };
+              };
+            };
+          };
+        };
+      };
+    };
+  };
+}> = {
+  inner: {
+    value: {
+      value: {
+        value: {
+          value: {
+            value: {
+              value: {
+                value: {
+                  value: { value: { value: { value: { value: { value: { value: 1 } } } } } },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  },
+};
+
+function g(): {
+  value: {
+    value: {
+      value: {
+        value: {
+          value: {
+            value: {
+              value: { value: { value: { value: { value: { value: { value: number } } } } } };
+            };
+          };
+        };
+      };
+    };
+  };
+} {
+  f1<number>(arr, {
+    value: {
+      value: {
+        value: {
+          value: {
+            value: {
+              value: {
+                value: {
+                  value: { value: { value: { value: { value: { value: { value: 7 } } } } } },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  });
+  return {
+    value: {
+      value: {
+        value: {
+          value: {
+            value: {
+              value: { value: { value: { value: { value: { value: { value: { value: 9 } } } } } } },
+            },
+          },
+        },
+      },
+    },
+  };
+}
+
+arr.inner.value = g();
+console.log(JSON.stringify(arr));

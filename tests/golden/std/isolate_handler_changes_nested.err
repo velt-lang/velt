@@ -1,0 +1,4 @@
+isolate_handler_changes_nested.velt:10:7: error: this closure changes captured `hits`, but each worker runs its own copy of it
+isolate_handler_changes_nested.velt:8:18: but it is installed on the workers here, and each worker runs its own copy
+isolate_handler_changes_nested.velt:17:5: error: this closure changes captured `total`, but each worker runs its own copy of it
+isolate_handler_changes_nested.velt:20:16: but it is installed on the workers here, and each worker runs its own copy

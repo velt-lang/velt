@@ -71,7 +71,10 @@ impl<'a> Printer<'a> {
                 catch,
                 finally,
             } => self.try_stmt(body, catch.as_ref(), finally.as_ref()),
-            StmtKind::Unsafe(b) => cat!["unsafe ", self.block(b)],
+            StmtKind::Unsafe(b) => {
+                let end = self.keep_until(stmt.span.lo, stmt.span.lo + 1);
+                cat![end, "unsafe ", self.block(b)]
+            }
             StmtKind::Item(item) => self.item(item),
             StmtKind::Empty => ";".into(),
         }

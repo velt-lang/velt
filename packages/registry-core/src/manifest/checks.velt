@@ -82,10 +82,14 @@ export function checkEntry(entry: string): string | null {
     : `entry \`${entry}\` must be a \`/\`-separated path to a file inside the package`;
 }
 
+/** Whether a registry's location is a URL rather than a directory, whatever case its scheme is in. */
+export function isRegistryUrl(location: string): bool {
+  const lower = location.toLowerCase();
+  return lower.startsWith("http://") || lower.startsWith("https://");
+}
+
 export function checkRegistry(url: string): string | null {
-  return url.startsWith("http://") || url.startsWith("https://")
-    ? null
-    : `registry \`${url}\` must be an http:// or https:// URL`;
+  return isRegistryUrl(url) ? null : `registry \`${url}\` must be an http:// or https:// URL`;
 }
 
 /** Line and paragraph separators and format characters that reorder or hide text. */
@@ -183,10 +187,29 @@ export function checkImportSource(source: string): string | null {
     : null;
 }
 
+/**
+ * Why `target` isn't well formed as a target triple (docs/internals/contracts/native_abi.md), or null:
+ * it is part of a URL and of a path in the cache. One this velt doesn't know is right: a newer velt may
+ * have published the package, and the registry has no need to know them all.
+ */
+export function checkTriple(target: string): string | null {
+  const parts = target.split("-");
+  // `a`-`z`, `0`-`9`, `_` and `.`.
+  const isWord = (c: number): bool =>
+    (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 95 || c == 46;
+  const word = (part: string): bool =>
+    part != "" && part[0] != "_" && part[0] != "." && allChars(part, isWord);
+  const count = parts.length >= 3 && parts.length <= 4;
+  return count && target.length <= 64 && parts.every(word) ? null : unsupported(target);
+}
+
+/** Why this velt can't build libraries for `target`, or null: for one's own packages. */
 export function checkNativeTarget(target: string): string | null {
-  return NATIVE_TARGETS.includes(target)
-    ? null
-    : `target \`${target}\` is not supported (supported: ${NATIVE_TARGETS.join(", ")})`;
+  return NATIVE_TARGETS.includes(target) ? null : unsupported(target);
+}
+
+function unsupported(target: string): string {
+  return `target \`${target}\` is not supported (supported: ${NATIVE_TARGETS.join(", ")})`;
 }
 
 /** Whether `name` is an identifier a `define` can replace. */

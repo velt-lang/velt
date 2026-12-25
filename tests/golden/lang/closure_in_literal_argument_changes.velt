@@ -1,0 +1,45 @@
+// A closure inside an object argument that changes or replaces what another argument lends is
+// refused, as one passed directly is (#5589).
+type B = { k?: () => number };
+
+class C {
+  n = 1;
+}
+
+function read(c: C, b: B): number {
+  return c.n * 10 + (b.k?.() ?? 0);
+}
+
+function sum(xs: number[], b: B): number {
+  let t = 0;
+  for (const x of xs) {
+    t += x + (b.k?.() ?? 0);
+  }
+  return t;
+}
+
+function main() {
+  const c = new C();
+  console.log(read(c, {
+    k: () => {
+      c.n = 7;
+      return c.n;
+    },
+  }));
+  const xs = [1, 2, 3];
+  console.log(sum(xs, {
+    k: () => {
+      xs.push(9);
+      return 0;
+    },
+  }));
+  let ys = [1, 2];
+  console.log(sum(ys, {
+    k: () => {
+      ys = [5];
+      return 0;
+    },
+  }));
+}
+
+main();

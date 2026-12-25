@@ -158,8 +158,13 @@ pub(crate) fn unix_args(req: &LinkRequest, os: TargetOs) -> Vec<OsString> {
         // The unwinder in the program, not `libgcc_s.so.1` (about 100 KB of a program's resident
         // memory and one more library to load), unless a package's shared library is linked:
         // an exception crossing it and the program's frames then has one unwinder.
-        let shared = req.native.iter().any(|n| n.static_obj.is_none());
+        let shared = native::records_all(req.native);
         args.push(if shared { "-lgcc_s" } else { LINUX_UNWINDER }.into());
+        if shared && !req.c_libs.is_empty() {
+            // Some distributions' `cc` starts with `--as-needed`.
+            args.push("-Wl,--no-as-needed".into());
+            args.extend(native::c_lib_args(req.c_libs, &[]));
+        }
         args.push("-Wl,--as-needed".into());
     }
     args.extend(libs.iter().map(OsString::from));

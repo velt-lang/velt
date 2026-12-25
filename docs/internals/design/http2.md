@@ -173,6 +173,11 @@ stream). `idleTimeout` (5 s) closes a connection that has no streams. `headersTi
 HTTP/2 counterpart: a head is one header block, and a block that does not end is bounded by the
 block limits below and the idle timeout.
 
+`writeTimeout` (60 s) runs for a stream while it waits for window (`windowAwaited`), from the last
+byte its window let through; `expire` resets it with CANCEL. It is one more of the deadlines the
+connection keeps the earliest of. For the connection it is how long the socket may take none of
+the bytes queued (`src/unsent.velt`), as over HTTP/1.1.
+
 ### SETTINGS, PING, GOAWAY
 
 Our SETTINGS go out first: MAX_CONCURRENT_STREAMS, INITIAL_WINDOW_SIZE, MAX_HEADER_LIST_SIZE,

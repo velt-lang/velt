@@ -237,6 +237,14 @@ impl Interp<'_> {
             // C memory, kept for the thread's life, so not counted as a leak; the clocks stand
             // still at 1 ns, the wall clock from 2023-11-14.
             "calloc" => return Ok(self.raw_alloc(a[0] * a[1])),
+            // What std's weak core and cycle collector copy their tables with (`#weak-os`).
+            "memcpy" => {
+                let b = self.read_bytes(a[1], a[2] as usize);
+                self.write_bytes(a[0], &b);
+                return Ok(a[0]);
+            }
+            // C memory too, such as std's own table of what a thread's drops have to do.
+            "free" => {}
             "clock_gettime" => {
                 let ns = 1u64;
                 let ns = if a[0] == 0 {

@@ -48,14 +48,20 @@ export function readText(c: readonly u8[], path: string): Done<string> {
   return { value: bytes.utf8Slice(), error: null };
 }
 
-/** Writes `data` as UTF-8 to the file at `c`, created if missing, truncated (or `append`ed to). */
-export function writeText(c: readonly u8[], path: string, data: string, append: bool): Done<bool> {
+/** Writes `bytes[start..end]` to the file at `c`, created if missing, truncated (or `append`ed to). */
+export function writeRange(
+  c: readonly u8[],
+  path: string,
+  bytes: readonly u8[],
+  start: usize,
+  end: usize,
+  append: bool,
+): Done<bool> {
   const fd = openRetry(c, writeFlags(append));
   if (fd < 0) {
     return { value: null, error: osError(lastError(), "open", path) };
   }
-  const bytes = utf8Encode(data);
-  const error = writeAll(fd, bytes, 0, bytes.length as usize);
+  const error = writeAll(fd, bytes, start, end);
   closeFd(fd);
   return error === null ? { value: true, error: null } : { value: null, error: error };
 }

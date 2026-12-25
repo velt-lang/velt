@@ -1,0 +1,84 @@
+// velt/lang/hooks (internal): `Math.exp`, `expm1`, `sinh`, `cosh` and `tanh` of an `f32`, which the
+// compiler calls for a call whose argument is one (velt_sema body/expr/math_f32.rs). Each has the
+// bits of `Math.fround(Math.f(x))` in JavaScript, for every `f32` (bench/math_f32/exhaustive.velt
+// compares them with the ports of fdlibm, std/lang/math/exp.velt and hyperbolic.velt): computed in
+// `f64` with an error near 2^-53 and rounded once, which differs from the port's result rounded
+// only where a value halfway between two `f32`s lies between the two, and no `f32` gives one.
+// So a change here, of a coefficient or of the order of the additions, needs that check again.
+// No branches: a loop of one vectorizes.
+
+import { inline } from "velt/lang/intrinsics";
+import { f64Bits, f64FromBits } from "velt/lang/intrinsics/bits";
+
+const INV_LN2: f64 = 1.44269504088896338700e+00;
+const LN2_HI: f64 = 6.93147180369123816490e-01;
+const LN2_LO: f64 = 1.90821492927058770002e-10;
+// 1.5 * 2^52: added to a small number it leaves the nearest whole one in the low bits.
+const SHIFT: f64 = 6755399441055744.0;
+
+// e^x - 1 = scale * (e^r - 1) + (scale - 1), where scale is 2^k and |r| <= ln2/2.
+struct Parts {
+  scale: f64;
+  small: f64;
+}
+
+// The parts of e^x for |x| <= 110, with e^r - 1 to its Taylor term of degree 14.
+@inline("always")
+function parts(x: f64): Parts {
+  const t = x * INV_LN2 + SHIFT;
+  const k = t - SHIFT;
+  const r = x - k * LN2_HI - k * LN2_LO;
+  const r2 = r * r;
+  const r4 = r2 * r2;
+  const a = (0.5 + r * (1.0 / 6.0)) + r2 * (1.0 / 24.0 + r * (1.0 / 120.0));
+  const b = (1.0 / 720.0 + r * (1.0 / 5040.0)) + r2 * (1.0 / 40320.0 + r * (1.0 / 362880.0));
+  const c = 1.0 / 3628800.0 + r * (1.0 / 39916800.0) + r2 * (1.0 / 479001600.0);
+  return { scale: f64FromBits((f64Bits(t) + 1023) << 52), small: r + r2 * (a + r4 * (b + r4 * c)) };
+}
+
+// e^x - 1 for |x| <= 110.
+@inline("always")
+function less1(x: f64): f64 {
+  const p = parts(x);
+  return p.scale * p.small + (p.scale - 1.0);
+}
+
+// `y`, which is not negative or has the sign of `x`, with that sign (of a zero too).
+@inline("always")
+function signed(y: f64, x: f32): f32 {
+  return f64FromBits(f64Bits(y) | ((f64Bits(x) >> 63) << 63)) as f32;
+}
+
+/** `Math.exp(x)`. Past ±110 the result is infinite or 0, as there. */
+@inline("always")
+export function expF32(x: f32): f32 {
+  const p = parts(Math.min(Math.max(x, -110.0), 100.0) as f64);
+  return ((1.0 + p.small) * p.scale) as f32;
+}
+
+/** `Math.expm1(x)`. */
+@inline("always")
+export function expm1F32(x: f32): f32 {
+  return signed(less1(Math.min(Math.max(x, -110.0), 100.0) as f64), x);
+}
+
+/** `Math.sinh(x)`. */
+@inline("always")
+export function sinhF32(x: f32): f32 {
+  const m = less1(Math.min(Math.abs(x), 100.0) as f64);
+  return signed(0.5 * (m + m / (m + 1.0)), x);
+}
+
+/** `Math.cosh(x)`. */
+@inline("always")
+export function coshF32(x: f32): f32 {
+  const p = less1(Math.min(Math.abs(x), 100.0) as f64) + 1.0;
+  return (0.5 * (p + 1.0 / p)) as f32;
+}
+
+/** `Math.tanh(x)`, which is ±1 past 12. */
+@inline("always")
+export function tanhF32(x: f32): f32 {
+  const m = less1((Math.min(Math.abs(x), 12.0) as f64) * 2.0);
+  return signed(m / (m + 2.0), x);
+}

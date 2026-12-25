@@ -1,0 +1,144 @@
+[ 0.5, 0, 3.5, 203, 0, 8 ] [ 1, 3.4375, 3, 0, 0, 0 ] [ 1, 1 ] [ 3, 4294967158, 4294967206, 2147483703 ]
+struct Vec3_n7pm5q {
+  x: f32,
+  y: f32,
+  z: f32,
+}
+
+struct Hit_g01rmf {
+  at: Vec3_n7pm5q,
+  speed: Vec3_n7pm5q,
+  below: bool,
+}
+
+fn load_mssz47(i: u32) -> Vec3_n7pm5q {
+  return Vec3_n7pm5q(step_7g7yy6_speed[i * 3u], step_7g7yy6_speed[i * 3u + 1u], step_7g7yy6_speed[i * 3u + 2u]);
+}
+
+fn mul_d2g757(this_: Vec3_n7pm5q, k: f32) -> Vec3_n7pm5q {
+  return Vec3_n7pm5q(this_.x * k, this_.y * k, this_.z * k);
+}
+
+fn add_8b6w5s(this_: Vec3_n7pm5q, o: Vec3_n7pm5q) -> Vec3_n7pm5q {
+  return Vec3_n7pm5q(this_.x + o.x, this_.y + o.y, this_.z + o.z);
+}
+
+fn load_crcs24(i: u32) -> Vec3_n7pm5q {
+  return Vec3_n7pm5q(step_7g7yy6_at[i * 3u], step_7g7yy6_at[i * 3u + 1u], step_7g7yy6_at[i * 3u + 2u]);
+}
+
+fn bounce_5wnp1t(at: Vec3_n7pm5q, speed: Vec3_n7pm5q) -> Hit_g01rmf {
+  if (at.y >= 0.0f) {
+    return Hit_g01rmf(at, speed, false);
+  }
+  return Hit_g01rmf(Vec3_n7pm5q(at.x, 0.0f, at.z), Vec3_n7pm5q(speed.x, -speed.y * 0.5f, speed.z), true);
+}
+
+fn dot_hhv56e(this_: Vec3_n7pm5q, o: Vec3_n7pm5q) -> f32 {
+  return this_.x * o.x + this_.y * o.y + this_.z * o.z;
+}
+
+fn length_66dw9g(this_: Vec3_n7pm5q) -> f32 {
+  return sqrt(dot_hhv56e(this_, this_));
+}
+
+fn all_7es8bn(v: f32) -> Vec3_n7pm5q {
+  return Vec3_n7pm5q(v, v, v);
+}
+
+fn store_893ybs(i: u32, v: Vec3_n7pm5q) {
+  step_7g7yy6_at[i * 3u] = v.x;
+  step_7g7yy6_at[i * 3u + 1u] = v.y;
+  step_7g7yy6_at[i * 3u + 2u] = v.z;
+}
+
+fn store_3d9fem(i: u32, v: Vec3_n7pm5q) {
+  step_7g7yy6_speed[i * 3u] = v.x;
+  step_7g7yy6_speed[i * 3u + 1u] = v.y;
+  step_7g7yy6_speed[i * 3u + 2u] = v.z;
+}
+
+fn step_7g7yy6(dt: f32, i: u32) {
+  let t: Vec3_n7pm5q = load_mssz47(i);
+  let t_1: Vec3_n7pm5q = mul_d2g757(Vec3_n7pm5q(0.0f, -9.75f, 0.0f), dt);
+  let v: Vec3_n7pm5q = add_8b6w5s(t, t_1);
+  let t_2: Vec3_n7pm5q = load_crcs24(i);
+  let t_3: Vec3_n7pm5q = mul_d2g757(v, dt);
+  var hit: Hit_g01rmf = bounce_5wnp1t(add_8b6w5s(t_2, t_3), v);
+  if (length_66dw9g(hit.speed) > 100.0f) {
+    let t_4: Vec3_n7pm5q = hit.at;
+    let t_5: bool = hit.below;
+    let t_6: Vec3_n7pm5q = all_7es8bn(0.0f);
+    hit = Hit_g01rmf(t_4, t_6, t_5);
+  }
+  let t_7: Hit_g01rmf = hit;
+  let p: Vec3_n7pm5q = t_7.at;
+  let s: Vec3_n7pm5q = t_7.speed;
+  let below: bool = t_7.below;
+  store_893ybs(i, p);
+  var t_8: Vec3_n7pm5q;
+  if (below) {
+    t_8 = s;
+  } else {
+    t_8 = v;
+  }
+  store_3d9fem(i, t_8);
+  step_7g7yy6_hits[i] += select(0u, 1u, below);
+}
+
+{"target":"wgsl","name":"step","symbol":"step_7g7yy6","params":[{"name":"at","symbol":"step_7g7yy6_at","kind":"buffer","written":true,"perRun":3,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"speed","symbol":"step_7g7yy6_speed","kind":"buffer","written":true,"perRun":3,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"hits","symbol":"step_7g7yy6_hits","kind":"buffer","written":true,"perRun":1,"index":false,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"dt","symbol":"dt","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"i","symbol":"i","kind":"value","written":false,"perRun":0,"index":true,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}}],"loop":null,"result":null,"items":[{"name":"Vec3","symbol":"Vec3_n7pm5q","text":"struct Vec3_n7pm5q {\n  x: f32,\n  y: f32,\n  z: f32,\n}\n","file":"gpu_structs.velt","lines":[7,7,7,7,7]},{"name":"Hit","symbol":"Hit_g01rmf","text":"struct Hit_g01rmf {\n  at: Vec3_n7pm5q,\n  speed: Vec3_n7pm5q,\n  below: bool,\n}\n","file":"gpu_structs.velt","lines":[45,45,45,45,45]},{"name":"load","symbol":"load_mssz47","text":"fn load_mssz47(i: u32) -> Vec3_n7pm5q {\n  return Vec3_n7pm5q(step_7g7yy6_speed[i * 3u], step_7g7yy6_speed[i * 3u + 1u], step_7g7yy6_speed[i * 3u + 2u]);\n}\n","file":"gpu_structs.velt","lines":[35,36,35]},{"name":"[Symbol.mul]","symbol":"mul_d2g757","text":"fn mul_d2g757(this_: Vec3_n7pm5q, k: f32) -> Vec3_n7pm5q {\n  return Vec3_n7pm5q(this_.x * k, this_.y * k, this_.z * k);\n}\n","file":"gpu_structs.velt","lines":[16,17,16]},{"name":"[Symbol.add]","symbol":"add_8b6w5s","text":"fn add_8b6w5s(this_: Vec3_n7pm5q, o: Vec3_n7pm5q) -> Vec3_n7pm5q {\n  return Vec3_n7pm5q(this_.x + o.x, this_.y + o.y, this_.z + o.z);\n}\n","file":"gpu_structs.velt","lines":[12,13,12]},{"name":"load","symbol":"load_crcs24","text":"fn load_crcs24(i: u32) -> Vec3_n7pm5q {\n  return Vec3_n7pm5q(step_7g7yy6_at[i * 3u], step_7g7yy6_at[i * 3u + 1u], step_7g7yy6_at[i * 3u + 2u]);\n}\n","file":"gpu_structs.velt","lines":[35,36,35]},{"name":"bounce","symbol":"bounce_5wnp1t","text":"fn bounce_5wnp1t(at: Vec3_n7pm5q, speed: Vec3_n7pm5q) -> Hit_g01rmf {\n  if (at.y >= 0.0f) {\n    return Hit_g01rmf(at, speed, false);\n  }\n  return Hit_g01rmf(Vec3_n7pm5q(at.x, 0.0f, at.z), Vec3_n7pm5q(speed.x, -speed.y * 0.5f, speed.z), true);\n}\n","file":"gpu_structs.velt","lines":[52,53,54,53,56,52]},{"name":"dot","symbol":"dot_hhv56e","text":"fn dot_hhv56e(this_: Vec3_n7pm5q, o: Vec3_n7pm5q) -> f32 {\n  return this_.x * o.x + this_.y * o.y + this_.z * o.z;\n}\n","file":"gpu_structs.velt","lines":[20,21,20]},{"name":"length","symbol":"length_66dw9g","text":"fn length_66dw9g(this_: Vec3_n7pm5q) -> f32 {\n  return sqrt(dot_hhv56e(this_, this_));\n}\n","file":"gpu_structs.velt","lines":[24,25,24]},{"name":"all","symbol":"all_7es8bn","text":"fn all_7es8bn(v: f32) -> Vec3_n7pm5q {\n  return Vec3_n7pm5q(v, v, v);\n}\n","file":"gpu_structs.velt","lines":[28,29,28]},{"name":"store","symbol":"store_893ybs","text":"fn store_893ybs(i: u32, v: Vec3_n7pm5q) {\n  step_7g7yy6_at[i * 3u] = v.x;\n  step_7g7yy6_at[i * 3u + 1u] = v.y;\n  step_7g7yy6_at[i * 3u + 2u] = v.z;\n}\n","file":"gpu_structs.velt","lines":[39,40,41,42,39]},{"name":"store","symbol":"store_3d9fem","text":"fn store_3d9fem(i: u32, v: Vec3_n7pm5q) {\n  step_7g7yy6_speed[i * 3u] = v.x;\n  step_7g7yy6_speed[i * 3u + 1u] = v.y;\n  step_7g7yy6_speed[i * 3u + 2u] = v.z;\n}\n","file":"gpu_structs.velt","lines":[39,40,41,42,39]},{"name":"step","symbol":"step_7g7yy6","text":"fn step_7g7yy6(dt: f32, i: u32) {\n  let t: Vec3_n7pm5q = load_mssz47(i);\n  let t_1: Vec3_n7pm5q = mul_d2g757(Vec3_n7pm5q(0.0f, -9.75f, 0.0f), dt);\n  let v: Vec3_n7pm5q = add_8b6w5s(t, t_1);\n  let t_2: Vec3_n7pm5q = load_crcs24(i);\n  let t_3: Vec3_n7pm5q = mul_d2g757(v, dt);\n  var hit: Hit_g01rmf = bounce_5wnp1t(add_8b6w5s(t_2, t_3), v);\n  if (length_66dw9g(hit.speed) > 100.0f) {\n    let t_4: Vec3_n7pm5q = hit.at;\n    let t_5: bool = hit.below;\n    let t_6: Vec3_n7pm5q = all_7es8bn(0.0f);\n    hit = Hit_g01rmf(t_4, t_6, t_5);\n  }\n  let t_7: Hit_g01rmf = hit;\n  let p: Vec3_n7pm5q = t_7.at;\n  let s: Vec3_n7pm5q = t_7.speed;\n  let below: bool = t_7.below;\n  store_893ybs(i, p);\n  var t_8: Vec3_n7pm5q;\n  if (below) {\n    t_8 = s;\n  } else {\n    t_8 = v;\n  }\n  store_3d9fem(i, t_8);\n  step_7g7yy6_hits[i] += select(0u, 1u, below);\n}\n","file":"gpu_structs.velt","lines":[59,61,61,61,62,62,62,63,64,64,64,64,63,66,66,66,66,67,68,68,68,68,68,68,68,69,59]}]}
+struct Pair_49qvqn {
+  from_: u32,
+  _to: u32,
+  _to_1: u32,
+}
+
+struct Counted_34kr4k {
+  value: u32,
+  by: i32,
+  on: bool,
+}
+
+struct Pair_3vdmkq {
+  from_: Counted_34kr4k,
+  _to: Counted_34kr4k,
+  _to_1: Counted_34kr4k,
+}
+
+fn next_1rp3q1(i: u32) -> u32 {
+  words_j9w74w_n[i] = words_j9w74w_n[i] * 3u + 1u;
+  return words_j9w74w_n[i];
+}
+
+fn swap_4k748k(p: Pair_49qvqn) -> Pair_49qvqn {
+  return Pair_49qvqn(p._to_1, p._to, p.from_);
+}
+
+fn swap_snhx1w(p: Pair_3vdmkq) -> Pair_3vdmkq {
+  return Pair_3vdmkq(p._to_1, p._to, p.from_);
+}
+
+fn words_j9w74w(i: u32) {
+  let t: u32 = next_1rp3q1(i);
+  let t_1: u32 = t;
+  let t_2: u32 = next_1rp3q1(i);
+  let t_3: u32 = t_2;
+  let t_4: u32 = words_j9w74w_n[i];
+  let p: Pair_49qvqn = swap_4k748k(Pair_49qvqn(t_3, t_4, t_1));
+  var c: Counted_34kr4k = Counted_34kr4k(p.from_, -2i, true);
+  for (var k: u32 = 0u; k < 4u; k += 1u) {
+    var t_7: Counted_34kr4k;
+    if (c.value % 2u == 0u) {
+      let t_5: i32 = c.by;
+      let t_6: u32 = c.value / 2u;
+      t_7 = Counted_34kr4k(t_6, t_5, !c.on);
+    } else {
+      t_7 = Counted_34kr4k(c.value, c.by * 3i, c.on);
+    }
+    c = t_7;
+  }
+  let both: Pair_3vdmkq = swap_snhx1w(Pair_3vdmkq(c, c, Counted_34kr4k(7u, -2i, true)));
+  words_j9w74w_n[i] = both.from_.value + (both._to_1.value ^ u32(both._to_1.by)) + select(p._to_1, p._to, both._to.on);
+}
+
+{"target":"wgsl","name":"words","symbol":"words_j9w74w","params":[{"name":"n","symbol":"words_j9w74w_n","kind":"buffer","written":true,"perRun":1,"index":false,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"i","symbol":"i","kind":"value","written":false,"perRun":0,"index":true,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}}],"loop":null,"result":null,"items":[{"name":"Pair","symbol":"Pair_49qvqn","text":"struct Pair_49qvqn {\n  from_: u32,\n  _to: u32,\n  _to_1: u32,\n}\n","file":"gpu_structs.velt","lines":[73,73,73,73,73]},{"name":"Counted","symbol":"Counted_34kr4k","text":"struct Counted_34kr4k {\n  value: u32,\n  by: i32,\n  on: bool,\n}\n","file":"gpu_structs.velt","lines":[79,79,79,79,79]},{"name":"Pair","symbol":"Pair_3vdmkq","text":"struct Pair_3vdmkq {\n  from_: Counted_34kr4k,\n  _to: Counted_34kr4k,\n  _to_1: Counted_34kr4k,\n}\n","file":"gpu_structs.velt","lines":[73,73,73,73,73]},{"name":"next","symbol":"next_1rp3q1","text":"fn next_1rp3q1(i: u32) -> u32 {\n  words_j9w74w_n[i] = words_j9w74w_n[i] * 3u + 1u;\n  return words_j9w74w_n[i];\n}\n","file":"gpu_structs.velt","lines":[85,86,87,85]},{"name":"swap","symbol":"swap_4k748k","text":"fn swap_4k748k(p: Pair_49qvqn) -> Pair_49qvqn {\n  return Pair_49qvqn(p._to_1, p._to, p.from_);\n}\n","file":"gpu_structs.velt","lines":[90,91,90]},{"name":"swap","symbol":"swap_snhx1w","text":"fn swap_snhx1w(p: Pair_3vdmkq) -> Pair_3vdmkq {\n  return Pair_3vdmkq(p._to_1, p._to, p.from_);\n}\n","file":"gpu_structs.velt","lines":[90,91,90]},{"name":"words","symbol":"words_j9w74w","text":"fn words_j9w74w(i: u32) {\n  let t: u32 = next_1rp3q1(i);\n  let t_1: u32 = t;\n  let t_2: u32 = next_1rp3q1(i);\n  let t_3: u32 = t_2;\n  let t_4: u32 = words_j9w74w_n[i];\n  let p: Pair_49qvqn = swap_4k748k(Pair_49qvqn(t_3, t_4, t_1));\n  var c: Counted_34kr4k = Counted_34kr4k(p.from_, -2i, true);\n  for (var k: u32 = 0u; k < 4u; k += 1u) {\n    var t_7: Counted_34kr4k;\n    if (c.value % 2u == 0u) {\n      let t_5: i32 = c.by;\n      let t_6: u32 = c.value / 2u;\n      t_7 = Counted_34kr4k(t_6, t_5, !c.on);\n    } else {\n      t_7 = Counted_34kr4k(c.value, c.by * 3i, c.on);\n    }\n    c = t_7;\n  }\n  let both: Pair_3vdmkq = swap_snhx1w(Pair_3vdmkq(c, c, Counted_34kr4k(7u, -2i, true)));\n  words_j9w74w_n[i] = both.from_.value + (both._to_1.value ^ u32(both._to_1.by)) + select(p._to_1, p._to, both._to.on);\n}\n","file":"gpu_structs.velt","lines":[94,97,97,97,97,97,97,98,99,100,100,100,100,100,100,100,100,100,99,102,103,94]}]}

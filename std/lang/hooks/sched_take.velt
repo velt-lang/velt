@@ -12,13 +12,32 @@ import * as t from "./sched_task";
 import * as tt from "./sched_turn_transit";
 
 /**
+ * Half of the tasks that may move, rounded up, in the queue whose first task is `k`: what a rescue
+ * takes of a lazy worker 0, whose queues have no count to halve. (Halving a shared queue this way
+ * walked all of it at each of spawn_many's thousand rescues, 8% of its CPU time.)
+ */
+export function halfMovable(k: usize): usize {
+  let n: usize = 0;
+  let at = k;
+  while (at !== 0) {
+    if (t.movable(at)) {
+      n++;
+    }
+    at = m.ld(at + t.T_NEXT);
+  }
+  return (n + 1) / 2;
+}
+
+/**
  * Takes up to `n` tasks from the front of a queue (`head` the offset of its head: input or
  * second), oldest first, as a chain through `T_NEXT`; those that may not move (pinned, anchored;
  * with `carry`, an offer's, only pinned ones and those anchored for good or with a sleep due) stay
- * where they were, in their order. The queue is locked. The second queue's tasks taken leave the
- * fair pass (`passLeft`).
+ * where they were, in their order, and count as well. From a stalled worker (`past`), when all of
+ * the `n` stay, it goes on to the first that may move: with a pinned task in front of it, half of a
+ * queue of two was the pinned one at every look, and the other waited for the whole poll (#5785).
+ * The queue is locked. The second queue's tasks taken leave the fair pass (`passLeft`).
  */
-function take(e: usize, head: usize, n: usize, into: usize, carry: bool): usize {
+function take(e: usize, head: usize, n: usize, into: usize, carry: bool, past: bool): usize {
   const io = head === t.E_IHEAD;
   const tail = io ? t.E_ITAIL : t.E_TAIL;
   const len = io ? t.E_ILEN : t.E_RLEN;
@@ -32,7 +51,7 @@ function take(e: usize, head: usize, n: usize, into: usize, carry: bool): usize 
   let keepLast: usize = 0;
   let k = m.ld(e + head);
   let i: usize = 0;
-  while (i < n && k !== 0) {
+  while (k !== 0 && (i < n || (past && taken === 0))) {
     const next = m.ld(k + t.T_NEXT);
     if (t.movable(k) || (carry && t.carryable(k))) {
       q.left(e, k);
@@ -95,13 +114,13 @@ function passLeft(e: usize, pass: usize, taken: usize): void {
 export function takeHalfInput(e: usize): usize {
   // Before the take (sched_turn_transit.velt).
   const token = tt.taking(e);
-  return tt.away(token, take(e, t.E_IHEAD, m.ld(e + t.E_ILEN) / 2, 0, false));
+  return tt.away(token, take(e, t.E_IHEAD, m.ld(e + t.E_ILEN) / 2, 0, false, false));
 }
 
 /**
  * Takes the half that has waited longest from each queue (to offer to a helper), rounded down,
- * or rounded up (`up`: from a stalled worker, whose slot joins the input first); a chain newest
- * first. The second queue's tasks taken leave the fair pass.
+ * or rounded up, and at least one that may move (`up`: from a stalled worker, whose slot joins the
+ * input first); a chain newest first. The second queue's tasks taken leave the fair pass.
  */
 export function takeHalf(e: usize, up: bool, carry: bool): usize {
   // Before the take (sched_turn_transit.velt).
@@ -123,8 +142,8 @@ export function takeHalf(e: usize, up: bool, carry: bool): usize {
   const ni = m.ld(e + t.E_ILEN);
   const nr = m.ld(e + t.E_RLEN);
   const rest = up ? (nr + 1) / 2 : nr / 2;
-  const chain = take(e, t.E_IHEAD, up ? (ni + 1) / 2 : ni / 2, 0, carry);
-  return tt.away(token, take(e, t.E_HEAD, rest, chain, carry));
+  const chain = take(e, t.E_IHEAD, up ? (ni + 1) / 2 : ni / 2, 0, carry, up);
+  return tt.away(token, take(e, t.E_HEAD, rest, chain, carry, up));
 }
 
 /**
@@ -186,31 +205,27 @@ export function takeFresh(e: usize, within: usize, max: usize): usize {
 }
 
 /**
- * Takes half of the tasks of a queue (`head`, `tail`: the offsets of its ends: input or second),
- * rounded up, of a lazy worker 0 stalled in a poll, which leaves its queues alone meanwhile
- * (sched_monitor.velt `lazyDuties`), onto `chain` (newest first); pinned and anchored tasks stay.
+ * Takes half of the tasks that may move (`halfMovable`) of a queue (`head`, `tail`: the offsets of
+ * its ends: input or second) of a lazy worker 0 stalled in a poll, which leaves its queues alone
+ * meanwhile (sched_monitor.velt `lazyDuties`), onto `chain` (newest first); pinned and anchored
+ * tasks stay.
  * Its counts are left as they are: the worker counts again when it takes the shared mode on
  * (`recount`).
  */
 export function takeLazy(e: usize, head: usize, tail: usize, chain: usize): usize {
   // Before the take (sched_turn_transit.velt).
   const token = tt.taking(e);
-  let n: usize = 0;
   let k = m.load(e + head);
-  while (k !== 0) {
-    n++;
-    k = m.ld(k + t.T_NEXT);
-  }
-  let want = (n + 1) / 2;
+  let want = halfMovable(k);
   let keepFirst: usize = 0;
   let keepLast: usize = 0;
-  k = m.ld(e + head);
-  while (want > 0) {
+  while (want !== 0 && k !== 0) {
     const next = m.ld(k + t.T_NEXT);
     if (t.movable(k)) {
       q.left(e, k);
       m.st(k + t.T_NEXT, chain);
       chain = k;
+      want--;
     } else {
       if (keepFirst === 0) {
         keepFirst = k;
@@ -219,7 +234,6 @@ export function takeLazy(e: usize, head: usize, tail: usize, chain: usize): usiz
       }
       keepLast = k;
     }
-    want--;
     k = next;
   }
   // `k`: the first task not looked at.

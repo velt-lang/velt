@@ -1,0 +1,11 @@
+array_rest_generic_write_refused.velt:5:3: error: cannot assign to an element of a tuple with a spread where the type argument of the spread is an array (#4885)
+array_rest_generic_write_refused.velt:9:3: error: cannot assign to an element of a tuple with a spread where the type argument of the spread is an array (#4885)
+array_rest_generic_write_refused.velt:10:3: error: cannot assign to an element of a tuple with a spread where the type argument of the spread is an array (#4885)
+array_rest_generic_write_refused.velt:14:3: error: cannot assign to an element of a tuple with a spread where the type argument of the spread is an array (#4885)
+array_rest_generic_write_refused.velt:15:3: error: cannot assign to an element of a tuple with a spread where the type argument of the spread is an array (#4885)
+array_rest_generic_write_refused.velt:19:3: error: cannot assign to an element of a tuple with a spread where the type argument of the spread is an array (#4885)
+velt:25:13: the value is a `readonly [X, ...T[]]` at this call
+  = note: the tuple is read-only at this call; pass a tuple type as the type argument (`[A, B]` instead of `T[]`), or return the new tuple
+velt:28:13: the value is a `readonly [X, ...T[]]` at this call
+velt:35:1: the value is a `readonly [X, ...T[]]` at this call
+velt:39:14: the value is a `readonly [X, ...T[]]` at this call

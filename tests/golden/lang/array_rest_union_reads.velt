@@ -1,0 +1,35 @@
+// check: no leaks
+// A union of tuple types with an array rest of different element types, written or through an
+// alias (#4885): reads by index, `typeof` narrowing of an element, `for...of`, `length` and an
+// array of the union work as in Node, from values of a member's type. The output is Node's.
+type Cmd = readonly ["add", ...number[]] | readonly ["say", ...string[]];
+type Either<A, B> = A | B;
+type Aliased = Either<readonly ["add", ...number[]], readonly ["say", ...string[]]>;
+function run(c: Cmd): string {
+  if (c[0] === "add") {
+    return "add " + c.length;
+  }
+  return "say " + c.length;
+}
+function second(c: Aliased): string {
+  const x = c[1];
+  return typeof x === "number" ? "n" + (x + 1) : "s" + x;
+}
+function each(c: Cmd): string {
+  let out = "";
+  for (const x of c) {
+    out += typeof x + ",";
+  }
+  return out;
+}
+const a: readonly ["add", ...number[]] = ["add", 1, 2];
+const b: readonly ["say", ...string[]] = ["say", "x"];
+console.log(run(a), run(b), second(a), second(b), each(a), each(b));
+const cs: Cmd[] = [a, b];
+console.log(cs.length, cs[0][0], cs[1][1], cs.indexOf(b));
+function pickOne<A, B>(x: A | B): A | B {
+  return x;
+}
+const v = pickOne<readonly ["add", ...number[]], readonly ["say", ...string[]]>(b);
+console.log(v[0], v.length, v[1]);
+export {};

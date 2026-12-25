@@ -1,0 +1,2 @@
+spread_view_subclass.velt:19:20: error: a value of type `A` is used as a `Style`, it is spread into a `Style`, and this program serializes a `Style`: Node's spread copies all the object's fields, so that object would show `z` too
+spread_view_subclass.velt:31:35: error: a value of type `Tall` is used as a `Style`, it is spread into a `Style`, and this program serializes a `Style`: Node's spread copies all the object's fields, so that object would show `extra` too

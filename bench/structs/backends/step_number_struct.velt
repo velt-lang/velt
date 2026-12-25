@@ -1,0 +1,57 @@
+// step_struct.velt with a `number` for the index, as TypeScript has it.
+struct Vec3 {
+  x: f32;
+  y: f32;
+  z: f32;
+
+  [Symbol.add](o: Vec3): Vec3 {
+    return { x: this.x + o.x, y: this.y + o.y, z: this.z + o.z };
+  }
+
+  scale(k: f32): Vec3 {
+    return { x: this.x * k, y: this.y * k, z: this.z * k };
+  }
+}
+
+function load(xs: readonly f32[], i: number): Vec3 {
+  return { x: xs[i * 3], y: xs[i * 3 + 1], z: xs[i * 3 + 2] };
+}
+
+function store(xs: f32[], i: number, v: Vec3): void {
+  xs[i * 3] = v.x;
+  xs[i * 3 + 1] = v.y;
+  xs[i * 3 + 2] = v.z;
+}
+
+function step(pos: f32[], vel: f32[], dt: f32, i: number): void {
+  let p = load(pos, i);
+  let v = load(vel, i);
+  v = { ...v, y: v.y - 9.81 * dt };
+  p = p + v.scale(dt);
+  if (p.y < 0.0) {
+    p = { ...p, y: -p.y };
+    v = { ...v.scale(0.5), y: -v.y * 0.5 };
+  }
+  store(pos, i, p);
+  store(vel, i, v);
+}
+
+function main(): void {
+  const n = 100000;
+  const pos = new Array<f32>(300000).fill(0.0);
+  const vel = new Array<f32>(300000).fill(0.0);
+  for (let i = 0; i < 300000; i++) {
+    pos[i] = ((i % 101) * 0.25) as f32;
+    vel[i] = ((i % 13) * 0.5 - 3) as f32;
+  }
+  for (let s = 0; s < 100; s++) {
+    for (let i: number = 0; i < n; i++) {
+      step(pos, vel, 0.01, i);
+    }
+  }
+  let sum = 0;
+  for (let i = 0; i < 300000; i++) {
+    sum += pos[i] as f64;
+  }
+  console.log(sum);
+}

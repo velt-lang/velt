@@ -6,7 +6,7 @@
 //! calls, rejections becoming `IoError`s, and dropped objects releasing their `HostRef`s.
 //!
 //! Needs what the browser goldens need (tests/wasm_goldens.rs): LLVM's `opt`/`llc`, the
-//! wasm32-unknown-unknown Rust target and node; skipped with a note when one is missing.
+//! wasm32-unknown-unknown Rust target and node (tests/missing_tool: without one).
 
 mod no_window;
 mod wasm_tools;

@@ -30,7 +30,6 @@ import { Ptr } from "velt/ffi/ptr";
 import { arrayTruncate, slotPut, slotSize, slotTake } from "velt/lang/intrinsics";
 import * as bl from "velt/lang/hooks/sched_blocking";
 import * as m from "velt/lang/hooks/sched_mem";
-import { addressOf } from "velt/net/fd_io";
 import { incompleteTail } from "velt/net/fd_utf8";
 import { failed, ok, osError, value } from "velt/net/fd_socket";
 import { HandOff, parkAfterWake } from "velt/sync/hand_off";
@@ -47,7 +46,7 @@ declare c("c") function ReadFile(
 ): i32;
 declare c("c") function WriteFile(
   file: Ptr<void> | null,
-  buf: Ptr<void> | null,
+  buf: readonly u8[],
   n: u32,
   written: Out<u32>,
   overlapped: Ptr<_OVERLAPPED> | null,
@@ -180,13 +179,7 @@ function writeAllNow(h: usize, data: u8[]): IoStatus {
     const put = new Out<u32>(0);
     const done =
       // SAFETY: `n` bytes of `data` from `off`; a synchronous handle, no OVERLAPPED.
-      unsafe { WriteFile(
-        m.ptrTo<void>(h),
-        m.ptrTo<void>(addressOf(data, off as u64)),
-        n as u32,
-        put,
-        null,
-      ) };
+      unsafe { WriteFile(m.ptrTo<void>(h), data.subarray(off, off + n), n as u32, put, null) };
     if (done === 0) {
       const e = lastError();
       return winError(e === ERROR_NO_DATA ? ERROR_BROKEN_PIPE : e);

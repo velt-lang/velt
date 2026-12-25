@@ -1,0 +1,79 @@
+// A default value of a method's parameter whose type lowering replaces by another (a record with
+// named members, an index signature, `readonly` fields, a union of them), when the method is called
+// through `any`: the default is filled in as by a typed call.
+interface I {
+  n?: number;
+  [k: string]: unknown;
+}
+
+class First {
+  more(o: { n?: number } & Record<string, unknown> = {}) {
+    return Object.keys(o).length;
+  }
+  idx(o: I = {}) {
+    return Object.keys(o).length;
+  }
+  two(a: string, o: { n?: number } & Record<string, unknown> = { n: 4, q: 1 }) {
+    return a + JSON.stringify(o);
+  }
+  plain(o: Record<string, unknown> = {}) {
+    return Object.keys(o).length;
+  }
+}
+
+const f: any = new First();
+console.log(f.more(), f.more({ x: 1, y: 2 }), f.more(undefined));
+console.log(f.idx(), f.idx({ x: 1, y: 2, z: 3 }));
+console.log(f.two("a"), f.two("b", { n: 1 }), f.two("c", { w: true }));
+console.log(f.plain(), f.plain({ r: 1 }));
+type Ro = { readonly a: number; readonly tags: readonly string[] };
+type U = { kind: "a"; readonly v: number } | { kind: "b"; w: string };
+type R = { n?: number } & Record<string, unknown>;
+
+class S {
+  base = 10;
+  ro(o: Ro = { a: 1, tags: ["x", "y"] }) {
+    return o.a + o.tags.join();
+  }
+  u(o: U = { kind: "a", v: 5 }) {
+    return o.kind === "a" ? "a" + o.v : "b" + o.w;
+  }
+  same(o: R = { n: 2 }): R {
+    return o;
+  }
+  async later(o: R = { z: "z" }): Promise<R> {
+    return o;
+  }
+  mine(o: R = { q: this.base }) {
+    return JSON.stringify(o);
+  }
+  arr(o: I[] = [{ n: 1 }, { k: 2 }]) {
+    return o.length + JSON.stringify(o);
+  }
+  nul(o: R | null = {}) {
+    return o === null ? "null" : "keys " + Object.keys(o).length;
+  }
+}
+
+class T extends S {
+  more(o: R = {}, p: R = { b: 1 }) {
+    p.x = 2;
+    return JSON.stringify([o, p]);
+  }
+}
+
+const t: any = new T();
+console.log(t.ro(), t.ro({ a: 3, tags: [] }));
+console.log(t.u(), t.u({ kind: "b", w: "w" }));
+const given: any = { n: 9 };
+console.log(JSON.stringify(t.same()), t.same(given) === given, t.same() === t.same());
+console.log(t.mine(), t.mine({ m: 1 }));
+console.log(t.arr(), t.arr([]));
+console.log(t.nul(), t.nul(null), t.nul(undefined), t.nul({ y: 1 }));
+console.log(t.more(), t.more(), t.more(given));
+
+async function main() {
+  console.log(JSON.stringify(await t.later()), (await t.later(given)) === given);
+}
+
+main();

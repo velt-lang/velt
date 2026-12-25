@@ -1,0 +1,74 @@
+// check: no leaks
+// `x.constructor` of a value of a type parameter known to be an object (`T & object`,
+// `T extends object`): the class of the value it holds, as Node gives it.
+class Point {
+  x = 1;
+}
+
+class Named extends Point {
+  name = "n";
+}
+
+// How a signals library tells the collections it wraps in another way.
+function kind<T>(target: T & object): string {
+  const ctor = target.constructor as unknown;
+  const collection = ctor === Map || ctor === Set || ctor === WeakMap || ctor === WeakSet;
+  return collection ? "collection" : "plain";
+}
+
+console.log(kind(new Map<string, number>()), kind(new Set<number>()), kind(new WeakSet<Point>()));
+console.log(kind({ a: 1 }), kind(new Point()), kind([1]), kind(() => 1));
+
+function classOf<T extends object>(value: T): string {
+  const c = value.constructor;
+
+  if (c === Named) {
+    return "Named";
+  }
+  return c === Point ? "Point" : c === Object ? "Object" : "another";
+}
+
+console.log(classOf(new Point()), classOf(new Named()), classOf({ q: 1 }), classOf([1]));
+
+const base: Point = new Named();
+console.log(classOf(base), kind(base));
+
+function nameOf<T>(value: T & object): string {
+  return value.constructor.name;
+}
+
+console.log(nameOf(new Named()), nameOf([1]), nameOf({}), nameOf(new Map<string, number>()));
+
+// An own `constructor` is what is read.
+function own<T extends object>(value: T): string {
+  const c = value.constructor as unknown;
+  return typeof c === "function" ? "a function" : String(c);
+}
+
+console.log(own({ constructor: 5 }), own({ a: 1 }));
+
+function maybe<T>(value: (T & object) | undefined): boolean {
+  return (value?.constructor as unknown) === Map;
+}
+
+console.log(maybe(undefined), maybe(new Map<string, number>()), maybe({ a: 1 }));
+
+class Held<T> {
+  value: T & object;
+
+  constructor(value: T & object) {
+    this.value = value;
+  }
+
+  async isSet(): Promise<boolean> {
+    await null;
+    const c = this.value.constructor as unknown;
+    return c === Set;
+  }
+}
+
+async function main(): Promise<void> {
+  console.log(await new Held(new Set([1])).isSet(), await new Held({ s: 1 }).isSet());
+}
+
+main();

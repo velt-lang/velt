@@ -8,6 +8,7 @@
 #
 # Prints `<commit> <row> instr=<n>` lines. Needs valgrind, and about 4 GB per commit.
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/../pinned_zig.sh"
 repo=$1 work=$2 bench=$3
 shift 3
 mkdir -p "$work"

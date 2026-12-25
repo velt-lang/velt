@@ -1,0 +1,41 @@
+// Stored functions called with their owner, in a program whose function values write no object
+// that leads to a function: none of the calls keeps a share of the function (#5501).
+class Count {
+  n: number = 0;
+}
+
+class Emitter {
+  ls: ((e: Emitter, c: Count) => number)[] = [];
+  one: (e: Emitter) => number = (e: Emitter) => 0;
+  fire(c: Count): number {
+    let sum = 0;
+    for (let i = 0; i < this.ls.length; i++) {
+      sum += this.ls[i](this, c);
+    }
+    return sum;
+  }
+  single(): number {
+    return this.one(this);
+  }
+  given(f: (e: Emitter) => number): number {
+    return this.one(this) + f(this);
+  }
+}
+
+function main() {
+  const base = Math.random() < 2 ? 1 : 0;
+  const e = new Emitter();
+  const c = new Count();
+  for (let i = 0; i < 3; i++) {
+    e.ls.push((x, k) => {
+      k.n += i + base;
+      return x.ls.length + i;
+    });
+  }
+  e.one = (x) => x.ls.length + base;
+  console.log(e.fire(c), c.n);
+  console.log(e.single());
+  console.log(e.given((x) => x.ls.length * 2));
+}
+
+main();

@@ -1,0 +1,7 @@
+2
+seven
+own
+10
+RangeError much
+TypeError 'set' on proxy: trap returned falsish for property 'n'
+0

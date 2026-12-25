@@ -1,0 +1,28 @@
+// A frozen object that keeps the keys its type lacks (#5360) refuses writes and deletes of them
+// through `any`, as Node's does; one frozen before the source's key is read still reads it. Its
+// Node twin is the `.mjs`.
+
+type P = { a: number; name?: string };
+
+function back(x: P): any {
+  return x;
+}
+
+const src: any = { a: 1, b: 2 };
+const p: P = src;
+Object.freeze(p);
+const v = back(p);
+console.log(v.a, v.b, "b" in v, Object.isFrozen(p));
+try {
+  v.b = 9;
+  console.log("written");
+} catch (e) {
+  console.log((e as Error).message);
+}
+try {
+  v.a = 9;
+  console.log("written");
+} catch (e) {
+  console.log((e as Error).message);
+}
+console.log(v.a, v.b);

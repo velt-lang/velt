@@ -19,9 +19,13 @@ impl FnCx<'_, '_> {
     /// Convert `h` to type `exp`, or report "mismatched types".
     pub fn coerce(&mut self, h: hir::Expr, exp: TyId) -> hir::Expr {
         self.literal_use_as(&h, exp);
+        self.seed_any_rejection(&h, exp);
         match self.try_coerce(h, exp) {
             Ok(h) => h,
-            Err(h) => match self.native_handle_arg(h, exp) {
+            Err(h) => match self
+                .lazy_value_as(h, exp)
+                .or_else(|h| self.native_handle_arg(h, exp))
+            {
                 Ok(h) => h,
                 Err(h) => {
                     self.report_mismatch(exp, &h);
@@ -34,8 +38,10 @@ impl FnCx<'_, '_> {
     /// Like [`coerce`](Self::coerce) without reporting; `Err` gives the expression back.
     pub fn try_coerce(&mut self, h: hir::Expr, exp: TyId) -> Result<hir::Expr, hir::Expr> {
         match self
-            .try_coerce_as_is(h, exp)
+            .coerce_remembering(h, exp)
+            .unwrap_or_else(|h| self.try_coerce_as_is(h, exp))
             .or_else(|h| self.literal_to(h, exp))
+            .or_else(|h| self.by_mutable_form(h, exp))
         {
             Ok(h) => Ok(h),
             // An integer literal type, or a union of them, is a `number` too (#3747).
@@ -53,6 +59,11 @@ impl FnCx<'_, '_> {
         }
         // One function where a set of call signatures is expected.
         h = match self.function_as_overload_set(h, exp) {
+            Ok(s) => return Ok(s),
+            Err(h) => h,
+        };
+        // A set of call signatures as another, or as one function type.
+        h = match self.set_as_fns(h, exp, false) {
             Ok(s) => return Ok(s),
             Err(h) => h,
         };
@@ -103,6 +114,11 @@ impl FnCx<'_, '_> {
             return Ok(h);
         }
         let h = match self.record_to_view(h, exp) {
+            Ok(r) => return Ok(r),
+            Err(h) => h,
+        };
+        // A tuple where an `Iterable<T>` is expected.
+        let h = match self.tuple_as_iterable(h, exp) {
             Ok(r) => return Ok(r),
             Err(h) => h,
         };
@@ -184,7 +200,7 @@ impl FnCx<'_, '_> {
             },
             false => h,
         };
-        let h = match self.fn_bound_value(h) {
+        let h = match self.fn_bound_as(h, exp) {
             Ok(f) if f.ty == exp || matches!(self.cx.ty.kind(exp), TyKind::FnPtr { .. }) => {
                 return self.try_coerce_value(f, exp)
             }
@@ -210,7 +226,7 @@ impl FnCx<'_, '_> {
             Ok(h) => return Ok(h),
             Err(h) => h,
         };
-        let h = match self.class_bound_value(h, exp) {
+        let h = match (self.class_bound_value(h, exp)).or_else(|h| self.exact_bound_value(h, exp)) {
             Ok(h) => return Ok(h),
             Err(h) => h,
         };
@@ -283,8 +299,7 @@ impl FnCx<'_, '_> {
         // callable object type at other type arguments, #379) can still take it.
         if self.cx.is_callable_object(h.ty) && matches!(self.cx.ty.kind(exp), TyKind::FnPtr { .. })
         {
-            let f = self.callable_as_fn(h.clone());
-            return self.try_coerce(f, exp).map_err(|_| h);
+            return self.callable_coerced(h, exp);
         }
         // A function with properties as an object type with no call signature (`const o: O =
         // f` for `interface O { a: number }`): Velt would copy the properties into an object,
@@ -294,13 +309,20 @@ impl FnCx<'_, '_> {
             return Err(h);
         }
         // A function with properties as one whose call can't be made: the same object
-        // (`never_call`).
-        let h = match self.never_call_upcast(h, exp) {
+        // (`never_call`). So is an object literal with accessors as data (`object_view_cast`).
+        let h = match (self.never_call_upcast(h, exp)).or_else(|h| self.literal_as_data(h, exp)) {
             Ok(v) => return Ok(v),
             Err(h) => h,
         };
         if self.cx.dynamic(h.ty).is_some() || self.cx.dynamic(exp).is_some() {
-            return self.coerce_dynamic(h, exp, self.adapting);
+            // The object a dynamic value holds, given where an object type is expected.
+            let from_dynamic = self.cx.dynamic(h.ty).is_some();
+            let out = self.coerce_dynamic(h, exp, self.adapting)?;
+            if from_dynamic {
+                self.note_given_fill(exp);
+                self.note_given_view(&out);
+            }
+            return Ok(out);
         }
         // `Record<string, any>` as a `Record<string, unknown>` (or back), also in arrays,
         // nullables, maps and function types: the same value (`Ctx::same_but_any_unknown`).
@@ -309,15 +331,15 @@ impl FnCx<'_, '_> {
             let span = h.span;
             return Ok(self.mk(H::Upcast(Box::new(h)), exp, span));
         }
+        // Types that name themselves, one but for their names: the same value.
+        if self.cx.one_recursive(h.ty, exp) {
+            let span = h.span;
+            return Ok(self.mk(H::Upcast(Box::new(h)), exp, span));
+        }
         // Two forms of one anonymous object type (a generic shape at concrete arguments and the
         // written shape, crate::anon): the same values, so only the type changes.
-        if self.cx.canon(h.ty) == self.cx.canon(exp) {
-            let mut h = h;
-            h.ty = exp;
-            return Ok(h);
-        }
-        // `T & object` and `T` at a `T extends object` (crate::intersections).
-        if self.same_under_bounds(h.ty, exp) {
+        // So are `T & object` and `T` at a `T extends object` (crate::intersections).
+        if self.cx.canon(h.ty) == self.cx.canon(exp) || self.same_under_bounds(h.ty, exp) {
             let mut h = h;
             h.ty = exp;
             return Ok(h);
@@ -329,7 +351,7 @@ impl FnCx<'_, '_> {
             h.ty = exp;
             return Ok(h);
         }
-        if self.widens_promise(h.ty, exp) {
+        if self.widens_promise(h.ty, exp) || self.rejects_any_call(&h, exp) {
             let span = h.span;
             let call = H::Call {
                 callee: hir::Callee::Intrinsic(hir::Intrinsic::PromiseWiden),
@@ -353,7 +375,7 @@ impl FnCx<'_, '_> {
         };
         // Stored into a `Promise<T>` written without an error type: the program is checked
         // again with this promise's errors written there (`throws::promise_sites`).
-        if self.cx.seed_promise_site(h.ty, exp) {
+        if self.cx.join_object_sites(h.ty, exp) || self.cx.seed_promise_site(h.ty, exp) {
             return Err(h);
         }
         if let Some(widens) = self.cx.fn_throws_differ(h.ty, exp) {
@@ -417,16 +439,17 @@ impl FnCx<'_, '_> {
         // `undefined` alone (an option of `never`): always its nothing, which is `exp`'s.
         if let (Some(n), Some(_)) = (self.cx.ty.nothing_of(h.ty), self.cx.ty.nothing_of(exp)) {
             if self.cx.ty.core(h.ty) == Some(self.cx.ty.never) {
+                if n == Nothing::Both {
+                    return Ok(self.nothings_as(h, exp));
+                }
                 let span = h.span;
                 let value = self.nothing_value(n, exp, span);
                 if matches!(h.kind, H::Lit(_)) {
                     return Ok(value);
                 }
+                let kind = hir::StmtKind::Expr(h);
                 let block = hir::Block {
-                    stmts: vec![hir::Stmt {
-                        kind: hir::StmtKind::Expr(h),
-                        span,
-                    }],
+                    stmts: vec![hir::Stmt { kind, span }],
                     value: Some(Box::new(value)),
                     span,
                 };
@@ -456,13 +479,16 @@ impl FnCx<'_, '_> {
                 None => {}
             }
         }
+        if self.adapting && super::iface_adapt::has_member(self.cx, h.ty, exp) {
+            return self.union_as_member(h, exp);
+        }
         if let Some(inner) = self.cx.ty.opt_payload(exp) {
             if self.cx.ty.opt_payload(h.ty).is_some()
                 && (self.cx.union_def(inner).is_some() || !self.cx.same_layout(h.ty, exp))
             {
                 // A `U | null` local narrowed to some members of `U` (`typeof x !== "number"`)
                 // converts as the narrowed union: the other variants are unreachable.
-                let members = self.narrowed_variants(&h);
+                let members = self.typed_variants(&h);
                 return self.option_to_option_narrowed(h, exp, members);
             }
             if self.cx.ty.opt_payload(h.ty).is_none() {
@@ -491,8 +517,8 @@ impl FnCx<'_, '_> {
         if self.cx.union_def(h.ty).is_some() {
             return self.union_to_common(h, exp);
         }
-        if exp == self.cx.ty.str_ && self.is_string_enum(h.ty) {
-            return Ok(self.string_enum_to_str(h));
+        if self.cx.enum_base(h.ty) == Some(exp) {
+            return Ok(self.enum_as_base(h));
         }
         if self.cx.same_layout(h.ty, exp) {
             // Object types that differ only in `readonly`, or containers of a base and its
@@ -501,6 +527,10 @@ impl FnCx<'_, '_> {
             let span = h.span;
             return Ok(self.mk(H::Upcast(Box::new(h)), exp, span));
         }
+        let h = match self.as_rejecting(h, exp) {
+            Ok(h) => return Ok(h),
+            Err(h) => h,
+        };
         if self.cx.class_of(exp).is_some() && self.cx.class_of(h.ty).is_some() {
             return self.upcast(h, exp).or_else(|h| self.widen_fresh(h, exp));
         }
@@ -617,21 +647,6 @@ impl FnCx<'_, '_> {
         value && (e != f || x != y) && self.cx.error_outside(Some(f), Some(e)).is_none()
     }
 
-    fn upcast(&mut self, h: hir::Expr, exp: TyId) -> Result<hir::Expr, hir::Expr> {
-        let mut cur = h.ty;
-        for _ in 0..64 {
-            match self.cx.base_of(cur) {
-                Some(b) if b == exp => {
-                    let span = h.span;
-                    return Ok(self.mk(H::Upcast(Box::new(h)), exp, span));
-                }
-                Some(b) => cur = b,
-                None => break,
-            }
-        }
-        Err(h)
-    }
-
     fn dyn_value(
         &mut self,
         h: hir::Expr,
@@ -720,73 +735,5 @@ impl FnCx<'_, '_> {
     /// Is `found` acceptable where `expected` is required (without conversion)?
     pub fn compatible(&self, expected: TyId, found: TyId) -> bool {
         expected == found || self.cx.ty.is_bottom(found) || expected == self.cx.ty.error
-    }
-}
-
-impl FnCx<'_, '_> {
-    /// Is `from` a function type returning `never` with the parameters of function type `to`,
-    /// which returns something else? `Some(Some(f))` when `to` returns nothing: `f` is `from`
-    /// returning nothing (with the errors of `from`).
-    fn never_result_converts(&mut self, from: TyId, to: TyId) -> Option<Option<TyId>> {
-        let (
-            TyKind::FnPtr {
-                params: fp,
-                ret: fr,
-                rest: fx,
-                ..
-            },
-            TyKind::FnPtr {
-                params: tp,
-                ret: tr,
-                rest: tx,
-                ..
-            },
-        ) = (self.cx.ty.kind(from), self.cx.ty.kind(to))
-        else {
-            return None;
-        };
-        if fp != tp || fx != tx || *fr != self.cx.ty.never || tr == fr {
-            return None;
-        }
-        let (params, rest, ret) = (fp.clone(), *fx, *tr);
-        let TyKind::FnPtr { throws, .. } = *self.cx.ty.kind(from) else {
-            return None;
-        };
-        if ret != self.cx.ty.unit {
-            return Some(None);
-        }
-        let void = self.cx.ty.intern(TyKind::FnPtr {
-            params,
-            ret,
-            throws,
-            rest,
-        });
-        Some(Some(void))
-    }
-
-    /// Is function type `from` function type `to` with trailing `void` parameters added?
-    fn drops_void_params(&self, from: TyId, to: TyId) -> bool {
-        let (
-            TyKind::FnPtr {
-                params: fp,
-                ret: fr,
-                throws: ft,
-                rest: false,
-            },
-            TyKind::FnPtr {
-                params: tp,
-                ret: tr,
-                throws: tt,
-                rest: false,
-            },
-        ) = (self.cx.ty.kind(from), self.cx.ty.kind(to))
-        else {
-            return false;
-        };
-        fp.len() > tp.len()
-            && fp[..tp.len()] == tp[..]
-            && fp[tp.len()..].iter().all(|&p| p == self.cx.ty.unit)
-            && fr == tr
-            && (ft == tt || *ft == self.cx.ty.never)
     }
 }

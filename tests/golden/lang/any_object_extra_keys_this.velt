@@ -1,0 +1,122 @@
+// A member of the source's that uses `this` (#5360): an object converted from `any` is another
+// object than its source, so the member would see and write the wrong one's fields. It is a
+// `TypeError` that says so, where Node, with one object, runs it. A member that doesn't use
+// `this` runs, and so does a class's that uses it only for keys the types that keep them lack,
+// while none was written through the object. A function kept as a value is called with the
+// converted object as `this`.
+
+type P = { n: number };
+function pass(x: P): any { return x; }
+class Counter {
+  n = 0; hits = 0;
+  inc(): number { this.n++; this.hits++; return this.n; }
+  get twice(): number { return this.n * 2; }
+  greet(who: string): string { return "hi " + who; }
+  get kind(): string { return "counter"; }
+  set v(x: number) { this.hits = x; }
+}
+class Sub extends Counter { override greet(who: string): string { return "sub " + who + this.hits; } }
+const c = pass(new Counter() as any);
+try {
+  console.log("inc", c.inc());
+} catch (e) {
+  console.log("inc:", (e as Error).message);
+}
+try {
+  console.log("twice", c.twice);
+} catch (e) {
+  console.log("twice:", (e as Error).message);
+}
+try {
+  console.log("greet", c.greet("you"));
+} catch (e) {
+  console.log("greet:", (e as Error).message);
+}
+try {
+  console.log("kind", c.kind);
+} catch (e) {
+  console.log("kind:", (e as Error).message);
+}
+console.log(c.n, c.hits, "inc" in c, "twice" in c);
+const s = pass(new Sub() as Counter as any);
+try {
+  console.log("sub greet", s.greet("you"));
+} catch (e) {
+  console.log("sub greet:", (e as Error).message);
+}
+const lit = pass({ n: 0, total: 1, add(k: number): number { this.total += k; return this.total; }, plain(k: number): number { return k * 2; }, get dbl(): number { return this.n * 2; } } as any);
+try {
+  console.log("add", lit.add(1));
+} catch (e) {
+  console.log("add:", (e as Error).message);
+}
+try {
+  console.log("plain", lit.plain(4));
+} catch (e) {
+  console.log("plain:", (e as Error).message);
+}
+try {
+  console.log("dbl", lit.dbl);
+} catch (e) {
+  console.log("dbl:", (e as Error).message);
+}
+const fn = pass({ n: 3, up: function (this: any): number { this.n++; return this.n; }, arrow: (k: number) => k + 1 } as any);
+try {
+  console.log("up", fn.up());
+} catch (e) {
+  console.log("up:", (e as Error).message);
+}
+try {
+  console.log("arrow", fn.arrow(1));
+} catch (e) {
+  console.log("arrow:", (e as Error).message);
+}
+console.log(fn.n);
+lit.add = (k: number) => k + 100;
+try {
+  console.log("overwritten", lit.add(1));
+} catch (e) {
+  console.log("overwritten:", (e as Error).message);
+}
+const again = pass(c as any);
+try {
+  console.log("chain", again.inc());
+} catch (e) {
+  console.log("chain:", (e as Error).message);
+}
+lit.z = 1;
+try {
+  console.log("after write", lit.dbl);
+} catch (e) {
+  console.log("after write:", (e as Error).message);
+}
+try {
+  console.log("none", lit.nope());
+} catch (e) {
+  console.log("none:", (e as Error).message);
+}
+
+// Only for keys the type lacks.
+class Kept { n = 1; b = "b"; list: number[] = [];
+  m(): string { return "m" + this.b; }
+  add(k: number): number { this.list.push(k); return this.list.length; }
+  get g(): string { return this.b + "!"; }
+  own(): number { return this.n; }
+  both(): string { return this.b + this.n; }
+  set(): void { this.b = "x" + this.b; }
+  via(): string { return this.m(); }
+}
+const k = pass(new Kept() as any);
+console.log(k.m(), k.g, k.add(4), k.add(5), k.list);
+try { console.log(k.own()); } catch (e) { console.log((e as Error).message); }
+try { console.log(k.both()); } catch (e) { console.log("both threw"); }
+try { k.set(); console.log("set", k.b); } catch (e) { console.log("set threw"); }
+try { console.log(k.via()); } catch (e) { console.log("via threw"); }
+k.b = "new";
+try { console.log(k.m()); } catch (e) { console.log("m after a write threw", k.b); }
+const k2 = pass(k);
+try { console.log(k2.m()); } catch (e) { console.log("chain threw"); }
+const k3 = pass(pass(new Kept() as any));
+console.log(k3.m());
+delete k3.b;
+try { console.log(k3.m()); } catch (e) { console.log("after a delete threw"); }

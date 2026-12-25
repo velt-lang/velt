@@ -1,0 +1,12 @@
+method_result_no_conversion.velt:48:12: error: method `none` does not have the same signature as the base class method it overrides
+method_result_no_conversion.velt:42:12: error: method `dogs` does not have the same signature as the base class method it overrides
+  = note: TypeScript allows this; Velt doesn't because it makes an array or a tuple one of other element types only where nothing else holds it (a write through one would not show in the other), and a field holds it, as a method that may be overridden may
+  = note: declare the wider array `readonly`
+method_result_no_conversion.velt:45:12: error: method `one` does not have the same signature as the base class method it overrides
+method_result_no_conversion.velt:16:3: error: method `num` has a different signature than required by `Wide`
+method_result_no_conversion.velt:19:3: error: method `text` has a different signature than required by `Wide`
+method_result_no_conversion.velt:22:3: error: method `obj` has a different signature than required by `Wide`
+method_result_no_conversion.velt:25:3: error: method `value` has a different signature than required by `Wide`
+method_result_no_conversion.velt:56:3: error: a value of type `{ x: f64; y: f64 }` converts to `{ x: f64 }` by copying its fields, and this program assigns field `x`, which the other object would not see
+  = note: TypeScript allows this and passes the same object; Velt's object types have fixed layouts, so the `{ x: f64 }` made from a `{ x: f64; y: f64 }` value is a new object with the same field values
+  = note: build the new object explicitly, `(x) => ({ x: x.x })` with `.map` (a new object in TypeScript too), or declare the parameter or variable as `{ x: f64; y: f64 }`

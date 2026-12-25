@@ -1,66 +1,36 @@
-// registry-core (internal): reserved names. A new package whose name, or unclaimed scope, a
-// registry's `NameReservations` holds back is published only by the user approved for it.
+// registry-core (internal): reserved names. A free root that a registry's `NameReservations` holds
+// back is claimed only by the user approved for it. Under a claimed root its owners decide.
 
-import { normalizedName, splitScoped } from "../names";
+import { normalizedName, rootOf } from "../names";
 import { Caller } from "./caller";
 import { Refusal } from "./refusal";
 import { RegistryStores } from "./registry_stores";
 
-/**
- * The keys a reservation of package `name` may be under: its `normalizedName`, and for a scoped
- * name, what claiming its scope takes: the scope's (`@` and its `normalizedName`) and the
- * unscoped name the scope spells, so nobody takes `@react` while `react` is kept back.
- */
-export function reservationKeys(name: string): string[] {
-  const keys = [normalizedName(name)];
-  const scoped = splitScoped(name);
-  if (scoped != null) {
-    const scope = normalizedName(scoped[0]);
-    keys.push(`@${scope}`, scope);
-  }
-  return keys;
-}
-
-// What the refusal says is reserved, for key `i` of `reservationKeys(name)`.
-function reservedWhat(name: string, keys: string[], i: i64): string {
-  if (i == 0) {
-    return `\`${name}\``;
-  }
-  const scope = keys[1];
-  return i == 1 ? `the scope \`${scope}\`` : `the scope \`${scope}\` (as the name \`${keys[i]}\`)`;
+/** The key a reservation of the root of `name` is under: the root's `normalizedName`. */
+export function reservationKey(name: string): string {
+  return normalizedName(rootOf(name));
 }
 
 /**
- * Returns when `caller` may take the new name `name`: every reservation it falls under is held
- * by `caller`. For a name in a scope already claimed, that is only the name's own: the scope's
- * owners decide what goes in it. Else throws the 403 saying how to ask.
+ * Returns when `caller` may claim the free root of the new package `name`: resolves to whether it is
+ * reserved for `caller`, false when it isn't reserved. Else throws the 403 saying how to ask.
  */
 export async function checkNotReserved(
   stores: RegistryStores,
   name: string,
   caller: Caller,
-): Promise<void> {
+): Promise<bool> {
   const reserved = stores.reserved;
-  if (reserved == null) {
-    return;
+  const found = reserved == null ? null : await reserved.reservation(reservationKey(name));
+  if (reserved == null || found == null) {
+    return false;
   }
-  let keys = reservationKeys(name);
-  const scoped = splitScoped(name);
-  if (scoped != null && (await stores.db.scope(normalizedName(scoped[0]))) != null) {
-    keys = [keys[0]];
+  const holder = found.holder;
+  if (holder != null && holder == caller.user) {
+    return true;
   }
-  for (let i: i64 = 0; i < keys.length; i++) {
-    const found = await reserved.reservation(keys[i]);
-    if (found == null) {
-      continue;
-    }
-    const holder = found.holder;
-    if (holder != null && holder == caller.user) {
-      continue;
-    }
-    throw new Refusal(
-      403,
-      `cannot publish \`${name}\`: ${reservedWhat(name, reservationKeys(name), i)} is reserved (${found.reason}); to ask for it: ${reserved.howToRequest(name)}`,
-    );
-  }
+  throw new Refusal(
+    403,
+    `cannot publish \`${name}\`: \`${rootOf(name)}\` is reserved (${found.reason}); to ask for it: ${reserved.howToRequest(rootOf(name))}`,
+  );
 }

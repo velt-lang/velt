@@ -1,0 +1,6 @@
+import type { Package } from "velt/package";
+
+export const pkg: Package = {
+  name: "acme/auth/keys",
+  version: "0.1.0",
+};

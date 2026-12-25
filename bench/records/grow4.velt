@@ -1,0 +1,17 @@
+// Row for #379 records part 1a (a 4-key literal always given a fifth key). Count instructions (cachegrind), base and head compiler
+// with their std.
+type R = Record<string, number>;
+
+function main() {
+  let t = 0;
+  for (let i = 0; i < 100000; i++) {
+    const r: R = { a: i, b: 2, c: 3, d: 4 };
+    if (true) {
+      r.e = 1;
+    }
+    t += (r.a ?? 0) + Object.keys(r).length;
+  }
+  console.log(t);
+}
+
+main();

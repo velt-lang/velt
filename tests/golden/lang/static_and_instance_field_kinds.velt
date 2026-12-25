@@ -1,0 +1,169 @@
+// A static member beside an instance member of the same name in more kinds of class (#5613).
+class Priv {
+  #n = 1;
+  static #m = 5;
+  static n(): number {
+    return Priv.#m + new Priv().#n;
+  }
+  n = 9;
+}
+
+abstract class Shape {
+  abstract area: number;
+  static area(s: Shape): number {
+    return s.area * 2;
+  }
+  abstract kind(): string;
+  static kind(): string {
+    return "static";
+  }
+}
+
+class Sq extends Shape {
+  area = 4;
+  kind(): string {
+    return "sq";
+  }
+}
+
+class Opt {
+  id?: number;
+  static id(o: Opt): string {
+    return o.id === undefined ? "none" : `${o.id}`;
+  }
+}
+
+class Gen<T> {
+  items: T[] = [];
+  static items<U>(...xs: U[]): Gen<U> {
+    const g = new Gen<U>();
+    g.items.push(...xs);
+    return g;
+  }
+}
+
+class Fn {
+  run: (n: number) => number = (n) => n + 1;
+  static run(n: number): number {
+    return new Fn().run(n) * 10;
+  }
+}
+
+interface HasSize {
+  size: number;
+  grow(): void;
+}
+
+class Impl implements HasSize {
+  size = 3;
+  grow(): void {
+    this.size++;
+  }
+  static size(h: Impl): number {
+    return h.size;
+  }
+}
+
+class Base {
+  label = "base";
+  static label(): string {
+    return "B";
+  }
+}
+
+class Derived extends Base {
+  static label(): string {
+    return "D" + super.label() + new Derived().label;
+  }
+}
+
+class Late extends Base {
+  static other(): string {
+    return Late.label() + this.label();
+  }
+  other = "o";
+}
+
+class StaticField {
+  static count = 0;
+  count = 10;
+  bump(): number {
+    StaticField.count++;
+    this.count += 2;
+    return this.count;
+  }
+}
+
+class StaticFieldMethod {
+  static make = 7;
+  make(): number {
+    return StaticFieldMethod.make + 1;
+  }
+}
+
+class Text {
+  static tag = "T";
+  tag = 5;
+  static on = [1];
+  on = "x";
+}
+
+class Asy {
+  static async load(): Promise<string> {
+    return "s" + new Asy().load;
+  }
+  load = 1;
+  static *gen(): Generator<number> {
+    yield new Asy().gen;
+  }
+  gen = 8;
+}
+
+class Par {
+  constructor(readonly name1: string, private age: number) {}
+  static name1(p: Par): string {
+    return p.name1 + p.age;
+  }
+  static age(): number {
+    return 1;
+  }
+}
+
+function main() {
+  console.log(Priv.n(), new Priv().n);
+  const sq = new Sq();
+  console.log(Shape.area(sq), sq.area, Shape.kind(), sq.kind(), Sq.kind());
+  const o = new Opt();
+  console.log(Opt.id(o));
+  o.id = 3;
+  console.log(Opt.id(o), "id" in o, o);
+  console.log(Gen.items(1, 2).items, Gen.items("a").items.length);
+  console.log(Fn.run(1), new Fn().run(1));
+  console.log(Impl.size(new Impl()), new Impl().size);
+  console.log(
+    Base.label(),
+    new Base().label,
+    Derived.label(),
+    new Derived().label,
+    Late.other(),
+    new Late().other,
+  );
+  const s = new StaticField();
+  console.log(s.bump(), StaticField.count, s.count, s);
+  console.log(new StaticFieldMethod().make(), StaticFieldMethod.make);
+  console.log(Text.tag, new Text().tag, Text.on, new Text().on);
+  console.log(Par.name1(new Par("p", 2)), new Par("q", 1).name1, Par.age());
+  const f = Fn.run;
+  const g: (h: Impl) => number = Impl.size;
+  console.log([1, 2].map(Fn.run), f(2), g(new Impl()));
+  const a: any = new Fn();
+  console.log(a.run(4));
+  const st: any = new StaticField();
+  console.log(st.count, JSON.stringify(st));
+  for (const x of Asy.gen()) {
+    console.log(x, new Asy().gen);
+  }
+  Asy.load().then((x) => console.log(x, new Asy().load));
+}
+
+main();

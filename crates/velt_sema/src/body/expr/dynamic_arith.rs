@@ -284,6 +284,13 @@ impl FnCx<'_, '_> {
             return self.error_expr(span);
         };
         let bool_ = self.cx.ty.bool_;
+        if self.any_uses.is_rare() {
+            let (xa, ya) = (self.side_as_any(a, span), self.side_as_any(b, span));
+            let site = self.text_site(span);
+            let call = hooks::any_add(ty::Any::of(xa), ty::Any::of(ya), ty::Str::of(site));
+            let v = self.dyn_helper_call(call, any, span);
+            return self.op_block(stmts, v, span);
+        }
         let mut test: Option<hir::Expr> = None;
         for s in [a, b] {
             if let Side::Dyn(t, d) = s {
@@ -463,7 +470,11 @@ impl FnCx<'_, '_> {
                 if self.cx.ty.is_bottom(v.ty) {
                     return Err(Some(v));
                 }
-                let r = if op == ast::BinaryOp::Add {
+                let cases = |ty| self.cx.ty.any_fallbacks.contains_key(&ty);
+                let r = if cases(cur.ty) || cases(v.ty) {
+                    let at = (cur.span, v.span);
+                    self.held_binary(op, (cur, v), at, span)
+                } else if op == ast::BinaryOp::Add {
                     self.dynamic_concat(cur, v, span)
                 } else {
                     // `x -= b` of a bigint `b`: the bigint operator, as `x = x - b` is.

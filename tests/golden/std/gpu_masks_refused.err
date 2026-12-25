@@ -1,0 +1,31 @@
+gpu_masks_refused.velt:48:35: error: no overload of `lt` matches this call
+  = note: overload 1 of 2: mismatched types (expected Vec3f, found Vec2f)
+  = note: overload 2 of 2: mismatched types (expected f32, found Vec2f)
+
+gpu_masks_refused.velt:49:31: error: mismatched types
+  = note: expected Vec2i, found Vec2f
+
+gpu_masks_refused.velt:50:30: error: mismatched types
+  = note: expected i32, found f64
+  = note: a `number` converts to `i32` only with `as i32`
+
+gpu_masks_refused.velt:11:22: error: `in_an_array` takes an array of `Vec3b`, whose field `x` is a `bool`: this can't run on the graphics card
+  = note: a `bool` is a byte in Velt's memory and has no place in a buffer there: make it a `u32`, with 0 and 1
+  = note: `in_an_array` is marked `@gpu`
+
+gpu_masks_refused.velt:16:22: error: `in_a_struct` takes an array of `Marked`, whose field `on.x` is a `bool`: this can't run on the graphics card
+  = note: a `bool` is a byte in Velt's memory and has no place in a buffer there: make it a `u32`, with 0 and 1
+  = note: `in_a_struct` is marked `@gpu`
+
+gpu_masks_refused.velt:21:17: error: `gpuCode` can't describe `passed`, which takes a `Vec3b`, whose field `x` is a `bool`
+  = note: a `bool` is a byte in Velt's memory and has no place in a uniform block there: make it a `u32`, with 0 and 1, or a parameter of its own
+
+gpu_masks_refused.velt:27:10: error: this divides a whole number by zero
+  = note: it stops the program on the processor, and has no meaning on the graphics card
+  = note: `divided` is marked `@gpu`
+
+gpu_masks_refused.velt:31:10: error: `gpuCode` can't describe `which`, which returns a `Vec3b`, whose field `x` is a `bool`
+  = note: no `bool` goes from corners to pixels or into an image there: make it a `u32`, with 0 and 1
+
+gpu_masks_refused.velt:40:10: error: `gpuCode` can't describe `told`, which returns a `Told`, whose field `all.on.x` is a `bool`
+  = note: no `bool` goes from corners to pixels or into an image there: make it a `u32`, with 0 and 1

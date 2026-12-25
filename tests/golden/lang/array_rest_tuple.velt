@@ -1,0 +1,47 @@
+// check: no leaks
+// `readonly [X, ...T[]]` (#4885): reads by position and by index, `for...of`, spreads, the
+// methods that only read, and `const [x, ...ts] = t`, whose `ts` is a new `T[]`. The output is Node's.
+type Row = readonly [string, ...number[]];
+
+function total(r: Row): string {
+  let sum = 0;
+  for (let i = 1; i < r.length; i++) {
+    const v = r[i]!;
+    if (typeof v === "number") sum += v;
+  }
+  return r[0].toUpperCase() + ":" + sum + ":" + r.length;
+}
+
+const a: Row = ["a", 1, 2, 3];
+console.log(total(a), total(["b"]), total(["c", 4]));
+
+const second: number = a[1]!;
+console.log(second + 1, a[0].length);
+
+const [label, ...nums] = a;
+nums.push(10);
+console.log(label.padEnd(3, "."), nums.map((n) => n * 2).join(","), a.length);
+
+const [n2, first, ...others] = a;
+console.log(n2, first! + 0.5, others.length, others);
+
+let seen = "";
+for (const x of a) seen += typeof x + " ";
+console.log(seen.trim());
+
+const all = [...a];
+console.log(all.length, all.slice(1).join("-"), a.slice(0, 2).length);
+
+const moreNums = [7, 8];
+const b: Row = ["spread", ...moreNums, 9];
+console.log(total(b), b[3]);
+
+const rows: Row[] = [["x", 1], ["y"], b];
+for (const [k, ...vs] of rows) console.log(k, vs.length, vs.reduce((s, v) => s + v, 0));
+
+const same: readonly [string, ...string[]] = ["p", "q", "r"];
+const [h, ...t] = same;
+console.log(h, t, same[0] + same[2]);
+
+const plain: readonly (string | number)[] = a;
+console.log(plain.length, plain.includes("a"), a.indexOf(2));

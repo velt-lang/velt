@@ -118,6 +118,30 @@ static APPEND_SYMBOLS: LazyLock<[(String, String); 8]> = LazyLock::new(|| {
     })
 });
 
+/// What one of std's string building hooks writes ([`builds`]).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum Builds {
+    /// `strAppend(s, t)`: the string `s` points to; it reads `t`.
+    Append,
+    /// `strConcat(a, b, out)`: the string at `out`; it reads `a` and `b`.
+    Concat,
+    /// A builder's hook: the builders and strings its pointers point to.
+    Builder,
+}
+
+/// Which of std's string building hooks `symbol` is (`strAppend`, `strConcat` or a builder's
+/// hook), prebuilt or compiled in; `None` for any other symbol. They run no code of the program
+/// and write nothing but what [`Builds`] says and buffers of their own.
+pub(crate) fn builds(symbol: &str) -> Option<Builds> {
+    let is = |(entry, mangled): &(String, String)| symbol == entry || instance_of(symbol, mangled);
+    let at = APPEND_SYMBOLS.iter().position(is)?;
+    Some(match at {
+        0 => Builds::Append,
+        1 => Builds::Concat,
+        _ => Builds::Builder,
+    })
+}
+
 /// Is `symbol` std's `strAppend`, `strConcat` or a builder hook, prebuilt or compiled in?
 pub(crate) fn is_append_symbol(symbol: &str) -> bool {
     (APPEND_SYMBOLS.iter()).any(|(entry, mangled)| symbol == entry || instance_of(symbol, mangled))

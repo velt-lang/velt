@@ -1,0 +1,45 @@
+protected_members.velt:75:13: error: `protected` is not allowed in `extend` blocks
+protected_members.velt:49:22: error: `m` is protected in `Closed` but public in `Open` (TypeScript's TS2415)
+= note: a `Closed` is used as a `Open` too, where `m` is public
+protected_members.velt:50:20: error: `w` is private in `Closed` but protected in `Open` (TypeScript's TS2415)
+= note: a `Closed` is used as a `Open` too, where `w` is protected
+protected_members.velt:64:7: error: `Hidden` does not implement `HasF`: `f` is protected (TypeScript's TS2420)
+= note: the members of an interface are public; `Hidden` declares `f` as `protected`
+protected_members.velt:77:18: error: `x` is protected (TypeScript's TS2445)
+= note: it can only be used inside the bodies of `A` and its subclasses
+protected_members.velt:18:15: error: `x` is protected (TypeScript's TS2445)
+= note: it can only be used inside the bodies of `A` and its subclasses
+protected_members.velt:18:20: error: `f` is protected (TypeScript's TS2445)
+= note: it can only be used inside the bodies of `A` and its subclasses
+protected_members.velt:18:27: error: `g` is protected (TypeScript's TS2445)
+= note: it can only be used inside the bodies of `A` and its subclasses
+protected_members.velt:18:32: error: `p` is protected (TypeScript's TS2445)
+= note: it can only be used inside the bodies of `A` and its subclasses
+protected_members.velt:19:3: error: `x` is protected (TypeScript's TS2445)
+= note: it can only be used inside the bodies of `A` and its subclasses
+protected_members.velt:20:3: error: `x` is protected (TypeScript's TS2445)
+= note: it can only be used inside the bodies of `A` and its subclasses
+protected_members.velt:21:3: error: `g` is protected (TypeScript's TS2445)
+= note: it can only be used inside the bodies of `A` and its subclasses
+protected_members.velt:22:15: error: `s` is protected (TypeScript's TS2445)
+= note: it can only be used inside the bodies of `A` and its subclasses
+protected_members.velt:22:20: error: `t` is protected (TypeScript's TS2445)
+= note: it can only be used inside the bodies of `A` and its subclasses
+protected_members.velt:23:9: error: `x` is protected (TypeScript's TS2445)
+= note: it can only be used inside the bodies of `A` and its subclasses
+protected_members.velt:73:7: error: mismatched types
+= note: expected { x: f64 }, found A
+protected_members.velt:80:17: error: mismatched types
+= note: expected HasF, found A
+= note: `A` does not declare `implements HasF`
+protected_members.velt:83:17: error: mismatched types
+= note: expected never, found string
+protected_members.velt:28:14: error: `x` is protected, and `A` is not `B` or a subclass of it (TypeScript's TS2446)
+= note: the body of `B` can only use it through an instance of `B`
+protected_members.velt:28:20: error: `f` is protected, and `A` is not `B` or a subclass of it (TypeScript's TS2446)
+= note: the body of `B` can only use it through an instance of `B`
+protected_members.velt:28:28: error: `x` is protected, and `C` is not `B` or a subclass of it (TypeScript's TS2446)
+= note: the body of `B` can only use it through an instance of `B`
+protected_members.velt:38:14: error: `x` is protected (TypeScript's TS2445)
+= note: it can only be used inside the bodies of `A` and its subclasses
+protected_members.velt:81:20: error: `A` has no field `x` (in `Pick`)

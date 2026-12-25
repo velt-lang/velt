@@ -31,4 +31,10 @@ true
 "a;\"b;c\"\r\nd\r\n"
 "" "\n"
 [["x","a\r\nb"]]
+true 10 1
+true
+true 13 4
+true
+false 9 2
+true
 true 2

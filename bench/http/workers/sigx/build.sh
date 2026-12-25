@@ -2,12 +2,11 @@
 # usage: bench/http/workers/sigx/build.sh <velt> <std> <out dir>
 # Builds everything run.sh serves (`npm ci` first):
 # - <out>/velt-provider: velt/_server.velt's accept loop rendering src/'s pages with the sigx
-#   provider written in Velt (provider/, examples/apps/sigx-ssr), the stand-in while sigx 1.0.2
-#   itself doesn't build on Velt (#5212, #5231). Its HTML is byte-identical to Node's.
+#   provider written in Velt (provider/, examples/apps/sigx-ssr). Its HTML is byte-identical to Node's.
 # - <out>/velt-provider-serve: the same render behind http-server's `serve` (velt/_serve.velt),
 #   one process on VELT_THREADS workers: what Velt does today (built against <std> itself).
-# - <out>/velt-sigx: the same server on sigx 1.0.2 from node_modules, only with BUILD_SIGX=1 (it
-#   needs a compiler with #5212 and #5231 fixed: README.md names one; the log is <out>/velt-sigx.log).
+# - <out>/velt-sigx: the same server on sigx from node_modules, only with BUILD_SIGX=1 (the log is
+#   <out>/velt-sigx.log).
 # - dist/render.mjs for Node and Bun (node/build.mjs).
 # Both Velt servers are built against a copy of <std> whose listen() also sets SO_REUSEPORT
 # (velt/net has no option for it yet, #5224 P4), so N processes share one port. The copy differs

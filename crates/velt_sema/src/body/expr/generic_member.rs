@@ -67,7 +67,11 @@ impl FnCx<'_, '_> {
             Err(_) => return Ok(self.error_expr(span)),
         };
         Ok(match elem.filter(|e| self.cx.dynamic(*e).is_none()) {
-            Some(e) => self.intrinsic(hir::Intrinsic::AnyTo, vec![read], e, span),
+            Some(e) => {
+                self.note_dynamic_iface(e, span);
+                self.cx.note_read_base(e);
+                self.intrinsic(hir::Intrinsic::AnyTo, vec![read], e, span)
+            }
             None => read,
         })
     }

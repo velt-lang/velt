@@ -1,0 +1,77 @@
+// A closure stored as a function type written without `throws`, whose body calls through `any` a
+// function that throws (#5451): the error leaves the closure, into the `catch` around its call. In
+// an argument, a method's callback, a field, a promise's result and a closure in another.
+function boom(n: number): boolean {
+  if (n > 5) throw new Error("e" + n);
+  return true;
+}
+
+function call(f: () => any): void {
+  try {
+    console.log(f());
+  } catch (e) {
+    console.log("caught " + e);
+  }
+}
+
+class Emitter {
+  handlers: ((n: number) => void)[] = [];
+  on(f: (n: number) => void): void {
+    this.handlers.push(f);
+  }
+  emit(n: number): void {
+    for (const h of this.handlers) {
+      try {
+        h(n);
+      } catch (e) {
+        console.log("handler " + e);
+      }
+    }
+  }
+}
+
+type View = { render?: (n: number) => string };
+
+// One that doesn't throw is as it was.
+function twice(f: (n: number) => number): number {
+  return f(1) + f(2);
+}
+
+async function main(): Promise<void> {
+  const a: any = { g: boom };
+  call(() => a.g(1));
+  call(() => a.g(9));
+  const e = new Emitter();
+  e.on((n) => {
+    a.g(n);
+    console.log("ran " + n);
+  });
+  e.emit(2);
+  e.emit(8);
+  const v: View = {};
+  v.render = (n) => `<${a.g(n)}>`;
+  try {
+    console.log(v.render(3));
+    console.log(v.render(7));
+  } catch (x) {
+    console.log("render " + x);
+  }
+  call(() => {
+    let last: any = null;
+    call(() => {
+      last = a.g(6);
+      return last;
+    });
+    return a.g(10);
+  });
+  const later: (n: number) => Promise<boolean> = async (n) => a.g(n);
+  try {
+    console.log(await later(4));
+    console.log(await later(11));
+  } catch (x) {
+    console.log("later " + x);
+  }
+  console.log(twice((n) => n * 2));
+}
+
+main();

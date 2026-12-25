@@ -1,0 +1,64 @@
+// check: no leaks
+// A function that returns a promise, given where `() => MaybePromise<T>` is expected, an alias of
+// `T | Promise<T>`: `T` is the promise's value, and what the promise rejects with reaches the
+// caller's `catch` (#5845).
+class Slow extends Error {}
+async function slow(n: number): Promise<number> {
+  if (n > 5) throw new Slow(`slow ${n}`);
+  return n;
+}
+
+type MaybePromise<T> = T | Promise<T>;
+type Step<T> = (n: number) => MaybePromise<T>;
+
+async function run<T>(body: () => MaybePromise<T>): Promise<T> {
+  return await body();
+}
+async function given<T>(body: (n: number) => MaybePromise<T>, n: number): Promise<T> {
+  return await body(n);
+}
+async function step<T>(body: Step<T>, n: number): Promise<T> {
+  return await body(n);
+}
+async function numbers(body: () => MaybePromise<number>): Promise<number> {
+  return await body();
+}
+async function all<T>(steps: { run: () => MaybePromise<T> }[]): Promise<T[]> {
+  const out: T[] = [];
+  for (const s of steps) out.push(await s.run());
+  return out;
+}
+async function maybe<T>(s: { run: () => MaybePromise<T> } | null): Promise<T | null> {
+  return s ? await s.run() : null;
+}
+
+async function show(name: string, result: () => Promise<string>): Promise<void> {
+  try {
+    console.log(name, await result());
+  } catch (e) {
+    console.log(name, "caught", e instanceof Slow, (e as Error).message);
+  }
+}
+
+async function main(): Promise<void> {
+  for (const n of [5, 6]) {
+    await show("arrow", async () => String((await run(() => slow(n))) + 1));
+    await show("written", async () => String(await run<number>(() => slow(n))));
+    await show("block", async () => {
+      const r = await run(() => {
+        const p = slow(n);
+        return p;
+      });
+      return String(r + 1);
+    });
+    await show("either", async () => String(await run(() => (n > 5 ? slow(n) : 4))));
+    await show("then", async () => String(await run(() => slow(n).then((x) => x + 1))));
+    await show("function", async () => String((await given(slow, n)) + 1));
+    await show("passed on", async () => String((await given((k) => slow(k), n)) + 1));
+    await show("step", async () => String((await step(slow, n)) + 1));
+    await show("numbers", async () => String(await numbers(() => slow(n))));
+    await show("all", async () => (await all([{ run: () => slow(n) }, { run: () => 3 }])).join());
+    await show("maybe", async () => String(await maybe({ run: () => slow(n) })));
+  }
+}
+main();

@@ -1,0 +1,115 @@
+// One object under two members of a union (#5379), where the class inherits its interface from a
+// class above it: one level, two levels, an interface that extends another, an abstract class
+// between, a generic base, and through a function's type parameter and a `switch`.
+interface Pet {
+  call(): string;
+}
+
+class Dog implements Pet {
+  constructor(readonly name: string) {}
+  call(): string {
+    return this.name;
+  }
+}
+
+class Puppy extends Dog {}
+
+class Tiny extends Puppy {}
+
+const p = new Puppy("rex");
+const pet: Pet = p;
+const xs: (Puppy | Pet)[] = [p];
+xs.push(pet);
+console.log("one", xs[0] === xs[1], xs.lastIndexOf(p), new Set(xs).size);
+const m = new Map<Puppy | Pet, number>([[p, 1]]);
+console.log("map", m.get(pet), m.has(new Puppy("rex")), deepEqual(xs[0], xs[1]));
+
+const t = new Tiny("t");
+const ts: (Tiny | Pet)[] = [t, t as Pet, new Tiny("t")];
+console.log("two", ts[0] === ts[1], ts[0] === ts[2], ts.lastIndexOf(t), new Set(ts).size);
+
+interface Base {
+  id(): number;
+}
+
+interface Deep extends Base {
+  deep(): number;
+}
+
+class X implements Deep {
+  constructor(readonly n: number) {}
+  id(): number {
+    return this.n;
+  }
+  deep(): number {
+    return this.n * 2;
+  }
+}
+
+class Y extends X {}
+
+const y = new Y(3);
+const yb: (Y | Base)[] = [y, y as Base];
+const yd: (Y | Deep)[] = [y, y as Deep];
+const all: (Y | Deep | Base)[] = [y, y as Deep, y as Base];
+console.log("extends", yb[0] === yb[1], yd[0] === yd[1], new Set(yb).size, new Set(yd).size);
+console.log("extends", all[0] === all[1], all[1] === all[2], all[0] === all[2], new Set(all).size);
+
+abstract class Shape implements Base {
+  abstract area(): number;
+  id(): number {
+    return this.area();
+  }
+}
+
+abstract class Round extends Shape {}
+
+class Circle extends Round {
+  constructor(readonly r: number) {
+    super();
+  }
+  area(): number {
+    return this.r * this.r;
+  }
+}
+
+const c = new Circle(2);
+const cs: (Circle | Base)[] = [c, c as Base];
+const rs: (Round | Base)[] = [c, c as Base];
+console.log("abstract", cs[0] === cs[1], rs[0] === rs[1], new Set(cs).size, new Set(rs).size);
+
+class Holder<T> implements Base {
+  constructor(readonly v: T) {}
+  id(): number {
+    return 1;
+  }
+}
+
+class NumHolder extends Holder<number> {}
+
+class AnyHolder<T> extends Holder<T> {}
+
+const nh = new NumHolder(1);
+const ns: (NumHolder | Base)[] = [nh, nh as Base];
+const ah = new AnyHolder<string>("a");
+const as: (AnyHolder<string> | Base)[] = [ah, ah as Base];
+console.log("generic", ns[0] === ns[1], as[0] === as[1], new Set(ns).size, new Set(as).size);
+
+function both<T extends Base>(a: T, b: Base): boolean {
+  const list: (T | Base)[] = [a];
+  list.push(b);
+  return list[0] === list[1] && new Set(list).size === 1;
+}
+
+console.log("param", both(y, y), both(nh, nh), both(y, new Y(3)));
+
+function pick(w: Puppy | Pet | string | null, k: Puppy | Pet | string | null): string {
+  switch (w) {
+    case k:
+      return "same";
+    default:
+      return "other";
+  }
+}
+
+console.log("switch", pick(p, pet), pick(pet, p), pick(p, "rex"), pick(p, new Puppy("rex")));

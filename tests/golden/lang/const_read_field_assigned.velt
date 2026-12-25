@@ -1,0 +1,224 @@
+// check: no leaks
+// `const p = s.p` of a field the program does assign holds no count where nothing its scope runs
+// assigns it (#5633). Here something does, each time in another way, and `p` still names the
+// object it read.
+class P {
+  constructor(public x: number, public name: string) {}
+}
+type S = { p: P | null; n: number };
+
+class Holder {
+  p: P;
+  constructor(i: number) {
+    this.p = make(i);
+  }
+  set(i: number): void {
+    this.p = make(i);
+  }
+  get next(): number {
+    this.set(this.p.x + 1);
+    return this.p.x;
+  }
+  set value(i: number) {
+    this.p = make(i);
+  }
+}
+
+class Quiet extends Holder {
+  override set(i: number): void {
+    churn(i);
+  }
+}
+
+class Loud {
+  constructor(s: S) {
+    s.p = make(50);
+  }
+}
+
+
+function make(i: number): P {
+  return new P(i, `p${i}`);
+}
+
+function churn(n: number = 40): number {
+  let t = 0;
+  for (let i = 0; i < n; i++) t += make(i).x;
+  return t;
+}
+
+function put(s: S, i: number): void {
+  s.p = make(i);
+}
+
+function putLater(s: S, i: number): void {
+  if (i > 0) put(s, i);
+}
+
+function direct(s: S): string {
+  const p = s.p;
+  s.p = make(2);
+  churn();
+  return `${p?.name} ${s.p?.name}`;
+}
+
+function called(s: S): string {
+  const p = s.p;
+  putLater(s, 3);
+  churn();
+  return `${p?.name} ${s.p?.name}`;
+}
+
+function through(s: S, run: () => void): string {
+  const p = s.p;
+  run();
+  churn();
+  return `${p?.name} ${s.p?.name}`;
+}
+
+function virtual(h: Holder): string {
+  const p = h.p;
+  h.set(5);
+  churn();
+  return `${p.name} ${h.p.name}`;
+}
+
+function accessors(h: Holder): string {
+  const p = h.p;
+  const n = h.next;
+  const q = h.p;
+  h.value = 70;
+  churn();
+  return `${p.name} ${n} ${q.name} ${h.p.name}`;
+}
+
+function constructed(s: S): string {
+  const p = s.p;
+  const l = new Loud(s);
+  churn();
+  return `${p?.name} ${s.p?.name} ${l !== null}`;
+}
+
+function emptied(s: S): string {
+  const p = s.p;
+  s.p = null;
+  churn();
+  return `${p?.name} ${s.p}`;
+}
+
+function swapped(s: S, t: S): string {
+  const p = s.p;
+  const q = t.p;
+  [s.p, t.p] = [t.p, make(8)];
+  churn();
+  return `${p?.name} ${q?.name} ${s.p?.name} ${t.p?.name}`;
+}
+
+function assigned(s: S): string {
+  const p = s.p;
+  Object.assign(s, { p: make(9) });
+  churn();
+  return `${p?.name} ${s.p?.name}`;
+}
+
+function inLoop(s: S): string {
+  let out = "";
+  for (let i = 0; i < 4; i++) {
+    const p = s.p;
+    out += `${p?.name} `;
+    if (i % 2 === 0) s.p = make(20 + i);
+    churn();
+    out += `${p?.name} `;
+  }
+  return out;
+}
+
+function inBranch(s: S, b: boolean): string {
+  const p = s.p;
+  const n = b ? (put(s, 30), churn()) : 0;
+  return `${p?.name} ${n} ${s.p?.name}`;
+}
+
+function inFinally(s: S): string {
+  const p = s.p;
+  try {
+    if (s.n > 0) throw new Error("x");
+  } catch {
+    churn();
+  } finally {
+    s.p = make(31);
+    churn();
+  }
+  return `${p?.name} ${s.p?.name}`;
+}
+
+function inside(h: { s: S }): string {
+  const p = h.s.p;
+  h.s = { p: make(32), n: 1 };
+  churn();
+  return `${p?.name} ${h.s.p?.name}`;
+}
+
+async function awaited(s: S, go: Promise<void>): Promise<string> {
+  const p = s.p;
+  await go;
+  churn();
+  return `${p?.name} ${s.p?.name}`;
+}
+
+function* yielded(s: S): Generator<string> {
+  const p = s.p;
+  yield `${p?.name}`;
+  churn();
+  yield `${p?.name} ${s.p?.name}`;
+}
+
+// Nothing the scope runs assigns it.
+function untouched(s: S): string {
+  let out = "";
+  for (let i = 0; i < 3; i++) {
+    s.p = make(40 + i);
+    churn();
+    const p = s.p;
+    if (p !== null) out += `${p.x + s.n} ${p === s.p} `;
+  }
+  return out;
+}
+
+function other(s: S, t: { q: P | null }): string {
+  s.p = make(45);
+  const p = s.p;
+  t.q = make(46);
+  const n = churn();
+  return `${p?.name} ${n} ${t.q?.name}`;
+}
+
+async function main() {
+  const s: S = { p: make(1), n: 1 };
+  const same = s;
+  console.log(direct(s), called(s));
+  console.log(through(s, () => { s.p = make(4); }), through(s, () => put(same, 6)));
+  const h = new Holder(10);
+  const h2 = h;
+  console.log(virtual(h), virtual(new Quiet(11)), accessors(h), h === h2);
+  console.log(constructed(s), emptied({ p: make(7), n: 1 }));
+  const t: S = { p: make(12), n: 2 };
+  console.log(swapped(s, t), assigned(s));
+  console.log(inLoop(s), inBranch(s, true), inBranch(s, false), inFinally(s));
+  console.log(inside({ s: same }), s.p?.name);
+  let go: () => void = () => {};
+  const gate = new Promise<void>((r) => { go = r; });
+  const waiting = awaited(s, gate);
+  s.p = make(33);
+  churn();
+  go();
+  console.log(await waiting);
+  const it = yielded(s);
+  const first = it.next().value;
+  put(s, 34);
+  churn();
+  console.log(first, it.next().value);
+  console.log(untouched(s), other(s, { q: null }), s === same, s.p === same.p);
+}
+
+await main();

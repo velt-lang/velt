@@ -1,0 +1,125 @@
+// What a `@gpu` function can't do with a texture, a sampler and whole places: each error names what
+// is written.
+import { gpu, Texture2D, Vec2i, vec2f, vec2i, vec4f } from "velt/gpu";
+import type { Sampler, Vec4f, WritableTexture2D } from "velt/gpu";
+
+struct Look {
+  image: Texture2D;
+  size: f32;
+}
+
+const WHITE = Texture2D.of(1, 1, [vec4f(1, 1, 1, 1)]);
+
+@gpu
+function kept(a: Texture2D, b: Texture2D, by: Sampler, first: bool): Vec4f {
+  const one = a;
+  const other = first ? a : b;
+  const made: Sampler = { filter: "nearest" };
+  const x = a.sampleLevel({ filter: "nearest" }, vec2f(0, 0), 0);
+  const y = WHITE.load(vec2i(0, 0), 0);
+  const z: f32 = by.filter == "linear" ? 1 : 0;
+  return x + y;
+}
+
+function read(from: Texture2D, by: Sampler): f32 {
+  return from.sampleLevel(by, vec2f(0, 0), 0).x;
+}
+
+@gpu
+function chosen(a: Texture2D, b: Texture2D, by: Sampler, first: bool): f32 {
+  const x = read(first ? a : b, by);
+  const y = read(a, first ? by : {});
+  return (first ? a : b).load(vec2i(0, 0), 0).x;
+}
+
+@gpu
+function held(look: Look): f32 {
+  return look.size;
+}
+
+@gpu
+function several(images: Texture2D[]): f32 {
+  return images[0].load(vec2i(0, 0), 0).x;
+}
+
+@gpu
+function zero(at: Vec2i, k: i32): Vec2i {
+  return at / 0 + at / vec2i(k, 0);
+}
+
+@gpu
+function gives(a: Texture2D): Texture2D {
+  return a;
+}
+
+function put(out: WritableTexture2D, at: Vec2i): void {
+  out.store(at, vec4f(1, 1, 1, 1));
+}
+
+@gpu
+function other_places(out: WritableTexture2D): void {
+  for (let y: i32 = 0; y < out.size().y; y++) {
+    for (let x: i32 = 0; x < out.size().x; x++) {
+      out.store(vec2i(y, x), vec4f(1, 0, 0, 1));
+      out.store(vec2i(x, y + 1), vec4f(1, 0, 0, 1));
+      put(out, vec2i(x, 0));
+      put(out, vec2i(x, y));
+    }
+  }
+}
+
+@gpu
+function over_an_array(out: WritableTexture2D, xs: f32[]): void {
+  for (let i = 0; i < xs.length; i++) {
+    out.store(vec2i(i as i32, 0), vec4f(xs[i], 0, 0, 1));
+  }
+}
+
+@gpu
+function columns_first(out: WritableTexture2D): void {
+  for (let x: i32 = 0; x < out.size().x; x++) {
+    for (let y: i32 = 0; y < out.size().y; y++) {
+      out.store(vec2i(x, y), vec4f(1, 0, 0, 1));
+    }
+  }
+}
+
+@gpu
+function of_another(out: WritableTexture2D, from: Texture2D): void {
+  for (let y: i32 = 0; y < out.size().y; y++) {
+    for (let x: i32 = 0; x < from.size(0).x; x++) {
+      out.store(vec2i(x, y), vec4f(1, 0, 0, 1));
+    }
+  }
+}
+
+@gpu
+function more_than_pixels(out: WritableTexture2D, xs: f32[]): void {
+  let sum: f32 = 0;
+  rows: for (let y: i32 = 0; y < out.size().y; y++) {
+    let line: f32 = 0;
+    for (let x: i32 = 0; x < out.size().x; x++) {
+      sum += 1;
+      line += 1;
+      xs[x] = 1;
+      if (x > 3) {
+        continue rows;
+      }
+      if (x > 2) {
+        break;
+      }
+      out.store(vec2i(x, y), vec4f(1, 0, 0, 1));
+    }
+    out.store(vec2i(0, y), vec4f(1, 0, 0, 1));
+  }
+}
+
+@gpu
+function written_array(out: WritableTexture2D, xs: f32[]): void {
+  for (let y: i32 = 0; y < out.size().y; y++) {
+    for (let x: i32 = 0; x < out.size().x; x++) {
+      xs[x] = 1;
+      out.store(vec2i(x, y), vec4f(1, 0, 0, 1));
+    }
+  }
+}

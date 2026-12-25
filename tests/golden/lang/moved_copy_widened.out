@@ -1,0 +1,13 @@
+b { kind: 'b', s: 'x' }
+b b b
+{ kind: 'b', s: 'x' }
+[ { kind: 'b', s: 'x' } ]
+a { kind: 'a', n: 2 }
+a a a
+{ kind: 'a', n: 2 }
+[ { kind: 'a', n: 2 } ]
+a { kind: 'a', n: 1 }
+1 a
+a { kind: 'a', n: 1 }
+a { kind: 'a', n: 1 }
+1

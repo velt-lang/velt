@@ -1,0 +1,46 @@
+// check: no leaks
+// The text of a proxy of a proxy typed as a base class is the last target's class's (`toString()`,
+// `valueOf()`), and a `get` trap is asked for the method once (#6073). Same output as Node.
+class A {
+  k = 1;
+}
+
+class B extends A {
+  n = 7;
+  toString(): string {
+    return "b" + this.n;
+  }
+}
+
+class V extends A {
+  valueOf(): number {
+    return 5;
+  }
+}
+
+class C extends A {
+  m = 1;
+}
+
+const q: A = new Proxy(new B() as any, {});
+const p: A = new Proxy(q as any, {});
+const p3: A = new Proxy(p as any, {});
+console.log(`${p}`, "" + p, String(p), `${p3}`, "" + p3);
+const v: A = new Proxy(new Proxy(new V() as any, {}) as any, {});
+console.log("" + v);
+const c: A = new Proxy(new Proxy(new C() as any, {}) as any, {});
+console.log(`${c}`);
+const log: string[] = [];
+const g: A = new Proxy(new B() as any, {
+  get(t: any, k: any): any {
+    if (k === "toString") {
+      log.push("toString");
+    }
+    return t[k];
+  },
+});
+console.log(`${g}`, log.length);
+const g2: A = new Proxy(g as any, {});
+console.log(`${g2}`);
+const plain: A = new B();
+console.log(`${plain}`, "" + plain);

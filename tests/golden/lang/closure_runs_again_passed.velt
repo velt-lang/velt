@@ -1,0 +1,80 @@
+// A closure gives an array only it holds to a function, and the code that runs meanwhile calls
+// the closure again, which changes the array (#5571). The function sees the array as it is then.
+let hook: (n: number) => string = (n) => "";
+
+function lengths(b: number[], f: () => void): number {
+  let t = 0;
+  for (let i = 0; i < 5; i++) {
+    f();
+    t += b[0];
+  }
+  return t;
+}
+
+function numbers(k: number): (n: number) => string {
+  const own = [k];
+  return (n) => {
+    if (n === 0) {
+      own.push(1);
+      own[0] = 7;
+      return "";
+    }
+    return `${lengths(own, () => {
+      hook(0);
+    })}`;
+  };
+}
+
+type Row = { name: string; n: number };
+
+function firstRow(rows: Row[]): string {
+  const row = rows[0];
+  hook(0);
+  return `${row.name}, then ${rows[0].name} of ${rows.length}`;
+}
+
+function rows(k: number): (n: number) => string {
+  const own: Row[] = [{ name: `the first row, on the heap ${k}`, n: k }];
+  return (n) => {
+    if (n === 0) {
+      for (let i = 0; i < 9; i++) {
+        own.push({ name: `an added row, on the heap ${i}`, n: i });
+      }
+      own[0] = { name: `another first row, on the heap ${own.length}`, n: 0 };
+      return "";
+    }
+    return firstRow(own);
+  };
+}
+
+function join(parts: string[], f: () => void): string {
+  let t = "";
+  for (const p of parts) {
+    f();
+    t += `${p}; `;
+  }
+  return t + parts.length;
+}
+
+function parts(k: number): (n: number) => string {
+  let own = [`the first text, on the heap ${k}`, "the second text, on the heap"];
+  return (n) => {
+    if (n === 0) {
+      own = [`a new text, on the heap ${own.length}`];
+      return "";
+    }
+    return join(own, () => {
+      hook(0);
+    });
+  };
+}
+
+function main(): void {
+  for (const make of [numbers, rows, parts]) {
+    hook = make(1);
+    console.log(hook(1));
+    console.log(hook(1));
+  }
+}
+
+main();

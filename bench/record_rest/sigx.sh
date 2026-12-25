@@ -2,6 +2,7 @@
 # sigx with the record rest change: the stack's commit b47e3dcf27 plus 1dd6f48756, release velt
 # and its std; each scenario rendered once under cachegrind, HTML compared with Node's.
 set -u
+. "$(dirname "${BASH_SOURCE[0]}")/../pinned_zig.sh"
 S=${WORK:-~/velt-build/record-rest}; X=${SIGX_STACK:-~/velt-build/sigx}; T=${STACK_TREE:-~/velt/branches/sigx-stack}; R=$S/sxrr; L=$R/sx.log; mkdir -p $R; : > $L
 V=$S/relsx/release/velt
 cd $X/sigx

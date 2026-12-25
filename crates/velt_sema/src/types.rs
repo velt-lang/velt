@@ -1,7 +1,13 @@
 //! Type interning helpers, classification, substitution of generic parameters and
 //! pattern matching of generic signatures against concrete types (type-argument inference).
 
-use crate::hir::{FloatTy, IntTy, Nothing, TyId, TyKind, TyTable};
+mod any_twins;
+#[cfg(test)]
+mod mentions_tests;
+
+use crate::array_rest::ArrayRest;
+use crate::hir::{FloatTy, IntTy, Mentions, Nothing, TyId, TyKind, TyTable};
+use crate::type_walk::Walked;
 
 #[derive(Clone)]
 pub(crate) struct Types {
@@ -28,12 +34,25 @@ pub(crate) struct Types {
     pub(crate) readonly_arrays: rustc_hash::FxHashMap<TyId, TyId>,
     /// Each read-only array's element type.
     pub(crate) readonly_elems: rustc_hash::FxHashMap<TyId, TyId>,
+    /// The types by position of each tuple with an array rest (`readonly [X, ...T[]]`), another
+    /// twin of `U[]` that `readonly_elems` has too (`crate::array_rest`).
+    pub(crate) array_rests: rustc_hash::FxHashMap<TyId, ArrayRest>,
+    /// The tuple with an array rest of each element type and types by position.
+    pub(crate) array_rest_ids: rustc_hash::FxHashMap<(TyId, ArrayRest), TyId>,
     /// The `T | void` of each `T | undefined` written with `void` (#4986): a twin of the same
     /// kind, which takes a `void` value as `undefined`, as TypeScript's `T | void` does, and is
     /// `T | undefined` everywhere else and for lowering.
     pub(crate) void_unions: rustc_hash::FxHashMap<TyId, TyId>,
     /// Each `T | void`'s `T | undefined`.
     pub(crate) void_plains: rustc_hash::FxHashMap<TyId, TyId>,
+    /// The `any` of each `x || a` with `x: T` and `a: any`, by `T` (#5458): a twin of `any`,
+    /// which remembers the `T` a use that takes no `any` converts it to
+    /// (`body::any_fallback`), and is `any` everywhere else and for lowering.
+    pub(crate) any_twins: rustc_hash::FxHashMap<TyId, TyId>,
+    /// Each such `any`'s `any` and `T`.
+    pub(crate) any_fallbacks: rustc_hash::FxHashMap<TyId, (TyId, TyId)>,
+    /// Those of a call of an overloaded function (`body::expr::overload_any`), by `T`.
+    pub(crate) overload_anys: rustc_hash::FxHashMap<TyId, TyId>,
 }
 
 /// The note on an error about a `never` where `bigint` was named as a `never` ([`Types::bigint`]):
@@ -70,8 +89,13 @@ impl Types {
             inferred_fns: Default::default(),
             readonly_arrays: Default::default(),
             readonly_elems: Default::default(),
+            array_rests: Default::default(),
+            array_rest_ids: Default::default(),
             void_unions: Default::default(),
             void_plains: Default::default(),
+            any_twins: Default::default(),
+            any_fallbacks: Default::default(),
+            overload_anys: Default::default(),
         }
     }
 
@@ -179,7 +203,7 @@ impl Types {
         if let Some(&r) = self.readonly_arrays.get(&t) {
             return r;
         }
-        let r = self.table.twin(TyKind::Array(t));
+        let r = self.table.plain_twin(TyKind::Array(t));
         self.readonly_arrays.insert(t, r);
         self.readonly_elems.insert(r, t);
         r
@@ -190,6 +214,9 @@ impl Types {
     pub fn keep_readonly(&mut self, from: TyId, to: TyId) -> TyId {
         if self.is_void_union(from) {
             return self.void_union(to);
+        }
+        if self.any_fallbacks.contains_key(&from) {
+            return from;
         }
         match (self.is_readonly_array(from), self.kind(to)) {
             (true, &TyKind::Array(e)) => self.readonly_array(e),
@@ -208,7 +235,7 @@ impl Types {
             return v;
         }
         let k = self.kind(plain).clone();
-        let v = self.table.twin(k);
+        let v = self.table.plain_twin(k);
         self.void_unions.insert(plain, v);
         self.void_plains.insert(v, plain);
         v
@@ -242,6 +269,9 @@ impl Types {
             return t;
         }
         let t = self.void_plain(t);
+        if let Some(r) = self.map_array_rest(t, &mut |s, x| s.without_voids(x, depth + 1)) {
+            return r;
+        }
         if let Some(&e) = self.readonly_elem(t) {
             let e = self.without_voids(e, depth + 1);
             return self.readonly_array(e);
@@ -249,6 +279,49 @@ impl Types {
         let k = self.kind(t).clone();
         let k = map_children(&k, &mut |x| self.without_voids(x, depth + 1));
         self.intern(k)
+    }
+
+    /// Does the program have an `any` that remembers a type (erased before lowering)?
+    pub fn has_any_fallbacks(&self) -> bool {
+        !self.any_fallbacks.is_empty()
+    }
+
+    /// Does either type have an `any` that remembers a type?
+    pub fn remember(&mut self, a: TyId, b: TyId) -> bool {
+        self.has_any_fallbacks()
+            && (self.without_fallbacks(a, false) != a || self.without_fallbacks(b, false) != b)
+    }
+
+    /// `t` with each `any` in it that remembers a type that type (`typed`) or a plain `any`.
+    pub fn without_fallbacks(&mut self, t: TyId, typed: bool) -> TyId {
+        match self.has_any_fallbacks() {
+            true => self.without_fallbacks_in(t, typed, 0),
+            false => t,
+        }
+    }
+
+    fn without_fallbacks_in(&mut self, t: TyId, typed: bool, depth: u32) -> TyId {
+        if depth > 64 {
+            return t;
+        }
+        if let Some(&(any, fallback)) = self.any_fallbacks.get(&t) {
+            return if typed { fallback } else { any };
+        }
+        if let Some(&e) = self.readonly_elem(t) {
+            let e = self.without_fallbacks_in(e, typed, depth + 1);
+            return self.readonly_array(e);
+        }
+        if self.is_void_union(t) {
+            let p = self.void_plain(t);
+            let p = self.without_fallbacks_in(p, typed, depth + 1);
+            return self.void_union(p);
+        }
+        let k = self.kind(t).clone();
+        let nk = map_children(&k, &mut |x| self.without_fallbacks_in(x, typed, depth + 1));
+        match nk == k {
+            true => t,
+            false => self.intern(nk),
+        }
     }
 
     /// Does the program have a `T | void` (erased before lowering)?
@@ -263,7 +336,7 @@ impl Types {
 
     /// The element type of `t` if it is a read-only array (no hashing in a program without one:
     /// `Types::map` asks for every node).
-    fn readonly_elem(&self, t: TyId) -> Option<&TyId> {
+    pub fn readonly_elem(&self, t: TyId) -> Option<&TyId> {
         match self.readonly_elems.is_empty() {
             true => None,
             false => self.readonly_elems.get(&t),
@@ -367,6 +440,9 @@ impl Types {
 
     /// Does `t` mention `Error` anywhere (an unknown / failed part)?
     pub fn has_error(&self, t: TyId) -> bool {
+        if !self.table.may_mention(t, Mentions::ERROR) {
+            return false;
+        }
         let mut found = false;
         self.visit(t, &mut |k| found |= matches!(k, TyKind::Error));
         found
@@ -378,26 +454,19 @@ impl Types {
     /// which then asks whether it is one before it stops (a deep type that is not one is
     /// walked to its end). Cheap: it looks no deeper than the limit.
     pub(crate) fn args_too_deep(&self, args: &[TyId]) -> bool {
-        fn deeper(ty: &Types, t: TyId, budget: u32) -> bool {
-            budget == 0
-                || children(ty.kind(t))
-                    .into_iter()
-                    .any(|c| deeper(ty, c, budget - 1))
-        }
-        args.iter().any(|a| deeper(self, *a, MAX_ARG_DEPTH))
-    }
-
-    pub(crate) fn visit(&self, t: TyId, f: &mut dyn FnMut(&TyKind)) {
-        let k = self.kind(t);
-        f(k);
-        for c in children(k) {
-            self.visit(c, f);
-        }
+        // Each type once per level: a type may mention another in very many places.
+        let mut level: Vec<TyId> = args.to_vec();
+        (0..MAX_ARG_DEPTH).all(|_| {
+            level = (level.iter().flat_map(|t| children(self.kind(*t)))).collect();
+            level.sort_unstable();
+            level.dedup();
+            !level.is_empty()
+        })
     }
 
     /// Replace `Param(i)` by `args[i]` (params beyond `args` are kept).
     pub fn subst(&mut self, t: TyId, args: &[TyId]) -> TyId {
-        if args.is_empty() {
+        if args.is_empty() || !self.table.may_mention(t, Mentions::PARAM) {
             return t;
         }
         self.map(t, &mut |k| match k {
@@ -409,6 +478,9 @@ impl Types {
     /// Like [`Types::subst`] with partially known args; unknown ones become `Error`
     /// ("no constraint" when used as an expected type).
     pub fn subst_known(&mut self, t: TyId, slots: &[Option<TyId>]) -> TyId {
+        if !self.table.may_mention(t, Mentions::PARAM) {
+            return t;
+        }
         let error = self.error;
         self.map(t, &mut |k| match k {
             TyKind::Param(i) => slots.get(*i as usize).map(|s| s.unwrap_or(error)),
@@ -416,82 +488,58 @@ impl Types {
         })
     }
 
-    /// Does `t` mention `Error` outside its error types (what a promise rejects with, what a
-    /// function type throws)?
-    pub fn has_error_outside_error_types(&self, t: TyId) -> bool {
-        let any = |ts: &[TyId]| ts.iter().any(|x| self.has_error_outside_error_types(*x));
-        match self.kind(t) {
-            TyKind::Error => true,
-            TyKind::Promise(v, _) => self.has_error_outside_error_types(*v),
-            TyKind::FnPtr { params, ret, .. } => any(params) || any(&[*ret]),
-            TyKind::Adt(_, args)
-            | TyKind::Dyn(_, args)
-            | TyKind::Tuple(args)
-            | TyKind::Op(_, args) => any(args),
-            TyKind::Array(e) | TyKind::Option(e, _) | TyKind::Shared(e) | TyKind::Ptr(e) => {
-                any(&[*e])
-            }
-            TyKind::Map(a, b) | TyKind::Result(a, b) => any(&[*a, *b]),
-            _ => false,
-        }
-    }
-
-    /// `t` with every error type (of a promise, thrown by a function type) made `Error`, i.e.
-    /// unconstrained: `Promise<T>` as a contextual type says nothing about what it rejects with.
-    pub fn without_error_types(&mut self, t: TyId) -> TyId {
-        let error = self.error;
-        if let Some(&e) = self.readonly_elem(t) {
-            let e = self.without_error_types(e);
-            return self.readonly_array(e);
-        }
-        if self.is_void_union(t) {
-            let p = self.void_plain(t);
-            let p = self.without_error_types(p);
-            return self.void_union(p);
-        }
-        let k = self.kind(t).clone();
-        let m = |s: &mut Self, x: TyId| s.without_error_types(x);
-        let nk = match k {
-            TyKind::Promise(v, _) => TyKind::Promise(m(self, v), error),
-            TyKind::FnPtr {
-                params, ret, rest, ..
-            } => TyKind::FnPtr {
-                params: params.iter().map(|a| m(self, *a)).collect(),
-                ret: m(self, ret),
-                throws: error,
-                rest,
-            },
-            TyKind::Adt(d, args) => TyKind::Adt(d, args.iter().map(|a| m(self, *a)).collect()),
-            TyKind::Dyn(d, args) => TyKind::Dyn(d, args.iter().map(|a| m(self, *a)).collect()),
-            TyKind::Array(e) => TyKind::Array(m(self, e)),
-            TyKind::Map(a, b) => TyKind::Map(m(self, a), m(self, b)),
-            TyKind::Tuple(ts) => TyKind::Tuple(ts.iter().map(|a| m(self, *a)).collect()),
-            TyKind::Option(e, n) => TyKind::Option(m(self, e), n),
-            TyKind::Result(a, b) => TyKind::Result(m(self, a), m(self, b)),
-            TyKind::Shared(e) => TyKind::Shared(m(self, e)),
-            TyKind::Ptr(e) => TyKind::Ptr(m(self, e)),
-            _ => return t,
-        };
-        self.intern(nk)
-    }
-
-    /// Rebuild `t` bottom-up; `f` may replace a node (returning `Some`).
+    /// Rebuild `t` bottom-up; `f` may replace a node (returning `Some`), the same for each
+    /// mention of a type: it isn't asked for every one.
     pub fn map(&mut self, t: TyId, f: &mut dyn FnMut(&TyKind) -> Option<TyId>) -> TyId {
+        self.map_in(t, f, &mut Walked::default())
+    }
+
+    fn map_in(
+        &mut self,
+        t: TyId,
+        f: &mut dyn FnMut(&TyKind) -> Option<TyId>,
+        walked: &mut Walked<TyId>,
+    ) -> TyId {
+        if let Some(r) = walked.known(t) {
+            return r;
+        }
+        let r = self.map_of(t, f, walked);
+        walked.done(t, r);
+        r
+    }
+
+    fn map_of(
+        &mut self,
+        t: TyId,
+        f: &mut dyn FnMut(&TyKind) -> Option<TyId>,
+        walked: &mut Walked<TyId>,
+    ) -> TyId {
         let k = self.kind(t).clone();
         if let Some(r) = f(&k) {
             return r;
         }
         // A read-only array stays one (its kind is `T[]`'s), and a `T | void` one.
+        if let Some(r) = self.map_array_rest(t, &mut |s, x| s.map_in(x, f, walked)) {
+            return r;
+        }
         if let Some(&e) = self.readonly_elem(t) {
-            let e = self.map(e, f);
+            let e = self.map_in(e, f, walked);
             return self.readonly_array(e);
         }
         if self.is_void_union(t) {
             let p = self.void_plain(t);
-            let p = self.map(p, f);
+            let p = self.map_in(p, f, walked);
             return self.void_union(p);
         }
-        let mut m = |s: &mut Self, x: TyId| s.map(x, f);
+        if let Some(&(any, fallback)) = self.any_fallbacks.get(&t) {
+            let overload = self.overload_first(t).is_some();
+            let fallback = self.map_in(fallback, f, walked);
+            return match overload {
+                true => self.overload_any(any, fallback),
+                false => self.any_or(any, fallback),
+            };
+        }
+        let mut m = |s: &mut Self, x: TyId| s.map_in(x, f, walked);
         let nk = match k {
             TyKind::Adt(d, args) => TyKind::Adt(d, args.iter().map(|a| m(self, *a)).collect()),
             TyKind::Dyn(d, args) => TyKind::Dyn(d, args.iter().map(|a| m(self, *a)).collect()),
@@ -644,15 +692,25 @@ pub(crate) fn map_children(k: &TyKind, f: &mut dyn FnMut(TyId) -> TyId) -> TyKin
 
 /// The generic parameters `t` mentions, in order of first occurrence (appended to `out`).
 pub(crate) fn collect_params(ty: &Types, t: TyId, out: &mut Vec<u32>) {
+    if ty.table.may_mention(t, Mentions::PARAM) {
+        collect_params_in(ty, t, out, &mut Walked::default());
+    }
+}
+
+fn collect_params_in(ty: &Types, t: TyId, out: &mut Vec<u32>, walked: &mut Walked<()>) {
     if let TyKind::Param(i) = ty.kind(t) {
         if !out.contains(i) {
             out.push(*i);
         }
         return;
     }
-    for c in children(ty.kind(t)) {
-        collect_params(ty, c, out);
+    if walked.known(t).is_some() {
+        return;
     }
+    for c in children(ty.kind(t)) {
+        collect_params_in(ty, c, out, walked);
+    }
+    walked.done(t, ());
 }
 
 pub(crate) fn int_name(i: IntTy) -> &'static str {

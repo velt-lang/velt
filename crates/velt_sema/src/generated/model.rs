@@ -3,10 +3,12 @@
 //! to each other by index so that recursive types are a graph. `velt/generate` (std/generate)
 //! declares the same model as Velt classes; the driver sends it to the generator host.
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::Span;
 
 use super::fnv::Fnv128;
+use super::model_adt::{is_std_set, literal_getters, std_private_field};
+use super::quote::json_quote;
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::hir::{AdtKind, DefId, LitValue, Nothing, TyId, TyKind};
@@ -64,6 +66,9 @@ pub struct ModelType {
     /// not appear there (`class P<T> extends Map<string, number> { x: T }`) is not.
     pub base: Option<u32>,
     pub subclasses: Vec<u32>,
+    /// The generic classes `subclasses` leaves out, each with `any` for its type arguments: what an
+    /// object of one holds only its own class tells (as an `any`), `instanceof` that it is one.
+    pub generic_subclasses: Vec<u32>,
     /// Members of an `enum`.
     pub members: Vec<ModelMember>,
     /// The value of a `literal` type, as JavaScript source (`"a"`, `1`, `true`); a string is
@@ -76,6 +81,8 @@ pub struct ModelType {
     /// Whether a value of the type may be a typed `Proxy` standing for it: a class or object
     /// type in a program that uses `Proxy` (velt_vir's `proxiable` decides which exactly).
     pub may_be_proxy: bool,
+    /// Whether an object of the type may have keys its type lacks (`crate::extra_keys`).
+    pub keeps_keys: bool,
     /// A `function` with properties (`Object.assign(f, { … })`).
     pub has_properties: bool,
     /// A class used as a value (`typeof C`: its constructor and statics).
@@ -137,9 +144,11 @@ pub(crate) struct Builder {
     /// The sema type of each model type.
     tys: Vec<TyId>,
     queue: Vec<TyId>,
-    /// The program's key orders (`crate::key_order`), with the number of noted orders they were
-    /// merged from: merged again when generated code notes more.
-    key_orders: Option<(usize, crate::key_order::KeyOrders)>,
+    /// The program's key orders (`crate::key_order`), with how many noted orders and anonymous
+    /// types they were merged from: merged again when generated code makes more.
+    pub(super) key_orders: Option<(usize, crate::key_order::KeyOrders)>,
+    /// The types whose objects may have keys their type lacks.
+    pub(super) keepers: Option<FxHashSet<DefId>>,
 }
 
 impl Builder {
@@ -150,62 +159,8 @@ impl Builder {
             tys: vec![],
             queue: vec![],
             key_orders: None,
+            keepers: None,
         }
-    }
-
-    /// The order the keys of struct or object type `d` are listed in, as lowering lists them
-    /// (`ModelType::key_order`): the program's literals' orders, merged for the type `d` is
-    /// erased to (velt_sema `readonly`), whose fields are `d`'s by name.
-    fn key_order(&mut self, cx: &Ctx, d: DefId) -> (Vec<u32>, bool) {
-        // A class's objects may carry their own order without any literal (key_order.rs).
-        if cx.key_orders.is_empty() && cx.adt(d).is_none_or(|a| a.kind != AdtKind::Class) {
-            return (vec![], false);
-        }
-        // The twin `readonly::erase` gives `d`, also one holding read-only arrays.
-        let twin_of = |x: DefId| {
-            let t = cx.readonly_twins.get(&x).map(|t| t.0);
-            let t = t.map(|t| cx.array_twins.get(&t).copied().unwrap_or(t));
-            t.or_else(|| cx.array_twins.get(&x).copied())
-        };
-        let n = cx.key_orders.len();
-        if self.key_orders.as_ref().is_none_or(|(m, _)| *m != n) {
-            let mut entries = cx.key_orders.clone();
-            entries.extend(crate::readonly::twin_orders(cx, twin_of));
-            let fields = |x: DefId| cx.adt(x).map_or(0, |a| a.fields.len());
-            let eligible = |x: DefId| crate::key_order::may_carry_order_in(cx, x);
-            let orders = crate::key_order::key_orders_in(cx, &entries, fields, eligible);
-            self.key_orders = Some((n, orders));
-        }
-        let Some((_, orders)) = &self.key_orders else {
-            return (vec![], false);
-        };
-        let t = twin_of(d).unwrap_or(d);
-        // The word holds the field indices of the type lowering lays out, `t`, whose fields are
-        // `d`'s in the same order.
-        if orders.per_object(t) {
-            return (vec![], true);
-        }
-        let Some(order) = orders.of(t) else {
-            return (vec![], false);
-        };
-        if t == d {
-            return (order.to_vec(), false);
-        }
-        // The twin's indices, as `d`'s fields by name.
-        let (Some(a), Some(b)) = (cx.adt(d), cx.adt(t)) else {
-            return (vec![], false);
-        };
-        let mapped: Option<Vec<u32>> = (order.iter())
-            .map(|&i| {
-                let name = &b.fields.get(i as usize)?.name;
-                a.fields
-                    .iter()
-                    .position(|f| f.name == *name)
-                    .map(|k| k as u32)
-            })
-            .collect();
-        let mapped = mapped.filter(|m| m.len() == a.fields.len());
-        (mapped.unwrap_or_default(), false)
     }
 
     /// The id of `t`, describing it (and what it reaches) when it is new.
@@ -221,6 +176,13 @@ impl Builder {
     /// The sema type of model type `i`.
     pub fn ty_of(&self, i: u32) -> TyId {
         self.tys[i as usize]
+    }
+
+    /// The classes that extend class `d<args>`, into its type `m`.
+    fn subclasses_into(&mut self, cx: &mut Ctx, d: DefId, args: &[TyId], m: &mut ModelType) {
+        let (solved, generic) = subclasses(cx, d, args);
+        m.subclasses = solved.into_iter().map(|t| self.id(t)).collect();
+        m.generic_subclasses = generic.into_iter().map(|t| self.id(t)).collect();
     }
 
     fn id(&mut self, t: TyId) -> u32 {
@@ -280,6 +242,9 @@ impl Builder {
             TyKind::Array(e) => {
                 m.kind = "array";
                 m.args = vec![self.id(e)];
+                if cx.ty.array_rest_of(t).is_some() {
+                    m.literal = "rest".into();
+                }
             }
             TyKind::Tuple(ts) => {
                 m.kind = "tuple";
@@ -318,6 +283,7 @@ impl Builder {
                 }
                 m.args = args.iter().map(|t| self.id(*t)).collect();
             }
+            TyKind::Adt(d, args) if cx.cut_growing(d, &args) => m.kind = "opaque",
             TyKind::Adt(d, args) => self.adt(cx, d, &args, &mut m),
             TyKind::Shared(x) => {
                 m.kind = "shared";
@@ -351,16 +317,16 @@ impl Builder {
             };
             m.qualified_name = cx.adt(d).map(|a| a.qual_name.clone()).unwrap_or_default();
             m.args = args.iter().map(|t| self.id(*t)).collect();
+            // A record with string keys may be a view of a proxy the program makes.
+            let strings = name == "Record" && args.first() == Some(&cx.ty.str_);
+            m.may_be_proxy = strings && cx.program_constructs_proxies();
             if name == "Set" {
                 m.private_field = std_private_field(cx, d).unwrap_or_default();
             }
             // A `Map` or `Set` value may be a subclass's instance, which `JSON.stringify` writes
             // as that class.
             if name != "Record" {
-                for t in subclasses(cx, d, args) {
-                    let id = self.id(t);
-                    m.subclasses.push(id);
-                }
+                self.subclasses_into(cx, d, args, m);
             }
             return;
         }
@@ -466,6 +432,7 @@ impl Builder {
                     }
                 }
                 m.at = Some(self.span(span));
+                m.keeps_keys = kind != AdtKind::Class && self.keeps_keys(cx, d);
                 m.may_be_proxy = (kind != AdtKind::Struct || fields_only) && cx.loads_adt("Proxy");
                 m.args = args.iter().map(|t| self.id(*t)).collect();
                 if let Some(b) = base {
@@ -495,10 +462,7 @@ impl Builder {
                     }
                 }
                 if kind == AdtKind::Class {
-                    for t in subclasses(cx, d, args) {
-                        let id = self.id(t);
-                        m.subclasses.push(id);
-                    }
+                    self.subclasses_into(cx, d, args, m);
                 }
             }
             DefInfo::Enum(e) if e.is_union => {
@@ -545,61 +509,12 @@ impl Builder {
     }
 }
 
-/// The first private field std type `d` declares (its state: a runtime handle, a collection's
-/// storage), if any.
-fn std_private_field(cx: &Ctx, d: DefId) -> Option<String> {
-    let a = cx.adt(d)?;
-    (a.fields.iter())
-        .find(|f| {
-            f.private_to.is_some_and(|o| cx.keeps_handles(o))
-                && !cx.plain_private(f.private_to, &f.name)
-        })
-        .map(|f| f.name.clone())
-}
-
-/// Is `d` std's `Set` (velt/collections; a class whose field 0 is the `Map` of its items)?
-fn is_std_set(cx: &Ctx, d: DefId) -> bool {
-    cx.adt(d).is_some_and(|a| {
-        cx.scopes[a.module].is_std
-            && a.qual_name.ends_with("::Set")
-            && a.fields.first().is_some_and(|f| f.name == "items")
-    })
-}
-
-/// The getters of object literal type `d` (`get k() { … }`, held as a function in field `k`),
-/// with what each returns (as `crate::any`'s `literal_accessors` finds them).
-fn literal_getters(cx: &mut Ctx, d: DefId) -> Vec<(String, TyId)> {
-    let Some(a) = cx.adt(d) else {
-        return vec![];
-    };
-    let n = a.generics.names.len() as u32;
-    let fields: Vec<(String, TyId)> = a.fields.iter().map(|f| (f.name.clone(), f.ty)).collect();
-    let own: Vec<TyId> = (0..n).map(|k| cx.ty.intern(TyKind::Param(k))).collect();
-    let owner = cx.ty.intern(TyKind::Adt(d, own));
-    let Some(iface) = cx.impls.iter().find(|i| i.ty == owner).map(|i| i.iface) else {
-        return vec![];
-    };
-    let Some(i) = cx.iface(iface) else {
-        return vec![];
-    };
-    let mut out = vec![];
-    for m in i.methods.iter().filter(|m| m.is_getter) {
-        let held = fields.iter().find(|(f, _)| *f == m.name).map(|(_, t)| *t);
-        if let Some(t) = held {
-            if matches!(cx.ty.kind(t), TyKind::FnPtr { .. }) && t != m.ret {
-                out.push((m.name.clone(), m.ret));
-            }
-        }
-    }
-    out
-}
-
 /// The classes of the program that extend class `d<args>`, directly or not, in definition
 /// order, at the type arguments `d<args>` gives them (`class Mid<T> extends Base<T>` is
-/// `Mid<i64>` under `Base<i64>`); a class whose type arguments do not follow from them
-/// (`class Box<T> extends Base<i64>`) is left out.
-fn subclasses(cx: &mut Ctx, d: DefId, args: &[TyId]) -> Vec<TyId> {
-    let mut out = vec![];
+/// `Mid<i64>` under `Base<i64>`). Apart, those whose type arguments do not follow from them
+/// (`class Box<T> extends Base<i64>`), with `any` for each.
+fn subclasses(cx: &mut Ctx, d: DefId, args: &[TyId]) -> (Vec<TyId>, Vec<TyId>) {
+    let (mut out, mut generic) = (vec![], vec![]);
     for i in 0..cx.info.len() {
         let c = DefId(i as u32);
         let n = match &cx.info[i] {
@@ -640,7 +555,10 @@ fn subclasses(cx: &mut Ctx, d: DefId, args: &[TyId]) -> Vec<TyId> {
                 }
             }
         }
-        let Some(solved) = solved.into_iter().collect::<Option<Vec<TyId>>>() else {
+        let open = solved.contains(&None);
+        let any = (cx.any).map(|defs| cx.ty.intern(TyKind::Dyn(defs.any, vec![])));
+        let solved = solved.into_iter().map(|s| s.or(any)).collect();
+        let Some(solved): Option<Vec<TyId>> = solved else {
             continue;
         };
         let same = pattern.len() == args.len()
@@ -649,10 +567,11 @@ fn subclasses(cx: &mut Ctx, d: DefId, args: &[TyId]) -> Vec<TyId> {
                 .zip(args)
                 .all(|(p, a)| cx.subst(*p, &solved) == *a);
         if same {
-            out.push(cx.ty.intern(TyKind::Adt(c, solved)));
+            let t = cx.ty.intern(TyKind::Adt(c, solved));
+            if open { &mut generic } else { &mut out }.push(t);
         }
     }
-    out
+    (out, generic)
 }
 
 impl Model {
@@ -682,7 +601,7 @@ impl Model {
             h.str(&t.qualified_name);
             h.str(&t.repr);
             h.str(&t.literal);
-            h.u32(u32::from(t.may_be_proxy));
+            h.u32(u32::from(t.may_be_proxy) | u32::from(t.keeps_keys) << 1);
             let flags = [t.has_properties, t.class_value, t.dynamic];
             h.u32(flags.iter().fold(0, |acc, &b| acc << 1 | u32::from(b)));
             h.str(&t.private_field);
@@ -691,7 +610,13 @@ impl Model {
             for f in &t.factories {
                 h.str(f);
             }
-            for (tag, list) in [("a", &t.args), ("u", &t.arms), ("s", &t.subclasses)] {
+            let generic = &t.generic_subclasses;
+            for (tag, list) in [
+                ("a", &t.args),
+                ("u", &t.arms),
+                ("s", &t.subclasses),
+                ("g", generic),
+            ] {
                 h.str(tag);
                 h.u32(list.len() as u32);
                 for &x in list {
@@ -764,6 +689,7 @@ impl Model {
             };
             next += 1;
             let refs = (t.args.iter().chain(&t.arms).chain(&t.subclasses))
+                .chain(&t.generic_subclasses)
                 .copied()
                 .chain(t.base)
                 .chain(t.fields.iter().flat_map(|f| [Some(f.ty), f.via]).flatten())
@@ -776,22 +702,12 @@ impl Model {
     }
 }
 
-/// `s` as a JSON string (also a JavaScript string literal): what `JSON.stringify(s)` writes.
-fn json_quote(s: &str) -> String {
-    let mut out = String::from("\"");
-    for c in s.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            '\u{8}' => out.push_str("\\b"),
-            '\u{c}' => out.push_str("\\f"),
-            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
-            c => out.push(c),
-        }
+/// May a value of type `t` be a function: is it one, or a nullable, a union or a type parameter
+/// that may be?
+pub(crate) fn may_be_fn(cx: &mut Ctx, t: TyId) -> bool {
+    let t = cx.ty.opt_payload(t).unwrap_or(t);
+    match cx.ty.kind(t) {
+        TyKind::FnPtr { .. } | TyKind::Closure(_) | TyKind::Param(_) => true,
+        _ => (cx.union_members(t)).is_some_and(|ms| ms.into_iter().any(|m| may_be_fn(cx, m))),
     }
-    out.push('"');
-    out
 }

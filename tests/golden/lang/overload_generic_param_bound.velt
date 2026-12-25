@@ -1,0 +1,25 @@
+// A type parameter bounded by `object` takes the overload whose own bound is `object`, not an
+// earlier one bounded by primitives.
+function pick<T extends string>(x: T): string;
+function pick<T extends object>(x: T): T;
+function pick(x: any): any {
+  return x;
+}
+
+function w<K extends object>(k: K): K {
+  return pick(k);
+}
+
+console.log(w({ a: 1 }).a);
+
+interface G2 {
+  <T extends (string | number)>(x: T): T[];
+  <T extends object>(x: T): T;
+}
+
+function through<K extends object>(k: K, h: G2): K {
+  return h(k);
+}
+
+const g2 = ((x: any): any => typeof x === "object" ? x : [x]) as G2;
+console.log(through({ z: 3 }, g2).z);

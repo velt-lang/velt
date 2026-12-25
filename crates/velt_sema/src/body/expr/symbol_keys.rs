@@ -239,7 +239,7 @@ impl FnCx<'_, '_> {
         let members = self.cx.union_members(sty).unwrap_or_else(|| vec![sty]);
         // The members a test narrowed the operand to (`typeof o === "object" && "k" in o`):
         // the others cannot be there, and are not asked about.
-        let live = self.narrowed_variants(&s);
+        let live = self.typed_variants(&s);
         let dead = |v: usize| live.as_ref().is_some_and(|vs| !vs.contains(&(v as u32)));
         let mut found = Vec::with_capacity(members.len());
         for (v, &m) in members.iter().enumerate() {
@@ -262,6 +262,8 @@ impl FnCx<'_, '_> {
             if dead(v) {
                 continue;
             }
+            // A field a subclass only declares (`declare x?: T`) is there once it is assigned.
+            let (held, by_value) = self.held_in(p, held, key.name());
             if *p == Presence::No {
                 if let InKey::Str(k) = &key {
                     // A copy made for a narrower object type lacks the original's other fields.
@@ -275,9 +277,11 @@ impl FnCx<'_, '_> {
                 self.cx.object_copies.in_optional.push(test);
             }
             // A key the program adds with `defineProperty` (added_props.rs): asked at run time.
-            let added = *p == Presence::No && self.may_be_added(m, &key);
+            // So is one a view may have added to an interface's object (#5791).
+            let gained = matches!(key, InKey::Str(_)) && self.may_gain_keys(m);
+            let added = *p == Presence::No && (gained || self.may_be_added(m, &key));
             let (pat, body) = match p {
-                Presence::No if held.is_empty() && !added => continue,
+                Presence::No if held.is_empty() && !added && !by_value => continue,
                 Presence::Yes => {
                     let wild = self.pat(P::Wildcard, m, span);
                     (wild, self.mk(H::Lit(hir::Lit::Bool(true)), b, span))
@@ -287,8 +291,12 @@ impl FnCx<'_, '_> {
                     let bind = self.pat(P::Binding(l, mode), m, span);
                     let obj = self.mk(H::Local(l, hir::UseMode::Borrow), m, span);
                     let test = match p {
+                        _ if by_value => self.added_in(obj, key.name(), span),
                         Presence::No if added => self.added_in(obj, key.name(), span),
                         Presence::Optional(flag) => self.present_test(obj, key.name(), *flag, span),
+                        Presence::Entry if self.is_function_value(m) => {
+                            self.added_in(obj, key.name(), span)
+                        }
                         Presence::Entry => {
                             let lit = ast::Expr {
                                 id: ast::NodeId(u32::MAX),
@@ -306,13 +314,24 @@ impl FnCx<'_, '_> {
                                     Some(crate::any::Dynamic::Any | crate::any::Dynamic::Unknown)
                                 )
                             });
-                            let has = match (keyed, view) {
-                                (true, true) => velt_common::std_key!(record_in_keyed),
-                                (true, false) => velt_common::std_key!(record_has_keyed),
-                                (false, true) => velt_common::std_key!(record_in_any),
-                                (false, false) => velt_common::std_key!(record_has),
+                            // So does any record a key every object inherits, asked here where
+                            // the record may be one of a proxy (`in_presence`).
+                            let inherits = super::in_keys::OBJECT_PROTOTYPE.contains(&key.name());
+                            let whole = match keyed {
+                                true => velt_common::std_key!(record_in_keyed),
+                                false => velt_common::std_key!(record_in_any),
                             };
-                            self.record_call(obj, has, &[lit], span)
+                            let entry = match keyed {
+                                true => velt_common::std_key!(record_has_keyed),
+                                false => velt_common::std_key!(record_has),
+                            };
+                            match view || inherits {
+                                true => self.record_call(obj, whole, &[lit], span),
+                                false if self.uses_proxy() => {
+                                    self.maybe_proxy_entry(obj, (whole, entry), &lit, span)
+                                }
+                                false => self.record_call(obj, entry, &[lit], span),
+                            }
                         }
                         _ => self.mk(H::Lit(hir::Lit::Bool(false)), b, span),
                     };
@@ -337,6 +356,15 @@ impl FnCx<'_, '_> {
                 body,
             });
         }
+        let named = matches!(key, InKey::Str(_)) && union.is_none();
+        if arms.is_empty() && named && self.may_keep_keys(sty) {
+            // An object converted from an `any` may have the key though its type lacks it. A
+            // union's members are told apart by the keys of their types alone.
+            let mut s = s;
+            crate::body::places::set_place_mode(&mut s, hir::UseMode::Borrow);
+            let k = self.str_lit(key.name(), span);
+            return self.intrinsic(hir::Intrinsic::KeptKey, vec![s, k], b, span);
+        }
         if arms.len() < members.len() || arms.is_empty() {
             arms.push(hir::Arm {
                 pat: self.pat(P::Wildcard, sty, span),
@@ -349,6 +377,23 @@ impl FnCx<'_, '_> {
             arms,
         };
         self.mk(kind, b, span)
+    }
+
+    /// Of the classes `held` that have `key` (`in_test`) in a type where it is `p`: those whose
+    /// instances always have it, and whether the value has to be asked for the key (as an `any`
+    /// is): an instance of one of them has it only while it is assigned, which the test of `p`
+    /// doesn't tell. (It does for a field of the type itself, declared in all of them.)
+    fn held_in<'a>(&self, p: &Presence, held: &'a [DefId], key: &str) -> (&'a [DefId], bool) {
+        let assigned = |&d: &DefId| {
+            let a = self.cx.adt(d);
+            let mut fields = a.into_iter().flat_map(|a| &a.fields);
+            fields.any(|f| f.name == key && f.declared_only)
+        };
+        match held.iter().filter(|d| assigned(d)).count() {
+            0 => (held, false),
+            n if n == held.len() && matches!(p, Presence::Optional(_)) => (&[], false),
+            _ => (&[], true),
+        }
     }
 
     /// `test`, or `true` when the value bound to `l` (type `t`) is an instance of one of the

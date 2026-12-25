@@ -12,6 +12,7 @@
 # {calls, jsx}: one steady render is (2 renders - 1 render). Each HTML is compared with Node's.
 # Prints `<scenario> <mode> renders=<n> <instructions> same-as-node|DIFF-FROM-NODE exit=<code>`.
 set -u
+. "$(dirname "${BASH_SOURCE[0]}")/../pinned_zig.sh"
 V=$1; STD=$2; K=$3; R=$4
 mkdir -p "$R/out"
 cd "$K" || exit 1
