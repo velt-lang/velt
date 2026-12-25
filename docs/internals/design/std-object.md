@@ -265,8 +265,10 @@ it reaches, into one object (`std_cache/prebuilt.rs`, `prebuilt_object.rs`):
   compiled into the program and works on the same state: the words of static atomics go by
   symbols the program defines (`velt_word_<id>`), as thread-local values do. A function stays out
   when a second copy of what it uses would differ from the program's (`prebuilt_entries.rs`):
-  a word holding a reference (whose class the program lays out), a function std tells by its
-  address that is no entry, a symbol, `async` code, the catch of a panic. A constant initialized
+  a word holding a reference (whose class the program lays out), an object of a class kept at an
+  address (`slotPut`), a function std tells by its address that is no entry, a symbol, `async` code,
+  the catch of a panic. A program that holds the state of an object the executor's calls (std's
+  writer's), or asks for the pauses of std's own tests (`prebuilt::TESTS_ONLY`), calls none of it. A constant initialized
   through an entry is decided by the function's real body (`entries::keep`). The world of the
   object is the general program's: every fact (`stdUsed`) its code reads is on; the facts it notes
   hold for the program that calls it (`fact:` entries of the manifest). It comes in two versions in

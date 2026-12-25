@@ -502,6 +502,15 @@ pub fn facts_on(object: &str) -> &'static [&'static str] {
         .map_or(&[], |(_, list)| list)
 }
 
+/// The facts only std's own tests note, off in the executor's object: what they switch on makes a
+/// program wait at chosen points. A program that notes one links no such object.
+pub const TESTS_ONLY: &[&str] = &[
+    "orderDeliverPause",
+    "orderFlightPause",
+    "orderGrantPause",
+    "orderTakePause",
+];
+
 /// The modules whose thread-local values the object of prebuilt module `module_entry` uses as the
 /// program's (module docs, "State"): none for most.
 pub fn thread_shared(module_entry: &str) -> &'static [&'static str] {
