@@ -144,6 +144,10 @@ impl<'p, 't> Solver<'p, 't> {
         for (d, t) in w.closures {
             self.made.push((t, d, None));
             let Def::Fn(f) = self.p.def(d) else { continue };
+            if f.is_async || f.is_generator {
+                // What it throws is its promise's, not its type's.
+                continue;
+            }
             match self.types.kind(t).clone() {
                 TyKind::FnPtr { params, rest, .. } => {
                     // One of a class's field may be copied to a subclass with other type
