@@ -312,6 +312,7 @@ impl PendingKept {
             owned: self.owned,
             checked: self.checked,
             load_said: vec![],
+            std_files: vec![],
             c: CRead::default(),
         })
     }
@@ -333,6 +334,10 @@ pub struct KeptCheck {
     /// What the load of the program's files reported (warnings), before the check: the driver's to
     /// set, for a reload that reads only the edited files.
     pub load_said: velt_common::Diagnostics,
+    /// Every file of std's that was read for the check, also for a round before the last, which may
+    /// use modules the last one doesn't (they are in no module of the context's): the driver's to
+    /// set, for a reload to tell them from the program's own.
+    pub std_files: Vec<velt_common::FileId>,
     c: CRead,
 }
 
