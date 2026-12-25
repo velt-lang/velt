@@ -218,6 +218,11 @@ pub(super) fn lower_program_kept<'h>(
         }
         cx.build_fn_tables();
         lower_profile::end_pass(pass, pass_start.elapsed());
+        if std::env::var_os("VELT_X_WHY").is_some() {
+            eprintln!("WHY pass {pass}: {} types, {} held", cx.facts.dyn_types.len(), cx.facts.dyn_held.len());
+            let not: Vec<_> = cx.facts.dyn_types.iter().filter(|t| !cx.facts.dyn_held.contains(*t)).copied().collect();
+            for t in not { let k = cx.type_key(t); eprintln!("WHY not held {}", k.chars().take(120).collect::<String>()); }
+        }
         cx.shapes_close();
         if !cx.shaped_found(&shaped) {
             // Nothing the pass found of the types it started from is the program's.

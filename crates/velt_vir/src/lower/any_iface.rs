@@ -704,6 +704,10 @@ impl Cx<'_> {
     /// The glue `g` of `ty` that depends on the types `any` values hold (`AnyIface`,
     /// `AnyNumeric`), built last ([`Cx::build_iface_glues`]).
     pub(super) fn late_glue(&mut self, g: Glue, ty: TyId) -> vir::FuncId {
+        if std::env::var_os("VELT_X_WHY").is_some() && matches!(g, Glue::AnyIface) {
+            let by = match self.glue_slots.last_building().and_then(|f| self.work_map.iter().find(|(_, g)| **g == f).map(|(w, _)| w.clone())) { Some(Work::Glue(g, t)) => format!("{g:?} {}", self.type_key(t)), Some(Work::Fn(d, a)) => format!("def {} {:?}", self.def_name(d), a.iter().map(|t| self.type_key(*t)).collect::<Vec<_>>()), w => format!("{w:?}") };
+            eprintln!("WHYIF {} BY {}", self.type_key(ty).chars().take(110).collect::<String>(), by.chars().take(200).collect::<String>());
+        }
         let id = self.find_late_glue(g, ty);
         super::record::called(id);
         id

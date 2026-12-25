@@ -135,6 +135,12 @@ impl Cx<'_> {
     pub(in crate::lower) fn vtable(&mut self, key: VtableKey) -> StaticId {
         if let VtableKey::Impl(index, ty) = key {
             if self.is_any_impl(index) {
+                if std::env::var_os("VELT_X_WHY").is_some() && !self.facts.dyn_held.contains(&ty) {
+                    let k = self.type_key(ty);
+                    let by = self.glue_slots.last_building().and_then(|f| self.work_map.iter().find(|(_, g)| **g == f).map(|(w, _)| format!("{w:?}")));
+                    let by2 = match self.glue_slots.last_building().and_then(|f| self.work_map.iter().find(|(_, g)| **g == f).map(|(w, _)| w.clone())) { Some(Work::Glue(g, t)) => format!("{g:?} {}", self.type_key(t)), Some(Work::Fn(d, a)) => format!("def {} {:?}", self.def_name(d), a.iter().map(|t| self.type_key(*t)).collect::<Vec<_>>()), _ => by.unwrap_or_default() };
+                    eprintln!("WHY held {} BY {}", k.chars().take(150).collect::<String>(), by2.chars().take(200).collect::<String>());
+                }
                 self.note_dyn_held(ty);
             }
         }

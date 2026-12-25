@@ -61,6 +61,10 @@ impl GlueSlots {
         self.building.push(fid);
     }
 
+    pub(in crate::lower) fn last_building(&self) -> Option<FuncId> {
+        self.building.last().copied()
+    }
+
     /// The innermost build is done.
     pub(in crate::lower) fn leave(&mut self) {
         self.building.pop();

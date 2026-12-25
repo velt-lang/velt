@@ -81,7 +81,11 @@ impl Cx<'_> {
                             // The base too: an inherited member's type may stand only in its
                             // arguments (`next(): T` of `class C extends Base<J>`).
                             hir::Def::Adt(a) => {
-                                work.extend(a.fields.iter().map(|f| f.ty));
+                                // Not those no key names, which the glue never gives out.
+                                let std = velt_common::std_modules::is_std(&a.name);
+                                let named = (a.fields.iter())
+                                    .filter(|f| !(f.private && (std || is_private_name(&f.name))));
+                                work.extend(named.map(|f| f.ty));
                                 work.extend(a.base);
                             }
                             hir::Def::Enum(e) => {
@@ -107,4 +111,10 @@ impl Cx<'_> {
         }
         next.dyn_to_any = found.into();
     }
+}
+
+/// Is `name` an ES private field's (`#x`)? Not the parts of a function object, which a call
+/// reaches (`#call`, `#new`).
+fn is_private_name(name: &str) -> bool {
+    name.starts_with('#') && !matches!(name, "#call" | "#new")
 }
