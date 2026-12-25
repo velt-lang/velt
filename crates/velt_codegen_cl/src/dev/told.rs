@@ -1,23 +1,29 @@
-//! Telling the running program that functions were swapped: `velt/dev`'s `swaps` and `onSwap`
-//! (std/dev/swaps.velt), whose words are static atomics of the session.
+//! Telling the running program that functions were swapped: the loops that await a function of the
+//! version they were compiled with, and `velt/dev`'s `swaps` and `onSwap` (std/dev/swaps.velt). Their
+//! words are static atomics of the session.
 
 use std::sync::atomic::Ordering;
 
 use super::DevSession;
 
-/// The qualified names of the two words, with their types as `tls::stable_id` takes them.
+/// The qualified names of the words of std/dev/swaps.velt, with their types as `tls::stable_id`
+/// takes them.
 const SWAPS: &str = "std/dev/swaps::SWAPS:U64";
 const ON_SWAP: &str = "std/dev/swaps::ON_SWAP:U64";
 
 impl DevSession {
-    /// A swap that compiled `functions` is in place, the last thing to do of it: the program's
-    /// count, then the function it asked to be called. Nothing where it uses neither.
+    /// A swap that compiled `functions` is in place, the last thing to do of it: the word that
+    /// loops compare before they await a function (velt_vir `tls::SWAPS_WORD`), the program's
+    /// count, then the function it asked to be called. Nothing where it uses none of them.
     pub(super) fn tell(&self, functions: usize) {
         if functions == 0 {
             return;
         }
         let word = |name| self.static_atomics.get(&velt_vir::tls::stable_id(name));
-        if let Some(swaps) = word(SWAPS) {
+        for swaps in [velt_vir::tls::SWAPS_WORD, SWAPS]
+            .into_iter()
+            .filter_map(word)
+        {
             swaps.store(u64::from(self.swaps), Ordering::Release);
         }
         let wake = word(ON_SWAP).map_or(0, |w| w.load(Ordering::Acquire));
