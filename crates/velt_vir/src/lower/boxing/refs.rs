@@ -350,8 +350,12 @@ impl Cx<'_> {
         if self.has_subclasses(d) && self.enter_ref(w, Node::Below(d, counted)) {
             return self.hierarchy_classes(b, t);
         }
+        // By type number (`close_weak`).
         let built = b.unwrap_or(&self.boxing).built_classes.whole();
-        built.iter().copied().filter(|&c| c == t).collect()
+        match built.binary_search_by_key(&t.0, |c| c.0) {
+            Ok(_) => vec![t],
+            Err(_) => vec![],
+        }
     }
 
     /// `w` goes on to the parts of `c`, one of [`Self::classes_to_walk`] of `t`: they are what
