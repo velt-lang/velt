@@ -155,22 +155,14 @@ impl super::Cx<'_> {
     /// method takes the interface args plus the implementor as its last type param.
     pub(super) fn impl_method(&mut self, index: u32, ty: TyId, slot: u32) -> (DefId, Vec<TyId>) {
         let imp = self.hir.imp(index);
-        let (iface, pattern, generics) = (imp.iface, imp.ty, imp.generics);
+        let iface = imp.iface;
         let method = imp.methods[slot as usize];
         let hir::Def::Interface(idef) = self.hir.def(iface) else {
             ice("impl of a non-interface")
         };
         let is_default = idef.methods[slot as usize].default == Some(method);
-        let mut binds = vec![None; generics as usize];
-        let implementor = self
-            .self_and_bases(ty)
-            .into_iter()
-            .find(|&c| {
-                binds = vec![None; generics as usize];
-                self.match_ty(pattern, c, &mut binds)
-            })
-            .unwrap_or_else(|| ice("impl does not match its type"));
-        let targs = self.impl_binds(&binds);
+        let (implementor, targs) =
+            (self.implementor(index, ty)).unwrap_or_else(|| ice("impl does not match its type"));
         if is_default {
             let iface_args = imp.iface_args.clone();
             let mut args: Vec<TyId> = iface_args.iter().map(|&a| self.subst(a, &targs)).collect();

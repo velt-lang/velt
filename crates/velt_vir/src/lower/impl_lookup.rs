@@ -59,12 +59,15 @@ impl super::Cx<'_> {
                 let Some(mut binds) = self.impl_shape(i, None, cand) else {
                     continue;
                 };
-                let have = &self.hir.imp(i).iface_args;
-                let fits = |k: usize, binds: &mut _| {
-                    (have.get(k)).is_some_and(|&h| self.match_ty(h, iargs[k], binds))
+                let imp = self.hir.imp(i);
+                let mut fits = |k: usize, binds: &mut _| {
+                    (imp.iface_args.get(k)).is_some_and(|&h| {
+                        self.match_ty(h, iargs[k], binds)
+                            || imp.generics == 0 && self.canon(h) == iargs[k]
+                    })
                 };
-                if !self.hir.extension_impls().contains_key(&i)
-                    && used.iter().all(|&k| fits(k, &mut binds))
+                if used.iter().all(|&k| fits(k, &mut binds))
+                    && !self.hir.extension_impls().contains_key(&i)
                 {
                     return Some(i);
                 }
@@ -185,7 +188,18 @@ impl super::Cx<'_> {
             .collect()
     }
 
-    /// Does impl `i` fit `ty` with interface arguments `iargs` (or any), its bounds aside?
+    /// `ty` or its nearest base class that impl `i` is for, and the impl's type arguments there.
+    pub(super) fn implementor(&mut self, i: u32, ty: TyId) -> Option<(TyId, Vec<TyId>)> {
+        (self.self_and_bases(ty).into_iter()).find_map(|c| {
+            let binds = self.impl_shape(i, None, c)?;
+            Some((c, self.impl_binds(&binds)))
+        })
+    }
+
+    /// Does impl `i` fit `ty` with interface arguments `iargs` (or any), its bounds aside? The one
+    /// place that says so. A value's type is canonical: without type parameters, what an impl is
+    /// written for may name another definition of the same shape, or say that a function throws
+    /// (can_throw/), so it fits as the canonical type too.
     pub(super) fn impl_shape(
         &mut self,
         i: u32,
@@ -194,9 +208,13 @@ impl super::Cx<'_> {
     ) -> Option<Vec<Option<TyId>>> {
         let imp = self.hir.imp(i);
         let mut binds = vec![None; imp.generics as usize];
-        let fits = self.match_ty(imp.ty, ty, &mut binds)
+        let one = imp.generics == 0;
+        let fits = (self.match_ty(imp.ty, ty, &mut binds) || one && self.canon(imp.ty) == ty)
             && iargs.is_none_or(|a| {
-                imp.iface_args.len() == a.len() && self.match_all(&imp.iface_args, a, &mut binds)
+                imp.iface_args.len() == a.len()
+                    && (imp.iface_args.iter().zip(a)).all(|(&x, &y)| {
+                        self.match_ty(x, y, &mut binds) || one && self.canon(x) == y
+                    })
             });
         fits.then_some(binds)
     }
