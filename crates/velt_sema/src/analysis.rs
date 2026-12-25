@@ -245,7 +245,7 @@ fn ownership_passes(cx: &mut ctx::Ctx) {
     timings::pass("throws::infer_all", || throws::infer_all(cx));
     // The program is checked again with the error types of function types written without
     // `throws` that this check found (`throws::fn_types`): the rest would be redone.
-    if cx.fn_sites.again() {
+    if cx.fn_sites.again() || cx.went_on {
         return;
     }
     timings::pass("hooks::check_throws", || hooks::check_throws(cx));
