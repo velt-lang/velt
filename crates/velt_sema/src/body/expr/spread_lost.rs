@@ -15,7 +15,8 @@ use velt_syntax::ast;
 use super::object_builtins::strip_parens;
 use crate::body::narrow::Fact;
 use crate::body::FnCx;
-use crate::hir::{self, TyId};
+use crate::hir::{self, TyId, TyKind};
+use crate::object_copies::Copy;
 
 /// Which fields count as left out.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -231,6 +232,46 @@ impl FnCx<'_, '_> {
                 (v, d, ty)
             }
         }
+    }
+
+    /// The object literal at `span`, a `to`, has no place for the fields `lost` of what it spreads:
+    /// a copy of the object JavaScript makes (#6344), refused as one where the program could see it.
+    pub(super) fn note_lost_fields(&mut self, to: TyId, lost: Vec<(String, TyId)>, span: Span) {
+        let off = lost.is_empty() || self.making_rest || self.cx.scopes[self.module].is_std;
+        if off || !self.cx.is_object_type(to) || self.cx.ty.has_error(to) {
+            return;
+        }
+        let names = self.field_names(to).unwrap_or_default();
+        let mut fields: Vec<(String, TyId)> = vec![];
+        for n in &names {
+            if let Some((_, t)) = self.field_of(to, n) {
+                fields.push((n.clone(), t));
+            }
+        }
+        fields.extend(lost);
+        if fields
+            .iter()
+            .any(|f| self.cx.ty.has_error(f.1) || self.cx.has_type_params(f.1))
+        {
+            return;
+        }
+        let (d, args) = self.anon_def(&fields);
+        let from = self.cx.ty.intern(TyKind::Adt(d, args));
+        self.cx.object_copies.copies.push(Copy {
+            from,
+            to,
+            fields: names,
+            absent: vec![],
+            span,
+            source: None,
+            fresh: true,
+            in_order: false,
+            generic: false,
+            record: false,
+            assign: false,
+            literal: true,
+            callees: vec![],
+        });
     }
 
     /// The names of the fields the spreads among `props` give.
