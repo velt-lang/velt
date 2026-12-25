@@ -264,7 +264,7 @@ impl FnCx<'_, '_> {
         let mut called = method;
         // In a program that defines accessors, which a record may hold, every key.
         let keyed = keyed_method(method)
-            .filter(|_| self.cx.objects.record_accessors && kty == self.cx.ty.str_)
+            .filter(|_| self.cx.defines_accessors() && kty == self.cx.ty.str_)
             .filter(|m| self.resolve_method(obj.ty, m).is_some());
         let key = match keyed {
             Some(keyed) => {
@@ -384,7 +384,7 @@ impl FnCx<'_, '_> {
             match key {
                 RecordKey::Computed(_) => h = self.any_string_key(h),
                 // Its kind picks the method (`any_key_split`).
-                _ if !self.cx.objects.record_accessors => return Err(Some(h)),
+                _ if !self.cx.defines_accessors() => return Err(Some(h)),
                 _ => h = self.any_property_key(h),
             }
         }

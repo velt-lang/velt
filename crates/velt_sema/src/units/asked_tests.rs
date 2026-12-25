@@ -57,6 +57,7 @@ fn std_s_unit_notes_what_its_bodies_asked_of_the_program() {
         "console.log(JSON.stringify([1]));\n",
         Hook {
             inspect: Some(inspect),
+            program_facts: false,
         },
     );
     assert!(program.is_some(), "{diags:?}");
@@ -73,4 +74,79 @@ fn std_s_unit_notes_what_its_bodies_asked_of_the_program() {
         "{:?}",
         got.generated_left_out
     );
+}
+
+/// The code of each of std's functions, by name and place, without the numbers of types and
+/// definitions, and whether its body asked the program something.
+fn code(cx: &Ctx) -> Vec<(String, String, bool)> {
+    let plain = |text: String| {
+        let mut out = String::with_capacity(text.len());
+        let mut rest = text.as_str();
+        while let Some(at) = ["TyId(", "DefId("]
+            .iter()
+            .filter_map(|w| Some(rest.find(w)? + w.len()))
+            .min()
+        {
+            out.push_str(&rest[..at]);
+            rest = rest[at..].trim_start_matches(|c: char| c.is_ascii_digit());
+        }
+        out + rest
+    };
+    (0..cx.info.len() as u32)
+        .map(crate::hir::DefId)
+        .filter_map(|d| {
+            let f = cx.try_fn(d)?;
+            let name = format!("{} {}..{}", f.name, f.span.lo, f.span.hi);
+            let shown = (&f.throws, &f.throw_srcs, &cx.defs[d.0 as usize]);
+            Some((
+                name,
+                plain(format!("{shown:?}")),
+                cx.unit_sums.asked.contains_key(&d),
+            ))
+        })
+        .collect()
+}
+
+/// Loads most of std.
+const MUCH_OF_STD: &str = r#"import type { Cookie } from "velt/net/http";
+import { readFileSync } from "velt/fs";
+import { ArgParser } from "velt/cli";
+import { join } from "velt/path";
+const made: any = new Proxy({ a: 1 }, {});
+const args = new ArgParser("a");
+const c = { name: "a", value: "b" } as Cookie;
+console.log(made.a, Symbol.for("x").description, structuredClone([1]), new URL("http://a/").href);
+console.log(readFileSync(join("a", "b")).length, c.name, new Date(0).getTime(), typeof args);
+fetch("a").then((r) => console.log(r.status));
+"#;
+
+/// Std's unit is one for every program: checked as for a program that calls a generator's `throw`
+/// and `Object.create(null)`, reads a `constructor`, defines accessors and keeps the `void`
+/// members of its unions, only the bodies that asked for one of these come out otherwise, and a
+/// program with one has those checked again.
+#[test]
+fn what_a_program_does_changes_only_the_bodies_that_asked() {
+    let unit = |program_facts: bool| {
+        let (inspect, got) = inspect_once(code);
+        let hook = Hook {
+            inspect: Some(inspect),
+            program_facts,
+        };
+        let (program, diags) = check_by_units(MUCH_OF_STD, hook);
+        assert!(program.is_some(), "{diags:?}");
+        let got = got.lock().unwrap().take();
+        got.expect("std's unit was shown")
+    };
+    let (none, all) = (unit(false), unit(true));
+    let all: BTreeMap<_, _> = all.into_iter().map(|(n, code, _)| (n, code)).collect();
+    let other = |(n, code, _): &&(String, String, bool)| all.get(n) != Some(code);
+    let (asked, not): (Vec<_>, Vec<_>) = none.iter().filter(other).partition(|f| f.2);
+    assert!(
+        asked.len() >= 3,
+        "{} bodies come out otherwise",
+        asked.len()
+    );
+    assert!(none.len() > 5000, "{} functions", none.len());
+    let not: Vec<_> = not.iter().map(|f| &f.0).collect();
+    assert!(not.is_empty(), "no question noted: {not:?}");
 }

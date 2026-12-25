@@ -127,6 +127,7 @@ fn unit_round_trip(src: &str) {
         src,
         Hook {
             inspect: Some(inspect),
+            program_facts: false,
         },
     );
     assert!(program.is_some(), "the program checks: {diags:?}");
@@ -249,6 +250,7 @@ fn std_s_unit_is_refused_damaged_decodes_deep_and_leaves_out_only_empty_state() 
         super::hir_tests::SRC,
         Hook {
             inspect: Some(inspect),
+            program_facts: false,
         },
     );
     assert!(program.is_some(), "the program checks: {diags:?}");
@@ -284,6 +286,7 @@ fn std_s_unit_gives_no_error_a_cause() {
         src,
         Hook {
             inspect: Some(inspect),
+            program_facts: false,
         },
     );
     let program = program.unwrap_or_else(|| panic!("the program checks: {diags:?}"));

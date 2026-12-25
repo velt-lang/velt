@@ -14,16 +14,14 @@ use crate::units::codec;
 use crate::{CheckOptions, SourceModule};
 
 /// Where std's unit for this check is kept: `None` when the driver gave no key or
-/// units are not kept (`super::at`). `found` is what the source scans found that std's stage reads.
+/// units are not kept (`super::at`). `voids`: the program keeps the `void` members of its unions
+/// (`Ctx::void_members_kept`), which a type of a package in the unit may have, and none of std's.
 /// `modules` are the check's, after the source rewrites.
-pub(crate) fn path(
-    opts: CheckOptions,
-    found: [bool; 5],
-    modules: &[SourceModule],
-) -> Option<PathBuf> {
+pub(crate) fn path(opts: CheckOptions, voids: bool, modules: &[SourceModule]) -> Option<PathBuf> {
     let std_key = opts.std_key?;
+    let voids = voids && super::at::packages();
     let mut h = rustc_hash::FxHasher::default();
-    std::hash::Hash::hash(&(std_key, opts.eager_std, opts.jit, found), &mut h);
+    std::hash::Hash::hash(&(std_key, opts.eager_std, opts.jit, voids), &mut h);
     std::hash::Hash::hash(codec::FORMAT.as_slice(), &mut h);
     let key = std::hash::Hasher::finish(&h);
     let packages = packages_key(modules).map_or(String::new(), |k| format!("-{k:032x}"));
