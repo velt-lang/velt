@@ -15,6 +15,7 @@ mod ops;
 mod own;
 mod pixels;
 mod shared;
+mod sign;
 mod split;
 mod stmt;
 mod structs;
@@ -118,6 +119,8 @@ struct Body {
     vars: Vec<ir::Var>,
     /// The value of each variable that is declared as a constant's and never assigned.
     known: Vec<Option<Lit>>,
+    /// The variables never assigned again that can't be below 0 ([`sign`]).
+    signs: FxHashMap<VarId, sign::Sign>,
     out: Vec<Stmt>,
     targets: Vec<Target>,
     returns: usize,
@@ -580,6 +583,7 @@ impl<'c, 'm> Builder<'c, 'm> {
     fn keep(&mut self, v: &mut Val, at: usize) -> usize {
         let var = self.var("", v.ty, false, v.known);
         self.is_line(var, &v.e);
+        self.learn_sign(var, &v.e);
         let e = std::mem::replace(&mut v.e, Expr::Var(var));
         let span = self.f.at.unwrap_or(Span::DUMMY);
         let kind = StmtKind::Let(var, Some(e));
