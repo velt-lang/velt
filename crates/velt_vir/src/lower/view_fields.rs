@@ -87,7 +87,9 @@ impl FnLower<'_, '_> {
             return None;
         }
         let (name, fty) = self.proxy_field(bty, index);
-        let known = self.viewed_fields(bty, &name, fty);
+        let mut known = self.viewed_fields(bty, &name, fty);
+        // An object that may be frozen refuses the write where it is one by name (any_set.rs).
+        known.retain(|&(s, _)| !self.cx.freezable(s));
         let drops = self.cx.needs_drop(fty);
         self.viewed_object(u, &known, |lw, at| {
             lw.store_assigned(place, at, v.clone(), fty, true, drops);
