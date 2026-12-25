@@ -49,6 +49,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         any_generators,         // "flags"
         any_generator_casts,    // "flags"
         closes_delegates,       // "flags"
+        gives_cause,            // "flags"
         upcasts,                // "implementations"
         upcast_impls,           // "implementations"
         cpu_targets: _,         // Per function.
@@ -294,7 +295,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         proxy_field_errors,
         any_generators,
         any_generator_casts,
-        closes_delegates,
+        (closes_delegates, gives_cause),
     );
     let flags = finish((bits, format!("{hooks_demanded:?} {c_callbacks}")));
     vec![

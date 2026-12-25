@@ -29,6 +29,7 @@ mod all_frame;
 mod all_order;
 mod all_settle;
 pub(crate) mod await_order;
+mod client_gone;
 mod context;
 mod ctor;
 mod foreign_promise;
@@ -144,6 +145,13 @@ pub(super) struct AsyncCx {
     /// tag starts it anew, which lets the states of a loop's awaits share bytes (spill
     /// flow.rs `ends_value`).
     awaited: Vec<Local>,
+}
+
+impl AsyncCx {
+    /// Is a generator's close path being lowered?
+    pub(super) fn closing(&self) -> bool {
+        self.closing
+    }
 }
 
 impl Cx<'_> {

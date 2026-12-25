@@ -169,7 +169,7 @@ def package_versions(ctx):
     """The installed npm packages the JS rows use, and each SQLite driver's SQLite version."""
     out = {}
     for d, pkgs in ((os.path.join(ctx.here, "tsx"), ("react", "react-dom", "preact", "preact-render-to-string")),
-                    (os.path.join(ctx.bench, "db", "node"), ("better-sqlite3",)),
+                    (os.path.join(ctx.db_bench, "db", "node"), ("better-sqlite3",)),
                     (os.path.join(ctx.bench, "chat", "node"), ("ws", "better-sqlite3"))):
         for pkg in pkgs:
             try:
@@ -181,17 +181,17 @@ def package_versions(ctx):
     if ctx.node:
         out["sqlite (better-sqlite3)"] = version(
             [ctx.node, "-e", f"console.log(new (require('better-sqlite3'))(':memory:').prepare('{q}').get().v)"],
-            cwd=os.path.join(ctx.bench, "db", "node"))
+            cwd=os.path.join(ctx.db_bench, "db", "node"))
     if ctx.bun:
         out["sqlite (bun:sqlite)"] = version(
             [ctx.bun, "-e", "const { Database } = require('bun:sqlite'); "
                             f"console.log(new Database(':memory:').query('{q}').get().v)"])
     exe = os.path.join(ctx.out, "sqlite", "sqlite-version")
     os.makedirs(os.path.dirname(exe), exist_ok=True)
-    if suites.velt_build(ctx, os.path.join(ctx.bench, "sqlite", "version.velt"), exe) is None:
+    if suites.velt_build(ctx, os.path.join(ctx.db_bench, "sqlite", "version.velt"), exe) is None:
         out["sqlite (the sqlite package)"] = version([exe])
-    for lock in (os.path.join(ctx.bench, "db", "rust", "Cargo.lock"),
-                 os.path.join(ctx.bench, "sqlite", "rust", "Cargo.lock")):
+    for lock in (os.path.join(ctx.db_bench, "db", "rust", "Cargo.lock"),
+                 os.path.join(ctx.db_bench, "sqlite", "rust", "Cargo.lock")):
         lines = (read(lock) or "").splitlines()
         for k, line in enumerate(lines[:-1]):
             if line == 'name = "libsqlite3-sys"':
@@ -250,6 +250,8 @@ def main():
     ctx.here = os.path.dirname(os.path.abspath(__file__))
     ctx.bench = os.path.dirname(ctx.here)
     ctx.root = os.path.dirname(ctx.bench)
+    # bench/db and bench/sqlite of velt-lang/db (bench/velt_db.sh, which run.sh runs).
+    ctx.db_bench = os.path.join(os.environ["VELT_DB"], "bench")
     ctx.out = os.path.abspath(a.build_dir)
     ctx.smoke, ctx.runs = a.smoke, (1 if a.smoke else a.runs)
     ctx.failures, ctx.background = [], []

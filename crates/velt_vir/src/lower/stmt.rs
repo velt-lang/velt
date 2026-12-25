@@ -5,6 +5,7 @@
 use velt_sema::hir::{self, LocalId, TyKind};
 
 use super::drops::Carried;
+use super::error_exits::ExitTo;
 use super::operand::proj;
 use super::{cint, ice, unit, FnLower, LkMode, ScopeKind};
 use crate::vir::{BlockId, Const, Operand, Place, Proj, Rvalue, Terminator, Ty};
@@ -97,13 +98,11 @@ impl FnLower<'_, '_> {
             } => self.try_stmt(body, catch.as_ref(), finally.as_ref()),
             S::Break(label) => {
                 let (depth, brk, _) = self.find_loop(label);
-                self.emit_drops_from(depth + 1);
-                self.goto(brk);
+                self.jump_out(depth + 1, brk);
             }
             S::Continue(label) => {
                 let (depth, _, cont) = self.find_loop(label);
-                self.emit_drops_from(depth + 1);
-                self.goto(cont);
+                self.jump_out(depth + 1, cont);
             }
             S::Block(b) => {
                 let head = velt_sema::for_head::for_head(b);
@@ -163,6 +162,9 @@ impl FnLower<'_, '_> {
     pub(super) fn let_value(&mut self, local: LocalId, init: Option<&hir::Expr>) {
         if let Some(place) = init.and_then(|e| self.lent_read(local, e)) {
             return self.lend(local, place);
+        }
+        if init.is_some_and(|e| self.lent_text(local, e)) {
+            return;
         }
         if let Some(bare) = self.info[local.0 as usize].cursor {
             if let Some(e) = init {
@@ -272,6 +274,14 @@ impl FnLower<'_, '_> {
         }
     }
 
+    /// Leaves the scopes from `depth` on for block `to`.
+    fn jump_out(&mut self, depth: usize, to: BlockId) {
+        if !self.finally_exit(depth, ExitTo::Block(to), None) {
+            self.emit_drops_from(depth);
+            self.goto(to);
+        }
+    }
+
     fn return_stmt(&mut self, e: Option<&hir::Expr>) {
         self.push_scope(ScopeKind::Temps);
         let v = e
@@ -333,7 +343,7 @@ impl FnLower<'_, '_> {
             (Operand::Copy(_), Some(ty)) if finally => {
                 // In a place of its own: a `finally` block may change the one it was read from.
                 let vt = self.cx.ty(ty);
-                let place = Place::local(self.copy_to_temp(ret_op, vt));
+                let place = self.exit_value(ret_op, vt);
                 carried = Some(Carried {
                     place: place.clone(),
                     ty,
@@ -343,6 +353,9 @@ impl FnLower<'_, '_> {
             }
             _ => ret_op,
         };
+        if self.finally_exit(0, ExitTo::Return(ret_op.clone()), carried.as_ref()) {
+            return;
+        }
         self.emit_exit(0, carried);
         self.exit_return(ret_op);
     }
@@ -355,6 +368,10 @@ impl FnLower<'_, '_> {
             .ret_ty
             .unwrap_or_else(|| ice("a returned place without a return type"));
         let ty = self.cx.ty(ret);
+        // A type of one value (`"a"` of an `"a"[]`) has nothing to read.
+        if ty == crate::vir::Ty::Unit {
+            return unit();
+        }
         let t = self.temp(ty);
         self.assign(Place::local(t), Rvalue::Use(Operand::Copy(p)));
         Operand::Copy(Place::local(t))

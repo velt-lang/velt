@@ -9,51 +9,12 @@
 use velt_common::Span;
 use velt_syntax::ast;
 
+pub(crate) use super::callable::{Callable, Checked};
 use super::native_handle_args::CCall;
 use super::ops::untyped;
 use crate::body::{FnCx, Want};
-use crate::defs::{Bound, ParamSig};
+use crate::defs::ParamSig;
 use crate::hir::{self, ExprKind as H, PassMode, TyId, TyKind};
-
-/// A callable signature; `Param(i)` in its types are the callee's type parameters ("slots").
-#[derive(Clone)]
-pub(crate) struct Callable {
-    /// For messages: "function `f`", "method `push`".
-    pub what: String,
-    pub params: Vec<ParamSig>,
-    pub ret: TyId,
-    pub slot_names: Vec<String>,
-    pub bounds: Vec<Vec<Bound>>,
-    /// Per slot, a bound that is a type (`Generics::constraints`); empty when none has one.
-    pub constraints: Vec<Option<TyId>>,
-    /// A `std/` function called from user code: a float argument for a parameter it declares
-    /// an integer converts like JS's `ToIntegerOrInfinity` (`xs.slice(0, xs.length / 2)`).
-    pub js_numbers: bool,
-    /// A method of a SIMD type (`u8x16.load`): with `js_numbers`, a float for a parameter it
-    /// declares `usize` (a position or lane index) that is not a whole number from 0 up is out
-    /// of range there, not truncated (`numbers::float_position`).
-    pub positions: bool,
-    /// A function of the JS API (`numbers::is_js_api`): integers it passes to callbacks (an
-    /// index) are numbers there.
-    pub js_api: bool,
-    /// The last parameter is a rest parameter (`...xs: T[]`): the remaining arguments, spreads
-    /// included, become one array literal.
-    pub rest: bool,
-    /// Per slot, its default (`new D(1)` of `class D<T = i64>`: in terms of the slots before
-    /// it), used when nothing infers the slot, as in TS; empty when there are none.
-    pub defaults: Vec<Option<TyId>>,
-}
-
-/// Checked arguments, the instantiated result type and the inferred type arguments.
-pub(crate) struct Checked {
-    pub args: Vec<hir::Expr>,
-    pub ret: TyId,
-    pub type_args: Vec<TyId>,
-    /// Where defaults that may throw are placed for an async callee (`async_defaults.rs`).
-    pub guard: Option<super::async_defaults::Guard>,
-    /// The arguments with each spread of a known length replaced by its elements, if there was one.
-    pub expanded: Option<Vec<ast::Expr>>,
-}
 
 pub(crate) fn want_of(mode: PassMode) -> Want {
     match mode {
@@ -220,6 +181,7 @@ impl FnCx<'_, '_> {
         let sites: Vec<_> = (typed.into_iter().chain(arg_sites)).collect();
         self.note_open_fns(c, &checked);
         let type_args = self.solve_slots(c, &slots, quiet, span, &sites);
+        let type_args = self.wrapper_errors(c, type_args);
         self.join_args(c, &type_args, &checked, &receiver);
         let before = self.cx.diags.len();
         let mut hargs = vec![];
@@ -449,6 +411,7 @@ impl FnCx<'_, '_> {
             js_api: c.js_api,
             rest: false,
             defaults: c.defaults.clone(),
+            consts: c.consts.clone(),
         };
         let mut ck = self.check_call(&packed, slots, args, exp, span);
         if ck.args.is_empty() {

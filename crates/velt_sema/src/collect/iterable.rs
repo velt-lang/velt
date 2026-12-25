@@ -91,7 +91,7 @@ fn extension_impl(
         None => m.def,
     };
     // Called through `Callee::Dyn` / `Callee::ParamMethod`: the interface's borrow ABI.
-    cx.fn_info_mut(entry).fixed_modes = true;
+    cx.fix_modes(entry);
     Some(ImplDef {
         ty: target,
         generics: n as u32,

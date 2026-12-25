@@ -17,4 +17,11 @@ pub struct ObjectViews {
     /// The object types no object of another type is copied to: one that isn't a view is no value
     /// of the type (a `TypeError`), as a write to the copy would be lost.
     pub uncopied: Vec<TyId>,
+    /// Any conversion of any object may make one, as in a program that makes proxies: an object
+    /// literal with accessors is a view at a type known only per instantiation.
+    pub anywhere: bool,
+    /// The conversions to a type with a `length` that take a string too, by the span of the value
+    /// converted: only members of the result are read, so a new object with the string's `length`
+    /// is as good as the string. Any other such conversion of a string is a `TypeError`.
+    pub strings: Vec<Span>,
 }

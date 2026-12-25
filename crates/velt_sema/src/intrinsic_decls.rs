@@ -46,6 +46,8 @@ pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     ("anyIsList", Op(I::AnyIsList)),
     ("anyRecordSymbols", Op(I::AnyRecordSymbols)),
     ("anyProxyTarget", Op(I::AnyProxyTarget)),
+    ("anyHasAccessor", Op(I::AnyAccessor)),
+    ("anyAccessor", Op(I::AnyAccessor)),
     ("anyZeroSign", Op(I::AnyZeroSign)),
     ("anyMethodCalled", Op(I::AnyMethodCalled)),
     ("anyToPrimitive", AnyToPrimitive),
@@ -202,6 +204,7 @@ pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     ("firstFulfilled", Op(I::PromiseAny)),
     ("spawnHandled", Op(I::SpawnHandled)),
     ("lazyPromise", Op(I::PromiseLazy)),
+    ("promisesHandled", Op(I::PromisesHandled)),
     ("moduleStateUsed", Op(I::ModuleStateUsed)),
     // thread_local.velt
     ("threadLocalGet", Op(I::ThreadLocalGet)),

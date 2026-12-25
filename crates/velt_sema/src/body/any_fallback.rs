@@ -25,9 +25,8 @@ use crate::ctx::Ctx;
 use crate::hir::{self, DefId, ExprKind as H, LocalId, TyId, TyKind};
 
 /// The methods of arrays that a call through `any` doesn't have (#924).
-const NOT_THROUGH_ANY: [&str; 11] = [
+const NOT_THROUGH_ANY: [&str; 10] = [
     "entries",
-    "fill",
     "findLast",
     "findLastIndex",
     "flat",
