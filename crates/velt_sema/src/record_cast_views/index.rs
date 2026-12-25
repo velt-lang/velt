@@ -18,7 +18,7 @@ pub(super) type Uses = Vec<(DefId, Span)>;
 pub(super) struct Index {
     /// The writes to records, the first at each place (`Casts::calls`).
     pub(super) calls: FxHashMap<Span, usize>,
-    /// Of the variables that hold records, a closure's as the one it captured: the uses of the
+    /// Of the variables that hold records, by the first that held each (`Casts::root`): the uses of the
     /// record itself (`Casts::shared`), and those of its entries.
     pub(super) shared: FxHashMap<Var, Uses>,
     pub(super) entries: FxHashMap<Var, Uses>,
@@ -47,10 +47,16 @@ impl Casts<'_, '_> {
             (&self.entries, &mut by.entries),
         ] {
             for &(v, f, at) in list {
-                of.entry(self.var(v)).or_default().push((f, at));
+                of.entry(self.root(v)).or_default().push((f, at));
             }
         }
         by.assigned = self.assigned.iter().map(|&v| self.var(v)).collect();
+        // One that is given another record later was not only a name of the first.
+        for (&name, &(_, at)) in &self.names {
+            if let (true, Var::Local(f, _)) = (by.assigned.contains(&name), name) {
+                by.shared.entry(self.root(name)).or_default().push((f, at));
+            }
+        }
         for &(f, at) in &self.loops {
             by.loops.entry(f).or_default().push(at);
         }

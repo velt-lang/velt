@@ -37,4 +37,39 @@ for (let i = 0; i < 2; i++) {
     o.host = "h" + i;
     console.log({ ...o });
 }
+// Reads before the cast that keep nothing of the record.
+function load(lines) {
+    const r = {};
+    for (const line of lines) {
+        const i = line.indexOf("=");
+        r[line.slice(0, i)] = line.slice(i + 1);
+    }
+    if (Object.keys(r).length === 0) {
+        throw new Error("empty");
+    }
+    const o = r;
+    o.host ??= "localhost";
+    return o;
+}
+console.log(load(["port=1"]), load(["port=2", "host=x"]));
+const over = { port: " 9 " };
+function looked() {
+    const r = { port: "1" };
+    if (!("host" in r)) {
+        r["host"] = "d";
+    }
+    Object.assign(r, over);
+    for (const key in r) {
+        r[key] = r[key] + "0";
+    }
+    for (const key of Object.keys(r)) {
+        r[key] = r[key].trim();
+    }
+    console.log(JSON.stringify(r));
+    console.log(r, { ...r }, Object.values(r).join(), Object.entries(r).length);
+    const o = r;
+    o.host = "h";
+    return o;
+}
+console.log(looked(), over);
 export {};

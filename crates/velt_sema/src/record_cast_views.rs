@@ -14,6 +14,7 @@
 
 mod index;
 mod order;
+mod reads;
 mod unseen;
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -25,7 +26,8 @@ use crate::any_iface_sites::std_def;
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::hir::{
-    Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, LocalId, Stmt, StmtKind as S, TyId, TyKind,
+    Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, LocalId, PatKind, Stmt, StmtKind as S,
+    TyId, TyKind,
 };
 use crate::object_copies::holders::Holders;
 use crate::object_copies::Write;
@@ -70,6 +72,8 @@ struct Casts<'a, 'm> {
     /// Where the entries of a variable's record are read or written.
     receivers: FxHashSet<(DefId, Span)>,
     entries: Vec<(Var, DefId, Span)>,
+    /// The variables given the record another holds, and where that is read (reads.rs).
+    names: FxHashMap<Var, (Var, Span)>,
     /// What each function returns, where.
     returned: FxHashMap<DefId, Vec<(Source, Span)>>,
     /// The program defines a property on a record.
@@ -284,11 +288,13 @@ impl Visit for Casts<'_, '_> {
             if self.cx.view_record(init.ty).is_some() {
                 let given = (s.span, self.source(init));
                 self.given.insert(Var::Local(self.f, *local), given);
+                self.note_name(*local, init);
             }
         }
         match &s.kind {
+            S::Expr(e) => self.note_unused(e),
             S::Return(Some(e)) => {
-                let of = self.source(e);
+                let of = self.returned_source(e);
                 self.returned.entry(self.f).or_default().push((of, e.span));
             }
             S::LetPat { init, .. } => self.once.extend(self.cast(init).map(|c| c.at)),
@@ -322,6 +328,14 @@ impl Visit for Casts<'_, '_> {
     }
 
     fn expr(&mut self, e: &Expr) {
+        // `"k" in r`: the test binds the record.
+        if let E::Match { scrutinee, arms } = &e.kind {
+            for a in arms {
+                if let PatKind::Binding(l, _) = a.pat.kind {
+                    self.note_name(l, scrutinee);
+                }
+            }
+        }
         self.note_shared(e);
         self.note_defined(e);
         match &e.kind {
@@ -597,6 +611,7 @@ impl Ctx<'_> {
             shared: vec![],
             receivers: FxHashSet::default(),
             entries: vec![],
+            names: FxHashMap::default(),
             returned: FxHashMap::default(),
             defines: false,
             held: false,
@@ -647,7 +662,7 @@ impl Ctx<'_> {
                     out.busy.insert(out.f);
                 }
                 if let Some(e) = &f.body.block.value {
-                    let of = out.source(e);
+                    let of = out.returned_source(e);
                     out.returned.entry(out.f).or_default().push((of, e.span));
                 }
                 visit::block(&f.body.block, &mut out);

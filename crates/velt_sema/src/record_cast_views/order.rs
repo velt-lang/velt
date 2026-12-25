@@ -245,14 +245,13 @@ impl Casts<'_, '_> {
     /// Notes the uses of a variable's record (`shared`, `receivers`).
     pub(super) fn note_shared(&mut self, e: &Expr) {
         let var = match &e.kind {
-            E::Call { args, .. } => {
-                // The record whose entry is read or written.
-                let of = args.first().filter(|a| self.cx.view_record(a.ty).is_some());
-                if let Some(a) = of.filter(|_| self.entry_method(e)) {
-                    self.receivers.insert((self.f, a.span));
-                    if let Source::Var(v) = self.source(a) {
-                        self.entries.push((v, self.f, e.span));
-                    }
+            E::Call { .. } => {
+                let read: Vec<(Span, Var)> = (self.read_records(e).into_iter())
+                    .filter_map(|a| self.read_variable(a))
+                    .collect();
+                for (at, v) in read {
+                    self.receivers.insert((self.f, at));
+                    self.entries.push((v, self.f, e.span));
                 }
                 return;
             }
@@ -273,42 +272,17 @@ impl Casts<'_, '_> {
         }
     }
 
-    /// The method of `Record` `e` calls.
-    fn record_method<'e>(&'e self, e: &Expr) -> Option<&'e str> {
-        let E::Call {
-            callee: Callee::Def(d, _),
-            ..
-        } = &e.kind
-        else {
-            return None;
-        };
-        let Some(DefInfo::Fn(i)) = self.cx.info.get(d.0 as usize) else {
-            return None;
-        };
-        let (class, method) = i.name.rsplit_once('.')?;
-        (std_def(self.cx, *d) && class.ends_with("::Record")).then_some(method)
-    }
-
-    /// Is `e` a read, a write or a delete of an entry of a record? What another function of std's is
-    /// given may hold it.
-    fn entry_method(&self, e: &Expr) -> bool {
-        self.record_method(e).is_some_and(|m| {
-            [
-                velt_common::std_key!(record_get),
-                velt_common::std_key!(record_at),
-                velt_common::std_key!(record_set),
-                velt_common::std_key!(record_delete),
-            ]
-            .contains(&m)
-        })
-    }
-
     /// Notes a call that defines a property on a record: its reads and writes may run code of the
     /// program then (`defines`).
     pub(super) fn note_defined(&mut self, e: &Expr) {
-        self.defines |= self
-            .record_method(e)
-            .is_some_and(|m| m.contains("recordDefine"));
+        if let E::Call {
+            callee: Callee::Def(d, _),
+            ..
+        } = &e.kind
+        {
+            let method = self.record_method(*d);
+            self.defines |= method.is_some_and(|m| m.contains("recordDefine"));
+        }
     }
 
     /// May code of the program run in the call `callee(args)`: any but of std's functions on

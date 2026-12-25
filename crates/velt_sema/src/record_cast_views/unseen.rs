@@ -8,7 +8,6 @@ use velt_common::Span;
 use super::order::{Source, Var};
 use super::{variable, Cast, Casts};
 use crate::any_iface_sites::std_def;
-use crate::ctx::Item;
 use crate::defs::DefInfo;
 use crate::hir::{Callee, DefId, Expr, ExprKind as E, Intrinsic, StmtKind as S};
 
@@ -23,7 +22,7 @@ impl Casts<'_, '_> {
             && match c.of {
                 Source::New(_) => true,
                 Source::Call(_) | Source::Arrow(_) => self.is_new(c.of),
-                Source::Var(v) => self.only_filled(self.var(v), c),
+                Source::Var(v) => self.only_filled(self.root(v), c),
                 Source::Other => false,
             }
     }
@@ -76,12 +75,11 @@ impl Casts<'_, '_> {
         if !std_def(self.cx, d) {
             return false;
         }
-        let hook = |h: &str| matches!(self.cx.std_def(h), Some(Item::Def(m)) if m == d);
         let name = match self.cx.info.get(d.0 as usize) {
             Some(DefInfo::Fn(i)) => i.name.as_str(),
             _ => "",
         };
-        made.into_iter().any(hook) || NEW.iter().any(|n| name.ends_with(n))
+        self.is_hook(d, &made) || NEW.iter().any(|n| name.ends_with(n))
     }
 
     /// Is `s` such a record, or what a function gives that returns one?
@@ -107,9 +105,10 @@ impl Casts<'_, '_> {
         let new = !all.is_empty()
             && all.iter().all(|&(s, _)| match s {
                 Source::Var(v) => {
-                    let v = self.var(v);
+                    let v = self.root(v);
+                    let same = |s: Source| matches!(s, Source::Var(w) if self.root(w) == v);
                     let returned = |u: &(DefId, Span)| {
-                        u.0 == d && all.iter().any(|r| r.0 == s && holds(r.1, u.1))
+                        u.0 == d && all.iter().any(|r| same(r.0) && holds(r.1, u.1))
                     };
                     self.own_record(v, d).is_some() && self.uses(v).iter().all(returned)
                 }
