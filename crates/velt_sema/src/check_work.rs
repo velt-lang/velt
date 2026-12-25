@@ -43,6 +43,7 @@ static ELEMENT_FLOW_STEPS: AtomicU64 = AtomicU64::new(0);
 static TYPE_SPELLING: AtomicU64 = AtomicU64::new(0);
 static RELATED: AtomicU64 = AtomicU64::new(0);
 static VIEW_COPY_STEPS: AtomicU64 = AtomicU64::new(0);
+static SLOT_PAIRS: AtomicU64 = AtomicU64::new(0);
 static ALIKE_TYPES: AtomicU64 = AtomicU64::new(0);
 
 /// Adds `n` to `counter`.
@@ -108,6 +109,12 @@ pub(crate) fn add_memo_trial() {
 /// function value may run.
 pub(crate) fn add_keyed_work(n: u64) {
     add(&KEYED, n);
+}
+
+/// Counts a part of a parameter's type compared with the argument's for a promise that never
+/// settles (`FnCx::never_promise_slot`).
+pub(crate) fn add_slot_pair() {
+    add(&SLOT_PAIRS, 1);
 }
 
 /// Adds a type looked into for what its values hold (`crate::object_copies::holds_by`).
@@ -227,6 +234,9 @@ pub struct CheckWork {
     /// Summary entries applied, key sets combined and fields looked at by the check of stores by
     /// key, and function values tried against the type of a call through a function value.
     pub keyed: u64,
+    /// Parts of parameters' types compared with their arguments' for a promise that never settles
+    /// (`FnCx::never_promise_slot`).
+    pub slot_pairs: u64,
     /// Types looked into for what their values hold (`object_copies::holds_by`).
     pub held_types: u64,
     /// Types looked into, or carried to a caller of a generic body, for the functions held as `any`
@@ -299,6 +309,7 @@ pub fn check_work() -> CheckWork {
         element_flow_steps: ELEMENT_FLOW_STEPS.load(Ordering::Relaxed),
         type_spelling: TYPE_SPELLING.load(Ordering::Relaxed),
         view_copy_steps: VIEW_COPY_STEPS.load(Ordering::Relaxed),
+        slot_pairs: SLOT_PAIRS.load(Ordering::Relaxed),
         alike_types: ALIKE_TYPES.load(Ordering::Relaxed),
     }
 }
