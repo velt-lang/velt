@@ -1,0 +1,11 @@
+import type { Load } from "./main";
+
+class First implements Load {
+  async load(n: number): Promise<number> {
+    return n + 1;
+  }
+}
+
+export function make(): Load {
+  return new First();
+}

@@ -14,8 +14,9 @@ dispose destructured
 destructured caught RangeError dispose destructured
 dispose async break
 async break caught RangeError dispose async break
-dispose async call
-async call caught RangeError dispose async call
+dispose caught inside
+in dispose caught inside
+caught inside on
 dispose end
 end caught RangeError dispose end
 end

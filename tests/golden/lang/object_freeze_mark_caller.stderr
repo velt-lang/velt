@@ -1,2 +1,0 @@
-Uncaught TypeError: Cannot assign to read only property 'port' of object '#<Object>' at
-object_freeze_mark_caller.velt:24:3

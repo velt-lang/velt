@@ -119,10 +119,13 @@ impl Cx<'_> {
     /// creates a proxy, the object types an `any` is converted to may hold one). Conversions
     /// in the standard library are not counted.
     pub(super) fn note_proxy_target(&mut self, t: TyId) {
+        use velt_common::std_hooks::{hook_index, HOOKS};
+        // (But that of a thrown `any`, which is the program's.)
         let std = self.cur_def.is_some_and(|d| match self.hir.def(d) {
-            hir::Def::Fn(f) => f
-                .name
-                .starts_with(velt_common::std_modules::CANONICAL_PREFIX),
+            hir::Def::Fn(f) => {
+                (f.name).starts_with(velt_common::std_modules::CANONICAL_PREFIX)
+                    && f.name != HOOKS[hook_index::thrown_error].qualified()
+            }
             _ => false,
         });
         if !std {
