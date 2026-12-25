@@ -379,6 +379,7 @@ impl Walk<'_, '_> {
             made_dyn: None,
             field: None,
             given: None,
+            error: false,
         })
     }
 
