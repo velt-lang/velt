@@ -692,7 +692,7 @@ fn live_types_of(cx: &mut Ctx, mut todo: Vec<TyId>, mut adts: Vec<DefId>) {
             continue;
         }
         if let Some(a) = cx.adt(d) {
-            todo.extend(crate::names_cause::field_types(cx, d));
+            todo.extend(a.fields.iter().map(|f| f.ty));
             todo.extend(a.base);
             counted::note_class(cx, d);
             // The `Proxy` class: a typed proxy's view of an object (velt_vir `any_view.rs`).
@@ -702,7 +702,7 @@ fn live_types_of(cx: &mut Ctx, mut todo: Vec<TyId>, mut adts: Vec<DefId>) {
         }
         adts.extend(cx.lazy.subclasses.get(&d).into_iter().flatten().copied());
         for m in class_methods::with_class(cx, d) {
-            if loaded_for(cx, m, Some(d)) {
+            if loaded_for(cx, m, Some(d)) && !crate::std_known::unseen(cx, m) {
                 mark(cx, m);
             }
         }

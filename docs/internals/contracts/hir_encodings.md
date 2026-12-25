@@ -256,7 +256,10 @@ assignment) are listed in the module comment of `crates/velt_sema/src/hir/mod.rs
 - Type predicates on a type parameter (issue #1251): `if (g(x)) A else B`, where `g` is a type
   predicate `v is P` whose `P` has only primitive members and `x` has the type of a type
   parameter `T`, has the condition `Logical { And, g(x), Call { Intrinsic(MayHoldPrimitive),
-  [x] } }`. `MayHoldPrimitive` is a constant per instantiation: `false` when `T` is a struct,
+  [x] } }`. So has a condition that holds only for a primitive as it is written: `x === null`,
+  `typeof x === "string"`, `typeof x !== "object" && typeof x !== "function"`, and those joined
+  with `!`, `&&` and `||`, but only where `A` calls its own function with a type made of `T`
+  (sema `primitive_tests.rs`). `MayHoldPrimitive` is a constant per instantiation: `false` when `T` is a struct,
   class, object type, array, tuple, map or function type. Where it is `false`, the `if` evaluates
   `g(x)`, stops with a `TypeError` if that returned `true` (the predicate was wrong), and runs
   only `B`; `A` is not lowered for that instantiation (a generic function that calls itself as
