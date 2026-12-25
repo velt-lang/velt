@@ -1,0 +1,125 @@
+// check: no leaks
+// A cast to a type that has a member the object lacks, and the member written through it (#5159):
+// the object gets it, as in Node, also a required one, one whose key is a symbol, and in a generic
+// function. An object that has the member already keeps its place.
+// Node twin: cast_adds_required_field.mjs.
+interface Point {
+  x: number;
+}
+
+interface Named extends Point {
+  name: string;
+  tags: string[];
+}
+
+function named(p: Point, name: string): Point {
+  const n = p as Named;
+  n.name = name;
+  n.tags = [name + "!"];
+  n.tags.push("t");
+  return p;
+}
+
+const p: Point = { x: 1 };
+named(p, "first");
+console.log(p, "name" in p, Object.keys(p).join(), JSON.stringify({ ...p }));
+console.log((p as Named).name, (p as Named).tags.length, (p as unknown as Named).tags[1]);
+const plain: Point = { x: 2 };
+console.log(JSON.stringify(plain), "name" in plain);
+
+// Of a generic type, read back in another function.
+interface Cell<T> {
+  value: T;
+}
+
+interface Tracked<T> extends Cell<T> {
+  before: T;
+}
+
+function put<T>(c: Cell<T>, v: T): void {
+  (c as Tracked<T>).before = c.value;
+  c.value = v;
+}
+
+function before<T>(c: Cell<T>): T {
+  return (c as Tracked<T>).before;
+}
+
+const n: Cell<number> = { value: 1 };
+const s: Cell<string> = { value: "a" };
+put(n, 5);
+put(s, "b");
+console.log(before(n), n.value, before(s), s.value);
+
+// An interface with methods, and a marker whose key is a symbol.
+interface Extension<T> {}
+
+interface Definition<T> extends Extension<T> {
+  mounted?(v: T): string;
+}
+
+const MARK = Symbol.for("golden.mark");
+
+interface Marked<T> extends Definition<T> {
+  [MARK]: true;
+}
+
+function define<T>(d: Definition<T>): Definition<T> {
+  (d as Marked<T>)[MARK] = true;
+  return d;
+}
+
+function isMarked(v: any): boolean {
+  return v != null && typeof v === "object" && (v as any)[MARK] === true;
+}
+
+const show = define<number>({
+  mounted(v) {
+    return "at " + v;
+  },
+});
+console.log(isMarked(show), isMarked({}), show.mounted!(3));
+
+interface Shape {
+  area(): number;
+}
+
+interface Labelled extends Shape {
+  label: string;
+}
+
+class Square implements Labelled {
+  label = "square";
+  constructor(private side: number) {}
+  area(): number {
+    return this.side * this.side;
+  }
+}
+
+class Dot implements Shape {
+  area(): number {
+    return 0;
+  }
+}
+
+function relabel(s: Shape, label: string): Shape {
+  (s as Labelled).label = label;
+  return s;
+}
+
+const square = new Square(3);
+relabel(square, "big");
+const made: Labelled = {
+  label: "made",
+  area() {
+    return 1;
+  },
+};
+relabel(made, "remade");
+const bare: Shape = {
+  area() {
+    return 2;
+  },
+};
+relabel(bare, "labelled");
+console.log(square.label, made.label, (bare as Labelled).label, bare.area(), new Dot().area());

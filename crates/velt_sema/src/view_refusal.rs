@@ -229,19 +229,11 @@ impl Ctx<'_> {
             let mut made = FxHashMap::default();
             for &t in &casts {
                 let from = from.get(&t).map_or(&[][..], Vec::as_slice);
-                let known: Vec<Option<TyId>> =
-                    from.iter().copied().filter(|f| f.is_some()).collect();
                 for &s in &sources {
-                    // A view that adds a field is one of an object such a cast is of; a required
-                    // one, of an object whose type the cast's value says.
-                    match self.lacks_field_of(s, t) {
-                        Some(true)
-                            if known.is_empty() || !self.cast_makes(s, &known, &mut made) =>
-                        {
-                            _ = unmade.insert((s, t));
-                        }
-                        Some(false) if !self.cast_makes(s, from, &mut made) => continue,
-                        _ => {}
+                    match self.adding_pair((s, t), from, &mut made) {
+                        Some(false) => continue,
+                        Some(true) => _ = unmade.insert((s, t)),
+                        None => {}
                     }
                     pairs.push((s, t));
                 }
@@ -331,14 +323,7 @@ impl Ctx<'_> {
         let names: Vec<&str> = fits.iter().map(|f| f.0.as_str()).collect();
         let held = self.view_fields(from).unwrap_or_default();
         // An object literal held as an `any` that takes new keys may have any of them.
-        let grown = self.grown_literal(from);
-        let required = |f: &&(String, TyId, Fit)| matches!(f.2, Fit::Missing { required: true });
-        if !grown
-            && (fits.iter().all(|f| matches!(f.2, Fit::Missing { .. }))
-                && !self.writes_one(to, &names, uses, false)
-                || !(fits.iter().filter(required))
-                    .all(|f| self.writes_one(to, &[&f.0], uses, false)))
-        {
+        if !self.grown_literal(from) && !self.adds_written(&fits, to, uses) {
             return false;
         }
         // `Object.assign` lists the type's fields, where Node lists the object's own keys; and

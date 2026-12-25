@@ -1,6 +1,8 @@
 //! The fields of a view (`crate::view_refusal`) that the object lacks: which of them a write
 //! may add to it, and the objects that get one (#5791, `Views::extended`).
 
+use rustc_hash::{FxHashMap, FxHashSet};
+
 use super::{Fit, Known, Uses};
 use crate::ctx::Ctx;
 use crate::hir::{TyId, TyKind};
@@ -22,15 +24,49 @@ impl Ctx<'_> {
 
     /// Is `at` an object type of a generic function (`Marked<T>`) that may be `t` where the function
     /// is instantiated?
-    fn may_become(&self, at: TyId, t: TyId) -> bool {
+    pub(crate) fn may_become(&self, at: TyId, t: TyId) -> bool {
         match (self.ty.kind(at), self.ty.kind(t)) {
             (TyKind::Adt(a, _), TyKind::Adt(b, _)) => a == b && self.has_type_params(at),
             _ => false,
         }
     }
 
+    /// The pair of an object of type `s` and the type `t` cast to, of values of the types `from`: a view
+    /// that adds a field is one of an object such a cast is of, and one that adds a required field, of
+    /// an object whose type the cast's value says. `Some(false)`: no pair; `Some(true)`: one that is
+    /// no view; `None`: one to look at.
+    pub(super) fn adding_pair(
+        &mut self,
+        (s, t): (TyId, TyId),
+        from: &[Option<TyId>],
+        made: &mut FxHashMap<TyId, FxHashSet<TyId>>,
+    ) -> Option<bool> {
+        let required = self.lacks_field_of(s, t)?;
+        let known: Vec<Option<TyId>> = (from.iter().copied())
+            .filter(|f| !required || f.is_some())
+            .collect();
+        let made = !(required && known.is_empty()) && self.cast_makes(s, &known, made);
+        (!made).then_some(required)
+    }
+
+    /// Does the program write each required field of `to` that the object lacks (`fits`), and one of
+    /// them all where it lacks them all?
+    pub(super) fn adds_written(
+        &mut self,
+        fits: &[(String, TyId, Fit)],
+        to: TyId,
+        uses: &Uses,
+    ) -> bool {
+        let required = |f: &&(String, TyId, Fit)| matches!(f.2, Fit::Missing { required: true });
+        let lacks_all = fits.iter().all(|f| matches!(f.2, Fit::Missing { .. }));
+        let all: Vec<&str> = fits.iter().map(|f| f.0.as_str()).collect();
+        let mut names = fits.iter().filter(required).map(|f| f.0.as_str());
+        (!lacks_all || self.writes_one(to, &all, uses, false))
+            && names.all(|n| self.writes_one(to, &[n], uses, false))
+    }
+
     /// Has object type `to` a field the object of type `from` lacks: `Some`, whether a required one?
-    pub(super) fn lacks_field_of(&mut self, from: TyId, to: TyId) -> Option<bool> {
+    fn lacks_field_of(&mut self, from: TyId, to: TyId) -> Option<bool> {
         let (have, want) = (self.view_fields(from)?, self.view_fields(to)?);
         let mut lacks = (want.iter()).filter(|w| !have.iter().any(|h| h.0 == w.0));
         let first = lacks.next()?;
