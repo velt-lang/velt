@@ -8,6 +8,7 @@
 //! is traced: the value comes from that field's node ([`Walk::trace`]).
 
 use crate::defs::DefInfo;
+use rustc_hash::FxHashSet;
 use velt_common::Span;
 
 use crate::hir::{
@@ -442,7 +443,11 @@ impl Walk<'_, '_> {
                 fields.extend((0..n).filter_map(|i| self.dyn_field(d, i)));
             }
         }
-        if !dynamic(x.ty) || (!dynamic(e.ty) && fields.is_empty()) {
+        let object = match to {
+            To::Node(m, _) if !self.std && !dynamic(e.ty) => Some(m),
+            _ => None,
+        };
+        if !dynamic(x.ty) || (!dynamic(e.ty) && fields.is_empty() && object.is_none()) {
             self.value(x, STORE);
             return self.unknown(e, to);
         }
@@ -451,6 +456,9 @@ impl Walk<'_, '_> {
         self.g.seeds.push((n, STORED, None));
         if dynamic(e.ty) {
             self.connect(n, to);
+        }
+        if let Some(m) = object {
+            self.g.conversions.entry(m).or_default().push(n);
         }
         // The object read from the dynamic value holds in its fields what that value does.
         for f in fields {
@@ -479,6 +487,20 @@ fn variable(cx: &crate::ctx::Ctx, e: &Expr) -> Option<LocalId> {
 }
 
 impl Graph {
+    /// The dynamic values that what node `n` holds, an object, may have been converted from.
+    pub(in crate::ownership::local_async) fn converted_from(&self, n: usize) -> Vec<usize> {
+        let mut seen = FxHashSet::default();
+        let mut work = vec![n];
+        let mut out = vec![];
+        while let Some(n) = work.pop() {
+            if seen.insert(n) {
+                out.extend(self.conversions.get(&n).into_iter().flatten().copied());
+                work.extend(self.srcs[n].iter().map(|&(m, _)| m));
+            }
+        }
+        out
+    }
+
     /// The values stored in a member of an `any` that may be the field `name`.
     pub(in crate::ownership::local_async) fn any_stores_in(&self, name: &str) -> Vec<usize> {
         let named = |s: &&AnyStore| s.key.as_ref().is_none_or(|k| k == name);
