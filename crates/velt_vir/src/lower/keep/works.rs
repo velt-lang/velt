@@ -193,16 +193,16 @@ impl Unsay for Box<Work> {
 
 impl Say for SrcLoc {
     fn say(&self) -> Said {
-        // Its file by name, whose number is this program's.
-        let file = Span::new(FileId(self.file), 0, 0);
+        // Its file by name, whose number is this program's; the location of no file has none.
+        let file = (self.file != u32::MAX).then(|| Span::new(FileId(self.file), 0, 0));
         (file, self.line, self.col).say()
     }
 }
 
 impl Unsay for SrcLoc {
     fn unsay(s: &Said) -> Option<SrcLoc> {
-        let (file, line, col) = <(Span, u32, u32)>::unsay(s)?;
-        let file = file.file.0;
+        let (file, line, col) = <(Option<Span>, u32, u32)>::unsay(s)?;
+        let file = file.map_or(u32::MAX, |f| f.file.0);
         Some(SrcLoc { file, line, col })
     }
 }

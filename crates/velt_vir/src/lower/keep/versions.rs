@@ -485,6 +485,7 @@ impl Keeper {
         names: &mut MarkNames,
     ) -> Result<MadeFunction, String> {
         let code = cx.funcs[f.0 as usize].as_ref().ok_or("not built")?;
+        let notes = FnNotes::of(code);
         let own_names = self.names.borrow();
         let mut frame = vec![];
         if let Some(said) = names.frames.said(cx, f) {
@@ -515,7 +516,7 @@ impl Keeper {
                 format!("no name in what `{what}` asks or answers: {why}")
             })?);
         }
-        for file in files_named(cx, f, code, (records, questions, facts)) {
+        for file in files_named(cx, f, (code, &notes), (records, questions, facts)) {
             let pair = *names.files.entry(file).or_insert_with(|| {
                 let at = Said::At(Span::new(file, 0, 0));
                 let mut question = vec![];
@@ -550,7 +551,7 @@ impl Keeper {
                 )
             })?);
         }
-        let (calls, externs, statics) = as_lowered(cx, code, &names.kinds);
+        let (calls, externs, statics) = as_lowered(cx, &notes, &names.kinds);
         names.used.extend(statics.iter().copied());
         for s in statics {
             let (kind, key) = &names.kinds[&s];
@@ -624,15 +625,15 @@ const CALLS: &str = "calls";
 /// Another: it names the static of this kind and key, which the finished code may not do any more.
 const NAMES: &str = "names";
 
-/// What `f`, as it is lowered, calls or takes the address of: the functions by symbol, and the
+/// What a function of these `notes`, as it is lowered, calls or takes the address of: the functions by symbol, and the
 /// externs. Also through its constants; `kinds` are the statics that are no function's own, the
 /// third.
 fn as_lowered<'c>(
     cx: &'c Cx,
-    f: &Function,
+    notes: &FnNotes,
     kinds: &FxHashMap<StaticId, (&'static str, Said)>,
 ) -> (Vec<&'c str>, Vec<ExternFn>, Vec<StaticId>) {
-    let mut work: Vec<Const> = FnNotes::of(f).constants().collect();
+    let mut work: Vec<Const> = notes.constants().collect();
     let mut seen = FxHashSet::default();
     let (mut calls, mut externs, mut statics) = (vec![], vec![], vec![]);
     while let Some(c) = work.pop() {

@@ -22,7 +22,7 @@ impl Cx<'_> {
 pub(super) fn files_named(
     cx: &Cx,
     f: FuncId,
-    code: &Function,
+    (code, notes): (&Function, &FnNotes),
     (records, questions, facts): (&Records, &[u32], &[u32]),
 ) -> Vec<FileId> {
     let Some(locs) = cx.locs.as_deref() else {
@@ -50,7 +50,6 @@ pub(super) fn files_named(
         place(&d.decl);
         d.end.iter().for_each(&mut place);
     }
-    let notes = FnNotes::of(code);
     for s in &notes.statics {
         cx.statics[s.0 as usize].place.iter().for_each(&mut place);
     }
