@@ -1,4 +1,4 @@
-// The record holds a copy of the fields, where Node keeps one object: a write to it is not seen.
+// A write through the record an object is cast to reaches the object (#6427).
 const made = new Proxy({}, {});
 const base: { href?: string; target?: string } = { href: "h" };
 const r = base as Record<string, string | undefined>;
