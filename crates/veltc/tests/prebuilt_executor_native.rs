@@ -1,0 +1,186 @@
+//! The executor in Velt as one prebuilt object of native debug builds (velt_common
+//! `std_hooks/prebuilt.rs` `EXECUTOR`, #5249): where the build cache holds it, an async program
+//! calls its entry points and loads none of the executor; the object calls module_blocks.velt's
+//! and the stdout writer's objects, which the program links too. Same output with the object or
+//! without. A release build compiles the executor in, and so does a program that loads a std
+//! module holding executor internals (`AbortSignal`'s): its state would be in two copies.
+//! WebAssembly's: tests/prebuilt_executor_wasm.rs.
+
+use std::path::Path;
+use std::process::Output;
+
+mod no_window;
+mod test_dir;
+
+/// Tasks, timers, microtasks and module state, and lines printed by tasks and by `main`.
+const TASKS: &str = r#"let done = 0;
+const byName = new Map<string, number>();
+
+function sleep(ms: number): Promise<void> {
+  return new Promise<void>((resolve) => {
+    setTimeout(() => resolve(), ms);
+  });
+}
+
+async function work(name: string, ms: number, after: Promise<number>): Promise<number> {
+  await sleep(ms);
+  await after;
+  done += 1;
+  byName.set(name, done);
+  console.log("done", name);
+  return ms * 2;
+}
+
+async function main() {
+  const start = performance.now();
+  const b = work("b", 10, Promise.resolve(0));
+  const c = work("c", 20, b);
+  const all = await Promise.all([work("a", 30, c), b, c]);
+  console.log(all, done, performance.now() - start >= 29);
+  queueMicrotask(() => console.log("microtask"));
+  await Promise.resolve();
+  const s = await Promise.allSettled([Promise.resolve(1), Promise.reject(new Error("x"))]);
+  console.log(s.map((r) => r.status).join(","), byName.get("a"));
+}
+"#;
+
+const TASKS_OUT: &str =
+    "done b\ndone c\ndone a\n[ 60, 20, 40 ] 3 true\nmicrotask\nfulfilled,rejected 3\n";
+
+/// The same with an `AbortSignal`, whose module imports the executor's internals.
+const SIGNAL: &str = r#"async function main() {
+  const c = new AbortController();
+  setTimeout(() => c.abort(), 5);
+  await new Promise<void>((resolve) => {
+    setTimeout(() => resolve(), 10);
+  });
+  console.log(c.signal.aborted);
+}
+"#;
+
+/// An error nothing catches, thrown by a task: reported by the executor, with exit code 1.
+const FAILS: &str = r#"async function fail(): Promise<void> {
+  await null;
+  console.log("before");
+  throw new Error("boom");
+}
+
+async function main() {
+  await fail();
+  console.log("not reached");
+}
+"#;
+
+/// Without a build cache's thread-local storage of its own (Windows' debug backend) the object is
+/// a miss there, and every program compiles the executor.
+const SHARES: bool = !cfg!(windows);
+
+const FILL: (&str, &str) = ("VELT_PREBUILT_HOOKS", "fill");
+const OFF: (&str, &str) = ("VELT_PREBUILT_HOOKS", "0");
+
+/// `velt build -v <args> a.velt` of `src` in `dir` with the build cache `dir/cache`, then the
+/// program run. The build's stderr, and what the program gave.
+fn velt(dir: &Path, src: &str, args: &[&str], env: &[(&str, &str)]) -> (String, Output) {
+    std::fs::write(dir.join("a.velt"), src).unwrap();
+    let exe = dir.join(if cfg!(windows) { "a.exe" } else { "a" });
+    let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
+    cmd.args(["build", "-v", "a.velt", "-o"])
+        .arg(&exe)
+        .args(args)
+        .current_dir(dir)
+        .env(
+            "VELT_STD",
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std"),
+        )
+        .env("VELT_BUILD_CACHE", dir.join("cache"))
+        .env("VELT_STD_OBJECT_STATS", "1")
+        .env("VELT_BUILD_STAMP", "off")
+        .env_remove("VELT_STD_OBJECT_FILL")
+        .env_remove("VELT_PREBUILT_HOOKS")
+        .envs(env.iter().copied());
+    let built = cmd.output().unwrap();
+    assert!(built.status.success(), "{}", text(&built.stderr));
+    let ran = no_window::command(&exe).current_dir(dir).output().unwrap();
+    (text(&built.stderr), ran)
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).replace("\r\n", "\n")
+}
+
+/// Fill the cache of `dir` with the objects an async program calls: the first build compiles the
+/// ones the executor's calls, whose own the second then compiles.
+fn fill(dir: &Path) -> String {
+    let first = velt(dir, TASKS, &[], &[FILL]).0;
+    first + &velt(dir, TASKS, &[], &[FILL]).0
+}
+
+/// Did the build find the executor's object: named by whichever of its modules it asked for first.
+fn linked(err: &str) -> bool {
+    err.lines().any(|l| {
+        (l.strip_prefix("velt: prebuilt hooks: std/lang/hooks/"))
+            .and_then(|m| m.strip_suffix(": object found"))
+            .is_some_and(|m| m.starts_with("sched") || m == "program_thread")
+    })
+}
+
+/// The std lines a `-v` build says it loaded.
+fn std_lines(err: &str) -> usize {
+    (err.lines())
+        .find_map(|l| l.strip_suffix(" std lines loaded"))
+        .and_then(|l| l.trim_start_matches("velt:").trim().parse().ok())
+        .unwrap_or_else(|| panic!("no std line count in\n{err}"))
+}
+
+/// With the object in the cache a debug build calls it and loads none of the executor; the
+/// program prints what it prints without. A release build never does.
+#[test]
+fn an_async_program_calls_the_executor_s_object_in_a_debug_build() {
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    let (off, ran) = velt(dir, TASKS, &[], &[OFF]);
+    assert_eq!(text(&ran.stdout), TASKS_OUT);
+    let filled = fill(dir);
+    let (served, ran) = velt(dir, TASKS, &[], &[]);
+    assert_eq!(text(&ran.stdout), TASKS_OUT, "{}", text(&ran.stderr));
+    assert_eq!(linked(&served), SHARES, "{served}\n--- the fill:\n{filled}");
+    if SHARES {
+        assert!(
+            std_lines(&served) + 15_000 < std_lines(&off),
+            "{} std lines with the object, {} without",
+            std_lines(&served),
+            std_lines(&off)
+        );
+    }
+    let (release, ran) = velt(dir, TASKS, &["--release"], &[]);
+    assert_eq!(text(&ran.stdout), TASKS_OUT);
+    assert!(!linked(&release), "{release}");
+}
+
+/// A program that loads the executor's internals with a module of its own keeps one copy of the
+/// executor: its own.
+#[test]
+fn a_program_with_executor_internals_links_no_executor_object() {
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    fill(dir);
+    let (err, ran) = velt(dir, SIGNAL, &[], &[]);
+    assert_eq!(text(&ran.stdout), "true\n");
+    assert!(!linked(&err), "{err}");
+}
+
+/// What ends the program goes through the object too: the report of an uncaught error, what was
+/// printed before it, and the exit code are those of a program without the object.
+#[test]
+fn an_uncaught_error_is_reported_as_without_the_object() {
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    fill(dir);
+    let (_, off) = velt(dir, FAILS, &[], &[OFF]);
+    let (err, on) = velt(dir, FAILS, &[], &[]);
+    assert_eq!(linked(&err), SHARES, "{err}");
+    assert_eq!(text(&on.stdout), "before\n");
+    assert_eq!(text(&on.stderr), text(&off.stderr));
+    assert!(text(&on.stderr).contains("boom"), "{}", text(&on.stderr));
+    assert_eq!((on.status.code(), off.status.code()), (Some(1), Some(1)));
+}

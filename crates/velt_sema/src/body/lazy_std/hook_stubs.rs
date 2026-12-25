@@ -33,8 +33,8 @@
 //! and lowering's builder calls the declared function (`velt_vir` `hook_calls.rs`). A program
 //! that loads any of the module's private modules (`prebuilt::private`, the module itself
 //! among them) calls none: the object keeps their state, which would then be in two copies. One
-//! object may serve several modules (`prebuilt::object_of`: the executor's on WebAssembly, whose
-//! private modules other std modules import); a program that loads one of its private modules
+//! object may serve several modules (`prebuilt::object_of`: the executor's, whose private modules
+//! other std modules import); a program that loads one of its private modules
 //! after its hooks were declared would be an ICE ([`late_conflicts`]): its importers load first.
 
 use rustc_hash::FxHashMap;
@@ -236,15 +236,22 @@ pub(super) fn declared_lowered(cx: &mut Ctx, h: &velt_common::std_hooks::Hook) -
     declared
 }
 
-/// On WebAssembly, where the build links the executor's prebuilt object (velt_common
-/// `std_hooks/prebuilt.rs` `EXECUTOR`): every hook lowering may call of it declared as its entry
-/// point ([`declared_lowered`]), and no executor module loaded; else false.
+/// Where the build links the executor's prebuilt object (velt_common `std_hooks/prebuilt.rs`
+/// `EXECUTOR`; natively a debug build) and those it calls (`prebuilt::calls_objects`): every hook
+/// lowering may call of it declared as its entry point ([`declared_lowered`]), and no executor
+/// module loaded; else false.
 pub(super) fn executor_declared(cx: &mut Ctx) -> bool {
-    if !cx.wasm32 {
-        return false;
-    }
     use velt_common::std_hooks::prebuilt::{of_object, EXECUTOR, HOST_MODULES};
-    let hooks: Vec<_> = (of_object(EXECUTOR, true, true).map(|(_, h)| h))
+    // The objects it calls are linked with it, and the program loads none of their modules.
+    let linked = cx.loads.and_then(|l| l.prebuilt);
+    for other in prebuilt::calls_objects(EXECUTOR, cx.wasm32) {
+        let there = (prebuilt::of_module(other).next())
+            .is_some_and(|(i, _)| linked.is_some_and(|linked| linked(i)));
+        if !there || own_loaded(cx, other) {
+            return false;
+        }
+    }
+    let hooks: Vec<_> = (of_object(EXECUTOR, cx.wasm32, true).map(|(_, h)| h))
         .filter(|h| h.lowered)
         .collect();
     // A JS host's turns (`HOST_MODULES`): declared where the build links them, needed nowhere
