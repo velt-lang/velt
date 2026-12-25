@@ -2,6 +2,8 @@
 //! modules name it, the string constants that may be keys, the keys an asserted type lists,
 //! and the names declarations bind.
 
+use std::sync::Arc;
+
 use rustc_hash::FxHashMap;
 use velt_syntax::ast::{self, ExprKind as E, ItemKind as I, StmtKind as S};
 use velt_syntax::visit::{self, Visit};
@@ -146,20 +148,29 @@ pub(super) fn binds_anywhere(module: &ast::Module, name: &str) -> bool {
     b.found
 }
 
+/// The index of each of `modules` by its path, the first of a path given twice.
+pub(super) fn by_path(modules: &[SourceModule]) -> FxHashMap<&str, usize> {
+    let mut out = FxHashMap::default();
+    for (i, m) in modules.iter().enumerate() {
+        out.entry(m.path.as_str()).or_insert(i);
+    }
+    out
+}
+
 /// The string constants module `i` sees: its own, and those it imports by name.
 pub(super) fn visible_consts(
     m: &SourceModule,
-    modules: &[SourceModule],
-    consts: &[FxHashMap<String, String>],
+    by_path: &FxHashMap<&str, usize>,
+    consts: &[Arc<FxHashMap<String, String>>],
     i: usize,
 ) -> FxHashMap<String, String> {
-    let mut out = consts[i].clone();
+    let mut out = (*consts[i]).clone();
     for item in &m.ast.items {
         let I::Import(imp) = &item.kind else { continue };
         let Some((_, path)) = m.imports.iter().find(|(spec, _)| *spec == imp.from) else {
             continue;
         };
-        let Some(from) = modules.iter().position(|o| o.path == *path) else {
+        let Some(&from) = by_path.get(path.as_str()) else {
             continue;
         };
         for n in &imp.names {

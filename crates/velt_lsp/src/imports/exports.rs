@@ -115,7 +115,7 @@ pub fn of_parsed(sm: SourceMap, file: FileId, ast: ast::Module) -> ModuleExports
         extra: false,
         file,
         ast: ast.into(),
-        imports: vec![],
+        imports: Default::default(),
         jsx_runtime: None,
         lazy_bodies: Default::default(),
     };

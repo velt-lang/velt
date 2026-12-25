@@ -292,7 +292,7 @@ fn empty_std_module(path: &str) -> crate::SourceModule {
         extra: false,
         file,
         ast: ast.into(),
-        imports: vec![],
+        imports: Default::default(),
         jsx_runtime: None,
         lazy_bodies: Default::default(),
     }

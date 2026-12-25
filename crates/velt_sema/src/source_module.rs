@@ -49,7 +49,7 @@ pub struct SourceModule {
     pub ast: Arc<ast::Module>,
     /// For each `import ... from "<spec>"` in this module: spec string → canonical path of the
     /// module it resolved to (the driver already loaded it into `modules`).
-    pub imports: Vec<(String, String)>,
+    pub imports: Imports,
     /// Canonical path of the JSX runtime (`<jsxImportSource>/jsx-runtime`, see
     /// docs/internals/contracts/jsx.md) the driver loaded because this module contains JSX;
     /// `None` when it has none. Sema binds it as the namespace `JSX` and lowers JSX to calls of
@@ -58,6 +58,44 @@ pub struct SourceModule {
     /// The function bodies of a std module kept encoded until the check reaches them
     /// ([`crate::lazy_bodies`]); their functions have empty bodies in `ast`.
     pub lazy_bodies: crate::lazy_bodies::LazyBodies,
+}
+
+/// A module's imports ([`SourceModule::imports`]), shared like its tree: each source rewrite makes
+/// a list of all modules.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Imports(Arc<Vec<(String, String)>>);
+
+impl From<Vec<(String, String)>> for Imports {
+    fn from(imports: Vec<(String, String)>) -> Imports {
+        Imports(Arc::new(imports))
+    }
+}
+
+impl FromIterator<(String, String)> for Imports {
+    fn from_iter<I: IntoIterator<Item = (String, String)>>(imports: I) -> Imports {
+        Imports(Arc::new(imports.into_iter().collect()))
+    }
+}
+
+impl std::ops::Deref for Imports {
+    type Target = Vec<(String, String)>;
+    fn deref(&self) -> &Vec<(String, String)> {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Imports {
+    fn deref_mut(&mut self) -> &mut Vec<(String, String)> {
+        Arc::make_mut(&mut self.0)
+    }
+}
+
+impl<'a> IntoIterator for &'a Imports {
+    type Item = &'a (String, String);
+    type IntoIter = std::slice::Iter<'a, (String, String)>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
 }
 
 impl SourceModule {

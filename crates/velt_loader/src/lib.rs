@@ -405,7 +405,7 @@ impl Loader<'_, '_> {
             extra: is_std && self.std_extras,
             file,
             ast: ast.into(),
-            imports: vec![],
+            imports: Default::default(),
             jsx_runtime: None,
             lazy_bodies,
         });
