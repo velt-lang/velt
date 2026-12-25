@@ -149,13 +149,15 @@ impl FnLower<'_, '_> {
         // The edge has left the scopes from `i` on (their drops are emitted): an error thrown in
         // the block goes past them, to a `catch` outside the `try` (`left_by_edge`).
         self.finally_left.push((i, self.scopes.len()));
-        let error = carried.is_some_and(|c| c.error);
+        let thrown_in = std::mem::replace(&mut self.thrown_in, false);
+        let error = thrown_in || carried.is_some_and(|c| c.error);
         let outer = std::mem::replace(&mut self.leaving_by_error, error);
         match carried.filter(|_| !self.dead()) {
             Some(c) => self.finally_carrying(&b, c),
             None => self.finally_body(&b),
         }
         self.leaving_by_error = outer;
+        self.thrown_in = thrown_in;
         self.finally_left.pop();
         self.scopes[i].kind = ScopeKind::Finally(Some(b));
     }
