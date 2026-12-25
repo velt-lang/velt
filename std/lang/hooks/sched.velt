@@ -179,7 +179,15 @@ export function schedCurrentWorker(): u64 {
 export function schedBox(poll: usize, drop: usize, state: usize, size: u64, align: u64): usize {
   exec();
   const stays = (align >> 32) as usize;
-  return node.boxed(poll, drop, state, size, stays, fnAddress(node.nodePoll), fnAddress(node.nodeDrop));
+  return node.boxed(
+    poll,
+    drop,
+    state,
+    size,
+    stays,
+    fnAddress(node.nodePoll),
+    fnAddress(node.nodeDrop),
+  );
 }
 
 /**
