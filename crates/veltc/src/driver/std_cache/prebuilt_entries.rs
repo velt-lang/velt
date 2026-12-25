@@ -320,6 +320,11 @@ fn forward(program: &mut vir::Program, to: usize) -> usize {
 /// What the symbol of a word of state starts with, before its id (`vir::StaticData::mutable`).
 const WORD: &str = "velt_word_";
 
+/// The symbol of the word of state `id` where objects of one link share it.
+pub(in crate::driver::std_cache) fn word_symbol(id: u64) -> String {
+    format!("{WORD}{id:016x}")
+}
+
 /// Is `s` a word of state the program defines ([`import_words`])?
 pub(in crate::driver::std_cache) fn is_word(s: &vir::StaticData) -> bool {
     s.linkage == Linkage::Import && s.symbol.as_deref().is_some_and(|s| s.starts_with(WORD))
@@ -337,7 +342,7 @@ pub(in crate::driver::std_cache) fn import_words(
             continue;
         };
         if s.linkage == Linkage::Internal {
-            s.symbol = Some(format!("{WORD}{id:016x}"));
+            s.symbol = Some(word_symbol(id));
             s.linkage = Linkage::Import;
         }
     }
