@@ -515,6 +515,9 @@ struct FnLower<'c, 'h> {
     /// The closure literal a `with`, `write` or `read` is about to call, and the read mode its
     /// code runs in.
     lock_callback: Option<(DefId, LkMode)>,
+    /// The function value of the adapter being made for a borrowed argument, which the adapter's
+    /// environment refers to and doesn't own (closure/lent_adapter.rs).
+    lent_capture: Option<crate::vir::Operand>,
     /// The owned arguments being lowered go into the caller's containers in a `read` callback
     /// (call.rs `call_def`, caller_stores.rs `keep_for_caller`).
     args_to_caller: bool,
