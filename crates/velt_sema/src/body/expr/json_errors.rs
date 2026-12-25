@@ -10,6 +10,7 @@
 //! literal throws, which `JSON.stringify` reads (one of a class is no own member, so it isn't
 //! read).
 
+use crate::units::asked::Question;
 use velt_common::Span;
 use velt_syntax::{ast, visit};
 
@@ -224,10 +225,13 @@ impl FnCx<'_, '_> {
     /// `JSON.stringify` asks, so only the definitions made since the last one are looked at.
     fn throwing_to_json(&mut self) -> Vec<DefId> {
         let reads = self.program_facts() & GETTER_THROWS != 0;
+        self.cx.ask(Question::ToJson);
         let (seen, mut found) = std::mem::take(&mut self.cx.throwing_to_json);
         let end = self.cx.info.len();
         let new: Vec<usize> = match seen {
-            0 => (self.cx.own_types().iter()).map(|d| d.0 as usize).collect(),
+            0 => (self.cx.types_asked(Question::ToJson).iter())
+                .map(|d| d.0 as usize)
+                .collect(),
             _ => (seen..end).collect(),
         };
         for i in new {

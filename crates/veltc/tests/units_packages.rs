@@ -208,3 +208,63 @@ fn a_program_that_names_a_package_s_file_by_its_path_is_checked_with_std_s_unit_
     let first = same(dir);
     assert_eq!(first.out, "a2 8\n", "{}", first.said);
 }
+
+/// A package's functions write, add and serialize objects of its class, of which the program has
+/// subclasses that change how: what their bodies found of the package alone is asked again.
+const BASE: &str = r#"export class D {
+  constructor(public n: number) {}
+}
+export function concat(d: D): string {
+  return "" + d;
+}
+export function shown(d: D): string {
+  return `${d}`;
+}
+export function all<T>(ds: T[]): string {
+  return `${ds}`;
+}
+export function json(ds: D[]): string {
+  try {
+    return JSON.stringify(ds);
+  } catch (e) {
+    return "caught " + String(e);
+  }
+}
+"#;
+
+/// Programs over [`BASE`], and what they print, as Node does.
+const SUBCLASSES: [(&str, &str); 3] = [
+    (
+        "class E extends D {\n  valueOf(): number {\n    return this.n;\n  }\n}\n\
+         console.log(concat(new E(4)), concat(new D(1)));\n",
+        "4 [object Object]\n",
+    ),
+    (
+        "class E extends D {\n  [Symbol.toPrimitive](hint: string): string {\n    return hint + this.n;\n  }\n}\n\
+         console.log(concat(new E(4)), shown(new E(5)), all<D>([new E(6)]));\n",
+        "default4 string5 string6\n",
+    ),
+    (
+        "class E extends D {\n  toJSON(): number {\n    if (this.n > 1) {\n      throw new RangeError(\"n\");\n    }\n    return 7;\n  }\n}\n\
+         console.log(json([new E(1)]), json([new E(2)]));\n",
+        "[7] caught RangeError: n\n",
+    ),
+];
+
+#[test]
+fn a_package_s_bodies_know_the_methods_the_program_s_subclasses_declare() {
+    let mut wrong = String::new();
+    for (app, prints) in SUBCLASSES {
+        let dir = test_dir::TestDir::new();
+        let app = format!("import {{ all, concat, D, json, shown }} from \"lib\";\n{app}");
+        write(dir.path(), "a", "n", &app);
+        std::fs::write(dir.path().join("lib/src/lib.velt"), BASE).unwrap();
+        for by_units in [false, true] {
+            let ran = run(dir.path(), by_units);
+            if ran.out != prints || ran.said.contains("whole-program") {
+                wrong += &format!("by units {by_units}: {app}\n{}\n{}\n", ran.out, ran.said);
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong}");
+}

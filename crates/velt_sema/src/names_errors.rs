@@ -6,6 +6,7 @@
 //! A program that reads or writes a member by a key known only at run time, of an `any` or of a
 //! record (which may view an error), may get at the array: then the field may hold anything.
 
+use crate::units::asked::Question;
 use velt_syntax::ast::{self, Expr, ExprKind as E, Lit, ObjectProp as P, TypeExpr};
 use velt_syntax::ast::{TypeExprKind as T, VarDecl};
 use velt_syntax::visit::{walk_module, Visit};
@@ -81,7 +82,7 @@ fn find_reasons(cx: &Ctx) -> Option<Vec<TyId>> {
         }
     };
     // None of std's unit: reading a definition of it decodes it.
-    for i in cx.defs_past_std_unit().map(|d| d.0 as usize) {
+    for i in cx.defs_past_std_unit(Question::Pass).map(|d| d.0 as usize) {
         if std_def(cx, DefId(i as u32)) {
             continue;
         }
@@ -99,7 +100,7 @@ fn find_reasons(cx: &Ctx) -> Option<Vec<TyId>> {
         }
     }
     // Initializers as they were checked, which are no definition's body.
-    for i in cx.defs_past_std_unit().map(|d| d.0 as usize) {
+    for i in cx.defs_past_std_unit(Question::Pass).map(|d| d.0 as usize) {
         if std_def(cx, DefId(i as u32)) {
             continue;
         }
