@@ -12,20 +12,27 @@ use crate::defs::{BodyState, DefInfo, FnSource};
 use crate::hir::{Def, DefId, Program};
 use crate::kept_reload::Code;
 
-/// The kept check's context (`cx`, and `done` with its `program` as it was finished) with the edited
-/// functions checked again alone: the program after the edit and its diagnostics, or why the edit
-/// concerns more. `swap` gives the context the edited modules.
+/// What a reload checks its functions alone in: the kept check's context `cx` as a finished unit,
+/// with what its program got as it was finished (`done`).
+pub(crate) fn copy(cx: &Ctx<'static>, done: &Ctx<'static>) -> Ctx<'static> {
+    let mut unit = crate::timings::pass("unit: copy", || cx.clone());
+    crate::timings::pass("unit: finish", || finish(&mut unit, done));
+    unit
+}
+
+/// `unit` ([`copy`]; `done` finished the kept check's `program`) with the edited functions checked
+/// again alone: the program after the edit and its diagnostics, or why the edit concerns more.
+/// `swap` gives the context the edited modules.
 pub(crate) fn reload(
-    (cx, done, program): (&Ctx<'static>, &Ctx<'static>, &Program),
+    unit: &mut Ctx<'static>,
+    (done, program): (&Ctx<'static>, &Program),
     before: &Ctx<'static>,
     edited: &[(DefId, Code<'static>)],
     swap: impl FnOnce(&mut Ctx<'static>),
 ) -> Result<(Program, velt_common::Diagnostics), String> {
-    let mut unit = crate::timings::pass("unit: copy", || cx.clone());
-    crate::timings::pass("unit: finish", || finish(&mut unit, done));
-    swap(&mut unit);
-    let was = check(&mut unit, before, edited)?;
-    let out = crate::timings::pass("unit: replace", || replace(&mut unit, done, program, &was))?;
+    swap(unit);
+    let was = check(unit, before, edited)?;
+    let out = crate::timings::pass("unit: replace", || replace(unit, done, program, &was))?;
     Ok((out, std::mem::take(&mut unit.diags)))
 }
 

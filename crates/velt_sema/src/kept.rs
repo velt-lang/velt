@@ -356,6 +356,10 @@ impl KeptCheck {
     pub fn prepare(&self) {
         if let Some(before) = &self.owned.before {
             self.copies.prepare(before);
+            if let Some((done, _)) = &self.owned.finished {
+                let copy = || crate::kept_unit::copy(self.cx(), done);
+                self.copies.prepare_unit(copy);
+            }
         }
     }
 
@@ -733,7 +737,10 @@ impl KeptCheck {
                         crate::body::arrays_written_again(unit, *m, &of(&were), &of(&are));
                     }
                 };
-                match crate::kept_unit::reload((final_cx, done, program), kept, &decls, swap) {
+                let mut unit = copies.take_unit(|| crate::kept_unit::copy(final_cx, done));
+                let made = crate::kept_unit::reload(&mut unit, (done, program), kept, &decls, swap);
+                copies.drop_later(unit);
+                match made {
                     Ok((p, diags)) => {
                         crate::timings::finish();
                         copies.drop_later(cx);
