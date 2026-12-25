@@ -23,7 +23,7 @@ use super::callee_stores::Stores;
 use super::ctor_writes::LateWrites;
 use super::frame_envs::children;
 use super::known_calls::{Held, KnownCalls};
-use super::quiet::pure_intrinsic;
+use super::quiet::runs_nothing;
 use super::Cx;
 
 /// The fields some code writes outside constructors.
@@ -211,30 +211,6 @@ impl<'h> Cx<'h> {
             }
             _ => true,
         }
-    }
-
-    /// Can a write by a name only the program's run knows (through `any`, a record view or a proxy)
-    /// reach a field of a value of type `base`? Of a class, only where an `any` holds an object of
-    /// its hierarchy, or a proxy may stand for one.
-    fn written_by_name(&self, base: TyId) -> bool {
-        let writes = self.boxing.any_writes.get() || self.boxing.any_try_writes.get();
-        match self.class_root_of(base) {
-            Some(root) => self.runs_traps(base) || writes && self.boxing.any_held.contains(&root),
-            None => writes || self.has_proxies(),
-        }
-    }
-
-    /// The root class of the hierarchy of the class type `t`.
-    pub(super) fn class_root_of(&self, t: TyId) -> Option<DefId> {
-        match self.raw_kind(self.ph_rep(t)) {
-            TyKind::Adt(d, _) if self.is_class(t) => Some(self.class_root(*d)),
-            _ => None,
-        }
-    }
-
-    /// May reading or writing a value of type `t` run code: a proxy's trap, or a view's?
-    fn runs_traps(&self, t: TyId) -> bool {
-        self.proxiable(t) || self.record_view(t) || self.array_view(t) || self.tuple_view(t)
     }
 
     /// Can a call of direct callee `def` write field `index` of a value of type `base`? `None`
@@ -663,21 +639,6 @@ impl<'h> Cx<'h> {
         children(e, &mut |x| self.scan_expr(x, s));
     }
 
-    /// Asked of a callee: whatever is done with a value a proxy may stand for may run any code.
-    fn scan_traps(&mut self, t: TyId, s: &mut Scan) {
-        let b = &self.boxing;
-        let views =
-            !(b.array_views.is_empty() && b.tuple_views.is_empty() && b.record_views.is_empty());
-        if s.drops && !s.opaque && (views || self.has_proxies()) {
-            let t = self.subst(t, &s.targs);
-            let t = match self.raw_kind(t) {
-                TyKind::Option(x, _) => *x,
-                _ => t,
-            };
-            s.opaque = matches!(self.raw_kind(t), TyKind::Param(_)) || self.runs_traps(t);
-        }
-    }
-
     /// `new C(…)`: the constructor and the first values of the fields of `C` and its base classes.
     /// A generic class's are given up on, and so is a `new` before which the cycle collector may run
     /// code of the program (a `dispose` of any garbage).
@@ -809,36 +770,4 @@ fn note_taken(e: &hir::Expr, s: &mut Scan) {
 pub(super) fn ctor_this(f: &hir::FnDef) -> Option<hir::LocalId> {
     let ctor = f.self_ty.is_some() && f.name.ends_with(".constructor");
     ctor.then(|| f.params.first().map(|p| p.local)).flatten()
-}
-
-/// Does intrinsic `i` run no code but its own, whatever it is given?
-fn runs_nothing(i: hir::Intrinsic) -> bool {
-    use hir::Intrinsic as I;
-    pure_intrinsic(i)
-        || matches!(
-            i,
-            I::Share
-                | I::HoldsNull
-                | I::IsExactClass
-                | I::NullAs
-                | I::Panic
-                | I::StrConcat
-                | I::ArrayWithCapacity
-                | I::ArrayZeroed
-                | I::ArrayPush
-                | I::ArrayPop
-                | I::ArraySwap
-                | I::ArrayRemove
-                | I::ArrayTake
-                | I::ArrayTruncate
-                | I::ArrayClearPair
-                | I::ArraySetLen
-                | I::ArrayReserve
-                | I::ArrayDataPtr
-                | I::MayAlias
-                | I::AddressArray
-                | I::StrbufPushAsciiWord
-                | I::StrStoreWords
-                | I::StrbufPushAsciiWords
-        )
 }

@@ -207,6 +207,7 @@ mod glue;
 mod half;
 mod hand_result;
 mod held_order;
+mod hidden_writes;
 pub(crate) mod hook_calls;
 mod hooks;
 mod host;
