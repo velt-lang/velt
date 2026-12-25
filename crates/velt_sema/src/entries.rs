@@ -241,3 +241,45 @@ pub fn symbolic(p: &hir::Program) -> Vec<String> {
     }
     out
 }
+
+/// The functions of `p` whose checked code keeps an object of a class, or a value with one in it,
+/// at an address (`slotPut`, `slotTake` and theirs), by name: the program lays its classes out by
+/// what it does with them, so an object made by its copy of the function can't be read by another.
+pub fn laid_out(p: &hir::Program) -> Vec<String> {
+    use crate::hir::{Callee, ExprKind as E, Intrinsic as I};
+    let mut out = vec![];
+    for d in &p.defs {
+        let Def::Fn(f) = d else { continue };
+        let mut keeps = false;
+        crate::visit_ref::exprs(&f.body.block, &mut |e| {
+            let E::Call {
+                callee: Callee::Intrinsic(i),
+                args,
+            } = &e.kind
+            else {
+                return;
+            };
+            let value = match i {
+                I::SlotTake => Some(e.ty),
+                I::SlotPut | I::SlotStore => args.get(1).map(|a| a.ty),
+                _ => None,
+            };
+            keeps |= value.is_some_and(|t| holds_object(p, t));
+        });
+        if keeps {
+            out.push(f.name.clone());
+        }
+    }
+    out
+}
+
+/// Is a value of type `t` an object of a class, or one with such an object in its elements?
+fn holds_object(p: &hir::Program, t: TyId) -> bool {
+    match p.types.kind(t) {
+        TyKind::Adt(..) => true,
+        TyKind::Array(e) | TyKind::Shared(e) => holds_object(p, *e),
+        TyKind::Option(e, _) => holds_object(p, *e),
+        TyKind::Tuple(ts) => ts.iter().any(|&t| holds_object(p, t)),
+        _ => false,
+    }
+}

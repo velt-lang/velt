@@ -238,10 +238,14 @@ fn own_loaded(cx: &Ctx, object: &str) -> bool {
 }
 
 /// Has the program loaded a private module of object `object`, or of one that it calls, which the
-/// link would add with it?
+/// link would add with it? Or is it a test of std that makes the executor pause at chosen points
+/// (`prebuilt::TESTS_ONLY`), which the object's code doesn't?
 fn conflicts(cx: &Ctx, object: &str) -> bool {
     let called = prebuilt::calls_objects(object, cx.wasm32);
-    own_loaded(cx, object) || called.iter().any(|other| own_loaded(cx, other))
+    own_loaded(cx, object)
+        || called.iter().any(|other| own_loaded(cx, other))
+        || object == prebuilt::EXECUTOR
+            && (prebuilt::TESTS_ONLY.iter()).any(|&f| cx.lazy.live.std_noted.contains(f))
 }
 
 /// Is a private module of object `object` loaded?
