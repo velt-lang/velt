@@ -168,6 +168,11 @@ pub(super) struct Graph {
     pub opaque: Vec<bool>,
     /// The same, for a value std's own code gives on (to a callback of the program's).
     pub std_opaque: Vec<bool>,
+    /// The keys an object has beside its type's are spread into a record (`Intrinsic::SpreadExtra`).
+    pub spreads_extra: bool,
+    /// The nodes a value of unknown origin flows into that is no object literal without a spread
+    /// (`{ ...o }` has the other keys of `o`).
+    pub not_literal: FxHashSet<usize>,
     /// Per node: the elements of containers of dynamic values that flow in (`fields::Read`).
     pub reads: FxHashMap<usize, Vec<Read>>,
     /// Of these, the parameters of callbacks, which std's calls give the elements.
@@ -397,6 +402,9 @@ impl Walk<'_, '_> {
         match to {
             To::Node(m, site) => {
                 self.g.unknown[m] = true;
+                if !self.literal(e) {
+                    self.g.not_literal.insert(m);
+                }
                 self.trace_fn(e, m);
                 // An element of a container is what was put in it, of whatever type.
                 let read = self.trace(e, m);

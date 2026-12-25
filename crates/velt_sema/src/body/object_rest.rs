@@ -26,6 +26,21 @@ use super::pattern_defaults::{ident, mk, pat};
 use super::{FnCx, Want};
 use crate::hir::{self, StmtKind as S, TyKind};
 
+/// What is known of the spread of an object literal, or of an element, while it is checked.
+#[derive(Default)]
+pub(crate) struct SpreadRead {
+    /// The keys it leaves out, those an object pattern took before its `...rest`: a proxy's traps
+    /// don't run for them.
+    pub taken: Vec<String>,
+    /// Is the literal being checked such a `...rest`? It leaves fields out on purpose.
+    pub rest: bool,
+    /// The source just read, where its type has no field for the plan to name it by but its objects
+    /// may keep other keys (`FnCx::plan_sources`).
+    pub fieldless: Option<hir::Expr>,
+    /// The source just read, to read again, and what says that it is there where it may be missing.
+    pub base: Option<(hir::Expr, Option<hir::Expr>)>,
+}
+
 /// Does `p` contain an object pattern with `...rest`?
 pub(super) fn has_object_rest(p: &Pattern) -> bool {
     match &p.kind {
@@ -141,11 +156,11 @@ impl FnCx<'_, '_> {
         fields.retain(|f| !taken.contains(&f.name));
         let rest_ty = self.cx.anon_type_with(&fields, self.module);
         let copy = mk(E::Object(vec![ast::ObjectProp::Spread(tmp.clone())]), span);
-        self.rest_taken = taken.to_vec();
-        self.making_rest = true;
+        self.spread_read.taken = taken.to_vec();
+        self.spread_read.rest = true;
         let init = self.expr_coerce(&copy, rest_ty, Want::Move);
-        self.rest_taken.clear();
-        self.making_rest = false;
+        self.spread_read.taken.clear();
+        self.spread_read.rest = false;
         self.declare_rest(kind, rest, rest_ty, Some(init), out);
     }
 
