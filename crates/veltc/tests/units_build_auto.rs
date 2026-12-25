@@ -1,12 +1,14 @@
-//! A build with `VELT_UNITS=auto`: a program with `async` code outside std starts from std's
-//! checked unit where one is on disk, one without is built as without the unit, however much of
-//! std it uses (#5249). Whichever build runs, the program does the same, and nothing is said about
-//! units. With nothing set no build and no check takes the unit, also when one is on disk.
+//! A debug build, and every build with `VELT_UNITS=auto`: a program with `async` code outside std
+//! starts from std's checked unit where one is on disk, one without is built as without the unit,
+//! however much of std it uses (#5249). Whichever build runs, the program does the same, and
+//! nothing is said about units. A release build and a check take the unit only when asked to, and
+//! nothing does with `VELT_UNITS=off`.
 
 mod no_window;
+mod std_copy;
 mod test_dir;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 fn velt(args: &[&str], dir: &Path, disk: &Path) -> std::process::Command {
     let mut cmd = no_window::command(Path::new(env!("CARGO_BIN_EXE_velt")));
@@ -29,9 +31,9 @@ fn velt(args: &[&str], dir: &Path, disk: &Path) -> std::process::Command {
     cmd
 }
 
-/// Does `velt run` of `src` start from std's unit in `disk` with `VELT_UNITS=auto`? After
-/// comparing it with a run without the unit, which must print `prints`, and with one with nothing
-/// set, which takes none.
+/// Does `velt run` of `src` start from std's unit in `disk`, by default and with
+/// `VELT_UNITS=auto` alike? After comparing both with a run without the unit, which must print
+/// `prints`.
 fn served(src: &str, prints: &str, disk: &Path) -> bool {
     let dir = test_dir::TestDir::new();
     std::fs::write(dir.path().join("main.velt"), src).unwrap();
@@ -54,8 +56,9 @@ fn served(src: &str, prints: &str, disk: &Path) -> bool {
         assert!(!refused, "{src}: {said}");
         said.contains(LOADED)
     };
-    assert!(!served(&[]), "with nothing set: {src}");
-    served(&[("VELT_UNITS", "auto")])
+    let by_default = served(&[]);
+    assert_eq!(by_default, served(&[("VELT_UNITS", "auto")]), "{src}");
+    by_default
 }
 
 /// What a build or check that starts from std's unit says with `VELT_UNITS_SAY`.
@@ -123,10 +126,137 @@ fn a_build_starts_from_stds_unit_where_the_program_has_async_code_and_only_there
     };
     let release = ["build", "--release", "main.velt", "-o", "main"];
     let vir = ["build", "--emit=vir", "main.velt"];
-    let debug = ["build", "main.velt", "-o", "main"];
-    for args in [&release[..], &vir, &["check", "main.velt"], &debug] {
+    for args in [&release[..], &vir, &["check", "main.velt"]] {
         assert!(!loads(args, None), "{args:?}");
-        assert!(!loads(args, Some("off")), "{args:?}");
         assert!(loads(args, Some("auto")), "{args:?}");
     }
+    let debug = ["build", "main.velt", "-o", "main"];
+    assert!(loads(&debug, None));
+    assert!(!loads(&debug, Some("off")));
+
+    // A test's program is a debug build of its own; `velt dev` runs what it compiles in place.
+    let test = "import { expect, it } from \"velt/test\";\n\
+                it(\"adds\", async () => {\n  await sleep(1);\n  expect(1 + 1).toBe(2);\n});\n";
+    std::fs::write(tmp.path().join("main.test.velt"), test).unwrap();
+    assert!(loads(&["test", "main.test.velt"], None));
+    assert!(!loads(&["test", "main.test.velt"], Some("off")));
+    assert!(!dev_loads(tmp.path(), &disk));
+}
+
+/// Does `velt dev main.velt` in `dir` start from std's unit, by what it says until the program
+/// has exited?
+fn dev_loads(dir: &Path, disk: &Path) -> bool {
+    use std::io::BufRead;
+    /// Ends `velt dev`, which waits for an edit, also when the test fails.
+    struct Ended(std::process::Child);
+    impl Drop for Ended {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let mut cmd = velt(&["dev", "main.velt"], dir, disk);
+    cmd.env("VELT_UNITS_SAY", "1")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped());
+    let mut dev = Ended(cmd.spawn().unwrap());
+    let err = std::io::BufReader::new(dev.0.stderr.take().unwrap());
+    let mut said = String::new();
+    for line in err.lines() {
+        said += &line.unwrap();
+        said.push('\n');
+        if said.contains("program exited") {
+            return said.contains(LOADED);
+        }
+    }
+    panic!("velt dev ended before its program: {said}");
+}
+
+/// A unit is only for the std text, the compiler and the conditions it was made with: with another
+/// of one of them it stays unread, and the build is the whole program's, with the other std.
+#[test]
+fn a_unit_made_with_another_std_compiler_or_target_is_not_read() {
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    let disk = dir.join("units");
+    // `velt/probe` is what one std says and the other doesn't: same files, sizes and names.
+    let probe = |n: u32| format!("/** Which std this is. */\nexport const WHICH: i32 = {n};\n");
+    let std = std_copy::with_probe(dir, &probe(1));
+    let src = "import { WHICH } from \"velt/probe\";\nawait sleep(1);\nconsole.log(WHICH);\n";
+    std::fs::write(dir.join("main.velt"), src).unwrap();
+    let units = || -> Vec<PathBuf> {
+        let files = std::fs::read_dir(&disk).unwrap().map(|f| f.unwrap().path());
+        let mut units: Vec<_> = files
+            .filter(|f| f.extension().is_some_and(|e| e == "unit"))
+            .collect();
+        units.sort();
+        units
+    };
+    let run = |exe: &Path, args: &[&str]| {
+        let mut cmd = velt(args, dir, &disk);
+        let mut other = no_window::command(exe);
+        other.args(args).current_dir(dir);
+        for (k, v) in cmd.get_envs() {
+            match v {
+                Some(v) => other.env(k, v),
+                None => other.env_remove(k),
+            };
+        }
+        cmd = other;
+        cmd.env("VELT_STD", &std).env("VELT_UNITS_SAY", "1");
+        let out = cmd.output().unwrap();
+        let text = |b: Vec<u8>| String::from_utf8_lossy(&b).into_owned();
+        let said = text(out.stderr);
+        assert!(out.status.success(), "{args:?}: {said}");
+        (text(out.stdout), said.contains(LOADED))
+    };
+    let this = Path::new(env!("CARGO_BIN_EXE_velt"));
+    let started = ["run", "main.velt"];
+    run(this, &["cache", "warm"]);
+    let made = units();
+    assert_eq!(made.len(), 1);
+    assert_eq!(run(this, &started), ("1\n".into(), true));
+
+    // Another std, with a file of the same name and size.
+    std::fs::write(std.join("probe/index.velt"), probe(2)).unwrap();
+    assert_eq!(run(this, &started), ("2\n".into(), false));
+    std::fs::write(std.join("probe/index.velt"), probe(1)).unwrap();
+    assert_eq!(run(this, &started), ("1\n".into(), true));
+
+    // Another compiler: the same one, written at another time, as a build of another commit is.
+    let other = dir.join(this.file_name().unwrap());
+    std::fs::copy(this, &other).unwrap();
+    let time = std::time::SystemTime::now() - std::time::Duration::from_secs(86_400);
+    let file = std::fs::File::options().write(true).open(&other).unwrap();
+    file.set_modified(time).unwrap();
+    drop(file);
+    let check = |exe: &Path, more: &[&str]| {
+        let mut args = vec!["check", "main.velt"];
+        args.extend(more);
+        // Asked for: a check takes none by itself.
+        let mut cmd = no_window::command(exe);
+        cmd.args(&args).current_dir(dir);
+        cmd.env("VELT_STD", &std)
+            .env("VELT_UNITS_DISK", &disk)
+            .env("VELT_BUILD_CACHE", "off")
+            .env("VELT_UNITS", "auto")
+            .env("VELT_UNITS_SAY", "1")
+            .env_remove("VELT_UNITS_MAKE");
+        let out = cmd.output().unwrap();
+        let said = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(out.status.success(), "{args:?}: {said}");
+        said.contains(LOADED)
+    };
+    assert!(check(this, &[]));
+    assert!(!check(&other, &[]));
+
+    // Another target, whose std has other files for some modules.
+    let target = match cfg!(windows) {
+        true => "x86_64-unknown-linux-gnu",
+        false => "x86_64-pc-windows-msvc",
+    };
+    assert!(!check(this, &["--target", target]));
+    // None of them made one or changed the one there.
+    assert_eq!(units(), made);
 }
