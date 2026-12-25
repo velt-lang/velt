@@ -1,8 +1,10 @@
 //! The one scan of a module's syntax for what decides whether the program needs some runtime
 //! support.
 
-use rustc_hash::FxHashSet;
-use velt_syntax::ast::{self, BinaryOp, ExprKind as E, ItemKind as I, Lit, TypeExprKind as K};
+#[path = "nullable_unions.rs"]
+mod nullable_unions;
+
+use velt_syntax::ast::{self, BinaryOp, ExprKind as E, Lit, TypeExprKind as K};
 use velt_syntax::visit::{walk_module, Visit};
 
 /// What one module has, found in one walk over it: each field says for what.
@@ -17,10 +19,8 @@ struct Scan<'a> {
     accessors: bool,
     /// It calls a method named `throw` (`crate::ts_protocol::is_throw_call`).
     throws: bool,
-    /// The names of the type parameters it declares anywhere, and its unions with `null`
-    /// ([`Self::nullable_generic_unions`]).
-    params: FxHashSet<&'a str>,
-    nullable: Vec<&'a [ast::TypeExpr]>,
+    /// Its unions with `null`, and the types it declares ([`nullable_unions`]).
+    unions: nullable_unions::Unions<'a>,
     /// The string keys it tests with `in` (`"stamp" in f`): a function converted to a type without
     /// its properties keeps the tested ones (`body::expr::fn_keys`).
     in_keys: std::collections::BTreeSet<&'a str>,
@@ -58,59 +58,18 @@ fn reads_constructor(e: &ast::Expr) -> bool {
     }
 }
 
-impl<'a> Scan<'a> {
-    fn declare(&mut self, generics: &'a [ast::GenericParam]) {
-        self.params
-            .extend(generics.iter().map(|g| g.name.name.as_str()));
-    }
-
-    /// Does the module write a union with `null` and a member that names a type parameter beside
-    /// another one, or inside (`R | Promise<R> | null`, `M<R> | null`)? At `R = void` the union
-    /// without the `null` would be a `T | undefined`, and a value can't hold `null` and
-    /// `undefined` apart in generic code yet (#930): such a program keeps its unions' `void`
-    /// members as they are (`hir::Program::void_members_kept`). The type parameters are told by
-    /// name, wherever the module declares them.
-    fn nullable_generic_unions(&self) -> bool {
-        let named = |t: &ast::TypeExpr| {
-            matches!(&t.kind, K::Named { path, args }
-            if path.len() == 1 && args.is_empty() && self.params.contains(path[0].name.as_str()))
-        };
-        let applied =
-            |t: &ast::TypeExpr| matches!(&t.kind, K::Named { args, .. } if args.iter().any(named));
-        self.nullable.iter().any(|ms| {
-            let values = (ms.iter())
-                .filter(|m| !matches!(m.kind, K::Null | K::Undefined | K::Void))
-                .count();
-            ms.iter().any(applied) || values > 1 && ms.iter().any(named)
-        })
-    }
-}
-
 impl<'a> Visit<'a> for Scan<'a> {
     fn item(&mut self, i: &'a ast::Item) {
-        match &i.kind {
-            I::Class(t) | I::Struct(t) => {
-                self.declare(&t.generics);
-                t.methods
-                    .iter()
-                    .for_each(|m| self.declare(&m.decl.sig.generics));
-            }
-            I::Interface(t) => {
-                self.declare(&t.generics);
-                t.methods.iter().for_each(|m| self.declare(&m.sig.generics));
-            }
-            I::TypeAlias(t) => self.declare(&t.generics),
-            _ => {}
-        }
+        self.unions.item(i);
     }
 
-    fn function(&mut self, sig: &'a ast::FnSig, _: &'a ast::Block) {
-        self.declare(&sig.generics);
+    fn function(&mut self, sig: &'a ast::FnSig, body: &'a ast::Block) {
+        self.unions.function(sig, body);
     }
 
     fn expr(&mut self, e: &'a ast::Expr) {
+        self.unions.expr(e);
         match &e.kind {
-            E::Arrow { type_params, .. } => self.declare(type_params),
             E::Member { .. } | E::New { .. } => self.ctor_reads |= reads_constructor(e),
             E::Call { callee, args, .. } => {
                 self.null_proto |= creates_null(callee, args);
@@ -135,11 +94,7 @@ impl<'a> Visit<'a> for Scan<'a> {
     }
 
     fn ty(&mut self, t: &'a ast::TypeExpr) {
-        match &t.kind {
-            K::GenericFunction { type_params, .. } => self.declare(type_params),
-            K::Union(ms) if ms.iter().any(|m| matches!(m.kind, K::Null)) => self.nullable.push(ms),
-            _ => {}
-        }
+        self.unions.ty(t);
     }
 }
 
@@ -154,7 +109,7 @@ pub(crate) struct Found {
     pub record_accessors: bool,
     /// Some module calls a `throw()` method (`crate::ts_protocol::is_throw_call`).
     pub gen_throw: bool,
-    /// Some module writes `R | Promise<R> | null` ([`Scan::nullable_generic_unions`]).
+    /// Some module writes `R | Promise<R> | null` ([`nullable_unions`]).
     pub void_members_kept: bool,
     /// The keys the modules test with `in` ([`Scan`]).
     pub in_keys: std::collections::BTreeSet<String>,
@@ -174,14 +129,13 @@ pub(crate) fn program(modules: &[crate::SourceModule]) -> Found {
             scan.ctor_reads,
             scan.accessors,
             scan.throws,
-            scan.nullable_generic_unions(),
         ];
-        (flags, scan.in_keys)
+        (flags, scan.in_keys, scan.unions.found())
     });
-    let any = |k: usize| scans.iter().any(|(s, _)| s[k]);
+    let any = |k: usize| scans.iter().any(|(s, ..)| s[k]);
     let keys = scans
         .iter()
-        .flat_map(|(_, keys)| keys)
+        .flat_map(|(_, keys, _)| keys)
         .map(|k| k.to_string())
         .collect();
     Found {
@@ -189,7 +143,7 @@ pub(crate) fn program(modules: &[crate::SourceModule]) -> Found {
         ctor_reads: any(1),
         record_accessors: any(2),
         gen_throw: any(3),
-        void_members_kept: any(4),
+        void_members_kept: nullable_unions::keep_void(scans.iter().map(|(.., n)| n)),
         in_keys: keys,
     }
 }
