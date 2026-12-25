@@ -12,6 +12,8 @@ use crate::vir::SrcLoc;
 pub(super) enum Work {
     /// A user function instance (monomorphized with concrete type args).
     Fn(DefId, Vec<TyId>),
+    /// One whose caller takes the tuple it returns apart (apart_returns.rs).
+    Apart(DefId, Vec<TyId>),
     /// Per-type compiler-generated glue.
     Glue(Glue, TyId),
     /// Borrow-ABI adapter around a function instance (function values, virtual/dyn calls).
@@ -192,6 +194,7 @@ impl Cx<'_> {
             | Work::ByMode(w)
             | Work::Deferred(w) => return self.place_of(w),
             Work::Fn(def, _)
+            | Work::Apart(def, _)
             | Work::Tracked(def, ..)
             | Work::Frozen(def, ..)
             | Work::Poll(def, _) => ("lowering", *def),

@@ -294,7 +294,8 @@ impl FnLower<'_, '_> {
             .map(|e| {
                 // A call's promise returned unstarted (async_fn/lazy_return.rs).
                 self.lazy_call |= self.lazy_return(e);
-                let v = self.consume(e);
+                let apart = self.apart_value(e);
+                let v = self.consume(apart.as_ref().unwrap_or(e));
                 // Not taken in dead code (`expr`): it must not reach a later call.
                 self.lazy_call = false;
                 v

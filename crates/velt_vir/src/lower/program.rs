@@ -132,6 +132,7 @@ impl<'h> Cx<'h> {
             known_calls: None,
             callee_stores: FxHashMap::default(),
             plain_returns: FxHashMap::default(),
+            literal_returns: FxHashMap::default(),
             callees: vec![],
             callee_ids: FxHashMap::default(),
             str_objects: FxHashMap::default(),
