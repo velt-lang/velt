@@ -36,7 +36,10 @@ function indexIn(names: string[], key: string): i64 {
  */
 export class ExtraKeys {
   src: any;
-  /** The keys written and their values, in the order they were first written. */
+  /**
+   * The keys written and their values, in the order they were first written; also a field of the
+   * type written after a delete (`extraLate`), whose value is the field's.
+   */
   names: string[] = [];
   values: any[] = [];
   /** The source's own keys that were deleted. */
@@ -120,6 +123,38 @@ export function extraNew(key: string, value: any): ExtraKeys {
 
 /** `delete x.k` through `any` of key `key` of `e`, which has it. */
 export function extraDelete(e: ExtraKeys, key: string) {
+  dropped(e, key);
+  unordered(e, key);
+}
+
+/** The key `key` of `e`, written again, comes last: not where a spread put it. */
+function unordered(e: ExtraKeys, key: string) {
+  const order = e.order;
+  if (order !== null && indexIn(order, key) >= 0) {
+    const rest: string[] = [];
+    for (const k of order) {
+      if (k !== key) {
+        rest.push(k);
+      }
+    }
+    e.order = rest;
+  }
+}
+
+/**
+ * The field `key` of the type of the object that has `e` was absent and is written through `any`:
+ * it comes after the keys the object has, those its type lacks among them.
+ */
+export function extraLate(e: ExtraKeys, key: string) {
+  if (e.src === undefined) {
+    dropped(e, key);
+    unordered(e, key);
+    extraPut(e, key, undefined);
+  }
+}
+
+/** Takes the key `key` out of `e`. */
+function dropped(e: ExtraKeys, key: string) {
   if (indexIn(e.names, key) >= 0) {
     const names: string[] = [];
     const values: any[] = [];
@@ -164,12 +199,12 @@ export function extraKeyNames(e: ExtraKeys, own: string[], have: string[]): stri
     }
   }
   for (const k of have) {
-    if (indexIn(out, k) < 0) {
+    if (indexIn(out, k) < 0 && indexIn(e.names, k) < 0) {
       out.push(k);
     }
   }
   for (const k of e.names) {
-    if (indexIn(out, k) < 0) {
+    if (indexIn(out, k) < 0 && (indexIn(own, k) < 0 || indexIn(have, k) >= 0)) {
       out.push(k);
     }
   }
@@ -257,7 +292,7 @@ export function extraEntries(list: any[], from: u64, own: string[]): ExtraKeys {
 @cold
 export function extraPlaced(e: ExtraKeys, keys: string[]) {
   for (const k of keys) {
-    extraDelete(e, k);
+    dropped(e, k);
     const i = indexIn(e.gone, k);
     if (i >= 0) {
       e.gone[i as usize] = e.gone[e.gone.length - 1];

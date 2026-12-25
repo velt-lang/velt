@@ -1,0 +1,9 @@
+2
+false true { id: 23, name: 'n' }
+{ id: 3 } false true
+true false true 2
+g undefined
+1 true true
+true
+832040 29 55
+{ p: [ 'pear', 'plum' ], f: [ 'fig' ] }

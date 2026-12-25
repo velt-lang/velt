@@ -112,6 +112,8 @@ macro_rules! with_any_hooks {
             extra_claim => lang_hooks_extra_keys, "extraClaim", sig((&mut ExtraKeys, move string) -> any), lowered, constructs(ExtraKeys);
             /// `(e, key)`: that key deleted through `any`.
             extra_delete => lang_hooks_extra_keys, "extraDelete", sig((&mut ExtraKeys, move string) -> void), lowered, constructs(ExtraKeys);
+            /// `(e, key)`: that field of its type, which was absent, was written through `any`.
+            extra_late => lang_hooks_extra_keys, "extraLate", sig((&mut ExtraKeys, move string) -> void), lowered, constructs(ExtraKeys);
             /// `(e, own, have)`: all the keys of the object, whose type's fields are named `own`
             /// and which has the fields `have`.
             extra_key_names => lang_hooks_extra_keys, "extraKeyNames", sig((&ExtraKeys, &[string], &[string]) -> [string]), lowered, constructs(ExtraKeys);

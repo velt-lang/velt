@@ -273,6 +273,7 @@ impl FnLower<'_, '_> {
                 let val = self.any_set_value(v, fty);
                 let fp = self.field_place(&vp, ty, i as u32);
                 let order = self.order_before_write(&fp, ty, i as u32);
+                let there = self.late_before_write(&vp, ty, i as u32);
                 // An optional field that keeps "absent" apart (`a?: T`) is present once written.
                 if let Some(slot) = self.cx.written_slot(ty, i as u32) {
                     let mut flag = fp.clone();
@@ -287,6 +288,7 @@ impl FnLower<'_, '_> {
                     None => self.any_replace(fp, val, fty),
                 }
                 self.order_written(order);
+                self.late_written(there, key, (&vp, ty));
                 self.ret_status(ST_OK);
             }
             self.switch_to(next);

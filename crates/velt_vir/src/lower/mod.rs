@@ -198,6 +198,7 @@ mod arg_moves;
 mod compound_assign;
 mod extern_args;
 mod extra_keys;
+mod extra_late;
 mod extra_lists;
 mod extra_members;
 mod extra_spread;

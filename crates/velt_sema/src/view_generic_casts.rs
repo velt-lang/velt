@@ -191,14 +191,14 @@ impl Ctx<'_> {
             }
             // May the keys written through an `any` be the object's?
             let held = (deletes || !dynamic.is_empty()) && held(self, t);
-            if held && (deletes || dynamic.iter().any(|n| n.is_empty())) {
-                continue;
-            }
+            // Any key may be one: right only of an object that takes them all itself.
+            let open = held && (deletes || dynamic.iter().any(|n| n.is_empty()));
             let looked = looked.contains(&t) || self.holds_written(t, &writes, &mut told);
             let before = out.len();
             out.extend(
                 (of.iter())
                     .filter(|&&(s, tells, keeps)| s != t && (looked || tells) && (keeps || !held))
+                    .filter(|&&(s, ..)| !open || self.grown_literal(s))
                     .map(|&(s, ..)| (s, t)),
             );
             if out.len() > before {

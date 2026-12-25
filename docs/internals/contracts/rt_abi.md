@@ -1350,7 +1350,9 @@ written, -2 for one of the source's, by `in`, -1 for none; so does `AnyGet` in a
 `extraDelete(e, key)` deletes it. All this comes before the properties `Object.defineProperty`
 added ("Added properties") and `Object.prototype`. The `AnySet` slot writes such a key with
 `extraPut(e, key, value)`, or, for an object with no source yet, stores `extraNew(key, value)` in
-the field, where a type that keeps none stops with the fixed shape's `TypeError` (#924). The
+the field, where a type that keeps none stops with the fixed shape's `TypeError` (#924). A field
+of the type that was absent and is written in it is noted with `extraLate(e, key)` where the object
+has an `ExtraKeys`, so that it is listed after the keys written before it. The
 `AnyKeys` slot lists them too, in the source's order (`extraKeyNames(e, own, have)`; a field that
 was absent at the conversion comes after the source's keys). Static field reads and writes never
 read the field. The hooks are loaded where the program's own code converts an `any` to a type that

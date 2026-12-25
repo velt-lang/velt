@@ -1,0 +1,79 @@
+// check: no leaks
+// An object literal held as an `any`, in a program that writes keys through `any` which it lacks, is
+// one object wherever it goes (#6579): a write through a declared type reaches it, and `===`, `Set`,
+// `WeakMap` and `indexOf` find it.
+class Zed {
+  flag = 0;
+}
+
+const zz: any = new Zed();
+zz.flag = 1;
+type P = { id: number };
+
+function bump(p: P): void {
+  p.id++;
+}
+
+class Keeper {
+  last: P | null = null;
+  put(p: P): boolean {
+    const same = p === this.last;
+    this.last = p;
+    p.id += 10;
+    return same;
+  }
+}
+
+const f: any = bump;
+const o: any = { id: 1 };
+f(o);
+console.log(o.id);
+o.name = "n";
+f(o);
+const k: any = new Keeper();
+console.log(k.put(o), k.put(o), o);
+
+const g: any = {};
+g.id = 1;
+bump(g);
+bump(g);
+console.log(g, k.last === g, k.last === o);
+
+const seen = new Set<P>();
+
+function first(p: P): boolean {
+  if (seen.has(p)) {
+    return false;
+  }
+  seen.add(p);
+  return true;
+}
+
+console.log(first(o), first(o), first(g), seen.size);
+const names = new WeakMap<P, string>();
+names.set(g, "g");
+console.log(names.get(g), names.get(o));
+const list: P[] = [o, g];
+console.log(list.indexOf(g), list.includes(o), list[0] === o);
+const back = (p: P): P => p;
+console.log(back(g) === g);
+
+// Numbers and keys made at run time.
+const memo: any = {};
+
+function fib(n: number): number {
+  if (n < 2) {
+    return n;
+  }
+  if (memo[n] !== undefined) {
+    return memo[n];
+  }
+  return (memo[n] = fib(n - 1) + fib(n - 2));
+}
+
+console.log(fib(30), Object.keys(memo).length, memo[10]);
+const groups: any = {};
+for (const w of ["pear", "plum", "fig"]) {
+  (groups[w[0]] ??= []).push(w);
+}
+console.log(groups);
