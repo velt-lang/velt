@@ -23,6 +23,8 @@ pub fn add(file: &Path, dir: &Path, drop: Option<&str>, codes: &mut Codes) -> Op
         .env("VELT_BUILD_STAMP", "off")
         .env("VELT_ASKED", &asked)
         .env("VELT_ASKED_NAME", &name)
+        // The code that is kept is what the debug optimizer leaves.
+        .env("VELT_ASKED_OPTIMIZED", "1")
         .env_remove("VELT_ASKED_DROP");
     if let Some(what) = drop {
         c.env("VELT_ASKED_DROP", what);

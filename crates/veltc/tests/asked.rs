@@ -3,9 +3,9 @@
 //! same code. Keeping compiled functions from one build for another rests on that.
 //!
 //! The small programs here differ in what the answers are about: views, proxies, locks, weak
-//! references, caught panics, names called through `any`. `every_golden` compares the goldens
-//! (`VELT_GOLDEN=<substring>` for some, `VELT_GOLDEN_SHARD=<i>/<n>` for every n-th); it takes
-//! minutes and is run by hand.
+//! references, caught panics, names called through `any`. `some_goldens` compares a few goldens,
+//! `every_golden` all of them (`VELT_GOLDEN=<substring>` for some, `VELT_GOLDEN_SHARD=<i>/<n>` for
+//! every n-th): that takes hours and is run by hand.
 //!
 //! For a compiler that records (`velt_vir::RECORDS_ASKED`).
 #![cfg(any(debug_assertions, feature = "asked"))]
@@ -149,13 +149,26 @@ fn goldens(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-#[test]
-#[ignore = "lowers every golden: by hand, for a change of what lowering asks (lower/record.rs)"]
-fn every_golden() {
+/// The goldens, in one order.
+fn all_goldens() -> Vec<PathBuf> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden");
     let mut files = vec![];
     goldens(&root, &mut files);
     files.sort();
+    files
+}
+
+/// A few of the goldens, all over the list.
+#[test]
+fn some_goldens() {
+    let files: Vec<PathBuf> = all_goldens().into_iter().step_by(400).collect();
+    compare(files);
+}
+
+#[test]
+#[ignore = "lowers every golden: by hand, for a change of what lowering asks (lower/record.rs)"]
+fn every_golden() {
+    let mut files = all_goldens();
     if let Ok(part) = std::env::var("VELT_GOLDEN") {
         files.retain(|f| f.to_string_lossy().contains(&part));
     }
@@ -164,6 +177,11 @@ fn every_golden() {
         let (i, n): (usize, usize) = (i.parse().unwrap(), n.parse().unwrap());
         files = files.into_iter().skip(i - 1).step_by(n).collect();
     }
+    compare(files);
+}
+
+/// Lowers `files` and compares what their functions asked and the code they got.
+fn compare(files: Vec<PathBuf>) {
     let next = AtomicUsize::new(0);
     let dir = test_dir::TestDir::new();
     let workers = std::thread::available_parallelism().map_or(2, |n| n.get());
