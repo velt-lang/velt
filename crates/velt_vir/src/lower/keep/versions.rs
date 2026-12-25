@@ -127,15 +127,15 @@ pub struct MadeFunction {
 /// `async` function is known once its poll function is built), which is taken while the first is
 /// still asked about: so nothing here is borrowed while a question is answered.
 pub(in crate::lower) struct Keeper {
-    from: std::sync::Arc<dyn KeptFunctions>,
+    pub(super) from: std::sync::Arc<dyn KeptFunctions>,
     names: RefCell<Names>,
     /// What was read of what versions told, by where the store has it (a text is there once).
     told: RefCell<FxHashMap<(usize, usize), Option<Told>>>,
     /// The symbols that [`Told::Call`] numbers.
     symbols: RefCell<Vec<String>>,
-    taken: RefCell<FxHashMap<FuncId, Taken>>,
+    pub(super) taken: RefCell<FxHashMap<FuncId, Taken>>,
     statics: RefCell<FxHashMap<Vec<u8>, StaticId>>,
-    times: RefCell<Times>,
+    pub(super) times: RefCell<Times>,
 }
 
 /// A fact that versions told, as read.
@@ -157,15 +157,15 @@ enum Told {
 const EACH: [&str; 3] = ["class_glue", "unique_param", "closure_parent"];
 
 /// A function taken: the store's number of its version, and what its code calls (by number).
-struct Taken {
-    id: u32,
+pub(super) struct Taken {
+    pub(super) id: u32,
     calls: Vec<u32>,
     externs: Vec<ExternFn>,
 }
 
 /// How a pass went (`VELT_LOWER_PROFILE`).
 #[derive(Default)]
-struct Times {
+pub(super) struct Times {
     names: Duration,
     /// By kind of question: how many, and the time to read, answer and write. An answer that takes
     /// other functions has their time too.
@@ -177,7 +177,7 @@ struct Times {
     /// How many functions are being asked about, one in the other.
     deep: usize,
     /// How many were lowered after all ([`Keeper::lower_unfit`]).
-    unfit: usize,
+    pub(super) unfit: usize,
 }
 
 impl Keeper {
@@ -382,41 +382,6 @@ impl Keeper {
         let kind = get_text(&mut name)?;
         let key = self.names.borrow_mut().read(cx, &mut name)?;
         cx.static_of(kind, &key)
-    }
-
-    /// Every function of the pass is there: those whose kept version isn't right after all are
-    /// lowered. What they asked and told is what the version did, so nothing else changes.
-    pub(in crate::lower) fn lower_unfit(&self, cx: &mut Cx) {
-        let funcs: Option<Vec<&Function>> = cx.funcs.iter().map(Option::as_ref).collect();
-        let Some(funcs) = funcs else { return };
-        let mut taken: Vec<_> = self
-            .taken
-            .borrow()
-            .iter()
-            .map(|(f, t)| (*f, t.id))
-            .collect();
-        if taken.is_empty() {
-            return;
-        }
-        taken.sort_unstable_by_key(|(f, _)| f.0);
-        let unfit = self.from.unfit(&PassEnd {
-            funcs,
-            statics: &cx.statics,
-            taken,
-        });
-        for f in unfit {
-            let work = cx.works.as_ref().and_then(|w| w.get(&f)).cloned();
-            // The state of a poll function is what others were lowered with. It is called through its
-            // address, with nothing that is known.
-            let Some(work) = work.filter(|w| !crate::lower::late_answers::polls(w)) else {
-                continue;
-            };
-            self.taken.borrow_mut().remove(&f);
-            self.times.borrow_mut().unfit += 1;
-            cx.funcs[f.0 as usize] = None;
-            cx.build_now(f, &work);
-        }
-        cx.build_asked_for();
     }
 
     /// The stand-ins name what the functions called when they were lowered, now that every function

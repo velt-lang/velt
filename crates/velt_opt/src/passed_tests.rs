@@ -46,8 +46,11 @@ fn unit() -> Operand {
     Operand::Const(Const::Unit, Ty::Unit)
 }
 
-fn said(funcs: &[Function], statics: &[StaticData], kept: &FxHashMap<String, Vec<u8>>) -> Vec<u8> {
-    Passed::of(&funcs.iter().collect::<Vec<_>>(), statics, kept).said("g")
+fn said(funcs: &[Function], statics: &[StaticData], kept: &FxHashMap<&str, &[u8]>) -> Vec<u8> {
+    {
+        let funcs: Vec<&Function> = funcs.iter().collect();
+        Passed::of(&funcs, statics, &KeptPasses::read(&funcs, kept)).said("g")
+    }
 }
 
 /// What `g` is passed, first of all functions, then with each of the others kept: only its symbol and
@@ -57,7 +60,8 @@ fn in_every_build(p: &Program) -> Vec<u8> {
     for (i, f) in p.funcs.iter().enumerate().skip(1) {
         let mut funcs = p.funcs.clone();
         funcs[i].blocks.clear();
-        let kept = [(f.symbol.clone(), passes(f, &p.funcs, &p.statics, |_| false))];
+        let passes = passes(f, &p.funcs, &p.statics, |_| false);
+        let kept = [(f.symbol.as_str(), passes.as_slice())];
         let statics = match f.symbol.as_str() {
             "address" => &[],
             _ => p.statics.as_slice(),
@@ -130,9 +134,7 @@ fn a_symbol_two_functions_have_says_nothing() {
     p.funcs.push(p.funcs[0].clone());
     let one = &p.funcs[1];
     assert_eq!(one.symbol, "one");
-    let kept = [(
-        one.symbol.clone(),
-        passes(one, &p.funcs, &p.statics, |_| false),
-    )];
+    let passes = passes(one, &p.funcs, &p.statics, |_| false);
+    let kept = [(one.symbol.as_str(), passes.as_slice())];
     assert!(said(&p.funcs, &p.statics, &kept.into_iter().collect()).is_empty());
 }

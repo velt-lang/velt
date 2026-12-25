@@ -73,8 +73,6 @@ pub struct KeptCalls {
     pub calls: FxHashMap<String, Vec<String>>,
     /// Those that [`trivial_std`](crate::trivial_std) was true of.
     pub trivial: rustc_hash::FxHashSet<String>,
-    /// What they pass the functions they call ([`crate::passes`]).
-    pub passes: FxHashMap<String, Vec<u8>>,
 }
 
 impl KeptCalls {
@@ -105,14 +103,16 @@ impl KeptCalls {
 
 /// The debug pipeline ([`crate::OptLevel::None`]) over `program`, and which functions it inlined into
 /// which, by symbol: (caller, the functions inlined into it). A caller's code then depends on what
-/// theirs does. One can come twice. What the functions of `kept` call stays in the program, and the
-/// allocator's wrappers are made where they call them (`heap_calls`).
+/// theirs does. One can come twice. `passed`: what the callers pass each function. What the functions
+/// of `kept` call stays in the program, and the allocator's wrappers are made where they call them
+/// (`heap_calls`).
 pub fn optimize_debug_noting(
     program: &mut vir::Program,
     kept: &KeptCalls,
+    passed: Passed,
     t: &mut PassTimings,
 ) -> Vec<(String, Vec<String>)> {
-    let mut inlined = optimize_debug(program, kept, t);
+    let mut inlined = optimize_debug(program, kept, passed, t);
     let mut names = inlined.named(&program.funcs);
     inlined = crate::finish(program, false, kept, t);
     names.extend(inlined.named(&program.funcs));
@@ -125,14 +125,9 @@ pub fn optimize_debug_noting(
 pub(crate) fn optimize_debug(
     program: &mut vir::Program,
     kept: &KeptCalls,
+    passed: Passed,
     t: &mut PassTimings,
 ) -> inline::Inlined {
-    // Before inlining, which leaves a caller's constants as they are: known then of the functions
-    // of a build that takes some and must know which it can (`Passed`).
-    let funcs: Vec<&vir::Function> = program.funcs.iter().collect();
-    let passed = t.time("numrep", || {
-        Passed::of(&funcs, &program.statics, &kept.passes)
-    });
     let helpers = debug_inlined(&program.funcs, kept);
     let mut inlined = inline::Inlined::default();
     if helpers.contains(&true) {

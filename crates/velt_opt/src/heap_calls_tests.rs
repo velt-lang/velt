@@ -354,7 +354,8 @@ fn with_a_kept_function() -> (Program, KeptCalls) {
 #[test]
 fn a_kept_function_has_what_it_calls() {
     let (mut p, kept) = with_a_kept_function();
-    crate::optimize_debug_noting(&mut p, &kept, &mut crate::PassTimings::new());
+    let passed = crate::Passed::by(&p);
+    crate::optimize_debug_noting(&mut p, &kept, passed, &mut crate::PassTimings::new());
     let name = |hook| velt_vir::mangle::mangle(hook);
     let hooks = [
         name(velt_common::std_hook!(heap_alloc)),
@@ -378,9 +379,11 @@ fn a_kept_function_has_what_it_calls() {
 #[test]
 fn a_program_without_kept_functions_has_no_wrappers() {
     let (mut p, _) = with_a_kept_function();
+    let passed = crate::Passed::by(&p);
     crate::optimize_debug_noting(
         &mut p,
         &KeptCalls::default(),
+        passed,
         &mut crate::PassTimings::new(),
     );
     let left: Vec<&str> = p.funcs.iter().map(|f| f.symbol.as_str()).collect();
