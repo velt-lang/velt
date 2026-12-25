@@ -50,19 +50,15 @@ impl Cx<'_> {
         }
         let hir = self.hir;
         match hir.def(d) {
-            hir::Def::Adt(a) => {
-                let subclasses = self
-                    .field_writes
-                    .clone()
-                    .and_then(|w| w.subclasses.get(&d).cloned());
-                a.dispose.is_some()
-                    || a.fields
-                        .iter()
-                        .any(|f| self.drops_dispose_in(f.ty, true, seen))
-                    || subclasses
-                        .iter()
-                        .flatten()
-                        .any(|&c| self.def_drops_dispose(c, seen))
+            hir::Def::Adt(_) => {
+                // A value of the class may be one of any class below it, whose own fields and hook
+                // it then has.
+                let below = self.subclasses(d);
+                std::iter::once(d).chain(below).any(|c| {
+                    let a = self.adt_def(c);
+                    a.dispose.is_some()
+                        || (a.fields.iter()).any(|f| self.drops_dispose_in(f.ty, true, seen))
+                })
             }
             hir::Def::Enum(e) => (e.variants.iter())
                 .flat_map(|v| v.payload.iter())
