@@ -183,7 +183,8 @@ pub(crate) fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
         },
     };
     let places: Vec<velt_common::Span> = defs.iter().map(|&d| place(d)).collect();
-    forget_places(cx, &places);
+    let bodies = Bodies::new(cx, places);
+    forget_places(cx, &bodies);
     for (def, r) in &records {
         forget_notes(cx, *def);
         if let Some((name, count)) = &r.closures {
@@ -213,11 +214,62 @@ pub(crate) fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
     Ok(())
 }
 
-/// Forgets what the checks of the bodies at `places` recorded by the place of an expression.
-pub(crate) fn forget_places(cx: &mut Ctx, places: &[velt_common::Span]) {
-    let inside = |s: &velt_common::Span| {
-        (places.iter()).any(|p| p.file == s.file && p.lo <= s.lo && s.hi <= p.hi)
+/// The functions a generator is as a value (`gen_value.rs`) that the check of function `d`'s body
+/// made, in order.
+pub(crate) fn generator_values_in(cx: &Ctx, d: DefId) -> Vec<DefId> {
+    let Some(crate::defs::FnSource::Decl(decl)) = cx.fn_info(d).source.get() else {
+        return vec![];
     };
+    let body = Bodies::new(cx, vec![decl.body.span]);
+    let mut out: Vec<DefId> = (cx.generator_values.values().map(|(c, _)| *c))
+        .filter(|&c| body.holds(&cx.fn_info(c).span))
+        .collect();
+    out.sort_unstable();
+    out
+}
+
+/// Where the bodies of some functions are, without the functions declared in them, whose checks
+/// are their own.
+pub(crate) struct Bodies {
+    places: Vec<velt_common::Span>,
+    declared: Vec<velt_common::Span>,
+}
+
+impl Bodies {
+    pub fn new(cx: &Ctx, places: Vec<velt_common::Span>) -> Bodies {
+        let mut out = Bodies {
+            places,
+            declared: vec![],
+        };
+        let own = (cx.info.iter()).filter_map(|i| {
+            let crate::defs::DefInfo::Fn(f) = i else {
+                return None;
+            };
+            let Some(crate::defs::FnSource::Decl(decl)) = f.source.get() else {
+                return None;
+            };
+            let (body, lo) = (decl.body.span, f.span.lo.min(decl.body.span.lo));
+            let whole = velt_common::Span { lo, ..body };
+            (out.within(&whole) && !out.places.contains(&body)).then_some(whole)
+        });
+        out.declared = own.collect();
+        out
+    }
+
+    fn within(&self, s: &velt_common::Span) -> bool {
+        (self.places.iter()).any(|p| p.file == s.file && p.lo <= s.lo && s.hi <= p.hi)
+    }
+
+    /// Is `s` a place in one of the bodies?
+    pub fn holds(&self, s: &velt_common::Span) -> bool {
+        self.within(s)
+            && !(self.declared.iter()).any(|d| d.file == s.file && d.lo <= s.lo && s.hi <= d.hi)
+    }
+}
+
+/// Forgets what the checks of the `bodies` recorded by the place of an expression.
+pub(crate) fn forget_places(cx: &mut Ctx, bodies: &Bodies) {
+    let inside = |s: &velt_common::Span| bodies.holds(s);
     cx.fn_shapes.retain(|s, _| !inside(s));
     cx.frozen_elems.retain(|s| !inside(s));
     cx.loop_roots.retain(|s, _| !inside(s));

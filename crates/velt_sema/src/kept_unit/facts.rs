@@ -7,6 +7,7 @@ use std::hash::Hash;
 use rustc_hash::FxHashMap;
 use velt_common::Span;
 
+use crate::body::recheck::Bodies;
 use crate::ctx::Ctx;
 use crate::hir::Program;
 
@@ -108,10 +109,10 @@ fn answers(cx: &Ctx, done: &Ctx) -> Option<&'static str> {
 }
 
 /// Takes the facts of the edited functions' own places into the program `out`, whose others are
-/// what they were ([`grown`]). What it says of an expression in one of `places`, where the edited
-/// bodies were, goes first: another may be there now. Destructured field by field: a new field fails to build until it is
+/// what they were ([`grown`]). What it says of an expression in one of the `bodies` as
+/// they were goes first: another may be there now. Destructured field by field: a new field fails to build until it is
 /// decided here.
-pub(super) fn adopt(cx: &mut Ctx, out: &mut Program, places: &[Span]) {
+pub(super) fn adopt(cx: &mut Ctx, out: &mut Program, bodies: &Bodies) {
     let Program {
         fn_shapes,
         super_calls,
@@ -186,8 +187,7 @@ pub(super) fn adopt(cx: &mut Ctx, out: &mut Program, places: &[Span]) {
         any_generator_casts: _,
         gives_cause: _,
     } = out;
-    let inside =
-        |s: &Span| (places.iter()).any(|p| p.file == s.file && p.lo <= s.lo && s.hi <= p.hi);
+    let inside = |s: &Span| bodies.holds(s);
     fn_shapes.retain(|s, _| !inside(s));
     super_calls.retain(|s| !inside(s));
     fresh_closures.retain(|d, _| !cx.unit_glue.contains(d));

@@ -8,6 +8,7 @@ mod facts;
 
 use velt_syntax::ast::FnDecl;
 
+use crate::body::recheck::Bodies;
 use crate::ctx::Ctx;
 use crate::defs::{BodyState, DefInfo, FnSource};
 use crate::hir::{Def, DefId, Program};
@@ -29,15 +30,22 @@ pub(crate) fn finish<'m>(cx: &mut Ctx<'m>, done: &Ctx<'m>) {
     cx.units_stage = crate::units::Stage::App;
 }
 
+/// What an edit leaves of the bodies as they were.
+pub(crate) struct Was {
+    bodies: Bodies,
+    /// The closures the new bodies have no longer.
+    closures: Vec<DefId>,
+}
+
 /// The bodies of `edited` (each function with its new declaration) checked again in `cx`
 /// ([`finish`]), as the unit after it, and the passes after the bodies over them. `before` is the
 /// kept check's context from before those passes, whose records the functions start from. `Err`
-/// says why the edit concerns more than its functions; `Ok` gives where the bodies were.
+/// says why the edit concerns more than its functions; `Ok` gives what is gone.
 pub(crate) fn check<'m>(
     cx: &mut Ctx<'m>,
     before: &Ctx<'m>,
     edited: &[(DefId, &'m FnDecl)],
-) -> Result<Vec<velt_common::Span>, String> {
+) -> Result<Was, String> {
     cx.stack_base = crate::stack_address();
     let kept = cx.info.len();
     let was: Vec<_> = (edited.iter()).map(|&(d, _)| interface(cx, d)).collect();
@@ -48,17 +56,14 @@ pub(crate) fn check<'m>(
             _ => None,
         })
         .collect();
+    let bodies = Bodies::new(before, places);
     cx.diags.retain(|d| {
         let at = d.labels.first().map(|l| l.span);
-        !at.is_some_and(|s| {
-            (places.iter()).any(|p| p.file == s.file && p.lo <= s.lo && s.hi <= p.hi)
-        })
+        !at.is_some_and(|s| bodies.holds(&s))
     });
     facts::forget_answers(cx);
-    crate::body::recheck::forget_places(cx, &places);
-    let inside = |s: &velt_common::Span| {
-        (places.iter()).any(|p| p.file == s.file && p.lo <= s.lo && s.hi <= p.hi)
-    };
+    crate::body::recheck::forget_places(cx, &bodies);
+    let inside = |s: &velt_common::Span| bodies.holds(s);
     cx.arrow_defaults.retain(|(s, ..)| !inside(s));
     cx.literal_orders.retain(|(s, _)| !inside(s));
     (edited.iter()).for_each(|&(d, _)| crate::body::recheck::forget_notes(cx, d));
@@ -70,9 +75,11 @@ pub(crate) fn check<'m>(
     });
     let orders = cx.key_orders.len();
     let from = cx.diags.len();
+    let mut closures = vec![];
+    let values: Vec<DefId> = cx.generator_values.values().map(|v| v.0).collect();
     crate::timings::pass("unit: bodies", || {
         for &(d, decl) in edited {
-            crate::units::glue::edit(cx, d, |cx| {
+            let gone = crate::units::glue::edit(cx, d, |cx| {
                 if let DefInfo::Fn(f) = &before.info[d.0 as usize] {
                     let mut f = f.clone();
                     f.set_source(Some(FnSource::Decl(decl)));
@@ -80,13 +87,17 @@ pub(crate) fn check<'m>(
                     cx.info[d.0 as usize] = DefInfo::Fn(f);
                 }
             });
+            closures.extend(gone);
         }
     });
-    let mut bodies: Vec<DefId> = edited.iter().map(|e| e.0).collect();
-    bodies.extend(cx.unit_glue.iter().copied());
-    bodies.extend((kept..cx.info.len()).map(|i| DefId(i as u32)));
+    if closures.iter().any(|c| values.contains(c)) {
+        return Err("the edit names a generator no longer whose value others read".into());
+    }
+    let mut unit: Vec<DefId> = edited.iter().map(|e| e.0).collect();
+    unit.extend(cx.unit_glue.iter().copied());
+    unit.extend((kept..cx.info.len()).map(|i| DefId(i as u32)));
     let more = crate::timings::pass("unit: live code", || {
-        crate::body::lazy_std::reach_edited(cx, &bodies)
+        crate::body::lazy_std::reach_edited(cx, &unit)
     });
     if more {
         return Err("the edit reaches std code the kept check did not check or load".into());
@@ -110,7 +121,7 @@ pub(crate) fn check<'m>(
             ));
         }
     }
-    Ok(places)
+    Ok(Was { bodies, closures })
 }
 
 /// What other definitions' passes read of function `d`: its signature as the passes finished it.
@@ -146,12 +157,12 @@ fn raised(cx: &Ctx, kept: usize) -> Option<&'static str> {
 
 /// The kept `program` with the functions checked again in `cx` ([`check`]) in place of theirs,
 /// finished as `crate::program` finished the rest from `done`. `Err` says what of the program the
-/// edit adds to or changes besides. `places`: where the bodies were.
+/// edit adds to or changes besides.
 pub(crate) fn replace(
     cx: &mut Ctx,
     done: &Ctx,
     program: &Program,
-    places: &[velt_common::Span],
+    was: &Was,
 ) -> Result<Program, String> {
     let kept = program.defs.len();
     if !done.object_impls.widen.widened.is_empty()
@@ -159,13 +170,27 @@ pub(crate) fn replace(
     {
         return Err("the program widens object layouts".into());
     }
-    if !done.fn_sites.vars.is_empty() {
-        return Err("the program solves error-set variables".into());
+    // Their text is in the bodies that ask for it, printed when the whole program is finished.
+    if !cx.gpu.marked.is_empty() {
+        return Err("the program has code for the graphics card".into());
+    }
+    // The variables of the error sets are what they were, and erased types have their solutions.
+    let solved = |(t, s): (&crate::hir::TyId, &crate::hir::TyId)| {
+        done.fn_sites.solved.get(t).is_none_or(|was| was == s)
+    };
+    if !cx.fn_sites.solved.iter().all(solved) {
+        return Err("the edit changes the solution of an error set".into());
+    }
+    let new = done.ty.table.len() as u32..cx.ty.table.len() as u32;
+    if !done.fn_sites.vars.is_empty() && (new.map(crate::hir::TyId)).any(|t| cx.mentions_err_var(t))
+    {
+        return Err("the edit makes a type of an error set that is solved".into());
     }
     if let Some(what) = facts::grown(cx, done) {
         return Err(format!("the edit changes {what}"));
     }
     let mut ids: Vec<usize> = cx.unit_glue.iter().map(|d| d.0 as usize).collect();
+    ids.extend(was.closures.iter().map(|d| d.0 as usize));
     ids.extend(kept..cx.info.len());
     ids.sort_unstable();
     if (ids.iter()).any(|&i| !matches!(cx.info[i], DefInfo::Fn(_))) {
@@ -186,7 +211,7 @@ pub(crate) fn replace(
             false => out.defs.push(Def::Fn(f)),
         }
     }
-    facts::adopt(cx, &mut out, places);
+    facts::adopt(cx, &mut out, &was.bodies);
     out.types = cx.ty.table.clone();
     Ok(out)
 }

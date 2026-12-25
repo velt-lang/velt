@@ -21,7 +21,8 @@ use velt_common::Diagnostic;
 #[path = "recheck_records.rs"]
 mod records;
 pub(crate) use records::{
-    forget_all, forget_notes, forget_places, record, record_global, recorded_at, BodyRecord,
+    forget_all, forget_notes, forget_places, generator_values_in, record, record_global,
+    recorded_at, Bodies, BodyRecord,
 };
 
 /// One body being checked (`Ctx::rechecks`, innermost last).

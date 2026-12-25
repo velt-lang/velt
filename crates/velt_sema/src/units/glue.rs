@@ -115,10 +115,16 @@ fn check_again(cx: &mut Ctx, d: DefId) {
 
 /// Check the body of the finished function `d` again as the later unit's, its record made ready
 /// by `reset`: its closures are made again in the definitions they had ([`check_again`]).
-pub(crate) fn edit<'m>(cx: &mut Ctx<'m>, d: DefId, reset: impl FnOnce(&mut Ctx<'m>)) {
+/// Gives the definitions of those the new body has no longer, which are empty now.
+pub(crate) fn edit<'m>(cx: &mut Ctx<'m>, d: DefId, reset: impl FnOnce(&mut Ctx<'m>)) -> Vec<DefId> {
     cx.thaw_def(d);
     cx.unit_glue.insert(d);
-    let old = closures_of(cx, d);
+    let mut old = closures_of(cx, d);
+    // The functions generators are as values (`gen_value.rs`) belong to no body, but the body that
+    // named one first made it, and makes it again.
+    let made = crate::body::recheck::generator_values_in(cx, d);
+    (cx.generator_values).retain(|_, (c, _)| !made.contains(c));
+    old.extend(made);
     if !old.is_empty() {
         for &c in &old {
             cx.thaw_def(c);
@@ -131,14 +137,17 @@ pub(crate) fn edit<'m>(cx: &mut Ctx<'m>, d: DefId, reset: impl FnOnce(&mut Ctx<'
     }
     reset(cx);
     crate::body::ensure_body(cx, d);
-    if !old.is_empty() {
-        let made = crate::body::recheck::drop_unmade_closures(cx, &old);
-        for (c, made) in old.into_iter().zip(made) {
-            if !made {
-                cx.unit_glue.remove(&c);
-            }
-        }
+    if old.is_empty() {
+        return old;
     }
+    let made = crate::body::recheck::drop_unmade_closures(cx, &old);
+    let gone: Vec<DefId> = (old.into_iter().zip(made))
+        .filter_map(|(c, made)| (!made).then_some(c))
+        .collect();
+    gone.iter().for_each(|c| {
+        cx.unit_glue.remove(c);
+    });
+    gone
 }
 
 /// The closures the last check of function `d`'s body made: the closure literals of its body
