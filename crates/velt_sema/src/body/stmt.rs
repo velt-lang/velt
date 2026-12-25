@@ -536,7 +536,7 @@ impl FnCx<'_, '_> {
             .is_none()
             .then(|| self.literal_decided(name.span))
             .flatten();
-        let ann = ann.or(decided);
+        let ann = ann.or(decided).map(|t| self.spread_room(v, name, t));
         if let Some(e) = v.init.as_ref().filter(|_| ann.is_none()) {
             self.reject_untyped_init(e);
         }

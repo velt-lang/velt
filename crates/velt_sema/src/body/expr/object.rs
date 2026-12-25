@@ -309,6 +309,12 @@ impl FnCx<'_, '_> {
         {
             return self.method_object_for(props, exp, span);
         }
+        // `{ ...u }` of a union: one literal a member (union_members.rs).
+        if super::spread::has_spread(props) {
+            if let Some(h) = self.union_spread(props, exp, span) {
+                return h;
+            }
+        }
         // A union's member by the literal's discriminants or fields (`union_member_for`).
         let exp = match self.union_literal_member(props, exp) {
             Ok(Some(d)) if self.cx.dynamic(d).is_some() => {

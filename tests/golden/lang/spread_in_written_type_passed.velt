@@ -1,0 +1,15 @@
+// A variable that has room for what its literal spreads (`spread_in_written_type`), given to what takes
+// the written type: only where the program can't see the copy that makes (#6344).
+function main(): void {
+  type A = { a: number };
+  const n = { b: 3 };
+  const get = (v: A): number => v.a;
+  const passed: A = { a: 2, ...n };
+  console.log(get(passed), passed);
+  const all: A[] = [];
+  const pushed: A = { a: 3, ...n };
+  all.push(pushed);
+  console.log(all.length, all[0].a);
+}
+
+main();
