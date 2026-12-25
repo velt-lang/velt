@@ -280,7 +280,7 @@ export class Http1Request extends HttpRequest {
   }
 
   /// A body cut off by the client tells the response, as `ClientWatch` would.
-  private async bodyFailed(e: IoError | BodyTooLarge | RangeError) {
+  private async bodyFailed(e: Error) {
     const a = this.answer;
     if (a != null && e instanceof IoError && e.code == "ECONNRESET") {
       await this.watch.cutOff(a);

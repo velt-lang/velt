@@ -547,7 +547,11 @@ pub(super) fn may_be(cx: &Ctx, lit: TyId, f: TyId) -> bool {
             let param = |t: &TyId| matches!(cx.ty.kind(*t), TyKind::Param(_));
             // A type parameter may be a promise, `void` or anything else.
             let either = param(r1) || param(r2);
+            // A dynamic result is no number, string or other plain value: a function returning one
+            // is never held where such a value is returned.
+            let untyped = is_dynamic(cx, *r1) && !carries_fn(cx, *r2);
             p1.len() == p2.len()
+                && !untyped
                 && (promise(r1) == promise(r2) || either)
                 && (promise(r1) || unit(r1) == unit(r2) || either)
                 && p1.iter().zip(p2).all(|(a, b)| same_shape(cx, *a, *b, 0))
@@ -580,6 +584,15 @@ fn same_shape(cx: &Ctx, a: TyId, b: TyId, depth: u32) -> bool {
             std::mem::discriminant(ka) == std::mem::discriminant(kb)
                 && all(&crate::types::children(ka), &crate::types::children(kb))
         }
+    }
+}
+
+/// Can a value of type `t` hand a function to another thread: as [`carries_fn`], but a started
+/// promise hands over only what it resolves or rejects with.
+pub(super) fn hands_fn(cx: &Ctx, t: TyId) -> bool {
+    match *cx.ty.kind(t) {
+        TyKind::Promise(v, e) => carries_fn(cx, v) || carries_fn(cx, e),
+        _ => carries_fn(cx, t),
     }
 }
 

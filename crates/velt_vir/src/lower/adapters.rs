@@ -92,7 +92,16 @@ impl FnLower<'_, '_> {
         let (head, body, done) = (self.new_block(), self.new_block(), self.new_block());
         self.goto(head);
         self.switch_to(head);
-        let id = self.vtable_class_id(Operand::Copy(proj(&cur, Proj::Field(1))));
+        // The key a deleted entry of a map had is no value: it has no table.
+        let table = Operand::Copy(proj(&cur, Proj::Field(1)));
+        let none = self.rvalue_temp(
+            Ty::Bool,
+            Rvalue::Binary(BinOp::Eq, table.clone(), cint(0, Ty::Ptr)),
+        );
+        let some = self.new_block();
+        self.branch(none, done, some);
+        self.switch_to(some);
+        let id = self.vtable_class_id(table);
         let ask = cint(ASK_INNER as i128, Ty::U64);
         let wraps = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, id, ask));
         self.branch(wraps, body, done);
