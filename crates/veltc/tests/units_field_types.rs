@@ -22,6 +22,7 @@ try {
 } catch (e) {
   console.log(String(e));
 }
+await sleep(0);
 "#;
 
 /// What `velt check` of the program says of its rounds and units, with std's unit kept in `disk`,

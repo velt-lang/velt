@@ -13,6 +13,8 @@ struct Found {
     asked: BTreeMap<String, Vec<String>>,
     generated: usize,
     generated_left_out: Vec<String>,
+    /// The functions that convert an `any` to a function type (`body::expr::dynamic_fn_views`).
+    any_as_fn: Vec<String>,
 }
 
 fn found(cx: &Ctx) -> Found {
@@ -44,6 +46,10 @@ fn found(cx: &Ctx) -> Found {
         asked,
         generated: generated.len(),
         generated_left_out: out.map(|d| name(*d)).collect(),
+        any_as_fn: (0..cx.info.len() as u32)
+            .map(|i| name(crate::hir::DefId(i)))
+            .filter(|n| n.starts_with("<any as "))
+            .collect(),
     }
 }
 
@@ -73,4 +79,7 @@ fn std_s_unit_notes_what_its_bodies_asked_of_the_program() {
         "{:?}",
         got.generated_left_out
     );
+    // Such a function knows the program's function types, those its values are widened to: made in
+    // std's own check it would know none of them, and be the program's for the same type.
+    assert!(got.any_as_fn.is_empty(), "{:?}", got.any_as_fn);
 }
