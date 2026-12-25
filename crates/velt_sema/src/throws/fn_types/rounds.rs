@@ -64,6 +64,9 @@ impl FnTypeSeeds {
             any_calls_throw: true,
             any_rejects: true,
             any_generators: true,
+            // With one error type there is nothing to find for a function type.
+            no_vars: super::super::common::common().types,
+            exact: super::super::common::common().types,
             ..Default::default()
         }
     }
