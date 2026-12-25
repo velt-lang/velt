@@ -57,7 +57,7 @@ impl FnCheck<'_> {
         };
         let ok = match c {
             Const::Int(i) => {
-                t.is_int() || t == Ty::Ptr || t == Ty::Bool || (t == Ty::V128 && *i == 0)
+                t.is_int() || t == Ty::Ptr || t == Ty::Bool || (t == Ty::V128 && i.get() == 0)
             }
             Const::Float(_) => t.is_float(),
             Const::Bool(_) => t == Ty::Bool,
@@ -290,11 +290,8 @@ impl FnCheck<'_> {
                     .ok_or_else(|| format!("unknown extern extern#{}", e.0))?;
                 Ok((&e.params, e.ret, e.noreturn, e.variadic))
             }
-            Callee::Ptr {
-                target,
-                params,
-                ret,
-            } => {
+            Callee::Ptr(through) => {
+                let (target, params, ret) = (&through.target, &through.params, &through.ret);
                 if self.operand_ty(target)? != Ty::Ptr {
                     return Err("indirect call target must be Ptr".into());
                 }

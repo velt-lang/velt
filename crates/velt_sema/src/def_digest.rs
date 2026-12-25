@@ -126,12 +126,15 @@ impl<'p> Digests<'p> {
         let at = self.open.len();
         self.open.push(d);
         let fields: Option<Vec<_>> = (a.fields.iter())
-            .map(|f| Some((&f.name, f.optional, self.part(f.ty)?)))
+            .map(|f| Some((&f.name, f.optional, f.presence, self.part(f.ty)?)))
             .collect();
         self.open.pop();
         let fields = fields?;
         let back = fields.iter().map(|(.., t)| t.back).min();
-        let fields: Vec<_> = fields.iter().map(|(n, o, t)| (*n, *o, t.digest)).collect();
+        let fields: Vec<_> = fields
+            .iter()
+            .map(|(n, o, p, t)| (*n, *o, *p, t.digest))
+            .collect();
         Some(Ty {
             // The name too: one with code (a literal with methods) isn't told by its fields.
             digest: hashed((2u8, &a.name, fields)),

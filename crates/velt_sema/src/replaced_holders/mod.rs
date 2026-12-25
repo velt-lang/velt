@@ -648,6 +648,7 @@ pub(crate) fn check(cx: &mut Ctx) {
         type_args: (type_args, std::cell::OnceCell::new()),
         shared,
         im,
+        open: Default::default(),
         nesting: Default::default(),
     };
     let mut counted = Vec::new();

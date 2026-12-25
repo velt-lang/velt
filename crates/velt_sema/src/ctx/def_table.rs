@@ -16,6 +16,7 @@ use std::panic::Location;
 use std::rc::Rc;
 
 use super::slots::Slots;
+use crate::any_iface_sites::{Key, Scan};
 
 /// A `Vec<T>` indexed by `DefId` number, with a frozen prefix, whose entries may be decoded on
 /// first use from a unit kept on disk ([`Lazy`]).
@@ -28,6 +29,17 @@ pub(crate) struct DefTable<T> {
     frozen_below: u32,
     /// The entries below it that are the program's again ([`DefTable::thaw_one`]).
     thawed: rustc_hash::FxHashSet<u32>,
+    /// What was read out of entries and is good until they are written ([`DefTable::kept`]).
+    kept: RefCell<Kept>,
+}
+
+/// What `any_iface_sites` reads out of each body of a table: empty past its end, and for an entry
+/// written since.
+#[derive(Clone, Default)]
+struct Kept {
+    /// What the scans depend on beside their bodies ([`DefTable::kept_for`]).
+    key: Key,
+    scans: Vec<Option<Rc<Scan>>>,
 }
 
 /// EXPERIMENT (#2943 M2): the encoded entries of a table read from a unit, each decoded on its
@@ -70,6 +82,7 @@ impl<T> DefTable<Option<T>> {
     /// of a std function the program doesn't reach (`lazy_std::units_stubs`), which is what a
     /// whole-program check has there.
     pub(crate) fn put_stub(&mut self, i: usize, x: T) {
+        self.written(i);
         match self.items.get_mut(i) {
             Some(slot) => *slot = Some(x),
             // SAFETY: an empty slot, which nothing refers to.
@@ -115,6 +128,7 @@ impl<T> Default for DefTable<T> {
             lazy: None,
             frozen_below: 0,
             thawed: Default::default(),
+            kept: Default::default(),
         }
     }
 }
@@ -128,6 +142,7 @@ impl<T> DefTable<T> {
             lazy: Some(Rc::new(lazy)),
             frozen_below: 0,
             thawed: Default::default(),
+            kept: Default::default(),
         }
     }
 
@@ -175,8 +190,41 @@ impl<T> DefTable<T> {
 
     /// Entry `i` to write, decoded if it wasn't.
     fn at_mut(&mut self, i: usize) -> &mut T {
+        self.written(i);
         self.fill(i);
         self.items.get_mut(i).expect("ICE: decoded entry")
+    }
+
+    /// What was kept of entry `i` is no longer so.
+    #[inline]
+    fn written(&mut self, i: usize) {
+        if let Some(scan) = self.kept.get_mut().scans.get_mut(i) {
+            *scan = None;
+        }
+    }
+
+    /// The scans kept from now on depend on `key`: those of another are dropped.
+    pub(crate) fn kept_for(&mut self, key: &Key) {
+        let kept = self.kept.get_mut();
+        if kept.key != *key {
+            kept.scans.clear();
+            kept.key = key.clone();
+        }
+    }
+
+    /// What `scan` reads out of entry `i`, kept until the entry is written. `scan` depends on
+    /// nothing else that changes but what [`Self::kept_for`] was told.
+    pub(crate) fn kept(&self, i: usize, scan: impl FnOnce(&T) -> Option<Scan>) -> Option<Rc<Scan>> {
+        if let Some(Some(s)) = self.kept.borrow().scans.get(i) {
+            return Some(s.clone());
+        }
+        let s = Rc::new(scan(self.at(i))?);
+        let scans = &mut self.kept.borrow_mut().scans;
+        if scans.len() <= i {
+            scans.resize(self.items.len(), None);
+        }
+        scans[i] = Some(s.clone());
+        Some(s)
     }
 
     /// Decode every entry not decoded yet.
@@ -226,6 +274,7 @@ impl<T> DefTable<T> {
         if self.frozen_below > 0 {
             violation(Location::caller());
         }
+        self.kept.get_mut().scans.clear();
         self.decode_all();
         self.items.all_mut().iter_mut()
     }
@@ -291,6 +340,7 @@ impl DefTable<Option<crate::hir::Def>> {
     /// already is marked too: which are depends on whether std's unit was just checked or loaded
     /// from disk.
     pub(crate) fn mark_absent(&mut self, i: usize) {
+        self.written(i);
         match self.items.get_mut(i) {
             Some(slot) => *slot = Some(crate::hir::Def::Absent),
             // SAFETY: a `Def` holds no borrow, so `Some(Def::Absent)` is valid for the type the
@@ -386,6 +436,7 @@ impl<T> From<Vec<T>> for DefTable<T> {
             lazy: None,
             frozen_below: 0,
             thawed: Default::default(),
+            kept: Default::default(),
         }
     }
 }

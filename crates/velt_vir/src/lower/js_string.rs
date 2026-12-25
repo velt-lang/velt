@@ -12,7 +12,7 @@ use super::hook_calls::{self as hooks, ty, HookTy};
 use super::hooks::Hook;
 use super::{FnLower, ScopeKind};
 use crate::lower::record::Overview;
-use crate::vir::{Operand, Place, Ty, STR_AGG};
+use crate::vir::{Operand, Place};
 
 impl FnLower<'_, '_> {
     /// Is an option's payload of type `e` written by [`Self::push_js_object`]: an object, a union
@@ -208,9 +208,9 @@ impl FnLower<'_, '_> {
     /// The text of the `any` at `held` (owned, dropped here) with the string hint, or with
     /// `"default"` when `concat`.
     fn push_any_text(&mut self, buf: &Operand, held: Place, concat: bool) {
-        let at = self.text_site();
+        let at = self.site_text();
         let a = ty::Any::arg(self.addr(held.clone()));
-        let at = ty::Str::arg(self.addr(at));
+        let at = ty::Str::arg(at);
         // The result is dropped here, on the one path that has it, not with the statement's
         // temporaries; the scope is the call's own (a glue function has none).
         self.push_scope(ScopeKind::Temps);
@@ -231,17 +231,6 @@ impl FnLower<'_, '_> {
             let str_ = self.cx.str_ty();
             self.drop_glue(s, str_);
         }
-    }
-
-    /// This location as text, for a text hook's stops (known when lowering).
-    fn text_site(&mut self) -> Place {
-        let text = self
-            .panic_loc()
-            .filter(|l| *l != super::srcloc::ARG_LOC)
-            .and_then(|l| self.cx.locs.as_ref().map(|m| m.describe(l)))
-            .unwrap_or_else(|| "an unknown location".into());
-        let at = self.str_lit(&text);
-        Place::local(self.copy_to_temp(at, Ty::Agg(STR_AGG)))
     }
 
     /// `push_js_object` of the object (no nothing) at `place` of the type `ty`. Under a

@@ -47,7 +47,7 @@ impl Refs {
                         Callee::Extern(id) => {
                             r.externs.insert(id.0 as usize);
                         }
-                        Callee::Ptr { target, .. } => r.operand(target),
+                        Callee::Ptr(through) => r.operand(&through.target),
                     }
                     args.iter().for_each(|o| r.operand(o));
                 }

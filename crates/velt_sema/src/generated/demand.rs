@@ -87,6 +87,32 @@ pub(crate) fn compute(cx: &mut Ctx) -> Vec<Instance> {
     found
 }
 
+/// Does no concrete code reach a generated function ([`may_reach`])? Told without the instances
+/// themselves; what is recorded for the answer is there for [`compute`].
+pub(crate) fn none(cx: &mut Ctx) -> bool {
+    let mut walked = std::mem::take(&mut cx.gen.binding.walked);
+    let none = match &walked.found {
+        Some((n, found)) if *n == cx.defs.len() => found.is_empty(),
+        _ if !walked.uses.is_empty() => false,
+        _ => {
+            crate::body::lazy_std::prepare_walk(cx);
+            let generated = generated_fns(cx);
+            generated.is_empty()
+                || matches!(may_reach(cx, &generated, &mut walked.calls), Reach::None)
+        }
+    };
+    cx.gen.binding.walked = walked;
+    none
+}
+
+/// The generated functions of the program.
+fn generated_fns(cx: &Ctx) -> FxHashSet<DefId> {
+    (0..cx.info.len() as u32)
+        .map(DefId)
+        .filter(|d| crate::body::lazy_std::walks(cx, *d) && cx.generator_of(*d).is_some())
+        .collect()
+}
+
 /// Do the types `targs` reach an error type, through their parts or the fields of the object
 /// types among them? `clean`: types known to reach none (from earlier calls), grown by this one.
 fn reaches_error(cx: &mut Ctx, targs: &[TyId], clean: &mut FxHashSet<TyId>) -> bool {
@@ -121,12 +147,7 @@ fn reaches_error(cx: &mut Ctx, targs: &[TyId], clean: &mut FxHashSet<TyId>) -> b
 fn compute_with(cx: &mut Ctx, walked: &mut Walked) -> Vec<Instance> {
     // In a check by units, of std's code the program has (`lazy_std::walks`).
     crate::body::lazy_std::prepare_walk(cx);
-    let generated: FxHashSet<DefId> = crate::timings::pass("demand::generated", || {
-        (0..cx.info.len() as u32)
-            .map(DefId)
-            .filter(|d| crate::body::lazy_std::walks(cx, *d) && cx.generator_of(*d).is_some())
-            .collect()
-    });
+    let generated = crate::timings::pass("demand::generated", || generated_fns(cx));
     if generated.is_empty() {
         return vec![];
     }

@@ -437,11 +437,7 @@ fn memory_copies_keep_the_heap() {
 #[test]
 fn an_indirect_call_through_the_object_keeps_the_heap() {
     stays_on_heap(|_, fb, b, _, t| {
-        let callee = Callee::Ptr {
-            target: copy_local(t),
-            params: vec![],
-            ret: Unit,
-        };
+        let callee = Callee::ptr(copy_local(t), vec![], Unit);
         fb.call(b, callee, vec![], None)
     });
 }

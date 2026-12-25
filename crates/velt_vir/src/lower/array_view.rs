@@ -94,7 +94,7 @@ impl Cx<'_> {
 
     /// May a value of the array type `t` be a view?
     pub(super) fn array_view(&self, t: TyId) -> bool {
-        !self.boxing.array_views.is_empty() && self.boxing.array_views.contains(&self.ph_rep(t))
+        self.boxing.array_views.has(|| self.ph_rep(t))
     }
 
     /// May an array of elements `e` be a view?

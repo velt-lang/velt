@@ -118,7 +118,7 @@ fn i64_behind(func: &Function, bi: usize, x: &Operand, at: usize) -> Option<Oper
         Operand::Const(Const::Float(v), Ty::F64)
             if v.fract() == 0.0 && v.abs() <= 4_503_599_627_370_496.0 =>
         {
-            Some(Operand::Const(Const::Int(*v as i128), Ty::I64))
+            Some(Operand::Const(Const::int(*v as i128), Ty::I64))
         }
         Operand::Copy(p) => {
             let (j, rv) = last_def(stmts, p, at)?;
@@ -221,12 +221,12 @@ fn push_within_2_52(func: &mut Function, bi: usize, c: Operand) -> Local {
         new_temp(func, Ty::U64),
         new_temp(func, Ty::Bool),
     );
-    let shift = Rvalue::Binary(BinOp::Add, c, Operand::Const(Const::Int(1 << 52), Ty::I64));
+    let shift = Rvalue::Binary(BinOp::Add, c, Operand::Const(Const::int(1 << 52), Ty::I64));
     let to_u64 = Rvalue::Cast(Operand::Copy(Place::local(shifted)), Ty::U64);
     let test = Rvalue::Binary(
         BinOp::Le,
         Operand::Copy(Place::local(u)),
-        Operand::Const(Const::Int(1 << 53), Ty::U64),
+        Operand::Const(Const::int(1 << 53), Ty::U64),
     );
     for (l, rv) in [(shifted, shift), (u, to_u64), (ok, test)] {
         push_stmt(func, bi, Stmt::Assign(Place::local(l), rv), None);

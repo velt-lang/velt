@@ -43,8 +43,14 @@ static ELEMENT_FLOW_STEPS: AtomicU64 = AtomicU64::new(0);
 static TYPE_SPELLING: AtomicU64 = AtomicU64::new(0);
 static RELATED: AtomicU64 = AtomicU64::new(0);
 static VIEW_COPY_STEPS: AtomicU64 = AtomicU64::new(0);
+static SLOT_PAIRS: AtomicU64 = AtomicU64::new(0);
 static ALIKE_TYPES: AtomicU64 = AtomicU64::new(0);
 static CLASS_STEPS: AtomicU64 = AtomicU64::new(0);
+static BODY_SCANS: AtomicU64 = AtomicU64::new(0);
+static FROZEN_PAIRS: AtomicU64 = AtomicU64::new(0);
+static ALIKE_PAIRS: AtomicU64 = AtomicU64::new(0);
+static GROUP_BUILDS: AtomicU64 = AtomicU64::new(0);
+static CHANGE_WALKS: AtomicU64 = AtomicU64::new(0);
 
 /// Adds `n` to `counter`.
 fn add(counter: &AtomicU64, n: u64) {
@@ -59,6 +65,32 @@ fn add_shared(counter: &AtomicU64, n: u64) {
 /// Adds `n` types looked at to find the object types that are one once lowered (`extra_keys`).
 pub(crate) fn add_alike_types(n: u64) {
     add(&ALIKE_TYPES, n);
+}
+
+/// A body was read for the conversions and instantiations it holds (`any_iface_sites::scan`).
+pub(crate) fn add_body_scan() {
+    add(&BODY_SCANS, 1);
+}
+
+/// A freezable type was compared with an object type (`freezable::with_related`).
+pub(crate) fn add_frozen_pair() {
+    add(&FROZEN_PAIRS, 1);
+}
+
+/// Two types were compared for a difference beside what the functions in them throw
+/// (`object_copies::alike`), parts of larger ones included.
+pub(crate) fn add_alike_pair() {
+    add(&ALIKE_PAIRS, 1);
+}
+
+/// The dispatch groups of the whole program were built (`throws::groups`).
+pub(crate) fn add_group_build() {
+    add(&GROUP_BUILDS, 1);
+}
+
+/// A function was walked for what it changes of a parameter (`ownership::local_async::changes`).
+pub(crate) fn add_change_walk() {
+    add(&CHANGE_WALKS, 1);
 }
 
 /// Adds `n` types looked at by a type search.
@@ -115,6 +147,12 @@ pub(crate) fn add_keyed_work(n: u64) {
 /// (`ownership::local_async::types`).
 pub(crate) fn add_class_steps(n: usize) {
     add(&CLASS_STEPS, n as u64);
+}
+
+/// Counts a part of a parameter's type compared with the argument's for a promise that never
+/// settles (`FnCx::never_promise_slot`).
+pub(crate) fn add_slot_pair() {
+    add(&SLOT_PAIRS, 1);
 }
 
 /// Adds a type looked into for what its values hold (`crate::object_copies::holds_by`).
@@ -234,6 +272,9 @@ pub struct CheckWork {
     /// Summary entries applied, key sets combined and fields looked at by the check of stores by
     /// key, and function values tried against the type of a call through a function value.
     pub keyed: u64,
+    /// Parts of parameters' types compared with their arguments' for a promise that never settles
+    /// (`FnCx::never_promise_slot`).
+    pub slot_pairs: u64,
     /// Types looked into for what their values hold (`object_copies::holds_by`).
     pub held_types: u64,
     /// Types looked into, or carried to a caller of a generic body, for the functions held as `any`
@@ -279,6 +320,17 @@ pub struct CheckWork {
     /// Definitions looked at to find the classes that extend one
     /// (`ownership::local_async::types`).
     pub class_steps: u64,
+    /// Bodies read for the conversions and instantiations they hold (`any_iface_sites`).
+    pub body_scans: u64,
+    /// Freezable types compared with the object types of the program (`freezable`).
+    pub frozen_pairs: u64,
+    /// Types, and parts of them, compared beside what the functions in them throw
+    /// (`object_copies::alike`).
+    pub alike_pairs: u64,
+    /// How often the dispatch groups of the whole program were built (`throws::groups`).
+    pub group_builds: u64,
+    /// Functions walked for what they change of a parameter (`ownership::local_async::changes`).
+    pub change_walks: u64,
 }
 
 /// See [`CheckWork`].
@@ -309,8 +361,14 @@ pub fn check_work() -> CheckWork {
         element_flow_steps: ELEMENT_FLOW_STEPS.load(Ordering::Relaxed),
         type_spelling: TYPE_SPELLING.load(Ordering::Relaxed),
         view_copy_steps: VIEW_COPY_STEPS.load(Ordering::Relaxed),
+        slot_pairs: SLOT_PAIRS.load(Ordering::Relaxed),
         alike_types: ALIKE_TYPES.load(Ordering::Relaxed),
         class_steps: CLASS_STEPS.load(Ordering::Relaxed),
+        body_scans: BODY_SCANS.load(Ordering::Relaxed),
+        frozen_pairs: FROZEN_PAIRS.load(Ordering::Relaxed),
+        alike_pairs: ALIKE_PAIRS.load(Ordering::Relaxed),
+        group_builds: GROUP_BUILDS.load(Ordering::Relaxed),
+        change_walks: CHANGE_WALKS.load(Ordering::Relaxed),
     }
 }
 

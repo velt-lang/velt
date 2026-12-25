@@ -122,7 +122,7 @@ impl Probes {
     fn reusable(&self, callee: &Callee) -> bool {
         match callee {
             Callee::Func(f) => self.lookups.contains_key(f) || self.hash.contains(f),
-            Callee::Extern(_) | Callee::Ptr { .. } => false,
+            Callee::Extern(_) | Callee::Ptr(_) => false,
         }
     }
 
@@ -135,7 +135,7 @@ impl Probes {
                     || self.read_only_fns.contains(f)
             }
             Callee::Extern(e) => self.compare == Some(*e),
-            Callee::Ptr { .. } => false,
+            Callee::Ptr(_) => false,
         }
     }
 
