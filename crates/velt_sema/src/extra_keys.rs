@@ -91,7 +91,7 @@ fn with_spreads(cx: &mut Ctx, mut keepers: FxHashSet<DefId>) -> FxHashSet<DefId>
             }
         });
     }
-    let alike = alike::Alike::new(cx);
+    let mut alike = alike::Alike::new(cx);
     let mut todo: Vec<DefId> = keepers.iter().copied().collect();
     loop {
         while let Some(d) = todo.pop() {
