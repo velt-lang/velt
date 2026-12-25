@@ -136,7 +136,11 @@ impl Cx<'_> {
     }
 
     /// Queues the executor in Velt's own exports (`seed_c_exports`).
+    /// None in a program that calls std's prebuilt object, which has them for itself.
     pub(super) fn seed_sched_exports(&mut self) {
+        if self.hir.calls_object() {
+            return;
+        }
         for i in 0..self.hir.c_exports().all().len() {
             if self
                 .hir

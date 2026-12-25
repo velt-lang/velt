@@ -22,8 +22,8 @@
 use rustc_hash::FxHashMap;
 
 use super::flow::{
-    ends_value, has_deref, maybe_written, semantic_edges, stmt_acc, term_acc, Acc, Bits, Susp,
-    Universe,
+    components, ends_value, has_deref, maybe_written, semantic_edges, stmt_acc, term_acc, Acc,
+    Bits, Susp, Universe,
 };
 use super::pts::{reach, Set};
 use crate::lower::successors;
@@ -33,6 +33,8 @@ use crate::vir::{Function, Stmt};
 thread_local! {
     /// Interference rows grown by [`interference`], which tests bound.
     pub(super) static ROW_UNIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Blocks visited by [`live_out`].
+    pub(super) static LIVE_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Which spilled locals interfere, over the universe of the spilled locals. Each pair is kept
@@ -246,11 +248,16 @@ fn live_out(f: &Function, units: &[Vec<Unit>], extra: &[(usize, usize)], n: usiz
     }
     let mut live_in = vec![Bits::new(n); nb];
     let mut out = vec![Bits::new(n); nb];
-    // A worklist, last block first: a block is visited again only when a successor's live-in
-    // set grew (sweeping every block until nothing changed cost sweeps × instructions).
+    // A worklist, each block after those it goes on to: a block is visited again only when a
+    // successor's live-in set grew (sweeping every block until nothing changed cost sweeps ×
+    // instructions). Not in the order of their numbers: the links that exits share
+    // (error_exits.rs) go on to blocks made before them, a chain as long as what is alive.
     let mut queued = vec![true; nb];
-    let mut work: std::collections::VecDeque<usize> = (0..nb).rev().collect();
+    let mut work: std::collections::VecDeque<usize> =
+        (components(&succs).into_iter()).flatten().collect();
     while let Some(b) = work.pop_front() {
+        #[cfg(test)]
+        LIVE_VISITS.with(|v| v.set(v.get() + 1));
         queued[b] = false;
         let mut o = Bits::new(n);
         for &s in &succs[b] {

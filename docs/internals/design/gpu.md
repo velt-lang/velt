@@ -185,7 +185,7 @@ export struct GpuType {
   /** An array of it has the same bytes in Velt's memory, so it can be copied as it is. */
   sameInMemory: bool;
   /** What a struct lacks at its end so that an array holds it as it is ("Vectors and matrices"). */
-  missingBytes: i64;
+  missingBytes: i64 = 0;
   /** The fields of a struct or vector; empty for a number. */
   fields: GpuField[];
 }

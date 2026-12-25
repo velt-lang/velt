@@ -1,0 +1,200 @@
+// check: no leaks
+// Expressions over the groups of a match (#6506): chains of `||`, `&&` and `??`, comparisons of two that
+// may be missing, and `typeof`. A group that matched nothing, `""`, is another value than one that took
+// no part.
+function u1(): void {
+  const m = /(\d+)(-(\d+))?/.exec("2024")!;
+  const e = /(x*)(y)?/.exec("q")!;
+  console.log(m[3] || m[2] || "end");
+  const x = m[3] || m[2] || "k";
+  const a = m[3];
+  console.log(x, a || m[3] || "end", a || m[2] || m[3], (a || m[3] || m[2]) ?? "all");
+}
+
+u1();
+
+function u2(): void {
+  const m = /(\d+)(-(\d+))?/.exec("2024")!;
+  const e = /(x*)(y)?/.exec("q")!;
+  const a = m[3];
+  const b = m[2];
+  const c = a ?? m[3];
+  const d = a ?? b;
+  console.log(c ?? "x", d ?? "y", c === undefined, a ?? b ?? m[1]);
+  let f = m[3];
+  f = f ?? f;
+  console.log(f ?? "z");
+  console.log(a && m[1] || m[3] || "w", (a && m[1]) ?? "u");
+}
+
+u2();
+
+function u3(): void {
+  const m = /(\d+)(-(\d+))?/.exec("2024")!;
+  const e = /(x*)(y)?/.exec("q")!;
+  const g = e[1];
+  console.log(
+    g || e[2] || "t",
+    (g || e[1]) === "",
+    (g || e[2]) === undefined,
+    (g && e[2]) === "",
+    (g ?? e[2]) === "",
+  );
+}
+
+u3();
+
+function u4(): void {
+  const m = /(\d+)(-(\d+))?/.exec("2024")!;
+  const e = /(x*)(y)?/.exec("q")!;
+  const z = /(\w+)(?:=(\d*))?(;)?/.exec("c=")!;
+  const a = z[2];
+  const b = z[3];
+  console.log(
+    a === b,
+    z[2] === z[3],
+    a !== b,
+    b === z[3],
+    a === z[2],
+    z[1] === b,
+    (z[1] && z[3]) === b,
+  );
+  console.log(((z[1] && z[3]) ?? (z[3] && z[1])) ?? "chain", ((b || z[3]) ?? z[2]) ?? "e");
+}
+
+u4();
+
+function u5(): void {
+  const m = /(a)|(b)|(c*)/.exec("x")!;
+  const s = "abc";
+  const v = m[1];
+  if (typeof v === "string") {
+    console.log("s", v);
+  } else {
+    console.log("u", v, v ?? "n");
+  }
+  if (typeof v !== "string") {
+    console.log("not", v);
+    return;
+  }
+  console.log("end", v.length);
+}
+
+u5();
+
+function u6(): void {
+  const m = /(a)|(b)|(c*)/.exec("x")!;
+  const s = "abc";
+  const c = s[9];
+  if (typeof c === "string") {
+    console.log("s", c);
+  } else {
+    console.log("u", c);
+  }
+}
+
+u6();
+
+function u7(): void {
+  const m = /(a)|(b)|(c*)/.exec("x")!;
+  const s = "abc";
+  let v = m[3];
+  v = m[2] && v;
+  console.log(typeof v === "string" ? "v" + v : v === m[2]);
+  switch (typeof v) {
+    case "string":
+      console.log("str");
+      break;
+    case "undefined":
+      console.log("undef", v);
+      break;
+  }
+}
+
+u7();
+
+function u8(): void {
+  const m = /(a)|(b)|(c*)/.exec("x")!;
+  const s = "abc";
+  const x = m[1] ?? m[2];
+  console.log(1, x ?? "d");
+  const y = m[1] ?? m[1];
+  console.log(2, y ?? "d");
+  console.log(3, (m[1] ?? m[2]) ?? "d");
+  console.log(4, m[1] ?? m[2] ?? "d");
+  const z = (m[1] ?? m[2]);
+  console.log(5, `${z}`);
+  console.log(6, `${m[1] ?? m[2]}`, String(m[1] ?? m[2]));
+  console.log(7, m[1] ?? m[2]);
+  const v = m[1];
+  console.log(8, (v ?? m[2]) ?? "d", (m[2] ?? v) ?? "d");
+  console.log(9, (m[1] || m[2]) ?? "d", (m[1] && m[2]) ?? "d");
+}
+
+u8();
+
+function u9(): void {
+  const m = /(a)|(b)|(c*)/.exec("x")!;
+  const s = "abc";
+  const c = s[9];
+  switch (typeof c) {
+    case "string":
+      console.log("str");
+      break;
+    default:
+      console.log("other");
+  }
+  const d = typeof c;
+  console.log(d, typeof s[9]);
+}
+
+u9();
+
+// A variable beside a call, and beside a group that is always there and matched nothing.
+function u10(): void {
+  const m = /(x*)(y)?(z{0,1})/.exec("")!;
+  const w = m[2];
+  const [, v = "P", u] = m;
+  const same = (s: string) => s;
+  console.log(1, w === m[3], m[3] === w, w !== m[3], w === m[1]);
+  console.log(2, w === "".trim(), w === same(""), same("") !== w);
+  console.log(3, u === m[3], u === v, v);
+  let c = "xy".replace(/(x)/, "$1") === "xy" ? m[2] : m[1];
+  console.log(4, c === same(""), c === (c = "q"), c === same(c = "z"), c);
+}
+
+u10();
+
+// Checked once per level, however deep.
+function u11(): void {
+  const m = /(a)?(b)?(c)/.exec("c")!;
+  const a = m[1];
+  const b = m[2];
+  let w = /(x)(y)?/.exec("xy")![2];
+  console.log(1, w === (w = "q"), w, (w = "r") === w);
+  // prettier-ignore
+  console.log(2, a ?? (b ?? (a ?? (b ?? (a ?? (b ?? (a ?? (b ?? (a ?? (b ?? (a ?? (b ?? (a ?? (b ?? (a ?? (b ?? (a ?? (b ?? (a ?? (b ?? (a ?? (b ?? (a ?? (b ?? (a ?? (b ?? (a ?? (b ?? (a ?? (b ?? (a ?? (b ?? (a ?? (b ?? (a ?? (b ?? (a ?? (b ?? (a ?? (b ?? (m[3])))))))))))))))))))))))))))))))))))))))));
+}
+
+u11();
+
+// `??` nested left, right and both ways, of variables, direct reads and others that may be missing.
+function u12(): void {
+  const m = /(\d*)(-(\d+))?/.exec("")!;
+  const a = m[3];
+  const b = m[2];
+  const e = m[1];
+  const mp = new Map<string, string>();
+  const xs: string[] = [];
+  const y: any = undefined;
+  console.log(1, (a ?? (m[2] ?? m[3])) ?? "t", (a ?? (b ?? m[3])) ?? "t", (a ?? (m[2] ?? b)) ?? "t");
+  console.log(2, (a ?? m[2]) ?? (m[3] ?? "t"), (m[2] ?? a) ?? (b ?? "t"));
+  console.log(3, a ?? ((m[2] ?? m[3]) ?? "t"), a ?? ((b ?? m[2]) ?? "t"), a ?? (m[2] ?? (b ?? "t")));
+  console.log(4, (a ?? mp.get("k")) ?? "t", a ?? (mp.get("k") ?? "t"));
+  console.log(5, (a ?? (xs[4] ?? m[3])) ?? "t", (a ?? (b ?? xs[4])) ?? "t", (xs[4] ?? (a ?? m[2])) ?? "t");
+  console.log(6, (a ?? (y ?? m[3])) ?? "t", (y ?? (a ?? b)) ?? "t");
+  console.log(8, m[1] ?? (a ?? mp.get("k")), m[2] ?? (a ?? mp.get("k")), (m[3] ?? (b ?? mp.get("k"))) ?? "t");
+  console.log(7, [(a ?? (m[2] ?? e)) ?? "t", (e ?? (m[2] ?? a)) ?? "t", (a ?? (b ?? m[1])) ?? "t"]);
+}
+
+u12();

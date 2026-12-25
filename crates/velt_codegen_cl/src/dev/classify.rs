@@ -176,8 +176,12 @@ fn signature_change(old: &Facts, new: &Facts) -> Option<String> {
 fn main_change(old: &Facts, new: &Facts) -> Option<String> {
     let mut keys: Vec<&String> = old.main.union(&new.main).collect();
     keys.sort();
+    let other = |k: &String| {
+        let code = old.main_code.get(k).zip(new.main_code.get(k));
+        changed(old, new, k) && code.is_none_or(|(a, b)| a != b)
+    };
     keys.into_iter()
-        .find(|k| changed(old, new, k))
+        .find(|k| other(k))
         .map(|_| MAIN_CHANGED.to_string())
 }
 

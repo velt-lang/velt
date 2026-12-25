@@ -8,6 +8,10 @@ use super::*;
 /// `Atomic<u64>` that starts at 0, as std declares them (std/lang/hooks/process_statics.velt).
 pub(super) fn define_statics(program: &mut vir::Program, statics: &[String]) {
     for symbol in statics {
+        if let Some((symbol, id, bytes)) = entries::word_of(symbol) {
+            define_word(program, symbol, id, bytes);
+            continue;
+        }
         if (program.statics.iter()).any(|s| s.symbol.as_ref() == Some(symbol)) {
             continue;
         }
@@ -25,6 +29,25 @@ pub(super) fn define_statics(program: &mut vir::Program, statics: &[String]) {
             ..Default::default()
         });
     }
+}
+
+/// Make static atomic `id` of `program` the word the objects it links import as `symbol`: its own
+/// where its code reaches it, else a new one that starts as `bytes`.
+fn define_word(program: &mut vir::Program, symbol: &str, id: u64, bytes: Vec<u8>) {
+    let own = program.statics.iter_mut().find(|s| s.mutable == Some(id));
+    if let Some(s) = own {
+        s.symbol = Some(symbol.to_string());
+        s.linkage = vir::Linkage::Export;
+        return;
+    }
+    program.statics.push(vir::StaticData {
+        align: bytes.len() as u32,
+        bytes,
+        mutable: Some(id),
+        symbol: Some(symbol.to_string()),
+        linkage: vir::Linkage::Export,
+        ..Default::default()
+    });
 }
 
 /// Add the externs `tls` (the thread-local values of the objects `program` links) to `program`
