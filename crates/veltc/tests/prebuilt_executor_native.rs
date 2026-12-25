@@ -266,8 +266,15 @@ async function main() {
 }
 "#;
 
+/// The size of the program [`velt`] built last.
+fn size(dir: &Path) -> u64 {
+    let exe = dir.join(if cfg!(windows) { "a.exe" } else { "a" });
+    std::fs::metadata(exe).unwrap().len()
+}
+
 /// A program that loads the executor's internals calls the object for the functions it defines:
-/// it checks and compiles fewer, and prints the same.
+/// it checks and compiles a third of the functions at most (the executor's threads' own, which C
+/// calls, are only the object's), and prints the same. Of the object it keeps what it reaches.
 #[test]
 fn a_program_with_executor_internals_calls_the_object_too() {
     let tmp = test_dir::TestDir::new();
@@ -276,16 +283,15 @@ fn a_program_with_executor_internals_calls_the_object_too() {
     for (src, out) in [(SIGNAL, "true\n"), (SERVER, "[ 'ONE', 'THREE' ] 8\n")] {
         let (err, ran) = velt(dir, src, &[], &[OFF]);
         assert_eq!(text(&ran.stdout), out, "{}", text(&ran.stderr));
-        let without = functions(&err);
+        let (without, size_without) = (functions(&err), size(dir));
         let (err, ran) = velt(dir, src, &[], &[]);
         assert_eq!(text(&ran.stdout), out, "{}", text(&ran.stderr));
         assert_eq!(linked(&err), SHARES, "{err}");
         if SHARES {
             let with = functions(&err);
-            assert!(
-                with * 10 < without * 7,
-                "{with} functions, {without} without"
-            );
+            assert!(with * 3 < without, "{with} functions, {without} without");
+            let size = size(dir);
+            assert!(size < size_without, "{size} bytes, {size_without} without");
         }
     }
 }
