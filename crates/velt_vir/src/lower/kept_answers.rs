@@ -12,7 +12,6 @@
 //!   the body of a function that only returns checks; transitive, so the whole map is compared.
 //! - `plain_returns`: whether a function only returns tuples it has just made (plain_tuples.rs),
 //!   from its body and its callees'; transitive as well.
-//! - `literal_returns`: whether it returns nothing but tuple literals (apart_returns.rs), from its body.
 //! - `asyncs`: an async function's state (async_fn/), from its body.
 //! - `lay.envs`: a closure's environment (layout.rs), from its captures.
 //! - `by_ref_params`: the closures whose scalar params are passed by pointer (async_fn/sync.rs).
@@ -62,6 +61,7 @@
 //! - `fn_replaceable_memo`: from types and `hir::Program::code_written`, which the interface check
 //!   compares with the declarations.
 //! - `generated_canon`: `hir::Program::generated`, which warm sema keeps equal.
+//! - `literal_returns`: never asked in a dev build (apart_returns.rs).
 //! - `glue_slots`: a dev build keeps every table entry (`GlueSlots::keep_all`).
 //! - `lay` but the three above: layouts per type and class hierarchy (`value`, `views`,
 //!   `objs`, `boxes`, `headers`, `extended`, `class_ids`, `class_displays`, `empty_display`,
@@ -109,7 +109,6 @@ pub(super) struct Asked {
     by_ref: FxHashSet<(DefId, Vec<TyId>)>,
     cpu_checks: FxHashMap<DefId, Option<bool>>,
     plain_returns: FxHashMap<DefId, bool>,
-    literal_returns: FxHashMap<DefId, bool>,
     /// The runtime functions that observe `await` steps the program called (`no_await_steps`).
     observers: usize,
     whole: Whole,
@@ -206,7 +205,6 @@ impl Cx<'_> {
         self.by_ref_params.retain(|(d, _)| !edited(*d));
         let cpu_checks = std::mem::take(&mut self.cpu_checks.known);
         let plain_returns = std::mem::take(&mut self.plain_returns);
-        let literal_returns = std::mem::take(&mut self.literal_returns);
         let observers = self.observers();
         self.lay.value_wraps.retain(|(d, _), _| !edited(*d));
         self.lay.gen_tables.retain(|(d, _), _| !edited(*d));
@@ -228,7 +226,6 @@ impl Cx<'_> {
             by_ref,
             cpu_checks,
             plain_returns,
-            literal_returns,
             observers,
             whole,
             files: files.to_vec(),
@@ -280,14 +277,6 @@ impl Cx<'_> {
                 let name = name(self, d);
                 return Err(format!(
                     "the edit changes whether `{name}` is a known CPU check"
-                ));
-            }
-        }
-        for (d, was) in asked.literal_returns {
-            if self.returns_literals(d) != was {
-                let name = name(self, d);
-                return Err(format!(
-                    "the edit changes whether `{name}` only returns tuple literals"
                 ));
             }
         }

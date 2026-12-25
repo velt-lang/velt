@@ -44,11 +44,11 @@ export function pair(x: number): [number, number] {
     }
 }
 
-/// A caller in another file that takes a returned pair apart calls the instance that returns its
-/// elements (velt_vir `apart_returns.rs`), which only a function that returns nothing but literals
-/// has.
+/// A caller in another file that takes a returned pair apart runs an instance that returns the pair's
+/// elements (velt_vir `apart_returns.rs`), whatever the function returns: an edit that has it return
+/// a literal no more, or again, is spliced, and leaves the caller as it is.
 #[test]
-fn an_edit_changing_whether_a_function_returns_only_literals_lowers_whole() {
+fn an_edit_of_what_a_function_returns_leaves_a_caller_that_takes_it_apart() {
     let main = "import { pair } from \"./lib\";
 type Box = { at: [number, number]; name?: string };
 function main() {
@@ -69,10 +69,10 @@ function main() {
     for (from, to) in [(literal, held.as_str()), (held.as_str(), literal)] {
         let mut d = Differential::start(&[("main.velt", main), ("lib.velt", from)])
             .expect("the program builds");
-        let out = d.reload(&[("lib.velt", to)]);
-        assert!(matches!(out, Reload::Warm), "{out:?}");
-        let whole = d.whole.clone().unwrap_or_default();
-        assert!(whole.contains("only returns tuple literals"), "{whole:?}");
-        assert!(matches!(d.reload(&[("lib.velt", from)]), Reload::Warm));
+        for text in [to, from] {
+            let out = d.reload(&[("lib.velt", text)]);
+            assert!(matches!(out, Reload::Warm), "{out:?}");
+            assert_eq!(d.whole, None);
+        }
     }
 }

@@ -689,8 +689,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 }
                 // A call's promise returned unstarted (async_fn/lazy_return.rs).
                 self.lazy_call |= self.lazy_return(v);
-                let apart = self.apart_value(v);
-                let op = self.consume(apart.as_ref().unwrap_or(v));
+                let op = self.returned_value(v);
                 self.lazy_call = false;
                 self.emit_return(Some(op));
             } else {

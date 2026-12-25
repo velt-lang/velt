@@ -6,6 +6,10 @@
 //! (`Work::Apart`), which returns the elements in a tuple that is never an object: its type is the
 //! function's result with one empty element more, which no program names. Every other call, and a
 //! function value, runs the function as it is.
+//!
+//! Under `velt dev` each function of the program that returns a tuple has one, whatever it returns:
+//! one that returns something else takes its own tuple apart. So an edit of its body changes nothing
+//! in its callers, of which `main` can't be swapped once it ran.
 
 use velt_sema::hir::{self, Callee, DefId, ExprKind as E, PatKind as P, TyId, TyKind};
 
@@ -53,7 +57,26 @@ fn with_empty(e: &hir::Expr, ty: TyId, unit: TyId) -> hir::Expr {
     }
 }
 
+/// Is `f` a function or method of the program that runs at its call and captures nothing?
+fn of_program(f: &hir::FnDef) -> bool {
+    !(f.is_async || f.is_generator)
+        && f.captures.is_empty()
+        && !(f.name).starts_with(velt_common::std_modules::CANONICAL_PREFIX)
+}
+
 impl Cx<'_> {
+    /// Do calls of function `d` whose result is taken apart run an `Apart` instance?
+    fn has_apart(&mut self, d: DefId) -> bool {
+        if !self.glue_slots.keep_all {
+            return self.returns_literals(d);
+        }
+        let hir = self.hir;
+        match hir.def(d) {
+            hir::Def::Fn(f) => of_program(f) && matches!(self.raw_kind(f.ret), TyKind::Tuple(_)),
+            _ => false,
+        }
+    }
+
     /// Does function `d` of the program return nothing but tuple literals?
     pub(super) fn returns_literals(&mut self, d: DefId) -> bool {
         super::record::answer("returns_literals", d, || self.find_returns_literals(d))
@@ -66,10 +89,7 @@ impl Cx<'_> {
         let hir = self.hir;
         let is = match hir.def(d) {
             hir::Def::Fn(f) => {
-                !(f.is_async || f.is_generator)
-                    && f.captures.is_empty()
-                    && !(f.name).starts_with(velt_common::std_modules::CANONICAL_PREFIX)
-                    && super::plain_tuples::each_return(f, &mut |e| literals(e))
+                of_program(f) && super::plain_tuples::each_return(f, &mut |e| literals(e))
             }
             _ => false,
         };
@@ -108,7 +128,7 @@ impl FnLower<'_, '_> {
             return None;
         };
         let simple = |p: &hir::Pat| matches!(p.kind, P::Binding(..) | P::Wildcard);
-        if !self.cx.tuple_view(ty) || !names.iter().all(simple) || !self.cx.returns_literals(*d) {
+        if !self.cx.tuple_view(ty) || !names.iter().all(simple) || !self.cx.has_apart(*d) {
             return None;
         }
         let apart = self.cx.apart_ty(ty)?;
@@ -131,11 +151,27 @@ impl FnLower<'_, '_> {
         Some((pat, call))
     }
 
-    /// What `return e` of an `Apart` instance returns; `None` in any other function.
-    pub(super) fn apart_value(&mut self, e: &hir::Expr) -> Option<hir::Expr> {
-        let ty = self.apart_ret?;
-        let unit = self.cx.intern(TyKind::Unit);
-        Some(with_empty(e, ty, unit))
+    /// The value of `return e`, owned; in an `Apart` instance, what that returns.
+    pub(super) fn returned_value(&mut self, e: &hir::Expr) -> Operand {
+        let Some(ty) = self.apart_ret else {
+            return self.consume(e);
+        };
+        if literals(e) {
+            let unit = self.cx.intern(TyKind::Unit);
+            return self.consume(&with_empty(e, ty, unit));
+        }
+        let v = self.consume(e);
+        if self.dead() {
+            return v;
+        }
+        let from = self.sub(e.ty);
+        let at = self.place_of(v, from);
+        self.own_place(at.clone(), from);
+        let made = self.apart_made(Operand::Copy(at), from, ty);
+        if let Operand::Copy(p) = &made {
+            self.take_temp(p);
+        }
+        made
     }
 
     /// The tuple `v` of type `from`, which the function as it is made (a call that needs another
