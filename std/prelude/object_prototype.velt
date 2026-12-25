@@ -1,7 +1,12 @@
 // Prelude: `ObjectPrototype`, the prototype objects `Object.getPrototypeOf(v)`,
 // `Object.prototype` and `C.prototype` give (velt_sema `object_prototypes.rs`).
 
-import { INSPECT, PROTOTYPE_HAS_KEY, PROTOTYPE_SAME_AS } from "velt/lang/hooks/keys";
+import {
+  INSPECT,
+  PROTOTYPE_BASE,
+  PROTOTYPE_HAS_KEY,
+  PROTOTYPE_SAME_AS,
+} from "velt/lang/hooks/keys";
 import { objectPrototypeKey } from "velt/lang/hooks/record";
 
 /**
@@ -20,6 +25,8 @@ export class ObjectPrototype {
   private text: string;
   // Whether `JSON.stringify` writes `[]` (`Array.prototype`) rather than `{}`.
   private array: bool;
+  // Its own prototype; `null` for `Object.prototype`.
+  private base: ObjectPrototype | null;
 
   /**
    * A prototype (sema calls this for `Object.prototype`, `C.prototype` and
@@ -28,12 +35,19 @@ export class ObjectPrototype {
    * @param shown - What `console.log` shows.
    * @param text - What `String(p)` gives.
    * @param array - Whether `JSON.stringify` writes `[]` rather than `{}`.
+   * @param base - Its own prototype (`null` for `Object.prototype`).
    */
-  constructor(tag: string, shown: string, text: string, array: bool) {
+  constructor(tag: string, shown: string, text: string, array: bool, base: ObjectPrototype | null) {
     this.tag = tag;
     this.shown = shown;
     this.text = text;
     this.array = array;
+    this.base = base;
+  }
+
+  /** `Object.getPrototypeOf(p)` of the prototype (the hook `anyPrototypeBase`). */
+  [PROTOTYPE_BASE](): ObjectPrototype | null {
+    return this.base;
   }
 
   /** `a === b` of two prototypes (the hook `prototypeSame`). */

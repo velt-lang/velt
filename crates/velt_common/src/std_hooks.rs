@@ -632,6 +632,8 @@ with_outside_hooks! {
     // record.velt: `k in r` for a key known only at run time, and `===` on prototypes.
     /// `a === b` on prototypes (`velt_sema` `object_prototypes.rs`).
     prototype_same => lang_hooks_record, "prototypeSame", sig((&or_null(ObjectPrototype), &or_null(ObjectPrototype)) -> bool);
+    /// `Object.getPrototypeOf(p)` of a prototype held as `any` (`object_prototypes.rs`).
+    any_prototype_base => lang_hooks_record, "anyPrototypeBase", sig((&any) -> or_null(ObjectPrototype));
     /// `key in p` of a prototype for a key known only at run time (`velt_sema` `in_keys.rs`).
     prototype_in => lang_hooks_record, "prototypeIn", sig((&string, &ObjectPrototype) -> bool);
     /// `k in r` of a record for a key known only at run time (`velt_sema` `in_keys.rs`).
@@ -675,6 +677,8 @@ with_outside_hooks! {
     /// `JSON.stringify` of a proxy held as `any`, from std/encoding/json/any.velt's `writeJsonAny`.
     json_write_proxy => lang_hooks_proxy_json, "jsonWriteProxy", sig((&mut StringBuilder, move any) -> bool);
     deep_eq_proxy => lang_hooks_proxy_equal, "deepEqProxy", sig((&any, &any, bool) -> bool);
+    /// The target of a proxy, or the value itself (`Object.getPrototypeOf`, `object_prototypes.rs`).
+    proxy_target_of => lang_hooks_proxy_equal, "proxyTargetOf", sig((move any) -> any);
     /// `delete o.k` / `delete o[k]` of an `any`: a proxy's `deleteProperty` trap (`proxy.rs`).
     any_delete_proxy => lang_hooks_proxy_delete, "anyDeleteProxy", sig((&any, &any) -> bool);
     /// `delete o.k` / `delete o[k]` of an `any` that may be a proxy, strict code: `""`, or the

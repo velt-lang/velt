@@ -80,3 +80,65 @@ console.log(
   protos.has(Array.prototype),
   protos.has(Map.prototype),
 );
+
+// Up the chain (Redux's test for a plain object): the last one's is `null`.
+class Named extends Point {
+  name = "n";
+}
+
+function depth(v: unknown): number {
+  let n = 0;
+  let proto: unknown = Object.getPrototypeOf(v);
+  while (proto !== null) {
+    n++;
+    proto = Object.getPrototypeOf(proto);
+  }
+  return n;
+}
+
+function isPlainObject(obj: unknown): boolean {
+  if (typeof obj !== "object" || obj === null) {
+    return false;
+  }
+  let proto: unknown = obj;
+  while (Object.getPrototypeOf(proto) !== null) {
+    proto = Object.getPrototypeOf(proto);
+  }
+  return Object.getPrototypeOf(obj) === proto;
+}
+
+console.log(
+  depth({}),
+  depth([1]),
+  depth(new Point()),
+  depth(new Named()),
+  depth(new Date(0)),
+  depth(new Map([[1, 2]])),
+);
+console.log(
+  depth(new Failure("x")),
+  depth(new TypeError("x")),
+  depth(1),
+  depth(() => 1),
+  depth(bare),
+);
+console.log(
+  isPlainObject({ a: 1 }),
+  isPlainObject([1]),
+  isPlainObject(new Point()),
+  isPlainObject(new Date(0)),
+);
+const named: unknown = Object.getPrototypeOf(new Named() as unknown);
+console.log(named === Named.prototype, Object.getPrototypeOf(named) === Point.prototype);
+console.log(
+  Object.getPrototypeOf(Object.getPrototypeOf([1] as unknown) as unknown) === Object.prototype,
+);
+
+// A proxy's is its target's, and a promise is no plain object.
+const state: unknown = new Proxy({ a: 1 } as any, {});
+const list: unknown = new Proxy([1] as any, {});
+const nested: unknown = new Proxy(new Proxy(new Point() as any, {}) as any, {});
+console.log(plain(state), plain(list), Object.getPrototypeOf(list) === Array.prototype);
+console.log(Object.getPrototypeOf(nested) === Point.prototype, isPlainObject(state));
+const promise: unknown = Promise.resolve(1);
+console.log(plain(promise), Object.getPrototypeOf(promise) === Promise.prototype, depth(promise));

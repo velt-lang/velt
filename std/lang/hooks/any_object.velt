@@ -161,9 +161,9 @@ export function anyPrototype(v: any): ObjectPrototype | null {
     return Array.prototype;
   }
   if (typeof v === "object") {
-    return Object.prototype;
+    return anyIsPromise(v) ? Promise.prototype : Object.prototype;
   }
-  return new ObjectPrototype(typeof v, "", "", false);
+  return new ObjectPrototype(typeof v, "", "", false, Object.prototype);
 }
 
 /** `Object.getPrototypeOf(r)` of an `any` holding a record: `null` for `Object.create(null)`'s. */
