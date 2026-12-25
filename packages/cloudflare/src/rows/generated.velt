@@ -1,0 +1,15 @@
+// cloudflare (internal): the functions whose bodies are generated for each row type at compile time
+// (rows/generate/rows.velt). The code they generate calls what is imported here.
+
+import { D1Rows } from "../d1_rows";
+import { BLOB, BOOL, FLOAT, INT, NULL, TEXT } from "../frame_writer";
+import { exactInteger, jsonCell, missingColumn, rowAsJson, rowsAsJson, wrongCell } from "./cell";
+
+/**
+ * Every remaining row of `src` as a `T`: by column when `T` is an object, a struct or a class, else
+ * through the rows' JSON text. Throws for a row that does not fit.
+ */
+export declare generated("./generate/rows") function rowsInto<T>(src: D1Rows): T[] throws Error;
+
+/** The current row of `src` (`next()` returned true), as `rowsInto` reads each. */
+export declare generated("./generate/rows") function rowInto<T>(src: D1Rows): T throws Error;

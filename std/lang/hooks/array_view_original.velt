@@ -56,14 +56,21 @@ export function writeLength(target: any, n: number, grows: bool) {
   }
 }
 
-/** Element `k` of a mirror, `now`, written to the original unless it is the original's own. */
+/**
+ * Element `k` of a mirror, `now`, written to the original. One given a value (`stored`) goes back
+ * also when the original has the same (#6772); `v[i].x = 1` writes into the element, not over it, so
+ * the original's own object stays then.
+ */
 @noInline
-export function writeOther(target: any, k: number, now: any) {
-  if (k < (target.length as number)) {
-    const was: any = target[k];
-    if (was === now && (typeof now !== "number" || Object.is(was, now))) {
-      return;
-    }
+export function writeOther(target: any, k: number, now: any, stored: bool) {
+  if (!stored && isReference(now) && k < (target.length as number) && target[k] === now) {
+    return;
   }
   target[k] = now;
+}
+
+/** Is `x` something that can be written into (an object, an array, a function)? */
+function isReference(x: any): bool {
+  const kind = typeof x;
+  return (kind === "object" && x !== null) || kind === "function";
 }
