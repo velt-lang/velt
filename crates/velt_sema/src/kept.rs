@@ -31,9 +31,10 @@ use std::mem::ManuallyDrop;
 use crate::body::lazy_std::Assumed;
 use crate::ctx::Ctx;
 use crate::hir::DefId;
+use crate::kept_literals::{self, LiteralEdit, Versions};
 pub(crate) use crate::kept_reload::Facts;
 use crate::kept_reload::{
-    decl_at, decl_path, find_decl, hash_of, others_stay, same_nested_items, signature,
+    decl_at, decl_path, find_decl, hash_of_module, others_stay, same_nested_items, signature,
 };
 use crate::std_load::StdLoads;
 use crate::SourceModule;
@@ -275,7 +276,10 @@ impl PendingKept {
         self.owned.sources = Some(sources);
         self.owned.loads = loads;
         Ok(KeptCheck {
+            ready: RefCell::default(),
+            used: RefCell::default(),
             owned: self.owned,
+            versions: RefCell::default(),
             checked: self.checked,
         })
     }
@@ -288,10 +292,20 @@ pub struct Refused {
     pub loads: Option<StdLoads>,
 }
 
+type Ready = RefCell<Option<Box<Ctx<'static>>>>;
+
 /// A check kept by the dev host: the checking context of the running version, before its
 /// finishing steps, with everything it borrows (module docs).
 pub struct KeptCheck {
+    /// A copy of the context reloads start from, made ahead ([`Self::prepare`]). Before `owned`,
+    /// which holds what it borrows: dropped first.
+    ready: Ready,
+    /// The copy the last reload used, dropped with the next [`Self::prepare`]: that takes as long
+    /// as a small edit's check. (Dropping it reads nothing it borrows, module docs.)
+    used: Ready,
     owned: Owned,
+    /// What the last version was made from, for a save that changes literals alone.
+    versions: RefCell<Versions>,
     /// Where the rewrites' copy the context checked is, when `owned.stage` holds it.
     checked: Place,
 }
@@ -302,6 +316,25 @@ unsafe impl Send for KeptCheck {}
 impl KeptCheck {
     fn cx(&self) -> &Ctx<'static> {
         &self.owned.ctx
+    }
+
+    /// Makes the copy of the kept context that the next reload checks its edit in, unless there
+    /// is one. It takes longer than the check of a small edit, so the dev host makes it once it
+    /// has answered a reload, when nobody waits for it.
+    pub fn prepare(&self) {
+        let Some(before) = &self.owned.before else {
+            return;
+        };
+        self.used.take();
+        let mut ready = self.ready.borrow_mut();
+        if ready.is_none() {
+            *ready = Some(Box::new(Ctx::clone(before)));
+        }
+    }
+
+    /// Is the next reload's copy made ([`Self::prepare`])?
+    pub fn is_prepared(&self) -> bool {
+        self.ready.borrow().is_some()
     }
 
     /// The modules the context checked, their paths in order (generated ones included).
@@ -390,6 +423,7 @@ impl KeptCheck {
             let defs = (names.iter())
                 .map(|name| find_fn(&cx, name))
                 .collect::<Result<Vec<_>, String>>()?;
+            crate::timings::start();
             let from = check_again(&mut cx, &defs, |_, _| Ok(()))?;
             finish(cx, opts, from, assumed.clone()).map(|(p, _)| p)
         })
@@ -409,7 +443,8 @@ impl KeptCheck {
         root: usize,
         edited: &[(String, String)],
         opts: crate::CheckOptions,
-    ) -> Result<(Box<crate::hir::Program>, velt_common::Diagnostics), String> {
+        literals: bool,
+    ) -> Result<Reloaded, String> {
         let Some(input) = self.owned.input.as_deref() else {
             return Err("the parsed modules are not kept".into());
         };
@@ -439,7 +474,7 @@ impl KeptCheck {
             std::mem::forget(std::mem::replace(&mut modules.modules[i], new));
             modules.fresh.push(i);
         }
-        self.reload(&modules.modules, root, edited, opts)
+        self.reload_as(&modules.modules, root, edited, opts, literals)
     }
 
     /// The program after an edit of function bodies alone (dev-warm-front-end.md step 3 "C3"):
@@ -458,12 +493,42 @@ impl KeptCheck {
         edited: &[(String, String)],
         opts: crate::CheckOptions,
     ) -> Result<(Box<crate::hir::Program>, velt_common::Diagnostics), String> {
-        struct Shared<'a>(&'a Ctx<'static>, &'a [SourceModule], &'a Assumed);
-        // SAFETY: as in `reload_unchanged`; the edited modules are only read.
+        match self.reload_as(modules, root, edited, opts, false)? {
+            Reloaded::Program(p, diags) => Ok((p, diags)),
+            Reloaded::Literals(_) => Err("ICE: literals not asked for".into()),
+        }
+    }
+
+    /// The version the last reload gave is the one the finished program at hand is of: what the
+    /// next save is compared with ([`Reloaded::Literals`]).
+    pub fn taken(&self) {
+        let mut versions = self.versions.borrow_mut();
+        versions.last = versions.next.take();
+    }
+
+    /// [`Self::reload`]; with `literals`, an edit of literals alone gives what it changes of the
+    /// last version's finished program instead of a program.
+    fn reload_as(
+        &self,
+        modules: &[SourceModule],
+        root: usize,
+        edited: &[(String, String)],
+        opts: crate::CheckOptions,
+        literals: bool,
+    ) -> Result<Reloaded, String> {
+        struct Shared<'a>(
+            &'a Ctx<'static>,
+            &'a [SourceModule],
+            &'a Assumed,
+            &'a Ready,
+            &'a Ready,
+        );
+        // SAFETY: as in `reload_unchanged`; the edited modules are only read, and the copies are
+        // only taken and put on sema's thread, while this thread waits for it.
         unsafe impl Sync for Shared<'_> {}
         impl<'a> Shared<'a> {
-            fn get(&self) -> (&Ctx<'static>, &'a [SourceModule], &Assumed) {
-                (self.0, self.1, self.2)
+            fn get(&self) -> (&Ctx<'static>, &'a [SourceModule], &Assumed, [&Ready; 2]) {
+                (self.0, self.1, self.2, [self.3, self.4])
             }
         }
         let Some(before) = self.owned.before.as_deref() else {
@@ -472,10 +537,27 @@ impl KeptCheck {
         if self.owned.ctx.rounds_warned {
             return Err("a warning of the whole check".into());
         }
-        let shared = Shared(before, modules, &self.owned.assumed);
-        crate::generating::on_sema_thread(|_| {
-            let (kept, modules, assumed) = shared.get();
-            let mut cx: Ctx<'static> = kept.clone();
+        let shared = Shared(
+            before,
+            modules,
+            &self.owned.assumed,
+            &self.ready,
+            &self.used,
+        );
+        // The bodies the last version's edits left, from its checks; none after the kept one. A
+        // check that warns gives its warnings again with every program.
+        let last = self.versions.borrow().last.clone();
+        let quiet = self.owned.ctx.diags.is_empty();
+        self.versions.borrow_mut().next = None;
+        let (out, next) = crate::generating::on_sema_thread(|_| {
+            let (kept, modules, assumed, [ready, used]) = shared.get();
+            // `VELT_SEMA_TIMINGS`: the steps and passes of the reload.
+            crate::timings::start();
+            let copy = || match ready.take() {
+                Some(copy) => *copy,
+                None => kept.clone(),
+            };
+            let mut cx: Ctx<'static> = crate::timings::pass("kept: copy", copy);
             // Every edited function is found in the old modules before any is swapped.
             let mut defs = vec![];
             for (module, name) in edited {
@@ -499,8 +581,10 @@ impl KeptCheck {
             edited_modules.dedup();
             // What the source rewrites and scans find of the program: the same as the kept
             // check's, but for the edited modules' own trees, which they leave as written.
-            let (Some(kept_facts), Some(facts)) = (&cx.source_facts, probe(modules, root, opts))
-            else {
+            let (Some(kept_facts), Some(facts)) = (
+                &cx.source_facts,
+                crate::timings::pass("kept: probe", || probe(modules, root, opts)),
+            ) else {
                 return Err("the source rewrites and scans were not kept".into());
             };
             if facts.rest != kept_facts.rest || facts.modules.len() != kept_facts.modules.len() {
@@ -508,7 +592,7 @@ impl KeptCheck {
             }
             for (i, (now, then)) in facts.modules.iter().zip(&kept_facts.modules).enumerate() {
                 let same = match edited_modules.contains(&i) {
-                    true => modules.get(i).is_some_and(|m| *now == hash_of(&m.ast)),
+                    true => modules.get(i).is_some_and(|m| *now == hash_of_module(m)),
                     false => now == then,
                 };
                 if !same {
@@ -554,6 +638,7 @@ impl KeptCheck {
                 // SAFETY: as for the module above.
                 .map(|&(d, _, _, decl)| (d, unsafe { &*(decl as *const _) }))
                 .collect();
+            let again = std::time::Instant::now();
             let from = check_again(&mut cx, &ids, |cx, def| {
                 if let Some(&(_, decl)) = decls.iter().find(|(d, _)| *d == def) {
                     cx.fn_info_mut(def)
@@ -561,8 +646,23 @@ impl KeptCheck {
                 }
                 Ok(())
             })?;
-            finish(cx, opts, from, assumed.clone())
-        })
+            crate::timings::record("kept: bodies again", again.elapsed());
+            let next = kept_literals::bodies(&cx, ids.iter().copied());
+            if let (true, Some(last), Some(next)) = (literals && quiet, &last, &next) {
+                if cx.diags.len() == from {
+                    if let Some(edit) = Versions::edit(kept, &cx, last, next) {
+                        crate::timings::finish();
+                        used.replace(Some(Box::new(cx)));
+                        return Ok((Reloaded::Literals(edit), Some(next.clone())));
+                    }
+                }
+            }
+            let (program, diags) = finish(cx, opts, from, assumed.clone())?;
+            let next = next.filter(|_| diags.is_empty());
+            Ok((Reloaded::Program(program, diags), next))
+        })?;
+        self.versions.borrow_mut().next = next;
+        Ok(out)
     }
 
     /// The names of the program's own functions with a recorded body (the root module and the
@@ -580,6 +680,14 @@ impl KeptCheck {
             .map(|d| cx.fn_info(d).name.clone())
             .collect()
     }
+}
+
+/// What a reload gives ([`KeptCheck::reload_reparsed`]).
+pub enum Reloaded {
+    /// The program, checked and finished, with its diagnostics.
+    Program(Box<crate::hir::Program>, velt_common::Diagnostics),
+    /// The edit changes literals alone: what it changes of the last version's finished program.
+    Literals(LiteralEdit),
 }
 
 /// The function named `name` among `cx`'s definitions.
@@ -649,8 +757,6 @@ fn finish(
     from: usize,
     assumed: Assumed,
 ) -> Result<(Box<crate::hir::Program>, velt_common::Diagnostics), String> {
-    // `VELT_SEMA_TIMINGS`: the passes of the reload too.
-    crate::timings::start();
     let r = crate::kept_reload::reanalyze(cx, opts, from, assumed);
     crate::timings::finish();
     match r {

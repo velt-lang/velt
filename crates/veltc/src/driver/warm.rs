@@ -86,16 +86,36 @@ fn warm_inner(
             make_std_known: false,
         };
         let t = Instant::now();
-        match reparsed(sess, kept, cold_files, &edited, sema_opts) {
+        // The finished program is the last version's where its lowering is kept to splice into.
+        let literals =
+            sess.kept_lowering.is_some() && sess.dev_program.is_some() && sess.debug_kept.is_some();
+        let mut found = reparsed(sess, kept, cold_files, &edited, sema_opts, literals);
+        if let Fast::Literals(edit, files) = &found {
+            let program = (sess.kept_lowering.as_mut())
+                .ok_or_else(|| "no lowering kept".to_string())
+                .and_then(|l| l.edited(|p| edit.apply(p)));
+            if let Ok(program) = program {
+                sess.record("sema (warm)", t);
+                sess.literals_only = true;
+                // No interface changed with the literals.
+                if sess.interfaces.is_some() && sess.running.is_some() {
+                    sess.interfaces = sess.running.clone();
+                }
+                return splice(sess, opts, kept, *program, files.clone());
+            }
+            // The finished program holds a literal otherwise: made again.
+            found = reparsed(sess, kept, cold_files, &edited, sema_opts, false);
+        }
+        match found {
             Fast::Checked(checked, edited_files, edited) => {
                 sess.record("sema (warm)", t);
                 if other_interfaces(sess, &checked, &edited) {
                     return Ok(None);
                 }
-                sess.splice_files = Some(edited_files);
-                sess.keep_lowering = true;
-                let lowered = lower_checked(sess, opts, VirFor::Jit, *checked, None);
-                return warm_lowered(sess, lowered);
+                return splice(sess, opts, kept, *checked, edited_files);
+            }
+            Fast::Literals(..) => {
+                return Err(BuildError::Ice("literals not asked for".into()));
             }
             Fast::Refused(why) => {
                 sess.warm_refused = Some(why);
@@ -171,11 +191,27 @@ fn warm_inner(
         if other_interfaces(sess, &checked, &edited) {
             return Ok(None);
         }
-        sess.splice_files = Some(edited_files);
-        sess.keep_lowering = true;
-        let lowered = lower_checked(sess, opts, VirFor::Jit, checked, None);
-        warm_lowered(sess, lowered)
+        splice(sess, opts, kept, checked, edited_files)
     }
+}
+
+/// Lowers `checked`, a warm reload's program whose edits are in `files`, into the kept lowering,
+/// which then holds the version `kept` compares the next save with.
+fn splice(
+    sess: &mut Session,
+    opts: &BuildOptions,
+    kept: &velt_sema::KeptCheck,
+    checked: hir::Program,
+    files: Vec<velt_common::FileId>,
+) -> Result<Option<vir::Program>, BuildError> {
+    sess.splice_files = Some(files);
+    sess.keep_lowering = true;
+    let lowered = lower_checked(sess, opts, VirFor::Jit, checked, None);
+    let lowered = warm_lowered(sess, lowered)?;
+    if lowered.is_some() {
+        kept.taken();
+    }
+    Ok(lowered)
 }
 
 /// The interface summary of `checked`, where the session asks for one and has none yet.
@@ -348,6 +384,8 @@ enum Fast {
         Vec<velt_common::FileId>,
         Vec<(String, String)>,
     ),
+    /// An edit of literals alone, and the files it is in.
+    Literals(velt_sema::LiteralEdit, Vec<velt_common::FileId>),
     /// Not a reload the kept check takes: why.
     Refused(String),
     /// The program is to be loaded again (a file this way cannot parse as the load would).
@@ -356,13 +394,15 @@ enum Fast {
 
 /// A warm reload without loading the program again: the kept build's files (`cold_files`), the
 /// program's own read again, those whose text changed parsed again (`velt_loader::reparse`)
-/// into the modules the kept check was given (`KeptCheck::reload_reparsed`).
+/// into the modules the kept check was given (`KeptCheck::reload_reparsed`). `literals`: an edit
+/// of literals alone gives what it changes.
 fn reparsed(
     sess: &mut Session,
     kept: &velt_sema::KeptCheck,
     cold_files: &velt_common::SourceMap,
     edited: &Located<'_>,
     sema_opts: velt_sema::CheckOptions,
+    literals: bool,
 ) -> Fast {
     let (paths, files) = (kept.module_paths(), kept.module_files());
     let Some(root) = paths.iter().position(|p| *p == "main") else {
@@ -433,8 +473,9 @@ fn reparsed(
         };
         replaced.push((m, ast));
     }
-    match kept.reload_reparsed(replaced, root, &named, sema_opts) {
-        Ok((checked, diags)) => {
+    match kept.reload_reparsed(replaced, root, &named, sema_opts, literals) {
+        Ok(velt_sema::Reloaded::Literals(edit)) => Fast::Literals(edit, edited_files),
+        Ok(velt_sema::Reloaded::Program(checked, diags)) => {
             // The warnings of the code the edit left alone, as the cold front end reports them.
             sess.diagnostics.extend(diags);
             Fast::Checked(checked, edited_files, named)

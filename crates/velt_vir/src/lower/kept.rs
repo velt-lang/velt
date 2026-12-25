@@ -144,6 +144,25 @@ impl KeptLowering {
             .unwrap_or_else(|| super::ice("a kept lowering without its program"))
     }
 
+    /// Takes the checked program out to `edit` it in place, which changes nothing but the values
+    /// of literals and positions; [`Self::splice`] then takes it back without comparing it with
+    /// what it was. `Err`: `edit`'s, which left it alone.
+    pub fn edited(
+        &mut self,
+        edit: impl FnOnce(&mut hir::Program) -> Result<(), String>,
+    ) -> Result<Box<hir::Program>, String> {
+        // The context borrows the program: nothing reads it there until `splice` gives the
+        // context the program again.
+        let mut program = self.hir.take().ok_or("no program kept")?;
+        match edit(&mut program) {
+            Ok(()) => Ok(program),
+            Err(why) => {
+                self.hir = Some(program);
+                Err(why)
+            }
+        }
+    }
+
     /// Lower `program`, a reload whose edits are in function bodies of `files` alone, into the
     /// kept context: the functions defined in `files` again (a body edit moves the locations of
     /// the functions after it), with what they newly reach. Refused, nothing is kept and the
@@ -154,7 +173,13 @@ impl KeptLowering {
         files: &[FileId],
         opts: &LowerOptions,
     ) -> Result<(Delta, KeptLowering), Refused> {
-        if let Some(why) = refuse(self.hir(), &program, files) {
+        // Without one, `program` is the kept one with other literals ([`Self::edited`]).
+        let literals = self.hir.is_none();
+        let refused = self
+            .hir
+            .as_deref()
+            .and_then(|old| refuse(old, &program, files));
+        if let Some(why) = refused {
             return Err((why, program));
         }
         let Some(cx) = self.cx.as_mut() else {
@@ -171,7 +196,7 @@ impl KeptLowering {
         cx.hook_externs = std::cell::OnceCell::new();
         drop(self.hir.replace(program));
         cx.locs = (opts.source_map).map(|sm| super::srcloc::LocMap::new(sm, opts.std_root));
-        match cx.relower(files) {
+        match cx.relower(files, literals) {
             Ok(built) => {
                 let delta = cx.delta(built.into_iter());
                 Ok((delta, self))
@@ -218,7 +243,8 @@ fn refuse(old: &hir::Program, new: &hir::Program, files: &[FileId]) -> Option<St
 impl Cx<'_> {
     /// Lower the functions defined in `files` again, then what they reach that is not lowered
     /// yet, and the functions built from everything else (`velt_main`, the function tables).
-    fn relower(&mut self, files: &[FileId]) -> Result<Vec<usize>, String> {
+    /// `literals`: only values of literals changed.
+    fn relower(&mut self, files: &[FileId], literals: bool) -> Result<Vec<usize>, String> {
         let hir = self.hir;
         let edited = |d: DefId| match hir.def(d) {
             hir::Def::Fn(f) => files.contains(&f.span.file),
@@ -262,7 +288,7 @@ impl Cx<'_> {
         let facts = self.facts.clone();
         // What lowering memoized of an edited function's body, which callers in other files read
         // when they were lowered: answered again, and compared below.
-        let asked = self.forget_answers(files);
+        let asked = self.forget_answers(files, literals);
         self.built_log = Some(vec![]);
         for (id, work) in &redo {
             self.build_now(*id, work);

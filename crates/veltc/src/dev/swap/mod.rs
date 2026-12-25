@@ -39,6 +39,7 @@ pub fn serve_reloads(
     let spawned = std::thread::Builder::new()
         .name("velt-dev-reload".into())
         .spawn(move || {
+            carried.prepare();
             while wait_reload(&channel).is_ok() {
                 step(Step::Started);
                 match crash.as_deref() {
@@ -59,6 +60,7 @@ pub fn serve_reloads(
                 if reply_reload(&channel, &reply).is_err() {
                     break;
                 }
+                carried.prepare();
             }
         });
     if let Err(e) = spawned {
@@ -130,6 +132,16 @@ pub struct Carried {
     /// The running version's optimized program, and what the debug pipeline kept of it: a
     /// splice changes only some of its functions (`driver::Session::dev_program`).
     pub dev_program: Option<(velt_vir::vir::Program, velt_opt::DebugKept)>,
+}
+
+impl Carried {
+    /// What the next reload needs and can be made while nobody waits: after the program started
+    /// and after each reload was answered.
+    fn prepare(&self) {
+        if let Some(kept) = self.kept.as_ref().filter(|_| self.warm) {
+            kept.prepare();
+        }
+    }
 }
 
 /// Whether `velt dev` keeps a check to reload body edits from: unless `VELT_DEV_WARM=off` (or
@@ -230,6 +242,9 @@ fn reload_with(
         snapshot = taken.lock().ok().and_then(|mut c| c.take());
         carried.kept = sess.kept.take();
         carried.kept_lowering = sess.kept_lowering.take();
+        if verbose && sess.literals_only {
+            crate::style::line(format_args!("velt dev: only literals changed"));
+        }
         if let (true, Some(why)) = (verbose, sess.splice_refused.take()) {
             crate::style::line(format_args!("velt dev: lowered whole: {why}"));
         }

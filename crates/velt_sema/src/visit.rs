@@ -8,6 +8,7 @@ use crate::hir::{
 pub use crate::init_this::this_of as init_this_of;
 
 pub(crate) trait VisitMut {
+    fn block(&mut self, _b: &mut Block) {}
     fn stmt(&mut self, _s: &mut Stmt) {}
     fn expr(&mut self, _e: &mut Expr) {}
     fn pat(&mut self, _p: &mut Pat) {}
@@ -15,6 +16,7 @@ pub(crate) trait VisitMut {
 }
 
 pub(crate) fn block<V: VisitMut + ?Sized>(b: &mut Block, v: &mut V) {
+    v.block(b);
     for s in &mut b.stmts {
         stmt(s, v);
     }

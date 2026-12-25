@@ -39,10 +39,19 @@ pub(crate) fn hash_of(x: &dyn Debug) -> u64 {
     w.0.finish()
 }
 
+/// The hash of a module's syntax tree, by its exact encoding (`velt_syntax::codec`), every field
+/// and span of it: a reload hashes every module of the program, and this takes a fraction of the
+/// time of its `Debug` output.
+pub(crate) fn hash_of_module(m: &SourceModule) -> u64 {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    h.write(&velt_syntax::encode_module(&m.ast, m.file));
+    h.finish()
+}
+
 impl Facts {
     pub(crate) fn of(modules: &[SourceModule], rest: &[&dyn Debug]) -> Facts {
         Facts {
-            modules: modules.iter().map(|m| hash_of(&m.ast)).collect(),
+            modules: modules.iter().map(hash_of_module).collect(),
             rest: hash_of(&rest),
         }
     }
@@ -284,5 +293,48 @@ pub(crate) fn reanalyze(
     match diags.len() > before {
         true => Err("it reports something".into()),
         false => Ok((program, diags)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::hash_of_module;
+    use crate::SourceModule;
+
+    fn hash(src: &str) -> u64 {
+        let file = velt_common::FileId(1);
+        let (ast, diags) = velt_syntax::parse_file(file, src);
+        assert!(diags.is_empty(), "{diags:?}");
+        hash_of_module(&SourceModule {
+            path: "main".into(),
+            is_std: false,
+            package: None,
+            worker_class: Default::default(),
+            extra: false,
+            file,
+            ast,
+            imports: vec![],
+            jsx_runtime: None,
+            lazy_bodies: Default::default(),
+        })
+    }
+
+    /// What a reload compares: a literal, a name, a type, and where each of them is.
+    #[test]
+    fn a_module_s_hash_tells_every_change_of_its_tree() {
+        let base = "function f(a: number): number { return a + 1; }";
+        let edits = [
+            "function f(a: number): number { return a + 2; }",
+            "function f(b: number): number { return b + 1; }",
+            "function f(a: number): any    { return a + 1; }",
+            "function f(a: number): number {  return a + 1;}",
+            "function f(a: number): number { return a + 1; }\nf(1);",
+        ];
+        assert_eq!(hash(base), hash(base));
+        let mut seen: Vec<u64> = edits.iter().map(|e| hash(e)).collect();
+        seen.push(hash(base));
+        seen.sort_unstable();
+        seen.dedup();
+        assert_eq!(seen.len(), edits.len() + 1);
     }
 }
