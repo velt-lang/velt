@@ -318,6 +318,11 @@ impl Lazy {
         self.live.finishing
     }
 
+    /// Forgets the hooks the bodies checked so far asked for ([`ask_hook`]): a finished unit's.
+    pub(crate) fn forget_asked(&mut self) {
+        self.asked_hooks.clear();
+    }
+
     /// On, unless `VELT_CHECK_ALL_STD` is set; the editor's analysis turns it off.
     pub(crate) fn new() -> Lazy {
         Lazy {
