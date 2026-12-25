@@ -638,7 +638,7 @@ impl Cx<'_> {
         b.lock_roots.extend(d(3, HoldsDefs::Roots));
         b.any_held.extend(d(5, HoldsDefs::Roots));
         let cycle_roots = d(CYCLE_CAPABLE, HoldsDefs::Roots);
-        if !cycle_roots.is_empty() {
+        if seed.any_walked || seed.collections_run_code || !cycle_roots.is_empty() {
             let cycles = b.cycles.0.get_or_insert_with(Default::default);
             cycles.walked.extend(cycle_roots.iter().copied());
             cycles.any_walked |= seed.any_walked;

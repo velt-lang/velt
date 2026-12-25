@@ -121,27 +121,32 @@ fn a_damaged_entry_costs_a_pass_and_is_replaced() {
 }
 
 /// A server's program has types that only lowering makes, and several with one name (an `Option`
-/// of a type and of the checker's twin of it): its second build finds each.
+/// of a type and of the checker's twin of it): its second build finds each. In the second program a
+/// cycle collection looks into `any` values and into no class.
 #[test]
 fn a_second_build_of_a_server_lowers_it_once() {
-    let dir = test_dir::TestDir::new();
-    let hello = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../examples/http_hello.velt"
-    );
-    let passes = || {
-        let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
-            .args(["build", hello, "-o"])
-            .arg(dir.path().join("hello"))
-            .env("VELT_BUILD_CACHE", dir.path().join("cache"))
-            .env("VELT_BUILD_STAMP", "off")
-            .env("VELT_LOWER_PROFILE", "1")
-            .output()
-            .unwrap();
-        lowerings(&out)
-    };
-    assert!(passes() >= 2, "a first build finds the counted types");
-    assert_eq!(passes(), 1);
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+    for program in [
+        "examples/http_hello.velt",
+        "tests/golden/std/http_server/http_server.velt",
+    ] {
+        let dir = test_dir::TestDir::new();
+        let passes = || {
+            let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
+                .arg("build")
+                .arg(Path::new(root).join(program))
+                .arg("-o")
+                .arg(dir.path().join("server"))
+                .env("VELT_BUILD_CACHE", dir.path().join("cache"))
+                .env("VELT_BUILD_STAMP", "off")
+                .env("VELT_LOWER_PROFILE", "1")
+                .output()
+                .unwrap();
+            lowerings(&out)
+        };
+        assert!(passes() >= 2, "a first build finds the counted types");
+        assert_eq!(passes(), 1, "{program}");
+    }
 }
 
 /// Builds `src` as `file`, with a build cache in `dir`, and runs it: what it printed, the size of
