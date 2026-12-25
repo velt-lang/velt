@@ -525,32 +525,15 @@ impl Implicit {
             .collect()
     }
 
-    /// [`Reach`] of `t` with its type parameters resolved: by `frame` where known, else by the
-    /// types in `args` (every type the program passes as a type argument), and function values
-    /// by what closures capture.
-    pub(super) fn resolve(
-        &self,
-        cx: &mut Ctx,
-        t: TyId,
-        frame: &Option<Vec<TyId>>,
-        args: &FxHashSet<TyId>,
-        open: &mut Option<Reach>,
-    ) -> Reach {
-        let t = match frame {
-            Some(f) if !f.is_empty() => cx.subst(t, f),
-            _ => t,
-        };
-        let mut r = (*self.reach(cx, t)).clone();
-        if r.param || (r.fns && self.captures_reach) {
-            let o = open.get_or_insert_with(|| self.open(cx, args));
-            r.adts.extend(o.adts.iter().copied());
-        }
-        r
+    /// May what reaches `r` reach more than its type says: one with a type parameter in it, or a
+    /// function value that captures something ([`Self::open`])?
+    pub(super) fn is_open(&self, r: &Reach) -> bool {
+        r.param || (r.fns && self.captures_reach)
     }
 
     /// What a type parameter or a function value may reach: what any type argument the program
     /// passes and any captured value reaches.
-    fn open(&self, cx: &Ctx, args: &FxHashSet<TyId>) -> Reach {
+    pub(super) fn open(&self, cx: &Ctx, args: &FxHashSet<TyId>) -> Reach {
         let mut r = Reach::default();
         for &t in args.iter().chain(&self.captures) {
             r.add(&self.reach(cx, t));
