@@ -54,13 +54,18 @@ pub(crate) fn find(cx: &mut Ctx, from: u32) {
     cx.literal_hosts.pending.extend(pending);
 }
 
-/// Checks every recorded body not checked yet, in order.
+/// Checks every recorded body not checked yet, in order, but std's deferred ones (`lazy_std`): one
+/// that no live code reaches makes no object, so nothing its literals' methods throw counts. The
+/// iterators of the prelude (`{ value, done }`) were checked in every program for it, with the
+/// string builder and the maps' cursors. They wait for [`ensure_named`], or until they are live.
 pub(crate) fn ensure_all(cx: &mut Ctx) {
     if cx.literal_hosts.in_constants > 0 {
         return;
     }
-    while !cx.literal_hosts.pending.is_empty() {
-        let (d, _) = cx.literal_hosts.pending.remove(0);
+    while let Some(i) =
+        (cx.literal_hosts.pending.iter()).position(|&(d, _)| !super::lazy_std::deferred(cx, d))
+    {
+        let (d, _) = cx.literal_hosts.pending.remove(i);
         super::ensure_body(cx, d);
     }
 }
