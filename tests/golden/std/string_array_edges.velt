@@ -1,0 +1,68 @@
+// check: no leaks
+// Small differences from Node that are none any more (#6506): a `NaN` position of `lastIndexOf` is the
+// end, `splice(i, undefined)` deletes nothing, a group that took no part is `undefined` in a text, and
+// a call or an index gives the replacer of a regular expression.
+const s = "abab";
+console.log(
+  s.lastIndexOf("b", NaN),
+  s.lastIndexOf("b"),
+  s.lastIndexOf("b", undefined),
+  s.lastIndexOf("b", 2),
+  s.lastIndexOf("a", -1),
+  s.lastIndexOf("b", Infinity),
+  s.lastIndexOf("a", -Infinity),
+  s.lastIndexOf("b", 2.9),
+);
+const n: number = Number("x");
+console.log(
+  s.lastIndexOf("b", n),
+  s.lastIndexOf("", n),
+  s.lastIndexOf("b", n + 1),
+  s.lastIndexOf("b", s.length - 2),
+);
+
+function pos(): number {
+  console.log("once");
+  return NaN;
+}
+
+console.log(s.lastIndexOf("b", pos()));
+const xs = [1, 2, 3, 4];
+console.log(xs.toSpliced(1, undefined), xs.toSpliced(1), xs.toSpliced(1, 2), xs.toSpliced(1, 0, 9));
+const a = [...xs];
+console.log(a.splice(1, undefined), a, a.splice(2), a, a.splice(0, 1), a);
+const names = ["x", "y"];
+console.log(names.splice(0, undefined).length, names.length);
+const found = /(x)?(a)(?<n>z)?/.exec("a")!;
+console.log(
+  `${found[1]}|${found[2]}|${found[3]}`,
+  String(found[1]),
+  "v:" + found[1],
+  found[1],
+  found[1] === undefined,
+  found[1] ?? "none",
+  found.length,
+);
+const e = /(q?)(w)?/.exec("w")!;
+console.log(`[${e[1]}]`, `[${e[2]}]`, e[1] === undefined);
+for (let i = 0; i < 4; i++) {
+  console.log(i, `${found[i]}`);
+}
+const o = /(y)?b/.exec("b");
+console.log(`${o?.[1]}`, `${o?.[0]}`);
+const f = (k: string) => (x: string): string => k + x;
+const table: Record<string, (x: string) => string> = { up: (x) => x.toUpperCase() };
+console.log(
+  "a-b".replace(/[ab]/g, f("<")),
+  "a-b".replaceAll(/b/g, f("!")),
+  "ab".replace("a", f(".")),
+  "ab".replace(/b/, table["up"]!),
+);
+let made = 0;
+
+function mk() {
+  made++;
+  return (x: string, i: number) => x + i;
+}
+
+console.log("a.a.a".replace(/a/g, mk()), made);

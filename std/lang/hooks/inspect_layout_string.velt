@@ -17,9 +17,9 @@ const BREAK_LENGTH: u64 = 80;
 /**
  * The quoted string at bytes `a..b` of `src` (quotes included) as Node lays it out at
  * indentation `indent`: its pieces, one per line, or "" when it stays as it is (no line break in
- * it, 16 units or fewer, or it fits on the line).
+ * it, 16 units or fewer, or it fits on the line, measured from indentation `origin`).
  */
-export function splitString(src: string, a: u64, b: u64, indent: u64): string {
+export function splitString(src: string, a: u64, b: u64, indent: u64, origin: u64): string {
   if (!hasEscapedBreak(src, a, b)) {
     return "";
   }
@@ -29,7 +29,7 @@ export function splitString(src: string, a: u64, b: u64, indent: u64): string {
   const len = utf16Units(raw, 0, n);
   // Node's two rules. Within the depth limit (indentation at most 8) a string past the room on its
   // line is longer than 16 units anyway, so the first decides nothing; it stays as Node writes it.
-  if (len <= 16 || len + indent + 4 <= BREAK_LENGTH || breaks.length == 0) {
+  if (len <= 16 || len + (indent - origin) + 4 <= BREAK_LENGTH || breaks.length == 0) {
     // No line break after all: each `\n` was an escaped backslash and an `n`.
     return "";
   }
