@@ -123,7 +123,7 @@ fn damaged_names_are_no_names() {
                 assert!(names.read(cx, &mut from).is_none(), "cut at {cut}");
             }
             // Not of functions: one that is read is made, whatever it is of.
-            if matches!(w[0], 7 | 10 | 11) {
+            if matches!(w[0], 7 | 10 | 11 | 12) {
                 continue;
             }
             for at in 0..w.len() {

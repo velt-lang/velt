@@ -39,6 +39,8 @@ const AT: u8 = 9;
 /// Functions that are built last (`Cx::built_last`).
 const TABLE: u8 = 10;
 const LATE: u8 = 11;
+/// The C function of an export, by its C name: `Work` has its place in the program's list.
+const EXPORT: u8 = 12;
 
 /// The names of a program.
 #[derive(Default)]
@@ -117,12 +119,18 @@ impl Names {
                 out.extend_from_slice(&cx.digest(*d)?.digest.to_le_bytes());
             }
             Said::Func(f) => {
+                let work = cx.works.as_ref()?.get(f)?;
+                if let Work::CExport(i) = work {
+                    out.push(EXPORT);
+                    put_bytes(cx.hir.c_export(*i).name.as_bytes(), out);
+                    return Some(());
+                }
                 out.push(match cx.built_last.get(f) {
                     None => FUNC,
                     Some(false) => TABLE,
                     Some(true) => LATE,
                 });
-                self.write_in(cx, &cx.works.as_ref()?.get(f)?.say(), out, depth + 1)?;
+                self.write_in(cx, &work.say(), out, depth + 1)?;
             }
             Said::Imp(i) => {
                 out.push(IMP);
@@ -259,6 +267,12 @@ impl Names {
             FUNC => {
                 let work = Work::unsay(&self.read_in(cx, from, depth + 1)?)?;
                 Said::Func(cx.func_in_mode(work, LkMode::Plain))
+            }
+            EXPORT => {
+                let name = get_text(from)?;
+                let all = record::table(|o| cx.hir.c_exports().all(o));
+                let i = all.iter().position(|e| e.name == name)?;
+                Said::Func(cx.func_in_mode(Work::CExport(i as u32), LkMode::Plain))
             }
             TABLE | LATE => match Work::unsay(&self.read_in(cx, from, depth + 1)?)? {
                 Work::Glue(g, t) if tag == LATE => Said::Func(cx.late_glue(g, t)),

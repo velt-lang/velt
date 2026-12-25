@@ -387,6 +387,26 @@ console.log(ns.length, ps[0].n);
     assert_eq!(run(dir, &edited).0, "ns 2\nps 1\n3 1\n");
 }
 
+/// The first timer brings more of std's C exports into the program: the executor's own, which kept
+/// functions name, are others in the list of them.
+#[test]
+fn a_program_that_gets_more_c_exports_keeps_its_functions() {
+    const SRC: &str = "async function f(n: number): Promise<number> { return n + 1; }
+async function main() { console.log(await f(1)); }
+";
+    let last = "console.log(await f(1)); }";
+    let edited = SRC.replace(
+        last,
+        "console.log(await f(1)); setTimeout(() => { console.log(\"later\"); }, 5); }",
+    );
+    let dir = test_dir::TestDir::new();
+    let dir = dir.path();
+    assert_eq!(run(dir, SRC).0, "2\n");
+    let said = build_env(dir, &edited, &[("VELT_KEPT_STRICT", "1")]);
+    assert!(taken_in(&said) > 100, "{said}");
+    assert_eq!(run(dir, &edited).0, "2\nlater\n");
+}
+
 /// The drop of an `async` function's state and the program's entry know a poll function from the
 /// answer that gives them its state: what only that function reaches stays in the program (here
 /// the transfer of the error it rejects with, an entry of the class's table).
