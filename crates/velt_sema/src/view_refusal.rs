@@ -12,12 +12,17 @@
 //!   `x: T`);
 //! - of literals of the type of the object's (`"a" | "b"` for a `string`), or an array of them
 //!   for its array, which no write names;
-//! - an optional field the object lacks, which no write names (at least one isn't);
+//! - an optional field the object lacks. A write to it is Node's new property: an object whose
+//!   type can keep keys it doesn't declare (`crate::extra_keys::keeps`) gets it (#5791,
+//!   [`Views::extended`](crate::object_view_demand::Views)); no write names one of another object,
+//!   a class instance say. An object that has none of the type's fields is a view only where the
+//!   program writes one of them;
 //! - of a type that holds the object's among others, where a copy could be told from the object
 //!   (view_refusal/wide.rs).
 //!
 //! A field of the object's type that a view can't write (`Ctx::view_writes`: one of an interface,
-//! say) is one no write names either. A write to a getter without a setter is a `TypeError`: none may name one either, nor a
+//! say) is one no write names either. A write to a getter without a setter is a `TypeError`: none
+//! may name one either, nor a
 //! class's `readonly` field. A view of a class instance or of a literal with accessors goes
 //! through `any`, which doesn't delete such an object's properties yet, and whose accessor calls
 //! end the process on an error: no delete may name a field of one, and no accessor of one in the
@@ -48,10 +53,9 @@
 //! **Frozen objects.** A view's write goes to the object through `any`, which tests the mark of a
 //! frozen object of an object type (`crate::freezable`). It doesn't see that an array, a class's
 //! instance or an object of a generic type is frozen, so no pair holding one the program freezes is
-//! a view
-//! ([`Ctx::may_hold_frozen`]).
+//! a view ([`Ctx::may_hold_frozen`]).
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::any_iface_sites::std_def;
 use crate::ctx::Ctx;
@@ -63,6 +67,7 @@ use crate::key_order::SPREAD_RESULT;
 use crate::object_copies::holders::{Held, Holders};
 use crate::visit_ref as visit;
 
+mod added;
 mod frozen;
 mod lists;
 mod only_read;
@@ -103,6 +108,9 @@ struct Known {
     /// [`Ctx::view_sources`], once a field that holds anything asked for them: the list may take a
     /// walk over the whole program.
     sources: Option<Vec<TyId>>,
+    /// The arrays and tuples the program holds as `any` ([`Ctx::held_lists`]), once such a field
+    /// asked for them.
+    lists: Option<Vec<TyId>>,
 }
 
 /// How a field of a view's type fits the object's field of that name (module docs).
@@ -111,9 +119,11 @@ enum Fit {
     Same,
     /// A type whose writes are checked (the two types, where both are object types).
     Checked(Option<(TyId, TyId)>),
-    /// An optional field the object lacks, or a getter without a setter (its part, as in
-    /// `Checked`), which no write may name.
+    /// A getter without a setter, a `readonly` field (its part, as in `Checked`), or an optional
+    /// field the object lacks and can't get, which no write may name.
     Unwritten(Option<(TyId, TyId)>),
+    /// An optional field the object lacks, which a write adds to it.
+    Missing,
     /// One type, which a view can't write yet ([`Ctx::view_writes`]): no write may name it.
     Read,
     /// A type that holds the object's among others (`string | number` or `unknown` for a
@@ -135,20 +145,25 @@ impl Ctx<'_> {
         if !self.copies_checked || views.refused || !views.expected && !views.asked() {
             return false;
         }
-        let (accepted, all) = self.accepted_views();
+        let (accepted, all, extended) = self.accepted_views();
+        // The hooks that keep an added key are demanded in a round that knows of one.
+        let late = !extended.is_empty() && !self.object_impls.views.extends;
         self.object_impls.views.accepted = accepted;
+        self.object_impls.views.extended = extended;
         let any = !self.object_impls.views.accepted.is_empty();
         if self.object_impls.views.expected && !(any && all) {
             assumed.no_views = true;
             return true;
         }
-        if any && all && !self.object_impls.views.expected {
+        if any && all && (late || !self.object_impls.views.expected) {
             assumed.views = true;
+            assumed.view_extends |= late;
             return true;
         }
         if !all {
             // The bodies weren't checked for the others either.
             self.object_impls.views.accepted.clear();
+            self.object_impls.views.extended.clear();
         }
         false
     }
@@ -165,22 +180,23 @@ impl Ctx<'_> {
 
     /// The pairs (object type, view type) a cast may make a view of: those of the types cast to
     /// and the object types converted to `any`, those the getters read, and those of their
-    /// object fields. And whether every pair a getter reads is one.
-    fn accepted_views(&mut self) -> (Vec<(TyId, TyId)>, bool) {
+    /// object fields. Whether every pair a getter reads is one. And the object types that get a
+    /// field through one ([`Ctx::extended_by`]).
+    fn accepted_views(&mut self) -> (Vec<(TyId, TyId)>, bool, Vec<TyId>) {
         let mut casts = self.object_impls.views.targets.clone();
         let sites = self.list_sites(&casts);
-        let generic = self.instantiated_view_targets();
+        let deferred = self.instantiated_view_targets();
         // A type whose values are only read keeps copies of the arrays in them (only_read.rs),
         // unless one is also made where that isn't looked at.
         let views = &self.object_impls.views;
         let copied = |t: TyId| {
             sites.only_read(t)
-                && !(generic.contains(&t)
+                && !(deferred.contains(&t)
                     || views.members.contains(&t)
                     || views.elements.contains(&t))
         };
         let copied: FxHashSet<TyId> = casts.iter().copied().filter(|&t| copied(t)).collect();
-        casts.extend(generic);
+        casts.extend(deferred.iter().copied());
         casts.retain(|&t| !self.declared_by_std(t));
         let getters = self.object_impls.views.pairs.clone();
         let mut pairs: Vec<(TyId, TyId)> = getters.clone();
@@ -189,8 +205,23 @@ impl Ctx<'_> {
         let mut sources = vec![];
         if given || !(casts.is_empty() && views.members.is_empty() && views.elements.is_empty()) {
             sources = self.view_sources();
+            // What the program's casts to each type are of.
+            let mut from: FxHashMap<TyId, Vec<Option<TyId>>> = FxHashMap::default();
+            for (f, t) in self.object_impls.views.casts_from.clone() {
+                from.entry(t).or_default().push(f);
+            }
+            for t in deferred {
+                from.entry(t).or_default().push(None);
+            }
+            let mut made = FxHashMap::default();
             for &t in &casts {
-                pairs.extend(sources.iter().map(|&s| (s, t)));
+                let from = from.get(&t).map_or(&[][..], Vec::as_slice);
+                for &s in &sources {
+                    // A view that adds a field is one of an object such a cast is of.
+                    if self.cast_makes(s, from, &mut made) || !self.lacks_optional_of(s, t) {
+                        pairs.push((s, t));
+                    }
+                }
             }
             pairs.extend(self.member_pairs(&sources));
             pairs.extend(self.element_pairs(&sources));
@@ -199,7 +230,7 @@ impl Ctx<'_> {
         pairs.extend(self.generic_cast_views());
         pairs.retain(|&(s, _)| !self.declared_by_std(s));
         if pairs.is_empty() && !given {
-            return (vec![], true);
+            return (vec![], true, vec![]);
         }
         let uses = self.view_uses();
         let mut known = Known {
@@ -207,6 +238,7 @@ impl Ctx<'_> {
             dynamic: Held::of(&uses.to_any),
             told: Holders::default(),
             sources: None,
+            lists: None,
         };
         sources.retain(|&s| !self.declared_by_std(s));
         pairs.extend(self.given_pairs(&sources, &mut |cx, t| known.dynamic.has(cx, t)));
@@ -249,7 +281,8 @@ impl Ctx<'_> {
                 }
             }
         }
-        (out, all)
+        let extended = self.extended_by(&out, &uses, &mut known);
+        (out, all, extended)
     }
 
     /// May an object of type `from` be a view at `to` (module docs), with fields of wider types
@@ -266,10 +299,15 @@ impl Ctx<'_> {
         if !seen.insert((from, to)) {
             return true;
         }
-        let Some(fits) = self.view_fits(from, to, wide.then_some(&mut *known)) else {
+        let Some(fits) = self.view_fits(from, to, (&mut *known, wide)) else {
             return false;
         };
         let names: Vec<&str> = fits.iter().map(|f| f.0.as_str()).collect();
+        if fits.iter().all(|f| matches!(f.2, Fit::Missing))
+            && !self.writes_one(to, &names, uses, false)
+        {
+            return false;
+        }
         // `Object.assign` lists the type's fields, where Node lists the object's own keys; and
         // neither it nor a spread lists an array's indices.
         let array = self.is_list(from);
@@ -283,7 +321,9 @@ impl Ctx<'_> {
         // through `any` yet.
         let undeletable = array || self.view_class(from) || self.literal_struct(from);
         for (name, have, fit) in &fits {
-            if undeletable
+            // One a view added is kept beside the object's own (`crate::extra_keys`).
+            let own = undeletable && !matches!(fit, Fit::Missing);
+            if own
                 && (uses.writes.iter()).any(|w| w.delete && (w.name.is_empty() || w.name == *name))
             {
                 return false;
@@ -296,7 +336,7 @@ impl Ctx<'_> {
                     }
                     continue;
                 }
-                Fit::Same => continue,
+                Fit::Same | Fit::Missing => continue,
                 Fit::Read => &[][..],
                 Fit::Checked(part) | Fit::Unwritten(part) => part.as_slice(),
                 Fit::Wide(parts) => parts,
@@ -354,7 +394,7 @@ impl Ctx<'_> {
         &mut self,
         from: TyId,
         to: TyId,
-        mut wide: Option<&mut Known>,
+        (known, wide): (&mut Known, bool),
     ) -> Option<Vec<(String, TyId, Fit)>> {
         let (have, want) = (self.view_fields(from)?, self.view_fields(to)?);
         let (mut out, mut shared) = (vec![], false);
@@ -367,13 +407,11 @@ impl Ctx<'_> {
                     }
                     let unwritten =
                         self.getter_alone(from, &name) || self.readonly_field(from, &name);
-                    let fit = match (self.view_fit((h, o), (w, optional)), &mut wide) {
-                        (Some(fit), _) => fit,
-                        (None, Some(known)) if optional || !o => {
-                            Fit::Wide(self.wide_fit(h, w, known)?)
-                        }
-                        (None, Some(known)) => Fit::Wide(self.present_fit(h, w, known)?),
-                        (None, None) => return None,
+                    let fit = match self.view_fit((h, o), (w, optional)) {
+                        Some(fit) => fit,
+                        None if wide && (optional || !o) => Fit::Wide(self.wide_fit(h, w, known)?),
+                        None if wide => Fit::Wide(self.present_fit(h, w, known)?),
+                        None => Fit::Wide(self.open_lists(h, w, known)?),
                     };
                     let fit = match fit {
                         Fit::Same if unwritten => Fit::Unwritten(None),
@@ -384,12 +422,12 @@ impl Ctx<'_> {
                     };
                     (h, fit)
                 }
-                None if optional && self.undefined_option(w) => (w, Fit::Unwritten(None)),
+                None if optional => (w, self.missing_fit(from, w)),
                 None => return None,
             };
+            shared |= matches!(fit, Fit::Missing);
             out.push((name, h, fit));
         }
-        // An object with none of the type's fields (all optional) is no object of that type.
         shared.then_some(out)
     }
 

@@ -5,6 +5,7 @@
 // `next()` and `return()`) are the program's: what they throw reaches the spread's or the
 // pattern's `catch` (`velt_common::std_modules::ANY_CALL_MODULES`).
 
+import { anyElements } from "velt/lang/hooks/any_elements";
 import { anyValues } from "velt/lang/hooks/any_values";
 
 /**
@@ -33,7 +34,7 @@ export function anyGenValues(x: any, helper: bool): any {
  * JavaScript's destructuring does; anything else the pattern reads by index from `src`.
  */
 export class AnyTake {
-  /** The value taken apart. */
+  /** The generator taken apart, or what is read by index (`anyElements`). */
   readonly src: any;
   /** Is `src` a generator, read through `next()`? */
   readonly gen: bool;
@@ -61,9 +62,9 @@ export class AnyTake {
     return r.value;
   }
 
-  /** The reads of a nested array pattern from `x`, an element of this one. */
-  of(x: any): AnyTake {
-    return anyTake(x);
+  /** The reads of a nested array pattern of `n` elements from `x`, an element of this one. */
+  of(x: any, n: usize, proxied: bool): AnyTake {
+    return anyTake(x, n, proxied);
   }
 
   /** After the pattern's last element: closes the generator unless it is done (`return()`). */
@@ -88,7 +89,10 @@ export class AnyTake {
   }
 }
 
-/** The reads of an array pattern from `x` (`AnyTake`). */
-export function anyTake(x: any): AnyTake {
-  return new AnyTake(x, x instanceof Generator);
+/** The reads of an array pattern of `n` elements from `x` (`AnyTake`); `proxied` as `anyElements` has it. */
+export function anyTake(x: any, n: usize, proxied: bool): AnyTake {
+  if (x instanceof Generator) {
+    return new AnyTake(x, true);
+  }
+  return new AnyTake(anyElements(x, n, proxied), false);
 }

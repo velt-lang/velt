@@ -42,6 +42,7 @@ pub(crate) mod catch_any;
 pub(crate) mod catch_as_written;
 pub(crate) mod catch_kept;
 mod catch_throws;
+mod coerced_expr;
 pub(super) mod concat_hint;
 mod left_out_slots;
 mod lit_members;
@@ -271,6 +272,7 @@ mod member_cast;
 mod member_errors;
 mod member_fields;
 mod member_keys;
+mod member_tests;
 mod method;
 mod method_call;
 mod method_default;
@@ -321,6 +323,7 @@ mod overload_parts;
 mod param_member;
 mod param_present;
 mod param_promise;
+mod past_end;
 mod per_use;
 mod primitive_statics;
 mod printable;
@@ -328,7 +331,7 @@ mod process;
 mod promise_array;
 mod promise_new;
 mod promise_same;
-mod promise_then;
+pub(crate) mod promise_then;
 mod promise_then_union;
 mod promise_tuple;
 mod promise_union;
@@ -404,6 +407,7 @@ mod this_param;
 mod this_type;
 mod three_state;
 mod throws_mismatch;
+mod to_string_calls;
 mod top_level_await;
 pub(crate) mod trial_frames;
 pub(super) mod trial_memo;
@@ -455,38 +459,6 @@ pub(crate) use native_handle_args::CCall;
 pub(crate) use optional_chain::in_optional_chain;
 
 impl FnCx<'_, '_> {
-    /// Check `e` against `exp`, converting (`WrapSome`/`Upcast`/`ToDyn`) or reporting a mismatch.
-    pub fn expr_coerce(&mut self, e: &ast::Expr, exp: TyId, want: Want) -> hir::Expr {
-        // A `null` cast to `T | undefined` is that `null` as an `any` (cast_null.rs).
-        if self.cx.dynamic(exp).is_some() || self.cx.ty.nothing_of(exp) == Some(hir::Nothing::Both)
-        {
-            let null = |s: &mut Self| {
-                let null = setters::synth(ast::ExprKind::Lit(ast::Lit::Null), e.span);
-                s.expr_coerce(&null, exp, Want::Move)
-            };
-            if let Some(h) = self.or_cast_null(e, null, |s, e| s.expr_coerce(e, exp, want)) {
-                return h;
-            }
-        }
-        let h = match self.adapted_fn_value(e, exp) {
-            Some(h) => h,
-            None => self.expr(e, Some(exp), want),
-        };
-        self.coerce(h, exp)
-    }
-
-    /// [`Self::expr_coerce`] of the first value of a variable of type `exp`, which narrows it.
-    pub(crate) fn initial_value(&mut self, e: &ast::Expr, exp: TyId) -> hir::Expr {
-        // (`adapted_fn_value` and `or_cast_null` have no call of an overloaded function.)
-        let call = matches!(e.kind, ast::ExprKind::Call { .. } | ast::ExprKind::Await(_));
-        if !call || !self.narrows_when_stored(exp) {
-            return self.expr_coerce(e, exp, Want::Move);
-        }
-        let h = self.expr(e, Some(exp), Want::Move);
-        let h = self.stored_overload(h, exp);
-        self.coerce(h, exp)
-    }
-
     fn unsupported_expr(&mut self, what: &str, span: Span) -> hir::Expr {
         self.cx.err(format!("{what} are not supported yet"), span);
         self.error_expr(span)
@@ -774,7 +746,10 @@ impl FnCx<'_, '_> {
             }
             A::StructLit { name, props } => self.struct_lit(name, props, exp, span),
             A::Spread(_) => self.unsupported_expr("spread arguments (`f(...xs)`)", span),
-            A::Await(inner) => self.await_expr(inner, exp, span),
+            A::Await(inner) => {
+                self.await_asks(inner, exp, span);
+                self.await_expr(inner, exp, span)
+            }
             A::Yield { arg, delegate } => self.yield_expr(arg.as_deref(), *delegate, span),
             // `xs as const`: TS narrows the type to literals and `readonly`; the value is the
             // same (`readonly_arrays::as_const`).
@@ -786,7 +761,10 @@ impl FnCx<'_, '_> {
                 self.this_cast_spans.insert(h.span);
                 h
             }
-            A::Cast { expr, ty } => self.cast(expr, ty, want, span),
+            A::Cast { expr, ty } => {
+                self.cast_asks(expr, ty);
+                self.cast(expr, ty, want, span)
+            }
             A::InstanceOf { expr, ty } => self.instanceof(expr, ty, span),
             A::Paren(inner) => self.expr(inner, exp, want),
             A::Unsafe(inner) => self.unsafe_expr(inner, exp, want),

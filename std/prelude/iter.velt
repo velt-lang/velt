@@ -17,7 +17,8 @@ import {
   generatorValue,
   share,
 } from "velt/lang/intrinsics";
-import { GENERATOR_RETURN_VALUE, INSPECT, MAP_CURSOR } from "velt/lang/hooks/keys";
+import { GENERATOR_RETURN_VALUE, INSPECT } from "velt/lang/hooks/keys";
+import { iteratorCursor } from "velt/lang/map/cursor";
 import { entryWalk } from "velt/lang/map/walk";
 import { ArrayKeys } from "velt/lang/array/keys";
 import { iteratorDone } from "velt/lang/iterator/done";
@@ -155,7 +156,7 @@ extend<K, V> Map<K, V> {
    * JS's does. It reads the map itself, never a subclass's `entries`, as in JS.
    */
   [Symbol.iterator](): Iterator<[K, V]> {
-    return new MapIterator<[K, V]>(entryWalk(share(this)), this[MAP_CURSOR]());
+    return new MapIterator<[K, V]>(entryWalk(share(this)), iteratorCursor(this));
   }
 }
 

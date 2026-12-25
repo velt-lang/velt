@@ -376,7 +376,7 @@ impl<'c, 'm> Builder<'c, 'm> {
             (None, Some(runs)) => self.pixels_body(def, runs),
             (None, None) => self.block(&def.body.block),
         };
-        let (ret, body) = (ret?, body?);
+        let (ret, mut body) = (ret?, body?);
         if let Some(bad) = bad {
             return Err(bad);
         }
@@ -385,10 +385,12 @@ impl<'c, 'm> Builder<'c, 'm> {
         }
         self.discards |= self.f.discards;
         self.touched.push(std::mem::take(&mut self.f.touched));
+        let mut vars = std::mem::take(&mut self.f.vars);
+        super::kept::keep(&self.program, &mut vars, &mut body);
         self.program.funcs.push(ir::Func {
             name: self.frames.last().map_or(String::new(), |f| f.name.clone()),
             params,
-            vars: std::mem::take(&mut self.f.vars),
+            vars,
             ret,
             body,
             writes: self.f.writes,
@@ -455,6 +457,7 @@ impl<'c, 'm> Builder<'c, 'm> {
             ty,
             mutable,
             len: None,
+            form: None,
         });
         self.f.known.push(known.filter(|_| !mutable));
         let var = VarId(self.f.vars.len() - 1);

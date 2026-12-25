@@ -20,23 +20,12 @@ mod protected;
 mod scope;
 mod slots;
 
+pub(crate) use classes::ClassesBelow;
 pub(crate) use def_table::DefTable;
 pub(crate) use scope::{Item, ModuleScope};
 
-/// The classes below a class, deepest first, each with the method its vtable calls at a slot
-/// (`Ctx::classes_below`).
-pub(crate) type ClassesBelow = std::rc::Rc<[(DefId, DefId)]>;
-
-/// The state of a check. `Clone` for the dev host's kept checking context
-/// (docs/internals/design/dev-warm-front-end.md step 3, "C"): what it holds by value is copied,
-/// `RefCell`s and `OnceCell`s included, and the `Rc`s it holds point to data that doesn't change
-/// (`gen.input` is copied on write). A clone shares with the original what it borrows for `'m`:
-/// - the modules and their syntax trees, which nothing changes;
-/// - `loads`, the std modules loaded on demand (`StdLoads`): sound to share, since it only grows
-///   and each `Ctx` replays the batches it added by index, as the driver's rounds already do;
-/// - `gen.generate`, the driver's generator, whose state (`GenState`, the generated modules)
-///   keeping adds to: a clone that generates code writes into the original check's generator.
-///   A kept clone that checks bodies again must have no generator, or one of its own.
+/// The state of a check. `Clone` for the dev host's kept checking context: what a clone shares with
+/// the original is in `ctx/new.rs`.
 #[derive(Clone)]
 pub(crate) struct Ctx<'m> {
     /// The program's modules, then the generated ones added during the check (`add_module`).
@@ -606,6 +595,8 @@ pub(crate) struct Ctx<'m> {
     /// Module constants kept in the module state because of how the program uses them, in the
     /// order `crate::kept_consts::keep` kept them (a rolled-back check undoes its own).
     pub kept_consts: Vec<DefId>,
+    /// The parameters only called (`crate::called_params`), found on first use.
+    pub called_params: Option<rustc_hash::FxHashSet<Span>>,
     /// The classes extending each class, directly or not (`ownership::locked::regions`), built
     /// on first use once every class is known.
     pub subclasses: Option<FxHashMap<DefId, Vec<DefId>>>,
@@ -684,6 +675,11 @@ pub(crate) struct Ctx<'m> {
     /// Per body being checked (innermost last): what the bodies it checked meanwhile added,
     /// and closures to create again (`body::recheck`).
     pub rechecks: Vec<crate::body::recheck::Frame>,
+    /// What the check found before generated code (`analysis::before_generated`), which a reload
+    /// compares: the generic methods called through `any`, by their type, and the types whose
+    /// objects carry their own key order for a write by another way than their type.
+    pub any_called_methods: Vec<(DefId, DefId)>,
+    pub dynamic_orders: Vec<DefId>,
     /// Each body's check, recorded for a kept check to check it again (`recheck::record`); `None`
     /// unless the check keeps itself (crate `kept`).
     pub body_records: Option<FxHashMap<DefId, crate::body::recheck::BodyRecord>>,
@@ -788,8 +784,8 @@ pub(crate) struct Ctx<'m> {
     pub unit_imports: Vec<Vec<(&'m str, &'m str, bool)>>,
     /// The driver's load callback and what it served in this check (`std_load`).
     pub loads: Option<crate::std_load::Loads<'m>>,
-    /// How many of those batches this `Ctx` holds.
-    pub loads_added: usize,
+    /// The batches of those this `Ctx` holds, in the order it added them.
+    pub loads_added: Vec<usize>,
     /// How many instances of generic recursive unions have a definition (`recursive_unions`).
     pub recursive_union_instances: usize,
     /// The ranges of definitions added with them, which count as collected (`Ctx::collected`).

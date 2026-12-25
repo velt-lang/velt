@@ -1,5 +1,7 @@
-// A function held as `any` and given back as the type of a function in an object, which throws only
-// a TypeError: another error isn't one, so a `catch` may miss it, and the compiler says so (#6528).
+// A function held as `any` and given back as a class's own type parameter, the type of a function that
+// throws only a TypeError: another error isn't one, so a `catch` may miss it, and the compiler says so
+// (#6528). Where the type parameter is the function's own, the `catch` takes it
+// (`wrapper_errors_through`).
 const raw: any = (n: number) => {
   if (n > 5) {
     throw new TypeError(`k ${n}`);
@@ -7,8 +9,12 @@ const raw: any = (n: number) => {
   return n;
 };
 
-function like<T>(sample: { f: T }, x: any): T {
-  return x as T;
+class Like<T> {
+  constructor(readonly sample: { f: T }) {}
+
+  of(x: any): T {
+    return x as T;
+  }
 }
 
 const thrower = (n: number) => {
@@ -17,7 +23,7 @@ const thrower = (n: number) => {
   }
   return n;
 };
-const h = like({ f: thrower }, raw);
+const h = new Like({ f: thrower }).of(raw);
 try {
   console.log(h(1));
   console.log(h(6));

@@ -271,7 +271,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             .async_info(def, &[])
             .unwrap_or_else(|| super::ice("async main has no state layout"));
         let s = self.temp(Ty::Agg(info.state));
-        self.init_state(&info, &Place::local(s), vec![]);
+        self.init_state(&info, &Place::local(s), vec![], false);
         match self.run_root(super::cfunc(info.poll), s) {
             Some(a) => self.async_main_tail(def, a),
             None => cint(0, Ty::I32),

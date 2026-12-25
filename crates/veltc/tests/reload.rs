@@ -266,6 +266,63 @@ fn a_save_that_lowers_everything_says_why() {
     assert!(log.lines().any(all), "no reason said:\n{log}");
 }
 
+/// Files saved just before the start, as the first build read them, are no change: the first
+/// reload is the first edit's (a large program's edit waited for a reload that changed nothing).
+#[test]
+fn a_start_is_followed_by_no_reload_of_its_own() {
+    let dir = TestDir::new();
+    let case = root().join("tests/reload/hello_server/1");
+    apply(&case, dir.path());
+    let main = std::fs::read_to_string(case.join("main.velt")).unwrap();
+    // Beside the program, where nothing is watched before the first build has read it.
+    let lib = dir.path().join("lib");
+    std::fs::create_dir(&lib).unwrap();
+    save(&lib.join("word.velt"), "export const word = \"v1\";\n");
+    let main = main.replace("\"v1\"", "word + \"\"");
+    let main = format!("import {{ word }} from \"./lib/word\";\n{main}");
+    save(&dir.path().join("main.velt"), &main);
+    let dev = Dev::start(dir.path(), &["-v"]);
+    let ok = |r: Result<Instant, String>| r.unwrap_or_else(|e| panic!("{e}"));
+    ok(dev.wait_stderr(Mark::default(), "velt dev: started"));
+    save(&dir.path().join("main.velt"), main.replace("\"\"", "\"!\""));
+    ok(dev.wait_stderr(Mark::default(), "velt dev: hot-swapped"));
+    let log = dev.stderr_since(Mark::default());
+    let changed: Vec<_> = (log.iter())
+        .filter(|l| l.contains("velt dev: changed: ") || l.contains("no change to the program"))
+        .collect();
+    assert_eq!(changed.len(), 1, "{log:?}");
+    assert!(changed[0].ends_with("main.velt"), "{log:?}");
+}
+
+/// A module moved away and back with the text it had: the save that failed without it runs once
+/// it is there again.
+#[test]
+fn a_module_that_comes_back_unchanged_reloads() {
+    let dir = TestDir::new();
+    manifest(dir.path());
+    let word = dir.path().join("word.velt");
+    save(&word, "export const word = \"a\";\n");
+    let main = |mark: &str| {
+        format!(
+            "import {{ word }} from \"./word\";\nfunction show(): string {{ return word + \"{mark}\"; }}\n\
+             async function main() {{\n  let last = \"\";\n  while (true) {{\n    const now = show();\n    \
+             if (now !== last) console.log(now);\n    last = now;\n    await sleep(5);\n  }}\n}}\n"
+        )
+    };
+    save(&dir.path().join("main.velt"), main("1"));
+    let dev = Dev::start(dir.path(), &[]);
+    dev.wait_stdout(Mark::default(), "a1")
+        .unwrap_or_else(|e| panic!("{e}"));
+    let away = dir.path().join("word.away");
+    std::fs::rename(&word, &away).unwrap();
+    save(&dir.path().join("main.velt"), main("2"));
+    let failed = dev.wait_stderr(Mark::default(), "build failed");
+    failed.unwrap_or_else(|e| panic!("{e}"));
+    std::fs::rename(&away, &word).unwrap();
+    dev.wait_stdout(Mark::default(), "a2")
+        .unwrap_or_else(|e| panic!("{e}"));
+}
+
 impl Run<'_> {
     fn check(&mut self, mark: Mark, e: &Expect) -> Result<(), String> {
         match e {
