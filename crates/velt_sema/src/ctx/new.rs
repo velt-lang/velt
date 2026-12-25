@@ -333,7 +333,6 @@ impl<'m> Ctx<'m> {
             diags: vec![],
             rechecks: vec![],
             made: Default::default(),
-            by_place: Default::default(),
             checked: vec![],
             for_reload: Default::default(),
             body_records: None,

@@ -153,7 +153,7 @@ pub(crate) mod pure_hooks;
 pub(crate) mod pure_identity;
 pub(crate) mod pure_init;
 mod readonly_arrays;
-pub(crate) use notes::{Made, Node, Place, Places};
+pub(crate) use notes::{Made, Node, Place};
 pub(crate) mod recheck;
 mod record_writes;
 pub(crate) mod recursion;
