@@ -790,6 +790,7 @@ mod sets;
 mod units_walk;
 #[path = "live_walk.rs"]
 mod walk;
+pub(super) use units_walk::note_stubbed;
 pub(crate) use units_walk::{
     first_loaded, forget_walk, prepare_walk, program_walk, std_then_program, types_erased,
     units_live_set, walk_base, walk_throws, walks, UnitsWalk,
