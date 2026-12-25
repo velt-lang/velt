@@ -335,7 +335,9 @@ fn go_on(
         });
         let mut cx = timings::pass("going on: bodies", || kept.go_on(fresh))?;
         timings::pass("going on: passes", || crate::analysis::analyze_after_bodies(&mut cx));
-        cx.fn_sites.grown()
+        let g = cx.fn_sites.grown();
+        eprintln!("PROBE going on: {}", if g.is_some() { "grew" } else { "settled" });
+        g
     })
 }
 

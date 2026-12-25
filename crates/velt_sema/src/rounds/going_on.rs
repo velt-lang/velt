@@ -25,7 +25,7 @@ use velt_common::Span;
 
 use crate::body::recheck;
 use crate::ctx::Ctx;
-use crate::defs::{BodyState, DefInfo, FieldInfo, ParamSig};
+use crate::defs::{BodyState, DefInfo, FieldInfo, FnSource, ParamSig};
 use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, FnDef, LocalId, Pat, TyId, TyKind};
 use crate::kept_reload::hash_of;
 use crate::throws::FnTypeSeeds;
@@ -70,6 +70,7 @@ impl<'m> Kept<'m> {
         let before = self.cx.collected_keys.as_deref()?;
         let now = keys(&fresh);
         if before.len() != now.len() || fresh.load_refused() {
+            eprintln!("PROBE refused: {} definitions, {} before; first other at {:?}", now.len(), before.len(), before.iter().zip(&now).position(|(a, b)| a != b).map(|i| (i, format!("{:?}", self.cx.def_spans[i]), match (&self.cx.info[i], &fresh.info[i]) { (DefInfo::Fn(a), DefInfo::Fn(b)) => (a.name.clone(), b.name.clone()), (DefInfo::Adt(a), DefInfo::Adt(b)) => (a.name.clone(), b.name.clone()), (DefInfo::Enum(a), DefInfo::Enum(b)) => (a.name.clone(), b.name.clone()), (DefInfo::Iface(a), DefInfo::Iface(b)) => (a.name.clone(), b.name.clone()), _ => Default::default() })));
             return None;
         }
         let changed: Vec<DefId> = (before.iter().zip(&now).enumerate())
@@ -77,6 +78,7 @@ impl<'m> Kept<'m> {
             .map(|(i, _)| DefId(i as u32))
             .collect();
         if changed.len() > now.len() / MANY {
+            eprintln!("PROBE refused: {} changed", changed.len());
             return None;
         }
         let named_by = self.named_by.get_or_init(|| named_by(&self.cx));
@@ -90,7 +92,8 @@ impl<'m> Kept<'m> {
         for &d in &changed {
             add(d);
         }
-        for d in holding(&self.cx, &fresh.fn_sites.seeds) {
+        let hinted = self.cx.fn_sites.seeds.other_hints(&fresh.fn_sites.seeds);
+        for d in holding(&self.cx, &fresh.fn_sites.seeds).into_iter().chain(hinted) {
             add(d);
         }
         let mut sets = Some(fresh);
@@ -138,7 +141,7 @@ fn check_again<'m>(
     recheck::forget_all(cx, bodies).ok()?;
     // A module constant is as it was collected: without a type of its own, unless it is written.
     for &d in bodies {
-        if let new @ DefInfo::Global(_) = &fresh.info[d.0 as usize] {
+        if let Some(new @ DefInfo::Global(_)) = fresh.info.get(d.0 as usize) {
             cx.info[d.0 as usize] = new.clone();
         }
     }
@@ -284,7 +287,11 @@ fn holding(cx: &Ctx, seeds: &FnTypeSeeds) -> Vec<DefId> {
         .map(|i| DefId(i as u32))
         .filter(|&d| {
             let spans = match &cx.info[d.0 as usize] {
-                DefInfo::Fn(f) => vec![f.span],
+                DefInfo::Fn(f) => match f.source.get() {
+                    Some(FnSource::Decl(d)) => vec![d.body.span],
+                    Some(FnSource::Default(_, b)) => vec![b.span],
+                    None => vec![],
+                },
                 DefInfo::Global(g) => {
                     let written = [g.src.ann.map(|t| t.span), g.src.init.map(|e| e.span)];
                     written.into_iter().flatten().collect()

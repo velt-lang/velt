@@ -25,6 +25,16 @@ fn named(cx: &Ctx, text: &str, tys: &mut FxHashMap<u32, String>) -> String {
         rest = &tail[end..];
     }
     out.push_str(rest);
+    // Plain numbers of types and implementations.
+    for word in ["impl_index: ", "kept: ["] {
+        let mut from = 0;
+        while let Some(i) = out[from..].find(word) {
+            let at = from + i + word.len();
+            let n = out[at..].bytes().take_while(|b| b.is_ascii_digit() || (word.starts_with('k') && *b != b']')).count();
+            out.replace_range(at..at + n, "_");
+            from = at + 1;
+        }
+    }
     out
 }
 fn all(cx: &Ctx) -> Bodies {
@@ -43,8 +53,8 @@ fn all(cx: &Ctx) -> Bodies {
 pub(crate) fn on() -> bool { std::env::var_os("VELT_ROUND_PROBE").is_some() }
 pub(crate) fn went_on(cx: &Ctx, again: &[DefId], changed: &[DefId]) {
     if !on() { return; }
-    let a: Vec<String> = again.iter().map(|&d| cx.fn_info(d).name.clone()).collect();
-    let name = |d: &DefId| match &cx.info[d.0 as usize] { crate::defs::DefInfo::Fn(f) => f.name.clone(), crate::defs::DefInfo::Adt(a) => a.name.clone(), crate::defs::DefInfo::Iface(a) => a.name.clone(), crate::defs::DefInfo::Enum(a) => a.name.clone(), crate::defs::DefInfo::Global(a) => a.name.clone() };
+    let name = |d: &DefId| match &cx.info[d.0 as usize] { crate::defs::DefInfo::Fn(f) => f.name.clone(), crate::defs::DefInfo::Adt(a) => a.name.clone(), crate::defs::DefInfo::Iface(a) => a.name.clone(), crate::defs::DefInfo::Enum(a) => a.name.clone(), crate::defs::DefInfo::Global(a) => a.qual_name.clone() };
+    let a: Vec<String> = again.iter().map(name).collect();
     eprintln!("PROBE went on: again {} changed {:?}", a.len(), changed.iter().map(name).collect::<Vec<_>>());
     LAST.with(|l| *l.borrow_mut() = Some((all(cx), a)));
 }

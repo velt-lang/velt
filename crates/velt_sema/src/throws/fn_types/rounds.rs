@@ -61,14 +61,31 @@ impl FnTypeSeeds {
         now.closure_targets = next.closure_targets.clone();
         now.base_reported = next.base_reported.clone();
         now.origins = next.origins.clone();
+        if std::env::var_os("VELT_ROUND_PROBE").is_some() && now != *next {
+            macro_rules! d { ($($f:ident)*) => { $( if now.$f != next.$f { eprintln!("PROBE flag {}: {}", stringify!($f), format!("{:?} -> {:?}", now.$f, next.$f).chars().take(300).collect::<String>()); } )* } }
+            d!(methods no_vars proxy_sites exact any_calls_throw any_sorts std_catches any_calls_off any_calls_off_in any_calls_only any_calls_from any_calls_tried proxy_fields_off proxy_fields_off_in no_early any_loose any_loose_off any_generators any_rejects tdz_stops program_from);
+        }
         now == *next
     }
 
-    /// The sites whose sets in `next` are not these.
+    /// The places whose sets in `next` are not these: the sites, and the closures that go to other
+    /// ones.
     pub(crate) fn grown_sites(&self, next: &FnTypeSeeds) -> Vec<Span> {
-        (next.sites.iter())
-            .filter(|(s, set)| self.sites.get(s) != Some(set))
-            .map(|(s, _)| *s)
+        let sites = (next.sites.iter()).filter(|(s, set)| self.sites.get(s) != Some(set));
+        let closures = (next.closure_targets.iter())
+            .filter(|(s, to)| self.closure_targets.get(s) != Some(to));
+        (sites.map(|(s, _)| *s))
+            .chain(closures.map(|(s, _)| *s))
+            .collect()
+    }
+
+    /// The functions, and the interfaces with a method, that `next` counts other errors for where
+    /// they are not known yet.
+    pub(crate) fn other_hints(&self, next: &FnTypeSeeds) -> Vec<DefId> {
+        let fns = (next.hints.iter()).filter(|(d, h)| self.hints.get(d) != Some(h));
+        let slots = (next.slots.iter()).filter(|(k, h)| self.slots.get(k) != Some(h));
+        (fns.map(|(d, _)| *d))
+            .chain(slots.map(|((d, _), _)| *d))
             .collect()
     }
 
