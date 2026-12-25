@@ -10,6 +10,7 @@ no message empty
 0 undefined true undefined 0
 true undefined true false
 [null] undefined 0
+empty 0 2 true
 text true false text s
 number true 1
 number
@@ -18,6 +19,8 @@ e f
 1 string false string 1
 false string false true
 ["s"] s 1
+some 1 2 true
+string s s [ 's', 's' ]
 box 1
 object false false object false
 true false Box { v: 1 } true true
@@ -30,3 +33,6 @@ m called
 1 object false object 1
 false object false true
 [{"v":1}] [object Object] 1
+some 1 2 true
+number 1 1 [ 1, 1 ]
+priced number [2] 1

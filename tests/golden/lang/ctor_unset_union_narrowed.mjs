@@ -50,6 +50,7 @@ class R {
     this.three();
     this.fields();
     this.converted();
+    this.primitives();
   }
 
   // Narrowed to its text.
@@ -111,6 +112,18 @@ class R {
     console.log(size);
   }
 
+  // Its text beside a number, which the union of the two holds.
+  primitives() {
+    const c = this.u;
+    const x = c instanceof Box ? c.v : c;
+    const read = () => x;
+    const list = [x, c instanceof Box ? c.v : c];
+    console.log(x ? "some" : "empty", read() ? 1 : 0, list.length, list[0] === list[1]);
+    if (x) {
+      console.log(typeof x, x, read(), list);
+    }
+  }
+
   // Given to a wider type.
   converted() {
     const x = this.u;
@@ -122,3 +135,9 @@ class R {
   }
 }
 new R();
+
+// A union whose members are one type once its brand is erased, beside such a field: always a value.
+function price(n) {
+  return n;
+}
+console.log(price(3) ? "priced" : "free", typeof price(0), JSON.stringify([price(2)]), price(1));

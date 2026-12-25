@@ -103,19 +103,17 @@ impl FnLower<'_, '_> {
     /// `undefined` where `t` never holds it.
     pub(super) fn live_arms<'a>(&mut self, arms: &'a [hir::Arm], t: TyId) -> Vec<&'a hir::Arm> {
         let u = self.present_ty(t);
-        let keep = arms.iter().any(|a| self.takes_undefined(&a.pat, t)) && self.may_be_undefined(u);
+        let keep = arms.iter().any(|a| self.takes_undefined(&a.pat, t)) && self.holds_undefined(u);
         (arms.iter())
             .filter(|a| keep || !self.takes_undefined(&a.pat, t))
             .collect()
     }
 
     /// Is `p` the pattern of the arm only `undefined` takes (velt_sema maybe_undefined.rs
-    /// `undefined_arm`), in a match over a value of type `t`?
+    /// `undefined_arm`), in a match over a value of type `t`? Also where `t` is no union here: one
+    /// whose members are one type (`number | USD`) is that type.
     pub(super) fn takes_undefined(&mut self, p: &hir::Pat, t: TyId) -> bool {
-        matches!(p.kind, hir::PatKind::Wildcard) && self.cx.is_never(p.ty) && {
-            let u = self.present_ty(t);
-            self.cx.is_union(u)
-        }
+        matches!(p.kind, hir::PatKind::Wildcard) && self.cx.is_never(p.ty) && !self.cx.is_never(t)
     }
 
     /// Goes on where the value of type `t` at `p` is `undefined`, else at `fail`.
@@ -148,7 +146,7 @@ impl FnLower<'_, '_> {
     pub(super) fn undefined_of(&mut self, t: TyId) -> Operand {
         let vt = self.cx.ty(t);
         let Some(tag) = self.undefined_tag(t) else {
-            return self.zero_value(vt);
+            return self.falsy_union(t);
         };
         if !self.may_be_undefined(t) {
             self.no_member_panic();
@@ -159,6 +157,19 @@ impl FnLower<'_, '_> {
         let at = super::operand::proj(&v, Proj::Field(0));
         self.assign(at, Rvalue::Use(tag));
         Operand::Copy(v)
+    }
+
+    /// The falsy value of the first primitive member of the union `t`: text before the others, as
+    /// the zero of a field of such a type reads.
+    fn falsy_union(&mut self, t: TyId) -> Operand {
+        let n = self.union_len(t);
+        let members: Vec<TyId> = (0..n).map(|v| self.cx.variant_tys(t, v)[0]).collect();
+        let text = (members.iter()).position(|m| matches!(self.cx.kind(*m), TyKind::Str));
+        let first = members.iter().position(|m| self.primitive_member(*m));
+        let k = text.or(first).unwrap_or(0);
+        let vt = self.cx.ty(members[k]);
+        let zero = self.zero_value(vt);
+        self.union_value(t, k as u32, zero, members[k])
     }
 
     /// `undefined` as a value of the union or option type `t`. An option's payload is a union with
@@ -253,6 +264,9 @@ impl FnLower<'_, '_> {
         build: impl FnOnce(&mut Self) -> Operand,
     ) -> Option<Operand> {
         self.undefined_union_of(e)?;
+        // A union of primitives has no `undefined`: the member's falsy value goes into it.
+        let u = self.present_ty(ty);
+        self.undefined_tag(u)?;
         let vt = self.cx.ty(ty);
         let out = self.temp(vt);
         let at = Place::local(out);
@@ -368,6 +382,11 @@ impl FnLower<'_, '_> {
         )
     }
 
+    /// Is `t` a union that may be `undefined`?
+    fn holds_undefined(&mut self, t: TyId) -> bool {
+        self.cx.is_union(t) && self.may_be_undefined(t)
+    }
+
     /// Runs `undefined` instead of what follows where the value of type `t` at `p` is
     /// `undefined`: the block that goes on after it (for `unset_join`), or `None`, with nothing
     /// emitted, where `t` never holds it.
@@ -384,7 +403,7 @@ impl FnLower<'_, '_> {
     /// it may be `undefined`, else nothing gets here.
     pub(super) fn no_member(&mut self, t: TyId) {
         let t = self.present_ty(t);
-        if self.may_be_undefined(t) {
+        if self.holds_undefined(t) {
             return self.no_member_panic();
         }
         self.terminate(Terminator::Unreachable);
