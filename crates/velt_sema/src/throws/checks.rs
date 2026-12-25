@@ -52,10 +52,12 @@ pub(super) fn check_all(cx: &mut Ctx, fns: &[DefId], groups: &Groups) {
             }
             let own = own_final(cx, d);
             let own = solved(cx, own);
+            // By units, a trap of a proxy is held to the variable std's frozen type of it has.
+            let allowed = solved(cx, decl.ty);
             let outside = match super::common::common().types {
                 true if decl.from_body => None,
                 true => cx.clause_broken(d, decl, own),
-                false => cx.error_outside(decl.ty, own),
+                false => cx.error_outside(allowed, own),
             };
             match outside {
                 Some(m) if decl.from_body => {
