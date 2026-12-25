@@ -509,7 +509,7 @@ impl FnCx<'_, '_> {
                         )
                     })
                     .collect(),
-                ret.as_ref(),
+                ret.as_deref(),
                 *is_async,
             ),
             ast::ExprKind::Function(f) => (
@@ -755,7 +755,13 @@ fn as_any(e: &ast::Expr) -> ast::Expr {
         span: e.span,
     };
     let expr = Box::new(e.clone());
-    super::setters::synth(ast::ExprKind::Cast { expr, ty }, e.span)
+    super::setters::synth(
+        ast::ExprKind::Cast {
+            expr,
+            ty: Box::new(ty),
+        },
+        e.span,
+    )
 }
 
 /// Is `p` a method (not an accessor) that uses `this`?

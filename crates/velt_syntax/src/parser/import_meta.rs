@@ -84,7 +84,7 @@ impl<'a> Parser<'a> {
         ];
         let init = self.mk_expr(
             ExprKind::New {
-                class: class.clone(),
+                class: Box::new(class.clone()),
                 args,
             },
             span,

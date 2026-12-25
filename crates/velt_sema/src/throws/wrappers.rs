@@ -264,7 +264,7 @@ impl<'a> Found<'a> {
             name,
             type_params,
             params: typed.collect(),
-            ret: ret.as_ref(),
+            ret: ret.as_deref(),
         };
         self.others.extend(written.params.iter().map(|p| p.0));
         self.generics.extend(written.generics(&|v| match body {

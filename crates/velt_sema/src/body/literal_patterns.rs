@@ -370,13 +370,13 @@ impl FnCx<'_, '_> {
                     let d = mk(
                         E::Cast {
                             expr: value.clone(),
-                            ty: ast::TypeExpr {
+                            ty: Box::new(ast::TypeExpr {
                                 kind: ast::TypeExprKind::Named {
                                     path: vec![ident("any", span)],
                                     args: vec![],
                                 },
                                 span,
-                            },
+                            }),
                         },
                         span,
                     );
@@ -504,7 +504,13 @@ impl FnCx<'_, '_> {
                 false => named,
             };
             let expr = Box::new(expr);
-            mk(E::Cast { expr, ty }, span)
+            mk(
+                E::Cast {
+                    expr,
+                    ty: Box::new(ty),
+                },
+                span,
+            )
         };
         let mut taken = vec![];
         for (key, _) in fields {
@@ -598,7 +604,7 @@ impl FnCx<'_, '_> {
             mk(
                 E::Cast {
                     expr: Box::new(expr),
-                    ty,
+                    ty: Box::new(ty),
                 },
                 span,
             )

@@ -108,7 +108,7 @@ fn desugar(
     };
     let index = || syn.name(&syn.index);
     let var = |kind, pattern, ty, init| {
-        syn.stmt(StmtKind::Var(ast::VarDecl {
+        syn.stmt(StmtKind::Var(Box::new(ast::VarDecl {
             kind,
             pattern,
             ty,
@@ -116,7 +116,7 @@ fn desugar(
             span: syn.at,
             c_const: false,
             c_global: None,
-        }))
+        })))
     };
     let read = velt_common::std_key!(array_entry_at);
     let pair = ast::Expr {

@@ -265,7 +265,7 @@ pub fn log(args: Vec<Expr>) -> Expr {
 pub fn cast(e: Expr, t: &str) -> Expr {
     ex(ExprKind::Cast {
         expr: Box::new(e),
-        ty: ty(t),
+        ty: Box::new(ty(t)),
     })
 }
 
@@ -293,7 +293,7 @@ fn decl(kind: VarKind, name: &str, t: Option<&str>, init: Option<Expr>) -> Stmt 
         kind: PatternKind::Ident(ident(name)),
         span: D,
     };
-    st(StmtKind::Var(VarDecl {
+    st(StmtKind::Var(Box::new(VarDecl {
         kind,
         pattern,
         ty: t.map(ty),
@@ -301,7 +301,7 @@ fn decl(kind: VarKind, name: &str, t: Option<&str>, init: Option<Expr>) -> Stmt 
         span: D,
         c_const: false,
         c_global: None,
-    }))
+    })))
 }
 
 pub fn let_(name: &str, init: Expr) -> Stmt {
@@ -365,8 +365,8 @@ pub fn do_while(body: Vec<Stmt>, c: Expr) -> Stmt {
 pub fn for_(init: Option<Stmt>, c: Option<Expr>, update: Option<Expr>, body: Vec<Stmt>) -> Stmt {
     st(StmtKind::For {
         init: init.map(Box::new),
-        cond: c,
-        update,
+        cond: c.map(Box::new),
+        update: update.map(Box::new),
         body: blk(body),
     })
 }

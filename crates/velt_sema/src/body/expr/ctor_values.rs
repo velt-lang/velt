@@ -380,7 +380,7 @@ impl FnCx<'_, '_> {
         let new = match is_abstract {
             false => synth(
                 ast::ExprKind::New {
-                    class: class_type(class, span),
+                    class: Box::new(class_type(class, span)),
                     args,
                 },
                 span,
@@ -401,7 +401,7 @@ impl FnCx<'_, '_> {
         let test = synth(
             ast::ExprKind::InstanceOf {
                 expr: Box::new(name_expr("#v", span)),
-                ty: class_type(class, span),
+                ty: Box::new(class_type(class, span)),
             },
             span,
         );

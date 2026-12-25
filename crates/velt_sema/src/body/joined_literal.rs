@@ -94,18 +94,18 @@ impl Joined {
         });
         let is_text = syn.binary(BinaryOp::StrictEq, kind, self.text("string"));
         let text = format!("{name}.text");
-        let decl = syn.stmt(S::Var(ast::VarDecl {
+        let decl = syn.stmt(S::Var(Box::new(ast::VarDecl {
             kind: ast::VarKind::Const,
             pattern: syn.ident_pat(&text),
             ty: Some(syn.named_type("string")),
             init: Some(syn.expr(E::Cast {
                 expr: Box::new(syn.name(name)),
-                ty: syn.named_type("string"),
+                ty: Box::new(syn.named_type("string")),
             })),
             span: syn.at,
             c_const: false,
             c_global: None,
-        }));
+        })));
         let other = vec![self.add(self.written(syn.name(name)))];
         let other = self.when(self.present(name), other, None);
         self.when(is_text, vec![decl, self.add(syn.name(&text))], Some(other))
@@ -449,10 +449,10 @@ impl FnCx<'_, '_> {
 fn as_any_array(literal: &Expr, syn: &Synth) -> Expr {
     syn.expr(E::Cast {
         expr: Box::new(literal.clone()),
-        ty: ast::TypeExpr {
+        ty: Box::new(ast::TypeExpr {
             kind: ast::TypeExprKind::Array(Box::new(syn.named_type("any"))),
             span: syn.at,
-        },
+        }),
     })
 }
 

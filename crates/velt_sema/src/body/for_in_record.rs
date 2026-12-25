@@ -114,8 +114,8 @@ impl FnCx<'_, '_> {
                 }
                 syn.stmt(ast::StmtKind::ForOf {
                     kind,
-                    pattern: pattern.clone(),
-                    iter,
+                    pattern: Box::new(pattern.clone()),
+                    iter: Box::new(iter),
                     body: body.clone(),
                     is_await: false,
                 })
@@ -215,7 +215,7 @@ impl FnCx<'_, '_> {
         };
         let mut inner = self.record_step(syn, (&walk, &keys), &rec, vec![syn.expr_stmt(step), end]);
         inner.extend([
-            syn.stmt(ast::StmtKind::Var(key)),
+            syn.stmt(ast::StmtKind::Var(Box::new(key))),
             syn.stmt(ast::StmtKind::Block(body.clone())),
         ]);
         syn.stmt(ast::StmtKind::While {
@@ -246,7 +246,7 @@ impl FnCx<'_, '_> {
         let index = |e: ast::Expr| {
             syn.expr(E::Cast {
                 expr: Box::new(e),
-                ty: syn.named_type("usize"),
+                ty: Box::new(syn.named_type("usize")),
             })
         };
         let args = (rec, syn.name(keys), index(at()));

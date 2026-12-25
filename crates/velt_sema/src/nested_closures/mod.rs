@@ -757,8 +757,8 @@ fn closure_const(s: ast::Stmt, in_group: bool) -> ast::Stmt {
                     rest: p.rest,
                 })
                 .collect(),
-            ret: f.sig.ret,
-            throws: f.sig.throws,
+            ret: f.sig.ret.map(Box::new),
+            throws: f.sig.throws.map(Box::new),
             body: ast::ArrowBody::Block(f.body),
             is_async: f.sig.is_async,
         }
@@ -782,7 +782,7 @@ fn closure_const(s: ast::Stmt, in_group: bool) -> ast::Stmt {
         c_global: None,
     };
     ast::Stmt {
-        kind: S::Var(var),
+        kind: S::Var(Box::new(var)),
         span: s.span,
     }
 }

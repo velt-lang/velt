@@ -108,7 +108,7 @@ pub(super) fn let_cell(name: &str, f: ast::TypeExpr, span: Span) -> ast::Stmt {
         span,
     };
     stmt(
-        S::Var(ast::VarDecl {
+        S::Var(Box::new(ast::VarDecl {
             kind: ast::VarKind::Let,
             pattern: ident_pattern(name, span),
             ty: Some(ty),
@@ -116,7 +116,7 @@ pub(super) fn let_cell(name: &str, f: ast::TypeExpr, span: Span) -> ast::Stmt {
             span,
             c_const: false,
             c_global: None,
-        }),
+        })),
         span,
     )
 }

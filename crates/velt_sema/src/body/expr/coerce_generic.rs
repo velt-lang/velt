@@ -138,7 +138,7 @@ impl FnCx<'_, '_> {
         let arrow = syn(ast::ExprKind::Arrow {
             type_params: vec![],
             params,
-            ret: Some(b_ty),
+            ret: Some(Box::new(b_ty)),
             throws: None,
             body,
             is_async: false,

@@ -301,8 +301,8 @@ impl<'a> Parser<'a> {
             ExprKind::Arrow {
                 type_params,
                 params,
-                ret,
-                throws,
+                ret: ret.map(Box::new),
+                throws: throws.map(Box::new),
                 body,
                 is_async,
             },

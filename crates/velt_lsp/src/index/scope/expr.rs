@@ -31,7 +31,7 @@ impl<'a> Walker<'a> {
                 throws,
                 body,
                 ..
-            } => self.arrow(params, [ret.as_ref(), throws.as_ref()], body),
+            } => self.arrow(params, [ret.as_deref(), throws.as_deref()], body),
             ast::ExprKind::Function(f) => self.function(&f.sig, Some(&f.body)),
             ast::ExprKind::Object(props) => self.props(props),
             ast::ExprKind::StructLit { name, props } => {

@@ -103,7 +103,7 @@ pub(crate) fn rest_adapter(
     let cast = |e: ast::Expr, ty: &ast::TypeExpr| {
         expr(ast::ExprKind::Cast {
             expr: Box::new(e),
-            ty: ty.clone(),
+            ty: Box::new(ty.clone()),
         })
     };
     let text = |s: String| expr(ast::ExprKind::Lit(ast::Lit::Str(s)));
@@ -283,11 +283,11 @@ pub(crate) fn rest_param_cast(
     let read = expr(ast::ExprKind::Ident(p.name.clone()));
     let as_unknown = expr(ast::ExprKind::Cast {
         expr: Box::new(read),
-        ty: unknown,
+        ty: Box::new(unknown),
     });
     Some(expr(ast::ExprKind::Cast {
         expr: Box::new(as_unknown),
-        ty: target.clone(),
+        ty: Box::new(target.clone()),
     }))
 }
 
@@ -435,7 +435,7 @@ fn default_let(
         els: Box::new(read()),
     });
     ast::Stmt {
-        kind: ast::StmtKind::Var(ast::VarDecl {
+        kind: ast::StmtKind::Var(Box::new(ast::VarDecl {
             kind: ast::VarKind::Let,
             pattern: ast::Pattern {
                 id: ast::NodeId(u32::MAX),
@@ -447,7 +447,7 @@ fn default_let(
             span,
             c_const: false,
             c_global: None,
-        }),
+        })),
         span,
     }
 }

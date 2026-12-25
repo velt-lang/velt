@@ -204,8 +204,8 @@ pub fn walk_stmt<'a>(s: &'a ast::Stmt, v: &mut dyn Visit<'a>) {
             if let Some(init) = init {
                 walk_stmt(init, v);
             }
-            opt_expr(cond.as_ref(), v);
-            opt_expr(update.as_ref(), v);
+            opt_expr(cond.as_deref(), v);
+            opt_expr(update.as_deref(), v);
             walk_block(body, v);
         }
         S::ForOf { iter, body, .. } => {

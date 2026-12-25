@@ -158,7 +158,10 @@ impl<'a> Parser<'a> {
         } else {
             vec![]
         };
-        Ok(ExprKind::New { class, args })
+        Ok(ExprKind::New {
+            class: Box::new(class),
+            args,
+        })
     }
 
     /// `super` is contextual (not in the keyword list); it is only meaningful as `super(args)` or
@@ -190,7 +193,10 @@ impl<'a> Parser<'a> {
             },
         };
         let props = self.parse_object_props()?;
-        Ok(ExprKind::StructLit { name, props })
+        Ok(ExprKind::StructLit {
+            name: Box::new(name),
+            props,
+        })
     }
 
     /// After a name: does `{` start a struct literal body (`{}`, `{ ...`, `{ a: `, `{ a, `, `{ a }`)?
@@ -630,8 +636,8 @@ impl<'a> Parser<'a> {
             ExprKind::Arrow {
                 type_params,
                 params,
-                ret,
-                throws,
+                ret: ret.map(Box::new),
+                throws: throws.map(Box::new),
                 body: ArrowBody::Block(body),
                 is_async,
             },
@@ -711,7 +717,10 @@ impl Parser<'_> {
             self.mk_expr(ExprKind::Lit(Lit::Str(source)), span),
             self.mk_expr(ExprKind::Lit(Lit::Str(flags)), span),
         ];
-        ExprKind::New { class, args }
+        ExprKind::New {
+            class: Box::new(class),
+            args,
+        }
     }
 }
 

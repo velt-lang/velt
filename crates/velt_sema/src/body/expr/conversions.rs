@@ -203,7 +203,7 @@ impl FnCx<'_, '_> {
         };
         let body = ast::ExprKind::Cast {
             expr: Box::new(synth(call, span)),
-            ty: ast::TypeExpr { kind: number, span },
+            ty: Box::new(ast::TypeExpr { kind: number, span }),
         };
         let arrow = ast::ExprKind::Arrow {
             type_params: vec![],

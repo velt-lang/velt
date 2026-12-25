@@ -213,7 +213,7 @@ fn arg_expr(a: &Arg, span: Span) -> ast::Expr {
             };
             let cast = ast::ExprKind::Cast {
                 expr: Box::new(arg_expr(x, span)),
-                ty: any,
+                ty: Box::new(any),
             };
             synth(ast::ExprKind::Paren(Box::new(synth(cast, span))), span)
         }
@@ -283,7 +283,7 @@ pub(crate) fn wrapper(
         };
         ast::ArrowBody::Block(ast::Block {
             stmts: vec![ast::Stmt {
-                kind: ast::StmtKind::Var(ast::VarDecl {
+                kind: ast::StmtKind::Var(Box::new(ast::VarDecl {
                     kind: ast::VarKind::Const,
                     pattern,
                     ty: None,
@@ -291,7 +291,7 @@ pub(crate) fn wrapper(
                     span,
                     c_const: false,
                     c_global: None,
-                }),
+                })),
                 span,
             }],
             span,

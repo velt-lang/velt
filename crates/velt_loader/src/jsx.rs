@@ -75,8 +75,8 @@ fn stmt(s: &ast::Stmt) -> Option<Span> {
         } => init
             .as_deref()
             .and_then(stmt)
-            .or_else(|| cond.as_ref().and_then(expr))
-            .or_else(|| update.as_ref().and_then(expr))
+            .or_else(|| cond.as_deref().and_then(expr))
+            .or_else(|| update.as_deref().and_then(expr))
             .or_else(|| block(body)),
         S::ForOf { iter, body, .. } => expr(iter).or_else(|| block(body)),
         S::Block(b) | S::Unsafe(b) => block(b),

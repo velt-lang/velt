@@ -83,8 +83,8 @@ pub(crate) trait MutWalk {
                 if let Some(i) = init {
                     self.stmt(i);
                 }
-                self.opt_expr(cond.as_mut());
-                self.opt_expr(update.as_mut());
+                self.opt_expr(cond.as_deref_mut());
+                self.opt_expr(update.as_deref_mut());
                 self.block(body);
             }
             S::ForOf { iter, body, .. } => {

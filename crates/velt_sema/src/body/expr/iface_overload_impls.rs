@@ -175,7 +175,7 @@ impl FnCx<'_, '_> {
 fn written_ret(v: &ast::Expr) -> Option<&ast::TypeExpr> {
     match &v.kind {
         ast::ExprKind::Paren(x) => written_ret(x),
-        ast::ExprKind::Arrow { ret, .. } => ret.as_ref(),
+        ast::ExprKind::Arrow { ret, .. } => ret.as_deref(),
         _ => None,
     }
 }

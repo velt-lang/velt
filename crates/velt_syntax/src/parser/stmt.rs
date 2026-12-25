@@ -83,7 +83,7 @@ impl<'a> Parser<'a> {
             .into_iter()
             .map(|v| Stmt {
                 span: v.span,
-                kind: StmtKind::Var(v),
+                kind: StmtKind::Var(Box::new(v)),
             })
             .collect()
     }
@@ -110,7 +110,7 @@ impl<'a> Parser<'a> {
         if self.at_using_decl() {
             let var = self.parse_using_decl()?;
             self.expect_semi()?;
-            return Ok(StmtKind::Var(var));
+            return Ok(StmtKind::Var(Box::new(var)));
         }
         let Some(kw) = self.cur_kw() else {
             return match self.peek() {
@@ -140,7 +140,7 @@ impl<'a> Parser<'a> {
             Kw::Let | Kw::Const => {
                 let var = self.parse_var_decl()?;
                 self.expect_semi()?;
-                Ok(StmtKind::Var(var))
+                Ok(StmtKind::Var(Box::new(var)))
             }
             Kw::If => self.parse_if(),
             Kw::While => self.parse_while(),
@@ -324,7 +324,7 @@ impl<'a> Parser<'a> {
                 let p = self.parse_binding_pattern()?;
                 self.catch_annotation()?;
                 self.expect(Tok::RParen)?;
-                Some(p)
+                Some(Box::new(p))
             } else {
                 None
             };

@@ -350,8 +350,8 @@ impl<'t, 'm> Rewriter<'t, 'm> {
                 if let Some(i) = init {
                     self.inside(i);
                 }
-                self.opt_expr(cond.as_mut());
-                self.opt_expr(update.as_mut());
+                self.opt_expr(cond.as_deref_mut());
+                self.opt_expr(update.as_deref_mut());
                 self.block(body);
             }
             S::ForOf { iter, body, .. } => {

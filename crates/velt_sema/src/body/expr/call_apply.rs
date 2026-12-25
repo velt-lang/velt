@@ -403,7 +403,7 @@ impl FnCx<'_, '_> {
         let object = synth(
             ast::ExprKind::Cast {
                 expr: Box::new(this_arg.clone()),
-                ty: any,
+                ty: Box::new(any),
             },
             span,
         );

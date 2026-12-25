@@ -109,7 +109,7 @@ fn keep_property(
     };
     let held = syn(E::Cast {
         expr: Box::new(f.clone()),
-        ty: any,
+        ty: Box::new(any),
     });
     let write = syn(E::Assign {
         op: None,

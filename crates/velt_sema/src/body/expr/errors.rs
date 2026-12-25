@@ -41,7 +41,7 @@ impl FnCx<'_, '_> {
     pub(crate) fn try_stmt(
         &mut self,
         body: &ast::Block,
-        catch: Option<&(Option<ast::Pattern>, ast::Block)>,
+        catch: Option<&(Option<Box<ast::Pattern>>, ast::Block)>,
         finally: Option<&ast::Block>,
         span: Span,
         out: &mut Vec<hir::Stmt>,
@@ -54,7 +54,7 @@ impl FnCx<'_, '_> {
     fn try_parts(
         &mut self,
         body: &ast::Block,
-        catch: Option<&(Option<ast::Pattern>, ast::Block)>,
+        catch: Option<&(Option<Box<ast::Pattern>>, ast::Block)>,
         finally: Option<&ast::Block>,
         span: Span,
         out: &mut Vec<hir::Stmt>,
@@ -141,7 +141,7 @@ impl FnCx<'_, '_> {
                     typed,
                     ranged,
                 };
-                Some(self.catch_clause(srcs, pat.as_ref(), blk, calls, span))
+                Some(self.catch_clause(srcs, pat.as_deref(), blk, calls, span))
             }
             None => {
                 srcs.into_iter().for_each(|s| self.throw_src(s));
@@ -349,7 +349,7 @@ fn only_rethrown(blk: &ast::Block, name: &str) -> bool {
 fn destructured(pattern: &ast::Pattern, name: ast::Ident) -> ast::Stmt {
     let span = pattern.span;
     ast::Stmt {
-        kind: ast::StmtKind::Var(ast::VarDecl {
+        kind: ast::StmtKind::Var(Box::new(ast::VarDecl {
             kind: ast::VarKind::Const,
             pattern: pattern.clone(),
             ty: None,
@@ -357,7 +357,7 @@ fn destructured(pattern: &ast::Pattern, name: ast::Ident) -> ast::Stmt {
             span,
             c_const: false,
             c_global: None,
-        }),
+        })),
         span,
     }
 }

@@ -412,7 +412,7 @@ impl FnCx<'_, '_> {
             };
             let kind = E::Cast {
                 expr: Box::new(index.clone()),
-                ty: number,
+                ty: Box::new(number),
             };
             return Some((
                 plain(table),

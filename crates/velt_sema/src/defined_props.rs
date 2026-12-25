@@ -179,7 +179,7 @@ fn hoist_keys(module: &mut ast::Module, keys: &[&str]) {
                 }
             }
             hoisted.push(ast::Item {
-                kind: ast::ItemKind::Var(v.clone()),
+                kind: ast::ItemKind::Var(*v.clone()),
                 exported: false,
                 span: s.span,
             });
@@ -205,7 +205,7 @@ fn hoist_keys(module: &mut ast::Module, keys: &[&str]) {
             matches!(&v.pattern.kind, ast::PatternKind::Ident(n) if described.contains(&n.name));
         if v.kind == ast::VarKind::Const && string && named {
             descriptions.push(ast::Item {
-                kind: ast::ItemKind::Var(v.clone()),
+                kind: ast::ItemKind::Var(*v.clone()),
                 exported: false,
                 span: s.span,
             });

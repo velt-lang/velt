@@ -26,7 +26,7 @@ impl<'a> Parser<'a> {
         }
         let var = self.parse_var_decl()?;
         self.expect_semi()?;
-        Ok(StmtKind::Var(var))
+        Ok(StmtKind::Var(Box::new(var)))
     }
 
     /// Reports the `var` at the cursor, which is `place`.

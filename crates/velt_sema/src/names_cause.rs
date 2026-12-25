@@ -281,7 +281,7 @@ impl<'a> Visit<'a> for Named {
         match &s.kind {
             S::ForOf { pattern, .. } => self.pattern(Some(pattern)),
             S::Try { catch, .. } => {
-                self.pattern(catch.as_ref().and_then(|(p, _)| p.as_ref()));
+                self.pattern(catch.as_ref().and_then(|(p, _)| p.as_deref()));
             }
             _ => {}
         }

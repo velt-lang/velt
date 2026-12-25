@@ -34,7 +34,7 @@ pub(super) fn split(stmts: &[ast::Stmt]) -> Cow<'_, [ast::Stmt]> {
         };
         match decls {
             Some(decls) => out.extend(decls.into_iter().map(|d| ast::Stmt {
-                kind: ast::StmtKind::Var(d),
+                kind: ast::StmtKind::Var(Box::new(d)),
                 span: s.span,
             })),
             None => out.push(s.clone()),
@@ -143,7 +143,7 @@ impl Parts {
                     false => array,
                     true => mk(E::Cast {
                         expr: Box::new(array),
-                        ty: never_array(span),
+                        ty: Box::new(never_array(span)),
                     }),
                 };
                 let pat = ast::Pattern {

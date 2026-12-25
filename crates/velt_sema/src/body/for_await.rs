@@ -381,7 +381,7 @@ fn constant(pattern: ast::Pattern, init: ast::Expr, at: Span) -> ast::Stmt {
 
 fn declared(kind: ast::VarKind, pattern: ast::Pattern, init: ast::Expr, at: Span) -> ast::Stmt {
     ast::Stmt {
-        kind: ast::StmtKind::Var(ast::VarDecl {
+        kind: ast::StmtKind::Var(Box::new(ast::VarDecl {
             kind,
             pattern,
             ty: None,
@@ -389,7 +389,7 @@ fn declared(kind: ast::VarKind, pattern: ast::Pattern, init: ast::Expr, at: Span
             span: at,
             c_const: false,
             c_global: None,
-        }),
+        })),
         span: at,
     }
 }

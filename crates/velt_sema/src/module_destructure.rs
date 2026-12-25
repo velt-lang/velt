@@ -110,7 +110,7 @@ fn expand(item: ast::Item) -> Vec<ast::Item> {
     let body = ast::Block {
         stmts: vec![
             ast::Stmt {
-                kind: ast::StmtKind::Var(local),
+                kind: ast::StmtKind::Var(Box::new(local)),
                 span,
             },
             ast::Stmt {

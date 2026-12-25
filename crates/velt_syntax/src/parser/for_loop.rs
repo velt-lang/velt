@@ -94,8 +94,8 @@ impl<'a> Parser<'a> {
             } else {
                 None
             },
-            cond,
-            update,
+            cond: cond.map(Box::new),
+            update: update.map(Box::new),
             body,
         };
         if single {
@@ -142,7 +142,7 @@ impl<'a> Parser<'a> {
                 let decl = self.finish_var_decl(lo, kind, pattern)?;
                 stmts.push(Stmt {
                     span: decl.span,
-                    kind: StmtKind::Var(decl),
+                    kind: StmtKind::Var(Box::new(decl)),
                 });
                 if !self.eat(Tok::Comma) {
                     break;
@@ -194,8 +194,8 @@ impl<'a> Parser<'a> {
         let body = self.parse_body()?;
         Ok(StmtKind::ForOf {
             kind,
-            pattern,
-            iter,
+            pattern: Box::new(pattern),
+            iter: Box::new(iter),
             body,
             is_await,
         })
@@ -261,8 +261,8 @@ impl Parser<'_> {
         };
         Ok(StmtKind::ForOf {
             kind,
-            pattern,
-            iter: self.mk_expr(call, span),
+            pattern: Box::new(pattern),
+            iter: Box::new(self.mk_expr(call, span)),
             body,
             is_await: false,
         })

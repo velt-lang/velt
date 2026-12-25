@@ -123,8 +123,8 @@ impl<'a> Parser<'a> {
         Ok(ExprKind::Arrow {
             type_params,
             params,
-            ret,
-            throws,
+            ret: ret.map(Box::new),
+            throws: throws.map(Box::new),
             body: ArrowBody::Block(body),
             is_async,
         })

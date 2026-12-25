@@ -690,6 +690,6 @@ fn child_ast(c: &ast::JsxChild) -> ast::Expr {
         ast::JsxChild::Expr { expr: None, span } => {
             synthetic(ast::ExprKind::Lit(ast::Lit::Undefined), *span)
         }
-        ast::JsxChild::Element(el) => synthetic(ast::ExprKind::Jsx(Box::new(el.clone())), el.span),
+        ast::JsxChild::Element(el) => synthetic(ast::ExprKind::Jsx(Box::new(*el.clone())), el.span),
     }
 }

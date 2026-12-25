@@ -285,7 +285,7 @@ impl FnCx<'_, '_> {
     pub(crate) fn throw_reference_error(&mut self, msg: String, span: Span) -> hir::Expr {
         let error = synth(
             ast::ExprKind::New {
-                class: ast::TypeExpr {
+                class: Box::new(ast::TypeExpr {
                     kind: ast::TypeExprKind::Named {
                         path: vec![ast::Ident {
                             name: "ReferenceError".to_string(),
@@ -294,7 +294,7 @@ impl FnCx<'_, '_> {
                         args: vec![],
                     },
                     span,
-                },
+                }),
                 args: vec![synth(ast::ExprKind::Lit(ast::Lit::Str(msg)), span)],
             },
             span,

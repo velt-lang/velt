@@ -62,7 +62,7 @@ impl FnCx<'_, '_> {
             let any = named("any", arg.span);
             let cast = E::Cast {
                 expr: Box::new(arg.clone()),
-                ty: any,
+                ty: Box::new(any),
             };
             return self.any_values(helper, &synth(cast, arg.span), span);
         }

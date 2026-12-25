@@ -162,13 +162,13 @@ impl Shape<'_> {
         let on_reason = |i: usize| {
             let reason = self.expr(E::Cast {
                 expr: Box::new(self.name(REASON)),
-                ty: ast::TypeExpr {
+                ty: Box::new(ast::TypeExpr {
                     kind: ast::TypeExprKind::Named {
                         path: vec![self.ident(REASON)],
                         args: vec![],
                     },
                     span: self.span,
-                },
+                }),
             });
             let pattern = ast::Pattern {
                 id: ast::NodeId(u32::MAX),
@@ -176,7 +176,7 @@ impl Shape<'_> {
                 span: self.span,
             };
             (
-                Some(pattern),
+                Some(Box::new(pattern)),
                 self.block(vec![give(self.callback(held, i, Some(reason)))]),
             )
         };
@@ -217,7 +217,10 @@ impl Shape<'_> {
                         value: Box::new(awaited),
                     });
                     (
-                        vec![self.stmt(S::Var(decl)), self.stmt(S::Expr(assign))],
+                        vec![
+                            self.stmt(S::Var(Box::new(decl))),
+                            self.stmt(S::Expr(assign)),
+                        ],
                         self.callback(held, 0, Some(self.name(VALUE))),
                     )
                 }

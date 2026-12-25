@@ -429,7 +429,7 @@ impl FnCx<'_, '_> {
             let n = mk(
                 E::Cast {
                     expr: Box::new(k.clone()),
-                    ty: usize_ty,
+                    ty: Box::new(usize_ty),
                 },
                 sp,
             );

@@ -401,7 +401,7 @@ fn as_number(e: &ast::Expr) -> ast::Expr {
         id: ast::NodeId(u32::MAX),
         kind: ast::ExprKind::Cast {
             expr: Box::new(e.clone()),
-            ty: ast::TypeExpr {
+            ty: Box::new(ast::TypeExpr {
                 kind: ast::TypeExprKind::Named {
                     path: vec![ast::Ident {
                         name: "number".to_string(),
@@ -410,7 +410,7 @@ fn as_number(e: &ast::Expr) -> ast::Expr {
                     args: vec![],
                 },
                 span: e.span,
-            },
+            }),
         },
         span: e.span,
     }

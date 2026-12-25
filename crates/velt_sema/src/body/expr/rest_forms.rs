@@ -51,7 +51,7 @@ pub(super) fn rest_item(name: &ast::Ident, k: usize) -> ast::Expr {
     };
     mk(ast::ExprKind::Cast {
         expr: Box::new(read),
-        ty: any,
+        ty: Box::new(any),
     })
 }
 
@@ -373,7 +373,7 @@ impl FnCx<'_, '_> {
                 span,
             });
             stmts.push(ast::Stmt {
-                kind: ast::StmtKind::Var(ast::VarDecl {
+                kind: ast::StmtKind::Var(Box::new(ast::VarDecl {
                     kind: ast::VarKind::Let,
                     pattern,
                     ty: p.ty.clone().filter(|_| !p.optional),
@@ -381,7 +381,7 @@ impl FnCx<'_, '_> {
                     span,
                     c_const: false,
                     c_global: None,
-                }),
+                })),
                 span,
             });
         }

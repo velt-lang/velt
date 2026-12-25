@@ -67,13 +67,13 @@ impl FnCx<'_, '_> {
             false => velt_common::std_hook!(iterable_object),
         };
         let new = syn.expr(ast::ExprKind::New {
-            class: ast::TypeExpr {
+            class: Box::new(ast::TypeExpr {
                 kind: ast::TypeExprKind::Named {
                     path: vec![syn.ident(class)],
                     args: vec![],
                 },
                 span: syn.at,
-            },
+            }),
             args: vec![syn.name(&syn.value)],
         });
         let obj = self.expr(&new, None, Want::Move);
@@ -250,8 +250,8 @@ impl FnCx<'_, '_> {
             kind: ast::ExprKind::Arrow {
                 type_params: vec![],
                 params: vec![],
-                ret: sig.ret.clone(),
-                throws: sig.throws.clone(),
+                ret: sig.ret.clone().map(Box::new),
+                throws: sig.throws.clone().map(Box::new),
                 body: ast::ArrowBody::Block(d.body.clone()),
                 is_async: false,
             },
@@ -327,8 +327,8 @@ fn method_value(d: &ast::FnDecl) -> ast::Expr {
         kind: ast::ExprKind::Arrow {
             type_params: vec![],
             params: this.into_iter().chain(own).collect(),
-            ret: d.sig.ret.clone(),
-            throws: d.sig.throws.clone(),
+            ret: d.sig.ret.clone().map(Box::new),
+            throws: d.sig.throws.clone().map(Box::new),
             body: ast::ArrowBody::Block(d.body.clone()),
             is_async: d.sig.is_async,
         },

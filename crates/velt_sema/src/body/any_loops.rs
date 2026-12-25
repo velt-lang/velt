@@ -100,7 +100,7 @@ impl FnCx<'_, '_> {
                 c_global: None,
             };
             typed.push(ast::Stmt {
-                kind: A::Var(decl),
+                kind: A::Var(Box::new(decl)),
                 span: at,
             });
         }

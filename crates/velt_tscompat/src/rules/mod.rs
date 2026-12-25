@@ -109,7 +109,7 @@ impl<'a> Visit<'a> for Walk<'a> {
             unsafe_code(at, &mut self.cx);
         }
         if let ast::ExprKind::Arrow { params, ret, .. } = &e.kind {
-            self.bodied_return(ret.as_ref());
+            self.bodied_return(ret.as_deref());
             // `walk_module` leaves arrow parameter defaults out.
             for default in params.iter().filter_map(|p| p.default.as_ref()) {
                 visit::walk_expr(default, self);

@@ -227,15 +227,15 @@ impl FnCx<'_, '_> {
             c_const: false,
             c_global: None,
         };
-        self.stmt(&b.stmt(ast::StmtKind::Var(flag)), out);
+        self.stmt(&b.stmt(ast::StmtKind::Var(Box::new(flag))), out);
         let suppressed = b.expr(ast::ExprKind::New {
-            class: ast::TypeExpr {
+            class: Box::new(ast::TypeExpr {
                 kind: ast::TypeExprKind::Named {
                     path: vec![b.ident(SUPPRESSED_ERROR)],
                     args: vec![],
                 },
                 span,
-            },
+            }),
             args: vec![
                 b.read(&disposed),
                 b.read(&error),
@@ -245,7 +245,7 @@ impl FnCx<'_, '_> {
         let inner = ast::StmtKind::Try {
             body: b.block(vec![cleanup()]),
             catch: Some((
-                Some(b.pat(&disposed)),
+                Some(Box::new(b.pat(&disposed))),
                 b.block(vec![b.stmt(ast::StmtKind::Throw(suppressed))]),
             )),
             finally: None,
@@ -273,7 +273,7 @@ impl FnCx<'_, '_> {
             stmts: rest.to_vec(),
             span: rest_span(rest, span),
         };
-        let catch = (Some(b.pat(&error)), handler);
+        let catch = (Some(Box::new(b.pat(&error))), handler);
         self.try_stmt(&body, Some(&catch), Some(&finally), span, out);
     }
 }

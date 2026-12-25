@@ -59,8 +59,8 @@ impl FnCx<'_, '_> {
             }
             let lp = syn.stmt(ast::StmtKind::ForOf {
                 kind,
-                pattern: pattern.clone(),
-                iter,
+                pattern: Box::new(pattern.clone()),
+                iter: Box::new(iter),
                 body: body.clone(),
                 is_await: false,
             });

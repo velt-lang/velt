@@ -383,8 +383,8 @@ fn from_arrow(
             span: e.span,
         },
     };
-    let ret = ret.clone().unwrap_or(g.ret);
-    let throws = throws.clone().or(g.throws);
+    let ret = ret.as_deref().cloned().unwrap_or(g.ret);
+    let throws = throws.as_deref().cloned().or(g.throws);
     Some(decl(
         name,
         g.type_params,
@@ -418,7 +418,7 @@ fn calling(name: &ast::Ident, g: GenericFn, init: &ast::Expr, span: Span) -> Opt
         ast::ExprKind::Paren(Box::new(expr(
             ast::ExprKind::Cast {
                 expr: Box::new(value),
-                ty: fn_ty,
+                ty: Box::new(fn_ty),
             },
             at,
         ))),

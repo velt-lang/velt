@@ -367,7 +367,7 @@ impl FnCx<'_, '_> {
         let as_key = |x: &ast::Expr| {
             let kind = ast::ExprKind::Cast {
                 expr: Box::new(x.clone()),
-                ty: key_ty.clone(),
+                ty: Box::new(key_ty.clone()),
             };
             synth(kind, span)
         };

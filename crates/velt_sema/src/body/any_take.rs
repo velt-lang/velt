@@ -77,7 +77,7 @@ impl Take {
         ty: Option<ast::TypeExpr>,
         init: Expr,
     ) -> ast::Stmt {
-        self.syn.stmt(ast::StmtKind::Var(ast::VarDecl {
+        self.syn.stmt(ast::StmtKind::Var(Box::new(ast::VarDecl {
             kind,
             pattern,
             ty,
@@ -85,7 +85,7 @@ impl Take {
             span: self.syn.at,
             c_const: false,
             c_global: None,
-        }))
+        })))
     }
 
     fn assign(&self, target: Expr, value: Expr) -> ast::Stmt {
@@ -105,7 +105,7 @@ impl Take {
             id: ast::NodeId(u32::MAX),
             kind: E::Cast {
                 expr: Box::new(e),
-                ty,
+                ty: Box::new(ty),
             },
             span,
         }
@@ -137,7 +137,7 @@ impl Take {
         ]);
         out.push(s.stmt(ast::StmtKind::Try {
             body: s.block(body),
-            catch: Some((Some(s.ident_pat(&e)), handler)),
+            catch: Some((Some(Box::new(s.ident_pat(&e))), handler)),
             finally: None,
         }));
         out.push(s.expr_stmt(s.method(s.name(take), "close", vec![])));

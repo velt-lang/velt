@@ -315,7 +315,7 @@ impl FnCx<'_, '_> {
                         let ty = self.cx.display(f);
                         v = syn.expr(ast::ExprKind::Cast {
                             expr: Box::new(v),
-                            ty: syn.named_type(&ty),
+                            ty: Box::new(syn.named_type(&ty)),
                         });
                     }
                     let push = syn.method(syn.name(&syn.array), "push", vec![v]);

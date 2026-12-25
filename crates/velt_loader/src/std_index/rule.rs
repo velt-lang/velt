@@ -224,7 +224,7 @@ impl<'a> Visit<'a> for Rule<'a, '_> {
                 self.enter_block(body);
                 if let Some((pattern, block)) = catch {
                     self.enter_block(block);
-                    self.opt_pattern(pattern.as_ref());
+                    self.opt_pattern(pattern.as_deref());
                 }
                 if let Some(block) = finally {
                     self.enter_block(block);

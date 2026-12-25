@@ -285,7 +285,7 @@ impl FnCx<'_, '_> {
                 cond: Box::new(test),
                 then: Box::new(mk(A::Cast {
                     expr: Box::new(default.clone()),
-                    ty: ast::TypeExpr {
+                    ty: Box::new(ast::TypeExpr {
                         kind: ast::TypeExprKind::Named {
                             path: vec![ast::Ident {
                                 name: "any".into(),
@@ -294,7 +294,7 @@ impl FnCx<'_, '_> {
                             args: vec![],
                         },
                         span,
-                    },
+                    }),
                 })),
                 els: Box::new(value.clone()),
             });

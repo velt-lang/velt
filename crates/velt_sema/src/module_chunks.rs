@@ -182,7 +182,7 @@ fn split_module(module: &SourceModule, out: &mut Split) -> Option<Vec<ast::Item>
                 out.promoted.insert(v.span);
             }
             vars.push(ast::Item {
-                kind: ast::ItemKind::Var(v),
+                kind: ast::ItemKind::Var(*v),
                 exported: false,
                 span,
             });

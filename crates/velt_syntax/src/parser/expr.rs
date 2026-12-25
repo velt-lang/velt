@@ -247,11 +247,11 @@ impl<'a> Parser<'a> {
             let kind = match op {
                 BinTok::As => ExprKind::Cast {
                     expr: Box::new(lhs),
-                    ty: self.parse_cast_type()?,
+                    ty: Box::new(self.parse_cast_type()?),
                 },
                 BinTok::InstanceOf => ExprKind::InstanceOf {
                     expr: Box::new(lhs),
-                    ty: self.parse_instanceof_type()?,
+                    ty: Box::new(self.parse_instanceof_type()?),
                 },
                 BinTok::Satisfies => {
                     let callee_span = self.span_from(lo);

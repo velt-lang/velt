@@ -744,11 +744,11 @@ impl FnCx<'_, '_> {
     pub(super) fn is_void_task(
         &self,
         params: &[ast::ArrowParam],
-        ret: &Option<ast::TypeExpr>,
+        ret: &Option<Box<ast::TypeExpr>>,
         body: &ast::ArrowBody,
     ) -> bool {
         params.is_empty()
-            && ret.as_ref().is_none_or(super::timer_task::is_void)
+            && ret.as_deref().is_none_or(super::timer_task::is_void)
             && match body {
                 ast::ArrowBody::Expr(_) => true,
                 ast::ArrowBody::Block(b) => !b.stmts.iter().any(stmt_returns_value),

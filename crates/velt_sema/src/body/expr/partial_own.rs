@@ -96,8 +96,8 @@ impl FnCx<'_, '_> {
         );
         let each = syn.stmt(ast::StmtKind::ForOf {
             kind: ast::VarKind::Const,
-            pattern: syn.ident_pat("<key>"),
-            iter: keys,
+            pattern: Box::new(syn.ident_pat("<key>")),
+            iter: Box::new(keys),
             body: syn.block(copies.collect()),
             is_await: false,
         });

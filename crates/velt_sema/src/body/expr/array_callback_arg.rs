@@ -375,7 +375,13 @@ fn with_array_param(arrow: &ast::Expr, passed: Passed, whole: &ast::Expr) -> ast
                     span,
                 };
                 let expr = Box::new(synth(ast::ExprKind::Array(elems), span));
-                synth(ast::ExprKind::Cast { expr, ty }, span)
+                synth(
+                    ast::ExprKind::Cast {
+                        expr,
+                        ty: Box::new(ty),
+                    },
+                    span,
+                )
             }
         };
         decls.push(declared(p.name, p.pattern, p.ty, init, span));
@@ -451,7 +457,7 @@ fn declared(
         kind: ast::PatternKind::Ident(name),
     });
     ast::Stmt {
-        kind: ast::StmtKind::Var(ast::VarDecl {
+        kind: ast::StmtKind::Var(Box::new(ast::VarDecl {
             kind: ast::VarKind::Const,
             pattern,
             ty,
@@ -459,7 +465,7 @@ fn declared(
             span,
             c_const: false,
             c_global: None,
-        }),
+        })),
         span,
     }
 }

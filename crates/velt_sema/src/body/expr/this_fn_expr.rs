@@ -91,7 +91,7 @@ impl FnCx<'_, '_> {
         };
         let new = synth(
             ast::ExprKind::New {
-                class,
+                class: Box::new(class),
                 args: if uses_arguments(d) {
                     let yes = synth(ast::ExprKind::Lit(ast::Lit::Bool(true)), span);
                     vec![arrow, yes]
@@ -184,7 +184,7 @@ impl FnCx<'_, '_> {
                                     optional: false,
                                     rest: false,
                                 }],
-                                ret: Some(elem.clone()),
+                                ret: Some(Box::new(elem.clone())),
                                 throws: None,
                                 body: ast::ArrowBody::Expr(Box::new(synth(
                                     ast::ExprKind::Ident(x),
@@ -252,7 +252,7 @@ impl FnCx<'_, '_> {
                                     ast::ExprKind::Lit(ast::Lit::Undefined),
                                     p.span,
                                 )),
-                                ty: named_ty("any", p.span),
+                                ty: Box::new(named_ty("any", p.span)),
                             },
                             p.span,
                         )),
@@ -290,7 +290,7 @@ impl FnCx<'_, '_> {
                 span: p.name.span,
             };
             stmts.push(ast::Stmt {
-                kind: ast::StmtKind::Var(ast::VarDecl {
+                kind: ast::StmtKind::Var(Box::new(ast::VarDecl {
                     kind: ast::VarKind::Let,
                     pattern,
                     ty: Some(p.ty.clone()),
@@ -298,7 +298,7 @@ impl FnCx<'_, '_> {
                     span: p.span,
                     c_const: false,
                     c_global: None,
-                }),
+                })),
                 span: p.span,
             });
         }
@@ -329,8 +329,8 @@ impl FnCx<'_, '_> {
             ast::ExprKind::Arrow {
                 type_params: vec![],
                 params: vec![this, arguments],
-                ret: d.sig.ret.clone(),
-                throws: d.sig.throws.clone(),
+                ret: d.sig.ret.clone().map(Box::new),
+                throws: d.sig.throws.clone().map(Box::new),
                 body: ast::ArrowBody::Block(ast::Block {
                     stmts,
                     span: d.body.span,

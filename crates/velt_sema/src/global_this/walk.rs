@@ -148,7 +148,7 @@ impl<'a> Walk<'a> {
                 Some(if says_nothing(ty) {
                     inner
                 } else {
-                    Some(ty.clone())
+                    Some(*ty.clone())
                 })
             }
             E::Ident(id) => match self.lookup(&id.name) {
@@ -559,7 +559,7 @@ impl<'a> Walk<'a> {
                                     E::Paren(Box::new(synth(
                                         E::Cast {
                                             expr: Box::new(ident(GLOBAL_THIS, span)),
-                                            ty: t.clone(),
+                                            ty: Box::new(t.clone()),
                                         },
                                         span,
                                     ))),

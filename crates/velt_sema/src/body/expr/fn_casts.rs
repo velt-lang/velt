@@ -274,12 +274,12 @@ impl FnCx<'_, '_> {
         });
         let body = mk(ast::ExprKind::Cast {
             expr: Box::new(call),
-            ty: (**ret).clone(),
+            ty: Box::new((**ret).clone()),
         });
         let arrow = mk(ast::ExprKind::Arrow {
             type_params: type_params.clone(),
             params: ps,
-            ret: Some((**ret).clone()),
+            ret: Some(Box::new((**ret).clone())),
             throws: None,
             body: ast::ArrowBody::Expr(Box::new(body)),
             is_async: false,

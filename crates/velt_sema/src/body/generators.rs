@@ -309,8 +309,8 @@ impl FnCx<'_, '_> {
         let lp = ast::Stmt {
             kind: ast::StmtKind::ForOf {
                 kind: ast::VarKind::Const,
-                pattern,
-                iter: src.clone(),
+                pattern: Box::new(pattern),
+                iter: Box::new(src.clone()),
                 body,
                 // An async generator delegates to async iterables (and, like JS, sync ones).
                 is_await: self.f.is_async,

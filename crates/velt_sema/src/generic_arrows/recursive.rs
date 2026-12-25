@@ -94,7 +94,7 @@ pub(super) fn plain_arrow(v: &ast::VarDecl) -> Option<ast::FnDecl> {
             (Some((**r).clone()), th.as_deref().cloned())
         }
         Some(_) => return None,
-        None => (ret.clone(), throws.clone()),
+        None => (ret.as_deref().cloned(), throws.as_deref().cloned()),
     };
     let body = match body {
         ast::ArrowBody::Block(b) => b.clone(),

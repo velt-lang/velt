@@ -125,7 +125,7 @@ impl Walk<'_> {
                         E::Paren(Box::new(synth(
                             E::Cast {
                                 expr: Box::new(ident(GLOBAL_THIS, span)),
-                                ty: t.clone(),
+                                ty: Box::new(t.clone()),
                             },
                             span,
                         ))),
@@ -323,7 +323,7 @@ pub(super) fn is_key(
     let k = synth(
         E::Cast {
             expr: Box::new(read),
-            ty: string,
+            ty: Box::new(string),
         },
         k.span,
     );

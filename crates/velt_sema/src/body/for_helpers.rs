@@ -86,7 +86,7 @@ impl FnCx<'_, '_> {
                 });
                 args.push(syn.expr(E::Cast {
                     expr: Box::new(next),
-                    ty: syn.named_type("number"),
+                    ty: Box::new(syn.named_type("number")),
                 }));
             }
             let call = syn.call(syn.name(&cb), args);
@@ -108,7 +108,7 @@ impl FnCx<'_, '_> {
             }
         }
         each.push(ast::Stmt {
-            kind: ast::StmtKind::Var(ast::VarDecl {
+            kind: ast::StmtKind::Var(Box::new(ast::VarDecl {
                 kind,
                 pattern: pattern.clone(),
                 ty: None,
@@ -116,7 +116,7 @@ impl FnCx<'_, '_> {
                 span: pattern.span,
                 c_const: false,
                 c_global: None,
-            }),
+            })),
             span: pattern.span,
         });
         each.push(ast::Stmt {
@@ -126,8 +126,8 @@ impl FnCx<'_, '_> {
         let lp = ast::Stmt {
             kind: ast::StmtKind::ForOf {
                 kind: ast::VarKind::Const,
-                pattern: syn.ident_pat(&x),
-                iter: base.clone(),
+                pattern: Box::new(syn.ident_pat(&x)),
+                iter: Box::new(base.clone()),
                 body: syn.block(each),
                 is_await: false,
             },
@@ -198,7 +198,7 @@ impl FnCx<'_, '_> {
 
 /// `const name = init`.
 fn const_decl(syn: &Synth, name: &str, init: ast::Expr) -> ast::Stmt {
-    syn.stmt(ast::StmtKind::Var(ast::VarDecl {
+    syn.stmt(ast::StmtKind::Var(Box::new(ast::VarDecl {
         kind: ast::VarKind::Const,
         pattern: syn.ident_pat(name),
         ty: None,
@@ -206,7 +206,7 @@ fn const_decl(syn: &Synth, name: &str, init: ast::Expr) -> ast::Stmt {
         span: syn.at,
         c_const: false,
         c_global: None,
-    }))
+    })))
 }
 
 /// `base.map(f).filter(p)…`: the base and the helpers in the order they run, when every link is

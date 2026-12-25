@@ -95,7 +95,7 @@ impl<'a> Walker<'a> {
                 cond,
                 update,
                 body,
-            } => self.for_loop(init.as_deref(), cond.as_ref(), update.as_ref(), body),
+            } => self.for_loop(init.as_deref(), cond.as_deref(), update.as_deref(), body),
             ast::StmtKind::ForOf {
                 kind,
                 pattern,

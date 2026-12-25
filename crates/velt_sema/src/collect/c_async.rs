@@ -484,7 +484,7 @@ fn borrowed(p: &ast::Param) -> bool {
 fn const_stmt(name: &ast::Ident, init: ast::Expr) -> ast::Stmt {
     let span = init.span;
     ast::Stmt {
-        kind: ast::StmtKind::Var(ast::VarDecl {
+        kind: ast::StmtKind::Var(Box::new(ast::VarDecl {
             kind: ast::VarKind::Const,
             pattern: ast::Pattern {
                 id: ast::NodeId(u32::MAX),
@@ -496,7 +496,7 @@ fn const_stmt(name: &ast::Ident, init: ast::Expr) -> ast::Stmt {
             span,
             c_const: false,
             c_global: None,
-        }),
+        })),
         span,
     }
 }

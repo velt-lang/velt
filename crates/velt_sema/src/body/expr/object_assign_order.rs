@@ -96,7 +96,7 @@ impl FnCx<'_, '_> {
         );
         let int = |v: usize| syn.int(v);
         let var = |kind, name: &str, init: ast::Expr| {
-            syn.stmt(ast::StmtKind::Var(ast::VarDecl {
+            syn.stmt(ast::StmtKind::Var(Box::new(ast::VarDecl {
                 kind,
                 pattern: syn.ident_pat(name),
                 ty: Some(syn.named_type("u64")),
@@ -104,7 +104,7 @@ impl FnCx<'_, '_> {
                 span,
                 c_const: false,
                 c_global: None,
-            }))
+            })))
         };
         let set = |name: &str, value: ast::Expr| {
             syn.expr_stmt(syn.expr(ast::ExprKind::Assign {
@@ -173,8 +173,8 @@ impl FnCx<'_, '_> {
         }
         let lp = syn.stmt(ast::StmtKind::ForOf {
             kind: ast::VarKind::Const,
-            pattern: syn.ident_pat(&k),
-            iter: syn.name(&keys),
+            pattern: Box::new(syn.ident_pat(&k)),
+            iter: Box::new(syn.name(&keys)),
             body: syn.block(chain.map(|c| vec![*c]).unwrap_or_default()),
             is_await: false,
         });

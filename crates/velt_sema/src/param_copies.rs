@@ -396,7 +396,7 @@ fn copy_params(
             span: name.span,
         };
         lets.push(ast::Stmt {
-            kind: S::Var(ast::VarDecl {
+            kind: S::Var(Box::new(ast::VarDecl {
                 kind: ast::VarKind::Let,
                 pattern: ast::Pattern {
                     id: ast::NodeId(u32::MAX),
@@ -408,7 +408,7 @@ fn copy_params(
                 span: name.span,
                 c_const: false,
                 c_global: None,
-            }),
+            })),
             span: name.span,
         });
     }

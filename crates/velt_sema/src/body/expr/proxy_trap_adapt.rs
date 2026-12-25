@@ -246,7 +246,7 @@ fn in_trap_try(
             *body = ast::ArrowBody::Block(block(vec![stmt(ast::StmtKind::Try {
                 body: block(vec![tried]),
                 catch: Some((
-                    Some(pattern),
+                    Some(Box::new(pattern)),
                     block(vec![stmt(ast::StmtKind::Expr(report))]),
                 )),
                 finally: None,

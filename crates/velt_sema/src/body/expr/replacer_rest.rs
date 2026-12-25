@@ -34,7 +34,7 @@ impl FnCx<'_, '_> {
         self.check_replacer_rest(t, from, re, ty.span);
         let kind = E::Cast {
             expr: Box::new(list),
-            ty: ty.clone(),
+            ty: Box::new(ty.clone()),
         };
         expr(kind, span)
     }

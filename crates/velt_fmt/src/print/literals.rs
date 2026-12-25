@@ -63,7 +63,7 @@ impl<'a> Printer<'a> {
                     } if method => self.arrow(
                         type_params,
                         params,
-                        (ret.as_ref(), throws.as_ref()),
+                        (ret.as_deref(), throws.as_deref()),
                         body,
                         *is_async,
                         Some(doc),
@@ -143,7 +143,7 @@ impl<'a> Printer<'a> {
         Some(self.arrow(
             type_params,
             params,
-            (ret.as_ref(), throws.as_ref()),
+            (ret.as_deref(), throws.as_deref()),
             body,
             *is_async,
             Some(cat![kw, " ", key]),

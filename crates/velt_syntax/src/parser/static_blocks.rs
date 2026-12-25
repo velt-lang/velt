@@ -37,7 +37,7 @@ impl Parser<'_> {
         let arrow = ExprKind::Arrow {
             type_params: vec![],
             params: vec![],
-            ret: Some(void.clone()),
+            ret: Some(Box::new(void.clone())),
             throws: None,
             body: ArrowBody::Block(body),
             is_async: false,

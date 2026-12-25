@@ -654,7 +654,7 @@ fn as_any(e: Expr) -> Expr {
     mk(
         E::Cast {
             expr: Box::new(e),
-            ty,
+            ty: Box::new(ty),
         },
         span,
     )

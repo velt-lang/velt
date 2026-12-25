@@ -165,13 +165,11 @@ impl FnCx<'_, '_> {
             }
             // A variable that a closure assigns has the one type `V`, and `...rest` is made
             // from the value's fields.
-            ast::StmtKind::Var(ast::VarDecl {
-                pattern,
-                init: Some(e),
-                ty: None,
-                ..
-            }) => {
-                let one_type = match &pattern.kind {
+            ast::StmtKind::Var(v) => {
+                let (Some(e), None) = (&v.init, &v.ty) else {
+                    return;
+                };
+                let one_type = match &v.pattern.kind {
                     ast::PatternKind::Ident(n) => self.f.closure_assigned.contains_key(&n.name),
                     ast::PatternKind::Object { rest, .. } => rest.is_some(),
                     _ => false,

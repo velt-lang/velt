@@ -378,13 +378,13 @@ impl FnCx<'_, '_> {
                 // Checked as its own promise type first (no hint of the slot's union).
                 (false, false) => syn(ast::ExprKind::Cast {
                     expr: Box::new(promise_call("resolve", e)),
-                    ty: ast::TypeExpr {
+                    ty: Box::new(ast::TypeExpr {
                         kind: ast::TypeExprKind::Named {
                             path: vec![ident("Promise")],
                             args: vec![named(&value_name(i)), named(&error_name(i))],
                         },
                         span,
-                    },
+                    }),
                 }),
                 // `undefined` for a `Promise<void>`'s value, through the conversion.
                 (_, true) => {
@@ -395,7 +395,7 @@ impl FnCx<'_, '_> {
                     let arrow = syn(ast::ExprKind::Arrow {
                         type_params: vec![],
                         params: vec![],
-                        ret: Some(named(&value_name(i))),
+                        ret: Some(Box::new(named(&value_name(i)))),
                         throws: None,
                         body: ast::ArrowBody::Expr(Box::new(syn(ast::ExprKind::Lit(
                             ast::Lit::Undefined,
@@ -422,10 +422,10 @@ impl FnCx<'_, '_> {
         };
         let slots = syn(ast::ExprKind::Cast {
             expr: Box::new(syn(ast::ExprKind::Array(converted))),
-            ty: ast::TypeExpr {
+            ty: Box::new(ast::TypeExpr {
                 kind: ast::TypeExprKind::Array(Box::new(slot)),
                 span,
-            },
+            }),
         });
         // `Promise.race` and `Promise.any`: the slot type is the result's value.
         let all = call(
@@ -477,7 +477,7 @@ impl FnCx<'_, '_> {
                         let read = member(syn(ast::ExprKind::Ident(ident("<r>"))), "value");
                         syn(ast::ExprKind::Cast {
                             expr: Box::new(present(i, read)),
-                            ty: named(&value_name(i)),
+                            ty: Box::new(named(&value_name(i))),
                         })
                     });
                     // Each arrow at its own element's span: arrows checked in a remembered
@@ -499,7 +499,7 @@ impl FnCx<'_, '_> {
                 });
                 syn(ast::ExprKind::Cast {
                     expr: Box::new(present(i, read)),
-                    ty: named(&value_name(i)),
+                    ty: Box::new(named(&value_name(i))),
                 })
             })
             .collect();
@@ -532,7 +532,7 @@ impl FnCx<'_, '_> {
                 optional: false,
                 rest: false,
             }],
-            ret: Some(tuple),
+            ret: Some(Box::new(tuple)),
             throws: None,
             body: ast::ArrowBody::Expr(Box::new(syn(ast::ExprKind::Array(items)))),
             is_async: false,
@@ -635,7 +635,7 @@ fn settled_member(
             optional: false,
             rest: false,
         }],
-        ret: Some(settled(named(value_name))),
+        ret: Some(Box::new(settled(named(value_name)))),
         throws: None,
         body: ast::ArrowBody::Expr(Box::new(body)),
         is_async: false,

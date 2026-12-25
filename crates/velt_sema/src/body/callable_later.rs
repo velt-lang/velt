@@ -272,7 +272,7 @@ fn assigned(decl: &ast::Stmt, s: &ast::Stmt) -> Vec<ast::Stmt> {
         };
     }
     let mut d = v.clone();
-    d.ty = Some((*ty).clone());
+    d.ty = Some((**ty).clone());
     d.init = Some(call);
     d.span = s.span;
     let mut out = vec![ast::Stmt {

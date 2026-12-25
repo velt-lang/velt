@@ -64,7 +64,7 @@ fn bigint_one(span: Span) -> ast::Expr {
     };
     synth(
         ast::ExprKind::New {
-            class,
+            class: Box::new(class),
             args: vec![one(span)],
         },
         span,

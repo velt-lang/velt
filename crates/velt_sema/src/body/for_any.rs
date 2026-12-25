@@ -241,7 +241,7 @@ fn any_walk_loop(syn: &Synth, p: &ForOfParts<'_>, walk: &str, helper: Option<&st
             value: Box::new(flag(b)),
         }))
     };
-    let opened = syn.stmt(ast::StmtKind::Var(ast::VarDecl {
+    let opened = syn.stmt(ast::StmtKind::Var(Box::new(ast::VarDecl {
         kind: ast::VarKind::Let,
         pattern: syn.ident_pat(&open),
         ty: None,
@@ -249,7 +249,7 @@ fn any_walk_loop(syn: &Synth, p: &ForOfParts<'_>, walk: &str, helper: Option<&st
         span: syn.at,
         c_const: false,
         c_global: None,
-    }));
+    })));
     let ended = syn.stmt(ast::StmtKind::If {
         cond: syn.expr(E::Unary {
             op: ast::UnaryOp::Not,
@@ -284,7 +284,7 @@ fn any_walk_loop(syn: &Synth, p: &ForOfParts<'_>, walk: &str, helper: Option<&st
 /// `kind pattern = init` of the loop's pattern.
 fn pattern_decl(p: &ForOfParts<'_>, init: ast::Expr) -> ast::Stmt {
     ast::Stmt {
-        kind: ast::StmtKind::Var(ast::VarDecl {
+        kind: ast::StmtKind::Var(Box::new(ast::VarDecl {
             kind: p.kind,
             pattern: p.pattern.clone(),
             ty: None,
@@ -292,7 +292,7 @@ fn pattern_decl(p: &ForOfParts<'_>, init: ast::Expr) -> ast::Stmt {
             span: p.pattern.span,
             c_const: false,
             c_global: None,
-        }),
+        })),
         span: p.pattern.span,
     }
 }

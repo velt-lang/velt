@@ -292,7 +292,7 @@ fn any_param(span: Span) -> ast::Expr {
     synth(
         E::Cast {
             expr: Box::new(synth(E::Lit(ast::Lit::Undefined), span)),
-            ty: named("any", span),
+            ty: Box::new(named("any", span)),
         },
         span,
     )
@@ -308,7 +308,7 @@ fn arrow(
         E::Arrow {
             type_params: vec![],
             params,
-            ret,
+            ret: ret.map(Box::new),
             throws: None,
             body: ast::ArrowBody::Expr(Box::new(body)),
             is_async: false,

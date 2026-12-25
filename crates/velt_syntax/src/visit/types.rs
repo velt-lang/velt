@@ -105,8 +105,8 @@ pub(super) fn expr_types<'a>(e: &'a ast::Expr, v: &mut dyn Visit<'a>) {
         } => {
             walk_generics(type_params, v);
             params.iter().for_each(|p| opt_type(p.ty.as_ref(), v));
-            opt_type(ret.as_ref(), v);
-            opt_type(throws.as_ref(), v);
+            opt_type(ret.as_deref(), v);
+            opt_type(throws.as_deref(), v);
         }
         E::Call { type_args, .. } => type_args.iter().for_each(|t| walk_type(t, v)),
         E::New { class: ty, .. }

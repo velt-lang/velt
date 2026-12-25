@@ -66,13 +66,13 @@ impl FnCx<'_, '_> {
             Some(Source::Converted) => text_of((**inner).clone(), init.span),
             None => return false,
         };
-        let kind = ast::StmtKind::Var(ast::VarDecl {
+        let kind = ast::StmtKind::Var(Box::new(ast::VarDecl {
             init: Some(init),
             ..v.clone()
-        });
+        }));
         self.stmt(&ast::Stmt { kind, span }, out);
         if let Some(l) = self.declared_local(&name.name) {
-            self.f.key_consts.insert(l, Rc::new(ty.clone()));
+            self.f.key_consts.insert(l, Rc::new((**ty).clone()));
         }
         true
     }
@@ -125,7 +125,7 @@ impl FnCx<'_, '_> {
         }
         let kind = A::Cast {
             expr: Box::new(unparen(index).clone()),
-            ty: (*ty).clone(),
+            ty: Box::new((*ty).clone()),
         };
         Some(synth(kind, index.span))
     }

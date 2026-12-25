@@ -716,7 +716,7 @@ impl Hidden {
     }
 
     fn var(&self, kind: ast::VarKind, pattern: ast::Pattern, init: ast::Expr) -> ast::Stmt {
-        self.stmt(ast::StmtKind::Var(ast::VarDecl {
+        self.stmt(ast::StmtKind::Var(Box::new(ast::VarDecl {
             kind,
             pattern,
             ty: None,
@@ -724,7 +724,7 @@ impl Hidden {
             span: self.at,
             c_const: false,
             c_global: None,
-        }))
+        })))
     }
 
     /// `<open> = b;`

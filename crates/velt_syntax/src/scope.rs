@@ -526,7 +526,7 @@ impl<'a, 'w> Walker<'a, 'w> {
                 params
                     .iter()
                     .filter_map(|p| p.ty.as_ref())
-                    .chain(ret)
+                    .chain(ret.as_deref())
                     .for_each(|t| self.ty(t));
                 for p in params {
                     if let Some(d) = &p.default {

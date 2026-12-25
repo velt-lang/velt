@@ -44,7 +44,7 @@ impl<'a> Printer<'a> {
                     .as_deref()
                     .map(std::slice::from_ref)
                     .unwrap_or_default();
-                self.for_stmt(None, init, cond.as_ref(), update.as_ref(), body)
+                self.for_stmt(None, init, cond.as_deref(), update.as_deref(), body)
             }
             StmtKind::ForOf {
                 kind,
@@ -116,7 +116,7 @@ impl<'a> Printer<'a> {
     fn try_stmt(
         &mut self,
         body: &Block,
-        catch: Option<&(Option<Pattern>, Block)>,
+        catch: Option<&(Option<Box<Pattern>>, Block)>,
         finally: Option<&Block>,
     ) -> Doc {
         let mut doc = cat!["try ", self.block(body)];

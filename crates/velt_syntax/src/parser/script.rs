@@ -76,7 +76,7 @@ impl Parser<'_> {
         for (item, keep) in std::mem::take(items).into_iter().zip(keep) {
             match item.kind {
                 ItemKind::Var(v) if !keep => body.push(Stmt {
-                    kind: StmtKind::Var(v),
+                    kind: StmtKind::Var(Box::new(v)),
                     span: item.span,
                 }),
                 kind => rest.push(Item { kind, ..item }),

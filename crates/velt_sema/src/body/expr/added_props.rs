@@ -276,7 +276,7 @@ impl FnCx<'_, '_> {
         let msg = format!("Cannot redefine property: {name}");
         let error = synth(
             ast::ExprKind::New {
-                class: ast::TypeExpr {
+                class: Box::new(ast::TypeExpr {
                     kind: ast::TypeExprKind::Named {
                         path: vec![ast::Ident {
                             name: "TypeError".to_string(),
@@ -285,7 +285,7 @@ impl FnCx<'_, '_> {
                         args: vec![],
                     },
                     span,
-                },
+                }),
                 args: vec![synth(ast::ExprKind::Lit(ast::Lit::Str(msg)), span)],
             },
             span,
@@ -334,7 +334,7 @@ impl FnCx<'_, '_> {
         );
         let error = synth(
             ast::ExprKind::New {
-                class: ast::TypeExpr {
+                class: Box::new(ast::TypeExpr {
                     kind: ast::TypeExprKind::Named {
                         path: vec![ast::Ident {
                             name: "TypeError".to_string(),
@@ -343,7 +343,7 @@ impl FnCx<'_, '_> {
                         args: vec![],
                     },
                     span,
-                },
+                }),
                 args: vec![id],
             },
             span,

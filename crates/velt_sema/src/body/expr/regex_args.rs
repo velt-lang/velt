@@ -436,7 +436,7 @@ impl FnCx<'_, '_> {
                 c_const: false,
                 c_global: None,
             };
-            stmts.push(stmt(ast::StmtKind::Var(decl), span));
+            stmts.push(stmt(ast::StmtKind::Var(Box::new(decl)), span));
         }
         match body {
             ast::ArrowBody::Expr(e) => {
@@ -569,7 +569,7 @@ impl FnCx<'_, '_> {
             _ if i == n + 1 => expr(
                 E::Cast {
                     expr: Box::new(member(m(), "index", span)),
-                    ty: named_type("number", span),
+                    ty: Box::new(named_type("number", span)),
                 },
                 span,
             ),
@@ -597,8 +597,8 @@ impl FnCx<'_, '_> {
 /// `(<match>, <subject>): ret throws E => { body }`: the parameters are typed from std's
 /// function type.
 fn adapter(
-    ret: &Option<ast::TypeExpr>,
-    throws: &Option<ast::TypeExpr>,
+    ret: &Option<Box<ast::TypeExpr>>,
+    throws: &Option<Box<ast::TypeExpr>>,
     body: ast::Block,
     span: Span,
 ) -> ast::Expr {
