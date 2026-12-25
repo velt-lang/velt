@@ -32,8 +32,6 @@ export const RELEASE_IDS = new Atomic<u64>(0);
 /** The module descriptor's fields (rt_abi.md `ModuleDesc`): size, alignment. */
 const DESC_SIZE: usize = 0;
 const DESC_ALIGN: usize = 8;
-/** A block's `ready` count once its last slot is initialized (module_blocks.velt). */
-const ALL_READY: u64 = 0xffff_ffff_ffff_ffff;
 /** The alignment of the C library's blocks (`calloc`, `lastingZeroed`). */
 const C_ALIGN: usize = 16;
 
@@ -55,17 +53,16 @@ export function setReady(p: usize, n: u64): void {
 }
 
 /**
- * Drops block `p`, a copy of a block of the snapshot's descriptor initialized below `n` (only a
- * whole block is dropped: else its values are kept), and frees it. The copy glue drops what it
- * copied (`src` 0): the slots of `workers.process` modules are `main`'s, not the copy's.
+ * Drops block `p`, a copy of a block of the snapshot's descriptor initialized below `n`, and frees
+ * it. The copy glue drops what it copied (`src` 0): the slots below `n`, which are not all of them
+ * when the install came before a module variable's initializer (#7087), and not those of
+ * `workers.process` modules, which are `main`'s.
  */
 export function dropBlock(p: usize, n: u64): void {
-  if (n === ALL_READY) {
-    // SAFETY: the copy glue of the descriptor `p` is a block of, with `src` 0, drops the slots
-    // it copied into `p` (velt_vir `_Gmodule_copy`), once.
-    unsafe {
-      addressCall3(SNAP_COPY.load("relaxed") as usize, p, 0, n as usize);
-    }
+  // SAFETY: the copy glue of the descriptor `p` is a block of, with `src` 0, drops the slots below
+  // `n` it copied into `p` (velt_vir `_Gmodule_copy`), once.
+  unsafe {
+    addressCall3(SNAP_COPY.load("relaxed") as usize, p, 0, n as usize);
   }
   lastingRelease(p - C_ALIGN);
 }
