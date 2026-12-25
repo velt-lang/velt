@@ -157,6 +157,9 @@ pub(crate) struct Assumed {
     pub(crate) no_fills: bool,
     /// The names of the properties that may be deleted (`crate::deleted_props`), sorted.
     pub(crate) deleted: Vec<String>,
+    /// The properties of object literals that hold anything, by their values' spans
+    /// (`crate::view_refusal::loose`), sorted.
+    pub(crate) loose: Vec<velt_common::Span>,
 }
 
 impl Assumed {
@@ -777,6 +780,6 @@ fn may_view(cx: &Ctx, conversions: &[TyId], into_any: &[(TyId, TyId)]) -> bool {
 crate::units::codec::structs! {
     Assumed {
         frozen, record_views, left_out, made_ifaces, made_rounds, made_off, kept_literals, literal_unions, field_types,
-        constructs, defs, record_conversion, tasks, hooks, module_state, promises, host_text, views, no_views, no_fills, deleted,
+        constructs, defs, record_conversion, tasks, hooks, module_state, promises, host_text, views, no_views, no_fills, deleted, loose,
     }
 }

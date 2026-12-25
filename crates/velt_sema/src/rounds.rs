@@ -130,6 +130,8 @@ fn run_from<'m>(
                 timings::pass("views", || cx.views_changed(&mut assumed.borrow_mut()));
             // The names of properties that may be deleted: assumed from the next round on too.
             let deleted = cx.deleted_grown(&mut assumed.borrow_mut());
+            // And properties that are given values of other types.
+            let loose = cx.loose_grown(&mut assumed.borrow_mut());
             if object_views && assumed.borrow().no_views {
                 *assumed.borrow_mut() = Assumed::without_views();
                 (seeds, views, settled_sets) = (first_seeds(off), first_views(off), None);
@@ -196,9 +198,9 @@ fn run_from<'m>(
                 late_views = late_views_round(late_views);
                 let last = rounds == FN_SITE_ROUNDS;
                 (cx, entry) = new_cx("round: views known too late", held, &seeds, last, &views);
-            } else if deleted {
+            } else if deleted || loose {
                 let last = rounds == FN_SITE_ROUNDS;
-                (cx, entry) = new_cx("round: deleted properties", held, &seeds, last, &views);
+                (cx, entry) = new_cx("round: properties deleted or given another type", held, &seeds, last, &views);
             } else if cx.fills_stopped(&mut assumed.borrow_mut()) {
                 // A conversion of an object with more fields, which can't be a view and would lose
                 // a write as a copy: it stops, without the member slots only it needed.

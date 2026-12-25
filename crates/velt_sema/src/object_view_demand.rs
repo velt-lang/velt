@@ -20,6 +20,7 @@ use crate::body::FnCx;
 use crate::ctx::Ctx;
 use crate::hir::{self, Callee, DefId, ExprKind as H, Intrinsic, TyId, TyKind, TyOp};
 use crate::object_copies::{holders::Holders, related};
+use crate::view_refusal::loose::Property;
 
 /// The global module that declares `Proxy`.
 pub(crate) const PROXY_GLOBAL: &str = "std/prelude/global/proxy";
@@ -49,6 +50,12 @@ pub(crate) struct Views {
     /// (`crate::deleted_props`).
     pub deleted: Vec<(Option<TyId>, String)>,
     pub absent: Vec<String>,
+    /// The properties of object literals held as an `any`, and what is written through an `any`, by
+    /// name (`None`: `null` or `undefined`); and the properties that hold anything, by their
+    /// values' spans (`crate::view_refusal::loose`).
+    pub properties: Vec<Property>,
+    pub put: Vec<(String, Option<TyId>)>,
+    pub loose: Vec<Span>,
     /// The program writes, through an `any`, a key known only at run time, other than the index
     /// of an array's element (`o.list[i] = v`, `FnCx::is_element_index`): it may be any field.
     pub unknown_keys: bool,
@@ -128,6 +135,15 @@ impl Views {
         }
     }
 
+    /// The object types dynamic values are converted to.
+    pub(crate) fn converted(&self) -> Vec<TyId> {
+        let mut to = self.targets.clone();
+        to.extend(&self.members);
+        to.extend(&self.elements);
+        to.extend(self.given.iter().map(|g| g.0));
+        to
+    }
+
     /// Does the program have a conversion that may make a view?
     pub(crate) fn asked(&self) -> bool {
         !self.targets.is_empty()
@@ -141,7 +157,7 @@ impl Views {
 }
 
 crate::units::codec::structs! {
-    Views { targets, members, given, fills, stopped, no_fills, deletes, deleted, absent, unknown_keys, looked, elements, element_writes, element_casts, generic, expected, refused, pairs, fields, writes, write_backs, casts, getters, accepted, classes, frozen, spreads }
+    Views { targets, members, given, fills, stopped, no_fills, deletes, deleted, absent, properties, put, loose, unknown_keys, looked, elements, element_writes, element_casts, generic, expected, refused, pairs, fields, writes, write_backs, casts, getters, accepted, classes, frozen, spreads }
 }
 
 /// Is `path` (a canonical std module path) the one that declares `Proxy`, which a check that
@@ -198,6 +214,7 @@ impl Ctx<'_> {
         self.object_impls.views.expected = assumed.views && !assumed.no_views;
         self.object_impls.views.no_fills = assumed.no_fills;
         self.object_impls.views.absent = assumed.deleted.clone();
+        self.object_impls.views.loose = assumed.loose.clone();
         // `VELT_NO_OBJECT_VIEWS=1` (for the tests): as with none accepted.
         let off = std::env::var_os("VELT_NO_OBJECT_VIEWS").is_some_and(|v| v == "1");
         self.object_impls.views.refused = assumed.no_views || off;

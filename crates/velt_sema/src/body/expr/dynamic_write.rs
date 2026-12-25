@@ -155,6 +155,7 @@ impl FnCx<'_, '_> {
         if let Some(outer) = outer {
             self.set_target(outer);
         }
+        self.note_loose_write(target, value, &v);
         for site in &sites {
             self.flow_into(&v, Some(*site));
             self.cx.add_thrown_to_site(*site, v.ty);

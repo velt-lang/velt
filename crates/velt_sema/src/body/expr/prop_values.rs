@@ -22,6 +22,8 @@ impl FnCx<'_, '_> {
         let hinted = value.is_some_and(|v| {
             dynamic && (super::any_hints::dynamic_hinted(v) || self.holds_written_literal(v))
         });
+        let loose = dynamic && self.loose_property(name, value);
+        let hinted = hinted || loose;
         let any = match hinted {
             true => self.any_ty(),
             false => None,
@@ -63,7 +65,7 @@ impl FnCx<'_, '_> {
         // An array of anything is the field's value as an `any`: a field that holds anything is one
         // a view of the object can have at `number[]` (`crate::view_refusal`).
         let h = match any {
-            Some(t) if hinted && self.array_of_any(h.ty) => self.coerce(h, t),
+            Some(t) if loose || hinted && self.array_of_any(h.ty) => self.coerce(h, t),
             _ => h,
         };
         match (any, value) {

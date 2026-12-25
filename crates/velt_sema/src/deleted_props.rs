@@ -81,10 +81,7 @@ impl Ctx<'_> {
     fn converted_to(&mut self, t: TyId) -> bool {
         let t = self.ty.opt_payload(t).unwrap_or(t);
         let views = &self.object_impls.views;
-        let mut to: Vec<TyId> = views.targets.clone();
-        to.extend(&views.members);
-        to.extend(&views.elements);
-        to.extend(views.given.iter().map(|g| g.0));
+        let to = views.converted();
         views.generic || to.into_iter().any(|x| x == t || self.one_type(x, t))
     }
 }

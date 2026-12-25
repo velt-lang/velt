@@ -63,6 +63,7 @@ use crate::object_copies::related;
 use crate::visit_ref as visit;
 
 mod lists;
+pub(crate) mod loose;
 mod only_read;
 mod wide;
 
