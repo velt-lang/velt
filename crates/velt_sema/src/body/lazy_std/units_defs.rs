@@ -16,7 +16,7 @@ use crate::hir::DefId;
 pub(crate) fn walked(cx: &Ctx, n: usize) -> Vec<usize> {
     // The walk's std definitions, listed in order with its memo (`units_live_set`): this list
     // and the definitions from the unit's base on, without asking the set of each definition.
-    let listed = match (&cx.lazy.units_live_memo, &cx.units_walked_defs) {
+    let listed = match (&cx.lazy.units_live_memo, &cx.units_walk.defs) {
         (Some((defs, info, set)), Some((key, list))) if *key == (*defs, *info, set.len()) => {
             Some(list)
         }

@@ -349,6 +349,7 @@ fn add_subclasses(
         }),
         _ => None,
     };
+    crate::check_work::add_class_steps(cx.info.len() - from);
     for i in from..cx.info.len() {
         let mut b = base_of(i);
         let mut hops = 0;
@@ -360,7 +361,8 @@ fn add_subclasses(
     }
 }
 
-/// Every class that extends `d`, directly or not.
+/// Every class that extends `d`, directly or not: a walk over every definition, so what asks it of
+/// each type the program holds takes [`subclass_map`] once instead.
 pub(super) fn subclasses(cx: &Ctx, d: crate::hir::DefId) -> Vec<crate::hir::DefId> {
     if cx.units_stage == crate::units::Stage::App {
         // From std's summary and the app's definitions ([`subclass_map`]).
@@ -379,6 +381,7 @@ pub(super) fn subclasses(cx: &Ctx, d: crate::hir::DefId) -> Vec<crate::hir::DefI
         _ => None,
     };
     let mut out = vec![];
+    crate::check_work::add_class_steps(cx.info.len());
     for i in crate::body::lazy_std::defs_of(cx, crate::units::kind::ADT) {
         let mut b = base_of(i);
         let mut hops = 0;
