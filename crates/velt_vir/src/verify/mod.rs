@@ -300,7 +300,7 @@ pub(crate) fn verify_changed(p: &Program, changed: &[usize]) -> Result<(), Vec<S
         errs
     };
     let errs: Vec<String> = match p.funcs.len() < PARALLEL_MIN_FUNCTIONS {
-        true => parts.iter().flat_map(|part| found(*part)).collect(),
+        true => parts.iter().flat_map(|part| found(part)).collect(),
         false => std::thread::scope(|s| {
             let running = parts.map(|part| s.spawn(move || found(part)));
             running
