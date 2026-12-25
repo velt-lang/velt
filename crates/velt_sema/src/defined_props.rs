@@ -661,6 +661,7 @@ impl Ctx<'_> {
         key: &str,
         own: (bool, bool, bool),
     ) -> Option<(bool, bool, bool)> {
+        self.ask(Question::HiddenKeys);
         let sites = self.objects.brands.sites.clone();
         let mut found = None;
         for b in &sites {
