@@ -331,6 +331,7 @@ pub(crate) fn live_defs(cx: &mut Ctx, unchecked: &FxHashSet<DefId>) -> Option<Fx
     if cx.units && cx.units_stage == crate::units::Stage::App && asked {
         let mut live = units_walk::units_live_set(cx);
         live.extend((cx.unit_base..cx.info.len() as u32).map(DefId));
+        live.extend(cx.entries.keys());
         return Some(live.difference(unchecked).copied().collect());
     }
     if !cx.lazy.live.check || cx.lazy.modules.is_empty() {
@@ -430,6 +431,9 @@ fn walk_set(cx: &mut Ctx) {
         }
         let mut w = Walk::default();
         for d in todo {
+            if crate::entries::take_from_unit(cx, d) {
+                continue;
+            }
             if !cx.lazy.live.waiting.contains(&d) {
                 super::check_found(cx, d);
             }
@@ -756,7 +760,7 @@ mod own_json;
 
 #[path = "live_std_uses.rs"]
 mod std_uses;
-pub(crate) use std_uses::{note_facts, walk_again};
+pub(crate) use std_uses::{note_facts, note_new_facts, walk_again};
 
 #[path = "live_collections.rs"]
 mod collections;

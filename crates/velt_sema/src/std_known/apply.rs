@@ -62,7 +62,8 @@ pub(crate) fn install<'m>(
             && !crate::units::disk::shapes_std(modules, &Default::default(), &Default::default())
     };
     cx.std_known.plain_only = plain_only(brands, global_namespaces, found);
-    cx.loads = loads.map(|l| Loads {
+    cx.unit_objects = loads.filter(|l| !l.serves && opts.units && !opts.check_only);
+    cx.loads = loads.filter(|l| l.serves).map(|l| Loads {
         known: l.known.filter(|_| usable()),
         ..l
     });
