@@ -99,6 +99,20 @@ fn a_seed_names_a_type_and_not_its_twin() {
     assert!(warm == cold, "the same program with and without the seed");
 }
 
+/// A `new` whose collection may run code of the program: a function holds what it read before it.
+const COLLECTED: &str = include_str!("../../../../tests/golden/lang/new_may_collect.velt");
+
+/// A seed says which classes the collector tracks and whether a collection may run code: one
+/// pass, and the functions hold those values.
+#[test]
+fn a_seeded_program_holds_what_it_read_before_a_collection() {
+    let (cold, seed, _) = lower(COLLECTED, None);
+    let (warm, again, passes) = lower(COLLECTED, Some(&seed));
+    assert_eq!(passes, 1, "the seed says all the program needs");
+    assert_eq!(again, seed);
+    assert!(warm == cold, "the same program with and without the seed");
+}
+
 /// [`V1`] after an edit that stops sharing `Node`: one binding, no closure.
 const V3: &str = "class Node { v: number = 0; next: Node | null = null; }
 function main() {
