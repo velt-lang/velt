@@ -122,6 +122,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             bits_mode: false,
             init_locals: None,
             init_flagged: vec![],
+            init_lent: FxHashSet::default(),
             ctor_self: None,
             init_stack: vec![],
             frame_closures: FxHashSet::default(),
