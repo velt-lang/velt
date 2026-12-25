@@ -262,6 +262,7 @@ pub(super) fn fill_sig(cx: &mut Ctx, d: DefId, sig: &ast::FnSig, owner: &Generic
             span: sig.name.span,
             from_body: false,
             written: None,
+            by_c: false,
         });
     }
     if sig.is_async && !sig.is_generator {
@@ -347,19 +348,21 @@ fn promise_throws(
         Some(DeclaredThrows {
             ty,
             span,
-            written: own,
+            written: w,
             ..
         }) => Some(DeclaredThrows {
             ty: cx.join_errors(ty, written),
             span,
             from_body: false,
-            written: own,
+            written: w,
+            by_c: false,
         }),
         None => written.map(|e| DeclaredThrows {
             ty: Some(e),
             span: sig.ret.as_ref().map_or(sig.name.span, |t| t.span),
             from_body: false,
             written: None,
+            by_c: false,
         }),
     };
     (cx.ty.promise(v), throws)
@@ -377,6 +380,7 @@ pub(super) fn throws_clause(cx: &mut Ctx, sig: &ast::FnSig, env: &TyEnv) -> Opti
         span: t.span,
         from_body: false,
         written: ty.or(never),
+        by_c: false,
     })
 }
 

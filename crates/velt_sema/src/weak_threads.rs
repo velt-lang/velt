@@ -222,8 +222,11 @@ impl crate::visit_ref::Visit for Found<'_, '_> {
                     let (t, err) = (*t, *err);
                     self.needs
                         .push((t, Need::Cross(GenCopy::TaskResult, e.span)));
-                    self.needs
-                        .push((err, Need::Cross(GenCopy::TaskError, e.span)));
+                    // One that says nothing (`TyTable::one_error`) is looked at when it crosses.
+                    if self.cx.ty.table.one_error != Some(err) {
+                        self.needs
+                            .push((err, Need::Cross(GenCopy::TaskError, e.span)));
+                    }
                 }
             }
             E::Call {

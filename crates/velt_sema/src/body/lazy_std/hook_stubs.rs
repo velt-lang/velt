@@ -367,6 +367,7 @@ fn stub_info<'m>(cx: &mut Ctx<'m>, index: usize, sig: &FnSig, module: usize) -> 
         span: Span::DUMMY,
         from_body: false,
         written: None,
+        by_c: false,
     });
     f.throws = throws;
     Some(f)

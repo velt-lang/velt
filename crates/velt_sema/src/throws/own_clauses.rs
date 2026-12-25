@@ -5,7 +5,6 @@
 
 use rustc_hash::FxHashSet;
 use velt_common::{Diagnostic, Span};
-use velt_syntax::ast;
 
 use super::groups::GroupBound;
 use crate::ctx::Ctx;
@@ -18,6 +17,14 @@ pub(super) fn check(cx: &mut Ctx, fns: &[DefId]) {
         return;
     }
     for &d in fns {
+        let by_c = cx.fn_info(d).declared_throws.filter(|t| t.by_c);
+        if let Some(clause) = by_c {
+            // C takes no error: one of a call through a value ends the program there.
+            if let Some((Out::Error(m), at)) = lets_out(cx, d, true) {
+                report_never(cx, d, clause.span, Out::Error(m), at);
+            }
+            continue;
+        }
         let Some(clause) = cx
             .fn_info(d)
             .declared_throws
@@ -53,29 +60,15 @@ pub(super) fn check(cx: &mut Ctx, fns: &[DefId]) {
     }
 }
 
-impl Ctx<'_> {
-    /// `throws never` written at `t` in a function type of module `module`, `err` being what it says:
-    /// a value of any function of that shape may be stored there, so it would mean nothing.
-    pub(super) fn never_in_fn_type(&mut self, t: &ast::TypeExpr, err: Option<TyId>, module: usize) {
-        let user = super::common::common().rules && self.common_module(module);
-        let literal = matches!(&t.kind, ast::TypeExprKind::Named { path, .. }
-            if matches!(&path[..], [n] if n.name == "never"));
-        if user && literal && err == Some(self.ty.never) {
-            self.error(
-                Diagnostic::error("a function type can't say `throws never`", t.span).with_note(
-                    "any function may throw: drop `throws never` here, and call the value in a `try` where its error may not get out",
-                ),
-            );
-        }
-    }
-}
-
 /// Reports what function `d`, written `throws never` at `clause`, lets out: an error it throws, or a
 /// call of a function whose errors nothing says, outside a `try`.
 fn check_never(cx: &mut Ctx, d: DefId, clause: Span) {
-    let Some((what, at)) = lets_out(cx, d) else {
-        return;
-    };
+    if let Some((what, at)) = lets_out(cx, d, false) {
+        report_never(cx, d, clause, what, at);
+    }
+}
+
+fn report_never(cx: &mut Ctx, d: DefId, clause: Span, what: Out, at: Span) {
     let f = cx.fn_info(d);
     let name = match f.kind {
         FnKind::Closure => "this function".to_string(),
@@ -107,8 +100,9 @@ enum Out {
     Call,
 }
 
-/// The first of what `d`, or a function it calls by name, lets out, and where in `d`.
-fn lets_out(cx: &mut Ctx, d: DefId) -> Option<(Out, Span)> {
+/// The first of what `d`, or a function it calls by name, lets out, and where in `d`; with `certain`
+/// no call whose errors nothing says.
+fn lets_out(cx: &mut Ctx, d: DefId, certain: bool) -> Option<(Out, Span)> {
     let never = cx.ty.never;
     let (mut seen, mut classes) = (FxHashSet::default(), FxHashSet::default());
     seen.insert(d);
@@ -131,12 +125,18 @@ fn lets_out(cx: &mut Ctx, d: DefId) -> Option<(Out, Span)> {
                 }
                 ThrowSrc::Direct(t, _) => Some(*t),
                 ThrowSrc::Through(t, _) if *t == never => continue,
+                ThrowSrc::Through(..) | ThrowSrc::Indirect(..) | ThrowSrc::AnyCall(_)
+                    if certain =>
+                {
+                    continue
+                }
                 ThrowSrc::Through(..) | ThrowSrc::Indirect(..) => return Some((Out::Call, at)),
                 ThrowSrc::AnyCall(_) => return Some((Out::Call, at)),
                 ThrowSrc::Slot { iface, slot, .. } => {
                     let m = cx.iface(*iface).and_then(|i| i.methods.get(*slot as usize));
                     match m.and_then(|m| m.throws).and_then(|t| t.written) {
                         Some(w) => Some(w),
+                        None if certain => continue,
                         None => return Some((Out::Call, at)),
                     }
                 }
@@ -155,7 +155,7 @@ fn lets_out(cx: &mut Ctx, d: DefId) -> Option<(Out, Span)> {
                         Some(w) => Some(cx.subst(w, targs)),
                         None if cx.scopes[f.module].is_std => {
                             let t = cx.fn_throws(*g);
-                            if t.is_some_and(|t| !cx.ty.is_bottom(t)) {
+                            if !certain && t.is_some_and(|t| !cx.ty.is_bottom(t)) {
                                 return Some((Out::Call, at));
                             }
                             continue;
@@ -175,6 +175,9 @@ fn lets_out(cx: &mut Ctx, d: DefId) -> Option<(Out, Span)> {
                     continue;
                 }
                 let known = own.contains(&s.span()) || !cx.hides_thrown(m);
+                if certain && !known {
+                    continue;
+                }
                 return Some((if known { Out::Error(m) } else { Out::Call }, at));
             }
         }

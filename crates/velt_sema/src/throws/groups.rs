@@ -390,6 +390,7 @@ fn written_rejection(cx: &mut Ctx, m: DefId) -> Option<DeclaredThrows> {
         span,
         from_body: false,
         written: None,
+        by_c: false,
     })
 }
 
