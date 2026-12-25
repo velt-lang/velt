@@ -658,10 +658,12 @@ fn class_throws(
 ) -> bool {
     let Some(a) = cx.adt(d) else { return false };
     let fields: Vec<TyId> = a.fields.iter().map(|f| f.ty).collect();
-    let methods: Vec<_> = (a.methods.values())
+    let mut methods: Vec<_> = (a.methods.values())
         .filter(|m| !m.is_static)
         .map(|m| m.def)
         .collect();
+    methods
+        .extend((crate::any_defaults::iface_methods::inherited(cx, d).into_iter()).map(|m| m.def));
     for m in methods {
         let asked = what == Holds::Throwing || cx.fn_info(m).is_async;
         if asked && (throwing_fn(cx, m, now) || defaults_throw(cx, m, now)) {
