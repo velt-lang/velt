@@ -20,7 +20,7 @@ bench/any_ops/literal_walk.velt bench/records/shape_miss8.velt bench/records/sha
 bench/records/shape_mix8.velt bench/records/shape_miss6.velt bench/records/shape_late6.velt
 bench/records/shape_late4.velt bench/records/shape_miss4.velt bench/records/grow2.velt
 bench/records/grow4.velt bench/records/grow8.velt bench/records/grow_call2.velt bench/records/shape_for_in.velt
-bench/records/spread_rest.velt
+bench/records/spread_rest.velt bench/records/overwrite.velt
 bench/records/shape_in_rotate.velt bench/records/shape_by_name.velt"
 cg() { # <out prefix> <cmd...>: instructions of the command, output kept
   local o=$1; shift

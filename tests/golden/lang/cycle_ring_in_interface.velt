@@ -1,0 +1,36 @@
+// check: no leaks
+// Rings through fields and arrays of an interface type, whose values are of two classes, one of
+// them a subclass (#3119).
+interface Listener { fire(n: number): number; }
+class Bus {
+  subs: Listener[] = [];
+  last: Listener | null = null;
+  on(l: Listener): void { this.subs.push(l); this.last = l; }
+  emit(n: number): number { let t = 0; for (const s of this.subs) t += s.fire(n); return t; }
+}
+class Counter implements Listener {
+  seen: string[] = [];
+  constructor(public bus: Bus, public k: number) { bus.on(this); }
+  fire(n: number): number { this.seen.push("n" + n); return n * this.k; }
+}
+class Base { bus: Bus | null = null; }
+class Loud extends Base implements Listener {
+  words: string[] = ["loud"];
+  fire(n: number): number { this.words.push("w" + n); return this.words.length; }
+}
+function round(i: number): number {
+  const b = new Bus();
+  new Counter(b, 2);
+  const l = new Loud();
+  l.bus = b;
+  b.on(l);
+  return b.emit(i % 7);
+}
+function main() {
+  const kept = new Bus();
+  const c = new Counter(kept, 3);
+  let sum = 0;
+  for (let i = 0; i < 30000; i++) sum += round(i);
+  console.log(sum, kept.emit(5), c.seen.length, c.bus === kept);
+}
+main();
