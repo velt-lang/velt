@@ -30,6 +30,9 @@ pub(super) struct FlagScan<'h, 'p> {
     fate: Vec<u8>,
     /// A field moved out of the local inside a conditional region.
     cond_part: Vec<bool>,
+    /// The local is given another value in a conditional region after a part was moved out of it:
+    /// whether that part is there again depends on the way the program took.
+    cond_refill: Vec<bool>,
     ref_bindings: Vec<LocalId>,
     assigned: Vec<bool>,
     awaits: bool,
@@ -69,7 +72,8 @@ pub(super) struct Scan {
     pub flagged: Vec<bool>,
     pub ref_bindings: Vec<LocalId>,
     /// Per HIR local: are fields moved out of it zeroed in place instead of being tracked
-    /// statically (it has a drop flag, or a field is moved in a conditional region)? See
+    /// statically (it has a drop flag, a field is moved in a conditional region, or the local is
+    /// assigned in one after a field was moved)? See
     /// `LInfo::zero_parts`.
     pub zero_parts: Vec<bool>,
     /// Per HIR local, whether it holds the value it is given to the end of its scope
@@ -97,6 +101,7 @@ impl<'h, 'p> FlagScan<'h, 'p> {
             cond_assign: vec![false; n],
             fate: vec![0; n],
             cond_part: vec![false; n],
+            cond_refill: vec![false; n],
             ref_bindings: vec![],
             assigned: vec![false; n],
             awaits: false,
@@ -132,7 +137,9 @@ impl<'h, 'p> FlagScan<'h, 'p> {
         let mut s = FlagScan::new(hir, pick, n);
         s.block(&body.block);
         let flagged = s.flagged();
-        let zero_parts = (0..n).map(|i| flagged[i] || s.cond_part[i]).collect();
+        let zero_parts = (0..n)
+            .map(|i| flagged[i] || s.cond_part[i] || s.cond_refill[i])
+            .collect();
         Scan {
             flagged,
             fate: s.fate,
@@ -337,7 +344,9 @@ impl<'h, 'p> FlagScan<'h, 'p> {
                     K::Local(id, _) => {
                         let i = id.0 as usize;
                         self.fate[i] |= GOES;
-                        self.cond_assign[i] |= self.depth > self.decl[i];
+                        let cond = self.depth > self.decl[i];
+                        self.cond_assign[i] |= cond;
+                        self.cond_refill[i] |= cond && self.fate[i] & PARTED != 0;
                         self.assigned[i] = true;
                     }
                     _ => self.expr(place),

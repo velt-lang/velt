@@ -401,6 +401,7 @@ impl FnLower<'_, '_> {
                 | I::ArrayPop
                 | I::ArraySwap
                 | I::ArrayRemove
+                | I::ArrayTake
                 | I::ArrayTruncate
                 | I::ArrayClearPair
                 | I::ArrayMove
@@ -675,6 +676,7 @@ impl FnLower<'_, '_> {
                 I::Spawn
                 | I::SpawnHandled
                 | I::PromiseLazy
+                | I::PromisesHandled
                 | I::Sleep
                 | I::YieldNow
                 | I::PromiseAll

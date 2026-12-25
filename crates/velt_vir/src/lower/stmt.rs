@@ -164,6 +164,9 @@ impl FnLower<'_, '_> {
         if let Some(place) = init.and_then(|e| self.lent_read(local, e)) {
             return self.lend(local, place);
         }
+        if init.is_some_and(|e| self.lent_text(local, e)) {
+            return;
+        }
         if let Some(bare) = self.info[local.0 as usize].cursor {
             if let Some(e) = init {
                 self.cursor_store(local, e, bare, false);
@@ -355,6 +358,10 @@ impl FnLower<'_, '_> {
             .ret_ty
             .unwrap_or_else(|| ice("a returned place without a return type"));
         let ty = self.cx.ty(ret);
+        // A type of one value (`"a"` of an `"a"[]`) has nothing to read.
+        if ty == crate::vir::Ty::Unit {
+            return unit();
+        }
         let t = self.temp(ty);
         self.assign(Place::local(t), Rvalue::Use(Operand::Copy(p)));
         Operand::Copy(Place::local(t))

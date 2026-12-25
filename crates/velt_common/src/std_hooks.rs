@@ -458,6 +458,9 @@ with_outside_hooks! {
     /// The first step of an `await Promise.all([…])` compiled in place, or the place in the queue it keeps
     /// when an input settles before the others: `(cx, place, settled)`.
     sched_all_tick => lang_hooks_sched, "schedAllTick", sig((usize, u64, bool) -> u64), lowered, prebuilt;
+    /// Input `j` of such an `all` rejected before input `i`, which rejects in this poll, though its
+    /// reaction hasn't run yet: `(i, j, wraps)`.
+    sched_all_behind => lang_hooks_sched, "schedAllBehind", sig((usize, usize, bool) -> u32), lowered, prebuilt;
     sched_await_ready => lang_hooks_sched, "schedAwaitReady", sig((u64, usize) -> u32), lowered, prebuilt;
     /// `velt_sched_microtask`'s (std/prelude/promise.velt's extern): the heap future.
     sched_microtask => lang_hooks_sched, "schedMicrotask", sig(() -> usize), lowered, prebuilt;
@@ -605,8 +608,9 @@ with_outside_hooks! {
     array_view_kept => lang_hooks_array_view, "arrayViewKept", sig(<A>(&mut ArrayView(A)) -> void), lowered;
     /// Before a change of a view's length (`push`, `pop`): the mirror of the original's length.
     array_view_sync_len => lang_hooks_array_view, "arrayViewSyncLen", sig(<A>(&mut ArrayView(A), bool) -> void), lowered;
-    /// After a write of element `i` of a view: that element written back to the original.
-    array_view_flush_at => lang_hooks_array_view, "arrayViewFlushAt", sig(<A>(&ArrayView(A), usize) -> void), lowered;
+    /// After a write of element `i` of a view: that element written back to the original (`stored`: it
+    /// was replaced, not written into).
+    array_view_flush_at => lang_hooks_array_view, "arrayViewFlushAt", sig(<A>(&ArrayView(A), usize, bool) -> void), lowered;
     /// `sort(cmp)` of a view: the mirror sorted by the stable sort and written back.
     array_view_sort => lang_hooks_array_view, "arrayViewSort", sig(<A, B>(&mut ArrayView(A), &Fn((A, A) -> B), &Fn((B) -> bool)) -> void), lowered;
 

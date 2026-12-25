@@ -1,0 +1,113 @@
+// Defaults a constructor applies itself are of the parameter's written type: an indexed read is no
+// `undefined`. A getter and a `toString` run code, so their order shows too (#6570).
+let n = 0;
+const next = (): number => ++n;
+const xs = [7, 8, 9];
+const rec: Record<string, number> = { a: 6 };
+
+class I1 {
+  id = next();
+  constructor(public t: number = xs[1]) {}
+}
+
+class I2 {
+  id = next();
+  constructor(public t: number = rec["a"]) {}
+}
+
+class I3 {
+  id = next();
+  constructor(public t: number = xs.length > 2 ? xs[0] : next()) {}
+}
+
+class I4 {
+  id = next();
+  constructor(public t: number = (next(), xs[2])) {}
+}
+
+class I5 {
+  id = next();
+  constructor(public t: number = [4, 5, 6][next() % 3]) {}
+}
+
+function f(a: number, b: number = xs[a]): number {
+  return a + b;
+}
+
+const arrow = (a: number, b: number = xs[a]): number => a * b;
+type Maybe = number | undefined;
+
+function g(a: number, m: Maybe = a > 1 ? a : undefined): string {
+  return m === undefined ? "none" : `${m + 1}`;
+}
+
+function h(a: number, m: number | undefined = a > 1 ? xs[a] : undefined): string {
+  return m === undefined ? "none" : `${m + 1}`;
+}
+
+function twice(v: number): number {
+  return v * 2;
+}
+
+class Fn {
+  id = next();
+  constructor(public cb: (v: number, k?: string) => number = twice, public pick: number = next()) {}
+}
+
+const anyv: any = 5;
+
+function an(a: number, b: number = a > 0 ? anyv : 1): number {
+  return a + b;
+}
+
+type Opts = { size: number; tags?: string[] };
+
+class Ob {
+  id = next();
+  constructor(
+    public o: Opts = { size: next() },
+    public list: Opts[] = [{ size: next(), tags: ["q"] }],
+  ) {}
+}
+
+class Src {
+  get v(): number {
+    return ++n;
+  }
+}
+
+const src = new Src();
+
+class Get {
+  id = src.v;
+  constructor(public tag: number = src.v) {}
+}
+
+class Str {
+  toString(): string {
+    return "s" + ++n;
+  }
+}
+
+const st = new Str();
+
+class Tpl {
+  id = `${st}`;
+  constructor(public tag: string = `${st}`) {}
+}
+
+class Cat {
+  id = "" + st;
+  constructor(public tag: string = "" + st) {}
+}
+
+console.log(new I1().t, new I2().t, new I3().t, new I4().t, new I5().t);
+console.log(f(1), f(1, 2), arrow(2), arrow(2, 1), g(1), g(5), g(1, 3), h(1), h(2));
+const k = new Fn();
+console.log(k.cb(4), k.id < k.pick, an(2), new Ob().o.size > 0, new Ob().list[0].tags!.length);
+const a = new Get();
+console.log(a.id, a.tag);
+const b = new Tpl();
+console.log(b.id, b.tag);
+const c = new Cat();
+console.log(c.id, c.tag);
