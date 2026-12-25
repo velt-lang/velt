@@ -479,6 +479,18 @@ fn drop_repeated_diags(cx: &mut Ctx, def: DefId, from: usize) {
 }
 
 fn check_body(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
+    let m = &cx.modules[cx.fn_info(def).module];
+    let origin = if m.is_std {
+        "bodies: std"
+    } else if m.is_dependency() {
+        "bodies: packages"
+    } else {
+        "bodies: program"
+    };
+    crate::timings::own(origin, || check_body_timed(cx, def, src))
+}
+
+fn check_body_timed(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
     cx.checking.push(def);
     let in_return = std::mem::take(&mut cx.rec.in_return);
     let names = cx.fn_info(def).generics.names.clone();

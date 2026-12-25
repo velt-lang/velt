@@ -23,6 +23,18 @@ pub(crate) fn stage2() -> bool {
     AUTO.get().is_some() || std::env::var_os("VELT_UNITS").is_some_and(|v| v == "2")
 }
 
+/// `VELT_UNITS_PACKAGES=1`: the packages the program depends on are checked with std, in its unit,
+/// before the program (#7066 part B). That unit is the program's own and is not kept on disk.
+pub(crate) fn packages() -> bool {
+    stage2() && std::env::var_os("VELT_UNITS_PACKAGES").is_some_and(|v| v == "1")
+}
+
+/// Is `m` one of the modules of the unit checked before the program's: std's, and with
+/// [`packages`] those of the packages?
+pub(crate) fn in_first(m: &crate::SourceModule) -> bool {
+    m.is_std || m.is_dependency() && packages()
+}
+
 /// The directory std's unit is kept in: `VELT_UNITS_DISK`, or that of [`units_auto`].
 pub(crate) fn dir() -> Option<PathBuf> {
     match std::env::var_os("VELT_UNITS_DISK") {
