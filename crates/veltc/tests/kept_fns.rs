@@ -258,14 +258,68 @@ function main() { console.log(outer(4)); }
     assert!(!said.contains("kept"), "{said}");
 }
 
-/// A function that moved in its file says where it is now: in an error's place, in what names a
-/// place of another file, and of a definition beside it that moved by itself.
+/// A function that moved in its file says where it is now, and a place of another file it has (a
+/// default argument's) says where that is, also when only that file changed.
 #[test]
 fn a_function_that_moved_says_where_it_is() {
-    const MAIN: &str = "import { half, step } from \"./lib\";
+    const MAIN: &str = "import { half, late } from \"./lib\";
 function pick(at: number): number {
   const all = [1, 2, 3];
-  return all.at(at)! + step();
+  return all.at(at)! + 1;
+}
+function inner(n: number): number {
+  const f = (k: number): number => pick(k) + n;
+  return f(n);
+}
+function reach(): number { return late() + 1; }
+function main() {
+  console.log(inner(1), half(1));
+  console.log(LAST);
+}
+";
+    const LIB: &str = "export function half(n: number): number { return n / 2; }
+export function late(by: number = [4, 5].at(9)!): number { return by; }
+";
+    let above = |src: &str| format!("// One line more.\n{src}");
+    for (last, place) in [("inner(9)", "main.velt:4:"), ("reach()", "lib.velt:2:")] {
+        let main = MAIN.replace("LAST", last);
+        let dirs = [test_dir::TestDir::new(), test_dir::TestDir::new()];
+        let build = |n: usize, main: &str, lib: &str, kept: &str| {
+            let dir = dirs[n].path();
+            std::fs::write(dir.join("main.velt"), main).unwrap();
+            std::fs::write(dir.join("lib.velt"), lib).unwrap();
+            let exe = dir.join("program.exe");
+            let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
+                .current_dir(dir)
+                .args(["build", "main.velt", "-o"])
+                .arg(&exe)
+                .env("VELT_BUILD_CACHE", dir.join("cache"))
+                .env("VELT_BUILD_STAMP", "off")
+                .env("VELT_KEPT_FUNCTIONS", kept)
+                .env("VELT_KEPT_FROM_FIRST", "1")
+                .env("VELT_KEPT_STRICT", "1")
+                .output()
+                .unwrap();
+            let said = String::from_utf8_lossy(&out.stderr);
+            assert!(out.status.success(), "{said}");
+            let ran = no_window::command(&exe).output().unwrap();
+            [ran.stdout, ran.stderr].map(|t| String::from_utf8_lossy(&t).into_owned())
+        };
+        let first = build(0, &main, LIB, "1");
+        assert!(first.concat().contains(place), "{first:?}");
+        for (main, lib) in [
+            (above(&main), LIB.to_string()),
+            (main.clone(), above(LIB)),
+            (
+                main.replace("function main()", "// Another.\nfunction main()"),
+                above(&above(LIB)),
+            ),
+            (above(&above(&main)), LIB.to_string()),
+        ] {
+            let kept = build(0, &main, &lib, "1");
+            assert_eq!(kept, build(1, &main, &lib, "0"));
+        }
+    }
 }
 function inner(n: number): number {
   const f = (k: number): number => pick(k) + n;
@@ -275,10 +329,13 @@ function main() {
   for (const n of [1, 9]) {
     try { console.log(inner(n), half(n)); } catch (e) { console.log((e as Error).stack); }
   }
+  try { console.log(reach()); } catch (e) { console.log((e as Error).stack); }
   console.log(pick(half(18)));
 }
+function reach(): number { return late() + 1; }
 ";
     const LIB: &str = "export function step(by: number = [4, 5].at(0)!): number { return by; }
+export function late(by: number = [4, 5].at(9)!): number { return by; }
 export function half(n: number): number {
   if (n === 7) { throw new Error(\"seven\"); }
   return n / 2;
@@ -309,7 +366,10 @@ export function half(n: number): number {
     let above = |src: &str| format!("// One line more.\n{src}");
     let between = MAIN.replace("function main()", "// Another.\nfunction main()");
     let first = build(0, MAIN, LIB, "1");
-    assert!(first.concat().contains("main.velt:4:"), "{first:?}");
+    // An element that isn't there, and a default argument's, whose place is in the other file.
+    for place in ["main.velt:4:", "lib.velt:2:"] {
+        assert!(first.concat().contains(place), "{first:?}");
+    }
     let mut printed = vec![first];
     for (main, lib) in [
         (above(MAIN), LIB.to_string()),
