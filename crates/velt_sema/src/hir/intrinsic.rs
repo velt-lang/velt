@@ -586,7 +586,7 @@ pub enum Intrinsic {
     /// std only: `asyncGeneratorDispose<T, E>(g (modified))`: `AsyncGeneratorReturn` for its drop,
     /// which awaits nothing: cleanup that would `await` is cancelled (hir_encodings.md).
     AsyncGeneratorDispose,
-    /// std only: `generatorClosing(): bool`: does `return()` close it now (hir_encodings.md)?
+    /// `generatorClosing(): bool`: does `return()` close it now (hir_encodings.md)? `(true)`: or a drop.
     GeneratorClosing,
     /// std only: `generatorDispose<T, E, N>(g (modified)): u32`: `GeneratorReturn` for its drop.
     GeneratorDispose,
