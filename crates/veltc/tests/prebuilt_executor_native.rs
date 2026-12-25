@@ -290,6 +290,18 @@ fn a_program_with_executor_internals_calls_the_object_too() {
     }
 }
 
+/// A program without the executor links none of its object, though std's plain functions are in it:
+/// its executable stays as small.
+#[test]
+fn a_program_without_the_executor_links_no_object_of_it() {
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    fill(dir);
+    let (err, ran) = velt(dir, "console.log(\"a-b\".split(\"-\"));\n", &[], &[]);
+    assert_eq!(text(&ran.stdout), "[ 'a', 'b' ]\n");
+    assert!(!linked(&err), "{err}");
+}
+
 /// What std tells by an address or decides from a function's body holds with the object: a caught
 /// panic unwinds the program's frames, a constant that `Date.now()` initializes is not there
 /// before its line ran, and an error made without a message reads its class's getter.
@@ -316,14 +328,16 @@ async function main() {
   }
 }
 "#;
-    const EARLY: &str = r#"function early(): boolean {
+    const EARLY: &str = r#"const aborts = new AbortController();
+
+function early(): boolean {
   return AT > 0;
 }
 
 console.log("before");
 const was = early();
 const AT = Date.now();
-console.log(was, early());
+console.log(was, early(), aborts.signal.aborted);
 "#;
     let tmp = test_dir::TestDir::new();
     let dir = tmp.path();
