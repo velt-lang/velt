@@ -86,14 +86,15 @@ pub(crate) fn field_types(cx: &Ctx, d: DefId) -> Vec<TyId> {
     fields.iter().filter(held).map(|f| f.ty).collect()
 }
 
-/// Does code or a type of the program name a `cause`: a property or a member, or the text?
-pub(crate) fn names_cause(cx: &Ctx) -> bool {
-    named(cx, true)
+/// Does code or a type of the program name a `cause`, in its modules from `from` on: a property or
+/// a member, or the text?
+pub(crate) fn names_cause(cx: &Ctx, from: usize) -> bool {
+    named(cx, from, true)
 }
 
 /// [`names_cause`], `reads`: also where it is only read.
-fn named(cx: &Ctx, reads: bool) -> bool {
-    let mut own = cx.modules.iter().filter(|m| !m.is_std);
+fn named(cx: &Ctx, from: usize, reads: bool) -> bool {
+    let mut own = cx.modules.iter().skip(from).filter(|m| !m.is_std);
     own.any(|m| {
         let mut v = Named {
             found: false,
@@ -125,7 +126,7 @@ pub(crate) fn gives_cause(cx: &Ctx) -> bool {
 }
 
 fn find_given(cx: &Ctx) -> bool {
-    if named(cx, false) {
+    if named(cx, 0, false) {
         return true;
     }
     // Not found: std's error is another than this knows, whose cause may be anything.

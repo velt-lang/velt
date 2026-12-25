@@ -107,6 +107,8 @@ pub struct Summaries {
     /// What the app's passes raise of the unit's definitions, kept beside them while they are
     /// frozen (`raised`); empty in a saved unit.
     pub(crate) raised: raised::Raised,
+    /// The unit's functions whose bodies a check can do without (`crate::std_known`).
+    pub(crate) known: crate::std_known::UnitKnown,
     /// The implementations the unit converts values to and the types it makes dynamic, which
     /// decide the interface methods dispatch reaches (`crate::dispatch::Converted`).
     pub(crate) converted: crate::dispatch::Converted,
@@ -224,7 +226,7 @@ pub(crate) fn place(info: &crate::defs::DefInfo) -> (u8, u32) {
 codec::structs! {
     Summaries {
         json_needs, state_facts, module_edges, senders, installers, shared_readers, proxy_bodies, member_readers, typed_throws,
-        declared_modes, declared_now, trap_sites, copies, body_spans, copies_lens, left_out_calls, left_out_general, raised,
+        declared_modes, declared_now, trap_sites, copies, body_spans, copies_lens, left_out_calls, left_out_general, raised, known,
         converted, reads_direct_writes, methods_by_owner, subclasses, primitive_classes, value_of_classes, gives_options, places, slots,
         generated_fns, leading_calls, leading_field_calls, host_fns, closures, private_fns, shares_lock, union_uses,
     }
@@ -293,6 +295,7 @@ pub(crate) fn check_definitions(cx: &mut Ctx) {
         // seeds follow them before a signature reads its sets (#5340).
         cx.move_seed_defs(cx.info.len());
         let from = crate::collect::collect_app(cx, &app);
+        crate::std_known::plan_unit(cx);
         cx.collected_defs = cx.defs.len();
         cx.move_hints(from.defs as usize);
         crate::decorators::check(cx, from.defs);

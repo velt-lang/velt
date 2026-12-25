@@ -101,6 +101,8 @@ impl Walk {
             std_noted,
             std_guarded,
             targs,
+            exports,
+            given,
             sets_left,
             set_read,
             // Of the walk itself, not of what it found.
@@ -134,6 +136,8 @@ impl Walk {
         self.std_noted.extend(std_noted.iter().cloned());
         self.std_guarded.extend(std_guarded.iter().cloned());
         self.targs.extend(targs);
+        self.exports.extend(exports);
+        self.given.extend(given);
         self.sets_left.extend(sets_left);
         self.set_read |= set_read;
         self.last_type = None;

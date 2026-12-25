@@ -312,14 +312,18 @@ fn mark_slots(cx: &mut Ctx, of: &[bool]) {
     // A slot made for a value of std's (`Objects::class_values`) is in a std module though the
     // program's code made it: live with the code that reads it.
     let value = |d: &DefId| cx.objects.class_values.iter().any(|(_, g)| g == d);
-    let mut found: Vec<DefId> = (cx.unit_sums.slots.iter())
+    // Lowering initializes a slot whether or not code reads it: a check nothing lowers has std's
+    // where its code reads them, as a whole-program check does (`roots::seed`).
+    let lowers = crate::body::lazy_std::lowers(cx);
+    let slots = cx.unit_sums.slots.iter().filter(|_| lowers);
+    let mut found: Vec<DefId> = slots
         .chain(own.filter(|d| !value(d)))
         .filter(|&&d| cx.global(d).is_some_and(|g| in_of(g.module)))
         .copied()
         .collect();
     let mut exported: FxHashSet<DefId> = (cx.c_exports.iter())
         .map(|e| e.def)
-        .filter(|&d| fn_module(cx, d).is_some_and(in_of))
+        .filter(|&d| fn_module(cx, d).is_some_and(in_of) && !crate::std_known::unseen(cx, d))
         .collect();
     crate::entries::leave_exports(cx, &mut exported);
     let from = found.len();
@@ -498,6 +502,14 @@ pub(crate) struct UnitsWalk {
     pub(in crate::body::lazy_std) state: Option<UnitsWalked>,
     /// Bodies the walk doesn't read yet ([`hold_bodies`]).
     pub(super) held: FxHashSet<DefId>,
+    /// How many modules were looked through for a `cause` and whether one names it
+    /// (`class_methods::note_cause_again`).
+    pub(super) cause_seen: (usize, bool),
+    /// Per module, so far: does every program that holds it load it ([`import_closure`])?
+    starts: Vec<bool>,
+    /// What [`import_closure`] was last asked, with its answer: the modules there were and those
+    /// reached.
+    closure: Option<(Vec<bool>, Vec<bool>)>,
     /// The std definitions of its set (`Lazy::units_live_memo`), in order, with that memo's sizes
     /// and set length: the passes over every definition that ask `lazy_std::walked` read this list
     /// instead of asking the set of each definition.
@@ -627,18 +639,32 @@ fn check_same(
 /// The modules the program's modules, the prelude's, those lowering calls into by name
 /// (`super::super::called_by_name`) and the `reached` ones import, transitively: what the loader
 /// loads when std is loaded on demand, by module index.
-fn import_closure(cx: &Ctx, reached: &[bool]) -> Vec<bool> {
+fn import_closure(cx: &mut Ctx, reached: &[bool]) -> Vec<bool> {
+    let n = cx.modules.len();
+    for m in cx.units_walk.starts.len()..n {
+        let module = &cx.modules[m];
+        let starts = !module.is_std
+            || m == cx.root
+            || in_prelude(module)
+            || (!module.extra && super::super::called_by_name(&module.path));
+        cx.units_walk.starts.push(starts);
+    }
+    if let Some((asked, answer)) = &cx.units_walk.closure {
+        if asked == reached && answer.len() == n {
+            return answer.clone();
+        }
+    }
+    let answer = import_closure_of(cx, reached);
+    cx.units_walk.closure = Some((reached.to_vec(), answer.clone()));
+    answer
+}
+
+/// [`import_closure`], worked out.
+fn import_closure_of(cx: &Ctx, reached: &[bool]) -> Vec<bool> {
     let n = cx.modules.len();
     let mut seen = vec![false; n];
     let mut todo: Vec<usize> = (0..n)
-        .filter(|&m| {
-            let module = &cx.modules[m];
-            !module.is_std
-                || m == cx.root
-                || in_prelude(module)
-                || (!module.extra && super::super::called_by_name(&module.path))
-                || reached.get(m).copied().unwrap_or(false)
-        })
+        .filter(|&m| cx.units_walk.starts[m] || reached.get(m).copied().unwrap_or(false))
         .collect();
     // A check that loaded all of std where no unit on disk served it: the specifiers the
     // program's own load resolved, and for a std module that load didn't have, the imports std's
@@ -721,8 +747,9 @@ pub(crate) fn units_loaded_modules(cx: &Ctx) -> Vec<bool> {
 
 /// The modules lazy std loads for the program before its bodies are checked: those it starts from
 /// ([`units_loaded_modules`]) and what they import.
-pub(crate) fn first_loaded(cx: &Ctx) -> Vec<bool> {
-    import_closure(cx, &units_loaded_modules(cx))
+pub(crate) fn first_loaded(cx: &mut Ctx) -> Vec<bool> {
+    let loaded = units_loaded_modules(cx);
+    import_closure(cx, &loaded)
 }
 
 /// Is `module` one of the prelude's (`std/prelude/…`) that the program loads: not a global loaded
