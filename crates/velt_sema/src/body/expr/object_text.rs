@@ -98,7 +98,8 @@ impl FnCx<'_, '_> {
     /// with the hint `"default"` (`valueOf()` first, #4795), any other object as `ToString` does.
     pub(super) fn concat_object_text(&mut self, h: hir::Expr) -> hir::Expr {
         let core = self.cx.ty.opt_payload(h.ty).unwrap_or(h.ty);
-        let view = self.cx.object_impls.views.expected && self.cx.view_object(core);
+        let view = self.cx.view_object(core)
+            && crate::view_refusal::early::expected(self.cx, "mark: views asked: text");
         // A union's instance with a `[Symbol.toPrimitive]` takes the hint `"default"` too.
         let hint = view || self.note_primitive_elements(h.ty);
         let mut text = self.js_text(h, "a string concatenation");
