@@ -342,21 +342,21 @@ function main() { console.log(f()); }
     );
 }
 
-/// What the first check kept by an expression's place is not read for what is there now: a `let`
-/// takes the wide type of a literal, and not of a constant of a literal type in the same place.
+/// What the first check kept by an expression's place is not read for what is there now: a call
+/// that gives its argument back gives literals that widen, or, of a variable of a literal type,
+/// that don't.
 #[test]
-fn an_edit_putting_another_value_in_the_place_of_a_literal_refuses() {
-    let src = "const K: 5 = 5;
-function f(): number {
-  const a = 5;
-  let x = a;
-  x = 7;
-  return x;
+fn an_edit_putting_another_call_in_the_place_of_one_refuses() {
+    let src = "function id<T>(x: T): T { return x; }
+const list = [1, 2];
+const W = list.length > 1 ? \"x\" : \"y\";
+const N: \"x\" | \"y\" = \"y\";
+function f(): string {
+  let v = id(W);
+  v = \"other\";
+  return v;
 }
-function main() { console.log(f(), K); }
+function main() { console.log(f(), W, N); }
 ";
-    refused(
-        &edit(src, "const a = 5;", "const a = K;"),
-        "it reports something",
-    );
+    refused(&edit(src, "id(W)", "id(N)"), "it reports something");
 }
