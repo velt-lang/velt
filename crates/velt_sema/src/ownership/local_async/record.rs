@@ -172,13 +172,13 @@ pub(super) fn record_closure_changes(
 }
 
 /// Adds to what a closure of `Ctx::closure_changes` changes itself the objects it captured that it
-/// changes through a method or hands to a function that may (`FnInfo::modified_captures`, known
+/// changes through a method or hands to a function that does (`FnInfo::written_captures`, known
 /// once modes are inferred), and drops the closures that then change nothing.
 fn add_object_changes(cx: &mut Ctx) {
     let mut all = std::mem::take(&mut cx.closure_changes);
     all.retain(|&c, (alone, own)| {
         let Some(Def::Fn(f)) = &cx.defs[c.0 as usize] else {
-            return false;
+            return true;
         };
         let Some(info) = cx.try_fn(c) else {
             return true;
@@ -186,7 +186,7 @@ fn add_object_changes(cx: &mut Ctx) {
         if *alone && !in_library(cx, c) {
             for (i, k) in f.captures.iter().enumerate().take(64) {
                 let name = &f.body.locals[k.inner.0 as usize].name;
-                if info.modified_captures & (1 << i) != 0 && own.iter().all(|(n, _)| n != name) {
+                if info.written_captures & (1 << i) != 0 && own.iter().all(|(n, _)| n != name) {
                     own.push((name.clone(), f.span));
                 }
             }

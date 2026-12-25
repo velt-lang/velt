@@ -44,6 +44,15 @@ async function main(): Promise<void> {
   };
   await spawn(use(Promise.reject<number>(show as any)));
   await show();
+  // A function value the check doesn't know, which only reads.
+  const looks: ((c: Counter) => void)[] = [(c) => {
+    console.log("look", c.now());
+  }];
+  const look = async (): Promise<void> => {
+    looks[0]!(counter);
+  };
+  await spawn(use(Promise.reject<number>(look as any)));
+  await look();
   await spawn(use(own()));
   console.log(await spawn(now(counter)), counter.up());
 }
