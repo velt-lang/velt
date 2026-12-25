@@ -260,3 +260,76 @@ fn a_unit_made_with_another_std_compiler_or_target_is_not_read() {
     // None of them made one or changed the one there.
     assert_eq!(units(), made);
 }
+
+/// What the installers start leaves std's unit in the build cache, which the next debug build
+/// starts from with nothing asked for: also when the cache is warm but for the unit. A build
+/// before it or beside it does the same, by whichever way.
+#[test]
+fn a_background_warm_up_leaves_a_unit_the_next_build_starts_from() {
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    let cache = dir.join("cache");
+    std::fs::write(dir.join("main.velt"), TASKS[3].0).unwrap();
+    // One small program to warm with, and no clang: the rest of a warm-up takes minutes.
+    std::fs::create_dir_all(dir.join("share/warm")).unwrap();
+    std::fs::write(dir.join("share/warm/hi.velt"), PLAIN[0].0).unwrap();
+    let velt = |args: &[&str], say: bool| {
+        let mut cmd = velt(args, dir, &dir.join("none"));
+        cmd.env_remove("VELT_UNITS_DISK")
+            .env_remove("VELT_CACHE_WARM")
+            .env_remove("CI")
+            .env("VELT_HOME", dir.join("home"))
+            .env("VELT_BUILD_CACHE", &cache)
+            .env("VELT_BUILD_STAMP", "off")
+            .env("VELT_SHARE", dir.join("share"))
+            .env("VELT_CLANG", dir.join("no-clang"))
+            .envs(say.then_some(("VELT_UNITS_SAY", "1")));
+        let out = cmd.output().unwrap();
+        let text = |b: Vec<u8>| String::from_utf8_lossy(&b).into_owned();
+        (out.status.success(), text(out.stdout), text(out.stderr))
+    };
+    // The units there are, whole ones only: one being written has another name.
+    let units = || -> Vec<PathBuf> {
+        let versions = std::fs::read_dir(&cache).into_iter().flatten().flatten();
+        (versions.map(|v| v.path().join("std-unit/own")))
+            .flat_map(|d| std::fs::read_dir(d).into_iter().flatten().flatten())
+            .map(|f| f.path())
+            .filter(|f| f.extension().is_some_and(|e| e == "unit"))
+            .collect()
+    };
+    let run = ["run", "main.velt"];
+    let right = (true, "4\n".to_string(), String::new());
+    assert_eq!(velt(&run, false), right, "before any warm-up");
+    let started_from_unit = || velt(&run, true).2.contains(LOADED);
+    assert!(!started_from_unit());
+
+    let in_background = || {
+        let out = velt(&["cache", "warm", "--background"], false);
+        assert!(out.0, "{out:?}");
+        let limit = std::time::Instant::now() + std::time::Duration::from_secs(300);
+        while units().is_empty() {
+            assert!(std::time::Instant::now() < limit, "no unit was made");
+            assert_eq!(velt(&run, false), right, "beside the warm-up");
+        }
+        // It holds the test's directory until it ends, which a warm-up of its own waits for.
+        loop {
+            let said = velt(&["cache", "warm"], false);
+            if said.2.contains("warm for this velt already") {
+                break;
+            }
+            assert!(std::time::Instant::now() < limit, "{said:?}");
+        }
+    };
+    in_background();
+    assert_eq!(velt(&run, false), right);
+    assert!(started_from_unit());
+
+    // The cache is warm, and the unit is gone.
+    let made = units();
+    assert_eq!(made.len(), 1);
+    std::fs::remove_file(&made[0]).unwrap();
+    assert!(!started_from_unit());
+    in_background();
+    assert_eq!(units(), made);
+    assert!(started_from_unit());
+}
