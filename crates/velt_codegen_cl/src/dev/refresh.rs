@@ -52,7 +52,7 @@ impl DevSession {
     /// an initializer runs again.
     pub(super) fn state_over(
         &mut self,
-        program: &vir::Program,
+        program: &Program,
         changed: &[String],
         users: &[String],
         keys: &mut Vec<String>,
@@ -95,7 +95,12 @@ impl DevSession {
 
     /// The version with the descriptor at `desc` takes over the block of the one at `before` and
     /// runs the initializers of `again` over it.
-    pub(super) fn run_again(&mut self, again: &[u32], before: usize, desc: usize) -> Result<(), String> {
+    pub(super) fn run_again(
+        &mut self,
+        again: &[u32],
+        before: usize,
+        desc: usize,
+    ) -> Result<(), String> {
         let mut runs = vec![];
         for &slot in again {
             let key = format!("{}{slot}", velt_vir::SLOT_INIT);
