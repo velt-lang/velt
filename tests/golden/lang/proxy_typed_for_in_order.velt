@@ -1,3 +1,4 @@
+// check: no leaks
 // `for (const k in s)` of a typed proxy (a variable, a call, a property): `ownKeys` runs once and
 // `getOwnPropertyDescriptor` just before each key's turn, so `break` stops it at that key and a
 // key the trap hides is skipped, as in Node.
@@ -51,4 +52,3 @@ for (const k in hidden) {
 for (const k in raw) {
   console.log("plain", k);
 }
-// check: no leaks

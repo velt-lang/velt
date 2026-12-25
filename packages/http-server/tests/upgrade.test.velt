@@ -1,5 +1,6 @@
 // Taking a connection over from HTTP: velt/http's `upgradeConnection` for a protocol of one's
 // own (velt/net/http's WebSocket handshake is websocket.test.velt's).
+import { IoError } from "velt/io";
 import { isUpgradeRequest, serve, upgradeConnection } from "../src/lib";
 import { connect, connectTls, TcpStream } from "velt/net";
 import { afterAll, beforeAll, describe, expect, it } from "velt/test";
@@ -45,7 +46,7 @@ function shoutHandler(takes: Shared<Mutex<string[]>>): (req: Request) => Promise
     try {
       upgradeConnection(req, "shout");
     } catch (e) {
-      second = e.code;
+      second = e instanceof IoError ? e.code : `${e}`;
     }
     takes.with((t) => {
       t.push(second);
@@ -148,7 +149,7 @@ describe("upgradeConnection", () => {
     try {
       upgradeConnection(new Request("http://localhost/"), "shout");
     } catch (e) {
-      error = `${e.code} ${e.message}`;
+      error = e instanceof IoError ? `${e.code} ${e.message}` : `${e}`;
     }
     expect(error).toBe("EINVAL not an upgrade request (or its connection was taken already)");
   });

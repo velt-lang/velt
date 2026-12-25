@@ -163,6 +163,9 @@ impl FnLower<'_, '_> {
         if let Some(place) = init.and_then(|e| self.lent_read(local, e)) {
             return self.lend(local, place);
         }
+        if init.is_some_and(|e| self.lent_text(local, e)) {
+            return;
+        }
         if let Some(bare) = self.info[local.0 as usize].cursor {
             if let Some(e) = init {
                 self.cursor_store(local, e, bare, false);
@@ -236,7 +239,13 @@ impl FnLower<'_, '_> {
                         let p = self.local_place(local);
                         self.store(p, v);
                     }
-                    false => self.store(Place::local(l), v),
+                    false => {
+                        self.store(Place::local(l), v);
+                        let held = &self.info[local.0 as usize];
+                        if held.fixed {
+                            self.note_plain_tuple(l, e, held.ty);
+                        }
+                    }
                 }
             }
             self.pop_scope();

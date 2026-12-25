@@ -1,7 +1,10 @@
-//! The types whose key order the program may observe (#5228): a type `JSON.parse<T>` reads carries
-//! each object's own order (`key_order::note_parsed`, a word in every object) only when some code
-//! can list its keys. Without that, the word is memory nothing reads: 8 bytes in every object,
-//! often more once an array element or the allocator rounds it up.
+//! The types whose key order the program may observe (#5228): a type carries each object's own
+//! order (`key_order::KeyOrders::per_object`, a word in every object) only when some code can list
+//! its keys. Without that, the word is memory nothing reads, 8 bytes in every object, often more
+//! once an array element or the allocator rounds it up, and work: a spread (`{ ...a, ...b }`)
+//! builds its result's word key by key from its sources'. So the types `JSON.parse<T>` reads are
+//! marked by it (`key_order::note_parsed`), and a program built whole forgets the orders noted for
+//! the other types ([`forget_unseen`]).
 //!
 //! Conservative: a type is observed when a value whose type reaches it (through fields, elements,
 //! payloads and type arguments) is
@@ -9,7 +12,9 @@
 //!   interface), from where anything can list its keys;
 //! - listed, printed or reflected by an intrinsic (`Object.keys` and `for...in`, a spread, a
 //!   print or inspection, `String(x)`, `velt/reflect`, `__keyOrder` in generated code);
-//! - the source of a spread literal (its result's order is built from the source's word);
+//! - the source of a spread literal, or of a conversion that copies an object, whose result is
+//!   observed (the result's order is built from the source's word);
+//! - thrown: an error nothing catches is printed;
 //! - the type argument of a generated writer (`JSON.stringify`, its replacer forms);
 //! - a type argument of a generic function, at a parameter whose values the function observes,
 //!   directly or through the generic functions it calls and the closures it makes.
@@ -92,6 +97,8 @@ fn visit(tys: &crate::types::Types, e: &Expr, b: &mut Body, direct: &mut Vec<Def
         }
         E::Closure(c) => b.closures.push(*c),
         E::ToDyn { expr, .. } => b.looks.push(expr.ty),
+        // One nothing catches is printed in the `Uncaught ...` report.
+        E::Throw(e) => b.looks.push(e.ty),
         E::Upcast(inner) if matches!(tys.kind(inner.ty), TyKind::Dyn(..)) => b.looks.push(inner.ty),
         E::Call {
             callee: Callee::Intrinsic(i),
@@ -133,12 +140,6 @@ fn compute(cx: &mut Ctx, instances: &[(DefId, Vec<TyId>)]) -> Observed {
                 params.entry(*d).or_default().extend(ps);
             }
             roots.push(t);
-        }
-    }
-    // A spread's sources: the result's word is built from theirs.
-    for (_, order) in &cx.key_orders {
-        if order.first() == Some(&crate::key_order::SPREAD_PLAN) {
-            direct.extend(crate::key_order::plan_sources(&order[1..]));
         }
     }
     for (d, args) in instances {
@@ -203,12 +204,38 @@ fn compute(cx: &mut Ctx, instances: &[(DefId, Vec<TyId>)]) -> Observed {
     let mut out: FxHashSet<DefId> = FxHashSet::default();
     reach(cx, roots, &mut out);
     out.extend(direct);
-    with_twins(cx, &mut out);
-    // An instance of a generic object type is another definition (key_order_shapes.rs).
     let shapes = crate::key_order_shapes::Shapes::new(cx);
-    let instances: Vec<DefId> = out.iter().flat_map(|&d| shapes.related(d)).collect();
-    out.extend(instances);
-    Observed::Some(out)
+    loop {
+        with_twins(cx, &mut out);
+        // An instance of a generic object type is another definition (key_order_shapes.rs).
+        let instances: Vec<DefId> = out.iter().flat_map(|&d| shapes.related(d)).collect();
+        out.extend(instances);
+        // An observed spread's sources: its result's word is built from theirs.
+        let before = out.len();
+        for (d, order) in &cx.key_orders {
+            if order.first() == Some(&crate::key_order::SPREAD_PLAN) && out.contains(d) {
+                out.extend(crate::key_order::plan_sources(&order[1..]));
+            }
+        }
+        if out.len() == before {
+            return Observed::Some(out);
+        }
+    }
+}
+
+/// Forgets the orders noted for types no code can observe the key order of, once the program is
+/// checked: their objects are laid out without a word, and list their keys as declared, which
+/// nothing sees. `instances` as for [`observed`].
+///
+/// Only in a program checked whole: by units, std's objects are laid out before the app that may
+/// observe them is known.
+pub(crate) fn forget_unseen(cx: &mut Ctx, instances: &[(DefId, Vec<TyId>)]) {
+    if cx.units || cx.key_orders.is_empty() {
+        return;
+    }
+    if let Observed::Some(seen) = observed(cx, instances) {
+        cx.key_orders.retain(|(d, _)| seen.contains(d));
+    }
 }
 
 /// An intrinsic call of `i` that lists, prints or reflects its `args`: their types into `b` (and,

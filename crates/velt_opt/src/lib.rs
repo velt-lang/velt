@@ -109,8 +109,11 @@
 //! - `null_exits`: after it, a call of a function that returns at once when a pointer it is
 //!   passed points at null (every drop glue) first tests that pointer, so a null field or a
 //!   value moved out costs no call, and none where the value is known.
-//! - `return_slots`: right before it, a call whose result the function only returns writes it to
-//!   the function's own return slot instead of a temporary, so LLVM can make the call a jump.
+//! - `shared_exits`: after that, the drop glue of a counted object counts down without saving
+//!   registers: what drops its fields and frees it is a function of its own.
+//! - `return_slots`: right before `null_exits`, a call whose result the function only returns
+//!   writes it to the function's own return slot instead of a temporary, so LLVM can make the
+//!   call a jump.
 //!
 //! Every pass keeps `Function::locs` aligned with the statements it edits (`srclocs`).
 //!
@@ -166,6 +169,7 @@ mod parallel;
 mod range_versions;
 mod return_slots;
 mod scc;
+mod shared_exits;
 mod simplify_cfg;
 mod srclocs;
 mod sroa;
@@ -615,6 +619,7 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
                 false
             });
             t.time("null_exits", || null_exits::run(program));
+            t.time("shared_exits", || shared_exits::run(program));
         }
     }
     let speed = matches!(level, OptLevel::Speed);

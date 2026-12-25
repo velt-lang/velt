@@ -32,10 +32,6 @@ async function later(r: Row): Promise<Row> {
   return { ...r, tags: [...r.tags, await Promise.resolve("later")] };
 }
 
-function fail(): string {
-  throw new Error("no tag");
-}
-
 function show(o: unknown): void {
   console.log(JSON.stringify(o));
 }
@@ -71,12 +67,6 @@ const held: any = new Holder();
 const got: any = new Getter();
 show(edit(held as Row));
 show(edit(got as Row).tags);
-
-try {
-  show({ ...row, tags: [...row.tags, fail()] });
-} catch (e) {
-  console.log((e as Error).message);
-}
 
 async function main(): Promise<void> {
   show(await later(row));

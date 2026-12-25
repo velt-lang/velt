@@ -1,0 +1,58 @@
+// An object written through `any` to a union of object types becomes the first member it fits, not
+// the first there is (#5849).
+class U {
+  k: { a: string } | { b: string } = { a: "" };
+  n: { n: i32 } | { n: number } = { n: 0 };
+  t: { v: string } | { v: number } | { v: boolean } = { v: "" };
+  o: { a: string; b?: string } | { b?: number } = { a: "" };
+  d: { p: { x: string } } | { p: { y: number } } = { p: { x: "" } };
+  l: ({ a: string } | { b: string })[] = [];
+  r: { xs: string[] } | { xs: number[] } = { xs: ["i"] };
+  m: { n: u8 } | { n: i32 } | string | null = null;
+}
+
+const u = new U();
+const a: any = u;
+
+function key(o: { a: string } | { b: string }): string {
+  return "a" in o ? "a " + o.a : "b " + o.b;
+}
+
+a.k = { b: "x", z: 1 };
+console.log(key(u.k));
+a.k = { a: "y", z: 1 };
+console.log(key(u.k));
+a.n = { n: 2.5, z: 1 };
+console.log(u.n.n);
+a.n = { n: 7, z: 1 };
+console.log(u.n.n);
+for (const v of ["s", 1.5, true]) {
+  a.t = { v, z: 1 };
+  console.log(typeof u.t.v, u.t.v);
+}
+a.o = { b: 3, z: 1 };
+console.log(u.o.b);
+a.o = { a: "q", b: "r", z: 1 };
+console.log(u.o.b);
+a.d = { p: { y: 4, z: 1 }, z: 1 };
+const p = u.d.p;
+console.log("y" in p ? p.y : "no y");
+a.l = [
+  { b: "1", z: 1 },
+  { a: "2", z: 1 },
+];
+console.log(u.l.map(key).join());
+a.r = { xs: [1, 2], z: 1 };
+console.log(u.r.xs.length, u.r.xs[1]);
+a.r = { xs: ["s"], z: 1 };
+console.log(u.r.xs.length, u.r.xs[0]);
+a.r = { xs: [], z: 1 };
+console.log(u.r.xs.length);
+a.m = { n: 300, z: 1 };
+console.log(u.m === null || typeof u.m === "string" ? "no" : u.m.n);
+a.m = "text";
+console.log(u.m === null || typeof u.m === "string" ? u.m : "no");
+
+// An argument.
+const f: any = (o: { a: string } | { b: string }) => key(o);
+console.log(f({ b: "arg", z: 1 }), f({ a: "arg", z: 1 }));

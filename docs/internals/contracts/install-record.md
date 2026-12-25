@@ -48,7 +48,7 @@ manifest), `native headers`, `native build` and `clean --cache`.
 `<package>/target/velt/install-<triple>.json` (`install-none.json` for a command without a target): the
 packages of the last install, so that a build opens them without resolving anything.
 `packages/vpm/src/install/record.velt` writes it, `crates/vpm/src/record.rs` reads it, and both have its
-`format` (2).
+`format` (3).
 
 | Field | |
 |---|---|
