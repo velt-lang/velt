@@ -509,7 +509,10 @@ async function main() {
     // Following redirects (the default) keeps the client: the markers are what it builds.
     let follows = src.replace(", { redirect: \"manual\" }", "");
     std::fs::write(dir.path().join("fetch_follow.velt"), follows).unwrap();
-    let exe = build(dir.path(), "fetch_follow");
+    // Not from std's unit, which is made of all of std's files: the stamp below names them all then.
+    let mut velt = command(env!("CARGO_BIN_EXE_velt"));
+    velt.env("VELT_UNITS", "off");
+    let exe = build_by(velt, dir.path(), "fetch_follow");
     assert_eq!(run(&exe, 1), "200 ok\n");
     let follow = vir(dir.path(), Some("fetch_follow"));
     assert!(

@@ -77,9 +77,11 @@ fn std_builds_here() -> bool {
     cfg!(any(unix, windows))
 }
 
-/// What marks std function `function` in a built program: its name, or on Windows, where a PE
-/// file names no functions and a debug build's PDB only the exported ones, the panic locations
-/// its file's code carries (`std/lang/hooks/sched.velt:line:col`).
+/// What marks std function `function` in a built program: its symbol's end. It is one the program
+/// calls itself: std's prebuilt objects are optimized and keep those, while they may inline any
+/// other (`schedTimerTurn`). On Windows, where a PE file names no functions and a debug build's PDB
+/// only the exported ones, the panic locations its file's code carries
+/// (`std/lang/hooks/sched.velt:line:col`).
 fn marker(function: &str) -> String {
     if cfg!(windows) {
         "std/lang/hooks/sched.velt:".to_string()
@@ -92,6 +94,9 @@ fn contains(hay: &[u8], needle: &[u8]) -> bool {
     hay.windows(needle.len()).any(|w| w == needle)
 }
 
+/// What a `sleep` calls to be waited for.
+const SLEEP: &str = "sched__sleepN9sleepPoll";
+
 /// Builds and runs `src`, exiting with `code`: it prints `want`, and has the executor's timers.
 fn prints(name: &str, src: &str, want: &str, code: i32) {
     if !std_builds_here() {
@@ -101,9 +106,9 @@ fn prints(name: &str, src: &str, want: &str, code: i32) {
     let (std, std_bin) = build_and_run(dir.path(), name, src, code);
     assert_eq!(std, want, "{name}");
     let hook = if src.contains("sleep(") {
-        "schedSleep"
+        SLEEP
     } else {
-        "schedTimerTurn"
+        "sched__orderN8timerNew"
     };
     assert!(
         contains(&std_bin, marker(hook).as_bytes()),
@@ -378,7 +383,7 @@ async function main() {{
         std, "sleep 2\ntimeout 10\ntimeout 8\nspawned sleep 2\n",
         "the executor in Velt"
     );
-    assert!(contains(&std_bin, marker("schedSleep").as_bytes()));
+    assert!(contains(&std_bin, marker(SLEEP).as_bytes()));
 }
 
 /// A task pinned to a worker of the runtime runs its timers there: the callback that resolves its
