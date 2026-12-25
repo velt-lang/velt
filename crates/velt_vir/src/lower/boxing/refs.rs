@@ -392,7 +392,12 @@ impl Cx<'_> {
         as_built: bool,
     ) -> Vec<(Node, Node)> {
         debug_assert!(
-            (self.boxing.built_classes.whole().windows(2)).all(|w| w[0].0 < w[1].0),
+            (self
+                .boxing
+                .built_classes
+                .whole(crate::lower::record::between())
+                .windows(2))
+            .all(|w| w[0].0 < w[1].0),
             "ICE: the built classes are not in order (`classes_to_walk`)"
         );
         let mut w = RefsWalk {
