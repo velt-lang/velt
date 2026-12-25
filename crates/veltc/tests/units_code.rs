@@ -59,8 +59,9 @@ fn velt(dir: &Path, args: &[&str], units: Option<&Path>) -> (String, String, boo
         Some(kept) => cmd
             .env("VELT_UNITS", "2")
             .env("VELT_UNITS_DISK", kept)
+            .env("VELT_UNITS_SAY", "1")
             .env("VELT_UNITS_MAKE", "1"),
-        None => cmd.env_remove("VELT_UNITS"),
+        None => cmd.env("VELT_UNITS", "off"),
     };
     let out = cmd.output().unwrap();
     let text = |b: Vec<u8>| String::from_utf8_lossy(&b).into_owned();
@@ -77,17 +78,34 @@ fn without_units(said: &str) -> String {
 enum Compared {
     /// The faults, and how many calls units leave open that the whole build doesn't.
     Code(Vec<String>, usize),
-    /// It doesn't build, or not by units: nothing to compare.
-    Not,
+    /// It doesn't build: nothing to compare.
+    No,
+    /// It was built whole though units were asked for, and why.
+    Whole(String),
 }
 
 fn compare(file: &Path, units: &Path) -> Compared {
     let (dir, name) = (file.parent().unwrap(), file.file_name().unwrap());
     let args = ["build", "--emit", "vir", name.to_str().unwrap()];
     let (whole, _, built) = velt(dir, &args, None);
-    let (by_units, said, too) = velt(dir, &args, Some(units));
-    if !built || !too || said.contains("built whole-program") || said.contains("can't serve") {
-        return Compared::Not;
+    let (mut by_units, mut said, mut too) = velt(dir, &args, Some(units));
+    if said.contains("is not on disk") {
+        // The first program of a unit of its own makes it; the next build starts from it.
+        (by_units, said, too) = velt(dir, &args, Some(units));
+    }
+    if built != too {
+        let which = ["by units", "whole"][usize::from(built)];
+        return Compared::Code(vec![format!("it builds only {which}:\n{said}")], 0);
+    }
+    if !built {
+        return Compared::No;
+    }
+    let refused = |l: &&str| l.contains("built whole-program") || l.contains("can't serve");
+    if let Some(why) = said.lines().find(refused) {
+        return Compared::Whole(why.to_string());
+    }
+    if !said.contains("std's unit loaded from disk") {
+        return Compared::Whole("it doesn't say that it loaded std's unit".to_string());
     }
     let (whole, by_units) = (Vir::of(&whole), Vir::of(&by_units));
     assert!(
@@ -124,10 +142,15 @@ fn with_unit() -> test_dir::TestDir {
 fn compare_all(files: &[PathBuf]) -> (Vec<String>, usize) {
     let units = with_unit();
     let (open, compared) = (AtomicUsize::new(0), AtomicUsize::new(0));
-    let faults = Mutex::new(vec![]);
+    let (faults, whole) = (Mutex::new(vec![]), Mutex::new(vec![]));
     on_every_core(files, |file| {
-        let Compared::Code(found, more) = compare(file, units.path()) else {
-            return;
+        let (found, more) = match compare(file, units.path()) {
+            Compared::Code(found, more) => (found, more),
+            Compared::No => return,
+            Compared::Whole(why) => {
+                whole.lock().unwrap().push(why);
+                return;
+            }
         };
         compared.fetch_add(1, Ordering::Relaxed);
         open.fetch_add(more, Ordering::Relaxed);
@@ -140,6 +163,14 @@ fn compare_all(files: &[PathBuf]) -> (Vec<String>, usize) {
     // Right, and slower: a jump of it is worth a look.
     let open = open.into_inner();
     println!("units-code: {compared} programs, {open} calls more through a value by units");
+    // Compared with themselves they would tell nothing: few may be.
+    let whole = whole.into_inner().unwrap();
+    println!("units-code: {} built whole: {whole:#?}", whole.len());
+    assert!(
+        whole.len() * 20 <= compared,
+        "{} programs were built whole and {compared} by units",
+        whole.len()
+    );
     (faults.into_inner().unwrap(), compared)
 }
 
