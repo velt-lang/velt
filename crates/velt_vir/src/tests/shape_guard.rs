@@ -11,6 +11,7 @@ const NOT_BY_TYPE: &[&str] = &[
     "weak_roots",
     "lock_roots",
     "proxy_roots",
+    "any_held",
     "dyn_to_any",
     "any_call_keys",
 ];

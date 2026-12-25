@@ -364,8 +364,12 @@ impl Cx<'_> {
         }
         // Between functions, or inside an answer; a function that asks it itself isn't kept.
         let all = crate::lower::record::between();
+        // By type number (`close_weak`).
         let built = b.unwrap_or(&self.boxing).built_classes.whole(all);
-        built.iter().copied().filter(|&c| c == t).collect()
+        match built.binary_search_by_key(&t.0, |c| c.0) {
+            Ok(_) => vec![t],
+            Err(_) => vec![],
+        }
     }
 
     /// `w` goes on to the parts of `c`, one of [`Self::classes_to_walk`] of `t`: they are what
