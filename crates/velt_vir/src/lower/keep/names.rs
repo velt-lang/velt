@@ -1,0 +1,349 @@
+//! What a record names things by, as bytes that mean the same in another program ([`Names`]): a
+//! definition by its qualified name, a type by its structure, a function by what it is built for,
+//! an implementation by what implements which interface, a place by its file and offsets.
+//!
+//! A name is no proof: another program can have another definition under it. That one says the same
+//! is what the function's questions ask (its digest). What must hold here is that a name means one
+//! thing in a program: one that two definitions have means none, and what has no name in bytes
+//! (`None`) is only in functions that are lowered in every build.
+//!
+//! Bytes that are damaged, or name what isn't here, give `None`, never a panic: the store's
+//! checksum finds damage, and this doesn't rely on it.
+
+use rustc_hash::FxHashMap;
+use velt_common::{FileId, Span};
+use velt_sema::hir::{DefId, TyId, TyKind};
+use velt_sema::map_children;
+
+use super::Unsay;
+use crate::lower::record::{self, Said, Say};
+use crate::lower::{Cx, FuncId, LkMode, Work};
+
+/// A name longer than this is none: a type's parts are written each time they come, so a type of
+/// types can be far longer than it is large.
+const MOST: usize = 16 << 10;
+/// What is in one another deeper than this has no name.
+const DEEPEST: u32 = 64;
+
+const NUM: u8 = 0;
+const TEXT: u8 = 1;
+const DEF: u8 = 2;
+const TYPE: u8 = 3;
+const LIST: u8 = 4;
+const LAYOUT: u8 = 5;
+const CONTENT: u8 = 6;
+const FUNC: u8 = 7;
+const IMP: u8 = 8;
+const AT: u8 = 9;
+
+/// The names of a program.
+#[derive(Default)]
+pub(in crate::lower) struct Names {
+    /// `None`: several definitions have it.
+    defs: FxHashMap<String, Option<DefId>>,
+    files: FxHashMap<String, FileId>,
+    /// By what [`Names::write`] writes of one, made when the first is read.
+    imps: Option<FxHashMap<Vec<u8>, Option<u32>>>,
+    /// What each function is built for, as far as `works_known` functions go.
+    works: FxHashMap<FuncId, Work>,
+}
+
+impl Names {
+    pub(in crate::lower) fn of(cx: &Cx) -> Names {
+        let mut names = Names::default();
+        let defs = record::table(|all| cx.hir.all_defs(all).len());
+        for d in (0..defs as u32).map(DefId) {
+            let name = cx.spelled_def(d);
+            (names.defs.entry(name))
+                .and_modify(|known| *known = None)
+                .or_insert(Some(d));
+        }
+        let files = cx.locs.iter().flat_map(|m| &m.files).enumerate();
+        for (i, file) in files {
+            names.files.insert(file.clone(), FileId(i as u32));
+        }
+        names
+    }
+
+    /// Know what the functions of the pass are built for: before the first function is written.
+    pub(in crate::lower) fn know_functions(&mut self, cx: &Cx) {
+        self.works = (cx.work_map.iter()).map(|(w, f)| (*f, w.clone())).collect();
+    }
+
+    /// Append `said` by name; `None`: it has none, and `out` is of no use.
+    pub(in crate::lower) fn write(&self, cx: &Cx, said: &Said, out: &mut Vec<u8>) -> Option<()> {
+        self.write_in(cx, said, out, 0)
+    }
+
+    fn write_in(&self, cx: &Cx, said: &Said, out: &mut Vec<u8>, depth: u32) -> Option<()> {
+        if depth > DEEPEST || out.len() > MOST {
+            return None;
+        }
+        match said {
+            Said::Num(n) => {
+                out.push(NUM);
+                put_num(*n, out);
+            }
+            Said::Text(t) => {
+                out.push(TEXT);
+                put_bytes(t.as_bytes(), out);
+            }
+            Said::Def(d) => {
+                out.push(DEF);
+                self.write_def(cx, *d, out)?;
+            }
+            Said::Ty(t) => {
+                out.push(TYPE);
+                self.write_type(cx, *t, out, depth)?;
+            }
+            Said::List(l) => {
+                out.push(LIST);
+                put_num(l.len() as u64, out);
+                for s in l {
+                    self.write_in(cx, s, out, depth + 1)?;
+                }
+            }
+            Said::Agg(a) => {
+                out.push(LAYOUT);
+                put_bytes(cx.agg_text(*a).as_bytes(), out);
+            }
+            Said::Content(d) => {
+                out.push(CONTENT);
+                out.extend_from_slice(&cx.digest(*d)?.to_le_bytes());
+            }
+            Said::Func(f) => {
+                out.push(FUNC);
+                self.write_in(cx, &self.works.get(f)?.say(), out, depth + 1)?;
+            }
+            Said::Imp(i) => {
+                out.push(IMP);
+                self.write_imp(cx, *i, out, depth)?;
+            }
+            Said::At(s) => {
+                out.push(AT);
+                let file = cx.locs.as_ref()?.files.get(s.file.0 as usize)?;
+                // One file of the name, or it would be read as another.
+                if self.files.get(file) != Some(&s.file) {
+                    return None;
+                }
+                put_bytes(file.as_bytes(), out);
+                put_num(s.lo.into(), out);
+                put_num(s.hi.into(), out);
+            }
+            Said::Unsaid => return None,
+        }
+        Some(())
+    }
+
+    fn write_def(&self, cx: &Cx, d: DefId, out: &mut Vec<u8>) -> Option<()> {
+        let name = cx.spelled_def(d);
+        if self.defs.get(&name) != Some(&Some(d)) {
+            return None;
+        }
+        put_bytes(name.as_bytes(), out);
+        Some(())
+    }
+
+    fn write_imp(&self, cx: &Cx, i: u32, out: &mut Vec<u8>, depth: u32) -> Option<()> {
+        let imp = cx.hir.imp(i);
+        let of = (imp.iface, imp.iface_args.as_slice(), imp.ty).say();
+        self.write_in(cx, &of, out, depth + 1)
+    }
+
+    /// The kind with its parts numbered from 0, then the definition it names, then the parts.
+    fn write_type(&self, cx: &Cx, t: TyId, out: &mut Vec<u8>, depth: u32) -> Option<()> {
+        if depth > DEEPEST || out.len() > MOST || cx.is_ph(t) {
+            return None;
+        }
+        let kind = cx.raw_kind(t);
+        let def = def_of(kind)?;
+        let mut parts = vec![];
+        let numbered = map_children(kind, &mut |part| {
+            parts.push(part);
+            TyId(parts.len() as u32 - 1)
+        });
+        let bytes = velt_sema::kind_to_bytes(&with_def(numbered, DefId(0)));
+        put_bytes(&bytes, out);
+        if let Some(d) = def {
+            self.write_def(cx, d, out)?;
+        }
+        for part in parts {
+            self.write_type(cx, part, out, depth + 1)?;
+        }
+        Some(())
+    }
+
+    /// What [`Self::write`] wrote, as this program has it: types and functions nobody asked for yet
+    /// are made, as asking for them does. `from` is left after it.
+    pub(in crate::lower) fn read(&mut self, cx: &mut Cx, from: &mut &[u8]) -> Option<Said> {
+        self.read_in(cx, from, 0)
+    }
+
+    fn read_in(&mut self, cx: &mut Cx, from: &mut &[u8], depth: u32) -> Option<Said> {
+        if depth > DEEPEST {
+            return None;
+        }
+        let (&tag, rest) = from.split_first()?;
+        *from = rest;
+        Some(match tag {
+            NUM => Said::Num(get_num(from)?),
+            TEXT => Said::Text(get_text(from)?.into()),
+            DEF => Said::Def(self.read_def(from)?),
+            TYPE => Said::Ty(self.read_type(cx, from, depth)?),
+            LIST => {
+                let n = usize::try_from(get_num(from)?).ok()?;
+                let mut list = Vec::with_capacity(n.min(from.len()));
+                for _ in 0..n {
+                    list.push(self.read_in(cx, from, depth + 1)?);
+                }
+                Said::List(list)
+            }
+            FUNC => {
+                let work = Work::unsay(&self.read_in(cx, from, depth + 1)?)?;
+                Said::Func(cx.func_in_mode(work, LkMode::Plain))
+            }
+            IMP => {
+                let start = *from;
+                self.read_in(cx, from, depth + 1)?;
+                let of = &start[..start.len() - from.len()];
+                Said::Imp((*self.implementations(cx).get(of)?)?)
+            }
+            AT => {
+                let file = *self.files.get(get_text(from)?)?;
+                let lo = get_num(from)?.try_into().ok()?;
+                let hi = get_num(from)?.try_into().ok()?;
+                Said::At(Span::new(file, lo, hi))
+            }
+            // An answer is compared as it is written: nothing asks about these.
+            LAYOUT | CONTENT => return None,
+            _ => return None,
+        })
+    }
+
+    fn read_def(&self, from: &mut &[u8]) -> Option<DefId> {
+        *self.defs.get(get_text(from)?)?
+    }
+
+    fn read_type(&mut self, cx: &mut Cx, from: &mut &[u8], depth: u32) -> Option<TyId> {
+        if depth > DEEPEST {
+            return None;
+        }
+        let kind = velt_sema::kind_from_bytes(get_bytes(from)?)?;
+        let def = match def_of(&kind)? {
+            Some(_) => self.read_def(from)?,
+            None => DefId(0),
+        };
+        let mut n = 0;
+        map_children(&kind, &mut |part| {
+            n += 1;
+            part
+        });
+        let mut parts = Vec::new();
+        for _ in 0..n {
+            parts.push(self.read_type(cx, from, depth + 1)?);
+        }
+        let mut at = 0;
+        let kind = map_children(&kind, &mut |_| {
+            at += 1;
+            parts[at - 1]
+        });
+        Some(cx.types.intern(with_def(kind, def)))
+    }
+
+    fn implementations(&mut self, cx: &Cx) -> &FxHashMap<Vec<u8>, Option<u32>> {
+        if self.imps.is_none() {
+            let mut imps = FxHashMap::default();
+            let all = record::table(|all| cx.hir.all_impls(all).len());
+            for i in 0..all as u32 {
+                let mut name = vec![];
+                if self.write_imp(cx, i, &mut name, 0).is_some() {
+                    (imps.entry(name))
+                        .and_modify(|known| *known = None)
+                        .or_insert(Some(i));
+                }
+            }
+            self.imps = Some(imps);
+        }
+        self.imps.get_or_insert_default()
+    }
+}
+
+/// The definition `kind` names, if it names one; `None` for a kind without a name in another
+/// program: what sema puts off (`TyOp` holds numbers of its own), an error.
+fn def_of(kind: &TyKind) -> Option<Option<DefId>> {
+    // Each kind by name: a new one is decided on here.
+    match kind {
+        TyKind::Adt(d, _) | TyKind::Dyn(d, _) | TyKind::Closure(d) => Some(Some(*d)),
+        TyKind::Op(..) | TyKind::Error => None,
+        TyKind::Int(_)
+        | TyKind::Float(_)
+        | TyKind::Bool
+        | TyKind::Str
+        | TyKind::Unit
+        | TyKind::Never
+        | TyKind::Array(_)
+        | TyKind::Map(..)
+        | TyKind::Tuple(_)
+        | TyKind::Option(..)
+        | TyKind::Result(..)
+        | TyKind::Promise(..)
+        | TyKind::Shared(_)
+        | TyKind::FnPtr { .. }
+        | TyKind::Param(_)
+        | TyKind::Literal(_)
+        | TyKind::Symbol
+        | TyKind::Ptr(_)
+        | TyKind::Simd(_) => Some(None),
+    }
+}
+
+/// `kind`, naming `def` where it names one.
+fn with_def(kind: TyKind, def: DefId) -> TyKind {
+    match kind {
+        TyKind::Adt(_, args) => TyKind::Adt(def, args),
+        TyKind::Dyn(_, args) => TyKind::Dyn(def, args),
+        TyKind::Closure(_) => TyKind::Closure(def),
+        kind => kind,
+    }
+}
+
+fn put_num(mut n: u64, out: &mut Vec<u8>) {
+    while n >= 0x80 {
+        out.push(n as u8 | 0x80);
+        n >>= 7;
+    }
+    out.push(n as u8);
+}
+
+fn get_num(from: &mut &[u8]) -> Option<u64> {
+    let mut n = 0u64;
+    for shift in (0..64).step_by(7) {
+        let (&byte, rest) = from.split_first()?;
+        *from = rest;
+        let bits = u64::from(byte & 0x7f);
+        if (bits << shift) >> shift != bits {
+            return None;
+        }
+        n |= bits << shift;
+        if byte < 0x80 {
+            return Some(n);
+        }
+    }
+    None
+}
+
+fn put_bytes(bytes: &[u8], out: &mut Vec<u8>) {
+    put_num(bytes.len() as u64, out);
+    out.extend_from_slice(bytes);
+}
+
+fn get_bytes<'a>(from: &mut &'a [u8]) -> Option<&'a [u8]> {
+    let len = usize::try_from(get_num(from)?).ok()?;
+    let (bytes, rest) = from.split_at_checked(len)?;
+    *from = rest;
+    Some(bytes)
+}
+
+fn get_text<'a>(from: &mut &'a [u8]) -> Option<&'a str> {
+    std::str::from_utf8(get_bytes(from)?).ok()
+}
