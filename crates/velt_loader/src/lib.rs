@@ -59,6 +59,7 @@ mod jsx;
 mod locate;
 mod more;
 mod old_extension;
+mod once;
 mod options;
 mod packages;
 mod paths;
@@ -271,7 +272,9 @@ struct Loader<'a, 'o> {
     conditions: Vec<String>,
     /// std's conditional imports (`std/imports.velt`), read when a std module first imports a
     /// `#name`.
-    std_imports: Option<vpm::imports::ImportMap>,
+    std_imports: Option<std::sync::Arc<vpm::imports::ImportMap>>,
+    /// What std's modules imported so far ([`once`]).
+    std_imports_done: once::StdImports,
     /// The `#name` imports resolved, once each, whose variants [`variants`] compares.
     variant_checks: Vec<conditional::Resolved>,
     /// Each file's exports as written, for [`variants`], by [`file_key`].
@@ -593,7 +596,7 @@ impl Loader<'_, '_> {
 
     /// Locate (and load if new) the module `spec` imported by module `index`; `written`: the
     /// import is the source's, so std's visibility rule applies ([`visibility`]).
-    fn import(
+    fn import_anew(
         &mut self,
         index: usize,
         spec: &str,
