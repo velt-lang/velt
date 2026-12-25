@@ -8,9 +8,10 @@
 // program's, copied and sorted once before the first collection (cycles.velt `cycleTableSet`: lowering emits
 // it as read-only data in no order of addresses), and read with no lock.
 //
-// A descriptor is five words: the trace glue, the dispose glue (0: no `[Symbol.dispose]()`), the
-// glue that drops the object's fields, and the glue that frees its block. Each takes the object
-// (its value address) as one 64-bit word.
+// A descriptor is six words: the trace glue, the dispose glue (0: no `[Symbol.dispose]()`), the
+// glue that drops the object's fields, the glue that frees its block, a flag (`D_HIDES`), and the
+// glue that clears the weak references to the object (0: none refer to objects of the class). Each
+// takes the object (its value address) as one 64-bit word.
 
 import { W, alloc, copy, free, ld, st } from "./weak_mem";
 
@@ -21,6 +22,7 @@ export const D_DROP: usize = 16;
 export const D_FREE: usize = 24;
 /** Not 0: an object may hold references its trace glue does not report (a function's captures). */
 export const D_HIDES: usize = 32;
+export const D_GONE: usize = 40;
 
 /** The table's address, and its entries (pairs of words: trace glue, descriptor). */
 const TABLE = new Atomic<u64>(0);

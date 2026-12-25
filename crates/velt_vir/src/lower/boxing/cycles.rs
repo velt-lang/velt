@@ -115,16 +115,16 @@ impl Cx<'_> {
     }
 
     /// Is `ty` a cycle-capable class the collector tracks from its allocation (std's cycles.velt):
-    /// not yet one that is also weakly held, lock-set or freezable (their count words carry
-    /// other marks), nor one the trace glue cannot walk, nor a generator object, whose block holds
-    /// its function's state and has no slot word (async_fn/gen_object.rs).
+    /// not yet one that a weak map's key or value may be or lead to, a lock-set or a freezable one
+    /// (their count words carry other marks), nor one the trace glue cannot walk, nor a generator
+    /// object, whose block holds its function's state and has no slot word (async_fn/gen_object.rs).
     pub(in crate::lower) fn tracked_class(&mut self, ty: TyId) -> bool {
         self.cycle_class(ty)
             && !self.is_generator_obj(ty)
             && self.traceable(ty)
             && !self.lock_counted(ty)
             && !self.freezable(ty)
-            && !self.weak_capable(ty)
+            && (!self.weak_capable(ty) || self.weak_ref_only(ty))
     }
 
     /// May a `new` of `ty` run code of the program before its constructor: a collection that is
@@ -170,14 +170,16 @@ impl Cx<'_> {
             return false;
         }
         match self.kind(ty) {
-            TyKind::Adt(d, _) if self.is_class(ty) => {
-                let root = self.class_root(d);
-                crate::lower::record::answer("cycle_class", root, || {
-                    (self.boxing.cycles.0.as_ref()).is_some_and(|c| c.walked.contains(&root))
-                })
-            }
+            TyKind::Adt(d, _) if self.is_class(ty) => self.cycle_root(self.class_root(d)),
             _ => false,
         }
+    }
+
+    /// [`Self::cycle_class`] of the hierarchy whose root is `root`.
+    pub(in crate::lower) fn cycle_root(&self, root: DefId) -> bool {
+        crate::lower::record::answer("cycle_class", root, || {
+            (self.boxing.cycles.0.as_ref()).is_some_and(|c| c.walked.contains(&root))
+        })
     }
 }
 
