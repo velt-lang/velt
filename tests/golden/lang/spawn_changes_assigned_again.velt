@@ -1,0 +1,54 @@
+// A variable given another object after it was passed to a spawned call, also among the call's own
+// arguments, no longer names what the task changes: using it is no error. Node prints the same.
+class Inner {
+  k = 0;
+}
+
+class C {
+  n = 0;
+  inner = new Inner();
+  add(): C {
+    this.n += 1;
+    return this;
+  }
+}
+
+async function both(a: C, b: C): Promise<string> {
+  a.n += 1;
+  await sleep(1);
+  return `${a.n} ${b.n}`;
+}
+
+async function parts(a: Inner, b: Inner): Promise<string> {
+  a.k += 1;
+  await sleep(1);
+  return `${a.k} ${b.k}`;
+}
+
+async function read(a: C, k: number): Promise<number> {
+  await sleep(1);
+  return a.n + k;
+}
+
+async function main(): Promise<void> {
+  let v = new C();
+  console.log("argument", await spawn(both(v, (v = new C()))), v.n);
+  for (let i = 0; i < 2; i++) {
+    console.log("in a loop", await spawn(both(v, (v = new C()))), v.n);
+  }
+  const fresh = (): C => new C();
+  console.log("inside one", await spawn(both(v, (v = fresh()).add())), v.n);
+  const c = new C();
+  console.log("a part", await spawn(parts(c.inner, (c.inner = new Inner()))), c.inner.k);
+  let w = new C();
+  const t = spawn(both(w, new C()));
+  w = new C();
+  console.log("later", await t, w.n);
+  // Changed by the program once it names another object.
+  let x = new C();
+  const u = spawn(read(x, (x = new C()).n));
+  x.n = 5;
+  console.log("changed", await u, x.n);
+}
+
+main();

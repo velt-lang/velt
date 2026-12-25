@@ -8,8 +8,11 @@ export function bitAt(bits: u64[], e: usize): bool {
   return ((bits[e >> 6] >> ((e & 63) as u64)) & 1) != 0;
 }
 
-/** Inserts slot word `w` into `slots` (home `w >> shift`) at its Robin Hood position. */
-export function place(slots: u64[], shift: u64, w: u64) {
+/**
+ * The slot of `slots` where the entry with the scrambled hash (or slot word) `w`, whose key none
+ * of them holds, goes in Robin Hood order.
+ */
+export function freeSlot(slots: u64[], shift: u64, w: u64): usize {
   const mask = slots.length - 1;
   let s = (w >> shift) as usize;
   let dist: usize = 0;
@@ -17,7 +20,12 @@ export function place(slots: u64[], shift: u64, w: u64) {
     s = (s + 1) & mask;
     dist++;
   }
-  shiftIn(slots, s, w);
+  return s;
+}
+
+/** Inserts slot word `w` into `slots` (home `w >> shift`) at its Robin Hood position. */
+export function place(slots: u64[], shift: u64, w: u64) {
+  shiftIn(slots, freeSlot(slots, shift, w), w);
 }
 
 /**

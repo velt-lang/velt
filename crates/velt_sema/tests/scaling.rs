@@ -12,6 +12,8 @@
 mod accessor_chains;
 #[path = "scaling/alias_mentions.rs"]
 mod alias_mentions;
+#[path = "scaling/alike_types.rs"]
+mod alike_types;
 #[path = "scaling/asked_guards.rs"]
 mod asked_guards;
 #[path = "scaling/catch_missed.rs"]

@@ -182,6 +182,11 @@ impl FnCx<'_, '_> {
                     let x = self.json_value_as_any(x);
                     return self.scrut(x, ScrutKind::TypeOf, None, what, pre);
                 }
+                // A group of a match, or an `s[i]`, that may be missing.
+                if self.maybe_missing(&x) {
+                    let x = self.missing_option(x);
+                    return self.scrut(x, ScrutKind::TypeOf, None, what, pre);
+                }
                 let local = self.switched(expr);
                 let s = self.scrut(x, ScrutKind::TypeOf, local, what, pre);
                 match null {

@@ -142,9 +142,10 @@ fn on_cycle(cx: &Ctx, held_by: &Implementers, done: &mut FxHashSet<DefId>, d: De
 /// The classes whose objects an object of exactly the class `d` may hold by a reference that a
 /// collection follows: those the types of its fields and of its base classes' name
 /// ([`classes_in`]), but for a `weak` field's, and whether one may hold a dynamic value. None for a
-/// class std marks `@acyclic()`.
+/// class std marks `@acyclic()`, nor for what holds an error's `cause` in a program that gives none:
+/// every error class has that field, and its `unknown` may hold any object.
 fn held_classes(cx: &Ctx, held_by: &Implementers, d: DefId) -> (Vec<DefId>, bool) {
-    if crate::decorators::acyclic::marked(cx, d) {
+    if crate::decorators::acyclic::marked(cx, d) || crate::names_cause::holds_no_cause(cx, d) {
         return (vec![], false);
     }
     let mut tys: Vec<TyId> = vec![];

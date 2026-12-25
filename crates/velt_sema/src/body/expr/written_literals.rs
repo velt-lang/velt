@@ -73,7 +73,7 @@ impl FnCx<'_, '_> {
     fn written_in_module(&mut self) -> &Written {
         let m = self.module;
         if !self.cx.written_literals.contains_key(&m) {
-            let written = of_module(&self.cx.modules[m].ast);
+            let written = Written::of(&self.cx.modules[m].ast);
             self.cx.written_literals.insert(m, written);
         }
         &self.cx.written_literals[&m]
@@ -95,30 +95,32 @@ pub(crate) struct Written {
     indexes: FxHashSet<Span>,
 }
 
-fn of_module(ast: &ast::Module) -> Written {
-    let mut found = Found::default();
-    visit::walk_module(ast, &mut found);
-    Written {
-        indexes: found.array_indexes(),
-        literals: found.literals(),
+impl Written {
+    fn of(module: &ast::Module) -> Written {
+        let mut found = Found::default();
+        visit::walk_module(module, &mut found);
+        Written {
+            indexes: found.array_indexes(),
+            literals: found.literals(),
+        }
     }
 }
 
-/// The bodies at `edited` of module `m` changed (a kept check's reload, `crate::kept`): the
-/// literals and indexes are found again. Whether those of the module's other code are the same,
-/// whose checks read them.
-pub(crate) fn edited(cx: &mut Ctx, m: usize, edited: &[Span]) -> bool {
-    let Some(before) = cx.written_literals.get(&m) else {
+/// Finds what the names of module `m` say again, where a reload put an edited module in its
+/// place: bodies that were at `old` are at `new` now. False when that is another thing of a
+/// literal or an index elsewhere: the body that has it, which the edit left alone, was checked as
+/// before.
+pub(crate) fn found_again(cx: &mut Ctx, m: usize, old: &[Span], new: &[Span]) -> bool {
+    let Some(before) = cx.written_literals.remove(&m) else {
         return true;
     };
-    let now = of_module(&cx.modules[m].ast);
-    let outside = |s: &&Span| !edited.iter().any(|e| e.lo <= s.lo && s.hi <= e.hi);
-    let outer = |set: &FxHashSet<Span>| set.iter().filter(outside).copied().collect();
-    let others = |w: &Written| Written {
-        literals: outer(&w.literals),
-        indexes: outer(&w.indexes),
+    let now = Written::of(&cx.modules[m].ast);
+    let within = |s: &Span, bodies: &[Span]| bodies.iter().any(|b| b.lo <= s.lo && s.hi <= b.hi);
+    let same = |before: &FxHashSet<Span>, now: &FxHashSet<Span>| {
+        before.iter().all(|s| within(s, old) || now.contains(s))
+            && now.iter().all(|s| within(s, new) || before.contains(s))
     };
-    let same = others(before) == others(&now);
+    let same = same(&before.literals, &now.literals) && same(&before.indexes, &now.indexes);
     cx.written_literals.insert(m, now);
     same
 }

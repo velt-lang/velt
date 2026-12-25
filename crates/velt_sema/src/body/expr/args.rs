@@ -145,7 +145,7 @@ impl FnCx<'_, '_> {
         let flags = (collect, system, ret_core, c_fn);
         let checked = self.args_of_wrapper((c, args.len()), &mut slots, (span, exp), |s, slots| {
             s.beside_f32s(&receiver, |s| {
-                s.args_in_rounds(c, slots, &context, args, flags)
+                s.args_in_rounds((c, span), slots, &context, args, flags)
             })
         });
         self.null_ok.truncate(nulls);
@@ -186,7 +186,7 @@ impl FnCx<'_, '_> {
         self.note_open_fns(c, &checked);
         let type_args = self.solve_slots(c, &slots, quiet, span, &sites);
         let mut wrapped: Vec<Option<TyId>> = type_args.into_iter().map(Some).collect();
-        self.wrapper_errors(c, &mut wrapped);
+        self.wrapper_errors(c, &mut wrapped, span);
         let type_args: Vec<TyId> = wrapped.into_iter().flatten().collect();
         self.join_args(c, &type_args, &checked, &receiver);
         let before = self.cx.diags.len();

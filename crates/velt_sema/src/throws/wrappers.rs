@@ -20,12 +20,16 @@
 //! A function may give back a wrapper if it casts a value to `T`, returns a value held as `any`, or
 //! names a function that may ([`Wrapped::of`]: `outer(f) { return limited(f); }`). What a call
 //! reaches through a value or an interface of the program isn't known: there any of its functions
-//! may be it. One of std (`new Set()`) gives back none. All this is told by the source alone, before any body is checked, so a call's type doesn't
-//! depend on which body was checked first. Too many only widens what a `catch` takes.
+//! may be it. One of std (`new Set()`) gives back none. All this is told by the source alone, before
+//! any body is checked, so a call's type doesn't depend on which body was checked first. Too many
+//! only widens what a `catch` takes. What the source doesn't show, the check of the bodies finds by
+//! the types ([`found`]).
+
+mod found;
 
 use std::rc::Rc;
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::{FileId, Span};
 use velt_syntax::ast::{self, ExprKind as E, TypeExprKind as K};
 use velt_syntax::visit::{self, Visit};
@@ -35,6 +39,8 @@ use crate::body::FnCx;
 use crate::ctx::Ctx;
 use crate::hir::{TyId, TyKind};
 use crate::types;
+
+pub(crate) use found::Wraps;
 
 /// The parameters (by name's span) whose type names a type parameter that their function may give
 /// a wrapper back as, and those of every other function of the program.
@@ -67,9 +73,11 @@ struct Found<'a> {
 struct Body<'a> {
     param: &'a str,
     casts: bool,
-    /// The locals declared `any`, and what is returned by name.
+    /// The locals that are `any`, and what is returned by name.
     anys: FxHashSet<&'a str>,
     returned: FxHashSet<&'a str>,
+    /// The functions inside it, whose `return`s and locals are their own.
+    inner: Vec<Span>,
     /// Every name in it, called or not.
     names: FxHashSet<&'a str>,
 }
@@ -104,8 +112,44 @@ fn read_name(e: &ast::Expr) -> Option<&str> {
     }
 }
 
+/// The expressions one of which `e` is the value of: `r` and `f` of `(on ? r! : f)`.
+fn given(e: &ast::Expr) -> Vec<&ast::Expr> {
+    let (mut left, mut found) = (vec![e], vec![]);
+    while let Some(e) = left.pop() {
+        match &e.kind {
+            E::Paren(e) | E::NonNull(e) => left.push(e),
+            E::Cond { then, els, .. } => left.extend([&**then, &**els]),
+            E::Binary {
+                op: ast::BinaryOp::And | ast::BinaryOp::Or | ast::BinaryOp::Nullish,
+                lhs,
+                rhs,
+            } => left.extend([&**lhs, &**rhs]),
+            _ => found.push(e),
+        }
+    }
+    found
+}
+
+/// Is `e` written `… as any`?
+fn as_any(e: &ast::Expr) -> bool {
+    matches!(&e.kind, E::Cast { ty, .. } if plain_name(ty) == Some("any"))
+}
+
+impl Body<'_> {
+    fn own(&self, at: Span) -> bool {
+        !(self.inner.iter()).any(|f| f.lo <= at.lo && at.hi <= f.hi)
+    }
+}
+
 impl<'a> Visit<'a> for Body<'a> {
+    fn function(&mut self, _: &'a ast::FnSig, body: &'a ast::Block) {
+        self.inner.push(body.span);
+    }
+
     fn expr(&mut self, e: &'a ast::Expr) {
+        if matches!(e.kind, E::Arrow { .. }) {
+            self.inner.push(e.span);
+        }
         if let E::Cast { ty, .. } = &e.kind {
             self.casts |= plain_name(ty) == Some(self.param);
         }
@@ -113,17 +157,22 @@ impl<'a> Visit<'a> for Body<'a> {
     }
 
     fn var_decl(&mut self, v: &'a ast::VarDecl) {
-        let any = (v.ty.as_ref()).is_some_and(|t| plain_name(t) == Some("any"));
+        let any = match (&v.ty, &v.init) {
+            (Some(t), _) => plain_name(t) == Some("any"),
+            (None, Some(e)) => given(e).into_iter().any(as_any),
+            _ => false,
+        };
+        let any = any && self.own(v.span);
         if let (true, ast::PatternKind::Ident(i)) = (any, &v.pattern.kind) {
             self.anys.insert(&i.name);
         }
     }
 
     fn stmt(&mut self, s: &'a ast::Stmt) {
-        if let ast::StmtKind::Return(Some(e)) = &s.kind {
-            match &e.kind {
-                E::Cast { ty, .. } => self.casts |= plain_name(ty) == Some("any"),
-                _ => self.returned.extend(read_name(e)),
+        if let (true, ast::StmtKind::Return(Some(e))) = (self.own(s.span), &s.kind) {
+            for e in given(e) {
+                self.casts |= as_any(e);
+                self.returned.extend(read_name(e));
             }
         }
     }
@@ -163,6 +212,7 @@ impl<'a> Written<'a> {
                 casts: false,
                 anys: Default::default(),
                 returned: Default::default(),
+                inner: vec![],
                 names: Default::default(),
             };
             walk(&mut body);
@@ -261,25 +311,36 @@ impl Wrapped {
     /// The functions that may give back a wrapper: those that make one, and those that name one of
     /// these, by any of its names.
     fn of(found: Found, std: FxHashSet<FileId>) -> Self {
+        // What a name being one of a wrapper's makes one: the functions that name it, and its other
+        // names. Each is looked at once, so a chain of functions costs its length.
+        let mut named: FxHashMap<&str, Vec<usize>> = FxHashMap::default();
+        let mut other_names: FxHashMap<&str, Vec<&str>> = FxHashMap::default();
+        let mut left = vec![];
+        for (i, g) in found.generics.iter().enumerate() {
+            for &name in &g.body.names {
+                named.entry(name).or_default().push(i);
+            }
+            if g.wraps {
+                left.push(i);
+            }
+        }
+        for (other, name) in &found.aliases {
+            other_names.entry(name).or_default().push(other);
+        }
         let mut marked = FxHashSet::default();
+        let mut wraps = vec![false; found.generics.len()];
         let mut names: FxHashSet<&str> = FxHashSet::default();
-        let mut left = found.generics;
-        loop {
-            let (now, still): (Vec<_>, Vec<_>) =
-                (left.into_iter()).partition(|g| g.wraps || !names.is_disjoint(&g.body.names));
-            let before = names.len();
-            for g in &now {
-                marked.extend(&g.params);
-                names.insert(g.name);
+        while let Some(i) = left.pop() {
+            if std::mem::replace(&mut wraps[i], true) {
+                continue;
             }
-            for (other, name) in &found.aliases {
-                if names.contains(name) {
-                    names.insert(other);
+            marked.extend(&found.generics[i].params);
+            let mut of = vec![found.generics[i].name];
+            while let Some(name) = of.pop() {
+                if names.insert(name) {
+                    left.extend(named.get(name).into_iter().flatten());
+                    of.extend(other_names.get(name).into_iter().flatten());
                 }
-            }
-            left = still;
-            if now.is_empty() && names.len() == before {
-                break;
             }
         }
         Wrapped {
@@ -291,8 +352,17 @@ impl Wrapped {
 
     /// May the call of a function with the parameter whose name is at `param` give back a wrapper?
     fn may(&self, param: Span) -> bool {
-        let unknown = !self.others.contains(&param) && !self.std.contains(&param.file);
-        self.marked.contains(&param) || !self.marked.is_empty() && unknown
+        self.marked.contains(&param) || !self.marked.is_empty() && !self.knows(param)
+    }
+
+    /// Is `param` a parameter of a function of the program, or of std?
+    fn knows(&self, param: Span) -> bool {
+        self.marked.contains(&param) || self.others.contains(&param) || self.of_std(param)
+    }
+
+    /// Is it one of std, whose functions give back no wrapper of the program's?
+    fn of_std(&self, param: Span) -> bool {
+        self.std.contains(&param.file)
     }
 }
 
@@ -314,13 +384,23 @@ impl Ctx<'_> {
 }
 
 impl FnCx<'_, '_> {
-    /// Gives the type arguments of a call of `c` known so far (`args`) that a wrapper is given back as
-    /// what it may throw (module docs). True when one changed.
-    pub(crate) fn wrapper_errors(&mut self, c: &Callable, args: &mut [Option<TyId>]) -> bool {
+    /// Gives the type arguments of the call of `c` at `call` known so far (`args`) that a wrapper is
+    /// given back as what it may throw (module docs). True when one changed.
+    pub(crate) fn wrapper_errors(
+        &mut self,
+        c: &Callable,
+        args: &mut [Option<TyId>],
+        call: Span,
+    ) -> bool {
         let mut changed = false;
-        if !(args.iter().flatten()).any(|&t| matches!(self.cx.ty.kind(t), TyKind::FnPtr { .. })) {
+        // A body's own type parameter too: it may give back what the call gives back.
+        let of = |t: TyId| {
+            matches!(self.cx.ty.kind(t), TyKind::FnPtr { .. }) || self.cx.has_type_params(t)
+        };
+        if !args.iter().flatten().any(|&t| of(t)) {
             return false;
         }
+        let off = self.cx.fn_sites.seeds.wrappers_off.contains(&call);
         let mut given = vec![];
         types::collect_params(&self.cx.ty, c.ret, &mut given);
         for p in &c.params {
@@ -331,8 +411,14 @@ impl FnCx<'_, '_> {
                 let Some(old) = args.get(k).copied().flatten() else {
                     continue;
                 };
-                if let Some(t) = self.wrapper_type(c, p.span, k, old) {
-                    changed |= t != old;
+                self.note_wrapper_passed(p.span, old);
+                if off {
+                    continue;
+                }
+                let new = self.wrapper_type(c, p.span, k, old);
+                if let Some(t) = new.filter(|t| *t != old) {
+                    self.cx.fn_sites.wraps.widened.push((call, t));
+                    changed = true;
                     args[k] = Some(t);
                 }
             }
@@ -342,8 +428,7 @@ impl FnCx<'_, '_> {
 
     /// May a call of `c` give back a wrapper as the type of an argument (module docs)?
     pub(crate) fn may_wrap(&mut self, c: &Callable) -> bool {
-        let wrapped = self.cx.wrapped_params();
-        c.params.iter().any(|p| wrapped.may(p.span))
+        c.params.iter().any(|p| self.cx.wraps_so_far(p.span))
     }
 
     /// The type `t` of type parameter `k` of `c`, in the type of its parameter whose name is at
@@ -357,14 +442,17 @@ impl FnCx<'_, '_> {
         };
         let bound = c.constraints.get(k).copied().flatten();
         if bound.is_some_and(|b| self.cx.exact_fn_bound(b))
-            || !self.cx.wrapped_params().may(param)
+            || !self.cx.may_wrap(param)
             || !self.cx.any_calls_now()
         {
             return None;
         }
         let throws = self.cx.any_type()?;
-        // The promise of an async wrapper rejects with its errors.
-        let ret = self.open_promise_error(ret);
+        // An async wrapper rejects with what it throws.
+        let ret = match self.cx.rejection_error(ret) {
+            Some(_) => self.cx.with_rejection_error(ret, throws),
+            None => ret,
+        };
         Some(self.cx.ty.intern(TyKind::FnPtr {
             params,
             ret,

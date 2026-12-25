@@ -18,7 +18,7 @@ extend<K, V> Record<K, V> {
    * Empty when the entries are in that order already.
    */
   [RECORD_PERM](): usize[] {
-    if (!this.unordered) {
+    if (!this.unordered || this.entries == null) {
       return [];
     }
     const keys = mapKeys(this.entries);
