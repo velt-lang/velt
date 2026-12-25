@@ -25,6 +25,8 @@ mod concat_operands;
 mod held_stores;
 #[path = "scaling/held_types.rs"]
 mod held_types;
+#[path = "scaling/kept_scans.rs"]
+mod kept_scans;
 #[path = "scaling/keyed_stores.rs"]
 mod keyed_stores;
 #[path = "scaling/left_out_fields.rs"]

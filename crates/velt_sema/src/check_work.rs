@@ -44,6 +44,9 @@ static TYPE_SPELLING: AtomicU64 = AtomicU64::new(0);
 static RELATED: AtomicU64 = AtomicU64::new(0);
 static VIEW_COPY_STEPS: AtomicU64 = AtomicU64::new(0);
 static ALIKE_TYPES: AtomicU64 = AtomicU64::new(0);
+static BODY_SCANS: AtomicU64 = AtomicU64::new(0);
+static FROZEN_PAIRS: AtomicU64 = AtomicU64::new(0);
+static ALIKE_PAIRS: AtomicU64 = AtomicU64::new(0);
 
 /// Adds `n` to `counter`.
 fn add(counter: &AtomicU64, n: u64) {
@@ -58,6 +61,22 @@ fn add_shared(counter: &AtomicU64, n: u64) {
 /// Adds `n` types looked at to find the object types that are one once lowered (`extra_keys`).
 pub(crate) fn add_alike_types(n: u64) {
     add(&ALIKE_TYPES, n);
+}
+
+/// A body was read for the conversions and instantiations it holds (`any_iface_sites::scan`).
+pub(crate) fn add_body_scan() {
+    add(&BODY_SCANS, 1);
+}
+
+/// A freezable type was compared with an object type (`freezable::with_related`).
+pub(crate) fn add_frozen_pair() {
+    add(&FROZEN_PAIRS, 1);
+}
+
+/// Two types were compared for a difference beside what the functions in them throw
+/// (`object_copies::alike`), parts of larger ones included.
+pub(crate) fn add_alike_pair() {
+    add(&ALIKE_PAIRS, 1);
 }
 
 /// Adds `n` types looked at by a type search.
@@ -269,6 +288,13 @@ pub struct CheckWork {
     /// Types compared to find the copies a view sees (`object_copies::view_spreads`).
     pub view_copy_steps: u64,
     pub alike_types: u64,
+    /// Bodies read for the conversions and instantiations they hold (`any_iface_sites`).
+    pub body_scans: u64,
+    /// Freezable types compared with the object types of the program (`freezable`).
+    pub frozen_pairs: u64,
+    /// Types, and parts of them, compared beside what the functions in them throw
+    /// (`object_copies::alike`).
+    pub alike_pairs: u64,
 }
 
 /// See [`CheckWork`].
@@ -300,6 +326,9 @@ pub fn check_work() -> CheckWork {
         type_spelling: TYPE_SPELLING.load(Ordering::Relaxed),
         view_copy_steps: VIEW_COPY_STEPS.load(Ordering::Relaxed),
         alike_types: ALIKE_TYPES.load(Ordering::Relaxed),
+        body_scans: BODY_SCANS.load(Ordering::Relaxed),
+        frozen_pairs: FROZEN_PAIRS.load(Ordering::Relaxed),
+        alike_pairs: ALIKE_PAIRS.load(Ordering::Relaxed),
     }
 }
 
