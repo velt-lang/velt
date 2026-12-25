@@ -9,6 +9,7 @@ use crate::ctx::Ctx;
 use crate::hir::TyId;
 
 pub(super) fn report_write(cx: &mut Ctx, c: &Copy, w: &Write) {
+    cx.object_copies.left_out.note_refused(c);
     let (from, to) = (cx.display(c.from), cx.display(c.to));
     let (field, label) = if w.name.is_empty() {
         (
@@ -67,6 +68,7 @@ pub(super) fn report_seen(
     how: Seen,
     in_keys: &[String],
 ) {
+    cx.object_copies.left_out.note_refused(c);
     let (from, to) = (cx.display(c.from), cx.display(c.to));
     let (what, why) = look_words(cx, t, how, in_keys);
     let d = Diagnostic::error(
