@@ -142,9 +142,7 @@ fn a_build_starts_from_stds_unit_where_the_program_has_async_code_and_only_there
     // A check takes it where the program has much of std: not for its `async` code alone.
     let check = ["check", "main.velt"];
     assert!(!loads(&check, None));
-    let server = "import { createServer } from \"velt/net/http\";\n\
-                  const s = createServer((q, r) => r.end(\"hi\"));\ns.close();\n";
-    std::fs::write(&main, server).unwrap();
+    std::fs::write(&main, "console.log(typeof fetch);\n").unwrap();
     assert!(loads(&check, None));
     assert!(!loads(&check, Some("off")));
     std::fs::write(&main, TASKS[0].0).unwrap();
@@ -257,8 +255,9 @@ fn a_unit_made_with_another_std_compiler_or_target_is_not_read() {
         cmd.env("VELT_STD", &std)
             .env("VELT_UNITS_DISK", &disk)
             .env("VELT_BUILD_CACHE", "off")
+            // The program is too small for a check to take the unit by itself.
+            .env("VELT_UNITS", "always")
             .env("VELT_UNITS_SAY", "1")
-            .env_remove("VELT_UNITS")
             .env_remove("VELT_UNITS_MAKE");
         let out = cmd.output().unwrap();
         let said = String::from_utf8_lossy(&out.stderr).into_owned();
@@ -401,12 +400,14 @@ fn a_program_with_a_message_getter_of_an_error_does_not_read_the_unit() {
         assert!(!said.contains(LOADED) && said.contains(why), "{said}");
     }
 
-    let plain = format!("class E extends Error {{\n  code: number = 1;\n}}\n{throws}");
+    let plain = format!(
+        "class E extends Error {{\n  code: number = 1;\n}}\n{throws}console.log(\"a-b\".replace(/b/g, \"c\"));\n"
+    );
     let message = format!(
         "class Base {{}}\nclass Chat extends Base {{\n{getter}}}\n\
          await sleep(1);\nconsole.log(new Chat().message, \"a-b\".replace(/b/g, \"c\"));\n"
     );
-    for (main, prints) in [(plain, " Error\n"), (message, "got a-c\n")] {
+    for (main, prints) in [(plain, " Error\na-c\n"), (message, "got a-c\n")] {
         std::fs::write(dir.join("main.velt"), &main).unwrap();
         let (out, said) = run("run", &say);
         assert_eq!(out, prints, "{main}");
