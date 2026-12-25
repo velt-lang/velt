@@ -310,6 +310,12 @@ function main() {{
   const o = {{ w: 1 }};
   const q = new Q();
   (q as unknown as {{ t?: number }}).t = 1;
+  // Shared: counted in every version.
+  const p2 = p;
+  const i2 = i;
+  const o2 = o;
+  const bump = () => {{ p2.v += 1; i2.v += 1; o2.w += 1; }};
+  bump();
   {write}
   console.log(p.v, i.v, o.w, q.v);
 }}
@@ -325,7 +331,7 @@ function main() {{
             "{name}: {why:?}"
         );
         assert!(change(&after, &plain).is_some(), "{name}: the other way");
-        assert_eq!(change(&after, &after.replace("p.v, ", "")), None);
+        assert_eq!(change(&after, &after.replace("bump();", "")), None);
     }
 }
 
