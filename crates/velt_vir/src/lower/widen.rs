@@ -13,6 +13,8 @@ use crate::vir::{self, BinOp, BlockId, Const, Operand, Place, Proj, Rvalue, Ty};
 
 /// The fewest members of a union whose tags are changed by a table (`FnLower::new_tags`).
 const MIN_TABLE: u32 = 4;
+/// The most types an `any` error is tested for in place (`FnLower::any_error_into`).
+const MAX_TESTS: usize = 3;
 
 impl FnLower<'_, '_> {
     /// Convert the owned error value `v` of concrete type `from` into type `to`; the result is
@@ -358,6 +360,18 @@ impl FnLower<'_, '_> {
             let dt = self.cx.ty(to);
             self.temp(dt)
         };
+        // Many tests are a function of their own, which every place such an error leaves calls: a
+        // function that calls through `any` often throws most classes of its program.
+        if !self.in_any_error_glue
+            && !self.awaited_error
+            && classes.len() + values.len() > MAX_TESTS
+        {
+            let args = vec![self.addr(Place::local(src)), self.addr(Place::local(dst))];
+            let work = super::Work::Glue(super::glue::Glue::AnyErrorInto, to);
+            let f = self.cx.func_direct(work, self.mode);
+            self.call(vir::Callee::Func(f), args, None, false);
+            return Operand::Copy(Place::local(dst));
+        }
         let join = self.new_block();
         for c in classes {
             let TyKind::Adt(d, _) = self.cx.kind(c) else {
@@ -392,6 +406,19 @@ impl FnLower<'_, '_> {
         }
         self.switch_to(join);
         Operand::Copy(Place::local(dst))
+    }
+
+    /// The body of `Glue::AnyErrorInto` for error type `to`.
+    pub(super) fn any_error_into_body(&mut self, src: vir::Local, out: vir::Local, to: TyId) {
+        let any = self.cx.any_ty();
+        let (at, dst) = (self.cx.ty(any), self.cx.ty(to));
+        self.in_any_error_glue = true;
+        let v = Operand::Copy(proj(&Place::local(src), Proj::Deref(at)));
+        let w = self.any_error_into(v, to);
+        if !self.dead() {
+            self.assign(proj(&Place::local(out), Proj::Deref(dst)), Rvalue::Use(w));
+            self.terminate(vir::Terminator::Return(unit()));
+        }
     }
 
     /// Goes on where the `any` at `p` (of type `any`) holds a `t` as it is ([`error_values`]'s

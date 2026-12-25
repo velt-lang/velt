@@ -563,6 +563,8 @@ struct FnLower<'c, 'h> {
     /// The error routed is what an awaited promise rejected with (any_promise_cast.rs
     /// `mistyped_reason`).
     awaited_error: bool,
+    /// The function is `Glue::AnyErrorInto`, whose tests are its code (widen.rs).
+    in_any_error_glue: bool,
     /// The return values of this synchronous function left unstarted (async_fn/lazy_return.rs).
     lazy_returns: Vec<*const hir::Expr>,
     /// The next call through `any` lowered is awaited at once, and, in its slot, whether the call

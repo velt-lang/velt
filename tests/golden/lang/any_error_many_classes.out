@@ -1,0 +1,12 @@
+400
+A1 1 a1
+true false false b
+C3 3 a3
+false true true d
+E5 1,2 e
+424
+A1 11 a11
+true false false b12
+false true true d14
+E5 1,2 e15
+400; A1 1 a1; true false false b; C3 3 a3; false true true d; E5 1,2 e; E5 1,2 e15
