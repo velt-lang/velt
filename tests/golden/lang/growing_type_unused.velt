@@ -1,0 +1,12 @@
+// A type that would grow without end is no error where nothing uses it.
+class Node<X> {
+  v: X | null = null;
+  next: Node<{ x: X }> | null = null;
+}
+
+interface List<X> {
+  v: X;
+  next: List<X | { k: X }> | null;
+}
+
+console.log("not used");

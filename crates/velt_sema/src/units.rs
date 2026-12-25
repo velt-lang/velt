@@ -288,6 +288,11 @@ pub(crate) fn check_definitions(cx: &mut Ctx) {
             return;
         }
         crate::body::check_added(cx, from);
+        // Before std's glue is looked for, a walk over what the program reaches.
+        crate::expansive_types::check_early(cx);
+        if cx.objects.endless {
+            return;
+        }
         glue::check(cx, from.defs);
         crate::body::finish_bodies(cx, from.defs);
     });
