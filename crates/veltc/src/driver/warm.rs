@@ -92,7 +92,7 @@ fn warm_inner(
         }
         let t = Instant::now();
         match reparsed(sess, opts, kept, cold_files, &edited, sema_opts) {
-            Fast::Checked(checked, edited_files) => {
+            Fast::Checked(checked, edited_files, edited) => {
                 sess.record("sema (warm)", t);
                 return lower_warm(sess, opts, *checked, (edited_files, edited));
             }
