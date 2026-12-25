@@ -329,10 +329,7 @@ pub(crate) fn check(cx: &mut Ctx) {
             .map(|w| (w.ty, w.name.clone(), w.dynamic || w.view))
             .collect();
         cx.note_looked(&seen);
-        // `Write::view`: of a record, in `record_writes` as well.
-        let through_any =
-            (writes.iter()).any(|w| w.dynamic && !w.view && !std.contains(&w.span.file));
-        cx.note_written_records(&record_writes, through_any);
+        cx.note_written_records(&record_writes, &writes);
         cx.note_uncopied();
         if !cx.object_impls.views.elements.is_empty()
             || !crate::element_flow::rows_targets(cx).is_empty()

@@ -28,6 +28,7 @@ use crate::hir::{
     Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, LocalId, Stmt, StmtKind as S, TyId, TyKind,
 };
 use crate::object_copies::holders::Holders;
+use crate::object_copies::Write;
 use crate::view_refusal::Fit;
 use crate::visit_ref::{self as visit, Visit};
 
@@ -57,7 +58,7 @@ struct Casts<'a, 'm> {
     globals: FxHashMap<DefId, Cast>,
     /// The variable each captured one of a closure is, in the function that makes the closure.
     captured: FxHashMap<(DefId, LocalId), (DefId, LocalId)>,
-    writes: Vec<Write>,
+    writes: Vec<FieldWrite>,
     calls: Vec<RecordCall>,
     loops: Vec<(DefId, Span)>,
     /// What the variables that hold records are given where they are declared.
@@ -99,7 +100,7 @@ struct Casts<'a, 'm> {
 
 /// A write to a field of what a cast gave, or (`below`: that field's type) of what a field of it
 /// holds.
-struct Write {
+struct FieldWrite {
     to: Holder,
     below: Option<TyId>,
     at: Span,
@@ -364,7 +365,7 @@ impl Visit for Casts<'_, '_> {
                     let t = self.cx.ty.opt_payload(base.ty).unwrap_or(base.ty);
                     self.wrote.insert(t);
                     let at = place.span;
-                    let write = |(to, below)| Write { to, below, at };
+                    let write = |(to, below)| FieldWrite { to, below, at };
                     self.writes.extend(self.part_of(base).map(write));
                 }
             }
@@ -408,11 +409,16 @@ impl Ctx<'_> {
 
     /// Notes those of `Views::records` as looked at (`Views::looked`) that a copy of the record may
     /// differ from: the program may write to the record after it cast it, itself or through `any`.
-    pub(crate) fn note_written_records(&mut self, record_writes: &[(TyId, Span)], dynamic: bool) {
+    pub(crate) fn note_written_records(&mut self, record_writes: &[(TyId, Span)], all: &[Write]) {
         if self.object_impls.views.records.is_empty() {
             return;
         }
-        let own = |at: &Span| !self.modules.iter().any(|m| m.is_std && m.file == at.file);
+        let std: FxHashSet<_> = (self.modules.iter().filter(|m| m.is_std))
+            .map(|m| m.file)
+            .collect();
+        let own = |at: &Span| !std.contains(&at.file);
+        // `Write::view`: of a record, in `record_writes` as well.
+        let dynamic = (all.iter()).any(|w| w.dynamic && !w.view && own(&w.span));
         let at: Vec<Span> = record_writes.iter().map(|w| w.1).filter(own).collect();
         if at.is_empty() && !dynamic {
             return;
