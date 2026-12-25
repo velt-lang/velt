@@ -72,6 +72,10 @@ pub(crate) struct Stubs {
     /// Objects a round before declared hooks of though the program loaded one of their private
     /// modules later (`Assumed::own`): none of theirs is declared.
     pub(super) not_linked: Vec<String>,
+    /// The program has the executor ([`executor_there`]).
+    executor_there: bool,
+    /// How many modules and declared hooks there were when it was last looked for.
+    executor_looked: (usize, usize),
 }
 
 impl Stubs {
@@ -222,7 +226,17 @@ fn called_objects_linked(cx: &Ctx, object: &str) -> bool {
 }
 
 /// Has the program loaded a private module of object `object` (`prebuilt::private`)?
+/// Not the executor's native object: its words of state are the program's (`prebuilt.rs`
+/// "Entries"), so a program may hold some of its modules' functions beside it.
 fn own_loaded(cx: &Ctx, object: &str) -> bool {
+    if object == prebuilt::EXECUTOR && !cx.wasm32 {
+        return false;
+    }
+    private_loaded(cx, object)
+}
+
+/// Is a private module of object `object` loaded?
+fn private_loaded(cx: &Ctx, object: &str) -> bool {
     (prebuilt::private(object).iter()).any(|m| crate::collect::exports::std_module(cx, m).is_some())
 }
 
@@ -240,6 +254,21 @@ pub(super) fn late_conflicts(cx: &Ctx) -> Vec<&'static str> {
     }
     out.sort_unstable();
     out
+}
+
+/// Has the program the executor: a module of it loaded, or a hook of its object declared?
+pub(crate) fn executor_there(cx: &mut Ctx) -> bool {
+    // Asked for each function of std: looked for again only once a module or a hook was added.
+    let now = (cx.modules.len(), cx.lazy.stubs.declared.len());
+    if !cx.lazy.stubs.executor_there && cx.lazy.stubs.executor_looked != now {
+        cx.lazy.stubs.executor_looked = now;
+        let object = prebuilt::EXECUTOR;
+        let declared = (cx.lazy.stubs.declared.iter()).any(|(&i, d)| {
+            d.is_some() && prebuilt::object_of(HOOKS[i].module_entry, cx.wasm32) == object
+        });
+        cx.lazy.stubs.executor_there = declared || private_loaded(cx, object);
+    }
+    cx.lazy.stubs.executor_there
 }
 
 /// For lowered hook `h` its constructs demand: whether it is a prebuilt hook whose module is not
@@ -573,6 +602,6 @@ fn rebind(cx: &mut Ctx, caller: DefId) {
 crate::units::codec::structs! {
     Stubs {
         by_hook, hooks, first_call, at_check, declared, hook_calls, lowered_declared,
-        not_linked,
+        not_linked, executor_there, executor_looked,
     }
 }
