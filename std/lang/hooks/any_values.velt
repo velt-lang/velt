@@ -5,7 +5,7 @@
 // (`velt_common::std_modules::ANY_CALL_MODULES`). A generator's values: any_generators.velt.
 
 import { Set } from "velt/collections/set";
-import { MAP_ADVANCE, MAP_CURSOR, MAP_ENTRY_AT, SET_WALK } from "velt/lang/hooks/keys";
+import { MAP_WALK, SET_WALK } from "velt/lang/hooks/keys";
 
 /**
  * What a spread of `x` takes: the values a `Map`'s or a `Set`'s iterator or a helper (`helper`,
@@ -20,15 +20,15 @@ export function anyValues(x: any, helper: bool): any {
     return x.toArray();
   }
   if (typeof x === "string") {
-    return [...x];
+    // Not `[...x]`, a `string[]` held in an `any` (any_walk.velt).
+    const chars: any[] = [];
+    for (const c of x as string) {
+      chars.push(c);
+    }
+    return chars;
   }
   if (x instanceof Map) {
-    const out: any[] = [];
-    const at = x[MAP_CURSOR]();
-    while (x[MAP_ADVANCE](at) as bool) {
-      out.push(x[MAP_ENTRY_AT](at));
-    }
-    return out;
+    return x[MAP_WALK]().toArray();
   }
   if (x instanceof Set) {
     const it = x[SET_WALK]();

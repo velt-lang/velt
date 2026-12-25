@@ -11,8 +11,7 @@
 //! Otherwise they return an operand like JS: `a || b` is `a` when `a` is truthy, else `b`; `a &&
 //! b` is `b` when `a` is truthy, else `a`. The type is TypeScript's: the left side's (without
 //! `null` for `||`) joined with the right side's, a union when they differ. On a nullable object
-//! `a || b` is `a ?? b`, and `a && b` is `b` when `a` is there, else the `null` or `undefined`
-//! that `a` is.
+//! `a || b` is `a ?? b`, and `a && b` is `b` when `a` is there, else `a`.
 
 use velt_common::Span;
 use velt_syntax::ast;
@@ -397,7 +396,7 @@ impl FnCx<'_, '_> {
         // The right side runs when the left one is truthy (`&&`) / falsy (`||`).
         let facts = if is_and { when_true } else { when_false };
         // No `bool` hint unless one is expected: `a && a.b && a.b.c` chains values.
-        let hint = exp.filter(|t| *t == b);
+        let hint = (exp.filter(|t| *t == b)).or_else(|| self.bool_element(is_and, lhs, exp));
         // `v && x` is `v`'s own `null` in Node (`cast_null.rs`).
         self.null_kept_by_and = is_and && hint.is_none();
         self.left_asks(is_and, lhs, exp, span);
@@ -521,6 +520,7 @@ impl FnCx<'_, '_> {
             self.force_move(&mut l);
             let missing = self.only_missing(&l);
             let t = self.new_local("<operand>", lty, false, lspan, LocalKind::Temp);
+            self.note_std_ints(t, &l);
             if missing {
                 (self.f.index_reads).insert(t, vec![super::index_locals::Held::ALWAYS]);
             }

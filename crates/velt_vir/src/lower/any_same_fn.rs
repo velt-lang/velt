@@ -110,7 +110,7 @@ impl FnLower<'_, '_> {
             throws,
             rest: false,
         });
-        self.class_object_tag(want).is_none().then_some(want)
+        self.cx.class_object_tag(want).is_none().then_some(want)
     }
 }
 

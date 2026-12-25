@@ -461,6 +461,8 @@ pub(crate) struct Var {
     pub mutable: bool,
     /// So many elements of `ty`: a small array, known only by its variable ([`Array::Local`]).
     pub len: Option<u32>,
+    /// It holds an element of a buffer as it lies there (kept.rs).
+    pub form: Option<Form>,
 }
 
 /// A `struct` of the program with its type arguments put in.

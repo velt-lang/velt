@@ -70,6 +70,7 @@ mod defined_accessors;
 mod defined_props;
 mod defs;
 mod delegate_close;
+mod deleted_props;
 mod discriminants;
 mod dispatch;
 mod display;

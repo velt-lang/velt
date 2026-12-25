@@ -497,9 +497,8 @@ fn add_walk(cx: &mut Ctx, w: Walk) {
     cx.lazy.live.held.roots.extend(&w.formats);
     cx.lazy.live.held.targs.extend(&w.targs);
     for &t in &w.conversions {
-        if !cx.lazy.record_conversion {
-            let holds = super::holds_string_record_once(cx, t);
-            cx.lazy.record_conversion = holds;
+        if !cx.lazy.record_to && super::holds_string_record_once(cx, t) {
+            (cx.lazy.record_conversion, cx.lazy.record_to) = (true, true);
         }
     }
     cx.lazy.live.kinds |= w.kinds;

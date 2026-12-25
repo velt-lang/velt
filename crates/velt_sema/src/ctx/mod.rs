@@ -18,25 +18,16 @@ mod extension_lookup;
 mod new;
 mod protected;
 mod scope;
+mod scope_items;
 mod slots;
 
+pub(crate) use classes::ClassesBelow;
 pub(crate) use def_table::DefTable;
 pub(crate) use scope::{Item, ModuleScope};
+pub(crate) use scope_items::ScopeItems;
 
-/// The classes below a class, deepest first, each with the method its vtable calls at a slot
-/// (`Ctx::classes_below`).
-pub(crate) type ClassesBelow = std::rc::Rc<[(DefId, DefId)]>;
-
-/// The state of a check. `Clone` for the dev host's kept checking context
-/// (docs/internals/design/dev-warm-front-end.md step 3, "C"): what it holds by value is copied,
-/// `RefCell`s and `OnceCell`s included, and the `Rc`s it holds point to data that doesn't change
-/// (`gen.input` is copied on write). A clone shares with the original what it borrows for `'m`:
-/// - the modules and their syntax trees, which nothing changes;
-/// - `loads`, the std modules loaded on demand (`StdLoads`): sound to share, since it only grows
-///   and each `Ctx` replays the batches it added by index, as the driver's rounds already do;
-/// - `gen.generate`, the driver's generator, whose state (`GenState`, the generated modules)
-///   keeping adds to: a clone that generates code writes into the original check's generator.
-///   A kept clone that checks bodies again must have no generator, or one of its own.
+/// The state of a check. `Clone` for the dev host's kept checking context: what a clone shares with
+/// the original is in `ctx/new.rs`.
 #[derive(Clone)]
 pub(crate) struct Ctx<'m> {
     /// The program's modules, then the generated ones added during the check (`add_module`).
@@ -793,8 +784,8 @@ pub(crate) struct Ctx<'m> {
     pub unit_imports: Vec<Vec<(&'m str, &'m str, bool)>>,
     /// The driver's load callback and what it served in this check (`std_load`).
     pub loads: Option<crate::std_load::Loads<'m>>,
-    /// How many of those batches this `Ctx` holds.
-    pub loads_added: usize,
+    /// The batches of those this `Ctx` holds, in the order it added them.
+    pub loads_added: Vec<usize>,
     /// How many instances of generic recursive unions have a definition (`recursive_unions`).
     pub recursive_union_instances: usize,
     /// The ranges of definitions added with them, which count as collected (`Ctx::collected`).

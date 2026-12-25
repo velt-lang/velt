@@ -683,7 +683,7 @@ impl Printer<'_> {
                 let init = init.unwrap_or_default();
                 let ty = match var.len {
                     Some(n) => array_ty(var.ty, n, self.names),
-                    None => ty(var.ty, self.names),
+                    None => lying(var.ty, var.form, self.names),
                 };
                 format!("{word} {}: {ty}{init}", self.var(*v))
             }

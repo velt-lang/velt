@@ -174,7 +174,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 _ => {
                     let op = lw.operand_place(o, Ty::Ptr);
                     lw.panic_if_strict_object(&op, ty);
-                    for (i, t) in lw.cx.adt_field_tys(ty).into_iter().enumerate() {
+                    for (i, t) in lw.cx.part_types(ty).into_iter().enumerate() {
                         let fp = lw.field_place(&op, ty, i as u32);
                         lw.many_check(fp, t);
                     }
@@ -224,7 +224,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         }
         // A record view arrives as a plain record of its mirror (record_view.rs).
         self.record_view_detach(&Place::local(obj), ty);
-        let tys = self.cx.adt_field_tys(ty);
+        let tys = self.cx.part_types(ty);
         for (i, t) in tys.into_iter().enumerate() {
             let fp = self.field_place(&Place::local(obj), ty, i as u32);
             self.transfer_in_place(fp, t);
@@ -666,7 +666,6 @@ impl<'c, 'h> FnLower<'c, 'h> {
     pub(in crate::lower) fn holds_lock_set(&mut self, ty: TyId) -> bool {
         let parts = match self.cx.kind(ty) {
             TyKind::Array(e) => vec![e],
-            _ if self.cx.is_class(ty) => self.cx.adt_field_tys(ty),
             _ => self.cx.part_types(ty),
         };
         parts.into_iter().any(|t| self.cx.reaches_lock_set(t))

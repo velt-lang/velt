@@ -2464,7 +2464,9 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   of `s` is one too, told by its class id. Any other conversion, and one of another
   object, is what it is in a program without views, but that a view the program holds, converted
   to `any` and back, is that view. Where a program constructs a `Proxy` or puts a nothing in a
-  slot, every conversion to a proxiable type makes a view instead (typed proxies).
+  slot, every conversion to a proxiable type makes a view instead (typed proxies). At a type of
+  `uncopied` an object that becomes no view is not copied either: the conversion fails, as a write
+  to the copy would be lost.
   An object literal with accessors where an object type or a fields-only interface is expected is
   such a pair too, of the literal's struct and that type, accepted without `view_refusal.rs`
   (velt_sema `object_view_cast.rs`): the check counts its program as one that makes proxies

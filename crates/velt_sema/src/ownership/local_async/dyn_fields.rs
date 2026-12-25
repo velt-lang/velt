@@ -122,7 +122,7 @@ impl Propagation {
     fn cross_any_stores(&mut self, cx: &Ctx, g: &Graph) -> bool {
         let mut changed = false;
         for s in &g.any_stores {
-            if self.flags[s.value] & CROSSES != 0 {
+            if !self.may_add(s.value, None) {
                 continue;
             }
             let mut seen = FxHashSet::default();
@@ -133,7 +133,8 @@ impl Propagation {
                     continue;
                 }
                 if self.flags[n] & CROSSES != 0 {
-                    why = self.why[n];
+                    // What a member of it holds is no error alone.
+                    why = self.why[n].map(|w| Why { error: false, ..w });
                     break;
                 }
                 work.extend(g.srcs[n].iter().map(|&(m, _)| m));
@@ -155,30 +156,40 @@ impl Propagation {
             let rest = ws.iter().copied();
             rest.reduce(|best, w| if w.before(&best, cx) { w } else { best })
         };
-        let any = best(&self.dynamic[done.0..]);
-        let thrown = best(&self.thrown[done.1..]);
+        let mut more = false;
+        let dynamic = self.dynamic[done.0..].to_vec();
+        let threw = self.thrown[done.1..].to_vec();
         *done = (self.dynamic.len(), self.thrown.len());
-        for d in &g.dynamic {
-            let why = any.or(thrown.filter(|_| d.ty.is_none()));
-            let (n, Some(why)) = (d.node, why) else {
-                continue;
+        // Whole, then what crosses as an error alone.
+        for error in [false, true] {
+            let of = |ws: &[Why]| -> Vec<Why> {
+                ws.iter().filter(|w| w.error == error).copied().collect()
             };
-            if self.flags[n] & CROSSES == 0 {
-                let w = Why {
-                    via: None,
-                    made_dyn: Some((d.span, d.ty)),
-                    ..why
+            let any = best(&of(&dynamic));
+            let thrown = best(&of(&threw));
+            for d in &g.dynamic {
+                let why = any.or(thrown.filter(|_| d.ty.is_none()));
+                let (n, Some(why)) = (d.node, why) else {
+                    continue;
                 };
-                self.set(n, CROSSES, Some(w));
+                if self.may_add(n, Some(why)) {
+                    let w = Why {
+                        via: None,
+                        made_dyn: Some((d.span, d.ty)),
+                        ..why
+                    };
+                    self.flow(cx, g, n, None, w, true);
+                }
             }
-        }
-        // What a promise is rejected with by hand (`reject(f)`) is caught as a thrown value is.
-        if let Some(w) = any.or(thrown) {
-            for s in g.settles.iter().filter(|s| s.rejects) {
-                self.set(s.node, CROSSES, Some(w));
+            // What a promise is rejected with by hand (`reject(f)`) is caught as a thrown value is.
+            if let Some(w) = any.or(thrown) {
+                for s in g.settles.iter().filter(|s| s.rejects) {
+                    self.flow(cx, g, s.node, None, w, false);
+                }
             }
+            more |= any.is_some() || thrown.is_some();
         }
-        any.is_some() || thrown.is_some()
+        more
     }
 
     /// The value of node `n` crosses: one of a dynamic type that the graph can't trace
@@ -232,10 +243,10 @@ impl Propagation {
 
     /// The value of node `n`, stored in what crosses, crosses.
     fn cross_stored(&mut self, cx: &Ctx, g: &Graph, n: usize, w: Why) -> bool {
-        if self.flags[n] & CROSSES != 0 {
+        if !self.may_add(n, Some(w)) || !self.flow(cx, g, n, None, Why { field: None, ..w }, false)
+        {
             return false;
         }
-        self.set(n, CROSSES, Some(Why { field: None, ..w }));
         let mut reads = vec![];
         if untraced_field(cx, g, n, &mut reads) {
             self.dynamic.push(w);

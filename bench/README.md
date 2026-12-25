@@ -49,6 +49,7 @@ results of the suites at this level and the lessons from past optimization work;
 | `showcase/` | one run of every comparison on one machine, for the website | [README](showcase/README.md) |
 | `compile/`, `spread_order/`, `test_runner/`, `testspeed/` | compile time and memory, `velt test` throughput | [RESULTS](RESULTS.md#compile-time) |
 | `simd/`, `simd_bytes/`, `half/`, `crypto/` | SIMD kernels, `f16`, byte search and decoding, HKDF/HMAC | |
+| `sigx_page/` | no measurement: do pages made with sigx still build, print what Node prints, and in how many check rounds (`check.sh`) |
 | `any_matrix/`, `any_ops/`, `any_text/`, `key_order/`, `map_null/`, `union_view/`, `virtual_defaults/`, `array_view/`, `typed_array/`, `proxy/`, `ops/`, `inspect/`, `regex/`, `fs/`, `concurrent_map/`, `btree/`, `atomics/`, `fetch/`, `sigx/` | single-feature measurements (instruction counts or timings, some against Rust); each folder's script or program header says what it measures | |
 
 ## Performance docs

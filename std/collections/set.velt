@@ -12,7 +12,7 @@ import { share } from "velt/lang/intrinsics";
 import { adaptMismatch } from "velt/lang/hooks/adapt";
 import { anyFnArg } from "velt/lang/hooks/any_methods";
 import { MAP_ADVANCE, MAP_CURSOR, MAP_ENTRY_AT, MAP_KEY_AT, SET_WALK } from "velt/lang/hooks/keys";
-import { MapCursor } from "velt/lang/map/cursor";
+import { iteratorCursor, MapCursor } from "velt/lang/map/cursor";
 import {
   setDifference,
   setIntersection,
@@ -86,12 +86,12 @@ export class Set<T> implements Iterable<T>, ReadonlySetLike<T> {
    * makes an array of them).
    */
   values(): SetIterator<T> {
-    return new SetIterator<T>(keyWalk(this.items), this.items[MAP_CURSOR]());
+    return new SetIterator<T>(keyWalk(this.items), iteratorCursor(this.items));
   }
 
   /** The same iterator as `values()` (JS gives sets `keys` for `Map`'s sake). */
   keys(): SetIterator<T> {
-    return new SetIterator<T>(keyWalk(this.items), this.items[MAP_CURSOR]());
+    return new SetIterator<T>(keyWalk(this.items), iteratorCursor(this.items));
   }
 
   /**
@@ -99,7 +99,7 @@ export class Set<T> implements Iterable<T>, ReadonlySetLike<T> {
    * shaped as `Map`'s), walking the set live as `values()` does.
    */
   entries(): SetIterator<[T, T]> {
-    return new SetIterator<[T, T]>(new SetPairWalk<T>(this.items), this.items[MAP_CURSOR]());
+    return new SetIterator<[T, T]>(new SetPairWalk<T>(this.items), iteratorCursor(this.items));
   }
 
   /**
@@ -107,7 +107,7 @@ export class Set<T> implements Iterable<T>, ReadonlySetLike<T> {
    * never a subclass's `values`, as in JS.
    */
   [Symbol.iterator](): Iterator<T> {
-    return new SetIterator<T>(keyWalk(this.items), this.items[MAP_CURSOR]());
+    return new SetIterator<T>(keyWalk(this.items), iteratorCursor(this.items));
   }
 
   // A `for...of` over `s.values()`, `s.keys()` or `s.entries()` walks the set's map live through

@@ -143,6 +143,7 @@ mod closure_assigns;
 mod code_cache;
 mod console;
 mod console_format;
+mod copied_args;
 mod cpu_checks;
 mod ctor_init;
 mod ctor_writes;
@@ -154,6 +155,7 @@ mod deferred_versions;
 mod dispatch;
 mod disposes;
 mod drops;
+mod drops_dispose;
 mod entry;
 mod entry_foreign;
 mod epoch_sections;
@@ -174,6 +176,7 @@ mod known_calls;
 mod lent_read;
 mod lent_text;
 mod lent_variant;
+mod local_info;
 mod loop_cells;
 mod loop_element;
 mod loose;
@@ -248,6 +251,7 @@ mod param_attrs;
 mod part_copies;
 mod pattern;
 mod place;
+mod plain_tuples;
 mod primitive_guard;
 mod program;
 mod promise_payloads;
@@ -581,6 +585,8 @@ struct FnLower<'c, 'h> {
     /// While binding a pattern: what the code that runs while its names live writes (`None`:
     /// anything, replaceable.rs).
     part_stores: Option<std::rc::Rc<callee_stores::Stores>>,
+    /// The variables that hold tuples known not to be views (plain_tuples.rs).
+    plain_tuples: FxHashSet<vir::Local>,
     /// The function instance lowered, for what it writes (none for a closure, an async function
     /// or a generator, which others' code runs between the parts of).
     instance: Option<replaceable::CalleeId>,

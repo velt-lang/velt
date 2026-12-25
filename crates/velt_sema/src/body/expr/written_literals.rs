@@ -43,14 +43,17 @@ impl FnCx<'_, '_> {
     }
 
     /// Is `e`, the value of a property of an object literal held as an `any`, one of these, or an
-    /// object or array literal with one in it? The property is an `any` then.
+    /// object or array literal with one in it, or an object literal with a property that
+    /// may be deleted (`crate::deleted_props`)? The property is an `any` then.
     pub(super) fn holds_written_literal(&mut self, e: &ast::Expr) -> bool {
         let e = strip_parens(e);
         match &e.kind {
             E::Array(xs) => self.holds_written(xs, e.span),
             E::NumArray(_) => self.written_span(e.span),
             E::Object(props) => props.iter().any(|p| match p {
-                ast::ObjectProp::KeyValue(_, v) => self.holds_written_literal(v),
+                ast::ObjectProp::KeyValue(k, v) => {
+                    self.deletes_member(&k.name) || self.holds_written_literal(v)
+                }
                 _ => false,
             }),
             _ => false,
