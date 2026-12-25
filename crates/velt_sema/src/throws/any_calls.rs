@@ -31,7 +31,7 @@
 //! functions the errors come from ([`Ctx::without_any_calls`], `any_call_fns`).
 
 use rustc_hash::FxHashSet;
-use velt_common::std_modules::{ANY_CALL_MODULES, PROXY_FN_KEYS};
+use velt_common::std_modules::{calls_any_for_caller, PROXY_FN_KEYS};
 use velt_common::Span;
 
 use crate::body::FnCx;

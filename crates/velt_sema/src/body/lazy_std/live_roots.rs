@@ -48,6 +48,15 @@ pub(super) fn seed(cx: &mut Ctx) {
     if lowers {
         seed_std(cx, from);
     }
+    if cx.entry_world {
+        for i in from..cx.info.len() {
+            let d = DefId(i as u32);
+            if crate::entries::may_be(cx, d) {
+                cx.lazy.live.waiting.remove(&d);
+                mark(cx, d);
+            }
+        }
+    }
 }
 
 /// The roots that wait for what live code has.
