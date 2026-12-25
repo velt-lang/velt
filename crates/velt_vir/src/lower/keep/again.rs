@@ -224,6 +224,7 @@ impl<'h> Cx<'h> {
             literal_order: |at| velt_common::Span => cx.literal_entry(at);
             module_hook: |n| String => cx.lw().module_hook_live(&n);
             needs_drop: |t| TyId => cx.needs_drop(t);
+            new_tags: |from, to| TyId, TyId => cx.lw().new_tags(from, to);
             tracked: |t| TyId => cx.tracked(t);
             object: |t| TyId => cx.obj_agg(t);
             own_clone: |t| TyId => cx.own_clone(t);
