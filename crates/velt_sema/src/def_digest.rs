@@ -80,7 +80,8 @@ impl<'p> Digests<'p> {
     }
 
     /// What the definition itself says (parts 1 and 2 of the module docs): the same in every
-    /// program that has it, so std's unit can keep it.
+    /// program that checked it, so std's unit can keep it. (A function left unchecked,
+    /// `Program::unchecked`, has no body.)
     pub fn own(&mut self, d: DefId) -> Option<Digest> {
         let mut contents = std::mem::take(&mut self.contents);
         let (bytes, aside) = contents.of(self.p.def(d));
