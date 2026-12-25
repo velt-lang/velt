@@ -120,12 +120,13 @@ impl Cx<'_> {
 
     /// Is `ty` a cycle-capable class the collector tracks from its allocation (std's cycles.velt):
     /// not yet one that a weak map's key or value may be or lead to, a lock-set or a freezable one
-    /// (their count words carry other marks), nor one the trace glue cannot walk, nor a generator
-    /// object, whose block holds its function's state and has no slot word (async_fn/gen_object.rs).
+    /// (their count words carry other marks), nor one of a hierarchy a collection leaves out
+    /// ([`Self::collected`]), nor a generator object, whose block holds its function's state and has no
+    /// slot word (async_fn/gen_object.rs).
     pub(in crate::lower) fn tracked_class(&mut self, ty: TyId) -> bool {
         self.cycle_class(ty)
             && !self.is_generator_obj(ty)
-            && self.traceable(ty)
+            && self.collected(ty)
             && !self.lock_counted(ty)
             && !self.freezable(ty)
             && (!self.weak_capable(ty) || self.weak_ref_only(ty))
