@@ -279,7 +279,8 @@ fn attempt(
                 program = Some(Ok(p));
                 if let (true, Some(Ok(p))) = (compare::verify_enabled(), &program) {
                     let mut cold = cold_session(flags, &running);
-                    if let Err((built, why)) = compare::verify(opts, &sess, p, &mut cold) {
+                    if let Err(unlike) = compare::verify(opts, &sess, p, &mut cold) {
+                        let (built, why) = *unlike;
                         // The cold version is the right one: it goes on as if built first.
                         crate::style::error(&format!("velt dev: {UNLIKE_COLD}: {why}"));
                         (warm, sess, program) = (false, cold, Some(built));

@@ -13,6 +13,9 @@ pub(super) fn verify_enabled() -> bool {
     std::env::var("VELT_DEV_VERIFY").is_ok_and(|v| v == "1" || v == "on")
 }
 
+/// The cold build a warm version is unlike, and where the two first differ.
+pub(super) type Unlike = (Result<Program, driver::BuildError>, String);
+
 /// The sources built cold into `cold`, which starts from the counted types the warm build started
 /// from: `Ok` when that gives `program` and the diagnostics of `warm`, else the cold build and
 /// where the two first differ.
@@ -21,7 +24,7 @@ pub(super) fn verify(
     warm: &Session,
     program: &Program,
     cold: &mut Session,
-) -> Result<(), (Result<Program, driver::BuildError>, String)> {
+) -> Result<(), Box<Unlike>> {
     let built = driver::compile_for_jit(cold, opts);
     let (said, says) = (warm.render_diagnostics(), cold.render_diagnostics());
     let why = match &built {
@@ -32,7 +35,7 @@ pub(super) fn verify(
             None => return Ok(()),
         },
     };
-    Err((built, why))
+    Err(Box::new((built, why)))
 }
 
 /// The first line in which the programs differ, if one does.
