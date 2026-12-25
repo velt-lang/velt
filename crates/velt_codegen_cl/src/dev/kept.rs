@@ -307,7 +307,7 @@ fn agg_hash(layout: &AggLayout) -> u64 {
 fn static_hash(data: &StaticData) -> u64 {
     let mut h = FxHasher::default();
     (&data.bytes, data.align, data.mutable, data.address_free).hash(&mut h);
-    (&data.symbol, data.c_global).hash(&mut h);
+    (&data.symbol, data.c_global, data.position).hash(&mut h);
     for (at, target) in &data.relocs {
         let (kind, id) = match target {
             Const::Static(s) => (0, s.0),
