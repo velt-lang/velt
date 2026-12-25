@@ -72,6 +72,8 @@ pub(crate) struct Compiled {
     pub hit: bool,
     pub unwind: Option<FunctionUnwind>,
     pub lines: Option<CodeLines>,
+    /// The line `lines` are counted from.
+    pub line: u32,
 }
 
 pub(crate) enum Outcome<'a> {
@@ -91,11 +93,19 @@ pub(crate) struct Compiling<'a> {
     pub types: &'a Types<'a>,
 }
 
-/// Translate and compile `func` (declared as `id`), on any thread.
+/// A definition's start that no line is counted from: it is in no file.
+pub(crate) const NOWHERE: vir::SrcLoc = vir::SrcLoc {
+    file: u32::MAX,
+    line: 0,
+    col: 0,
+};
+
+/// Translate and compile `func` (declared as `id`), whose definition starts at `start`, on any
+/// thread.
 pub(crate) fn compile_function(
     target: &Target,
     of: &Compiling<'_>,
-    id: FuncId,
+    (id, start): (FuncId, vir::SrcLoc),
     func: &vir::Function,
     builder_ctx: &mut FunctionBuilderContext,
 ) -> CodegenResult<Outcome<'static>> {
@@ -135,8 +145,15 @@ pub(crate) fn compile_function(
     };
     let lines = match program.files.is_empty() {
         true => None,
-        false => FunctionLines::new(func, &code, &srclocs)
-            .map(|l| finished(&l, &program.files, types, frame_of(target.isa().triple()))),
+        false => FunctionLines::new(func, &code, &srclocs).map(|l| {
+            finished(
+                &l,
+                &program.files,
+                start,
+                types,
+                frame_of(target.isa().triple()),
+            )
+        }),
     };
     let sites = match decls.unwinds {
         true => crate::eh::sites(&code, false),
@@ -153,6 +170,7 @@ pub(crate) fn compile_function(
         hit,
         unwind,
         lines,
+        line: start.line,
     })))
 }
 

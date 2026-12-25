@@ -489,3 +489,97 @@ fn kept_variables_are_described_as_in_a_fresh_build() {
         assert!(e.contains("doesn't describe a kept variable's type"), "{e}");
     }
 }
+
+/// `typed` with every line of its file `by` further down, two functions that name a place (one in
+/// that file, one in another, where nothing moves), and rows in the other file.
+fn moved(by: u32) -> Program {
+    let mut program = typed(0, 24);
+    program.files.push("lib/other.velt".into());
+    let place = |file, line| SrcLoc { file, line, col: 9 };
+    for (name, file, at) in [("here", 0, 95 + by), ("there", 1, 95)] {
+        let at = place(file, at);
+        let shown = &program.files[file as usize];
+        let text = format!("no way at {shown}:{}:{}", at.line, at.col);
+        program.statics.push(StaticData {
+            bytes: text.clone().into(),
+            align: 1,
+            address_free: true,
+            ..StaticData::default()
+        });
+        let bytes = StaticId(program.statics.len() as u32 - 1);
+        program.statics.push(StaticData {
+            bytes: position_words(&text).to_vec(),
+            align: 8,
+            relocs: vec![(0, Const::Static(bytes))],
+            address_free: true,
+            position: true,
+            place: Some(at),
+            ..StaticData::default()
+        });
+        let object = StaticId(program.statics.len() as u32 - 1);
+        let mut fb = super::FuncBuilder::internal(name, &[], Ty::Ptr);
+        let b = fb.block();
+        let object = Operand::Const(Const::Static(object), Ty::Ptr);
+        fb.term(b, Terminator::Return(object));
+        let mut f = fb.finish();
+        f.locs = vec![vec![Some(place(0, 90))]];
+        program.funcs.push(f);
+    }
+    for f in &mut program.funcs {
+        for (i, loc) in f.locs.iter_mut().flatten().flatten().enumerate() {
+            match i % 4 == 2 {
+                true => loc.file = 1,
+                false => loc.line += by,
+            }
+        }
+        let described = f.locals.iter_mut().filter_map(|l| l.debug.as_mut());
+        for (i, d) in described.enumerate() {
+            if i == 6 {
+                d.decl.file = 1;
+                continue;
+            }
+            d.decl.line += by;
+            d.end.iter_mut().for_each(|e| e.line += by);
+        }
+    }
+    program
+}
+
+/// Functions kept from a build whose file had fewer or more lines above them make, byte for byte,
+/// the object of a build from nothing: line tables, declarations, and the texts of places.
+#[test]
+fn lines_added_above_make_nothing_anew() {
+    for (target, ..) in TARGETS {
+        let before = moved(10);
+        let first = Store::of(&before, BTreeMap::new());
+        let old = emit(&before, target, false, &first);
+        let kept = first.made();
+        // A build from nothing has them where they are: `by` further down, in that file alone.
+        let (here, there) = (view(&old).rows, moved(1010));
+        let there = view(&emit(
+            &there,
+            target,
+            false,
+            &Store::of(&there, BTreeMap::new()),
+        ));
+        assert!(here.iter().any(|r| r.1.ends_with("fib.velt")) && here.iter().any(|r| r.2 == 0));
+        assert!(here.iter().any(|r| r.1.ends_with("other.velt")));
+        let down = here.into_iter().map(|mut r| {
+            r.2 += if r.1.ends_with("fib.velt") { 1000 } else { 0 };
+            r
+        });
+        assert_eq!(down.collect::<BTreeSet<_>>(), there.rows, "{target}");
+        for by in [0, 11, 1000, 200_000] {
+            let now = moved(by);
+            let fresh = emit(&now, target, false, &Store::of(&now, BTreeMap::new()));
+            assert!(old != fresh, "{target}");
+            let again = emit(&now, target, false, &Store::of(&now, kept.clone()));
+            assert_eq!(view(&fresh), view(&again), "{target}, {by} lines");
+            assert!(fresh == again, "{target}, {by} lines");
+        }
+        let mut lost = Store::of(&before, kept);
+        lost.starts.clear();
+        let e = try_emit(&before, target, &lost).unwrap_err();
+        assert!(e.contains("doesn't say where it is"), "{e}");
+    }
+}

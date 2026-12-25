@@ -30,6 +30,9 @@ pub trait KeptCode: Sync {
     /// linkage and `stops_unwind` are read. What it calls is in `program.funcs` too. It passed
     /// [`Code::check`] and [`Code::fits`]: without its VIR there is nothing to fall back to here.
     fn code(&self, func: FuncId) -> Option<&Code>;
+    /// Where `func`'s definition starts in this program, asked when its code is made and when it is
+    /// taken: lines in that file move with it. `None`: it stays where it was made.
+    fn start(&self, func: FuncId) -> Option<vir::SrcLoc>;
     /// The program's static of this name ([`KeptCode::table_name`]).
     fn table(&self, name: &[u8]) -> Option<StaticId>;
     /// Whether to hand `func`'s code to [`KeptCode::made`] once it is compiled.
@@ -48,6 +51,8 @@ pub struct Code {
     pub shape: u32,
     /// Compiled for the baseline CPU, as start-up code (`vir::Function::baseline`).
     pub baseline: bool,
+    /// Its lines are counted from where its definition starts ([`KeptCode::start`]).
+    pub moves: bool,
     pub bytes: Vec<u8>,
     pub align: u32,
     pub relocs: Vec<CodeReloc>,
@@ -61,6 +66,8 @@ pub struct Code {
     pub externs: Vec<ExternFn>,
     /// Its constants; one refers only to those before it.
     pub data: Vec<CodeData>,
+    /// The texts that name a place in the function's file (`vir::StaticData::position`).
+    pub positions: Vec<CodePosition>,
     /// Statics the program has one copy of, known by an id or a symbol.
     pub shared: Vec<SharedStatic>,
     /// The names of the statics whose address counts.
@@ -92,6 +99,7 @@ pub enum Target {
     Data(u32),
     Shared(u32),
     Table(u32),
+    Position(u32),
     /// A function of Cranelift's own (`LibCall`), by its name there.
     Lib(String),
     /// A symbol the linker knows (`KnownSymbol`), by its name in Cranelift.
@@ -105,6 +113,15 @@ pub struct CodeData {
     pub align: u32,
     /// Absolute addresses in it: a `Symbol`, `Data`, `Shared` or `Table`.
     pub relocs: Vec<(u32, Target)>,
+}
+
+/// A string object whose text ends with a place: `<before>:<line>:<column>`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CodePosition {
+    pub before: String,
+    /// How far below the line the function's definition starts at.
+    pub below: i32,
+    pub column: u32,
 }
 
 /// A static the program has one copy of, without addresses in it: a static atomic's word, or one
@@ -176,4 +193,10 @@ pub enum Hole {
     Type(u32),
     /// The place of the list at this offset in [`CodeLines::ranges`].
     Ranges(u32),
+    /// The number of the line this far below the one the function's definition starts at.
+    Line(i32),
+    /// That line plus this, a step in the line program.
+    Down(i32),
+    /// This minus that line.
+    Up(i32),
 }

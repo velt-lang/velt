@@ -12,7 +12,7 @@ use super::jit::run_keeping;
 use super::objects::TARGETS;
 use super::{programs, static_atomic};
 use crate::{emit_object_keeping, Code, CodeTarget, CodegenOptions, KeptCode};
-use crate::{CodeLines, Hole, Placed, TypeName};
+use crate::{CodeLines, CodePosition, Hole, Placed, TypeName};
 
 /// Kept code by function symbol. A static's name is its number.
 #[derive(Default)]
@@ -21,6 +21,8 @@ pub(super) struct Store {
     has: BTreeMap<String, Code>,
     /// The program's function symbols.
     symbols: Vec<String>,
+    /// Where they start.
+    pub(super) starts: Vec<Option<SrcLoc>>,
     /// Whether statics whose address counts have a name.
     names: bool,
     made: Mutex<BTreeMap<String, Result<Code, String>>>,
@@ -31,6 +33,7 @@ impl Store {
         Store {
             has,
             symbols: program.funcs.iter().map(|f| f.symbol.clone()).collect(),
+            starts: program.funcs.iter().map(Function::first_loc).collect(),
             names: true,
             made: Mutex::default(),
         }
@@ -49,6 +52,9 @@ impl Store {
 impl KeptCode for Store {
     fn code(&self, func: FuncId) -> Option<&Code> {
         self.has.get(&self.symbols[func.0 as usize])
+    }
+    fn start(&self, func: FuncId) -> Option<SrcLoc> {
+        self.starts.get(func.0 as usize).copied().flatten()
     }
     fn table(&self, name: &[u8]) -> Option<StaticId> {
         Some(StaticId(u32::from_le_bytes(name.try_into().ok()?)))
@@ -563,6 +569,12 @@ fn every_kind() -> Code {
     Code {
         shape: u32::MAX,
         baseline: true,
+        moves: true,
+        positions: vec![CodePosition {
+            before: "no way at a.velt".into(),
+            below: -3,
+            column: 7,
+        }],
         shapes: vec![7, 0],
         bytes: vec![0x90; 300],
         align: 16,
@@ -595,6 +607,9 @@ fn every_kind() -> Code {
                     (11, Hole::Own(1)),
                     (15, Hole::Type(0)),
                     (19, Hole::Ranges(300)),
+                    (23, Hole::Line(-1)),
+                    (27, Hole::Down(i32::MIN)),
+                    (32, Hole::Up(i32::MAX)),
                 ],
             },
             types: vec![TypeName {

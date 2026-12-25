@@ -5,7 +5,9 @@ use rustc_hash::FxHashMap;
 use velt_vir::tls::TlsCall;
 use velt_vir::vir::{self, ExternFn, StaticId};
 
-use super::{call_shape, Code, CodeData, CodeReloc, CodeUnwind, KeptCode, SharedStatic, Target};
+use super::{
+    call_shape, Code, CodeData, CodePosition, CodeReloc, CodeUnwind, KeptCode, SharedStatic, Target,
+};
 use crate::compile::Compiled;
 use crate::function::LibFunction;
 use crate::module::Declarations;
@@ -62,6 +64,8 @@ impl<'a> Names<'a> {
 struct Making<'a> {
     names: &'a Names<'a>,
     declared: &'a ModuleDeclarations,
+    /// Where the function's definition starts.
+    start: Option<vir::SrcLoc>,
     code: Code,
     symbols: FxHashMap<String, u32>,
     statics: FxHashMap<u32, Target>,
@@ -76,6 +80,7 @@ pub(crate) fn take(
     declared: &ModuleDeclarations,
     func: &vir::Function,
     compiled: &Compiled,
+    start: Option<vir::SrcLoc>,
 ) -> Result<Code, String> {
     known_by_name(&func.symbol)?;
     let mut types = compiled.lines.iter().flat_map(|l| &l.types);
@@ -85,9 +90,11 @@ pub(crate) fn take(
     let mut m = Making {
         names,
         declared,
+        start,
         code: Code {
             shape: call_shape(names.program, func),
             baseline: func.baseline,
+            moves: start.is_some(),
             bytes: compiled.code.bytes.clone(),
             align: compiled.code.align,
             unwind: (compiled.unwind.as_ref())
@@ -205,6 +212,9 @@ impl Making<'_> {
         let data = &self.names.program.statics[s as usize];
         let target = if data.mutable.is_some() || data.symbol.is_some() {
             self.shared(data)?
+        } else if let Some(at) = self.moves(data) {
+            self.code.positions.push(at);
+            Target::Position(self.code.positions.len() as u32 - 1)
         } else if data.address_free {
             self.constant(s, data)?
         } else {
@@ -215,6 +225,22 @@ impl Making<'_> {
         };
         self.statics.insert(s, target.clone());
         Ok(target)
+    }
+
+    /// The text of `data`, if that names a place in the function's own file.
+    fn moves(&self, data: &vir::StaticData) -> Option<CodePosition> {
+        let (at, start) = data.place.zip(self.start)?;
+        let Some((_, vir::Const::Static(text))) = data.relocs.first() else {
+            return None;
+        };
+        let text = &self.names.program.statics.get(text.0 as usize)?.bytes;
+        let place = format!(":{}:{}", at.line, at.col);
+        let before = std::str::from_utf8(text).ok()?.strip_suffix(&place)?;
+        (at.file == start.file).then(|| CodePosition {
+            before: before.into(),
+            below: (i64::from(at.line) - i64::from(start.line)) as i32,
+            column: at.col,
+        })
     }
 
     fn shared(&mut self, data: &vir::StaticData) -> Result<Target, String> {
