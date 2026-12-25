@@ -144,9 +144,7 @@ impl FnLower<'_, '_> {
             return;
         };
         let counts = loose || n.has_null();
-        // A `void` that is there (an element `pop()` gave) is no nothing here: `undefined` is
-        // the option without a value.
-        let nested = !matches!(self.cx.kind(e), TyKind::Unit) && self.may_be_null(e, loose);
+        let nested = self.may_be_null(e, loose);
         let (some_bb, none_bb, done) = (self.new_block(), self.new_block(), self.new_block());
         let some = self.option_is_some(p, t);
         self.branch(some, some_bb, none_bb);
@@ -258,6 +256,8 @@ impl FnLower<'_, '_> {
             TyKind::Literal(l) => bool_const(lit_truthy(&l)),
             TyKind::Option(e, _) => return self.option_truthy_into(out, p, t, e),
             TyKind::Adt(..) if self.cx.is_union(t) => return self.union_truthy_into(out, p, t),
+            // A `JsonValue` is what it holds (any_json_value.rs).
+            _ if self.cx.is_json_value(t) => self.json_value_truthy(p),
             // A bigint is falsy when it is `0n` (bigint_eq.rs).
             TyKind::Adt(..) if self.is_bigint(t) => self.bigint_truthy(p, t),
             TyKind::Adt(d, _) if self.is_enum(t) && self.cx.is_c_like_enum(d) => {

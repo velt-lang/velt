@@ -32,6 +32,10 @@ impl FnLower<'_, '_> {
                     None => self.store(p, v),
                 }
             }
+            // An object literal whose methods use `this`: no key its type lacks yet.
+            if let Some(slot) = self.extras_place(&obj, ty) {
+                self.store(slot, cint(0, Ty::Ptr));
+            }
             return Operand::Copy(obj);
         }
         // `new Atomic<string>(s)`: the box holding `s` (atomic_str.rs).
@@ -60,6 +64,14 @@ impl FnLower<'_, '_> {
             Some(s) if late => (None, self.spread_kept_word(s, ty)),
             _ => (self.spread_extras(kept, ty), None),
         };
+        // The new object's from here on: a throw in a field's value drops them.
+        let owned = match (&extras, self.cx.extras_ty()) {
+            (Some(Operand::Copy(p)), Some(t)) => {
+                self.own_place(p.clone(), t);
+                Some(p.clone())
+            }
+            _ => None,
+        };
         // A `presence` field given `FieldAbsent` is `null` with its flag clear; any other value
         // sets the flag (the flags are stored after the fields, `Cx::presence_slot`).
         let mut ops = match self.unread_set_fn(ty) {
@@ -70,6 +82,9 @@ impl FnLower<'_, '_> {
             }
             false => self.consume_each(fields),
         };
+        if let Some(p) = owned {
+            self.take_temp(&p);
+        }
         for (i, f) in fields.iter().enumerate() {
             if self.cx.presence_slot(ty, i as u32).is_some() {
                 let absent = matches!(
@@ -438,14 +453,15 @@ impl FnLower<'_, '_> {
         // would have unpacked (an option, a union, a literal type).
         let unpack = self.cx.is_any_impl(impl_index)
             && !self.is_object_ty(ty)
-            && matches!(
-                self.cx.kind(e.ty),
-                hir::TyKind::Param(_)
-                    | hir::TyKind::Op(
-                        hir::TyOp::Inline(_) | hir::TyOp::Alias(_) | hir::TyOp::TupleRest(_),
-                        _
-                    )
-            )
+            && (self.cx.is_json_value(cty)
+                || matches!(
+                    self.cx.kind(e.ty),
+                    hir::TyKind::Param(_)
+                        | hir::TyKind::Op(
+                            hir::TyOp::Inline(_) | hir::TyOp::Alias(_) | hir::TyOp::TupleRest(_),
+                            _
+                        )
+                ))
             && self.any_unpacks(cty);
         if let Some(r) = self.unset_soft_to_dyn(e, cty, (ty, impl_index)) {
             return r;
@@ -479,6 +495,9 @@ impl FnLower<'_, '_> {
         }
         if self.cx.is_any_impl(impl_index) && self.cx.is_overload_set(cty) {
             return self.set_as_any(v, cty);
+        }
+        if self.cx.unwraps_to_any(cty) && self.wraps_nothing(e) {
+            return self.value_to_dyn_boxed(v, cty, ty, impl_index);
         }
         self.value_to_dyn(v, cty, ty, impl_index)
     }
@@ -515,6 +534,20 @@ impl FnLower<'_, '_> {
         {
             return self.make_dyn_any(v, cty, ty);
         }
+        if self.cx.is_any_impl(impl_index) && self.cx.unwraps_to_any(cty) {
+            return self.fn_to_any(v, cty, (ty, impl_index));
+        }
+        self.value_to_dyn_boxed(v, cty, ty, impl_index)
+    }
+
+    /// `value_to_dyn` of a value held as it is.
+    pub(super) fn value_to_dyn_boxed(
+        &mut self,
+        v: Operand,
+        cty: TyId,
+        ty: TyId,
+        impl_index: u32,
+    ) -> Operand {
         let data = if self.cx.is_class(cty) || self.cx.boxed(cty) {
             v
         } else {

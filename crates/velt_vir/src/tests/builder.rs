@@ -560,7 +560,9 @@ impl PB {
             any_calls_throw: false,
             proxy_field_errors: false,
             any_generators: false,
+            any_generator_casts: false,
             closes_delegates: false,
+            gives_cause: false,
             object: None,
             function: None,
             unknown: None,
@@ -588,6 +590,7 @@ impl PB {
             added_keys: Default::default(),
             extra_keys: Default::default(),
             extra_sources: Default::default(),
+            any_rejecting: Default::default(),
             source_members: Default::default(),
             symbol_members: Default::default(),
         }

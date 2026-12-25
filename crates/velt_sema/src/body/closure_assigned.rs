@@ -59,7 +59,7 @@ impl FnCx<'_, '_> {
                 (*l, None)
             }
             Fact::Class(l, t) => (*l, Some(*t)),
-            Fact::Literals(l, _) => (*l, None),
+            Fact::Literals(l, _) | Fact::HasKey(l, _) => (*l, None),
         };
         // A `weak` local: no fact about it holds (`body::weak_locals`).
         if self.token_path(l).is_none() && self.is_weak_local(l) {
@@ -187,6 +187,7 @@ impl FnCx<'_, '_> {
         if matches!(
             inner.kind,
             ast::ExprKind::Ident(_)
+                | ast::ExprKind::Await(_)
                 | ast::ExprKind::Member {
                     optional: false,
                     ..
@@ -205,15 +206,23 @@ impl FnCx<'_, '_> {
             true => crate::body::expr::CastTest::Truthy,
             false => crate::body::expr::CastTest::AsIs,
         };
-        let test = crate::body::expr::is_cast_member(inner).then_some((inner.span, test));
+        let test = self.is_cast_member(inner).then_some((inner.span, test));
         let outer = std::mem::replace(&mut self.cast_member_test, test);
         let tested = (exp == Some(self.cx.ty.bool_)).then_some(inner.span);
         let outer_test = std::mem::replace(&mut self.test_span, tested);
+        if tested.is_some() {
+            if let Some(h) = self.tested_element(inner) {
+                (self.test_span, self.cast_member_test) = (outer_test, outer);
+                self.raw_read = None;
+                return h;
+            }
+            self.asks_for_element(inner);
+        }
         let h = self.expr(e, exp, want);
         self.test_span = outer_test;
         self.cast_member_test = outer;
         self.raw_read = None;
-        h
+        self.empty_element(h)
     }
 
     /// Capture `inner` of a variable `name` that a closure assigns was not given the narrowing
@@ -244,7 +253,7 @@ impl FnCx<'_, '_> {
     fn refusal_note(&mut self, fact: &Fact, name: &str, what: &str) -> String {
         let target = match fact {
             Fact::Class(_, t) => Some(*t),
-            Fact::Literals(..) | Fact::NotBool(..) => None,
+            Fact::Literals(..) | Fact::NotBool(..) | Fact::HasKey(..) => None,
             Fact::NonNull(l) | Fact::Excludes(l, _) => self.cx.ty.opt_payload(self.local_ty(*l)),
             Fact::Members(l, vs) => match vs.as_slice() {
                 [v] => {

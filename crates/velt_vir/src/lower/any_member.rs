@@ -57,6 +57,9 @@ pub(super) const ST_CLASS_CALL: i128 = 3;
 /// The function called threw: `*out` holds its error, boxed (any_threw.rs).
 pub(super) const ST_THREW: i128 = 4;
 
+/// The `stdUsed` name of "the program's own code indexes an `any`" ([`FnLower::note_own_index`]).
+pub(super) const ANY_INDEX: &str = "anyIndex";
+
 impl Cx<'_> {
     /// The type `any`.
     pub(in crate::lower) fn any_ty(&mut self) -> TyId {
@@ -74,6 +77,28 @@ impl Cx<'_> {
     pub(super) fn any_called(&self, name: &str) -> bool {
         let keys = &self.boxing.any_call_keys;
         keys.contains(name) || keys.contains("")
+    }
+
+    /// Can the program or std call the member `m` through `any` ([`Self::any_called`])? One only std
+    /// can name by that name alone.
+    pub(super) fn any_calls(&self, m: &hir::DynMember) -> bool {
+        let keys = &self.boxing.any_call_keys;
+        keys.contains(&m.name) || !self.std_only(m) && self.any_called(&m.name)
+    }
+
+    /// Is the member `m` one only std can name: a method of its own keyed by a symbol no program
+    /// has (`[MAP_ADVANCE](c)`)? No key a program computes reaches it, and it is called, never read
+    /// as a value; its glue would convert its parameters and result, and `Map`'s take the cursor
+    /// whose type every loop over a map in the program shares.
+    pub(super) fn std_only(&self, m: &hir::DynMember) -> bool {
+        m.kind == hir::DynMemberKind::Method && self.std_only_method(&m.name, m.def)
+    }
+
+    /// [`Self::std_only`] of the method `def`, which a program or std calls `name`.
+    pub(super) fn std_only_method(&self, name: &str, def: hir::DefId) -> bool {
+        name.starts_with("\u{FFFF}Symbol(")
+            && (self.fn_def(def).name).starts_with(velt_common::std_modules::CANONICAL_PREFIX)
+            && !velt_common::std_hooks::is_registered(name)
     }
 
     /// `Intrinsic::AnyMethodCalled`: can the array method `name` run on a proxy? Called by name,
@@ -227,6 +252,14 @@ impl Cx<'_> {
 }
 
 impl FnLower<'_, '_> {
+    /// Notes that the program's own code reads an element of an `any`: only then has the `AnyIndex`
+    /// of a string (any_glue.rs) what reads the unit there, about 6,400 lines of release IR.
+    fn note_own_index(&mut self) {
+        if !self.in_std() {
+            self.cx.note_std_use(ANY_INDEX);
+        }
+    }
+
     /// The `any` place `*out` for a pointer local `out`.
     pub(super) fn any_out(&mut self, out: vir::Local) -> Place {
         let any = self.cx.any_ty();
@@ -338,6 +371,7 @@ impl FnLower<'_, '_> {
             }
             // An enum of numbers or strings: the member's (param_any.rs).
             _ if self.any_unboxes_enum(t).is_some() => self.any_enum_into(v, t, out),
+            _ if self.cx.is_json_value(t) => self.any_json_value_into(v, t, out),
             _ => self.any_box_raw(v, t, out),
         }
     }
@@ -367,7 +401,7 @@ impl FnLower<'_, '_> {
         self.assign(out.clone(), Rvalue::Aggregate(a, vec![data, desc]));
     }
 
-    fn any_box_raw(&mut self, v: Operand, t: TyId, out: &Place) {
+    pub(super) fn any_box_raw(&mut self, v: Operand, t: TyId, out: &Place) {
         // A program running no async code holds no promise, and can't build the table of one
         // (its glue is the executor's): an option's promise payload never comes.
         if matches!(self.cx.kind(t), TyKind::Promise(..)) && !self.cx.executor_loaded() {
@@ -509,6 +543,7 @@ impl FnLower<'_, '_> {
             self.goto(done);
             self.switch_to(n_bb);
             let num = self.any_key_number(&kp);
+            self.note_own_index();
             self.any_index_at(&data, &desc, num, oa);
             self.goto(done);
             self.switch_to(bad);
@@ -553,8 +588,12 @@ impl FnLower<'_, '_> {
             data,
             desc,
             |lw, obj, pty, r| {
-                let k = lw.copy_to_temp(key.clone(), Ty::Ptr);
-                lw.proxy_get_direct((obj, pty, r), ProxyKey::Str(k), out.clone());
+                let any = lw.cx.any_ty();
+                let args = [Operand::Copy(Place::local(obj)), key.clone(), out.clone()];
+                if !r.throws.is_some_and(|e| lw.proxy_get_try(e, args, any)) {
+                    let k = lw.copy_to_temp(key.clone(), Ty::Ptr);
+                    lw.proxy_get_direct((obj, pty, r), ProxyKey::Str(k), out.clone());
+                }
             },
         );
         let args = vec![data.clone(), key.clone(), out.clone()];
@@ -615,6 +654,7 @@ impl FnLower<'_, '_> {
     /// `AnyIndex`: `o[i]` with a number key.
     pub(super) fn any_index(&mut self, o: &hir::Expr, i: &hir::Expr, ty: TyId) -> Operand {
         let ty = self.sub(ty);
+        self.note_own_index();
         let (data, desc) = self.any_receiver(o);
         let iv = self.expr(i);
         let iv = self.rvalue_temp(Ty::F64, Rvalue::Use(iv));

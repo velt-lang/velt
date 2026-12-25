@@ -97,6 +97,17 @@ pub(super) fn box_captures(cx: &mut Ctx, captures: FxHashMap<DefId, FxHashSet<Lo
     }
 }
 
+/// Mark captures (`Capture::inner`, by closure) as `Capture::counted`.
+pub(super) fn count_captures(cx: &mut Ctx, captures: &FxHashMap<DefId, FxHashSet<LocalId>>) {
+    for (d, ls) in captures {
+        if let Some(Def::Fn(f)) = &mut cx.defs[d.0 as usize] {
+            for c in f.captures.iter_mut().filter(|c| ls.contains(&c.inner)) {
+                c.counted = true;
+            }
+        }
+    }
+}
+
 /// The headline of the error for a variable that a closure created inside another closure
 /// assigns and that cannot live in a cell, after the variable's name.
 pub(crate) const NESTED_ASSIGN: &str =
@@ -227,9 +238,12 @@ pub(crate) fn assignment_in(cx: &mut Ctx, d: DefId, l: LocalId) -> Option<Span> 
     inner.into_iter().find_map(|(c, i)| assignment_in(cx, c, i))
 }
 
-/// Per closure: the function that creates it.
+/// Per closure: the function that creates it. In a check by units, of the program's closures and
+/// those of the std code it has (`lazy_std::walked`): reading the rest of std's unit would decode
+/// all of its bodies.
 pub(crate) fn enclosing_fns(cx: &mut Ctx) -> FxHashMap<DefId, DefId> {
-    let all: Vec<usize> = (0..cx.defs.len()).collect();
+    crate::body::lazy_std::prepare_walk(cx);
+    let all = crate::body::lazy_std::walked(cx, cx.defs.len());
     enclosing_fns_in(cx, &all)
 }
 
@@ -240,6 +254,9 @@ pub(crate) fn enclosing_fns_in(cx: &Ctx, defs: &[usize]) -> FxHashMap<DefId, Def
         let Some(Def::Fn(f)) = &cx.defs[i] else {
             continue;
         };
+        if super::kept_fns::creates_no_closure(cx, DefId(i as u32)) {
+            continue;
+        }
         visit::exprs(&f.body.block, &mut |e: &Expr| {
             if let E::Closure(c) = e.kind {
                 out.insert(c, DefId(i as u32));

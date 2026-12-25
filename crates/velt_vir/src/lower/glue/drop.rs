@@ -472,7 +472,7 @@ impl FnLower<'_, '_> {
                 .popped
                 .push(DropEntry::Disposing(p.clone(), ty, 0));
             self.call_dispose(Operand::Copy(p.clone()), ty);
-            let tys = self.cx.adt_field_tys(ty);
+            let tys = self.cx.part_types(ty);
             for (i, t) in tys.into_iter().enumerate() {
                 let rest = DropEntry::Disposing(p.clone(), ty, i as u32 + 1);
                 *self
@@ -500,7 +500,7 @@ impl FnLower<'_, '_> {
         self.pads
             .popped
             .push(DropEntry::Disposing(p.clone(), ty, 0));
-        let tys = self.cx.adt_field_tys(ty);
+        let tys = self.cx.part_types(ty);
         for (i, t) in tys.into_iter().enumerate() {
             let rest = DropEntry::Disposing(p.clone(), ty, i as u32 + 1);
             *self

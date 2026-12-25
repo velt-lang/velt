@@ -1,4 +1,4 @@
-expected ((f64) => string) | undefined, found (string) => string
+expected string, found f64
 `Below` must have a field `b: string | undefined` to implement `A`
 method value `f.setup` compared by identity: each read of a method is a new function
 a class may leave out an optional member, but `Has`, which extends `Below`, declares `b`

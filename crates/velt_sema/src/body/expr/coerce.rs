@@ -309,13 +309,20 @@ impl FnCx<'_, '_> {
             return Err(h);
         }
         // A function with properties as one whose call can't be made: the same object
-        // (`never_call`).
-        let h = match self.never_call_upcast(h, exp) {
+        // (`never_call`). So is an object literal with accessors as data (`object_view_cast`).
+        let h = match (self.never_call_upcast(h, exp)).or_else(|h| self.literal_as_data(h, exp)) {
             Ok(v) => return Ok(v),
             Err(h) => h,
         };
         if self.cx.dynamic(h.ty).is_some() || self.cx.dynamic(exp).is_some() {
-            return self.coerce_dynamic(h, exp, self.adapting);
+            // The object a dynamic value holds, given where an object type is expected.
+            let from_dynamic = self.cx.dynamic(h.ty).is_some();
+            let out = self.coerce_dynamic(h, exp, self.adapting)?;
+            if from_dynamic {
+                self.note_given_fill(exp);
+                self.note_given_view(&out);
+            }
+            return Ok(out);
         }
         // `Record<string, any>` as a `Record<string, unknown>` (or back), also in arrays,
         // nullables, maps and function types: the same value (`Ctx::same_but_any_unknown`).
@@ -324,15 +331,15 @@ impl FnCx<'_, '_> {
             let span = h.span;
             return Ok(self.mk(H::Upcast(Box::new(h)), exp, span));
         }
+        // Types that name themselves, one but for their names: the same value.
+        if self.cx.one_recursive(h.ty, exp) {
+            let span = h.span;
+            return Ok(self.mk(H::Upcast(Box::new(h)), exp, span));
+        }
         // Two forms of one anonymous object type (a generic shape at concrete arguments and the
         // written shape, crate::anon): the same values, so only the type changes.
-        if self.cx.canon(h.ty) == self.cx.canon(exp) {
-            let mut h = h;
-            h.ty = exp;
-            return Ok(h);
-        }
-        // `T & object` and `T` at a `T extends object` (crate::intersections).
-        if self.same_under_bounds(h.ty, exp) {
+        // So are `T & object` and `T` at a `T extends object` (crate::intersections).
+        if self.cx.canon(h.ty) == self.cx.canon(exp) || self.same_under_bounds(h.ty, exp) {
             let mut h = h;
             h.ty = exp;
             return Ok(h);
@@ -520,6 +527,10 @@ impl FnCx<'_, '_> {
             let span = h.span;
             return Ok(self.mk(H::Upcast(Box::new(h)), exp, span));
         }
+        let h = match self.as_rejecting(h, exp) {
+            Ok(h) => return Ok(h),
+            Err(h) => h,
+        };
         if self.cx.class_of(exp).is_some() && self.cx.class_of(h.ty).is_some() {
             return self.upcast(h, exp).or_else(|h| self.widen_fresh(h, exp));
         }
@@ -724,73 +735,5 @@ impl FnCx<'_, '_> {
     /// Is `found` acceptable where `expected` is required (without conversion)?
     pub fn compatible(&self, expected: TyId, found: TyId) -> bool {
         expected == found || self.cx.ty.is_bottom(found) || expected == self.cx.ty.error
-    }
-}
-
-impl FnCx<'_, '_> {
-    /// Is `from` a function type returning `never` with the parameters of function type `to`,
-    /// which returns something else? `Some(Some(f))` when `to` returns nothing: `f` is `from`
-    /// returning nothing (with the errors of `from`).
-    fn never_result_converts(&mut self, from: TyId, to: TyId) -> Option<Option<TyId>> {
-        let (
-            TyKind::FnPtr {
-                params: fp,
-                ret: fr,
-                rest: fx,
-                ..
-            },
-            TyKind::FnPtr {
-                params: tp,
-                ret: tr,
-                rest: tx,
-                ..
-            },
-        ) = (self.cx.ty.kind(from), self.cx.ty.kind(to))
-        else {
-            return None;
-        };
-        if fp != tp || fx != tx || *fr != self.cx.ty.never || tr == fr {
-            return None;
-        }
-        let (params, rest, ret) = (fp.clone(), *fx, *tr);
-        let TyKind::FnPtr { throws, .. } = *self.cx.ty.kind(from) else {
-            return None;
-        };
-        if ret != self.cx.ty.unit {
-            return Some(None);
-        }
-        let void = self.cx.ty.intern(TyKind::FnPtr {
-            params,
-            ret,
-            throws,
-            rest,
-        });
-        Some(Some(void))
-    }
-
-    /// Is function type `from` function type `to` with trailing `void` parameters added?
-    fn drops_void_params(&self, from: TyId, to: TyId) -> bool {
-        let (
-            TyKind::FnPtr {
-                params: fp,
-                ret: fr,
-                throws: ft,
-                rest: false,
-            },
-            TyKind::FnPtr {
-                params: tp,
-                ret: tr,
-                throws: tt,
-                rest: false,
-            },
-        ) = (self.cx.ty.kind(from), self.cx.ty.kind(to))
-        else {
-            return false;
-        };
-        fp.len() > tp.len()
-            && fp[..tp.len()] == tp[..]
-            && fp[tp.len()..].iter().all(|&p| p == self.cx.ty.unit)
-            && fr == tr
-            && (ft == tt || *ft == self.cx.ty.never)
     }
 }

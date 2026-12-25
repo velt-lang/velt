@@ -1,0 +1,19 @@
+class Base {
+  step(n: number): number {
+    return n;
+  }
+  pick<T>(xs: T[]): T {
+    return xs[0];
+  }
+}
+class B extends Base {
+  step = (s: string): number => s.length;
+}
+class C extends Base {
+  step = (n: number): string => "x";
+}
+class D extends Base {
+  step = 5;
+}
+const all: Base[] = [new B(), new C(), new D()];
+console.log(all.length);

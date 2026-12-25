@@ -6,9 +6,9 @@
 // A set is a list of chunks of slots (cycles_slots.velt); a slot holds an object, its descriptor
 // and its count of references during a collection. Slots never move except when a
 // collection compacts the set, so an object's count word holds its slot's number: the object's
-// free empties its slot with one store (lowering inlines it, rc.rs `untrack`), without finding its
-// owner, and a collection finds a child's slot, and whether it is this set's, from the child
-// itself. An emptied slot stays until the next collection compacts the set, which also writes each
+// free empties its slot with one store (lowering inlines it, rc_tracked.rs `untrack`), without
+// finding its owner, and a collection finds a child's slot, and whether it is this set's, from the
+// child itself. An emptied slot stays until the next collection compacts the set, which also writes each
 // moved object's new number.
 //
 // A set also counts the objects that joined it since its last collection, and the count that
@@ -27,13 +27,13 @@ import {
   clearNumber,
   fillCounted,
   fillSlot,
-  giveChunk,
   putNumber,
   slotDesc,
   slotObject,
   slotOfObject,
   takeChunk,
 } from "./cycles_slots";
+import { R_CANDIDATES, R_LINKS, R_STACK } from "./cycles_notes";
 import { DUE, STATE } from "./cycles_due";
 import { inline, noInline } from "velt/lang/intrinsics";
 import { ownerSet, setOwnerSet } from "#cycles-owner";
@@ -77,7 +77,11 @@ export const TS_LEFT: usize = 48;
 const TS_LIMIT: usize = 56;
 /** The last chunk's `CH_BIAS`. */
 const TS_BIAS: usize = 64;
-const TS: usize = 72;
+/** The search in steps under way (cycles_steps.velt), or 0. */
+export const TS_RUN: usize = 72;
+/** The holds on the set's collections (cycles_holds.velt). */
+export const TS_HOLDS: usize = 80;
+const TS: usize = 88;
 
 /** The first threshold; after a collection, twice the objects it left (at least this). */
 export const FIRST_THRESHOLD: usize = 4096;
@@ -94,6 +98,8 @@ export function newSet(): usize {
   st(ts + TS_LEFT, 0);
   st(ts + TS_LIMIT, 0);
   st(ts + TS_BIAS, 0);
+  st(ts + TS_RUN, 0);
+  st(ts + TS_HOLDS, 0);
   return ts;
 }
 
@@ -236,6 +242,7 @@ export function countOf(o: usize): usize {
  * count (`countOf`) in its slot for a collection (`slotRefs`): the objects it holds.
  */
 export function compact(ts: usize): usize {
+  dropRun(ts);
   const first = ld(ts + TS_FIRST);
   if (first === 0) {
     return 0;
@@ -304,74 +311,45 @@ export function compact(ts: usize): usize {
   return n;
 }
 
-/** The objects in `ts` (its slots not emptied). */
-export function trackedCount(ts: usize): usize {
-  let n: usize = 0;
-  let ch = ld(ts + TS_FIRST);
-  const end = ld(ts + TS_END);
-  while (ch !== 0) {
-    let s = ch + CH_SLOTS;
-    while (s !== end && !atChunkEnd(ch, s)) {
-      if (slotObject(s) !== 0) {
-        n++;
-      }
-      s += SLOT;
-    }
-    if (s === end) {
-      return n;
-    }
-    ch = ld(ch + CH_NEXT);
-  }
-  return n;
+/** Moves the object in slot `from` to the free slot `to`, of a chunk whose `CH_BIAS` is `bias`. */
+export function moveSlot(to: usize, from: usize, bias: u64): void {
+  const o = slotObject(from);
+  fillSlot(to, o, slotDesc(from));
+  clearNumber(o);
+  putNumber(o, to, bias);
+  st64(from + S_OBJ, 0);
 }
 
-/** Gives back a tracked set's blocks (its chunks to the pool): none of its objects refers to it. */
-export function dropSet(ts: usize): void {
-  let ch = ld(ts + TS_FIRST);
-  while (ch !== 0) {
-    const next = ld(ch + CH_NEXT);
-    giveChunk(ch);
-    ch = next;
-  }
-  free(ts);
+/** The slots of `ts` end at `end` in chunk `ch`: those after it are all emptied. */
+export function shrink(ts: usize, ch: usize, end: usize): void {
+  const joined = joins(ts);
+  setLast(ts, ch);
+  st(ts + TS_END, end);
+  setJoins(ts, joined);
 }
 
-/** Whether every slot of `ts` is emptied (its objects all freed or sent away). */
-export function isEmpty(ts: usize): bool {
-  let ch = ld(ts + TS_FIRST);
-  const end = ld(ts + TS_END);
-  while (ch !== 0) {
-    let s = ch + CH_SLOTS;
-    while (s !== end && !atChunkEnd(ch, s)) {
-      if (slotObject(s) !== 0) {
-        return false;
-      }
-      s += SLOT;
-    }
-    if (s === end) {
-      return true;
-    }
-    ch = ld(ch + CH_NEXT);
-  }
-  return true;
+/** After a collection that left `left` objects, `joined` of the program's joined meanwhile. */
+export function settle(ts: usize, left: usize, joined: usize): void {
+  st(ts + TS_THRESHOLD, left * 2 > FIRST_THRESHOLD ? left * 2 : FIRST_THRESHOLD);
+  st(ts + TS_LEFT, left);
+  setJoins(ts, joined);
 }
 
-/** Marks every object of `ts` as in no set (its owner ends; the set is dropped after). */
-export function untrackAll(ts: usize): void {
-  let ch = ld(ts + TS_FIRST);
-  const end = ld(ts + TS_END);
-  while (ch !== 0) {
-    let s = ch + CH_SLOTS;
-    while (s !== end && !atChunkEnd(ch, s)) {
-      const o = slotObject(s);
-      if (o !== 0) {
-        clearNumber(o);
-      }
-      s += SLOT;
-    }
-    if (s === end) {
-      return;
-    }
-    ch = ld(ch + CH_NEXT);
+function freeVec(v: usize): void {
+  if (v !== 0) {
+    free(v);
   }
+}
+
+/** Gives up the search in steps over `ts`, if one is under way: its notes mean nothing any more. */
+export function dropRun(ts: usize): void {
+  const r = ld(ts + TS_RUN);
+  if (r === 0) {
+    return;
+  }
+  freeVec(ld(r + R_STACK));
+  freeVec(ld(r + R_CANDIDATES));
+  freeVec(ld(r + R_LINKS));
+  free(r);
+  st(ts + TS_RUN, 0);
 }

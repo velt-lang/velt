@@ -16,6 +16,7 @@
 
 mod any_call_fns;
 pub(crate) mod any_calls;
+pub(crate) mod any_endings;
 mod any_generators;
 pub(crate) mod any_missed;
 mod checks;
@@ -29,6 +30,7 @@ mod hints;
 mod infer;
 mod inits;
 mod method_sites;
+mod one_promise;
 mod own_errors;
 mod promise_flows;
 mod promise_sites;
@@ -36,6 +38,7 @@ mod promise_vars;
 mod proxy_field_fns;
 mod proxy_fields;
 mod recheck;
+pub(crate) mod recursive_types;
 mod sets;
 mod site_twins;
 pub(crate) mod slot_generators;
@@ -46,12 +49,17 @@ mod std_values;
 mod store_origins;
 mod tdz_stops;
 mod traps;
+mod type_sizes;
 mod union_names;
+mod value_origins;
 mod var_known;
 mod vars;
 mod walk;
 #[cfg(test)]
 mod walk_tests;
+mod wrappers;
+mod written_args;
+pub(crate) use wrappers::{gives_wrappers, Wrapped};
 mod written_params;
 
 use rustc_hash::FxHashSet;
@@ -66,6 +74,7 @@ pub(crate) use infer::{infer_all, slot_group_final as slot_throws, srcs_final};
 pub(crate) use inits::InitsSeen;
 pub(crate) use promise_sites::written_init_type;
 pub(crate) use recheck::{adds_errors, first_check_only};
+pub(crate) use value_origins::Origins;
 
 use crate::ctx::Ctx;
 use crate::defs::ThrowSrc;

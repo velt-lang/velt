@@ -174,10 +174,7 @@ impl Ctx<'_> {
             match self.ty.kind(t).clone() {
                 // A type whose fields never end: the program is rejected
                 // (`crate::expansive_types`). A deep type that is not one is walked to its end.
-                TyKind::Adt(d, a)
-                    if self.ty.args_too_deep(&a)
-                        && crate::expansive_types::is_expansive(self, d) =>
-                {
+                TyKind::Adt(d, a) if self.grows_without_end(d, &a) => {
                     self.objects.expansive_cut = Some(d);
                 }
                 TyKind::Adt(d, a) if self.is_object_type(t) => {
@@ -198,6 +195,9 @@ impl Ctx<'_> {
                 }
                 TyKind::Dyn(i, _) if self.literal_ifaces.contains(&i) => {
                     self.object_impls.sources.push(t);
+                }
+                TyKind::Dyn(i, _) if !crate::any_iface_sites::std_def(self, i) => {
+                    self.object_impls.views.ifaces.push(t);
                 }
                 TyKind::Adt(d, _)
                     if self.class_of(t).is_some()
@@ -529,7 +529,8 @@ impl Ctx<'_> {
 
     /// The number of arguments a field of type `f` takes when it fills method `m` (whose
     /// interface arguments and implementor are `full`): its parameters are the method's first
-    /// ones, it has no rest parameter, throws what the method may (anything, without a
+    /// ones or wider (`Ctx::param_takes`), those past the method's may be `undefined`, it has no
+    /// rest parameter, throws what the method may (anything, without a
     /// `throws` clause) and returns what a plain assignment takes as the method's result (in
     /// `module`; anything for a `void` method, `Ctx::assigns`).
     fn fn_fills_method(
@@ -553,12 +554,12 @@ impl Ctx<'_> {
         let throws_fit = throws == self.ty.never
             || m.throws.is_none()
             || self.ty.promise_payload(m.ret).is_some();
-        if rest || !throws_fit || params.len() > m.params.len() {
+        if rest || !throws_fit || (m.rest && params.len() > m.params.len()) {
             return None;
         }
-        for (p, want) in params.iter().zip(&m.params) {
-            let want = self.subst(want.ty, full);
-            if !self.same_ty(*p, want) {
+        for (k, p) in params.iter().enumerate() {
+            let given = m.params.get(k).map(|g| self.subst(g.ty, full));
+            if !self.param_takes(*p, given, module) {
                 return None;
             }
         }

@@ -60,6 +60,17 @@ impl FnCx<'_, '_> {
         let ty = s.ty;
         let tested = self.tested_nullish == Some(span);
         if let Some((stmts, cond, read)) = self.element_test(lhs) {
+            // `(xs[i] ?? xs[j]) || d` (`past_end`).
+            let ty = match self.value_asked(rhs)
+                && !self
+                    .cx
+                    .ty
+                    .nothing_of(ty)
+                    .is_some_and(hir::Nothing::has_undefined)
+            {
+                true => self.cx.ty.option_of(ty, hir::Nothing::Undefined),
+                false => ty,
+            };
             let ast = mk(
                 E::Cond {
                     cond: Box::new(cond),
@@ -345,6 +356,10 @@ impl FnCx<'_, '_> {
         // A type parameter reads as its class bound (`T extends RegExpMatch`).
         let bounded = self.class_bound(base.ty).unwrap_or(base.ty);
         if !self.cx.ty.is_numeric(key) || !self.reads_past_end(bounded) {
+            return None;
+        }
+        // The value tells of `s[1.5]`, not the bounds (`missing_untested`).
+        if bounded == self.cx.ty.str_ && self.may_be_fraction(index) {
             return None;
         }
         let mut stmts = vec![];

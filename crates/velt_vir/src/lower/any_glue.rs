@@ -11,6 +11,7 @@ use super::any_awaited::Awaits;
 use super::any_member::{ST_CLASS_CALL, ST_NOT_FN, ST_OK, ST_UNSUPPORTED};
 use super::any_proxy::ProxyKey;
 use super::glue::Glue;
+use super::hook_calls::{self as hooks, HookTy};
 use super::operand::proj;
 use super::{cint, FnLower};
 use crate::vir::{self, BinOp, Callee, Operand, Place, Proj, Rvalue, Terminator, Ty, STR_AGG};
@@ -74,43 +75,53 @@ impl FnLower<'_, '_> {
 
     /// The members of `d` a call through `any` may reach: `dyn_members_of`, or, in a program
     /// that has no members by name (`Program::dyn_members` is `None`: only std's hook modules
-    /// use members of an `any`), std class `d`'s methods under std's own symbol keys that such a
-    /// call names (`std/lang/hooks/any_walk.velt`'s `[MAP_CURSOR]()` of a `Map`'s iterator). No
+    /// use members of an `any`), the methods of `d`, or of a base class, that std declares under its
+    /// own symbol keys and such a call names (`std/lang/hooks/any_walk.velt`'s `[MAP_WALK]()` of a
+    /// `Map`, or `[SET_WALK]()` of a class that extends `Set`). No
     /// program can name those keys (std-layout.md §10b), and the methods are live with their class.
     fn call_members_of(&mut self, d: DefId) -> Vec<DynMember> {
         if self.cx.hir.dyn_members().is_some() {
             return self.dyn_members_of(d);
         }
-        let (class, generics) = {
-            let a = self.cx.adt_def(d);
-            (a.name.clone(), a.generics)
-        };
-        if !velt_common::std_modules::is_std(&class) {
-            return vec![];
-        }
+        let generics = self.cx.adt_def(d).generics;
         let keys: Vec<String> = (self.cx.boxing.any_call_keys.all())
             .filter(|k| k.starts_with('\u{FFFF}'))
             .cloned()
             .collect();
+        if keys.is_empty() {
+            return vec![];
+        }
         let args: Vec<TyId> = (0..generics)
             .map(|k| self.cx.intern(TyKind::Param(k)))
             .collect();
-        let owner = self.cx.intern(TyKind::Adt(d, args));
-        let mut out = vec![];
-        for key in keys {
-            let full = format!("{class}.{key}");
-            let found = self.cx.hir.all_defs().iter().position(|f| match f {
-                hir::Def::Fn(f) => f.name == full && f.self_ty.is_some(),
-                _ => false,
-            });
-            if let Some(i) = found {
-                out.push(DynMember {
-                    name: key,
-                    kind: DynMemberKind::Method,
-                    def: DefId(i as u32),
-                    owner,
-                    rest: false,
+        let own = self.cx.intern(TyKind::Adt(d, args));
+        let mut out: Vec<DynMember> = vec![];
+        for owner in self.cx.self_and_bases(own) {
+            let TyKind::Adt(c, _) = self.cx.kind(owner) else {
+                continue;
+            };
+            let class = self.cx.adt_def(c).name.clone();
+            if !velt_common::std_modules::is_std(&class) {
+                continue;
+            }
+            for key in &keys {
+                if out.iter().any(|m| m.name == *key) {
+                    continue;
+                }
+                let full = format!("{class}.{key}");
+                let found = self.cx.hir.all_defs().iter().position(|f| match f {
+                    hir::Def::Fn(f) => f.name == full && f.self_ty.is_some(),
+                    _ => false,
                 });
+                if let Some(i) = found {
+                    out.push(DynMember {
+                        name: key.clone(),
+                        kind: DynMemberKind::Method,
+                        def: DefId(i as u32),
+                        owner,
+                        rest: false,
+                    });
+                }
             }
         }
         out
@@ -292,14 +303,11 @@ impl FnLower<'_, '_> {
                 // A left-out optional field `q?: T` is JavaScript's `undefined` (its type's own
                 // nothing, whether absent or present).
                 let optional = f.optional;
-                let anon = self.cx.adt_def(d).kind == hir::AdtKind::Anon;
                 if let Some((cell, value)) = self.cx.cell_field(ty, i as u32) {
                     let fp = self.field_place(&vp, ty, i as u32);
                     self.any_get_cell(&fp, (fty, cell, value), &outp);
-                } else if anon && matches!(self.cx.kind(fty), TyKind::Unit) {
-                    self.void_field_panic(name);
-                    self.ret_status(ST_UNSUPPORTED);
                 } else if self.cx.any_boxable(fty) {
+                    self.check_void_field(name, fty);
                     let fp = self.field_place(&vp, ty, i as u32);
                     // A field a constructor let escape unset reads `undefined` (unset_reads.rs).
                     self.when_unset(&fp, ty, i as u32, |lw| {
@@ -330,7 +338,10 @@ impl FnLower<'_, '_> {
                 self.switch_to(next);
             }
             for m in self.dyn_members_of(d) {
-                if m.kind.is_setter() || fields.contains(&m.name) {
+                if m.kind.is_setter() || hidden_field(&m) || fields.contains(&m.name) {
+                    continue;
+                }
+                if self.cx.std_only(&m) {
                     continue;
                 }
                 let next = self.on_key(key, &m.name);
@@ -461,6 +472,16 @@ impl FnLower<'_, '_> {
                 self.ret_status(ST_OK);
             }
             TyKind::Tuple(es) => self.any_tuple_index(data, i, &outp, ty, &es),
+            // The unit there, or `undefined`, where the program's own code reads an element.
+            TyKind::Str
+                if self.cx.std_used(super::any_member::ANY_INDEX)
+                    && (self.cx).std_hook_callable(velt_common::std_hook!(any_string_index)) =>
+            {
+                let s = hooks::ty::Str::arg(Operand::Copy(Place::local(data)));
+                let i = hooks::ty::F64::arg(Operand::Copy(Place::local(i)));
+                hooks::any_string_index(self, s, i).emit_to(self, outp);
+                self.ret_status(ST_OK);
+            }
             TyKind::Adt(..) if self.is_regexp_match(ty) => self.any_index_match(data, i, &outp, ty),
             TyKind::Adt(d, _) if self.reflect_typed_array(d) => {
                 self.any_index_typed((data, i), &outp, ty, d)
@@ -570,7 +591,7 @@ impl FnLower<'_, '_> {
         }
         for m in self.call_members_of(d) {
             let field = fields.contains(&m.name) && !this_methods.contains(&m.name);
-            if m.kind.is_setter() || field || !self.cx.any_called(&m.name) {
+            if m.kind.is_setter() || field || hidden_field(&m) || !self.cx.any_calls(&m) {
                 continue;
             }
             let next = self.on_key(key, &m.name);
@@ -644,6 +665,13 @@ impl FnLower<'_, '_> {
     ) {
         let outp = self.any_out(out);
         match self.cx.kind(ty) {
+            // A function whose call can't be made (`(...args: never) => R`), or one with properties
+            // seen as such: no value of that type is in an `any` a program calls but as the
+            // function it is (velt_sema `never_call.rs`), and nothing is its arguments' array.
+            _ if self.cx.rest_of_never(ty) => {
+                self.any_drop_args(argv, 0, argc);
+                self.ret_status(ST_UNSUPPORTED);
+            }
             TyKind::FnPtr { .. } => {
                 let fp = self.any_value_place(data, ty);
                 self.any_apply_rest(&fp, ty, false, (argv, argc), &outp);
@@ -698,7 +726,7 @@ impl FnLower<'_, '_> {
         (argv, argc): (vir::Local, vir::Local),
         out: &Place,
     ) -> bool {
-        let Some(tag) = self.class_object_tag(fty) else {
+        let Some(tag) = self.cx.class_object_tag(fty) else {
             return false;
         };
         let hook = match self.cx.kind(tag) {
@@ -720,4 +748,11 @@ impl FnLower<'_, '_> {
         self.ret_status(ST_CLASS_CALL);
         true
     }
+}
+
+/// Is `m`, no field a program can name (`member_fields`), the entry of a `readonly` one: a
+/// `private readonly` field of a standard-library class? Its `def` is the class, no method, and
+/// the value has no such property.
+fn hidden_field(m: &DynMember) -> bool {
+    m.kind == DynMemberKind::ReadonlyField
 }

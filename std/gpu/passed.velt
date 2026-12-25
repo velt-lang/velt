@@ -43,12 +43,12 @@ export function gpuPassed(type: GpuType, rules: GpuPassRules = {}): GpuPassed {
   const own = isOwn(type.name);
   const take =
     own || type.fields.length == 0
-      ? passOne(p, type, rules.result, true, "", "")
+      ? passOne(p, type, rules.result, "", "")
       : `${type.name}(${type.fields
       .map((f) => {
         const builtin = rules.builtins[f.name] ?? "";
         const mix = rules.mix[f.name] ?? "";
-        return passOne(p, f.type, `${rules.result}.${f.symbol}`, false, builtin, mix);
+        return passOne(p, f.type, `${rules.result}.${f.symbol}`, builtin, mix);
       })
       .join(", ")})`;
   return {
@@ -77,31 +77,15 @@ function hasFloat(type: GpuType): bool {
   return type.name.includes("f32") || type.fields.some((f) => hasFloat(f.type));
 }
 
-/**
- * Passes on what `read` is, a `type`, as it is there where it is `whole`, or as it lies in a struct;
- * gives the text that makes it again.
- */
-function passOne(
-  p: Passing,
-  type: GpuType,
-  read: string,
-  whole: bool,
-  builtin: string,
-  mix: string,
-): string {
+/** Passes on what `read` is, a `type`, and gives the text that makes it again. */
+function passOne(p: Passing, type: GpuType, read: string, builtin: string, mix: string): string {
   if (type.name.startsWith("mat") && isOwn(type.name)) {
-    const columns = type.fields.map((f, k) => {
-      const column = whole || type.stored == type.name ? `${read}[${k}]` : `${read}.${f.name}`;
-      const asIs = whole || type.stored == type.name;
-      return passOne(p, f.type, column, asIs, builtin, mix);
-    });
-    return `${whole ? type.name : type.stored}(${columns.join(", ")})`;
+    const columns = type.fields.map((f, k) => passOne(p, f.type, `${read}[${k}]`, builtin, mix));
+    return `${type.name}(${columns.join(", ")})`;
   }
   if (type.fields.length > 0 && !isOwn(type.name)) {
-    const fields = type.fields.map(
-      (f) => passOne(p, f.type, `${read}.${f.symbol}`, false, builtin, mix),
-    );
-    return `${type.stored}(${fields.join(", ")})`;
+    const fields = type.fields.map((f) => passOne(p, f.type, `${read}.${f.symbol}`, builtin, mix));
+    return `${type.name}(${fields.join(", ")})`;
   }
   const name = `gpu_${p.members.length}`;
   const isBool = type.name == "bool";
@@ -112,13 +96,8 @@ function passOne(
     p.given.push(`select(0u, 1u, ${read})`);
     return `${taken} != 0u`;
   }
-  if (type.fields.length == 0 || whole || type.stored == type.name) {
-    p.given.push(read);
-    return taken;
-  }
-  // A vector that lies in its struct as its numbers.
-  p.given.push(`${type.name}(${type.fields.map((f) => `${read}.${f.name}`).join(", ")})`);
-  return `${type.stored}(${type.fields.map((f) => `${taken}.${f.name}`).join(", ")})`;
+  p.given.push(read);
+  return taken;
 }
 
 /** What stands before a member of type `type`. */

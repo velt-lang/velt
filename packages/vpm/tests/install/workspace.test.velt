@@ -47,6 +47,23 @@ function locked(dir: string): string[] {
 }
 
 describe("a member's install", () => {
+  it("names what std has taken over from a member, not from a package it uses", async () => {
+    const r = new Repo();
+    await r.publish("velt/kv", "1.0.0");
+    await r.publish("velt/sql", "1.0.0");
+    await r.publish("util", "1.0.0", `dependencies: { "velt/sql": "1" }`);
+    r.file(`members: ["app", "tool"]`);
+    r.member("app", "app", `util: "1"`);
+    r.member("tool", "tool", `"velt/kv": "1"`);
+    const std = join(r.root, "std");
+    put(std, "kv/index.velt", "");
+    put(std, "sql/index.velt", "");
+    expect((await r.all({ ...PLAIN, std })).notes).toEqual([
+      `\`velt/kv\` is part of std in velt ${PLAIN.toolchain}: the dependency isn't used and can be removed`,
+    ]);
+    expect(locked(r.dir)).toEqual(["app workspace+app", "tool workspace+tool", "util registry"]);
+  });
+
   it("has what the member uses, and locks every member", async () => {
     const r = new Repo();
     await r.publish("util", "1.0.0");

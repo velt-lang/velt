@@ -31,7 +31,7 @@ use std::mem::ManuallyDrop;
 use crate::ctx::Ctx;
 use crate::hir::DefId;
 pub(crate) use crate::kept_reload::Facts;
-use crate::kept_reload::{decl_at, decl_path, find_decl, hash_of, others_stay, signature};
+use crate::kept_reload::{decl_at, decl_path, find_decl, hash_of_module, others_stay, signature};
 use crate::std_load::StdLoads;
 use crate::SourceModule;
 
@@ -420,6 +420,7 @@ impl KeptCheck {
                 path: old.path.clone(),
                 is_std: old.is_std,
                 package: old.package.clone(),
+                worker_class: old.worker_class,
                 extra: old.extra,
                 file: old.file,
                 ast,
@@ -493,7 +494,7 @@ impl KeptCheck {
             }
             for (i, (now, then)) in facts.modules.iter().zip(&kept_facts.modules).enumerate() {
                 let same = match edited_modules.contains(&i) {
-                    true => modules.get(i).is_some_and(|m| *now == hash_of(&m.ast)),
+                    true => modules.get(i).is_some_and(|m| *now == hash_of_module(m)),
                     false => now == then,
                 };
                 if !same {

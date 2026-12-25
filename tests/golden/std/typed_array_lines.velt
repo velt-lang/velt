@@ -1,0 +1,30 @@
+// Where `console.log` breaks a typed array over lines: the name before the bracket counts, as in
+// Node. Output is Node 22's.
+// check: no leaks
+console.log(new Float32Array([5e-324, NaN, 123.456, 3, 4294967296, -2147483649]));
+for (let n = 1; n <= 7; n++) {
+  // Around the width where the entries stop fitting on one line.
+  for (let w = Math.trunc(48 / n) - 6; w <= 58 / n; w++) {
+    if (w > 0 && w <= 15) {
+      console.log(new Float64Array(n).fill(10 ** (w - 1)));
+    }
+  }
+}
+for (let last = 100; last <= 1000000; last *= 10) {
+  const n = 1000000000;
+  console.log(new Int32Array([n, n, n, last]), { y: new Int32Array([n, n, n, last]) });
+  console.log([new Int32Array([n, n, n, last])], new Uint32Array([n, n, n, last]).subarray(1));
+}
+
+class Samples {
+  values: Float64Array = new Float64Array([123456789012, 123456789012, 123456789012, 12345678]);
+  few: Uint8Array = new Uint8Array(3);
+}
+
+console.log(new Samples(), new Uint8Array(0), new Uint8Array(120));
+console.log(
+  new Headers([
+    ["content-type", "text/plain"],
+    ["x-long-header-name", "a value of 30 characters......"],
+  ]),
+);

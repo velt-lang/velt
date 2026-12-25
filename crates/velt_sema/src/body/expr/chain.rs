@@ -92,13 +92,40 @@ impl FnCx<'_, '_> {
             return Some(h);
         }
         let object = chain_object(link)?;
+        let takes = self.takes_past_end(exp, e.span);
+        if takes {
+            if let Some((present, read)) = self.present_element(object) {
+                let at = read.span;
+                let r = self.reading(at, |s| {
+                    s.past_object(e, link, &read, (true, true), exp, want)
+                })?;
+                return Some(self.where_present(present, r, e.span));
+            }
+            self.asks_for_element(object);
+        }
+        self.past_object(e, link, object, (takes, false), exp, want)
+    }
+
+    /// `short_circuit_at` of `link` with `object` as its object: as written, or (`present`) the
+    /// read of an element that is there, in a chain that may give `undefined` anyway. `takes`:
+    /// `takes_past_end` of the chain.
+    fn past_object(
+        &mut self,
+        e: &ast::Expr,
+        link: &ast::Expr,
+        object: &ast::Expr,
+        (takes, present): (bool, bool),
+        exp: Option<TyId>,
+        want: Want,
+    ) -> Option<hir::Expr> {
         let name = format!("<chain@{}>", link.span.lo);
         let rest = rewrite(e, link.span, &name, object.span);
         let span = e.span;
         // A view of a nothing (`null!`) gives `undefined` where that fits (nothing_slot.rs).
         let fits = self.undefined_fits(exp, span);
-        let s = self.link_object(object, fits, |s| s.test_operand(object, None, Want::Borrow));
-        let s = match self.takes_undefined(exp, span) {
+        let undefined = self.takes_undefined(exp, span);
+        let s = self.link_object(object, fits, |s| s.chain_operand_of(object, undefined));
+        let s = match undefined {
             true => self.missing_option(s),
             false => s,
         };
@@ -132,16 +159,27 @@ impl FnCx<'_, '_> {
             .is_some_and(|d| d != crate::any::Dynamic::Unknown);
         let (l, mode) = self.option_binding(&s, payload.unwrap_or(s.ty), &name, false);
         self.note_readonly_binding(l, object, &s);
+        let checked = payload.and_then(|p| self.checked_link(object, l, p, link.span));
         self.push_scope();
         if let Some(scope) = self.f.scopes.last_mut() {
-            scope.names.insert(name, l);
+            scope
+                .names
+                .insert(name, checked.as_ref().map_or(l, |(held, _)| *held));
         }
-        let known = payload.is_some() || dynamic;
-        if payload.is_some() {
-            self.index_reads.open = Some(rest.span);
+        if let Some(live) = payload.and_then(|p| self.chain_members(object, p)) {
+            self.narrow(&crate::body::narrow::Fact::Members(l, live));
         }
-        let r = self.expr(&rest, if known { None } else { exp }, want);
+        let known = payload.is_some() || dynamic || present;
+        if known || takes {
+            (self.index_reads.open, self.index_reads.asked) = (Some(rest.span), payload.is_none());
+        }
+        let exp = if known { None } else { exp };
+        let r = self.past_link(object, reads_more(&rest), |s| s.expr(&rest, exp, want));
         self.pop_scope();
+        let r = match checked {
+            Some((held, value)) => self.link_block(held, value, r),
+            None => r,
+        };
         if dynamic {
             // `a?.b.c` on an `any` `a`: `undefined` when `a` is `null` or `undefined`.
             return Some(self.dynamic_chain_match(s, l, mode, r, span));
@@ -288,6 +326,16 @@ fn nearest_link(e: &ast::Expr) -> Option<&ast::Expr> {
         return Some(e);
     }
     nearest_link(chain_object(e)?)
+}
+
+/// Has the chain `e` arguments or indexes, which may read its object again?
+fn reads_more(e: &ast::Expr) -> bool {
+    match &e.kind {
+        ast::ExprKind::Call { callee, args, .. } => !args.is_empty() || reads_more(callee),
+        ast::ExprKind::Index { .. } => true,
+        ast::ExprKind::Member { object, .. } => reads_more(object),
+        _ => false,
+    }
 }
 
 /// `e` with the link at `link` made non-optional and its object replaced by the local `name`.

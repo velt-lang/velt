@@ -42,9 +42,12 @@ pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     ("anyPromise", Op(I::AnyPromise)),
     ("anyIsPromise", Op(I::AnyIsPromise)),
     ("holdsDynamic", Op(I::HoldsDynamic)),
+    ("holdsString", Op(I::HoldsString)),
     ("anyIsList", Op(I::AnyIsList)),
     ("anyRecordSymbols", Op(I::AnyRecordSymbols)),
     ("anyProxyTarget", Op(I::AnyProxyTarget)),
+    ("anyHasAccessor", Op(I::AnyHasAccessor)),
+    ("anyAccessor", Op(I::AnyAccessor)),
     ("anyZeroSign", Op(I::AnyZeroSign)),
     ("anyMethodCalled", Op(I::AnyMethodCalled)),
     ("anyToPrimitive", AnyToPrimitive),
@@ -67,6 +70,7 @@ pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     ("arraySetLen", Op(I::ArraySetLen)),
     ("arraySwap", Op(I::ArraySwap)),
     ("arraySwapNested", Op(I::ArraySwapNested)),
+    ("arrayTake", Op(I::ArrayTake)),
     ("arrayTruncate", Op(I::ArrayTruncate)),
     ("arrayWithCapacity", Op(I::ArrayWithCapacity)),
     ("arrayZeroed", Op(I::ArrayZeroed)),
@@ -81,6 +85,7 @@ pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     ("atomicStore", Op(I::AtomicStore)),
     // compare.velt
     ("hash", Op(I::Hash)),
+    ("hashBySecret", Op(I::HashBySecret)),
     ("includesEq", Op(I::IncludesEq)),
     ("keyEq", Op(I::KeyEq)),
     ("keyOf", Op(I::KeyOf)),
@@ -108,6 +113,7 @@ pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     // ownership.velt
     ("share", Op(I::Share)),
     ("transfer", Op(I::Transfer)),
+    ("workerInstall", Op(I::WorkerInstall)),
     // reflect.velt
     ("anyReflectCount", Op(I::AnyReflectCount)),
     ("anyReflectHook", Op(I::AnyReflectHook)),
@@ -125,6 +131,7 @@ pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     ("inspect", Op(I::Inspect)),
     ("inspectNested", Op(I::InspectNested)),
     ("throwLoc", Op(I::ThrowLoc)),
+    ("uncaught", Op(I::Uncaught)),
     // native.velt
     ("nativeThreads", Op(I::NativeThreads)),
     // simd.velt
@@ -197,6 +204,7 @@ pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     ("firstFulfilled", Op(I::PromiseAny)),
     ("spawnHandled", Op(I::SpawnHandled)),
     ("lazyPromise", Op(I::PromiseLazy)),
+    ("promisesHandled", Op(I::PromisesHandled)),
     ("moduleStateUsed", Op(I::ModuleStateUsed)),
     // thread_local.velt
     ("threadLocalGet", Op(I::ThreadLocalGet)),
