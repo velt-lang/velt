@@ -51,7 +51,7 @@ pub struct LoadOptions<'a> {
     /// ON_DEMAND_MODULES`) to [`crate::load_more`]. Without it (a caller that gives the check no
     /// load callback, and `VELT_EAGER_STD=1`) they are loaded up front, after everything else.
     pub demand_std: bool,
-    /// Without [`Self::demand_std`]: leave the executor's modules ([`crate::executor_module`]) to
+    /// Without [`Self::demand_std`]: leave the executor's modules to
     /// [`crate::load_more`] still (`VELT_EAGER_STD`): a program loads some only when it calls
     /// them (#2649).
     pub demand_executor: bool,

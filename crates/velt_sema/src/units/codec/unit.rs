@@ -21,7 +21,7 @@ use crate::SourceModule;
 
 /// The version of the encoding: the first bytes of every encoded unit, before the checksum of
 /// the rest ([`checksum`]).
-pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\x8c";
+pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\x8d";
 
 /// The fields of `Ctx` a unit saves (`save`), in order, then those it does not: `skip` (the
 /// caller's, what every check installs again), `memo` (built again on demand: one built over a
@@ -343,6 +343,7 @@ mod special {
                 op_modules,
                 intersection_parts,
                 converts,
+                converts_made,
                 spread_into,
                 reduced,
                 kept,
@@ -356,6 +357,7 @@ mod special {
             op_modules.enc(w);
             intersection_parts.enc(w);
             converts.enc(w);
+            converts_made.enc(w);
             spread_into.enc(w);
             reduced.enc(w);
             // Where each kept error was placed is this check's: not saved.
@@ -374,6 +376,7 @@ mod special {
             self.op_modules = Codec::dec(r);
             self.intersection_parts = Codec::dec(r);
             self.converts = Codec::dec(r);
+            self.converts_made = Codec::dec(r);
             self.spread_into = Codec::dec(r);
             self.reduced = Codec::dec(r);
             let of = Codec::dec(r);

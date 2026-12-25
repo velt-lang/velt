@@ -5,17 +5,14 @@ import {
   holdsString,
   arrayWithCapacity,
   hash,
-  holdsDynamic,
   holdsNull,
   nullAs,
   share,
-  slotSize,
 } from "velt/lang/intrinsics";
 import { MAP_LIVE_AT, MAP_LIVE_POSITIONS } from "velt/lang/hooks/keys";
 import { equalByContent, equalByFields } from "velt/lang/equal/generated";
 import { bitAt, pushEntry, pushNullEntry, pushShared } from "velt/lang/map/slots";
 import { FIB, POS_MASK } from "velt/lang/map/layout";
-import { isGone, STRING_BYTES } from "velt/lang/map/gone";
 import { mapPlaceOf } from "velt/lang/map/spread";
 
 /**
@@ -115,8 +112,8 @@ export function mapLiveDeepEquals<K, V>(m: Map<K, V>, other: Map<K, V>, deep: bo
 
 /**
  * Whether entry `e`, whose value is null and whose `V` includes null, is live (holds a null
- * value) rather than deleted: true when the map has no tombstones, else by its key where a deleted
- * one is marked (gone.velt), else when a slot of the index still points at it (a delete removes the entry's slot at once, and leaves zeros for a key
+ * value) rather than deleted: true when the map has no tombstones, else when a slot of the
+ * index still points at it (a delete removes the entry's slot at once, and leaves zeros for a key
  * that needs dropping, which every `hash` takes). It probes from the home of the entry's key's
  * current hash, so while the map has tombstones it misses an entry whose tuple key changed since
  * it was set (`forEach`, `for...of` and the formatting and JSON glue then skip it; the bulk
@@ -125,11 +122,6 @@ export function mapLiveDeepEquals<K, V>(m: Map<K, V>, other: Map<K, V>, deep: bo
 export function mapLiveNull<K, V>(m: Map<K, V>, e: usize): bool {
   if (m.dead == 0) {
     return true;
-  }
-  if (
-    holdsString(m.entryKeys[e]) && !holdsDynamic(m.entryKeys[e]) && slotSize<K>() == STRING_BYTES
-  ) {
-    return !isGone(m.entryKeys[e]);
   }
   const mask = m.slots.length - 1;
   const want = e as u64 + 1;
