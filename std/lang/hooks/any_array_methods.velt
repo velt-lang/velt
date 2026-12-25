@@ -4,7 +4,7 @@
 
 import { anyArg, anyFnArg, anyIntArg } from "./any_methods";
 import { anyJoin, anyString, anyText } from "./any_text";
-import { anyToKept } from "velt/lang/intrinsics";
+import { anyToKept, hookCall } from "velt/lang/intrinsics";
 
 // Arrays: `T` is the element type of the array held; arguments are converted to it as
 // `x as T` converts them (a value of another type is a `TypeError`; a number for an integer `T`
@@ -18,6 +18,11 @@ function anyPos(i: i64, n: i64): i64 {
     return i + n < 0 ? 0 : i + n;
   }
   return i > n ? n : i;
+}
+
+/** Is `x` an array, or a `Proxy` of one (in a program that has proxies)? */
+function isList(x: any): bool {
+  return Array.isArray(x) || hookCall("any_is_array_proxy", x);
 }
 
 export function anyArr_push<T>(a: T[], args: any[]): any {
@@ -134,7 +139,7 @@ export function anyArr_concat<T>(a: T[], args: any[]): any {
   }
   for (let k: i64 = 0; k < (args.length as i64); k++) {
     const x = args[k as usize];
-    if (Array.isArray(x)) {
+    if (isList(x)) {
       // By index: the steps of a loop over an `any` may throw, and the glue calls this as one that
       // doesn't.
       const n = x.length as number;
@@ -334,7 +339,7 @@ export function anyArr_flatMap<T>(a: T[], args: any[]): any {
   for (let i: usize = 0; i < n && i < a.length; i++) {
     const e: any = a[i];
     const part: any = f(e, i as number, a);
-    if (Array.isArray(part)) {
+    if (isList(part)) {
       const len = part.length as number;
       for (let j: number = 0; j < len; j++) {
         out.push(part[j]);
