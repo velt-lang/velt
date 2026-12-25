@@ -233,6 +233,10 @@ fn own_now(cx: &mut Ctx, d: DefId, visited: &mut Visited) -> Option<TyId> {
         crate::body::recheck::read_throws(cx, d);
         common::note_open();
     }
+    // Of a function of std whose errors are the same in every program, what its unit has.
+    if crate::std_known::settled(cx, d) {
+        return cx.fn_throws(d);
+    }
     crate::units::glue::before_throws(cx, d);
     crate::body::ensure_body(cx, d);
     let srcs = cx.try_fn(d)?.throw_srcs.clone();

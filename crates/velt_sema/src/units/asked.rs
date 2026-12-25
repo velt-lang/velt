@@ -140,8 +140,11 @@ impl Question {
     }
 }
 
-/// What the program's own types add to the answers.
-struct OwnTypes {
+/// What the program's own types add to the answers, of its definitions below `seen`.
+#[derive(Clone, Default)]
+pub(crate) struct OwnTypes {
+    seen: u32,
+    impls: usize,
     /// The classes of the unit that a class of the program extends, through any number of others.
     bases: FxHashSet<DefId>,
     /// The interfaces the program has an implementation of, or extends.
@@ -151,50 +154,56 @@ struct OwnTypes {
     /// It has an interface.
     interfaces: bool,
     /// Those of [`NAMES`] that a class of it declares.
-    names: FxHashSet<&'static str>,
+    names: Vec<&'static str>,
 }
 
 /// The methods whose classes a body asks for by name.
 const NAMES: [&str; 3] = ["valueOf", "[Symbol.toPrimitive]", "toJSON"];
 
 impl OwnTypes {
+    /// Of all definitions there are.
     fn of(cx: &Ctx) -> OwnTypes {
-        let (mut bases, mut ifaces) = (FxHashSet::default(), FxHashSet::default());
-        let (mut classes, mut interfaces) = (false, false);
-        let mut names = FxHashSet::default();
-        for i in cx.unit_base.max(cx.both_std_end)..cx.info.len() as u32 {
+        let mut own = OwnTypes::default();
+        own.add(cx);
+        own
+    }
+
+    /// Adds the definitions made since.
+    fn add(&mut self, cx: &Ctx) {
+        let first = cx.unit_base.max(cx.both_std_end).max(self.seen);
+        self.seen = cx.info.len() as u32;
+        for i in first..self.seen {
             match &cx.info[i as usize] {
-                DefInfo::Adt(a) => {
-                    classes |= a.kind == AdtKind::Class;
-                    names.extend(NAMES.iter().filter(|n| a.methods.contains_key(**n)));
+                DefInfo::Adt(a) if a.kind == AdtKind::Class => {
+                    self.classes = true;
+                    for name in NAMES {
+                        if a.methods.contains_key(name) && !self.names.contains(&name) {
+                            self.names.push(name);
+                        }
+                    }
                     let mut base = a.base;
                     while let Some(TyKind::Adt(b, _)) = base.map(|b| cx.ty.kind(b)) {
-                        if !bases.insert(*b) {
+                        if !self.bases.insert(*b) {
                             break;
                         }
                         base = cx.adt(*b).and_then(|b| b.base);
                     }
                 }
                 DefInfo::Iface(_) => {
-                    interfaces = true;
-                    ifaces.insert(DefId(i));
+                    self.interfaces = true;
+                    self.ifaces.insert(DefId(i));
                 }
                 _ => {}
             }
         }
-        let added = cx.impls.iter().skip(cx.unit_sums.impls as usize);
-        ifaces.extend(added.map(|i| i.iface));
-        OwnTypes {
-            bases,
-            ifaces,
-            classes,
-            interfaces,
-            names,
-        }
+        let first = (cx.unit_sums.impls as usize).max(self.impls);
+        self.impls = cx.impls.len();
+        let added = cx.impls.iter().skip(first);
+        self.ifaces.extend(added.map(|i| i.iface));
     }
 
     fn declares(&self, name: &str) -> bool {
-        self.names.contains(name)
+        self.names.contains(&name)
     }
 }
 
@@ -221,13 +230,23 @@ pub(crate) fn answered_otherwise(cx: &mut Ctx) -> Vec<DefId> {
     out
 }
 
-/// Did the unit's function `d` ask one ([`answered_otherwise`])?
-pub(crate) fn is_answered_otherwise(cx: &Ctx, d: DefId) -> bool {
+/// Did the unit's function `d` ask one ([`answered_otherwise`])? Asked while bodies are checked, of
+/// each function of the unit whose errors one of them needs: the program's types are looked through
+/// once.
+pub(crate) fn is_answered_otherwise(cx: &mut Ctx, d: DefId) -> bool {
     let Some(qs) = cx.unit_sums.asked.get(&d) else {
         return false;
     };
-    let own = OwnTypes::of(cx);
-    qs.iter().any(|q| q.changed(cx, d, &own))
+    let settled = cx.object_copies.trap_proxies.is_some();
+    if !settled && qs.iter().any(|q| matches!(q, Question::Facts(_))) {
+        crate::body::settle_program_facts(cx);
+    }
+    let mut own = std::mem::take(&mut cx.units_walk.own);
+    own.add(cx);
+    let qs = &cx.unit_sums.asked[&d];
+    let changed = qs.iter().any(|q| q.changed(cx, d, &own));
+    cx.units_walk.own = own;
+    changed
 }
 
 /// The questions asked since [`begin`], by the body being checked.
