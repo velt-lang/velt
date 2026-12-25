@@ -217,17 +217,16 @@ impl Cx<'_> {
         // sequence (`Boxing::weak_envs`, program-wide, so no shape question depends on it).
         next.weak_graph |= !self.facts.weak_seeds.is_empty() || next.weak_object.get();
         // A collection looks through environments and cells as blocks (glue/cycle_desc.rs), whose
-        // releases stay plain.
-        if next.weak_graph.get() || self.collects_cycles() {
+        // releases stay plain, and a transfer asks through them what holds a closure (std's
+        // transfer_held.velt): nothing is weakly held for either.
+        if next.weak_graph.get() || self.collects_cycles() || self.watches_closures() {
             next.env_traced.set(self.closures_by_key());
-        }
-        if next.weak_graph.get() {
-            let envs = !next.env_traced.whole(record::between()).is_empty();
-            next.weak_envs.set(envs);
+            let traced = !next.env_traced.whole(record::between()).is_empty();
+            next.closures_traced.set(traced);
         }
         // What the trace glue asks of an object whose static type doesn't say its class, also in a
-        // program with the cycle collector.
-        if next.weak_graph.get() || self.collects_cycles() {
+        // program with the cycle collector or a closure a transfer may report.
+        if next.weak_graph.get() || self.collects_cycles() || self.watches_closures() {
             let mut classes: Vec<TyId> = (self.facts.vtable_types.iter().copied())
                 .filter(|&t| self.is_class(t))
                 .collect();
@@ -236,6 +235,8 @@ impl Cx<'_> {
             next.iface_traced.set(self.iface_tables());
         }
         if next.weak_graph.get() {
+            let envs = !next.env_traced.whole(record::between()).is_empty();
+            next.weak_envs.set(envs);
             next.gen_types.set(self.gen_frame_types());
         }
         let mut seeds: Vec<TyId> = self.facts.weak_seeds.iter().copied().collect();
@@ -286,6 +287,19 @@ impl Cx<'_> {
                 }
             }
         }
+    }
+
+    /// Does this pass make a closure that is reported when it reaches another task and is still
+    /// held where it was made (glue/closure_left.rs)?
+    fn watches_closures(&self) -> bool {
+        let changes = self.hir.closure_changes();
+        let mut made = self.facts.closure_envs.iter();
+        made.any(|(_, d, _)| changes.get(d).is_some())
+    }
+
+    /// Does trace glue look into the environments of closures?
+    pub(in crate::lower) fn traces_closures(&self) -> bool {
+        self.boxing.closures_traced.get()
     }
 
     /// Each interface's implementation tables built in this pass, `(index, concrete type)`,

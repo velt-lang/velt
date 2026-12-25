@@ -4,7 +4,8 @@
 //!
 //! - **Classes with a vtable.** Each built class's table has its own trace glue in
 //!   `SLOT_TRACE` (`Glue::ObjTrace`, the walk of exactly its fields), put there in a program
-//!   with weak references or the cycle collector when the class refers to anything the walk visits.
+//!   with weak references, with the cycle collector or whose trace glue looks into closures, when the
+//!   class refers to anything the walk visits.
 //!   Of a class the collector tracks the slot has the descriptor, whose first word is that glue, and
 //!   an object of it is visited with its own class's glue, which the collector knows it by. The glue of a
 //!   value of such a class, counted or not, dispatches on the object's table. A class table
