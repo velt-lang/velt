@@ -9,7 +9,10 @@ use velt_sema::hir::{DefId, TyId, TyKind};
 
 use super::operand::proj;
 use super::{cint, ice, unit, FnLower};
-use crate::vir::{self, BinOp, BlockId, Operand, Place, Proj, Rvalue, Ty};
+use crate::vir::{self, BinOp, BlockId, Const, Operand, Place, Proj, Rvalue, Ty};
+
+/// The fewest members of a union whose tags are changed by a table (`FnLower::new_tags`).
+const MIN_TABLE: u32 = 4;
 
 impl FnLower<'_, '_> {
     /// Convert the owned error value `v` of concrete type `from` into type `to`; the result is
@@ -145,8 +148,76 @@ impl FnLower<'_, '_> {
         Operand::Copy(Place::local(t))
     }
 
+    /// The tag in union `to` of each member of union `from`, where widening changes nothing but
+    /// the tag: every member is a class, whose payload both hold at one place. `None` for other
+    /// unions, for a few members ([`MIN_TABLE`]), and where a value may be no member.
+    fn new_tags(&mut self, from: TyId, to: TyId) -> Option<Vec<u32>> {
+        let n = self.union_len(from);
+        if n < MIN_TABLE || !self.cx.is_union(to) || self.may_be_undefined(from) {
+            return None;
+        }
+        let at = |lw: &mut Self, u: TyId, k: u32| {
+            let view = lw.cx.view(u, k);
+            lw.cx.aggs[view.0 as usize].fields.get(1).copied()
+        };
+        let place = at(self, from, 0)?;
+        let mut tags = Vec::with_capacity(n as usize);
+        for k in 0..n {
+            let m = self.cx.variant_tys(from, k)[0];
+            if !self.cx.is_class(m) {
+                return None;
+            }
+            let into = self.member_variant(to, m)?;
+            let held = self.cx.variant_tys(to, into)[0];
+            if !self.cx.is_class(held)
+                || at(self, from, k)? != place
+                || at(self, to, into)? != place
+            {
+                return None;
+            }
+            tags.push(into);
+        }
+        (place.0 == Ty::Ptr).then_some(tags)
+    }
+
+    /// [`Self::retag`] where only the tag changes, to `tags` by the one it has: a load from a table
+    /// and a copy of the object's pointer. Member by member it is a test and three blocks for
+    /// each, wherever an error passes on: in a program with many error classes, whose functions
+    /// throw most of them, that was the larger part of its code and grew with its square.
+    fn retag_by_table(&mut self, v: Operand, from: TyId, to: TyId, tags: &[u32]) -> Operand {
+        let vt = self.cx.ty(from);
+        let src = Place::local(self.copy_to_temp(v, vt));
+        let of = |p: &Place, view, i| proj(&proj(p, Proj::Cast(view)), Proj::Field(i));
+        let (narrow, wide) = (self.cx.view(from, 0), self.cx.view(to, tags[0]));
+        let dt = self.cx.ty(to);
+        let dst = Place::local(self.temp(dt));
+        let old = Operand::Copy(proj(&src, Proj::Field(0)));
+        let same = tags.iter().enumerate().all(|(i, &t)| i as u32 == t);
+        let new = match same {
+            true => old,
+            false => {
+                let bytes = tags.iter().flat_map(|t| t.to_le_bytes()).collect();
+                let table = Operand::Const(Const::Static(self.cx.static_bytes(bytes, 4)), Ty::Ptr);
+                let i = self.rvalue_temp(Ty::U64, Rvalue::Cast(old, Ty::U64));
+                let off = Rvalue::Binary(BinOp::Mul, i, cint(4, Ty::U64));
+                let off = self.rvalue_temp(Ty::U64, off);
+                let entry = self.rvalue_temp(Ty::Ptr, Rvalue::Binary(BinOp::PtrAdd, table, off));
+                let entry = self.operand_place(entry, Ty::Ptr);
+                let tag = Rvalue::Use(Operand::Copy(proj(&entry, Proj::Deref(Ty::U32))));
+                self.rvalue_temp(Ty::U32, tag)
+            }
+        };
+        self.assign(of(&dst, wide, 0), Rvalue::Use(new));
+        let payload = Operand::Copy(of(&src, narrow, 1));
+        self.assign(of(&dst, wide, 1), Rvalue::Use(payload));
+        Operand::Copy(dst)
+    }
+
     /// Convert a union error member by member (`from` narrower than or nested in `to`).
     fn retag(&mut self, v: Operand, from: TyId, to: TyId) -> Operand {
+        if let Some(tags) = self.new_tags(from, to) {
+            return self.retag_by_table(v, from, to, &tags);
+        }
         let vt = self.cx.ty(from);
         let src = self.copy_to_temp(v, vt);
         let dt = self.cx.ty(to);
