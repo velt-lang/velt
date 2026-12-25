@@ -63,8 +63,8 @@ pub(super) fn merge(dir: &Path, scope: &Key, limits: Limits) -> bool {
     let mut writer = Writer::new();
     let mut of_function: HashMap<&[u8], usize> = HashMap::new();
     let mut left = limits.code;
-    for ((time, id), code) in versions.iter().zip(&codes) {
-        let (Some(mut version), Some(code)) = (kept.version(*id), code) else {
+    for (i, (time, id)) in versions.iter().enumerate() {
+        let (Some(mut version), Some(code)) = (kept.version(*id), codes.get(i)) else {
             continue;
         };
         let count = of_function.entry(version.function).or_default();

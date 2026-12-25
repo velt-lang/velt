@@ -5,6 +5,8 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
+use rustc_hash::FxHashMap;
+
 use super::format::{self, u32_at, u64_at, Counts, Header, Sections, HEADER, USE, VERSION};
 use super::write::{Writer, EXTENSION};
 use super::{Pass, Version, NOTE_EVERY};
@@ -74,7 +76,7 @@ impl Kept {
 
     /// Give each different question one number, whatever file it is in.
     fn number_questions(&mut self) {
-        let mut numbers: HashMap<&[u8], u32> = HashMap::new();
+        let mut numbers: FxHashMap<&[u8], u32> = FxHashMap::default();
         let mut questions = vec![];
         let mut by_file = vec![];
         for (f, file) in self.files.iter().enumerate() {
@@ -151,10 +153,13 @@ impl Kept {
         Some(file.record(id.version)?.1 as usize)
     }
 
-    /// The code of `ids`, in their order: `None` for one that can't be read as it was written.
-    /// What lies close together is read at once.
-    pub fn codes(&self, ids: &[VersionId]) -> Vec<Option<Vec<u8>>> {
-        let mut out: Vec<Option<Vec<u8>>> = vec![None; ids.len()];
+    /// The code of `ids`, read now: what lies close together at once. It is checked when it is
+    /// asked for ([`Codes::get`]).
+    pub fn codes(&self, ids: &[VersionId]) -> Codes {
+        let mut out = Codes {
+            read: vec![],
+            places: vec![None; ids.len()],
+        };
         // (file, start, length, place in `out`)
         let mut wanted: Vec<(u32, u64, u32, usize)> = (ids.iter().enumerate())
             .filter_map(|(i, id)| {
@@ -181,12 +186,10 @@ impl Kept {
             };
             for &(_, at, len, i) in run {
                 let from = (at - start) as usize;
-                let code = bytes.get(from..from + len as usize);
-                let sum = file.sum(ids[i].version);
-                out[i] = code
-                    .filter(|c| sum == Some(format::short_checksum(c)))
-                    .map(<[u8]>::to_vec);
+                let place = |sum| (out.read.len(), from..from + len as usize, sum);
+                out.places[i] = file.sum(ids[i].version).map(place);
             }
+            out.read.push(bytes);
         }
         out
     }
@@ -235,6 +238,23 @@ impl Kept {
                 version,
             })
         })
+    }
+}
+
+/// The code of some versions ([`Kept::codes`]).
+pub struct Codes {
+    read: Vec<Vec<u8>>,
+    /// By version: which of `read`, where in it, and the checksum it should have.
+    places: Vec<Option<(usize, std::ops::Range<usize>, [u8; 16])>>,
+}
+
+impl Codes {
+    /// The code of the `i`-th version asked for, `None` when it isn't what was written. Checked at
+    /// every call, so that the threads that use the code share that work.
+    pub fn get(&self, i: usize) -> Option<&[u8]> {
+        let (read, at, sum) = self.places.get(i)?.as_ref()?;
+        let code = self.read.get(*read)?.get(at.clone())?;
+        (*sum == format::short_checksum(code)).then_some(code)
     }
 }
 
@@ -354,9 +374,10 @@ impl Opened {
     fn read_code(&self, start: u64, end: u64) -> Option<Vec<u8>> {
         let mut file = &self.file;
         file.seek(SeekFrom::Start(self.code_start + start)).ok()?;
-        let mut out = vec![0; usize::try_from(end - start).ok()?];
-        file.read_exact(&mut out).ok()?;
-        Some(out)
+        let len = usize::try_from(end - start).ok()?;
+        let mut out = Vec::with_capacity(len);
+        file.take(end - start).read_to_end(&mut out).ok()?;
+        (out.len() == len).then_some(out)
     }
 
     /// Version `n`'s words up to its passes, how many passes it has, and the words after.
