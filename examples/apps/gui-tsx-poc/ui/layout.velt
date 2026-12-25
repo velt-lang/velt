@@ -1,0 +1,61 @@
+// Layout: text is 8 by 16 pixels a character, a button is its text with 8 pixels around it, a
+// column stacks its children down and a row across, 4 pixels apart. Then a hit test.
+
+import { Widget } from "./widget";
+
+const CHAR_W: f64 = 8;
+const LINE_H: f64 = 16;
+const PAD: f64 = 8;
+const GAP: f64 = 4;
+
+/** Sizes `w` and its children, and places them from (`x`, `y`). */
+export function layout(w: Widget, x: f64, y: f64): void {
+  w.x = x;
+  w.y = y;
+  if (w.tag === "column" || w.tag === "row") {
+    let cx = x;
+    let cy = y;
+    let maxW: f64 = 0;
+    let maxH: f64 = 0;
+    for (const c of w.children) {
+      layout(c, cx, cy);
+      if (w.tag === "column") {
+        cy += c.h + GAP;
+        maxW = Math.max(maxW, c.w);
+      } else {
+        cx += c.w + GAP;
+        maxH = Math.max(maxH, c.h);
+      }
+    }
+    w.w = w.tag === "column" ? maxW : Math.max(0, cx - x - GAP);
+    w.h = w.tag === "column" ? Math.max(0, cy - y - GAP) : maxH;
+  } else {
+    const pad = w.tag === "button" ? PAD : 0;
+    w.w = w.text.length * CHAR_W + 2 * pad;
+    w.h = LINE_H + 2 * pad;
+  }
+}
+
+/** The innermost widget with a click handler at (`px`, `py`), or null. */
+export function hit(w: Widget, px: f64, py: f64): Widget | null {
+  if (px < w.x || py < w.y || px >= w.x + w.w || py >= w.y + w.h) {
+    return null;
+  }
+  for (const c of w.children) {
+    const found = hit(c, px, py);
+    if (found !== null) {
+      return found;
+    }
+  }
+  return w.onClick !== null ? w : null;
+}
+
+/** The widgets with a click handler, in tree order (what Tab moves through). */
+export function clickable(w: Widget, out: Widget[]): void {
+  if (w.onClick !== null) {
+    out.push(w);
+  }
+  for (const c of w.children) {
+    clickable(c, out);
+  }
+}

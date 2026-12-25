@@ -1,0 +1,23 @@
+// The counter and the list in two windows of one app: `velt run` on Linux with an X server.
+import { App } from "gui";
+import { mount, signal } from "ui";
+import { Counter } from "./counter";
+import { TodoList } from "./todo";
+
+async function main() {
+  const result = await App.run(async (app) => {
+    const count = signal<i64>(0);
+    const counter = mount(
+      app.openWindow({ title: "Counter", width: 320, height: 120 }),
+      () => <Counter count={count} />,
+      () => `Count: ${count.get()}`,
+    );
+    const list = mount(app.openWindow({ title: "List", width: 320, height: 480 }), () => (
+      <TodoList items={3} />
+    ));
+    const a = await counter.run();
+    const b = await list.run();
+    return `counter: ${a.clicks} clicks, list: ${b.clicks} clicks`;
+  });
+  console.log(result);
+}

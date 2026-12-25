@@ -1,0 +1,7 @@
+// The list of ROWS rows built and laid out once.
+import { build } from "./common";
+
+function main() {
+  const root = build();
+  console.log(root.count());
+}

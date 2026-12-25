@@ -1,0 +1,10 @@
+// Built, then 100 rounds of an add and a remove (200 clicks).
+import { effectRuns } from "ui";
+import { build, churn } from "./common";
+
+function main() {
+  const root = build();
+  const before = effectRuns();
+  churn(root, 100);
+  console.log(root.count(), effectRuns() - before);
+}

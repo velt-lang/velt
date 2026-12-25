@@ -1,0 +1,11 @@
+// Built, then 200 layouts of the whole tree with nothing changed: what a click pays for layout.
+import { layout } from "ui";
+import { build } from "./common";
+
+function main() {
+  const root = build();
+  for (let i = 0; i < 200; i++) {
+    layout(root, 0, 0);
+  }
+  console.log(root.w, root.h);
+}

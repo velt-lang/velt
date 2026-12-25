@@ -1,0 +1,51 @@
+// The counter: a signal, text bound to it, and buttons whose handlers set it. The third button's
+// handler is async: it awaits a timer and a file read, then says on which thread it went on.
+
+import { Signal, Widget, signal } from "ui";
+import { readFile } from "velt/fs";
+import { isFirstThread } from "velt/task";
+
+export function Counter(props: { count: Signal<i64> }): Widget {
+  const count = props.count;
+  const where = signal<string>("not yet");
+  return (
+    <column>
+      <text>Count: {() => `${count.get()}`}</text>
+      <row>
+        {/* Block bodies: `() => count.set(…)` is refused as a `Handler` (#4964). */}
+        <button
+          onClick={() => {
+            count.set(count.get() + 1);
+          }}
+        >
+          +
+        </button>
+        <button
+          onClick={() => {
+            count.set(count.get() - 1);
+          }}
+        >
+          -
+        </button>
+        <button
+          onClick={async () => {
+            // timing: a timer that ends whenever it ends; the test waits for the handler itself.
+            await sleep(5);
+            // The handler's type allows no error: it catches its own (POC.md).
+            let read = false;
+            try {
+              read = (await readFile("package.velt")).length > 0;
+            } catch (e) {
+              read = false;
+            }
+            count.set(count.get() + 10);
+            where.set(`after awaits, first thread: ${isFirstThread()}, read ${read}`);
+          }}
+        >
+          +10 later
+        </button>
+      </row>
+      <text>{() => where.get()}</text>
+    </column>
+  );
+}

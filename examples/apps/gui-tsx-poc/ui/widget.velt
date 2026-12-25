@@ -1,0 +1,67 @@
+// The widget tree JSX builds: a node per tag, laid out in columns and rows, with the handlers
+// its tags were given. Text bound to a signal is updated in place by an effect.
+
+import { Effect } from "./signal";
+
+/** A click handler: plain, or async (awaited on the window's thread, `run.velt`). */
+export type Handler = () => void | Promise<void>;
+
+/** A widget: a tag, its text, its handler, its children and where layout put it. */
+export class Widget {
+  tag: string;
+  text: string = "";
+  key: string | null = null;
+  onClick: Handler | null = null;
+  children: Widget[] = [];
+  /** The effects that keep it up to date, disposed with it. */
+  effects: Effect[] = [];
+  x: f64 = 0;
+  y: f64 = 0;
+  w: f64 = 0;
+  h: f64 = 0;
+
+  constructor(tag: string) {
+    this.tag = tag;
+  }
+
+  /** Stops its effects and its children's: it left the tree. */
+  dispose(): void {
+    for (const e of this.effects) {
+      e.dispose();
+    }
+    this.effects = [];
+    for (const c of this.children) {
+      c.dispose();
+    }
+  }
+
+  /** The tree as text: `column[text(Count: 1) button(+)]`, for tests. */
+  dump(): string {
+    const inner = this.children.map((c) => c.dump()).join(" ");
+    const own = this.text.length > 0 ? `(${this.text})` : "";
+    return inner.length > 0 ? `${this.tag}${own}[${inner}]` : `${this.tag}${own}`;
+  }
+
+  /** Widgets in the tree, this one included. */
+  count(): i64 {
+    let n: i64 = 1;
+    for (const c of this.children) {
+      n += c.count();
+    }
+    return n;
+  }
+}
+
+/** The tree changed shape or text since the last layout (set by updates, read by the loop). */
+let dirty: bool = true;
+
+export function markDirty(): void {
+  dirty = true;
+}
+
+/** Whether the tree changed since the last call, which clears it. */
+export function takeDirty(): bool {
+  const d = dirty;
+  dirty = false;
+  return d;
+}
