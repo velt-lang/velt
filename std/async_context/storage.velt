@@ -25,12 +25,12 @@ export class AsyncLocalStorage<T> {
    * made in it, and returns what `fn` returns. The previous value is current again afterwards,
    * also when `fn` throws.
    */
-  run<R, E>(store: T, fn: () => R throws E): R throws E {
+  run<R>(store: T, fn: () => R): R {
     return inFrame(frameWith(contextFrame<Frame>(), this.#id, store, true), fn);
   }
 
   /** Calls `fn` with this storage unset (`getStore()` is `undefined` in it), as `run` does. */
-  exit<R, E>(fn: () => R throws E): R throws E {
+  exit<R>(fn: () => R): R {
     return inFrame(frameWith(contextFrame<Frame>(), this.#id, null, false), fn);
   }
 
@@ -49,7 +49,7 @@ export class AsyncLocalStorage<T> {
 }
 
 /** `fn` called with `frame` current. */
-function inFrame<R, E>(frame: Frame | null, fn: () => R throws E): R throws E {
+function inFrame<R>(frame: Frame | null, fn: () => R): R {
   const prev = contextEnter<Frame>(frame);
   try {
     return fn();

@@ -266,11 +266,11 @@ export function splitMatches(prog: Program, s: string, limit: usize): string[] {
 }
 
 /** `s` with each of `found`, matches in order that don't overlap, replaced by `f` of it. */
-export function replaceEachMatch<E>(
+export function replaceEachMatch(
   s: string,
   found: RegExpMatch[],
-  f: (m: RegExpMatch, s: string) => string throws E,
-): string throws E {
+  f: (m: RegExpMatch, s: string) => string,
+): string {
   let out = "";
   let last: number = 0;
   for (const m of found) {

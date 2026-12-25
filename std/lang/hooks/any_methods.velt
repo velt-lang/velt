@@ -3,7 +3,7 @@
 // is one call through the descriptor of the value held (`AnyCall`); for a string it runs
 // `anyStr_<name>(s, args)`, for an array of `T` `anyArr_<name><T>(a, args)`, for a number
 // `anyNum_<name>(n, args)`, for a boolean `anyBool_<name>(b, args)` and for a promise
-// `anyPromise_<name><T, E>(p, args)`: each a row of the compiler's hook table (velt_common
+// `anyPromise_<name><T>(p, args)`: each a row of the compiler's hook table (velt_common
 // std_hooks/any_methods.rs, which velt_vir any_builtin.rs calls them by), so renaming one fails
 // the table's test. The arguments come as an `any[]` and are converted as JavaScript converts
 // them (`ToString`, `ToIntegerOrInfinity`); the result goes back as an `any`. A name without a
@@ -241,11 +241,11 @@ export function anyBool_valueOf(b: boolean, args: any[]): any {
 }
 
 /** A promise's `toString()`: `Object.prototype.toString`'s text for it, as in JavaScript. */
-export function anyPromise_toString<T, E>(p: Promise<T, E>, args: any[]): any {
+export function anyPromise_toString<T>(p: Promise<T>, args: any[]): any {
   return "[object Promise]";
 }
 
 /** A promise's `valueOf()`: the promise itself, as in JavaScript. */
-export function anyPromise_valueOf<T, E>(p: Promise<T, E>, args: any[]): any {
+export function anyPromise_valueOf<T>(p: Promise<T>, args: any[]): any {
   return p;
 }

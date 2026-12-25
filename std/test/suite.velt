@@ -33,7 +33,7 @@ extend<T> T implements Settles {
   }
 }
 
-extend<V, E> Promise<V, E> implements Settles {
+extend<V> Promise<V> implements Settles {
   async [SETTLE](): Promise<void, unknown> {
     await this;
   }
