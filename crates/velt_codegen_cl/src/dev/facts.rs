@@ -450,15 +450,46 @@ fn symbol(program: &Program, f: u32) -> String {
         .map_or_else(String::new, |f| f.symbol.clone())
 }
 
-/// `velt_main` plus the user functions it calls or starts (not glue).
+/// `velt_main` plus the user functions it calls or starts (not glue), a synchronous `main` through
+/// the root of its task (`_Gsync_main_root`). Where a script declares `main` and starts it itself
+/// (`main();`, as in Node), the function `velt_main` starts is the script's statements, and `main`
+/// counts too: it isn't called again either.
 fn main_keys(program: &Program, refs: &[(u32, bool)]) -> FxHashSet<String> {
-    let mut keys: FxHashSet<String> = refs
-        .iter()
+    let mut keys = user_functions(program, refs);
+    keys.insert("velt_main".to_string());
+    let root = (refs.iter())
+        .filter_map(|&(f, _)| program.funcs.get(f as usize))
+        .find(|f| f.symbol == "_Gsync_main_root");
+    if let Some(root) = root {
+        keys.extend(user_functions(program, &references(root)));
+    }
+    let script = velt_vir::mangle::script_main();
+    let main = velt_vir::mangle::mangle("main");
+    let starts = |f: &Function| {
+        state_of(&f.symbol) == script
+            && (user_functions(program, &references(f)).iter()).any(|k| state_of(k) == main)
+    };
+    if keys.iter().any(|k| state_of(k) == script) && program.funcs.iter().any(starts) {
+        // An asynchronous one by its poll function alone: its entry holds the size of its state,
+        // which changes with that of a function it awaits in a loop.
+        let poll = format!("{main}$poll");
+        let is_async = program.funcs.iter().any(|f| f.symbol == poll);
+        keys.insert(if is_async { poll } else { main });
+    }
+    keys
+}
+
+/// The functions `refs` names that are no glue.
+fn user_functions(program: &Program, refs: &[(u32, bool)]) -> FxHashSet<String> {
+    (refs.iter())
         .map(|&(f, _)| symbol(program, f))
         .filter(|s| !s.starts_with("_G"))
-        .collect();
-    keys.insert("velt_main".to_string());
-    keys
+        .collect()
+}
+
+/// The async function whose state machine `key` is part of, or `key`.
+fn state_of(key: &str) -> &str {
+    key.split('$').next().unwrap_or(key)
 }
 
 /// Functions `func` refers to: (VIR function index, whether as an address rather than a call).
