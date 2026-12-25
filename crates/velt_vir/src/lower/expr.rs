@@ -31,6 +31,7 @@ impl FnLower<'_, '_> {
             }
         }
         if let K::Downcast(inner) = &e.kind {
+            self.note_narrowed(inner.ty, e.ty);
             self.read_copy = read;
             let v = self.consume(inner);
             let owned = matches!(inner.kind, K::Local(_, hir::UseMode::Move));
@@ -274,6 +275,7 @@ impl FnLower<'_, '_> {
                 self.expr(inner)
             }
             K::Downcast(inner) => {
+                self.note_narrowed(inner.ty, e.ty);
                 let v = self.expr(inner);
                 self.downcast_value(v, (inner.ty, e.ty), false, false)
             }

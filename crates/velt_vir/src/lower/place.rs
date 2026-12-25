@@ -599,6 +599,7 @@ impl FnLower<'_, '_> {
                 }
             }
             K::Downcast(inner) => {
+                self.note_narrowed(inner.ty, e.ty);
                 let p = self.place_expr_with(inner, pre);
                 self.downcast_place(p, (inner.ty, e.ty))
             }
