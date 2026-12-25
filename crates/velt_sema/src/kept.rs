@@ -37,7 +37,7 @@ use crate::hir::DefId;
 use crate::kept_c::CRead;
 use crate::kept_copies::{Copies, Shallow};
 use crate::kept_literals::{self, Reloaded, Version, Versions};
-pub(crate) use crate::kept_reload::Facts;
+use crate::kept_probe::probe;
 use crate::kept_reload::{
     code_at, find_code, others_stay, same_nested_items, same_signature, same_source, signature,
     Code,
@@ -58,11 +58,6 @@ fn place(modules: &[SourceModule]) -> Place {
 }
 
 thread_local! {
-    /// A reload's question for `check_timed` (`probe`): the modules it wants as the source
-    /// rewrites leave them.
-    static PROBE: RefCell<Option<Vec<usize>>> = const { RefCell::new(None) };
-    /// The answer.
-    static PROBED: RefCell<Option<Probed>> = const { RefCell::new(None) };
     /// The check's context after its bodies were checked (`crate::analyze`), the last round's.
     static STASH: RefCell<Option<Detached>> = const { RefCell::new(None) };
     /// The context the check's program was finished from, and the program (`stash_finished`).
@@ -74,79 +69,6 @@ thread_local! {
     static KEEP_FINISHED: Cell<bool> = const { Cell::new(false) };
     /// What the check kept, for [`take`].
     static OFFER: RefCell<Option<PendingKept>> = const { RefCell::new(None) };
-}
-
-/// Does `check_timed` need what the source rewrites and scans find (`Facts`): for a check that
-/// keeps itself, or a reload's probe?
-pub(crate) fn wants_facts(input: &[SourceModule]) -> bool {
-    wanted(input) || PROBE.with(|p| p.borrow().is_some())
-}
-
-/// What the source rewrites and scans find of an edited program.
-struct Probed {
-    facts: Facts,
-    /// The modules asked for, rewritten.
-    modules: Vec<(usize, SourceModule)>,
-}
-
-/// Called by `check_timed` once the source rewrites and scans of `modules` are done: when a
-/// reload probes (`probe`), records what they found and stops the check.
-pub(crate) fn probed(facts: Option<&Facts>, modules: &[SourceModule]) -> bool {
-    let Some(wanted) = PROBE.with(|p| p.borrow().clone()) else {
-        return false;
-    };
-    let rewritten = |i: usize| modules.get(i).map(|m| (i, m.with_ast(m.ast.clone())));
-    let found = facts.map(|facts| Probed {
-        facts: facts.clone(),
-        modules: wanted.into_iter().filter_map(rewritten).collect(),
-    });
-    PROBED.with(|p| *p.borrow_mut() = found);
-    true
-}
-
-/// What the source rewrites and scans find of `modules`, asked of the very rewrites a check
-/// runs (`check_timed`, stopped after them), with the modules `wanted` as they leave them.
-fn probe(
-    modules: &[SourceModule],
-    root: usize,
-    opts: crate::CheckOptions,
-    wanted: &[usize],
-    scans: &std::sync::Mutex<crate::kept_scans::Scans>,
-) -> Option<Probed> {
-    /// Clears the question also when a rewrite panics.
-    struct Asked;
-    impl Drop for Asked {
-        fn drop(&mut self) {
-            PROBE.with(|p| *p.borrow_mut() = None);
-        }
-    }
-    PROBE.with(|p| *p.borrow_mut() = Some(wanted.to_vec()));
-    let asked = Asked;
-    let ask = || {
-        let _ = crate::check_timed(
-            modules,
-            root,
-            opts,
-            &[],
-            None,
-            None,
-            crate::SEMA_STACK_BUDGET,
-        );
-        PROBED.with(|p| p.borrow_mut().take())
-    };
-    // (A reload that panicked left them out.)
-    let mut scans = scans.lock().unwrap_or_else(|e| e.into_inner());
-    let found = crate::kept_scans::with(&mut scans, ask);
-    #[cfg(debug_assertions)]
-    {
-        let (kept, new) = (found.as_ref().map(|f| &f.facts), ask());
-        assert!(
-            kept == new.as_ref().map(|f| &f.facts),
-            "ICE: a source scan kept of a module is not what the module has"
-        );
-    }
-    drop(asked);
-    found
 }
 
 /// Keep a clone of `cx`, whose bodies are checked and whose later passes are yet to run, for a

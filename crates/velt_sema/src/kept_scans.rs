@@ -17,7 +17,7 @@ use velt_syntax::ast;
 use crate::SourceModule;
 
 thread_local! {
-    /// The answers of the reload asking on this thread (`crate::kept::probe`); a check of a whole
+    /// The answers of the reload asking on this thread (`crate::kept_probe`); a check of a whole
     /// program keeps none.
     static KEPT: RefCell<Option<Scans>> = const { RefCell::new(None) };
 }
