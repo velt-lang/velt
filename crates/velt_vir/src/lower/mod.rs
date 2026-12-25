@@ -244,6 +244,7 @@ mod ops;
 mod option_text;
 mod param_any;
 mod param_attrs;
+mod part_copies;
 mod pattern;
 mod place;
 mod primitive_guard;

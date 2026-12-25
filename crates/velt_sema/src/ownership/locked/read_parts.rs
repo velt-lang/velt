@@ -74,7 +74,7 @@ fn reaches_lock(
             let Some(a) = cx.adt(d) else {
                 return true;
             };
-            let fields: Vec<crate::hir::TyId> = a.fields.iter().map(|f| f.ty).collect();
+            let fields: Vec<crate::hir::TyId> = crate::names_errors::field_types(cx, &a.fields);
             let mut parts: Vec<crate::hir::TyId> =
                 fields.into_iter().map(|f| cx.subst(f, &args)).collect();
             parts.extend(args.iter().copied());
@@ -93,7 +93,8 @@ fn reaches_lock(
                         return true;
                     }
                     if let Some(sa) = cx.adt(s) {
-                        parts.extend(sa.fields[sa.own_fields_start..].iter().map(|f| f.ty));
+                        let own = &sa.fields[sa.own_fields_start..];
+                        parts.extend(crate::names_errors::field_types(cx, own));
                     }
                 }
             }
