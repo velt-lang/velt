@@ -482,17 +482,10 @@ impl Cx<'_> {
     /// (callee.rs `impl_method`).
     fn impl_iface_ty(&mut self, index: u32, t: TyId) -> TyId {
         let imp = self.hir.imp(index);
-        let (iface, pattern, generics) = (imp.iface, imp.ty, imp.generics);
-        let iface_args = imp.iface_args.clone();
-        let mut binds = vec![None; generics as usize];
-        let found = self.self_and_bases(t).into_iter().any(|c| {
-            binds = vec![None; generics as usize];
-            self.match_ty(pattern, c, &mut binds)
-        });
-        if !found {
+        let (iface, iface_args) = (imp.iface, imp.iface_args.clone());
+        let Some((_, targs)) = self.implementor(index, t) else {
             ice("an implementation table for a type its implementation does not match");
-        }
-        let targs = self.impl_binds(&binds);
+        };
         let args: Vec<TyId> = iface_args.iter().map(|&a| self.subst(a, &targs)).collect();
         self.intern(TyKind::Dyn(iface, args))
     }
