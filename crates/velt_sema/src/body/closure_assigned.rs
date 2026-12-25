@@ -210,6 +210,14 @@ impl FnCx<'_, '_> {
         let outer = std::mem::replace(&mut self.cast_member_test, test);
         let tested = (exp == Some(self.cx.ty.bool_)).then_some(inner.span);
         let outer_test = std::mem::replace(&mut self.test_span, tested);
+        if tested.is_some() {
+            if let Some(h) = self.tested_element(inner) {
+                (self.test_span, self.cast_member_test) = (outer_test, outer);
+                self.raw_read = None;
+                return h;
+            }
+            self.asks_for_element(inner);
+        }
         let h = self.expr(e, exp, want);
         self.test_span = outer_test;
         self.cast_member_test = outer;

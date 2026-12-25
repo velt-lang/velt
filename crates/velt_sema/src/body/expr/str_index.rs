@@ -38,12 +38,22 @@ pub(crate) struct IndexReads {
     there: Vec<(Span, LocalId)>,
     /// The optional chain being checked may give `undefined` where its object is missing.
     pub(super) chain: bool,
+    /// The same for an array's element past the end, also where the chain is the object of an
+    /// outer link that takes it (`xs[i]?.up` in `xs[i]?.up?.v`: `link`).
+    pub(super) chain_past_end: bool,
+    /// The optional chain that is the object of such an outer link.
+    pub(super) link: Option<velt_common::Span>,
     /// A case of the `switch` whose value is checked tells `undefined` from `""`
     /// (`str_index_uses.rs`).
     pub(crate) switch: bool,
-    /// The element read that ends an optional chain whose object may be missing (`xs?.[i]`,
-    /// `o?.xs[i]`): the chain's type has `undefined` for one past the end too.
+    /// The element read that is `undefined` past the end: one that ends an optional chain whose
+    /// object may be missing (`xs?.[i]`, `o?.xs[i]`), whose type has `undefined`, or one that is
+    /// only asked for being there (`asks_for_element`).
     pub(super) open: Option<velt_common::Span>,
+    /// Is `open` one that is asked for (`past_end`), whose test may be written out?
+    pub(super) asked: bool,
+    /// The reads that are the value of an expression asked for being there (`past_end`).
+    pub(super) values: FxHashSet<Span>,
 }
 
 impl FnCx<'_, '_> {
