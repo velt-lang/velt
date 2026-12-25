@@ -138,7 +138,11 @@ impl<'h> Cx<'h> {
         let TyKind::Adt(d, _) = self.raw_kind(t) else {
             return false;
         };
-        let d = *d;
+        self.never_made_def(*d)
+    }
+
+    /// [`Self::never_made`] of the type `d` declares.
+    pub(super) fn never_made_def(&self, d: DefId) -> bool {
         crate::lower::record::answer("never_made", d, || {
             let holders = self.std_defs().no_cause;
             holders.is_some_and(|(_, options)| options == Some(d))
