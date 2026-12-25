@@ -18,9 +18,12 @@ use crate::defs::{BodyState, RetSource};
 use crate::hir::{Def, DefId};
 use velt_common::Diagnostic;
 
+#[path = "recheck_places.rs"]
+mod places;
 #[path = "recheck_records.rs"]
 mod records;
-pub(crate) use records::{forget_all, recorded_at, BodyRecord};
+pub(in crate::body) use places::ListPlaces;
+pub(crate) use records::{forget_all, made_otherwise, put_back, recorded_at, BodyRecord};
 
 /// One body being checked (`Ctx::rechecks`, innermost last), or something else whose notes are
 /// kept apart (`super::notes`).
@@ -39,6 +42,8 @@ pub(crate) struct Frame {
     pub(super) id: u32,
     /// How many bodies and constants were checked when it started.
     started: usize,
+    /// All definitions then.
+    defs: usize,
     /// The outermost place of what was read here before its type was known ([`read_open`]).
     open: Option<usize>,
     /// The functions whose throws were read here while they were being checked themselves.
@@ -408,6 +413,7 @@ pub(crate) fn enter(cx: &mut Ctx) {
         id: cx.rec.frames,
         at,
         started: cx.rec.done,
+        defs: cx.info.len(),
         ..Frame::default()
     });
 }
@@ -459,6 +465,7 @@ fn leave(cx: &mut Ctx, mut of: Of) {
     let node = Node {
         at: Lens::now(cx),
         id: frame.id,
+        defs: (frame.defs, cx.info.len()),
         of,
         open,
         lists,

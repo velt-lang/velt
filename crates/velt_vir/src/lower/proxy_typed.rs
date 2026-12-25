@@ -142,7 +142,7 @@ impl Cx<'_> {
         let roots = self
             .boxing
             .proxy_roots
-            .all()
+            .all(super::record::between())
             .map(|d| match self.hir.def(*d) {
                 hir::Def::Adt(a) => format!("class {} (and its subclasses)", a.name),
                 _ => "?".into(),
@@ -150,7 +150,7 @@ impl Cx<'_> {
         let types = self
             .boxing
             .proxy_types
-            .all()
+            .all(super::record::between())
             .map(|&t| match self.raw_kind(t) {
                 TyKind::Adt(d, _) => match self.hir.def(*d) {
                     hir::Def::Adt(a) => a.name.clone(),

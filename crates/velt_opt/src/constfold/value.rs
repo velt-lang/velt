@@ -44,9 +44,9 @@ impl Value {
     /// Interpret a constant operand of type `ty`.
     pub fn from_const(c: &Const, ty: Ty) -> Option<Value> {
         match (c, ty) {
-            (Const::Int(i), Ty::F32) => Some(Value::Float(f64::from(*i as f32))),
-            (Const::Int(i), Ty::F64) => Some(Value::Float(*i as f64)),
-            (Const::Int(i), t) if int_like(t) => Some(Value::Int(normalize(*i, t))),
+            (Const::Int(i), Ty::F32) => Some(Value::Float(f64::from(i.get() as f32))),
+            (Const::Int(i), Ty::F64) => Some(Value::Float(i.get() as f64)),
+            (Const::Int(i), t) if int_like(t) => Some(Value::Int(normalize(i.get(), t))),
             (Const::Float(x), Ty::F32) => Some(Value::Float(f64::from(*x as f32))),
             (Const::Float(x), Ty::F64) => Some(Value::Float(*x)),
             (Const::Bool(b), t) if int_like(t) => Some(Value::Int(normalize(i128::from(*b), t))),
@@ -92,7 +92,7 @@ impl Value {
     pub fn to_const(self, ty: Ty) -> Const {
         match self {
             Value::Int(i) if ty == Ty::Bool => Const::Bool(i != 0),
-            Value::Int(i) => Const::Int(i),
+            Value::Int(i) => Const::int(i),
             Value::Float(x) => Const::Float(x),
             Value::Addr(Symbol::Static(id)) => Const::Static(id),
             Value::Addr(Symbol::Func(id)) => Const::Func(id),
@@ -343,7 +343,7 @@ mod tests {
 
     #[test]
     fn constants_round_trip() {
-        let v = Value::from_const(&Const::Int(-1), Ty::U8).unwrap();
+        let v = Value::from_const(&Const::int(-1), Ty::U8).unwrap();
         assert_eq!(int_of(Some(v)), 255);
         assert_eq!(
             Value::from_const(&Const::Bool(true), Ty::Bool)

@@ -33,6 +33,9 @@
 //!   `velt_main`), `facts`, `boxing` (kept.rs `relower`): whether a task is started, whether the
 //!   program runs on the executor, what lowering learned of the program, the counted types.
 //!
+//! **Taken out** and found again in the new program when asked: `known_calls`, by the address and
+//! the place of each call (known_calls.rs).
+//!
 //! `velt_main` (entry.rs) is the one function a splice never builds again, so its inputs are
 //! named here: `reaches_tasks` (compared), `no_await_steps` (refused when
 //! it would change), the module state's slots (declarations), and `main`'s
@@ -55,7 +58,7 @@
 //! - `dyn_modes_memo`: an interface slot's pass modes, which the interface check compares.
 //! - `iface_impls`, `lay.adapters`: from `hir::Program::impls`, which the interface check
 //!   compares.
-//! - `ext_memo`, `exists_memo`, `own_clones`, `honoured_clones`, `dispose_types`, `value_ids`,
+//! - `new_tags`, `ext_memo`, `exists_memo`, `own_clones`, `honoured_clones`, `dispose_types`, `value_ids`,
 //!   `anon`, `rejecting`, `shapes`, `reaches_fn_memo`, `reenters_memo`: from types, `extend` blocks and class
 //!   methods.
 //! - `fn_replaceable_memo`: from types and `hir::Program::code_written`, which the interface check
@@ -96,6 +99,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use velt_sema::hir::{DefId, TyId};
 
 use super::super::boxing::refs::RefsMemo;
+use super::super::record::between;
 use super::super::{
     async_fn, index_order, key_order, module_state, quiet, replaceable, write_effects, Cx,
 };
@@ -178,7 +182,7 @@ impl Cx<'_> {
     /// whole program (module docs), so that lowering the edited files again answers anew.
     pub(super) fn forget_answers(&mut self, files: &[velt_common::FileId]) -> Asked {
         let hir = self.hir;
-        let edited = |d: DefId| edited(hir.program(), files, d);
+        let edited = |d: DefId| edited(hir.program(between()), files, d);
         let quiet: Vec<_> = (self.quiet.iter())
             .filter(|((d, _), _)| edited(*d))
             .map(|(k, v)| (*k, *v))
@@ -269,7 +273,7 @@ impl Cx<'_> {
         }
         let hir = self.hir;
         let now: FxHashSet<_> = (self.by_ref_params.iter())
-            .filter(|(d, _)| edited(hir.program(), &asked.files, *d))
+            .filter(|(d, _)| edited(hir.program(between()), &asked.files, *d))
             .cloned()
             .collect();
         if now != asked.by_ref {
@@ -315,29 +319,31 @@ impl Cx<'_> {
         }
         if let Some(was) = was.reassigned_slots {
             let now = (self.reassigned_slots.take())
-                .unwrap_or_else(|| module_state::reassigned_slots(hir));
+                .unwrap_or_else(|| module_state::reassigned_slots(hir, between()));
             if now != was {
                 return differs("which module slots code assigns as a whole");
             }
             self.reassigned_slots = Some(now);
         }
         if let Some(was) = was.assigned_fields {
-            let now =
-                (self.assigned_fields.take()).unwrap_or_else(|| index_order::assigned_fields(hir));
+            let now = (self.assigned_fields.take())
+                .unwrap_or_else(|| index_order::assigned_fields(hir, between()));
             if now != was {
                 return differs("which fields code assigns");
             }
             self.assigned_fields = Some(now);
         }
         if let Some(was) = was.key_orders {
-            let now = (self.key_orders.take()).unwrap_or_else(|| key_order::key_orders(hir));
+            let now =
+                (self.key_orders.take()).unwrap_or_else(|| key_order::key_orders(hir, between()));
             if now != was {
                 return differs("the order a type's keys are listed in");
             }
             self.key_orders = Some(now);
         }
         if let Some(was) = was.fn_writes {
-            let now = (self.fn_writes.take()).unwrap_or_else(|| write_effects::fn_writes(hir));
+            let now =
+                (self.fn_writes.take()).unwrap_or_else(|| write_effects::fn_writes(hir, between()));
             if !now.same(&was, hir) {
                 return differs("what a function stores");
             }
@@ -346,7 +352,7 @@ impl Cx<'_> {
         if let Some(was) = was.field_writes {
             let now = match self.field_writes.take() {
                 Some(now) => now,
-                None => std::rc::Rc::new(self.scan_field_writes()),
+                None => std::rc::Rc::new(self.scan_field_writes(between())),
             };
             if *now != *was {
                 return differs("which fields are written after their object is made");
@@ -356,7 +362,9 @@ impl Cx<'_> {
         if let Some(was) = was.value_params {
             let now = match self.value_params.take() {
                 Some(now) => now,
-                None => std::rc::Rc::new(velt_sema::value_params::of_program(hir.program())),
+                None => {
+                    std::rc::Rc::new(velt_sema::value_params::of_program(hir.program(between())))
+                }
             };
             if *now != *was {
                 return differs("which params may reach a function value");

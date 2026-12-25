@@ -61,7 +61,7 @@ impl FnLower<'_, '_> {
 
     /// The members of `d` by name (`Program::dyn_members`).
     pub(super) fn dyn_members_of(&self, d: DefId) -> Vec<DynMember> {
-        crate::lower::record::answer("dyn_members_of", d, || self.find_dyn_members_of(d))
+        crate::lower::record::answer("dyn_members_of", d, |_| self.find_dyn_members_of(d))
     }
 
     fn find_dyn_members_of(&self, d: DefId) -> Vec<DynMember> {
@@ -84,7 +84,8 @@ impl FnLower<'_, '_> {
             return self.dyn_members_of(d);
         }
         let generics = self.cx.adt_def(d).generics;
-        let keys: Vec<String> = (self.cx.boxing.any_call_keys.all())
+        let o = crate::lower::record::never_kept("std's own names called through `any`");
+        let keys: Vec<String> = (self.cx.boxing.any_call_keys.all(o))
             .filter(|k| k.starts_with('\u{FFFF}'))
             .cloned()
             .collect();
@@ -109,15 +110,11 @@ impl FnLower<'_, '_> {
                     continue;
                 }
                 let full = format!("{class}.{key}");
-                let found = self.cx.hir.all_defs().iter().position(|f| match f {
-                    hir::Def::Fn(f) => f.name == full && f.self_ty.is_some(),
-                    _ => false,
-                });
-                if let Some(i) = found {
+                if let Some(def) = self.cx.method_named(&full) {
                     out.push(DynMember {
                         name: key.clone(),
                         kind: DynMemberKind::Method,
-                        def: DefId(i as u32),
+                        def,
                         owner,
                         rest: false,
                     });
@@ -204,11 +201,7 @@ impl FnLower<'_, '_> {
         if abi.out.is_some() {
             pt.push(Ty::Ptr);
         }
-        let callee = Callee::Ptr {
-            target: code,
-            params: pt,
-            ret: abi.ret,
-        };
+        let callee = Callee::ptr(code, pt, abi.ret);
         let v = match self.slot_catches(throws) {
             Some(e) => {
                 let mut borrowed = slots;
@@ -521,7 +514,6 @@ impl FnLower<'_, '_> {
         if self.fn_props(ty) {
             self.fn_prop_call((data, key, argv, argc, out), ty);
         }
-        self.class_static_call((data, key, argv, argc, out), ty);
         if let Some(r) = self.builtin_receiver(ty) {
             return self.any_builtin_call(r, (data, key, argv, argc, out), ty);
         }
@@ -726,8 +718,8 @@ impl FnLower<'_, '_> {
     }
 
     /// In the apply slot of the function value at `fp` (of type `fty`): when it is a class's
-    /// object (`class_maker`; not the `Number` kind's, which converts),
-    /// the arguments dropped, its message (the closure's capture `msg`) into `*out` and
+    /// object (`classObject` / `classObjectStatics`; not the `Number` kind's, which converts),
+    /// the arguments dropped, its message (the closure's second capture) into `*out` and
     /// `ST_CLASS_CALL`. `false` for any other function.
     fn class_call_body(
         &mut self,
@@ -739,19 +731,19 @@ impl FnLower<'_, '_> {
         let Some(tag) = self.cx.class_object_tag(fty) else {
             return false;
         };
-        let Some(hook) = self.class_maker(tag) else {
-            return false;
+        let hook = match self.cx.kind(tag) {
+            TyKind::Bool => velt_common::std_hook!(class_object_statics),
+            TyKind::Str => velt_common::std_hook!(class_object),
+            _ => return false,
         };
         let Some(def) = self.prelude_closure(hook) else {
-            return false;
-        };
-        let Some(msg) = self.capture_field(def, "msg") else {
             return false;
         };
         self.any_drop_args(argv, 0, argc);
         let ea = self.cx.env_agg(def, &[]);
         let env = proj(fp, Proj::Field(1));
-        let msg = proj(&proj(&env, Proj::Deref(Ty::Agg(ea))), Proj::Field(msg));
+        let second = self.cx.env_header(def) + 1;
+        let msg = proj(&proj(&env, Proj::Deref(Ty::Agg(ea))), Proj::Field(second));
         let str_ty = self.cx.intern(TyKind::Str);
         let v = self.share_value(Operand::Copy(msg), str_ty);
         self.any_box_into(v, str_ty, out);

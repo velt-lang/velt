@@ -21,7 +21,7 @@ struct Node {
 impl super::Cx<'_> {
     /// Does `ty` implement `iface<args>` (an `extend` block's bound)?
     pub(super) fn bound_holds(&mut self, iface: DefId, args: Vec<TyId>, ty: TyId) -> bool {
-        super::record::answer("bound_holds", (iface, args.clone(), ty), || {
+        super::record::answer("bound_holds", (iface, args.clone(), ty), |_| {
             self.find_bound_holds(iface, args, ty)
         })
     }

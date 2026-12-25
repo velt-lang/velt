@@ -171,10 +171,12 @@ pub(super) fn lower_program_kept<'h>(
         cx.entry_no_steps = entry_no_steps;
         cx.facts_only = facts_only;
         cx.may_sketch = facts_only && may_sketch;
+        // Not where what a function asked is kept.
+        cx.late.on = facts_only && opts.asked.is_none();
         // The collector's lowering reads the cycle-capable set (`Cx::tracked_class`): a program
         // that has it computes the set on every pass (`ClosedCycles`).
-        cx.cycle_facts =
-            opts.cycle_sites || (opts.debug_report && debug_counted()) || cx.collects_cycles();
+        cx.report_sites = opts.cycle_sites || (opts.debug_report && debug_counted());
+        cx.cycle_facts = cx.report_sites || cx.collects_cycles();
         cx.glue_slots.keep_all = want_seed || glue::demand_off();
         cx.shapes.wanted = shape::wanted(opts.shapes);
         cx.shapes.on = cx.shapes.wanted;
@@ -183,6 +185,7 @@ pub(super) fn lower_program_kept<'h>(
                 .map(|sm| srcloc::LocMap::new(sm, opts.std_root))
         });
         cx.debug = (opts.debug_info && cx.locs.is_some()).then(Default::default);
+        cx.debug_std = opts.debug_std;
         if let (0, Some(seed)) = (pass, opts.counted_seed) {
             seeded = !seed.is_empty();
             counted = cx.with_seed(counted, seed);
@@ -199,8 +202,10 @@ pub(super) fn lower_program_kept<'h>(
             counted.record_shaped.extend(shaped.iter().copied());
             cx.boxing = counted.clone();
         }
-        if opts.asked.is_some() {
-            record::start((cx.boxing.fields().into_iter()).chain(cx.facts.fields()));
+        match opts.asked {
+            Some(_) => record::start((cx.boxing.fields().into_iter()).chain(cx.facts.fields())),
+            // One before this that was given up in the middle (`crate::refusing`) may still note.
+            None => record::off(),
         }
         cx.seed_functions();
         cx.drain(false);
@@ -212,7 +217,9 @@ pub(super) fn lower_program_kept<'h>(
         // (`Cx::drain`).
         cx.func(Work::Main);
         cx.drain(true);
-        cx.build_iface_glues();
+        while cx.build_iface_glues() {
+            cx.drain(true);
+        }
         cx.build_fn_tables();
         lower_profile::end_pass(pass, pass_start.elapsed());
         cx.shapes_close();
@@ -225,7 +232,14 @@ pub(super) fn lower_program_kept<'h>(
             types = cx.types;
             continue;
         }
-        let next = cx.close_boxing();
+        let mut next = cx.close_boxing();
+        if cx.late.on && next != counted {
+            next = cx.again_late(next);
+            if profile {
+                let n = cx.late.again;
+                eprintln!("velt-lower: pass {pass}: {n} functions lowered again for a late answer");
+            }
+        }
         if next == counted && seeded && cx.seed_outlived(&next) {
             return lower_program_kept(hir, &boxing::without_seed(opts), want_seed, keep);
         }
@@ -268,7 +282,7 @@ pub(super) fn lower_program_kept<'h>(
         if profile && next != counted {
             eprintln!("velt-lower: pass {pass} grew: {}", counted.changes(&next));
             if pass > 0 {
-                let late = cx.found_names(&counted, &next).join(", ");
+                let late = cx.found_names(&counted, &next).join("; ");
                 eprintln!("velt-lower: pass {pass} found: {late}");
             }
         }

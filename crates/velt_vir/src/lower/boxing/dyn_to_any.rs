@@ -15,6 +15,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use velt_sema::hir::{self, DefId, DynMemberKind, TyId, TyKind};
 
 use super::Boxing;
+use crate::lower::record;
 use crate::lower::Cx;
 
 impl Cx<'_> {
@@ -30,12 +31,13 @@ impl Cx<'_> {
             return;
         }
         let mut impls: FxHashMap<DefId, Vec<TyId>> = FxHashMap::default();
-        for i in self.hir.all_impls() {
+        let o = record::between();
+        for i in self.hir.all_impls(o) {
             impls.entry(i.iface).or_default().push(i.ty);
         }
         // A class's glue hands an object of a subclass to that class's (`any_subclass_dispatch`).
         let mut subclasses: FxHashMap<DefId, Vec<DefId>> = FxHashMap::default();
-        for (k, def) in self.hir.all_defs().iter().enumerate() {
+        for (k, def) in self.hir.all_defs(o).iter().enumerate() {
             let hir::Def::Adt(a) = def else { continue };
             if let Some(TyKind::Adt(base, _)) = a.base.map(|b| self.raw_kind(b)) {
                 subclasses.entry(*base).or_default().push(DefId(k as u32));
@@ -43,7 +45,7 @@ impl Cx<'_> {
         }
         let keys = &next.any_call_keys;
         let called = |name: &str| keys.contains(name) || keys.contains("");
-        let mut found: FxHashSet<DefId> = next.dyn_to_any.all().copied().collect();
+        let mut found: FxHashSet<DefId> = next.dyn_to_any.all(o).copied().collect();
         let mut ifaces: Vec<DefId> = found.iter().copied().collect();
         let mut defs: FxHashSet<DefId> = FxHashSet::default();
         let mut seen: FxHashSet<TyId> = FxHashSet::default();
