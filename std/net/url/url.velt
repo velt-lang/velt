@@ -8,7 +8,7 @@ import { parsePath } from "velt/net/url/path";
 import { parseUrl, removeTabNewline } from "velt/net/url/parse";
 import { UrlRecord, serialize } from "velt/net/url/record";
 import { defaultPort, isSpecial, validScheme } from "velt/net/url/scheme";
-import { URLSearchParams } from "velt/net/url/search_params";
+import { URLSearchParams, pairsInit } from "velt/net/url/search_params";
 import { hostInput, portColon, setPort, userinfoOrPort } from "velt/net/url/setters";
 import { setFileHost } from "velt/net/url/authority";
 import { urlText } from "velt/net/url/inspect";
@@ -216,7 +216,7 @@ export class URL {
     if (held != null) {
       return held;
     }
-    const made = new URLSearchParams(this.rec.query);
+    const made = new URLSearchParams(pairsInit(this.rec));
     made.url = this.rec;
     this.params = made;
     return made;

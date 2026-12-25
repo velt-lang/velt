@@ -15,6 +15,10 @@ read http://h/?x [?x] [x=]
 bare http://h/?x= [?x=] [x=]
 http://h/?a=2 http://h/?a=1
 k=v&l=m
+mark http://h/??a=1 [??a=1] [%3Fa=1]
+mark http://h/?%3Fa=1&b=2 [?%3Fa=1&b=2] [%3Fa=1&b=2]
+mark http://h/??c [??c] [%3Fc=]
+mark http://h/?%3Fc= [?%3Fc=] [%3Fc=]
 a=3
 http://any/?a=9 true
 mailto:a@b.c?subject=hi+you

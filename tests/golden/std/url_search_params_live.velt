@@ -52,6 +52,14 @@ function held(): URLSearchParams {
 const h = held();
 h.append("l", "m");
 console.log(h.toString());
+const mark = new URL("http://h/??a=1");
+show("mark", mark);
+mark.searchParams.append("b", "2");
+show("mark", mark);
+mark.search = "??c";
+show("mark", mark);
+mark.searchParams.sort();
+show("mark", mark);
 const alone = new URLSearchParams("a=1");
 alone.set("a", "3");
 console.log(alone.toString());

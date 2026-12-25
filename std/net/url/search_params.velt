@@ -181,7 +181,7 @@ export class URLSearchParams {
   private follow(url: UrlRecord) {
     this.names = [];
     this.vals = [];
-    this.parse(url.query);
+    this.parse(pairsInit(url));
     this.url = url;
   }
 
@@ -193,6 +193,14 @@ export class URLSearchParams {
       url.hasQuery = url.query.length > 0;
     }
   }
+}
+
+/**
+ * What a new `URLSearchParams` takes to hold `url`'s pairs: a `?` that the query itself starts with
+ * (`http://h/??a`) is part of a name, not the mark before a query.
+ */
+export function pairsInit(url: UrlRecord): string {
+  return url.query.startsWith("?") ? `?${url.query}` : url.query.clone();
 }
 
 // The pairs in form encoding (the list, not a subclass's `toString`).
