@@ -160,6 +160,7 @@ mod shown_objects;
 mod stmt;
 mod stmt_shapes;
 mod stored_all;
+pub(crate) mod tag_tests;
 mod this_patterns;
 mod tuple_cast_reads;
 mod tuple_length;

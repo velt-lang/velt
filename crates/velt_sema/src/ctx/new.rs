@@ -327,6 +327,7 @@ impl<'m> Ctx<'m> {
             literal_types: FxHashMap::default(),
             literal_found: FxHashMap::default(),
             literal_unions: Default::default(),
+            tag_tests: Default::default(),
             number_joins: Default::default(),
             any_fields: FxHashMap::default(),
             any_uses: FxHashMap::default(),

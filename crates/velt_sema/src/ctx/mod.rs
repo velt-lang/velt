@@ -731,6 +731,8 @@ pub(crate) struct Ctx<'m> {
     /// The unions of the object literals a function of the program returns, in which a field one of
     /// them leaves out reads as `undefined`.
     pub(crate) literal_unions: crate::body::literal_unions::LiteralUnions,
+    /// The tests of members that may be tags of a union (`body::tag_tests`).
+    pub(crate) tag_tests: crate::body::tag_tests::TagTests,
     /// The `f32`s joined with numbers (`body::number_reads`).
     pub number_joins: crate::body::number_reads::NumberJoins,
     /// What the last check of a body found about those locals.
