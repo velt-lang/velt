@@ -251,6 +251,7 @@ pub fn working_on(doing: &'static str, f: &vir::Function) -> velt_common::ice::P
 pub use plain_places::plain_places;
 pub use velt_common::ice::noting;
 pub mod math;
+pub mod notes;
 pub mod parallel;
 mod refusing;
 pub use refusing::{refusing, Refusal};
