@@ -104,7 +104,11 @@ pub(crate) fn final_hook(
     name: &str,
 ) -> Option<(DefId, TyId)> {
     let (m, ret) = hook(cx, d, args, name)?;
-    let throws = cx.fn_throws(m).is_some_and(|t| t != cx.ty.never);
+    let throws = match crate::throws::common::common().types {
+        true => cx.certain_error(m),
+        false => cx.fn_throws(m),
+    };
+    let throws = throws.is_some_and(|t| t != cx.ty.never);
     if throws && name != TO_JSON {
         return None;
     }

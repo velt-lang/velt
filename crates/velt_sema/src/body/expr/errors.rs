@@ -241,7 +241,7 @@ impl FnCx<'_, '_> {
                 let l = self.declare_local(n, ety, LocalKind::Const);
                 let c = crate::throws::common::common();
                 let rethrown = only_rethrown(blk, &n.name)
-                    || c.catch && c.keep && !fault && self.cx.is_common_error(ety);
+                    || c.catch && c.keep && !c.types && !fault && self.cx.is_common_error(ety);
                 let std = self.cx.scopes[self.module].is_std;
                 if rethrown || !std && !self.cx.fn_sites.user_vars {
                     self.f.caught.push((l, srcs, rethrown));
