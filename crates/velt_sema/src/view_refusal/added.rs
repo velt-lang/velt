@@ -1,4 +1,4 @@
-//! The optional fields of a view (`crate::view_refusal`) that the object lacks: which of them a write
+//! The fields of a view (`crate::view_refusal`) that the object lacks: which of them a write
 //! may add to it, and the objects that get one (#5791, `Views::extended`).
 
 use super::{Fit, Known, Uses};
@@ -20,16 +20,17 @@ impl Ctx<'_> {
         })
     }
 
-    /// Has object type `to` an optional field the object of type `from` lacks?
-    pub(super) fn lacks_optional_of(&mut self, from: TyId, to: TyId) -> bool {
+    /// Has object type `to` a field the object of type `from` lacks?
+    pub(super) fn lacks_field_of(&mut self, from: TyId, to: TyId) -> bool {
         let (Some(have), Some(want)) = (self.view_fields(from), self.view_fields(to)) else {
             return false;
         };
-        (want.iter()).any(|w| w.2 && !have.iter().any(|h| h.0 == w.0))
+        (want.iter()).any(|w| !have.iter().any(|h| h.0 == w.0))
     }
 
-    /// How a view's optional field of type `want` fits an object of type `from` that lacks it.
-    pub(super) fn missing_fit(&mut self, from: TyId, mut want: TyId) -> Fit {
+    /// How a view's field of type `want` fits an object of type `from` that lacks it; `required`: it
+    /// isn't optional.
+    pub(super) fn missing_fit(&mut self, from: TyId, mut want: TyId, required: bool) -> Fit {
         // `x?: T | null` is an option in an option.
         while let Some(t) = self.ty.opt_payload(want) {
             want = t;
@@ -39,7 +40,7 @@ impl Ctx<'_> {
             _ => false,
         };
         match keeps && self.view_writes(want) {
-            true => Fit::Missing,
+            true => Fit::Missing { required },
             false => Fit::Unwritten(None),
         }
     }
@@ -54,7 +55,7 @@ impl Ctx<'_> {
         let mut out = vec![];
         for &(from, to) in pairs {
             let fits = (self.view_fits(from, to, (&mut *known, true))).unwrap_or_default();
-            let missing: Vec<&str> = (fits.iter().filter(|f| matches!(f.2, Fit::Missing)))
+            let missing: Vec<&str> = (fits.iter().filter(|f| matches!(f.2, Fit::Missing { .. })))
                 .map(|f| f.0.as_str())
                 .collect();
             if !out.contains(&from) && self.writes_one(to, &missing, uses, true) {
