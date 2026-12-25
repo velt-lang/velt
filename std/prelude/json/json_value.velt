@@ -265,7 +265,10 @@ export class JsonValue {
     return true;
   }
 
-  /** Object member `key`, or null (not an object, or no such key). */
+  /**
+   * Object member `key`, or `null` where this is no object or has no such key. A member that holds
+   * JSON's `null` is `null` too for `===`, `??` and `?.`: `has` tells the two apart.
+   */
   get(key: string): JsonValue | null {
     const t = this.#tape;
     if (t != null) {

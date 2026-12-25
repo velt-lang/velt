@@ -96,7 +96,7 @@ impl FnCx<'_, '_> {
         Ok(self.negated(holds, !is_eq, span))
     }
 
-    /// The left side `h` of `??`: a `JsonValue`, or a nullable one, that holds `null` is `null`.
+    /// The left side `h` of `??`, or the object of `?.`: a `JsonValue`, or a nullable one, that holds `null` is `null`.
     pub(super) fn json_value_or_null(&mut self, h: hir::Expr) -> hir::Expr {
         let core = self.cx.ty.core(h.ty).unwrap_or(h.ty);
         if !self.is_json_valued(core) {
