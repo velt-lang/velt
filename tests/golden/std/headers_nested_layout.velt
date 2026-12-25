@@ -1,0 +1,11 @@
+// check: no leaks
+// A `Headers` in an array or an object: Node lays it out by itself, so neither its indentation nor its
+// depth counts in the line around it (#6506).
+for (const len of [55, 60, 61, 62, 63, 64, 70]) {
+  console.log([new Headers([["k", "v".repeat(len)]])]);
+}
+console.log(
+  { h: new Headers({ a: "1", b: "2" }) },
+  [new Headers()],
+  new Headers({ long: "x".repeat(80) }),
+);
