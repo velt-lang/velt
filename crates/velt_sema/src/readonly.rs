@@ -167,7 +167,7 @@ pub(crate) fn erase(
         r
     };
     // A twin must know a field is assigned if its readonly view's is (it never is today).
-    let twin_of = twins.iter().map(|(ro, plain)| (*ro, plain.0));
+    let twin_of = (twins.keys()).filter_map(|&ro| Some((ro, last_twin(&twins, ro)?)));
     // An object type merged into another (`crate::union_layouts`) shares its values.
     let merged_into = plan.objects.iter().map(|&(d, rep)| (d, rep));
     let also: Vec<DefId> = (twin_of.chain(merged_into))
@@ -387,11 +387,24 @@ fn follow_chains(twins: &mut FxHashMap<DefId, (DefId, Option<Vec<TyId>>)>) {
     }
 }
 
-/// `t` with every readonly object type replaced by its twin, at any depth.
+/// The def `d` is from here on: a field-only interface's twin may be replaced by another def of its
+/// solved shape (`Ctx::solved_anon_twins`), which lowering sees in its place.
+fn last_twin(twins: &FxHashMap<DefId, (DefId, Option<Vec<TyId>>)>, d: DefId) -> Option<DefId> {
+    let mut to = twins.get(&d)?.0;
+    // As many steps as there are kinds of twins, as in [`follow_chains`].
+    for _ in 0..8 {
+        match twins.get(&to) {
+            Some(&(x, _)) if x != to && x != d => to = x,
+            _ => break,
+        }
+    }
+    Some(to)
+}
+
 /// The orders the program's literals write keys in (`hir::Program::key_orders`), also for the
 /// twins that replace their types here, the field indices matched by name (#1593).
 fn follow_twins(cx: &mut Ctx, twins: &FxHashMap<DefId, (DefId, Option<Vec<TyId>>)>) {
-    let more = twin_orders(cx, |x| twins.get(&x).map(|t| t.0));
+    let more = twin_orders(cx, |x| last_twin(twins, x));
     cx.key_orders.extend(more);
 }
 
@@ -467,6 +480,7 @@ pub(crate) fn twin_orders(
     more
 }
 
+/// `t` with every readonly object type replaced by its twin, at any depth.
 pub(crate) fn erase_ty(
     ty: &mut Types,
     twins: &FxHashMap<DefId, (DefId, Option<Vec<TyId>>)>,
