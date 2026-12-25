@@ -1,0 +1,54 @@
+// Errors that reach a spawned job through a callback of `catch` and through `Promise.allSettled`,
+// beside a function made dynamic that changes what it captured and stays on its task (#6679).
+import { installOnWorkers } from "velt/task";
+
+const workers = installOnWorkers({ n: 1 });
+
+function run(job: () => Promise<number>): Promise<number> {
+  return workers.spawnOn(0, (x) => job());
+}
+
+class Tool {
+  n = 0;
+}
+
+const h: any = (s: string): string => {
+  if (s === "") {
+    throw new TypeError("empty");
+  }
+  return s;
+};
+
+async function fails(k: number): Promise<number> {
+  await null;
+  if (k > 0) {
+    throw new RangeError("r" + k);
+  }
+  return h("ab").length;
+}
+
+async function main(): Promise<void> {
+  const t = new Tool();
+  const add: any = (e: number): number => {
+    t.n += e;
+    return t.n;
+  };
+  add(1);
+  let got: any = null;
+  await fails(1).catch((e) => {
+    got = e;
+    return 0;
+  });
+  const caught = got;
+  const all = await Promise.allSettled([fails(0), fails(2)]);
+  await run(async () => {
+    console.log((caught as Error).message);
+    for (const r of all) {
+      console.log(r.status === "rejected" ? (r.reason as Error).message : r.value);
+    }
+    return 1;
+  });
+  console.log(t.n);
+}
+
+await main();

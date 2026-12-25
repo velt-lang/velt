@@ -405,6 +405,9 @@ impl FnCx<'_, '_> {
         span: Span,
     ) -> Option<hir::Expr> {
         self.cx.adt(d)?;
+        if let Some(h) = self.static_getter_read(d, this_class, prop, span) {
+            return Some(h);
+        }
         let (m, owner_generics, owner_args) = self.find_static(d, &prop.name).ok()?;
         self.cx.rec_ref(prop.span, Target::Def(m.def));
         let private_to = self.fn_private_to(m.def);

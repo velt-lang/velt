@@ -1,0 +1,95 @@
+// A program that puts what the task gives back where the value was loses nothing, and is no error
+// (#2014): the variable, a field, an element, a `Map`'s entry, all of an array, or by a method. Nor is
+// one where the task sets back what it changed.
+class C {
+  n = 0;
+  name = "c";
+  set(n: number): void {
+    this.n = n;
+  }
+  take(o: C): void {
+    this.n = o.n;
+  }
+}
+
+async function work(c: C): Promise<C> {
+  c.n += 1;
+  return c;
+}
+
+async function measured(c: C): Promise<string> {
+  c.n++;
+  const s = c.name + c.n;
+  c.n--;
+  return s;
+}
+
+function put(c: C, n: number): void {
+  c.n = n;
+}
+
+class State {
+  current = new C();
+  async step(): Promise<void> {
+    this.current = await spawn(work(this.current));
+  }
+  async stepped(): Promise<number> {
+    const next = await spawn(work(this.current));
+    this.current = next;
+    return this.current.n;
+  }
+}
+
+async function main(): Promise<void> {
+  let c = new C();
+  for (let i = 0; i < 2; i++) {
+    c = await spawn(work(c));
+  }
+  console.log("variable", c.n);
+
+  const s = new State();
+  await s.step();
+  await s.step();
+  console.log("field", s.current.n, await s.stepped(), s.current.n);
+
+  const jobs = [new C(), new C()];
+  for (let i = 0; i < jobs.length; i++) {
+    jobs[i] = await spawn(work(jobs[i]!));
+  }
+  console.log("element", jobs.map((j) => j.n).join());
+  for (let i = 0; i < jobs.length; i++) {
+    const r = await spawn(work(jobs[i]!));
+    jobs[i] = r;
+  }
+  console.log("element", jobs.map((j) => j.n).join());
+
+  let all = [new C(), new C()];
+  all = await Promise.all(all.map((j) => spawn(work(j))));
+  console.log("array", all.map((j) => j.n).join());
+
+  const byName = new Map<string, C>([["a", new C()]]);
+  byName.set("a", await spawn(work(byName.get("a")!)));
+  for (const [k, v] of byName) {
+    byName.set(k, await spawn(work(v)));
+  }
+  console.log("map", byName.get("a")!.n);
+
+  const d = new C();
+  d.set((await spawn(work(d))).n);
+  console.log("method", d.n);
+  d.take(await spawn(work(d)));
+  console.log("method", d.n);
+  put(d, (await spawn(work(d))).n);
+  console.log("function", d.n);
+
+  // The variable has another value by then.
+  let e = new C();
+  const old = e;
+  e = new C();
+  console.log("other", (await spawn(work(old))).n, e.n);
+
+  const m = new C();
+  console.log("set back", await spawn(measured(m)), m.n);
+}
+
+main();
