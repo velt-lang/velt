@@ -220,7 +220,7 @@ impl super::Cx<'_> {
             return true;
         }
         *binds = before;
-        if binds.is_empty() {
+        if binds.is_empty() || !self.mentions_params(pat) {
             return self.canon(pat) == ty;
         }
         // What its parameters stand for, whatever else differs: with them it is the type, or not.
