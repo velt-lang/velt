@@ -260,7 +260,14 @@ pub(crate) fn conflict(cx: &mut Ctx, live: &FxHashSet<DefId>) -> bool {
 /// own, its threads' functions, which only its code hands to the system. One whose address the
 /// program's code takes is live by that.
 pub(crate) fn leave_exports(cx: &mut Ctx, exported: &mut rustc_hash::FxHashSet<DefId>) {
-    if exported.is_empty() {
+    let its = prebuilt::private(prebuilt::EXECUTOR);
+    let own: Vec<DefId> = (exported.iter().copied())
+        .filter(|&d| {
+            (cx.try_fn(d)).is_some_and(|f| its.contains(&cx.modules[f.module].path.as_str()))
+        })
+        .collect();
+    // Asked first: a program without the executor doesn't look for its object.
+    if own.is_empty() {
         return;
     }
     let start = velt_common::std_hook!(sched_start);
@@ -272,15 +279,14 @@ pub(crate) fn leave_exports(cx: &mut Ctx, exported: &mut rustc_hash::FxHashSet<D
                 && l.entries.is_some_and(|entry| entry(start).is_some())
         }
         None => {
-            (cx.loads.and_then(|l| l.entries)).is_some_and(|entry| entry(start).is_some())
-                && crate::body::lazy_std::executor_there(cx)
+            crate::body::lazy_std::executor_there(cx)
+                && (cx.loads.and_then(|l| l.entries)).is_some_and(|entry| entry(start).is_some())
         }
     };
     if there {
-        let its = prebuilt::private(prebuilt::EXECUTOR);
-        exported.retain(|&d| {
-            !(cx.try_fn(d)).is_some_and(|f| its.contains(&cx.modules[f.module].path.as_str()))
-        });
+        for d in own {
+            exported.remove(&d);
+        }
     }
 }
 
