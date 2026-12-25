@@ -428,6 +428,8 @@ impl FnCx<'_, '_> {
             }
             Resolved::Virtual { def, slot, slots } => {
                 let c = self.fn_callable(def, format!("method `{}`", prop.name), span);
+                // A method with a slot has no type parameters of its own.
+                self.explicit_type_args(&mut [], 0, type_args, (&[], &[]), span);
                 // Left-out arguments take the default of the override that runs.
                 let Ok((fill, args)) = self.virtual_fill(&c, recv.ty, (def, slot), args, span)
                 else {
