@@ -1,0 +1,61 @@
+// check: no leaks
+// `Array.from`, `new Map`, `new Set` and `Object.fromEntries` of an `any` (#6898) take what a spread of it
+// gives: an array, a string, a `Map`, a `Set`, an iterator or a proxy whose trap binds.
+const m = new Map<string, number>([
+  ["a", 1],
+  ["b", 2],
+]);
+const s = new Set<string>(["x", "y"]);
+const bind = {
+  get(target: any, key: any) {
+    const v = Reflect.get(target, key);
+    return typeof v === "function" ? v.bind(target) : v;
+  },
+};
+const values: any[] = [
+  [
+    ["k", 1],
+    ["l", 2],
+  ],
+  m,
+  m.entries(),
+  new Proxy(m, bind),
+];
+for (const v of values) {
+  const map = new Map(v);
+  console.log(map, map.size);
+}
+const strings: any = m;
+console.log(new Map<string, number>(strings).get("a"));
+for (const v of [
+  [1, 2, 2],
+  "héllo",
+  s,
+  s.values(),
+  new Proxy(s, bind),
+  new Proxy([3, 4], {}),
+] as any[]) {
+  console.log(new Set(v), v === "héllo");
+}
+for (const v of [[1, 2], "héj", m, s, m.keys(), new Proxy(s, bind)] as any[]) {
+  console.log(Array.from(v));
+}
+const list: any = [1, 2, 3];
+console.log(Array.from(list, (x: any, i: number) => x * i), Array.from(list) === list);
+console.log(Object.fromEntries(new Proxy(m, bind)), Object.fromEntries(m as any));
+for (const v of [null, undefined] as any[]) {
+  console.log(new Map(v).size, new Set(v).size);
+}
+
+for (const v of [5, null, { length: 2, 0: "q" }, {}, new Uint8Array([7, 8])] as any[]) {
+  try {
+    console.log(Array.from(v));
+  } catch (e) {
+    console.log(e instanceof TypeError);
+  }
+}
+try {
+  console.log(Object.fromEntries([5] as any));
+} catch (e) {
+  console.log((e as Error).message);
+}

@@ -36,6 +36,7 @@
 mod added_bodies;
 mod any_branches;
 mod any_cases;
+mod any_collect;
 pub(crate) mod any_fallback;
 mod any_loops;
 mod any_take;
@@ -406,6 +407,9 @@ pub(crate) struct FnCx<'a, 'm> {
     /// `proxy_split`): `x`, a proxy, holds none of its type's fields, so it may become an `any`
     /// even when the type holds a lock.
     pub typed_proxy_branch: bool,
+    /// The call about to be checked is the plain branch of one of a `Map` or a `Set` that may be a
+    /// proxy (`expr/proxy_collections.rs`).
+    pub plain_collection_call: bool,
     /// The `any` being converted is an object literal with accessors, which its object type views
     /// (`object_view_cast.rs`): no copy of it is made, so a `Partial<I>` takes it too.
     pub literal_view: bool,
@@ -725,6 +729,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             c_handle_arg: None,
             proxy_keys_inner: false,
             typed_proxy_branch: false,
+            plain_collection_call: false,
             literal_view: false,
             rest_taken: vec![],
             fieldless_source: None,

@@ -390,6 +390,7 @@ impl FnCx<'_, '_> {
                 return Some(self.bottom_operand(vec![h], fh, span));
             }
         }
+        h = self.any_values_array(h);
         if f.is_none() {
             h = match self.drained(h) {
                 Ok(values) => return Some(values),

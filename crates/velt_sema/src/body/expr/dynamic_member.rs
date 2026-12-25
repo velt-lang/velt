@@ -359,8 +359,8 @@ impl FnCx<'_, '_> {
         // parameters need no types either.
         let text = matches!(&recv.kind, H::ToDyn { expr, .. } if expr.ty == self.cx.ty.str_);
         let overloaded = self.is_overload_any(&recv, span);
-        let typed_callbacks = text
-            || overloaded
+        let proxy = matches!(&recv.kind, H::Local(l, _) if self.f.proxy_consts.contains(l));
+        let typed_callbacks = (text || overloaded || proxy)
             || self.narrowed_dynamic_instance(&recv)
             || self.read_from_any_caught(&recv);
         let promise_member = self.promise_member_named(&prop.name, &recv);

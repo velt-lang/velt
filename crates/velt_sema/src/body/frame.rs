@@ -257,6 +257,9 @@ pub(crate) struct Frame {
     /// Locals declared with a method read as a value (`const f = o.m`): a call that passes
     /// them another `this` is not supported yet (`call_apply`).
     pub method_values: rustc_hash::FxHashSet<LocalId>,
+    /// The `const`s without a type that hold a `new Proxy(…)`: TypeScript gives them the target's
+    /// type, so an arrow passed to a method of one needs no types on its parameters.
+    pub proxy_consts: rustc_hash::FxHashSet<LocalId>,
     /// `const` locals declared with a property read of a variable (`const f = (o as T).m`), with
     /// that variable: `f.call(o)` runs `f` on the object it keeps while nothing assigns `o`
     /// (`call_apply`).
@@ -540,6 +543,7 @@ impl Frame {
             assign_targets: vec![],
             assign_copied: vec![],
             method_values: Default::default(),
+            proxy_consts: Default::default(),
             member_reads: Default::default(),
             member_props: Default::default(),
             tries: vec![],

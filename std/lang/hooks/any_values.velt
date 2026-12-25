@@ -5,7 +5,7 @@
 // (`velt_common::std_modules::ANY_CALL_MODULES`). A generator's values: any_generators.velt.
 
 import { Set } from "velt/collections/set";
-import { MAP_WALK, SET_WALK } from "velt/lang/hooks/keys";
+import { MAP_WALK, RECORD_SET, SET_WALK } from "velt/lang/hooks/keys";
 
 /**
  * What a spread of `x` takes: the values a `Map`'s or a `Set`'s iterator or a helper (`helper`,
@@ -37,4 +37,44 @@ export function anyValues(x: any, helper: bool): any {
     }
   }
   return x;
+}
+
+/**
+ * What `Array.from(x)` makes an array of, `x` being what `anyValues` gave: an array itself; of an object
+ * with a `length` its elements by index; nothing of any other value. A class with an iterator that isn't
+ * called through `any` yet is given back as it is, which its conversion refuses.
+ */
+export function anyArrayLike(x: any): any {
+  if (Array.isArray(x)) {
+    return x;
+  }
+  if (x === null || x === undefined) {
+    throw new TypeError(
+      `${x === null ? "object null" : "undefined"} is not iterable (cannot read property Symbol(Symbol.iterator))`,
+    );
+  }
+  const out: any[] = [];
+  if (typeof x === "object") {
+    // The name std spells `Symbol.iterator`'s member by. (A typed array is read by index.)
+    if ("[Symbol.iterator]" in x && !("BYTES_PER_ELEMENT" in x)) {
+      return x;
+    }
+    const n = "length" in x ? Number(x.length) : 0;
+    for (let i = 0; i < n; i++) {
+      out.push(x[i]);
+    }
+  }
+  return out;
+}
+
+/** `Object.fromEntries(x)` of an `any` `x` that gives `values`: each an object, its `0` the key. */
+export function anyFromEntries(values: any[]): any {
+  const r: Record<string, any> = {};
+  for (const e of values) {
+    if (typeof e !== "object" || e === null) {
+      throw new TypeError(`Iterator value ${String(e)} is not an entry object`);
+    }
+    r[RECORD_SET](String(e[0]), e[1]);
+  }
+  return r;
 }

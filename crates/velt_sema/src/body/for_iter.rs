@@ -89,13 +89,13 @@ impl FnCx<'_, '_> {
     }
 
     /// Is `t` the prelude's `Map<K, V>` (iterated through `entries()`)?
-    pub(super) fn is_prelude_map(&self, t: TyId) -> bool {
+    pub(crate) fn is_prelude_map(&self, t: TyId) -> bool {
         matches!(self.cx.ty.kind(t), TyKind::Adt(d, _) if Some(*d) == self.cx.prelude_adt("Map"))
     }
 
     /// Is `t` std's `Set<T>` (velt/collections), whose `values()`, `keys()` and `entries()`
     /// loops walk it live as a map's do (for_map.rs)?
-    pub(super) fn is_std_set(&self, t: TyId) -> bool {
+    pub(crate) fn is_std_set(&self, t: TyId) -> bool {
         // By its module too: the global `Set` is loaded only when a module names it unimported.
         const SET: &str = velt_common::std_item!(collections_set, "Set");
         matches!(self.cx.ty.kind(t), TyKind::Adt(d, _)

@@ -164,7 +164,10 @@ impl FnCx<'_, '_> {
             self.set_target(outer_target);
             self.std_callback = None;
             let h = match collect {
-                true => self.collected_arg(h, p.ty),
+                true => {
+                    let h = self.any_collected_arg(h, p.ty, expected);
+                    self.collected_arg(h, p.ty)
+                }
                 false => h,
             };
             // An `undefined` that stands for the parameter's default says nothing of its type.

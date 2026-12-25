@@ -255,6 +255,16 @@ impl FnLower<'_, '_> {
         self.cx.fn_def(def).name.contains(".<any ")
     }
 
+    /// `Map` or `Set` when `def` is a method of std's.
+    fn collection_of_method(&self, def: DefId) -> Option<&'static str> {
+        let name = &self.cx.fn_def(def).name;
+        match name.rsplit_once('.')?.0 {
+            super::any_collection_methods::MAP => Some("Map"),
+            super::any_collection_methods::SET => Some("Set"),
+            _ => None,
+        }
+    }
+
     /// The property name of the method `def` (its name after the class's).
     fn method_name(&self, def: DefId) -> String {
         let name = &self.cx.fn_def(def).name;
@@ -289,7 +299,16 @@ impl FnLower<'_, '_> {
         // for, so none is asked. As a value its parameters would be converted (any_glue.rs
         // `any_get_body`).
         if (cands.first()).is_some_and(|(m, _)| self.cx.std_only_method(name, *m)) {
-            let nothing = |lw: &mut Self, u| lw.view_call_error(&u, name, false);
+            let walks = self.collection_of_method(cands[0].0);
+            let nothing = |lw: &mut Self, u| {
+                lw.view_call_error(&u, name, false);
+                if let Some(c) = walks {
+                    lw.panic_msg(&format!(
+                        "TypeError: a loop over, a spread or a copy of a proxy of a `{c}` in a variable typed `{c}` is not supported yet (#823): hold the proxy as an `any`, or use its methods"
+                    ));
+                    lw.terminate(Terminator::Unreachable);
+                }
+            };
             return self.proxy_split(&recv, nothing, |_| {});
         }
         let entry = entry.map(|e| self.rvalue_temp(Ty::Ptr, Rvalue::Use(e.clone())));

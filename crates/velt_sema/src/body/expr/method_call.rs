@@ -187,6 +187,12 @@ impl FnCx<'_, '_> {
             self.check_args_loose(args);
             return self.error_expr(span);
         }
+        // A `Map` or a `Set` that may be a proxy (`proxy_collections`).
+        let plain = |s: &mut Self, r| s.method_call_at(r, prop, type_args, args, exp, span, getter);
+        let recv = match self.proxied_collection_call(recv, prop, &plain, (args, getter), span) {
+            Ok(h) => return h,
+            Err(recv) => recv,
+        };
         // A field holding an overloaded function's value (`overload_sets`).
         let recv = match self.overload_set_field_call(recv, prop, type_args, args, exp, span) {
             Ok(h) => return h,

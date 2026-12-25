@@ -82,6 +82,11 @@ macro_rules! with_iter_hooks {
             any_walk => lang_hooks_any_walk, "anyWalk", sig((move any, bool, bool) -> AnyWalk);
             /// `[...v]` of an `any` `v`: an iterator's values left, as an array, or `v` itself.
             any_walk_values => lang_hooks_any_values, "anyValues", sig((move any, bool) -> any);
+            /// `Array.from(v)` of an `any` `v` whose values (`any_walk_values`) are no array: an
+            /// object with a `length`, else nothing (`velt_sema` `any_collect.rs`).
+            any_array_like => lang_hooks_any_values, "anyArrayLike", sig((move any) -> any throws TypeError);
+            /// `Object.fromEntries(v)` of an `any` `v`, from its values (`velt_sema` `any_collect.rs`).
+            any_from_entries => lang_hooks_any_values, "anyFromEntries", sig((&[any]) -> any throws TypeError);
             /// `[...v]` of an `any` `v` in a program that may hold a generator as `any`: a
             /// generator's values too, from its `next()`.
             any_gen_values => lang_hooks_any_generators, "anyGenValues", sig((move any, bool) -> any);

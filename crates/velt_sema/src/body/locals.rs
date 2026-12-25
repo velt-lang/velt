@@ -262,6 +262,7 @@ impl FnCx<'_, '_> {
         let named = self.outer[j].fn_consts.get(&prev).cloned();
         let value = self.outer[j].fn_values.get(&prev).copied();
         let method = self.outer[j].method_values.contains(&prev);
+        let proxy = self.outer[j].proxy_consts.contains(&prev);
         // (A closure may run after what a variable is assigned later.)
         let index_read = self.outer[j].always_index_read(prev);
         // A read-only array or collection (or a number-keyed record) is one in the closures that
@@ -292,6 +293,9 @@ impl FnCx<'_, '_> {
             }
             if method {
                 f.method_values.insert(prev);
+            }
+            if proxy {
+                f.proxy_consts.insert(prev);
             }
             if index_read {
                 f.index_reads.insert(prev, vec![Held::ALWAYS]);
@@ -337,6 +341,9 @@ impl FnCx<'_, '_> {
         }
         if method {
             self.f.method_values.insert(inner);
+        }
+        if proxy {
+            self.f.proxy_consts.insert(inner);
         }
         if index_read {
             self.f.index_reads.insert(inner, vec![Held::ALWAYS]);

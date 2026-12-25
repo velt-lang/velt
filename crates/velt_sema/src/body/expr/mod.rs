@@ -154,6 +154,7 @@ mod native_handle_args;
 mod overload_set_casts;
 mod overload_sets;
 mod plain_try;
+mod proxy_collections;
 mod proxy_getters;
 mod shared_props;
 mod static_call;

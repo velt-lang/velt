@@ -211,7 +211,7 @@ impl FnCx<'_, '_> {
     }
 
     /// The value `e` after the statements `stmts` (as a block when there are any).
-    pub(super) fn with_temps_value(&mut self, stmts: Vec<hir::Stmt>, e: hir::Expr) -> hir::Expr {
+    pub(crate) fn with_temps_value(&mut self, stmts: Vec<hir::Stmt>, e: hir::Expr) -> hir::Expr {
         if stmts.is_empty() {
             return e;
         }

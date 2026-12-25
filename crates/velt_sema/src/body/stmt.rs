@@ -695,6 +695,9 @@ impl FnCx<'_, '_> {
         if let (None, Some(h)) = (ann, &init) {
             self.literal_decl(local, &name.name, h);
         }
+        if ann.is_none() && kind == LocalKind::Const && v.init.as_ref().is_some_and(makes_proxy) {
+            self.f.proxy_consts.insert(local);
+        }
         // A closure, or a method value (`const f = o.greet`, a block ending in its closure).
         if let (LocalKind::Const, Some(d)) = (kind, init.as_ref().and_then(closure_def)) {
             self.note_closure_const(local, d, v.init.as_ref());
@@ -726,4 +729,12 @@ impl FnCx<'_, '_> {
         let init = init.map(|h| self.held_in_cases(local, h, out));
         Self::push(out, S::Let { local, init }, span);
     }
+}
+
+/// Is `e` a `new Proxy(…)`?
+fn makes_proxy(e: &ast::Expr) -> bool {
+    let ast::ExprKind::New { class, .. } = &e.kind else {
+        return false;
+    };
+    matches!(&class.kind, ast::TypeExprKind::Named { path, .. } if path.len() == 1 && path[0].name == "Proxy")
 }

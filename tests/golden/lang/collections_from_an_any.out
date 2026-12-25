@@ -1,0 +1,27 @@
+Map(2) { 'k' => 1, 'l' => 2 } 2
+Map(2) { 'a' => 1, 'b' => 2 } 2
+Map(2) { 'a' => 1, 'b' => 2 } 2
+Map(2) { 'a' => 1, 'b' => 2 } 2
+1
+Set(2) { 1, 2 } false
+Set(4) { 'h', 'é', 'l', 'o' } true
+Set(2) { 'x', 'y' } false
+Set(2) { 'x', 'y' } false
+Set(2) { 'x', 'y' } false
+Set(2) { 3, 4 } false
+[ 1, 2 ]
+[ 'h', 'é', 'j' ]
+[ [ 'a', 1 ], [ 'b', 2 ] ]
+[ 'x', 'y' ]
+[ 'a', 'b' ]
+[ 'x', 'y' ]
+[ 0, 2, 6 ] false
+{ a: 1, b: 2 } { a: 1, b: 2 }
+0 0
+0 0
+[]
+true
+[ 'q', undefined ]
+[]
+[ 7, 8 ]
+Iterator value 5 is not an entry object

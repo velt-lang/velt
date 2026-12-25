@@ -12,8 +12,8 @@ use super::FnLower;
 use crate::vir::{self, Const, Operand, Place, Rvalue, Ty};
 
 const HOOK: &str = velt_common::std_hook!(collection_method);
-const MAP: &str = "std/prelude/map::Map";
-const SET: &str = "std/collections/set::Set";
+pub(super) const MAP: &str = "std/prelude/map::Map";
+pub(super) const SET: &str = "std/collections/set::Set";
 
 /// The methods both have (their iterator method is `entries` or `values`).
 const BOTH: [&str; 8] = [

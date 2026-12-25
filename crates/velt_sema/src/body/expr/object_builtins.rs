@@ -152,8 +152,11 @@ impl FnCx<'_, '_> {
                 return Some(h);
             }
         }
-        if let Some(h) = self.reject_dynamic_args(&format!("Object.{name}"), args, span) {
-            return Some(h);
+        let entries = name == "fromEntries" && self.first_arg_dynamic(args);
+        if !entries {
+            if let Some(h) = self.reject_dynamic_args(&format!("Object.{name}"), args, span) {
+                return Some(h);
+            }
         }
         // A string-keyed record's symbol keys and accessors (`record_props.rs`).
         let on_record = match name {
@@ -615,6 +618,9 @@ impl FnCx<'_, '_> {
             },
             arg.span,
         );
+        if ty.is_some_and(|t| self.cx.dynamic(t).is_some()) {
+            return Some(self.any_from_entries(from, span));
+        }
         let ast::ExprKind::Member { object, prop, .. } = &callee.kind else {
             return None;
         };
