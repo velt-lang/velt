@@ -23,7 +23,8 @@ its work is std and the packages, which do not change during a session: on
 `examples/http_hello.velt` (about 20 lines of program code over std and the `http-server`
 package), sema's whole-program passes, `check_bodies` and lowering together take several hundred
 milliseconds per save, while the program's own code is a few functions. `VELT_SEMA_TIMINGS`
-prints sema's time per pass; `velt dev -v` prints the time of each stage of a reload, and which functions it lowered again, or why all of them.
+prints sema's time per pass; `velt dev -v` prints the time of each stage of a reload, and which
+functions it lowered again, or why all of them.
 
 ## Design
 
