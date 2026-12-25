@@ -29,7 +29,7 @@ fn velt(files: &[(&str, &str)], units: bool, args: &[&str]) -> (bool, String, St
         .env_remove("VELT_STD_SUMMARY_EAGER");
     match units {
         true => cmd.env("VELT_UNITS", "2"),
-        false => cmd.env_remove("VELT_UNITS"),
+        false => cmd.env("VELT_UNITS", "off"),
     };
     let out = cmd.output().unwrap();
     let said = String::from_utf8_lossy(&out.stderr).replace('\\', "/");

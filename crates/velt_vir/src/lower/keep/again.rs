@@ -160,6 +160,7 @@ impl<'h> Cx<'h> {
     fn ask_method(&mut self, what: &str, of: &Said) -> Option<Said> {
         let cx = self;
         questions! { cx, what, of;
+            absent_class: |d| DefId => cx.absent_class(d);
             adopt: |p| TyId => cx.adopt_agg(p);
             all_state: |t| TyId => cx.all_state_agg(t);
             calls_members: |()| () => cx.calls_members();

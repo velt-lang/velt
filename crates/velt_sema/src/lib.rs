@@ -115,6 +115,7 @@ mod key_order_writes;
 mod lock_copies;
 mod module_names;
 mod never_made;
+mod shared_shapes;
 mod shown_accessors;
 pub mod transfer_starts;
 mod unshared_locks;

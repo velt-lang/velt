@@ -40,6 +40,21 @@ pub(crate) fn note_facts(cx: &mut Ctx, facts: &[String]) {
     note_std_uses(cx, facts.to_vec(), vec![]);
 }
 
+/// [`note_facts`], for each entry met: nothing where they are noted.
+pub(crate) fn note_new_facts(cx: &mut Ctx, facts: &[String]) {
+    let noted = &cx.lazy.live.std_noted;
+    if !facts.iter().all(|f| noted.contains(f)) {
+        note_facts(cx, facts);
+    }
+}
+
+/// Makes the hooks `hooks` live, as those a construct demands (`crate::entries`).
+pub(crate) fn mark_hooks(cx: &mut Ctx, hooks: &[DefId]) {
+    for &d in hooks {
+        super::mark(cx, d);
+    }
+}
+
 /// Walks live definition `d` again: its body is another than the one walked (`crate::entries`).
 pub(crate) fn walk_again(cx: &mut Ctx, d: DefId) {
     if cx.lazy.live.live.contains(&d) {

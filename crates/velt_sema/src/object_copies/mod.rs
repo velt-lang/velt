@@ -50,7 +50,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use velt_common::Span;
 
-use crate::copy_flow::{CopyFlow, Store};
+use crate::copy_flow::Store;
 use crate::ctx::Ctx;
 pub(crate) use crate::fresh_returns::Holder;
 use crate::hir::{DefId, LocalId, TyId, TyKind};
@@ -375,8 +375,12 @@ pub(crate) fn check(cx: &mut Ctx) {
     );
     let spans: Vec<(Span, TyId)> = copies.iter().map(|c| (c.span, c.to)).collect();
     let flow = match seen.iter().any(|s| matches!(s.2, Seen::Dynamic(_))) {
-        true => CopyFlow::new(cx, &spans),
-        false => CopyFlow::none(),
+        true => {
+            // Of std's unit, [`CopyFlow::new`] reads only the code the program has.
+            crate::body::lazy_std::prepare_walk(cx);
+            dynamic::Flow::of(spans)
+        }
+        false => dynamic::Flow::none(),
     };
     let lost = derived::lost_of(cx, &copies);
     let (spread_into, derived, spread_over) =
@@ -500,6 +504,8 @@ pub(crate) fn check(cx: &mut Ctx) {
         }
     }
     if !viewed.is_empty() {
+        // Read before the copies are written as views: the reports below still ask it.
+        flow.get(cx);
         let done = crate::object_views::convert_to_views(cx, &viewed);
         view_casts.extend(view_spreads::made(cx, &viewed, &done));
         // A conversion left a copy (no literal found for it) stays the error it was.

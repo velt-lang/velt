@@ -18,6 +18,7 @@ use crate::body::{FnCx, Want};
 use crate::hir::{self, AdtKind, DefId, TyId, TyKind};
 use crate::hook_calls::{self as hooks, ty, HookTy};
 use crate::symbols::Presence;
+use crate::units::asked::Question;
 
 /// The members of `Object.prototype`, which `k in o` finds on every object (Node 22).
 pub(super) const OBJECT_PROTOTYPE: [&str; 12] = [
@@ -284,7 +285,7 @@ impl FnCx<'_, '_> {
         let TyKind::Dyn(i, _) = self.cx.ty.kind(t).clone() else {
             return None;
         };
-        for d in (self.cx.unit_base..self.cx.info.len() as u32).map(DefId) {
+        for d in self.cx.types_asked(Question::Implementers(i)) {
             if let Some(x) = self.cx.iface(d) {
                 if d == i || self.cx.scopes[x.module].is_std {
                     continue;
@@ -320,14 +321,14 @@ impl FnCx<'_, '_> {
         let classes: Vec<DefId> = match self.cx.ty.kind(t).clone() {
             TyKind::Adt(..) => self.class_subclasses(t).unwrap_or_default(),
             TyKind::Dyn(i, _) => {
-                let user_classes: Vec<DefId> = (self.cx.unit_base..self.cx.info.len() as u32)
-                    .map(DefId)
-                    .filter(|&d| {
-                        self.cx.adt(d).is_some_and(|a| {
-                            a.kind == AdtKind::Class && !self.cx.scopes[a.module].is_std
+                let user_classes: Vec<DefId> =
+                    (self.cx.types_asked(Question::Implementers(i)).into_iter())
+                        .filter(|&d| {
+                            self.cx.adt(d).is_some_and(|a| {
+                                a.kind == AdtKind::Class && !self.cx.scopes[a.module].is_std
+                            })
                         })
-                    })
-                    .collect();
+                        .collect();
                 user_classes
                     .into_iter()
                     .filter(|&d| self.holds_class(d, i))

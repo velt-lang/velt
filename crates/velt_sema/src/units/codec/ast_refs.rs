@@ -196,7 +196,11 @@ impl AstNode for ast::Block {
         self.span.file
     }
     fn kept(&self) -> Cow<'_, Self> {
-        Cow::Owned(no_body(self))
+        // As a function's ([`keep_bodies`]).
+        match KEEP_BODIES.with(|k| k.borrow().contains(&(self as *const _ as usize))) {
+            true => Cow::Borrowed(self),
+            false => Cow::Owned(no_body(self)),
+        }
     }
     fn placeholder() -> Self {
         no_body(&ast::FnDecl::placeholder().body)
