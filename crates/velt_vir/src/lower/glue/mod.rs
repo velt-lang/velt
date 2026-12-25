@@ -199,6 +199,9 @@ pub(crate) enum Glue {
     /// `(data, desc, this: *any, argv, argc, out) -> u8`: `AnyApply` passing `this` to a function
     /// expression taking it (`ThisFn`), once per program, for its type (this_fn.rs).
     AnyApplyThis,
+    /// `(held: *any, this: *any, argv, argc, out) -> u8`: `AnyApply` of a member of `this` read into
+    /// `*held`, which it drops, once for each dynamic type (`FnLower::call_held_body`).
+    AnyCallHeld,
     AnySet,
     AnySetIndex,
     /// `(data, key: *string, v: *any) -> u8`: `AnySet` of a value the member takes as it is, or
@@ -374,6 +377,7 @@ impl Glue {
             Glue::AnyCall => "anycall",
             Glue::AnyApply => "anyapply",
             Glue::AnyApplyThis => "anyapplythis",
+            Glue::AnyCallHeld => "anycallheld",
             Glue::AnySet => "anyset",
             Glue::AnySetIndex => "anysetindex",
             Glue::AnyTrySet => "anytryset",
@@ -488,6 +492,7 @@ impl Glue {
             Glue::AnyCall => (vec![Ptr, Ptr, Ptr, U64, Ptr], U8),
             Glue::AnyApply => (vec![Ptr, Ptr, U64, Ptr], U8),
             Glue::AnyApplyThis => (vec![Ptr, Ptr, Ptr, Ptr, U64, Ptr], U8),
+            Glue::AnyCallHeld => (vec![Ptr, Ptr, Ptr, U64, Ptr], U8),
             Glue::AnySet | Glue::AnyTrySet => (vec![Ptr, Ptr, Ptr], U8),
             Glue::AnySetIndex => (vec![Ptr, F64, Ptr], U8),
             Glue::AnyHas => (vec![Ptr, Ptr, Ptr], U8),
@@ -593,6 +598,12 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 lw.any_member_glue(g, &args, ty)
             }
             Glue::AnyGetNamed => lw.any_get_named_body(args[0], args[1], args[2], ty),
+            Glue::AnyCallHeld => {
+                lw.take_awaited(g, &args);
+                lw.push_scope(super::ScopeKind::Block);
+                lw.call_held_body(&args, ty);
+                lw.scopes.pop();
+            }
             Glue::AnyApplyThis => {
                 lw.push_scope(super::ScopeKind::Block);
                 lw.any_apply_this_body(&args, ty);

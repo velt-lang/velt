@@ -7,7 +7,6 @@
 
 use velt_sema::hir::{self, DefId, DynMember, DynMemberKind, Nothing, TyId, TyKind};
 
-use super::any_awaited::Awaits;
 use super::any_member::{ST_CLASS_CALL, ST_NOT_FN, ST_OK, ST_UNSUPPORTED};
 use super::any_proxy::ProxyKey;
 use super::glue::Glue;
@@ -28,16 +27,6 @@ impl FnLower<'_, '_> {
         let lit = self.str_lit(name);
         let la = self.operand_addr(lit, Ty::Agg(STR_AGG));
         self.str_eq(Operand::Copy(Place::local(key)), la)
-    }
-
-    /// Branch on `key == name`: the current block becomes the matching one; returns the block
-    /// to continue in when it does not match.
-    pub(super) fn on_key(&mut self, key: vir::Local, name: &str) -> vir::BlockId {
-        let m = self.key_is(key, name);
-        let (yes, no) = (self.new_block(), self.new_block());
-        self.branch(m, yes, no);
-        self.switch_to(yes);
-        no
     }
 
     /// A struct / class / object type (not an enum or union).
@@ -579,12 +568,7 @@ impl FnLower<'_, '_> {
                 let v = self.share_value(Operand::Copy(fp), fty);
                 let vt = self.cx.ty(fty);
                 let held = Place::local(self.copy_to_temp(v, vt));
-                let (fd, fdesc) = self.any_parts(Operand::Copy(held.clone()), fty);
-                self.this_fn_method_call((&held, fty, &fd, &fdesc), (data, argv, argc, out), ty);
-                let [v, c, o] = [argv, argc, out].map(|l| Operand::Copy(Place::local(l)));
-                let st = self.any_call_slot((fd, fdesc, None), (v, c, o), Awaits::AsCalled);
-                self.drop_glue(held, fty);
-                self.terminate(Terminator::Return(st));
+                self.call_held((held, fty), (data, argv, argc, out), ty);
             } else if self.may_hold_fn(fty) {
                 self.any_call_held(&vp, (ty, d, i), fty, (argv, argc, out));
             } else {
@@ -654,11 +638,10 @@ impl FnLower<'_, '_> {
         self.extras_call((data, key, argv, argc, out), ty);
         // A property `defineProperty` added, before `Object.prototype`'s (any_added_props.rs).
         self.added_call((data, key, argv, argc, out), ty);
-        for name in OBJECT_PROTO {
-            if !self.cx.any_called(name) {
-                continue;
-            }
-            let next = self.on_key(key, name);
+        let mut called = OBJECT_PROTO.to_vec();
+        called.retain(|n| self.cx.any_called(n));
+        if !called.is_empty() {
+            let next = self.on_keys(key, called);
             self.any_drop_args(argv, 0, argc);
             self.ret_status(ST_UNSUPPORTED);
             self.switch_to(next);

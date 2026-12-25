@@ -392,11 +392,10 @@ impl FnLower<'_, '_> {
             self.unless_frozen(&frozen, |s| s.any_set_refuse(v, ST_FROZEN_ADD));
         }
         self.any_set_proto(key, v);
-        for name in OBJECT_PROTO.into_iter().filter(|n| *n != "__proto__") {
-            let next = self.on_key(key, name);
-            self.any_set_refuse(v, ST_UNSUPPORTED);
-            self.switch_to(next);
-        }
+        let proto = OBJECT_PROTO.into_iter().filter(|n| *n != "__proto__");
+        let next = self.on_keys(key, proto);
+        self.any_set_refuse(v, ST_UNSUPPORTED);
+        self.switch_to(next);
         // A key the object has that its type lacks, or a new one, when its type keeps them
         // (extra_keys.rs); where it keeps none, the fixed shape's `TypeError` (#924).
         if self.cx.extras_slot(ty).is_some() {

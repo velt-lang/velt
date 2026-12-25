@@ -10,7 +10,7 @@
 //! reads each member through `AnyGet`, takes it. A program without such a call doesn't load the
 //! table, and the slots are the ones they were before.
 
-use super::any_member::{SLOT_APPLY, ST_OK};
+use super::any_member::ST_OK;
 use super::hook_calls::{self as hooks, ty, Construct, HookTy};
 use super::{cint, FnLower, ScopeKind};
 use crate::vir::{self, BinOp, BlockId, Operand, Place, Rvalue, Terminator, Ty};
@@ -84,14 +84,7 @@ impl FnLower<'_, '_> {
         let any = self.cx.any_ty();
         let vt = self.cx.ty(any);
         let held = Place::local(self.copy_to_temp(v, vt));
-        let (fd, fdesc) = self.any_parts(Operand::Copy(held.clone()), any);
-        self.this_fn_method_call((&held, any, &fd, &fdesc), (data, argv, argc, out), ty);
-        let a = [argv, argc, out].map(|l| Operand::Copy(Place::local(l)));
-        let a = vec![fd, a[0].clone(), a[1].clone(), a[2].clone()];
-        let p = vec![Ty::Ptr, Ty::Ptr, Ty::U64, Ty::Ptr];
-        let st = self.any_slot(fdesc, SLOT_APPLY, a, p);
-        self.drop_glue(held, any);
-        self.terminate(Terminator::Return(st));
+        self.call_held((held, any), (data, argv, argc, out), ty);
         self.switch_to(absent);
     }
 
