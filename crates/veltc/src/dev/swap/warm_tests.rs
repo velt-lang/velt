@@ -183,6 +183,8 @@ impl Differential {
         if !self.roomless {
             cold.edit_room = Some(velt_loader::EditRoom::of(&self.cold_files));
         }
+        // Optimized as a build of `velt dev` is.
+        cold.keep_lowering = true;
         let built = driver::compile_for_jit(&mut cold, &self.opts);
         let diags = cold.render_diagnostics();
         let built = built.unwrap_or_else(|e| panic!("warm, but cold fails: {e:?}\n{diags}"));
