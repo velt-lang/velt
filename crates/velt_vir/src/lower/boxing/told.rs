@@ -44,6 +44,7 @@ impl Facts {
             array_owners
             any_keys
             any_reflect
+            any_named_reads
             any_number
             contexts
             any_applies
