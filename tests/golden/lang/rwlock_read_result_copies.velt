@@ -25,6 +25,18 @@ function row(p: Part): { n: number } {
   return { n: p.n };
 }
 
+// Only the text goes into what may throw, so the error holds nothing of the part.
+function checked(p: Part): { n: number; error: Error | null } {
+  try {
+    if (p.tag.at(0) === "b") {
+      throw new Error("tag " + p.tag);
+    }
+    return { n: p.n, error: null };
+  } catch (e) {
+    return { n: 0, error: e as Error };
+  }
+}
+
 function main() {
   const lk = new RwLock(new Store());
   const report = lk.read((s) => {
@@ -55,6 +67,13 @@ function main() {
     }
     return m;
   });
+  const results = lk.read((s) => {
+    const r: { n: number; error: Error | null }[] = [];
+    for (const p of s.parts) {
+      r.push(checked(p));
+    }
+    return r;
+  });
   lk.write((s) => {
     for (const p of s.parts) {
       p.n = 9;
@@ -65,6 +84,7 @@ function main() {
   for (const [tag, rows] of groups) {
     console.log(tag, rows.map((r) => r.n).join());
   }
+  console.log(results.map((r) => r.error?.message ?? r.n).join());
   console.log(lk.read((s) => s.parts.map((p) => p.n).join()));
 }
 

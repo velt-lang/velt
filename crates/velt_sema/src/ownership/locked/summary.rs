@@ -20,7 +20,7 @@ use std::rc::Rc;
 use velt_common::Span;
 
 use super::dispatch::{dispatched, Dispatch};
-use super::gives::Sums;
+use super::gives::{thrown, Sums};
 use super::links::{given, link_of, sources, Link, Links};
 use super::regions::{pat_locals, reach, Facts, TypeFacts};
 use crate::body::places::{is_place, place_root};
@@ -714,6 +714,15 @@ impl<F: Facts + ?Sized> Visit for Walk<'_, '_, F> {
                 self.bind(binding, b, iter);
             }
             S::Return(Some(e)) => self.returned(e),
+            S::Try {
+                body,
+                catch: Some((Some(l), _)),
+                ..
+            } => thrown(body, &mut |x| {
+                let b = self.mentions(x);
+                self.add_alias(*l, b);
+                self.relate(*l, Link::Part, x);
+            }),
             _ => {}
         }
     }

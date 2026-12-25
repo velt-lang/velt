@@ -35,6 +35,60 @@ function holding(p: Part): { inner: Part } {
   return o;
 }
 
+// Thrown and caught in one function.
+class Failed {
+  constructor(public part: Part) {}
+}
+
+function thrower(p: Part): Part {
+  throw p;
+}
+
+function caught(p: Part): Part {
+  try {
+    throw p;
+  } catch (e) {
+    return e as Part;
+  }
+}
+
+function caughtLater(p: Part): Part {
+  let r = new Part();
+  try {
+    thrower(p);
+  } catch (e) {
+    r = e as Part;
+  }
+  return r;
+}
+
+function caughtInside(p: Part): Part {
+  try {
+    throw new Failed(p);
+  } catch (e) {
+    return (e as Failed).part;
+  }
+}
+
+function caughtHeld(p: Part): { inner: Part } {
+  const o = { inner: new Part() };
+  try {
+    const f = () => thrower(p);
+    f();
+  } catch (e) {
+    o.inner = e as Part;
+  }
+  return o;
+}
+
+function caughtInto(p: Part, out: Part[]): void {
+  try {
+    thrower(p);
+  } catch (e) {
+    out.push(e as Part);
+  }
+}
+
 function main() {
   const lk = new RwLock(new Store());
   const bag = new Bag();
@@ -47,6 +101,11 @@ function main() {
     bag.parts.push(...s.parts.map((_) => s.part));
     bag.anys.push(...s.parts.map((p) => ({ inner: p })));
     bag.parts.push(...s.parts.filter((p) => p.n > 0));
+    bag.parts.push(caught(s.part));
+    bag.parts.push(caughtLater(s.part));
+    bag.parts.push(caughtInside(s.part));
+    bag.anys.push(caughtHeld(s.part));
+    caughtInto(s.part, bag.parts);
   });
   console.log(bag.parts.length);
 }
