@@ -67,9 +67,21 @@ pub(super) struct Said {
     scanned: usize,
     /// The files of the conditional globals one of them mentions a word of.
     files: HashSet<PathBuf>,
+    /// The marks of the modules already walked for the other globals, by file.
+    marks: std::collections::HashMap<velt_common::FileId, std::rc::Rc<Marks>>,
 }
 
 impl Said {
+    /// The [`Words`] of the module in `file`, whose text is `src`: its text is walked once.
+    pub(super) fn words<'s>(&mut self, file: velt_common::FileId, src: &'s str) -> Words<'s> {
+        let marks = self.marks.entry(file);
+        let marks = marks.or_insert_with(|| std::rc::Rc::new(Marks::of(src)));
+        Words {
+            src,
+            marks: marks.clone(),
+        }
+    }
+
     /// The files of the conditional globals of `globals` due: their std module is loaded and a
     /// non-std module of `modules` (which only grows between calls) mentions one of their words.
     /// What a source generator of the program writes is not read here ([`LaterGlobals`]).
@@ -87,7 +99,7 @@ impl Said {
         if (globals.iter()).any(|g| !self.files.contains(&g.file) && loaded(g)) {
             let new = modules.get(self.scanned..).unwrap_or_default();
             for m in new.iter().filter(|m| !m.is_std) {
-                let said = Words::of(sm.get(m.file).text());
+                let said = self.words(m.file, sm.get(m.file).text());
                 #[cfg(test)]
                 SPLITS.with(|n| n.set(n.get() + 1));
                 for g in globals {
@@ -287,8 +299,8 @@ pub(super) fn names_any(
     code: &mut Option<in_code::Code>,
 ) -> bool {
     names.iter().any(|n| {
-        ((!own.contains(n.as_str()) || through_global_this(words.src, n))
-            && names_global(words, module, n, || in_code(words.src, module, n, code)))
+        (names_global(words, module, n, || in_code(words.src, module, n, code))
+            && (!own.contains(n.as_str()) || through_global_this(words.src, n)))
             || compiler_needs_global(words, module, n)
     })
 }
@@ -486,44 +498,77 @@ fn ident_byte(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_' || b == b'$'
 }
 
-/// The whole identifiers of a module's source, split out once: asking whether it [`mentions`]
-/// each of the globals' many names is then a lookup, not a search of the whole source per name
-/// (which was about a quarter of loading a program's modules).
+/// A module's source, asked whether it [`mentions`] each of the globals' many names. One walk
+/// over it marks the hash of each of its identifiers ([`Marks`]): a name whose mark is missing is
+/// not there, which is the answer for nearly all; the few others are searched for.
 pub(super) struct Words<'s> {
     pub(super) src: &'s str,
-    words: foldhash::HashSet<&'s str>,
+    marks: std::rc::Rc<Marks>,
+}
+
+/// One bit per hash of the identifiers of a source.
+pub(super) struct Marks([u64; Marks::WORDS]);
+
+impl Marks {
+    /// 16,384 bits: a file has some hundred different identifiers, so one name in fifty that it
+    /// lacks is searched for in vain.
+    const WORDS: usize = 256;
+
+    /// The hash of an identifier's bytes, one step (FNV-1a); [`Self::at`] takes its high bits.
+    fn step(hash: u32, byte: u8) -> u32 {
+        (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193)
+    }
+    const START: u32 = 0x811c_9dc5;
+
+    /// The word and the bit of `hash`.
+    fn at(hash: u32) -> (usize, u64) {
+        let bit = (hash >> 18) as usize;
+        (bit / 64, 1 << (bit % 64))
+    }
+
+    fn of(src: &str) -> Marks {
+        // By bytes: identifier characters are ASCII, and every byte of a longer UTF-8 character
+        // is 0x80 or above, so a run of identifier bytes starts and ends on character boundaries.
+        let mut marks = Marks([0; Marks::WORDS]);
+        let mut hash = Marks::START;
+        let mut within = false;
+        for &b in src.as_bytes() {
+            if ident_byte(b) {
+                hash = Marks::step(hash, b);
+                within = true;
+            } else if within {
+                marks.set(hash);
+                hash = Marks::START;
+                within = false;
+            }
+        }
+        if within {
+            marks.set(hash);
+        }
+        marks
+    }
+
+    fn set(&mut self, hash: u32) {
+        let (word, bit) = Marks::at(hash);
+        self.0[word] |= bit;
+    }
+
+    fn may_have(&self, name: &str) -> bool {
+        let (word, bit) = Marks::at(name.bytes().fold(Marks::START, Marks::step));
+        self.0[word] & bit != 0
+    }
 }
 
 impl<'s> Words<'s> {
     pub(super) fn of(src: &'s str) -> Words<'s> {
-        // By bytes: identifier characters are ASCII, and every byte of a longer UTF-8 character
-        // is 0x80 or above, so a run of identifier bytes starts and ends on character boundaries.
-        let mut words = foldhash::HashSet::default();
-        let bytes = src.as_bytes();
-        let mut start = None;
-        for (i, &b) in bytes.iter().enumerate() {
-            match (ident_byte(b), start) {
-                (true, None) => start = Some(i),
-                (false, Some(s)) => {
-                    words.insert(&src[s..i]);
-                    start = None;
-                }
-                _ => {}
-            }
-        }
-        if let Some(s) = start {
-            words.insert(&src[s..]);
-        }
-        Words { src, words }
+        let marks = std::rc::Rc::new(Marks::of(src));
+        Words { src, marks }
     }
 
-    /// [`mentions`]: a name of identifier characters is a whole identifier of the source when
-    /// it is one of the runs of identifier characters the source splits into.
+    /// [`mentions`], for a name of identifier characters searched for only when its mark is there.
     pub(super) fn has(&self, name: &str) -> bool {
-        match !name.is_empty() && name.chars().all(ident) {
-            true => self.words.contains(name),
-            false => mentions(self.src, name),
-        }
+        let word = !name.is_empty() && name.bytes().all(ident_byte);
+        (!word || self.marks.may_have(name)) && mentions(self.src, name)
     }
 }
 

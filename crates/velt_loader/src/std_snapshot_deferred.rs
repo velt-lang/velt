@@ -42,7 +42,7 @@ impl StdSnapshot {
             return None;
         };
         let stat = (entry.size, entry.time);
-        let now = vpm::probe::stat(path)?;
+        let now = vpm::steady::stat(path)?;
         if now != stat {
             return None;
         }

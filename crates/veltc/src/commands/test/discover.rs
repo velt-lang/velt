@@ -54,7 +54,12 @@ fn collect(dir: &Path, keep: &dyn Fn(&str) -> bool, out: &mut Vec<PathBuf>) -> R
     for entry in entries {
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().into_owned();
-        if path.is_dir() {
+        // The listing says what an entry is; only a link's target has to be asked for.
+        let dir = match entry.file_type() {
+            Ok(kind) if !kind.is_symlink() => kind.is_dir(),
+            _ => path.is_dir(),
+        };
+        if dir {
             if vpm::sources::walks_into(&path) {
                 collect(&path, keep, out)?;
             }
