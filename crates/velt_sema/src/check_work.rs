@@ -37,6 +37,8 @@ static PART_IMPL_STEPS: AtomicU64 = AtomicU64::new(0);
 static MATCH_STEPS: AtomicU64 = AtomicU64::new(0);
 static GUARD_FLOW_STEPS: AtomicU64 = AtomicU64::new(0);
 static HELD_TYPES: AtomicU64 = AtomicU64::new(0);
+static BOXED_TYPES: AtomicU64 = AtomicU64::new(0);
+static SOURCE_LISTS: AtomicU64 = AtomicU64::new(0);
 static ELEMENT_FLOW_STEPS: AtomicU64 = AtomicU64::new(0);
 static TYPE_SPELLING: AtomicU64 = AtomicU64::new(0);
 static RELATED: AtomicU64 = AtomicU64::new(0);
@@ -104,6 +106,16 @@ pub(crate) fn add_keyed_work(n: u64) {
 /// Adds a type looked into for what its values hold (`crate::object_copies::holds_by`).
 pub(crate) fn add_held_type() {
     add(&HELD_TYPES, 1);
+}
+
+/// A type was looked into, or carried to a caller, for the functions held as `any`.
+pub(crate) fn add_boxed_type() {
+    add(&BOXED_TYPES, 1);
+}
+
+/// A list of the types of the objects held as `any` was made.
+pub(crate) fn add_source_list() {
+    add(&SOURCE_LISTS, 1);
 }
 
 /// Adds `n` steps of the walk of a module's scopes for its decorators, or of a lookup in them.
@@ -210,6 +222,12 @@ pub struct CheckWork {
     pub keyed: u64,
     /// Types looked into for what their values hold (`object_copies::holds_by`).
     pub held_types: u64,
+    /// Types looked into, or carried to a caller of a generic body, for the functions held as `any`
+    /// (`fn_hiding::boxed`).
+    pub boxed_types: u64,
+    /// Lists made of the types of the objects held as `any`, each of which may walk the program
+    /// (`view_classes`).
+    pub source_lists: u64,
     /// Remembered trials run, not counting those answered from memory (`trial_memo`).
     pub memo_trials: u64,
     /// Nodes the walk of a module's scopes for its decorators looked at, and regions its lookups
@@ -257,6 +275,8 @@ pub fn check_work() -> CheckWork {
         exports: EXPORTS.load(Ordering::Relaxed),
         keyed: KEYED.load(Ordering::Relaxed),
         held_types: HELD_TYPES.load(Ordering::Relaxed),
+        boxed_types: BOXED_TYPES.load(Ordering::Relaxed),
+        source_lists: SOURCE_LISTS.load(Ordering::Relaxed),
         memo_trials: MEMO_TRIALS.load(Ordering::Relaxed),
         decorator_scope_steps: DECORATOR_SCOPE_STEPS.load(Ordering::Relaxed),
         local_closure_steps: LOCAL_CLOSURE_STEPS.load(Ordering::Relaxed),

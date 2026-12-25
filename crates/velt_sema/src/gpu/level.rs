@@ -231,6 +231,7 @@ impl Look<'_> {
             | Expr::Make(_, xs)
             | Expr::Vec(_, xs)
             | Expr::List(_, xs)
+            | Expr::Held(_, xs)
             | Expr::Ints(_, xs)
             | Expr::Bools(_, xs)
             | Expr::Mat(_, xs) => self.list(xs, cond),
@@ -249,6 +250,10 @@ impl Look<'_> {
                 }
             }
             Expr::Call(f, xs) => self.call(*f, xs, cond),
+            Expr::AtomicAdd(_, xs) => {
+                self.list(&xs[..], cond);
+                Depends::differs()
+            }
         }
     }
 

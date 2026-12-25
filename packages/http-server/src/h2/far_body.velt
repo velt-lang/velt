@@ -1,0 +1,26 @@
+// http-server (internal): `FarBody`, what a task that is not the connection's wrote of a streamed body
+// (h2/far_writer.velt).
+
+import { AbortController } from "velt/task";
+
+/// The body is open; it ended; the client reset the stream or its connection ended.
+export const WRITING: i64 = 0;
+export const ENDED: i64 = 1;
+export const GONE: i64 = 2;
+
+/// What a writer in another task queued for its stream, and how the body stands there.
+export class FarBody {
+  /// `bytes[0..size)` wait for the connection.
+  bytes: u8[] = [];
+  size: i64 = 0;
+  state: i64 = WRITING;
+  /// The server closes: a write after the end hears that the client went away.
+  closing: bool = false;
+  /// The connection was told, and has not looked yet.
+  rung: bool = false;
+  /// Who waits for room.
+  waiting: AbortController[] = [];
+}
+
+/// Shared by the writer's task and the connection's.
+export type FarQueue = shared<Mutex<FarBody>>;

@@ -1,0 +1,198 @@
+// check: no leaks
+// `s[i]` past the end of a string is `undefined` in more places (#5927): a default argument, `??=`,
+// `+=`, `&&`, `===` with another string, a `switch`, `JSON.stringify`, a method of std, and an
+// index that is no whole number.
+const s = "abc";
+const empty: string = s.slice(3);
+
+// A default argument, of a function, an arrow, a method and a constructor.
+function def(x: string = "default", n: number = 1): string {
+  return x + n;
+}
+
+const arrow = (x: string = "arrow"): string => x;
+
+class Named {
+  constructor(readonly name: string = "unnamed") {}
+
+  call(x: string = "method"): string {
+    return this.name + x;
+  }
+
+  static make(x: string = "static"): string {
+    return x;
+  }
+}
+
+const past = s[9];
+console.log(def(s[9]), def(s[1], 2), def(past), def(empty), arrow(s[9]), arrow(s[2]));
+console.log(new Named(s[9]).call(s[9]), new Named(s[0]).call(s[1]), Named.make(s[9]));
+
+// A variable, up to the first value of another kind.
+let k = s[9];
+k ??= "z";
+let t = s[9];
+t += "!";
+let u = s[9];
+u += s[1];
+let o = s[9];
+o ||= s[1];
+o &&= s[9];
+console.log(k, t, u, o === undefined, o ?? "none");
+let v = s[9];
+console.log(v);
+v = "x";
+console.log(v);
+v = empty;
+console.log(v === undefined, v === "");
+for (let i = 1; i < 4; i++) {
+  let c = s[i];
+  c ??= "none";
+  console.log(c);
+  c += s[i];
+  console.log(c);
+}
+for (let c = s[9], i = 0; i < 2; i++) {
+  console.log(i === 1 ? c : "first");
+  c = "later";
+}
+let changed = s[9];
+const change = () => {
+  changed = "closure";
+};
+change();
+console.log(changed);
+let w = s[0];
+while (w !== undefined) {
+  w = s[s.indexOf(w) + 1];
+}
+console.log(w);
+
+// `&&`, `||` and a choice, whose other value may be a real `""`.
+console.log(
+  `${s[9] && "x"} ${s[1] && "x"} [${s[9] && empty}] [${s[1] && empty}] [${empty && s[9]}]`,
+);
+console.log(`[${empty || s[9]}] [${s[9] || empty}] [${s.length > 1 ? s[9] : empty}]`);
+const o1: string | undefined = s[9] && "x";
+const o2: string | undefined = s[1] && empty;
+console.log(o1, o2 === "", (s[9] && empty) === undefined, (s[9] && empty) ?? "none");
+
+// Compared with a string that may be `""`, and with each other.
+const b: string = s.slice(1, 2);
+console.log(s[9] === empty, empty === s[9], s[9] !== empty, empty !== past, past === empty);
+console.log(s[1] === b, b === s[1], s[1] !== b, s[9] === s[8], s[9] === s[1], past === s[7]);
+let calls = 0;
+const next = (): string => {
+  calls++;
+  return "";
+};
+console.log(s[9] === next(), next() === s[9], calls, s[9] >= "", "" <= s[9]);
+
+// A `switch` with a case that can tell.
+function read(i: number): string {
+  switch (s[i]) {
+    case undefined:
+      return "end";
+    case "a":
+      return "A";
+    case "":
+      return "empty";
+    default:
+      return "other " + s[i];
+  }
+}
+
+function against(i: number, x: string): string {
+  const c = s[i];
+  switch (c) {
+    case x:
+      return "x";
+    case "b":
+      return "B" + c.length;
+  }
+  return "none";
+}
+
+function through(i: number): number {
+  let n = 0;
+  switch (s[i]) {
+    case "a":
+      n++;
+    case undefined:
+      n++;
+      break;
+    default:
+      n = 9;
+  }
+  return n;
+}
+
+console.log(read(0), read(1), read(9), read(-1));
+console.log(against(9, empty), against(1, empty), against(0, "a"), against(2, empty));
+console.log(through(0), through(1), through(9));
+
+// Given to std.
+let i = 0;
+const digits = "12";
+while ("0123456789".includes(digits[i])) {
+  i++;
+}
+console.log(i, "aeiou".includes(s[9]), "aeiou".includes(s[0]), "undefined!".includes(s[9]));
+console.log("abc".indexOf(s[9]), "abc".indexOf(s[2]), "x".startsWith(s[9]), "x".endsWith(past));
+console.log("q".replace("q", s[9]), "a-undefined".replace(s[9], "b"), "q".concat(s[9], s[0]));
+console.log(
+  "abc".indexOf(s[9], 1),
+  "abc".lastIndexOf(s[9]),
+  "abc".indexOf(s[0]),
+  "bcd".indexOf(s[0]),
+);
+console.log(
+  "undefined".indexOf(s[9]),
+  empty.includes(s[9]),
+  "abc".indexOf(past),
+  "aba".lastIndexOf(s[0]),
+);
+
+class Reader {
+  at = 0;
+
+  constructor(readonly src: string) {}
+
+  kinds(): string {
+    let out = "";
+    for (this.at = 0; this.at <= this.src.length; this.at++) {
+      out += `${"+-".indexOf(this.src[this.at])}${"+-".includes(this.src[this.at + 1])} `;
+    }
+    return out;
+  }
+
+  vowels(): number {
+    let sum = 0;
+    for (let i = 0; i < 9; i++) {
+      sum += "aeiou".indexOf(this.src[i]);
+    }
+    return sum;
+  }
+}
+
+const place: i64 = "abc".indexOf(s[1]);
+console.log(new Reader("ae").vowels(), place);
+
+console.log(new Reader("a+b-").kinds());
+const parts = "a,,b".split(",");
+console.log(
+  ["", "a"].indexOf(s[9]),
+  parts.includes(s[9]),
+  parts.includes(""),
+  parts.lastIndexOf(b),
+);
+const json = JSON.stringify(s[9]);
+console.log(json, JSON.stringify(past), JSON.stringify(s[1]), typeof JSON.stringify(s[9]));
+
+// An index that is no whole number.
+const middle = (n: number): string => s[n / 2] ?? "none";
+let half = 0.5;
+console.log(s[1.5], s[NaN], s[1.5] === undefined, s[half] ?? "none", s[-1], s[-0], s[2 / 2]);
+console.log(middle(1), middle(2), middle(3), middle(4), s[Math.floor(1.5)], s[s.length - 1]);
+half += 0.5;
+console.log(s[half], s[half * 2], s[half / 2] === "a", typeof s[half / 4], `${s[half / 2]}`);

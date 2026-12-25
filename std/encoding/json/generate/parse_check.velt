@@ -6,7 +6,7 @@
 // type without a JSON form.
 
 import { Model, Type } from "velt/generate";
-import { hiddenKey } from "velt/encoding/json/generate/facts";
+import { hiddenKey, isDynamic } from "velt/encoding/json/generate/facts";
 import { messageQuote, unquote } from "velt/encoding/json/generate/choice";
 
 const SUPPORTED =
@@ -71,7 +71,7 @@ export function parseProblem(model: Model, id: i64): ParseProblem | null {
     return p;
   }
   if (b.dynamic) {
-    p.message = `\`JSON.parse\` into \`${bn}\`${within} is not supported yet (#924)\nTypeScript gives an \`any\` holding whatever the text has; Velt decodes into a type and checks the data against it\nname the type the JSON must have: \`JSON.parse(text) as User\`, \`JSON.parse<User>(text)\` or \`const u: User = JSON.parse(text)\`, or use \`JSON.parseValue(text)\` (a \`JsonValue\`) for data of unknown shape`;
+    p.message = `\`JSON.parse\` into \`${bn}\`${within} is not supported yet (#924)\nparse into \`any\` or \`unknown\`, which holds whatever the text has, and test it, or name the type the JSON must have: \`JSON.parse(text) as User\`, \`JSON.parse<User>(text)\` or \`const u: User = JSON.parse(text)\``;
     return p;
   }
   let field = b.privateField;
@@ -161,7 +161,7 @@ function undecodable(model: Model, id: i64, seen: i64[]): i64 {
   if (k == "number" || k == "boolean" || k == "string" || k == "literal" || k == "enum") {
     return -1;
   }
-  if (k == "opaque" && t.qualifiedName == JSON_VALUE) {
+  if ((k == "opaque" && t.qualifiedName == JSON_VALUE) || isDynamic(t)) {
     return -1;
   }
   if (k == "array" || k == "option") {
@@ -234,7 +234,7 @@ function shape(model: Model, id: i64): string {
   if (k == "array" || k == "tuple") {
     return "array";
   }
-  if (k == "opaque" && t.qualifiedName == JSON_VALUE) {
+  if ((k == "opaque" && t.qualifiedName == JSON_VALUE) || isDynamic(t)) {
     return "any";
   }
   if (k == "map" || k == "record") {
