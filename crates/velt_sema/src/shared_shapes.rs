@@ -130,6 +130,15 @@ fn named(fields: &[ShapeField], names: &[String]) -> bool {
 /// Is definition `d` std's (a function, a type or a module constant; a unit)? An object type the
 /// program has too is not ([`Ctx::note_shared_shape`]).
 pub(crate) fn std_def(cx: &Ctx, d: DefId) -> bool {
+    // One of std's unit: told by the unit's summary, reading it would decode it.
+    if cx.units_stage == crate::units::Stage::App && !cx.shared_shapes.contains(&d) {
+        use crate::units::kind;
+        match cx.unit_sums.places.get(d.0 as usize) {
+            Some((kind::ENUM | kind::IFACE, _)) => return false,
+            Some((_, m)) if m != crate::units::NO_MODULE => return cx.is_std_module(m as usize),
+            _ => {}
+        }
+    }
     let module = match cx.info.get(d.0 as usize) {
         Some(DefInfo::Fn(f)) => f.module,
         Some(DefInfo::Adt(a)) => a.module,
