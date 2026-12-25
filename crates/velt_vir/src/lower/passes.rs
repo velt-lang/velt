@@ -154,6 +154,7 @@ pub(super) fn lower_program_kept<'h>(
         let pass_start = std::time::Instant::now();
         let mut cx = Cx::new(Whole::new(hir), types, counted.clone());
         cx.find_rejecting();
+        cx.proxy_loaded = cx.find_proxy_class().is_some();
         let locs = std::mem::take(&mut handed).give(&mut cx);
         cx.cell_checks = opts.cell_checks;
         cx.heap_hooks = opts.heap_hooks;
