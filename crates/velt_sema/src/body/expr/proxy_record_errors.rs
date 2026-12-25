@@ -86,10 +86,6 @@ impl FnCx<'_, '_> {
     /// source refuses.
     pub(super) fn record_trap_src(&mut self, t: TyId, method: &str, span: Span) {
         self.view_refusal_src(t, method, span);
-        // Of a view of an object with getters: what one throws (velt_vir record_view_caught.rs).
-        if method == std_key!(record_get) && self.record_of_strings(t) {
-            self.count_any_read(hir::Intrinsic::AnyGet, &[], span);
-        }
         if let Some(name) = record_trap_method(method) {
             if self.record_errors_count(t, record_traps(method), span) {
                 self.proxy_src_named(name, span);

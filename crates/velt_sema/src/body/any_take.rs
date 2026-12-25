@@ -59,6 +59,9 @@ struct Take {
     /// A `let`: each binding is declared before the `try` under its own name and
     /// assigned there, so a closure in a default reads and writes the one binding.
     direct: bool,
+    /// The method that reads a nested pattern: `of`, or `ofUncaught` where a `TypeError` has
+    /// nowhere to go ([`FnCx::pattern_errors_count`]).
+    of: &'static str,
 }
 
 impl Take {
@@ -208,7 +211,11 @@ impl FnCx<'_, '_> {
             return false;
         }
         let span = pattern.span;
-        let hook = &HOOKS[ix::any_take];
+        let counts = self.pattern_errors_count(span);
+        let hook = match counts {
+            true => &HOOKS[ix::any_take],
+            false => &HOOKS[ix::any_take_uncaught],
+        };
         let Some(d) = self.cx.hook_fn(hook, span) else {
             return false;
         };
@@ -223,6 +230,7 @@ impl FnCx<'_, '_> {
             kind,
             defaults: has_default(pattern),
             direct: kind == VarKind::Let,
+            of: if counts { "of" } else { "ofUncaught" },
         };
         let take = t.fresh("take");
         self.hidden_local(t.syn.ident(&take), call, false, out);
@@ -340,7 +348,7 @@ impl FnCx<'_, '_> {
                 out.push(t.decl(VarKind::Const, t.syn.ident_pat(&v), None, src));
                 let inner = t.fresh("take");
                 let args = self.any_elements_args(&t.syn, &t.syn.name(&v), elems.len());
-                let of = t.syn.method(t.syn.name(take), "of", args);
+                let of = t.syn.method(t.syn.name(take), t.of, args);
                 out.push(t.decl(VarKind::Const, t.syn.ident_pat(&inner), None, of));
                 let mut body = vec![];
                 let before = t.bound.len();

@@ -3,22 +3,71 @@
 //! https://veltlang.com/docs/reference/functions/ "Generator function expressions"): as in
 //! TypeScript, the type of the values its `yield`s give, joined as the values of an arrow's
 //! `return`s are (`returns::common_type`), each converted to it once the body is checked. A
-//! body without a `yield` value yields `void`. A `yield*` needs a written result type.
+//! body without a `yield` value yields `void`.
+//!
+//! A declared generator without a result type (`function* f() { yield 1; }`, #6828) gets its
+//! `Generator<T>` or `AsyncGenerator<T>` the same way from a first check of its body
+//! (`driver::check_inferring`); `yield* xs` gives what the iterable `xs` does. In an expression a
+//! `yield*` needs a written result type.
 
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
+use super::returns::nothing_of_lit;
 use super::{FnCx, Want};
-use crate::hir::{self, Callee, ExprKind as H, Intrinsic, TyId};
+use crate::ctx::Ctx;
+use crate::defs::{FnKind, RetSource};
+use crate::hir::{self, Callee, DefId, ExprKind as H, Intrinsic, Nothing, TyId, TyKind};
 use crate::visit::{self, VisitMut};
+
+/// What the `yield`s of a body give.
+#[derive(Clone, Default)]
+pub(crate) struct Yields {
+    /// The types of the values, with their places.
+    values: Vec<(TyId, Span)>,
+    /// What `yield null` and `yield undefined` add to the type, and where the first one is.
+    nothing: Option<(Nothing, Span)>,
+}
+
+impl Ctx<'_> {
+    /// `AsyncGenerator<t>` / `Generator<t>`: the result of a generator yielding `t` with no
+    /// result type written.
+    pub(crate) fn inferred_generator(&mut self, t: TyId, is_async: bool) -> TyId {
+        let never = self.ty.never;
+        if is_async {
+            return self.async_generator_ty(t, never);
+        }
+        match self.generator_class() {
+            Some(g) => self.ty.intern(TyKind::Adt(g, vec![t, never, never])),
+            None => self.ty.error,
+        }
+    }
+}
 
 impl FnCx<'_, '_> {
     /// `yield arg` in a generator whose yield type is being inferred: the value as it is
     /// (an async generator's promise awaited), its type recorded.
     pub(super) fn yield_inferred(&mut self, arg: Option<&ast::Expr>, span: Span) -> hir::Expr {
         let v = match arg {
+            // Its type is known with the others' (the body is checked again then).
+            Some(a) if self.declared() && nothing_of_lit(a).is_some() => {
+                let n = nothing_of_lit(a).expect("ICE: a nothing");
+                self.cx.writes_undefined |=
+                    n.has_undefined() && !self.cx.scopes[self.module].is_std;
+                if let Some(y) = self.f.infer_yields.as_mut() {
+                    let (had, at) = y.nothing.unwrap_or((n, span));
+                    y.nothing = Some((had.join(n), at));
+                }
+                return self.unit_expr(span);
+            }
             Some(a) => {
-                let h = self.expr(a, None, Want::Move);
+                // A value that takes its type from context (`[]`, an arrow) gets an earlier one's.
+                let never = self.cx.ty.never;
+                let hint = self.declared() && super::expr::deferred(a);
+                let hint = (self.f.infer_yields.iter().filter(|_| hint))
+                    .flat_map(|y| y.values.iter().map(|v| v.0))
+                    .find(|t| *t != never);
+                let h = self.expr(a, hint, Want::Move);
                 let h = match self.f.is_async {
                     true => self.awaited_yield(h, None),
                     false => h,
@@ -27,8 +76,8 @@ impl FnCx<'_, '_> {
             }
             None => self.unit_expr(span),
         };
-        if let Some(tys) = self.f.infer_yields.as_mut() {
-            tys.push((v.ty, span));
+        if let Some(y) = self.f.infer_yields.as_mut() {
+            y.values.push((v.ty, span));
         }
         let kind = H::Call {
             callee: Callee::Intrinsic(Intrinsic::Yield),
@@ -37,8 +86,31 @@ impl FnCx<'_, '_> {
         self.mk(kind, self.cx.ty.unit, span)
     }
 
-    /// `yield* arg` in a generator whose yield type is being inferred: reported.
-    pub(super) fn yield_star_inferred(&mut self, span: Span) -> hir::Expr {
+    /// Is this the body of a declared generator, not of an expression?
+    fn declared(&self) -> bool {
+        self.f.kind != FnKind::Closure
+    }
+
+    /// The result of declared generator `def`, inferred from its checked body `block`, recorded
+    /// as its signature.
+    pub(super) fn inferred_gen_ret(&mut self, def: DefId, block: &mut hir::Block) {
+        let at = self.cx.fn_info(def).name_span;
+        let t = self.finish_inferred_yields(block, at);
+        let ret = match t == self.cx.ty.error {
+            true => t,
+            false => self.cx.inferred_generator(t, self.f.is_async),
+        };
+        let info = self.cx.fn_info_mut(def);
+        info.ret = ret;
+        info.ret_source = RetSource::Known;
+    }
+
+    /// `yield* arg` in a generator whose yield type is being inferred: in a declared one, a loop
+    /// of `yield`s; in an expression, reported.
+    pub(super) fn yield_star_inferred(&mut self, arg: Option<&ast::Expr>, span: Span) -> hir::Expr {
+        if let (Some(a), true) = (arg, self.declared()) {
+            return self.yield_star(a, span);
+        }
         self.cx.error(
             Diagnostic::error(
                 "`yield*` in a generator function expression needs its result type written",
@@ -52,7 +124,10 @@ impl FnCx<'_, '_> {
     /// The yield type of the body `block` whose yields were recorded (module docs); converts
     /// every yielded value to it.
     pub(crate) fn finish_inferred_yields(&mut self, block: &mut hir::Block, span: Span) -> TyId {
-        let recorded = self.f.infer_yields.take().unwrap_or_default();
+        let Yields {
+            values: recorded,
+            nothing,
+        } = self.f.infer_yields.take().unwrap_or_default();
         let (never, error) = (self.cx.ty.never, self.cx.ty.error);
         let mut tys: Vec<TyId> = vec![];
         for (t, _) in &recorded {
@@ -69,6 +144,10 @@ impl FnCx<'_, '_> {
             [t] => *t,
             _ => self.common_type(&tys, at),
         };
+        if let Some((n, at)) = nothing.filter(|_| t != error) {
+            let values = if tys.is_empty() { vec![] } else { vec![t] };
+            return self.cx.union_with(&values, Some(n), at);
+        }
         if recorded.iter().any(|(y, _)| *y != t) {
             visit::block(block, &mut CoerceYields { fcx: self, to: t });
         }

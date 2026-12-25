@@ -1,0 +1,110 @@
+// Shared by the row tests: result frames as src/cloudflare.mjs writes them, every kind of value a
+// frame can hold, and what a row type with one field `v` makes of each.
+import { BLOB, BOOL, FLOAT, FrameWriter, INT, JSON_TEXT, NULL, TEXT } from "../../src/frame_writer";
+import { FrameReader } from "../../src/frame_reader";
+import { D1Rows } from "../../src/d1_rows";
+import { decodeRows } from "../../src/d1_decode";
+
+/** Writes one cell. */
+export type Cell = (w: FrameWriter) => void;
+
+export function float(v: f64): Cell {
+  return (w) => {
+    w.u8(FLOAT);
+    w.u64(v.toBits());
+  };
+}
+
+export function int(v: i64): Cell {
+  return (w) => {
+    w.u8(INT);
+    w.u64(v as u64);
+  };
+}
+
+export function text(s: string): Cell {
+  return (w) => {
+    w.u8(TEXT);
+    w.text(s);
+  };
+}
+
+export function blob(b: u8[]): Cell {
+  return (w) => {
+    w.u8(BLOB);
+    w.blob(b);
+  };
+}
+
+export function bool(v: bool): Cell {
+  return (w) => {
+    w.u8(BOOL);
+    w.u8(v ? 1 : 0);
+  };
+}
+
+export function json(s: string): Cell {
+  return (w) => {
+    w.u8(JSON_TEXT);
+    w.text(s);
+  };
+}
+
+export function nothing(): Cell {
+  return (w) => w.u8(NULL);
+}
+
+/** The rows of a result with `columns`, whose `cells` come a row at a time. */
+export function rowsOf(columns: string[], cells: Cell[]): D1Rows {
+  const w = new FrameWriter();
+  w.text("");
+  w.u32(columns.length as u32);
+  for (const c of columns) {
+    w.text(c);
+  }
+  w.u32((cells.length / columns.length) as u32);
+  for (const cell of cells) {
+    cell(w);
+  }
+  return D1Rows.parse(new FrameReader(w.bytes));
+}
+
+// Each value and its name in the table. D1 sends numbers as floats; integers, booleans and JSON are
+// what the frame can hold besides.
+function values(): [string, Cell][] {
+  return [
+    ["NULL", nothing()],
+    ["1", float(1)],
+    ["300", float(300)],
+    ["2.5", float(2.5)],
+    ["1e300", float(1e300)],
+    ["int 1", int(1)],
+    ["int 9007199254740993", int(9007199254740993)],
+    ["'a'", text("a")],
+    ["'1'", text("1")],
+    ["x'0102'", blob([1, 2])],
+    ["true", bool(true)],
+    ["json {city}", json('{"city":"Oslo"}')],
+    ["json [1,2]", json("[1,2]")],
+    ["broken json", json('{"city":')],
+    ["'{city}'", text('{"city":"Oslo"}')],
+  ];
+}
+
+/** What `T`'s field `v` holds for each value and for a missing column, one per line. */
+export function outcomes<T>(name: string, show: (row: T) => string): string[] {
+  const out: string[] = [];
+  for (const [label, cell] of values()) {
+    out.push(`${name} <- ${label}: ${outcome<T>(rowsOf(["v"], [cell]), show)}`);
+  }
+  out.push(`${name} <- no column: ${outcome<T>(rowsOf(["other"], [float(1)]), show)}`);
+  return out;
+}
+
+function outcome<T>(rows: D1Rows, show: (row: T) => string): string {
+  try {
+    return decodeRows<T>(rows).map((r) => show(r)).join(";");
+  } catch (e) {
+    return `! ${e.message}`;
+  }
+}

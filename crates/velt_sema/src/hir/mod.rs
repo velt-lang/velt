@@ -205,6 +205,13 @@ pub struct Program {
     /// on it (velt_vir glue/many.rs). A fact of the whole program (it follows the program's
     /// fields), kept out of the definitions (#2943).
     pub changes_held: HashSet<DefId>,
+    /// Closures that change what they captured, each with the variables it changes and the first
+    /// place it does (none, for one that only calls a closure that does). The check keeps such a
+    /// closure on the task that made it wherever it sees it cross; on a way it doesn't follow (a
+    /// value thrown out of a task), the transfer to the other task reports one that is still held
+    /// there, or whose variable is (velt_vir glue/closure_left.rs). `false`: a plain closure, only
+    /// reported with an async one that changes something through it.
+    pub closure_changes: HashMap<DefId, (bool, Vec<(String, Span)>)>,
     /// The functions that may run code of the program not known where they are called (a
     /// conversion of a value that may be an object, an operation on an `any`, a call of a
     /// function value, an `await`, or a call of such a function), and the classes and structs
@@ -289,6 +296,9 @@ pub struct Program {
     /// converts to `any` a function that throws (hir_encodings.md "Member reads and calls").
     /// The member slots then return status 4 with the function's error, boxed, in `*out`.
     pub any_calls_throw: bool,
+    /// The program writes or calls through `any` in a `try` with a `catch`: a value or an argument
+    /// of the wrong type is refused with its `TypeError` there (velt_vir `any_errors.rs`, #6622).
+    pub refusals_caught: bool,
     /// A user body counts a typed proxy's field read or write as throwing what its trap throws
     /// (#4396, velt_sema `FnCx::proxy_field_src`): velt_vir then routes those reads' and writes'
     /// errors (`lower/proxy_routed.rs`). Never in a program whose proxies all have an empty
