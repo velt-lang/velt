@@ -151,6 +151,18 @@ pub enum TyKind {
 
 // ─────────────────────────── Program & defs ───────────────────────────
 
+/// How a program calls a function of std that a prebuilt object the build links defines
+/// (`Program::entries`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Entry {
+    /// A plain function (`velt_obj_�`).
+    Plain,
+    /// One that takes its caller's site as its last parameter.
+    Sites,
+    /// A prebuilt hook (`velt_hook_�`), in a check by units, whose std has the hook itself.
+    Hook,
+}
+
 #[derive(Clone, Debug)]
 pub struct Program {
     pub types: TyTable,
@@ -376,7 +388,7 @@ pub struct Program {
     pub unchecked: HashSet<DefId>,
     /// Std's functions the build calls in its prebuilt object, and whether each takes its caller's
     /// site (hir_encodings.md "Entries"), and the facts that object notes. Additive.
-    pub entries: HashMap<DefId, bool>,
+    pub entries: HashMap<DefId, Entry>,
     pub entry_facts: Vec<String>,
     /// The hooks lowering may call (velt_common `hook_demand.rs`): those the constructs of live
     /// code demand, and those no construct lists (hir_encodings.md "Unchecked definitions").

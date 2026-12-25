@@ -140,7 +140,8 @@ fn check_without_generators(
 ) -> Option<hir::Program> {
     let t = Instant::now();
     let has_more = more.is_some();
-    let finder = more.as_ref().and_then(|m| m.prebuilt);
+    let of_unit = sess.unit_objects.clone();
+    let finder = (more.as_ref().and_then(|m| m.prebuilt)).or(of_unit.as_deref());
     let known = more.as_ref().and_then(|m| m.known);
     let linked = |hook: usize| finder.is_some_and(|f| f.linked(hook));
     let prebuilt = finder.map(|_| &linked as &velt_sema::PrebuiltFn);
@@ -154,11 +155,12 @@ fn check_without_generators(
         let (sess, more) = &mut *guard;
         Some(more.as_mut()?.serve(sess, demanded))
     };
-    let loads = has_more.then_some(velt_sema::Loads {
+    let loads = (has_more || of_unit.is_some()).then_some(velt_sema::Loads {
         run: &serve,
         kept,
         prebuilt,
         entries,
+        serves: has_more,
         entry_facts,
         known,
     });
@@ -233,7 +235,8 @@ fn check_offered(
     };
     let t = Instant::now();
     let has_more = more.is_some();
-    let finder = more.as_ref().and_then(|m| m.prebuilt);
+    let of_unit = sess.unit_objects.clone();
+    let finder = (more.as_ref().and_then(|m| m.prebuilt)).or(of_unit.as_deref());
     let known = more.as_ref().and_then(|m| m.known);
     let linked = |hook: usize| finder.is_some_and(|f| f.linked(hook));
     let prebuilt = finder.map(|_| &linked as &velt_sema::PrebuiltFn);
@@ -247,11 +250,12 @@ fn check_offered(
         let (sess, more) = &mut *guard;
         Some(more.as_mut()?.serve(sess, demanded))
     };
-    let loads = has_more.then_some(velt_sema::Loads {
+    let loads = (has_more || of_unit.is_some()).then_some(velt_sema::Loads {
         run: &serve,
         kept,
         prebuilt,
         entries,
+        serves: has_more,
         entry_facts,
         known,
     });
@@ -316,7 +320,8 @@ fn rounds(
     (more, kept): MoreStd,
 ) -> Option<hir::Program> {
     let has_more = more.is_some();
-    let finder = more.as_ref().and_then(|m| m.prebuilt);
+    let of_unit = sess.unit_objects.clone();
+    let finder = (more.as_ref().and_then(|m| m.prebuilt)).or(of_unit.as_deref());
     let known = more.as_ref().and_then(|m| m.known);
     let linked = |hook: usize| finder.is_some_and(|f| f.linked(hook));
     let prebuilt = finder.map(|_| &linked as &velt_sema::PrebuiltFn);
@@ -348,11 +353,12 @@ fn rounds(
             let (sess, _, _, more) = &mut *guard;
             Some(more.as_mut()?.serve(sess, demanded))
         };
-        let loads = has_more.then_some(velt_sema::Loads {
+        let loads = (has_more || of_unit.is_some()).then_some(velt_sema::Loads {
             run: &serve,
             kept,
             prebuilt,
             entries,
+            serves: has_more,
             entry_facts,
             known,
         });

@@ -176,6 +176,7 @@ fn checked<T: Send>(
                 kept: &kept,
                 prebuilt: None,
                 entries: None,
+                serves: true,
                 entry_facts: None,
                 known,
             });

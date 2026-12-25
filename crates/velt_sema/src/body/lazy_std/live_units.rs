@@ -136,6 +136,10 @@ fn walk_units_on(cx: &mut Ctx, mut loaded: Vec<bool>) -> FxHashSet<DefId> {
         let mut any = false;
         let live: Vec<DefId> = cx.lazy.live.live.iter().copied().collect();
         for d in live {
+            // A hook an object defines: its module is not the program's.
+            if cx.entries.get(&d) == Some(&crate::hir::Entry::Hook) {
+                continue;
+            }
             let module = match &cx.info[d.0 as usize] {
                 DefInfo::Fn(f) => f.module,
                 DefInfo::Global(g) => g.module,
@@ -484,6 +488,9 @@ fn walk_units_live_set(cx: &mut Ctx) -> FxHashSet<DefId> {
         }
         None => walk_units_program(cx, None),
     };
+    while crate::entries::conflict(cx, &set) {
+        set = walk_units_program(cx, None);
+    }
     cx.units_walked = Some(UnitsWalked {
         lazy: Box::new(cx.lazy.clone()),
         seen: cx.info.len(),
@@ -503,6 +510,9 @@ fn walk_units_live_set(cx: &mut Ctx) -> FxHashSet<DefId> {
     for d in waiting {
         set.remove(&d);
     }
+    // What the prebuilt objects define is declared: no code of the program's.
+    cx.entries.retain(|d, _| set.contains(d));
+    set.retain(|d| !cx.entries.contains_key(d));
     let constructs = cx.lazy.live.present;
     let loaded = std::mem::take(&mut cx.lazy.live.units_loaded);
     cx.lazy = saved;

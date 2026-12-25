@@ -97,11 +97,14 @@ pub(crate) struct Ctx<'m> {
     pub(crate) make_std_known: bool,
     /// The functions taken from std's prebuilt object (`crate::entries`,
     /// `hir::Program::entries`).
-    pub(crate) entries: rustc_hash::FxHashMap<crate::hir::DefId, bool>,
+    pub(crate) entries: rustc_hash::FxHashMap<crate::hir::DefId, crate::hir::Entry>,
     /// The functions that are no entries in this program (`crate::entries::keep`).
     pub(crate) kept_entries: rustc_hash::FxHashSet<crate::hir::DefId>,
     /// `hir::Program::entry_facts`.
     pub(crate) entry_facts: Vec<String>,
+    /// In a check by units: the objects whose functions the program doesn't call though the build
+    /// could link them (`crate::entries::conflict`).
+    pub(crate) entries_off: Vec<&'static str>,
     /// `CheckOptions::entry_world`.
     pub(crate) entry_world: bool,
     /// Method lookup through `extend` blocks (`extension_lookup.rs`).
@@ -793,6 +796,8 @@ pub(crate) struct Ctx<'m> {
     pub unit_imports: Vec<Vec<(&'m str, &'m str, bool)>>,
     /// The driver's load callback and what it served in this check (`std_load`).
     pub loads: Option<crate::std_load::Loads<'m>>,
+    /// In a check by units, which loads nothing: the objects the build links (`Loads::serves`).
+    pub(crate) unit_objects: Option<crate::std_load::Loads<'m>>,
     /// The batches of those this `Ctx` holds, in the order it added them.
     pub loads_added: Vec<usize>,
     /// How many instances of generic recursive unions have a definition (`recursive_unions`).

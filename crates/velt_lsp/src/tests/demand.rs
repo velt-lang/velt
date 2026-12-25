@@ -178,6 +178,7 @@ fn command_line_linking(
             kept: &kept,
             prebuilt: linked.then_some(&prebuilt_shortest as &(dyn Fn(usize) -> bool + Sync)),
             entries: None,
+            serves: true,
             entry_facts: None,
             known: None,
         }),

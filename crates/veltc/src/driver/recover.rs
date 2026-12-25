@@ -130,6 +130,7 @@ fn check_recovering_once(
         kept: &kept,
         prebuilt,
         entries,
+        serves: true,
         entry_facts,
         known: None,
     });

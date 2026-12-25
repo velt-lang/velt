@@ -54,7 +54,8 @@ pub(crate) fn install<'m>(
             && !found[..4].contains(&true) // the last one changes nothing std's facts tell
             && !crate::units::disk::shapes_std(modules, brands, global_namespaces)
     };
-    cx.loads = loads.map(|l| Loads {
+    cx.unit_objects = loads.filter(|l| !l.serves && opts.units && !opts.check_only);
+    cx.loads = loads.filter(|l| l.serves).map(|l| Loads {
         known: l.known.filter(|_| usable()),
         ..l
     });
