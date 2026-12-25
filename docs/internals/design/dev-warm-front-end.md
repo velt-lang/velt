@@ -124,8 +124,8 @@ Per save:
    the JIT, which compiles only what changed.
 
 **A. Change detection** (`crates/veltc/src/dev/edits.rs`). Each top-level definition of the
-program's files is kept as its *shape* (its source text with every body cut out) and the text of
-each body, by name. The bodies (`velt_syntax::bodies`) are those of functions, methods and
+program's files, and of those of the packages it uses by path, is kept as its *shape* (its source
+text with every body cut out) and the text of each body, by name. The bodies (`velt_syntax::bodies`) are those of functions, methods and
 constructors, and those of the function literals in the initializer of a module-level variable or
 a static field (`const App = component(() => { … })`: a render function, a handler). A save
 changed nothing, changed some bodies and nothing else, or changed something else (a signature, a
