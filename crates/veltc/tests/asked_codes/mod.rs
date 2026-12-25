@@ -11,13 +11,24 @@ pub type Codes = HashMap<(String, String), HashMap<String, String>>;
 /// `None` when it doesn't build (a golden of another target, or one refused).
 /// `drop`: a question left out (`VELT_ASKED_DROP`).
 pub fn add(file: &Path, dir: &Path, drop: Option<&str>, codes: &mut Codes) -> Option<usize> {
+    // From its folder, whose path is in nothing then.
+    add_from(file.parent().unwrap(), file, dir, drop, codes)
+}
+
+/// [`add`], built from the folder `from`, above `file`'s.
+pub fn add_from(
+    from: &Path,
+    file: &Path,
+    dir: &Path,
+    drop: Option<&str>,
+    codes: &mut Codes,
+) -> Option<usize> {
     let name = file.file_stem().unwrap().to_string_lossy().into_owned();
     let asked = dir.join("asked");
     let mut c = crate::no_window::command(env!("CARGO_BIN_EXE_velt"));
-    // From its folder, whose path is in nothing then.
     c.arg("build")
-        .arg(file.file_name().unwrap())
-        .current_dir(file.parent().unwrap())
+        .arg(file.strip_prefix(from).unwrap())
+        .current_dir(from)
         .args(["--emit", "vir"])
         .env("VELT_HOME", dir.join("home"))
         .env("VELT_BUILD_STAMP", "off")
@@ -30,10 +41,13 @@ pub fn add(file: &Path, dir: &Path, drop: Option<&str>, codes: &mut Codes) -> Op
         c.env("VELT_ASKED_DROP", what);
     }
     let out = c.output().unwrap();
-    let Ok(lines) = std::fs::read_to_string(asked.join(format!("{name}.asked"))) else {
-        assert!(!out.status.success(), "{name}: built and wrote nothing");
+    // Not told from what it wrote: std lowered for the cache writes there too.
+    if !out.status.success() {
+        eprintln!("{name}: {}", String::from_utf8_lossy(&out.stderr));
         return None;
-    };
+    }
+    let lines = std::fs::read_to_string(asked.join(format!("{name}.asked")));
+    let lines = lines.unwrap_or_else(|_| panic!("{name}: built and wrote nothing"));
     let mut again = 0;
     for line in lines.lines() {
         let [symbol, own, code, asked, told] = line.split(' ').collect::<Vec<_>>()[..] else {
