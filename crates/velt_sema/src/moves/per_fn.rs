@@ -19,6 +19,14 @@ pub(super) struct FnInput<'a> {
     pub(super) late: Vec<bool>,
 }
 
+/// What the types of a function's locals say, by local.
+#[derive(Default)]
+pub(super) struct LocalFacts {
+    pub(super) shared: Vec<bool>,
+    pub(super) copy: Vec<bool>,
+    pub(super) promise: Vec<bool>,
+}
+
 /// The tables of the whole program every function's check reads.
 pub(super) struct Tables<'a> {
     pub(super) captures: &'a FxHashMap<DefId, Vec<Capture>>,
@@ -29,9 +37,7 @@ pub(super) struct Tables<'a> {
     pub(super) cells: &'a FxHashMap<DefId, FxHashSet<LocalId>>,
     pub(super) generators: &'a FxHashMap<DefId, bool>,
     pub(super) async_captured: &'a FxHashSet<(DefId, LocalId)>,
-    pub(super) shared: &'a [Vec<bool>],
-    pub(super) copy: &'a [Vec<bool>],
-    pub(super) promise: &'a [Vec<bool>],
+    pub(super) locals: &'a FxHashMap<DefId, LocalFacts>,
     pub(super) never: TyId,
 }
 
@@ -46,7 +52,8 @@ pub(super) struct FnChecked {
 /// The move check of one function: no `Ctx`, so it may run on any thread (`crate::par`).
 pub(super) fn check_fn(t: &Tables, input: &FnInput) -> FnChecked {
     let (def, f) = (input.def, input.f);
-    let i = def.0 as usize;
+    let none = LocalFacts::default();
+    let locals = t.locals.get(&def).unwrap_or(&none);
     let mut m = Moves {
         locals: &f.body.locals,
         using: input.using.clone(),
@@ -57,9 +64,10 @@ pub(super) fn check_fn(t: &Tables, input: &FnInput) -> FnChecked {
         holder: None,
         open: vec![],
         never: t.never,
-        boxable: t.shared[i]
+        boxable: locals
+            .shared
             .iter()
-            .zip(&t.copy[i])
+            .zip(&locals.copy)
             .enumerate()
             .map(|(l, (s, c))| (*s || *c) && !t.async_captured.contains(&(def, LocalId(l as u32))))
             .collect(),
@@ -67,8 +75,8 @@ pub(super) fn check_fn(t: &Tables, input: &FnInput) -> FnChecked {
             .map(|l| t.async_captured.contains(&(def, LocalId(l as u32))))
             .collect(),
         nested: vec![],
-        shared: t.shared[i].clone(),
-        promise: t.promise[i].clone(),
+        shared: locals.shared.clone(),
+        promise: locals.promise.clone(),
         writers: t.writers,
         kept: t.kept,
         generators: t.generators,
