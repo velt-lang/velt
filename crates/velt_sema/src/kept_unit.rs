@@ -97,6 +97,7 @@ pub(crate) fn check<'m>(
     let from = cx.diags.len();
     let mut closures = vec![];
     let values: Vec<DefId> = cx.generator_values.values().map(|v| v.0).collect();
+    let settled = crate::timings::pass("unit: modes", || facts::written_modes(cx, before, &ids));
     crate::timings::pass("unit: bodies", || {
         for &(d, code) in edited {
             let gone = crate::units::glue::edit(cx, d, |cx| {
@@ -120,6 +121,9 @@ pub(crate) fn check<'m>(
             closures.extend(gone);
         }
     });
+    for (d, modes) in settled {
+        facts::set_modes(cx.fn_info_mut(d), &modes);
+    }
     if closures.iter().any(|c| values.contains(c)) {
         return Err("the edit names a generator no longer whose value others read".into());
     }

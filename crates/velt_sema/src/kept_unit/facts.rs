@@ -9,7 +9,8 @@ use velt_common::Span;
 
 use crate::body::recheck::Bodies;
 use crate::ctx::Ctx;
-use crate::hir::{DefId, Program};
+use crate::defs::FnInfo;
+use crate::hir::{DefId, PassMode, Program};
 
 /// The facts of the program that the edit changed and other definitions read, if any. `done` is
 /// the kept program's context as it was finished; both were cloned from one, and the sets and
@@ -229,4 +230,40 @@ fn into<K: Hash + Eq + Clone, V: Clone>(
     from: &FxHashMap<K, V>,
 ) {
     to.extend(from.iter().map(|(k, v)| (k.clone(), v.clone())));
+}
+
+/// Every function's parameters taken as `before` has them, as a cold check of the bodies reads them:
+/// how they are passed is found after all bodies. What they were found to be, to set again
+/// ([`set_modes`]); the `edited` functions start from `before` as a whole.
+pub(super) fn written_modes(
+    cx: &mut Ctx,
+    before: &Ctx,
+    edited: &[DefId],
+) -> Vec<(DefId, Vec<PassMode>)> {
+    let mut settled = vec![];
+    for i in 0..before.info.len() {
+        let d = DefId(i as u32);
+        let (Some(now), Some(was)) = (cx.try_fn(d), before.try_fn(d)) else {
+            continue;
+        };
+        if modes(now).eq(modes(was)) || edited.contains(&d) {
+            continue;
+        }
+        let (found, written) = (modes(now).collect(), modes(was).collect::<Vec<_>>());
+        set_modes(cx.fn_info_mut(d), &written);
+        settled.push((d, found));
+    }
+    settled
+}
+
+fn modes<'a>(f: &'a FnInfo) -> impl Iterator<Item = PassMode> + 'a {
+    let this = f.this.iter().map(|t| t.mode);
+    this.chain(f.params.iter().map(|p| p.mode))
+}
+
+/// The modes of `f`'s `this` and parameters are `to`.
+pub(super) fn set_modes(f: &mut FnInfo, to: &[PassMode]) {
+    let this = f.this.iter_mut().map(|t| &mut t.mode);
+    let all = this.chain(f.params.iter_mut().map(|p| &mut p.mode));
+    all.zip(to).for_each(|(m, to)| *m = *to);
 }

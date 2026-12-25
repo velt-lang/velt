@@ -20,6 +20,7 @@ mod lazy_return;
 mod literals;
 mod plain_tuples;
 mod same_types;
+mod two;
 
 use differential::{edit, refused, reloads, write, Differential, Reload};
 
