@@ -12,6 +12,7 @@
 
 use velt_vir::vir::{ExternFn, FuncId, StaticId};
 
+mod bytes;
 mod check;
 pub(crate) mod into;
 pub(crate) mod out;
