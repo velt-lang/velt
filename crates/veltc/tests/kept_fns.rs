@@ -30,7 +30,9 @@ fn run(dir: &Path, src: &str) -> (String, usize) {
     });
     let ran = no_window::command(&exe).output().unwrap();
     let said = String::from_utf8_lossy(&ran.stderr);
-    assert!(ran.status.success(), "{:?} {said}", ran.status);
+    // An error the program ends with is what it does; a signal is not.
+    let ended = ran.status.code().is_some_and(|c| c < 100);
+    assert!(ended, "{:?} {said}", ran.status);
     let printed = String::from_utf8_lossy(&ran.stdout).into_owned();
     (printed, taken.expect("how many functions were taken"))
 }
@@ -153,4 +155,15 @@ fn recording_ends_inside_an_answer() {
     const SRC: &str = include_str!("../../../tests/golden/lang/proxy_throws.velt");
     const PRINTED: &str = include_str!("../../../tests/golden/lang/proxy_throws.out");
     kept((SRC, PRINTED), (SRC, PRINTED));
+}
+
+/// The drop of an `async` function's state and the program's entry know a poll function from the
+/// answer that gives them its state: what only that function reaches stays in the program (here
+/// the transfer of the error it rejects with, an entry of the class's table).
+#[test]
+fn what_an_answer_gives_is_reached() {
+    const SRC: &str =
+        include_str!("../../../tests/golden/std/promise_in_state_report_order_two.velt");
+    let printed = "throwing k0\nthrowing spawned\nthrowing spawned\n";
+    kept((SRC, printed), (SRC, printed));
 }

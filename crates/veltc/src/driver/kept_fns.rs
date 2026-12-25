@@ -67,7 +67,7 @@ impl KeptFunctions for Store {
             }
         };
         let id = self.kept.versions(function).find(fits)?;
-        let (head, extra, _) = self.kept.outside(id)?;
+        let (head, extra, calls) = self.kept.outside(id)?;
         let (frame, statics) = list(extra.unwrap_or_default())?
             .split_first()
             .map(|(f, s)| (*f, s.to_vec()))?;
@@ -79,6 +79,7 @@ impl KeptFunctions for Store {
             head,
             frame: (!frame.is_empty()).then_some(frame),
             statics,
+            calls,
         })
     }
 }
@@ -400,6 +401,26 @@ impl Lowered {
         for part in parts {
             for (i, code) in part? {
                 has[i] = Some(code);
+            }
+        }
+        // What the kept code calls is there, and called the same way.
+        let mut shapes: HashMap<usize, u32> = HashMap::new();
+        for (i, code) in has.iter().enumerate() {
+            for (symbol, shape) in code.iter().flat_map(Code::callees) {
+                let of = at.get(symbol).map(|&f| {
+                    let known = shapes.entry(f);
+                    *known
+                        .or_insert_with(|| velt_codegen_cl::call_shape(program, &program.funcs[f]))
+                });
+                if of != Some(shape) {
+                    let by = &program.funcs[i].symbol;
+                    let what = if of.is_some() {
+                        "is called otherwise"
+                    } else {
+                        "is gone"
+                    };
+                    return Err(format!("kept code of `{by}`: `{symbol}` {what}"));
+                }
             }
         }
         let made: HashSet<&str> = self.out.made.iter().map(|m| m.symbol.as_str()).collect();

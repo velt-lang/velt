@@ -172,7 +172,10 @@ impl Cx<'_> {
         let info = crate::lower::record::answer("frame", (def, targs), |_| {
             self.find_async_info(def, targs)
         });
-        if info.is_none() {
+        if let Some(info) = &info {
+            // The answer gives the poll function, which is there for whoever is given it.
+            crate::lower::record::called(info.poll);
+        } else {
             // It is being built: one that calls itself through others, begun at any of them.
             crate::lower::record::own("a frame that is being built");
         }

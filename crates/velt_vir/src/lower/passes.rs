@@ -446,6 +446,7 @@ fn lower_passes<'h>(
                 if profile {
                     eprintln!("velt-lower: pass {pass} recorded: {}", records.sizes());
                 }
+                keeper.name_calls(&mut cx);
                 *kept.out.borrow_mut() = keeper.finish(&mut cx, &records);
             }
             let mut diags = cx.nothing_clash_diagnostics();

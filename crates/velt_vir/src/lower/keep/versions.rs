@@ -17,8 +17,8 @@ use crate::lower::marks::Mark;
 use crate::lower::record::{self, Records, Said, Say as _};
 use crate::lower::{work_defs::work_def, Cx, FuncId, Work};
 use crate::vir::{
-    BasicBlock, Const, Function, Inline, Linkage, LocalDecl, Operand, ParamAttrs, Place, Rvalue,
-    StaticId, Stmt, Terminator, Ty,
+    BasicBlock, Const, Function, Inline, Linkage, Local, LocalDecl, Operand, ParamAttrs, Place,
+    Rvalue, StaticId, Stmt, Terminator, Ty,
 };
 
 /// The functions kept from earlier builds. Names, questions and answers are bytes
@@ -46,6 +46,8 @@ pub struct KeptVersion<'k> {
     pub frame: Option<&'k [u8]>,
     /// The statics its code names, by [`KeptAndMade::statics`]' names.
     pub statics: Vec<&'k [u8]>,
+    /// The functions its code calls or takes the address of, by symbol.
+    pub calls: Vec<&'k [u8]>,
 }
 
 /// What a lowering that was given kept functions leaves for code generation and for the store.
@@ -88,9 +90,15 @@ pub(in crate::lower) struct Keeper {
     names: RefCell<Names>,
     /// What was read of what versions told, by where the store has it (a text is there once).
     told: RefCell<FxHashMap<(usize, usize), Option<Said>>>,
-    taken: RefCell<FxHashMap<FuncId, u32>>,
+    taken: RefCell<FxHashMap<FuncId, Taken>>,
     statics: RefCell<FxHashMap<Vec<u8>, StaticId>>,
     times: RefCell<Times>,
+}
+
+/// A function taken: the store's number of its version, and what its code calls.
+struct Taken {
+    id: u32,
+    calls: Vec<String>,
 }
 
 /// How a pass went (`VELT_LOWER_PROFILE`).
@@ -199,7 +207,12 @@ impl Keeper {
         if let Some(d) = work_def(work) {
             cx.note_isolates(d);
         }
-        self.taken.borrow_mut().insert(fid, found.id);
+        let calls = (found.calls.iter()).map(|c| String::from_utf8_lossy(c).into_owned());
+        let taken = Taken {
+            id: found.id,
+            calls: calls.collect(),
+        };
+        self.taken.borrow_mut().insert(fid, taken);
         self.times.borrow_mut().telling += start.elapsed();
         Some(code)
     }
@@ -234,6 +247,51 @@ impl Keeper {
         cx.static_of(kind, &key)
     }
 
+    /// The stand-ins name what the kept code calls, now that every function is there: what a
+    /// function told isn't all of it, as it is given some functions with an answer.
+    pub(in crate::lower) fn name_calls(&self, cx: &mut Cx) {
+        let taken = self.taken.borrow();
+        if taken.is_empty() {
+            return;
+        }
+        let at: FxHashMap<&str, u32> = (cx.funcs.iter().enumerate())
+            .filter_map(|(i, f)| Some((f.as_ref()?.symbol.as_str(), i as u32)))
+            .collect();
+        let named: Vec<(FuncId, Vec<FuncId>)> = (taken.iter())
+            .map(|(f, t)| {
+                // One the program doesn't have is found by whoever takes the code.
+                let calls = t.calls.iter().filter_map(|c| at.get(c.as_str()));
+                (*f, calls.map(|i| FuncId(*i)).collect())
+            })
+            .collect();
+        let profile = std::env::var_os("VELT_KEPT_UNTOLD").is_some();
+        let mut untold = vec![];
+        for (f, calls) in named {
+            let Some(func) = &mut cx.funcs[f.0 as usize] else {
+                continue;
+            };
+            let to = Local(func.locals.len() as u32 - 1);
+            for b in &mut func.blocks {
+                let has = |f: &FuncId| {
+                    let is = |c: &Const| matches!(c, Const::Func(g) if g == f);
+                    b.stmts.iter().any(|s| {
+                        matches!(s, Stmt::Assign(_, Rvalue::Use(Operand::Const(c, _))) if is(c))
+                    })
+                };
+                let more: Vec<_> = calls.iter().copied().filter(|f| !has(f)).collect();
+                if profile {
+                    more.iter().for_each(|m| untold.push((f, *m)));
+                }
+                b.stmts
+                    .extend(more.into_iter().map(|f| names(to, Const::Func(f))));
+            }
+        }
+        for (f, callee) in untold {
+            let name = |f: FuncId| cx.funcs[f.0 as usize].as_ref().map(|f| f.symbol.clone());
+            eprintln!("velt-lower: untold: {:?} calls {:?}", name(f), name(callee));
+        }
+    }
+
     /// How the pass went (`VELT_LOWER_PROFILE`).
     pub(in crate::lower) fn report(&self, pass: usize, of: usize) {
         let ms = |d: Duration| d.as_secs_f64() * 1e3;
@@ -262,7 +320,7 @@ impl Keeper {
     pub(in crate::lower) fn finish(&self, cx: &mut Cx, records: &Records) -> KeptAndMade {
         let mut out = KeptAndMade::default();
         let is_taken = self.taken.borrow();
-        let mut taken: Vec<_> = is_taken.iter().map(|(f, id)| (*f, *id)).collect();
+        let mut taken: Vec<_> = is_taken.iter().map(|(f, t)| (*f, t.id)).collect();
         taken.sort_unstable_by_key(|(f, _)| f.0);
         for (f, id) in taken {
             let func = cx.funcs[f.0 as usize].as_ref();
@@ -512,16 +570,17 @@ fn read_head(mut from: &[u8]) -> Option<Function> {
     Some(f)
 }
 
+fn names(to: Local, c: Const) -> Stmt {
+    let value = Rvalue::Use(Operand::Const(c, Ty::Ptr));
+    Stmt::Assign(Place::local(to), value)
+}
+
 /// Gives `f` the block that names what its code does, and never returns.
-fn stand_in(f: &mut Function, names: Vec<Const>) {
-    let to = crate::vir::Local(f.locals.len() as u32);
+fn stand_in(f: &mut Function, of: Vec<Const>) {
+    let to = Local(f.locals.len() as u32);
     f.locals.push(LocalDecl::new(Ty::Ptr, None));
-    let stmts = names.into_iter().map(|c| {
-        let value = Rvalue::Use(Operand::Const(c, Ty::Ptr));
-        Stmt::Assign(Place::local(to), value)
-    });
     f.blocks = vec![BasicBlock {
-        stmts: stmts.collect(),
+        stmts: of.into_iter().map(|c| names(to, c)).collect(),
         term: Terminator::Unreachable,
     }];
 }
