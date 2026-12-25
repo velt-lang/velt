@@ -9,9 +9,12 @@
 //! constructor assigns it`. A store to the field (`unset_exempt`) isn't a read. A field of a type
 //! parameter is tested only where it is instantiated with one of the slot types
 //! ([`FnLower::unset_slot_ty`]: a class, a `Map`, a function, an interface, `object`, `Function`).
+//! A union with a member of such a type (`Box | string`) starts as that member with an empty
+//! slot, which no value is ([`FnLower::unset_member`], #4191).
 
 use velt_sema::hir::{self, TyId, TyKind, UseMode};
 
+use super::operand::proj;
 use super::{cint, FnLower};
 use crate::vir::{BinOp, Operand, Place, Proj, Rvalue, Ty};
 
@@ -139,7 +142,7 @@ impl FnLower<'_, '_> {
             return false;
         }
         let fty = self.cx.member_ty(bty, index);
-        self.unset_slot_ty(fty)
+        self.unset_slot_ty(fty) || self.unset_member(fty).is_some()
     }
 
     /// Is `t` a type whose set value never has 0 in its first word, so a zero there is a slot a
@@ -158,8 +161,25 @@ impl FnLower<'_, '_> {
         match self.cx.kind(t) {
             TyKind::Map(..) | TyKind::FnPtr { .. } | TyKind::Closure(_) => true,
             TyKind::Dyn(..) => self.unset_slot_ty(t),
-            _ => false,
+            _ => self.unset_member(t).is_some(),
         }
+    }
+
+    /// The member of the union `t` (its index and type) that an unset field of type `t` starts as,
+    /// its slot empty: the first of a slot type (`unset_slot_ty`). `None` for a union without one,
+    /// whose zero is a value (`""` of `string | number`), and for any other type.
+    pub(super) fn unset_member(&mut self, t: TyId) -> Option<(u32, TyId)> {
+        if !self.cx.is_union(t) {
+            return None;
+        }
+        let TyKind::Adt(d, _) = self.cx.kind(t) else {
+            return None;
+        };
+        let n = self.cx.enum_def(d).variants.len() as u32;
+        (0..n).find_map(|v| match self.cx.variant_tys(t, v)[..] {
+            [p] if self.unset_slot_ty(p) => Some((v, p)),
+            _ => None,
+        })
     }
 
     pub(super) fn unset_slot_ty(&mut self, t: TyId) -> bool {
@@ -561,11 +581,35 @@ impl FnLower<'_, '_> {
     /// Whether the slot at `p`, of slot type `t` (`unset_slot_ty`), holds nothing: its first
     /// word is zero; for an inline tuple or object type, that of its first part of a slot type
     /// (`slot_part`), wherever its layout puts it.
-    pub(super) fn slot_empty(&mut self, mut p: Place, mut t: TyId) -> Operand {
+    pub(super) fn slot_empty(&mut self, p: Place, t: TyId) -> Operand {
         // An unset array field holds the `undefined` box (undefined_array.rs, #4320).
         if self.cx.may_be_undefined_array(t) {
             return self.is_undefined_array(Operand::Copy(p));
         }
+        let Some((v, member)) = self.unset_member(t) else {
+            return self.first_word_empty(p, t);
+        };
+        // The union holds that member, and the member's slot is empty: tested first, as the
+        // payload of another may be shorter.
+        let view = self.cx.view(t, v);
+        let tag = Operand::Copy(proj(&p, Proj::Field(0)));
+        let is = Rvalue::Binary(BinOp::Eq, tag, cint(i128::from(v), Ty::U32));
+        let is = self.rvalue_temp(Ty::Bool, is);
+        let out = Place::local(self.temp(Ty::Bool));
+        self.assign(out.clone(), Rvalue::Use(is.clone()));
+        let (held, done) = (self.new_block(), self.new_block());
+        self.branch(is, held, done);
+        self.switch_to(held);
+        let payload = proj(&proj(&p, Proj::Cast(view)), Proj::Field(1));
+        let empty = self.first_word_empty(payload, member);
+        self.assign(out.clone(), Rvalue::Use(empty));
+        self.goto(done);
+        self.switch_to(done);
+        Operand::Copy(out)
+    }
+
+    /// [`Self::slot_empty`] of a type that is no union, nor an array holding the `undefined` box.
+    fn first_word_empty(&mut self, mut p: Place, mut t: TyId) -> Operand {
         while let Some((i, e)) = self.slot_part(t) {
             p = self.field_place(&p, t, i);
             t = e;
@@ -574,7 +618,7 @@ impl FnLower<'_, '_> {
         let Operand::Copy(at) = at else {
             super::ice("a temporary is a copy")
         };
-        let word = Operand::Copy(crate::lower::operand::proj(&at, Proj::Deref(Ty::U64)));
+        let word = Operand::Copy(proj(&at, Proj::Deref(Ty::U64)));
         self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, word, cint(0, Ty::U64)))
     }
 
@@ -703,7 +747,7 @@ impl FnLower<'_, '_> {
     /// a compare, no call.
     pub(super) fn drop_unless_undefined(&mut self, p: Place, ty: TyId) {
         let s = Operand::Const(crate::vir::Const::Static(self.cx.undefined_box()), Ty::Ptr);
-        let data = Operand::Copy(crate::lower::operand::proj(&p, Proj::Field(0)));
+        let data = Operand::Copy(proj(&p, Proj::Field(0)));
         let other = self.rvalue_temp(Ty::Bool, Rvalue::Binary(crate::vir::BinOp::Ne, data, s));
         let (drop, done) = (self.new_block(), self.new_block());
         self.branch(other, drop, done);

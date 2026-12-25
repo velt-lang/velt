@@ -227,8 +227,9 @@ impl FnLower<'_, '_> {
 
     /// An `any` or `unknown` field a constructor may leave unset (`Program::unset_fields`, #4285)
     /// starts as `undefined`, as in JavaScript: its zero isn't a value (the descriptor is null).
-    /// The immortal `undefined` (`Cx::undefined_box`) costs two stores. Nothing is emitted for
-    /// any other field, or where no constructor lets `this` escape.
+    /// The immortal `undefined` (`Cx::undefined_box`) costs two stores. An array and a union
+    /// have a start of their own. Nothing is emitted for any other field, or where no
+    /// constructor lets `this` escape.
     fn unset_dynamic_fields(&mut self, obj: &Place, ty: TyId, d: hir::DefId) {
         if self.cx.hir.unset_fields().is_empty() {
             return;
@@ -244,6 +245,21 @@ impl FnLower<'_, '_> {
                 let fp = self.field_place(obj, ty, i);
                 let u = self.undefined_array();
                 self.assign(fp, Rvalue::Use(u));
+                continue;
+            }
+            // A union: its member of a slot type, the slot empty (unset_reads.rs, #4191).
+            // The empty slot is written as well: a tag alone counts as the whole union to what
+            // drops the object's zero fill (velt_opt `dead_fills`).
+            if let Some((v, member)) = self.unset_member(fty).filter(|(v, _)| *v != 0) {
+                let fp = self.field_place(obj, ty, i);
+                let view = self.cx.view(fty, v);
+                let slot = proj(&proj(&fp, Proj::Cast(view)), Proj::Field(1));
+                let vt = self.cx.ty(member);
+                self.zero_slot(&slot, vt);
+                self.assign(
+                    proj(&fp, Proj::Field(0)),
+                    Rvalue::Use(cint(i128::from(v), Ty::U32)),
+                );
                 continue;
             }
             if !self.cx.is_dynamic(fty) || self.cx.is_narrow_dynamic(fty) {
