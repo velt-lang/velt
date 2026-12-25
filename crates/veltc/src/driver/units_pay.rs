@@ -14,7 +14,7 @@
 //! - With no note, a large program ([`LARGE_PROGRAM`]) is built whole once, as it has the most to
 //!   lose.
 //!
-//! Measured on #7066. `VELT_UNITS=2` asks none of it.
+//! Measured on #7066. `VELT_UNITS=always` and `VELT_UNITS=2` ask none of it.
 
 use std::path::PathBuf;
 
@@ -35,6 +35,9 @@ const LARGE_PROGRAM: usize = 40_000;
 /// Does a build of `loaded` cost less from std's unit than whole (module docs)? `VELT_UNITS_SAY`
 /// tells why not.
 pub(super) fn pays(sess: &Session, opts: &BuildOptions, loaded: &Loaded) -> bool {
+    if all_std::always() {
+        return true;
+    }
     // A module the program doesn't load is a stub in a load for the unit.
     let std = (loaded.modules.iter()).filter(|m| m.is_std && !m.extra);
     let std = std.count();

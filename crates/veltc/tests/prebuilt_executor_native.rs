@@ -488,7 +488,7 @@ fn a_build_from_std_s_unit_calls_the_objects() {
     for src in [TASKS, SIGNAL, SERVER, &caught, FAILS, &calls_c] {
         let (without, whole) = velt(dir, src, &[], &[("VELT_UNITS", "off")]);
         let say = ("VELT_UNITS_SAY", "1");
-        let (err, ran) = velt(dir, src, &[], &[disk, say, ("VELT_UNITS", "auto")]);
+        let (err, ran) = velt(dir, src, &[], &[disk, say, ("VELT_UNITS", "always")]);
         assert!(err.contains("std's unit loaded from disk"), "{err}");
         let whole_after_all = err.contains("whole-program") || err.contains("can't serve");
         assert!(!whole_after_all, "{err}");

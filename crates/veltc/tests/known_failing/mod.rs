@@ -29,7 +29,7 @@ pub fn known_failing() -> HashMap<String, Known> {
 /// for any other value (std and the program in one context); `None` unset, `off`, or `auto`,
 /// which takes std's unit only where the program does the same with it.
 fn units_mode(value: Option<&std::ffi::OsStr>) -> Option<u8> {
-    let by_units = value.filter(|v| !v.is_empty() && *v != "auto" && *v != "off");
+    let by_units = value.filter(|v| !v.is_empty() && !["auto", "always", "off"].contains(v));
     by_units.map(|v| if v == "2" { 2 } else { 1 })
 }
 
@@ -262,7 +262,9 @@ fn the_known_failing_list_reads_the_mode_of_a_run_by_units() {
     assert_eq!(mode("2"), Some(2));
     assert_eq!(mode("1"), Some(1));
     assert_eq!(mode("yes"), Some(1));
-    assert_eq!((mode("auto"), mode("off"), mode("")), (None, None, None));
+    for other in ["auto", "always", "off", ""] {
+        assert_eq!(mode(other), None, "{other}");
+    }
 }
 
 #[test]

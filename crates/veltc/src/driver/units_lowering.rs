@@ -86,7 +86,7 @@ pub(super) fn load(
         sess.stubbed = false;
         sess.units_unserved = None;
     };
-    if !units_pay::known_not(opts) && names_much(opts) {
+    if all_std::always() || (!units_pay::known_not(opts) && names_much(opts)) {
         // Loaded for the unit at once. What it reports it reports again below, as the load of a
         // whole-program build does.
         let loaded = super::load_stage(sess, opts, &by_units);
