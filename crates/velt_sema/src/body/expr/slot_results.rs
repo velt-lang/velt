@@ -51,8 +51,10 @@ impl FnCx<'_, '_> {
 
     /// Arrow `e` is a method of an object literal for the iteration interface `iface`
     /// (`{ next() { … } }`): what it throws goes into the type the literal is expected as.
-    pub(super) fn note_iterator_site(&mut self, e: &ast::Expr, iface: DefId) {
-        let e = super::method_value::strip_parens(e);
+    pub(super) fn note_iterator_site(&mut self, e: Option<&ast::Expr>, iface: DefId) {
+        let Some(e) = e.map(super::method_value::strip_parens) else {
+            return;
+        };
         if let (true, ast::ExprKind::Arrow { .. }, Some(site)) = (
             self.cx.is_iteration(iface),
             &e.kind,
