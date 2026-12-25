@@ -46,7 +46,6 @@ pub const VELT_H: &str = "velt.h";
 const MAX_JOBS: usize = 16;
 
 /// What to build.
-#[derive(Clone, Debug)]
 pub struct CBuildRequest<'a> {
     /// Package root (contains package.velt and `native/`).
     pub root: &'a Path,
@@ -61,6 +60,8 @@ pub struct CBuildRequest<'a> {
     /// The toolchain's directory of `velt.h` (std/ffi/include), which sources include as
     /// `<velt.h>` to complete a `Completion<R>` (#2187 step 6); `None` where there is none.
     pub velt_h: Option<&'a Path>,
+    /// Told when the libraries are compiled, which can take a while: not when they are current.
+    pub compiling: &'a dyn Fn(),
 }
 
 /// The bundle of `req`: the one at `req.out` when its key is current, else built. One process at
@@ -76,6 +77,7 @@ pub fn build(req: CBuildRequest) -> Result<NativeLib, String> {
             return Ok(lib);
         }
     }
+    (req.compiling)();
     let home = crate::locations::velt_home()?;
     let zig = zig::zig(&home)?;
     let cache = home.join("cache").join("zig").join("build-cache");
