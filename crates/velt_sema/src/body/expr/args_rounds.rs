@@ -57,6 +57,15 @@ impl FnCx<'_, '_> {
             for k in absent {
                 known[k] = known[k].or(Some(self.cx.ty.never));
             }
+            // `twice(f, (f, n) => f(n))`, `on(f, { call: (f) => f(1) })`: the arrow's `f` has the
+            // wrapper's errors too.
+            let literal = matches!(
+                args[i].kind,
+                ast::ExprKind::Object(_) | ast::ExprKind::Array(_)
+            );
+            if literal || as_arrow(&args[i]).is_some() {
+                self.wrapper_slots(c, &mut known);
+            }
             // A parameter of a type parameter that keeps literal keys (`K extends keyof T`)
             // already fixed by an earlier key: this one adds to it (`"x" | "y"`), as in TS.
             let keys = self
