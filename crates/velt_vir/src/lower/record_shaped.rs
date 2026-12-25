@@ -39,8 +39,7 @@ const KEY_BYTES: u64 = 24;
 impl Cx<'_> {
     /// May a value of the record type `t` be shaped?
     pub(super) fn record_shaped(&self, t: TyId) -> bool {
-        let shaped = &self.boxing.record_shaped;
-        let yes = !shaped.is_empty() && shaped.contains(&self.ph_rep(t));
+        let yes = self.boxing.record_shaped.has(|| self.ph_rep(t));
         if !yes {
             self.late.note(|| No::Shaped(t));
         }
@@ -110,12 +109,8 @@ impl Cx<'_> {
 
     /// Is `t` a `RecordShaped`?
     pub(super) fn is_record_shaped(&mut self, t: TyId) -> bool {
-        if self.boxing.record_shaped.is_empty() {
-            self.late.note(|| No::Shaped(t));
-            return false;
-        }
-        let shaped = self.std_hook_if_loaded(SHAPED);
-        matches!(self.kind(t), TyKind::Adt(d, _) if Some(d) == shaped)
+        matches!(self.kind(t), TyKind::Adt(d, _)
+            if matches!(self.hir.def(d), hir::Def::Adt(a) if a.name == SHAPED))
     }
 
     /// `RecordShaped<V>` for the record type `t` (`Record<K, V>`).

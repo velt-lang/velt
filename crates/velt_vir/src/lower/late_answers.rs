@@ -28,7 +28,7 @@ const TIMES: usize = 4;
 pub(super) enum No {
     /// Is it called by this name through `any`, or, with U+0001 in front, used in std?
     Name(String),
-    /// Has this record type shapes, or is it the class that holds one?
+    /// Has this record type shapes?
     Shaped(TyId),
 }
 
@@ -87,7 +87,7 @@ impl Cx<'_> {
         match no {
             No::Name(n) if n.starts_with('\u{1}') => self.boxing.any_call_keys.contains(n),
             No::Name(n) => self.any_called(n),
-            No::Shaped(t) => self.record_shaped(*t) || self.is_record_shaped(*t),
+            No::Shaped(t) => self.record_shaped(*t),
         }
     }
 
