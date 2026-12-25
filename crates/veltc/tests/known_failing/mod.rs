@@ -26,10 +26,11 @@ pub fn known_failing() -> HashMap<String, Known> {
 
 /// The mode of a run by units that `VELT_UNITS` (`value`) asks for, as the driver and velt_sema
 /// read it (`crates/veltc/src/driver.rs`, `units::stage2`): `2` with std a unit of its own, `1`
-/// for any other value (std and the program in one context); `None` unset, `off`, or `auto`,
-/// which takes std's unit only where the program does the same with it.
+/// for any other value (std and the program in one context); `None` unset, `off`, `auto` or `always`,
+/// which take std's unit only where the program does the same with it.
 fn units_mode(value: Option<&std::ffi::OsStr>) -> Option<u8> {
-    let by_units = value.filter(|v| !v.is_empty() && !["auto", "always", "off"].contains(v));
+    let by_units =
+        value.filter(|v| !v.is_empty() && !["auto", "always", "off"].iter().any(|o| v == o));
     by_units.map(|v| if v == "2" { 2 } else { 1 })
 }
 
