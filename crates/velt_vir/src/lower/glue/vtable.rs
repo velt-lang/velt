@@ -334,7 +334,10 @@ impl Cx<'_> {
         };
         self.lay.vtables.insert(key, id);
         match key {
-            VtableKey::Class(cls) | VtableKey::Disposed(cls) => self.note_class_table(id, cls),
+            VtableKey::Class(cls) | VtableKey::Disposed(cls) => {
+                self.note_class_table(id, cls);
+                self.defer_class_glue(id, cls);
+            }
             VtableKey::Impl(index, ty) => self.defer_iface_glue(id, index, ty),
             _ => {}
         }
@@ -395,13 +398,12 @@ impl Cx<'_> {
             let f = self.func(Work::Glue(Glue::ObjDropDisposed, cls));
             entries.push((SLOT_DROP_DISPOSED, f));
         }
-        entries.push((SLOT_CLONE, self.func(Work::Glue(Glue::ObjClone, cls))));
-        // Nothing dispatches it in a program that formats no object, and its glue may need hooks
-        // that program doesn't have.
-        if self.format_demanded() {
-            entries.push((SLOT_FORMAT, self.func(Work::Glue(Glue::ObjFormat, cls))));
+        // The rest wait for something that dispatches them (demand.rs).
+        for (slot, glue) in super::demand::CLASS_ON_DEMAND {
+            if self.class_glue_now(slot, cls) {
+                entries.push((slot, self.func(Work::Glue(glue, cls))));
+            }
         }
-        entries.push((SLOT_TRANSFER, self.func(Work::Glue(Glue::ObjTransfer, cls))));
         // `String(x)` of a base class without a `toString()` calls this class's, and a `+` of a
         // base class without a `valueOf()` this class's `valueOf()` (#4494).
         let to_string = self.adt_def(d).to_string.is_some() && self.base_without_to_string(d);
