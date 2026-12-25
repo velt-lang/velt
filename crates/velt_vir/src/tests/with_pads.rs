@@ -89,8 +89,12 @@ const CATCHES: &str = "async function main() {\n\
 fn sum(main: &str, target: &str, pads: bool) -> (String, bool) {
     // (The import in both, on the first line: places are the same.)
     let src = format!("import {{ catchPanic }} from \"velt/task\";\n{KEEPS}{main}");
-    let p = super::std_src::check_src_for(&src, Some(target));
+    // (With the places and std's root: on WebAssembly only std's own C calls lower.)
+    let (p, sm) = super::c_wasi::check_for(&src, target);
+    let std = super::c_wasi::std_root();
     let opts = crate::LowerOptions {
+        source_map: Some(&sm),
+        std_root: Some(&std),
         target: Some(target),
         pads,
         ..Default::default()
