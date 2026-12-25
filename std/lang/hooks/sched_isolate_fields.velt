@@ -30,7 +30,7 @@ export const E_ISO_COPY: usize = 1256;
  * install polls on the worker, and goes when the worker's last task of a released install ends
  * (sched_isolate_blocks.velt `ended`), or with the program.
  */
-export const E_ISO_COPIES: usize = 1264;
+export const E_ISO_COPIES: usize = 1272;
 
 /** A worker's copy of module state: `E_ISO_DESC`'s three fields, then its isolate's maps. */
 export const C_DESC: usize = 0;

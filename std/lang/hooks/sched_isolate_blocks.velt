@@ -73,12 +73,22 @@ const DESC_ALIGN: usize = 8;
 /** The alignment of the C library's blocks (`calloc`, `lastingZeroed`). */
 const C_ALIGN: usize = 16;
 
+/** 1 while this thread holds it: a copy runs the classes' own `clone()`, which could ask again. */
+const MINE = new ThreadLocal<u32>(0);
+
 /** Takes the lock of the copies made from the snapshots. */
 export function lock(): void {
+  if (MINE.get() !== 0) {
+    panic(
+      "a clone() that runs while the module variables are copied for the workers (installOnWorkers) can't install a value on them or release one",
+    );
+  }
   m.spinLock(atomicAddress(MAKING));
+  MINE.set(1);
 }
 
 export function unlock(): void {
+  MINE.set(0);
   m.store32(atomicAddress(MAKING), 0);
 }
 
@@ -105,8 +115,35 @@ export function newest(): usize {
 }
 
 /** Is `s` the snapshot number `id`, with an install not released? */
-export function live(s: usize, id: u64): bool {
+function live(s: usize, id: u64): bool {
   return (m.load(s + S_ID) as u64) === id && m.load(s + S_RELEASED) === 0;
+}
+
+/**
+ * One need of snapshot `s` more, if it is still number `id` with an install not released: did it
+ * get one? Until `needsLess` it is not given back then, whoever releases its installs meanwhile.
+ * One that nothing needs any more gets no new need: its values go, or went, and its record may be
+ * another snapshot's.
+ */
+export function claim(s: usize, id: u64): bool {
+  let n = m.load(s + S_NEEDS);
+  while (n !== 0) {
+    const was = m.cas(s + S_NEEDS, n, n + 1);
+    if (was === n) {
+      if (live(s, id)) {
+        return true;
+      }
+      needsLess(s);
+      return false;
+    }
+    n = was;
+  }
+  return false;
+}
+
+/** One need of snapshot `s` more, for a caller that holds one. */
+export function claimMore(s: usize): void {
+  const _was = m.inc(s + S_NEEDS);
 }
 
 /** A new snapshot with nothing in it, the newest one from now on (the lock of the copies held). */
@@ -123,8 +160,8 @@ export function snapNew(): usize {
     s = lastingZeroed(S_SIZE);
     m.st(s + S_WORKERS, lastingZeroed(m.ld(t.main() + t.E_COUNT) * W_SIZE));
   }
-  // Its installs' need, until `released`.
-  m.st(s + S_NEEDS, 1);
+  // Its installs' need, until `released`; who claims one (`claim`) sees the words before it.
+  m.storeRelease(s + S_NEEDS, 1);
   m.st(s + S_NEXT, newest());
   m.storeRelease(s + S_ID, (IDS.add(1, "relaxed") + 1) as usize);
   SNAPS.store(s as u64, "release");
@@ -140,6 +177,12 @@ function word(s: usize, w: usize, at: usize): usize {
 export function copies(s: usize, w: usize): void {
   m.st(s + S_COPIES, m.ld(s + S_COPIES) + 1);
   m.st(word(s, w, W_COPIED), 1);
+}
+
+/** The copy worker `w` began (`copies`) wasn't made: a panic ended it. */
+export function notCopied(s: usize, w: usize): void {
+  m.st(s + S_COPIES, m.ld(s + S_COPIES) - 1);
+  m.st(word(s, w, W_COPIED), 0);
 }
 
 /** Has worker `w` a copy of snapshot `s` (the lock of the copies held)? */
@@ -160,10 +203,21 @@ export function joins(k: usize, s: usize, w: usize, here: bool): void {
   needs(s, w);
 }
 
+/** `joins` for a task whose spawn holds a need of `s` (`claim`), the worker's from now on. */
+export function joinsClaimed(k: usize, s: usize, w: usize): void {
+  m.st(k + t.T_GEN, s);
+  claimed(s, w);
+}
+
 /** One live task of snapshot `s` more on worker `w`, or one thing as lasting as `keeps`'. */
 function needs(s: usize, w: usize): void {
   // The worker's need first: its count may go back to 0 at once.
-  const _needs = m.inc(s + S_NEEDS);
+  claimMore(s);
+  claimed(s, w);
+}
+
+/** `needs` with the need taken: one too many when the worker has one for its other tasks. */
+function claimed(s: usize, w: usize): void {
   if (m.inc(word(s, w, W_TASKS)) !== 0) {
     const _less = m.dec(s + S_NEEDS);
   }

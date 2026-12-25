@@ -4,6 +4,8 @@
 //! returns new values); a part of a new value is reached when its type can hold the captured
 //! value.
 
+use std::rc::Rc;
+
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::ctx::Ctx;
@@ -15,6 +17,7 @@ use crate::ownership::local_closures::walk::{self, Visit};
 
 use super::changes::{callee_name, in_library, Memo, Root, Roots};
 use super::fed::field_of;
+use super::settled::{body, give_back};
 
 /// Calls that return a new value, not one reached from their arguments.
 const FRESH: &[&str] = &[
@@ -126,9 +129,7 @@ fn returned_by(cx: &mut Ctx, k: DefId, taint: &Roots, memo: &mut Memo) -> Option
     if plain(cx, ret) || sharing(cx, ret) {
         return None;
     }
-    let Some(Def::Fn(f)) = cx.defs[k.0 as usize].take() else {
-        return None;
-    };
+    let f = body(cx, k, memo)?;
     let roots: Roots = (f.captures.iter())
         .filter_map(|c| taint.get(&c.outer).map(|&r| (c.inner, r)))
         .collect();
@@ -144,7 +145,7 @@ fn returned_by(cx: &mut Ctx, k: DefId, taint: &Roots, memo: &mut Memo) -> Option
         }
         memo.closures -= 1;
     }
-    cx.defs[k.0 as usize] = Some(Def::Fn(f));
+    give_back(cx, k, f, memo);
     found
 }
 
@@ -574,6 +575,15 @@ fn part_holds(cx: &mut Ctx, part: TyId, root: TyId, memo: &mut Memo) -> Option<b
 /// Can a value of type `part` (a part of a new value) be, or hold, a value of type `root` or
 /// something it holds? A type parameter or an `any` may hold anything.
 pub(super) fn can_hold(cx: &mut Ctx, part: TyId, root: TyId, memo: &mut Memo) -> bool {
+    if let Some(&b) = memo.can_hold.get(&(part, root)) {
+        return b;
+    }
+    let b = holds_part(cx, part, root, memo);
+    memo.can_hold.insert((part, root), b);
+    b
+}
+
+fn holds_part(cx: &mut Ctx, part: TyId, root: TyId, memo: &mut Memo) -> bool {
     let from_part = held_types(cx, part, memo);
     if !memo.exact && from_part.iter().any(|&t| open(cx, t)) {
         return true;
@@ -609,7 +619,7 @@ pub(super) fn open(cx: &Ctx, t: TyId) -> bool {
 
 /// The types a value of type `t` may be or hold, through fields (also of subclasses), elements,
 /// entries, union members and interface implementations (memoized).
-pub(super) fn held_types(cx: &mut Ctx, t: TyId, memo: &mut Memo) -> FxHashSet<TyId> {
+pub(super) fn held_types(cx: &mut Ctx, t: TyId, memo: &mut Memo) -> Rc<FxHashSet<TyId>> {
     if let Some(s) = memo.holds.get(&t) {
         return s.clone();
     }
@@ -632,6 +642,7 @@ pub(super) fn held_types(cx: &mut Ctx, t: TyId, memo: &mut Memo) -> FxHashSet<Ty
             k => work.extend(crate::types::contents(&k)),
         }
     }
+    let seen = Rc::new(seen);
     memo.holds.insert(t, seen.clone());
     seen
 }
