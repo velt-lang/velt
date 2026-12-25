@@ -276,6 +276,9 @@ pub(crate) fn emit_unit_capped(
         let _ = writeln!(out, "attributes {group} = {{ {} }}", kind.function_attrs());
     }
     out.push_str(&kept_wrappers(program, unit));
+    if target.os == crate::target::Os::Darwin {
+        out.push_str(&kept_exports(program, unit));
+    }
     if let Some(entry) = wasm_entry(program, unit, target) {
         out.push_str(&entry);
     }
@@ -308,6 +311,31 @@ fn kept_wrappers(program: &vir::Program, unit: &Unit) -> String {
     }
     format!(
         "@llvm.compiler.used = appending global [{} x ptr] [{}], section \"llvm.metadata\"\n",
+        kept.len(),
+        kept.join(", ")
+    )
+}
+
+/// The prefix of std's own exports to C, which std hands to C by their address: that keeps those a
+/// program uses, and the others go.
+const STD_EXPORTS: &str = "std_";
+
+/// On macOS, `@llvm.used` of the program's functions exported to C (`@export("c_name")`) that the
+/// unit defines, if any. The link drops what nothing calls (velt_link `system.rs`), and a library
+/// the program loads (`dlopen`) or links by name (`system` in a manifest) finds them in the
+/// executable: Apple's linker doesn't look at what a shared library calls, as ELF's do. The
+/// symbols then say that they stay (`N_NO_DEAD_STRIP`), as with `__attribute__((used))` in C.
+fn kept_exports(program: &vir::Program, unit: &Unit) -> String {
+    let kept: Vec<String> = (unit.defines.iter())
+        .map(|&i| &program.funcs[i])
+        .filter(|f| f.stops_unwind && !f.symbol.starts_with(STD_EXPORTS))
+        .map(|f| format!("ptr {}", global_name(&f.symbol)))
+        .collect();
+    if kept.is_empty() {
+        return String::new();
+    }
+    format!(
+        "@llvm.used = appending global [{} x ptr] [{}], section \"llvm.metadata\"\n",
         kept.len(),
         kept.join(", ")
     )
