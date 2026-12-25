@@ -1,0 +1,31 @@
+2
+caught RangeError: as any
+parens 2
+parens caught RangeError: parens
+not null 2
+not null caught RangeError: not null
+either 2
+either caught RangeError: either
+called 2
+called caught RangeError: called
+map 2
+map caught RangeError: map
+assigned 2
+assigned caught RangeError: assigned
+in an object 2
+in an object caught RangeError: in an object
+nested 2
+nested caught RangeError: nested
+arrow 2
+arrow caught RangeError: arrow
+list 2
+list caught RangeError: as any
+names 2
+names caught RangeError: as any
+before chain
+true 5 2
+true 3
+then 2
+then caught RangeError: as any
+from 2
+from caught RangeError: as any

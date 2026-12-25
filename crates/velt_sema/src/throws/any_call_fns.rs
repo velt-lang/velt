@@ -90,7 +90,11 @@ impl Ctx<'_> {
         if !self.any_calls_flagged() || !(sites.found.any_calls_off || errors) {
             return None;
         }
-        // First only without what sites took by their type alone (`promise_sites`).
+        // First only without the wrappers' errors that don't fit (`wrappers::found`).
+        if let Some(s) = self.without_wrappers() {
+            return Some(s);
+        }
+        // Then without what sites took by their type alone (`promise_sites`).
         if sites.found.any_loose {
             crate::timings::mark("mark: any_calls started over without loose sites");
             return Some(FnTypeSeeds::without_any_loose(seeds));
