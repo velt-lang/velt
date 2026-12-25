@@ -32,7 +32,7 @@
 // made during a transfer, or sent away, is in no set until a release or a
 // collection adds it.
 
-import { fnAddress, noInline } from "velt/lang/intrinsics";
+import { addressCall3, fnAddress, noInline } from "velt/lang/intrinsics";
 import { ld, st } from "./weak_mem";
 import { collect, collectCompacted } from "./cycles_collect";
 import { beginHold, endHold, heldOff } from "./cycles_holds";
@@ -58,10 +58,23 @@ export function cycleTableSet(src: usize, n: usize, slots: usize): void {
   setTable(src, n);
 }
 
-/** The trace glue of the environments whose drop entry is `drop`, or 0 (cycles_table.velt). */
+/**
+ * The trace glue of what holds a function value whose environment is `env` (0: none) visits it here:
+ * `visit(ctx, env, glue)`, the glue by the environment's drop entry, its first word. One of no closure
+ * in the program's table (cycles_table.velt `envTrace`) is left out.
+ */
 @noInline
-export function cycleEnvTrace(drop: usize): usize {
-  return envTrace(drop);
+export function cycleEnvVisit(env: usize, visit: usize, ctx: usize): void {
+  if (env === 0) {
+    return;
+  }
+  const glue = envTrace(ld(env));
+  if (glue !== 0) {
+    // SAFETY: `visit` is the function the collector or the weak core gave the trace glue.
+    unsafe {
+      addressCall3(visit, ctx, env, glue);
+    }
+  }
 }
 
 /** A tracked object `obj` is sent to another task: its slot, if it has one, is emptied. */
