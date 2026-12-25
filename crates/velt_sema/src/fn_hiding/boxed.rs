@@ -55,22 +55,24 @@ pub(super) fn boxed_fns(cx: &mut Ctx, sites: &mut Sites) -> Vec<TyId> {
 
 /// The function types values of the types `tys` hold: those types themselves, or those of their
 /// members, elements, and the type arguments and fields of a class (a `Map`'s values), wherever in
-/// one the class is. A type several of them hold is looked into once.
+/// one the class is. A type several of them hold is looked into once: where all it holds was.
 fn held_fns(cx: &mut Ctx, tys: impl IntoIterator<Item = TyId>) -> Vec<TyId> {
-    let mut out = vec![];
-    let mut seen = rustc_hash::FxHashSet::default();
+    let mut out = rustc_hash::FxHashSet::default();
+    // The types of the walks that ended by themselves: all they hold is in `out`.
+    let mut done = rustc_hash::FxHashSet::default();
     for t in tys {
+        let mut seen = rustc_hash::FxHashSet::default();
         let mut work = vec![t];
-        // Types that hold ever larger ones end somewhere.
-        let mut left = 512;
         while let Some(t) = work.pop() {
-            if left == 0 {
+            // Types that hold ever larger ones end somewhere. What is left of such a walk may be
+            // what a later one starts with, so that one looks into the types of this one again.
+            if seen.len() == 512 {
+                seen.clear();
                 break;
             }
-            if !seen.insert(t) {
+            if done.contains(&t) || !seen.insert(t) {
                 continue;
             }
-            left -= 1;
             crate::check_work::add_boxed_type();
             let kind = cx.ty.kind(t).clone();
             let itself = match &kind {
@@ -79,7 +81,7 @@ fn held_fns(cx: &mut Ctx, tys: impl IntoIterator<Item = TyId>) -> Vec<TyId> {
                 _ => cx.is_overload_set(t) || cx.is_generic_fn(t),
             };
             if itself && arity(cx, t).is_some() {
-                out.push(t);
+                out.insert(t);
             }
             match kind {
                 TyKind::Adt(d, args) => {
@@ -100,8 +102,9 @@ fn held_fns(cx: &mut Ctx, tys: impl IntoIterator<Item = TyId>) -> Vec<TyId> {
                 _ => {}
             }
         }
+        done.extend(seen);
     }
-    out
+    out.into_iter().collect()
 }
 
 /// May a function of type `f`, held as a dynamic value, be stored as a `t` that lists fewer
