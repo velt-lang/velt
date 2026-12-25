@@ -3,9 +3,9 @@
 //! same code. Keeping compiled functions from one build for another rests on that.
 //!
 //! The small programs here differ in what the answers are about: views, proxies, locks, weak
-//! references, caught panics, names called through `any`. `every_golden` compares the goldens
-//! (`VELT_GOLDEN=<substring>` for some, `VELT_GOLDEN_SHARD=<i>/<n>` for every n-th); it takes
-//! minutes and is run by hand.
+//! references, caught panics, names called through `any`. `some_goldens` compares a few goldens,
+//! `every_golden` all of them (`VELT_GOLDEN=<substring>` for some, `VELT_GOLDEN_SHARD=<i>/<n>` for
+//! every n-th): that takes hours and is run by hand.
 //!
 //! For a compiler that records (`velt_vir::RECORDS_ASKED`).
 #![cfg(any(debug_assertions, feature = "asked"))]
@@ -19,7 +19,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use asked_codes::{add, wrong, Codes};
 
-const PROGRAMS: [(&str, &str); 14] = [
+const PROGRAMS: [(&str, &str); 15] = [
     (
         "plain",
         "const xs = [\"b\", \"a\"];\nxs.sort();\nconsole.log(xs.join(), new Map([[1, xs]]).size);\n",
@@ -47,6 +47,62 @@ const PROGRAMS: [(&str, &str); 14] = [
     (
         "names",
         "function f(x: any): any { return x.concat([1]).length; }\nconsole.log(f([\"a\"]), f([1, 2]), [\"b\", \"a\"].sort().join());\n",
+    ),
+    // Functions that call each other in circles, one of which changes module state after its calls
+    // (lower/cyclic.rs): the second group has them the other way round, for whoever is asked first.
+    (
+        "circles",
+        "class In { v = 1; }
+class Box { inner = new In(); w = 2; }
+let seen = 0;
+function a0(b: Box, i: In, n: number): number {
+  if (n <= 0) { return i.v; }
+  const r = a2(b, i, n - 1) + a1(b, i, n - 1);
+  seen += 1;
+  return r;
+}
+function a1(b: Box, i: In, n: number): number {
+  if (n <= 0) { return i.v; }
+  const r = a3(b, i, n - 1);
+  return r;
+}
+function a2(b: Box, i: In, n: number): number {
+  if (n <= 0) { return i.v; }
+  const r = a0(b, i, n - 1) + a3(b, i, n - 1);
+  return r;
+}
+function a3(b: Box, i: In, n: number): number {
+  if (n <= 0) { return i.v; }
+  const r = a2(b, i, n - 1);
+  return r;
+}
+function b0(b: Box, i: In, n: number): number {
+  if (n <= 0) { return i.v; }
+  const r = b2(b, i, n - 1);
+  return r;
+}
+function b1(b: Box, i: In, n: number): number {
+  if (n <= 0) { return i.v; }
+  const r = b3(b, i, n - 1) + b2(b, i, n - 1);
+  return r;
+}
+function b2(b: Box, i: In, n: number): number {
+  if (n <= 0) { return i.v; }
+  const r = b1(b, i, n - 1);
+  return r;
+}
+function b3(b: Box, i: In, n: number): number {
+  if (n <= 0) { return i.v; }
+  const r = b1(b, i, n - 1) + b0(b, i, n - 1);
+  seen += 1;
+  return r;
+}
+function all_a(b: Box, i: In): number { return a0(b, i, 3) + a1(b, i, 3) + a2(b, i, 3) + a3(b, i, 3); }
+function all_b(b: Box, i: In): number { return b0(b, i, 3) + b1(b, i, 3) + b2(b, i, 3) + b3(b, i, 3); }
+const b = new Box();
+const c = b;
+console.log(all_a(b, b.inner), all_b(b, b.inner), c.inner.v, seen);
+",
     ),
     // Two programs whose shared bodies (lower/shape/) ask their dictionaries for other entries.
     (
@@ -149,13 +205,26 @@ fn goldens(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-#[test]
-#[ignore = "lowers every golden: by hand, for a change of what lowering asks (lower/record.rs)"]
-fn every_golden() {
+/// The goldens, in one order.
+fn all_goldens() -> Vec<PathBuf> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden");
     let mut files = vec![];
     goldens(&root, &mut files);
     files.sort();
+    files
+}
+
+/// A few of the goldens, all over the list.
+#[test]
+fn some_goldens() {
+    let files: Vec<PathBuf> = all_goldens().into_iter().step_by(400).collect();
+    compare(files);
+}
+
+#[test]
+#[ignore = "lowers every golden: by hand, for a change of what lowering asks (lower/record.rs)"]
+fn every_golden() {
+    let mut files = all_goldens();
     if let Ok(part) = std::env::var("VELT_GOLDEN") {
         files.retain(|f| f.to_string_lossy().contains(&part));
     }
@@ -164,6 +233,11 @@ fn every_golden() {
         let (i, n): (usize, usize) = (i.parse().unwrap(), n.parse().unwrap());
         files = files.into_iter().skip(i - 1).step_by(n).collect();
     }
+    compare(files);
+}
+
+/// Lowers `files` and compares what their functions asked and the code they got.
+fn compare(files: Vec<PathBuf>) {
     let next = AtomicUsize::new(0);
     let dir = test_dir::TestDir::new();
     let workers = std::thread::available_parallelism().map_or(2, |n| n.get());
@@ -212,7 +286,7 @@ const NOT_ASKED_AGAIN: [&str; 8] = [
     "wasm_twin",
 ];
 
-/// Asked again at the end of the pass, a question has the answer it had.
+/// Asked again at the end of the pass, a question has the answer it had, whichever is asked first.
 #[test]
 fn a_question_asked_again_has_its_answer() {
     let dir = test_dir::TestDir::new();
@@ -245,9 +319,11 @@ fn a_question_asked_again_has_its_answer() {
 }
 
 /// Reads that once went round the questions: a function kept with one missing would have been
-/// wrong. Each with two programs, the function of std it was found in, and the question it is
-/// now; without one, the function is the second program's own.
-const READS: [(&str, &str, &str, &str, Option<&str>); 5] = [
+/// wrong. Each with two programs, the function it was found in, and the question it is now; without
+/// one, the function is the second program's own. Two have an answer no program can change:
+/// `hook_call_keys` (std's own code calls all of its names, or none) and `typed_array_base` (which
+/// of std's classes the typed arrays extend), which is left out here.
+const READS: [(&str, &str, &str, &str, Option<&str>); 14] = [
     (
         "the frame of a called `async` function",
         "setTimeout(() => console.log(1), 1);\n",
@@ -282,6 +358,69 @@ const READS: [(&str, &str, &str, &str, Option<&str>); 5] = [
         "class P { toString(): string { return \"P!\"; } }\nconst u: any = [1, new P()];\nconsole.log(`${u}`);\n",
         "P9any__textN9anyString",
         Some("def "),
+    ),
+    (
+        "the generators an `any` holds",
+        "function* g(fail: boolean): Generator<number> { yield 1; if (fail) throw new Error(\"x\"); }\nconst a: any = g(true);\ntry { for (const v of a as Generator<number>) console.log(v); } catch (e) { console.log(\"caught\"); }\n",
+        "class Own extends Error {}\nfunction* h(fail: boolean): Generator<number> { yield 1; if (fail) throw new Own(\"y\"); }\nconst b: any = h(false);\nconsole.log(typeof b);\nfunction* g(fail: boolean): Generator<number> { yield 1; if (fail) throw new Error(\"x\"); }\nconst a: any = g(true);\ntry { for (const v of a as Generator<number>) console.log(v); } catch (e) { console.log(\"caught\"); }\n",
+        "_V4main",
+        Some("held_generators std/prelude/iter::Generator"),
+    ),
+    (
+        "the classes extending one an `any` holds",
+        "class A { n: number = 1; }\nclass B extends A { m: string = \"b\"; }\nconst a: any = new A();\nconst k: string = [\"n\", \"m\"][0];\nconsole.log(a[k]);\n",
+        "class A { n: number = 1; }\nclass B extends A { m: string = \"b\"; }\nconst a: any = new A();\nconst k: string = [\"n\", \"m\"][0];\nconsole.log(a[k]);\nclass C extends A { o: string = \"c\"; }\nconst c: any = new C();\nconsole.log(typeof c);\n",
+        "_Ganyget_1A",
+        Some("any_subclasses A"),
+    ),
+    (
+        "the instances of a class extending a generic one",
+        "class A<T> { constructor(public n: T) {} }\nclass B<T> extends A<T> { m: number = 1; }\nconst xs: any[] = [new A<number>(1), new B<number>(2)];\nconst k: string = [\"n\", \"m\"][0];\nfor (const x of xs) console.log(x[k]);\n",
+        "class A<T> { constructor(public n: T) {} }\nclass B<T> extends A<T> { m: number = 1; }\nconst xs: any[] = [new A<number>(1), new B<number>(2)];\nconst k: string = [\"n\", \"m\"][0];\nfor (const x of xs) console.log(x[k]);\nconst more: any = new B<string>(\"x\");\nconst other: any = new B<number>(3);\nclass C<T, U> extends A<T> { constructor(n: T, public u: U) { super(n); } }\nconst c: any[] = [new C<number, string>(1, \"a\"), new C<number, boolean>(1, true)];\nconsole.log(c.length, typeof more, typeof other);\n",
+        "_Ganyget_10A_3cf64_3e",
+        Some("instances_as "),
+    ),
+    (
+        "the types an object with more keys comes from, for one type",
+        "type P = { n: number };\nconst u: any = { n: 1, more: \"m\" };\nconst p = u as P;\nconsole.log(JSON.stringify(p));\n",
+        "type P = { n: number };\nconst u: any = { n: 1, more: \"m\" };\nconst p = u as P;\nconsole.log(JSON.stringify(p));\nconst v: any = { n: 2, other: true };\nconsole.log(JSON.stringify(v as P));\n",
+        "_7b_20n_3a_20f64_20_7d",
+        Some("extra_sources ({ n"),
+    ),
+    (
+        "the types an object with more keys comes from",
+        "type P = { n: number };\nconst u: any = { n: 1, more: \"m\" };\nconst p = u as P;\nconsole.log(JSON.stringify(p));\n",
+        "type P = { n: number };\nconst u: any = { n: 1, more: \"m\" };\nconst p = u as P;\nconsole.log(JSON.stringify(p));\nconst v: any = { n: 2, other: true };\nconsole.log(JSON.stringify(v as P));\n",
+        "_7b_20n_3a_20f64_20_7d",
+        Some("extra_tags "),
+    ),
+    (
+        "the arrows with a default that a call through `any` fills in",
+        "const f: any = (a: number, b = 2) => a + b;\nconsole.log(f(1));\n",
+        "const f: any = (a: number, b = 2) => a + b;\nconsole.log(f(1));\nconst g: any = (a: number, b = 5) => a * b;\nconsole.log(g(3));\n",
+        "_Garrowdefault_3f64",
+        Some("arrow_defaults (1, f64)"),
+    ),
+    (
+        "the bit of a symbol's name among those asked for",
+        "const one: unique symbol = Symbol(\"one\");\nclass O { [one] = 1; a = 1; }\nconst p: any = new Proxy({ n: 1 }, {});\nconst o: any = new O();\nconst c = { ...o };\nconsole.log(c[one], p.n);\n",
+        "const again: unique symbol = Symbol(\"again\");\nclass Z { [again] = 1; b = 1; }\nconst z: any = new Z();\nconst d = { ...z };\nconsole.log(d[again]);\nconst one: unique symbol = Symbol(\"one\");\nclass O { [one] = 1; a = 1; }\nconst p: any = new Proxy({ n: 1 }, {});\nconst o: any = new O();\nconst c = { ...o };\nconsole.log(c[one], p.n);\n",
+        "_V4main",
+        Some("symbol_bit \"\\u{ffff}Symbol(one)\""),
+    ),
+    (
+        "the counted classes a task's copy of an interface value may hold",
+        "const one: unique symbol = Symbol(\"one\");\nclass O { [one] = 1; a = 1; }\nconst p: any = new Proxy({ n: 1 }, {});\nconst o: any = new O();\nconst c = { ...o };\nconsole.log(c[one], p.n);\n",
+        "const one: unique symbol = Symbol(\"one\");\nclass O { [one] = 1; a = 1; }\nconst p: any = new Proxy({ n: 1 }, {});\nconst o: any = new O();\nconst c = { ...o };\nconsole.log(c[one], p.n);\nclass Mine { n: number = 1; }\nconst mine: any = new Mine();\nconst both: any[] = [mine, mine];\nconsole.log(both.length);\n",
+        "P5trapsN8uncaught",
+        Some("own_class_roots "),
+    ),
+    (
+        "std's own names called through `any`",
+        "const m: any = new Map<string, number>([[\"a\", 1]]);\nfor (const x of m) console.log(typeof x);\n",
+        "class Bag extends Set<string> { tag: number = 1; }\nconst m: any = new Bag([\"a\"]);\nfor (const x of m) console.log(typeof x);\n",
+        "_Ganycall_",
+        Some("hook_call_keys "),
     ),
 ];
 
@@ -340,11 +479,9 @@ fn what_once_went_round_the_questions_is_one() {
             !asks(&one).is_empty(),
             "{read}: {part} doesn't ask `{question}`"
         );
-        // The others have one answer in both: that they are asked is what was missing.
-        if ["has_header", "def "]
-            .iter()
-            .any(|q| question.starts_with(q))
-        {
+        // These have one answer in both: that they are asked is what was missing.
+        let same = ["frame (", "tracks_caller ", "hook_call_keys "];
+        if !same.iter().any(|q| question.starts_with(q)) {
             assert_ne!(
                 asks(&one),
                 asks(&other),

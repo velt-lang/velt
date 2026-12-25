@@ -25,8 +25,8 @@ use velt_sema::hir::{self, DefId, PassMode, TyKind};
 use crate::lower::Cx;
 
 impl Cx<'_> {
-    /// Whether some return of function `d` leaves its promise unstarted (module docs). Memoized;
-    /// a function asked while its own answer is being found (recursion) answers no.
+    /// Whether some return of function `d` leaves its promise unstarted (module docs). Memoized:
+    /// of functions that return each other's calls, all do where one does (cyclic.rs).
     pub(in crate::lower) fn returns_lazy(&mut self, d: DefId) -> bool {
         // What the definition alone rules out is no question of its own.
         let hir = self.hir;
@@ -36,9 +36,6 @@ impl Cx<'_> {
     }
 
     fn find_returns_lazy(&mut self, d: DefId) -> bool {
-        if let Some(&r) = self.lazy_returns.get(&d) {
-            return r;
-        }
         let hir = self.hir;
         let hir::Def::Fn(f) = hir.def(d) else {
             return false;
@@ -46,10 +43,11 @@ impl Cx<'_> {
         if hir.is_entry(d) {
             return false;
         }
-        self.lazy_returns.insert(d, false);
-        let r = !self.lazy_return_points(f).is_empty();
-        self.lazy_returns.insert(d, r);
-        r
+        if let Some(started) = self.started_returns.begin(d) {
+            return !started;
+        }
+        let started = self.lazy_return_points(f).is_empty();
+        !self.started_returns.end(started)
     }
 
     /// The return values of sync function `f` (declared by definition `d`) left unstarted:

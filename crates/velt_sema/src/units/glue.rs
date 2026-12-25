@@ -4,9 +4,9 @@
 //! program, which throws when the program's do (`throws::any_calls`). std's unit is checked before any of
 //! those classes is known, so its copies dispatch over std's alone; the check of the program
 //! checks the ones its code reaches again, over every class, as a whole-program check has them
-//! (#2943). So are std's functions that do what they do because a program may have `Proxy` where
-//! the program's answer is not the one std's stage checked them with: std's unit has most as a
-//! program without `Proxy` does, as most are (`FnCx::uses_proxy`). The unit keeps their source for it ([`sources`]), which it keeps of no other body.
+//! (#2943). So are std's functions whose check asked something of the whole program that this
+//! program answers otherwise ([`super::asked`]). The unit keeps their source for it ([`sources`]),
+//! which it keeps of no other body.
 
 use rustc_hash::FxHashSet;
 
@@ -15,16 +15,16 @@ use crate::defs::{BodyState, FnSource};
 use crate::hir::DefId;
 
 /// The declarations, by address, whose bodies std's unit keeps: those of its functions that are
-/// the program's glue or ask for `Proxy`, and of those whose types name what their calls throw (a
+/// the program's glue or ask something of the program, and of those whose types name what their calls throw (a
 /// `catch` variable's, a `Promise<T, E>`'s), which are the program's when it makes them throw
 /// more (`Ctx::std_types_grown`).
 pub(super) fn sources(cx: &Ctx) -> FxHashSet<usize> {
     (cx.glue_bodies.iter())
         .chain(cx.unit_sums.typed_throws.keys())
-        .chain(&cx.unit_sums.proxy_bodies)
+        .chain(cx.unit_sums.asked.keys())
         .filter_map(|&d| match cx.try_fn(d)?.source.get()? {
             FnSource::Decl(decl) => Some(decl as *const _ as usize),
-            FnSource::Default(..) => None,
+            FnSource::Default(_, body) => Some(body as *const _ as usize),
         })
         .collect()
 }
@@ -40,13 +40,10 @@ pub(super) fn check(cx: &mut Ctx, app: u32) {
 /// modules (the dispatches are over the classes of those), else only the bodies the walk
 /// reaches anew are. Whether any was checked.
 fn check_from(cx: &mut Ctx, app: u32, again: bool) -> bool {
-    let proxy: Vec<DefId> = (cx.unit_sums.proxy_bodies.iter())
-        .copied()
-        .filter(|&d| proxy_differs(cx, d))
-        .collect();
+    let asked = super::asked::answered_otherwise(cx);
     let mut glue: Vec<DefId> = (cx.glue_bodies.iter())
         .chain(&cx.fn_sites.seeds.std_catches)
-        .chain(&proxy)
+        .chain(&asked)
         .copied()
         .filter(|d| d.0 < app)
         .collect();
@@ -55,6 +52,18 @@ fn check_from(cx: &mut Ctx, app: u32, again: bool) -> bool {
     // over the classes of those.
     let mut loaded = vec![];
     let mut any = false;
+    // The walk doesn't read what std's stage made of these bodies, which the program doesn't
+    // have: it reads each once it is checked for the program, and goes on from there.
+    let held: FxHashSet<DefId> = (glue.iter().copied())
+        .filter(|d| !cx.unit_glue.contains(d))
+        .collect();
+    for &d in &glue {
+        if held.contains(&d) {
+            let of: Vec<DefId> = [vec![d], closures_of_read(cx, d)].concat();
+            crate::body::lazy_std::note_replaced(cx, &of);
+        }
+    }
+    crate::body::lazy_std::hold_bodies(cx, held);
     loop {
         let live = crate::body::lazy_std::units_live_set(cx);
         if again && cx.lazy.units_loaded_memo != loaded {
@@ -65,14 +74,13 @@ fn check_from(cx: &mut Ctx, app: u32, again: bool) -> bool {
             .filter(|d| live.contains(d) && !cx.unit_glue.contains(d))
             .collect();
         if reached.is_empty() {
+            crate::body::lazy_std::hold_bodies(cx, FxHashSet::default());
             return any;
         }
         any = true;
         for d in reached {
             check_again(cx, d);
         }
-        // The walk that found them read the bodies std's unit had.
-        crate::body::lazy_std::forget_walk(cx);
     }
 }
 
@@ -133,6 +141,19 @@ fn check_again(cx: &mut Ctx, d: DefId) {
             }
         }
     }
+    // Here and not where it is asked for: a body is checked again on the way to another too
+    // ([`before_throws`]). One checked a second time has at least what it had: a dispatch is over
+    // the classes of more modules.
+    let checked = [vec![d], closures_of(cx, d)].concat();
+    crate::body::lazy_std::walk_bodies_again(cx, checked);
+}
+
+/// [`closures_of`], for the self-check of the walk alone, which reads no body otherwise.
+fn closures_of_read(cx: &Ctx, d: DefId) -> Vec<DefId> {
+    match crate::body::lazy_std::walk_check() {
+        true => closures_of(cx, d),
+        false => vec![],
+    }
 }
 
 /// The closures the last check of function `d`'s body made: the closure literals of its body
@@ -170,7 +191,7 @@ pub(crate) fn before_throws(cx: &mut Ctx, d: DefId) {
         && !cx.unit_glue.contains(&d)
         && (cx.glue_bodies.contains(&d)
             || cx.fn_sites.seeds.std_catches.contains(&d)
-            || (cx.unit_sums.proxy_bodies.contains(&d) && proxy_differs(cx, d)))
+            || super::asked::is_answered_otherwise(cx, d))
     {
         check_again(cx, d);
     }
@@ -178,11 +199,11 @@ pub(crate) fn before_throws(cx: &mut Ctx, d: DefId) {
 
 /// Did std's stage check body `d`, which asked whether the program has `Proxy`, with another
 /// answer than this program's (`FnCx::uses_proxy`, `proxy_in_std_stage`)?
-fn proxy_differs(cx: &Ctx, d: DefId) -> bool {
+pub(super) fn proxy_differs(cx: &Ctx, d: DefId) -> bool {
     // The module from the unit's summary: a program asks this of each such body, and reading
     // their records would decode them all.
     let module = match cx.unit_sums.places.get(d.0 as usize) {
-        Some(&(super::kind::FN, m)) => Some(m as usize),
+        Some((super::kind::FN, m)) => Some(m as usize),
         _ => cx.try_fn(d).map(|f| f.module),
     };
     let path = module

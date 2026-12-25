@@ -366,7 +366,7 @@ impl FnLower<'_, '_> {
         }
         let ret = self.cx.async_result(f);
         let ret = self.cx.subst(ret, &targs);
-        let throws = self.cx.fn_throws(f, &targs);
+        let throws = self.cx.fn_throws(def, &targs);
         let at = self.asyncx.as_ref().and_then(|a| a.swaps);
         let Some(at) = at.filter(|_| anew) else {
             let sp = self.poll_child(def, targs, &info, vals, ret, throws);

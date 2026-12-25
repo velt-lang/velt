@@ -22,7 +22,8 @@ use velt_common::Span;
 use super::dispatch::{dispatched, Dispatch};
 use super::gives::{thrown, Sums};
 use super::links::{given, link_of, sources, Link, Links};
-use super::regions::{pat_locals, reach, Facts, TypeFacts};
+use super::of_unit::Holding;
+use super::regions::{pat_locals, reach, Facts, Remembered, TypeFacts};
 use crate::body::places::{is_place, place_root};
 use crate::ctx::Ctx;
 use crate::defs::{BodyState, FnKind};
@@ -34,7 +35,7 @@ use crate::visit_ref::{self as visit, Visit};
 
 /// What a call of a function may do with its arguments (indices of `FnDef::params`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(super) struct Summary {
+pub(crate) struct Summary {
     /// `(i, j)`: a part of argument `i` may be stored into argument `j`.
     pub(super) flows: BTreeSet<(usize, usize)>,
     /// Arguments a promise the call makes (and may leave running) may use.
@@ -80,13 +81,30 @@ impl Summaries {
     /// (`Dispatch::reach`), directly or not, are summarized: a
     /// summary depends only on its callees' (`Walk::callees`), and the passes visit them in the
     /// same order as among all functions, so each comes out as it would among all of them.
+    ///
+    /// Of a finished unit's functions, those whose summary no program changes come with the unit
+    /// (`super::of_unit`).
     pub(super) fn compute(cx: &mut Ctx, asked: Option<FxHashSet<DefId>>) -> Self {
-        let (wanted, dispatch) = Dispatch::reach(cx, asked);
+        let kept = asked.as_ref().map(|_| Holding::find(cx));
+        let check = (asked.clone()).filter(|_| crate::body::lazy_std::kept_check());
+        let s = Self::compute_with(cx, asked, &kept.unwrap_or_default());
+        if let Some(asked) = check {
+            let whole = Self::compute_with(cx, Some(asked), &Holding::default());
+            super::of_unit::check(cx, &s, &whole);
+        }
+        s
+    }
+
+    fn compute_with(cx: &mut Ctx, asked: Option<FxHashSet<DefId>>, kept: &Holding) -> Self {
+        let (wanted, dispatch) = Dispatch::reach(cx, asked, kept);
+        let sums: Sums = (wanted.iter().flatten())
+            .filter_map(|&d| Some((d, kept.get(cx, d)?.clone())))
+            .collect();
         let fns: Vec<DefId> = cx
             .fn_defs
             .iter()
             .copied()
-            .filter(|d| wanted.as_ref().is_none_or(|w| w.contains(d)))
+            .filter(|d| wanted.as_ref().is_none_or(|w| w.contains(d)) && !sums.contains_key(d))
             .filter(|d| {
                 let info = cx.fn_info(*d);
                 info.state == BodyState::Done
@@ -104,7 +122,7 @@ impl Summaries {
             })
             .collect();
         let mut s = Summaries {
-            sums: Rc::default(),
+            sums: Rc::new(sums),
             captures,
             assigned: crate::assigned_fields::assigned_objects(cx),
             dispatch,
@@ -160,7 +178,8 @@ impl Summaries {
                         continue;
                     };
                     run += 1;
-                    let r = summarize(cx, &s, &f);
+                    let facts = &mut learned;
+                    let r = summarize(&mut Remembered { cx, facts }, &s, &f);
                     cx.defs[i] = Some(Def::Fn(f));
                     r
                 };
@@ -413,6 +432,10 @@ impl<F: Facts + ?Sized> Walk<'_, '_, F> {
         for &l in into {
             for &h in held {
                 self.changed |= self.links.add(l, Link::Holds, h);
+            }
+            // What reaches no parameter adds nothing to them.
+            if b == 0 {
+                continue;
             }
             for t in self.links.stored(l, part) {
                 // What a parameter gets is told by the flows.
@@ -764,29 +787,6 @@ impl<F: Facts + ?Sized> Visit for Walk<'_, '_, F> {
     }
 }
 
-/// The functions whose summaries the checks of `found`'s callbacks may read: those called by
-/// name in the bodies `take_bodies` gathers (the callback and closures, which a function value
-/// may resolve to wherever they are made) and the named functions those values resolve to
-/// (each named somewhere as a value, `ExprKind::FnRef`). Not the candidates of an opaque callback
-/// (`candidates.rs`): every named function with the callback's parameter types, even one only
-/// ever called directly, so a program with one summarizes every function (`check_locked`).
-pub(super) fn asked(cx: &Ctx, found: &super::callbacks::Found) -> FxHashSet<DefId> {
-    // Each callback is also a closure or a function named as a value, found below; these two
-    // only keep the set right should that stop holding.
-    let mut out: FxHashSet<DefId> = found.callbacks.iter().map(|c| c.0).collect();
-    out.extend(found.named.iter().map(|n| n.0));
-    for d in super::dispatch::program_fns(cx) {
-        let Some(Some(Def::Fn(f))) = cx.defs.get(d.0 as usize) else {
-            continue;
-        };
-        if cx.fn_info(d).kind == crate::defs::FnKind::Closure {
-            out.insert(d);
-        }
-        crate::visit_ref::exprs(&f.body.block, &mut |e| {
-            if let E::FnRef(g, _) = &e.kind {
-                out.insert(*g);
-            }
-        });
-    }
-    out
+crate::units::codec::structs! {
+    Summary { flows, promises, returns }
 }

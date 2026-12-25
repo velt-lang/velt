@@ -3,7 +3,7 @@
 
 use velt_common::std_hooks::Construct;
 
-use super::{add_walk, constructs, evaluate, kind_bit, sets, Walk};
+use super::{add_walk, constructs, evaluate, kept, kind_bit, sets, Walk};
 use crate::ctx::Ctx;
 use crate::defs::{DefInfo, FnKind};
 use crate::hir::{self, Callee, DefId, ExprKind as E, Intrinsic as I, TyId, TyKind};
@@ -14,6 +14,34 @@ pub(super) fn walk_def(cx: &mut Ctx, d: DefId, w: &mut Walk) -> bool {
     if cx.lazy.stubs.any() && !rebind_stubs(cx, d, w) {
         return false;
     }
+    let cx = &*cx;
+    let leaves = Leaves {
+        sets: super::sets::left_out(cx).then_some(cx),
+        noted: &cx.lazy.live.std_noted,
+        every: cx.lazy.jit,
+    };
+    // A check that made stubs has none of std's unit.
+    if let Some(one) = kept::kept(cx, d).filter(|_| !cx.lazy.stubs.any()) {
+        w.add(one);
+        kept::compare(cx, d, leaves, one);
+        return true;
+    }
+    walk_code(cx, d, leaves, w)
+}
+
+/// What a walk leaves out of the code it walks ([`Guarded`]).
+#[derive(Clone, Copy)]
+pub(super) struct Leaves<'a> {
+    /// The function an overload set's literal keeps is left out ([`super::sets`]).
+    pub(super) sets: Option<&'a Ctx<'a>>,
+    /// The names live code noted: the `stdUsed(name)` blocks of the others are left out.
+    pub(super) noted: &'a rustc_hash::FxHashSet<String>,
+    /// No block is.
+    pub(super) every: bool,
+}
+
+/// [`walk_def`] of the code as it is.
+pub(super) fn walk_code(cx: &Ctx, d: DefId, leaves: Leaves, w: &mut Walk) -> bool {
     let i = d.0 as usize;
     let ty = &cx.ty;
     w.program = super::program_code(cx, d);
@@ -30,8 +58,7 @@ pub(super) fn walk_def(cx: &mut Ctx, d: DefId, w: &mut Walk) -> bool {
             && velt_common::std_hooks::SCHED_EXTERNS.contains(&f.name.as_str());
     }
     let visit = |e: &hir::Expr, w: &mut Walk| walk_expr(ty, e, w);
-    let noted = &cx.lazy.live.std_noted;
-    let sets = super::sets::left_out(cx).then_some(cx as &Ctx);
+    let Leaves { sets, noted, every } = leaves;
     match (&cx.defs[i], &cx.info[i]) {
         (Some(hir::Def::Fn(f)), info) => {
             if let DefInfo::Fn(fi) = info {
@@ -69,7 +96,7 @@ pub(super) fn walk_def(cx: &mut Ctx, d: DefId, w: &mut Walk) -> bool {
                 w,
                 d,
                 noted,
-                every: cx.lazy.jit,
+                every,
                 skip: Default::default(),
             };
             crate::visit_ref::block(&f.body.block, &mut v);

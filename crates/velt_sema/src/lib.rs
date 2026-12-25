@@ -115,6 +115,7 @@ mod key_order_writes;
 mod lock_copies;
 mod module_names;
 mod never_made;
+mod shared_shapes;
 mod shown_accessors;
 pub mod transfer_starts;
 mod unshared_locks;
@@ -258,6 +259,7 @@ pub fn node_global_names() -> impl Iterator<Item = &'static str> {
 pub use check_work::{check_work, CheckWork};
 pub use def_digest::{sets_of_defs, Digest, Digests, Files, Own};
 pub use dispatch::{instantiation_work, InstantiationWork};
+pub use error_message::may_have_getters as may_have_error_message_getters;
 pub use generating::{check_generating, check_generating_kept, Checked};
 pub use kept::{KeptCheck, PendingKept, Refused};
 pub use kept_reload::{body_name, member_name};

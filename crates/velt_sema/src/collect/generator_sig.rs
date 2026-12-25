@@ -43,15 +43,24 @@ pub(super) fn generator_sig(
     };
     let written = (written_error(sig) || args[1] != cx.ty.never).then_some(args[1]);
     let throws = match (throws, written) {
-        (Some(DeclaredThrows { ty, span, .. }), w) => Some(DeclaredThrows {
-            ty: cx.join_errors(ty, w),
+        (
+            Some(DeclaredThrows {
+                ty, span, written, ..
+            }),
+            w,
+        ) => Some(DeclaredThrows {
+            ty: open(cx, ty, w),
             span,
             from_body: false,
+            written,
+            by_c: false,
         }),
         (None, Some(e)) => Some(DeclaredThrows {
-            ty: cx.canon_error(Some(e)),
+            ty: open(cx, None, Some(e)),
             span: sig.ret.as_ref().map_or(sig.name.span, |t| t.span),
             from_body: false,
+            written: None,
+            by_c: false,
         }),
         (None, None) => None,
     };
@@ -76,6 +85,12 @@ pub(crate) fn expr_result_args(
 
 /// `[T, E]` of a generator result type (`Generator`, `Iterator` or `Iterable`; for an async
 /// generator `AsyncGenerator`, `AsyncIterator` or `AsyncIterable`).
+/// The errors `a` and `b`, as a written clause has them.
+fn open(cx: &mut Ctx, a: Option<TyId>, b: Option<TyId>) -> Option<TyId> {
+    let t = cx.join_errors(a, b);
+    cx.open_clause(t)
+}
+
 fn generator_args(cx: &Ctx, ret: TyId, is_async: bool) -> Option<Vec<TyId>> {
     let (_, args, async_) = cx.generator_result_kind(ret)?;
     (args.len() >= 2 && async_ == is_async).then_some(args)

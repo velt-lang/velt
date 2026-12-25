@@ -234,7 +234,7 @@ impl Effects {
             self.methods.push(None);
             return;
         };
-        for imp in cx.impls.iter().filter(|i| i.iface == iface) {
+        for imp in (cx.impls.iter()).filter(|i| i.iface == iface && cx.has_impl(i)) {
             if let Some(&m) = imp.methods.get(slot as usize) {
                 self.calls.push((m, Frame::Unknown));
             }

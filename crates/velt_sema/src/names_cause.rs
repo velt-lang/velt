@@ -2,6 +2,7 @@
 //! std does for one it leaves out of a program that names none: there no code reads an error's
 //! cause unless through an `any`.
 
+use crate::units::asked::Question;
 use velt_syntax::ast::{self, Expr, ExprKind as E, ItemKind as I, Lit, ObjectProp as P};
 use velt_syntax::ast::{Pattern, PatternKind, StmtKind as S, TypeExpr, TypeExprKind as T};
 use velt_syntax::visit::{walk_module, Visit};
@@ -95,14 +96,15 @@ pub(crate) fn field_types(cx: &Ctx, d: DefId) -> Vec<TyId> {
     fields.iter().filter(held).map(|f| f.ty).collect()
 }
 
-/// Does code or a type of the program name a `cause`: a property or a member, or the text?
-pub(crate) fn names_cause(cx: &Ctx) -> bool {
-    named(cx, true)
+/// Does code or a type of the program name a `cause`, in its modules from `from` on: a property or
+/// a member, or the text?
+pub(crate) fn names_cause(cx: &Ctx, from: usize) -> bool {
+    named(cx, from, true)
 }
 
 /// [`names_cause`], `reads`: also where it is only read.
-fn named(cx: &Ctx, reads: bool) -> bool {
-    let mut own = cx.modules.iter().filter(|m| !m.is_std);
+fn named(cx: &Ctx, from: usize, reads: bool) -> bool {
+    let mut own = cx.modules.iter().skip(from).filter(|m| !m.is_std);
     own.any(|m| {
         let mut v = Named {
             found: false,
@@ -119,7 +121,7 @@ fn named(cx: &Ctx, reads: bool) -> bool {
 /// writing its name so (`JSON.parse(text) as ErrorOptions`, `[e.cause] = list`), so it is for a
 /// question where `false` costs no more than memory.
 fn writes_cause(cx: &Ctx) -> bool {
-    *cx.cause_written.get_or_init(|| named(cx, false))
+    *cx.cause_written.get_or_init(|| named(cx, 0, false))
 }
 
 /// May the program give an error a `cause`? Reading one (`e.cause`, `const { cause } = e`) gives
@@ -180,7 +182,9 @@ fn find_given(cx: &Ctx) -> bool {
         Stage::App => cx.unit_sums.gives_options.clone(),
         _ => vec![],
     };
-    let defs = of_unit.into_iter().chain(cx.defs_past_std_unit());
+    let defs = of_unit
+        .into_iter()
+        .chain(cx.defs_past_std_unit(Question::Pass));
     each_expr(cx, defs, &mut look);
     found
 }

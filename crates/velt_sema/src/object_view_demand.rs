@@ -8,8 +8,9 @@
 //! checked differently (a value that may be a view takes the typed proxy paths,
 //! `FnCx::program_makes_proxies`: `Object.keys`, `for...in` and `in` of a view ask the object it
 //! views), with `Proxy` loaded, so it is checked again then (`Ctx::views_changed`,
-//! `crate::rounds`). A program none is accepted in is never checked so: it stays the program it
-//! is without views, down to the std modules it loads.
+//! `crate::rounds`), but for one that constructs a `Proxy` itself (`view_refusal/early.rs`). A
+//! program none is accepted in is never checked so: it stays the program it is without views, down
+//! to the std modules it loads.
 
 use rustc_hash::{FxHashMap, FxHashSet};
 

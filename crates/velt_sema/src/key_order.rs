@@ -178,9 +178,12 @@ pub(crate) fn find_ordered_classes(cx: &crate::ctx::Ctx) -> FxHashSet<DefId> {
         let declared = a.fields.iter().filter(|f| f.declared_only).count();
         Some((base, a.fields.len(), declared, cx.scopes[a.module].is_std))
     };
-    classes_of_ordered_roots(&cx.adt_defs(), class)
-        .into_keys()
-        .collect()
+    classes_of_ordered_roots(
+        &cx.classes_asked(crate::units::asked::Question::Pass),
+        class,
+    )
+    .into_keys()
+    .collect()
 }
 
 /// What [`classes_of_ordered_roots`] reads of a class: its base class, its number of fields and

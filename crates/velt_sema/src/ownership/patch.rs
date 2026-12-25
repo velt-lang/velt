@@ -85,7 +85,7 @@ pub(super) fn patch_calls(
                 if let (true, Callee::ParamMethod { iface, slot, .. }) = (frozen, &*callee) {
                     let (iface, slot) = (*iface, *slot as usize);
                     modified = (cx.impls.iter())
-                        .filter(|m| m.iface == iface)
+                        .filter(|m| m.iface == iface && cx.has_impl(m))
                         .filter_map(|m| m.methods.get(slot))
                         .fold(0, |bits, &g| bits | cx.fn_info(g).modified_params);
                 }
@@ -309,11 +309,7 @@ fn call_modes(cx: &mut Ctx, callee: &Callee, args: &[Expr]) -> Option<Vec<PassMo
 pub(super) fn call_reads(cx: &Ctx, e: &Expr, out: &mut Vec<DefId>) {
     match &e.kind {
         E::Call { callee, args } => match call_target(cx, callee, args) {
-            Some(Target::Iface(d, slot))
-                if cx
-                    .iface(d)
-                    .is_some_and(|i| slot as usize >= i.methods.len()) =>
-            {
+            Some(Target::Iface(d, slot)) if is_getter(cx, d, slot) => {
                 // A getter slot reads its implementations' modes (`iface_modes`).
                 out.push(d);
                 out.extend(
@@ -328,6 +324,23 @@ pub(super) fn call_reads(cx: &Ctx, e: &Expr, out: &mut Vec<DefId>) {
         },
         E::New { def, .. } => out.extend(cx.adt(*def).and_then(|a| a.ctor)),
         _ => {}
+    }
+}
+
+/// Is slot `slot` of interface `d` one that reads a field?
+fn is_getter(cx: &Ctx, d: DefId, slot: u32) -> bool {
+    (cx.iface(d)).is_some_and(|i| slot as usize >= i.methods.len())
+}
+
+/// The interface and slot of the field call `e` reads through one: [`call_reads`] gives the
+/// implementations there are with it, to which a program may add.
+pub(super) fn getter_read(cx: &Ctx, e: &Expr) -> Option<(DefId, u32)> {
+    let E::Call { callee, args } = &e.kind else {
+        return None;
+    };
+    match call_target(cx, callee, args) {
+        Some(Target::Iface(d, slot)) if is_getter(cx, d, slot) => Some((d, slot)),
+        _ => None,
     }
 }
 
@@ -396,7 +409,7 @@ fn iface_modes(cx: &mut Ctx, iface: DefId, slot: u32) -> Option<Vec<PassMode>> {
         let getters: Vec<DefId> = cx
             .impls
             .iter()
-            .filter(|m| m.iface == iface)
+            .filter(|m| m.iface == iface && cx.has_impl(m))
             .filter_map(|m| m.methods.get(slot as usize).copied())
             .collect();
         let mutates = getters

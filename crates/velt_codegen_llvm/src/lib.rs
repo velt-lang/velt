@@ -113,6 +113,17 @@ pub fn emit_served_object(
     emit_object_cached(program, opts, &mut vec![], None, true).map(|(obj, _)| obj)
 }
 
+/// `program` as an object of which a debug link takes what the program calls: the prebuilt object
+/// of std's executor and plain functions (velt_common `std_hooks/prebuilt.rs`), 500 KB of which a
+/// small program needs a tenth. A linker drops code by the section, so each function and each
+/// constant has one of its own, on Windows too, where other objects have none for the sake of the
+/// release link (`Target::function_sections`), which never takes this one.
+pub fn emit_parts_object(program: &vir::Program, opts: &CodegenOptions) -> Result<Vec<u8>, String> {
+    let mut target = target::normalize(&opts.target)?.with_cpu(opts.cpu.as_deref())?;
+    target.parts = true;
+    emit_object_for(program, &target, true, &mut vec![], None, false).map(|(obj, _)| obj)
+}
+
 /// An object that defines the exceptions' personality alone, for a release build whose own code
 /// has no pads but whose link takes std cache objects that name it ([`emit_served_object`]'s,
 /// which declare it; veltc `std_cache::personality`). `Ok(None)` on targets without it (Windows
@@ -135,23 +146,32 @@ fn emit_object_cached(
     served: bool,
 ) -> Result<(Vec<u8>, bool), String> {
     let triple = target::normalize(&opts.target)?.with_cpu(opts.cpu.as_deref())?;
+    emit_object_for(program, &triple, opts.optimize, timings, cache, served)
+}
+
+/// [`emit_object_cached`], for `triple`.
+fn emit_object_for(
+    program: &vir::Program,
+    triple: &target::Target,
+    optimize: bool,
+    timings: &mut Vec<(&'static str, Duration)>,
+    cache: Option<&dyn CodeCache>,
+    served: bool,
+) -> Result<(Vec<u8>, bool), String> {
     let start = Instant::now();
     if let Err(errs) = velt_vir::verify(program) {
         return Err(format!("invalid VIR:\n  {}", errs.join("\n  ")));
     }
-    let ir = module::emit_module_as(program, &triple, opts.optimize, served)?;
+    let ir = module::emit_module_as(program, triple, optimize, served)?;
     timings.push(("ir", start.elapsed()));
     let start = Instant::now();
     let (step, obj) = if triple.is_wasm() {
         (
             "llc",
-            llc::compile(&ir, &triple, opts.optimize).map(|obj| (obj, false)),
+            llc::compile(&ir, triple, optimize).map(|obj| (obj, false)),
         )
     } else {
-        (
-            "clang",
-            clang::compile_cached(ir, &triple, opts.optimize, cache),
-        )
+        ("clang", clang::compile_cached(ir, triple, optimize, cache))
     };
     timings.push((step, start.elapsed()));
     obj

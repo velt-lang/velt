@@ -66,7 +66,8 @@
 //! `std_cache/prebuilt_entries.rs`): a word that holds a reference, a function told by its address
 //! (`fnAddress`) that is no entry itself, a module constant's symbol, `async` code, and the catch of
 //! a panic, by which lowering knows that the program's frames unwind. The object is compiled for
-//! the general program: with panics that may unwind and every fact its code reads on. The facts
+//! the general program: with every fact its code reads on, and in two versions, one for a program
+//! that catches panics and one without cleanup pads (veltc `std_cache/prebuilt_pair.rs`). The facts
 //! its code notes hold for the program.
 //!
 //! Std's process statics (a `process_static` entry, #2779) are the exception to the first rule:
