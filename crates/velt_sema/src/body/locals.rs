@@ -419,7 +419,7 @@ impl FnCx<'_, '_> {
 
     /// The frame declaring the visible local `name`, and the local's id there (no capture is
     /// made).
-    pub(super) fn peek_local(&self, name: &str) -> Option<(&Frame, LocalId)> {
+    pub(crate) fn peek_local(&self, name: &str) -> Option<(&Frame, LocalId)> {
         if let Some(l) = frame_lookup(&self.f, name) {
             return Some((&self.f, l));
         }

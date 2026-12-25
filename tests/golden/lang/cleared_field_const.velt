@@ -61,6 +61,24 @@ class Session {
     );
   }
 
+  // `typeof u` in a type is what the test left, as in TypeScript.
+  typed(): void {
+    this.user = "lea";
+    this.box = { v: 6 };
+    this.touch();
+    const u = this.user;
+    const b = this.box;
+    const w: typeof u = "bobby";
+    const list: typeof u[] = [u, w];
+    const len = (x: typeof u): number => x.length;
+    const key: keyof typeof b = "v";
+    const inner = (): number => {
+      const z: typeof b = { v: 1 };
+      return z.v + b[key];
+    };
+    console.log("typed", w.length, list[0].length, len(u), inner());
+  }
+
   otherName(): void {
     const me = this;
     this.user = "eve";
@@ -125,6 +143,7 @@ const s = new Session();
 s.assigned();
 s.tested();
 s.kept();
+s.typed();
 s.otherName();
 s.counted();
 await s.waited();
