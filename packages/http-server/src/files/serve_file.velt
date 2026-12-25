@@ -155,8 +155,8 @@ async function* chunks(
 }
 
 /// The answer to a failed file operation: 404 for a missing file, 500 otherwise.
-function failure(e: IoError): Response {
-  const code = e.code;
+function failure(e: Error): Response {
+  const code = e instanceof IoError ? e.code : "";
   if (code == "ENOENT" || code == "ENOTDIR" || code == "EISDIR" || code == "ENAMETOOLONG") {
     return status(404);
   }
