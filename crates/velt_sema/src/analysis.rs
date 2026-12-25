@@ -279,6 +279,9 @@ fn ownership_passes(cx: &mut ctx::Ctx) -> Option<(Vec<(hir::DefId, inst_sites::U
     timings::pass("ownership::check_boundaries", || {
         ownership::check_boundaries(cx)
     });
+    timings::pass("ownership::check_spawned_changes", || {
+        ownership::check_spawned_changes(cx)
+    });
     let weak = timings::pass("ownership::check_locked", || ownership::check_locked(cx));
     timings::pass("ownership::record_changed_captures", || {
         ownership::record_changed_captures(cx)
