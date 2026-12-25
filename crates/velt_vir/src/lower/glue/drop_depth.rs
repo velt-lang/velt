@@ -303,6 +303,9 @@ impl FnLower<'_, '_> {
             lw.bracket(
                 |lw| lw.queue_drop(boxed, glue),
                 |lw| {
+                    if lw.cx.tracked_class(ty) {
+                        return lw.drop_box_apart(q, ty);
+                    }
                     lw.drop_inline(&value, ty);
                     lw.box_free(q, payload, ty);
                 },

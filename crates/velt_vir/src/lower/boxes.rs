@@ -7,6 +7,7 @@
 use velt_sema::hir::TyId;
 
 use super::array_view::ViewSync;
+use super::glue::Glue;
 use super::operand::proj;
 use super::FnLower;
 use crate::vir::{Operand, Place, Proj, Rvalue, Ty};
@@ -71,6 +72,29 @@ impl FnLower<'_, '_> {
         });
         self.goto(done);
         self.switch_to(done);
+    }
+
+    /// [`Self::drop_boxed`] of a type the cycle collector tracks: its last release is a call, so that the
+    /// others, a count and two tests, are inlined where a value is released (bench: a loop that reads
+    /// arrays of a shared object).
+    pub(super) fn drop_tracked_box(&mut self, place: &Place, t: TyId) {
+        let p = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(place.clone())));
+        let done = self.new_block();
+        let nn = self.non_null(p.clone());
+        self.when(nn, done);
+        let (q, weak) = (p.clone(), self.cx.weak_capable(t));
+        self.release_of(p, t, weak, |lw| lw.drop_box_apart(q, t));
+        self.goto(done);
+        self.switch_to(done);
+    }
+
+    /// The value of the box `p` of the tracked type `t` dropped and the box freed, by the glue a
+    /// collection does the same with.
+    pub(super) fn drop_box_apart(&mut self, p: Operand, t: TyId) {
+        for g in [Glue::CycleFields, Glue::CycleFree] {
+            let w = self.cast_to(p.clone(), Ty::Ptr, Ty::U64);
+            self.call_glue(g, t, vec![w]);
+        }
     }
 
     /// Frees the box `p` of type `t`, its value dropped: out of its owner's tracked set first, when it

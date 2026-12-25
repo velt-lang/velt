@@ -623,7 +623,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let out_of_line = matches!(g, Glue::AnyArrayLoop)
             || (matches!(g, Glue::ObjDrop | Glue::ObjDropDisposed)
                 && lw.cx.tracked_class(ty)
-                && lw.cx.reaches_itself_typed(ty));
+                && lw.cx.reaches_itself_typed(ty))
+            || (matches!(g, Glue::CycleFields | Glue::CycleFree) && !lw.cx.is_class(ty));
         let mut f = lw.finish(sym, params, ret);
         // Out of line, so the drop glue that calls it inlines as it did without it.
         if out_of_line {
