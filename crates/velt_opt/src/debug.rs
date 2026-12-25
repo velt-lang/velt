@@ -11,7 +11,9 @@ use rustc_hash::FxHashMap;
 use velt_vir::vir;
 
 use crate::numrep::params::ParamFacts;
-use crate::{inline, numrep, numrep_cleanup, parallel, simplify_cfg, PassTimings, Passed};
+use crate::{
+    heap_calls, inline, numrep, numrep_cleanup, parallel, simplify_cfg, PassTimings, Passed,
+};
 
 /// Per function of `funcs`: is it one a debug build inlines into its callers ([`crate::OptLevel::None`]):
 /// the compiler's small helpers and std's trivial functions, whose calls never reach the backend.
@@ -114,14 +116,18 @@ pub fn optimize_debug_noting(
 ) -> Vec<(String, Vec<String>)> {
     let mut inlined = optimize_debug(program, kept, passed, t);
     let mut names = inlined.named(&program.funcs);
-    inlined = crate::finish(program, false, kept, t);
+    inlined = inline::Inlined::default();
+    t.time("heap_calls", || {
+        heap_calls::run_noting(program, false, kept, &mut inlined)
+    });
+    t.time("inline_hints", || inline::hints::check(program, false));
     names.extend(inlined.named(&program.funcs));
     // The functions are renumbered here.
     crate::remove_unused(program, kept, t);
     names
 }
 
-/// The debug pipeline up to the steps every pipeline ends with ([`finish`]).
+/// The debug pipeline up to the allocator's hooks and the steps every pipeline ends with.
 pub(crate) fn optimize_debug(
     program: &mut vir::Program,
     kept: &KeptCalls,

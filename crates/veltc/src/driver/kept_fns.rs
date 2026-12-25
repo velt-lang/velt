@@ -228,6 +228,11 @@ fn wanted() -> bool {
     wanted && velt_vir::RECORDS_ASKED
 }
 
+/// Whether the program just lowered takes or leaves functions.
+pub(super) fn keeps(sess: &Session) -> bool {
+    (sess.kept_fns.as_ref()).is_some_and(|b| b.lowered.is_some())
+}
+
 /// Note what the build's scope is of, where it may take and leave functions.
 pub(super) fn begin(sess: &mut Session, loaded: &velt_loader::Loaded) {
     sess.kept_fns = None;
@@ -260,10 +265,9 @@ pub(super) fn open(
             t.elapsed()
         );
     }
-    // The first build of a program pays nothing: the next one, which starts from the counted types
-    // it leaves (`last_counted`) and lowers the program once, records what functions ask.
-    let first = kept.is_empty() && lower.counted_seed.is_none();
-    if first && std::env::var_os("VELT_KEPT_FROM_FIRST").is_none() {
+    // The first build of a program pays nothing: the next one records what functions ask.
+    let from_first = std::env::var_os("VELT_KEPT_FROM_FIRST").is_some();
+    if kept.is_empty() && !from_first && cache.count_build(&scope) == 0 {
         return None;
     }
     let answers = Mutex::new(Answers::new(&kept));

@@ -116,9 +116,7 @@ pub use boxing::CountedSeed;
 pub use keep::{Found, KeptAndMade, KeptFunctions, KeptVersion, MadeFunction, NeverKept, PassEnd};
 pub use kept::{other_types, Delta, KeptLowering, Refused};
 use passes::lower_program_kept;
-pub(crate) use passes::{
-    lower_program, lower_program_cycle_sites, lower_program_seeded, lower_program_started,
-};
+pub(crate) use passes::{lower_program, lower_program_cycle_sites, lower_program_seeded};
 pub use record::RECORDS as RECORDS_ASKED;
 pub use record_text::{AskedProgram, FnAsked};
 mod c_call;
@@ -141,6 +139,7 @@ mod callee_stores;
 mod caller_aliases;
 mod caller_stores;
 mod callers_own;
+mod can_throw;
 mod cell_fields;
 mod cells;
 mod cfg;
@@ -160,6 +159,7 @@ mod ctor_init;
 mod ctor_writes;
 mod cursor_locals;
 mod cx;
+mod cyclic;
 mod debug_vars;
 mod decorators;
 mod deferred_versions;
@@ -446,6 +446,9 @@ struct FnLower<'c, 'h> {
     /// Concrete return type and thrown type of the function being lowered.
     ret_ty: Option<TyId>,
     throws: Option<TyId>,
+    /// What the function's type says it throws where it doesn't (can_throw/): thrown after all, it
+    /// would be lost.
+    never_throws: Option<TyId>,
     /// Shared `panic("division by zero")` blocks per panic location, built in `finish` if
     /// anything jumps to them.
     div_zero_bbs: Vec<(Option<SrcLoc>, BlockId)>,
@@ -480,6 +483,8 @@ struct FnLower<'c, 'h> {
     known_fns: FxHashMap<LocalId, frozen::KnownFn>,
     /// While binding a pattern into a frozen value: bindings take no shares (frozen.rs).
     frozen_binds: bool,
+    /// The value just read is a variable's own, which lends it (checked_place.rs).
+    checked_lent: bool,
     /// While evaluating a place only to read it (`FieldPresent`): no write barrier.
     read_target: bool,
     /// The field read lowered next is about to be changed in place, reached by running code
@@ -653,6 +658,9 @@ struct FnLower<'c, 'h> {
     init_locals: Option<u32>,
     /// By local, those of that expression that need a drop flag (`FlagScan::flagged_in`).
     init_flagged: Vec<bool>,
+    /// Those of that expression a pattern binds without owning them (matching.rs
+    /// `borrow_bindings`), from the `match` until they are declared.
+    init_lent: FxHashSet<LocalId>,
     /// While lowering a class's constructor: the (concrete) class type, whose field
     /// initializers the constructor runs (ctor_init.rs).
     ctor_self: Option<TyId>,
@@ -738,6 +746,8 @@ struct FnLower<'c, 'h> {
     finally_left: Vec<(usize, usize)>,
     /// How many exits that carry a value or an error were emitted (drops.rs `emit_exit`).
     carrying_exits: u32,
+    /// The `finally` block being lowered runs on the way of an error (drops.rs `run_finally`).
+    leaving_by_error: bool,
     /// The held bases of the assignment target being formed, by the address of their HIR
     /// expression (index_order.rs `target_base`).
     held_targets: Vec<(usize, Operand)>,

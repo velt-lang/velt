@@ -22,6 +22,10 @@ pub(super) struct Cx<'h> {
     pub(super) built_last: FxHashMap<FuncId, bool>,
     /// The functions that an earlier build found can't be kept: what they ask is not recorded.
     pub(super) unnoted: FxHashSet<FuncId>,
+    /// Which functions and function types throw (can_throw/), once asked, and the instances asked.
+    pub(super) can_throw: Option<std::rc::Rc<super::can_throw::CanThrow>>,
+    pub(super) answered_shapes: super::can_throw::AnsweredShapes,
+    pub(super) instances_throw: FxHashMap<(DefId, Vec<TyId>), bool>,
     /// The prelude's `Proxy` class type, once looked up (proxy_throws.rs).
     pub(super) prelude_proxy: Option<Option<TyId>>,
     /// The prelude's `Proxy.__view` (any_view.rs), once looked up.
@@ -230,14 +234,14 @@ pub(super) struct Cx<'h> {
     pub(super) debug: Option<debug_vars::DebugTypes>,
     /// `LowerOptions::debug_std`.
     pub(super) debug_std: bool,
-    /// Memoized `tracks_caller` answers.
-    pub(super) tracked: FxHashMap<DefId, bool>,
+    /// The functions whose calls don't report their call site (`tracks_caller`).
+    pub(super) untracked: cyclic::Cyclic<DefId>,
     /// HIR nodes of the standard-library functions `tracks_caller` scanned (track_caller.rs).
     pub(super) tracked_size: FxHashMap<DefId, usize>,
     /// Memoized `quiet` answers, per level (quiet.rs).
-    pub(super) quiet: FxHashMap<(DefId, quiet::Quiet), bool>,
-    /// Memoized `returns_lazy` answers (async_fn/lazy_return.rs).
-    pub(super) lazy_returns: FxHashMap<DefId, bool>,
+    pub(super) quiet: cyclic::Cyclic<(DefId, quiet::Quiet)>,
+    /// The functions that return no promise unstarted (`returns_lazy`, async_fn/lazy_return.rs).
+    pub(super) started_returns: cyclic::Cyclic<DefId>,
     /// The fields written after their object was made, once asked (replaceable.rs).
     pub(super) field_writes: Option<std::rc::Rc<replaceable::FieldWrites>>,
     /// The params that may reach a function value, once asked: the HIR doesn't change between
@@ -250,7 +254,7 @@ pub(super) struct Cx<'h> {
     /// What direct callees write, once asked (callee_stores.rs).
     pub(super) callee_stores: FxHashMap<u32, Option<std::rc::Rc<super::callee_stores::Stores>>>,
     /// Whether each tuple a function returns is one it just made, once asked (plain_tuples.rs).
-    pub(super) plain_returns: FxHashMap<DefId, bool>,
+    pub(super) plain_returns: cyclic::Cyclic<DefId>,
     /// Whether a function returns nothing but tuple literals, once asked (apart_returns.rs).
     pub(super) literal_returns: FxHashMap<DefId, bool>,
     /// Direct callees asked about, by `replaceable::CalleeId`.
@@ -267,8 +271,6 @@ pub(super) struct Cx<'h> {
     pub(super) symbol_records: symbols::SymbolRecords,
     /// Types whose values carry a reference count in this pass (boxing/).
     pub(super) boxing: boxing::Boxing,
-    /// The types this pass doesn't take for unique only because they are in `Boxing::interior`.
-    pub(super) interior_told: std::cell::RefCell<rustc_hash::FxHashSet<TyId>>,
     /// What [`Cx::number_of`] numbered so far.
     pub(super) numbered: rustc_hash::FxHashMap<(program::Numbered, u32), u32>,
     /// Sharing facts observed in this pass (boxing/).

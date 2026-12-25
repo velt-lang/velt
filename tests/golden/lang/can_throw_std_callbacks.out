@@ -1,0 +1,42 @@
+forEach true bad 2
+forEach done
+map true bad 2
+map done
+[ 4, 2, 3 ]
+map fine fine
+map fine done
+filter true bad 3
+filter done
+reduce true bad 3
+reduce done
+some true bad 3
+some done
+find true bad 3
+find done
+flatMap true bad 3
+flatMap done
+from true bad 3
+from done
+map each true bad a1
+map each done
+set each true bad s
+set each done
+replace true bad b
+replace done
+compose true bad 2
+compose done
+n2
+compose fine fine
+compose fine done
+box true bad 8
+box done
+tuv
+box fine fine
+box fine done
+nested true bad 1
+nested done
+1
+generator true bad gen
+generator done
+spread true bad gen
+spread done

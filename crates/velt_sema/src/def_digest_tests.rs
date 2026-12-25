@@ -161,13 +161,17 @@ function isFlat<U>(): boolean { const flat: any = undefined as Asked<U>; return 
 console.log(isFlat<number>());
 ";
     let of = |src: &str| {
-        let p = programs::ok_src(src);
-        on_sema_stack(|| digests(&p).of(named(&p)["isFlat"]).map(|o| o.digest))
+        let (p, mut digest) = (programs::ok_src(src), None);
+        on_sema_stack(|| digest = digests(&p).of(named(&p)["isFlat"]).map(|o| o.digest));
+        digest
     };
     let was = of(ASKED);
     assert!(was.is_some());
     let before = "type Aa<T> = T extends string ? number : T; const aa: Aa<string> = 1;";
-    assert_eq!(of(&ASKED.replace("type Asked", &format!("{before} type Asked"))), was);
+    assert_eq!(
+        of(&ASKED.replace("type Asked", &format!("{before} type Asked"))),
+        was
+    );
     let renamed = of(&ASKED.replace("Asked", "Other"));
     assert!(renamed.is_some() && renamed != was);
 }

@@ -79,8 +79,8 @@ fn each_stage_frees_its_input_when_done() {
     assert!(sess.memory.is_empty(), "read only for `--timings`");
 }
 
-/// The driver verifies the VIR after lowering and after optimizing, so the path it compiles
-/// through (which frees the code) must not verify it again.
+/// The driver verifies the VIR after lowering, and each function between its passes and Cranelift
+/// (`one_go`), so the path it compiles through (which frees the code) must not verify it again.
 #[test]
 fn codegen_does_not_verify_what_the_driver_verified() {
     let dir = tempfile::tempdir().unwrap();
@@ -104,7 +104,7 @@ fn codegen_does_not_verify_what_the_driver_verified() {
     let stages = sess.timings.iter().filter(|(n, _)| *n == "verify").count();
     assert_eq!(stages, 1, "{:?}", sess.timings);
     let steps: Vec<_> = sess.details.iter().filter(|d| d.1 == "verify").collect();
-    assert!(steps.iter().all(|d| d.0 == "optimize"), "{steps:?}");
+    assert!(matches!(steps[..], [("compile", ..)]), "{steps:?}");
     let codegen = sess.memory.iter().any(|(s, _)| *s == "codegen");
     assert!(codegen, "{:?}", sess.memory);
 }

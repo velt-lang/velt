@@ -68,13 +68,13 @@ pub(crate) struct Ctx<'m> {
     /// An analysis whose answer is the program's, not std's own, is running in a check of both
     /// units in one context: the live walk applies to it (`body::lazy_std::walk_base`).
     pub program_walk: bool,
-    /// This round's analysis of the bodies reached the object copies' check
-    /// (`analysis::analyze_after_phase`), so the program's writes are known: a round it left early
-    /// (its throws sets grew) decides nothing about views (`Ctx::views_changed`).
+    /// This round's analysis reached the object copies' check: a round it left early (its throws
+    /// sets grew) decides nothing about views (`Ctx::views_changed`).
     pub copies_checked: bool,
     /// Something other than a conversion that may stop gives this round's program the member slots
     /// (`AnyDefs::members`): code of its own, or the views it expects (`Ctx::fills_stopped`).
     pub members_asked: bool,
+    pub views_early: crate::view_refusal::early::Early,
     /// A function checked so far takes the arguments kept for its `never` parameters
     /// (`body/never_params.rs`): not whether that module of std is loaded, which it always is where
     /// all of std is.
@@ -422,8 +422,7 @@ pub(crate) struct Ctx<'m> {
     /// The closures calling a value held as `any` as a function type (`dynamic_as_fn`): what
     /// that call throws is theirs, never a dropped report (`throws::checks`).
     pub dynamic_fn_closures: FxHashSet<DefId>,
-    /// The first function (by span) whose `throws` can't take the `any` of a call through `any`,
-    /// and what it names (`throws::any_missed`).
+    /// The first function whose `throws` can't take the `any` of a call through `any`, and what.
     pub any_calls_off_at: Option<(Span, TyId)>,
     /// The `catch` clauses of the program's own code, in a check that follows the errors of calls
     /// through `any` (`throws::any_missed`).
@@ -479,8 +478,7 @@ pub(crate) struct Ctx<'m> {
     /// The error of the signature just compared (`collect::impls`), when only its result is
     /// wrong and may yet convert.
     pub unless_converts: Option<velt_common::Diagnostic>,
-    /// The entries whose result converts to their own as a call's does, once bodies are checked,
-    /// (`body::expr::converted_results`).
+    /// The entries whose result converts to their own as a call's does, once bodies are checked.
     pub converted_results: Vec<crate::body::expr::converted_results::ConvertedResult>,
     /// Entries that call a method taking wider parameters (`body::expr::converted_params`).
     pub converted_params: Vec<crate::body::expr::converted_params::WiderParams>,
@@ -678,6 +676,8 @@ pub(crate) struct Ctx<'m> {
     /// The functions that make a `Proxy` of a type parameter, and that parameter
     /// (`struct_tuples::check_proxy_targets`).
     pub param_proxy_targets: Vec<(DefId, TyId)>,
+    /// The spans of `hir::Program::throwing_ops`.
+    pub throwing_ops: rustc_hash::FxHashSet<velt_common::Span>,
     /// The spans of the `super.m(args)` calls (`hir::Program::super_calls`).
     pub super_calls: rustc_hash::FxHashSet<velt_common::Span>,
     /// Resolved type-parameter defaults (`crate::type_defaults`).

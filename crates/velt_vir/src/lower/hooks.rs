@@ -59,8 +59,7 @@ impl FnLower<'_, '_> {
     /// What hook method `m` throws, called on a `cls` value (only a `toJSON` throws).
     pub(super) fn hook_throws(&mut self, m: DefId, cls: TyId) -> Option<TyId> {
         let targs = self.hook_targs(m, cls);
-        let d = self.cx.fn_def(m);
-        self.cx.fn_throws(d, &targs)
+        self.cx.fn_throws(m, &targs)
     }
 
     /// Call hook method `m` on the class object `obj` (of type `cls`), passing the string at
@@ -96,10 +95,7 @@ impl FnLower<'_, '_> {
             };
             args.push(a);
         }
-        let throws = {
-            let d = self.cx.fn_def(m);
-            self.cx.fn_throws(d, &targs)
-        };
+        let throws = self.cx.fn_throws(m, &targs);
         let f = self.cx.func_for_direct(m, targs, self.mode);
         if let Some(e) = throws {
             // A `toJSON` that throws, called where its error is caught (any_reflect.rs).

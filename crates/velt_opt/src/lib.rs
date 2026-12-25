@@ -146,6 +146,7 @@ mod dead_fills;
 mod dead_funcs;
 mod debug;
 mod debug_kept;
+mod debug_plan;
 mod decided_tests;
 mod divisions;
 mod dropped_zeros;
@@ -191,6 +192,7 @@ pub use debug::{debug_inlined, optimize_debug_noting, KeptCalls};
 pub use debug_kept::{
     debug_delta_heap_calls, optimize_debug_delta, optimize_debug_kept, DebugKept,
 };
+pub use debug_plan::DebugPlan;
 pub use inline::helpers::trivial_std;
 /// The inliner's caller limit and small-callee size, which the LLVM backend's caps on LLVM's
 /// inlining mirror (`velt_codegen_llvm::inlining`, whose tests hold them equal).
@@ -260,6 +262,15 @@ pub fn remove_unused_functions(program: &mut vir::Program) -> bool {
     dead_funcs::run(program)
 }
 
+/// [`remove_unused_functions`] once the functions' code is gone, by their `notes`: the new number of
+/// each function (`None`: removed), if any was removed.
+pub fn remove_unused_noted(
+    program: &mut vir::Program,
+    notes: &[velt_vir::notes::FnNotes],
+) -> Option<Vec<Option<vir::FuncId>>> {
+    dead_funcs::run_noted(program, notes)
+}
+
 /// How hard to optimize.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OptLevel {
@@ -284,23 +295,6 @@ pub fn optimize_timed(program: &mut vir::Program, level: OptLevel, t: &mut PassT
     optimize_with(program, level, t, Served::default());
 }
 
-/// What every pipeline ends with but the removal of unused functions: which functions it inlined
-/// into which.
-fn finish(
-    program: &mut vir::Program,
-    speed: bool,
-    kept: &KeptCalls,
-    t: &mut PassTimings,
-) -> inline::Inlined {
-    let mut inlined = inline::Inlined::default();
-    t.time("heap_calls", || {
-        heap_calls::run_noting(program, speed, kept, &mut inlined)
-    });
-    // Call-site hints stand for one call site (`inline::hints`); `settle` ran at `Speed` only.
-    t.time("inline_hints", || inline::hints::check(program, speed));
-    inlined
-}
-
 /// [`optimize_timed`] of a program whose functions `served` names become declarations once it is
 /// optimized, their code linked from elsewhere (veltc's std cache: a release build's `@noInline`
 /// std functions). Their bodies stay in the program for what the rest of it sees of them: the
@@ -323,8 +317,8 @@ pub fn optimize_served(
 fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTimings, served: Served) {
     match level {
         OptLevel::None => {
-            let passed = t.time("numrep", || Passed::by(program));
-            debug::optimize_debug(program, &KeptCalls::default(), passed, t);
+            let plan = DebugPlan::new(program, t);
+            plan.run_all(program, t);
         }
         OptLevel::Speed => {
             t.time("dead_funcs", || dead_funcs::run(program));
@@ -608,10 +602,12 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
             });
             t.time("null_exits", || null_exits::run(program));
             t.time("shared_exits", || shared_exits::run(program));
+            t.time("heap_calls", || heap_calls::run(program, true));
         }
     }
     let speed = matches!(level, OptLevel::Speed);
-    finish(program, speed, &KeptCalls::default(), t);
+    // Call-site hints stand for one call site (`inline::hints`); `settle` ran at `Speed` only.
+    t.time("inline_hints", || inline::hints::check(program, speed));
     remove_unused(program, &KeptCalls::default(), t);
 }
 

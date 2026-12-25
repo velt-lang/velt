@@ -151,7 +151,7 @@ named! {
         FnLength FnName FnKind AnyNumeric AnyNumericOrError AnyNumberError Uncaught
         AnyNumericExact AnyNumericFits AnyNeverCall AnyUnbox AnyUnboxTry AnyUnboxKept
         AnyUnboxTryKept AnyUnboxTryWritten AnyElements AnyItemsFit AnyMembersFit
-        AnyNumbersKept AnyErrorInto JsText ViewDrop MirrorDrop CellRelease ToAny ToAnyParam FromAny
+        AnyNumbersKept AnyErrorInto CallPlain JsText ViewDrop MirrorDrop CellRelease ToAny ToAnyParam FromAny
         FromAnyView FromAnyKept FromAnyViewKept
         ; ArrowDefault ArrowCode
     }
@@ -164,6 +164,8 @@ impl Say for ThunkKind {
             ThunkKind::SelfData => 0u32.say(),
             ThunkKind::BoxedClosure => 1u32.say(),
             ThunkKind::Unbound => 2u32.say(),
+            ThunkKind::Closure(t) => (3u32, *t).say(),
+            ThunkKind::SelfThrows(t) => (4u32, *t).say(),
         }
     }
 }
@@ -174,7 +176,11 @@ impl Unsay for ThunkKind {
             Said::Num(0) => Some(ThunkKind::SelfData),
             Said::Num(1) => Some(ThunkKind::BoxedClosure),
             Said::Num(2) => Some(ThunkKind::Unbound),
-            _ => Option::<TyId>::unsay(s).map(ThunkKind::Env),
+            _ => match <(u32, TyId)>::unsay(s) {
+                Some((3, t)) => Some(ThunkKind::Closure(t)),
+                Some((4, t)) => Some(ThunkKind::SelfThrows(t)),
+                _ => Option::<TyId>::unsay(s).map(ThunkKind::Env),
+            },
         }
     }
 }

@@ -218,7 +218,11 @@ fn throws_only_any(cx: &mut Ctx, d: DefId, ret: crate::hir::TyId, e: crate::hir:
         return false;
     };
     let at = cx.fn_info(d).name_span;
-    super::infer::own_final(cx, d) == Some(any)
+    let own = super::infer::own_final(cx, d);
+    if super::common::common().types {
+        return own == Some(any) || own.is_none();
+    }
+    own == Some(any)
         && cx.error_outside(Some(rejects), Some(e)).is_none()
         && cx.any_call_report(at, any, None)
 }

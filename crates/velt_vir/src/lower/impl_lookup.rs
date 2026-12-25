@@ -82,7 +82,9 @@ impl super::Cx<'_> {
         let impls = self.impls_of(iface);
         (impls.iter()).any(|&i| {
             let imp = self.hir.imp(i);
-            imp.generics == 0 && imp.ty == ty && self.impl_shape(i, Some(iargs), ty).is_some()
+            imp.generics == 0
+                && self.canon(imp.ty) == ty
+                && self.impl_shape(i, Some(iargs), ty).is_some()
         })
     }
 
@@ -172,6 +174,17 @@ impl super::Cx<'_> {
         holds.then_some(binds)
     }
 
+    /// The type arguments of an impl from what its type bound. Where types say nothing of errors
+    /// (`TyTable::one_error`), its parameter for them is in no type: it is that one.
+    pub(super) fn impl_binds(&self, binds: &[Option<TyId>]) -> Vec<TyId> {
+        (binds.iter())
+            .map(|b| {
+                b.or(self.hir.types().one_error)
+                    .unwrap_or_else(|| ice("impl type parameter left unbound"))
+            })
+            .collect()
+    }
+
     /// Does impl `i` fit `ty` with interface arguments `iargs` (or any), its bounds aside?
     pub(super) fn impl_shape(
         &mut self,
@@ -201,10 +214,7 @@ impl super::Cx<'_> {
             .get(&i)
             .cloned()
             .unwrap_or_default();
-        let args: Vec<TyId> = binds
-            .iter()
-            .map(|b| b.unwrap_or_else(|| ice("impl type parameter left unbound")))
-            .collect();
+        let args = self.impl_binds(binds);
         (bounds.iter())
             .map(|b| {
                 let bargs = b.args.iter().map(|&a| self.subst(a, &args)).collect();

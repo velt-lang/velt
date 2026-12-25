@@ -4,7 +4,7 @@
 //! calls. Debug builds use `--cpu`'s features too, so they need the check. Only SSE2 instructions,
 //! which every x86-64 CPU has: the code runs before anything knows what else the CPU has.
 
-use cranelift_codegen::isa::CallConv;
+use cranelift_codegen::isa::{CallConv, TargetIsa};
 use cranelift_module::{FuncId, Linkage, Module};
 
 use crate::CodegenResult;
@@ -50,9 +50,9 @@ fn xgetbv_code(windows: bool) -> Vec<u8> {
 }
 
 /// Which of the two `call` is, if the module defines it: on x86-64 only.
-pub(crate) fn kind<M: Module>(module: &M, call: &velt_vir::simd::SimdCall) -> Option<bool> {
+pub(crate) fn kind(isa: &dyn TargetIsa, call: &velt_vir::simd::SimdCall) -> Option<bool> {
     use velt_vir::simd::SimdCall;
-    if module.isa().triple().architecture != target_lexicon::Architecture::X86_64 {
+    if isa.triple().architecture != target_lexicon::Architecture::X86_64 {
         return None;
     }
     match call {

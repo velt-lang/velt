@@ -180,3 +180,37 @@ fn a_glue_that_is_built_last_is_read_as_one() {
         );
     });
 }
+
+/// A type is read where its name is one of the same kind, with as many type parameters.
+#[test]
+fn a_type_of_a_name_that_is_something_else_is_none() {
+    let of = |decl: &str, made: &str| format!("{decl}\nconst d = {made};\nconsole.log(d.n);\n");
+    let class = of("class Dog { n = 1; }", "new Dog()");
+    let dog = |d: &velt_sema::hir::Def| match d {
+        velt_sema::hir::Def::Adt(a) => a.name.ends_with("Dog"),
+        _ => false,
+    };
+    let written = with(&class, |cx, names| {
+        let defs = cx.hir.all_defs(crate::lower::record::between());
+        let d = DefId(defs.iter().position(|d| dog(d)).unwrap() as u32);
+        let t = cx.types.intern(velt_sema::hir::TyKind::Adt(d, vec![]));
+        name(cx, names, &Said::Ty(t)).unwrap()
+    });
+    let read = |src: &str| {
+        with(src, |cx, names| {
+            let mut from = &written[..];
+            names.read(cx, &mut from).is_some()
+        })
+    };
+    assert!(read(&format!(
+        "{class}class Cat {{ m = 2; }}\nconsole.log(new Cat().m);\n"
+    )));
+    assert!(!read(&of(
+        "interface Dog { n: number; go(): number }",
+        "({ n: 1, go() { return this.n; } } as Dog)"
+    )));
+    assert!(!read(&of(
+        "class Dog<T> { n = 1; t: T | null = null; }",
+        "new Dog<string>()"
+    )));
+}

@@ -24,6 +24,11 @@ pub(super) fn optimize_serving(
     program: &mut vir::Program,
     served: &std::collections::HashSet<String>,
 ) -> Result<(), BuildError> {
+    // Kept functions' callers and callees are looked at side by side.
+    if sess.one_go && !super::kept_fns::keeps(sess) {
+        sess.ready = Some(super::one_go::run(sess, opts, program)?);
+        return Ok(());
+    }
     let t = Instant::now();
     let level = if opts.release {
         velt_opt::OptLevel::Speed

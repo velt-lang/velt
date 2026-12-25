@@ -12,7 +12,7 @@
 
 use rustc_hash::FxHashMap;
 use velt_common::{FileId, Span};
-use velt_sema::hir::{DefId, TyId, TyKind, TyOp};
+use velt_sema::hir::{Def, DefId, TyId, TyKind, TyOp};
 use velt_sema::map_children;
 
 use super::Unsay;
@@ -342,7 +342,8 @@ impl Names {
             at += 1;
             parts[at - 1]
         });
-        Some(cx.types.intern(with_def(kind, def)))
+        let kind = with_def(kind, def);
+        is_there(cx, &kind).then(|| cx.types.intern(kind))
     }
 
     fn implementations(&mut self, cx: &Cx) -> &FxHashMap<Vec<u8>, Option<u32>> {
@@ -391,6 +392,24 @@ fn def_of(kind: &TyKind) -> Option<Option<DefId>> {
         | TyKind::Symbol
         | TyKind::Ptr(_)
         | TyKind::Simd(_) => Some(None),
+    }
+}
+
+/// Is the definition `kind` names one of that kind here, with as many type parameters? A class of
+/// one build may be an interface of the same name in the next.
+fn is_there(cx: &Cx, kind: &TyKind) -> bool {
+    let (d, args) = match kind {
+        TyKind::Adt(d, args) | TyKind::Dyn(d, args) => (*d, args.len()),
+        TyKind::Closure(d) => (*d, 0),
+        _ => return true,
+    };
+    let defs = record::table(|all| cx.hir.all_defs(all));
+    match (kind, defs.get(d.0 as usize)) {
+        (TyKind::Adt(..), Some(Def::Adt(a))) => a.generics as usize == args,
+        (TyKind::Adt(..), Some(Def::Enum(e))) => e.generics as usize == args,
+        (TyKind::Dyn(..), Some(Def::Interface(i))) => i.generics as usize == args,
+        (TyKind::Closure(_), Some(Def::Fn(_))) => true,
+        _ => false,
     }
 }
 

@@ -20,6 +20,7 @@ pub(crate) mod any_endings;
 mod any_generators;
 pub(crate) mod any_missed;
 mod checks;
+pub(crate) mod common;
 mod conventions;
 mod fn_flows;
 pub use fn_flows::closure_site_defs;
@@ -136,6 +137,7 @@ fn srcs_now_in(cx: &mut Ctx, srcs: &[ThrowSrc], visited: &mut Visited) -> Option
     for s in srcs {
         let t = match s {
             ThrowSrc::Direct(t, _) => cx.trap_call_error(*t).unwrap_or(Some(*t)),
+            ThrowSrc::Through(..) => None,
             ThrowSrc::AnyCall(_) => cx.any_type().filter(|_| cx.any_calls_now()),
             ThrowSrc::Indirect(t, site, _) => cx.indirect_error(*t, *site),
             ThrowSrc::Call(g, targs, _) => {
@@ -229,6 +231,7 @@ fn own_now(cx: &mut Ctx, d: DefId, visited: &mut Visited) -> Option<TyId> {
     let in_progress = cx.try_fn(d)?.state == crate::defs::BodyState::InProgress;
     if in_progress {
         crate::body::recheck::read_throws(cx, d);
+        common::note_open();
     }
     crate::units::glue::before_throws(cx, d);
     crate::body::ensure_body(cx, d);

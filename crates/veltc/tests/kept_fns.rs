@@ -321,28 +321,6 @@ fn a_table_built_last_is_there_for_a_kept_caller() {
     kept((SRC, PRINTED), (SRC, PRINTED));
 }
 
-/// That the program's own code does something is known of a kept function too: without it the build
-/// after the next would start from no counted types, as for a program that does it no more.
-#[test]
-fn what_own_code_does_is_told_of_kept_functions() {
-    const SRC: &str = "function put(o: any): void { o.x = 2; delete o.y; }
-function show(n: number): number { return n + 1; }
-function main() {
-  const o: any = { x: 1, y: 3 };
-  put(o);
-  console.log(JSON.stringify(o), show(1));
-}
-";
-    let dir = test_dir::TestDir::new();
-    let dir = dir.path();
-    let first = run(dir, SRC);
-    assert!(first.0.contains(" 2\n"), "{}", first.0);
-    for n in 2..5 {
-        let said = build(dir, &SRC.replace("n + 1", &format!("n + {n}")));
-        assert!(!said.contains("starts from nothing"), "{said}");
-    }
-}
-
 /// An edit gives a question of a kept function an answer that has no name: the function is lowered.
 #[test]
 fn an_answer_without_a_name_is_another_one() {
@@ -564,8 +542,38 @@ function main() { console.log(isFlat<number>()); }
     let dir = test_dir::TestDir::new();
     let dir = dir.path();
     let said = build(dir, SRC);
-    assert!(!said.contains("\"a definition without a digest\""), "{said}");
-    after_edits((SRC, "true\n"), &[(&moved, "1 true\n"), (&other, "false\n")]);
+    assert!(
+        !said.contains("\"a definition without a digest\""),
+        "{said}"
+    );
+    after_edits(
+        (SRC, "true\n"),
+        &[(&moved, "1 true\n"), (&other, "false\n")],
+    );
+}
+
+/// Whether a literal's method uses `this` decides how the literal is held where it becomes an
+/// interface's value: kept functions are of the one way or the other, there and back.
+#[test]
+fn a_method_that_starts_to_use_this() {
+    const SRC: &str = "interface Counter { n?: number; label: string; next(): number }
+function use(c: Counter): string { return c.label + c.next() + (c.n ?? 0); }
+function make(k: number): Counter {
+  const o = { n: k, label: \"c\" + k, next(): number { return 7; } };
+  return o;
+}
+function main() {
+  const all: Counter[] = [];
+  for (let i = 0; i < 3; i++) { all.push(make(i)); }
+  const first = all[0];
+  first.n = 5;
+  console.log(all.map(use).join(), first === all[0]);
+}
+";
+    let with = SRC.replace("{ return 7; }", "{ this.n += 1; return this.n; }");
+    let (a, b) = ("c075,c171,c272 true\n", "c066,c122,c233 true\n");
+    let source = SRC.to_string();
+    after_edits((SRC, a), &[(&with, b), (&source, a), (&with, b)]);
 }
 
 /// The drop of an `async` function's state and the program's entry know a poll function from the

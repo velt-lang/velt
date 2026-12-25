@@ -59,6 +59,7 @@ struct Handed {
     assigned_fields: Option<super::index_order::AssignedFields>,
     reassigned_slots: Option<rustc_hash::FxHashSet<hir::DefId>>,
     fn_writes: Option<super::write_effects::FnWrites>,
+    can_throw: Option<std::rc::Rc<super::can_throw::CanThrow>>,
 }
 
 impl Handed {
@@ -72,6 +73,7 @@ impl Handed {
             assigned_fields: cx.assigned_fields.take(),
             reassigned_slots: cx.reassigned_slots.take(),
             fn_writes: cx.fn_writes.take(),
+            can_throw: cx.can_throw.take(),
         }
     }
 
@@ -84,6 +86,7 @@ impl Handed {
         cx.assigned_fields = self.assigned_fields;
         cx.reassigned_slots = self.reassigned_slots;
         cx.fn_writes = self.fn_writes;
+        cx.can_throw = self.can_throw;
         self.locs
     }
 }
@@ -122,6 +125,7 @@ fn start_cx<'h>(
 ) -> Cx<'h> {
     let mut cx = Cx::new(Whole::new(hir), types, counted.clone());
     cx.find_rejecting();
+    cx.find_answered_shapes();
     cx.proxy_loaded = cx.find_proxy_class().is_some();
     let locs = handed.give(&mut cx);
     cx.cell_checks = opts.cell_checks;
@@ -135,6 +139,7 @@ fn start_cx<'h>(
     cx.cpu_checks.no_extensions = opts.no_cpu_extensions;
     cx.native_threads = opts.native_threads.to_vec();
     cx.jit = opts.jit;
+    cx.unwinding.always = opts.pads;
     cx.no_await_steps = of.no_await_steps;
     cx.entry_no_steps = of.entry_no_steps;
     cx.facts_only = of.facts_only;
@@ -192,31 +197,6 @@ pub(crate) fn lower_program_seeded(
     (p, d, s)
 }
 
-/// [`lower_program`] from the counted types of the last build ([`crate::lower_started`]), also
-/// returning this program's.
-pub(crate) fn lower_program_started(
-    hir: &hir::Program,
-    opts: &LowerOptions,
-) -> (
-    vir::Program,
-    Vec<velt_common::Diagnostic>,
-    Option<super::CountedSeed>,
-) {
-    let (program, diags, seed, _) = lower_passes(hir, opts, Want::Start, false);
-    (program, diags, seed)
-}
-
-/// What a lowering gives beside the program.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Want {
-    Program,
-    /// The counted types, for the next version of a running program (`velt dev`), which stay
-    /// counted in it.
-    Seed,
-    /// The counted types, for the next build to start from.
-    Start,
-}
-
 /// [`lower_program_seeded`], also returning the final pass's context when `keep` (kept.rs: a
 /// `velt dev` reload lowers edited functions into it).
 pub(super) fn lower_program_kept<'h>(
@@ -225,21 +205,7 @@ pub(super) fn lower_program_kept<'h>(
     want_seed: bool,
     keep: bool,
 ) -> Kept<'h> {
-    let want = match want_seed {
-        true => Want::Seed,
-        false => Want::Program,
-    };
-    lower_passes(hir, opts, want, keep)
-}
-
-fn lower_passes<'h>(
-    hir: &'h hir::Program,
-    opts: &LowerOptions,
-    want: Want,
-    keep: bool,
-) -> Kept<'h> {
-    let want_seed = want == Want::Seed;
-    let mut types = hir.types.clone();
+    let mut types = hir.types.for_lowering();
     let mut counted = boxing::Boxing::initial(Whole::new(hir));
     let mut no_await_steps = opts.counted_seed.is_some_and(|s| s.no_await_steps);
     let mut entry_no_steps = false;
@@ -256,6 +222,10 @@ fn lower_passes<'h>(
     // lowered (keep/beside.rs), where the compiler records.
     let beside =
         record::RECORDS && opts.asked.is_none() && std::env::var_os("VELT_LOWER_BESIDE").is_some();
+    // `VELT_LOWER_LATE_INTERIOR`: no pass is told what the one before learned to be borrowed inside
+    // counted objects, so the last one learns all of it itself (`Cx::kept_but_interior`; tests
+    // compare the program).
+    let mut untold = std::env::var_os("VELT_LOWER_LATE_INTERIOR").is_some();
     // One more pass when the `await` steps turn out to be unobservable (await_order.rs).
     // A pass that only finds more names called through `any` doesn't count (a finite set: the
     // string literals of the program).
@@ -355,6 +325,22 @@ fn lower_passes<'h>(
         parts.done("functions taken wrongly");
         let mut next = cx.close_boxing();
         parts.done("closing the counted types");
+        // Not where the pass's context or its types are kept for a later version, nor where functions
+        // of earlier builds are taken: those don't say what they asked (`Late::noes`).
+        if next != counted && !keep && !want_seed && !seeded && opts.kept.is_none() {
+            if let Some(complete) = cx.kept_but_interior(&next) {
+                if profile {
+                    let n = cx.late.again;
+                    eprintln!("velt-lower: pass {pass} kept: {n} functions lowered again for what is borrowed inside counted objects");
+                }
+                (next, counted) = (complete.clone(), complete);
+            } else if counted.same_but_interior(&next) {
+                untold = false;
+            }
+            if let Some(why) = cx.late.not_kept.take().filter(|_| profile) {
+                eprintln!("velt-lower: pass {pass} not kept: {why}");
+            }
+        }
         if cx.late.on && next != counted {
             next = cx.again_late(next);
             if profile {
@@ -367,7 +353,7 @@ fn lower_passes<'h>(
                 pass,
                 "without the seed: a lock or the proxies may follow it",
             );
-            return lower_passes(hir, &boxing::without_seed(opts), want, keep);
+            return lower_program_kept(hir, &boxing::without_seed(opts), want_seed, keep);
         }
         if opts.asked.is_some() && (next != counted || cx.sketches()) {
             let asked = record::stop().by_function();
@@ -471,27 +457,7 @@ fn lower_passes<'h>(
             diags.extend(cx.unreduced_diagnostics());
             diags.extend(cx.instance_diagnostics());
             cx.unfreeze_module_reach();
-            let seed = match want {
-                Want::Program => None,
-                Want::Seed => Some(cx.seed(&next)),
-                // None where the next build would have to go without.
-                Want::Start if cx.excludes_by_facts(&next) => None,
-                Want::Start => {
-                    let asks = cx.asks();
-                    let last = opts.counted_seed.filter(|_| seeded);
-                    if last.is_some_and(|s| boxing::outgrown(&s.asks, &asks)) {
-                        if profile {
-                            eprintln!("velt-lower: the next build starts from nothing");
-                        }
-                        None
-                    } else {
-                        let mut start = cx.start(&next);
-                        (start.started, start.for_build) = (seeded, true);
-                        start.asks = asks;
-                        Some(start)
-                    }
-                }
-            };
+            let seed = want_seed.then(|| cx.seed(&next));
             let types_now = cx.types.clone();
             let sched = (cx.sched_steps, !cx.sched_observers.is_empty());
             // A pass that left the steps out for what an earlier one had found of the program,
@@ -554,6 +520,9 @@ fn lower_passes<'h>(
             counted_passes += 1;
         }
         counted = next;
+        if untold {
+            counted.forget_interior();
+        }
     }
     ice("the counted types did not converge")
 }

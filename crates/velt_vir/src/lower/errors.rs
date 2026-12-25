@@ -50,6 +50,7 @@ impl FnLower<'_, '_> {
                 place: Place::local(slot),
                 ty,
                 tag: None,
+                error: true,
             };
             if self.error_exit(depth + 1, ExitTo::Block(handler), &carried) {
                 return;
@@ -65,11 +66,14 @@ impl FnLower<'_, '_> {
         // as uncaught, as in a program whose calls through `any` throw nothing.
         // So does what a proxy's trap threw while `JSON.stringify` wrote it (`json_fault`), and
         // what a promise rejects with that is held as an `any` (promise_payloads.rs).
-        let leaves_any = (self.cx.hir.any_calls_throw()
+        let kept = std::env::var("VELT_COMMON_ERRORS").is_ok_and(|v| v.contains("keep"));
+        let leaves_any = (kept
+            || self.cx.hir.any_calls_throw()
             || self.cx.hir.proxy_field_errors()
             || self.cx.has_rejecting())
             && self.cx.hir.any_impl().is_some()
             && from == self.cx.any_ty();
+        self.own_error(Some(from));
         let (err, from) = match leaves_any {
             true => match self.throws.map(|t| (t, self.takes_error(t, from))) {
                 Some((_, true)) => (err, from),
@@ -99,6 +103,42 @@ impl FnLower<'_, '_> {
         self.emit_exit(0, Some(carried));
         self.restore_throw_loc(saved);
         self.error_return();
+    }
+
+    /// The function being lowered is `def<targs>`: what it throws.
+    pub(super) fn set_throws(&mut self, def: hir::DefId, targs: &[TyId]) {
+        self.throws = self.cx.fn_throws(def, targs);
+        self.never_throws = match self.throws {
+            Some(_) => None,
+            None => self.cx.type_throws(def, targs),
+        };
+    }
+
+    /// The error type of this function, for an error (of type `err` where that is known) that may
+    /// leave it here. A function found to throw nothing (can_throw/) whose type says it throws
+    /// such an error would lose it: the compiler stops instead.
+    pub(super) fn own_error(&mut self, err: Option<TyId>) -> Option<TyId> {
+        if let Some(says) = self.never_throws {
+            if err.is_none_or(|e| self.takes_error(says, e)) {
+                let name = match self.cx.cur_def {
+                    Some(d) => self.cx.fn_def(d).name.as_str(),
+                    None => "?",
+                };
+                ice(format_args!(
+                    "`{name}` throws, which can_throw did not find"
+                ));
+            }
+        }
+        self.throws
+    }
+
+    /// [`own_error`](Self::own_error) for a question: would such an error leave the function? With
+    /// one error type for every function the type doesn't say, and what is found is the answer.
+    pub(super) fn may_leave(&mut self, err: Option<TyId>) -> Option<TyId> {
+        match self.cx.hir.types().one_error {
+            Some(_) => self.throws,
+            None => self.own_error(err),
+        }
     }
 
     /// An error that leaves a module state initializer (`ScopeKind::Uncaught`): print
@@ -174,6 +214,7 @@ impl FnLower<'_, '_> {
             place,
             ty,
             tag: Some((tag, 1)),
+            error: true,
         }
     }
 
@@ -240,7 +281,7 @@ impl FnLower<'_, '_> {
             ScopeKind::Uncaught | ScopeKind::CatchesNothing => Some(None),
             _ => None,
         });
-        let to = to.unwrap_or(self.throws);
+        let to = to.unwrap_or_else(|| self.may_leave(Some(e)));
         to.is_some_and(|to| self.takes_error(to, e))
     }
 

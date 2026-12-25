@@ -60,6 +60,7 @@ impl Settings {
             debug_std,
             target: _,
             shapes,
+            pads,
             no_cpu_extensions,
             // Where the counted types start from, not what they come to.
             counted_seed: _,
@@ -94,6 +95,7 @@ impl Settings {
             u8::from(debug_info),
             u8::from(debug_std),
             u8::from(shapes),
+            u8::from(pads),
             u8::from(no_cpu_extensions),
             u8::from(heap_hooks),
             u8::from(heap_checks),

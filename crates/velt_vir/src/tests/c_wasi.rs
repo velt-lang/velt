@@ -34,7 +34,7 @@ pub(super) fn check_for(src: &str, target: &str) -> (hir::Program, SourceMap) {
 
 /// The std root, as the loader spells the paths of the files it reaches through `#name`
 /// imports (resolved, with no `..`): lowering tells std's files by this prefix.
-fn std_root() -> std::path::PathBuf {
+pub(super) fn std_root() -> std::path::PathBuf {
     let std = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
     std.canonicalize().unwrap_or(std)
 }

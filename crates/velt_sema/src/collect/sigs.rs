@@ -129,7 +129,12 @@ fn params(cx: &mut Ctx, ps: &[ast::Param], env: &TyEnv) -> Vec<ParamSig> {
         }
         let mut ty = match cx.sigq.param_props.contains(&p.span) {
             true => cx.resolve_type(&crate::weak_types::without_weak(&p.ty), env),
-            false => cx.resolve_type(&p.ty, env),
+            false => {
+                let outer = cx.fn_sites.common_param.replace(p.ty.span);
+                let t = cx.resolve_type(&p.ty, env);
+                cx.fn_sites.common_param = outer;
+                t
+            }
         };
         // A rest parameter typed by a type parameter (`...xs: S` with `S extends unknown[]`):
         // the tuple of the arguments a call passes (`body::expr::args`).
@@ -257,7 +262,9 @@ pub(super) fn fill_sig(cx: &mut Ctx, d: DefId, sig: &ast::FnSig, owner: &Generic
             FnKind::Extern => {}
             _ => owned_async_params(cx, &mut ps),
         }
-        (ret, throws) = promise_throws(cx, ret, throws, sig);
+        if kind != FnKind::Extern || !crate::throws::common::common().types {
+            (ret, throws) = promise_throws(cx, ret, throws, sig);
+        }
     }
     if sig.is_generator {
         (ret, throws) = super::generator_sig::generator_sig(cx, kind, ret, throws, sig, &mut ps);
@@ -328,15 +335,24 @@ fn promise_throws(
     };
     let written = cx.ty.promise_error(ret).filter(|e| *e != cx.ty.never);
     let throws = match throws {
-        Some(DeclaredThrows { ty, span, .. }) => Some(DeclaredThrows {
+        Some(DeclaredThrows {
+            ty,
+            span,
+            written: w,
+            ..
+        }) => Some(DeclaredThrows {
             ty: cx.join_errors(ty, written),
             span,
             from_body: false,
+            written: w,
+            by_c: false,
         }),
         None => written.map(|e| DeclaredThrows {
             ty: Some(e),
             span: sig.ret.as_ref().map_or(sig.name.span, |t| t.span),
             from_body: false,
+            written: None,
+            by_c: false,
         }),
     };
     (cx.ty.promise(v), throws)
@@ -346,10 +362,13 @@ fn promise_throws(
 pub(super) fn throws_clause(cx: &mut Ctx, sig: &ast::FnSig, env: &TyEnv) -> Option<DeclaredThrows> {
     let t = sig.throws.as_ref()?;
     let ty = cx.resolve_error(t, env);
+    let ty = cx.canon_error(Some(ty));
     Some(DeclaredThrows {
-        ty: cx.canon_error(Some(ty)),
+        ty: cx.open_clause(ty),
         span: t.span,
         from_body: false,
+        written: ty,
+        by_c: false,
     })
 }
 

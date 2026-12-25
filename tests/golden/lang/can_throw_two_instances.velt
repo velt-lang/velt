@@ -1,0 +1,29 @@
+// A generic function called with a callback that throws and, at another type, one that doesn't.
+class Bad extends Error {
+  constructor(public code: number) {
+    super("bad" + code);
+  }
+}
+
+function boom(n: number): number {
+  if (n > 1) {
+    throw new Bad(n);
+  }
+  return n;
+}
+
+function ap<T>(x: T, f: (x: T) => number): number {
+  return f(x);
+}
+
+function sf(n: number): number {
+  return ap("abc", (s) => s.length) + ap(n, (x) => boom(x));
+}
+
+for (const n of [1, 2]) {
+  try {
+    console.log(sf(n));
+  } catch (e) {
+    console.log("caught", (e as Bad).code);
+  }
+}

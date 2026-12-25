@@ -21,7 +21,7 @@ use crate::SourceModule;
 
 /// The version of the encoding: the first bytes of every encoded unit, before the checksum of
 /// the rest ([`checksum`]).
-pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\xa4";
+pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\xa5";
 
 /// The fields of `Ctx` a unit saves (`save`), in order, then those it does not: `skip` (the
 /// caller's, what every check installs again), `memo` (built again on demand: one built over a
@@ -105,7 +105,7 @@ unit_fields! {
         static_copy_of,
         generator_values, delegate_closes, overload_sets, callback_wrappers, kept_fns, kept_consts,
         symbol_keys,
-        held_borrows_used, object_copies, method_facts, super_calls, type_defaults, diags,
+        held_borrows_used, object_copies, method_facts, super_calls, throwing_ops, type_defaults, diags,
         widening_values, recursive_union_instances, js_api_modules, glue_bodies, method_writes,
         var_union_matches,
     ],
@@ -120,7 +120,7 @@ unit_fields! {
         unit_objects,
         // Of the program's classes: a std field without a stated type has it written.
         field_inference,
-        loads_added, unit_base, app_modules, both_std_end, program_walk, copies_checked, members_asked, takes_never, unit_glue, units_stage,
+        loads_added, unit_base, app_modules, both_std_end, program_walk, copies_checked, members_asked, views_early, takes_never, unit_glue, units_stage,
         stack_base, stack_budget, held_borrows, settled_errors, ide, for_reload, body_records, std_missed,
         // std has none.
         protected_names,

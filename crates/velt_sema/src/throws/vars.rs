@@ -634,6 +634,11 @@ impl Ctx<'_> {
                 break;
             }
         }
+        if let Some(common) = self.common_error().filter(|_| super::common::common().sets) {
+            for s in sets.iter_mut().filter(|s| !s.is_empty()) {
+                *s = vec![common];
+            }
+        }
         let mut ok = !self.fn_sites.var_sets.unsupported && self.fn_sites.reject_values == 0;
         self.fn_sites.sets_empty = Some(reps.iter().all(|&r| sets[r as usize].is_empty()));
         for (v, &r) in reps.iter().enumerate() {

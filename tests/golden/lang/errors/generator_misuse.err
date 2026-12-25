@@ -12,7 +12,7 @@ generator_misuse.velt:26:3: error: `await` is not allowed in a generator
 a generator (`function*`) runs synchronously, one `next()` at a time: await the promise before calling the generator, or yield the promise for the caller to await
 generator_misuse.velt:34:5: error: `yield` cannot be used in a `finally` block
 TypeScript allows this; Velt doesn't because a `finally` block also runs when the generator is closed early (`return()`, or dropping it), where it cannot pause; write the `yield` outside the `finally` block (at the end of the `try` block, or after the `try` statement)
-generator_misuse.velt:48:5: error: a `finally` block in a generator cannot throw, but this one may throw `Boom`
+generator_misuse.velt:48:5: error: a `finally` block in an async generator cannot throw, but this one may throw `Boom`
 TypeScript allows this; Velt doesn't because the `finally` block also runs when the generator is closed early (`return()`, or dropping it), where an error has nowhere to go; write a `try`/`catch` inside the `finally` block that handles it
 generator_misuse.velt:54:5: error: `yield` is only allowed in a generator function
 arrow functions cannot be generators: write a `function*` declaration (or a `*name()` method) and call it

@@ -12,7 +12,7 @@
 //! has the layout of what it holds in the end. A type parameter among the value types (a cast in a
 //! generic function) stands for every type: all the program's promises are such ones then.
 
-use velt_sema::hir::{self, TyId, TyKind};
+use velt_sema::hir::{DefId, TyId, TyKind};
 
 use super::record;
 use super::Cx;
@@ -33,6 +33,11 @@ impl Cx<'_> {
     /// depend on which they are.
     pub(super) fn find_rejecting(&mut self) {
         let (hir, o) = (self.hir, super::record::between());
+        if hir.types().one_error.is_some() {
+            // Every promise's type says it may reject: so are those std and C code make.
+            self.rejecting.all = true;
+            return;
+        }
         if hir.any_rejecting().is_empty() {
             return;
         }
@@ -65,7 +70,9 @@ impl Cx<'_> {
     /// Does the program have such value types? A question of what is kept, as [`Self::rejects_any`]
     /// is: an edit elsewhere, a cast, makes the first one or takes the last one away.
     pub(super) fn has_rejecting(&self) -> bool {
-        record::answer("has_rejecting", (), |_| !self.rejecting.types.is_empty())
+        record::answer("has_rejecting", (), |_| {
+            self.rejecting.all || !self.rejecting.types.is_empty()
+        })
     }
 
     /// Does a promise of the canonical type `value` reject with `any` whatever its own error type
@@ -78,9 +85,12 @@ impl Cx<'_> {
     }
 
     /// `any`, when a promise of the canonical type `value` rejects with it whatever its own error
-    /// type is (module docs).
+    /// type is (module docs), or the one error type every promise has.
     fn rejects_with(&mut self, value: TyId) -> Option<TyId> {
-        self.rejects_any(value).then(|| self.any_ty())
+        (self.rejects_any(value)).then(|| match self.hir.types().one_error {
+            Some(e) => e,
+            None => self.any_ty(),
+        })
     }
 
     /// The canonical type of a promise of the canonical types `value` and `error`.
@@ -94,8 +104,9 @@ impl Cx<'_> {
     }
 
     /// What `f<targs>` throws: for an async function, what the promise of its call rejects with.
-    pub(super) fn fn_throws(&mut self, f: &hir::FnDef, targs: &[TyId]) -> Option<TyId> {
-        let t = self.own_throws(f, targs);
+    pub(super) fn fn_throws(&mut self, d: DefId, targs: &[TyId]) -> Option<TyId> {
+        let t = self.own_throws(d, targs);
+        let f = self.fn_def(d);
         if !f.is_async || f.is_generator || !self.has_rejecting() {
             return t;
         }
@@ -105,8 +116,19 @@ impl Cx<'_> {
     }
 
     /// What the code of `f<targs>` throws by its own type.
-    pub(super) fn own_throws(&mut self, f: &hir::FnDef, targs: &[TyId]) -> Option<TyId> {
-        let t = f.throws.map(|e| self.subst(e, targs));
+    pub(super) fn own_throws(&mut self, d: DefId, targs: &[TyId]) -> Option<TyId> {
+        let t = self.type_throws(d, targs)?;
+        self.instance_throws(d, targs).then_some(t)
+    }
+
+    /// What the type of `f<targs>` says it throws at most, whether it does or not (can_throw/).
+    pub(super) fn type_throws(&mut self, d: DefId, targs: &[TyId]) -> Option<TyId> {
+        // A generated body is what runs, and says for itself what it throws.
+        let (d, targs) = match self.generated_body(d, targs) {
+            Some(body) => (body, &[][..]),
+            None => (d, targs),
+        };
+        let t = self.fn_def(d).throws.map(|e| self.subst(e, targs));
         self.error_ty(t)
     }
 

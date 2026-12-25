@@ -5,6 +5,13 @@
 use velt_build_cache::Key;
 use velt_vir::vir::{self, StaticId};
 
+/// Whether a build writes either.
+pub(super) fn wanted() -> bool {
+    ["VELT_PROGRAM_PARTS", "VELT_PROGRAM_VIR"]
+        .iter()
+        .any(|v| std::env::var_os(v).is_some())
+}
+
 /// `VELT_PROGRAM_PARTS=<file>`: the functions of `program` and its statics whose address counts,
 /// by symbol and contents, sorted: what a build that took kept functions must have in common with
 /// one that didn't.

@@ -222,7 +222,7 @@ impl FnCx<'_, '_> {
         let counts = self.proxy_errors_count();
         if counts {
             self.cx.fn_sites.proxy_fields = true;
-            self.proxy_field_spans.insert(span);
+            self.note_throwing(span);
         }
         counts
     }

@@ -17,7 +17,7 @@ structs! {
     Bound { iface, args }
     ParamSig { name, span, ty, mode, default }
     ThisSig { ty, mode }
-    DeclaredThrows { ty, span, from_body }
+    DeclaredThrows { ty, span, from_body, written, by_c }
     FnInfo<'_> {
         name, name_span, span, module, kind, generics, this, params, ret, ret_span, ret_source,
         fixed_modes, source, state, throw_srcs, declared_throws, throws, local_kinds, owner,
@@ -89,6 +89,7 @@ enums! {
         3 => Defaults(a, b, c),
         4 => Indirect(a, b, c),
         5 => AnyCall(a),
+        6 => Through(a, b),
     }
     LocalKind {
         0 => Let,

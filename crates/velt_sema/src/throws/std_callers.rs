@@ -110,7 +110,10 @@ impl Grown {
             ThrowSrc::Call(g, ..) => function(cx, *g) || in_group(groups.group_of(*g)),
             ThrowSrc::Slot { iface, slot, .. } => in_group(groups.slot_group(*iface, *slot)),
             ThrowSrc::AnyCall(_) => self.any_calls,
-            ThrowSrc::Direct(..) | ThrowSrc::Indirect(..) | ThrowSrc::Defaults(..) => false,
+            ThrowSrc::Direct(..)
+            | ThrowSrc::Through(..)
+            | ThrowSrc::Indirect(..)
+            | ThrowSrc::Defaults(..) => false,
         }
     }
 }

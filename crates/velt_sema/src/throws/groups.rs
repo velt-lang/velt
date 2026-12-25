@@ -413,6 +413,8 @@ fn written_rejection(cx: &mut Ctx, m: DefId) -> Option<DeclaredThrows> {
         ty: cx.canon_error(Some(e)),
         span,
         from_body: false,
+        written: None,
+        by_c: false,
     })
 }
 

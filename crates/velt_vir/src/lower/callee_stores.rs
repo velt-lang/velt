@@ -157,10 +157,21 @@ impl Cx<'_> {
         targs: &[TyId],
         budget: Option<u32>,
     ) -> Option<Rc<Stores>> {
-        // `drops_dispose` asks for the subclasses.
-        if self.field_writes.is_none() {
-            self.field_writes = Some(Rc::new(record::table(|o| self.scan_field_writes(o))));
-        }
+        let first = stmts.first().map(|s| s.span);
+        let at = first.or(value.map(|e| e.span));
+        // What it calls may be known already: the answer is what the function goes by.
+        record::answer("stores_of_rest", (at, stmts.len(), targs, budget), |_| {
+            self.find_stores_of_rest(stmts, value, targs, budget)
+        })
+    }
+
+    fn find_stores_of_rest(
+        &mut self,
+        stmts: &[hir::Stmt],
+        value: Option<&hir::Expr>,
+        targs: &[TyId],
+        budget: Option<u32>,
+    ) -> Option<Rc<Stores>> {
         let mut s = Scan::of_callee(targs.to_vec());
         s.budget = budget;
         self.scan_rest(stmts, value, &mut s);
@@ -271,10 +282,6 @@ impl Cx<'_> {
     }
 
     fn scan_def(&mut self, def: hir::DefId, targs: Vec<TyId>) -> Option<Node> {
-        // Asked by `drops_dispose` for the subclasses.
-        if self.field_writes.is_none() {
-            self.field_writes = Some(Rc::new(record::table(|o| self.scan_field_writes(o))));
-        }
         let nothing = || Node {
             stores: Stores::default(),
             calls: vec![],

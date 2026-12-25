@@ -29,6 +29,9 @@ impl<'h> Cx<'h> {
             works: None,
             built_last: Default::default(),
             unnoted: Default::default(),
+            can_throw: None,
+            answered_shapes: Default::default(),
+            instances_throw: FxHashMap::default(),
             prelude_proxy: None,
             view_fn: None,
             nothing_carrier: None,
@@ -134,16 +137,16 @@ impl<'h> Cx<'h> {
             locs: None,
             debug: None,
             debug_std: false,
-            tracked: FxHashMap::default(),
+            untracked: Default::default(),
             tracked_size: FxHashMap::default(),
-            quiet: FxHashMap::default(),
-            lazy_returns: FxHashMap::default(),
+            quiet: Default::default(),
+            started_returns: Default::default(),
             field_writes: None,
             value_params: None,
             dispose_types: FxHashMap::default(),
             known_calls: None,
             callee_stores: FxHashMap::default(),
-            plain_returns: FxHashMap::default(),
+            plain_returns: Default::default(),
             literal_returns: FxHashMap::default(),
             callees: vec![],
             callee_ids: FxHashMap::default(),
@@ -152,7 +155,6 @@ impl<'h> Cx<'h> {
             str_box_words: FxHashMap::default(),
             symbol_records: Default::default(),
             boxing,
-            interior_told: Default::default(),
             facts: Default::default(),
             dyn_call_lookup: false,
             shapes: Default::default(),
@@ -472,8 +474,6 @@ impl<'h> Cx<'h> {
             self.assert_live(d);
             self.note_isolates(d);
         }
-        let written = work_def(work).is_some_and(|d| self.is_written(d));
-        let outer_own = super::tell::own_code(written);
         self.cur_def = work_def(work).or(outer);
         let site = self.fn_sites.get(&fid).copied();
         let outer_site = std::mem::replace(&mut self.user_site, site.unwrap_or_default());
@@ -516,7 +516,6 @@ impl<'h> Cx<'h> {
             _ => super::FnLower::build(self, work),
         };
         let func = self.finish_shared(fid, func, shared, deferred_mark);
-        super::tell::own_code(outer_own);
         self.cur_mode = outer_mode;
         self.cur_def = outer;
         self.user_site = outer_site;

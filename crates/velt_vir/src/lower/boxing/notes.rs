@@ -4,6 +4,7 @@
 use velt_sema::hir::{self, DefId, TyId, TyKind};
 
 use crate::lower::ask::{Known, Set, Sorted};
+use crate::lower::late_answers::No;
 use crate::lower::{record, Cx};
 
 /// What says whether a value converted to a dynamic type keeps its identity
@@ -368,14 +369,11 @@ impl Cx<'_> {
     /// Only then may a param of type `t` be `noalias` (vir.rs invariant 9).
     pub(in crate::lower) fn unique_refs(&self, t: TyId) -> bool {
         let t = self.ph_rep(t);
-        if self.counted(t) {
-            return false;
+        let unique = !self.counted(t) && !self.boxing.interior.contains(&t);
+        if unique {
+            self.late.note(|| No::Interior(t));
         }
-        let inside = self.boxing.interior.contains(&t);
-        if inside {
-            self.interior_told.borrow_mut().insert(t);
-        }
-        !inside
+        unique
     }
 
     /// Errors for the `Atomic<T>` types something shares: generic code instantiated with one

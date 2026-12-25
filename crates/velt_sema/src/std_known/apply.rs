@@ -311,6 +311,8 @@ fn function(cx: &mut Ctx, table: &StdKnown, d: DefId, r: Record) {
                 ty: thrown,
                 span: f.name_span,
                 from_body: false,
+                written: None,
+                by_c: false,
             });
             f.throws = thrown;
         }
