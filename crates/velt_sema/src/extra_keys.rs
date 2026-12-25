@@ -53,6 +53,7 @@ pub(crate) fn keepers(
     written: &[Option<String>],
     keyed: bool,
 ) -> FxHashSet<DefId> {
+    alike::note_instances(cx);
     let sources = KeySources::live(cx, held, written, keyed);
     targets.any |= targets.types.iter().any(|&t| cx.has_type_params(t));
     let all = targets_of(cx, targets).into_iter();
@@ -277,6 +278,7 @@ pub(crate) fn program_types(
     if !demanded.contains(from) || cx.any.is_none() {
         return Default::default();
     }
+    alike::note_instances(cx);
     let mut keep = |cx: &mut Ctx, t: TyId| may_keep(cx, t);
     let (targets, sources) = crate::any_iface_sites::conversions_and_keys(cx, &mut keep);
     let mut out = targets_of(cx, targets);
