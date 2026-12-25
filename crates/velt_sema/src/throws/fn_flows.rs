@@ -9,7 +9,6 @@
 //! site is not known, the sites are matched by type, as before.
 
 use velt_common::Span;
-use velt_syntax::ast;
 
 use super::fn_types::{is_call_site, Portable};
 use crate::ctx::Ctx;
@@ -153,6 +152,7 @@ impl Ctx<'_> {
     /// or its promise type (`promise_sites`).
     pub(crate) fn site_in(&self, range: Span, t: TyId) -> Option<Span> {
         let t = self.site_core(t);
+        let t = self.promise_member(t).unwrap_or(t);
         if !matches!(self.ty.kind(t), TyKind::FnPtr { .. }) && !self.takes_rejections(t) {
             return None;
         }
@@ -177,6 +177,22 @@ impl Ctx<'_> {
         }
     }
 
+    /// The one promise (or generator) among the members of the written union `t` (`T |
+    /// Promise<T>`), as [`Ctx::promise_part`] has it: what is stored into such a place rejects
+    /// there.
+    fn promise_member(&self, t: TyId) -> Option<TyId> {
+        let (d, args) = self.union_def(t)?;
+        if !args.is_empty() {
+            return None;
+        }
+        let members = self.enum_info(d)?.variants.iter().map(|v| v.payload[0]);
+        let mut promises = members.filter(|m| self.takes_rejections(*m));
+        match (promises.next(), promises.next()) {
+            (Some(p), None) => Some(p),
+            _ => None,
+        }
+    }
+
     /// The site of the parameter, field or variable declared at `name` with type `t`.
     pub(crate) fn decl_site(&self, name: Span, t: TyId) -> Option<Span> {
         // A declaration's type is written in its own file, which must have sites.
@@ -187,6 +203,25 @@ impl Ctx<'_> {
             Some(&w) => self.site_in(w, t),
             // `let f = () => {}`: the site is the name (`untyped_let_site`).
             None => self.site_in(name, t),
+        }
+    }
+
+    /// Where a value stored into the parameter, field or variable declared at `name` with type `t`
+    /// goes: its site ([`Self::decl_site`]), else the type written there, which has the sites of
+    /// the functions and promises in it (an array, a record or a tuple of them).
+    pub(crate) fn store_site(&self, name: Span, t: TyId) -> Option<Span> {
+        self.decl_site(name, t).or_else(|| self.written_range(name))
+    }
+
+    /// The site of the function type `t` made at `at` itself (a method's type in a `Partial`,
+    /// `crate::utility_partial`), else where the declaration named there writes it.
+    pub(crate) fn made_site(&self, at: Span, t: TyId) -> Option<Span> {
+        let core = self.site_core(t);
+        let made = (self.fn_sites.by_file.get(&at.file).into_iter().flatten())
+            .any(|&i| self.fn_sites.sites[i] == (at, core));
+        match made {
+            true => Some(at),
+            false => self.decl_site(at, t),
         }
     }
 
@@ -202,9 +237,23 @@ impl Ctx<'_> {
         // A `Promise<T>` written within the target's type: a generic parameter's, a tuple
         // element's, a union member (`promise_sites`).
         match self.takes_rejections(to) {
-            true => self.promise_site_in(s, to),
+            true => self.promise_site_named(s, to),
             false => None,
         }
+    }
+
+    /// [`Ctx::promise_site_in`] of the type written at `range`, or of the body of the alias it
+    /// names (`type MaybeP<T> = T | Promise<T>`, `const v: MaybeP<number> = f()`).
+    fn promise_site_named(&self, range: Span, to: TyId) -> Option<Span> {
+        let mut at = range;
+        // An alias may name another.
+        for _ in 0..16 {
+            if let Some(s) = self.promise_site_in(at, to) {
+                return Some(s);
+            }
+            at = *(self.fn_sites.alias_written.get(&at)).filter(|&&body| body != at)?;
+        }
+        None
     }
 
     /// A closure created at `span` where a value of type `exp` is stored into the current
@@ -410,7 +459,7 @@ impl Ctx<'_> {
             return;
         }
         out.push(to);
-        let set = (self.fn_sites.found.sites.get(&from).cloned()).unwrap_or_default();
+        let set = self.fn_sites.held_by(from).cloned().unwrap_or_default();
         if !set.is_empty() {
             self.add_to_site(to, &set);
         }
@@ -465,7 +514,8 @@ impl Ctx<'_> {
     pub(super) fn add_to_site(&mut self, s: Span, members: &[Portable]) {
         let mut work = vec![s];
         while let Some(s) = work.pop() {
-            let set = self.fn_sites.found.sites.entry(s).or_default();
+            let is_let = self.fn_sites.let_key(s).is_some();
+            let set = self.fn_sites.held_by(s).map_or(&[][..], |v| v);
             // A site many error types reach (one per class a program's traps throw) is tested
             // through a hash set: a `contains` per member made adding them quadratic.
             let new: Vec<Portable> = if set.len() * members.len() > 64 {
@@ -486,10 +536,17 @@ impl Ctx<'_> {
             };
             let grew = !new.is_empty();
             self.fn_sites.added += new.len();
+            if is_let && grew {
+                let held = self.fn_sites.let_sets.entry(s).or_default();
+                held.extend(new);
+                self.fn_sites.indirect_sites.clear();
+                work.extend(self.fn_sites.flows.get(&s).into_iter().flatten().copied());
+                continue;
+            }
             if grew {
                 self.fn_sites.found.origins.added(s, &new);
             }
-            set.extend(new);
+            self.fn_sites.found.sites.entry(s).or_default().extend(new);
             if grew {
                 self.fn_sites.grew = true;
                 self.fn_sites.sites_grew = true;
@@ -512,11 +569,27 @@ impl Ctx<'_> {
         if let Some(e) = self.fn_sites.indirect_sites.get(&s) {
             return *e;
         }
-        let ps = (self.fn_sites.found.sites.get(&s).cloned()).unwrap_or_default();
+        let ps = self.fn_sites.held_by(s).cloned().unwrap_or_default();
         let ms: Vec<TyId> = ps.iter().filter_map(|p| self.unport(p)).collect();
         let e = self.error_union(&ms);
         self.fn_sites.indirect_sites.insert(s, e);
         e
+    }
+}
+
+impl super::fn_types::FnSites {
+    /// The name of the `let` that place `s` is (or whose calls' errors it holds), if it is one's.
+    fn let_key(&self, s: Span) -> Option<Span> {
+        let name = match is_call_site(s) {
+            true => super::fn_types::call_site(s),
+            false => s,
+        };
+        self.let_sets.contains_key(&name).then_some(name)
+    }
+
+    /// What is stored into site `s`, or into the `let` named there, as found so far.
+    fn held_by(&self, s: Span) -> Option<&Vec<Portable>> {
+        self.let_sets.get(&s).or_else(|| self.found.sites.get(&s))
     }
 }
 
@@ -581,21 +654,36 @@ impl crate::body::FnCx<'_, '_> {
         self.cx.site_in(rs, ret).or(Some(rs))
     }
 
+    /// Where a value assigned to `place` goes: its site, else the type its declaration writes
+    /// ([`Ctx::store_site`]).
+    pub(crate) fn place_site(&self, place: &crate::hir::Expr) -> Option<Span> {
+        use crate::hir::ExprKind as H;
+        self.site_of_value(place).or_else(|| match &place.kind {
+            H::Local(l, _) => {
+                let def = self.f.locals.get(l.0 as usize)?;
+                self.cx.store_site(def.span, def.ty)
+            }
+            H::Global(d) => {
+                let g = self.cx.global(*d)?;
+                self.cx.store_site(g.span, g.ty)
+            }
+            H::Field { base, index, .. } => {
+                let TyKind::Adt(d, _) = self.cx.ty.kind(base.ty) else {
+                    return None;
+                };
+                let f = self.cx.adt(*d)?.fields.get(*index as usize)?;
+                self.cx.store_site(f.span, f.declared)
+            }
+            H::Index { base, .. } => self.place_site(base),
+            _ => None,
+        })
+    }
+
     /// The site of local `l` (through the captures of the enclosing closures).
     fn local_site(&self, l: crate::hir::LocalId) -> Option<Span> {
-        let mut frames = std::iter::once(&self.f).chain(self.outer.iter().rev());
-        let mut f = frames.next()?;
-        let mut l = l;
-        for _ in 0..64 {
-            let i = l.0 as usize;
-            let def = f.locals.get(i)?;
-            if f.kinds.get(i) != Some(&crate::body::LocalKind::Capture) {
-                return self.cx.decl_site(def.span, def.ty);
-            }
-            l = f.captures.iter().find(|c| c.inner == l)?.outer;
-            f = frames.next()?;
-        }
-        None
+        let (f, l) = self.local_frame(l)?;
+        let def = f.locals.get(l.0 as usize)?;
+        self.cx.decl_site(def.span, def.ty)
     }
 
     /// Store `h` (already checked) into site `to`: values read from its own site flow there.
@@ -606,7 +694,7 @@ impl crate::body::FnCx<'_, '_> {
                 _ => None,
             };
             self.cx.bind_stored_fn(at, h.ty, to);
-            self.note_async_store(h, to);
+            self.note_value_store(h, to);
         }
         if let (Some(to), Some(from)) = (to, self.site_of_value(h)) {
             self.cx.site_flow(from, to);
@@ -644,9 +732,7 @@ impl crate::body::FnCx<'_, '_> {
         let pushed = (self.cx.fn_sites.push).filter(|(a, _)| *a == arg);
         // An argument of a call through a function value read from a site: where the
         // parameter's type is written in that site's function type.
-        let through = (self.cx.fn_sites.value_args.iter().rev())
-            .find(|(a, _)| *a == arg)
-            .map(|(_, s)| *s);
+        let through = self.written_arg_site(arg);
         let pushed = pushed.or(through.map(|s| (arg, s)));
         // The parameter's own site, else the receiver's (a parameter typed by its class's type
         // argument), else where the parameter's type is written.
@@ -658,60 +744,6 @@ impl crate::body::FnCx<'_, '_> {
             self.cx.bind_async_arg(arg, s);
         }
         site
-    }
-
-    /// A call through function value `f` with `args` is checked: where each argument's
-    /// parameter type is written, when `f` is read from a site (`arg_site`). Returns how many
-    /// entries were added, which the caller removes after the call.
-    pub(crate) fn note_value_args(&mut self, f: &crate::hir::Expr, args: &[ast::Expr]) -> usize {
-        // After a spread, an argument's position is not its parameter's (`expand_spreads`).
-        if args
-            .iter()
-            .any(|a| matches!(a.kind, ast::ExprKind::Spread(_)))
-        {
-            return 0;
-        }
-        let Some(site) = self.site_of_value(f).or_else(|| self.elem_fn_site(f)) else {
-            return self.note_closure_args(f, args);
-        };
-        let Some(written) = self.cx.fn_sites.param_types.get(&site) else {
-            return 0;
-        };
-        let pairs: Vec<(Span, Span)> = (args.iter().zip(written.iter().copied()))
-            .map(|(a, w)| (a.span, w))
-            .collect();
-        let n = pairs.len();
-        self.cx.fn_sites.value_args.extend(pairs);
-        n
-    }
-
-    /// The site of the function type of `f`, an element read by index from an array of
-    /// functions in a variable, a field or a constant whose type is written (`routes[0]`).
-    fn elem_fn_site(&self, f: &crate::hir::Expr) -> Option<Span> {
-        use crate::hir::ExprKind as H;
-        let mut base = f;
-        while let H::Index { base: b, .. } = &base.kind {
-            base = b;
-        }
-        if std::ptr::eq(base, f) {
-            return None;
-        }
-        let range = match &base.kind {
-            H::Local(l, _) => self.cx.written_range(self.f.locals.get(l.0 as usize)?.span),
-            H::Global(d) => match self.cx.info.get(d.0 as usize)? {
-                crate::defs::DefInfo::Global(g) => {
-                    (self.cx.written_range(g.span)).or(g.src.ann.map(|t| t.span))
-                }
-                _ => None,
-            },
-            _ => None,
-        }?;
-        // `Handler[]` with `type Handler = …`: the site is in the body of the alias used there.
-        self.cx.site_in(range, f.ty).or_else(|| {
-            let uses = self.cx.fn_sites.alias_written.iter();
-            (uses.filter(|(u, _)| u.file == range.file && u.lo >= range.lo && u.hi <= range.hi))
-                .find_map(|(_, body)| self.cx.site_in(*body, f.ty))
-        })
     }
 
     /// The site of parameter `p` of a function being called.

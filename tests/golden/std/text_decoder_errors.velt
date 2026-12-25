@@ -1,0 +1,38 @@
+// check: no leaks
+// `TextDecoder`'s errors are Node's (#6952): a `RangeError` for a label it does not take, a
+// `TypeError` for invalid input with `fatal`, each with Node's `code`.
+function show(what: string, f: () => string) {
+  try {
+    console.log(what, JSON.stringify(f()));
+  } catch (e) {
+    const err = e as (Error & { code?: string });
+    console.log(
+      what,
+      e instanceof RangeError,
+      e instanceof TypeError,
+      err.name,
+      err.code,
+      err.message,
+    );
+  }
+}
+
+show("label", () => new TextDecoder("nope").encoding);
+show("empty", () => new TextDecoder("").encoding);
+show("fatal", () => new TextDecoder("utf-8", { fatal: true }).decode(new Uint8Array([104, 255])));
+show("lossy", () => new TextDecoder(" UTF8 ").decode(new Uint8Array([104, 255])));
+try {
+  new TextDecoder("nope");
+} catch (e) {
+  console.log(String(e));
+}
+try {
+  new TextDecoder("utf-8", { fatal: true }).decode(new Uint8Array([255]));
+} catch (e) {
+  console.log(String(e), `${e}`);
+}
+try {
+  performance.mark("y", { startTime: -1 });
+} catch (e) {
+  console.log(String(e));
+}

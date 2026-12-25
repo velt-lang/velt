@@ -109,7 +109,7 @@ describe("archives", () => {
       "cannot use this package archive",
     );
     expect(pathRefusal(() => packArchive([entry("src/a\nb", "")]))).toBe(
-      "archive contains a disallowed path `src/a\nb`",
+      "archive contains a disallowed path `src/a\\x0ab`",
     );
   });
 });

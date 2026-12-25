@@ -68,15 +68,31 @@ impl FnLower<'_, '_> {
         Some(self.own_value(Operand::Copy(out), ty))
     }
 
+    /// [`Self::wrap_some_view`] of the payload `v` an `any` was converted to (any.rs `any_unbox`:
+    /// the other nothing, `null` as a `T | undefined`, is a view of it), for a place nothing drops
+    /// yet; `v` where there is none.
+    pub(super) fn unboxed_some(&mut self, v: Operand, inner: TyId, ty: TyId) -> Operand {
+        match self.wrap_some_view(v.clone(), inner, ty) {
+            Some(Operand::Copy(p)) => {
+                self.take_temp(&p);
+                Operand::Copy(p)
+            }
+            some => some.unwrap_or(v),
+        }
+    }
+
     /// [`Self::wrap_some_view`] for an option with a flag: of an interface or a union, whose value
-    /// `v` may hold a view of a nothing (a class's `null!` given as either).
+    /// `v` may hold a view of a nothing (a class's `null!` given as either), or the `undefined` of
+    /// an unset field (undefined_union.rs) where the option has one.
     pub(super) fn wrap_some_nothing(
         &mut self,
         v: Operand,
         inner: TyId,
         ty: TyId,
     ) -> Option<Operand> {
-        if self.dead() || !self.parts_hold_view(inner) {
+        let undefined = matches!(self.cx.kind(ty), TyKind::Option(_, n) if n.has_undefined());
+        let undefined = undefined && self.may_be_undefined(inner);
+        if self.dead() || !(undefined || self.parts_hold_view(inner)) {
             return None;
         }
         let vt = self.cx.ty(inner);
@@ -89,7 +105,7 @@ impl FnLower<'_, '_> {
         self.branch(Operand::Copy(nil), yes, no);
         self.switch_to(yes);
         self.drop_glue(vp.clone(), inner);
-        let none = self.none_value(ty);
+        let none = self.undefined_nothing(ty);
         self.assign(out.clone(), Rvalue::Use(none));
         self.goto(join);
         self.switch_to(no);

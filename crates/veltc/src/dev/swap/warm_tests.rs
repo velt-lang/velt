@@ -14,6 +14,7 @@ use super::warm_harness::{mutate, Rng};
 mod differential;
 mod found;
 mod lazy_return;
+mod plain_tuples;
 
 use differential::{edit, refused, reloads, write, Differential, Reload};
 

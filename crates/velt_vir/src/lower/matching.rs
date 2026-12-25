@@ -10,7 +10,7 @@ use velt_sema::hir::{self, Pat, TyId, UseMode};
 use super::pattern::{binds_by_ref, RefBinds};
 use super::stabilize::shared_place;
 use super::{FnLower, ScopeKind};
-use crate::vir::{BlockId, Local, Operand, Place, Terminator, Ty};
+use crate::vir::{BlockId, Local, Operand, Place, Ty};
 
 /// What every arm of one `match` shares.
 struct ArmCx<'p> {
@@ -20,6 +20,8 @@ struct ArmCx<'p> {
     /// The scrutinee is owned by the match (dropped per arm, minus what the arm moved out).
     owned: bool,
     res: Option<Local>,
+    /// The type of the match's value.
+    to: TyId,
     join: BlockId,
 }
 
@@ -50,6 +52,7 @@ impl FnLower<'_, '_> {
             return v;
         }
         let sty = self.sub(scrutinee.ty);
+        let live = self.live_arms(arms, sty);
         self.push_scope(ScopeKind::Temps);
         // Through a counted object (or a shared cell) other owners may replace the scrutinee
         // while an arm runs: match on a share of it (semantics stage 2, stabilize.rs).
@@ -58,7 +61,7 @@ impl FnLower<'_, '_> {
         // null`) has read it before an arm runs, so it needs no share either.
         let frozen = self.frozen_root(scrutinee);
         if frozen {
-            arms.iter().for_each(|a| self.freeze_bindings(&a.pat));
+            live.iter().for_each(|a| self.freeze_bindings(&a.pat));
         }
         // `await f()` of a sync-or-async result: the call's promise is awaited right away
         // (async_fn/lazy_union.rs).
@@ -66,7 +69,7 @@ impl FnLower<'_, '_> {
             self.lazy_call = true;
         }
         let v = match !frozen
-            && !arms.iter().all(only_tests)
+            && !live.iter().all(|a| only_tests(a))
             && (self.through_counted(scrutinee, sty) || self.in_shared_cell(scrutinee))
         {
             true => {
@@ -116,7 +119,7 @@ impl FnLower<'_, '_> {
         // by move (a `string | undefined` converted to `string | null | undefined` at its last
         // use) is frozen as well, so a consumer copies it (frozen.rs).
         if !owned && (frozen || self.is_ref_load(scrutinee)) {
-            arms.iter()
+            live.iter()
                 .for_each(|a| self.borrow_bindings(&a.pat, frozen));
         }
         // A moved-from local may be reassigned inside an arm: match on a private copy.
@@ -132,20 +135,21 @@ impl FnLower<'_, '_> {
             ty: sty,
             owned,
             res,
+            to: self.sub(ty),
             join: self.new_block(),
         };
-        let pats: Vec<&Pat> = arms.iter().map(|a| &a.pat).collect();
-        let plan = arms
+        let pats: Vec<&Pat> = live.iter().map(|a| &a.pat).collect();
+        let plan = live
             .iter()
             .all(|a| a.guard.is_none())
             .then(|| self.switch_plan(&sp, sty, &pats))
             .flatten();
         match plan {
             Some(plan) => {
-                let blocks: Vec<_> = arms.iter().map(|_| self.new_block()).collect();
+                let blocks: Vec<_> = live.iter().map(|_| self.new_block()).collect();
                 let unreachable = self.new_block();
                 self.emit_switch(plan, &blocks, unreachable);
-                for (a, b) in arms.iter().zip(blocks) {
+                for (a, b) in live.iter().zip(blocks) {
                     self.switch_to(b);
                     self.push_scope(ScopeKind::Block);
                     self.bind_frozen(frozen, &a.pat, &sp, sty);
@@ -154,10 +158,13 @@ impl FnLower<'_, '_> {
                 self.switch_to(unreachable);
             }
             None => {
-                for a in arms {
+                for a in live {
                     let next = self.new_block();
                     self.push_scope(ScopeKind::Block);
-                    self.test_pat(&a.pat, &sp, sty, next);
+                    match self.takes_undefined(&a.pat, sty) {
+                        true => self.test_undefined(&sp, sty, next),
+                        false => self.test_pat(&a.pat, &sp, sty, next),
+                    }
                     self.bind_frozen(frozen, &a.pat, &sp, sty);
                     if let Some(g) = &a.guard {
                         self.push_scope(ScopeKind::Temps);
@@ -177,7 +184,7 @@ impl FnLower<'_, '_> {
         if self.holds_union_view(sty) {
             self.view_panic();
         }
-        self.terminate(Terminator::Unreachable);
+        self.no_member(sty);
         self.switch_to(arm.join);
         self.pop_scope();
         let ty = self.sub(ty);
@@ -221,7 +228,11 @@ impl FnLower<'_, '_> {
             self.own_rest(cx.place.clone(), cx.ty, Rc::new(a.pat.clone()));
         }
         self.push_scope(ScopeKind::Temps);
-        let v = self.consume(&a.body);
+        let undefined = self.takes_undefined(&a.pat, cx.ty) && self.cx.is_never(a.body.ty);
+        let v = match undefined {
+            true => self.converted_undefined(cx.to),
+            false => self.consume(&a.body),
+        };
         if let Some(r) = cx.res {
             self.store(Place::local(r), v);
         }
@@ -294,6 +305,9 @@ impl FnLower<'_, '_> {
             return;
         }
         let ty = self.sub(init.ty);
+        if self.literal_apart(pat, init, ty) {
+            return;
+        }
         // `const c = a.load()` of a reference `Atomic`, bound by reference (sema
         // `borrowed_load`): the loaded reference, uncounted and never released (atomic_ref.rs).
         if matches!(pat.kind, hir::PatKind::Binding(_, UseMode::Borrow)) && self.is_ref_load(init) {
@@ -350,6 +364,9 @@ impl FnLower<'_, '_> {
                     }
                     false => self.place_of(v, ty),
                 };
+                if !frozen {
+                    self.refers_to_place(pat, (!shared).then_some(init));
+                }
                 self.bind_frozen(frozen, pat, &p, ty);
             }
             return;
@@ -362,8 +379,11 @@ impl FnLower<'_, '_> {
         let at = shared_place(init).unwrap_or(init);
         let by_ref = binds_by_ref(pat);
         let (how, written) = if by_ref && local_place(at) {
-            let others =
-                self.cx.counted(ty) || self.through_counted(at, ty) || self.in_shared_cell(at);
+            // A counted object is held to the end of the scope (`own_rest`), whatever happens to
+            // the place: a part stays unless something writes a field on the way to it.
+            let held = self.cx.counted(ty) && self.init_locals.is_none();
+            let others = !held
+                && (self.cx.counted(ty) || self.through_counted(at, ty) || self.in_shared_cell(at));
             match others {
                 true => (RefBinds::Share, true),
                 false => (RefBinds::Proven, false),
@@ -402,6 +422,9 @@ impl FnLower<'_, '_> {
             true => self.place_of(v, ty),
             false => Place::local(self.copy_to_temp(v, vt)),
         };
+        if !in_place {
+            self.note_plain_tuple(sp.local, init, ty);
+        }
         // A counted value is released whole (bindings out of it are shares, `drop_rest`): owned
         // while the pattern binds too, so that an error leaving it (a typed proxy's `get` trap
         // throwing, #4396) releases it.
@@ -411,7 +434,9 @@ impl FnLower<'_, '_> {
         }
         let outer_copy = std::mem::replace(&mut self.binds_copy, !in_place);
         let stores = self.stores_while_bound(pat, None);
+        self.part_private = if in_place || whole { 0 } else { 2 };
         self.bind_declared((pat, how, written), stores, &sp, ty, true);
+        self.part_private = 0;
         self.binds_copy = outer_copy;
         if whole {
             self.take_temp(&sp);

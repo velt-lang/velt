@@ -1,0 +1,43 @@
+// A type that grows without end by a union, or that is a class, is refused before anything walks
+// what it reaches.
+interface Either<X> {
+  v: X;
+  next: Either<X | { k: X }> | null;
+}
+
+class Node<X> {
+  v: X | null = null;
+  next: Node<{ x: X }> | null = null;
+}
+
+class Base<X> {
+  b: X | null = null;
+}
+
+class Derived<X> extends Base<{ x: X }> {
+  next: Derived<{ x: X }> | null = null;
+}
+
+function either(): number {
+  const e: Either<string> = { v: "a", next: null };
+  const held: any = e;
+  return Object.keys(held).length;
+}
+
+function node(): string | null {
+  return JSON.parse<Node<string>>("{}").v;
+}
+
+function derived(): boolean {
+  return JSON.parse<Derived<string>>("{}").next === null;
+}
+
+interface Pair<X> {
+  v: X;
+  next: Pair<[X, X]>[];
+}
+function cast(u: unknown): string {
+  return (u as Pair<string>).v;
+}
+
+console.log(either(), node(), derived(), typeof cast);

@@ -102,6 +102,12 @@ impl FnCx<'_, '_> {
             if Some(*d) == self.cx.prelude_adt("Set") || Some(*d) == self.cx.prelude_adt(SET))
     }
 
+    /// Is `t` std's `Map<K, V>`?
+    pub(super) fn is_std_map(&self, t: TyId) -> bool {
+        matches!(self.cx.ty.kind(t), TyKind::Adt(d, _)
+            if Some(*d) == self.cx.prelude_adt("Map"))
+    }
+
     /// `for (kind pattern of src) body` over the checked iterable `src` (see the module docs).
     pub(super) fn for_of_iterable(
         &mut self,

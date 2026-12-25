@@ -79,7 +79,7 @@ impl FnLower<'_, '_> {
         self.assign(fv.clone(), Rvalue::Use(s));
         self.goto(join);
         self.switch_to(join);
-        let (argv, mut pts) = self.borrow_args(args, None, false, false);
+        let (argv, mut pts) = self.borrow_args(args, None, false, None);
         let rvt = self.cx.ty(ret);
         let res = (rvt != Ty::Unit).then(|| Place::local(self.temp(rvt)));
         let (cold, hot, join) = (self.new_block(), self.new_block(), self.new_block());

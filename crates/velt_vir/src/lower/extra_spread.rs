@@ -11,7 +11,9 @@
 use velt_sema::hir::{self, spread_lit::SpreadLit, TyId, TyKind};
 use velt_sema::key_order::{claimable, plan_parts, PlanPart, STEP_INDEX, STEP_SOME};
 
+use super::any::{TAG_NULL, TAG_UNDEFINED};
 use super::hook_calls::{self as hooks, ty, Construct, HookTy};
+use super::operand::proj;
 use super::{cint, FnLower, ScopeKind};
 use crate::vir::{self, BinOp, Const, Operand, Place, Proj, Rvalue, Ty, STR_AGG};
 
@@ -366,15 +368,19 @@ impl FnLower<'_, '_> {
         let avt = self.cx.ty(any);
         let held = Place::local(self.copy_to_temp(v, avt));
         let field = self.cx.member_ty(ty, i);
+        self.claim_is_nothing(&held, any, field);
         let new = self.any_unbox(&held, any, field);
         if self.dead() {
             return;
         }
         let vt = self.cx.ty(field);
-        let new = Operand::Copy(Place::local(self.copy_to_temp(new, vt)));
         let p = self.field_place(at, ty, i);
-        self.drop_glue(p.clone(), field);
-        self.store(p.clone(), new);
+        // A type of one value (`"button"`) has nothing to store: it is that one, or refused above.
+        if vt != Ty::Unit {
+            let new = Operand::Copy(Place::local(self.copy_to_temp(new, vt)));
+            self.drop_glue(p.clone(), field);
+            self.store(p.clone(), new);
+        }
         if let Some(flag) = self.cx.presence_slot(ty, i) {
             let mut present = p;
             if let Some(Proj::Field(f)) = present.proj.last_mut() {
@@ -383,6 +389,41 @@ impl FnLower<'_, '_> {
             let yes = Operand::Const(Const::Bool(true), Ty::Bool);
             self.assign(present, Rvalue::Use(yes));
         }
+    }
+
+    /// A `TypeError` for the value at `p`, an `any`, that a field of type `null`, `undefined` or both
+    /// gets and that is another: the conversion to such a type tests nothing.
+    fn claim_is_nothing(&mut self, p: &Place, any: TyId, field: TyId) {
+        let (mut null, mut undefined, mut t) = (false, false, field);
+        loop {
+            match self.cx.kind(t) {
+                TyKind::Option(p, n) => {
+                    null |= n.has_null();
+                    undefined |= n.has_undefined();
+                    t = p;
+                }
+                TyKind::Unit => {
+                    undefined = true;
+                    break;
+                }
+                TyKind::Never if null || undefined => break,
+                _ => return,
+            }
+        }
+        let tag = self.any_tag_of(Operand::Copy(proj(p, Proj::Field(1))));
+        // `undefined` is the tag below that of `null`.
+        let (op, last) = match (null, undefined) {
+            (true, true) => (BinOp::Le, TAG_NULL),
+            (true, false) => (BinOp::Eq, TAG_NULL),
+            _ => (BinOp::Eq, TAG_UNDEFINED),
+        };
+        let ok = Rvalue::Binary(op, tag, cint(last as i128, Ty::U64));
+        let ok = self.rvalue_temp(Ty::Bool, ok);
+        let (yes, no) = (self.new_block(), self.new_block());
+        self.branch(ok, yes, no);
+        self.switch_to(no);
+        self.any_type_error_owning(p, any, field);
+        self.switch_to(yes);
     }
 
     /// The fields `keys` of the new object's type `ty`, given values next.
@@ -422,7 +463,7 @@ impl FnLower<'_, '_> {
     }
 
     /// The array at `p`, of type `sa`, as a hook's argument.
-    fn array_arg(&mut self, p: &Place, sa: TyId) -> Operand {
+    pub(super) fn array_arg(&mut self, p: &Place, sa: TyId) -> Operand {
         match self.cx.ty(sa) {
             Ty::Ptr => Operand::Copy(p.clone()),
             _ => self.addr(p.clone()),

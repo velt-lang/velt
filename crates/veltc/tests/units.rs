@@ -733,8 +733,8 @@ fn from_disk(o: &std::process::Output) -> Option<bool> {
 #[test]
 fn a_program_that_changes_std_neither_loads_nor_keeps_std_s_unit() {
     let plain = r#"
-import type { ParamSink } from "velt/db";
-export function f(s: ParamSink): number {
+import type { DecompressOptions } from "velt/compress";
+export function f(s: DecompressOptions): number {
   return s.probeExt ?? 0;
 }
 function main() {
@@ -742,7 +742,7 @@ function main() {
 }
 "#;
     let block =
-        "declare module \"velt/db\" {\n  interface ParamSink {\n    probeExt?: number;\n  }\n}\n";
+        "declare module \"velt/compress\" {\n  interface DecompressOptions {\n    probeExt?: number;\n  }\n}\n";
     let augmenting = plain.replacen("export function", &format!("{block}export function"), 1);
     let whole = check_in(None, &augmenting);
     let said = String::from_utf8_lossy(&whole.stderr).to_string();

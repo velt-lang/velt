@@ -53,20 +53,20 @@ fn a_changed_helper_selects_the_tests_beside_it() {
         "tests/std/net/a.test.velt",
         "tests/std/net/b.test.velt",
         "tests/std/fs/c.test.velt",
-        "packages/redis/tests/support.velt",
-        "packages/redis/tests/x.test.velt",
+        "packages/web/tests/support.velt",
+        "packages/web/tests/x.test.velt",
     ];
     let s = sel(
         &[
             "tests/std/net/_server.velt",
-            "packages/redis/tests/support.velt",
+            "packages/web/tests/support.velt",
         ],
         &files,
     );
     assert_eq!(
         s.velt_tests.iter().map(String::as_str).collect::<Vec<_>>(),
         [
-            "packages/redis/tests/x.test.velt",
+            "packages/web/tests/x.test.velt",
             "tests/std/net/a.test.velt",
             "tests/std/net/b.test.velt",
         ]
@@ -251,6 +251,14 @@ fn every_run_is_told_it_runs_under_load_and_the_generator_host_gets_the_runs_lim
         let cmd = run_command(root, &target, dir);
         assert_eq!(env(&cmd, UNDER_LOAD).as_deref(), Some("1"));
         assert_eq!(env(&cmd, GENERATOR_TIMEOUT), limit);
+        // No run inherits a compiler wrapper: an sccache server a run starts would keep the run's
+        // temporary directory, which `run_one` deletes, and fail every later run's cargo build.
+        for var in WRAPPERS {
+            assert!(
+                cmd.get_envs().any(|(k, v)| k == var && v.is_none()),
+                "{var} is not removed from a run's environment"
+            );
+        }
     }
     // A limit the environment sets is not replaced.
     let mut cmd = Command::new("t");

@@ -1,0 +1,63 @@
+// check: no leaks
+// The props of a component have every key of an object spread into the element, also those the
+// object's type lacks, as in `jsx(C, { ...at })`.
+import { renderToStringSync } from "velt/jsx";
+
+type At = { id: string };
+
+let reads = 0;
+
+function hidden(more: object): At {
+  reads += 1;
+  return Object.assign({ id: `id ${reads}, a long text` }, more) as any as At;
+}
+
+function Keys(p: { id: string; kind?: string; children?: JSX.Element }): JSX.Element {
+  const { children, ...rest } = p;
+  return (
+    <i title={rest.kind ?? "none"}>
+      {JSON.stringify(rest)}
+      {children ?? null}
+    </i>
+  );
+}
+
+/** Passes on what it doesn't know. */
+function Wrap(p: { id: string }): JSX.Element {
+  const { id, ...rest } = p;
+  return <Keys id={`wrapped ${id}`} {...rest} />;
+}
+
+function Twice(p: { id: string }): JSX.Element {
+  return (
+    <b>
+      <Wrap {...p} />
+      <Keys {...p} id="last" />
+    </b>
+  );
+}
+
+function show(e: JSX.Element): void {
+  console.log(renderToStringSync(e).replaceAll("&quot;", "'"));
+}
+
+const at = hidden({ title: "t", list: [1, 2] });
+show(<Keys {...at} />);
+show(<Keys id="before" {...at} />);
+show(<Keys {...at} id="after" />);
+show(
+  <Keys {...hidden({ title: "called once" })} kind="k">
+    <b>child</b>
+  </Keys>,
+);
+// A key the type lacks is a prop of the component: over the attribute before it, under one after it.
+show(<Keys kind="before" {...hidden({ kind: "spread" })} />);
+show(<Keys {...hidden({ kind: "spread" })} kind="after" />);
+show(<Keys {...hidden({ a: 1 })} {...hidden({ b: 2, a: 3 })} />);
+show(<Wrap {...at} />);
+show(<Twice {...at} />);
+show(<Keys key="k" {...hidden({})} />);
+// No other keys.
+const plain: At = { id: "plain" };
+show(<Keys {...plain} />);
+console.log(Object.keys(at).join(), reads);

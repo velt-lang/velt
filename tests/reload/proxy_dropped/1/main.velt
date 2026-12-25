@@ -1,7 +1,7 @@
 // A version that stops proxying a class (#2653): the running version stored proxies of `Box` in
-// module state, which the new code would read as plain objects, so `velt dev` restarts. `Other`
-// stays proxied, so the `any` glue both versions have survives the edit and only the seed's proxy
-// sets (`CountedSeed::representation_change`) tell the versions apart.
+// module state. The new version's code still takes a `Box` for a possible proxy (the counted
+// types carried over name it), but no longer has the glue of a `Box` held as `any`, which those
+// proxies call: `velt dev` restarts.
 import { serve } from "http-server";
 
 class Box {

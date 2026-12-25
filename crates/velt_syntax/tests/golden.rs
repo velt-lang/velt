@@ -35,6 +35,7 @@ fn golden_m1_files_parse() {
                 | "generator_syntax.velt"
                 | "generator_done_undefined.velt"
                 | "private_names_syntax.velt"
+                | "protected_places.velt"
                 | "quoted_property_names_reserved.velt"
                 | "type_param_defaults_required.velt"
                 | "class_expression_named.velt"
@@ -74,6 +75,8 @@ fn golden_m1_files_parse() {
                 | "decorators_default_expression.velt"
                 | "decorators_class_binding.velt"
                 | "new_target_outside.velt"
+                | "setter_without_type.velt"
+                | "super_not_the_class.velt"
         ) {
             continue;
         }

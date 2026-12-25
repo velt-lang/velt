@@ -1,0 +1,155 @@
+// `new Promise` without a written type takes it from where it stands: the `return` of an async function,
+// a union with a promise in it, one branch of a conditional; its executor may take no parameters.
+function wait(ms: number): Promise<void> {
+  return new Promise((r) => {
+    setTimeout(r, ms);
+  });
+}
+
+async function wait2(ms: number): Promise<void> {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+async function ev(ok: boolean): Promise<string> {
+  return new Promise((res, rej) => {
+    setTimeout(
+      () => {
+        if (ok) {
+          res("fine");
+        } else {
+          rej(new Error("bad"));
+        }
+      },
+      1,
+    );
+  });
+}
+
+await wait(1);
+await wait2(1);
+console.log(await ev(true));
+try {
+  await ev(false);
+} catch (e) {
+  console.log((e as Error).message);
+}
+const never = new Promise<string>(() => {});
+console.log(await Promise.race([never, ev(true)]));
+let n = 0;
+const run = new Promise<void>(() => {
+  n++;
+});
+console.log(n, run instanceof Promise);
+const th = new Promise<number>(() => {
+  throw new Error("in executor");
+});
+try {
+  await th;
+} catch (e) {
+  console.log((e as Error).message);
+}
+
+class T {
+  #r: ((v: number) => void) | null = null;
+  async next(): Promise<number> {
+    return new Promise((r) => {
+      this.#r = r;
+    });
+  }
+  push(v: number): void {
+    this.#r?.(v);
+  }
+}
+
+const t = new T();
+const x = t.next();
+t.push(5);
+console.log(await x);
+{
+  async function g(x: number): Promise<number> {
+    if (x > 5) {
+      throw new Error("big " + x);
+    }
+    return x;
+  }
+  async function a(c: number): Promise<number> {
+    return c > 1
+      ? new Promise((r, no) => {
+        if (c > 2) {
+          r(c);
+        } else {
+          no(new Error("two"));
+        }
+      })
+      : g(c + 5);
+  }
+  async function b(c: number): Promise<number> {
+    return c > 1
+      ? g(c + 4)
+      : new Promise((r) => {
+        r(c);
+      });
+  }
+  async function d(c: number): Promise<number> {
+    return c > 1 ? Promise.reject(new RangeError("r")) : c > 0 ? 9 : Promise.resolve(4);
+  }
+  async function e(c: boolean): Promise<void> {
+    return c
+      ? new Promise((r) => {
+        r();
+      })
+      : Promise.resolve();
+  }
+  async function f(c: boolean): Promise<string[]> {
+    return c ? Promise.resolve([]) : Promise.all([Promise.resolve("q")]);
+  }
+  async function h(m: Map<string, Promise<number>>, k: string): Promise<number> {
+    return m.get(k) ?? Promise.resolve(-1);
+  }
+  const i = async (c: boolean): Promise<{ v: number | null }> =>
+    (
+      c
+        ? { v: null }
+        : new Promise((r) => {
+          r({ v: 2 });
+        })
+    );
+  async function told(p: Promise<number>): Promise<string> {
+    try {
+      return "v" + await p;
+    } catch (e) {
+      return (e as Error).name + ":" + (e as Error).message;
+    }
+  }
+  console.log(
+    await told(a(0)),
+    await told(a(1)),
+    await told(a(2)),
+    await told(a(3)),
+    await told(b(1)),
+    await told(b(2)),
+    await told(b(1.5)),
+    await told(d(0)),
+    await told(d(1)),
+    await told(d(2)),
+  );
+  console.log(
+    await e(true) === undefined,
+    await f(true),
+    await f(false),
+    await h(new Map(), "a"),
+    await h(new Map([["a", g(3)]]), "a"),
+    await i(true),
+    await i(false),
+  );
+}
+const u: number | Promise<number> = new Promise((r) => {
+  r(1);
+});
+const mk: () => string | Promise<string> = () => new Promise((r) => {
+  r("made");
+});
+const o = async (): Promise<number | undefined> => new Promise((r) => {
+  r(undefined);
+});
+console.log(await u, await mk(), await o());

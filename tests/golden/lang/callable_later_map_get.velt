@@ -1,0 +1,20 @@
+// A cast that narrows a callable object a call may not give (`map.get(k) as C`, of a
+// `C | undefined`), followed by an `Object.assign` onto it: the cast as written, which changes
+// the object in the map (not the split of callable_later_assign, which is only for a call giving
+// a plain function).
+interface C {
+  (n: number): string;
+  key: string;
+}
+
+const m = new Map<string, C>();
+const o = Object.assign((n: number): string => `o${n}`, { key: "first" }) as C;
+m.set("a", o);
+
+function up(): void {
+  const w = m.get("a") as C;
+  Object.assign(w, { key: "upd" });
+}
+
+up();
+console.log(o.key, m.get("a")!(1), m.get("a")!.key);

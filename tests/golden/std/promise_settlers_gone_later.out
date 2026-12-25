@@ -1,0 +1,48 @@
+all, settled again: 2
+all, settled below again: 2
+all, settled below: 2
+all, settled: 2
+arrow, settled again: settled, true
+arrow, settled below again: settled, true
+arrow, settled below: settled, true
+arrow, settled: settled, true
+call, settled again: over
+call, settled again: settled, 1
+call, settled below again: over
+call, settled below again: settled, 1
+call, settled below: over
+call, settled below: settled, 1
+call, settled: over
+call, settled: settled, 1
+caught, settled again: over
+caught, settled again: settled, 1
+caught, settled below again: over
+caught, settled below again: settled, 1
+caught, settled below: over
+caught, settled below: settled, 1
+caught, settled: over
+caught, settled: settled, 1
+nested, settled again: over
+nested, settled again: settled, 1
+nested, settled below again: over
+nested, settled below again: settled, 1
+nested, settled below: over
+nested, settled below: settled, 1
+nested, settled: over
+nested, settled: settled, 1
+outer, true
+outer, true
+outer, true
+outer, true
+race, settled again: settled
+race, settled below again: settled
+race, settled below: settled
+race, settled: settled
+settled, settled again: 1
+settled, settled below again: 1
+settled, settled below: 1
+settled, settled: 1
+then, settled again: settled
+then, settled below again: settled
+then, settled below: settled
+then, settled: settled

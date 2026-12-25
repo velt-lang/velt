@@ -37,7 +37,9 @@ struct Seen {
     open: bool,
     /// Its body matters to a program whatever it throws: something it is given holds code.
     looks: bool,
-    /// The same, in what it calls too: it starts a task, or calls through an `any`.
+    /// The same, in what it calls too: it starts a task, calls through an `any`, or calls a
+    /// function whose code is generated for the types it is called with, which only its body says
+    /// (`Response.json<T>` calls `JSON.parse<T>`, that the generated `parseJsonTop<T>`).
     starts: bool,
     /// The modules of what it runs, and of what that runs.
     ran: Modules,
@@ -117,6 +119,8 @@ pub(crate) fn make(cx: &mut Ctx, fns: &[DefId]) {
         let beyond = beyond.get(&i).into_iter().flat_map(Modules::iter);
         let beyond = beyond.map(|b| cx.modules[b].path.clone()).collect();
         made.modules.push((m.path.clone(), m.file, records, beyond));
+        let to = (cx.import_targets[i].values()).map(|&t| cx.modules[t].path.clone());
+        made.imports.insert(m.path.clone(), to.collect());
     }
     *MADE.lock().unwrap_or_else(|e| e.into_inner()) = Some(made);
 }
@@ -153,6 +157,7 @@ fn look(cx: &mut Ctx, d: DefId, holds: &mut HoldsCode) -> Seen {
         let owner = cx.try_fn(g).filter(|f| f.kind == FnKind::Method);
         s.classes.extend(owner.and_then(|f| f.owner));
     }
+    s.starts |= s.runs.iter().any(|&g| cx.generator_of(g).is_some());
     // One that isn't there has no body to compare.
     s.open |= s.runs.iter().any(|&g| cx.try_fn(g).is_none());
     let modules = s.runs.iter().filter_map(|&g| cx.try_fn(g));

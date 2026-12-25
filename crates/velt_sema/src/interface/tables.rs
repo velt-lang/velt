@@ -45,9 +45,12 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         generator_throw,        // "flags"
         nothing_slots,          // "flags"
         any_calls_throw,        // "flags"
+        refusals_caught,        // "flags"
         proxy_field_errors,     // "flags"
         any_generators,         // "flags"
+        any_generator_casts,    // "flags"
         closes_delegates,       // "flags"
+        gives_cause,            // "flags"
         upcasts,                // "implementations"
         upcast_impls,           // "implementations"
         cpu_targets: _,         // Per function.
@@ -243,7 +246,9 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
     let objects: Vec<(u64, u64)> = (object_views.pairs.iter())
         .map(|&(s, t)| (h.ty(s), h.ty(t)))
         .collect();
-    let views = (views, objects);
+    let uncopied: Vec<u64> = object_views.uncopied.iter().map(|&t| h.ty(t)).collect();
+    let extended = h.sorted_names(object_views.extended.iter().copied());
+    let views = (views, objects, uncopied, extended);
     let dynamic = finish((
         members,
         array_methods_open,
@@ -289,10 +294,11 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         record_fills,
         generator_throw,
         nothing_slots,
-        any_calls_throw,
+        (any_calls_throw, refusals_caught),
         proxy_field_errors,
         any_generators,
-        closes_delegates,
+        any_generator_casts,
+        (closes_delegates, gives_cause),
     );
     let flags = finish((bits, format!("{hooks_demanded:?} {c_callbacks}")));
     vec![

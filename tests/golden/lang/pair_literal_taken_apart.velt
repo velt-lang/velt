@@ -1,0 +1,78 @@
+// check: no leaks
+// check: heap blocks at most 100
+// `let [a, b] = [x, y]` makes no array, in debug too, where the program also casts an `any` to a type
+// with such a pair, which makes every pair an object. What Node prints.
+type Box = { at: [number, number]; names: [string, string[]]; o?: number };
+const held: any = { at: [1, 2], names: ["n", ["m"]] };
+const box = held as Box;
+
+function down(n: number): number {
+  let [low, high]: [number, number] = [0, n];
+  while (low < high) {
+    high -= 1;
+  }
+  return low + high;
+}
+
+let sum = 0;
+for (let i = 0; i < 1000; i++) {
+  sum += down(2);
+  const [a, b]: [number, number] = [i, i + 1];
+  sum += a - b;
+}
+console.log(box.at[0], box.names[1], sum);
+
+// The elements are all evaluated first, in order.
+const order: string[] = [];
+function say(x: number): number {
+  order.push("" + x);
+  return x;
+}
+let [p, q]: [number, number] = [say(1), say(2)];
+[p, q] = [q, p];
+[p, q] = [say(p + q), say(p - q)];
+console.log(p, q, order);
+
+// Names that are objects, captured, written, thrown past.
+class Item {
+  constructor(public n: number) {}
+}
+
+function objects(n: number): number {
+  const [name, list]: [string, string[]] = ["n" + n, ["a", "b" + n]];
+  list.push(name);
+  let [first, second]: [Item, Item] = [new Item(n), new Item(n + 1)];
+  const both = first;
+  first = second;
+  const grow = () => {
+    second = new Item(second.n + 10);
+    list.push("grown");
+  };
+  grow();
+  return list.length + both.n + first.n + second.n;
+}
+
+function fails(n: number): Item {
+  if (n > 1) {
+    throw new Error("no " + n);
+  }
+  return new Item(n);
+}
+
+function thrown(n: number): string {
+  try {
+    const [x, y]: [Item, Item] = [new Item(n), fails(n)];
+    return "made " + (x.n + y.n);
+  } catch (e) {
+    return (e as Error).message;
+  }
+}
+
+const items = { pair: [new Item(1), new Item(2)], o: 1 } as any as { pair: [Item, Item]; o?: number };
+console.log(objects(1), objects(2), thrown(1), thrown(2), items.pair[1].n);
+const fns: (() => number)[] = [];
+for (let i = 0; i < 3; i++) {
+  let [k, twice]: [number, number] = [i, i * 2];
+  fns.push(() => (k += twice));
+}
+console.log(fns.map((f) => f() + f()));

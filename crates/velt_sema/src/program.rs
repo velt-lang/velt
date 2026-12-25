@@ -121,9 +121,12 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         generator_throw,
         nothing_slots,
         any_calls_throw,
+        refusals_caught,
         proxy_field_errors,
         any_generators,
+        any_generator_casts,
         closes_delegates,
+        gives_cause,
         upcasts,
         upcast_impls,
         cpu_targets,
@@ -190,10 +193,12 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         ("generator_throw", one((generator_throw, nothing_slots))),
         (
             "any_calls_throw",
-            one((any_calls_throw, proxy_field_errors)),
+            one((any_calls_throw, proxy_field_errors, refusals_caught)),
         ),
         ("any_generators", one(any_generators)),
+        ("any_generator_casts", one(any_generator_casts)),
         ("closes_delegates", one(closes_delegates)),
+        ("gives_cause", one(gives_cause)),
         ("upcasts", set(upcasts)),
         ("upcast_impls", set(upcast_impls)),
         ("cpu_targets", set(cpu_targets)),
@@ -243,6 +248,11 @@ fn build(
     if cx.lazy.check_only && cx.units_stage == crate::units::Stage::App {
         cx.defs.absent_unread();
     }
+    cx.pair_literal_views();
+    let instances: Vec<_> = generated.keys().cloned().collect();
+    crate::timings::pass("key_order_seen", || {
+        crate::key_order_seen::forget_unseen(&mut cx, &instances)
+    });
     let type_names = readonly::erase(&mut cx, &mut generated);
     let instances = crate::key_order_shapes::shape_orders(&cx, &cx.key_orders);
     cx.key_orders.extend(instances);
@@ -254,6 +264,7 @@ fn build(
     let dyn_members = any::dyn_members(&mut cx);
     let (array_methods_open, any_call_names) = body::expr::proxy_method_values::finish(&mut cx);
     let closes_delegates = crate::delegate_close::finish(&mut cx, &any_call_names);
+    let gives_cause = crate::names_cause::gives_cause(&cx);
     let (upcasts, upcast_impls) = cx.upcast_tables();
     let extension_impls = collect::ext_impls::hir_bounds(&cx);
     let dyn_bounds = collect::ext_impls::dyn_bounds(&mut cx);
@@ -263,12 +274,16 @@ fn build(
     let any_calls_throw = cx.any_calls_flagged();
     let proxy_field_errors = cx.fn_sites.proxy_fields;
     let any_generators = cx.any_generators();
+    let any_generator_casts = cx.any_generator_casts;
     let any_rejecting = (std::mem::take(&mut cx.fn_sites.rejecting).into_iter())
         .map(|t| cx.erase_type(t))
         .collect();
     let c_callbacks = c_callbacks(&cx);
+    let string_sites = cx.string_sites();
     let code_written = crate::ownership::code_written(&cx);
-    let (extra_keys, extra_sources) = crate::extra_keys::program_types(&mut cx, &hooks_demanded);
+    let extended = crate::extra_keys::extended(&mut cx);
+    let (extra_keys, extra_sources) =
+        crate::extra_keys::program_types(&mut cx, &hooks_demanded, &extended);
     let source_members = match (&dyn_members, extra_keys.is_empty()) {
         (Some(m), false) => crate::extra_keys::source_members(&cx, m, &extra_keys),
         _ => vec![],
@@ -314,7 +329,7 @@ fn build(
         ..
     } = cx;
     let any_fn_views = fn_views.into_program();
-    let object_views = object_impls.views.into_program();
+    let object_views = (object_impls.views).into_program(extended, string_sites);
     let mut program = hir::Program {
         types: ty.table,
         defs: (defs.into_vec().into_iter())
@@ -353,9 +368,12 @@ fn build(
         generator_throw: gen_throw,
         nothing_slots: cx.nothing_slots,
         any_calls_throw,
+        refusals_caught: cx.refusals_caught,
         proxy_field_errors,
         any_generators,
+        any_generator_casts,
         closes_delegates,
+        gives_cause,
         super_calls: super_calls.into_iter().collect(),
         upcasts,
         upcast_impls,
@@ -408,7 +426,70 @@ fn build(
         },
     };
     crate::gpu::fill(&mut program, gpu_made, &gpu_printed);
+    sort_c_exports(&mut program);
     (program, diags)
+}
+
+/// The program's `@export` functions in a fixed order, whatever order they were checked in: std's
+/// are checked when a module is added, which is earlier when a signature's `typeof f` checks
+/// `f`'s body early (#6407), and the program's code is the same either way. The program's own
+/// come first, in the order they are declared; then std's, by their functions' names, which start
+/// with their modules' paths (a std module's file number depends on when it was loaded). The
+/// index an `exportedAddress(f)` holds (`Intrinsic::ExportedAddress`) follows.
+fn sort_c_exports(p: &mut hir::Program) {
+    let keys: Vec<_> = (p.c_exports.iter())
+        .map(|e| {
+            let name = match p.def(e.def) {
+                hir::Def::Fn(f) => f.name.clone(),
+                _ => String::new(),
+            };
+            match name.starts_with("std/") {
+                false => (false, e.span.file, e.span.lo, String::new()),
+                true => (true, Default::default(), 0, name),
+            }
+        })
+        .collect();
+    let mut order: Vec<usize> = (0..p.c_exports.len()).collect();
+    order.sort_by(|&a, &b| keys[a].cmp(&keys[b]));
+    if order.iter().enumerate().all(|(i, &o)| i == o) {
+        return;
+    }
+    let mut new_index = vec![0u128; order.len()];
+    for (n, &o) in order.iter().enumerate() {
+        new_index[o] = n as u128;
+    }
+    let mut old: Vec<Option<hir::CExport>> = std::mem::take(&mut p.c_exports)
+        .into_iter()
+        .map(Some)
+        .collect();
+    p.c_exports = (order.iter())
+        .map(|&o| {
+            old[o]
+                .take()
+                .expect("ICE: sort_c_exports: an export taken twice")
+        })
+        .collect();
+    for d in p.defs.iter_mut() {
+        let hir::Def::Fn(f) = d else {
+            continue;
+        };
+        crate::visit::exprs_mut(&mut f.body.block, &mut |e| {
+            let hir::ExprKind::Call {
+                callee: hir::Callee::Intrinsic(hir::Intrinsic::ExportedAddress),
+                args,
+            } = &mut e.kind
+            else {
+                return;
+            };
+            if let [hir::Expr {
+                kind: hir::ExprKind::Lit(hir::Lit::Int(i)),
+                ..
+            }] = &mut args[..]
+            {
+                *i = new_index[*i as usize];
+            }
+        });
+    }
 }
 
 /// Does the program hand C Velt code to call: an `@export`, a `CFunction` conversion or a

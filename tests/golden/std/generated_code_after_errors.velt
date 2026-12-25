@@ -1,0 +1,27 @@
+// The code generated for `toEqual` of the `i64[]` names its type through what `JSON.stringify`
+// writes, the first that reaches it. The type of that object is another once the program is
+// checked with the errors its wrapper throws, so the code is made again (it didn't compile).
+import { expect } from "velt/test";
+
+function limited<T extends (...a: any[]) => any>(f: T): T {
+  let n = 0;
+  return ((...a: any[]) => {
+    if (++n > 1) {
+      throw new RangeError("limit");
+    }
+    return f(...a);
+  }) as T;
+}
+
+function main() {
+  const ids: i64[] = [1, 2];
+  const g = limited((n: number) => n);
+  console.log(JSON.stringify({ ids, g }));
+  expect(ids).toEqual([1, 2]);
+  try {
+    console.log(g(1));
+    console.log(g(2));
+  } catch (e) {
+    console.log("caught", String(e));
+  }
+}

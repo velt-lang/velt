@@ -23,6 +23,7 @@ fn finder(dir: &Path) -> Finder {
         jit: None,
         debug_runtime: false,
         heap: crate::driver::heap_hooks::ObjectHeap::Hooks,
+        release: false,
     }
 }
 

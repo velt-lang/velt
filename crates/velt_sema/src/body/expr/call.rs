@@ -28,10 +28,12 @@ impl FnCx<'_, '_> {
         let names = self.method_call_names(callee);
         let mark = self.as_is_spans.len();
         self.mark_written_parts(callee, args);
+        let written = self.note_satisfied(callee, type_args, args);
         let outer = self.note_never_args(args);
         let h = (self.never_callee(callee, span))
             .unwrap_or_else(|| self.call_unnoted(callee, type_args, args, optional, exp, span));
         self.f.never_args = outer;
+        self.cx.fn_sites.value_args.truncate(written);
         self.as_is_spans.truncate(mark);
         self.note_method_call(names, &h);
         self.note_moved_elements(callee);
@@ -60,6 +62,10 @@ impl FnCx<'_, '_> {
             });
         }
         if !optional {
+            // `xs.splice(i, undefined)`: no element is deleted.
+            if let Some(args) = self.spliced_none(callee, args) {
+                return self.call(callee, type_args, &args, false, exp, span);
+            }
             // `xs.map((x, i, arr) => …)`: the callback's array parameter (#1441).
             let h = self.array_param_callback(callee, type_args, args, exp, span);
             if let Some(h) = h {
@@ -466,6 +472,7 @@ impl FnCx<'_, '_> {
             js_api: false,
             rest,
             defaults: vec![],
+            consts: vec![],
         };
         let noted = self.note_value_args(&f, args);
         self.guard_async_defaults = closure.is_some_and(|d| self.async_fn(d));
@@ -501,6 +508,7 @@ impl FnCx<'_, '_> {
             let site = self.site_of_value(&f);
             self.cx.note_value_call(span, f.ty, site);
             self.throw_src(crate::defs::ThrowSrc::Indirect(f.ty, site, span));
+            self.promise_call_throws(&f, span);
         }
         let mut f = f;
         set_place_mode(&mut f, UseMode::Borrow);
@@ -566,7 +574,7 @@ impl FnCx<'_, '_> {
             return self.call_value(f, args, span);
         }
         let recv = match &object.kind {
-            ast::ExprKind::Super => return self.super_method_call(prop, args, exp, span),
+            ast::ExprKind::Super => return self.super_call(prop, args, exp, span),
             _ => {
                 // A narrowed union that may hold a view stays the union (`union_view`).
                 self.view_receiver = super::member::is_name(object);

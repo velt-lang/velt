@@ -6,7 +6,7 @@ use std::hash::{Hash, Hasher};
 use rustc_hash::FxHashMap;
 
 use super::build::Root;
-use super::ir::{Buffer, Handle, Item, Program, Ty, VarId};
+use super::ir::{Buffer, Form, Handle, Item, Program, Ty, VarId};
 use super::names::{self, ProgramNames};
 use super::target::Names;
 use super::wgsl::{Wgsl, CHECK};
@@ -164,10 +164,10 @@ fn print_root(
         let text = names::print(program, wgsl, i, names);
         let name = match i {
             // The name in the text is the only one there is.
-            Item::Memory(Ty::Struct(s))
-            | Item::Load(Ty::Struct(s))
-            | Item::Store(Ty::Struct(s)) => &program.structs[s.0].name,
-            Item::Memory(_) | Item::Load(_) | Item::Store(_) => &names.item(i),
+            Item::Memory(Ty::Struct(s), _)
+            | Item::Load(Ty::Struct(s), _)
+            | Item::Store(Ty::Struct(s), _) => &program.structs[s.0].name,
+            Item::Memory(..) | Item::Load(..) | Item::Store(..) => &names.item(i),
             Item::Struct(s) => &program.structs[s.0].name,
             Item::Const(c) => &program.consts[c.0].name,
             Item::Func(f) => &program.funcs[f.0].name,
@@ -212,48 +212,45 @@ fn ty_text(t: Ty, program: &Program, names: &ProgramNames) -> String {
     out
 }
 
-/// Adds the words of `t`, which lies in memory as its `numbers` or as it is.
-fn describe(t: Ty, numbers: bool, program: &Program, names: &ProgramNames, out: &mut String) {
+/// Adds the words of `t`, which lies in memory in `form` or as it is.
+fn describe(t: Ty, form: Option<Form>, program: &Program, names: &ProgramNames, out: &mut String) {
     let own = match t {
         Ty::Struct(s) => names.item(Item::Struct(s)),
         _ => ty_name(t).into(),
     };
     out.push_str(&own);
-    // Each field's name, its name in the text, its type, and whether it is its numbers.
-    let part = |f: &str, t, numbers| (f.to_string(), f.to_string(), t, numbers);
-    let fields: Vec<(String, String, Ty, bool)> = match t {
+    // Each field's name, its name in the text and its type.
+    let part = |f: &str, t| (f.to_string(), f.to_string(), t);
+    let fields: Vec<(String, String, Ty)> = match t {
         Ty::Struct(id) => {
             let s = &program.structs[id.0];
-            let fields = s.fields.iter().zip(&s.numbers).zip(0..);
-            // The numbers of a struct are its fields' numbers.
-            let held = |t: Ty, held: bool| held || numbers && program.has_numbers(t);
-            let field = |(((name, t), h), k): ((&(String, Ty), &bool), u32)| {
-                (name.clone(), names.field(id, k), *t, held(*t, *h))
-            };
-            fields.map(field).collect()
+            let field =
+                |((name, t), k): (&(String, Ty), u32)| (name.clone(), names.field(id, k), *t);
+            s.fields.iter().zip(0..).map(field).collect()
         }
         Ty::Mat(n) => {
             let columns = ["c0", "c1", "c2", "c3"].into_iter().take(n.into());
-            columns.map(|f| part(f, Ty::Vec(n), numbers)).collect()
+            columns.map(|f| part(f, Ty::Vec(n))).collect()
         }
         Ty::Vec(n) => {
             let parts = ["x", "y", "z", "w"].into_iter().take(n.into());
-            parts.map(|f| part(f, Ty::F32, false)).collect()
+            parts.map(|f| part(f, Ty::F32)).collect()
         }
         Ty::Ints(n) => {
             let parts = ["x", "y", "z", "w"].into_iter().take(n.into());
-            parts.map(|f| part(f, Ty::I32, false)).collect()
+            parts.map(|f| part(f, Ty::I32)).collect()
         }
         Ty::F32 | Ty::I32 | Ty::U32 | Ty::Bool | Ty::Bools(_) => return,
     };
-    let lies = match numbers {
-        true => names.item(Item::Memory(t)),
-        false => own,
+    let lies = match form {
+        Some(form) => names.item(Item::Memory(t, form)),
+        None => own,
     };
     out.push_str(&format!("{WORD}{lies}{WORD}{}", fields.len()));
-    for (name, symbol, t, numbers) in fields {
+    for (k, (name, symbol, field)) in fields.into_iter().enumerate() {
         out.push_str(&format!("{WORD}{name}{WORD}{symbol}{WORD}"));
-        describe(t, numbers, program, names, out);
+        let within = form.and_then(|form| program.field_form(t, k, field, form));
+        describe(field, within, program, names, out);
     }
 }
 

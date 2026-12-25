@@ -9,6 +9,7 @@ use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
 use super::super::args::as_arrow;
+use super::super::key_order_sites::PlanItem;
 use super::attrs::attr_name;
 use super::children::{child_span, real_children};
 use super::component::{Component, TypeParams};
@@ -32,6 +33,9 @@ struct Filled {
     staged: Vec<(usize, Vec<hir::Stmt>)>,
     /// What was written (for the "missing" message).
     given: Vec<(String, TyId)>,
+    /// The keys each attribute adds, with its index, for those an object spread here has and its
+    /// type lacks (`SpreadLit::kept`).
+    plan: Vec<(usize, Vec<PlanItem>)>,
     /// Fields given by a written attribute (a second one is an error).
     written: Vec<usize>,
     /// The component's type arguments inferred so far.
@@ -150,6 +154,7 @@ impl FnCx<'_, '_> {
             staged: vec![],
             fields,
             given: vec![],
+            plan: vec![],
             written: vec![],
             slots,
             common,
@@ -203,8 +208,15 @@ impl FnCx<'_, '_> {
                 absent_if_null: e.absent_if_null,
             })
             .collect();
+        let mut props = self.finish_struct(d, slots, values, None, el.span);
+        if el.attrs.iter().any(is_spread) {
+            filled.plan.sort_by_key(|(seq, _)| *seq);
+            let plan: Vec<PlanItem> = filled.plan.into_iter().flat_map(|p| p.1).collect();
+            let sources = self.spread_plan(props.ty, &plan, None);
+            self.set_sources(&mut props, lets, sources);
+        }
         Some(ElementProps {
-            props: self.finish_struct(d, slots, values, None, el.span),
+            props,
             type_args,
             key,
             extra,
@@ -482,7 +494,10 @@ impl FnCx<'_, '_> {
                 // `JSX.IntrinsicAttributes` declares them, else are left out, as in an object
                 // spread.
                 let mut lets = vec![];
-                for (name, h, optional) in self.spread_source(expr, &mut lets) {
+                let fields = self.spread_fields(expr, None, &mut lets, true);
+                let items = self.plan_sources(&fields);
+                filled.plan.push((seq, items));
+                for (name, h, optional) in self.held_fields(fields, &mut lets) {
                     if let Some(i) = filled.fields.iter().position(|(n, _)| *n == name) {
                         self.check_common_too(filled, &name, h.ty, h.span);
                         self.set_prop(filled, (i, seq), name, h);
@@ -519,6 +534,7 @@ impl FnCx<'_, '_> {
                     );
                 }
                 filled.written.push(i);
+                filled.plan.push((seq, vec![PlanItem::Key(n.clone())]));
                 let exp = self.cx.subst_known(filled.fields[i].1, &filled.slots);
                 let (h, _) = self.attr_value(p, value, Some(exp), *span);
                 self.check_common_too(filled, &n, h.ty, h.span);
@@ -560,6 +576,8 @@ impl FnCx<'_, '_> {
         let h = self.children_prop(p, &kids, exp, tag);
         // After the attributes, as TypeScript puts `children` last.
         let seq = el.attrs.len();
+        let children = PlanItem::Key(p.children_field.clone());
+        filled.plan.push((seq, vec![children]));
         self.set_prop(filled, (i, seq), p.children_field.clone(), h);
     }
 
@@ -610,7 +628,7 @@ impl FnCx<'_, '_> {
                 .cx
                 .adt(d)
                 .and_then(|a| a.fields.get(i))
-                .is_some_and(|f| f.default.is_some());
+                .is_some_and(|f| f.default.is_some() || f.optional);
             if filled.values[i].is_some() || has_default || self.cx.ty.opt_payload(ty).is_some() {
                 continue;
             }

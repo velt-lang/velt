@@ -1,0 +1,22 @@
+// check: no leaks
+// A `delete` through a cast of a property an object never had does nothing, and the object is the
+// one object all the same: the other writes reach it (#6781).
+type Item = { tag?: string; n: number };
+
+const mixed: any = [{ tag: "a", n: 1 }, { n: 3 }];
+for (const t of mixed as Item[]) {
+  delete t.tag;
+  t.n++;
+}
+console.log(JSON.stringify(mixed));
+
+function strip(i: Item): void {
+  delete i.tag;
+  i.n *= 2;
+}
+
+const bare: any = { n: 5, more: true };
+strip(bare);
+const one = bare as Item;
+one.n++;
+console.log(bare, "tag" in bare);

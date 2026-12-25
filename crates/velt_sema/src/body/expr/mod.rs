@@ -5,6 +5,7 @@ mod abstract_ctor;
 mod access;
 mod accessor_rmw;
 mod added_props;
+mod and_value;
 mod any_apply;
 mod any_hints;
 mod any_key_write;
@@ -12,10 +13,11 @@ pub(crate) mod any_nested_unions;
 mod any_prim;
 mod any_promise_cast;
 mod any_promise_members;
+mod any_range;
 mod any_record_cast;
 pub(crate) mod any_text;
 mod arg_order;
-mod args;
+pub(crate) mod args;
 mod args_rounds;
 mod array_arg_infer;
 mod array_callback_arg;
@@ -35,11 +37,15 @@ pub(crate) mod assign_paths;
 mod assign_pattern;
 mod assign_start;
 mod async_defaults;
+mod async_returned;
 mod atomic;
 mod bigint_call;
 mod bound_values;
 pub(crate) mod catch_any;
+pub(crate) mod catch_as_written;
 pub(crate) mod catch_kept;
+mod catch_throws;
+mod coerced_expr;
 pub(super) mod concat_hint;
 mod left_out_slots;
 mod lit_members;
@@ -56,6 +62,7 @@ mod surrounded_defaults;
 mod thread_local;
 pub(crate) use assign_pattern::REPORTED;
 mod attempt;
+pub(crate) mod await_cleared;
 mod await_union;
 mod brand_members;
 mod builtins;
@@ -64,10 +71,12 @@ mod c_varargs;
 mod call;
 mod call_apply;
 mod call_signature;
+mod callable;
 mod callables;
 mod callback;
 mod callback_sig;
 mod callback_wrap;
+mod called_field;
 mod cast_errors;
 mod cast_literal;
 mod cast_member;
@@ -89,6 +98,7 @@ mod comparable_cast;
 mod concat_sub_value_of;
 mod console_format;
 mod console_format_value;
+mod const_params;
 mod constraints;
 mod construct;
 mod conversions;
@@ -218,6 +228,7 @@ mod in_place_chain;
 mod in_std_types;
 pub(crate) use in_std_types::ProgramValued;
 mod index_keys;
+pub(crate) mod index_locals;
 mod indexers;
 mod int32;
 mod intrinsics;
@@ -225,6 +236,7 @@ mod joined_nothings;
 mod js_list;
 mod json_callbacks;
 mod json_layout;
+mod json_value;
 pub(crate) mod jsx;
 mod kept_casts;
 mod key_casts;
@@ -236,14 +248,18 @@ mod late_let_update;
 mod lit;
 mod literal_iface;
 mod literal_keys;
+mod literal_receiver;
 mod literal_reserved_keys;
 mod literal_this;
 mod literal_this_result;
+mod protected;
 mod species;
+mod timer_task;
 mod tuple_to_array;
 mod tuple_view_cast;
 pub(crate) use literal_this::{is_arrow, stored_method_error, StoredWhy};
 mod hidden_entry;
+mod json_errors;
 mod literal_types;
 mod literal_union_cast;
 mod literal_union_compare;
@@ -259,10 +275,14 @@ mod member_cast;
 mod member_errors;
 mod member_fields;
 mod member_keys;
+mod member_tests;
 mod method;
 mod method_call;
+mod method_default;
 mod method_optional_call;
 mod method_value;
+mod non_null;
+pub(crate) use method_value::passing_arrow;
 mod mixed_array;
 mod names;
 mod namespaces;
@@ -308,6 +328,8 @@ mod overload_parts;
 mod param_member;
 mod param_present;
 mod param_promise;
+mod partial_own;
+mod past_end;
 mod per_use;
 mod primitive_statics;
 mod printable;
@@ -315,7 +337,7 @@ mod process;
 mod promise_array;
 mod promise_new;
 mod promise_same;
-mod promise_then;
+pub(crate) mod promise_then;
 mod promise_then_union;
 mod promise_tuple;
 mod promise_union;
@@ -369,11 +391,16 @@ mod spread_param;
 mod spread_posts;
 mod spread_proxy;
 mod spread_reads;
+mod spread_room;
 mod spread_symbols;
+mod static_accessor;
 pub(crate) mod static_copy;
+pub(crate) mod std_ints;
 pub(super) mod str_index;
 pub(super) mod str_index_uses;
+mod string_call_args;
 mod struct_lit_removed;
+mod struct_values;
 mod structured_clone;
 mod supers;
 mod symbol_keys;
@@ -390,6 +417,7 @@ mod this_param;
 mod this_type;
 mod three_state;
 mod throws_mismatch;
+mod to_string_calls;
 mod top_level_await;
 pub(crate) mod trial_frames;
 pub(super) mod trial_memo;
@@ -408,18 +436,20 @@ mod union_coerce;
 mod union_compound;
 mod union_context;
 mod union_iface;
+mod union_members;
 mod union_ordering;
 mod union_text;
 mod union_view;
 mod union_write;
 mod unique_symbol_eq;
 mod unset_tests;
+mod value_of;
 mod viewed_elements;
 pub(crate) mod virtual_defaults;
 mod void_results;
 mod widen_fresh;
 pub(crate) mod widening_consts;
-mod written_literals;
+pub(crate) mod written_literals;
 pub(crate) use written_literals::found_again as arrays_written_again;
 mod written_order;
 
@@ -433,7 +463,7 @@ pub(crate) use async_defaults::set_throw_srcs;
 pub(crate) use atomic::static_atomic_init;
 pub(crate) use call_apply::{is_member_read, read_root};
 pub(crate) use callables::{callable_writes, PendingWrites};
-pub(crate) use cast_member::{is_cast_member, CastTest};
+pub(crate) use cast_member::CastTest;
 pub(crate) use kept_casts::{tested_init_cast, KeptCast};
 pub(crate) use key_tests::decide as key_reads_decide;
 pub use key_tests::{KeyBodies, KeyBody, KeyUse};
@@ -441,38 +471,6 @@ pub(crate) use native_handle_args::CCall;
 pub(crate) use optional_chain::in_optional_chain;
 
 impl FnCx<'_, '_> {
-    /// Check `e` against `exp`, converting (`WrapSome`/`Upcast`/`ToDyn`) or reporting a mismatch.
-    pub fn expr_coerce(&mut self, e: &ast::Expr, exp: TyId, want: Want) -> hir::Expr {
-        // A `null` cast to `T | undefined` is that `null` as an `any` (cast_null.rs).
-        if self.cx.dynamic(exp).is_some() || self.cx.ty.nothing_of(exp) == Some(hir::Nothing::Both)
-        {
-            let null = |s: &mut Self| {
-                let null = setters::synth(ast::ExprKind::Lit(ast::Lit::Null), e.span);
-                s.expr_coerce(&null, exp, Want::Move)
-            };
-            if let Some(h) = self.or_cast_null(e, null, |s, e| s.expr_coerce(e, exp, want)) {
-                return h;
-            }
-        }
-        let h = match self.adapted_fn_value(e, exp) {
-            Some(h) => h,
-            None => self.expr(e, Some(exp), want),
-        };
-        self.coerce(h, exp)
-    }
-
-    /// [`Self::expr_coerce`] of the first value of a variable of type `exp`, which narrows it.
-    pub(crate) fn initial_value(&mut self, e: &ast::Expr, exp: TyId) -> hir::Expr {
-        // (`adapted_fn_value` and `or_cast_null` have no call of an overloaded function.)
-        let call = matches!(e.kind, ast::ExprKind::Call { .. } | ast::ExprKind::Await(_));
-        if !call || !self.narrows_when_stored(exp) {
-            return self.expr_coerce(e, exp, Want::Move);
-        }
-        let h = self.expr(e, Some(exp), Want::Move);
-        let h = self.stored_overload(h, exp);
-        self.coerce(h, exp)
-    }
-
     fn unsupported_expr(&mut self, what: &str, span: Span) -> hir::Expr {
         self.cx.err(format!("{what} are not supported yet"), span);
         self.error_expr(span)
@@ -565,6 +563,9 @@ impl FnCx<'_, '_> {
             push_rule::push_calls(e, &mut pushes);
         }
         self.void_pushes.extend(pushes);
+        if matches!(e.kind, A::Call { .. } | A::New { .. } | A::Assign { .. }) {
+            self.note_effect();
+        }
         if let Some(h) = self.short_circuit(e, exp, want) {
             return h;
         }
@@ -590,7 +591,7 @@ impl FnCx<'_, '_> {
             A::This => self.this_expr(want, span),
             A::Super => {
                 self.cx.err(
-                    "`super` can only be used as `super(...)` in a constructor, `super.method(...)` or `super[Symbol.split](...)`",
+                    "`super` can only be used as `super(...)` in a constructor, `super.method(...)`, `super.x` of an accessor or `super[Symbol.split](...)`",
                     span,
                 );
                 self.error_expr(span)
@@ -688,7 +689,10 @@ impl FnCx<'_, '_> {
             }
             A::New { class, args } => {
                 let outer = self.note_never_args(args);
+                let written = self.cx.fn_sites.value_args.len();
+                self.note_written_args(class, args);
                 let h = self.new_expr(class, args, exp, span);
+                self.cx.fn_sites.value_args.truncate(written);
                 self.f.never_args = outer;
                 // Keys holding an overload set would compare by identity (`overload_sets.rs`).
                 match self.reject_set_keys(h.ty, span) {
@@ -754,7 +758,10 @@ impl FnCx<'_, '_> {
             }
             A::StructLit { name, props } => self.struct_lit(name, props, exp, span),
             A::Spread(_) => self.unsupported_expr("spread arguments (`f(...xs)`)", span),
-            A::Await(inner) => self.await_expr(inner, exp, span),
+            A::Await(inner) => {
+                self.await_asks(inner, exp, span);
+                self.await_expr(inner, exp, span)
+            }
             A::Yield { arg, delegate } => self.yield_expr(arg.as_deref(), *delegate, span),
             // `xs as const`: TS narrows the type to literals and `readonly`; the value is the
             // same (`readonly_arrays::as_const`).
@@ -766,7 +773,10 @@ impl FnCx<'_, '_> {
                 self.this_cast_spans.insert(h.span);
                 h
             }
-            A::Cast { expr, ty } => self.cast(expr, ty, want, span),
+            A::Cast { expr, ty } => {
+                self.cast_asks(expr, ty);
+                self.cast(expr, ty, want, span)
+            }
             A::InstanceOf { expr, ty } => self.instanceof(expr, ty, span),
             A::Paren(inner) => self.expr(inner, exp, want),
             A::Unsafe(inner) => self.unsafe_expr(inner, exp, want),
