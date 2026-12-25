@@ -1,0 +1,35 @@
+finally 0
+few 0
+first,few 0
+finally 1
+A1 10 a
+each A1 10 a
+finally 2
+B2 20 b
+each B2 20 b
+finally 3
+kept 30
+each Bad 30 c
+finally 4
+Bad 40 d
+each Bad 40 d
+finally 5
+E5 2 e+5
+each E5 2 e+5
+finally 6
+RangeError true f
+each RangeError true f
+finally 7
+true false z
+each true false z
+finally 8
+false true al
+each false true al
+finally 9
+Bad 90 bad
+each Bad 90 bad
+finally 10
+RangeError false range
+each RangeError false range
+few 0; A1 10 a; B2 20 b; Bad 30 c; Bad 40 d; E5 2 e+5; RangeError true f; true false z; false true al; Bad 90 bad; RangeError false range; false false type
+A1 10 a; false true al; few 12

@@ -542,3 +542,89 @@ g().then((r) => console.log(r === null));
         lower(&src, &[]);
     }
 }
+
+/// An error's options, which its constructor keeps only where some code reads a `cause`: that is
+/// lowered after the constructor.
+const CAUSE: &str = "
+class Gone extends Error {}
+function open(n: number): number {
+  if (n > 1) {
+    throw new Gone(\"gone\", { cause: n });
+  }
+  return n;
+}
+try {
+  open(2);
+} catch (e) {
+  console.log(e.message, e.cause);
+}
+";
+
+/// A record literal in a program whose objects can form a cycle, so that the first pass doesn't
+/// start from the literal's type.
+const RECORD_IN_CYCLE: &str = "
+class Item {
+  next: Item | null = null;
+  names: Record<string, number> = { a: 1, b: 2 };
+}
+const a = new Item();
+const b = new Item();
+a.next = b;
+b.next = a;
+let k = \"a\";
+a.names[\"c\"] = 3;
+console.log(a.next.names[k], Object.keys(a.names).join());
+";
+
+/// A function that asked too early whether something is used is lowered again in the same pass, so
+/// what it shares then takes no pass more (late_answers.rs), and the program is the same.
+#[test]
+fn an_answer_that_turns_within_a_pass_takes_no_pass_more() {
+    for src in [CAUSE, RECORD_IN_CYCLE] {
+        let (vir, err) = lower(src, &[("VELT_LOWER_PROFILE", "1")]);
+        assert_eq!(passes(&err).len(), 2, "{err}");
+        let whole_env = [("VELT_LOWER_WHOLE", "1"), ("VELT_LOWER_PROFILE", "1")];
+        let (whole, err) = lower(src, &whole_env);
+        assert_eq!(passes(&err).len(), 3, "{err}");
+        assert!(vir == whole, "VIR differs from lowering every pass whole");
+    }
+}
+
+/// An error passing on into a union of more classes changes its tag, in as much code for forty
+/// classes as for eight: member by member, a program whose functions throw many classes grew with
+/// the square of their number.
+#[test]
+fn an_error_of_many_classes_passes_on_in_code_of_one_size() {
+    let blocks = |classes: usize| {
+        let mut src = "class Last extends Error {}\n".to_string();
+        for i in 0..classes {
+            src += &format!("class E{i} extends Error {{}}\n");
+        }
+        src += "function first(n: number): number {\n";
+        for i in 0..classes {
+            src += &format!("  if (n === {i}) {{\n    throw new E{i}(\"e\");\n  }}\n");
+        }
+        src += "  return n;
+}
+function passesOn(n: number): number {
+  if (n < 0) {
+    throw new Last(\"last\");
+  }
+  return first(n) + first(n + 1) + first(n + 2);
+}
+try {
+  console.log(passesOn(process.argv.length));
+} catch (e) {
+  console.log(e.message);
+}
+";
+        let (vir, _) = lower(&src, &[]);
+        let body = (vir.split("\nfn#").skip(1))
+            .find(|f| (f.lines().next()).is_some_and(|l| l.contains("8passesOn(")))
+            .unwrap_or_else(|| panic!("no `passesOn` in\n{vir}"));
+        body.matches("\n  bb").count()
+    };
+    let (few, many) = (blocks(8), blocks(40));
+    assert!(few > 5, "{few} blocks");
+    assert_eq!(few, many);
+}
