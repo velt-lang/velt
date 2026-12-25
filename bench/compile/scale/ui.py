@@ -2,7 +2,7 @@
 """Generate a program with the shape of a large user interface (#7053): N components over a reactive
 core, written the way such applications are, whose check needs many rounds.
 
-    ui.py <components> <out dir> [layers]
+    ui.py <components> <out dir> [layers] [--settled]
 
 app.py's service is checked in a round or two, as nothing in it changes what the program was checked
 with. A user interface keeps closures in fields, and what they throw, freeze or see through `any` is
@@ -10,12 +10,15 @@ known only once every body was checked (velt_sema `rounds.rs`), so the check run
 - `core/reactive.velt`: objects behind a `Proxy`, signals, effects, a component's base class;
 - `core/services.velt`: services held as `any`, called with and without a `catch`;
 - `core/theme.velt`: themes, some of them frozen;
+- `core/jobs.velt`: closures that run on worker threads;
 - `data/layer<L>.velt`: layers of a data client. Each keeps the one below as an `async` function in
   a field and throws an error of its own for one of its: what a layer rejects with is known a round
   after the one below it. This is the depth of the program: the rounds grow with it;
 - `ui/c<K>.velt`: a component with props, slots, handlers that throw, state behind a `Proxy`, a view
   model and a child;
 - `main.velt`: mounts all of them, runs jobs on workers, and prints one line.
+`--settled` leaves out the one thing that makes the check start over (`decorations`): 6 rounds in
+place of 45.
 The components are the width: they cost time for each round and add none. The output is the same on
 every run. The generator is deterministic: the same arguments write the same files.
 """
@@ -97,14 +100,11 @@ export interface Mountable {
 }
 
 export abstract class Component<P extends object> implements Mountable {
-  protected cleanups: (() => void)[] = [];
+  private cleanups: (() => void)[] = [];
   children: Mountable[] = [];
   mounted = false;
 
-  constructor(
-    readonly props: P,
-    readonly slots: Slots,
-  ) {}
+  constructor(readonly props: P, readonly slots: Slots) {}
 
   abstract render(): string;
 
@@ -178,9 +178,27 @@ export function measure(text: string): number {
   return text.length * 8;
 }
 
-provide("log", { lines: 0, write(line: string): number { return line.length; } });
+provide("log", {
+  lines: 0,
+  write(line: string): number {
+    return line.length;
+  },
+});
 provide("measure", measure);
 
+@DECOR@export function widthOf(text: string): number {
+  try {
+    return service("measure")(text) as number;
+  } catch (e) {
+    return 0;
+  }
+}
+"""
+
+# A table whose type names one error, and an entry that calls a service held as `any` in a
+# constructor: the check follows the errors of such calls, finds that they don't fit, gives them up
+# step by step, and starts over each time.
+DECOR = """\
 // A badge measures its text when it is made, by the service.
 class Badge {
   readonly width: number;
@@ -200,13 +218,6 @@ export type Decorate = () => string throws ServiceError;
 /** What a component may put beside its title; a plugin adds to it. */
 export const decorations: Decorate[] = [newBadge];
 
-export function widthOf(text: string): number {
-  try {
-    return service("measure")(text) as number;
-  } catch (e) {
-    return 0;
-  }
-}
 """
 
 THEME = """\
@@ -231,6 +242,46 @@ export function relax(t: Theme): boolean {
   } catch (e) {
     return false;
   }
+}
+"""
+
+JOBS = """\
+// Work for other threads: a closure goes to a worker with what it holds.
+
+import { installOnWorkers } from "velt/task";
+
+export class JobError extends Error {}
+
+const workers = installOnWorkers({ scale: 8 });
+
+export interface Job {
+  name: string;
+  run: (scale: number) => Promise<number>;
+}
+
+/** Runs a job on a worker; what it was given goes with it. */
+export function runJob(job: Job): Promise<number> {
+  return workers.spawnOn(0, async (tools) => await job.run(tools.scale));
+}
+
+function average(points: number[]): number {
+  if (points.length === 0) {
+    throw new JobError("no points");
+  }
+  return points.reduce((a, b) => a + b, 0) / points.length;
+}
+
+export function chart(points: number[]): Job {
+  return {
+    name: "chart",
+    run: async (scale) => {
+      try {
+        return average(points) * scale;
+      } catch (e) {
+        return e instanceof JobError ? -1 : -2;
+      }
+    },
+  };
 }
 """
 
@@ -405,13 +456,11 @@ export class List@K@ extends Component<Props@K@> {
     this.keys["Escape"] = () => {
       this.state.open = false;
     };
-    this.rows = this.model.visible().map(
-      (item, i) =>
-        new Row@K@(
-          { item, press: () => this.select(i) },
-          { default: () => (props.format === undefined ? item.label : props.format(item)) },
-        ),
-    );
+    const visible = this.model.visible();
+    this.rows = visible.map((item, i) => {
+      const text = (): string => (props.format === undefined ? item.label : props.format(item));
+      return new Row@K@({ item, press: () => this.select(i) }, { default: text });
+    });
     for (const row of this.rows) {
       this.children.push(row);
     }
@@ -494,10 +543,12 @@ export function demo@K@(log: string[]): number {
 
 
 def main():
-    if len(sys.argv) not in (3, 4):
-        sys.exit("usage: ui.py <components> <out dir> [layers]")
-    n, out = int(sys.argv[1]), sys.argv[2]
-    layers = int(sys.argv[3]) if len(sys.argv) == 4 else LAYERS
+    args = [a for a in sys.argv[1:] if a != "--settled"]
+    settled = len(args) < len(sys.argv) - 1
+    if len(args) not in (2, 3):
+        sys.exit("usage: ui.py <components> <out dir> [layers] [--settled]")
+    n, out = int(args[0]), args[1]
+    layers = int(args[2]) if len(args) == 3 else LAYERS
     total = 0
 
     def write(name, text):
@@ -509,8 +560,9 @@ def main():
         total += text.count("\n")
 
     write("core/reactive.velt", REACTIVE)
-    write("core/services.velt", SERVICES)
+    write("core/services.velt", SERVICES.replace("@DECOR@", "" if settled else DECOR))
     write("core/theme.velt", THEME)
+    write("core/jobs.velt", JOBS)
     write("data/layer0.velt", LAYER0)
     for i in range(1, layers):
         write(f"data/layer{i}.velt", LAYER.replace("@L@", str(i)).replace("@P@", str(i - 1)))
@@ -519,8 +571,12 @@ def main():
     top = layers - 1
     src = [f'import {{ demo{k} }} from "./ui/c{k}";\n' for k in range(n)]
     src.append(f'import {{ open{top} }} from "./data/layer{top}";\n')
-    src.append('import { decorations } from "./core/services";\n')
-    src.append("\nasync function main(): Promise<void> {\n  const log: string[] = [];\n  let sum = decorations.map((d) => d()).join().length;\n")
+    src.append('import { chart, runJob } from "./core/jobs";\n')
+    if not settled:
+        src.append('import { decorations } from "./core/services";\n')
+    start = "0" if settled else "decorations.map((d) => d()).join().length"
+    src.append("\nasync function main(): Promise<void> {\n  const log: string[] = [];\n"
+               f"  let sum = {start};\n")
     src += [f"  sum += demo{k}(log);\n" for k in range(n)]
     src.append(f"""\
   const data = open{top}();
@@ -532,6 +588,8 @@ def main():
   }} catch (e) {{
     failed = (e as Error).message;
   }}
+  sum += await runJob(chart(log.map((text) => text.length)));
+  sum += await runJob(chart([]));
   console.log(sum, log.length, first, data.hits, failed.length);
 }}
 
