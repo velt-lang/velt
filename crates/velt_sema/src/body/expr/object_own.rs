@@ -700,13 +700,14 @@ fn std_string_tag(s: &FnCx<'_, '_>, d: DefId, name: &str) -> Option<&'static str
 /// keys an object has that its type lacks (std/lang/hooks/extra_keys.velt, #5360). A
 /// dispatch over the classes a dynamic value may hold leaves them out, so it is the same whether
 /// their modules were loaded when it was written or not.
-const NEVER_DYNAMIC: [&str; 6] = [
+const NEVER_DYNAMIC: [&str; 7] = [
     velt_common::std_hook!(record_view_source),
     velt_common::std_hooks::INSPECT_LAYOUT_STATE,
     velt_common::std_hook!(tuple_view),
     velt_common::std_hooks::ADDED_PROPS_ENTRY,
     velt_common::std_hooks::FN_PROP_DEFINE,
     velt_common::std_hook!(extra_keys),
+    velt_common::std_hooks::ANY_WALK,
 ];
 
 /// A prelude class whose objects never reach an `any`: an array view's state

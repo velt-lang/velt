@@ -300,6 +300,8 @@ impl<'m> Ctx<'m> {
             deferred_ts_returns: vec![],
             diags: vec![],
             rechecks: vec![],
+            any_called_methods: vec![],
+            dynamic_orders: vec![],
             rounds_warned: false,
             body_records: None,
             source_facts: None,
