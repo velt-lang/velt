@@ -217,7 +217,7 @@ fn check_renaming(
     let std_snap: std::cell::RefCell<Option<ctx::Ctx>> = Default::default();
     // The bytes of std's unit when it is on disk (loaded or kept): the app's first round takes
     // `std_snap` itself, and a later one decodes these again instead of copying it.
-    let std_bytes: std::cell::RefCell<Option<units::disk::Bytes>> = Default::default();
+    let std_bytes: std::cell::RefCell<Option<units::disk::OnDisk>> = Default::default();
     // What the program calls and reads that a body of a unit before it asks (`units::asked`): in the
     // unit's own check nothing.
     let ask_of_program = |cx: &mut ctx::Ctx| {
@@ -338,11 +338,11 @@ fn check_renaming(
         rounds.start(round);
         let from_std = match stage.get() {
             units::Stage::App => timings::pass("units: copy std", || {
-                match (std_bytes.borrow().as_ref(), &order) {
+                match (std_bytes.borrow_mut().as_mut(), &order) {
                     (Some(bytes), Some(o)) => Some(match std_snap.borrow_mut().take() {
                         Some(cx) => cx,
                         None => {
-                            let mut cx = units::disk::decode(bytes, o.std_modules(modules));
+                            let mut cx = bytes.decode(o.std_modules(modules));
                             cx.units_stage = units::Stage::Std;
                             install(&mut cx);
                             units::remap_module_facts(&mut cx, &|m| o.in_std(m));

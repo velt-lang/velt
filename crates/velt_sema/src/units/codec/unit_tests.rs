@@ -46,8 +46,18 @@ fn round_trip(cx: &Ctx) -> Found {
     let bytes = std::rc::Rc::new(bytes);
     let decoded = unsafe { decode_unit(&bytes, &arena, cx.modules.clone()) };
     let decode_ms = start.elapsed().as_secs_f64() * 1e3;
-    let decoded = decoded.expect("std's unit decodes whole");
+    let (decoded, opened) = decoded.expect("std's unit decodes whole");
     let (again, again_sizes) = encode_unit_sized(&decoded);
+    // Every declaration was read. A later round's unit has the same ones, none decoded again.
+    let nodes = arena.len();
+    // SAFETY: as above.
+    let later = unsafe { opened.decode(cx.modules.clone()) }.expect("the unit decodes again");
+    assert!(
+        encode_unit_sized(&later).0 == again,
+        "a later round's unit is another"
+    );
+    assert_eq!(arena.len(), nodes, "declarations decoded for a later round");
+    drop(later);
     let mut differs = None;
     let (a, b) = (
         field_ranges(bytes.len(), &sizes),
@@ -216,8 +226,9 @@ fn checks(cx: &Ctx) -> Checked {
     let bytes = std::rc::Rc::new(bytes);
     let arena = Arena::default();
     // SAFETY: the decoded context is dropped here, before `arena`.
-    let back =
-        unsafe { decode_unit(&bytes, &arena, cx.modules.clone()) }.expect("the unit decodes");
+    let back = unsafe { decode_unit(&bytes, &arena, cx.modules.clone()) }
+        .expect("the unit decodes")
+        .0;
     let mut deep_levels = 0;
     if let Some(crate::hir::Def::Global(g)) = &back.defs[last] {
         let mut e = &g.init;
