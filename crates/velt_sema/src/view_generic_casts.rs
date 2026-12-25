@@ -202,6 +202,7 @@ impl Ctx<'_> {
             );
             if out.len() > before {
                 let places = sites.iter().filter(|s| s.0 == t).map(|s| s.1);
+                let places = places.filter(|&at| at != Span::DUMMY);
                 self.object_impls.views.casts.extend(places);
             }
         }

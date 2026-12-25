@@ -85,7 +85,23 @@ impl Held {
             };
             if self.seen.insert(x) {
                 self.plain.insert(cx.plain_type(x));
-                self.todo.extend(held_parts(cx, x));
+                self.todo.extend(match cx.ty.kind(x) {
+                    // What it is given is converted from an `any`, not made one; but what it gives a
+                    // function it is given may be.
+                    TyKind::FnPtr {
+                        params,
+                        ret,
+                        throws,
+                        ..
+                    } => {
+                        let core = |&p: &TyId| cx.ty.opt_payload(p).unwrap_or(p);
+                        let is_fn = |p: &TyId| matches!(cx.ty.kind(*p), TyKind::FnPtr { .. });
+                        let mut parts: Vec<TyId> = params.iter().map(core).filter(is_fn).collect();
+                        parts.extend([*ret, *throws]);
+                        parts
+                    }
+                    _ => held_parts(cx, x),
+                });
             }
         }
         true
