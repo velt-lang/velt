@@ -152,10 +152,7 @@ impl Cx<'_> {
         if !found {
             crate::lower::ice("impl does not match its type");
         }
-        let targs: Vec<TyId> = binds
-            .into_iter()
-            .map(|b| b.unwrap_or_else(|| crate::lower::ice("impl type parameter left unbound")))
-            .collect();
+        let targs = self.impl_binds(&binds);
         iargs.iter().map(|&a| self.subst(a, &targs)).collect()
     }
 }

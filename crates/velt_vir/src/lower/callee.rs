@@ -166,10 +166,7 @@ impl super::Cx<'_> {
                 self.match_ty(pattern, c, &mut binds)
             })
             .unwrap_or_else(|| ice("impl does not match its type"));
-        let targs: Vec<TyId> = binds
-            .into_iter()
-            .map(|b| b.unwrap_or_else(|| ice("impl type parameter left unbound")))
-            .collect();
+        let targs = self.impl_binds(&binds);
         if is_default {
             let iface_args = imp.iface_args.clone();
             let mut args: Vec<TyId> = iface_args.iter().map(|&a| self.subst(a, &targs)).collect();
