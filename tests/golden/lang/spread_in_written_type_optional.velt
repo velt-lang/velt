@@ -1,0 +1,31 @@
+// check: no leaks
+// A literal with a spread under a written type that has optional fields the literal leaves out: the
+// spread's fields are kept, wherever in the value it is and whatever it starts with (#6344).
+type T = { a: number; b?: number };
+const s = { x: 1 };
+const v: T[] = [{ ...s, a: 1 }];
+console.log(v);
+const w: T[] = [{ a: 1, ...s }, { ...s, a: 2 }, { a: 3 }, { ...s, a: 4, b: 5 }];
+console.log(w, JSON.stringify(w));
+const one: T = { ...s, a: 1 };
+console.log(one);
+const f: { t: T; l: T[] } = { t: { ...s, a: 1 }, l: [{ ...s, a: 2 }] };
+console.log(f);
+const c: T[] = [w.length > 1 ? { ...s, a: 7 } : { a: 0 }];
+console.log(c);
+
+// In a field of an element, beside values made before.
+const inner = { z: true };
+type V = { k: number; o: { d: number; e?: string }; l?: { d: number }[] };
+const have: V = { k: 0, o: { d: 0 } };
+const vs: V[] = [
+  have,
+  { k: 1, o: { ...inner, d: 2 } },
+  { k: 2, o: { d: 3 } },
+  { k: 3, o: { d: 1 }, l: [{ ...inner, d: 5 }, { d: 6 }] },
+];
+vs.push(have, { k: 9, o: { d: 9 } });
+console.log(JSON.stringify(vs), vs.length);
+const two: { p: V; q: V } = { p: { k: 1, o: { d: 1, ...inner } }, q: have };
+two.q.k = 7;
+console.log(two, have.k);
