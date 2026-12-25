@@ -97,8 +97,8 @@ pub fn build(req: CBuildRequest) -> Result<NativeLib, String> {
             req.target
         )
     })?;
-    let linked = linked_mark(&cache, zig_target);
-    if !linked.exists() {
+    let linked = compiles_c(req.manifest).then(|| linked_mark(&cache, zig_target));
+    if linked.as_ref().is_some_and(|mark| !mark.exists()) {
         (req.first_for_target)();
     }
     let tmp = req.out.with_extension("tmp");
@@ -134,13 +134,20 @@ pub fn build(req: CBuildRequest) -> Result<NativeLib, String> {
         return Err(e);
     }
     // Best effort: without it the next build says that it is the first again.
-    let _ = std::fs::create_dir_all(&cache).and_then(|()| std::fs::write(&linked, ""));
+    if let Some(mark) = linked {
+        let _ = std::fs::create_dir_all(&cache).and_then(|()| std::fs::write(mark, ""));
+    }
     clean(req.out)?;
     std::fs::rename(&tmp, req.out)
         .map_err(|e| format!("cannot write `{}`: {e}", req.out.display()))?;
     // Best effort: without it the next build runs zig again.
     let _ = std::fs::write(&key_file, key);
     NativeLib::open(req.out, req.origin)
+}
+
+/// Whether zig compiles a library of the package: cargo builds a crate's, without zig's C runtime.
+fn compiles_c(manifest: &Manifest) -> bool {
+    (manifest.c_source_libraries()).any(|(_, library)| library.crate_dir.is_none())
 }
 
 /// The file in zig's `cache` that says that this zig linked for `zig_target` with it, so the target's
@@ -171,8 +178,7 @@ fn key(req: &CBuildRequest) -> Result<String, String> {
     add(zig::VERSION.as_bytes());
     add(CFLAGS.join(" ").as_bytes());
     // Windows' always had it, and a crate's library is cargo's to link.
-    let compiled = |(_, c): (_, &CLibraryConfig)| c.crate_dir.is_none();
-    if !req.target.contains("windows") && req.manifest.c_source_libraries().any(compiled) {
+    if !req.target.contains("windows") && compiles_c(req.manifest) {
         add(STRIP.as_bytes());
     }
     add(req.target.as_bytes());

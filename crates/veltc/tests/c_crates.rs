@@ -323,6 +323,23 @@ fn a_package_s_crate_builds_and_links_in_every_mode() {
 /// A crate that doesn't compile says why, through the compiler's own message; one without its
 /// lockfile is refused before cargo runs; a declaration the crate's header contradicts is an
 /// error at the declaration.
+/// cargo builds a crate without the C runtime zig builds for the first library of a target, so `velt`
+/// says nothing of it, and leaves that to the first C library (tests/c_sources.rs, #6856).
+#[test]
+fn a_crate_says_nothing_of_the_c_runtime() {
+    let Some(_zig) = zig_env::zig("build a package's Rust crate") else {
+        return;
+    };
+    let dir = test_dir::TestDir::new();
+    project(dir.path());
+    // A home of its own: its cache has nothing.
+    let home = dir.path().join("empty-home");
+    let o = velt(&dir.path().join("md"), &home, &["native", "build"]);
+    assert!(o.status.success(), "{}", text(&o));
+    assert!(text(&o).contains("Built"), "{}", text(&o));
+    assert!(!text(&o).contains("C runtime"), "{}", text(&o));
+}
+
 #[test]
 fn a_crate_s_mistakes_are_reported() {
     let Some(_zig) = zig_env::zig("build a package's Rust crate") else {
