@@ -158,6 +158,9 @@ pub(super) fn crossing_params(cx: &mut Ctx, g: &Graph, p: &mut Propagation) -> b
         };
         found.push((ty, k, i, c, None, true));
     }
+    // The groups of calls a function value of each type may be called by: many parameters are of
+    // functions of one type.
+    let mut called: FxHashMap<TyId, Vec<usize>> = FxHashMap::default();
     // A closure with no literal node can only be reached through a callee that may hold a value
     // the graph doesn't trace (a field, a module binding, the heap).
     for (ty, k, param, c, reached, unseen) in found {
@@ -174,9 +177,15 @@ pub(super) fn crossing_params(cx: &mut Ctx, g: &Graph, p: &mut Propagation) -> b
         }
         // Calls are grouped by the type called through (`Graph::indirect_by_ty`): one type test
         // per group, not per call.
-        let calls = (g.indirect_by_ty.iter())
-            .filter(|(cty, _)| types::may_be(cx, ty, *cty))
-            .flat_map(|(_, calls)| calls.iter())
+        let groups = called.entry(ty).or_insert_with(|| {
+            crate::check_work::add_held_steps(g.indirect_by_ty.len() as u64);
+            (g.indirect_by_ty.iter().enumerate())
+                .filter(|(_, (cty, _))| types::may_be(cx, ty, *cty))
+                .map(|(i, _)| i)
+                .collect()
+        });
+        let calls = (groups.iter())
+            .flat_map(|&i| g.indirect_by_ty[i].1.iter())
             // A wired call's arguments flow into the parameters of the closures it may reach
             // (`graph::wire`): a crossing parameter makes its argument cross along that edge.
             .filter(|&&ci| !g.wired[ci])

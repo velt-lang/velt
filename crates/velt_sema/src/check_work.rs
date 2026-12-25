@@ -49,6 +49,7 @@ static VIEW_COPY_STEPS: AtomicU64 = AtomicU64::new(0);
 static SLOT_PAIRS: AtomicU64 = AtomicU64::new(0);
 static ALIKE_TYPES: AtomicU64 = AtomicU64::new(0);
 static CLASS_STEPS: AtomicU64 = AtomicU64::new(0);
+static HELD_STEPS: AtomicU64 = AtomicU64::new(0);
 static BODY_SCANS: AtomicU64 = AtomicU64::new(0);
 static FROZEN_PAIRS: AtomicU64 = AtomicU64::new(0);
 static ALIKE_PAIRS: AtomicU64 = AtomicU64::new(0);
@@ -177,6 +178,12 @@ pub(crate) fn add_keyed_work(n: u64) {
 /// (`ownership::local_async::types`).
 pub(crate) fn add_class_steps(n: usize) {
     add(&CLASS_STEPS, n as u64);
+}
+
+/// Adds `n` types looked at for what code on the workers may find, or compared with a function's
+/// (`ownership::local_async::holds`, `call_sites`).
+pub(crate) fn add_held_steps(n: u64) {
+    add(&HELD_STEPS, n);
 }
 
 /// Counts a part of a parameter's type compared with the argument's for a promise that never
@@ -379,6 +386,9 @@ pub struct CheckWork {
     /// Definitions looked at to find the classes that extend one
     /// (`ownership::local_async::types`).
     pub class_steps: u64,
+    /// Types looked at for what code on the workers may find, or compared with a function's
+    /// (`ownership::local_async::holds`, `call_sites`).
+    pub held_steps: u64,
     /// Bodies read for the conversions and instantiations they hold (`any_iface_sites`).
     pub body_scans: u64,
     /// Freezable types compared with the object types of the program (`freezable`).
@@ -438,6 +448,7 @@ pub fn check_work() -> CheckWork {
         slot_pairs: SLOT_PAIRS.load(Ordering::Relaxed),
         alike_types: ALIKE_TYPES.load(Ordering::Relaxed),
         class_steps: CLASS_STEPS.load(Ordering::Relaxed),
+        held_steps: HELD_STEPS.load(Ordering::Relaxed),
         body_scans: BODY_SCANS.load(Ordering::Relaxed),
         frozen_pairs: FROZEN_PAIRS.load(Ordering::Relaxed),
         alike_pairs: ALIKE_PAIRS.load(Ordering::Relaxed),

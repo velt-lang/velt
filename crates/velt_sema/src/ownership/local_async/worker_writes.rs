@@ -172,6 +172,8 @@ pub(super) fn isolate_from(
     todo.reverse();
     // Function values a call may run if they get to the workers, and whether a library calls.
     let mut waiting: Vec<(DefId, bool)> = vec![];
+    // Each waits once, however many calls may run it.
+    let mut waited: FxHashSet<(DefId, bool)> = FxHashSet::default();
     loop {
         let Some(d) = todo.pop() else {
             // What the workers hold is known once the code found so far was read.
@@ -238,7 +240,8 @@ pub(super) fn isolate_from(
             let (ours, theirs): (Vec<_>, Vec<_>) =
                 t.partition(|&g| holds.is_some() && !library_fn(cx, g));
             next.extend(theirs);
-            waiting.extend(ours.into_iter().map(|g| (g, library)));
+            let ours = ours.into_iter().map(|g| (g, library));
+            waiting.extend(ours.filter(|&w| waited.insert(w)));
         }
         for member in calls.members {
             next.extend(any_targets(cx, lits, &member));
@@ -259,7 +262,8 @@ pub(super) fn isolate_from(
                         let (ours, theirs): (Vec<_>, Vec<_>) = (fields.into_iter())
                             .partition(|&g| holds.is_some() && !library_fn(cx, g));
                         next.extend(theirs);
-                        waiting.extend(ours.into_iter().map(|g| (g, false)));
+                        let ours = ours.into_iter().map(|g| (g, false));
+                        waiting.extend(ours.filter(|&w| waited.insert(w)));
                     }
                 }
             }

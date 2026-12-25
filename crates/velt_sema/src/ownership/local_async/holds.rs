@@ -17,6 +17,9 @@
 //! code names. Functions made by code on the workers run where it runs: this is about those it is
 //! not seen to make.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::body::expr::any_text::TEXT_FNS;
@@ -76,10 +79,22 @@ pub(super) struct Holds {
     below: FxHashMap<DefId, Vec<DefId>>,
     /// The implementations of each interface, by their places in `Ctx::impls`.
     impls: FxHashMap<DefId, Vec<usize>>,
+    /// Per type, what the sets that aren't of what is handed over find in it: the same in all four.
+    known: FxHashMap<TyId, Rc<Parts>>,
+    /// Per set and type a function value is made as, how many of the set's function types were
+    /// found not to take it ([`Holds::holds`]): a set only grows.
+    not_taken: RefCell<FxHashMap<(Set, TyId), usize>>,
+}
+
+/// What a value of a type may hold ([`Holds::add_all`]).
+struct Parts {
+    types: Vec<TyId>,
+    /// What the libraries' closures that a function type takes captured, and whether std's did.
+    captured: Vec<(TyId, bool)>,
 }
 
 /// Which of [`Holds`]' sets.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Set {
     Own,
     Kept,
@@ -162,6 +177,8 @@ impl Holds {
             args,
             below: types::subclass_map(cx),
             impls: FxHashMap::default(),
+            known: FxHashMap::default(),
+            not_taken: RefCell::default(),
         };
         for (k, i) in (cx.impls.iter().enumerate()).filter(|(_, i)| cx.has_impl(i)) {
             out.impls.entry(i.iface).or_default().push(k);
@@ -235,31 +252,39 @@ impl Holds {
         let mut found = std::mem::take(self.set(set));
         // What a library's closure captured is that library's, as its module variables are.
         let mut theirs: Vec<(TyId, bool)> = vec![];
+        // The type arguments and the converted types are the same lists wherever they count.
+        let (mut args_in, mut converted_in) = (false, false);
         while let Some(t) = work.pop() {
             if !found.seen.insert(t) {
                 continue;
             }
+            crate::check_work::add_held_steps(1);
             if let TyKind::Param(_) = cx.ty.kind(t) {
                 // One of the type arguments some code names.
-                work.extend(&self.args);
+                if !std::mem::replace(&mut args_in, true) {
+                    work.extend(&self.args);
+                }
                 continue;
             }
             if cx.dynamic(t).is_some() {
-                work.extend(&self.converted);
+                if !std::mem::replace(&mut converted_in, true) {
+                    work.extend(&self.converted);
+                }
                 continue;
             }
             if matches!(cx.ty.kind(t), TyKind::FnPtr { .. } | TyKind::Closure(_)) {
                 found.fns.push(t);
-                for (c, held, std) in self.closures.iter().filter(|_| !set.handed()) {
-                    if takes(cx, *c, t) {
-                        theirs.extend(held.iter().map(|&h| (h, *std)));
-                    }
-                }
-                if set == Set::Found {
-                    work.extend(theirs.drain(..).map(|(h, _)| h));
-                }
             }
-            work.extend(self.parts(cx, t, set));
+            if set.handed() {
+                work.extend(self.parts(cx, t, set));
+                continue;
+            }
+            let parts = self.known_parts(cx, t);
+            match set {
+                Set::Found => work.extend(parts.captured.iter().map(|(h, _)| h)),
+                _ => theirs.extend(&parts.captured),
+            }
+            work.extend(&parts.types);
         }
         *self.set(set) = found;
         for (of, std) in [(Set::Kept, false), (Set::KeptStd, true)] {
@@ -270,6 +295,27 @@ impl Holds {
                 self.add_all(cx, held, of);
             }
         }
+    }
+
+    /// [`Self::parts`] of `t` for a set that isn't of what is handed over, with what the libraries'
+    /// closures it takes captured.
+    fn known_parts(&mut self, cx: &mut Ctx, t: TyId) -> Rc<Parts> {
+        if let Some(p) = self.known.get(&t) {
+            return p.clone();
+        }
+        let mut captured = vec![];
+        if matches!(cx.ty.kind(t), TyKind::FnPtr { .. } | TyKind::Closure(_)) {
+            crate::check_work::add_held_steps(self.closures.len() as u64);
+            for (c, held, std) in &self.closures {
+                if takes(cx, *c, t) {
+                    captured.extend(held.iter().map(|&h| (h, *std)));
+                }
+            }
+        }
+        let types = self.parts(cx, t, Set::Own);
+        let parts = Rc::new(Parts { types, captured });
+        self.known.insert(t, parts.clone());
+        parts
     }
 
     /// The types of what a value of type `t` may directly be or hold: its fields, its elements,
@@ -404,7 +450,16 @@ impl Holds {
                 &own
             }
         };
-        (found.fns.iter()).any(|&f| made.iter().any(|&m| m == f || takes(cx, m, f)))
+        made.iter().any(|&m| {
+            let mut asked = self.not_taken.borrow_mut();
+            let from = asked.entry((set, m)).or_default();
+            let new = &found.fns[*from..];
+            let at = new.iter().position(|&f| m == f || takes(cx, m, f));
+            crate::check_work::add_held_steps(at.map_or(new.len(), |k| k + 1) as u64);
+            // One that takes it is asked first the next time.
+            *from += at.unwrap_or(new.len());
+            at.is_some()
+        })
     }
 }
 
