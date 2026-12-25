@@ -185,7 +185,11 @@ impl Cx<'_> {
         // A program without tuple views answers as before they existed (tuple_view.rs): its
         // shared instances keep their names.
         let tuples = &self.boxing.tuple_views;
+        // What is borrowed inside a counted object only says whether references are unique, which
+        // `bits` has: a counted type is the same with it or without.
+        let interior = &self.boxing.interior;
         let sets = (self.boxing.ty_sets().iter())
+            .filter(|s| !std::ptr::eq(**s, interior))
             .filter(|s| !(std::ptr::eq(**s, tuples) && tuples.is_empty()))
             .map(|s| s.contains(&t))
             .collect();
