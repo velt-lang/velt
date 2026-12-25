@@ -202,6 +202,9 @@ pub(super) fn crossing_params(cx: &mut Ctx, g: &Graph, p: &mut Propagation) -> b
                         },
                         None => None,
                     };
+                    super::trace::next(Some(param), || {
+                        format!("is passed by a call through a function value at {} which may reach, by type, the owner of", super::trace::place(cx, call.span))
+                    });
                     changed |= p.flow_into(cx, g, a, to, arg_why);
                 }
             }
@@ -248,6 +251,12 @@ fn crossing_method_args(cx: &Ctx, g: &Graph, p: &mut Propagation) -> bool {
                 },
                 None => None,
             };
+            super::trace::next(Some(param), || {
+                format!(
+                    "is passed by the method call at {} to",
+                    super::trace::place(cx, *span)
+                )
+            });
             changed |= p.flow_from(cx, g, a, param, arg_why);
         }
     }
@@ -467,6 +476,9 @@ fn crossing_results(cx: &mut Ctx, g: &Graph, p: &mut Propagation) -> bool {
         let why = if f == CROSSES { p.why[m] } else { None };
         let rets = p.result_targets[&ci].clone();
         for r in rets {
+            super::trace::next(Some(m), || {
+                "is the result of a call through a function value kept in".into()
+            });
             match f {
                 CROSSES if p.may_add(r, why) => changed |= p.flow_from(cx, g, r, m, why),
                 CROSSES => {}

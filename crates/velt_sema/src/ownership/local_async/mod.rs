@@ -79,6 +79,7 @@ mod rest_branches;
 mod settles;
 mod spawned;
 pub(in crate::ownership) mod targets;
+pub(crate) mod trace;
 mod types;
 mod unknown_callees;
 mod untyped_calls;
@@ -164,9 +165,24 @@ fn infer_local_async_walked(cx: &mut Ctx) {
     let below = types::subclass_map(cx);
     graph::finish_fn_fields(cx, &mut g, &below);
     let g = g;
+    trace::begin();
     let mut p = Propagation::new(cx, &g);
+    for (t, w) in &g.roots {
+        trace::root(None, *t, w, || {
+            "a value of unknown origin at the boundary".into()
+        });
+        if types::dynamic_root(cx, *t) {
+            trace::dynamic(None, w, || {
+                format!("a `{}` of unknown origin at the boundary", cx.display(*t))
+            });
+        }
+    }
+    for (f, t, w) in &g.generic_roots {
+        let _ = (f, t, w);
+    }
     p.error_ty = as_error::class(cx);
     for &(n, f, why) in &g.seeds {
+        trace::next(None, || "goes straight to the boundary".into());
         p.set(n, f, why);
     }
     // The values that settle promises: each crosses once its `transfer` may run off its task.
@@ -240,6 +256,7 @@ fn infer_local_async_walked(cx: &mut Ctx) {
                 .min_by_key(|w| w.rank(cx));
             let better = |w: &Why| known.is_none_or(|old| w.replaces(&old));
             if let Some(w) = why.filter(better) {
+                trace::by_type(cx, &w);
                 p.set(n, CROSSES, Some(w));
                 changed = true;
             }
@@ -274,6 +291,7 @@ fn infer_local_async_walked(cx: &mut Ctx) {
             break;
         }
     }
+    trace::end(cx, &g, &p);
     record::record_closure_changes(cx, &g);
     let reported = callbacks::check_crossing_callbacks(cx, &g, &p.flags);
     for &c in &g.skipped {
@@ -398,6 +416,8 @@ fn resolve_hits(cx: &mut Ctx, g: &Graph, p: &mut Propagation, done: &mut usize) 
                     for (caller, targs) in sites {
                         let t = cx.subst(ty, &targs);
                         for t in instances(cx, g, caller, t) {
+                            trace::instance(cx, f, ty, t, &w, true);
+                            trace::instance(cx, f, ty, t, &w, false);
                             push_instance(cx, p, t, w);
                         }
                     }
@@ -407,6 +427,12 @@ fn resolve_hits(cx: &mut Ctx, g: &Graph, p: &mut Propagation, done: &mut usize) 
             }
         }
         for t in instances(cx, g, f, ty) {
+            if !types::mentions_param(cx, t) {
+                if types::mentions_dynamic(cx, t) {
+                    trace::instance(cx, f, ty, t, &w, true);
+                }
+                trace::instance(cx, f, ty, t, &w, false);
+            }
             push_instance(cx, p, t, w);
         }
     }
@@ -624,6 +650,7 @@ impl Propagation {
                 let whole = old.error && !new.error;
                 if whole || handed || old.library && new.library && new.depth < old.depth {
                     self.why[n] = Some(new);
+                    trace::put(n, Some(new));
                     self.work.push((n, f));
                     // A shallower reason may step out of the library where the deeper one
                     // didn't (`Why::step`): `call_sites::crossing_params` has something new.
@@ -635,6 +662,7 @@ impl Propagation {
         self.flags[n] |= f;
         if f == CROSSES {
             self.why[n] = why;
+            trace::put(n, why);
             self.crossing += 1;
         }
         self.work.push((n, f));
@@ -659,6 +687,12 @@ impl Propagation {
                 match why {
                     Some(w) => {
                         if let Some(w) = w.step(matches!(g.nodes[m], Node::Ret(_)), site) {
+                            trace::next(Some(n), || match site {
+                                Some((s, _)) => {
+                                    format!("is passed by the call at {} to", trace::place(cx, s))
+                                }
+                                None => "flows into".into(),
+                            });
                             match f {
                                 CROSSES => {
                                     self.flow(cx, g, m, Some(n), w, site.is_some());
@@ -674,6 +708,7 @@ impl Propagation {
             if f != STORED {
                 if let Some(caps) = g.captures.get(&n) {
                     for &i in caps {
+                        trace::next(Some(n), || "is captured by the crossing".into());
                         self.set(i, f, why);
                     }
                 }
@@ -703,6 +738,7 @@ impl Propagation {
             for &(d, t, site) in g.std_inflows.get(&n).into_iter().flatten() {
                 // The program's call hands the value to std: the reason is that call's (#4687).
                 if let Some(w) = w.step(false, site) {
+                    trace::hit(n, d, t, &w);
                     self.hits.push((d, t, w));
                 }
             }
@@ -716,9 +752,11 @@ impl Propagation {
                 && g.wild.binary_search(&n).is_ok(),
             g.nodes[n],
         ) {
+            trace::hit(n, d, ty, &w);
             self.hits.push((d, ty, w));
         }
         if rooted && !matches!(g.nodes[n], Node::Lit(_)) {
+            trace::root(Some(n), ty, &w, || "held by".into());
             self.roots.push((ty, w));
         }
         if let (CROSSES, Node::Dyn(k)) = (f, g.nodes[n]) {
@@ -736,11 +774,13 @@ impl Propagation {
                         ..w
                     },
                 };
+                trace::hit(n, d.owner, d.from, &w);
                 self.untraced.push((d.owner, d.from, w));
             }
             // A dynamic value made from what a function value returned: the function crosses
             // with it.
             for &c in g.dyn_callee.get(&n).into_iter().flatten() {
+                trace::next(Some(n), || "returned the crossing".into());
                 self.set(c, CROSSES, Some(w));
             }
         }
@@ -755,9 +795,13 @@ impl Propagation {
                     continue;
                 };
                 if !(by_field && types::fn_like(cx, t)) {
+                    trace::root(Some(n), t, &w, || "flowed in, of unknown origin, to".into());
                     self.roots.push((t, w));
                 }
                 if types::dynamic_root(cx, t) {
+                    trace::dynamic(Some(n), &w, || {
+                        format!("a `{}` of unknown origin flows into", cx.display(t))
+                    });
                     self.dynamic.push(w);
                 }
             }

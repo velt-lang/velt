@@ -49,7 +49,14 @@ impl Propagation {
             return;
         }
         if !an_error(cx, outermost(g, call.owner), g.tys[a]) {
-            self.dynamic.push(passed(g, n, w));
+            let w = passed(g, n, w);
+            super::trace::dynamic(Some(n), &w, || {
+                format!(
+                    "std passes a value of its own by the call at {} to",
+                    super::trace::place(cx, call.span)
+                )
+            });
+            self.dynamic.push(w);
         }
     }
 
@@ -57,6 +64,7 @@ impl Propagation {
     pub(super) fn cross_filled(&mut self, g: &Graph, fields: &[(String, Why)]) {
         for (_, w) in fields {
             if let Some(false) = w.field.and_then(|f| g.std_fields.get(&f)) {
+                super::trace::dynamic(None, w, || "std fills a field of a crossing object".into());
                 self.dynamic.push(*w);
             }
         }

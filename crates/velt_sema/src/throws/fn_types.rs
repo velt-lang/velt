@@ -100,7 +100,7 @@ pub(crate) struct FnTypeSeeds {
     /// `any_calls_off_in` is found when this one reports no error.
     pub(super) any_calls_from: Option<(Vec<Span>, FxHashSet<Span>)>,
     /// How many checks had an `any_calls_off_in`.
-    pub(super) any_calls_tried: u32,
+    pub(crate) any_calls_tried: u32,
     /// A typed proxy's field reads throw nothing, their trap's error ending the process as
     /// uncaught (`Ctx::without_proxy_fields`).
     pub(crate) proxy_fields_off: bool,

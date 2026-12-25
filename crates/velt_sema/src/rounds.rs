@@ -251,6 +251,18 @@ fn run_from<'m>(
                 break;
             }
         }
+        {
+            let s = &cx.fn_sites.seeds;
+            let what = format!(
+                "proxies' errors off: {} (in {} functions); errors of calls through any off: {} (tries {}); strict catches: {}; rounds {rounds}; sharing held {held}",
+                s.proxy_fields_off,
+                s.proxy_fields_off_in.len(),
+                cx.any_calls_off(),
+                s.any_calls_tried,
+                assumed.borrow().strict_catches,
+            );
+            crate::ownership::crossing_trace(&cx, &what);
+        }
         union_views::finish(&mut cx);
         // Conversions made since the last call (`analysis::analyze_after_phase`), which reported
         // its own errors.

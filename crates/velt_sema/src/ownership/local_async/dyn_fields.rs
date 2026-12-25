@@ -31,10 +31,25 @@ impl Propagation {
         });
         for (key, w) in by_name(cx, keyed) {
             for n in g.field_nodes(&key) {
+                super::trace::next(None, || {
+                    format!(
+                        "is stored in the field {key:?} of an object that crosses, in a `{}`",
+                        w.via.map_or("?".into(), |t| cx.display(t))
+                    )
+                });
                 changed |= self.cross_stored(cx, g, n, w);
             }
         }
         changed |= self.cross_any_stores(cx, g);
+        for w in &dynamic.holders {
+            super::trace::dynamic(None, w, || {
+                format!(
+                    "a field {:?} holding dynamic values some way, reached from a crossing `{}`",
+                    w.field,
+                    w.via.map_or("?".into(), |t| cx.display(t))
+                )
+            });
+        }
         self.dynamic.extend(dynamic.holders);
         let sent = std::mem::take(&mut self.sent);
         let reads = std::mem::take(&mut self.reads);
@@ -109,6 +124,9 @@ impl Propagation {
         let mut changed = false;
         for n in g.fn_fields.nodes_of(key) {
             if self.flags[n] & CROSSES == 0 {
+                super::trace::next(None, || {
+                    format!("is stored in the function field {key:?} of an object that crosses")
+                });
                 self.set(n, CROSSES, Some(w));
                 changed = true;
             }
@@ -139,6 +157,9 @@ impl Propagation {
                 work.extend(g.srcs[n].iter().map(|&(m, _)| m));
             }
             if let Some(w) = why {
+                super::trace::next(None, || {
+                    "is stored in a member of an `any` that crosses".into()
+                });
                 changed |= self.cross_stored(cx, g, s.value, w);
             }
         }
@@ -174,12 +195,14 @@ impl Propagation {
                         made_dyn: Some((d.span, d.ty)),
                         ..why
                     };
+                    super::trace::made_dynamic(&why);
                     self.flow(cx, g, n, None, w, true);
                 }
             }
             // What a promise is rejected with by hand (`reject(f)`) is caught as a thrown value is.
             if let Some(w) = any {
                 for s in g.settles.iter().filter(|s| s.rejects) {
+                    super::trace::made_dynamic(&w);
                     self.flow(cx, g, s.node, None, w, false);
                 }
             }
@@ -211,7 +234,11 @@ impl Propagation {
         if matches!(g.nodes[n], Node::Local(..)) && followed(cx, ty) {
             self.sent.push((n, given_by_std(g, n, w)));
         } else {
-            self.dynamic.push(given_by_std(g, n, w));
+            let w = given_by_std(g, n, w);
+            super::trace::dynamic(Some(n), &w, || {
+                "a dynamic value the graph cannot trace crosses:".into()
+            });
+            self.dynamic.push(w);
         }
     }
 
@@ -226,11 +253,24 @@ impl Propagation {
         exact: Why,
     ) -> bool {
         let Some(put) = put else {
+            super::trace::dynamic(None, &any, || {
+                format!(
+                    "what is put in a crossing container is not known ({:?}, `{}`)",
+                    any.field,
+                    any.via.map_or("?".into(), |t| cx.display(t))
+                )
+            });
             self.dynamic.push(any);
             return false;
         };
         let mut changed = false;
         for n in put {
+            super::trace::next(None, || {
+                format!(
+                    "is put in a container that crosses (`{}`)",
+                    exact.via.map_or("?".into(), |t| cx.display(t))
+                )
+            });
             changed |= self.cross_stored(cx, g, n, exact);
         }
         changed
@@ -244,6 +284,9 @@ impl Propagation {
         }
         let mut reads = vec![];
         if untraced_field(cx, g, n, &mut reads) {
+            super::trace::dynamic(Some(n), &w, || {
+                "a stored dynamic value the graph cannot trace:".into()
+            });
             self.dynamic.push(w);
         }
         self.reads.extend(reads.into_iter().map(|n| (n, w)));
