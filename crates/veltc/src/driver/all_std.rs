@@ -18,7 +18,7 @@ enum Asked {
     /// Unset or empty: a debug build goes by units where a unit of std on disk serves it
     /// ([`by_default`]), checks and release builds don't.
     Nothing,
-    /// `off`: nothing goes by units.
+    /// `off` or `0`: nothing goes by units.
     Off,
     /// `auto`: checks and builds of every kind go by units where a unit of std on disk serves.
     Auto,
@@ -35,14 +35,14 @@ impl Asked {
         match value {
             None => Asked::Nothing,
             Some(v) if v.is_empty() => Asked::Nothing,
-            Some(v) if v == "off" => Asked::Off,
+            Some(v) if v == "off" || v == "0" => Asked::Off,
             Some(v) if v == "auto" => Asked::Auto,
             Some(_) => Asked::All,
         }
     }
 }
 
-/// Is every check and build asked to go by units (`VELT_UNITS` set, but to `auto` or `off`)?
+/// Is every check and build asked to go by units (`VELT_UNITS` set, but to `auto`, `off` or `0`)?
 pub(crate) fn by_units() -> bool {
     Asked::now() == Asked::All
 }
@@ -437,7 +437,7 @@ mod tests {
         let of = |v: &str| Asked::of(Some(std::ffi::OsStr::new(v)));
         assert_eq!(Asked::of(None), Asked::Nothing);
         assert_eq!(of(""), Asked::Nothing);
-        assert_eq!(of("off"), Asked::Off);
+        assert_eq!((of("off"), of("0")), (Asked::Off, Asked::Off));
         assert_eq!(of("auto"), Asked::Auto);
         assert_eq!((of("1"), of("2")), (Asked::All, Asked::All));
     }
