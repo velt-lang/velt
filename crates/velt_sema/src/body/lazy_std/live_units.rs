@@ -14,8 +14,8 @@ use crate::hir::DefId;
 mod check;
 #[path = "live_loaded.rs"]
 mod loaded;
-pub(in crate::body::lazy_std) use check::note_stubbed;
-use check::{check_erased, check_same, check_surplus, walk_check};
+use check::{check_erased, check_same, check_surplus, replaced};
+pub(crate) use check::{note_replaced, walk_check};
 pub(crate) use loaded::{first_loaded, units_loaded_modules};
 use loaded::{import_closure, units_loaded_more};
 
@@ -581,8 +581,8 @@ pub(crate) struct UnitsWalk {
     /// program doesn't reach and gives types their erased names, so a walk from the roots may
     /// find less than one that went on ([`check_surplus`]).
     building: bool,
-    /// [`walk_check`]: what those stubs replaced, of the functions the walk had reached.
-    stubbed: Vec<(usize, Option<crate::hir::Def>)>,
+    /// [`walk_check`]: the bodies the walk had read before they were replaced ([`note_replaced`]).
+    replaced: Vec<(usize, Option<crate::hir::Def>)>,
 }
 
 /// The state a units walk ended in, which the next one goes on from.
@@ -607,7 +607,7 @@ fn walk_units_live_set(cx: &mut Ctx) -> FxHashSet<DefId> {
                 cx.lazy = saved.clone();
                 let fresh = walk_units_program(cx, None);
                 check_same(cx, &more, &fresh, &after);
-                if cx.units_walk.building {
+                if replaced(cx) {
                     cx.lazy = saved.clone();
                     check_surplus(cx, &more, &after);
                 }
