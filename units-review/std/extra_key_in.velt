@@ -1,0 +1,7 @@
+type PS<T> = { value: T };
+function signal<T>(t: T): PS<T> { return { value: t } as unknown as PS<T>; }
+const s = signal<any>(5) as any;
+s.value = 6;
+const big: any = { value: 1, x: 2 };
+const v = big as PS<any>;
+console.log("x" in v, JSON.stringify(Object.assign({}, v)));

@@ -1,0 +1,2 @@
+whole (right): true {"value":1,"x":2}
+by units:      false {"value":1,"x":2}   (with #7224 and #7236)
