@@ -9,7 +9,7 @@ use velt_common::{Diagnostic, Span};
 use super::abstracts::inherited;
 use super::classes::{base_of_def, has_default};
 use crate::ctx::Ctx;
-use crate::defs::{is_setter_key, key_member_name, member_key, AdtInfo, IfaceMethod};
+use crate::defs::{is_setter_key, key_member_name, member_key, AdtInfo, IfaceMethod, MethodRef};
 use crate::hir::DefId;
 
 fn is_accessor(m: &IfaceMethod) -> bool {
@@ -35,6 +35,10 @@ pub(super) fn hides_default(cx: &Ctx, d: DefId, index: usize, key: &str) -> bool
         // An accessor `d` itself would get may be one a base class got too.
         if let Some(m) = default_of(cx, c, key).filter(|m| c != d || !is_accessor(m)) {
             return m.generics.len() == 0 && (own || c == d);
+        }
+        if !own {
+            // One it inherits is a base class's to look at.
+            return false;
         }
         cur = base_of_def(cx, c);
     }
@@ -116,6 +120,15 @@ fn declares(cx: &Ctx, d: DefId, key: &str) -> bool {
 pub(super) fn check(cx: &mut Ctx, adts: &[DefId]) {
     let mut found: Vec<(Span, String, String)> = vec![];
     for &d in adts {
+        // A class that declares no accessor and implements nothing has the halves of its base class.
+        let new = cx.adt(d).is_some_and(|a| {
+            let accessor =
+                |(k, m): (&String, &MethodRef)| is_setter_key(k) || cx.fn_info(m.def).is_getter;
+            !a.implements.is_empty() || a.methods.iter().any(accessor)
+        });
+        if !new {
+            continue;
+        }
         let had = |h: &Half| {
             base_of_def(cx, d).is_some_and(|b| halves(cx, b).iter().any(|o| o.lacks == h.lacks))
         };
