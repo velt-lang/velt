@@ -277,6 +277,7 @@ impl PendingKept {
         self.owned.loads = loads;
         Ok(KeptCheck {
             ready: RefCell::default(),
+            used: RefCell::default(),
             owned: self.owned,
             versions: RefCell::default(),
             checked: self.checked,
@@ -299,6 +300,9 @@ pub struct KeptCheck {
     /// A copy of the context reloads start from, made ahead ([`Self::prepare`]). Before `owned`,
     /// which holds what it borrows: dropped first.
     ready: Ready,
+    /// The copy the last reload used, dropped with the next [`Self::prepare`]: that takes as long
+    /// as a small edit's check. (Dropping it reads nothing it borrows, module docs.)
+    used: Ready,
     owned: Owned,
     /// What the last version was made from, for a save that changes literals alone.
     versions: RefCell<Versions>,
@@ -321,6 +325,7 @@ impl KeptCheck {
         let Some(before) = &self.owned.before else {
             return;
         };
+        self.used.take();
         let mut ready = self.ready.borrow_mut();
         if ready.is_none() {
             *ready = Some(Box::new(Ctx::clone(before)));
@@ -511,13 +516,19 @@ impl KeptCheck {
         opts: crate::CheckOptions,
         literals: bool,
     ) -> Result<Reloaded, String> {
-        struct Shared<'a>(&'a Ctx<'static>, &'a [SourceModule], &'a Assumed, &'a Ready);
-        // SAFETY: as in `reload_unchanged`; the edited modules are only read, and the copy made
-        // ahead is only taken on sema's thread, while this thread waits for it.
+        struct Shared<'a>(
+            &'a Ctx<'static>,
+            &'a [SourceModule],
+            &'a Assumed,
+            &'a Ready,
+            &'a Ready,
+        );
+        // SAFETY: as in `reload_unchanged`; the edited modules are only read, and the copies are
+        // only taken and put on sema's thread, while this thread waits for it.
         unsafe impl Sync for Shared<'_> {}
         impl<'a> Shared<'a> {
-            fn get(&self) -> (&Ctx<'static>, &'a [SourceModule], &Assumed, &Ready) {
-                (self.0, self.1, self.2, self.3)
+            fn get(&self) -> (&Ctx<'static>, &'a [SourceModule], &Assumed, [&Ready; 2]) {
+                (self.0, self.1, self.2, [self.3, self.4])
             }
         }
         let Some(before) = self.owned.before.as_deref() else {
@@ -526,14 +537,20 @@ impl KeptCheck {
         if self.owned.ctx.rounds_warned {
             return Err("a warning of the whole check".into());
         }
-        let shared = Shared(before, modules, &self.owned.assumed, &self.ready);
+        let shared = Shared(
+            before,
+            modules,
+            &self.owned.assumed,
+            &self.ready,
+            &self.used,
+        );
         // The bodies the last version's edits left, from its checks; none after the kept one. A
         // check that warns gives its warnings again with every program.
         let last = self.versions.borrow().last.clone();
         let quiet = self.owned.ctx.diags.is_empty();
         self.versions.borrow_mut().next = None;
         let (out, next) = crate::generating::on_sema_thread(|_| {
-            let (kept, modules, assumed, ready) = shared.get();
+            let (kept, modules, assumed, [ready, used]) = shared.get();
             // `VELT_SEMA_TIMINGS`: the steps and passes of the reload.
             crate::timings::start();
             let copy = || match ready.take() {
@@ -635,6 +652,7 @@ impl KeptCheck {
                 if cx.diags.len() == from {
                     if let Some(edit) = Versions::edit(kept, &cx, last, next) {
                         crate::timings::finish();
+                        used.replace(Some(Box::new(cx)));
                         return Ok((Reloaded::Literals(edit), Some(next.clone())));
                     }
                 }
