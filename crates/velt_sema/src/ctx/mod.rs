@@ -422,8 +422,7 @@ pub(crate) struct Ctx<'m> {
     /// The closures calling a value held as `any` as a function type (`dynamic_as_fn`): what
     /// that call throws is theirs, never a dropped report (`throws::checks`).
     pub dynamic_fn_closures: FxHashSet<DefId>,
-    /// The first function (by span) whose `throws` can't take the `any` of a call through `any`,
-    /// and what it names (`throws::any_missed`).
+    /// The first function whose `throws` can't take the `any` of a call through `any`, and what.
     pub any_calls_off_at: Option<(Span, TyId)>,
     /// The `catch` clauses of the program's own code, in a check that follows the errors of calls
     /// through `any` (`throws::any_missed`).
@@ -479,8 +478,7 @@ pub(crate) struct Ctx<'m> {
     /// The error of the signature just compared (`collect::impls`), when only its result is
     /// wrong and may yet convert.
     pub unless_converts: Option<velt_common::Diagnostic>,
-    /// The entries whose result converts to their own as a call's does, once bodies are checked,
-    /// (`body::expr::converted_results`).
+    /// The entries whose result converts to their own as a call's does, once bodies are checked.
     pub converted_results: Vec<crate::body::expr::converted_results::ConvertedResult>,
     /// Entries that call a method taking wider parameters (`body::expr::converted_params`).
     pub converted_params: Vec<crate::body::expr::converted_params::WiderParams>,

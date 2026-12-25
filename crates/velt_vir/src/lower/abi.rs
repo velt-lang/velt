@@ -482,8 +482,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             let vir = (vt != Ty::Unit).then(|| {
                 let pt = if indirect { Ty::Ptr } else { vt };
                 params.push(pt);
-                // Every class-typed param points to its object (not only `this`): sema's
-                // exclusivity rule covers all params alike (param_attrs.rs).
+                // Sema's exclusivity rule covers every class-typed param, as `this` (param_attrs.rs).
                 let shape = match (indirect, self.cx.is_class(ty)) {
                     (true, _) => PtrParam::Value(vt),
                     (false, true) => PtrParam::Object,
