@@ -4,7 +4,7 @@
 let failure: Error | null = null;
 const fills: Array<() => any[]> = [];
 fills.push(() => {
-  throw failure;
+  throw failure as any;
 });
 
 function invoke(list: any[], props?: any): any[] {

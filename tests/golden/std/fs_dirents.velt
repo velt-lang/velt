@@ -18,12 +18,12 @@ async function main() {
 
   try {
     await readDirEntries(`${dir}/missing`);
-  } catch (e) {
+  } catch (e: any) {
     console.log("error:", e.code);
   }
   try {
     readDirEntriesSync(`${dir}/a.txt`);
-  } catch (e) {
+  } catch (e: any) {
     console.log("error:", e.code);
   }
   await remove(dir, { recursive: true });

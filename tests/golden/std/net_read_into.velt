@@ -116,7 +116,7 @@ async function main() {
   const after = new Uint8Array(4);
   try {
     await b.readInto(after);
-  } catch (e) {
+  } catch (e: any) {
     console.log("closed:", e.code);
   }
   plain.close();

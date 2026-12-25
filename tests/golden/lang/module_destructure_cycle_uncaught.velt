@@ -1,0 +1,4 @@
+// A destructuring declaration of a module that reads itself throws Node's `ReferenceError` when it is
+// evaluated, before the program that imports it prints.
+import { av } from "./_module_destructure/self_cycle";
+console.log(av);

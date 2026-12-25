@@ -157,7 +157,7 @@ async function main() {
   g.close();
   try {
     await g.readLine();
-  } catch (e) {
+  } catch (e: any) {
     console.log("after close:", e.code);
   }
 

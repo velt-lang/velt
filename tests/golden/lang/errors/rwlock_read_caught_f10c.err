@@ -1,1 +1,2 @@
-rwlock_read_caught_f10c.velt:8:39: error: this `read` returns a part of the value an `RwLock` holds outside the `read` callback, where JavaScript would share it
+rwlock_read_caught_f10c.velt:8:44: error: this `read` returns a part of the value an `RwLock` holds outside the `read` callback, where JavaScript would share it
+Velt cannot share the lock's own objects with code that does not hold the lock, and a silent copy would not see later changes on either side; store a copy you make explicitly (`structuredClone(…)`, or a new object made from the part's fields), or make the change inside `write`

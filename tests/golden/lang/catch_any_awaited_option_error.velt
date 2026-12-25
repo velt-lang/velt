@@ -16,14 +16,14 @@ function nul(k: number): Promise<number> {
 async function viaJson(v: any, p: Promise<unknown>) {
   try {
     console.log(JSON.stringify(v), await p);
-  } catch (e) {
+  } catch (e: any) {
     console.log("json", e instanceof Error ? e.message : e, e instanceof LoadError, e === null);
   }
 }
 async function plain(p: Promise<unknown>) {
   try {
     console.log("plain", await p);
-  } catch (e) {
+  } catch (e: any) {
     console.log("plain", e instanceof Error ? e.message : e, e === null);
   }
 }

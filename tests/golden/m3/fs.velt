@@ -30,7 +30,7 @@ async function main() {
 
   try {
     await readFile(`${dir}/missing.txt`);
-  } catch (e) {
+  } catch (e: any) {
     console.log("error:", e.code);
   }
 

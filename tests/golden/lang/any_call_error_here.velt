@@ -41,11 +41,11 @@ try {
   console.log(both(1));
   both(11);
 } catch (e) {
-  console.log(e.items.map((i) => i * 2).join());
+  if (e instanceof MyErr) console.log(e.items.map((i) => i * 2).join());
 }
 try {
   both(11);
-} catch (e) {
+} catch (e: any) {
   switch (e.kind) {
     case "a":
       console.log("A");
@@ -57,12 +57,12 @@ try {
 }
 
 function str(x: number): number throws string {
-  if (x > 10) throw "big " + x;
+  if (x > 10) throw ("big " + x) as any;
   return helper(x);
 }
 try {
   str(11);
-} catch (e) {
+} catch (e: any) {
   console.log(e.length, e);
 }
 
@@ -70,7 +70,7 @@ const typed: (x: number) => number throws MyErr = both;
 try {
   console.log(typed(1));
   typed(12);
-} catch (e) {
+} catch (e: any) {
   console.log(e.message, e.items.length);
 }
 

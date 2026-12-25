@@ -1,10 +1,9 @@
 // A function held as `any` and given back as a class's own type parameter, which is written as the
-// type of a function that throws only a TypeError: another error isn't one, so a `catch` may miss it,
-// and the compiler says so (#6528). Where the type parameter is that of a function or an object
-// passed, the `catch` takes it (`wrapper_errors_through`, `wrapper_of_class`).
+// type of a function that throws: the `catch` takes what the function it holds throws, another error
+// too (#6528).
 const raw: any = (n: number) => {
   if (n > 5) {
-    throw new TypeError(`k ${n}`);
+    throw n > 6 ? new RangeError(`k ${n}`) : new TypeError(`k ${n}`);
   }
   return n;
 };
@@ -25,6 +24,11 @@ const h = new Like<typeof thrower>().of(raw);
 try {
   console.log(h(1));
   console.log(h(6));
+} catch (e) {
+  console.log("caught", String(e));
+}
+try {
+  console.log(h(7));
 } catch (e) {
   console.log("caught", String(e));
 }
