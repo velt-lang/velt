@@ -367,11 +367,7 @@ package_tests! {
     #[cfg_attr(not(target_os = "linux"), ignore = "packages/gui has only its X11 backend yet")]
     gui = "gui",
     host_cloudflare = "host-cloudflare",
-    // Every file builds a server: 500 s of the 600 s in one part on Windows.
-    http_server_1 = "http-server" in 1 of 4,
-    http_server_2 = "http-server" in 2 of 4,
-    http_server_3 = "http-server" in 3 of 4,
-    http_server_4 = "http-server" in 4 of 4,
+    http_server = "http-server",
     registry_conformance = "registry-conformance",
     registry_core = "registry-core",
     registry_server = "registry-server",
