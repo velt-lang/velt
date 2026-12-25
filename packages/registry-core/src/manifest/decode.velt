@@ -28,6 +28,7 @@ import {
 } from "./checks";
 import { isDefineLiteral } from "./fields";
 import { TsCompatFolders } from "./ts_compat";
+import { decodeWorkers } from "./workers_config";
 import { checkName, splitScoped } from "../names";
 
 /** Decodes one manifest's data, collecting problems. */
@@ -117,6 +118,8 @@ class Decoder {
         m.tsCompat = this.tsCompat(v);
       } else if (key == "build") {
         this.build(v, m);
+      } else if (key == "workers") {
+        m.workers = decodeWorkers(this.p, v);
       } else {
         this.p.unknown(key);
       }

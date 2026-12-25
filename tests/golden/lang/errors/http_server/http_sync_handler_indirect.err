@@ -1,20 +1,15 @@
-http_sync_handler_indirect.velt:16:5: error: this function can be called on another thread, and it changes `made`
-http_sync_handler_indirect.velt:38:20: but it is passed here to a function that runs it on other threads
-  = note: fix: const made = shared(new Mutex(0))  // one value every thread shares, as in Node
-  = note: then read it with `made.with((v) => v)` and change it with `made.with((v) => { v = … })`
-http_sync_handler_indirect.velt:28:5: error: this function can be called on another thread, and it changes `a`
-http_sync_handler_indirect.velt:31:20: but it is passed here to a function that runs it on other threads
-  = note: fix: const a = shared(new Mutex(0))  // one value every thread shares, as in Node
-  = note: then read it with `a.with((v) => v)` and change it with `a.with((v) => { v = … })`
-http_sync_handler_indirect.velt:34:5: error: this function can be called on another thread, and it changes `b`
-http_sync_handler_indirect.velt:37:20: but it is stored in a `(Request) => Response`, which is passed here to a function that runs it on other threads
-  = note: fix: const b = shared(new Mutex(0))  // one value every thread shares, as in Node
-  = note: then read it with `b.with((v) => v)` and change it with `b.with((v) => { v = … })`
-http_sync_handler_indirect.velt:41:5: error: this function can be called on another thread, and it changes `c`
-http_sync_handler_indirect.velt:22:16: but it is passed here to a function that runs it on other threads
-  = note: fix: const c = shared(new Mutex(0))  // one value every thread shares, as in Node
-  = note: then read it with `c.with((v) => v)` and change it with `c.with((v) => { v = … })`
-http_sync_handler_indirect.velt:46:5: error: this function can be called on another thread, and it changes `d`
-http_sync_handler_indirect.velt:45:20: but it is passed here to a function that runs it on other threads
-  = note: fix: const d = shared(new Mutex(0))  // one value every thread shares, as in Node
-  = note: then read it with `d.with((v) => v)` and change it with `d.with((v) => { v = … })`
+http_sync_handler_indirect.velt:16:5: error: this closure changes captured `made`, but each worker runs its own copy of it
+http_sync_handler_indirect.velt:38:20: but it is installed on the workers here, and each worker runs its own copy
+= note: a change one worker makes would not be seen on the others: share it with `shared`: `const made = shared(...)` and `made.add(1)` / `made.set(v)`
+http_sync_handler_indirect.velt:28:5: error: this closure changes captured `a`, but each worker runs its own copy of it
+http_sync_handler_indirect.velt:31:20: but it is installed on the workers here, and each worker runs its own copy
+= note: a change one worker makes would not be seen on the others: share it with `shared`: `const a = shared(...)` and `a.add(1)` / `a.set(v)`
+http_sync_handler_indirect.velt:41:5: error: this closure changes captured `c`, but each worker runs its own copy of it
+http_sync_handler_indirect.velt:22:16: but it is installed on the workers here, and each worker runs its own copy
+= note: a change one worker makes would not be seen on the others: share it with `shared`: `const c = shared(...)` and `c.add(1)` / `c.set(v)`
+http_sync_handler_indirect.velt:46:5: error: this closure changes captured `d`, but each worker runs its own copy of it
+http_sync_handler_indirect.velt:45:20: but it is installed on the workers here, and each worker runs its own copy
+= note: a change one worker makes would not be seen on the others: share it with `shared`: `const d = shared(...)` and `d.add(1)` / `d.set(v)`
+http_sync_handler_indirect.velt:34:5: error: this closure changes captured `b`, but each worker runs its own copy of it
+http_sync_handler_indirect.velt:38:20: what the workers run is installed here, and may call it
+= note: a change one worker makes would not be seen on the others: share the value, `const b = shared(new Mutex(…))` changed with `b.with(…)`, or keep what changes in a `shared(...)` or an `Atomic`

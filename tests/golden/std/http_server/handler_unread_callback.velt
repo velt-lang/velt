@@ -1,6 +1,5 @@
-// A sync callback assigning a captured variable, held by an object the HTTP handler captures,
-// though nothing reads the field holding it (#873): each request's copy of `w` copies the
-// callback, and those copies share `last` across threads.
+// A callback that assigns a captured variable, in a field of an object the handler captures that
+// no code reads (#873): nothing on a worker can call it, so the handler is accepted.
 import { serve } from "http-server";
 
 type Fn = (v: string) => void;
@@ -20,3 +19,5 @@ async function main() {
   await a.shutdown();
   console.log(last.length);
 }
+
+await main();

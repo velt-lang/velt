@@ -1,0 +1,105 @@
+// registry-core (internal): `workers` of `package.velt` (crates/vpm/src/manifest/read/workers.rs):
+// where the state of the package's own modules lives once a value is installed on the workers. The
+// compiler checks that the files are there, in the package it builds.
+
+import { Data, DataKind } from "./data";
+import { Problems } from "./problems";
+
+/**
+ * `workers`: `process` are modules whose state the whole process shares, `perWorker` those whose
+ * state each worker keeps a copy of, `checked` dependencies whose module state is checked as the
+ * package's own.
+ */
+export type WorkersConfig = { process: string[]; perWorker: string[]; checked: string[] };
+
+const EXTENSIONS = [".velt", ".ts", ".tsx", ".js", ".mjs"];
+
+/** Why `path` can't be in `workers.<field>`, as a module file of the package; else null. */
+function moduleProblem(field: string, path: string): string | null {
+  const parts = path.split("/");
+  if (parts.some((s) => s.toLowerCase() === "node_modules")) {
+    return `\`workers.${field}\` entry \`${path}\` is a module of an npm package: \`${field}\` takes the package's own modules; name a dependency in \`workers.checked\` to check its module state as the package's`;
+  }
+  const inside =
+    !path.includes("\\") &&
+    !path.includes(":") &&
+    parts.every((s) => s !== "" && s !== "." && s !== "..");
+  const file = parts[parts.length - 1];
+  if (inside && EXTENSIONS.some((e) => file.length > e.length && file.endsWith(e))) {
+    return null;
+  }
+  return `\`workers.${field}\` entry \`${path}\` must be a module file of the package, as a \`/\`-separated path relative to its root with its extension (such as \`src/store.ts\`: no \`.\` or \`..\` parts)`;
+}
+
+/** Why `name` can't be in `workers.<field>`, as a dependency's name; else null. */
+function nameProblem(field: string, name: string): string | null {
+  const ok =
+    name !== "" &&
+    !["\\", ":", " "].some((c) => name.includes(c)) &&
+    !name.startsWith(".") &&
+    !name.endsWith("/");
+  return ok
+    ? null
+    : `\`workers.${field}\` entry \`${name}\` must be the name of a dependency, as \`dependencies\` writes it`;
+}
+
+/**
+ * The strings of array `v` (`workers.<field>`), each one `problem` finds none with, listed once.
+ * Two that differ only in case are one file on macOS and Windows.
+ */
+function entries(
+  p: Problems,
+  v: Data,
+  field: string,
+  problem: (field: string, entry: string) => string | null,
+): string[] {
+  if (v.kind != DataKind.Array) {
+    p.problems.push(`\`workers.${field}\` must be an array, not ${v.describe()}`);
+    return [];
+  }
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const e of v.items) {
+    if (e.kind != DataKind.Str) {
+      p.problems.push(`\`workers.${field}\` entries must be strings, not ${e.describe()}`);
+      continue;
+    }
+    const why = problem(field, e.str);
+    if (why != null) {
+      p.problems.push(why);
+    } else if (seen.has(e.str.toLowerCase())) {
+      p.problems.push(`\`workers.${field}\` lists \`${e.str}\` twice`);
+    } else {
+      seen.add(e.str.toLowerCase());
+      out.push(e.str);
+    }
+  }
+  return out;
+}
+
+export function decodeWorkers(p: Problems, v: Data): WorkersConfig | null {
+  if (!p.object(v, "`workers`")) {
+    return null;
+  }
+  const config: WorkersConfig = { process: [], perWorker: [], checked: [] };
+  for (let i = 0; i < v.keys.length; i++) {
+    const key = v.keys[i];
+    if (key == "process") {
+      config.process = entries(p, v.items[i], key, moduleProblem);
+    } else if (key == "perWorker") {
+      config.perWorker = entries(p, v.items[i], key, moduleProblem);
+    } else if (key == "checked") {
+      config.checked = entries(p, v.items[i], key, nameProblem);
+    } else {
+      p.unknown(key);
+    }
+  }
+  const copied = new Set(config.perWorker.map((s) => s.toLowerCase()));
+  const both = config.process.find((s) => copied.has(s.toLowerCase()));
+  if (both != undefined) {
+    p.problems.push(
+      `\`workers\` lists \`${both}\` in both \`process\` and \`perWorker\`: pick one`,
+    );
+  }
+  return config;
+}

@@ -116,6 +116,9 @@ fn workers_files_are_the_packages_own_files_on_disk() {
         err.contains("`src/stor.ts`, which is not a file of the package"),
         "{err}"
     );
+    // A package that depends on it doesn't: a published copy has no tests, for one.
+    let dependency = Manifest::from_dependency(root).unwrap();
+    assert_eq!(dependency.workers.unwrap().process.len(), 2);
     // An unreadable manifest is the reader's to report.
     assert!(missing_workers_files(FILE, "export const", root).is_empty());
 }
@@ -131,4 +134,23 @@ fn workers_unknown_keys_and_types_are_errors() {
         message.starts_with("`workers` must be an object"),
         "{message}"
     );
+}
+
+#[test]
+fn workers_are_written_back() {
+    let lists = r#"dependencies: { ui: { path: "../ui" } },
+        workers: { process: ["src/a.ts"], perWorker: ["src/b.ts"], checked: ["ui"] }"#;
+    for (text, json) in [
+        (
+            lists,
+            r#"{"process":["src/a.ts"],"perWorker":["src/b.ts"],"checked":["ui"]}"#,
+        ),
+        ("workers: {}", "{}"),
+    ] {
+        let manifest = Manifest::parse(&with(text)).unwrap();
+        let written = manifest.to_velt();
+        assert_eq!(Manifest::parse(&written).unwrap(), manifest, "{written}");
+        let json: serde_json::Value = serde_json::from_str(json).unwrap();
+        assert_eq!(manifest.to_json()["workers"], json);
+    }
 }

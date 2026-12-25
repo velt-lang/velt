@@ -1,0 +1,10 @@
+isolate_called_here_kept.velt:27:38: error: this async closure changes captured `a1`, but each worker runs its own copy of it
+isolate_called_here_kept.velt:31:3: what the workers run is installed here, and may call it
+isolate_called_here_kept.velt:36:38: error: this async closure changes captured `a2`, but each worker runs its own copy of it
+isolate_called_here_kept.velt:31:3: what the workers run is installed here, and may call it
+isolate_called_here_kept.velt:44:38: error: this async closure changes captured `a3`, but each worker runs its own copy of it
+isolate_called_here_kept.velt:31:3: what the workers run is installed here, and may call it
+isolate_called_here_kept.velt:61:38: error: this async closure changes captured `a4`, but each worker runs its own copy of it
+isolate_called_here_kept.velt:31:3: what the workers run is installed here, and may call it
+isolate_called_here_kept.velt:74:38: error: this async closure changes captured `a5`, but each worker runs its own copy of it
+isolate_called_here_kept.velt:31:3: what the workers run is installed here, and may call it

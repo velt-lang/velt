@@ -1,4 +1,3 @@
-http_handler_reach_helper_for_each.velt:48:33: error: this function can be called on another thread, and it changes `last`
-http_handler_reach_helper_for_each.velt:49:19: but it is stored in an `Input`, which is passed here to a function that runs it on other threads
-  = note: fix: const last = shared(new Mutex<{ value: string }>({ value: "" }))  // one value every thread shares, as in Node
-  = note: then read it with `last.with((v) => v.value)` and change it with `last.with((v) => { v.value = … })`
+http_handler_reach_helper_for_each.velt:48:33: error: this closure changes captured `last`, but each worker runs its own copy of it
+http_handler_reach_helper_for_each.velt:49:19: what the workers run is installed here, and may call it
+= note: a change one worker makes would not be seen on the others: share the value, `const last = shared(new Mutex(…))` changed with `last.with(…)`, or keep what changes in a `shared(...)` or an `Atomic`

@@ -57,3 +57,5 @@ async function main() {
   console.log(`listening on ${server.port}`);
   await sleep(1000000000);
 }
+
+// workers.process: main.velt

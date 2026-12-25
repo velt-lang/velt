@@ -27,3 +27,5 @@ async function main() {
   });
   await s.shutdown();
 }
+
+main();

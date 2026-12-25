@@ -8,6 +8,7 @@ import { HostConfig } from "./host_config";
 import { LintConfig } from "./lint_config";
 import { NativeConfig } from "./native_config";
 import { Variant } from "./variant";
+import { WorkersConfig } from "./workers_config";
 
 /** A JSON string, as `serde_json` writes one. */
 function quote(s: string): string {
@@ -142,6 +143,7 @@ export class Manifest {
   /** `build` was given; `cpu` is its one field. */
   build: bool = false;
   cpu: string | null = null;
+  workers: WorkersConfig | null = null;
 
   /** The JSON of `velt manifest --json`. */
   toJson(): string {
@@ -246,6 +248,16 @@ export class Manifest {
     if (this.build) {
       const cpu = this.cpu;
       out.push(cpu != null ? `"build":{"cpu":${quote(cpu)}}` : `"build":{}`);
+    }
+    const workers = this.workers;
+    if (workers != null) {
+      const lists: [string, string[]][] = [
+        ["process", workers.process],
+        ["perWorker", workers.perWorker],
+        ["checked", workers.checked],
+      ];
+      const fields = lists.filter((f) => f[1].length > 0).map((f) => `"${f[0]}":${strings(f[1])}`);
+      out.push(`"workers":{${fields.join(",")}}`);
     }
     return `{${out.join(",")}}`;
   }

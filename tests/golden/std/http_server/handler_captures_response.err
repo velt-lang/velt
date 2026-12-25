@@ -1,1 +1,1 @@
-handler_captures_response.velt:9:43: error: this function captures `r`, and it runs on other threads, each with a copy of it: each copy would copy `r`, but `Response` owns a resource (`[Symbol.dispose]`) and has no `clone()`
+handler_captures_response.velt:9:43: error: this function is installed on the workers, which each get a copy of what it captures, but `r` can't be copied: `Response` owns a resource (`[Symbol.dispose]`) and has no `clone()`

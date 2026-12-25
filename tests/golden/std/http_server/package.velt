@@ -5,4 +5,14 @@ export const pkg: Package = {
   name: "std-server-goldens",
   version: "0.0.0",
   dependencies: { "http-server": { path: "../../../../packages/http-server" } },
+  // These handlers change module state as Node's do, one copy for the whole process (#5224):
+  // their requests take turns on it.
+  workers: {
+    process: [
+      "connections_module_state_spread.velt",
+      "handler_any_hook_reads_capture.velt",
+      "handler_weakmap_any.velt",
+      "http_script_module_state.velt",
+    ],
+  },
 };

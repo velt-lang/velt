@@ -1,6 +1,6 @@
 //! E1 (#5224): code that runs on the workers changes the app's module state. Each worker gets
 //! its own copy of the program's module state when a value is installed on the workers
-//! (velt/task `installOnWorkers`; `serve`'s handlers are not installed yet), so a change a
+//! (velt/task `installOnWorkers`, which http-server's `serve` calls), so a change a
 //! request handler makes to a module-level variable is made to its worker's copy: Node, with one
 //! copy for the whole process, would see it on every request. Such a change is an error unless
 //! the variable's module says where its state lives (`package.velt` `workers`: `process` keeps
@@ -30,12 +30,14 @@ use crate::ownership::local_closures::walk::{self, Visit};
 use crate::WorkerClass;
 
 use super::changes::{changes, in_library, Memo};
+use super::confined::Confined;
 use super::gives::{gives, Given, To};
 use super::holds::{library_fn, Holds};
 use super::module_installs::initializer;
 use super::reach::constructor;
 use super::settled::{any_change, asking};
 use super::targets::{self, Literals, Read};
+use super::traced::traced_installs;
 use super::worker_implicit::{
     any_member, any_targets, classes_in, hook_fields, hook_methods, initializers, with_bases,
     Member,
@@ -68,13 +70,26 @@ pub(super) fn check_worker_writes(cx: &mut Ctx, list: &mut Vec<Crossing>) {
         return;
     };
     let lits = std::rc::Rc::new(Literals::scan(cx));
+    let of_types: FxHashSet<DefId> = installed.iter().map(|x| x.closure).collect();
     let mut roots: Vec<DefId> = installed.iter().map(|x| x.closure).collect();
     // A library's own calls run what it installed: the methods of an object it was given.
     roots.extend(spawn_on_runs(cx, values.iter().any(|x| x.object)));
     roots.extend(values.iter().filter_map(|x| x.package));
     let uses = Uses::scan(cx, &lits);
-    let mut holds = Holds::new(cx, &lits);
+    // Every install of the program says which functions it installs, and with what captured.
+    let given = || values.iter().filter(|x| x.package.is_none());
+    let traced = traced_installs(cx, given());
+    let at: FxHashSet<Span> = match &traced {
+        Some(_) => given().map(|x| x.at).collect(),
+        None => FxHashSet::default(),
+    };
+    let fns = traced.as_deref().unwrap_or_default();
+    let confined = Confined::new(cx, lits.clone(), &spans);
+    let mut holds = Holds::new(cx, &lits, (&at, fns), confined);
     for x in values {
+        if traced.is_some() && x.package.is_none() {
+            continue;
+        }
         for t in x.types {
             match x.package {
                 Some(_) => holds.add_global(cx, t, false),
@@ -82,14 +97,28 @@ pub(super) fn check_worker_writes(cx: &mut Ctx, list: &mut Vec<Crossing>) {
             }
         }
     }
-    roots.iter().for_each(|&f| holds.add_captures(cx, f));
+    for t in traced.into_iter().flatten() {
+        holds.add_traced(cx, t);
+    }
+    // What the flow finds by a function's type alone may never get there.
+    roots.retain(|f| !of_types.contains(f) || holds.may_get_there(cx, *f));
+    roots.iter().for_each(|&f| holds.add_root(cx, f));
     let from = roots.iter().copied();
-    let isolate = isolate_from(cx, &lits, &uses, from, &FxHashSet::default(), Some(holds));
-    super::worker_held::check_held(cx, list, (&isolate, roots), (&lits, &uses));
+    let none = FxHashSet::default();
+    let isolate = isolate_from(cx, &lits, &uses, from, &none, Some(&mut holds));
+    super::worker_held::check_held(cx, list, (&isolate, roots), &holds, (&lits, &uses));
     let mut found: FxHashMap<DefId, Vec<Site>> = FxHashMap::default();
     let mut order: Vec<DefId> = vec![];
     let mut rets = Returns::default();
+    // The fields a new value may get one of the app's in: `c.vars` of `new Ctx(app)` is its own.
+    let code: Vec<DefId> = (cx.unit_fns().into_iter())
+        .filter(|&d| !cx.modules[cx.fn_info(d).module].is_std)
+        .collect();
+    let keyed = super::keyed::keyed_fields(cx, &lits, &code);
+    let fed = std::rc::Rc::new(super::fed::fed_fields(cx, keyed.keys().copied().collect()));
+    let converted = std::rc::Rc::default();
     let mut ask = asking(&lits);
+    (ask.converted, ask.fed) = (std::rc::Rc::clone(&converted), fed.clone());
     let fns = isolate.fns.iter().map(|&d| (d, false));
     for (d, fields) in fns.chain(isolate.classes.iter().map(|&c| (c, true))) {
         // Only the app's code names the app's variables; a library's may change one it is
@@ -107,6 +136,8 @@ pub(super) fn check_worker_writes(cx: &mut Ctx, list: &mut Vec<Crossing>) {
         let mut memo = Memo {
             lits: lits.clone(),
             held: true,
+            converted: std::rc::Rc::clone(&converted),
+            fed: fed.clone(),
             ..Memo::default()
         };
         let sites = slot_changes(cx, &f, &mut rets, (&mut memo, &mut ask));
@@ -124,7 +155,7 @@ pub(super) fn check_worker_writes(cx: &mut Ctx, list: &mut Vec<Crossing>) {
         report(cx, slot, &found[&slot], first);
     }
     let e1: FxHashSet<DefId> = order.into_iter().collect();
-    super::worker_late::check_late_writes(cx, &isolate, (&lits, uses), &mut rets, &e1, &spans);
+    super::worker_late::check_late_writes(cx, &isolate, (&lits, uses, fed), &mut rets, &e1, &spans);
 }
 
 /// The code the installed values may run.
@@ -156,7 +187,7 @@ pub(super) fn isolate_from(
     uses: &Uses,
     roots: impl Iterator<Item = DefId>,
     stop: &FxHashSet<DefId>,
-    mut holds: Option<Holds>,
+    mut holds: Option<&mut Holds>,
 ) -> Isolate {
     let is_std = |cx: &Ctx, m: usize| cx.modules[m].is_std;
     let mut seen: FxHashSet<DefId> = stop.clone();
@@ -167,6 +198,12 @@ pub(super) fn isolate_from(
     };
     let mut todo: Vec<DefId> = roots.collect();
     todo.reverse();
+    // A function value of the program, no method: it runs where what the workers hold may hold it.
+    let kept = |cx: &Ctx, g: DefId| match &cx.defs[g.0 as usize] {
+        Some(Def::Fn(f)) => (f.self_ty.is_none() || !f.captures.is_empty()) && !library_fn(cx, g),
+        _ => false,
+    };
+    let known = holds.is_some();
     // Function values a call may run if they get to the workers, and whether a library calls.
     let mut waiting: Vec<(DefId, bool)> = vec![];
     loop {
@@ -215,9 +252,16 @@ pub(super) fn isolate_from(
         next.extend(calls.globals.iter().filter_map(|&g| uses.held_by(g)));
         for (callee, args) in calls.slots {
             let recv = args.first().map(|a| a.ty);
-            let t = targets::method_targets(cx, lits, &callee, &args)
-                .or_else(|| targets::targets_by_name(cx, lits, &callee, recv));
-            next.extend(t.into_iter().flatten().map(|(g, _)| g));
+            let t = targets::method_targets(cx, lits, &callee, &args);
+            if t.is_none() {
+                next.extend(targets::class_methods(cx, &callee, recv));
+            }
+            let t = t.or_else(|| targets::targets_by_name(cx, lits, &callee, recv));
+            // A function value an object keeps in a field of that name gets there with the object.
+            let t = t.into_iter().flatten().map(|(g, _)| g);
+            let (values, methods): (Vec<_>, Vec<_>) = t.partition(|&g| known && kept(cx, g));
+            next.extend(methods);
+            waiting.extend(values.into_iter().map(|g| (g, library)));
         }
         for (fv, args) in calls.values {
             let (want, read) = match cx.ty.kind(fv) {
@@ -233,7 +277,10 @@ pub(super) fn isolate_from(
             waiting.extend(ours.into_iter().map(|g| (g, library)));
         }
         for member in calls.members {
-            next.extend(any_targets(cx, lits, &member));
+            let t = any_targets(cx, lits, &member).into_iter();
+            let (values, methods): (Vec<_>, Vec<_>) = t.partition(|&g| known && kept(cx, g));
+            next.extend(methods);
+            waiting.extend(values.into_iter().map(|g| (g, library)));
         }
         // std's own code is generic: its caller names the types of the values it gets.
         if cx.try_fn(d).is_some_and(|i| !is_std(cx, i.module)) {
@@ -281,7 +328,7 @@ fn held_by(
         };
         let app = cx.modules[module].worker_class == WorkerClass::App;
         match cx.scopes[module].is_library && !app {
-            true => holds.add_global(cx, ty, cx.scopes[module].is_std),
+            true => holds.add_library_variable(cx, ty, cx.scopes[module].is_std),
             false => holds.add_variable(cx, ty),
         }
     }
@@ -357,7 +404,7 @@ impl Visit for Calls {
     }
 }
 
-/// The functions the program gives `Installed.spawnOn` (velt/task) to run: each runs in a
+/// The functions the program gives `Installed.spawnOn` and `spawnWith` (velt/task) to run: each runs in a
 /// worker's isolate, with its copy of module state. `libraries`: those a library gives it too.
 fn spawn_on_runs(cx: &mut Ctx, libraries: bool) -> Vec<DefId> {
     let mut out = vec![];
@@ -374,7 +421,7 @@ fn spawn_on_runs(cx: &mut Ctx, libraries: bool) -> Vec<DefId> {
     out
 }
 
-/// The functions a body gives `Installed.spawnOn`.
+/// The functions a body gives `Installed.spawnOn` and `spawnWith`.
 struct SpawnOn<'a, 'm> {
     cx: &'a Ctx<'m>,
     out: &'a mut Vec<DefId>,
@@ -389,12 +436,17 @@ impl Visit for SpawnOn<'_, '_> {
         else {
             return;
         };
-        let spawn_on = self.cx.try_fn(*m).is_some_and(|i| {
-            i.name == "std/task/install::Installed.spawnOn" && self.cx.modules[i.module].is_std
-        });
-        if let (true, Some(E::Closure(k) | E::FnRef(k, _))) =
-            (spawn_on, args.get(2).map(|a| &a.kind))
-        {
+        let installed = self
+            .cx
+            .try_fn(*m)
+            .filter(|i| self.cx.modules[i.module].is_std);
+        // The function comes after the object, the worker and `spawnWith`'s argument.
+        let run = match installed.map(|i| i.name.as_str()) {
+            Some("std/task/install::Installed.spawnOn") => args.get(2),
+            Some("std/task/install::Installed.spawnWith") => args.get(3),
+            _ => None,
+        };
+        if let Some(E::Closure(k) | E::FnRef(k, _)) = run.map(|a| &a.kind) {
             self.out.push(*k);
         }
     }

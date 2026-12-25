@@ -1,15 +1,17 @@
 // http-server (internal): `serveHttp`, the HTTP server written in Velt on velt/net
 // (docs/serve-http.md): it binds, accepts, and serves each connection on a task of its own
 // (http1/connection.velt, and HTTP/2 in h2/). Nothing on the request path is module state (#1487).
+// The handler is installed on the workers (velt/task `installOnWorkers`, #5224): each worker
+// serves its connections with its own copy of it and of the program's module state.
 
 import { variant } from "velt/compiler";
 import { listen, listenTls, reusePortSpreads, spreadsConnections, TcpListener } from "velt/net";
-import { AbortController, AbortSignal, workerCount } from "velt/task";
-import { joinStop } from "velt/dev";
+import { AbortController, AbortSignal, Installed, installOnWorkers, workerCount } from "velt/task";
+import { drained, joinStop } from "velt/dev";
 import { WebSocketKeepAlive } from "velt/net/websocket";
 import { ConnectionLimit } from "./connection_limit";
 import { H2Options, h2Options } from "./h2/options";
-import { acceptAll, acceptEach, acceptOn, OwnListeners } from "./accept";
+import { acceptEach, acceptOn, Handler, OwnListeners } from "./accept";
 import { HEADERS_MS, IDLE_MS, Limits, REQUEST_MS } from "./http1/connection";
 import { byteClasses } from "./http1/head_parser";
 import { HeadParts } from "./http1/head_parts";
@@ -163,58 +165,54 @@ async function serveOn<E>(
   if (dev != null) {
     const closing = spawn(closeWhen(stopped, listener));
   }
-  const reload = dev != null;
-  // Spread over the workers when there are several, in a program with module state too (its
-  // handlers that touch it take the module lock for each poll): each accepts the connections it
-  // serves on a listener of its own (`acceptEach`, or on the one with `VELT_SERVE_ACCEPT=shared`),
-  // or else one task hands them out in turn (`acceptOn`). With one, every connection is a promise
-  // of one task (`acceptAll`).
-  let done: Promise<void>;
+  // Each worker gets its own copy of the handler, with what it captured, and of the program's
+  // module state as it is now (velt/task `installOnWorkers`): its connections reach those copies,
+  // without a lock and without copying the handler for each one.
+  const installed = installOnWorkers(handler);
+  // Spread over the workers when there are several: each accepts the connections it serves on a
+  // listener of its own (`acceptEach`, or on the one with `VELT_SERVE_ACCEPT=shared`), or else one
+  // task hands them out in turn (`acceptOn`), as it does with one worker.
+  let loops: Promise<void>;
   const workers = listener.workers() as i64;
   // The other workers' listeners (`later`), which `close()` closes with the first.
   const own = shared(new Mutex(new OwnListeners()));
   if (workers > 1 && (later != "" || acceptMode() == "shared")) {
-    done = spawn(
+    loops = spawn(
       acceptEach(
         listener,
         later,
         own,
-        handler,
+        installed,
         maxHead,
         maxBody,
         idle,
         limits,
         stopped,
-        reload,
         h2,
         secure,
         workers,
       ),
     );
-  } else if (workers > 1) {
-    done = spawn(
+  } else {
+    loops = spawn(
       acceptOn(
         listener,
         -1,
         workers,
-        handler,
+        installed,
         maxHead,
         maxBody,
         idle,
         limits,
         stopped,
-        reload,
         h2,
         secure,
         null,
         shared(0),
       ),
     );
-  } else {
-    done = spawn(
-      acceptAll(listener, handler, maxHead, maxBody, idle, limits, stopped, reload, h2, secure),
-    );
   }
+  const done = spawn(ended(loops, installed, webSockets, dev != null));
   // All closed at once, so the port is free when `close()` returns (#1020).
   const close = (): void => {
     listener.close();
@@ -227,6 +225,26 @@ async function serveOn<E>(
     });
   };
   return new HttpServer(listener.port, close, stop, done);
+}
+
+/**
+ * The server's end, once its accept `loops` and every connection finished: the handler goes, with
+ * its workers' copies and what they captured.
+ */
+async function ended<E>(
+  loops: Promise<void>,
+  installed: Installed<Handler<E>>,
+  webSockets: WebSocketKeepAlive | null,
+  reload: bool,
+): Promise<void> {
+  await loops;
+  // Nothing is left for the keep-alive to watch.
+  webSockets?.stop();
+  await installed.release();
+  if (reload) {
+    // The program may stop for the next version.
+    drained();
+  }
 }
 
 /** Stops accepting once `stopped` is aborted (`close()` stops the listener itself). */

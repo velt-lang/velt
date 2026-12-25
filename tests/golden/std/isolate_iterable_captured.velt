@@ -1,0 +1,32 @@
+// error: the iterator of an object literal written where an `Iterable` is expected, run on the
+// workers by a spread and by a loop (#5423), changes a worker's copy of what it captured.
+import { installOnWorkers } from "velt/task";
+
+async function main() {
+  let spreads = 0;
+  let loops = 0;
+  const list: Iterable<number> = {
+    [Symbol.iterator](): Iterator<number> {
+      spreads++;
+      return [1][Symbol.iterator]();
+    },
+  };
+  const held: { names: Iterable<string> } = {
+    names: {
+      *[Symbol.iterator](): Generator<string> {
+        loops++;
+        yield "a";
+      },
+    },
+  };
+  const inst = installOnWorkers((n: number): string => {
+    let s = `${n + [...list].length}`;
+    for (const x of held.names) {
+      s += x;
+    }
+    return s;
+  });
+  console.log(await inst.spawnOn(0, async (f: (n: number) => string) => f(2)), spreads, loops);
+}
+
+main();

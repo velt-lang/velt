@@ -1,0 +1,14 @@
+// check: also with TZ=Etc/GMT+5
+// The asctime form of an HTTP-date names no zone and is in GMT (RFC 9110 §5.6.7), whatever the
+// server's local time zone is; `Date.parse` alone reads it as a local time.
+import { evaluateConditions } from "http-server";
+
+const lastModified = Date.UTC(2015, 9, 21, 7, 28, 0);
+
+function since(date: string): number {
+  const headers = new Headers([["if-modified-since", date]]);
+  return evaluateConditions(new Request("http://x/", { headers }), { lastModified });
+}
+
+console.log(since("Wed Oct 21 07:28:00 2015"), since("Wed, 21 Oct 2015 07:28:00 GMT"));
+console.log(since("Wed Oct 21 07:27:59 2015"), since("Wed, 21 Oct 2015 07:27:59 GMT"));

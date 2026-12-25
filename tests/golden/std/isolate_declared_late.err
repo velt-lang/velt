@@ -1,0 +1,3 @@
+isolate_declared_late.velt:8:13: error: the handler reads `greeting`, which has no value yet when it is installed on the workers
+isolate_declared_late.velt:12:1: `greeting` is declared here, after the install
+isolate_declared_late.velt:11:14: the handler is installed on the workers here

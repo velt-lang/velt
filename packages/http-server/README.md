@@ -7,14 +7,20 @@ streaming with backpressure, graceful stops (also under `velt dev`, through
 [velt/dev](https://veltlang.com/docs/std/dev/)) and [WebSockets](docs/websocket.md). Handlers take the global
 [`Request`](https://veltlang.com/docs/std/net/http/#request) and return the global
 [`Response`](https://veltlang.com/docs/std/net/http/#response), the classes `fetch` uses, as in Deno and Bun;
-they run concurrently. With several workers (`workerCount()`: `VELT_THREADS`, else one per
-core) each connection is served on a task of its own, which gets the next worker in turn and
-stays there, as in thread-per-core servers, so a handler that computes for a long time holds
-back the other connections on its worker. A program with module state (a module-level `let`, or
-a module constant computed at startup) spreads its connections too, but its handlers that touch
-module state take the process-wide lock that guards it for each poll, so they wait for each
-other on it; pass such state to the handler as a captured value to use every core. A program
-that gives a declared function properties through `any` keeps its connections on one worker
+they run concurrently. `serve` installs the handler on the workers (`workerCount()`:
+`VELT_THREADS`, else one per core; velt/task `installOnWorkers`): each worker gets its own copy
+of the handler, of what it captured and of the program's module state, made when `serve`
+starts, as Node's `worker_threads` each have theirs, and serves its connections with them,
+without a lock. Each connection is served on a task of its own, on the worker whose listener the
+OS gave it to (Linux, without TLS) or else the next worker in turn, and stays there, as in
+thread-per-core servers, so a handler that computes for a long time holds back the other
+connections on its worker. A handler must not change the program's
+module-level variables, which each worker has a copy of where Node has one, nor may `main`
+change one the handler reads after `serve`: the compiler reports both, with the fixes
+(package.velt's `workers`: `process` keeps one copy for the process, which requests take turns
+on; `perWorker` lets each worker keep its own, as a cache). A server started after another one
+served gets the module state as it is at its own start. A program that gives a declared
+function properties through `any` keeps its connections on one worker
 (`spreadsConnections()` is false there). A listening server keeps the process alive after
 `main` returns, like Node, until `server.close()`; dropping the `HttpServer` value does not stop
 it. A
@@ -78,12 +84,12 @@ key that does not parse) throws `IoError`.
 - A handler returns a `Response` or a promise of one, as in Deno and Bun: an arrow or any
   function value, sync or `async` (`serve({ port: 8080 }, handle)`), and may take only `req`.
   `E` is what its promise rejects with, `F` what it throws.
-- Handlers run on several threads at once, each request with its own copy of what the handler
+- Handlers run on several workers at once, each worker with its own copy of what the handler
   captured, so a handler (and the callbacks it reaches) must not change a variable it captured:
   `(req) => { count++; … }` is a compile error at the `serve` call, with the `shared(...)` fix,
   as for any library function that runs a callback on other threads
   ([Async](https://veltlang.com/docs/reference/async/#tasks)). Neither may it change a captured
-  object, in the handler itself (`c.count++`) or through what it calls: each request would change
+  object, in the handler itself (`c.count++`) or through what it calls: each worker would change
   its own copy, where Node changes the one object, so the compiler reports such a change, naming
   the field, with the fix: share the object, `const c = shared(new Mutex(new C()))`, and change
   it with `c.with((v) => v.handle(path))`, or keep what changes in a `shared(...)` or an
@@ -96,7 +102,7 @@ key that does not parse) throws `IoError`.
 
   Known limits ([#854](https://github.com/velt-lang/velt/issues/854)): the check does not see
   every change, and these still change only the
-  request's copy, silently; use `shared(...)`, an `Atomic` or a `Mutex` for state requests
+  worker's copy, silently; use `shared(...)`, an `Atomic` or a `Mutex` for state requests
   must share:
   - an element of a spread copy (`[...list][0].visits++`, `const xs = [...list]; xs[0]…`) and
     a captured value stored in a local container first (`p.rows = list; p.rows[0].visits++`,

@@ -1,0 +1,4 @@
+app_callbacks_change.velt:47:55: error: request handlers change `app`, but each worker would have its own copy of it
+app_callbacks_change.velt:38:1: `app` is declared here
+app_callbacks_change.velt:47:55: `app.run(…)` changes `app.visits` here, in code that runs on every worker
+app_callbacks_change.velt:47:17: the handler is installed on the workers here

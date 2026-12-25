@@ -383,6 +383,24 @@ fn implementations(cx: &Ctx, lits: &Literals, iface: DefId, slot: u32) -> Option
     Some(out)
 }
 
+/// The methods classes have for a call of `callee` through an interface, for one whose targets
+/// aren't known completely: those of the classes are, also std's (`IterableObject`, what
+/// `{ [Symbol.iterator]() { … } }` is where an `Iterable` is expected).
+pub(super) fn class_methods(cx: &Ctx, callee: &Callee, recv: Option<TyId>) -> Vec<DefId> {
+    let (iface, slot) = match (callee, recv.map(|t| cx.ty.kind(t))) {
+        (Callee::ParamMethod { iface, slot, .. }, _) => (*iface, *slot),
+        (Callee::Dyn { slot, .. }, Some(TyKind::Dyn(iface, _))) => (*iface, *slot),
+        _ => return vec![],
+    };
+    (cx.impls.iter().filter(|i| i.iface == iface))
+        .filter(|i| match cx.ty.kind(i.ty) {
+            TyKind::Adt(d, _) => cx.adt(*d).is_some_and(|a| !object_type(a)),
+            _ => false,
+        })
+        .filter_map(|i| i.methods.get(slot as usize).copied())
+        .collect()
+}
+
 /// The functions the literals of object type `d` store in field `name`; `None` when they are
 /// not known completely.
 pub(super) fn literal_fns(cx: &Ctx, lits: &Literals, d: DefId, name: &str) -> Option<Vec<Target>> {

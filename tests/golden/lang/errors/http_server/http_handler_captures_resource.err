@@ -1,3 +1,3 @@
-http_handler_captures_resource.velt:18:43: error: this function captures `store`, and it runs on other threads, each with a copy of it: each copy would copy `store`, but `Store` owns a resource (`[Symbol.dispose]`) and has no `clone()`
-http_handler_captures_resource.velt:18:24: but it is passed here to a function that runs it on other threads
-  = note: give `Store` a `clone()` method that duplicates the resource (each copy then gets its own), or capture a shared one: `shared(new Mutex(…))`
+http_handler_captures_resource.velt:18:43: error: this function is installed on the workers, which each get a copy of what it captures, but `store` can't be copied: `Store` owns a resource (`[Symbol.dispose]`) and has no `clone()`
+http_handler_captures_resource.velt:18:24: but it is installed on the workers here, and each worker runs its own copy
+= note: give `Store` a `clone()` method that duplicates the resource (each worker then gets its own), or capture a shared one: `shared(new Mutex(…))`

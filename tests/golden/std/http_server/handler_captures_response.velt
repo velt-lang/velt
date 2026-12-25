@@ -1,7 +1,7 @@
-// A handler runs on other threads, each with a copy of what it captures, and a `Response` owns a
-// resource (its fetched body's connection) without `clone()`: capturing one is refused, and the
-// error names `Response`, not a type inside it the program cannot change (std/net/http/fetch
-// response_cell.velt).
+// A handler is installed on the workers, each with a copy of what it captures, and a `Response`
+// owns a resource (its fetched body's connection) without `clone()`: capturing one is refused,
+// and the error names `Response`, not a type inside it the program cannot change
+// (std/net/http/fetch response_cell.velt).
 import { serve } from "http-server";
 
 async function main() {
