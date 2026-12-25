@@ -20,7 +20,7 @@ use crate::collect::getters::{getter_def, setter_def, some_setter};
 use crate::ctx::Ctx;
 use crate::defs::{BodyState, DefInfo, FieldInfo, FnKind, ThisSig};
 use crate::hir::{
-    Def, DefId, ExprKind as H, ImplDef, LitValue, PassMode, TyId, TyKind, TyOp, UseMode,
+    Def, DefId, ExprKind as H, ImplDef, LitValue, PassMode, TyId, TyKind, UseMode,
 };
 use crate::iface_writes::SetterSrc;
 use crate::resolve::TyEnv;
@@ -47,12 +47,8 @@ impl FnCx<'_, '_> {
         if write {
             args.push(name);
         }
-        let level = &mut self.cx.type_level;
-        let site = level.converts.len() as u32;
-        let op = (self.cx.ty).intern(TyKind::Op(TyOp::Convert(site), args));
-        level.op_sites.entry(op).or_insert(span);
-        level.op_modules.entry(op).or_insert(self.module);
-        level.converts.insert((recv, ty, span), op);
+        let (_, op) = self.cx.convert_op(args, self.module, span);
+        (self.cx.type_level.converts).insert((recv, ty, span), op);
     }
 }
 

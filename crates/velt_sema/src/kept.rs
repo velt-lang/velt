@@ -742,6 +742,9 @@ fn check_again(
     for &(_, d) in &order {
         crate::body::ensure_body(cx, d);
     }
+    if let Some(why) = crate::body::recheck::made_otherwise(cx) {
+        return Err(why);
+    }
     for (d, sig) in before {
         if signature(cx, d) != sig {
             return Err(format!(

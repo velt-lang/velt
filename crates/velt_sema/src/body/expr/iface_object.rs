@@ -480,18 +480,28 @@ impl FnCx<'_, '_> {
             .iter()
             .map(|(n, h, _)| (n.clone(), norm(self.cx, h.ty)))
             .collect();
-        let d =
-            self.cx
-                .hidden_struct_def(&format!("{iname} literal"), &field_tys, ps.len(), module);
+        let niargs: Vec<TyId> = iargs.iter().map(|a| norm(self.cx, *a)).collect();
+        // Methods using `this` get the object itself, so it is an object (a class instance).
+        let kind = match values.iter().any(|v| v.2) {
+            true => hir::AdtKind::Class,
+            false => hir::AdtKind::Struct,
+        };
+        let name = format!("{iname} literal");
+        self.cx.make_again(&crate::body::made_again::Shape {
+            name: &name,
+            module,
+            generics: ps.len(),
+            fields: &field_tys,
+            kind,
+            iface,
+            iface_args: &niargs,
+        });
+        let d = (self.cx).hidden_struct_def(&name, &field_tys, ps.len(), module);
         self.cx.literal_structs.insert(d);
         (method_sites.into_iter()).for_each(|(i, at)| self.cx.note_method_field_site(d, i, at));
-        // Methods using `this` get the object itself, so it is an object (a class instance).
-        if values.iter().any(|v| v.2) {
-            self.cx.adt_mut(d).kind = hir::AdtKind::Class;
-        }
+        self.cx.adt_mut(d).kind = kind;
         let own: Vec<TyId> = (0..ps.len() as u32).map(|i| self.cx.ty.param(i)).collect();
         let self_ty = self.cx.ty.intern(TyKind::Adt(d, own));
-        let niargs: Vec<TyId> = iargs.iter().map(|a| norm(self.cx, *a)).collect();
         // The struct implements the interface, and so the interfaces it extends: what an
         // inherited method throws (`next(): … throws E` of `Iterator<T, E>` in an
         // `IterableIterator<T>`) is read in the struct's terms (`throws/groups.rs`).
@@ -504,7 +514,7 @@ impl FnCx<'_, '_> {
         let host = Host::adt(self.cx, d);
         // The implementation pushed below, through which a method using `this` gets the object
         // as an interface value.
-        let impl_index = self.cx.impls.len() as u32;
+        let impl_index = self.cx.literal_impl();
         let dyn_self = self.cx.ty.intern(TyKind::Dyn(iface, niargs.clone()));
         let takes: Vec<bool> = values.iter().map(|v| v.2).collect();
         let this_of = |j: u32| takes[j as usize].then_some((dyn_self, impl_index));
@@ -645,19 +655,20 @@ impl FnCx<'_, '_> {
             };
             impl_methods.push(def);
         }
-        self.cx.impls.push(ImplDef {
+        assert_eq!(
+            impl_index,
+            self.cx.literal_impl(),
+            "ICE: the implementation of an object literal moved"
+        );
+        self.cx.push_literal_impl(ImplDef {
             ty: self_ty,
             generics: ps.len() as u32,
             iface,
             iface_args: niargs,
             methods: impl_methods,
         });
-        assert_eq!(
-            impl_index,
-            self.cx.impls.len() as u32 - 1,
-            "ICE: the implementation of an object literal moved"
-        );
         self.cx.note_setters(impl_index, setters);
+        self.cx.made_again();
         // The dispatch groups gain the new methods (`throws/groups.rs`): built again on next use.
         self.cx.groups = None;
         let type_args: Vec<TyId> = ps.iter().map(|p| self.cx.ty.param(*p)).collect();

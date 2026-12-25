@@ -119,6 +119,7 @@ mod chain_eq_facts;
 mod chain_facts;
 mod literal_patterns;
 pub(crate) mod literal_unions;
+pub(crate) mod made_again;
 mod locals;
 mod loop_source;
 mod loops;

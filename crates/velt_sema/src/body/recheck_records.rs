@@ -91,6 +91,20 @@ pub(crate) fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
             })
             .collect()
     };
+    // An adapter is made for whichever body needs it first and used by all: it stays, with its
+    // functions. A literal's class is its body's, made again as it was (`made_again.rs`).
+    let adapters: Vec<DefId> = (cx.iface_adapters.values())
+        .flat_map(|a| cx.impls[a.impl_index as usize].methods.clone())
+        .collect();
+    cx.object_impls.keep(adapters, vec![], vec![]);
+    let made: Vec<DefId> = own(&|l| l.defs)
+        .iter()
+        .flat_map(|(s, e, keep)| {
+            (*s..*e).filter(move |i| !keep.iter().any(|&(a, b)| (a..b).contains(i)))
+        })
+        .map(|i| DefId(i as u32))
+        .collect();
+    cx.offer_again(made.into_iter());
     drop_own(&mut cx.diags, &own(&|l| l.diags));
     drop_own(&mut cx.throw_checks, &own(&|l| l.throw_checks));
     drop_own(&mut cx.fresh_checks, &own(&|l| l.fresh_checks));
@@ -147,6 +161,7 @@ pub(crate) fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
     let inside = |s: &velt_common::Span| {
         (places.iter()).any(|p| p.file == s.file && p.lo <= s.lo && s.hi <= p.hi)
     };
+    cx.offer_converts(inside);
     cx.fn_shapes.retain(|s, _| !inside(s));
     cx.frozen_elems.retain(|s| !inside(s));
     cx.loop_roots.retain(|s, _| !inside(s));
@@ -169,6 +184,11 @@ pub(crate) fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
         }
     }
     Ok(())
+}
+
+/// Why what the bodies checked again made isn't what it was, if it isn't (`made_again.rs`).
+pub(crate) fn made_otherwise(cx: &mut Ctx) -> Option<String> {
+    cx.rec.again.refused.take()
 }
 
 /// When `def`'s recorded check started, in the order bodies were checked (how many were done

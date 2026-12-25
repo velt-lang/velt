@@ -36,6 +36,8 @@ pub(crate) struct RecState {
     pub keeping_tries: u32,
     /// Module constants and `let`s checked so far, in order.
     pub(super) globals_done: Vec<DefId>,
+    /// The definitions literals of bodies checked again are made in (`made_again.rs`).
+    pub(super) again: super::made_again::MadeAgain,
 }
 
 /// The first use of a function before its return type is known (preferring one in a `return`

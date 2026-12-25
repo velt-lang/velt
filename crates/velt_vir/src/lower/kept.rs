@@ -214,9 +214,22 @@ impl KeptLowering {
 /// them has, if there is one.
 pub fn other_types(old: &hir::Program, new: &hir::Program) -> Option<String> {
     let (a, b) = (&old.types, &new.types);
-    let kind = |t: &hir::TyTable, i: usize| {
-        let all = (i < t.len()).then(|| format!("{:?}", t.kind(hir::TyId(i as u32))));
-        all.map_or("none".into(), |k| k.chars().take(200).collect::<String>())
+    let kind = |p: &hir::Program, i: usize| {
+        if i >= p.types.len() {
+            return "none".to_string();
+        }
+        let kind = p.types.kind(hir::TyId(i as u32));
+        let def = match kind {
+            hir::TyKind::Adt(d, _) | hir::TyKind::Dyn(d, _) => p.defs.get(d.0 as usize),
+            _ => None,
+        };
+        let name = match def {
+            Some(hir::Def::Adt(a)) => format!("`{}` ", a.name),
+            Some(hir::Def::Enum(e)) => format!("`{}` ", e.name),
+            Some(hir::Def::Interface(n)) => format!("`{}` ", n.name),
+            _ => String::new(),
+        };
+        name + &format!("{kind:?}").chars().take(200).collect::<String>()
     };
     let differs = |&i: &usize| {
         i >= a.len() || i >= b.len() || {
@@ -228,8 +241,8 @@ pub fn other_types(old: &hir::Program, new: &hir::Program) -> Option<String> {
     Some(format!(
         "type {i} of {} was {} and is {} (of {})",
         a.len(),
-        kind(a, i),
-        kind(b, i),
+        kind(old, i),
+        kind(new, i),
         b.len()
     ))
 }
