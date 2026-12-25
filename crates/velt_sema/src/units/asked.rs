@@ -48,6 +48,11 @@ pub(crate) enum Question {
     Symbols,
     /// Which keys does the program test with `in` (`Ctx::in_keys`)?
     InKeys,
+    /// Which symbols does the program define a property with that isn't enumerable
+    /// (`Ctx::hidden_keys`)?
+    HiddenKeys,
+    /// Which string keys does the program give `Object.defineProperty` (`Ctx::adds_props`)?
+    AddedKeys,
     /// Asked by a pass over the program after the bodies: such an answer is no part of a body, and
     /// each check runs its passes itself.
     Pass,
@@ -62,6 +67,8 @@ crate::units::codec::enums! {
         4 => Symbols,
         5 => InKeys,
         6 => Pass,
+        7 => HiddenKeys,
+        8 => AddedKeys,
     }
 }
 
@@ -77,6 +84,12 @@ impl Question {
             Question::Classes => own.classes,
             Question::Symbols => cx.modules.iter().any(|m| !m.is_std),
             Question::InKeys => !cx.in_keys.is_empty(),
+            Question::HiddenKeys => {
+                (cx.objects.brands.sites.iter()).any(|b| !cx.in_first_unit(b.module))
+            }
+            Question::AddedKeys => {
+                (cx.objects.brands.added.iter()).any(|(m, _)| !cx.in_first_unit(*m))
+            }
             Question::Pass => false,
         }
     }

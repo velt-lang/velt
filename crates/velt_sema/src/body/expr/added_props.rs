@@ -373,7 +373,7 @@ impl FnCx<'_, '_> {
         let InKey::Str(k) = key else {
             return false;
         };
-        if !self.cx.objects.brands.added.iter().any(|a| a == k) {
+        if !self.cx.adds_prop(k) {
             return false;
         }
         match self.cx.ty.kind(t) {
