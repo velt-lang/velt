@@ -1,5 +1,16 @@
 // Closures rejected with and called on another task that only read what they captured, or change
 // what no other task holds; and an object given to a task, which gets a copy on purpose.
+class Holder {
+  one = new Counter();
+  all = [new Counter()];
+}
+
+function each(all: Counter[], f: (c: Counter) => void): void {
+  for (const c of all) {
+    f(c);
+  }
+}
+
 async function use(p: Promise<number, any>): Promise<void> {
   try {
     await p;
@@ -53,6 +64,19 @@ async function main(): Promise<void> {
   };
   await spawn(use(Promise.reject<number>(look as any)));
   await look();
+  // The same with a part of what the closure captured, an element and each of a list.
+  const holder = new Holder();
+  const parts = async (): Promise<void> => {
+    looks[0]!(holder.one);
+    looks[0]!(holder.all[0]!);
+    for (const c of holder.all) {
+      looks[0]!(c);
+    }
+    holder.all.forEach(looks[0]!);
+    each(holder.all, looks[0]!);
+  };
+  await spawn(use(Promise.reject<number>(parts as any)));
+  await parts();
   await spawn(use(own()));
   console.log(await spawn(now(counter)), counter.up());
 }
