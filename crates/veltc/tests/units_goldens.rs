@@ -572,3 +572,11 @@ fn a_catch_takes_the_range_errors_of_std() {
         "lang/range_error_wider_catch",
     ]);
 }
+
+/// `{ value: T }` of a generic function is `{ value: number }` where it is called with a number, a
+/// type std has too: std's unit has it whatever the program does, and what the program's objects of
+/// it keep beside their type was lost (the keys of a rest of a spread object).
+#[test]
+fn an_instance_of_a_generic_shape_that_std_has_keeps_its_keys() {
+    run_by_units(&["lang/generic_spread_extra_keys"]);
+}

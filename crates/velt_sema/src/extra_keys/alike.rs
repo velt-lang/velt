@@ -108,6 +108,45 @@ impl Alike {
     }
 }
 
+/// Notes as the program's too (`Ctx::shared_shapes`) the object types of std's without type
+/// parameters that an instance of a generic one of the program's is lowered as: `{ value: T }` at
+/// `T = number` is std's `{ value: number }`, which the program writes nowhere. By units std's unit
+/// has every such type, where a program alone rarely loads it.
+pub(super) fn note_instances(cx: &mut Ctx) {
+    let mut generic: FxHashMap<Vec<String>, Vec<DefId>> = FxHashMap::default();
+    for d in super::program_objects(cx) {
+        let Some(a) = cx.adt(d).filter(|a| !a.generics.names.is_empty()) else {
+            continue;
+        };
+        let names = a.fields.iter().map(|f| f.name.clone()).collect();
+        generic.entry(names).or_default().push(d);
+    }
+    if generic.is_empty() {
+        return;
+    }
+    let of = |fields: &[crate::anon::ShapeField]| {
+        let names: Vec<String> = fields.iter().map(|f| f.name.clone()).collect();
+        generic.get(&names)
+    };
+    let std: Vec<(DefId, &Vec<DefId>)> = (cx.anon.iter())
+        .filter_map(|(fields, &d)| Some((d, of(fields)?)))
+        .filter(|(d, _)| crate::any_iface_sites::std_def(cx, *d))
+        .collect();
+    let root = cx.root;
+    let mut found = vec![];
+    for (d, generic) in std {
+        let concrete = cx.adt(d).is_some_and(|a| a.generics.names.is_empty());
+        let mut one = |g: &DefId| same_fields(cx, (*g, &[]), (d, &[]), &mut FxHashSet::default());
+        if concrete && generic.iter().any(&mut one) {
+            found.push(d);
+        }
+    }
+    found.sort_unstable();
+    for d in found {
+        cx.note_shared_shape(d, root);
+    }
+}
+
 fn names(cx: &mut Ctx, d: DefId) -> Option<Names> {
     let fields = cx.shape_fields(d, &[])?;
     Some(fields.into_iter().map(|(n, _, o)| (n, o)).collect())
