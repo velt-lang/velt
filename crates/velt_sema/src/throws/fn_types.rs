@@ -463,7 +463,11 @@ impl Ctx<'_> {
             }
             _ => None,
         };
+        let iterated = matches!(self.ty.kind(ret), TyKind::Dyn(..));
         let throws = match self.rejection_error(ret) {
+            // What a written `throws` says of a function that gives an iterable is thrown by the
+            // call: its iterator throws what its own type says.
+            Some(_) if throws_clause.is_some() && iterated => err,
             Some(e) if err != never => {
                 let e = self.join_errors(Some(e), Some(err)).unwrap_or(never);
                 ret = self.with_rejection_error(ret, e);

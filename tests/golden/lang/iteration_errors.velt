@@ -146,3 +146,44 @@ function steps(n: number): Iterator<number> {
 const s = steps(1);
 attempt("step", () => s.next().value);
 attempt("step", () => s.next().value);
+
+// A method that overrides one giving an array, with a generator that throws.
+class Base {
+  each(): Iterable<string> {
+    return ["base"];
+  }
+}
+class Over extends Base {
+  override *each(): Iterable<string> {
+    yield "over";
+    throw new Error("each");
+  }
+}
+class Still extends Base {
+  override *each(): Iterable<string> {
+    yield "still";
+  }
+}
+for (const b of [new Base(), new Over(), new Still()]) {
+  attempt("each", () => {
+    for (const x of b.each()) console.log(x);
+    return "end";
+  });
+}
+
+// What a function throws when it is called stays apart from what its iterable throws.
+const made: (n: number) => Iterable<number> = (n) => {
+  if (n > 2) throw new RangeError("now " + n);
+  return numbers(n);
+};
+function use(f: (n: number) => Iterable<number>, n: number): void {
+  let it: Iterable<number>;
+  try {
+    it = f(n);
+  } catch (e) {
+    console.log("call", (e as Error).message);
+    return;
+  }
+  attempt("use", () => sum(it));
+}
+for (const n of [1, 2, 3]) use(made, n);
