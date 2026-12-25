@@ -95,6 +95,8 @@ table! {
     lang_hooks => "lang/hooks",
     lang_hooks_adapt => "lang/hooks/adapt",
     lang_hooks_any_array_methods => "lang/hooks/any_array_methods",
+    lang_hooks_any_generator_plain => "lang/hooks/any_generator_plain",
+    lang_hooks_any_elements => "lang/hooks/any_elements",
     lang_hooks_any_generator_view => "lang/hooks/any_generator_view",
     lang_hooks_any_generators => "lang/hooks/any_generators",
     lang_hooks_any_memo => "lang/hooks/any_memo",
@@ -108,6 +110,7 @@ table! {
     lang_hooks_any_text => "lang/hooks/any_text",
     lang_hooks_any_values => "lang/hooks/any_values",
     lang_hooks_any_walk => "lang/hooks/any_walk",
+    lang_hooks_any_walker => "lang/hooks/any_walker",
     lang_hooks_array => "lang/hooks/array",
     lang_hooks_array_view => "lang/hooks/array_view",
     lang_hooks_async_iter => "lang/hooks/async_iter",
@@ -122,6 +125,7 @@ table! {
     lang_hooks_fn_props => "lang/hooks/fn_props",
     lang_hooks_added_props => "lang/hooks/added_props",
     lang_hooks_extra_keys => "lang/hooks/extra_keys",
+    lang_hooks_timer_callback => "lang/hooks/timer_callback",
     lang_hooks_clock => "lang/hooks/clock",
     lang_hooks_date_zone_name => "lang/hooks/date_zone_name",
     lang_hooks_mutex => "lang/hooks/mutex",
@@ -328,6 +332,10 @@ table! {
     gpu_vec4b => "gpu/vec4b",
     gpu_fract => "gpu/fract",
     gpu_atomic_add => "gpu/atomic_add",
+    gpu_blend => "gpu/blend",
+    gpu_pow => "gpu/pow",
+    gpu_numbers => "gpu/numbers",
+    gpu_pack => "gpu/pack",
     gpu_texture_2d => "gpu/texture_2d",
     gpu_writable_texture_2d => "gpu/writable_texture_2d",
     gpu_sampler => "gpu/sampler",
@@ -422,12 +430,13 @@ macro_rules! std_dir {
 /// methods of array.velt): their operations on `any` throw what a proxy's traps throw, as a user
 /// module's do (sema `proxy.rs`, lowering's `proxy_routes`), and their function types are trap
 /// sites (`ProxyHandler`).
-pub const PROXY_MODULES: [&str; 5] = [
+pub const PROXY_MODULES: [&str; 6] = [
     "std/lang/proxy",
     "std/lang/proxy/descriptor",
     "std/lang/proxy/keys",
     "std/lang/proxy/reflect",
     "std/lang/proxy/traps",
+    "std/lang/hooks/any_walker",
 ];
 
 /// The array methods a proxy of an array runs generically (std/lang/proxy/array_names.velt's
@@ -462,19 +471,28 @@ pub const PROXY_FN_KEYS: [&str; 3] = ["call", "apply", "bind"];
 
 /// The standard library modules that call functions through `any` on their caller's behalf
 /// (`callOn` for `o[k](...)`, a `ThisFn`'s `apply`, an object literal's method read as a value
-/// (`literalMethod`), `Reflect.set`'s write, which runs a setter, a
+/// (`literalMethod`), `Reflect.set`'s write, which runs a setter, the reads and writes of a view of an
+/// object, `Object.values` and `Object.entries`, which run getters, a
 /// callback of `then`, `catch` and `finally` on a promise held as `any`, a
 /// helper's `toArray()` for a spread of an `any`, a generator's `next()` and `return()` for a
-/// spread or an array pattern of one, or for one a typed function returns, the callback or comparator of an array method run on a
+/// spread or an array pattern of one (or of another iterator), or for one a typed function returns, the callback or comparator of an array method run on a
 /// proxy, the accessors of an object literal whose keys are known at run time, the function
-/// `toJSON` an object of the program has as a member):
+/// `toJSON` an object of the program has as a member, the `[Symbol.iterator]()` of a class that
+/// extends `Set` for a loop over one held as `any`):
 /// their calls through `any` throw as a user module's do (sema `throws/any_calls.rs`, lowering's
 /// `any_threw.rs`), so the function's error reaches the caller.
 pub const ANY_CALL_MODULES: &[&str] = &[
     "std/lang/this_fn",
     "std/lang/this_fn/literal_method",
     "std/lang/proxy/reflect",
+    "std/lang/proxy/view",
+    "std/lang/hooks/any_object",
+    "std/lang/hooks/proxy",
+    "std/lang/hooks/proxy_spread",
     "std/lang/hooks/any_values",
+    "std/lang/hooks/any_walk",
+    "std/lang/hooks/any_walker",
+    "std/lang/hooks/any_elements",
     "std/lang/hooks/any_promise",
     "std/lang/hooks/any_generators",
     "std/lang/hooks/any_generator_view",
@@ -606,6 +624,7 @@ mod tests {
             "lang_proxy_keys",
             "lang_proxy_reflect",
             "lang_proxy_traps",
+            "lang_hooks_any_walker",
         ];
         let paths: Vec<String> = names
             .iter()

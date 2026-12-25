@@ -193,9 +193,8 @@ pub(crate) fn check_frozen_dynamic(
     let mut freezable = vec![];
     let mut reach = Reach::default();
     let mut holders = Holders::default();
-    // A value of another object type reaches a frozen object only as a typed proxy of it (`new
-    // Proxy`): conversions make no view of a type the program freezes (`crate::view_refusal`).
-    let views = cx.program_constructs_proxies();
+    // A value of another object type reaches a frozen object as a typed proxy or a view of it.
+    let views = cx.sees_through_objects();
     for &(t, span, how) in seen {
         if !matches!(how, Seen::Dynamic(_)) {
             continue;
@@ -236,9 +235,9 @@ pub(crate) fn check_frozen_dynamic(
                     }))
                 && w.iface.is_none_or(|i| reach.reaches(cx, plain, i))
                 // A field write of the type tests the mark (`FnCx::frozen_write_check`). One of
-                // another object type reaches the object only through a typed proxy, whose write
-                // goes through `any` and tests it (velt_vir `any_view.rs`, `any_set.rs`): only in a
-                // program that constructs proxies; elsewhere the conversion copies the object.
+                // another object type reaches the object only through a typed proxy or a view, whose
+                // write goes through `any` and tests it (velt_vir `any_view.rs`, `any_set.rs`): only in
+                // a program that makes some; elsewhere the conversion copies the object.
                 && !marked.is_some_and(|ft| {
                     w.dynamic
                         || (w.checkable
@@ -268,8 +267,8 @@ pub(crate) fn check_frozen_dynamic(
                 _ => false,
             };
             let why = match other {
-                // Converted to an unrelated object type, the object is copied (no view of a type
-                // the program freezes, `crate::view_refusal`): the write would reach the copy.
+                // Converted to an unrelated object type, the object is copied (no view of it,
+                // `crate::view_refusal`): the write would reach the copy.
                 true => format!(
                     "a value of `{}` converted from it is a copy in Velt, the object itself in Node",
                     cx.display(w.ty.unwrap_or(plain))
@@ -414,7 +413,7 @@ fn checked_write(w: &Write) -> bool {
 /// of a literal with methods (whose own type is hidden: its methods see `this` as the
 /// interface). A class's or a struct's own field writes are not followed, so freezing an
 /// interface one of them implements is refused here.
-fn implementations(cx: &mut Ctx, frozen: &[Frozen], writes: &[Write]) -> Vec<Frozen> {
+fn implementations(cx: &mut Ctx, frozen: &[Frozen]) -> Vec<Frozen> {
     let mut out = vec![];
     for f in frozen {
         let TyKind::Dyn(i, _) = *cx.ty.kind(f.from) else {
@@ -446,12 +445,6 @@ fn implementations(cx: &mut Ctx, frozen: &[Frozen], writes: &[Write]) -> Vec<Fro
             let TyKind::Adt(d, _) = *cx.ty.kind(t) else {
                 continue;
             };
-            // An adapter's fields are those of the value it holds, which implements it too. A
-            // write through an `any` that holds the adapter would reach them unseen.
-            let adapter = cx.iface_adapters.values().any(|a| a.def == d);
-            if adapter && !writes.iter().any(|w| w.dynamic) {
-                continue;
-            }
             // `body::expr::iface_object`'s hidden type of a literal with methods, `I literal` (a
             // name no declared type has; a struct, or a class once its fields are written).
             let literal = cx.adt(d).is_some_and(|a| a.name.ends_with(" literal"));
@@ -542,7 +535,7 @@ pub(crate) fn check_frozen(
 ) {
     let mut found = vec![];
     let mut reach = Reach::default();
-    let frozen = implementations(cx, frozen, writes);
+    let frozen = implementations(cx, frozen);
     // A generic body asks `Object.isFrozen` of a type parameter's value (#5092): which types
     // reach it isn't followed, so every type `Object.freeze` is given keeps the mark, a frozen
     // literal's own type too (`Object.freeze({ ... })`, whose answer outside generics is known).
@@ -614,7 +607,7 @@ pub(crate) fn check_frozen(
             true => std::slice::from_ref(&f.from),
             false => &[f.from, f.to],
         };
-        let peers = match freezable && !iface && cx.program_constructs_proxies() {
+        let peers = match freezable && !iface && cx.sees_through_objects() {
             true => crate::freezable::frozen_peers(cx, f.from, seen),
             false => vec![],
         };

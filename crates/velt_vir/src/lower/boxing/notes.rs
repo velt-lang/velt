@@ -177,14 +177,20 @@ impl Cx<'_> {
         self.facts.instances_asked.insert(d);
     }
 
-    /// Fill `Boxing::class_instances` from the tables this pass built.
+    /// Fill `Boxing::class_instances` from the tables this pass built: of a generator class, the
+    /// `any` tables only (any_generator.rs `held_generators`), as one made as an interface value
+    /// is held by no `any`.
     pub(super) fn close_class_instances(&mut self, next: &mut super::Boxing) {
         if self.facts.instances_asked.is_empty() {
             return;
         }
         let asked = &self.facts.instances_asked;
-        let built = (self.facts.vtable_types.iter().copied())
-            .filter(|&t| matches!(self.raw_kind(t), TyKind::Adt(d, _) if asked.contains(d)));
+        let built = (self.facts.vtable_types.iter().copied()).filter(|t| match self.raw_kind(*t) {
+            TyKind::Adt(d, _) if asked.contains(d) => {
+                !self.is_generator(*d) || self.facts.dyn_types.contains(t)
+            }
+            _ => false,
+        });
         next.class_instances.extend(built);
     }
 
@@ -242,9 +248,7 @@ impl Cx<'_> {
         let identity = self.boxing.identity_dyns.contains(&dyn_ty)
             || (self.is_dynamic(dyn_ty)
                 && (self.boxing.any_identity.get()
-                    || record::answer("narrow_identity", (), || {
-                        (self.boxing.identity_dyns.all()).any(|d| self.is_narrow_dynamic(*d))
-                    })
+                    || self.narrow_identity()
                     || record::answer("written_as_any", t, || self.written_as_any(t))));
         if identity && self.copied_object(t) {
             self.facts.identity.insert(t);
@@ -254,7 +258,7 @@ impl Cx<'_> {
 
     /// May a write through `any` (`Boxing::any_write_keys`) change a value of the object type `t`
     /// itself? (An object in it is written through an `any` made of that one, which is counted.)
-    fn written_as_any(&mut self, t: TyId) -> bool {
+    pub(in crate::lower) fn written_as_any(&mut self, t: TyId) -> bool {
         if self.boxing.any_write_keys.is_empty() {
             return false;
         }
@@ -277,6 +281,13 @@ impl Cx<'_> {
             }
             _ => false,
         }
+    }
+
+    /// Do values convert to `object` or `Function`?
+    pub(in crate::lower) fn narrow_identity(&self) -> bool {
+        record::answer("narrow_identity", (), || {
+            (self.boxing.identity_dyns.all()).any(|d| self.is_narrow_dynamic(*d))
+        })
     }
 
     /// Is what is being built thrown away? The pass met a shared type that isn't counted yet, so

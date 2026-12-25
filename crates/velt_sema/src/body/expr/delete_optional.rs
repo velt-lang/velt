@@ -22,6 +22,20 @@ use crate::hir::{self, ExprKind as H, TyKind};
 use crate::hook_calls::{self as hooks, ty, HookTy};
 use crate::symbols::Presence;
 
+/// Is `e` a variable or a chain of fields of one, which can be read twice?
+fn is_path(e: &ast::Expr) -> bool {
+    match &e.kind {
+        ast::ExprKind::Ident(_) | ast::ExprKind::This => true,
+        ast::ExprKind::Member {
+            object,
+            optional: false,
+            ..
+        } => is_path(object),
+        ast::ExprKind::Paren(x) => is_path(x),
+        _ => false,
+    }
+}
+
 impl FnCx<'_, '_> {
     /// `delete operand` of an optional field (`None`: `operand` is not one).
     pub(super) fn delete_optional(
@@ -73,6 +87,9 @@ impl FnCx<'_, '_> {
             }
         }
         self.note_deleted(Some(t), &name);
+        if !is_path(object) && self.may_be_typed_proxy(t) {
+            return self.delete_from_value(operand, object, key, span);
+        }
         let undefined = synth(ast::ExprKind::Lit(ast::Lit::Undefined), span);
         let assign = synth(
             ast::ExprKind::Assign {
@@ -106,6 +123,35 @@ impl FnCx<'_, '_> {
         Some(self.delete_through_proxy(object, &name, t, plain, span))
     }
 
+    /// `delete (o as unknown as M).f`, `delete f().f` or `delete xs[i].f` of an object that may be a
+    /// typed proxy or a view, which [`Self::delete_through_proxy`] reads twice: read once into a
+    /// temporary, whose field is deleted.
+    fn delete_from_value(
+        &mut self,
+        operand: &ast::Expr,
+        object: &ast::Expr,
+        key: &RecordKey,
+        span: Span,
+    ) -> Option<hir::Expr> {
+        self.push_scope();
+        let mut lets = vec![];
+        let h = self.expr(object, None, Want::Borrow);
+        let h = self.share_if_place(h);
+        let name = format!("<delete@{}>", span.lo);
+        self.named_temp(&name, h, &mut lets);
+        let at = object.span;
+        let read = synth(ast::ExprKind::Ident(ast::Ident { name, span: at }), at);
+        let mut of_temp = operand.clone();
+        if let ast::ExprKind::Member { object, .. } | ast::ExprKind::Index { object, .. } =
+            &mut of_temp.kind
+        {
+            **object = read.clone();
+        }
+        let deleted = self.delete_optional(&of_temp, &read, key, span);
+        self.pop_scope();
+        deleted.map(|d| self.with_lets(lets, d))
+    }
+
     /// `delete o.f` where `o` may be a typed proxy or a view (`FnCx::may_be_typed_proxy`):
     /// `IsTypedProxy(o) ? anyDeleteProxy(o, "f") : plain`, so a proxy runs its `deleteProperty`
     /// trap (a view's deletes the field of the object it views) and `Object.keys` then leaves the
@@ -118,19 +164,7 @@ impl FnCx<'_, '_> {
         plain: hir::Expr,
         span: Span,
     ) -> hir::Expr {
-        fn path(e: &ast::Expr) -> bool {
-            match &e.kind {
-                ast::ExprKind::Ident(_) | ast::ExprKind::This => true,
-                ast::ExprKind::Member {
-                    object,
-                    optional: false,
-                    ..
-                } => path(object),
-                ast::ExprKind::Paren(x) => path(x),
-                _ => false,
-            }
-        }
-        if !path(object) || !self.may_be_typed_proxy(t) {
+        if !is_path(object) || !self.may_be_typed_proxy(t) {
             return plain;
         }
         let bool_ = self.cx.ty.bool_;

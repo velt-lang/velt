@@ -1,0 +1,68 @@
+// check: no leaks
+// The results of handlers, an array of `void | Promise<void>`, go to generic code as a `(T |
+// Promise<T>)[]` in a program that writes `Node<T> | null` or `Promise<T> | null`: neither can hold
+// a `void` beside the `null`. It was refused: `cannot use this value`.
+class Node<T> {
+  next: Node<T> | null = null;
+  constructor(public value: T) {}
+}
+
+interface Source<T> {
+  last: Source<T> | null;
+  get(): T;
+}
+
+type Read<T> = () => T;
+
+class Once<R> {
+  private pending: Promise<R> | null = null;
+  private seen: Map<string, R> | null = null;
+  private read: Read<R> | null = null;
+  constructor(private f: () => R | Promise<R>) {}
+  run(): string {
+    if (this.pending !== null) {
+      return "pending";
+    }
+    const r = this.f();
+    if (r instanceof Promise) {
+      this.pending = r;
+      return "started";
+    }
+    this.seen = new Map([["r", r]]);
+    this.read = () => r;
+    return `${typeof this.read()} ${this.seen.size}`;
+  }
+}
+
+type Result = void | Promise<void>;
+const handler = (later: boolean): () => Result => () => {
+  if (later) {
+    return Promise.resolve();
+  }
+};
+
+function kinds<T>(results: (T | Promise<T>)[]): string {
+  return results.map((r) => (r instanceof Promise ? "promise" : typeof r)).join();
+}
+
+const list = new Node(handler(false));
+list.next = new Node(handler(true));
+const results: Result[] = [];
+for (let n: Node<() => Result> | null = list; n !== null; n = n.next) {
+  results.push(n.value());
+}
+console.log(kinds(results), kinds([1, Promise.resolve(2)]));
+
+async function settle<T>(xs: (T | Promise<T>)[]): Promise<number> {
+  return (await Promise.all(xs)).length;
+}
+
+console.log(await settle(results));
+
+const first: Source<number> = { last: null, get: () => 1 };
+const second: Source<number> = { last: first, get: () => 2 };
+console.log(second.last === first, second.get());
+
+const now = new Once<void>(handler(false));
+const later = new Once<void>(handler(true));
+console.log(now.run(), later.run(), later.run());

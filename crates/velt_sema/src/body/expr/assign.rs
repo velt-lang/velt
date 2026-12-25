@@ -209,7 +209,7 @@ impl FnCx<'_, '_> {
         wanted: bool,
         span: Span,
     ) -> hir::Expr {
-        if let Some(h) = self.super_assign(op, target, value, wanted, span) {
+        if let Some(h) = self.class_accessor_assign(op, target, value, wanted, span) {
             return h;
         }
         if wanted && self.not_read_back(target, value) {
@@ -273,7 +273,7 @@ impl FnCx<'_, '_> {
         if let Some(h) = self.write_never_param(op.is_none(), target, value) {
             return (h, false);
         }
-        if let Some(h) = self.super_assign(op, target, value, as_value, span) {
+        if let Some(h) = self.class_accessor_assign(op, target, value, as_value, span) {
             return (h, as_value);
         }
         if let Some(r) = self.logical_prelude(op, target, value, as_value, span) {
@@ -460,7 +460,7 @@ impl FnCx<'_, '_> {
             let v = match first {
                 Some(v) => v,
                 // Stored into the place's site (`throws::fn_flows`).
-                None => self.stored_into(self.site_of_value(&place), |s| {
+                None => self.stored_into(self.place_site(&place), |s| {
                     // A `weak` field keeps no reference: the value stays its owner's (a variable
                     // assigned to it keeps its object alive, as in JavaScript).
                     let want = match s.weak_field_place(&place) {
@@ -487,8 +487,10 @@ impl FnCx<'_, '_> {
             };
             self.unnarrow_fields(target);
             if let H::Local(l, _) = place.kind {
+                self.note_let_store(l, &v);
                 self.check_capture_assign(l, target.span);
                 self.unnarrow_assigned(l);
+                self.note_index_assign(l, value, &v, span.hi);
             }
             self.narrow_after_assign(&place, target, value, &v);
             let (mut place, mut stmts) = (place, Vec::new());
@@ -650,7 +652,8 @@ impl FnCx<'_, '_> {
         span: Span,
     ) -> hir::Expr {
         self.note_target_use(target);
-        if let Some(h) = self.super_update(op, target, as_value && !prefix, as_value, span) {
+        if let Some(h) = self.class_accessor_update(op, target, as_value && !prefix, as_value, span)
+        {
             return h;
         }
         if let Some(h) = self.trusted_update(op, prefix, target, as_value, span) {

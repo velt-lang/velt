@@ -75,43 +75,53 @@ impl FnLower<'_, '_> {
 
     /// The members of `d` a call through `any` may reach: `dyn_members_of`, or, in a program
     /// that has no members by name (`Program::dyn_members` is `None`: only std's hook modules
-    /// use members of an `any`), std class `d`'s methods under std's own symbol keys that such a
-    /// call names (`std/lang/hooks/any_walk.velt`'s `[MAP_CURSOR]()` of a `Map`'s iterator). No
+    /// use members of an `any`), the methods of `d`, or of a base class, that std declares under its
+    /// own symbol keys and such a call names (`std/lang/hooks/any_walk.velt`'s `[MAP_WALK]()` of a
+    /// `Map`, or `[SET_WALK]()` of a class that extends `Set`). No
     /// program can name those keys (std-layout.md §10b), and the methods are live with their class.
     fn call_members_of(&mut self, d: DefId) -> Vec<DynMember> {
         if self.cx.hir.dyn_members().is_some() {
             return self.dyn_members_of(d);
         }
-        let (class, generics) = {
-            let a = self.cx.adt_def(d);
-            (a.name.clone(), a.generics)
-        };
-        if !velt_common::std_modules::is_std(&class) {
-            return vec![];
-        }
+        let generics = self.cx.adt_def(d).generics;
         let keys: Vec<String> = (self.cx.boxing.any_call_keys.all())
             .filter(|k| k.starts_with('\u{FFFF}'))
             .cloned()
             .collect();
+        if keys.is_empty() {
+            return vec![];
+        }
         let args: Vec<TyId> = (0..generics)
             .map(|k| self.cx.intern(TyKind::Param(k)))
             .collect();
-        let owner = self.cx.intern(TyKind::Adt(d, args));
-        let mut out = vec![];
-        for key in keys {
-            let full = format!("{class}.{key}");
-            let found = self.cx.hir.all_defs().iter().position(|f| match f {
-                hir::Def::Fn(f) => f.name == full && f.self_ty.is_some(),
-                _ => false,
-            });
-            if let Some(i) = found {
-                out.push(DynMember {
-                    name: key,
-                    kind: DynMemberKind::Method,
-                    def: DefId(i as u32),
-                    owner,
-                    rest: false,
+        let own = self.cx.intern(TyKind::Adt(d, args));
+        let mut out: Vec<DynMember> = vec![];
+        for owner in self.cx.self_and_bases(own) {
+            let TyKind::Adt(c, _) = self.cx.kind(owner) else {
+                continue;
+            };
+            let class = self.cx.adt_def(c).name.clone();
+            if !velt_common::std_modules::is_std(&class) {
+                continue;
+            }
+            for key in &keys {
+                if out.iter().any(|m| m.name == *key) {
+                    continue;
+                }
+                let full = format!("{class}.{key}");
+                let found = self.cx.hir.all_defs().iter().position(|f| match f {
+                    hir::Def::Fn(f) => f.name == full && f.self_ty.is_some(),
+                    _ => false,
                 });
+                if let Some(i) = found {
+                    out.push(DynMember {
+                        name: key.clone(),
+                        kind: DynMemberKind::Method,
+                        def: DefId(i as u32),
+                        owner,
+                        rest: false,
+                    });
+                }
             }
         }
         out
@@ -157,7 +167,6 @@ impl FnLower<'_, '_> {
         // through `any` throw, and as uncaught in another (any_threw.rs).
         let throws = self.cx.error_ty(Some(throws));
         self.any_fn_code = Some(Operand::Copy(proj(fp, Proj::Field(0))));
-        self.never_code_stop(fp, fty, &params);
         let slots = self.any_method_params(None, rest, (argv, argc), &params);
         self.any_fn_code = None;
         let held = field.then(|| {
@@ -332,6 +341,9 @@ impl FnLower<'_, '_> {
                 if m.kind.is_setter() || hidden_field(&m) || fields.contains(&m.name) {
                     continue;
                 }
+                if self.cx.std_only(&m) {
+                    continue;
+                }
                 let next = self.on_key(key, &m.name);
                 if m.kind == DynMemberKind::Unsafe {
                     self.any_unsafe_member(&m.name);
@@ -343,7 +355,17 @@ impl FnLower<'_, '_> {
                 match (m.kind, self.ready_with(ty, &m, throwing)) {
                     (DynMemberKind::Getter, Some(r)) => {
                         let this = self.any_this(data, ty);
-                        self.any_invoke(&r, this, vec![], &outp);
+                        match self.slot_catches(r.throws) {
+                            // Its error boxed into `*out`, the slot returning `ST_THREW`
+                            // (any_threw.rs; #3926).
+                            Some(e) => {
+                                let v = self.call_catching(e, &outp, vec![], |s| {
+                                    s.invoke_ready(&r, this, vec![])
+                                });
+                                self.any_box_result(v, &r, &outp);
+                            }
+                            None => self.any_invoke(&r, this, vec![], &outp),
+                        }
                         self.ret_status(ST_OK);
                     }
                     // A method read as a value: in a program with proxies, the unbound method
@@ -579,7 +601,7 @@ impl FnLower<'_, '_> {
         }
         for m in self.call_members_of(d) {
             let field = fields.contains(&m.name) && !this_methods.contains(&m.name);
-            if m.kind.is_setter() || field || hidden_field(&m) || !self.cx.any_called(&m.name) {
+            if m.kind.is_setter() || field || hidden_field(&m) || !self.cx.any_calls(&m) {
                 continue;
             }
             let next = self.on_key(key, &m.name);
@@ -714,7 +736,7 @@ impl FnLower<'_, '_> {
         (argv, argc): (vir::Local, vir::Local),
         out: &Place,
     ) -> bool {
-        let Some(tag) = self.class_object_tag(fty) else {
+        let Some(tag) = self.cx.class_object_tag(fty) else {
             return false;
         };
         let hook = match self.cx.kind(tag) {

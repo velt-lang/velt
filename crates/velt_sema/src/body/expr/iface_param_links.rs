@@ -9,6 +9,20 @@ use crate::body::FnCx;
 use crate::defs::ParamSig;
 
 impl FnCx<'_, '_> {
+    /// The parameters of the arrow `v` (a literal's method) that have their types from the
+    /// interface's parameters `iface`: noted before its body is checked, so what it stores from
+    /// them is followed (`throws::value_origins`).
+    pub(super) fn note_literal_params(&mut self, iface: &[ParamSig], v: Option<&ast::Expr>) {
+        let Some(ast::ExprKind::Arrow { params, .. }) = v.map(|v| &v.kind) else {
+            return;
+        };
+        for (ip, ap) in iface.iter().zip(params) {
+            if ap.ty.is_none() {
+                self.cx.note_context_param(ap.name.span, ip.span);
+            }
+        }
+    }
+
     /// Links each parameter type written in the arrow `v` (a literal's method) to the
     /// interface's parameter `iface` it implements; false, after reporting it, where one can't
     /// be paired (written through a type of another shape): the interface's callers' errors

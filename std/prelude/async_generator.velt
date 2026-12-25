@@ -6,6 +6,7 @@ import {
   asyncGeneratorReturn,
   asyncGeneratorValue,
   generatorClosing,
+  inline,
 } from "velt/lang/intrinsics";
 import { GENERATOR_RETURN_VALUE, INSPECT } from "velt/lang/hooks/keys";
 import { iteratorDone } from "velt/lang/iterator/done";
@@ -143,12 +144,19 @@ export class AsyncGenerator<T, E = never> implements AsyncIterator<T, E>, AsyncI
 
   // The call that got `mine` from `takeTurn` finished: wake the next one, if any. The latch
   // is released by the call that opens it (a waiting call holds its own reference).
+  @inline("always")
   private passTurn(mine: u64) {
+    // Nearly always: it ran alone.
+    if (mine == 0 && this.#head == 0) {
+      this.#running = 0;
+      return;
+    }
+    this.passOn(mine);
+  }
+
+  // `passTurn` with a call in line, or that waited in it.
+  private passOn(mine: u64) {
     if (mine == 0) {
-      if (this.#head == 0) {
-        this.#running = 0;
-        return;
-      }
       velt_sched_latch_open(this.#head);
       velt_sched_latch_free(this.#head);
       this.#head = 0;

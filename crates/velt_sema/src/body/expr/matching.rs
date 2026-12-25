@@ -224,10 +224,10 @@ impl FnCx<'_, '_> {
 
     /// A value whose type is a type parameter (or a deferred `T[K]` or `T & {…}`) as an `any`
     /// (a share of a variable), so `typeof` tells the instantiation's value at run time (#1036);
-    /// also a `T | undefined` / `T | null` (its nothing, or the payload's tag); other values as
-    /// they are.
-    pub(super) fn param_as_any(&mut self, s: hir::Expr) -> hir::Expr {
-        let core = self.cx.ty.opt_payload(s.ty).unwrap_or(s.ty);
+    /// also a `T | undefined`, `T | null` or `T | null | undefined` (its nothing, or the payload's
+    /// tag); other values as they are.
+    pub(crate) fn param_as_any(&mut self, s: hir::Expr) -> hir::Expr {
+        let core = self.cx.ty.core(s.ty).unwrap_or(s.ty);
         // `T & { n?: number }` too: a branded primitive at `T = number` (#1313).
         let intersect = matches!(
             self.cx.ty.kind(core),
@@ -514,6 +514,16 @@ impl FnCx<'_, '_> {
         if let Some(h) = self.asserted_dynamic_nullish(lhs, rhs, exp, span) {
             return h;
         }
+        if let Some((a, right)) = self.regrouped(lhs, rhs) {
+            return self.nullish(a, &right, exp, want, span);
+        }
+        // `(a && xs[i]) ?? d`; `xs[i] ?? d` itself is `never_null_nullish`'s.
+        if matches!(
+            super::object_builtins::strip_parens(lhs).kind,
+            ast::ExprKind::Binary { .. } | ast::ExprKind::Cond { .. }
+        ) {
+            self.asks_for_element(lhs);
+        }
         let s = self.only_tested(lhs, |s| {
             s.chain_operand(lhs, |s| s.test_operand(lhs, None, Want::Borrow))
         });
@@ -619,6 +629,8 @@ impl FnCx<'_, '_> {
                 payload
             }
             (_, Some(e)) if !super::ops::untyped(rhs) => e,
+            // `(a ?? xs[i]) || b`: `undefined` past the end (`past_end`).
+            _ if self.value_asked(rhs) => self.cx.ty.option_of(payload, Nothing::Undefined),
             // `x ?? (c ? y : null)`: a default that may be nothing makes the result an option
             // too, as in TypeScript.
             _ => match nothing_branch(rhs) {

@@ -62,9 +62,10 @@ pub fn host_command(args: &DevArgs) -> ExitCode {
     // The kept check of a build that loaded, for the reload loop; none is kept otherwise.
     let mut kept = sess.kept.take().filter(|_| loaded.is_ok());
     if let Some(socket) = std::env::var_os(crate::dev::SOCKET_ENV) {
-        let mut files: Vec<_> = sess.sm.files().map(|(_, f)| f.path.clone()).collect();
-        files.extend(super::native::source_files(opts.packages.as_ref()));
-        files.extend(driver::prebuilt_library_files());
+        let mut files = super::read_files(&sess);
+        let named = super::native::source_files(opts.packages.as_ref());
+        files.extend(named.into_iter().map(Into::into));
+        files.extend(driver::prebuilt_library_files().into_iter().map(Into::into));
         let ready = crate::dev::handover::report_build(socket.as_ref(), loaded.is_ok(), &files);
         match ready {
             Ok(Some(channel)) => {

@@ -1,0 +1,50 @@
+// check: no leaks
+// A field a cast adds, seen through the object's own type (#5791): in the keys of an interface's
+// value and in copies of an array's element. And one that is an `any`, an `unknown`, an `object`
+// or may be `null`, written or not.
+interface Ctx {
+  n: number;
+  inc(): number;
+}
+function mk(): Ctx {
+  return {
+    n: 1,
+    inc() {
+      this.n += 1;
+      return this.n;
+    },
+  };
+}
+const c = mk();
+console.log(Object.keys(c).join(), Object.hasOwn(c, "tag"), Object.hasOwn(c, "n"));
+(c as unknown as { tag?: string }).tag = "t";
+console.log(Object.keys(c).join(), "tag" in c, Object.hasOwn(c, "tag"));
+for (const k in c) {
+  console.log(k);
+}
+console.log(Object.keys(mk()).join());
+
+type A = { a: number };
+type M = { extra?: string[] };
+const xs: A[] = [{ a: 1 }];
+(xs[0] as unknown as M).extra = ["e"];
+console.log(Object.assign({ z: 1 }, xs[0]));
+console.log({ z: 1, ...xs[0] });
+
+type X = { tag?: string; data?: any; u?: unknown; o?: object; sn?: string | null };
+const o = { b: 1 };
+const x = o as unknown as X;
+console.log(x.data, x.u, x.o, x.sn, x.sn === undefined, x.sn === null);
+(o as unknown as X).tag = "t";
+console.log((o as unknown as X).tag, JSON.stringify(o));
+(o as unknown as X).data = { k: 1 };
+(o as unknown as X).u = 5;
+(o as unknown as X).o = [1];
+(o as unknown as X).sn = null;
+const y = o as unknown as X;
+console.log(y.data.k, y.u, y.o, y.sn, y.sn === undefined, y.sn === null);
+y.sn = "s";
+y.data = undefined;
+console.log((o as unknown as X).sn, y.data, "data" in o, JSON.stringify(o));
+y.sn = undefined;
+console.log(y.sn, y.sn === undefined, y.sn === null, "sn" in o);

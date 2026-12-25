@@ -157,6 +157,8 @@ pub(crate) const HELPER_NAMES: &[&str] = &[
     velt_common::std_key!(proxy_is_function),
     velt_common::std_key!(proxy_fn_method),
     velt_common::std_key!(map_value_at),
+    velt_common::std_key!(any_next),
+    velt_common::std_key!(any_value),
 ];
 
 /// Is the definition `qualified` (its full name) one of the compiler's helpers: a hook lowering
@@ -241,7 +243,8 @@ pub(crate) struct Lazy {
     modules: Vec<Mode>,
     /// Per class: the classes that extend it directly.
     subclasses: FxHashMap<DefId, Vec<DefId>>,
-    /// Has checked code of a non-std module a type holding a record with string keys in it?
+    /// Does checked code of a non-std module give a type parameter a type holding a record with
+    /// string keys (`record_conversions::gives_record`)?
     user_record: bool,
     /// Does checked code of a non-std module convert a value of a type parameter to or from an
     /// `any` (`<T>(x: any): T`), which may be a record at run time?
@@ -697,9 +700,9 @@ pub(super) fn demand_record_module(cx: &mut Ctx) {
 /// Does the program need [`RECORD_HOOKS`]: an explicit conversion of an `any` to a type holding
 /// a record with string keys; for the conversions lowering's glue makes (a member written
 /// through `any`), a non-std module putting a value whose members, elements or values hold such
-/// a record into an `any`; or a non-std module with such a record converting a value of a type
-/// parameter to or from an `any`? A program that converts nothing to a record does not check
-/// them, whatever `any` values and records it has.
+/// a record into an `any`; or a non-std module converting a value of a type parameter to or from
+/// an `any`, and one giving a type parameter a type with such a record? A program that converts
+/// nothing to a record does not check them, whatever `any` values and records it has.
 fn record_hooks_needed(cx: &Ctx) -> bool {
     cx.lazy.record_conversion || (cx.lazy.generic_any && cx.lazy.user_record)
 }

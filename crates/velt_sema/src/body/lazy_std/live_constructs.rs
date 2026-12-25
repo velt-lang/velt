@@ -129,6 +129,8 @@ pub(crate) struct Assumed {
     pub(crate) field_types: crate::field_inference::Found,
     /// The unions of returned object literals known from the start (`crate::body::literal_unions`).
     pub(crate) literal_unions: Vec<String>,
+    /// No `catch` is read as written (`crate::body::expr::catch_as_written`).
+    pub(crate) strict_catches: bool,
     pub(in super::super) constructs: ConstructSet,
     /// Live from the start: classes of values reported when thrown and not caught, and bodies
     /// that the code those passes make reaches, by `DefId` and name. Each is a collected
@@ -151,8 +153,13 @@ pub(crate) struct Assumed {
     /// The program reads objects through views, found only once the bodies were checked
     /// (`Ctx::views_too_late`): `Proxy` is loaded before them, as in a program that makes proxies.
     pub(crate) views: bool,
+    /// One of them adds a field to its object (`Views::extended`).
+    pub(crate) view_extends: bool,
     /// An operation a view can't do was found (`Ctx::views_refused`): no conversion makes one.
     pub(crate) no_views: bool,
+    /// An object literal with getters or setters stands where data is expected
+    /// (`Views::literals`): it is a view of its own object, as in a program that makes proxies.
+    pub(crate) literal_views: bool,
     /// Conversions of objects with more fields that would lose a write (`Ctx::fills_stopped`).
     pub(crate) no_fills: bool,
     /// The names of the properties that may be deleted (`crate::deleted_props`), sorted.
@@ -723,8 +730,9 @@ pub(super) fn format_bit(cx: &mut Ctx, t: TyId) -> ConstructSet {
 /// the constructs of live code, std's included.
 pub(super) fn note_program_code(
     cx: &mut Ctx,
-    w: &super::Walk,
+    w: &mut super::Walk,
     (types, conversions, into_any, first_text): (usize, usize, usize, usize),
+    targs: usize,
 ) {
     cx.lazy.live.texts.extend(&w.texts[first_text..]);
     note_program_dyn(cx, &w.into_any[into_any..]);
@@ -742,6 +750,7 @@ pub(super) fn note_program_code(
         super::super::record_conversions::note_user_conversions(
             cx,
             &w.types[types..],
+            (&w.targs[targs..], &mut w.asked_records),
             &w.conversions[conversions..],
             &w.into_any[into_any..],
         );
@@ -777,6 +786,8 @@ fn may_view(cx: &Ctx, conversions: &[TyId], into_any: &[(TyId, TyId)]) -> bool {
 crate::units::codec::structs! {
     Assumed {
         frozen, record_views, left_out, made_ifaces, made_rounds, made_off, kept_literals, literal_unions, field_types,
-        constructs, defs, record_conversion, tasks, hooks, module_state, promises, host_text, views, no_views, no_fills, deleted,
+        strict_catches,
+        constructs, defs, record_conversion, tasks, hooks, module_state, promises, host_text, views, view_extends, no_views,
+        no_fills, literal_views, deleted,
     }
 }

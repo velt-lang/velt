@@ -291,8 +291,9 @@ impl FnCx<'_, '_> {
         }
         let outer = self.field_test.replace(inner.span);
         let tested = self.tested_nullish.replace(inner.span);
-        let test =
-            super::expr::is_cast_member(inner).then_some((inner.span, super::expr::CastTest::AsIs));
+        let test = self
+            .is_cast_member(inner)
+            .then_some((inner.span, super::expr::CastTest::AsIs));
         let cast = std::mem::replace(&mut self.cast_member_test, test);
         let h = self.chain_operand(e, |s| s.expr(e, None, Want::Borrow));
         self.tested_nullish = tested;
@@ -372,8 +373,16 @@ impl FnCx<'_, '_> {
             return h;
         };
         match self.find_token(root, &path) {
-            Some(t) if self.narrowed_class(t).is_some() => self.downcast_narrowed(t, h),
-            _ => h,
+            Some(t) => match self.narrowed_class(t) {
+                // Another object may be there by now (a call since, a getter): checked again.
+                Some(c) if self.cx.class_of(c).is_some() => {
+                    let (span, value) = (h.span, self.share_if_place(h));
+                    self.intrinsic(hir::Intrinsic::AnyTo, vec![value], c, span)
+                }
+                Some(_) => self.downcast_narrowed(t, h),
+                None => h,
+            },
+            None => h,
         }
     }
 
@@ -523,8 +532,19 @@ impl FnCx<'_, '_> {
                         None => self.cx.ty.option_of(v, hir::Nothing::Undefined),
                         Some(_) => v,
                     })
-                }),
+                })
+                .or_else(|| self.getter_ty(t, name)),
         }
+    }
+
+    /// The type of getter `name` of a `t`: TypeScript narrows a property whose accessor a test
+    /// read as it narrows a field, though each read calls the getter again.
+    fn getter_ty(&mut self, t: TyId, name: &str) -> Option<TyId> {
+        let (d, args) = self.cx.class_of(t)?;
+        let found = crate::collect::lookup_method(self.cx, d, &args, name)?;
+        let info = self.cx.fn_info(found.def());
+        let ret = (info.is_getter && !found.is_static()).then_some(info.ret)?;
+        Some(self.cx.subst(ret, &found.owner_args()))
     }
 
     /// `typeof x.f === tag` on field path `e` of a local (#1264), or on a module variable of a
@@ -568,7 +588,7 @@ impl FnCx<'_, '_> {
                 None if k + 1 == path.len() && self.cx.union_def(step).is_some() => {
                     self.trial_with(|s| s.unnarrowed(e).ty)?
                 }
-                None => return None,
+                None => self.known_key_ty(root, &path[..=k])?,
             };
         }
         let core = self.cx.ty.core(t).unwrap_or(t);
