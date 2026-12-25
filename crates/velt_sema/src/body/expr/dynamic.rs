@@ -86,6 +86,9 @@ impl FnCx<'_, '_> {
             }
             self.cx.note_record_view(exp);
         }
+        if from.is_none() && to.is_some() && !self.cx.scopes[self.module].is_std {
+            self.cx.fn_sites.record_views.hold(h.ty);
+        }
         match (from, to) {
             (None, None) => Err(h),
             (None, Some(d)) if !self.takes_static(d, h.ty) => Err(h),

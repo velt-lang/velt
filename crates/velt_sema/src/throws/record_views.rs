@@ -6,9 +6,13 @@
 //!
 //! - From the first round in a program whose source casts to a record or names a record of `any`
 //!   or `unknown` values, as nearly every program with such a view does ([`written`]).
-//! - Else once a conversion of an `any` to a type that is, holds or may stand for a record with
-//!   string keys was checked, as lowering makes views only there (velt_vir lower/record_view.rs):
-//!   in one more round, if there are such writes too ([`Ctx::record_views_late`]).
+//! - Else once a conversion was checked that may make one, as lowering makes views only there
+//!   (velt_vir lower/record_view.rs): of an `any` to a type that is, holds or may stand for a record
+//!   with string keys, or of a value to an `any` through which one is converted: a function or a
+//!   method called with a record, a field or an element written that is one. Then in one more round,
+//!   if there are such writes too ([`Ctx::record_views_late`]).
+
+use rustc_hash::FxHashSet;
 
 use velt_syntax::{ast, visit};
 
@@ -23,6 +27,8 @@ pub(crate) struct RecordViews {
     pub(super) expected: Option<bool>,
     /// A conversion that may make a view was checked.
     pub(super) made: bool,
+    /// The types of the values converted to an `any`, looked at when a round ends.
+    pub(super) held: FxHashSet<TyId>,
     /// A write was checked that didn't count.
     pub(super) written: bool,
 }
@@ -32,6 +38,13 @@ impl RecordViews {
     pub(crate) fn expect(&mut self, late: bool) {
         if late {
             self.expected = Some(true);
+        }
+    }
+
+    /// The program's own code converts a value of type `t` to an `any`.
+    pub(crate) fn hold(&mut self, t: TyId) {
+        if !self.made {
+            self.held.insert(t);
         }
     }
 
@@ -109,7 +122,13 @@ impl Ctx<'_> {
     /// conversion that may make a view?
     pub(crate) fn record_views_late(&self, assumed: &mut Assumed) -> bool {
         let r = &self.fn_sites.record_views;
-        let late = r.made && r.written && r.expected != Some(true);
+        if !r.written || r.expected == Some(true) {
+            return false;
+        }
+        let late = r.made
+            || r.held
+                .iter()
+                .any(|&t| lazy_std::converts_to_record(self, t));
         assumed.record_refusals |= late;
         late
     }

@@ -36,6 +36,16 @@ pub(super) fn note_user_conversions(
     }
 }
 
+/// May a use of a value of type `t` held in an `any` convert what it is given to a record with string
+/// keys: a member or an element written, a method called, or the value itself, a function?
+pub(crate) fn converts_to_record(cx: &Ctx, t: TyId) -> bool {
+    let called = |d: DefId| takes_record(cx, d);
+    cx.ty.mentions_param(t)
+        || matches!(cx.ty.kind(t), TyKind::Closure(d) if called(*d))
+        || holds_record_inside(cx, t)
+        || method_takes_record(cx, t, &mut FxHashSet::default())
+}
+
 /// Does a value of type `t` held in an `any` have a member, element or value of a type holding a
 /// record with string keys, which a write through the `any` converts to? (A record of numbers
 /// put into an `any` does not.)

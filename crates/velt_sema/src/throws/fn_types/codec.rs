@@ -27,7 +27,7 @@ crate::units::codec::structs! {
         program_from,
     }
     RecordViews {
-        expected, made, written,
+        expected, made, held, written,
     }
     AnyNow {
         live, dead, held, tried, flagged, deciding, unclear,
