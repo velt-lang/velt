@@ -134,6 +134,14 @@ impl<'c, 'h> FnLower<'c, 'h> {
             let shared = self.new_block();
             self.branch(one, next, shared);
             self.switch_to(shared);
+            // Made in this transfer, with the environment's copy: not the maker's.
+            let found = self.temp(Ty::Ptr);
+            self.xfer_find(at.clone(), Place::local(found));
+            let copy = Rvalue::Binary(BinOp::Eq, Operand::Copy(Place::local(found)), at.clone());
+            let copy = self.rvalue_temp(Ty::Bool, copy);
+            let makers = self.new_block();
+            self.branch(copy, next, makers);
+            self.switch_to(makers);
             self.watch(def, targs, at, w);
             self.goto(next);
             self.switch_to(next);
@@ -143,11 +151,16 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// In the transfer entry of async closure `def`, which changes something: the closures it
     /// captured, which its transfer hands over next, may be what changes it.
     pub(super) fn watch_captured(&mut self, def: DefId, caps: &[(u32, PassMode, TyId)]) {
-        let changes = self.cx.hir.closure_changes().get(&def).is_some();
-        if changes && self.cx.fn_def(def).is_async && caps.iter().any(|c| self.cx.reaches_fn(c.2)) {
+        if self.watches_captured(def, caps) {
             let mark = cint(WATCHING, Ty::Ptr);
             self.xfer_record(mark.clone(), mark);
         }
+    }
+
+    /// Does [`Self::watch_captured`] say something for `def`?
+    pub(super) fn watches_captured(&mut self, def: DefId, caps: &[(u32, PassMode, TyId)]) -> bool {
+        let changes = self.cx.hir.closure_changes().get(&def).is_some();
+        changes && self.cx.fn_def(def).is_async && caps.iter().any(|c| self.cx.reaches_fn(c.2))
     }
 
     /// `f`, for a closure `def` that is reported wherever it crosses; for another only where an

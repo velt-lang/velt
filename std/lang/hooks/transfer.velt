@@ -62,8 +62,13 @@ const KEEPS_CALLERS: usize = 1;
 /** Started by `xferShareBegin`. */
 const KEEPS_MADE: usize = 2;
 
-/** Nested begins: 0 outside a transfer (the fast check). */
+/**
+ * Nested begins: 0 outside a transfer (the fast check); with `HERE` set where the outermost was
+ * `xferHereBegin`. Compiled code reads it in line (velt_vir lower/transfer_map.rs).
+ */
 const DEPTH = new ThreadLocal<u32>(0);
+/** In `DEPTH`: the copy under way stays on this thread. */
+const HERE: u32 = 0x8000_0000;
 /** This thread's transfer block, made on first use and kept, or 0. */
 const CURRENT = new ThreadLocal<u64>(0);
 /** The transfers suspended while user code runs: the innermost's block, or 0. */
@@ -343,6 +348,17 @@ export function xferIsSpawned(): u8 {
   return SPAWNED.get() as u8;
 }
 
+/**
+ * Starts a copy that uses the map and stays on this thread (an explicit `clone()`, the captures an
+ * async closure copies for a call): as `xferBegin`, and when it is the outermost one, the functions
+ * in the copy share their variables with the originals.
+ */
+@noInline
+export function xferHereBegin(): void {
+  const outer = DEPTH.get();
+  DEPTH.set((outer == 0 ? HERE : outer) + 1);
+}
+
 /** 1 inside a transfer `xferKeepBegin` started, 2 inside one `xferShareBegin` started, else 0. */
 @noInline
 export function xferKeeps(): u8 {
@@ -360,7 +376,7 @@ export function xferKeeps(): u8 {
 @noInline
 export function xferEnd(): void {
   const depth = DEPTH.get();
-  if (depth > 1) {
+  if ((depth & ~HERE) > 1) {
     DEPTH.set(depth - 1);
     return;
   }

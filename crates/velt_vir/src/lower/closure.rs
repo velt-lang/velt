@@ -17,6 +17,7 @@
 use velt_sema::hir::{self, DefId, FnDef, PassMode, TyId, TyKind};
 
 use super::cells::CellCheck;
+use super::closure::way_back::WayBack;
 use super::operand::proj;
 use super::record::Say as _;
 use super::whole::Whole;
@@ -30,6 +31,7 @@ pub(super) const ENV_HEADER: u32 = 3;
 pub(super) mod fn_wrappers;
 mod kept_copy;
 mod rest_unwrap;
+pub(super) mod way_back;
 
 impl super::Cx<'_> {
     /// Heap env unless the closure borrows a variable without owning any capture.
@@ -689,6 +691,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         // ends (std's transfer map): an arrow in a class field captures the object whose field
         // it is.
         let way = lw.env_way_back(def);
+        let ring = !matches!(way, WayBack::Never);
         let found = lw.return_env_copy(Operand::Copy(Place::local(env)), &src, way);
         let new = lw.counted_alloc(Ty::Agg(ea));
         if let Some(found) = found {
@@ -712,6 +715,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         if let Some(&(_, _, ty)) = uncopyable {
             lw.panic_cannot_copy("a function value that captured a", ty);
         }
+        lw.watch_copied(def, targs, env, &caps, ring);
         for (field, mode, ty) in caps {
             if mode == PassMode::Owned {
                 lw.clone_into(
@@ -738,56 +742,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
     }
 }
 
-/// Whether an environment may lead back to itself (`FnLower::env_way_back`).
-pub(super) enum WayBack {
-    Never,
-    /// Where one of these fields, dynamic values, holds an object.
-    Objects(Vec<u32>),
-    Maybe,
-}
-
 impl FnLower<'_, '_> {
-    /// Whether an environment of closure `def` may lead back to itself, so that a copy of it is
-    /// looked up in the transfer map (else the copy goes round without end).
-    ///
-    /// What a closure captured was there before it, so on the way back is a place something was
-    /// stored in later: a field, an element, a captured variable's cell. The environment before
-    /// that place on the way round captured an object that holds it, and is the one that says
-    /// yes: a function captured as it is says nothing (its own environment does), a dynamic
-    /// value only where it holds an object. In a program with calls of a function in
-    /// `shared(...)`, which copy its environment, every one is looked up.
-    pub(super) fn env_way_back(&mut self, def: DefId) -> WayBack {
-        // A function with properties is such a place too (any_fn_props.rs).
-        let props = self.cx.boxing.fn_props.get();
-        if self.cx.boxing.shared_fns.get() {
-            return WayBack::Maybe;
-        }
-        for (_, t) in self.cell_captures(def) {
-            if self.cx.reaches_fn(t) {
-                return WayBack::Maybe;
-            }
-        }
-        let mut dynamic = vec![];
-        for (field, mode, t) in self.value_captures(def) {
-            if mode != PassMode::Owned || !self.cx.reaches_fn(t) {
-                continue;
-            }
-            let mut inner = t;
-            while let TyKind::Option(x, _) = self.cx.kind(inner) {
-                inner = x;
-            }
-            match self.cx.kind(inner) {
-                TyKind::FnPtr { .. } | TyKind::Closure(_) if !props => {}
-                _ if self.cx.is_dynamic(t) && !props => dynamic.push(field),
-                _ => return WayBack::Maybe,
-            }
-        }
-        match dynamic.is_empty() {
-            true => WayBack::Never,
-            false => WayBack::Objects(dynamic),
-        }
-    }
-
     /// Captures of closure `def` that hold a shared cell (escaping by-value captures of a
     /// `LocalDef::boxed` variable): env field index and the variable's concrete type.
     pub(super) fn cell_captures(&mut self, def: DefId) -> Vec<(u32, TyId)> {

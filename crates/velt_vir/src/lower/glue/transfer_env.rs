@@ -5,14 +5,16 @@
 
 use velt_sema::hir::{DefId, LocalId, PassMode, TyId};
 
+use super::closure_left::Watched;
 use super::transfer::NO_TRANSFER;
 use crate::lower::any::TAG_OBJECT;
 use crate::lower::cells::CellCheck;
-use crate::lower::closure::{closure_name, WayBack};
+use crate::lower::closure::closure_name;
+use crate::lower::closure::way_back::WayBack;
 use crate::lower::operand::proj;
 use crate::lower::rw_calls::LockCall;
 use crate::lower::{cfunc, cint, Cx, FnLower, Work};
-use crate::vir::{BinOp, Function, Operand, Place, Proj, Rvalue, Terminator, Ty};
+use crate::vir::{BinOp, Function, Local, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
 /// The tag of an environment pointer given to its transfer entry for a call's copy, beside the
 /// many-threads check's low bit (many.rs). Environments are aligned to 8.
@@ -557,28 +559,39 @@ impl<'c, 'h> FnLower<'c, 'h> {
     }
 
     /// [`Self::own_cell`] of the env copy being made, in a transfer to another task: not in one
-    /// that keeps what the caller holds (`unless_kept`), nor outside a transfer, where a copy of a
-    /// closure shares its variables.
+    /// that keeps what the caller holds (`unless_kept`), nor in a copy that stays on this thread,
+    /// where a copy of a closure shares its variables.
     pub(in crate::lower) fn own_cell_in_transfer(&mut self, slot: Place, ty: TyId) {
-        if !self.has_xfer() {
+        self.when_leaving(|lw| lw.unless_kept(|lw| lw.own_cell(slot, ty)));
+    }
+
+    /// In the clone entry of closure `def`, for a copy that goes to another task: what the maker
+    /// `env` still changes is reported as where it crosses by itself (closure_left.rs). The
+    /// copy's own transfer entry finds variables of its own. Of a closure that may lead back to
+    /// itself (`ring`) only the variables' cells are asked about: the object it captured and the
+    /// environment hold each other, so they always look held.
+    pub(in crate::lower) fn watch_copied(
+        &mut self,
+        def: DefId,
+        targs: &[TyId],
+        env: Local,
+        caps: &[(u32, PassMode, TyId)],
+        ring: bool,
+    ) {
+        let cells = self.cell_captures(def);
+        let mut left = self.changed_captures(def, caps, &cells);
+        if ring {
+            left.retain(|w| matches!(w, Watched::Cell(_)));
+        }
+        if left.is_empty() && !self.watches_captured(def, caps) {
             return;
         }
-        let found = self.temp(Ty::Ptr);
-        self.xfer_find(Operand::Copy(slot.clone()), Place::local(found));
-        let outside = self.rvalue_temp(
-            Ty::Bool,
-            Rvalue::Binary(
-                BinOp::Eq,
-                Operand::Copy(Place::local(found)),
-                cint(NO_TRANSFER, Ty::Ptr),
-            ),
-        );
-        let (inside, done) = (self.new_block(), self.new_block());
-        self.branch(outside, done, inside);
-        self.switch_to(inside);
-        self.unless_kept(|lw| lw.own_cell(slot, ty));
-        self.goto(done);
-        self.switch_to(done);
+        let ea = self.cx.env_agg(def, targs);
+        self.when_leaving(|lw| {
+            lw.watch_captured(def, caps);
+            lw.watch_changed(def, targs, env, ea, &left);
+            lw.unless_kept(|lw| lw.watch_env(def, targs, env, !ring && !left.is_empty()));
+        });
     }
 
     /// The cell pointer at `slot` (holding a `ty`), made this env's own: transferred in place
