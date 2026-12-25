@@ -127,7 +127,11 @@ impl FnCx<'_, '_> {
                 ast::ExprKind::Arrow { params, .. } => self.collection_may_change(object, params),
                 // A function value that is given the set or map may change it: the walk is on
                 // another reference to it.
-                _ => self.is_std_set(t) || self.is_std_map(t) || self.collection_may_change(object, &[]),
+                _ => {
+                    self.is_std_set(t)
+                        || self.is_std_map(t)
+                        || self.collection_may_change(object, &[])
+                }
             };
             if !held {
                 let arrow = rewrite(first, passed, object);

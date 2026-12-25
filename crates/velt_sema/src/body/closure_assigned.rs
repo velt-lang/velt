@@ -59,7 +59,9 @@ impl FnCx<'_, '_> {
         };
         let frames = std::iter::once(&self.f).chain(self.outer.iter().rev());
         !matches!(kind, LocalKind::Const | LocalKind::Using)
-            && frames.into_iter().any(|f| f.closure_assigned.contains_key(name))
+            && frames
+                .into_iter()
+                .any(|f| f.closure_assigned.contains_key(name))
     }
 
     /// Whether `fact` is about a variable a closure assigns (or an `instanceof` fact about a
