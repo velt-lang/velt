@@ -460,7 +460,7 @@ impl FnCx<'_, '_> {
             let v = match first {
                 Some(v) => v,
                 // Stored into the place's site (`throws::fn_flows`).
-                None => self.stored_into(self.site_of_value(&place), |s| {
+                None => self.stored_into(self.place_site(&place), |s| {
                     // A `weak` field keeps no reference: the value stays its owner's (a variable
                     // assigned to it keeps its object alive, as in JavaScript).
                     let want = match s.weak_field_place(&place) {

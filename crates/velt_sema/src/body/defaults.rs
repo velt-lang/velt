@@ -168,7 +168,7 @@ fn check_default(
     fcx.owner = owner;
     // Stored into its parameter as an argument is (`arg_site`): a promise's error type there
     // takes what the default may reject with.
-    let site = param.and_then(|at| fcx.cx.decl_site(at, ty));
+    let site = param.and_then(|at| fcx.cx.store_site(at, ty));
     let h = fcx.stored_into(site, |fx| fx.expr_coerce(e, ty, Want::Move));
     // What the default may throw, which each call placing it throws too (`placed_default`).
     let throws = std::mem::take(&mut fcx.f.uncaught);
