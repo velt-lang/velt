@@ -46,7 +46,10 @@ console.log(lists);
 held(cleanups[0], lists[0]);
 held(undefined, undefined);
 
-const texts: (string | void)[] = [["a", "b"].join(" and a longer text than fits in place, "), undefined];
+const texts: (string | void)[] = [
+  ["a", "b"].join(" and a longer text than fits in place, "),
+  undefined,
+];
 for (const s of texts) {
   console.log(show(s), show(s));
 }
@@ -73,4 +76,5 @@ async function later(cs: Clean[]): Promise<string> {
   }
   return out;
 }
+
 console.log(await later(cleanups));
