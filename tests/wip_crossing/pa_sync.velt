@@ -1,0 +1,11 @@
+function maker(): { up: () => Promise<void>; seen: () => number } {
+  let n = 0;
+  return { up: async () => { await null; n += 1; }, seen: () => n };
+}
+class Holder { inner: any = null; }
+async function use(p: Promise<number, any>): Promise<void> { try { await p; } catch (e) { await (e as any)(); } }
+async function useIn(p: Promise<number, any>): Promise<void> { try { await p; } catch (e) { await (e as any).inner(); } }
+async function main() {
+  let n = 0; const f: any = () => { n += 1; }; const p = Promise.reject<number>(f); await spawn(async () => { try { await p; } catch (e) { (e as any)(); } }, { worker: 1 }); f(); console.log("own", n);
+}
+main();
