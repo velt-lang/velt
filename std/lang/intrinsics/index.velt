@@ -54,6 +54,7 @@ export {
   arraySetLen,
   arraySwap,
   arraySwapNested,
+  arrayTake,
   arrayTruncate,
   arrayWithCapacity,
   arrayZeroed,
@@ -68,7 +69,14 @@ export {
   atomicSpinHint,
   atomicStore,
 } from "velt/lang/intrinsics/atomic";
-export { hash, includesEq, keyEq, keyOf } from "velt/lang/intrinsics/compare";
+export {
+  hash,
+  hashBySecret,
+  holdsString,
+  includesEq,
+  keyEq,
+  keyOf,
+} from "velt/lang/intrinsics/compare";
 export {
   addressCall,
   addressCall3,
@@ -106,7 +114,7 @@ export {
 } from "velt/lang/intrinsics/generator";
 export { inline, intrinsic, noInline, targetFeature } from "velt/lang/intrinsics/decorators";
 export { abs, ceil, floor, round, sqrt, trunc } from "velt/lang/intrinsics/math";
-export { isUnique, share, transfer } from "velt/lang/intrinsics/ownership";
+export { isUnique, share, transfer, workerInstall } from "velt/lang/intrinsics/ownership";
 export {
   anyReflectCount,
   anyReflectHook,
@@ -121,7 +129,7 @@ export {
 } from "velt/lang/intrinsics/reflect";
 export { hookCall } from "velt/lang/intrinsics/hook_call";
 export { nativeThreads } from "velt/lang/intrinsics/native";
-export { errorText, inspect, inspectNested, throwLoc } from "velt/lang/intrinsics/report";
+export { errorText, inspect, inspectNested, throwLoc, uncaught } from "velt/lang/intrinsics/report";
 export { strLoadPartialU8x16, strLoadU8x16 } from "velt/lang/intrinsics/simd";
 export {
   strAsciiWords,

@@ -5,7 +5,6 @@
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
-use super::sentinel::sentinel;
 use super::type_tests::LitEq;
 use crate::body::narrow::{is_null, nothing_word, typeof_compare};
 use crate::body::{FnCx, Want};
@@ -113,18 +112,18 @@ impl FnCx<'_, '_> {
         hint: Option<TyId>,
         want: Want,
     ) -> (hir::Expr, hir::Expr) {
-        self.operands_hinted(lhs, rhs, hint, want, false)
+        self.operands_hinted((lhs, rhs), hint, want, false, false)
     }
 
     /// [`Self::operands`]; with `numbers` (a bitwise operator's) a literal next to an `f32` is a
     /// `number`, not one rounded to `f32`: `x | 16777217` has every bit written.
     fn operands_hinted(
         &mut self,
-        lhs: &ast::Expr,
-        rhs: &ast::Expr,
+        (lhs, rhs): (&ast::Expr, &ast::Expr),
         hint: Option<TyId>,
         want: Want,
         numbers: bool,
+        concat: bool,
     ) -> (hir::Expr, hir::Expr) {
         let f32_ = numbers.then(|| self.f32_ty());
         let hint = match hint.is_some() && hint == f32_ {
@@ -136,8 +135,8 @@ impl FnCx<'_, '_> {
         let pick = |s: &mut Self, first: &hir::Expr| {
             if s.cx.ty.is_bottom(first.ty) {
                 hint
-            } else if first.ty == str_ {
-                Some(str_)
+            } else if first.ty == str_ || concat && s.literal_text(first.ty) {
+                Some(str_) // beside a literal type too: `x.kind + (c ? 1 : "")`
             } else if s.cx.ty.is_storage_float(first.ty) || Some(first.ty) == f32_ {
                 storage_hint
             } else {
@@ -176,10 +175,10 @@ impl FnCx<'_, '_> {
         hint: Option<TyId>,
     ) -> (hir::Expr, hir::Expr) {
         let numbers = super::int32::is_bitwise(op);
-        if !self.has_breakable_narrowing() {
-            return self.operands_hinted(lhs, rhs, hint, Want::Borrow, numbers);
-        }
         let concat = op == ast::BinaryOp::Add;
+        if !self.has_breakable_narrowing() {
+            return self.operands_hinted((lhs, rhs), hint, Want::Borrow, numbers, concat);
+        }
         let lc = self.value_may_read_cleared(lhs);
         let rc = self.value_may_read_cleared(rhs);
         let lhs_as_is = concat && lc && !rc && self.text_operand(rhs);
@@ -190,7 +189,7 @@ impl FnCx<'_, '_> {
                 self.mark_value(e, as_is);
             }
         }
-        let r = self.operands_hinted(lhs, rhs, hint, Want::Borrow, numbers);
+        let r = self.operands_hinted((lhs, rhs), hint, Want::Borrow, numbers, concat);
         self.as_is_spans.truncate(marks.0);
         self.payload_spans.truncate(marks.1);
         r
@@ -211,7 +210,7 @@ impl FnCx<'_, '_> {
             if let Some(h) = self.literal_cast_compare(op, lhs, rhs, exp, span) {
                 return h;
             }
-            let (l, r) = (sentinel(lhs), sentinel(rhs));
+            let (l, r) = (self.sentinel(lhs), self.sentinel(rhs));
             if l.is_some() || r.is_some() {
                 let (l, r) = (l.unwrap_or(lhs), r.unwrap_or(rhs));
                 return self.binary(op, l, r, exp, want, span);
@@ -278,20 +277,17 @@ impl FnCx<'_, '_> {
             (self.hint(exp)).filter(|t| self.cx.ty.is_numeric(*t) || Some(*t) == str_)
         };
         // `==` compares what each side holds, also a narrowed one a call cleared.
-        let as_is = self.as_is_spans.len();
-        if matches!(op, B::Eq | B::NotEq) && self.has_breakable_narrowing() {
-            self.mark_value(lhs, true);
-            self.mark_value(rhs, true);
-        }
+        let marks = self.mark_operands(matches!(op, B::Eq | B::NotEq), lhs, rhs);
         let lit_eq = matches!(op, B::Eq | B::NotEq)
             .then(|| {
                 (self.unique_symbol_eq(lhs, rhs, op == B::NotEq, span))
+                    .or_else(|| self.asserted_eq(lhs, rhs, op == B::NotEq, span))
                     .or_else(|| self.literal_eq(lhs, rhs, op == B::NotEq, span))
             })
             .flatten();
         let operands = match lit_eq {
             Some(LitEq::Done(h)) => {
-                self.as_is_spans.truncate(as_is);
+                self.unmark_operands(marks);
                 return h;
             }
             Some(LitEq::Operands(l, r)) => (l, r),
@@ -310,7 +306,7 @@ impl FnCx<'_, '_> {
                 self.erased_operands(l, r)
             }
         };
-        self.as_is_spans.truncate(as_is);
+        self.unmark_operands(marks);
         let (l, r) = operands;
         // An operand narrowed to no member stops there.
         let (l, r) = match self.never_operands(l, r) {
@@ -323,6 +319,7 @@ impl FnCx<'_, '_> {
             Ok(lr) => lr,
             Err(lr) => *lr,
         };
+        let (l, r) = self.json_value_operands(op, l, r);
         // An `any` or `unknown` operand, by its checked type (a variable, a field, an element,
         // a call, a capture).
         if self.cx.maybe_dynamic(l.ty) || self.cx.maybe_dynamic(r.ty) {

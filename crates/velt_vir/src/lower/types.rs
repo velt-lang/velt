@@ -17,7 +17,7 @@
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use velt_sema::hir::{self, AdtKind, DefId, Nothing, TyId, TyKind};
+use velt_sema::hir::{self, set_flags, AdtKind, DefId, Nothing, TyId, TyKind};
 
 use super::scalar_ty::scalar_ty;
 use super::{ice, Cx};
@@ -148,7 +148,10 @@ impl<'h> Cx<'h> {
             TyKind::Tuple(es) => TyKind::Tuple(es.iter().map(|&a| c(self, a)).collect()),
             TyKind::Option(e, n) => TyKind::Option(c(self, e), n),
             TyKind::Result(a, b) => TyKind::Result(c(self, a), c(self, b)),
-            TyKind::Promise(v, e) => TyKind::Promise(c(self, v), c(self, e)),
+            TyKind::Promise(v, e) => {
+                let (v, e) = (c(self, v), c(self, e));
+                self.promise_type(v, e)
+            }
             TyKind::Shared(e) => TyKind::Shared(c(self, e)),
             TyKind::Ptr(e) => TyKind::Ptr(c(self, e)),
             TyKind::FnPtr {
@@ -255,7 +258,7 @@ impl<'h> Cx<'h> {
     }
 
     /// Sema's anonymous def with exactly these (concrete) fields, if lowering sees one.
-    fn concrete_anon(&self, key: &[(String, TyId, bool, bool)]) -> Option<DefId> {
+    pub(super) fn concrete_anon(&self, key: &[(String, TyId, bool, bool)]) -> Option<DefId> {
         self.hir.anon_shapes().get(key).copied()
     }
 
@@ -437,6 +440,33 @@ impl<'h> Cx<'h> {
         Some(stored + rank)
     }
 
+    /// The VIR field index of the flag every store of field `i` of a `t` sets: the presence flag of an
+    /// optional field, or the flag of a class's field that a constructor may find unassigned
+    /// (velt_sema `set_flags`).
+    pub(super) fn written_slot(&mut self, t: TyId, i: u32) -> Option<u32> {
+        self.presence_slot(t, i).or_else(|| self.set_slot(t, i))
+    }
+
+    /// The VIR field index of the flag beside field `i` of the class `t` (velt_sema `set_flags`).
+    pub(super) fn set_slot(&mut self, t: TyId, i: u32) -> Option<u32> {
+        let TyKind::Adt(d, _) = self.kind(t) else {
+            return None;
+        };
+        let hir = self.hir;
+        let hir::Def::Adt(a) = hir.def(d) else {
+            return None;
+        };
+        if a.kind != AdtKind::Class {
+            return None;
+        }
+        // Few classes have a flag at all.
+        let flags = || (a.fields.iter().enumerate()).filter(|(_, f)| set_flags::is_flag(&f.name));
+        flags().next()?;
+        let name = set_flags::flag_name(&a.fields.get(i as usize)?.name);
+        let k = flags().find(|(_, f)| f.name == name)?.0;
+        Some(self.vir_field(t, k as u32))
+    }
+
     /// The VIR field index of the key order word of a struct / object value of `t`, when its
     /// type's key order is each object's own (`key_order.rs`): after the presence flags; a class
     /// object's, after its header (class_order.rs).
@@ -523,12 +553,6 @@ impl<'h> Cx<'h> {
             return (!empty).then_some(t);
         }
         Some(t)
-    }
-
-    /// What calling `f<targs>` (a sync function) throws, if anything.
-    pub(super) fn fn_throws(&mut self, f: &hir::FnDef, targs: &[TyId]) -> Option<TyId> {
-        let t = f.throws.map(|e| self.subst(e, targs));
-        self.error_ty(t)
     }
 
     pub(super) fn is_unit(&mut self, t: TyId) -> bool {

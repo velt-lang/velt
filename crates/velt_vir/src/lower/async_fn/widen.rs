@@ -30,7 +30,7 @@ use crate::vir::{AggId, BinOp, Function, Operand, Place, Proj, Rvalue, Terminato
 impl Cx<'_> {
     /// `{ result: Result<T, E2>, inner: ptr, polled: u8 }` state of the wrapper producing
     /// promise type `to`.
-    fn widen_agg(&mut self, to: TyId) -> AggId {
+    pub(in crate::lower) fn widen_agg(&mut self, to: TyId) -> AggId {
         crate::lower::record::answer("widen", to, || self.find_widen_agg(to))
     }
 
@@ -60,6 +60,15 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let fut = self.held_promise(p);
         if self.dead() {
             return unit();
+        }
+        if from == to {
+            // One promise type (promise_payloads.rs): the promise itself.
+            let own = Operand::Copy(Place::local(self.copy_to_temp(fut, Ty::Ptr)));
+            if start {
+                let drop = self.unclaimed_drop_fn(from);
+                self.sched_job(Job::FutStartRejecting, vec![own.clone(), drop], None);
+            }
+            return self.own_value(own, from);
         }
         if view && self.cx.promise_error(from).is_some() {
             return self.widen_view(fut, from, to);

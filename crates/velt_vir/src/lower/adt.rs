@@ -438,14 +438,15 @@ impl FnLower<'_, '_> {
         // would have unpacked (an option, a union, a literal type).
         let unpack = self.cx.is_any_impl(impl_index)
             && !self.is_object_ty(ty)
-            && matches!(
-                self.cx.kind(e.ty),
-                hir::TyKind::Param(_)
-                    | hir::TyKind::Op(
-                        hir::TyOp::Inline(_) | hir::TyOp::Alias(_) | hir::TyOp::TupleRest(_),
-                        _
-                    )
-            )
+            && (self.cx.is_json_value(cty)
+                || matches!(
+                    self.cx.kind(e.ty),
+                    hir::TyKind::Param(_)
+                        | hir::TyKind::Op(
+                            hir::TyOp::Inline(_) | hir::TyOp::Alias(_) | hir::TyOp::TupleRest(_),
+                            _
+                        )
+                ))
             && self.any_unpacks(cty);
         if let Some(r) = self.unset_soft_to_dyn(e, cty, (ty, impl_index)) {
             return r;
@@ -479,6 +480,9 @@ impl FnLower<'_, '_> {
         }
         if self.cx.is_any_impl(impl_index) && self.cx.is_overload_set(cty) {
             return self.set_as_any(v, cty);
+        }
+        if self.cx.unwraps_to_any(cty) && self.wraps_nothing(e) {
+            return self.value_to_dyn_boxed(v, cty, ty, impl_index);
         }
         self.value_to_dyn(v, cty, ty, impl_index)
     }
@@ -515,6 +519,20 @@ impl FnLower<'_, '_> {
         {
             return self.make_dyn_any(v, cty, ty);
         }
+        if self.cx.is_any_impl(impl_index) && self.cx.unwraps_to_any(cty) {
+            return self.fn_to_any(v, cty, (ty, impl_index));
+        }
+        self.value_to_dyn_boxed(v, cty, ty, impl_index)
+    }
+
+    /// `value_to_dyn` of a value held as it is.
+    pub(super) fn value_to_dyn_boxed(
+        &mut self,
+        v: Operand,
+        cty: TyId,
+        ty: TyId,
+        impl_index: u32,
+    ) -> Operand {
         let data = if self.cx.is_class(cty) || self.cx.boxed(cty) {
             v
         } else {

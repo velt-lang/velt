@@ -1,0 +1,18 @@
+// velt/gpu (internal): the pixels of a texture and of its smaller copies.
+
+/** The pixel of `size` that `i`, one outside too, stands for. */
+export function wrapped(i: i64, size: i32, wrap: "repeat" | "clamp" | "mirror"): i64 {
+  const n = size as i64;
+  if (wrap == "clamp") {
+    return i < 0 ? 0 : i >= n ? n - 1 : i;
+  }
+  const round = wrap == "repeat" ? n : 2 * n;
+  const at = ((i % round) + round) % round;
+  return at < n ? at : round - 1 - at;
+}
+
+/** `size` at a smaller copy. */
+export function half(size: i32, level: i32): i32 {
+  const s = level > 30 ? 0 : size >> level;
+  return s > 1 ? s : 1;
+}

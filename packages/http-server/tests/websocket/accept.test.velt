@@ -45,7 +45,10 @@ describe("a WebSocket on velt/net/http", () => {
   let close = () => {};
   beforeAll(async () => {
     const server = await serveHttp({ port: 0 }, async (req: HttpRequest, res: HttpResponse) => {
-      if (req.pathIs("/ws")) {
+      if (req.pathIs("/own") && (req.header("origin") ?? "http://x") != "http://x") {
+        res.status(403);
+        res.send("");
+      } else if (req.pathIs("/ws") || req.pathIs("/own")) {
         // Not a valid handshake: acceptWebSocket answered it (426 or 400).
         const ws = acceptWebSocket(req, res);
         if (ws == null) {
@@ -119,6 +122,24 @@ describe("a WebSocket on velt/net/http", () => {
         `Connection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: ${key}\r\n\r\n`,
     );
     expect(firstLine(split)).toBe("HTTP/1.1 101 Switching Protocols");
+  });
+
+  it("a handler can refuse a page of another origin", async () => {
+    // A browser sends the page's origin with the handshake, and the user's cookies, wherever the
+    // page is from: whom to let in is the handler's to say.
+    const from = (origin: string) => handshake("GET", "13", key)
+      .replace("/ws", "/own")
+      .replace("\r\n", `\r\nOrigin: ${origin}\r\n`);
+    // The frame behind the refused handshake is not taken for a message.
+    const frame: u8[] = [0x81, 0x82, 0, 0, 0, 0, 0x68, 0x69];
+    for (const origin of ["http://other", "https://x", "http://x.other", "http://x:81", "null"]) {
+      const refused = await raw(port, from(origin), frame);
+      expect(firstLine(refused)).toBe("HTTP/1.1 403 Forbidden");
+      expect(refused).not.toContain("echo hi");
+    }
+    const own = await raw(port, from("http://x"), frame);
+    expect(firstLine(own)).toBe("HTTP/1.1 101 Switching Protocols");
+    expect(own).toContain("echo hi");
   });
 
   it("a frame sent along with the upgrade request is not lost", async () => {

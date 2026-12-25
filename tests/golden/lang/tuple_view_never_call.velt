@@ -1,0 +1,50 @@
+// check: no leaks
+// A tuple holding a function with properties seen as a read-only array, or as a tuple with an array
+// rest, where the element is that function at other type arguments whose call can't be made (sigx's
+// `Ref<[number], number>` as `Ref<never, unknown>`, #5373): read through the view it is the one
+// function, `===` and written properties included. The output is Node's.
+type KeyJson =
+  | string
+  | number
+  | boolean
+  | null
+  | (readonly KeyJson[])
+  | { readonly [k: string]: KeyJson };
+type KeyTuple = readonly KeyJson[];
+
+interface Ref<A extends KeyTuple = KeyTuple, R = unknown> {
+  (...args: A): R | Promise<R>;
+  __key: string;
+}
+
+type Any = Ref<never, unknown>;
+const r1 = ((id: number) => id * 2) as Ref<[number], number>;
+r1.__key = "byId";
+const r2 = (() => "all") as Ref<[], string>;
+r2.__key = "all";
+const t: [Ref<[number], number>, number, string] = [r1, 1, "x"];
+const v: readonly (Any | KeyJson)[] = t;
+console.log(v.length, typeof v[0], v[0] === r1, v.indexOf(r1), JSON.stringify(v.slice(1)));
+const rest: readonly [Any, ...KeyTuple] = t;
+console.log(rest.length, rest[0].__key, rest[0] === r1, JSON.stringify(rest[1]));
+r1.__key = "changed";
+console.log(rest[0].__key);
+const two: [Ref<[number], number>, Ref<[], string>] = [r1, r2];
+const tv: readonly Any[] = two;
+console.log(tv.map((r) => r.__key).join(), tv[1] === r2);
+tv[1].__key = "written";
+console.log(r2.__key);
+const opt: [Ref<[], string> | null, number] = [r2, 1];
+const ov: readonly (Any | number | null)[] = opt;
+const first = ov[0];
+console.log(typeof first === "number" || first === null ? "no" : first.__key);
+opt[0] = null;
+console.log(ov[0] === null, ov.length);
+
+function g<A extends KeyTuple, R>(k: readonly [Ref<A, R>, ...A]): readonly [Any, ...KeyTuple] {
+  return k;
+}
+
+const gv = g([r1, 7]);
+console.log(gv.length, gv[0].__key, JSON.stringify(gv[1]), gv[0] === r1);
+console.log(g([r2]).length);

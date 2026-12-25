@@ -15,11 +15,12 @@ import {
   isBuilt,
   Manifest,
   readArchive,
+  shownPath,
 } from "registry-core";
 import { utf8DecodeLossy } from "velt/encoding";
 import { readDirSync } from "velt/fs";
 import { join } from "velt/path";
-import { checksumOf, readFiles } from "../cache/contents";
+import { checksumOf, pack, readFiles } from "../cache/contents";
 import { isFile } from "../files/kind";
 import { VpmError } from "../vpm_error";
 import {
@@ -34,6 +35,8 @@ import {
 } from "./native_meta";
 
 const DIRECTORIES: string[] = ["shared", "static"];
+/** The most files of a bundle: an archive of millions of empty ones would take gigabytes to read. */
+const MAX_ENTRIES: i64 = 1000;
 
 /** What a bundle is for: the package, its version and the target. */
 export type BundleId = { name: string; version: string; target: string };
@@ -79,6 +82,11 @@ export function readBundle(dir: string): ArchiveEntry[] throws VpmError {
   return readFiles(dir, bundleFiles(dir));
 }
 
+/** The bundle at `dir` as the archive a registry or a release has. */
+export function packBundle(dir: string): u8[] throws VpmError {
+  return pack(readBundle(dir));
+}
+
 /** The metadata in `entries`; `what` names the bundle in errors. */
 export function metaOf(entries: ArchiveEntry[], what: string): NativeMeta throws VpmError {
   for (const entry of entries) {
@@ -90,12 +98,12 @@ export function metaOf(entries: ArchiveEntry[], what: string): NativeMeta throws
 }
 
 /**
- * The files of the bundle `archive`, once they hash to `expected` and are `id`'s. `from` is where the
- * archive came from.
+ * The files of the bundle `archive`, once they hash to `expected` (null: any, for a library that is
+ * being published) and are `id`'s. `from` is where the archive came from.
  */
 export function openBundleArchive(
   archive: u8[],
-  expected: string,
+  expected: string | null,
   id: BundleId,
   from: string,
 ): ArchiveEntry[] throws VpmError {
@@ -105,6 +113,7 @@ export function openBundleArchive(
     entries = readArchive(
       archive,
       (path: string): bool => isAllowed(path) || path == LEGACY_META_FILE,
+      MAX_ENTRIES,
     );
   } catch (e) {
     throw new VpmError(e.message);
@@ -115,7 +124,7 @@ export function openBundleArchive(
     );
   }
   const actual = checksumOf(entries);
-  if (actual != expected) {
+  if (expected != null && actual != expected) {
     throw new VpmError(`checksum mismatch for ${what}: expected ${expected}, got ${actual}`);
   }
   checkBundle(metaOf(entries, what), id, entries.map((e: ArchiveEntry): string => e.path), what);
@@ -136,7 +145,7 @@ function isLibraryName(name: string): bool {
 }
 
 function shown(files: LibraryFiles): string {
-  return pathsOf(files).map((path: string): string => `\`${path}\``).join(", ");
+  return pathsOf(files).map((path: string): string => `\`${shownPath(path)}\``).join(", ");
 }
 
 /**
@@ -152,7 +161,7 @@ export function checkBundle(
 ): void throws VpmError {
   if (meta.name != id.name || meta.version != id.version || meta.target != id.target) {
     throw new VpmError(
-      `${what} is the native library of \`${meta.name} ${meta.version}\` for ${meta.target}, not of \`${id.name} ${id.version}\` for ${id.target}`,
+      `${what} is the native library of \`${shownPath(meta.name)} ${shownPath(meta.version)}\` for ${shownPath(meta.target)}, not of \`${id.name} ${id.version}\` for ${id.target}`,
     );
   }
   if (meta.libraries.size == 0 || meta.abi > NATIVE_ABI || meta.exports.size > 0) {
@@ -162,7 +171,7 @@ export function checkBundle(
   }
   for (const [lib, actual] of meta.libraries) {
     if (!isLibraryName(lib)) {
-      throw new VpmError(`${what}: \`${lib}\` in ${META_FILE} is not a C library name`);
+      throw new VpmError(`${what}: \`${shownPath(lib)}\` in ${META_FILE} is not a C library name`);
     }
     const expected = libraryFiles(meta.name, lib, meta.target);
     if (!sameFiles(actual, expected)) {

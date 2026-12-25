@@ -208,6 +208,9 @@ function* range(n: i64): Generator<i64> {
   `F` is expected, as TypeScript allows: the compiler passes its values through a generator of
   the wider type (`generatorWiden` in `std/prelude/iter.velt`), as it widens a promise. An
   error a caller injects with `throw()` leaves the wrapper as it came.
+  A generator that throws only what a call through `any` does, or a promise held in a value it
+  yields, is accepted as an iterable that names no error too: in an iterator (`EndingGenerator`)
+  that reports such an error as uncaught (with a warning where one can come).
 
 **Compilation** (`crates/velt_vir/src/lower/async_fn/generator.rs`, `gen_object.rs`,
 `gen_send.rs`):

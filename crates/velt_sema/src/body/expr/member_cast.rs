@@ -217,7 +217,7 @@ impl FnCx<'_, '_> {
     /// takes the asserted shape (`[["a", 1]] as [string, u8][]`), and must then be a `T`. A
     /// literal type (or a union with one, `"c" as "a" | "c" | null`) takes a value that converts
     /// to it as it is; a wider value (a `string` as `"a" | "b"`) would need a test.
-    fn type_assertion(
+    pub(super) fn type_assertion(
         &mut self,
         expr: &ast::Expr,
         (target, written): (TyId, &ast::TypeExpr),
@@ -229,7 +229,7 @@ impl FnCx<'_, '_> {
         if self.reject_flags_cast(expr, target, span) {
             return self.error_expr(span);
         }
-        if let Some(h) = self.fn_through_top(expr, target, want) {
+        if let Some(h) = self.fn_through_top(expr, (target, written), want, span) {
             return h;
         }
         if let Some(h) = self.empty_as_deferred(expr, target, span) {
@@ -264,7 +264,17 @@ impl FnCx<'_, '_> {
         // field's type, as TypeScript compares the literal's type with `Product` (TS2352).
         let lit = matches!(arrow.kind, ast::ExprKind::Object(..)).then_some(arrow.span);
         let outer_lit = std::mem::replace(&mut self.asserted_lit, lit);
+        // A literal of functions (`[async () => …] as Load[]`): what they throw goes into the
+        // function types written there, as for a variable of that type (`throws::fn_flows`).
+        let container = matches!(
+            arrow.kind,
+            ast::ExprKind::Object(..) | ast::ExprKind::Array(..)
+        );
+        let target_site = container.then(|| self.set_target(Some(written.span)));
         let inner = self.asserted_operand(expr, hint, want);
+        if let Some(outer) = target_site {
+            self.set_target(outer);
+        }
         // `(o as any).k = v` in a `try` with a `catch`: the variable shared, not moved, as one
         // already dynamic is (`shares_in_catch`): a `try` that moves a variable declared outside
         // it keeps its `catch` from the `TypeError` the write may raise (a frozen object's
@@ -313,6 +323,7 @@ impl FnCx<'_, '_> {
             self.flow_into(&inner, site);
         }
         let outer = self.set_target(site);
+        let cast = self.cx.cast_range.replace(written.span);
         // `s as Named` of an interface `Named` extends goes first: a view of it, which it could be
         // in a program with proxies, gives the objects made as an `s` no implementation of
         // `Named`. Not in `assert_value`, which `nothing_assertion` asks about a value without
@@ -322,6 +333,7 @@ impl FnCx<'_, '_> {
             None => (self.extending_iface_cast(inner, target, span))
                 .or_else(|h| self.assert_value(h, target, span)),
         };
+        self.cx.cast_range = cast;
         self.set_target(outer);
         let h = match asserted {
             Ok(h) => h,
