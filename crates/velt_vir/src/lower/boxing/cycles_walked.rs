@@ -10,10 +10,37 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use velt_sema::hir::{AdtKind, Def, DefId, TyId, TyKind};
 
-use super::cycles::{CycleCapable, Graph, Node};
+use super::cycles::{ClosedCycles, CycleCapable, Graph, Node};
 use super::cycles_scc::cyclic_components;
 use super::refs::Node as RefNode;
 use crate::lower::Cx;
+
+impl PartialEq for ClosedCycles {
+    fn eq(&self, other: &Self) -> bool {
+        // Every field, so that a new one is compared or said not to be.
+        let read = |c: &Self| {
+            c.0.as_ref().map(|c| {
+                let CycleCapable {
+                    walked,
+                    any_walked,
+                    runs_code,
+                    // No code reads these (`ClosedCycles`).
+                    roots: _,
+                    tys: _,
+                    closures: _,
+                    ifaces: _,
+                    dynamics: _,
+                    // The version before's, which `walked` and `any_walked` have too.
+                    seeded: _,
+                } = c;
+                (walked.clone(), *any_walked, *runs_code)
+            })
+        };
+        read(self) == read(other)
+    }
+}
+
+impl Eq for ClosedCycles {}
 
 impl Cx<'_> {
     /// Of the cycle-capable blocks `out`, the classes the collector tracks, with those the version
