@@ -119,7 +119,8 @@ impl Lowered {
             let told: BTreeSet<&[u8]> = m.told.iter().map(text).collect();
             let had: BTreeSet<&[u8]> = kept.told(id, 0).into_iter().flatten().collect();
             for fact in told.symmetric_difference(&had) {
-                says(&format!("told {}", shown(fact)));
+                let now = if told.contains(fact) { "now" } else { "then" };
+                says(&format!("told {now} {}", shown(fact)));
             }
             let asked: BTreeSet<(&[u8], &[u8])> = (m.asked.iter())
                 .map(|p| self.out.pairs[*p as usize])
@@ -130,8 +131,9 @@ impl Lowered {
                 .filter_map(|v| v.passes.first())
                 .flat_map(|p| p.asked.iter().copied())
                 .collect();
-            for (question, _) in asked.symmetric_difference(&had) {
-                says(&format!("asked {}", shown(question)));
+            for pair in asked.symmetric_difference(&had) {
+                let now = if asked.contains(pair) { "now" } else { "then" };
+                says(&format!("asked {now} {}", shown(pair.0)));
             }
         }
         eprintln!(

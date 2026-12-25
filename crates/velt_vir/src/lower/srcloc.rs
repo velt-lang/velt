@@ -74,7 +74,12 @@ const GENERATED_STD: &str = "<generated>/std/";
 
 impl LocMap {
     /// Tables for every file of `sm`. `std_root` marks standard-library files.
-    pub(super) fn new(sm: &SourceMap, std_root: Option<&std::path::Path>) -> LocMap {
+    /// `with_texts`: with the fingerprints of the files' texts ([`Self::text_of`]).
+    pub(super) fn new(
+        sm: &SourceMap,
+        std_root: Option<&std::path::Path>,
+        with_texts: bool,
+    ) -> LocMap {
         let mut files = vec![];
         let mut line_starts = vec![];
         let mut unread = vec![];
@@ -125,7 +130,7 @@ impl LocMap {
             // generated modules) is std's too: an error it throws is reported at the user's
             // call, as one thrown in std is.
             std_files.push(in_std.is_some() || generated_std);
-            let own = super::record::RECORDS && in_std.is_none();
+            let own = with_texts && in_std.is_none();
             fixed.push(in_std.is_some());
             texts.push(own.then(|| crate::fingerprint::fingerprint(f.text())));
         }
@@ -408,7 +413,7 @@ mod tests {
     fn line_and_column() {
         let mut sm = SourceMap::new();
         sm.add("a.velt", "ab\ncd\n\nxyz");
-        let m = LocMap::new(&sm, None);
+        let m = LocMap::new(&sm, None, false);
         let at = |lo| m.loc(Span::new(FileId(0), lo, lo)).unwrap();
         assert_eq!((at(0).line, at(0).col), (1, 1));
         assert_eq!((at(1).line, at(1).col), (1, 2));
@@ -432,7 +437,7 @@ mod tests {
         let read = sm.add_deferred("b.velt", Box::new(|| Ok("x\nyz\n".to_string())));
         let never = sm.add_deferred("c.velt", Box::new(|| Ok("z".to_string())));
         let failed = sm.add_deferred("d.velt", Box::new(|| Err("gone".to_string())));
-        let m = LocMap::new(&sm, None);
+        let m = LocMap::new(&sm, None, false);
         assert!(sm.get(read).is_unread() && sm.get(never).is_unread());
         let at = |file, lo| m.loc(Span::new(file, lo, lo)).map(|l| (l.line, l.col));
         assert_eq!(at(read, 3), Some((2, 2)));
@@ -449,7 +454,7 @@ mod tests {
         let mut sm = SourceMap::new();
         sm.add("/home/me/app.velt", "x");
         sm.add(root.join("encoding/json").join("scan.velt"), "\n y");
-        let m = LocMap::new(&sm, Some(root));
+        let m = LocMap::new(&sm, Some(root), false);
         let loc = |file, line, col| SrcLoc { file, line, col };
         assert_eq!(m.describe(loc(0, 1, 1)), "/home/me/app.velt:1:1");
         assert_eq!(m.describe(loc(1, 2, 2)), "std/encoding/json/scan.velt:2:2");
@@ -476,7 +481,7 @@ mod tests {
             .join("a.velt");
         let mut sm = SourceMap::new();
         sm.add(spelled, "x");
-        let m = LocMap::new(&sm, Some(&root));
+        let m = LocMap::new(&sm, Some(&root), false);
         let _ = std::fs::remove_dir_all(&base);
         let loc = SrcLoc {
             file: 0,

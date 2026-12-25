@@ -69,6 +69,8 @@ class Built:
         # call each other takes its caller's place (`_LA`, `_L1_2_3`; lower/track_caller.rs), and the loop that drops nested
         # arrays of `any`, which a kept build has at least where a plain one does (`Cx::held_as_any`).
         own = re.sub(r'_L(A|\d+_\d+_\d+)\b', '', own)
+        # Two functions of one symbol are told apart by a number, in the order they were made; neither is ever kept.
+        own = re.sub(r'\$dup\d+', '', own)
         own = {l for l in own.split('\n') if not l.startswith('fn _Ganyarrayloop')}
         # The lines the debug information has.
         table = subprocess.run(['readelf', '--debug-dump=decodedline', self.exe], capture_output=True, text=True, errors='replace').stdout
