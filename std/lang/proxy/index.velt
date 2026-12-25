@@ -25,6 +25,7 @@ import { proxyApply, proxyCallee, proxyFnMethod, proxyIsFunction } from "velt/la
 import {
   PROXY_APPLY,
   PROXY_ARRAY_CALL,
+  THIS_FN_APPLY,
   PROXY_CALLEE,
   PROXY_DEFINE_PROPERTY,
   PROXY_DEFINES,
@@ -406,6 +407,9 @@ export class Proxy {
    */
   [PROXY_ARRAY_CALL](m: any, args: any[], receiver: any): any {
     if (stdUsed("proxy") && m instanceof ArrayMethod) {
+      if (stdUsed("fnMethods") && m.apart) {
+        return m[THIS_FN_APPLY](receiver, args);
+      }
       return proxyArrayInvoke(this, m.name, args, receiver);
     }
     return undefined;
