@@ -99,10 +99,8 @@ pub(crate) fn check(
     hand_late_refusals(more.0, &kept);
     if let Some(pending) = st.pending.take() {
         sess.pending_kept = Some(KeptHandover {
-            pending,
-            input: None,
-            sources: vec![],
             loads: Some(kept),
+            ..pending
         });
     }
     let program = program?;
@@ -313,8 +311,9 @@ struct Rounds {
     files: Vec<(FileId, Vec<Described>)>,
     /// What to offer the next build.
     offer: cache::Offer,
-    /// The kept check of the first round, when the session asked for one (`Session::kept`).
-    pending: Option<velt_sema::PendingKept>,
+    /// The kept check of the round that gave the program, with what that round was given, when the
+    /// session asked for one (`Session::kept`).
+    pending: Option<KeptHandover>,
 }
 
 fn rounds(
@@ -371,9 +370,6 @@ fn rounds(
             known,
             same: Some(&same),
         });
-        // The first check of the program's own modules, with nothing generated yet, can be
-        // kept (`velt_sema::kept`).
-        let keep = keep && round == 1 && sources.is_empty();
         let (gen, srcs) = (&input, &sources[..]);
         let ((out, diags), pending) = if keep {
             velt_sema::check_generating_kept(current, root, opts, gen, srcs, Some(&generate), loads)
@@ -383,10 +379,6 @@ fn rounds(
             (checked, None)
         };
         let (_, st, spent, _) = shared.into_inner().ok()?;
-        st.pending = pending;
-        let mut sources = sources;
-        sources.append(&mut st.sources);
-        st.sources = sources;
         let mut blamed = vec![];
         let diags = blame_generators(&sess.sm, diags, &st.files, &mut blamed);
         sess.diagnostics.extend(diags);
@@ -397,15 +389,32 @@ fn rounds(
             sess.record_time("generate", spent);
         }
         let demand = match out {
-            Some(Checked::Program(p)) => return Some(*p),
-            Some(Checked::Demand(d)) => d,
-            Some(Checked::Again) => {
+            Some(Checked::Program(p)) => {
+                // It borrows what this round was given, moved here as it is.
+                st.pending = pending.map(|pending| KeptHandover {
+                    pending,
+                    input: owned,
+                    sources,
+                    loads: None,
+                });
+                return Some(*p);
+            }
+            Some(Checked::Demand(d)) => Some(d),
+            Some(Checked::Again) => None,
+            None => return None,
+        };
+        // What this round generated, after what it was given, for the next one.
+        let mut sources = sources;
+        sources.append(&mut st.sources);
+        st.sources = sources;
+        let demand = match demand {
+            Some(d) => d,
+            None => {
                 if let Some(next) = with_generated(current, st) {
                     owned = Some(next);
                 }
                 continue;
             }
-            None => return None,
         };
         if round > MAX_ROUNDS {
             for r in &demand.requests {
