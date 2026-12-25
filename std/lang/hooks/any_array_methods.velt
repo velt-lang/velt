@@ -10,7 +10,8 @@ import { anyToKept } from "velt/lang/intrinsics";
 // Arrays: `T` is the element type of the array held; arguments are converted to it as
 // `x as T` converts them (a value of another type is a `TypeError`; a number for an integer `T`
 // is kept or stops, as a write through `any` keeps it: `anyToKept`), elements go to callbacks
-// and back as `any`.
+// and back as `any`. A callback may change the array: as in JavaScript, a method goes up to the
+// length the array had before the first call, and past the positions that are gone by then.
 
 /** The position `i` (`ToIntegerOrInfinity`, negative from the end) clamped to `0..=n`. */
 function anyPos(i: i64, n: i64): i64 {
@@ -163,16 +164,23 @@ export function anyArr_includes<T>(a: T[], args: any[]): any {
 export function anyArr_map<T>(a: T[], args: any[]): any {
   const f = anyFnArg(args, 0);
   const out: any[] = [];
-  for (let i: usize = 0; i < a.length; i++) {
-    const e: any = a[i];
-    out.push(f(e, i as number, a));
+  const n = a.length;
+  for (let i: usize = 0; i < n; i++) {
+    if (i < a.length) {
+      const e: any = a[i];
+      out.push(f(e, i as number, a));
+    } else {
+      // Its place stays empty.
+      out.push(undefined);
+    }
   }
   return out;
 }
 
 export function anyArr_forEach<T>(a: T[], args: any[]): any {
   const f = anyFnArg(args, 0);
-  for (let i: usize = 0; i < a.length; i++) {
+  const n = a.length;
+  for (let i: usize = 0; i < n && i < a.length; i++) {
     const e: any = a[i];
     f(e, i as number, a);
   }
@@ -182,10 +190,13 @@ export function anyArr_forEach<T>(a: T[], args: any[]): any {
 export function anyArr_filter<T>(a: T[], args: any[]): any {
   const f = anyFnArg(args, 0);
   const out: T[] = [];
-  for (let i: usize = 0; i < a.length; i++) {
-    const e: any = a[i];
+  const n = a.length;
+  for (let i: usize = 0; i < n && i < a.length; i++) {
+    // The callback may put another element in its place.
+    const item = a[i];
+    const e: any = item;
     if (f(e, i as number, a)) {
-      out.push(a[i]);
+      out.push(item);
     }
   }
   return out;
@@ -193,10 +204,15 @@ export function anyArr_filter<T>(a: T[], args: any[]): any {
 
 export function anyArr_find<T>(a: T[], args: any[]): any {
   const f = anyFnArg(args, 0);
-  for (let i: usize = 0; i < a.length; i++) {
-    const e: any = a[i];
-    if (f(e, i as number, a)) {
-      return e;
+  const n = a.length;
+  for (let i: usize = 0; i < n; i++) {
+    if (i < a.length) {
+      const e: any = a[i];
+      if (f(e, i as number, a)) {
+        return e;
+      }
+    } else if (f(undefined, i as number, a)) {
+      return undefined;
     }
   }
   return undefined;
@@ -204,9 +220,14 @@ export function anyArr_find<T>(a: T[], args: any[]): any {
 
 export function anyArr_findIndex<T>(a: T[], args: any[]): any {
   const f = anyFnArg(args, 0);
-  for (let i: usize = 0; i < a.length; i++) {
-    const e: any = a[i];
-    if (f(e, i as number, a)) {
+  const n = a.length;
+  for (let i: usize = 0; i < n; i++) {
+    if (i < a.length) {
+      const e: any = a[i];
+      if (f(e, i as number, a)) {
+        return i as number;
+      }
+    } else if (f(undefined, i as number, a)) {
       return i as number;
     }
   }
@@ -215,7 +236,8 @@ export function anyArr_findIndex<T>(a: T[], args: any[]): any {
 
 export function anyArr_some<T>(a: T[], args: any[]): any {
   const f = anyFnArg(args, 0);
-  for (let i: usize = 0; i < a.length; i++) {
+  const n = a.length;
+  for (let i: usize = 0; i < n && i < a.length; i++) {
     const e: any = a[i];
     if (f(e, i as number, a)) {
       return true;
@@ -226,7 +248,8 @@ export function anyArr_some<T>(a: T[], args: any[]): any {
 
 export function anyArr_every<T>(a: T[], args: any[]): any {
   const f = anyFnArg(args, 0);
-  for (let i: usize = 0; i < a.length; i++) {
+  const n = a.length;
+  for (let i: usize = 0; i < n && i < a.length; i++) {
     const e: any = a[i];
     if (!f(e, i as number, a)) {
       return false;
@@ -237,6 +260,7 @@ export function anyArr_every<T>(a: T[], args: any[]): any {
 
 export function anyArr_reduce<T>(a: T[], args: any[]): any {
   const f = anyFnArg(args, 0);
+  const n = a.length;
   let i: usize = 0;
   let acc: any = undefined;
   if ((args.length as i64) > 1) {
@@ -248,7 +272,7 @@ export function anyArr_reduce<T>(a: T[], args: any[]): any {
     acc = a[0];
     i = 1;
   }
-  for (; i < a.length; i++) {
+  for (; i < n && i < a.length; i++) {
     const e: any = a[i];
     acc = f(acc, e, i as number, a);
   }
