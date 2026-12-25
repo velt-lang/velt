@@ -90,6 +90,8 @@ pub(super) struct CanThrow {
     views: bool,
     /// May a function of the program throw that an `any` can hold, or a member of what one holds?
     held: bool,
+    /// May what writes an object's text throw?
+    texts: bool,
     /// The async functions whose body may throw: the promise of any other never rejects, whatever
     /// its type says.
     bodies: FxHashSet<DefId>,
@@ -194,6 +196,7 @@ impl CanThrow {
             && self.plain == new.plain
             && self.views == new.views
             && self.held == new.held
+            && self.texts == new.texts
             && self.bodies == new.bodies
             && self.closures == new.closures
             && self.made == new.made

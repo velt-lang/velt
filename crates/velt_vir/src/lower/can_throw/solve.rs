@@ -489,8 +489,8 @@ impl<'p, 't> Solver<'p, 't> {
                 }
             }
         }
-        let any_text = [hook_index::any_string, hook_index::any_concat_text]
-            .map(|h| HOOKS[h].qualified());
+        let any_text =
+            [hook_index::any_string, hook_index::any_concat_text].map(|h| HOOKS[h].qualified());
         for (i, def) in self.p.defs.iter().enumerate() {
             let texts = |f: &hir::FnDef| {
                 let name = f.name.rsplit('.').next().unwrap_or_default();
@@ -500,7 +500,7 @@ impl<'p, 't> Solver<'p, 't> {
                 self.runs(DefId(i as u32), Node::Text);
             }
             // An object in a list, or one with a `toPrimitive`, is written as an `any` holding it.
-            if matches!(def, Def::Fn(f) if any_text.iter().any(|n| f.name == *n)) {
+            if matches!(def, Def::Fn(f) if any_text.contains(&f.name)) {
                 self.runs(DefId(i as u32), Node::Text);
             }
         }
@@ -638,6 +638,7 @@ impl<'p, 't> Solver<'p, 't> {
             _ => false,
         });
         self.out.held = self.held();
+        self.out.texts = self.yes.contains(&Node::Text);
         for d in self.out.plain.clone() {
             self.yes.remove(&Node::Fn(d));
         }

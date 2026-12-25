@@ -464,11 +464,9 @@ impl FnLower<'_, '_> {
         if !live || hir.unchecked().contains(&hook) {
             return None;
         }
+        // It takes the value: the `ThrownValue` holds it.
         let v = self.addr(p.clone());
-        let w = self.call_std_hook(hook, vec![], vec![v]);
-        let any = self.cx.any_ty();
-        self.drop_glue(p.clone(), any);
-        Some(w)
+        Some(self.call_std_hook(hook, vec![], vec![v]))
     }
 
     /// The body of `Glue::AnyErrorInto` for error type `to`.
