@@ -26,27 +26,52 @@ fn alike_as_one(cx: &Ctx, entries: &mut Vec<(DefId, Vec<u32>)>) {
     if entries.is_empty() {
         return;
     }
+    // Types alike have the same keys: only those that share theirs with one that has an order are
+    // compared by what their fields are, which reads the types of the fields too.
+    let mut by_keys: FxHashMap<Vec<(&str, bool)>, Vec<DefId>> = FxHashMap::default();
+    for i in crate::body::lazy_std::defs_of(cx, crate::units::kind::ADT) {
+        let d = DefId(i as u32);
+        if let Some(a) = cx.adt(d).filter(|a| a.kind == AdtKind::Anon) {
+            let keys = a.fields.iter().map(|f| (f.name.as_str(), f.optional));
+            by_keys.entry(keys.collect()).or_default().push(d);
+        }
+    }
+    let mut orders: FxHashMap<DefId, Vec<Vec<u32>>> = FxHashMap::default();
+    for (d, o) in entries.iter() {
+        let of = orders.entry(*d).or_default();
+        if !of.contains(o) {
+            of.push(o.clone());
+        }
+    }
     let mut shapes = Shapes::default();
-    let mut alike: FxHashMap<u32, Vec<DefId>> = FxHashMap::default();
-    let types = crate::body::lazy_std::defs_of(cx, crate::units::kind::ADT);
-    for d in types.into_iter().map(|i| DefId(i as u32)) {
-        if let Some(s) = shapes.object(cx, d) {
-            alike.entry(s).or_default().push(d);
+    let mut more = vec![];
+    for ds in by_keys.into_values() {
+        if ds.len() < 2 || !ds.iter().any(|d| orders.contains_key(d)) {
+            continue;
+        }
+        let mut alike: FxHashMap<u32, Vec<DefId>> = FxHashMap::default();
+        for d in ds {
+            if let Some(s) = shapes.object(cx, d) {
+                alike.entry(s).or_default().push(d);
+            }
+        }
+        for ds in alike.values().filter(|ds| ds.len() > 1) {
+            // Each order once, however many of the types have it.
+            let mut all: Vec<&Vec<u32>> = vec![];
+            for o in ds.iter().filter_map(|d| orders.get(d)).flatten() {
+                if !all.contains(&o) {
+                    all.push(o);
+                }
+            }
+            for d in ds {
+                let own = orders.get(d);
+                let new = all
+                    .iter()
+                    .filter(|o| own.is_none_or(|own| !own.contains(o)));
+                more.extend(new.map(|o| (*d, (*o).clone())));
+            }
         }
     }
-    let mut others: FxHashMap<DefId, Vec<DefId>> = FxHashMap::default();
-    for ds in alike.values().filter(|ds| ds.len() > 1) {
-        for &d in ds {
-            let rest = ds.iter().copied().filter(|x| *x != d);
-            others.insert(d, rest.collect());
-        }
-    }
-    let more: Vec<_> = (entries.iter())
-        .flat_map(|(d, o)| {
-            let to = others.get(d).into_iter().flatten();
-            to.map(move |x| (*x, o.clone()))
-        })
-        .collect();
     entries.extend(more);
 }
 
