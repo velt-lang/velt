@@ -426,7 +426,7 @@ impl FnCx<'_, '_> {
     }
 
     /// Is every value of `t` a primitive of JavaScript's (or a nothing)?
-    fn is_primitive(&self, t: TyId) -> bool {
+    pub(super) fn is_primitive(&self, t: TyId) -> bool {
         match self.cx.ty.kind(t) {
             TyKind::Int(_)
             | TyKind::Float(_)

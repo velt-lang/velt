@@ -124,7 +124,10 @@ impl FnCx<'_, '_> {
             let t = self.peek_ty(object)?;
             let passed = self.passes_array(t, &prop.name, (at, given), first)?;
             let held = match &first.kind {
-                ast::ExprKind::Arrow { params, .. } => self.collection_may_change(object, params),
+                ast::ExprKind::Arrow { params, body, .. } => {
+                    self.collection_may_change(object, params)
+                        && !self.plain_sum_over_field(object, t, params, body)
+                }
                 // A function value that is given the set or map may change it: the walk is on
                 // another reference to it.
                 _ => {
@@ -175,6 +178,36 @@ impl FnCx<'_, '_> {
         };
         let hidden = |p: &ast::ArrowParam| p.pattern.is_some() || p.name.name == name.name;
         params.iter().any(hidden) || self.closures_may_assign(&name.name)
+    }
+
+    /// Is `array` (of type `t`) a field of primitives, and `body` arithmetic on the parameters
+    /// `params` alone (`(s, x, i, all) => s + x + all.length`)? Nothing runs then that could give
+    /// the field another value while the method walks it, and a second reference to the array
+    /// would cost more than such a body.
+    fn plain_sum_over_field(
+        &mut self,
+        array: &ast::Expr,
+        t: TyId,
+        params: &[ast::ArrowParam],
+        body: &ast::ArrowBody,
+    ) -> bool {
+        let (ast::ExprKind::Member { object, prop, .. }, ast::ArrowBody::Expr(body)) =
+            (&array.kind, body)
+        else {
+            return false;
+        };
+        let names = |n: &str| params.iter().any(|p| p.name.name == n);
+        let root = match &object.kind {
+            ast::ExprKind::This => true,
+            ast::ExprKind::Ident(o) => !names(&o.name),
+            _ => false,
+        };
+        let plain = params.iter().all(|p| p.pattern.is_none() && !p.rest);
+        let elem = self.cx.ty.array_elem(t);
+        root && plain
+            && elem.is_some_and(|e| self.is_primitive(e))
+            && arithmetic(body, &names)
+            && !self.is_getter_member(object, prop)
     }
 
     /// `recv.m(f, …)` with a function `f` that an expression makes, once, after the receiver: the
@@ -372,6 +405,21 @@ fn with_array_param(arrow: &ast::Expr, passed: Passed, whole: &ast::Expr) -> ast
     };
     *body = ast::ArrowBody::Block(block);
     arrow
+}
+
+/// Does `e` only compute with numbers written there, the variables `names` and their `length`?
+fn arithmetic(e: &ast::Expr, names: &dyn Fn(&str) -> bool) -> bool {
+    match &e.kind {
+        ast::ExprKind::Lit(_) => true,
+        ast::ExprKind::Ident(i) => names(&i.name),
+        ast::ExprKind::Paren(e) => arithmetic(e, names),
+        ast::ExprKind::Binary { lhs, rhs, .. } => arithmetic(lhs, names) && arithmetic(rhs, names),
+        ast::ExprKind::Member { object, prop, .. } => {
+            prop.name == "length"
+                && matches!(&object.kind, ast::ExprKind::Ident(i) if names(&i.name))
+        }
+        _ => false,
+    }
 }
 
 /// The parameter `#a<k>`.

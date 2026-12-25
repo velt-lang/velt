@@ -223,3 +223,22 @@ function walkedSet(): string {
 }
 
 console.log(mapped([1, 2, 3]), walkedMap(), own([1, 2]), walkedSet());
+
+// A field whose callback only computes, a getter that gives another array each time, and a name of
+// the path that a parameter has.
+class Sums {
+  items = [1, 2, 3];
+  reads = 0;
+  get made(): number[] {
+    this.reads++;
+    return new Array<number>(this.reads + 1).fill(this.reads);
+  }
+  run(): number[] {
+    const all = this.items.reduce((s, x, i, all) => s + x + all.length, 0);
+    const made = this.made.map((x, i, all) => x * 10 + all.length);
+    return [all, ...made, this.reads];
+  }
+}
+
+const sums = new Sums();
+console.log(sums.run(), sums.items.map((sums, i, all) => sums + all.length));
