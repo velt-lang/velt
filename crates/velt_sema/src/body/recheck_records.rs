@@ -22,12 +22,14 @@ pub(crate) fn record(cx: &mut Ctx, def: DefId, mark: &Mark, inferred: bool) {
     if cx.body_records.is_none() {
         return;
     }
-    let segments = (cx.rechecks.last()).map_or_else(Vec::new, |f| {
+    let mut segments = (cx.rechecks.last()).map_or_else(Vec::new, |f| {
         (f.parts.iter().filter(|p| p.of == PartOf::Body))
             .map(|p| (p.start, p.end))
             .collect()
     });
     let end = Lens::now(cx);
+    let globals = cx.rec.globals_done[mark.lens.globals_done..end.globals_done].iter();
+    segments.extend(places(cx, globals));
     let record = BodyRecord {
         start: mark.lens,
         end,
@@ -37,6 +39,38 @@ pub(crate) fn record(cx: &mut Ctx, def: DefId, mark: &Mark, inferred: bool) {
     };
     if let Some(records) = cx.body_records.as_mut() {
         records.insert(def, record);
+    }
+}
+
+/// Where the recorded checks of `defs` start and end.
+fn places<'a>(cx: &Ctx, defs: impl Iterator<Item = &'a DefId>) -> Vec<(Lens, Lens)> {
+    let Some(records) = cx.body_records.as_ref() else {
+        return vec![];
+    };
+    defs.filter_map(|d| records.get(d).map(|r| (r.start, r.end)))
+        .collect()
+}
+
+/// Records the check of the module constant (or static field) `d`, which started when the lists
+/// were `start` long and its closures were numbered from `closures` on, as [`record`] does a
+/// body's. A constant's check has no frame, so what it checked meanwhile is told by the lists.
+pub(crate) fn record_global(cx: &mut Ctx, d: DefId, start: Lens, closures: (String, Option<u32>)) {
+    if cx.body_records.is_none() {
+        return;
+    }
+    let end = Lens::now(cx);
+    let bodies = cx.rec.completed[start.completed..end.completed].iter();
+    let globals = cx.rec.globals_done[start.globals_done..end.globals_done].iter();
+    let inside = bodies.map(|(b, _)| b).chain(globals.filter(|g| **g != d));
+    let record = BodyRecord {
+        segments: places(cx, inside),
+        start,
+        end,
+        closures: Some(closures),
+        inferred: false,
+    };
+    if let Some(records) = cx.body_records.as_mut() {
+        records.insert(d, record);
     }
 }
 
@@ -129,6 +163,7 @@ pub(crate) fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
     drop_own(&mut cx.rec.reported, &own(&|l| l.reported));
     drop_own(&mut cx.rec.completed, &own(&|l| l.completed));
     cx.rec.completed.retain(|(d, _)| !defs.contains(d));
+    drop_own(&mut cx.rec.globals_done, &own(&|l| l.globals_done));
     let consts = drop_own(&mut cx.kept_consts, &own(&|l| l.kept));
     crate::kept_consts::unkeep(cx, consts);
     let values = drop_own(&mut cx.objects.class_values, &own(&|l| l.class_values));
@@ -140,9 +175,12 @@ pub(crate) fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
     renumber(cx, &own_closures, &kept);
     // What the checks recorded by the place of an expression inside the bodies: the new bodies
     // record their own, and an old place left behind would be read for whatever is now there.
-    let place = |d: DefId| match cx.fn_info(d).source.get() {
-        Some(crate::defs::FnSource::Decl(decl)) => decl.body.span,
-        _ => cx.fn_info(d).span,
+    let place = |d: DefId| match cx.global(d) {
+        Some(g) => g.src.init.map_or(g.src.span, |e| e.span),
+        None => match cx.fn_info(d).source.get() {
+            Some(crate::defs::FnSource::Decl(decl)) => decl.body.span,
+            _ => cx.fn_info(d).span,
+        },
     };
     let places: Vec<velt_common::Span> = defs.iter().map(|&d| place(d)).collect();
     let inside = |s: &velt_common::Span| {
@@ -152,11 +190,19 @@ pub(crate) fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
     cx.frozen_elems.retain(|s| !inside(s));
     cx.loop_roots.retain(|s, _| !inside(s));
     cx.late_consts.retain(|s| !inside(s));
+    cx.widening_values.retain(|s, _| !inside(s));
+    cx.default_throws.retain(|s, _| !inside(s));
+    cx.generic_defaults.retain(|s, _| !inside(s));
+    cx.delegate_closes.retain(|s, _| !inside(s));
+    cx.super_calls.retain(|s| !inside(s));
+    cx.catch_spans.retain(|s| !inside(s));
+    cx.any_off_catches.retain(|s| !inside(s));
     for (def, r) in &records {
         cx.literal_types.remove(def);
         cx.any_uses.remove(def);
         cx.late_returns.forget(*def);
         cx.flat_bodies.forget(*def);
+        cx.key_bodies.forget(*def);
         if let Some((name, count)) = &r.closures {
             match count {
                 Some(n) => cx.closure_counts.insert(name.clone(), *n),
@@ -164,6 +210,17 @@ pub(crate) fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
             };
         }
         cx.defs[def.0 as usize] = None;
+        if let Some(stored) = cx
+            .global(*def)
+            .map(|g| crate::collect::stored_from_start(cx, g))
+        {
+            let error = cx.ty.error;
+            if let crate::defs::DefInfo::Global(g) = &mut cx.info[def.0 as usize] {
+                (g.ty, g.weak, g.stored, g.init) = (error, false, stored, None);
+                g.state = BodyState::Unchecked;
+            }
+            continue;
+        }
         let f = cx.fn_info_mut(*def);
         f.state = BodyState::Unchecked;
         if r.inferred {

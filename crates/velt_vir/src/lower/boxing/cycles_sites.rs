@@ -9,6 +9,8 @@ use super::cycles::CycleCapable;
 use crate::lower::record::{self, Say};
 use crate::lower::{Cx, FnLower};
 
+use super::Facts;
+
 impl FnLower<'_, '_> {
     /// Record `e`'s location when it makes a value: `new`, an object, array or tuple literal, a
     /// closure.
@@ -26,6 +28,23 @@ impl FnLower<'_, '_> {
             let t = self.sub(e.ty);
             self.cx.facts.alloc_sites.insert((t, e.span));
         }
+    }
+}
+
+/// The sites a pass recorded ([`Facts::take_sites`]).
+type Sites = crate::lower::tell::Notes<(TyId, velt_common::Span)>;
+
+impl Facts {
+    /// The recorded sites, taken out. They are places, which an edit moves, and tell lowering
+    /// nothing: a splice (kept.rs) compares the facts without them.
+    pub(in crate::lower) fn take_sites(&mut self) -> Sites {
+        std::mem::take(&mut self.alloc_sites)
+    }
+
+    /// Adds the sites `were` recorded before the functions of `files` were lowered again.
+    pub(in crate::lower) fn keep_sites(&mut self, were: &Sites, files: &[velt_common::FileId]) {
+        let others = were.iter().filter(|(_, at)| !files.contains(&at.file));
+        self.alloc_sites.extend(others.copied());
     }
 }
 

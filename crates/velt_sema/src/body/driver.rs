@@ -273,6 +273,7 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
     let depth = std::mem::take(&mut cx.fn_value_depth);
     let saved = std::mem::take(&mut cx.display_params);
     let mark = recheck::Mark::here(cx);
+    let closures = (qual.clone(), cx.closure_counts.get(&qual).copied());
     let mut fcx = detached(cx, module, &[]);
     fcx.fn_name = qual;
     fcx.owner = owner;
@@ -434,6 +435,7 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
         g.state = BodyState::Done;
     }
     super::once_errors::global_done(cx, d, mark.lens().diags());
+    recheck::record_global(cx, d, mark.lens(), closures);
 }
 
 fn set_global_state(cx: &mut Ctx, d: DefId, s: BodyState) {
