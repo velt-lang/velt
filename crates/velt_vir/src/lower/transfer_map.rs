@@ -164,7 +164,8 @@ impl FnLower<'_, '_> {
     /// (`Glue::TransferRoot`), not thrown or rejected with as an `any`: an arrow in it that changes
     /// its own object isn't reported, as the two hold each other and look held (closure_left.rs).
     pub(in crate::lower) fn xfer_handed(&mut self, ty: TyId, f: impl FnOnce(&mut Self)) {
-        let hands = self.given(ty);
+        // Said only in a program with such an arrow: each spawn pays for it.
+        let hands = self.cx.hir.own_object_changes() && self.given(ty);
         if hands {
             self.xfer_say(HANDED);
         }

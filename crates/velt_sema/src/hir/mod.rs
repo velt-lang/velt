@@ -213,6 +213,9 @@ pub struct Program {
     /// glue/closure_left.rs). `false`: a plain closure of a library, or of a program in which
     /// nothing leaves its task, only reported with an async one that changes something through it.
     pub closure_changes: HashMap<DefId, (bool, Vec<(String, Span)>)>,
+    /// One of those reported by itself changes `this` alone: an arrow in a field of its object. The
+    /// two hold each other, so the transfer says how it is handed over (velt_vir transfer_map.rs).
+    pub own_object_changes: bool,
     /// The functions that may run code of the program not known where they are called (a
     /// conversion of a value that may be an object, an operation on an `any`, a call of a
     /// function value, an `await`, or a call of such a function), and the classes and structs
