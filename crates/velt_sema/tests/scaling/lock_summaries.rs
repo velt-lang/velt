@@ -6,7 +6,7 @@
 use super::common::programs::load_src;
 use super::{check_work, counted_work, serial, slopes_within};
 
-const HEAD: &str = "import { Mutex } from \"velt/sync\";\nclass Row { v: number = 1; }\n";
+const HEAD: &str = "class Row { v: number = 1; }\n";
 const MAIN: &str = r#"function main() {
   const m = new Mutex<Row[]>([]);
   m.with((rows) => { rows.push(new Row()); console.log(f(rows)); });
