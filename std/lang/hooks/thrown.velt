@@ -1,0 +1,15 @@
+// velt/lang/hooks (internal): what a `throw` hands over inside std, and the value a program threw.
+// Every error std passes on (a promise's reason, a callback's error) has the type `Thrown`.
+
+/** An error on its way through std. */
+export type Thrown = any;
+
+/** `e` as a program sees it where it asks for the value itself (`reason`, `errors`). */
+export function thrownInside(e: Thrown): any {
+  return e;
+}
+
+/** `v`, which a program rejects with, on its way through std. */
+export function thrownError(v: any): Thrown {
+  return v;
+}

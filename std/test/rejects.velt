@@ -6,27 +6,27 @@ import { errorMessage, thrownWhy } from "velt/test/matchers";
 import { errorText } from "velt/lang/intrinsics";
 
 /** `expect(p).rejects`: each matcher awaits `p` and checks its error; fails if it resolves. */
-export class Rejects<V, E> {
-  readonly promise: Promise<V, E>;
+export class Rejects<V> {
+  readonly promise: Promise<V>;
   readonly negated: bool;
 
-  constructor(promise: Promise<V, E>, negated: bool) {
+  constructor(promise: Promise<V>, negated: bool) {
     this.promise = promise;
     this.negated = negated;
   }
 
   /** The same matchers, each checking the opposite. */
-  get not(): Rejects<V, E> {
-    return new Rejects<V, E>(this.promise, !this.negated);
+  get not(): Rejects<V> {
+    return new Rejects<V>(this.promise, !this.negated);
   }
 
   /** The matchers for the error, once the promise rejects (for matchers added with `extend`). */
-  async settled(): Promise<Expect<E>, unknown> {
+  async settled(): Promise<Expect, unknown> {
     let value: V;
     try {
       value = await this.promise;
     } catch (e) {
-      return new Expect<E>(e, this.negated);
+      return new Expect(e, this.negated);
     }
     throw new AssertionError(`promise resolved "${errorText(value)}" instead of rejecting`);
   }

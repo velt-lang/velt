@@ -53,7 +53,7 @@ export class ReadableStream<R> extends ByteSource {
   }
 
   /** A stream of the values `src` yields (an async generator, any async iterable). */
-  static from<T, E>(src: AsyncIterable<T, E>): ReadableStream<T> {
+  static from<T>(src: AsyncIterable<T>): ReadableStream<T> {
     const s = new ReadableStream<T>({}, { highWaterMark: 0 });
     s.ctl.iter = relay(src);
     return s;
@@ -249,7 +249,7 @@ class StreamIterator<R> implements AsyncIterator<R, Reason>, AsyncIterable<R, Re
 }
 
 // `src`'s values; an error it throws reaches the stream as an `Error` with its text.
-async function* relay<T, E>(src: AsyncIterable<T, E>): AsyncGenerator<T, Error> {
+async function* relay<T>(src: AsyncIterable<T>): AsyncGenerator<T, Error> {
   try {
     for await (const x of src) {
       yield x;

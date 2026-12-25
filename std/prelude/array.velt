@@ -4,7 +4,7 @@
 // - Callbacks are non-escaping function params; elements are passed to them as borrows, so
 //   iterating never copies non-Copy elements. Like JS, they also get the element's index (a
 //   callback may take fewer parameters: `xs.map((x) => …)`). A callback may throw: the method throws what its
-//   callback throws (`E`, inferred per call; `never` when the callback cannot throw).
+//   callback throws.
 // - A callback may change the array through another reference (an alias, or an object holding
 //   it). Lowering passes a share of the element instead of a borrow when the array is one
 //   other references may reach (velt_vir stabilize.rs), so the argument stays valid when a
@@ -48,7 +48,7 @@ extend<T> Array<T> {
    * not visited, and elements removed meanwhile are skipped, as in JS.
    * @throws what `f` throws.
    */
-  forEach<E>(f: (x: T, i: i64) => void throws E) throws E {
+  forEach(f: (x: T, i: i64) => void) {
     if (!mayAlias(this)) {
       for (let i: usize = 0; i < this.length; i++) {
         f(this[i], i as i64);
@@ -72,7 +72,7 @@ extend<T> Array<T> {
    * another reference to it), `map` panics, where JS would return an array with holes.
    * @throws what `f` throws.
    */
-  map<U, E>(f: (x: T, i: i64) => U throws E): U[] throws E {
+  map<U>(f: (x: T, i: i64) => U): U[] {
     const out: U[] = arrayWithCapacity(this.length);
     if (!mayAlias(this)) {
       for (let i: usize = 0; i < this.length; i++) {
@@ -104,7 +104,7 @@ extend<T> Array<T> {
    * filter method calls `keep` one time for each element in the array.
    * @throws what `keep` throws.
    */
-  filter<E>(keep: (x: T, i: i64) => bool throws E): T[] throws E {
+  filter(keep: (x: T, i: i64) => bool): T[] {
     const out: T[] = [];
     if (!mayAlias(this)) {
       for (let i: usize = 0; i < this.length; i++) {
@@ -149,7 +149,7 @@ extend<T> Array<T> {
    * @returns the accumulated value: `init` for an empty array.
    * @throws what `f` throws.
    */
-  reduce<A, E>(f: (acc: A, x: T, i: i64) => A throws E, init: A): A throws E {
+  reduce<A>(f: (acc: A, x: T, i: i64) => A, init: A): A {
     let acc = init;
     if (!mayAlias(this)) {
       for (let i: usize = 0; i < this.length; i++) {
@@ -171,7 +171,7 @@ extend<T> Array<T> {
    * First element matching `pred` (see header), or `undefined`. If `pred` shortens the array
    * (through another reference to it), the walk ends there, where JS would give it `undefined`.
    */
-  find<E>(pred: (x: T, i: i64) => bool throws E): T | undefined throws E {
+  find(pred: (x: T, i: i64) => bool): T | undefined {
     if (!mayAlias(this)) {
       for (let i: usize = 0; i < this.length; i++) {
         if (pred(this[i], i as i64)) {
@@ -195,7 +195,7 @@ extend<T> Array<T> {
   }
 
   /** Index of the first element matching `pred`, or -1. Walks as `find` does. */
-  findIndex<E>(pred: (x: T, i: i64) => bool throws E): i64 throws E {
+  findIndex(pred: (x: T, i: i64) => bool): i64 {
     if (!mayAlias(this)) {
       for (let i: usize = 0; i < this.length; i++) {
         if (pred(this[i], i as i64)) {
@@ -217,7 +217,7 @@ extend<T> Array<T> {
   }
 
   /** Last element matching `pred` (see header), or `undefined`. */
-  findLast<E>(pred: (x: T, i: i64) => bool throws E): T | undefined throws E {
+  findLast(pred: (x: T, i: i64) => bool): T | undefined {
     // Calls `pred` itself, as `find` does: handing it to another method beside `this` would
     // count as a call that may change `this` (an `RwLock.read` callback could not use it).
     let i = this.length;
@@ -240,7 +240,7 @@ extend<T> Array<T> {
   }
 
   /** Index of the last element matching `pred`, or -1. */
-  findLastIndex<E>(pred: (x: T, i: i64) => bool throws E): i64 throws E {
+  findLastIndex(pred: (x: T, i: i64) => bool): i64 {
     let i = this.length;
     while (i > 0) {
       i--;
@@ -291,7 +291,7 @@ extend<T> Array<T> {
    * end of the array.
    * @throws what `pred` throws.
    */
-  some<E>(pred: (x: T, i: i64) => bool throws E): bool throws E {
+  some(pred: (x: T, i: i64) => bool): bool {
     if (!mayAlias(this)) {
       for (let i: usize = 0; i < this.length; i++) {
         if (pred(this[i], i as i64)) {
@@ -319,7 +319,7 @@ extend<T> Array<T> {
    * end of the array.
    * @throws what `pred` throws.
    */
-  every<E>(pred: (x: T, i: i64) => bool throws E): bool throws E {
+  every(pred: (x: T, i: i64) => bool): bool {
     if (!mayAlias(this)) {
       for (let i: usize = 0; i < this.length; i++) {
         if (!pred(this[i], i as i64)) {

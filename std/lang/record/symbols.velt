@@ -80,22 +80,22 @@ extend<K, V> Record<K, V> {
    * write that ran them, which no `try` catches yet (#1637), so it ends the process with Node's
    * `Uncaught` report. `[RECORD_DEFINE_GETTER]` and `[RECORD_DEFINE_SETTER]` define an accessor with only one.
    */
-  [RECORD_DEFINE_ACCESSOR]<E, F>(
+  [RECORD_DEFINE_ACCESSOR](
     key: K | symbol,
-    get: () => V throws E,
-    set: (value: V) => void throws F,
+    get: () => V,
+    set: (value: V) => void,
     configurable: bool,
   ) {
     this[RECORD_PUT_ACCESSOR](key, uncaughtGet(get), uncaughtSet(set), configurable, false);
   }
 
   /** `Object.defineProperty(r, key, { get, configurable })` (`[RECORD_DEFINE_ACCESSOR]`). */
-  [RECORD_DEFINE_GETTER]<E>(key: K | symbol, get: () => V throws E, configurable: bool) {
+  [RECORD_DEFINE_GETTER](key: K | symbol, get: () => V, configurable: bool) {
     this[RECORD_PUT_ACCESSOR](key, uncaughtGet(get), null, configurable, false);
   }
 
   /** `Object.defineProperty(r, key, { set, configurable })` (`[RECORD_DEFINE_ACCESSOR]`). */
-  [RECORD_DEFINE_SETTER]<F>(key: K | symbol, set: (value: V) => void throws F, configurable: bool) {
+  [RECORD_DEFINE_SETTER](key: K | symbol, set: (value: V) => void, configurable: bool) {
     this[RECORD_PUT_ACCESSOR](key, null, uncaughtSet(set), configurable, false);
   }
 
@@ -405,22 +405,22 @@ function keyText<K>(key: K | symbol): string {
 // An accessor `Object.defineProperty` defines, as the record holds it: an error it throws is
 // uncaught (`[RECORD_DEFINE_ACCESSOR]`). An accessor that throws nothing is wrapped too: the record keeps
 // one function type for every accessor.
-function uncaughtGet<V, E>(get: () => V throws E): () => V {
+function uncaughtGet<V>(get: () => V): () => V {
   return () => {
     try {
       return get();
     } catch (e) {
-      return accessorUncaught<V, E>(e);
+      return accessorUncaught<V>(e);
     }
   };
 }
 
-function uncaughtSet<V, E>(set: (value: V) => void throws E): (value: V) => void {
+function uncaughtSet<V>(set: (value: V) => void): (value: V) => void {
   return (value: V) => {
     try {
       set(value);
     } catch (e) {
-      accessorUncaught<void, E>(e);
+      accessorUncaught<void>(e);
     }
   };
 }

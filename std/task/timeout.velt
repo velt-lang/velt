@@ -30,9 +30,9 @@ export class TimeoutError extends AbortError {
  * rejection handled (pass it a signal to stop it). When `p` wins, the timer is cancelled at
  * once, so nothing is left waiting.
  */
-export async function timeout<T, E>(p: Promise<T, E>, ms: i64): Promise<T> throws E | TimeoutError {
+export async function timeout<T>(p: Promise<T>, ms: i64): Promise<T> {
   const stop = new AbortController();
-  const racers: Promise<T, E | TimeoutError>[] = [p, expire<T, E>(ms, stop.signal)];
+  const racers: Promise<T>[] = [p, expire<T>(ms, stop.signal)];
   try {
     const result = await Promise.race(racers);
     stop.abort();
@@ -45,7 +45,7 @@ export async function timeout<T, E>(p: Promise<T, E>, ms: i64): Promise<T> throw
 
 // Throws `TimeoutError` after `ms`, or ends early (its error is then dropped: it lost the race)
 // once `stop` is aborted; the losing runtime leaf (the timer) is cancelled either way.
-async function expire<T, E>(ms: i64, stop: AbortSignal): Promise<T> throws E | TimeoutError {
+async function expire<T>(ms: i64, stop: AbortSignal): Promise<T> {
   await Promise.race([sleep(ms), stop.whenAborted()]);
   throw new TimeoutError(ms);
 }
