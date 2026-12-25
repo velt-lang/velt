@@ -88,14 +88,11 @@ ownership, throws) run once over every definition with the freeze lifted; with `
 std's unit is finished first and the app's stage runs them over the app with std's definitions
 frozen.
 
-A debug build (`velt build`, `run` and `test` for this machine) goes by units where a unit of std
-kept on disk serves the program and that pays (below), and as a whole program otherwise, with the
-same answer and without a word about it (`VELT_UNITS_SAY=1` says which). `VELT_UNITS=auto` asks
-the same of `velt check`, release builds and `--emit`; `VELT_UNITS=off` turns it off. A program
-built from the unit does the same as one built without it but is not byte for byte the same, so
-debug builds of one source may differ between machines, or before and after the unit is made. A
-release build is the same for the same inputs, so it takes the unit only when asked to
-(`all_std::by_default`). The unit is made on the user's machine, by `velt cache warm`, which the installers start in the background; no release
+With `VELT_UNITS=auto` checks and builds go by units where a unit of std kept on disk serves the
+program and, for a build, that pays (below), and as a whole program otherwise, with the same
+answer and without a word about it (`VELT_UNITS_SAY=1` says which). With nothing set none does. A
+program built from the unit does the same as one built without it but is not byte for byte the
+same. The unit is made on the user's machine, by `velt cache warm`, which the installers start in the background; no release
 carries one. It is in the build cache (`std-unit/`, the newest three), or in `VELT_UNITS_DISK`. A
 check never makes one and never waits for one. Its key has the compiler's executable, the contents
 of every std file, the build's conditions, what the source scans found and the unit's format, so
