@@ -202,6 +202,9 @@ pub(crate) enum Glue {
     AnyDelete,
     /// `(data, key: *string) -> u8`: what a key of the type is (extra_members.rs).
     AnyMember,
+    /// `(data, key: *string, setter: bool, out: *any) -> u8`: an accessor as a function
+    /// (any_receiver.rs).
+    AnyAccessor,
     /// A promise held as `any`: the promise that awaits it (any_await.rs).
     AnyAwait,
     AnyKeys,
@@ -361,6 +364,7 @@ impl Glue {
             Glue::AnyAwait => "anyawait",
             Glue::AnyKeys => "anykeys",
             Glue::AnyReflect => "anyreflect",
+            Glue::AnyAccessor => "anyaccessor",
             Glue::ProxyGet => "proxyget",
             Glue::ProxyGetTry => "proxygettry",
             Glue::SpreadCopy => "spreadcopy",
@@ -466,6 +470,7 @@ impl Glue {
             Glue::AnyDelete | Glue::AnyMember | Glue::AnyKeys | Glue::AnyAwait => {
                 (vec![Ptr, Ptr], U8)
             }
+            Glue::AnyAccessor => (vec![Ptr, Ptr, Ty::Bool, Ptr], U8),
             Glue::AnyReflect => (vec![Ptr, U64, U64, Ptr, Ptr], U64),
             Glue::ProxyGet | Glue::ProxySet => (vec![Ptr, Ptr, Ptr], Unit),
             Glue::ProxyGetTry => (vec![Ptr, Ptr, Ptr, Ptr], Bool),
@@ -570,6 +575,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::AnyMember => lw.any_kept_member_glue(args[0], args[1], ty),
             Glue::AnyAwait => lw.any_await_glue(args[0], args[1], ty),
             Glue::AnyKeys => lw.any_keys_glue(args[0], args[1], ty),
+            Glue::AnyAccessor => lw.any_accessor_body((args[0], args[1], args[2], args[3]), ty),
             Glue::AnyReflect => lw.any_reflect_glue(&args, ty),
             Glue::ProxyGet => lw.proxy_get_glue(args[0], args[1], args[2], ty),
             Glue::ProxyGetTry => lw.proxy_get_try_glue([args[0], args[1], args[2], args[3]], ty),

@@ -332,6 +332,7 @@ pub(crate) fn runs_program_code(i: I) -> Code {
         | I::AnyRecordSymbols
         | I::AnySymbolField
         | I::AnyProxyTarget
+        | I::AnyAccessor
         | I::AnyZeroSign
         | I::NoteStdUse
         | I::StdUsed

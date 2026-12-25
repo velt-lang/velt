@@ -284,6 +284,8 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The object-literal method written at `.0` takes the object it is called on, of type
     /// `.1`, as its `this` parameter (`expr/literal_this.rs`).
     pub method_this: Option<(Span, TyId)>,
+    /// In a member's copy for another `this` (`expr/literal_receiver.rs`).
+    pub receiver_copy: bool,
     /// Hidden temporaries of the call being checked, evaluated before it (`spread_args`): the
     /// call's expression is a block with these first (`FnCx::expr`).
     pub call_temps: Vec<hir::Stmt>,
@@ -675,6 +677,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             promise_callback: false,
             literal_slot: None,
             method_this: None,
+            receiver_copy: false,
             call_temps: vec![],
             array_form_trial: None,
             defining: false,

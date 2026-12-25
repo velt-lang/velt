@@ -85,10 +85,6 @@ export const THIS_FN_BIND = Symbol("thisFnBind");
 export const THIS_FN_SAME = Symbol("thisFnSame");
 /** `ThisFn`: the hash agreeing with `THIS_FN_SAME`. */
 export const THIS_FN_HASH = Symbol("thisFnHash");
-/** `Proxy`: what `getGetter` does for the compiler and `Reflect`. */
-export const PROXY_GET_GETTER = Symbol("proxyGetGetter");
-/** `Proxy`: what `readsGetter` does for the compiler and `Reflect`. */
-export const PROXY_READS_GETTER = Symbol("proxyReadsGetter");
 /** `Proxy`: what `view` does for the compiler and `Reflect`. */
 export const PROXY_VIEW = Symbol("proxyView");
 /** `Proxy`: what `isView` does for the compiler and `Reflect`. */
