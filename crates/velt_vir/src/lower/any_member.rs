@@ -79,6 +79,13 @@ impl Cx<'_> {
         keys.contains(name) || keys.contains("")
     }
 
+    /// Can the program or std call the member `m` through `any` ([`Self::any_called`])? One only std
+    /// can name by that name alone.
+    pub(super) fn any_calls(&self, m: &hir::DynMember) -> bool {
+        let keys = &self.boxing.any_call_keys;
+        keys.contains(&m.name) || !self.std_only(m) && self.any_called(&m.name)
+    }
+
     /// Is the member `m` one only std can name: a method of its own keyed by a symbol no program
     /// has (`[MAP_ADVANCE](c)`)? No key a program computes reaches it, and it is called, never read
     /// as a value; its glue would convert its parameters and result, and `Map`'s take the cursor

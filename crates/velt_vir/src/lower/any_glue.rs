@@ -581,10 +581,7 @@ impl FnLower<'_, '_> {
         }
         for m in self.call_members_of(d) {
             let field = fields.contains(&m.name) && !this_methods.contains(&m.name);
-            if m.kind.is_setter() || field || hidden_field(&m) || !self.cx.any_called(&m.name) {
-                continue;
-            }
-            if self.cx.std_only(&m) && !self.cx.boxing.any_call_keys.contains(&m.name) {
+            if m.kind.is_setter() || field || hidden_field(&m) || !self.cx.any_calls(&m) {
                 continue;
             }
             let next = self.on_key(key, &m.name);
