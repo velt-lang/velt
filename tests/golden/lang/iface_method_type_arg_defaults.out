@@ -1,0 +1,7 @@
+[ 1, 2 ] undefined 0 0
+[ [ 'b' ] ]
+[ 's', 't' ] string 0 string 1 undefined 0
+[ [ 'b' ] ] [] [ true ]
+4 6
+[ 7 ] undefined 0 1 0
+[ 'one more word than fits in line' ] box undefined 3 0

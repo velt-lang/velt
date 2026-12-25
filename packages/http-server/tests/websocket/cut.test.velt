@@ -1,0 +1,103 @@
+// A WebSocket over TLS whose connection is cut, without TLS's own end (close_notify), or whose
+// records are damaged: the messages end on both sides, and the server's side leaves its topics, as
+// without TLS.
+import { connect, listen, TcpStream } from "velt/net";
+import { connectWebSocket, publish, WebSocket } from "velt/net/websocket";
+import { channel } from "velt/sync";
+import { timeout } from "velt/task";
+import { describe, expect, it } from "velt/test";
+import { HttpRequest, HttpResponse, serveHttp } from "../../src/lib";
+import { acceptWebSocket } from "../../src/websocket";
+import { TEST_CA, TEST_CERT, TEST_KEY } from "../_tls";
+
+async function relay(from: TcpStream, to: TcpStream, damaged: shared<Atomic<i64>>): Promise<void> {
+  try {
+    while (true) {
+      const bytes = await from.read(16384);
+      if (bytes.length == 0) {
+        return;
+      }
+      if (damaged.load("acquire") == 1) {
+        bytes[bytes.length - 1] ^= 1u8;
+      }
+      await to.writeBytes(bytes);
+    }
+  } catch (e) {
+    return;
+  }
+}
+
+async function ending(ws: WebSocket): Promise<string> {
+  let n = 0;
+  try {
+    for await (const _ of ws) {
+      n++;
+    }
+    return `ended after ${n}`;
+  } catch (e) {
+    return `threw ${e.code}`;
+  }
+}
+
+async function sendCode(ws: WebSocket): Promise<string> {
+  try {
+    await ws.send("late");
+    return "";
+  } catch (e) {
+    return e.code;
+  }
+}
+
+describe("a WebSocket over TLS whose connection breaks", () => {
+  for (const how of ["cut", "damaged"]) {
+    it(`ends the messages on both sides and leaves the topics (${how})`, async () => {
+      const seen = channel<string>();
+      const tls = { cert: TEST_CERT, key: TEST_KEY };
+      const server = await serveHttp({ port: 0, tls }, async (
+        req: HttpRequest,
+        res: HttpResponse,
+      ) => {
+        const ws = acceptWebSocket(req, res);
+        if (ws == null) {
+          return;
+        }
+        await ws.subscribe("cut");
+        spawn(async () => {
+          const end = await ending(ws);
+          // Before `close()`: the connection is given back already.
+          seen.trySend(`${end}, send ${await sendCode(ws)}, topic ${publish("cut", "x")}`);
+          await ws.close();
+        });
+      });
+      // Between the two, so that the connection can end under TLS.
+      const between = await listen("127.0.0.1:0");
+      const far = await connect(`127.0.0.1:${server.port}`);
+      const opening = connectWebSocket(`wss://localhost:${between.port}/ws`, { ca: TEST_CA });
+      const near = await between.accept();
+      const damaged = shared(new Atomic<i64>(0));
+      const up = relay(near, far, damaged.clone());
+      const down = relay(far, near, damaged.clone());
+      const ws = await timeout(opening, 5000);
+      await ws.send("one");
+      while (publish("cut", "hello") == 0) {
+        await yieldNow();
+      }
+      expect((await ws.receive())?.text).toBe("hello");
+      if (how == "damaged") {
+        damaged.store(1, "release");
+        await ws.send("two");
+      } else {
+        far.close();
+        near.close();
+      }
+      expect(await timeout(seen.receive(), 5000)).toBe("ended after 1, send , topic 0");
+      far.close();
+      near.close();
+      expect((await timeout(ending(ws), 5000)).startsWith("ended")).toBe(true);
+      expect(ws.closeCode).toBe(1006);
+      await ws.close();
+      between.close();
+      server.close();
+    });
+  }
+});

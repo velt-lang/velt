@@ -58,8 +58,6 @@ impl FnCx<'_, '_> {
     /// when an `any` can hold it?
     pub(super) fn views_by_assertion(&mut self, from: TyId, target: TyId) -> bool {
         from != target
-            && !self.cx.has_type_params(from)
-            && !self.cx.has_type_params(target)
             && !self.cx.holds_lock(from)
             && self.asserts_as(from, target)
             && self.any_ty().is_some()

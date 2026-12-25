@@ -178,6 +178,9 @@ impl FnLower<'_, '_> {
                 if let Some(v) = self.float_param_ordering(*op, lhs, rhs, e.ty) {
                     return v;
                 }
+                if let Some(v) = self.any_string_test(*op, lhs, rhs) {
+                    return v;
+                }
                 let later = self.later_of(rhs);
                 let l = self.expr_held(lhs, later);
                 let r = self.expr(rhs);
@@ -254,7 +257,10 @@ impl FnLower<'_, '_> {
             K::ConstArray(c) => self.array_lit(&c.exprs(e.span.file), e.ty),
             K::Tuple(es) => self.tuple(es, e.ty),
             K::Closure(d) => self.closure(*d, e.ty),
-            K::Match { scrutinee, arms } => self.match_expr(scrutinee, arms, e.ty),
+            K::Match { scrutinee, arms } => match self.instance_folded(scrutinee, arms) {
+                Some(is) => Operand::Const(vir::Const::Bool(is), Ty::Bool),
+                None => self.match_expr(scrutinee, arms, e.ty),
+            },
             K::WrapSome(inner) => self.wrap_some(inner, e.ty),
             K::UnwrapSome(inner, mode) => self.unwrap_some(inner, *mode, e.ty),
             K::UnwrapVariant {
@@ -448,14 +454,25 @@ impl FnLower<'_, '_> {
                 Some(self.cx.holds_dynamic(t))
             }
             hir::ExprKind::Call {
+                callee: hir::Callee::Intrinsic(hir::Intrinsic::HoldsString),
+                args,
+            } => {
+                let t = self.sub(args.first()?.ty);
+                Some(self.may_be_string(t))
+            }
+            hir::ExprKind::Call {
+                callee: hir::Callee::Intrinsic(hir::Intrinsic::AnyIsPromise),
+                args,
+            } => self.promise_folded(args),
+            hir::ExprKind::Match { scrutinee, arms } => self.instance_folded(scrutinee, arms),
+            hir::ExprKind::Call {
                 callee: hir::Callee::Intrinsic(hir::Intrinsic::HoldsDynamicOrClass),
                 args,
             } => {
                 let t = self.sub(args.first()?.ty);
                 Some(self.cx.holds_dynamic_or_class(t))
             }
-            // Nothing changes a frozen array: its methods are the plain loop, which reads no count
-            // (frozen.rs).
+            // Nothing changes a frozen array: its methods are the plain loop, no count (frozen.rs).
             hir::ExprKind::Call {
                 callee: hir::Callee::Intrinsic(hir::Intrinsic::MayAlias),
                 args,
@@ -486,27 +503,6 @@ impl FnLower<'_, '_> {
             } if args.is_empty() && targs.is_empty() => self.cx.cpu_check(*d),
             _ => None,
         }
-    }
-
-    /// The test `g(x)` of a condition `g(x) && MayHoldPrimitive(x)` whose `MayHoldPrimitive`
-    /// is `false` in this instantiation (sema `primitive_guard`).
-    pub(super) fn ruled_out_guard<'e>(&mut self, cond: &'e hir::Expr) -> Option<&'e hir::Expr> {
-        let hir::ExprKind::Logical {
-            op: hir::LogicOp::And,
-            lhs,
-            rhs,
-        } = &cond.kind
-        else {
-            return None;
-        };
-        let guard = matches!(
-            rhs.kind,
-            hir::ExprKind::Call {
-                callee: hir::Callee::Intrinsic(hir::Intrinsic::MayHoldPrimitive),
-                ..
-            }
-        );
-        (guard && self.const_cond(rhs) == Some(false)).then_some(&**lhs)
     }
 
     /// Value-producing `if` (ternary): each branch stores its (owned) value into a join temp.
@@ -642,6 +638,12 @@ impl FnLower<'_, '_> {
         Operand::Copy(Place::local(t))
     }
 
+    /// `e`'s value moved into a fresh owned temporary.
+    pub(super) fn own_consumed(&mut self, e: &hir::Expr) -> Operand {
+        let (v, t) = (self.consume(e), self.sub(e.ty));
+        self.own_value(v, t)
+    }
+
     /// Place of a local read in place-expression position (`x = …`, `x.f = …`).
     pub(super) fn local_target(&mut self, id: LocalId) -> Option<Place> {
         self.info[id.0 as usize].vir?;
@@ -724,24 +726,7 @@ impl FnLower<'_, '_> {
                 .zip(&db.fields)
                 .all(|(f, g)| f.name == g.name);
         // Only a view: the target's call takes only `never` (sema's `never_call`).
-        same_names && self.call_takes_only_never(to)
-    }
-
-    /// Does callable object type `t`'s call (its first field, a function type) take only
-    /// `never`?
-    fn call_takes_only_never(&mut self, t: TyId) -> bool {
-        let Some(&f) = self.cx.adt_field_tys(t).first() else {
-            return false;
-        };
-        match self.cx.kind(f).clone() {
-            hir::TyKind::FnPtr { params, .. } => {
-                !params.is_empty()
-                    && params
-                        .iter()
-                        .all(|&p| matches!(self.cx.kind(p), hir::TyKind::Never))
-            }
-            _ => false,
-        }
+        same_names && self.cx.never_call(to)
     }
 
     /// Is the `Upcast` of a `from` to a `to` a copy of some of `from`'s fields (both object

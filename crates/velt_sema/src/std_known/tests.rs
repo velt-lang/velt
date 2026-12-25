@@ -90,8 +90,9 @@ fn blank(file: velt_common::FileId) -> crate::SourceModule {
     crate::SourceModule {
         path: String::new(),
         is_std: false,
-        is_dependency: false,
+        package: None,
         extra: false,
+        worker_class: Default::default(),
         file,
         ast: velt_syntax::parse_file(file, "").0,
         imports: vec![],
@@ -119,8 +120,9 @@ fn load(src: &str) -> programs::Loaded {
         l.modules.push(crate::SourceModule {
             path: path.to_string(),
             is_std: true,
-            is_dependency: false,
+            package: None,
             extra: false,
+            worker_class: Default::default(),
             file,
             ast,
             imports: (import.into_iter())

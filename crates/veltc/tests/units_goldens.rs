@@ -158,11 +158,32 @@ fn std_dispatches_over_the_program_s_classes() {
     ]);
 }
 
+/// A std body with a `catch` that only the program's generated code reaches (`ownToJSON` of
+/// `JSON.stringify`) asks what the functions it calls throw for the program (`glue::before_throws`).
+#[test]
+fn a_catch_generated_code_reaches_has_the_program_s_errors() {
+    run_by_units(&["lang/proxy_throws_reason_one"]);
+}
+
 /// std's calls through an interface the program implements reject with what the program's
 /// implementations throw: a `Promise<T, E>` std's unit typed without those is typed again.
 #[test]
 fn std_s_promises_reject_with_the_program_s_errors() {
     run_by_units(&["std/net_tls_transport_error"]);
+}
+
+/// The functions a program may hold as `any` are its own and those of the std code it has: one of
+/// another std module that takes more parameters refuses no conversion of the program's
+/// (`fn_hiding::boxed_fns`).
+#[test]
+fn std_s_functions_held_as_any_refuse_no_conversion() {
+    run_by_units(&[
+        "lang/fewer_param_hiding_any",
+        "lang/fewer_param_hiding_dynamic",
+        "lang/generic_fn_values_casts",
+        "lang/hidden_args_paths",
+        "std/or_any_typed_uses",
+    ]);
 }
 
 /// Calls through `any` that std makes for the program throw what the program's do.
@@ -265,6 +286,15 @@ fn a_check_in_one_context_reports_the_program_s_crossing_closures() {
     assert!(failed.is_empty(), "{failed}");
 }
 
+/// An object type std's code has too (`{ name?: string }`), in a module the program doesn't load,
+/// is the program's own where it writes one: what is asked of every type is asked of it
+/// (`lazy_std::defs_of`), and it has no name of std's (`units::own_names`).
+#[test]
+fn a_shape_std_has_too_is_the_program_s() {
+    run_by_units(&["lang/frozen_view_other_fields"]);
+    errors_by_units(&["lang/errors/bound_narrower_fields.velt"]);
+}
+
 /// What std's own code reads of an `any` gives a program no member slots unless it has that
 /// code, whose absence a conversion's shape check tells.
 #[test]
@@ -325,6 +355,24 @@ fn std_s_types_are_not_the_program_s() {
     ]);
 }
 
+/// A generator's `toArray()` is the `IteratorHelper`'s of std, which a check by units has from the
+/// start and loads for nothing (#6458).
+#[test]
+fn a_generator_s_to_array_alone_is_found() {
+    run_by_units(&["lang/generator_to_array_alone"]);
+}
+
+/// std's members that a program's class inherits and implements an interface with keep their modes
+/// beside std's frozen unit (`units::raised`, `Ctx::fix_modes`): the unit is not written.
+#[test]
+fn a_class_implements_an_interface_with_std_s_members() {
+    run_by_units(&[
+        "lang/iface_inherited_std_members",
+        "std/error_own_keys",
+        "std/set_map_return_this",
+    ]);
+}
+
 /// The passes over a unit's bodies run on std's bodies checked again for the program: without
 /// the moves of one, an object's rest was freed twice. (The second golden's std unit is loaded
 /// from disk, as the first one's check left it.)
@@ -340,7 +388,8 @@ fn a_std_class_s_override_throws() {
 }
 
 /// The errors of each of `goldens` (paths below tests/golden) by units are a whole-program
-/// check's, with their notes and in their order.
+/// check's, with their notes and in their order: of the check that makes std's unit and of one
+/// that loads it from disk, which has only what the unit saves.
 fn errors_by_units(goldens: &[&str]) {
     let dir = test_dir::TestDir::new();
     for g in goldens {
@@ -364,7 +413,8 @@ fn errors_by_units(goldens: &[&str]) {
         };
         let whole = check(false);
         assert_ne!(whole.0, Some(0), "{g} has errors");
-        assert_eq!(check(true), whole, "{g}");
+        assert_eq!(check(true), whole, "{g}, std's unit made");
+        assert_eq!(check(true), whole, "{g}, std's unit from disk");
     }
 }
 
@@ -445,4 +495,54 @@ fn a_programs_void_members_are_the_same_beside_stds_unit() {
         "lang/void_type_argument_async",
         "lang/in_on_function",
     ]);
+}
+
+/// A field std's TLS code writes through `any`, which the program never reaches, is no write of the
+/// program's: it kept the copy a view sees a copy, which showed too few fields and missed a write.
+#[test]
+fn a_write_in_std_out_of_the_program_s_reach_keeps_no_copy() {
+    let golden = ["lang/object_view_of_copy"];
+    run_by_units(&golden);
+    run_by_units_in("1", &golden);
+}
+
+/// The program's own `ProxyHandler<T>` is the type std's `Proxy` takes in a round without error-set
+/// variables too: the seeded errors of the traps in one and their variable in the other were two
+/// types, and the round after the report lost what the traps throw.
+#[test]
+fn a_handler_of_the_program_is_the_type_std_s_proxy_takes() {
+    run_by_units(&[
+        "lang/proxy_typed_field_handler_destructured",
+        "lang/proxy_rest_throws",
+        "lang/proxy_trap_throws_async",
+    ]);
+}
+
+/// The closures std puts around the traps of a handler held as `any` throw what the program's traps
+/// do: std's unit had them throwing nothing, and a call through the trap read a result they never
+/// wrote.
+#[test]
+fn std_s_closures_around_traps_throw_the_program_s_errors() {
+    run_by_units(&["lang/proxy_method_throws", "lang/proxy_json_key_list_reads"]);
+}
+
+/// Which object types may keep keys they lack (#5360) is asked by std's generators, of what the
+/// program's live code converts an `any` to: by units the walk that knows had put its state away, so
+/// `JSON.stringify` and a deep comparison left such keys out.
+#[test]
+fn the_generators_know_the_types_that_keep_keys() {
+    run_by_units(&[
+        "lang/any_object_extra_keys_equal",
+        "lang/any_object_extra_keys_spread",
+        "lang/any_object_extra_keys_written",
+    ]);
+}
+
+/// The symbol constants that name the program's members (`Ctx::symbol_members`) are found with the
+/// program's code: std's check asked first, found none, and `{ ...o }` of an `any` lost them.
+#[test]
+fn a_spread_of_an_any_keeps_the_members_symbols_name() {
+    let golden = ["lang/any_spread_symbol_keys"];
+    run_by_units(&golden);
+    run_by_units_in("1", &golden);
 }

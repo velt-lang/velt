@@ -49,6 +49,9 @@ use crate::hir::{DefId, TyId, TyKind};
 /// (std/lang/hooks/any_ops.velt, #4233).
 pub const ANY_BIGINT: &str = "anyBigint";
 pub use collections::ANY_COLLECTIONS;
+pub use own_json::OWN_TO_JSON;
+pub(crate) use own_json::{own_json_used, OWN_JSON_MODULE};
+use std_uses::note_std_uses;
 
 /// The live set of one check.
 #[derive(Clone, Default)]
@@ -211,13 +214,11 @@ struct Walk {
     prints_float: bool,
     /// A print whose literal format string has a `%o` (`Construct::FormatHidden`).
     hidden: bool,
-    /// The types of the values printed at the top level, each with whether it is written as
-    /// text (`String(x)`, a template's part) and not inspected (`console.log`, `util.inspect`):
-    /// one that may hold containers needs the line breaking's hooks
-    /// ([`super::live_constructs::may_hold_containers`]).
+    /// The types printed at the top level, each with whether it is written as text (`String(x)`)
+    /// and not inspected (`console.log`): one that may hold containers needs the line breaking's
+    /// hooks ([`super::live_constructs::may_hold_containers`]).
     prints: Vec<(TyId, bool)>,
-    /// The types thrown, which are printed when not caught. Only the program's count: std
-    /// throws its error classes in nearly every program.
+    /// The types the program (std throws in nearly every one) throws, printed when not caught.
     thrown: Vec<TyId>,
     /// The interfaces whose methods it calls on a type parameter's value.
     ifaces: Vec<DefId>,
@@ -240,12 +241,16 @@ struct Walk {
     module_state: bool,
     /// Calls of `hookCall`'s stubs not bound yet, `(caller, stub)` (`hook_stubs.rs`).
     stub_calls: Vec<(DefId, DefId)>,
+    /// The definition walked is the program's, not std's.
+    program: bool,
     /// The names of its `noteStdUse(name)` calls.
     std_noted: Vec<String>,
     /// Its definitions with an `if (stdUsed(name) …)` block it left out, not noted when walked.
     std_guarded: Vec<(String, DefId)>,
     /// The type arguments it gives ([`sets`]).
     targs: Vec<TyId>,
+    /// Types a type parameter was given that hold no record ([`super::record_conversions`]).
+    asked_records: FxHashSet<TyId>,
     /// Its definitions making an overload set, whose function it left out ([`sets`]).
     sets_left: Vec<DefId>,
     /// It reads the function of a set.
@@ -403,11 +408,12 @@ fn walk_set(cx: &mut Ctx) {
         let todo = std::mem::take(&mut cx.lazy.live.todo);
         if todo.is_empty() {
             // The roots, and what the live types, interfaces and kinds open.
-            if cx.lazy.live.seeded < cx.info.len() {
+            let seeded = cx.lazy.live.seeded;
+            if seeded < cx.info.len() {
                 seed(cx);
+                own_json::own_json_root(cx, seeded);
             }
-            dynamic::bigint_root(cx);
-            collections::collections_root(cx);
+            roots::of_live_types(cx);
             assumed_live(cx);
             open(cx);
             super::hook_stubs::check_loaded_declared(cx);
@@ -445,7 +451,7 @@ fn walk_set(cx: &mut Ctx) {
                 w.promises = w.promises
                     || cx.lazy.live.promises
                     || super::share_off::holds_promise(cx, &w.types[start.0..], &mut no_promise);
-                constructs::note_program_code(cx, &w, start);
+                constructs::note_program_code(cx, &mut w, start, targs);
                 super::demand_record_module(cx);
                 let thrown = w.thrown[thrown..].to_vec();
                 constructs::note_prints(cx, thrown.into_iter().map(|t| (t, false)));
@@ -456,31 +462,6 @@ fn walk_set(cx: &mut Ctx) {
     }
     // Not checked: a hook waiting, or a definition with no code yet. Walked once it has.
     cx.lazy.live.todo.extend(pending);
-}
-
-/// Record the `noteStdUse` names a walk found, and the definitions whose `if (stdUsed(name) …)`
-/// blocks it left out: such a definition is walked again, whole, once live code notes its name
-/// (lowering compiles the block only then, `velt_vir` `std_used`; what lowering notes is in code
-/// it builds, which is live, so it never compiles a block this left out).
-fn note_std_uses(cx: &mut Ctx, noted: Vec<String>, guarded: Vec<(String, DefId)>) {
-    let live = &mut cx.lazy.live;
-    let mut new = false;
-    for n in noted {
-        new |= live.std_noted.insert(n);
-    }
-    live.std_guarded.extend(guarded);
-    if new
-        || live
-            .std_guarded
-            .iter()
-            .any(|(n, _)| live.std_noted.contains(n))
-    {
-        let (now, still): (Vec<_>, Vec<_>) = std::mem::take(&mut live.std_guarded)
-            .into_iter()
-            .partition(|(n, _)| live.std_noted.contains(n));
-        live.std_guarded = still;
-        live.todo.extend(now.into_iter().map(|(_, d)| d));
-    }
 }
 
 /// The definitions [`assume`]d that exist by now live: a class with its methods. Each is found by
@@ -759,6 +740,12 @@ pub(super) fn loaded_for(cx: &Ctx, m: DefId, owner: Option<DefId>) -> bool {
 
 #[path = "live_again.rs"]
 mod again;
+#[path = "live_own_json.rs"]
+mod own_json;
+
+#[path = "live_std_uses.rs"]
+mod std_uses;
+
 #[path = "live_collections.rs"]
 mod collections;
 #[path = "live_constructs.rs"]
@@ -788,8 +775,8 @@ mod units_walk;
 #[path = "live_walk.rs"]
 mod walk;
 pub(crate) use units_walk::{
-    forget_walk, prepare_walk, program_walk, std_then_program, units_live_set, walk_base,
-    walk_throws, walks, UnitsWalked,
+    first_loaded, forget_walk, prepare_walk, program_walk, std_then_program, units_live_set,
+    walk_base, walk_throws, walks, UnitsWalked,
 };
 use walk::{defaults, walk_def};
 #[path = "live_counted.rs"]

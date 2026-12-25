@@ -6,6 +6,7 @@
 
 use velt_common::Span;
 use velt_syntax::ast;
+use velt_syntax::visit::{walk_expr, Visit};
 
 use crate::body::defaults::is_undefined;
 use crate::body::narrow::literal_of;
@@ -48,15 +49,21 @@ impl FnCx<'_, '_> {
         best.filter(|(n, _)| nested || *n > kinds).map(|(_, m)| m)
     }
 
-    /// Into `out`, the types of the variables and fields among `elems` and the arrays in them,
-    /// by place; `None` when another expression that is no literal is one of them.
+    /// Into `out`, the types of the expressions that are no literals among `elems` and the arrays
+    /// in them, by place; `None` when the type of one isn't known here. A call or an operator is
+    /// checked for its type, unless it has an array, an object or a function in it: those would be
+    /// checked again at each level around them.
     fn paths_in(&mut self, elems: &[ast::Expr], out: &mut Vec<(Span, TyId)>) -> Option<()> {
         for e in elems {
             match &e.kind {
                 ast::ExprKind::Array(es) => self.paths_in(es, out)?,
                 ast::ExprKind::Lit(ast::Lit::Null) => {}
                 _ if literal_of(e).is_some() || is_undefined(e) => {}
-                _ => out.push((e.span, self.peek_ty(e)?)),
+                _ => {
+                    let known = self.peek_ty(e);
+                    let checked = || HasParts::none_in(e).then(|| self.trial_type(e)).flatten();
+                    out.push((e.span, known.or_else(checked)?));
+                }
             }
         }
         Some(())
@@ -104,4 +111,30 @@ fn literal_kinds(elems: &[ast::Expr]) -> usize {
     has(|l| matches!(l, ast::Lit::Str(_)))
         + has(|l| matches!(l, ast::Lit::Int { .. } | ast::Lit::Float { .. }))
         + has(|l| matches!(l, ast::Lit::Bool(_)))
+}
+
+/// Has an expression an array, an object or a function in it?
+struct HasParts(bool);
+
+impl HasParts {
+    fn none_in(e: &ast::Expr) -> bool {
+        let mut v = HasParts(false);
+        walk_expr(e, &mut v);
+        !v.0
+    }
+}
+
+impl<'a> Visit<'a> for HasParts {
+    fn expr(&mut self, e: &'a ast::Expr) {
+        use ast::ExprKind as A;
+        self.0 |= matches!(
+            e.kind,
+            A::Array(_)
+                | A::NumArray(_)
+                | A::Object(_)
+                | A::StructLit { .. }
+                | A::Arrow { .. }
+                | A::Function(_)
+        );
+    }
 }

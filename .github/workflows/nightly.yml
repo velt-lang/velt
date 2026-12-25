@@ -1,9 +1,9 @@
-# Nightly: the full gate on Linux with real PostgreSQL and Redis, so the database packages' tests
-# run (packages/postgres and packages/redis, crates/veltc/tests/packages.rs; they do nothing without
-# their URLs) and the parser's robustness test cuts every golden at every character (pull
-# requests and the queue cut a sample), and then the differential tests
-# against Node (tests/difftest), the Cranelift compile-memory stress run (bench/compile/stress.sh,
-# stress.ps1) on Linux and Windows, the `tsc` oracle for `velt check --ts-compat`
+# Nightly: the full gate on Linux, where the parser's robustness test cuts every golden at every
+# character (pull requests and the queue cut a sample), the database packages' checks with this
+# compiler (`db-packages`: github.com/velt-lang/db at its main, with PostgreSQL and Redis), and then
+# the differential tests
+# against Node (tests/difftest, tests/httpdiff), the Cranelift compile-memory stress run
+# (bench/compile/stress.sh, stress.ps1) on Linux and Windows, the `tsc` oracle for `velt check --ts-compat`
 # (tests/tscompat-oracle), the benchmarks' instruction counts against the last accepted ones
 # (bench/nightly.sh), the build-speed yardstick (bench/compile/scale/yardstick.py), the
 # WebAssembly goldens on Windows and macOS, every golden by units (`golden-units`, `VELT_UNITS=2`,
@@ -30,7 +30,7 @@ on:
       only:
         description: Run only one job (all = every job, flake included).
         type: choice
-        options: [all, gate, stress, stress-rt, oracle, workerd, bench, yardstick, wasm, flake, cache, headers, units, ct]
+        options: [all, gate, stress, stress-rt, oracle, workerd, bench, yardstick, wasm, flake, cache, headers, units, ct, db]
         default: all
       stress_minutes:
         description: "stress-rt: minutes per OS (the scheduled run: 20; a soak: 60)."
@@ -59,9 +59,9 @@ jobs:
   # also lints and takes the steps that aren't nextest tests, crates/xtask/src/check/shard.rs) and
   # the goldens with the VIR identity in two (`VELT_GOLDEN_SHARD`, every other golden): together
   # exactly what one unsharded run checks, each once. A failed shard leaves the others alone.
-  gate-with-services:
+  gate:
     if: github.event.schedule != '7 5 * * *' && ((inputs.only || 'all') == 'all' || inputs.only == 'gate')
-    name: gate-with-services (${{ matrix.name }})
+    name: gate (${{ matrix.name }})
     strategy:
       fail-fast: false
       matrix:
@@ -73,25 +73,7 @@ jobs:
           - { name: goldens 2/2, part: golden, test-shard: "", golden-shard: 2/2, difftest: true }
     runs-on: ubuntu-latest
     timeout-minutes: 180
-    services:
-      postgres:
-        image: postgres:17
-        env:
-          POSTGRES_PASSWORD: velt
-          POSTGRES_DB: velt_test
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s
-          --health-retries 10
-      redis:
-        image: redis:7
-        ports: ["6379:6379"]
-        options: >-
-          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 5s
-          --health-retries 10
     env:
-      VELT_TEST_PG_URL: postgres://postgres:velt@127.0.0.1:5432/velt_test
-      VELT_TEST_REDIS_URL: redis://127.0.0.1:6379
       # The parser's robustness test cuts every golden at every character, not a sample
       # (crates/velt_syntax/tests/robustness.rs).
       VELT_ROBUSTNESS: full
@@ -116,7 +98,7 @@ jobs:
         with:
           fast-linker: "false"
           code-cache: "false"
-      # The whole gate builds packages/sqlite's C sources (crates/xtask/src/zig.rs).
+      # The whole gate builds C sources (crates/xtask/src/zig.rs).
       - uses: ./.github/actions/zig
         with:
           working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
@@ -175,12 +157,153 @@ jobs:
           name: difftest-out
           path: tests/difftest/out
           if-no-files-found: ignore
+      # The HTTP server against Node's on damaged requests (tests/httpdiff/README.md), then the tests
+      # with damaged input (fuzz/README.md): another seed each night.
+      - name: http with damaged input, compared with node
+        if: ${{ !cancelled() && matrix.difftest }}
+        timeout-minutes: 30
+        run: |
+          status=0
+          tests/httpdiff/run.sh 20000 || status=1
+          export VELT_FUZZ_SEED="$(date -u +%Y%m%d)"
+          velt=(cargo run --quiet -p veltc --bin velt --)
+          VELT_FUZZ_ROUNDS=20000 "${velt[@]}" test packages/http-server/tests/mutate.test.velt || status=1
+          VELT_FUZZ_ROUNDS=200000 "${velt[@]}" test std/net/damaged.test.velt || status=1
+          exit "$status"
+
+  # The database packages (github.com/velt-lang/db, which left this repository) with the compiler of
+  # this commit: that repository's own checks at its main, so what its packages find in the compiler
+  # (C sources and `declare c` in sqlite, the generators, TLS and sockets) is found the next morning.
+  # Linux runs every package against PostgreSQL, Redis and Redis over TLS, in debug with the checking
+  # allocator and the leak count and in release; Windows and macOS run sqlite, which needs no server.
+  # The benchmarks here that depend on those packages are checked at the commit they pin.
+  db-packages:
+    if: github.event.schedule != '7 5 * * *' && ((inputs.only || 'all') == 'all' || inputs.only == 'db')
+    name: db-packages (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, packages: "" }
+          - { os: windows-latest, packages: sqlite }
+          - { os: macos-latest, packages: sqlite }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    env:
+      PACKAGES: ${{ matrix.packages }}
+      WORKSPACE: ${{ github.workspace }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+      - uses: ./.github/actions/zig
+        with:
+          working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
+      - uses: actions/checkout@v4
+        with:
+          repository: velt-lang/db
+          ref: main
+          path: velt-db
+          persist-credentials: false
+      # `velt build` links the support archive from beside `velt` (velt_link `find_runtime_lib`).
+      - name: build velt and its support archive
+        working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
+        run: |
+          cargo build -p veltc -p velt_support
+          echo "VELT=$(pwd -W 2>/dev/null || pwd)/target/debug/velt" >> "$GITHUB_ENV"
+      - name: PostgreSQL and Redis
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q postgresql redis-server
+          ls -d /usr/lib/postgresql/*/bin | sort -V | tail -n 1 >> "$GITHUB_PATH"
+      - name: the servers
+        if: runner.os == 'Linux'
+        working-directory: velt-db
+        run: scripts/services.sh start
+      - name: scripts/check.sh, debug builds
+        working-directory: velt-db
+        env:
+          VELT_DB_LEAKS: "1"
+        run: |
+          mkdir -p "$RUNNER_TEMP/db"
+          git log -1 --format='velt-lang/db at %H (%cs)' | tee "$RUNNER_TEMP/db/debug.log"
+          scripts/check.sh $PACKAGES 2>&1 | tee -a "$RUNNER_TEMP/db/debug.log"
+      - name: scripts/check.sh, release builds
+        if: ${{ !cancelled() }}
+        working-directory: velt-db
+        run: |
+          mkdir -p "$RUNNER_TEMP/db"
+          scripts/check.sh --release $PACKAGES 2>&1 | tee "$RUNNER_TEMP/db/release.log"
+      - name: the benchmarks on these packages
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/db"
+          cargo test -p veltc --test bench_programs bench_programs_with_fetched_packages_compile -- --exact --ignored --nocapture \
+            2>&1 | tee "$RUNNER_TEMP/db/bench.log"
+      - name: stop the servers
+        if: ${{ always() && runner.os == 'Linux' }}
+        working-directory: velt-db
+        run: scripts/services.sh stop
+      - name: keep the logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: db-packages-${{ runner.os }}
+          path: ${{ runner.temp }}/db
+          if-no-files-found: ignore
+
+  # One issue while the database packages fail with main's compiler: opened, or commented on.
+  db-packages-report:
+    needs: db-packages
+    if: ${{ !cancelled() && needs.db-packages.result == 'failure' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      # No artifact when a leg failed before its checks (a build error).
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: db-packages-*
+          path: db
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const run = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            const parts = [];
+            for (const dir of fs.existsSync('db') ? fs.readdirSync('db').sort() : []) {
+              for (const log of fs.readdirSync(`db/${dir}`).sort()) {
+                const lines = fs.readFileSync(`db/${dir}/${log}`, 'utf8').replace(/\x1b\[[0-9;]*m/g, '').split(/\r?\n/);
+                const bad = lines.filter(l => /FAILED|error(\[|:)|panicked|debug-alloc:|leaked/i.test(l)).slice(0, 25);
+                if (bad.length === 0) continue;
+                parts.push(`${dir.replace('db-packages-', '')}, ${log}:\n\`\`\`\n${bad.join('\n').replace(/```/g, '~~~').slice(0, 3000)}\n\`\`\``);
+              }
+            }
+            const title = 'nightly: the database packages fail';
+            const body = [
+              `The checks of [velt-lang/db](https://github.com/velt-lang/db) at its main fail with the compiler at ${context.sha.slice(0, 9)}: ${run}`,
+              ...(parts.length ? parts : ['No log names a failure: a step before the checks failed.']),
+              'Run them as the job does: `VELT=<this checkout>/target/debug/velt VELT_DB_LEAKS=1 scripts/check.sh` in a checkout of velt-lang/db, after `scripts/services.sh start`. A program that worked with the last released compiler is a bug here, unless the change was meant to break it.',
+            ].join('\n\n');
+            const open = await github.paginate(github.rest.issues.listForRepo, { ...context.repo, state: 'open', per_page: 100 });
+            const existing = open.find(i => i.title === title && !i.pull_request);
+            if (existing) {
+              await github.rest.issues.createComment({ ...context.repo, issue_number: existing.number, body });
+            } else {
+              await github.rest.issues.create({ ...context.repo, title, labels: ['kind:bug'], body });
+            }
 
   # The clang objects of the four gate shards as one cache entry, as the unsharded job saved them:
   # only when every shard passed, so an entry never lacks a shard's share. The objects (`large/`)
   # merge; the small entries in packs don't (clang-objects.sh), so a job compiles those again.
   gate-cache:
-    needs: gate-with-services
+    needs: gate
     if: success() && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -874,7 +997,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
-      # Every suite: the packages' tests build packages/sqlite's C sources (crates/xtask/src/zig.rs),
+      # Every suite: the packages' tests build C sources (crates/xtask/src/zig.rs),
       # and the other suites' programs compile with the pinned zig's clang where no system clang
       # of its LLVM version is (Windows). Without it the goldens' first round downloaded zig from
       # inside a program's run, and the programs holding the download were killed at the harness's

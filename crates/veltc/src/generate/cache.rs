@@ -124,12 +124,14 @@ pub(super) struct OfferFile {
 }
 
 /// The key of program `root`'s offer. Each kind of check needs its own instances: one that loads
-/// every std module (`whole_std`) or only those the program uses, and one that nothing lowers
-/// (`check_only`: velt_sema `generated/plain_data.rs`) or a build's.
+/// every std module (`whole_std`) or only those the program uses, one of every module of a
+/// package, its tests too (`whole_package`: `velt check` there), or of the program alone, and one
+/// that nothing lowers (`check_only`: velt_sema `generated/plain_data.rs`) or a build's.
 pub(super) fn offer_key(
     root: &Path,
     require_main: bool,
     whole_std: bool,
+    whole_package: bool,
     check_only: bool,
 ) -> Option<Key> {
     crate::build_cache::cache()?;
@@ -139,7 +141,7 @@ pub(super) fn offer_key(
     std_part(&mut h);
     // Absolute: the same relative path in another directory is another program.
     h.part(vpm::relpath::absolute(root).as_os_str().as_encoded_bytes());
-    h.part(&[require_main, whole_std, check_only].map(u8::from));
+    h.part(&[require_main, whole_std, whole_package, check_only].map(u8::from));
     Some(h.finish())
 }
 

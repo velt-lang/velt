@@ -98,6 +98,9 @@ macro_rules! with_any_hooks {
             extra_new => lang_hooks_extra_keys, "extraNew", sig((move string, move any) -> ExtraKeys), lowered, constructs(ExtraKeys);
             /// `()`: the keys an object a spread makes has that its type lacks, none yet.
             extra_spread => lang_hooks_extra_keys, "extraSpread", sig(() -> ExtraKeys), lowered, constructs(ExtraKeys);
+            /// `(list, from, own)`: the keys of the object made of a view's entries, keys and values
+            /// from `list[from]` on, that its type, with the fields `own`, lacks.
+            extra_entries => lang_hooks_extra_keys, "extraEntries", sig((&[any], u64, &[string]) -> ExtraKeys), lowered, constructs(ExtraKeys);
             /// `(e, keys)`: the next part of the spread gives these fields of its type.
             extra_placed => lang_hooks_extra_keys, "extraPlaced", sig((&mut ExtraKeys, &[string]) -> void), lowered, constructs(ExtraKeys);
             /// `(e, keys, own, fields, from)`: the next part is an object with the keys `keys`, those
@@ -164,15 +167,24 @@ macro_rules! with_any_hooks {
             record_view_key_list => lang_hooks_any_record, "recordViewKeyList", sig((&RecordViewSource) -> [union(string, symbol)]), lowered;
             record_view_own_keys => lang_hooks_any_record, "recordViewOwnKeys", sig((&any) -> [union(string, symbol)]), lowered;
             record_view_enumerable => lang_hooks_any_record, "recordViewEnumerable", sig((&any) -> bool), lowered;
-            /// A value written to a view's source under one key (1), or, where a member of its fixed
-            /// shape can't take it (the `i32`: what the source's own write answered), to the view's
-            /// mirror brought up to date (0: the view is to become that copy). A key the shape has
-            /// no room for stops the program with Node's `TypeError` (#4472).
-            record_view_try_set_one => lang_hooks_any_record, "recordViewTrySetOne", sig(<A>(&mut RecordViewSource, &mut Map(string, A), &string, move any, i32) -> i32), lowered;
+            /// A value written to a view's source under one key where the source's own write didn't
+            /// take it (the `i32`: what that answered). One the source can't hold stops the program
+            /// with a `TypeError`.
+            record_view_set_rest => lang_hooks_any_record, "recordViewSetRest", sig((&mut RecordViewSource, &string, move any, i32) -> void), lowered;
+            /// The same in a function that throws the `TypeError`.
+            record_view_set_rest_or_throw => lang_hooks_any_record, "recordViewSetRestOrThrow", sig((&mut RecordViewSource, &string, move any, i32) -> void throws TypeError), lowered;
+            /// `record_view_delete_one` in a function that throws the `TypeError`.
+            record_view_delete_one_or_throw => lang_hooks_any_record, "recordViewDeleteOneOrThrow", sig((&mut RecordViewSource, move string) -> void throws TypeError), lowered;
+            /// `delete r[k]` and `Object.assign(r, other)` where a `catch` takes the `TypeError` of a
+            /// view's source (`velt_vir` `record_routed.rs`).
+            record_delete_caught => lang_hooks_any_record, "recordDeleteCaught", sig(<A>(&mut Record(string, A), &string) -> bool throws TypeError), lowered;
+            record_extend_caught => lang_hooks_any_record, "recordExtendCaught", sig(<A>(&mut Record(string, A), &Record(string, A)) -> void throws TypeError), lowered;
 
             // any_ops.velt: operators on `any` values holding objects (`ToPrimitive` first).
             /// `ToPrimitive(v, hint)` of an `any` holding an object or a function.
             any_primitive => lang_hooks_any_ops, "anyPrimitive", sig((&any, &string, &string) -> any throws TypeError), lowered;
+            /// `ToPropertyKey(k)` of an `any` that holds no string (velt_sema `in_any_key.rs`).
+            any_property_key => lang_hooks_any_ops, "anyPropertyKey", sig((move any, &string) -> any throws TypeError), lowered;
             /// `ToPrimitive(v, hint)` of an object no class method of the program answers (`any_prim.rs`).
             any_primitive_plain => lang_hooks_any_ops, "anyPrimitivePlain", sig((move any, &string, &string) -> any throws TypeError), lowered;
             /// What a `valueOf()`, `toString()` or `[Symbol.toPrimitive]` returned, checked a primitive.
@@ -204,7 +216,7 @@ macro_rules! with_any_hooks {
             /// Node's `TypeError` naming a key known at run time, thrown (`velt_vir` `any_not_fn.rs`).
             key_type_error => lang_hooks_class_object, "keyTypeError", sig((&string, &string, &string) -> any throws TypeError), lowered;
             /// `v.constructor` of an `any` holding no class instance (`velt_sema` `ctor_objects.rs`).
-            any_ctor => lang_hooks_class_object, "anyCtor", sig((&any, move any, move any, move any, move any, move any, move any) -> any);
+            any_ctor => lang_hooks_class_object, "anyCtor", sig((&any, move any, move any, move any, move any, move any, move any, move any) -> any);
             /// `r.constructor` of an `any` holding a record.
             any_record_ctor => lang_hooks_class_object, "anyRecordCtor", sig((move any, move any) -> any);
             /// `v.constructor` of an `any` without an own `constructor`: sema writes the class dispatch.

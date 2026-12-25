@@ -470,6 +470,7 @@ const KNOWN_HARD: &[&str] = &[
     "lang/errors/c_function_rules/main.velt",
     "lang/errors/error_message_getter_throws.velt",
     "lang/errors/extended_layouts_keys_parse_base.velt",
+    "lang/errors/fetch_json_no_form.velt",
     "lang/errors/http_server/handler_writes_subarray.velt",
     "lang/errors/http_server/http_handler_callback_reach.velt",
     "lang/errors/json_parse_no_form.velt",

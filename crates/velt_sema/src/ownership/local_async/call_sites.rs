@@ -27,6 +27,8 @@ pub(super) struct Indirect {
     pub span: Span,
     /// The call is in a library (std or a package the program depends on).
     pub library: bool,
+    /// The function the call is in.
+    pub owner: DefId,
     /// The function whose closures alone the callee may be (a variable of
     /// `crate::defined_accessors`), if known.
     pub only: Option<DefId>,
@@ -87,7 +89,7 @@ pub(super) fn crossing_params(cx: &mut Ctx, g: &Graph, p: &mut Propagation) -> b
         for (k, (local, pty)) in declared.into_iter().enumerate() {
             if let Some(&i) = g.ids.get(&Node::Local(d, local)) {
                 if p.flags[i] & CROSSES != 0 && carries_fn(cx, pty) {
-                    found.push((ty, k, p.why[i], d, None, false));
+                    found.push((ty, k, i, d, None, false));
                 }
             }
         }
@@ -110,7 +112,7 @@ pub(super) fn crossing_params(cx: &mut Ctx, g: &Graph, p: &mut Propagation) -> b
             if p.flags[i] & CROSSES != 0 && carries_fn(cx, pty) {
                 let reached = held_in_locals(g, fwd.get_or_insert_with(|| forward(cx, g)), n);
                 for ty in instances(cx, g, c, g.tys[n]) {
-                    found.push((ty, k, p.why[i], c, reached.clone(), false));
+                    found.push((ty, k, i, c, reached.clone(), false));
                 }
             }
         }
@@ -150,11 +152,12 @@ pub(super) fn crossing_params(cx: &mut Ctx, g: &Graph, p: &mut Propagation) -> b
                 t
             }
         };
-        found.push((ty, k, p.why[i], c, None, true));
+        found.push((ty, k, i, c, None, true));
     }
     // A closure with no literal node can only be reached through a callee that may hold a value
     // the graph doesn't trace (a field, a module binding, the heap).
-    for (ty, k, why, c, reached, unseen) in found {
+    for (ty, k, param, c, reached, unseen) in found {
+        let why = p.why[param];
         // Calls are grouped by the type called through (`Graph::indirect_by_ty`): one type test
         // per group, not per call.
         let calls = (g.indirect_by_ty.iter())
@@ -178,6 +181,9 @@ pub(super) fn crossing_params(cx: &mut Ctx, g: &Graph, p: &mut Propagation) -> b
                 continue;
             }
             if let Some(&a) = call.args.get(k) {
+                if let Some(w) = why {
+                    p.cross_passed(cx, g, call, a, param, w);
+                }
                 if p.flags[a] & CROSSES == 0 {
                     let arg_why = match why {
                         Some(w) => match w.step(false, Some((call.span, call.library))) {
@@ -465,6 +471,7 @@ pub(super) fn keeps_result(node: &Node) -> bool {
     matches!(
         node,
         Node::Local(..)
+            | Node::ConstLocal(..)
             | Node::Callee(_)
             | Node::Dyn(_)
             | Node::Scrut(_)
@@ -554,7 +561,7 @@ fn fn_values_all(cx: &mut Ctx, g: &Graph, p: &mut Propagation) -> Vec<(DefId, Ty
 /// The type of function `d`'s value, with declared parameters `params`: what it returns (a
 /// promise of it for an async function, rejecting with what the body throws) and what it throws
 /// (`throws::throws_now`), as a call through a function value of that type sees it.
-fn fn_value_type(cx: &mut Ctx, d: DefId, params: Vec<TyId>) -> TyId {
+pub(super) fn fn_value_type(cx: &mut Ctx, d: DefId, params: Vec<TyId>) -> TyId {
     let (ret, is_async) = match &cx.defs[d.0 as usize] {
         Some(Def::Fn(f)) => (f.ret, f.is_async),
         _ => (cx.ty.unit, false),

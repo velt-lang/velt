@@ -10,6 +10,8 @@
 
 use velt_syntax::ast;
 
+use super::chain_eq_facts::without_optional;
+use super::expr::generic_instance::Tested;
 use super::FnCx;
 use crate::hir::{DefId, LocalId, Nothing, TyId};
 
@@ -28,6 +30,8 @@ pub(crate) enum Fact {
     /// The union local's `boolean` member is not this value (`x !== true`); with both excluded
     /// that member is.
     NotBool(LocalId, bool),
+    /// The `object` the local holds has this key (`"k" in x`, an index in `FnCx::known_keys`).
+    HasKey(LocalId, u32),
     /// The union local (or, for `U | null`, its payload when not null) is one of these variants.
     Members(LocalId, Vec<u32>),
     /// The class or interface local (or the union member it is narrowed to) holds an instance
@@ -45,9 +49,23 @@ impl Fact {
             Fact::NonNull(l)
             | Fact::Excludes(l, _)
             | Fact::NotBool(l, _)
+            | Fact::HasKey(l, _)
             | Fact::Members(l, _)
             | Fact::Class(l, _)
             | Fact::Literals(l, _) => *l,
+        }
+    }
+
+    /// The same of local or token `l`.
+    pub(crate) fn about(&self, l: LocalId) -> Fact {
+        match self.clone() {
+            Fact::NonNull(_) => Fact::NonNull(l),
+            Fact::Excludes(_, n) => Fact::Excludes(l, n),
+            Fact::NotBool(_, b) => Fact::NotBool(l, b),
+            Fact::Members(_, vs) => Fact::Members(l, vs),
+            Fact::Class(_, t) => Fact::Class(l, t),
+            Fact::HasKey(_, k) => Fact::HasKey(l, k),
+            Fact::Literals(_, xs) => Fact::Literals(l, xs),
         }
     }
 }
@@ -155,6 +173,7 @@ impl FnCx<'_, '_> {
             } => match self.truthy_discriminant(cond) {
                 Some(facts) => facts,
                 None => {
+                    self.note_tag_test(cond);
                     let (lt, lf) = self.falsy_member_facts(cond).unwrap_or_default();
                     let mut t = self.truthy_facts(cond);
                     t.extend(lt);
@@ -205,6 +224,7 @@ impl FnCx<'_, '_> {
                 | Fact::Class(l, _)
                 | Fact::Literals(l, _)
                 | Fact::Excludes(l, _)
+                | Fact::HasKey(l, _)
                 | Fact::NotBool(l, _) => l,
             };
             !gone.contains(l)
@@ -243,23 +263,10 @@ impl FnCx<'_, '_> {
 
     /// Facts of a nullable tested for truthiness (`if (user)`): when true, it is not null.
     pub(super) fn truthy_facts(&mut self, e: &ast::Expr) -> Vec<Fact> {
-        if let ast::ExprKind::Member {
-            object,
-            prop,
-            optional: true,
-        } = &e.kind
-        {
+        if super::expr::in_optional_chain(e) {
             // `a?.b` is truthy: `a` is not null, and `a.b` is truthy (`if (def?.transform)`).
-            let plain = ast::Expr {
-                kind: ast::ExprKind::Member {
-                    object: object.clone(),
-                    prop: prop.clone(),
-                    optional: false,
-                },
-                ..e.clone()
-            };
-            let mut facts = self.truthy_facts(object);
-            facts.extend(self.truthy_facts(&plain));
+            let mut facts = self.chain_facts(e);
+            facts.extend(self.truthy_facts(&without_optional(e)));
             return facts;
         }
         if let Some(l) = self.nullable_local(e) {
@@ -272,12 +279,15 @@ impl FnCx<'_, '_> {
     }
 
     /// Facts of `lhs == rhs` (true / false).
-    fn eq_facts(
+    pub(super) fn eq_facts(
         &mut self,
         lhs: &ast::Expr,
         rhs: &ast::Expr,
         strict: bool,
     ) -> (Vec<Fact>, Vec<Fact>) {
+        if let Some(facts) = self.chain_eq_facts(lhs, rhs, strict) {
+            return facts;
+        }
         if is_null(lhs) || is_null(rhs) {
             let (other, word) = match nothing_word(rhs) {
                 Some(w) => (lhs, w),
@@ -347,6 +357,7 @@ impl FnCx<'_, '_> {
         if let Some(facts) = self.discriminant_facts(other, &lit) {
             return facts;
         }
+        self.note_tag_test(other);
         // A union local, or a field path of one (`info.strategy === "only"`).
         let found = match self.union_local(other) {
             Some(x) => Some(x),
@@ -441,8 +452,18 @@ impl FnCx<'_, '_> {
         self.split_facts(l, nullable, u, &pred, none_matches)
     }
 
-    fn instanceof_facts(&mut self, e: &ast::Expr, ty: &ast::TypeExpr) -> (Vec<Fact>, Vec<Fact>) {
+    pub(super) fn instanceof_facts(
+        &mut self,
+        e: &ast::Expr,
+        ty: &ast::TypeExpr,
+    ) -> (Vec<Fact>, Vec<Fact>) {
+        if let Some(facts) = self.chain_instanceof_facts(e, ty) {
+            return facts;
+        }
         if self.is_promise_ctor(ty) {
+            if let Some(facts) = self.open_instance_facts(e, Tested::Promise) {
+                return facts;
+            }
             let Some((l, nullable, u)) = self.local_with_members(e) else {
                 return (vec![], vec![]);
             };
@@ -467,6 +488,9 @@ impl FnCx<'_, '_> {
     /// Facts for `e instanceof class`.
     pub(super) fn class_facts(&mut self, e: &ast::Expr, class: DefId) -> (Vec<Fact>, Vec<Fact>) {
         use super::expr::downcast::Instance;
+        if let Some(facts) = self.open_instance_facts(e, Tested::Class(class)) {
+            return facts;
+        }
         let found = match self.local_with_members(e) {
             Some(x) => Some(x),
             None => self

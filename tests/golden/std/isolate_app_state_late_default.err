@@ -1,0 +1,8 @@
+isolate_app_state_late_default.velt:8:31: error: `config` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_default.velt:8:31: `config` is assigned here, after the install
+isolate_app_state_late_default.velt:17:3: this runs it, after the install
+isolate_app_state_late_default.velt:10:32: error: `made` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_default.velt:10:32: `made` is assigned here, after the install
+isolate_app_state_late_default.velt:18:3: this runs it, after the install
+isolate_app_state_late_default.velt:19:3: error: `cache` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_default.velt:19:3: `fill(…)` changes `cache`, or a value it holds, here, after the install

@@ -8,26 +8,28 @@
 
 use velt_common::{std_module, Span};
 
+use super::constant::Value;
+use super::ops::number_of;
 use super::{Builder, Reported, Val, R};
 use crate::defs::DefInfo;
-use crate::gpu::ir::{BinOp, Builtin, Expr, Lit, Place, Ty, UnOp};
+use crate::gpu::ir::{Array, BinOp, Builtin, Expr, Form, Lit, Place, Ty, UnOp};
 use crate::hir::{self, DefId, TyId, TyKind};
 
-/// `e`, read from memory where it lies as its `numbers` or as it is, as a value of type `ty`.
-pub(super) fn loaded(ty: Ty, numbers: bool, e: Expr) -> Expr {
-    match numbers {
-        true => Expr::Load(ty, Box::new(e)),
-        false => e,
+/// `e`, read from memory where it lies in `form` or as it is, as a value of type `ty`.
+pub(super) fn loaded(ty: Ty, form: Option<Form>, e: Expr) -> Expr {
+    match form {
+        Some(form) => Expr::Load(ty, form, Box::new(e)),
+        None => e,
     }
 }
 
-/// `v` as it lies in memory, as its `numbers` or as it is.
-fn lying(v: Val, numbers: bool) -> Expr {
-    match (numbers, v.e) {
+/// `v` as it lies in memory, in `form` or as it is.
+fn lying(v: Val, form: Option<Form>) -> Expr {
+    match (form, v.e) {
         // As it was read: `out[i] = at[i]`.
-        (true, Expr::Load(_, e)) => *e,
-        (true, e) => Expr::Store(v.ty, Box::new(e)),
-        (false, e) => e,
+        (Some(form), Expr::Load(_, from, e)) if from == form => *e,
+        (Some(form), e) => Expr::Store(v.ty, form, Box::new(e)),
+        (None, e) => e,
     }
 }
 
@@ -43,30 +45,30 @@ pub(super) fn column(base: Expr, n: u8, k: u32) -> Val {
 }
 
 impl Builder<'_, '_> {
-    /// `e`, an element of a buffer, as a value of type `ty`.
+    /// `e`, an element of an array, as a value of type `ty`.
     pub(super) fn element(&self, ty: Ty, e: Expr) -> Expr {
-        loaded(ty, self.program.in_buffer(ty), e)
+        let form = match is_own(&e) {
+            true => None,
+            false => self.program.in_buffer(ty),
+        };
+        loaded(ty, form, e)
     }
 
     /// `v` as `place` holds it.
     pub(super) fn stored(&self, place: &Place, v: Val) -> Expr {
         match place {
             Place::Elem(..) => {
-                let numbers = self.program.in_buffer(v.ty);
-                lying(v, numbers)
+                let form = self.program.in_buffer(v.ty);
+                lying(v, form)
             }
-            Place::Var(_) => v.e,
+            Place::Var(_) | Place::Item(..) => v.e,
         }
     }
 
     /// The struct, vector or matrix `ty` with `fields`.
     pub(super) fn made_of(&self, ty: Ty, fields: Vec<Val>) -> Val {
         let e = match ty {
-            Ty::Struct(s) => {
-                let numbers = &self.program.structs[s.0].numbers;
-                let held = fields.into_iter().zip(numbers);
-                Expr::Make(s, held.map(|(v, numbers)| lying(v, *numbers)).collect())
-            }
+            Ty::Struct(s) => Expr::Make(s, fields.into_iter().map(|v| v.e).collect()),
             Ty::Vec(n) => Expr::Vec(n, fields.into_iter().map(|v| v.e).collect()),
             Ty::Ints(n) => Expr::Ints(n, fields.into_iter().map(|v| v.e).collect()),
             Ty::Bools(n) => Expr::Bools(n, fields.into_iter().map(|v| v.e).collect()),
@@ -166,11 +168,77 @@ impl Builder<'_, '_> {
         args: &[hir::Expr],
         span: Span,
     ) -> Option<R<Val>> {
-        self.vector_fn(d)?;
+        let (name, vector) = self.vector_fn(d)?;
+        if let ("component" | "withComponent", Ty::Vec(n) | Ty::Ints(n)) = (name.as_str(), vector) {
+            return Some(self.part_by_number(vector, n, args));
+        }
         Some(match self.values(args.iter()) {
             Ok(vals) => self.vector_of(d, vals, span).unwrap_or(Err(Reported)),
             Err(r) => Err(r),
         })
+    }
+
+    /// `v.component(i)`, and `v.withComponent(i, x)`: the vector `v` of `n` parts, but with `x` for that one. `i` is
+    /// brought to the nearest part there is, where it isn't known to be one.
+    fn part_by_number(&mut self, ty: Ty, n: u8, args: &[hir::Expr]) -> R<Val> {
+        let [v, i, x @ ..] = args else {
+            return Err(Reported);
+        };
+        let mut before = vec![self.expr(v)?];
+        for (e, index) in std::iter::once((i, true)).chain(x.iter().map(|x| (x, false))) {
+            let at = self.f.out.len();
+            let val = match index {
+                true => self.index_value(e)?,
+                false => self.expr(e)?,
+            };
+            if self.f.out.len() > at {
+                self.keep_before(&mut before, at);
+            }
+            before.push(val);
+        }
+        let mut vals = self.at_run_time(before).into_iter();
+        let (Some(v), Some(i)) = (vals.next(), vals.next()) else {
+            return Err(Reported);
+        };
+        let last = u32::from(n) - 1;
+        let there = self.most(&i.e).is_some_and(|k| k <= last);
+        let lit = |k: u32| match i.ty {
+            Ty::I32 => Lit::I32(k as i32),
+            _ => Lit::U32(k),
+        };
+        let i = match (there, i.known.and_then(|k| Value::Lit(k).whole())) {
+            (_, Some(k)) => Expr::Lit(lit(k
+                .clamp(0, last.into())
+                .try_into()
+                .map_err(|_| Reported)?)),
+            (true, None) => i.e,
+            (false, None) => {
+                let last = Expr::Lit(lit(last));
+                let i = match i.ty {
+                    Ty::I32 => Expr::Builtin(Builtin::Max, vec![i.e, Expr::Lit(lit(0))]),
+                    _ => i.e,
+                };
+                Expr::Builtin(Builtin::Min, vec![i, last])
+            }
+        };
+        let Some(x) = vals.next() else {
+            let part = match i {
+                Expr::Lit(Lit::U32(k)) => self.parts(&v.e, k as u8, 1),
+                Expr::Lit(Lit::I32(k)) => self.parts(&v.e, k as u8, 1),
+                i => Expr::Nth(Box::new([v.e, i])),
+            };
+            return Ok(value(part, number_of(ty)));
+        };
+        let i = match i {
+            Expr::Lit(Lit::U32(k)) => Expr::Lit(Lit::I32(k as i32)),
+            i if self.expr_ty(&i) == Ty::U32 => Expr::Convert(Ty::I32, Box::new(i)),
+            i => i,
+        };
+        let numbers = (0..i32::from(n)).map(|k| Expr::Lit(Lit::I32(k))).collect();
+        let (all, own) = (Expr::Ints(n, numbers), Expr::Ints(n, vec![i]));
+        let is_it = Expr::Binary(BinOp::Eq, Box::new(all), Box::new(own));
+        let x = self.splatted(&x, ty);
+        Ok(value(Expr::Select(Box::new([is_it, x, v.e])), ty))
     }
 
     /// What `d` gives for the arguments `vals`.
@@ -248,12 +316,16 @@ impl Builder<'_, '_> {
                 vector,
             ),
             ("clamp", [low, high]) => {
-                // The language's own may give the one in the middle where `low` is above `high`.
-                let from = Expr::Builtin(Builtin::Max, vec![first.e, self.splatted(low, vector)]);
-                value(
-                    Expr::Builtin(Builtin::Min, vec![from, self.splatted(high, vector)]),
-                    vector,
-                )
+                let low = value(self.splatted(low, vector), vector);
+                let high = value(self.splatted(high, vector), vector);
+                let e = match self.crossed(&low, &high, n) {
+                    true => {
+                        let from = Expr::Builtin(Builtin::Max, vec![first.e, low.e]);
+                        Expr::Builtin(Builtin::Min, vec![from, high.e])
+                    }
+                    false => Expr::Builtin(Builtin::Clamp, vec![first.e, low.e, high.e]),
+                };
+                value(e, vector)
             }
             ("step", [edge]) => value(
                 Expr::Builtin(Builtin::Step, vec![self.splatted(edge, vector), first.e]),
@@ -347,7 +419,7 @@ impl Builder<'_, '_> {
         let part = |base: &Expr| Expr::Part(Box::new(base.clone()), first, count);
         match base {
             // One number needs no vector.
-            Expr::Load(_, numbers) if count == 1 => part(numbers),
+            Expr::Load(.., numbers) if count == 1 => part(numbers),
             Expr::Vec(n, xs) | Expr::Ints(n, xs) if !base.has_call() && count == 1 => {
                 if let Some(x) = self.one_number(base) {
                     return x;
@@ -395,6 +467,11 @@ impl Builder<'_, '_> {
         };
         matches!(e, Expr::Ints(_, xs) if xs.iter().any(zero))
     }
+}
+
+/// Is it an element of a table or of an array the function made, which lie in no memory of Velt's?
+fn is_own(e: &Expr) -> bool {
+    matches!(e, Expr::Elem(Array::Local(_) | Array::Const(_), _))
 }
 
 fn first_of(vals: &[Val]) -> &Expr {

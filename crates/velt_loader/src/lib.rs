@@ -60,6 +60,7 @@ mod locate;
 mod more;
 mod old_extension;
 mod options;
+mod packages;
 mod paths;
 mod pick;
 mod resolve;
@@ -81,6 +82,7 @@ use velt_common::{std_modules, Diagnostic, Diagnostics, FileId, SourceMap, Span}
 use velt_sema::SourceModule;
 use velt_syntax::ast;
 
+pub use globals::LaterGlobals;
 use locate::Origin;
 pub use locate::{module_path, PackageImports, PackageResolver};
 pub use more::{
@@ -89,7 +91,7 @@ pub use more::{
 pub use options::{lazy_std_bodies, LoadOptions};
 use paths::{file_key, is_std_path, shown_in_package, shown_path};
 pub use resolve::resolve_module;
-pub use spec::{resolve_spec, ModuleRef};
+pub use spec::{package_module, resolve_spec, ModuleRef};
 pub use std_ast::StdAstCache;
 pub use std_root::{in_std, prelude_files, std_root};
 pub use std_snapshot::write_shipped as write_shipped_std_snapshot;
@@ -102,6 +104,8 @@ pub struct Loaded {
     pub root: usize,
     /// What [`load_more`] goes on from.
     pub state: LoadState,
+    /// The globals left out that generated code may need.
+    pub later: LaterGlobals,
 }
 
 /// Read and parse the root file, the extra roots ([`LoadOptions::extra_roots`]) and everything
@@ -192,9 +196,15 @@ pub fn load_program(
     loader.check_ambients();
     loader.declare_global_types();
     let modules = std::mem::take(&mut loader.modules);
+    let canonical = |file: &Path| {
+        let std = opts.std_root.clone().unwrap_or_default();
+        Origin::Std(std).canonical(file)
+    };
+    let later = LaterGlobals::of(std::mem::take(&mut loader.globals), &modules, canonical);
     Ok(Loaded {
         modules,
         root: root_index,
+        later,
         state: loader.into_state(),
     })
 }
@@ -230,6 +240,10 @@ struct Loader<'a, 'o> {
     said: globals::Said,
     /// Dependencies already warned about for the old source extension.
     warned_old_extension: std::collections::HashSet<String>,
+    /// What [`Loader::check_clash`] found, by dependency name.
+    clashes: HashMap<String, Result<(), locate::LocateError>>,
+    /// The dependencies already warned about for an npm package they win over (#2619).
+    shadowed: std::collections::HashSet<String>,
     /// npm packages found so far ([`vpm::npm`]).
     npm: vpm::npm::NpmResolver,
     /// Build-time constants and ambient declarations ([`ambient`]).
@@ -302,17 +316,8 @@ impl Loader<'_, '_> {
         let own = globals::bound_names(ast);
         let words = globals::Words::of(src);
         let mut stripped = None;
-        let (wanted, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.globals)
-            .into_iter()
-            .partition(|g| {
-                g.names.iter().any(|n| {
-                    ((!own.contains(n.as_str()) || globals::through_global_this(src, n))
-                        && globals::names_global(&words, ast, n, || {
-                            globals::in_code(src, ast, n, &mut stripped)
-                        }))
-                        || globals::compiler_needs_global(&words, ast, n)
-                })
-            });
+        let (wanted, rest): (Vec<_>, Vec<_>) = (std::mem::take(&mut self.globals).into_iter())
+            .partition(|g| globals::names_any(&g.names, (&words, ast), &own, &mut stripped));
         self.globals = rest;
         let Some(std) = self.opts.std_root.clone() else {
             return;
@@ -368,11 +373,15 @@ impl Loader<'_, '_> {
         }
         let index = self.modules.len();
         self.by_file.insert(key, index);
-        let is_dependency = matches!(origin, Origin::Package { .. });
+        let package = match &origin {
+            Origin::Package { name, .. } => Some(name.clone()),
+            _ => None,
+        };
         self.modules.push(SourceModule {
             path: canonical,
             is_std,
-            is_dependency,
+            package,
+            worker_class: locate::workers::class(self.opts.packages, path, &origin),
             extra: is_std && self.std_extras,
             file,
             ast,
@@ -608,7 +617,18 @@ impl Loader<'_, '_> {
         let module = match alias {
             Some(file) => ModuleRef::Relative { file },
             None => {
-                let classified = resolve_spec(spec, dir);
+                let in_std = matches!(from, Origin::Std(_));
+                let classified = packages::classify(spec, &importer, in_std, self.opts.packages);
+                if let (true, Ok(ModuleRef::Package { name, .. })) =
+                    (classified.declared, &classified.module)
+                {
+                    if let Err((msg, notes)) = self.check_clash(&importer, name) {
+                        return self.error(msg, notes, span);
+                    }
+                    if matches!(from, Origin::Root(_)) {
+                        self.warn_shadowed_npm(&importer, name, spec, span);
+                    }
+                }
                 match locate::npm_module(
                     &mut self.npm,
                     self.opts.packages,
@@ -622,8 +642,9 @@ impl Loader<'_, '_> {
                     }
                     Some(Err((msg, notes))) => return self.error(msg, notes, span),
                     None => {
-                        npm_missed = matches!(classified, Ok(ModuleRef::Package { .. }));
-                        match classified {
+                        npm_missed = !classified.declared
+                            && matches!(classified.module, Ok(ModuleRef::Package { .. }));
+                        match classified.module {
                             Ok(m) => m,
                             Err(msg) => {
                                 let notes = self.npm.workspace_note(&importer);
