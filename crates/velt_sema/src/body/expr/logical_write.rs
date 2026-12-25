@@ -96,6 +96,50 @@ impl FnCx<'_, '_> {
         self.mk(kind, unit, span)
     }
 
+    /// What is known here about the field path or variable `e`.
+    pub(super) fn facts_about(&mut self, e: &ast::Expr) -> Vec<Fact> {
+        let Some(l) = self.known_token(e) else {
+            return vec![];
+        };
+        let class = self.narrowed_class(l);
+        let kinds = [
+            Fact::NonNull(l),
+            Fact::Excludes(l, hir::Nothing::Null),
+            Fact::Excludes(l, hir::Nothing::Undefined),
+            Fact::NotBool(l, true),
+            Fact::NotBool(l, false),
+            Fact::Members(l, vec![]),
+            Fact::Literals(l, [].into()),
+        ];
+        let facts = kinds.iter().filter_map(|f| self.known_fact(f));
+        facts.chain(class.map(|t| Fact::Class(l, t))).collect()
+    }
+
+    /// The path `target` is, with the object it is a member of held in a temporary, as reading that
+    /// twice could run a proxy's trap twice (`read_twice`): `facts`, known of it as it was, are
+    /// known of it.
+    pub(super) fn narrow_as(&mut self, target: &ast::Expr, facts: &[Fact]) {
+        if facts.is_empty() {
+            return;
+        }
+        let Some(l) = self.field_token(target) else {
+            return;
+        };
+        facts.iter().for_each(|f| self.narrow(&f.about(l)));
+    }
+
+    /// `target` was written as [`Self::narrow_as`] says, and is not null if `facts` say so: where
+    /// only that will do, as after a cast (`cast_narrowed`). Something else may replace the object
+    /// meanwhile, and a read that takes any value (`const z = x.a.b`) gives what is there then.
+    pub(super) fn narrow_written(&mut self, target: &ast::Expr, facts: &[Fact]) {
+        if !facts.iter().any(|f| matches!(f, Fact::NonNull(_))) {
+            return;
+        }
+        if let Some(l) = self.field_token(target) {
+            self.narrow(&Fact::Excludes(l, hir::Nothing::Both));
+        }
+    }
+
     /// What is known here about the variable or path `f` is about, as a fact of the same kind.
     fn known_fact(&self, f: &Fact) -> Option<Fact> {
         match f {
@@ -104,6 +148,7 @@ impl FnCx<'_, '_> {
                 (self.is_narrowed(*l) || self.excludes(*l, *n)).then(|| f.clone())
             }
             Fact::NotBool(l, b) => self.not_bool(*l, *b).then(|| f.clone()),
+            Fact::HasKey(l, k) => self.knows_key(*l, *k).then(|| f.clone()),
             Fact::Members(l, _) => (self.allowed_members(*l)).map(|vs| Fact::Members(*l, vs)),
             Fact::Class(l, _) => self.narrowed_class(*l).map(|t| Fact::Class(*l, t)),
             Fact::Literals(l, _) => match scope_known(&self.f.scopes, *l) {

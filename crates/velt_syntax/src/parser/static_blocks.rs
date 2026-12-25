@@ -21,7 +21,7 @@ impl Parser<'_> {
         let n = self.static_blocks;
         self.static_blocks += 1;
         self.bump(); // static
-        let body = self.parse_body_of(false)?;
+        let body = self.parse_member_body(false)?;
         for r in own_returns(&body.stmts) {
             // TS18041; a SyntaxError in JavaScript.
             self.error(
