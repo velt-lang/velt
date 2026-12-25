@@ -5,13 +5,14 @@
 //! Each instance a generator wrote names its types by handles ([`super::handles`]): positions
 //! in the walk from the type arguments of a demanded instance, identified by its fingerprint.
 //! So the phase computes the demand, walks each demanded instance's types, and then collects
-//! and checks the generated modules whose instances are all demanded. Their code may demand
-//! more instances (generated in a later round, whose module waits for that demand), so it
-//! repeats until no module becomes ready. A module whose instances are not demanded any more
-//! (offered from an earlier build for types that changed) is left out, and the instances its
-//! code would have bound are missing, so they are generated again.
+//! and checks the generated modules whose instances are all demanded, and with them each instance
+//! their code names a type through (another module's, maybe). Their code may demand more
+//! instances (generated in a later round, whose module waits for that demand), so it repeats
+//! until no module becomes ready. A module with one that is not demanded any more (offered from an
+//! earlier build, or made in an earlier round, for types that changed) is left out, and the
+//! instances its code would have bound are missing, so they are generated again.
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::{demand, handles, model, GenInstance};
 use crate::ctx::{Ctx, Item};
@@ -82,6 +83,8 @@ pub(crate) fn run(cx: &mut Ctx) {
             .collect(),
         None => vec![],
     };
+    // The instances whose types each module's code names, read once.
+    let mut named: FxHashMap<String, FxHashSet<String>> = FxHashMap::default();
     let mut builder = model::Builder::new();
     crate::type_level::instances::reach_spreads(cx);
     // The demand and its keys, computed again only once checked code may have added to them:
@@ -124,10 +127,14 @@ pub(crate) fn run(cx: &mut Ctx) {
         let walks = &cx.gen.binding.handles.walks;
         let demanded =
             |i: &&GenInstance| i.fingerprint.is_empty() || walks.contains_key(&i.fingerprint);
+        for (m, path) in &pending {
+            (named.entry(path.clone())).or_insert_with(|| handles::named(&cx.modules[*m].ast));
+        }
         let (ready, waiting): (Vec<_>, Vec<_>) = pending.into_iter().partition(|(_, path)| {
             (gen.instances.iter())
                 .filter(|i| i.body_module == *path)
                 .all(|i| demanded(&i))
+                && named[path].iter().all(|key| walks.contains_key(key))
         });
         pending = waiting;
         if !ready.is_empty() {

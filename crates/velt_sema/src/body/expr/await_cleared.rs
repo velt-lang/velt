@@ -374,6 +374,27 @@ impl FnCx<'_, '_> {
         false
     }
 
+    /// The type of the visible local `name` in a `typeof name` type: of one that holds
+    /// what an `await` of a place that may have been cleared gave (`awaited_copy`), without the nothing,
+    /// as TypeScript has it.
+    pub(crate) fn queried_local_ty(&self, name: &str) -> Option<TyId> {
+        let ty = self.peek_local_ty(name)?;
+        let (at, mut l) = self.peek_local(name)?;
+        // From the frame that has it, through its captures, to the one that declares it.
+        let frames = std::iter::once(&self.f).chain(self.outer.iter().rev());
+        for f in frames.skip_while(|f| !std::ptr::eq(*f, at)) {
+            if f.tested.copies.contains(&l) {
+                let left = self.cx.ty.core(ty).filter(|c| *c != self.cx.ty.never);
+                return Some(left.unwrap_or(ty));
+            }
+            match f.captures.iter().find(|c| c.inner == l) {
+                Some(c) => l = c.outer,
+                None => break,
+            }
+        }
+        Some(ty)
+    }
+
     /// Is `l` a checked copy (`checked_copies`) of a value that may have changed since a test
     /// before the copy narrowed it to members of its union? An awaited one, and one of a path that
     /// a write narrowed, is only narrowed by tests of its own.
