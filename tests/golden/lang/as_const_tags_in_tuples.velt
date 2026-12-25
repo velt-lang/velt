@@ -1,0 +1,11 @@
+// check: no leaks
+// A missing tag whose error is about a mixed array literal `as const` too, which has to be a tuple.
+const r = (k: boolean) => (k ? { ok: "y" as const, v: 1 } : { ok: "n" as const, e: "no" });
+const mixed = ["a", { id: 7 }] as const;
+const x = r(mixed[1].id > 3);
+console.log(x.ok === "y" ? x.v + mixed[1].id : x.e + mixed[0]);
+const a = [r(true), "z"] as const;
+const h = a[0];
+if (h.ok === "y") {
+  console.log(h.v, a[1].length);
+}

@@ -158,6 +158,13 @@ fn std_dispatches_over_the_program_s_classes() {
     ]);
 }
 
+/// A std body with a `catch` that only the program's generated code reaches (`ownToJSON` of
+/// `JSON.stringify`) asks what the functions it calls throw for the program (`glue::before_throws`).
+#[test]
+fn a_catch_generated_code_reaches_has_the_program_s_errors() {
+    run_by_units(&["lang/proxy_throws_reason_one"]);
+}
+
 /// std's calls through an interface the program implements reject with what the program's
 /// implementations throw: a `Promise<T, E>` std's unit typed without those is typed again.
 #[test]
@@ -345,6 +352,17 @@ fn std_s_types_are_not_the_program_s() {
     run_by_units(&[
         "lang/any_iterator_next_values",
         "lang/any_iterator_concrete_result",
+    ]);
+}
+
+/// std's members that a program's class inherits and implements an interface with keep their modes
+/// beside std's frozen unit (`units::raised`, `Ctx::fix_modes`): the unit is not written.
+#[test]
+fn a_class_implements_an_interface_with_std_s_members() {
+    run_by_units(&[
+        "lang/iface_inherited_std_members",
+        "std/error_own_keys",
+        "std/set_map_return_this",
     ]);
 }
 

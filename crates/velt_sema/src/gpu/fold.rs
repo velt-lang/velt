@@ -180,6 +180,17 @@ pub(crate) fn builtin(f: Builtin, args: &[f32]) -> Option<Folded> {
         Builtin::Min => x.min(y?),
         Builtin::Pow => x.powf(y?),
         Builtin::Fract => x - x.floor(),
+        // As velt/gpu's functions, which count in `f32`.
+        Builtin::Clamp => x.max(y?).min(args.get(2).copied()?.into()),
+        Builtin::Mix => {
+            let [a, b, t] = args else { return None };
+            (a * (1.0 - t) + b * t).into()
+        }
+        Builtin::Smoothstep => {
+            let [low, high, x] = args else { return None };
+            let t = ((x - low) / (high - low)).clamp(0.0, 1.0);
+            (t * t * (3.0 - 2.0 * t)).into()
+        }
         // What a vector is made of isn't followed.
         Builtin::Cross
         | Builtin::Distance
@@ -188,7 +199,6 @@ pub(crate) fn builtin(f: Builtin, args: &[f32]) -> Option<Folded> {
         | Builtin::Dot
         | Builtin::Equal
         | Builtin::Length
-        | Builtin::Mix
         | Builtin::Normalize
         | Builtin::Reflect
         | Builtin::Step
