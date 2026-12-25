@@ -78,6 +78,7 @@ mod any_to_record;
 mod any_try_set;
 mod any_tuple;
 mod any_unbox_slow;
+mod any_unbox_union;
 mod any_union_object;
 mod any_view;
 mod app_fn_values;

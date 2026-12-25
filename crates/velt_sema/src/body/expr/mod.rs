@@ -5,6 +5,7 @@ mod abstract_ctor;
 mod access;
 mod accessor_rmw;
 mod added_props;
+mod and_value;
 mod any_apply;
 mod any_hints;
 mod any_key_write;
