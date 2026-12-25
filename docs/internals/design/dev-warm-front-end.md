@@ -179,7 +179,11 @@ kept check or since the running version is lowered again, with what those newly 
 the rebuilt functions come back (`Delta`). The delta is applied to the running version's
 optimized program; only the changed functions are verified (`velt_vir::verify_changed`, with the
 program-wide checks), optimized (`velt_opt::optimize_debug_delta`) and compared by the JIT
-(`DevSession::reload_changed`, `Facts::update`, which fingerprints only the changed functions).
+(`DevSession::reload_changed`). The session keeps the spellings of the running version's types and
+statics and indexes over its facts (`dev/kept.rs`, made after a swap, when nobody waits), so only
+the changed functions are fingerprinted and classified; where the program's tables did more than
+grow, the facts are gathered whole again (`Facts::update`). `VELT_DEV_VERIFY=1` does both and
+compares. The code is compiled from the part of the program it names (`dev/part.rs`).
 
 The splice is refused, and the program lowered whole (still from the warm check), when the type
 table differs; an interface other than that of a closure of an edited file changes; lowering

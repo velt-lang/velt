@@ -1,0 +1,15 @@
+import { listen, TcpStream } from "velt/net";
+
+async function answer(conn: TcpStream): Promise<void> {
+  await conn.write("HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello");
+  conn.close();
+}
+
+async function main() {
+  const listener = await listen("127.0.0.1:8080");
+  console.log("listening");
+  while (true) {
+    const conn = await listener.accept();
+    spawn(answer(conn));
+  }
+}
