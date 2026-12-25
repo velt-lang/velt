@@ -76,7 +76,7 @@ export class Builder {
  * The element's HTML, as Hono's `await (<App />).toString()` renders it: every async component
  * awaited (they all started when their elements were built, so they load concurrently).
  */
-export async function renderToString(el: Element): Promise<string, RenderError> {
+export async function renderToString(el: Element): Promise<string> throws RenderError {
   let out = el.html;
   for (let i = 0; i < el.waits.length; i++) {
     const done = await el.waits[i];

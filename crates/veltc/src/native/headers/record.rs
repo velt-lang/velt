@@ -321,6 +321,12 @@ mod tests {
         assert_eq!(file_digest(&a), file_digest(&b));
         std::fs::write(&b, "int f(void);\r\nint h(void);\r\n").unwrap();
         assert_ne!(file_digest(&a), file_digest(&b));
+        // A `\r` on its own is text, and the digest is the one records already hold.
+        let same = "04fc4ffde08bf20ee8ca412c09ee390a117b18bd50674a57085177f7e0b570f2";
+        std::fs::write(&a, "int f(void);\rint g(void);\n\r").unwrap();
+        std::fs::write(&b, "int f(void);\rint g(void);\r\n\r").unwrap();
+        assert_eq!(file_digest(&a).as_deref(), Some(same));
+        assert_eq!(file_digest(&b).as_deref(), Some(same));
     }
 
     const TARGET: &str = "x86_64-linux-gnu";

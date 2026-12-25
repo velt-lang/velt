@@ -48,14 +48,14 @@ manifest), `native headers`, `native build` and `clean --cache`.
 `<package>/target/velt/install-<triple>.json` (`install-none.json` for a command without a target): the
 packages of the last install, so that a build opens them without resolving anything.
 `packages/vpm/src/install/record.velt` writes it, `crates/vpm/src/record.rs` reads it, and both have its
-`format` (1).
+`format` (3).
 
 | Field | |
 |---|---|
 | `format`, `velt` | the format, and the version of the toolchain that wrote it |
 | `target` | the target triple, or `null` |
 | `registry`, `cache` | the registry asked (a URL or a directory) and the cache directory |
-| `fromSource` | whether `$VELT_NATIVE_FROM_SOURCE` was `1` |
+| `fromSource` | `$VELT_NATIVE_FROM_SOURCE`, `""` when it isn't set |
 | `locked` | whether `--locked` accepts the lockfile as it is |
 | `workspace`, `members` | the workspace's root, or `null`, and its members' directories |
 | `inputs` | every manifest, the lockfile and the workspace file, each with its SHA-256 (`""` for one that wasn't there) |

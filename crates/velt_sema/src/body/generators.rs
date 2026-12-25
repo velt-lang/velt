@@ -51,7 +51,7 @@ impl FnCx<'_, '_> {
         }
         let infer = self.f.infer_yields.is_some();
         let h = match (delegate, arg) {
-            (true, _) if infer => self.yield_star_inferred(span),
+            (true, arg) if infer => self.yield_star_inferred(arg, span),
             (false, arg) if infer => self.yield_inferred(arg, span),
             (true, Some(a)) => match self.yield_delegate(a, t, span) {
                 Some(h) => h,
@@ -82,14 +82,15 @@ impl FnCx<'_, '_> {
             Some(a) if self.f.is_async => self.yielded_awaiting(a, t),
             Some(a) => self.expr_coerce(a, t, Want::Move),
             None if t == self.cx.ty.unit || self.cx.ty.is_bottom(t) => self.unit_expr(span),
-            None => {
+            // `undefined`, where `T` holds it.
+            None => self.no_next_value(t, span).unwrap_or_else(|| {
                 let tn = self.cx.display(t);
                 self.cx.error(
                     Diagnostic::error(format!("`yield` needs a value of type `{tn}`"), span)
-                        .with_note("a bare `yield` is only allowed in a `Generator<void>`"),
+                        .with_note("a bare `yield` is only allowed in a `Generator<void>`, and where the type allows `undefined`"),
                 );
                 self.error_expr(span)
-            }
+            }),
         };
         // In a program that calls `throw()`, a `yield` in a `try` with a `catch` may throw
         // what `throw()` passes in, as an `any` (`ts_protocol::calls_throw`).
@@ -118,8 +119,9 @@ impl FnCx<'_, '_> {
         self.mk(kind, ty, span)
     }
 
-    /// The value of a `yield` of type `n` resumed by a `next()` without a value: `undefined`
-    /// as an `n`, when `n` holds it (`None`: such a resume panics).
+    /// The value of a `yield` of type `n` resumed by a `next()` without a value, and of a bare
+    /// `yield` in a generator of `n`: `undefined` as an `n`, when `n` holds it (`None`: such a
+    /// resume panics, such a `yield` is an error).
     fn no_next_value(&mut self, n: TyId, span: Span) -> Option<hir::Expr> {
         let dynamic = matches!(
             self.cx.dynamic(n),
@@ -277,7 +279,7 @@ impl FnCx<'_, '_> {
 
     /// `yield* src`: `for (const <yield@N> of src) { yield <yield@N>; }`, or `for await` in an
     /// async generator (module docs).
-    fn yield_star(&mut self, src: &ast::Expr, span: Span) -> hir::Expr {
+    pub(super) fn yield_star(&mut self, src: &ast::Expr, span: Span) -> hir::Expr {
         let name = ast::Ident {
             name: format!("<yield@{}>", span.lo),
             span,

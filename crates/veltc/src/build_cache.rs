@@ -17,8 +17,17 @@ pub fn cache() -> Option<&'static Cache> {
 }
 
 fn open() -> Option<Cache> {
-    let root = root()?;
-    Some(Cache::new(&root, limit()))
+    Some(with_limit(&root()?, limit()))
+}
+
+/// The cache at `root` ([`root`]), kept under `limit`.
+pub fn with_limit(root: &Path, limit: u64) -> Cache {
+    let cache = Cache::new(root, limit);
+    let named = std::env::var_os("VELT_BUILD_CACHE").is_some_and(|v| !v.is_empty());
+    match named {
+        true => cache,
+        false => cache.at_home(),
+    }
 }
 
 /// Who compiles: this velt's version line and its executable's size and modification time (a
@@ -162,6 +171,12 @@ impl Drop for KeptUnderLimit {
     fn drop(&mut self) {
         self.1 = None;
         self.0.collect_garbage_if_due();
+        if self.0.is_unkept() {
+            crate::style::warning(
+                "the directory $VELT_BUILD_CACHE names has other files than the build cache's, so \
+                 velt removes nothing there and the cache can outgrow its limit; name an empty one",
+            );
+        }
     }
 }
 

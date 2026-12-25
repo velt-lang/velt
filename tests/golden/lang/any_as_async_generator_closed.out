@@ -1,0 +1,16 @@
+1
+break closed
+after break true
+1
+call closed
+true
+after call true
+1
+2
+shared goes on
+3
+shared closed
+after unread true
+1
+throw closed
+caught x

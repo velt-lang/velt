@@ -8,7 +8,6 @@
 use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::net::TcpListener;
-use std::path::PathBuf;
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 
@@ -19,7 +18,7 @@ pub struct Built {
     /// Whether the build succeeded.
     pub ok: bool,
     /// Every source file the build read.
-    pub files: Vec<PathBuf>,
+    pub files: Vec<handover::ReadFile>,
     /// The host's connection, waiting for `go`.
     pub stream: Stream,
     /// The host's process id, where the platform tells (to ignore a report from a host the

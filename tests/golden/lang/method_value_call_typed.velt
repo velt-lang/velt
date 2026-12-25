@@ -1,0 +1,33 @@
+// A method that keeps its array and object arguments, read through `any` and called without its object
+// as the `() => void` it is held as: the program stops with that reason, and reads no argument of the
+// method's, as none is there. Node says the same of `this` being undefined.
+interface Ev {
+  n: number;
+}
+
+class Keeper {
+  lists: number[][] = [];
+  last: Ev = { n: 0 };
+  keep(xs: number[], e: Ev): void {
+    this.lists.push(xs);
+    this.last = e;
+  }
+}
+
+function forward<T extends object>(t: T): T {
+  return new Proxy(t, {
+    get(o, k, r) {
+      return Reflect.get(o, k, r);
+    },
+  });
+}
+
+const seen = forward(new Keeper());
+seen.keep([1, 2], { n: 3 });
+console.log(seen.lists.length, seen.last.n);
+
+const held: any = new Keeper();
+const keep = held.keep as () => void;
+console.log(typeof keep);
+keep();
+console.log("not reached");

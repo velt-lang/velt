@@ -4,8 +4,8 @@
 mod common;
 
 use common::programs::{err_src, load_src};
-use velt_sema::generated::{Demand, GenInput};
-use velt_sema::{CheckOptions, Checked};
+use velt_sema::generated::{Demand, GenInput, GenInstance, GenModule};
+use velt_sema::{CheckOptions, Checked, SourceModule};
 
 const PROGRAM: &str = r#"
 declare generated("./gen") function describe<T>(): string;
@@ -407,5 +407,75 @@ fn a_line_formatted_as_the_program_runs_asks_for_no_generated_function() {
             panic!("generated functions asked for: {asked:?}");
         }
         other => panic!("not a checked program: {other:?}"),
+    }
+}
+
+/// Code may name a type through an instance of another generated module (the first whose walk
+/// reaches it). When a later check asks for that instance no more, as its types changed, the code
+/// waits with it and is asked for again: it was checked, and named no type.
+#[test]
+fn code_that_names_a_type_of_an_instance_gone_is_asked_for_again() {
+    let mut l = load_src(PROGRAM);
+    let d = demand(PROGRAM);
+    let array = (d.requests.iter())
+        .find(|r| d.model.types[r.type_args[0] as usize].display == "f64[]")
+        .expect("an instance for f64[]");
+    let own = format!("__type<{:?}, 0>", array.fingerprint);
+    let main = l.modules[l.root].path.clone();
+    for (named, ready) in [(array.fingerprint.as_str(), true), ("gone", false)] {
+        let path = format!("<generated>/{main}/{named}");
+        let text = format!(
+            "function body(): string {{\n  const none: __type<{named:?}, 0>[] = [];\n  return `${{none.length}}`;\n}}\n"
+        );
+        let file = l.sm.add(format!("{path}.velt"), text.clone());
+        let (ast, errors) = velt_syntax::parse_file(file, &text);
+        assert!(errors.is_empty(), "{errors:?}");
+        let source = SourceModule {
+            path: path.clone(),
+            is_std: false,
+            file,
+            ast,
+            imports: l.modules[l.root].imports.clone(),
+            jsx_runtime: None,
+            lazy_bodies: Default::default(),
+            package: None,
+            worker_class: Default::default(),
+            extra: false,
+        };
+        let input = GenInput {
+            instances: vec![GenInstance {
+                module: main.clone(),
+                function: "describe".into(),
+                type_args: vec![own.clone()],
+                body: "body".into(),
+                body_module: path.clone(),
+                fingerprint: array.fingerprint.clone(),
+            }],
+            modules: vec![GenModule {
+                path,
+                declaring: main.clone(),
+                access: vec![],
+            }],
+            files: vec![file],
+        };
+        let (out, diags) = velt_sema::check_generating(
+            &l.modules,
+            l.root,
+            CheckOptions::default(),
+            &input,
+            &[source],
+            None,
+            None,
+        );
+        assert!(diags.iter().all(|d| !d.is_error()), "{}", l.render(&diags));
+        let Some(Checked::Demand(d)) = out else {
+            panic!("no demand: `User` has no code");
+        };
+        let missing: Vec<&str> = (d.requests.iter())
+            .filter(|r| d.functions[r.function].generator == "./gen")
+            .map(|r| d.model.types[r.type_args[0] as usize].display.as_str())
+            .collect();
+        assert_eq!(missing.contains(&"f64[]"), !ready, "{missing:?}");
+        assert!(missing.contains(&"User"), "{missing:?}");
     }
 }

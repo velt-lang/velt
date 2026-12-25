@@ -1,0 +1,66 @@
+// An async closure that changes what it captured stays on its task, also as the `cause` of an
+// error that is sent, however the error was given it.
+async function tick(): Promise<void> {
+  await Promise.resolve();
+}
+
+async function run(e: Error): Promise<void> {
+  const f: any = e.cause;
+  await f();
+}
+
+class Wrapped extends Error {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+  }
+}
+
+async function inLiteral(): Promise<number> {
+  let a = 0;
+  const cause = async () => {
+    await tick();
+    a++;
+  };
+  await spawn(run(new Error("m", { cause })));
+  return a;
+}
+
+async function assigned(): Promise<number> {
+  let b = 0;
+  const e = new Error("m");
+  e.cause = async () => {
+    await tick();
+    b++;
+  };
+  await spawn(run(e));
+  return b;
+}
+
+async function spread(): Promise<number> {
+  let c = 0;
+  const from = {
+    cause: async () => {
+      await tick();
+      c++;
+    },
+  };
+  await spawn(run(new Wrapped("m", { ...from })));
+  return c;
+}
+
+async function byKey(key: string): Promise<number> {
+  let d = 0;
+  const e: any = new TypeError("m");
+  e[key] = async () => {
+    await tick();
+    d++;
+  };
+  await spawn(run(e as Error));
+  return d;
+}
+
+async function main() {
+  console.log(await inLiteral(), await assigned(), await spread(), await byKey("cause"));
+}
+
+main();

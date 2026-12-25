@@ -42,6 +42,11 @@ crate::units::codec::structs! {
 }
 
 impl GuardCalls {
+    /// Is there a call that could narrow?
+    pub(super) fn any(&self) -> bool {
+        !self.candidates.is_empty()
+    }
+
     /// A round in which the calls `narrowed` narrow.
     pub(super) fn assuming(narrowed: Vec<Span>) -> GuardCalls {
         GuardCalls {

@@ -146,6 +146,11 @@ impl LocMap {
             .unwrap_or(false)
     }
 
+    /// The path of `file` as texts of the program show it.
+    pub(super) fn shown_path(&self, file: velt_common::FileId) -> Option<&str> {
+        self.shown.get(file.0 as usize).map(String::as_str)
+    }
+
     /// Whether `loc` lies in a standard-library file.
     pub(super) fn is_std_loc(&self, loc: SrcLoc) -> bool {
         self.std_files
@@ -197,7 +202,19 @@ impl FnLower<'_, '_> {
             .as_ref()
             .and_then(|m| m.loc(span).map(|l| m.describe(l)))
             .unwrap_or_else(|| "an unknown location".into());
-        self.str_lit(&text)
+        // Read from its object, so that the code holds neither the text nor its length.
+        let id = self.cx.position_object(&text);
+        let p = self.rvalue_temp(
+            Ty::Ptr,
+            vir::Rvalue::Use(Operand::Const(vir::Const::Static(id), Ty::Ptr)),
+        );
+        match p {
+            Operand::Copy(p) => Operand::Copy(super::operand::proj(
+                &p,
+                vir::Proj::Deref(Ty::Agg(vir::STR_AGG)),
+            )),
+            _ => super::ice("a temporary that is not a place"),
+        }
     }
 
     /// Make `span` the location of the statements emitted from now on; returns the previous
@@ -263,7 +280,7 @@ impl FnLower<'_, '_> {
             return Operand::Copy(vir::Place::local(p));
         }
         let suffix = self.panic_suffix();
-        let id = self.cx.static_str_object(&suffix);
+        let id = self.cx.position_object(&suffix);
         Operand::Const(vir::Const::Static(id), Ty::Ptr)
     }
 
@@ -273,8 +290,14 @@ impl FnLower<'_, '_> {
     pub(super) fn panic_text(&mut self, msg: &str) -> Operand {
         let str_agg = Ty::Agg(vir::STR_AGG);
         if self.panic_loc() != Some(ARG_LOC) {
-            let text = format!("{msg}{}", self.panic_suffix());
-            let lit = self.panic_lit(&text);
+            let suffix = self.panic_suffix();
+            if !suffix.is_empty() {
+                let key = format!("{SYMBOL_KEY_PREFIX}Symbol(");
+                let text = format!("{}{suffix}", msg.replace(&key, "Symbol("));
+                let id = self.cx.position_object(&text);
+                return Operand::Const(vir::Const::Static(id), Ty::Ptr);
+            }
+            let lit = self.panic_lit(msg);
             return self.operand_addr(lit, str_agg);
         }
         let lit = self.panic_lit(msg);

@@ -14,12 +14,18 @@
 //! |---|---|---|
 //! | `=== null`, `=== undefined`, `===` another value | what Node gives | `cast_null_compare`, `cast_null_eq` |
 //! | `typeof` | `"object"` | `or_cast_null` |
+//! | `switch` on it, or on its `typeof` | the case Node takes | `body/switch/cases.rs` |
+//! | `instanceof` | `false` | `cast_null_instance` |
 //! | truthiness, `== null`, `??`, `\|\|`, `?.`, the left of `&&` in a condition | what Node gives | `null_tested` |
 //! | `console.log`, a template, `String()`, string `+` | `null` | `shown_cast_null` |
 //! | converted to an `any`, `unknown` or `T \| null \| undefined` | the `null` | `or_cast_null` |
 //! | `const w = v`, `v = <cast>` | `w`, `v` hold the `null` | `cast_null_decl`, `cast_null_assign` |
 //! | a variable with a written type, a written result type, an assignment | `undefined` | `null_place` |
 //! | a parameter of a function called by its name, with no default and not optional | `undefined` | `null_args` |
+//!
+//! In a program with proxies, where a cast between object types goes through `any`
+//! (`comparable_cast`), all this holds of a `T | null` cast to `T | undefined` too
+//! (`state.value as Cat | undefined`, #6287).
 //!
 //! After `v !== undefined` or `typeof v`, which a `null` passes, the reads of `v` as a `T` are
 //! checked too (`null_kept`); after a test a `null` fails (`if (v)`, `v != null`) they need not be.
@@ -64,7 +70,11 @@ impl FnCx<'_, '_> {
             return None;
         };
         // One this module made (`split_cast`).
-        if matches!(&expr.kind, ast::ExprKind::Ident(id) if id.name.starts_with(HELD)) {
+        let held = match &expr.kind {
+            ast::ExprKind::NonNull(x) => &x.kind,
+            k => k,
+        };
+        if matches!(held, ast::ExprKind::Ident(id) if id.name.starts_with(HELD)) {
             return None;
         }
         // Its errors are the cast's own check's to report.
@@ -73,7 +83,18 @@ impl FnCx<'_, '_> {
         self.cx.diags.truncate(diags);
         self.takes_null(target).then_some(())?;
         let operand = self.remembered_type(expr)?;
-        self.cx.dynamic(operand).is_some().then_some((expr, ty))
+        let null = self.cx.dynamic(operand).is_some()
+            || self.object_or_null(operand)
+                && self.viewable(self.cx.ty.core(target).unwrap_or(target));
+        null.then_some((expr, ty))
+    }
+
+    /// Is `t` a `T | null` (or `T | null | undefined`) of an object type `T`?
+    fn object_or_null(&mut self, t: TyId) -> bool {
+        (self.cx.ty.nothing_of(t)).is_some_and(Nothing::has_null)
+            && !self.cx.has_type_params(t)
+            && (self.cx.ty.core(t))
+                .is_some_and(|c| self.cx.dynamic(c).is_none() && self.object_members(c).is_some())
     }
 
     /// Is `t` a `T | undefined` whose `T` holds no `null` itself?
@@ -124,6 +145,9 @@ impl FnCx<'_, '_> {
             span: operand.span,
         };
         let held = self.expr(operand, None, Want::Move);
+        // A `T | null` that is no `null` is a `T`.
+        let present = self.cx.ty.nothing_of(held.ty) == Some(Nothing::Null)
+            && self.cx.dynamic(held.ty).is_none();
         self.hidden_local(name.clone(), held, false, out);
         let held = synth(ast::ExprKind::Ident(name), operand.span);
         let null = synth(ast::ExprKind::Lit(ast::Lit::Null), span);
@@ -135,6 +159,10 @@ impl FnCx<'_, '_> {
             },
             span,
         );
+        let held = match present {
+            true => synth(ast::ExprKind::NonNull(Box::new(held)), operand.span),
+            false => held,
+        };
         let cast = ast::ExprKind::Cast {
             expr: Box::new(held),
             ty: ty.clone(),
@@ -447,6 +475,33 @@ impl FnCx<'_, '_> {
         };
         let h = self.expr(&synth(kind, span), None, Want::Borrow);
         Some(self.with_lets(lets, h))
+    }
+
+    /// `e instanceof ty` where `e` may be the `null` of a cast, which is no instance.
+    pub(super) fn cast_null_instance(
+        &mut self,
+        e: &ast::Expr,
+        ty: &ast::TypeExpr,
+        span: Span,
+    ) -> Option<hir::Expr> {
+        let no = |s: &mut Self| s.bool_lit(false, span);
+        self.or_cast_null(e, no, |s, e| s.instanceof(e, ty, span))
+    }
+
+    /// Is the value tested for `typeof` `tag` one whose `null` was asked first (`or_cast_null`) and
+    /// has that tag? The test is no mistake then, when no member of the type has it.
+    pub(super) fn cast_null_has(&self, tag: &str) -> bool {
+        self.null_flag_read && tag == "object"
+    }
+
+    /// Is `e` a cast that may take a `null`?
+    pub(crate) fn is_null_cast(&mut self, e: &ast::Expr) -> bool {
+        !self.null_flag_read && self.cast_to_undefined(e).is_some()
+    }
+
+    /// Is `e` a variable that may hold the `null` of a cast?
+    pub(crate) fn may_be_cast_null(&self, e: &ast::Expr) -> bool {
+        !self.null_flag_read && self.null_flag(e).is_some()
     }
 
     /// `f` with the reads of variables with hidden ones as they are: it asks the hidden ones.

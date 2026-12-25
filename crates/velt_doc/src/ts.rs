@@ -319,7 +319,8 @@ impl TsPrinter<'_> {
             .iter()
             .map(|s| {
                 let flags = (m.is_static, m.is_getter, m.is_setter, m.is_abstract);
-                self.accessor_in(s, flags, outer)
+                let word = if m.is_protected { "protected " } else { "" };
+                format!("{word}{}", self.accessor_in(s, flags, outer))
             })
             .collect();
         indented(&self.doc_comment(m.decl.sig.span.lo), &lines.join("\n  "))
@@ -507,7 +508,10 @@ impl TsPrinter<'_> {
         let params: Vec<String> = generics
             .iter()
             .map(|g| {
-                let mut out = g.name.name.clone();
+                let mut out = match g.constant {
+                    true => format!("const {}", g.name.name),
+                    false => g.name.name.clone(),
+                };
                 let bounds: Vec<String> = g.bounds.iter().filter_map(|b| self.bound(b)).collect();
                 if !bounds.is_empty() {
                     out.push_str(&format!(" extends {}", bounds.join(" & ")));
@@ -537,6 +541,9 @@ impl TsPrinter<'_> {
     /// A field: `[static ][readonly ]name[?]: T;`.
     pub(crate) fn field(&self, f: &ast::Field) -> String {
         let mut out = String::new();
+        if f.is_protected {
+            out.push_str("protected ");
+        }
         if f.is_static {
             out.push_str("static ");
         }

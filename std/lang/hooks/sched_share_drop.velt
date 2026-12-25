@@ -53,7 +53,7 @@ export function handledHolder(f: usize, qdrop: usize): usize {
       const h = m.ld(g - 8);
       // A view's take claims nothing (sched_share_alias.velt), nor does its handling.
       if (sh.isOrig(h, g) || m.ld(g - sh.FRONT) === 0) {
-        m.or32(h + sh.H_FLAGS, sh.CLAIMED);
+        claim(h);
       }
       const rec = m.ld(h + sh.H_LEAF);
       if (rec !== 0) {
@@ -65,6 +65,18 @@ export function handledHolder(f: usize, qdrop: usize): usize {
     g = fwd;
   }
   return g;
+}
+
+/**
+ * The promise of hub `h` is claimed, and the one it stands for when it is a converted promise
+ * (sched_share_alias.velt): a rejection of either nobody takes goes quietly (#6682).
+ */
+function claim(h: usize): void {
+  m.or32(h + sh.H_FLAGS, sh.CLAIMED);
+  const n = m.ld(h + sh.H_NODE);
+  if (n !== 0) {
+    al.claimed(n);
+  }
 }
 
 /** Holder `f` of the promise of hub `h` gives up its role (dropped, or handed over). */
@@ -81,7 +93,7 @@ export function release(h: usize, f: usize): void {
     // Dropped while it awaits the promise (#4247): that await handled it, as a combinator's
     // handling does (`handledHolder`), so a rejection nobody takes now goes quietly.
     if (sh.isOrig(h, f) || m.ld(f - sh.FRONT) === 0) {
-      m.or32(h + sh.H_FLAGS, sh.CLAIMED);
+      claim(h);
     }
     wt.removeWaiter(h, i);
     if (i === 0 && (m.load32(h + sh.H_FLAGS) & (sh.AWAY | sh.DONE)) === sh.AWAY) {
