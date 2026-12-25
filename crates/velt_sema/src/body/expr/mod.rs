@@ -393,6 +393,7 @@ pub(crate) mod static_copy;
 pub(crate) mod std_ints;
 pub(super) mod str_index;
 pub(super) mod str_index_uses;
+mod string_call_args;
 mod struct_lit_removed;
 mod structured_clone;
 mod supers;
