@@ -146,7 +146,7 @@ const orD = (x: OneOrMore<string | null> = "dd"): string => {
 };
 console.log(orD(), orD(null), orD("e"), orD([null]), orD(undefined));
 
-// What a function returns and a field, tested for what no member is.
+// What a function returns, and a field.
 class Holds {
   constructor(public v: Or<string | number, boolean>) {}
 }
@@ -157,12 +157,12 @@ function load(n: number): Or<string | number, boolean> {
 
 function loaded(n: number): string {
   const w = load(n);
-  return typeof w === "object" ? "object" : String(w);
+  return typeof w === "boolean" ? "boolean" : String(w);
 }
 
 function kept(n: number): boolean {
   const o = new Holds(load(n));
-  return typeof o.v === "object";
+  return typeof o.v === "number";
 }
 
 console.log(loaded(0), loaded(1), loaded(2), kept(0), kept(1), kept(2));
