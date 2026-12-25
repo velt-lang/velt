@@ -138,6 +138,7 @@ mod class_ids;
 mod class_order;
 mod class_test;
 mod cleanup;
+mod clone_ring;
 mod closure;
 mod closure_assigns;
 mod code_cache;

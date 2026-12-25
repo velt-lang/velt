@@ -123,6 +123,8 @@ pub(super) struct Cx<'h> {
     pub(super) reassigned_slots: Option<FxHashSet<hir::DefId>>,
     /// The fields of object types some code assigns, once asked (index_order.rs).
     pub(super) assigned_fields: Option<index_order::AssignedFields>,
+    /// The types of what the program's own closures captured, once asked (clone_ring.rs).
+    pub(super) captured_types: Option<FxHashSet<TyId>>,
     /// The types whose keys are listed in another order than declared, once asked (key_order.rs).
     pub(super) key_orders: Option<key_order::KeyOrders>,
     /// What each function may store, with what it calls, once asked (write_effects.rs).

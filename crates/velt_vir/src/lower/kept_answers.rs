@@ -19,6 +19,7 @@
 //!   `key_orders`: what functions store, what code assigns and the order literals write keys
 //!   in (write_effects.rs, replaceable.rs, index_order.rs, module_state.rs, key_order.rs), from
 //!   every body.
+//! - `captured_types`: the types closures capture (clone_ring.rs), from every closure.
 //! - `value_params`: the params that may reach a function value (`velt_sema::value_params`), from
 //!   every body.
 //! - `refs`: which types' values refer to counted objects (boxing/refs.rs), from the captures of
@@ -95,7 +96,8 @@ use velt_sema::hir::{DefId, TyId};
 
 use super::super::boxing::refs::RefsMemo;
 use super::super::{
-    async_fn, index_order, key_order, module_state, quiet, replaceable, write_effects, Cx,
+    async_fn, clone_ring, index_order, key_order, module_state, quiet, replaceable, write_effects,
+    Cx,
 };
 use crate::vir;
 
@@ -125,6 +127,7 @@ fn edited(hir: &velt_sema::hir::Program, files: &[velt_common::FileId], d: DefId
 struct Whole {
     reassigned_slots: Option<FxHashSet<DefId>>,
     assigned_fields: Option<index_order::AssignedFields>,
+    captured_types: Option<FxHashSet<TyId>>,
     key_orders: Option<key_order::KeyOrders>,
     fn_writes: Option<write_effects::FnWrites>,
     field_writes: Option<std::rc::Rc<replaceable::FieldWrites>>,
@@ -210,6 +213,7 @@ impl Cx<'_> {
         let whole = Whole {
             reassigned_slots: self.reassigned_slots.take(),
             assigned_fields: self.assigned_fields.take(),
+            captured_types: self.captured_types.take(),
             key_orders: self.key_orders.take(),
             fn_writes: self.fn_writes.take(),
             field_writes: self.field_writes.take(),
@@ -324,6 +328,14 @@ impl Cx<'_> {
                 return differs("which fields code assigns");
             }
             self.assigned_fields = Some(now);
+        }
+        if let Some(was) = was.captured_types {
+            let now =
+                (self.captured_types.take()).unwrap_or_else(|| clone_ring::captured_types(hir));
+            if now != was {
+                return differs("what closures capture");
+            }
+            self.captured_types = Some(now);
         }
         if let Some(was) = was.key_orders {
             let now = (self.key_orders.take()).unwrap_or_else(|| key_order::key_orders(hir));

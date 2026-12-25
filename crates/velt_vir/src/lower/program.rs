@@ -100,6 +100,7 @@ impl<'h> Cx<'h> {
             value_ids: FxHashMap::default(),
             reassigned_slots: None,
             assigned_fields: None,
+            captured_types: None,
             key_orders: None,
             fn_writes: None,
             prelude_error: None,

@@ -60,6 +60,38 @@ console.log(adder.add(1), other.add(10), adder.n, other.n);
 const adders = [adder, other].clone();
 console.log(adders.map((a) => a.add(100)).join(), adder.n, other.n);
 
+// The same through a subclass, an interface and a map, in a function's own variables.
+interface Goes {
+  go(): number;
+}
+
+class Walker implements Goes {
+  steps = 3;
+  walk: () => number = () => this.go();
+  go(): number {
+    return this.steps++;
+  }
+}
+
+class Runner extends Walker {
+  pace = 2;
+}
+
+function rings(): string {
+  const runner = new Runner();
+  const second = runner.clone();
+  second.walk();
+  const held: Goes = new Runner();
+  const heldCopy = held.clone();
+  heldCopy.go();
+  const sizes = new Map<string, () => number>();
+  sizes.set("a", () => sizes.size);
+  const more = sizes.clone();
+  more.set("b", () => 0);
+  return [runner.go(), second.go(), held.go(), heldCopy.go(), sizes.get("a")!()].join();
+}
+console.log(rings());
+
 // Each call of an async closure copies the objects it captured, not their functions' variables.
 async function main(): Promise<void> {
   const first = ring();
