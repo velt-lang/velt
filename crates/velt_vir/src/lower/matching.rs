@@ -294,6 +294,9 @@ impl FnLower<'_, '_> {
             return;
         }
         let ty = self.sub(init.ty);
+        if self.literal_apart(pat, init, ty) {
+            return;
+        }
         // `const c = a.load()` of a reference `Atomic`, bound by reference (sema
         // `borrowed_load`): the loaded reference, uncounted and never released (atomic_ref.rs).
         if matches!(pat.kind, hir::PatKind::Binding(_, UseMode::Borrow)) && self.is_ref_load(init) {
