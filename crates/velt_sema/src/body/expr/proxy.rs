@@ -41,6 +41,8 @@ impl FnCx<'_, '_> {
     pub(crate) fn uses_proxy(&self) -> bool {
         self.cx.ask(crate::units::asked::Question::Proxy);
         match self.cx.units_stage {
+            #[cfg(test)]
+            _ if crate::units::codec::hook::proxies(self.cx) => true,
             crate::units::Stage::Std => proxy_in_std_stage(&self.cx.modules[self.module].path),
             _ => self.cx.loads_adt("Proxy"),
         }

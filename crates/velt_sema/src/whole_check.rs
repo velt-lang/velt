@@ -405,6 +405,8 @@ fn check_renaming(
         }
         let cx_root = cx.root;
         cx.views_early = view_refusal::early::Early::after(found_views.get());
+        #[cfg(test)]
+        units::codec::hook::assume_facts(&mut cx);
         let entry = timings::pass(round, || analyze(&mut cx, cx_root, root_mod, opts));
         found_views.set(cx.views_early.found());
         global_this::drop_site_errors(&mut cx);

@@ -1,7 +1,6 @@
 //! Does the program declare a property with only a getter (#6177)? A write of one through `any` is
 //! refused with Node's `TypeError`, which a `catch` takes, or in `Reflect.set` with `false`.
 
-use crate::units::asked::Question;
 use velt_syntax::ast;
 
 use crate::body::FnCx;
@@ -22,8 +21,7 @@ impl FnCx<'_, '_> {
     /// May a write through `any` be refused here: does the program freeze objects, or declare a key
     /// with only a getter?
     pub(super) fn may_refuse_writes(&mut self) -> bool {
-        self.cx.ask(Question::Freezes);
-        self.cx.write_refusals |= !self.cx.objects.frozen_keys.is_empty();
+        self.cx.write_refusals |= self.cx.freezes_objects();
         self.program_getter_only() || self.cx.write_refusals
     }
 

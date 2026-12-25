@@ -132,7 +132,16 @@ fn check_again(cx: &mut Ctx, d: DefId) {
         crate::body::recheck::reuse_closures(cx, &old);
     }
     cx.fn_info_mut(d).state = BodyState::Unchecked;
+    let before = cx.diags.len();
     crate::body::ensure_body(cx, d);
+    // One checked a second time says again what it said the first (a package's error).
+    let at = |e: &velt_common::Diagnostic| e.labels.first().map(|l| l.span);
+    for e in cx.diags.split_off(before) {
+        let said = |x: &velt_common::Diagnostic| x.message == e.message && at(x) == at(&e);
+        if !cx.diags.iter().any(said) {
+            cx.diags.push(e);
+        }
+    }
     if !old.is_empty() {
         let made = crate::body::recheck::drop_unmade_closures(cx, &old);
         for (c, made) in old.into_iter().zip(made) {
