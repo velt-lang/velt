@@ -86,3 +86,50 @@ fn a_rewrite_hands_on_the_tree_it_made_before() {
     let alone = rewrite().expect("one is rewritten");
     assert!(!Arc::ptr_eq(&alone[0].ast, &first[0].ast));
 }
+
+/// So do those that add to a module what another one says: the tree is the one before as long as
+/// that says the same.
+#[test]
+fn a_tree_with_what_another_module_adds_is_handed_on_while_that_stays() {
+    let of = |value: &str, ty: &str| {
+        module(
+            1,
+            &format!(
+                "const KEY = Symbol(\"k\"); function brand(o: Cell) {{
+  Object.defineProperty(o, KEY, {{ value: {value} }});
+}}
+function count() {{ (globalThis as {{ n?: {ty} }}).n = {value}; }}"
+            ),
+        )
+    };
+    let mut modules = [
+        module(0, "interface Cell { a: number; }"),
+        of("1", "number"),
+    ];
+    let mut scans = Scans::default();
+    let mut brands = |ms: &[SourceModule]| {
+        let out = with(&mut scans, || crate::defined_props::rewrite(ms).1);
+        out.expect("`Cell` gets a member")[0].ast.clone()
+    };
+    let first = brands(&modules);
+    assert!(!Arc::ptr_eq(&first, &modules[0].ast));
+    assert!(Arc::ptr_eq(&first, &brands(&modules)));
+    // A brand has its value's type, which another value of it keeps.
+    modules[1] = of("2", "number");
+    assert!(Arc::ptr_eq(&first, &brands(&modules)));
+    modules[1] = of("\"two\"", "string");
+    let now = brands(&modules);
+    assert!(!Arc::ptr_eq(&first, &now));
+    assert!(format!("{now:?}").contains("\"string\""), "{now:?}");
+
+    let mut scans = Scans::default();
+    let mut slots = |ms: &[SourceModule]| {
+        let out = with(&mut scans, || crate::global_this::rewrite(ms).2);
+        out.expect("a slot is made")[1].ast.clone()
+    };
+    let first = slots(&modules);
+    assert!(first.items.len() > modules[1].ast.items.len());
+    assert!(Arc::ptr_eq(&first, &slots(&modules)));
+    modules[1] = of("3", "number");
+    assert!(!Arc::ptr_eq(&first, &slots(&modules)));
+}
