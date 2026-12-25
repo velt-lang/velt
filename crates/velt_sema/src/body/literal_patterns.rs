@@ -262,7 +262,7 @@ impl FnCx<'_, '_> {
             els: Box::new(self.coerce(call, ty)),
         };
         let elements = self.mk(kind, ty, span);
-        let name = format!("<elements@{}>", self.f.locals.len());
+        let name = format!("<elements#{}>", self.f.locals.len());
         self.hidden_local(syn.ident(&name), elements, false, out);
         syn.name(&name)
     }

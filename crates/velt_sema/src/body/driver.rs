@@ -612,7 +612,8 @@ fn check_fn(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
     fcx.rec_frame_scopes();
     fcx.finish_using_shares();
     fcx.note_refused_facts(diags_before);
-    let frame = std::mem::replace(&mut fcx.f, Frame::new(f.kind, None));
+    let mut frame = std::mem::replace(&mut fcx.f, Frame::new(f.kind, None));
+    super::hidden_names::settle(&mut frame.locals, f.span);
     let any_found = std::mem::take(&mut fcx.any_uses.found);
     fcx.late_returns_done(def);
     fcx.flat_done(def);

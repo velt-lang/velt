@@ -247,7 +247,11 @@ impl FnCx<'_, '_> {
             args: call_args,
         };
         let call = self.mk(call, i64_, span);
-        let status = format!("<define@{}:{}:status>", span.lo, at.lo);
+        let status = format!(
+            "<define@{}:{}:status>",
+            span.lo,
+            at.lo.wrapping_sub(span.lo)
+        );
         self.named_temp(&status, call, lets);
         // `if (status !== 0) throw new TypeError("Cannot redefine property: <name>")`.
         let id = |n: &str| {

@@ -119,7 +119,7 @@ impl FnCx<'_, '_> {
     ) -> Option<String> {
         let read = self.mk(H::Local(array, UseMode::Borrow), dty, span);
         let test = self.helper_test(read, span)?;
-        let name = format!("<helper@{}>", self.f.locals.len());
+        let name = format!("<helper#{}>", self.f.locals.len());
         self.hidden_local(syn.ident(&name), test, false, stmts);
         Some(name)
     }
@@ -140,7 +140,7 @@ impl FnCx<'_, '_> {
         let read = self.mk(H::Local(array, UseMode::Borrow), dty, span);
         let b = self.cx.ty.bool_;
         let test = hooks::any_is_array_proxy(ty::Any::of(read)).emit(self, b, span);
-        let name = format!("<proxied@{}>", self.f.locals.len());
+        let name = format!("<proxied#{}>", self.f.locals.len());
         self.hidden_local(syn.ident(&name), test, false, stmts);
         Some(name)
     }
@@ -178,7 +178,7 @@ impl FnCx<'_, '_> {
         let (ty, span) = (h.ty, h.span);
         let h = self.proxy_iterable(h, span);
         let syn = Synth::new(span, self.f.locals.len());
-        let name = format!("<any@{}>", self.f.locals.len());
+        let name = format!("<any#{}>", self.f.locals.len());
         self.push_scope_until(span.hi);
         let mut lets = vec![];
         let local = self.hidden_local(syn.ident(&name), h, false, &mut lets);

@@ -117,7 +117,7 @@ impl FnCx<'_, '_> {
             return self.error_expr(span);
         };
         let syn = Synth::new(span, self.f.locals.len());
-        let name = format!("<helper@{}>", self.f.locals.len());
+        let name = format!("<helper#{}>", self.f.locals.len());
         self.push_scope_until(span.hi);
         let mut lets = vec![];
         let recv = self.share_if_place(recv);

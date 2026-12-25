@@ -93,7 +93,7 @@ impl FnCx<'_, '_> {
             ret
         };
         let info = self.cx.fn_info(def);
-        let fndef = hir::FnDef {
+        let mut fndef = hir::FnDef {
             name: info.name.clone(),
             generics: info.generics.len() as u32,
             params,
@@ -107,6 +107,9 @@ impl FnCx<'_, '_> {
             throws: None,
             span,
         };
+        // As the function's it is in, whose locals it captures.
+        let body = self.body_def.map_or(span, |d| self.cx.fn_info(d).span);
+        crate::body::hidden_names::settle(&mut fndef.body.locals, body);
         self.cx.defs[def.0 as usize] = Some(Def::Fn(fndef));
     }
 
