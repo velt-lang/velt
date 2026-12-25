@@ -350,6 +350,12 @@ impl Ctx<'_> {
 }
 
 impl<'m> Ctx<'m> {
+    /// Does this check load the std modules it demands? So does a kept check's reload, which has them
+    /// loaded or refuses (`std_missed`): a body checked again takes the way its first check took.
+    pub(crate) fn loads_std(&self) -> bool {
+        self.loads.is_some() || self.body_records.is_some()
+    }
+
     /// A hook of std module `path` is needed: add the module to the check unless it is loaded.
     /// Without a load callback, or when it cannot be loaded, the module stays missing, and the
     /// hook's lookup (`Ctx::std_def`) finds nothing.
