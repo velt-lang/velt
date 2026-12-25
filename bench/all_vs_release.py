@@ -65,6 +65,7 @@ STDIN = {
 SKIP = {
     "atomics/": "waits for a second worker, so it has no count at one",
     "concurrent_map/": "waits for a second worker, so it has no count at one",
+    "shared/lock_fair": "waits for a second worker, so it has no count at one",
     "chat/": "a server (bench/server_vs_release.py has the servers)",
     "db/": "needs a database server",
     "feed/": "a server",
