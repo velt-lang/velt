@@ -155,7 +155,7 @@ unit_fields! {
         decorated_checked,
     ],
     memo: [
-        throwing_to_json, marked_aliases, ext_lookup, impl_index, ext_memo, ext_exists_memo, ext_memo_impls,
+        throwing_to_json, marked_aliases, wrapped_params, ext_lookup, impl_index, ext_memo, ext_exists_memo, ext_memo_impls,
         canon_memo, canon_errors, error_member_memo, error_outside_memo, canon_keys, canon_parts, primitive_statics, classes_below, groups,
         shared_memo, pure_fns, subclasses, native_libraries, element_movers, cause_given, any_reasons, value_of_classes, to_primitive_classes,
         decorator_scopes, export_memo, crossing_seen, units_walked, units_walked_defs, erase_twins, without_readonly,

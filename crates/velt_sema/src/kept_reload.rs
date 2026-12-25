@@ -206,16 +206,27 @@ pub(crate) fn others_stay(
 
 /// What other bodies' checks read of a function that its own body can change: its result type
 /// when inferred, and what it throws (its throw sources resolved, `throws::srcs_now`), which
-/// decides whether a caller's `catch` can be reached. (Its parameters' modes and the rest come
+/// decides whether a caller's `catch` can be reached; and what tells whether it may give
+/// back a wrapper as the type of a function it is given, which decides what the function it gives back throws
+/// (`throws::wrappers`). (Its parameters' modes and the rest come
 /// from the passes, which a reload runs again over the whole program.)
 pub(crate) fn signature(
     cx: &mut Ctx,
     def: DefId,
-) -> (crate::hir::TyId, Option<crate::hir::TyId>, bool) {
+) -> (
+    crate::hir::TyId,
+    Option<crate::hir::TyId>,
+    bool,
+    (bool, Vec<String>),
+) {
     let srcs = cx.fn_info(def).throw_srcs.clone();
     let thrown = crate::throws::srcs_now(cx, &srcs);
     let f = cx.fn_info(def);
-    (f.ret, thrown, f.inherits_this)
+    let wraps = match f.source.get() {
+        Some(crate::defs::FnSource::Decl(d)) => crate::throws::gives_wrappers(&d.sig, &d.body),
+        _ => Default::default(),
+    };
+    (f.ret, thrown, f.inherits_this, wraps)
 }
 
 /// The rest of `crate::analyze` for a clone of a kept check whose edited bodies were checked

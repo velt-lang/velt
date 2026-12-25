@@ -204,6 +204,7 @@ impl<'m> Ctx<'m> {
             any_off_catches: Default::default(),
             any_off_fns: Default::default(),
             any_kept_fns: Default::default(),
+            wrapped_params: None,
             any_endings: vec![],
             held_errors: Default::default(),
             catch_spans: Default::default(),
