@@ -43,7 +43,8 @@ const ROUNDS: u32 = 8;
 /// Map the concrete unions of one erased member list onto one def, and those of one erased
 /// member onto that member, in `cache` (the erasure's type map, holding the brands), along
 /// with the `solved` types (`throws::vars`: a type with error-set variables is its solved
-/// type, erased).
+/// type, erased). The types `same` pairs are one
+/// (`crate::throws::recursive_types`).
 pub(crate) fn plan(
     ty: &mut Types,
     twins: &FxHashMap<DefId, (DefId, Option<Vec<TyId>>)>,
@@ -51,6 +52,7 @@ pub(crate) fn plan(
     defs: &crate::ctx::DefTable<Option<Def>>,
     cands: &[usize],
     solved: &[(TyId, TyId)],
+    same: &[(TyId, TyId)],
 ) -> Plan {
     let base = std::mem::take(cache);
     // A union whose solved form is itself (its variables are in its members' fields, which
@@ -78,7 +80,9 @@ pub(crate) fn plan(
     let mut objects = vec![];
     // Each round erases the members with the mappings found so far: merging two unions can
     // make two unions holding them alike.
-    let mut mapped: FxHashMap<TyId, TyId> = FxHashMap::default();
+    let is_union = |d: DefId| matches!(&defs[d.0 as usize], Some(Def::Enum(_)));
+    let mut mapped =
+        crate::throws::recursive_types::seeds(ty, twins, &base, same, &is_union, &mut objects);
     for _ in 0..ROUNDS {
         if unions.is_empty() && anons.len() < 2 {
             break;

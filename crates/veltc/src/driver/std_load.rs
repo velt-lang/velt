@@ -101,6 +101,12 @@ impl<'a> StdLoad<'a> {
         }
     }
 
+    /// Whether the check covers modules besides those the program reaches: `velt check` of a
+    /// package, which checks all of its modules and tests.
+    pub(crate) fn whole_package(&self) -> bool {
+        !self.scope.extra_roots.is_empty()
+    }
+
     /// The files of the std modules in `modules` and of those `more` served
     /// ([`Session::std_files`]).
     pub(super) fn std_files(

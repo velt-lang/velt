@@ -249,19 +249,26 @@ export function openObject(buf: string, cut: string, id: u64, depth: u32): bool 
  * true, the caller ends the object with `inspectLeave`.
  */
 export function inspectEnter(buf: string, id: u64): bool {
+  const n = DEPTH.get();
+  const at = strByteLen(buf) as u64;
+  // The two outermost levels first, which most values end at: one object to compare at most.
+  if (n == 0) {
+    ID0.set(id);
+    AT0.set(at);
+    DEPTH.set(1);
+    return true;
+  }
+  if (n == 1 && ID0.get() != id) {
+    ID1.set(id);
+    AT1.set(at);
+    DEPTH.set(2);
+    return true;
+  }
   if (isBeing(id)) {
     pushCircular(buf, id);
     return false;
   }
-  const n = DEPTH.get();
-  const at = strByteLen(buf) as u64;
-  if (n == 0) {
-    ID0.set(id);
-    AT0.set(at);
-  } else if (n == 1) {
-    ID1.set(id);
-    AT1.set(at);
-  } else if (n == 2) {
+  if (n == 2) {
     ID2.set(id);
     AT2.set(at);
   } else if (n == 3) {
