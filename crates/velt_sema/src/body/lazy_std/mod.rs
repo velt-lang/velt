@@ -53,7 +53,9 @@ mod tuple_conversions;
 mod units_defs;
 
 pub(crate) use record_conversions::record_args;
-pub(crate) use record_conversions::{converts_to_record, holds_string_record_once};
+pub(crate) use record_conversions::{
+    converts_to_record, holds_string_record_once, params_reach_record,
+};
 use sched_lists::SCHED_CELL_HOOKS;
 pub(crate) use sched_lists::{HOST_HOOKS, SCHED_HOOKS};
 
@@ -249,6 +251,9 @@ pub(crate) struct Lazy {
     /// Does checked code of a non-std module give a type parameter a type holding a record with
     /// string keys (`record_conversions::gives_record`)?
     user_record: bool,
+    /// Does it give one of the program's own generic functions or classes such a type
+    /// (`record_conversions::note_given`)?
+    own_record: bool,
     /// Does checked code of a non-std module convert a value of a type parameter to or from an
     /// `any` (`<T>(x: any): T`), which may be a record at run time?
     generic_any: bool,
@@ -334,6 +339,7 @@ impl Lazy {
             asked_hooks: vec![],
             subclasses: FxHashMap::default(),
             user_record: false,
+            own_record: false,
             generic_any: false,
             record_conversion: false,
             no_string_record: FxHashSet::default(),
@@ -723,7 +729,7 @@ mod tests;
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     Lazy {
-        on, check_all, jit, check_only, modules, asked_hooks, subclasses, user_record, generic_any,
+        on, check_all, jit, check_only, modules, asked_hooks, subclasses, user_record, own_record, generic_any,
         record_conversion, no_string_record, record_hooks, sched_hooks, cpu_hook, string_core, float_text, dyn_held,
         dyn_generic, dyn_array, cycle_closed, cycle_seen, cycles, live, stubs, printable, module_hooks,
         share_off_hooks, literal_this_names, literal_boxed_seen, literal_method_hook,
