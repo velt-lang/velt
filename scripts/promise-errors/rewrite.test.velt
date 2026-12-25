@@ -18,9 +18,6 @@ describe("dropErrors", () => {
     expect(rewritten("class C { private async m<K, V>(f: (k: K) => V): Promise<V, A> {} }")).toBe(
       "class C { private async m<K, V>(f: (k: K) => V): Promise<V> throws A {} }",
     );
-    expect(rewritten("export async function* g(): Promise<i64, A> {}")).toBe(
-      "export async function* g(): Promise<i64> {}",
-    );
   });
 
   it("drops an error that says no more than `Error`", () => {
@@ -59,6 +56,48 @@ describe("dropErrors", () => {
     expect(rewritten("await taskScope<i64, A>(async (s: TaskScope<A>) => 1);")).toBe(
       "await taskScope<i64>(async (s: TaskScope) => 1);",
     );
+  });
+
+  it("does the types of generators and iterators", () => {
+    expect(rewritten("function* g(): Generator<i64, A | B> {}")).toBe(
+      "function* g(): Generator<i64> throws A | B {}",
+    );
+    expect(rewritten("export async function* g<T>(x: T): AsyncGenerator<T, A> {}")).toBe(
+      "export async function* g<T>(x: T): AsyncGenerator<T> throws A {}",
+    );
+    expect(rewritten("class C { override *m(): Generator<i64, A> {} }")).toBe(
+      "class C { override *m(): Generator<i64> throws A {} }",
+    );
+    expect(
+      rewritten(
+        "class C implements Iterable<i64, A> { *[Symbol.iterator](): Iterator<i64, A> {} }",
+      ),
+    ).toBe("class C implements Iterable<i64> { *[Symbol.iterator](): Iterator<i64> throws A {} }");
+    expect(rewritten("class C { [Symbol.iterator](): Iterator<i64, A> {} }")).toBe(
+      "class C { [Symbol.iterator](): Iterator<i64> {} }",
+    );
+    expect(rewritten("abstract class C { abstract m(): Generator<i64, A>; }")).toBe(
+      "abstract class C { abstract m(): Generator<i64>; }",
+    );
+    expect(rewritten("function* g(): Generator<i64, A, string> {}")).toBe(
+      "function* g(): Generator<i64, void, string> throws A {}",
+    );
+    expect(rewritten("function* g(): Generator<i64, never> {}")).toBe(
+      "function* g(): Generator<i64> {}",
+    );
+  });
+
+  it("leaves what TypeScript says a generator returns", () => {
+    for (const s of [
+      "function* g(): Generator<i64, void> {}",
+      "function* g(): Generator<i64, void | undefined> {}",
+      "function* g(): Generator<i64, unknown, string> {}",
+      "function* g(): Generator<i64, never, string> {}",
+      "let x: Iterable<[string, i64]>;",
+      "let x: IterableIterator<i64, any>;",
+    ]) {
+      expect(rewritten(s)).toBe(s);
+    }
   });
 
   it("reads arguments that hold commas, arrows and promises", () => {

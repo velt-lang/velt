@@ -6,7 +6,7 @@ import { DEFAULT_REASON } from "velt/task/errors";
 import { TaskGroup } from "velt/task/group";
 import { signalAbort, signalEnd, signalFree, signalNew, signalRetain } from "./signal_sched";
 import { ABORT_ERROR, AbortSignal, signalCell } from "velt/task/signal";
-import { spawnHandled } from "velt/lang/intrinsics";
+import { spawnHandled, transfer } from "velt/lang/intrinsics";
 
 /**
  * `taskScope`'s options. `cancelOnError`: abort `scope.signal` when the body or a child fails
@@ -48,13 +48,13 @@ class GroupObj {
 }
 
 // The first error of a scope (its body's or a child's) in time; children add theirs from other
-// tasks, so it lives in a `shared` cell and holds copies.
+// tasks, so it lives in a `shared` cell and holds the error as a `spawn` argument is handed over.
 type FirstError = shared<Mutex<Thrown[]>>;
 
 function recordFirst(errors: FirstError, e: Thrown) {
   errors.with((es) => {
     if (es.length == 0) {
-      es.push(e.clone());
+      es.push(transfer(e));
     }
   });
 }

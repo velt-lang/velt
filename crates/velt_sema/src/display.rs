@@ -320,7 +320,11 @@ impl Ctx<'_> {
                         None => with_args(self, self.adt(*d).map_or("", |a| &a.name), args),
                     }
                 }
-                DefInfo::Adt(a) => with_args(self, &a.name, self.shown_args(*d, args)),
+                DefInfo::Adt(a) => with_args(
+                    self,
+                    &a.name,
+                    self.shown_args(*d, self.ty.table.written_args(*d, args)),
+                ),
                 DefInfo::Enum(e) if e.is_union => self.display_union(*d, args, names),
                 DefInfo::Enum(e) => with_args(self, &e.name, args),
                 _ => "unknown".into(),
@@ -335,7 +339,7 @@ impl Ctx<'_> {
                 self.synth_display(*d, args, names).unwrap_or_default()
             }
             TyKind::Dyn(d, args) => match self.iface(*d) {
-                Some(i) => with_args(self, &i.name, args),
+                Some(i) => with_args(self, &i.name, self.ty.table.written_args(*d, args)),
                 None => "unknown".into(),
             },
             TyKind::Op(o, args) => self.display_op(*o, args, names),

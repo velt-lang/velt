@@ -5,7 +5,7 @@ async function* numbers(): AsyncGenerator<number> {
   yield 7;
 }
 async function main() {
-  const c: AsyncIterator<number, Oops> = numbers();
+  const c: AsyncIterator<number> = numbers();
   console.log(await c.next(), await c.next());
 }
 main();

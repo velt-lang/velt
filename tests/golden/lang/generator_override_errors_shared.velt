@@ -133,11 +133,11 @@ class Ring extends Circle {
 // Errors written differently: fine where the override's is a subclass, or where nothing calls
 // the method through the base class (an `Iterable<T>` says that its values throw nothing).
 class Apart {
-  *sub(): Generator<string, Error> {
+  *sub(): Generator<string> {
     yield "base";
     throw new Error("sub");
   }
-  *own(): Generator<string, RangeError> {
+  *own(): Generator<string> throws RangeError {
     yield "base";
   }
   words(): Iterable<string> {
@@ -145,11 +145,11 @@ class Apart {
   }
 }
 class Ways extends Apart {
-  override *sub(): Generator<string, Gone> {
+  override *sub(): Generator<string> throws Gone {
     yield "ways";
     throw new Gone("sub");
   }
-  override *own(): Generator<string, TypeError> {
+  override *own(): Generator<string> throws TypeError {
     yield "ways";
     throw new TypeError("own");
   }
