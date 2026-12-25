@@ -142,7 +142,6 @@ mod cfg;
 mod checked_place;
 mod class_ids;
 mod class_order;
-mod class_statics;
 mod class_test;
 mod cleanup;
 mod closure;
