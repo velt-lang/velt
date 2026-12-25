@@ -50,13 +50,17 @@ impl Ctx<'_> {
     }
 
     /// Does the program write each required field of `to` that the object lacks (`fits`), and one of
-    /// them all where it lacks them all?
+    /// them all where it lacks them all? An object literal held as an `any` that takes new keys may
+    /// have any of them.
     pub(super) fn adds_written(
         &mut self,
         fits: &[(String, TyId, Fit)],
-        to: TyId,
+        (from, to): (TyId, TyId),
         uses: &Uses,
     ) -> bool {
+        if self.grown_literal(from) {
+            return true;
+        }
         let required = |f: &&(String, TyId, Fit)| matches!(f.2, Fit::Missing { required: true });
         let lacks_all = fits.iter().all(|f| matches!(f.2, Fit::Missing { .. }));
         let all: Vec<&str> = fits.iter().map(|f| f.0.as_str()).collect();

@@ -322,8 +322,7 @@ impl Ctx<'_> {
         };
         let names: Vec<&str> = fits.iter().map(|f| f.0.as_str()).collect();
         let held = self.view_fields(from).unwrap_or_default();
-        // An object literal held as an `any` that takes new keys may have any of them.
-        if !self.grown_literal(from) && !self.adds_written(&fits, to, uses) {
+        if !self.adds_written(&fits, (from, to), uses) {
             return false;
         }
         // `Object.assign` lists the type's fields, where Node lists the object's own keys; and
