@@ -56,6 +56,10 @@ pub(crate) enum Question {
     ToJson,
     /// Does the program declare an interface?
     Interfaces,
+    /// What does the program's code do, of what `FnCx::program_facts` looks for (the traps of its
+    /// proxies, getters and `toJSON` methods that throw, methods taken with their receiver)? With
+    /// the answer the body had.
+    Facts(u16),
     /// Asked by a pass over the program after the bodies: such an answer is no part of a body, and
     /// each check runs its passes itself.
     Pass,
@@ -74,6 +78,7 @@ crate::units::codec::enums! {
         14 => ToPrimitive,
         15 => ToJson,
         16 => Interfaces,
+        17 => Facts(all),
     }
 }
 
@@ -93,6 +98,7 @@ impl Question {
             Question::ToPrimitive => own.declares("[Symbol.toPrimitive]"),
             Question::ToJson => own.declares("toJSON"),
             Question::Interfaces => own.interfaces,
+            Question::Facts(all) => cx.object_copies.trap_proxies != Some(all),
             Question::Pass => false,
         }
     }
@@ -156,8 +162,14 @@ impl OwnTypes {
     }
 }
 
-/// The unit's functions whose bodies asked a question the program answers otherwise.
-pub(crate) fn answered_otherwise(cx: &Ctx) -> Vec<DefId> {
+/// The unit's functions whose bodies asked a question the program answers otherwise. Asked once the
+/// program's bodies are checked.
+pub(crate) fn answered_otherwise(cx: &mut Ctx) -> Vec<DefId> {
+    let facts = |qs: &Vec<Question>| qs.iter().any(|q| matches!(q, Question::Facts(_)));
+    if cx.unit_sums.asked.values().any(facts) {
+        crate::body::settle_program_facts(cx);
+    }
+    let cx = &*cx;
     let own = OwnTypes::of(cx);
     let changed = |d: DefId, qs: &[Question]| qs.iter().any(|q| q.changed(cx, d, &own));
     let mut out: Vec<DefId> = (cx.unit_sums.asked.iter())

@@ -223,6 +223,13 @@ export function shown(d: D): string {
 export function all<T>(ds: T[]): string {
   return `${ds}`;
 }
+export function read(d: D): string {
+  try {
+    return "read " + d.n;
+  } catch (e) {
+    return "caught " + String(e);
+  }
+}
 export function json(ds: D[]): string {
   try {
     return JSON.stringify(ds);
@@ -233,7 +240,7 @@ export function json(ds: D[]): string {
 "#;
 
 /// Programs over [`BASE`], and what they print, as Node does.
-const SUBCLASSES: [(&str, &str); 3] = [
+const SUBCLASSES: [(&str, &str); 4] = [
     (
         "class E extends D {\n  valueOf(): number {\n    return this.n;\n  }\n}\n\
          console.log(concat(new E(4)), concat(new D(1)));\n",
@@ -249,6 +256,11 @@ const SUBCLASSES: [(&str, &str); 3] = [
          console.log(json([new E(1)]), json([new E(2)]));\n",
         "[7] caught RangeError: n\n",
     ),
+    (
+        "const p = new Proxy(new D(1), {\n  get(t: any, k: any): any {\n    throw new RangeError(\"g\");\n  },\n}) as D;\n\
+         console.log(read(p), read(new D(2)));\n",
+        "caught RangeError: g read 2\n",
+    ),
 ];
 
 #[test]
@@ -256,7 +268,7 @@ fn a_package_s_bodies_know_the_methods_the_program_s_subclasses_declare() {
     let mut wrong = String::new();
     for (app, prints) in SUBCLASSES {
         let dir = test_dir::TestDir::new();
-        let app = format!("import {{ all, concat, D, json, shown }} from \"lib\";\n{app}");
+        let app = format!("import {{ all, concat, D, json, read, shown }} from \"lib\";\n{app}");
         write(dir.path(), "a", "n", &app);
         std::fs::write(dir.path().join("lib/src/lib.velt"), BASE).unwrap();
         for by_units in [false, true] {
