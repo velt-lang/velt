@@ -19,7 +19,7 @@ fn program(types: usize, fields: usize) -> String {
         let value = members(&|i| format!("t{t}f{i}: {i}"));
         s += &format!("const v{t}: {{ {ty} }} = {{ {value} }};\nall.push(v{t});\n");
     }
-    s + "for (const o of all) {\n  for (const k of [\"a\", \"t0f0\", \"t1f3\"]) {\n    if (k in o) { o[k] = 2; console.log(o[k]); }\n    try { o[k](1); } catch (e) { console.log(\"no\"); }\n  }\n}\n"
+    s + "try { all[1].t0f0(1); } catch (e) { console.log(\"no\"); }\nfor (const o of all) {\n  for (const k of [\"a\", \"t0f0\", \"t1f3\"]) {\n    if (k in o) { o[k] = 2; console.log(o[k]); }\n    try { o[k](1); } catch (e) { console.log(\"no\"); }\n  }\n}\n"
 }
 
 /// The functions of `src`'s VIR: their names and their lines.
@@ -95,14 +95,13 @@ fn what_all_types_do_alike_is_one_function() {
         assert_eq!(n, 1, "{glue}");
     }
     // A member that holds a function: no type has the code for a proxy there, or for its `this`.
-    for lines in of_types(&all, "anycall") {
-        assert!(
-            !lines.iter().any(|l| l.contains("proxyIsView")),
-            "{lines:#?}"
-        );
-        assert!(
-            lines.iter().any(|l| l.contains("_Ganycallheld_")),
-            "{lines:#?}"
-        );
-    }
+    let calls = of_types(&all, "anycall");
+    assert_eq!(calls.len(), 6);
+    let with = |f: &str| {
+        let has = |lines: &&&[String]| lines.iter().any(|l| l.contains(f));
+        calls.iter().filter(has).count()
+    };
+    assert_eq!(with("proxyIsView"), 0);
+    // One type has the member the program calls by its name.
+    assert_eq!(with("_Ganycallheld_"), 1);
 }

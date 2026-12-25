@@ -171,8 +171,7 @@ impl FnLower<'_, '_> {
         for _ in 0..3 {
             let mut firsts: FxHashMap<(u32, u32), Vec<usize>> = FxHashMap::default();
             let mut any = false;
-            for at in 0..self.blocks.len() {
-                let (stmts, term) = &self.blocks[at];
+            for (at, (stmts, term)) in self.blocks.iter().enumerate() {
                 if !self.live[at] || !stmts.is_empty() {
                     continue;
                 }
