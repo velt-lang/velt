@@ -17,6 +17,9 @@ const INLINE_PUSH_MAX: usize = 32;
 /// `StringBuilder.append`, whose literal arguments are appended inline.
 const STRING_BUILDER_APPEND: &str = "std/text/string_builder::StringBuilder.append";
 
+/// The class whose text `append` adds to.
+const STRING_BUILDER: &str = "std/text/string_builder::StringBuilder";
+
 impl FnLower<'_, '_> {
     /// A fresh empty builder local with room for `cap` bytes (0 = allocate on first push),
     /// and its address.
@@ -471,6 +474,18 @@ impl FnLower<'_, '_> {
         let tag = self.u64_op(BinOp::Shl, tag, cint(56, Ty::U64));
         let w2 = self.u64_op(BinOp::BitOr, w2, tag);
         self.assign(proj(p, Proj::Field(2)), Rvalue::Use(w2));
+    }
+
+    /// Is the place `e` the text of a `StringBuilder`? std's code passes it as a `string` to
+    /// functions that append to it, and it is private: whoever is given it gets the builder.
+    pub(super) fn builder_text(&mut self, e: &velt_sema::hir::Expr) -> bool {
+        let velt_sema::hir::ExprKind::Field { base, index: 0, .. } = &e.kind else {
+            return false;
+        };
+        let TyKind::Adt(d, _) = self.kind(base.ty) else {
+            return false;
+        };
+        matches!(self.cx.hir.def(d), velt_sema::hir::Def::Adt(a) if a.name == STRING_BUILDER)
     }
 
     /// `b.append("text")` on a `StringBuilder` (string-building.md "Inline appends", #1677):
