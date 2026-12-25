@@ -90,6 +90,12 @@ impl CountedSeed {
                 Made::Option(Nothing::Undefined) => writeln!(out, "m{name}\nU"),
                 Made::Option(Nothing::Both) => writeln!(out, "m{name}\nB"),
                 Made::Tuple => writeln!(out, "m{name}\nT"),
+                Made::Map => writeln!(out, "m{name}\nM"),
+                Made::Promise => writeln!(out, "m{name}\nP"),
+                Made::Result => writeln!(out, "m{name}\nR"),
+                Made::Shared => writeln!(out, "m{name}\nS"),
+                Made::Ptr => writeln!(out, "m{name}\nO"),
+                Made::Fn(rest) => writeln!(out, "m{name}\nF{}", *rest as u8),
             };
             parts.iter().for_each(|p| {
                 let _ = writeln!(out, "p{p}");
@@ -161,7 +167,7 @@ impl CountedSeed {
                     (proxies.hooks, proxies.anywhere) = (hooks, anywhere == "1");
                 }
                 "m" => made = Some(rest.to_string()),
-                "C" | "D" | "A" | "N" | "U" | "B" | "T" => {
+                "C" | "D" | "A" | "N" | "U" | "B" | "T" | "M" | "P" | "R" | "S" | "O" | "F" => {
                     let what = match kind {
                         "C" => Made::Class(rest.to_string()),
                         "D" => Made::Iface(rest.to_string()),
@@ -169,6 +175,12 @@ impl CountedSeed {
                         "N" => Made::Option(Nothing::Null),
                         "U" => Made::Option(Nothing::Undefined),
                         "B" => Made::Option(Nothing::Both),
+                        "M" => Made::Map,
+                        "P" => Made::Promise,
+                        "R" => Made::Result,
+                        "S" => Made::Shared,
+                        "O" => Made::Ptr,
+                        "F" => Made::Fn(rest == "1"),
                         _ => Made::Tuple,
                     };
                     seed.made.insert(made.clone()?, (what, vec![]));
