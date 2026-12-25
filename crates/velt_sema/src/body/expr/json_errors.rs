@@ -198,7 +198,7 @@ impl FnCx<'_, '_> {
         if !self.proxy_errors_count() {
             return;
         }
-        let own = self.program_facts() & (OWN_JSON_THROWS | OWN_GETTER_THROWS);
+        let own = self.program_facts(OWN_JSON_THROWS | OWN_GETTER_THROWS);
         if own != 0 && (targs.first()).is_none_or(|&t| self.may_run_own(t, own)) {
             if let Some(any) = self.any_ty() {
                 self.cx.fn_sites.proxy_fields = true;
@@ -224,7 +224,7 @@ impl FnCx<'_, '_> {
     /// The `toJSON` methods of the program's own classes that may throw. Every call of
     /// `JSON.stringify` asks, so only the definitions made since the last one are looked at.
     fn throwing_to_json(&mut self) -> Vec<DefId> {
-        let reads = self.program_facts() & GETTER_THROWS != 0;
+        let reads = self.program_facts(GETTER_THROWS) != 0;
         self.cx.ask(Question::ToJson);
         let (seen, mut found) = std::mem::take(&mut self.cx.throwing_to_json);
         let end = self.cx.info.len();
