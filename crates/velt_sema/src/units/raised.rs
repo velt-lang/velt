@@ -190,6 +190,9 @@ impl Ctx<'_> {
             self.unit_sums.raised.shares.insert(d);
             return;
         }
+        // One that copies them for each call starts a transfer, which the walk may have read
+        // (`crate::transfer_starts::copies_captures`).
+        crate::body::lazy_std::note_replaced(self, &[d]);
         if let Some(crate::hir::Def::Fn(f)) = &mut self.defs[d.0 as usize] {
             f.shares_captures = true;
         }

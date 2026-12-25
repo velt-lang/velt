@@ -41,14 +41,30 @@ try {
 
 /// Programs whose check, which nothing lowers, asks again after something changed: a method is made
 /// for a class that is live already (`Error`'s text), and bodies of std's are checked for the
-/// program, one of them on the way to what another throws (`JSON.stringify` of an `unknown`).
+/// program, one of them on the way to what another throws (`JSON.stringify` of an `unknown`). An
+/// async closure that turns out to share its captures starts no transfer any more; and a type that
+/// grows with a type parameter has the walk asked for when the program's code is gone already.
 const CHECKED: &[&str] = &[
     "console.log(String(new Error(\"x\")));\n",
     "console.log(JSON.stringify({ a: 1 }));\n",
     "function f(x: unknown): string { return JSON.stringify(x); }\nconsole.log(f(1));\n",
     "async function f(x: unknown): Promise<string> { return String(x) + JSON.stringify(x); }\n\
      console.log(await f(1));\n",
+    "async function g(x: () => Promise<string>): Promise<void> { console.log(await x()); }\n\
+     const a: any = 2;\nawait g(async () => `${a ** a}`);\n",
+    GROWS,
 ];
+
+const GROWS: &str = r#"type Falsy = "";
+type KeyJson = number | [];
+type KeyTuple = [];
+interface Ref<A = KeyTuple, R = unknown> { (...args: A): R | Promise<R>; __key: string }
+function useData<A, R>(key: () => [Ref<A, >, ...A] | Falsy): string;
+function useData(key: string): string;
+function useData(keyArg: string | (() => readonly unknown[] | Falsy)) { return ""; }
+const add: Ref<[number], > = Object.assign((n: number) => 1, { __key: "" });
+console.log(useData<[number], number>(() => [add, 2]));
+"#;
 
 #[test]
 fn a_check_s_walk_that_goes_on_ends_where_one_from_the_roots_does() {
@@ -59,6 +75,23 @@ fn a_check_s_walk_that_goes_on_ends_where_one_from_the_roots_does() {
         let err = String::from_utf8_lossy(&ran.stderr);
         assert!(ran.status.success(), "{src}\n{err}");
     }
+}
+
+/// An implementation is made late, for a type and an interface the walk has already: in a program
+/// with an error, which is the only thing the check says.
+#[test]
+fn a_walk_that_goes_on_has_the_implementations_made_since() {
+    let dir = test_dir::TestDir::new();
+    let src = "function set<P>(props: P & { extra: string | number }): void { props.extra = 3; }\n\
+               const o: { extra: string } = { extra: \"a\" };\nset<{ extra: string }>(o);\n";
+    std::fs::write(dir.path().join("main.velt"), src).unwrap();
+    let ran = velt(dir.path(), "check").output().unwrap();
+    let err = String::from_utf8_lossy(&ran.stderr);
+    assert_eq!(ran.status.code(), Some(1), "{err}");
+    assert!(
+        err.contains("writes `extra` as a member") && !err.contains("ICE"),
+        "{err}"
+    );
 }
 
 #[test]
