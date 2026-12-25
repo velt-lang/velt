@@ -174,11 +174,13 @@ pub(crate) fn frame_register(arch: Architecture) -> Option<gimli::Register> {
     }
 }
 
-/// One compile unit describing `functions` of `program`; `address(i)` is the start of
+/// One compile unit describing `functions` of `program`, whose locations index `program.files` and
+/// then `more_files`; `address(i)` is the start of
 /// `functions[i]` (a symbol for objects, a constant for JIT code), and `frame` the frame
 /// pointer register (variables are described only with one).
 pub(crate) fn build_unit(
     program: &vir::Program,
+    more_files: &[String],
     functions: &[FunctionLines],
     address: impl Fn(usize) -> Address,
     frame: Option<gimli::Register>,
@@ -198,8 +200,8 @@ pub(crate) fn build_unit(
         line_string(&main_name),
         None,
     );
-    let file_ids: Vec<_> = files
-        .iter()
+    let file_ids: Vec<_> = (files.iter())
+        .chain(more_files)
         .map(|path| {
             let (name, dir) = file_and_directory(path, &cwd);
             let dir = program.add_directory(line_string(&dir));

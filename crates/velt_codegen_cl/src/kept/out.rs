@@ -1,0 +1,302 @@
+//! A function just compiled, as [`Code`].
+
+use cranelift_codegen::CompiledCode;
+use cranelift_module::{DataId, FuncId, ModuleDeclarations, ModuleReloc, ModuleRelocTarget};
+use rustc_hash::FxHashMap;
+use velt_vir::tls::TlsCall;
+use velt_vir::vir::{self, ExternFn, StaticId};
+
+use super::{Code, CodeData, CodeLines, CodeReloc, CodeUnwind, KeptCode, SharedStatic, Target};
+use crate::debug_info::FunctionLines;
+use crate::function::LibFunction;
+use crate::module::Declarations;
+use crate::unwind::{FunctionUnwind, Unwind};
+
+/// What the module's ids stand for in the program.
+pub(crate) struct Names<'a> {
+    program: &'a vir::Program,
+    kept: &'a dyn KeptCode,
+    statics: FxHashMap<DataId, u32>,
+    externs: FxHashMap<FuncId, usize>,
+    /// The extern whose storage (`velt_tls_data_<id>`) a data object is.
+    tls: FxHashMap<DataId, usize>,
+    /// The extern that continues an unwind (`velt_eh_resume`).
+    resume: Option<usize>,
+    unwind_resume: Option<FuncId>,
+}
+
+impl<'a> Names<'a> {
+    pub(crate) fn new(
+        program: &'a vir::Program,
+        decls: &Declarations,
+        kept: &'a dyn KeptCode,
+    ) -> Self {
+        let statics = (decls.statics.iter().enumerate()).map(|(i, &d)| (d, i as u32));
+        let externs = decls.externs.iter().take(program.externs.len());
+        let externs = externs.enumerate().filter_map(|(i, id)| Some(((*id)?, i)));
+        let tls = (program.externs.iter().enumerate())
+            .filter_map(|(i, e)| {
+                let call = TlsCall::of_symbol(&e.symbol)?;
+                Some((*decls.tls.get(&call.id())?, i))
+            })
+            .collect();
+        Names {
+            program,
+            kept,
+            statics: statics.collect(),
+            externs: externs.collect(),
+            tls,
+            resume: (program.externs.iter()).position(|e| velt_vir::eh::is_resume(&e.symbol)),
+            unwind_resume: decls.unwind_resume,
+        }
+    }
+}
+
+/// One function's code in the making.
+struct Making<'a> {
+    names: &'a Names<'a>,
+    declared: &'a ModuleDeclarations,
+    code: Code,
+    symbols: FxHashMap<String, u32>,
+    statics: FxHashMap<u32, Target>,
+    /// The constants being taken, so that one that leads back to itself is noticed.
+    open: Vec<u32>,
+}
+
+/// The function `code` with its unwind information, landing pads and lines, free of the module.
+/// `Err`: why it can't be.
+pub(crate) fn take(
+    names: &Names,
+    declared: &ModuleDeclarations,
+    compiled: &CompiledCode,
+    relocs: &[ModuleReloc],
+    unwind: Option<&FunctionUnwind>,
+    pads: (Vec<(u32, u32)>, Vec<u32>),
+    lines: Option<&FunctionLines>,
+) -> Result<Code, String> {
+    let mut m = Making {
+        names,
+        declared,
+        code: Code {
+            bytes: compiled.buffer.data().to_vec(),
+            align: compiled.buffer.alignment,
+            unwind: unwind.map(|(_, _, u)| encode_unwind(u)).transpose()?,
+            sites: pads.0,
+            pad_returns: pads.1,
+            lines: lines.map(|l| take_lines(l, &names.program.files)),
+            ..Code::default()
+        },
+        symbols: FxHashMap::default(),
+        statics: FxHashMap::default(),
+        open: vec![],
+    };
+    if !m.code.sites.is_empty() || !m.code.pad_returns.is_empty() {
+        m.resumes()?;
+    }
+    for r in relocs {
+        let target = m.target(&r.name)?;
+        let kind = super::reloc_kind::number(r.kind)
+            .ok_or_else(|| format!("a relocation of kind {:?}", r.kind))?;
+        m.code.relocs.push(CodeReloc {
+            at: r.offset,
+            kind,
+            addend: r.addend,
+            target,
+        });
+    }
+    Ok(m.code)
+}
+
+impl Making<'_> {
+    fn target(&mut self, name: &ModuleRelocTarget) -> Result<Target, String> {
+        Ok(match name {
+            ModuleRelocTarget::FunctionOffset(_, at) => Target::Own(*at),
+            ModuleRelocTarget::LibCall(call) => Target::Lib(format!("{call:?}")),
+            ModuleRelocTarget::KnownSymbol(symbol) => Target::Known(format!("{symbol:?}")),
+            ModuleRelocTarget::User {
+                namespace: 0,
+                index,
+            } => self.function(FuncId::from_u32(*index))?,
+            ModuleRelocTarget::User { index, .. } => {
+                let id = DataId::from_u32(*index);
+                match self.names.statics.get(&id) {
+                    Some(&s) => self.static_(s)?,
+                    None => self.module_data(id)?,
+                }
+            }
+        })
+    }
+
+    fn function(&mut self, id: FuncId) -> Result<Target, String> {
+        let decl = self.declared.get_function_decl(id);
+        let Some(name) = decl.name.clone() else {
+            return Err("it uses a function without a symbol".into());
+        };
+        if let Some(&e) = self.names.externs.get(&id) {
+            self.add_extern(self.names.program.externs[e].clone());
+        } else if self.names.unwind_resume == Some(id) {
+            self.resumes()?;
+        } else if let Some(lib) = LibFunction::of_name(&name) {
+            // One translation declares by itself (`fmod`).
+            self.add_extern(import(name.clone(), lib));
+        }
+        Ok(self.symbol(name))
+    }
+
+    /// Data the module made itself: a `ThreadLocal`'s storage, the slot of Windows' cleanup pads.
+    fn module_data(&mut self, id: DataId) -> Result<Target, String> {
+        let Some(name) = self.declared.get_data_decl(id).name.clone() else {
+            return Err("it uses data without a symbol".into());
+        };
+        match self.names.tls.get(&id) {
+            Some(&e) => self.add_extern(self.names.program.externs[e].clone()),
+            None => self.resumes()?,
+        }
+        Ok(self.symbol(name))
+    }
+
+    /// It needs what cleanup pads need in the module: the extern that brings it.
+    fn resumes(&mut self) -> Result<(), String> {
+        let e = (self.names.resume).ok_or("it has cleanup pads the program knows nothing of")?;
+        self.add_extern(self.names.program.externs[e].clone());
+        Ok(())
+    }
+
+    fn add_extern(&mut self, mut e: ExternFn) {
+        if self.code.externs.iter().any(|x| x.symbol == e.symbol) {
+            return;
+        }
+        // Structs by value: the call is compiled, and the link needs only the symbol. The types
+        // are the program's.
+        if e.c_abi.take().is_some() {
+            e.params = vec![];
+            e.ret = vir::Ty::Unit;
+        }
+        self.code.externs.push(e);
+    }
+
+    fn symbol(&mut self, name: String) -> Target {
+        let n = self.code.symbols.len() as u32;
+        let n = *self.symbols.entry(name).or_insert_with_key(|name| {
+            self.code.symbols.push(name.clone());
+            n
+        });
+        Target::Symbol(n)
+    }
+
+    fn static_(&mut self, s: u32) -> Result<Target, String> {
+        if let Some(t) = self.statics.get(&s) {
+            return Ok(t.clone());
+        }
+        let data = &self.names.program.statics[s as usize];
+        let target = if data.mutable.is_some() || data.symbol.is_some() {
+            self.shared(data)?
+        } else if data.address_free {
+            self.constant(s, data)?
+        } else {
+            let name = self.names.kept.table_name(StaticId(s));
+            let name = name.ok_or("it uses a static whose address counts")?;
+            self.code.tables.push(name);
+            Target::Table(self.code.tables.len() as u32 - 1)
+        };
+        self.statics.insert(s, target.clone());
+        Ok(target)
+    }
+
+    fn shared(&mut self, data: &vir::StaticData) -> Result<Target, String> {
+        let import = data.linkage == vir::Linkage::Import;
+        if !import && !data.relocs.is_empty() {
+            return Err("it uses a static under a symbol with addresses in it".into());
+        }
+        self.code.shared.push(SharedStatic {
+            id: data.mutable,
+            symbol: data.symbol.clone(),
+            import,
+            c_global: data.c_global,
+            bytes: match import {
+                true => vec![],
+                false => data.bytes.clone(),
+            },
+            align: data.align,
+        });
+        Ok(Target::Shared(self.code.shared.len() as u32 - 1))
+    }
+
+    fn constant(&mut self, s: u32, data: &vir::StaticData) -> Result<Target, String> {
+        if self.open.contains(&s) {
+            return Err("it uses constants that lead back to themselves".into());
+        }
+        self.open.push(s);
+        let mut relocs = Vec::with_capacity(data.relocs.len());
+        for (at, c) in &data.relocs {
+            let program = self.names.program;
+            let target = match c {
+                vir::Const::Func(f) => self.symbol(program.func(*f).symbol.clone()),
+                vir::Const::Extern(e) => {
+                    let e = program.ext(*e).clone();
+                    let symbol = e.symbol.clone();
+                    self.add_extern(e);
+                    self.symbol(symbol)
+                }
+                vir::Const::Static(s) => self.static_(s.0)?,
+                other => return Err(format!("a constant with the address of {other}")),
+            };
+            relocs.push((*at, target));
+        }
+        self.open.pop();
+        self.code.data.push(CodeData {
+            bytes: data.bytes.clone(),
+            align: data.align,
+            relocs,
+        });
+        Ok(Target::Data(self.code.data.len() as u32 - 1))
+    }
+}
+
+/// The C library function `lib`, called `symbol`, as an extern.
+fn import(symbol: String, lib: LibFunction) -> ExternFn {
+    ExternFn {
+        symbol,
+        params: vec![lib.ty(); 2],
+        ret: lib.ty(),
+        noreturn: false,
+        host: None,
+        c_decl: None,
+        variadic: false,
+        c_abi: None,
+    }
+}
+
+fn encode_unwind(unwind: &Unwind) -> Result<CodeUnwind, String> {
+    match unwind {
+        Unwind::Cranelift(info) => postcard::to_allocvec(info)
+            .map(CodeUnwind::Cranelift)
+            .map_err(|e| format!("its unwind information: {e}")),
+        Unwind::WindowsX64(record) => Ok(CodeUnwind::WindowsX64(record.clone())),
+        Unwind::WindowsX64Handler(..) => Err("it has a handler of its own".into()),
+    }
+}
+
+/// `lines` with the paths of the files they name among `files`.
+fn take_lines(lines: &FunctionLines, files: &[String]) -> CodeLines {
+    let mut used: Vec<u32> = vec![];
+    let mut own = |loc: vir::SrcLoc| {
+        let at = used.iter().position(|&f| f == loc.file);
+        let file = at.unwrap_or_else(|| {
+            used.push(loc.file);
+            used.len() - 1
+        }) as u32;
+        vir::SrcLoc { file, ..loc }
+    };
+    let decl = lines.decl.map(&mut own);
+    let rows = (lines.rows.iter())
+        .map(|&(at, loc)| (at, loc.map(&mut own)))
+        .collect();
+    let path = |&f: &u32| files.get(f as usize).cloned().unwrap_or_default();
+    CodeLines {
+        decl,
+        rows,
+        body: lines.body,
+        files: used.iter().map(path).collect(),
+    }
+}

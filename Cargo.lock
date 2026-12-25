@@ -1397,6 +1397,7 @@ dependencies = [
  "cranelift-native",
  "cranelift-object",
  "object",
+ "postcard",
  "rustc-hash 2.1.3",
  "sha2",
  "target-lexicon",
