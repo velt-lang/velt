@@ -153,7 +153,9 @@ impl FnCx<'_, '_> {
         if void_task {
             self.void_task = None;
         }
-        let (ret, is_async, span) = (ret.as_ref(), *is_async || void_task, e.span);
+        // The `void` a timer's callback may be declared with is what its promise gives.
+        let ret = ret.as_ref().filter(|_| !void_task);
+        let (is_async, span) = (*is_async || void_task, e.span);
         let Expected {
             params: exp_params,
             ret: exp_ret,
@@ -248,8 +250,10 @@ impl FnCx<'_, '_> {
         // Lowered in the same instantiation, so under the same type tests.
         frame.type_guards = self.f.type_guards.clone();
         self.cx.note_written_params(params);
-        // A JS API callback returning a number (a comparator) may return any integer.
-        frame.int_returns_number = std_callback.is_some() && ret_ty == Some(self.cx.ty.f64);
+        // A JS API callback returning a number (a comparator) may return any integer. (An `async`
+        // one gives a promise.)
+        frame.int_returns_number =
+            std_callback.is_some() && !is_async && ret_ty == Some(self.cx.ty.f64);
         // A JS API predicate's result is tested like a condition (`xs.filter((n) => n)`).
         frame.truthy_returns =
             std_callback.is_some() && ret.is_none() && ret_ty == Some(self.cx.ty.bool_);
