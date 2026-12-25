@@ -16,6 +16,9 @@ impl FnSites {
         self.last = last;
         self.grew = false;
         self.sites_grew = false;
+        // Whether the calls through `any` throw is asked of this round's seeds and program: std's
+        // answer, as it was checked alone, had the types of fields found again in every round.
+        self.any_now = AnyNow::default();
         self.quiet.clear();
         self.target_defs.clear();
         // What this round refuses (`FnCx::proxy_fn_refused`) is this round's.

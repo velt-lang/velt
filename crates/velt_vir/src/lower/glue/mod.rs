@@ -48,7 +48,9 @@
 //! the whole `Dog`.
 
 mod any_array_drop;
+mod calls;
 mod clone;
+pub(in crate::lower) mod closure_left;
 mod cycle_desc;
 mod demand;
 mod dispose_keeps;
@@ -93,10 +95,10 @@ pub(crate) use literals::{inspect_key, inspect_quote};
 pub(super) use slot_uses::GlueSlots;
 pub(super) use vtable::{VtableKey, SLOT_GENERIC_TABLE, SLOT_GENERIC_TYPE};
 
-use velt_sema::hir::{TyId, TyKind};
+use velt_sema::hir::TyId;
 
 use super::any_number::Numeric;
-use super::{Cx, FnLower, Work};
+use super::{Cx, FnLower};
 use crate::vir::{self, Function, Operand, Place, Proj, Ty};
 
 /// Kinds of per-type glue functions (see the module table).
@@ -241,6 +243,9 @@ pub(crate) enum Glue {
     /// `err`, then the process's end with 1: one copy per error type for the frozen writes
     /// outside a `catch` that takes their error (frozen_mark.rs `frozen_fault`).
     Uncaught,
+    /// `(src, out)`: the `any` error at `src` (taken), of a call through `any`, as the error type at
+    /// `out`, or reported as uncaught (widen.rs `any_error_into`).
+    AnyErrorInto,
     /// `(data, desc, out)`: as `AnyNumericOrError`, for a write or an argument
     /// through `any`: a number the integer type can't hold stops too (any_number.rs).
     AnyNumericExact,
@@ -395,6 +400,7 @@ impl Glue {
             Glue::AnyNumericOrError => "anynumericorerror",
             Glue::AnyNumberError => "anynumbererror",
             Glue::Uncaught => "uncaught",
+            Glue::AnyErrorInto => "anyerrorinto",
             Glue::AnyNumericExact => "anynumericexact",
             Glue::AnyNumericFits => "anynumericfits",
             Glue::AnyNeverCall => "anynevercall",
@@ -444,6 +450,7 @@ impl Glue {
             Glue::SharePoll => (vec![Ptr, Ptr], U32),
             Glue::ToAny
             | Glue::ToAnyParam
+            | Glue::AnyErrorInto
             | Glue::FromAny
             | Glue::FromAnyView
             | Glue::FromAnyKept
@@ -626,6 +633,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             }
             Glue::AnyNumberError => lw.any_type_error(a(0), ty),
             Glue::Uncaught => lw.uncaught_body(args[0], ty),
+            Glue::AnyErrorInto => lw.any_error_into_body(args[0], args[1], ty),
             Glue::AnyUnbox | Glue::AnyUnboxKept => {
                 lw.keeps_members = g == Glue::AnyUnboxKept;
                 lw.any_unbox_body(args[0], args[1], (args[2], args[3]), ty)
@@ -693,105 +701,5 @@ impl<'c, 'h> FnLower<'c, 'h> {
             f.rare = true;
         }
         f
-    }
-
-    /// `*p` for a glue pointer param `p` to a value of concrete type `ty`.
-    pub(super) fn deref_param(&mut self, p: vir::Local, ty: TyId) -> Place {
-        let vt = self.cx.ty(ty);
-        Place {
-            local: p,
-            proj: vec![Proj::Deref(vt)],
-        }
-    }
-
-    /// Deep-copy the value at `src` into (uninitialized) `dst`.
-    pub(super) fn clone_into(&mut self, src: Place, dst: Place, ty: TyId) {
-        if !self.cx.needs_drop(ty) {
-            if self.cx.ty(ty) != Ty::Unit {
-                self.assign(dst, vir::Rvalue::Use(Operand::Copy(src)));
-            }
-            return;
-        }
-        let (s, d) = (self.addr(src), self.addr(dst));
-        // In an instance shared by shape, a placeholder is a string when its representative is
-        // (they share alike, shape/key.rs); anything else is copied by each type's own glue.
-        match self.cx.kind(self.cx.ph_rep(ty)) {
-            TyKind::Str => self.str_clone_at(s, d),
-            _ => {
-                let f = self.cx.func_direct(Work::Glue(Glue::Clone, ty), self.mode);
-                self.call(vir::Callee::Func(f), vec![s, d], None, false);
-            }
-        }
-    }
-
-    /// Call glue `g` for `ty` with `args`, storing a non-Unit result in a fresh temp.
-    pub(super) fn call_glue(&mut self, g: Glue, ty: TyId, args: Vec<Operand>) -> Operand {
-        if matches!(
-            g,
-            Glue::Eq
-                | Glue::Same
-                | Glue::SameValue
-                | Glue::KeySame
-                | Glue::Hash
-                | Glue::BitsEq
-                | Glue::BitsHash
-                | Glue::DataBitsEq
-                | Glue::DataBitsHash
-        ) {
-            self.note_fn_compared_in(ty);
-        }
-        let f = self.cx.func_direct(Work::Glue(g, ty), self.mode);
-        match g.sig().1 {
-            Ty::Unit => {
-                self.call(vir::Callee::Func(f), args, None, false);
-                super::unit()
-            }
-            r => {
-                let d = self.temp(r);
-                self.call(vir::Callee::Func(f), args, Some(Place::local(d)), false);
-                Operand::Copy(Place::local(d))
-            }
-        }
-    }
-
-    /// Call a function pointer obtained from a dispatcher.
-    pub(in crate::lower) fn call_entry(
-        &mut self,
-        f: Operand,
-        args: Vec<Operand>,
-        params: Vec<Ty>,
-        ret: Ty,
-    ) -> Operand {
-        let callee = vir::Callee::Ptr {
-            target: f,
-            params,
-            ret,
-        };
-        match ret {
-            Ty::Unit => {
-                self.call(callee, args, None, false);
-                super::unit()
-            }
-            r => {
-                let d = self.temp(r);
-                self.call(callee, args, Some(Place::local(d)), false);
-                Operand::Copy(Place::local(d))
-            }
-        }
-    }
-
-    /// Branch: continue in a fresh block when `cond` holds, else jump to `skip`.
-    pub(in crate::lower) fn when(&mut self, cond: Operand, skip: vir::BlockId) {
-        let then = self.new_block();
-        self.branch(cond, then, skip);
-        self.switch_to(then);
-    }
-
-    /// `ptr != null` as a Bool operand.
-    pub(in crate::lower) fn non_null(&mut self, p: Operand) -> Operand {
-        self.rvalue_temp(
-            Ty::Bool,
-            vir::Rvalue::Binary(vir::BinOp::Ne, p, super::cint(0, Ty::Ptr)),
-        )
     }
 }

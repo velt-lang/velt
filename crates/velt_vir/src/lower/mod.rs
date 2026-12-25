@@ -113,7 +113,7 @@ mod frozen_mark;
 mod kept;
 mod passes;
 pub use boxing::CountedSeed;
-pub use kept::{Delta, KeptLowering, Refused};
+pub use kept::{other_types, Delta, KeptLowering, Refused};
 pub use module_slot::{REFRESH, SLOT_INIT};
 use passes::lower_program_kept;
 pub(crate) use passes::{lower_program, lower_program_cycle_sites, lower_program_seeded};
@@ -143,7 +143,6 @@ mod cfg;
 mod checked_place;
 mod class_ids;
 mod class_order;
-mod class_statics;
 mod class_test;
 mod cleanup;
 mod closure;
@@ -223,6 +222,7 @@ mod glue;
 mod half;
 mod hand_result;
 mod held_order;
+mod hidden_writes;
 pub(crate) mod hook_calls;
 mod hooks;
 mod host;
@@ -566,6 +566,8 @@ struct FnLower<'c, 'h> {
     /// The error routed is what an awaited promise rejected with (any_promise_cast.rs
     /// `mistyped_reason`).
     awaited_error: bool,
+    /// The function is `Glue::AnyErrorInto`, whose tests are its code (widen.rs).
+    in_any_error_glue: bool,
     /// The return values of this synchronous function left unstarted (async_fn/lazy_return.rs).
     lazy_returns: Vec<*const hir::Expr>,
     /// The next call through `any` lowered is awaited at once, and, in its slot, whether the call
