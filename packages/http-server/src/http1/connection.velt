@@ -91,7 +91,12 @@ export async function connection<E>(
   // What `catchPanic` runs for each request, made once: every request of the connection is read
   // into `req` and answered through `res`.
   const run = async () => await handler(req, res);
-  const ran = () => req.watch.handlerWaits(res);
+  const ran = () => {
+    req.watch.handlerWaits(res);
+    if (!req.bodyRead() && !req.watch.handlerReads()) {
+      req.desk.listen(req);
+    }
+  };
   try {
     while (open) {
       const n = parser.readFrom(conn);
@@ -205,6 +210,9 @@ export async function connection<E>(
             // Otherwise the client went away while the response was being written (a streamed
             // one): nothing can be sent, and it is not the handler's failure.
           }
+          // Another task may be reading the body: it hears that the request is over. While a read for
+          // it still waits, the connection takes no other request.
+          const cut = req.leave();
           // The connection reads the socket again from here.
           if (req.watch.active()) {
             await req.watch.stop();
@@ -237,18 +245,19 @@ export async function connection<E>(
               // A body held back for a `100 Continue` the handler did not ask for is not waited
               // for: its response said `Connection: close`.
               const h = req.head;
-              finished = h.expectsContinue && !h.continueSent ? false : await req.finish();
+              finished = cut || (h.expectsContinue && !h.continueSent) ? false : await req.finish();
             } catch (e) {
               finished = false;
             }
           }
+          finished = finished && !cut;
           // A body too large to skip, or held back for `100 Continue`: the client may still send it.
           rejected = rejected || !finished;
           // A client gone leaves the requests it sent behind this one: they run, as Node has
           // started them, and their answers go nowhere. Not behind a `Connection: close`, where
           // Node's parser stops.
           const next =
-            res.clientGone() ? req.bodyRead() && req.keepAlive : finished && res.reusable();
+            res.clientGone() ? !cut && req.bodyRead() && req.keepAlive : finished && res.reusable();
           open = next && !stopped.aborted;
           res.endRequest();
           parser.release();
