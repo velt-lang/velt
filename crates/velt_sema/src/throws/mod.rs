@@ -55,7 +55,9 @@ mod vars;
 mod walk;
 #[cfg(test)]
 mod walk_tests;
+mod wrappers;
 mod written_args;
+pub(crate) use wrappers::{gives_wrappers, Wrapped};
 mod written_params;
 
 use rustc_hash::FxHashSet;

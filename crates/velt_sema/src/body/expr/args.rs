@@ -181,6 +181,7 @@ impl FnCx<'_, '_> {
         let sites: Vec<_> = (typed.into_iter().chain(arg_sites)).collect();
         self.note_open_fns(c, &checked);
         let type_args = self.solve_slots(c, &slots, quiet, span, &sites);
+        let type_args = self.wrapper_errors(c, type_args);
         self.join_args(c, &type_args, &checked, &receiver);
         let before = self.cx.diags.len();
         let mut hargs = vec![];
