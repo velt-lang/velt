@@ -1,0 +1,91 @@
+// velt/lang/hooks (internal): what a `for...of` over an `any`, or a spread of one, walks where it
+// holds a proxy (velt_sema `for_any.rs`), in a program that has loaded `Proxy`. In JavaScript both
+// call the proxy's `[Symbol.iterator]()` with the proxy as `this`, which a `get` trap answers; a
+// `Map`'s, a `Set`'s and their iterators' own methods don't take a proxy: a `TypeError`.
+
+import { Proxy } from "velt/lang/proxy";
+import { Set } from "velt/collections/set";
+import {
+  PROXY_GET,
+  PROXY_HAS_GET,
+  PROXY_IS_ARRAY,
+  PROXY_TARGET,
+  SET_WALK,
+  THIS_FN_APPLY,
+} from "velt/lang/hooks/keys";
+import { stdUsed } from "velt/lang/intrinsics";
+import { accessorUncaught } from "velt/lang/record/uncaught";
+import { SymbolConstructor } from "velt/lang/symbol";
+
+/**
+ * What a loop over `x`, or a spread of it, takes in place of `x`: what the iterator method that a
+ * proxy's `get` trap gives returns, and `x` itself when it is no proxy, or a proxy of an array, whose
+ * elements are read through its traps.
+ */
+export function proxyIterable(x: any): any {
+  if (stdUsed("proxy") && x instanceof Proxy && !x[PROXY_IS_ARRAY]()) {
+    return walked(x);
+  }
+  return x;
+}
+
+/** `proxyIterable` where an error has nowhere to go: it is uncaught. */
+export function proxyIterableUncaught(x: any): any {
+  try {
+    return proxyIterable(x);
+  } catch (e) {
+    return accessorUncaught(e);
+  }
+}
+
+function walked(x: any): any {
+  let target: any = x;
+  while (target instanceof Proxy) {
+    if (target[PROXY_HAS_GET]()) {
+      return given(target[PROXY_GET](SymbolConstructor.iterator, x), x);
+    }
+    target = target[PROXY_TARGET]();
+  }
+  const refused = refusal(target);
+  if (refused !== "") {
+    throw new TypeError(refused);
+  }
+  return x;
+}
+
+// What is walked where a `get` trap, on the proxy or on one it is a proxy of, gives `method`,
+// called on the proxy the loop walks.
+function given(method: any, self: any): any {
+  if (typeof method === "function") {
+    return stdUsed("ThisFn") && THIS_FN_APPLY in method
+      ? method[THIS_FN_APPLY](self, [])
+      : method();
+  }
+  if (method === undefined) {
+    // The trap gave none, or read the method from its target: `Reflect.get` doesn't give a method
+    // of a class of std as a value yet.
+    panic(
+      "TypeError: `for...of` over a proxy or a spread of one, whose `get` trap gives `undefined` for `Symbol.iterator`, is not supported yet: reading that method of its target isn't (#823)",
+    );
+  }
+  throw new TypeError("object is not iterable");
+}
+
+// The message of the `TypeError` for a proxy of `target` without a trap for the method; `""` where
+// the loop looks at it itself.
+function refusal(target: any): string {
+  if (target instanceof MapIterator) {
+    return "Method Map Iterator.prototype.next called on incompatible receiver [object Map Iterator]";
+  }
+  if (target instanceof SetIterator) {
+    return "Method Set Iterator.prototype.next called on incompatible receiver [object Set Iterator]";
+  }
+  if (target instanceof Map) {
+    return "Method Map.prototype.entries called on incompatible receiver #<Map>";
+  }
+  // Not one of a class with a `[Symbol.iterator]()` of its own that gives another iterator.
+  if (target instanceof Set && target[SET_WALK]() instanceof SetIterator) {
+    return "Method Set.prototype.values called on incompatible receiver #<Set>";
+  }
+  return "";
+}
