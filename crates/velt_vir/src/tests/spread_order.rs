@@ -23,7 +23,7 @@ fn only_a_type_whose_keys_are_listed_pays_for_their_order() {
         "console.log(m);",
         "const a: any = m;\nconsole.log(a.pad);",
         "console.log({ ...m, id: 1 });",
-        "throw m;",
+        "throw m as any;",
     ] {
         let listed = blocks(rest);
         assert!(listed > quiet, "{rest}: {listed} blocks, {quiet} unlisted");

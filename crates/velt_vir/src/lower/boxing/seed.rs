@@ -109,6 +109,12 @@ enum Made {
     Array,
     Option(Nothing),
     Tuple,
+    /// The type of a function: its parameters, its result and what it throws (one that throws
+    /// nothing is lowering's own where the program's says it may); `rest`: the last is a rest
+    /// parameter.
+    Function {
+        rest: bool,
+    },
 }
 
 /// The types and class hierarchies that may hold a proxy, and what finding them again would
@@ -668,6 +674,12 @@ impl Cx<'_> {
             (Made::Array, &[e]) => TyKind::Array(e),
             (Made::Option(n), &[e]) => TyKind::Option(e, *n),
             (Made::Tuple, _) => TyKind::Tuple(parts),
+            (Made::Function { rest }, [params @ .., ret, throws]) => TyKind::FnPtr {
+                params: params.to_vec(),
+                ret: *ret,
+                throws: *throws,
+                rest: *rest,
+            },
             _ => return None,
         })
     }
@@ -691,6 +703,15 @@ impl Cx<'_> {
                 TyKind::Array(e) => (Made::Array, vec![*e]),
                 TyKind::Option(e, n) => (Made::Option(*n), vec![*e]),
                 TyKind::Tuple(es) => (Made::Tuple, es.clone()),
+                TyKind::FnPtr {
+                    params,
+                    ret,
+                    throws,
+                    rest,
+                } => {
+                    let parts = params.iter().chain([ret, throws]).copied().collect();
+                    (Made::Function { rest: *rest }, parts)
+                }
                 _ => continue,
             };
             if let std::collections::btree_map::Entry::Vacant(e) = out.entry(self.type_key(t)) {
