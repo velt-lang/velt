@@ -334,6 +334,7 @@ mod weak_view;
 mod whole;
 mod widen;
 mod work;
+mod work_defs;
 mod write_effects;
 mod zero;
 

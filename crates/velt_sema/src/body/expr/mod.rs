@@ -81,6 +81,7 @@ mod closure_finish;
 mod closure_members;
 mod closure_sig;
 mod coerce;
+mod coerce_fns;
 mod coerce_generic;
 mod coerce_mismatch;
 mod coerce_vars;
