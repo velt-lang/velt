@@ -1,0 +1,23 @@
+// E2 (#5224): the call that leads to the install is in a loop, so its part before the install
+// runs again after the first install: `config = v` in the second turn changes what the first
+// install's workers copied (Node's handler then reads `v2`).
+import { Installed, installOnWorkers } from "velt/task";
+
+let config = "v0";
+
+function start(v: string): Installed<(k: string) => string> {
+  config = v;
+  return installOnWorkers((k: string): string => `${config} ${k}`);
+}
+
+async function main() {
+  const all: Installed<(k: string) => string>[] = [];
+  for (const v of ["v1", "v2"]) {
+    all.push(start(v));
+    console.log(
+      await all[0].spawnOn(0, async (f: (k: string) => string): Promise<string> => f("k")),
+    );
+  }
+}
+
+await main();

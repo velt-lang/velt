@@ -12,11 +12,12 @@
 //! earlier (a call, or a closure referring to it), right before the first statement using it,
 //! after the declarations of the block's locals it captures. Nested functions calling each
 //! other (or one calling itself) form a recursive closure group (`ClosureGroup`), placed
-//! together, which sema checks as one (`body::closure_group`). A use before one of those
-//! locals is declared (which JS allows when the call runs later), and a group with a generator
-//! or with a member returning a value without a written result type, are reported as not
-//! supported yet; those declarations stay nested functions, and `kept` keeps sema from
-//! reporting each capture again.
+//! together, which sema checks as one (`body::closure_group`). Used before one of those locals
+//! is declared (which JS allows when the call runs later, #6287), the constant goes before that
+//! first use all the same, a closure written before a variable it uses (`body::forward_consts`).
+//! A group with a generator, or with a member returning a value without a written result type,
+//! is reported as not supported yet; those declarations stay nested functions, and `kept` keeps
+//! sema from reporting each capture again.
 //!
 //! A nested function reading a class declared in an enclosing function as a value (`return C;`)
 //! becomes a closure constant too, though it captures nothing: the class's value is a `const`
@@ -99,6 +100,7 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> Option<Rewritten> {
             path: m.path.clone(),
             is_std: m.is_std,
             package: m.package.clone(),
+            worker_class: m.worker_class,
             extra: m.extra,
             file: m.file,
             ast: ast::Module {
@@ -412,7 +414,7 @@ impl Rw {
             })
             .collect();
         // Where each one goes: before the first statement using it, at most where it is
-        // declared, after the block's locals it captures.
+        // declared, after the block's locals it captures that are declared before that use.
         let n = stmts.len();
         let cand_at: FxHashSet<usize> = idx.iter().map(|&a| cands[a].at).collect();
         let stmt_refs: Vec<Option<FxHashSet<String>>> = stmts
@@ -435,7 +437,6 @@ impl Rw {
         // Users first, so a closure's position bounds those it uses.
         let order = topo(&nodes, &node_edges);
         let mut pos: FxHashMap<usize, usize> = FxHashMap::default();
-        let mut bad = FxHashSet::default();
         for &a in &order {
             let ms = members(a);
             let first_use = stmt_refs
@@ -456,25 +457,17 @@ impl Rw {
                 .iter()
                 .flat_map(|&m| cands[m].free.iter())
                 .filter(|v| locals.contains(*v))
-                .filter_map(|v| declared.get(v).map(|&j| (j + 1, v)))
+                .filter_map(|v| declared.get(v).map(|&j| j + 1))
                 .max();
-            let lo = after.map_or(0, |(j, _)| j);
+            let lo = after.unwrap_or(0);
             let at = ms
                 .iter()
                 .map(|&m| cands[m].at)
                 .min()
                 .expect("ICE: empty group");
-            let p = lo.max(at.min(hi));
-            if p > hi {
-                let (_, var) = after.expect("ICE: a lower bound comes from a local");
-                let c = &cands[ms[0]];
-                self.report_early_use(c, var);
-                bad.extend(ms.iter().copied());
-            }
-            pos.insert(a, p);
+            pos.insert(a, lo.max(at).min(hi));
         }
-        let idx: Vec<usize> = idx.into_iter().filter(|a| !bad.contains(a)).collect();
-        for &a in keep.iter().chain(&bad) {
+        for &a in &keep {
             self.kept.insert(cands[a].name.span);
         }
         if idx.is_empty() {
@@ -483,10 +476,7 @@ impl Rw {
         // The recursive groups left: what each captures (the locals and closure constants its
         // members use), in one order for all members.
         let converted: FxHashSet<&str> = idx.iter().map(|&a| cands[a].name.name.as_str()).collect();
-        for ms in recursive
-            .iter()
-            .filter(|ms| !ms.iter().any(|a| bad.contains(a)))
-        {
+        for ms in &recursive {
             let own: FxHashSet<&str> = ms.iter().map(|&m| cands[m].name.name.as_str()).collect();
             let captures: std::collections::BTreeSet<String> = ms
                 .iter()

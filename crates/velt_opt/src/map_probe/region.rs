@@ -142,7 +142,7 @@ fn intersect(idom: &[Option<usize>], order: &[usize], mut a: usize, mut b: usize
     a
 }
 
-fn reverse_postorder(func: &Function) -> Vec<usize> {
+pub(crate) fn reverse_postorder(func: &Function) -> Vec<usize> {
     let n = func.blocks.len();
     let mut seen = vec![false; n];
     let mut post = Vec::with_capacity(n);
