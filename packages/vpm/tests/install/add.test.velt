@@ -114,7 +114,7 @@ describe("velt add", () => {
       `package \`none\` is not in the registry \`${w.loc.registry}\``,
     );
     // A database by its old name.
-    expect(await fails(() => latestVersion(w.loc, "sqlite"))).toBe(
+    expect(await fails(() => latestVersion(w.loc, "sqlite", PLAIN))).toBe(
       `package \`sqlite\` is not in the registry \`${w.loc.registry}\`: the package is \`velt/db/sqlite\``,
     );
   });

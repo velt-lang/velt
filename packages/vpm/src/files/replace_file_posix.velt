@@ -1,0 +1,8 @@
+// vpm (internal): the `#replace-file` variant of macOS and Linux (package.velt `imports`).
+
+import { renameSync } from "velt/fs";
+
+/** Renames `from` to `to`, over the file that is there. */
+export function replaceFile(from: string, to: string): void {
+  renameSync(from, to);
+}

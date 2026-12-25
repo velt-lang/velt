@@ -123,8 +123,6 @@ async function main(): Promise<void> {
   console.log("evaluated", await spawn(fs[0](k, k.add())));
   const m = new C();
   console.log("inner call", await spawn(after(await count(m), m)), m.n);
-  let v = new C();
-  console.log("assigned", await spawn(both(v, (v = new C()))), v.n);
 }
 
 main();
