@@ -1,6 +1,7 @@
 // check: no leaks
 // A `get` trap that binds the methods of a `Map` or a `Set` to it, the usual way to wrap one (#6898):
-// `Reflect.get(target, key)` and `target[key]` give such a method as a function, whose `this` must be the collection itself.
+// `Reflect.get(target, key)` and `target[key]` give such a method as a function, whose `this` must be
+// the collection itself.
 const bind = {
   get(t: any, k: any) {
     const v = Reflect.get(t, k);
@@ -170,4 +171,6 @@ console.log([...t.values()], log);
     console.log(x);
   }
   console.log(p.sort((x: any, y: any) => x - y) === a, [...p]);
+  p.forEach((x: any, i: any, all: any) => console.log(x, i, all === a, all === p));
+  console.log(p.map((x: any, i: any, all: any) => all === a), p.sort() === a, p.reverse() === a);
 }
