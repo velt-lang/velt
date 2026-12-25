@@ -520,11 +520,18 @@ impl FnLower<'_, '_> {
             }
         };
         let r = Operand::Copy(Place::local(self.copy_to_temp(r, Ty::U32)));
-        if explicit {
-            let gty = self.sub(g.ty);
+        let gty = self.sub(g.ty);
+        if self.cx.value_throws(gty) {
             let te = self.cx.gen_value_args(gty);
-            if self.cx.value_throws(gty) {
-                self.raise_close_error(&gr, &r, cint(RETURN_THREW, Ty::U32), te);
+            let threw = cint(RETURN_THREW, Ty::U32);
+            match explicit {
+                true => self.raise_close_error(&gr, &r, threw, te),
+                // The drop: uncaught, as what the `[Symbol.dispose]()` of a dropped object throws.
+                false => {
+                    self.push_scope(ScopeKind::Uncaught);
+                    self.trap_error_reported(|lw| lw.raise_close_error(&gr, &r, threw, te));
+                    self.scopes.pop();
+                }
             }
         }
         r
