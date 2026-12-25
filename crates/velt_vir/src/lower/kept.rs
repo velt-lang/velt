@@ -260,7 +260,7 @@ impl Cx<'_> {
     fn relower(&mut self, files: &[FileId], holds: &FxHashSet<u32>) -> Result<Vec<usize>, String> {
         if let Some(before) = self.can_throw.take() {
             // Callers elsewhere are compiled for what throws.
-            if !before.same_answers(&*self.can_throw()) {
+            if !before.same_answers(&self.can_throw()) {
                 return Err("the edit changes what can throw".into());
             }
         }

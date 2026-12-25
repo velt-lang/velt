@@ -108,6 +108,15 @@ impl FnLower<'_, '_> {
         self.error_return();
     }
 
+    /// The function being lowered is `def<targs>`: what it throws.
+    pub(super) fn set_throws(&mut self, def: hir::DefId, targs: &[TyId]) {
+        self.throws = self.cx.fn_throws(def, targs);
+        self.never_throws = match self.throws {
+            Some(_) => None,
+            None => self.cx.type_throws(def, targs),
+        };
+    }
+
     /// The error type of this function, for an error (of type `err` where that is known) that may
     /// leave it here. A function found to throw nothing (can_throw/) whose type says it throws
     /// such an error would lose it: the compiler stops instead.
