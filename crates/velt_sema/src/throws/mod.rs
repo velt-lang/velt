@@ -19,7 +19,6 @@ pub(crate) mod any_calls;
 pub(crate) mod any_endings;
 mod any_generators;
 pub(crate) mod any_missed;
-mod any_reads;
 mod checks;
 mod conventions;
 mod fn_flows;
