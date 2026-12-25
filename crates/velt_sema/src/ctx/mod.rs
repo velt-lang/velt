@@ -574,11 +574,8 @@ pub(crate) struct Ctx<'m> {
     pub in_keys: std::collections::BTreeSet<String>,
     /// Names of overloaded methods (`crate::overloads::Rewritten::methods`).
     pub overloaded_methods: FxHashSet<String>,
-    /// Each JSX module's runtime, resolved on first use (`None` after its errors).
-    pub jsx_providers: FxHashMap<usize, Option<std::rc::Rc<crate::body::expr::jsx::Provider>>>,
-    /// The first error behind each `None` in `jsx_providers`: a trial's rollback can take it away,
-    /// and then the `None` no longer stands (`FnCx::jsx_provider`).
-    pub jsx_refusals: FxHashMap<usize, (String, Span)>,
+    /// The JSX modules' runtimes.
+    pub(crate) jsx: crate::body::expr::jsx::Runtimes,
     /// Sync wrappers of async closures (`body/expr/callback.rs`) and the type of the async
     /// closure each one calls: the thread analysis (`ownership::local_async`) matches a wrapper
     /// stored on the heap by that type, the function the user wrote.
@@ -605,9 +602,9 @@ pub(crate) struct Ctx<'m> {
     pub kept_fns: crate::ownership::KeptFns,
     /// Memoized purity of functions that initialize module constants (`body::pure_init`).
     pub pure_fns: crate::body::pure_init::PurityMemo,
-    /// Module constants kept in the module state because of how the program uses them, in the
-    /// order `crate::kept_consts::keep` kept them (a rolled-back check undoes its own).
+    /// The constants `crate::kept_consts::keep` kept, in order (a rolled-back check undoes its own).
     pub kept_consts: Vec<DefId>,
+    pub(crate) for_fns: crate::kept_consts::ForFns,
     /// The classes extending each class, directly or not (`ownership::locked::regions`), built
     /// on first use once every class is known.
     pub subclasses: Option<FxHashMap<DefId, Vec<DefId>>>,
@@ -774,14 +771,8 @@ pub(crate) struct Ctx<'m> {
     pub poisoned: FxHashSet<(velt_common::FileId, String)>,
     /// What each module exports, computed once (`crate::collect::exports`).
     pub export_memo: std::cell::RefCell<crate::collect::exports::Memo>,
-    /// In the app's stage of a check by units, the state of the last units walk
-    /// (`body::lazy_std::units_live_set`): the next walk goes on from it over the definitions
-    /// added since, instead of walking again from the roots.
-    pub units_walked: Option<crate::body::lazy_std::UnitsWalked>,
-    /// The std definitions of the last units walk's set (`Lazy::units_live_memo`), in order, with
-    /// that memo's sizes and set length: the passes over every definition that ask
-    /// `lazy_std::walked` read this list instead of asking the set of each definition.
-    pub units_walked_defs: Option<((usize, usize, usize), Vec<usize>)>,
+    /// The last units walk in the app's stage of a check by units.
+    pub units_walk: crate::body::lazy_std::UnitsWalk,
     /// For each module, the module each of its import specifiers resolved to
     /// (`exports::import_target`).
     pub import_targets: Vec<FxHashMap<&'m str, usize>>,

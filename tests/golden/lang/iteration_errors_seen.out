@@ -1,0 +1,25 @@
+true 2 undefined
+[ 1, 2 ]
+false false true
+{ of: [ 1, 2 ] } [ [ 1, 2 ] ]
+{"of":[1,2]}
+false undefined 1
+Set(1) { 1 }
+true false false
+{ of: Set(1) { 1 } } [ Set(1) { 1 } ]
+false undefined undefined
+Object [Generator] {}
+false false false
+{ of: Object [Generator] {} } [ Object [Generator] {} ]
+false undefined undefined
+Object [Generator] {}
+false false false
+{ of: Object [Generator] {} } [ Object [Generator] {} ]
+false true false true
+false true false true
+4 arr,set,calm,bad
+true,true,true,true,0 false,false,false,false,-1 true,true,true,true,0 true,true,true,true,0 true,true,true,true,0
+false 1 true done false 4
+three
+3 2
+1 true 1 true 2 false
