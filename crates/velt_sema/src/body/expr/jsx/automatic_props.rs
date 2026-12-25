@@ -471,16 +471,19 @@ impl FnCx<'_, '_> {
             return dynamic;
         }
         let mut lets = vec![];
-        self.fieldless_source = None;
         let fields = self.spread_fields(e, None, &mut lets, true);
         let value_any =
             (self.record_args(ty)).is_some_and(|(_, v)| self.cx.dynamic(v) == Some(Dynamic::Any));
         // The keys its type lacks, before its fields, which take their places among them.
-        if let Some(source) = self.extra_source(&fields).filter(|_| value_any) {
+        if let Some((source, there)) = self.extra_source().filter(|_| value_any) {
             let props = self.mk(H::Local(t, UseMode::Borrow), ty, e.span);
             let unit = self.cx.ty.unit;
             let args = vec![props, source];
-            let extra = self.intrinsic(hir::Intrinsic::SpreadExtra, args, unit, e.span);
+            let mut extra = self.intrinsic(hir::Intrinsic::SpreadExtra, args, unit, e.span);
+            if let Some(there) = there {
+                let none = self.unit_expr(e.span);
+                extra = self.spread_if(there, extra, none, e.span);
+            }
             lets.push(hir::Stmt {
                 kind: S::Expr(extra),
                 span: e.span,

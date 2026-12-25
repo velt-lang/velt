@@ -57,4 +57,9 @@ const none = {};
 show(Keys({ id: "none", ...none }));
 t.y.push(2);
 show(Keys({ ...t, ...r, id: "both" }));
+function maybe(yes) {
+  return yes ? { id: "there", more: "a long text for the heap" } : undefined;
+}
+show(Keys({ id: "before", ...maybe(true) }));
+show(Keys({ id: "alone", ...maybe(false) }));
 console.log(JSON.stringify(t), JSON.stringify(r), calls);

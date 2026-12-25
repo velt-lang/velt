@@ -37,6 +37,10 @@ console.log(render(jsx(Keys, { ...hidden({ a: 1 }), ...hidden({ b: 2, a: 3 }) })
 console.log(render(jsx(Keys, { ...hidden({ title: "once" }), children: "child" })));
 console.log(render(jsx(Wrap, { ...at })));
 console.log(render(jsx(Keys, { ...hidden({}) }, "k")));
+const sources = [hidden({ title: "there" }), undefined];
+for (const source of sources) {
+  console.log(render(jsx(Keys, { label: "before", ...source })));
+}
 const plain = { label: "plain" };
 console.log(render(jsx(Keys, { ...plain })), render(jsx("box", { ...plain, border: "single" })));
 console.log(reads);

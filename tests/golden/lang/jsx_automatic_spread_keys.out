@@ -6,5 +6,7 @@ F{a=3 label="label 5, a long text" b=2}(<text>{"a":3,"label":"label 5, a long te
 F{title="once" label="label 6, a long text"}(<text>{"title":"once","label":"label 6, a long text","children":"child"}</text>)
 F{title="t" list=[1,2] label="label 1, a long text"}(F{label="wrapped label 1, a long text" title="t" list=[1,2]}(<text>{"label":"wrapped label 1, a long text","title":"t","list":[1,2]}</text>))
 F{label="label 7, a long text" #k}(<text>{"label":"label 7, a long text"}</text>)
+F{label="label 8, a long text" title="there"}(<text>{"label":"label 8, a long text","title":"there"}</text>)
+F{label="before"}(<text>{"label":"before"}</text>)
 F{label="plain"}(<text>{"label":"plain"}</text>) <box label="plain" border="single"></box>
-7
+8

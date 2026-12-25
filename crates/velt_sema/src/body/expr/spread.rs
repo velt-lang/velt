@@ -334,7 +334,7 @@ impl FnCx<'_, '_> {
             _ => (self.temp("<spread>", h, lets), !is_class),
         };
         set_place_mode(&mut base, UseMode::Borrow);
-        self.spread_base = Some(base.clone());
+        self.spread_base = Some((base.clone(), None));
         // A proxy's entries are its traps' (`spread_proxy.rs`).
         let read = self.proxy_source(&base, None, e.span, lets);
         let moves = moves && read.is_none();

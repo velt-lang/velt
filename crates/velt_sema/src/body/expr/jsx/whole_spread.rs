@@ -18,11 +18,11 @@ use crate::hir::{self, TyId};
 use crate::hook_calls::{self as hooks, ty, HookTy};
 
 impl FnCx<'_, '_> {
-    /// The plan's parts for all keys of the spread source `base`, which the props are given before its
-    /// fields; `None` in a program without `any`. The names in `taken` go to the JSX provider, not to the props.
+    /// The plan's parts for all keys of the spread source `base` (where `there`, of one that may be
+    /// missing, says it is), which the props are given before its fields; `None` in a program without `any`. The names in `taken` go to the JSX provider, not to the props.
     pub(super) fn whole_spread(
         &mut self,
-        base: hir::Expr,
+        (base, there): (hir::Expr, Option<hir::Expr>),
         taken: &[String],
         lets: &mut Vec<hir::Stmt>,
     ) -> Option<Vec<PlanItem>> {
@@ -33,7 +33,13 @@ impl FnCx<'_, '_> {
         let shared = self.share_if_place(base);
         let held = self.coerce(shared, any);
         let empty = self.cx.anon_type(&[], self.module);
-        let whole = self.cast_dynamic(held, empty);
+        let mut whole = self.cast_dynamic(held, empty);
+        if let Some(there) = there {
+            // Nothing is spread of a source that is missing.
+            let (d, _) = self.cx.anon_def(&[], self.module);
+            let none = self.finish_struct(d, vec![], vec![], None, span);
+            whole = self.spread_if(there, whole, none, span);
+        }
         let whole = self.temp("<spread>", whole, lets);
         for name in std::iter::once(KEY).chain(taken.iter().map(String::as_str)) {
             if !record && !named.iter().any(|n| n == name) {

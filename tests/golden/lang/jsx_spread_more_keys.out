@@ -13,4 +13,6 @@
 <i>{'id':'wrapped record','a':'b, a long text for the heap','c':'d','kind':'of the record'}</i>
 <i>{'id':'none'}</i>
 <i>{'z':1,'id':'both','y':[1,2],'a':'b, a long text for the heap','c':'d','kind':'of the record'}</i>
+<i>{'id':'there','more':'a long text for the heap'}</i>
+<i>{'id':'alone'}</i>
 {"z":1,"id":"typed, a long text for the heap","y":[1,2]} {"a":"b, a long text for the heap","c":"d","kind":"of the record"} 2

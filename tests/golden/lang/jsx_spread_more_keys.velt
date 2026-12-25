@@ -32,6 +32,7 @@ function show(e: JSX.Element): void {
 }
 
 let calls = 0;
+
 function made() {
   calls += 1;
   return { list: [calls, 2], id: `made ${calls}, a long text for the heap`, inner: { deep: true } };
@@ -58,4 +59,12 @@ const none: Record<string, string> = {};
 show(<Keys id="none" {...none} />);
 t.y.push(2);
 show(<Keys {...t} {...r} id="both" />);
+
+// A source that may be missing.
+function maybe(yes: boolean): { id: string; more: string } | undefined {
+  return yes ? { id: "there", more: "a long text for the heap" } : undefined;
+}
+
+show(<Keys id="before" {...maybe(true)} />);
+show(<Keys id="alone" {...maybe(false)} />);
 console.log(JSON.stringify(t), JSON.stringify(r), calls);
