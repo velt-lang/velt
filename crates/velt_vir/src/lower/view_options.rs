@@ -168,7 +168,10 @@ impl FnLower<'_, '_> {
         let hir = self.cx.hir;
         (self.cx.impls_of(iface).iter()).find_map(|&i| {
             let imp = hir.imp(i);
-            let fits = imp.generics == 0 && imp.iface_args == args && self.cx.is_class(imp.ty);
+            let own = (imp.iface_args.iter())
+                .map(|&a| self.cx.canon(a))
+                .collect::<Vec<_>>();
+            let fits = imp.generics == 0 && own == args && self.cx.is_class(imp.ty);
             (fits && self.holds_view(imp.ty)).then_some((i, imp.ty))
         })
     }

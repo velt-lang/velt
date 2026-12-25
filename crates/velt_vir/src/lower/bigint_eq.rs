@@ -142,7 +142,8 @@ impl FnLower<'_, '_> {
         self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, c, cint(0, Ty::I64)))
     }
 
-    /// The `Comparable` implementation for `t` and its `compareTo` slot.
+    /// The `Comparable` implementation for `t` and its `compareTo` slot. (`t` is the class
+    /// `BigInt`, which has no type arguments: its type is one, as written and canonical.)
     fn compare_to_impl(&self, t: TyId) -> Option<(u32, u32)> {
         let hir = self.cx.hir;
         let o = crate::lower::record::never_kept("the `Comparable` of a type");
