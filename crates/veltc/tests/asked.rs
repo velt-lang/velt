@@ -162,6 +162,31 @@ fn the_answers_a_function_got_decide_its_code() {
     assert_eq!(wrong(&codes), Vec::<String>::new());
 }
 
+/// What the program has elsewhere is no question of a function whose types have nothing to do with
+/// it: beside a shaped record, the drop of an error asks what it asks in a program without one, so
+/// one kept version serves both.
+#[test]
+fn a_function_asks_nothing_about_a_record_elsewhere() {
+    let plain = "const e = new Error(\"a\");\nconst f = e;\nconsole.log(e.message, f.name);\n";
+    let record = "const r: Record<string, number> = { a: 1 };\nconsole.log(r.a);\n";
+    let dir = test_dir::TestDir::new();
+    let mut found = vec![];
+    for (name, more) in [("alone", ""), ("record", record)] {
+        let file = dir.path().join(format!("{name}.velt"));
+        std::fs::write(&file, format!("{plain}{more}")).unwrap();
+        let mut codes = Codes::new();
+        add(&file, dir.path(), None, &mut codes).expect("it builds");
+        let of = |k: &&(String, String)| {
+            k.0.starts_with("_Gobjdrop_") && k.0.ends_with("errors_3a_3aError")
+        };
+        let mut asked: Vec<&String> = codes.keys().filter(of).map(|k| &k.1).collect();
+        asked.dedup();
+        assert_eq!(asked.len(), 1, "{name}");
+        found.push(asked[0].clone());
+    }
+    assert_eq!(found[0], found[1]);
+}
+
 /// The comparison sees a question that isn't noted.
 #[test]
 fn a_question_left_out_shows() {
