@@ -84,6 +84,7 @@ mod cast_member_held;
 mod cast_null;
 mod chain;
 mod class_bound;
+mod class_statics;
 pub(super) mod closure;
 mod closure_captures;
 mod closure_finish;
