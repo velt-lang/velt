@@ -269,6 +269,8 @@ fn run_from<'m>(
         // without them turn those calls off.
         let off = give_up(&mut cx, &mut missed, &mut at_limit, &mut settled_sets);
         if let Some(s) = off {
+            // The `catch`es as written again, whose strict rule didn't help: this may.
+            assumed.borrow_mut().strict_catches = false;
             (first, kept_first) = (None, false);
             (seeds, rounds, held) = (s, 0, true);
             timings::started_over_for(&cx.diags);
@@ -279,6 +281,7 @@ fn run_from<'m>(
         // is refused where it converts (`union_views`), and the program compiles.
         if error_count(&cx) > 0 {
             if let Some(v) = cx.without_views_from_any() {
+                assumed.borrow_mut().strict_catches = false;
                 (seeds, views, settled_sets) = (Default::default(), v, None);
                 (view_rounds, rounds, held) = (0, 0, true);
                 (first, kept_first) = (None, false);
@@ -288,6 +291,7 @@ fn run_from<'m>(
         }
         // With the types of their own of literals that lost a field, or without them again.
         if left_out::retry(&mut cx, &mut assumed.borrow_mut().left_out) {
+            assumed.borrow_mut().strict_catches = false;
             (seeds, views, settled_sets) = Default::default();
             (view_rounds, rounds, held) = (0, 0, true);
             (first, kept_first) = (None, false);
