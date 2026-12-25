@@ -41,6 +41,9 @@ impl FnCx<'_, '_> {
             return true;
         }
         if let Some(p) = self.cx.ty.opt_payload(to) {
+            if !self.cx.nothing_fits(from, to) {
+                return false;
+            }
             let from = self.cx.ty.core(from).unwrap_or(from);
             return self.converts_to(from, p);
         }

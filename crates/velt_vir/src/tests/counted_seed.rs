@@ -176,7 +176,7 @@ fn a_stale_seed_never_makes_a_read_exclusive() {
     );
 }
 
-/// A `Config` shared through a second binding (counted), a `WeakRef` of a `Holder` of a
+/// A `Config` shared through a second binding (counted), a `WeakMap` whose key is a `Holder` of a
 /// `Config`, and an `RwLock` of a `Config`: the weak walk from `Holder` reaches the counted
 /// `Config`, which becomes weak-capable, so the lock's `read` is exclusive.
 const WALK_V1: &str = "class Config { n: number = 1; }
@@ -187,10 +187,11 @@ function main() {
   b.n = 2;
   console.log(a.n);
   const h = new Holder();
-  const w = new WeakRef(h);
+  const w = new WeakMap<Holder, number>();
+  w.set(h, 1);
   const lk = new RwLock(new Config());
   lk.read((x) => console.log(x.n));
-  console.log(w.deref() !== undefined);
+  console.log(w.has(h));
 }
 ";
 
@@ -203,10 +204,11 @@ function main() {
   a.n = 2;
   console.log(a.n);
   const h = new Holder();
-  const w = new WeakRef(h);
+  const w = new WeakMap<Holder, number>();
+  w.set(h, 1);
   const lk = new RwLock(new Config());
   lk.read((x) => console.log(x.n));
-  console.log(w.deref() !== undefined);
+  console.log(w.has(h));
 }
 ";
 
@@ -222,6 +224,19 @@ fn a_seeded_class_the_weak_walk_reaches_never_makes_a_read_exclusive() {
     let (warm, warm_seed, _) = lower(WALK_V2, Some(&seed));
     assert!(warm == cold, "v2 with v1's seed is lowered as without it");
     assert_eq!(warm_seed, cold_seed);
+}
+
+/// Nothing is followed from the target of a `WeakRef`: a lock of a class that it leads to is read
+/// beside others.
+#[test]
+fn a_class_a_weak_refs_target_leads_to_is_read_beside_others() {
+    let src = WALK_V1
+        .replace("new WeakMap<Holder, number>()", "new WeakRef(h)")
+        .replace("  w.set(h, 1);\n", "")
+        .replace("w.has(h)", "w.deref() !== undefined");
+    let (v, seed, _) = lower(&src, None);
+    assert!(seed.names("adt Config"), "Config is counted");
+    assert!(reads(&v) && !writes(&v));
 }
 
 /// What the dev host restarts for instead of swapping (#2653): `next` lowered from `prev`'s seed,
