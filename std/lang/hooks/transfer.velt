@@ -388,6 +388,21 @@ export function xferEnd(): void {
 }
 
 /**
+ * Ends every transfer open on this thread, after a panic that left them (std/task/unwind.velt): as
+ * an `xferEnd` for each begin.
+ */
+export function xferEndAll(): void {
+  if (DEPTH.get() === 0) {
+    return;
+  }
+  DEPTH.set(0);
+  const t = CURRENT.get() as usize;
+  if (t != 0) {
+    finish(t);
+  }
+}
+
+/**
  * The copy made of `object` in this transfer; 0 if none yet (the caller copies it and
  * `xferRecord`s the copy), or 1 outside a transfer (nothing to record).
  */

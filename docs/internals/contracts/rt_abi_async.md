@@ -481,7 +481,7 @@ other than the begins as outside a transfer (`xferFind` 1, `xferKeeps` 0, `xferD
 
 The runtime never calls the map: generated code asks `xferKeeps` and passes the answer to read
 mode's `lkLeave` (§9.1). std's catch (std/task/unwind.velt `caught`) closes what a panic
-left open with `xferSuspend`, `xferResume` and `xferEnd`; the deleted runtime's own catch was
+left open with `xferEndAll`; the deleted runtime's own catch was
 armed only by `#task-catch`'s runtime variant, which no native build takes and
 which is a stub on WebAssembly. The map's blocks are the C library's, outside the leak
 counters; a thread keeps its transfer's block, with room for 1,024 entries, for the next one.

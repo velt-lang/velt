@@ -7,6 +7,7 @@ import {
   xferBegin,
   xferDefer,
   xferEnd,
+  xferEndAll,
   xferFind,
   xferHereBegin,
   xferKeepBegin,
@@ -146,6 +147,19 @@ describe("the transfer map", () => {
     expect(xferFind(16)).toBe(1);
     xferResume(depth);
     expect(xferFind(16)).toBe(32);
+    xferEnd();
+    expect(xferFind(16)).toBe(1);
+  });
+
+  it("ends all that is open at once", () => {
+    xferEndAll();
+    xferHereBegin();
+    xferBegin();
+    xferRecord(16, 32);
+    xferEndAll();
+    expect(xferFind(16)).toBe(1);
+    xferBegin();
+    expect(xferFind(16)).toBe(0);
     xferEnd();
     expect(xferFind(16)).toBe(1);
   });
