@@ -250,6 +250,19 @@ impl FnCx<'_, '_> {
     /// being checked (recursion, #1111) counts what that function's body throws before the
     /// closure (the final inference re-checks it): its error type is not known yet.
     pub(super) fn body_error_now(&mut self, frame: &Frame) -> Option<TyId> {
+        use crate::throws::common::{asks_open, common};
+        let (t, open) = asks_open(|| self.body_error_known(frame));
+        match open && common().sets {
+            // Anything, by rule.
+            true => {
+                let any = self.cx.common_error();
+                self.cx.join_errors(t, any)
+            }
+            false => t,
+        }
+    }
+
+    fn body_error_known(&mut self, frame: &Frame) -> Option<TyId> {
         let me = self.body_def.filter(|d| self.cx.checking.contains(d));
         let Some(me) = me.filter(|d| self.cx.fn_info(*d).throw_srcs.is_empty()) else {
             return crate::body::returns::srcs_now(self.cx, &frame.uncaught);

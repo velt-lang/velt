@@ -55,6 +55,23 @@ pub(crate) fn common() -> Common {
     })
 }
 
+thread_local! {
+    /// What a function whose body is being checked throws was asked (its errors aren't known yet).
+    static OPEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+pub(super) fn note_open() {
+    OPEN.with(|o| o.set(true));
+}
+
+/// What `now` gives, and whether it asked for the errors of a function being checked.
+pub(crate) fn asks_open<R>(now: impl FnOnce() -> R) -> (R, bool) {
+    let before = OPEN.with(|o| o.replace(false));
+    let r = now();
+    let asked = OPEN.with(|o| o.replace(before));
+    (r, asked)
+}
+
 fn common_sets() -> bool {
     common().sets
 }
@@ -78,18 +95,21 @@ impl Ctx<'_> {
     /// Does one of `srcs` call through a function value, an interface or an `any`, or a function whose
     /// body is being checked (its errors aren't known yet)?
     pub(crate) fn calls_by_value(&mut self, srcs: &[crate::defs::ThrowSrc]) -> bool {
-        use crate::defs::{BodyState, ThrowSrc};
-        let open = |cx: &Ctx, d| (cx.try_fn(d)).is_some_and(|f| f.state == BodyState::InProgress);
+        use crate::defs::ThrowSrc;
         let Some(common) = self.common_error() else {
             return false;
         };
-        srcs.iter().any(|s| match s {
+        let direct = srcs.iter().any(|s| match s {
             ThrowSrc::Direct(t, _) => self.mentions_err_var(*t),
             ThrowSrc::AnyCall(_) | ThrowSrc::Indirect(..) => true,
             ThrowSrc::Slot { iface, slot, .. } => super::slot_clause(self, *iface, *slot).is_none(),
-            ThrowSrc::Call(d, ..) => open(self, *d) && self.fn_info(*d).declared_throws.is_none(),
             _ => false,
-        }) || super::srcs_now(self, srcs).is_some_and(|t| {
+        });
+        if direct {
+            return true;
+        }
+        let (t, open) = asks_open(|| super::srcs_now(self, srcs));
+        open || t.is_some_and(|t| {
             t == common || self.mentions_err_var(t) || self.error_members(t).contains(&common)
         })
     }
