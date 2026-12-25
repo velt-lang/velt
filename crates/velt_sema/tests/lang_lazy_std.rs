@@ -680,6 +680,10 @@ fn printing_shapes_are_checked_once_live_code_may_print_an_object() {
     let node =
         "class N {\n  next: N | null = null;\n}\nfunction main() {\n  console.log(new N());\n}\n";
     let held = "class H {\n  v: any = 1;\n}\nfunction main() {\n  const h = new H();\n  h.v = h;\n  console.log(h);\n}\n";
+    // Arrays alone: one that holds itself as an `any`, and `any`s that can't.
+    let array_held =
+        "function main() {\n  const a: any[] = [];\n  a.push(a);\n  console.log(a);\n}\n";
+    let array_plain = "function main() {\n  const a: any[] = [1, \"x\"];\n  console.log(a);\n}\n";
     let number = "class H {\n  v: any = 1;\n}\nfunction main() {\n  console.log(new H());\n}\n";
     let generic = "class H {\n  v: any = 1;\n}\nfunction wrap<T>(x: T): any {\n  return x;\n}\n\
                    function main() {\n  const h = new H();\n  h.v = wrap(h);\n  console.log(h);\n}\n";
@@ -744,6 +748,8 @@ class S<T> extends B {
         (class, Some(false), false),
         (node, Some(false), true),
         (held, None, true),
+        (array_held, Some(true), true),
+        (array_plain, Some(true), false),
         (number, None, false),
         (generic, None, true),
         (sub, Some(false), true),
