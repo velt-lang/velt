@@ -50,10 +50,7 @@ impl FnTypeSeeds {
 
     /// The seeds of a check that starts over with the calls of `off` giving a wrapper back without
     /// its errors (`Ctx::without_wrappers`).
-    pub(in crate::throws) fn with_wrappers_off(
-        now: &FnTypeSeeds,
-        off: crate::throws::WrapsOff,
-    ) -> Self {
+    pub(in crate::throws) fn with_wrappers_off(now: &FnTypeSeeds, off: FxHashSet<Span>) -> Self {
         FnTypeSeeds {
             wrappers_off: off,
             ..Self::kept_of(now)

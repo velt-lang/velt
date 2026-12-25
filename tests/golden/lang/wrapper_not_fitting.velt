@@ -1,0 +1,49 @@
+// check: no leaks
+// A wrapper put where no written type can take its errors (an array, a `Map` or a field whose type
+// is that of the function first put there) changes nothing for the rest of the program: every other
+// `catch` still takes what a function called through `any` throws (#6841).
+function limited<T extends (...a: any[]) => any>(f: T): T {
+  let n = 0;
+  const r: any = (...a: any[]) => {
+    if (++n > 1) {
+      throw new RangeError("limit");
+    }
+    return f(...a);
+  };
+  return r;
+}
+
+function inc(k: number): number {
+  return k + 1;
+}
+
+const list = [inc];
+list.push(limited(inc));
+const names = new Map([["a", inc]]);
+names.set("b", limited(inc));
+const holder = { run: inc };
+holder.run = limited(inc);
+console.log(list[1](1), names.get("b")!(2), holder.run(3));
+
+const other: any = (n: number) => {
+  if (n > 1) {
+    throw new TypeError("other");
+  }
+  return n;
+};
+
+function away(): void {
+  try {
+    console.log(other(1));
+    other(2);
+  } catch (e) {
+    console.log("away", String(e));
+  }
+}
+
+away();
+try {
+  other(3);
+} catch (e) {
+  console.log("here", String(e));
+}

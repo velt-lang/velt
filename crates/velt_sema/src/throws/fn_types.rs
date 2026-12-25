@@ -79,8 +79,8 @@ pub(crate) struct FnTypeSeeds {
     /// The parameters (by name span) whose function may give back a wrapper as the type of what it
     /// is given for them, as the types of the previous checks have it (`throws::wrappers::found`).
     pub(crate) wrappers: FxHashSet<Span>,
-    /// The calls that give a wrapper back without its errors (`Ctx::without_wrappers`).
-    pub(crate) wrappers_off: super::WrapsOff,
+    /// The calls (by span) that give a wrapper back without its errors (`Ctx::without_wrappers`).
+    pub(crate) wrappers_off: FxHashSet<Span>,
     /// By units, std's functions with a `catch` whose `try` throws more than std's unit found, as
     /// the previous check inferred it for the program: checked again (`crate::units::glue`).
     pub(crate) std_catches: FxHashSet<DefId>,

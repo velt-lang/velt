@@ -40,7 +40,7 @@ use crate::ctx::Ctx;
 use crate::hir::{TyId, TyKind};
 use crate::types;
 
-pub(crate) use found::{Wraps, WrapsOff};
+pub(crate) use found::Wraps;
 
 /// The parameters (by name's span) whose type names a type parameter that their function may give
 /// a wrapper back as, and those of every other function of the program.
@@ -392,8 +392,7 @@ impl FnCx<'_, '_> {
         mut args: Vec<TyId>,
         call: Span,
     ) -> Vec<TyId> {
-        let off = &self.cx.fn_sites.seeds.wrappers_off;
-        let off = off.all || off.calls.contains(&call);
+        let off = self.cx.fn_sites.seeds.wrappers_off.contains(&call);
         let mut given = vec![];
         types::collect_params(&self.cx.ty, c.ret, &mut given);
         for p in &c.params {

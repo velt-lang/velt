@@ -25,3 +25,7 @@ names caught RangeError: as any
 before chain
 true 5 2
 true 3
+then 2
+then caught RangeError: as any
+from 2
+from caught RangeError: as any

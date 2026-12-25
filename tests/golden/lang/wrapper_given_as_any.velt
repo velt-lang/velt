@@ -158,3 +158,8 @@ function taken<T>(f: T): T {
 }
 
 console.log(taken(inc) === inc, taken(3));
+
+// Handed by its name to a function of std that calls it.
+const later = await Promise.resolve(inc).then(asAny);
+twice("then", later);
+twice("from", Array.from([inc], asAny)[0]);

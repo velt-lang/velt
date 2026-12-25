@@ -34,15 +34,6 @@ const ANY_FUNCTION: Span = Span::DUMMY;
 /// How many parts of a type are looked at for one that a wrapper's errors were added to.
 const MOST_PARTS: usize = 64;
 
-/// The calls that give the argument's type as it is, by their spans.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct WrapsOff {
-    pub(crate) calls: FxHashSet<Span>,
-    pub(crate) all: bool,
-    /// The errors stayed without any: they aren't the wrappers', which are given back again.
-    pub(crate) given_up: bool,
-}
-
 /// What one check finds of the functions that may give back a wrapper, each parameter by its
 /// name's span. The marks themselves are in `FnSites::found`.
 #[derive(Clone, Default)]
@@ -141,27 +132,15 @@ impl Ctx<'_> {
         wraps.refused.extend(of.map(|w| w.0));
     }
 
-    /// The seeds to check the program with again when this check has errors and some calls took
-    /// the errors of a wrapper: without those a value of which didn't fit, then without any, then
-    /// with them again (module docs).
+    /// The seeds to check the program with again when this check has errors and values of some calls
+    /// that took the errors of a wrapper didn't fit where they go: without those (module docs).
     pub(in crate::throws) fn without_wrappers(&self) -> Option<super::super::FnTypeSeeds> {
         let sites = &self.fn_sites;
-        let was = &sites.seeds.wrappers_off;
-        if was.given_up {
+        if sites.wraps.refused.is_empty() {
             return None;
         }
-        let mut off = was.clone();
-        off.calls.extend(sites.wraps.refused.iter().copied());
-        if !sites.wraps.widened.is_empty() {
-            off.all = off.calls.len() == was.calls.len();
-        } else if off.all || !off.calls.is_empty() {
-            off = WrapsOff {
-                given_up: true,
-                ..Default::default()
-            };
-        } else {
-            return None;
-        }
+        let mut off = sites.seeds.wrappers_off.clone();
+        off.extend(sites.wraps.refused.iter().copied());
         crate::timings::mark("mark: any_calls started over without some wrappers");
         Some(super::super::FnTypeSeeds::with_wrappers_off(
             &sites.seeds,

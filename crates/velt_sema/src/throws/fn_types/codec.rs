@@ -2,7 +2,7 @@
 //! variant, so a new one fails to build.
 
 use super::*;
-use crate::throws::{Wraps, WrapsOff};
+use crate::throws::Wraps;
 
 crate::units::codec::structs! {
     FnSites {
@@ -28,9 +28,6 @@ crate::units::codec::structs! {
     }
     Wraps {
         asked, passes, by, widened, refused,
-    }
-    WrapsOff {
-        calls, all, given_up,
     }
     AnyNow {
         live, dead, held, tried, flagged, deciding, unclear,
