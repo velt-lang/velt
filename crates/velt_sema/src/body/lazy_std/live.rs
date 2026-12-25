@@ -9,16 +9,15 @@
 //! that extends it, constructed or not, `velt_vir` `any_subclass_dispatch`, `json_descendants`):
 //! its table, constructor, accessors and the methods glue calls by name or key, and every method
 //! once the program reads a member of an `any` ([`class_methods`]; a method with a plain name is
-//! otherwise live where live code names it), and the
-//! interface implementations of the live types, and every module slot, whose initializer lowering
-//! runs whether or not code reads it. A type argument of a checked call is a live type:
-//! monomorphization builds the methods the callee calls on it. Three more rules are about what
-//! lowering makes that no code in the program names: a generator function's value is a `Generator`
-//! or `AsyncGenerator`, whatever its written result says; a call of an async host function is
-//! awaited through a `HostSettled`; an `any` may become an `ArrayView` and may hold an `Error`
-//! ([`dynamic::dynamic_classes`]); and what sema makes once the bodies are checked (the implementations
-//! of interfaces through `any`, the conversions of its functions, the adapters of `toString`
-//! and `toJSON`) is added by [`finish`].
+//! otherwise live where live code names it), and the interface implementations of the live types,
+//! and every module slot, whose initializer lowering runs whether or not code reads it. A type
+//! argument of a checked call is a live type: monomorphization builds the methods the callee
+//! calls on it. Three more rules are about what lowering makes that no code in the program names:
+//! a generator function's value is a `Generator` or `AsyncGenerator`, whatever its written result
+//! says; a call of an async host function is awaited through a `HostSettled`; an `any` may become
+//! an `ArrayView` and may hold an `Error` ([`dynamic::dynamic_classes`]); and what sema makes
+//! once the bodies are checked (the implementations of interfaces through `any`, the conversions
+//! of its functions, the adapters of `toString` and `toJSON`) is added by [`finish`].
 //!
 //! [`step`] checks each deferred definition as it enters the set, then walks its code once: being
 //! live is what gets a std body checked, so a gap in these rules leaves a stub that lowering
@@ -112,9 +111,10 @@ pub(crate) struct Live {
     /// The constructs met in live code.
     pub(super) present: ConstructSet,
     /// What was live and held as `any` when [`counted::note_demand`] last asked for a cycle.
-    pub(super) cycles_asked: ((usize, usize, usize), (usize, ConstructSet)),
-    /// The object types (or type parameters) the program's own code converts an `any` to, and
-    /// the keys live code writes through one ([`extra_keys`]).
+    pub(super) cycles_asked: ((usize, usize, usize), (usize, usize, ConstructSet)),
+    /// The types that the live closures capture: a function value may hold each of them.
+    pub(super) captured: FxHashSet<TyId>,
+    /// What the program's own code converts an `any` to, and the keys it writes ([`extra_keys`]).
     pub(super) extra_targets: Vec<TyId>,
     pub(super) any_written: Vec<Option<String>>,
     /// The program's own code makes a proxy: every conversion of an object to an object type is a view then.

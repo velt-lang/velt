@@ -1,0 +1,84 @@
+// check: no leaks
+// Cycles through a closure's environment, a captured variable's cell, a list of handlers and a
+// closure that holds another one.
+// Expected output: Node's.
+class Button {
+  onClick: (() => number) | null = null;
+  readonly name: string;
+
+  constructor(readonly id: number) {
+    this.name = `button ${id}, a string on the heap`;
+  }
+
+  wire(): void {
+    this.onClick = () => this.id + this.name.length;
+  }
+}
+
+class Emitter {
+  handlers: ((n: number) => number)[] = [];
+  total = 0;
+
+  on(h: (n: number) => number): void {
+    this.handlers.push(h);
+  }
+
+  emit(n: number): number {
+    for (const h of this.handlers) {
+      this.total += h(n);
+    }
+    return this.total;
+  }
+}
+
+class Counter {
+  next: (() => number) | null = null;
+  value = 0;
+}
+
+function click(i: number): number {
+  const b = new Button(i);
+  b.wire();
+  const f = b.onClick;
+  return f === null ? 0 : f();
+}
+
+function listen(i: number): number {
+  const e = new Emitter();
+  const seen: number[] = [];
+  e.on((n) => n + e.total);
+  e.on((n) => {
+    seen.push(n);
+    return seen.length;
+  });
+  return e.emit(i) + e.emit(i + 1);
+}
+
+// The variable is assigned after the closure captured it, so it has a cell.
+function cell(i: number): number {
+  let c = new Counter();
+  c.next = () => ++c.value;
+  const first = c;
+  if (i % 2 === 0) {
+    c = new Counter();
+    c.next = () => c.value + 10;
+  }
+  return (first.next?.() ?? 0) + (c.next?.() ?? 0);
+}
+
+function nested(i: number): number {
+  const c = new Counter();
+  const add = (n: number): number => (c.value += n);
+  c.next = () => add(i) + add(1);
+  return c.next();
+}
+
+function main(): void {
+  let t = 0;
+  for (let i = 0; i < 20000; i++) {
+    t += click(i) + listen(i) + cell(i) + nested(i);
+  }
+  console.log(t);
+}
+
+main();

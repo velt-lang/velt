@@ -30,10 +30,12 @@ import {
   vset,
   vtruncate,
 } from "./weak_mem";
-import { BLOCK, D_DISPOSE, D_DROP, D_FREE, D_TRACE, descOf, sortTable } from "./cycles_table";
+import { BLOCK, D_BLOCK, D_DISPOSE, D_DROP, D_TRACE, descOf, sortTable } from "./cycles_table";
+import { heapFree } from "./heap";
 import { noteCollection } from "./cycles_stats";
 import { clearWeak, pin } from "./cycles_walks";
 import {
+  blockAlone,
   blockLess,
   blockLive,
   blocksHeld,
@@ -116,6 +118,9 @@ function visit(ctx: u64, child: u64, t: u64): void {
 /** `visit` of a block `o` with trace glue `t`; apart, so that `visit` stays small. */
 @noInline
 function visitBlock(c: usize, o: usize, t: usize): void {
+  if (blockAlone(c + C_BLOCKS, o, t)) {
+    return;
+  }
   if (ld(c + C_MODE) === SUBTRACT) {
     blockLess(c + C_BLOCKS, o, t);
   } else {
@@ -354,11 +359,14 @@ export function freeGarbage(dead: usize): void {
   }
   for (let j: usize = 0; j < n; j++) {
     // Weak references a dispose made, to another object of the garbage.
-    clearWeak(vat(dead, j * 2), vat(dead, j * 2 + 1));
-    // SAFETY: the object's free glue, which empties its slot and gives its block back without
-    // touching its fields.
-    unsafe {
-      addressCallWord(ld(vat(dead, j * 2 + 1) + D_FREE), vat(dead, j * 2) as u64);
+    const o = vat(dead, j * 2);
+    clearWeak(o, vat(dead, j * 2 + 1));
+    // Its fields are gone: out of its set, and the block given back.
+    if (ts.numberOf(o) !== 0) {
+      ts.leave(o);
     }
+    const block = ld64(vat(dead, j * 2 + 1) + D_BLOCK);
+    const header = block >> 32;
+    heapFree((o as u64) - header, block & 0xffff_ffff, header);
   }
 }

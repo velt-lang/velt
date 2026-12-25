@@ -271,8 +271,9 @@ std's), and before a call copies what its closure captured (cycles.md). Code of 
 is called between `cycleHold()` and `cycleUnhold()`, also when a panic leaves it: no collection
 starts in between. The callback of a `with`, `write` or exclusive `read` whose lock may hold a tracked object
 runs between `cycleLocked()` and `cycleUnlocked()`, also when a panic leaves it: `cycleAdopt` does nothing
-in between, and no collection starts. Its free, and a transfer that moves it in place to another task, empties its slot
-inline: the slot's first word (its object) is set to 0, and a moved object's slot number too. A
+in between, and no collection starts. Its free empties its slot inline: the slot's first word (its object) is set
+to 0. A transfer that moves it in place to another task calls `cycleUntrack(obj)` for that, which clears its slot
+number too. A
 slot is two words, object and descriptor, whose upper 16 bits are a count used by collections (0 in
 an emptied one's first word). Slot `n` is at
 `T[n >> 15] + 16 * (n & 0x7fff)`, `T` a table of segments std makes: the program has a writable

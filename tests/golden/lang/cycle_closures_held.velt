@@ -1,0 +1,55 @@
+// check: no leaks
+// Cycles through closures of which only the closure is still referred to from outside: they are
+// live, whatever the number of collections. The rest is garbage.
+// Expected output: Node's.
+class Part {
+  peer: Part | null = null;
+  read: (() => string) | null = null;
+  readonly name: string;
+
+  constructor(readonly id: number) {
+    this.name = `part ${id}, a string on the heap`;
+  }
+}
+
+function pair(i: number): Part {
+  const a = new Part(i);
+  const b = new Part(i + 1);
+  a.peer = b;
+  b.peer = a;
+  a.read = () => `${a.name}/${b.name}`;
+  b.read = () => b.peer?.name ?? "gone";
+  return a;
+}
+
+function counter(p: Part): () => number {
+  let last = p;
+  p.read = () => last.name;
+  return () => {
+    last = last.peer ?? last;
+    return last.id;
+  };
+}
+
+function main(): void {
+  const reads: (() => string)[] = [];
+  const counters: (() => number)[] = [];
+  for (let i = 0; i < 20000; i++) {
+    const a = pair(i);
+    if (i % 200 === 0 && a.read !== null) {
+      reads.push(a.read);
+    } else if (i % 200 === 100) {
+      counters.push(counter(a));
+    }
+  }
+  let t = 0;
+  for (const r of reads) {
+    t += r().length;
+  }
+  for (const c of counters) {
+    t += c() + c() * 2;
+  }
+  console.log(reads.length, counters.length, t, reads[99]());
+}
+
+main();
