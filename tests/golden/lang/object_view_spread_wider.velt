@@ -1,7 +1,8 @@
-// A spread of a value of the view's type, whose object has a field the type lacks: the spread
-// would copy the type's fields only, where Node copies the object's own keys, so no view (#4709).
+// A spread of a view whose object has a field the view's type lacks copies the object's own keys, as
+// in Node (#4709, #6237). Node twin: object_view_spread_wider.mjs.
 type Src = { f: number; g: number; z: string };
 type V = { f: number; g: number };
+
 function main() {
   const o: Src = { f: 1, g: 1, z: "z" };
   console.log(Object.keys(o).join());
@@ -9,4 +10,5 @@ function main() {
   const s = { ...v };
   console.log(String(s.f), Object.keys(s).join());
 }
+
 main();
