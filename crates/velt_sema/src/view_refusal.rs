@@ -64,6 +64,7 @@ use crate::visit_ref as visit;
 
 mod lists;
 pub(crate) mod loose;
+pub(crate) mod loose_guess;
 mod only_read;
 mod wide;
 

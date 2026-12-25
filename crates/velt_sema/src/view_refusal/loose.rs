@@ -7,7 +7,8 @@
 //! The writes are those through an `any`, by the property's name where the object may get to them, and those to a field of a type that
 //! dynamic values are converted to, of an object that is told from a copy. They are known once the
 //! bodies are checked: the next round assumes the properties, by their values' spans
-//! (`crate::rounds`, `Assumed::loose`).
+//! (`crate::rounds`, `Assumed::loose`), but for those the source shows from the start
+//! (`super::loose_guess`).
 
 use rustc_hash::FxHashMap;
 
@@ -33,6 +34,8 @@ pub(crate) struct Property {
     pub(crate) ty: TyId,
     /// The literal's type.
     pub(crate) of: TyId,
+    /// It was taken as one that holds anything already (`super::loose_guess`).
+    pub(crate) guessed: bool,
 }
 
 /// A value written through an `any` to the member `name`.
@@ -46,7 +49,7 @@ pub(crate) struct Put {
 }
 
 crate::units::codec::structs! {
-    Property { span, name, ty, of }
+    Property { span, name, ty, of, guessed }
     Put { name, ty, span }
 }
 
@@ -58,29 +61,44 @@ fn value_span(name: &ast::Ident, value: Option<&ast::Expr>) -> Span {
 impl FnCx<'_, '_> {
     /// Is property `name` of an object literal held as an `any` one that holds anything (module
     /// docs)?
-    pub(crate) fn loose_property(&self, name: &ast::Ident, value: Option<&ast::Expr>) -> bool {
-        let loose = &self.cx.object_impls.views.loose;
-        !loose.is_empty() && loose.contains(&value_span(name, value))
+    pub(crate) fn loose_property(&mut self, name: &ast::Ident, value: Option<&ast::Expr>) -> bool {
+        let span = value_span(name, value);
+        self.cx.object_impls.views.loose.contains(&span) || self.guessed_loose(span)
+    }
+
+    /// Does the source show that the property whose value is at `span` holds anything
+    /// (`super::loose_guess`)? Not where an earlier round found that it needn't.
+    fn guessed_loose(&mut self, span: Span) -> bool {
+        !self.cx.scopes[self.module].is_std
+            && !self.cx.object_impls.views.not_loose.contains(&span)
+            && self.written_in_module().loose.contains(&span)
     }
 
     /// Notes the properties `ps` of an object literal of type `of` held as an `any`, whose values
-    /// are `values`.
+    /// are `values`: with the type of the value where it is only guessed that it holds anything.
     pub(crate) fn note_properties(
         &mut self,
         of: TyId,
         ps: &[(ast::Ident, Option<&ast::Expr>)],
-        values: &[TyId],
+        values: &[hir::Expr],
     ) {
         if self.cx.scopes[self.module].is_std {
             return;
         }
-        for ((name, value), &ty) in ps.iter().zip(values) {
+        for ((name, value), h) in ps.iter().zip(values) {
+            let span = value_span(name, *value);
+            let guessed = self.guessed_loose(span);
+            let ty = match &h.kind {
+                H::ToDyn { expr, .. } if guessed => expr.ty,
+                _ => h.ty,
+            };
             if self.cx.dynamic(ty).is_none() {
                 self.cx.object_impls.views.properties.push(Property {
-                    span: value_span(name, *value),
+                    span,
                     name: name.name.clone(),
                     ty,
                     of,
+                    guessed,
                 });
             }
         }
@@ -156,12 +174,18 @@ impl Ctx<'_> {
         }
         self.reached_by_writes(&misfits, &mut new);
         self.loose_through_types(&named, &mut new);
-        new.retain(|s| !assumed.loose.contains(s));
-        assumed.loose.extend(&new);
-        assumed
-            .loose
-            .sort_unstable_by_key(|s| (s.file.0, s.lo, s.hi));
-        !new.is_empty()
+        let guesses = || properties.iter().filter(|p| p.guessed).map(|p| p.span);
+        let mut wrong: Vec<Span> = guesses().filter(|s| !new.contains(s)).collect();
+        let known: Vec<Span> = guesses().collect();
+        new.retain(|s| !assumed.loose.contains(s) && !known.contains(s));
+        let grown = !new.is_empty() || !wrong.is_empty();
+        assumed.loose.append(&mut new);
+        assumed.not_loose.append(&mut wrong);
+        for spans in [&mut assumed.loose, &mut assumed.not_loose] {
+            spans.sort_unstable_by_key(|s| (s.file.0, s.lo, s.hi));
+            spans.dedup();
+        }
+        grown
     }
 
     /// The properties of `misfits` whose write may be of their object: another object with a property

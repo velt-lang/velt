@@ -56,6 +56,8 @@ pub(crate) struct Views {
     pub properties: Vec<Property>,
     pub put: Vec<Put>,
     pub loose: Vec<Span>,
+    /// Those the source shows (`crate::view_refusal::loose_guess`) that needn't.
+    pub not_loose: Vec<Span>,
     /// The program writes, through an `any`, a key known only at run time, other than the index
     /// of an array's element (`o.list[i] = v`, `FnCx::is_element_index`): it may be any field.
     pub unknown_keys: bool,
@@ -157,7 +159,7 @@ impl Views {
 }
 
 crate::units::codec::structs! {
-    Views { targets, members, given, fills, stopped, no_fills, deletes, deleted, absent, properties, put, loose, unknown_keys, looked, elements, element_writes, element_casts, generic, expected, refused, pairs, fields, writes, write_backs, casts, getters, accepted, classes, frozen, spreads }
+    Views { targets, members, given, fills, stopped, no_fills, deletes, deleted, absent, properties, put, loose, not_loose, unknown_keys, looked, elements, element_writes, element_casts, generic, expected, refused, pairs, fields, writes, write_backs, casts, getters, accepted, classes, frozen, spreads }
 }
 
 /// Is `path` (a canonical std module path) the one that declares `Proxy`, which a check that
@@ -215,6 +217,7 @@ impl Ctx<'_> {
         self.object_impls.views.no_fills = assumed.no_fills;
         self.object_impls.views.absent = assumed.deleted.clone();
         self.object_impls.views.loose = assumed.loose.clone();
+        self.object_impls.views.not_loose = assumed.not_loose.clone();
         // `VELT_NO_OBJECT_VIEWS=1` (for the tests): as with none accepted.
         let off = std::env::var_os("VELT_NO_OBJECT_VIEWS").is_some_and(|v| v == "1");
         self.object_impls.views.refused = assumed.no_views || off;

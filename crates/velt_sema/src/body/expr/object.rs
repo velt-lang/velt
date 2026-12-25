@@ -426,8 +426,7 @@ impl FnCx<'_, '_> {
         self.note_literal_order(def, fields.len(), (0..fields.len() as u32).collect(), None);
         let ty = self.cx.ty.intern(TyKind::Adt(def, type_args.clone()));
         if dynamic {
-            let values: Vec<TyId> = hs.iter().map(|h| h.ty).collect();
-            self.note_properties(ty, &ps, &values);
+            self.note_properties(ty, &ps, &hs);
         }
         let kind = H::AdtLit {
             def,

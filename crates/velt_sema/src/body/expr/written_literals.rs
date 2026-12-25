@@ -71,7 +71,7 @@ impl FnCx<'_, '_> {
         self.written_in_module().literals.contains(&span)
     }
 
-    fn written_in_module(&mut self) -> &Written {
+    pub(crate) fn written_in_module(&mut self) -> &Written {
         let m = self.module;
         if !self.cx.written_literals.contains_key(&m) {
             let mut found = Found::default();
@@ -79,6 +79,7 @@ impl FnCx<'_, '_> {
             let written = Written {
                 indexes: found.array_indexes(),
                 literals: found.literals(),
+                loose: crate::view_refusal::loose_guess::guessed(&self.cx.modules[m].ast),
             };
             self.cx.written_literals.insert(m, written);
         }
@@ -99,6 +100,8 @@ pub(crate) struct Written {
     literals: FxHashSet<Span>,
     /// The indexes written of what is given an array literal ([`FnCx::is_element_index`]).
     indexes: FxHashSet<Span>,
+    /// The properties whose writes show that they hold anything (`crate::view_refusal::loose_guess`).
+    pub(crate) loose: FxHashSet<Span>,
 }
 
 /// What holds an array: the variable or the member of that name.
