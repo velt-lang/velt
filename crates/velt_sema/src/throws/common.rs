@@ -21,16 +21,25 @@ pub(crate) struct Common {
     /// With `catch`: only where the `try` calls through a value (rule 1 of #7066); what functions called
     /// by name throw is exact, but for one still being checked.
     pub by_value: bool,
+    /// What a type written without errors throws is nothing or the common type, solved after the
+    /// bodies (`throws::vars`): no body reads which, a `catch` takes the common type.
+    pub sets: bool,
     unknown: bool,
     /// The common type is the class `Error`.
     error: bool,
 }
 
+/// What `rule` stands for: rule 1 of #7066.
+const RULE: [&str; 5] = ["catch", "keep", "anycalls", "byvalue", "sets"];
+
 pub(crate) fn common() -> Common {
     static C: OnceLock<Common> = OnceLock::new();
     *C.get_or_init(|| {
         let v = std::env::var("VELT_COMMON_ERRORS").unwrap_or_default();
-        let has = |n: &str| v.split(',').any(|x| x == n);
+        let has = |n: &str| {
+            v.split(',')
+                .any(|x| x == n || x == "rule" && RULE.contains(&n))
+        };
         Common {
             fns: has("fns"),
             promises: has("promises"),
@@ -41,8 +50,13 @@ pub(crate) fn common() -> Common {
             anycalls: has("anycalls"),
             nonparam: has("nonparam"),
             by_value: has("byvalue"),
+            sets: has("sets"),
         }
     })
+}
+
+fn common_sets() -> bool {
+    common().sets
 }
 
 impl Ctx<'_> {
@@ -70,12 +84,27 @@ impl Ctx<'_> {
             return false;
         };
         srcs.iter().any(|s| match s {
+            ThrowSrc::Direct(t, _) => self.mentions_err_var(*t),
             ThrowSrc::AnyCall(_) | ThrowSrc::Indirect(..) => true,
             ThrowSrc::Slot { iface, slot, .. } => super::slot_clause(self, *iface, *slot).is_none(),
             ThrowSrc::Call(d, ..) => open(self, *d) && self.fn_info(*d).declared_throws.is_none(),
             _ => false,
-        }) || super::srcs_now(self, srcs)
-            .is_some_and(|t| t == common || self.error_members(t).contains(&common))
+        }) || super::srcs_now(self, srcs).is_some_and(|t| {
+            t == common || self.mentions_err_var(t) || self.error_members(t).contains(&common)
+        })
+    }
+
+    /// With `sets`: is all that `have` holds outside of `want` the common type, or a variable that may
+    /// hold it?
+    pub(crate) fn only_common_outside(&mut self, have: Option<TyId>, want: Option<TyId>) -> bool {
+        let (Some(common), Some(have)) = (self.common_error(), have) else {
+            return false;
+        };
+        let known = want.map_or(vec![], |t| self.error_members(t));
+        common_sets()
+            && !known.is_empty()
+            && (self.error_members(have).into_iter())
+                .all(|m| m == common || self.is_err_var(m) || known.contains(&m))
     }
 
     pub(crate) fn is_common_error(&mut self, t: TyId) -> bool {

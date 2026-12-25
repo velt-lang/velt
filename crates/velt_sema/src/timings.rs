@@ -62,6 +62,19 @@ pub(crate) fn mark(name: &'static str) {
 
 /// Print the first error of `diags`, what a check starts over for, when timing is on.
 pub(crate) fn started_over_for(diags: &[velt_common::Diagnostic]) {
+    if std::env::var_os("VELT_WHY").is_some() {
+        for d in diags.iter().filter(|d| d.is_error()) {
+            eprintln!(
+                "OVER {} {:?} {:?}",
+                d.message,
+                d.labels
+                    .iter()
+                    .map(|l| (l.span, l.message.clone()))
+                    .collect::<Vec<_>>(),
+                d.notes
+            );
+        }
+    }
     if PASSES.with(|p| p.borrow().is_none()) {
         return;
     }
