@@ -182,6 +182,11 @@ pub(crate) struct FnSites {
     pub(super) var_values: FxHashSet<TyId>,
     /// A user module calls through `any` (`throws::any_calls`).
     pub(crate) any_calls: bool,
+    /// One calls `bind`, `call` or `apply` so in a program with proxies: the method of a `Map` or a
+    /// `Set` it may hold throws for a wrong `this` (std/lang/proxy/collection.velt).
+    pub(crate) fn_methods: bool,
+    /// The program's own code has a `catch` clause or a handler of a promise's rejection.
+    pub(crate) takes_errors: bool,
     /// A user module converts an `any` to a promise type (`Ctx::seed_any_promise`).
     pub(crate) any_promises: bool,
     /// The promise types an `any` was converted to where no site is known, with the closure

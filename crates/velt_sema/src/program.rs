@@ -279,7 +279,7 @@ fn build(
     let dyn_bounds = collect::ext_impls::dyn_bounds(&mut cx);
     let live = body::lazy_std::live_defs(&mut cx, &unchecked);
     let mut any_call_names = any_call_names;
-    any_call_names.extend(body::lazy_std::own_json_used(&cx));
+    any_call_names.extend(body::lazy_std::program_notes(&cx));
     let any_calls_throw = cx.any_calls_flagged();
     let proxy_field_errors = cx.fn_sites.proxy_fields;
     let any_generators = cx.any_generators();

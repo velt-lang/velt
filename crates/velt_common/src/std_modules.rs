@@ -233,6 +233,7 @@ table! {
     lang_proxy => "lang/proxy",
     lang_proxy_array => "lang/proxy/array",
     lang_proxy_array_apply => "lang/proxy/array_apply",
+    lang_proxy_collection => "lang/proxy/collection",
     lang_proxy_descriptor => "lang/proxy/descriptor",
     lang_proxy_keys => "lang/proxy/keys",
     lang_proxy_reflect => "lang/proxy/reflect",
@@ -481,7 +482,8 @@ pub const PROXY_FN_KEYS: [&str; 3] = ["call", "apply", "bind"];
 /// comparator of an array method run on a proxy, those of the built-in methods of a value held as
 /// `any` (an array's, a `Map`'s and a `Set`'s, a string's `replace`), the accessors of an object literal whose keys are known at run time, the function
 /// `toJSON` an object of the program has as a member, the `[Symbol.iterator]()` of a class that
-/// extends `Set` for a loop over one held as `any`, the iterator method a proxy's trap gives):
+/// extends `Set` for a loop over one held as `any`, the iterator method a
+/// proxy's trap gives, the method of a `Map` or a `Set` a trap reads to bind it):
 /// their calls through `any` throw as a user module's do (sema `throws/any_calls.rs`, lowering's
 /// `any_threw.rs`), so the function's error reaches the caller.
 pub const ANY_CALL_MODULES: &[&str] = &[
@@ -505,6 +507,7 @@ pub const ANY_CALL_MODULES: &[&str] = &[
     "std/encoding/json/own_hook",
     "std/lang/hooks/proxy_literal",
     "std/lang/hooks/proxy_walk",
+    "std/lang/proxy/collection",
 ];
 
 /// Does the module, or the function, `name` call through `any` on its caller's behalf
