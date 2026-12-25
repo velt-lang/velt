@@ -9,7 +9,6 @@ use velt_syntax::ast;
 
 use super::mixed_array::first_typed_elem;
 use super::setters::synth;
-use crate::anon::ShapeField;
 use crate::body::{FnCx, Want};
 use crate::ctx::Item;
 use crate::defs::FieldInfo;
@@ -406,16 +405,8 @@ impl FnCx<'_, '_> {
         for (name, value) in &ps {
             let h = self.prop_value_site(name, *value, dynamic, (fields.len(), &mut ms));
             let h = if dynamic { h } else { self.held_to_first(h) };
-            let mut f = ShapeField::plain(&name.name, h.ty);
-            f.optional = dynamic && self.may_be_deleted(name, h.ty);
-            let h = match f.optional {
-                true => {
-                    let maybe = self.cx.ty.option_of(h.ty, hir::Nothing::Undefined);
-                    self.coerce(h, maybe)
-                }
-                false => h,
-            };
-            fields.push(f);
+            let (h, field) = self.deletable_field(name, h, dynamic);
+            fields.push(field);
             hs.push(h);
         }
         let (def, type_args) = self.cx.anon_def_with(&fields, self.module);

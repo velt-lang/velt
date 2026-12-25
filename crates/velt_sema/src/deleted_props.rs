@@ -14,10 +14,11 @@ use rustc_hash::FxHashSet;
 use velt_syntax::ast::{self, ExprKind as E};
 use velt_syntax::visit::{self, Visit};
 
+use crate::anon::ShapeField;
 use crate::body::lazy_std::Assumed;
 use crate::body::FnCx;
 use crate::ctx::Ctx;
-use crate::hir::{TyId, TyKind};
+use crate::hir::{self, TyId, TyKind};
 use crate::object_copies::holds_by;
 
 impl FnCx<'_, '_> {
@@ -32,7 +33,7 @@ impl FnCx<'_, '_> {
     /// Is property `name`, of type `t`, of an object literal held as an `any` one that may be
     /// deleted (module docs)? Not one that holds anything or a function,
     /// which can't be deleted yet.
-    pub(crate) fn may_be_deleted(&mut self, name: &ast::Ident, t: TyId) -> bool {
+    fn may_be_deleted(&mut self, name: &ast::Ident, t: TyId) -> bool {
         let ty = &self.cx.ty;
         ty.opt_payload(t).is_none()
             && !matches!(
@@ -42,6 +43,23 @@ impl FnCx<'_, '_> {
             && !ty.is_bottom(t)
             && self.cx.dynamic(t).is_none()
             && self.deletes_member(&name.name)
+    }
+
+    /// Property `name` with value `h` of an object literal, held as an `any` (`dynamic`) or not: the
+    /// value and the field it is stored in, optional where it may be deleted (module docs).
+    pub(crate) fn deletable_field(
+        &mut self,
+        name: &ast::Ident,
+        h: hir::Expr,
+        dynamic: bool,
+    ) -> (hir::Expr, ShapeField) {
+        let mut field = ShapeField::plain(&name.name, h.ty);
+        field.optional = dynamic && self.may_be_deleted(name, h.ty);
+        if !field.optional {
+            return (h, field);
+        }
+        let maybe = self.cx.ty.option_of(h.ty, hir::Nothing::Undefined);
+        (self.coerce(h, maybe), field)
     }
 
     /// May a property `name` of an object literal held as an `any` be deleted (module docs)?
