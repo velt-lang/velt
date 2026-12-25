@@ -760,7 +760,7 @@ mod own_json;
 
 #[path = "live_std_uses.rs"]
 mod std_uses;
-pub(crate) use std_uses::{note_facts, note_new_facts, walk_again};
+pub(crate) use std_uses::{mark_hooks, note_facts, note_new_facts, walk_again};
 
 #[path = "live_collections.rs"]
 mod collections;
