@@ -449,7 +449,9 @@ reload_goldens! {
     closure_captures
     closure_removed
     compile_error
+    constant_in_main
     console_program
+    constant_starts_itself
     counted_change
     counted_seed
     fatal_keeps_stdout
