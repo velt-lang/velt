@@ -104,6 +104,11 @@ impl Cx<'_> {
         record::answer("held_throws", (), || self.can_throw().held)
     }
 
+    /// May what writes an object's text (`toString()`, `valueOf()`, ...) throw?
+    pub(in crate::lower) fn texts_throw(&mut self) -> bool {
+        record::answer("texts_throw", (), || self.can_throw().texts)
+    }
+
     /// Is `d` one of the functions called as ones that throw nothing, by their address or their
     /// symbol, in a program with one error type for all? What such a one throws is uncaught.
     pub(in crate::lower) fn plain_fn(&mut self, d: DefId) -> bool {
