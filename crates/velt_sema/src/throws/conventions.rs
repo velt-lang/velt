@@ -39,6 +39,11 @@ pub(super) fn check_group(cx: &mut Ctx, g: &Group) {
         let Some(e) = cx.fn_throws(member) else {
             continue;
         };
+        // What a call through a value may throw is no error of the member's: it ends the program where
+        // it leaves the member. What the member certainly throws is.
+        if g.promise && cx.throws_unsaid(member) {
+            continue;
+        }
         // A synchronous member whose body throws nothing returns its errors in the promise it
         // returns (a `Promise<T>` written without an error type, `promise_sites`).
         let generic_ret = cx.ty.promise_payload(ret).is_none();

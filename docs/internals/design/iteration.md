@@ -205,13 +205,8 @@ function* range(n: i64): Generator<i64> {
   in between; one that is only dropped leaves `held` as it is, so it goes on where it was. A
   program that calls no `return` through `any` and has no `yield*` of a generator value keeps
   the plain loop (sema `delegate_close.rs`).
-- **Widening.** A generator that throws `E` is accepted where a generator that throws a wider
-  `F` is expected, as TypeScript allows: the compiler passes its values through a generator of
-  the wider type (`generatorWiden` in `std/prelude/iter.velt`), as it widens a promise. An
-  error a caller injects with `throw()` leaves the wrapper as it came.
-  A generator that throws only what a call through `any` does, or a promise held in a value it
-  yields, is accepted as an iterable that names no error too: in an iterator (`EndingGenerator`)
-  that reports such an error as uncaught (with a warning where one can come).
+- **Errors.** No generator type names what the generator throws, so one is accepted wherever its
+  element type fits, as it is: nothing wraps it.
 
 **Compilation** (`crates/velt_vir/src/lower/async_fn/generator.rs`, `gen_object.rs`,
 `gen_send.rs`):

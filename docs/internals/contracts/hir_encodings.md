@@ -2512,14 +2512,12 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   (`AnySet`, `AnySetIndex`, `AnyCall`, `AnyApply`) converts a value to a member's or a parameter's
   type the same way (#5444): sema lists those function types too, where they are written without
   `throws` (`dynamic_write_views.rs`). A union with one function member converts such a function
-  to that member. For an `F` returning a `Generator<T, any>` or an `AsyncGenerator<T, any>` the
-  closure passes the result through std's `anyGenerator` or `anyAsyncGenerator`
-  (std/lang/hooks/any_generator_view.velt), as a generator's results are laid out by its error
-  type. `F` may be a `Generator<T, E>` or an `AsyncGenerator<T, E>` itself (#5864): a cast of an
-  `any` to it, or to a type holding it, passes a generator of another type through the same
-  function, or through `anyGeneratorPlain` or `anyAsyncGeneratorPlain`
-  (any_generator_plain.velt) where `E` is `never`; a value that is no generator is the cast's
-  `TypeError`. Empty in a program without such conversions.
+  to that member. For an `F` returning a `Generator<T>` or an `AsyncGenerator<T>` the closure
+  passes the result through std's `anyGenerator` or `anyAsyncGenerator`
+  (std/lang/hooks/any_generator_view.velt), as a generator's results are laid out by its element
+  type. `F` may be a `Generator<T>` or an `AsyncGenerator<T>` itself (#5864): a cast of an `any`
+  to it, or to a type holding it, passes a generator of another type through the same function; a
+  value that is no generator is the cast's `TypeError`. Empty in a program without such conversions.
 
 ## Object built-ins (issue #925)
 

@@ -279,7 +279,13 @@ fn gate(cx: &Ctx, f: &crate::defs::FnInfo<'_>) -> Vec<Gate> {
             k if kind_bit(k) & GATE_KINDS != 0 => kinds.push(Gate::Kind(kind_bit(k))),
             _ => {}
         }
-        todo.extend(crate::types::contents(kind));
+        match kind {
+            // What it throws is no value it takes or gives: every function type says the one error
+            // type (`TyTable::one_error`).
+            TyKind::FnPtr { params, ret, .. } => todo.extend(params.iter().chain([ret])),
+            TyKind::Promise(x, _) => todo.push(*x),
+            k => todo.extend(crate::types::contents(k)),
+        }
     }
     let module = &cx.modules[f.module].path;
     if module.starts_with(velt_common::std_module!(sync_epoch)) {

@@ -108,6 +108,14 @@ pub(crate) fn started_over_for(diags: &[velt_common::Diagnostic]) {
     }
 }
 
+/// The name of a round for grown throws sets (`sets`), or for views of unions alone.
+pub(crate) fn grown_round(sets: bool) -> &'static str {
+    match sets {
+        true => "round: grown throws sets",
+        false => "round: grown union views",
+    }
+}
+
 /// Print the passes timed since [`start`]: those that took at least a millisecond, in order,
 /// then the total of each pass over all rounds, slowest first.
 pub(crate) fn finish() {

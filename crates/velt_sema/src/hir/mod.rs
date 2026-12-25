@@ -397,6 +397,10 @@ pub struct Program {
     /// unchecked (hir_encodings.md "Unchecked definitions"): each has a stub definition (an
     /// empty body, a `void` constant) that lowering never builds or reads. Additive.
     pub unchecked: HashSet<DefId>,
+    /// With one error type (`TyTable::one_error`) and every std body checked (`eager_std`): the
+    /// errors each hook of std throws by name, itself or through the functions it calls by name; what
+    /// a function value it calls may throw is in no type. What the test of the table reads. Additive.
+    pub named_errors: HashMap<DefId, TyId>,
     /// Std's functions the build calls in its prebuilt object, and whether each takes its caller's
     /// site (hir_encodings.md "Entries"), and the facts that object notes. Additive.
     pub entries: HashMap<DefId, bool>,
