@@ -1,6 +1,7 @@
 // What `next()` throws is part of an iterator's type: an `Iterator<i64, Read>` is not an
-// `Iterator<i64>` (`E` = `never`), whose callers handle no error (a call through the first returns a
-// result that may hold one). The other way is accepted (lang/iterator_error_types_fit).
+// `Iterator<i64, never>`, whose callers handle no error (a call through the first returns a result
+// that may hold one). An `Iterator<i64>`, which says nothing of errors, takes them, and the other way
+// is accepted too (lang/iteration_errors, lang/iterator_error_types_fit).
 class Read extends Error {
   constructor(msg: string) {
     super(msg);
@@ -18,7 +19,7 @@ class File implements Iterator<i64, Read> {
   }
 }
 
-function drain(it: Iterator<i64>) {
+function drain(it: Iterator<i64, never>) {
   console.log(it.next());
 }
 

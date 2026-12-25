@@ -1,0 +1,21 @@
+// check: heap blocks at most 2400
+// check: no leaks
+// A record makes its map at its first write (#379): a JSX runtime's props (a shaped literal, its
+// spread copy and a rest pattern's copy of it, then read) cost no map: 2,201 heap blocks here,
+// 3,401 when every record makes its map up front. Twin: record_no_map_blocks.mjs.
+
+function restOf(r: Record<string, any>): Record<string, any> {
+  const { key, ...others } = r;
+  return others;
+}
+
+const keep: string[][] = [];
+let total = 0;
+for (let i = 0; i < 100; i++) {
+  const props: Record<string, any> = { id: i, cls: "row", key: "k" };
+  const copy: Record<string, any> = { ...props };
+  const rest = restOf(copy);
+  total += props.id + Object.keys(copy).length + Object.keys(rest).length;
+  keep.push(Object.keys(rest));
+}
+console.log(total, keep.length, keep[0].join(","));
