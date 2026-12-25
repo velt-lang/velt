@@ -126,7 +126,7 @@ function messages(bytes: u8[], cuts: i64[]): string {
   let next: usize = 0;
   let all = "";
   while (true) {
-    const step = reader.next(false);
+    const step = reader.next();
     if (step.kind == READ) {
       const to = next < cuts.length ? cuts[next] : (bytes.length as i64);
       next++;
