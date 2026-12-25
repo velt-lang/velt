@@ -138,6 +138,8 @@ pub(crate) enum Fit {
     /// `string`), whose writes are checked, with the object types within that must fit
     /// (view_refusal/wide.rs).
     Wide(Vec<(TyId, TyId)>),
+    /// A method of the class, which a write would replace: the write is refused.
+    Method,
 }
 
 impl Ctx<'_> {
@@ -291,7 +293,7 @@ impl Ctx<'_> {
             // With fields of wider types where a copy could be told from the object.
             if may && !fits && !getter && !record && self.cast_told(s, t, &mut known) {
                 seen.clear();
-                known.tested.on = self.stops_otherwise(s, t);
+                known.tested.on = self.stops_otherwise(s, t) || self.cast_seen(s, t, &mut known);
                 fits = self.views_as(s, t, (&uses, &mut known, true), &mut seen);
                 known.tested.end(fits);
             }
@@ -309,6 +311,7 @@ impl Ctx<'_> {
             }
         }
         let extended = self.extended_by(&out, &uses, &mut known);
+        self.keep_unseen_copies(&known.tested);
         self.object_impls.views.tested = known.tested.found;
         (out, all, extended)
     }
@@ -368,6 +371,8 @@ impl Ctx<'_> {
                     continue;
                 }
                 Fit::Same | Fit::Missing => continue,
+                Fit::Method if known.tested.method(uses, (from, to), name) => continue,
+                Fit::Method => return false,
                 Fit::Read | Fit::Present => &[][..],
                 Fit::Checked(part) | Fit::Unwritten(part) => part.as_slice(),
                 Fit::Wide(parts) => parts,
@@ -459,6 +464,10 @@ impl Ctx<'_> {
                         fit => fit,
                     };
                     (h, fit)
+                }
+                None if known.tested.on && self.replaces_method(from, &name, w) => {
+                    shared = true;
+                    (w, Fit::Method)
                 }
                 None if optional => (w, self.missing_fit(from, w)),
                 None => return None,

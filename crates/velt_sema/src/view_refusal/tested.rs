@@ -8,7 +8,10 @@
 //! such writes (`Assumed::view_tests`), so that a `catch` around its call takes it, as it took the
 //! error of the conversion.
 
-use super::Write;
+use rustc_hash::FxHashSet;
+use velt_common::Span;
+
+use super::{Known, Uses, Write};
 use crate::ctx::Ctx;
 use crate::hir::{TyId, TyKind};
 
@@ -21,6 +24,8 @@ pub(super) struct Tested {
     here: Vec<(TyId, TyId, String)>,
     /// Those of the accepted ones.
     pub found: Vec<(TyId, TyId, String)>,
+    /// `Ctx::unseen_object_casts`, once asked.
+    casts: Option<(Vec<(Span, TyId)>, FxHashSet<TyId>)>,
 }
 
 impl Tested {
@@ -32,6 +37,14 @@ impl Tested {
             self.here.push((pair.0, pair.1, name.to_string()));
         }
         tested
+    }
+
+    /// Does the program write a value to the field `name` of a view of `pair`, where the object has
+    /// a method? No instance holds a method of its own, so the write is refused (#7283).
+    pub(super) fn method(&mut self, uses: &Uses, pair: (TyId, TyId), name: &str) -> bool {
+        let mut writes = uses.writes.iter();
+        let write = writes.find(|w| w.at == Some(pair.1) && w.name == name && !w.delete);
+        write.is_some_and(|w| self.takes(w, pair, name))
     }
 
     /// The pair is looked at: a view, or not.
@@ -51,6 +64,49 @@ impl Ctx<'_> {
     /// copy, unless it is a view (`Views::fills`)?
     pub(super) fn stops_otherwise(&self, from: TyId, to: TyId) -> bool {
         self.object_impls.views.fills.contains(&to) && self.may_be(from, to)
+    }
+
+    /// May the program see an object of type `from` again that it casts to `to`, and which has what
+    /// `to` names? Such a cast is a view also where a write doesn't fit (#7243).
+    pub(super) fn cast_seen(&mut self, from: TyId, to: TyId, known: &mut Known) -> bool {
+        let casts = &self.object_impls.views.casts_from;
+        let cast = |&(f, t): &(Option<TyId>, TyId)| t == to && f.is_none_or(|f| f == from);
+        if !casts.iter().any(cast) || !self.view_object(to) {
+            return false;
+        }
+        let fields = self.view_fields(to).unwrap_or_default();
+        for (name, t, optional) in fields {
+            if !optional && !self.has_field(from, &name) && !self.replaces_method(from, &name, t) {
+                return false;
+            }
+        }
+        let casts = &mut known.tested.casts;
+        casts
+            .get_or_insert_with(|| self.unseen_object_casts())
+            .1
+            .contains(&to)
+    }
+
+    /// The casts of an object that nothing else sees, to a type whose views test a write, stay
+    /// copies: what they write is read back from them alone.
+    pub(super) fn keep_unseen_copies(&mut self, tested: &Tested) {
+        let Some((unseen, _)) = &tested.casts else {
+            return;
+        };
+        let unseen: FxHashSet<Span> = (unseen.iter())
+            .filter(|(_, t)| tested.found.iter().any(|f| f.1 == *t))
+            .map(|c| c.0)
+            .collect();
+        let casts = &mut self.object_impls.views.casts;
+        casts.retain(|at| !unseen.contains(at));
+    }
+
+    /// Has class `from` a method `name`, where a view has a field of function type `t`?
+    pub(super) fn replaces_method(&mut self, from: TyId, name: &str, t: TyId) -> bool {
+        matches!(self.ty.kind(self.view_core(t)), TyKind::FnPtr { .. })
+            && self.view_class(from)
+            && (self.class_members(from).iter())
+                .any(|m| m.0 == name && m.1.is_none() && m.2.is_none())
     }
 
     /// Is a value of type `value` one an object's field of type `have` holds as it is?

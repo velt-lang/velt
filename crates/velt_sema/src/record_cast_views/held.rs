@@ -51,6 +51,12 @@ struct Sites<'a, 'm> {
     looks: FxHashMap<Span, Look>,
     /// The variables closures capture, with what they are there.
     captured: FxHashMap<Var, Vec<Var>>,
+    /// What a variable that holds an object is given where it is declared: a new object, or another
+    /// variable's (`Ctx::unseen_object_casts`).
+    objects: FxHashMap<Var, Option<LocalId>>,
+    /// The conversions, by the span of the value: the type, whether the value is made there, and the
+    /// variable it is, also one converted to `any` there.
+    object_casts: Vec<(Span, TyId, bool, Option<Var>)>,
     /// The variables given another value, or into whose value the program puts one through `any`,
     /// which may be an object with a view of its own.
     changed: FxHashSet<Var>,
@@ -92,6 +98,14 @@ fn root(e: &Expr) -> Option<LocalId> {
             args,
         } => root(args.first()?),
         _ => super::variable(e),
+    }
+}
+
+/// `e` without its conversion to a dynamic type.
+fn undynamic(e: &Expr) -> &Expr {
+    match &e.kind {
+        E::ToDyn { expr, .. } => undynamic(expr),
+        _ => e,
     }
 }
 
@@ -165,6 +179,36 @@ impl Sites<'_, '_> {
             || (self.captured.get(&v).into_iter().flatten()).any(|&v| self.may_change(v))
     }
 
+    /// Does `e` make an object that nothing else has: a literal, or an instance of a class whose
+    /// constructor can't have kept it?
+    fn is_new_object(&self, e: &Expr) -> bool {
+        match &e.kind {
+            E::AdtLit { .. } => true,
+            E::New { def, .. } => {
+                (self.cx.adt(*def)).is_some_and(|a| a.own_ctor.is_none() && a.base.is_none())
+            }
+            _ => false,
+        }
+    }
+
+    /// Is `v` a variable whose object only it has, named once after its declaration, and not in a
+    /// loop around `at` that it is declared outside of?
+    fn alone(&self, mut v: Var, at: Span) -> bool {
+        // Each step is another variable, declared before.
+        for _ in 0..super::unseen::STEPS {
+            let once = self.named.get(&v) == Some(&2) && !self.changed.contains(&v);
+            if !once || self.loops_around(v, at).next().is_some() {
+                return false;
+            }
+            match self.objects.get(&v) {
+                Some(None) => return true,
+                Some(&Some(l)) => v = (v.0, l),
+                None => return false,
+            }
+        }
+        false
+    }
+
     /// Is `e` a call of `JSON.parse`?
     fn is_parse(&self, e: &Expr) -> bool {
         match &e.kind {
@@ -202,6 +246,12 @@ impl Visit for Sites<'_, '_> {
                 }
             }
             self.results.extend(cast_at(init).map(|c| (at, c)));
+            let init = undynamic(init);
+            if self.is_new_object(init) {
+                self.objects.insert(at, None);
+            } else if let Some(l) = super::variable(init) {
+                self.objects.insert(at, Some(l));
+            }
         }
         if matches!(s.kind, S::While { .. } | S::ForOf { .. }) {
             self.loops.push((self.f, s.span));
@@ -273,6 +323,11 @@ impl Visit for Sites<'_, '_> {
         if self.is_parse(value) {
             self.parsed.insert(value.span);
         }
+        let object = undynamic(value);
+        let new = self.is_new_object(object);
+        let var = super::variable(object).map(|l| (self.f, l));
+        let target = self.cx.ty.opt_payload(e.ty).unwrap_or(e.ty);
+        self.object_casts.push((value.span, target, new, var));
         let of = super::variable(value).map(|l| (self.f, l));
         let to = self.cx.ty.opt_payload(e.ty).unwrap_or(e.ty);
         self.casts.push((value.span, to, of));
@@ -373,6 +428,21 @@ impl Ctx<'_> {
         lost.len() > before
     }
 
+    /// The casts of an object that nothing else sees (`const u: unknown = { .. }; u as T`, both
+    /// named there alone), and the types of the other casts: a copy says the same as the object for
+    /// the first, whatever is written to it (`view_refusal/tested.rs`).
+    pub(crate) fn unseen_object_casts(&self) -> (Vec<(Span, TyId)>, FxHashSet<TyId>) {
+        let sites = self.dynamic_casts();
+        let (mut unseen, mut seen) = (vec![], FxHashSet::default());
+        for &(at, to, new, of) in &sites.object_casts {
+            match new || of.is_some_and(|v| sites.alone(v, at)) {
+                true => unseen.push((at, to)),
+                false => _ = seen.insert(to),
+            }
+        }
+        (unseen, seen)
+    }
+
     /// The record types whose values the program holds as `any`, that of a parsed object included.
     fn held_records(&mut self) -> Vec<TyId> {
         let mut out: Vec<TyId> = held_types(self);
@@ -400,6 +470,8 @@ impl Ctx<'_> {
             used: FxHashMap::default(),
             looks: FxHashMap::default(),
             captured: FxHashMap::default(),
+            objects: FxHashMap::default(),
+            object_casts: vec![],
             changed: FxHashSet::default(),
             loops: vec![],
             of: FxHashMap::default(),
