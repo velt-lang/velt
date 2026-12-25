@@ -1,4 +1,4 @@
-// Prelude: `AsyncGenerator<T, E, N>`, what an `async function*` returns (docs/internals/design/iteration.md).
+// Prelude: `AsyncGenerator<T, TReturn, TNext>`, what an `async function*` returns (docs/internals/design/iteration.md).
 
 import {
   asyncGeneratorDispose,
@@ -13,7 +13,7 @@ import { iteratorDone } from "velt/lang/iterator/done";
 /**
  * An async generator (`async function*`, https://veltlang.com/docs/reference/functions/ "Async generators"): what
  * calling one creates. Each `next()` runs the body up to its next `yield`, awaiting what the body
- * awaits on the way; its promise rejects with what the body throws (`E`). `return()` closes a
+ * awaits on the way; its promise rejects with what the body throws. `return()` closes a
  * generator suspended at a `yield`: its `finally` blocks run (and may `await`) and its `using`
  * / `await using` values are disposed, as if the `yield` were a `return`. Dropping it closes it
  * too, without awaiting: cleanup that would `await` is then cancelled (drops only), like a
@@ -26,7 +26,7 @@ import { iteratorDone } from "velt/lang/iterator/done";
  * The compiler creates these objects: the generator's state follows the class's fields, and the
  * queue fields start at zero.
  */
-export class AsyncGenerator<T, E = never> implements AsyncIterator<T, E>, AsyncIterable<T, E>, AsyncIterableIterator<T, E> {
+export class AsyncGenerator<T, TReturn = any> implements AsyncIterator<T, TReturn>, AsyncIterable<T, TReturn>, AsyncIterableIterator<T, TReturn> {
   #state: u64 = 0;
   // The call queue (see `takeTurn`): whether a call is running, the latch the running
   // call opens when it finishes if it started alone, and the latch the last call in line opens
@@ -39,7 +39,7 @@ export class AsyncGenerator<T, E = never> implements AsyncIterator<T, E>, AsyncI
    * Runs the body up to its next `yield` (awaiting what it awaits) and resolves to that value,
    * or a `done` result; rejects with what the body throws. Calls are queued, in call order.
    */
-  async next(): Promise<IteratorResult<T>> throws E {
+  async next(): Promise<IteratorResult<T>> {
     const mine = await this.takeTurn();
     try {
       if (await asyncGeneratorResume(this)) {
@@ -99,7 +99,7 @@ export class AsyncGenerator<T, E = never> implements AsyncIterator<T, E>, AsyncI
   }
 
   /** An async generator is its own iterator. */
-  [Symbol.asyncIterator](): AsyncIterator<T, E> {
+  [Symbol.asyncIterator](): AsyncIterator<T, TReturn> {
     return this;
   }
 

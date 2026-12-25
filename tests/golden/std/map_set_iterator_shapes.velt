@@ -150,7 +150,7 @@ async function combinators() {
 }
 
 async function settled() {
-  const m = new Map<string, Promise<number, Error>>([
+  const m = new Map<string, Promise<number>>([
     ["a", Promise.resolve(1)],
     ["b", Promise.reject(new Error("no"))],
   ]);

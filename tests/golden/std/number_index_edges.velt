@@ -42,7 +42,7 @@ function edge(i: number): number {
   }
 }
 
-async function report(name: string, body: () => Promise<string, Error>) {
+async function report(name: string, body: () => Promise<string>) {
   try {
     console.log(name, await catchPanic(body));
   } catch (e) {

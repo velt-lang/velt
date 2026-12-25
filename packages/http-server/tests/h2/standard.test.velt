@@ -275,7 +275,7 @@ describe("a client that resets a streamed Response over HTTP/2", () => {
   it("ends an async generator when the connection closes", async () => {
     const seen = channel<string>();
     const started = channel<string>();
-    async function* rows(): AsyncGenerator<u8[], never> {
+    async function* rows(): AsyncGenerator<u8[]> {
       try {
         while (true) {
           started.trySend("started");

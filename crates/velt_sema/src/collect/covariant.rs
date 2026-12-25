@@ -333,7 +333,12 @@ fn iterates(cx: &mut Ctx, t: TyId, iface: DefId, args: &[TyId]) -> bool {
     let &TyKind::Array(elem) = cx.ty.kind(t) else {
         return false;
     };
-    cx.prelude_iface("Iterable") == Some(iface) && args == [elem, cx.ty.never]
+    // With one error type every iterator's type has that one.
+    let error = match crate::throws::common::common().types {
+        true => cx.common_error().unwrap_or(cx.ty.never),
+        false => cx.ty.never,
+    };
+    cx.prelude_iface("Iterable") == Some(iface) && args == [elem, error]
 }
 
 /// Is class type `base` a base class of class type `t`?

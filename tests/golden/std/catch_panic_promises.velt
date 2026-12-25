@@ -69,7 +69,7 @@ async function race(): Promise<string> {
   return r;
 }
 
-async function report(name: string, body: () => Promise<string, Error>) {
+async function report(name: string, body: () => Promise<string>) {
   try {
     console.log(name, "result", await catchPanic(body));
   } catch (e) {

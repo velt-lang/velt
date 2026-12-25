@@ -688,6 +688,7 @@ pub(crate) struct Ctx<'m> {
     pub type_defaults: crate::type_defaults::TypeDefaults,
     /// Protocol types' second arguments written before base classes were known (`ts_protocol`).
     pub deferred_ts_returns: Vec<crate::ts_protocol::TsReturnCheck>,
+    pub deferred_return_types: Vec<crate::ts_protocol::ReturnTypeCheck>,
     pub diags: Diagnostics,
     /// Per body being checked (innermost last): what the bodies it checked meanwhile added,
     /// and closures to create again (`body::recheck`).

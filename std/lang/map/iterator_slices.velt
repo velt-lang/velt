@@ -88,7 +88,7 @@ export function joinOpenSet<T>(src: SetIterator<T>): IteratorHelper<T> {
  * `undefined`, and closing the helper closes the generator (`return()`). The step takes the value
  * out of the generator, which gives it once: `filter` reads it twice, `drop` never.
  */
-export function openGenerator<T, N>(g: Generator<T, N>): IteratorHelper<T> {
+export function openGenerator<T, N>(g: Generator<T>): IteratorHelper<T> {
   let gen = g;
   const slot: T[] = [];
   return new IteratorHelper<T>(

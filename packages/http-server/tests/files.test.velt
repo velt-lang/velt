@@ -387,10 +387,7 @@ describe("a response from serveFile", () => {
 });
 
 /// The body of `r`, whose first chunk is read before `change` runs: the file is open by then.
-async function* afterFirstChunk(
-  r: Response,
-  change: () => Promise<void>,
-): AsyncGenerator<u8[], IoError | AbortError> {
+async function* afterFirstChunk(r: Response, change: () => Promise<void>): AsyncGenerator<u8[]> {
   let first = true;
   for await (const chunk of responseParts(r).stream!) {
     yield chunk;

@@ -1,6 +1,6 @@
 // check: no leaks
 // Beside a promise that rejects held as `any` (#5937): a rejection of another kind than a written
-// error type is the `TypeError` of its conversion, `extend<V, E> Promise<V, E>` is found, and a
+// error type is the `TypeError` of its conversion, `extend<V> Promise<V>` is found, and a
 // `const` read before its declaration throws its `ReferenceError` to the `catch` around it.
 interface Kind {
   kind(): string;
@@ -12,7 +12,7 @@ extend<T> T implements Kind {
   }
 }
 
-extend<V, E> Promise<V, E> implements Kind {
+extend<V> Promise<V> implements Kind {
   kind(): string {
     return "promise";
   }
@@ -39,7 +39,7 @@ async function main(): Promise<void> {
   }
   const text: any = Promise.reject("text");
   try {
-    await (text as Promise<number, Error>);
+    await (text as Promise<number>);
   } catch (e) {
     console.log(e instanceof TypeError, e.message);
   }

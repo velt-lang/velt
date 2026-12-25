@@ -10,6 +10,9 @@
 //! parameter); anything else (`Generator<number, string>`) can only be TypeScript's return type,
 //! and is reported at the user's annotation. Classes' base classes are known once
 //! `collect::shapes` ran, so earlier checks wait until then ([`Ctx::check_deferred_ts_returns`]).
+//! With one error type (`throws::common`) the second argument is TypeScript's `TReturn` alone: what
+//! says "returns nothing", or `never`, is dropped, an error there is refused, and so is any other
+//! type, as no type keeps what a generator returns ([`Ctx::check_return_type`]).
 //! `IteratorResult<T, TReturn>` has no error slot: a "returns nothing" `TReturn` is dropped and
 //! any other one is an error ([`Ctx::iterator_result_args`]).
 
@@ -61,6 +64,10 @@ const PROTOCOL_TYPES: [&str; 9] = [
 /// A second argument checked once base classes are known: (type name, `T`, the argument, its
 /// span).
 pub(crate) type TsReturnCheck = (&'static str, TyId, TyId, Span);
+
+/// The same with one error type (`throws::common`), when the second argument is TypeScript's
+/// `TReturn`: (what to write, the argument, its span).
+pub(crate) type ReturnTypeCheck = (String, TyId, Span);
 
 /// Is `t` a type TypeScript writes for "returns nothing" (`void`, `undefined`, `unknown`,
 /// `any`)? The last three are no Velt types, so only this position accepts them.
@@ -122,6 +129,23 @@ impl Ctx<'_> {
             return None;
         }
         if second == self.ty.unit {
+            return Some(with_next(self, vec![t]));
+        }
+        if crate::throws::common::common().types && !self.scopes[env.module].is_std {
+            if !self.ty.is_bottom(second) {
+                let first = crate::error_arguments::written(&args[0]);
+                let first = first.unwrap_or_else(|| self.display(t));
+                let third = args.get(2).and_then(crate::error_arguments::written);
+                let write = match third {
+                    Some(n) => format!("{name}<{first}, void, {n}>"),
+                    None => format!("{name}<{first}>"),
+                };
+                let check = (write, second, args[1].span);
+                match self.shapes_done {
+                    true => self.check_return_type(check),
+                    false => self.deferred_return_types.push(check),
+                }
+            }
             return Some(with_next(self, vec![t]));
         }
         if args.len() == 3 {
@@ -200,6 +224,27 @@ impl Ctx<'_> {
         for c in std::mem::take(&mut self.deferred_ts_returns) {
             self.check_ts_return(c);
         }
+        for c in std::mem::take(&mut self.deferred_return_types) {
+            self.check_return_type(c);
+        }
+    }
+
+    /// A second argument that is a type: an error, which no type names, or the type of a value a
+    /// generator returns, which its type doesn't keep.
+    fn check_return_type(&mut self, (write, second, span): ReturnTypeCheck) {
+        let of = self.union_members(second).unwrap_or_else(|| vec![second]);
+        let error = (of.iter()).any(|&m| crate::error_message::error_class(self, m).is_some());
+        let (msg, note) = match error {
+            true => (
+                "an error isn't named in a generator's or an iterator's type",
+                format!("write `{write}`: every error is an `Error`, and a `catch` tests its class (`if (e instanceof MyError)`)"),
+            ),
+            false => (
+                "the type of a generator's return value isn't kept yet",
+                format!("write `{write}`, and deliver a final value some other way (yield it, or store it where the caller can read it)"),
+            ),
+        };
+        self.error(Diagnostic::error(msg, span).with_note(note));
     }
 
     fn check_ts_return(&mut self, (name, t, e, span): TsReturnCheck) {

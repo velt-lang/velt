@@ -8,7 +8,7 @@
 class IoError extends Error {}
 
 abstract class Source {
-  abstract read(): Promise<u8[], IoError>;
+  abstract read(): Promise<u8[]>;
   abstract text(): Promise<string>;
   abstract size(): Promise<number> throws IoError;
 }
@@ -19,7 +19,7 @@ class File extends Source {
     super();
     this.fail = fail;
   }
-  async read(): Promise<u8[], IoError> {
+  async read(): Promise<u8[]> throws IoError {
     if (this.fail) {
       throw new IoError("read failed");
     }
@@ -43,7 +43,7 @@ class Copy extends Source {
     super();
     this.inner = inner;
   }
-  read(): Promise<u8[], IoError> {
+  read(): Promise<u8[]> {
     return this.inner.read();
   }
   async text(): Promise<string> {
@@ -55,7 +55,7 @@ class Copy extends Source {
 }
 
 class Base {
-  read(): Promise<u8[], IoError> {
+  read(): Promise<u8[]> {
     return Promise.resolve([7]);
   }
 }

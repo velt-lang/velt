@@ -70,7 +70,7 @@ export function cloneResponse(res: Response): Response throws IoError {
 }
 
 /** The body `chunks` teed between `res` and its clone `r`, both now streamed. */
-function split(res: Response, r: Response, chunks: AsyncIterator<u8[], IoError | AbortError>) {
+function split(res: Response, r: Response, chunks: AsyncIterator<u8[]>) {
   const [mine, theirs] = tee(chunks);
   res.cell.source = STREAM;
   res.cell.stream = BodyStream.adopt(mine);
@@ -120,7 +120,7 @@ export async function responseBytes(r: Response): Promise<u8[]> throws IoError |
 }
 
 /** The body of `r` chunk by chunk, for `BodyStream`; reading them uses the body up. */
-export function responseChunks(r: Response): AsyncIterator<u8[], IoError | AbortError> {
+export function responseChunks(r: Response): AsyncIterator<u8[]> {
   const b = r.cell;
   b.shared = true;
   return new ResponseChunks(b);
@@ -129,21 +129,21 @@ export function responseChunks(r: Response): AsyncIterator<u8[], IoError | Abort
 // `responseChunks`. A stream body's chunks are its own, so that ending them reaches its source
 // also while a `next` waits: a `ReadableStream`'s `cancel` runs at once. They hold the body, not
 // the response, which a stream of them reaches (response_cell.velt).
-class ResponseChunks implements AsyncIterator<u8[], IoError | AbortError> {
+class ResponseChunks implements AsyncIterator<u8[]> {
   private body: BodyCell;
-  private chunks: AsyncIterator<u8[], IoError | AbortError> | null = null;
+  private chunks: AsyncIterator<u8[]> | null = null;
 
   constructor(body: BodyCell) {
     this.body = body;
   }
 
-  private open(): AsyncIterator<u8[], IoError | AbortError> throws IoError {
+  private open(): AsyncIterator<u8[]> throws IoError {
     const made = this.chunks;
     if (made != null) {
       return made;
     }
     const b = this.body;
-    let opened: AsyncIterator<u8[], IoError | AbortError>;
+    let opened: AsyncIterator<u8[]>;
     if (b.read) {
       // Drained by another stream (read to its end, or cancelled): nothing more, as Node's one
       // closed stream; read any other way (`text()`, a stream still reading): locked.
@@ -170,7 +170,7 @@ class ResponseChunks implements AsyncIterator<u8[], IoError | AbortError> {
   }
 
   async return(): Promise<IteratorResult<u8[]>> {
-    let opened: AsyncIterator<u8[], IoError | AbortError> | null = null;
+    let opened: AsyncIterator<u8[]> | null = null;
     try {
       opened = this.open();
     } catch (e) {
@@ -185,9 +185,9 @@ class ResponseChunks implements AsyncIterator<u8[], IoError | AbortError> {
 }
 
 // A drained body's chunks: none.
-async function* noChunks(): AsyncGenerator<u8[], IoError | AbortError> {}
+async function* noChunks(): AsyncGenerator<u8[]> {}
 
-async function* otherChunks(b: BodyCell): AsyncGenerator<u8[], IoError | AbortError> {
+async function* otherChunks(b: BodyCell): AsyncGenerator<u8[]> {
   const f = b.fetched;
   if (b.source == RUNTIME && f != null) {
     while (true) {
@@ -315,7 +315,7 @@ class Held {
   }
 }
 
-async function* bodyOf(held: Held): AsyncGenerator<u8[], IoError | AbortError> {
+async function* bodyOf(held: Held): AsyncGenerator<u8[]> {
   while (true) {
     const chunk = await held.fetched.chunk();
     if (chunk.length == 0) {

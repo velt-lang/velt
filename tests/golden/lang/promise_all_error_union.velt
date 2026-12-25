@@ -38,6 +38,6 @@ async function main() {
   console.log(await Promise.any([fa(false), fb(true)]));
   const settled = await Promise.allSettled([fa(false), fc()]);
   console.log(settled.map((s) => s.status));
-  const typed: Promise<string, A>[] = [fa(true), fc()];
+  const typed: Promise<string>[] = [fa(true), fc()];
   console.log(await Promise.all(typed));
 }

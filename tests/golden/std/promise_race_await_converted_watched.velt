@@ -36,21 +36,21 @@ function msg(e: unknown): string {
   return (e as Error).message;
 }
 
-function keep(p: Promise<number, Error>, x: number): Promise<number, Error> {
+function keep(p: Promise<number>, x: number): Promise<number> {
   console.log("keep", x);
   return p;
 }
 
 class Box {
-  p: Promise<number, Error>;
+  p: Promise<number>;
   x: number;
-  constructor(p: Promise<number, Error>, x: number) {
+  constructor(p: Promise<number>, x: number) {
     this.p = p;
     this.x = x;
   }
 }
 
-async function watchIt(p: Promise<number, Failed>): Promise<number> {
+async function watchIt(p: Promise<number>): Promise<number> {
   try {
     return await p;
   } catch (e) {

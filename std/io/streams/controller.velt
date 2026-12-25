@@ -60,7 +60,7 @@ export class ReadableStreamDefaultController<R> {
   private requests: Request<R>[] = [];
   private closeWaits: CloseWait[] = [];
   // `ReadableStream.from`'s source: the iterator pulled from instead of `source.pull`.
-  private iter: AsyncIterator<R, Error> | null = null;
+  private iter: AsyncIterator<R> | null = null;
   // A body of `fetch`, `Response` or `Request`: shown as a byte stream, as Node shows one.
   private bytes: bool = false;
 
@@ -214,7 +214,7 @@ export class ReadableStreamDefaultController<R> {
   }
 
   // One step of `ReadableStream.from`: the iterator's next value, or the end.
-  private async pullFrom(it: AsyncIterator<R, Error>): Promise<void> throws Error {
+  private async pullFrom(it: AsyncIterator<R>): Promise<void> throws Error {
     const r = await it.next();
     if (this.state != READABLE || this.closeRequested) {
       return;

@@ -328,6 +328,7 @@ impl<'m> Ctx<'m> {
             super_calls: Default::default(),
             type_defaults: Default::default(),
             deferred_ts_returns: vec![],
+            deferred_return_types: vec![],
             diags: vec![],
             rechecks: vec![],
             for_reload: Default::default(),

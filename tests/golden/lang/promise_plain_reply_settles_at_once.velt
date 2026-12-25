@@ -15,7 +15,7 @@ async function server(
 }
 
 async function main() {
-  const num = Promise.withResolvers<i64, Error>();
+  const num = Promise.withResolvers<i64>();
   const str = Promise.withResolvers<string>();
   const t = spawn(server(num.resolve, str.resolve, num.reject));
   console.log(await num.promise, await str.promise);

@@ -58,7 +58,7 @@ async function main() {
   const lines = channel<string>();
   const aDone = channel<bool>();
   const names = await taskScope(async (
-    scope: TaskScope<AbortError>,
+    scope: TaskScope,
   ): Promise<string> throws AbortError => {
     const a = scope.spawn(stepInOrder("a", 30, scope.signal, null, aDone, lines));
     const b = scope.spawn(stepInOrder("b", 150, scope.signal, aDone, null, lines));
@@ -73,7 +73,7 @@ async function main() {
   console.log("scope 1:", names);
 
   try {
-    await taskScope(async (scope: TaskScope<ScopeError>): Promise<string> throws ScopeError => {
+    await taskScope(async (scope: TaskScope): Promise<string> throws ScopeError => {
       const signal = scope.signal;
       // A minute: a hang guard, `slow` only finishes if the abort never reaches it.
       const slow = scope.spawn(step("slow", 60000, signal));
@@ -88,7 +88,7 @@ async function main() {
   // The first error in time wins over the `AbortError`s it causes in the siblings, whatever
   // the order the body awaits them in.
   try {
-    await taskScope(async (scope: TaskScope<ScopeError>): Promise<string[]> throws ScopeError => {
+    await taskScope(async (scope: TaskScope): Promise<string[]> throws ScopeError => {
       const signal = scope.signal;
       return await Promise.all([
         scope.spawn(step("c", 60000, signal)),
@@ -101,7 +101,7 @@ async function main() {
 
   // A child nobody awaits still fails the scope.
   try {
-    await taskScope(async (scope: TaskScope<Failed>): Promise<i64> throws Failed => {
+    await taskScope(async (scope: TaskScope): Promise<i64> throws Failed => {
       const unawaited = scope.spawn(failing(5));
       return 1;
     });
@@ -112,7 +112,7 @@ async function main() {
   // Children that cannot fail need no error type of their own; options turn off the
   // cancellation.
   const n = await taskScope(
-    async (scope: TaskScope<Failed>): Promise<string> throws Failed => {
+    async (scope: TaskScope): Promise<string> throws Failed => {
       const signal = scope.signal;
       const d = scope.spawn(quiet("d"));
       return await d;

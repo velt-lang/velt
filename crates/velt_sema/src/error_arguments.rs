@@ -28,7 +28,7 @@ pub(crate) fn note(name: &str, args: &[TypeExpr]) -> Option<String> {
 }
 
 /// `t` as it is written, for the kinds of type a promise nearly always gives.
-fn written(t: &TypeExpr) -> Option<String> {
+pub(crate) fn written(t: &TypeExpr) -> Option<String> {
     let all = |ts: &[TypeExpr]| ts.iter().map(written).collect::<Option<Vec<_>>>();
     Some(match &t.kind {
         K::Named { path, args } => {
