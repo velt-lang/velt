@@ -1,0 +1,33 @@
+// A `==` of an `any` may run a `valueOf` of the program, or refuse: what it throws leaves the function
+// it is in, one that nothing else in could throw (#7066).
+class V {
+  constructor(readonly n: number) {}
+  valueOf(): number {
+    if (this.n < 0) {
+      throw new RangeError("value of " + this.n);
+    }
+    return this.n;
+  }
+}
+
+function same(a: unknown, b: any): boolean {
+  const x: any = a;
+  return x == b;
+}
+
+function named(e: unknown): number {
+  const s: any = e;
+  if (s != "x") {
+    return 1;
+  }
+  return 2;
+}
+
+console.log(named("x"), named("y"), named(3), named(null));
+for (const n of [1, 2, -1]) {
+  try {
+    console.log(same(new V(n), 1), same("1", new V(n)), new V(n) as any == 2);
+  } catch (e) {
+    console.log("caught", (e as Error).name, (e as Error).message);
+  }
+}

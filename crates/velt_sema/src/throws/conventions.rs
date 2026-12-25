@@ -44,6 +44,11 @@ pub(super) fn check_group(cx: &mut Ctx, g: &Group) {
         if g.promise && cx.throws_unsaid(member) {
             continue;
         }
+        // With one error type a call through the entry throws what the member does (velt_vir's
+        // can_throw/), and the promise it returns rejects by itself, as in JavaScript.
+        if g.promise && super::common::common().types {
+            continue;
+        }
         // A synchronous member whose body throws nothing returns its errors in the promise it
         // returns (a `Promise<T>` written without an error type, `promise_sites`).
         let generic_ret = cx.ty.promise_payload(ret).is_none();
@@ -224,9 +229,6 @@ fn throws_only_any(cx: &mut Ctx, d: DefId, ret: crate::hir::TyId, e: crate::hir:
     };
     let at = cx.fn_info(d).name_span;
     let own = super::infer::own_final(cx, d);
-    if super::common::common().types {
-        return own == Some(any) || own.is_none();
-    }
     own == Some(any)
         && cx.error_outside(Some(rejects), Some(e)).is_none()
         && cx.any_call_report(at, any, None)

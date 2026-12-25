@@ -2,8 +2,8 @@
 //! makes values.
 
 use velt_sema::hir::{
-    Block, Callee, Def, DefId, DynMemberKind, Expr, ExprKind as E, Intrinsic as I, Mentions, Pat,
-    PatKind, Program, StmtKind as S, TyId, TyKind,
+    AdtKind, Block, Callee, Def, DefId, DynMemberKind, Expr, ExprKind as E, Intrinsic as I,
+    Mentions, Pat, PatKind, Program, StmtKind as S, TyId, TyKind,
 };
 
 use super::super::frame_envs::children;
@@ -53,6 +53,8 @@ pub(super) struct Scan<'p, 'v> {
     /// May a field read here run a proxy's trap that throws, with nothing of velt_sema's at the
     /// place to say so (std's code)?
     pub traps: bool,
+    /// What a `==` of an `any` may call, which velt_sema counts as nothing: std's `anyLooseEq`.
+    pub loose_eq: Option<DefId>,
     pub found: Vec<Source>,
     /// The named functions made values, and the closures, each with the value's type.
     pub made: Vec<(DefId, Vec<TyId>, TyId)>,
@@ -81,6 +83,7 @@ impl<'p> Scan<'p, '_> {
             p,
             views: None,
             traps: false,
+            loose_eq: None,
             found: vec![],
             made: vec![],
             closures: vec![],
@@ -272,7 +275,14 @@ impl<'p> Scan<'p, '_> {
 
     /// A read or a write of a field of a value of type `t` (`None`: any), which may be a view.
     fn viewed(&mut self, t: Option<TyId>) {
-        let object = |t| matches!(self.p.types.kind(t), TyKind::Adt(..) | TyKind::Dyn(..));
+        // (A `struct` is a value of its own, never a proxy.)
+        let object = |t| match self.p.types.kind(t) {
+            TyKind::Adt(d, _) => {
+                !matches!(self.p.def(*d), Def::Adt(a) if a.kind == AdtKind::Struct)
+            }
+            TyKind::Dyn(..) => true,
+            _ => false,
+        };
         if self.traps && t.is_none_or(object) {
             self.source(Source::Getter);
         }
@@ -351,6 +361,9 @@ impl<'p> Scan<'p, '_> {
                 for a in args {
                     self.called(a.ty);
                     self.generator(a.ty);
+                }
+                if let (I::AnyLooseEq | I::LooseEq, Some(d)) = (i, self.loose_eq) {
+                    return self.source(Source::Fn(d, vec![]));
                 }
                 // What is done with an `any` may run any code, or refuse with a `TypeError`.
                 if quiet(*i) {
