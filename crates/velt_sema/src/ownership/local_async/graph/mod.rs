@@ -66,6 +66,8 @@ pub(super) enum Node {
     AnyStore(u32),
     /// The module constant or variable `def`, of a dynamic type.
     Global(DefId),
+    /// Local `1` of a block in the initializer of module constant `0`.
+    ConstLocal(DefId, LocalId),
     /// Argument `1` of the dispatched call numbered `0` (`Graph::dispatched_calls`).
     DArg(u32, u32),
     /// The function value called by the call through a function value numbered `0`.
@@ -341,9 +343,17 @@ struct Walk<'a, 'm> {
 }
 
 impl Walk<'_, '_> {
-    fn local(&mut self, l: LocalId) -> usize {
-        let ty = self.f.body.locals[l.0 as usize].ty;
-        self.g.node(Node::Local(self.d, l), ty)
+    /// Local `l`, of type `ty`: of this function's body, or of the initializer of the constant that
+    /// is being followed ([`Self::global`]). Its blocks (a `Record` made inside a literal) number
+    /// their locals on their own: they are neither this function's nor in its table.
+    fn local(&mut self, l: LocalId, ty: TyId) -> usize {
+        match self.g.consts.last() {
+            Some(&c) => self.g.node(Node::ConstLocal(c, l), ty),
+            None => {
+                let ty = self.f.body.locals[l.0 as usize].ty;
+                self.g.node(Node::Local(self.d, l), ty)
+            }
+        }
     }
 
     fn ret_node(&mut self, d: DefId) -> usize {
@@ -426,7 +436,7 @@ impl Walk<'_, '_> {
         match &s.kind {
             S::Let { local, init } => {
                 if let Some(init) = init {
-                    let n = self.local(*local);
+                    let n = self.local(*local, init.ty);
                     self.value(init, To::Node(n, None));
                 }
             }
@@ -475,7 +485,8 @@ impl Walk<'_, '_> {
                 self.block(body, To::Drop);
                 if let Some((l, b)) = catch {
                     if let Some(l) = l {
-                        let n = self.local(*l);
+                        let unit = self.cx.ty.unit;
+                        let n = self.local(*l, unit);
                         self.g.unknown[n] = true;
                         self.g.fn_fields.loosen(n);
                         self.g.opaque[n] = true;
@@ -496,7 +507,7 @@ impl Walk<'_, '_> {
     fn value(&mut self, e: &Expr, to: To) {
         match &e.kind {
             E::Local(l, _) => {
-                let n = self.local(*l);
+                let n = self.local(*l, e.ty);
                 self.connect(n, to);
             }
             E::Closure(c) => self.closure(*c, e.ty, to),
@@ -596,7 +607,7 @@ impl Walk<'_, '_> {
             E::Assign { place, value } => {
                 match &place.kind {
                     E::Local(l, _) => {
-                        let n = self.local(*l);
+                        let n = self.local(*l, place.ty);
                         self.value(value, To::Node(n, None));
                     }
                     _ => {
@@ -661,7 +672,7 @@ impl Walk<'_, '_> {
                 for cap in &cf.captures {
                     let cty = cf.body.locals[cap.inner.0 as usize].ty;
                     let i = self.g.node(Node::Local(c, cap.inner), cty);
-                    let o = self.local(cap.outer);
+                    let o = self.local(cap.outer, cty);
                     self.g.srcs[i].push((o, None));
                     // And back: what the closure assigns to the captured variable is the
                     // outer variable's value too (`set = () => { u = job; }`, #2893).
