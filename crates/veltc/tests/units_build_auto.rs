@@ -130,10 +130,15 @@ fn a_build_starts_from_stds_unit_where_the_program_has_async_code_and_only_there
         assert!(!loads(args, None), "{args:?}");
         assert!(loads(args, Some("auto")), "{args:?}");
     }
-    // A check takes it as a debug build does.
+    // A check takes it where the program has much of std: not for its `async` code alone.
     let check = ["check", "main.velt"];
+    assert!(!loads(&check, None));
+    let server = "import { createServer } from \"velt/net/http\";\n\
+                  const s = createServer((q, r) => r.end(\"hi\"));\ns.close();\n";
+    std::fs::write(&main, server).unwrap();
     assert!(loads(&check, None));
     assert!(!loads(&check, Some("off")));
+    std::fs::write(&main, TASKS[0].0).unwrap();
     let debug = ["build", "main.velt", "-o", "main"];
     assert!(loads(&debug, None));
     assert!(!loads(&debug, Some("off")));

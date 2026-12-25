@@ -114,7 +114,7 @@ fn load_where_it_pays(
         sess.stubbed = false;
         sess.units_unserved = None;
     };
-    if names_tasks(opts) {
+    if names_tasks(opts, scope) {
         // Loaded for the unit at once. What it reports it reports again below, as the load of a
         // whole-program check does.
         let loaded = load(sess, opts, &by_units);
@@ -140,9 +140,10 @@ fn load_where_it_pays(
 /// anything is checked.
 ///
 /// Reading the unit costs the same whatever the program is, about 80 M instructions, and what it
-/// saves is the check of the std the program reaches. A program with `async` code reaches the
-/// executor at the least ([`runs_tasks`]). One without is checked sooner from the unit only when it
-/// loads much of std ([`LOADS_MUCH`]), and is built sooner whole however large it is (#5249).
+/// saves is the check of the std the program reaches. A check is sooner from it when the program
+/// loads much of std ([`LOADS_MUCH`]): a server does, and one that only sleeps doesn't. A build
+/// lowers too: one of a program with `async` code reaches the executor at the least
+/// ([`runs_tasks`]), and one without is built sooner whole however large it is (#5249).
 fn pays(loaded: &velt_loader::Loaded, scope: &CheckScope) -> bool {
     let much = || {
         let std = loaded
@@ -151,7 +152,11 @@ fn pays(loaded: &velt_loader::Loaded, scope: &CheckScope) -> bool {
             .filter(|m| m.is_std && !m.ast.items.is_empty());
         std.count() >= LOADS_MUCH
     };
-    if !(runs_tasks(loaded) || (scope.check_only && much())) {
+    let sooner = match scope.check_only {
+        true => much(),
+        false => runs_tasks(loaded),
+    };
+    if !sooner {
         return false;
     }
     // One the unit can't serve would be checked again.
@@ -164,9 +169,10 @@ fn pays(loaded: &velt_loader::Loaded, scope: &CheckScope) -> bool {
     !refused
 }
 
-/// How many modules of std a program without `async` code loads from which on its check costs less
-/// from std's unit (#7066): of fifteen programs with 183 (what every one loads) to 716, those with
-/// up to 299 cost up to 1.9 times as much from it, and those with 331 and more the same or less.
+/// How many modules of std a program loads from which on its check costs less from std's unit
+/// (#7066): of fifteen programs without `async` code with 183 (what every one loads) to 716, those
+/// with up to 299 cost up to 1.9 times as much from it, and those with 331 and more the same or
+/// less. Those with `async` code are no different.
 const LOADS_MUCH: usize = 320;
 
 /// Is a unit on disk for the std that `loaded` has, a load of a whole-program build?
@@ -175,14 +181,18 @@ fn served(sess: &mut Session, by_units: &CheckScope, loaded: &velt_loader::Loade
     key.is_some_and(|k| velt_sema::units_std_modules(k).is_some())
 }
 
-/// Does the text of the program's root file have the word `async` or `await`, and no `get
-/// message()`? A guess at [`pays`] before the program is loaded, which tells whether to load it for std's unit or
-/// for a whole-program build: the two load std differently, and a wrong guess costs a second
-/// load. A server's root file starts it, so it has one.
-fn names_tasks(opts: &BuildOptions) -> bool {
+/// Does the text of the program's root file have the word `async` or `await`, no `get message()`,
+/// and for a check something that brings more of std than a program has by itself, an import or a
+/// `fetch`? A guess at [`pays`] before the program is loaded, which tells whether to load it for
+/// std's unit or for a whole-program build: the two load std differently, and a wrong guess costs
+/// a second load. A server's root file starts it, so it has them.
+fn names_tasks(opts: &BuildOptions, scope: &CheckScope) -> bool {
     let read = || std::fs::read_to_string(&opts.input).ok();
     let text = opts.root_source.clone().or_else(read).unwrap_or_default();
-    (text.contains("async") || text.contains("await")) && !text.contains("get message(")
+    let has = |words: &[&str]| words.iter().any(|w| text.contains(w));
+    has(&["async", "await"])
+        && !has(&["get message("])
+        && (!scope.check_only || has(&["import", "fetch("]))
 }
 
 /// Does code outside std have an `async` function? (An `await` is in one: a module with a
