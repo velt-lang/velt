@@ -112,6 +112,21 @@ fn an_edit_that_says_nothing_new_starts_from_the_facts() {
 }
 
 #[test]
+fn what_only_adds_starts_from_the_facts() {
+    let edits = [
+        ("function other", "function more(k: number): number { if (k > 9) throw new Late('k'); return k; }\nfunction other"),
+        ("const d = new Dog();", "const d = new Dog();\nconsole.log(look(new Dog()));"),
+        ("{ const twice = k * 2;", "{ const twice = k * 2; if (k > 99) throw new Late('k');"),
+        // A write: a view of the object may be refused for it.
+        ("const o: any", "d.name = 'max';\nconst o: any"),
+        // What is caught now was thrown.
+        ("{ return await this.job() + this.n; }", "{ try { return await this.job() + this.n; } catch (e) { return 1; } }"),
+    ];
+    let stood: Vec<bool> = after(&edits).iter().map(|x| x.1).collect();
+    assert_eq!(stood, [true, true, true, false, false]);
+}
+
+#[test]
 fn a_body_that_says_something_else_starts_cold_once_checked() {
     let edits = [
         // Nothing thrown any more, and something else thrown.

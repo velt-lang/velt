@@ -55,6 +55,21 @@ pub(crate) struct Kept {
     all_groups: bool,
 }
 
+impl Kept {
+    pub(crate) fn is_empty(&self) -> bool {
+        let Kept {
+            literals,
+            guards,
+            tuples,
+            left_out,
+            groups,
+            all_groups,
+        } = self;
+        let spans = [guards, tuples, left_out, groups];
+        literals.is_empty() && !all_groups && spans.iter().all(|s| s.is_empty())
+    }
+}
+
 /// Array literals and literals, each with the literals its type has besides its own.
 type Literals = Vec<(Span, Vec<LitValue>)>;
 

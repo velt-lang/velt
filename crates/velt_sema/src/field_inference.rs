@@ -79,6 +79,17 @@ pub(crate) struct Found {
 }
 
 impl Found {
+    /// Nothing was found in the bodies.
+    pub(crate) fn is_empty(&self) -> bool {
+        let Found {
+            types,
+            functions,
+            partials,
+            told,
+        } = self;
+        types.is_empty() && functions.is_empty() && partials.is_empty() && told.is_empty()
+    }
+
     /// The next check has callers leave out parameters of the functions `taken`: where one is in a
     /// field's initializer, it finds the types of the fields again.
     pub(crate) fn left_out(&mut self, taken: &[Span]) {

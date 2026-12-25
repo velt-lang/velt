@@ -229,8 +229,12 @@ fn apart(text: &str) -> Option<Apart> {
     if d.iter().any(|d| d.is_error()) {
         return None;
     }
-    let text = format!("{m:?}");
-    let mut tree = Tree::of(&text);
+    Some(parts(&format!("{m:?}")))
+}
+
+/// The parts of the printed tree `text`.
+fn parts(text: &str) -> Apart {
+    let mut tree = Tree::of(text);
     let (mut outside, mut bodies) = (vec![], vec![]);
     // The body the walk is in: how deep the function is, its digest, whether it declares a type.
     let mut body: Option<(usize, FxHasher, bool)> = None;
@@ -256,7 +260,7 @@ fn apart(text: &str) -> Option<Apart> {
             }
         }
     }
-    Some((outside, bodies))
+    (outside, bodies)
 }
 
 /// The declarations of types, whose names others may see.
@@ -280,6 +284,73 @@ pub(super) fn outside(was: &[&str], now: &[&str]) -> bool {
                 a == b && x.len() == y.len() && x.iter().zip(&y).all(bodies)
             })
     })
+}
+
+/// Has the program of the texts `now` all that the one of `was` has outside its functions' bodies, in
+/// order, and besides only functions, variables and imports?
+pub(super) fn more_outside(was: &[&str], now: &[&str]) -> bool {
+    was.iter().zip(now).all(|(was, now)| {
+        was == now
+            || items(was).zip(items(now)).is_some_and(|(was, now)| {
+                let mut now = now.iter();
+                let mut found = |w: &Item| {
+                    let new = now.by_ref();
+                    // What stands between is new.
+                    new.find_map(|n| match w.stays(n) {
+                        true => Some(true),
+                        false if n.may_be_new() => None,
+                        false => Some(false),
+                    }) == Some(true)
+                };
+                was.iter().all(&mut found) && now.all(Item::may_be_new)
+            })
+    })
+}
+
+/// A declaration of a module.
+struct Item {
+    kind: String,
+    outside: Vec<u64>,
+    bodies: Vec<(u64, bool)>,
+}
+
+impl Item {
+    fn may_be_new(&self) -> bool {
+        matches!(self.kind.as_str(), "Function" | "Var" | "Import")
+            && !self.bodies.iter().any(|b| b.1)
+    }
+
+    /// Is `now` this one after an edit of bodies, or an import of more?
+    fn stays(&self, now: &Item) -> bool {
+        if self.kind == "Import" && now.kind == "Import" {
+            let mut now = now.outside.iter();
+            return self.outside.iter().all(|x| now.any(|y| x == y));
+        }
+        let bodies = |(x, y): (&(u64, bool), &(u64, bool))| x == y || !(x.1 || y.1);
+        self.outside == now.outside
+            && self.bodies.len() == now.bodies.len()
+            && self.bodies.iter().zip(&now.bodies).all(bodies)
+    }
+}
+
+/// The declarations of the module `text`, in order; `None` where it doesn't parse.
+fn items(text: &str) -> Option<Vec<Item>> {
+    let (m, d) = velt_syntax::parse_file(FileId(0), text);
+    if d.iter().any(|d| d.is_error()) {
+        return None;
+    }
+    let one = |i: &velt_syntax::ast::Item| {
+        let text = format!("{i:?}");
+        let (outside, bodies) = parts(&text);
+        let kind = text.split_once("kind: ").map_or("", |k| k.1);
+        let end = kind.find(|c| !word(c)).unwrap_or(kind.len());
+        Item {
+            kind: kind[..end].to_string(),
+            outside,
+            bodies,
+        }
+    };
+    Some(m.items.iter().map(one).collect())
 }
 
 #[cfg(test)]
@@ -353,6 +424,34 @@ mod tests {
                 "{says}"
             );
             assert!(is_same(says, &format!("\n{says}")), "{says}");
+        }
+    }
+
+    #[test]
+    fn functions_and_imports_may_come_besides() {
+        let p = "import { a } from \"./x\";\nexport class C { m(): void {} }\nexport function f(): void { a(); }\n";
+        let more = |now: &str| more_outside(&[p], &[now]);
+        assert!(more(p));
+        assert!(more(&p.replace("{ a }", "{ a, b }")));
+        assert!(more(&format!(
+            "import {{ z }} from \"./z\";\n{p}export const k = (): void => {{}};\n"
+        )));
+        assert!(more(&p.replace(
+            "export function",
+            "function g(): void {}\nexport function"
+        )));
+        for (from, to) in [
+            ("import { a } from \"./x\";\n", ""),
+            ("{ a }", "{ b }"),
+            ("m(): void {}", "m(): void {} n = 1;"),
+            (
+                "export function f(): void { a(); }",
+                "export function g(): void { a(); }",
+            ),
+            ("export function", "class D {}\nexport function"),
+            ("export function", "type T = string;\nexport function"),
+        ] {
+            assert!(!more(&p.replace(from, to)), "{from} to {to}");
         }
     }
 

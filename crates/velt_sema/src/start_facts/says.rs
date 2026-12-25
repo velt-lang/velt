@@ -31,14 +31,15 @@ use super::same::{telling_nothing, Piece, Tree};
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::hir::{AdtKind, Def, DefId, FnDef, LocalDef, TyId, TyKind};
-use crate::units::codec::{Codec, Reader, Writer};
 
 /// One thing a body says.
 #[derive(Clone, Copy)]
 pub(super) struct Item {
     pub(super) digest: u64,
     /// Of a call that says only that it may throw: whom it calls.
-    callee: Option<u64>,
+    pub(super) callee: Option<u64>,
+    /// Said besides all that was said before, it takes nothing away from what was found ([`ADDS`]).
+    pub(super) adds: bool,
 }
 
 /// What the bodies of a program say.
@@ -47,68 +48,7 @@ pub(super) struct Says {
     /// Of each of the program's own bodies, in order, its name and what it says.
     pub(super) bodies: Vec<(String, Vec<Item>)>,
     /// The functions behind each [`Item::callee`].
-    callees: FxHashMap<u64, Vec<DefId>>,
-}
-
-/// What the bodies say of a check that is done: what a check that starts from it compares with.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub(super) struct Said {
-    /// Each body's name, and the digest of all it says but for calls of `quiet`.
-    bodies: Vec<(String, u64)>,
-    /// The functions called that never throw.
-    quiet: Vec<u64>,
-}
-
-impl Codec for Said {
-    fn enc(&self, w: &mut Writer) {
-        self.bodies.enc(w);
-        self.quiet.enc(w);
-    }
-    fn dec(r: &mut Reader) -> Self {
-        Said {
-            bodies: Codec::dec(r),
-            quiet: Codec::dec(r),
-        }
-    }
-}
-
-impl Says {
-    /// With the errors of every function known.
-    pub(super) fn done(&self, cx: &Ctx) -> Said {
-        let never = |d: &DefId| {
-            let throws = cx.try_fn(*d).map(|_| match &cx.defs[d.0 as usize] {
-                Some(Def::Fn(f)) => f.throws,
-                _ => Some(cx.ty.error),
-            });
-            throws.is_some_and(|t| t.is_none_or(|t| t == cx.ty.never))
-        };
-        let quiet = self.callees.iter().filter(|c| c.1.iter().all(never));
-        self.but_for(quiet.map(|c| *c.0).collect())
-    }
-
-    /// Do they say what those of `was` did?
-    pub(super) fn same(&self, was: &Said) -> bool {
-        let quiet = was.quiet.iter().copied();
-        self.but_for(quiet.filter(|c| self.callees.contains_key(c)).collect()) == *was
-    }
-
-    fn but_for(&self, mut quiet: Vec<u64>) -> Said {
-        quiet.sort_unstable();
-        let counts = |i: &&Item| i.callee.is_none_or(|c| quiet.binary_search(&c).is_err());
-        let said = |items: &[Item]| {
-            digest(
-                &items
-                    .iter()
-                    .filter(counts)
-                    .map(|i| i.digest)
-                    .collect::<Vec<_>>(),
-            )
-        };
-        let bodies = (self.bodies.iter())
-            .map(|(name, items)| (name.clone(), said(items)))
-            .collect();
-        Said { bodies, quiet }
-    }
+    pub(super) callees: FxHashMap<u64, Vec<DefId>>,
 }
 
 /// What a type's values are to the rest of the program.
@@ -140,6 +80,46 @@ const LOOKING: &[&str] = &["Let", "LetPat", "Expr", "If", "While", "Block"];
 
 /// Those that leave a block: what follows an `if` with one is still said.
 const LEAVES: &[&str] = &["Return", "Break", "Continue"];
+
+/// Expressions and statements that, added to a program, only add to what is found: they read, call,
+/// make and convert. Not those that may take away: a write (a view of the object is refused), a
+/// comparison by identity, `delete` and the other operations, a `try`.
+const ADDS: &[&str] = &[
+    "Local",
+    "Field",
+    "Index",
+    "If",
+    "Match",
+    "Logical",
+    "Lit",
+    "Unary",
+    "WrapSome",
+    "UnwrapSome",
+    "UnwrapVariant",
+    "Variant",
+    "Block",
+    "Global",
+    "FnRef",
+    "Closure",
+    "Call",
+    "New",
+    "AdtLit",
+    "ArrayLit",
+    "ConstArray",
+    "Tuple",
+    "Await",
+    "Upcast",
+    "ToDyn",
+    "Throw",
+    "Let",
+    "LetPat",
+    "Expr",
+    "Return",
+    "While",
+    "ForOf",
+    "Break",
+    "Continue",
+];
 
 /// Expressions that say nothing where they and all in them are plain.
 const PLAIN: &[&str] = &[
@@ -174,8 +154,9 @@ struct Part {
     ty: Option<u32>,
     /// Of a direct call, whom it calls.
     callee: Option<DefId>,
-    /// Of a call, whether it only joins texts.
+    /// Of a call, whether it only joins texts, and whether it is another operation.
     joins: bool,
+    operates: bool,
     /// All in it so far says nothing.
     quiet: bool,
     /// The kind of the first expression in it, and whether all of them are plain.
@@ -282,8 +263,11 @@ fn def_name(cx: &Ctx, d: DefId) -> Option<String> {
 
 impl Item {
     fn of(digest: u64) -> Item {
-        let callee = None;
-        Item { digest, callee }
+        Item {
+            digest,
+            callee: None,
+            adds: true,
+        }
     }
 }
 
@@ -356,6 +340,7 @@ impl Names<'_> {
             ty: None,
             callee: None,
             joins: false,
+            operates: false,
             quiet: false,
             first: None,
             bare: true,
@@ -396,6 +381,7 @@ impl Names<'_> {
                             ty: None,
                             callee: None,
                             joins: false,
+                            operates: false,
                             quiet: true,
                             first: None,
                             bare: true,
@@ -412,6 +398,7 @@ impl Names<'_> {
                         let within = parts.last_mut().expect("the whole");
                         // What is thrown in a `try` is another thing than after it.
                         let tries = tree.within.iter().filter(|w| w.0 == "Try").map(|w| w.1);
+                        let tries = tries.collect();
                         self.end(cx, part, within, tries, &mut out);
                     } else {
                         x.hash(&mut top.h);
@@ -464,10 +451,13 @@ impl Names<'_> {
                     if field == "kind" && top.depth == depth && top.kind.is_none() {
                         top.kind = Some(x.to_string());
                     }
-                    top.joins |= x == "StrConcat"
-                        && matches!(tree.within[..], [.., (_, "callee", _), ("Intrinsic", ..)]);
+                    if let [.., (_, "callee", _), ("Intrinsic", ..)] = tree.within[..] {
+                        top.joins |= x == "StrConcat";
+                        top.operates |= x != "StrConcat";
+                    }
                     // A test for a class, or for a member of a union.
                     top.quiet &= !matches!(x, "InstanceOf" | "Variant");
+                    top.operates |= x == "InstanceOf";
                     // The name of a part that begins is said by its end.
                     if !matches!(x, "Expr" | "Stmt") && !value {
                         x.hash(&mut top.h);
@@ -481,12 +471,12 @@ impl Names<'_> {
     }
 
     /// `part` ended, in `within`: what it says is added to `out`.
-    fn end<'a>(
+    fn end(
         &mut self,
         cx: &mut Ctx,
         part: Part,
         within: &mut Part,
-        tries: impl Iterator<Item = &'a str>,
+        tries: Vec<&str>,
         out: &mut Vec<Item>,
     ) {
         let kind = part.kind.as_deref().unwrap_or_default();
@@ -518,9 +508,14 @@ impl Names<'_> {
             if !of.contains(&d) {
                 of.push(d);
             }
-            let digest = digest(&(part.h.finish(), tries.collect::<Vec<_>>()));
+            let digest = digest(&(part.h.finish(), &tries));
             let callee = Some(callee);
-            out.push(Item { digest, callee });
+            let adds = true;
+            out.push(Item {
+                digest,
+                callee,
+                adds,
+            });
             if self.shown.is_some() {
                 let name = self.def(cx, d).to_string();
                 let shown = self.shown.as_mut().expect("asked just above");
@@ -551,7 +546,15 @@ impl Names<'_> {
             ));
         }
         within.quiet = false;
-        "said".hash(&mut within.h);
-        out.push(Item::of(part.h.finish()));
+        // What an expression is made of is said by it as well. A block isn't told by its statements:
+        // each stands for itself.
+        if part.expr {
+            part.h.finish().hash(&mut within.h);
+        }
+        out.push(Item {
+            digest: digest(&(part.h.finish(), &tries)),
+            callee: None,
+            adds: ADDS.contains(&kind) && !part.operates,
+        });
     }
 }

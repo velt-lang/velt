@@ -218,6 +218,52 @@ impl Assumed {
         a
     }
 
+    /// Do these facts stand where the program says all it said and more (`crate::start_facts`)?
+    /// `None`: not for sure. `false`: where nothing new writes to objects or compares them, as a view
+    /// is made only where nobody does. Every field is named, so that a new one is thought of here.
+    pub(crate) fn stands_besides(&self) -> Option<bool> {
+        let Assumed {
+            // Given up for an error, which might not come first any more.
+            strict_catches,
+            no_fn_keeps,
+            made_off,
+            no_views,
+            // By the first use, or by all uses.
+            field_types,
+            kept_literals,
+            literal_unions,
+            // Refused by a write or a comparison anywhere.
+            frozen,
+            record_views,
+            views,
+            view_extends,
+            literal_views,
+            // They only grow with what the program says, or stay where the place stays.
+            left_out: _,
+            made_ifaces: _,
+            made_rounds: _,
+            constructs: _,
+            defs: _,
+            record_conversion: _,
+            tasks: _,
+            module_state: _,
+            promises: _,
+            host_text: _,
+            hooks: _,
+            own: _,
+            no_fills: _,
+            deleted: _,
+            record_refusals: _,
+        } = self;
+        let given_up = *strict_catches || *no_fn_keeps || *made_off || *no_views;
+        let by_use = !field_types.is_empty() || !kept_literals.is_empty();
+        if given_up || by_use || !literal_unions.is_empty() {
+            return None;
+        }
+        let refusable = *views || *view_extends || *literal_views;
+        Some(!refusable && frozen.is_empty() && record_views.is_empty())
+    }
+
     /// What a check that starts over with no views of objects starts with.
     pub(crate) fn without_views() -> Self {
         Assumed {

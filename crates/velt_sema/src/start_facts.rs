@@ -13,6 +13,7 @@
 //! ([`moves`]). One that the edit changed is nowhere any more: what was found there is dropped, and
 //! the check finds it again, by a round at most. Files go by the modules' paths.
 
+mod compare;
 mod moves;
 mod same;
 mod says;
@@ -29,7 +30,8 @@ use crate::throws::FnTypeSeeds;
 use crate::union_views::Families;
 use crate::units::codec::{Codec, Reader, Writer};
 use crate::SourceModule;
-use says::{Said, Says};
+use compare::{Now, Said};
+use says::Says;
 
 pub(crate) use moves::{Moves, GONE};
 
@@ -46,10 +48,36 @@ pub(crate) struct Facts {
     pub(crate) end: End,
 }
 
+/// What else than was said may be.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum More {
+    None,
+    /// What only adds ([`Now::More`]).
+    Adds,
+    All,
+}
+
+impl More {
+    /// With the facts `f` found before. Each of them stands while its reason does, but
+    /// - a view of an object is refused for a write anywhere, and so on ([`Now::Against`]);
+    /// - what follows the first use of something, or its place, may follow another then;
+    /// - a check that gave something up did so for an error that came first.
+    fn after(f: &Facts) -> More {
+        match f.begun.0.stands_besides() {
+            // The rounds that find families of union views are few (`rounds::VIEW_ROUNDS`).
+            _ if !f.begun.2.is_empty() => More::None,
+            None => More::None,
+            Some(true) => More::All,
+            Some(false) => More::Adds,
+        }
+    }
+}
+
 /// A check that started from the facts though bodies changed.
 enum Doubt {
-    /// The bodies aren't checked yet: what they said.
-    Open(Said),
+    /// The bodies aren't checked yet: what they said, and whether they may say more, with what may
+    /// take away too.
+    Open(Said, More),
     /// They say the same.
     Stands,
     /// They don't: the check is to start cold.
@@ -189,7 +217,8 @@ fn read() -> Option<Facts> {
     }
     let any = std::env::var_os("VELT_START_ANY").is_some();
     let doubt = !any && !is_same(&table, &sources, same::same);
-    if doubt && !is_same(&table, &sources, same::outside) {
+    let more = doubt && !is_same(&table, &sources, same::outside);
+    if more && !is_same(&table, &sources, same::more_outside) {
         return None;
     }
     let (mut files, mut moved) = (vec![], vec![]);
@@ -216,7 +245,11 @@ fn read() -> Option<Facts> {
         return None;
     }
     if doubt {
-        let open = Doubt::Open(said?);
+        let may = More::after(&facts);
+        if more && may == More::None {
+            return None;
+        }
+        let open = Doubt::Open(said?, may);
         DOUBT.with(|d| *d.borrow_mut() = Some(open));
     }
     crate::timings::mark("mark: started from kept facts");
@@ -261,7 +294,7 @@ fn says_of(cx: &mut Ctx, show: bool) -> (Says, Vec<String>) {
 /// change it, then the kind of each digest.
 pub(crate) fn bodies_checked(cx: &mut Ctx) {
     let shown = std::env::var_os("VELT_START_SAYS");
-    let open = DOUBT.with(|d| matches!(*d.borrow(), Some(Doubt::Open(_))));
+    let open = DOUBT.with(|d| matches!(*d.borrow(), Some(Doubt::Open(..))));
     if shown.is_none() && !open && std::env::var_os("VELT_START_SAVE").is_none() {
         return;
     }
@@ -282,7 +315,15 @@ pub(crate) fn bodies_checked(cx: &mut Ctx) {
         let error = cx.diags.iter().any(|d| d.is_error());
         DOUBT.with(|d| {
             let mut d = d.borrow_mut();
-            let same = matches!(&*d, Some(Doubt::Open(was)) if says.same(was));
+            let same = match &*d {
+                Some(Doubt::Open(was, more)) => match says.now(was) {
+                    Now::Same => true,
+                    Now::More => *more != More::None,
+                    Now::Against => *more == More::All,
+                    Now::Less => false,
+                },
+                _ => false,
+            };
             *d = Some(if same && !error {
                 Doubt::Stands
             } else {
