@@ -649,6 +649,7 @@ pub(crate) fn check(cx: &mut Ctx) {
         shared,
         im,
         open: Default::default(),
+        once: Default::default(),
         nesting: Default::default(),
     };
     let mut counted = Vec::new();
