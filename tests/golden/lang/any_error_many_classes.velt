@@ -1,0 +1,84 @@
+// check: no leaks
+// What a call through `any` throws leaves a function that throws many classes as an error of its own
+// class, or as the value it is.
+class A1 extends Error {
+  constructor(public code: number) {
+    super(`a${code}`);
+  }
+}
+class B2 extends Error {}
+class C3 extends A1 {}
+class D4 extends RangeError {}
+class E5 extends Error {
+  list: number[] = [1, 2];
+}
+
+const held: any = {
+  run(n: number): number {
+    switch (n) {
+      case 1:
+        throw new A1(1);
+      case 2:
+        throw new B2("b");
+      case 3:
+        throw new C3(3);
+      case 4:
+        throw new D4("d");
+      case 5:
+        throw new E5("e");
+    }
+    return n;
+  },
+};
+
+// Throws these classes itself too, so its error type holds them.
+function own(n: number): number {
+  if (n === 11) {
+    throw new A1(11);
+  }
+  if (n === 12) {
+    throw new B2("b12");
+  }
+  if (n === 14) {
+    throw new D4("d14");
+  }
+  if (n === 15) {
+    throw new E5("e15");
+  }
+  return (held.run(n) as number) + (held.run(n + 100) as number);
+}
+
+function twice(n: number): number {
+  return own(n) + own(n + 100);
+}
+
+async function later(n: number): Promise<number> {
+  await null;
+  return twice(n);
+}
+
+function shown(e: any): string {
+  if (e instanceof C3) {
+    return `C3 ${e.code} ${e.message}`;
+  }
+  if (e instanceof A1) {
+    return `A1 ${e.code} ${e.message}`;
+  }
+  if (e instanceof E5) {
+    return `E5 ${e.list.join()} ${e.message}`;
+  }
+  return `${e instanceof B2} ${e instanceof D4} ${e instanceof RangeError} ${e.message}`;
+}
+
+for (const n of [0, 1, 2, 3, 4, 5, 6, 11, 12, 14, 15]) {
+  try {
+    console.log(twice(n));
+  } catch (e) {
+    console.log(shown(e));
+  }
+}
+const out: string[] = [];
+for (const n of [0, 1, 2, 3, 4, 5, 15]) {
+  out.push(await later(n).then(String, shown));
+}
+console.log(out.join("; "));
