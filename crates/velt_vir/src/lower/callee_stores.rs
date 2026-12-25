@@ -10,6 +10,7 @@ use std::rc::Rc;
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_sema::hir::{self, PassMode, TyId, TyKind};
 
+use super::kept::About;
 use super::known_calls::Held;
 use super::record::{self, Said, Say};
 use super::replaceable::{CalleeId, Scan};
@@ -130,6 +131,7 @@ impl Cx<'_> {
     }
 
     fn find_summary_of(&mut self, callee: CalleeId) -> Option<Rc<Stores>> {
+        self.note_reader(About::Stores(callee.0));
         if let Some(s) = self.callee_stores.get(&callee.0) {
             return s.clone();
         }
@@ -202,6 +204,10 @@ impl Cx<'_> {
                     let (c, fns) = calls[k].clone();
                     k += 1;
                     if let Entry::Vacant(new) = nodes.entry(c) {
+                        // A body's answer is kept nowhere: whoever asks reads those it is made of.
+                        if root.0 == BODY {
+                            self.note_reader(About::Stores(c.0));
+                        }
                         // Known in full already: its calls are in what it writes.
                         let n = match self.callee_stores.get(&c.0) {
                             Some(s) => Node {
