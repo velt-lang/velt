@@ -1,5 +1,7 @@
 //! Types as diagnostics write them: `Ctx::display` and `Ctx::display_in`.
 
+use std::rc::Rc;
+
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::hir::{AdtKind, TyId, TyKind};
@@ -24,13 +26,28 @@ impl Ctx<'_> {
     /// [`Self::display`], or `…` for a type whose text has more parts than anyone reads
     /// ([`LONG`]): object types that each mention the one before twice double it at every step
     /// (#5969). For the names of definitions, which no diagnostic needs in full.
-    pub(crate) fn display_short(&self, t: TyId) -> String {
-        let mut left = LONG;
-        self.count_shown(t, None, &mut left);
-        match left {
-            0 => "…".into(),
-            _ => self.display(t),
+    ///
+    /// Remembered for a type that says all itself: the same one is in many definitions, and
+    /// substitution makes thousands of them.
+    pub(crate) fn display_short(&self, t: TyId) -> Rc<str> {
+        let written = || {
+            let mut left = LONG;
+            self.count_shown(t, None, &mut left);
+            match left {
+                0 => "…".into(),
+                _ => self.display(t).into(),
+            }
+        };
+        if self.ty.mentions_param(t) {
+            return written();
         }
+        // An alias declared since may name a part of it.
+        let aliases = self.alias_names.len();
+        let mut kept = self.short_texts.borrow_mut();
+        if kept.0 != aliases {
+            *kept = (aliases, Default::default());
+        }
+        (kept.1.entry(t).or_insert_with(written)).clone()
     }
 
     /// Takes one from `left` for each type writing `t` out takes, down to 0; `bound`: the

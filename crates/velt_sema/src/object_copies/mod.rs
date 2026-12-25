@@ -389,7 +389,7 @@ pub(crate) fn check(cx: &mut Ctx) {
         flow: &flow,
         held: Default::default(),
         dynamic: Default::default(),
-        generic: Default::default(),
+        reaches: Default::default(),
     };
     left_out::find_shown(cx, &mut left_out, (&seen, &in_keys), (&spreads, &looks));
     cx.object_copies.left_out = left_out;
