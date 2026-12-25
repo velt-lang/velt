@@ -653,9 +653,7 @@ pub fn check_generator_host(sess: &mut Session, program: &vir::Program) -> Resul
         return Ok(());
     }
     let reaches = outside::generator_reaches(program);
-    // With the experiment's switch every function may throw, so the host's entry reaches the
-    // printer of uncaught values.
-    if reaches == "-" || std::env::var_os("VELT_COMMON_ERRORS").is_some_and(|v| !v.is_empty()) {
+    if reaches == "-" {
         return Ok(());
     }
     Err(BuildError::Failed(format!(

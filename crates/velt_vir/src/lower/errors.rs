@@ -66,7 +66,7 @@ impl FnLower<'_, '_> {
         // as uncaught, as in a program whose calls through `any` throw nothing.
         // So does what a proxy's trap threw while `JSON.stringify` wrote it (`json_fault`), and
         // what a promise rejects with that is held as an `any` (promise_payloads.rs).
-        let kept = std::env::var("VELT_COMMON_ERRORS").is_ok_and(|v| v.contains("keep"));
+        let kept = self.cx.hir.types().one_error.is_some();
         let leaves_any = (kept
             || self.cx.hir.any_calls_throw()
             || self.cx.hir.proxy_field_errors()

@@ -30,6 +30,7 @@ mod held_params;
 mod hints;
 mod infer;
 mod inits;
+mod kept_errors;
 mod method_sites;
 mod object_sites;
 mod one_promise;

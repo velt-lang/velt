@@ -1,5 +1,5 @@
-//! Experiment (not for main): one common error type in place of inferred sets, by `VELT_COMMON_ERRORS`, a
-//! list of `fns` (function types written without `throws`), `promises` (promise types written without an
+//! One common error type in place of inferred sets (#7066): `rule,types,rules` below, the default. While
+//! it is being finished, `VELT_COMMON_ERRORS` gives other parts of it, a list of `fns` (function types written without `throws`), `promises` (promise types written without an
 //! error type), `catch` (a `catch` variable that is read) and `unknown` (`unknown` instead of `any`).
 
 use std::sync::OnceLock;
@@ -42,7 +42,8 @@ const RULE: [&str; 5] = ["catch", "keep", "anycalls", "byvalue", "sets"];
 pub(crate) fn common() -> Common {
     static C: OnceLock<Common> = OnceLock::new();
     *C.get_or_init(|| {
-        let v = std::env::var("VELT_COMMON_ERRORS").unwrap_or_default();
+        // (Set to nothing: the inferred sets, which std as it is now doesn't compile with.)
+        let v = std::env::var("VELT_COMMON_ERRORS").unwrap_or_else(|_| "rule,types,rules".into());
         let has = |n: &str| {
             v.split(',')
                 .any(|x| x == n || x == "rule" && RULE.contains(&n))

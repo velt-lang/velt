@@ -67,17 +67,6 @@ pub struct Module {
     pub value_catches: Vec<(Span, bool)>,
 }
 
-impl Module {
-    /// Does the `catch` binding at `span` get the thrown value itself: as `any` (true) or as
-    /// `unknown`?
-    pub fn value_catch(&self, span: Span) -> Option<bool> {
-        let key = |s: &Span| (s.lo, s.hi);
-        let at = (self.value_catches).partition_point(|(s, _)| key(s) < key(&span));
-        let (s, any) = self.value_catches.get(at)?;
-        (*s == span).then_some(*any)
-    }
-}
-
 // ───────────────────────────── Items ─────────────────────────────
 
 #[derive(Clone, Debug)]
