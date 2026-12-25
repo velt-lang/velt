@@ -766,7 +766,7 @@ mod units_walk;
 #[path = "live_walk.rs"]
 mod walk;
 pub(super) use units_walk::note_stubbed;
-pub(in crate::body::lazy_std) use units_walk::ByKind;
+pub(in crate::body::lazy_std) use units_walk::{as_walked, ByKind};
 pub(crate) use units_walk::{
     first_loaded, forget_walk, hold_bodies, prepare_walk, program_walk, std_then_program,
     types_erased, units_live_set, walk_base, walk_bodies_again, walk_throws, walks, UnitsWalk,

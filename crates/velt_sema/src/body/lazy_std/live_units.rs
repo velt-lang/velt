@@ -523,7 +523,7 @@ pub(crate) fn program_walk<T>(cx: &mut Ctx, f: impl FnOnce(&mut Ctx) -> T) -> T 
 /// Runs `f`, which asks what live code does (`Lazy::live`), such as which types it converts an `any`
 /// to: in a check by units, with the state the program's walk ended in, as the check's own has
 /// nothing of it ([`units_live_set`]).
-pub(super) fn as_walked<T>(cx: &mut Ctx, f: impl FnOnce(&mut Ctx) -> T) -> T {
+pub(in crate::body::lazy_std) fn as_walked<T>(cx: &mut Ctx, f: impl FnOnce(&mut Ctx) -> T) -> T {
     if !cx.units || cx.units_stage == crate::units::Stage::Std {
         return f(cx);
     }
