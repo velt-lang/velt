@@ -34,8 +34,8 @@ use crate::hir::DefId;
 use crate::kept_literals::{self, LiteralEdit, Versions};
 pub(crate) use crate::kept_reload::Facts;
 use crate::kept_reload::{
-    decl_at, decl_path, find_decl, hash_of_module, others_stay, same_nested_items, same_source,
-    signature,
+    decl_at, decl_path, find_decl, hash_of_module, others_stay, same_nested_items, same_signature,
+    same_source, signature,
 };
 use crate::std_load::StdLoads;
 use crate::SourceModule;
@@ -742,11 +742,12 @@ fn check_again(
     for &(_, d) in &order {
         crate::body::ensure_body(cx, d);
     }
+    crate::body::recheck::put_back(cx);
     if let Some(why) = crate::body::recheck::made_otherwise(cx) {
         return Err(why);
     }
     for (d, sig) in before {
-        if signature(cx, d) != sig {
+        if !same_signature(cx, d, &sig) {
             return Err(format!(
                 "the edit changes what `{}` returns or throws",
                 name(cx, d)

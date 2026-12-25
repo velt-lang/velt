@@ -19,6 +19,26 @@ fn unedited_bodies_of_a_program_come_to_the_same_types() {
     assert!(different.is_empty(), "{}", different.join("\n"));
 }
 
+/// Programs a function of which came to other types when checked again: its entries went to the
+/// ends of the lists the passes walk, its conversions got new numbers, or asking what it throws
+/// made an error union before the passes'.
+#[test]
+fn unedited_bodies_of_goldens_come_to_the_same_types() {
+    for name in [
+        "std/map_set_iterator_helpers.velt",
+        "lang/pattern_names_loop.velt",
+        "lang/closure_nested_assigns_capture.velt",
+        "std/child_exec_sync_options.velt",
+        "lang/iface_accessor_throws_converted.velt",
+        "lang/record_shaped_closures.velt",
+        "lang/union_generic_typeof_view.velt",
+    ] {
+        let input = format!("{}/../../tests/golden/{name}", env!("CARGO_MANIFEST_DIR"));
+        let different = differences(Path::new(&input), 3);
+        assert!(different.is_empty(), "{name}: {}", different.join("\n"));
+    }
+}
+
 /// What each reload of an unedited function of `input` has other than the cold check.
 fn differences(input: &Path, most: usize) -> Vec<String> {
     let args = crate::cli::BuildArgs {

@@ -139,12 +139,12 @@ impl Ctx<'_> {
 
     /// The requirements of the conversions at the places `inside` are there for the bodies'.
     pub(super) fn offer_converts(&mut self, inside: impl Fn(&Span) -> bool) {
-        let converts = self.type_level.converts.iter();
-        let mut ops: Vec<TyId> = (converts.filter(|((_, _, at), _)| inside(at)))
-            .map(|(_, op)| *op)
+        let convert = |op: TyId| matches!(self.ty.kind(op), TyKind::Op(TyOp::Convert(_), _));
+        let mut ops: Vec<TyId> = (self.type_level.op_sites.iter())
+            .filter(|(op, at)| inside(at) && convert(**op))
+            .map(|(op, _)| *op)
             .collect();
         ops.sort_unstable();
-        ops.dedup();
         self.rec.again.converts = ops;
     }
 

@@ -9,6 +9,7 @@ use std::hash::Hasher;
 use velt_syntax::ast::{self, ItemKind};
 
 use crate::ctx::Ctx;
+use crate::defs::ThrowSrc;
 use crate::hir::DefId;
 use crate::SourceModule;
 
@@ -252,17 +253,32 @@ pub(crate) fn same_source<'c>(
 }
 
 /// What other bodies' checks read of a function that its own body can change: its result type
-/// when inferred, and what it throws (its throw sources resolved, `throws::srcs_now`), which
-/// decides whether a caller's `catch` can be reached. (Its parameters' modes and the rest come
-/// from the passes, which a reload runs again over the whole program.)
-pub(crate) fn signature(
+/// when inferred, whether it takes `this` from around it, and what it throws, as its throw sources.
+/// (Its parameters' modes and the rest come from the passes, which a reload runs again over the
+/// whole program.)
+pub(crate) fn signature(cx: &Ctx, def: DefId) -> (crate::hir::TyId, Vec<ThrowSrc>, bool) {
+    let f = cx.fn_info(def);
+    (f.ret, f.throw_srcs.clone(), f.inherits_this)
+}
+
+/// Does `def`, checked again, say the same as before (`sig`)? What the sources throw decides
+/// whether a caller's `catch` can be reached (`throws::srcs_now`). It is asked only where they are
+/// others, as the answer may be an error union no code has yet, which would come before those the
+/// passes make and take the first one's number.
+pub(crate) fn same_signature(
     cx: &mut Ctx,
     def: DefId,
-) -> (crate::hir::TyId, Option<crate::hir::TyId>, bool) {
-    let srcs = cx.fn_info(def).throw_srcs.clone();
-    let thrown = crate::throws::srcs_now(cx, &srcs);
-    let f = cx.fn_info(def);
-    (f.ret, thrown, f.inherits_this)
+    (ret, srcs, inherits): &(crate::hir::TyId, Vec<ThrowSrc>, bool),
+) -> bool {
+    let (now_ret, now, now_inherits) = signature(cx, def);
+    let anywhere = |s: &[ThrowSrc]| -> Vec<String> {
+        let at = |s: &ThrowSrc| s.used_at(velt_common::Span::DUMMY, |t| t);
+        s.iter().map(|s| format!("{:?}", at(s))).collect()
+    };
+    now_ret == *ret
+        && now_inherits == *inherits
+        && (anywhere(&now) == anywhere(srcs)
+            || crate::throws::srcs_now(cx, &now) == crate::throws::srcs_now(cx, srcs))
 }
 
 /// The rest of `crate::analyze` for a clone of a kept check whose edited bodies were checked

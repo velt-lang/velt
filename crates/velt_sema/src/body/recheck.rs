@@ -18,9 +18,12 @@ use crate::defs::{BodyState, RetSource};
 use crate::hir::{Def, DefId};
 use velt_common::Diagnostic;
 
+#[path = "recheck_places.rs"]
+mod places;
 #[path = "recheck_records.rs"]
 mod records;
-pub(crate) use records::{forget_all, made_otherwise, record, recorded_at, BodyRecord};
+pub(in crate::body) use places::ListPlaces;
+pub(crate) use records::{forget_all, made_otherwise, put_back, record, recorded_at, BodyRecord};
 
 /// One body being checked (`Ctx::rechecks`, innermost last).
 #[derive(Clone, Default)]

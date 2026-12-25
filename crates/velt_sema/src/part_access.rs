@@ -19,9 +19,7 @@ use crate::body::{FnCx, Frame, LocalKind, Want};
 use crate::collect::getters::{getter_def, setter_def, some_setter};
 use crate::ctx::Ctx;
 use crate::defs::{BodyState, DefInfo, FieldInfo, FnKind, ThisSig};
-use crate::hir::{
-    Def, DefId, ExprKind as H, ImplDef, LitValue, PassMode, TyId, TyKind, UseMode,
-};
+use crate::hir::{Def, DefId, ExprKind as H, ImplDef, LitValue, PassMode, TyId, TyKind, UseMode};
 use crate::iface_writes::SetterSrc;
 use crate::resolve::TyEnv;
 
