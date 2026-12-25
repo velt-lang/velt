@@ -194,6 +194,9 @@ impl FnCx<'_, '_> {
                 "a `number[]` is not a byte array (`u8[]`): `Uint8Array.from(xs)` converts its numbers to bytes as JavaScript does (256 is 0, -1 is 255), or declare the array `u8[]`",
             );
         }
+        if let Some(note) = self.null_element_note(expected, found) {
+            d = d.with_note(note);
+        }
         if let Some(note) = self.narrowing_note(found.ty) {
             d = d.with_note(note);
         }
