@@ -38,6 +38,10 @@ pub trait KeptCode: Sync {
     fn table_name(&self, table: StaticId) -> Option<Vec<u8>>;
     /// `func`'s code, or why it can't be kept. In the functions' order, on the calling thread.
     fn made(&self, func: FuncId, code: Result<Code, String>);
+    /// A type the debug information of kept code names, or one such a type does.
+    fn debug_type(&self, key: u128) -> Option<&CodeType>;
+    /// A type that code handed to [`KeptCode::made`] names, once per build, before that code.
+    fn made_type(&self, key: u128, ty: CodeType);
 }
 
 /// A compiled function, free of the module it was compiled in.
@@ -129,8 +133,8 @@ pub enum CodeUnwind {
     WindowsX64(Vec<u8>),
 }
 
-/// The function's source lines and its name, as finished debug information
-/// (`crate::debug_info::kept`). Its variables aren't kept: a debugger shows none in it.
+/// The function's source lines, its name and its variables, as finished debug information
+/// (`crate::debug_info`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CodeLines {
     /// The paths of its files.
@@ -139,14 +143,39 @@ pub struct CodeLines {
     pub sequence: Placed,
     /// Its entry in `.debug_info`.
     pub entry: Placed,
+    /// The lists of code ranges its variables' blocks have.
+    pub ranges: Placed,
+    /// The types of its variables, by key ([`KeptCode::debug_type`]).
+    pub types: Vec<u128>,
 }
 
-/// Bytes that are placed as they are, but for the function's address and its files' numbers.
+/// A type as debug information, finished, under a key that means the same in every program.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CodeType {
+    pub entry: Placed,
+    /// The types it refers to, by key.
+    pub types: Vec<u128>,
+}
+
+/// Bytes that are placed as they are, but for what only the object knows.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Placed {
     pub bytes: Vec<u8>,
-    /// Where the function's address goes (8 bytes).
-    pub address: u32,
-    /// Where the number of each file goes, by its index in [`CodeLines::files`].
-    pub files: Vec<(u32, u32)>,
+    /// In the order they come; the bytes there are zero.
+    pub holes: Vec<(u32, Hole)>,
+}
+
+/// What goes into a place of [`Placed`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hole {
+    /// The function's address plus this.
+    Address(u32),
+    /// The number of a file, by its index in [`CodeLines::files`].
+    File(u32),
+    /// The place of the entry at this offset in the same bytes.
+    Own(u32),
+    /// The place of a type, by its index in `types`.
+    Type(u32),
+    /// The place of the list at this offset in [`CodeLines::ranges`].
+    Ranges(u32),
 }

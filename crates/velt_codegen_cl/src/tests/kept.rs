@@ -11,7 +11,7 @@ use velt_vir::vir::*;
 use super::jit::run_keeping;
 use super::objects::TARGETS;
 use super::{programs, static_atomic};
-use crate::{emit_object_keeping, Code, CodeTarget, CodegenOptions, KeptCode};
+use crate::{emit_object_keeping, Code, CodeTarget, CodeType, CodegenOptions, KeptCode};
 
 /// Kept code by function symbol. A static's name is its number.
 #[derive(Default)]
@@ -23,6 +23,9 @@ pub(super) struct Store {
     /// Whether statics whose address counts have a name.
     names: bool,
     made: Mutex<BTreeMap<String, Result<Code, String>>>,
+    /// The types of the variables, for every store: what [`Store::made`] took along.
+    pub(super) types: BTreeMap<u128, CodeType>,
+    made_types: Mutex<BTreeMap<u128, CodeType>>,
 }
 
 impl Store {
@@ -31,18 +34,22 @@ impl Store {
             has,
             symbols: program.funcs.iter().map(|f| f.symbol.clone()).collect(),
             names: true,
-            made: Mutex::default(),
+            ..Store::default()
         }
     }
 
     pub(super) fn made(self) -> BTreeMap<String, Code> {
+        self.made_with_types().0
+    }
+
+    pub(super) fn made_with_types(self) -> (BTreeMap<String, Code>, BTreeMap<u128, CodeType>) {
+        let types = self.made_types.into_inner().unwrap();
         let made = self.made.into_inner().unwrap();
-        (made.into_iter())
-            .map(|(name, code)| match code {
-                Ok(code) => (name, code),
-                Err(why) => panic!("`{name}` can't be kept: {why}"),
-            })
-            .collect()
+        let made = made.into_iter().map(|(name, code)| match code {
+            Ok(code) => (name, code),
+            Err(why) => panic!("`{name}` can't be kept: {why}"),
+        });
+        (made.collect(), types)
     }
 }
 
@@ -62,6 +69,13 @@ impl KeptCode for Store {
     fn made(&self, func: FuncId, code: Result<Code, String>) {
         let name = self.symbols[func.0 as usize].clone();
         assert!(self.made.lock().unwrap().insert(name, code).is_none());
+    }
+    fn debug_type(&self, key: u128) -> Option<&CodeType> {
+        self.types.get(&key)
+    }
+    fn made_type(&self, key: u128, ty: CodeType) {
+        ty.check().unwrap();
+        assert!(self.made_types.lock().unwrap().insert(key, ty).is_none());
     }
 }
 

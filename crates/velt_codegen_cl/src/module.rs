@@ -17,8 +17,9 @@ use velt_vir::vir;
 
 use crate::abi::{make_signature, validate_aggregates};
 use crate::cache::{CacheStats, CodeCache};
-use crate::compile::{baseline_isa, compile_function, define_code, Outcome};
-use crate::debug_info::{kept::KeptUnit, FunctionLines};
+use crate::compile::{baseline_isa, compile_function, define_code, Compiling, Outcome};
+use crate::debug_info::unit::{Described, Unit};
+use crate::debug_info::Types;
 use crate::eh_pads;
 use crate::function::Target;
 use crate::kept::{into::Giving, out::Names, Code, KeptCode};
@@ -40,10 +41,8 @@ pub(crate) struct Built {
     pub unwind: Vec<FunctionUnwind>,
     /// What `.eh_frame` names for landing pads (eh.rs), when a function has one.
     pub eh: Option<crate::eh::EhSymbols>,
-    /// Line tables per defined function, when the program has source locations.
-    pub lines: Vec<FunctionLines>,
-    /// The debug information of kept functions (kept/).
-    pub kept: KeptUnit,
+    /// The debug information of the defined functions, when the program has source locations.
+    pub unit: Unit,
     /// How many functions came from the cache.
     pub cache: CacheStats,
     /// The time of each step: declaring, translating and compiling (on every core), defining.
@@ -150,23 +149,23 @@ pub(crate) fn build_module_cached<M: Module>(
     let mut eh = decls.eh.clone();
     let seh = crate::eh_seh::applies(module);
     let mut stopper = None;
-    let mut lines = Vec::new();
+    let mut described = Unit::of(program);
+    let types = Types::new(program, kept.is_some());
+    let mut handed = rustc_hash::FxHashSet::default();
     let mut giving = kept.map(|k| Giving::new(program, &decls, k));
     let names = kept.map(|k| Names::new(program, &decls, k));
     let defined: Vec<(FuncId, &vir::Function, vir::FuncId)> = (program.funcs.iter().enumerate())
         .filter_map(|(i, func)| Some((defs[i]?, func, vir::FuncId(i as u32))))
         .collect();
+    let with = Compiling {
+        program,
+        decls: &decls,
+        cache,
+        types: &types,
+    };
     let compile = |builder_ctx: &mut FunctionBuilderContext, i: usize| {
         let (id, func, _) = defined[i];
-        compile_function(
-            target_of(func),
-            program,
-            &decls,
-            id,
-            func,
-            builder_ctx,
-            cache,
-        )
+        compile_function(target_of(func), &with, id, func, builder_ctx)
     };
     let mut own_builder_ctx = FunctionBuilderContext::new();
     let mut define = |i: usize, outcome: CodegenResult<Outcome>| -> CodegenResult<()> {
@@ -191,9 +190,11 @@ pub(crate) fn build_module_cached<M: Module>(
         }
         let start = Instant::now();
         // The code in the module, with what the object says about it.
+        let size;
         let (info, sites, rets, rows) = match outcome {
             Outcome::Compiled(compiled) => {
                 let (code, symbol) = (&compiled.code, &func.symbol);
+                size = code.code_info().total_size;
                 let relocs = define_code(module, id, code, &compiled.ctx.func, symbol)?;
                 stats.add(CacheStats::of(&[compiled.hit]));
                 let sites = match decls.unwinds {
@@ -219,6 +220,13 @@ pub(crate) fn build_module_cached<M: Module>(
                         pads,
                         lines,
                     );
+                    let named = compiled.lines.iter().flat_map(|l| &l.types);
+                    crate::kept::out::hand_types(
+                        kept,
+                        &types,
+                        named.copied().collect(),
+                        &mut handed,
+                    );
                     kept.made(at, code);
                 }
                 (compiled.unwind, sites, rets, compiled.lines)
@@ -228,17 +236,15 @@ pub(crate) fn build_module_cached<M: Module>(
                     unreachable!("ICE: kept code without a store");
                 };
                 giving.define(module, id, func, code)?;
-                let size = code.bytes.len() as u32;
+                size = code.bytes.len() as u32;
                 let info = crate::kept::into::unwind(code)?.map(|u| (id, size, u));
                 let sites = code.sites.iter().map(|&(ret_addr, pad)| crate::eh::Site {
                     ret_addr,
                     pad,
                     catch: false,
                 });
-                if let Some(lines) = code.lines.as_ref().filter(|_| !program.files.is_empty()) {
-                    (giving.unit.place(id, size, lines)).map_err(|e| format!("codegen: {e}"))?;
-                }
-                (info, sites.collect(), code.pad_returns.clone(), None)
+                let rows = code.lines.clone().filter(|_| !program.files.is_empty());
+                (info, sites.collect(), code.pad_returns.clone(), rows)
             }
             Outcome::NeedsLib(_) => {
                 unreachable!("ICE: a function still needs a C library function")
@@ -258,7 +264,13 @@ pub(crate) fn build_module_cached<M: Module>(
             Some(info) => unwind.push(eh_pads::with_pads(decls.seh_pads, &rets, info)?),
             None => {}
         }
-        lines.extend(rows);
+        if let Some(lines) = rows {
+            let function = Described { id, size, func: at };
+            described.place(function, &lines, &|key| {
+                let known = types.describe(key);
+                known.or_else(|| kept.and_then(|k| k.debug_type(key)).cloned())
+            })?;
+        }
         Ok(())
     };
     // The kept ones are defined between those the workers compile, without going through them.
@@ -288,15 +300,13 @@ pub(crate) fn build_module_cached<M: Module>(
     )?;
     define_to(defined.len(), &mut define)?;
     let compiling = start.elapsed();
-    let kept = giving.map_or_else(KeptUnit::default, |g| g.unit);
     Ok(Built {
         funcs: defs,
         statics: decls.statics,
-        kept,
+        unit: described,
         eh,
         references: decls.funcs,
         unwind,
-        lines,
         cache: stats,
         timings: vec![
             ("declare", declared),

@@ -17,382 +17,486 @@
 //!   `<name> $option` holding `{ some, value }`;
 //!   `shared<T>`: a typedef of a pointer to `{ count, value }`;
 //! - anything else: its raw words.
+//!
+//! A type is a [`CodeType`]: finished bytes that name the types they refer to by key, so that a
+//! kept function's types and the program's are one where they are the same.
 
-use rustc_hash::FxHashMap;
+use std::hash::{Hash, Hasher};
+use std::sync::{Mutex, OnceLock, PoisonError};
 
-use cranelift_codegen::gimli::write::{AttributeValue, DwarfUnit, UnitEntryId};
-use cranelift_codegen::gimli::{self, DwAte, DwTag};
+use cranelift_codegen::gimli;
+use rustc_hash::{FxHashMap, FxHasher};
 use velt_vir::vir::{self, AggId, DebugField, DebugKind, DebugTyId, Ty};
 
-use super::dwarf_str;
+use super::bytes::{Bytes, Kind};
+use crate::kept::{CodeType, Hole};
 
-/// Builds (and shares) the DWARF type entries of one compile unit.
-pub(super) struct Types<'p> {
-    program: &'p vir::Program,
-    /// By debug type and, for scalars, the VIR type holding the value.
-    described: FxHashMap<(DebugTyId, Option<Ty>), UnitEntryId>,
-    raw: FxHashMap<Ty, UnitEntryId>,
+/// What a key stands for in this program.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Node {
+    /// A debug type; for a scalar or enum with the VIR type holding the value.
+    Debug(DebugTyId, Option<Ty>),
+    /// A raw VIR value.
+    Raw(Ty),
 }
 
+/// The types of one program, asked from every thread that compiles its functions.
+pub(crate) struct Types<'p> {
+    program: &'p vir::Program,
+    /// Keys mean the same in every program: kept functions have them too.
+    lasting: bool,
+    prints: OnceLock<Vec<u128>>,
+    nodes: Mutex<FxHashMap<u128, Node>>,
+}
+
+/// How far below a type what it is made of still makes it another one ([`Types::prints`]).
+const DEPTH: usize = 12;
+
 impl<'p> Types<'p> {
-    pub(super) fn new(program: &'p vir::Program) -> Self {
+    pub(crate) fn new(program: &'p vir::Program, lasting: bool) -> Self {
         Types {
             program,
-            described: FxHashMap::default(),
-            raw: FxHashMap::default(),
+            lasting,
+            prints: OnceLock::new(),
+            nodes: Mutex::default(),
         }
     }
 
-    /// The DWARF type of a value of debug type `id`; `held` is the VIR type of the local or
-    /// field holding it (the encoding of a scalar or enum, which optimizations may narrow),
-    /// `None` for its natural one.
-    pub(super) fn ty(
-        &mut self,
-        dwarf: &mut DwarfUnit,
-        id: DebugTyId,
-        held: Option<Ty>,
-    ) -> UnitEntryId {
-        let t = self.program.debug_ty(id);
-        let held = match t.kind {
+    /// The key of a value of debug type `id`; `held` is the VIR type of the local or field
+    /// holding it (the encoding of a scalar or enum, which optimizations may narrow), `None` for
+    /// its natural one.
+    pub(super) fn key(&self, id: DebugTyId, held: Option<Ty>) -> u128 {
+        let held = match self.program.debug_ty(id).kind {
             DebugKind::Scalar(natural) => Some(held.unwrap_or(natural)),
             DebugKind::Enum { .. } => Some(held.unwrap_or(Ty::I64)),
             _ => None,
         };
-        if let Some(&e) = self.described.get(&(id, held)) {
-            return e;
-        }
-        let (name, kind) = (t.name.clone(), t.kind.clone());
-        let tag = match kind {
-            // A typedef carries the source name: debuggers show C base types by their C names.
-            DebugKind::Scalar(_)
-            | DebugKind::Class { .. }
-            | DebugKind::Option { .. }
-            | DebugKind::Shared { .. }
-            | DebugKind::Tagged { .. } => gimli::DW_TAG_typedef,
-            DebugKind::Enum { .. } => gimli::DW_TAG_enumeration_type,
-            _ => gimli::DW_TAG_structure_type,
+        self.key_of(Node::Debug(id, held))
+    }
+
+    fn raw(&self, ty: Ty) -> u128 {
+        self.key_of(Node::Raw(ty))
+    }
+
+    fn key_of(&self, node: Node) -> u128 {
+        let key = match (self.lasting, node) {
+            (false, _) => hash_twice(|h| node.hash(h)),
+            (true, Node::Debug(id, held)) => {
+                let print = self.prints().get(id.0 as usize).copied().unwrap_or(0);
+                hash_twice(|h| (print, held).hash(h))
+            }
+            (true, Node::Raw(ty)) => hash_twice(|h| {
+                1u8.hash(h);
+                self.hash_raw(ty, h);
+            }),
         };
-        // Registered before its parts, so a type reached again through itself (a class with a
-        // field of its own type) refers to this entry.
-        let entry = new_entry(dwarf, tag, &name);
-        self.described.insert((id, held), entry);
+        let mut nodes = self.nodes.lock().unwrap_or_else(PoisonError::into_inner);
+        nodes.entry(key).or_insert(node);
+        key
+    }
+
+    /// Per debug type: its name and layout, and those of the types it is made of, [`DEPTH`] deep
+    /// (types contain themselves, and a class reaches most of a program's). Two that differ only
+    /// further down would be shown as one of them.
+    fn prints(&self) -> &[u128] {
+        self.prints.get_or_init(|| {
+            let types = &self.program.debug_types;
+            let mut prints = vec![0u128; types.len()];
+            for _ in 0..DEPTH {
+                let next = types.iter().map(|t| {
+                    hash_twice(|h| {
+                        t.name.hash(h);
+                        self.hash_kind(&t.kind, &prints, h);
+                    })
+                });
+                prints = next.collect();
+            }
+            prints
+        })
+    }
+
+    fn hash_kind(&self, kind: &DebugKind, prints: &[u128], h: &mut FxHasher) {
+        let print = |t: &DebugTyId| prints.get(t.0 as usize);
+        std::mem::discriminant(kind).hash(h);
+        let fields = |agg: &AggId, fields: &[DebugField], h: &mut FxHasher| {
+            self.hash_layout(*agg, h);
+            for f in fields {
+                (&f.name, f.index, print(&f.ty)).hash(h);
+            }
+        };
         match kind {
+            DebugKind::Scalar(ty) | DebugKind::Opaque(ty) => self.hash_raw(*ty, h),
+            DebugKind::Str => {}
+            DebugKind::Array { elem } => print(elem).hash(h),
+            DebugKind::Struct { agg, fields: f }
+            | DebugKind::Class {
+                obj: agg,
+                fields: f,
+            } => fields(agg, f, h),
+            DebugKind::Enum { members } => members.hash(h),
+            DebugKind::Tagged { agg, variants } => {
+                self.hash_layout(*agg, h);
+                for v in variants {
+                    v.name.hash(h);
+                    fields(&v.view, &v.fields, h);
+                }
+            }
+            DebugKind::Option { inner, repr } => {
+                print(inner).hash(h);
+                self.hash_raw(*repr, h);
+            }
+            DebugKind::Shared { boxed, inner } => {
+                print(inner).hash(h);
+                self.hash_layout(*boxed, h);
+            }
+        }
+    }
+
+    /// An aggregate as its numbers' own program has it; nested ones by their layout only.
+    fn hash_layout(&self, agg: AggId, h: &mut FxHasher) {
+        let layout = self.program.agg(agg);
+        (layout.size, layout.fields.len()).hash(h);
+        for (ty, at) in &layout.fields {
+            at.hash(h);
+            match ty {
+                Ty::Agg(a) => self.program.agg(*a).size.hash(h),
+                scalar => scalar.hash(h),
+            }
+        }
+    }
+
+    fn hash_raw(&self, ty: Ty, h: &mut FxHasher) {
+        match ty {
+            Ty::Agg(a) => {
+                self.program.agg(a).name.hash(h);
+                self.hash_layout(a, h);
+            }
+            scalar => scalar.hash(h),
+        }
+    }
+
+    /// The type of `key`, if this program has it.
+    pub(crate) fn describe(&self, key: u128) -> Option<CodeType> {
+        let nodes = self.nodes.lock().unwrap_or_else(PoisonError::into_inner);
+        let node = *nodes.get(&key)?;
+        drop(nodes);
+        let mut b = Entry::default();
+        match node {
+            Node::Raw(ty) => self.raw_type(&mut b, ty),
+            Node::Debug(id, held) => self.debug_type(&mut b, id, held),
+        }
+        Some(CodeType {
+            entry: b.bytes.0,
+            types: b.types,
+        })
+    }
+
+    fn debug_type(&self, b: &mut Entry, id: DebugTyId, held: Option<Ty>) {
+        let t = self.program.debug_ty(id);
+        let name = &t.name;
+        match &t.kind {
+            // A typedef carries the source name: debuggers show C base types by their C names.
             DebugKind::Scalar(natural) => {
-                let base = self.raw(dwarf, held.unwrap_or(natural));
-                set_type(dwarf, entry, base);
+                b.typedef(name, Of::Key(self.raw(held.unwrap_or(*natural))))
             }
-            DebugKind::Str => self.string(dwarf, entry),
-            DebugKind::Array { elem } => self.array(dwarf, entry, elem),
+            // Its three words, which the LLDB formatters decode.
+            DebugKind::Str => {
+                b.structure(name, 24);
+                let w = self.raw(Ty::U64);
+                for (i, n) in ["w0", "w1", "w2"].into_iter().enumerate() {
+                    b.member(n, Of::Key(w), 8 * i as u32);
+                }
+                b.bytes.end();
+            }
+            DebugKind::Array { elem } => {
+                b.structure(name, 24);
+                let data = b.member_later("data", 0);
+                let w = self.raw(Ty::U64);
+                b.member("len", Of::Key(w), 8);
+                b.member("cap", Of::Key(w), 16);
+                b.bytes.end();
+                b.here(data);
+                b.pointer(Of::Key(self.key(*elem, None)));
+            }
             DebugKind::Struct { agg, fields } => {
-                set_size(dwarf, entry, self.program.agg(agg).size.into());
-                self.fields(dwarf, entry, agg, &fields);
+                b.structure(name, self.program.agg(*agg).size);
+                self.fields(b, *agg, fields);
+                b.bytes.end();
             }
-            DebugKind::Class { obj, fields } => self.class(dwarf, entry, &name, obj, &fields),
+            DebugKind::Class { obj, fields } => self.class(b, name, *obj, fields),
+            // An enumeration over the integer holding it.
             DebugKind::Enum { members } => {
-                self.enumeration(dwarf, entry, held.unwrap_or(Ty::I64), members)
+                let repr = held.unwrap_or(Ty::I64);
+                b.bytes.kind(Kind::Enumeration);
+                b.bytes.string(name);
+                b.bytes.uleb(repr.scalar_size().unwrap_or(8).into());
+                b.of(Of::Key(self.raw(repr)));
+                for (n, v) in members {
+                    b.bytes.kind(Kind::Enumerator);
+                    b.bytes.string(n);
+                    b.bytes.sleb(*v);
+                }
+                b.bytes.end();
             }
-            DebugKind::Tagged { agg, variants } => self.tagged(dwarf, entry, &name, agg, &variants),
-            DebugKind::Option { inner, repr } => self.option(dwarf, entry, &name, inner, repr),
-            DebugKind::Shared { boxed, inner } => self.shared(dwarf, entry, &name, boxed, inner),
-            DebugKind::Opaque(repr) => self.opaque(dwarf, entry, repr),
-        }
-        entry
-    }
-
-    /// `string`: its three words, which the LLDB formatters decode.
-    fn string(&mut self, dwarf: &mut DwarfUnit, entry: UnitEntryId) {
-        set_size(dwarf, entry, 24);
-        let w = self.raw(dwarf, Ty::U64);
-        for (i, n) in ["w0", "w1", "w2"].into_iter().enumerate() {
-            member(dwarf, entry, n, w, 8 * i as u64);
+            DebugKind::Tagged { agg, variants } => self.tagged(b, name, *agg, variants),
+            DebugKind::Option { inner, repr } => self.option(b, name, *inner, *repr),
+            DebugKind::Shared { boxed, inner } => {
+                self.some_and_value(b, name, &format!("{name} box"), *boxed, *inner)
+            }
+            DebugKind::Opaque(repr) => self.opaque(b, name, *repr),
         }
     }
 
-    /// `T[]`: `{ data: T*, len, cap }`.
-    fn array(&mut self, dwarf: &mut DwarfUnit, entry: UnitEntryId, elem: DebugTyId) {
-        set_size(dwarf, entry, 24);
-        let e = self.ty(dwarf, elem, None);
-        let data = pointer(dwarf, Some(e));
-        member(dwarf, entry, "data", data, 0);
-        let w = self.raw(dwarf, Ty::U64);
-        member(dwarf, entry, "len", w, 8);
-        member(dwarf, entry, "cap", w, 16);
-    }
-
-    /// A class: the typedef `entry` of a pointer to the object structure (`$vtable` first when
-    /// objects have one).
-    fn class(
-        &mut self,
-        dwarf: &mut DwarfUnit,
-        entry: UnitEntryId,
-        name: &str,
-        obj: AggId,
-        fields: &[DebugField],
-    ) {
-        let object = new_entry(
-            dwarf,
-            gimli::DW_TAG_structure_type,
-            &format!("{name} object"),
-        );
+    /// A class: the typedef of a pointer to the object structure (`$vtable` first when objects
+    /// have one).
+    fn class(&self, b: &mut Entry, name: &str, obj: AggId, fields: &[DebugField]) {
+        let pointer = b.typedef_later(name);
+        b.here(pointer);
+        let object = b.pointer_later();
+        b.here(object);
         let layout = self.program.agg(obj);
-        set_size(dwarf, object, layout.size.into());
+        b.structure(&format!("{name} object"), layout.size);
         // The object's fields are the described ones, after a vtable pointer if any.
         if layout.fields.len() == fields.len() + 1 {
-            let p = pointer(dwarf, None);
-            member(dwarf, object, "$vtable", p, 0);
+            b.member("$vtable", Of::Key(self.raw(Ty::Ptr)), 0);
         }
-        self.fields(dwarf, object, obj, fields);
-        let p = pointer(dwarf, Some(object));
-        set_type(dwarf, entry, p);
+        self.fields(b, obj, fields);
+        b.bytes.end();
     }
 
-    /// An enum without payloads: an enumeration over `repr`, the integer holding it.
-    fn enumeration(
-        &mut self,
-        dwarf: &mut DwarfUnit,
-        entry: UnitEntryId,
-        repr: Ty,
-        members: Vec<(String, i64)>,
-    ) {
-        set_size(dwarf, entry, repr.scalar_size().unwrap_or(8).into());
-        let underlying = self.raw(dwarf, repr);
-        set_type(dwarf, entry, underlying);
-        for (n, v) in members {
-            let m = new_child(dwarf, entry, gimli::DW_TAG_enumerator, &n);
-            dwarf
-                .unit
-                .get_mut(m)
-                .set(gimli::DW_AT_const_value, AttributeValue::Sdata(v));
-        }
-    }
-
-    /// A union or result: the typedef `entry` of a structure `<name> $tagged` holding the tag,
-    /// then a union of one structure per variant (its view aggregate). The formatters recognize
-    /// the structure's suffix.
-    fn tagged(
-        &mut self,
-        dwarf: &mut DwarfUnit,
-        entry: UnitEntryId,
-        name: &str,
-        agg: AggId,
-        variants: &[vir::DebugVariant],
-    ) {
-        let tagged = new_entry(
-            dwarf,
-            gimli::DW_TAG_structure_type,
-            &format!("{name} $tagged"),
-        );
-        set_type(dwarf, entry, tagged);
+    /// A union or result: the typedef of a structure `<name> $tagged` holding the tag, then a
+    /// union of one structure per variant (its view aggregate). The formatters recognize the
+    /// structure's suffix.
+    fn tagged(&self, b: &mut Entry, name: &str, agg: AggId, variants: &[vir::DebugVariant]) {
+        let tagged = b.typedef_later(name);
+        b.here(tagged);
         let layout = self.program.agg(agg);
-        set_size(dwarf, tagged, layout.size.into());
-        if let Some(&(tag_ty, _)) = layout.fields.first() {
-            let tag = self.raw(dwarf, tag_ty);
-            member(dwarf, tagged, "tag", tag, 0);
+        b.structure(&format!("{name} $tagged"), layout.size);
+        if let Some(&(tag, _)) = layout.fields.first() {
+            b.member("tag", Of::Key(self.raw(tag)), 0);
         }
-        let union = new_child(dwarf, tagged, gimli::DW_TAG_union_type, "");
-        set_size(dwarf, union, layout.size.into());
-        for v in variants {
-            let view = new_entry(
-                dwarf,
-                gimli::DW_TAG_structure_type,
-                &format!("{name}::{}", v.name),
-            );
-            set_size(dwarf, view, self.program.agg(v.view).size.into());
-            self.fields(dwarf, view, v.view, &v.fields);
-            member(dwarf, union, &v.name, view, 0);
-        }
+        let union = b.bytes.len();
+        b.bytes.kind(Kind::Union);
+        b.bytes.uleb(layout.size.into());
+        let views: Vec<Later> = (variants.iter())
+            .map(|v| b.member_later(&v.name, 0))
+            .collect();
+        b.bytes.end();
         // An anonymous member at offset 0 holding the variants.
-        let holder = dwarf.unit.add(tagged, gimli::DW_TAG_member);
-        let holder = dwarf.unit.get_mut(holder);
-        holder.set(gimli::DW_AT_type, AttributeValue::UnitRef(union));
-        holder.set(gimli::DW_AT_data_member_location, AttributeValue::Udata(0));
+        b.bytes.kind(Kind::Holder);
+        b.of(Of::Own(union));
+        b.bytes.uleb(0);
+        b.bytes.end();
+        for (v, view) in variants.iter().zip(views) {
+            b.here(view);
+            b.structure(
+                &format!("{name}::{}", v.name),
+                self.program.agg(v.view).size,
+            );
+            self.fields(b, v.view, &v.fields);
+            b.bytes.end();
+        }
     }
 
-    /// `T | null`: the typedef `entry` of the inner type (a pointer niche), of `boolean`, or of a
+    /// `T | null`: the typedef of the inner type (a pointer niche), of `boolean`, or of a
     /// structure `<name> $option` holding `{ some, value }` (the formatters recognize it).
-    fn option(
-        &mut self,
-        dwarf: &mut DwarfUnit,
-        entry: UnitEntryId,
-        name: &str,
-        inner: DebugTyId,
-        repr: Ty,
-    ) {
-        let target = match repr {
+    fn option(&self, b: &mut Entry, name: &str, inner: DebugTyId, repr: Ty) {
+        match repr {
             Ty::Agg(a) => {
-                let s = new_entry(
-                    dwarf,
-                    gimli::DW_TAG_structure_type,
-                    &format!("{name} $option"),
-                );
-                set_size(dwarf, s, self.program.agg(a).size.into());
-                let flag = self.raw(dwarf, Ty::Bool);
-                member(dwarf, s, "some", flag, 0);
-                if let Some(&(vt, off)) = self.program.agg(a).fields.get(1) {
-                    let v = self.ty(dwarf, inner, Some(vt));
-                    member(dwarf, s, "value", v, off.into());
-                }
-                s
+                let s = b.typedef_later(name);
+                b.here(s);
+                let layout = self.program.agg(a);
+                b.structure(&format!("{name} $option"), layout.size);
+                b.member("some", Of::Key(self.raw(Ty::Bool)), 0);
+                self.value(b, layout, inner);
+                b.bytes.end();
             }
-            Ty::Bool => self.raw(dwarf, Ty::Bool),
-            _ => self.ty(dwarf, inner, Some(repr)),
-        };
-        set_type(dwarf, entry, target);
+            Ty::Bool => b.typedef(name, Of::Key(self.raw(Ty::Bool))),
+            _ => b.typedef(name, Of::Key(self.key(inner, Some(repr)))),
+        }
     }
 
-    /// `shared<T>`: the typedef `entry` of a pointer to `<name> box` (`{ count, value }`).
-    fn shared(
-        &mut self,
-        dwarf: &mut DwarfUnit,
-        entry: UnitEntryId,
+    /// `shared<T>`: the typedef of a pointer to `<name> box` (`{ count, value }`).
+    fn some_and_value(
+        &self,
+        b: &mut Entry,
         name: &str,
+        boxed_name: &str,
         boxed: AggId,
         inner: DebugTyId,
     ) {
-        let b = new_entry(dwarf, gimli::DW_TAG_structure_type, &format!("{name} box"));
+        let pointer = b.typedef_later(name);
+        b.here(pointer);
+        let object = b.pointer_later();
+        b.here(object);
         let layout = self.program.agg(boxed);
-        set_size(dwarf, b, layout.size.into());
-        let count = self.raw(dwarf, Ty::U64);
-        member(dwarf, b, "count", count, 0);
-        if let Some(&(vt, off)) = layout.fields.get(1) {
-            let v = self.ty(dwarf, inner, Some(vt));
-            member(dwarf, b, "value", v, off.into());
+        b.structure(boxed_name, layout.size);
+        b.member("count", Of::Key(self.raw(Ty::U64)), 0);
+        self.value(b, layout, inner);
+        b.bytes.end();
+    }
+
+    /// The member `value` of a box of `inner`, its second field.
+    fn value(&self, b: &mut Entry, layout: &vir::AggLayout, inner: DebugTyId) {
+        if let Some(&(held, at)) = layout.fields.get(1) {
+            b.member("value", Of::Key(self.key(inner, Some(held))), at);
         }
-        let p = pointer(dwarf, Some(b));
-        set_type(dwarf, entry, p);
     }
 
     /// Anything else: the raw words of `repr`.
-    fn opaque(&mut self, dwarf: &mut DwarfUnit, entry: UnitEntryId, repr: Ty) {
+    fn opaque(&self, b: &mut Entry, name: &str, repr: Ty) {
         match repr {
-            Ty::Agg(a) => {
-                let layout = self.program.agg(a).clone();
-                set_size(dwarf, entry, layout.size.into());
-                for (i, (ft, off)) in layout.fields.into_iter().enumerate() {
-                    let f = self.raw(dwarf, ft);
-                    member(dwarf, entry, &format!("w{i}"), f, off.into());
-                }
+            Ty::Agg(a) => self.words(b, name, a),
+            Ty::Unit => {
+                b.structure(name, 0);
+                b.bytes.end();
             }
-            Ty::Unit => set_size(dwarf, entry, 0),
             scalar => {
-                let size = scalar.scalar_size().unwrap_or(8);
-                set_size(dwarf, entry, size.into());
-                let f = self.raw(dwarf, scalar);
-                member(dwarf, entry, "w0", f, 0);
+                b.structure(name, scalar.scalar_size().unwrap_or(8));
+                b.member("w0", Of::Key(self.raw(scalar)), 0);
+                b.bytes.end();
             }
         }
     }
 
     /// Members for `fields` of aggregate `agg` at their layout offsets.
-    fn fields(
-        &mut self,
-        dwarf: &mut DwarfUnit,
-        parent: UnitEntryId,
-        agg: AggId,
-        fields: &[DebugField],
-    ) {
+    fn fields(&self, b: &mut Entry, agg: AggId, fields: &[DebugField]) {
         let layout = self.program.agg(agg);
-        let slots: Vec<(Ty, u32)> = fields
-            .iter()
-            .map(|f| layout.fields[f.index as usize])
-            .collect();
-        for (f, (vt, off)) in fields.iter().zip(slots) {
-            let t = self.ty(dwarf, f.ty, Some(vt));
-            member(dwarf, parent, &f.name, t, off.into());
+        for f in fields {
+            let (held, at) = layout.fields[f.index as usize];
+            b.member(&f.name, Of::Key(self.key(f.ty, Some(held))), at);
         }
     }
 
-    /// A base type named `name` encoded as the scalar `ty`.
-    fn base(&mut self, dwarf: &mut DwarfUnit, name: &str, ty: Ty) -> UnitEntryId {
-        let (encoding, size): (DwAte, u32) = match ty {
-            Ty::F32 | Ty::F64 => (gimli::DW_ATE_float, ty.scalar_size().unwrap_or(8)),
-            Ty::Bool => (gimli::DW_ATE_boolean, 1),
-            Ty::I8 | Ty::I16 | Ty::I32 | Ty::I64 => {
-                (gimli::DW_ATE_signed, ty.scalar_size().unwrap_or(8))
-            }
-            _ => (gimli::DW_ATE_unsigned, ty.scalar_size().unwrap_or(8)),
-        };
-        let e = new_entry(dwarf, gimli::DW_TAG_base_type, name);
-        let entry = dwarf.unit.get_mut(e);
-        entry.set(gimli::DW_AT_encoding, AttributeValue::Encoding(encoding));
-        entry.set(gimli::DW_AT_byte_size, AttributeValue::Udata(size.into()));
-        e
+    /// The structure `name` of `agg`'s raw fields.
+    fn words(&self, b: &mut Entry, name: &str, agg: AggId) {
+        let layout = self.program.agg(agg);
+        b.structure(name, layout.size);
+        for (i, &(ty, at)) in layout.fields.iter().enumerate() {
+            b.member(&format!("w{i}"), Of::Key(self.raw(ty)), at);
+        }
+        b.bytes.end();
     }
 
     /// The type of a raw VIR value: a scalar base type, an untyped pointer, or a structure of
     /// an aggregate's raw fields.
-    fn raw(&mut self, dwarf: &mut DwarfUnit, ty: Ty) -> UnitEntryId {
-        if let Some(&e) = self.raw.get(&ty) {
-            return e;
-        }
-        let e = match ty {
-            Ty::Ptr => pointer(dwarf, None),
-            Ty::Agg(a) => {
-                let layout = self.program.agg(a).clone();
-                let e = new_entry(dwarf, gimli::DW_TAG_structure_type, &layout.name);
-                set_size(dwarf, e, layout.size.into());
-                for (i, (ft, off)) in layout.fields.into_iter().enumerate() {
-                    let f = self.raw(dwarf, ft);
-                    member(dwarf, e, &format!("w{i}"), f, off.into());
-                }
-                e
+    fn raw_type(&self, b: &mut Entry, ty: Ty) {
+        let encoding = match ty {
+            Ty::Ptr => {
+                b.bytes.kind(Kind::Pointer);
+                return b.bytes.uleb(8);
             }
-            scalar => self.base(dwarf, &scalar.to_string(), scalar),
+            Ty::Agg(a) => return self.words(b, &self.program.agg(a).name, a),
+            Ty::F32 | Ty::F64 => gimli::DW_ATE_float,
+            Ty::Bool => gimli::DW_ATE_boolean,
+            Ty::I8 | Ty::I16 | Ty::I32 | Ty::I64 => gimli::DW_ATE_signed,
+            _ => gimli::DW_ATE_unsigned,
         };
-        self.raw.insert(ty, e);
-        e
+        b.bytes.kind(Kind::Base);
+        b.bytes.string(&ty.to_string());
+        b.bytes.byte(encoding.0);
+        b.bytes.uleb(ty.scalar_size().unwrap_or(8).into());
     }
 }
 
-/// A new top-level entry (in the compile unit) with `tag` and, unless empty, `name`.
-fn new_entry(dwarf: &mut DwarfUnit, tag: DwTag, name: &str) -> UnitEntryId {
-    let root = dwarf.unit.root();
-    new_child(dwarf, root, tag, name)
+/// 128 bits of what `f` hashes.
+fn hash_twice(f: impl Fn(&mut FxHasher)) -> u128 {
+    let one = |seed: u64| {
+        let mut h = FxHasher::default();
+        seed.hash(&mut h);
+        f(&mut h);
+        h.finish()
+    };
+    u128::from(one(0x5eed)) << 64 | u128::from(one(0xfeed_beef))
 }
 
-fn new_child(dwarf: &mut DwarfUnit, parent: UnitEntryId, tag: DwTag, name: &str) -> UnitEntryId {
-    let e = dwarf.unit.add(parent, tag);
-    if !name.is_empty() {
-        let s = dwarf.strings.add(dwarf_str(name));
-        dwarf
-            .unit
-            .get_mut(e)
-            .set(gimli::DW_AT_name, AttributeValue::StringRef(s));
+/// The type an attribute names.
+#[derive(Clone, Copy)]
+enum Of {
+    /// This offset in the same bytes.
+    Own(u32),
+    Key(u128),
+}
+
+/// A reference to an entry that comes later in the same bytes: the hole's number.
+struct Later(usize);
+
+/// One type's bytes in the making.
+#[derive(Default)]
+struct Entry {
+    bytes: Bytes,
+    types: Vec<u128>,
+}
+
+impl Entry {
+    fn of(&mut self, of: Of) {
+        let hole = match of {
+            Of::Own(at) => Hole::Own(at),
+            Of::Key(key) => Hole::Type(number(&mut self.types, key)),
+        };
+        self.bytes.hole(hole);
     }
-    e
-}
 
-fn set_size(dwarf: &mut DwarfUnit, e: UnitEntryId, size: u64) {
-    dwarf
-        .unit
-        .get_mut(e)
-        .set(gimli::DW_AT_byte_size, AttributeValue::Udata(size));
-}
-
-fn set_type(dwarf: &mut DwarfUnit, e: UnitEntryId, ty: UnitEntryId) {
-    dwarf
-        .unit
-        .get_mut(e)
-        .set(gimli::DW_AT_type, AttributeValue::UnitRef(ty));
-}
-
-/// A pointer to `to` (`None`: an untyped pointer).
-fn pointer(dwarf: &mut DwarfUnit, to: Option<UnitEntryId>) -> UnitEntryId {
-    let root = dwarf.unit.root();
-    let p = dwarf.unit.add(root, gimli::DW_TAG_pointer_type);
-    set_size(dwarf, p, 8);
-    if let Some(to) = to {
-        set_type(dwarf, p, to);
+    fn later(&mut self) -> Later {
+        self.of(Of::Own(0));
+        Later(self.bytes.0.holes.len() - 1)
     }
-    p
+
+    /// What `later` refers to starts here.
+    fn here(&mut self, later: Later) {
+        let at = self.bytes.len();
+        self.bytes.0.holes[later.0].1 = Hole::Own(at);
+    }
+
+    fn typedef(&mut self, name: &str, of: Of) {
+        self.bytes.kind(Kind::Typedef);
+        self.bytes.string(name);
+        self.of(of);
+    }
+
+    fn typedef_later(&mut self, name: &str) -> Later {
+        self.bytes.kind(Kind::Typedef);
+        self.bytes.string(name);
+        self.later()
+    }
+
+    fn pointer(&mut self, to: Of) {
+        self.bytes.kind(Kind::PointerTo);
+        self.bytes.uleb(8);
+        self.of(to);
+    }
+
+    fn pointer_later(&mut self) -> Later {
+        self.bytes.kind(Kind::PointerTo);
+        self.bytes.uleb(8);
+        self.later()
+    }
+
+    /// Start a structure; its members follow, then its end.
+    fn structure(&mut self, name: &str, size: u32) {
+        self.bytes.kind(Kind::Struct);
+        self.bytes.string(name);
+        self.bytes.uleb(size.into());
+    }
+
+    fn member(&mut self, name: &str, ty: Of, at: u32) {
+        self.bytes.kind(Kind::Member);
+        self.bytes.string(name);
+        self.of(ty);
+        self.bytes.uleb(at.into());
+    }
+
+    fn member_later(&mut self, name: &str, at: u32) -> Later {
+        self.member(name, Of::Own(0), at);
+        Later(self.bytes.0.holes.len() - 1)
+    }
 }
 
-fn member(dwarf: &mut DwarfUnit, parent: UnitEntryId, name: &str, ty: UnitEntryId, offset: u64) {
-    let m = new_child(dwarf, parent, gimli::DW_TAG_member, name);
-    let entry = dwarf.unit.get_mut(m);
-    entry.set(gimli::DW_AT_type, AttributeValue::UnitRef(ty));
-    entry.set(
-        gimli::DW_AT_data_member_location,
-        AttributeValue::Udata(offset),
-    );
+/// The number of `key` in `types`, added if it is new.
+pub(super) fn number(types: &mut Vec<u128>, key: u128) -> u32 {
+    let known = types.iter().position(|t| *t == key);
+    known.unwrap_or_else(|| {
+        types.push(key);
+        types.len() - 1
+    }) as u32
 }

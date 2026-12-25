@@ -28,47 +28,30 @@ use cranelift_object::object::{
 use cranelift_object::ObjectProduct;
 use object::{Object, ObjectSection};
 
-use super::kept::KeptUnit;
-use super::{build_unit, FunctionLines};
+use super::unit::Unit;
 use crate::CodegenResult;
-use velt_vir::vir;
 
-/// Append the debug sections describing `functions` of `program`, and `kept`'s unit.
-pub(crate) fn add_debug_info(
-    product: &mut ObjectProduct,
-    program: &vir::Program,
-    functions: &[FunctionLines],
-    kept: &KeptUnit,
-) -> CodegenResult<()> {
+/// Append the debug sections of `unit`.
+pub(crate) fn add_debug_info(product: &mut ObjectProduct, unit: &Unit) -> CodegenResult<()> {
     let format = product.object.format();
     let supported = matches!(
         format,
         BinaryFormat::Elf | BinaryFormat::MachO | BinaryFormat::Coff
     );
-    if (functions.is_empty() && kept.functions.is_empty()) || !supported {
+    if unit.functions.is_empty() || !supported {
         return Ok(());
     }
-    let symbols: Vec<SymbolId> = (functions.iter().map(|f| f.id))
-        .chain(kept.functions.iter().map(|&(id, _)| id))
-        .map(|id| product.function_symbol(id))
+    let symbols: Vec<SymbolId> = (unit.functions.iter())
+        .map(|f| product.function_symbol(f.id))
         .collect();
-    let frame = super::frame_register(product.object.architecture());
     // Every supported target (x86_64, aarch64) is little-endian.
     let mut sections = Sections::new(RelocWriter::new(RunTimeEndian::Little));
-    let failed = |e| format!("codegen: writing debug info: {e}");
-    if !functions.is_empty() {
-        let mut dwarf = build_unit(
-            program,
-            functions,
-            |i| Address::Symbol {
-                symbol: i,
-                addend: 0,
-            },
-            frame,
-        );
-        dwarf.write(&mut sections).map_err(failed)?;
-    }
-    (kept.write(&mut sections, functions.len())).map_err(failed)?;
+    let address = |i| Address::Symbol {
+        symbol: i,
+        addend: 0,
+    };
+    unit.write(&mut sections, &address)
+        .map_err(|e| format!("codegen: writing debug info: {e}"))?;
 
     // Mach-O: the addresses the code sections get in the object.
     let addresses = match format {
@@ -187,7 +170,7 @@ struct PendingReloc {
 /// gimli writer that leaves zeros (plus the addend, for section offsets on Mach-O) where an
 /// address or section offset goes, and records a relocation for each.
 #[derive(Clone)]
-pub(super) struct RelocWriter {
+struct RelocWriter {
     data: EndianVec<RunTimeEndian>,
     relocs: Vec<PendingReloc>,
 }
@@ -198,28 +181,6 @@ impl RelocWriter {
             data: EndianVec::new(endian),
             relocs: vec![],
         }
-    }
-
-    /// Write `bytes`, with an address of 8 bytes at each of `places` in them.
-    pub(super) fn write_placed(
-        &mut self,
-        bytes: &[u8],
-        places: impl Iterator<Item = (usize, Address)>,
-    ) -> gimli::write::Result<()> {
-        let start = self.data.len();
-        self.data.write(bytes)?;
-        for (at, address) in places {
-            let Address::Symbol { symbol, addend } = address else {
-                continue;
-            };
-            self.relocs.push(PendingReloc {
-                offset: (start + at) as u64,
-                target: Target::Symbol(symbol),
-                addend,
-                size: 8,
-            });
-        }
-        Ok(())
     }
 }
 
