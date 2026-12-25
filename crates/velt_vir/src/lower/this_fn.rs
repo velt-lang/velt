@@ -159,6 +159,19 @@ impl FnLower<'_, '_> {
         (data, argv, argc, out): (vir::Local, vir::Local, vir::Local, vir::Local),
         ty: TyId,
     ) {
+        // The object as the `any` this slot was reached through.
+        let imp = self.cx.hir.any_impl().unwrap_or(0);
+        let desc = self.vtable_addr(VtableKey::Impl(imp, ty));
+        self.call_held_on((held, fty), (data, desc), (argv, argc, out));
+    }
+
+    /// [`Self::call_held`] of a member of the object whose `any` is `data` and `desc`.
+    pub(super) fn call_held_on(
+        &mut self,
+        (held, fty): (Place, TyId),
+        (data, desc): (vir::Local, Operand),
+        (argv, argc, out): (vir::Local, vir::Local, vir::Local),
+    ) {
         let [v, c, o] = [argv, argc, out].map(|l| Operand::Copy(Place::local(l)));
         let st = if self.this_fn_ty().is_none() && self.cx.prelude_proxy_ty().is_none() {
             let (fd, fdesc) = self.any_parts(Operand::Copy(held.clone()), fty);
@@ -167,11 +180,8 @@ impl FnLower<'_, '_> {
             self.drop_glue(held, fty);
             st
         } else {
-            // The object as the `any` this slot was reached through.
             let avt = self.cx.ty(fty);
             let this = Place::local(self.temp(avt));
-            let imp = self.cx.hir.any_impl().unwrap_or(0);
-            let desc = self.vtable_addr(VtableKey::Impl(imp, ty));
             let object = Operand::Copy(Place::local(data));
             self.assign(proj(&this, Proj::Field(0)), Rvalue::Use(object));
             self.assign(proj(&this, Proj::Field(1)), Rvalue::Use(desc));

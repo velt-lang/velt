@@ -367,9 +367,9 @@ impl FnLower<'_, '_> {
             }
             // `Array.prototype`'s methods (any_array_proto.rs).
             self.array_prototype_member(data, key, &outp, ty);
-            // A key its type lacks, a property `defineProperty` added (extra_keys.rs).
-            self.extra_or_added_get((data, key), &outp, ty);
-            return self.any_get_fallback(key, &outp);
+            // A key its type lacks (extra_keys.rs).
+            self.extras_get((data, key), &outp, ty);
+            return self.get_rest(data, key, out);
         }
         match self.cx.kind(ty) {
             TyKind::Tuple(es) => self.any_tuple_get(key, &outp, es.len()),
@@ -416,17 +416,6 @@ impl FnLower<'_, '_> {
         self.any_nothing_into(Nothing::Undefined, out);
         self.ret_status(ST_OK);
         self.switch_to(no);
-    }
-
-    /// A key the fixed shape does not have: `undefined`, unless every object has it.
-    fn any_get_fallback(&mut self, key: vir::Local, out: &Place) {
-        for name in OBJECT_PROTO {
-            let next = self.on_key(key, name);
-            self.ret_status(ST_UNSUPPORTED);
-            self.switch_to(next);
-        }
-        self.any_nothing_into(Nothing::Undefined, out);
-        self.ret_status(ST_OK);
     }
 
     fn any_index_body(&mut self, data: vir::Local, i: vir::Local, out: vir::Local, ty: TyId) {
@@ -636,18 +625,7 @@ impl FnLower<'_, '_> {
         }
         // A key the object has that its type lacks (extra_keys.rs).
         self.extras_call((data, key, argv, argc, out), ty);
-        // A property `defineProperty` added, before `Object.prototype`'s (any_added_props.rs).
-        self.added_call((data, key, argv, argc, out), ty);
-        let mut called = OBJECT_PROTO.to_vec();
-        called.retain(|n| self.cx.any_called(n));
-        if !called.is_empty() {
-            let next = self.on_keys(key, called);
-            self.any_drop_args(argv, 0, argc);
-            self.ret_status(ST_UNSUPPORTED);
-            self.switch_to(next);
-        }
-        self.any_drop_args(argv, 0, argc);
-        self.ret_status(ST_NOT_FN);
+        self.call_rest((data, key), (argv, argc, out), ty);
     }
 
     fn any_apply_body(

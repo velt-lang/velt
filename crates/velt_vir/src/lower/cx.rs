@@ -241,6 +241,8 @@ pub(super) struct Cx<'h> {
     pub(super) shapes_made: FxHashMap<Vec<String>, StaticId>,
     /// The tables of names a key is searched in, by their rows (key_rows.rs).
     pub(super) key_tables: FxHashMap<Vec<(String, u32)>, StaticId>,
+    /// The tables of the messages of failed conversions, by their texts (any_errors.rs).
+    pub(super) text_tables: FxHashMap<Vec<String>, StaticId>,
     /// The words of static string boxes, by the literal (str_box.rs).
     pub(super) str_box_words: FxHashMap<String, StaticId>,
     /// The records of the compiler's symbols (`Intrinsic::SymbolStatic`, symbols.rs).

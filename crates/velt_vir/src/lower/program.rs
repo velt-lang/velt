@@ -144,6 +144,7 @@ impl<'h> Cx<'h> {
             shapes_made: FxHashMap::default(),
             str_box_words: FxHashMap::default(),
             key_tables: FxHashMap::default(),
+            text_tables: FxHashMap::default(),
             symbol_records: Default::default(),
             boxing,
             facts: Default::default(),

@@ -497,20 +497,6 @@ impl FnLower<'_, '_> {
         self.switch_to(absent);
     }
 
-    /// In the `AnyGet` slot body of object type `ty`, after its members: [`Self::extras_get`],
-    /// then a property `defineProperty` added (any_added_props.rs `added_get`).
-    pub(super) fn extra_or_added_get(
-        &mut self,
-        (data, key): (crate::vir::Local, crate::vir::Local),
-        out: &Place,
-        ty: TyId,
-    ) {
-        self.extras_get((data, key), out, ty);
-        if self.added_props() {
-            self.added_get(data, key, out);
-        }
-    }
-
     /// In the `AnyHas` slot body of object type `ty`, after its members: `yes` when the object
     /// at `data` has the extra key `key`; on in a new block if not.
     pub(super) fn extras_has(
