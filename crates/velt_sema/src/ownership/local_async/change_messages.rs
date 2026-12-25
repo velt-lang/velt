@@ -5,7 +5,6 @@ use velt_common::{Diagnostic, Span};
 
 use crate::ctx::Ctx;
 use crate::hir::{Callee, DefId, Expr, ExprKind as E, StmtKind as S, TyId, TyKind};
-use crate::ownership::MUST_STAY;
 
 use super::changes::{in_library, qualified_name};
 use super::labels::share_fix;
@@ -49,11 +48,11 @@ pub(super) fn report(
             format!("this {what} changes {field}{through}, but each worker runs its own copy of it")
         }
         Some(s) => format!(
-            "this {what} changes `{place}`, which may be a value reached from captured `{name}`: {} stores one there by key, {MUST_STAY}",
+            "this {what} changes `{place}`, which may be a value reached from captured `{name}`: {} stores one there by key, so it must stay on the task that created it",
             s.text
         ),
         None => format!(
-            "this {what} changes {field}{through}, {MUST_STAY}"
+            "this {what} changes {field}{through}, so it must stay on the task that created it"
         ),
     };
     let mut d = Diagnostic::error(msg, at).with_label(x.at, x.label.clone());

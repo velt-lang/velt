@@ -117,12 +117,6 @@ impl Ctx<'_> {
         Some(FnTypeSeeds::without_any_calls(seeds, from))
     }
 
-    /// Do calls through `any` throw in this check, which none is turned off in?
-    pub(crate) fn any_calls_tell(&self) -> bool {
-        let seeds = &self.fn_sites.seeds;
-        self.any_calls_flagged() && !seeds.any_calls_off && seeds.any_calls_tried == 0
-    }
-
     /// The functions that throw nothing in this check, in which no call through `any` does, and
     /// whose calls say so by their definition (`ThrowSrc::Call`): no closures, async functions or
     /// generators, whose errors go by their types, nor methods of the program, which an override or

@@ -5,7 +5,6 @@ use velt_common::Diagnostic;
 
 use crate::ctx::Ctx;
 use crate::hir::{Def, DefId, TyId, TyKind};
-use crate::ownership::MUST_STAY;
 
 use super::graph::{Boundary, Why};
 use super::labels::{capture_ty, with_why};
@@ -108,7 +107,9 @@ pub(super) fn report_mutated(cx: &mut Ctx, c: DefId, why: Option<Why>, what: &st
             true => format!(
                 "this {what} changes captured `{name}`, but each worker runs its own copy of it"
             ),
-            false => format!("this {what} modifies captured `{name}`, {MUST_STAY}"),
+            false => format!(
+                "this {what} modifies captured `{name}`, so it must stay on the task that created it"
+            ),
         };
         let mut d = Diagnostic::error(message, at);
         if let Some(w) = why {
