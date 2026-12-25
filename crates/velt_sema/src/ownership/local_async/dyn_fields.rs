@@ -14,6 +14,22 @@ use super::graph::{
 use super::{types, Propagation};
 
 impl Propagation {
+    /// What the program stores in the dynamic fields `fields` crosses; whether a flag changed.
+    fn cross_named(&mut self, cx: &Ctx, g: &Graph, fields: Vec<(String, Why)>) -> bool {
+        let mut changed = false;
+        self.cross_filled(g, &fields);
+        let keyed = (fields.into_iter()).map(|(name, w)| {
+            let key = w.field.and_then(|(d, i)| field_key(cx, d, i));
+            (key.unwrap_or(FieldKey::Name(name)), w)
+        });
+        for (key, w) in by_name(cx, keyed) {
+            for n in g.field_nodes(&key) {
+                changed |= self.cross_stored(cx, g, n, w);
+            }
+        }
+        changed
+    }
+
     /// What the program stores in the dynamic fields of crossing objects crosses with them; whether
     /// a flag changed.
     pub(super) fn cross_fields(
@@ -23,7 +39,10 @@ impl Propagation {
         below: &FxHashMap<DefId, Vec<DefId>>,
         mut dynamic: types::Dynamic,
     ) -> bool {
-        let (mut changed, error) = self.cross_any_stores(cx, g);
+        let fields = std::mem::take(&mut dynamic.fields);
+        let mut changed = self.cross_named(cx, g, fields);
+        let (stored, error) = self.cross_any_stores(cx, g);
+        changed |= stored;
         // An error takes no other property than its fields, whose values cross with the errors: a
         // library's own error as well here, which the program may have stored in.
         if let (Some(w), Some(t), false) = (error, self.error_ty, self.error_fields) {
@@ -40,20 +59,15 @@ impl Propagation {
             )];
             let (mut seen, mut fns) = Default::default();
             types::crossing_fns(cx, &root, below, &mut seen, &mut fns, &mut held);
-            (dynamic.fields).extend(held.fields.into_iter().map(|(n, w)| (n, inside(w))));
+            let fields = held
+                .fields
+                .into_iter()
+                .map(|(n, w)| (n, inside(w)))
+                .collect();
+            self.cross_named(cx, g, fields);
             let containers = held.containers.into_iter().map(|(n, w)| (n, inside(w)));
             dynamic.containers.extend(containers);
             dynamic.holders.extend(held.holders.into_iter().map(inside));
-        }
-        self.cross_filled(g, &dynamic.fields);
-        let keyed = (dynamic.fields.into_iter()).map(|(name, w)| {
-            let key = w.field.and_then(|(d, i)| field_key(cx, d, i));
-            (key.unwrap_or(FieldKey::Name(name)), w)
-        });
-        for (key, w) in by_name(cx, keyed) {
-            for n in g.field_nodes(&key) {
-                changed |= self.cross_stored(cx, g, n, w);
-            }
         }
         self.dynamic.extend(dynamic.holders);
         self.thrown.extend(dynamic.thrown);

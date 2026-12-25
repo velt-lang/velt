@@ -36,6 +36,12 @@ function through<U>(v: U, f: (v: U) => void): void { each(v, f); }
 function pass<T>(v: T): T { return v; }
 "#;
 
+/// An error with fields that hold anything, sent to another thread.
+const KEEPS: &str = r#"
+class Keeps extends Error { data: any = null; list: any[] = []; constructor() { super("keeps"); } }
+async function message(e: Error): Promise<string> { return e.message; }
+"#;
+
 /// A typed proxy's field is read where nothing may be thrown: an error of its trap is reported as
 /// uncaught.
 const UNCAUGHT: &str = r#"
@@ -75,6 +81,19 @@ fn an_error_alone_crosses() {
     let given = |uses: &str| GIVEN.replace("USE", uses);
     let thrown = format!(r#"{panel}each(new Error("e"), reporter());"#);
     assert_eq!(rounds(&given(&thrown)), rounds(&given(panel)));
+    // Neither does what is stored in an object that goes the same way and is no error, nor what a
+    // promise or a union on that way holds.
+    let held = "const a: any = new Panel(up); ";
+    for beside in [
+        "const t: any = { data: null }; t.data = a; each(t, (x: any) => { x; });",
+        r#"const t: any = { data: null }; Reflect.set(t, "data", a); each(t, (x: any) => { x; });"#,
+        "const p = Promise.resolve<any>(a); const q: any = await p; each(q, (x: any) => { x; });",
+        "const u: Error | any[] = kept.length > 9 ? new Error(\"u\") : [1]; kept.push(a); const w: any = u; each(w, (x: any) => { x; });",
+    ] {
+        let without = rounds(&given(&format!("{held}{beside}")));
+        let with = format!(r#"{held}{beside} each(new Error("e"), reporter());"#);
+        assert_eq!(rounds(&given(&with)), without, "{beside}");
+    }
     let uncaught = UNCAUGHT.replace("console.log(quiet(read, view<Row>()));", "view<Row>();");
     assert_ne!(uncaught, UNCAUGHT);
     assert_eq!(rounds(UNCAUGHT), rounds(&uncaught));
@@ -105,5 +124,16 @@ fn an_error_alone_crosses() {
         let stop = format!("const e: any = new Stop(up); {uses}");
         let err = err_src(&(given(&stop) + MORE));
         assert!(err.contains("must stay on the task"), "{uses}: {err}");
+    }
+    // So does one that is given it later, in a field of its own, whichever way.
+    for store in [
+        "e.data = up;",
+        r#"Reflect.set(e, "data", { up });"#,
+        r#"const k = "da" + (n === 0 ? "ta" : ""); e[k] = up;"#,
+        "e.list.push(up);",
+    ] {
+        let kept = format!("const e: any = new Keeps(); {store} await spawn(message(e));");
+        let err = err_src(&(given(&kept) + KEEPS));
+        assert!(err.contains("must stay on the task"), "{store}: {err}");
     }
 }
