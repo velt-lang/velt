@@ -4,8 +4,9 @@
 // program that loads `Proxy` calls the versions in proxy_ops.velt instead, which ask a proxy's
 // traps (velt_sema `body/expr/proxy.rs`).
 
-import { anyDelete, anyIsPromise, anyReflectInfo, share } from "velt/lang/intrinsics";
-import { arrayIndex } from "./record";
+import { anyDelete, anyIsPromise, anyReflectInfo, share, stdUsed } from "velt/lang/intrinsics";
+import { arrayIndex, objectPrototypeKey } from "./record";
+import { cold } from "velt/lang/intrinsics/decorators";
 import { RECORD_SET } from "velt/lang/hooks/keys";
 
 /**
@@ -86,8 +87,14 @@ export function anyHasOwn(o: any, key: string | symbol): boolean {
     return false;
   }
   const k = key as string;
-  if ((Array.isArray(o) || typeof o === "string") && k === "length") {
-    return true;
+  // An array, a string and a record are asked for the key, without a list of their keys: a loop over
+  // the keys that tests each one would make one for each.
+  if (Array.isArray(o) || typeof o === "string") {
+    const i = arrayIndex(k);
+    return i >= 0 ? i < (o.length as number) : k === "length";
+  }
+  if (o instanceof Record) {
+    return recordOwn(o, k);
   }
   // An error's own `stack` and `message`, which are not enumerable. (One made without a message has
   // none in Node; `new Error("")` is taken for one.)
@@ -103,6 +110,40 @@ export function anyHasOwn(o: any, key: string | symbol): boolean {
     // and the value held doesn't tell them apart (sema refuses a key it knows is "prototype").
     if (k === "prototype") {
       panic("Object.hasOwn(f, \"prototype\") of a function is not supported yet");
+    }
+  }
+  if (stdUsed("extraSource") && typeof o === "object" && o !== null) {
+    const src = o[EXTRA_SOURCE];
+    if (src instanceof Record) {
+      return keptOwn(o, src, k);
+    }
+  }
+  return Object.keys(o).includes(k);
+}
+
+/**
+ * `Object.hasOwn(r, k)` of an `any` `r` holding a record: its entry `k`, looked up. What a record has
+ * that is not its own is only what every object has. (Here and in `keptOwn` apart, so that
+ * `anyHasOwn` stays small enough to be inlined for an object of a few members.)
+ */
+@cold
+function recordOwn(r: any, k: string): boolean {
+  return objectPrototypeKey(k) ? Object.keys(r).includes(k) : k in r;
+}
+
+/**
+ * `Object.hasOwn(o, k)` of an object converted from an `any` in a program where one may keep the
+ * keys its type lacks (extra_keys.velt), as many as the record `src` it was converted from has: a
+ * key it doesn't have at all is none of its own, and one `src` has too, and it still has, is.
+ */
+@cold
+function keptOwn(o: any, src: any, k: string): boolean {
+  if (!objectPrototypeKey(k)) {
+    if (!(k in o)) {
+      return false;
+    }
+    if (k in src) {
+      return true;
     }
   }
   return Object.keys(o).includes(k);
