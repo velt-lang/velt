@@ -71,6 +71,7 @@ pub(crate) fn check<'m>(
     // Its functions carry the place of its first use, which moves with the edit.
     let methods = (cx.iface_adapters.values())
         .flat_map(|a| cx.impls[a.impl_index as usize].methods.iter())
+        .filter(|m| (m.0 as usize) < before.info.len())
         .filter_map(|&m| before.try_fn(m));
     if methods.into_iter().any(|f| bodies.holds(&f.span)) {
         return Err(
