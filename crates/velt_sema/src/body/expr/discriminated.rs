@@ -266,7 +266,8 @@ impl FnCx<'_, '_> {
         if let Some(h) = self.ctor_name_read(object, prop, e.span) {
             return Err(Some(h));
         }
-        if let Some(h) = self.known_key_member(object, prop, Want::Borrow, e.span) {
+        // Of a guarded `unknown`, the member is read from the value held (`guarded_field_ty`).
+        if let Some(h) = self.narrowed_dynamic_member(object, prop, Want::Borrow, e.span) {
             return Err(Some(h));
         }
         let obj = self.expr(object, None, Want::Borrow);

@@ -373,7 +373,7 @@ impl FnCx<'_, '_> {
             return h;
         };
         match self.find_token(root, &path) {
-            Some(t) => match self.narrowed_class(t) {
+            Some(t) => match self.narrowed_to(t) {
                 // Another object may be there by now (a call since, a getter): checked again.
                 Some(c) if self.cx.class_of(c).is_some() && !self.converts_as_cast(c) => {
                     let (span, value) = (h.span, self.share_if_place(h));
@@ -497,7 +497,7 @@ impl FnCx<'_, '_> {
                 _ => return t,
             }
         }
-        match self.narrowed_class(l) {
+        match self.narrowed_to(l) {
             Some(c) if self.downcast_applies(t, c) => c,
             Some(c) if self.cx.enum_base(c) == Some(t) && self.reads_enum(l, c) => c,
             _ => t,
@@ -593,7 +593,11 @@ impl FnCx<'_, '_> {
         }
         let core = self.cx.ty.core(t).unwrap_or(t);
         let token = self.field_token(e)?;
-        let token = self.members_token(token, core, t);
+        // An `unknown` that a type predicate narrowed: its view (`guard_views`).
+        let (token, t) = match self.view_of(token, t) {
+            Some(view) => view,
+            None => (self.members_token(token, core, t), t),
+        };
         let nothing = self.cx.ty.nothing_of(t);
         Some(match self.cx.ty.core(t) {
             Some(p) => (token, true, p, nothing),

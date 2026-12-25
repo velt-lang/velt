@@ -179,18 +179,21 @@ impl FnCx<'_, '_> {
         &mut self,
         arg: &ast::Expr,
         target: TyId,
+        span: Span,
     ) -> Option<(Vec<Fact>, Vec<Fact>)> {
         // An `any` reads its members as it is (it needs no narrowing to use them).
-        let typed = |s: &Self, t: TyId| s.cx.dynamic(t).is_some_and(|d| d != Dynamic::Any);
-        if let Some(l) = self.own_dynamic_local(arg) {
-            let ok = typed(self, self.local_ty(l));
+        if let Some(facts) = self.view_predicate_facts(arg, target, span) {
+            return Some(facts);
+        }
+        if let Some(l) = self.dynamic_local(arg) {
+            let ok = self.cx.dynamic(self.local_ty(l)) != Some(Dynamic::Any);
             return ok.then(|| (vec![Fact::Class(l, target)], vec![]));
         }
         if !matches!(arg.kind, ast::ExprKind::Member { .. }) {
             return None;
         }
-        let (token, _, u, _) = self.field_with_members(arg)?;
-        typed(self, u).then(|| (vec![Fact::Class(token, target)], vec![]))
+        let token = self.dynamic_path(arg)?;
+        Some((vec![Fact::Class(token, target)], vec![]))
     }
 
     /// Facts of `x.f instanceof C` on a field path of type `unknown` or `object`: it reads as a
@@ -414,11 +417,19 @@ impl FnCx<'_, '_> {
         }))
     }
 
-    /// The variable of this function `e` names, when its type is `any` or `unknown`.
+    /// The variable of this function `e` names, when its type is `any` or `unknown` and no type
+    /// predicate made it a union or an optional, which a test narrows by its members
+    /// (`guard_views`).
     pub(crate) fn own_dynamic_local(&mut self, e: &ast::Expr) -> Option<hir::LocalId> {
+        let l = self.dynamic_local(e)?;
+        self.view_of(l, self.local_ty(l)).is_none().then_some(l)
+    }
+
+    /// The variable of this function `e` names, when it is declared as an `any` or `unknown`.
+    fn dynamic_local(&mut self, e: &ast::Expr) -> Option<hir::LocalId> {
         use ast::ExprKind as A;
         let name = match &e.kind {
-            A::Paren(x) => return self.own_dynamic_local(x),
+            A::Paren(x) => return self.dynamic_local(x),
             A::Ident(i) => i.name.as_str(),
             _ => return None,
         };
@@ -451,15 +462,12 @@ impl FnCx<'_, '_> {
             return None;
         }
         let (token, path) = match &object.kind {
-            ast::ExprKind::Ident(_) => (self.own_dynamic_local(object)?, false),
+            ast::ExprKind::Ident(_) => (self.dynamic_local(object)?, false),
             ast::ExprKind::Member { .. } => (self.existing_field_token(object)?, true),
             _ => return None,
         };
-        let target = self.narrowed_class(token)?;
-        let plain = self.cx.class_of(target).is_none() && self.cx.dynamic(target).is_none();
-        if !plain || !self.cx.is_object_type(target) {
-            return None;
-        }
+        let target = self.narrowed_to(token)?;
+        let fty = self.guarded_field_ty(target, &prop.name)?;
         if path {
             // The field's own type, read as it is (`dynamic_raw`).
             let saved = self.dynamic_raw.replace(object.span);
@@ -467,12 +475,6 @@ impl FnCx<'_, '_> {
             self.dynamic_raw = saved;
             declared.and_then(|t| self.cx.dynamic(t))?;
         }
-        let fields = self.cx.public_fields(target);
-        let f = fields.into_iter().find(|f| f.name == prop.name)?;
-        let fty = match f.optional && self.cx.dynamic(f.ty).is_none() {
-            true => self.cx.ty.option_of(f.ty, hir::Nothing::Undefined),
-            false => f.ty,
-        };
         let any = self.any_ty()?;
         let saved = self.dynamic_raw.replace(object.span);
         let obj = self.expr(object, None, Want::Borrow);
@@ -484,9 +486,40 @@ impl FnCx<'_, '_> {
             Ok(read) => {
                 let h = self.cast_dynamic(read, fty);
                 self.note_view_cast(&h);
-                Some(h)
+                let h = self.narrowed_field(object, prop, h, want, None);
+                Some(self.downcast_field(object, prop, h))
             }
             Err(_) => Some(self.error_expr(span)),
+        }
+    }
+
+    /// The type of field `name` of the object type `target`, or of a union of such types that each
+    /// have it as a plain value (`x.kind`): to test it, the value held is not converted to the
+    /// whole union, which takes a test of every member at every read.
+    fn guarded_field_ty(&mut self, target: TyId, name: &str) -> Option<TyId> {
+        let members = self.cx.union_members(target);
+        let mut found = vec![];
+        for &m in members.as_deref().unwrap_or(&[target]) {
+            let plain = self.cx.class_of(m).is_none() && self.cx.dynamic(m).is_none();
+            if !plain || !self.cx.is_object_type(m) {
+                return None;
+            }
+            let fields = self.cx.public_fields(m);
+            let f = fields.into_iter().find(|f| f.name == name)?;
+            if members.is_some() && !self.is_value_type(self.cx.ty.core(f.ty).unwrap_or(f.ty)) {
+                return None;
+            }
+            let t = match f.optional && self.cx.dynamic(f.ty).is_none() {
+                true => self.cx.ty.option_of(f.ty, hir::Nothing::Undefined),
+                false => f.ty,
+            };
+            if !found.contains(&t) {
+                found.push(t);
+            }
+        }
+        match found.as_slice() {
+            [t] => Some(*t),
+            _ => Some(self.cx.union_of(&found, false, Span::DUMMY)),
         }
     }
 

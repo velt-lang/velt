@@ -222,7 +222,10 @@ impl FnCx<'_, '_> {
     /// bodies narrow.
     fn switched(&mut self, e: &ast::Expr) -> Option<LocalId> {
         match self.named_local(e) {
-            Some(l) => Some(l),
+            Some(l) => {
+                let tested = self.tested_local(e).map_or(l, |(l, _)| l);
+                Some(self.switched_view(tested))
+            }
             None => (self.switched_global(e)).or_else(|| self.switched_path(e)),
         }
     }
@@ -240,6 +243,7 @@ impl FnCx<'_, '_> {
         }
         let (token, _, u, _) = self.field_with_members(e)?;
         self.cx.union_def(u)?;
+        let token = self.switched_view(token);
         self.f.asserted_paths.insert(token);
         Some(token)
     }

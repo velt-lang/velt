@@ -204,7 +204,7 @@ impl FnCx<'_, '_> {
     /// The read `e` of local `l` as the subclass `l` is narrowed to by `instanceof`, when `e`
     /// is of a base class of it or an interface type (not, say, a union of several members).
     pub(crate) fn downcast_narrowed(&mut self, l: LocalId, e: hir::Expr) -> hir::Expr {
-        let Some(target) = self.narrowed_class(l) else {
+        let Some(target) = self.narrowed_to(l) else {
             return e;
         };
         if self.dynamic_raw == Some(e.span) && self.cx.dynamic(e.ty).is_some() {
@@ -265,6 +265,7 @@ impl FnCx<'_, '_> {
 
     /// Has flow narrowing ruled out every member of union local `l` (and `null`)?
     pub(super) fn narrowed_to_nothing(&self, l: LocalId) -> bool {
+        let l = self.live_view(l).unwrap_or(l);
         let nullable = self.cx.ty.opt_payload(self.local_ty(l)).is_some();
         self.allowed_members(l).is_some_and(|vs| vs.is_empty())
             && (!nullable || self.is_narrowed(l))
