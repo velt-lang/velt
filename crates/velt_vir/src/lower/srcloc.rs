@@ -339,6 +339,23 @@ mod tests {
     use super::*;
     use velt_common::FileId;
 
+    /// A file has one text whichever way its path is written: Windows' says what a kept function
+    /// asked about it (`Cx::path_shown`) as the build that kept it did.
+    #[test]
+    fn a_path_is_shown_with_slashes() {
+        let shown = |path: &str| {
+            let mut sm = SourceMap::new();
+            sm.add(path, "x");
+            let m = LocMap::new(&sm, None);
+            let at = m.loc(Span::new(FileId(0), 0, 0)).unwrap();
+            (m.shown_path(FileId(0)).map(String::from), m.describe(at))
+        };
+        let windows = shown(r"C:\app\src\shapes.velt");
+        assert_eq!(windows, shown("C:/app/src/shapes.velt"));
+        assert_eq!(windows.1, "C:/app/src/shapes.velt:1:1");
+        assert_eq!(shown(r"src\shapes.velt"), shown("src/shapes.velt"));
+    }
+
     #[test]
     fn line_and_column() {
         let mut sm = SourceMap::new();

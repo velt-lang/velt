@@ -87,8 +87,9 @@ impl Cx<'_> {
     }
 
     /// The functions that give the default of parameter `i`, of type `ty`, of the arrows that
-    /// have one a call through `any` fills in (`Program::arrow_defaults`), each with its arrow.
-    pub(super) fn arrow_defaults(&mut self, i: u32, ty: TyId) -> Vec<(Span, DefId)> {
+    /// have one a call through `any` fills in (`Program::arrow_defaults`). Not where the arrows are:
+    /// a line added above one is no other answer.
+    pub(super) fn arrow_defaults(&mut self, i: u32, ty: TyId) -> Vec<DefId> {
         super::record::answer("arrow_defaults", (i, ty), |o| {
             let all = self.hir.arrow_defaults().all(o);
             let ty = self.canon(ty);
@@ -97,14 +98,19 @@ impl Cx<'_> {
                     let ret = self.fn_def(*e).ret;
                     self.canon(ret) == ty
                 })
-                .map(|&(at, _, e)| (at, e))
+                .map(|&(.., e)| e)
                 .collect()
         })
     }
 
-    /// The code of each function that is the value of an arrow of `arrows` or stands for one, with
-    /// that one's place in it, in a fixed order.
-    fn arrow_codes(&self, arrows: &[(Span, DefId)]) -> Vec<(FuncId, usize)> {
+    /// The code of each function that is the value of an arrow with a default of `defaults` or
+    /// stands for one, with that one's place in it, in a fixed order. Which arrows are values
+    /// somewhere is the program's to say.
+    fn arrow_codes(&self, defaults: &[DefId]) -> Vec<(FuncId, usize)> {
+        let o = super::record::never_kept("the arrows that are values");
+        let all = self.hir.arrow_defaults().all(o);
+        let place = |e: &DefId| all.iter().find(|a| a.2 == *e).map(|a| a.0);
+        let arrows: Vec<Option<Span>> = defaults.iter().map(place).collect();
         let mut out = vec![];
         for (work, &fid) in &self.work_map {
             let Some((mut d, thunk)) = value_def(work) else {
@@ -115,7 +121,7 @@ impl Cx<'_> {
                 if !thunk && f.captures.is_empty() {
                     break;
                 }
-                if let Some(k) = arrows.iter().position(|(at, _)| *at == f.span) {
+                if let Some(k) = arrows.iter().position(|at| *at == Some(f.span)) {
                     out.push((fid, k));
                     break;
                 }
@@ -438,7 +444,7 @@ impl FnLower<'_, '_> {
                 .collect(),
             default: none,
         });
-        for (b, (_, e)) in cases.into_iter().zip(defaults) {
+        for (b, e) in cases.into_iter().zip(defaults) {
             self.switch_to(b);
             // What it throws is reported as uncaught (sema has the arrow apply one that throws).
             self.push_scope(ScopeKind::Uncaught);

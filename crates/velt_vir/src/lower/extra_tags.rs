@@ -38,10 +38,6 @@ impl Cx<'_> {
     /// in a program where a lock's readers hold such objects uncounted (boxing/locks.rs): there
     /// each has an `ExtraKeys`, which those counts know.
     pub(super) fn extra_tags(&mut self) -> Vec<(i128, TyId)> {
-        // No question more where no object keeps other keys: that there is none is one.
-        if self.hir.extra_sources().is_empty() {
-            return vec![];
-        }
         super::record::answer("extra_tags", (), |o| self.find_extra_tags(o))
     }
 
