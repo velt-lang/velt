@@ -1451,6 +1451,17 @@ doesn't depend on it. The one thing a release compiler's walk doesn't see is the
 `Ctx::upcast_tables` makes after ownership: each reads a field or getter of a live implementation
 and calls what it holds, so it has no construct, and the check asserts that they demand nothing.
 
+### Entries of std's prebuilt object (#5249; additive)
+
+`Program::entries` lists the plain functions of std the build calls in std's prebuilt object
+(docs/internals/design/std-object.md "Entries"), with whether each takes its caller's call site as
+its last parameter. Each has the definition of an unchecked function above, but live code refers to
+it as to any other: lowering declares it (`Linkage::Import`) under `velt_obj_<its symbol>` in place
+of building it, and never reads its empty body. Its strings are borrowed (`PassMode::Borrow`), and
+it throws nothing. `Program::entry_facts` lists the facts (`Intrinsic::NoteStdUse`) that object's
+code notes: `Intrinsic::StdUsed` of one is true in the program. Both are empty in a build that
+links no such object.
+
 ## Symbols
 
 `TyKind::Symbol` is a pointer-sized Copy value (rt_abi.md "Symbols"). A member a symbol names is
