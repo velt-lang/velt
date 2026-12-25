@@ -148,11 +148,11 @@ export function anyArr_lastIndexOf<T>(a: T[], args: any[]): any {
   return -1;
 }
 
-export function anyArr_includes<T>(a: T[], args: any[]): any {
+export function anyArr_includes(a: any, args: any[]): any {
   const x = anyArg(args, 0);
-  const n = a.length as i64;
+  const n = a.length as number as i64;
   for (let i = anyPos(anyIntArg(args, 1, 0), n); i < n; i++) {
-    const e: any = a[i as usize];
+    const e: any = a[i as number];
     // SameValueZero: `NaN` is found.
     if (e === x || (e !== e && x !== x)) {
       return true;
@@ -161,28 +161,31 @@ export function anyArr_includes<T>(a: T[], args: any[]): any {
   return false;
 }
 
-export function anyArr_map<T>(a: T[], args: any[]): any {
+export function anyArr_map(a: any, args: any[]): any {
   const f = anyFnArg(args, 0);
   const out: any[] = [];
-  const n = a.length;
-  for (let i: usize = 0; i < n; i++) {
-    if (i < a.length) {
-      const e: any = a[i];
-      out.push(f(e, i as number, a));
-    } else {
+  const n = a.length as number;
+  for (let i = 0; i < n; i++) {
+    const e: any = a[i];
+    if (e === undefined && i >= (a.length as number)) {
       // Its place stays empty.
       out.push(undefined);
+    } else {
+      out.push(f(e, i, a));
     }
   }
   return out;
 }
 
-export function anyArr_forEach<T>(a: T[], args: any[]): any {
+export function anyArr_forEach(a: any, args: any[]): any {
   const f = anyFnArg(args, 0);
-  const n = a.length;
-  for (let i: usize = 0; i < n && i < a.length; i++) {
+  const n = a.length as number;
+  for (let i = 0; i < n; i++) {
     const e: any = a[i];
-    f(e, i as number, a);
+    if (e === undefined && i >= (a.length as number)) {
+      break;
+    }
+    f(e, i, a);
   }
   return undefined;
 }

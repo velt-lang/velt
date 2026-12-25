@@ -205,9 +205,9 @@ macro_rules! with_any_method_hooks {
             any_arr_concat => lang_hooks_any_array_methods, "anyArr_concat", sig(<A>(&[A], &[any]) -> any), lowered, method(Arr);
             any_arr_index_of => lang_hooks_any_array_methods, "anyArr_indexOf", sig(<A>(&[A], &[any]) -> any), lowered, method(Arr);
             any_arr_last_index_of => lang_hooks_any_array_methods, "anyArr_lastIndexOf", sig(<A>(&[A], &[any]) -> any), lowered, method(Arr);
-            any_arr_includes => lang_hooks_any_array_methods, "anyArr_includes", sig(<A>(&[A], &[any]) -> any), lowered, method(Arr);
-            any_arr_map => lang_hooks_any_array_methods, "anyArr_map", sig(<A>(move [A], &[any]) -> any), lowered, method(Arr);
-            any_arr_for_each => lang_hooks_any_array_methods, "anyArr_forEach", sig(<A>(move [A], &[any]) -> any), lowered, method(Arr);
+            any_arr_includes => lang_hooks_any_array_methods, "anyArr_includes", sig((move any, &[any]) -> any), lowered, method(Arr);
+            any_arr_map => lang_hooks_any_array_methods, "anyArr_map", sig((move any, &[any]) -> any), lowered, method(Arr);
+            any_arr_for_each => lang_hooks_any_array_methods, "anyArr_forEach", sig((move any, &[any]) -> any), lowered, method(Arr);
             any_arr_filter => lang_hooks_any_array_methods, "anyArr_filter", sig(<A>(move [A], &[any]) -> any), lowered, method(Arr);
             any_arr_find => lang_hooks_any_array_methods, "anyArr_find", sig(<A>(move [A], &[any]) -> any), lowered, method(Arr);
             any_arr_find_index => lang_hooks_any_array_methods, "anyArr_findIndex", sig(<A>(move [A], &[any]) -> any), lowered, method(Arr);

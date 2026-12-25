@@ -90,6 +90,9 @@ impl FnLower<'_, '_> {
         };
         let f64_ = self.cx.intern(TyKind::Float(hir::FloatTy::F64));
         for (name, def) in methods {
+            // One over the elements as `any` serves arrays of every element type.
+            let shared = r == Receiver::Arr && self.cx.fn_def(def).generics == 0;
+            let targs = if shared { &[][..] } else { &targs[..] };
             if self.cx.fn_def(def).generics as usize != targs.len() {
                 continue;
             }
@@ -109,12 +112,21 @@ impl FnLower<'_, '_> {
                         }
                     }
                 }
+                _ if shared => {
+                    let any = self.cx.any_ty();
+                    let avt = self.cx.ty(any);
+                    let slot = Place::local(self.temp(avt));
+                    let vp = self.any_value_place(data, ty);
+                    let v = self.share_value(Operand::Copy(vp), ty);
+                    self.any_box_with(v, ty, &slot, false);
+                    self.addr(slot)
+                }
                 _ => self.builtin_this(data, ty, def),
             };
             if let (TyKind::Array(e), Some(from)) = (self.cx.kind(ty), new_elements(name)) {
                 self.refuse_elements((argv, argc), from, e, out);
             }
-            self.call_builtin(def, &targs, this, (argv, argc), &outp, None);
+            self.call_builtin(def, targs, this, (argv, argc), &outp, None);
             self.switch_to(next);
         }
         if !missing.is_empty() {
