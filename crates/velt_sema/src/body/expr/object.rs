@@ -138,6 +138,7 @@ impl FnCx<'_, '_> {
         // `[x, y]` with `x: A` (narrowed) and `y: A | null`: an `(A | null)[]`, as in TS.
         let elem = match exp_elem {
             None => {
+                let elem = self.common_fn_params(elems, &mut out, elem);
                 let elem = self.number_beside_f32(elems, &mut out, elem, span);
                 self.nullable_elem(elems, &mut out, elem)
             }

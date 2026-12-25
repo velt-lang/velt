@@ -138,6 +138,64 @@ impl FnCx<'_, '_> {
         }
     }
 
+    /// `t` with each function type in it (itself, or through arrays, tuples and object types) one
+    /// that is given every parameter it may be called without: what the values beside one of `t`
+    /// are checked against, which may have none to leave out (`[{ f: add }, { f: sub }]` with a
+    /// default in `add` alone, #6766).
+    pub(super) fn all_given(&mut self, t: TyId, depth: u32) -> TyId {
+        if depth > 8 {
+            return t;
+        }
+        match self.cx.ty.kind(t).clone() {
+            TyKind::FnPtr {
+                params,
+                ret,
+                throws,
+                rest,
+            } => {
+                let params = (params.iter())
+                    .map(|&p| crate::body::defaults::undefined_only(self.cx, p).unwrap_or(p))
+                    .collect();
+                self.cx.ty.intern(TyKind::FnPtr {
+                    params,
+                    ret,
+                    throws,
+                    rest,
+                })
+            }
+            TyKind::Array(x) => {
+                let x = self.all_given(x, depth + 1);
+                self.cx.ty.array(x)
+            }
+            TyKind::Tuple(xs) => {
+                let xs = (xs.iter()).map(|&x| self.all_given(x, depth + 1)).collect();
+                self.cx.ty.intern(TyKind::Tuple(xs))
+            }
+            TyKind::Adt(d, xs) if self.cx.adt(d).is_some_and(|a| a.kind == AdtKind::Anon) => {
+                let fields = self.cx.adt(d).map(|a| a.fields.clone()).unwrap_or_default();
+                let mut shape = vec![];
+                let mut same = true;
+                for f in &fields {
+                    let ty = self.cx.subst(f.declared, &xs);
+                    let given = self.all_given(ty, depth + 1);
+                    same &= given == ty;
+                    shape.push(ShapeField {
+                        name: f.name.clone(),
+                        ty: given,
+                        readonly: f.readonly,
+                        optional: f.optional,
+                    });
+                }
+                if same {
+                    return t;
+                }
+                let (d, args) = self.cx.anon_def_with(&shape, self.module);
+                self.cx.ty.intern(TyKind::Adt(d, args))
+            }
+            _ => t,
+        }
+    }
+
     /// Element type of an array literal whose first element, of type `first`, is a container
     /// of functions ([`Self::fn_container`]): the elements' types joined place by place, each
     /// checked as [`Self::fn_container_elem`] says. Checks the elements into `out`, converted to
@@ -148,7 +206,8 @@ impl FnCx<'_, '_> {
         out: &mut [Option<hir::Expr>],
         first: TyId,
     ) -> TyId {
-        let open = self.open_fn_errors(first, 0);
+        let given = self.all_given(first, 0);
+        let open = self.open_fn_errors(given, 0);
         let mut elem = first;
         for (i, e) in elems.iter().enumerate() {
             if out[i].is_none() {
@@ -177,7 +236,7 @@ impl FnCx<'_, '_> {
     /// Fresh array, tuple or object literal `h` as a `to` that differs only in what its functions
     /// throw ([`Self::join_promises`]): rebuilt with each element or field converted on its
     /// own; any other value converted as a whole.
-    fn convert_literal(&mut self, h: hir::Expr, to: TyId, depth: u32) -> hir::Expr {
+    pub(super) fn convert_literal(&mut self, h: hir::Expr, to: TyId, depth: u32) -> hir::Expr {
         if h.ty == to || depth > 8 {
             return self.coerce(h, to);
         }

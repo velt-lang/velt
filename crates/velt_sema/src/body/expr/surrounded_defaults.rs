@@ -9,7 +9,7 @@ use velt_common::Diagnostic;
 use velt_syntax::ast;
 use velt_syntax::visit::{walk_expr, Visit};
 
-use crate::body::defaults::{arrow_defaults, in_callee};
+use crate::body::defaults::{arrow_defaults, in_callee, is_undefined};
 use crate::body::{FnCx, Want};
 use crate::hir::{DefId, Nothing, TyId};
 
@@ -71,6 +71,23 @@ impl FnCx<'_, '_> {
                 self.cx.ty.error
             }
             _ => ty,
+        }
+    }
+
+    /// The types `ptys` of the parameters `params` of an arrow used as a value whose type nothing
+    /// gives (`const g = add`, `return add`, a class field): one with a default may be left out by
+    /// a call through the value, which knows only the type, so it takes `undefined` and the arrow
+    /// applies the default itself, as TypeScript types it (`b?: number` of `b = 10`, #6766).
+    pub(super) fn left_out_defaults(&mut self, params: &[ast::ArrowParam], ptys: &mut [TyId]) {
+        for (p, ty) in params.iter().zip(ptys) {
+            let plain = !p.optional
+                && !p.rest
+                && self.cx.ty.nothing_of(*ty).is_none()
+                && self.cx.dynamic(*ty).is_none()
+                && !self.cx.ty.has_error(*ty);
+            if plain && p.default.as_ref().is_some_and(|e| !is_undefined(e)) {
+                *ty = self.cx.ty.option_of(*ty, Nothing::Undefined);
+            }
         }
     }
 

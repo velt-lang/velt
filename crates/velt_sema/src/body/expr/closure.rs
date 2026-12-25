@@ -182,6 +182,9 @@ impl FnCx<'_, '_> {
             Some(tys) => tys.clone(),
             None => self.closure_param_types(params, exp_params.as_deref(), untyped),
         };
+        if escaping && exp_params.is_none() && entry.is_none() {
+            self.left_out_defaults(params, &mut ptys);
+        }
         // Like TS, an arrow may take fewer parameters than the function type it is passed as
         // (`xs.map((x) => …)` where `map` passes `(x, i)`): the rest are unnamed and unused.
         let extra: Vec<TyId> = exp_params

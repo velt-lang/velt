@@ -162,6 +162,7 @@ impl Ctx<'_> {
                 members.push(t);
             }
         }
+        self.fewest_left_out(&mut members);
         if let Some(u) = self.open_union(of, &members) {
             return match nothing {
                 Some(n) => self.ty.option_of(u, n),
@@ -186,6 +187,46 @@ impl Ctx<'_> {
             Some(n) => self.ty.option_of(core, n),
             None => core,
         }
+    }
+
+    /// Of the function types in `members` that differ only in a parameter that may be left out
+    /// (`(a, b?) => R` and `(a, b) => R`), the one where it may not: every value of the other is one
+    /// of it too, and a call of the union has to pass it anyway, as in TypeScript (#6766).
+    fn fewest_left_out(&mut self, members: &mut Vec<TyId>) {
+        if (members.iter())
+            .filter(|t| matches!(self.ty.kind(**t), TyKind::FnPtr { .. }))
+            .count()
+            < 2
+        {
+            return;
+        }
+        let all = members.clone();
+        members.retain(|&t| !all.iter().any(|&o| self.takes_less(t, o)));
+    }
+
+    /// Is function type `t` the function type `o` but for parameters it may be called without?
+    fn takes_less(&self, t: TyId, o: TyId) -> bool {
+        let (
+            TyKind::FnPtr {
+                params,
+                ret,
+                throws,
+                rest,
+            },
+            TyKind::FnPtr {
+                params: op,
+                ret: or,
+                throws: ot,
+                rest: orest,
+            },
+        ) = (self.ty.kind(t), self.ty.kind(o))
+        else {
+            return false;
+        };
+        t != o
+            && (ret, throws, rest, params.len()) == (or, ot, orest, op.len())
+            && (params.iter().zip(op))
+                .all(|(a, b)| a == b || crate::body::defaults::undefined_only(self, *a) == Some(*b))
     }
 
     /// `members` in the order a union's variants have: by a spelling that is the same in every

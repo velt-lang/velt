@@ -127,7 +127,10 @@ impl FnCx<'_, '_> {
                     throws: tb,
                     rest: sb,
                 },
-            ) if pa == pb && sa == sb => {
+            ) if sa == sb && pa.len() == pb.len() => {
+                let params = (pa.iter().zip(&pb))
+                    .map(|(&x, &y)| self.join_param(x, y))
+                    .collect::<Option<Vec<_>>>()?;
                 // Results join only as promises do (a function giving `T | null` is no function
                 // giving `T`).
                 let promises = matches!(
@@ -142,13 +145,23 @@ impl FnCx<'_, '_> {
                 let errors: Vec<TyId> = [ta, tb].into_iter().filter(|e| *e != never).collect();
                 let throws = self.cx.error_union(&errors).unwrap_or(never);
                 Some(self.cx.ty.intern(TyKind::FnPtr {
-                    params: pa,
+                    params,
                     ret,
                     throws,
                     rest: sa,
                 }))
             }
             _ => None,
+        }
+    }
+
+    /// The type of a parameter that is an `x` in one function and a `y` in another, for values of
+    /// both: the same, or the one that may not be left out (`fn_left_out`).
+    fn join_param(&self, x: TyId, y: TyId) -> Option<TyId> {
+        let given = |t: TyId| crate::body::defaults::undefined_only(self.cx, t);
+        match x == y || given(y) == Some(x) {
+            true => Some(x),
+            false => (given(x) == Some(y)).then_some(y),
         }
     }
 

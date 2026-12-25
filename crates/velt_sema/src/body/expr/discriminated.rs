@@ -9,13 +9,42 @@ use velt_syntax::ast;
 use crate::body::narrow::{literal_of, nothing_word};
 use crate::body::places::is_place;
 use crate::body::{FnCx, LocalKind, Want};
-use crate::hir::{self, ExprKind as H, PatKind as P, TyId, UseMode};
+use crate::hir::{self, ExprKind as H, PatKind as P, TyId, TyKind, UseMode};
 use crate::literals::{display_lit, lit_matches};
 
 /// A property, the literal written for it, which no member of the union has, and where.
 type WrongLiteral = (ast::Ident, ast::SignedLit, Span);
 
 impl FnCx<'_, '_> {
+    /// `recv.prop(args)` on a union value whose members all have a field `prop` that holds a
+    /// function: a call of the field as it is read (`union_field`), where one call fits each.
+    /// `recv` back where it is none.
+    pub(super) fn union_field_call(
+        &mut self,
+        recv: hir::Expr,
+        prop: &ast::Ident,
+        args: &[ast::Expr],
+        span: Span,
+    ) -> Result<hir::Expr, hir::Expr> {
+        let members = match self.cx.union_def(recv.ty) {
+            Some(_) => self.cx.union_members(recv.ty).unwrap_or_default(),
+            None => return Err(recv),
+        };
+        let mut fns = vec![];
+        for m in members {
+            match self.field_of(m, &prop.name) {
+                Some((_, t)) if matches!(self.cx.ty.kind(t), TyKind::FnPtr { .. }) => fns.push(t),
+                _ => return Err(recv),
+            }
+        }
+        let one = self.cx.union_of(&fns, false, span);
+        if !matches!(self.cx.ty.kind(one), TyKind::FnPtr { .. }) {
+            return Err(recv);
+        }
+        let f = self.union_field(recv, prop, Want::Borrow, span)?;
+        Ok(self.call_value(f, args, span))
+    }
+
     /// `obj.prop` on a union value whose (possible) members all have field `prop`: a match on
     /// the member reading the field; its type is the union of the fields' types (a literal
     /// field reads as its constant, a non-Copy field as a copy — `.clone()`; narrow the value to

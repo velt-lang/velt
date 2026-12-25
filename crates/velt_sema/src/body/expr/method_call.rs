@@ -635,6 +635,10 @@ impl FnCx<'_, '_> {
             Ok(text) => return text,
             Err(recv) => recv,
         };
+        let recv = match self.union_field_call(recv, prop, args, span) {
+            Ok(call) => return call,
+            Err(recv) => recv,
+        };
         if crate::collect::exports::member_maybe_dropped(self.cx, recv.ty, &prop.name) {
             // The parser may have dropped its declaration (`Ctx::recovered`).
             for a in args {
