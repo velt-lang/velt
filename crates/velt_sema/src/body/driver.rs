@@ -215,6 +215,20 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
         }
         BodyState::Unchecked => {}
     }
+    // Recorded for a round that goes on (`crate::rounds`), where nothing around it is checked.
+    if cx.body_records.is_none() || !cx.rechecks.is_empty() {
+        return check_global(cx, d);
+    }
+    let mark = recheck::Mark::new(cx, d);
+    recheck::enter(cx);
+    check_global(cx, d);
+    recheck::record(cx, d, &mark, false);
+    recheck::leave(cx, mark.lens());
+}
+
+/// The check of [`ensure_global`] of a constant not checked yet.
+fn check_global(cx: &mut Ctx, d: DefId) {
+    let Some(g) = cx.global(d) else { return };
     let (module, qual, owner, mutable) = (g.module, g.qual_name.clone(), g.src.owner, g.mutable);
     // A `const` kept in module state from the start (`module_chunks`), like a `let`.
     let kept = g.stored;
@@ -308,8 +322,7 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
         mark.rollback(cx);
         cx.display_params = saved;
         cx.literal_hosts.in_constants -= 1;
-        set_global_state(cx, d, BodyState::Unchecked);
-        return ensure_global(cx, d);
+        return check_global(cx, d);
     }
     let ty = ann.or(init.as_ref().map(|i| i.ty)).unwrap_or(cx.ty.error);
     // Kept as well when a function value in the initializer reads the constant.

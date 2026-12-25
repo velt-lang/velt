@@ -105,9 +105,9 @@ impl<'m> Kept<'m> {
             let mut bodies: Vec<DefId> = again.iter().copied().collect();
             bodies.sort_by_key(|&d| (recheck::recorded_at(&self.cx, d), d.0));
             check_again(&mut cx, sets.as_ref()?, &bodies, &changed)?;
-            let results = |cx: &Ctx, d: DefId| {
-                let f = cx.fn_info(d);
-                (f.ret, f.throws)
+            let results = |cx: &Ctx, d: DefId| match cx.global(d) {
+                Some(g) => (g.ty, None),
+                None => (cx.fn_info(d).ret, cx.fn_info(d).throws),
             };
             let mut more = false;
             for d in bodies {
@@ -136,6 +136,12 @@ fn check_again<'m>(
     changed: &[DefId],
 ) -> Option<()> {
     recheck::forget_all(cx, bodies).ok()?;
+    // A module constant is as it was collected: without a type of its own, unless it is written.
+    for &d in bodies {
+        if let new @ DefInfo::Global(_) = &fresh.info[d.0 as usize] {
+            cx.info[d.0 as usize] = new.clone();
+        }
+    }
     for &d in changed {
         if let (DefInfo::Fn(f), DefInfo::Fn(new)) =
             (&mut cx.info[d.0 as usize], &fresh.info[d.0 as usize])
@@ -148,7 +154,10 @@ fn check_again<'m>(
         }
     }
     for &d in bodies {
-        crate::body::ensure_body(cx, d);
+        match cx.global(d) {
+            Some(_) => crate::body::ensure_global(cx, d),
+            None => crate::body::ensure_body(cx, d),
+        }
     }
     crate::body::lazy_std::reach_again(cx, bodies);
     (!cx.std_missed && !cx.load_refused()).then_some(())
@@ -274,10 +283,17 @@ fn holding(cx: &Ctx, seeds: &FnTypeSeeds) -> Vec<DefId> {
     (0..cx.defs.len())
         .map(|i| DefId(i as u32))
         .filter(|&d| {
-            let Some(f) = cx.try_fn(d) else { return false };
-            by_file.get(&f.span.file).is_some_and(|sites| {
-                let inside = |s: &Span| f.span.lo <= s.lo && s.hi <= f.span.hi;
-                sites.iter().any(inside)
+            let spans = match &cx.info[d.0 as usize] {
+                DefInfo::Fn(f) => vec![f.span],
+                DefInfo::Global(g) => {
+                    let written = [g.src.ann.map(|t| t.span), g.src.init.map(|e| e.span)];
+                    written.into_iter().flatten().collect()
+                }
+                _ => vec![],
+            };
+            spans.iter().any(|at| {
+                let inside = |s: &Span| at.lo <= s.lo && s.hi <= at.hi;
+                (by_file.get(&at.file)).is_some_and(|sites| sites.iter().any(inside))
             })
         })
         .collect()
@@ -290,9 +306,6 @@ fn named_by(cx: &Ctx) -> FxHashMap<DefId, Vec<DefId>> {
     let mut in_types: FxHashMap<TyId, std::rc::Rc<[DefId]>> = Default::default();
     for i in 0..cx.defs.len() {
         let d = DefId(i as u32);
-        let Some(Def::Fn(f)) = &cx.defs[i] else {
-            continue;
-        };
         if recheck::recorded_at(cx, d).is_none() {
             continue;
         }
@@ -301,7 +314,16 @@ fn named_by(cx: &Ctx) -> FxHashMap<DefId, Vec<DefId>> {
             in_types: &mut in_types,
             found: Default::default(),
         };
-        names.function(f, 0);
+        match (&cx.defs[i], &cx.info[i]) {
+            (Some(Def::Fn(f)), _) => names.function(f, 0),
+            (_, DefInfo::Global(g)) => {
+                names.ty(g.ty);
+                if let Some(e) = &g.init {
+                    names.code(0, &mut |w| visit_ref::expr(e, w));
+                }
+            }
+            _ => {}
+        }
         for n in names.found {
             out.entry(n).or_default().push(d);
         }
@@ -324,12 +346,16 @@ impl Names<'_, '_> {
         for l in &f.body.locals {
             self.ty(l.ty);
         }
+        self.code(depth, &mut |w| visit_ref::block(&f.body.block, w));
+    }
+
+    /// What `walk` goes over, and the closures made there.
+    fn code(&mut self, depth: u32, walk: &mut dyn FnMut(&mut Walk)) {
         let mut closures = vec![];
-        let mut walk = Walk {
+        walk(&mut Walk {
             names: self,
             closures: &mut closures,
-        };
-        visit_ref::block(&f.body.block, &mut walk);
+        });
         for c in closures {
             if let (Some(Def::Fn(f)), true) = (&self.cx.defs[c.0 as usize], depth < MAX_CLOSURES) {
                 self.function(f, depth + 1);

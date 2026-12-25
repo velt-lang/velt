@@ -38,7 +38,7 @@ pub(crate) struct Frame {
     throws_read: Vec<DefId>,
 }
 
-/// The start of a body's check, to roll back to.
+/// The start of a body's check (or a module constant's), to roll back to.
 pub(crate) struct Mark {
     lens: Lens,
     /// The body's function and how many of its closures were numbered then (`None`: a mark
@@ -61,7 +61,11 @@ impl Frame {
 impl Mark {
     /// The lists as they are now, before checking `def`'s body.
     pub(crate) fn new(cx: &Ctx, def: DefId) -> Self {
-        let name = cx.fn_info(def).name.clone();
+        // The name its closures are numbered under.
+        let name = match cx.global(def) {
+            Some(g) => g.qual_name.clone(),
+            None => cx.fn_info(def).name.clone(),
+        };
         let count = cx.closure_counts.get(&name).copied();
         Mark {
             lens: Lens::now(cx),

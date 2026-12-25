@@ -65,7 +65,8 @@ fn drop_own<T>(v: &mut Vec<T>, own: &[Own]) -> Vec<T> {
     dropped
 }
 
-/// Undoes what the checks of `defs` added, by their records, so that `ensure_body` checks each
+/// Undoes what the checks of `defs` (functions, and module constants a round that goes on
+/// recorded, `crate::rounds`) added, by their records, so that `ensure_body` checks each
 /// again as if for the first time: what the bodies they checked meanwhile added stays, their
 /// closures are created again under their names (`reuse_closure`), and they are unchecked.
 /// All at once, against the lists as the records saw them: once a body's additions are gone, the
@@ -128,6 +129,8 @@ pub(crate) fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
     drop_own(&mut cx.rec.reported, &own(&|l| l.reported));
     drop_own(&mut cx.rec.completed, &own(&|l| l.completed));
     cx.rec.completed.retain(|(d, _)| !defs.contains(d));
+    drop_own(&mut cx.rec.globals_done, &own(&|l| l.globals_done));
+    cx.rec.globals_done.retain(|d| !defs.contains(d));
     let consts = drop_own(&mut cx.kept_consts, &own(&|l| l.kept));
     crate::kept_consts::unkeep(cx, consts);
     let values = drop_own(&mut cx.objects.class_values, &own(&|l| l.class_values));
@@ -139,9 +142,12 @@ pub(crate) fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
     renumber(cx, &own_closures, &kept);
     // What the checks recorded by the place of an expression inside the bodies: the new bodies
     // record their own, and an old place left behind would be read for whatever is now there.
-    let place = |d: DefId| match cx.fn_info(d).source.get() {
-        Some(crate::defs::FnSource::Decl(decl)) => decl.body.span,
-        _ => cx.fn_info(d).span,
+    let place = |d: DefId| match cx.global(d) {
+        Some(g) => g.src.init.map_or(g.src.span, |e| e.span),
+        None => match cx.fn_info(d).source.get() {
+            Some(crate::defs::FnSource::Decl(decl)) => decl.body.span,
+            _ => cx.fn_info(d).span,
+        },
     };
     let places: Vec<velt_common::Span> = defs.iter().map(|&d| place(d)).collect();
     let inside = |s: &velt_common::Span| {
@@ -162,6 +168,11 @@ pub(crate) fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
             };
         }
         cx.defs[def.0 as usize] = None;
+        if let crate::defs::DefInfo::Global(g) = &mut cx.info[def.0 as usize] {
+            g.state = BodyState::Unchecked;
+            g.init = None;
+            continue;
+        }
         let f = cx.fn_info_mut(*def);
         f.state = BodyState::Unchecked;
         if r.inferred {
