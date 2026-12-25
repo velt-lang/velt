@@ -155,7 +155,13 @@ impl Ctx<'_> {
             }
             TyKind::Adt(d, args) => {
                 let tys: Vec<TyId> = match &self.info[d.0 as usize] {
-                    DefInfo::Adt(a) => a.fields.iter().map(|f| f.ty).collect(),
+                    DefInfo::Adt(a) => {
+                        // What crosses in an error is looked at when it does.
+                        let left = hiding.is_some() && crate::names_cause::keeps_dynamic(self, d);
+                        (a.fields.iter().map(|f| f.ty))
+                            .filter(|&t| !left || !self.dynamic_part(t))
+                            .collect()
+                    }
                     DefInfo::Enum(e) => e
                         .variants
                         .iter()
@@ -170,6 +176,17 @@ impl Ctx<'_> {
         parts
             .into_iter()
             .any(|p| self.holds_weak_in(p, hiding, what, seen))
+    }
+}
+
+impl Ctx<'_> {
+    /// Is `t` a dynamic type, an array of one, or one or nothing?
+    fn dynamic_part(&self, t: TyId) -> bool {
+        let inner = match self.ty.kind(t) {
+            TyKind::Array(e) | TyKind::Option(e, _) => *e,
+            _ => t,
+        };
+        self.dynamic(inner).is_some()
     }
 }
 

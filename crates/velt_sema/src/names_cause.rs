@@ -40,6 +40,19 @@ pub(crate) fn holds_no_cause(cx: &Ctx, d: DefId) -> bool {
     holder && !gives_cause(cx)
 }
 
+/// Does `d`, a class of std's, keep dynamic values as part of an error: its `cause`, or the `errors` of
+/// an `AggregateError`? Any error may be one that does, so a walk over types would find in every
+/// error what the program holds as `any` anywhere. With one error type (`throws::common`) a weak
+/// collection in it is found where the error crosses to another task, which stops the program
+/// (velt_vir glue/transfer.rs).
+pub(crate) fn keeps_dynamic(cx: &Ctx, d: DefId) -> bool {
+    crate::throws::common::common().rules
+        && cx.declared_in_std(d)
+        && (holds_cause(cx, d)
+            || options(cx) == Some(d)
+            || (cx.prelude_adt("Error")).is_some_and(|e| d != e && cx.class_extends(d, e)))
+}
+
 /// Is `m` the prelude `Error`'s getter or setter of `cause`?
 pub(crate) fn is_accessor(cx: &Ctx, owner: DefId, m: DefId) -> bool {
     Some(owner) == cx.prelude_adt("Error")
