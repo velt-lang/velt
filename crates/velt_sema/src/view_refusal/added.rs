@@ -14,10 +14,19 @@ impl Ctx<'_> {
             !w.delete
                 && writes(&w.name)
                 && match w.at {
-                    Some(at) => at == t || self.one_type(at, t),
+                    Some(at) => at == t || self.one_type(at, t) || self.may_become(at, t),
                     None => any,
                 }
         })
+    }
+
+    /// Is `at` an object type of a generic function (`Marked<T>`) that may be `t` where the function
+    /// is instantiated?
+    fn may_become(&self, at: TyId, t: TyId) -> bool {
+        match (self.ty.kind(at), self.ty.kind(t)) {
+            (TyKind::Adt(a, _), TyKind::Adt(b, _)) => a == b && self.has_type_params(at),
+            _ => false,
+        }
     }
 
     /// Has object type `to` a field the object of type `from` lacks?
