@@ -170,8 +170,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let own = self.cx.hir.closure_changes().get(&def);
         if let Some((true, changes)) = own {
             // An arrow in a field of its object: the two hold each other, also where nothing else
-            // holds either (`spawn(run(new C().d))`), which the counts don't tell. So one given to
-            // the program's own `spawn` isn't reported for what it changes of `this`.
+            // holds either (`spawn(run(new C().d))`), which the counts don't tell. So one handed over
+            // as what it is, not thrown, isn't reported for what it changes of `this` (#7219).
             if !self.has_xfer() || changes.iter().any(|(name, _)| name != "this") {
                 return f(self);
             }

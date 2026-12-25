@@ -1,0 +1,97 @@
+// check: no leaks
+// A generator method that implements an interface may call a function kept in a field, where no
+// function that throws is stored there: it throws nothing then.
+class Log {
+  constructor(private out: (s: string) => void) {}
+  *lines(n: number): Generator<number> {
+    try {
+      for (let i = 0; i < n; i++) {
+        yield i;
+      }
+    } finally {
+      this.out("closed");
+    }
+  }
+}
+
+class R implements Iterable<number> {
+  constructor(private hi: number, private log: (s: string) => void) {}
+  *[Symbol.iterator](): Generator<number> {
+    try {
+      for (let i = 0; i < this.hi; i++) {
+        this.log("give " + i);
+        yield i;
+      }
+    } finally {
+      this.log("fin");
+    }
+  }
+}
+
+const say = (s: string): void => console.log(s);
+for (const x of new R(3, say)) {
+  console.log(x);
+  if (x === 1) {
+    break;
+  }
+}
+console.log([...new R(2, () => {})].join(), Math.max(...new R(4, () => {})));
+
+interface Source {
+  items(): Generator<string>;
+}
+
+class Mapped implements Source {
+  constructor(private f: (n: number) => string, private from: Iterable<number>) {}
+  *items(): Generator<string> {
+    for (const x of this.from) {
+      yield this.f(x);
+    }
+  }
+}
+
+const s: Source = new Mapped((n) => "<" + n + ">", new R(2, say));
+for (const x of s.items()) {
+  console.log(x);
+}
+
+class Local implements Iterable<number> {
+  hook?: () => void;
+  *[Symbol.iterator](): Generator<number> {
+    const h = this.hook;
+    yield 1;
+    if (h) {
+      h();
+    }
+    this.hook?.();
+    yield 2;
+  }
+}
+
+const l = new Local();
+l.hook = () => console.log("hook");
+console.log([...l]);
+for (const x of new Log(say).lines(1)) {
+  console.log(x);
+}
+
+class A implements AsyncIterable<number> {
+  constructor(private log: (s: string) => void) {}
+  async *[Symbol.asyncIterator](): AsyncGenerator<number> {
+    try {
+      yield 1;
+      yield 2;
+    } finally {
+      this.log("async fin");
+    }
+  }
+}
+
+async function main(): Promise<void> {
+  for await (const x of new A(say)) {
+    console.log(x);
+    break;
+  }
+}
+
+main();

@@ -256,6 +256,10 @@ impl FnCx<'_, '_> {
         {
             return Ok(h);
         }
+        let h = match self.adapt_never(h, exp) {
+            Ok(h) => return Ok(h),
+            Err(h) => h,
+        };
         // Types equal but for their error-set variables (`throws::vars`).
         if self.cx.fn_sites.use_vars
             && (self.cx.unify_err_vars(h.ty, exp) || self.cx.unify_ctor_vars(h.ty, exp))
@@ -375,7 +379,7 @@ impl FnCx<'_, '_> {
         };
         // Stored into a `Promise<T>` written without an error type: the program is checked
         // again with this promise's errors written there (`throws::promise_sites`).
-        if self.cx.seed_promise_site(h.ty, exp) {
+        if self.cx.join_object_sites(h.ty, exp) || self.cx.seed_promise_site(h.ty, exp) {
             return Err(h);
         }
         if let Some(widens) = self.cx.fn_throws_differ(h.ty, exp) {

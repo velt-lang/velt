@@ -221,12 +221,13 @@ export function xferShareBegin(): void {
   }
 }
 
-/** Is a value the program gives its own `spawn` transferred (`xferSpawned`)? */
+/** Is a value handed to a task as what it is, and not thrown (`xferSpawned`)? */
 const SPAWNED = new ThreadLocal<u32>(0);
 
 /**
- * A value the program gives its own `spawn` is transferred next (1), or no more (0): the task gets
- * a copy of it, as documented (velt_vir glue/closure_left.rs).
+ * A value handed to a task as what it is (given to `spawn`, sent, returned), and not thrown, is
+ * transferred next (1), or no more (0): the task gets a copy of it, as documented (velt_vir
+ * glue/closure_left.rs).
  */
 @noInline
 export function xferSpawned(on: u8): void {
@@ -283,6 +284,7 @@ export function xferEnd(): void {
  * an `xferEnd` for each begin.
  */
 export function xferEndAll(): void {
+  SPAWNED.set(0);
   if (DEPTH.get() === 0) {
     return;
   }

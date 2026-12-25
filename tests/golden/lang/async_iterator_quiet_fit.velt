@@ -1,0 +1,11 @@
+// An async generator that throws nothing where an iterator that may reject is expected: its results
+// are read as what they are (#6614).
+class Oops extends Error {}
+async function* numbers(): AsyncGenerator<number> {
+  yield 7;
+}
+async function main() {
+  const c: AsyncIterator<number, Oops> = numbers();
+  console.log(await c.next(), await c.next());
+}
+main();
