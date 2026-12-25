@@ -245,6 +245,9 @@ pub struct Session {
     pub diagnostics: Diagnostics,
     /// Per-stage wall-clock times.
     pub timings: Vec<(&'static str, Duration)>,
+    /// What the process had used when this session started, for the timings of a `velt dev` reload
+    /// ([`Session::of_reload`]); nothing for a process's first session.
+    pub(crate) before: memory::Before,
     /// The compiler's memory at the end of each stage, printed with `--timings`.
     pub memory: Vec<(&'static str, memory::Reading)>,
     /// When each stage ended and when its data was freed.
