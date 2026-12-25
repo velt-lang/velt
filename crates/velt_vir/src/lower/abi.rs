@@ -57,6 +57,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             refers: FxHashMap::default(),
             known_fns: FxHashMap::default(),
             frozen_binds: false,
+            checked_lent: false,
             read_target: false,
             owner_write: false,
             outlives_drops: false,
