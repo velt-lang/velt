@@ -134,8 +134,11 @@ export function anyArr_concat<T>(a: T[], args: any[]): any {
   for (let k: i64 = 0; k < (args.length as i64); k++) {
     const x = args[k as usize];
     if (Array.isArray(x)) {
-      for (const y of x) {
-        out.push(y);
+      // By index: a step of a `for...of` over an `any` may throw, and the call through `any` that
+      // this serves takes no error from it.
+      const n = x.length as number;
+      for (let i = 0; i < n; i++) {
+        out.push(x[i]);
       }
     } else {
       out.push(x);

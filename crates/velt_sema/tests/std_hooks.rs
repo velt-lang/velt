@@ -559,6 +559,74 @@ fn lazy_std_checks_the_lowered_hooks_of_the_values_a_program_has() {
     );
 }
 
+/// Code of a program that holds functions, a getter, a proxy's trap and an iterator helper that throw
+/// as `any`, so that what std's functions run of a program's through an `any` may throw.
+const THROWS_THROUGH_ANY: &str = "
+class ThrowingGetter {
+  n = 1;
+  get bad(): number {
+    if (this.n > 1) {
+      throw new RangeError(\"getter\");
+    }
+    return 1;
+  }
+}
+function throwsThroughAny() {
+  const f: any = (n: number): number => {
+    if (n > 1) {
+      throw new RangeError(\"function\");
+    }
+    return n;
+  };
+  const g: any = new ThrowingGetter();
+  const p: any = new Proxy([1], {
+    get(t: any, k: any, r: any): any {
+      if (k === \"1\") {
+        throw new RangeError(\"trap\");
+      }
+      return Reflect.get(t, k, r);
+    },
+  });
+  const h: any = new Set([1]).values().map((n: number): number => {
+    if (n > 1) {
+      throw new RangeError(\"callback\");
+    }
+    return n;
+  });
+  for (const x of h) {
+    console.log(x);
+  }
+  const u: any = [1];
+  console.log(f(1), g.bad, p[0], u.concat(p));
+}
+";
+
+/// A built-in method called through `any` (`method(…)` rows) throws nothing in any program: the glue
+/// that calls it takes no error. One that runs the program's code, or reads an `any`, may throw only
+/// in a program with such code: `anyArr_concat` did, by a `for...of` over an `any`, and the glue took
+/// its `Result` for the value. (Any other lowered hook that throws is an internal error where its
+/// call takes none: velt_vir `hook_calls.rs`.)
+#[test]
+fn a_method_called_through_any_throws_nothing_in_a_program_whose_anys_throw() {
+    let l = load_src(&format!(
+        "{ITERATION}{PRELUDE_ON_USE}{LOADS_ALL}{THROWS_THROUGH_ANY}"
+    ));
+    let p = check_eager(&l);
+    let throwing = |d: &Def| matches!(d, Def::Fn(f) if f.name.ends_with("throwsThroughAny::{closure#0}") && f.throws.is_some());
+    assert!(
+        p.defs.iter().any(throwing),
+        "the program's functions throw nothing"
+    );
+    let wrong: Vec<String> = (HOOKS.iter().filter(|h| h.method.is_some()))
+        .filter_map(|h| {
+            let q = h.qualified();
+            let why = differs(&p, &q, &h.sig)?;
+            Some(format!("{}: `{q}` is not `{}`: {why}", h.name, h.sig))
+        })
+        .collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// A weak collection's intrinsic (`Construct::Weak`) has lazy std check std's weak core: lowering
 /// calls its hooks for the collection, and for the release of the types it makes weak-capable.
 #[test]

@@ -1,0 +1,31 @@
+// check: no leaks
+// `concat` through `any` in programs that hold a throwing function as `any`, and with a callback that
+// may throw given to a method of a value narrowed from `unknown`: the result is the array.
+const m: unknown = new Map([["a", [1, 2]]]);
+if (m instanceof Map) {
+  m.forEach(([x, y]: any, k) => console.log(x, y, k));
+  m.forEach((v: any) => {
+    if (v === 1) {
+      throw new TypeError("no");
+    }
+    console.log(v[0]);
+  });
+}
+const checked: any = (n: number): number => {
+  if (n > 1) {
+    throw new RangeError("above " + n);
+  }
+  return n;
+};
+const u: any = [1];
+console.log(u.concat([4]), u.concat(), u.concat([4], 5, [[6]], "s", [], null));
+console.log(u.concat(u.concat([2, 3])).length, checked(1));
+const texts: any = ["a"];
+const mixed: any = [undefined, { n: 1 }];
+console.log(texts.concat(mixed, texts), mixed.concat(texts)[1].n);
+console.log(u.join("-"), String(u.concat([[2, 3]])), u.concat([undefined, null]).length);
+try {
+  checked(2);
+} catch (e) {
+  console.log((e as Error).message, u.concat([7]));
+}
