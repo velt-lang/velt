@@ -14,7 +14,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use velt_sema::hir::{DefId, TyId, TyKind};
 
 use super::Boxing;
-use crate::lower::Cx;
+use crate::lower::{record, Cx};
 
 /// What the walk visits: a type, or what a dynamic value may hold (`Boxing::dyn_types`), which
 /// every dynamic type shares.
@@ -22,6 +22,11 @@ use crate::lower::Cx;
 pub(in crate::lower) enum Node {
     Ty(TyId),
     Held,
+    /// An object of any built class that extends this one: stored inline, or (`true`) counted.
+    /// One node for every instantiation of the class, whose subclasses are the same: a program
+    /// where each of its classes extends the base at arguments of its own would otherwise walk
+    /// all of them for each.
+    Below(DefId, bool),
 }
 
 /// Closures, each at its type arguments.
@@ -90,6 +95,8 @@ impl RefsWalk {
     fn link(&mut self, n: Node) {
         if let (Some(links), Some(at)) = (&mut self.links, self.at) {
             links.push((at, n));
+            #[cfg(test)]
+            crate::lower::lower_profile::cycle_edges(0, 1);
         }
     }
 
@@ -240,14 +247,12 @@ impl Cx<'_> {
             // refer to is the owner's (glue/trace.rs `trace_value`). One with a vtable may be any
             // built class of its hierarchy, whose table has its trace glue.
             TyKind::Adt(..) if self.is_class(t) => {
-                let classes = match self.traceable(t) {
-                    true => vec![t],
-                    false => self.hierarchy_classes(b, t),
-                };
-                for c in classes {
+                for c in self.classes_to_walk(b, t, false, w) {
+                    let from = self.at_class(t, c, false, w);
                     for f in self.adt_edge_tys(c) {
                         self.walk_refs(b, f, w);
                     }
+                    w.at = from;
                 }
             }
             TyKind::Adt(..) | TyKind::Tuple(_) | TyKind::Result(..) => {
@@ -326,13 +331,58 @@ impl Cx<'_> {
         t: TyId,
         w: &mut RefsWalk,
     ) {
-        for c in self.object_classes(b, t) {
+        for c in self.classes_to_walk(b, t, true, w) {
+            let from = self.at_class(t, c, true, w);
             for p in self.object_parts(b, c) {
                 self.walk_refs(b, p, w);
             }
             for p in self.proxy_traced_as(b, c) {
                 w.found(p);
             }
+            w.at = from;
+        }
+    }
+
+    /// The classes an object of `t` may be ([`Self::object_classes`]) that `w` still has to walk
+    /// for it: `t`, and with the first instantiation of its class that is met those below it
+    /// (`Node::Below`, `counted`: which one), in their one order.
+    fn classes_to_walk(
+        &mut self,
+        b: Option<&Boxing>,
+        t: TyId,
+        counted: bool,
+        w: &mut RefsWalk,
+    ) -> Vec<TyId> {
+        let TyKind::Adt(d, _) = self.kind(t) else {
+            return vec![t];
+        };
+        if self.traceable(t) {
+            return vec![t];
+        }
+        if self.has_subclasses(d) && self.enter_ref(w, Node::Below(d, counted)) {
+            return self.hierarchy_classes(b, t);
+        }
+        match self.class_built(b, t) {
+            true => vec![t],
+            false => vec![],
+        }
+    }
+
+    /// Does the program build the tables of class `t`?
+    pub(in crate::lower) fn class_built(&self, b: Option<&Boxing>, t: TyId) -> bool {
+        record::answer("class_built", t, |o| {
+            // By type number (`close_weak`).
+            let built = b.unwrap_or(&self.boxing).built_classes.whole(o);
+            built.binary_search_by_key(&t.0, |c| c.0).is_ok()
+        })
+    }
+
+    /// `w` goes on to the parts of `c`, one of [`Self::classes_to_walk`] of `t`: they are what
+    /// `t` leads to, or what the classes below it do. The node it was at.
+    fn at_class(&mut self, t: TyId, c: TyId, counted: bool, w: &mut RefsWalk) -> Option<Node> {
+        match self.kind(t) {
+            TyKind::Adt(d, _) if c != t && w.at.is_some() => w.at.replace(Node::Below(d, counted)),
+            _ => w.at,
         }
     }
 
@@ -346,6 +396,15 @@ impl Cx<'_> {
         enters: impl Fn(&mut Self, TyId) -> bool,
         as_built: bool,
     ) -> Vec<(Node, Node)> {
+        debug_assert!(
+            (self
+                .boxing
+                .built_classes
+                .whole(record::between())
+                .windows(2))
+            .all(|w| w[0].0 < w[1].0),
+            "ICE: the built classes are not in order (`classes_to_walk`)"
+        );
         let mut w = RefsWalk {
             links: Some(vec![]),
             as_built,
@@ -388,7 +447,7 @@ impl Cx<'_> {
         let mut met: Vec<TyId> = (holders.keys())
             .filter_map(|n| match n {
                 Node::Ty(t) => Some(*t),
-                Node::Held => None,
+                Node::Held | Node::Below(..) => None,
             })
             .collect();
         met.sort_by_key(|t| t.0);

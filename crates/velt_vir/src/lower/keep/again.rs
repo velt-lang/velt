@@ -133,6 +133,9 @@ impl<'h> Cx<'h> {
                 };
                 return Some(self.number_of(kind, id).say());
             }
+            ("path_shown", Said::At(at)) => {
+                return Some(self.path_shown(at.file)?.say());
+            }
             ("entry", Said::Def(d)) => return Some(self.hir.is_entry(*d).say()),
             _ => {}
         }
@@ -151,6 +154,7 @@ impl<'h> Cx<'h> {
             adopt: |p| TyId => cx.adopt_agg(p);
             all_state: |t| TyId => cx.all_state_agg(t);
             calls_members: |()| () => cx.calls_members();
+            class_built: |t| TyId => cx.class_built(None, t);
             class_loaded: |n| String => cx.class_loaded(&n);
             class_named: |n| String => cx.class_named(&n);
             class_order: |d| DefId => cx.class_order(d);

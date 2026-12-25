@@ -319,9 +319,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let Some((name, at)) = first else {
             return;
         };
-        let at = (self.cx.locs.as_ref())
-            .and_then(|locs| Some(format!(" (at {})", locs.describe(locs.loc(*at)?))))
-            .unwrap_or_default();
+        let at = self.cx.described_at(*at);
+        let at = at.map_or_else(String::new, |at| format!(" (at {at})"));
         let still = match w {
             Watched::Env => "the closure is",
             Watched::Cell(_) | Watched::Object(_) => "the variable is",

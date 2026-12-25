@@ -13,7 +13,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
-use velt_sema::hir::{Def, DefId, TyId};
+use velt_sema::hir::{DefId, TyId};
 
 use super::FuncId;
 use crate::vir::{AggId, Ty};
@@ -97,12 +97,6 @@ impl Questions {
     pub(super) fn iter(&self) -> std::slice::Iter<'_, Question> {
         self.list.iter()
     }
-}
-
-/// The digests of the definitions functions asked about.
-pub(super) struct DefDigests<'h> {
-    known: FxHashMap<DefId, Option<velt_sema::Digest>>,
-    of: velt_sema::Digests<'h>,
 }
 
 #[derive(Default)]
@@ -619,93 +613,6 @@ impl super::Cx<'_> {
             .collect()
     }
 
-    /// What sema says of `d`, as another program says it (`velt_sema::Digests`).
-    fn digest(&self, d: DefId) -> Option<velt_sema::Digest> {
-        let mut known = self.digests.borrow_mut();
-        let DefDigests { known, of } = known.get_or_insert_with(|| {
-            let paths = (self.locs.as_ref()).map_or_else(Vec::new, |m| m.shown_paths());
-            let path =
-                move |f: velt_common::FileId| paths.get(f.0 as usize).cloned().unwrap_or_default();
-            DefDigests {
-                known: FxHashMap::default(),
-                of: self.hir.digests(path),
-            }
-        });
-        *known.entry(d).or_insert_with(|| of.of(d))
-    }
-
-    /// Does the spelling of `t` mean the same type in every program? One of the program's own
-    /// doesn't: another program may have another type of that name.
-    fn known_everywhere(&self, t: TyId, depth: u32) -> bool {
-        use velt_sema::hir::{AdtKind, TyKind};
-        // A type that deep is one of the program.
-        if depth > 32 {
-            return false;
-        }
-        // A placeholder is its shape, which its name spells.
-        if self.is_ph(t) {
-            return true;
-        }
-        let all = |ts: &[TyId]| ts.iter().all(|t| self.known_everywhere(*t, depth + 1));
-        match self.raw_kind(t) {
-            TyKind::Adt(d, args) => {
-                let same = match self.hir.def(*d) {
-                    // One with code (a literal with methods or accessors) isn't told by its
-                    // fields.
-                    Def::Adt(a) if a.name.ends_with(" literal") => self.std_def(*d),
-                    Def::Adt(a) if a.kind == AdtKind::Anon => {
-                        all(&a.fields.iter().map(|f| f.ty).collect::<Vec<_>>())
-                    }
-                    _ => self.std_def(*d),
-                };
-                same && all(args)
-            }
-            TyKind::Dyn(d, args) => self.std_def(*d) && all(args),
-            TyKind::Closure(d) => self.std_def(*d),
-            TyKind::Array(e) | TyKind::Option(e, _) | TyKind::Shared(e) | TyKind::Ptr(e) => {
-                all(&[*e])
-            }
-            TyKind::Map(a, b) | TyKind::Result(a, b) | TyKind::Promise(a, b) => all(&[*a, *b]),
-            TyKind::Tuple(es) => all(es),
-            TyKind::FnPtr {
-                params,
-                ret,
-                throws,
-                ..
-            } => all(params) && all(&[*ret, *throws]),
-            TyKind::Op(_, args) => all(args),
-            _ => true,
-        }
-    }
-
-    /// `d` by name, also what symbols don't name.
-    fn spelled_def(&self, d: DefId) -> String {
-        match self.hir.def(d) {
-            Def::Global(g) => g.name.clone(),
-            // Several modules may declare one.
-            Def::ExternFn(f) => {
-                let at = self.locs.as_ref();
-                let at = at.and_then(|m| m.loc(f.span).map(|l| m.describe(l)));
-                format!("extern {} {}", f.name, at.unwrap_or_default())
-            }
-            _ => self.def_name(d),
-        }
-    }
-
-    /// Is `d` std's?
-    fn std_def(&self, d: DefId) -> bool {
-        let span = match self.hir.def(d) {
-            Def::Fn(f) => f.span,
-            Def::Adt(a) => a.span,
-            Def::Enum(e) => e.span,
-            Def::Interface(i) => i.span,
-            Def::Global(g) => g.span,
-            Def::ExternFn(f) => f.span,
-            _ => velt_common::Span::DUMMY,
-        };
-        self.locs.as_ref().is_some_and(|m| m.is_std(span))
-    }
-
     /// The size and fields of `agg`, those stored inline too: a long one of them by the
     /// fingerprint of its text, as types that hold two of the next one double at each level.
     /// `memo`: the texts so far, for the same reason.
@@ -727,7 +634,7 @@ impl super::Cx<'_> {
         text
     }
 
-    /// Append the text of `said`; does it hold in every program?
+    /// Append the text of `said`; does it mean one thing, whatever program says it?
     pub(super) fn spell_said(&self, said: &Said, out: &mut String) -> bool {
         use std::fmt::Write as _;
         match said {
@@ -739,7 +646,15 @@ impl super::Cx<'_> {
             }
             Said::Agg(a) => out.push_str(&self.agg_text(*a, &mut FxHashMap::default())),
             Said::Content(d) => match self.digest(*d) {
-                Some(digest) => _ = write!(out, "{digest:032x}"),
+                // The code compared has lines: where it starts counts here.
+                Some(own) => {
+                    _ = write!(out, "{:032x}", own.digest);
+                    if let Some(near) = own.place.filter(|_| self.locs.is_some()) {
+                        let (at, known) = self.place(near.start);
+                        out.push_str(&at);
+                        return known;
+                    }
+                }
                 None => {
                     out.push('?');
                     return false;
@@ -759,17 +674,13 @@ impl super::Cx<'_> {
                 return false;
             }
             Said::At(s) => {
-                let std = self.locs.as_ref().is_some_and(|m| m.is_std(*s));
-                let at = self
-                    .locs
-                    .as_ref()
-                    .and_then(|m| m.loc(*s).map(|l| m.describe(l)));
-                out.push_str(at.as_deref().unwrap_or("?"));
-                return std;
+                let (at, known) = self.place(*s);
+                out.push_str(&at);
+                return known;
             }
             Said::Def(d) => {
                 out.push_str(&self.spelled_def(*d));
-                return self.std_def(*d);
+                return self.named(*d);
             }
             Said::List(l) => {
                 out.push('(');
