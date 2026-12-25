@@ -216,7 +216,7 @@ pub(crate) fn make_dynamic_impls(cx: &mut Ctx) {
 /// The function types of the program the conversion functions are made by.
 struct FnTypes {
     /// Of the values the program widens (`crate::fn_hiding`).
-    widened: std::rc::Rc<[TyId]>,
+    widened: std::rc::Rc<crate::fn_hiding::Widened>,
     /// Held as `any`, once a type needs them (`dynamic_same_fn`).
     held: Option<Vec<TyId>>,
 }
@@ -248,7 +248,7 @@ fn make_fn_views(cx: &mut Ctx) {
         }
     }
     let widened = match cx.fn_views.pending.is_empty() {
-        true => vec![],
+        true => Default::default(),
         false => cx.widened_fns(),
     };
     let mut fns = FnTypes {
