@@ -50,6 +50,7 @@ mod module;
 mod parallel;
 #[cfg(any(windows, test))]
 mod pe_imports;
+mod statics;
 mod tls;
 mod unwind;
 #[cfg(windows)]

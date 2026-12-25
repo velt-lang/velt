@@ -479,6 +479,12 @@ pub struct StaticData {
     /// `false` (the default): code may compare the address (a type's table, a symbol, the mark
     /// of a method read as a value, the box of `undefined`), so the program has one copy.
     pub address_free: bool,
+    /// A string object (`STR_AGG`) whose text says where in the source something is
+    /// (`main.velt:3:1`, `division by zero at …`): only shown, never compared. Code names it by
+    /// address and holds neither its text nor its length, so an edit that only moves lines leaves
+    /// a function's code as it was (`fingerprint`, hot reload), and `velt dev` writes the new text
+    /// into the running program.
+    pub position: bool,
 }
 
 #[derive(Clone, Debug)]
