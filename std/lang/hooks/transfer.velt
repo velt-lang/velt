@@ -26,25 +26,14 @@
 // (read_mode.velt `lkLeave`). A thread keeps its transfer's block for the next one; the blocks
 // are the C library's, outside the leak counters (`#xfer-mem`).
 
-import { addressLoad, addressStore, noInline, stateDrop } from "velt/lang/intrinsics";
+import { noInline, stateDrop } from "velt/lang/intrinsics";
 import { release, zeroed } from "#xfer-mem";
+import { CAP, clearMap, insert, KEEP, ld, lookup, st, TABLE, W } from "./transfer_table";
 
 /** What `xferFind` returns outside a transfer (never an object address: objects are aligned). */
 const NO_TRANSFER: usize = 1;
 
-/** Entries of the map, and deferred releases, a thread keeps room for between transfers. */
-const KEEP: usize = 1024;
-
-/** The bytes of a field: a word of 8 on every target (an address is 4 of them on wasm32). */
-const W: usize = 8;
-
-// A transfer's block: its fields, one word each.
-/** Entries the map has room for: 0 (no map yet) or a power of two. */
-const CAP: usize = 0;
-/** Entries in the map. */
-const LEN: usize = 8;
-/** The map: `CAP` pairs of words, a source (0: free) and its copy. */
-const TABLE: usize = 16;
+// A transfer's block: its fields, one word each, after the table's three (transfer_table.velt).
 /** The deferred releases: `DEF_CAP` pairs of words, an object and its drop glue. */
 const DEF: usize = 24;
 const DEF_CAP: usize = 32;
@@ -76,19 +65,6 @@ const SUSPENDED = new ThreadLocal<u64>(0);
 /** How many are suspended. */
 const SUSPENDED_N = new ThreadLocal<u32>(0);
 
-/** The word at `a`, a field of a block of this module's. */
-function ld(a: usize): usize {
-  // SAFETY: `a` is a field of a block `zeroed` made and not yet released.
-  return unsafe { addressLoad<u64>(a) } as usize;
-}
-
-function st(a: usize, v: usize): void {
-  // SAFETY: as `ld`.
-  unsafe {
-    addressStore<u64>(a, v as u64);
-  }
-}
-
 /** This thread's transfer block, made on first use. */
 function current(): usize {
   const t = CURRENT.get() as usize;
@@ -98,91 +74,6 @@ function current(): usize {
   const made = zeroed(BLOCK);
   CURRENT.set(made as u64);
   return made;
-}
-
-/** Where `key` (an object address, aligned) starts its search in a map of `cap` entries. */
-function home(key: usize, cap: usize): usize {
-  const h = ((key as u64) >> 3) * 0x9e37_79b9_7f4a_7c15;
-  return ((h >> 32) as usize) & (cap - 1);
-}
-
-/** The copy the map of block `t` has for `key`, or 0. */
-function lookup(t: usize, key: usize): usize {
-  const cap = ld(t + CAP);
-  if (cap == 0) {
-    return 0;
-  }
-  const table = ld(t + TABLE);
-  let i = home(key, cap);
-  while (true) {
-    const at = table + i * 2 * W;
-    const k = ld(at);
-    if (k == key) {
-      return ld(at + W);
-    }
-    if (k == 0) {
-      return 0;
-    }
-    i = (i + 1) & (cap - 1);
-  }
-}
-
-/** Puts `key` -> `value` into `table` of `cap` entries; whether `key` is new there. */
-function place(table: usize, cap: usize, key: usize, value: usize): bool {
-  let i = home(key, cap);
-  while (true) {
-    const at = table + i * 2 * W;
-    const k = ld(at);
-    if (k == key || k == 0) {
-      st(at, key);
-      st(at + W, value);
-      return k == 0;
-    }
-    i = (i + 1) & (cap - 1);
-  }
-}
-
-/** `key` -> `value` in the map of block `t`, which grows past three quarters full. */
-function insert(t: usize, key: usize, value: usize): void {
-  let cap = ld(t + CAP);
-  const len = ld(t + LEN);
-  if ((len + 1) * 4 > cap * 3) {
-    const bigger = cap == 0 ? 16 : cap * 2;
-    const table = zeroed(bigger * 2 * W);
-    const old = ld(t + TABLE);
-    for (let i: usize = 0; i < cap; i++) {
-      const k = ld(old + i * 2 * W);
-      if (k != 0) {
-        place(table, bigger, k, ld(old + i * 2 * W + W));
-      }
-    }
-    release(old, cap * 2 * W);
-    st(t + TABLE, table);
-    st(t + CAP, bigger);
-    cap = bigger;
-  }
-  if (place(ld(t + TABLE), cap, key, value)) {
-    st(t + LEN, len + 1);
-  }
-}
-
-/** Forgets the copies of block `t`, keeping room for `KEEP` entries. */
-function clearMap(t: usize): void {
-  if (ld(t + LEN) == 0) {
-    return;
-  }
-  st(t + LEN, 0);
-  const cap = ld(t + CAP);
-  const table = ld(t + TABLE);
-  if (cap > KEEP) {
-    release(table, cap * 2 * W);
-    st(t + TABLE, 0);
-    st(t + CAP, 0);
-    return;
-  }
-  for (let i: usize = 0; i < cap * 2; i++) {
-    st(table + i * W, 0);
-  }
 }
 
 /**
