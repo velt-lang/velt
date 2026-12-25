@@ -49,12 +49,16 @@ fn keep(cache: &Cache, versions: &[Version]) {
     assert!(cache.keep_versions(&SCOPE, &writer(versions)));
 }
 
+fn code_of(kept: &Kept, id: VersionId) -> Option<Vec<u8>> {
+    kept.codes(&[id]).get(0).map(<[u8]>::to_vec)
+}
+
 /// Everything in `kept`, with its code, by function.
 fn all(kept: &Kept) -> Vec<(Version<'_>, Vec<u8>)> {
     let ids: Vec<_> = kept.all().collect();
     let codes = kept.codes(&ids);
-    let mut out: Vec<_> = (ids.iter().zip(codes))
-        .map(|(id, code)| (kept.version(*id).unwrap(), code.unwrap()))
+    let mut out: Vec<_> = (ids.iter().enumerate())
+        .map(|(i, id)| (kept.version(*id).unwrap(), codes.get(i).unwrap().to_vec()))
         .collect();
     out.sort_by(|a, b| (a.0.function, &a.1).cmp(&(b.0.function, &b.1)));
     out
@@ -76,7 +80,7 @@ fn find(kept: &Kept, function: &str, answer: &str) -> (Option<Vec<u8>>, Vec<Stri
             })
         });
     }
-    let code = ids.first().and_then(|&id| kept.codes(&[id]).remove(0));
+    let code = ids.first().and_then(|&id| code_of(kept, id));
     (code, asked)
 }
 
@@ -163,14 +167,18 @@ fn a_damaged_file_gives_nothing_wrong() {
         let kept = cache.versions(&[SCOPE]);
         let ids: Vec<_> = kept.all().collect();
         let found = kept.codes(&ids);
-        for (id, code) in ids.iter().zip(&found) {
+        for (i, id) in ids.iter().enumerate() {
             let mut v = kept.version(*id).unwrap();
-            if let Some(code) = code {
+            if let Some(code) = found.get(i) {
                 v.code = code;
                 assert!(versions.contains(&v));
             }
         }
-        (ids.len(), found.iter().flatten().count(), path.exists())
+        (
+            ids.len(),
+            (0..ids.len()).filter(|&i| found.get(i).is_some()).count(),
+            path.exists(),
+        )
     };
     for len in 0..good.len() {
         assert_eq!(check(&good[..len]), (0, 0, false), "cut at {len}");
@@ -376,7 +384,7 @@ fn a_merge_keeps_what_was_used_last() {
     let kept = cache.versions(&[SCOPE]);
     let a = kept
         .all()
-        .find(|v| kept.codes(&[*v])[0].as_deref() == Some(b"a"));
+        .find(|v| code_of(&kept, *v).as_deref() == Some(b"a"));
     cache.note_uses(&kept, &[a.unwrap()]);
     drop(kept);
     let files = version_files(&dir_of(&cache)).len();
@@ -388,7 +396,7 @@ fn a_merge_keeps_what_was_used_last() {
         &kept,
         &[a.unwrap(), ids[0]].map(|_| {
             *ids.iter()
-                .find(|v| kept.codes(&[**v])[0].as_deref() == Some(b"a"))
+                .find(|v| code_of(&kept, **v).as_deref() == Some(b"a"))
                 .unwrap()
         }),
     );

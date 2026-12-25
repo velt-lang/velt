@@ -27,7 +27,7 @@ mod read;
 mod tests;
 mod write;
 
-pub use read::{Answers, Kept, VersionId};
+pub use read::{Answers, Codes, Kept, VersionId};
 pub use write::Writer;
 
 /// The build cache's kind for them.
