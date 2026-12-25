@@ -90,7 +90,7 @@ impl FnLower<'_, '_> {
 
     /// Can lowering call module_blocks.velt's hook `name`: sema declared the hooks in the
     /// module's object (prebuilt, the module not loaded; all of them or none), or checked it?
-    fn module_hook_live(&self, name: &str) -> bool {
+    pub(super) fn module_hook_live(&self, name: &str) -> bool {
         crate::lower::record::answer("module_hook", name, || self.find_module_hook_live(name))
     }
 
@@ -463,6 +463,12 @@ impl FnLower<'_, '_> {
                         ty::U64::arg(place.clone()),
                         ty::Bool::arg(settled.clone()),
                     );
+                    Some(c.emit(self).op())
+                }
+                (Job::AllBehind, [i, j, wraps]) => {
+                    let (i, j) = (self.as_usize(i.clone()), self.as_usize(j.clone()));
+                    let (i, j) = (ty::USize::arg(i), ty::USize::arg(j));
+                    let c = hooks::sched_all_behind(self, i, j, ty::Bool::arg(wraps.clone()));
                     Some(c.emit(self).op())
                 }
                 // `Promise.all` over an array (sched_all.velt `schedAll`, #2944): `Job::All` has no
