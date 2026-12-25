@@ -179,9 +179,12 @@ impl Ctx<'_> {
                 }
                 TyKind::Adt(d, a) if self.is_object_type(t) => {
                     // One with type arguments (made in a generic function) does not convert
-                    // yet; its fields may hold functions (`{ setup }` in `inObj<P>`).
+                    // yet; its fields may hold functions (`{ setup }` in `inObj<P>`). It may be
+                    // viewed at another type.
                     if a.is_empty() {
                         self.object_impls.sources.push(t);
+                    } else if !self.has_type_params(t) {
+                        self.object_impls.views.classes.push(t);
                     }
                     let fields: Vec<TyId> = (self.adt(d).into_iter())
                         .flat_map(|x| x.fields.iter().map(|f| f.ty))

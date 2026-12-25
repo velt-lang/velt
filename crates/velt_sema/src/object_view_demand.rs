@@ -123,7 +123,8 @@ pub(crate) struct Views {
     /// A round before found one (`Assumed::view_extends`): the hooks that keep such keys are
     /// demanded.
     pub extends: bool,
-    /// The classes whose instances are converted to `any`.
+    /// The classes whose instances are converted to `any`, and the object types with type arguments
+    /// whose objects are.
     pub classes: Vec<TyId>,
     /// The program's interfaces whose values are converted to `any`: the objects are of the object
     /// types that implement one (`Ctx::iface_objects`).

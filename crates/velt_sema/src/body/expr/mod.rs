@@ -35,6 +35,7 @@ pub(crate) mod assign_paths;
 mod assign_pattern;
 mod assign_start;
 mod async_defaults;
+mod async_returned;
 mod atomic;
 mod bigint_call;
 mod bound_values;

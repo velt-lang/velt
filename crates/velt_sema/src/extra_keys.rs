@@ -288,14 +288,14 @@ pub(crate) fn extended(cx: &mut Ctx) -> Vec<DefId> {
             continue;
         };
         out.push(own);
-        if !args.is_empty() {
-            continue;
-        }
         for &d in alike.get(&field_names(cx, own)).into_iter().flatten() {
-            if d == own {
+            // `D<number>` is lowered as the shape `{ a: T }` at `number`, or as `{ a: number }`.
+            let params = cx.adt(d).map_or(0, |a| a.generics.names.len());
+            if d == own || params != 0 && params != args.len() {
                 continue;
             }
-            let other = cx.ty.intern(TyKind::Adt(d, vec![]));
+            let given = if params == 0 { vec![] } else { args.clone() };
+            let other = cx.ty.intern(TyKind::Adt(d, given));
             if cx.one_type(other, t) {
                 out.push(d);
             }
