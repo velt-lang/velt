@@ -85,8 +85,21 @@ impl FnCx<'_, '_> {
             return self.constant_test(s, holds == is_eq, span);
         }
         if self.never_nullish(s.ty) {
+            let s = match strict && word == "null" || self.uses_proxy() {
+                true => s,
+                // The `undefined` of an unset union field (maybe_undefined.rs).
+                false => match self.undefined_union_test(s, is_eq, span) {
+                    Ok(test) => return test,
+                    Err(s) => s,
+                },
+            };
             if self.parts_may_hold_nothing(s.ty) {
-                return self.nothing_compare(other, s, (word, strict, is_eq), span);
+                let held = s.clone();
+                let test = self.nothing_compare(other, s, (word, strict, is_eq), span);
+                return match strict && word == "null" {
+                    true => test,
+                    false => self.bool_if_undefined(&held, is_eq, test),
+                };
             }
             // TS accepts a test of a value that is never nullish (a defensive check). An array
             // may be the `undefined` box of an unset field (maybe_undefined.rs).
