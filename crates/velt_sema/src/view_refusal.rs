@@ -214,6 +214,8 @@ impl Ctx<'_> {
         let views = &self.object_impls.views;
         let given = !views.given.is_empty();
         let mut sources = vec![];
+        // Those that lack a required field, of an object no such cast is of: no view.
+        let mut unmade: FxHashSet<(TyId, TyId)> = FxHashSet::default();
         if given || !(casts.is_empty() && views.members.is_empty() && views.elements.is_empty()) {
             sources = self.view_sources();
             // What the program's casts to each type are of.
@@ -227,18 +229,30 @@ impl Ctx<'_> {
             let mut made = FxHashMap::default();
             for &t in &casts {
                 let from = from.get(&t).map_or(&[][..], Vec::as_slice);
+                let known: Vec<Option<TyId>> =
+                    from.iter().copied().filter(|f| f.is_some()).collect();
                 for &s in &sources {
-                    // A view that adds a field is one of an object such a cast is of.
-                    if self.cast_makes(s, from, &mut made) || !self.lacks_field_of(s, t) {
-                        pairs.push((s, t));
+                    // A view that adds a field is one of an object such a cast is of; a required
+                    // one, of an object whose type the cast's value says.
+                    match self.lacks_field_of(s, t) {
+                        Some(true)
+                            if known.is_empty() || !self.cast_makes(s, &known, &mut made) =>
+                        {
+                            _ = unmade.insert((s, t));
+                        }
+                        Some(false) if !self.cast_makes(s, from, &mut made) => continue,
+                        _ => {}
                     }
+                    pairs.push((s, t));
                 }
             }
             pairs.extend(self.member_pairs(&sources));
             pairs.extend(self.element_pairs(&sources));
         }
         pairs.extend(self.list_pairs(&casts, &sites));
-        pairs.extend(self.generic_cast_views());
+        let generic = self.generic_cast_views();
+        generic.iter().for_each(|p| _ = unmade.remove(p));
+        pairs.extend(generic);
         pairs.retain(|&(s, _)| !self.declared_by_std(s));
         if pairs.is_empty() && !given {
             return (vec![], true, vec![]);
@@ -271,6 +285,7 @@ impl Ctx<'_> {
             let may =
                 (self.view_object(s) || self.literal_struct(s) || self.view_class(s) || array)
                     && self.view_object(t)
+                    && !unmade.contains(&(s, t))
                     && !self.may_hold_frozen(s, &mut known)
                     && !self.may_hold_frozen(t, &mut known);
             let mut fits = may && self.views_as(s, t, (&uses, &mut known, false), &mut seen);
