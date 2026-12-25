@@ -35,6 +35,7 @@ mod frozen_uncaught;
 mod fut_header;
 mod goldens;
 mod hook_demand;
+mod impls_looked_at;
 mod inline_hint;
 mod interp;
 mod is_unique;
