@@ -103,7 +103,7 @@ fn with_unit() -> test_dir::TestDir {
 }
 
 /// A program is the same in each of these builds, and goes one way once it is known: its check takes
-/// more rounds by the unit than whole, so a whole one must not take the other's note away. And it is
+/// twice the rounds by the unit, so it is whole, and a whole one must not take the note away. And it is
 /// loaded once, whatever the text of its root file lets a build guess.
 #[test]
 fn a_program_that_does_not_change_goes_one_way() {
@@ -141,8 +141,6 @@ fn a_build_goes_the_way_that_costs_less_as_the_program_changes() {
     let dir = tmp.path();
     let more = format!("{LITTLE}{MORE}");
     let rounds = format!("{more}{ROUNDS}");
-    // 45 KB of comments: only what the check takes tells that the unit pays all the same.
-    let large = format!("{more}{}", "// a line of a large program\n".repeat(1600));
     let edited = |text: &str| format!("{text}console.log(\"edited\");\n");
     let whole = |why: &'static str| Err(why);
     // Each program, and whether its build starts from the unit, or why it doesn't.
@@ -156,13 +154,11 @@ fn a_build_goes_the_way_that_costs_less_as_the_program_changes() {
         ),
         // Nothing tells of its rounds before the first check.
         ("rounds", rounds.clone(), Ok(())),
-        ("rounds noted", edited(&rounds), whole("rounds, more than")),
-        // The last check's rounds are those of another program: whole once more, then not.
-        ("no rounds", more.clone(), whole("rounds, more than")),
-        ("no rounds noted", edited(&more), Ok(())),
-        ("large", large.clone(), whole("no build before")),
-        ("large noted", edited(&large), Ok(())),
-        ("small", more, Ok(())),
+        ("rounds told", edited(&rounds), whole("rounds, to compare")),
+        // As many both ways, or nearly.
+        ("rounds compared", rounds, Ok(())),
+        ("no rounds", more.clone(), Ok(())),
+        ("small", edited(&more), Ok(())),
     ];
     for (name, text, goes) in steps {
         std::fs::write(dir.join("main.velt"), &text).unwrap();

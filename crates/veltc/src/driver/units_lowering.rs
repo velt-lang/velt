@@ -121,7 +121,7 @@ fn load_where_it_pays(
         // whole-program check does.
         let loaded = load(sess, opts, &by_units);
         if let (Ok(loaded), None) = (loaded, sess.units_unserved) {
-            if units_pay::pays(sess, scope, &note, &loaded) {
+            if units_pay::pays(scope, &note, &loaded) {
                 *scope = by_units;
                 return Ok(loaded);
             }
@@ -130,7 +130,7 @@ fn load_where_it_pays(
         return load(sess, opts, scope);
     }
     let loaded = load(sess, opts, scope)?;
-    if !units_pay::pays(sess, scope, &note, &loaded) || !served(sess, &by_units, &loaded) {
+    if !units_pay::pays(scope, &note, &loaded) || !served(sess, &by_units, &loaded) {
         return Ok(loaded);
     }
     again(sess);
