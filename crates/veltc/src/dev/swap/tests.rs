@@ -347,7 +347,7 @@ const names: any = [[\"a\", \"b\"], [\"c\"]];",
     let (first, seed) = lower(velt_vir::CountedSeed::default());
     let (second, again) = lower(seed.clone());
     assert_eq!(again, seed);
-    let by_content = super::warm_harness::by_content;
+    let by_content = super::compare::by_content;
     assert!(by_content(&first) == by_content(&second), "another program");
 }
 
@@ -394,7 +394,7 @@ fn a_build_that_keeps_its_check_is_the_same_program() {
             };
             let p = driver::compile_for_jit(&mut sess, &opts).unwrap_or_else(|e| panic!("{e:?}"));
             assert_eq!(sess.kept.is_some(), keep, "{name}");
-            super::warm_harness::by_content(&p.to_string())
+            super::compare::by_content(&p.to_string())
         };
         assert!(build(true) == build(false), "{name}: another program");
     }
@@ -503,8 +503,8 @@ fn warm_reload(
         },
         None => Err(warm.warm_refused.take().unwrap_or_default()),
     };
-    let cold = super::warm_harness::by_content(&cold.to_string());
-    let warm = warm.map(|w| super::warm_harness::by_content(&w));
+    let cold = super::compare::by_content(&cold.to_string());
+    let warm = warm.map(|w| super::compare::by_content(&w));
     if let (Ok(w), Some(dir)) = (&warm, std::env::var_os("VELT_SPLICE_DUMP")) {
         if *w != cold {
             let dir = PathBuf::from(dir);
@@ -638,10 +638,11 @@ function other(): number { return 1; }
     }
 }
 
-/// Warm reloads are off unless asked for with `VELT_DEV_WARM=1` (#3822).
+/// Warm reloads are on unless `VELT_DEV_WARM` turns them off.
 #[test]
-fn warm_reloads_are_off_unless_turned_on() {
-    if std::env::var_os("VELT_DEV_WARM").is_none() {
-        assert!(!super::warm_enabled());
-    }
+fn warm_reloads_are_on_unless_turned_off() {
+    assert!(super::warm_by(None));
+    assert!(super::warm_by(Some("1")));
+    assert!(!super::warm_by(Some("off")));
+    assert!(!super::warm_by(Some("0")));
 }
