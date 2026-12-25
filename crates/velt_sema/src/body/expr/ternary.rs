@@ -241,7 +241,8 @@ impl FnCx<'_, '_> {
     }
 
     /// The `any` an arm `h` converts to the expected type (`AnyTo(x)` with `x` an `any`), unless
-    /// the arm is written as a conversion (`a.v as string`); else `h` itself.
+    /// the arm is written as a conversion (`a.v as string`) or is an object literal with
+    /// accessors, whose view that conversion is; else `h` itself.
     pub(in crate::body) fn unconverted_any(&self, h: hir::Expr, e: &ast::Expr) -> hir::Expr {
         if matches!(
             super::object_builtins::strip_parens(e).kind,
@@ -253,9 +254,13 @@ impl FnCx<'_, '_> {
             H::Call {
                 callee: hir::Callee::Intrinsic(hir::Intrinsic::AnyTo),
                 mut args,
-            } if args.len() == 1 && self.is_any(args[0].ty) => args
-                .pop()
-                .unwrap_or_else(|| unreachable!("ICE: AnyTo of one operand without it")),
+            } if args.len() == 1
+                && self.is_any(args[0].ty)
+                && !self.cx.object_impls.views.is_literal(&args[0]) =>
+            {
+                args.pop()
+                    .unwrap_or_else(|| unreachable!("ICE: AnyTo of one operand without it"))
+            }
             kind => hir::Expr { kind, ..h },
         }
     }
