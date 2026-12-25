@@ -92,8 +92,8 @@ talk to hosts the checkout names); `$VELT_REGISTRY` is always asked. A package u
 
 A package's name is its import path: `velt/net/http/server` is what `velt add` installs and what
 `import` names (#6262). This section is the agreement between the registry, vpm and the loader.
-Where another section still describes less (one-word names, `@scope/name` in a registry), it says
-what is built today, and changes with the code.
+Where another section still describes less (one-word names), it says what is built today, and changes
+with the code.
 
 ### Form
 - A name is one or more **segments** joined by `/`: `sqlite`, `acme/auth`, `velt/net/http/server`.
@@ -110,7 +110,9 @@ what is built today, and changes with the code.
 - The same form serves packages that are never published. An application or a `path` dependency
   usually has a one-word name, and needs no root.
 - A Velt name has no `@`. `@scope/name` is an npm package's: a key of `dependencies` may be one with a
-  `path`, `git` or `url` source, as today, but not with only a `version`, and a registry refuses one.
+  `path`, `git` or `url` source, but not with only a `version`, and a registry refuses one. vpm says so
+  before it asks: "`@acme/db` can't come from a registry: names there are `acme/db`"
+  (`packages/vpm/src/registry/registry_name.velt`), for `velt add`, an install and `velt publish`.
 - Two names that are equal once `-` is written `_` are one name to a registry, segment by segment, so
   `my-app` and `my_app` can't be two roots.
 - The **last segment** names what a package builds when nothing else does: the executable, the
@@ -249,10 +251,9 @@ names have the paths they always had.
 ## Scoped names
 - `name` and the keys of `dependencies` may be scoped, `@scope/name`, each part lowercase
   letters and digits (starting with either) joined by single `-` or `_`, not a Windows device
-  name (`vpm::manifest::is_valid_dependency_name`); `is_valid_package_name` refuses them. A
-  registry holds scoped packages too (the first publisher of one claims its scope), so a scoped
-  dependency may be a `version`. A scoped package can't have native code ("a package with a
-  scoped name (`@scope/name`) cannot have `native` code yet").
+  name (`vpm::manifest::is_valid_dependency_name`); `is_valid_package_name` refuses them. No
+  registry holds one, so a scoped dependency needs a `path`, `git` or `url`. A scoped package can't
+  have native code ("a package with a scoped name (`@scope/name`) cannot have `native` code yet").
   `"@scope/name/sub"` imports the dependency's `src/sub`.
 
 ## `define`
@@ -812,10 +813,15 @@ Contract: [native_abi.md](native_abi.md).
 - Index entries gain `"native_abi": 0` and `"native": { "<triple>": "sha256:…" }` (an ABI above
   0 was a Rust crate's library, refused before download). A published
   target is never replaced; a target may be **added** to a published version
-  (`velt publish --native-only`). `velt publish` requires a bundle for every listed target.
+  (`velt publish --native-only`). `velt publish` requires a bundle for every listed target; a
+  package that lists none is published as sources, which are built with `VELT_NATIVE_FROM_SOURCE=1`.
 - Local registry: `<registry>/<name>/<version>.native/<triple>/`. Remote:
   `GET`/`PUT <url>/api/v1/<name>/<version>/native/<triple>` (bundle archive, same checksum header
   and token); `PUT` answers 409 for a target already published, 404 for an unpublished version.
+  A registry that serves no libraries answers 501, and 400 to publishing a package that has
+  `native.targets`, before anything is stored.
+- The libraries follow the package, so a publish cut off between them leaves the version without
+  some: `velt publish` says which target failed, and `velt publish --native-only` adds what is missing.
   The bundle's metadata is `native.json` (generated JSON); a bundle with a `native.toml` instead
   is refused with an error saying to rebuild it.
 - `velt.lock.json` entries of registry packages gain a `"native"` object: target triple →

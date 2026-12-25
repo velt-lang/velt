@@ -116,6 +116,10 @@ pub(crate) fn inherit_from(cx: &mut Ctx, d: DefId, p: &Bound, keep: &dyn Fn(&str
                 *b = subst_bound(cx, b, &margs);
             }
         }
+        let own = &mut m.generics;
+        for t in own.constraints.iter_mut().chain(&mut own.defaults) {
+            *t = t.map(|t| cx.subst(t, &margs));
+        }
         inherit_method(cx, d, m, &margs, &pname);
     }
 }

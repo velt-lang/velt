@@ -17,6 +17,13 @@ fn module(code: &Value, block: Option<&Value>, passed: Option<&Value>) -> String
         out += &text(&item["text"]);
         out += "\n";
     }
+    if list(&code["items"])
+        .iter()
+        .any(|i| i["symbol"] == "velt_at")
+    {
+        out +=
+            "@group(1) @binding(0) var<storage, read_write> velt_faults: array<atomic<u32>, 5>;\n";
+    }
     let (mut fields, mut args, mut binding) = (String::new(), vec![], 0);
     for p in list(&code["params"]) {
         let (symbol, stored) = (text(&p["symbol"]), text(&p["type"]["stored"]));
@@ -226,7 +233,7 @@ fn every_printed_text_is_valid_wgsl() {
         }
     }
     // The values the goldens print today: fewer means a golden isn't read any more.
-    assert!(checked >= 72, "only {checked} texts were found");
+    assert!(checked >= 81, "only {checked} texts were found");
 }
 
 #[test]

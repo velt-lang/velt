@@ -52,7 +52,12 @@ impl FnLower<'_, '_> {
     fn stmt_at(&mut self, s: &hir::Stmt) {
         use hir::StmtKind as S;
         match &s.kind {
-            S::Let { local, init } => self.let_stmt(*local, init.as_ref()),
+            S::Let { local, init } => {
+                self.let_stmt(*local, init.as_ref());
+                if init.is_some() {
+                    self.test_once(*local);
+                }
+            }
             S::LetPat { pat, init } => self.let_pat(pat, init),
             S::Expr(e) => {
                 self.check_void_read(e);
@@ -171,8 +176,10 @@ impl FnLower<'_, '_> {
             return;
         }
         if self.info[local.0 as usize].weak.is_some() {
-            self.weak_let(local, init);
-            return self.own_let(local, init);
+            if !self.weak_let(local, init) {
+                self.own_let(local, init);
+            }
+            return;
         }
         // A member only ever called: never made (frame_envs.rs).
         if self.self_env.is_some() && self.direct_siblings.contains_key(&local) {
@@ -194,9 +201,7 @@ impl FnLower<'_, '_> {
             }
         }
         let cell = self.info[local.0 as usize].cell;
-        if cell && !self.dead() {
-            self.new_cell(local);
-        }
+        let owned = cell && self.let_cell(local, init);
         if let (false, Some(e)) = (cell, init) {
             let pat = hir::Pat {
                 kind: hir::PatKind::Binding(local, hir::UseMode::Move),
@@ -237,7 +242,23 @@ impl FnLower<'_, '_> {
             }
             self.pop_scope();
         }
-        self.own_let(local, init);
+        if !owned {
+            self.own_let(local, init);
+        }
+    }
+
+    /// The new cell of `let local = init`, a captured variable, made before `init` runs (a closure
+    /// in it may capture the variable). The scope owns it from here on where `init` may leave by an
+    /// error: the cell holds a zero value until then, which drops as nothing. Whether it does.
+    pub(super) fn let_cell(&mut self, local: LocalId, init: Option<&hir::Expr>) -> bool {
+        if self.dead() {
+            return false;
+        }
+        self.new_cell(local);
+        if init.is_some() {
+            self.own_let(local, init);
+        }
+        init.is_some()
     }
 
     /// After `let local = init`: the scope owns the value (when it needs dropping).
@@ -372,7 +393,7 @@ impl FnLower<'_, '_> {
             }
             return;
         }
-        if let Some(test) = self.ruled_out_guard(cond) {
+        if let Some((test, t)) = self.ruled_out_guard(cond) {
             // `g(x) && MayHoldPrimitive(x)` with `x` an object here (hir_encodings.md "Type
             // predicates on a type parameter"): `g(x)` still runs, and only the `else` does.
             self.push_scope(ScopeKind::Temps);
@@ -382,19 +403,8 @@ impl FnLower<'_, '_> {
             let join = self.new_block();
             self.branch(c, fail, join);
             self.switch_to(fail);
-            let name = match &test.kind {
-                hir::ExprKind::Call {
-                    callee: hir::Callee::Def(d, _),
-                    ..
-                } => match self.cx.hir.def(*d) {
-                    hir::Def::Fn(f) => f.name.rsplit("::").next().unwrap_or("").to_string(),
-                    _ => String::new(),
-                },
-                _ => String::new(),
-            };
-            self.panic_msg(&format!(
-                "TypeError: the type predicate `{name}` returned true for an object, which its type rules out"
-            ));
+            let msg = self.ruled_out_message(test, t);
+            self.panic_msg(&msg);
             self.goto(join);
             self.switch_to(join);
             if let Some(els) = els {
