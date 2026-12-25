@@ -350,7 +350,7 @@ pub(super) fn note(cx: &mut Ctx, dead: bool, saved: bool) -> bool {
     // A program whose own code calls nothing through `any` is not flagged, whatever it converts.
     let throwing = sites.uses_any() && {
         let held = crate::any_iface_sites::held_types(cx);
-        holds_throwing(cx, &held, false)
+        holds_throwing(cx, &held, false) || cx.fault_caught()
     };
     if !throwing {
         if cx.fn_sites.any_now.live {

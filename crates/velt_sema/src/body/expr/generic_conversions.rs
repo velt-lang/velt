@@ -138,6 +138,7 @@ impl FnCx<'_, '_> {
         let exact = self.intrinsic(hir::Intrinsic::AnyToExact, vec![read], opt, span);
         let b = self.new_local("<exact>", exp, false, span, crate::body::LocalKind::Bind);
         let rest = matches!(self.cx.ty.kind(exp), TyKind::FnPtr { rest: true, .. });
+        self.note_made_fn(exp);
         let adapter = self.forwarding(held, exp, (n, rest), |s, arrow, exp| {
             let outer = std::mem::replace(&mut s.dyn_fn.forwarding, true);
             let c = s.closure(arrow, Some(exp), true);
@@ -570,12 +571,16 @@ impl FnCx<'_, '_> {
             args,
             optional: false,
         });
+        let body = match std::mem::take(&mut self.dyn_fn.rethrows) {
+            true => ast::ArrowBody::Block(self.rethrowing(call)),
+            false => ast::ArrowBody::Expr(Box::new(call)),
+        };
         let arrow = mk(ast::ExprKind::Arrow {
             type_params: vec![],
             params: ps,
             ret: None,
             throws: None,
-            body: ast::ArrowBody::Expr(Box::new(call)),
+            body,
             is_async: false,
         });
         let mut value = make(self, &arrow, exp);

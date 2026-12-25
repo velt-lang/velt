@@ -1,0 +1,31 @@
+// A function held as `unknown`, called as another function type inside a `try`: the `TypeError` of
+// an argument or a result that doesn't convert reaches the `catch`, also where nothing in the
+// program throws. (Node converts nothing, so it has no such error.)
+type Handler = (n: number) => number;
+const wrongArg: unknown = (n: string) => n.length;
+const wrongResult: unknown = (n: number) => "s" + n;
+const right: unknown = (n: number) => n * 2;
+
+function call(x: unknown): string {
+  const h = x as Handler;
+  try {
+    return `gives ${h(4)}`;
+  } catch (e) {
+    return e instanceof TypeError ? `caught ${e.name}` : "another error";
+  } finally {
+    console.log("finally");
+  }
+}
+
+console.log(call(right));
+console.log(call(wrongArg));
+console.log(call(wrongResult));
+
+const isHandler = (x: unknown): x is Handler => typeof x === "function";
+if (isHandler(wrongArg)) {
+  try {
+    console.log(wrongArg(1));
+  } catch {
+    console.log("caught through the guard");
+  }
+}

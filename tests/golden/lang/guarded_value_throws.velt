@@ -39,11 +39,6 @@ function isStep(x: unknown): x is Step {
   return typeof x === "function";
 }
 
-// (Read directly inside a `try`, a function that throws is still refused.)
-function call(x: unknown, n: number): string {
-  return isStep(x) ? x(n) : "none";
-}
-
 async function run(x: unknown, n: number): Promise<string> {
   let out = "";
   try {
@@ -55,8 +50,10 @@ async function run(x: unknown, n: number): Promise<string> {
       for await (const v of x) {
         out += v;
       }
+    } else if (isStep(x)) {
+      out += x(n);
     } else {
-      out += call(x, n);
+      out = "none";
     }
   } catch (e) {
     out += ` ${(e as Error).name}: ${(e as Error).message}`;

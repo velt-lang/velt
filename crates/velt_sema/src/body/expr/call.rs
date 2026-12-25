@@ -507,6 +507,7 @@ impl FnCx<'_, '_> {
         } else if !self.cx.scopes[self.module].is_std && !self.std_fn_value(&f) {
             let site = self.site_of_value(&f);
             self.cx.note_value_call(span, f.ty, site);
+            self.note_caught_call(f.ty);
             self.throw_src(crate::defs::ThrowSrc::Indirect(f.ty, site, span));
             self.promise_call_throws(&f, span);
         }

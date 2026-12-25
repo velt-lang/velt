@@ -3,8 +3,11 @@
 //! written `throws` can't hold them refuses the conversion.
 
 use velt_common::{Diagnostic, Span};
+use velt_syntax::ast;
 
+use crate::body::consume::Synth;
 use crate::body::FnCx;
+use crate::ctx::Ctx;
 use crate::hir::{self, DefId, ExprKind as H, TyId, TyKind};
 
 /// `FnCx::dyn_fn`: the closure being made calls a value held as `any` (`forwarding`: what that
@@ -12,6 +15,9 @@ use crate::hir::{self, DefId, ExprKind as H, TyId, TyKind};
 #[derive(Default)]
 pub(crate) struct DynFnState {
     pub forwarding: bool,
+    /// The closure being made throws on what its call raises itself, too: the `TypeError` of an
+    /// argument or a result that doesn't convert ([`FnCx::rethrowing`]).
+    pub rethrows: bool,
     /// In a conversion function lowering calls (`dynamic_fn_views.rs`): the function types the
     /// program widens a value of. A closure made there as one of them gets a rest entry
     /// (`hidden_entry.rs` `dynamic_entry`).
@@ -80,6 +86,67 @@ impl FnCx<'_, '_> {
             )
             .with_note("call the function from an arrow of that type instead (`(k) => f(k) as R`), whose errors are checked, or write the function type without `throws`: its errors are then inferred from what is stored into it"),
         );
+    }
+}
+
+impl FnCx<'_, '_> {
+    /// A value held as `any` is converted to function type `exp` here: does the closure calling it
+    /// throw on what its call raises ([`Self::rethrowing`])?
+    pub(super) fn note_made_fn(&mut self, exp: TyId) {
+        if self.cx.scopes[self.module].is_std {
+            return;
+        }
+        // Not `any_calls_now`, for which the program would be checked again wherever a function
+        // held throws: only one that calls it in a `try` is.
+        let throws = self.cx.any_calls_flagged() || self.cx.fn_sites.any_now.live;
+        let made = &mut self.cx.fn_sites.any_now.made_fns;
+        if !throws && !made.contains(&exp) {
+            made.push(exp);
+        }
+        self.dyn_fn.rethrows = throws;
+    }
+
+    /// A function value of type `t` is called here: in a `try` with a `catch`, that takes the
+    /// `TypeError` of an argument or a result that doesn't convert ([`Ctx::fault_caught`]).
+    pub(super) fn note_caught_call(&mut self, t: TyId) {
+        let caught = &mut self.cx.fn_sites.any_now.caught_fns;
+        if self.f.catch_depth > 0 && !caught.contains(&t) {
+            caught.push(t);
+        }
+    }
+
+    /// `{ try { return <call>; } catch (e) { throw e; } }`, the body of the closure calling a value
+    /// held as `any`: a fault is thrown to a `catch` of its own function only (velt_vir
+    /// any_not_fn.rs), which is the closure here, so that `catch` sends it on to the caller's
+    /// as an error the held function throws.
+    pub(super) fn rethrowing(&self, call: ast::Expr) -> ast::Block {
+        let syn = Synth::new(call.span, self.f.locals.len());
+        syn.block(vec![syn.stmt(ast::StmtKind::Try {
+            body: syn.block(vec![syn.stmt(ast::StmtKind::Return(Some(call)))]),
+            catch: Some((
+                Some(syn.ident_pat("<fault>")),
+                syn.block(vec![syn.stmt(ast::StmtKind::Throw(syn.name("<fault>")))]),
+            )),
+            finally: None,
+        })])
+    }
+}
+
+impl Ctx<'_> {
+    /// Does the program call a function value in a `try` with a `catch` whose type is one it
+    /// converted a value held as `any` to? The call may raise a `TypeError` then, as a call through
+    /// `any` that throws does (`throws::any_calls`), whatever the functions held throw.
+    pub(crate) fn fault_caught(&self) -> bool {
+        let now = &self.fn_sites.any_now;
+        // As written: the types of two sites differ in what they throw.
+        let shape = |t: TyId| match self.ty.kind(t) {
+            TyKind::FnPtr { params, ret, .. } => Some((params, ret)),
+            _ => None,
+        };
+        (now.caught_fns.iter()).any(|&c| {
+            let c = shape(c);
+            c.is_some() && now.made_fns.iter().any(|&m| shape(m) == c)
+        })
     }
 }
 
