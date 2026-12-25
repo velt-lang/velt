@@ -223,7 +223,9 @@ fn attempt(
     // Why every function is lowered again, for `-v`.
     let mut whole = match (carried.warm, &carried.kept) {
         (false, _) => "warm reloads are off (`VELT_DEV_WARM=1`)",
-        (true, None) => "the last build kept no check (a generator ran, or it failed)",
+        (true, None) => {
+            "the last build kept no check (it failed, or a script's variables moved into `main`)"
+        }
         (true, Some(_)) => "",
     }
     .to_string();

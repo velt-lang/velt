@@ -443,11 +443,8 @@ fn check_renaming(
         Ok(done) => done,
         Err(stopped) => return *stopped,
     };
-    // A kept check (`kept`) of a check in which no generator ran.
-    let none_generated = generator.as_ref().is_none_or(|g| g.kept().next().is_none());
     // Not with std as a unit of its own: a kept check reloads over the load's module order.
-    let kept = (kept::wanted(input) && none_generated && order.is_none())
-        .then(|| kept::detach(cx.clone()));
+    let kept = (kept::wanted(input) && order.is_none()).then(|| kept::detach(cx.clone()));
     let checked = (modules.as_ptr(), modules.len());
     let wanted = class_views::wanted(&cx);
     let (program, diags) = program::build_checked(cx, entry, generated);
@@ -482,7 +479,8 @@ fn check_renaming(
         ];
         let loads = loads.map(|l| l.kept.id());
         let sources = gen.map_or(&[][..], |g| g.sources);
-        kept::offer(kept, input, sources, checked, stages, loads);
+        let made = generator.map_or(vec![], generated::Generator::into_modules);
+        kept::offer(kept, input, (sources, made), checked, stages, loads);
     }
     ((Some(Checked::Program(Box::new(program))), diags), wanted)
 }

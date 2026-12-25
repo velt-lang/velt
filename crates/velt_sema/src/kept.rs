@@ -3,16 +3,17 @@
 //! for the dev host to keep between saves and check edited bodies again in.
 //!
 //! A `Ctx<'m>` borrows the modules it checks for `'m`: the driver's parsed modules, or the
-//! source rewrites' copy of them (`check_timed`), and the std modules loaded on demand, which
-//! the driver's `StdLoads` holds. A kept check owns all of them. The check hands over the clone
-//! and the rewritten modules it borrows as a [`PendingKept`]; the driver then gives it its parsed
+//! source rewrites' copy of them (`check_timed`), the modules generators made during the check, and
+//! the std modules loaded on demand, which the driver's `StdLoads` holds. A kept check owns all of
+//! them. The check hands over the clone, the rewritten modules it borrows and the generated ones
+//! (`Generator::into_modules`) as a [`PendingKept`]; the driver then gives it its parsed
 //! modules and its `StdLoads` ([`PendingKept::adopt`]), which checks, by their heap addresses,
 //! that they are the very ones the clone borrows, and only then is there a [`KeptCheck`].
 //!
 //! The clone shares no generator and loads no std module (`gen.generate` and `loads` are taken
 //! out): a body checked again that would generate code or load std falls back to the cold
-//! check. A check that added generated modules, or that checked another copy of the modules than
-//! the driver's (a script whose variables `script_locals` moved into `main`), keeps nothing.
+//! check. A check that checked another copy of the modules than the driver's (a script whose
+//! variables `script_locals` moved into `main`) keeps nothing.
 //!
 //! Safety, in one place: the clone's `'m` is erased to `'static`. That is sound because
 //! everything it borrows is owned by the same value and kept at the same heap address (the
@@ -30,6 +31,7 @@ use std::mem::ManuallyDrop;
 
 use crate::ctx::Ctx;
 use crate::defs::{DefInfo, FnSource};
+use crate::generated::Slots;
 use crate::hir::DefId;
 pub(crate) use crate::kept_reload::Facts;
 use crate::kept_reload::{code_at, find_code, others_stay, same_nested_items, signature, Code};
@@ -171,14 +173,14 @@ pub(crate) fn detach(cx: Ctx<'_>) -> Detached {
 /// owner, boxed.
 pub(crate) type Stage = (Option<*const SourceModule>, Box<dyn Any>);
 
-/// Offer the clone `cx` of the check of `input` and the generated `sources` given with it, whose
-/// final modules are at `checked`: of the rewrite `stages`, the one holding them is kept (none
+/// Offer the clone `cx` of the check of `input` and the generated `sources` given with it (and those
+/// a generator `made` during it, which the kept check takes over), whose final modules are at `checked`: of the rewrite `stages`, the one holding them is kept (none
 /// when `checked` is `input`). `loads`: the id of the driver's `StdLoads` the check borrowed
 /// from, if any.
 pub(crate) fn offer(
     Detached(mut cx): Detached,
     input: &[SourceModule],
-    sources: &[SourceModule],
+    (sources, made): (&[SourceModule], Slots),
     checked: (*const SourceModule, usize),
     stages: Vec<Stage>,
     loads: Option<usize>,
@@ -207,6 +209,7 @@ pub(crate) fn offer(
             ctx: ManuallyDrop::new(Box::new(ctx)),
             before,
             stage,
+            made,
             input: None,
             sources: None,
             loads: None,
@@ -226,6 +229,8 @@ struct Owned {
     before: Option<ManuallyDrop<Box<Ctx<'static>>>>,
     /// Held for the modules the context borrows from it.
     stage: Option<Box<dyn Any>>,
+    /// The modules a generator made during the check.
+    made: Slots,
     input: Option<Vec<SourceModule>>,
     sources: Option<Vec<SourceModule>>,
     loads: Option<StdLoads>,
@@ -396,6 +401,8 @@ impl KeptCheck {
         owned.extend(self.owned.input.as_deref().map(place));
         owned.extend(self.owned.sources.as_deref().map(place));
         owned.extend(self.owned.stage.is_some().then_some(self.checked));
+        let made = self.owned.made.iter().filter_map(|m| m.get());
+        owned.extend(made.map(|m| place(std::slice::from_ref(m))));
         owned.extend(
             self.owned
                 .loads

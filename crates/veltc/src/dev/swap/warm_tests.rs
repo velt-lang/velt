@@ -13,6 +13,7 @@ use super::warm_harness::{by_content, lines, mutate, Rng};
 
 mod bodies;
 mod c_constants;
+mod generators;
 mod lazy_return;
 mod plain_tuples;
 
@@ -85,25 +86,15 @@ impl Differential {
             input: dir.path().join("main.velt"),
             ..BuildOptions::default()
         };
-        // A check in which a generator ran is not kept: the next build uses its code from the
-        // cache.
-        let cold_build = || {
-            let mut sess = Session::new();
-            sess.keep_check = true;
-            sess.keep_lowering = true;
-            sess.counted_seed = Some(velt_vir::CountedSeed::default());
-            let built = driver::compile_for_jit(&mut sess, &opts).ok();
-            if built.is_none() {
-                eprintln!("{}", sess.render_diagnostics());
-            }
-            (sess, built)
-        };
-        let (mut sess, built) = cold_build();
-        let mut built = built?;
-        if sess.kept.is_none() {
-            let again = cold_build();
-            (sess, built) = (again.0, again.1?);
+        let mut sess = Session::new();
+        sess.keep_check = true;
+        sess.keep_lowering = true;
+        sess.counted_seed = Some(velt_vir::CountedSeed::default());
+        let built = driver::compile_for_jit(&mut sess, &opts).ok();
+        if built.is_none() {
+            eprintln!("{}", sess.render_diagnostics());
         }
+        let built = built?;
         let kept = sess.kept.take();
         assert!(kept.is_some(), "a dev build keeps its check");
         let last = sess.debug_kept.take().map(|k| (built, k));
