@@ -1,0 +1,80 @@
+// A part of the value an `RwLock` holds, written into a member of an `any` from outside, by the
+// `read` callback itself or by a function it calls (#6833).
+class Part {
+  n = 1;
+}
+
+class Store {
+  part = new Part();
+}
+
+function byKey(e: any, k: string, v: any): void {
+  e[k] = v;
+}
+
+function byName(e: any, v: Part): void {
+  e.part = v;
+}
+
+function deeper(e: any, v: any): void {
+  const f = (): void => {
+    byName(e, v);
+  };
+  f();
+}
+
+class Bag {
+  #parts: Part[] = [];
+  #byName: Map<string, Part> = new Map();
+  anys: any[] = [];
+  get parts(): Part[] {
+    return this.#parts;
+  }
+  get byName(): Map<string, Part> {
+    return this.#byName;
+  }
+  self(): Bag {
+    return this;
+  }
+  adder(): (p: Part) => void {
+    return (p) => {
+      this.#parts.push(p);
+    };
+  }
+}
+
+function main() {
+  const lk = new RwLock(new Store());
+  const held: any = { part: null };
+  lk.read((s) => {
+    held.part = s.part;
+    held[["par", "t"].join("")] = s.part;
+    byKey(held, "part", s.part);
+    byName(held, s.part);
+    deeper(held, s.part);
+    held.part = { inner: s.part };
+  });
+  // What an object made outside gives, as an `any`.
+  const bag = new Bag();
+  lk.read((s) => {
+    const parts: any = bag.parts;
+    parts.push(s.part);
+    parts[0] = s.part;
+    (bag.parts as any).push(s.part);
+    const all: any = bag;
+    all.parts.push(s.part);
+    all.self().parts.push(s.part);
+    const names: any = bag.byName;
+    names.set("a", s.part);
+    const list: any[] = [bag.parts];
+    list[0].push(s.part);
+    const own: any = [];
+    own.push(s.part);
+    bag.anys.push(own);
+    const add: any = bag.adder();
+    add(s.part);
+  });
+  console.log(typeof held, bag.parts.length);
+}
+
+main();
