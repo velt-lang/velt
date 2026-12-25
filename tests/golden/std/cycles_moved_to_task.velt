@@ -2,7 +2,7 @@
 // An object with one reference that goes to another task (as a `spawn` argument, over a channel, as
 // a promise's result, in an error, in a `Mutex`; alone and in an array, a map, a tuple, a record, a
 // closure and behind an interface) belongs to that task: a cycle made of it there is freed by that
-// task's collection.
+// task's collection. So does the copy of a cycle that the sender keeps.
 import { cycles } from "velt/mem";
 import { Channel, channel } from "velt/sync";
 
@@ -12,6 +12,7 @@ interface Named {
 
 class Peer implements Named {
   other: Peer | null = null;
+  friend: Named | null = null;
   constructor(public id: number) {}
   name(): string {
     return "peer" + this.id;
@@ -84,6 +85,13 @@ async function named(n: Named): Promise<number> {
   return freed();
 }
 
+/** `p` is a copy of the sender's, a cycle through an interface. */
+async function copied(p: Peer): Promise<number> {
+  const own = p.friend === p;
+  p = new Peer(0);
+  return own ? freed() : -1;
+}
+
 async function called(f: (() => void) | null): Promise<number> {
   f!();
   f = null;
@@ -134,6 +142,11 @@ async function main() {
   console.log("interface", await spawn(named(settled(8))));
   const p = settled(9);
   console.log("closure", await spawn(called(() => tie(p))));
+
+  const kept = new Peer(24);
+  kept.friend = kept;
+  console.log("copied", await spawn(copied(kept)), kept.friend === kept);
+  kept.friend = null;
 
   const ch = channel<Peer>(4);
   const got = spawn(received(ch));
