@@ -82,6 +82,24 @@ pub(crate) fn hash_of_module(m: &SourceModule) -> u64 {
     h.finish()
 }
 
+/// What a check found that a reload from it (`crate::kept`) compares with what the edited program
+/// has (`Ctx::for_reload`).
+#[derive(Clone, Default)]
+pub(crate) struct ForReload {
+    /// Before generated code (`analysis::before_generated`): the generic methods called through
+    /// `any`, by their type, and the types whose objects carry their own key order for a write by
+    /// another way than their type.
+    pub any_called_methods: Vec<(DefId, DefId)>,
+    pub dynamic_orders: Vec<DefId>,
+    /// The rounds of the check ended with a warning of their own (`rounds::run`: a `catch` that
+    /// misses errors), which no single round gives.
+    pub rounds_warned: bool,
+    /// What the source rewrites and scans found; `None` unless the check keeps itself.
+    pub source_facts: Option<std::sync::Arc<Facts>>,
+    /// The generated code demanded when the check was kept (`crate::kept::stash`).
+    pub kept_demand: Option<Vec<(DefId, Vec<TyId>)>>,
+}
+
 impl Facts {
     pub(crate) fn of(modules: &[SourceModule], rest: &[&dyn Debug]) -> Facts {
         Facts {
@@ -463,7 +481,7 @@ pub(crate) fn reanalyze(
 ) -> Result<(crate::hir::Program, velt_common::Diagnostics), String> {
     let root = cx.root;
     // The kept context checked the generated code for the instances the code demanded then.
-    if let Some(kept) = cx.kept_demand.take() {
+    if let Some(kept) = cx.for_reload.kept_demand.take() {
         if kept != crate::demanded(&mut cx) {
             return Err("other generated code".into());
         }

@@ -577,6 +577,8 @@ impl PB {
             any_fn_views: vec![],
             object_views: Default::default(),
             unchecked: unchecked.into_iter().collect(),
+            entries: Default::default(),
+            entry_facts: vec![],
             hooks_demanded,
             live: None,
             decorators: Default::default(),

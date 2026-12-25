@@ -380,7 +380,7 @@ impl FnCx<'_, '_> {
         match self.find_token(root, &path) {
             Some(t) => match self.narrowed_class(t) {
                 // Another object may be there by now (a call since, a getter): checked again.
-                Some(c) if self.cx.class_of(c).is_some() => {
+                Some(c) if self.cx.class_of(c).is_some() && !self.converts_as_cast(c) => {
                     let (span, value) = (h.span, self.share_if_place(h));
                     self.intrinsic(hir::Intrinsic::AnyTo, vec![value], c, span)
                 }

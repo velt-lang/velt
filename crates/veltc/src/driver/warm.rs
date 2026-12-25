@@ -84,6 +84,7 @@ fn warm_inner(
             std_stubs: false,
             check_only: false,
             make_std_known: false,
+            entry_world: false,
         };
         if !crate::native::c_inputs_hold(kept.c_inputs()) {
             sess.warm_refused = Some("a C header changed".into());

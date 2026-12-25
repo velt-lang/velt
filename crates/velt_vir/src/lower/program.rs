@@ -40,6 +40,7 @@ impl<'h> Cx<'h> {
             never_taken: std::cell::OnceCell::new(),
             cell_checks: false,
             executor_object: false,
+            entries: false,
             heap_hooks: false,
             heap_checks: false,
             target: String::new(),
@@ -136,6 +137,7 @@ impl<'h> Cx<'h> {
             known_calls: None,
             callee_stores: FxHashMap::default(),
             plain_returns: FxHashMap::default(),
+            literal_returns: FxHashMap::default(),
             callees: vec![],
             callee_ids: FxHashMap::default(),
             str_objects: FxHashMap::default(),
@@ -185,12 +187,18 @@ impl<'h> Cx<'h> {
     /// `lower_program`). Everything else (callees, generic instances, glue, thunks, vtables) is
     /// queued on demand by `func`, so unused functions are never lowered.
     pub(super) fn seed_functions(&mut self) {
+        for fact in self.hir.entry_facts() {
+            self.note_std_use(fact);
+        }
         // An async main is reached through its poll function (entry.rs), not its constructor.
         match self.hir.entry() {
             Some(e) if self.is_async_fn(e) => self.func(Work::Poll(e, vec![])),
             Some(e) => self.func(Work::Fn(e, vec![])),
             None => return,
         };
+        if self.entries {
+            self.seed_entries();
+        }
     }
 
     pub(super) fn finish(mut self) -> vir::Program {

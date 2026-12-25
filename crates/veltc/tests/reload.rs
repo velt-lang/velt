@@ -468,6 +468,7 @@ reload_goldens! {
     os_random
     panic_restarts
     proxy_dropped
+    returned_pair
     root_script_state
     shared_counter
     signature_change

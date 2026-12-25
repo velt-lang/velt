@@ -49,6 +49,8 @@ mod run_time_accessors;
 mod stringify_args;
 #[path = "scaling/struct_tuples.rs"]
 mod struct_tuples;
+#[path = "scaling/wrapper_args.rs"]
+mod wrapper_args;
 
 use std::sync::{Mutex, MutexGuard};
 

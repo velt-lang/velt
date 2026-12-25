@@ -45,7 +45,7 @@ fn dynamic_writes<'a>(cx: &'a Ctx<'_>) -> Vec<&'a Write> {
 pub(crate) fn note_dynamic_writes(cx: &mut Ctx) {
     let found = dynamic_orders(cx);
     (cx.key_orders).extend(found.iter().map(|&d| (d, OPTIONAL_WRITE.to_vec())));
-    cx.dynamic_orders = found;
+    cx.for_reload.dynamic_orders = found;
 }
 
 /// The types [`note_dynamic_writes`] notes.

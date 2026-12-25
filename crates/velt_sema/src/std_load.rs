@@ -185,6 +185,11 @@ impl Default for StdLoads {
 /// driver answers the same for every check of one program.
 pub type PrebuiltFn<'a> = dyn Fn(usize) -> bool + Sync + 'a;
 
+/// Whether the build links an object that defines the plain function of std of this qualified name
+/// (velt_common `std_hooks/prebuilt.rs` "Entries", `crate::entries`): `Some(sites)` with whether
+/// its callers pass it their call site. Then its body is not checked, and lowering declares it.
+pub type EntryFn<'a> = dyn Fn(&str) -> Option<bool> + Sync + 'a;
+
 /// How a check loads what it demands: the driver's callback, and what it served so far.
 #[derive(Clone, Copy)]
 pub struct Loads<'a> {
@@ -192,6 +197,11 @@ pub struct Loads<'a> {
     pub kept: &'a StdLoads,
     /// Which prebuilt hooks the build calls in their objects (`None`: none).
     pub prebuilt: Option<&'a PrebuiltFn<'a>>,
+    /// Which plain functions of std the build calls in its objects (`None`: none).
+    pub entries: Option<&'a EntryFn<'a>>,
+    /// The facts of a program (`noteStdUse`) the code of that object notes, asked with the first
+    /// entry taken.
+    pub entry_facts: Option<&'a (dyn Fn() -> Vec<String> + Sync + 'a)>,
     /// What std's functions throw, found once for every program (`crate::std_known`), when each
     /// std module of this check, those `run` gives too, is the one the table was made from.
     pub known: Option<&'a crate::std_known::StdKnown>,

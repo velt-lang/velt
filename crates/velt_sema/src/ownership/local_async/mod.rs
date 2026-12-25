@@ -159,6 +159,7 @@ fn infer_local_async_walked(cx: &mut Ctx) {
     graph::finish_fn_fields(cx, &mut g, &below);
     let g = g;
     let mut p = Propagation::new(cx, &g);
+    p.error_ty = as_error::class(cx);
     for &(n, f, why) in &g.seeds {
         p.set(n, f, why);
     }
@@ -372,13 +373,6 @@ fn lit_matches(cx: &Ctx, wrapped: Option<TyId>, sync: bool, l: TyId, t: TyId) ->
 /// (a closure in `Job[]` or `Box<Job>` too). The type in an instantiation that is unknown (no
 /// call gives the type arguments) stays generic, and the parameter may carry any closure.
 fn resolve_hits(cx: &mut Ctx, g: &Graph, p: &mut Propagation, done: &mut usize) {
-    for (f, ty, w) in std::mem::take(&mut p.error_hits) {
-        for t in instances(cx, g, f, ty) {
-            if !as_error::no_error(cx, t) {
-                push_instance(cx, p, t, w);
-            }
-        }
-    }
     while let Some(&(f, ty, w)) = p.hits.get(*done) {
         *done += 1;
         // A method a dispatched call may reach has instantiations no direct call shows (a
@@ -403,7 +397,7 @@ fn resolve_hits(cx: &mut Ctx, g: &Graph, p: &mut Propagation, done: &mut usize) 
                     }
                     continue;
                 }
-                None => p.wild.push(w),
+                None => p.push_wild(w),
             }
         }
         for t in instances(cx, g, f, ty) {
@@ -416,6 +410,9 @@ fn resolve_hits(cx: &mut Ctx, g: &Graph, p: &mut Propagation, done: &mut usize) 
 /// for the heap rule, any closure when `t` is still generic, and what the program made dynamic
 /// when `t` mentions a dynamic type.
 fn push_instance(cx: &Ctx, p: &mut Propagation, t: TyId, w: Why) {
+    let Some(w) = as_error::at_type(cx, t, w) else {
+        return;
+    };
     if types::throws_dynamic(cx, t) {
         p.thrown.push(w);
     }
@@ -423,7 +420,7 @@ fn push_instance(cx: &Ctx, p: &mut Propagation, t: TyId, w: Why) {
     // `Function`) what the program made dynamic (#2865: `keepAndSpawn<unknown>(job)`).
     if types::mentions_param(cx, t) {
         // Its type, a type parameter, says nothing to the reader: the label names the boundary.
-        p.wild.push(w);
+        p.push_wild(w);
     } else if types::is_dynamic(cx, t) && matches!(w.made_dyn, Some((_, None))) {
         // Thrown again, what a `catch` took (std's report of an uncaught error): a value the
         // program threw.
@@ -530,10 +527,8 @@ struct Propagation {
     /// function, the type and why, to resolve through the function's instantiations
     /// ([`resolve_hits`]).
     hits: Vec<(DefId, TyId, Why)>,
-    /// The generic values that cross as an error alone, with why, and those of them of unknown
-    /// origin as `hits`, for the instances that can be one (`as_error`).
-    as_error: FxHashMap<usize, Why>,
-    error_hits: Vec<(DefId, TyId, Why)>,
+    /// The class `Error`, in a program that has it (`as_error`).
+    error_ty: Option<TyId>,
     /// Why a crossing value of a dynamic type crosses: what the program made dynamic crosses with
     /// it (`Graph::dynamic`).
     dynamic: Vec<Why>,
@@ -549,7 +544,7 @@ struct Propagation {
     params_seen: Option<usize>,
     /// For `call_sites::crossing_results`: the results and flags handled, each call's `Ret`
     /// targets, the call by its callee node, and the function values with their types.
-    results_done: rustc_hash::FxHashSet<(usize, u8)>,
+    results_done: rustc_hash::FxHashSet<(usize, u8, bool)>,
     result_targets: FxHashMap<usize, Vec<usize>>,
     call_of: FxHashMap<usize, usize>,
     fn_values_all: Option<Vec<(DefId, TyId)>>,
@@ -563,7 +558,7 @@ struct Propagation {
     /// Crossing nodes that get an element of a container (`Graph::reads`).
     reads: Vec<(usize, Why)>,
     /// The arguments std passes to crossing parameters, by both nodes (`from_std`).
-    passed: rustc_hash::FxHashSet<(usize, usize)>,
+    passed: rustc_hash::FxHashSet<(usize, usize, bool)>,
 }
 
 impl Propagation {
@@ -586,8 +581,7 @@ impl Propagation {
             roots: g.roots.clone(),
             wild: vec![],
             hits: g.generic_roots.clone(),
-            as_error: FxHashMap::default(),
-            error_hits: vec![],
+            error_ty: None,
             dynamic,
             thrown,
             untraced: vec![],
@@ -606,7 +600,13 @@ impl Propagation {
         }
     }
 
+    /// Node `n` gets flag `f`, with all it holds.
     fn set(&mut self, n: usize, f: u8, why: Option<Why>) {
+        self.put(n, f, why.map(|w| Why { error: false, ..w }));
+    }
+
+    /// [`Self::set`], or as an error alone (`Why::error`).
+    fn put(&mut self, n: usize, f: u8, why: Option<Why>) {
         if let (CROSSES, Some(w), None) = (f, why, self.shared[n]) {
             if w.boundary == Boundary::Shared && w.via.is_none() && !w.in_value {
                 self.shared[n] = Some(w);
@@ -622,9 +622,13 @@ impl Propagation {
                 return;
             }
             if let (Some(old), Some(new)) = (self.why[n], why) {
+                if new.error && !old.error {
+                    return;
+                }
                 // So does one that hands the value over a reason that doesn't (`Why::hands_over`).
                 let handed = new.replaces(&old);
-                if handed || old.library && new.library && new.depth < old.depth {
+                let whole = old.error && !new.error;
+                if whole || handed || old.library && new.library && new.depth < old.depth {
                     self.why[n] = Some(new);
                     self.work.push((n, f));
                     // A shallower reason may step out of the library where the deeper one
@@ -661,10 +665,12 @@ impl Propagation {
                 match why {
                     Some(w) => {
                         if let Some(w) = w.step(matches!(g.nodes[m], Node::Ret(_)), site) {
-                            if f == CROSSES && self.passes_error(cx, g, (m, n), (site, w)) {
-                                continue;
+                            match f {
+                                CROSSES => {
+                                    self.flow(cx, g, m, Some(n), w, site.is_some());
+                                }
+                                _ => self.set(m, f, Some(w)),
                             }
-                            self.set(m, f, Some(w));
                         }
                     }
                     None => self.set(m, f, None),
@@ -692,7 +698,7 @@ impl Propagation {
         let ty = g.tys[n];
         // One read from fields that hold only what the graph traces crosses with those (#6013).
         let by_field = f == CROSSES && !w.library && !g.fn_fields.open_node(n);
-        if by_field {
+        if by_field && !w.error {
             self.cross_read_fields(g, n, w);
         }
         let known = |t| types::fn_like(cx, t) && (by_field || !g.unknown[n]);
@@ -751,6 +757,9 @@ impl Propagation {
         // a generic parameter's node gets its callers' concrete types.
         for &(t, site) in &g.inflows[n] {
             if let (true, Some(w)) = (f == CROSSES && t != ty, w.step(false, site)) {
+                let Some(w) = as_error::at_type(cx, t, as_error::into(cx, ty, w)) else {
+                    continue;
+                };
                 if !(by_field && types::fn_like(cx, t)) {
                     self.roots.push((t, w));
                 }

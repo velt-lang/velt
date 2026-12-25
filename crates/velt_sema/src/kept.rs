@@ -530,7 +530,7 @@ impl KeptCheck {
         let Some(before) = self.owned.before.as_deref() else {
             return Err("no context kept from before the passes".into());
         };
-        if self.owned.ctx.rounds_warned {
+        if self.owned.ctx.for_reload.rounds_warned {
             return Err("a warning of the whole check".into());
         }
         let shared = Shared(before, modules, &self.owned.assumed);
@@ -555,7 +555,7 @@ impl KeptCheck {
             // check's, but for the edited modules' own trees, which are checked as the rewrites
             // leave them, as the kept context's were.
             let (Some(kept_facts), Some(answer)) = (
-                &cx.source_facts,
+                &cx.for_reload.source_facts,
                 probe(modules, root, opts, &edited_modules),
             ) else {
                 return Err("the source rewrites and scans were not kept".into());

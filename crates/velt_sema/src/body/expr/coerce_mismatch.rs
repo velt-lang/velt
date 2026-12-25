@@ -20,6 +20,7 @@ impl FnCx<'_, '_> {
             cx.seed_reject_fn(found.ty, expected);
             cx.seed_promise_site(found.ty, expected);
             cx.seed_source_sites(found.ty, expected);
+            cx.seed_returned_fn(found.ty, expected);
         });
         // A function value whose errors take a `ReferenceError` of a `const` read before its
         // declaration: checked again with those reads stopping the program instead

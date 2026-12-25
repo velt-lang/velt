@@ -89,6 +89,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
             scope_ends: FxHashMap::default(),
             asyncx: None,
             lazy_call: false,
+            apart_callee: None,
+            apart_ret: None,
             raw_leaf: false,
             awaited_error: false,
             lazy_returns: vec![],
@@ -195,10 +197,13 @@ impl<'c, 'h> FnLower<'c, 'h> {
             | Work::ReadOwn(w)
             | Work::ByMode(w)
             | Work::Deferred(w) => Self::build_work(cx, w),
-            Work::Fn(def, targs) => Self::lower_fn(cx, *def, targs, None, 0, &[]),
-            Work::Tracked(def, targs, at) => Self::lower_fn(cx, *def, targs, Some(*at), 0, &[]),
+            Work::Fn(def, targs) => Self::lower_fn(cx, *def, targs, None, 0, &[], false),
+            Work::Apart(def, targs) => Self::lower_fn(cx, *def, targs, None, 0, &[], true),
+            Work::Tracked(def, targs, at) => {
+                Self::lower_fn(cx, *def, targs, Some(*at), 0, &[], false)
+            }
             Work::Frozen(def, targs, mask, at, fns) => {
-                Self::lower_fn(cx, *def, targs, *at, *mask, fns)
+                Self::lower_fn(cx, *def, targs, *at, *mask, fns, false)
             }
             Work::Glue(g, t) => Self::build_glue(cx, *g, *t),
             Work::Thunk(kind, def, targs) => Self::build_thunk(cx, *kind, *def, targs),
@@ -280,7 +285,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.cx.kind(t)
     }
 
-    /// A user function instance; `caller` is the call site of a caller-tracking instance.
+    /// A user function instance; `caller` is the call site of a caller-tracking instance, `apart`:
+    /// its caller takes the result apart (apart_returns.rs).
     fn lower_fn(
         cx: &'c mut Cx<'h>,
         def: DefId,
@@ -288,6 +294,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         caller: Option<SrcLoc>,
         frozen: u64,
         fns: &[super::frozen::KnownFn],
+        apart: bool,
     ) -> Function {
         let hir_prog = cx.hir;
         let hir::Def::Fn(f) = hir_prog.def(def) else {
@@ -295,6 +302,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
         };
         if frozen != 0 && (f.is_generator || f.is_async) {
             ice("a frozen instance of an async function or generator");
+        }
+        if cx.hir.entry_of(def).is_some() {
+            return cx.declare_entry(f, caller.is_some());
         }
         if f.is_generator {
             return Self::build_gen_fn(cx, def, targs);
@@ -316,6 +326,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 .then_some(super::srcloc::UNKNOWN_LOC)
         });
         let ret = lw.sub(f.ret);
+        lw.apart_ret = apart.then(|| lw.cx.apart_ty(ret)).flatten();
+        let ret = lw.apart_ret.unwrap_or(ret);
         lw.ret_ty = Some(ret);
         lw.throws = lw.cx.fn_throws(f, targs);
         lw.ctor_self = lw.ctor_class(def, f);
@@ -381,6 +393,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
         if frozen != 0 {
             // `_Z` follows no mangled name, list or `_L` suffix either.
             symbol.push_str(&format!("_Z{frozen:x}"));
+        }
+        if apart {
+            symbol.push_str("_P");
         }
         for k in fns {
             // `_K` neither: the param, the closure and its instance.
@@ -682,7 +697,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 }
                 // A call's promise returned unstarted (async_fn/lazy_return.rs).
                 self.lazy_call |= self.lazy_return(v);
-                let op = self.consume(v);
+                let op = self.returned_value(v);
                 self.lazy_call = false;
                 self.emit_return(Some(op));
             } else {
