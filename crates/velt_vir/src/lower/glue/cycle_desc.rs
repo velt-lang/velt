@@ -189,7 +189,7 @@ impl super::super::Cx<'_> {
             _ => false,
         };
         let words = [
-            Some(Glue::Trace),
+            Some(self.own_trace(ty)),
             disposes.then_some(Glue::CycleDispose),
             Some(Glue::CycleFields),
             Some(Glue::CycleFree),
@@ -215,6 +215,14 @@ impl super::super::Cx<'_> {
         id
     }
 
+    /// The trace glue of an object of exactly the class `ty`.
+    fn own_trace(&mut self, ty: TyId) -> Glue {
+        match self.traceable(ty) {
+            true => Glue::Trace,
+            false => Glue::ObjTrace,
+        }
+    }
+
     /// May an object of class `ty` hold a reference its trace glue does not report: a function's
     /// captures, what an `any`, an interface value or a promise holds, `shared` values and a record
     /// view's source? An object of another counted class is reported, and asked for itself.
@@ -233,7 +241,7 @@ impl super::super::Cx<'_> {
                 | TyKind::Shared(_) => return true,
                 TyKind::Array(e) | TyKind::Option(e, _) => work.push(e),
                 TyKind::Adt(..) if self.is_class(t) => {
-                    if self.record_view(t) || !self.traceable(t) {
+                    if self.record_view(t) || !self.traceable(t) && !self.tracked_class(t) {
                         return true;
                     }
                     if !self.counted(t) {
@@ -315,7 +323,8 @@ impl super::super::Cx<'_> {
         descs.sort_by_cached_key(|&(t, d)| (self.type_key(t), d.0));
         let mut relocs = vec![];
         for (i, (t, d)) in descs.iter().enumerate() {
-            let trace = self.func(Work::Glue(Glue::Trace, *t));
+            let own = self.own_trace(*t);
+            let trace = self.func(Work::Glue(own, *t));
             relocs.push(((8 + i * 16) as u32, Const::Func(trace)));
             relocs.push(((8 + i * 16 + 8) as u32, Const::Static(*d)));
         }
