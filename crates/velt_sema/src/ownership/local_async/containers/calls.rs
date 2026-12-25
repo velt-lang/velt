@@ -393,7 +393,7 @@ fn std_does(cx: &Ctx, f: DefId) -> Option<Does> {
         | (
             "Record",
             "recordDelete" | "recordHas" | "recordInAny" | "recordSize" | "recordKeyNames"
-            | "recordValues" | "recordEntries",
+            | "recordLoopKeys" | "recordValues" | "recordEntries",
         )
         | ("Channel", "receive" | "tryReceive" | "close")
         | ("Object", "keys" | "values" | "entries") => Some(Does::Reads),

@@ -116,6 +116,7 @@ keys! {
     record_in_any => "RECORD_IN_ANY", "recordInAny";
     record_is_null_proto => "RECORD_IS_NULL_PROTO", "recordIsNullProto";
     record_key_names => "RECORD_KEY_NAMES", "recordKeyNames";
+    record_loop_keys => "RECORD_LOOP_KEYS", "recordLoopKeys";
     record_json => "RECORD_JSON", "recordJson";
     record_json_keys => "RECORD_JSON_KEYS", "recordJsonKeys";
     record_json_at => "RECORD_JSON_AT", "recordJsonAt";
