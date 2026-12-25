@@ -104,6 +104,7 @@ impl FnCx<'_, '_> {
         span: Span,
         call: impl FnOnce(&mut Self, hir::Expr, Vec<hir::Expr>) -> hir::Expr,
     ) -> hir::Expr {
+        self.note_rejection_taken(name, args.len());
         self.demand_promise_members();
         let recv = self.share_if_place(recv);
         let t = self.new_local("<held>", any, false, span, LocalKind::Temp);

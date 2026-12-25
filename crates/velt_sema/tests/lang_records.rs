@@ -188,3 +188,44 @@ fn a_record_of_a_missing_type_reports_the_type() {
     let errors = err_src(to);
     assert_eq!(errors.matches("error:").count(), 1, "{errors}");
 }
+
+/// A program that writes a `Meta` through `any` after giving a copy of it as a
+/// `Record<string, string | boolean | undefined>` straight to `f`, whose parameter `obj` is used
+/// by `body`: the copy is accepted only when `f` only reads it.
+fn copy_given_to(body: &str) -> String {
+    format!(
+        "interface Meta {{ name?: string; [key: string]: string | undefined; }}
+         function f(obj: Record<string, string | boolean | undefined>): string {{ {body} }}
+         function main() {{
+             const ctx: any = {{ metas: [] }};
+             const m: Meta = {{ name: \"a\", content: \"b\" }};
+             ctx.metas.push(m);
+             console.log(f(m), m.name);
+             ctx.metas[0].name = \"c\";
+         }}"
+    )
+}
+
+#[test]
+fn a_record_copy_given_to_a_callee_that_only_reads_it_is_accepted() {
+    // Each of these reads goes through std's `Record`, whose map is made at its first write: the
+    // reads test it for `null` (a read of the record), then read it narrowed.
+    for body in [
+        "let s = \"\"; for (const k in obj) s += k; return s;",
+        "return Object.entries(obj).map(([k, v]) => k + \"=\" + String(v)).join(\" \");",
+        "return Object.keys(obj).join(\",\");",
+        "return Object.values(obj).join(\",\");",
+        "return String(obj[\"name\"] ?? \"none\");",
+    ] {
+        ok_src(&copy_given_to(body));
+    }
+}
+
+/// A write of a value the record can hold reaches it (a view, `lang_record_call_writes`); of another
+/// it is refused.
+#[test]
+fn a_record_given_to_a_callee_that_writes_another_kind_into_it_is_refused() {
+    ok_src(&copy_given_to("obj[\"name\"] = \"b\"; return \"\";"));
+    let e = err_src(&copy_given_to("obj[\"name\"] = true; return \"\";"));
+    assert!(e.contains("which a `Meta` cannot hold"), "{e}");
+}

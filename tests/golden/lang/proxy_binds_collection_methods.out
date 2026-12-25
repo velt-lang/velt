@@ -1,0 +1,60 @@
+Loud.get q
+loud 7
+miss undefined
+chain 4
+add true
+un get TypeError Method Map.prototype.get called on incompatible receiver #<Map>
+un has TypeError Method Set.prototype.has called on incompatible receiver #<Set>
+un keys TypeError Method Map.prototype.keys called on incompatible receiver #<Map>
+un values TypeError Method Set.prototype.values called on incompatible receiver #<Set>
+un for TypeError Method Map.prototype.entries called on incompatible receiver #<Map>
+un spread TypeError Method Set.prototype.values called on incompatible receiver #<Set>
+un forEach TypeError Method Set.prototype.forEach called on incompatible receiver #<Set>
+forEach 10
+throw RangeError cb 1
+a 1
+c 3
+d 4
+late 9
+mutate 4
+break x
+call 1
+apply true
+other this TypeError Method Map.prototype.get called on incompatible receiver #<Set>
+obj this TypeError Method Map.prototype.get called on incompatible receiver #<Object>
+undef this TypeError Method Map.prototype.get called on incompatible receiver undefined
+differ false
+name [ 'set', [Function: set] ]
+next { value: 'a', done: false }
+1 3 true
+a 1
+b 2
+c 3
+[ 1, 2, 3 ] 3
+one 2
+1 one
+{ a: 1 } [ 1, 2 ]
+[ 'one', [ 1, 2 ] ] [
+  'set',
+  'set(2)',
+  'set',
+  'set(2)',
+  'get',
+  'get(1)',
+  'size',
+  'Symbol(Symbol.iterator)',
+  'Symbol(Symbol.iterator)(0)',
+  'values',
+  'values(0)'
+]
+4 [ 3, 1, 2, 4 ] [ 6, 2, 4, 8 ] 3-1-2-4
+3
+1
+2
+4
+true [ 1, 2, 3, 4 ]
+1 0 true false
+2 1 true false
+3 2 true false
+4 3 true false
+[ true, true, true, true ] true true

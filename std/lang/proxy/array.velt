@@ -10,7 +10,7 @@
 // element, every write, `in` test and delete goes through the traps, in Node's order.
 
 import { Proxy } from "velt/lang/proxy";
-import { anyMethodCalled, inline, noteStdUse } from "velt/lang/intrinsics";
+import { anyMethodCalled, inline, noteStdUse, stdUsed } from "velt/lang/intrinsics";
 import { cutHoles, methodBegin, methodEnd, trapBegin, trapEnd } from "velt/lang/proxy/holes";
 import {
   PROXY_DELETE_PROPERTY,
@@ -28,6 +28,7 @@ import { proxyReverse, proxySort } from "velt/lang/proxy/array_order";
 import { arrayMethodApply } from "velt/lang/proxy/array_apply";
 import { arrayMethodName, concatArgs } from "velt/lang/proxy/array_names";
 import { proxySearch } from "velt/lang/proxy/array_search";
+import { collectionApply } from "velt/lang/proxy/collection";
 import { proxyArrayVisit, proxyFind } from "velt/lang/proxy/array_visit";
 
 /**
@@ -40,14 +41,17 @@ import { proxyArrayVisit, proxyFind } from "velt/lang/proxy/array_visit";
  */
 export class ArrayMethod {
   name: string;
+  // The class of a `Map`'s or a `Set`'s method (collection.velt), `""` for an array's.
+  #of: string;
   // `bind`'s `this` and leading arguments (`null`: not bound).
   #self: any;
   #bound: any[] | null;
 
-  constructor(name: string) {
+  constructor(name: string, of: string = "") {
     // Lowering tests a function read through `any` for one only where one is made.
     noteStdUse("arrayMethod");
     this.name = name;
+    this.#of = of;
     this.#self = undefined;
     this.#bound = null;
   }
@@ -66,15 +70,22 @@ export class ArrayMethod {
    */
   [THIS_FN_APPLY](self: any, args: any[]): any {
     const b = this.#bound;
-    if (b == null) {
-      return arrayMethodApply(this.name, self, args);
+    const on = b == null ? self : this.#self;
+    const all = b == null ? args : concatArgs(b, args);
+    if (stdUsed("fnMethods") && this.#of !== "") {
+      return collectionApply(this.#of, this.name, on, all);
     }
-    return arrayMethodApply(this.name, this.#self, concatArgs(b, args));
+    return arrayMethodApply(this.name, on, all);
+  }
+
+  /** Does it run on another `this` than the proxy it is called on: bound, or a collection's? */
+  get apart(): boolean {
+    return this.#bound != null || this.#of !== "";
   }
 
   /** `m.bind(self, ...bound)`: the method on `self`, its arguments after `bound`. */
   [THIS_FN_BIND](self: any, bound: any[]): Function {
-    const m = new ArrayMethod(this.name);
+    const m = new ArrayMethod(this.name, this.#of);
     const b = this.#bound;
     if (b == null) {
       m.#self = self;

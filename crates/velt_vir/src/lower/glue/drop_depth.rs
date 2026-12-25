@@ -113,6 +113,10 @@ impl Cx<'_> {
         if !self.needs_drop(t) || !seen.insert(t) {
             return false;
         }
+        // What an error keeps of a `cause`, in a program that gives none: it refers to nothing.
+        if matches!(self.kind(t), TyKind::Adt(d, _) if self.no_cause(d)) {
+            return false;
+        }
         // The kept keys of an object: their own drop is bracketed (`Glue::ExtrasDrop`), so an
         // object without any drops as one of a type that keeps none.
         if !fns && self.is_extra_keys(t) {

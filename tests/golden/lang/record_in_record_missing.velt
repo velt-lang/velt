@@ -1,0 +1,7 @@
+// A key written on a record that isn't there: Node's `TypeError` (#7037), as for an array or an object
+// (`record_present.rs`), not a write that is lost.
+const r: Record<string, Record<string, number>> = { x: { n: 1 } };
+r["x"]["n"] = 2;
+console.log(r);
+r["y"]["n"] = 1;
+console.log("not reached");

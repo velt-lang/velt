@@ -155,8 +155,8 @@ pub(super) struct Passed(How, Mode);
 
 impl Cx<'_> {
     /// Did sema demand every hook formatting glue may call? Only then can a class's table hold
-    /// that glue: lowering builds it with the table, before it knows that a slot is read
-    /// (`glue/slot_uses.rs`). A program where this is false formats no object: live code that does
+    /// that glue: lowering builds it once some function reads the slot, before it knows whether the
+    /// program runs that function (`glue/slot_uses.rs`). A program where this is false formats no object: live code that does
     /// has `Construct::Format`.
     pub(super) fn format_demanded(&self) -> bool {
         use velt_common::std_hooks::hook_index::{int_push, uint_push};

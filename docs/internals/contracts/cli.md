@@ -998,7 +998,9 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   `target/velt-native/<triple>/` (built with zig when missing), and fails if one is missing; without targets it publishes the
   sources only, which whoever installs the package builds; with `native.prebuilt` the package's release
   has them (native_abi.md);
-  `--native-only` adds bundles for targets not yet published to the published version.
+  `--native-only` adds bundles for targets not yet published to the published version. The package's
+  license files go with it (manifest.md "Archives") and are named: `License LICENSE-APACHE, LICENSE-MIT`;
+  a link and a name that only begins like one are left out with a warning.
 - `fmt` formats in place (no paths: the package's `package.velt` and the `.velt`/`.ts`/`.tsx`
   files of `src/`, or all `.velt` under cwd outside a package; a directory path: its `.velt`
   files, plus `.ts`/`.tsx` (not `.d.ts`) under a package's `src/` and `tests/`; skips

@@ -1,0 +1,19 @@
+shaped {"a":1,"b":"two"} a,b a,b [object Object]
+  { a: 1, b: 'two' } 2 {"a":1,"b":"two"} two
+empty {}   [object Object]
+  {} 0 {} undefined
+copy {"a":1,"b":"two"} a,b a,b [object Object]
+  { a: 1, b: 'two' } 2 {"a":1,"b":"two"} two
+copy of empty {}   [object Object]
+  {} 0 {} undefined
+rest {"b":"two"} b b [object Object]
+  { b: 'two' } 1 {"b":"two"} two
+{"a":1,"b":2} {"a":1,"b":2,"z":26} a,b,z { a: 1, b: 2, z: 26 }
+{} {"z":26} z { z: 26 }
+{"a":1,"b":2} {"a":1,"b":2,"z":26} a,b,z { a: 1, b: 2, z: 26 }
+{} {"z":26} z { z: 26 }
+written {"k":"v"} k k [object Object]
+  { k: 'v' } 1 {"k":"v"} undefined
+emptied {}   [object Object]
+  {} 0 {} undefined
+false true true true false

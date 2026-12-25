@@ -1,6 +1,6 @@
 //! A number key on an object through `any` (`t[5]`, `t[7] = v`): the member its text names, as in
 //! JavaScript. An object whose type keeps the keys it lacks (extra_keys.rs) may have any such
-//! key, so the number is written out and looked up as a string key is. A fixed shape has only
+//! key, and so may a record: the number is written out and looked up as a string key is. A fixed shape has only
 //! the fields its type names with a number (`{ 7: "s" }`), which are compared as numbers.
 
 use velt_sema::hir::TyId;
@@ -24,11 +24,15 @@ impl FnLower<'_, '_> {
             return;
         };
         let arg = |l: vir::Local| Operand::Copy(Place::local(l));
-        if self.cx.extras_slot(ty).is_some() {
+        let record = self.prelude_record(ty).is_some();
+        if record || self.cx.extras_slot(ty).is_some() {
             let text = Place::local(self.temp(Ty::Agg(STR_AGG)));
             self.push_scope(ScopeKind::Block);
-            hooks::extra_key_text(self, Construct::ExtraKeys, ty::F64::arg(arg(i)))
-                .emit_to(self, text.clone());
+            match record {
+                true => self.float_text_into(arg(i), text.clone()),
+                false => hooks::extra_key_text(self, Construct::ExtraKeys, ty::F64::arg(arg(i)))
+                    .emit_to(self, text.clone()),
+            }
             self.pop_scope();
             let key = self.addr(text.clone());
             let st = self.direct_glue(g, ty, vec![arg(data), key, arg(last)]);

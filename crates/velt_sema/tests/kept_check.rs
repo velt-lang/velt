@@ -548,3 +548,18 @@ fn a_reload_of_an_edit_adding_a_wrapper_s_cast_is_refused() {
         (kept.reload(&l.modules, l.root, &names, CheckOptions::default())).expect_err("refused");
     assert!(e.contains("returns or throws"), "{e}");
 }
+
+/// So does giving back a value of type `any` as that type, which only the types tell
+/// (`throws::wrappers::found`).
+#[test]
+fn a_reload_of_an_edit_giving_back_an_any_as_a_wrapper_is_refused() {
+    let base = "const held = new Map<string, any>();\nfunction main(): void {\n  console.log(same((n: number) => n)(1));\n}\nfunction same<T extends (...a: any[]) => any>(f: T): T {\n  return f            ;\n}\n";
+    let edited = base.replace("return f            ;", "return held.get(\"x\");");
+    assert_eq!(base.len(), edited.len());
+    let (_, kept) = program_and_kept(base);
+    let l = load_src(&edited);
+    let names = vec![("main".to_string(), "same".to_string())];
+    let e =
+        (kept.reload(&l.modules, l.root, &names, CheckOptions::default())).expect_err("refused");
+    assert!(e.contains("returns or throws"), "{e}");
+}

@@ -1,0 +1,10 @@
+2
+caught RangeError: limit
+subclass caught RangeError: limit
+method caught RangeError: limit
+typed RangeError: limit
+argument RangeError: limit
+array RangeError: limit
+map RangeError: limit
+field RangeError: limit
+TypeError: other 3

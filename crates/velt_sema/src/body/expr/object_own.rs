@@ -163,7 +163,7 @@ impl FnCx<'_, '_> {
         }
         // A symbol constant names the member it keys, as in `KEY in o`; a proxy's trap sees the
         // symbol itself.
-        if let Some(name) = self.symbol_key_of(k).filter(|_| self.uses_proxy()) {
+        if let Some(name) = self.symbol_const_of(k).filter(|_| self.uses_proxy()) {
             let name = synth(ast::ExprKind::Lit(ast::Lit::Str(name)), k.span);
             let (o, k) = (ty::Any::of(o.clone()), ty::Symbol::of(k.clone()));
             let call = hooks::any_has_own_sym(o, ty::Str::of(name), k);

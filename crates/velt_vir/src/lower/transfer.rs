@@ -119,6 +119,8 @@ impl Cx<'_> {
         let parts = match self.kind(t) {
             TyKind::Dyn(d, _) if self.hir.function() == Some(d) => vec![],
             TyKind::Closure(_) | TyKind::FnPtr { .. } => vec![],
+            // What an error keeps of a `cause`, in a program that gives none.
+            TyKind::Adt(d, _) if self.no_cause(d) => vec![],
             // `any`, `unknown` and `object` may hold any value.
             _ if self.is_dynamic(t) => return true,
             TyKind::Dyn(d, _) => {
@@ -216,6 +218,8 @@ impl Cx<'_> {
         let parts = match self.kind(t) {
             TyKind::Dyn(..) | TyKind::Closure(_) | TyKind::FnPtr { .. } => return true,
             TyKind::Shared(_) | TyKind::Promise(..) => return false,
+            // What an error keeps of a `cause`, in a program that gives none.
+            TyKind::Adt(d, _) if self.no_cause(d) => return false,
             TyKind::Array(e) => vec![e],
             TyKind::Adt(..) if self.is_class(t) => match self.class_family_fields(t) {
                 Some(parts) => parts,
