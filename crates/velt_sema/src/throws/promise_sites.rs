@@ -714,7 +714,7 @@ impl Ctx<'_> {
     }
 
     /// All of them.
-    fn promise_sites_in(&self, range: Span, promise: TyId) -> Vec<Span> {
+    pub(super) fn promise_sites_in(&self, range: Span, promise: TyId) -> Vec<Span> {
         self.matching_sites(range, promise).collect()
     }
 

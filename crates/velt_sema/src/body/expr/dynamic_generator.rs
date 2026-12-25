@@ -13,6 +13,7 @@ use velt_common::std_hooks::{hook_index as ix, HOOKS};
 use velt_common::Span;
 
 use crate::body::FnCx;
+use crate::ctx::Ctx;
 use crate::hir::{self, ExprKind as H, TyKind};
 
 impl FnCx<'_, '_> {
@@ -74,24 +75,46 @@ impl FnCx<'_, '_> {
         Ok(self.mk(call, exp, span))
     }
 
-    /// A dynamic value is converted to `exp`: the generators it may hold are values of the
-    /// generator types there (#5864). Each such type gets a conversion function
-    /// (`dynamic_fn_views.rs`), and one written without an error type takes `any`'s errors.
+    /// A dynamic value is converted to `exp` ([`Ctx::note_generators_of`]).
     pub(super) fn note_generator_views(&mut self, exp: hir::TyId, span: Span) {
         // What a function held as `any` returns is no cast ([`Self::dynamic_generator`]).
         if self.cx.scopes[self.module].is_std || self.dyn_fn.forwarding {
             return;
         }
-        let gens = self.cx.generators_in(exp);
+        let at = (self.module, span);
+        (self.cx).note_generators_of(exp, self.cx.cast_range, self.body_def, at);
+    }
+}
+
+impl Ctx<'_> {
+    /// A dynamic value is converted to `exp`, in the type of an assertion written at `cast`, in
+    /// the body of `body`: the generators it may hold are values of the generator types there
+    /// (#5864). Each such type gets a conversion function (`dynamic_fn_views.rs`), and one
+    /// written without an error type takes `any`'s errors.
+    pub(crate) fn note_generators_of(
+        &mut self,
+        exp: hir::TyId,
+        cast: Option<Span>,
+        body: Option<hir::DefId>,
+        (module, span): (usize, Span),
+    ) {
+        let gens = self.generators_in(exp);
         if gens.is_empty() {
             return;
         }
         // Their `next()` is called on the program's behalf.
-        self.cx.method_facts.any_iterated = true;
-        self.cx.any_generator_casts = true;
-        self.cx.seed_any_generators(exp, &gens, self.cx.cast_range);
+        self.method_facts.any_iterated = true;
+        self.any_generator_casts = true;
+        self.seed_any_generators(exp, &gens, cast);
+        let own = self.ty.core(exp).unwrap_or(exp);
         for g in gens {
-            self.note_fn_views(g, span);
+            // In a member of an object type, one whose errors are taken: no object held as `any`
+            // has that type, so it is built from the members of the one held, which lowering reads
+            // by name (velt_vir `any_object_fill.rs`).
+            if g != own && self.generator_takes_errors(g) {
+                self.note_dyn_members(body);
+            }
+            self.note_fn_views_in(g, module, span);
         }
     }
 }
