@@ -533,6 +533,9 @@ impl Before {
             if !seen.insert(c) || self.cuts.contains_key(&c) {
                 continue;
             }
+            if matches!(c, Code::Fn(d) if cx.throws_unsaid(d)) {
+                continue;
+            }
             for u in self.uses.of(c).to_vec() {
                 match u.from {
                     Code::Fn(d) => {

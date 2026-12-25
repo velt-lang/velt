@@ -381,6 +381,31 @@ impl Bodies<'_, '_> {
         }
     }
 
+    /// May the promise `e` makes reject? Where its type says nothing of errors, an async function
+    /// among what it is made of that shows one, or a call whose function isn't known, may.
+    fn may_reject(&self, e: &Expr) -> bool {
+        let error = self.cx.ty.promise_error(e.ty);
+        if error.is_none_or(|t| !self.cx.no_errors(t)) {
+            return true;
+        }
+        struct Calls<'a, 'm>(&'a Ctx<'m>, bool);
+        impl Visit for Calls<'_, '_> {
+            fn expr(&mut self, e: &Expr) {
+                self.1 |= match &e.kind {
+                    E::Call { callee, .. } => match callee {
+                        Callee::Def(d, _) => !self.0.throws_unsaid(*d),
+                        Callee::Intrinsic(_) => false,
+                        _ => true,
+                    },
+                    _ => false,
+                };
+            }
+        }
+        let mut calls = Calls(self.cx, false);
+        walk::expr(e, &mut calls);
+        error != Some(self.cx.ty.never) && calls.1
+    }
+
     fn is_list(&self, t: TyId) -> bool {
         matches!(self.cx.ty.kind(t), TyKind::Array(_) | TyKind::Tuple(_))
     }
@@ -495,7 +520,7 @@ impl Bodies<'_, '_> {
                 let caught = self.may_catch(e.span)
                     || !self.caught.thrown.contains(&call_at(e))
                     || (self.given && matches!(how, Held::Returned(_)));
-                if all && caught && self.cx.ty.promise_error(e.ty) != Some(self.cx.ty.never) {
+                if all && caught && self.may_reject(e) {
                     return;
                 }
                 let Some((first, rest)) = args.split_first() else {
