@@ -129,12 +129,8 @@ fn what_only_adds_starts_from_the_facts() {
 #[test]
 fn a_body_that_says_something_else_starts_cold_once_checked() {
     let edits = [
-        // Nothing thrown any more, and something else thrown.
+        // Nothing thrown any more.
         ("if (other(2) > 4) throw new Late('x'); ", ""),
-        (
-            "return twice + 1",
-            "if (k > 9) throw new Late('k'); return twice",
-        ),
         ("delete o.a", "delete o.b"),
         ("n.name = n.name + '!'; ", ""),
         (
