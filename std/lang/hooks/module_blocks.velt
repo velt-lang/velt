@@ -409,7 +409,7 @@ function newBlock(desc: usize): usize {
   if (word !== 0) {
     const r = recordOf(ld(word), desc);
     if (r !== 0) {
-      return takeOver(desc, r);
+      return takeOver(desc, r, newerEntry(ld(word), r));
     }
   }
   const p = allocBlock(desc);
@@ -441,18 +441,37 @@ function recordOf(r: usize, desc: usize): usize {
 }
 
 /**
+ * The entry of a version after the one of record `r` that took the block over already, or 0;
+ * `newest`: the last version's record. Code of the version of `r` reached module state only now, and
+ * the initializers ran since, as they are in the later one.
+ */
+function newerEntry(newest: usize, r: usize): usize {
+  for (let at = newest; at !== r; at = ld(at + R_PREV)) {
+    const e = entryOf(ld(at + R_DESC));
+    if (e !== 0) {
+      return e;
+    }
+  }
+  return 0;
+}
+
+/**
  * The block of the version before for `desc`, a reload's version whose layout is the same and whose
  * changed initializers `r` lists: they run over the values in the block, every other slot stays as
  * it is. A value replaced is not dropped: code that runs since before the reload may hold it
  * uncounted, as nothing assigns a module `const`. An initializer that throws reports the error and
  * leaves its slot alone. A slot the root file's `main` has not reached yet is initialized there.
+ * With a `newer` entry (`newerEntry`) none runs.
  */
 @noInline
-function takeOver(desc: usize, r: usize): usize {
-  const before = entryOf(ld(r + R_FROM));
+function takeOver(desc: usize, r: usize, newer: usize): usize {
+  const before = newer !== 0 ? newer : entryOf(ld(r + R_FROM));
   const p = ld(before + 8);
   const done = ld(before + 16);
   use(addEntry(desc, p, done));
+  if (newer !== 0) {
+    return p;
+  }
   st(r + R_RUNNING, 1);
   const n = ld(r + R_COUNT);
   for (let i: usize = 0; i < n; i++) {

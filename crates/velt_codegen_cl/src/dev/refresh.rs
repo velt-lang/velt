@@ -8,8 +8,8 @@
 //! changed though its own text did not ([`super::DevSession::edited_are`]). A closure it only made,
 //! which will read the slot when it is called, is no reader: a component stays the one it is when a
 //! style it uses changes. Which function an indirect call reaches isn't known, so with one in what
-//! an initializer runs, every function of that signature it could have handed on or found in a slot
-//! counts as called.
+//! an initializer runs, every function of that signature counts as called that any initializer names,
+//! itself or in what it runs.
 //!
 //! The program runs them at its first access of module state through the new version's descriptor,
 //! under the module lock (std/lang/hooks/module_blocks.velt `takeOver`), from the [`Record`] made
@@ -129,6 +129,9 @@ pub(crate) fn names(program: &Program, slots: &[u32]) -> Vec<String> {
     slots.iter().filter_map(name).collect()
 }
 
+/// The functions of std/lang/hooks/error.velt, which writes the report of an uncaught error.
+const REPORT: &str = "_V3stdP4langP5hooksP5errorN";
+
 /// What one function does itself, as far as the slots its caller reads are concerned.
 #[derive(Default)]
 struct Does {
@@ -150,19 +153,25 @@ pub(crate) struct Readers<'p> {
     does: FxHashMap<usize, Does>,
     /// The initializer of each slot.
     slots: FxHashMap<u32, usize>,
+    /// The functions the initializers name in all they run, by signature: what an indirect call in
+    /// one may reach.
+    named: FxHashMap<Signature, Vec<usize>>,
 }
 
 impl<'p> Readers<'p> {
     pub fn new(program: &'p Program) -> Readers<'p> {
         let slots = program.funcs.iter().enumerate();
-        Readers {
+        let mut readers = Readers {
             program,
             hooks: StateHooks::new(),
             does: FxHashMap::default(),
             slots: slots
                 .filter_map(|(i, f)| Some((slot_of(&f.symbol)?, i)))
                 .collect(),
-        }
+            named: FxHashMap::default(),
+        };
+        readers.find_named();
+        readers
     }
 
     /// `changed`, the slots whose initializers ran one of the functions `ran`, and those whose
@@ -197,44 +206,55 @@ impl<'p> Readers<'p> {
     /// it calls one of `ran`.
     fn reads(&mut self, slot: u32, ran: &FxHashSet<&str>) -> Option<FxHashSet<u32>> {
         let mut out = FxHashSet::default();
-        let mut seen = FxHashSet::default();
-        let mut names: Vec<usize> = vec![];
-        let mut indirect: Vec<Signature> = vec![];
-        let mut todo = vec![*self.slots.get(&slot)?];
-        loop {
-            while let Some(f) = todo.pop() {
-                if !seen.insert(f) {
-                    continue;
-                }
-                if (self.program.funcs.get(f)).is_some_and(|f| ran.contains(&*f.symbol)) {
-                    return None;
-                }
-                let does = self.does(f);
-                for s in &does.indirect {
-                    if !indirect.contains(s) {
-                        indirect.push(s.clone());
-                    }
-                }
-                todo.extend(&does.calls);
-                names.extend(&does.names);
-                for r in does.reads.clone() {
-                    let r = r?;
-                    // A function kept in that slot, for an indirect call.
-                    if out.insert(r) {
-                        if let Some(&init) = self.slots.get(&r) {
-                            names.extend(self.does(init).names.clone());
-                        }
-                    }
-                }
+        for f in self.runs(vec![*self.slots.get(&slot)?]) {
+            if (self.program.funcs.get(f)).is_some_and(|f| ran.contains(&*f.symbol)) {
+                return None;
             }
-            let program = self.program;
-            let called = |f: &usize| {
-                (program.funcs.get(*f))
-                    .is_some_and(|f| indirect.iter().any(|(p, r)| f.params == *p && f.ret == *r))
-            };
-            todo.extend(names.iter().filter(|f| !seen.contains(f) && called(f)));
-            if todo.is_empty() {
-                return Some(out);
+            for r in &self.does(f).reads {
+                out.insert((*r)?);
+            }
+        }
+        Some(out)
+    }
+
+    /// The functions that run when those of `todo` do, them included. An indirect call reaches
+    /// every function of its signature that any initializer names in all it runs: whatever one
+    /// finds in a slot, or gets from a function it calls, was put there by an initializer.
+    fn runs(&mut self, mut todo: Vec<usize>) -> FxHashSet<usize> {
+        let mut seen = FxHashSet::default();
+        while let Some(f) = todo.pop() {
+            if !seen.insert(f) {
+                continue;
+            }
+            let does = self.does(f);
+            todo.extend(&does.calls);
+            for s in does.indirect.clone() {
+                todo.extend(self.named.get(&s).into_iter().flatten());
+            }
+        }
+        seen
+    }
+
+    /// Finds [`Readers::named`]: what the initializers name in all they run, which grows with what
+    /// their indirect calls reach.
+    fn find_named(&mut self) {
+        let inits: Vec<usize> = self.slots.values().copied().collect();
+        let mut found = 0;
+        loop {
+            let mut named: FxHashSet<usize> = FxHashSet::default();
+            for f in self.runs(inits.clone()) {
+                named.extend(&self.does(f).names);
+            }
+            if named.len() == found {
+                return;
+            }
+            found = named.len();
+            self.named.clear();
+            for f in named {
+                if let Some(func) = self.program.funcs.get(f) {
+                    let of = (func.params.clone(), func.ret);
+                    self.named.entry(of).or_default().push(f);
+                }
             }
         }
     }
@@ -251,6 +271,11 @@ impl<'p> Readers<'p> {
         let mut out = Does::default();
         // The state's own functions: their callers name the slot.
         if func.symbol.starts_with("_Gmodule_") && slot_of(&func.symbol).is_none() {
+            return out;
+        }
+        // Nor is a value made of what the report of an uncaught error runs (an error's `toString`):
+        // the initializer threw.
+        if func.symbol.starts_with(REPORT) {
             return out;
         }
         // Dropping a value runs no initializer's code.

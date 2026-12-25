@@ -179,6 +179,8 @@ optimized from the running version's kept state; see [the warm front end](dev-wa
    - One that throws is reported (`Uncaught …`) and leaves its slot as it is; the next version
      runs it again. A fault that no `catch` could take, as an index out of bounds, ends the program,
      as anywhere.
+   - A module-level `let` whose initializer reads a value that is made again starts again too, also
+     when the program has assigned it since.
    - A replaced value is not dropped: code that runs since before the save may hold it uncounted,
      as nothing assigns a module `const`. So that this is bounded, a save that would replace one
      when the process has grown by 512 MB since the first was replaced restarts it (`reclaiming the

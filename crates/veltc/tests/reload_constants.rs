@@ -35,7 +35,12 @@ struct Value {
 
 /// The module of `values`: `v<i>.n` is each one's number.
 fn module(values: &[Value]) -> String {
-    let mut out = String::from("type V = { n: number; f: () => number };\n");
+    let mut out = String::from(
+        "type V = { n: number; f: () => number };
+interface W { w(): number; }
+class Other implements W { w(): number { return 0; } }
+",
+    );
     for (i, Value { kind, of, n }) in values.iter().enumerate() {
         out += &match kind {
             0 => format!("export const v{i}: V = {{ n: {n}, f: () => 0 }};\n"),
@@ -46,8 +51,19 @@ fn module(values: &[Value]) -> String {
             // Reads it only when called: by another initializer (4), or by `main`.
             3 => format!("export const v{i}: V = {{ n: {n}, f: () => v{of}.n + 3 }};\n"),
             4 => format!("export const v{i}: V = {{ n: v{of}.f() + {n}, f: () => 4 }};\n"),
+            // Through a function, or an object of an interface, that a helper made, and through a list
+            // another initializer filled.
+            5 => format!(
+                "function make{i}(): () => number {{ return () => v{of}.n * 2; }}\nconst made{i} = make{i}();\nexport const v{i}: V = {{ n: made{i}() + {n}, f: made{i} }};\n"
+            ),
+            6 => format!(
+                "class C{i} implements W {{ w(): number {{ return v{of}.n * 3; }} }}\nfunction pick{i}(n: number): W {{ return n > 0 ? new C{i}() : new Other(); }}\nconst w{i} = pick{i}(1);\nexport const v{i}: V = {{ n: w{i}.w() + {n}, f: () => 6 }};\n"
+            ),
+            7 => format!(
+                "const list{i}: (() => number)[] = [];\nfunction fill{i}(): number {{ list{i}.push(() => v{of}.n * 2); return 1; }}\nconst filled{i} = {{ n: fill{i}() }};\nexport const v{i}: V = {{ n: list{i}[0]() + filled{i}.n + {n}, f: () => 7 }};\n"
+            ),
             _ => format!(
-                "export const v{i}: V = {{ n: [1, 2].map((x) => x * v{of}.n).reduce((a, b) => a + b, {n}), f: () => 5 }};\n"
+                "export const v{i}: V = {{ n: [1, 2].map((x) => x * v{of}.n).reduce((a, b) => a + b, {n}), f: () => 8 }};\n"
             ),
         };
     }
@@ -100,7 +116,7 @@ fn chain(seed: u64) {
     let mut rng = Rng(seed);
     let mut values: Vec<Value> = (0..VALUES)
         .map(|i| Value {
-            kind: if i == 0 { 0 } else { rng.below(6) },
+            kind: if i == 0 { 0 } else { rng.below(9) },
             of: rng.below(i.max(1)),
             n: i + 1,
         })
