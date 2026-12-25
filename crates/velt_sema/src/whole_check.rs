@@ -202,10 +202,9 @@ fn check_renaming(
     let found = [null_proto, record_accessors, ctor_reads, gen_throw, voids];
     // Where std's unit is kept on disk (`units::disk`), unless the program shapes std's stage.
     let disk = (order.as_ref())
-        .and_then(|_| units::disk::path(opts, found))
+        .and_then(|_| units::disk::path(opts, found, modules))
         .filter(|_| {
-            !units::at::packages()
-                && !units::disk::shaped_by_program(input, &brands, &global_ns, std_facts.as_ref())
+            !units::disk::shaped_by_program(input, &brands, &global_ns, std_facts.as_ref())
         });
     if opts.std_stubs && disk.is_none() {
         units::refuse_stubs("std's unit is not this program's");

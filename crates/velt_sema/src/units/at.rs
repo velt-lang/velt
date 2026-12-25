@@ -24,7 +24,8 @@ pub(crate) fn stage2() -> bool {
 }
 
 /// `VELT_UNITS_PACKAGES=1`: the packages the program depends on are checked with std, in its unit,
-/// before the program (#7066 part B). That unit is the program's own and is not kept on disk.
+/// before the program (#7066 part B). That unit is kept under a key of the packages' code too
+/// (`disk::packages_key`), so another program with the same packages takes it.
 pub(crate) fn packages() -> bool {
     stage2() && std::env::var_os("VELT_UNITS_PACKAGES").is_some_and(|v| v == "1")
 }
