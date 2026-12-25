@@ -1,0 +1,65 @@
+// Elements tested in a condition and read or written right after it, in arrays an object holds, as a
+// reactive tree keeps its marks (`if (t.dirty[id]) { t.dirty[id] = false; … }`), and one with a value
+// for where there is none (`xs[i] || 7`). The test asks whether the index is inside, so the read needs
+// no check of its own. Build it with Cranelift too (`--release --backend cranelift`): LLVM finds the
+// second check by itself, Cranelift has only what velt_opt leaves.
+import { noInline } from "velt/compiler";
+
+class Memo {
+  runs: i64 = 0;
+}
+
+class Tree {
+  readonly dirty: bool[] = [];
+  readonly changed: bool[] = [];
+  readonly memo: Memo[] = [];
+  readonly cost: number[] = [];
+}
+
+@noInline
+function settle(t: Tree, id: i32): Memo {
+  const m = t.memo[id];
+  if (t.dirty[id]) {
+    t.dirty[id] = false;
+    t.changed[id] = false;
+    m.runs++;
+  }
+  return m;
+}
+
+@noInline
+function costOf(t: Tree, id: i32): number {
+  if (t.changed[id]) {
+    return t.cost[id];
+  }
+  return 0;
+}
+
+@noInline
+function orElse(xs: number[], i: number): number {
+  return xs[i] || 7;
+}
+
+function main(): void {
+  const n = 1000;
+  const t = new Tree();
+  for (let i = 0; i < n; i++) {
+    t.dirty.push(true);
+    t.changed.push(true);
+    t.memo.push(new Memo());
+    t.cost.push(i % 3);
+  }
+  let runs: i64 = 0;
+  let total = 0;
+  for (let round = 0; round < 2000; round++) {
+    for (let i: i32 = 0; i < n; i++) {
+      runs += settle(t, i).runs;
+      t.dirty[i] = (i + round) % 2 == 0;
+      t.changed[i] = (i + round) % 3 == 0;
+      total += costOf(t, i) + orElse(t.cost, i);
+    }
+  }
+  console.log(runs, total);
+}
+
+main();
