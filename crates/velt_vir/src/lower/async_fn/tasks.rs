@@ -142,13 +142,18 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let poll = cfunc(self.cx.func(Work::AllPoll(slot)));
         let drop = cfunc(self.cx.func(Work::AllDrop(slot)));
         let wp = self.addr(Place::local(w));
+        // Its inputs run on this task, which may hold what they gave, unless it is nothing counted:
+        // the array of the results is made for whoever awaits it.
+        let stays = match self.cx.holds_counted(slot) {
+            true => STAYS,
+            false => 0,
+        };
         let args = vec![
             poll,
             drop,
             wp,
             cint(size as i128, Ty::U64),
-            // Its inputs run on this task.
-            cint(align as i128 | STAYS, Ty::U64),
+            cint(align as i128 | stays, Ty::U64),
         ];
         self.job_value(Job::FutBox, args, ty)
     }

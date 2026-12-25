@@ -139,6 +139,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
         if self.dead() {
             return;
         }
+        // Results that hold nothing counted are the new task's own whenever it takes them.
+        let slot = self.cx.promise_slot(t);
+        if !self.cx.root_holds_counted(slot) {
+            return;
+        }
         let Some(stays) = self.awaits_here(p, fut) else {
             return;
         };
