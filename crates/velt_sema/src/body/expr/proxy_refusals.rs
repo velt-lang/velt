@@ -99,7 +99,7 @@ impl FnCx<'_, '_> {
         sites.seeds.record_views || sites.is_last() || self.record_of_dynamic(t) || self.names_any()
     }
 
-    /// Does the program's own code name the type `any`?
+    /// Does the program's own code name the type `any`? (What std's generators write does.)
     fn names_any(&mut self) -> bool {
         struct Find(bool);
         impl<'a> velt_syntax::visit::Visit<'a> for Find {
@@ -113,8 +113,9 @@ impl FnCx<'_, '_> {
             return b;
         }
         let mut f = Find(false);
-        for m in self.cx.modules.iter().filter(|m| !m.is_std) {
-            velt_syntax::visit::walk_module(&m.ast, &mut f);
+        let own = |i: usize| !self.cx.modules[i].is_std && !self.cx.is_generated_module(i);
+        for i in (0..self.cx.modules.len()).filter(|&i| own(i)) {
+            velt_syntax::visit::walk_module(&self.cx.modules[i].ast, &mut f);
         }
         self.cx.object_copies.names_any = Some(f.0);
         f.0
