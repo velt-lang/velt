@@ -8,10 +8,16 @@ use velt_vir::vir::{Callee, Const, FuncId, Linkage, Operand, Program, Terminator
 
 use crate::callgraph::static_refs;
 use crate::visit::{stmt_operands_mut, term_operands_mut};
+use crate::KeptCalls;
 
 /// Remove unreachable internal functions; returns whether any were removed.
 pub(crate) fn run(program: &mut Program) -> bool {
-    let live = live_functions(program);
+    run_keeping(program, &KeptCalls::default())
+}
+
+/// [`run`], where the functions of `kept`, which have no body here, reach what it says.
+pub(crate) fn run_keeping(program: &mut Program, kept: &KeptCalls) -> bool {
+    let live = live_keeping(program, kept);
     if live.iter().all(|&l| l) {
         return false;
     }
@@ -70,6 +76,11 @@ fn renumber_operand(op: &mut Operand, new_id: &impl Fn(FuncId) -> FuncId) {
 /// reaches std's hook for it too, which takes the call's place at the end (`heap_calls`), and one
 /// calling std's `endProcess` reaches `heapExit` where the program has it.
 pub(crate) fn live_functions(program: &Program) -> Vec<bool> {
+    live_keeping(program, &KeptCalls::default())
+}
+
+fn live_keeping(program: &Program, kept: &KeptCalls) -> Vec<bool> {
+    let kept = kept.by_index(program);
     let heap = crate::heap_calls::pairs(program);
     let exit = crate::heap_calls::exit_pair(program);
     let n = program.funcs.len();
@@ -96,7 +107,8 @@ pub(crate) fn live_functions(program: &Program) -> Vec<bool> {
         let check = exit
             .filter(|(x, _)| notes.calls.contains(x))
             .map(|(_, c)| c);
-        for id in notes.functions().chain(hooks).chain(check) {
+        let kept = kept.get(i).into_iter().flatten().map(|&c| FuncId(c as u32));
+        for id in notes.functions().chain(hooks).chain(check).chain(kept) {
             let j = id.0 as usize;
             if j < n && !live[j] {
                 live[j] = true;

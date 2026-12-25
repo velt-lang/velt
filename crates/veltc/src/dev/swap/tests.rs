@@ -401,8 +401,7 @@ fn a_build_that_keeps_its_check_is_the_same_program() {
         let build = |keep: bool| {
             let mut sess = Session::new();
             sess.keep_check = keep;
-            // The optimizer rounds what the calls tell of a parameter then, in both.
-            sess.keep_lowering = true;
+            sess.keep_lowering = keep;
             sess.counted_seed = Some(velt_vir::CountedSeed::default());
             let opts = BuildOptions {
                 input: lang.join(format!("{name}.velt")),
@@ -623,11 +622,11 @@ fn a_body_edit_beside_generated_code_reloads_warm() {
     }
 }
 
-/// An edit whose calls pass another constant to a function the debug optimizer narrowed by its
-/// callers' constants (`numrep` parameter facts) lowers the program whole: the function, not
-/// edited, would be optimized otherwise.
+/// The debug optimizer takes nothing from the constants a function's callers pass: an edit that
+/// passes another one, too large for what the old one allowed, leaves the function as it was, and
+/// the warm reload is the cold program.
 #[test]
-fn an_edit_changing_a_parameter_fact_is_optimized_whole() {
+fn an_edit_passing_another_constant_reloads_warm() {
     // `other`, edited, is the last definition: the edit's length moves nothing.
     const MAIN: &str = "function main() {
   console.log(steps(5), other());
@@ -640,10 +639,8 @@ function steps(n: number): number {
 function other(): number { return 1; }
 ";
     let edited = MAIN.replace("return 1;", "return steps(7000000000);");
-    match warm_reload(&[("main.velt", MAIN)], &[("main.velt", &edited)]) {
-        (Err(why), _) => assert!(why.contains("parameter"), "{why}"),
-        (Ok(_), _) => panic!("the optimizer took a changed parameter fact"),
-    }
+    let (warm, cold) = warm_reload(&[("main.velt", MAIN)], &[("main.velt", &edited)]);
+    assert_eq!(warm.expect("a warm reload"), cold);
 }
 
 /// Warm reloads are on unless `VELT_DEV_WARM` turns them off.

@@ -109,7 +109,9 @@ mod statics;
 pub(crate) use budget::Budget;
 use consts::{any_constant, call_args, keeps_nested, Consts};
 use helpers::GENERATED_STD;
-pub(crate) use helpers::{run_helpers, run_helpers_into, run_helpers_where, std_forwarders};
+pub(crate) use helpers::{
+    is_append, run_helpers, run_helpers_into, run_helpers_where, std_forwarders, Inlined,
+};
 use statics::passes_static;
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -494,11 +496,6 @@ fn leaf_unless(program: &Program, func: &Function, goes: impl Fn(usize) -> bool)
             },
             _ => true,
         })
-}
-
-/// Whether `func` is an append at an array's length (`velt_vir::ARRAY_APPEND_PREFIX`).
-pub(crate) fn is_append(func: &Function) -> bool {
-    func.symbol.starts_with(velt_vir::ARRAY_APPEND_PREFIX)
 }
 
 /// Whether no call of `func` returns normally: no path through it returns (a panic helper such

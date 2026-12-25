@@ -240,9 +240,8 @@ an answer lowering keeps between functions changes. Each such answer has a rule
 | taken out and made again for the edited function alone | what only the edited files' functions name, such as an async function's promise wrapper |
 | kept | the rest, which depends only on declarations or on std |
 
-The delta optimizer refuses when a helper inlined into callers, or a numrep parameter fact, would
-change. An internal error on the warm lowering builds the save cold. Every refusal keeps a new
-lowering for the next save.
+The delta optimizer refuses when a helper inlined into callers would change. An internal error on
+the warm lowering builds the save cold. Every refusal keeps a new lowering for the next save.
 
 ### Testing
 

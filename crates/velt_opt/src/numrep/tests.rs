@@ -533,7 +533,13 @@ fn formatted(x_is: Printed, with_int: bool) -> Program {
     {
         let symbol = velt_vir::mangle::mangle(hook);
         let mut h = FuncBuilder::internal(&symbol, &[Ty::U32, ty, Ty::U8], Ty::Unit);
-        let b = h.block();
+        let mut b = h.block();
+        if hook == velt_common::std_hook!(number_write) {
+            // `wholeNumberWrite`, added next.
+            let whole = velt_vir::vir::FuncId(2);
+            let args = vec![int(1, Ty::U32), int(0, Ty::I64), int(10, Ty::U8)];
+            b = h.call(b, Callee::Func(whole), args, None);
+        }
         h.ret(b, Operand::Const(velt_vir::vir::Const::Unit, Ty::Unit));
         hooks.push((symbol, pb.add(h.finish())));
     }
@@ -606,6 +612,73 @@ fn a_whole_number_takes_the_whole_number_writer_without_the_integer_one() {
     assert_eq!(callees(&q), std::slice::from_ref(&number_write));
     let q = narrowed(&formatted(Printed::Zero, false));
     assert_eq!(callees(&q), [number_write]);
+}
+
+/// In a debug build a whole number's writer doesn't depend on what else the program prints.
+#[test]
+fn a_debug_build_writes_whole_numbers_the_same_with_and_without_the_integer_writer() {
+    let whole = velt_vir::mangle::mangle(velt_common::std_hook!(whole_number_write));
+    for with_int in [true, false] {
+        let mut p = formatted(Printed::Whole, with_int);
+        crate::optimize(&mut p, crate::OptLevel::None);
+        assert_eq!(callees(&p), std::slice::from_ref(&whole), "{with_int}");
+    }
+}
+
+/// A debug build switches only to a twin the float formatter calls itself, each by its lock mode: a
+/// program with `numberPush` has `intPush` or not, by what else it does.
+#[test]
+fn a_debug_build_switches_only_to_twins_the_formatter_calls() {
+    use velt_common::std_hook;
+    let mangled = velt_vir::mangle::mangle;
+    let calls = [
+        (std_hook!(number_write), Some(std_hook!(whole_number_write))),
+        (std_hook!(float_push), Some(std_hook!(int_push))),
+        (std_hook!(float_text), Some(std_hook!(int_text))),
+        (std_hook!(number_push), None),
+        (std_hook!(number_text), None),
+        (std_hook!(int_write), None),
+        (std_hook!(whole_number_write), None),
+        (std_hook!(int_push), None),
+        (std_hook!(int_text), None),
+    ];
+    let id = |hook| calls.iter().position(|(h, _)| *h == hook).unwrap() as u32;
+    let program = |bodies: bool| {
+        let mut pb = ProgramBuilder::new();
+        // Each in a lock mode as well, which calls the plain twin: the twin of the mode is another
+        // function's.
+        for mode in ["", "_LA"] {
+            for (hook, calls) in calls {
+                let symbol = format!("{}{mode}", mangled(hook));
+                let mut h = FuncBuilder::internal(&symbol, &[], Ty::Unit);
+                let mut b = h.block();
+                if let Some(twin) = calls.filter(|_| bodies) {
+                    b = h.call(
+                        b,
+                        Callee::Func(velt_vir::vir::FuncId(id(twin))),
+                        vec![],
+                        None,
+                    );
+                }
+                h.ret(b, Operand::Const(velt_vir::vir::Const::Unit, Ty::Unit));
+                pb.add(h.finish());
+            }
+        }
+        pb.finish()
+    };
+    let twins = |p: &Program, kept: &crate::KeptCalls| -> Vec<_> {
+        let pairs = super::print::own_pairs(&p.funcs, kept);
+        pairs.iter().map(|f| f.names(&p.funcs)).collect()
+    };
+    let own: Vec<_> = (calls.iter())
+        .filter_map(|(float, twin)| Some((mangled(float), mangled((*twin)?))))
+        .collect();
+    assert_eq!(twins(&program(true), &Default::default()), own);
+    // A formatter kept from an earlier build has no body here, but says what it calls.
+    let p = program(false);
+    assert_eq!(twins(&p, &Default::default()), []);
+    let kept = own.iter().map(|(f, t)| (f.clone(), vec![t.clone()]));
+    assert_eq!(twins(&p, &crate::KeptCalls(kept.collect())), own);
 }
 
 /// `f(p: f64, n: u32 or u64)`: `k = 0; while (p < 1e18) { i = k as u64; t = i; if (!(t < n))
