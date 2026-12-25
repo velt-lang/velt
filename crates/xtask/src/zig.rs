@@ -13,40 +13,27 @@
 use std::path::Path;
 use std::process::Command;
 
-use crate::check::{exe, target_dir};
 use crate::plan::{Goldens, Plan, Veltc};
 
 /// The repository's packages with C `sources` (`packages/<name>/`).
-pub const PACKAGES: &[&str] = &["gui", "sqlite"];
+#[cfg(test)]
+const PACKAGES: &[&str] = &["gui"];
 
-/// Those of [`PACKAGES`] whose C sources build only for Linux (packages/gui: GLFW's X11 backend,
-/// until its macOS and Windows backends come), whose bundle the goldens' step builds on Linux
-/// hosts only. No golden depends on them.
-pub const LINUX_ONLY: &[&str] = &["gui"];
-
-/// The packages whose bundle the goldens' step builds on a host running `os` (`std::env::consts::OS`).
-pub fn bundled_on(os: &str) -> Vec<&'static str> {
-    (PACKAGES.iter().copied())
-        .filter(|p| os == "linux" || !LINUX_ONLY.contains(p))
-        .collect()
-}
-
-/// The programs outside `packages/` that depend on one of [`PACKAGES`] by path and are tests
-/// themselves, by directory: an example app's `velt test` (`example_apps`) and its goldens
-/// (`demo*.velt` with an `.out`). The benchmarks that do (bench/chat, bench/db, bench/feed,
-/// bench/sqlite) are compiled by `bench_programs` and are no test file of their own.
-pub const DEPENDENTS: &[&str] = &["examples/apps/counter-window/", "examples/apps/todo-api/"];
+/// The programs outside `packages/` that depend on one of `PACKAGES` by path and are tests
+/// themselves, by directory: an example app's `velt test` (`example_apps`). None has a golden
+/// (`demo*.velt` with an `.out`), so no golden builds C sources. The benchmarks that depend on the
+/// sqlite package of velt-lang/db fetch it, which only the nightly does (`bench_programs`).
+#[cfg(test)]
+const DEPENDENTS: &[&str] = &["examples/apps/counter-window/"];
 
 /// The `veltc` test binaries that build C sources with zig: each package's `velt test`
-/// (`packages`), the example apps' (`example_apps`) and the benchmarks (`bench_programs`), and
-/// the tests whose C helpers call into Velt (`c_callbacks`, `c_completion`, `c_export_async`,
-/// `c_export_start`, `foreign_loop`), which aren't the `c-headers` job's (crates/xtask/src/
+/// (`packages`) and the example apps' (`example_apps`), and the tests whose C helpers call into
+/// Velt (`c_callbacks`, `c_completion`, `c_export_async`, `c_export_start`, `foreign_loop`), which aren't the `c-headers` job's (crates/xtask/src/
 /// c_headers.rs `TESTS`). Without zig those skip (tests/zig_env), so in CI a test run whose plan
 /// selects one and has no `VELT_ZIG` fails instead ([`provide`]).
 pub const BINARIES: &[&str] = &[
     "packages",
     "example_apps",
-    "bench_programs",
     "c_callbacks",
     "c_completion",
     "c_export_async",
@@ -63,22 +50,15 @@ pub fn tests(plan: &Plan) -> bool {
     }
 }
 
-/// Whether the plan's goldens (the `golden` part) build C `sources`: a `VELT_GOLDEN` filter is a
-/// substring of the path, and the plan's filters are path prefixes.
+/// Whether the plan's goldens (the `golden` part) get zig: when all of them run. None builds C
+/// `sources` (`DEPENDENTS`), but their release builds take the pinned zig's clang, as an
+/// installed velt does; a few goldens do with the system's.
 pub fn goldens(plan: &Plan) -> bool {
-    match &plan.goldens {
-        Goldens::All => true,
-        Goldens::Matching(filters) => filters.iter().any(|f| {
-            DEPENDENTS
-                .iter()
-                .any(|d| d.starts_with(f.as_str()) || f.starts_with(d))
-        }),
-        Goldens::None => false,
-    }
+    plan.goldens == Goldens::All
 }
 
-/// Sets `VELT_ZIG` for what this run starts, when the `tests` or `goldens` it runs build C
-/// `sources` and it names none: the pinned zig in `$VELT_HOME` (`~/.velt`), where `velt` keeps it
+/// Sets `VELT_ZIG` for what this run starts, when the `tests` or `goldens` it runs need zig and
+/// it names none: the pinned zig in `$VELT_HOME` (`~/.velt`), where `velt` keeps it
 /// too, downloaded on first use. Where that fails the run goes on, and the tests that need it say so.
 /// In CI, a test run that needs it and names none fails instead: those tests would skip, and pass
 /// with nothing run (tests/zig_env), so the job lacks `.github/actions/zig`.
@@ -128,32 +108,6 @@ fn velt_home() -> Option<std::path::PathBuf> {
         let home = var("HOME").or_else(|| var("USERPROFILE"))?;
         Some(Path::new(&home).join(".velt"))
     })
-}
-
-/// The steps that build the C bundles the plan's goldens link, before the goldens start: in each
-/// of [`PACKAGES`], `velt native build` writes `target/velt-native/<host>`, where a dependent's
-/// build looks for it and finds it current. Its key covers neither the package's path nor the
-/// profile, so the debug and release builds of a golden use it, and so does a build that reached
-/// the package by its canonical path. A step has no time limit, while the golden harness gives
-/// each build 120 s to catch hangs, and a cold build of SQLite on a Windows shard takes longer
-/// (#2347). With the bundle cache warm, a step only hashes the sources.
-pub fn bundle_builds(root: &Path, plan: &Plan) -> Vec<(String, Command)> {
-    if !goldens(plan) {
-        return vec![];
-    }
-    let velt = target_dir(root).join("debug").join(exe("velt"));
-    (bundled_on(std::env::consts::OS).into_iter())
-        .map(|p| {
-            let mut build = Command::new(&velt);
-            build
-                .args(["native", "build"])
-                .current_dir(root.join("packages").join(p));
-            (
-                format!("C bundle of packages/{p}, before the goldens"),
-                build,
-            )
-        })
-        .collect()
 }
 
 #[cfg(test)]
@@ -257,20 +211,6 @@ mod tests {
                 gated.is_empty(),
                 "{name}: the zig step runs only sometimes: {gated:?}"
             );
-        }
-    }
-
-    /// packages/gui's X11 sources don't build for Windows or macOS: the step leaves it out there.
-    #[test]
-    fn the_goldens_build_linux_only_bundles_on_linux_only() {
-        assert_eq!(bundled_on("linux"), PACKAGES);
-        for os in ["windows", "macos"] {
-            let bundled = bundled_on(os);
-            assert!(!bundled.contains(&"gui"), "{os}: {bundled:?}");
-            assert!(bundled.contains(&"sqlite"), "{os}: {bundled:?}");
-        }
-        for p in LINUX_ONLY {
-            assert!(PACKAGES.contains(p), "{p} is not in PACKAGES");
         }
     }
 

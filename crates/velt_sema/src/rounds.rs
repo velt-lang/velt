@@ -99,7 +99,7 @@ fn run_from<'m>(
     // A check with sharing may grow the sets too: the checks after it share as well.
     let (mut rounds, mut held) = (0, true);
     // The round that takes views of objects found too late, once taken (`late_views_round`).
-    let mut late_views = false;
+    let mut late_views = 0;
     // What the first check with errors reported, and what the ones after it are to assume.
     let mut before_kept = None;
     // Why the errors of calls through `any` were not followed everywhere any more, and the first
@@ -127,6 +127,12 @@ fn run_from<'m>(
                 (cx, entry) = new_cx("round: field types", held, &seeds, last, &views);
                 continue;
             }
+            // A literal with accessors where data is expected: checked again as a view.
+            if cx.literal_views_asked(&mut assumed.borrow_mut()) {
+                let last = rounds == FN_SITE_ROUNDS;
+                (cx, entry) = new_cx("round: literals with accessors", held, &seeds, last, &views);
+                continue;
+            }
             // Views of new families (`union_views`) are checked again together with the growth of
             // the throws sets, in one round.
             let grown_views = cx.union_views_grown().filter(|_| view_rounds < VIEW_ROUNDS);
@@ -137,8 +143,12 @@ fn run_from<'m>(
             // assumed.
             let object_views =
                 timings::pass("views", || cx.views_changed(&mut assumed.borrow_mut()));
+            // The names of properties that may be deleted: assumed from the next round on too.
+            let deleted = cx.deleted_grown(&mut assumed.borrow_mut());
             if object_views && assumed.borrow().no_views {
+                let literal_views = assumed.borrow().literal_views;
                 *assumed.borrow_mut() = Assumed::without_views();
+                assumed.borrow_mut().literal_views = literal_views;
                 (seeds, views, settled_sets) = (first_seeds(off), first_views(off), None);
                 (view_rounds, rounds, held) = (0, 0, true);
                 (first, kept_first) = (None, false);
@@ -205,6 +215,9 @@ fn run_from<'m>(
                 late_views = late_views_round(late_views);
                 let last = rounds == FN_SITE_ROUNDS;
                 (cx, entry) = new_cx("round: views known too late", held, &seeds, last, &views);
+            } else if deleted {
+                let last = rounds == FN_SITE_ROUNDS;
+                (cx, entry) = new_cx("round: deleted properties", held, &seeds, last, &views);
             } else if cx.fills_stopped(&mut assumed.borrow_mut()) {
                 // A conversion of an object with more fields, which can't be a view and would lose
                 // a write as a copy: it stops, without the member slots only it needed.
@@ -233,6 +246,17 @@ fn run_from<'m>(
         // its own errors.
         if error_count(&cx) == 0 {
             cx.upcast_writes();
+        }
+        // With the `catch`es that took a check's error as written given it by the strict rule
+        // alone: first, as each step below gives up errors that a `catch` could take.
+        if body::expr::catch_as_written::retry(&cx, &mut assumed.borrow_mut().strict_catches) {
+            // What the checks before gave up stays so: no `catch` was read as written in them, or this
+            // would have come first, so their errors would only be found again.
+            (seeds, views) = (cx.fn_sites.seeds.given_up(), Default::default());
+            (view_rounds, rounds, held) = (0, 0, true);
+            (first, kept_first) = (None, false);
+            (cx, entry) = new_cx("round: strict catches", held, &seeds, false, &views);
+            continue 'check;
         }
         // What these passes and the rounds reported, as after the first check.
         let doubted = "round: doubted throws variables";
@@ -446,17 +470,18 @@ fn of_value_types(message: &str) -> bool {
     !message.starts_with("cannot find ") && !message.contains("not supported yet")
 }
 
-/// The round that takes views of objects found too late (`Ctx::views_changed`): one per check,
-/// since every round after it assumes them (`Ctx::assume_views`). A second means a round didn't
-/// take them, and each round would find them again without end, growing as it goes: an internal
-/// error instead.
-fn late_views_round(taken: bool) -> bool {
+/// The rounds that take views of objects found too late (`Ctx::views_changed`), `taken` so far:
+/// two per check at most, one for the views and one for fields they add to their objects
+/// (`Assumed::view_extends`), since every round after them assumes both (`Ctx::assume_views`).
+/// A third means a round didn't take them, and each round would find them again without end,
+/// growing as it goes: an internal error instead.
+fn late_views_round(taken: u32) -> u32 {
     assert!(
-        !taken,
-        "ICE: views of objects found too late a second time: a round didn't take them \
+        taken < 2,
+        "ICE: views of objects found too late a third time: a round didn't take them \
          (`Ctx::assume_views`)"
     );
-    true
+    taken + 1
 }
 
 /// Starts a round with what the rounds before found, also one of the app's stage, which starts
@@ -469,6 +494,7 @@ pub(crate) fn assume(cx: &mut Ctx, a: &Assumed) {
     crate::never_made::assume(cx, &a.made_ifaces, a.made_off);
     body::kept_literals::assume(cx, &a.kept_literals);
     body::literal_unions::assume(cx, &a.literal_unions);
+    body::expr::catch_as_written::assume(cx, a.strict_catches);
     crate::field_inference::assume(cx, &a.field_types);
 }
 
@@ -488,13 +514,13 @@ mod tests {
     use super::late_views_round;
 
     #[test]
-    fn the_first_late_views_round_is_taken() {
-        assert!(late_views_round(false));
+    fn the_first_two_late_views_rounds_are_taken() {
+        assert_eq!(late_views_round(late_views_round(0)), 2);
     }
 
     #[test]
-    #[should_panic(expected = "ICE: views of objects found too late a second time")]
-    fn a_second_late_views_round_is_an_internal_error() {
-        late_views_round(true);
+    #[should_panic(expected = "ICE: views of objects found too late a third time")]
+    fn a_third_late_views_round_is_an_internal_error() {
+        late_views_round(2);
     }
 }

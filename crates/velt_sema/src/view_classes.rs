@@ -2,7 +2,7 @@
 //! instance, through its fields and accessors, and an object literal with accessors, through the
 //! hidden struct that makes it.
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::any_iface_sites::std_def;
 use crate::ctx::Ctx;
@@ -12,7 +12,8 @@ use crate::hir::{AdtKind, DefId, TyId, TyKind};
 impl Ctx<'_> {
     /// The types of the objects converted to `any`: those noted, with the classes that inherit
     /// from a class noted (its object may be of one, #5492), a literal with accessors as the
-    /// type of its object ([`Self::literal_object`]), also where its function is instantiated.
+    /// type of its object ([`Self::literal_object`]), also where its function is instantiated, and
+    /// the objects an interface's value may be ([`Self::iface_objects`]).
     pub(crate) fn view_sources(&mut self) -> Vec<TyId> {
         crate::check_work::add_source_list();
         let mut sources = self.object_impls.sources.clone();
@@ -27,12 +28,90 @@ impl Ctx<'_> {
             let held = held.into_iter().filter(|&t| literal(self, t));
             sources.extend(held.filter(|t| !sources.contains(t)).collect::<Vec<_>>());
         }
-        (sources.into_iter())
+        let mut out: Vec<TyId> = (sources.into_iter())
             .filter_map(|t| match literal(self, t) {
                 true => self.literal_object(t),
                 false => Some(t),
             })
-            .collect()
+            .collect();
+        for t in self.iface_objects() {
+            if !out.contains(&t) {
+                out.push(t);
+            }
+        }
+        out
+    }
+
+    /// The object types (an object literal's hidden struct among them) that implement an interface
+    /// whose values are converted to `any`, or one that extends it: `ctx as unknown as Marked` of
+    /// a `ctx: Ctx` views the object `ctx` is.
+    fn iface_objects(&mut self) -> Vec<TyId> {
+        let ifaces: FxHashSet<DefId> = (self.object_impls.views.ifaces.iter())
+            .filter_map(|&t| match self.ty.kind(t) {
+                TyKind::Dyn(i, _) => Some(*i),
+                _ => None,
+            })
+            .collect();
+        if ifaces.is_empty() {
+            return vec![];
+        }
+        let mut out: Vec<TyId> = vec![];
+        for m in &self.impls {
+            let object = |t: TyId| self.literal_struct(t) || self.is_object_type(t);
+            let known = m.generics == 0 && !out.contains(&m.ty) && object(m.ty);
+            if known && (ifaces.iter()).any(|&i| self.extends_or_is_iface(m.iface, i, 0)) {
+                out.push(m.ty);
+            }
+        }
+        out
+    }
+
+    /// The type a cast's value of static type `t` tells its object by: an object type, an interface
+    /// of the program's or the type of a literal; `None` where the object may be of any type.
+    pub(crate) fn cast_source(&mut self, t: TyId) -> Option<TyId> {
+        let t = self.ty.opt_payload(t).unwrap_or(t);
+        if self.dynamic(t).is_some() || self.has_type_params(t) || self.union_members(t).is_some() {
+            return None;
+        }
+        match self.ty.kind(t) {
+            TyKind::Dyn(..) => Some(t),
+            TyKind::Adt(..) if self.is_object_type(t) => Some(t),
+            _ => None,
+        }
+    }
+
+    /// May a cast the program makes to object type `t` be of an object of type `s`
+    /// (`Views::casts_from`)? `made`: the types of the objects of each interface, once asked.
+    pub(crate) fn cast_makes(
+        &mut self,
+        s: TyId,
+        from: &[Option<TyId>],
+        made: &mut FxHashMap<TyId, FxHashSet<TyId>>,
+    ) -> bool {
+        if from.is_empty() {
+            return true;
+        }
+        for &f in from {
+            let Some(f) = f else { return true };
+            if f == s || self.one_type(f, s) {
+                return true;
+            }
+            let TyKind::Dyn(i, _) = *self.ty.kind(f) else {
+                continue;
+            };
+            let types = made.entry(f).or_insert_with(|| {
+                let mut types: FxHashSet<TyId> = (self.impls.iter())
+                    .filter(|m| self.extends_or_is_iface(m.iface, i, 0))
+                    .map(|m| m.ty)
+                    .collect();
+                types.extend(self.literal_object(f));
+                types
+            });
+            if types.contains(&s) {
+                return true;
+            }
+        }
+        false
     }
 
     /// Is object type `t` (or the core of an optional one) an interface or a class of std? An

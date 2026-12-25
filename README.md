@@ -122,7 +122,8 @@ Everything lives on **[veltlang.com/docs](https://veltlang.com/docs/)**:
 Cloudflare) and [tooling](https://veltlang.com/docs/tooling/).
 
 This repository holds the compiler, the runtime, the standard library ([std/](std)) and the
-first-party packages ([packages/](packages)). How the compiler works and why the language is
+first-party packages ([packages/](packages)); the database packages are in
+[velt-lang/db](https://github.com/velt-lang/db). How the compiler works and why the language is
 designed the way it is: [docs/internals](docs/internals/README.md).
 
 ## Status

@@ -143,8 +143,10 @@ impl FnCx<'_, '_> {
         let args_before = self.cx.diags.len();
         self.cx.type_level.tuple_rest_miss = None;
         let flags = (collect, system, ret_core, c_fn);
-        let checked = self.beside_f32s(&receiver, |s| {
-            s.args_in_rounds(c, &mut slots, &context, args, flags)
+        let checked = self.args_of_wrapper((c, args.len()), &mut slots, (span, exp), |s, slots| {
+            s.beside_f32s(&receiver, |s| {
+                s.args_in_rounds(c, slots, &context, args, flags)
+            })
         });
         self.null_ok.truncate(nulls);
         self.c_args = CCall::No;
@@ -171,7 +173,9 @@ impl FnCx<'_, '_> {
             || (reported
                 && slots.iter().any(Option::is_none)
                 && checked.iter().any(|h| self.cx.ty.has_error(h.ty)));
-        self.default_slots(c, &mut slots, signature_result.filter(|_| !quiet));
+        let given: Vec<TyId> = checked.iter().map(|h| h.ty).collect();
+        let result = signature_result.filter(|_| !quiet);
+        self.default_slots(c, &mut slots, &given, result);
         // An explicit type argument is where its slot's bound is checked; then the arguments.
         let typed = explicit.iter().filter_map(|&(k, s)| {
             let t = slots.get(k).copied().flatten()?;
@@ -181,6 +185,9 @@ impl FnCx<'_, '_> {
         let sites: Vec<_> = (typed.into_iter().chain(arg_sites)).collect();
         self.note_open_fns(c, &checked);
         let type_args = self.solve_slots(c, &slots, quiet, span, &sites);
+        let mut wrapped: Vec<Option<TyId>> = type_args.into_iter().map(Some).collect();
+        self.wrapper_errors(c, &mut wrapped);
+        let type_args: Vec<TyId> = wrapped.into_iter().flatten().collect();
         self.join_args(c, &type_args, &checked, &receiver);
         let before = self.cx.diags.len();
         let mut hargs = vec![];

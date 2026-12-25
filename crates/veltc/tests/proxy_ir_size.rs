@@ -112,6 +112,11 @@ const READ: &str = "const p = new Proxy({ a: 1 } as any, {});\nconsole.log(p.a a
 /// values into its answer, sets the count of each box it makes (about 200); the traps' `proxyGet`
 /// and the proxy's array reads take the rest. 92,942 on Windows before, 93,598 with it; 94,359
 /// with it and the CPU check's module above.
+/// About 3,800 more since an accessor reached through `Reflect` runs with its receiver: a key is
+/// made plain by keys.velt's `plainKey` (1,697 lines), a view without traps reads its object by
+/// view.velt's `viewGet` (822), and an array's methods take the rest (92,290 on Windows before,
+/// 96,090 with it). `Reflect.get` asks a proxy at one place: at two, the traps' read is compiled
+/// twice (2,700 lines, 98,468 in all).
 const READ_BUDGET: usize = 96_100;
 
 #[test]
@@ -353,10 +358,13 @@ fn hole_records_whenever_an_algorithm_can_run() {
 }
 
 #[test]
-fn getter_reads_only_with_a_brand_getter() {
-    assert!(!release_ir(READ).contains("classGetterValue"));
-    let brand = include_str!("../../../tests/golden/lang/proxy_getter_receiver.velt");
-    assert!(release_ir(brand).contains("classGetterValue"));
+fn accessors_only_where_a_type_has_one() {
+    // `Reflect.get` with a receiver asks for an accessor: no code in a program without any.
+    for name in ["accessorOf", "anyaccessor"] {
+        assert!(!release_ir(READ).contains(name), "`{name}` for `p.a`");
+    }
+    let getter = include_str!("../../../tests/golden/lang/proxy_getter_receiver.velt");
+    assert!(release_ir(getter).contains("anyaccessor"));
 }
 
 #[test]
@@ -526,4 +534,26 @@ console.log(r.a);
     }
     // What the test looks for is there in a program with a task.
     assert!(functions_of("setTimeout(() => console.log(1), 1);\n", "sched") > 0);
+}
+
+/// A generator that calls through `any`, given to an iterable type that names no error: what it
+/// throws ends the program (std/lang/iterator/uncaught.velt).
+const ENDS: &str = "const api: any = { check: (k: number) => { if (k < 0) throw new Error(\"a\"); return k; } };
+function* each(n: number): Generator<number> { for (let i = 0; i < n; i++) yield api.check(i) as number; }
+function sum(xs: Iterable<number>): number { let s = 0; for (const x of xs) s += x; return s; }
+try { api.check(-2); } catch (e) { console.log(\"caught\"); }
+console.log(sum(each(3)));
+";
+
+/// Reporting that error needs no task, so a program without async code gets no executor for it
+/// (about 210 KB of a release executable, #6680).
+#[test]
+fn a_generator_that_ends_the_program_brings_no_executor() {
+    let run = "P4langP5hooksP10sched__run";
+    let ir = release_ir(ENDS);
+    assert!(ir.contains("endUncaught"), "nothing ends the program");
+    assert!(!ir.contains(run), "the executor in a program without tasks");
+    // The same name in a program with one: the test looks for the right one.
+    let task = format!("{ENDS}async function later() {{ await sleep(1); }}\nlater();\n");
+    assert!(release_ir(&task).contains(run), "no executor for a task");
 }

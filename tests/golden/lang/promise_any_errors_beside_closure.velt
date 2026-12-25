@@ -1,0 +1,43 @@
+// The errors of an `AggregateError` are what the promises given to `Promise.any` were rejected
+// with: here a `RangeError`. A closure held as an `any` elsewhere, which changes what it captured,
+// is none of them, and doesn't leave its thread with one.
+import { installOnWorkers } from "velt/task";
+
+const workers = installOnWorkers({ n: 1 });
+
+function run(job: () => Promise<number>): Promise<number> {
+  return workers.spawnOn(0, (x) => job());
+}
+
+class Tool {
+  n = 0;
+}
+
+function changer(t: Tool): () => void {
+  return () => {
+    t.n += 1;
+  };
+}
+
+async function fails(t: Tool): Promise<number> {
+  await null;
+  if (t.n >= 0) {
+    throw new RangeError("below");
+  }
+  return 1;
+}
+
+const t = new Tool();
+const held: any = changer(t);
+held();
+const pending = Promise.any([fails(t)]);
+console.log(
+  await run(async () => {
+    try {
+      return await pending;
+    } catch {
+      return -1;
+    }
+  }),
+);
+console.log(typeof held, t.n);

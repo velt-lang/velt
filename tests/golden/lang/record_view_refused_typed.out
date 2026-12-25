@@ -1,0 +1,13 @@
+put 2
+own done
+own, empty false empty
+{"b":2}
+put 2
+fits done
+new key true Cannot add property c, object is not extensible
+5 2
+delete true Cannot delete property 'x' of #<Object>
+assign true Cannot add property z, object is not extensible
+1 3
+field true Cannot add property size, object is not extensible
+blue blue

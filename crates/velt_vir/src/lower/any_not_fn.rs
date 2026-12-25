@@ -33,27 +33,42 @@ impl FnLower<'_, '_> {
     /// `throw new TypeError(msg)` to the `catch` that takes it (module docs), ending the block;
     /// `false`, with nothing emitted, where none does.
     pub(super) fn throw_type_error(&mut self, msg: &str) -> bool {
-        let Some((d, te)) = self.type_error_routed() else {
+        let Some((_, te)) = self.type_error_routed() else {
             return false;
         };
-        let str_ty = self.cx.intern(TyKind::Str);
+        let new = self.type_error_new(msg, te);
+        self.throw(&new);
+        true
+    }
+
+    /// `new TypeError(msg)`, its class type `te`: the constructor's other parameters (`options`)
+    /// are left out.
+    pub(super) fn type_error_new(&mut self, msg: &str, te: TyId) -> hir::Expr {
+        let TyKind::Adt(def, _) = self.cx.kind(te) else {
+            super::ice("`TypeError` is not a class")
+        };
         let span = Span::DUMMY;
-        let lit = hir::Expr {
-            kind: hir::ExprKind::Lit(hir::Lit::Str(msg.to_string())),
-            ty: str_ty,
+        let lit = |lit, ty| hir::Expr {
+            kind: hir::ExprKind::Lit(lit),
+            ty,
             span,
         };
-        let new = hir::Expr {
+        let str_ty = self.cx.intern(TyKind::Str);
+        let mut args = vec![lit(hir::Lit::Str(msg.to_string()), str_ty)];
+        if let Some(ctor) = self.cx.adt_def(def).ctor {
+            // After `this` and the message.
+            let rest = self.cx.fn_def(ctor).params.iter().skip(2);
+            args.extend(rest.map(|p| lit(hir::Lit::Null, p.ty)));
+        }
+        hir::Expr {
             kind: hir::ExprKind::New {
-                def: d,
+                def,
                 type_args: vec![],
-                args: vec![lit],
+                args,
             },
             ty: te,
             span,
-        };
-        self.throw(&new);
-        true
+        }
     }
 
     /// `before` + the string at address `key` + `after`, in a fresh string local, its address,

@@ -1315,10 +1315,12 @@ types among a union's members, and their object fields' types, to the depth a fi
 value the program holds as `any` may have a key the type lacks (an object type with another field, a
 record or a map) or the program writes another key through `any` (`any_iface_sites/key_sources.rs`;
 where a value's types grow without end, past the bounds of the calls through `any`, any key counts
-as possible and every such type as a target); never a class, a function with properties or a type
-std declares. In a program with proxies a proxiable type is one only when records fill objects: its
+as possible and every such type as a target). So are the types of the objects a write through a view
+adds a field to (#5791, velt_sema `view_refusal.rs` `extended_by`), an object literal whose methods use
+`this` among them, though its hidden type is a class. Never a program's class, a function with
+properties or a type std declares. In a program with proxies a proxiable type is one only when records fill objects: its
 conversions make views. Each object of such a type has one more field after its presence flags and
-its order word, a pointer whose low three bits say what it points to (velt_vir
+its order word (after the fields of a literal that is a class), a pointer whose low three bits say what it points to (velt_vir
 `lower/extra_tags.rs`): 0 is a nullable reference to std's counted class `ExtraKeys`
 (std/lang/hooks/extra_keys.velt), null while the object has no source; `n` is the data of an `any`
 holding the source, an object or record of the `n`th type of `Program::extra_sources` with a key

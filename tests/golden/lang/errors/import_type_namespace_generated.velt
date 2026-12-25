@@ -1,0 +1,7 @@
+// Generated code sees the imports of the module it is for as they are: a member of an
+// `import type * as` is no value there either.
+import type * as lib from "./_type_namespace_lib";
+
+export declare generated("./_type_namespace_gen") function make<T>(value: T): string;
+
+console.log(make<number>(1));
