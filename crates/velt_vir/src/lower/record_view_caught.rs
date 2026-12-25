@@ -41,8 +41,7 @@ impl FnLower<'_, '_> {
             return arm;
         };
         let rty = self.sub(recv.ty);
-        let caught = self.cast_error_caught() || (set && self.routes_view_refusal());
-        if !self.cx.record_view(rty) || !caught {
+        if !self.cx.record_view(rty) || !self.checks_views() {
             return arm;
         }
         let any = self.cx.any_ty();
