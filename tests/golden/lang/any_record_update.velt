@@ -1,0 +1,70 @@
+// check: no leaks
+// `r[k] op= v`, `r.k++` and `--r.k` on a `Record<string, any>` (#6580), also of a missing key and as a
+// value.
+const count: Record<string, any> = {};
+for (const w of "a b a c a".split(" ")) {
+  count[w] = (count[w] || 0) + 1;
+  count[w]++;
+}
+console.log(count);
+
+const r: Record<string, any> = { a: 1, s: "x" };
+r.a++;
+++r.a;
+r["a"] += 2;
+r.a -= 1;
+r.s += "y";
+const n = r.a++ + 1;
+const z = ++r.a;
+const w = (r.s += "!");
+console.log(r, n, z, w);
+r.miss += 1;
+r.miss2++;
+r.str += "q";
+console.log(r);
+r.a *= 2;
+r.a **= 2;
+r.a %= 7;
+r.a <<= 3;
+r.a |= 1;
+console.log(r.a);
+
+// The record and the key are evaluated once, before the value.
+const log: string[] = [];
+const get = (): Record<string, any> => {
+  log.push("record");
+  return r;
+};
+const key = (): string => {
+  log.push("key");
+  return "a";
+};
+const value = (): number => {
+  log.push("value");
+  return 1;
+};
+get()[key()] += value();
+get().a++;
+console.log(log.join(" "), r.a);
+
+class Counter {
+  m: Record<string, any> = { n: 0 };
+  inc(k: string): any {
+    this.m[k]++;
+    return (this.m[k] += 10);
+  }
+}
+const c = new Counter();
+console.log(c.inc("n"), c.m);
+
+const list: Record<string, any> = { xs: [1] };
+list.xs.push(2);
+list.xs += "";
+console.log(list);
+
+// A number names a key of a record held as `any`, too.
+const byId: Record<string, any> = {};
+const held: any = byId;
+held[7] = "seven";
+held[7] += "!";
+console.log(held[7], held[8], byId);

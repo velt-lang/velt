@@ -13,6 +13,7 @@ mod any_prim;
 mod any_promise_cast;
 mod any_promise_members;
 mod any_record_cast;
+mod any_record_rmw;
 pub(crate) mod any_text;
 mod arg_order;
 mod args;

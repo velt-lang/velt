@@ -479,8 +479,6 @@ impl FnLower<'_, '_> {
                 self.any_nothing_into(Nothing::Undefined, &outp);
                 self.ret_status(ST_OK);
             }
-            // A record's key "0" comes later.
-            TyKind::Adt(..) if self.prelude_record(ty).is_some() => self.ret_status(ST_UNSUPPORTED),
             TyKind::Adt(..) if self.plain_adt(ty).is_some() => {
                 self.any_index_as_key(Glue::AnyGet, (data, i, out), ty);
                 self.any_nothing_into(Nothing::Undefined, &outp);
