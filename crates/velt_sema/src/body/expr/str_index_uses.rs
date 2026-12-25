@@ -17,7 +17,7 @@ use crate::body::{FnCx, Want};
 use crate::hir::{self, Callee, ExprKind as H};
 use crate::hook_calls::{self as hooks, ty, HookTy};
 
-/// What a missing `s[i]` is looked for as in an array: no text a program writes.
+/// What a missing `s[i]` is looked for as in an array, or split at: no text a program writes.
 const NOWHERE: &str = "\u{FFFF}undefined";
 
 impl FnCx<'_, '_> {
@@ -39,11 +39,8 @@ impl FnCx<'_, '_> {
         else {
             return h;
         };
-        if args.len() < 2 || !self.needs_test(&args[1]) {
-            // `s.replace(x, s[i])`.
-            if !args.iter().skip(2).any(|a| self.needs_test(a)) {
-                return h;
-            }
+        if !args.iter().any(|a| self.needs_test(a)) {
+            return h;
         }
         let info = self.cx.fn_info(*d);
         if !self.cx.scopes[info.module].is_std {
@@ -51,6 +48,9 @@ impl FnCx<'_, '_> {
         }
         // A method's name follows its owner's.
         let name = info.name.rsplit('.').next().unwrap_or("").to_string();
+        if !args.iter().skip(1).any(|a| self.needs_test(a)) {
+            return h;
+        }
         let list = self.cx.ty.array_elem(args[0].ty).is_some();
         // A literal that has no `undefined` in it has none to find.
         let literal = matches!(&args[0].kind, H::Lit(hir::Lit::Str(s)) if !s.contains("undefined"));
@@ -97,7 +97,15 @@ impl FnCx<'_, '_> {
                 return self.with_temps_value(stmts, e);
             }
         }
-        if list && finds && self.needs_test(&args[1]) {
+        // `join` and `split` have a default for a separator that is `undefined`: a comma, and none.
+        let separator = match name.as_str() {
+            "join" if list => Some(","),
+            "split" if args[0].ty == self.cx.ty.str_ => Some(NOWHERE),
+            _ => None,
+        };
+        if let Some(word) = separator.filter(|_| self.needs_test(&args[1])) {
+            args[1] = self.missing_word(args[1].clone(), word);
+        } else if list && finds && self.needs_test(&args[1]) {
             args[1] = self.missing_word(args[1].clone(), NOWHERE);
         } else if args[0].ty == self.cx.ty.str_ && (finds || text_method(&name)) {
             self.missing_as_text(args);
