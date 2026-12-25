@@ -27,9 +27,7 @@ impl Ctx<'_> {
             own.resize(own.len().max(n + 1), None);
             own[n].get_or_insert(p);
         }
-        let args: Vec<TyId> = (args.iter())
-            .map(|a| self.ty.subst_known(*a, &own))
-            .collect();
+        let args: Vec<TyId> = (args.iter()).map(|a| self.subst_known(*a, &own)).collect();
         let known =
             self.params_shown(d, targs.len()) && !args.iter().any(|a| self.ty.has_error(*a));
         known.then(|| (self.ty.intern(TyKind::Adt(d, params)), args))
@@ -64,7 +62,7 @@ impl Ctx<'_> {
                 }
                 TyKind::Adt(d, args) if self.is_object_type(t) => {
                     let inner = fields(self, d);
-                    inner.iter().map(|f| self.ty.subst(*f, &args)).collect()
+                    inner.iter().map(|f| self.subst(*f, &args)).collect()
                 }
                 TyKind::Adt(_, a) | TyKind::Dyn(_, a) | TyKind::Tuple(a) => a,
                 TyKind::Array(a) | TyKind::Option(a, _) => vec![a],
