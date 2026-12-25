@@ -386,7 +386,7 @@ impl Ctx<'_> {
 
     /// How the implementation of the first of `impls` whose interface has field
     /// `name` stores it (`crate::iface_writes`).
-    fn part_setter(&self, impls: &[(DefId, u32)], name: &str) -> Option<SetterSrc> {
+    pub(super) fn part_setter(&self, impls: &[(DefId, u32)], name: &str) -> Option<SetterSrc> {
         for &(p, index) in impls {
             let i = self.iface(p)?;
             let Some(f) = i.fields.iter().position(|f| f.name == name) else {
@@ -399,7 +399,12 @@ impl Ctx<'_> {
 
     /// The method in the slot of member `name` (a field's getter when `field`) of the first of
     /// `impls` (per interface, its implementation) whose interface has it.
-    fn part_slot(&self, impls: &[(DefId, u32)], name: &str, field: bool) -> Option<DefId> {
+    pub(super) fn part_slot(
+        &self,
+        impls: &[(DefId, u32)],
+        name: &str,
+        field: bool,
+    ) -> Option<DefId> {
         for &(p, index) in impls {
             let i = self.iface(p)?;
             let slot = match field {

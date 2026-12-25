@@ -596,11 +596,13 @@ impl Ctx<'_> {
             {
                 return true;
             }
-            // Through a blanket `extend<T extends …> T implements I` whose bounds it has.
+            // Through a blanket `extend<T extends …> T implements I` whose bounds it has, or one
+            // of its own bounds that asks for more (`synth_ifaces::implied`).
             return self
                 .blanket_bounds(ty, bounds)
                 .iter()
-                .any(|x| x == b || self.iface_ancestors(x).contains(b));
+                .any(|x| x == b || self.iface_ancestors(x).contains(b))
+                || self.bounds_imply(&declared, b);
         }
         if let TyKind::Dyn(d, args) = self.ty.kind(ty).clone() {
             // An interface value satisfies the interfaces its interface extends (#1368); a

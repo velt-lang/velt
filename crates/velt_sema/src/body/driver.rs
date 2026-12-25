@@ -149,7 +149,11 @@ pub(super) fn field_init(
     (e, ty, at, own): (&ast::Expr, TyId, velt_common::Span, velt_common::Span),
 ) -> (hir::Expr, Vec<crate::defs::ThrowSrc>) {
     let names = cx.display_params.clone();
+    let generics = cx
+        .adt(d)
+        .map(|a| (a.generics.bounds.clone(), a.generics.constraints.clone()));
     let mut fcx = detached(cx, module, &names);
+    (fcx.bounds, fcx.constraints) = generics.unwrap_or_default();
     fcx.owner = Some(d);
     fcx.fn_name = fn_name;
     let site = fcx.cx.decl_site(at, ty);
