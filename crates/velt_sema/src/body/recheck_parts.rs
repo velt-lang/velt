@@ -8,6 +8,7 @@ use crate::ctx::Ctx;
 pub(crate) struct Lens {
     pub(super) diags: usize,
     pub(super) throw_checks: usize,
+    pub(super) value_stores: usize,
     pub(super) thread_local_uses: usize,
     pub(super) fresh_checks: usize,
     pub(super) fn_hiding: usize,
@@ -33,6 +34,7 @@ impl Lens {
         Lens {
             diags: cx.diags.len(),
             throw_checks: cx.throw_checks.len(),
+            value_stores: cx.fn_sites.value_stores.len(),
             thread_local_uses: cx.thread_local_uses.len(),
             fresh_checks: cx.fresh_checks.len(),
             fn_hiding: cx.fn_hiding.len(),
@@ -68,6 +70,7 @@ impl Lens {
         Lens {
             diags: to(&|l| l.diags),
             throw_checks: to(&|l| l.throw_checks),
+            value_stores: to(&|l| l.value_stores),
             thread_local_uses: to(&|l| l.thread_local_uses),
             fresh_checks: to(&|l| l.fresh_checks),
             fn_hiding: to(&|l| l.fn_hiding),

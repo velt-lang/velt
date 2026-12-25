@@ -772,7 +772,7 @@ impl Ctx<'_> {
             let ps: Vec<_> = ms.into_iter().filter_map(|m| self.port_type(m)).collect();
             self.add_seed(span, ps);
         }
-        self.bring_async_stores();
+        self.bring_value_stores();
     }
 }
 
