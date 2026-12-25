@@ -37,6 +37,9 @@ pub(super) fn runs_nothing(i: hir::Intrinsic) -> bool {
             i,
             I::Share
                 | I::HoldsNull
+                // Constants of the program.
+                | I::StdUsed
+                | I::AnyMethodCalled
                 | I::IsExactClass
                 | I::NullAs
                 | I::Panic
