@@ -71,6 +71,18 @@ describe("archives", () => {
     }
     expect(refusal(raw("VELTPKG1\npackage.velt\n10\nabc"))).toBe("corrupt archive: truncated file");
     expect(refusal(raw("VELTPKG1\npackage.velt\nten\nabc"))).toBe("corrupt archive: bad length");
+    const digits = "1".repeat(100_000);
+    for (const length of ["18446744073709551616", digits, `${digits}x`, `${"0".repeat(30)}x`]) {
+      expect(refusal(raw(`VELTPKG1\npackage.velt\n${length}\nabc`))).toBe(
+        "corrupt archive: bad length",
+      );
+    }
+    expect(refusal(raw("VELTPKG1\npackage.velt\n18446744073709551615\nabc"))).toBe(
+      "corrupt archive: truncated file",
+    );
+    expect(refusal(raw(`VELTPKG1\npackage.velt\n${"0".repeat(30)}9\nabc`))).toBe(
+      "corrupt archive: truncated file",
+    );
     expect(refusal(raw("VELTPKG1\npackage.velt"))).toBe("corrupt archive: missing newline");
     expect(refusal(raw("VELTPKG1\npackage.velt\n+3\nabc"))).toBe("accepted");
     expect(refusal([...raw("VELTPKG1\n"), 255, ...raw("\n0\n")])).toBe("corrupt archive: bad path");
@@ -97,7 +109,7 @@ describe("archives", () => {
       "cannot use this package archive",
     );
     expect(pathRefusal(() => packArchive([entry("src/a\nb", "")]))).toBe(
-      "archive contains a disallowed path `src/a\nb`",
+      "archive contains a disallowed path `src/a\\x0ab`",
     );
   });
 });

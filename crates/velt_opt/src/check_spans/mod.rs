@@ -47,8 +47,10 @@ use crate::locals::Usage;
 const MAX_SPAN: i128 = 1 << 16;
 
 /// The most blocks and statements a chain copies, and how far ahead a branch is looked past.
-const MAX_BLOCKS: usize = 12;
-const MAX_STMTS: usize = 96;
+const MAX_BLOCKS: usize = 24;
+const MAX_STMTS: usize = 192;
+/// How often chains are looked for: in the function, then in the copies made for them.
+const MAX_ROUNDS: usize = 3;
 const LOOK_AHEAD: u32 = 3;
 
 /// One check of a chain: `lt (base + k), len` in unsigned arithmetic.
@@ -74,7 +76,25 @@ struct Cx<'a> {
 }
 
 /// Make the chains of `func` one check each; returns whether any changed.
+///
+/// The chains of several arrays read or written in turn lie in the same blocks, which only one
+/// of them can take: the next one is looked for in the copy, where the first one's checks are
+/// gone (`MAX_ROUNDS`).
 pub(crate) fn run(aggs: &[AggLayout], func: &mut Function) -> bool {
+    let mut among = vec![true; func.blocks.len()];
+    for round in 0..MAX_ROUNDS {
+        let before = func.blocks.len();
+        if !run_among(aggs, func, &among) {
+            return round > 0;
+        }
+        among = vec![false; before];
+        among.resize(func.blocks.len(), true);
+    }
+    true
+}
+
+/// Make the chains whose blocks are all `among` some one check each; returns whether any changed.
+fn run_among(aggs: &[AggLayout], func: &mut Function, among: &[bool]) -> bool {
     let array = aggs
         .iter()
         .position(|a| a.name == velt_vir::ARRAY_AGG_NAME)
@@ -95,7 +115,7 @@ pub(crate) fn run(aggs: &[AggLayout], func: &mut Function) -> bool {
             .into_iter()
             .for_each(|t| preds[t.0 as usize] += 1);
     }
-    let mut used = vec![false; func.blocks.len()];
+    let mut used: Vec<bool> = among.iter().map(|&a| !a).collect();
     let mut chains = vec![];
     for a in 0..func.blocks.len() {
         if used[a] {

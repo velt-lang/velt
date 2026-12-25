@@ -1,0 +1,11 @@
+// A generic method's constraint is in terms of the interface that inherits it.
+interface Base<T> {
+  pick<K extends T>(k: K): number;
+}
+interface Named<X, Y> extends Base<Y> {
+  x: X;
+}
+function use(n: Named<string, number>): number {
+  return n.pick(4) + n.pick("a");
+}
+console.log(use({ x: "x", pick(k) { return 1; } }));

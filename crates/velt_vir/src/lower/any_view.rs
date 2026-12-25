@@ -29,6 +29,7 @@
 //! run on another type's layout). A program without typed proxies has no views: there `P` holds
 //! only its own layout, and the conversion stays checked by type.
 
+use velt_common::Span;
 use velt_sema::hir::{self, DefId, TyId, TyKind};
 
 use super::any::{TAG_FUNCTION, TAG_NULL, TAG_OBJECT};
@@ -58,7 +59,7 @@ impl super::Cx<'_> {
 
     /// Is the conversion of a value written at `span`, in the function being lowered, one of
     /// `Program::object_views`?
-    pub(super) fn view_site(&self, span: velt_common::Span) -> bool {
+    pub(super) fn view_site(&self, span: Span) -> bool {
         let views = &self.hir.object_views();
         !views.pairs.is_empty()
             && (views.casts.contains(&span)
@@ -149,6 +150,17 @@ impl FnLower<'_, '_> {
         self.assign(out.clone(), Rvalue::Use(tagged));
         self.goto(done);
         self.switch_to(no);
+    }
+
+    /// `any_unbox` of the value written at `span`, as `Program::object_views` says it converts.
+    pub(super) fn any_unbox_at(&mut self, p: &Place, from: TyId, ty: TyId, span: Span) -> Operand {
+        self.string_site = self.cx.hir.object_views().strings.contains(&span);
+        let v = match self.cx.view_site(span) {
+            true => self.any_unbox_view(p, from, ty),
+            false => self.any_unbox(p, from, ty),
+        };
+        self.string_site = false;
+        v
     }
 
     /// A dynamic value of type `from` is made a view of: the view and the program's own variable
@@ -471,9 +483,17 @@ impl FnLower<'_, '_> {
     }
 
     /// Does the option at `p` (of type `ty`) hold a value, as a pattern and `=== null` see it.
-    /// An option never holds a view of a nothing (view_options.rs): it is the option's own test.
+    /// An option never holds a view of a nothing (view_options.rs): it is the option's own test,
+    /// but for a `void` in one with `undefined` (`T | undefined` at `T = void`), which is it.
     pub(super) fn option_present(&mut self, p: &Place, ty: TyId) -> Operand {
-        self.option_is_some(p, ty)
+        let some = self.option_is_some(p, ty);
+        match self.void_in(p, ty) {
+            Some(void) => {
+                let not = self.rvalue_temp(Ty::Bool, Rvalue::Unary(vir::UnOp::Not, void));
+                self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::BitAnd, some, not))
+            }
+            None => some,
+        }
     }
 
     /// In `AnyTo` to the union `ty` (`n` variants) of the `any` at `p` (owned) that holds none
@@ -526,7 +546,7 @@ impl FnLower<'_, '_> {
     }
 
     /// The `Proxy` class and its type.
-    fn proxy_def(&mut self) -> (DefId, TyId) {
+    pub(super) fn proxy_def(&mut self) -> (DefId, TyId) {
         let pty = self.cx.proxy_class_ty();
         match self.cx.kind(pty) {
             TyKind::Adt(d, _) => (d, pty),
@@ -617,7 +637,7 @@ impl FnLower<'_, '_> {
     }
 
     /// The index of the `Proxy` class's field `name`.
-    fn proxy_field_index(&self, pd: DefId, name: &str) -> u32 {
+    pub(super) fn proxy_field_index(&self, pd: DefId, name: &str) -> u32 {
         let fields = &self.cx.adt_def(pd).fields;
         match fields.iter().position(|f| f.name == name) {
             Some(i) => i as u32,

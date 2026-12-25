@@ -206,6 +206,12 @@ pub(crate) enum Builtin {
     Tan,
     Tanh,
     Trunc,
+    /// `[x, low, high]`, where `low` isn't known to be above `high`.
+    Clamp,
+    Mix,
+    /// `[low, high, x]`.
+    Smoothstep,
+    Fract,
     // On vectors only.
     Cross,
     Distance,
@@ -215,9 +221,7 @@ pub(crate) enum Builtin {
     /// Is a part of a mask, or each, true? A `Bool`.
     Any,
     All,
-    Fract,
     Length,
-    Mix,
     Normalize,
     Reflect,
     Step,
@@ -266,12 +270,17 @@ pub(crate) enum Expr {
     Load(Ty, Box<Expr>),
     /// The numbers of a value of the type, for memory.
     Store(Ty, Box<Expr>),
+    /// The numbers of a value of the type, written out: [`Expr::Store`] where nothing may be called.
+    Held(Ty, Vec<Expr>),
     /// A struct with these values of its fields, in their order.
     Make(StructId, Vec<Expr>),
     /// A field of a value of the struct, by its place.
     Field(Box<Expr>, StructId, u32),
     /// A call of a function that writes nothing.
     Call(FuncId, Vec<Expr>),
+    /// `[index, by]`: adds to an element that others add to at once, and is the number before. Only
+    /// the value of a [`StmtKind::Let`].
+    AtomicAdd(Buffer, Box<[Expr; 2]>),
 }
 
 impl Expr {
@@ -291,11 +300,12 @@ impl Expr {
             | Expr::Field(x, ..) => x.has_call(),
             Expr::Binary(_, a, b) => a.has_call() || b.has_call(),
             Expr::Select(xs) => xs.iter().any(Expr::has_call),
-            Expr::Nth(xs) => xs.iter().any(Expr::has_call),
+            Expr::Nth(xs) | Expr::AtomicAdd(_, xs) => xs.iter().any(Expr::has_call),
             Expr::Builtin(_, xs)
             | Expr::Make(_, xs)
             | Expr::Vec(_, xs)
             | Expr::List(_, xs)
+            | Expr::Held(_, xs)
             | Expr::Ints(_, xs)
             | Expr::Bools(_, xs)
             | Expr::Texture(.., xs)
@@ -323,6 +333,7 @@ impl Expr {
         match self {
             Expr::Lit(_) | Expr::Const(_) => true,
             Expr::Var(_) | Expr::Len(_) | Expr::Call(..) | Expr::Texture(..) => false,
+            Expr::AtomicAdd(..) => false,
             Expr::Elem(a, x) => matches!(a, Array::Const(_)) && x.is_constant(),
             Expr::Unary(_, x)
             | Expr::Convert(_, x)
@@ -339,6 +350,7 @@ impl Expr {
             | Expr::Make(_, xs)
             | Expr::Vec(_, xs)
             | Expr::List(_, xs)
+            | Expr::Held(_, xs)
             | Expr::Ints(_, xs)
             | Expr::Bools(_, xs)
             | Expr::Mat(_, xs) => xs.iter().all(Expr::is_constant),
@@ -447,15 +459,24 @@ pub(crate) struct Struct {
 pub(crate) struct Const {
     pub name: String,
     pub ty: Ty,
-    /// One value, or a table's.
+    /// One value, or a table's; none for a table of vectors, matrices or structs.
     pub values: Vec<Lit>,
+    /// The elements of such a table, made of literals.
+    pub made: Vec<Expr>,
     pub table: bool,
     pub span: Span,
 }
 
+impl Const {
+    /// The number of elements of a table.
+    pub(crate) fn len(&self) -> usize {
+        self.values.len().max(self.made.len())
+    }
+}
+
 /// A function with its type arguments and the arrays it is called with put in: its parameters are
 /// the first `params` of its variables.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Func {
     pub name: String,
     pub params: usize,
@@ -588,11 +609,12 @@ pub(crate) fn visit_expr(e: &Expr, v: &mut dyn Visit) {
             visit_expr(b, v);
         }
         Expr::Select(xs) => xs.iter().for_each(|x| visit_expr(x, v)),
-        Expr::Nth(xs) => xs.iter().for_each(|x| visit_expr(x, v)),
+        Expr::Nth(xs) | Expr::AtomicAdd(_, xs) => xs.iter().for_each(|x| visit_expr(x, v)),
         Expr::Builtin(_, xs)
         | Expr::Make(_, xs)
         | Expr::Vec(_, xs)
         | Expr::List(_, xs)
+        | Expr::Held(_, xs)
         | Expr::Ints(_, xs)
         | Expr::Bools(_, xs)
         | Expr::Texture(.., xs)
