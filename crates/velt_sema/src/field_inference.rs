@@ -168,6 +168,9 @@ pub(crate) fn field_type<'m>(
     module: usize,
     f: &'m ast::Field,
 ) -> TyId {
+    if let Some(t) = crate::field_literals::as_const_type(cx, f) {
+        return t;
+    }
     let known = cx.field_inference.found.types.clone();
     if let Some(t) = known
         .get(&f.name.span)
