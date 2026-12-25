@@ -27,7 +27,7 @@ export class BodyAsk {
       const piece = this.whole ? await req.body() : await req.read();
       this.reply.trySend({ piece, fault: null });
     } catch (e) {
-      this.reply.trySend({ piece: null, fault: e });
+      this.reply.trySend({ piece: null, fault: faultOf(e) });
     }
   }
 
@@ -35,6 +35,17 @@ export class BodyAsk {
   refuse() {
     this.reply.trySend({ piece: null, fault: ended() });
   }
+}
+
+/// What a read threw, as an answer has it.
+function faultOf(e: Error): IoError | BodyTooLarge | RangeError {
+  if (e instanceof IoError) {
+    return e;
+  }
+  if (e instanceof BodyTooLarge) {
+    return e;
+  }
+  return e instanceof RangeError ? e : new IoError("EIO", e.message);
 }
 
 /// What a read hears once the handler returned: how far it got is the client's doing, so it ends no

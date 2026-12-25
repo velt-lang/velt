@@ -142,9 +142,10 @@ async function dialSocket(
   try {
     return unwrapIo(r);
   } catch (e) {
-    throw e.message.startsWith("fetch failed")
-      ? e
-      : new IoError(e.code, `fetch failed: ${e.message}`);
+    if (e instanceof IoError && e.message.startsWith("fetch failed")) {
+      throw e;
+    }
+    throw new IoError(e instanceof IoError ? e.code : "EIO", `fetch failed: ${e.message}`);
   }
 }
 
