@@ -24,16 +24,20 @@ function main() {
 ";
     let longer = src.replace("return \"x\";", "// A line more.\n\n  return \"longer\";");
     let shorter = src.replace("\n  return \"x\";\n", "return \"\";");
-    let as_written = |before: &str, edits: &[String]| {
+    let as_written = |before: &str, edits: &[String], spliced: bool| {
         let mut d = Differential::start(&[("main.velt", before)]).expect("the program builds");
         d.roomless = true;
         for e in edits {
             let out = d.reload(&[("main.velt", e)]);
             assert!(matches!(out, Reload::Warm), "{out:?}");
-            assert_eq!(d.whole, None, "lowered whole");
+            assert!(!spliced || d.whole.is_none(), "{:?}", d.whole);
         }
     };
-    as_written(src, &[longer.clone(), shorter, longer, src.to_string()]);
+    as_written(
+        src,
+        &[longer.clone(), shorter, longer, src.to_string()],
+        true,
+    );
     let one_line = "const handlers: Array<(n: number) => number> = [];
 function register(): void { handlers.push((n) => n + 1); } function f(xs: number[]): number { return xs[0]; }
 function main() { register(); console.log(handlers[0](1), f([1])); }
@@ -42,7 +46,10 @@ function main() { register(); console.log(handlers[0](1), f([1])); }
         "handlers.push((n) => n + 1);",
         "let k = 5; handlers.push((n) => n + k); k = 6;",
     );
-    as_written(one_line, &[edited, one_line.to_string()]);
+    // A variable more that the function literal captures: lowered whole.
+    as_written(one_line, &[edited, one_line.to_string()], false);
+    let edited = one_line.replace("n + 1", "n + 1000");
+    as_written(one_line, &[edited, one_line.to_string()], true);
 }
 
 /// A body that outgrows the room it has moves what follows it: refused, and the cold build that
