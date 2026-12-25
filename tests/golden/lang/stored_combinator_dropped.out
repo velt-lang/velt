@@ -11,8 +11,8 @@ race fulfilled
   freed race.a
   caught true
 any fulfilled
-  freed any.a
   freed any.b
+  freed any.a
   caught true
 all rejected
   freed all.a

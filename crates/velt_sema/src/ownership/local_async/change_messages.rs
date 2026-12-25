@@ -59,6 +59,9 @@ pub(super) fn report(
     if let Some(made) = x.made_dyn {
         d = d.with_label(made, "made a dynamic value here");
     }
+    if let Some(note) = &x.given {
+        d = d.with_note(note.clone());
+    }
     if let Some(s) = site {
         d = d.with_label(s.span, format!("stored here: {}", s.text));
     }
@@ -135,7 +138,7 @@ pub(super) fn text(cx: &Ctx, names: &[String], e: &Expr) -> String {
     }
 }
 
-fn field_name(cx: &Ctx, t: TyId, index: u32) -> String {
+pub(super) fn field_name(cx: &Ctx, t: TyId, index: u32) -> String {
     match cx.ty.kind(t) {
         TyKind::Adt(d, _) => match cx.info.get(d.0 as usize) {
             Some(crate::defs::DefInfo::Adt(a)) => (a.fields.get(index as usize))

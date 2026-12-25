@@ -34,11 +34,19 @@ impl Say for Held {
 /// expression: the program is not changed while it is lowered, and a copy of a call made
 /// meanwhile is one not known.
 #[derive(Default)]
-pub(super) struct KnownCalls(FxHashMap<usize, Held>);
+pub(super) struct KnownCalls {
+    by_expr: FxHashMap<usize, Held>,
+    /// The same by place, as a function's questions name them (keep/again.rs).
+    at: FxHashMap<velt_common::Span, Held>,
+}
 
 impl KnownCalls {
     pub(super) fn get(&self, e: &hir::Expr) -> Option<Held> {
-        self.0.get(&key(e)).copied()
+        self.by_expr.get(&key(e)).copied()
+    }
+
+    pub(super) fn at(&self, at: velt_common::Span) -> Option<Held> {
+        self.at.get(&at).copied()
     }
 
     pub(super) fn of(hir: Whole<'_>) -> KnownCalls {
@@ -197,7 +205,8 @@ impl Walk<'_> {
                 };
                 for x in callee.into_iter().chain(args) {
                     if let Some(h) = self.holds(x, names) {
-                        self.out.0.insert(key(x), h);
+                        self.out.at.entry(x.span).or_insert(h);
+                        self.out.by_expr.insert(key(x), h);
                     }
                 }
             }

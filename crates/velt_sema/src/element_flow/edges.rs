@@ -24,6 +24,8 @@ pub(super) struct Edges<'a, 'm> {
     std: &'a FxHashSet<FileId>,
     /// The fields' names of the object types an element may have ([`super::element_shapes`]).
     shapes: FxHashSet<Vec<String>>,
+    /// The object types converted to that hold arrays of such types ([`super::rows_targets`]).
+    with_rows: Vec<TyId>,
     /// The run walked.
     pub f: Run,
     /// The program's own functions.
@@ -46,7 +48,7 @@ pub(super) struct Edges<'a, 'm> {
 pub(super) fn flow(
     cx: &Ctx,
     std: &FxHashSet<FileId>,
-    shapes: FxHashSet<Vec<String>>,
+    (shapes, with_rows): (FxHashSet<Vec<String>>, Vec<TyId>),
     held: &[DefId],
 ) -> Flow {
     let fns: FxHashMap<DefId, &FnDef> = (cx.defs.iter().enumerate())
@@ -59,6 +61,7 @@ pub(super) fn flow(
         cx,
         std,
         shapes,
+        with_rows,
         f: (DefId(0), 0),
         fns,
         runs: Table::default(),
@@ -314,7 +317,9 @@ impl<'a> Edges<'a, '_> {
             Callee::Intrinsic(i) => {
                 match i {
                     Intrinsic::AnyTo | Intrinsic::AnyToExact
-                        if self.container(e.ty) || self.element_cast(args) =>
+                        if self.container(e.ty)
+                            || self.element_cast(args)
+                            || self.with_rows.contains(&self.core(e.ty)) =>
                     {
                         out.push(Place::Converted)
                     }
@@ -429,6 +434,27 @@ impl<'a> Edges<'a, '_> {
         }
     }
 
+    /// `values`, which may be elements, are written into elements of the array `into`.
+    fn moved(&mut self, values: &[Place], into: &Expr) {
+        let TyKind::Array(t) = *self.cx.ty.kind(self.core(into.ty)) else {
+            return;
+        };
+        let of = self.of(into);
+        if !values.is_empty() && !of.is_empty() {
+            self.flow.moved.push((self.core(t), values.to_vec(), of));
+        }
+    }
+
+    /// Does the method `d` of std's arrays move elements within its array?
+    fn reorders(&self, d: DefId) -> bool {
+        const NAMES: [&str; 3] = ["reverse", "splice", "copyWithin"];
+        let Some(Some(Def::Fn(f))) = self.cx.defs.get(d.0 as usize) else {
+            return false;
+        };
+        let name = f.name.rsplit(['.', ':']).next().unwrap_or(&f.name);
+        NAMES.contains(&name)
+    }
+
     /// Run `r` is given `args`, its receiver first where it has one.
     fn call(&mut self, r: Run, args: &[Expr]) {
         let Some(&f) = self.fns.get(&r.0) else {
@@ -467,6 +493,7 @@ impl<'a> Edges<'a, '_> {
         if let (true, Some((first, rest))) = (method, args.split_first()) {
             let mut values = vec![];
             self.given(rest, &mut values);
+            self.moved(&values, first);
             self.store(values, first);
         }
     }
@@ -532,6 +559,7 @@ impl<'a> Edges<'a, '_> {
             }
             E::Index { base, .. } => {
                 let values = self.of(value);
+                self.moved(&values, base);
                 self.store(values, base);
             }
             _ => self.flow(value, Place::Heap),
@@ -596,6 +624,10 @@ impl Visit for Edges<'_, '_> {
                     if let (Some(x), true) = (args.first(), writes) {
                         let of = self.of(x);
                         self.flow.written.push((e.span, of));
+                    }
+                    if let Some(x) = args.first().filter(|_| method && self.reorders(*d)) {
+                        let own = self.of(x);
+                        self.moved(&own, x);
                     }
                     self.call_std(args, method)
                 }

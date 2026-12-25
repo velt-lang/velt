@@ -90,7 +90,7 @@ impl FnLower<'_, '_> {
 
     /// Can lowering call module_blocks.velt's hook `name`: sema declared the hooks in the
     /// module's object (prebuilt, the module not loaded; all of them or none), or checked it?
-    fn module_hook_live(&self, name: &str) -> bool {
+    pub(super) fn module_hook_live(&self, name: &str) -> bool {
         crate::lower::record::answer("module_hook", name, || self.find_module_hook_live(name))
     }
 

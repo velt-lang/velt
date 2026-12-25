@@ -26,6 +26,11 @@ import * as t from "./sched_task";
 
 /** A node's flag: it is a converted promise standing for another (its side block's alias). */
 export const ALIASED: u32 = 8192;
+/**
+ * A node's flag: the wrapper of a converted promise nobody else can hold, a started node that
+ * stays watched for its rejection until someone handles the wrapper (`schedConverts`, #6682).
+ */
+export const WRAPS: u32 = 2147483648;
 
 /**
  * Converted promise `w` wraps `inner` and stands for the promise `inner` holds, when anyone else
@@ -103,12 +108,13 @@ export function holder(n: usize): usize {
 
 /**
  * The owner of node `n` took its result or handed it to a handler: if `n` is converted, a claim of
- * the promise it stands for.
+ * the promise it stands for, or wraps.
  */
 @inline("always")
 export function claimed(n: usize): void {
-  if ((m.load32(n + nd.N_FLAGS) & ALIASED) !== 0) {
-    claimedSlow(n);
+  const fl = m.load32(n + nd.N_FLAGS);
+  if ((fl & (ALIASED | WRAPS)) !== 0) {
+    claimedSlow(n, fl);
   }
 }
 
@@ -126,8 +132,45 @@ export function lazyDone(n: usize, claim: bool): void {
 }
 
 @noInline
-function claimedSlow(n: usize): void {
-  m.or32(m.ld(x.get(n) + x.X_HUB) + sh.H_FLAGS, sh.CLAIMED);
+function claimedSlow(n: usize, fl: u32): void {
+  if ((fl & ALIASED) !== 0) {
+    m.or32(m.ld(x.get(n) + x.X_HUB) + sh.H_FLAGS, sh.CLAIMED);
+  }
+  if ((fl & (WRAPS | nd.FINISHED)) === WRAPS) {
+    // Finished, it took the wrapped promise's result and let go of it.
+    wrappedHandled(n);
+  }
+}
+
+/**
+ * The promise node `n` wraps (`WRAPS`, not finished) is handled: a rejection of it nobody takes
+ * goes quietly (sched_node_report.velt `QUIET`). The wrapper's state ends with the wrapped promise
+ * and the byte that says whether it was polled (velt_vir `async_fn/widen.rs` `widen_agg`).
+ */
+function wrappedHandled(n: usize): void {
+  const k = nd.nodeOf(m.ld(innerAt(n)));
+  if ((m.load32(k + nd.N_FLAGS) & nd.PANICKED) === 0) {
+    nd.setFlags(k, rp.HANDLED);
+    claimedSlow(k, m.load32(k + nd.N_FLAGS));
+  }
+}
+
+/** Where wrapper node `n` keeps the promise it wraps. */
+@inline("always")
+function innerAt(n: usize): usize {
+  return n + (m.ld32(n + nd.N_BYTES) as usize) - 16;
+}
+
+/**
+ * Wrapper node `n` is handed to another task (sched_node_transfer.velt): what it wraps is not
+ * this task's to report any more. It is handled from here on, until the wrapper is dropped
+ * without having been read (`schedGivenBack`).
+ */
+export function wrapsAway(n: usize): void {
+  if ((m.load32(n + nd.N_FLAGS) & (WRAPS | nd.FINISHED)) === WRAPS) {
+    m.and32(n + nd.N_FLAGS, ~WRAPS);
+    wrappedHandled(n);
+  }
 }
 
 /**
@@ -282,6 +325,30 @@ export function schedWrapped(f: usize, qdrop: usize): void {
 }
 
 /**
+ * Wrapper `w` (a node) of a converted promise kept as a value took the promise `f`, which started
+ * and can reject. A node stays watched, as a stored promise is: whoever reads the wrapper reads it,
+ * and whoever handles the wrapper handles it (`claimed`), so its rejection is reported at the
+ * checkpoint unless one of them comes first (#6682). Anything else the wrapper takes as
+ * `schedWrapped` has it, with `qdrop`. `w` stands for the promise `f` holds (`schedFutAlias`, with
+ * `quiet`).
+ */
+export function schedConverts(w: usize, f: usize, qdrop: usize, quiet: usize): void {
+  if (m.ld(f) === fnAddress(nd.nodePoll)) {
+    const n = nd.nodeOf(w);
+    // The whole word: on wasm32 lowering wrote a pointer's four bytes of it.
+    m.st(innerAt(n), f);
+    nd.setFlags(n, WRAPS);
+    if ((m.load32(nd.nodeOf(f) + nd.N_FLAGS) & ALIASED) === 0) {
+      // Nobody else can hold it.
+      return;
+    }
+  } else {
+    schedWrapped(f, qdrop);
+  }
+  schedFutAlias(w, f, quiet);
+}
+
+/**
  * The wrapper of a converted promise, dropped unpolled, gives back the promise `f` it wraps (it
  * drops it next): a rejection nobody else handles is reported, by `rdrop`.
  */
@@ -300,9 +367,9 @@ export function schedGivenBack(f: usize, rdrop: usize): void {
  * Did a combinator handle the boxed promise whose state is at `state` (a node, sched.velt
  * `schedBox`; `schedHandled`)? The wrapper of a converted promise asks as it is dropped: one a
  * combinator handled gives back nothing to report, polled or not, as the combinator attached its
- * handler to it, as in JS.
+ * handler to it, as in JS. Nor does one whose promise stayed watched (`WRAPS`): it reports itself.
  */
 export function schedBoxHandled(state: usize): bool {
   // The state follows the node's header and its result slot's 16 bytes (`nd.boxed`).
-  return (m.load32(nd.nodeOf(state - 16) + nd.N_FLAGS) & rp.HANDLED) !== 0;
+  return (m.load32(nd.nodeOf(state - 16) + nd.N_FLAGS) & (rp.HANDLED | WRAPS)) !== 0;
 }

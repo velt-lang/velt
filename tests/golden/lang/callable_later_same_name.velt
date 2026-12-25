@@ -1,0 +1,81 @@
+// Casts of what a call gives, then an `Object.assign` onto it, where something before the
+// declaration has the variable's name: a parameter, a variable of a block or a loop, or a closure
+// that reads it. The function called gives no function written there, so each is the cast as written, which changes
+// the one object (not the split of callable_later_assign). The output is Node's.
+interface C {
+  (n: number): string;
+  key: string;
+}
+
+const o = Object.assign((n: number): string => `o${n}`, { key: "first" }) as C;
+
+function parameter(): void {
+  const m = new Map<string, C>([["a", o]]);
+  const inc = (w: number): number => w + 1;
+  const w = m.get("a") as C;
+  Object.assign(w, { key: "parameter" + inc(1) });
+}
+
+function block(): void {
+  const m = new Map<string, C>([["a", o]]);
+  {
+    const w = 5;
+    console.log(w);
+  }
+  const w = m.get("a") as C;
+  Object.assign(w, { key: "block" });
+}
+
+function loop(): void {
+  const m = new Map<string, C>([["a", o]]);
+  for (const w of [1, 2]) {
+    console.log(w);
+  }
+  const w = m.get("a") as C;
+  Object.assign(w, { key: "loop" });
+}
+
+function closure(): void {
+  const m = new Map<string, C>([["a", o]]);
+  const show = (): string => w.key;
+  const w = m.get("a") as C;
+  Object.assign(w, { key: "closure" });
+  console.log(show());
+}
+
+// The function called has a parameter of the name, or says what it gives.
+function called(): void {
+  const find = (w: boolean): C | undefined => (w ? o : undefined);
+  const w = find(true) as C;
+  Object.assign(w, { key: "called" });
+}
+
+function written(): void {
+  const find = (b: boolean): C | undefined => (b ? o : w);
+  const w = find(true) as C;
+  Object.assign(w, { key: "written" });
+}
+
+// It reads the variable in a closure of its own only.
+function inner(): void {
+  const get = (k: string) => {
+    const back = () => w.key;
+    return k === "z" ? undefined : o;
+  };
+  const w = get("a") as C;
+  Object.assign(w, { key: "inner" });
+}
+
+function hides(): void {
+  const mk = (): C | undefined => o;
+  const w = mk() as C;
+  Object.assign(w, { key: "hides" });
+}
+
+const mk = () => (n: number): string => `n${n}`;
+console.log(mk()(1));
+
+for (const f of [parameter, block, loop, closure, called, written, inner, hides]) {
+  f();
+  console.log(o.key, o(1));
+}
