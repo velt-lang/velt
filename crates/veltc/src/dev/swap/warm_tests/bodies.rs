@@ -474,33 +474,6 @@ export const pkg: Package = { name: \"kit\", version: \"0.1.0\", native: { c: {}
     refused(&[start().reload(&[("app/main.velt", &raw)])], "unsafe code");
 }
 
-/// What a call's function is known to be is asked of the edited program: a call that now names
-/// another closure, one that writes the field a local was read from, at the place of the old one.
-#[test]
-fn a_call_that_names_another_closure_is_known_as_that_one() {
-    let src = "class Box { s: string = \"a\"; n: number = 0; }
-function go(b: Box): string {
-  const quiet = (n: number): void => { b.n += n; };
-  const noisy = (n: number): void => { b.s = `z${n}`; };
-  const s = b.s;
-  quiet(1);
-  noisy(2);
-  return s + b.s;
-}
-function main() {
-  const b = new Box();
-  console.log(go(b), go(b), b.n);
-}
-";
-    let mut d = Differential::start(&[("main.velt", src)]).expect("the program builds");
-    let swapped = src.replace("quiet(1);\n  noisy(2);", "noisy(1);\n  quiet(2);");
-    let once = src.replace("quiet(1);\n  noisy(2);", "quiet(1);\n  quiet(2);");
-    for text in [&once, &swapped, &src.to_string(), &swapped] {
-        let out = d.reload(&[("main.velt", text)]);
-        assert!(matches!(out, Reload::Warm), "{out:?}");
-    }
-}
-
 /// A constant that is an object or a call is made by a function of its own: an edit of its
 /// initializer, whatever its length, changes that function and no user of the constant, in its file
 /// or another, `main` included.
@@ -556,4 +529,31 @@ export function width(): number { return CARD.gap * 2; }
     );
     let out = d.reload(&[("lib.velt", &other_type)]);
     assert!(matches!(out, Reload::Refused(_)), "{out:?}");
+}
+
+/// What a call's function is known to be is asked of the edited program: a call that now names
+/// another closure, one that writes the field a local was read from, at the place of the old one.
+#[test]
+fn a_call_that_names_another_closure_is_known_as_that_one() {
+    let src = "class Box { s: string = \"a\"; n: number = 0; }
+function go(b: Box): string {
+  const quiet = (n: number): void => { b.n += n; };
+  const noisy = (n: number): void => { b.s = `z${n}`; };
+  const s = b.s;
+  quiet(1);
+  noisy(2);
+  return s + b.s;
+}
+function main() {
+  const b = new Box();
+  console.log(go(b), go(b), b.n);
+}
+";
+    let mut d = Differential::start(&[("main.velt", src)]).expect("the program builds");
+    let swapped = src.replace("quiet(1);\n  noisy(2);", "noisy(1);\n  quiet(2);");
+    let once = src.replace("quiet(1);\n  noisy(2);", "quiet(1);\n  quiet(2);");
+    for text in [&once, &swapped, &src.to_string(), &swapped] {
+        let out = d.reload(&[("main.velt", text)]);
+        assert!(matches!(out, Reload::Warm), "{out:?}");
+    }
 }

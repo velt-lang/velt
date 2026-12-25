@@ -24,10 +24,10 @@
 mod classify;
 mod facts;
 mod kept;
+pub(crate) mod notes;
 mod part;
 pub(crate) mod positions;
 mod refresh;
-mod results;
 mod roles;
 mod told;
 mod trampoline;
@@ -95,6 +95,8 @@ pub struct DevSession {
     module_desc: Option<usize>,
     /// The initializers the last version that changed some runs over the block ([`refresh`]).
     record: Option<refresh::Record>,
+    /// What the initializers read when they ran, from the first version on ([`notes`]).
+    notes: Option<notes::Notes>,
     /// The names of what the last reload runs again ([`Self::made_again`]).
     again: Vec<String>,
     /// The process's memory when a value in the block was first replaced, and now
@@ -262,6 +264,7 @@ impl DevSession {
             static_atomics: FxHashMap::default(),
             module_desc: None,
             record: None,
+            notes: None,
             again: vec![],
             replaced_from: None,
             memory: None,
@@ -535,6 +538,11 @@ impl DevSession {
             .chain(own_tables.iter().map(|t| t.1))
             .chain(named.iter().flat_map(|(_, ids)| ids.iter().copied()))
             .collect();
+        let notes = match &mut self.notes {
+            Some(notes) => notes,
+            none => none.insert(notes::Notes::new()?),
+        };
+        let notes = notes.code(program);
         let inputs = version::Inputs {
             names: &names,
             imports: &imports,
@@ -543,6 +551,7 @@ impl DevSession {
             debug_info: self.debug_info,
             shared_statics: &shared,
             wanted_statics: &wanted,
+            notes: &notes,
         };
         let version = version::compile(program, &inputs, timings)?;
         // A version with a descriptor of its own: it keys the block from now on.
@@ -579,7 +588,12 @@ impl DevSession {
             (State::Over(again), Some(before), Some(desc)) => {
                 self.run_again(&again, before, desc)?;
             }
-            (State::New, ..) => self.record = None,
+            (State::New, ..) => {
+                self.record = None;
+                if let Some(notes) = self.notes.as_mut().filter(|_| !first) {
+                    notes.all_again();
+                }
+            }
             _ => {}
         }
         // Slots last: from here on, calls reach the new code.
