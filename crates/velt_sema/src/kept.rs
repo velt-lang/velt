@@ -34,7 +34,8 @@ use crate::hir::DefId;
 use crate::kept_literals::{self, LiteralEdit, Versions};
 pub(crate) use crate::kept_reload::Facts;
 use crate::kept_reload::{
-    decl_at, decl_path, find_decl, hash_of_module, others_stay, same_nested_items, signature,
+    decl_at, decl_path, find_decl, hash_of_module, others_stay, same_nested_items, same_source,
+    signature,
 };
 use crate::std_load::StdLoads;
 use crate::SourceModule;
@@ -574,7 +575,13 @@ impl KeptCheck {
                 if !same_nested_items(old, decl) {
                     return Err(format!("a declaration in the body of `{name}`"));
                 }
-                defs.push((def, m, at, decl));
+                // A static method is one more definition in each class that inherits it.
+                for copy in same_source(&cx, old) {
+                    let copy = copy.ok_or_else(|| format!("a copy of `{name}`"))?;
+                    if !defs.iter().any(|d: &(DefId, _, _, _)| d.0 == copy) {
+                        defs.push((copy, m, at, decl));
+                    }
+                }
             }
             let mut edited_modules: Vec<usize> = defs.iter().map(|&(_, m, _, _)| m).collect();
             edited_modules.sort_unstable();

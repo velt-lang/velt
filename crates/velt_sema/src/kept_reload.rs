@@ -232,6 +232,25 @@ pub(crate) fn same_nested_items(old: &ast::FnDecl, new: &ast::FnDecl) -> bool {
     of(old) == of(new)
 }
 
+/// The definitions made of the declaration `decl`; `None` for one made of a copy of it, which the
+/// edited text does not reach.
+pub(crate) fn same_source<'c>(
+    cx: &'c Ctx,
+    decl: &'c ast::FnDecl,
+) -> impl Iterator<Item = Option<DefId>> + 'c {
+    (0..cx.defs.len() as u32).map(DefId).filter_map(move |d| {
+        let crate::defs::DefInfo::Fn(f) = &cx.info[d.0 as usize] else {
+            return None;
+        };
+        let Some(crate::defs::FnSource::Decl(of)) = f.source.get() else {
+            return None;
+        };
+        let (a, b) = (of.body.span, decl.body.span);
+        let same = (a.file, a.lo, a.hi) == (b.file, b.lo, b.hi);
+        same.then(|| std::ptr::eq(of, decl).then_some(d))
+    })
+}
+
 /// What other bodies' checks read of a function that its own body can change: its result type
 /// when inferred, and what it throws (its throw sources resolved, `throws::srcs_now`), which
 /// decides whether a caller's `catch` can be reached. (Its parameters' modes and the rest come

@@ -121,6 +121,27 @@ fn a_literal_the_compiler_reads_is_no_literal_edit() {
     }
 }
 
+/// A static method is one more definition in each class that inherits it: all get the new value.
+#[test]
+fn a_literal_in_an_inherited_static_method_is_a_literal_edit() {
+    let src = "class A {
+  static kind(): string { return \"A\"; }
+  static hello(): string { return \"hello \" + this.kind(); }
+}
+class B extends A {
+  static kind(): string { return \"B\"; }
+}
+class C extends B {}
+function main() { console.log(A.hello(), B.hello(), C.hello()); }
+";
+    let edits = [
+        ("\"hello \"", "\"HELLO \""),
+        ("\"B\"", "\"b\""),
+        ("\"HELLO \"", "\"hello \""),
+    ];
+    assert_eq!(taken(src, &edits), vec![true; edits.len()]);
+}
+
 /// A program whose `@gpu` function calls one function by its name and one a constant holds.
 const SHADED: &str = "import { gpu, gpuCode, index } from \"velt/gpu\";
 const plus = (x: f32): f32 => less(x) + 1.25;
