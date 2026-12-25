@@ -221,10 +221,12 @@ mod glue;
 mod half;
 mod hand_result;
 mod held_order;
+mod held_types;
 mod hidden_writes;
 pub(crate) mod hook_calls;
 mod hooks;
 mod host;
+mod impl_index;
 mod impl_lookup;
 mod index_order;
 mod instance_unions;
@@ -391,6 +393,8 @@ pub(crate) use glue::Glue;
 use glue::VtableKey;
 #[cfg(test)]
 pub(crate) use glue::{inspect_key, inspect_quote};
+#[cfg(test)]
+pub(crate) use impl_index::IFACE_WORK;
 #[cfg(test)]
 pub(crate) use lower_profile::PASSES;
 #[cfg(test)]
