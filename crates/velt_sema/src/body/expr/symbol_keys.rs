@@ -293,7 +293,7 @@ impl FnCx<'_, '_> {
             }
             // A key the program adds with `defineProperty` (added_props.rs): asked at run time.
             // So is one a view may have added to an interface's object (#5791).
-            let gained = matches!(key, InKey::Str(_)) && self.may_gain_keys(m);
+            let gained = self.may_gain_keys(m);
             let added = *p == Presence::No && (gained || self.may_be_added(m, &key));
             let (pat, body) = match p {
                 Presence::No if held.is_empty() && !added && !by_value => continue,
@@ -372,7 +372,9 @@ impl FnCx<'_, '_> {
                 body,
             });
         }
-        let named = matches!(key, InKey::Str(_)) && union.is_none();
+        // A write through a cast may have added a symbol key too (#5791).
+        let added = self.cx.object_impls.views.extends;
+        let named = (added || matches!(key, InKey::Str(_))) && union.is_none();
         if arms.is_empty() && named && self.may_keep_keys(sty) {
             // An object converted from an `any` may have the key though its type lacks it. A
             // union's members are told apart by the keys of their types alone.

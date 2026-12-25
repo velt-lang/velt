@@ -29,6 +29,11 @@ impl FnLower<'_, '_> {
         if self.cx.extras_slot(t).is_none() {
             return no;
         }
+        // An instance of a class that others extend has the field where its own class has it: the
+        // `any` it converts to tells.
+        if matches!(self.cx.kind(t), TyKind::Adt(d, _) if self.cx.has_subclasses(d)) {
+            return Operand::Const(Const::Bool(true), Ty::Bool);
+        }
         let v = self.expr(x);
         if self.dead() {
             return no;
@@ -179,7 +184,7 @@ impl FnLower<'_, '_> {
         let str_ = self.cx.str_ty();
         let sa = self.cx.intern(TyKind::Array(str_));
         let names = self.field_keys(Some(data), &vp, ty, d, 0);
-        self.extras_list(&vp, ty, &names);
+        self.extras_list(&vp, ty, &names, false);
         let arr = self.content(&names, sa);
         let len = Operand::Copy(proj(&arr, Proj::Field(1)));
         let len = self.rvalue_temp(Ty::U64, Rvalue::Use(len));

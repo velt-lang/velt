@@ -153,6 +153,9 @@ impl Ctx<'_> {
         let (accepted, all, extended) = self.accepted_views();
         // The hooks that keep an added key are demanded in a round that knows of one.
         let late = !extended.is_empty() && !self.object_impls.views.extends;
+        if late {
+            assumed.added_classes = crate::extra_keys::added_classes(self, &extended);
+        }
         self.object_impls.views.accepted = accepted;
         self.object_impls.views.extended = extended;
         let any = !self.object_impls.views.accepted.is_empty();

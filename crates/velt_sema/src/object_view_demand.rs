@@ -123,6 +123,8 @@ pub(crate) struct Views {
     /// A round before found one (`Assumed::view_extends`): the hooks that keep such keys are
     /// demanded.
     pub extends: bool,
+    /// The classes that round found among them, with those that extend them, by qualified name.
+    pub added_classes: Vec<String>,
     /// The classes whose instances are converted to `any`.
     pub classes: Vec<TyId>,
     /// The program's interfaces whose values are converted to `any`: the objects are of the object
@@ -201,7 +203,7 @@ impl Views {
 }
 
 crate::units::codec::structs! {
-    Views { targets, casts_from, members, given, fills, stopped, no_fills, deletes, deleted, absent, unknown_keys, looked, elements, element_writes, element_casts, generic, expected, refused, literals, literals_taken, literal_views, literal_casts, literal_pairs, literals_anywhere, pairs, fields, writes, write_backs, casts, getters, accepted, generator_holders, uncopied, extended, extends, classes, ifaces, frozen, spreads, assigned }
+    Views { targets, casts_from, members, given, fills, stopped, no_fills, deletes, deleted, absent, unknown_keys, looked, elements, element_writes, element_casts, generic, expected, refused, literals, literals_taken, literal_views, literal_casts, literal_pairs, literals_anywhere, pairs, fields, writes, write_backs, casts, getters, accepted, generator_holders, uncopied, extended, extends, added_classes, classes, ifaces, frozen, spreads, assigned }
 }
 
 /// Is `path` (a canonical std module path) the one that declares `Proxy`, which a check that
@@ -264,6 +266,10 @@ impl Ctx<'_> {
     pub(crate) fn assume_views(&mut self, assumed: &crate::body::lazy_std::Assumed) {
         self.object_impls.views.expected = assumed.views && !assumed.no_views;
         self.object_impls.views.extends = assumed.view_extends && !assumed.no_views;
+        self.object_impls.views.added_classes = match self.object_impls.views.extends {
+            true => assumed.added_classes.clone(),
+            false => vec![],
+        };
         self.object_impls.views.no_fills = assumed.no_fills;
         self.object_impls.views.absent = assumed.deleted.clone();
         // `VELT_NO_OBJECT_VIEWS=1` (for the tests): as with none accepted.
