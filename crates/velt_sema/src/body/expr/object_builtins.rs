@@ -558,6 +558,7 @@ impl FnCx<'_, '_> {
             return false;
         };
         let impls: Vec<(TyId, DefId)> = (self.cx.impls_asked(Question::Implementers(i)).iter())
+            .filter(|m| self.cx.loads_impl(m))
             .map(|m| (m.ty, m.iface))
             .collect();
         let mut any = false;

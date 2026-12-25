@@ -43,7 +43,9 @@ impl Reach {
 /// generic type) implements, closed over conversions between interface values.
 fn ifaces_of(cx: &mut Ctx, ft: TyId) -> Vec<DefId> {
     let mut found: Vec<DefId> = vec![];
-    let impls: Vec<(TyId, DefId)> = cx.impls.iter().map(|i| (i.ty, i.iface)).collect();
+    let impls: Vec<(TyId, DefId)> = (cx.impls.iter().filter(|i| cx.has_impl(i)))
+        .map(|i| (i.ty, i.iface))
+        .collect();
     let mut holders = Holders::default();
     for (t, i) in impls {
         if found.contains(&i) {
