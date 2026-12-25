@@ -2,7 +2,7 @@
 // away, Escape or the close button ends it. Each change is saved by a task on another thread (a
 // stand-in for real I/O), and the window keeps taking input while it runs.
 
-import { Key, Window } from "gui";
+import { Key, Window } from "velt/gui";
 
 /** The title the window shows for `count`. */
 export function title(count: i64): string {

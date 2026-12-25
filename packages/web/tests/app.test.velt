@@ -1,5 +1,5 @@
 // `App`: routes, parameters, the onion and its errors, as a client sees them over `serve`.
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 import { describe, expect, it } from "velt/test";
 import { App, Context, Handler, Middleware } from "../src/lib";
 

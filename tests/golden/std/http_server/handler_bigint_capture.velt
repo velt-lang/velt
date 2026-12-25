@@ -3,7 +3,7 @@
 // the request's worker by `BigInt.clone()` on the one original, from several workers at once. The
 // copy only reads the original's magnitude: it used to take it out of the number's block and put
 // it back, a write to memory other workers read at the same time (#2447).
-import { HttpRequest, HttpResponse, serveHttp } from "http-server";
+import { HttpRequest, HttpResponse, serveHttp } from "velt/net/http/server";
 import { connect, TcpStream } from "velt/net";
 import { BigInt } from "velt/math";
 import { workerCount } from "velt/task";

@@ -5,7 +5,7 @@
 //   {
 //     "version": 1,
 //     "velt": "0.2.0",
-//     "allowNative": ["sqlite"],
+//     "allowNative": ["velt/db/sqlite"],
 //     "packages": [
 //       {
 //         "name": "json",

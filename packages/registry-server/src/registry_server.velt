@@ -1,6 +1,6 @@
 // registry-server: a running registry server.
 
-import { HttpServer } from "http-server";
+import { HttpServer } from "velt/net/http/server";
 
 /** A registry server that is listening; `close` it. */
 export class RegistryServer {

@@ -3,7 +3,7 @@
 // each with its own copy of what the handler captured, so changing a captured object is a
 // compile error (lang/errors/http_server/http_handler_changes_through_call.velt). Shared in a
 // `Mutex`, every request changes the one object, and the program sees the count, as in Node.
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 class C {
   count: number = 0;

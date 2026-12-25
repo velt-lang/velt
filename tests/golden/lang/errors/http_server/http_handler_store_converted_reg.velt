@@ -1,5 +1,5 @@
 // The same registered in a table at module level, where what made the conversion is not followed (#854).
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 class App {
   plugins: string[] = ["a"];

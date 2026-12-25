@@ -1,5 +1,5 @@
 // A function value called in a callback given to std: nothing says what the parameter is, so any value of its type may run (#854).
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 class App {
   plugins: string[] = ["a"];

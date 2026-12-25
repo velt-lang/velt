@@ -9,7 +9,7 @@
 // Each run is this program again with its own environment ("child"); servers, proxy and its log
 // are here. fetch_env_proxy.mjs is the Node 22 twin and prints the same (the proxy is local, no
 // network; a later Node differs: Node 26 sends `http:` to a proxy without `CONNECT`).
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 import { connect, listen, TcpStream } from "velt/net";
 import { utf8DecodeLossy } from "velt/encoding";
 import { platform } from "velt/os";

@@ -1,7 +1,7 @@
 // A new render context that holds a captured app may change its own parts (#854): `ctx.out`
 // and `ctx.stats` cannot hold the captured `App`, so `ctx.emit(…)` and `ctx.stats.n++` change
 // only the request's own objects, as in Node.
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 class App {
   name: string = "app";

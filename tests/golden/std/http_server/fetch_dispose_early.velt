@@ -1,7 +1,7 @@
 // A fetched response disposed before its body is read (`using`, `[Symbol.dispose]()`) closes its
 // connection at once, and the next fetch opens another; a stream already reading the body keeps
 // it open until it is done (std/net/http/fetch response_cell.velt).
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 async function main() {
   const server = await serve({ port: 0 }, async (req: Request): Promise<Response> => {

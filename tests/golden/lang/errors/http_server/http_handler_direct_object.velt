@@ -1,6 +1,6 @@
 // A direct call changing what it is given through a receiver computed from a parameter of type
 // `object` (#854): such a receiver has no mode of its own.
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 class Lists {
   items: string[] = [];

@@ -4,7 +4,7 @@
 // it; `body` after `text()` is a used stream; `cancel()` uses the body up.
 import { IoError } from "velt/io";
 import { AbortError } from "velt/task";
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 async function second(label: string, read: () => Promise<string, IoError | AbortError>) {
   try {

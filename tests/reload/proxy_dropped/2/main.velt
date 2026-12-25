@@ -2,7 +2,7 @@
 // module state, which the new code would read as plain objects, so `velt dev` restarts. `Other`
 // stays proxied, so the `any` glue both versions have survives the edit and only the seed's proxy
 // sets (`CountedSeed::representation_change`) tell the versions apart.
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 class Box {
   v: number = 1;

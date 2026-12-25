@@ -1,5 +1,5 @@
-// The host module `cloudflare` (its functions are declared in src/host.velt): Cloudflare's
-// bindings, looked up by name on the Worker's `env` (`host.env`, the context host-cloudflare's
+// The host module `cloudflare` (its functions are declared in src/host_functions.velt): Cloudflare's
+// bindings, looked up by name on the Worker's `env` (`host.env`, the context velt/cloudflare/host's
 // entry passes) each time a function is called, so a wrapper never holds an object of another
 // request's.
 //

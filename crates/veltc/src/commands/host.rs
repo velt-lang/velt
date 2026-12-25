@@ -45,9 +45,11 @@ pub fn resolve(
         ));
     };
     let Some(package) = graph.packages().iter().find(|p| p.name == name) else {
+        // An official package's old name leads to the new one.
+        let add = vpm::manifest::renamed_package(name).unwrap_or(name);
         return Err(format!(
             "`--host {name}`: no package `{name}` among the build's dependencies (add it with \
-             `velt add {name}`)"
+             `velt add {add}`)"
         ));
     };
     let Some(config) = &package.host else {

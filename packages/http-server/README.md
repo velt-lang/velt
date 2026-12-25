@@ -1,6 +1,6 @@
-# http-server
+# velt/net/http/server
 
-`import { serve, ServeInfo, HttpServer } from "http-server"`. An HTTP server written in Velt on
+`import { serve, ServeInfo, HttpServer } from "velt/net/http/server"`. An HTTP server written in Velt on
 [velt/net](https://veltlang.com/docs/std/net/)'s TCP and TLS streams: HTTP/1.1 keep-alive and pipelining,
 [HTTP/2](docs/serve-http.md#http2) (h2c with prior knowledge, or ALPN over TLS), HTTPS, response
 streaming with backpressure, graceful stops (also under `velt dev`, through
@@ -32,19 +32,19 @@ straight into it), is in [docs/serve-http.md](docs/serve-http.md).
 // package.velt
 dependencies: {
   // From the Velt repository (`velt new --template api` writes this):
-  "http-server": {
+  "velt/net/http/server": {
     git: "https://github.com/velt-lang/velt",
     branch: "main",
     path: "packages/http-server",
   },
-  // Or a checkout: "http-server": { path: "../velt/packages/http-server" },
+  // Or a checkout: "velt/net/http/server": { path: "../velt/packages/http-server" },
 },
 ```
 
 It is written in Velt, with no native code. The full guide: https://veltlang.com/docs/packages/http-server/.
 
 ```ts
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 async function main() {
   const server = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
@@ -156,7 +156,7 @@ key that does not parse) throws `IoError`.
   shows; the program then runs as in Node.
 
   ```ts
-  import { serve } from "http-server";
+  import { serve } from "velt/net/http/server";
 
   class Input {
     onChange: (v: string) => void = (v) => {};
@@ -275,7 +275,7 @@ decoded, and with the fetched values the response is cut off.
   status sends none.
 
 ```ts
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 import { BodyStream } from "velt/net/http";
 import { utf8Encode } from "velt/encoding";
 
@@ -332,7 +332,7 @@ a missing file and for what it refuses:
   a dot or a space, which Windows reads as the name without them (`/f.txt.` is `f.txt`).
 
 ```ts
-import { resolveUnder, serve, serveFile } from "http-server";
+import { resolveUnder, serve, serveFile } from "velt/net/http/server";
 
 async function main() {
   await serve({ port: 8080 }, async (req: Request): Promise<Response> => {
@@ -356,7 +356,7 @@ then on the connection is `stream`, a [`velt/net`](https://veltlang.com/docs/std
 the server is), released with `close()`.
 
 ```ts
-import { isUpgradeRequest, serve, upgradeConnection } from "http-server";
+import { isUpgradeRequest, serve, upgradeConnection } from "velt/net/http/server";
 import { TcpStream } from "velt/net";
 
 async function session(conn: TcpStream): Promise<void> {
@@ -385,7 +385,7 @@ before it sends anything in the new protocol. `upgradeConnection` throws `IoErro
 `req` is not an upgrade request or its connection was taken already. Only HTTP/1.1 connections
 can be upgraded (HTTP/2 has no `Upgrade`; WebSockets over HTTP/2 use the extended CONNECT of
 RFC 8441, [docs/websocket.md](docs/websocket.md)). `head` holds what the client sent after its
-request, already in the new protocol (Node's `head`). [`http-server/websocket`](docs/websocket.md)
+request, already in the new protocol (Node's `head`). [`velt/net/http/server/websocket`](docs/websocket.md)
 is built on this.
 
 ## On a JS host (`velt build --host`)
@@ -406,7 +406,7 @@ it serves on every host package's platform. The handler, its `Request` and
   limits only `maxBodySize` applies (413 when the request's `content-length` is larger, before the
   handler runs; `IoError` "EMSGSIZE" from the body's readers when it turns out larger), the rest
   and TLS are the platform's. `info.remoteAddr` is what the host package's entry gives
-  (host-cloudflare: `cf-connecting-ip`, port 0).
+  (velt/cloudflare/host: `cf-connecting-ip`, port 0).
 - Headers are checked as natively (a line break in a value answers 500), and a body without a
   `content-type` gets `text/plain; charset=utf-8` (text) or `application/octet-stream` (bytes,
   streams).

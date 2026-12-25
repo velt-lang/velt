@@ -1,6 +1,6 @@
 // A conditional that converts a function next to another conversion of it (`pick`): the store by
 // key feeds `k7` with the captured list, and the handler changes `k7`.
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 class Lists {
   plugins: string[] = ["a"];

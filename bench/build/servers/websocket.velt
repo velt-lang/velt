@@ -1,6 +1,6 @@
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 import { WebSocket } from "velt/net/websocket";
-import { isWebSocketRequest, upgradeWebSocket } from "http-server/websocket";
+import { isWebSocketRequest, upgradeWebSocket } from "velt/net/http/server/websocket";
 
 async function echo(ws: WebSocket): Promise<void> {
   for await (const m of ws) {

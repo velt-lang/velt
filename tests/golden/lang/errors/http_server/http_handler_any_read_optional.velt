@@ -1,6 +1,6 @@
 // A function read from an `any` and given fewer arguments than it has parameters (#854): a call
 // through an `any` passes what it is given.
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 class App {
   plugins: string[] = [];

@@ -276,7 +276,7 @@ async function main() {
     );
 }
 
-/// The `.velt` files under `dir` (recursively) that use velt/net or the http-server package.
+/// The `.velt` files under `dir` (recursively) that use velt/net or a package below it (the HTTP server).
 fn net_users(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
     for entry in std::fs::read_dir(dir).unwrap() {
         let path = entry.unwrap().path();
@@ -284,7 +284,7 @@ fn net_users(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
             net_users(&path, out);
         } else if path.extension().is_some_and(|e| e == "velt") {
             let src = std::fs::read_to_string(&path).unwrap();
-            if ["\"velt/net\"", "\"velt/net/", "\"http-server\""]
+            if ["\"velt/net\"", "\"velt/net/"]
                 .iter()
                 .any(|n| src.contains(n))
             {
@@ -618,14 +618,14 @@ fn an_http_server_keeps_a_connection_alive_between_requests() {
 export const pkg: Package = {{
   name: \"keep-alive-test\",
   version: \"0.0.0\",
-  dependencies: {{ \"http-server\": {{ path: {:?} }} }},
+  dependencies: {{ \"velt/net/http/server\": {{ path: {:?} }} }},
 }};
 ",
             pkg.to_string_lossy()
         ),
     )
     .unwrap();
-    let src = "import { serve } from \"http-server\";
+    let src = "import { serve } from \"velt/net/http/server\";
 
 async function main() {
   const server = await serve({ port: 0 }, async (req: Request): Promise<Response> => {

@@ -1,6 +1,6 @@
 // The canonical path: what a client sends over a raw socket (a fetch client may rewrite a path
 // first) reaches the same prefix check, route and file however it is spelled.
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 import { mkdir, remove, writeFile } from "velt/fs";
 import { connect } from "velt/net";
 import { tmpdir } from "velt/os";

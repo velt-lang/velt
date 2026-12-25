@@ -1,5 +1,5 @@
 // The server tests/httpdiff/compare.mjs asks: it answers with what it read, and prints its port.
-import { HttpRequest, HttpResponse, serveHttp } from "http-server";
+import { HttpRequest, HttpResponse, serveHttp } from "velt/net/http/server";
 
 const server = await serveHttp({ port: 0 }, async (req: HttpRequest, res: HttpResponse) => {
   const body = await req.bodyText();

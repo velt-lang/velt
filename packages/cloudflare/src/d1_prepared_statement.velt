@@ -3,7 +3,7 @@
 // (src/d1_rows.velt, src/d1_decode.velt): each column fills the field of its name (rename with
 // `AS`).
 
-import { d1Query } from "./host";
+import { d1Query } from "./host_functions";
 import { FrameReader } from "./frame_reader";
 import { D1Value, FrameWriter } from "./frame_writer";
 import { D1Rows } from "./d1_rows";

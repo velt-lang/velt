@@ -1,7 +1,7 @@
-// web (internal): `serveStatic()`, a directory of files as a plain middleware on `http-server`'s
-// `resolveUnder` and `serveFile`.
+// web (internal): `serveStatic()`, a directory of files as a plain middleware on
+// `velt/net/http/server`'s `resolveUnder` and `serveFile`.
 
-import { contentType, resolveUnder, serveFile } from "http-server";
+import { contentType, resolveUnder, serveFile } from "velt/net/http/server";
 import { stat } from "velt/fs";
 import { Handler, Middleware } from "../types";
 import { pathOf } from "../path";

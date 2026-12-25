@@ -56,6 +56,7 @@ pub fn is_valid_scope_part(part: &str) -> bool {
 /// import of one that isn't a dependency says to add it.
 pub const OFFICIAL_PACKAGES: &[&str] = &[
     "velt/cloudflare",
+    "velt/cloudflare/host",
     "velt/db/postgres",
     "velt/db/redis",
     "velt/db/sqlite",
@@ -67,6 +68,24 @@ pub const OFFICIAL_PACKAGES: &[&str] = &[
 /// The official package that the import `spec` names, or names a module of.
 pub fn official_package(spec: &str) -> Option<&'static str> {
     prefixes(spec).find_map(|p| OFFICIAL_PACKAGES.iter().copied().find(|name| *name == p))
+}
+
+/// The official packages' names before they were import paths, for the messages about one that
+/// isn't found (packages/vpm/src/manifest/official.velt has the same table).
+const RENAMED: &[(&str, &str)] = &[
+    ("cloudflare", "velt/cloudflare"),
+    ("gui", "velt/gui"),
+    ("host-cloudflare", "velt/cloudflare/host"),
+    ("http-server", "velt/net/http/server"),
+    ("postgres", "velt/db/postgres"),
+    ("redis", "velt/db/redis"),
+    ("sqlite", "velt/db/sqlite"),
+    ("web", "velt/web"),
+];
+
+/// The official package that was named `name`.
+pub fn renamed_package(name: &str) -> Option<&'static str> {
+    (RENAMED.iter().find(|(old, _)| *old == name)).map(|(_, new)| *new)
 }
 
 /// The package names an import `spec` may be of, the longest first: `spec` and what is before each
@@ -220,6 +239,16 @@ mod tests {
         assert_eq!(official_package("velt/net/http/server/websocket"), server);
         assert_eq!(official_package("velt/net/http"), None);
         assert_eq!(official_package("velt/webs"), None);
+    }
+
+    #[test]
+    fn an_official_package_s_old_name_leads_to_the_new_one() {
+        for (old, new) in RENAMED {
+            assert_eq!(renamed_package(old), Some(*new));
+            assert!(OFFICIAL_PACKAGES.contains(new), "{new}");
+        }
+        assert_eq!(renamed_package("velt/web"), None);
+        assert_eq!(renamed_package("json"), None);
     }
 
     #[test]

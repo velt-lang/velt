@@ -1,0 +1,6 @@
+// The official packages' names before they were import paths (#6262).
+import { serve } from "http-server";
+import { upgradeWebSocket } from "http-server/websocket";
+import { open } from "sqlite";
+
+console.log(serve, upgradeWebSocket, open);

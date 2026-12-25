@@ -10,7 +10,7 @@
 // is asked for, by `CONNECT` or, as Bun asks for `http:`, by an absolute URL). Where Bun
 // differs (a SOCKS proxy in the scheme's variable: Bun fails the request, Velt goes directly) is
 // tests/std/fetch/proxy.test.velt's.
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 import { connect, listen, listenTls, TcpListener, TcpStream } from "velt/net";
 import { utf8DecodeLossy } from "velt/encoding";
 import { platform } from "velt/os";

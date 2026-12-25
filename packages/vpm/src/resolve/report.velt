@@ -3,6 +3,7 @@
 
 import { Version } from "registry-core";
 import { LOCK_FILE } from "../lock/lockfile";
+import { renamedNote } from "../manifest/official";
 import { VpmError } from "../vpm_error";
 import { ResolvedPackage } from "./resolution";
 import { Asked, Want } from "./want";
@@ -93,7 +94,7 @@ export function noMatch(asked: Asked, available: string | null, registry: string
   }
   return new VpmError(
     available == null
-      ? `package \`${asked.name}\` is not in the registry \`${registry}\` (required by ${by})`
+      ? `package \`${asked.name}\` is not in the registry \`${registry}\` (required by ${by})${renamedNote(asked.name)}`
       : `no version of \`${asked.name}\` matches ${what} (required by ${by}); available: ${available}`,
   );
 }

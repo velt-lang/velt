@@ -3,8 +3,8 @@
 // (a `receive` per message on both sides), then bursts of 100 messages sent before their echoes
 // are read. The server runs with its default keep-alive (pings after 30 s of quiet). Prints a
 // checksum of what came back.
-import { serve } from "http-server";
-import { isWebSocketRequest, upgradeWebSocket } from "http-server/websocket";
+import { serve } from "velt/net/http/server";
+import { isWebSocketRequest, upgradeWebSocket } from "velt/net/http/server/websocket";
 import { connectWebSocket, WebSocket } from "velt/net/websocket";
 
 const ROUND_TRIPS: i64 = 20000;

@@ -1,6 +1,6 @@
 // `compress()`: which responses it compresses and with what, and what a client reads, bare and
 // over `serve`.
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 import {
   BrotliDecoder,
   brotliDecompress,

@@ -1,7 +1,7 @@
 // A direct call that only reads through a receiver computed from its parameter (#854): the
 // parameters are `| null`, `unknown` and a union, none of them changed, so this compiles. Prints
 // what Node prints.
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 class Lists {
   items: string[] = ["a", "b"];

@@ -1,4 +1,4 @@
-//! A `velt build --host host-cloudflare` Worker under workerd, the open-source Workers runtime,
+//! A `velt build --host velt/cloudflare/host` Worker under workerd, the open-source Workers runtime,
 //! through Miniflare (tests/workerd/package.json pins it): tests/workerd/run.mjs uploads the
 //! build's modules as `wrangler deploy` does and sends the fixture `app/` (packages/http-server's
 //! `serve` with packages/cloudflare's bindings) its requests, against workerd's local R2, D1, KV,
@@ -91,7 +91,7 @@ fn build(work: &Path, release: bool) -> PathBuf {
     let worker = dir.join("target/velt/app-workers");
     // Only this build's files: run.mjs uploads every module there, and the size counts them.
     let _ = std::fs::remove_dir_all(&worker);
-    let mut args = vec!["build", "--host", "host-cloudflare"];
+    let mut args = vec!["build", "--host", "velt/cloudflare/host"];
     if release {
         args.push("--release");
     }

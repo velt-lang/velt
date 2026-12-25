@@ -1,5 +1,5 @@
 // The HTTP side: opens the store, serves `route`, and persists the store after each change.
-import { serve, HttpServer } from "http-server";
+import { serve, HttpServer } from "velt/net/http/server";
 import { readFile, writeFile, rename, exists } from "velt/fs";
 import { TodoStore } from "./store";
 import { TodoRepository, JsonRepository } from "./repository";

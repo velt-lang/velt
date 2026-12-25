@@ -2,7 +2,7 @@
 // plugin systems dispatch them (#854): a function read from an `any` is one of the methods or
 // function-valued fields of the values the program converts to `any`, and none of them changes
 // what the render context holds. Prints what Node prints.
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 class App {
   name: string = "app";

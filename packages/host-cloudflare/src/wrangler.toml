@@ -1,4 +1,4 @@
-# Written by `velt build --host host-cloudflare` because there was none; later builds keep it.
+# Written by `velt build --host velt/cloudflare/host` because there was none; later builds keep it.
 # `npx wrangler deploy` in this directory deploys the Worker; `npx wrangler dev` runs it locally.
 name = "{{name}}"
 main = "worker.mjs"

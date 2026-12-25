@@ -5,7 +5,7 @@
 // std/net/http/fetch/client/proxy.test.velt; tests/golden/std/http_server/fetch_env_proxy.velt
 // runs them beside Node.)
 import { Channel, channel } from "velt/sync";
-import { HttpServer, serve } from "http-server";
+import { HttpServer, serve } from "velt/net/http/server";
 import { IoError } from "velt/io";
 import { utf8DecodeLossy } from "velt/encoding";
 import { connect, listen, listenTls, TcpListener, TcpStream } from "velt/net";

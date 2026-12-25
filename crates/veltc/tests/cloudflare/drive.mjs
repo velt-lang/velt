@@ -1,4 +1,4 @@
-// Drives a `velt build --host host-cloudflare` directory of a program using packages/cloudflare
+// Drives a `velt build --host velt/cloudflare/host` directory of a program using packages/cloudflare
 // (crates/veltc/tests/cloudflare.rs): `node drive.mjs <worker dir>` imports the directory's
 // `worker.mjs` as Workers do, with fakes.mjs's bindings as its `env` and a fake `caches`, sends
 // it one request per binding and prints each answer. Each request runs in a context of its own

@@ -536,14 +536,14 @@ fn a_plain_serve_builds_no_tls_server() {
     std::fs::write(
         dir.path().join("package.velt"),
         format!(
-            "import type {{ Package }} from \"velt/package\";\n\nexport const pkg: Package = {{\n  name: \"plain-serve\",\n  version: \"0.0.0\",\n  dependencies: {{ \"http-server\": {{ path: \"{at}\" }} }},\n}};\n"
+            "import type {{ Package }} from \"velt/package\";\n\nexport const pkg: Package = {{\n  name: \"plain-serve\",\n  version: \"0.0.0\",\n  dependencies: {{ \"velt/net/http/server\": {{ path: \"{at}\" }} }},\n}};\n"
         ),
     )
     .unwrap();
     std::fs::create_dir_all(dir.path().join("src")).unwrap();
     std::fs::write(
         dir.path().join("src/main.velt"),
-        r#"import { serve } from "http-server";
+        r#"import { serve } from "velt/net/http/server";
 
 async function main() {
   const server = await serve({ port: 0 }, (req: Request) => new Response("hi"));

@@ -7,7 +7,7 @@ import { HostRef } from "velt/host";
 import { IoError } from "velt/io";
 import { utf8Encode } from "velt/encoding";
 import { BodyKind, Headers, Request, Response, responseParts } from "velt/net/http";
-import { responseBody, responseHeaders, responseStatus } from "./host";
+import { responseBody, responseHeaders, responseStatus } from "./host_functions";
 
 /** A request as it crosses. */
 export interface RequestWire {

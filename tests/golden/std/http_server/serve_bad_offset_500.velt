@@ -1,7 +1,7 @@
 // A handler that writes request data past the end of a buffer gets a 500, and the server goes
 // on serving: `u8[]`'s `write` throws a RangeError for an offset out of range, as Node's
 // `buf.write` does, where it used to stop the whole program with a panic (#1565).
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 async function main() {
   const server = await serve({ port: 0 }, async (req: Request): Promise<Response> => {

@@ -14,5 +14,5 @@ export const pkg: Package = {
     "hono/html": "hono/html.velt",
   },
   tsCompat: ["src/shared"],
-  dependencies: { "http-server": { path: "../../../packages/http-server" } },
+  dependencies: { "velt/net/http/server": { path: "../../../packages/http-server" } },
 };

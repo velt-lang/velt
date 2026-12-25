@@ -3,7 +3,7 @@
 // requests to other threads: it runs on the task that called `catchPanic`, so it captures as any
 // local closure does. std keeps the closure in memory of that task while the body's first run
 // runs (std/task/catch_sched.velt `inlineFirst`): kept as it is, not handed to another task.
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 import { catchPanic } from "velt/task";
 
 async function handler(i: number): Promise<number> {

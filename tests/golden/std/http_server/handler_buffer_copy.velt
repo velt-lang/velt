@@ -1,6 +1,6 @@
 // A handler that writes through a view of a copy of what it captured: nothing is lost, so it isn't
 // refused. Valid TypeScript; prints what Node prints for the same handler.
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 async function main() {
   const b = new ArrayBuffer(4);

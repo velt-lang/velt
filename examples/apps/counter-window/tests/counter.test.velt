@@ -1,5 +1,5 @@
 // The counter driven by key presses from the X server (an Xvfb the test harness starts).
-import { App } from "gui";
+import { App } from "velt/gui";
 import { describe, expect, it } from "velt/test";
 import { count, title } from "../src/counter";
 

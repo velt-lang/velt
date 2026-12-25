@@ -5,11 +5,6 @@
   ],
   "packages": [
     {
-      "name": "http-server",
-      "version": "0.1.0",
-      "source": "path+../http-server"
-    },
-    {
       "name": "registry-conformance",
       "version": "0.1.0",
       "source": "path+../registry-conformance",
@@ -21,6 +16,11 @@
       "name": "registry-core",
       "version": "0.1.0",
       "source": "path+../registry-core"
+    },
+    {
+      "name": "velt/net/http/server",
+      "version": "0.1.0",
+      "source": "path+../http-server"
     },
     {
       "name": "vpm",

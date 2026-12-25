@@ -6,7 +6,7 @@ workers (#5224) are built? This compares, on the same pages and the same machine
 | runtime | what runs |
 |---|---|
 | `velt` | N Velt processes on one port (`SO_REUSEPORT`), each rendering on its main task: no worker threads, no module lock. The upper bound for shared-nothing workers. |
-| `velt-serve` | **Velt today**: one process, the render behind `http-server`'s `serve` on N workers (`VELT_THREADS=N`). |
+| `velt-serve` | **Velt today**: one process, the render behind `velt/net/http/server`'s `serve` on N workers (`VELT_THREADS=N`). |
 | `velt-sigx` | N Velt processes as `velt`, rendering with **sigx 1.0.2 itself** from npm (on a compiler with open fixes, below). |
 | `node` | Node 22 `cluster` with N workers, sigx 1.0.2's `renderToString` on `node:http`. |
 | `bun` | N Bun processes, `Bun.serve({ reusePort: true })`, the same bundle as Node. |

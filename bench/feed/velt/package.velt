@@ -8,7 +8,7 @@ export const pkg: Package = {
   // Packages with native code run with no safety net, so the program lists the ones it trusts.
   allowNative: [{ name: "sqlite", git: "https://github.com/velt-lang/db" }],
   dependencies: {
-    "http-server": { path: "../../../packages/http-server" },
+    "velt/net/http/server": { path: "../../../packages/http-server" },
     sqlite: {
       git: "https://github.com/velt-lang/db",
       rev: "53bf44b36df009a14c79a3d7073f48088af50d1e",

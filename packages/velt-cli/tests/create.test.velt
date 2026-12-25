@@ -8,8 +8,8 @@ import { REPO } from "../../vpm/tests/support/build_program";
 import { Sandbox } from "./support/sandbox";
 
 /**
- * Points the `http-server` dependency of the package `name`, which is the Velt repository's on GitHub, to
- * this checkout's: a test needs no network.
+ * Points the `velt/net/http/server` dependency of the package `name`, which is the Velt
+ * repository's on GitHub, to this checkout's: a test needs no network.
  */
 async function useLocalServer(s: Sandbox, name: string): Promise<void> {
   const manifest = s.read(`${name}/package.velt`);
@@ -24,8 +24,8 @@ async function useLocalServer(s: Sandbox, name: string): Promise<void> {
   s.write(
     `${name}/package.velt`,
     manifest.replace(
-      /"http-server": \{[^}]*\}/,
-      `"http-server": { path: "${REPO}/packages/http-server" }`,
+      /"velt\/net\/http\/server": \{[^}]*\}/,
+      `"velt/net/http/server": { path: "${REPO}/packages/http-server" }`,
     ),
   );
   await s.ok(name, ["fmt", "package.velt"]);

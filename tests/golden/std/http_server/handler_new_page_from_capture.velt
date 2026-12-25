@@ -1,7 +1,7 @@
 // A handler may change a new object that holds a captured array (#854): `new Page(cfg.list)`
 // is the request's own, so `page.n++` changes nothing captured; the array it holds is not
 // written.
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 class Cfg {
   list: string[] = ["a", "b"];

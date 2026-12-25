@@ -6,7 +6,7 @@
 
 import { utf8Encode } from "velt/encoding";
 import { BodyStream } from "velt/net/http";
-import { HttpServer, serve, ServeInfo } from "http-server";
+import { HttpServer, serve, ServeInfo } from "velt/net/http/server";
 import { greet, waitFor } from "probe";
 
 class Oops extends Error {}

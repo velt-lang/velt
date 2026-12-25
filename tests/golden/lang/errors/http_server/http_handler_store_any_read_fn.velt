@@ -1,5 +1,5 @@
 // The same through a named function held in an object converted to an `any` (#854).
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 class App {
   plugins: string[] = [];

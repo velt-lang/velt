@@ -3,7 +3,7 @@
 // cross as JSON text; the objects are src/r2_object.velt's and src/r2_object_body.velt's.
 
 import { utf8Encode } from "velt/encoding";
-import { r2Delete, r2Get, r2Head, r2List, r2Put } from "./host";
+import { r2Delete, r2Get, r2Head, r2List, r2Put } from "./host_functions";
 import { R2HTTPMetadata, R2Object } from "./r2_object";
 import { R2ObjectBody } from "./r2_object_body";
 import { R2Objects, R2Page } from "./r2_objects";

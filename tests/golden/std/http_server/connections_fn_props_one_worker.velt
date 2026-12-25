@@ -2,7 +2,7 @@
 // on one worker: the runtime keeps those properties under a lock only worker 0 holds, so a
 // connection served on another worker that reaches them would never answer (#3174's review).
 // Every connection is answered, one after another, as many as there are workers.
-import { HttpRequest, HttpResponse, serveHttp } from "http-server";
+import { HttpRequest, HttpResponse, serveHttp } from "velt/net/http/server";
 import { connect, spreadsConnections, TcpStream } from "velt/net";
 import { workerCount } from "velt/task";
 

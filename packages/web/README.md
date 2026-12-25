@@ -1,16 +1,16 @@
-# web
+# velt/web
 
-A small router and middleware on [`http-server`](../http-server/README.md), over the Fetch types:
+A small router and middleware on [`velt/net/http/server`](../http-server/README.md), over the Fetch types:
 method routes with path parameters and wildcards, sub-apps, onion middleware, typed per-request
 variables, error and not-found handlers, and `cors`, `logger`, `requestId`, `rateLimit`, `bodyLimit`,
 `compress` and `serveStatic`.
 
 This is a reference package, held to full quality: read it as the guide to building a framework on
-`http-server`. Its API may change until it is promoted to a supported framework.
+`velt/net/http/server`. Its API may change until it is promoted to a supported framework.
 
 ```ts
-import { serve } from "http-server";
-import { App, cors, logger } from "web";
+import { serve } from "velt/net/http/server";
+import { App, cors, logger } from "velt/web";
 
 type Vars = {
   user: string;
@@ -82,7 +82,7 @@ A handler gets a `Context`: `c.req`, `c.path`, `c.vars`, `c.param(name)`, `c.que
 A middleware is a plain function from the handler it wraps to a new handler, over the Fetch types:
 
 ```ts
-import { Handler, Middleware } from "web";
+import { Handler, Middleware } from "velt/web";
 
 function poweredBy(name: string): Middleware {
   return (next: Handler): Handler => async (req: Request): Promise<Response> => {
@@ -142,7 +142,7 @@ compiler doesn't report a change to a copy: `logger((l) => { lines.push(l); })` 
 To keep the lines, write to something shared:
 
 ```ts
-import { App, logger } from "web";
+import { App, logger } from "velt/web";
 
 const lines = shared(new Mutex<string[]>([]));
 const app = new App<number>(() => 0);
@@ -162,8 +162,8 @@ header from it in `serve`'s handler, where `info.remoteAddr` is, overwriting wha
 under that name:
 
 ```ts
-import { serve, ServeInfo } from "http-server";
-import { App, rateLimit } from "web";
+import { serve, ServeInfo } from "velt/net/http/server";
+import { App, rateLimit } from "velt/web";
 
 const app = new App<number>(() => 0);
 app.use(
@@ -202,9 +202,9 @@ commonly holds a whole /64.
 
 What a handler or middleware throws goes to `app.onError((e, c) => …)` (by default logged, then
 500), and the middleware outside it still sees that response. A panic isn't an error: `serve` answers
-it with a 500 (see `http-server`'s README).
+it with a 500 (see `velt/net/http/server`'s README).
 
-## Building a framework on `http-server`
+## Building a framework on `velt/net/http/server`
 
 What this package had to get right, in the order you will meet it:
 
@@ -223,7 +223,7 @@ What this package had to get right, in the order you will meet it:
    a captured context. So `around`'s `next` takes `c`, and the plain middleware, which can't take it,
    runs before the context exists.
 5. **State between requests needs an explicit home.** A rate limiter's `Map` in a closure would be
-   per-request. The compiler reports most such changes (`http-server`'s README), but not one in a
+   per-request. The compiler reports most such changes (`velt/net/http/server`'s README), but not one in a
    plain middleware a function returns, or in a callback handed to one (`logger`'s `write`), which
    it doesn't follow to `serve`. A count in a `Map`, an array or a class field kept that way stays at
    1, silently. So does a `ConcurrentMap` captured by value: it compiles, and answers 1, 1, 1. A `let`

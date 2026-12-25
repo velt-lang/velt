@@ -1,6 +1,6 @@
 // A handler that takes a new encoder from a captured `Encoding` for each request changes nothing
 // it captured: `encoder()`, called through the interface, gives a new value each time.
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 import { DeflateEncoding, Encoding, gunzip } from "velt/compress";
 
 async function main() {

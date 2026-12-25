@@ -2,7 +2,7 @@
 // constructor calls one of its own methods that stores `this` in the factory's list, which the
 // handler's captured factory reaches, so the counter each request changes may be shared between
 // requests on other threads. Refused.
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 class Counter {
   n = 0;

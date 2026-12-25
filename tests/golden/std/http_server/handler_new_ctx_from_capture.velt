@@ -2,7 +2,7 @@
 // is the request's own, so `ctx.depth++` changes nothing captured (sigx's SSR shape). Only a
 // write through a field holding the captured value would be lost (`ctx.app.n++` is an error,
 // lang/errors/http_server/http_handler_changes_through_call). Prints what Node prints.
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 class App {
   name: string = "app";

@@ -1,6 +1,6 @@
 // A function of `any` parameters stored in a table of closed parameters (#854): the conversion
 // makes a new value of the table's type, which a call through the table runs.
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 class App {
   plugins: string[] = [];

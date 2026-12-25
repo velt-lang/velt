@@ -2,7 +2,7 @@
 // holder may carry each of them to the server's threads: the note names the one whose name
 // sorts first, `Input`, whatever order the types are declared and numbered in. The same program
 // with an unrelated class declared between the two is http_handler_callback_holder_order_padded.velt.
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 class Widget {
   set: (v: string) => void throws RangeError = (v) => {};

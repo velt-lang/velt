@@ -1,6 +1,6 @@
 // A store by key into its own object by a method read from an `any` (#854): the object, here a new
 // one holding the capture, is not among the call's arguments.
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 class App {
   plugins: string[] = [];

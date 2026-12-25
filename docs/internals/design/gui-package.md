@@ -25,10 +25,10 @@ What carries over to Velt:
 
 ## 2. The package's shape
 
-Name (owner question Q1): `packages/gui`, imported as `"gui"`.
+Name: `packages/gui`, imported as `"velt/gui"` (#6262).
 
 ```ts planned
-import { App, Key } from "gui";
+import { App, Key } from "velt/gui";
 
 export async function main(): Promise<void> {
   // App.run: on the first thread, the toolkit's loop hosts the executor until the body returns
@@ -106,7 +106,7 @@ Rendering is a later PR: WebGPU through wgpu-native's C API (`webgpu.h`, a prebu
 
 ## Owner questions (all answered: the recommendations, 2026-12-13)
 
-- **Q1. Name.** Recommendation: `packages/gui`, imported as `"gui"`. Alternatives: `window`, `app`, `desktop`.
+- **Q1. Name.** Recommendation: `packages/gui`, imported as `"gui"`; since #6262 `"velt/gui"`. Alternatives: `window`, `app`, `desktop`.
 - **Q2. Backend.** Recommendation: (c) hybrid, starting with GLFW 3.4 bundled from sources; native backends later behind the same API. Alternative: SDL3 (more features, ~15x the code to vendor).
 - **Q3. Main-thread isolation.** Recommendation: run-time checks (`isFirstThread()`) in every `App`/`Window` method, as step 9 decided for std; a compile-time non-transferable token later if the language gets one.
 - **Q4. Vendoring.** Recommendation: vendor GLFW 3.4's sources (zlib license) and the X11 protocol/Xlib headers GLFW includes (MIT/X11 license) under `packages/gui/native/`, with a script that reproduces the tree from the upstream archives and records their checksums, as `packages/sqlite` records SQLite's.

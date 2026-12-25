@@ -13,6 +13,7 @@ import { GitSpec } from "../git/git_spec";
 import { treeChecksum } from "../git/tree";
 import { LockedPackage } from "../lock/locked_package";
 import { manifestAt } from "../manifest/manifest_at";
+import { renamedKeyNote } from "../manifest/official";
 import { cutNote, NpmPackage, npmPackagesAt } from "../npm/provided";
 import { Locations } from "../registry/locations";
 import { archiveRoot, checkoutUrl, urlLinkWarnings } from "../url/url_checkout";
@@ -73,7 +74,7 @@ export function pathCandidate(
   }
   if (manifest.name != name) {
     throw new VpmError(
-      `path dependency \`${name}\` at \`${dir}\` is the package \`${manifest.name}\``,
+      `path dependency \`${name}\` at \`${dir}\` is the package \`${manifest.name}\`${renamedKeyNote(name, manifest.name)}`,
     );
   }
   return {
@@ -162,7 +163,9 @@ export function gitCandidate(
   }
   const manifest = manifestAt(dir);
   if (manifest.name != name) {
-    throw new VpmError(`the package at \`${sub ?? "."}\` of ${spec.url} is \`${manifest.name}\``);
+    throw new VpmError(
+      `the package at \`${sub ?? "."}\` of ${spec.url} is \`${manifest.name}\`${renamedKeyNote(name, manifest.name)}`,
+    );
   }
   const dependencies = wantsOf(manifest, dir, false).map((dep: Named): Named throws VpmError => {
     const want = dep.want;
@@ -201,7 +204,9 @@ export async function urlCandidate(
   }
   const manifest = manifestAt(dir);
   if (manifest.name != name) {
-    throw new VpmError(`the package in ${spec.describe()} is \`${manifest.name}\``);
+    throw new VpmError(
+      `the package in ${spec.describe()} is \`${manifest.name}\`${renamedKeyNote(name, manifest.name)}`,
+    );
   }
   const root = archiveRoot(dir, spec);
   const dependencies = wantsOf(manifest, dir, false).map((dep: Named): Named throws VpmError => {

@@ -1,7 +1,7 @@
 // An object literal's own list is the request's even when the captured class has a list field
 // of the same type (#854): `st.buf` is a new array, so `st.buf.push(…)` and `st.depth++` change
 // nothing captured, while `st.app` is the captured value. Prints what Node prints.
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 class App {
   name: string = "app";

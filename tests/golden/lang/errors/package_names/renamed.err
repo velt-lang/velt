@@ -1,0 +1,3 @@
+renamed.velt:2:23: error: no dependency or npm package `http-server` was found; Velt's package of that name is now `velt/net/http/server`: run `velt add velt/net/http/server` and import `velt/net/http/server`
+renamed.velt:3:34: error: no dependency or npm package `http-server` was found; Velt's package of that name is now `velt/net/http/server`: run `velt add velt/net/http/server` and import `velt/net/http/server/websocket`
+renamed.velt:4:22: error: no dependency or npm package `sqlite` was found; Velt's package of that name is now `velt/db/sqlite`: run `velt add velt/db/sqlite` and import `velt/db/sqlite`

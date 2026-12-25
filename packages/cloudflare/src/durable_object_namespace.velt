@@ -3,7 +3,7 @@
 // and never throws: a failure is recorded and thrown here as an `IoError`.
 
 import { IoError } from "velt/io";
-import { durableId, lastFailure } from "./host";
+import { durableId, lastFailure } from "./host_functions";
 import { DurableObjectId } from "./durable_object_id";
 import { DurableObjectStub } from "./durable_object_stub";
 

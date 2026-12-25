@@ -11,7 +11,7 @@ time to one native executable. No interpreter, no garbage collector, every core 
 
 ```ts
 // src/main.velt of a package made with `velt new hello --template api`: `velt run`
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 interface User {
   id: string;

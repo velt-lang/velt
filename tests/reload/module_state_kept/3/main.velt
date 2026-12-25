@@ -3,7 +3,7 @@
 // values (step 2). An edit to an initializer starts the state over for all code, swapped and
 // unchanged alike (step 3: `count` is the same in every version). A restart (`--exe` mode)
 // starts over each time.
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 let saved: string[] = ["x"];
 

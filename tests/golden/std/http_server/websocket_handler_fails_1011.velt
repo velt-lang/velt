@@ -3,8 +3,8 @@
 // panics after `acceptWebSocket`, and a `serve` handler that throws or panics after
 // `upgradeWebSocket`. The server keeps serving: each case is a new connection to the same
 // server. The client is a raw TCP one, so the close frame's code is read as it was sent.
-import { serve, serveHttp, HttpRequest, HttpResponse } from "http-server";
-import { acceptWebSocket, isWebSocketRequest, upgradeWebSocket } from "http-server/websocket";
+import { serve, serveHttp, HttpRequest, HttpResponse } from "velt/net/http/server";
+import { acceptWebSocket, isWebSocketRequest, upgradeWebSocket } from "velt/net/http/server/websocket";
 import { WebSocket } from "velt/net/websocket";
 import { connect, TcpStream } from "velt/net";
 import { utf8Decode, utf8Encode } from "velt/encoding";

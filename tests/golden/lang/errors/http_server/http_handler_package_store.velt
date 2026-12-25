@@ -1,7 +1,7 @@
 // A package's function is followed like the program's (#854): `setKey` from a dependency
 // (_effects_pkg) stores the captured list by key into the object it is given, so `c.out.push`
 // is an error.
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 import { setKey as pkgSetKey } from "effects-helpers";
 
 class App {

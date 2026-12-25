@@ -3,7 +3,7 @@
 // too (step 2), so the old code keeps running (state and all, in both modes). std's module lock
 // stops a `velt dev` thread that waits for it while it holds a `Mutex` only for code that gets
 // past that check. The harness's probe asks `/`, which changes nothing.
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 let hits: number = 0;
 const m = new Mutex<number[]>([]);

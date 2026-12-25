@@ -8,8 +8,8 @@ export const pkg: Package = {
   dependencies: {
     // packages/http-server, packages/cloudflare and packages/host-cloudflare, copied beside the
     // fixture by the test.
-    "http-server": { path: "../http-server" },
-    cloudflare: { path: "../cloudflare" },
-    "host-cloudflare": { path: "../host-cloudflare" },
+    "velt/net/http/server": { path: "../http-server" },
+    "velt/cloudflare": { path: "../cloudflare" },
+    "velt/cloudflare/host": { path: "../host-cloudflare" },
   },
 };

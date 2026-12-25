@@ -1,4 +1,4 @@
-//! packages/cloudflare's bindings in a `velt build --host host-cloudflare` Worker, under node with
+//! packages/cloudflare's bindings in a `velt build --host velt/cloudflare/host` Worker, under node with
 //! fakes of Cloudflare's bindings: tests/cloudflare/drive.mjs imports the build's `worker.mjs` as
 //! Workers do, with tests/cloudflare/fakes.mjs's R2 bucket, D1 database, KV namespace, Durable
 //! Object namespace and `caches` as its env, and sends the fixture `app/` a request per binding.
@@ -55,7 +55,7 @@ fn bindings_work_against_fakes() {
         .expect("expected output")
         .replace("\r\n", "\n");
     for mode in [None, Some("--release")] {
-        let args: Vec<&str> = ["build", "--host", "host-cloudflare"]
+        let args: Vec<&str> = ["build", "--host", "velt/cloudflare/host"]
             .into_iter()
             .chain(mode)
             .collect();
@@ -66,7 +66,9 @@ fn bindings_work_against_fakes() {
             String::from_utf8_lossy(&o.stderr)
         );
         let worker = dir.join("target/velt/app-workers");
-        assert!(worker.join("hosts/cloudflare/cloudflare.mjs").is_file());
+        assert!(worker
+            .join("hosts/velt.cloudflare/cloudflare.mjs")
+            .is_file());
         let o = no_window::command("node")
             .arg(for_node(&work.join("drive.mjs")))
             .arg(for_node(&worker))
