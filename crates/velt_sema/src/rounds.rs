@@ -113,6 +113,7 @@ fn run_from<'m>(
     // The error sets of a check without errors in which calls through `any` throw nothing. When
     // the ones after it, in which some throw, all have errors, it is made again: from these.
     let mut settled_sets = None;
+    let mut given = GivenUp::default();
     let mut retries = body::kept_literals::retries::Retries::default();
     let generated = 'check: loop {
         loop {
@@ -250,6 +251,7 @@ fn run_from<'m>(
         // With the `catch`es that took a check's error as written given it by the strict rule
         // alone: first, as each step below gives up errors that a `catch` could take.
         if body::expr::catch_as_written::retry(&cx, &mut assumed.borrow_mut().strict_catches) {
+            given.again = Some(cx.fn_sites.seeds.turned_off());
             (seeds, views) = Default::default();
             (view_rounds, rounds, held) = (0, 0, true);
             (first, kept_first) = (None, false);
@@ -262,7 +264,13 @@ fn run_from<'m>(
         // and turning them off keeps calls through `any` throwing what they throw, which a
         // `catch` around one needs (a callback's error from `p["map"](cb)`); only errors left
         // without them turn those calls off.
-        let off = give_up(&mut cx, &mut missed, &mut at_limit, &mut settled_sets);
+        let off = give_up(
+            &mut cx,
+            &mut missed,
+            &mut at_limit,
+            &mut settled_sets,
+            &mut given,
+        );
         if let Some(s) = off {
             (first, kept_first) = (None, false);
             (seeds, rounds, held) = (s, 0, true);
@@ -341,7 +349,13 @@ fn run_from<'m>(
                 ))))
             }
         };
-        let off = give_up(&mut cx, &mut missed, &mut at_limit, &mut settled_sets);
+        let off = give_up(
+            &mut cx,
+            &mut missed,
+            &mut at_limit,
+            &mut settled_sets,
+            &mut given,
+        );
         if let Some(s) = off {
             (first, kept_first) = (None, false);
             (seeds, rounds, held) = (s, 0, true);
@@ -373,6 +387,16 @@ fn run_from<'m>(
     Some(Ok((cx, entry, generated)))
 }
 
+/// What the checks of a program were started over for ([`give_up`]).
+#[derive(Default)]
+struct GivenUp {
+    /// The errors of the last check that had some.
+    errors: Vec<Error>,
+    /// Once, what was turned off when the check started again with everything on for another
+    /// reason (`catch_as_written`): where an error is still there, it goes on from here.
+    again: Option<throws::FnTypeSeeds>,
+}
+
 /// The seeds to start over with when this check followed errors that are never a compile error (a
 /// proxy's traps', then those of calls through `any`) and has errors; first noting which `catch`
 /// misses them from then on. `settled`: the sets of the check with calls through `any` off
@@ -382,12 +406,26 @@ fn give_up(
     missed: &mut Option<throws::any_missed::Missed>,
     at_limit: &mut Option<velt_common::Diagnostic>,
     settled: &mut Option<throws::FnTypeSeeds>,
+    given: &mut GivenUp,
 ) -> Option<throws::FnTypeSeeds> {
-    if let Some(s) = cx.without_proxy_fields() {
+    let errors = errors_of(&cx.diags);
+    // What was turned off for these errors has nothing to do with them, nor has more of the kind: a
+    // step that took one of them away has helped.
+    let stuck = !given.errors.is_empty() && given.errors.iter().all(|e| errors.contains(e));
+    if !errors.is_empty() {
+        given.errors = errors;
+    }
+    if let Some(s) = given.again.take().filter(|s| stuck && s.turns_off()) {
+        return Some(s);
+    }
+    if let Some(s) = cx.without_proxy_fields(stuck) {
         *at_limit = at_limit.take().or_else(|| cx.missed_at_limit());
         return Some(s);
     }
-    let s = cx.without_any_calls()?;
+    let s = match cx.without_any_calls(stuck) {
+        Some(s) => cx.without_view_refusals(s),
+        None => return cx.only_without_view_refusals(),
+    };
     *missed = missed.take().or_else(|| cx.missed_catch());
     let now = &cx.fn_sites.seeds;
     if now.any_calls_off_everywhere() {

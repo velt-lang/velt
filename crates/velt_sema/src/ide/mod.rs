@@ -212,7 +212,7 @@ fn analyze(
             strict_catches.set(true);
             (seeds, rounds, retried) = (Default::default(), 0, false);
             cx = new_cx(true, &seeds, false);
-        } else if let Some(s) = cx.without_any_calls().or_else(|| cx.without_proxy_fields()) {
+        } else if let Some(s) = cx.start_over() {
             (seeds, rounds, retried) = (s, 0, false);
             cx = new_cx(true, &seeds, false);
         } else {

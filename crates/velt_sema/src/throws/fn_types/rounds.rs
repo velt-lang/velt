@@ -55,6 +55,7 @@ impl FnTypeSeeds {
             any_calls_off: true,
             any_loose_off: true,
             proxy_fields_off: true,
+            view_refusals_off: true,
             ..Default::default()
         }
     }
@@ -71,6 +72,7 @@ impl FnTypeSeeds {
     pub(crate) fn with_settled(&self, sets: &Self) -> Self {
         let same = self.any_loose_off == sets.any_loose_off
             && self.proxy_fields_off == sets.proxy_fields_off
+            && self.view_refusals_off == sets.view_refusals_off
             && self.proxy_fields_off_in == sets.proxy_fields_off_in;
         if !same {
             return self.clone();
@@ -131,9 +133,34 @@ impl FnTypeSeeds {
         s.any_calls_from = now.any_calls_from.clone();
         match off_in {
             Some(fns) => s.proxy_fields_off_in = fns,
-            None => s.proxy_fields_off = true,
+            None => (s.proxy_fields_off, s.view_refusals_off) = (true, true),
         }
         s
+    }
+
+    /// The seeds of a check that starts over with the writes an object may refuse throwing nothing
+    /// anywhere (`Ctx::only_without_view_refusals`), keeping `any_calls_off`.
+    pub(in crate::throws) fn without_view_refusals(now: &FnTypeSeeds) -> Self {
+        FnTypeSeeds {
+            view_refusals_off: true,
+            ..now.turned_off()
+        }
+    }
+
+    /// Fresh seeds that keep only what these turn off.
+    pub(crate) fn turned_off(&self) -> Self {
+        FnTypeSeeds {
+            any_calls_off: self.any_calls_off,
+            any_calls_from: self.any_calls_from.clone(),
+            ..Self::kept_of(self)
+        }
+    }
+
+    /// Do these turn anything off?
+    pub(crate) fn turns_off(&self) -> bool {
+        let fns = !self.proxy_fields_off_in.is_empty() || !self.any_calls_off_in.is_empty();
+        let all = self.proxy_fields_off || self.view_refusals_off;
+        fns || all || self.any_loose_off || self.any_calls_off
     }
 
     /// Fresh seeds that keep only where `now` turns the errors of a typed proxy's fields and of
@@ -143,6 +170,7 @@ impl FnTypeSeeds {
             any_loose_off: now.any_loose_off,
             record_views: now.record_views,
             proxy_fields_off: now.proxy_fields_off,
+            view_refusals_off: now.view_refusals_off,
             proxy_fields_off_in: now.proxy_fields_off_in.clone(),
             any_calls_off_in: now.any_calls_off_in.clone(),
             any_calls_only: now.any_calls_only.clone(),

@@ -41,17 +41,25 @@ impl Ctx<'_> {
 
     /// The seeds to check the program with again when this check counted a typed proxy's field
     /// read, or a write its object may refuse, as throwing and reports errors (module docs): they
-    /// throw nothing in the functions refused as values not turned off yet, or else anywhere. What
-    /// the checks so far found may rest on their errors, so the next check starts over.
-    pub(crate) fn without_proxy_fields(&self) -> Option<super::FnTypeSeeds> {
+    /// throw nothing in the functions refused as values not turned off yet, or else anywhere, as
+    /// when the errors are `stuck`: all there after the last start with more functions too. What the
+    /// checks so far found may rest on their errors, so the next check starts over.
+    ///
+    /// Where only writes counted and no function was refused, that is left to
+    /// [`Self::without_view_refusals`], which takes no check of its own.
+    pub(crate) fn without_proxy_fields(&self, stuck: bool) -> Option<super::FnTypeSeeds> {
         let s = &self.fn_sites;
-        let counted = s.proxy_fields || s.view_refusals;
+        let refused = !s.proxy_refused.is_empty() || s.proxy_refused_unknown;
+        let counted = s.proxy_fields || (s.view_refusals && refused);
         let again = counted && !s.seeds.proxy_fields_off && crate::error_count(self) > 0;
         if !again {
             return None;
         }
         let off = &s.seeds.proxy_fields_off_in;
-        let off_in = self.proxy_fields_off_fns(off, &s.proxy_refused, s.proxy_refused_unknown);
+        let off_in = match stuck && !off.is_empty() {
+            true => None,
+            false => self.proxy_fields_off_fns(off, &s.proxy_refused, s.proxy_refused_unknown),
+        };
         crate::timings::mark(match off_in {
             Some(_) => {
                 "mark: proxy field reads started over without their errors in some functions"
@@ -59,5 +67,34 @@ impl Ctx<'_> {
             None => "mark: proxy field reads started over without their errors",
         });
         Some(super::FnTypeSeeds::without_proxy_fields(&s.seeds, off_in))
+    }
+
+    /// The seeds to start over with for a check that isn't followed by the search for the functions
+    /// the errors come from (`crate::ide`).
+    pub(crate) fn start_over(&self) -> Option<super::FnTypeSeeds> {
+        self.without_any_calls(false)
+            .or_else(|| self.without_proxy_fields(false))
+            .or_else(|| self.only_without_view_refusals())
+    }
+
+    /// `seeds`, to start over with, in which no write its object may refuse throws, when this
+    /// check counted one and reports errors.
+    pub(crate) fn without_view_refusals(
+        &self,
+        mut seeds: super::FnTypeSeeds,
+    ) -> super::FnTypeSeeds {
+        let counted = self.fn_sites.view_refusals && crate::error_count(self) > 0;
+        seeds.view_refusals_off |= counted;
+        seeds
+    }
+
+    /// The seeds to start over with for those writes alone.
+    pub(crate) fn only_without_view_refusals(&self) -> Option<super::FnTypeSeeds> {
+        let s = &self.fn_sites;
+        if !s.view_refusals || crate::error_count(self) == 0 {
+            return None;
+        }
+        crate::timings::mark("mark: writes of records started over without their errors");
+        Some(super::FnTypeSeeds::without_view_refusals(&s.seeds))
     }
 }

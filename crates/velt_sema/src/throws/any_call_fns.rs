@@ -17,7 +17,8 @@
 //!    only called by name (`FnTypeSeeds::any_calls_only`) keeps its errors for its other callers:
 //!    a call of it in one of those functions throws nothing instead. The next checks add functions
 //!    while errors are left, also (when they add none) every function used as a value.
-//! 3. After [`MOST_TRIED`] of those, the check of step 1 again.
+//! 3. After [`MOST_TRIED`] of those, or one that has all errors the check before had, the check of
+//!    step 1 again.
 //!
 //! Names are matched by text, as for a typed proxy's field reads (`proxy_field_fns`).
 
@@ -74,7 +75,9 @@ impl Ctx<'_> {
     /// what it holds ([`Ctx::any_call_report`]); or when it is the one after that and has none. What
     /// the checks so far found may rest on the `any` (the sets of function types it was stored
     /// into), so the next check starts over.
-    pub(crate) fn without_any_calls(&self) -> Option<FnTypeSeeds> {
+    /// `stuck`: the errors of the last check with some are all there still, so the functions around
+    /// them don't matter to them, and no more are tried.
+    pub(crate) fn without_any_calls(&self, stuck: bool) -> Option<FnTypeSeeds> {
         let sites = &self.fn_sites;
         let seeds = &sites.seeds;
         let errors = crate::error_count(self) > 0;
@@ -101,7 +104,7 @@ impl Ctx<'_> {
             .map(|l| l.span)
             .collect();
         let refused = &sites.proxy_refused;
-        if (1..MOST_TRIED).contains(&seeds.any_calls_tried) {
+        if !stuck && (1..MOST_TRIED).contains(&seeds.any_calls_tried) {
             let only = &seeds.any_calls_only;
             if let Some(off_in) = self.any_calls_off_fns(&at, refused, only) {
                 crate::timings::mark("mark: any_calls started over, off in more functions");
