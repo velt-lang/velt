@@ -639,7 +639,9 @@ function bounce(at: Vec3f, speed: Vec3f, dt: f32): Vec3f {
 **In the text** a vector is the graphics card's own type, and its operators and methods are its
 operators and functions, also in a struct that is a value: a parameter, a result, a `const`. In a
 buffer it is its numbers, so `Body[]` and `Vec3f[]` have the same bytes on both sides without a gap. An
-element is changed over once, where it is read or written, and only the field that is read of `b[i].at`:
+element is changed over once, where it is read or written, and only the field that is read of `b[i].at`.
+A `const` whose element is only written back, or read number by number, as in a swap or a filter, holds
+it as it lies there (`kept.rs`):
 
 ```ts ignore
 struct Body { at: Vec3f; speed: Vec3f; kind: u32 }

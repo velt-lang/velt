@@ -6,6 +6,7 @@ use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
 use super::args::as_arrow;
+use super::ternary::returned_cond;
 use crate::any::Dynamic;
 use crate::body::places::is_place;
 use crate::body::switch::cases::source_text;
@@ -107,10 +108,29 @@ impl FnCx<'_, '_> {
     /// returned at once, as `return 5` adds no steps in JS.
     pub(crate) fn async_returned(&mut self, e: &ast::Expr, ret: TyId) -> hir::Expr {
         let cleared = self.cleared_operand(e, ret == self.cx.ty.unit);
+        let cond = returned_cond(e);
+        let outer = std::mem::replace(&mut self.returned_cond, cond.map(|(at, _)| (at, ret)));
+        let exp = self.returned_hint(e, ret);
         let h = match cleared {
             Some(x) => self.as_is_expr(x, Some(ret), Want::Move),
-            None => self.expr(e, Some(ret), Want::Move),
+            None => self.expr(e, Some(exp), Want::Move),
         };
+        self.returned_cond = outer;
+        if cond.is_some() {
+            // The `return` stays one: a branch may give a value.
+            self.f.adopt_stmt = false;
+            if h.ty == self.cx.ty.never {
+                return h;
+            }
+        }
+        // Its branches adopted their promises.
+        if cond.is_some_and(|(_, whole)| whole) {
+            return self.coerce(h, ret);
+        }
+        // An integer that a callback of the standard library returns (`returned`).
+        if self.f.int_returns_number && self.cx.ty.is_int(h.ty) {
+            return self.int_to_float(h, ret);
+        }
         let span = h.span;
         // The promise is awaited after the enclosing `try` statements are left: what it
         // rejects with is thrown from the function, not into their `catch` blocks.

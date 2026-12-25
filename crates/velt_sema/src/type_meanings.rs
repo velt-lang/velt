@@ -175,17 +175,24 @@ impl Ctx<'_> {
         }
         let scope = &self.scopes[module];
         let key = (scope.type_keys || self.prelude_type_keys).then(|| type_key(name));
-        let scopes = [
-            (&scope.items, scope.type_keys),
-            (&self.prelude, self.prelude_type_keys),
+        let own = |n: &str| scope.items.get(n).copied();
+        let prelude = |n: &str| self.prelude.get(n).copied();
+        // The type key's item and the plain name's, of the module and then of the prelude.
+        let keys = |keyed: bool| key.as_deref().filter(|_| keyed);
+        let found = [
+            (keys(scope.type_keys).and_then(own), own(name)),
+            (
+                keys(self.prelude_type_keys).and_then(prelude),
+                prelude(name),
+            ),
         ];
-        for (items, keyed) in scopes {
-            if let Some(&it) = key.as_ref().filter(|_| keyed).and_then(|k| items.get(k)) {
-                return Some(it);
+        for (typed, plain) in found {
+            if typed.is_some() {
+                return typed;
             }
-            match items.get(name) {
-                Some(&it) if self.meaning(it) != Meaning::Value => return Some(it),
-                Some(&it) => {
+            match plain {
+                Some(it) if self.meaning(it) != Meaning::Value => return Some(it),
+                Some(it) => {
                     value.get_or_insert(it);
                 }
                 None => {}

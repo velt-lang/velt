@@ -18,11 +18,13 @@ mod extension_lookup;
 mod new;
 mod protected;
 mod scope;
+mod scope_items;
 mod slots;
 
 pub(crate) use classes::ClassesBelow;
 pub(crate) use def_table::DefTable;
 pub(crate) use scope::{Item, ModuleScope};
+pub(crate) use scope_items::ScopeItems;
 
 /// The state of a check. `Clone` for the dev host's kept checking context: what a clone shares with
 /// the original is in `ctx/new.rs`.
@@ -595,6 +597,8 @@ pub(crate) struct Ctx<'m> {
     /// Module constants kept in the module state because of how the program uses them, in the
     /// order `crate::kept_consts::keep` kept them (a rolled-back check undoes its own).
     pub kept_consts: Vec<DefId>,
+    /// The parameters only called (`crate::called_params`), found on first use.
+    pub called_params: Option<rustc_hash::FxHashSet<Span>>,
     /// The classes extending each class, directly or not (`ownership::locked::regions`), built
     /// on first use once every class is known.
     pub subclasses: Option<FxHashMap<DefId, Vec<DefId>>>,

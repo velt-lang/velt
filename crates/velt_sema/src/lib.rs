@@ -118,6 +118,7 @@ pub mod value_params;
 #[doc(hidden)]
 pub use hook_calls::hook_args;
 pub use hooks::NAMES as HOOK_NAMES;
+mod called_params;
 mod canon_key;
 mod detached_methods;
 mod glue_reach;
