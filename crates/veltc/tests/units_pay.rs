@@ -102,32 +102,41 @@ fn with_unit() -> test_dir::TestDir {
     tmp
 }
 
-/// A program is the same in each of these builds, and goes one way once it is known: its check takes
-/// twice the rounds by the unit, so it is whole, and a whole one must not take the note away. And it is
+/// A program is the same in each of these builds, and goes one way once it is known: whole where its
+/// check takes twice the rounds by the unit, which the whole builds after must not forget, and by the
+/// unit where it takes as many, after one whole build that tells. And it is
 /// loaded once, whatever the text of its root file lets a build guess.
 #[test]
 fn a_program_that_does_not_change_goes_one_way() {
     let tmp = with_unit();
     let dir = tmp.path();
-    let golden = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tests/golden/lang/proxy_rest_throws.velt");
-    let rounds = std::fs::read_to_string(golden).unwrap();
+    let golden = |name: &str| {
+        let goldens = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden");
+        std::fs::read_to_string(goldens.join(name)).unwrap()
+    };
+    // Rounds by the unit and whole: 4 and 2, 5 and 2, 4 and 4.
+    let twice = golden("lang/proxy_rest_throws.velt");
+    let more = golden("std/lock_callback_trap_errors.velt");
+    let as_many = golden("lang/proxy_trap_error_closures.velt");
     // Little of std behind an import and a `catch`, and much of it behind another module.
     let little = "import { join } from \"velt/path\";\ntry {\n  await sleep(1);\n} catch (e) {\n  \
                   console.log(\"no\");\n}\nconsole.log(join(\"a\", \"b\"));\n";
     let behind = "const f = async (n: number): Promise<number> => n;\n\
                   console.log(await f(1), \"a-b\".replace(/-/g, \"+\"));\n";
-    for (name, text, first, then) in [
-        ("rounds", rounds.as_str(), true, false),
-        ("little", little, false, false),
-        ("behind", behind, true, true),
+    // Which of the builds go by the unit.
+    let (unit, whole) = (true, false);
+    for (name, text, ways) in [
+        ("twice", twice.as_str(), [unit, whole, whole, whole]),
+        ("more", more.as_str(), [unit, whole, whole, whole]),
+        ("as_many", as_many.as_str(), [unit, whole, unit, unit]),
+        ("little", little, [whole; 4]),
+        ("behind", behind, [unit; 4]),
     ] {
         let main = format!("{name}.velt");
         std::fs::write(dir.join(&main), text).unwrap();
-        for build in 0..5 {
+        for (build, by_unit) in ways.into_iter().enumerate() {
             let (ok, _, said) = velt(dir, "cache", &["run", &main], None);
             assert!(ok, "{name}: {said}");
-            let by_unit = if build == 0 { first } else { then };
             let at = format!("{name}, build {build}: {said}");
             assert_eq!(said.contains(LOADED), by_unit, "{at}");
             assert!(build == 0 || !said.contains("loaded again"), "{at}");
@@ -178,4 +187,25 @@ fn a_build_goes_the_way_that_costs_less_as_the_program_changes() {
         assert_eq!((asked.0, &asked.1), (true, &out), "{name}: {}", asked.2);
         assert!(asked.2.contains(LOADED), "{name}: {}", asked.2);
     }
+}
+
+/// A program whose load reports errors is loaded once: nothing reads the unit for it, though it
+/// loads enough of std for it.
+#[test]
+fn a_program_that_does_not_load_is_not_loaded_again_for_the_unit() {
+    let tmp = with_unit();
+    let dir = tmp.path();
+    std::fs::write(
+        dir.join("main.velt"),
+        "console.log(typeof fetch);\nconst n = ;\n",
+    )
+    .unwrap();
+    let (ok, _, said) = velt(dir, "cache", &["check", "main.velt"], None);
+    assert!(!ok && !said.contains("loaded again"), "{said}");
+    let plain = velt(dir, "other", &["check", "main.velt"], Some("off"));
+    let errors = |said: &str| -> Vec<String> {
+        let lines = said.lines().filter(|l| !l.starts_with("velt-units:"));
+        lines.map(String::from).collect()
+    };
+    assert_eq!(errors(&said), errors(&plain.2));
 }

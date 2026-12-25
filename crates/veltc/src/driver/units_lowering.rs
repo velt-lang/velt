@@ -130,6 +130,10 @@ fn load_where_it_pays(
         return load(sess, opts, scope);
     }
     let loaded = load(sess, opts, scope)?;
+    // One with errors ends here, or is checked past them from std's modules: nothing reads the unit.
+    if sess.has_errors() {
+        return Ok(loaded);
+    }
     if !units_pay::pays(scope, &note, &loaded) || !served(sess, &by_units, &loaded) {
         return Ok(loaded);
     }

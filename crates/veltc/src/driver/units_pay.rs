@@ -110,7 +110,8 @@ const KIND: &str = "rounds";
 pub(super) struct Note {
     /// How many rounds the last check by the unit took.
     unit: Option<usize>,
-    /// How many rounds the last whole check after such a one took.
+    /// How many rounds the last whole check took, of a program that was once compared: it is built
+    /// whole for that no second time.
     whole: Option<usize>,
     /// How many whole checks of it there were since the one by the unit.
     since: usize,
@@ -198,7 +199,10 @@ impl Note {
         let fewer = self.whole.is_some_and(|before| rounds < before);
         let (unit, whole, since) = match by_unit {
             true => (Some(rounds), self.whole, 0),
-            false if self.unit.is_none() || fewer || self.since + 1 >= TRY_AGAIN => (None, None, 0),
+            // Whole for another reason than its rounds.
+            false if self.unit.is_none() => (None, self.whole.and(Some(rounds)), 0),
+            // The count stays, for the next check by the unit to be compared with at once.
+            false if fewer || self.since + 1 >= TRY_AGAIN => (None, Some(rounds), 0),
             false => (self.unit, Some(rounds), self.since + 1),
         };
         Note {
@@ -264,7 +268,7 @@ impl Rounds {
         if note == self.note {
             return;
         }
-        let rounds = note.unit.is_some_and(|u| u > FEW_ROUNDS);
+        let rounds = note.unit.is_some_and(|u| u > FEW_ROUNDS) || note.whole.is_some();
         if !rounds && note.first.is_none() {
             let _ = std::fs::remove_file(&path);
         } else if cache.own_dir_for_write(KIND).is_ok() {
@@ -327,7 +331,12 @@ mod tests {
     fn the_unit_is_tried_again_after_some_whole_checks() {
         let steps = |whole: usize| [vec![(true, 4)], vec![(false, 1); whole]].concat();
         assert!(!goes_by_unit(&steps(TRY_AGAIN - 1)));
-        assert_eq!(after(&steps(TRY_AGAIN)), Note::default());
+        let again = after(&steps(TRY_AGAIN));
+        assert!(again.many_rounds().is_none());
+        // Still as many: whole at once, without another check to compare.
+        let many = again.after(true, 4);
+        assert_eq!((many.unit, many.whole), (Some(4), Some(1)));
+        assert!(many.many_rounds().is_some());
     }
 
     #[test]
