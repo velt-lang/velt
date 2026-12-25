@@ -3,8 +3,15 @@
 
 use velt_sema::hir::{self, DefId, TyId, TyKind};
 
+use crate::lower::ask::{Known, Set, Sorted};
 use crate::lower::late_answers::No;
 use crate::lower::{record, Cx};
+
+/// What says whether a value converted to a dynamic type keeps its identity
+/// (`Cx::note_dyn_identity`): `identity_dyns`, `any_identity` and `any_write_keys` of a [`Boxing`].
+///
+/// [`Boxing`]: super::Boxing
+type IdentityAnswers = (Set<TyId>, Known<bool>, Sorted<String>);
 
 impl Cx<'_> {
     /// Record that the program makes or calls a function in `shared(...)`.
@@ -276,13 +283,12 @@ impl Cx<'_> {
         next: &super::Boxing,
     ) -> bool {
         // The answers it asks for, of this question alone: how values are held stays.
-        let swap = |now: &mut super::Boxing, then: &mut super::Boxing| {
-            std::mem::swap(&mut now.identity_dyns, &mut then.identity_dyns);
-            std::mem::swap(&mut now.any_identity, &mut then.any_identity);
-            std::mem::swap(&mut now.any_write_keys, &mut then.any_write_keys);
-        };
-        let mut then = next.clone();
-        swap(&mut self.boxing, &mut then);
+        let mut then = (
+            next.identity_dyns.clone(),
+            next.any_identity,
+            next.any_write_keys.clone(),
+        );
+        self.swap_identity_answers(&mut then);
         let mut turned = false;
         for &(dyn_ty, t) in asked {
             if !self.facts.identity.contains(&t) {
@@ -290,8 +296,14 @@ impl Cx<'_> {
                 turned |= self.facts.identity.contains(&t);
             }
         }
-        swap(&mut self.boxing, &mut then);
+        self.swap_identity_answers(&mut then);
         turned
+    }
+
+    fn swap_identity_answers(&mut self, then: &mut IdentityAnswers) {
+        std::mem::swap(&mut self.boxing.identity_dyns, &mut then.0);
+        std::mem::swap(&mut self.boxing.any_identity, &mut then.1);
+        std::mem::swap(&mut self.boxing.any_write_keys, &mut then.2);
     }
 
     /// May a write through `any` (`Boxing::any_write_keys`) change a value of the object type `t`
