@@ -119,6 +119,7 @@ pub mod value_params;
 #[doc(hidden)]
 pub use hook_calls::hook_args;
 pub use hooks::NAMES as HOOK_NAMES;
+mod called_params;
 mod canon_key;
 mod detached_methods;
 pub mod entries;
@@ -147,6 +148,7 @@ mod intrinsic_decls;
 mod js_api;
 mod json;
 mod kept;
+mod kept_const_reads;
 mod kept_consts;
 mod kept_reload;
 mod key_groups;

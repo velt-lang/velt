@@ -236,6 +236,7 @@ pub(crate) fn analyze_after_phase(cx: &mut ctx::Ctx) {
     });
     timings::pass("replaced_holders::check", || replaced_holders::check(cx));
     timings::pass("gpu::check", || crate::gpu::check(cx));
+    kept_const_reads::at_uses(cx);
     cx.module_slots = module_state::order(cx);
     // Over the std code the program has, in one context too (`lazy_std::program_walk`, #5128).
     timings::pass("module_state::check_locked_access", || {

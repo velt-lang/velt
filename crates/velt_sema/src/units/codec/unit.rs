@@ -21,7 +21,7 @@ use crate::SourceModule;
 
 /// The version of the encoding: the first bytes of every encoded unit, before the checksum of
 /// the rest ([`checksum`]).
-pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\x88";
+pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\x8a";
 
 /// The fields of `Ctx` a unit saves (`save`), in order, then those it does not: `skip` (the
 /// caller's, what every check installs again), `memo` (built again on demand: one built over a
@@ -113,7 +113,7 @@ unit_fields! {
     special: [sigq, type_level, gen],
     skip: [
         // The program's own functions.
-        literal_unions, flat_bodies, tag_tests, catches_as_written,
+        literal_unions, flat_bodies, tag_tests, catches_as_written, for_fns,
         // The caller's (`decode_unit`), or set again by every check that uses the unit.
         modules, root, units, wasm32, import_targets, unit_imports, loads, std_known,
         make_std_known, entry_world, entries, entry_facts, kept_entries,
