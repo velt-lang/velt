@@ -37,6 +37,8 @@ mod literal_receivers;
 mod locked_generators;
 #[path = "scaling/many_loops.rs"]
 mod many_loops;
+#[path = "scaling/method_chains.rs"]
+mod method_chains;
 #[path = "scaling/nested_loops.rs"]
 mod nested_loops;
 #[path = "scaling/or_any.rs"]

@@ -329,6 +329,8 @@ pub(crate) struct FnCx<'a, 'm> {
     /// How many remembered trials (`expr/trial_memo.rs`) are running, what each answered, and the
     /// types of the arrows checked inside them.
     pub memo_trials: u32,
+    /// In a trial of a call's object, how many functions that is in (`expr/this_fn_call.rs`).
+    pub object_trial: Option<usize>,
     /// The variables whose hidden one the assignment being checked sets (`expr/cast_null.rs`).
     null_set: Vec<String>,
     /// Has a variable of this function (or one it is in) a hidden one?
@@ -697,6 +699,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             wrapper_calls: FxHashMap::default(),
             dropped_promise: None,
             memo_trials: 0,
+            object_trial: None,
             null_set: vec![],
             null_flags: false,
             null_ok: vec![],
