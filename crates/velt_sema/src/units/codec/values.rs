@@ -287,6 +287,15 @@ impl<T: Codec> Codec for Option<T> {
     }
 }
 
+impl<const N: usize> Codec for [bool; N] {
+    fn enc(&self, w: &mut Writer) {
+        self.iter().for_each(|b| b.enc(w));
+    }
+    fn dec(r: &mut Reader) -> Self {
+        std::array::from_fn(|_| bool::dec(r))
+    }
+}
+
 /// Byte arrays (`hir::Intrinsic::SimdShuffle`'s lanes) as their bytes.
 impl<const N: usize> Codec for [u8; N] {
     fn enc(&self, w: &mut Writer) {

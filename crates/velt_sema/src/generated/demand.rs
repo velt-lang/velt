@@ -13,6 +13,9 @@ use crate::dispatch::{instantiate, Dispatch, Rounds};
 use crate::hir::{DefId, TyId, TyKind};
 use crate::types::children;
 
+#[path = "demand_kept.rs"]
+pub(crate) mod kept_calls;
+
 /// How deeply what a function needs may nest its type parameters, and how deep the fields of a
 /// type without one are followed before [`grows`] asks whether they end. A type may nest deeper
 /// than this (#6891).
@@ -121,12 +124,8 @@ fn reaches_error(cx: &mut Ctx, targs: &[TyId], clean: &mut FxHashSet<TyId>) -> b
 fn compute_with(cx: &mut Ctx, walked: &mut Walked) -> Vec<Instance> {
     // In a check by units, of std's code the program has (`lazy_std::walks`).
     crate::body::lazy_std::prepare_walk(cx);
-    let generated: FxHashSet<DefId> = crate::timings::pass("demand::generated", || {
-        (0..cx.info.len() as u32)
-            .map(DefId)
-            .filter(|d| crate::body::lazy_std::walks(cx, *d) && cx.generator_of(*d).is_some())
-            .collect()
-    });
+    let generated: FxHashSet<DefId> =
+        crate::timings::pass("demand::generated", || cx.generated_fns().collect());
     if generated.is_empty() {
         return vec![];
     }
@@ -246,7 +245,7 @@ enum Reach {
 fn may_reach(cx: &mut Ctx, generated: &FxHashSet<DefId>, recorded: &mut Calls) -> Reach {
     use crate::defs::DefInfo;
     use crate::types::collect_params;
-    record_calls(cx, recorded);
+    record_calls(cx, generated, recorded);
     let Calls {
         calls,
         targs,
@@ -335,9 +334,9 @@ fn may_reach(cx: &mut Ctx, generated: &FxHashSet<DefId>, recorded: &mut Calls) -
 }
 
 /// Record the calls of the bodies checked since the last time (each body once), and list the
-/// callees of the fields' defaults again.
-fn record_calls(cx: &mut Ctx, recorded: &mut Calls) {
-    use crate::hir::{Callee, Def, ExprKind as E};
+/// callees of the fields' defaults again. Of std's unit in a check by units, the calls it keeps
+/// ([`kept_calls`]).
+fn record_calls(cx: &mut Ctx, generated: &FxHashSet<DefId>, recorded: &mut Calls) {
     let Calls {
         done,
         calls,
@@ -346,52 +345,37 @@ fn record_calls(cx: &mut Ctx, recorded: &mut Calls) {
     } = recorded;
     done.resize(cx.info.len().max(cx.defs.len()), false);
     fields.clear();
-    fn callee(e: &crate::hir::Expr) -> Option<(DefId, &[TyId])> {
-        match &e.kind {
-            E::Call {
-                callee: Callee::Def(d, args),
-                ..
-            }
-            | E::FnRef(d, args) => Some((*d, args.as_slice())),
-            _ => None,
-        }
-    }
-    let mut look = |caller: u32, e: &crate::hir::Expr| {
-        if let Some((d, args)) = callee(e) {
-            calls.push((caller, d, targs.len()..targs.len() + args.len()));
-            targs.extend_from_slice(args);
-        }
+    let mut look = |caller: DefId, callee: DefId, args: &[TyId]| {
+        calls.push((caller.0, callee, targs.len()..targs.len() + args.len()));
+        targs.extend_from_slice(args);
     };
     // In a check by units, std's code the program has (`lazy_std::walks`): the rest is never
     // called, as std lazy std doesn't load. Asked before a definition is read (reading one of a
     // unit's decodes it); one left out is looked at once a later walk has it.
     crate::body::lazy_std::prepare_walk(cx);
-    let walks = |i: usize| crate::body::lazy_std::walks(cx, DefId(i as u32));
-    for (i, recorded) in done.iter_mut().enumerate().take(cx.defs.len()) {
-        if *recorded || !walks(i) {
+    let cx = &*cx;
+    let kept = kept_calls::Kept::of(cx, generated);
+    for i in 0..cx.info.len() {
+        let d = DefId(i as u32);
+        if !crate::body::lazy_std::walks(cx, d) {
             continue;
         }
-        if let Some(Def::Fn(f)) = &cx.defs[i] {
-            *recorded = true;
-            crate::visit_ref::exprs(&f.body.block, &mut |e| look(i as u32, e));
+        match kept.field_calls(cx, d) {
+            Some(callees) => fields.extend(callees.iter().map(|(_, callee)| *callee)),
+            None => kept_calls::field_calls_in(cx, d, &mut |callee| fields.push(callee)),
         }
-    }
-    for i in (0..cx.info.len()).filter(|&i| walks(i)) {
-        let info = &cx.info[i];
-        if let crate::defs::DefInfo::Global(g) = info {
-            if let (Some(init), false) = (g.init.as_ref(), done[i]) {
-                done[i] = true;
-                crate::visit_ref::exprs_in(init, &mut |e| look(i as u32, e));
+        if done[i] {
+            continue;
+        }
+        done[i] = match kept.calls(cx, d) {
+            Some(calls) => {
+                calls
+                    .iter()
+                    .for_each(|(d, callee, args)| look(*d, *callee, args));
+                true
             }
-        }
-        if let crate::defs::DefInfo::Adt(a) = info {
-            let start = a.own_fields_start;
-            let own = a.fields[start..].iter().filter_map(|x| x.default.as_ref());
-            let redefined = a.redefined.iter().filter_map(|r| r.init.as_ref());
-            for e in own.chain(redefined) {
-                crate::visit_ref::exprs_in(e, &mut |e| fields.extend(callee(e).map(|(d, _)| d)));
-            }
-        }
+            None => kept_calls::calls_in(cx, d, &mut |callee, args| look(d, callee, args)),
+        };
     }
 }
 
