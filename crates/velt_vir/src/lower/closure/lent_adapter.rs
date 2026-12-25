@@ -10,11 +10,12 @@
 //! (`Work::EnvClone`) with a share of the function. A `const` or a parameter nothing assigns keeps
 //! its value through the call, so it is not counted for it either.
 
-use velt_sema::hir::{self, DefId, UseMode};
+use velt_sema::hir::{self, DefId, PassMode, TyId, UseMode};
 
 use crate::lower::closure::fn_wrappers::Wrapper;
+use crate::lower::operand::proj;
 use crate::lower::FnLower;
-use crate::vir::Operand;
+use crate::vir::{Operand, Place, Proj, Rvalue, Ty};
 
 impl FnLower<'_, '_> {
     /// The borrowed argument `a` when it is an adapter (module docs), its environment in this
@@ -40,6 +41,46 @@ impl FnLower<'_, '_> {
         let out = self.closure_value(def, b.value.as_ref()?.ty, true);
         self.lent_capture = None;
         Some(out)
+    }
+
+    /// Fills the owned captures `caps` (field, mode, type) of `dst`, a copy of environment `src` of
+    /// closure `def`. The function a wrapper stands for stays the one it is: the copy a callee keeps
+    /// of a wrapper in its caller's frame, which has no drop entry, refers to it, as the wrapper
+    /// does. A counted one is copied for another task (`shared(...)`), whose copy holds a function
+    /// of its own.
+    pub(super) fn clone_captures(
+        &mut self,
+        def: DefId,
+        src: &Place,
+        dst: &Place,
+        caps: &[(u32, PassMode, TyId)],
+    ) {
+        let owned = || caps.iter().filter(|c| c.1 == PassMode::Owned);
+        let done = self.new_block();
+        if let Some(Wrapper::Captured) = self.cx.fn_wrapper(def) {
+            let (lent, counted) = (self.new_block(), self.new_block());
+            let drops = Rvalue::Use(Operand::Copy(proj(src, Proj::Field(0))));
+            let drops = self.rvalue_temp(Ty::Ptr, drops);
+            let is = self.non_null(drops);
+            self.branch(is, counted, lent);
+            self.switch_to(lent);
+            for &(field, _, ty) in owned() {
+                let held = Operand::Copy(proj(src, Proj::Field(field)));
+                let held = self.share_value(held, ty);
+                self.assign(proj(dst, Proj::Field(field)), Rvalue::Use(held));
+            }
+            self.goto(done);
+            self.switch_to(counted);
+        }
+        for &(field, _, ty) in owned() {
+            self.clone_into(
+                proj(src, Proj::Field(field)),
+                proj(dst, Proj::Field(field)),
+                ty,
+            );
+        }
+        self.goto(done);
+        self.switch_to(done);
     }
 
     /// The adapter block `b` makes and the function value it wraps, its one capture.
