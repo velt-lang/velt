@@ -510,6 +510,27 @@ fn a_hot_reload_text_does_not_grow_with_the_aggregates_it_names() {
     assert_ne!(many, text(5000, Ty::F64), "its last field counts");
 }
 
+/// Types that hold the next one twice, 40 deep: written out in link mode, the outermost would take
+/// terabytes, and a program that only names such types stopped the compiler once std's functions
+/// were in the build cache. What the innermost holds still counts.
+#[test]
+fn link_mode_spells_types_that_double_at_each_level() {
+    let doubling = |innermost: Ty| {
+        let aggs = (0..40u32).map(|i| AggLayout {
+            name: "object".into(),
+            size: 16,
+            align: 8,
+            fields: match i {
+                39 => vec![(innermost, 0), (Ty::I64, 8)],
+                _ => vec![(Ty::Agg(AggId(i + 1)), 0), (Ty::Agg(AggId(i + 1)), 8)],
+            },
+        });
+        deep_fingerprint(aggs.collect(), static_chain(1, b"a"), false, Mode::Link)
+    };
+    assert_eq!(doubling(Ty::I64), doubling(Ty::I64));
+    assert_ne!(doubling(Ty::I64), doubling(Ty::F64));
+}
+
 /// The fingerprint of `f`, a lowered function that throws, on line `1 + lines` of its file.
 fn thrower_fingerprint(lines: usize, mode: Mode) -> Fingerprint {
     let src = format!(
