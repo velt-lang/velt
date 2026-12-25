@@ -12,6 +12,7 @@
 
 mod moves;
 mod same;
+mod says;
 
 use std::cell::RefCell;
 use std::sync::Mutex;
@@ -197,4 +198,19 @@ pub(crate) fn load() -> Option<Facts> {
         },
     );
     Some(Facts { begun, end })
+}
+
+/// After the bodies' check, where `VELT_START_SAYS=<file>` asks for it: what each body says, a line per
+/// body, to count which edits change it.
+pub(crate) fn show_says(cx: &mut crate::ctx::Ctx) {
+    let Some(path) = std::env::var_os("VELT_START_SAYS") else {
+        return;
+    };
+    let mut text = String::new();
+    for (name, said) in says::of(cx) {
+        text.push_str(&name);
+        said.iter().for_each(|s| text.push_str(&format!(" {s:x}")));
+        text.push('\n');
+    }
+    let _ = std::fs::write(path, text);
 }

@@ -12,7 +12,7 @@ use velt_common::FileId;
 
 /// One piece of a printed syntax tree.
 #[derive(PartialEq, Debug)]
-enum Piece<'a> {
+pub(super) enum Piece<'a> {
     /// A name, a number, a bracket, a separator.
     Plain(&'a str),
     /// A quoted text as printed, and whether it may be another in the same program ([`Tree::free`]).
@@ -20,7 +20,7 @@ enum Piece<'a> {
 }
 
 /// Walks a printed tree, with where it is in it.
-struct Tree<'a> {
+pub(super) struct Tree<'a> {
     rest: &'a str,
     /// The names of the values the walk is in, each with the field it is at and, of a binary
     /// expression, whether it adds.
@@ -101,7 +101,15 @@ impl<'a> Iterator for Tree<'a> {
     }
 }
 
-impl Tree<'_> {
+impl<'a> Tree<'a> {
+    pub(super) fn of(rest: &'a str) -> Self {
+        Tree {
+            rest,
+            within: vec![],
+            name: "",
+        }
+    }
+
     /// Is the text here only a value: an argument of a call, or added to another?
     fn free(&self) -> bool {
         let n = self.within.len();
@@ -150,12 +158,7 @@ fn renamed(was: &str, now: &str) -> Option<Vec<(String, String)>> {
         (!d.iter().any(|d| d.is_error())).then(|| format!("{m:?}"))
     };
     let (a, b) = (print(was)?, print(now)?);
-    let tree = |rest| Tree {
-        rest,
-        within: vec![],
-        name: "",
-    };
-    let (mut a, mut b) = (tree(&a), tree(&b));
+    let (mut a, mut b) = (Tree::of(&a), Tree::of(&b));
     let mut out = vec![];
     loop {
         match (a.next(), b.next()) {
