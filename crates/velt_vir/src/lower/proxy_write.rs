@@ -63,7 +63,7 @@ impl FnLower<'_, '_> {
     /// the assignment, as in a program without views (a `TypeError` where the original can't
     /// hold it).
     fn proxy_target(&mut self, e: &hir::Expr) -> Operand {
-        if self.cx.boxing.proxies_anywhere.get() || !self.view_element(e) {
+        if !self.view_element(e) {
             return self.expr(e);
         }
         match &e.kind {

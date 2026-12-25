@@ -198,9 +198,7 @@ impl FnLower<'_, '_> {
         let hir::ExprKind::ToDyn { expr, .. } = &a.kind else {
             return CastLack::Runtime;
         };
-        if !(self.cx.mentions_params(written) || self.cx.mentions_params(expr.ty))
-            || self.cx.boxing.proxies_anywhere.get()
-        {
+        if !(self.cx.mentions_params(written) || self.cx.mentions_params(expr.ty)) {
             return CastLack::Runtime;
         }
         if self.cx.view_site(a.span) && self.cx.proxiable(ty) {

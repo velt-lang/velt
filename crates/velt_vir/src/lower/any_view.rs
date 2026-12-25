@@ -268,7 +268,7 @@ impl FnLower<'_, '_> {
     /// The object types whose objects may be a view at `ty` (`Program::object_views`); none
     /// where every conversion makes views.
     pub(super) fn view_sources(&mut self, ty: TyId) -> Vec<TyId> {
-        if self.cx.boxing.proxies_anywhere.get() || !self.cx.proxiable(ty) {
+        if !self.cx.proxiable(ty) {
             return vec![];
         }
         let mut pairs = self.cx.object_view_pairs();
@@ -594,7 +594,7 @@ impl FnLower<'_, '_> {
         self.cx.proxiable(t)
             && !self.cx.is_class(t)
             && self.cx.view_fn().is_some()
-            && (self.cx.boxing.proxies_anywhere.get() || !self.view_sources(t).is_empty())
+            && !self.view_sources(t).is_empty()
     }
 
     /// Where the value at `p`, of a type [`Self::object_viewed`] says so of, is a view: it keeps

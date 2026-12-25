@@ -363,12 +363,8 @@ impl FnLower<'_, '_> {
             self.union_fn_view(p, desc.clone(), ty, n, out, done);
             // A number of another numeric type as the number member (union_number.rs).
             self.union_number(p, ty, n, out, done);
-            if self.cx.boxing.proxies_anywhere.get() {
-                self.union_object_view(p, desc.clone(), ty, n, out, done);
-            } else {
-                // An object of another type as an object member, built from its members.
-                self.union_object_fill(p, from, ty, n, out, done);
-            }
+            // An object of another type as an object member, built from its members.
+            self.union_object_fill(p, from, ty, n, out, done);
             self.any_nothing_part(p, ty, out, done);
             self.drop_refused(p, from);
             self.any_type_error(desc, ty);
@@ -399,8 +395,6 @@ impl FnLower<'_, '_> {
             self.switch_to(err);
             // `null` or `undefined`: a view of the nothing (any_view.rs).
             self.any_nothing_view(p, out, done);
-            // An object of another type: a view of it (any_view.rs).
-            self.any_view(p, ty, out, done);
         }
         // An object read as a `Record<string, V>`: a record of its entries (any_to_record.rs).
         self.any_to_record(p, from, ty, out, done);
@@ -412,13 +406,11 @@ impl FnLower<'_, '_> {
             // An array, or a tuple of other element types: a view of it (tuple_view.rs).
             self.tuple_view_make(p, desc.clone(), ty, out, done);
         }
-        if !views {
-            // An object that has a view now (any_view.rs): that view.
-            self.any_live_view(p, ty, out, done);
-            // An object of another object type, where no view can be made: a copy of its
-            // members (any_object_fill.rs).
-            self.any_object_fill(p, (from, None), ty, out, done);
-        }
+        // An object that has a view now (any_view.rs): that view.
+        self.any_live_view(p, ty, out, done);
+        // An object of another object type, where no view can be made: a copy of its
+        // members (any_object_fill.rs).
+        self.any_object_fill(p, (from, None), ty, out, done);
         // A number of another numeric type (any_number.rs).
         if !self.any_number_convert(p, ty, desc.clone(), out, done) {
             self.drop_refused(p, from);

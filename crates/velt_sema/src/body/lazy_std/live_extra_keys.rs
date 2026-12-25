@@ -29,11 +29,6 @@ pub(super) fn note_demand(cx: &mut Ctx) {
     if live.present & bit != 0 {
         return;
     }
-    // Where conversions make views of the object, which have every key, only a record's fill
-    // builds one (velt_vir `any_view.rs`, `any_record.rs`).
-    if (live.makes_proxies || cx.nothing_slots) && !cx.objects.record_fills {
-        return;
-    }
     if let Some((targets, held, written)) = live_targets(cx) {
         let keyed = has_keyed_types(cx);
         if crate::extra_keys::may_exceed(cx, targets, held, &written, keyed) {

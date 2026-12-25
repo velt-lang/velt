@@ -60,11 +60,6 @@ impl Cx<'_> {
         if self.is_class(t) || !self.keeps_extras(d) {
             return None;
         }
-        // In a program with proxies an object converted to a proxiable type is a view of it
-        // (any_view.rs), which has every key: only a record's fill (any_record.rs) builds one.
-        if self.boxing.proxies_anywhere.get() && self.proxiable(t) && !self.hir.record_fills() {
-            return None;
-        }
         self.extras_ty()
     }
 
