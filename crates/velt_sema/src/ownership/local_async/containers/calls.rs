@@ -129,11 +129,14 @@ impl Flow<'_, '_> {
                 args.iter().for_each(|a| self.escapes(a));
                 return self.c.fresh();
             }
-            // The object's keys that its type lacks go into the record (`{...x}` in JSX).
+            // The keys of object `x` that its type lacks go into the record (`{...x}` in JSX), with any
+            // value; an object of a type that keeps none has none.
             (I::SpreadExtra, [r, x]) if followed(self.cx, r.ty) => {
                 self.escapes(x);
                 let k = self.group(r);
-                self.put_hidden(k, x);
+                if self.c.keeps_keys(self.cx, x.ty) {
+                    self.c.escape(k);
+                }
                 return k;
             }
             _ if on_container(i) == OnContainer::Reads => {
@@ -159,20 +162,6 @@ impl Flow<'_, '_> {
         }
         args.iter().for_each(|a| self.escapes(a));
         self.unknown()
-    }
-
-    /// What object `x` holds under keys its type lacks is put in the containers of group `k`: that is
-    /// in the `any` it was converted from. An object the graph doesn't follow to its conversion, like
-    /// one that crosses itself, says nothing of such keys: the run time reports a closure there that
-    /// changes a variable its task still uses (std/lang/hooks/transfer.velt).
-    fn put_hidden(&mut self, k: usize, x: &Expr) {
-        let (Some((d, _)), ExprKind::Local(l, _)) = (self.of, &x.kind) else {
-            return;
-        };
-        if let Some(&n) = self.g.ids.get(&Node::Local(d, *l)) {
-            let from = self.g.converted_from(n);
-            self.c.put.extend(from.into_iter().map(|n| (k, n)));
-        }
     }
 
     /// The group whose container the call of `f`, one of std's functions, gives an element of.

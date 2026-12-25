@@ -15,6 +15,7 @@ use velt_common::Span;
 
 use crate::ctx::Ctx;
 use crate::defs::{BodyState, DefInfo, FnKind};
+use crate::extra_keys::twin_of;
 use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, LocalId, TyId, TyKind};
 use crate::type_walk::Walked;
 
@@ -55,6 +56,9 @@ pub(super) struct Containers {
     mixed: FxHashSet<(DefId, LocalId)>,
     /// Any field may be read by a key the walk doesn't know (`o[k]`).
     by_key: bool,
+    /// The types whose objects may have keys the type lacks (`crate::extra_keys`), where such keys
+    /// are spread into a record (`Graph::spreads_extra`); none if any type's may.
+    keepers: Option<FxHashSet<DefId>>,
 }
 
 impl Containers {
@@ -65,7 +69,10 @@ impl Containers {
         below: &FxHashMap<DefId, Vec<DefId>>,
     ) -> Containers {
         let dynamic = made_dynamic(cx, g, below);
-        let mut c = Containers::default();
+        let mut c = Containers {
+            keepers: extra_keepers(cx, g),
+            ..Containers::default()
+        };
         // A member of an object made dynamic may be reached by its name through the `any`.
         for &d in &dynamic {
             if let DefInfo::Adt(a) = &cx.info[d.0 as usize] {
@@ -154,6 +161,16 @@ impl Containers {
         Some(nodes)
     }
 
+    /// May an object of type `t` have keys that `t` lacks?
+    fn keeps_keys(&self, cx: &Ctx, t: TyId) -> bool {
+        match (&self.keepers, cx.ty.kind(t)) {
+            (Some(keepers), TyKind::Adt(d, _)) => {
+                keepers.contains(d) || twin_of(cx, *d).is_some_and(|t| keepers.contains(&t))
+            }
+            _ => true,
+        }
+    }
+
     fn fresh(&mut self) -> usize {
         self.parent.push(self.parent.len());
         self.escaped.push(false);
@@ -189,6 +206,17 @@ impl Containers {
         let r = self.root(k);
         self.escaped[r] = true;
     }
+}
+
+/// [`Containers::keepers`].
+fn extra_keepers(cx: &mut Ctx, g: &Graph) -> Option<FxHashSet<DefId>> {
+    if !g.spreads_extra {
+        return Some(FxHashSet::default());
+    }
+    // Which objects a write through a view adds a field to is only known later
+    // (`crate::view_refusal`).
+    let views = cx.object_impls.views.extends;
+    (!views).then(|| crate::body::lazy_std::live_keepers(cx))
 }
 
 /// The classes and object types whose objects the program makes dynamic, or holds in a value it
