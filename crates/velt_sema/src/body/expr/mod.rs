@@ -71,6 +71,7 @@ mod callables;
 mod callback;
 mod callback_sig;
 mod callback_wrap;
+mod called_field;
 mod cast_errors;
 mod cast_literal;
 mod cast_member;
