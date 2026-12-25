@@ -1,0 +1,11 @@
+number true Cannot set property 'n' to a string: it holds a number
+7 { n: 7, s: 's' }
+literal true Cannot set property 'a' to a string: its type doesn't take that value
+j { a: 'j', b: 'z' }
+null true Cannot set property 'b' to null: it holds a string
+{ a: 'v', b: 'again' }
+object true Cannot set property 'a' to an object: its type doesn't take that value
+{ a: { x: 1 }, b: { x: 2 } } { a: { x: 1 }, b: { x: 2 } }
+undefined true Cannot set property 'a' to undefined: it holds a number
+new key true Cannot add property c, object is not extensible
+{ a: 1, b: 2 }

@@ -17,10 +17,11 @@ import {
   generatorValue,
   share,
 } from "velt/lang/intrinsics";
-import { GENERATOR_RETURN_VALUE, MAP_CURSOR } from "velt/lang/hooks/keys";
+import { GENERATOR_RETURN_VALUE, INSPECT, MAP_CURSOR } from "velt/lang/hooks/keys";
 import { entryWalk } from "velt/lang/map/walk";
 import { ArrayKeys } from "velt/lang/array/keys";
 import { iteratorDone } from "velt/lang/iterator/done";
+import { endUncaught } from "velt/lang/iterator/uncaught";
 
 /**
  * One step of an iterator: `{ value, done: false }` for the next value, `{ done: true }` once it
@@ -303,4 +304,40 @@ function generatorWidenStep<T, E, F>(g: Generator<T, E>): IteratorResult<T> thro
   } catch (e) {
     throw e as F;
   }
+}
+
+// A generator that may throw what a function called through `any` does, as an iterable whose type
+// names no error (velt_sema `generator_widen.rs`): an error it throws is uncaught, as it has nowhere
+// to go. An object, not a second generator, which would cost each value twice as much.
+class EndingGenerator<T, E> implements Iterator<T>, Iterable<T>, IterableIterator<T>, IteratorObject<T> {
+  #g: Generator<T, E>;
+
+  constructor(g: Generator<T, E>) {
+    this.#g = g;
+  }
+
+  next(): IteratorResult<T> {
+    try {
+      return this.#g.next();
+    } catch (e) {
+      endUncaught<E>(e);
+    }
+  }
+
+  return(): IteratorResult<T> {
+    return this.#g.return();
+  }
+
+  [Symbol.iterator](): Iterator<T> {
+    return this;
+  }
+
+  // It stands for the generator, and prints as Node prints one.
+  [INSPECT](): string {
+    return "Object [Generator] {}";
+  }
+}
+
+function generatorEnding<T, E>(g: Generator<T, E>): EndingGenerator<T, E> {
+  return new EndingGenerator<T, E>(g);
 }

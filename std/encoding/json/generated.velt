@@ -7,6 +7,7 @@
 
 import { StringBuilder } from "velt/text/string_builder";
 import { JsonKeys } from "velt/encoding/json/key_order";
+import { jsonHeld, recordHasToJSON } from "velt/encoding/json/own_hook";
 import { modifies } from "velt/lang/intrinsics/decorators";
 import {
   appendJsonBool,

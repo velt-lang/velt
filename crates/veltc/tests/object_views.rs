@@ -1,5 +1,5 @@
-//! Views of objects (#4709, velt_sema `view_refusal.rs`): only the casts the program writes
-//! make them. A program that does what a view can't take makes none and is the program it is
+//! Views of objects (#4709, velt_sema `view_refusal.rs`): the casts the program writes make them,
+//! and the places that are given an `any` without one (#5908). A program that does what a view can't take makes none and is the program it is
 //! without them, down to its VIR.
 
 mod no_window;
@@ -7,9 +7,10 @@ mod test_dir;
 
 use std::collections::BTreeSet;
 
-/// Conversions to one type: a cast of the object, of an array and of a record with it, which make
-/// views, and of a parameter and an assignment, which copy it (#5908).
-const OTHERS: &str = "interface Helper { isServer: boolean; ctx?: { url: string } }
+/// Conversions to one type: a cast of the object, of an array and of a record with it, and an
+/// assignment (#5908), which make views, and of an argument of a function called through `any`,
+/// which copies it (#6632).
+const CONVERSIONS: &str = "interface Helper { isServer: boolean; ctx?: { url: string } }
 interface P { h: Helper }
 const make = () => ({ h: { isServer: true, ctx: { url: \"/\" } }, z: 1 });
 const o = make();
@@ -57,17 +58,15 @@ fn output_of(src: &str, views: bool) -> String {
 }
 
 #[test]
-fn only_casts_make_views_of_their_type() {
-    let (with, without) = (output_of(OTHERS, true), output_of(OTHERS, false));
-    let others = "parameter true\nassigned true\n";
-    assert_eq!(
-        with,
-        format!("cast false\nelement false\nvalue false\n{others}")
-    );
-    assert_eq!(
-        without,
-        format!("cast true\nelement true\nvalue true\n{others}")
-    );
+fn conversions_make_views_but_for_a_call_through_any() {
+    let (with, without) = (output_of(CONVERSIONS, true), output_of(CONVERSIONS, false));
+    let printed = |copied: bool| {
+        format!(
+            "cast {copied}\nelement {copied}\nvalue {copied}\nparameter true\nassigned {copied}\n"
+        )
+    };
+    assert_eq!(with, printed(false));
+    assert_eq!(without, printed(true));
 }
 
 /// The VIR of the golden `lang/<name>`, with or without views.

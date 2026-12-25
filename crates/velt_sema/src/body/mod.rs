@@ -61,6 +61,7 @@ pub(crate) mod defaults;
 mod detached_closures;
 mod discriminant_facts;
 mod driver;
+pub(crate) mod element_movers;
 mod eq_local_facts;
 pub(crate) mod expr;
 mod field_narrow;
@@ -140,6 +141,8 @@ pub(crate) mod places;
 mod predicate_covers;
 mod predicate_unrelated;
 mod predicates;
+mod primitive_tests;
+mod promise_state;
 mod property_pattern;
 pub(crate) mod pure_hooks;
 pub(crate) mod pure_identity;
@@ -153,6 +156,7 @@ mod redefined_inits;
 mod return_stmt;
 pub(crate) mod returns;
 mod scopes;
+mod shown_objects;
 mod stmt;
 mod stmt_shapes;
 mod stored_all;
@@ -182,17 +186,15 @@ use crate::hir::{self, DefId, LocalDef, LocalId, TyId};
 use crate::resolve::TyEnv;
 
 pub(crate) use added_bodies::check_added;
-pub(crate) use defaults::param_defaults;
-pub(crate) use driver::{
-    check_bodies, ensure_body, ensure_global, finish_bodies, holds_promise_by_value, printable,
-    promise_in_state,
-};
+pub(crate) use defaults::{gives_nothing, param_defaults};
+pub(crate) use driver::{check_bodies, ensure_body, ensure_global, finish_bodies, printable};
 pub(crate) use expr::REPORTED;
 pub(crate) use frame::Frame;
 pub(crate) use generated_bodies::check_generated;
 pub(crate) use local_kind::LocalKind;
 pub(crate) use once_errors::{field_defaults, field_init_type};
-pub(crate) use pattern_defaults::UNDEFINED_OR;
+pub(crate) use pattern_defaults::{REST_SYMBOLS, UNDEFINED_OR};
+pub(crate) use promise_state::{holds_promise_by_value, promise_in_state};
 pub(crate) use scopes::{Adopted, CaptureCx, Excluded, Scope, ADOPT_LABEL};
 
 /// What the consumer of an expression's value does with it (only matters for non-Copy types).
@@ -233,6 +235,8 @@ pub(crate) struct FnCx<'a, 'm> {
     pub body_def: Option<DefId>,
     /// Does it move elements of an array (`moved_elements`)? Found when it is asked.
     pub moves: std::cell::OnceCell<bool>,
+    /// The variables and field paths it hands to code that may do so (`moved_elements`).
+    handed_over: std::cell::OnceCell<moved_elements::Handed>,
     /// Its variables that may hold a fraction (`fractions`). Found when it is asked.
     fractions: std::cell::OnceCell<rustc_hash::FxHashSet<String>>,
     /// Its `s[i]` known to be inside the string (`inside`). Found when it is asked.
@@ -351,9 +355,9 @@ pub(crate) struct FnCx<'a, 'm> {
     pub concat_trials: u32,
     pub concat_marks: expr::concat_hint::ConcatMarks,
     /// Whether a `catch` body (by span, with the enclosing locals it names as they read) takes
-    /// Node's `TypeError` (`expr::catch_any`): decided once, not once per trial check of an
+    /// Node's `TypeError` (`expr::catch_any`), by the type its variable would have: decided once, not once per trial check of an
     /// enclosing `catch` body (exponential in their nesting).
-    pub catch_choices: FxHashMap<(Span, Vec<NamedLocal>), bool>,
+    pub catch_choices: FxHashMap<(Span, Vec<NamedLocal>, TyId), bool>,
     /// What a `throw e` of such a `catch`, at its span, counts as thrown (`keep_rethrown`), and
     /// the spans of those found.
     pub rethrow_types: FxHashMap<Span, TyId>,
@@ -394,6 +398,8 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The compound assignment or update being checked has an asserted target
     /// (`crate::asserted_targets`), until its read uses the mark (`expr/asserted_rmw.rs`).
     pub asserted_target: bool,
+    /// The keys `"k" in x` found in an `object` (`Fact::HasKey`).
+    pub known_keys: Vec<String>,
     /// The call about to be checked is of a host or C function: its buffer parameters take
     /// views too (`system_args.rs`).
     pub system_args: bool,
@@ -410,6 +416,9 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The keys the spread being checked leaves out, those an object pattern took before its
     /// `...rest` (`object_rest.rs`): a proxy's traps don't run for them.
     pub rest_taken: Vec<String>,
+    /// The source of the spread just read, where its type has no field for the plan to name it by
+    /// but its objects may keep other keys (`FnCx::plan_sources`).
+    pub fieldless_source: Option<hir::Expr>,
     /// How many `unsafe { … }` blocks and expressions lexically enclose the code being checked:
     /// closures inside one are unsafe code too, a nested `function` is not (`unsafe_code.rs`).
     pub unsafe_depth: u32,
@@ -623,6 +632,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             owner: None,
             body_def: None,
             moves: Default::default(),
+            handed_over: Default::default(),
             fractions: Default::default(),
             inside: Default::default(),
             asked_proxy: Default::default(),
@@ -706,12 +716,14 @@ impl<'a, 'm> FnCx<'a, 'm> {
             weak_key_args: false,
             species_ctor: false,
             asserted_target: false,
+            known_keys: vec![],
             system_args: false,
             c_args: expr::CCall::No,
             c_handle_arg: None,
             proxy_keys_inner: false,
             typed_proxy_branch: false,
             rest_taken: vec![],
+            fieldless_source: None,
             unsafe_depth: 0,
             explicit_type_spans: None,
             signature_result_hint: None,

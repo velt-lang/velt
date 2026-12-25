@@ -1,0 +1,29 @@
+import { serve } from "http-server";
+
+interface Item {
+  id: number;
+  name: string;
+  tags: string[];
+  price: number;
+}
+
+interface Order {
+  customer: string;
+  items: Item[];
+}
+
+async function main() {
+  const server = await serve({ port: 8080 }, async (req: Request): Promise<Response> => {
+    if (req.method == "POST") {
+      const order = JSON.parse<Order>(await req.text());
+      let total = 0;
+      for (const item of order.items) {
+        total += item.price;
+      }
+      return Response.json({ customer: order.customer, total, count: order.items.length });
+    }
+    const items: Item[] = [{ id: 1, name: "pen", tags: ["blue"], price: 2.5 }];
+    return Response.json(items);
+  });
+  console.log(`listening on ${server.port}`);
+}
