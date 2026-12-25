@@ -237,7 +237,7 @@ pub(super) fn lower_program_kept<'h>(
                 let mut sig: Vec<&str> = f.params.iter().map(|p| ty(p.ty, false)).collect(); sig.push(ty(f.ret, true));
                 let throws = cx.fn_throws(f, &[]).is_some();
                 let path = f.name.rsplit_once("::").map_or("", |x| x.0);
-                eprintln!("XDEF {} gen={} async={} method={} throws={throws} sig={} entry={}", crate::mangle::mangle(&f.name), f.generics, f.is_async, f.self_ty.is_some() || f.name.rsplit("::").next().is_some_and(|n| n.contains('.')), sig.concat(), velt_common::std_hooks::prebuilt::entry_module(path));
+                eprintln!("XDEF {} gen={} async={} method={} throws={throws} sig={} entry={} modes={}", crate::mangle::mangle(&f.name), f.generics, f.is_async, f.self_ty.is_some() || f.name.rsplit("::").next().is_some_and(|n| n.contains('.')), sig.concat(), velt_common::std_hooks::prebuilt::entry_module(path), f.params.iter().map(|p| format!("{:?}", p.mode)).collect::<Vec<_>>().join(","));
             }
         }
         cx.shapes_close();
