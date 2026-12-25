@@ -115,9 +115,10 @@ macro_rules! with_any_hooks {
             /// `(e, own, have)`: all the keys of the object, whose type's fields are named `own`
             /// and which has the fields `have`.
             extra_key_names => lang_hooks_extra_keys, "extraKeyNames", sig((&ExtraKeys, &[string], &[string]) -> [string]), lowered, constructs(ExtraKeys);
-            /// `(buf, x, depth)`: the members of the object `x`, which keeps such keys, as
-            /// `console.log` shows them.
-            extra_inspect => lang_hooks_extra_keys, "extraInspect", sig((&mut string, &any, u32) -> void), lowered, constructs(ExtraKeys);
+            /// `(buf, x, e, own, accessors, depth)`: the members of the object `x`, which keeps the
+            /// keys `e` and whose type's fields are named `own`, as `console.log` shows them: each
+            /// of `accessors` as the text after it.
+            extra_inspect => lang_hooks_extra_keys, "extraInspect", sig((&mut string, &any, &ExtraKeys, &[string], &[string], u32) -> void), lowered, constructs(ExtraKeys);
             /// `(n)`: the text of a number used as a key.
             extra_key_text => lang_hooks_extra_keys, "extraKeyText", sig((f64) -> string), lowered, constructs(ExtraKeys);
             // record_shaped.velt: shaped records (#379 records part 1; `velt_vir`

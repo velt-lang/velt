@@ -1,0 +1,16 @@
+plain { a: 1, mark: true } a,mark {"a":1,"mark":true} true true
+spread { a: 1, mark: true } a,mark {"a":1,"mark":true} true true
+another { a: 2 } a {"a":2} false undefined
+deleted { a: 1 } a {"a":1} false undefined
+{ a: 1, n: 4, 'a key': 'k' } 4
+{ a: 1, [Symbol(s)]: { deep: 5 } } true 5 [ 'a' ] {"a":1}
+{ a: 7, [Symbol(s)]: { deep: 5 } } true
+{ id: 1, part: { c: 2, tags: [ 'x' ] }, seen: true } 1
+[ { id: 1, twice: 2 }, { id: 2, twice: 4 } ] 2,4
+[ { kind: 'a', x: 1, seen: true }, { kind: 'b', y: 'q', seen: true } ] true
+{ id: 1, __tag: 't1' } { id: 2, q: 'q', __tag: 't2' }
+{ p: 1, boxed: 1 }
+true false 1 7 true
+{ a: 1, b: [Getter], c: 3 } 2 a,b,c {"a":1,"b":2,"c":3} true
+Defer true false true
+__name,__defer true

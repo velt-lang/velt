@@ -159,7 +159,8 @@ pub(crate) struct Assumed {
     /// The program reads objects through views, found only once the bodies were checked
     /// (`Ctx::views_too_late`): `Proxy` is loaded before them, as in a program that makes proxies.
     pub(crate) views: bool,
-    /// One of them adds a field to its object (`Views::extended`).
+    /// One of them adds a field to its object (`Views::extended`), or a write that names an
+    /// interface's object does (`extra_keys::named::grown`).
     pub(crate) view_extends: bool,
     /// An operation a view can't do was found (`Ctx::views_refused`): no conversion makes one.
     pub(crate) no_views: bool,

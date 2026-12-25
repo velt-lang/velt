@@ -47,6 +47,7 @@ impl FnCx<'_, '_> {
             let object = crate::body::switch::cases::strip_parens(object);
             let cast = matches!(object.kind, ast::ExprKind::Cast { .. });
             self.written_cast = cast.then_some(object.span);
+            self.cx.named_writes.expect(object);
         }
         let place = match &target.kind {
             ast::ExprKind::Paren(inner) => return self.assign_target(inner, span),

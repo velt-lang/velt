@@ -119,7 +119,7 @@ unit_fields! {
         make_std_known,
         // Of the program's classes: a std field without a stated type has it written.
         field_inference,
-        loads_added, unit_base, both_std_end, program_walk, copies_checked, hoped_view, takes_never, unit_glue, units_stage,
+        loads_added, unit_base, both_std_end, program_walk, copies_checked, hoped_view, named_writes, takes_never, unit_glue, units_stage,
         stack_base, stack_budget, held_borrows, settled_errors, ide, any_called_methods, dynamic_orders, body_records, source_facts, std_missed,
         // std has none.
         protected_names,

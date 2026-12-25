@@ -35,7 +35,7 @@ mod casts;
 pub(crate) mod key_sources;
 mod made_classes;
 pub(crate) mod taken;
-pub(crate) use casts::{held_outside_casts, instantiated_casts};
+pub(crate) use casts::{held_outside_casts, instantiated_casts, instantiated_types};
 pub(crate) use key_sources::{conversions_and_keys, KeySources};
 
 /// A generic interface method called through an interface value or a bound, in unit `.0`: the

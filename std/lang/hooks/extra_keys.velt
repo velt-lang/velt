@@ -11,7 +11,7 @@
 // has from `Object.prototype`. Loaded when the program's own code converts an `any` to an object
 // type (velt_common `Construct::ExtraKeys`), so that other programs don't load these hooks.
 
-import { hookCall, inspectNested, share } from "velt/lang/intrinsics";
+import { hookCall, inspectNested, share, strByteAt, strByteLen } from "velt/lang/intrinsics";
 import { cold } from "velt/lang/intrinsics/decorators";
 import { EXTRA_SOURCE } from "velt/lang/hooks/any_object";
 import { namesSymbol, noteSource, sourceGet, sourceHas } from "velt/lang/hooks/extra_source";
@@ -142,7 +142,7 @@ export function extraDelete(e: ExtraKeys, key: string) {
 
 /**
  * `Object.keys` through `any` of an object that has `e`: the source's keys, in its order, but for
- * those deleted, then the others the object has. `have`: the keys of its type's fields it has now,
+ * those deleted, then the others the object has, but for the symbols. `have`: the keys of its type's fields it has now,
  * `own`: the names of all its type's fields.
  */
 export function extraKeyNames(e: ExtraKeys, own: string[], have: string[]): string[] {
@@ -169,7 +169,7 @@ export function extraKeyNames(e: ExtraKeys, own: string[], have: string[]): stri
     }
   }
   for (const k of e.names) {
-    if (indexIn(out, k) < 0) {
+    if (indexIn(out, k) < 0 && !namesSymbol(k)) {
       out.push(k);
     }
   }
@@ -285,12 +285,24 @@ export function extraTaken(
       extraPlaced(e, [k]);
       continue;
     }
-    if (indexIn(fields, k) >= 0 && indexIn(e.gone, k) < 0) {
-      e.gone.push(k);
-    }
-    extraPut(e, k, extraGet(from, k));
+    take(e, k, fields, from);
     ordered(e, k);
   }
+  // `Object.keys` lists none of these.
+  for (const k of from.names) {
+    if (namesSymbol(k)) {
+      take(e, k, fields, from);
+    }
+  }
+}
+
+/** The key `k` of `from` taken by `e`: the value of the field of that name, if `fields` has it. */
+@cold
+function take(e: ExtraKeys, k: string, fields: string[], from: ExtraKeys) {
+  if (indexIn(fields, k) >= 0 && indexIn(e.gone, k) < 0) {
+    e.gone.push(k);
+  }
+  extraPut(e, k, extraGet(from, k));
 }
 
 /** Does a key the spread took give the field `key` its value? */
@@ -307,17 +319,67 @@ export function extraClaim(e: ExtraKeys, key: string): any {
   return value;
 }
 
-/** `console.log` of the object `x`, which keeps such keys: its members, each at depth `depth`. */
-export function extraInspect(buf: string, x: any, depth: u32): void {
+/**
+ * `console.log` of the object `x`, which keeps the keys `e` its type, with the fields `own`, lacks:
+ * its members, each at depth `depth`, those keyed by symbols last. `accessors`: the names of the
+ * type's accessors, each followed by what is shown for it (`[Getter]`).
+ */
+export function extraInspect(
+  buf: string,
+  x: any,
+  e: ExtraKeys,
+  own: string[],
+  accessors: string[],
+  depth: u32,
+): void {
   let open = "{ ";
   for (const k of Object.keys(x)) {
     hookCall("str_append", buf, open);
     open = ", ";
     hookCall("inspect_key", buf, k);
     hookCall("str_append", buf, ": ");
+    const at = indexIn(accessors, k);
+    if (at >= 0) {
+      const text = accessors[at as usize + 1];
+      hookCall("str_append", buf, text);
+    } else {
+      inspectNested(buf, x[k], depth);
+    }
+  }
+  const symbols: string[] = [];
+  addSymbols(symbols, own);
+  addSymbols(symbols, e.names);
+  for (const k of symbols) {
+    if (!(k in x)) {
+      continue;
+    }
+    hookCall("str_append", buf, open);
+    open = ", ";
+    // Made before the call: `buf` is appended to in place.
+    const text = `[${symbolText(k)}]: `;
+    hookCall("str_append", buf, text);
     inspectNested(buf, x[k], depth);
   }
   hookCall("str_append", buf, open === ", " ? " }" : "{}");
+}
+
+/** Adds those of `names` that name a symbol to `to`. */
+function addSymbols(to: string[], names: string[]) {
+  for (const k of names) {
+    if (namesSymbol(k)) {
+      to.push(k);
+    }
+  }
+}
+
+/** The text of the symbol that the key `k` names: without a second one's number (` #2`). */
+function symbolText(k: string): string {
+  let end = strByteLen(k);
+  while (end > 0 && strByteAt(k, (end - 1) as u64) !== 0x29) {
+    end--;
+  }
+  const back = (strByteLen(k) - end) as i64;
+  return back === 0 ? k.slice(1) : k.slice(1, -back);
 }
 
 /** The text of the number `n` used as a key: `x[5]` is `x["5"]`. */

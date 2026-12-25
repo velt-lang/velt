@@ -71,6 +71,7 @@ pub(crate) struct Ctx<'m> {
     /// A cast between object types was taken for a view that adds a required field
     /// (`FnCx::adding_object_cast`): without a view in the program it is an error.
     pub hoped_view: bool,
+    pub(crate) named_writes: crate::extra_keys::named::NamedWrites, // `(o as any).k = v`
     /// A function checked so far takes the arguments kept for its `never` parameters
     /// (`body/never_params.rs`): not whether that module of std is loaded, which it always is where
     /// all of std is.

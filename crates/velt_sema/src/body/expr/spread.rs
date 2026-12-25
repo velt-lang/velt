@@ -396,7 +396,7 @@ impl FnCx<'_, '_> {
         if let Some(p) = &proxy {
             self.note_proxy_order(p, &mut out, e.span, lets);
         }
-        if fields.is_empty() && crate::extra_keys::keeps(self.cx, d) {
+        if fields.is_empty() && crate::extra_keys::may_get_keys(self.cx, d) {
             self.fieldless_source = Some(base);
         }
         if let (Some(f), Some(_)) = (out.first_mut(), &order) {

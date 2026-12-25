@@ -7,8 +7,11 @@
 //! makes it, or a call or write through `any` does (`any_iface_sites::taken`), and the object types of their fields, which the same conversion fills (to the depth
 //! a fill goes, velt_vir `any_record::FILL_DEPTH`). A type is one only where a value the program holds as `any`, or
 //! writes through one, may have a key it lacks (`any_iface_sites::key_sources`). So are the types
-//! of the objects a view adds a field to (`crate::view_refusal`, #5791). A program with none has
-//! the slot nowhere.
+//! of the objects a view adds a field to (`crate::view_refusal`, #5791), and
+//! those the program writes such a key to through `(o as any).k` ([`named`]). A program with none
+//! has the slot nowhere.
+
+pub(crate) mod named;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -182,6 +185,13 @@ pub(crate) fn keeps(cx: &Ctx, d: DefId) -> bool {
         && !(a.fields.iter()).any(|f| f.name.starts_with('#'))
 }
 
+/// May an object of type `d` have keys the type lacks: one that [`keeps`] them, or one a write that
+/// names it gives one ([`named`]): also a function with properties, and an object literal with hidden
+/// fields of its methods (`#call go`)?
+pub(crate) fn may_get_keys(cx: &Ctx, d: DefId) -> bool {
+    keeps(cx, d) || named::callable(cx, d) || cx.literal_structs.contains(&d)
+}
+
 /// The object types a conversion to one of `targets` builds: those that can keep extra keys
 /// ([`keeps`]) among them and their fields, every one of the program's where any may be.
 fn targets_of(cx: &mut Ctx, targets: Targets) -> Vec<DefId> {
@@ -264,10 +274,11 @@ fn field_names(cx: &Ctx, d: DefId) -> Vec<String> {
         .collect()
 }
 
-/// The definitions of the object types that a view adds a field to (`Views::extended`), with
-/// every one that is the same type once lowered, sorted.
+/// The definitions of the object types that a view adds a field to (`Views::extended`) or a write
+/// that names the object does ([`named`]), with every one that is the same type once lowered, sorted.
 pub(crate) fn extended(cx: &mut Ctx) -> Vec<DefId> {
-    let types = std::mem::take(&mut cx.object_impls.views.extended);
+    let mut types = std::mem::take(&mut cx.object_impls.views.extended);
+    types.extend(named::objects(cx));
     let mut out: Vec<DefId> = vec![];
     if types.is_empty() {
         return out;
@@ -275,7 +286,7 @@ pub(crate) fn extended(cx: &mut Ctx) -> Vec<DefId> {
     // The types that can keep keys, by the names of their fields.
     let mut alike: FxHashMap<Vec<String>, Vec<DefId>> = FxHashMap::default();
     for d in (0..cx.info.len() as u32).map(DefId) {
-        if keeps(cx, d) {
+        if may_get_keys(cx, d) {
             alike.entry(field_names(cx, d)).or_default().push(d);
         }
     }

@@ -1,0 +1,184 @@
+//! The object types the program gives a key they lack through an `any` it makes of the object right
+//! there (`(o as any).mark = true`, #5159): the write names the object and the key, so the objects of
+//! the type keep the keys it lacks (`crate::extra_keys`), as Node's do. Functions with properties
+//! (`crate::callables`) are such objects too. A write through a value known only as an `any` names
+//! no type, and an instance of a class has the fields of its class: both stay a `TypeError`. A
+//! program without such a write pays nothing.
+
+use rustc_hash::{FxHashMap, FxHashSet};
+use velt_common::Span;
+use velt_syntax::ast;
+
+use crate::any_iface_sites::instantiated_types;
+use crate::body::lazy_std::Assumed;
+use crate::callables::CALL_FIELD;
+use crate::ctx::Ctx;
+use crate::hir::{AdtKind, DefId, Expr, ExprKind as E, TyId, TyKind};
+
+/// What a check noted of the writes, in the program's own code.
+#[derive(Clone, Default)]
+pub(crate) struct NamedWrites {
+    /// The type of the object, one of an object type or an interface, and the key.
+    known: FxHashSet<(TyId, String)>,
+    /// Those of an object whose type has type parameters, and the definition written in.
+    generic: FxHashSet<(DefId, TyId, String)>,
+    /// The casts in place whose value a member is assigned to, with the type of the value cast
+    /// once it is checked.
+    casts: FxHashMap<Span, Option<TyId>>,
+}
+
+/// The innermost cast of `(o as unknown as any)`, if the expression is one.
+fn innermost(e: &ast::Expr) -> Option<Span> {
+    let mut at = None;
+    let mut e = e;
+    loop {
+        e = match &e.kind {
+            ast::ExprKind::Paren(inner) => inner,
+            ast::ExprKind::Cast { expr, .. } => {
+                at = Some(e.span);
+                expr
+            }
+            _ => return at,
+        };
+    }
+}
+
+impl NamedWrites {
+    /// A member of `object` is assigned to.
+    pub(crate) fn expect(&mut self, object: &ast::Expr) {
+        if let Some(at) = innermost(object) {
+            self.casts.insert(at, None);
+        }
+    }
+
+    /// The value of the cast at `span` is of type `t`.
+    pub(crate) fn made_of(&mut self, span: Span, t: TyId) {
+        if let Some(of) = self.casts.get_mut(&span) {
+            *of = Some(t);
+        }
+    }
+}
+
+/// The type of the value that `any`, a dynamic value, is made of on the spot, if it is.
+fn converted(cx: &Ctx, mut any: &Expr) -> Option<TyId> {
+    while cx.dynamic(any.ty).is_some() {
+        any = match &any.kind {
+            E::ToDyn { expr, .. } | E::Upcast(expr) | E::Cast(expr) => expr,
+            _ => return None,
+        };
+    }
+    Some(any.ty)
+}
+
+impl Ctx<'_> {
+    /// Notes the write of `key` to `object`, the `any` `obj`, in the code of `body`.
+    pub(crate) fn note_named_write(
+        &mut self,
+        obj: &Expr,
+        object: &ast::Expr,
+        key: &str,
+        body: Option<DefId>,
+    ) {
+        let cast = innermost(object).and_then(|at| self.named_writes.casts.remove(&at)?);
+        let Some(t) = converted(self, obj).or(cast) else {
+            return;
+        };
+        for t in parts(self, t) {
+            if self.has_type_params(t) && !matches!(self.ty.kind(t), TyKind::Adt(..)) {
+                if let Some(d) = body {
+                    self.named_writes.generic.insert((d, t, key.to_string()));
+                }
+            } else if may_get(self, t, key) {
+                self.named_writes.known.insert((t, key.to_string()));
+            }
+        }
+    }
+}
+
+/// `t`, or the members of the union it is.
+fn parts(cx: &mut Ctx, t: TyId) -> Vec<TyId> {
+    let t = cx.ty.opt_payload(t).unwrap_or(t);
+    let members = cx.union_members(t).unwrap_or_else(|| vec![t]);
+    (members.into_iter())
+        .map(|m| cx.ty.opt_payload(m).unwrap_or(m))
+        .collect()
+}
+
+/// May an object held as a `t` be one that such a write gives `key`?
+fn may_get(cx: &Ctx, t: TyId, key: &str) -> bool {
+    match *cx.ty.kind(t) {
+        TyKind::Dyn(..) => cx.dynamic(t).is_none(),
+        TyKind::Adt(d, _) => lacks(cx, d, key),
+        _ => false,
+    }
+}
+
+/// Is `d` the type of functions with properties?
+pub(super) fn callable(cx: &Ctx, d: DefId) -> bool {
+    cx.adt(d).is_some_and(|a| {
+        a.kind == AdtKind::Anon && a.fields.first().is_some_and(|f| f.name == CALL_FIELD)
+    })
+}
+
+/// Is `d` an object type that can keep keys, without a field `key`?
+fn lacks(cx: &Ctx, d: DefId, key: &str) -> bool {
+    super::may_get_keys(cx, d)
+        && (cx.adt(d)).is_some_and(|a| a.fields.iter().all(|f| f.name != key))
+}
+
+/// May such a write give an object of the program's a key, as far as is known now?
+pub(crate) fn any(cx: &Ctx) -> bool {
+    let writes = &cx.named_writes;
+    !writes.generic.is_empty()
+        || (writes.known.iter()).any(|(t, key)| match *cx.ty.kind(*t) {
+            TyKind::Dyn(iface, _) => implementers(cx, iface, key).next().is_some(),
+            _ => true,
+        })
+}
+
+/// Does such a write give a key to an object that an interface with methods, or an object literal
+/// with some, is the type of, not known when the round started? What lists or tests the keys of
+/// such a value asks the object only where that is known (`FnCx::may_gain_keys`).
+pub(crate) fn grown(cx: &Ctx, assumed: &mut Assumed) -> bool {
+    let writes = &cx.named_writes;
+    let asks = !assumed.view_extends
+        && (writes.known.iter()).any(|(t, key)| match *cx.ty.kind(*t) {
+            TyKind::Dyn(iface, _) => implementers(cx, iface, key).next().is_some(),
+            TyKind::Adt(d, _) => cx.literal_structs.contains(&d),
+            _ => false,
+        });
+    assumed.view_extends |= asks;
+    asks
+}
+
+/// The object types implementing `iface`, or one extending it, that such a write of `key` reaches.
+fn implementers<'c>(cx: &'c Ctx, iface: DefId, key: &'c str) -> impl Iterator<Item = TyId> + 'c {
+    (cx.impls.iter())
+        .filter(move |m| cx.extends_or_is_iface(m.iface, iface, 0))
+        .map(|m| m.ty)
+        .filter(move |&t| matches!(*cx.ty.kind(t), TyKind::Adt(d, _) if lacks(cx, d, key)))
+}
+
+/// The types of the objects such writes may give a key, once every body is checked.
+pub(super) fn objects(cx: &mut Ctx) -> Vec<TyId> {
+    let mut writes: Vec<(TyId, String)> = cx.named_writes.known.iter().cloned().collect();
+    let generic: Vec<_> = cx.named_writes.generic.iter().cloned().collect();
+    let sites = generic.iter().map(|(d, t, _)| (*d, *t)).collect();
+    for (i, t) in instantiated_types(cx, sites) {
+        for t in parts(cx, t) {
+            if may_get(cx, t, &generic[i].2) {
+                writes.push((t, generic[i].2.clone()));
+            }
+        }
+    }
+    let mut out: Vec<TyId> = vec![];
+    for (t, key) in writes {
+        match *cx.ty.kind(t) {
+            TyKind::Dyn(iface, _) => out.extend(implementers(cx, iface, &key)),
+            _ => out.push(t),
+        }
+    }
+    out.sort_unstable_by_key(|t| t.0);
+    out.dedup();
+    out
+}

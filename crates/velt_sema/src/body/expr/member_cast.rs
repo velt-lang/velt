@@ -272,6 +272,7 @@ impl FnCx<'_, '_> {
         );
         let target_site = container.then(|| self.set_target(Some(written.span)));
         let inner = self.asserted_operand(expr, hint, want);
+        self.cx.named_writes.made_of(span, inner.ty);
         if let Some(outer) = target_site {
             self.set_target(outer);
         }
