@@ -129,9 +129,9 @@ impl FnLower<'_, '_> {
         self.switch_to(ok_bb);
     }
 
-    /// After the poll of the drop of `def`, a generator's whose state is at `state`, gave `r`: what
-    /// its `finally` threw goes, as nobody waits for it.
-    pub(super) fn drop_close_error(&mut self, def: DefId, state: vir::Local, r: vir::Local) {
+    /// After the poll of the drop of `def`, a generator's whose state is at `state`, gave `r`: an
+    /// error its `finally` threw is uncaught ([`Self::report_thrown`]).
+    pub(super) fn report_dropped(&mut self, def: DefId, state: vir::Local, r: vir::Local) {
         let f = self.cx.fn_def(def);
         if !f.is_generator || !can_throw::finally_may_throw(self.cx.hir.program(), &f.body.block) {
             return;
@@ -142,19 +142,25 @@ impl FnLower<'_, '_> {
         let (err, ok) = (self.new_block(), self.new_block());
         self.branch(threw, err, ok);
         self.switch_to(err);
-        self.drop_thrown(def, state);
-        self.goto(ok);
+        self.report_thrown(def, state, ok);
         self.switch_to(ok);
     }
 
-    /// Drops the error in the result slot of `def`'s state at `state`, this function's instance.
-    fn drop_thrown(&mut self, def: DefId, state: vir::Local) {
+    /// The error in the result slot of `def`'s state at `state`, this function's instance, which
+    /// its drop has nobody to give to, is uncaught: as what the `[Symbol.dispose]()` of any dropped
+    /// object throws. On to `ok` where the generator throws none.
+    fn report_thrown(&mut self, def: DefId, state: vir::Local, ok: vir::BlockId) {
         let targs = self.targs.clone();
         let (t, e) = self.cx.gen_args(self.cx.fn_def(def), &targs);
         if let Some(e) = self.cx.error_ty(Some(e)) {
             let at = self.gen_error_slot(Operand::Copy(Place::local(state)), (t, e));
-            self.drop_glue(at, e);
+            self.uncaught_error(Operand::Copy(at), e);
+            if !self.dead() {
+                self.terminate(Terminator::Unreachable);
+            }
+            return;
         }
+        self.goto(ok);
     }
 
     /// Is `fin` the `finally` block of a loop over an iterator, which calls its `return()` (sema
@@ -289,8 +295,7 @@ impl FnLower<'_, '_> {
         let (lost, given) = (lw.new_block(), lw.new_block());
         lw.branch(dropped, lost, given);
         lw.switch_to(lost);
-        lw.drop_thrown(def, st);
-        lw.goto(closed);
+        lw.report_thrown(def, st, closed);
         lw.switch_to(given);
         lw.terminate(Terminator::Return(cint(RETURN_THREW, Ty::U32)));
         lw.switch_to(closed);

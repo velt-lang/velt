@@ -1,23 +1,31 @@
 "use strict";
+// Node twin: generator_close_throws_dropped.mjs.
+// check: no leaks
+// Loops over two generators whose `finally` throws, one in the other, keep the error that left, and
+// leak nothing. (One that is only dropped: generator_dropped_finally_throws.)
 class S {
-    [Symbol.dispose]() { throw new Error("s"); }
+    [Symbol.dispose]() {
+        throw new Error("s");
+    }
 }
-function* f() { try {
-    yield 1;
-    yield 2;
+function* f() {
+    try {
+        yield 1;
+        yield 2;
+    }
+    finally {
+        throw new Error("long enough to be on the heap " + 1);
+    }
 }
-finally {
-    throw new Error("long enough to be on the heap " + 1);
-} }
-async function* a() { try {
-    yield 1;
-    yield 2;
+async function* a() {
+    try {
+        yield 1;
+        yield 2;
+    }
+    finally {
+        throw new Error("long enough to be on the heap " + 2);
+    }
 }
-finally {
-    throw new Error("long enough to be on the heap " + 2);
-} }
-function drop() { const i = f(); console.log(i.next().value); }
-async function adrop() { const i = a(); const r = await i.next(); console.log(r.value); }
 function nested() {
     for (const x of f()) {
         try {
@@ -45,8 +53,7 @@ async function anested() {
     }
     return "none";
 }
-drop();
-adrop().then(async () => {
+(async () => {
     try {
         console.log(nested());
     }
@@ -69,4 +76,4 @@ adrop().then(async () => {
             console.log(q, String(e));
         }
     }
-});
+})();
