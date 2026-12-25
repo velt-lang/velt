@@ -139,7 +139,7 @@ unit_fields! {
         // std's own: read or taken only by std's bodies' check and std's passes after the
         // bodies, never by a later unit's (whose passes look at their unit's functions,
         // `Ctx::unit_fns`). A unit is saved once std is a check of its own, after those passes.
-        thread_local_uses, throw_checks, loop_roots, closure_defs, rec,
+        thread_local_uses, throw_checks, loop_roots, closure_defs, rec, made, by_place, checked,
         // No class of std fills an interface's field with a method.
         method_filled,
         // The marks and calls of the unit being checked: std has none.
@@ -239,6 +239,13 @@ mod fresh {
     impl Fresh for crate::body::expr::jsx::Runtimes {
         fn shape(&self) -> String {
             format!("{} {}", self.providers.shape(), self.refusals.shape())
+        }
+    }
+
+    impl Fresh for crate::body::Made {
+        fn shape(&self) -> String {
+            let (f, c) = (self.fns.len(), self.consts.len());
+            format!("{f} {c} {} {}", self.values.len(), self.reported.len())
         }
     }
 

@@ -463,9 +463,19 @@ fn lower_passes<'h>(
                 // None where the next build would have to go without.
                 Want::Start if cx.excludes_by_facts(&next) => None,
                 Want::Start => {
-                    let mut start = cx.start(&next);
-                    (start.started, start.for_build) = (seeded, true);
-                    Some(start)
+                    let asks = cx.asks();
+                    let last = opts.counted_seed.filter(|_| seeded);
+                    if last.is_some_and(|s| boxing::outgrown(&s.asks, &asks)) {
+                        if profile {
+                            eprintln!("velt-lower: the next build starts from nothing");
+                        }
+                        None
+                    } else {
+                        let mut start = cx.start(&next);
+                        (start.started, start.for_build) = (seeded, true);
+                        start.asks = asks;
+                        Some(start)
+                    }
                 }
             };
             let types_now = cx.types.clone();

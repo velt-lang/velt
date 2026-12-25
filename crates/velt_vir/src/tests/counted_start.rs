@@ -46,7 +46,17 @@ function main() {
 #[test]
 fn a_build_starts_from_the_last_ones_counted_types() {
     for src in [
-        V1, TWIN, SHAPED, COLLECTED, WEAK_V1, WALK_V1, PROXIED, LOCKED, MAPPED,
+        V1,
+        TWIN,
+        SHAPED,
+        COLLECTED,
+        WEAK_V1,
+        WALK_V1,
+        PROXIED,
+        LOCKED,
+        MAPPED,
+        FOUND_EARLY,
+        MADE,
     ] {
         let (first, left, _) = build(src, None);
         let (second, again, passes) = build(src, Some(&left));
@@ -158,6 +168,37 @@ function main() {
   console.log(seen.get(item)?.() ?? \"none\", [...names(item)].length);
   const lock = new RwLock(new Handler());
   lock.read((h) => console.log(h.run()));
+}
+";
+
+/// A flag of it is found in a first build's first pass, and nothing asks for it in the last.
+const FOUND_EARLY: &str = include_str!("../../../../tests/golden/lang/any_view_channel.velt");
+
+/// Shared arrays of types that only lowering makes: maps, functions, promises, object types and
+/// unions at the type a generic function is called with.
+const MADE: &str = "class Holder<T> { items: T[]; constructor(items: T[]) { this.items = items; } }
+function count<T>(x: T): number {
+  const maps: Map<string, T>[] = [];
+  const m = new Holder(maps);
+  maps.push(new Map<string, T>());
+  m.items[0].set(\"a\", x);
+  const fns: ((x: T) => T)[] = [];
+  const f = new Holder(fns);
+  fns.push((y: T) => y);
+  const pairs: { key: string; value: T }[] = [];
+  const p = new Holder(pairs);
+  pairs.push({ key: \"k\", value: x });
+  const waits: Promise<T>[] = [];
+  const w = new Holder(waits);
+  waits.push(Promise.resolve(x));
+  const either: (T | Error)[] = [];
+  const e = new Holder(either);
+  either.push(x);
+  return m.items.length + f.items.length + p.items.length + w.items.length + e.items.length + maps[0].size;
+}
+class Point { x = 1; }
+function main() {
+  console.log(count(new Point()), count(4), count(\"s\"));
 }
 ";
 

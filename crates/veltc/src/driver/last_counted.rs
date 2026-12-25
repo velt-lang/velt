@@ -3,7 +3,8 @@
 //! a first build takes two to five.
 //!
 //! Nothing is taken out of them: a type that only an earlier version of the program shared stays
-//! counted. That is never wrong, but costs some bytes and instructions, so it ends: after
+//! counted. That is never wrong, but costs some bytes and instructions, so it ends. Lowering gives
+//! no types (an empty seed) when the program has left a part of std (velt_vir `lower/boxing/flags.rs`). After
 //! [`MOST_BUILDS`] builds that started from another one, the next lowers from nothing; and at once
 //! when more is counted than [`MOST_GROWTH`] times what the last build from nothing counted. (That
 //! says nothing of what that build itself counted and the program no longer needs: the builds end

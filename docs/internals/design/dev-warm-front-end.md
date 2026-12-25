@@ -114,17 +114,30 @@ A debug `velt build` or `velt run` starts from the counted types of the program'
 in the build cache (`veltc`'s `driver/last_counted.rs`, `velt_vir::lower_started`), and lowers the
 program once where a first build takes two to five passes. As in `velt dev`, nothing is taken out of
 them: what an earlier version shared stays counted. The program does the same, but a debug build
-after an edit may be larger than a first build of the same source. What stays is about 3 KB for
-each class that is counted only for the older version (its glue and tables, with debug information),
-and the parts of std that only that version needed: when an edit takes the last class that can form a
-cycle, the cycle collector, 60 to 70 KB. In a small program that is a large share: 375 KB became 446,
-and the most extreme program tried, whose 30 classes and interfaces all lose their only sharing,
-584 KB instead of 440 (33%). These are measured cases, not a limit; `crates/veltc/tests/last_counted.rs` holds a program of
-its own to 5% over sixty edits, one that keeps the collector. An edit that takes the last weak map
-costs one more pass, which finds that no closure's environment is traced. So it has an end. After 50 builds
-that started from another one, the next lowers from nothing, and at once when 10% more is counted than
-the last build from nothing counted. That second rule only stops growth: what the last build from
-nothing counted itself stays until the 50th. `velt clean --cache` or `VELT_BUILD_CACHE=off` gives a
+after an edit may be larger than a first build of the same source. Two things can stay:
+
+- **A type's counting**, about 3 KB for each class that is counted only for the older version (its glue
+  and tables, with debug information), and the cycle collector, 60 to 70 KB, when no class forms a
+  cycle any more. A program of 375 KB became 446, and one whose 30 classes and interfaces all
+  lose their only sharing 584 instead of 440.
+- **A part of std, or copies of functions.** Where a program held functions as `any` and wrote an object through one, and
+  neither is left, 1,690 KB was built instead of 688, and later builds took 15 to 20% longer. An
+  `RwLock` is alike: the functions built for its readers (`_K`) stay after the last one, 81 to 348 KB in four
+  programs (22 to 35%).
+
+These are measured cases, not a limit. (`crates/veltc/tests/last_counted.rs` holds a program of its
+own, which keeps the collector, to 5% over sixty edits.) So both have an end:
+
+- When the program's own code no longer does something with `any` that it did in the last build
+  (`Cx::asks`: writes, calls, `in`, keys, functions held as `any` and so on), or nothing asks any more for a
+  flag that something asked for then, or the last `RwLock` is gone, no start is kept: the next build lowers from nothing. The part of std stays for
+  that one build. Another name read or called through `any` doesn't count.
+- After 50 builds that started from another one, the next lowers from nothing, and at once when 10% more is
+  counted than the last build from nothing counted. That second rule only stops growth: what the
+  last build from nothing counted itself stays until the 50th.
+
+An edit that takes the last weak map costs one more pass, which finds that no closure's environment is
+traced. `velt clean --cache` or `VELT_BUILD_CACHE=off` gives a
 build from nothing at any time.
 
 The exceptions of the seed hold here too: where a lock's `read` is exclusive only by a weak or proxy

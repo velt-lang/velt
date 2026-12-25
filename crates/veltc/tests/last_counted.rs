@@ -122,6 +122,106 @@ fn a_second_build_of_a_server_lowers_it_once() {
     assert_eq!(passes(), 1);
 }
 
+/// Builds `src` as `file`, with a build cache in `dir`, and runs it: what it printed, the size of
+/// its executable, and the passes its lowering took.
+fn build(dir: &Path, file: &str, src: &str) -> (String, u64, usize) {
+    let file = dir.join(file).join("main.velt");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, src).unwrap();
+    let exe = file.with_extension("exe");
+    let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
+        .arg("build")
+        .arg(&file)
+        .arg("-o")
+        .arg(&exe)
+        .env("VELT_BUILD_CACHE", dir.join("cache"))
+        .env("VELT_BUILD_STAMP", "off")
+        .env("VELT_LOWER_PROFILE", "1")
+        .output()
+        .unwrap();
+    let passes = lowerings(&out);
+    let ran = no_window::command(&exe).output().unwrap();
+    assert!(ran.status.success(), "{src}");
+    let size = std::fs::metadata(&exe).unwrap().len();
+    (String::from_utf8(ran.stdout).unwrap(), size, passes)
+}
+
+/// A class behind a `Proxy`, then functions held as `any` beside an object written through one,
+/// which bring much of std's code for `any`.
+const HELD: &str = r#"class Pt { v = 1; }
+const pt = new Proxy(new Pt(), { get(t, k) { return k === "v" ? 5 : undefined; } });
+console.log("proxy", pt.v);
+const hs: Record<string, any> = {};
+function reg(n: string, f: any): void { hs[n] = f; }
+reg("a", (x: number) => x + 1);
+reg("b", { k: [1], self: null });
+hs.b.self = hs.b;
+console.log("any", hs.a(2), hs.b.self.k.length);
+"#;
+
+/// A method called through `any`, whose code then calls the class's others so too.
+const CALLED: &str = r#"class C {
+  o: any = null;
+  n = 0;
+  foo(k: number): number { return k > 0 ? (this.o.bar(k - 1) as number) + 1 : 0; }
+  bar(k: number): number { return k > 0 ? (this.o.foo(k - 1) as number) + 2 : 0; }
+}
+const c = new C();
+const a: any = c;
+c.o = a.n === 0 ? c : null;
+console.log(a.n, a.foo(3));
+"#;
+
+/// Without the lock nothing asks for the copies of the functions its readers call.
+const LOCKED: &str = r#"class Bx { xs = [1]; }
+const kept: Bx[] = [];
+function keep(b: Bx): Bx { kept.push(b); return b; }
+const kb = keep(new Bx());
+kb.xs.push(2);
+console.log("share", kept[0].xs.length, kept[0] === kb);
+class Rw { v = 9; m = new Map<string, number>(); }
+const rwl = new RwLock(new Rw());
+rwl.write((s) => { s.m.set("a", s.v); });
+console.log("rw", rwl.read((s) => s.v + (s.m.get("a") ?? 0)));
+"#;
+
+/// An edit that takes the last use of a part of std out leaves the part in one build. The next one
+/// starts from nothing: it is what a first build is.
+#[test]
+fn a_part_of_std_the_program_has_left_stays_for_one_build() {
+    let dir = test_dir::TestDir::new();
+    let dir = dir.path();
+    let held = &HELD[..HELD.find("const hs").unwrap()];
+    let called = CALLED.replace(", a.foo(3)", "");
+    let unlocked = &LOCKED[..LOCKED.find("class Rw").unwrap()];
+    let edits = [(HELD, held), (CALLED, &called), (LOCKED, unlocked)];
+    for (i, (from, to)) in edits.into_iter().enumerate() {
+        let app = format!("app{i}");
+        build(dir, &app, from);
+        assert_eq!(build(dir, &app, from).2, 1, "it keeps its own start");
+        let (printed, large, _) = build(dir, &app, to);
+        let (first, size, passes) = build(dir, &format!("new{i}"), to);
+        assert_eq!(printed, first);
+        assert!(large > size * 11 / 10, "{large} for {size}: nothing to end");
+        assert_eq!(build(dir, &app, to), (first.clone(), size, passes));
+        // And that build leaves a start again.
+        assert_eq!(build(dir, &app, to), (first, size, 1));
+    }
+}
+
+/// Another name read, written and called through `any` is no part of std: the start stays.
+#[test]
+fn an_edit_that_uses_any_as_before_keeps_the_start() {
+    let dir = test_dir::TestDir::new();
+    let dir = dir.path();
+    build(dir, "app", HELD);
+    for name in ["other", "third"] {
+        let edited = HELD.replace("self", name);
+        build(dir, "app", &edited);
+        assert_eq!(build(dir, "app", &edited).2, 1, "{name}");
+    }
+}
+
 /// How many classes the program of [`edited`] has.
 const CLASSES: usize = 12;
 
@@ -166,26 +266,6 @@ const s{i}: Shape = d{i}; total += s{i}.area() + (s{i}.next?.area() ?? 0); c{i}.
 fn a_chain_of_edits_prints_what_first_builds_print() {
     let dir = test_dir::TestDir::new();
     let dir = dir.path();
-    let build = |file: &Path, src: &str| {
-        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-        std::fs::write(file, src).unwrap();
-        let exe = file.with_extension("exe");
-        let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
-            .arg("build")
-            .arg(file)
-            .arg("-o")
-            .arg(&exe)
-            .env("VELT_BUILD_CACHE", dir.join("cache"))
-            .env("VELT_BUILD_STAMP", "off")
-            .env("VELT_LOWER_PROFILE", "1")
-            .output()
-            .unwrap();
-        let passes = lowerings(&out);
-        let ran = no_window::command(&exe).output().unwrap();
-        assert!(ran.status.success(), "{src}");
-        let size = std::fs::metadata(&exe).unwrap().len();
-        (String::from_utf8(ran.stdout).unwrap(), size, passes)
-    };
     let mut shared = [false; CLASSES];
     let mut once = 0;
     for step in 0..60 {
@@ -194,9 +274,9 @@ fn a_chain_of_edits_prints_what_first_builds_print() {
         shared[i] = !shared[i];
         let src = edited(&shared, step);
         let (edit, first) = std::thread::scope(|s| {
-            let edit = s.spawn(|| build(&dir.join("app/main.velt"), &src));
+            let edit = s.spawn(|| build(dir, "app", &src));
             // A program of its own for the cache.
-            let first = build(&dir.join(format!("first{step}/main.velt")), &src);
+            let first = build(dir, &format!("first{step}"), &src);
             (edit.join().unwrap(), first)
         });
         assert_eq!(edit.0, first.0, "step {step}:\n{src}");

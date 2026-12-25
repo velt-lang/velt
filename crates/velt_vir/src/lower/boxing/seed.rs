@@ -98,6 +98,8 @@ pub struct CountedSeed {
     /// For a build, where no live value has a representation: what is weak-capable is carried too
     /// (`unseeded_types` and the two after it), not only compared.
     pub(in crate::lower) for_build: bool,
+    /// What the lowering asked for (`Cx::asks`), of a build.
+    pub(in crate::lower) asks: Vec<bool>,
     /// The lowering it is of started from a seed.
     pub(in crate::lower) started: bool,
     /// The implementation tables of each interface (its name) that the trace glue dispatches on:
@@ -121,13 +123,22 @@ pub struct CountedSeed {
 /// What a type of [`CountedSeed::made`] is, of its parts.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Made {
-    /// The class of this name at its type arguments.
+    /// The class or enum of this name at its type arguments, or the object type or union that is
+    /// written so (`Cx::shape_name`).
     Class(String),
     /// The interface of this name at its type arguments.
     Iface(String),
     Array,
     Option(Nothing),
     Tuple,
+    Map,
+    Promise,
+    Result,
+    Shared,
+    Ptr,
+    /// Its parameters, what it returns and what it throws; whether the last parameter is a rest
+    /// one.
+    Fn(bool),
 }
 
 /// The types and class hierarchies that may hold a proxy, and what finding them again would
@@ -337,32 +348,10 @@ impl Cx<'_> {
             boxes,
             interior,
             identity_dyns,
-            any_identity,
-            fn_identity,
-            fn_wrappers,
-            callable_anys,
-            rest_wrappers,
-            generic_any,
-            any_writes,
-            any_try_writes,
-            any_members,
-            fn_props,
-            any_has,
-            shared_fns,
-            cycle_walks,
-            any_delete,
-            array_owners,
-            any_keys,
-            any_reflect,
-            any_named_reads,
-            any_number,
             // Not seeded: found again by each lowering (it enters a context in `run`), so a program
             // that uses contexts costs a reload one more pass.
             contexts: _,
-            any_applies,
             set_fns,
-            any_promise_types,
-            any_never_calls,
             any_call_keys,
             any_write_keys,
             recursive,
@@ -409,38 +398,36 @@ impl Cx<'_> {
             lock_boxes,
             // Not seeded: an exclusive `read` is behavior, not representation (module docs).
             lock_exclusive: _,
-            read_indirect,
+            // Read by name (`flags`).
+            any_identity: _,
+            fn_identity: _,
+            generic_any: _,
+            any_writes: _,
+            fn_props: _,
+            any_has: _,
+            shared_fns: _,
+            any_delete: _,
+            any_keys: _,
+            any_reflect: _,
+            any_named_reads: _,
+            any_number: _,
+            read_indirect: _,
+            any_members: _,
+            fn_wrappers: _,
+            any_applies: _,
+            any_promise_types: _,
+            any_try_writes: _,
+            array_owners: _,
+            rest_wrappers: _,
+            cycle_walks: _,
+            any_never_calls: _,
+            callable_anys: _,
         } = b;
         let o = record::between();
         let types = |s: &mut dyn Iterator<Item = &TyId>| s.map(|t| self.type_key(*t)).collect();
         let defs = |s: &mut dyn Iterator<Item = &DefId>| {
             s.filter_map(|d| self.seed_def_name(*d)).collect()
         };
-        let flags: [bool; FLAG_COUNT] = [
-            any_identity.get(),
-            fn_identity.get(),
-            generic_any.get(),
-            any_writes.get(),
-            fn_props.get(),
-            any_has.get(),
-            shared_fns.get(),
-            any_delete.get(),
-            any_keys.get(),
-            any_reflect.get(),
-            any_named_reads.get(),
-            any_number.get(),
-            read_indirect.get(),
-            any_members.get(),
-            fn_wrappers.get(),
-            any_applies.get(),
-            any_promise_types.get(),
-            any_try_writes.get(),
-            array_owners.get(),
-            rest_wrappers.get(),
-            cycle_walks.get(),
-            any_never_calls.get(),
-            callable_anys.get(),
-        ];
         // Views may be proxies in a program that makes none itself.
         let anywhere = proxies_anywhere.get();
         let proxies = anywhere
@@ -492,7 +479,7 @@ impl Cx<'_> {
                 defs(&mut cycles.0.iter().flat_map(|c| c.walked.iter())),
                 defs(&mut any_held.all(o)),
             ],
-            flags: flags.to_vec(),
+            flags: flags(b).to_vec(),
             any_walked: cycles.0.as_ref().is_some_and(|c| c.any_walked),
             collections_run_code: cycles.0.as_ref().is_some_and(|c| c.runs_code),
             any_call_keys: any_call_keys.all(o).cloned().collect(),
@@ -589,9 +576,9 @@ impl Cx<'_> {
             let cycles = b.cycles.0.get_or_insert_with(Default::default);
             cycles.walked.extend(cycle_roots.iter().copied());
             cycles.any_walked |= seed.any_walked;
-            cycles.runs_code |= seed.collections_run_code;
             // Every pass finds the set anew (`Cx::cycle_analysis`), and keeps these.
             cycles.seeded = (cycle_roots.into_iter().collect(), seed.any_walked);
+            cycles.runs_code |= seed.collections_run_code;
         }
         let flags: [&mut Known<bool>; FLAG_COUNT] = [
             &mut b.any_identity,
@@ -678,6 +665,35 @@ impl Cx<'_> {
             _ => None,
         }
     }
+}
+
+/// The program-wide choices of `b`, as [`FLAGS`] names them.
+pub(super) fn flags(b: &Boxing) -> [bool; FLAG_COUNT] {
+    [
+        b.any_identity.get(),
+        b.fn_identity.get(),
+        b.generic_any.get(),
+        b.any_writes.get(),
+        b.fn_props.get(),
+        b.any_has.get(),
+        b.shared_fns.get(),
+        b.any_delete.get(),
+        b.any_keys.get(),
+        b.any_reflect.get(),
+        b.any_named_reads.get(),
+        b.any_number.get(),
+        b.read_indirect.get(),
+        b.any_members.get(),
+        b.fn_wrappers.get(),
+        b.any_applies.get(),
+        b.any_promise_types.get(),
+        b.any_try_writes.get(),
+        b.array_owners.get(),
+        b.rest_wrappers.get(),
+        b.cycle_walks.get(),
+        b.any_never_calls.get(),
+        b.callable_anys.get(),
+    ]
 }
 
 /// A seed name as a restart reason shows it: `class Node` for `adt Node`.

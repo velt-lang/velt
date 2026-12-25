@@ -38,13 +38,13 @@ impl Cx<'_> {
     /// in a program where a lock's readers hold such objects uncounted (boxing/locks.rs): there
     /// each has an `ExtraKeys`, which those counts know.
     pub(super) fn extra_tags(&mut self) -> Vec<(i128, TyId)> {
-        if !self.boxing.lock_roots.is_empty() || !self.boxing.lock_boxes.is_empty() {
-            return vec![];
-        }
         super::record::answer("extra_tags", (), |o| self.find_extra_tags(o))
     }
 
     fn find_extra_tags(&mut self, o: Overview<'_>) -> Vec<(i128, TyId)> {
+        if !self.boxing.lock_roots.is_empty() || !self.boxing.lock_boxes.is_empty() {
+            return vec![];
+        }
         let hir = self.hir;
         let mut out: Vec<(i128, TyId)> = vec![];
         for &s in hir.extra_sources().all(o) {

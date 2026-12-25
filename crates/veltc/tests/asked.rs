@@ -244,9 +244,11 @@ fn a_question_asked_again_has_its_answer() {
 }
 
 /// Reads that once went round the questions: a function kept with one missing would have been
-/// wrong. Each with two programs, the function of std it was found in, and the question it is
-/// now; without one, the function is the second program's own.
-const READS: [(&str, &str, &str, &str, Option<&str>); 5] = [
+/// wrong. Each with two programs, the function it was found in, and the question it is now; without
+/// one, the function is the second program's own. Two have an answer no program can change:
+/// `hook_call_keys` (std's own code calls all of its names, or none) and `typed_array_base` (which
+/// of std's classes the typed arrays extend), which is left out here.
+const READS: [(&str, &str, &str, &str, Option<&str>); 14] = [
     (
         "the frame of a called `async` function",
         "setTimeout(() => console.log(1), 1);\n",
@@ -281,6 +283,69 @@ const READS: [(&str, &str, &str, &str, Option<&str>); 5] = [
         "class P { toString(): string { return \"P!\"; } }\nconst u: any = [1, new P()];\nconsole.log(`${u}`);\n",
         "P9any__textN9anyString",
         Some("def "),
+    ),
+    (
+        "the generators an `any` holds",
+        "function* g(fail: boolean): Generator<number> { yield 1; if (fail) throw new Error(\"x\"); }\nconst a: any = g(true);\ntry { for (const v of a as Generator<number>) console.log(v); } catch (e) { console.log(\"caught\"); }\n",
+        "class Own extends Error {}\nfunction* h(fail: boolean): Generator<number> { yield 1; if (fail) throw new Own(\"y\"); }\nconst b: any = h(false);\nconsole.log(typeof b);\nfunction* g(fail: boolean): Generator<number> { yield 1; if (fail) throw new Error(\"x\"); }\nconst a: any = g(true);\ntry { for (const v of a as Generator<number>) console.log(v); } catch (e) { console.log(\"caught\"); }\n",
+        "_V4main",
+        Some("held_generators std/prelude/iter::Generator"),
+    ),
+    (
+        "the classes extending one an `any` holds",
+        "class A { n: number = 1; }\nclass B extends A { m: string = \"b\"; }\nconst a: any = new A();\nconst k: string = [\"n\", \"m\"][0];\nconsole.log(a[k]);\n",
+        "class A { n: number = 1; }\nclass B extends A { m: string = \"b\"; }\nconst a: any = new A();\nconst k: string = [\"n\", \"m\"][0];\nconsole.log(a[k]);\nclass C extends A { o: string = \"c\"; }\nconst c: any = new C();\nconsole.log(typeof c);\n",
+        "_Ganyget_1A",
+        Some("any_subclasses A"),
+    ),
+    (
+        "the instances of a class extending a generic one",
+        "class A<T> { constructor(public n: T) {} }\nclass B<T> extends A<T> { m: number = 1; }\nconst xs: any[] = [new A<number>(1), new B<number>(2)];\nconst k: string = [\"n\", \"m\"][0];\nfor (const x of xs) console.log(x[k]);\n",
+        "class A<T> { constructor(public n: T) {} }\nclass B<T> extends A<T> { m: number = 1; }\nconst xs: any[] = [new A<number>(1), new B<number>(2)];\nconst k: string = [\"n\", \"m\"][0];\nfor (const x of xs) console.log(x[k]);\nconst more: any = new B<string>(\"x\");\nconst other: any = new B<number>(3);\nclass C<T, U> extends A<T> { constructor(n: T, public u: U) { super(n); } }\nconst c: any[] = [new C<number, string>(1, \"a\"), new C<number, boolean>(1, true)];\nconsole.log(c.length, typeof more, typeof other);\n",
+        "_Ganyget_10A_3cf64_3e",
+        Some("instances_as "),
+    ),
+    (
+        "the types an object with more keys comes from, for one type",
+        "type P = { n: number };\nconst u: any = { n: 1, more: \"m\" };\nconst p = u as P;\nconsole.log(JSON.stringify(p));\n",
+        "type P = { n: number };\nconst u: any = { n: 1, more: \"m\" };\nconst p = u as P;\nconsole.log(JSON.stringify(p));\nconst v: any = { n: 2, other: true };\nconsole.log(JSON.stringify(v as P));\n",
+        "_7b_20n_3a_20f64_20_7d",
+        Some("extra_sources ({ n"),
+    ),
+    (
+        "the types an object with more keys comes from",
+        "type P = { n: number };\nconst u: any = { n: 1, more: \"m\" };\nconst p = u as P;\nconsole.log(JSON.stringify(p));\n",
+        "type P = { n: number };\nconst u: any = { n: 1, more: \"m\" };\nconst p = u as P;\nconsole.log(JSON.stringify(p));\nconst v: any = { n: 2, other: true };\nconsole.log(JSON.stringify(v as P));\n",
+        "_7b_20n_3a_20f64_20_7d",
+        Some("extra_tags "),
+    ),
+    (
+        "the arrows with a default that a call through `any` fills in",
+        "const f: any = (a: number, b = 2) => a + b;\nconsole.log(f(1));\n",
+        "const f: any = (a: number, b = 2) => a + b;\nconsole.log(f(1));\nconst g: any = (a: number, b = 5) => a * b;\nconsole.log(g(3));\n",
+        "_Garrowdefault_3f64",
+        Some("arrow_defaults (1, f64)"),
+    ),
+    (
+        "the bit of a symbol's name among those asked for",
+        "const one: unique symbol = Symbol(\"one\");\nclass O { [one] = 1; a = 1; }\nconst p: any = new Proxy({ n: 1 }, {});\nconst o: any = new O();\nconst c = { ...o };\nconsole.log(c[one], p.n);\n",
+        "const again: unique symbol = Symbol(\"again\");\nclass Z { [again] = 1; b = 1; }\nconst z: any = new Z();\nconst d = { ...z };\nconsole.log(d[again]);\nconst one: unique symbol = Symbol(\"one\");\nclass O { [one] = 1; a = 1; }\nconst p: any = new Proxy({ n: 1 }, {});\nconst o: any = new O();\nconst c = { ...o };\nconsole.log(c[one], p.n);\n",
+        "_V4main",
+        Some("symbol_bit \"\\u{ffff}Symbol(one)\""),
+    ),
+    (
+        "the counted classes a task's copy of an interface value may hold",
+        "const one: unique symbol = Symbol(\"one\");\nclass O { [one] = 1; a = 1; }\nconst p: any = new Proxy({ n: 1 }, {});\nconst o: any = new O();\nconst c = { ...o };\nconsole.log(c[one], p.n);\n",
+        "const one: unique symbol = Symbol(\"one\");\nclass O { [one] = 1; a = 1; }\nconst p: any = new Proxy({ n: 1 }, {});\nconst o: any = new O();\nconst c = { ...o };\nconsole.log(c[one], p.n);\nclass Mine { n: number = 1; }\nconst mine: any = new Mine();\nconst both: any[] = [mine, mine];\nconsole.log(both.length);\n",
+        "P5trapsN8uncaught",
+        Some("own_class_roots "),
+    ),
+    (
+        "std's own names called through `any`",
+        "const m: any = new Map<string, number>([[\"a\", 1]]);\nfor (const x of m) console.log(typeof x);\n",
+        "class Bag extends Set<string> { tag: number = 1; }\nconst m: any = new Bag([\"a\"]);\nfor (const x of m) console.log(typeof x);\n",
+        "_Ganycall_",
+        Some("hook_call_keys "),
     ),
 ];
 
@@ -339,11 +404,9 @@ fn what_once_went_round_the_questions_is_one() {
             !asks(&one).is_empty(),
             "{read}: {part} doesn't ask `{question}`"
         );
-        // The others have one answer in both: that they are asked is what was missing.
-        if ["has_header", "def "]
-            .iter()
-            .any(|q| question.starts_with(q))
-        {
+        // These have one answer in both: that they are asked is what was missing.
+        let same = ["frame (", "tracks_caller ", "hook_call_keys "];
+        if !same.iter().any(|q| question.starts_with(q)) {
             assert_ne!(
                 asks(&one),
                 asks(&other),

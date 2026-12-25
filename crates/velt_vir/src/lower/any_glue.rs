@@ -18,6 +18,18 @@ use crate::vir::{self, BinOp, Callee, Operand, Place, Proj, Rvalue, Terminator, 
 
 pub(super) use velt_sema::js_protos::OBJECT_PROTO;
 
+impl super::Cx<'_> {
+    /// The names of std's own that the program calls through `any`.
+    pub(super) fn hook_call_keys(&self) -> Vec<String> {
+        super::record::answer("hook_call_keys", (), |o| {
+            (self.boxing.any_call_keys.all(o))
+                .filter(|k| k.starts_with('\u{FFFF}'))
+                .cloned()
+                .collect()
+        })
+    }
+}
+
 impl FnLower<'_, '_> {
     pub(super) fn ret_status(&mut self, s: i128) {
         self.terminate(Terminator::Return(cint(s, Ty::U8)));
@@ -84,11 +96,7 @@ impl FnLower<'_, '_> {
             return self.dyn_members_of(d);
         }
         let generics = self.cx.adt_def(d).generics;
-        let o = crate::lower::record::never_kept("std's own names called through `any`");
-        let keys: Vec<String> = (self.cx.boxing.any_call_keys.all(o))
-            .filter(|k| k.starts_with('\u{FFFF}'))
-            .cloned()
-            .collect();
+        let keys = self.cx.hook_call_keys();
         if keys.is_empty() {
             return vec![];
         }

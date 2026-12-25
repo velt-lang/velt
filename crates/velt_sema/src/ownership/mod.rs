@@ -19,6 +19,7 @@ pub(crate) mod derived;
 mod evidence;
 pub(crate) mod exclusive;
 pub(crate) use exclusive::code_written;
+pub(crate) use std_callers::patch_body;
 mod finish;
 mod fn_values;
 mod hidden_entries;
@@ -34,6 +35,7 @@ mod mutation;
 mod patch;
 mod shares;
 mod soft;
+mod std_callers;
 mod validate;
 mod worklist;
 

@@ -384,7 +384,7 @@ impl FnCx<'_, '_> {
         let g = self
             .cx
             .alloc_def(Span::DUMMY, DefInfo::Global(Box::new(info)));
-        self.cx.objects.class_values.push((key, g));
+        self.cx.add_class_value(key, g);
         once.done(self.cx);
         Some(self.global_read(g, want, span))
     }

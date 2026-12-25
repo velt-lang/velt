@@ -6,8 +6,8 @@ use std::path::Path;
 mod no_window;
 mod test_dir;
 
-/// Builds `src` as `dir`'s program and runs it: what it printed, how many functions were taken.
-fn run(dir: &Path, src: &str) -> (String, usize) {
+/// Builds `src` as `dir`'s program: what the compiler said.
+fn build(dir: &Path, src: &str) -> String {
     let (file, exe) = (dir.join("main.velt"), dir.join("program.exe"));
     std::fs::write(&file, src).unwrap();
     let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
@@ -22,8 +22,15 @@ fn run(dir: &Path, src: &str) -> (String, usize) {
         .env("VELT_LOWER_PROFILE", "1")
         .output()
         .unwrap();
-    let err = String::from_utf8_lossy(&out.stderr);
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
     assert!(out.status.success(), "{err}");
+    err
+}
+
+/// [`build`], and runs it: what it printed, how many functions were taken.
+fn run(dir: &Path, src: &str) -> (String, usize) {
+    let err = build(dir, src);
+    let exe = dir.join("program.exe");
     let taken = err.lines().find_map(|l| {
         let (_, rest) = l.strip_prefix("velt: ")?.split_once(" functions: ")?;
         rest.split_once(" taken")?.0.parse().ok()
@@ -175,6 +182,28 @@ fn a_table_built_last_is_there_for_a_kept_caller() {
     const PRINTED: &str =
         include_str!("../../../tests/golden/lang/never_object_spread_after_any_write.out");
     kept((SRC, PRINTED), (SRC, PRINTED));
+}
+
+/// That the program's own code does something is known of a kept function too: without it the build
+/// after the next would start from no counted types, as for a program that does it no more.
+#[test]
+fn what_own_code_does_is_told_of_kept_functions() {
+    const SRC: &str = "function put(o: any): void { o.x = 2; delete o.y; }
+function show(n: number): number { return n + 1; }
+function main() {
+  const o: any = { x: 1, y: 3 };
+  put(o);
+  console.log(JSON.stringify(o), show(1));
+}
+";
+    let dir = test_dir::TestDir::new();
+    let dir = dir.path();
+    let first = run(dir, SRC);
+    assert!(first.0.contains(" 2\n"), "{}", first.0);
+    for n in 2..5 {
+        let said = build(dir, &SRC.replace("n + 1", &format!("n + {n}")));
+        assert!(!said.contains("starts from nothing"), "{said}");
+    }
 }
 
 /// The drop of an `async` function's state and the program's entry know a poll function from the

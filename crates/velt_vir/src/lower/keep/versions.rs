@@ -19,6 +19,7 @@ use super::names::{get_text, put_bytes, Names};
 use super::places::files_named;
 use crate::lower::marks::Mark;
 use crate::lower::record::{self, Records, Said, Say as _};
+use crate::lower::tell::own_code;
 use crate::lower::{work_defs::work_def, Cx, FuncId, Work};
 use crate::notes::FnNotes;
 use crate::vir::{
@@ -117,8 +118,9 @@ enum Told {
     /// The static of such a one, once it is there.
     Static(StaticId),
     Fact(Rc<(String, Said)>),
-    /// One that says the same whoever tells it, and that this pass was told.
-    Known,
+    /// One that says the same whoever tells it, and that this pass was told; by the program's own
+    /// code or not, which a fact remembers (tell.rs `own_code`).
+    Known(Rc<(String, Said)>, bool),
 }
 
 /// The facts whose teller counts, or that a later one may overwrite: each function tells them.
@@ -173,7 +175,10 @@ impl Keeper {
         let _apart = record::apart();
         let start = Instant::now();
         self.times.borrow_mut().deep += 1;
-        let taken = self.take_it(cx, fid, work);
+        let written = work_def(work).is_some_and(|d| cx.is_written(d));
+        let outer_own = own_code(written);
+        let taken = self.take_it(cx, fid, work, written);
+        own_code(outer_own);
         let times = &mut *self.times.borrow_mut();
         times.deep -= 1;
         if times.deep == 0 {
@@ -191,7 +196,8 @@ impl Keeper {
         of
     }
 
-    fn take_it(&self, cx: &mut Cx, fid: FuncId, work: &Work) -> Option<Function> {
+    /// [`Self::take`]; `written`: the program wrote the function.
+    fn take_it(&self, cx: &mut Cx, fid: FuncId, work: &Work, written: bool) -> Option<Function> {
         let mut function = vec![];
         (self.names.borrow()).write(cx, &Said::Func(fid), &mut function)?;
         let found = (self.from).find(&function, &mut |question| self.answer(cx, question))?;
@@ -243,18 +249,19 @@ impl Keeper {
                     lowered.push(id);
                     continue;
                 }
-                Told::Known => continue,
+                Told::Known(_, true) => continue,
+                Told::Known(_, false) if !written => continue,
                 Told::Name(of) => {
                     let id = self.or_note(cx.static_of(&of.0, &of.1), "names", &of.0)?;
                     lowered.push(id);
                     Told::Static(id)
                 }
-                Told::Fact(of) => {
+                Told::Fact(of) | Told::Known(of, _) => {
                     self.or_note(cx.tell_again(fid, &of.0, &of.1), "tells", &of.0)?;
                     if EACH.contains(&of.0.as_str()) {
                         continue;
                     }
-                    Told::Known
+                    Told::Known(of, written)
                 }
             };
             self.told.borrow_mut().insert(at, Some(known));
