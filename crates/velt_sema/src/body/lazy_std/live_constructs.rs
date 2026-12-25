@@ -185,6 +185,15 @@ impl Assumed {
             ..Assumed::default()
         }
     }
+
+    /// The places in the program's text that the rounds before decided something of: a reload whose
+    /// edit changes what stands at one can't tell what they would decide now.
+    pub(crate) fn places(&self) -> Vec<velt_common::Span> {
+        let mut out = self.record_views.clone();
+        out.extend(self.left_out.places());
+        out.extend(self.kept_literals.places());
+        out
+    }
 }
 
 /// What lowering reports with the inferred `throws` of a live function, when thrown and not caught

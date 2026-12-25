@@ -411,6 +411,29 @@ pub(crate) fn same_nested_items(old: Code, new: Code) -> bool {
     of(old) == of(new)
 }
 
+/// Does `new` have the same expression as `old` at `place`, a place in `old`'s text? (One that is no
+/// expression's isn't found.)
+pub(crate) fn same_at(old: Code, new: Code, place: Span) -> bool {
+    struct At(Span, Vec<u64>);
+    impl<'a> velt_syntax::visit::Visit<'a> for At {
+        fn expr(&mut self, e: &'a ast::Expr) {
+            if e.span == self.0 {
+                self.1.push(hash_of(e));
+            }
+        }
+    }
+    let of = |code: Code| {
+        let mut found = At(place, vec![]);
+        match code {
+            Code::Fn(f) => velt_syntax::visit::walk_fn(f, &mut found),
+            Code::Init(e) => velt_syntax::visit::walk_expr(e, &mut found),
+        }
+        found.1
+    };
+    let was = of(old);
+    !was.is_empty() && was == of(new)
+}
+
 /// The definitions made of the declaration `decl`; `None` for one made of a copy of it, which the
 /// edited text does not reach.
 pub(crate) fn same_source<'c>(

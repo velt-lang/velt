@@ -36,8 +36,8 @@ use crate::generated::Slots;
 use crate::hir::DefId;
 pub(crate) use crate::kept_reload::Facts;
 use crate::kept_reload::{
-    code_at, find_code, others_stay, same_nested_items, same_signature, same_source, signature,
-    Code,
+    code_at, find_code, others_stay, same_at, same_nested_items, same_signature, same_source,
+    signature, Code,
 };
 use crate::std_load::StdLoads;
 use crate::SourceModule;
@@ -599,6 +599,7 @@ impl KeptCheck {
                     return Err(format!("the edit moves other definitions in `{path}`"));
                 }
             }
+            let decided = assumed.places();
             let mut defs: Vec<(DefId, Code)> = vec![];
             // Where the edited code was, and where it is.
             let (mut were, mut are) = (vec![], vec![]);
@@ -610,7 +611,13 @@ impl KeptCheck {
                 if !same_nested_items(old, code) {
                     return Err("the edit changes or moves a declaration in the body".into());
                 }
-                were.push(old.span());
+                let at = old.span();
+                let inside =
+                    |p: &&velt_common::Span| p.file == at.file && at.lo <= p.lo && p.hi <= at.hi;
+                if (decided.iter().filter(inside)).any(|p| !same_at(old, code, *p)) {
+                    return Err("the edit changes what an earlier round decided of".into());
+                }
+                were.push(at);
                 are.push(code.span());
                 defs.push((def, code));
                 // A static method is one more definition in each class that inherits it.
