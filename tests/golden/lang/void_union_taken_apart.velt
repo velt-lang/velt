@@ -1,0 +1,76 @@
+// check: no leaks
+// A value of a type written with `void` (`void | (() => void)`, what an effect gives) that is passed
+// as `unknown` or `any` stays its owner's: a list's, a field's, a variable's.
+type Clean = void | (() => void);
+
+const show = (v: unknown): string =>
+  typeof v === "function" ? "function" : Array.isArray(v) ? `[${v.join()}]` : String(v);
+
+function dynamic(v: any): string {
+  return typeof v;
+}
+
+class Effect {
+  clean: Clean = () => console.log("clean");
+  names: string[] | void = undefined;
+  text: string | void = undefined;
+
+  constructor(public name: string) {}
+}
+
+function held(c: Clean, xs: number[] | void): void {
+  console.log(show(c), show(c), dynamic(c), show(xs), show(xs), dynamic(xs));
+}
+
+function pick<T>(xs: (T | void)[], i: number): string {
+  const x = xs[i];
+  return show(x) + show(x);
+}
+
+const cleanups: Clean[] = [() => console.log("ran"), undefined];
+for (const c of cleanups) {
+  console.log(show(c), show(c), dynamic(c));
+}
+console.log(cleanups.map(show), cleanups.map((c) => dynamic(c)));
+for (const c of cleanups) {
+  if (c) {
+    c();
+  }
+}
+
+const lists: (number[] | void)[] = [[1, 2], undefined, [3]];
+for (const xs of lists) {
+  console.log(show(xs), show(xs));
+}
+console.log(lists);
+held(cleanups[0], lists[0]);
+held(undefined, undefined);
+
+const texts: (string | void)[] = [["a", "b"].join(" and a longer text than fits in place, "), undefined];
+for (const s of texts) {
+  console.log(show(s), show(s));
+}
+console.log(texts.length, pick(texts, 0), pick(lists, 2));
+
+const e = new Effect("one");
+e.names = ["x", "y"];
+e.text = ["t", "u"].join(" also longer than what is kept in place, ");
+console.log(show(e.clean), show(e.names), show(e.text), dynamic(e.names));
+console.log(show(e.clean), show(e.names), show(e.text), e.names);
+
+const kept: unknown[] = [];
+for (const c of cleanups) {
+  kept.push(c, c);
+}
+const local: Clean = cleanups[0];
+console.log(kept.length, show(kept[0]), show(local), show(local), cleanups[0] === local);
+
+async function later(cs: Clean[]): Promise<string> {
+  let out = "";
+  for (const c of cs) {
+    await null;
+    out += show(c) + show(c) + ";";
+  }
+  return out;
+}
+console.log(await later(cleanups));

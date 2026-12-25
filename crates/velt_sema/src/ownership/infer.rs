@@ -589,7 +589,7 @@ fn current_mode(e: &Expr) -> Option<UseMode> {
         | E::Index { mode: m, .. }
         | E::UnwrapSome(_, m)
         | E::UnwrapVariant { mode: m, .. } => Some(m),
-        E::Downcast(ref x) => current_mode(x),
+        E::Downcast(ref x) | E::Upcast(ref x) => current_mode(x),
         _ => None,
     }
 }

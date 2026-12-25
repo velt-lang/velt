@@ -1,0 +1,17 @@
+function function function
+undefined undefined undefined
+[ 'function', 'undefined' ] [ 'function', 'undefined' ]
+ran
+[1,2] [1,2]
+undefined undefined
+[3] [3]
+[ [ 1, 2 ], undefined, [ 3 ] ]
+function function function [1,2] [1,2] object
+undefined undefined undefined undefined undefined undefined
+a and a longer text than fits in place, b a and a longer text than fits in place, b
+undefined undefined
+2 a and a longer text than fits in place, ba and a longer text than fits in place, b [3][3]
+function [x,y] t also longer than what is kept in place, u object
+function [x,y] t also longer than what is kept in place, u [ 'x', 'y' ]
+4 function function function true
+functionfunction;undefinedundefined;
