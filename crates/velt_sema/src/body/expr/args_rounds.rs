@@ -162,6 +162,12 @@ impl FnCx<'_, '_> {
                 true => self.collected_arg(h, p.ty),
                 false => h,
             };
+            // An `undefined` that stands for the parameter's default says nothing of its type.
+            let takes = (self.cx.ty.nothing_of(p.ty)).is_some_and(|n| n.has_undefined());
+            if p.default.is_some() && !takes && h.ty == self.cx.ty.undefined() {
+                out[i] = Some(h);
+                continue;
+            }
             if let Some(k) = keys {
                 self.add_literal_key(k, h.ty, slots);
             }
