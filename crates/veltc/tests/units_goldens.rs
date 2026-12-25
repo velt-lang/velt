@@ -548,6 +548,14 @@ fn the_generators_know_the_types_that_keep_keys() {
     ]);
 }
 
+/// `{ value: T }` of a generic function is `{ value: number }` where it is called with a number, a
+/// type std has too: std's unit has it whatever the program does, and what the program's objects of
+/// it keep beside their type was lost (the keys of a rest of a spread object).
+#[test]
+fn an_instance_of_a_generic_shape_that_std_has_keeps_its_keys() {
+    run_by_units(&["lang/generic_spread_extra_keys"]);
+}
+
 /// The symbol constants that name the program's members (`Ctx::symbol_members`) are found with the
 /// program's code: std's check asked first, found none, and `{ ...o }` of an `any` lost them.
 #[test]
