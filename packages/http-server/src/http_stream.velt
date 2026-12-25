@@ -21,7 +21,8 @@ export class HttpStream {
   /**
    * Writes `data` as the next piece of the body (an empty one writes nothing): sent with what
    * else is written before the handler next waits. Resolves once at most 64 KiB are still to
-   * be sent; throws if the client went away (and aborts the request's signal).
+   * be sent; throws `ClientGoneError` if the client went away (and aborts the request's signal): a
+   * loop that writes ends there. Uncaught in a task of its own, it ends only that task.
    */
   async write(data: string | u8[] | Uint8Array) {
     let empty = false;
