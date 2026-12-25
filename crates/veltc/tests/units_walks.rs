@@ -29,7 +29,9 @@ fn std_imports(text: &str) -> impl Iterator<Item = &str> {
         .filter_map(|l| l.split_once("from \"velt/")?.1.split('"').next())
 }
 
-/// A program per module of std the goldens import, and one in [`EVERY`] of the language's.
+/// A program per module of std the goldens import, one in [`EVERY`] of the language's, and one in
+/// [`EVERY_LOCKED`] of those that change a value under a lock, whose checks look into what the
+/// functions called there do.
 fn programs() -> Vec<PathBuf> {
     let mut seen = BTreeSet::new();
     let mut picked: Vec<_> = goldens("std")
@@ -41,10 +43,67 @@ fn programs() -> Vec<PathBuf> {
         })
         .collect();
     picked.extend(goldens("lang").into_iter().step_by(EVERY));
+    let locked = |p: &PathBuf| std::fs::read_to_string(p).is_ok_and(|text| text.contains(".with("));
+    let locked = goldens("lang").into_iter().filter(locked);
+    picked.extend(locked.step_by(EVERY_LOCKED));
+    picked.sort();
+    picked.dedup();
     picked
 }
 
 const EVERY: usize = 100;
+const EVERY_LOCKED: usize = 10;
+
+/// What a std class's functions do under a lock depends on what the program extends it with.
+const EXTENDS_UNDER_A_LOCK: &str = r#"
+class Stamp extends Date {
+  tags: string[] = [];
+}
+
+class Log {
+  at: Stamp = new Stamp(0);
+  lines: string[] = [];
+}
+
+function note(log: Log, from: Stamp, line: string[]): string {
+  log.at.setTime(from.getTime());
+  log.at.tags = line.slice();
+  log.lines.push(...line);
+  return log.at.toISOString();
+}
+
+function main() {
+  const log = shared(new Mutex(new Log()));
+  const from = new Stamp(86400000);
+  const lines = ["a", "b"];
+  console.log(log.with((l) => note(l, from, lines)));
+  console.log(log.with((l) => l.lines.join() + l.at.tags.length));
+  const out: Stamp[] = [];
+  log.with((l) => {
+    const copy = new Stamp(l.at.getTime());
+    copy.setUTCHours(3);
+    out.push(copy);
+  });
+  console.log(out[0].toISOString());
+}
+main();
+"#;
+
+/// Values with iterators a lock's callback goes through: the functions it runs there are read in the
+/// program, though most of std's come with what the unit keeps of them, and a `new` in one makes an
+/// object of the type its constructor gives `this`, which no other expression read need have. A
+/// program each: one of them would tell the next.
+const ITERATES_UNDER_A_LOCK: [(&str, &str); 3] = [
+    (
+        "Map<string, number>([[\"a\", 1]])",
+        "find((x) => x > 0) ?? 0",
+    ),
+    (
+        "Map<string, number>([[\"a\", 1]])",
+        "reduce((a, x) => a + x, 0)",
+    ),
+    ("Set<number>([1])", "some((x) => x > 0) ? 1 : 0"),
+];
 
 #[test]
 fn the_walks_std_s_unit_keeps_are_those_of_its_bodies() {
@@ -66,7 +125,19 @@ fn the_walks_std_s_unit_keeps_are_those_of_its_bodies() {
     let (made, said) = velt(&["cache", "warm"], &[("VELT_UNITS", "auto")]);
     assert_eq!(made, Some(0), "{said}");
 
-    let programs = programs();
+    let mut programs = programs();
+    let extends = tmp.path().join("extends.velt");
+    std::fs::write(&extends, EXTENDS_UNDER_A_LOCK).unwrap();
+    programs.push(extends);
+    for (i, (value, call)) in ITERATES_UNDER_A_LOCK.into_iter().enumerate() {
+        let iterates = tmp.path().join(format!("iterates{i}.velt"));
+        let text = format!(
+            "const m = new Mutex(new {value});\nlet got = 0;\n\
+             m.with((v) => {{ got = v.values().{call}; }});\nconsole.log(got);\n"
+        );
+        std::fs::write(&iterates, text).unwrap();
+        programs.push(iterates);
+    }
     assert!(programs.len() > 60, "{}", programs.len());
     let next = std::sync::atomic::AtomicUsize::new(0);
     let served = std::sync::atomic::AtomicUsize::new(0);

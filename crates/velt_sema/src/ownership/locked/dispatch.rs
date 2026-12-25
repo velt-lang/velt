@@ -20,6 +20,7 @@ use velt_common::Span;
 use super::super::local_async::targets::{
     method_name, targets_by_name, targets_for, Literals, Target,
 };
+use super::of_unit::Holding;
 use crate::ctx::Ctx;
 use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, TyId};
 
@@ -57,10 +58,12 @@ pub(super) struct Dispatch {
 impl Dispatch {
     /// `from` (every function when `None`), every function those call by name and every
     /// function their dispatched calls may run, directly or through others; and the targets of
-    /// the dispatched calls in those bodies. Before any body is taken out of `cx.defs`.
+    /// the dispatched calls in those bodies, but for the bodies `kept` has the summary of, which
+    /// nothing looks into. Before any body is taken out of `cx.defs`.
     pub(super) fn reach(
         cx: &Ctx,
         from: Option<FxHashSet<DefId>>,
+        kept: &Holding,
     ) -> (Option<FxHashSet<DefId>>, Dispatch) {
         let lits: OnceCell<Literals> = OnceCell::new();
         let mut out = Dispatch {
@@ -76,6 +79,9 @@ impl Dispatch {
         let mut todo: Vec<DefId> = from.iter().copied().collect();
         let mut seen = from;
         while let Some(d) = todo.pop() {
+            if kept.get(cx, d).is_some() {
+                continue;
+            }
             out.resolve(cx, &lits, d, &mut |g| {
                 if seen.insert(g) {
                     todo.push(g);

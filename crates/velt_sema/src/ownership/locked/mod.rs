@@ -23,6 +23,7 @@
 //! library's own callbacks keep identity through stores: they move values out of the lock
 //! deliberately.
 
+mod asked;
 mod callbacks;
 mod candidates;
 mod dispatch;
@@ -32,6 +33,7 @@ mod kept;
 mod later;
 mod links;
 mod moves;
+mod of_unit;
 mod opaque;
 mod promises;
 mod read_only;
@@ -44,6 +46,7 @@ mod summary;
 mod values;
 mod wrapped;
 
+pub(crate) use of_unit::{of as of_unit, OfUnit};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use velt_common::{Diagnostic, Span};
@@ -68,7 +71,7 @@ pub(crate) fn check_locked(cx: &mut Ctx) -> WeakCrossings {
     crate::body::lazy_std::prepare_walk(cx);
     // An opaque callback's candidates may ask about any function: any named function with its
     // parameter types, even one never used as a value (`mutex_with_opaque_candidate`).
-    let asked = found.opaque.is_empty().then(|| summary::asked(cx, &found));
+    let asked = found.opaque.is_empty().then(|| asked::asked(cx, &found));
     let summaries = summary::Summaries::compute(cx, asked);
     // Before the callbacks are rewritten: a candidate is checked as written. Only programs with
     // an opaque callback pay for the candidates.
