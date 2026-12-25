@@ -207,8 +207,15 @@ impl FnCx<'_, '_> {
 
     /// Are the typed proxy field reads being checked in a function refused as a value by an
     /// earlier check (`FnTypeSeeds::proxy_fields_off_in`): the declaration being checked, or a
-    /// closure it is in?
+    /// closure it is in? So they are from the first check on in a method that may not throw
+    /// (`toString`, an error's `get message()`), which every such check would refuse. Not in a
+    /// closure made there: a `catch` around its call may take the error.
     pub(crate) fn proxy_fields_off_here(&self) -> bool {
+        let checked = self.cx.checking.last();
+        if self.outer.is_empty() && checked.is_some_and(|d| crate::hooks::cannot_throw(self.cx, *d))
+        {
+            return true;
+        }
         let off_in = &self.cx.fn_sites.seeds.proxy_fields_off_in;
         !off_in.is_empty() && self.checked_in(off_in)
     }
