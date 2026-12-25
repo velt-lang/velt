@@ -3,9 +3,11 @@
 function get<T extends Record<string, any>, K extends keyof T>(x: T, k: K): T[K] {
   return x[k];
 }
+
 function put<T extends Record<string, any>, K extends keyof T>(x: T, k: K, v: T[K]): void {
   x[k] = v;
 }
+
 const g: any = {
   get a(): number {
     throw new RangeError("getter");
