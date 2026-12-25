@@ -35,4 +35,5 @@ async function main(): Promise<void> {
   const m = shared(new Mutex<Count>(new Count()));
   console.log(await spawn(locked(m)), await spawn(locked(m)));
 }
+
 main();
