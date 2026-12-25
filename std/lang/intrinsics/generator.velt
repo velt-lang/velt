@@ -73,7 +73,7 @@ export declare function asyncGeneratorValue<T, E>(g: Mut<AsyncGenerator<T, E>>):
  * Closes the async generator, only as the operand of `await`: a body suspended at a `yield`
  * runs its `finally` blocks and disposals (which may `await`) as if the `yield` were a `return`;
  * one suspended at an `await` is cancelled. Then it is done. True when a `return` in a `finally`
- * ended the close.
+ * ended the close. Rejects with what a `finally` block or a disposal of the body throws.
  */
 @intrinsic
 export declare function asyncGeneratorReturn<T, E>(g: Mut<AsyncGenerator<T, E>>): Promise<bool>;

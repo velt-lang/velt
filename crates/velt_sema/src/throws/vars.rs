@@ -588,22 +588,6 @@ impl Ctx<'_> {
         self.error_union(&keep)
     }
 
-    /// `t` without its variables, which a check assumes empty (a `catch` variable's type).
-    pub(crate) fn assume_vars_empty(&mut self, t: Option<TyId>) -> Option<TyId> {
-        let t = t?;
-        if !self.mentions_err_var(t) {
-            return Some(t);
-        }
-        let mut keep = vec![];
-        for m in self.error_members(t) {
-            match self.err_var(m) {
-                Some(v) => self.fn_sites.var_sets.assumed.push((v, self.ty.never)),
-                None => keep.push(m),
-            }
-        }
-        self.error_union(&keep)
-    }
-
     /// Solve the variables (a fixpoint over `i ⊇ j`), fill `FnSites::solved`, and check the
     /// function values stored as sites' types. False when the program must be checked again
     /// with the solved sets.

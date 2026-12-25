@@ -8,8 +8,8 @@
 //!   block is left by an error, one the hook throws too leaves as a `SuppressedError` holding
 //!   both (`dispose_after`). A value something else still holds keeps its hook for its last
 //!   drop (the drop glue, where an error is uncaught), as before. So does one of a generator that
-//!   is closed or dropped at a `yield`, where an error has nowhere to go; everywhere else a
-//!   generator disposes as a function does (`generators.rs` `unless_stopped`).
+//!   is dropped at a `yield`, where an error has nowhere to go; everywhere else, also where it is
+//!   closed early, a generator disposes as a function does (`generators.rs` `unless_dropped`).
 //! - `await using x = e;` with `[Symbol.asyncDispose]()` is desugared the same way: the rest of
 //!   the block becomes the body of a `try` whose `finally` awaits `x[Symbol.asyncDispose]()`
 //!   (skipped when `x` is `null`), with the same `SuppressedError` when the body threw. The

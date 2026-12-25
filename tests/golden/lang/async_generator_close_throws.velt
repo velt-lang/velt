@@ -1,0 +1,166 @@
+// Expected output: Node 22 running tsc's es2022 output of this program.
+// check: no leaks
+// What the `finally` of an async generator, or the hook of a value it holds with `await using`,
+// throws while the generator is closed early (`break`, `return`, `return()`, `yield*`) reaches the
+// `catch` around it; where an error is what leaves the loop, that one goes on, as in JavaScript.
+async function* g(): AsyncGenerator<number> {
+  try {
+    yield 1;
+    yield 2;
+  } finally {
+    throw new Error("d");
+  }
+}
+
+class S {
+  n: string;
+  constructor(n: string) {
+    this.n = n;
+  }
+  async [Symbol.asyncDispose]() {
+    throw new Error("s" + this.n);
+  }
+}
+
+async function* h(): AsyncGenerator<number> {
+  await using r = new S("h");
+  yield 1;
+  yield 2;
+}
+
+async function* d(): AsyncGenerator<number> {
+  yield* g();
+}
+
+async function* d2(): AsyncGenerator<number> {
+  yield* h();
+}
+
+async function* late(): AsyncGenerator<number> {
+  try {
+    yield 1;
+    yield 2;
+  } finally {
+    await null;
+    throw new RangeError("late");
+  }
+}
+
+async function run(name: string, f: () => AsyncGenerator<number>) {
+  try {
+    for await (const x of f()) {
+      console.log(name, x);
+      break;
+    }
+    console.log("on");
+  } catch (e: unknown) {
+    console.log("break", String(e));
+  }
+  try {
+    const i = f();
+    for await (const x of i) {
+      console.log(name, x);
+      break;
+    }
+    console.log("on");
+  } catch (e: unknown) {
+    console.log("held", String(e));
+  }
+  try {
+    const i = f();
+    await i.next();
+    await i.return(undefined);
+    console.log("on");
+  } catch (e: unknown) {
+    console.log("return", String(e));
+  }
+  try {
+    for await (const x of f()) {
+      throw new Error("body" + x);
+    }
+  } catch (e: unknown) {
+    console.log("throw", String(e));
+  }
+  try {
+    console.log(await ret(f));
+  } catch (e: unknown) {
+    console.log("ret", String(e));
+  }
+  try {
+    for await (const x of f()) {
+      console.log(x);
+    }
+  } catch (e: unknown) {
+    console.log("end", String(e));
+  }
+}
+
+async function ret(f: () => AsyncGenerator<number>): Promise<number> {
+  for await (const x of f()) {
+    return x;
+  }
+  return 0;
+}
+
+async function direct() {
+  try {
+    for await (const x of g()) {
+      console.log(x);
+      break;
+    }
+    console.log("on");
+  } catch (e: unknown) {
+    console.log("direct g", String(e));
+  }
+  try {
+    for await (const x of h()) {
+      console.log(x);
+      break;
+    }
+    console.log("on");
+  } catch (e: unknown) {
+    console.log("direct h", String(e));
+  }
+  try {
+    for await (const x of d()) {
+      console.log(x);
+      break;
+    }
+    console.log("on");
+  } catch (e: unknown) {
+    console.log("direct d", String(e));
+  }
+  try {
+    for await (const x of d2()) {
+      console.log(x);
+      break;
+    }
+    console.log("on");
+  } catch (e: unknown) {
+    console.log("direct d2", String(e));
+  }
+  try {
+    for await (const x of late()) {
+      console.log(x);
+      break;
+    }
+    console.log("on");
+  } catch (e: unknown) {
+    console.log("direct late", String(e));
+  }
+  try {
+    for await (const x of late()) {
+      throw new Error("mine" + x);
+    }
+  } catch (e: unknown) {
+    console.log("direct throw", String(e));
+  }
+}
+
+await direct();
+await run("g", g);
+await run("h", h);
+await run("d", d);
+await run("d2", d2);
+await run("late", late);
+console.log("end");

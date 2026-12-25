@@ -392,7 +392,7 @@ assignment) are listed in the module comment of `crates/velt_sema/src/hir/mod.rs
   over an embedded generator closes it as `return()` does, not as a drop. With
   `Program::generator_throw`, a `Yield` or `yield*` inside a `try` with a `catch` may throw an
   `any` (what `throw()` passes in), and the catch types include it. No
-  `finally` block of a generator contains a `Yield`, can throw, or contains a `Break` /
+  `finally` block of a generator contains a `Yield` or a `Break` /
   `Continue` whose target loop is outside it (sema).
 - The `Generator` class's methods (prelude) use `Intrinsic::GeneratorResume` (`bool`, throws
   `E`), `GeneratorResumeWith` (`next(value)`; the value `Borrow`), `GeneratorThrow` (`u32`
@@ -2770,14 +2770,15 @@ The full contract of the `Intrinsic` variants whose doc in `hir/intrinsic.rs` is
   threw. For a generator that passes on another's values, which may be held elsewhere: `return()`
   closes that one too, a drop doesn't. Also the condition of an `if` that is the body's first
   statement, which an explicit close then runs for a generator that has not started.
-  Compiler-internal with an operand, `GeneratorClosing(true)`: also true where the generator is
-  dropped at a `yield`. The `finally` of a `using` is `[If { cond: GeneratorClosing(true), then: [],
-  els: dispose }]`: it may throw where the body goes on; where the generator stops, the value's
-  drop disposes of it.
+  Compiler-internal with an operand, `GeneratorClosing(true)`: true only where the
+  generator is dropped at a `yield`. The `finally` of a `using` is `[If { cond: GeneratorClosing(true), then: [],
+  els: dispose }]`: what it throws goes on from the close, like that of any `finally`; where the
+  generator is dropped, the value's drop disposes of it.
 - `AsyncGeneratorReturn`: std only: `asyncGeneratorReturn<T, E>(g: AsyncGenerator<T, E> (modified)):
   Promise<bool>` (`Promise<void>` where sema builds it, `for await`), only as the operand of `await`
   — close it: a body at a `yield` runs its `finally` blocks and disposals (which may `await`) as if
-  the `yield` were a `return`; one at an `await` is cancelled. True: a `return` ended it.
+  the `yield` were a `return`; one at an `await` is cancelled. True: a `return` ended it. Rejects
+  with what a `finally` or a disposal threw.
 
 ## Absent definitions (additive)
 

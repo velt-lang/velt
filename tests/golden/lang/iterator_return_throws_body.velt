@@ -1,0 +1,71 @@
+// Node twin: iterator_return_throws_body.mjs.
+// check: no leaks
+// An error that leaves a loop goes on, whatever the iterator's `return()` throws then; a `break`
+// gives the error of `return()`, as in JavaScript.
+class It implements Iterator<number> {
+  n: number = 0;
+  next(): IteratorResult<number> {
+    this.n++;
+    return { value: this.n, done: false };
+  }
+  return(): IteratorResult<number> {
+    throw new Error("close");
+  }
+}
+
+class C {
+  [Symbol.iterator](): Iterator<number> {
+    return new It();
+  }
+}
+
+class AIt implements AsyncIterator<number> {
+  n: number = 0;
+  async next(): Promise<IteratorResult<number>> {
+    this.n++;
+    return { value: this.n, done: false };
+  }
+  async return(): Promise<IteratorResult<number>> {
+    throw new Error("aclose");
+  }
+}
+
+class AC {
+  [Symbol.asyncIterator](): AsyncIterator<number> {
+    return new AIt();
+  }
+}
+
+try {
+  for (const x of new C()) {
+    throw new Error("body" + x);
+  }
+} catch (e: unknown) {
+  console.log(String(e));
+}
+try {
+  for (const x of new C()) {
+    break;
+  }
+} catch (e: unknown) {
+  console.log(String(e));
+}
+
+async function m() {
+  try {
+    for await (const x of new AC()) {
+      throw new Error("body" + x);
+    }
+  } catch (e: unknown) {
+    console.log(String(e));
+  }
+  try {
+    for await (const x of new AC()) {
+      break;
+    }
+  } catch (e: unknown) {
+    console.log(String(e));
+  }
+}
+
+m().then(() => console.log("end"));

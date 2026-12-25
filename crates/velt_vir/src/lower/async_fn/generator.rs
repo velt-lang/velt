@@ -149,7 +149,7 @@ impl FnLower<'_, '_> {
             (I::GeneratorReturn, [g]) => self.gen_return(g, true),
             (I::GeneratorDispose, [g]) => self.gen_return(g, false),
             (I::GeneratorClosing, []) => self.gen_closing(),
-            (I::GeneratorClosing, [_]) => self.gen_stopped(),
+            (I::GeneratorClosing, [_]) => self.gen_dropped(),
             (I::AsyncGeneratorDispose, [g]) => self.gen_dispose(g),
             _ => crate::lower::ice("a generator operation with other operands"),
         }
@@ -371,7 +371,7 @@ impl FnLower<'_, '_> {
     /// `await AsyncGeneratorReturn(g)`: request the close (`CLOSE_BIT`, a no-op once done),
     /// then poll `g` until its cleanup finished. With `flag` (the call's type is
     /// `Promise<bool>`, std's `[GENERATOR_RETURN_VALUE]`), true when a `return` in a `finally`
-    /// ended the close.
+    /// ended the close. What a `finally` or a disposal threw is thrown here.
     pub(in crate::lower) fn agen_close(&mut self, g: &hir::Expr, flag: bool) -> Operand {
         if self.dead() {
             return unit();
@@ -402,6 +402,9 @@ impl FnLower<'_, '_> {
         let r = self.gen_step(&gr, cx);
         let r = Operand::Copy(Place::local(self.copy_to_temp(r, Ty::U32)));
         self.after_poll(k, r.clone(), |_| {});
+        let gty = self.sub(g.ty);
+        let te = self.cx.gen_value_args(gty);
+        self.raise_close_error(&gr, (&r, GEN_THREW + 1), te);
         if !flag {
             return unit();
         }
@@ -509,7 +512,7 @@ impl FnLower<'_, '_> {
             let gty = self.sub(g.ty);
             let te = self.cx.gen_value_args(gty);
             if self.cx.value_throws(gty) {
-                self.raise_close_error(&gr, &r, te);
+                self.raise_close_error(&gr, (&r, super::gen_close::RETURN_THREW), te);
             }
         }
         r
@@ -542,11 +545,14 @@ impl FnLower<'_, '_> {
         self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, cx, cint(0, Ty::Ptr)))
     }
 
-    /// `GeneratorClosing(true)`: is this the close path of the generator being lowered, whether an
-    /// explicit close or its drop runs it?
-    fn gen_stopped(&mut self) -> Operand {
-        let stopped = self.in_generator() && self.actx().closing;
-        Operand::Const(vir::Const::Bool(stopped), Ty::Bool)
+    /// `GeneratorClosing(true)`: is this the close path of the generator being lowered, run by its
+    /// drop (which polls without a `cx`) and not by an explicit close?
+    fn gen_dropped(&mut self) -> Operand {
+        if !self.in_generator() || !self.actx().closing {
+            return Operand::Const(vir::Const::Bool(false), Ty::Bool);
+        }
+        let cx = Operand::Copy(Place::local(self.actx().cx));
+        self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, cx, cint(0, Ty::Ptr)))
     }
 
     /// Does the body of generator `f` start with `if (generatorClosing())`, which an explicit close
