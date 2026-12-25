@@ -63,6 +63,7 @@ impl<'h> Cx<'h> {
             facts_only: false,
             may_sketch: false,
             sketched: 0,
+            late: Default::default(),
             cycle_facts: false,
             proxy_loaded: false,
             deferred: FxHashMap::default(),
@@ -349,6 +350,7 @@ impl<'h> Cx<'h> {
             return;
         }
         self.glue_slots.enter(fid);
+        let outer_noes = self.late.enter();
         super::record::enter();
         if let Some(d) = work_def(work) {
             // Its body: one of the program makes the function the program's own.
@@ -421,6 +423,7 @@ impl<'h> Cx<'h> {
             log.push(fid);
         }
         self.building.remove(&fid);
+        self.late.leave(fid, work, outer_noes);
         super::record::leave(fid);
         self.glue_slots.leave();
         self.claim_deferred(fid, deferred_mark);

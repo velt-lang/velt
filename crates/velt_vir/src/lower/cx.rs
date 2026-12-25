@@ -99,6 +99,8 @@ pub(super) struct Cx<'h> {
     pub(super) may_sketch: bool,
     /// The functions built as their calls alone since then (`VELT_LOWER_PROFILE`).
     pub(super) sketched: usize,
+    /// Who got an answer in this pass that turned since (late_answers.rs).
+    pub(super) late: super::late_answers::Late,
     /// Record where the values of each type are made (boxing/cycles_sites.rs), for the cycle
     /// report of `VELT_DEBUG_COUNTED` and the `perf/cycle-capable` lint. The other facts the
     /// cycle analysis reads (closure environments by key, interface tables, generator states)

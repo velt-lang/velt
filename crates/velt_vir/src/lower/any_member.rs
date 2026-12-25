@@ -28,6 +28,7 @@ use super::any_awaited::Awaits;
 use super::any_nullish::NullKey;
 use super::any_proxy::ProxyKey;
 use super::glue::{Glue, VtableKey};
+use super::late_answers::No;
 use super::operand::proj;
 use super::{cint, ice, Cx, FnLower, Work};
 use crate::vir::{self, Callee, Const, Operand, Place, Proj, Rvalue, Terminator, Ty};
@@ -76,7 +77,11 @@ impl Cx<'_> {
     /// (`FnLower::any_call`), so a slot compares only these.
     pub(super) fn any_called(&self, name: &str) -> bool {
         let keys = &self.boxing.any_call_keys;
-        keys.contains(name) || keys.contains("")
+        let yes = keys.contains(name) || keys.contains("");
+        if !yes {
+            self.late.note(|| No::Name(name.to_string()));
+        }
+        yes
     }
 
     /// Can the program or std call the member `m` through `any` ([`Self::any_called`])? One only std
@@ -136,8 +141,12 @@ impl Cx<'_> {
     /// the call keys under the prefix U+0001, and grows from pass to pass like them. A method a
     /// program itself names with that prefix could only turn a guard on, which is safe.
     pub(super) fn std_used(&self, name: &str) -> bool {
-        let keys = &self.boxing.any_call_keys;
-        keys.contains(&format!("\u{1}{name}"))
+        let name = format!("\u{1}{name}");
+        let yes = self.boxing.any_call_keys.contains(&name);
+        if !yes {
+            self.late.note(|| No::Name(name));
+        }
+        yes
     }
 
     /// Records `Intrinsic::NoteStdUse`.

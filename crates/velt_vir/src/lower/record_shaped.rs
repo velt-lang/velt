@@ -20,6 +20,7 @@
 use velt_sema::hir::{self, Intrinsic, TyId, TyKind};
 
 use super::hook_calls::{self as hooks, ty, HookTy};
+use super::late_answers::No;
 use super::module_state::{walk_block_all, walk_expr_all};
 use super::operand::proj;
 use super::record_view::VIEW_FIELD;
@@ -38,7 +39,12 @@ const KEY_BYTES: u64 = 24;
 impl Cx<'_> {
     /// May a value of the record type `t` be shaped?
     pub(super) fn record_shaped(&self, t: TyId) -> bool {
-        !self.boxing.record_shaped.is_empty() && self.boxing.record_shaped.contains(&self.ph_rep(t))
+        let shaped = &self.boxing.record_shaped;
+        let yes = !shaped.is_empty() && shaped.contains(&self.ph_rep(t));
+        if !yes {
+            self.late.note(|| No::Shaped(t));
+        }
+        yes
     }
 
     /// The shaped types implied by this pass's facts.
@@ -105,6 +111,7 @@ impl Cx<'_> {
     /// Is `t` a `RecordShaped`?
     pub(super) fn is_record_shaped(&mut self, t: TyId) -> bool {
         if self.boxing.record_shaped.is_empty() {
+            self.late.note(|| No::Shaped(t));
             return false;
         }
         let shaped = self.std_hook_if_loaded(SHAPED);

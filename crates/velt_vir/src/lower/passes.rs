@@ -171,6 +171,8 @@ pub(super) fn lower_program_kept<'h>(
         cx.entry_no_steps = entry_no_steps;
         cx.facts_only = facts_only;
         cx.may_sketch = facts_only && may_sketch;
+        // Not where what a function asked is kept.
+        cx.late.on = facts_only && opts.asked.is_none();
         // The collector's lowering reads the cycle-capable set (`Cx::tracked_class`): a program
         // that has it computes the set on every pass (`ClosedCycles`).
         cx.cycle_facts =
@@ -225,7 +227,14 @@ pub(super) fn lower_program_kept<'h>(
             types = cx.types;
             continue;
         }
-        let next = cx.close_boxing();
+        let mut next = cx.close_boxing();
+        if cx.late.on && next != counted {
+            next = cx.again_late(next);
+            if profile {
+                let n = cx.late.again;
+                eprintln!("velt-lower: pass {pass}: {n} functions lowered again for a late answer");
+            }
+        }
         if next == counted && seeded && cx.seed_outlived(&next) {
             return lower_program_kept(hir, &boxing::without_seed(opts), want_seed, keep);
         }
