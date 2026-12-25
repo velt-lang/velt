@@ -12,7 +12,9 @@
 //! per direct call site (`Work::Tracked`) whose panics report the call site, a larger one takes
 //! it as a parameter (`ARG_LOC`; see track_caller.rs).
 
-use velt_common::{Room, SourceFile, SourceMap, Span};
+use std::rc::Rc;
+
+use velt_common::{FileId, Room, SourceFile, SourceMap, Span};
 use velt_sema::property_order::SYMBOL_KEY_PREFIX;
 
 use super::hook_calls::{self as hooks, ty, HookTy};
@@ -127,13 +129,18 @@ impl LocMap {
         }
     }
 
+    /// Where each line of file `i` starts.
+    fn starts(&self, i: usize) -> Option<&[u32]> {
+        Some(self.line_starts.get(i)?.get_or_init(|| {
+            let file = self.unread.get(i).and_then(Option::as_ref);
+            file.map_or_else(|| vec![0], |f| line_starts_of(f.text()))
+        }))
+    }
+
     /// Location of the start of `span`; `None` for unknown files.
     pub(super) fn loc(&self, span: Span) -> Option<SrcLoc> {
         let i = span.file.0 as usize;
-        let starts = self.line_starts.get(i)?.get_or_init(|| {
-            let file = self.unread.get(i).and_then(Option::as_ref);
-            file.map_or_else(|| vec![0], |f| line_starts_of(f.text()))
-        });
+        let starts = self.starts(i)?;
         let line = starts.partition_point(|&s| s <= span.lo).max(1);
         let start = starts[line - 1];
         let col = span.lo - start - self.rooms[i].within(start, span.lo) + 1;
@@ -155,11 +162,6 @@ impl LocMap {
     /// The path of `file` as texts of the program show it.
     pub(super) fn shown_path(&self, file: velt_common::FileId) -> Option<&str> {
         self.shown.get(file.0 as usize).map(String::as_str)
-    }
-
-    /// [`Self::shown_path`] of every file, by number.
-    pub(super) fn shown_paths(&self) -> Vec<String> {
-        self.shown.clone()
     }
 
     /// Whether `loc` lies in a standard-library file.
@@ -203,13 +205,28 @@ impl LocMap {
     }
 }
 
+/// The files as the digests of definitions go by them; without a source map nothing has a place.
+pub(super) struct DigestFiles(pub(super) Option<Rc<LocMap>>);
+
+impl velt_sema::Files for DigestFiles {
+    fn lines(&self, file: FileId) -> &[u32] {
+        // (Std's needn't be found.)
+        let own = self.0.as_ref().filter(|m| !m.is_std(Span::new(file, 0, 0)));
+        let lines = own.and_then(|m| m.starts(file.0 as usize));
+        lines.unwrap_or_default()
+    }
+
+    fn room(&self, file: FileId) -> Option<&Room> {
+        self.0.as_ref()?.rooms.get(file.0 as usize)
+    }
+}
+
 impl FnLower<'_, '_> {
     /// `Intrinsic::SourceLocation`: `"path:line:col"` of `span` as a string constant (the user's
     /// file as it was given to the compiler).
     pub(super) fn source_location(&mut self, span: Span) -> Operand {
-        let locs = self.cx.locs.as_ref();
-        let place = locs.and_then(|m| m.loc(span));
-        let text = locs.zip(place).map(|(m, l)| m.describe(l));
+        let place = self.cx.locs.as_ref().and_then(|m| m.loc(span));
+        let text = place.and_then(|l| self.cx.described(l));
         let text = text.unwrap_or_else(|| "an unknown location".into());
         // Read from its object, so that the code holds neither the text nor its length.
         let id = self.cx.position_object(&text, place);
@@ -235,6 +252,8 @@ impl FnLower<'_, '_> {
             return prev;
         }
         if let Some(l) = self.cx.locs.as_ref().and_then(|m| m.loc(span)) {
+            // A debugger finds the file by it.
+            self.cx.path_shown(span.file);
             self.loc = Some(l);
         }
         prev
@@ -276,7 +295,9 @@ impl FnLower<'_, '_> {
             (Some(_), Some(ARG_LOC)) => {
                 super::ice("panic_suffix in an instance that takes its caller's location")
             }
-            (Some(m), Some(l)) if l != UNKNOWN_LOC => format!(" at {}", m.describe(l)),
+            (Some(_), Some(l)) if l != UNKNOWN_LOC => {
+                format!(" at {}", self.cx.described(l).unwrap_or_default())
+            }
             _ => String::new(),
         }
     }
@@ -285,7 +306,7 @@ impl FnLower<'_, '_> {
     /// so not in an instance that takes its caller's location at run time.
     pub(super) fn site_text(&mut self) -> Operand {
         let place = self.panic_place().filter(|&l| l != ARG_LOC);
-        let text = (self.cx.locs.as_ref().zip(place)).map(|(m, l)| m.describe(l));
+        let text = place.and_then(|l| self.cx.described(l));
         let text = text.unwrap_or_else(|| "an unknown location".into());
         let id = self.cx.position_object(&text, place);
         Operand::Const(vir::Const::Static(id), Ty::Ptr)

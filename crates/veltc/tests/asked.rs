@@ -10,74 +10,14 @@
 //! For a compiler that records (`velt_vir::RECORDS_ASKED`).
 #![cfg(any(debug_assertions, feature = "asked"))]
 
+mod asked_codes;
 mod no_window;
 mod test_dir;
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-/// `(symbol, print of the questions)` to the prints of its code, each with a program that has it.
-type Codes = HashMap<(String, String), HashMap<String, String>>;
-
-/// Lowers `file` and adds its functions to `codes`: how many were there with the same answers,
-/// `None` when it doesn't build (a golden of another target, or one refused).
-/// `drop`: a question left out (`VELT_ASKED_DROP`).
-fn add(file: &Path, dir: &Path, drop: Option<&str>, codes: &mut Codes) -> Option<usize> {
-    let name = file.file_stem().unwrap().to_string_lossy().into_owned();
-    let asked = dir.join("asked");
-    let mut c = no_window::command(env!("CARGO_BIN_EXE_velt"));
-    c.arg("build")
-        .arg(file)
-        .args(["--emit", "vir"])
-        .env("VELT_HOME", dir.join("home"))
-        .env("VELT_BUILD_STAMP", "off")
-        .env("VELT_ASKED", &asked)
-        .env("VELT_ASKED_NAME", &name)
-        .env_remove("VELT_ASKED_DROP");
-    if let Some(what) = drop {
-        c.env("VELT_ASKED_DROP", what);
-    }
-    let out = c.output().unwrap();
-    let Ok(lines) = std::fs::read_to_string(asked.join(format!("{name}.asked"))) else {
-        assert!(!out.status.success(), "{name}: built and wrote nothing");
-        return None;
-    };
-    let mut again = 0;
-    for line in lines.lines() {
-        let [symbol, own, code, asked, told] = line.split(' ').collect::<Vec<_>>()[..] else {
-            panic!("{name}: a line of another form: {line}");
-        };
-        // A pass before the last only finds the counted types, by what functions tell.
-        let symbol = match code {
-            "-" => format!("{symbol}'"),
-            _ => symbol.to_string(),
-        };
-        if own != "-" {
-            continue;
-        }
-        let known = codes.entry((symbol, asked.into())).or_default();
-        again += usize::from(!known.is_empty());
-        known
-            .entry(format!("{code} {told}"))
-            .or_insert_with(|| name.clone());
-    }
-    Some(again)
-}
-
-/// The functions with more than one code for the same answers, with two programs.
-fn wrong(codes: &Codes) -> Vec<String> {
-    let mut out: Vec<String> = (codes.iter())
-        .filter(|(_, c)| c.len() > 1)
-        .map(|((symbol, _), c)| {
-            let mut programs: Vec<&str> = c.values().map(String::as_str).collect();
-            programs.sort_unstable();
-            format!("{symbol} differs between {}", programs[..2].join(" and "))
-        })
-        .collect();
-    out.sort();
-    out
-}
+use asked_codes::{add, wrong, Codes};
 
 const PROGRAMS: [(&str, &str); 14] = [
     (
@@ -341,7 +281,7 @@ const READS: [(&str, &str, &str, &str, Option<&str>); 5] = [
         "const u: any = [1, \"a\"];\nconsole.log(`${u}`);\n",
         "class P { toString(): string { return \"P!\"; } }\nconst u: any = [1, new P()];\nconsole.log(`${u}`);\n",
         "P9any__textN9anyString",
-        None,
+        Some("def "),
     ),
 ];
 
