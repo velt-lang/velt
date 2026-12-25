@@ -31,6 +31,7 @@ import {
   writable,
   writesEmpty,
 } from "velt/encoding/json/generate/facts";
+import { ownRecordHook, ownRecordTest, ownToJson } from "velt/encoding/json/generate/own_hook";
 import { unwritten } from "velt/encoding/json/generate/unwritten";
 import { stringifyProblem } from "velt/encoding/json/generate/check";
 import { writeEntries, writeViewEntries } from "velt/encoding/json/generate/entries";
@@ -83,7 +84,6 @@ function body(req: InstanceRequest, out: Output, keyed: bool, raw: bool): void {
     t.kind == "string" ||
     t.kind == "boolean" ||
     t.kind == "literal" ||
-    t.kind == "void" ||
     t.kind == "never" ||
     t.kind == "enum" ||
     t.kind == "interface" ||
@@ -146,6 +146,10 @@ function body(req: InstanceRequest, out: Output, keyed: bool, raw: bool): void {
     writeSubclasses(out, model, t, v, key, raw);
     out.line(`w.append("{}");`);
   } else if (t.kind == "record") {
+    if (ownRecordHook(model, t)) {
+      const any = raw ? "writeJsonAnyRaw" : "writeJsonAny";
+      out.line(`if (${ownRecordTest(v)}) { ${any}(w, jsonHeld(${v}), ${key}); return; }`);
+    }
     // A record view (`x as Record<string, any>`) is written as the object it views, the `any`
     // it converts to, as in Node, where the cast is a no-op (an array as an array, #3675).
     if (isDynamic(model.type(t.args[1]))) {
@@ -177,10 +181,20 @@ function body(req: InstanceRequest, out: Output, keyed: bool, raw: bool): void {
     t.kind == "date" ||
     (t.kind == "opaque" && toJsonMethod(t) >= 0)
   ) {
+    if (ownToJson(model, t)) {
+      const any = raw ? "writeJsonAnyRaw" : "writeJsonAny";
+      out.line(`${any}(w, jsonHeld(${v}), ${key});`);
+      return;
+    }
     // A typed proxy is written as the `any` it converts to, where one may stand for the type.
     if (t.mayBeProxy) {
       const any = raw ? "writeJsonAnyRaw" : "writeJsonAny";
       out.line(`if (isProxy(${v})) { ${any}(w, dynamicOf(${v}), ${key}); return; }`);
+    }
+    // One with keys its type lacks is written as the `any` it converts to, which lists them.
+    if (t.keepsKeys) {
+      const any = raw ? "writeJsonAnyRaw" : "writeJsonAny";
+      out.line(`if (keepsKeys(${v})) { ${any}(w, dynamicOf(${v}), ${key}); return; }`);
     }
     writeSubclasses(out, model, t, v, key, raw);
     const m = toJsonMethod(t);
@@ -232,12 +246,35 @@ function body(req: InstanceRequest, out: Output, keyed: bool, raw: bool): void {
   }
 }
 
+/** Is `t` the prelude's `Error` or a class that extends it? */
+function isError(model: Model, t: Type): bool {
+  if (t.kind != "class") {
+    return false;
+  }
+  let at = t;
+  for (let n = 0; n < 64; n++) {
+    if (at.qualifiedName == "std/prelude/errors::Error") {
+      return true;
+    }
+    if (at.base < 0) {
+      return false;
+    }
+    at = model.type(at.base);
+  }
+  return false;
+}
+
 /**
  * `writeFields` of `v`, guarded when `t` can contain itself: writing it again inside itself is
  * Node's circular-structure error, and in the replacer's view (`raw`) it is cut there as `null`
  * (the walk throws that error when it reaches it, unless the replacer leaves it out).
  */
 function writeGuarded(out: Output, model: Model, t: Type, v: string, raw: bool): void {
+  // An error's own enumerable properties are known when it is written (`name`, once set).
+  if (isError(model, t)) {
+    out.line(`${raw ? "writeJsonAnyRaw" : "writeJsonAny"}(w, ${v}, "");`);
+    return;
+  }
   const recursive = isRecursive(model, t);
   if (recursive) {
     enterGuard(out, "true", v, raw);
@@ -287,6 +324,8 @@ function writeResult(out: Output, model: Model, id: i64, v: string, key: string)
   const r = model.type(id);
   if (isDynamic(r)) {
     out.line(`writeJsonResult(w, ${v}, ${key});`);
+  } else if (ownToJson(model, r)) {
+    out.line(`writeJsonResult(w, jsonHeld(${v}), ${key});`);
   } else if (r.kind == "interface") {
     out.line(`writeJsonResult(w, dynamicOf(${v}), ${key});`);
   } else if (r.kind == "option") {
@@ -300,6 +339,10 @@ function writeResult(out: Output, model: Model, id: i64, v: string, key: string)
       out.line(`}`);
     }
   } else if (r.kind != "class" && toJsonMethod(r) < 0) {
+    if (ownRecordHook(model, r)) {
+      const call = `writeJsonResult(w, jsonHeld(${v}), ${key})`;
+      out.line(`if (${ownRecordTest(v)}) { ${call}; return; }`);
+    }
     writeValue(out, model, id, v, key);
   } else {
     // A typed proxy is written as the `any` it converts to, where one may stand for the type.

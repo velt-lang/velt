@@ -1,0 +1,304 @@
+// velt/lang/map (internal): tests of spread.velt, run by `velt test std/`. A map whose keys pile up
+// draws a secret and places them again by it. With the secret 1, which these tests give a map,
+// ordinary keys pile up by themselves.
+import { describe, expect, it } from "velt/test";
+import { FIB } from "velt/lang/map/layout";
+import { hash, hashBySecret } from "velt/lang/intrinsics";
+import { strHashBySecret } from "velt/lang/hooks/str_key";
+import { utf8KeyHashBySecret } from "velt/lang/map/utf8_key";
+import { SPREAD, stepsSpread } from "velt/lang/map/spread";
+import { utf8Encode } from "velt/encoding";
+
+/** An empty map that places its keys by the secret 1. */
+function piling<K, V>(): Map<K, V> {
+  const m = new Map<K, V>();
+  m.secret = 1;
+  m.shift |= SPREAD;
+  return m;
+}
+
+/** The mean over the keys of `m` of how many slots each lies from its home. */
+function displacement<K, V>(m: Map<K, V>): f64 {
+  const mask = m.slots.length - 1;
+  let total: usize = 0;
+  for (let s: usize = 0; s < m.slots.length; s++) {
+    if (m.slots[s] != 0) {
+      total += (s - ((m.slots[s] >> m.shift) as usize)) & mask;
+    }
+  }
+  return (total as f64) / (m.size as f64);
+}
+
+describe("a map whose keys pile up", () => {
+  it("draws a secret, and keeps its entries and their order", () => {
+    const m = piling<i64, i64>();
+    for (let i: i64 = 0; i < 20000; i++) {
+      m.set(i, i * 2);
+    }
+    expect(m.secret == 1).toBe(false);
+    expect(m.secret & 1).toBe(1);
+    // All of one home: 10,000. By a secret the map takes: 2.3 at the most, of 100,000 tried.
+    expect(displacement(m)).toBeLessThan(20);
+    let next: i64 = 0;
+    for (const [k, v] of m) {
+      if (k != next || v != k * 2 || m.get(k) != v) {
+        break;
+      }
+      next++;
+    }
+    expect(next).toBe(20000);
+    expect(m.has(20000)).toBe(false);
+  });
+
+  it("draws one by which its keys' steps spread", () => {
+    // Of any secrets, a third would do: not twenty in a row.
+    for (let r: u64 = 1; r <= 20; r++) {
+      const step = r * 0x10000000001;
+      const m = piling<u64, u64>();
+      for (let i: u64 = 0; i < 1000; i++) {
+        m.set(i * step, i);
+      }
+      expect(m.secret == 1 || stepsSpread(m.secret * step)).toBe(true);
+    }
+  });
+
+  it("does so with string keys, looked up by their bytes too", () => {
+    const m = piling<string, i64>();
+    for (let i: i64 = 0; i < 5000; i++) {
+      m.set(`k${i}`, i);
+    }
+    expect(m.secret == 1).toBe(false);
+    expect(displacement(m)).toBeLessThan(20);
+    let found: i64 = 0;
+    for (let i: i64 = 0; i < 5000; i++) {
+      found += m.get(`k${i}`) == i && m.getUtf8(utf8Encode(`k${i}`)) == i ? 1 : 0;
+    }
+    expect(found).toBe(5000);
+    expect(m.has("k5000")).toBe(false);
+    expect(m.hasUtf8(utf8Encode("k5000"))).toBe(false);
+    m.setUtf8(utf8Encode("k7"), -7);
+    m.setUtf8(utf8Encode("new"), 8);
+    expect([m.get("k7"), m.get("new"), m.size as i64]).toEqual([-7, 8, 5001]);
+  });
+
+  it("does so with strings in a union, nullable or in any", () => {
+    const union = piling<string | i64, i64>();
+    const nullable = piling<string | null, i64>();
+    const dynamic = piling<unknown, i64>();
+    nullable.set(null, -1);
+    dynamic.set(null, -1);
+    for (let i: i64 = 0; i < 5000; i++) {
+      union.set(`k${i}`, i);
+      union.set(i, -i);
+      nullable.set(`k${i}`, i);
+      dynamic.set(`k${i}`, i);
+      dynamic.set(i as number, -i);
+    }
+    expect([union.secret, nullable.secret, dynamic.secret].includes(1)).toBe(false);
+    expect(displacement(union)).toBeLessThan(20);
+    expect(displacement(nullable)).toBeLessThan(20);
+    expect(displacement(dynamic)).toBeLessThan(20);
+    let found = 0;
+    for (let i: i64 = 0; i < 5000; i++) {
+      found += union.get(`k${i}`) == i && union.get(i) == -i ? 1 : 0;
+      found += nullable.get(`k${i}`) == i ? 1 : 0;
+      found += dynamic.get(`k${i}`) == i && dynamic.get(i as number) == -i ? 1 : 0;
+    }
+    expect(found).toBe(15000);
+    expect([nullable.get(null), dynamic.get(null)]).toEqual([-1, -1]);
+    expect([union.has("k5000"), nullable.has("k5000"), dynamic.has("k5000")]).toEqual([
+      false,
+      false,
+      false,
+    ]);
+  });
+
+  it("does so with deleted entries, and with values that may be null", () => {
+    const m = piling<i64, i64 | null>();
+    for (let i: i64 = 0; i < 150; i++) {
+      m.set(i, null);
+    }
+    for (let i: i64 = 0; i < 150; i += 3) {
+      m.delete(i);
+    }
+    for (let i: i64 = 1000; i < 3000; i++) {
+      m.set(i, i);
+    }
+    expect(m.secret == 1).toBe(false);
+    expect(m.size).toBe(2100);
+    let nulls = 0;
+    for (const [k, v] of m) {
+      nulls += v == null ? 1 : 0;
+    }
+    expect(nulls).toBe(100);
+    expect([m.has(3), m.has(4), m.get(4), m.get(2999)]).toEqual([false, true, null, 2999]);
+    // Down to a few entries, whose index is a small one again.
+    for (let i: i64 = 1000; i < 2990; i++) {
+      m.delete(i);
+    }
+    expect(m.shift >= SPREAD).toBe(true);
+    expect([m.get(2999), m.has(2989), m.has(4)]).toEqual([2999, false, true]);
+  });
+
+  it("does so in the middle of an operation whose callback adds keys", () => {
+    const m = piling<i64, i64>();
+    m.set(0, 0);
+    const same = [m];
+    m.upsert(0, 0, (v) => {
+      for (let i: i64 = 1; i < 2000; i++) {
+        same[0].set(i, i);
+      }
+      return v + 7;
+    });
+    expect(m.secret == 1).toBe(false);
+    expect([m.get(0), m.size as i64]).toEqual([7, 2000]);
+    const n = piling<i64, i64>();
+    const other = [n];
+    const made = n.getOrInsert(5000, () => {
+      for (let i: i64 = 1; i < 2000; i++) {
+        other[0].set(i, i);
+      }
+      return 1;
+    });
+    expect([made, n.get(5000), n.size as i64]).toEqual([1, 1, 2000]);
+  });
+
+  it("copies with its secret, and equals a map without one", () => {
+    const m = piling<i64, i64>();
+    const plain = new Map<i64, i64>();
+    for (let i: i64 = 0; i < 2000; i++) {
+      m.set(i, i);
+      plain.set(i, i);
+    }
+    const copy = m.clone();
+    expect(copy.get(1999)).toBe(1999);
+    expect(copy).toEqual(m);
+    expect(plain).toEqual(m);
+    expect(m).toEqual(plain);
+    const secret = m.secret;
+    m.clear();
+    m.set(3, 4);
+    // Cleared, it keeps the secret it had.
+    expect([m.get(3), m.has(4)]).toEqual([4, false]);
+    expect(m.shift >= SPREAD && m.secret == secret).toBe(true);
+  });
+});
+
+describe("stepsSpread", () => {
+  it("takes the steps that spread and no others", () => {
+    expect(stepsSpread(FIB)).toBe(true);
+    // Close to a half, a third and two sevenths of the circle: two, three and seven heaps.
+    const heaps: u64[] = [0x8000000000000001, 0x5555555555555555, 0x4924924924924925];
+    // No step at all, one that hardly moves, and one that hardly misses a whole turn.
+    for (const step of [...heaps, 0, 1, 0x100000001, 0xffffffffffff0001]) {
+      expect(stepsSpread(step)).toBe(false);
+    }
+    // One 65,536th of the circle: every home once before the first comes again.
+    expect(stepsSpread(0x9e37000000000000)).toBe(true);
+  });
+
+  it("keeps keys in a row near their homes, whatever the secret", () => {
+    // 400 secrets from all over the circle, those a map may take.
+    let worst = 0.0;
+    let taken = 0;
+    for (let i: u64 = 1; i <= 400; i++) {
+      const secret = (i * 0xd1342543de82ef95) | 1;
+      if (stepsSpread(secret)) {
+        taken++;
+        const slots: i64[] = [];
+        for (let s = 0; s < 4096; s++) {
+          slots.push(0);
+        }
+        for (let k: u64 = 0; k < 3000; k++) {
+          slots[((k * secret) >> 52) as i64]++;
+        }
+        // What each home can't hold moves on to the next ones.
+        let waiting: i64 = 0;
+        let moved: i64 = 0;
+        for (let s = 0; s < 8192; s++) {
+          waiting += s < 4096 ? slots[s] : 0;
+          waiting -= waiting > 0 ? 1 : 0;
+          moved += waiting;
+        }
+        worst = Math.max(worst, (moved as f64) / 3000);
+      }
+    }
+    expect(taken).toBeGreaterThan(100);
+    expect(worst).toBeLessThan(10);
+  });
+});
+
+describe("a map with other keys", () => {
+  it("draws none", () => {
+    const ids = new Map<number, i64>();
+    const names = new Map<string, i64>();
+    const sparse = new Map<u64, i64>();
+    for (let i: i64 = 0; i < 100000; i++) {
+      ids.set(i as number, i);
+      names.set(`name${i}`, i);
+      sparse.set((i as u64) << 20, i);
+    }
+    expect([ids.shift, names.shift, sparse.shift].map((s) => s >= SPREAD)).toEqual([
+      false,
+      false,
+      false,
+    ]);
+  });
+});
+
+/** How many keys of `s` it finds, after half of them were deleted. */
+async function foundOf(s: Map<string | Promise<number>, i64 | null>): Promise<string> {
+  let found = 0;
+  let deleted = 0;
+  for (const k of [...s.keys()]) {
+    if (s.has(k)) {
+      found++;
+    }
+    if (found % 2 == 0 && s.delete(k)) {
+      deleted++;
+    }
+  }
+  let seen = 0;
+  s.forEach((_, k) => {
+    if (s.has(k)) {
+      seen++;
+    }
+  });
+  return `${found} ${deleted} ${seen}`;
+}
+
+async function promiseOf(n: number): Promise<number> {
+  return n;
+}
+
+describe("a map with a secret given to a task", () => {
+  it("finds its promises there", async () => {
+    const m = piling<string | Promise<number>, i64 | null>();
+    for (let i = 0; i < 600; i++) {
+      m.set(i % 2 == 0 ? promiseOf(i) : `k${i}`, i % 3 == 0 ? null : 1);
+    }
+    expect(m.shift >= SPREAD).toBe(true);
+    expect(await spawn(foundOf(m))).toBe("600 300 300");
+  });
+});
+
+describe("hashBySecret", () => {
+  it("is a string's hash made with the secret, another key's hash times it", () => {
+    const secret: u64 = 0x8f3a5c1d2b4e6f79;
+    for (const s of ["", "a", "12345678", "123456789", "a longer key than one word, ä"]) {
+      const cut = `x${s}`.slice(1);
+      expect(hashBySecret(s, secret)).toBe(strHashBySecret(s, secret));
+      expect(hashBySecret(cut, secret)).toBe(strHashBySecret(s, secret));
+      expect(utf8KeyHashBySecret(utf8Encode(s), secret)).toBe(strHashBySecret(s, secret));
+      expect(strHashBySecret(s, secret) == strHashBySecret(s, secret + 2)).toBe(false);
+    }
+    // A string is one key whatever type holds it.
+    expect(hashBySecret("a" as (string | number), secret)).toBe(strHashBySecret("a", secret));
+    expect(hashBySecret("a" as string | null, secret)).toBe(strHashBySecret("a", secret));
+    expect(hashBySecret("a" as unknown, secret)).toBe(strHashBySecret("a", secret));
+    expect(hashBySecret(5 as i64, secret)).toBe(5 * secret);
+    expect(hashBySecret(-0.0, secret)).toBe(0);
+    expect(hashBySecret(2.5, secret)).toBe(hash(2.5) * secret);
+    expect(FIB & 1).toBe(1);
+  });
+});
