@@ -170,8 +170,7 @@ pub(crate) struct Ctx<'m> {
     /// lowering. Apart from [`Self::readonly_twins`], which other conversions take as one type
     /// in both directions: only `readonly_nested` converts between these, in one direction.
     pub array_twins: FxHashMap<DefId, DefId>,
-    /// The anonymous object types std's code made whose shape the program writes too: the
-    /// program's types as well (`any_iface_sites::std_def`).
+    /// The object types std's code made that the program has too (`crate::shared_shapes`).
     pub(crate) shared_shapes: rustc_hash::FxHashSet<DefId>,
     /// What `crate::readonly::erase` replaced, once it ran.
     pub erasure: Option<crate::readonly::Erasure>,

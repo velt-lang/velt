@@ -1,0 +1,37 @@
+// Object types that std's code has too (`{ value: any }`, `{ value: number }`,
+// `{ done: boolean; value: number }`): objects of the program's keep what they have beside them,
+// however the program writes the type.
+type Box<T> = { value: T };
+interface Step<T> {
+  done: boolean;
+  value: T;
+}
+
+function boxed<T>(t: T): Box<T> {
+  return { value: t } as unknown as Box<T>;
+}
+const first = boxed<any>(5) as any;
+first.value = 6;
+
+const big: any = { value: 1, x: 2 };
+const held: { p: Box<any> } = { p: big };
+console.log(JSON.stringify(held), (held.p as any).x);
+
+// An instance of a generic type is the program's, though nothing writes the type it is.
+function same<T>(s: Step<T>): Step<T> {
+  return s;
+}
+const step = same(JSON.parse('{"done":false,"value":1,"extra":[1]}') as any as Step<number>);
+console.log("extra" in step, "other" in step, Object.keys(step).join(), JSON.stringify(step));
+
+const box = big as Box<any>;
+console.log("x" in box, "y" in box, JSON.stringify(Object.assign({}, box)));
+
+const frozen = Object.freeze({ value: 1 });
+let said = "written";
+try {
+  (frozen as any).value = 2;
+} catch (e) {
+  said = "refused";
+}
+console.log(said, frozen.value, first.value);

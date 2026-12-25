@@ -195,28 +195,11 @@ impl Ctx<'_> {
         &self.impls
     }
 
-    /// The object types and interfaces that aren't std's, for the answer to `q`: the program's,
-    /// and those of packages in a unit before it.
+    /// The object types and interfaces that aren't std's ([`Ctx::own_types`]), for the answer to
+    /// `q`.
     pub(crate) fn types_asked(&self, q: Question) -> Vec<DefId> {
-        use crate::units::{kind, NO_MODULE};
         self.ask(q);
-        let places = &self.unit_sums.places;
-        // Std's unit holds none, which its summary tells without a look at each.
-        let packages = self.units_stage == Stage::App && self.unit_sums.known.packages();
-        let of_unit = (packages
-            .then(|| places.iter().enumerate())
-            .into_iter()
-            .flatten())
-        .take(self.unit_base as usize)
-        .filter(|(_, (k, m))| {
-            matches!(*k, kind::ADT | kind::IFACE)
-                && *m != NO_MODULE
-                && !self.modules[*m as usize].is_std
-        })
-        .map(|(i, _)| DefId(i as u32));
-        of_unit
-            .chain((self.unit_base..self.info.len() as u32).map(DefId))
-            .collect()
+        self.own_types()
     }
 }
 

@@ -573,10 +573,10 @@ fn a_catch_takes_the_range_errors_of_std() {
     ]);
 }
 
-/// `{ value: T }` of a generic function is `{ value: number }` where it is called with a number, a
-/// type std has too: std's unit has it whatever the program does, and what the program's objects of
-/// it keep beside their type was lost (the keys of a rest of a spread object).
+/// An object type that std's code has too is the program's as soon as the program has it, also as an
+/// instance of a generic one of its own (`velt_sema` `shared_shapes`): what its objects keep beside
+/// their type is not lost.
 #[test]
-fn an_instance_of_a_generic_shape_that_std_has_keeps_its_keys() {
-    run_by_units(&["lang/generic_spread_extra_keys"]);
+fn an_object_type_that_std_has_too_is_the_program_s() {
+    run_by_units(&["lang/generic_spread_extra_keys", "lang/shared_shape_of_std"]);
 }
