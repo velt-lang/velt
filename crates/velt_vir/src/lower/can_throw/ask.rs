@@ -7,7 +7,8 @@ use velt_sema::hir::{DefId, TyId, TyKind};
 use super::CanThrow;
 use crate::lower::glue::SlotKey;
 use crate::lower::record;
-use crate::lower::{ice, Cx, FnLower};
+use crate::lower::{ice, Cx, FnLower, LkMode};
+use crate::vir::FuncId;
 
 /// `VELT_CAN_THROW=0`: what a type says may be thrown is (to compare both).
 fn off() -> bool {
@@ -145,6 +146,13 @@ impl Cx<'_> {
                 self.fn_def(d).name
             ));
         }
+    }
+
+    /// The code of std's function `d<targs>` for a call that takes no error from it. One that
+    /// throws all the same would write over the caller's frame: the compiler stops instead.
+    pub(in crate::lower) fn calm_fn(&mut self, d: DefId, targs: Vec<TyId>, mode: LkMode) -> FuncId {
+        self.meets(d, &targs, None, "a call lowering makes");
+        self.func_for_direct(d, targs, mode)
     }
 
     /// [`meets`](Self::meets) of the methods of class `cls`'s table and those they override, whose

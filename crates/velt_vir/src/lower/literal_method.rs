@@ -120,7 +120,7 @@ impl FnLower<'_, '_> {
         }
         let (d, _) = self.plain_adt(ty)?;
         let m = self.class_method(d, key);
-        let f = self.cx.func_for_direct(m, vec![], self.mode);
+        let f = self.cx.calm_fn(m, vec![], self.mode);
         let out = Place::local(self.temp(rt));
         self.call(Callee::Func(f), args, Some(out.clone()), false);
         Some(Operand::Copy(out))

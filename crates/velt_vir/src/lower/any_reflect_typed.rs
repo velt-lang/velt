@@ -299,7 +299,7 @@ impl FnLower<'_, '_> {
     /// The call of the (non-generic, non-throwing) method `m` on `this` with `args`, its
     /// result of VIR type `ret`.
     fn reflect_call(&mut self, m: DefId, this: Operand, args: Vec<Operand>, ret: Ty) -> Operand {
-        let f = self.cx.func_for_direct(m, vec![], self.mode);
+        let f = self.cx.calm_fn(m, vec![], self.mode);
         let out = Place::local(self.temp(ret));
         let mut argv = vec![this];
         argv.extend(args);

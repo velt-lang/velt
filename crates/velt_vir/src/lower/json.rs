@@ -155,7 +155,6 @@ impl FnLower<'_, '_> {
             hir::Def::Fn(f) => f.ret,
             _ => ice("Record[RECORD_POSITIONS] is not a function"),
         };
-        let f = self.cx.func_for_direct(def, targs.clone(), self.mode);
         let arr_ty = self.cx.subst(ret, &targs);
         let TyKind::Array(elem) = self.cx.kind(arr_ty) else {
             ice("Record[RECORD_POSITIONS] does not return an array")
@@ -163,6 +162,20 @@ impl FnLower<'_, '_> {
         let vt = self.cx.ty(arr_ty);
         let arr = self.temp(vt);
         let mut args = vec![Operand::Copy(place.clone())];
+        if self.cx.call_sig(def, &targs).1.is_some() {
+            // It sorts, and a sort of an array that may be a view throws by its type: nothing here
+            // does (the comparator is std's own).
+            let v = self.call_std_hook(def, targs, args);
+            self.assign(Place::local(arr), vir::Rvalue::Use(v));
+            let content = self.content(&Place::local(arr), arr_ty);
+            return RecordOrder {
+                arr,
+                arr_ty,
+                elem,
+                content,
+            };
+        }
+        let f = self.cx.func_for_direct(def, targs, self.mode);
         // The array is an aggregate or a box, as the program uses arrays; an aggregate comes back
         // through an out pointer.
         let dest = match self.cx.ret_abi(arr_ty, None).out {
