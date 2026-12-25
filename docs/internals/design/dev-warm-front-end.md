@@ -182,7 +182,9 @@ A literal counts only where its value goes to the running program and nowhere el
 value assigned, returned, stored or printed, an argument of one of the program's own functions.
 Not a key, an index, a pattern, a format, or an argument of std's functions; and one whose type
 changes with it (a literal type) makes another body. The bodies are compared by their whole text,
-without the free literals and positions, so whatever else differs takes the way above.
+without the free literals and positions, so whatever else differs takes the way above. A program
+with `@gpu` functions always does: `gpuCode`'s text of them, printed from their bodies, is in the
+finished program.
 
 What a reload can do before or after someone waits for it is done then: the clone of the kept
 context is made once the host has answered the reload before (`KeptCheck::prepare`), and the used

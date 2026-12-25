@@ -120,3 +120,23 @@ fn a_literal_the_compiler_reads_is_no_literal_edit() {
         assert_eq!(d.literals, 0, "{body}");
     }
 }
+
+/// `gpuCode` gives a text made of the bodies of a `@gpu` function and of those it calls: a literal
+/// edited in either is in that text too.
+#[test]
+fn a_literal_in_gpu_code_is_no_literal_edit() {
+    let src = "import { gpu, gpuCode, index } from \"velt/gpu\";
+function twice(x: f32): f32 { return x * 1.5; }
+@gpu
+function shade(xs: f32[], @index i: u32): void { xs[i] = twice(xs[i]) + 2.5; }
+function main() { console.log(JSON.stringify(gpuCode(shade))); }
+";
+    // Of the same length, so that nothing after them moves; the last one is back at the start.
+    let edits = [
+        ("+ 2.5", "+ 7.5"),
+        ("* 1.5", "* 3.5"),
+        ("+ 7.5", "+ 2.5"),
+        ("* 3.5", "* 1.5"),
+    ];
+    assert_eq!(taken(src, &edits), vec![false; edits.len()]);
+}

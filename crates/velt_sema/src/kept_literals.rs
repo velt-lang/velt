@@ -53,6 +53,11 @@ impl Versions {
     /// The edit from the version with the bodies `last` to the one with `next`, checked in `cx`, a
     /// copy of `kept`, if it is one of literals alone.
     pub(crate) fn edit(kept: &Ctx, cx: &Ctx, last: &Bodies, next: &Bodies) -> Option<LiteralEdit> {
+        // `gpuCode`'s text of a `@gpu` function and of those it calls is printed from their bodies
+        // into the finished program, literals and all.
+        if !cx.gpu.marked.is_empty() {
+            return None;
+        }
         // A function edited in one of the two versions alone is the kept check's in the other.
         let with_kept = |of: &Bodies, other: &Bodies| {
             let missing: Vec<DefId> = (other.keys().copied())
