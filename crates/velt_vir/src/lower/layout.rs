@@ -49,6 +49,8 @@ pub(super) struct Layouts {
     /// The classes some class of the program extends, each with every class that extends it,
     /// directly or not (`Cx::has_subclasses`, `Cx::subclasses`).
     extended: Option<FxHashMap<DefId, Vec<DefId>>>,
+    /// The definitions whose types never end, which nothing uses (`Cx::table_types`).
+    pub(super) endless: Option<FxHashSet<DefId>>,
     /// The classes some subclass of which declares a `toString()`, and a `valueOf()` (hooks.rs,
     /// built once).
     pub(super) text_bases: Option<(FxHashSet<DefId>, FxHashSet<DefId>)>,

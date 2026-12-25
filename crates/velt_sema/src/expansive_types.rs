@@ -24,9 +24,11 @@ use velt_common::{Diagnostic, Span};
 
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
-use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, TyId, TyKind};
+use crate::hir::{
+    Callee, Def, DefId, Expr, ExprKind as E, Mentions, Program, TyId, TyKind, TyTable,
+};
 use crate::instantiation_cycles::Graph;
-use crate::types::collect_params;
+use crate::types::children;
 
 /// An expansive definition: its type with its own parameters (`L<T>`) and the growing mention
 /// that makes it so (`L<T[]>`), as messages show them.
@@ -55,23 +57,8 @@ fn check_with(cx: &mut Ctx, members: Vec<(DefId, Vec<TyId>)>) -> bool {
     if expansive.is_empty() {
         return false;
     }
-    // The definitions whose types reach an expansive one, each with the one it reaches.
-    let mut bad: FxHashMap<DefId, DefId> = expansive.keys().map(|d| (*d, *d)).collect();
-    loop {
-        let mut grew = false;
-        for (d, tys) in &members {
-            if bad.contains_key(d) {
-                continue;
-            }
-            if let Some(root) = tys.iter().find_map(|t| reaches(cx, *t, &bad)) {
-                bad.insert(*d, root);
-                grew = true;
-            }
-        }
-        if !grew {
-            break;
-        }
-    }
+    let bad = expansive.keys().map(|d| (*d, *d)).collect();
+    let bad = reaching(&cx.ty.table, &members, bad);
     // The methods of an expansive type itself (and the closures in them) run only on its
     // values, which are reported where they are made.
     let own_methods: FxHashSet<String> = (cx.info.iter())
@@ -93,7 +80,7 @@ fn check_with(cx: &mut Ctx, members: Vec<(DefId, Vec<TyId>)>) -> bool {
             // A module constant or variable of such a type.
             DefInfo::Global(g) => {
                 let (ty, span) = (g.ty, g.span);
-                if reaches(cx, ty, &bad).is_some() {
+                if reaches(&cx.ty.table, ty, &bad).is_some() {
                     let shown = cx.display(ty);
                     report(cx, &expansive, &bad, span, (ty, shown), None);
                     reported = true;
@@ -175,13 +162,88 @@ fn generic_names<'a>(cx: &'a Ctx, d: DefId) -> &'a [String] {
 }
 
 /// Every type `G<args>` (an object type, union or interface) in `t`, outermost first.
-fn named_in(cx: &Ctx, t: TyId, f: &mut impl FnMut(DefId, &[TyId], TyId)) {
-    cx.ty.any_in(t, &mut |t, k| {
+fn named_in(ty: &TyTable, t: TyId, f: &mut impl FnMut(DefId, &[TyId], TyId)) {
+    let (mut met, mut todo) = (FxHashSet::default(), vec![t]);
+    while let Some(t) = todo.pop() {
+        if !met.insert(t) {
+            continue;
+        }
+        let k = ty.kind(t);
         if let TyKind::Adt(g, args) | TyKind::Dyn(g, args) = k {
             f(*g, args, t);
         }
-        false
-    });
+        todo.extend(children(k).into_iter().rev());
+    }
+}
+
+/// The type parameters `t` mentions.
+fn params_in(ty: &TyTable, t: TyId) -> Vec<u32> {
+    let (mut out, mut met, mut todo) = (vec![], FxHashSet::default(), vec![t]);
+    while let Some(t) = todo.pop() {
+        if ty.may_mention(t, Mentions::PARAM) && met.insert(t) {
+            match ty.kind(t) {
+                TyKind::Param(p) => out.push(*p),
+                k => todo.extend(children(k)),
+            }
+        }
+    }
+    out
+}
+
+/// The definitions of `p`, a program that was checked, whose types reach one that never ends. No
+/// code of it mentions such a type, or [`check`] had refused it: only the declarations do, and
+/// what sema interned for them. A walk over all types of the table has to leave these out.
+pub fn unused_endless(p: &Program) -> FxHashSet<DefId> {
+    let members: Vec<(DefId, Vec<TyId>)> = (p.defs.iter().enumerate())
+        .filter_map(|(i, d)| {
+            let tys = match d {
+                Def::Adt(a) => (a.fields.iter().map(|f| f.ty)).chain(a.base).collect(),
+                Def::Enum(e) => (e.variants.iter())
+                    .flat_map(|v| v.payload.iter().copied())
+                    .collect(),
+                Def::Interface(i) => i.fields.iter().map(|f| f.ty).collect(),
+                _ => return None,
+            };
+            Some((DefId(i as u32), tys))
+        })
+        .collect();
+    let ends: FxHashMap<DefId, DefId> = (cycle_defs(&p.types, &members).into_iter())
+        .map(|(d, _)| (d, d))
+        .collect();
+    if ends.is_empty() {
+        return FxHashSet::default();
+    }
+    reaching(&p.types, &members, ends).into_keys().collect()
+}
+
+/// Does `t` mention one of `defs`?
+pub fn mentions_one(ty: &TyTable, t: TyId, defs: &FxHashSet<DefId>) -> bool {
+    let mut found = false;
+    named_in(ty, t, &mut |g, _, _| found |= defs.contains(&g));
+    found
+}
+
+/// `bad` and the definitions whose types reach one of it, each with the one it reaches.
+fn reaching(
+    ty: &TyTable,
+    members: &[(DefId, Vec<TyId>)],
+    mut bad: FxHashMap<DefId, DefId>,
+) -> FxHashMap<DefId, DefId> {
+    loop {
+        let mut grew = false;
+        for (d, tys) in members {
+            if bad.contains_key(d) {
+                continue;
+            }
+            if let Some(root) = tys.iter().find_map(|t| reaches(ty, *t, &bad)) {
+                bad.insert(*d, root);
+                grew = true;
+            }
+        }
+        if !grew {
+            return bad;
+        }
+    }
 }
 
 /// An edge from a type parameter of a definition to one of a type its members mention:
@@ -193,7 +255,7 @@ type TypeEdge = ((DefId, u32), (DefId, u32), bool, TyId);
 /// whose fields never end, and [`check`] reports every function that mentions it.
 pub(crate) fn is_expansive(cx: &Ctx, d: DefId) -> bool {
     let members = type_members(cx, false);
-    cycle_defs(cx, &members).iter().any(|x| x.0 == d)
+    cycle_defs(&cx.ty.table, &members).iter().any(|x| x.0 == d)
 }
 
 impl Ctx<'_> {
@@ -276,19 +338,17 @@ fn shown(cx: &Ctx, t: TyId, names: &[String]) -> String {
 
 /// The definitions with a parameter in a strongly connected component of the expansion graph
 /// that has a growing edge, each with a mention of its own in that component.
-fn cycle_defs(cx: &Ctx, members: &[(DefId, Vec<TyId>)]) -> Vec<(DefId, TyId)> {
+fn cycle_defs(ty: &TyTable, members: &[(DefId, Vec<TyId>)]) -> Vec<(DefId, TyId)> {
     let mut edges: Vec<TypeEdge> = vec![];
     for (d, tys) in members {
-        if generic_names(cx, *d).is_empty() {
-            continue;
-        }
         for t in tys {
-            named_in(cx, *t, &mut |g, args, at| {
+            if !ty.may_mention(*t, Mentions::PARAM) {
+                continue;
+            }
+            named_in(ty, *t, &mut |g, args, at| {
                 for (j, a) in args.iter().enumerate() {
-                    let mut ps = vec![];
-                    collect_params(&cx.ty, *a, &mut ps);
-                    for p in ps {
-                        let bare = matches!(cx.ty.kind(*a), TyKind::Param(q) if *q == p);
+                    for p in params_in(ty, *a) {
+                        let bare = matches!(ty.kind(*a), TyKind::Param(q) if *q == p);
                         edges.push(((*d, p), (g, j as u32), !bare, at));
                     }
                 }
@@ -319,7 +379,7 @@ fn cycle_defs(cx: &Ctx, members: &[(DefId, Vec<TyId>)]) -> Vec<(DefId, TyId)> {
 /// The expansive definitions, with what makes each so.
 fn expansive_defs(cx: &mut Ctx, members: &[(DefId, Vec<TyId>)]) -> FxHashMap<DefId, Expansive> {
     let mut out = FxHashMap::default();
-    let defs = cycle_defs(cx, members);
+    let defs = cycle_defs(&cx.ty.table, members);
     let in_cycle: FxHashSet<DefId> = defs.iter().map(|x| x.0).collect();
     for (d, at) in defs {
         let names = generic_names(cx, d).to_vec();
@@ -352,7 +412,9 @@ fn self_mention(
         let mut next = vec![];
         for t in level {
             let mut found = vec![];
-            named_in(cx, t, &mut |g, args, at| found.push((g, args.to_vec(), at)));
+            named_in(&cx.ty.table, t, &mut |g, args, at| {
+                found.push((g, args.to_vec(), at))
+            });
             for (g, args, at) in found {
                 if g == d && args != params {
                     return Some(at);
@@ -370,9 +432,9 @@ fn self_mention(
 }
 
 /// The expansive definition `t` reaches through a definition of `bad`, if any.
-fn reaches(cx: &Ctx, t: TyId, bad: &FxHashMap<DefId, DefId>) -> Option<DefId> {
+fn reaches(ty: &TyTable, t: TyId, bad: &FxHashMap<DefId, DefId>) -> Option<DefId> {
     let mut found = None;
-    named_in(cx, t, &mut |g, _, _| {
+    named_in(ty, t, &mut |g, _, _| {
         if found.is_none() {
             found = bad.get(&g).copied();
         }
@@ -434,7 +496,7 @@ fn first_mention(
     }
     let (t, span) = sig
         .into_iter()
-        .find(|(t, _)| reaches(cx, *t, bad).is_some())?;
+        .find(|(t, _)| reaches(&cx.ty.table, *t, bad).is_some())?;
     Some((span, t, None))
 }
 
@@ -455,7 +517,7 @@ fn report(
     (ty, shown): (TyId, String),
     call: Option<DefId>,
 ) {
-    if let Some(root) = reaches(cx, ty, bad) {
+    if let Some(root) = reaches(&cx.ty.table, ty, bad) {
         report_at(cx, expansive, root, span, shown, call);
     }
 }
