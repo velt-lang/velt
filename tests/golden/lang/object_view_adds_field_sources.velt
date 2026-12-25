@@ -1,0 +1,97 @@
+// check: no leaks
+// A cast that adds a field (#5791) of a value of an option, a union, `unknown`, `any`, a type
+// parameter, a base interface and a field; and `Object.assign` of objects that got one, each
+// source evaluated before the first is copied.
+type A = { a: number };
+type T1 = { t1?: string };
+type T2 = { t2?: string };
+type T3 = { t3?: string };
+type T4 = { t4?: string };
+type T5 = { t5?: string };
+type T6 = { t6?: string };
+type T7 = { t7?: string };
+
+interface Base {
+  n: number;
+  run(): number;
+}
+
+interface Sub extends Base {
+  m: number;
+}
+
+function mk(): Sub {
+  return {
+    n: 1,
+    m: 2,
+    run() {
+      return this.n;
+    },
+  };
+}
+
+function o1(x: A | undefined): void {
+  (x as unknown as T1).t1 = "1";
+}
+
+function o2(x: A | string): void {
+  (x as unknown as T2).t2 = "2";
+}
+
+function o3(x: unknown): void {
+  (x as T3).t3 = "3";
+}
+
+function o4(x: any): void {
+  (x as T4).t4 = "4";
+}
+
+function o5<U>(x: U): void {
+  (x as unknown as T5).t5 = "5";
+}
+
+function o6(x: Base): void {
+  (x as unknown as T6).t6 = "6";
+}
+
+function o7(x: { inner: A }): void {
+  (x.inner as unknown as T7).t7 = "7";
+}
+
+const a: A = { a: 1 };
+o1(a);
+o2(a);
+o3(a);
+o4(a);
+o5(a);
+o7({ inner: a });
+console.log(JSON.stringify(a), (a as unknown as T5).t5);
+const s = mk();
+o6(s);
+o3(s);
+o5(s);
+console.log(Object.keys(s).join(), (s as unknown as T6).t6, (s as unknown as T3).t3);
+
+type M = { extra?: string[] };
+
+const log: string[] = [];
+const xs: A[] = [{ a: 1 }, { a: 2 }];
+(xs[0] as unknown as M).extra = ["e"];
+(xs[1] as unknown as M).extra = ["f"];
+
+function pick(i: number): A {
+  log.push("p" + i);
+  return xs[i];
+}
+
+function mut(): { b: number } {
+  xs[0].a = 50;
+  return { b: 2 };
+}
+
+console.log(Object.assign({ z: 1 }, pick(0), pick(1)));
+console.log(Object.assign({}, xs[0], pick(1)));
+console.log(Object.assign({ z: 1 }, xs[0], mut()));
+const same = xs[0];
+console.log(Object.assign({ z: 1 }, same, same));
+console.log(Object.assign({ z: log.length }, pick(0), { y: log.length }), log.join());

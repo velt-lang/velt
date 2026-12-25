@@ -1,0 +1,31 @@
+// check: no leaks
+// `Object.assign` to a new object with several sources, one of them calling a function, in a
+// program with a `Proxy`: each source is read where it stands (#6723).
+interface Rec {
+  id: number;
+  tag: string;
+  n?: number;
+}
+
+const log: string[] = [];
+
+function show(x: unknown): string {
+  log.push("show " + String(x));
+  return "a" + String(x);
+}
+
+function retag(r: Rec): Rec {
+  return Object.assign({}, r, { tag: show(r.id) });
+}
+
+const p: any = new Proxy({ q: 1 } as any, {});
+console.log(p.q);
+
+console.log(retag({ id: 1, tag: "x" }), retag({ id: 2, tag: "q", n: 3 }));
+
+const r: Rec = { id: 3, tag: "x" };
+const s: Rec = { id: 4, tag: "y", n: 7 };
+console.log(Object.assign({}, r, s, { tag: show(5) }));
+console.log(Object.assign({}, s, r, { more: show(6) }));
+console.log(Object.assign({ first: show(7) }, r, { tag: show(8) }, { n: 9 }));
+console.log(r, s, log.join(", "));

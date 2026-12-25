@@ -1,16 +1,19 @@
 //! Member access (fields, `length`, unit enum variants) and indexing; `as` casts are in
 //! `member_cast.rs`.
 
+use super::cast_literal::{At, FieldRead};
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
 pub(crate) use super::member_keys::{literal_key, member_view};
+pub(super) use super::member_tests::untyped_int;
+pub(crate) use super::member_tests::{is_as_const, is_name};
 
 use crate::any::Dynamic;
 use crate::body::places::set_place_mode;
 use crate::body::{FnCx, Want};
 use crate::ctx::Item;
-use crate::hir::{self, AdtKind, DefId, ExprKind as H, Intrinsic, TyId, TyKind, UseMode};
+use crate::hir::{self, DefId, ExprKind as H, Intrinsic, TyId, TyKind, UseMode};
 use crate::ide::record::Target;
 
 pub(super) fn base_mode(want: Want) -> UseMode {
@@ -152,7 +155,8 @@ impl FnCx<'_, '_> {
             return self.error_expr(span);
         }
         if matches!(object.kind, ast::ExprKind::Super) {
-            if let Some(h) = self.super_error_message(prop, span) {
+            let read = self.super_error_message(prop, span);
+            if let Some(h) = read.or_else(|| self.super_property(prop, span)) {
                 return h;
             }
         }
@@ -282,7 +286,20 @@ impl FnCx<'_, '_> {
                 }
             }
         }
+        let read = FieldRead {
+            object,
+            at: At::Prop(prop),
+            optional,
+        };
+        if let Some(h) = self.cast_literal_read(read, exp, want, span) {
+            return h;
+        }
         let cast = self.cast_member_read(object, prop, optional, want, span);
+        // `x?.k` where a test found `k` in `x`, which is an object then.
+        let cast = match cast {
+            None if optional => self.known_key_member(object, prop, want, span),
+            cast => cast,
+        };
         if let (true, None) = (optional, &cast) {
             // `a?.b` reads `b` as a test of the path narrowed it (`typeof a?.b === "function"`
             // failed: not the function member).
@@ -421,6 +438,16 @@ impl FnCx<'_, '_> {
         if let Some((o, i)) = self.enum_index(object, index) {
             return self.index_expr(&o, &i, optional, exp, want, span);
         }
+        let read = FieldRead {
+            object,
+            at: At::Index(index),
+            optional,
+        };
+        let cast = self.cast_literal_read(read, exp, want, span);
+        if let Some(h) = cast.or_else(|| self.cast_index_read(object, index, optional, want, span))
+        {
+            return h;
+        }
         if optional {
             if let Some(h) = self.any_as_record_index(object, (index, true), exp, want, span) {
                 return h;
@@ -432,7 +459,13 @@ impl FnCx<'_, '_> {
                 if want != Want::BorrowMut {
                     s.array_used_in_place(&v);
                 }
-                let v = s.widen_str_literals(v);
+                let mut v = s.widen_str_literals(v);
+                if s.element_asked(span) {
+                    v = match s.chained_element(v, index, span) {
+                        Ok(h) => return h,
+                        Err(v) => v,
+                    };
+                }
                 let exp = s.open_read_type(v.ty, index, exp, span);
                 // The chain's own nothing is an `undefined` too.
                 let undefined = Some(s.cx.ty.undefined());
@@ -450,6 +483,9 @@ impl FnCx<'_, '_> {
         }
         let key = self.key_const_index(object, index);
         let index = key.as_ref().unwrap_or(index);
+        if let Some(h) = self.asked_element(object, index, want, span) {
+            return h;
+        }
         let h = self.process_env_index(object, index, span);
         if let Some(h) =
             h.or_else(|| self.any_as_record_index(object, (index, false), exp, want, span))
@@ -465,9 +501,12 @@ impl FnCx<'_, '_> {
         if let Some(h) = self.generic_key_index(object, index, want, span) {
             return h;
         }
+        if let Some(h) = self.known_key_index(object, index, want, span) {
+            return h;
+        }
         let obj = self.receiver_expr(object);
         let obj = self.widen_str_literals(obj);
-        let obj = self.record_present_index(obj, index);
+        let obj = self.record_present_index(obj, index, false);
         if want != Want::BorrowMut {
             self.array_used_in_place(&obj);
         }
@@ -584,6 +623,7 @@ impl FnCx<'_, '_> {
                 };
                 let args = std::slice::from_ref(index);
                 let read = self.method_call_on(obj, &prop, &[], args, None, span);
+                let read = self.whole_index(read, index);
                 self.note_index_read(&read);
                 read
             }
@@ -724,48 +764,5 @@ impl FnCx<'_, '_> {
             mode,
         };
         self.mk(kind, ety, span)
-    }
-
-    /// Enum without payloads (casts to its discriminant).
-    pub(crate) fn is_c_like_enum(&self, t: TyId) -> bool {
-        match self.cx.ty.kind(t) {
-            TyKind::Adt(d, _) => self
-                .cx
-                .enum_info(*d)
-                .is_some_and(|e| e.variants.iter().all(|v| v.payload.is_empty())),
-            _ => false,
-        }
-    }
-
-    /// Is `t` a class type (for "use `new`" hints)?
-    pub(crate) fn is_class_def(&self, d: DefId) -> bool {
-        self.cx.adt(d).is_some_and(|a| a.kind == AdtKind::Class)
-    }
-}
-
-/// The type of `x as const` (the parser's `const` type name).
-pub(crate) fn is_as_const(ty: &ast::TypeExpr) -> bool {
-    matches!(&ty.kind, ast::TypeExprKind::Named { path, args } if args.is_empty() && path.len() == 1 && path[0].name == "const")
-}
-
-/// An integer literal without a suffix, possibly negated or in parentheses (`-1`, `(300)`).
-pub(super) fn untyped_int(e: &ast::Expr) -> bool {
-    match &e.kind {
-        ast::ExprKind::Lit(ast::Lit::Int { suffix: None, .. }) => true,
-        ast::ExprKind::Unary {
-            op: ast::UnaryOp::Neg,
-            expr,
-        }
-        | ast::ExprKind::Paren(expr) => untyped_int(expr),
-        _ => false,
-    }
-}
-
-/// Is `e` a name (in parentheses or not)?
-pub(crate) fn is_name(e: &ast::Expr) -> bool {
-    match &e.kind {
-        ast::ExprKind::Ident(_) => true,
-        ast::ExprKind::Paren(inner) => is_name(inner),
-        _ => false,
     }
 }

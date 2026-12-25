@@ -1,5 +1,5 @@
-// vpm: `velt add`: a dependency written into the manifest and installed. The manifest is as it was when
-// anything fails.
+// vpm: `velt add` and `velt remove`: a dependency written into the manifest or taken out of it, and
+// installed. The manifest is as it was when anything fails.
 
 import { Dependency, IndexEntry, Manifest, MANIFEST_FILE, PackageIndex } from "registry-core";
 import { readFileSync } from "velt/fs";
@@ -7,16 +7,29 @@ import { join } from "velt/path";
 import { writeAtomic } from "../files/atomic";
 import { GitSpec } from "../git/git_spec";
 import { NO_FIELDS, requirementOf } from "../manifest/dependencies";
-import { withDependency } from "../manifest/edit";
+import { withDependency, withoutDependency } from "../manifest/edit";
 import { manifestAt } from "../manifest/manifest_at";
 import { readIndex } from "../registry/client";
 import { Locations } from "../registry/locations";
+import { checkRegistryName } from "../registry/registry_name";
 import { StdModules } from "../resolve/std_modules";
 import { entryFor } from "../url/url_checkout";
 import { UrlSpec } from "../url/url_spec";
 import { VpmError } from "../vpm_error";
 import { Installed, InstallOptions } from "./installed";
 import { install } from "./install";
+
+/** The databases whose package is `velt/db/<name>`: what `velt add <name>` says of an unknown one. */
+const DATABASES = ["postgres", "redis", "sqlite"];
+
+/** Throws when the toolchain's std has a module at `name`: it needs no dependency. */
+function checkNotStd(name: string, options: InstallOptions): void throws VpmError {
+  if (new StdModules(options.std ?? null, []).has(name)) {
+    throw new VpmError(
+      `\`${name}\` is part of the standard library: import it without adding a dependency`,
+    );
+  }
+}
 
 /** Lays out the manifest at a path after an edit (`velt fmt`). */
 export type Format = (path: string) => void throws VpmError;
@@ -25,11 +38,18 @@ export type Format = (path: string) => void throws VpmError;
  * The version `velt add` picks for `name`: the newest stable one that isn't yanked, else the newest
  * pre-release that isn't.
  */
-export async function latestVersion(loc: Locations, name: string): Promise<string> throws VpmError {
+export async function latestVersion(
+  loc: Locations,
+  name: string,
+  options: InstallOptions,
+): Promise<string> throws VpmError {
+  checkNotStd(name, options);
+  checkRegistryName(name);
   const index: PackageIndex | null = await readIndex(loc, name);
   if (index == null) {
+    const missing = `package \`${name}\` is not in the registry \`${loc.forName(name).describe()}\``;
     throw new VpmError(
-      `package \`${name}\` is not in the registry \`${loc.forName(name).describe()}\``,
+      DATABASES.includes(name) ? `${missing}: the package is \`velt/db/${name}\`` : missing,
     );
   }
   let newest: IndexEntry | null = null;
@@ -56,11 +76,39 @@ export async function addDependency(
   options: InstallOptions,
   format: Format,
 ): Promise<Installed> throws VpmError {
-  if (new StdModules(options.std ?? null, []).has(name)) {
-    throw new VpmError(
-      `\`${name}\` is part of the standard library: import it without adding a dependency`,
-    );
-  }
+  checkNotStd(name, options);
+  const edit = (text: string): string throws VpmError => withDependency(text, name, dep);
+  return await changeManifest(
+    root,
+    edit,
+    "still has the new dependency",
+    registry,
+    options,
+    format,
+  );
+}
+
+/** Takes the dependency `name` out of the manifest of the package in `root`, and installs. */
+export async function removeDependency(
+  root: string,
+  name: string,
+  registry: Locations,
+  options: InstallOptions,
+  format: Format,
+): Promise<Installed> throws VpmError {
+  const edit = (text: string): string throws VpmError => withoutDependency(text, name);
+  return await changeManifest(root, edit, "is still without it", registry, options, format);
+}
+
+/** Installs with the manifest in `root` as `edit` makes it; `left` says what one not put back is. */
+async function changeManifest(
+  root: string,
+  edit: (text: string) => string throws VpmError,
+  left: string,
+  registry: Locations,
+  options: InstallOptions,
+  format: Format,
+): Promise<Installed> throws VpmError {
   const path = join(root, MANIFEST_FILE);
   let original = "";
   try {
@@ -68,7 +116,7 @@ export async function addDependency(
   } catch (e) {
     throw new VpmError(`cannot read \`${path}\`: ${(e as Error).message}`);
   }
-  const edited = withDependency(original, name, dep);
+  const edited = edit(original);
   try {
     writeAtomic(path, edited);
     format(path);
@@ -78,7 +126,7 @@ export async function addDependency(
       writeAtomic(path, original);
     } catch (again) {
       throw new VpmError(
-        `${(e as Error).message}\n\`${path}\` still has the new dependency: ${(again as Error).message}`,
+        `${(e as Error).message}\n\`${path}\` ${left}: ${(again as Error).message}`,
       );
     }
     throw e;

@@ -112,8 +112,8 @@ processes; `VmHWM`, each process's own peak).
 | `json` | the same corpora typed (`json/typed.velt`): `JSON.parse<T>` into structs with the fields a program reads, and `JSON.stringify` of the typed value | ✓ | ✓ (serde derive on serde_json, sonic-rs, simd-json: `json/rust`) | ✓ (`JSON.parse` + the same field reads) | ✓ |
 | `tsx` | server-side rendering of one component tree (`tsx/_page.velt`, `tsx/page.mjs`): a 10-row page × 20 000 and a 1000-row page × 500, renders per second; the HTML compared byte for byte once | ✓ (velt/jsx) | n/a | ✓ (React `renderToString`, Preact `preact-render-to-string`) | ✓ (the same) |
 | `core` | collections, strings, language features: `bench/typical` (19 TypeScript programs, each with a Rust port), `bench/iter`, `bench/strings_utf16`, `bench/key_order`, `bench/any_ops`, `bench/any_text`, `bench/typed_array`, `bench/structs`, `bench/btree`, `bench/atomics`, `bench/stdport` (below) | ✓ | most | most | most |
-| `sqlite` | insert in a transaction, point select, range select, autocommit insert (`bench/db`, file database, WAL) | ✓ | ✓ (rusqlite) | ✓ (better-sqlite3) | ✓ (bun:sqlite, `bun/sqlite.ts`) |
-| `sqlite` | rows to JSON: the feed and post queries of `bench/feed` (`bench/sqlite`) | ✓ | ✓ (rusqlite + serde_json) | | |
+| `sqlite` | insert in a transaction, point select, range select, autocommit insert (velt-lang/db's `bench/db`, file database, WAL) | ✓ | ✓ (rusqlite) | ✓ (better-sqlite3) | ✓ (bun:sqlite, `bun/sqlite.ts`) |
+| `sqlite` | rows to JSON: the feed and post queries of `bench/feed` (velt-lang/db's `bench/sqlite`) | ✓ | ✓ (rusqlite + serde_json) | | |
 | `compile` | hello world, nbody, the TechEmpower server (`bench/http/techempower/server.velt` against axum): Velt debug and release (build cache off) beside `rustc` and `cargo build` (clean, with dependencies; and after touching `main.rs`) | ✓ | ✓ | | |
 | `http` | `/plaintext`, `/json`, `/fortunes` (sorted, escaped HTML table) with oha (`bench/http/techempower`; Bun.serve in `bun/techempower.ts`) | ✓ (the http-server package, written in Velt) | ✓ (axum) | ✓ (node:http, 1 process and node:cluster) | ✓ (Bun.serve, 1 process and `reusePort` × cores) |
 | `http` | `TSX page /small`, `/large`: the `tsx` page rendered per request (`tsx/server.velt` on the http-server package, `tsx/server.mjs`) | ✓ (http-server) | n/a | ✓ (node:http + React or Preact, 1 process and node:cluster) | ✓ (Bun.serve + React or Preact, 1 process and `reusePort` × cores) |
@@ -194,8 +194,10 @@ the harness's own size), and the wait for a quiet machine.
 
 ## Not covered
 
-- **Postgres and Redis** (`bench/db`): they need a server; `bench/db/run.sh` with
-  `BENCH_PG_URL` / `BENCH_REDIS_URL` runs them.
+- **Postgres and Redis** ([velt-lang/db](https://github.com/velt-lang/db)'s `bench/db`): they need a server;
+  `bench/db/run.sh` there with `BENCH_PG_URL` / `BENCH_REDIS_URL` runs them. (The SQLite workloads
+  above come from the same repository: `bench/velt_db.sh` checks it out at the commit
+  `bench/feed/velt/package.velt` pins, or `VELT_DB` names a checkout.)
 - **The feed API** (`bench/feed`): it needs the challenge repository's seed database and a Rust
   submission's binary (`bench/feed/README.md`).
 - **bench/regex** (`literal.velt`, `units.velt`): Velt-only instruction-count guards with no

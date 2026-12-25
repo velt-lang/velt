@@ -60,7 +60,7 @@ impl FnCx<'_, '_> {
             None => {}
         }
         // `const d: any = [null, "s"]`, written through later.
-        let written = exp.filter(|&t| !elems.is_empty() && self.written_literal(t, span));
+        let written = exp.filter(|&t| self.written_literal(t, elems, span));
         let raw_elem = written.or_else(|| exp.and_then(|t| self.literal_elem(t, elems)));
         let exp_elem = raw_elem.filter(|t| !self.cx.ty.has_error(*t));
         // A tuple element type that is only partly known (`[K, V][]` while inferring `K` and
@@ -728,6 +728,12 @@ impl FnCx<'_, '_> {
                 continue;
             };
             self.check_private(fields[i].private_to, &pname.name, pname.span);
+            self.check_protected(
+                self.cx.protected_field(d, &pname.name),
+                None,
+                &pname.name,
+                pname.span,
+            );
             self.cx
                 .rec_ref(pname.span, crate::ide::record::Target::Field(d, i as u32));
             let known: Vec<Option<TyId>> = slots

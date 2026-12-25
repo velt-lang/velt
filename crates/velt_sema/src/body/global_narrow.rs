@@ -122,9 +122,11 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// The type of what token or local `l` stands for: a module variable's, or the local's own.
+    /// The type of what token or local `l` stands for: a module variable's, a field path's as a
+    /// test last found it, or the local's own.
     pub(super) fn narrowable_ty(&self, l: LocalId) -> TyId {
-        self.token_global_ty(l).unwrap_or_else(|| self.local_ty(l))
+        (self.token_global_ty(l).or_else(|| self.token_path_ty(l)))
+            .unwrap_or_else(|| self.local_ty(l))
     }
 
     /// The members a read of module variable `d` can hold here, when narrowed.
@@ -186,7 +188,7 @@ impl FnCx<'_, '_> {
     /// (`const c = st`, `checked_copies`), when it is narrowed to some of its members: them all.
     fn narrowed_whole(&mut self, e: &ast::Expr) -> Option<Vec<TyId>> {
         let ty = match self.named_local(e) {
-            Some(l) if self.is_checked_copy(l) && self.allowed_members(l).is_some() => {
+            Some(l) if self.is_unsure_copy(l) && self.allowed_members(l).is_some() => {
                 self.local_ty(l)
             }
             None if self.is_narrowed_global(e) => {

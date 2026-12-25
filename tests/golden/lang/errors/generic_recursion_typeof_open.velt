@@ -1,0 +1,46 @@
+// Conditions that an object or a function can meet don't end the instances of a generic function
+// that calls itself with a type made of its own: each of these grows without end.
+function onlyObject<T>(x: T): string {
+  if (typeof x !== "object") {
+    return onlyObject({ x });
+  }
+  return "";
+}
+
+function eitherSide<T>(x: T, on: boolean): string {
+  if (typeof x === "string" || on) {
+    return eitherSide({ x }, false);
+  }
+  return "";
+}
+
+function twoValues<T, U>(x: T, y: U): string {
+  if (typeof x === "string" || typeof y === "string") {
+    return twoValues({ x }, y);
+  }
+  return "";
+}
+
+function halves<T, U>(x: T, y: U): string {
+  if (typeof x !== "object" && typeof y !== "function") {
+    return halves({ x }, y);
+  }
+  return "";
+}
+
+function notNull<T>(x: T): string {
+  if (x !== null) {
+    return notNull({ x });
+  }
+  return "";
+}
+
+function orObject<T>(x: T): string {
+  if (typeof x === "string" || typeof x !== "function") {
+    return orObject({ x });
+  }
+  return "";
+}
+
+console.log(onlyObject(1), eitherSide("a", false), twoValues(1, 2), halves(1, 2), notNull(null));
+console.log(orObject(1));

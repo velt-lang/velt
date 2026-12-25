@@ -17,7 +17,7 @@
 
 mod fill;
 
-use velt_vir::vir::{AggLayout, Callee, Function, Operand, Place, Terminator};
+use velt_vir::vir::{AggLayout, Callee, Function, Place, Rvalue, Terminator};
 
 use crate::fresh::access::Access;
 use crate::fresh::{walk, Observer, Pos, Shape};
@@ -86,7 +86,7 @@ impl Observer for Fills<'_> {
         true
     }
 
-    fn store(&mut self, a: &Access, _: Option<&Operand>) -> bool {
+    fn store(&mut self, a: &Access, _: Option<&Rvalue>) -> bool {
         let Some(fill) = &mut self.fill else {
             return true;
         };

@@ -63,6 +63,19 @@ impl<'c, 'h> FnLower<'c, 'h> {
         Some(cint(order_word(&fields) as i128, Ty::U64))
     }
 
+    /// Is `e` the temporary a spread literal or a copy is finished in: an object just made, which
+    /// nothing else holds?
+    pub(super) fn spread_result(&self, e: &hir::Expr) -> bool {
+        let hir::ExprKind::Local(l, _) = e.kind else {
+            return false;
+        };
+        let name = (self.info.get(l.0 as usize))
+            .and_then(|i| i.vir)
+            .and_then(|v| self.locals.get(v.0 as usize))
+            .and_then(|d| d.name.as_deref());
+        name == Some(velt_sema::key_order::SPREAD_RESULT)
+    }
+
     /// [`Self::order_before_write`] of the assignment of the HIR `place` (at VIR place `p`): an
     /// optional field that becomes present goes last in an object's own key order.
     pub(super) fn order_before_assign(
@@ -74,14 +87,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
             return None;
         };
         // A spread literal's own writes: its word already places the keys (spread_word.rs).
-        if let hir::ExprKind::Local(l, _) = base.kind {
-            let name = (self.info.get(l.0 as usize))
-                .and_then(|i| i.vir)
-                .and_then(|v| self.locals.get(v.0 as usize))
-                .and_then(|d| d.name.as_deref());
-            if name == Some(velt_sema::key_order::SPREAD_RESULT) {
-                return None;
-            }
+        if self.spread_result(base) {
+            return None;
         }
         let bt = self.sub(base.ty);
         self.order_before_write(p, bt, *index)
@@ -199,32 +206,43 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Operand::Copy(Place::local(w)),
             Operand::Copy(Place::local(i)),
         );
-        let n = lw.rvalue_temp(
-            Ty::U64,
-            Rvalue::Binary(BinOp::BitAnd, wv.clone(), cint(15, Ty::U64)),
-        );
-        let out = lw.temp(Ty::U64);
-        lw.assign(Place::local(out), Rvalue::Use(n.clone()));
-        // The shift of the next nibble written.
-        let at = lw.temp(Ty::U64);
-        lw.assign(Place::local(at), Rvalue::Use(cint(4, Ty::U64)));
-        let k = lw.temp(Ty::U64);
-        lw.assign(Place::local(k), Rvalue::Use(cint(0, Ty::U64)));
-        lw.count_loop(k, n, |lw, kv| {
-            let x = lw.nibble(&wv, kv);
-            let other = lw.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, x.clone(), iv.clone()));
-            let (keep, next) = (lw.new_block(), lw.new_block());
-            lw.branch(other, keep, next);
-            lw.switch_to(keep);
-            lw.or_nibble(out, at, x);
-            lw.goto(next);
-            lw.switch_to(next);
-        });
-        lw.or_nibble(out, at, iv);
-        lw.terminate(Terminator::Return(Operand::Copy(Place::local(out))));
+        let w = lw.moved_last(wv, iv);
+        lw.terminate(Terminator::Return(w));
         let mut f = lw.finish("_Gkey_order_move".into(), vec![Ty::U64, Ty::U64], Ty::U64);
         f.inline = vir::Inline::Never;
         f
+    }
+
+    /// Key order word `w` with field index `i` (which it lists) moved last, without a loop: the
+    /// lowest nibble equal to `i` goes, those above it move down one, and `i` follows them.
+    pub(super) fn moved_last(&mut self, w: Operand, i: Operand) -> Operand {
+        const ONES: i128 = 0x1111_1111_1111_1111;
+        const TOPS: i128 = 0x8888_8888_8888_8888;
+        let mut op = |b, x: Operand, y: Operand| self.rvalue_temp(Ty::U64, Rvalue::Binary(b, x, y));
+        let c = |v| cint(v, Ty::U64);
+        // Zero where `w` lists `i`, the count's nibble never.
+        let all = op(BinOp::Mul, i.clone(), c(ONES - 1));
+        let x = op(BinOp::BitXor, w.clone(), all);
+        let x = op(BinOp::BitOr, x, c(15));
+        // The top bit of the lowest zero nibble, then the bits below that nibble.
+        let less = op(BinOp::Sub, x.clone(), c(ONES));
+        let not = op(BinOp::BitXor, x, c(i128::from(u64::MAX)));
+        let zero = op(BinOp::BitAnd, less, not);
+        let zero = op(BinOp::BitAnd, zero, c(TOPS));
+        let neg = op(BinOp::Sub, c(0), zero.clone());
+        let top = op(BinOp::BitAnd, zero, neg);
+        let bit = op(BinOp::UShr, top, c(3));
+        let below = op(BinOp::Sub, bit, c(1));
+        let above = op(BinOp::BitXor, below.clone(), c(i128::from(u64::MAX)));
+        let kept = op(BinOp::BitAnd, w.clone(), below);
+        let down = op(BinOp::UShr, w.clone(), c(4));
+        let down = op(BinOp::BitAnd, down, above);
+        let rest = op(BinOp::BitOr, kept, down);
+        // The last of the `n` keys is at bit `4n`.
+        let n = op(BinOp::BitAnd, w, c(15));
+        let at = op(BinOp::Shl, n, c(2));
+        let last = op(BinOp::Shl, i, at);
+        op(BinOp::BitOr, rest, last)
     }
 
     /// Nibble `k` (an operand) of key order word `w`: the field index of the `k`-th key.

@@ -35,10 +35,11 @@ import {
   RECORD_SET_KEYED,
   RECORD_VALUES,
 } from "velt/lang/hooks/keys";
+import { recordExtendCaught, recordSetCaught } from "velt/lang/hooks/any_record";
 import { anyEntriesProxy } from "velt/lang/hooks/proxy";
 import { proxyJsonKeys, proxyToJSON } from "velt/lang/hooks/proxy_json";
 import { deleteOrThrow } from "velt/lang/hooks/proxy_delete";
-import { recordViewIs, recordViewProxy, share } from "velt/lang/intrinsics";
+import { recordViewIs, recordViewProxy, recordViewSet, share } from "velt/lang/intrinsics";
 import { cold } from "velt/lang/intrinsics/decorators";
 import type { Owned } from "velt/lang/intrinsics/modes";
 import { RecordDescriptor } from "velt/lang/record/reflect";
@@ -138,15 +139,24 @@ export function recordAssignProxyOrThrow<V>(
   into: Record<string, V>,
   from: Record<string, V>,
 ): void {
-  const dst: any = into;
-  if (!(dst instanceof Proxy)) {
-    recordAssignProxy(into, from);
+  if (!ofProxy(into) && !ofProxy(from)) {
+    recordExtendCaught(into, from);
     return;
   }
+  const dst: any = into;
   const src: any = from;
   for (const k of Reflect.ownKeys(src)) {
-    if (enumerable(src, k) && !dst[PROXY_SET](k, Reflect.get(src, k), into)) {
-      throw new TypeError(setRefused(k));
+    if (enumerable(src, k)) {
+      const v = Reflect.get(src, k);
+      if (dst instanceof Proxy) {
+        if (!dst[PROXY_SET](k, v, into)) {
+          throw new TypeError(setRefused(k));
+        }
+      } else if (typeof k === "string") {
+        recordSetCaught(into, k as string, v as V);
+      } else {
+        putPlain(into, k, v as V);
+      }
     }
   }
 }
@@ -273,7 +283,7 @@ function viewSetRefusable<V>(r: Record<string, V>, k: string, v: Owned<V>): void
     }
     return;
   }
-  r[RECORD_SET](k, v);
+  recordViewSet(r, k, v);
 }
 
 /** `delete r[k]` with a `string | symbol` key. */

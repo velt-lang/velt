@@ -65,6 +65,13 @@ const KNOWN: &[(&str, Kind)] = &[
         Kind::Rounds,
     ),
     ("golden/lang/jsx_async_package_provider.velt", Kind::Rounds),
+    // With variables every function of the alias `Load` may throw what one of them does (the
+    // `TypeError` of `plain`); without them those in the array `loads` throw nothing, as only what
+    // is stored there counts. The output is the same: #6611.
+    (
+        "golden/lang/module_async_callback_throws.velt",
+        Kind::Vir("Result<Promise<string, std/prelude/errors::Error> | string, std/prelude/errors::TypeError>::Ok"),
+    ),
     (
         "golden/lang/throws_fn_type_values.velt",
         Kind::Vir("run::{closure#1} env"),
@@ -248,6 +255,50 @@ const KNOWN: &[(&str, Kind)] = &[
         "golden/std/json_function_members.velt",
         Kind::Vir("_V4main"),
     ),
+    // The programs below are #6635's: with variables each prints what Node prints, and without them
+    // too, but for `any_held_promises_kept.velt`.
+    //
+    // The reason of `Promise.all([after(1), bad(2)])` is a union with a variable for the errors of
+    // `after`, which has none. The one arm left of a `match` over it holds the value once more; a
+    // check without variables converts it directly.
+    (
+        "golden/lang/promise_all_reason_any.velt",
+        Kind::Vir("_V4mainN17_7bclosure_230_7d"),
+    ),
+    (
+        "golden/lang/promise_reasons_any.velt",
+        Kind::Vir("_V4mainN18_7bclosure_2313_7d"),
+    ),
+    ("golden/lang/promise_all_reason_mixed.velt", Kind::Rounds),
+    // Functions that throw nothing (arrows given to `rest(...fs: (() => [T, string])[])`, a
+    // function cast to a type with a call signature, one made from an `any`): with variables that
+    // is known; without them their type takes what others of its shape throw, or an `any`.
+    ("golden/lang/tuple_result_infer.velt", Kind::Vir("tuple")),
+    ("golden/lang/callable_any_bound.velt", Kind::Vir("T[]")),
+    ("golden/lang/in_on_function_from_any.velt", Kind::Vir("_V6nested")),
+    // `P = () => Promise<number>`, which an `async` function that throws `E1` is stored into, beside
+    // `Q = () => Promise<number, E1>`: with variables `P`'s promise is known to reject with `E1`.
+    (
+        "site_vars_identity/review_rv5_c2.velt",
+        Kind::Vir(" () => Promise<f64, E1> }"),
+    ),
+    // `async` functions that throw, stored as `(n) => string | Promise<string>`.
+    (
+        "golden/lang/module_async_callback_throws.velt",
+        Kind::Vir(
+            "Result<Promise<string, std/prelude/errors::Error> | string, std/prelude/errors::TypeError>::Ok",
+        ),
+    ),
+    // A `const` read before it is set, in a closure called in a `try`, as in
+    // `const_read_before_initialization_caught.velt` above: without variables the `catch` misses
+    // its `ReferenceError`, and the program stops there.
+    (
+        "golden/lang/any_held_promises_kept.velt",
+        Kind::Vir("Result<f64, std/prelude/errors::ReferenceError>::Ok"),
+    ),
+    // The same VIR, a round later.
+    ("golden/lang/any_held_promises_forms.velt", Kind::Rounds),
+    ("golden/lang/field_init_rejects.velt", Kind::Rounds),
 ];
 
 /// Where the VIR starts in what [`vir`] returns for a program that builds.

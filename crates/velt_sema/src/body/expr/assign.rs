@@ -117,6 +117,7 @@ impl FnCx<'_, '_> {
                 if self.record_args(obj.ty).is_some() {
                     return Some(AssignTarget::Record(obj));
                 }
+                let obj = self.record_present_index(obj, index, !self.f.update_target);
                 if self.indexes_through(obj.ty, index) {
                     return Some(AssignTarget::Indexer(obj));
                 }
@@ -208,6 +209,9 @@ impl FnCx<'_, '_> {
         wanted: bool,
         span: Span,
     ) -> hir::Expr {
+        if let Some(h) = self.class_accessor_assign(op, target, value, wanted, span) {
+            return h;
+        }
         if wanted && self.not_read_back(target, value) {
             if let Some(h) = self.element_assign_value(op, target, value, span) {
                 return h;
@@ -229,7 +233,8 @@ impl FnCx<'_, '_> {
             Some(lit) => self.expr(lit, exp, Want::Move),
             None => {
                 let v = self.payload_expr(target, None, Want::Borrow);
-                self.nullish_assigned_read(op, &a, v, span)
+                self.note_index_assigned(op, &a, &v);
+                self.nullish_assigned_read(op, &a, v, value, span)
             }
         };
         let ty = v.ty;
@@ -268,6 +273,9 @@ impl FnCx<'_, '_> {
         if let Some(h) = self.write_never_param(op.is_none(), target, value) {
             return (h, false);
         }
+        if let Some(h) = self.class_accessor_assign(op, target, value, as_value, span) {
+            return (h, as_value);
+        }
         if let Some(r) = self.logical_prelude(op, target, value, as_value, span) {
             return r;
         }
@@ -304,6 +312,11 @@ impl FnCx<'_, '_> {
             return r;
         }
         if let Some(op @ (ast::BinaryOp::And | ast::BinaryOp::Or | ast::BinaryOp::Nullish)) = op {
+            if !as_value {
+                if let Some(h) = self.method_kept(op, target, value, span) {
+                    return (h, false);
+                }
+            }
             let reported = self.cx.diags.len();
             let checked = self.assign_target(target, span);
             if let Some(AssignTarget::Setter(obj)) = checked {
@@ -447,7 +460,7 @@ impl FnCx<'_, '_> {
             let v = match first {
                 Some(v) => v,
                 // Stored into the place's site (`throws::fn_flows`).
-                None => self.stored_into(self.site_of_value(&place), |s| {
+                None => self.stored_into(self.place_site(&place), |s| {
                     // A `weak` field keeps no reference: the value stays its owner's (a variable
                     // assigned to it keeps its object alive, as in JavaScript).
                     let want = match s.weak_field_place(&place) {
@@ -474,8 +487,10 @@ impl FnCx<'_, '_> {
             };
             self.unnarrow_fields(target);
             if let H::Local(l, _) = place.kind {
+                self.note_let_store(l, &v);
                 self.check_capture_assign(l, target.span);
                 self.unnarrow_assigned(l);
+                self.note_index_assign(l, value, &v, span.hi);
             }
             self.narrow_after_assign(&place, target, value, &v);
             let (mut place, mut stmts) = (place, Vec::new());
@@ -507,6 +522,8 @@ impl FnCx<'_, '_> {
             // `s += n`: the number is appended as `String(n)` writes it (#740), a narrowed value
             // as it is (`checked_copies`); `n` typed as in `s + n` (`concat_side`, #4506).
             let v = self.as_is_concat_side(value);
+            // (A `c = s[i]` past the end is `undefined` in the text, `str_index.rs`.)
+            stmts.extend(self.missing_set(&place));
             let v = match self.append_missing(&place, v, span) {
                 Ok(h) => return self.with_temps(stmts, h),
                 Err(v) => v,
@@ -635,6 +652,10 @@ impl FnCx<'_, '_> {
         span: Span,
     ) -> hir::Expr {
         self.note_target_use(target);
+        if let Some(h) = self.class_accessor_update(op, target, as_value && !prefix, as_value, span)
+        {
+            return h;
+        }
         if let Some(h) = self.trusted_update(op, prefix, target, as_value, span) {
             return h;
         }

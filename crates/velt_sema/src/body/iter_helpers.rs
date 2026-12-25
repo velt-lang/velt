@@ -45,8 +45,11 @@ impl FnCx<'_, '_> {
         if !generator && !self.is_iterator_value(recv.ty) {
             return Err(recv);
         }
-        // An `IteratorHelper`'s own method, which a generator has once it is wrapped (#6220).
-        if generator && prop.name == "toArray" && self.cx.loads.is_some() {
+        // An `IteratorHelper`'s own method, which a generator has once it is wrapped (#6220). A
+        // check by units loads nothing: it has all of std from the start.
+        let has_std =
+            self.cx.loads.is_some() || self.cx.std_def(std_hook!(open_generator)).is_some();
+        if generator && prop.name == "toArray" && has_std {
             let helper = self.open_helper(recv);
             return Ok(self.method_call_at(helper, prop, &[], args, None, span, false));
         }
@@ -129,6 +132,7 @@ impl FnCx<'_, '_> {
         let mut args = vec![syn.name(&name)];
         args.extend(rest.iter().cloned());
         let call = self.fn_call(d, f, &[], &args, None, span);
+        self.note_range_fault(&call);
         self.pop_scope();
         self.with_lets(lets, call)
     }
