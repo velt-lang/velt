@@ -1,0 +1,30 @@
+false undefined undefined [ 'timer', 'm', 'n', 'cb', 'k' ]
+true true
+Node2 {
+  value: undefined,
+  next: undefined,
+  prev: undefined,
+  tag: undefined
+} true {}
+3 4 undefined
+Any1 { data: undefined, more: undefined } true undefined
+Any1 { data: { x: 1 }, more: 's' } 1
+Any2 { data: undefined, q: undefined, z: 2 }
+Any3 {
+  data: undefined,
+  q: undefined,
+  z: 3,
+  extra: undefined,
+  own: undefined
+} none
+1
+undefined undefined true undefined
+6
+undefined undefined m [ 'code', 'info' ]
+4
+undefined
+Co { s: undefined, r: undefined }
+undefined v
+v undefined
+D { q: 5, w: undefined }
+fired false

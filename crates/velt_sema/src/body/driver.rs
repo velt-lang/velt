@@ -117,12 +117,12 @@ pub(super) fn check_field_defaults(cx: &mut Ctx, d: DefId) {
                 (h, throws) = field_init(cx, d, module, format!("{qual}.{}", f.name), init);
                 Some(h)
             }
-            None if f.optional && cx.dynamic(f.ty).is_some() => {
-                // `q?: any` left out holds the dynamic `undefined`, as in JavaScript.
+            None if f.has_default && cx.dynamic(f.ty).is_some() => {
+                // `q?: any` left out, `q: any` without an initializer, holds the dynamic `undefined`, as in JavaScript.
                 let mut fcx = detached(cx, module, &names);
                 Some(fcx.dynamic_nothing(hir::Nothing::Undefined, f.ty, f.span))
             }
-            None if f.optional => Some(hir::Expr {
+            None if f.has_default => Some(hir::Expr {
                 kind: H::Lit(hir::Lit::Null),
                 ty: f.ty,
                 span: f.span,
@@ -267,13 +267,9 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
             Some(fcx.untyped_global_init(e, mutable))
         }
         (None, Some(t)) if weak => Some(fcx.weak_global_null(t, decl_span)),
-        // `let x: T | undefined;` starts as `undefined`, as in JavaScript.
-        (None, Some(t))
-            if mutable
-                && owner.is_none()
-                && (fcx.cx.ty.nothing_of(t).is_some_and(|n| n.has_undefined())
-                    || fcx.cx.dynamic(t).is_some()) =>
-        {
+        // `let x: T | undefined;` and `static x: T | undefined;` start as `undefined`, as in
+        // JavaScript.
+        (None, Some(t)) if (mutable || owner.is_some()) && fcx.cx.takes_undefined(t) => {
             let u = ast::Expr {
                 id: ast::NodeId(u32::MAX),
                 kind: ast::ExprKind::Lit(ast::Lit::Undefined),

@@ -265,7 +265,7 @@ fn filled_params(cx: &Ctx, def: DefId) -> Vec<usize> {
     let f = cx.fn_info(def);
     let rest = f.rest.then(|| f.params.len().wrapping_sub(1));
     (f.params.iter().enumerate())
-        .filter(|&(i, p)| p.default.is_some() && Some(i) != rest && !takes_undefined(cx, p.ty))
+        .filter(|&(i, p)| p.default.is_some() && Some(i) != rest && !cx.takes_undefined(p.ty))
         .map(|(i, _)| i)
         .collect()
 }
@@ -292,11 +292,13 @@ fn entry_params(
     (params, defaults)
 }
 
-/// Does a parameter of type `t` take `undefined` as it is (`any`, `unknown`, `T | undefined`,
-/// `T | null | undefined`), so that its callers pass `undefined` for a default the function
-/// applies itself? A `T | null` doesn't: its `undefined` would be `null`.
-fn takes_undefined(cx: &Ctx, t: TyId) -> bool {
-    cx.dynamic(t).is_some() || cx.ty.nothing_of(t).is_some_and(Nothing::has_undefined)
+impl Ctx<'_> {
+    /// Does a parameter or field of type `t` take `undefined` as it is (`any`, `unknown`, `T |
+    /// undefined`, `T | null | undefined`), so that a parameter's callers pass `undefined` for a
+    /// default the function applies itself? A `T | null` doesn't: its `undefined` would be `null`.
+    pub(crate) fn takes_undefined(&self, t: TyId) -> bool {
+        self.dynamic(t).is_some() || self.ty.nothing_of(t).is_some_and(Nothing::has_undefined)
+    }
 }
 
 /// In synthesized function `entry`, whose body calls `callee(this, p1, …)` (`first`: the
