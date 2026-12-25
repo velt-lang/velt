@@ -754,6 +754,10 @@ fn held_parts(cx: &mut Ctx, t: TyId) -> Vec<TyId> {
         return vec![base];
     }
     let kind = cx.ty.kind(t).clone();
+    // Its fields never end: the program is refused for it (`crate::expansive_types`).
+    if matches!(&kind, TyKind::Adt(d, args) if cx.cut_growing(*d, args)) {
+        return vec![];
+    }
     let mut parts = crate::types::contents(&kind);
     if let Some(members) = cx.union_members(t) {
         parts.extend(members);

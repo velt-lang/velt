@@ -15,6 +15,9 @@ pub(crate) fn analyze(
     if crate::field_inference::starts_over(cx) || cx.load_refused() {
         return None;
     }
+    if cx.objects.endless {
+        return None;
+    }
     // A check that keeps itself keeps this point too, once the generated code is checked: a
     // reload checks edited bodies again from here and runs the rest (`reanalyze`), the
     // generated code's check only when the edit demands other instances of it.
@@ -73,7 +76,7 @@ pub(crate) fn error_count(cx: &ctx::Ctx) -> usize {
 /// throws inferred and moves checked ([`analyze_after_bodies`]).
 pub(crate) fn analyze_bodies(cx: &mut ctx::Ctx) {
     check_definitions(cx);
-    if crate::field_inference::starts_over(cx) || cx.load_refused() {
+    if crate::field_inference::starts_over(cx) || cx.load_refused() || cx.objects.endless {
         return;
     }
     analyze_after_bodies(cx);

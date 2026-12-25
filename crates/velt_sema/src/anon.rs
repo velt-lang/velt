@@ -89,6 +89,9 @@ pub(crate) struct ObjectState {
     /// stopped at a type of this expansive definition: its answer was not looked for, and
     /// `crate::expansive_types::check` reports the definition if nothing else does.
     pub expansive_cut: Option<DefId>,
+    /// The program was refused for such a type once its bodies were checked
+    /// (`crate::expansive_types::check_early`): no pass after them runs.
+    pub endless: bool,
 }
 
 impl Ctx<'_> {
@@ -731,7 +734,7 @@ pub(crate) fn absent_is_null(ty: &crate::types::Types, kind: AdtKind, f: &FieldI
 crate::units::codec::structs! {
     ObjectState {
         frozen, frozen_defs, freezable, frozen_keys, frozen_found, never_made, kept_literals, is_frozen_types, partial_types, null_proto_records, record_accessors, ctor_reads, record_fills,
-        brands, hidden, layouts, class_values, expansive_cut,
+        brands, hidden, layouts, class_values, expansive_cut, endless,
     }
     ShapeField {
         name, ty, readonly, optional,
