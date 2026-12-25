@@ -552,7 +552,9 @@ impl FnCx<'_, '_> {
         let fields = self.spread_fields(e, None, &mut lets, true);
         let value_any =
             (self.record_args(ty)).is_some_and(|(_, v)| self.cx.dynamic(v) == Some(Dynamic::Any));
-        // The keys its type lacks, before its fields, which take their places among them.
+        // The keys its type lacks, before its fields, which take their places among them: known only at
+        // run time, so the props are no shape.
+        let mut copied = vec![];
         if let Some((source, there)) = self.extra_source().filter(|_| value_any) {
             let props = self.mk(H::Local(t, UseMode::Borrow), ty, e.span);
             let unit = self.cx.ty.unit;
@@ -562,12 +564,13 @@ impl FnCx<'_, '_> {
                 let none = self.unit_expr(e.span);
                 extra = self.spread_if(there, extra, none, e.span);
             }
-            lets.push(hir::Stmt {
-                kind: S::Expr(extra),
-                span: e.span,
-            });
+            let kind = S::Expr(extra);
+            copied.push(hir::Stmt { kind, span: e.span });
         }
         parts.push((seq, Part::Stmts(lets)));
+        if !copied.is_empty() {
+            parts.push((seq, Part::Copy(copied)));
+        }
         for (name, h, src) in fields {
             let i = decl.fields.iter().position(|d| d.name == name);
             if let Some(i) = i {
