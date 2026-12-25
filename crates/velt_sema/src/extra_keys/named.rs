@@ -25,36 +25,43 @@ pub(crate) struct AddedKeys {
     known: FxHashSet<(TyId, String)>,
     /// Those of an object whose type has type parameters, and the definition written in.
     generic: FxHashSet<(DefId, TyId, String)>,
-    /// The casts in place whose value a member is assigned to, with the type of the value cast
-    /// once it is checked.
+    /// The casts whose value a member is assigned to (`(x as J).k = v`), with the type of the value
+    /// cast once it is checked.
     casts: FxHashMap<Span, Option<TyId>>,
 }
 
-/// The innermost cast of `(o as unknown as any)`, if the expression is one.
-fn innermost(e: &ast::Expr) -> Option<Span> {
-    let mut at = None;
+/// The casts `(o as unknown as any)` is made of, the innermost last.
+fn casts(e: &ast::Expr) -> Vec<Span> {
+    let mut out = vec![];
     let mut e = e;
     loop {
         e = match &e.kind {
             ast::ExprKind::Paren(inner) => inner,
             ast::ExprKind::Cast { expr, .. } => {
-                at = Some(e.span);
+                out.push(e.span);
                 expr
             }
-            _ => return at,
+            _ => return out,
         };
     }
 }
 
 impl AddedKeys {
-    /// A member of `object` is assigned to.
-    pub(crate) fn expect(&mut self, object: &ast::Expr) {
-        if let Some(at) = innermost(object) {
-            self.casts.insert(at, None);
+    /// `target` is assigned to: a member of a cast's value, which nothing else sees.
+    pub(crate) fn expect(&mut self, target: &ast::Expr) {
+        if let ast::ExprKind::Member { object, .. } | ast::ExprKind::Index { object, .. } =
+            &target.kind
+        {
+            (casts(object).into_iter()).for_each(|at| _ = self.casts.insert(at, None));
         }
     }
 
-    /// The value of the cast at `span` is of type `t`.
+    /// Is a member of the value of the cast at `span` assigned to?
+    pub(crate) fn expects(&self, span: Span) -> bool {
+        self.casts.contains_key(&span)
+    }
+
+    /// The value of the cast at `span` is made of one of type `t`.
     pub(crate) fn made_of(&mut self, span: Span, t: TyId) {
         if let Some(of) = self.casts.get_mut(&span) {
             *of = Some(t);
@@ -82,7 +89,9 @@ impl Ctx<'_> {
         key: &str,
         body: Option<DefId>,
     ) {
-        let cast = innermost(object).and_then(|at| self.added_keys.casts.remove(&at)?);
+        let cast = casts(object)
+            .last()
+            .and_then(|at| *self.added_keys.casts.get(at)?);
         let Some(t) = converted(self, obj).or(cast) else {
             return;
         };

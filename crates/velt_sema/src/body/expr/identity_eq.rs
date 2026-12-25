@@ -224,7 +224,7 @@ impl FnCx<'_, '_> {
         target: TyId,
         span: velt_common::Span,
     ) -> Result<hir::Expr, hir::Expr> {
-        let written = self.written_cast == Some(span)
+        let written = self.cx.added_keys.expects(span)
             && self.related_ifaces(h.ty, target)
             && self.cx.assigns(target, h.ty, self.module) == Some(true);
         let TyKind::Dyn(have, _) = *self.cx.ty.kind(h.ty) else {

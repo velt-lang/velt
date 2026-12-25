@@ -128,8 +128,7 @@ enum Fit {
     /// One type, but the object's field may be absent and the type's isn't: every write works, and a
     /// read of an absent one stops.
     Present,
-    /// A field the object lacks, which a write adds to it. One that isn't optional (`required`) is
-    /// read as a `TypeError` until then, so it fits only where the program writes it.
+    /// A field the object lacks, which a write adds. A `required` one fits only where there is one.
     Missing { required: bool },
     /// One type, which a view can't write yet ([`Ctx::view_writes`]): no write may name it.
     Read,

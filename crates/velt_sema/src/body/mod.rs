@@ -479,9 +479,6 @@ pub(crate) struct FnCx<'a, 'm> {
     /// A member read of an assertion, `(u as M).f`, that is only tested (a condition, a
     /// nullish or `typeof` test): the value read is tested as it is (`expr/cast_member.rs`).
     pub cast_member_test: Option<(Span, expr::CastTest)>,
-    /// The cast whose object a member is assigned to (`(x as J).k = v`), whose value nothing else
-    /// sees (`expr/identity_eq.rs`).
-    pub written_cast: Option<Span>,
     /// Operands of a relational or arithmetic operator (not `+`) that are `(u as M).f` reads:
     /// a number field a member lacks reads as `NaN` there, which gives what Node's `undefined`
     /// gives (`expr/cast_member.rs`).
@@ -762,7 +759,6 @@ impl<'a, 'm> FnCx<'a, 'm> {
             flow_spans: vec![],
             link_span: None,
             cast_member_test: None,
-            written_cast: None,
             cast_member_numbers: vec![],
             cast_literal_reads: vec![],
             payload_spans: vec![],
