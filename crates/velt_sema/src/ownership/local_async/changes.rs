@@ -375,6 +375,10 @@ pub(super) fn changes(
             }
             Event::Closure(k) => {
                 if depth > MAX_DEPTH {
+                    // Not looked into: no "none" that is kept may come of it.
+                    if let Some(s) = &mut memo.settled {
+                        s.cut();
+                    }
                     continue;
                 }
                 let Some(kf) = body(cx, k, memo) else {
