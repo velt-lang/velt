@@ -81,6 +81,7 @@ mod expansive_types;
 mod extra_keys;
 mod ffi_ptr;
 mod field_inference;
+mod field_literals;
 mod finalize;
 mod flow;
 mod fn_hiding;
