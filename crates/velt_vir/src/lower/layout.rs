@@ -33,6 +33,17 @@ use super::{ice, Cx};
 use crate::lower::record::Overview;
 use crate::vir::{AggId, AggLayout, Ty};
 
+/// A layout there is one of (`Cx::one_aggs`).
+#[derive(Clone, Copy, Debug)]
+pub(super) enum OneAgg {
+    Array,
+    Text,
+    Closure,
+    PollCx,
+    Dyn,
+    RegSlot,
+}
+
 #[derive(Default)]
 pub(super) struct Layouts {
     /// The aggregates of the words a C struct crosses in (c_struct_call.rs), by their types.
@@ -164,6 +175,33 @@ impl Cx<'_> {
     pub(super) fn push_agg(&mut self, l: AggLayout) -> AggId {
         self.aggs.push(l);
         AggId(self.aggs.len() as u32 - 1)
+    }
+
+    /// The layouts there is one of that no question is about, by what each is.
+    pub(super) fn one_aggs(&self) -> Vec<(AggId, OneAgg)> {
+        let l = &self.lay;
+        let one = [
+            (l.array, OneAgg::Array),
+            (l.text, OneAgg::Text),
+            (l.closure, OneAgg::Closure),
+            (l.poll_cx, OneAgg::PollCx),
+            (l.dyn_value, OneAgg::Dyn),
+            (self.reg_slot_agg, OneAgg::RegSlot),
+        ];
+        (one.into_iter())
+            .filter_map(|(a, one)| Some((a?, one)))
+            .collect()
+    }
+
+    pub(super) fn one_agg(&mut self, one: OneAgg) -> AggId {
+        match one {
+            OneAgg::Array => self.array_agg(),
+            OneAgg::Text => self.text_agg(),
+            OneAgg::Closure => self.closure_agg(),
+            OneAgg::PollCx => self.cx_agg(),
+            OneAgg::Dyn => self.dyn_agg(),
+            OneAgg::RegSlot => self.reg_slot(),
+        }
     }
 
     pub(super) fn array_agg(&mut self) -> AggId {

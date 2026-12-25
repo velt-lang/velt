@@ -93,12 +93,14 @@ use std::fmt;
 mod debug;
 mod externs;
 mod host;
+mod ids;
 mod intrinsic;
 mod print;
 mod trim;
 pub use debug::*;
 pub use externs::{CAbi, CParam, CRet, ExternFn};
 pub use host::{HostImport, HostValue, MANIFEST_SECTION};
+pub(crate) use ids::NewIds;
 pub use intrinsic::Intrinsic;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]

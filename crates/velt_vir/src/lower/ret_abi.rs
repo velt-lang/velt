@@ -183,14 +183,17 @@ impl Cx<'_> {
         {
             return None;
         }
-        let slot = match self.reg_slot_agg {
-            Some(s) => s,
-            None => {
-                let s = self.new_agg("v128 slot".into(), &[Ty::V128]);
-                self.reg_slot_agg = Some(s);
-                s
-            }
-        };
+        let slot = self.reg_slot();
         Some(RegRet { value, slot })
+    }
+
+    /// The slot such a value goes through.
+    pub(super) fn reg_slot(&mut self) -> crate::vir::AggId {
+        if let Some(s) = self.reg_slot_agg {
+            return s;
+        }
+        let s = self.new_agg("v128 slot".into(), &[Ty::V128]);
+        self.reg_slot_agg = Some(s);
+        s
     }
 }

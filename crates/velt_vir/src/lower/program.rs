@@ -25,6 +25,7 @@ impl<'h> Cx<'h> {
             rejecting: Default::default(),
             numbered: Default::default(),
             hir,
+            beside: None,
             prelude_proxy: None,
             view_fn: None,
             nothing_carrier: None,
@@ -350,6 +351,18 @@ impl<'h> Cx<'h> {
         if self.funcs[fid.0 as usize].is_some() || !self.building.insert(fid) {
             return;
         }
+        if let Some(mut from) = self.beside.take() {
+            let code = from.take(self, fid, work);
+            self.beside = Some(from);
+            // Asking may have built it (its own frame).
+            if self.funcs[fid.0 as usize].is_none() {
+                self.funcs[fid.0 as usize] = code;
+            }
+            if self.funcs[fid.0 as usize].is_some() {
+                self.building.remove(&fid);
+                return;
+            }
+        }
         self.glue_slots.enter(fid);
         super::record::enter();
         if let Some(d) = work_def(work) {
@@ -502,7 +515,7 @@ impl<'h> Cx<'h> {
         self.lower_heap_hook(velt_common::std_hook!(heap_exit));
     }
 
-    fn lower_heap_hook(&mut self, name: &str) {
+    pub(super) fn lower_heap_hook(&mut self, name: &str) {
         let def = self.std_hook(name);
         if self.hir.unchecked().contains(&def) {
             ice(format_args!("std hook `{name}` left unchecked"))

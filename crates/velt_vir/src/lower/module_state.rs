@@ -147,7 +147,7 @@ impl Cx<'_> {
     }
 
     /// The descriptor `{ size, align, init, drop, names }` of the program's module state.
-    fn module_desc(&mut self) -> StaticId {
+    pub(super) fn module_desc(&mut self) -> StaticId {
         record::named("module", || ().say());
         if let Some(d) = self.module_desc {
             return d;

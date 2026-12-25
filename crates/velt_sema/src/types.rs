@@ -661,7 +661,7 @@ pub(crate) fn children(k: &TyKind) -> Vec<TyId> {
 }
 
 /// `k` with each direct component type mapped by `f` (in [`children`]'s order).
-pub(crate) fn map_children(k: &TyKind, f: &mut dyn FnMut(TyId) -> TyId) -> TyKind {
+pub fn map_children(k: &TyKind, f: &mut dyn FnMut(TyId) -> TyId) -> TyKind {
     fn m(ts: &[TyId], f: &mut dyn FnMut(TyId) -> TyId) -> Vec<TyId> {
         ts.iter().map(|t| f(*t)).collect()
     }
