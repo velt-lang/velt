@@ -464,6 +464,19 @@ impl FnLower<'_, '_> {
         let Some(r) = has.and_then(|m| self.ready(ty, &m)) else {
             return self.ret_status(HAS_UNSUPPORTED);
         };
+        // `Object.hasOwn` asking for a property `defineProperty` defined (`OWN_ASKED`).
+        if let Some((v, plain)) = self.record_defined(data, ty) {
+            let this = ty::Record::arg(self.any_this(data, ty));
+            let name = ty::Str::arg(Operand::Copy(Place::local(key)));
+            let own = hooks::record_defined_own(self, [v], this, name)
+                .emit(self)
+                .op();
+            let yes = self.new_block();
+            self.branch(own, yes, plain);
+            self.switch_to(yes);
+            self.ret_status(HAS_YES);
+            self.switch_to(plain);
+        }
         let kvt = self.cx.ty(k);
         let kp = self.deref_param(key, k);
         let ks = self.share_value(Operand::Copy(kp), k);

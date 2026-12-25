@@ -78,6 +78,13 @@ export function recordInMaybeNullProto<V>(key: string, r: Record<string, V>): bo
 }
 
 /**
+ * Before a name every object inherits (`toString`) in a key asked of a record held as `any` with
+ * `in`: is it one of the record's own that `defineProperty` made not enumerable (`Object.hasOwn`)? No
+ * key a program writes starts so.
+ */
+export const OWN_ASKED = "\uFFFFown:";
+
+/**
  * The array index `s` names (canonical decimal, 0 to 2^32 - 2), or -1. On bytes (#2816): an
  * index's digits are ASCII, and a byte of any other character is not a digit.
  */

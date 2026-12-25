@@ -23,6 +23,12 @@ Object.defineProperty(hidden, "x", {
   writable: true,
   configurable: true,
 });
+Object.defineProperty(hidden, "toString", {
+  value: 3,
+  enumerable: false,
+  writable: true,
+  configurable: true,
+});
 const absent = { a: 1, "3": 4 };
 const source = { a: 1, "3": 2, more: 5, constructor: 6 };
 const kept = source;

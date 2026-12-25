@@ -3,7 +3,7 @@ subclass x,y
 named a,b
 plain a,7,toString
 bare z
-hidden a,x
+hidden a,x,toString
 absent a,3
 source a,3,constructor
 converted a,3,constructor
