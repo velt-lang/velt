@@ -25,6 +25,7 @@ mod counted_seed;
 mod cpu_checks;
 mod ctor_name_const;
 mod drop_chain;
+mod drop_glue_size;
 mod drop_struct_fields;
 mod drops;
 mod error_exits;
