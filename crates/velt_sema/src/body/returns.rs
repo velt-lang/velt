@@ -291,6 +291,9 @@ impl FnCx<'_, '_> {
         self.null_place(e);
         let h = self.stored_into(site, |s| s.expr_coerce(e, ret, Want::Move));
         self.cx.fn_sites.closure_return = outer;
+        if let Some(at) = at {
+            self.note_closure_return(at, &h);
+        }
         h
     }
 
@@ -458,6 +461,15 @@ impl FnCx<'_, '_> {
             })
             .flatten()
             .or_else(|| self.result_shape(e));
+        if let Some(h) = self.cleared_void_return(e) {
+            self.f.returns.promises = true;
+            self.f.returns.values.push(Value {
+                ty: self.cx.ty.unit,
+                span: h.span,
+                literal: false,
+            });
+            return Some(h);
+        }
         // `return log.push(s)` gives nothing here.
         self.inferred_result(e);
         let outer = std::mem::replace(&mut self.cx.rec.in_return, true);

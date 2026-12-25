@@ -88,7 +88,7 @@ impl Cx<'_> {
         if !self.is_class(ty) || self.has_header(d) || self.is_generator_obj(ty) {
             return None;
         }
-        let tys = self.adt_field_tys(ty);
+        let tys = self.part_types(ty);
         let mut own = vec![];
         for (i, &t) in tys.iter().enumerate() {
             // A weak field holds a slot, not a node (weak_fields.rs): it drops in its place.
@@ -131,7 +131,7 @@ impl FnLower<'_, '_> {
         for &f in &chain.rotate {
             self.rotate_field(&cur, ty, f, chain.tail, top);
         }
-        let tys = self.cx.adt_field_tys(ty);
+        let tys = self.cx.part_types(ty);
         for (i, t) in tys.into_iter().enumerate() {
             let i = i as u32;
             if !chain.loops_over(i) && self.cx.needs_drop(t) {
@@ -217,7 +217,7 @@ impl FnLower<'_, '_> {
         if self.cx.weak_capable(ty) || self.cx.lock_counted(ty) || self.cx.freezable(ty) || cycles {
             // A weakly held node is never unique by its count word (weak-refs.md), nor one an
             // `RwLock`'s readers share (locks.rs), nor a frozen one (frozen_mark.rs), nor is a
-            // tracked one freed or left without its set (rc.rs `release_tracked`): the release
+            // tracked one freed or left without its set (rc_tracked.rs `release_tracked`): the release
             // decides, and its last reference continues the loop.
             let own = self.new_block();
             let weak = self.cx.weak_capable(ty);

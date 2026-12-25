@@ -50,8 +50,8 @@ impl FnLower<'_, '_> {
 
     /// [`ready`](Self::ready), also for a member that throws when `throwing` (a method called,
     /// a getter read or a setter written through `any`: its error leaves the slot as uncaught,
-    /// `finish_ready_call`, or, for a method in a program whose calls through `any` throw, with
-    /// the slot's status, any_threw.rs).
+    /// `finish_ready_call`, or, in a program whose calls through `any` throw, with the slot's
+    /// status, any_threw.rs).
     pub(super) fn ready_with(&mut self, ty: TyId, m: &DynMember, throwing: bool) -> Option<Ready> {
         let (_, args) = self.plain_adt(ty)?;
         let owner = self.cx.subst(m.owner, &args);

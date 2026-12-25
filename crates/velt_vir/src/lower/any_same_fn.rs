@@ -65,7 +65,7 @@ impl FnLower<'_, '_> {
             })
             .collect();
         let ret = self.sub(f.ret);
-        let out = self.call_ptr(code, env, &args, None, (ret, None, false));
+        let out = self.call_ptr(code, env, &args, None, (ret, None, None));
         // It goes to the caller.
         if let Operand::Copy(p) = &out {
             self.take_temp(&p.clone());
@@ -110,7 +110,7 @@ impl FnLower<'_, '_> {
             throws,
             rest: false,
         });
-        self.class_object_tag(want).is_none().then_some(want)
+        self.cx.class_object_tag(want).is_none().then_some(want)
     }
 }
 

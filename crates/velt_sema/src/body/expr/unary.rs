@@ -90,7 +90,7 @@ impl FnCx<'_, '_> {
                 }
                 let inner = match self.unary_operator(op, inner, exp, span) {
                     Ok(h) => return h,
-                    Err(inner) => inner,
+                    Err(inner) => self.primitive_operand(inner, true),
                 };
                 self.literal_use_arith(&inner);
                 let inner = self.unary_literal_operand(inner);
@@ -115,6 +115,7 @@ impl FnCx<'_, '_> {
                 inner = self.unbrand(inner);
                 inner = self.bound_operand(inner);
                 inner = self.record_operand(inner);
+                inner = self.primitive_operand(inner, false);
                 if self.cx.maybe_dynamic(inner.ty) {
                     return self.dynamic_unary(op, inner, span);
                 }

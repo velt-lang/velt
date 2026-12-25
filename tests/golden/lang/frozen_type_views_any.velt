@@ -1,0 +1,34 @@
+// check: no leaks
+// An object held as `any` and cast, in a program that freezes it: the writes before reach it, one after
+// is Node's `TypeError`, also of a key it lacks (#6737).
+type Item = { tag?: string; n: number };
+
+const source = { n: 1, tag: "q", more: 0 };
+const held: any = source;
+const item = held as Item;
+item.tag = "r";
+Object.freeze(source);
+try {
+  item.n = 3;
+  console.log("written");
+} catch (e) {
+  console.log((e as Error).message);
+}
+console.log(held);
+
+const bare: Item = { n: 4 };
+Object.freeze(bare);
+const tagged = bare as unknown as { tag?: string };
+try {
+  tagged.tag = "new";
+  console.log("written");
+} catch (e) {
+  console.log((e as Error).message);
+}
+console.log(bare, "tag" in tagged);
+try {
+  (bare as unknown as { tag?: string }).tag = "new";
+  console.log("written");
+} catch (e) {
+  console.log((e as Error).message);
+}

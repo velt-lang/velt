@@ -15,6 +15,8 @@ pub struct Field {
     pub optional: bool,
     /// `private name: T` — only accessible inside the declaring type's body.
     pub is_private: bool,
+    /// `protected name: T`: usable in the bodies of the class and its subclasses. Additive.
+    pub is_protected: bool,
     /// `static readonly name: T = e;` — a per-type constant, not an instance field.
     pub is_static: bool,
     /// `@x name: T`. Additive.
@@ -32,6 +34,8 @@ pub struct Method {
     pub is_static: bool,
     /// `private` keyword: only callable inside the declaring type's body.
     pub is_private: bool,
+    /// `protected` keyword: usable in the bodies of the class and its subclasses. Additive.
+    pub is_protected: bool,
     /// `get name(): T { ... }` — read as a property (`x.name`), no parameters.
     pub is_getter: bool,
     /// `set name(v: T) { ... }` — runs on assignment `x.name = v`; one parameter, no return
