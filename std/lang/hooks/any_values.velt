@@ -4,15 +4,37 @@
 // a helper's callback throws reaches the spread's `catch`
 // (`velt_common::std_modules::ANY_CALL_MODULES`). A generator's values: any_generators.velt.
 
+import { Set } from "velt/collections/set";
+import { MAP_ADVANCE, MAP_CURSOR, MAP_ENTRY_AT, SET_WALK } from "velt/lang/hooks/keys";
+
 /**
  * What a spread of `x` takes: the values a `Map`'s or a `Set`'s iterator or a helper (`helper`,
  * which the caller tests, as only a program that makes helpers has their class) has left, as an
- * array, in one pass (their `toArray()`, leaving them done); anything else as it is (the spread
- * takes arrays).
+ * array, in one pass (their `toArray()`, leaving them done); a string's code points, a `Map`'s
+ * entries and a `Set`'s values (what its class's own `[Symbol.iterator]()` gives, where it has
+ * one that returns a `Set`'s or a `Map`'s iterator); anything else as it is (the spread takes
+ * arrays).
  */
 export function anyValues(x: any, helper: bool): any {
   if (x instanceof MapIterator || x instanceof SetIterator || helper) {
     return x.toArray();
+  }
+  if (typeof x === "string") {
+    return [...x];
+  }
+  if (x instanceof Map) {
+    const out: any[] = [];
+    const at = x[MAP_CURSOR]();
+    while (x[MAP_ADVANCE](at) as bool) {
+      out.push(x[MAP_ENTRY_AT](at));
+    }
+    return out;
+  }
+  if (x instanceof Set) {
+    const it = x[SET_WALK]();
+    if (it instanceof SetIterator || it instanceof MapIterator) {
+      return it.toArray();
+    }
   }
   return x;
 }

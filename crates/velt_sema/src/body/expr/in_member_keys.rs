@@ -81,6 +81,10 @@ impl FnCx<'_, '_> {
         Some(self.with_temp("<key>", k, lhs.span, span, |cx, k| {
             let o = cx.expr(rhs, None, Want::Borrow);
             cx.with_temp("<object>", o, rhs.span, span, |cx, o| {
+                // A typed proxy, or a view of an object with more keys, answers itself.
+                if let Some(h) = cx.proxy_in(k, o, span) {
+                    return h;
+                }
                 let test = key_test(k, o, &always, &tested, span);
                 let b = cx.cx.ty.bool_;
                 let test = cx.expr(&test, Some(b), Want::Move);

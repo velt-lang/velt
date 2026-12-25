@@ -53,8 +53,12 @@ const BODY: u32 = u32::MAX;
 pub(super) struct Stores {
     names: FxHashSet<String>,
     tuples: bool,
+    /// An element of an array that holds something to release may be replaced or removed.
+    arrays: bool,
     /// It calls a closure whose body is known, which may assign a variable it captures.
     closures: bool,
+    /// It runs code that isn't known, which may write what loose code does (loose.rs).
+    unknown: bool,
     /// The arguments of its own it calls, by position.
     params: u64,
 }
@@ -64,7 +68,11 @@ impl Say for Stores {
         let mut names: Vec<&String> = self.names.iter().collect();
         names.sort();
         let flags = (self.tuples, self.closures, self.params);
-        Said::List(vec![names.say(), flags.say()])
+        Said::List(vec![
+            names.say(),
+            flags.say(),
+            (self.arrays, self.unknown).say(),
+        ])
     }
 }
 
@@ -77,17 +85,28 @@ impl Stores {
         self.tuples
     }
 
+    pub(super) fn arrays(&self) -> bool {
+        self.arrays || self.unknown
+    }
+
     pub(super) fn closures(&self) -> bool {
-        self.closures
+        self.closures || self.unknown
+    }
+
+    pub(super) fn unknown(&self) -> bool {
+        self.unknown
     }
 
     /// Add what a callee writes; its arguments are the call's to tell.
     fn add(&mut self, other: &Stores) -> bool {
-        let before = (self.names.len(), self.tuples, self.closures);
+        let flags = |s: &Stores| (s.names.len(), s.tuples, s.arrays, s.closures, s.unknown);
+        let before = flags(self);
         self.names.extend(other.names.iter().cloned());
         self.tuples |= other.tuples;
+        self.arrays |= other.arrays;
         self.closures |= other.closures;
-        before != (self.names.len(), self.tuples, self.closures)
+        self.unknown |= other.unknown;
+        before != flags(self)
     }
 }
 
@@ -290,7 +309,15 @@ impl Cx<'_> {
                 let takes_fn = x.params.iter().any(|&p| {
                     matches!(self.raw_kind(p), TyKind::FnPtr { .. } | TyKind::Closure(_))
                 });
-                return (!takes_fn).then(nothing);
+                // It may change an array it is given.
+                let arrays = !(x.params.iter()).all(|&p| self.holds_text_or_number(p, &targs));
+                return (!takes_fn).then(|| Node {
+                    stores: Stores {
+                        arrays,
+                        ..Stores::default()
+                    },
+                    calls: vec![],
+                });
             }
             _ => return None,
         };
@@ -310,7 +337,7 @@ impl Cx<'_> {
             let made = !taken(i) && matches!(self.raw_kind(l.ty), TyKind::FnPtr { .. });
             if !made && !lent.contains(&(i as u32)) {
                 let t = self.subst(l.ty, &s.targs);
-                s.opaque |= self.drops_dispose(t);
+                s.unknown |= self.drops_dispose(t);
             }
         }
         self.scan_block(&f.body.block, &mut s);
@@ -328,7 +355,9 @@ impl Cx<'_> {
             stores: Stores {
                 names: s.names.into_iter().chain(s.moved).collect(),
                 tuples: s.tuples,
+                arrays: s.arrays,
                 closures: s.closures,
+                unknown: s.unknown,
                 params: s.params,
             },
             calls,
