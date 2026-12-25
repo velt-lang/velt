@@ -7,7 +7,7 @@
 use rustc_hash::FxHashSet;
 
 use crate::ctx::Ctx;
-use crate::hir::DefId;
+use crate::hir::{DefId, TyId, TyKind};
 
 /// What a check noted of them, in the program's own code.
 #[derive(Clone, Default)]
@@ -44,28 +44,36 @@ impl AnyLiterals {
     }
 }
 
+impl Ctx<'_> {
+    /// Is `t` the type of an object literal held as an `any` that a write may give a key it lacks?
+    pub(crate) fn grown_literal(&self, t: TyId) -> bool {
+        matches!(*self.ty.kind(t), TyKind::Adt(d, _) if grows(self, d))
+    }
+}
+
 /// The types of those literals that a write may give a key they lack, sorted.
 pub(super) fn grown(cx: &Ctx) -> Vec<DefId> {
-    let lits = &cx.any_literals;
-    if lits.types.is_empty() || lits.keys.is_empty() && !lits.open && !lits.number {
-        return vec![];
-    }
-    let grows = |d: &DefId| {
-        let Some(a) = cx.adt(*d).filter(|_| super::keeps(cx, *d)) else {
-            return false;
-        };
-        let has = |k: &str| a.fields.iter().any(|f| f.name == k);
-        let digits = |k: &str| k.starts_with(|c: char| c.is_ascii_digit());
-        lits.open
-            || lits.keys.iter().any(|k| !has(k))
-            || lits.number && (a.fields.is_empty() || a.fields.iter().any(|f| digits(&f.name)))
-    };
-    let mut out: Vec<DefId> = lits.types.iter().copied().filter(grows).collect();
+    let types = cx.any_literals.types.iter().copied();
+    let mut out: Vec<DefId> = types.filter(|&d| grows(cx, d)).collect();
     out.sort_unstable();
     out
 }
 
+/// Is `d` one of them ([`grown`])?
+fn grows(cx: &Ctx, d: DefId) -> bool {
+    let lits = &cx.any_literals;
+    if !lits.types.contains(&d) || !super::keeps(cx, d) {
+        return false;
+    }
+    let Some(a) = cx.adt(d) else { return false };
+    let has = |k: &str| a.fields.iter().any(|f| f.name == k);
+    let digits = |k: &str| k.starts_with(|c: char| c.is_ascii_digit());
+    lits.open
+        || lits.keys.iter().any(|k| !has(k))
+        || lits.number && (a.fields.is_empty() || a.fields.iter().any(|f| digits(&f.name)))
+}
+
 /// Is there one ([`grown`])?
 pub(crate) fn any_grown(cx: &Ctx) -> bool {
-    !grown(cx).is_empty()
+    cx.any_literals.types.iter().any(|&d| grows(cx, d))
 }

@@ -178,8 +178,9 @@ impl Ctx<'_> {
             .map(|&s| {
                 let tells =
                     self.runs_own_code(s, &mut own) || self.holds_written(s, &writes, &mut told);
-                let keeps =
-                    self.class_of(s).is_some() || dynamic.iter().all(|n| self.holds_key(s, n));
+                let keeps = self.grown_literal(s)
+                    || self.class_of(s).is_some()
+                    || dynamic.iter().all(|n| self.holds_key(s, n));
                 (s, tells, keeps)
             })
             .collect();

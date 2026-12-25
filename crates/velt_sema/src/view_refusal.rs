@@ -311,13 +311,18 @@ impl Ctx<'_> {
         };
         let names: Vec<&str> = fits.iter().map(|f| f.0.as_str()).collect();
         let held = self.view_fields(from).unwrap_or_default();
-        if fits.iter().all(|f| matches!(f.2, Fit::Missing { .. }))
+        // An object literal held as an `any` that takes new keys may have any of them.
+        let grown = self.grown_literal(from);
+        if !grown
+            && fits.iter().all(|f| matches!(f.2, Fit::Missing { .. }))
             && !self.writes_one(to, &names, uses, false)
         {
             return false;
         }
         let required = |f: &&(String, TyId, Fit)| matches!(f.2, Fit::Missing { required: true });
-        if !(fits.iter().filter(required)).all(|f| self.writes_one(to, &[&f.0], uses, false)) {
+        if !grown
+            && !(fits.iter().filter(required)).all(|f| self.writes_one(to, &[&f.0], uses, false))
+        {
             return false;
         }
         // `Object.assign` lists the type's fields, where Node lists the object's own keys; and
