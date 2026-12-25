@@ -1,0 +1,14 @@
+plain 6 101 use true
+3
+own 5 105 use true
+counter 1 110 use true
+counter 2 213 use,use true
+loud 10 110 loud 3,use true
+direct 1 110 use true
+-1 -1 4
+105 true true true
+request 3 103 use true
+text a context from context a part context 
+true true
+2 true 3 9
+text context node
