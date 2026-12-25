@@ -329,12 +329,8 @@ fn a_program_without_the_executor_links_no_object_of_it() {
     assert!(!linked(&err), "{err}");
 }
 
-/// What std tells by an address or decides from a function's body holds with the object: a caught
-/// panic unwinds the program's frames, a constant that `Date.now()` initializes is not there
-/// before its line ran, and an error made without a message reads its class's getter.
-#[test]
-fn what_the_program_decides_is_as_without_the_object() {
-    const CAUGHT: &str = r#"import { catchPanic } from "velt/task";
+/// A caught panic, and an error made without a message whose class has a getter for it.
+const CAUGHT: &str = r#"import { catchPanic } from "velt/task";
 
 class Late extends Error {
   override get message(): string {
@@ -355,7 +351,9 @@ async function main() {
   }
 }
 "#;
-    const EARLY: &str = r#"const aborts = new AbortController();
+
+/// A module constant read before its line ran.
+const EARLY: &str = r#"const aborts = new AbortController();
 
 function early(): boolean {
   return AT > 0;
@@ -366,6 +364,12 @@ const was = early();
 const AT = Date.now();
 console.log(was, early(), aborts.signal.aborted);
 "#;
+
+/// What std tells by an address or decides from a function's body holds with the object: a caught
+/// panic unwinds the program's frames, a constant that `Date.now()` initializes is not there
+/// before its line ran, and an error made without a message reads its class's getter.
+#[test]
+fn what_the_program_decides_is_as_without_the_object() {
     let tmp = test_dir::TestDir::new();
     let dir = tmp.path();
     fill(dir);
@@ -443,4 +447,44 @@ fn a_program_with_a_c_callback_links_the_object() {
         "{}",
         text(&ran.stderr)
     );
+}
+
+/// A build that starts from std's unit calls the objects too, hooks and plain functions alike,
+/// though its std has them all checked: it compiles no more functions than a whole-program build
+/// that calls them, and the program does the same, reports of errors and exit codes included.
+#[test]
+fn a_build_from_std_s_unit_calls_the_objects() {
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    fill(dir);
+    let units = dir.join("units");
+    let disk = ("VELT_UNITS_DISK", units.to_str().unwrap());
+    let made = no_window::command(env!("CARGO_BIN_EXE_velt"))
+        .args(["check", "a.velt"])
+        .current_dir(dir)
+        .env(
+            "VELT_STD",
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std"),
+        )
+        .env("VELT_BUILD_CACHE", dir.join("cache"))
+        .envs([disk, ("VELT_UNITS", "2"), ("VELT_UNITS_MAKE", "1")])
+        .output()
+        .unwrap();
+    assert!(made.status.success(), "{}", text(&made.stderr));
+    for src in [TASKS, SIGNAL, SERVER, CAUGHT, FAILS] {
+        let (without, whole) = velt(dir, src, &[], &[("VELT_UNITS", "off")]);
+        let say = ("VELT_UNITS_SAY", "1");
+        let (err, ran) = velt(dir, src, &[], &[disk, say, ("VELT_UNITS", "auto")]);
+        assert!(err.contains("std's unit loaded from disk"), "{err}");
+        assert!(!err.contains("whole-program"), "{err}");
+        assert_eq!(linked(&err), SHARES, "{err}");
+        assert_eq!(text(&ran.stdout), text(&whole.stdout));
+        assert_eq!(text(&ran.stderr), text(&whole.stderr));
+        assert_eq!(ran.status.code(), whole.status.code());
+        let (with, without) = (functions(&err), functions(&without));
+        assert!(
+            with * 100 <= without * 105,
+            "{with} functions from the unit, {without} whole-program:\n{src}"
+        );
+    }
 }
