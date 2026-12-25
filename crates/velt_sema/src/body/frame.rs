@@ -176,6 +176,13 @@ pub(crate) struct Frame {
     /// generator held as `any` apart assigns each in its turn (`any_take.rs`).
     pub any_places:
         rustc_hash::FxHashMap<String, (velt_syntax::ast::Expr, Option<velt_syntax::ast::Expr>)>,
+    /// The cleanups of `using` locals of an interface type (`expr/dispose_iface.rs`), and the
+    /// calls of the method itself, for a value that is no instance of a class with the hook.
+    pub iface_disposes: Vec<Span>,
+    pub iface_dispose_calls: Vec<Span>,
+    /// What follows the `[Symbol.asyncDispose]()` of an `await using` local of an interface type:
+    /// an object whose class has the drop hook too is let go of without it.
+    pub iface_drops: Vec<Span>,
     /// Checking the hook call of such a cleanup: `[Symbol.dispose]()` is called as a method.
     pub using_hook: bool,
     /// Marks of locals: [`READONLY`] for one declared with a read-only array or collection type,
@@ -511,6 +518,9 @@ impl Frame {
             using_alias: None,
             using_disposes: vec![],
             using_drops: vec![],
+            iface_disposes: vec![],
+            iface_dispose_calls: vec![],
+            iface_drops: vec![],
             using_hook: false,
             using_tries: vec![],
             using_finallies: vec![],
