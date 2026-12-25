@@ -101,7 +101,8 @@ pub(crate) fn add_held_part() {
     add(&HELD_PARTS, 1);
 }
 
-/// Adds `n` variables a store was followed to, or functions looked at for a method's name, for what
+/// Adds `n` variables a store was followed to, functions looked at for a method's name, or types
+/// asked what they hold, for what
 /// the program's functions do with their arguments (`ownership::locked::summary`).
 pub(crate) fn add_lock_steps(n: u64) {
     add(&LOCK_STEPS, n);
@@ -355,7 +356,8 @@ pub struct CheckWork {
     pub change_walks: u64,
     /// Types looked into for what a value of a type may hold (`ownership::local_async::held_types`).
     pub held_parts: u64,
-    /// Variables a store was followed to, and functions looked at for a method's name, for what
+    /// Variables a store was followed to, functions looked at for a method's name and types asked
+    /// what they hold, for what
     /// the functions do with their arguments (`ownership::locked::summary`).
     pub lock_steps: u64,
 }

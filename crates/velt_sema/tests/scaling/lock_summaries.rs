@@ -1,7 +1,7 @@
 //! The checks of a lock's callback read what each function it may run does with its arguments
 //! (`ownership::locked::summary`, #7066). That followed every store through all the variables of
-//! the body it is linked to, and looked at every function of the program for each call that may
-//! run any method of a name.
+//! the body it is linked to, looked at every function of the program for each call that may run any
+//! method of a name, and asked at every expression, as often as it was walked, what its type holds.
 
 use super::common::programs::load_src;
 use super::{check_work, counted_work, serial, slopes_within};
@@ -59,7 +59,7 @@ fn what_functions_store_is_found_in_steps_that_grow_with_the_program() {
             panic!("{name}: {e}");
         }
     }
-    // A store of what no argument reaches tells nothing.
+    // A store of what no argument reaches tells nothing, and more code has no more types.
     let own = [20, 160].map(|n| steps(&stores(n, "new Row()")));
     assert_eq!(own[0], own[1], "stores of the function's own values");
 }

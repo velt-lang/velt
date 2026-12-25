@@ -14,15 +14,24 @@ pub(super) struct Asked<'a, 'm> {
 
 impl Facts for Asked<'_, '_> {
     fn inert(&mut self, t: TyId) -> bool {
-        *(self.known.inert.entry(t)).or_insert_with(|| Facts::inert(self.cx, t))
+        *(self.known.inert.entry(t)).or_insert_with(|| {
+            crate::check_work::add_lock_steps(1);
+            Facts::inert(self.cx, t)
+        })
     }
 
     fn holds_promise(&mut self, t: TyId) -> bool {
-        *(self.known.promise.entry(t)).or_insert_with(|| Facts::holds_promise(self.cx, t))
+        *(self.known.promise.entry(t)).or_insert_with(|| {
+            crate::check_work::add_lock_steps(1);
+            Facts::holds_promise(self.cx, t)
+        })
     }
 
     fn holds_shared(&mut self, t: TyId) -> bool {
-        *(self.known.shared.entry(t)).or_insert_with(|| Facts::holds_shared(self.cx, t))
+        *(self.known.shared.entry(t)).or_insert_with(|| {
+            crate::check_work::add_lock_steps(1);
+            Facts::holds_shared(self.cx, t)
+        })
     }
 
     fn structured_clone(&self) -> Option<DefId> {
