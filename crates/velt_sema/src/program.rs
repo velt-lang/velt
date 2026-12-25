@@ -265,6 +265,7 @@ fn build(
         .map(|t| cx.erase_type(t))
         .collect();
     let c_callbacks = c_callbacks(&cx);
+    let string_sites = cx.string_sites();
     let code_written = crate::ownership::code_written(&cx);
     let (extra_keys, extra_sources) = crate::extra_keys::program_types(&mut cx, &hooks_demanded);
     let source_members = match (&dyn_members, extra_keys.is_empty()) {
@@ -312,7 +313,7 @@ fn build(
         ..
     } = cx;
     let any_fn_views = fn_views.into_program();
-    let object_views = object_impls.views.into_program();
+    let object_views = object_impls.views.into_program(string_sites);
     let mut program = hir::Program {
         types: ty.table,
         defs: (defs.into_vec().into_iter())
