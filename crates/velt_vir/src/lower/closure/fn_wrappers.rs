@@ -32,7 +32,8 @@ use velt_sema::hir::{DefId, FnWrapped, PassMode, TyId, TyKind};
 use super::super::operand::proj;
 use super::super::{cfunc, cint, Cx, FnLower, ThunkKind, Work};
 use crate::vir::{
-    AggId, BinOp, Callee, Function, Inline, Local, Operand, Place, Proj, Rvalue, Terminator, Ty,
+    AggId, BinOp, Callee, Const, Function, Inline, Local, Operand, Place, Proj, Rvalue, StaticData,
+    StaticId, Terminator, Ty,
 };
 
 /// The field of a wrapper's environment saying what the wrapped value is (`KIND_*`).
@@ -347,6 +348,40 @@ impl<'c, 'h> FnLower<'c, 'h> {
         };
         let v = Rvalue::Aggregate(ca, vec![code, cint(0, Ty::Ptr)]);
         self.assign(proj(base, Proj::Field(WRAPPED)), v);
+    }
+
+    /// The environment of the function `def<targs>` made a value of a type whose other functions
+    /// throw, with code of its own for that type (`ThunkKind::Env`): a marked wrapper's of the
+    /// function's plain value (`KIND_FN`), which the values of every type lead to. Static data
+    /// without a drop, a clone or a transfer entry: nothing counts or copies it.
+    pub(in crate::lower) fn adapted_env(&mut self, def: DefId, targs: Vec<TyId>) -> Operand {
+        self.cx.note_fn_wrapper();
+        if !self.cx.boxing.fn_wrappers.get() {
+            return cint(0, Ty::Ptr);
+        }
+        let plain = self.cx.func(Work::Thunk(ThunkKind::Env(None), def, targs));
+        let agg = self.cx.wrapper_env_agg();
+        let (size, _) = self.cx.size_align(Ty::Agg(agg));
+        let at = self.cx.aggs[agg.0 as usize].fields[WRAPPED as usize].1;
+        // Memoized under a key no content has (alignment 0).
+        let key = (format!("adapted function {}", plain.0).into_bytes(), 0);
+        let id = match self.cx.static_map.get(&key) {
+            Some(&id) => id,
+            None => {
+                let id = StaticId(self.cx.statics.len() as u32);
+                self.cx.statics.push(StaticData {
+                    bytes: vec![0; size as usize],
+                    align: 8,
+                    relocs: vec![(at, Const::Func(plain))],
+                    ..Default::default()
+                });
+                self.cx.static_map.insert(key, id);
+                id
+            }
+        };
+        let env = Operand::Const(Const::Static(id), Ty::Ptr);
+        let tagged = Rvalue::Binary(BinOp::PtrAdd, env, cint(1, Ty::I64));
+        self.rvalue_temp(Ty::Ptr, tagged)
     }
 
     /// The code of rest entry `e`, instantiated as its closure is (it shares its generics).
@@ -687,13 +722,14 @@ impl<'c, 'h> FnLower<'c, 'h> {
         cur
     }
 
-    /// Is function value `e` a declared function, or a closure made here (or by the `let` of the
+    /// Is function value `e` a closure made here (or by the `let` of the
     /// variable it is) that is no wrapper? It needs no test, and without one LLVM may still see
     /// that nothing keeps the environment.
     pub(in crate::lower) fn wraps_nothing(&mut self, e: &velt_sema::hir::Expr) -> bool {
         use velt_sema::hir::ExprKind;
         let made = match e.kind {
-            ExprKind::FnRef(..) => return true,
+            // One of a type whose other functions throw is marked (`adapted_env`).
+            ExprKind::FnRef(..) => return false,
             ExprKind::Closure(d) => Some(d),
             ExprKind::Local(l, _) => self.let_closure(l),
             _ => None,

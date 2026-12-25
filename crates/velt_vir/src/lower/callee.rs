@@ -216,12 +216,17 @@ impl FnLower<'_, '_> {
             self.cx.meets(def, &targs, None, "its function type");
         }
         let adapt = (wanted != own).then_some(wanted).flatten();
-        let thunk = self.cx.func(Work::Thunk(ThunkKind::Env(adapt), def, targs));
+        let kind = ThunkKind::Env(adapt);
+        let thunk = self.cx.func(Work::Thunk(kind, def, targs.clone()));
         self.cx.note_fn_value(def, thunk);
         let a = self.cx.closure_agg();
+        let env = match adapt {
+            Some(_) => self.adapted_env(def, targs),
+            None => cint(0, Ty::Ptr),
+        };
         self.rvalue_temp(
             Ty::Agg(a),
-            Rvalue::Aggregate(a, vec![super::cfunc(thunk), cint(0, Ty::Ptr)]),
+            Rvalue::Aggregate(a, vec![super::cfunc(thunk), env]),
         )
     }
 

@@ -4,6 +4,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use velt_sema::hir::{self, Def, DefId, Mentions, Program, TyId, TyKind, TyTable};
 
 use super::super::any_proxy::PRELUDE_PROXY;
+use super::super::array_view_ops::STABLE_SORT;
 use super::types::{alike, fill, Binds};
 use super::{may_throw, scan, CanThrow, Made, Source, CHAIN};
 
@@ -103,6 +104,10 @@ impl<'p, 't> Solver<'p, 't> {
                             self.steps(d, f);
                         }
                     } else if self.type_throws(f) {
+                        let mut found = found;
+                        if f.name == STABLE_SORT {
+                            found.extend(self.view_sort());
+                        }
                         self.sources.push((Node::Fn(d), found));
                     }
                 }
@@ -153,6 +158,15 @@ impl<'p, 't> Solver<'p, 't> {
             self.same(Node::Fn(d), Node::Fn(made));
             self.fixed.extend([d, made]);
         }
+    }
+
+    /// What the stable sort of an array that is a view calls instead, for the sort's own type
+    /// parameters (array_view_ops.rs `view_sort_branch`): it may throw where the sort doesn't.
+    fn view_sort(&mut self) -> Option<Source> {
+        let hook = velt_common::std_hook!(array_view_sort);
+        let sort = (self.p.defs.iter()).position(|d| matches!(d, Def::Fn(f) if f.name == hook))?;
+        let own = [0, 1].map(|i| self.types.intern(TyKind::Param(i)));
+        Some(Source::Fn(DefId(sort as u32), own.to_vec()))
     }
 
     /// The generator function `d` gives a generator of the class's type, whatever its result says.
