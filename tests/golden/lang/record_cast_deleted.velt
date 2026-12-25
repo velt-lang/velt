@@ -1,0 +1,41 @@
+// A `delete` through the record an object is cast to: an optional property of the object goes, as
+// in JavaScript (#6427); one the object always has stays, with Node's `TypeError` for an object
+// that keeps its properties (record_cast_deleted.mjs seals that one).
+const made = new Proxy({}, {});
+type Link = { href?: string; target?: string };
+const base: Link = { href: "h", target: "t" };
+function drop(a: Record<string, string | undefined>, k: string) {
+  delete a[k];
+}
+const r = base as Record<string, string | undefined>;
+drop(r, "href");
+console.log(base.href, "href" in base, Object.keys(base).join(), base);
+console.log(r["href"], "href" in r, Object.keys(r).join(), r);
+drop(r, "href");
+drop(r, "other");
+console.log(Object.keys(r).length);
+base.href = "again";
+console.log(r["href"], Object.keys(r).join(), JSON.stringify(base));
+r["target"] = undefined;
+console.log("target" in base, Object.keys(base).join());
+delete r["target"];
+console.log("target" in base, Object.keys(base).join());
+
+// Through `any` values, and in a loop over the keys.
+const wide: { a?: number; b?: { n: number }; c?: string } = { a: 1, b: { n: 2 }, c: "s" };
+const w: Record<string, any> = wide;
+for (const k of Object.keys(w)) {
+  if (k !== "c") delete w[k];
+}
+console.log(wide, wide.b, w);
+
+// A property the object always has.
+const fixed: { a: string; b?: string } = { a: "x", b: "y" };
+const f = fixed as Record<string, string | undefined>;
+delete f["b"];
+try {
+  delete f["a"];
+} catch (e) {
+  console.log((e as Error).name, (e as Error).message);
+}
+console.log(fixed);

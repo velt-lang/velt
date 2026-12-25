@@ -31,7 +31,7 @@ type RecordJson = {
   target: string | null;
   registry: string;
   cache: string;
-  fromSource: bool;
+  fromSource: string;
   locked: bool;
   workspace: string | null;
   members: string[];
@@ -59,12 +59,12 @@ describe("the install record", () => {
     const lib = w.local("lib", `dependencies: { util: "1" }`);
     w.depends(`lib: { path: "../lib" }`, `velt: "0.6"`);
     const r = await record(w, w.app, { ...PLAIN, target: LINUX });
-    expect(r.format).toBe(1);
+    expect(r.format).toBe(2);
     expect(r.velt).toBe("0.6.0");
     expect(r.target).toBe(LINUX);
     expect(r.registry).toBe(w.loc.describe());
     expect(r.cache).toBe(w.loc.cache);
-    expect(r.fromSource).toBe(false);
+    expect(r.fromSource).toBe("");
     expect(r.locked).toBe(true);
     expect(r.workspace).toBe(null);
     expect(r.members).toEqual([]);
@@ -103,7 +103,9 @@ describe("the install record", () => {
     const w = new World();
     w.depends("");
     setEnv("VELT_NATIVE_FROM_SOURCE", "1");
-    expect((await record(w, w.app, PLAIN)).fromSource).toBe(true);
+    expect((await record(w, w.app, PLAIN)).fromSource).toBe("1");
+    setEnv("VELT_NATIVE_FROM_SOURCE", "0");
+    expect((await record(w, w.app, PLAIN)).fromSource).toBe("0");
     removeEnv("VELT_NATIVE_FROM_SOURCE");
   });
 

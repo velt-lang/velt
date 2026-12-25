@@ -45,6 +45,26 @@ pub(super) const PARTED: u8 = 1;
 /// The local is given another value after its declaration, moved, captured by a closure, or asked
 /// for the count of its object (`isUnique`, a `using` cleanup).
 pub(super) const GOES: u8 = 2;
+/// Reads of the local in a region nested deeper than its declaration (a loop) are checked
+/// ([`checked_read`]).
+pub(super) const CHECKED: u8 = 4;
+
+/// The local that `match (scrutinee) { arms }` reads where it is `null` only by mistake: the arm
+/// for the value, then one that panics (checked_place.rs).
+pub(super) fn checked_read(scrutinee: &hir::Expr, arms: &[hir::Arm]) -> Option<LocalId> {
+    use hir::ExprKind as K;
+    let (K::Local(id, UseMode::Borrow), [_, fail]) = (&scrutinee.kind, arms) else {
+        return None;
+    };
+    let panics = matches!(
+        fail.body.kind,
+        K::Call {
+            callee: hir::Callee::Intrinsic(hir::Intrinsic::Panic),
+            ..
+        }
+    );
+    panics.then_some(*id)
+}
 
 /// Result of the pre-pass.
 pub(super) struct Scan {
@@ -57,7 +77,7 @@ pub(super) struct Scan {
     /// `LInfo::zero_parts`.
     pub zero_parts: Vec<bool>,
     /// Per HIR local, whether it holds the value it is given to the end of its scope
-    /// ([`PARTED`], [`GOES`]). See lent_read.rs.
+    /// ([`PARTED`], [`GOES`]), and whether its reads are checked ([`CHECKED`]). See lent_read.rs.
     pub fate: Vec<u8>,
     /// Per HIR local: may it be given another value (`l = …`) after its declaration, also by a
     /// closure that borrows it?
@@ -392,6 +412,12 @@ impl<'h, 'p> FlagScan<'h, 'p> {
             | K::Tuple(es)
             | K::New { args: es, .. } => self.exprs(es),
             K::Match { scrutinee, arms } => {
+                // Once per run of a loop, say, not once per declaration.
+                if let Some(id) = checked_read(scrutinee, arms) {
+                    if self.depth > self.decl[id.0 as usize] {
+                        self.fate[id.0 as usize] |= CHECKED;
+                    }
+                }
                 self.expr(scrutinee);
                 self.nested(|s| {
                     for arm in arms {

@@ -1,0 +1,59 @@
+// http-server (internal): `FarDoor`, how a stream handed to a handler reaches its connection from any
+// task (h2/far_writer.velt).
+
+import { AbortController } from "velt/task";
+import { Bell } from "./bell";
+import { H2Connection } from "./connection";
+import { answerBell } from "./far_writer";
+import { taken } from "../unsent";
+
+/// How much may wait to be sent before more is taken from other tasks.
+const QUEUED: i64 = 65536;
+
+/// What a stream handed to a handler holds of its connection.
+export class FarDoor {
+  bell: shared<Mutex<Bell>>;
+  /// Whether the bell rang since the connection looked.
+  rung: shared<Atomic<bool>>;
+
+  constructor() {
+    this.bell = shared(new Mutex<Bell>(new Bell()));
+    this.rung = shared(new Atomic<bool>(false));
+  }
+}
+
+/// The connection's door, made with its first streamed body.
+export function farDoor(c: H2Connection): FarDoor {
+  let door = c.door;
+  if (door == null) {
+    door = new FarDoor();
+    c.door = door;
+    void attend(c, door);
+  }
+  return door;
+}
+
+/// Answers `door`'s bell on the connection's task until the connection ended, no faster than the client
+/// takes what is written.
+async function attend(c: H2Connection, door: FarDoor) {
+  try {
+    while (true) {
+      const w = new AbortController();
+      const rung = w.signal;
+      const over = door.bell.with((b) => {
+        b.wake = w;
+        return b.over;
+      });
+      if (over) {
+        return;
+      }
+      if (!answerBell(c)) {
+        await rung.whenAborted();
+      } else if (c.flush() > QUEUED) {
+        await taken(c.conn, QUEUED as number, c.opts.writeTimeout);
+      }
+    }
+  } catch (e) {
+    // The client is gone: `run` finds that too, and closes the door.
+  }
+}

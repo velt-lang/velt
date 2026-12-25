@@ -48,14 +48,14 @@ manifest), `native headers`, `native build` and `clean --cache`.
 `<package>/target/velt/install-<triple>.json` (`install-none.json` for a command without a target): the
 packages of the last install, so that a build opens them without resolving anything.
 `packages/vpm/src/install/record.velt` writes it, `crates/vpm/src/record.rs` reads it, and both have its
-`format` (1).
+`format` (2).
 
 | Field | |
 |---|---|
 | `format`, `velt` | the format, and the version of the toolchain that wrote it |
 | `target` | the target triple, or `null` |
 | `registry`, `cache` | the registry asked (a URL or a directory) and the cache directory |
-| `fromSource` | whether `$VELT_NATIVE_FROM_SOURCE` was `1` |
+| `fromSource` | `$VELT_NATIVE_FROM_SOURCE`, `""` when it isn't set |
 | `locked` | whether `--locked` accepts the lockfile as it is |
 | `workspace`, `members` | the workspace's root, or `null`, and its members' directories |
 | `inputs` | every manifest, the lockfile and the workspace file, each with its SHA-256 (`""` for one that wasn't there) |
@@ -66,7 +66,8 @@ packages of the last install, so that a build opens them without resolving anyth
 Paths have `/` on every system.
 
 A record is **current** when its `format` and `velt` are the reader's; its target, registry, cache and
-`fromSource` are this command's; `locked` is true if the command has `--locked`; the workspace found and
+`fromSource` are this command's; its first package is the one that is built (a copied directory brings the
+original's record); `locked` is true if the command has `--locked`; the workspace found and
 its members are the same; every input has the hash it had; and every fetched tree passes the check a
 no-op build makes (`TreeCheck::Directories`). Otherwise `veltc` asks for `install` and reads it again.
 
