@@ -6,14 +6,12 @@ import {
   arrayTake,
   hash,
   hashBySecret,
-  holdsDynamic,
   holdsNull,
   holdsString,
   keyEq,
   needsDrop,
   nullAs,
   share,
-  slotSize,
 } from "velt/lang/intrinsics";
 import {
   MAP_ADVANCE,
@@ -59,7 +57,6 @@ import { AnyEntries } from "velt/lang/map/any_entries";
 import { cursorStep, iteratorCursor, MapCursor } from "velt/lang/map/cursor";
 import { entryWalk, keyWalk, valueWalk } from "velt/lang/map/walk";
 import { ReadonlySetLike } from "./set_like";
-import { mapReleaseMarked, STRING_BYTES } from "velt/lang/map/gone";
 import { SPREAD, textBySecret } from "velt/lang/map/spread";
 import { COMPACT_MIN_DEAD, FIB, POS_MASK } from "velt/lang/map/layout";
 
@@ -263,15 +260,6 @@ export class Map<K, V> implements ReadonlySetLike<K> {
       return true;
     }
     this.dead++;
-    if (
-      holdsNull(nullAs<V>()) &&
-      holdsString(this.entryKeys[e]) &&
-      !holdsDynamic(this.entryKeys[e]) &&
-      slotSize<K>() == STRING_BYTES
-    ) {
-      mapReleaseMarked(this, e);
-      return true;
-    }
     if (needsDrop(this.entryKeys[e])) {
       // Taken before the value goes: a `[Symbol.dispose]` the value's drop runs may change the map,
       // and another entry may be at `e` then. The key is dropped at the end, as the newest

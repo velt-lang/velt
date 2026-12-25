@@ -116,7 +116,7 @@ export function mapLiveDeepEquals<K, V>(m: Map<K, V>, other: Map<K, V>, deep: bo
 /**
  * Whether entry `e`, whose value is null and whose `V` includes null, is live (holds a null
  * value) rather than deleted: true when the map has no tombstones, else by its key where a deleted
- * one is marked (gone.velt), else when a slot of the index still points at it (a delete removes the entry's slot at once, and leaves zeros for a key
+ * one is marked (gone.velt), else when a slot of the index still points at it (a delete removes the entry's slot at once, and empties a key's place
  * that needs dropping, which every `hash` takes). It probes from the home of the entry's key's
  * current hash, so while the map has tombstones it misses an entry whose tuple key changed since
  * it was set (`forEach`, `for...of` and the formatting and JSON glue then skip it; the bulk
