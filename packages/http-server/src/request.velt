@@ -11,8 +11,8 @@ import { utf8DecodeLossy } from "velt/encoding";
 import { IoError } from "velt/io";
 import { BodyTooLarge } from "./errors";
 
-/// A request: its head and its body, read on demand. Valid while the handler runs: the server
-/// reads the next request into the same buffer.
+/// A request: its head and its body, read on demand. Valid while the handler runs; one that a
+/// program keeps longer stays its own request's, whose body is over.
 export abstract class HttpRequest {
   /// The connection stays open after the response (HTTP/1.1 unless `Connection: close`;
   /// always over HTTP/2).
@@ -27,7 +27,8 @@ export abstract class HttpRequest {
   /// Whether the path (the target up to `?`) is `p`, without making a string.
   abstract pathIs(p: string): bool;
 
-  /// The path: the request target up to `?` (`/users/1`).
+  /// The path: the request target up to `?` (`/users/1`), without the `http://host` of an
+  /// absolute one.
   abstract path(): string;
 
   /// The query after `?`, without it, or `""`.

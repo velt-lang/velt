@@ -78,14 +78,21 @@ impl FnCx<'_, '_> {
         if self.frameless() || !self.fn_widens(h.ty, exp, true) {
             return Err(h);
         }
+        // Its result or a parameter holding the same two types converts only as it is.
+        if !self.cx.wraps_fn(h.ty, exp) {
+            return Err(h);
+        }
         // Checked as a trial: what doesn't convert is reported by the wrapper's check, rolled
         // back to the mismatch the caller reports.
         let mark = Mark::here(self.cx);
         let frames = self.trial_frames();
         let keep = h.clone();
         let (from, span, exact) = (h.ty, h.span, self.exact_fn(&h));
-        match self.adapt_fn(h, exp) {
-            Ok(w) if !mark.own_failed(self.cx) && w.ty == exp => {
+        let made = self.adapt_fn(h, exp);
+        let fits = matches!(&made, Ok(w) if !mark.own_failed(self.cx) && w.ty == exp);
+        self.cx.wrapped_fn(fits);
+        match made {
+            Ok(w) if fits => {
                 // A rest parameter taking only `exp`'s arguments hides the others; a function
                 // taking fewer parameters is widened (`crate::fn_hiding`).
                 if matches!(self.cx.ty.kind(from), TyKind::FnPtr { rest: true, .. })
@@ -514,7 +521,9 @@ impl FnCx<'_, '_> {
     /// ones? `fewer`: a function taking fewer parameters counts.
     /// Whether each of `to`'s converts to `from`'s, and `from`'s result and errors to `to`'s,
     /// is what the wrapper's check finds (the conversions of arguments and results, object
-    /// copies included).
+    /// copies included). But for a result that never arrives: only a function that gives none
+    /// converts to one (#4929). The wrapper's check doesn't ask, as an arrow whose context
+    /// expects `never` has the result of its body (`closure`, `never_ctx`).
     pub(super) fn fn_widens(&self, from: TyId, to: TyId, fewer: bool) -> bool {
         let t = &self.cx.ty;
         match (t.kind(from), t.kind(to)) {
@@ -539,7 +548,8 @@ impl FnCx<'_, '_> {
                 // => R`): the wrapper's call packs the arguments past `from`'s fixed ones.
                 let packs =
                     *frest && !*trest && fp.len() <= tp.len() + 1 && !self.packs_absent(from, to);
-                (same || fewer || packs) && !t.has_error(from) && !t.has_error(to)
+                let arrives = t.is_bottom(*tr) && !t.is_bottom(*fr);
+                (same || fewer || packs) && !arrives && !t.has_error(from) && !t.has_error(to)
             }
             _ => false,
         }

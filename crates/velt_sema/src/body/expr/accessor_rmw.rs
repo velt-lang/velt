@@ -366,7 +366,7 @@ impl FnCx<'_, '_> {
 
     /// `v` converted to `ty`, except that for a nullable `ty` a value that is never null keeps
     /// its non-null type (TypeScript's type of the expression; the setter call wraps it).
-    fn value_for(&mut self, v: &ast::Expr, ty: hir::TyId) -> hir::Expr {
+    pub(super) fn value_for(&mut self, v: &ast::Expr, ty: hir::TyId) -> hir::Expr {
         let h = self.expr_coerce(v, ty, Want::Move);
         match h.kind {
             H::WrapSome(inner) => *inner,
@@ -403,7 +403,7 @@ impl FnCx<'_, '_> {
     /// Is `obj` a variable that no call can assign another object to: a module `const`, or a
     /// local of this function that no closure assigns? (A field, or a module `let`, may be
     /// assigned by the getter that runs before the setter.)
-    fn only_written_here(&self, obj: &hir::Expr) -> bool {
+    pub(super) fn only_written_here(&self, obj: &hir::Expr) -> bool {
         match obj.kind {
             H::Global(d) => self.cx.global(d).is_some_and(|g| !g.mutable),
             H::Local(l, _) => {
@@ -473,6 +473,11 @@ impl FnCx<'_, '_> {
         let l = self.new_local(name, ty, false, span, LocalKind::Temp);
         let scope = self.f.scopes.last_mut().expect("ICE: no scope");
         scope.names.insert(name.to_string(), l);
+        // `(xs ??= v)[i] = x` with a `v` that is `any` (`nullish_assigned_read`): still tested
+        // where it is used.
+        if matches!(init.kind, H::Block(_)) {
+            self.note_trusted_local(l, None, Some(&init));
+        }
         let init = Some(init);
         stmts.push(stmt(hir::StmtKind::Let { local: l, init }, span));
         l

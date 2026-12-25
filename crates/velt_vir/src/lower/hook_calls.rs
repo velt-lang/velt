@@ -63,9 +63,11 @@ pub mod ty {
         BufferView,
         CString,
         ClassMarker,
+        Date,
         Error,
         HostRef,
         HostSettled,
+        IteratorHelper,
         Map,
         Ptr,
         Record,
@@ -382,7 +384,9 @@ impl<R> Call<R> {
     ) -> Self {
         let task = super::module_state::executor_task_hook(name);
         // A task or timer hook, called from its module or from the executor's object alike.
-        lw.cx.sched_used |= task.is_some();
+        if task.is_some() {
+            lw.cx.sched_does(super::sched::USED);
+        }
         let Some(def) = lw.cx.std_hook_if_loaded(name) else {
             // A prebuilt hook whose module the program doesn't load: sema declared it.
             if let Some(hook) = prebuilt_named(name) {
@@ -639,17 +643,22 @@ impl<R> Call<R> {
         lw.call_std_hook(self.def, self.targs, self.argv)
     }
 
-    /// The call of a hook that throws `ToString`'s `TypeError` (velt_common
-    /// `std_hooks::text_faults`), as a user call: its owned result; the error goes where
-    /// `frozen_fault` sends it.
-    pub(super) fn emit_fault(self, lw: &mut FnLower<'_, '_>) -> Operand {
+    /// The call of a hook that throws, its error going where one of a user call goes: to this
+    /// function's `catch`, or on to its caller.
+    pub(super) fn emit_thrown(self, lw: &mut FnLower<'_, '_>) -> Operand {
         self.not_declared(lw);
         let (ret, throws) = lw.cx.call_sig(lw.cx.fn_def(self.def));
         let ret = lw.cx.subst(ret, &self.targs);
         let throws = throws.map(|t| lw.cx.subst(t, &self.targs));
         let f = lw.cx.func_for(self.def, self.targs);
-        let argv = self.argv;
-        lw.frozen_fault(|lw| lw.finish_call(Callee::Func(f), argv, ret, throws))
+        lw.finish_call(Callee::Func(f), self.argv, ret, throws)
+    }
+
+    /// The call of a hook that throws `ToString`'s `TypeError` (velt_common
+    /// `std_hooks::text_faults`), as a user call: its owned result; the error goes where
+    /// `frozen_fault` sends it.
+    pub(super) fn emit_fault(self, lw: &mut FnLower<'_, '_>) -> Operand {
+        lw.frozen_fault(|lw| self.emit_thrown(lw))
     }
 }
 

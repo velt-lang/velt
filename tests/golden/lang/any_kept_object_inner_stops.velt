@@ -1,0 +1,12 @@
+// The same for a member of an object inside the one written (#5849).
+class O {
+  p: { n: i32 } = { n: 0 };
+  q: { n: i32 }[] = [];
+  d: { a: { b: i32 } | null; k?: u8 } = { a: null };
+}
+const o = new O();
+const a: any = o;
+a.d = { a: { b: 1 }, k: 1 };
+console.log(o.d.a?.b, o.d.k);
+a.d = { a: { b: 1e10 } };
+console.log(o.d.a?.b);

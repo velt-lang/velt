@@ -65,6 +65,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             cast_fail: Default::default(),
             any_write: false,
             any_exact_args: false,
+            keeps_members: false,
             any_fn_code: None,
             view_loops: Default::default(),
             str_datas: vec![],
@@ -85,6 +86,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
             scope_ends: FxHashMap::default(),
             asyncx: None,
             lazy_call: false,
+            raw_leaf: false,
+            awaited_error: false,
             lazy_returns: vec![],
             awaited_call: false,
             awaited_result: None,
@@ -110,6 +113,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             key_mode: false,
             bits_mode: false,
             init_locals: None,
+            init_flagged: vec![],
             ctor_self: None,
             init_stack: vec![],
             frame_closures: FxHashSet::default(),
@@ -129,7 +133,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
             cancelling: false,
             proxy_routes: false,
             held_orders: vec![],
+            kept_now: FxHashMap::default(),
+            named_again: FxHashMap::default(),
             spread_reads: None,
+            spreads_late: vec![],
             spread_vars: vec![],
             any_call_routes: false,
             cast_routes: false,
@@ -144,6 +151,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
             uncaught_glue: super::frozen_mark::UncaughtVia::Inline,
             record_fill: 0,
             copied_members: false,
+            string_site: false,
+            string_fill: false,
             element: None,
             any_memo: None,
             items_up: None,
@@ -331,7 +340,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             .filter_map(|k| Some((f.params.get(k.param as usize)?.local, k.clone())))
             .collect();
         lw.declare_drop_flags(f, &scan);
-        if !lw.cx.by_ref_params.contains(&(def, lw.targs.clone())) {
+        if !lw.cx.by_ref_param(def, &lw.targs) {
             for p in &f.params {
                 lw.copy_modified_param(f, p);
                 let i = p.local.0 as usize;
@@ -343,6 +352,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         }
         let abi = lw.cx.ret_abi(ret, lw.throws);
         lw.lazy_returns = lw.cx.lazy_returns_of(def, f);
+        lw.call_same_fn(def, f);
         lw.lower_body(f);
         lw.by_mode_done();
         lw.describe_locals(f, f.params.len());
@@ -351,11 +361,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
         match caller {
             // `_L` never follows a mangled name or `_T` list, so instances stay distinct.
             Some(super::srcloc::ARG_LOC) => symbol.push_str("_LA"),
-            // The file by the order lowering meets it, not its `FileId`: what else is loaded, and
-            // when (lazy-std.md "Loading on demand"), does not change the symbol.
             Some(at) => {
-                let file = lw.cx.number_of(super::program::Numbered::File, at.file);
-                symbol.push_str(&format!("_L{}_{}_{}", file, at.line, at.col))
+                let file = lw.cx.file_tag(at.file);
+                symbol.push_str(&format!("_L{file:x}_{}_{}", at.line, at.col))
             }
             None => {}
         }
@@ -401,7 +409,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             self.new_local(Ty::Ptr, Some("env".into()))
         });
         let captured: FxHashSet<_> = f.captures.iter().map(|c| c.inner).collect();
-        let by_ref = self.cx.by_ref_params.contains(&(def, self.targs.clone()));
+        let by_ref = self.cx.by_ref_param(def, &self.targs);
         // Params passed in a register (`reg_param`): (HIR local, VIR param, its slot layout).
         let mut in_regs: Vec<(usize, Vec<Local>, RegParam)> = vec![];
         // A rest parameter that is a tuple here, taken as its elements (`rest_tuple_params.rs`).
@@ -601,7 +609,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         };
         self.proxy_routes = self.user_body || in_module(&velt_common::std_modules::PROXY_MODULES);
         self.any_call_routes =
-            self.user_body || in_module(&velt_common::std_modules::ANY_CALL_MODULES);
+            self.user_body || in_module(velt_common::std_modules::ANY_CALL_MODULES);
         self.cast_routes = in_module(&velt_common::std_modules::CAST_CATCH_MODULES);
         // Before a param moves into its cell: a state dropped unstarted still holds the value.
         if self.asyncx.is_some() {
@@ -782,6 +790,7 @@ impl LInfo {
             cursor: None,
             fate: super::flags::GOES,
             held: false,
+            some: None,
         }
     }
 }

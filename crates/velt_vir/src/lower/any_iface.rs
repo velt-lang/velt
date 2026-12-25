@@ -240,23 +240,14 @@ impl Cx<'_> {
 
     /// Does some `any` value made so far hold a `t`?
     pub(super) fn held_as_any(&self, t: TyId) -> bool {
-        super::record::answer("held_as_any", t, || self.facts.dyn_types.contains(&t))
+        // So far: which functions were built before this one.
+        super::record::own("what any values hold so far");
+        self.facts.dyn_types.contains(&t)
     }
 
-    /// The types `any` values hold that convert to the interface type `ty` (module docs).
-    fn iface_sources(&mut self, ty: TyId) -> Vec<Source> {
-        super::record::answer_as(
-            "iface_sources",
-            ty,
-            || self.find_iface_sources(ty),
-            |found| found.iter().map(|s| s.desc_ty).collect::<Vec<_>>().say(),
-        )
-    }
-
-    fn find_iface_sources(&mut self, ty: TyId) -> Vec<Source> {
-        let TyKind::Dyn(iface, to) = self.kind(ty) else {
-            return vec![];
-        };
+    /// The types `any` values hold so far, in an order that only the program decides.
+    pub(super) fn types_held_as_any(&mut self) -> Vec<TyId> {
+        super::record::own("what any values hold so far");
         let mut held: Vec<TyId> = self.facts.dyn_types.iter().copied().collect();
         // In the order of the types' spelling, not of their ids: sema numbers types in the order
         // it meets them, which differs as std's modules load on demand or up front, and the order
@@ -268,6 +259,15 @@ impl Cx<'_> {
             let desc = self.lay.vtables.get(&VtableKey::Impl(any_imp, *t));
             (self.type_key(*t), desc.map_or(u32::MAX, |s| s.0))
         });
+        held
+    }
+
+    /// The types `any` values hold that convert to the interface type `ty` (module docs).
+    fn iface_sources(&mut self, ty: TyId) -> Vec<Source> {
+        let TyKind::Dyn(iface, to) = self.kind(ty) else {
+            return vec![];
+        };
+        let held = self.types_held_as_any();
         let adapter = self.dynamic_adapter(iface, &to);
         let mut out = vec![];
         for t in held {
@@ -483,7 +483,7 @@ impl FnLower<'_, '_> {
         if member {
             sources.retain(|s| self.keeps_literals(s.imp_ty, ty));
         }
-        let new = self.cx.facts.proxy_new;
+        let new = self.cx.facts.proxy_new.get();
         super::record::asked("proxy_new", || ().say(), || new.say());
         if self.cx.boxing.proxies_anywhere.get() || new {
             self.proxy_to_iface(data, desc, &dest, ty, &sources);
@@ -677,6 +677,12 @@ impl Cx<'_> {
     /// The glue `g` of `ty` that depends on the types `any` values hold (`AnyIface`,
     /// `AnyNumeric`), built last ([`Cx::build_iface_glues`]).
     pub(super) fn late_glue(&mut self, g: Glue, ty: TyId) -> vir::FuncId {
+        let id = self.find_late_glue(g, ty);
+        super::record::called(id);
+        id
+    }
+
+    fn find_late_glue(&mut self, g: Glue, ty: TyId) -> vir::FuncId {
         let work = Work::Glue(g, ty);
         if let Some(&f) = self.work_map.get(&work) {
             return f;

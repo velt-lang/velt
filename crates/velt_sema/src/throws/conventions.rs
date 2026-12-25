@@ -43,6 +43,11 @@ pub(super) fn check_group(cx: &mut Ctx, g: &Group) {
         // returns (a `Promise<T>` written without an error type, `promise_sites`).
         let generic_ret = cx.ty.promise_payload(ret).is_none();
         if g.promise && !is_getter && !generic_ret && returns_errors(cx, m, ret, e) {
+            // Its callers read one type: an `Error` allows a `TypeError`, but a promise that
+            // rejects with the one is no promise that rejects with either.
+            if cx.canon_error(cx.ty.promise_error(ret)) != cx.canon_error(Some(e)) {
+                widens_result(cx, m, ret, e);
+            }
             continue;
         }
         // What only its calls through `any` throw is no error: it ends the program where it
@@ -188,15 +193,21 @@ fn failing_member(cx: &mut Ctx, g: &Group, d: DefId) -> Option<(Span, String)> {
     None
 }
 
-/// The method that synthesized entry `m`, no async method, calls.
+/// The method that synthesized entry `m`, no async method, calls, also through another entry (one
+/// that converts the result of the one that dispatches).
 fn dispatched(cx: &Ctx, m: DefId) -> Option<DefId> {
-    let f = cx.fn_info(m);
-    if f.source.is_some() || f.is_async {
-        return None;
-    }
-    match f.throw_srcs.as_slice() {
-        [ThrowSrc::Call(d, ..)] => Some(*d),
-        _ => None,
+    let mut found = None;
+    let mut m = m;
+    loop {
+        let f = cx.fn_info(m);
+        if f.source.is_some() || f.is_async {
+            return found;
+        }
+        match f.throw_srcs.as_slice() {
+            [ThrowSrc::Call(d, ..)] => m = *d,
+            _ => return found,
+        }
+        found = Some(m);
     }
 }
 

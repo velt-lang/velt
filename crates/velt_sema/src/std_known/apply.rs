@@ -4,10 +4,10 @@ use std::ops::Range;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::file::{Record, CLOSED, CLOSED_BEYOND, SKIPS, SKIPS_BEYOND};
+use super::file::{Record, CLOSED, CLOSED_BEYOND, KEEPS_THIS, NEW, SKIPS, SKIPS_BEYOND};
 use super::{set_modes, tag, StdKnown};
 use crate::ctx::{Ctx, Item};
-use crate::defs::{BodyState, DeclaredThrows, DefInfo, RetSource};
+use crate::defs::{AdtInfo, BodyState, DeclaredThrows, DefInfo, FnKind, RetSource};
 use crate::hir::{DefId, TyId, TyKind};
 use crate::{CheckOptions, Loads, SourceModule};
 
@@ -17,7 +17,7 @@ pub(crate) struct Applied {
     /// The program can use the table ([`plan`]).
     on: bool,
     /// Per function whose body needn't be checked: its modes, a name of the table.
-    skips: FxHashMap<DefId, u32>,
+    skips: FxHashMap<DefId, Record>,
     /// The std classes a class of the program extends, through any number of classes, by name.
     extended: FxHashSet<String>,
     /// Per set of the table asked for: whether [`Applied::extended`] has a name of it.
@@ -105,18 +105,49 @@ pub(crate) fn plan(cx: &mut Ctx, from: u32) {
     }
 }
 
-/// Does the program bring code std runs without naming it: a C function that may call back, an
-/// `extend` block, whose methods std's code could find, or `Proxy`, whose traps any access of a
-/// value can run?
+/// Does the program bring code std runs without naming it: C code that may call back
+/// ([`calls_back`]), a host function, an `extend` block of a type that isn't the program's own,
+/// whose methods std's code could find, or `Proxy`, whose traps any access of a value can run?
+///
+/// Methods of an `extend` block of the program's own class are as the class's own: a function of
+/// std that a value of the class can reach is told from the types of its parameters.
 fn brings_code(cx: &Ctx) -> bool {
     let own = |module: usize| !cx.modules[module].is_std;
-    let c = (cx.info.iter()).any(
-        |d| matches!(d, DefInfo::Fn(f) if (f.c.is_some() || f.host.is_some()) && own(f.module)),
-    );
+    let host =
+        (cx.info.iter()).any(|d| matches!(d, DefInfo::Fn(f) if f.host.is_some() && own(f.module)));
+    let of_program = |t: TyId| match cx.ty.kind(t) {
+        TyKind::Adt(d, _) => cx.adt(*d).is_some_and(|a| own(a.module)),
+        _ => false,
+    };
     let extends = (cx.extensions.iter())
+        .filter(|x| !of_program(x.target))
         .flat_map(|x| x.methods.values())
         .any(|m| cx.try_fn(m.def).is_some_and(|f| own(f.module)));
-    c || extends || cx.wasm32 || cx.prelude_adt("Proxy").is_some()
+    host || extends || calls_back(cx) || cx.wasm32 || cx.prelude_adt("Proxy").is_some()
+}
+
+/// Can C code the program declares call a function of the program's? Only one it is given: the
+/// address of an `@export` function, or a pointer to a function (`CFunction`, `NativeCallback`),
+/// which a module that makes one, or has a C function that takes one, names.
+fn calls_back(cx: &Ctx) -> bool {
+    let own = |f: &crate::defs::FnInfo<'_>| !cx.modules[f.module].is_std;
+    let c = (cx.info.iter()).any(|d| matches!(d, DefInfo::Fn(f) if f.c.is_some() && own(f)));
+    let exports = || (cx.c_exports.iter()).any(|e| cx.try_fn(e.def).is_some_and(own));
+    c && (exports() || names_c_pointers(cx))
+}
+
+/// Has a module of the program a name for a pointer to a function C can call, its own or a
+/// namespace's (`ffi.CFunction`)?
+fn names_c_pointers(cx: &Ctx) -> bool {
+    let pointers = [
+        velt_common::std_hook!(ffi_c_function_type),
+        velt_common::std_item!(ffi_native_callback, "NativeCallback"),
+    ]
+    .map(|n| cx.std_def(n));
+    let named = |i: &Item| pointers.contains(&Some(*i));
+    (0..cx.modules.len())
+        .filter(|&m| !cx.modules[m].is_std)
+        .any(|m| cx.scopes[m].items.values().any(named))
 }
 
 /// `Proxy`'s module came in while the program was checked with the table: it is refused, so the
@@ -131,14 +162,32 @@ pub(crate) fn refuse_proxy(cx: &Ctx) {
     }
 }
 
-/// The std classes the program's classes extend, with the classes those extend.
+/// The std classes whose methods the program's classes may change, with the classes those extend:
+/// the bases of each class of the program, but for an error class with nothing of its own to run
+/// but a constructor (`class AppError extends Error { constructor(readonly code: number) … }`): to
+/// std's code it is as its base is, since a call on it runs the base's methods, and only the
+/// program makes one. Of another class std can make one, with its constructor (`speciesNew`).
 fn extended(cx: &Ctx) -> FxHashSet<String> {
+    let own = |module: usize| !cx.modules[module].is_std;
+    // The classes with a method, an accessor or what a decorator or a mixin made of one.
+    let runs: FxHashSet<DefId> = (cx.info.iter())
+        .filter_map(|d| match d {
+            DefInfo::Fn(f) if own(f.module) && f.kind != FnKind::Ctor => f.owner,
+            _ => None,
+        })
+        .collect();
+    let error = cx.prelude_adt("Error");
     let mut out = FxHashSet::default();
-    for d in cx.info.iter() {
+    for (i, d) in cx.info.iter().enumerate() {
         let DefInfo::Adt(a) = d else {
             continue;
         };
-        if cx.modules[a.module].is_std {
+        if !own(a.module) {
+            continue;
+        }
+        let d = DefId(i as u32);
+        let is_error = error.is_some_and(|e| cx.class_extends(d, e));
+        if is_error && !runs.contains(&d) && !hides_a_member(cx, a) {
             continue;
         }
         let mut base = a.base;
@@ -153,6 +202,26 @@ fn extended(cx: &Ctx) -> FxHashSet<String> {
         }
     }
     out
+}
+
+/// Has class `a` a field in the place of a method or an accessor of a class it extends? One that
+/// gives a field it has from there another first value (`name = "AppError"`) is not one of its own
+/// (`AdtInfo::redefined`).
+fn hides_a_member(cx: &Ctx, a: &AdtInfo<'_>) -> bool {
+    let fields = &a.fields[a.own_fields_start..];
+    let mut hides = false;
+    let mut base = a.base;
+    while let Some(TyKind::Adt(b, _)) = base.map(|b| cx.ty.kind(b)).filter(|_| !hides) {
+        let Some(b) = cx.adt(*b) else {
+            break;
+        };
+        let is = |key: &String, name: &str| {
+            key == name || key.strip_prefix("set ").is_some_and(|k| k == name)
+        };
+        hides = (fields.iter()).any(|f| b.methods.keys().any(|k| is(k, &f.name)));
+        base = b.base;
+    }
+    hides
 }
 
 /// Is `d` a function of std's own, not a copy of one for a class of the program?
@@ -197,7 +266,7 @@ fn function(cx: &mut Ctx, table: &StdKnown, d: DefId, r: Record) {
         }
     }
     if r.flags & skips != 0 {
-        cx.std_known.skips.insert(d, u32::from(r.modes));
+        cx.std_known.skips.insert(d, r);
     }
 }
 
@@ -254,6 +323,17 @@ pub(crate) fn skips(cx: &Ctx, d: DefId) -> bool {
     cx.std_known.skips.contains_key(&d)
 }
 
+/// Is the result of std function `d`, whose body the check doesn't have, a new value, or what
+/// constructor `d` makes one nothing else has yet?
+pub(crate) fn gives_new(cx: &Ctx, d: DefId) -> bool {
+    (cx.std_known.skips.get(&d)).is_some_and(|r| r.flags & NEW != 0)
+}
+
+/// Does std method `d`, whose body the check doesn't have, keep its `this` to itself?
+pub(crate) fn keeps_this(cx: &Ctx, d: DefId) -> bool {
+    (cx.std_known.skips.get(&d)).is_some_and(|r| r.flags & KEEPS_THIS != 0)
+}
+
 /// Leaves out of `refs`, from `from` on what the live code of definition `d` calls, the functions
 /// the check can do without, when `d` is std's: they stay unchecked. The program's own calls of
 /// one have its body checked (`returns::ret_of`), as has one whose result comes from its body.
@@ -266,12 +346,15 @@ pub(crate) fn leave_out(cx: &Ctx, d: DefId, refs: &mut Vec<DefId>, from: usize) 
     if !cx.std_known.on || !cx.modules[module].is_std {
         return;
     }
-    let written = |r: DefId| {
-        let known = |f: &crate::defs::FnInfo<'_>| matches!(f.ret_source, RetSource::Known);
-        cx.try_fn(r).is_some_and(known)
-    };
     let called = refs.split_off(from);
-    refs.extend((called.into_iter()).filter(|&r| !(skips(cx, r) && written(r))));
+    refs.extend(called.into_iter().filter(|&r| !unseen(cx, r)));
+}
+
+/// Can the check leave std function `d` unchecked where no code of the program names it: one that
+/// std's code calls ([`leave_out`]), or that is live with its class or because C calls it?
+pub(crate) fn unseen(cx: &Ctx, d: DefId) -> bool {
+    let written = |f: &crate::defs::FnInfo<'_>| matches!(f.ret_source, RetSource::Known);
+    cx.std_known.on && skips(cx, d) && cx.try_fn(d).is_some_and(written)
 }
 
 /// Gives the functions whose bodies were not checked the modes theirs would have
@@ -286,7 +369,8 @@ pub(crate) fn modes(cx: &mut Ctx) {
             .map(|&d| cx.fn_info(d).name.clone())
             .collect(),
     );
-    let skips: Vec<(DefId, u32)> = cx.std_known.skips.iter().map(|(&d, &m)| (d, m)).collect();
+    let modes = |(&d, r): (&DefId, &Record)| (d, u32::from(r.modes));
+    let skips: Vec<(DefId, u32)> = cx.std_known.skips.iter().map(modes).collect();
     for (d, modes) in skips {
         let text = table.name(modes).unwrap_or_default();
         let f = cx.fn_info_mut(d);

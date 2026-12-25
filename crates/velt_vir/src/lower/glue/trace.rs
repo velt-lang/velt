@@ -36,7 +36,7 @@ impl Cx<'_> {
         let block = matches!(self.kind(c), TyKind::Array(_)) || self.is_record_shaped(c);
         block
             && self.collects_cycles()
-            && !self.has_weak()
+            && !self.weak_graph()
             && !self.lock_counted(c)
             && !self.proxiable(c)
     }
@@ -148,12 +148,7 @@ impl FnLower<'_, '_> {
                 let done = self.new_block();
                 let some = self.option_is_some(&place, ty);
                 self.when(some, done);
-                // A nullable reference is the pointer itself, with no tag before it.
-                let held = match self.cx.ty(ty) {
-                    Ty::Ptr => place,
-                    _ => proj(&place, Proj::Field(1)),
-                };
-                self.trace_part(held, e, tv);
+                self.trace_part(proj(&place, Proj::Field(1)), e, tv);
                 self.goto(done);
                 self.switch_to(done);
             }

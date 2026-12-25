@@ -16,6 +16,8 @@ export const INSPECT = Symbol.for("nodejs.util.inspect.custom");
 export const TYPED_ARRAY_KIND = Symbol.for("velt.typedArray.kind");
 /** `xs[i]` of an array where JS reads `undefined` past the end. */
 export const ARRAY_GET = Symbol("arrayGet");
+/** Arrays: `[i, xs[i]]`, what a `for...of` over `xs.entries()` reads at each step. */
+export const ARRAY_ENTRY_AT = Symbol("arrayEntryAt");
 /** `xs.reduce(f)` without an initial value: the first element starts the accumulation. */
 export const ARRAY_REDUCE_FIRST = Symbol("arrayReduceFirst");
 /** `xs.reduceRight(f)` without an initial value: the last element starts the accumulation. */
@@ -39,6 +41,14 @@ export const JSON_INSPECT = Symbol("jsonInspect");
 export const JSON_WRITE = Symbol("jsonWrite");
 /** `JsonValue` (static): one value read by a JSON reader, as decoders read a `JsonValue`. */
 export const JSON_FROM_READER = Symbol("jsonFromReader");
+/** `JsonValue`: its kind (`TREE_*`, std/encoding/json/tree.velt). */
+export const JSON_KIND = Symbol("jsonKind");
+/** `JsonValue`: a number's value, a boolean's as 1 or 0. */
+export const JSON_NUMBER = Symbol("jsonNumber");
+/** `JsonValue`: a string's text. */
+export const JSON_TEXT = Symbol("jsonText");
+/** `JsonValue` (static): the value of a `null`, boolean, number or string. */
+export const JSON_OF_PRIMITIVE = Symbol("jsonOfPrimitive");
 /** `Map`: a cursor before the first entry of a live `for...of` loop. */
 export const MAP_CURSOR = Symbol("mapCursor");
 /** `Map`: moves a cursor to the next live entry. */
@@ -148,6 +158,8 @@ export const RECORD_EXTEND = Symbol("recordExtend");
 export const RECORD_EXTEND_FROM = Symbol("recordExtendFrom");
 /** `Record`: what `extendMaybe` does for the compiler. */
 export const RECORD_EXTEND_MAYBE = Symbol("recordExtendMaybe");
+/** `Record`: the symbol-keyed entries `RECORD_EXTEND` copies last. */
+export const RECORD_EXTEND_SYMBOLS = Symbol("recordExtendSymbols");
 /** `Record`: what `get` does for the compiler. */
 export const RECORD_GET = Symbol("recordGet");
 /** `Record`: what `has` does for the compiler. */
@@ -218,6 +230,8 @@ export const RECORD_HAS_SYM = Symbol("recordHasSym");
 export const RECORD_IN_KEYED = Symbol("recordInKeyed");
 /** `Record`: what `ownKeys` does for the compiler. */
 export const RECORD_OWN_KEYS = Symbol("recordOwnKeys");
+/** `Record`: its symbol keys with their values (std/lang/record/reflect.velt). */
+export const RECORD_SYMBOL_ENTRIES = Symbol("recordSymbolEntries");
 /** `Record`: what `ownSymbols` does for the compiler. */
 export const RECORD_OWN_SYMBOLS = Symbol("recordOwnSymbols");
 /** `Record`: what `putAccessor` does for the compiler. */
@@ -238,6 +252,8 @@ export const RECORD_SYM_SET = Symbol("recordSymSet");
 export const RECORD_SYM_HAS = Symbol("recordSymHas");
 /** `Record`: what `symDelete` does for the compiler. */
 export const RECORD_SYM_DELETE = Symbol("recordSymDelete");
+/** `Record`: what `symEntries` does for the compiler. */
+export const RECORD_SYM_ENTRIES = Symbol("recordSymEntries");
 /** `ObjectPrototype`: `key in p`. */
 export const PROTOTYPE_HAS_KEY = Symbol("prototypeHasKey");
 /** `ObjectPrototype`: `===`. */

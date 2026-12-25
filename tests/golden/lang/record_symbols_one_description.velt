@@ -1,0 +1,32 @@
+// check: no leaks
+// Two symbols with one description are two keys of a record, also read through the object it was
+// converted to, whose type may name them both: the second is known there by a numbered name.
+const TAG: unique symbol = Symbol("tag");
+const SAME: unique symbol = Symbol("tag");
+
+interface Both {
+  [TAG]: number;
+  [SAME]: number;
+}
+
+const both: Both = { [TAG]: 1, [SAME]: 2 };
+console.log(both[TAG], both[SAME]);
+type Node = { type: string; next: any };
+
+function pick<T, K extends keyof T>(o: T, k: K): Pick<T, K> {
+  const r = {} as Pick<T, K>;
+  r[k] = o[k];
+  return r;
+}
+
+const proxy: any = new Proxy({ x: 1 }, {});
+console.log(proxy.x, pick({ x: 2, y: 3 }, "x"));
+const record: Record<string, any> = { type: "b", next: null };
+record[TAG] = 3;
+record[SAME] = 4;
+const a: any = record;
+const node: Node = a;
+const n: any = node;
+console.log(n[TAG], n[SAME], TAG in n, SAME in n);
+const copy: any = { ...n };
+console.log(copy[TAG], copy[SAME]);

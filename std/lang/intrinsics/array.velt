@@ -67,6 +67,14 @@ export declare function arraySwapNested<T>(
 export declare function arrayRemove<T>(xs: Mut<T[]>, i: usize): T;
 
 /**
+ * Takes element `i` (bounds-checked) out and returns it. Its slot stays, all zeros: the state of a
+ * `T` that holds nothing, so dropping, copying or moving the array does nothing for it. The slot
+ * must not be read as a `T` (a class's `T` there is a null pointer).
+ */
+@intrinsic
+export declare function arrayTake<T>(xs: Mut<T[]>, i: usize): T;
+
+/**
  * Rotates `xs[lo..=hi]` one slot up by one memory move: the element at `hi` moves to `lo` and the
  * others one slot up (`hi` bounds-checked; nothing when `lo >= hi`). A permutation: every
  * element stays owned once.
@@ -125,7 +133,7 @@ export declare function arrayBytesWritten<T>(xs: Mut<T[]>): void;
 
 /** `xs.length * sizeof(T)`: how many bytes `xs`'s elements are. `T` as for `arrayDataAddress`. */
 @intrinsic
-export declare function arrayByteLength<T>(xs: T[]): usize;
+export declare function arrayByteLength<T>(xs: readonly T[]): usize;
 
 /**
  * Copies `n * sizeof(T)` bytes of `src`, starting at byte index `s` (not an element index), as

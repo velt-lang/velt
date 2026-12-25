@@ -32,6 +32,8 @@ pub struct LoadState {
     pub(crate) dir_names: case::DirNames,
     pub(crate) keys: crate::paths::FileKeys,
     pub(crate) npm: vpm::npm::NpmResolver,
+    pub(crate) clashes: HashMap<String, Result<(), crate::locate::LocateError>>,
+    pub(crate) shadowed: HashSet<String>,
     pub(crate) wanted: wanted::WantedByModule,
     pub(crate) resolved: HashSet<usize>,
     pub(crate) effects: HashMap<PathBuf, bool>,
@@ -134,6 +136,8 @@ impl<'a, 'o> Loader<'a, 'o> {
             said: Default::default(),
             warned_old_extension: state.warned_old_extension,
             npm: state.npm,
+            clashes: state.clashes,
+            shadowed: state.shadowed,
             ambient: ambient::Ambients::new(opts.packages),
             global_vars: vec![],
             wanted: state.wanted,
@@ -163,6 +167,8 @@ impl<'a, 'o> Loader<'a, 'o> {
             dir_names: self.dir_names,
             keys: self.keys,
             npm: self.npm,
+            clashes: self.clashes,
+            shadowed: self.shadowed,
             wanted: self.wanted,
             resolved: self.resolved,
             effects: self.effects,
@@ -195,7 +201,8 @@ fn skeleton(m: &SourceModule, imports: bool) -> SourceModule {
     SourceModule {
         path: m.path.clone(),
         is_std: m.is_std,
-        is_dependency: m.is_dependency,
+        package: m.package.clone(),
+        worker_class: m.worker_class,
         extra: m.extra,
         file: m.file,
         ast: ast::Module {
@@ -411,6 +418,7 @@ pub fn tls_module(path: &str) -> bool {
 /// need a generator, a cycle.
 const JSON_REPLACE_MODULES: &[&str] = &[
     velt_common::std_module!(lang_hooks_json_replace),
+    velt_common::std_module!(lang_hooks_json_revive),
     velt_common::std_module!(prelude_json_this_walk),
     velt_common::std_module!(prelude_json_any),
     velt_common::std_module!(lang_hooks_console_format_plan),

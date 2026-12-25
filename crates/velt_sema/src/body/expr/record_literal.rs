@@ -345,10 +345,18 @@ impl FnCx<'_, '_> {
                         self.spread_any_converted((t, ty), e, stmts);
                         continue;
                     }
+                    if self.spread_any_with_symbols((t, ty), e, stmts) {
+                        continue;
+                    }
                     match self.spread_any(recv, ty, e) {
                         Some(call) => call,
                         None => continue,
                     }
+                }
+                ast::ObjectProp::Spread(e) if self.spreads_fitting_object(e, ty) => {
+                    complete = true;
+                    self.spread_fitting_object((t, ty), e, stmts);
+                    continue;
                 }
                 ast::ObjectProp::Spread(e) => {
                     // `...r` of a `Record | null` (or `| undefined`) copies nothing when `r` is
@@ -406,7 +414,7 @@ impl FnCx<'_, '_> {
     /// The set or spread that filled a new literal of type `ty`, noted at `at` (a call that notes
     /// its own write does so before its arguments'), is no write to a record anyone else holds:
     /// `crate::object_copies` doesn't count it (writes inside its value still count).
-    fn unnote_literal_write(&mut self, at: usize, ty: TyId) {
+    pub(super) fn unnote_literal_write(&mut self, at: usize, ty: TyId) {
         let writes = &mut self.cx.object_copies.record_writes;
         if writes.get(at).is_some_and(|w| w.0 == ty) {
             writes.remove(at);
@@ -642,11 +650,8 @@ impl FnCx<'_, '_> {
             )
         };
         let (r, v) = (ty::Record::of(ident(&name)), ty::Any::of(e.clone()));
-        let call = match self.uses_proxy() {
-            true => hooks::spread_any_proxy(r, v),
-            false => hooks::spread_any(r, v),
-        };
-        let call = call.ast(e.span);
+        // In a program that loads `Proxy`: `spread_any_with_symbols`.
+        let call = hooks::spread_any(r, v).ast(e.span);
         // The keys and values are read through the value's descriptor.
         self.note_dyn_members();
         Some(self.expr(&call, None, crate::body::Want::Move))

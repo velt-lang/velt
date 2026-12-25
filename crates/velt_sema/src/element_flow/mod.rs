@@ -23,6 +23,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use velt_common::{FileId, Span};
 
+use crate::check_work::add_element_flow_steps as count;
 use crate::ctx::Ctx;
 use crate::defs::AdtInfo;
 use crate::hir::{DefId, LocalId, TyId, TyKind};
@@ -50,12 +51,18 @@ enum Place {
     Held(u32),
 }
 
+/// Writes of fields: the type written, where it is known, and the field's name (empty: any).
+type Written = Vec<(Option<TyId>, String)>;
+
 /// The flow of a program, and its writes of fields.
 #[derive(Default)]
 struct Flow {
     to: FxHashMap<Place, Vec<Place>>,
     /// What is stored into a container: where it may come from, and where the container may.
     stores: Vec<(Vec<Place>, Vec<Place>)>,
+    /// What is written into the elements of an array, of this type: where it may come from, and
+    /// where the array may.
+    moved: Vec<(TyId, Vec<Place>, Vec<Place>)>,
     /// Each write, with where the object written may come from: the field's name or key is within
     /// the span.
     written: Vec<(Span, Vec<Place>)>,
@@ -80,38 +87,155 @@ impl Flow {
         Some(at.flat_map(|(_, from)| from.iter().copied()).collect())
     }
 
-    /// The places a value at `start` may get to.
-    fn reached(&self, start: Place) -> FxHashSet<Place> {
-        let mut from: FxHashMap<Place, Vec<Place>> = FxHashMap::default();
-        for (&a, bs) in &self.to {
-            bs.iter().for_each(|&b| from.entry(b).or_default().push(a));
+    /// The writes that put an element of a converted array into one (`xs[0] = xs[1]`,
+    /// `xs.reverse()`), as writes of any field of its type: a copy of the element has the
+    /// converted type, which the array itself can't hold. `walks`: from [`Place::Converted`].
+    fn moves(&self, walks: &Walks) -> Written {
+        let mut out: Written = vec![];
+        if self.moved.is_empty() {
+            return out;
         }
-        let mut reached = FxHashSet::default();
-        spread(&self.to, vec![start], &mut reached);
-        let mut stores: Vec<_> = self.stores.iter().collect();
-        loop {
-            let (now, later): (Vec<_>, Vec<_>) = (stores.into_iter())
-                .partition(|(values, _)| values.iter().any(|v| reached.contains(v)));
-            if now.is_empty() {
-                return reached;
+        // The converted arrays: not one that elements were put into (`own.push(xs[0])`).
+        let (mut arrays, mut work) = (FxHashSet::default(), vec![Place::Converted]);
+        while let Some(p) = work.pop() {
+            if arrays.insert(p) {
+                count(1);
+                work.extend(self.to.get(&p).into_iter().flatten());
             }
-            stores = later;
-            for (_, containers) in now {
-                // The container is the one object at each place it came from.
-                let mut held = FxHashSet::default();
-                spread(&from, containers.clone(), &mut held);
-                spread(&self.to, held.into_iter().collect(), &mut reached);
+        }
+        for (t, values, into) in &self.moved {
+            let moves =
+                values.iter().any(|v| walks.reaches(v)) && into.iter().any(|a| arrays.contains(a));
+            if moves && !out.iter().any(|o| o.0 == Some(*t)) {
+                out.push((Some(*t), String::new()));
             }
+        }
+        out
+    }
+}
+
+/// A set of places being filled: which are in it, and those whose edges are still to be followed.
+struct Filling {
+    /// Per place the number of the walk that added it.
+    in_walk: Vec<u32>,
+    work: Vec<u32>,
+}
+
+impl Filling {
+    fn add(&mut self, p: u32, walk: u32) {
+        let last = &mut self.in_walk[p as usize];
+        if *last != walk {
+            *last = walk;
+            self.work.push(p);
         }
     }
 }
 
-/// Adds the places of `work`, and those their edges lead to, to `seen`.
-fn spread(edges: &FxHashMap<Place, Vec<Place>>, mut work: Vec<Place>, seen: &mut FxHashSet<Place>) {
-    while let Some(p) = work.pop() {
-        if seen.insert(p) {
-            work.extend(edges.get(&p).into_iter().flatten());
+/// The walks of a [`Flow`], one for each place asked about ([`Walks::start`]): its places as
+/// numbers and its edges both ways, made once for all.
+struct Walks {
+    ids: FxHashMap<Place, u32>,
+    to: Vec<Vec<u32>>,
+    from: Vec<Vec<u32>>,
+    /// Per place, the stores of a value that may come from there.
+    stores_of: Vec<Vec<u32>>,
+    /// Per store, where its container may come from, and the last walk that took it.
+    stores: Vec<(Vec<u32>, u32)>,
+    /// The walk that ran last, and where it started.
+    walk: u32,
+    start: Place,
+    /// Where the value may get to.
+    reached: Filling,
+    /// The containers it is stored into, and where they may come from.
+    held: Filling,
+}
+
+impl Walks {
+    fn new(flow: &Flow) -> Walks {
+        let mut ids: FxHashMap<Place, u32> = FxHashMap::default();
+        let mut id = |p: Place| {
+            let next = ids.len() as u32;
+            *ids.entry(p).or_insert(next)
+        };
+        let mut edges: Vec<(u32, u32)> = vec![];
+        for (&a, bs) in &flow.to {
+            let a = id(a);
+            edges.extend(bs.iter().map(|&b| (a, id(b))));
         }
+        let mut values: Vec<Vec<u32>> = vec![];
+        let mut stores = vec![];
+        for (vs, containers) in &flow.stores {
+            values.push(vs.iter().map(|&v| id(v)).collect());
+            stores.push((containers.iter().map(|&c| id(c)).collect(), 0));
+        }
+        let n = ids.len();
+        let filling = || Filling {
+            in_walk: vec![0; n],
+            work: vec![],
+        };
+        let mut w = Walks {
+            ids,
+            to: vec![vec![]; n],
+            from: vec![vec![]; n],
+            stores_of: vec![vec![]; n],
+            stores,
+            walk: 0,
+            start: Place::Heap,
+            reached: filling(),
+            held: filling(),
+        };
+        for (a, b) in edges {
+            w.to[a as usize].push(b);
+            w.from[b as usize].push(a);
+        }
+        for (i, vs) in values.into_iter().enumerate() {
+            for v in vs {
+                w.stores_of[v as usize].push(i as u32);
+            }
+        }
+        w
+    }
+
+    /// Finds the places a value at `start` may get to ([`Walks::reaches`]). What is stored into a
+    /// container gets to every place the container came from, and on from there: the container is
+    /// the one object at each of them. Each place and each store is looked at once, whatever the
+    /// number of stores that lead to it.
+    fn start(&mut self, start: Place) {
+        self.walk += 1;
+        self.start = start;
+        let Some(&first) = self.ids.get(&start) else {
+            return;
+        };
+        self.reached.add(first, self.walk);
+        loop {
+            if let Some(p) = self.reached.work.pop() {
+                count(1 + self.to[p as usize].len() + self.stores_of[p as usize].len());
+                for &q in &self.to[p as usize] {
+                    self.reached.add(q, self.walk);
+                }
+                for &s in &self.stores_of[p as usize] {
+                    let (containers, taken) = &mut self.stores[s as usize];
+                    if *taken != self.walk {
+                        *taken = self.walk;
+                        containers.iter().for_each(|&c| self.held.add(c, self.walk));
+                    }
+                }
+            } else if let Some(p) = self.held.work.pop() {
+                count(1 + self.from[p as usize].len());
+                self.reached.add(p, self.walk);
+                for &q in &self.from[p as usize] {
+                    self.held.add(q, self.walk);
+                }
+            } else {
+                return;
+            }
+        }
+    }
+
+    /// Did the last walk get to `p`?
+    fn reaches(&self, p: &Place) -> bool {
+        let at = |&i: &u32| self.reached.in_walk[i as usize] == self.walk;
+        *p == self.start || self.ids.get(p).is_some_and(at)
     }
 }
 
@@ -122,16 +246,31 @@ fn std_files(cx: &Ctx) -> FxHashSet<FileId> {
         .collect()
 }
 
-/// The writes among `writes` that may reach an element of a converted array (module docs).
-pub(crate) fn element_writes(cx: &mut Ctx, writes: &[Write]) -> Vec<(Option<TyId>, String)> {
+/// The object types dynamic values are cast to that hold arrays of object types
+/// (`{ rows: Row[] }`).
+pub(crate) fn rows_targets(cx: &mut Ctx) -> Vec<TyId> {
+    let views = &cx.object_impls.views;
+    let mut out = views.targets.clone();
+    out.extend(views.given.iter().map(|g| g.0));
+    out.sort_unstable();
+    out.dedup();
+    let mut rows = crate::object_copies::holders::Holders::default();
+    out.retain(|&t| cx.holds_rows(t, &mut rows));
+    out
+}
+
+/// The writes among `writes` that may reach an element of a converted array (module docs), and
+/// those that move its elements ([`Flow::moves`]).
+pub(crate) fn element_writes(cx: &mut Ctx, writes: &[Write]) -> Written {
     let std = std_files(cx);
-    let shapes = element_shapes(cx);
-    let flow = edges::flow(cx, &std, shapes, &[]);
-    let reached = flow.reached(Place::Converted);
-    let mut out: Vec<(Option<TyId>, String)> = vec![];
+    let rows = rows_targets(cx);
+    let shapes = element_shapes(cx, &rows);
+    let flow = edges::flow(cx, &std, (shapes, rows), &[]);
+    let mut walks = Walks::new(&flow);
+    walks.start(Place::Converted);
+    let mut out = flow.moves(&walks);
     for w in writes.iter().filter(|w| !std.contains(&w.span.file)) {
-        let may =
-            (flow.receivers(w.span)).is_none_or(|from| from.iter().any(|p| reached.contains(p)));
+        let may = (flow.receivers(w.span)).is_none_or(|from| from.iter().any(|p| walks.reaches(p)));
         if may && !out.iter().any(|o| o.0 == w.ty && o.1 == w.name) {
             out.push((w.ty, w.name.clone()));
         }
@@ -150,15 +289,16 @@ pub(crate) fn held_written<'w>(
     let mut shapes: FxHashSet<Vec<String>> = types.iter().filter_map(of).collect();
     let targets = &cx.object_impls.views.targets;
     shapes.extend(targets.iter().filter_map(|&t| shape(cx, t)));
-    let flow = edges::flow(cx, &std_files(cx), shapes, types);
+    let flow = edges::flow(cx, &std_files(cx), (shapes, vec![]), types);
     let receivers: Vec<Option<Vec<Place>>> =
         writes.iter().map(|w| flow.receivers(w.span)).collect();
+    let mut walks = Walks::new(&flow);
     (0..types.len() as u32)
         .map(|k| {
-            let reached = flow.reached(Place::Held(k));
+            walks.start(Place::Held(k));
             (writes.iter().zip(&receivers))
                 .filter(|(_, from)| {
-                    (from.as_ref()).is_none_or(|f| f.iter().any(|p| reached.contains(p)))
+                    (from.as_ref()).is_none_or(|f| f.iter().any(|p| walks.reaches(p)))
                 })
                 .map(|(w, _)| *w)
                 .collect()
@@ -167,11 +307,12 @@ pub(crate) fn held_written<'w>(
 }
 
 /// The names of the fields of each object type an element is converted to, and of those within
-/// one: an object type of other names is no element.
-fn element_shapes(cx: &mut Ctx) -> FxHashSet<Vec<String>> {
+/// one, with those of `rows` ([`rows_targets`]): an object type of other names is no element.
+fn element_shapes(cx: &mut Ctx, rows: &[TyId]) -> FxHashSet<Vec<String>> {
     let mut out = FxHashSet::default();
     let mut seen = FxHashSet::default();
-    for t in cx.object_impls.views.elements.clone() {
+    let elements = cx.object_impls.views.elements.clone();
+    for t in elements.into_iter().chain(rows.iter().copied()) {
         let mut note = |cx: &mut Ctx, x: TyId| {
             out.extend(shape(cx, x));
             false

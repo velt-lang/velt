@@ -1,0 +1,4 @@
+value_of_operators_unknown.velt:22:17: error: mismatched types
+= note: expected M, found f64
+value_of_operators_unknown.velt:23:13: error: cannot apply unary operator `+` to type `M`
+value_of_operators_unknown.velt:25:13: error: cannot apply binary operator `<` to type `Plain`

@@ -289,13 +289,24 @@ the same in every program for most of std, so a check of all of std writes it do
   not checked. The body is still checked when the function, or one it calls, calls through an
   interface, an override, a function value or `any`, walks an iterator, or awaits a value it was
   given; when a parameter can hold code or a promise of the program's; and when it starts a task.
+  A field whose type is a type parameter of its class (`Atomic<T>`'s value) holds what the type
+  argument says: an `Atomic<f64>` holds no code.
   For those the table's errors are the first guess of a recursion (`throws/hints.rs`), so a round
   of the check is saved.
+- **What a class brings with it.** The methods live because their class is, and the functions std
+  exports to C, are not looked at either where the table says a program can't tell: only a call or
+  a function value in live code brings in what they call. A build looks at them all.
 - **What a program can change** turns it off. A class of the program that extends a std class: for
-  every function that calls one of that class's methods. A C or host function, an `extend` block,
-  an augmented module, a global namespace, a brand, `Object.defineProperty`, an accessor in an
-  object, an object without a prototype, a read of `constructor`, a call of a generator's `throw`,
-  and `Proxy`: for all of std.
+  every function that calls one of that class's methods. Not an error class with only a constructor
+  and fields, none of them in the place of a method or an accessor (`class AppError extends
+  Error`, for which every std function that makes an error would otherwise be looked at); of any
+  other class std may make one itself, with its constructor (`speciesNew`). A host function, a C
+  function that may
+  call back (the program names `CFunction` or `NativeCallback`, or has an `@export` function), an
+  `extend` block of a type that isn't the program's own class, an augmented module, a global
+  namespace, a brand, `Object.defineProperty`, an accessor in an object, an object without a
+  prototype, a read of `constructor`, a call of a generator's `throw`, and `Proxy`: for all of
+  std.
 - **Whose std it is.** The file (`std.known`) names each std module with the hash of its contents,
   and a check takes it only when every std module it loads has those contents; std's snapshot has
   the hashes, so no file is read for it. A module the check demands later is compared too: when it

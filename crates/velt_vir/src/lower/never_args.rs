@@ -17,15 +17,17 @@ impl FnLower<'_, '_> {
 
     /// Does a function of the program take kept arguments, at the start of its body? Not whether
     /// the hooks are there, which a check of all of std up front has in every program.
-    fn never_taken(&self) -> bool {
+    pub(super) fn never_taken(&self) -> bool {
         let hook = velt_common::std_hook!(never_arg);
         let Some(hook) = self.cx.std_hook_if_loaded(hook) else {
             return false;
         };
-        *self.cx.never_taken.get_or_init(|| {
-            (self.cx.hir.all_defs().iter()).any(|d| {
-                matches!(d, hir::Def::Fn(f)
-                    if f.body.block.stmts.first().is_some_and(|s| takes_kept(s, hook)))
+        super::record::answer("never_taken", (), || {
+            *self.cx.never_taken.get_or_init(|| {
+                (self.cx.hir.all_defs().iter()).any(|d| {
+                    matches!(d, hir::Def::Fn(f)
+                        if f.body.block.stmts.first().is_some_and(|s| takes_kept(s, hook)))
+                })
             })
         })
     }

@@ -45,15 +45,22 @@ fn add(file: &Path, dir: &Path, drop: Option<&str>, codes: &mut Codes) -> Option
     };
     let mut again = 0;
     for line in lines.lines() {
-        let [symbol, own, code, asked] = line.split(' ').collect::<Vec<_>>()[..] else {
+        let [symbol, own, code, asked, told] = line.split(' ').collect::<Vec<_>>()[..] else {
             panic!("{name}: a line of another form: {line}");
+        };
+        // A pass before the last only finds the counted types, by what functions tell.
+        let symbol = match code {
+            "-" => format!("{symbol}'"),
+            _ => symbol.to_string(),
         };
         if own != "-" {
             continue;
         }
-        let known = codes.entry((symbol.into(), asked.into())).or_default();
+        let known = codes.entry((symbol, asked.into())).or_default();
         again += usize::from(!known.is_empty());
-        known.entry(code.into()).or_insert_with(|| name.clone());
+        known
+            .entry(format!("{code} {told}"))
+            .or_insert_with(|| name.clone());
     }
     Some(again)
 }
@@ -72,7 +79,7 @@ fn wrong(codes: &Codes) -> Vec<String> {
     out
 }
 
-const PROGRAMS: [(&str, &str); 7] = [
+const PROGRAMS: [(&str, &str); 14] = [
     (
         "plain",
         "const xs = [\"b\", \"a\"];\nxs.sort();\nconsole.log(xs.join(), new Map([[1, xs]]).size);\n",
@@ -100,6 +107,36 @@ const PROGRAMS: [(&str, &str); 7] = [
     (
         "names",
         "function f(x: any): any { return x.concat([1]).length; }\nconsole.log(f([\"a\"]), f([1, 2]), [\"b\", \"a\"].sort().join());\n",
+    ),
+    // Two programs whose shared bodies (lower/shape/) ask their dictionaries for other entries.
+    (
+        "cast_views",
+        "interface Named { name: string; hello(): string; n?: number }\nconst m: Named = { name: \"a\", hello() { return \"x\"; }, n: 1 };\nconst wide = m as { name?: string; n?: number };\nconst log: string[] = [];\nconst p = new Proxy({ n: 1 }, { set(t: any, key: any, value: any) { log.push(String(key)); t[key] = value; return true; } });\nconsole.log(wide.n, p.n);\n",
+    ),
+    (
+        "proxied",
+        "const made = new Proxy({}, {});\nconst p: any = Object.create(null);\np.a = 1;\nconsole.log(p.a);\n",
+    ),
+    // An object of numbers that one program changes and the other doesn't, and another function
+    // that asks about it first.
+    (
+        "changed",
+        "function put<T>(raw: T, k: string, v: any): void { raw[k as keyof T] = v as T[keyof T]; }\nclass Store<T> {\n  constructor(public raw: T) {}\n  setAll(ks: string[], v: any): void { ks.forEach((k) => { this.raw[k as keyof T] = v as T[keyof T]; }); }\n}\nclass Holder { constructor(public data: Record<string, number>) {} }\nconst h = new Holder({ a: 1 });\nconsole.log(JSON.stringify(h.data), Object.keys(h.data).length);\nconst r: Record<string, { n: number }> = {};\nconst o = { n: 1 };\nput<Record<string, { n: number }>>(r, \"b\", { n: 2 });\no.n = 5;\n",
+    ),
+    (
+        "unchanged",
+        "type Item = { n: number };\nconst item = (n: number): Item => ({ n });\nconst r: Record<string, Item> = { a: null!, b: item(1) };\nconsole.log({ ...r, d: item(4) }, JSON.stringify(r));\n",
+    ),
+    // A class on a cycle, whose objects the cycle collector follows.
+    (
+        "cycle",
+        "class Part { next: Part | null = null; names: string[] = [\"b\", \"a\"]; }\nconst p = new Part();\np.next = new Part();\np.next.next = p;\nconsole.log(p.names.sort().join(), new Map([[1, [\"a\"]]]).size, `${1.5}`, parseFloat(\"2.5\"));\n",
+    ),
+    // One type written as JSON by the program's first generated function, and by its second.
+    ("json", "console.log(JSON.stringify([[1, 2], [3]]));\n"),
+    (
+        "json_second",
+        "console.log(JSON.stringify([\"a\"]), JSON.stringify([[1, 2], [3]]));\n",
     ),
 ];
 
@@ -192,4 +229,52 @@ fn every_golden() {
     eprintln!("{} versions, {again} uses of one a worker had", codes.len());
     let wrong = wrong(&codes);
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Kinds of question no later build can ask (lower/keep/again.rs): a function that asked one is
+/// lowered each time. Keep it short: a new question gets its line in the table there.
+const NOT_ASKED_AGAIN: [&str; 8] = [
+    // Of a place in a body, not of a definition.
+    "called_fn",
+    "stores_of_rest",
+    // In the order the program came to them.
+    "generic_slot",
+    "proxy_new",
+    "shape",
+    // Rare.
+    "std_fn",
+    "value_wrap",
+    "wasm_twin",
+];
+
+/// Asked again at the end of the pass, a question has the answer it had.
+#[test]
+fn a_question_asked_again_has_its_answer() {
+    let dir = test_dir::TestDir::new();
+    let mut all = 0;
+    for (name, src) in PROGRAMS {
+        let file = dir.path().join(format!("{name}.velt"));
+        std::fs::write(&file, src).unwrap();
+        let mut c = no_window::command(env!("CARGO_BIN_EXE_velt"));
+        c.arg("build").arg(&file).args(["--emit", "vir"]);
+        c.env("VELT_HOME", dir.path().join("home"))
+            .env("VELT_BUILD_STAMP", "off")
+            .env("VELT_ASKED", dir.path().join("asked"))
+            .env("VELT_ASKED_AGAIN", "1");
+        let out = c.output().unwrap();
+        assert!(out.status.success(), "{name} does not build");
+        for line in String::from_utf8_lossy(&out.stderr).lines() {
+            assert!(!line.starts_with("again-wrong"), "{name}: {line}");
+            let ["again", what, asked, none, _] = line.split(' ').collect::<Vec<_>>()[..] else {
+                continue;
+            };
+            let known = none == "0" || NOT_ASKED_AGAIN.contains(&what);
+            assert!(
+                known,
+                "{name}: `{what}` can't be asked again: {none} of {asked}"
+            );
+            all += asked.parse::<usize>().unwrap();
+        }
+    }
+    assert!(all > 100_000, "only {all} questions were asked again");
 }

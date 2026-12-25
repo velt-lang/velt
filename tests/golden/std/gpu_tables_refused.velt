@@ -1,0 +1,93 @@
+// Tables of structs and vectors that a `@gpu` function can't read: what isn't written out, and an
+// index outside.
+import { gpu, vec2f, vec3f } from "velt/gpu";
+import type { Vec2f, Vec3f } from "velt/gpu";
+
+struct Tap {
+  at: Vec2f;
+  weight: f32;
+}
+
+struct Named {
+  name: string;
+  at: Vec2f;
+}
+
+function tap(x: f32): Tap {
+  return { at: vec2f(x), weight: 1 };
+}
+
+const CALLED: readonly Tap[] = [tap(1), tap(2)];
+const MADE: readonly Vec3f[] = [vec3f(1, 0, 0) * 2];
+const NAMED: readonly Named[] = [{ name: "a", at: vec2f(0) }];
+const TAPS: readonly Tap[] = [{ at: vec2f(1), weight: 1 }];
+const EMPTY: readonly Vec2f[] = [];
+let CHANGING: Vec2f[] = [vec2f(1)];
+
+@gpu
+function called(k: u32): f32 {
+  return CALLED[k].weight;
+}
+
+@gpu
+function made(k: u32): f32 {
+  return MADE[k].x;
+}
+
+@gpu
+function named(k: u32): f32 {
+  return NAMED[k].at.x;
+}
+
+@gpu
+function outside(k: u32): f32 {
+  return TAPS[1].weight;
+}
+
+@gpu
+function empty(k: u32): f32 {
+  return EMPTY[k].x;
+}
+
+@gpu
+function changing(k: u32): f32 {
+  return CHANGING[k].x;
+}
+
+@gpu
+function whole(k: u32): f32 {
+  const taps = TAPS;
+  return taps[k].weight;
+}
+
+const FILLED: Tap[] = [{ at: vec2f(1), weight: 1 }];
+FILLED[0] = { at: vec2f(9), weight: 9 };
+const GROWN: f32[] = [1, 2];
+GROWN.push(3);
+const PASSED: f32[] = [1, 2];
+
+function first(xs: f32[]): f32 {
+  xs[0] = 5;
+  return xs[0];
+}
+
+first(PASSED);
+
+@gpu
+function filled(k: u32): f32 {
+  return FILLED[k].weight;
+}
+
+@gpu
+function grown(k: u32): f32 {
+  return GROWN[k];
+}
+
+@gpu
+function passed(k: u32): f32 {
+  let sum: f32 = 0;
+  for (const x of PASSED) {
+    sum += x;
+  }
+  return sum;
+}
