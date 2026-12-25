@@ -74,25 +74,27 @@ pub(super) fn in_loop(f: &FnDef, span: Span) -> bool {
     loops.0.iter().any(holds)
 }
 
+/// The statements that hold a place.
+struct Holding {
+    span: Span,
+    /// The statements that hold it, outermost first, each with whether it is a loop.
+    stmts: Vec<(Span, bool)>,
+}
+impl Visit for Holding {
+    fn stmt(&mut self, s: &Stmt) {
+        let (a, b) = (s.span, self.span);
+        if a.file == b.file && a.lo <= b.lo && b.hi <= a.hi {
+            let looped = matches!(s.kind, S::While { .. } | S::ForOf { .. });
+            self.stmts.push((a, looped));
+        }
+    }
+}
+
 /// Where the part of `f`'s body from `span` on starts: the innermost statement that holds `span`
 /// (what a branch does before it runs before; `if (…) { fill(cache); serve(…) }`), or the
 /// outermost loop that does, whose next turn runs all of it again; the body's tail, or its
 /// start, when no statement holds it.
 pub(super) fn statement_start(f: &FnDef, span: Span) -> u32 {
-    struct Holding {
-        span: Span,
-        /// The statements that hold it, outermost first, each with whether it is a loop.
-        stmts: Vec<(Span, bool)>,
-    }
-    impl Visit for Holding {
-        fn stmt(&mut self, s: &Stmt) {
-            let (a, b) = (s.span, self.span);
-            if a.file == b.file && a.lo <= b.lo && b.hi <= a.hi {
-                let looped = matches!(s.kind, S::While { .. } | S::ForOf { .. });
-                self.stmts.push((a, looped));
-            }
-        }
-    }
     let mut v = Holding {
         span,
         stmts: vec![],
@@ -108,4 +110,28 @@ pub(super) fn statement_start(f: &FnDef, span: Span) -> u32 {
     (f.body.block.value.iter().map(|v| v.span))
         .find(|&s| holds(s))
         .map_or(0, |s| s.lo)
+}
+
+/// Where the part of `f`'s body after the install that the place at `span` may lead to starts, for
+/// a variable declared at `declared` (none: a parameter, or one captured): [`statement_start`],
+/// but a loop that declares it too has a new one for each turn. `None`: it is declared after.
+pub(super) fn start_after(f: &FnDef, span: Span, declared: Option<Span>) -> Option<u32> {
+    let Some(d) = declared else {
+        return Some(statement_start(f, span));
+    };
+    if d.file == span.file && d.lo >= span.hi {
+        return None;
+    }
+    let mut v = Holding {
+        span,
+        stmts: vec![],
+    };
+    walk::block(&f.body.block, &mut v);
+    if let Some(l) = v.stmts.iter().find(|s| s.1 && !holds(s.0, d)) {
+        return Some(l.0.lo);
+    }
+    match v.stmts.last() {
+        Some(s) => Some(s.0.lo),
+        None => Some(statement_start(f, span)),
+    }
 }

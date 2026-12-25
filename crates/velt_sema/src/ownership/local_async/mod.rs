@@ -95,8 +95,10 @@ mod views;
 mod why;
 mod worker_awaits;
 mod worker_callbacks;
+mod worker_captured;
 mod worker_caught;
 mod worker_held;
+mod worker_holders;
 mod worker_implicit;
 mod worker_late;
 mod worker_nested;
@@ -156,6 +158,9 @@ pub(crate) struct ValueInstall {
     /// The closure of a package's own that is installed there; `types` are those of what it
     /// captured.
     pub package: Option<crate::hir::DefId>,
+    /// The values it installs, each with the function whose body gives it (none: a module
+    /// variable's initializer).
+    pub given: Vec<(Option<crate::hir::DefId>, crate::hir::Expr)>,
 }
 
 /// Decide which async closures are local, mark them (`FnDef::shares_captures`), and report the

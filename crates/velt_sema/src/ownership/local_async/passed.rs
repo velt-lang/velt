@@ -118,6 +118,10 @@ fn data(cx: &mut Ctx, t: TyId, out: bool, memo: &mut Memo) -> Option<Rc<Vec<TyId
             }
             TyKind::Adt(d, args) => {
                 work.extend(types::adt_parts(cx, d, &args));
+                // Its fields don't show what it refers to.
+                if cx.std_class(d, &["WeakRef"]) {
+                    work.extend(&args);
+                }
                 for s in types::subclasses(cx, d) {
                     // A generic one is known by its class (`related`); its fields are above.
                     let t = cx.ty.intern(TyKind::Adt(s, vec![]));

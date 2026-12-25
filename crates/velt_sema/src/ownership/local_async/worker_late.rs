@@ -48,7 +48,10 @@ use super::settled::asking;
 use super::targets::{held_adts, Literals};
 use super::worker_awaits::{call_at, held_calls, Call, Held, HeldCalls, Mode};
 use super::worker_callbacks::{named_fn, only_stores};
+use super::worker_captured::check_captured;
 use super::worker_caught::{holds_promise, Caught};
+use super::worker_held::parents;
+use super::worker_holders::Holders;
 use super::worker_implicit::{as_function, called_by_std, initializers, method_key};
 use super::worker_nested::{first_use, nested_installs};
 use super::worker_places::{in_loop, place, statement_start};
@@ -58,44 +61,67 @@ use super::worker_uses::{callback_way, program_classes, shared, Code, Use, Uses,
 use super::worker_writes::{
     changed, declared, help_notes, isolate_code, slot_changes, slot_name, Isolate, Site,
 };
+use super::ValueInstall;
 
 /// Functions above this many in a chain from the entry to the install are not followed.
 const MAX_CHAIN: usize = 16;
 
-/// Report E2 for the variables `isolate`'s code reads (module docs). `e1`: the variables E1
-/// reported, not reported again; `spans`: the installs of the values.
+/// What the program installs.
+#[derive(Clone, Copy)]
+pub(super) struct Installed<'a> {
+    pub(super) isolate: &'a Isolate,
+    /// The functions the program runs itself.
+    pub(super) app: &'a FxHashSet<DefId>,
+    pub(super) values: &'a [ValueInstall],
+    /// The installs of the values.
+    pub(super) spans: &'a [Span],
+}
+
+/// Report E2 for the variables the installed code reads (module docs), and for those it has a copy
+/// of (`super::worker_captured`). `e1`: the variables E1 reported, not reported again.
 pub(super) fn check_late_writes(
     cx: &mut Ctx,
-    isolate: &Isolate,
-    (lits, uses, fed): (&Rc<Literals>, Uses, Rc<Option<FxHashSet<Field>>>),
+    installed: Installed,
+    (lits, uses, fed): (&Rc<Literals>, Rc<Uses>, Rc<Option<FxHashSet<Field>>>),
     rets: &mut Returns,
     e1: &FxHashSet<DefId>,
-    spans: &[Span],
 ) {
+    let Installed { isolate, spans, .. } = installed;
     let mut read = reads(cx, isolate);
+    let workers: FxHashSet<DefId> = (isolate.fns.iter().copied())
+        .filter(|d| !installed.app.contains(d))
+        .collect();
+    let parents = parents(cx);
+    let holders = Holders::find(
+        cx,
+        (lits, &uses),
+        (&isolate.fns, &workers),
+        &parents,
+        (installed.values, spans),
+    );
+    read.extend(&holders.slots);
     read.retain(|s| !e1.contains(s));
     let entry_reads = entry_reads(cx, isolate);
-    if read.is_empty() && entry_reads.is_empty() {
+    let bodies = holders.by_body();
+    if read.is_empty() && entry_reads.is_empty() && bodies.is_empty() {
         return;
     }
-    let mut before = Before {
-        lits: lits.clone(),
-        entry: entry(cx),
-        cuts: FxHashMap::default(),
-        known: true,
-        uses,
-        held: FxHashMap::default(),
-        errors: FxHashMap::default(),
-        caught: FxHashMap::default(),
-        shown: FxHashSet::default(),
-        reached: FxHashMap::default(),
-    };
+    let entry = entry(cx);
+    let mut before = Before::with(lits, &uses, entry, FxHashMap::default());
     // An install that only the workers' code makes is of their copy, which `main` changes no more.
     let nested = nested_installs(cx, isolate, &before.uses, spans);
     let outer: Vec<Span> = (spans.iter().copied())
         .filter(|s| !nested.contains(s))
         .collect();
     let spans = if outer.is_empty() { spans } else { &outer };
+    if !bodies.is_empty() {
+        let installs = installs(cx, spans);
+        let walks = (lits, &uses, fed.clone());
+        check_captured(cx, &holders, walks, entry, &installs);
+    }
+    if read.is_empty() && entry_reads.is_empty() {
+        return;
+    }
     let at = spans[0];
     let unready = check_unready(cx, entry_reads, &before, spans);
     read.retain(|s| !unready.contains(s));
@@ -196,7 +222,7 @@ pub(super) fn in_entry(cx: &Ctx, m: usize) -> bool {
 
 /// The closure of `f` (which is `code`) that holds `at`, or `f` itself: a change made to what a
 /// closure captured is found in the function that makes the closure.
-fn innermost(cx: &Ctx, code: Code, f: &FnDef, at: Span) -> Code {
+pub(super) fn innermost(cx: &Ctx, code: Code, f: &FnDef, at: Span) -> Code {
     struct Holding(Span, Option<DefId>);
     impl Visit for Holding {
         fn expr(&mut self, e: &Expr) {
@@ -223,8 +249,8 @@ fn innermost(cx: &Ctx, code: Code, f: &FnDef, at: Span) -> Code {
 /// Why a change may be made after the install: the place that is not shown to run before it.
 #[derive(Clone)]
 pub(super) struct Why {
-    span: Span,
-    text: String,
+    pub(super) span: Span,
+    pub(super) text: String,
 }
 
 fn why(span: Span, text: &str) -> Why {
@@ -252,7 +278,7 @@ pub(super) struct Before {
     cuts: FxHashMap<Code, u32>,
     /// Is that line known, not just the entry's first part that may lead to an install?
     known: bool,
-    pub(super) uses: Uses,
+    pub(super) uses: Rc<Uses>,
     held: FxHashMap<DefId, Rc<HeldCalls>>,
     errors: FxHashMap<DefId, Rc<Caught>>,
     caught: FxHashMap<Code, bool>,
@@ -263,9 +289,41 @@ pub(super) struct Before {
 }
 
 impl Before {
+    /// What runs before the install that `cuts` say the line to, from `entry`.
+    pub(super) fn with(
+        lits: &Rc<Literals>,
+        uses: &Rc<Uses>,
+        entry: Option<DefId>,
+        cuts: FxHashMap<Code, u32>,
+    ) -> Before {
+        Before {
+            lits: lits.clone(),
+            entry,
+            cuts,
+            known: true,
+            uses: uses.clone(),
+            held: FxHashMap::default(),
+            errors: FxHashMap::default(),
+            caught: FxHashMap::default(),
+            shown: FxHashSet::default(),
+            reached: FxHashMap::default(),
+        }
+    }
+
+    pub(super) fn set_cuts(&mut self, cuts: FxHashMap<Code, u32>) {
+        self.cuts = cuts;
+    }
+
+    /// Where the first of the places `spans` of `code` is.
+    pub(super) fn first_of(cx: &mut Ctx, code: Code, spans: &[Span]) -> u32 {
+        let f = body(cx, code);
+        let at = |&s: &Span| f.as_ref().map_or(s.lo, |f| statement_start(f, s));
+        spans.iter().map(at).min().unwrap_or(0)
+    }
+
     /// May the change at `at` in `code` be made after the install? The place that is why, if
     /// it is not the change itself.
-    fn late(&mut self, cx: &mut Ctx, code: Code, at: Span) -> Option<Option<Why>> {
+    pub(super) fn late(&mut self, cx: &mut Ctx, code: Code, at: Span) -> Option<Option<Why>> {
         let f = body(cx, code)?;
         let (runs, from) = place(&f, at);
         let here = || from.map(|s| why(s, "this runs it, after the install"));
@@ -586,7 +644,7 @@ impl Before {
     /// after the install starts (module docs). When the line is not known, the entry alone, with
     /// its first part that may lead to an install; none when that isn't known either.
     fn line(&mut self, cx: &mut Ctx, spans: &[Span]) -> FxHashMap<Code, u32> {
-        if let Some(line) = self.climb(cx, spans) {
+        if let Some(line) = self.from_entry(cx, spans) {
             return line;
         }
         self.known = false;
@@ -611,7 +669,7 @@ impl Before {
             if self.of_another(cx, *s, spans) {
                 continue;
             }
-            let cuts = self.climb(cx, std::slice::from_ref(s))?;
+            let cuts = self.from_entry(cx, std::slice::from_ref(s))?;
             last = last.max(Some(*cuts.get(&entry)?));
         }
         last
@@ -623,7 +681,12 @@ impl Before {
         let others = spans.iter().filter(|&&i| i != s);
         let within =
             |x: Span| (others.clone()).any(|i| i.file == x.file && i.lo <= x.lo && x.hi <= i.hi);
-        let mut work: Vec<Code> = installs(cx, &[s]).into_iter().map(|i| i.0).collect();
+        // A package's install is known by the closure it installs.
+        let fns = cx.unit_fns().into_iter();
+        let mut work: Vec<Code> = fns
+            .filter(|d| matches!(&cx.defs[d.0 as usize], Some(Def::Fn(f)) if f.span == s))
+            .map(Code::Fn)
+            .collect();
         if work.is_empty() {
             return false;
         }
@@ -643,13 +706,24 @@ impl Before {
         true
     }
 
-    fn climb(&self, cx: &mut Ctx, spans: &[Span]) -> Option<FxHashMap<Code, u32>> {
+    fn from_entry(&self, cx: &mut Ctx, spans: &[Span]) -> Option<FxHashMap<Code, u32>> {
         let entry = self.entry?;
         // One called again (`await main();` in `main`) installs again after it.
         if !self.uses.of(Code::Fn(entry)).is_empty() {
             return None;
         }
         let installs = installs(cx, spans);
+        self.climb(cx, entry, &installs)
+    }
+
+    /// The bodies on the straight line from `entry` to the installs `installs`, as
+    /// [`Before::line`].
+    pub(super) fn climb(
+        &self,
+        cx: &mut Ctx,
+        entry: DefId,
+        installs: &[(Code, Span)],
+    ) -> Option<FxHashMap<Code, u32>> {
         // The function the installs are in, then each caller up to the entry.
         let mut at = installs.first()?.0;
         if installs.iter().any(|i| i.0 != at) {

@@ -20,6 +20,8 @@
 //! are those of the program's modules and of the dependencies `workers.checked` names
 //! (`WorkerClass::App`).
 
+use std::rc::Rc;
+
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use velt_common::{Diagnostic, Span};
@@ -38,6 +40,7 @@ use super::reach::constructor;
 use super::settled::{any_change, asking};
 use super::targets::{self, Literals, Read};
 use super::traced::traced_installs;
+use super::worker_held::run_by_program;
 use super::worker_implicit::{
     any_member, any_targets, classes_in, hook_fields, hook_methods, initializers, with_bases,
     Member,
@@ -55,6 +58,24 @@ pub(super) struct Site {
     pub(super) text: String,
     /// It keeps a view over what the variable holds, which may be written through at any time.
     pub(super) view: bool,
+}
+
+impl Site {
+    /// A change of variable `name` that [`changes`] found: of the place written `place`, by the call
+    /// `via`.
+    pub(super) fn of(name: &str, span: Span, place: &str, via: Option<&str>) -> Site {
+        let text = match via {
+            // A place not written as such (a variable given as an `any`, `Reflect.set(stats, …)`)
+            // is named by the variable it is reached from.
+            Some(via) if place == "…" => {
+                format!("`{via}` changes `{name}`, or a value it holds, here")
+            }
+            Some(via) => format!("`{via}` changes `{place}` here"),
+            None => format!("`{place}` is written here"),
+        };
+        let view = via == Some(super::views::HELD_VIEW);
+        Site { span, text, view }
+    }
 }
 
 /// Report E1 for the values installed on the workers among `list` (module docs).
@@ -86,27 +107,45 @@ pub(super) fn check_worker_writes(cx: &mut Ctx, list: &mut Vec<Crossing>) {
     let fns = traced.as_deref().unwrap_or_default();
     let confined = Confined::new(cx, lits.clone(), &spans);
     let mut holds = Holds::new(cx, &lits, (&at, fns), confined);
-    for x in values {
+    for x in &values {
         if traced.is_some() && x.package.is_none() {
             continue;
         }
-        for t in x.types {
+        for &t in &x.types {
             match x.package {
                 Some(_) => holds.add_global(cx, t, false),
                 None => holds.add_installed(cx, t),
             }
         }
     }
+    let traced_none = traced.is_none();
     for t in traced.into_iter().flatten() {
         holds.add_traced(cx, t);
     }
     // What the flow finds by a function's type alone may never get there.
     roots.retain(|f| !of_types.contains(f) || holds.may_get_there(cx, *f));
+    // A value whose functions aren't known one by one may be any of its type that gets there.
+    if traced_none {
+        for &t in values
+            .iter()
+            .filter(|x| x.package.is_none())
+            .flat_map(|x| &x.types)
+        {
+            let TyKind::FnPtr { params, .. } = cx.ty.kind(t).clone() else {
+                continue;
+            };
+            for f in targets::program_values(cx, &lits, &params, Read::Typed) {
+                if !roots.contains(&f) && !library_fn(cx, f) && holds.may_get_there(cx, f) {
+                    roots.push(f);
+                }
+            }
+        }
+    }
     roots.iter().for_each(|&f| holds.add_root(cx, f));
     let from = roots.iter().copied();
     let none = FxHashSet::default();
     let isolate = isolate_from(cx, &lits, &uses, from, &none, Some(&mut holds));
-    super::worker_held::check_held(cx, list, (&isolate, roots), &holds, (&lits, &uses));
+    let app = super::worker_held::check_held(cx, list, (&isolate, &roots), &holds, (&lits, &uses));
     let mut found: FxHashMap<DefId, Vec<Site>> = FxHashMap::default();
     let mut order: Vec<DefId> = vec![];
     let mut rets = Returns::default();
@@ -153,7 +192,15 @@ pub(super) fn check_worker_writes(cx: &mut Ctx, list: &mut Vec<Crossing>) {
         report(cx, slot, &found[&slot], first);
     }
     let e1: FxHashSet<DefId> = order.into_iter().collect();
-    super::worker_late::check_late_writes(cx, &isolate, (&lits, uses, fed), &mut rets, &e1, &spans);
+    let app = app.unwrap_or_else(|| run_by_program(cx, &isolate, &roots, (&lits, &uses)));
+    let installed = super::worker_late::Installed {
+        isolate: &isolate,
+        app: &app,
+        values: &values,
+        spans: &spans,
+    };
+    let walks = (&lits, Rc::new(uses), fed);
+    super::worker_late::check_late_writes(cx, installed, walks, &mut rets, &e1);
 }
 
 /// The code the installed values may run.
@@ -498,18 +545,8 @@ pub(super) fn slot_changes(
         let Some(&(d, _)) = r.slots.iter().find(|s| s.1 == local) else {
             continue;
         };
-        // A place not written as such (a variable given as an `any`, `Reflect.set(stats, …)`)
-        // is named by the variable it is reached from.
         let name = &r.copy.body.locals[local.0 as usize].name;
-        let view = via.as_deref() == Some(super::views::HELD_VIEW);
-        let text = match via {
-            Some(via) if place == "…" => {
-                format!("`{via}` changes `{name}`, or a value it holds, here")
-            }
-            Some(via) => format!("`{via}` changes `{place}` here"),
-            None => format!("`{place}` is written here"),
-        };
-        out.push((d, Site { span, text, view }));
+        out.push((d, Site::of(name, span, &place, via.as_deref())));
     }
     out
 }

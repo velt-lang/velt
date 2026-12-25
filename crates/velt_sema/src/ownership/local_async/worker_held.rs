@@ -88,30 +88,21 @@ pub(super) fn held(
 
 /// Keeps in `list` the kept closures the workers' code may run, with the captures that are the
 /// workers' own (`Crossing::held`), and reports those that assign a variable they captured. `roots`: what the
-/// workers start with.
+/// workers start with. Gives what the program runs itself, when it was asked.
 pub(super) fn check_held(
     cx: &mut Ctx,
     list: &mut Vec<Crossing>,
-    (isolate, roots): (&Isolate, Vec<DefId>),
+    (isolate, roots): (&Isolate, &[DefId]),
     holds: &Holds,
     (lits, uses): (&Literals, &Uses),
-) {
+) -> Option<FxHashSet<DefId>> {
     let ran: FxHashSet<DefId> = isolate.fns.iter().copied().collect();
     list.retain(|x| x.held.is_none() || ran.contains(&x.closure));
     if list.iter().all(|x| x.held.is_none()) {
-        return;
+        return None;
     }
     let parents = parents(cx);
-    // What the program runs itself: every function the workers don't, and what those run.
-    let stop: FxHashSet<DefId> = roots.into_iter().collect();
-    let rest: Vec<DefId> = (cx.unit_fns().into_iter())
-        .filter(|d| !ran.contains(d))
-        .filter(|d| !cx.modules[cx.fn_info(*d).module].is_std)
-        .collect();
-    let app: FxHashSet<DefId> = isolate_from(cx, lits, uses, rest.into_iter(), &stop, None)
-        .fns
-        .into_iter()
-        .collect();
+    let app = run_by_program(cx, isolate, roots, (lits, uses));
     // The closures made outside the workers' code that they may find.
     let mut elsewhere: FxHashSet<DefId> = FxHashSet::default();
     for x in list.iter().filter(|x| x.held.is_some()) {
@@ -189,6 +180,25 @@ pub(super) fn check_held(
         ));
         cx.error(d);
     }
+    Some(app)
+}
+
+/// What the program runs itself: every function the workers' code (`isolate`, from `roots`) doesn't,
+/// and what those run.
+pub(super) fn run_by_program(
+    cx: &mut Ctx,
+    isolate: &Isolate,
+    roots: &[DefId],
+    (lits, uses): (&Literals, &Uses),
+) -> FxHashSet<DefId> {
+    let ran: FxHashSet<DefId> = isolate.fns.iter().copied().collect();
+    let stop: FxHashSet<DefId> = roots.iter().copied().collect();
+    let rest: Vec<DefId> = (cx.unit_fns().into_iter())
+        .filter(|d| !ran.contains(d))
+        .filter(|d| !cx.modules[cx.fn_info(*d).module].is_std)
+        .collect();
+    let app = isolate_from(cx, lits, uses, rest.into_iter(), &stop, None);
+    app.fns.into_iter().collect()
 }
 
 /// The function whose body makes each closure.

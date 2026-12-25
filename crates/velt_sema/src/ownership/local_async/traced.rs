@@ -143,6 +143,13 @@ fn traced(cx: &Ctx, e: &Expr, body: Option<&Block>) -> Option<Traced> {
     Some(out)
 }
 
+/// The functions the value `e`, an expression of `body`, may be, if they are known.
+pub(super) fn fns_of(cx: &Ctx, e: &Expr, body: &Block) -> Option<Vec<DefId>> {
+    let mut trace = Trace { cx, values: 0 };
+    let vals = trace.eval(e, Some(body), &Bound::default(), 0)?;
+    Some(vals.into_iter().map(|v| v.def).collect())
+}
+
 struct Trace<'a, 'm> {
     cx: &'a Ctx<'m>,
     values: usize,

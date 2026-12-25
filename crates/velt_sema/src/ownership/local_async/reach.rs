@@ -19,6 +19,31 @@ use super::changes::{callee_name, in_library, Memo, Root, Roots};
 use super::fed::field_of;
 use super::settled::{body, give_back};
 
+/// Does `e` call a generator of the program that may yield a part of what it is given
+/// (`for (const x of app.all())`)? The generator is new, what it yields isn't.
+fn yields_part(cx: &mut Ctx, e: &Expr, memo: &mut Memo) -> bool {
+    let E::Call { callee, args } = &e.kind else {
+        return false;
+    };
+    let fns = match callee {
+        Callee::Def(d, _) => vec![*d],
+        Callee::Virtual { .. } | Callee::Dyn { .. } | Callee::ParamMethod { .. } => {
+            super::unknown_callees::dispatch_targets(cx, callee, args)
+        }
+        _ => return false,
+    };
+    fns.into_iter().any(|d| {
+        let mut yielded = super::body_parts::Parts::default();
+        match &cx.defs[d.0 as usize] {
+            Some(Def::Fn(f)) if f.is_generator && !in_library(cx, d) => {
+                walk::block(&f.body.block, &mut yielded)
+            }
+            _ => return false,
+        }
+        (yielded.leaves.iter()).any(|x| !plain(cx, x.ty) && !fresh(cx, x, memo))
+    })
+}
+
 /// Calls that return a new value, not one reached from their arguments.
 const FRESH: &[&str] = &[
     "clone",
@@ -95,6 +120,61 @@ pub(super) fn reached_locals(cx: &mut Ctx, f: &FnDef, roots: &Roots, memo: &mut 
         }
     }
     taint
+}
+
+/// What closure `k` of a body puts in the variables it captured, by the names of the body: what it
+/// was given of a root (`app.each((a) => { kept = a; })`), or had captured. `reached`: its own
+/// variables that hold one when it is called.
+pub(super) fn put_out(cx: &mut Ctx, k: DefId, reached: &Roots, memo: &mut Memo) -> Roots {
+    let mut out = Roots::default();
+    if reached.is_empty() {
+        return out;
+    }
+    let Some(f) = body(cx, k, memo) else {
+        return out;
+    };
+    let mut binds = vec![];
+    walk::block(&f.body.block, &mut Binds(&mut binds, cx));
+    let captured = |l: &LocalId| f.captures.iter().find(|c| c.inner == *l).map(|c| c.outer);
+    // Only one that puts something there is looked into.
+    if binds
+        .iter()
+        .any(|b| b.0.iter().any(|l| captured(l).is_some()))
+    {
+        let mut taint = reached_locals(cx, &f, reached, memo);
+        loop {
+            let before = out.len();
+            for (locals, from, bind) in &binds {
+                for l in locals {
+                    let Some(outer) = captured(l).filter(|_| !taint.contains_key(l)) else {
+                        continue;
+                    };
+                    let t = f.body.locals[l.0 as usize].ty;
+                    if plain(cx, t) || sharing(cx, t) {
+                        continue;
+                    }
+                    if let Some((r, direct)) = reaches(cx, from, &taint, memo) {
+                        let direct = direct && !matches!(bind, Bind::Held);
+                        out.insert(outer, (r, direct));
+                        taint.insert(*l, (r, direct));
+                    }
+                }
+            }
+            for c in &f.captures {
+                if let Some(&r) = taint
+                    .get(&c.inner)
+                    .filter(|_| !reached.contains_key(&c.inner))
+                {
+                    out.insert(c.outer, r);
+                }
+            }
+            if out.len() == before {
+                break;
+            }
+        }
+    }
+    give_back(cx, k, f, memo);
+    out
 }
 
 /// The locals an expression reads, or a closure made in it captures.
@@ -380,7 +460,7 @@ fn reached(cx: &mut Ctx, e: &Expr, taint: &Roots, memo: &mut Memo) -> Option<(Ro
             if memo.exact && !can_hold(cx, e.ty, r.ty, memo) && !is_part(cx, e.ty, r.ty, memo) {
                 return None;
             }
-            let new = fresh(cx, e, memo);
+            let new = fresh(cx, e, memo) && !(memo.held && yields_part(cx, e, memo));
             // A copy of numbers or strings holds nothing of the array it was made of.
             let elem = match *cx.ty.kind(e.ty) {
                 TyKind::Array(x) => Some(x),

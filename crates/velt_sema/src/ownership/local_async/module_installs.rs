@@ -70,13 +70,20 @@ pub(super) fn named_installs(
         let Some(init) = initializer(cx, d) else {
             continue;
         };
-        let at = installs(cx, g, p, |v| walk::expr(init, v), None, &mut add);
+        let at = installs(cx, g, p, |v| walk::expr(init, v), (None, None), &mut add);
         calls.extend(at);
     }
     for d in cx.unit_fns() {
         if let (false, Some(Def::Fn(f))) = (library(d), &cx.defs[d.0 as usize]) {
             let b = &f.body.block;
-            let at = installs(cx, g, p, |v| walk::block(b, v), Some(b), &mut add);
+            let at = installs(
+                cx,
+                g,
+                p,
+                |v| walk::block(b, v),
+                (Some(b), Some(d)),
+                &mut add,
+            );
             calls.extend(at);
         }
     }
@@ -102,6 +109,7 @@ pub(super) fn named_installs(
                 types: captured(f).collect(),
                 object: true,
                 package: Some(*c),
+                given: vec![],
             });
         }
     }
@@ -129,13 +137,13 @@ pub(super) fn labels_in_program(cx: &mut Ctx) {
 }
 
 /// Adds the functions given to the installing calls that `code` walks over, in function body `body`
-/// (none: in an initializer), with where they are installed; the calls.
+/// of `by` (none: in an initializer), with where they are installed; the calls.
 fn installs(
     cx: &Ctx,
     g: &Graph,
     p: &Propagation,
     code: impl FnOnce(&mut Calls),
-    body: Option<&Block>,
+    (body, by): (Option<&Block>, Option<DefId>),
     add: &mut impl FnMut(DefId, Span),
 ) -> Vec<ValueInstall> {
     let mut calls = Calls {
@@ -163,6 +171,7 @@ fn installs(
             types,
             object: true,
             package: None,
+            given: args.iter().map(|a| (by, a.clone())).collect(),
         }
     };
     let made = calls.at.iter().map(value).collect();

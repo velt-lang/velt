@@ -545,6 +545,10 @@ impl Flow<'_> {
         if !followed {
             self.beside(cx, args, &at);
         }
+        let written = match callee {
+            Some(Callee::Indirect(f)) => self.written(cx, d, f),
+            _ => None,
+        };
         match callee {
             None => {
                 if let E::New { def, .. } = c.kind {
@@ -558,6 +562,12 @@ impl Flow<'_> {
             Some(Callee::Def(k, _)) => self.runs(cx, *k, true, Some(&at)),
             Some(Callee::Intrinsic(i)) => {
                 self.escapes |= matches!(i, I::AnyCall | I::AnyApply | I::AnyApplyThis)
+            }
+            // What `compress()` returns, in `compress()(handler)`, and no other of its type.
+            Some(Callee::Indirect(_)) if written.is_some() => {
+                for k in written.into_iter().flatten() {
+                    self.runs(cx, k, false, Some(&at));
+                }
             }
             Some(Callee::Indirect(f)) => match cx.ty.kind(f.ty).clone() {
                 TyKind::FnPtr { params, .. } => {
@@ -586,6 +596,12 @@ impl Flow<'_> {
             }
         }
         !followed && !matches!(callee, Some(Callee::Indirect(_)))
+    }
+
+    /// The functions that `f`, called in body `d`, may be, when the code says them.
+    fn written(&mut self, cx: &mut Ctx, d: DefId, f: &Expr) -> Option<Vec<DefId>> {
+        let b = self.body(cx, d)?;
+        super::traced::fns_of(cx, f, &b.f.body.block)
     }
 
     /// A call this doesn't follow into is given `g` as the arguments `at` of `args`: it may give it

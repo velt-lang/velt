@@ -76,6 +76,17 @@ pub(super) fn call_mentions(c: &Expr) -> Mentions {
     m
 }
 
+/// The program's function that module constant `g` is (`const get = (…) => …`).
+fn constant_fn(cx: &Ctx, g: DefId) -> Option<DefId> {
+    if cx.global(g).is_none_or(|v| v.mutable) {
+        return None;
+    }
+    match super::module_installs::initializer(cx, g)?.kind {
+        E::Closure(d) | E::FnRef(d, _) if !library_fn(cx, d) => Some(d),
+        _ => None,
+    }
+}
+
 impl Facts {
     /// May a value of type `t` be an object that holds a function? A function is followed where it
     /// captured instead.
@@ -234,6 +245,14 @@ impl Facts {
             }
         }
         let mut e = Else::Nobody;
+        for &(g, t) in &m.called {
+            if self.object(cx, t) {
+                match constant_fn(cx, g) {
+                    Some(d) => calls.push(d),
+                    None => return Else::Anyone,
+                }
+            }
+        }
         for &(d, t) in &m.calls {
             if !self.object(cx, t) {
                 continue;
