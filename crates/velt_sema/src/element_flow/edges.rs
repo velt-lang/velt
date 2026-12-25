@@ -376,7 +376,7 @@ impl<'a> Edges<'a, '_> {
                     return vec![];
                 };
                 // (A std class's methods are not among the program's.)
-                (self.cx.defs_outside_std_unit())
+                (self.cx.defs_outside_std_unit(Question::Pass))
                     .filter_map(|d| match &self.cx.info[d.0 as usize] {
                         DefInfo::Adt(a) => a.methods.get(&m.name).map(|m| m.def),
                         _ => None,
