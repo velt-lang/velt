@@ -33,10 +33,21 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> (Option<Vec<SourceModule>>, V
     }
     let mut out = modules.to_vec();
     let mut diags = vec![];
-    for m in out.iter_mut().filter(|m| needs_rewrite(m)) {
-        let items = &mut Arc::make_mut(&mut m.ast).items;
-        merge_repeated(items, &mut diags);
-        crate::record_interfaces::rewrite(items);
+    let work: Vec<_> = (modules.iter().enumerate())
+        .filter(|(_, m)| needs_rewrite(m))
+        .map(|(i, m)| (i, m, ()))
+        .collect();
+    let merged = crate::kept_scans::map("interface_merge", &work, |(_, m, ())| {
+        let mut diags = vec![];
+        let made = m.changed(|items| {
+            merge_repeated(items, &mut diags);
+            crate::record_interfaces::rewrite(items);
+        });
+        (made, diags)
+    });
+    for ((i, ..), made) in work.iter().zip(merged) {
+        out[*i] = made.0.clone();
+        diags.extend(made.1.iter().cloned());
     }
     let by_path: FxHashMap<String, usize> = out
         .iter()
