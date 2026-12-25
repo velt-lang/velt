@@ -414,6 +414,10 @@ impl<F: Facts + ?Sized> Walk<'_, '_, F> {
             for &h in held {
                 self.changed |= self.links.add(l, Link::Holds, h);
             }
+            // What reaches no parameter adds nothing to them.
+            if b == 0 {
+                continue;
+            }
             for t in self.links.stored(l, part) {
                 // What a parameter gets is told by the flows.
                 if self.alias.get(&t).is_none_or(|&a| a == 0) {
