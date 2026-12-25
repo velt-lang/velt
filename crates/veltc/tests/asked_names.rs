@@ -236,7 +236,7 @@ fn a_line_before_a_c_declaration_is_an_answer() {
     let manifest = "export const pkg: Package = {\n  name: \"app\", version: \"1.0.0\",\n  \
         dependencies: { sizes: { path: \"./sizes\" } }, allowNative: [\"sizes\"],\n};\n";
     let sizes =
-        "export const pkg: Package = { name: \"sizes\", version: \"1.0.0\", native: { c: { c: { headers: [\"<stdlib.h>\"] } } } };\n";
+        "export const pkg: Package = { name: \"sizes\", version: \"1.0.0\", native: { c: { c: { unchecked: true } } } };\n";
     // The function stays where it is.
     let code = "export function size(n: i32): i32 {\n  // SAFETY: it reads its argument alone.\n  \
         return unsafe { abs(n) };\n}\ndeclare c(\"c\") function abs(n: i32): i32;\n";
