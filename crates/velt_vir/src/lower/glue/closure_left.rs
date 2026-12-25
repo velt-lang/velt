@@ -237,7 +237,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
     }
 
     /// `(slot: ptr)`: the transfer that held the object in `slot` is over. Gives it back when
-    /// nothing else holds it, else reports closure `def`.
+    /// nothing else holds it, and empties the slot. Else, where the slot is marked ([`WATCHED`]),
+    /// leaves it: another watched object may hold this one and be given back next. The transfer
+    /// asks again without the mark once no more are, which reports closure `def`.
     pub(in crate::lower) fn build_env_left(
         cx: &'c mut Cx<'h>,
         def: DefId,
@@ -247,14 +249,30 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let mut lw = FnLower::bare(cx, targs.to_vec());
         let slot = lw.new_local(Ty::Ptr, Some("slot".into()));
         let place = proj(&Place::local(slot), Proj::Deref(Ty::Ptr));
-        let p = lw.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(place.clone())));
+        let given = lw.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(place.clone())));
+        let word = lw.cast_to(given.clone(), Ty::Ptr, Ty::U64);
+        let mark = lw.rvalue_temp(
+            Ty::U64,
+            Rvalue::Binary(BinOp::BitAnd, word.clone(), cint(WATCHED, Ty::U64)),
+        );
+        let p = lw.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::Sub, word, mark.clone()));
+        let p = lw.cast_to(p, Ty::U64, Ty::Ptr);
+        let p = lw.rvalue_temp(Ty::Ptr, Rvalue::Use(p));
         let one = lw.watched_alone(def, p.clone(), w);
         let (alone, held) = (lw.new_block(), lw.new_block());
         lw.branch(one, alone, held);
         lw.switch_to(held);
+        let last = lw.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, mark, cint(0, Ty::U64)));
+        let (report, later) = (lw.new_block(), lw.new_block());
+        lw.branch(last, report, later);
+        lw.switch_to(later);
+        lw.terminate(Terminator::Return(unit()));
+        lw.switch_to(report);
         lw.report_left(def, w);
         lw.goto(alone);
         lw.switch_to(alone);
+        // Its drop glue takes the slot with the object's own address.
+        lw.assign(place.clone(), Rvalue::Use(p.clone()));
         match w {
             Watched::Env => {
                 let drop = cfunc(lw.cx.func(Work::EnvDrop(def, targs.to_vec())));
@@ -266,9 +284,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
             }
             Watched::Object(field) => {
                 let ty = lw.captured_ty(def, field);
-                lw.drop_glue(place, ty);
+                lw.drop_glue(place.clone(), ty);
             }
         }
+        lw.assign(place, Rvalue::Use(cint(0, Ty::Ptr)));
         lw.terminate(Terminator::Return(unit()));
         let (kind, field) = match w {
             Watched::Env => ("env", 0),
