@@ -5,8 +5,10 @@
 use velt_common::Span;
 use velt_syntax::ast::{self, ExprKind as E};
 
+use super::assign_paths::is_pure_value;
 use super::method_value::{is_path, strip_parens};
-use super::regex_args::{expr, ident_expr, named_type};
+use super::regex_args::expr;
+use crate::body::places::is_place;
 use crate::body::{FnCx, Want};
 use crate::hir::{self, TyId};
 
@@ -103,94 +105,95 @@ impl FnCx<'_, '_> {
         Some(args)
     }
 
-    /// The arguments of `s.lastIndexOf(t, p)` with a `p` that is a `number`: std takes an integer,
-    /// which NaN converts to as 0, where JavaScript searches from the end for it. `None` for
-    /// another call, and for a `p` that is a literal.
+    /// `s.lastIndexOf(t, p)` with a `p` that is a `number`: std takes an integer, which NaN converts
+    /// to as 0, where JavaScript searches from the end for it: the call with `p !== p ? <the end> :
+    /// p`. `Err(s)` for another call, and for a `p` that is a number's literal.
     pub(super) fn last_index_from(
         &mut self,
+        s: hir::Expr,
         prop: &ast::Ident,
         args: &[ast::Expr],
-    ) -> Option<Vec<ast::Expr>> {
+        exp: Option<TyId>,
+        span: Span,
+    ) -> Result<hir::Expr, hir::Expr> {
         let [text, from] = args else {
-            return None;
+            return Err(s);
         };
-        let literal = |e: &ast::Expr| match &strip_parens(e).kind {
-            E::Lit(_) => true,
-            E::Unary { expr, .. } => matches!(strip_parens(expr).kind, E::Lit(_)),
-            // What is made here.
-            E::Call { callee, .. } => matches!(callee.kind, E::Arrow { .. }),
-            E::Cond { then, .. } => {
-                matches!(then.kind, E::Lit(ast::Lit::Float { value, .. }) if value == LAST)
-            }
-            _ => false,
+        let number = |e: &ast::Expr| {
+            matches!(
+                &strip_parens(e).kind,
+                E::Lit(ast::Lit::Int { .. } | ast::Lit::Float { .. })
+            )
         };
-        if prop.name != "lastIndexOf" || literal(from) || self.cx.scopes[self.module].is_std {
-            return None;
+        let known = number(from)
+            || match &strip_parens(from).kind {
+                E::Unary { expr, .. } => number(expr),
+                // What is made here.
+                E::Cond { then, .. } => {
+                    matches!(then.kind, E::Lit(ast::Lit::Float { value, .. }) if value == LAST)
+                }
+                _ => false,
+            };
+        let string = prop.name == "lastIndexOf" && s.ty == self.cx.ty.str_;
+        if !string || known || self.cx.scopes[self.module].is_std {
+            return Err(s);
         }
         if self.remembered_type(from) != Some(self.cx.ty.f64) {
-            return None;
+            return Err(s);
         }
-        // `n !== n ? <the end> : n` for a variable, `((n: number) => …)(p)` for another `p`, which is
-        // evaluated once, in its place.
-        let span = from.span;
-        let variable = matches!(strip_parens(from).kind, E::Ident(_));
-        let n = || match variable {
-            true => from.clone(),
-            false => ident_expr("<from>", span),
-        };
-        let nan = expr(
-            E::Binary {
-                op: ast::BinaryOp::NotEq,
-                lhs: Box::new(n()),
-                rhs: Box::new(n()),
-            },
-            span,
-        );
-        let end = expr(
-            E::Lit(ast::Lit::Float {
-                value: LAST,
-                suffix: None,
-            }),
-            span,
-        );
-        let body = expr(
-            E::Cond {
-                cond: Box::new(nan),
-                then: Box::new(end),
-                els: Box::new(n()),
-            },
-            span,
-        );
-        if variable {
-            return Some(vec![text.clone(), body]);
+        if matches!(strip_parens(from).kind, E::Ident(_)) {
+            let args = [text.clone(), or_end(from)];
+            return Ok(self.method_call_on(s, prop, &[], &args, exp, span));
         }
-        let arrow = expr(
-            E::Arrow {
-                type_params: vec![],
-                params: vec![ast::ArrowParam {
-                    name: ast::Ident {
-                        name: "<from>".into(),
-                        span,
-                    },
-                    pattern: None,
-                    ty: Some(named_type("number", span)),
-                    default: None,
-                    optional: false,
-                    rest: false,
-                }],
-                ret: None,
-                throws: None,
-                body: ast::ArrowBody::Expr(Box::new(body)),
-                is_async: false,
-            },
-            span,
-        );
-        let call = E::Call {
-            callee: Box::new(arrow),
-            type_args: vec![],
-            args: vec![from.clone()],
-            optional: false,
-        };
-        Some(vec![text.clone(), expr(call, span)])
+        // Another `p` goes into a hidden variable, after the string and the text where it may change
+        // or replace them.
+        let at = from.span;
+        if is_place(&s) && is_pure_value(text) && is_pure_value(from) {
+            let value = self.expr(from, None, Want::Move);
+            return Ok(self.with_temp("<from>", value, at, span, |lw, from| {
+                let args = [text.clone(), or_end(from)];
+                lw.method_call_on(s, prop, &[], &args, exp, span)
+            }));
+        }
+        Ok(self.with_temp("<string>", s, span, span, |lw, s| {
+            let str_ = Some(lw.cx.ty.str_);
+            let t = lw.expr(text, str_, Want::Move);
+            lw.with_temp("<text>", t, text.span, span, |lw, text| {
+                let value = lw.expr(from, None, Want::Move);
+                lw.with_temp("<from>", value, at, span, |lw, from| {
+                    let recv = lw.expr(s, None, Want::Borrow);
+                    let args = [text.clone(), or_end(from)];
+                    lw.method_call_on(recv, prop, &[], &args, exp, span)
+                })
+            })
+        }))
     }
+}
+
+/// `n !== n ? <the end> : n` for the variable `n`.
+fn or_end(n: &ast::Expr) -> ast::Expr {
+    let span = n.span;
+    let nan = expr(
+        E::Binary {
+            op: ast::BinaryOp::NotEq,
+            lhs: Box::new(n.clone()),
+            rhs: Box::new(n.clone()),
+        },
+        span,
+    );
+    let end = expr(
+        E::Lit(ast::Lit::Float {
+            value: LAST,
+            suffix: None,
+        }),
+        span,
+    );
+    expr(
+        E::Cond {
+            cond: Box::new(nan),
+            then: Box::new(end),
+            els: Box::new(n.clone()),
+        },
+        span,
+    )
 }

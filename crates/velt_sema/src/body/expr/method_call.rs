@@ -116,6 +116,11 @@ impl FnCx<'_, '_> {
         }
         // `x.toFixed(2)`: a number's method (`literal_locals`).
         self.literal_use_number(&recv);
+        // `s.lastIndexOf(t, p)` with a `p` that may be NaN, which is the end of the string.
+        let recv = match self.last_index_from(recv, prop, args, exp, span) {
+            Ok(h) => return h,
+            Err(recv) => recv,
+        };
         // `s.replace(/a/g, "b")`: std/regex's method for a regex argument (`regex_args`).
         if recv.ty == self.cx.ty.str_ {
             // `s.replace(p, …)` with a `p` that may be a string or a `RegExp` at run time.
@@ -127,10 +132,6 @@ impl FnCx<'_, '_> {
                 return self.with_temp("<string>", recv, span, span, |lw, s| {
                     lw.with_made_replacer(s, prop, args, at, exp, span)
                 });
-            }
-            // `s.lastIndexOf(t, p)` with a `p` that may be NaN, which is the end of the string.
-            if let Some(args) = self.last_index_from(prop, args) {
-                return self.method_call_on(recv, prop, type_args, &args, exp, span);
             }
             // `s.replace("a", (m, offset) => …)`: a function as the replacement of a string
             // pattern is std's hook too, called with the same arguments.

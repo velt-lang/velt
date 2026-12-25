@@ -45,6 +45,8 @@ struct Passed {
     std: usize,
     /// The place of the array, the last of JavaScript's.
     array: usize,
+    /// How many of JavaScript's a function value takes.
+    given: usize,
 }
 
 impl FnCx<'_, '_> {
@@ -72,6 +74,7 @@ impl FnCx<'_, '_> {
             _ => return None,
         };
         let (first, rest) = args.split_first()?;
+        let mut given = at + 1;
         let rewrite: fn(&ast::Expr, Passed, &ast::Expr) -> ast::Expr = match &first.kind {
             ast::ExprKind::Arrow { params, .. } => {
                 let last = params.last()?;
@@ -87,25 +90,53 @@ impl FnCx<'_, '_> {
                 with_array_param
             }
             _ => {
-                let t = self.peek_ty(first)?;
+                // One that a call or an index gives (`xs.map(wrap(f))`).
+                let made = matches!(
+                    super::method_value::strip_parens(first).kind,
+                    ast::ExprKind::Call { .. }
+                        | ast::ExprKind::Index { .. }
+                        | ast::ExprKind::Cond { .. }
+                        | ast::ExprKind::NonNull(_)
+                ) && !self.cx.scopes[self.module].is_std;
+                let t = match made {
+                    true => self.remembered_type(first)?,
+                    false => self.peek_ty(first)?,
+                };
                 let TyKind::FnPtr { params, rest, .. } = self.cx.ty.kind(t) else {
                     return None;
                 };
                 // `(...a) => …` takes every argument.
-                if params.len() > at + 1 || (params.len() < at + 1 && !*rest) {
+                let (n, rest) = (params.len(), *rest);
+                let twice = n == 2
+                    && prop.name == "forEach"
+                    && self.peek_ty(object).is_some_and(|t| self.is_std_set(t));
+                if n > at + 1 || (n < at + 1 && !rest && !twice) {
                     return None;
+                }
+                given = if rest { at + 1 } else { n };
+                if made {
+                    return self.made_callback(callee, type_args, args, exp, span);
                 }
                 passing_array
             }
         };
         if is_pure_place(object) {
             let t = self.peek_ty(object)?;
-            let passed = self.passes_array(t, &prop.name, at, first)?;
+            let passed = self.passes_array(t, &prop.name, (at, given), first)?;
             let arrow = rewrite(first, passed, object);
+            // A function value that is given the set may change it: the walk is on another
+            // reference to it, as in JavaScript.
+            if self.is_std_set(t) && !matches!(first.kind, ast::ExprKind::Arrow { .. }) {
+                let set = self.expr(object, None, Want::Borrow);
+                let set = self.share_if_place(set);
+                return Some(self.with_temp("#set", set, object.span, span, |cx, v| {
+                    cx.call_with(callee, v, prop, type_args, arrow, rest, exp, span)
+                }));
+            }
             return Some(self.call_with(callee, object, prop, type_args, arrow, rest, exp, span));
         }
         let recv = self.expr(object, None, Want::Move);
-        let passed = self.passes_array(recv.ty, &prop.name, at, first);
+        let passed = self.passes_array(recv.ty, &prop.name, (at, given), first);
         Some(self.with_temp("#array", recv, object.span, span, |cx, v| {
             let arrow = match passed {
                 Some(passed) => rewrite(first, passed, v),
@@ -115,15 +146,58 @@ impl FnCx<'_, '_> {
         }))
     }
 
+    /// `recv.m(f, …)` with a function `f` that an expression makes, once, after the receiver: the
+    /// call with `f` in a hidden variable. `None` where the receiver is none of those that pass it
+    /// more than std does.
+    fn made_callback(
+        &mut self,
+        callee: &ast::Expr,
+        type_args: &[ast::TypeExpr],
+        args: &[ast::Expr],
+        exp: Option<TyId>,
+        span: Span,
+    ) -> Option<hir::Expr> {
+        let ast::ExprKind::Member { object, prop, .. } = &callee.kind else {
+            return None;
+        };
+        let t = match is_pure_place(object) {
+            true => self.peek_ty(object)?,
+            false => self.remembered_type(object)?,
+        };
+        self.passes_array(t, &prop.name, (2, 3), &args[0])?;
+        let with_fn = |cx: &mut Self, object: &ast::Expr| {
+            let f = cx.expr(&args[0], None, Want::Move);
+            cx.with_temp("#fn", f, args[0].span, span, |cx, f| {
+                let mut args = args.to_vec();
+                args[0] = f.clone();
+                let (first, rest) = args.split_first().expect("ICE: a callback");
+                let first = first.clone();
+                cx.call_with(callee, object, prop, type_args, first, rest, exp, span)
+            })
+        };
+        if is_pure_place(object) {
+            return Some(with_fn(self, object));
+        }
+        let recv = self.expr(object, None, Want::Move);
+        Some(self.with_temp("#array", recv, object.span, span, with_fn))
+    }
+
     /// What std passes the callback `f` of method `name` of a `t`, where JavaScript passes the
     /// value itself as argument `at` and `f` takes more than std gives; `None` for another type.
-    fn passes_array(&self, t: TyId, name: &str, at: usize, f: &ast::Expr) -> Option<Passed> {
+    fn passes_array(
+        &self,
+        t: TyId,
+        name: &str,
+        (at, given): (usize, usize),
+        f: &ast::Expr,
+    ) -> Option<Passed> {
         let array = self.cx.ty.array_elem(t).is_some() || self.typed_array_receiver(t);
         let map = name == "forEach" && self.is_std_map(t);
         let set = name == "forEach" && self.is_std_set(t);
         let passed = Passed {
             std: if set { 1 } else { at },
             array: at,
+            given,
         };
         let takes = match &f.kind {
             ast::ExprKind::Arrow { params, .. } if !params.last().is_some_and(|p| p.rest) => {
@@ -162,13 +236,26 @@ impl FnCx<'_, '_> {
 
 /// The arrow `arrow` with the parameters std passes; its body declares the others first: the array,
 /// and a rest parameter (module docs).
-fn with_array_param(arrow: &ast::Expr, passed: Passed, array: &ast::Expr) -> ast::Expr {
+fn with_array_param(arrow: &ast::Expr, passed: Passed, whole: &ast::Expr) -> ast::Expr {
     let mut arrow = arrow.clone();
     let at_span = arrow.span;
     let ast::ExprKind::Arrow { params, body, .. } = &mut arrow.kind else {
         return arrow;
     };
     let mut decls = vec![];
+    // A parameter with the array's own name (`xs.map((...xs) => …)`), or a pattern that may have it:
+    // the array goes by a hidden name, declared outside.
+    let clash = params
+        .iter()
+        .any(|p| p.pattern.is_some() || names_root(whole, &p.name));
+    let hidden = clash.then(|| ast::Ident {
+        name: "#of".into(),
+        span: at_span,
+    });
+    let array = &match &hidden {
+        Some(name) => synth(ast::ExprKind::Ident(name.clone()), at_span),
+        None => whole.clone(),
+    };
     let rest = params.pop_if(|p| p.rest);
     // The parameters by name, for a rest parameter and a `Set`'s second one: one that is a pattern
     // is taken apart in the body then.
@@ -246,10 +333,15 @@ fn with_array_param(arrow: &ast::Expr, passed: Passed, array: &ast::Expr) -> ast
         let span = p.name.span;
         decls.push(declared(p.name, p.pattern, p.ty, arg(k, span), span));
     }
-    let block = match std::mem::replace(body, ast::ArrowBody::Block(empty(at_span))) {
-        ast::ArrowBody::Block(mut b) => {
-            b.stmts.splice(0..0, decls);
-            b
+    let mut block = match std::mem::replace(body, ast::ArrowBody::Block(empty(at_span))) {
+        // In a block of its own, where the body may declare the array's name again.
+        ast::ArrowBody::Block(b) => {
+            let span = b.span;
+            decls.push(ast::Stmt {
+                kind: ast::StmtKind::Block(b),
+                span,
+            });
+            ast::Block { stmts: decls, span }
         }
         ast::ArrowBody::Expr(e) => {
             let span = e.span;
@@ -260,8 +352,36 @@ fn with_array_param(arrow: &ast::Expr, passed: Passed, array: &ast::Expr) -> ast
             ast::Block { stmts: decls, span }
         }
     };
+    if let Some(name) = hidden {
+        let span = block.span;
+        let of = declared(
+            name,
+            None,
+            None,
+            synth(whole.kind.clone(), at_span),
+            at_span,
+        );
+        let inner = ast::Stmt {
+            kind: ast::StmtKind::Block(block),
+            span,
+        };
+        block = ast::Block {
+            stmts: vec![of, inner],
+            span,
+        };
+    }
     *body = ast::ArrowBody::Block(block);
     arrow
+}
+
+/// Does the path `array` (`xs`, `this.xs`) start with the variable `name`?
+fn names_root(array: &ast::Expr, name: &ast::Ident) -> bool {
+    match &array.kind {
+        ast::ExprKind::Ident(root) => root.name == name.name,
+        ast::ExprKind::Member { object, .. } => names_root(object, name),
+        ast::ExprKind::Paren(inner) => names_root(inner, name),
+        _ => false,
+    }
 }
 
 /// The parameter `#a<k>`.
@@ -318,6 +438,7 @@ fn passing_array(f: &ast::Expr, passed: Passed, array: &ast::Expr) -> ast::Expr 
         })
         .collect();
     args.push(synth(array.kind.clone(), span));
+    args.truncate(passed.given);
     let call = synth(
         ast::ExprKind::Call {
             callee: Box::new(f.clone()),

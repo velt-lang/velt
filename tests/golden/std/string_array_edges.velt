@@ -66,3 +66,34 @@ function mk() {
 }
 
 console.log("a.a.a".replace(/a/g, mk()), made);
+{
+  const s = "abab";
+  const ps = [NaN, 3, 1, 0];
+  let i = 0;
+  let t = "b";
+  console.log(s.lastIndexOf("b", ps[0]), s.lastIndexOf("b", ps[1] - 1), s.lastIndexOf(t, ps[i]));
+  const log: string[] = [];
+  const at = (n: number): number => {
+    log.push("p" + n);
+    t = "zzz";
+    return n;
+  };
+  const str = (): string => {
+    log.push("s");
+    return s;
+  };
+  const tx = (): string => {
+    log.push("t");
+    return "b";
+  };
+  console.log(str().lastIndexOf(tx(), at(NaN)), str().lastIndexOf(tx(), at(1)), log.join());
+  t = "b";
+  let w = "abab";
+  console.log(w.lastIndexOf(t, (w = "x", at(NaN))), w, t);
+  console.log(
+    "abab".lastIndexOf("b", -1),
+    "abab".lastIndexOf("b", +"x"),
+    "abab".lastIndexOf("b", Math.min(NaN, 2)),
+    "héllo wörld".repeat(20).lastIndexOf("ö", ps[0]),
+  );
+}

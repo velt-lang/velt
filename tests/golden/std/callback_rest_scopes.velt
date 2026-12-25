@@ -1,0 +1,121 @@
+// check: no leaks
+// A callback that takes the collection (#6506): its body may declare the collection's name again, a
+// rest parameter may have it, a function value may change a `Set` it is given, and one that a call or
+// an index gives is made once, after the receiver. The results are Node's.
+const xs = [3, 1];
+xs.forEach((v, ...rest) => {
+  const xs = "own";
+  console.log(v, xs, rest[0], rest[1].length);
+});
+console.log(xs.map((...xs) => xs.length), xs.map((x, i, xs) => xs.length + i));
+xs.forEach((x, i, arr) => {
+  const xs = arr.length;
+  console.log(x, i, xs);
+});
+const m = new Map([
+  ["a", 1],
+  ["b", 2],
+]);
+m.forEach((v, ...r) => {
+  const m = v + 1;
+  console.log(m, r[0], r.length);
+});
+m.forEach((v, k, all) => {
+  const m = all.size;
+  console.log(v, k, m);
+});
+const s = new Set([4, 5]);
+const log = (...a: unknown[]) => console.log("item", a[0], a.length, a[2] === s);
+s.forEach(log);
+m.forEach(log);
+xs.forEach(log);
+
+class Sum {
+  n = 0;
+  add = (...a: number[]) => {
+    this.n += a[0]!;
+  };
+  two = (v: number, w: number) => {
+    this.n += v * w;
+  };
+}
+
+const sum = new Sum();
+s.forEach((v) => sum.add(v));
+s.forEach(sum.two);
+console.log(sum.n);
+const drop = (v: number, _w: number, all: Set<number>) => {
+  if (v === 4) {
+    all.delete(5);
+  }
+};
+s.forEach(drop);
+console.log([...s]);
+console.log(
+  xs.reduce((...xs) => xs[0] + xs[1] + xs[3].length, 0),
+  [[1, 2]].map(([xs, y], ...r) => {
+    const z = xs + y;
+    return z + r.length;
+  }),
+);
+
+function f(): number[] {
+  return xs.map((x, ...r) => {
+    if (x > 2) {
+      return r[0];
+    }
+    const xs = 7;
+    return xs;
+  });
+}
+
+console.log(f());
+const o = { xs: [1, 2] };
+console.log(
+  o.xs.map((x, ...o) => {
+    return x + o.length;
+  }),
+);
+{
+  let made = 0;
+  const mk = () => {
+    made++;
+    return (...a: unknown[]) => a.length;
+  };
+  const xs = [1, 2, 3];
+  console.log(xs.map(mk()), made);
+  made = 0;
+  const m = new Map([
+    ["a", 1],
+    ["b", 2],
+  ]);
+  const s = new Set([1, 2]);
+  const say = (tag: string) => {
+    made++;
+    return (...a: unknown[]) => {
+      console.log(tag, a.length);
+    };
+  };
+  m.forEach(say("m"));
+  s.forEach(say("s"));
+  console.log(made);
+  const fs = [say("f0"), say("f1")];
+  made = 0;
+  let k = 0;
+  xs.forEach(fs[k++]!);
+  console.log(k);
+  const order: string[] = [];
+  const get = () => {
+    order.push("recv");
+    return [1, 2];
+  };
+  const cb = () => {
+    order.push("fn");
+    return (...a: unknown[]) => a.length;
+  };
+  console.log(get().map(cb()), order.join());
+  const by3 = (n: number) => (x: number, i: number, all: number[]) => x * n + i + all.length;
+  console.log(xs.map(by3(10)));
+  const plain = (n: number) => (x: number) => x + n;
+  console.log(xs.map(plain(1)), xs.filter(((n: number) => (x: number) => x > n)(1)));
+}
