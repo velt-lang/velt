@@ -312,6 +312,11 @@ impl FnCx<'_, '_> {
             return r;
         }
         if let Some(op @ (ast::BinaryOp::And | ast::BinaryOp::Or | ast::BinaryOp::Nullish)) = op {
+            if !as_value {
+                if let Some(h) = self.method_kept(op, target, value, span) {
+                    return (h, false);
+                }
+            }
             let reported = self.cx.diags.len();
             let checked = self.assign_target(target, span);
             if let Some(AssignTarget::Setter(obj)) = checked {
