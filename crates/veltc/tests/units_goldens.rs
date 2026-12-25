@@ -158,6 +158,13 @@ fn std_dispatches_over_the_program_s_classes() {
     ]);
 }
 
+/// A std body with a `catch` that only the program's generated code reaches (`ownToJSON` of
+/// `JSON.stringify`) asks what the functions it calls throw for the program (`glue::before_throws`).
+#[test]
+fn a_catch_generated_code_reaches_has_the_program_s_errors() {
+    run_by_units(&["lang/proxy_throws_reason_one"]);
+}
+
 /// std's calls through an interface the program implements reject with what the program's
 /// implementations throw: a `Promise<T, E>` std's unit typed without those is typed again.
 #[test]

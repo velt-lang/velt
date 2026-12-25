@@ -177,14 +177,11 @@ export class H2Connection {
     try {
       while (!this.done) {
         if (!preface) {
-          if (this.rlen - this.rpos >= PREFACE_LENGTH) {
-            if (!isPreface(this.rbuf, this.rpos)) {
-              this.fail(PROTOCOL_ERROR, "no connection preface");
-              break;
-            }
+          const whole = this.rlen - this.rpos >= PREFACE_LENGTH;
+          if (whole && isPreface(this.rbuf, this.rpos)) {
             this.rpos += PREFACE_LENGTH;
             preface = true;
-          } else if (!mayBePreface(this.rbuf, this.rpos, this.rlen)) {
+          } else if (whole || !mayBePreface(this.rbuf, this.rpos, this.rlen)) {
             this.fail(PROTOCOL_ERROR, "no connection preface");
             break;
           }
