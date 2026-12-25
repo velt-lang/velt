@@ -303,6 +303,7 @@ fn lower_passes<'h>(
             // The counted types are complete: this pass's functions are the program's, once
             // those left unversioned are versioned.
             cx.version_deferred();
+            cx.check_set_kinds(&next);
         }
         if profile {
             let kind = if facts_only { "facts only" } else { "whole" };

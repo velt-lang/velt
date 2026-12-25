@@ -41,9 +41,10 @@
 //! an earlier version counted as well, so it bounds that: `veltc`'s `driver/last_counted.rs`.
 //!
 //! Type keys name a class or interface by its qualified name, and every object literal that
-//! implements interface `I` by one hidden struct name (`hidden_struct_def`), so two of them share a
-//! key and the seed may count another one than the old version did: every hidden struct may be
-//! counted in a cold build too, so that costs at most an extra pass.
+//! implements interface `I` by one hidden struct name (`hidden_struct_def`), so several types may
+//! have one key: a seed's name counts all of them, those that belong in the set it is in
+//! (set_kinds.rs). An edit can also make a name another kind of type. The recursive object types are
+//! not taken from a seed: every lowering starts from them.
 //!
 //! The seed is also what the dev host compares to tell whether the running program's values fit
 //! the next version's code ([`CountedSeed::representation_change`], #2653): a class the running
@@ -55,12 +56,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::std_hooks::HookSet;
-use velt_sema::hir::{DefId, Nothing, TyId};
+use velt_sema::hir::{DefId, Nothing, TyId, TyKind};
 
 mod made;
 mod text;
 mod traced;
+mod wanted;
 
+use super::set_kinds::{Holds, HoldsDefs};
 use super::shapes::Shapes;
 use super::Boxing;
 use crate::lower::ask::Known;
@@ -223,6 +226,19 @@ const FLAGS: [&str; FLAG_COUNT] = [
 ];
 
 impl CountedSeed {
+    /// The names of definitions it has.
+    fn def_names(&self) -> impl Iterator<Item = &String> {
+        let made = self.made.values().filter_map(|(what, _)| match what {
+            Made::Class(n) | Made::Iface(n) => Some(n),
+            _ => None,
+        });
+        let sets = self.defs.iter().chain(&self.unseeded_defs).flatten();
+        sets.chain(self.proxies.iter().flat_map(|p| &p.roots))
+            .chain(self.iface_tables.iter().map(|(d, ..)| d))
+            .chain(self.traced.iter().flat_map(|t| t.generic_ifaces()))
+            .chain(made)
+    }
+
     /// Whether one of its sets names `name` (a type key, or `adt Node` for a definition).
     #[cfg(test)]
     pub(crate) fn names(&self, name: &str) -> bool {
@@ -335,13 +351,21 @@ impl Cx<'_> {
         CountedSeed {
             known: self.known_names(),
             shapes: self.shapes(),
-            ..self.start(b)
+            // Not numbered: an edit can make the second literal the first one, and the running
+            // program's objects are compared by these names.
+            ..self.names_in(b, &FxHashMap::default())
         }
     }
 
     /// `b` as the start of the program's next build (`crate::lower_started`): the seed without
     /// what only tells two versions apart.
     pub(in crate::lower) fn start(&self, b: &Boxing) -> CountedSeed {
+        self.names_in(b, &self.literal_numbers())
+    }
+
+    /// The names of what `b` holds. `numbers` tells apart the object literals of one interface, which
+    /// have one name.
+    fn names_in(&self, b: &Boxing, numbers: &FxHashMap<DefId, u32>) -> CountedSeed {
         // Every field, so that a new one cannot be forgotten here.
         let Boxing {
             roots,
@@ -424,9 +448,12 @@ impl Cx<'_> {
             callable_anys: _,
         } = b;
         let o = record::between();
-        let types = |s: &mut dyn Iterator<Item = &TyId>| s.map(|t| self.type_key(*t)).collect();
+        let types = |s: &mut dyn Iterator<Item = &TyId>| {
+            s.map(|t| self.numbered_type(*t, numbers)).collect()
+        };
         let defs = |s: &mut dyn Iterator<Item = &DefId>| {
-            s.filter_map(|d| self.seed_def_name(*d)).collect()
+            s.filter_map(|d| Some(numbered(self.seed_def_name(*d)?, numbers.get(d))))
+                .collect()
         };
         // Views may be proxies in a program that makes none itself.
         let anywhere = proxies_anywhere.get();
@@ -446,7 +473,7 @@ impl Cx<'_> {
         let mut tables: Vec<(String, u32, String)> = (iface_traced.whole(o).iter())
             .filter_map(|(d, of)| Some((self.seed_def_name(*d)?, of)))
             .flat_map(|(d, of)| of.iter().map(move |(i, t)| (d.clone(), *i, *t)))
-            .map(|(d, i, t)| (d, i, self.type_key(t)))
+            .map(|(d, i, t)| (d, i, self.numbered_type(t, numbers)))
             .collect();
         tables.sort();
         let traced = built_classes.whole(o).iter();
@@ -524,38 +551,66 @@ impl Cx<'_> {
         if seed.is_empty() {
             return b;
         }
-        let defs: FxHashMap<String, DefId> = (0..self.hir.all_defs(record::between()).len())
-            .filter_map(|i| {
-                let d = DefId(i as u32);
-                self.seed_def_name(d).map(|n| (n, d))
-            })
-            .collect();
-        let tys = self.seed_types(seed, &defs);
-        let t = |i: usize| {
-            (seed.types.get(i).into_iter().flatten()).filter_map(|n| tys.get(n).copied())
+        // Several may have one name: the object literals that implement one interface. A build
+        // numbers those.
+        let numbers = match seed.for_build {
+            true => self.literal_numbers(),
+            false => FxHashMap::default(),
         };
-        b.boxes.extend(t(0));
-        b.interior.extend(t(1));
-        b.identity_dyns.extend(t(2));
-        b.transferred.extend(t(3));
-        b.array_views.extend(t(4));
-        b.lock_values.extend(t(5));
-        b.lock_boxes.extend(t(6));
-        b.set_fns.extend(t(7));
-        b.record_views.extend(t(8));
-        b.frozen_arrays.extend(t(9));
-        b.tuple_views.extend(t(10));
-        b.record_shaped.extend(t(11));
-        b.direct_fns.extend(t(12));
+        let mut defs: FxHashMap<String, Vec<DefId>> = FxHashMap::default();
+        let mentioned = self.mentioned(seed.def_names());
+        for d in (0..self.hir.all_defs(record::between()).len()).map(|i| DefId(i as u32)) {
+            if !mentioned.has(d) {
+                continue;
+            }
+            if let Some(name) = self.seed_def_name(d) {
+                let name = numbered(name, numbers.get(&d));
+                defs.entry(name).or_default().push(d);
+            }
+        }
+        let tys = self.seed_types(seed, &defs, &numbers);
+        let named = |names: Option<&BTreeSet<String>>, what: Holds| -> Vec<TyId> {
+            (names.into_iter().flatten())
+                .filter_map(|n| tys.get(n))
+                .flatten()
+                .copied()
+                .filter(|&t| self.belongs(t, what))
+                .collect()
+        };
+        let t = |i: usize, what: Holds| named(seed.types.get(i), what);
+        b.boxes.extend(t(0, Holds::Boxed));
+        b.interior.extend(t(1, Holds::Any));
+        b.identity_dyns.extend(t(2, Holds::Iface));
+        b.transferred.extend(t(3, Holds::Counted));
+        b.array_views.extend(t(4, Holds::Array));
+        b.lock_values.extend(t(5, Holds::Any));
+        b.lock_boxes.extend(t(6, Holds::Boxed));
+        b.set_fns.extend(t(7, Holds::Object));
+        b.record_views.extend(t(8, Holds::Record));
+        b.frozen_arrays.extend(t(9, Holds::Array));
+        b.tuple_views.extend(t(10, Holds::Tuple));
+        b.record_shaped.extend(t(11, Holds::Record));
+        b.direct_fns.extend(t(12, Holds::Function));
+        let named_defs = |names: Option<&BTreeSet<String>>, what: HoldsDefs| -> Vec<DefId> {
+            (names.into_iter().flatten())
+                .filter_map(|n| defs.get(n))
+                .flatten()
+                .copied()
+                .filter(|&d| self.def_belongs(d, what))
+                .collect()
+        };
         // Found again whole by every pass that needs them (weak.rs `close_weak`).
         if self.collects_cycles() || seed.traced.is_some() {
-            let mut built: Vec<TyId> = t(13).collect();
+            let mut built = t(13, Holds::Class);
             built.sort_by_key(|t| t.0);
             b.built_classes.set(built);
             let mut tables: FxHashMap<DefId, Vec<(u32, TyId)>> = FxHashMap::default();
             for (d, i, t) in &seed.iface_tables {
-                if let (Some(&d), Some(&t)) = (defs.get(d), tys.get(t)) {
-                    tables.entry(d).or_default().push((*i, t));
+                if let (Some([d]), Some([t])) = (
+                    defs.get(d).map(Vec::as_slice),
+                    tys.get(t).map(Vec::as_slice),
+                ) {
+                    tables.entry(*d).or_default().push((*i, *t));
                 }
             }
             for of in tables.values_mut() {
@@ -563,15 +618,13 @@ impl Cx<'_> {
             }
             b.iface_traced.set(tables);
         }
-        let d = |i: usize| {
-            (seed.defs.get(i).into_iter().flatten()).filter_map(|n| defs.get(n).copied())
-        };
-        b.roots.extend(d(0));
-        b.recursive.extend(d(1));
-        b.dyn_to_any.extend(d(2));
-        b.lock_roots.extend(d(3));
-        b.any_held.extend(d(5));
-        let cycle_roots: Vec<_> = d(CYCLE_CAPABLE).collect();
+        // Not the recursive object types (1): `Boxing::initial` finds them.
+        let d = |i: usize, what: HoldsDefs| named_defs(seed.defs.get(i), what);
+        b.roots.extend(d(0, HoldsDefs::Roots));
+        b.dyn_to_any.extend(d(2, HoldsDefs::Ifaces));
+        b.lock_roots.extend(d(3, HoldsDefs::Roots));
+        b.any_held.extend(d(5, HoldsDefs::Roots));
+        let cycle_roots = d(CYCLE_CAPABLE, HoldsDefs::Roots);
         if !cycle_roots.is_empty() {
             let cycles = b.cycles.0.get_or_insert_with(Default::default);
             cycles.walked.extend(cycle_roots.iter().copied());
@@ -611,24 +664,15 @@ impl Cx<'_> {
         b.any_call_keys.extend(seed.any_call_keys.iter().cloned());
         b.any_write_keys.extend(seed.any_write_keys.iter().cloned());
         if seed.for_build {
-            let ty = |n: &String| tys.get(n).copied();
-            let def = |n: &String| defs.get(n).copied();
-            let types = |i: usize| seed.unseeded_types.get(i).into_iter().flatten();
-            let roots = |i: usize| seed.unseeded_defs.get(i).into_iter().flatten();
-            b.weak.extend(types(0).filter_map(ty));
-            b.weak_roots.extend(roots(0).filter_map(def));
-            b.weak_graph_roots.extend(roots(2).filter_map(def));
+            b.weak
+                .extend(named(seed.unseeded_types.first(), Holds::Counted));
+            let roots = |i: usize| named_defs(seed.unseeded_defs.get(i), HoldsDefs::Roots);
+            b.weak_roots.extend(roots(0));
+            b.weak_graph_roots.extend(roots(2));
             b.weak_object |= seed.unseeded_flags.contains(&true);
             if let Some(traced) = &seed.traced {
                 b.weak_graph.set(true);
                 self.with_traced(&mut b, traced, &tys, &defs);
-            }
-            // A lock that the shape of its value makes exclusive is so before any pass says it.
-            let locks: Vec<TyId> = b.lock_values.all(record::between()).copied().collect();
-            for v in locks {
-                if !self.lock_reach_by(None, v, &mut vec![]) {
-                    b.lock_exclusive.insert(v);
-                }
             }
         }
         let hooks = self.hir.hooks_demanded().set();
@@ -637,9 +681,18 @@ impl Cx<'_> {
         if let Some(p) = proxies {
             b.proxies_anywhere.set(p.anywhere);
             b.proxy_class.set(class);
-            (b.proxy_roots).extend(p.roots.iter().filter_map(|n| defs.get(n).copied()));
-            (b.proxy_types).extend(p.types.iter().filter_map(|n| tys.get(n).copied()));
-            (b.proxy_traced).extend(p.traced.iter().filter_map(|n| tys.get(n).copied()));
+            (b.proxy_roots).extend(named_defs(Some(&p.roots), HoldsDefs::Roots));
+            (b.proxy_types).extend(named(Some(&p.types), Holds::Proxiable));
+            (b.proxy_traced).extend(named(Some(&p.traced), Holds::Any));
+        }
+        if seed.for_build {
+            // A lock that the shape of its value makes exclusive is so before any pass says it.
+            let locks: Vec<TyId> = b.lock_values.all(record::between()).copied().collect();
+            for v in locks {
+                if !self.lock_reach_by(None, v, &mut vec![]) {
+                    b.lock_exclusive.insert(v);
+                }
+            }
         }
         b
     }
@@ -650,6 +703,33 @@ impl Cx<'_> {
     pub(in crate::lower) fn seed_outlived(&mut self, next: &Boxing) -> bool {
         self.excludes_by_facts(next)
             || (next.proxies_anywhere.get() && !self.makes_proxies_anywhere())
+    }
+
+    /// The object literals that share their name with another one, by their place among those: the
+    /// same in the next build of an unchanged program. After an edit a number may be another
+    /// literal's, which is then counted without need.
+    fn literal_numbers(&self) -> FxHashMap<DefId, u32> {
+        let mut named: FxHashMap<&str, Vec<DefId>> = FxHashMap::default();
+        for (i, d) in self.hir.all_defs(record::between()).iter().enumerate() {
+            match d {
+                velt_sema::hir::Def::Adt(a) if a.name.ends_with(" literal") => {
+                    named.entry(&a.name).or_default().push(DefId(i as u32));
+                }
+                _ => {}
+            }
+        }
+        (named.into_values().filter(|all| all.len() > 1))
+            .flat_map(|all| all.into_iter().zip(0..))
+            .collect()
+    }
+
+    /// The name of type `t` in a seed.
+    fn numbered_type(&self, t: TyId, numbers: &FxHashMap<DefId, u32>) -> String {
+        let number = match self.raw_kind(t) {
+            TyKind::Adt(d, _) => numbers.get(d),
+            _ => None,
+        };
+        numbered(self.type_key(t), number)
     }
 
     /// A definition's name in a seed: its qualified name, when it has one that names it alone
@@ -694,6 +774,14 @@ pub(super) fn flags(b: &Boxing) -> [bool; FLAG_COUNT] {
         b.any_never_calls.get(),
         b.callable_anys.get(),
     ]
+}
+
+/// `name`, with the number that tells it from others of that name.
+fn numbered(name: String, number: Option<&u32>) -> String {
+    match number {
+        Some(n) => format!("{name}#{n}"),
+        None => name,
+    }
 }
 
 /// A seed name as a restart reason shows it: `class Node` for `adt Node`.
