@@ -23,17 +23,21 @@ impl Cx<'_> {
     }
 
     fn find_fn_view(&mut self, ty: TyId) -> Option<DefId> {
-        let hir = self.hir;
-        let views = self.fn_views.get_or_insert_with(|| {
+        if self.fn_views.is_none() {
+            let hir = self.hir;
             let ret = |d: DefId| match hir.def(d) {
                 hir::Def::Fn(f) => f.ret,
                 _ => super::ice("a conversion to a function type that is no function"),
             };
             // The first one of a type, as made.
-            (hir.any_fn_views().all().iter().rev())
-                .map(|&d| (ret(d), d))
-                .collect()
-        });
+            let all = hir.any_fn_views().all();
+            let views = (all.iter().rev())
+                .map(|&d| (self.canon(ret(d)), d))
+                .collect();
+            self.fn_views = Some(views);
+        }
+        let ty = self.canon(ty);
+        let views = self.fn_views.as_ref()?;
         views.get(&ty).copied()
     }
 }
