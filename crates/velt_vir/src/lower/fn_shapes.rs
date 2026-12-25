@@ -35,7 +35,9 @@ fn value_def(work: &Work) -> Option<(DefId, bool)> {
         | Work::ByMode(w)
         | Work::Deferred(w) => value_def(w),
         Work::Thunk(ThunkKind::Env(_), d, _) => Some((*d, true)),
-        Work::Fn(d, _) | Work::Frozen(d, _, _, _, _) => Some((*d, false)),
+        Work::Thunk(ThunkKind::Closure(_), d, _) | Work::Fn(d, _) | Work::Frozen(d, _, _, _, _) => {
+            Some((*d, false))
+        }
         _ => None,
     }
 }

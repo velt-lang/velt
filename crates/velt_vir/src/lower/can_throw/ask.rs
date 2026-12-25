@@ -7,12 +7,18 @@ use velt_sema::hir::{DefId, TyId, TyKind};
 use super::CanThrow;
 use crate::lower::glue::SlotKey;
 use crate::lower::record;
-use crate::lower::{ice, Cx};
+use crate::lower::{ice, Cx, FnLower};
 
 /// `VELT_CAN_THROW=0`: what a type says may be thrown is (to compare both).
 fn off() -> bool {
     static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *OFF.get_or_init(|| std::env::var_os("VELT_CAN_THROW").is_some_and(|v| v == "0"))
+}
+
+/// `VELT_CAN_THROW=why`: each instance's answer, as it is asked.
+pub(super) fn explains() -> bool {
+    static WHY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *WHY.get_or_init(|| std::env::var_os("VELT_CAN_THROW").is_some_and(|v| v == "why"))
 }
 
 impl Cx<'_> {
@@ -36,7 +42,16 @@ impl Cx<'_> {
         }
         record::answer("value_throws", t, || {
             let c = self.can_throw();
-            c.value(self.hir.program(), &mut self.types, t)
+            let known = c.values.borrow().get(&t).copied();
+            let yes = c.value(self.hir.program(), &mut self.types, t);
+            if explains() {
+                let of = c.explain(self.hir.program(), &mut self.types, t);
+                eprintln!(
+                    "can_throw: {t:?} {:?}: {yes} (solved: {known:?}): {of}",
+                    self.kind(t)
+                );
+            }
+            yes
         })
     }
 
@@ -49,6 +64,23 @@ impl Cx<'_> {
             return yes;
         }
         let yes = self.find_instance_throws(d, targs);
+        if explains() {
+            let c = self.can_throw();
+            let by: Vec<_> = c.by.get(&d).into_iter().flatten().copied().collect();
+            let types = |ts: &[TyId]| {
+                ts.iter()
+                    .map(|t| format!("{:?}", self.kind(*t)))
+                    .collect::<Vec<_>>()
+            };
+            eprintln!(
+                "can_throw: {} {:?}: {yes} (whatever: {}, by {:?}, closure {})",
+                self.fn_def(d).name,
+                types(targs),
+                c.throws(d),
+                types(&by),
+                c.closures.contains_key(&d),
+            );
+        }
         self.instances_throw.insert((d, targs.to_vec()), yes);
         yes
     }
@@ -145,12 +177,26 @@ impl Cx<'_> {
         let says = self.slot_throws(key.0, key.2, &key.1);
         self.meets(d, targs, says, "an interface's table");
     }
+}
 
-    /// [`meets`](Self::meets) of a closure and the function type `ty` it is made with.
-    pub(in crate::lower) fn closure_meets(&mut self, d: DefId, targs: &[TyId], ty: TyId) {
-        if let TyKind::FnPtr { throws, .. } = self.kind(ty) {
-            let says = self.error_ty(Some(throws));
-            self.meets(d, targs, says, "its function type");
+impl FnLower<'_, '_> {
+    /// `d<targs>` called through a bound gives a function value where the call has one of type
+    /// `ty`: both types must say the same of whether it throws (see [`Cx::meets`]).
+    pub(in crate::lower) fn same_function_type(&mut self, d: DefId, targs: &[TyId], ty: TyId) {
+        let (gives, has) = (self.cx.call_sig(d, targs).0, self.sub(ty));
+        let throws = |cx: &mut Cx<'_>, t: TyId| match cx.kind(t) {
+            TyKind::FnPtr { throws, .. } => Some(cx.error_ty(Some(throws)).is_some()),
+            _ => None,
+        };
+        let (Some(gives), Some(has)) = (throws(self.cx, gives), throws(self.cx, has)) else {
+            return;
+        };
+        if gives != has {
+            ice(format_args!(
+                "the function `{}` gives is taken for one that {} (can_throw)",
+                self.cx.fn_def(d).name,
+                if has { "throws" } else { "doesn't throw" }
+            ));
         }
     }
 }

@@ -129,6 +129,21 @@ impl CanThrow {
         })
     }
 
+    /// The functions made values of a type that may be `t`, for `VELT_CAN_THROW=why`.
+    fn explain(&self, p: &Program, types: &mut TyTable, t: TyId) -> String {
+        let mut out = String::new();
+        for m in &self.made {
+            let mut binds = vec![];
+            if alike(p, types, m.ty, t, &mut binds) {
+                if let velt_sema::hir::Def::Fn(f) = p.def(m.of) {
+                    let by: Vec<TyId> = m.by.iter().map(|&b| fill(types, b, &binds)).collect();
+                    out += &format!("{} {} by {by:?}; ", f.name, self.throws(m.of));
+                }
+            }
+        }
+        out
+    }
+
     /// Do both give every function the first knows the same answers?
     pub(super) fn same_answers(&self, new: &CanThrow) -> bool {
         new.fns.get(..self.fns.len()) == Some(&self.fns[..])

@@ -123,7 +123,7 @@ pub(super) fn lower_program_kept<'h>(
     want_seed: bool,
     keep: bool,
 ) -> Kept<'h> {
-    let mut types = hir.types.clone();
+    let mut types = hir.types.for_lowering();
     let mut counted = boxing::Boxing::initial(Whole::new(hir));
     let mut no_await_steps = opts.counted_seed.is_some_and(|s| s.no_await_steps);
     let mut entry_no_steps = false;

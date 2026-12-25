@@ -10,6 +10,10 @@ pub(super) enum ThunkKind {
     /// an error type: the function value's type allows more errors than the target throws,
     /// so the thunk returns `Result<ret, E>` and converts the target's result (or errors).
     Env(Option<TyId>),
+    /// First param is the env of a closure whose code takes it and throws nothing, where the
+    /// closure's type throws this: an async closure's errors are its promise's, also in a type
+    /// whose other functions throw. The result is returned as that type's.
+    Closure(TyId),
     /// First param is the receiver's data pointer (Dyn data / class object) → target's `this`.
     SelfData,
     /// First param is the data pointer of an interface value holding a closure (a generic

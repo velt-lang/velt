@@ -98,6 +98,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let mut args = vec![];
         let skip = match kind {
             ThunkKind::Env(_) => 0,
+            ThunkKind::Closure(_) => {
+                args.push(Operand::Copy(Place::local(first)));
+                f.captures.len()
+            }
             ThunkKind::SelfData | ThunkKind::Unbound => 1,
             // The closure's code takes its env (when it captures anything), then the declared
             // params.
@@ -193,7 +197,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         }
         let (ret, throws) = lw.cx.call_sig(def, targs);
         let own = match kind {
-            ThunkKind::Env(Some(e)) => lw.cx.error_ty(Some(e)),
+            ThunkKind::Env(Some(e)) | ThunkKind::Closure(e) => lw.cx.error_ty(Some(e)),
             _ => throws,
         };
         let abi = lw.cx.ret_abi(ret, own);
@@ -224,6 +228,12 @@ impl<'c, 'h> FnLower<'c, 'h> {
             ThunkKind::Env(Some(e)) => {
                 format!(
                     "env_E{}",
+                    lw.cx.number_of(crate::lower::program::Numbered::Type, e.0)
+                )
+            }
+            ThunkKind::Closure(e) => {
+                format!(
+                    "closure_E{}",
                     lw.cx.number_of(crate::lower::program::Numbered::Type, e.0)
                 )
             }

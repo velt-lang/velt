@@ -1,7 +1,7 @@
 //! Function types as the solver compares them: with the type parameters of the generic
 //! definition they are written in, filled in where a call or a value says by what.
 
-use velt_sema::hir::{AdtKind, Def, Mentions, Program, TyId, TyKind, TyTable};
+use velt_sema::hir::{AdtKind, Def, DefId, Mentions, Program, TyId, TyKind, TyTable};
 
 /// How deep types are compared and filled in: what is below may be anything.
 const DEPTH: u32 = 6;
@@ -40,10 +40,15 @@ impl Alike<'_> {
             return true;
         }
         match (ka, kb) {
+            // A bound may show a function that never returns as one of any result, and one of a
+            // class's objects as one of a related class's: the same value.
+            (TyKind::Never, _) | (_, TyKind::Never) => true,
             (TyKind::Adt(d, xs), TyKind::Adt(e, ys)) => match d == e {
                 true => self.all(xs, ys, binds, depth),
                 // Objects of one shape are one type, whichever definition names it.
-                false => self.shape(ka) && self.shape(kb),
+                false => {
+                    self.shape(ka) && self.shape(kb) || self.extends(*d, *e) || self.extends(*e, *d)
+                }
             },
             (TyKind::Dyn(d, xs), TyKind::Dyn(e, ys)) => d == e && self.all(xs, ys, binds, depth),
             (TyKind::Array(x), TyKind::Array(y))
@@ -85,6 +90,24 @@ impl Alike<'_> {
             TyKind::Option(e, _) => self.open(self.types.kind(*e)),
             _ => false,
         }
+    }
+
+    /// Is class `d` the class `base` or one that extends it?
+    fn extends(&self, d: DefId, base: DefId) -> bool {
+        let mut at = d;
+        for _ in 0..64 {
+            if at == base {
+                return true;
+            }
+            let Def::Adt(a) = self.p.def(at) else {
+                return false;
+            };
+            match a.base.map(|b| self.p.types.kind(b)) {
+                Some(TyKind::Adt(b, _)) => at = *b,
+                _ => return false,
+            }
+        }
+        true
     }
 
     /// Is it an object type or a union that others of its shape are one with?

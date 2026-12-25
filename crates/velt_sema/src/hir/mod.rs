@@ -262,9 +262,10 @@ pub struct Program {
     /// too (`Dyn(object, [])`), with the same representation and tables as `any`.
     pub object: Option<DefId>,
     pub function: Option<DefId>,
-    /// The operations of the program's own bodies that throw though no `throw` or call says so:
+    /// The operations that throw by themselves, not as a call of a function that does: a `throw`,
     /// a write a proxy's trap or a view's source refuses, a read whose trap throws, a
-    /// `JSON.stringify` of a value whose `toJSON` does. Additive.
+    /// `JSON.stringify` of a value whose `toJSON` does, a closed handle given to C. A call of a
+    /// function value isn't one: its type says what it throws. Additive.
     pub throwing_ops: HashSet<Span>,
     /// The spans of the `super.m(args)` calls (hir_encodings.md "Classes"): each is a
     /// `Callee::Def` call of the base implementation with `this` as `args[0]`, which JavaScript

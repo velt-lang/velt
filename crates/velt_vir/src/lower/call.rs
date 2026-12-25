@@ -110,6 +110,7 @@ impl FnLower<'_, '_> {
                 let (def, mut targs) = self.resolve_param_method(*iface, &iargs, *slot, recv_ty);
                 // A generic method's own type args follow its owner's.
                 targs.extend(method_type_args.iter().map(|&t| self.sub(t)));
+                self.same_function_type(def, &targs, ty);
                 self.call_def(def, targs, vec![], args)
             }
         }
