@@ -90,7 +90,7 @@ fn warm_inner(
             return Ok(None);
         }
         let t = Instant::now();
-        match reparsed(sess, kept, cold_files, &edited, sema_opts) {
+        match reparsed(sess, opts, kept, cold_files, &edited, sema_opts) {
             Fast::Checked(checked, edited_files) => {
                 sess.record("sema (warm)", t);
                 return lower_warm(sess, opts, *checked, edited_files);
@@ -156,6 +156,14 @@ fn warm_inner(
             }
         }
         let edited = named;
+        let again: Vec<_> = (loaded.modules.iter().enumerate())
+            .filter(|(_, m)| edited_files.contains(&m.file))
+            .map(|(i, m)| (i, &m.ast))
+            .collect();
+        if !crate::native::trust_holds(&again, &loaded.modules, &sess.sm, opts.packages.as_ref()) {
+            sess.warm_refused = Some(UNSAFE_CODE.into());
+            return Ok(None);
+        }
         let checked = match kept.reload(&loaded.modules, loaded.root, &edited, sema_opts) {
             Ok((p, diags)) => {
                 // What the cold front end would report: the warnings of the code the edit left
@@ -322,6 +330,9 @@ pub(super) fn optimize_kept(
     })
 }
 
+/// The edit breaks a rule of unsafe code (`native::check_trust`): the cold front end reports it.
+const UNSAFE_CODE: &str = "the edit has unsafe code that needs a look";
+
 /// What [`reparsed`] made of a reload.
 enum Fast {
     /// The program checked, and the files of its edited functions.
@@ -337,6 +348,7 @@ enum Fast {
 /// into the modules the kept check was given (`KeptCheck::reload_reparsed`).
 fn reparsed(
     sess: &mut Session,
+    opts: &BuildOptions,
     kept: &velt_sema::KeptCheck,
     cold_files: &velt_common::SourceMap,
     edited: &Located<'_>,
@@ -414,6 +426,13 @@ fn reparsed(
             return Fast::Load;
         };
         replaced.push((m, ast));
+    }
+    let again: Vec<_> = replaced.iter().map(|(m, ast)| (*m, ast)).collect();
+    let Some(modules) = kept.parsed_modules() else {
+        return Fast::Load;
+    };
+    if !crate::native::trust_holds(&again, modules, &sess.sm, opts.packages.as_ref()) {
+        return Fast::Refused(UNSAFE_CODE.into());
     }
     match kept.reload_reparsed(replaced, root, &named, sema_opts) {
         Ok((checked, diags)) => {

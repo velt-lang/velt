@@ -460,6 +460,11 @@ impl KeptCheck {
         self.owned.input.as_deref()?.get(index)
     }
 
+    /// The parsed modules the check was given, if they are kept.
+    pub fn parsed_modules(&self) -> Option<&[SourceModule]> {
+        self.owned.input.as_deref()
+    }
+
     /// [`Self::reload`] of the modules the check was given, those of `replaced` with their new
     /// text parsed (`(index, module)`; a body edit leaves the rest of a module, its imports
     /// included, as it was): no module is loaded or parsed again.

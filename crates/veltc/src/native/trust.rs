@@ -108,27 +108,58 @@ pub(super) fn check(
         if m.is_std {
             continue;
         }
-        let trust = trust_of(m, sm, graph);
-        let found = unsafe_sites::find(&m.ast);
-        if let Trust::Trusted = trust {
-            lint(&found.sites, sm.get(m.file).text(), diags);
-            trusted.push((m.file, found.sites));
-            continue;
+        if let Some(sites) = check_module(m, &m.ast, sm, graph, &mut raw, diags) {
+            trusted.push((m.file, sites));
         }
-        for site in &found.sites {
-            let what = match &site.kind {
-                SiteKind::Block | SiteKind::Expr => "`unsafe` code".to_string(),
-                SiteKind::Function(name) => format!("unsafe function `{name}`"),
-            };
-            diags.push(
-                Diagnostic::error(format!("{what} needs a native package"), site.span)
-                    .with_note(ALLOWED)
-                    .with_note(trust.note()),
-            );
-        }
-        raw_imports(m, &found.qualified, &trust, &mut raw, diags);
     }
     trusted
+}
+
+/// Do the modules `edited` of `modules` (by index, each with its new text parsed) still pass
+/// [`check`]? For a `velt dev` reload of an edit of bodies alone: what the modules import and
+/// export is as it was checked.
+pub(super) fn holds(
+    edited: &[(usize, &ast::Module)],
+    modules: &[SourceModule],
+    sm: &SourceMap,
+    graph: Option<&PackageGraph>,
+) -> bool {
+    let mut raw = RawExports::new(modules);
+    let mut diags = Diagnostics::new();
+    for (i, ast) in edited {
+        check_module(&modules[*i], ast, sm, graph, &mut raw, &mut diags);
+    }
+    diags.is_empty()
+}
+
+/// [`check`] of the module `m` with the code `ast`: its unsafe code when `m` is trusted.
+fn check_module(
+    m: &SourceModule,
+    ast: &ast::Module,
+    sm: &SourceMap,
+    graph: Option<&PackageGraph>,
+    raw: &mut RawExports,
+    diags: &mut Diagnostics,
+) -> Option<Vec<unsafe_sites::Site>> {
+    let trust = trust_of(m, sm, graph);
+    let found = unsafe_sites::find(ast);
+    if let Trust::Trusted = trust {
+        lint(&found.sites, sm.get(m.file).text(), diags);
+        return Some(found.sites);
+    }
+    for site in &found.sites {
+        let what = match &site.kind {
+            SiteKind::Block | SiteKind::Expr => "`unsafe` code".to_string(),
+            SiteKind::Function(name) => format!("unsafe function `{name}`"),
+        };
+        diags.push(
+            Diagnostic::error(format!("{what} needs a native package"), site.span)
+                .with_note(ALLOWED)
+                .with_note(trust.note()),
+        );
+    }
+    raw_imports(m, &found.qualified, &trust, raw, diags);
+    None
 }
 
 /// The `// SAFETY:` lint over a trusted package module's unsafe code (`src`: its text).

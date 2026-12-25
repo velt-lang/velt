@@ -429,3 +429,47 @@ export const pkg: Package = { name: \"kit\", version: \"0.1.0\" };
     )]);
     assert!(matches!(out, Reload::Warm), "{out:?}");
 }
+
+/// Where unsafe code may be, and its `// SAFETY:` comments, are checked on a reload too: an edit
+/// that breaks a rule is the cold front end's to report, in the program and in a package it uses
+/// by path; one that keeps the rules reloads warm.
+#[test]
+fn an_edit_that_breaks_a_rule_of_unsafe_code_refuses() {
+    let main = "import { one } from \"kit\";
+function two(): number { return 2; }
+function main() { console.log(one(), two()); }
+";
+    let kit = "export function one(): number {
+  // SAFETY: nothing here needs any.
+  return unsafe { 1 };
+}
+";
+    let app = "import type { Package } from \"velt/package\";
+export const pkg: Package = {
+  name: \"app\",
+  version: \"0.1.0\",
+  dependencies: { kit: { path: \"../kit\" } },
+  allowNative: [\"kit\"],
+};
+";
+    let native = "import type { Package } from \"velt/package\";
+export const pkg: Package = { name: \"kit\", version: \"0.1.0\", native: { c: {} } };
+";
+    let start = || {
+        let files = [
+            ("app/main.velt", main),
+            ("app/package.velt", app),
+            ("kit/package.velt", native),
+            ("kit/src/lib.velt", kit),
+        ];
+        Differential::start_at(&files, "app/main.velt").expect("the program builds")
+    };
+    let mut d = start();
+    let kept = kit.replace("{ 1 }", "{ 10 }");
+    let out = d.reload(&[("kit/src/lib.velt", &kept)]);
+    assert!(matches!(out, Reload::Warm), "{out:?}");
+    let bare = kit.replace("SAFETY: nothing", "Nothing");
+    refused(&[d.reload(&[("kit/src/lib.velt", &bare)])], "unsafe code");
+    let raw = main.replace("return 2;", "return unsafe { 3 };");
+    refused(&[start().reload(&[("app/main.velt", &raw)])], "unsafe code");
+}
