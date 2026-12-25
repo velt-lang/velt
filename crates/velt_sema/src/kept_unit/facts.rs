@@ -118,7 +118,6 @@ pub(super) fn adopt(cx: &mut Ctx, out: &mut Program, places: &[Span]) {
         fresh_closures,
         fn_wrappers,
         decorators,
-        key_orders,
         arrow_defaults,
         literal_orders,
         live,
@@ -176,6 +175,8 @@ pub(super) fn adopt(cx: &mut Ctx, out: &mut Program, places: &[Span]) {
         generated: _,
         c_exports: _,
         c_callbacks: _,
+        // `check` refuses an edit that adds one.
+        key_orders: _,
         added_keys: _,
         extra_keys: _,
         extra_sources: _,
@@ -199,13 +200,6 @@ pub(super) fn adopt(cx: &mut Ctx, out: &mut Program, places: &[Span]) {
     // Std code the edited functions reach that the kept check checked for something else.
     if let Some(live) = live {
         live.extend(crate::body::lazy_std::live_now(cx));
-    }
-    if key_orders.len() != cx.key_orders.len() {
-        let mut k = std::mem::take(&mut cx.key_orders);
-        k.extend(std::mem::take(key_orders));
-        k.sort_unstable();
-        k.dedup();
-        *key_orders = k;
     }
     // Of the edited places anew, the others twice, as an entry is one by its place.
     arrow_defaults.retain(|(s, ..)| !inside(s));

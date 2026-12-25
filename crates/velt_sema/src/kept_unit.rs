@@ -68,6 +68,7 @@ pub(crate) fn check<'m>(
     crate::timings::pass("unit: live code before", || {
         crate::body::lazy_std::reach_edited(cx, &ids)
     });
+    let orders = cx.key_orders.len();
     let from = cx.diags.len();
     crate::timings::pass("unit: bodies", || {
         for &(d, decl) in edited {
@@ -94,6 +95,9 @@ pub(crate) fn check<'m>(
     crate::timings::pass("unit: passes", || crate::analysis::analyze_after_phase(cx));
     if let Some(d) = cx.diags.get(from) {
         return Err(format!("it reports something: {}", d.message));
+    }
+    if cx.key_orders.len() > orders {
+        return Err("the edit adds a key order".into());
     }
     if let Some(what) = raised(cx, kept) {
         return Err(format!("the edit changes {what} of other definitions"));
