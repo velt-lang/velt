@@ -16,6 +16,9 @@ mod check;
 pub(crate) mod into;
 pub(crate) mod out;
 mod reloc_kind;
+mod shape;
+
+pub use shape::call_shape;
 
 /// Where a build finds the functions compiled before and leaves those it compiles. The caller
 /// answers for the code being right for the program: the same target, settings and compiler, and
@@ -23,7 +26,7 @@ mod reloc_kind;
 pub trait KeptCode: Sync {
     /// The code of `program.funcs[func]`, which needs no blocks then: only its symbol, signature,
     /// linkage and `stops_unwind` are read. What it calls is in `program.funcs` too. It passed
-    /// [`Code::check`]: without its VIR there is nothing to fall back to here.
+    /// [`Code::check`] and [`Code::fits`]: without its VIR there is nothing to fall back to here.
     fn code(&self, func: FuncId) -> Option<&Code>;
     /// The program's static of this name ([`KeptCode::table_name`]).
     fn table(&self, name: &[u8]) -> Option<StaticId>;
@@ -39,12 +42,18 @@ pub trait KeptCode: Sync {
 /// A compiled function, free of the module it was compiled in.
 #[derive(Clone, Debug, Default)]
 pub struct Code {
+    /// The function's own [`call_shape`].
+    pub shape: u32,
+    /// Compiled for the baseline CPU, as start-up code (`vir::Function::baseline`).
+    pub baseline: bool,
     pub bytes: Vec<u8>,
     pub align: u32,
     pub relocs: Vec<CodeReloc>,
     /// The symbols [`Target::Symbol`] names: functions of the program, externs, and what the
     /// module makes for them (a `ThreadLocal`'s storage).
     pub symbols: Vec<String>,
+    /// The [`call_shape`] each of `symbols` had: 0 for one that is no function of the program.
+    pub shapes: Vec<u32>,
     /// The externs it uses, for a program that doesn't have them itself. Those a backend makes
     /// code or data for (`velt_tls_*`, `velt_eh_*`) are among them.
     pub externs: Vec<ExternFn>,

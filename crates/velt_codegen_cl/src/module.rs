@@ -21,7 +21,7 @@ use crate::compile::{baseline_isa, compile_function, define_code, Outcome};
 use crate::debug_info::{kept::KeptUnit, FunctionLines};
 use crate::eh_pads;
 use crate::function::Target;
-use crate::kept::{into::Giving, out::Names, KeptCode};
+use crate::kept::{into::Giving, out::Names, Code, KeptCode};
 use crate::parallel;
 use crate::statics::{define_static, RelocTargets};
 use crate::unwind::FunctionUnwind;
@@ -157,10 +157,7 @@ pub(crate) fn build_module_cached<M: Module>(
         .filter_map(|(i, func)| Some((defs[i]?, func, vir::FuncId(i as u32))))
         .collect();
     let compile = |builder_ctx: &mut FunctionBuilderContext, i: usize| {
-        let (id, func, at) = defined[i];
-        if let Some(code) = kept.and_then(|k| k.code(at)) {
-            return Ok(Outcome::Kept(code));
-        }
+        let (id, func, _) = defined[i];
         compile_function(
             target_of(func),
             program,
@@ -172,7 +169,7 @@ pub(crate) fn build_module_cached<M: Module>(
         )
     };
     let mut own_builder_ctx = FunctionBuilderContext::new();
-    let define = |i: usize, outcome: CodegenResult<Outcome>| -> CodegenResult<()> {
+    let mut define = |i: usize, outcome: CodegenResult<Outcome>| -> CodegenResult<()> {
         let (id, func, at) = defined[i];
         let mut outcome = outcome?;
         // A function calling a C library function the module has not declared: declare it here
@@ -214,8 +211,14 @@ pub(crate) fn build_module_cached<M: Module>(
                     );
                     let (unwind, lines) = (compiled.unwind.as_ref(), compiled.lines.as_ref());
                     let declared = module.declarations();
-                    let code =
-                        crate::kept::out::take(names, declared, code, &relocs, unwind, pads, lines);
+                    let code = crate::kept::out::take(
+                        names,
+                        declared,
+                        (func, code, &relocs),
+                        unwind,
+                        pads,
+                        lines,
+                    );
                     kept.made(at, code);
                 }
                 (compiled.unwind, sites, rets, compiled.lines)
@@ -258,13 +261,32 @@ pub(crate) fn build_module_cached<M: Module>(
         lines.extend(rows);
         Ok(())
     };
+    // The kept ones are defined between those the workers compile, without going through them.
+    let codes: Vec<Option<&Code>> = (defined.iter())
+        .map(|&(_, _, at)| kept.and_then(|k| k.code(at)))
+        .collect();
+    let fresh: Vec<usize> = (0..defined.len()).filter(|&i| codes[i].is_none()).collect();
+    let mut next = 0;
+    let mut define_to = |end: usize, define: &mut dyn FnMut(usize, _) -> CodegenResult<()>| {
+        for (i, code) in codes.iter().enumerate().take(end).skip(next) {
+            if let Some(code) = code {
+                define(i, Ok(Outcome::Kept(code)))?;
+            }
+        }
+        next = end;
+        CodegenResult::Ok(())
+    };
     parallel::ordered(
-        defined.len(),
+        fresh.len(),
         jobs,
         FunctionBuilderContext::new,
-        compile,
-        define,
+        |builder_ctx, i| compile(builder_ctx, fresh[i]),
+        |i, outcome| {
+            define_to(fresh[i], &mut define)?;
+            define(fresh[i], outcome)
+        },
     )?;
+    define_to(defined.len(), &mut define)?;
     let compiling = start.elapsed();
     let kept = giving.map_or_else(KeptUnit::default, |g| g.unit);
     Ok(Built {
