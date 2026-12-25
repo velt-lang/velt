@@ -334,6 +334,12 @@ fn reload_with(
 }
 
 #[cfg(test)]
+mod seed_compare;
+#[cfg(test)]
+mod seed_edits;
+#[cfg(test)]
+mod seed_random;
+#[cfg(test)]
 mod std_use_tests;
 #[cfg(test)]
 mod tests;
