@@ -1,0 +1,90 @@
+=== u1.velt
+type Or<T, U> = T | U;
+class Holds { constructor(public v: Or<string | number, boolean>) {} }
+function load(n: number): Or<string | number, boolean> { return n === 0 ? "a" : n === 1 ? n : true; }
+function kept(n: number): boolean { const o = new Holds(load(n)); return typeof o.v === "number"; }
+console.log(kept(0), kept(1), kept(2));
+=== u5.velt
+type Or<T, U> = T | U;
+class Holds { constructor(public v: Or<string | number, boolean>) {} }
+const o = new Holds([1][0]);
+console.log(typeof o.v === "number", typeof o.v, o.v);
+=== u6.velt
+type Or<T, U> = T | U;
+function k(v: Or<string | number, boolean>): boolean { return typeof v === "number"; }
+console.log(k("a"), k(1), k(true));
+=== u7.velt
+type Or<T, U> = T | U;
+type H = { v: Or<string | number, boolean> };
+function k(o: H): boolean { return typeof o.v === "number"; }
+function s(o: H): string { if (typeof o.v === "string") return "string"; if (typeof o.v === "number") return "number"; return "boolean"; }
+console.log(k({ v: 1 }), s({ v: "a" }), s({ v: 1 }), s({ v: true }));
+=== y1.velt
+function* inner(): Generator<number> { try { yield 1; } finally { return; } }
+function* outer(): Generator<number> { yield* inner(); }
+function* twice(): Generator<number> { yield* outer(); }
+const t: any = twice(); t.next(); console.log(t.return(7));
+const o: any = outer(); o.next(); console.log(o.return(7));
+=== y4.velt
+class A { n = 1; }
+class V extends A { valueOf(): number { return 41; } toString(): string { return "V"; } }
+function bare<T extends object>(t: T): T { return new Proxy(t as any, {}) as T; }
+const a: A = new V(); console.log("" + a, `${a}`);
+const b: A = bare(a); console.log("" + b, `${b}`);
+=== y7.velt
+class A { n = 1; }
+class B extends A { toString(): string { return "B" + this.n; } }
+class V extends B { valueOf(): number { return 40 + this.n; } }
+function bare<T extends object>(t: T): T { return new Proxy(t as any, {}) as T; }
+function show(a: A): void { console.log("" + a, `${a}`); }
+show(new V()); show(bare(new V()));
+=== s1.velt
+const rs = new ReadableStream<string>({ start(c) { c.enqueue("a"); c.close(); } });
+for await (const x of rs) console.log(x);
+=== s2.velt
+const rs = new ReadableStream<string>({ start(c) { c.enqueue("a"); c.error(new Error("boom")); } });
+const it = rs[Symbol.asyncIterator]();
+try { console.log((await it.next()).value); await it.next(); } catch (e) { console.log("caught", String(e)); }
+=== pm_a.velt
+function reactive<T extends object>(target: T): T { return new Proxy(target, { get(t: any, key: string | symbol, receiver: any): any { return Reflect.get(t, key, receiver); } }); }
+const s = reactive({ count: 1 }); console.log(JSON.stringify(s));
+=== pm_e.velt
+function reactive<T extends object>(target: T): T { return new Proxy(target, { get(t: any, key: string | symbol, receiver: any): any { return Reflect.get(t, key, receiver); } }); }
+class Count { n = 0; }
+const locks = new Map<string, shared<Mutex<Count>>>();
+function bump(k: string): number { let c = locks.get(k); if (c === undefined) { c = shared(new Mutex<Count>(new Count())); locks.set(k, c); } return c.with((x) => { x.n += 1; return x.n; }); }
+const seen: any[] = []; const s = reactive({ count: 1 }); const t = reactive(new Map<string, number>()); seen.push(s); seen.push(t); console.log(JSON.stringify(s), bump("a"));
+=== sw2.velt
+import { installOnWorkers } from "velt/task";
+let local = "a";
+async function tick(): Promise<void> { await Promise.resolve(); await Promise.resolve(); }
+function fail(): void { throw new Error("no"); }
+async function setLocal(): Promise<void> { await tick(); local = "b"; }
+async function bootLocal(): Promise<void> { const p = setLocal(); fail(); await p; }
+async function main() { const a = bootLocal(); await a.catch(() => {});
+const inst = installOnWorkers((k: string): string => `${local} ${k}`);
+console.log(await inst.spawnOn(0, async (f: (k: string) => string): Promise<string> => f("k"))); }
+await main();
+=== rq.velt
+const r = new Request("http://a.b/");
+const a: any = r;
+console.log(a);
+=== ch.velt
+import { catchPanic } from "velt/task";
+async function step(l: string): Promise<string> { await null; console.log(l, "after"); return l; }
+async function main() {
+  console.log(await Promise.all([catchPanic(async () => await step("a"), () => console.log("first a")), catchPanic(async () => await step("b"), () => console.log("first b"))]));
+}
+await main();
+=== cg.velt
+import { catchPanic } from "velt/task";
+async function late(): Promise<string> { await yieldNow(); return "y"; }
+async function run(body: () => Promise<string>): Promise<void> { let n = 0; const v = await catchPanic(body, () => { n++; }); console.log(v, n); }
+async function main() { await run(async () => await late()); }
+await main();
+=== cf.velt
+import { catchPanic } from "velt/task";
+async function main() {
+  console.log(await catchPanic(async () => { await null; return "x"; }, () => console.log("first")));
+}
+await main();

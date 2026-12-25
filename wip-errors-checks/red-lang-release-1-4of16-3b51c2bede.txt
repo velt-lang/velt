@@ -1,0 +1,76 @@
+1 crash	tests/golden/lang/any_error_into_clause.velt	leak check: no `rc stats` report on stderr
+1 crash	tests/golden/lang/array_trap_replaces_field.velt	leak check: no `rc stats` report on stderr
+1 crash	tests/golden/lang/list_text_interfaces.velt	leak check: no `rc stats` report on stderr
+1 crash	tests/golden/lang/overload_any_fields.velt	exit 101 (want 0)
+1 crash	tests/golden/lang/proxy_array_alias_table.velt	exit 139 (want 0)
+1 crash	tests/golden/lang/proxy_array_reads_rebind_object.velt	exit 139 (want 0)
+1 crash	tests/golden/lang/proxy_binds_wrong_receiver.velt	leak check: no `rc stats` report on stderr
+1 crash	tests/golden/lang/spread_lock_typed_proxy.velt	exit 101 (want 0)
+1 crash	tests/golden/lang/throw_negative_zero_uncaught.velt	leak check: no `rc stats` report on stderr
+1 lost catch	tests/golden/lang/converted_handler_closure_panics.velt	panic: TypeError: the value is not a (arg0: () => Promise<void>) => number throws Error (it is a function of other parameter or result types
+2 other output	tests/golden/lang/any_held_promises_kept.velt	exit 0 (want 0)
+2 other output	tests/golden/lang/errors/fewer_param_hide_vtable.velt	
+2 other output	tests/golden/lang/errors/fn_type_refused_closure_store_origin.velt	
+3 refused	tests/golden/lang/any_call_catch_uses.velt	exit 1 (want 0)
+3 refused	tests/golden/lang/any_call_clause_generic_held.velt	Uncaught MyErr [Error]: my`
+3 refused	tests/golden/lang/any_call_missed_catch_callback.velt	error: only an `Error` can be thrown, not a `Failure`
+3 refused	tests/golden/lang/any_to_iface_throws_apart.velt	exit 1 (want 0)
+3 refused	tests/golden/lang/errors/rwlock_read_result_parts.velt	error: this stores a part of the value an `RwLock` holds outside the `read` callback, where JavaScript would share it`
+3 refused	tests/golden/lang/errors/unknown_cast_fn_throws_paths.velt	error: cannot convert a value held as `any` or `unknown` to `(string) => f64 throws TypeError`: the function it holds may throw anything, an
+3 refused	tests/golden/lang/errors_attempt.velt	exit 1 (want 0)
+3 refused	tests/golden/lang/promise_reasons_any.velt	exit 1 (want 0)
+3 refused	tests/golden/lang/promises_rejections.velt	exit 1 (want 0)
+3 refused	tests/golden/lang/thrown_to_catch_callback_sent_panics.velt	error: this closure modifies captured `t`, so it must stay on the task that created it
+3 refused	tests/golden/lang/union_unmade_class_forms.velt	exit 1 (want 0)
+3 refused	tests/golden/lang/unknown_switch_typeof.velt	exit 1 (want 0)
+1 crash	tests/golden/lang/array_trap_replaces_held.velt	leak check: no `rc stats` report on stderr
+1 crash	tests/golden/lang/array_view_nested_proxy.velt	leak check: no `rc stats` report on stderr
+1 crash	tests/golden/lang/list_text_interfaces_generic.velt	exit 101 (want 0)
+1 crash	tests/golden/lang/proxy_array_as_typed.velt	exit 139 (want 0)
+1 crash	tests/golden/lang/proxy_array_reads_rebind_pattern.velt	exit 139 (want 0)
+1 crash	tests/golden/lang/proxy_mutex_with_function_values.velt	leak check: no `rc stats` report on stderr
+1 crash	tests/golden/lang/proxy_spread_callback.velt	exit 101 (want 0)
+1 crash	tests/golden/lang/spread_viewed_object.velt	exit 101 (want 0)
+1 crash	tests/golden/lang/using_generator_throws.velt	exit 101 (want 0)
+1 lost catch	tests/golden/lang/any_cast_failed_rethrown.velt	Uncaught TypeError: the value is not a Box<number> (it is a Box)`
+2 other output	tests/golden/lang/any_call_hook_typed_error.velt	
+2 other output	tests/golden/lang/errors/error_cause_set_sent.velt	
+2 other output	tests/golden/lang/errors/fn_type_shape_store_origin.velt	
+2 other output	tests/golden/lang/generic_union_written_flat.velt	exit 0 (want 0)
+2 other output	tests/golden/lang/lock_callback_throws.velt	
+2 other output	tests/golden/lang/wrapper_callback_own_error.velt	error: test failed, to rerun pass `-p veltc --test golden`
+3 refused	tests/golden/lang/any_call_caught.velt	exit 1 (want 0)
+3 refused	tests/golden/lang/any_call_missed_catch_interface.velt	error: no method named `reason` found for type `Error`
+3 refused	tests/golden/lang/errors/field_default_cycle_throws.velt	error: only an `Error` can be thrown, not a `Oops`
+3 refused	tests/golden/lang/errors_dispatch.velt	exit 1 (want 0)
+3 refused	tests/golden/lang/promise_all_reason_mixed.velt	exit 1 (want 0)
+3 refused	tests/golden/lang/throw_null.velt	exit 1 (want 0)
+3 refused	tests/golden/lang/thrown_union_beside_job.velt	exit 1 (want 0)
+1 crash	tests/golden/lang/async_generator_errors.velt	leak check: no `rc stats` report on stderr
+1 crash	tests/golden/lang/frozen_write_typed_throws.velt	leak check: no `rc stats` report on stderr
+1 crash	tests/golden/lang/never_made_proxy.velt	exit 101 (want 0)
+1 crash	tests/golden/lang/proxy_array_read_methods.velt	leak check: no `rc stats` report on stderr
+1 crash	tests/golden/lang/proxy_array_reads_renamed.velt	exit 139 (want 0)
+1 crash	tests/golden/lang/proxy_reflect.velt	leak check: no `rc stats` report on stderr
+1 crash	tests/golden/lang/template_reuse.velt	leak check: no `rc stats` report on stderr
+1 crash	tests/golden/lang/throw_null_uncaught.velt	leak check: no `rc stats` report on stderr
+2 other output	tests/golden/lang/any_call_hook_typed_error_helper.velt	
+2 other output	tests/golden/lang/any_generator_return_delegate.velt	exit 0 (want 0)
+2 other output	tests/golden/lang/any_promise_cast_payload.velt	exit 0 (want 0)
+2 other output	tests/golden/lang/errors/error_cause_unnamed_sent.velt	
+2 other output	tests/golden/lang/errors/fn_type_store_origin_choice.velt	
+2 other output	tests/golden/lang/errors/replacer_throws_in_throws_fn.velt	
+2 other output	tests/golden/lang/proxy_text_subclass.velt	exit 0 (want 0)
+3 refused	tests/golden/lang/any_call_clause_values.velt	exit 1 (want 0)
+3 refused	tests/golden/lang/any_call_missed_catch_override.velt	error: no method named `reason` found for type `Error`
+3 refused	tests/golden/lang/overload_any_inferred.velt	exit 1 (want 0)
+3 refused	tests/golden/lang/using.velt	exit 1 (want 0)
+1 crash	tests/golden/lang/list_text_to_primitive.velt	leak check: no `rc stats` report on stderr
+1 crash	tests/golden/lang/proxy_array_reads_arrow.velt	exit 139 (want 0)
+1 crash	tests/golden/lang/throw_number_uncaught.velt	leak check: no `rc stats` report on stderr
+2 other output	tests/golden/lang/errors/interface_upcast_fn_fields.velt	
+2 other output	tests/golden/lang/wrapper_cast_own_error.velt	
+3 refused	tests/golden/lang/any_call_missed_catch_typed_callback.velt	error: only an `Error` can be thrown, not a `Failure`
+3 refused	tests/golden/lang/errors/tuple_rest_member_result_unknown.velt	error: an `unknown` value must be narrowed before use`
+3 refused	tests/golden/lang/errors_generic_dispatch.velt	exit 1 (want 0)
+3 refused	tests/golden/lang/never_made_proxy_narrowed.velt	exit 1 (want 0)
