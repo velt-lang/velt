@@ -124,8 +124,8 @@ Per save:
    the JIT, which compiles only what changed.
 
 **A. Change detection** (`crates/veltc/src/dev/edits.rs`). Each top-level definition of the
-program's files is kept as its *shape* (its source text with every body cut out) and the text of
-each body, by name. The bodies (`velt_syntax::bodies`) are those of functions, methods and
+program's files, and of those of the packages it uses by path, is kept as its *shape* (its source
+text with every body cut out) and the text of each body, by name. The bodies (`velt_syntax::bodies`) are those of functions, methods and
 constructors, and those of the function literals in the initializer of a module-level variable or
 a static field (`const App = component(() => { … })`: a render function, a handler). A save
 changed nothing, changed some bodies and nothing else, or changed something else (a signature, a
@@ -178,16 +178,17 @@ before them.
   which every reload runs.
 - *C2, an owning kept check* (`crates/velt_sema/src/kept.rs`). A `KeptCheck` holds the clone
   together with everything it borrows: the rewritten modules (the source rewrites' last copy),
-  the loader's modules when it borrows them, the generated modules given with them, and the
-  driver's `StdLoads`. The check offers it as a `PendingKept`; the driver hands over its vectors,
+  the loader's modules when it borrows them, the generated modules given with them, those
+  generators made during the check, and the driver's `StdLoads`. The check offers it as a `PendingKept`; the driver hands over its vectors,
   and `PendingKept::adopt` takes them only if their heap addresses are the ones the clone
   borrows. An address cannot tell a vector from another allocated in its place, so `adopt` is
   `unsafe`, and its one caller says why the vectors are the checked ones. All the `unsafe` (the
   clone's lifetime erased, its drop first, `Send`, `adopt`) is in that one module.
   `borrows_only_what_it_owns` checks that every module the clone reads lies in a buffer the kept
-  check owns. The clone shares no generator and loads no std. A check that added generated
-  modules, or a script whose variables `script_locals` moved into `main` (another copy of the
-  modules), keeps nothing.
+  check owns. The clone shares no generator and loads no std. A check in which generators
+  ran is kept too, so the first edit after a start is warm; where their code needs a check of its
+  own (`needs_rewrite`), the last check is the one kept. A script whose variables `script_locals`
+  moved into `main` (another copy of the modules) keeps nothing.
 - *C3, the reload* (`KeptCheck::reload`, `driver::compile_for_jit_warm` in
   `crates/veltc/src/driver/warm.rs`). The kept check holds the context from after the bodies'
   check (before the passes that follow it) and the final one; each reload clones the first, so

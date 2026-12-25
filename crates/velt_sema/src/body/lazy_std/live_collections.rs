@@ -30,8 +30,8 @@ pub(super) fn collections_root(cx: &mut Ctx) {
     }
 }
 
-/// Is `t` a `Set` (the class `set`), a `Map` (`map`) with keys that are neither strings nor a type
-/// parameter, or a class extending either (a subclass of a `Map` with any keys)?
+/// Is `t` a `Set` (the class `set`), a `Map` (`map`) with keys that aren't strings and no type
+/// parameter in it, or a class extending either (a subclass of a `Map` with any keys)?
 fn keyed_collection(cx: &Ctx, t: TyId, (map, set): (Option<DefId>, Option<DefId>)) -> bool {
     let TyKind::Adt(d, args) = cx.ty.kind(t) else {
         return false;
@@ -40,10 +40,12 @@ fn keyed_collection(cx: &Ctx, t: TyId, (map, set): (Option<DefId>, Option<DefId>
         return true;
     }
     if Some(*d) == map {
-        // `Map<K, V>` itself (its methods' `this`) holds nothing: its instances are types of
+        // `Map<K, V>` itself (its methods' `this`), and one of a field of a generic class as it is
+        // declared (a `Record`'s `Map<symbol, V>`), holds nothing: its instances are types of
         // their own.
         let key = args.first().map(|k| cx.ty.kind(*k));
-        return !matches!(key, Some(TyKind::Str | TyKind::Param(_)));
+        let open = args.iter().any(|&a| cx.ty.mentions_param(a));
+        return !open && !matches!(key, Some(TyKind::Str));
     }
     let mut base = cx.adt(*d).and_then(|a| a.base);
     while let Some(b) = base {

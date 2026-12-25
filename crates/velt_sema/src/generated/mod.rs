@@ -120,9 +120,12 @@ const GENERATED_SLOTS: usize = 64;
 /// `Ctx` of the check (sema may check again from scratch, with them, `crate::check_timed`).
 pub struct Generator<'a> {
     pub run: &'a GenerateFn<'a>,
-    slots: Vec<std::sync::OnceLock<crate::SourceModule>>,
+    slots: Slots,
     pub(crate) state: std::cell::RefCell<GenState>,
 }
+
+/// The modules a [`Generator`] made, each at a heap address of its own while the vector lives.
+pub(crate) type Slots = Vec<std::sync::OnceLock<crate::SourceModule>>;
 
 /// What a [`Generator`] added during the check.
 #[derive(Default)]
@@ -161,6 +164,12 @@ impl<'a> Generator<'a> {
     pub(crate) fn stopped(&self) -> bool {
         let state = self.state.borrow();
         state.failed || state.restart
+    }
+
+    /// The modules kept, for the kept check that borrows them (`crate::kept::offer`): each stays
+    /// at its heap address.
+    pub(crate) fn into_modules(self) -> Slots {
+        self.slots
     }
 
     /// The modules kept so far, in order.

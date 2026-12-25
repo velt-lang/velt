@@ -49,7 +49,7 @@ impl FnCx<'_, '_> {
             .position(|h| h.qualified() == fault.variant)
             .expect("ICE: a range fault's variant is a hook");
         if self.cx.hook_fn(&HOOKS[variant], h.span).is_some() {
-            crate::body::lazy_std::mark_hook(self.cx, variant);
+            crate::body::lazy_std::ask_hook(self.cx, variant);
             // Those that throw a `TypeError` are of a call through `any`, counted as such.
             let typed = [
                 velt_common::std_hook!(any_empty_or_throw),

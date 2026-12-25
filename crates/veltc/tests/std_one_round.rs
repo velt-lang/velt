@@ -98,3 +98,42 @@ console.log(handler()("accept"));
     std::fs::write(dir.path().join("fills.velt"), program).unwrap();
     checked_once(dir.path(), &["fills.velt"]);
 }
+
+/// The same where a generic function puts a value of its type parameter into an `any`, and the
+/// program gives it no type that reaches a record: a `Proxy` around an object of its state.
+#[test]
+fn a_program_with_a_generic_any_that_fills_a_record_is_checked_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let program = r#"
+interface State {
+  open: boolean;
+}
+
+function held<T extends object>(target: T): any {
+  return target;
+}
+
+class Keys {
+  private runs: Record<string, () => void> = {};
+  readonly state: State = { open: true };
+
+  constructor() {
+    this.runs["Escape"] = () => {
+      this.state.open = false;
+    };
+  }
+
+  press(name: string): boolean {
+    const run = this.runs[name];
+    if (run === undefined) return false;
+    run();
+    return this.state.open;
+  }
+}
+
+const keys = new Keys();
+console.log(keys.press("Escape"), keys.press("Enter"), held(keys.state).open);
+"#;
+    std::fs::write(dir.path().join("generic.velt"), program).unwrap();
+    checked_once(dir.path(), &["generic.velt"]);
+}
