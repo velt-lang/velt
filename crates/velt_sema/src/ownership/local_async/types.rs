@@ -262,6 +262,10 @@ fn adt_parts_where(
     // defines accessors; elsewhere the field is always `null`, and its function types stand
     // for no closure of the program.
     let record = Some(d) == cx.prelude_adt("Record") && !cx.objects.record_accessors;
+    // No error of the program has a `cause`, which may be any value.
+    if holds_no_cause(cx, d) {
+        return vec![];
+    }
     let raw: Vec<TyId> = match &cx.info[d.0 as usize] {
         DefInfo::Adt(a) => (a.fields.iter().enumerate())
             .filter(|(i, f)| !(record && f.name == "accessors") && keep(cx, d, *i as u32))
@@ -633,6 +637,8 @@ fn may_hold_fn_in(cx: &mut Ctx, t: TyId, seen: &mut rustc_hash::FxHashSet<TyId>)
     match cx.ty.kind(t).clone() {
         TyKind::FnPtr { .. } | TyKind::Closure(_) | TyKind::Dyn(..) | TyKind::Param(_) => true,
         TyKind::Shared(_) => false,
+        // No error of the program has a `cause`, which may be any value.
+        TyKind::Adt(d, _) if holds_no_cause(cx, d) => false,
         k => cx
             .parts_of(k)
             .into_iter()
