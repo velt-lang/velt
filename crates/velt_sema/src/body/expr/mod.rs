@@ -416,6 +416,7 @@ mod sync;
 mod system_args;
 pub(crate) mod tasks;
 mod ternary;
+mod tested_uses;
 mod thenable_test;
 mod this_closures;
 mod this_fn_call;

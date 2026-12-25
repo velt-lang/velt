@@ -37,6 +37,8 @@ pub(crate) struct Tested {
     copies: FxHashSet<LocalId>,
     /// The names [`FnCx::loses_facts`] is true for, once asked.
     losing: Option<FxHashSet<String>>,
+    /// The names whose value goes on through another expression (`tested_uses`), once asked.
+    pub(super) goes_on: Option<FxHashSet<String>>,
 }
 
 /// Finds the names a body assigns, those it assigns by a pattern, and those its closures use.

@@ -74,6 +74,23 @@ class Value {
     for (let i = 0; i < v.length; i++) t += v.charCodeAt(i);
     return t;
   }
+  // Where the value goes on through another expression, it goes on as what the test left.
+  passed(yes: boolean): string {
+    if (typeof this.v !== "string" || typeof this.m === "boolean") return "none";
+    this.num(false);
+    const w = this.v;
+    const a = w ?? "o";
+    const b = w || "o";
+    const c = w && w;
+    let d = w;
+    d = w;
+    const m = this.m;
+    const o = { m };
+    const l = [m, m];
+    const picked = yes ? m : m;
+    const sizes = [a.length, b.length, c.length, d.length].join("");
+    return [sizes, either(o.m), either(l[0]!), either(picked), either(m!)].join(" ");
+  }
   *each(): Generator<string> {
     if (this.n === null) return;
     yield "first";
@@ -90,6 +107,7 @@ for (const b of [false, true]) {
 }
 const value = new Value();
 console.log(value.used(), value.only());
+console.log(value.passed(true));
 const it = value.each();
 console.log(it.next().value);
 value.n = null;

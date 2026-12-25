@@ -492,7 +492,8 @@ impl FnCx<'_, '_> {
         // Or one that a test narrowed to some members of its union (`typeof`, a literal).
         // A `switch` asserts what it leaves only where that is needed (`asked_guards`).
         let members = further
-            && token.is_some_and(|t| !self.is_asserted(t) && self.left_members(t).is_some());
+            && token.is_some_and(|t| !self.is_asserted(t) && self.left_members(t).is_some())
+            && self.only_shown_or_asked(&name.name);
         let copy = self.is_awaited_copy(inner);
         let whole = moves || copy && (!further || members) || self.as_is_source(inner);
         // But where something ran since the test that may have cleared it (`this.user = "ann";
