@@ -422,7 +422,7 @@ pub fn func(name: &str, params: &[(&str, &str)], ret: Option<&str>, body: Vec<St
     Item {
         kind: ItemKind::Function(FnDecl {
             sig,
-            body: blk(body),
+            body: blk(body).into(),
             overloads: vec![],
         }),
         exported: false,
