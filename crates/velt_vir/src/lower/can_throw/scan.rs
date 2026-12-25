@@ -175,6 +175,10 @@ impl<'p> Scan<'p> {
             },
             Callee::ParamMethod { iface, slot, .. } => self.source(Source::Slot(*iface, *slot)),
             Callee::Intrinsic(I::Attempt) => {}
+            // A view's source may refuse it.
+            Callee::Intrinsic(I::RecordViewSet | I::RecordViewDelete) => {
+                self.source(Source::Always);
+            }
             Callee::Intrinsic(_) => {
                 for a in args {
                     self.called(a.ty);
