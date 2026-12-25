@@ -305,7 +305,8 @@ modes. A std declaration whose every instance modifies the same parameters lists
 final mode where std declares the function, so checking a program never raises them (in a check
 by units std's declaration is frozen by then: build-architecture.md "Units in sema"). The list
 is a floor: an instance also runs the program's code, so a `toJSON` that changes its object
-still raises `value`, as any raise. A declaration whose instances differ by type (`equalByContent`) lists nothing and is joined as before.
+still raises `value`, as any raise. A declaration whose instances differ by type (`equalByContent`)
+lists nothing and is joined as before.
 
 What each operation cannot handle is reported by its generator from the model, at the user's
 call (`std/encoding/json/generate/check.velt`, `parse_check.velt`); sema names no JSON function.

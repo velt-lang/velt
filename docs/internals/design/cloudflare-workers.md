@@ -263,8 +263,9 @@ declared in `src/host.velt`), and needs no compiler or runtime support.
 - **D1's rows.** The host writes a result as one binary frame (meta as JSON, column names, tagged
   cells: null, i64, f64, text, blob, bool, JSON text), which `D1Rows` reads; a
   generator of the package's own (`src/rows/generate/`) writes the code that fills a row type from
-  the cells, and a row that does not fit throws its `RowError`. A frame rather than the rows' JSON text, because JSON cannot tell a BLOB from an
-  array. Parameters (`string | number | bool | null | u8[]`) cross in the same frames.
+  the cells, and a row that does not fit throws its `RowError`. A frame rather than the rows' JSON
+  text, because JSON cannot tell a BLOB from an array. Parameters (`string | number | bool | null |
+  u8[]`) cross in the same frames.
 - **Errors.** Async functions reject with what Cloudflare threw (its `name` is the `IoError`'s
   code). The one synchronous function that can fail (making a Durable Object id) never throws,
   since a throw from a host function ends the instance: it records the failure, which Velt
