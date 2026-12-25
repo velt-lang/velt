@@ -54,6 +54,7 @@ impl FnCx<'_, '_> {
         escaping: bool,
     ) -> hir::Expr {
         self.note_closure_shape(e);
+        self.note_key_uses(e, None);
         if self.memo_trials > 0 {
             return self.closure_in_trial(e, exp, escaping);
         }
@@ -569,6 +570,7 @@ impl FnCx<'_, '_> {
                         self.inferred_result(e);
                         let shape = self.result_shape(e);
                         let h = self.expr(e, shape, Want::Move);
+                        let h = self.void_read_result(h);
                         self.f.widening_result = self.fresh_depth(e);
                         h
                     }

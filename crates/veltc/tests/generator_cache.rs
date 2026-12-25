@@ -399,6 +399,55 @@ fn checks_of_all_std_and_of_std_on_demand_keep_their_own_offers() {
     }
 }
 
+/// `velt check` in a package checks its tests too, which need instances the program doesn't: it and
+/// `velt build` keep offers of their own, so going back and forth between them is one check each,
+/// not two each as they replace each other's offer.
+#[test]
+fn a_packages_check_and_its_build_keep_their_own_offers() {
+    let tmp = tempfile::tempdir().expect("temp dir");
+    let dir = tmp.path().join("prog");
+    let cache = tmp.path().join("cache");
+    for d in ["src", "tests"] {
+        std::fs::create_dir_all(dir.join(d)).expect("dir");
+    }
+    let write = |name: &str, text: String| std::fs::write(dir.join(name), text).expect(name);
+    write(
+        "package.velt",
+        "import type { Package } from \"velt/package\";\n\
+         export const pkg: Package = { name: \"prog\", version: \"0.1.0\" };\n"
+            .into(),
+    );
+    write("src/gen.velt", FIELDS.into());
+    let main = program(
+        "class User { name = \"\"; }",
+        "console.log(fields<User>());",
+    );
+    write(
+        "tests/team.test.velt",
+        main.replace("\"./gen\"", "\"../src/gen\"")
+            .replace("User", "Team")
+            .replace("function main", "export function test_team"),
+    );
+    let checks = |command: &str, edit: usize| {
+        // An edit, so that a build doesn't find its own output.
+        write("src/main.velt", format!("{main}// {edit}\n"));
+        let out = Command::new(env!("CARGO_BIN_EXE_velt"))
+            .args([command, "-v"])
+            .current_dir(&dir)
+            .env("VELT_BUILD_CACHE", &cache)
+            .output()
+            .expect("run velt");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{stderr}");
+        (stderr.lines())
+            .filter(|l| l.starts_with("velt: sema"))
+            .count()
+    };
+    for (edit, command) in ["check", "build", "check", "build"].into_iter().enumerate() {
+        assert_eq!(checks(command, edit), 1, "velt {command}, edit {edit}");
+    }
+}
+
 /// Instances that need code are generated during the check that finds them, and their code is
 /// added to that check: a program with generated functions is checked once, as one without
 /// (docs/internals/design/source-generators.md "Compilation").
