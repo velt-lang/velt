@@ -1,0 +1,11 @@
+class Stop extends Error { constructor(public undo: () => Promise<void>, public seen: () => number) { super("stop"); } }
+class Any extends Error { data: any = null; constructor() { super("any"); } }
+class Box { v: any = null; }
+function maker(): { up: () => Promise<void>; seen: () => number } {
+  let n = 0;
+  return { up: async () => { await null; n += 1; }, seen: () => n };
+}
+class Count { n = 0; up(): void { this.n += 1; } }
+async function job(a: any): Promise<void> { a.up(); }
+async function main() { const c = new Count(); const a: any = c; await spawn(job(a), { worker: 1 }); console.log("own", c.n); }
+main();

@@ -1,0 +1,10 @@
+import { channel } from "velt/sync";
+class Stop extends Error { constructor(public undo: () => Promise<void>, public seen: () => number) { super("stop"); } }
+class Any extends Error { data: any = null; constructor() { super("any"); } }
+class Box { v: any = null; }
+function maker(): { up: () => Promise<void>; seen: () => number } {
+  let n = 0;
+  return { up: async () => { await null; n += 1; }, seen: () => n };
+}
+async function main() { const m = maker(); const c = channel<any>(); const t = spawn(async () => { const f = await c.receive(); await (f as any).up(); }, { worker: 1 }); const a: any = m; await c.send(a); await t; console.log("own", m.seen()); }
+main();
