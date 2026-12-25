@@ -1,0 +1,123 @@
+// check: no leaks
+// An error of one of many classes passes through functions that throw more classes than the one
+// it comes from: it is still an error of its class, with its fields.
+class Bad extends Error {
+  constructor(public code: number, text: string) {
+    super(text);
+  }
+}
+class A1 extends Bad {}
+class B2 extends Bad {}
+class C3 extends Bad {}
+class D4 extends Bad {}
+class E5 extends Error {
+  constructor(public parts: string[]) {
+    super(parts.join("+"));
+  }
+}
+class F6 extends RangeError {}
+class Zeta extends Error {}
+class Alpha extends Error {}
+
+function few(n: number): string {
+  switch (n) {
+    case 1:
+      throw new A1(10, "a");
+    case 2:
+      throw new B2(20, "b");
+    case 3:
+      throw new C3(30, "c");
+    case 4:
+      throw new D4(40, "d");
+    case 5:
+      throw new E5(["e", `${n}`]);
+    case 6:
+      throw new F6("f");
+  }
+  return `few ${n}`;
+}
+
+// Classes before and after those of `few`, so that each one's place in the union moves.
+function more(n: number): string {
+  if (n === 7) {
+    throw new Zeta("z");
+  }
+  if (n === 8) {
+    throw new Alpha("al");
+  }
+  return few(n);
+}
+
+// Base classes among them, which take more than one of the classes.
+function based(n: number): string {
+  if (n === 9) {
+    throw new Bad(90, "bad");
+  }
+  if (n === 10) {
+    throw new RangeError("range");
+  }
+  return more(n);
+}
+
+async function later(n: number): Promise<string> {
+  await Promise.resolve();
+  if (n === 11) {
+    throw new TypeError("type");
+  }
+  return based(n);
+}
+
+function* each(n: number): Generator<string> {
+  yield "first";
+  yield based(n);
+}
+
+function shown(e: unknown): string {
+  if (e instanceof A1 || e instanceof B2) {
+    return `${e.constructor.name} ${e.code} ${e.message}`;
+  }
+  if (e instanceof Bad) {
+    return `Bad ${e.code} ${e.message}`;
+  }
+  if (e instanceof E5) {
+    return `E5 ${e.parts.length} ${e.message}`;
+  }
+  if (e instanceof RangeError) {
+    return `RangeError ${e instanceof F6} ${e.message}`;
+  }
+  return e instanceof Error ? `${e instanceof Zeta} ${e instanceof Alpha} ${e.message}` : "none";
+}
+
+function kept(n: number): string {
+  try {
+    return based(n);
+  } catch (e) {
+    if (e instanceof C3) {
+      return `kept ${e.code}`;
+    }
+    // Thrown on, in the union it came in.
+    throw e;
+  } finally {
+    console.log("finally", n);
+  }
+}
+
+for (let n = 0; n <= 10; n++) {
+  try {
+    console.log(kept(n));
+  } catch (e) {
+    console.log(shown(e));
+  }
+  try {
+    console.log([...each(n)].join());
+  } catch (e) {
+    console.log("each", shown(e));
+  }
+}
+const all: string[] = [];
+for (let n = 0; n <= 11; n++) {
+  all.push(await later(n).catch((e) => shown(e)));
+}
+console.log(all.join("; "));
+const settled = await Promise.allSettled([later(1), later(8), later(12)]);
+console.log(settled.map((s) => (s.status === "rejected" ? shown(s.reason) : s.value)).join("; "));
