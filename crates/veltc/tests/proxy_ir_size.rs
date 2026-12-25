@@ -527,3 +527,21 @@ console.log(r.a);
     // What the test looks for is there in a program with a task.
     assert!(functions_of("setTimeout(() => console.log(1), 1);\n", "sched") > 0);
 }
+
+/// `Object.keys` of an object that a variable of another type sees too: the list a record gives
+/// for it is std's, made for the call, so no `string[]` of the program may be a view of an array held
+/// as `any`. It was, and each use of one had the code for a view: 873 functions where it takes 771.
+#[test]
+fn a_list_of_keys_is_no_array_view() {
+    let two = "type P = { a: number; b: string; c?: number };
+const pr: P = new Proxy<P>({ a: 5, b: \"p\" }, {});
+const one: P = { a: 1, b: \"x\" };
+const seen: { a?: number } = one;
+console.log(pr.a, seen.a ?? 0, Object.keys(one).length);
+";
+    let views = "hooksP11array__viewN13arrayViewSync_T6string";
+    assert_eq!(functions_of(two, views), 0);
+    // What the test looks for is there in a program that has such a view.
+    let view = format!("{two}const xs: any = [\"a\", 1];\nconst ys = xs as string[];\nys.push(\"b\");\nconsole.log(xs.length);\n");
+    assert!(functions_of(&view, views) > 0);
+}
