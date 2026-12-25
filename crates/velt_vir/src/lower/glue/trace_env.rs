@@ -12,6 +12,11 @@
 //! replaced) is left out: a leak at worst, never a free of something live, as the weak core
 //! requires of every trace glue (rt_abi.md "Weak references").
 //!
+//! With more than `COMPARED` closures of a type, a program that collects cycles looks the drop entry
+//! up in the collector's table instead (`Cx::looked_up_envs`, std's `cycleEnvTrace`): a comparison per
+//! closure would be most of the time a collection of a page's handlers takes, and most of this
+//! glue's code.
+//!
 //! Two closures' drop entries can share an address when the linker folds identical functions
 //! (`/OPT:ICF` in Windows release links, velt_link). The dispatch stays sound: identical drop
 //! code releases the same fields with the same glue, so the environments have the same owned
@@ -26,13 +31,43 @@ use velt_sema::hir::{DefId, PassMode, TyId, TyKind};
 
 use crate::lower::boxing::{Boxing, CycleKey};
 use crate::lower::closure::closure_name;
+use crate::lower::hook_calls::{self as hooks, ty, Construct, HookTy};
 use crate::lower::operand::proj;
-use crate::lower::{cfunc, unit, Cx, FnLower, Work};
+use crate::lower::{cfunc, cint, unit, Cx, FnLower, Work};
 use crate::vir::{self, BinOp, Function, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
 use super::Glue;
 
+/// How many closures of a function type its trace glue compares an environment with.
+const COMPARED: usize = 6;
+
 impl Cx<'_> {
+    /// The closures the collector's table has: those of the function types with more than `COMPARED`
+    /// closures to visit, each with its drop entry and its trace glue, where the program has them.
+    pub(super) fn looked_up_envs(&mut self) -> Vec<(vir::FuncId, vir::FuncId)> {
+        let mut all: Vec<(DefId, Vec<TyId>)> = vec![];
+        for (_, mut closures) in self.closures_by_key() {
+            if closures.len() > COMPARED {
+                closures.retain(|(d, targs)| self.env_refers(*d, targs));
+                if closures.len() > COMPARED {
+                    all.extend(closures);
+                }
+            }
+        }
+        // By name, as the rest of the table: not by the compiler's numbering.
+        all.sort_by_cached_key(|(d, targs)| {
+            let name = self.instance_symbol(&closure_name(self.hir, *d), targs);
+            (name, d.0)
+        });
+        all.dedup();
+        (all.into_iter())
+            .filter_map(|(d, targs)| {
+                let drop = self.func_made(Work::EnvDrop(d, targs.clone()))?;
+                Some((drop, self.func_made(Work::EnvTrace(d, targs))?))
+            })
+            .collect()
+    }
+
     /// The closures whose environments a function value of type `t` may hold and the trace
     /// glue looks into (`b`: the counted types; `None`: this pass's).
     pub(in crate::lower) fn traced_closures(
@@ -150,6 +185,26 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 Proj::Field(0),
             ))),
         );
+        let table = self.cx.collects_cycles() && self.has_cycle_roots();
+        if table && closures.len() > COMPARED {
+            // The table names them: each is made here, as the comparisons would.
+            for (def, targs) in closures.iter().cloned() {
+                self.cx.func(Work::EnvDrop(def, targs.clone()));
+                self.cx.func(Work::EnvTrace(def, targs));
+            }
+            let drop = ty::USize::arg(self.as_usize(drop));
+            let glue = hooks::cycle_env_trace(self, Construct::Cycles, drop)
+                .emit(self)
+                .op();
+            let known = Rvalue::Binary(BinOp::Ne, glue.clone(), cint(0, Ty::U64));
+            let known = self.rvalue_temp(Ty::Bool, known);
+            self.when(known, done);
+            let glue = self.rvalue_temp(Ty::Ptr, Rvalue::Cast(glue, Ty::Ptr));
+            self.visit_child(env, glue, tv);
+            self.goto(done);
+            self.switch_to(done);
+            return;
+        }
         for (def, targs) in closures.iter().cloned() {
             let want = cfunc(self.cx.func(Work::EnvDrop(def, targs.clone())));
             let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, drop.clone(), want));

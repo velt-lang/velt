@@ -5,7 +5,7 @@
 use crate::hir::{
     Block, Callee, Expr, ExprKind as E, LocalId, Pat, PatKind, Stmt, StmtKind as S, TyId,
 };
-pub use crate::init_this::this_of as init_this_of;
+pub use crate::init_this::{is_init_method, this_of as init_this_of};
 
 pub(crate) trait VisitMut {
     fn block(&mut self, _b: &mut Block) {}

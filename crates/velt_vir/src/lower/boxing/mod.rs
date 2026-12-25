@@ -27,6 +27,8 @@ mod reads_built;
 pub(in crate::lower) mod refs;
 mod replay;
 mod seed;
+mod seed_envs;
+mod seed_made;
 mod set_kinds;
 mod shapes;
 mod told;
@@ -197,7 +199,7 @@ pub(super) struct Boxing {
     /// The function types values held as `any` have, of those a closure calling one of them looks
     /// for (any_same_fn.rs). Empty in a program where none is held.
     pub(super) direct_fns: Set<TyId>,
-    /// In a program with weak references: the closures of the program by the key of the
+    /// In a program with weak references or the cycle collector: the closures of the program by the key of the
     /// function type they were made at, whose environments the trace glue looks into
     /// (glue/trace_env.rs). Empty in every other program.
     pub(super) env_traced: Known<EnvTraced>,

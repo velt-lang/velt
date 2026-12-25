@@ -14,6 +14,7 @@ import {
   cycleUnhold,
   cycleUnlocked,
   cycleUntrack,
+  ownSet,
 } from "velt/lang/hooks/cycles";
 import { alloc, free, ld, ld64, st64 } from "velt/lang/hooks/weak_mem";
 import {
@@ -33,14 +34,7 @@ import {
   slotRefs,
   takeChunk,
 } from "velt/lang/hooks/cycles_slots";
-import {
-  FIRST_THRESHOLD,
-  SLOT,
-  TS_THRESHOLD,
-  joins,
-  newSet,
-  ownSet,
-} from "velt/lang/hooks/cycles_roots";
+import { FIRST_THRESHOLD, SLOT, TS_THRESHOLD, joins, newSet } from "velt/lang/hooks/cycles_roots";
 import { dropSet, trackedCount } from "velt/lang/hooks/cycles_walks";
 import { ownerSet, setOwnerSet } from "velt/lang/hooks/cycles_owner_sched";
 import {
