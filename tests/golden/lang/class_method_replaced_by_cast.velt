@@ -1,0 +1,15 @@
+// A method replaced on a class instance through a cast is not supported yet: it stops the program,
+// also where another cast adds a property to an instance of the class (#7208). It was ignored.
+
+class Base {
+  b = 1;
+  hello(): string {
+    return "base";
+  }
+}
+
+const x = new Base();
+(x as unknown as { t?: number }).t = 1;
+console.log(Object.keys(x));
+(x as unknown as { hello: () => string }).hello = () => "own";
+console.log(x.hello());

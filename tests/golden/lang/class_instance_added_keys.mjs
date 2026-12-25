@@ -86,3 +86,21 @@ numbers.note = "n";
 words.note = "w";
 console.log(numbers.note, numbers.value, numbers.reads);
 console.log(words.note, words.value, words.reads, words);
+class Failure extends Error {
+    code = 1;
+}
+class Registry extends Map {
+    label = "r";
+}
+const failure = new Failure("broken");
+failure.hint = "try again";
+console.log(failure.hint, failure.message, failure.code);
+console.log(Object.keys(failure), failure instanceof Failure, String(failure));
+const registry = new Registry();
+registry.set("a", 1);
+registry.hint = "h";
+registry.set("b", 2);
+console.log(registry.hint, registry.size, registry.label);
+console.log([
+    ...registry.keys()
+], registry.get("b"));

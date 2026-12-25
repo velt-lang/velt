@@ -91,3 +91,23 @@ const words = new Box<string>("s");
 (words as unknown as { note?: string }).note = "w";
 console.log((numbers as unknown as { note?: string }).note, numbers.value, numbers.reads);
 console.log((words as unknown as { note?: string }).note, words.value, words.reads, words);
+
+// Of a class that extends one of the built-in ones.
+class Failure extends Error {
+  code = 1;
+}
+
+class Registry extends Map<string, number> {
+  label = "r";
+}
+
+const failure = new Failure("broken");
+(failure as unknown as { hint?: string }).hint = "try again";
+console.log((failure as unknown as { hint?: string }).hint, failure.message, failure.code);
+console.log(Object.keys(failure), failure instanceof Failure, String(failure));
+const registry = new Registry();
+registry.set("a", 1);
+(registry as unknown as { hint?: string }).hint = "h";
+registry.set("b", 2);
+console.log((registry as unknown as { hint?: string }).hint, registry.size, registry.label);
+console.log([...registry.keys()], registry.get("b"));

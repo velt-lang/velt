@@ -226,24 +226,13 @@ pub(crate) fn keeps(cx: &Ctx, d: DefId) -> bool {
         && !(a.fields.iter()).any(|f| f.name.starts_with('#'))
 }
 
-/// Is `d` a class of the program's (not an object literal's) whose instances can keep a key a view
-/// adds to them ([`extended`])? One that extends a class of std's has a layout std's code knows.
+/// Is `d` a class of the program's (not an object literal's), whose instances can keep a key a view
+/// adds to them ([`extended`])? The field that holds them comes after all others, a base class of
+/// std's included.
 pub(crate) fn class_keeps(cx: &Ctx, d: DefId) -> bool {
-    if cx.literal_structs.contains(&d) {
-        return false;
-    }
-    let mut at = Some(d);
-    for _ in 0..64 {
-        let Some(c) = at else { return true };
-        let Some(a) = cx.adt(c).filter(|a| a.kind == AdtKind::Class) else {
-            return false;
-        };
-        if crate::any_iface_sites::std_def(cx, c) {
-            return false;
-        }
-        at = a.base.and_then(|b| cx.class_of(b)).map(|(b, _)| b);
-    }
-    false
+    !cx.literal_structs.contains(&d)
+        && !crate::any_iface_sites::std_def(cx, d)
+        && cx.adt(d).is_some_and(|a| a.kind == AdtKind::Class)
 }
 
 /// The names of the classes among `types`, which a view adds a field to, and of those that extend
