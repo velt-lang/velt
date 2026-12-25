@@ -58,6 +58,15 @@ async function keep(f: () => C, c: C): Promise<string> {
   return `${f() === c}`;
 }
 
+class Holder {
+  constructor(public c: C) {}
+}
+
+async function holds(h: Holder, c: C): Promise<string> {
+  c.n += 1;
+  return `${h.c === c} ${h.c.n}`;
+}
+
 async function count(c: C): Promise<number> {
   return c.add().n;
 }
@@ -90,6 +99,16 @@ async function main(): Promise<void> {
   for (const f of fs) {
     const c = new C();
     console.log("function value", await spawn(f(c, c)));
+  }
+
+  // Of one class and not one object, and one object by two types.
+  const one = new C();
+  const other = new C();
+  console.log("two objects", await spawn(fs[0](one, other)), await spawn(fs[0](other, other)));
+  const parts = [holds, async (h: Holder, c: C): Promise<string> => `${h.c === c}`];
+  for (const p of parts) {
+    const c = new C();
+    console.log("held", await spawn(p(new Holder(c), c)), await spawn(p(new Holder(new C()), c)));
   }
 
   const g = f;

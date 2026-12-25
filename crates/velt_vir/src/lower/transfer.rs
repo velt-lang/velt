@@ -154,7 +154,7 @@ impl Cx<'_> {
     }
 
     /// The types that implement interface `d`, or `None` when an impl is generic.
-    fn implementor_tys(&mut self, d: DefId) -> Option<Vec<TyId>> {
+    pub(super) fn implementor_tys(&mut self, d: DefId) -> Option<Vec<TyId>> {
         let impls = self.impls_of(d);
         let mut tys = vec![];
         for &i in impls.iter() {
@@ -168,7 +168,7 @@ impl Cx<'_> {
     }
 
     /// The types of the classes that extend class `d` directly, or `None` when one is generic.
-    fn subclass_tys(&mut self, d: DefId) -> Option<Vec<TyId>> {
+    pub(super) fn subclass_tys(&mut self, d: DefId) -> Option<Vec<TyId>> {
         let mut subs = vec![];
         for (i, def) in self.hir.all_defs().iter().enumerate() {
             let hir::Def::Adt(a) = def else { continue };

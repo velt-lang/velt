@@ -7,8 +7,9 @@ use velt_sema::hir::{self, PassMode, TyId, TyKind};
 
 use super::boxing::ShareKind;
 use super::operand::proj;
+use super::spawn_reach::{Meets, Reach};
 use super::FnLower;
-use crate::vir::{Operand, Place, Proj, Rvalue, Ty};
+use crate::vir::{BinOp, Const, Local, Operand, Place, Proj, Rvalue, Ty};
 
 /// The receiver of a spawned call through a vtable or an interface, or the function value called,
 /// as the call reads it. The arguments are evaluated before it is handed over.
@@ -22,6 +23,14 @@ impl SpawnedOn {
     pub(super) fn new(value: Operand, ty: TyId) -> SpawnedOn {
         SpawnedOn { value, ty }
     }
+}
+
+/// Values that are copied for a task as one.
+struct AsOne {
+    /// Those that may reach an object another reaches.
+    meeting: Vec<(Operand, TyId)>,
+    /// Only when this is true (`None`: always).
+    when: Option<Local>,
 }
 
 impl FnLower<'_, '_> {
@@ -77,29 +86,29 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// Hands over what a spawned call of unknown code gets, as one transfer: a copy of `on`'s
-    /// receiver and of each of `args` (values of the given types, still the caller's), which
+    /// Hands over what a spawned call of unknown code gets: a copy of `on`'s receiver and of each of
+    /// `args` (values of the given types, still the caller's), which
     /// [`transfer_copy`](Self::transfer_copy) makes, and the function value `on` is, moved when
-    /// this was its last use.
+    /// this was its last use. As one transfer where two of them may reach one object
+    /// (spawn_reach.rs).
     pub(super) fn transfer_copies(&mut self, on: &mut SpawnedOn, args: &mut [(Operand, TyId)]) {
         if self.dead() {
             return;
         }
-        self.note_one_object(on.ty, args);
-        let mut n = usize::from(self.cx.root_transfers(on.ty));
-        for (_, ty) in args.iter() {
-            let ty = self.sub(*ty);
-            n += usize::from(self.cx.root_transfers(ty));
+        let mut all = vec![(on.value.clone(), on.ty)];
+        for (v, ty) in args.iter() {
+            all.push((v.clone(), self.sub(*ty)));
         }
-        if n > 1 {
-            // An object two of them are has one reference counted where its last use is one of them:
-            // the copy glue looks up what others hold too.
-            self.xfer_begin();
-            self.hold_share(on.value.clone(), on.ty);
-            for (v, ty) in args.iter() {
-                let ty = self.sub(*ty);
-                self.hold_share(v.clone(), ty);
-            }
+        let one = self.as_one(&all);
+        if let Some(one) = &one {
+            self.when_one(one, |lw| {
+                lw.xfer_begin();
+                // An object two of them are has one reference counted where its last use is one of
+                // them: the copy glue looks up what others hold too.
+                for (v, ty) in &one.meeting {
+                    lw.hold_share(v.clone(), *ty, one.when);
+                }
+            });
         }
         match self.cx.kind(on.ty) {
             // The callee's state takes its captures from the environment (an async closure copies
@@ -116,41 +125,124 @@ impl FnLower<'_, '_> {
         for (v, ty) in args {
             *v = self.transfer_copy(v.clone(), *ty);
         }
-        if n > 1 {
-            self.xfer_end();
+        if let Some(one) = &one {
+            self.when_one(one, |lw| lw.xfer_end());
         }
     }
 
-    /// Two of the values may be one object (`f(c, c)`), though nothing else in the program shares one
-    /// of its type: it is counted for this call, or each would be copied as the only one. They may
-    /// have a type each: `C` and `C | null`, a class and its base, an interface.
-    fn note_one_object(&mut self, on: TyId, args: &[(Operand, TyId)]) {
-        let mut tys = vec![];
-        for t in std::iter::once(on).chain(args.iter().map(|a| a.1)) {
-            let mut t = self.sub(t);
+    /// Whether two of `all` may reach one object. Asked when the call runs where only two pointers
+    /// tell, or whether a function value has an environment (null when it captured nothing).
+    fn as_one(&mut self, all: &[(Operand, TyId)]) -> Option<AsOne> {
+        let mut given = vec![];
+        for (v, ty) in all {
+            if self.cx.root_transfers(*ty) {
+                let reach = self.cx.reached_objects(*ty);
+                given.push((v.clone(), *ty, reach));
+            }
+        }
+        let mut meets = vec![false; given.len()];
+        let mut certain = false;
+        // Pairs that may be the same object, and no more.
+        let mut same = vec![];
+        for i in 0..given.len() {
+            for j in i + 1..given.len() {
+                let m = given[i].2.meets(&given[j].2);
+                if m == Meets::No {
+                    continue;
+                }
+                (meets[i], meets[j]) = (true, true);
+                self.note_one_object(given[i].1, given[j].1);
+                match m {
+                    Meets::IfSame => same.push((i, j)),
+                    _ => certain = true,
+                }
+            }
+        }
+        let fns: Vec<bool> = given
+            .iter()
+            .map(|g| matches!(g.2, Reach::Function))
+            .collect();
+        // With a function value among them, any of the others may be in its environment.
+        let any_fn = fns.contains(&true) && given.iter().filter(|g| g.2.some()).count() > 1;
+        if !certain && same.is_empty() && !any_fn {
+            return None;
+        }
+        let when = (!certain).then(|| {
+            let flag = self.temp(Ty::Bool);
+            let no = Operand::Const(Const::Bool(false), Ty::Bool);
+            self.assign(Place::local(flag), Rvalue::Use(no));
+            for (i, j) in same {
+                let a = self.given_pointer(&given[i].0, given[i].1);
+                let b = self.given_pointer(&given[j].0, given[j].1);
+                let one = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, a, b));
+                self.set_when(one, flag);
+            }
+            for (g, _) in given.iter().zip(&fns).filter(|(_, f)| any_fn && **f) {
+                let at = self.place_of(g.0.clone(), g.1);
+                let env = Operand::Copy(proj(&at, Proj::Field(1)));
+                let env = self.rvalue_temp(Ty::Ptr, Rvalue::Use(env));
+                let has = self.non_null(env);
+                self.set_when(has, flag);
+            }
+            flag
+        });
+        let meeting = (given.into_iter().zip(meets))
+            .filter(|(g, m)| *m || any_fn && !matches!(g.2, Reach::Function))
+            .map(|(g, _)| (g.0, g.1))
+            .collect();
+        Some(AsOne { meeting, when })
+    }
+
+    fn set_when(&mut self, cond: Operand, flag: Local) {
+        let done = self.new_block();
+        self.when(cond, done);
+        self.assign(Place::local(flag), Rvalue::Use(Self::ctrue()));
+        self.goto(done);
+        self.switch_to(done);
+    }
+
+    /// The pointer to the object `v` of type `ty` is: an interface value's data, or itself.
+    fn given_pointer(&mut self, v: &Operand, ty: TyId) -> Operand {
+        let v = match self.cx.kind(ty) {
+            TyKind::Dyn(..) => {
+                let at = self.place_of(v.clone(), ty);
+                Operand::Copy(proj(&at, Proj::Field(0)))
+            }
+            _ => v.clone(),
+        };
+        self.rvalue_temp(Ty::Ptr, Rvalue::Use(v))
+    }
+
+    /// Runs `then` where the values are copied as one.
+    fn when_one(&mut self, one: &AsOne, then: impl FnOnce(&mut Self)) {
+        let Some(flag) = one.when else {
+            return then(self);
+        };
+        let done = self.new_block();
+        self.when(Operand::Copy(Place::local(flag)), done);
+        then(self);
+        self.goto(done);
+        self.switch_to(done);
+    }
+
+    /// Values of types `a` and `b` may be one object (`f(c, c)`), though nothing else in the program
+    /// shares one of its type: it is counted for this call, or each would be copied as the only
+    /// one. They may have a type each: `C` and `C | null`, a class and its base, an interface.
+    fn note_one_object(&mut self, a: TyId, b: TyId) {
+        for mut t in [a, b] {
             while let TyKind::Option(inner, _) = self.cx.kind(t) {
                 t = inner;
             }
-            tys.push(t);
-        }
-        for (i, &a) in tys.iter().enumerate() {
-            for &b in &tys[i + 1..] {
-                let any_class =
-                    |cx: &super::Cx, t| cx.is_class(t) || matches!(cx.kind(t), TyKind::Dyn(..));
-                if a == b || any_class(self.cx, a) && any_class(self.cx, b) {
-                    for t in [a, b] {
-                        if matches!(self.cx.share_kind(t), ShareKind::Object | ShareKind::Value) {
-                            self.cx.note_share(t);
-                        }
-                    }
-                }
+            if matches!(self.cx.share_kind(t), ShareKind::Object | ShareKind::Value) {
+                self.cx.note_share(t);
             }
         }
     }
 
     /// Holds another reference to `v`, of type `ty`, until the transfer under way ends. Not to a
     /// function value: the one called moves with its environment where this was its last use.
-    fn hold_share(&mut self, v: Operand, ty: TyId) {
+    /// `when`: only where that is true.
+    fn hold_share(&mut self, v: Operand, ty: TyId, when: Option<Local>) {
         let shares = !matches!(
             self.cx.share_kind(ty),
             ShareKind::Plain | ShareKind::Promise | ShareKind::Closure
@@ -165,8 +257,12 @@ impl FnLower<'_, '_> {
             Ty::Ptr => {
                 self.defer_release(share, ty);
             }
-            _ => {
-                self.own_value(share, ty);
+            vt => {
+                let at = self.copy_to_temp(share, vt);
+                match when {
+                    Some(flag) => self.own_flagged(Place::local(at), ty, flag),
+                    None => self.own_temp(at, ty),
+                }
             }
         }
     }

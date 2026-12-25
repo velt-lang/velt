@@ -10,6 +10,9 @@ method true 1
 method true 2
 function value true 1
 function value true
+two objects false 0 true 1
+held true 1 false 0
+held true false
 captures true
 closure value true true true
 evaluated true 2

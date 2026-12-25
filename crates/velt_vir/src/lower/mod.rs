@@ -272,6 +272,7 @@ mod shape;
 mod share;
 mod simd;
 mod spawn_args;
+mod spawn_reach;
 mod spread_object;
 mod spread_source;
 mod spread_update;
