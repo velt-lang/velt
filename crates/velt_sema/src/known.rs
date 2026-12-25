@@ -319,7 +319,7 @@ impl Ctx<'_> {
     /// `AsyncIterator<T, E>`)?
     pub(crate) fn is_iteration(&self, d: DefId) -> bool {
         let named = |n: &&str| self.prelude_iface(n) == Some(d);
-        SYNC_RESULTS.iter().any(|n| named(&n)) || ASYNC_RESULTS.iter().any(|n| named(&n))
+        SYNC_RESULTS.iter().any(named) || ASYNC_RESULTS.iter().any(named)
     }
 
     /// `(def, [T, E])` when `t` is a type a generator may be declared to return:
