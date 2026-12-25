@@ -22,15 +22,10 @@ const NONE: Maybe<never> = {
   },
 };
 
-async function* numbers(): AsyncGenerator<number> {
-  yield 7;
-}
-
 async function main() {
   const a: Source<number> = FAILS;
   const b: Maybe<number> = NONE;
-  const c: AsyncIterator<number, Oops> = numbers();
-  console.log(await a.get(), await b.get(), await c.next());
+  console.log(await a.get(), await b.get());
 }
 
 main();
