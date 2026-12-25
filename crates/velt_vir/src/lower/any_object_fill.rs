@@ -475,7 +475,7 @@ impl FnLower<'_, '_> {
         let o = Operand::Copy(Place::local(obj));
         let vt = self.obj_vtable(o.clone(), src);
         let entry = self.dispatch(vt, i128::from(slot));
-        let v = self.call_ptr(entry, o, &[], Some(&modes), (r.ret, None, false));
+        let v = self.call_ptr(entry, o, &[], Some(&modes), (r.ret, None, None));
         self.any_box_result(v, &r, out);
     }
 
