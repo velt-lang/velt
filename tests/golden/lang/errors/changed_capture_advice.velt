@@ -29,6 +29,24 @@ function count(n: number, text: string): void {
   console.log(n, text);
 }
 
+// Given another value as a whole, or of a type no caller can name.
+function replaced<T>(c: Counter, list: T[], one: T): void {
+  spawn(async () => {
+    c = new Counter();
+    list.push(one);
+  });
+  console.log(c.n);
+}
+
+class Box<T> {
+  held: T | null = null;
+  put(v: T): void {
+    spawn(async () => {
+      this.held = v;
+    });
+  }
+}
+
 async function main(): Promise<void> {
   const c = new Counter();
   c.start();
@@ -37,11 +55,15 @@ async function main(): Promise<void> {
   let k = 0;
   let last = "";
   const own = new Counter();
+  let other = new Counter();
   spawn(async () => {
     k += 1;
     last = "b";
     own.n = 2;
+    other = new Counter();
   });
-  console.log(k, last, own.n);
+  replaced(own, [1], 2);
+  new Box<number>().put(1);
+  console.log(k, last, own.n, other.n);
 }
 await main();

@@ -37,6 +37,25 @@ async function count(n: number, text: string): Promise<void> {
   console.log(held.with((v) => v.n), held.with((v) => v.text));
 }
 
+async function replaced<T>(c: Counter, list: T[], one: T): Promise<void> {
+  const held = shared(new Mutex({ c, list }));
+  await spawn(async () => {
+    held.with((v) => {
+      v.c = new Counter();
+      v.c.n = 7;
+      v.list.push(one);
+    });
+  });
+  console.log(held.with((v) => v.c.n), held.with((v) => v.list.length));
+}
+
+class Box<T> {
+  held: T | null = null;
+  put(v: T): void {
+    this.held = v;
+  }
+}
+
 async function main(): Promise<void> {
   const s = new Shared();
   await s.start();
@@ -58,5 +77,19 @@ async function main(): Promise<void> {
     });
   });
   console.log(k.get(), last.with((v) => v.value));
+
+  await replaced(new Counter(), [1], 2);
+  const box = shared(new Mutex(new Box<number>()));
+  const other = shared(new Mutex({ value: new Counter() }));
+  await spawn(async () => {
+    box.with((v) => {
+      v.put(3);
+    });
+    other.with((v) => {
+      v.value = new Counter();
+      v.value.n = 4;
+    });
+  });
+  console.log(box.with((v) => v.held), other.with((v) => v.value.n));
 }
 await main();
