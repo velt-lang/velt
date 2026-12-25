@@ -244,6 +244,9 @@ pub(super) struct Boxing {
     /// of, counted, whose count word may carry the frozen mark. Empty in a program that freezes
     /// no array.
     pub(super) frozen_arrays: Set<TyId>,
+    /// The function types with a parameter at `never` that a function may be held as which takes
+    /// another type there (never_seen.rs): a call through one asks the function's code.
+    pub(super) never_fns: Set<TyId>,
     /// The value types of the program's `RwLock`s, the lock set they reach (class hierarchies
     /// by root, other counted types), and those whose `read` is exclusive (locks.rs).
     pub(super) lock_values: Set<TyId>,
@@ -538,6 +541,8 @@ pub(super) struct Facts {
     pub(super) gen_frames: Notes<(TyId, DefId, Vec<TyId>)>,
     /// The array types `Intrinsic::Freeze` was given (`Boxing::frozen_arrays`).
     pub(super) frozen_arrays: Notes<TyId>,
+    /// The function types of `Boxing::never_fns`.
+    pub(super) never_fns: Notes<TyId>,
 }
 
 impl Cx<'_> {
@@ -624,6 +629,7 @@ impl Cx<'_> {
         next.frozen_arrays
             .extend(self.facts.frozen_arrays.iter().copied());
         work.extend(self.facts.frozen_arrays.iter().copied());
+        next.never_fns.extend(self.facts.never_fns.iter().copied());
         // The array type of a field a constructor may leave unset is counted: only a boxed
         // array's slot holds the `undefined` box, which the program's tests of it find
         // (undefined_array.rs), whether or not the program shares such an array.
