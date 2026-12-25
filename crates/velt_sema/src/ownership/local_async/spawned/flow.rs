@@ -18,6 +18,9 @@ use super::touched::{Into, Touch, ELEMENT};
 use super::{unshared, Whose};
 
 mod build;
+mod later;
+
+pub(super) use later::Later;
 
 use build::build;
 
@@ -37,8 +40,10 @@ struct Access {
     fields: Vec<String>,
     /// What reads it is a function it is given to, or a closure that captures it.
     into: Option<Into>,
-    /// `into` is a method called on it.
+    /// `into` is a method called on it; of a change, a library's method makes it.
     method: bool,
+    /// The assignment, the call, or what reads it.
+    span: Span,
 }
 
 /// A place read, or a call made ([`Flow::places`]).
@@ -168,23 +173,9 @@ impl Flow {
     /// function it gives the value to.
     pub fn changes(&self, l: LocalId, ask: &mut dyn FnMut(Into) -> Vec<Part>) -> Vec<Part> {
         let v = Whose::Local(l);
-        // From `l` on, also by the name of a part.
-        let from = |w: Whose, fields: &[String]| -> Option<Vec<String>> {
-            let (mut w, mut out) = (w, fields.to_vec());
-            for _ in 0..8 {
-                if w == v {
-                    return Some(out);
-                }
-                let Whose::Local(x) = w else { return None };
-                let (of, before) = self.parts.get(&x)?;
-                out.splice(0..0, before.iter().cloned());
-                w = *of;
-            }
-            None
-        };
         let mut found: Vec<Part> = vec![];
         for (w, a, adds) in &self.stores {
-            if let Some(fields) = from(*w, &a.fields) {
+            if let Some(fields) = self.from(v, *w, &a.fields) {
                 let sure = self.runs(a.at);
                 let adds = *adds;
                 found.push(Part { fields, sure, adds });
@@ -192,7 +183,7 @@ impl Flow {
         }
         for (w, list) in &self.reads {
             for a in list {
-                let (Some(into), Some(p)) = (a.into, from(*w, &a.fields)) else {
+                let (Some(into), Some(p)) = (a.into, self.from(v, *w, &a.fields)) else {
                     continue;
                 };
                 // Of a function that isn't a method, only that it may.
@@ -207,6 +198,21 @@ impl Flow {
             }
         }
         found
+    }
+
+    /// The fields from `v` on to `fields` of `w`, where `w` is `v` or the name of a part of it.
+    fn from(&self, v: Whose, mut w: Whose, fields: &[String]) -> Option<Vec<String>> {
+        let mut out = fields.to_vec();
+        for _ in 0..8 {
+            if w == v {
+                return Some(out);
+            }
+            let Whose::Local(x) = w else { return None };
+            let (of, before) = self.parts.get(&x)?;
+            out.splice(0..0, before.iter().cloned());
+            w = *of;
+        }
+        None
     }
 
     /// May `fields` of `v` be set again after the call at `at`?
@@ -480,6 +486,8 @@ pub(super) fn place(cx: &Ctx, e: &Expr) -> Option<(Whose, Vec<String>)> {
             Some((v, fields))
         }
         E::UnwrapSome(x, _) | E::Downcast(x) => place(cx, x),
+        // `(await ch.receive())!`: the value of a block that computes it into a local first.
+        E::Block(b) => place(cx, b.value.as_deref()?),
         _ => None,
     }
 }
