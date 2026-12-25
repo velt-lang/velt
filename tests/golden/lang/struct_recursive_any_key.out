@@ -1,0 +1,6 @@
+mid 2 true true true false 1 2.5 0
+map a c true false 1
+equal true 1 true
+mids 2 a c false 4 true
+class 2 a c false 5 true
+whole 2 true false 0.5 8

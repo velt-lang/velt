@@ -175,8 +175,18 @@ impl Record {
             && path(&self.cache) == path(&loc.cache.to_string_lossy())
             && self.from_source == from_source_setting()
             && (self.locked || !opts.locked)
+            && self.is_of(root)
             && self.in_same_workspace(root)
             && (self.inputs.iter()).all(|(file, hash)| hash_of(&path(file)) == *hash)
+    }
+
+    /// Whether the record is of the package at `root`: a copied directory brings the original's.
+    fn is_of(&self, root: &Path) -> bool {
+        let Some(recorded) = self.packages.first().map(|p| path(&p.root)) else {
+            return false;
+        };
+        recorded == root
+            || matches!((recorded.canonicalize(), root.canonicalize()), (Ok(a), Ok(b)) if a == b)
     }
 
     /// Whether the package is below the same workspace as before, with the same members: a new
