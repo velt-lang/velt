@@ -33,8 +33,8 @@ impl FnCx<'_, '_> {
                 || self.cx.union_def(f.ty).is_some()
         });
         // An `{}` has none, but may keep the value's keys (`crate::extra_keys`).
-        let anon = |a: &crate::hir::AdtDef| a.kind == crate::hir::AdtKind::Anon;
-        let bare = fields.is_empty() && self.cx.adt(d).is_some_and(anon);
+        let anon = (self.cx.adt(d)).is_some_and(|a| a.kind == crate::hir::AdtKind::Anon);
+        let bare = fields.is_empty() && anon;
         if fill || bare {
             self.cx.note_dyn_members(self.body_def);
         } else if fields.iter().any(|f| self.array_of_wider(f.ty)) {
