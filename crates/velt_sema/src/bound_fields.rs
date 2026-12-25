@@ -170,7 +170,7 @@ impl Ctx<'_> {
             None => self.no_setters_after_write(index),
         }
         self.keep_impl_fns_since(mark);
-        self.groups = None;
+        self.groups_gain(index);
     }
 
     /// The definition of the class or object type `ty` when it lacks `f`, an optional field of the
