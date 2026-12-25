@@ -136,8 +136,6 @@ keys! {
     record_descriptor => "RECORD_DESCRIPTOR", "recordDescriptor";
     record_put_sym => "RECORD_PUT_SYM", "recordPutSym";
     // Proxy: what an operation on `any` asks a proxy (`velt_vir` `any_proxy.rs` & co.).
-    proxy_get_getter => "PROXY_GET_GETTER", "proxyGetGetter";
-    proxy_reads_getter => "PROXY_READS_GETTER", "proxyReadsGetter";
     proxy_view => "PROXY_VIEW", "proxyView";
     proxy_is_view => "PROXY_IS_VIEW", "proxyIsView";
     proxy_plain => "PROXY_PLAIN", "proxyPlain";
