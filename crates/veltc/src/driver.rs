@@ -568,6 +568,11 @@ fn lower_checked(
         cycle_sites: false,
         // A generator host's build prints nothing: its types are not the program's (#3633).
         debug_report: !sess.generator_build,
+        executor_object: dest != VirFor::Jit
+            && velt_common::std_hooks::prebuilt::executor_object(
+                velt_codegen_llvm::is_wasm(&target),
+                opts.release,
+            ),
         asked: std_cache::asked::wanted().then_some(&asked),
     };
     let mut dev_opt = None;
