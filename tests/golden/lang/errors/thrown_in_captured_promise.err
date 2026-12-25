@@ -1,0 +1,3 @@
+thrown_in_captured_promise.velt:17:5: error: this closure modifies captured `t`, so it must stay on the task that created it
+thrown_in_captured_promise.velt:8:10: but it is thrown, and a value of a dynamic type is passed here to a function that runs it on other threads
+thrown_in_captured_promise.velt:21:5: thrown here, and caught as a dynamic value

@@ -68,6 +68,7 @@ impl FnCx<'_, '_> {
             js_api: false,
             rest: false,
             defaults: f.generics.defaults.clone(),
+            consts: vec![],
         };
         let n = c.slot_names.len();
         let mut slots = vec![None; n];
@@ -222,6 +223,7 @@ impl FnCx<'_, '_> {
             js_api: false,
             rest: false,
             defaults: vec![],
+            consts: vec![],
         }
     }
 
@@ -251,6 +253,7 @@ impl FnCx<'_, '_> {
             js_api: false,
             rest: false,
             defaults: vec![],
+            consts: vec![],
         }
     }
 

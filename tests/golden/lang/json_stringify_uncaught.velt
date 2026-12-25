@@ -1,5 +1,5 @@
-// What a `toJSON` throws, in a function without a `catch` around its `JSON.stringify`, ends the program
-// with Node's report, also where a caller has a `catch` (as a write to a frozen value does, #4372).
+// What a `toJSON` throws reaches a caller's `catch` (#6534), and ends the program with Node's report
+// where there is none (#4372).
 
 class Bad {
   toJSON(): string {
@@ -17,3 +17,4 @@ try {
 } catch (e) {
   console.log("a caller's catch");
 }
+console.log(write({ b: new Bad() }));

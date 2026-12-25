@@ -212,7 +212,7 @@ impl super::Cx<'_> {
     }
 
     /// The module constant whose qualified name is `name` (a process static, `std_hooks.rs`).
-    fn global_def(&self, name: &str) -> Option<hir::DefId> {
+    pub(in crate::lower) fn global_def(&self, name: &str) -> Option<hir::DefId> {
         crate::lower::record::answer("global", name, || self.find_global_def(name))
     }
 

@@ -254,6 +254,9 @@ pub(crate) fn enclosing_fns_in(cx: &Ctx, defs: &[usize]) -> FxHashMap<DefId, Def
         let Some(Def::Fn(f)) = &cx.defs[i] else {
             continue;
         };
+        if super::kept_fns::creates_no_closure(cx, DefId(i as u32)) {
+            continue;
+        }
         visit::exprs(&f.body.block, &mut |e: &Expr| {
             if let E::Closure(c) = e.kind {
                 out.insert(c, DefId(i as u32));

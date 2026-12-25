@@ -1,0 +1,16 @@
+// A part of a captured array is the array's own bytes, not a new value: a handler that writes to
+// one changes what each request has a copy of. The check knows it of `subarray` without looking at
+// its body (velt_sema `std_known`); `std/http_server/handler_new_encoder` is the other side.
+import { serve } from "http-server";
+
+async function main() {
+  const bytes = new Uint8Array(4);
+  const server = await serve({ port: 0 }, async (req: Request) => {
+    const part = bytes.subarray(1);
+    part[0] = 1;
+    return new Response("ok");
+  });
+  await server.shutdown();
+}
+
+await main();
