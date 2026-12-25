@@ -459,19 +459,12 @@ impl FnCx<'_, '_> {
             .filter(|(_, m)| !m.is_static)
             .map(|(k, m)| (k.clone(), m.def))
             .collect();
-        let overridden = (self
-            .cx
-            .classes_asked(Question::Subclasses(class))
-            .iter()
-            .copied())
-        .any(|d| {
-            d != class
-                && self.cx.class_extends(d, class)
-                && self.cx.adt(d).is_some_and(|s| {
-                    methods
-                        .iter()
-                        .any(|(k, def)| s.methods.get(k).is_some_and(|m| m.def != *def))
-                })
+        let overridden = self.cx.subclasses_asked(class).into_iter().any(|d| {
+            self.cx.adt(d).is_some_and(|s| {
+                methods
+                    .iter()
+                    .any(|(k, def)| s.methods.get(k).is_some_and(|m| m.def != *def))
+            })
         });
         if overridden {
             return false;
@@ -509,19 +502,9 @@ impl FnCx<'_, '_> {
 
     /// Does class `class` or one of its subclasses implement interface `iface`?
     pub(super) fn class_tree_implements(&mut self, class: DefId, iface: DefId) -> bool {
-        let classes: Vec<DefId> = (self
-            .cx
-            .classes_asked(Question::Subclasses(class))
-            .iter()
-            .copied())
-        .filter(|&d| {
-            self.cx
-                .adt(d)
-                .is_some_and(|a| a.kind == hir::AdtKind::Class)
-                && self.cx.class_extends(d, class)
-        })
-        .collect();
-        classes.into_iter().any(|d| {
+        let own = (self.cx.adt(class)).is_some_and(|a| a.kind == hir::AdtKind::Class);
+        let below = self.cx.subclasses_asked(class);
+        (own.then_some(class).into_iter().chain(below)).any(|d| {
             let n = self.cx.adt(d).map_or(0, |a| a.generics.len());
             let params: Vec<TyId> = (0..n as u32).map(|i| self.cx.ty.param(i)).collect();
             let t = self.cx.ty.intern(TyKind::Adt(d, params));

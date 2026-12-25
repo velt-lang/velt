@@ -174,13 +174,7 @@ impl Ctx<'_> {
             return true;
         };
         let class = |s: DefId| self.adt(s).filter(|a| a.kind == AdtKind::Class);
-        let subclass = |&s: &DefId| s != d && class(s).is_some() && self.class_extends(s, d);
-        if !exact
-            && self
-                .classes_asked(Question::Subclasses(d))
-                .iter()
-                .any(subclass)
-        {
+        if !exact && !self.subclasses_asked(d).is_empty() {
             self.other_class_source(core, span);
             return false;
         }

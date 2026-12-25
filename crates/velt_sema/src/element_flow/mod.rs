@@ -58,6 +58,8 @@ type Written = Vec<(Option<TyId>, String)>;
 #[derive(Default)]
 struct Flow {
     to: FxHashMap<Place, Vec<Place>>,
+    /// The links in `to`: a place many lead from is in none of them twice.
+    linked: FxHashSet<(Place, Place)>,
     /// What is stored into a container: where it may come from, and where the container may.
     stores: Vec<(Vec<Place>, Vec<Place>)>,
     /// What is written into the elements of an array, of this type: where it may come from, and
@@ -71,7 +73,7 @@ struct Flow {
 impl Flow {
     fn link(&mut self, from: Place, to: Place) {
         let v = self.to.entry(from).or_default();
-        if from != to && !v.contains(&to) {
+        if from != to && self.linked.insert((from, to)) {
             v.push(to);
         }
     }

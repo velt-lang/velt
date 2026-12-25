@@ -1,6 +1,6 @@
 //! The edges of [`super::Flow`]: a walk of the program's own bodies.
 
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -40,6 +40,8 @@ pub(super) struct Edges<'a, 'm> {
     holding: RefCell<FxHashMap<TyId, Vec<u32>>>,
     names: RefCell<FxHashMap<String, u32>>,
     carries: RefCell<FxHashMap<TyId, bool>>,
+    /// The program's methods of each name, in definition order ([`Edges::methods`]).
+    by_name: OnceCell<FxHashMap<&'a str, Vec<DefId>>>,
     flow: Flow,
 }
 
@@ -70,6 +72,7 @@ pub(super) fn flow(
         holding: RefCell::default(),
         names: RefCell::default(),
         carries: RefCell::default(),
+        by_name: OnceCell::default(),
         flow: Flow::default(),
     };
     for (i, info) in cx.info.iter().enumerate() {
@@ -374,13 +377,19 @@ impl<'a> Edges<'a, '_> {
                 else {
                     return vec![];
                 };
-                (self.cx.info.iter())
-                    .filter_map(|i| match i {
-                        DefInfo::Adt(a) => a.methods.get(&m.name).map(|m| m.def),
-                        _ => None,
-                    })
-                    .filter(|d| self.fns.contains_key(d))
-                    .collect()
+                let by_name = self.by_name.get_or_init(|| {
+                    let mut out: FxHashMap<&str, Vec<DefId>> = FxHashMap::default();
+                    for i in self.cx.info.iter() {
+                        let DefInfo::Adt(a) = i else { continue };
+                        for (name, m) in &a.methods {
+                            if self.fns.contains_key(&m.def) {
+                                out.entry(name).or_default().push(m.def);
+                            }
+                        }
+                    }
+                    out
+                });
+                by_name.get(m.name.as_str()).cloned().unwrap_or_default()
             }
             _ => vec![],
         }

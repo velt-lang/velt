@@ -6,8 +6,8 @@
 //! says "yes".
 //!
 //! A new question of this kind is a new [`Question`]: what gives the definitions of the whole
-//! program to a body's check ([`Ctx::classes_asked`], [`Ctx::types_asked`],
-//! [`Ctx::impls_asked`]) takes one, and `changed` has a line for each.
+//! program to a body's check ([`Ctx::classes_asked`], [`Ctx::subclasses_asked`],
+//! [`Ctx::types_asked`], [`Ctx::impls_asked`]) takes one, and `changed` has a line for each.
 //!
 //! What a body leaves open instead, for the program to settle, is not asked:
 //!
@@ -187,6 +187,12 @@ impl Ctx<'_> {
     pub(crate) fn classes_asked(&self, q: Question) -> std::cell::Ref<'_, Vec<DefId>> {
         self.ask(q);
         self.adt_defs()
+    }
+
+    /// The classes that extend `class` ([`Ctx::subclasses_of`]).
+    pub(crate) fn subclasses_asked(&self, class: DefId) -> Vec<DefId> {
+        self.ask(Question::Subclasses(class));
+        self.subclasses_of(class)
     }
 
     /// The implementations there are, for the answer to `q`.

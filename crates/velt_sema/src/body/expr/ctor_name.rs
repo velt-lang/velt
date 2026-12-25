@@ -398,18 +398,7 @@ impl FnCx<'_, '_> {
 
     /// Does a class extend class `c`?
     fn extended(&self, c: DefId) -> bool {
-        (self
-            .cx
-            .classes_asked(Question::Subclasses(c))
-            .iter()
-            .copied())
-        .any(|d| {
-            self.cx
-                .adt(d)
-                .and_then(|a| a.base)
-                .and_then(|b| self.cx.class_of(b))
-                .is_some_and(|(b, _)| b == c)
-        })
+        !self.cx.subclasses_asked(c).is_empty()
     }
 
     /// The constructor's name of the value of the dynamic `s`, by its class.

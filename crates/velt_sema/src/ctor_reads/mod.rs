@@ -75,6 +75,11 @@ fn is_this(e: &Expr, this: LocalId) -> bool {
 /// and each of its subclasses, which read them at the same index.
 pub(crate) fn check(cx: &mut Ctx) {
     let calls = std::mem::take(&mut cx.ctor_this_calls);
+    if calls.is_empty() {
+        return;
+    }
+    // One walk over the classes, whatever the number of constructors.
+    let below = crate::ownership::subclass_map(cx);
     let mut marked: Vec<(DefId, u32)> = vec![];
     for call in calls {
         let Target::Ctor(_) = call.target else {
@@ -86,65 +91,34 @@ pub(crate) fn check(cx: &mut Ctx) {
             }
         }
         if call.escapes {
-            for (sub, fields) in subclass_fields(cx, call.class) {
-                marked.extend(fields.into_iter().map(|f| (sub, f)));
-            }
+            let subs = below.get(&call.class).map_or(&[][..], |b| b);
+            marked.extend(own_unset(cx, subs));
         }
     }
     if marked.is_empty() {
         return;
     }
     // Each class's subclasses, which hold its fields at the same indexes.
-    let classes: Vec<DefId> = (0..cx.defs.len() as u32)
-        .map(DefId)
-        .filter(|&d| cx.adt(d).is_some_and(|a| a.base.is_some()))
-        .collect();
     for (class, f) in marked {
         cx.unset_fields.insert((class, f));
-        for &sub in &classes {
-            if is_subclass(cx, sub, class) {
-                cx.unset_fields.insert((sub, f));
-            }
+        for &sub in below.get(&class).into_iter().flatten() {
+            cx.unset_fields.insert((sub, f));
         }
     }
 }
 
-/// Is `d` a (transitive) subclass of `of`?
-/// The own fields of each subclass of `class` that hold no value before they are assigned.
-fn subclass_fields(cx: &Ctx, class: DefId) -> Vec<(DefId, Vec<u32>)> {
+/// The own fields of each of the classes `subs` that hold no value before they are assigned.
+fn own_unset(cx: &Ctx, subs: &[DefId]) -> Vec<(DefId, u32)> {
     let mut out = vec![];
-    for i in 0..cx.defs.len() {
-        let sub = DefId(i as u32);
+    for &sub in subs {
         let Some(a) = cx.adt(sub) else { continue };
-        if a.base.is_none() || !is_subclass(cx, sub, class) {
-            continue;
-        }
-        let fields: Vec<u32> = (a.own_fields_start..a.fields.len())
-            .map(|f| f as u32)
-            .filter(|&f| holds_no_value(cx, sub, f))
-            .collect();
-        if !fields.is_empty() {
-            out.push((sub, fields));
-        }
+        let own = (a.own_fields_start..a.fields.len()).map(|f| f as u32);
+        out.extend(
+            own.filter(|&f| holds_no_value(cx, sub, f))
+                .map(|f| (sub, f)),
+        );
     }
     out
-}
-
-fn is_subclass(cx: &Ctx, d: DefId, of: DefId) -> bool {
-    let mut cur = d;
-    for _ in 0..64 {
-        let Some(b) = cx.adt(cur).and_then(|a| a.base) else {
-            return false;
-        };
-        let Some((b, _)) = cx.class_of(b) else {
-            return false;
-        };
-        if b == of {
-            return true;
-        }
-        cur = b;
-    }
-    false
 }
 
 /// Does the slot of field `f` of `class` hold no value before the field is assigned: is it a
