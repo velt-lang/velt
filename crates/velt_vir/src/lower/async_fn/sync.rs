@@ -559,11 +559,12 @@ impl FnLower<'_, '_> {
         r
     }
 
-    /// May an object the cycle collector tracks be behind a lock of a `vty`: in a program with such
-    /// classes, a value with a counted part? Its `with` is then between std's `cycleLocked` and
-    /// `cycleUnlocked`, so that no object that another task may change next is in a set.
+    /// May an object the cycle collector tracks be behind a lock of a `vty`? Its `with` is then
+    /// between std's `cycleLocked` and `cycleUnlocked`, so that no object that another task may
+    /// change next is in a set. What the callback makes for itself under another lock joins as
+    /// elsewhere, and is collected.
     fn lock_keeps_tracked(&mut self, vty: TyId) -> bool {
-        self.cx.collects_cycles() && self.has_cycle_roots() && self.cx.holds_counted(vty)
+        self.cx.collects_cycles() && self.has_cycle_roots() && self.cx.reaches_tracked(vty)
     }
 
     /// Under `velt dev` (`LowerOptions::jit`): the `Mutex` a `with` holds counted for the

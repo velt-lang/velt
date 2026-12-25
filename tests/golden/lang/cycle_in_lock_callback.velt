@@ -1,0 +1,55 @@
+// Cycles made and dropped in the callback of a lock that can't hold such an object are freed.
+// check: no leaks
+import { cycles } from "velt/mem";
+
+class Node {
+  parent: Node | null = null;
+  kids: Node[] = [];
+  constructor(public id: number) {}
+}
+
+function tree(n: number): number {
+  let sum = 0;
+  for (let i = 0; i < n; i++) {
+    const top = new Node(i);
+    const kid = new Node(i + 1);
+    kid.parent = top;
+    top.kids.push(kid);
+    sum += top.kids[0]!.id;
+  }
+  return sum;
+}
+
+class Stats {
+  total = 0;
+  names: Map<string, string[]> = new Map();
+  last: { at: number; label: string | null } = { at: 0, label: null };
+}
+
+const count = shared(new Mutex(0));
+const stats = shared(new Mutex(new Stats()));
+const words = shared(new RwLock(new Map<string, string>()));
+for (let i = 0; i < 20; i++) {
+  count.with((n) => {
+    n += tree(100);
+  });
+  stats.with((s) => {
+    s.total += tree(100);
+    s.names.set("n" + (i % 3), ["a", "b"]);
+    s.last = { at: i, label: "l" + i };
+  });
+  words.write((w) => {
+    w.set("w" + (i % 4), "" + tree(100));
+  });
+}
+cycles.collect();
+console.log(cycles.stats().freed);
+count.with((n) => {
+  console.log(n);
+});
+stats.with((s) => {
+  console.log(s.total, s.names.size, s.last.label);
+});
+words.read((w) => {
+  console.log(w.size, w.get("w1"));
+});
