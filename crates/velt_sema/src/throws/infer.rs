@@ -9,7 +9,7 @@ use velt_common::Span;
 
 use super::InitsSeen;
 use crate::ctx::Ctx;
-use crate::defs::ThrowSrc;
+use crate::defs::{BodyState, ThrowSrc};
 use crate::hir::{Def, DefId, TyId, TyKind};
 
 /// Fill `FnInfo::throws` of every checked function, then check written clauses and the error
@@ -508,7 +508,12 @@ fn src_final_in(cx: &mut Ctx, s: &ThrowSrc, visited: &mut InitsSeen) -> Option<T
         }
         // A finished unit's function as the app's passes raised it (`units::raised`).
         ThrowSrc::Call(g, targs, _) => {
-            let t = cx.try_fn(*g).and_then(|_| cx.fn_throws(*g));
+            // One that says what it throws and whose body no code of the program needed checked (a
+            // std function another one calls, with nothing but its type used: `ReturnType<typeof
+            // setTimeout>`, #6742) isn't among the functions inferred.
+            let said = cx.try_fn(*g).filter(|f| f.state == BodyState::Unchecked);
+            let said = said.and_then(|f| f.declared_throws).and_then(|t| t.ty);
+            let t = said.or_else(|| cx.try_fn(*g).and_then(|_| cx.fn_throws(*g)));
             (
                 super::slot_generators::sayable(cx, *g, t, targs),
                 targs.clone(),
