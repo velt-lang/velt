@@ -305,9 +305,13 @@ pub(crate) fn infer(cx: &mut Ctx) {
     // Each start finds a type at least, so there are no more of them than fields, and as many each
     // time the calls through `any` turn out to throw, or are left out.
     if types.len() > had {
+        // Those of the fields found before too, which this check may not have looked at.
+        let mut functions = cx.objects.kept_literals.left_out.candidates.clone();
+        let known: FxHashSet<Span> = functions.iter().map(|f| f.at).collect();
+        functions.extend((found.functions.iter().filter(|f| !known.contains(&f.at))).cloned());
         cx.field_inference.next = Some(Found {
             types: Rc::new(types),
-            functions: Rc::new(cx.objects.kept_literals.left_out.candidates.clone()),
+            functions: Rc::new(functions),
             partials: cx.field_inference.found.partials.clone(),
             told: Rc::new(told),
         });
