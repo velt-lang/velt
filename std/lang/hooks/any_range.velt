@@ -7,7 +7,7 @@
 // object isn't looked at: the method converts it, which runs the program's code, once.
 
 import { padTooLong } from "velt/lang/hooks/range_text";
-import { noInline, strByteLen } from "velt/lang/intrinsics";
+import { isExactClass, noInline, strByteLen } from "velt/lang/intrinsics";
 
 // The methods, as velt_sema `any_range.rs` numbers them.
 const REPEAT: i32 = 0;
@@ -76,9 +76,12 @@ export function anyLengthOrThrow(v: any, n: any): void {
 /** The check of [`anyTimeOrThrow`] where no `catch` takes its error. */
 export function anyTimePass(v: any): void {}
 
-/** Throws the `RangeError` of `v.toISOString()` for a `Date` that is no time. */
+/**
+ * Throws the `RangeError` of `v.toISOString()` for a `Date` that is no time. Not for a subclass,
+ * whose own method may take one.
+ */
 export function anyTimeOrThrow(v: any): void {
-  if (v instanceof Date && Number.isNaN(v.getTime())) {
+  if (v instanceof Date && isExactClass(v) && Number.isNaN(v.getTime())) {
     throw new RangeError("Invalid time value");
   }
 }

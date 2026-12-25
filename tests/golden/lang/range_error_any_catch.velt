@@ -127,3 +127,22 @@ function user(n: number): string {
 }
 
 console.log(user(200), user(3));
+
+// A subclass of `Date` with a `toISOString` of its own runs it, also for no time.
+class Stamp extends Date {
+  override toISOString(): string {
+    return isNaN(this.getTime()) ? "never" : super.toISOString();
+  }
+}
+
+class Late extends Stamp {
+  tag = "late";
+}
+
+for (const s of [new Stamp("no date"), new Stamp(0), new Late(NaN), new Date(NaN)] as any[]) {
+  try {
+    console.log(s.toISOString());
+  } catch (e) {
+    console.log("caught", String(e));
+  }
+}
