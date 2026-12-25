@@ -1,0 +1,29 @@
+// check: no leaks
+// A `Partial` of an interface with methods, given objects with accessors, methods that return a
+// promise (which may reject) or take a rest parameter, and the program of sigx that copies one with a
+// member replaced (`@sigx/server` scope.ts).
+interface Ctx { later(): Promise<number>; o(...a: number[]): number; pre(s: string, ...a: string[]): string }
+class K implements Ctx { async later(): Promise<number> { return 5; } o(...a: number[]): number { return a.length; } pre(s: string, ...a: string[]): string { return s + a.join(); } }
+const l: Ctx = { async later() { return 6; }, o(...a: number[]) { return a.length * 10; }, pre: (s: string, ...a: string[]) => s };
+async function use(p: Partial<Ctx>): Promise<void> { console.log(await p.later?.(), p.o?.(1, 2, 3), p.pre?.("a", "b", "c")); }
+await use(new K()); await use(l); await use({ later: async () => 1 }); await use({});
+class Bad implements Ctx { async later(): Promise<number> { throw new Error("no"); } o(): number { return 0; } pre(s: string): string { return s; } }
+try { await use(new Bad()); } catch (e) { console.log((e as Error).message); }
+interface Acc { url: string; readonly n: number; go(): void }
+let store = "u";
+function makeAcc(): Acc { return { get url(): string { return store; }, set url(v: string) { store = v; }, get n(): number { return 3; }, go() { console.log("go", this.url); } }; }
+class AccessorClass implements Acc { #u = "a"; get url(): string { return this.#u; } set url(v: string) { this.#u = v; } get n(): number { return 1; } go(): void { console.log("class", this.url); } }
+function accessors(p: Partial<Acc>): void { console.log(p.url, p.n); p.url = "w"; p.go?.(); console.log(p.url); }
+accessors(makeAcc()); accessors(new AccessorClass()); accessors({ url: "o" }); console.log(store);
+class Req { constructor(public url: string) {} }
+interface Fn { request: Req; status(code: number): void; locals: Record<string, unknown> }
+function toScope(init: Req | Partial<Fn>): Partial<Fn> {
+  const incoming: Partial<Fn> = init instanceof Req ? { request: init } : init;
+  return incoming.locals ? incoming : { ...incoming, locals: {} };
+}
+class FullScope implements Fn { request = new Req("f"); locals: Record<string, unknown> = { a: 1 }; status(c: number): void { console.log("st", c); } }
+const full: Fn = new FullScope();
+console.log(toScope(full) === full, toScope(new Req("x")), toScope({ request: new Req("y") }));
+const lit: Fn = { request: new Req("l"), locals: {}, status(c) { console.log("lit", c); } };
+const c = toScope(lit); c.status?.(3); console.log(c === lit);
+const copy: Partial<Fn> = { ...c, locals: { z: 1 } }; copy.status?.(4); console.log(copy === c, Object.keys(copy).join());

@@ -62,6 +62,23 @@ describe("a map whose keys pile up", () => {
     }
   });
 
+  it("draws one by which numbers among strings spread, whichever came last", () => {
+    // Of any secrets, less than a half would do: not twenty in a row.
+    for (let r = 0; r < 20; r++) {
+      const m = piling<unknown, i64>();
+      if (r % 2 == 0) {
+        // The map looks every 128 entries: at a string then, else at a number.
+        m.set(null, -1);
+      }
+      for (let i: i64 = 0; i < 600; i++) {
+        m.set(`k${i}`, i);
+        m.set(i as number, i);
+      }
+      expect(m.secret == 1).toBe(false);
+      expect(stepsSpread(m.secret)).toBe(true);
+    }
+  });
+
   it("does so with string keys, looked up by their bytes too", () => {
     const m = piling<string, i64>();
     for (let i: i64 = 0; i < 5000; i++) {
@@ -356,6 +373,66 @@ describe("a map with a secret given to a task", () => {
     }
     expect(m.shift >= SPREAD).toBe(true);
     expect(await spawn(foundOf(m))).toBe("600 300 300");
+  });
+});
+
+/** `m`, empty, with keys placed by `secret`: once `add` put 5,000 in, it has another and no heaps. */
+function drawsAnother<K>(m: Map<K, i64>, secret: u64, add: (m: Map<K, i64>, i: i64) => void) {
+  m.secret = secret;
+  m.shift |= SPREAD;
+  for (let i: i64 = 0; i < 5000; i++) {
+    add(m, i);
+  }
+  expect(m.secret == secret).toBe(false);
+  expect(m.size).toBe(5000);
+  expect(displacement(m)).toBeLessThan(20);
+}
+
+describe("a map whose secret puts its keys in heaps", () => {
+  // By these secrets the keys lie 21 to 25 slots from home on average, in runs of 50 to 180: too
+  // short for the look at one run.
+  it("draws another for strings", () => {
+    for (const secret of [35873216010437761, 290977352879872879] as u64[]) {
+      const m = new Map<string, i64>();
+      drawsAnother(m, secret, (m, i) => m.set(`k${i}`, i));
+      expect([m.get("k7"), m.get("k4999"), m.get("k5000") ?? -1]).toEqual([7, 4999, -1]);
+    }
+  });
+
+  it("draws another for numbers, in a map that may have strings too", () => {
+    for (const secret of [12948195652358847061, 17533538644995381099] as u64[]) {
+      const m = new Map<unknown, i64>();
+      drawsAnother(m, secret, (m, i) => m.set(i as number, i));
+      expect([m.get(7), m.get(4999), m.get(5000) ?? -1]).toEqual([7, 4999, -1]);
+    }
+  });
+
+  it("draws another in a map of numbers", () => {
+    for (const secret of [12948195652358847061, 17533538644995381099] as u64[]) {
+      const m = new Map<i64, i64>();
+      drawsAnother(m, secret, (m, i) => m.set(i, i));
+      expect([m.get(7), m.get(4999), m.get(5000) ?? -1]).toEqual([7, 4999, -1]);
+    }
+  });
+});
+
+describe("the count of secrets a map drew", () => {
+  it("stops at 31, below a record's marks", () => {
+    const secret: u64 = 12948195652358847061;
+    for (const [before, after] of [
+      [0, 1],
+      [30, 31],
+      [31, 31],
+    ] as [u64, u64][]) {
+      const m = new Map<unknown, i64>();
+      m.edits = before << 56;
+      drawsAnother(m, secret, (m, i) => m.set(i as number, i));
+      expect(m.edits >> 56).toBe(after);
+      const n = new Map<i64, i64>();
+      n.edits = before << 56;
+      drawsAnother(n, secret, (n, i) => n.set(i, i));
+      expect(n.edits >> 56).toBe(after);
+    }
   });
 });
 

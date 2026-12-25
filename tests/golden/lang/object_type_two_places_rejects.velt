@@ -1,0 +1,103 @@
+// check: no leaks
+// An object type written in two places is one type, also when a promise that rejects is stored
+// through one of them: the two were types whose promises reject differently, and `as` or passing the
+// object was refused.
+type Locals = Record<string, unknown>;
+
+const slots = new WeakMap<object, { value?: Promise<unknown> }>();
+
+// The shape of sigx's principal of a request.
+function slotOf(locals: Locals): { value?: Promise<unknown> } {
+  let slot = slots.get(locals);
+  if (!slot) {
+    slot = {};
+    slots.set(locals, slot);
+  }
+  return slot;
+}
+
+class Denied extends Error {}
+
+async function authenticate(user: number): Promise<string | null> {
+  if (user < 0) {
+    throw new Denied("denied " + user);
+  }
+  return user === 0 ? null : "user " + user;
+}
+
+function principal(locals: Locals, user: number): Promise<unknown> {
+  const slot = slotOf(locals);
+  return (slot.value ??= authenticate(user));
+}
+
+function setPrincipal(locals: Locals, value: unknown): void {
+  const slot = slotOf(locals);
+  (slot as { value?: Promise<unknown> }).value = Promise.resolve(value ?? null);
+}
+
+const request: Locals = {};
+try {
+  await principal(request, -1);
+} catch (e) {
+  console.log(e instanceof Denied, (e as Error).message);
+}
+setPrincipal(request, "seeded");
+console.log(await principal(request, 5));
+const other: Locals = {};
+console.log(await principal(other, 3), await principal(other, 4));
+
+// An interface of fields and the type written out, in an array and a Map: the same object.
+interface Job {
+  result?: Promise<string>;
+  tries: number;
+}
+
+async function work(n: number): Promise<string> {
+  if (n > 1) {
+    throw new RangeError("too many: " + n);
+  }
+  return "done " + n;
+}
+
+function start(job: Job, n: number): Job {
+  job.result = work(n);
+  job.tries++;
+  return job;
+}
+
+const jobs: { result?: Promise<string>; tries: number }[] = [{ tries: 0 }];
+const byName = new Map<string, { result?: Promise<string>; tries: number }>();
+const started = start(jobs[0], 1);
+byName.set("a", jobs[0]);
+console.log(await jobs[0].result, started === jobs[0], byName.get("a") === started);
+start(jobs[0], 2);
+try {
+  await byName.get("a")?.result;
+} catch (e) {
+  console.log(e instanceof RangeError, started.tries);
+}
+
+// Two promises that change places through the other type.
+type Pair = { a: Promise<number>; b: Promise<number> };
+
+async function odd(n: number): Promise<number> {
+  if (n % 2 === 0) {
+    throw new TypeError("even " + n);
+  }
+  return n;
+}
+
+function swap(p: { a: Promise<number>; b: Promise<number> }): void {
+  const a = p.a;
+  p.a = p.b;
+  p.b = a;
+}
+
+const pair: Pair = { a: odd(2), b: Promise.resolve(7) };
+swap(pair);
+console.log(await pair.a);
+try {
+  await pair.b;
+} catch (e) {
+  console.log((e as Error).message);
+}

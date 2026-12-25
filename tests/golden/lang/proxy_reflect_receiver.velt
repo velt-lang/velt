@@ -1,6 +1,5 @@
-// `Reflect.set` with a receiver that is neither the target nor a proxy would write the
-// receiver's own property in JavaScript; that is not supported yet and throws (#823) rather
-// than writing the target.
+// `Reflect.set` of a property without a setter, with a receiver that is neither the target nor a
+// proxy, writes the receiver's own property, as in JavaScript, and leaves the target's.
 function main(): void {
   const t: any = { x: 1 };
   const same = Reflect.set(t, "x", 2, t);

@@ -21,8 +21,8 @@
 //
 // Looked at when a poll of the join ends pending (`quiet`), when a run of a child of its own
 // leaves it suspended with the join's record as its awaiter (`ranKid`: woken, a microtask's, a
-// timer's turn: sched_run.velt, sched_fire.velt; a `resolve` runs only a `new Promise`'s function
-// in place, which finishes there: sched_latch.velt `settleNow`), when a join its awaiter waits
+// timer's turn: sched_run.velt, sched_fire.velt; a `new Promise` whose `resolve` and `reject` are
+// gone, whose function runs in place: sched_latch.velt `settleNow`), when a join its awaiter waits
 // in gives up its waker (`check`: joins over joins), and when a hub holding a clone of its
 // records is listed (`heldIn`): each may have taken away the last thing that could wake it. The
 // end of a run of a shared promise lists its hub, as a wait of its holders would (`after`): its
@@ -439,7 +439,7 @@ function ranKid(n: usize): u32 {
 
 /**
  * Started node `n` lost a waker: its run is over (`after`), or it was listed waiting in a hub
- * (sched_share_listed.velt `waiting`). When its awaiter is a join's record, that join may be one
+ * (sched_share_listed.velt `passOn`). When its awaiter is a join's record, that join may be one
  * nothing can wake now.
  */
 export function waited(n: usize): void {
@@ -456,7 +456,7 @@ export function waited(n: usize): void {
  * that waited while it slept does not wait again: sched_share_listed.velt `relist`).
  */
 @noInline
-function after(n: usize): void {
+export function after(n: usize): void {
   const fl = m.load32(n + nd.N_FLAGS);
   if ((fl & (tr.HANDED_OVER | sh.HUB_HERE | nd.DETACHED)) === tr.HANDED_OVER) {
     // Handed over, and a promise below gave its waker back (`chained`, its count down first as

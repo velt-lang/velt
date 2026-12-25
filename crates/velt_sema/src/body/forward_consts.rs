@@ -227,7 +227,7 @@ pub(super) fn pattern_names<'a>(p: &'a ast::Pattern, out: &mut Vec<&'a ast::Iden
 }
 
 /// The names the statements of a block declare (variables, nested functions and classes).
-fn block_names(stmts: &[ast::Stmt]) -> Vec<&ast::Ident> {
+pub(super) fn block_names(stmts: &[ast::Stmt]) -> Vec<&ast::Ident> {
     let mut out = vec![];
     for s in stmts {
         match &s.kind {

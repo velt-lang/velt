@@ -61,6 +61,8 @@ use crate::object_views::Why;
 mod built;
 mod call_local;
 mod call_results;
+mod kin;
+mod literal_flow;
 mod sees;
 mod verdict;
 mod view_spreads;
@@ -316,7 +318,8 @@ pub(crate) fn check(cx: &mut Ctx) {
         c
     };
     // Which writes there are decides which objects may be views (`Ctx::views_changed`).
-    if cx.object_impls.views.asked() {
+    let views = &cx.object_impls.views;
+    if views.asked() || !views.generator_holders.is_empty() {
         let std: FxHashSet<_> = (cx.modules.iter().filter(|m| m.is_std))
             .map(|m| m.file)
             .collect();
@@ -325,7 +328,10 @@ pub(crate) fn check(cx: &mut Ctx) {
             .map(|w| (w.ty, w.name.clone(), w.dynamic || w.view))
             .collect();
         cx.note_looked(&seen);
-        if !cx.object_impls.views.elements.is_empty() {
+        cx.note_uncopied();
+        if !cx.object_impls.views.elements.is_empty()
+            || !crate::element_flow::rows_targets(cx).is_empty()
+        {
             cx.object_impls.views.element_writes = crate::element_flow::element_writes(cx, &writes);
         }
     }
@@ -391,7 +397,12 @@ pub(crate) fn check(cx: &mut Ctx) {
     // Conversions that keep the one object, as views (module docs); a type with its own
     // methods (a class) has no view, nor has a copy with no conversion in the source to rewrite.
     let views = |cx: &Ctx, c: &Copy| {
-        proxies && !c.generic && !c.record && c.span != Span::DUMMY && cx.class_of(c.to).is_none()
+        proxies
+            && !c.generic
+            && !c.record
+            && !c.literal
+            && c.span != Span::DUMMY
+            && cx.class_of(c.to).is_none()
     };
     let built = match proxies {
         true => Built::of(cx),
@@ -404,6 +415,7 @@ pub(crate) fn check(cx: &mut Ctx) {
     let mut strict = vec![];
     // The record copies that only live during a call (`call_local`), found once one is needed.
     let mut call_local: Option<call_local::CallLocal> = None;
+    let read = literal_flow::read_only(cx, &copies, &seen);
     let facts = verdict::Facts {
         record_writes: &record_writes,
         writes: &writes,
@@ -412,6 +424,10 @@ pub(crate) fn check(cx: &mut Ctx) {
         looks: &looks,
     };
     for (ci, c) in copies.iter().enumerate() {
+        // Of a literal nothing but fields may be read.
+        if c.literal && read.contains(&c.span) {
+            continue;
+        }
         let mut found = verdict::verdict(cx, (c, ci), &facts, None);
         // A record copy passed straight to a call that only reads it: only what runs during
         // the call can tell it (`call_local`).
@@ -431,7 +447,10 @@ pub(crate) fn check(cx: &mut Ctx) {
             }
             continue;
         }
-        let proxy_only = proxies && !c.record && !built.all.iter().any(|&t| related(cx, t, c.from));
+        let proxy_only = proxies
+            && !c.record
+            && !c.literal
+            && !built.all.iter().any(|&t| related(cx, t, c.from));
         match found {
             None => {}
             Some(Verdict::RecordWrite(at)) => record_widen::report_write(cx, c, at),
@@ -470,7 +489,16 @@ pub(crate) fn check(cx: &mut Ctx) {
         built: &built.written,
         views: &views,
     };
-    view_spreads::copies_seen_through_views(cx, (&copies, &mut flagged), &mut viewed, &uses);
+    let told = crate::check_work::of_view_copies(|| {
+        view_spreads::copies_seen_through_views(cx, (&copies, &mut flagged), &mut viewed, &uses)
+    });
+    for (c, why) in told {
+        match why {
+            Why::Write(w) => report_write(cx, c, w),
+            Why::Seen(t, span, how) => report_seen(cx, c, t, span, how, &in_keys),
+            Why::Viewed => {}
+        }
+    }
     if !viewed.is_empty() {
         let done = crate::object_views::convert_to_views(cx, &viewed);
         view_casts.extend(view_spreads::made(cx, &viewed, &done));
@@ -537,7 +565,10 @@ fn moved_copies(
         .filter(|c| c.record && spans.contains(&c.span))
         .map(|c| c.span)
         .collect();
-    let moved = crate::moved_copies::moved_sources(cx, &spans, &records);
+    let held: FxHashSet<(Span, TyId)> = (copies.iter().filter(|c| !c.fresh))
+        .map(|c| (c.span, c.to))
+        .collect();
+    let moved = crate::moved_copies::moved_sources(cx, &spans, &records, &held);
     for (ci, c) in copies.iter_mut().enumerate() {
         if !moved.contains(&(c.span, c.to)) {
             continue;
@@ -634,10 +665,10 @@ struct Dynamic<'a> {
     /// `Copies::dyn_looks`.
     at: &'a [(Span, u32)],
     flow: &'a CopyFlow,
-    /// What the type walks below found, as each copy asks them of each look at a type:
-    /// [`holds`] of a type and a copy's type, whether a type can hold a dynamic value, and
-    /// [`dynamic_holds`] of a generic copy, which depends only on its type.
-    held: RefCell<FxHashMap<(TyId, TyId), bool>>,
+    /// What the type walks below found, as each copy asks them of each look at a type: which
+    /// types can hold one of a copy's types, by that type, whether a type can hold a dynamic
+    /// value, and [`dynamic_holds`] of a generic copy, which depends only on its type.
+    held: RefCell<FxHashMap<TyId, holders::Holders>>,
     dynamic: RefCell<holders::Holders>,
     generic: RefCell<FxHashMap<TyId, bool>>,
 }
@@ -650,14 +681,12 @@ impl Dynamic<'_> {
         at.peek().is_none() || at.any(|&(_, i)| self.flow.carries(ci, &self.sources[i as usize]))
     }
 
-    /// [`holds`], remembered.
+    /// Can a value of type `t` hold a `target` (itself, an element, a field, …)? What each type
+    /// holds is walked once per target, however many looks and copies ask.
     fn holds(&self, cx: &mut Ctx, t: TyId, target: TyId) -> bool {
-        if let Some(&h) = self.held.borrow().get(&(t, target)) {
-            return h;
-        }
-        let h = holds(cx, t, target, &mut FxHashSet::default());
-        self.held.borrow_mut().insert((t, target), h);
-        h
+        let is = &mut |cx: &mut Ctx, x| related(cx, x, target);
+        let mut held = self.held.borrow_mut();
+        held.entry(target).or_default().holds(cx, t, is)
     }
 
     /// Can a value of type `t` hold a dynamic value (`any`, `unknown`, `object`)? Remembered.
@@ -694,14 +723,18 @@ fn dynamic_holds(cx: &mut Ctx, c: &Copy, ci: usize, looks: &Dynamic) -> bool {
 fn dynamic_reaches(cx: &mut Ctx, (c, ci): (&Copy, usize), looks: &Dynamic) -> bool {
     dynamic_holds(cx, c, ci, looks)
         || looks.seen.iter().any(|&(t, _, how)| {
-            matches!(how, Seen::Dynamic(_) | Seen::FromDynamic)
-                && holds(cx, t, c.from, &mut FxHashSet::default())
+            matches!(how, Seen::Dynamic(_) | Seen::FromDynamic) && looks.holds(cx, t, c.from)
         })
 }
 
 /// Are `a` and `b` one object type, as conversions see it?
 pub(crate) fn related(cx: &mut Ctx, a: TyId, b: TyId) -> bool {
-    a == b || cx.canon(a) == cx.canon(b) || cx.same_layout(a, b) || alike::one_but_throws(cx, a, b)
+    crate::check_work::add_related();
+    a == b
+        || !alike::other_names(cx, a, b)
+            && (cx.canon(a) == cx.canon(b)
+                || cx.same_layout(a, b)
+                || alike::one_but_throws(cx, a, b))
 }
 
 /// The object types a `===` operand of type `t` may be: `t` itself, the payload of `T | null`
@@ -721,11 +754,6 @@ fn compared(cx: &mut Ctx, t: TyId, seen: &mut FxHashSet<TyId>) -> Vec<TyId> {
         .into_iter()
         .flat_map(|p| compared(cx, p, seen))
         .collect()
-}
-
-/// Can a value of type `t` hold a `target` (itself, an element, a field, …)?
-fn holds(cx: &mut Ctx, t: TyId, target: TyId, seen: &mut FxHashSet<TyId>) -> bool {
-    holds_by(cx, t, &mut |cx, x| related(cx, x, target), seen)
 }
 
 /// Can a value of type `t` hold a value of a type `is` accepts (itself, an element, a field, …)?
@@ -754,6 +782,10 @@ fn held_parts(cx: &mut Ctx, t: TyId) -> Vec<TyId> {
         return vec![base];
     }
     let kind = cx.ty.kind(t).clone();
+    // Its fields never end: the program is refused for it (`crate::expansive_types`).
+    if matches!(&kind, TyKind::Adt(d, args) if cx.cut_growing(*d, args)) {
+        return vec![];
+    }
     let mut parts = crate::types::contents(&kind);
     if let Some(members) = cx.union_members(t) {
         parts.extend(members);

@@ -9,8 +9,8 @@
 //! - class instances and object types: an object type's optional field is made absent, `true`;
 //!   a frozen object's own property (a freezable type's mark, frozen_mark.rs) is `false`;
 //!   a key the value does not have as its own (a class's methods and accessors live on its
-//!   prototype) is `true`; a fixed field and a class's field, optional or not, which Velt cannot
-//!   remove, are not supported (`DEL_FIXED`; a record view's delete says `false`, for Node's
+//!   prototype) is `true`; a fixed field and a class's field, optional or not (but for one it only
+//!   declares), which Velt cannot remove, are not supported (`DEL_FIXED`; a record view's delete says `false`, for Node's
 //!   own `TypeError` for an object that keeps its properties, std/lang/hooks/any_record.velt);
 //! - arrays: `length` is `false` (not configurable, as in Node); other keys come later;
 //! - a property `Object.defineProperty` added to an object (any_added_props.rs): a configurable
@@ -136,7 +136,13 @@ impl FnLower<'_, '_> {
                 let fty = self.cx.member_ty(ty, i as u32);
                 // A class's fields are its own properties even when optional (`undefined`), so
                 // removing one would leave a key Velt still lists.
-                if *optional && !class && matches!(self.cx.kind(fty), TyKind::Option(..)) {
+                // But one it only declares, as the class of an object literal with `this` does, is no
+                // key once deleted.
+                let declared = class && self.cx.adt_def(d).fields[i].declared_only;
+                if *optional
+                    && (!class || declared)
+                    && matches!(self.cx.kind(fty), TyKind::Option(..))
+                {
                     let fp = self.field_place(&vp, ty, i as u32);
                     if let Some(slot) = self.cx.presence_slot(ty, i as u32) {
                         let mut flag = fp.clone();
@@ -147,7 +153,10 @@ impl FnLower<'_, '_> {
                         self.assign(flag, Rvalue::Use(f));
                     }
                     let none = self.none_value(fty);
-                    self.any_replace(fp, none, fty);
+                    self.any_replace(fp.clone(), none, fty);
+                    if declared {
+                        self.class_order_deleted(&fp, ty, i as u32);
+                    }
                     self.ret_status(DEL_TRUE);
                 } else {
                     self.ret_status(DEL_FIXED);

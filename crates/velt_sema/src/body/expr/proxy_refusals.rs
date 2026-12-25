@@ -10,7 +10,8 @@
 //! the program stops (velt_common `std_hooks::fault_variants`).
 //!
 //! The write of a value an object can't hold, through a record that views the object (#379), counts
-//! the same way ([`FnCx::view_refusal_src`]).
+//! the same way ([`FnCx::view_refusal_src`]), in a program that may have such a view
+//! (`throws::record_views`).
 
 use velt_common::{std_key, Span};
 use velt_syntax::ast;
@@ -74,6 +75,10 @@ impl FnCx<'_, '_> {
         }
         let leaves = self.f.catch_depth == 0;
         if leaves && (self.f.proxy_kept || self.f.refusals_kept || self.proxy_fields_off_here()) {
+            return;
+        }
+        if !self.cx.record_views_refuse() {
+            self.cx.fn_sites.record_views.uncounted();
             return;
         }
         if let Some(te) = self.counted_type_error() {

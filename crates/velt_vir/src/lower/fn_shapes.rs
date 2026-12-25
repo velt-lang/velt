@@ -44,11 +44,7 @@ impl Cx<'_> {
     /// The glue `g` (`FnLength` or `FnName`), built last.
     fn fn_table(&mut self, g: Glue) -> FuncId {
         let id = self.find_fn_table(g);
-        super::record::asked(
-            "callee",
-            || super::record::Said::Func(id),
-            || super::record::Said::List(vec![]),
-        );
+        super::record::called(id);
         id
     }
 
@@ -262,7 +258,7 @@ impl FnLower<'_, '_> {
     pub(super) fn fn_own_get(&mut self, data: vir::Local, key: vir::Local, out: &Place, ty: TyId) {
         // A class object: one closure type for every class, whose code says nothing of the
         // class; its `name` is read from the text it prints, its `length` stops as before (#924).
-        if let Some(tag) = self.class_object_tag(ty) {
+        if let Some(tag) = self.cx.class_object_tag(ty) {
             self.class_static_get(data, key, out, ty);
             return self.class_object_name(data, key, out, ty, tag);
         }

@@ -105,13 +105,29 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// The value of type `t` the `any` at `*v` holds (taken from it), checked.
+    /// The value of type `t` the `any` at `*v` holds (taken from it), checked. In a program that
+    /// takes refused writes, one of another type leaves the slot as [`ST_REFUSED`], the message of
+    /// its `TypeError` in `*v` (#6622).
     pub(super) fn any_set_value(&mut self, v: vir::Local, t: TyId) -> Operand {
         let any = self.cx.any_ty();
         let vp = self.any_out(v);
         let avt = self.cx.ty(any);
-        let tmp = Place::local(self.copy_to_temp(Operand::Copy(vp), avt));
-        self.any_unbox_written(&tmp, t)
+        let tmp = Place::local(self.copy_to_temp(Operand::Copy(vp.clone()), avt));
+        if !self.cx.hir.refusals_caught() {
+            return self.any_unbox_written(&tmp, t);
+        }
+        let outer = std::mem::replace(
+            &mut self.cast_fail,
+            super::any_errors::CastFail {
+                msg: Some(vp),
+                status: Some(ST_REFUSED),
+                written: true,
+                ..Default::default()
+            },
+        );
+        let val = self.any_unbox_written(&tmp, t);
+        self.cast_fail = outer;
+        val
     }
 
     /// [`Self::any_set_value`] of a type any_fits.rs takes out of the `any` (`fit_only`); a value
@@ -743,6 +759,9 @@ impl FnLower<'_, '_> {
                 // A literal member (`"a" | "b"`, a key type known per instantiation): the value
                 // held is that one.
                 TyKind::Literal(l) => self.any_holds_literal_member(p, &l),
+                // One that may be missing itself (`R | R[]` at `R = string | undefined`): no value has
+                // its descriptor, but its nothing and what it takes do.
+                TyKind::Option(..) | TyKind::Unit => self.value_accepts(p, pt),
                 _ => {
                     let imp = self.cx.hir.any_impl().unwrap_or(0);
                     let want = self.vtable_addr(super::glue::VtableKey::Impl(imp, pt));

@@ -25,7 +25,7 @@ use super::{Glue, SLOT_FORMAT};
 use crate::lower::hook_calls::{self as hooks, ty, Construct, HookTy};
 use crate::lower::hooks::Hook;
 use crate::lower::operand::proj;
-use crate::lower::{cint, unit, FnLower};
+use crate::lower::{cint, unit, Cx, FnLower};
 use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
 /// Node's `util.inspect` default `depth` (std's `openPlain` and `inspectArray` cut at it too): a
@@ -368,12 +368,7 @@ impl FnLower<'_, '_> {
                 let literal = def.kind == AdtKind::Struct && def.name.ends_with(" literal");
                 let anon = def.kind == AdtKind::Anon || literal || self.has_accessor_fields(d);
                 let name = (!anon).then(|| self.cx.type_name(ty));
-                // A recursive object is a box (its pointer is the value) and may be part of a
-                // cycle.
-                let p = self
-                    .cx
-                    .recursive_object(d)
-                    .then(|| Operand::Copy(place.clone()));
+                let p = self.cycle_identity(place, ty);
                 self.format_object(buf, name, place, ty, p, depth);
             }
             TyKind::Tuple(tys) => self.format_tuple(buf, place, ty, &tys, depth),
@@ -395,15 +390,7 @@ impl FnLower<'_, '_> {
                 // The `undefined` of an unset array field (undefined_array.rs, #4320).
                 let after = (self.cx.may_be_undefined_array(ty))
                     .then(|| self.when_slot_empty(place, ty, |lw| lw.push_text(buf, "undefined")));
-                let a = self.value_arg(place, ty);
-                let args = (ty::Str::arg(buf.clone()), ty::Array::<ty::Gen>::arg(a));
-                match hooks::inspect_array(self, [e], args.0, args.1, ty::U32::arg(depth.clone())) {
-                    Some(call) => _ = call.emit(self),
-                    None => {
-                        let arr = self.content(place, ty);
-                        self.format_array(buf, &arr, e, depth)
-                    }
-                }
+                self.format_array_once(buf, place, ty, e, depth);
                 self.unset_join(after);
             }
             TyKind::Shared(e) => {
@@ -411,7 +398,7 @@ impl FnLower<'_, '_> {
                 let inner = proj(&proj(place, Proj::Deref(Ty::Agg(bx))), Proj::Field(1));
                 self.format_nested(buf, &inner, e, depth);
             }
-            TyKind::FnPtr { .. } if self.class_object_tag(ty).is_some() => {
+            TyKind::FnPtr { .. } if self.cx.class_object_tag(ty).is_some() => {
                 self.format_class_object(buf, place, ty)
             }
             TyKind::FnPtr { .. } | TyKind::Closure(_) => self.format_fn(buf, place),
@@ -430,6 +417,12 @@ impl FnLower<'_, '_> {
             }
             _ => self.format_nested(buf, place, ty, depth),
         }
+    }
+
+    /// The address of the object or array at `place` when it is a counted box (its pointer is the
+    /// value) that may hold itself, as what an `any` holds may: what cycles are found by.
+    pub(super) fn cycle_identity(&mut self, place: &Place, ty: TyId) -> Option<Operand> {
+        (self.cx.boxed(ty) && self.cx.may_cycle(ty)).then(|| Operand::Copy(place.clone()))
     }
 
     /// The value at `place` (of type `ty`) as a borrowed argument of a hook: a scalar or a pointer
@@ -577,6 +570,8 @@ impl FnLower<'_, '_> {
         }
         if let Some(m) = self.hook(ty, Hook::Inspect) {
             self.format_inspect(&buf, p, ty, m, &depth);
+        } else if let Some(kind) = self.cx.weak_class(ty).filter(|k| *k != "WeakRef") {
+            self.format_weak(&buf, &place, ty, kind, &depth);
         } else if !self.format_collection(&buf, &place, ty, &depth) {
             // An object literal's struct made a class (a method using `this`) prints as the
             // literal it is too: `Ctx::hidden_struct_def`'s `<interface> literal` name.
@@ -669,34 +664,36 @@ impl FnLower<'_, '_> {
     }
 }
 
-impl FnLower<'_, '_> {
+impl Cx<'_> {
     /// The tag of a class object's function type (velt_sema's `ctor_objects.rs`): its rest
     /// parameter is `ClassMarker<T>[]`, `T` the tag (std/lang/hooks/class_object.velt).
     pub(in crate::lower) fn class_object_tag(&self, ty: TyId) -> Option<TyId> {
         let TyKind::FnPtr {
             params, rest: true, ..
-        } = self.cx.kind(ty)
+        } = self.kind(ty)
         else {
             return None;
         };
-        let TyKind::Array(m) = self.cx.kind(*params.last()?) else {
+        let TyKind::Array(m) = self.kind(*params.last()?) else {
             return None;
         };
-        let TyKind::Adt(d, args) = self.cx.kind(m) else {
+        let TyKind::Adt(d, args) = self.kind(m) else {
             return None;
         };
-        if self.cx.adt_def(d).name != velt_common::std_hook!(class_marker) {
+        if self.adt_def(d).name != velt_common::std_hook!(class_marker) {
             return None;
         }
         args.first().copied()
     }
+}
 
+impl FnLower<'_, '_> {
     /// The class object at `place`, of type `ty`, as Node prints it: the `Number` kind's
     /// `[Function: Number]`; one `classObject` or `classObjectMethods` made by the text it keeps (its
     /// closure's capture `printed`: `[class A]`, `[Function: Map]`); one `classObjectStatics` made
     /// stops, as its static fields are not supported yet.
     fn format_class_object(&mut self, buf: &Operand, place: &Place, ty: TyId) {
-        let Some(tag) = self.class_object_tag(ty) else {
+        let Some(tag) = self.cx.class_object_tag(ty) else {
             return;
         };
         match self.cx.kind(tag) {

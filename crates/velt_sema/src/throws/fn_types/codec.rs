@@ -2,20 +2,21 @@
 //! variant, so a new one fails to build.
 
 use super::*;
+use crate::throws::record_views::RecordViews;
 
 crate::units::codec::structs! {
     FnSites {
-        seeds, sites, seen, site_types, generic_sites, resolving, by_file, found, quiet, grew, sites_grew, indirect,
+        seeds, sites, seen, site_types, generic_sites, resolving, object_places, by_file, found, quiet, grew, sites_grew, indirect,
         indirect_sites,
         written, target, push, param_types, value_args, async_ret, promise_var_at, generator_ret,
         rejects, anon_written, alias_written, object_written, object_inside, async_args, closure_return, closure_rejects,
         closure_sites, rest_closures, flows, added, last, use_vars, user_vars, var_of, trap_vars,
         vars, solved_anons, solved, var_sets, stored, thrown, reject_values, sets_empty,
         site_closures, closure_defs, target_defs, shared_closures, structural, var_values, any_calls,
-        any_promises, any_loose, any_bound, proxy_fields, view_refusals, proxy_refused,
+        any_promises, any_loose, any_bound, proxy_fields, view_refusals, record_views, proxy_refused,
         proxy_refused_unknown, sort_cmps,
         any_now, tdz_thrown, tdz_reads, tdz_strip, fn_value_seeded, any_patterns,
-        async_stores,
+        value_stores, context_params, cast_sites, let_sets, closure_rets, closure_returns,
         held_promises, rejecting,
     }
     FnTypeSeeds {
@@ -24,6 +25,9 @@ crate::units::codec::structs! {
         any_calls_only, any_calls_from, any_calls_tried, proxy_fields_off,
         proxy_fields_off_in, no_early, any_loose, any_loose_off, tdz_stops, any_generators, any_rejects, origins,
         program_from,
+    }
+    RecordViews {
+        expected, made, held, written,
     }
     AnyNow {
         live, dead, held, tried, flagged, deciding, unclear,

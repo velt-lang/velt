@@ -21,6 +21,12 @@ const LITERAL_PASSES: usize = 3;
 pub(crate) fn check_bodies(cx: &mut Ctx) {
     super::lazy_std::plan(cx);
     super::added_bodies::check_bodies_from(cx, 0);
+    crate::timings::pass("expansive_types::check_early", || {
+        crate::expansive_types::check_early(cx)
+    });
+    if cx.objects.endless {
+        return;
+    }
     finish_bodies(cx, 0);
 }
 
@@ -188,7 +194,7 @@ pub(super) fn field_init(
     let mut fcx = detached(cx, module, &names);
     fcx.owner = Some(d);
     fcx.fn_name = fn_name;
-    let site = fcx.cx.decl_site(at, ty);
+    let site = fcx.cx.store_site(at, ty);
     let mut h = fcx.stored_into(site, |fx| fx.field_init(d, own, e, Some(ty)));
     let throws = std::mem::take(&mut fcx.f.uncaught);
     super::detached_closures::make_apart(cx, &mut h, names.len());
@@ -288,7 +294,7 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
         // its promises reject with goes there (`throws::fn_flows`, `throws::promise_sites`).
         (Some(e), Some(t)) => {
             let at = fcx.cx.global(d).map(|g| g.span);
-            let site = at.and_then(|at| fcx.cx.decl_site(at, t));
+            let site = at.and_then(|at| fcx.cx.store_site(at, t));
             let outer = fcx.set_target(site);
             let h = fcx.expr_coerce(e, t, super::weak_globals::init_want(weak));
             fcx.set_target(outer);
@@ -452,11 +458,7 @@ pub(crate) fn ensure_body(cx: &mut Ctx, def: DefId) {
     cx.fn_info_mut(def).state = BodyState::InProgress;
     let mark = recheck::Mark::new(cx, def);
     recheck::enter(cx);
-    let mut fndef = check_body(cx, def, src);
-    let recursive = recursion::needs_second_pass(cx, def, &mark);
-    if recursive {
-        fndef = check_body(cx, def, src);
-    }
+    let (mut fndef, recursive) = check_inferring(cx, def, src, &mark);
     // Locals declared from literals that the body uses as one integer type: checked again
     // with that type (`literal_locals`); each check may decide more of them.
     for pass in 0..super::any_fallback::PASSES {
@@ -472,14 +474,10 @@ pub(crate) fn ensure_body(cx: &mut Ctx, def: DefId) {
         mark.rollback_own(cx);
         // A `catch` that takes an error may give the result another type (`late_returns`), which
         // a call of the function in its own body has too.
-        let result = inferred && (late || !recursive);
-        if result {
+        if inferred && (late || !recursive) {
             cx.fn_info_mut(def).ret_source = RetSource::Body;
         }
-        fndef = check_body(cx, def, src);
-        if result && recursive && recursion::needs_second_pass(cx, def, &mark) {
-            fndef = check_body(cx, def, src);
-        }
+        (fndef, _) = check_inferring(cx, def, src, &mark);
     }
     literal_locals::finish(cx, def, mark.lens().diags());
     if copy_of.is_some() {
@@ -492,6 +490,29 @@ pub(crate) fn ensure_body(cx: &mut Ctx, def: DefId) {
     cx.fn_info_mut(def).state = BodyState::Done;
     recursion::completed(cx, def, inferred);
     recheck::settle_throws(cx, def);
+}
+
+/// Checks `def`'s body; one that decides `def`'s result twice where the second check learns from
+/// it: the body of a recursive function (`recursion`; whether it is), and a generator's, which is
+/// then checked as if the result had been written (`yield_infer`). `mark`: the body's start.
+fn check_inferring(
+    cx: &mut Ctx,
+    def: DefId,
+    src: FnSource,
+    mark: &recheck::Mark,
+) -> (hir::FnDef, bool) {
+    let f = cx.fn_info(def);
+    let yields = f.is_generator && f.ret_source == RetSource::Body;
+    let fndef = check_body(cx, def, src);
+    let recursive = recursion::needs_second_pass(cx, def, mark);
+    let again = recursive || yields && !cx.ty.has_error(cx.fn_info(def).ret);
+    if !again {
+        return (fndef, recursive);
+    }
+    if !recursive {
+        mark.rollback_own(cx);
+    }
+    (check_body(cx, def, src), recursive)
 }
 
 /// The body of `d`, a function of module `m`: decoded the first time when the loader kept it
@@ -556,8 +577,9 @@ fn check_fn(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
     // `FnInfo::ret`, and the type of a call stay `Promise<T>`); `None` while it is inferred.
     let body_ret = declared.map(|r| if f.is_async { cx.ty.async_result(r) } else { r });
     // A generator's body yields `T` of its declared `Generator<T>` and returns nothing; the HIR
-    // `ret` stays the declared result (hir_encodings.md "Generators"). Its result is never
-    // inferred (`collect::sigs`).
+    // `ret` stays the declared result (hir_encodings.md "Generators"). Without one, `T` is what
+    // the `yield`s give (`yield_infer`).
+    let yields = f.is_generator && declared.is_none();
     let yield_ty = f.is_generator.then(|| {
         cx.generator_result(f.ret)
             .and_then(|(_, a)| a.first().copied())
@@ -575,6 +597,7 @@ fn check_fn(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
         && (f.name == "main" || f.name == velt_syntax::SCRIPT_MAIN)
         && f.name_span.lo == f.name_span.hi;
     frame.yield_ty = yield_ty;
+    frame.infer_yields = yields.then(Default::default);
     if yield_ty.is_some() {
         let n = cx.generator_next_ty(f.ret);
         frame.next_ty = (!cx.ty.is_bottom(n)).then_some(n);
@@ -639,7 +662,7 @@ fn check_fn(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
             sig_params
                 .iter()
                 .zip(&f.params)
-                .map(|(p, q)| (&p.name, p.default.as_ref(), p.optional, q.ty)),
+                .map(|(p, q)| (&p.name, p.default.as_ref(), p.optional, Some(&p.ty), q.ty)),
             &mut stmts,
         );
     }
@@ -659,6 +682,9 @@ fn check_fn(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
     fcx.reused_assign_targets(&mut block);
     if f.kind == FnKind::Ctor {
         fcx.check_ctor(def, &f, &block);
+    }
+    if yields {
+        fcx.inferred_gen_ret(def, &mut block);
     }
     let frame_ret = match frame_ret {
         Some(r) => r,

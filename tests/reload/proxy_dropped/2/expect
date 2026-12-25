@@ -1,3 +1,3 @@
 action: restart
-reason: class Box is no longer a possible proxy
+reason: _Ganyapply_3Box was removed, but live values may still call it
 get /read: read2 0:

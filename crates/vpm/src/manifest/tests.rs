@@ -284,6 +284,7 @@ fn std_package_types_match_the_schema() {
         ("AllowNativeSource", schema::ALLOW_NATIVE),
         ("Jsx", schema::JSX),
         ("Native", schema::NATIVE),
+        ("Prebuilt", schema::PREBUILT),
         ("CLibrary", schema::C_LIBRARY),
         ("CPlatform", schema::C_PLATFORM),
         ("Build", schema::BUILD),

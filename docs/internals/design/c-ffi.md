@@ -33,7 +33,7 @@ of the C signature, and a wrong one corrupts memory. So the design has three par
 crosses** (types and their lowering), **checking the declaration against the library's
 headers**, and **marking and confining the code that relies on it** (`unsafe`, `allowNative`).
 
-`packages/sqlite` is the worked example: it calls SQLite's C API directly, each call one direct C
+The `velt/db/sqlite` package of [velt-lang/db](https://github.com/velt-lang/db) is the worked example: it calls SQLite's C API directly, each call one direct C
 call with no glue layer, no handle table and no lock in between, and passes strings without
 copying them:
 
@@ -752,6 +752,13 @@ thread of the library's own pool so the executor's threads never wait. Calls sta
   queues the closure on the pool and returns the promise its result settles; the parser imports
   it into a module that declares an async C function. Nothing else changes for a program without
   one.
+- **The pool or a completion**: a C function that blocks until its result is ready (it computes,
+  or waits in a synchronous API) is declared `async` and returns its result, and the pool gives
+  it a thread; a function that only starts work, which native code already finishes on threads
+  or an event loop of its own (a database driver's, a GPU's queue), takes a completion instead.
+  Wrapping a blocking function in a thread per call to complete it costs a thread start per
+  call and buys nothing the pool does not do (examples/apps/markdown's rows: 53,837 instructions
+  a one-line render on a thread per call, 16,907 on the pool).
 
 ### Completions: `Completion<R>` and velt.h
 
@@ -1100,8 +1107,12 @@ Every library is a logical name in `native.c`, with one source per target:
   code). The header check reads the headers with the target's lists. Built by `velt native build`
   with the pinned `zig cc` for any target from any machine (macOS 11 on arm64 and 10.12 on
   x86_64, glibc 2.17). The build is reproducible: `-O2 -g0 -fPIC -ffunction-sections`, run in the
-  package root with relative paths and `SOURCE_DATE_EPOCH=0`, so two builds in other directories
-  give the same bytes. A library that has Objective-C sources or a `framework:` link on an Apple
+  package root with relative paths and `SOURCE_DATE_EPOCH=0`, and shared libraries are linked with
+  `-s` (zig's parts of glibc and its runtime bring debug information with its paths; the names of
+  functions that aren't exported go with it), so two builds in other directories give the same
+  bytes, on any Linux machine. On Windows zig rounds `long double` constants of its C library for
+  x86_64 Windows, so libraries that others compare are built on Linux. A library that has
+  Objective-C sources or a `framework:` link on an Apple
   target compiles against the macOS SDK (`SDKROOT`, else `xcrun --show-sdk-path`; Cocoa's headers
   and those they include are the SDK's, which zig does not ship): its headers come before zig's,
   its version is part of the bundle's key, and without one the build says so. A source may read
@@ -1113,7 +1124,8 @@ Every library is a logical name in `native.c`, with one source per target:
   unchanged. Libraries are built when a program links or loads them
   (`crates/veltc/src/native/c_sources.rs`), never at install. `velt publish` builds every
   `targets` entry, and installs fetch and verify the bundles
-  ([native_abi.md](../contracts/native_abi.md)), so users never run zig. Building a git or url package from source instead
+  ([native_abi.md](../contracts/native_abi.md)); a registry package's C sources are built on the user's
+  machine only for a target it has no bundle for. Building a git or url package from source
   needs `VELT_NATIVE_FROM_SOURCE=1`, which runs zig on its C sources here.
 - **`crate`**: a Rust crate under `native/` (`crate: "native/md"`, its `Cargo.toml` and
   `Cargo.lock`), whose `#[no_mangle] pub extern "C"` items are the library, declared with
@@ -1161,16 +1173,22 @@ Every library is a logical name in `native.c`, with one source per target:
   what its build's key covers.
 - **A worked example: `examples/apps/markdown`** wraps pulldown-cmark, a crate from crates.io,
   as the C library `cmark`. Its crate (`native/cmark`) exports
-  `cmark_to_html(text: *const u8, len: usize, options: u32, out_len: *mut usize) -> *mut u8`,
-  `cmark_free` and `cmark_to_html_async(text: *const c_char, options: u32, done:
-  Completion<Text>)`, and the option bits as `pub const`s, which the generated header writes as
-  `#define`s and the package declares with `declare c const`. The synchronous call takes the
-  Velt string's own bytes (`StrBytes`) and returns a block the crate allocated; the binding
-  copies it out with `readUtf8` and gives it back with `cmark_free` in one `unsafe` block, so no
-  pointer leaves the module. The asynchronous one renders on a thread of the crate's and
-  completes with the HTML as a `string`. `bench/rows.sh` measures both against the crate called
-  from Rust. The pull request gate checks only that its copy of `velt_native` is the SDK's; the
-  nightly builds and runs it (`c_crates.rs`), since cargo downloads the crate.
+  `cmark_to_html(text: *const u8, len: usize, options: u32, out_len: *mut usize) -> *mut u8`
+  with `cmark_free`, `cmark_render(text: *const c_char, options: u32, out: *mut CmarkHtml)` with
+  `cmark_html_new` and `cmark_html_free`, and the option bits as `pub const`s, which the
+  generated header writes as `#define`s and the package declares with `declare c const`. The
+  synchronous call takes the Velt string's own bytes (`StrBytes`) and returns a block the crate
+  allocated; the binding copies it out with `readUtf8` and gives it back with `cmark_free` in one
+  `unsafe` block, so no pointer leaves the module. `cmark_render` blocks while it renders, so the
+  package declares it `async` and each call runs on the `cmark` pool (no `velt_native`, no thread
+  of the crate's), reading the `CString` in place. It writes the HTML into a cell, a
+  `#[repr(C)]` struct of the block's pointer and length, rather than returning it: the binding
+  holds the cell in a `NativeHandle` whose release is `cmark_html_free`, so when the task that
+  awaits the call is cancelled while it renders (a `catchPanic` sibling's panic), the call still
+  writes the cell, and the handle frees the cell and its HTML once C returned. A result returned
+  by value would be dropped with the task, its block leaked. `bench/rows.sh` measures both calls
+  against the crate called from Rust. The nightly builds and runs it (`c_crates.rs`, with a
+  cancelled call on Unix), since cargo downloads the crate.
 - **Linking**: debug builds link the shared library (with an rpath), release builds the static
   archive, and musl programs always the static one. Windows links the DLL in both modes: zig's
   Windows objects are MinGW's, and a DLL brings its own C runtime behind its import library.
@@ -1187,7 +1205,7 @@ Every library is a logical name in `native.c`, with one source per target:
   (`crates/veltc/src/native/c_decls.rs`). A static library adds only what a program calls, so
   this costs nothing when unused.
 
-`packages/sqlite` builds SQLite's amalgamation from `native/` with the options rusqlite's
+The `velt/db/sqlite` package builds SQLite's amalgamation from its `native/` with the options rusqlite's
 `bundled` build uses as `defines`, and declares its `SQLITE_*` constants with `declare c const`.
 
 ### std's system calls

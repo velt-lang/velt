@@ -5,11 +5,9 @@
 //! to a record of the copy's type, or, for a record source, of the source's type, which the other
 //! would not see; or an identity test of the copy's type (two copies of one record are not `===`).
 
-use rustc_hash::FxHashSet;
-
 use velt_common::{Diagnostic, Span};
 
-use super::{dynamic_reaches, holds, related, Copy, Dynamic, Seen, Write};
+use super::{dynamic_reaches, related, Copy, Dynamic, Seen, Write};
 use crate::ctx::Ctx;
 use crate::hir::{TyId, TyKind};
 
@@ -63,9 +61,10 @@ pub(super) fn written(
     let through_any = (writes.iter()).find(|w| w.dynamic && w.ty.is_none() && counts(w.span))?;
     // The copy itself, as any value of its type the program makes dynamic (the copy flow doesn't
     // follow a record copy, so it can't rule one out).
-    let copy_dynamic = looks.seen.iter().any(|&(t, _, how)| {
-        matches!(how, Seen::Dynamic(_)) && holds(cx, t, c.to, &mut FxHashSet::default())
-    });
+    let copy_dynamic = looks
+        .seen
+        .iter()
+        .any(|&(t, _, how)| matches!(how, Seen::Dynamic(_)) && looks.holds(cx, t, c.to));
     (copy_dynamic || dynamic_reaches(cx, (c, ci), looks)).then_some(through_any.span)
 }
 

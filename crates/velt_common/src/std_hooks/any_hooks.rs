@@ -98,6 +98,9 @@ macro_rules! with_any_hooks {
             extra_new => lang_hooks_extra_keys, "extraNew", sig((move string, move any) -> ExtraKeys), lowered, constructs(ExtraKeys);
             /// `()`: the keys an object a spread makes has that its type lacks, none yet.
             extra_spread => lang_hooks_extra_keys, "extraSpread", sig(() -> ExtraKeys), lowered, constructs(ExtraKeys);
+            /// `(list, from, own)`: the keys of the object made of a view's entries, keys and values
+            /// from `list[from]` on, that its type, with the fields `own`, lacks.
+            extra_entries => lang_hooks_extra_keys, "extraEntries", sig((&[any], u64, &[string]) -> ExtraKeys), lowered, constructs(ExtraKeys);
             /// `(e, keys)`: the next part of the spread gives these fields of its type.
             extra_placed => lang_hooks_extra_keys, "extraPlaced", sig((&mut ExtraKeys, &[string]) -> void), lowered, constructs(ExtraKeys);
             /// `(e, keys, own, fields, from)`: the next part is an object with the keys `keys`, those
@@ -229,7 +232,7 @@ macro_rules! with_any_hooks {
             /// Node's `TypeError` naming a key known at run time, thrown (`velt_vir` `any_not_fn.rs`).
             key_type_error => lang_hooks_class_object, "keyTypeError", sig((&string, &string, &string) -> any throws TypeError), lowered;
             /// `v.constructor` of an `any` holding no class instance (`velt_sema` `ctor_objects.rs`).
-            any_ctor => lang_hooks_class_object, "anyCtor", sig((&any, move any, move any, move any, move any, move any, move any) -> any);
+            any_ctor => lang_hooks_class_object, "anyCtor", sig((&any, move any, move any, move any, move any, move any, move any, move any) -> any);
             /// `r.constructor` of an `any` holding a record.
             any_record_ctor => lang_hooks_class_object, "anyRecordCtor", sig((move any, move any) -> any);
             /// `v.constructor` of an `any` without an own `constructor`: sema writes the class dispatch.

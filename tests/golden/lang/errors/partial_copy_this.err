@@ -1,0 +1,1 @@
+partial_copy_this.velt:5:60: error: a copy of a `Partial<Ctx>` is not supported yet where the method `status` of an object literal uses `this`

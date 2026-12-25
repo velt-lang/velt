@@ -90,7 +90,7 @@ impl Cx<'_> {
                         return false;
                     }
                     reached.push(t);
-                    self.adt_field_tys(t)
+                    self.part_types(t)
                 }
                 TyKind::Array(e) => {
                     reached.push(t);
@@ -143,7 +143,7 @@ impl Cx<'_> {
                         }
                         roots.insert(root);
                     }
-                    self.adt_field_tys(t)
+                    self.part_types(t)
                 }
                 TyKind::Array(e) => {
                     if self.counted_in(b, t) {
@@ -220,7 +220,6 @@ impl Cx<'_> {
                 | TyKind::FnPtr { .. }
                 | TyKind::Closure(_)
                 | TyKind::Promise(..) => return true,
-                TyKind::Adt(..) if self.is_class(t) => self.adt_field_tys(t),
                 TyKind::Array(e) => vec![e],
                 _ => self.part_types(t),
             };

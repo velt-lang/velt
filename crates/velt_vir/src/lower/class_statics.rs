@@ -15,7 +15,7 @@ impl FnLower<'_, '_> {
     /// What the class object in `data` keeps to answer for its static members, borrowed; `None`
     /// for any other type, and for a class without static members.
     fn class_ask(&mut self, data: vir::Local, ty: TyId) -> Option<Place> {
-        let tag = self.class_object_tag(ty)?;
+        let tag = self.cx.class_object_tag(ty)?;
         let maker = self.class_maker(tag)?;
         let def = self.prelude_closure(maker)?;
         let k = self.capture_field(def, "ask")?;

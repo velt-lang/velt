@@ -1,0 +1,17 @@
+{ tag: 'q', n: 9, z: 1 }
+{ n: 9, z: 1 } false 2
+{ n: 9 } undefined
+{ n: 9, tag: 'again' } {"n":9,"tag":"again"}
+false
+{"meta":{"k":1},"list":[{"k":2},{"k":3}]}
+{ id: 1, tag: 'x' } true
+6 { id: 1, tag: 'x', num: 5 }
+{ n: 1 }
+{"n":1,"e":0}
+{"n":1,"e":0}
+true
+{"in":{"b":7},"rows":[{"b":4}],"may":{"b":6},"more":0}
+{ tag: 'l', n: 2 } 1 true
+{ tag: 'x', n: 4 }
+l { n: 2 } { n: 2 } { tag: 'l', n: 2 }
+[ 'y' ] true
