@@ -20,6 +20,7 @@ mod debug_runtime;
 mod executable;
 mod heap_hooks;
 mod host_modules;
+mod kept_scope;
 pub(crate) mod memory;
 mod optimize;
 mod options;
@@ -419,6 +420,7 @@ fn lower_checked(
         // information (they refer to its files); release builds with `-g` keep line information
         // only, and their optimizations stay as they are.
         debug_info: !opts.release && opts.debug_vars && line_info,
+        debug_std: opts.debug_std || std::env::var_os("VELT_DEBUG_STD").is_some_and(|v| v == "1"),
         target: Some(&target),
         // Generic instances shared by shape: debug builds only, for now (shape-sharing.md).
         shapes: !opts.release,

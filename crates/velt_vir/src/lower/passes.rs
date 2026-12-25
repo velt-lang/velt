@@ -151,6 +151,7 @@ fn start_cx<'h>(
             .map(|sm| srcloc::LocMap::new(sm, opts.std_root))
     });
     cx.debug = (opts.debug_info && cx.locs.is_some()).then(Default::default);
+    cx.debug_std = opts.debug_std;
     cx
 }
 

@@ -105,7 +105,7 @@ impl Names {
             }
             Said::Agg(a) => {
                 out.push(LAYOUT);
-                put_bytes(cx.agg_text(*a).as_bytes(), out);
+                put_bytes(cx.agg_text(*a, &mut FxHashMap::default()).as_bytes(), out);
             }
             Said::Content(d) => {
                 out.push(CONTENT);

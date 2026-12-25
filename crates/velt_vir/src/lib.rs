@@ -283,6 +283,8 @@ pub struct LowerOptions<'a> {
     /// Describe source variables for debuggers (`Program::debug_types`, `LocalDecl::debug`;
     /// vir/debug.rs). Needs `source_map`. Off, the program is the same without them.
     pub debug_info: bool,
+    /// Std's functions too: without it their variables are left out.
+    pub debug_std: bool,
     /// The target triple: C calls follow its conventions (where `errno` is, [`c_abi`]).
     /// `None`: the host's.
     pub target: Option<&'a str>,
