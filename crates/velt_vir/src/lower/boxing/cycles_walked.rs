@@ -48,21 +48,41 @@ impl Cx<'_> {
             edges[from].push(to);
         }
         let starts: Vec<usize> = (0..nodes.len()).collect();
+        let all = edges.clone();
         let (comps, _) = cyclic_components(&starts, &mut |v| std::mem::take(&mut edges[v]));
         let mut walked = FxHashSet::default();
         let (mut boxes, mut any) = (FxHashSet::default(), false);
-        let comps: Vec<Vec<usize>> = comps.into_iter().collect();
-        let made = |cx: &mut Self, c: &Vec<usize>| {
-            let of: Vec<RefNode> = c.iter().map(|&i| nodes[i]).collect();
-            cx.links_later(&of)
-        };
-        let comps: Vec<Vec<usize>> = (comps.into_iter()).filter(|c| made(self, c)).collect();
         for i in comps.into_iter().flatten() {
             match nodes[i] {
-                RefNode::Ty(t) if self.trackable_box(t) => _ = boxes.insert(self.ph_rep(t)),
                 RefNode::Ty(t) if self.counted(t) => walked.extend(self.root_in(t, roots)),
                 RefNode::Ty(_) => {}
                 RefNode::Held => any = true,
+            }
+        }
+        // A cycle through an object of a tracked class is found by that object: a box is tracked for
+        // the cycles that have none, so that a graph of class objects pays nothing for its arrays.
+        let mut of_class = vec![];
+        for n in &nodes {
+            of_class.push(match *n {
+                RefNode::Ty(t) => self.root_in(t, roots).is_some_and(|r| walked.contains(&r)),
+                RefNode::Held => false,
+            });
+        }
+        let starts: Vec<usize> = starts.into_iter().filter(|&v| !of_class[v]).collect();
+        let (own, _) = cyclic_components(&starts, &mut |v| {
+            (all[v].iter().copied()).filter(|&t| !of_class[t]).collect()
+        });
+        for c in own {
+            let of: Vec<RefNode> = c.iter().map(|&i| nodes[i]).collect();
+            if !self.links_later(&of) {
+                continue;
+            }
+            for n in of {
+                if let RefNode::Ty(t) = n {
+                    if self.trackable_box(t) {
+                        boxes.insert(self.ph_rep(t));
+                    }
+                }
             }
         }
         (walked, boxes, any)
