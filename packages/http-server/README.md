@@ -67,8 +67,8 @@ async function main() {
 
 ## `serve(opts, handler)`
 
-`serve<E, F>(opts: HttpServeOptions, handler: (req: Request, info: ServeInfo) => Response |
-Promise<Response, E> throws F): Promise<HttpServer, IoError>`. `HttpServeOptions` holds `port`
+`serve(opts: HttpServeOptions, handler: (req: Request, info: ServeInfo) => Response |
+Promise<Response>): Promise<HttpServer>`. `HttpServeOptions` holds `port`
 (0 picks a free port), `host` (default 127.0.0.1; `"0.0.0.0"` listens on every interface), `tls`
 (`{ cert, key }` in PEM: the server speaks HTTPS and offers HTTP/2 with ALPN), `http2` (default
 true), and the limits and timeouts of [docs/serve-http.md](docs/serve-http.md#servehttpopts-handler)
