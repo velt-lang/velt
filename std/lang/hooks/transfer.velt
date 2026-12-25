@@ -26,7 +26,7 @@
 // (read_mode.velt `lkLeave`). A thread keeps its transfer's block for the next one; the blocks
 // are the C library's, outside the leak counters (`#xfer-mem`).
 
-import { noInline, stateDrop } from "velt/lang/intrinsics";
+import { inline, noInline, stateDrop } from "velt/lang/intrinsics";
 import { release, zeroed } from "#xfer-mem";
 import { CAP, clearMap, HEAD, KEEP, ld, lookup, note, st, TABLE, W } from "./transfer_table";
 
@@ -269,15 +269,15 @@ export function xferKeeps(): u8 {
   return t == 0 ? 0 : ld(t + MODE) as u8;
 }
 
-/**
- * Done transferring a value: the outermost end releases the deferred references and forgets the
- * copies.
- */
-@noInline
-export function xferEnd(): void {
+/** `xferEnd`; `handed`: of a value handed to a task by its type (the outermost end clears that too). */
+@inline("always")
+function end(handed: bool): void {
   const depth = DEPTH.get();
   if ((depth & ~HERE) > 1) {
     DEPTH.set(depth - 1);
+    if (handed) {
+      handedOver();
+    }
     return;
   }
   DEPTH.set(0);
@@ -288,14 +288,28 @@ export function xferEnd(): void {
   }
 }
 
-/** `xferEnd` of a value handed to a task by its type (`xferSpawned(HANDED)`). */
+/** What `xferSpawned(HANDED)` said of a value inside another's transfer is over. */
 @noInline
-export function xferEndHanded(): void {
+function handedOver(): void {
   const at = current() + GIVEN;
   if (ld(at) === HANDED) {
     st(at, 0);
   }
-  xferEnd();
+}
+
+/**
+ * Done transferring a value: the outermost end releases the deferred references and forgets the
+ * copies.
+ */
+@noInline
+export function xferEnd(): void {
+  end(false);
+}
+
+/** `xferEnd` of a value handed to a task by its type (`xferSpawned(HANDED)`). */
+@noInline
+export function xferEndHanded(): void {
+  end(true);
 }
 
 /**
