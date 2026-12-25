@@ -197,6 +197,7 @@ impl FnCx<'_, '_> {
             );
             return self.error_expr(span);
         }
+        self.note_typeof_of(s.ty, span);
         let pred = |cx: &Ctx, t: TyId| cx.typeof_tag(t) == tag;
         let null_is_object = |n: Nothing| tag == "object" && n == Nothing::Null;
         let test = self.type_test(s, &pred, &null_is_object, span);
