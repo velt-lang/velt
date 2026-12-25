@@ -5,7 +5,7 @@
 use velt_common::Span;
 
 use super::Need;
-use crate::copy_flow::{self, Store};
+use crate::copy_flow::{self, CopyIndex, Store};
 use crate::hir::{Callee, DefId, Expr, ExprKind as E, Intrinsic, Lit, TyId, TyKind};
 use crate::object_copies::Seen;
 use crate::types::Types;
@@ -19,7 +19,7 @@ pub(super) struct Looks<'a> {
     pub proxy: Option<DefId>,
     pub tys: &'a Types,
     /// The copies made so far (span and converted-to type), for [`copy_flow::sources`].
-    pub copies: &'a [(Span, TyId)],
+    pub copies: &'a CopyIndex,
     /// The function being visited.
     pub f: DefId,
     /// `Copies::dyn_sources.len()` before this pass: the index of `sources[0]` there.
