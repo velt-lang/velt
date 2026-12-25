@@ -121,7 +121,8 @@ typedef struct VeltCx {                              // what `cx` points to (2 p
   `schedStart`, `velt_sched_microtask`, `velt_sched_latch_open`, `schedDetach`,
   `schedRace` (both kinds), `schedAll` and has no inline `Promise.all` in
   its own (not std's) code can never make the word non-0;
-  lowering drops its checks (velt_vir `async_fn/await_order.rs`). One whose only way is an inline
+  lowering drops its checks (velt_vir `async_fn/await_order.rs`): from the pass on that follows one
+  in which nothing did, checked again by the last pass. One whose only way is an inline
   `Promise.all` keeps them, except in the entry's poll when only `velt_main` refers to it: a
   join's raise ends inside the poll that made it (it raises the word from a child's first poll on
   and lowers it before an element that awaits), and the root's poll never runs inside another
@@ -272,6 +273,11 @@ the holder of a node that drives it, whose hub keeps it allocated while any hold
   dropped with `quiet_drop` otherwise. Taking a converted promise's result (its owner, a
   holder of it, a combinator) counts as taking the promise's, so every other conversion of it
   is quiet too.
+- A wrapper kept as a value whose `inner` is a started node that can reject takes `schedConverts`
+  instead: `inner` stays watched as any stored promise is, so its rejection is reported at the
+  checkpoint unless someone read the wrapper, which reads `inner`, or handled it, which handles
+  `inner`. std finds `inner` from the end of the wrapper's state (its last two words are `inner`
+  and the byte that says whether it was polled).
 - Identity stays on the task: a converted promise handed to another task
   (`schedTransfer`) or given up (`schedDetach`) gives up its holder and record
   there, on its own task, and a lazy marked node is never started by `schedStart`. A
@@ -1202,10 +1208,10 @@ No callbacks are stored (§13.5).
 ### 14.10 HTML escaping, databases and HTTP
 
 These have no runtime functions. `escapeHtml` and std/jsx's escaping are Velt code
-(`std/text/html.velt`). The SQLite, Redis and PostgreSQL clients are packages: `sqlite`
-(`packages/sqlite`, which calls SQLite through `declare c`,
-[c-ffi.md](../design/c-ffi.md)), `redis` (`packages/redis`, plain Velt on `velt/net`) and
-`postgres` (`packages/postgres`, plain Velt on `velt/net` and its TLS client). The HTTP server
+(`std/text/html.velt`). The SQLite, Redis and PostgreSQL clients are packages of
+[velt-lang/db](https://github.com/velt-lang/db): `velt/db/sqlite` (which calls SQLite through `declare c`,
+[c-ffi.md](../design/c-ffi.md)), `velt/db/redis` (plain Velt on `velt/net`) and `velt/db/postgres` (plain Velt on
+`velt/net` and its TLS client). The HTTP server
 and client are Velt code (§7).
 
 ### 14.11 Fast random numbers

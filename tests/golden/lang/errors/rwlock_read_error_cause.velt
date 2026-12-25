@@ -1,0 +1,17 @@
+// An error whose `cause` is a part of the value an `RwLock` holds takes it out of the lock.
+class Store {
+  xs: number[] = [1];
+  inner = { n: 1 };
+}
+
+const lk = new RwLock(new Store());
+const errs: Error[] = [];
+lk.read((s) => {
+  try {
+    throw new Error("a", { cause: s.inner });
+  } catch (e) {
+    if (e instanceof Error) {
+      errs.push(e);
+    }
+  }
+});

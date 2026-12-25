@@ -1,6 +1,7 @@
 //! Errors of functions called through `any` (#1938, #2353; hir_encodings.md "Member reads and
 //! calls"). A call through `any` (`AnyApply`, `AnyApplyThis`, `AnyCall`) runs whatever function the value holds,
-//! which may throw, as in JavaScript. Sema can't tell which, so in a program that converts to
+//! which may throw, as in JavaScript. A read (`AnyGet`) runs a getter, which may too: counted in a
+//! program with a getter that may throw ([`FnCx::count_any_read`]). Sema can't tell which, so in a program that converts to
 //! `any` a value holding a function that throws (a function value, a closure, a method or
 //! accessor of a class or object, in the value itself or in its fields, elements and options),
 //! every such call in a user module throws `any` ([`FnCx::any_call_op`], a
@@ -36,6 +37,9 @@ use crate::body::FnCx;
 use crate::ctx::Ctx;
 use crate::defs::ThrowSrc;
 use crate::hir::{self, TyId, TyKind};
+
+/// The class of an iterator helper.
+const HELPER: &str = velt_common::std_item!(lang_map_iterator_helper, "IteratorHelper");
 
 /// How many types the search looks at, at most: a program past it counts as converting a
 /// throwing function (a call through `any` throws `any`, which is always sound).
@@ -117,6 +121,12 @@ impl FnCx<'_, '_> {
         ty: TyId,
         span: Span,
     ) -> hir::Expr {
+        self.count_any_call(i, &args, span);
+        self.any_op(i, args, ty, span)
+    }
+
+    /// Operation `i` through an `any` throws `any`, where it does ([`Self::any_call_op`]).
+    pub(super) fn count_any_call(&mut self, i: hir::Intrinsic, args: &[hir::Expr], span: Span) {
         let user = !self.cx.scopes[self.module].is_std;
         let path = self.cx.modules[self.module].path.as_str();
         if user || ANY_CALL_MODULES.contains(&path) {
@@ -145,8 +155,7 @@ impl FnCx<'_, '_> {
             // compiles as it does there.
             // So is it in a function or a `try` whose calls through `any` are off
             // (`throws::any_call_fns`).
-            let kept =
-                (self.f.any_calls_kept && self.f.catch_depth == 0) || self.any_calls_off_here();
+            let kept = self.any_errors_kept();
             let off = self.cx.fn_sites.seeds.any_calls_off;
             if !off && !kept && self.cx.any_type().is_some() {
                 // One source per list: a body's calls through `any` throw the same `any`, or
@@ -160,7 +169,12 @@ impl FnCx<'_, '_> {
                 self.note_any_off();
             }
         }
-        self.any_op(i, args, ty, span)
+    }
+
+    /// Do the errors of calls through `any` stay in what is being checked: a closure whose function
+    /// type can take none, or a function or `try` where such calls are off?
+    pub(crate) fn any_errors_kept(&self) -> bool {
+        (self.f.any_calls_kept && self.f.catch_depth == 0) || self.any_calls_off_here()
     }
 
     /// Does the error type `t` a closure is checked against leave out `any` (a function type
@@ -591,6 +605,23 @@ fn holds(cx: &mut Ctx, held: &[TyId], now: bool, what: Holds) -> bool {
             // can reach its methods through `any` and one of them may throw (`generator_throws`).
             TyKind::Adt(d, args) if cx.generator_class() == Some(*d) => {
                 if !rejecting && generator_throws(cx, args) {
+                    return true;
+                }
+                work.extend(args.iter().map(|&a| (a, n)));
+                continue;
+            }
+            // An async generator, in a program that takes one out of an `any`: its `next()`
+            // rejects with what its body throws (`Ctx::seed_any_generators`).
+            TyKind::Adt(d, args) if cx.casts_async_generators(*d) => {
+                if known_throwing(cx, args.get(1).copied(), now) {
+                    return true;
+                }
+                work.extend(args.iter().map(|&a| (a, n)));
+                continue;
+            }
+            // An iterator helper runs the program's callbacks, which throw its `E` (#6787).
+            TyKind::Adt(d, args) if cx.prelude_adt(HELPER) == Some(*d) => {
+                if !rejecting && known_throwing(cx, args.get(1).copied(), now) {
                     return true;
                 }
                 work.extend(args.iter().map(|&a| (a, n)));

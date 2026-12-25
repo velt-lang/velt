@@ -62,7 +62,9 @@ impl FnCx<'_, '_> {
     fn stmts_in_scope(&mut self, stmts: &[ast::Stmt], out: &mut Vec<hir::Stmt>) {
         // `const [f, g] = [() => …, () => …];`: a declaration per name (`closure_arrays`).
         let split = super::closure_arrays::split(stmts);
-        let stmts: &[ast::Stmt] = &split;
+        // `const w = f() as Callable; …; return Object.assign(w, { … });` (`callable_later`).
+        let later = self.callable_later(&split);
+        let stmts: &[ast::Stmt] = &later;
         // The property writes a cast took as members (#921).
         let mut taken: Vec<usize> = vec![];
         // `const`s that closures written before them use (`forward_consts`).
@@ -474,7 +476,11 @@ impl FnCx<'_, '_> {
                 name: format!("#d{}", self.f.locals.len()),
                 span,
             };
-            self.hidden_local(name.clone(), init, false, out);
+            let held = self.hidden_local(name.clone(), init, false, out);
+            // The keys `e` is known to have, the temporary has.
+            for fact in self.key_facts(e, held) {
+                self.narrow(&fact);
+            }
             let tmp = super::pattern_defaults::mk(ast::ExprKind::Ident(name), span);
             if array_rest {
                 return self.decl_with_defaults(v.kind, &v.pattern, tmp, out);

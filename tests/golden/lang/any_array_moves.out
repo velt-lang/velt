@@ -1,0 +1,12 @@
+swap 1a,2b,3c
+pattern 2b,3c,1a
+assigned 1a,2b,1a
+reverse 1a,2b,3c
+splice 2b,1a
+splice in 3c,3c,1a
+copyWithin 2b,1a,1a
+fill 2b,2b,2b
+unshift 1a,3c,2b,1a
+shift, push 2b,1a,3c
+sort 1a,2b,3c
+2,1 1
