@@ -339,6 +339,26 @@ describe("a map whose secret puts its keys in heaps", () => {
   });
 });
 
+describe("the count of secrets a map drew", () => {
+  it("stops at 31, below a record's marks", () => {
+    const secret: u64 = 12948195652358847061;
+    for (const [before, after] of [
+      [0, 1],
+      [30, 31],
+      [31, 31],
+    ] as [u64, u64][]) {
+      const m = new Map<unknown, i64>();
+      m.edits = before << 56;
+      drawsAnother(m, secret, (m, i) => m.set(i as number, i));
+      expect(m.edits >> 56).toBe(after);
+      const n = new Map<i64, i64>();
+      n.edits = before << 56;
+      drawsAnother(n, secret, (n, i) => n.set(i, i));
+      expect(n.edits >> 56).toBe(after);
+    }
+  });
+});
+
 describe("hashBySecret", () => {
   it("is a string's hash made with the secret, another key's hash times it", () => {
     const secret: u64 = 0x8f3a5c1d2b4e6f79;

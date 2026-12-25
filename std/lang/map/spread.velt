@@ -65,7 +65,7 @@ const REDRAWS = 4;
 
 /** `Map.edits` counts the secrets a map drew in the five bits from this one on. */
 const SPREADS_SHIFT: u64 = 56;
-export const ONE_SPREAD: u64 = 0x100000000000000;
+const MAX_SPREADS: u64 = 31;
 
 /**
  * The scrambled hash the key of entry `e` is placed by in `m`: what the operations look it up by (its
@@ -105,7 +105,7 @@ export function mapWatch<K, V>(m: Map<K, V>, at: usize) {
     const p = mapPlaceOf(m, someNew(m.slots, n));
     if (runTooLong(m.slots, p, m.shift, m.edits) || heapedNow(m.slots, m.shift, n)) {
       m.shift |= SPREAD;
-      m.edits += ONE_SPREAD;
+      m.edits = countSpread(m.edits);
       let draws = 0;
       do {
         m.secret = secretBeside(m);
@@ -114,6 +114,15 @@ export function mapWatch<K, V>(m: Map<K, V>, at: usize) {
       } while (draws < REDRAWS && inHeaps(m.slots, m.shift, n));
     }
   }
+}
+
+/**
+ * `edits` with one more secret counted, up to `MAX_SPREADS`: a map that lives long may draw more, and
+ * the bits above are a record's marks (layout.velt `DEFINES`).
+ */
+export function countSpread(edits: u64): u64 {
+  const drawn = (edits >> SPREADS_SHIFT) & MAX_SPREADS;
+  return drawn == MAX_SPREADS ? edits : edits + ((1 as u64) << SPREADS_SHIFT);
 }
 
 /**
@@ -130,7 +139,7 @@ function someNew(slots: readonly u64[], n: usize): usize {
 /** Whether the run of taken slots from the home of `p` on is too long for a map with `edits`. */
 function runTooLong(slots: readonly u64[], p: u64, shift: u64, edits: u64): bool {
   // Twice as long for each secret the map drew: keys that have one hash stay together.
-  const drawn = (edits >> SPREADS_SHIFT) & 31;
+  const drawn = (edits >> SPREADS_SHIFT) & MAX_SPREADS;
   const longest = ((64 - (shift & 63)) * RUN_PER_BIT) << drawn;
   const mask = slots.length - 1;
   let s = (p >> shift) as usize;

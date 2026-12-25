@@ -20,11 +20,11 @@ import {
 } from "velt/lang/intrinsics";
 import { bitAt, place, shiftIn } from "velt/lang/map/slots";
 import {
+  countSpread,
   LOOK_EVERY,
   mapLook,
   mapPlaceOf,
   mapWatch,
-  ONE_SPREAD,
   SPREAD,
 } from "velt/lang/map/spread";
 import { mapNextSeq, mapSeqTail } from "velt/lang/map/order";
@@ -238,7 +238,7 @@ export function mapAppend<K, V>(m: Map<K, V>, key: K, value: V, p: u64, s: i64) 
     if (secret != 0) {
       m.secret = secret;
       m.shift |= SPREAD;
-      m.edits += ONE_SPREAD;
+      m.edits = countSpread(m.edits);
     }
   }
 }
