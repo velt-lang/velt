@@ -13,7 +13,6 @@ import {
   needsDrop,
   nullAs,
   share,
-  slotSize,
 } from "velt/lang/intrinsics";
 import {
   MAP_ADVANCE,
@@ -59,7 +58,7 @@ import { AnyEntries } from "velt/lang/map/any_entries";
 import { cursorStep, iteratorCursor, MapCursor } from "velt/lang/map/cursor";
 import { entryWalk, keyWalk, valueWalk } from "velt/lang/map/walk";
 import { ReadonlySetLike } from "./set_like";
-import { mapReleaseMarked, STRING_BYTES } from "velt/lang/map/gone";
+import { mapReleaseMarked } from "velt/lang/map/gone";
 import { SPREAD, textBySecret } from "velt/lang/map/spread";
 import { COMPACT_MIN_DEAD, FIB, POS_MASK } from "velt/lang/map/layout";
 
@@ -270,10 +269,7 @@ export class Map<K, V> implements ReadonlySetLike<K> {
     }
     this.dead++;
     if (
-      holdsNull(nullAs<V>()) &&
-      holdsString(this.entryKeys[e]) &&
-      !holdsDynamic(this.entryKeys[e]) &&
-      slotSize<K>() == STRING_BYTES
+      holdsNull(nullAs<V>()) && holdsString(this.entryKeys[e]) && !holdsDynamic(this.entryKeys[e])
     ) {
       mapReleaseMarked(this, e);
       return true;

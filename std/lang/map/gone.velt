@@ -2,7 +2,7 @@
 // may be null (std/prelude/map.velt). There a value that is null doesn't say whether the entry is
 // deleted, which the index knows (layout.velt). A walk that met deleted entries would ask it about each,
 // all from the place of one key, since a deleted key is taken out of the list and leaves zeros. Where a
-// key is a string, the list says it itself: a deleted key leaves an empty string that no key is.
+// key may be a string, the list says it itself: a deleted key leaves an empty string that no key is.
 
 import {
   arrayMove,
@@ -19,25 +19,19 @@ import { mapCompactSparse } from "velt/lang/map/table";
 /** The address of the text of a deleted key, where no text is: it is empty, so nothing reads it. */
 const GONE: u64 = 1;
 
-/** The bytes of a string value (rt_abi.md "Strings"). */
-export const STRING_BYTES: usize = 24;
-
 @inline("always")
 function hasGoneWords(s: string): bool {
   return strWord0(s) == GONE && strWord2(s) == 0;
 }
 
 /**
- * Whether `key`, of a list that marks them, is a deleted one. A list does where a key is a string:
- * `holdsString(k) && !holdsDynamic(k) && slotSize<K>() == STRING_BYTES` (a union's has a tag too),
- * asked where it is needed, as only the intrinsics don't read the `k` they are given (a deleted object
- * is none). Read by a template, which gives a string itself: `key as string` would count every map's
- * keys as values the program holds as an `any`.
+ * Whether `key`, of a list that marks them, is a deleted one. A list does where a key may be a string
+ * kept in it, not behind a pointer as an `any`'s is: `holdsString(k) && !holdsDynamic(k)`, asked where
+ * it is needed, as only the intrinsics don't read the `k` they are given (a deleted object is none).
  */
 @inline("always")
 export function isGone<K>(key: K): bool {
-  const text = `${key}`;
-  return hasGoneWords(text);
+  return typeof key === "string" && hasGoneWords(key as string);
 }
 
 /**
