@@ -48,21 +48,24 @@ fn what_closures_call_is_walked_once() {
     );
 }
 
-/// [`closures_into_one_graph`] with each closure put in `shared(...)` itself.
-fn crossing_into_one_graph(n: usize) -> String {
+/// [`closures_into_one_graph`] with each closure put in `shared(...)` itself, and (`changes`) changing
+/// what it captured after the calls.
+fn crossing_into_one_graph(n: usize, changes: bool) -> String {
     let program = closures_into_one_graph(n);
+    let then = if changes { "touch" } else { "keep" };
     let (functions, _) = program.split_once("function main()").unwrap();
     let closures: String = (0..n)
         .map(|i| {
             format!(
-                "  const s{i} = s.clone();\n  const k{i} = shared((k: number) => walk{}(s{i}, k) + {i});\n  \
+                "  const s{i} = s.clone();\n  const k{i} = shared((k: number) => walk{}(s{i}, k) + {then}(s{i}) + {i});\n  \
                  sum += k{i}(8);\n",
                 i % 5
             )
         })
         .collect();
     format!(
-        "{functions}function main() {{\n  const s: State = {{ names: [\"a\"], seen: new Map() }};\n  \
+        "{functions}function keep(s: State): number {{ return s.names.length; }}\n\
+         function touch(s: State): number {{ s.names.push(\"b\"); return 1; }}\nfunction main() {{\n  const s: State = {{ names: [\"a\"], seen: new Map() }};\n  \
          let sum = 0;\n{closures}  console.log(sum);\n}}\n"
     )
 }
@@ -71,6 +74,51 @@ fn crossing_into_one_graph(n: usize) -> String {
 #[test]
 fn what_crossing_callbacks_call_is_walked_once() {
     let walks = || [check_work().change_walks];
-    let load = |n| load_src(&crossing_into_one_graph(n));
-    assert_linear_counted(&[20, 80], load, ["walks"], walks, 1.5);
+    for changes in [false, true] {
+        let load = |n| load_src(&crossing_into_one_graph(n, changes));
+        assert_linear_counted(&[20, 80], load, ["walks"], walks, 1.5);
+    }
+}
+
+/// `n` classes that refer to each other, and `n` closures put in `shared(...)`, each of which captures
+/// an object of one of them and (`changes`) changes it.
+fn crossing_objects(n: usize, changes: bool) -> String {
+    let change = if changes { "x.n = k; " } else { "" };
+    let classes: String = (0..n)
+        .map(|i| {
+            format!(
+                "class C{i} {{ left: C{} | null = null; right: C{} | null = null; n = 0; }}\n\
+                 function use{i}(x: C{i}, k: number): number {{ {change}const y = [x]; \
+                 return y.length + (x.left ? x.left.n : 0) + k; }}\n",
+                (2 * i + 1) % n,
+                (2 * i + 2) % n
+            )
+        })
+        .collect();
+    let closures: String = (0..n)
+        .map(|i| {
+            format!(
+                "  const s{i} = new C{i}();\n  const k{i} = shared((k: number) => use{i}(s{i}, k));\n  \
+                 sum += k{i}(8);\n"
+            )
+        })
+        .collect();
+    format!("{classes}function main() {{\n  let sum = 0;\n{closures}  console.log(sum);\n}}\n")
+}
+
+/// What the values of a type may hold was found anew for each closure that changes something, and the
+/// functions it calls walked again, though only the message is made of them: 10.7 s in a round of a
+/// large library (#7066). Each closure has a type of its own here, whose set is every class.
+#[test]
+fn what_types_hold_is_found_once_for_all_closures() {
+    let work = || [check_work().held_parts];
+    let _serial = serial();
+    let empty = counted_work(&load_src("function main() {}"), &work)[0];
+    let of = |changes| counted_work(&load_src(&crossing_objects(40, changes)), &work)[0] - empty;
+    let (asked, told) = (of(false), of(true));
+    assert!(asked > 0, "no type is looked into");
+    assert!(
+        told <= asked + asked / 4,
+        "{asked} types looked into for closures that change nothing, {told} for those that do"
+    );
 }
