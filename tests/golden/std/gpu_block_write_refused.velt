@@ -1,0 +1,19 @@
+// What has no bytes that belong into a uniform block.
+import { gpu, gpuBlock, gpuCode } from "velt/gpu";
+
+class Camera {
+  zoom: f64 = 1;
+}
+
+@gpu
+function shade(out: f32[], lit: bool): void {
+  for (let i = 0; i < out.length; i++) {
+    out[i] = lit ? 1 : 0;
+  }
+}
+
+const block = gpuBlock(gpuCode(shade).params.filter((p) => p.kind == "value"));
+const bytes: u8[] = [0, 0, 0, 0];
+block.write(bytes, 0, true);
+block.write(bytes, 0, new Camera());
+block.write(bytes, 0, "lit");

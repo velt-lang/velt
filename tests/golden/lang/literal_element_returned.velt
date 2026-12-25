@@ -1,0 +1,58 @@
+// An element of an array of one literal type (`"a"[]`, `1[]`, `true[]`) returned as that type:
+// the type has one value, so there is nothing to read from the array (#6637).
+// check: no leaks
+function declared(m: "a"[]): "a" {
+  return m[0];
+}
+
+const arrow = (m: "null"[]) => m[0];
+
+function rest(...m: 1[]): 1 {
+  return m[0];
+}
+
+function yes(m: true[]): true {
+  return m[0];
+}
+
+function finish(m: "a"[]): "a" {
+  try {
+    return m[0];
+  } finally {
+    console.log("finally");
+  }
+}
+
+function field(m: { k: "a" }[]): "a" {
+  return m[0].k;
+}
+
+function nested(m: "a"[][]): "a" {
+  return m[0][0];
+}
+
+function missing(m: "a"[]): "a" | undefined {
+  return m[3];
+}
+
+class Kinds {
+  all: "kind"[] = ["kind"];
+  get first(): "kind" {
+    return this.all[0];
+  }
+}
+
+async function later(m: "a"[]): Promise<"a"> {
+  return m[0];
+}
+
+const all: "all"[] = ["all"];
+
+function outer(): "all" {
+  return all[0];
+}
+
+console.log(declared(["a"]), arrow(["null"]), rest(1), yes([true]), finish(["a"]));
+console.log(field([{ k: "a" }]), nested([["a"]]), missing(["a"]), new Kinds().first, outer());
+console.log(declared(["a"]).length, rest(1, 1) + 1);
+later(["a"]).then((v) => console.log(v));

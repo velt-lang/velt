@@ -331,10 +331,10 @@ fn the_sample_is_a_fixed_fraction_by_name() {
 /// `VELT_DEBUG_VARS=all` one function checked them all and took 2384 s, then reached the
 /// nightly's 2700 s limit (.config/nextest.toml), beside the WebAssembly goldens (2026-12-18).
 /// The test runner spreads the shards over its threads and the nightly's test jobs.
-const DEBUG_VARS_SHARDS: usize = 4;
+const DEBUG_VARS_SHARDS: usize = 6;
 
-/// The goldens one shard may check with `VELT_DEBUG_VARS=all` (about 1316 each of 4 on
-/// 2026-12-19). One function checked all 5263 in 2384 s in the nightly's test job, about 0.45 s
+/// The goldens one shard may check with `VELT_DEBUG_VARS=all` (about 1080 each of 6 on
+/// 2026-12-24). One function checked all 5263 in 2384 s in the nightly's test job, about 0.45 s
 /// each; with two shards side by side in each of the nightly's two test jobs, a shard at this
 /// budget takes about 1600 x 2 x 0.45 = 1440 s, under the 2700 s limit with room for the goldens
 /// to get slower to compile.
@@ -385,6 +385,8 @@ debug_vars_shards! {
     every_golden_compiles_with_variables_shard_1 = 1,
     every_golden_compiles_with_variables_shard_2 = 2,
     every_golden_compiles_with_variables_shard_3 = 3,
+    every_golden_compiles_with_variables_shard_4 = 4,
+    every_golden_compiles_with_variables_shard_5 = 5,
 }
 
 /// The shards together check every golden exactly once, and none more than
