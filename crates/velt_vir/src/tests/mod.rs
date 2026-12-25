@@ -57,6 +57,7 @@ mod match_shares;
 mod member_slots;
 mod module_append;
 mod mutex_held;
+mod new_may_collect;
 mod numeric;
 mod param_attrs;
 mod proxy_field_routes;
