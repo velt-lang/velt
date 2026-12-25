@@ -123,13 +123,22 @@ pub struct CountedSeed {
 /// What a type of [`CountedSeed::made`] is, of its parts.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Made {
-    /// The class of this name at its type arguments.
+    /// The class or enum of this name at its type arguments, or the object type or union that is
+    /// written so (`Cx::shape_name`).
     Class(String),
     /// The interface of this name at its type arguments.
     Iface(String),
     Array,
     Option(Nothing),
     Tuple,
+    Map,
+    Promise,
+    Result,
+    Shared,
+    Ptr,
+    /// Its parameters, what it returns and what it throws; whether the last parameter is a rest
+    /// one.
+    Fn(bool),
 }
 
 /// The types and class hierarchies that may hold a proxy, and what finding them again would
