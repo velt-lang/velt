@@ -79,7 +79,7 @@ impl FnLower<'_, '_> {
             || std
             || self.literal_accessor(owner, m)
             || self.is_proxy(owner))
-            .then_some(())?;
+        .then_some(())?;
         let (ret, _) = self.cx.call_sig(m.def, &targs);
         if !self.cx.any_boxable(ret) || self.grows_past_bound(ty, ret) {
             return None;

@@ -204,9 +204,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             ThunkKind::Env(Some(e))
             | ThunkKind::Closure(e)
             | ThunkKind::SelfThrows(e)
-            | ThunkKind::BoxedClosure(Some(e)) => {
-                lw.cx.error_ty(Some(e))
-            }
+            | ThunkKind::BoxedClosure(Some(e)) => lw.cx.error_ty(Some(e)),
             _ => throws,
         };
         let abi = lw.cx.ret_abi(ret, own);

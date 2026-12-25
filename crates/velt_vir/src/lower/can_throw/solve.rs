@@ -671,6 +671,8 @@ pub(super) fn slot_class(p: &Program, d: DefId, slot: u32) -> DefId {
     at
 }
 
+/// Is it a function of std, or one velt_sema generates into a module of it (a `writeJson`)?
 fn is_std(name: &str) -> bool {
-    name.starts_with(velt_common::std_modules::CANONICAL_PREFIX)
+    (name.strip_prefix("<generated>/").unwrap_or(name))
+        .starts_with(velt_common::std_modules::CANONICAL_PREFIX)
 }
