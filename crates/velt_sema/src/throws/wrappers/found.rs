@@ -60,8 +60,11 @@ impl Ctx<'_> {
     /// The parameters `to` may be given back as wrappers, if a call of the function with
     /// parameter `from` gives one back (`None`: they may), as the body of `by` has it.
     fn note_wrapper(&mut self, by: DefId, from: Option<Span>, to: Vec<Span>) {
-        let from = from.map(|p| (p, self.wrapper_key(p)));
         let source = self.wrapped_params();
+        if from.is_some_and(|p| source.of_std(p)) {
+            return;
+        }
+        let from = from.map(|p| (p, self.wrapper_key(p)));
         let known = from.is_none_or(|(param, key)| {
             source.may(param) || self.fn_sites.found.wrappers.contains(&key)
         });
