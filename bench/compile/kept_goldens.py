@@ -3,8 +3,8 @@
     kept_goldens.py <velt> <std> <file with a golden's path per line> <report> [workers]
 
 Each golden is built three times from one cache: recording its functions, plain, and from the store. Then a copy of it is
-recorded, edited (a class, a subclass and a function added and called) and built plain and from the store, each from a copy
-of the same cache, so that both start from the same counted types. Of each pair these must be the same: output and exit
+recorded and edited in each of the ways of EDITS, and built plain and from the store, each from a copy of the recorded
+cache, so that both start from the same counted types. Of each pair these must be the same: output and exit
 code; what the program reaches outside itself; its functions, and its statics whose address counts, by symbol and contents
 (VELT_PROGRAM_PARTS); undefined symbols and linked libraries. The report has a line per golden: path, (functions taken, of),
 outcome. A build that can't go on with what it took stops (VELT_KEPT_STRICT)."""
@@ -15,11 +15,21 @@ workers = int(sys.argv[5]) if len(sys.argv) > 5 else 4
 work = os.environ.get('KEPT_GOLDENS_WORK', tempfile.gettempdir())
 extra = dict(kv.split('=') for kv in os.environ.get('KEPT_GOLDENS_ENV', '').split())
 out, lock = open(report, 'a'), threading.Lock()
-ADDED = '''
+# The edits: what is called, and what is added for it. The first adds functions, a class and an override; the second turns
+# answers about the whole program: its first proxy, a closure that changes what it captured and is held as an `any`.
+EDITS = [('zzAdded(new ZzBelow(1));', '''
 class ZzBase { constructor(public n: number) {} twice(): number { return this.n * 2; } }
 class ZzBelow extends ZzBase { override twice(): number { return this.n * 3; } }
 function zzAdded(b: ZzBase): number { return b.twice() + 1; }
-'''
+'''), ('zzTurned();', '''
+function zzTurned(): number {
+  const seen: any = new Proxy({ a: 1 }, {});
+  let n = 0;
+  const add: any = (by: number) => { n += by; };
+  add(seen.a);
+  return n;
+}
+''')]
 
 def run(exe, cwd):
     try:
@@ -70,9 +80,12 @@ def differ(plain, kept, cwd):
         gone, new = sorted(a - b), sorted(b - a)
         return f'PARTS -{len(gone)} +{len(new)} {[g[:300] for g in gone[:6]]} {[n[:300] for n in new[:6]]}'
 
-def edited(text):
+def edited(text, call, added):
     m = re.search(r'^(async )?function main\(\)[^\n]*\{[ \t]*\n', text, re.M)
-    return m and text[:m.end()] + '  zzAdded(new ZzBelow(1));\n' + text[m.end():] + ADDED
+    if m:
+        return text[:m.end()] + f'  {call}\n' + text[m.end():] + added
+    # Statements at the top level: one more at the end.
+    return text + added + call + '\n'
 
 def check(src, t):
     cwd, cache = os.path.dirname(src), t + '/cache'
@@ -87,26 +100,30 @@ def check(src, t):
         return why, kept.taken
     # Read with its own line ends, which positions count.
     with open(src, encoding='utf-8', errors='surrogateescape', newline='') as f:
-        text = edited(f.read())
-    if not text:
-        return 'ok-noedit', kept.taken
+        text = f.read()
     copy = os.path.join(cwd, f'zzkept_{os.getpid()}_{threading.get_ident()}.velt')
+    same, taken = 0, kept.taken
     try:
         shutil.copy(src, copy)
         before = t + '/before'
         if not Built(copy, t + '/first', before, True).ok:
-            return 'ok-noedit', kept.taken
-        shutil.copytree(before, before + '2')
-        with open(copy, 'w', encoding='utf-8', errors='surrogateescape', newline='') as f:
-            f.write(text)
-        plain = Built(copy, t + '/plain', before + '2', False)
-        if not plain.ok:
-            return 'ok-noedit', kept.taken
-        after = Built(copy, t + '/kept', before, True)
-        if not after.ok:
-            return 'EDITED BUILD ' + after.said, None
-        why = differ(plain, after, cwd)
-        return ('EDITED ' + why if why else 'ok'), after.taken
+            return 'ok-unedited', kept.taken
+        for n, (call, added) in enumerate(EDITS):
+            for to in ['plain', 'kept']:
+                shutil.copytree(before, f'{t}/{to}{n}.cache')
+            with open(copy, 'w', encoding='utf-8', errors='surrogateescape', newline='') as f:
+                f.write(edited(text, call, added))
+            plain = Built(copy, t + '/plain', f'{t}/plain{n}.cache', False)
+            if not plain.ok:
+                continue
+            after = Built(copy, t + '/kept', f'{t}/kept{n}.cache', True)
+            if not after.ok:
+                return f'EDIT{n + 1} BUILD ' + after.said, None
+            why = differ(plain, after, cwd)
+            if why:
+                return f'EDIT{n + 1} {why}', after.taken
+            same, taken = same + 1, after.taken
+        return f'ok-edits{same}', taken
     finally:
         if os.path.exists(copy):
             os.remove(copy)
