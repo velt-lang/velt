@@ -133,6 +133,9 @@ impl<'h> Cx<'h> {
                 };
                 return Some(self.number_of(kind, id).say());
             }
+            ("path_shown", Said::At(at)) => {
+                return Some(self.path_shown(at.file)?.say());
+            }
             ("entry", Said::Def(d)) => return Some(self.hir.is_entry(*d).say()),
             _ => {}
         }

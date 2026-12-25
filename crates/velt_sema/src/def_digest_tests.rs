@@ -4,7 +4,7 @@
 use rustc_hash::FxHashMap;
 use velt_common::{FileId, Room, SourceMap};
 
-use super::{sets_of_defs, Digest, Digests, Files, Own};
+use super::{sets_of_defs, Digest, Digests, Files, ModuleNames, Own};
 use crate::hir::{self, Def, DefId, FnWrapped, FreshClosure, Program};
 use crate::script_locals::sema_tests::programs;
 
@@ -37,17 +37,18 @@ fn name(d: &Def) -> &str {
 }
 
 fn digests(p: &Program) -> Digests<'_> {
-    Digests::new(p, OneName)
+    Digests::new(p, names(p), NoLines)
 }
 
-/// (A file has another number in each program; that lines count is
-/// `a_moved_definition_has_the_same_digest`.)
-struct OneName;
+fn names(p: &Program) -> std::rc::Rc<ModuleNames> {
+    // (All the C functions here are std's.)
+    ModuleNames::of(p, |_| true).into()
+}
 
-impl Files for OneName {
-    fn path(&self, _: FileId) -> String {
-        "file".into()
-    }
+/// (That lines count is `a_moved_definition_has_the_same_digest`.)
+struct NoLines;
+
+impl Files for NoLines {
     fn lines(&self, _: FileId) -> &[u32] {
         &[]
     }
@@ -64,9 +65,6 @@ struct Lines {
 }
 
 impl Files for Lines {
-    fn path(&self, file: FileId) -> String {
-        ["std", "main"][usize::from(file == self.of)].into()
-    }
     fn lines(&self, file: FileId) -> &[u32] {
         if file == self.of {
             &self.starts
@@ -277,7 +275,7 @@ fn own_in(src: &str, of: &str) -> Own {
         starts: [0].into_iter().chain(lines).collect(),
         room: Room::default(),
     };
-    let own = Digests::new(&p, files).own(d);
+    let own = Digests::new(&p, names(&p), files).own(d);
     own.expect("a digest")
 }
 
@@ -306,14 +304,18 @@ fn a_moved_definition_has_the_same_digest() {
         ] {
             let now = own_in(&format!("{above}{MOVED}"), of);
             assert_eq!(was.digest, now.digest, "`{of}` below {above:?}");
-            let by = |o: Own| o.start.expect("a place").lo as usize;
-            assert_eq!(by(was) + above.len(), by(now));
+            let by = |o: Own| o.place.expect("a place").start.lo as usize;
+            assert_eq!(
+                by(was) + above.len(),
+                by(now),
+                "`{of}` {above:?} {was:?} {now:?}"
+            );
         }
     }
     let was = own_in(MOVED, "far").digest;
     // The offsets of these are as they were.
     let same_length = [
-        ("  // a remark\n  const", "  /* remark*/  const"),
+        ("  // a remark\n  const", "  /* remark */  const"),
         ("a[i]!;\n  return", "a[i]!;  \nreturn"),
     ];
     for (a, b) in same_length {
@@ -348,11 +350,20 @@ fn spare_blanks_in_a_definition_count() {
             starts: vec![0],
             room: sm.get(id).room().clone(),
         };
-        let own = Digests::new(&p, files).own(d);
+        let own = Digests::new(&p, names(&p), files).own(d);
         own.expect("a digest").digest
     };
     assert_ne!(own(f.span.lo + 10), own(f.span.lo + 11));
     // (After it: not its own.)
     let end = src.find('}').expect("its end") as u32 + 1;
     assert_eq!(own(end), own(end + 1));
+}
+
+/// Where a class starts matters only where it has code of its own, whose lines the constructor's
+/// code says.
+#[test]
+fn a_class_without_code_has_no_place() {
+    assert!(own_in(MOVED, "Sub").place.is_some());
+    assert!(own_in(SRC.trim_start(), "Point").place.is_none());
+    assert!(own_in(SRC.trim_start(), "count").place.is_some());
 }

@@ -58,6 +58,13 @@ pub struct Near {
     pub last: u32,
 }
 
+impl Near {
+    /// Has the definition a place besides its own?
+    pub fn has_parts(&self) -> bool {
+        (self.first, self.last) != (self.start.lo, self.start.hi)
+    }
+}
+
 impl Writer {
     /// Whether `a` is kept out of the bytes; it is put aside then.
     #[inline]
@@ -224,9 +231,11 @@ impl Contents {
         let start = match def {
             Def::Fn(f) => f.span,
             Def::Adt(a) => a.span,
-            Def::ExternFn(_) | Def::Enum(_) | Def::Global(_) | Def::Interface(_) | Def::Absent => {
-                Span::DUMMY
-            }
+            Def::ExternFn(f) => f.span,
+            Def::Enum(e) => e.span,
+            Def::Global(g) => g.span,
+            Def::Interface(i) => i.span,
+            Def::Absent => Span::DUMMY,
         };
         let near = (start != Span::DUMMY).then_some(Near {
             start,

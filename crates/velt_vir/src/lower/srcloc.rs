@@ -12,7 +12,7 @@
 //! per direct call site (`Work::Tracked`) whose panics report the call site, a larger one takes
 //! it as a parameter (`ARG_LOC`; see track_caller.rs).
 
-use std::sync::Arc;
+use std::rc::Rc;
 
 use velt_common::{FileId, Room, SourceFile, SourceMap, Span};
 use velt_sema::property_order::SYMBOL_KEY_PREFIX;
@@ -137,11 +137,6 @@ impl LocMap {
         }))
     }
 
-    /// The paths of the files, for debug info.
-    pub(super) fn files_of(this: Arc<LocMap>) -> Vec<String> {
-        Arc::try_unwrap(this).map_or_else(|m| m.files.clone(), |m| m.files)
-    }
-
     /// Location of the start of `span`; `None` for unknown files.
     pub(super) fn loc(&self, span: Span) -> Option<SrcLoc> {
         let i = span.file.0 as usize;
@@ -211,16 +206,13 @@ impl LocMap {
 }
 
 /// The files as the digests of definitions go by them; without a source map nothing has a place.
-pub(super) struct DigestFiles(pub(super) Option<Arc<LocMap>>);
+pub(super) struct DigestFiles(pub(super) Option<Rc<LocMap>>);
 
 impl velt_sema::Files for DigestFiles {
-    fn path(&self, file: FileId) -> String {
-        let path = self.0.as_ref().and_then(|m| m.shown_path(file));
-        path.unwrap_or_default().to_string()
-    }
-
     fn lines(&self, file: FileId) -> &[u32] {
-        let lines = self.0.as_ref().and_then(|m| m.starts(file.0 as usize));
+        // (Std's needn't be found.)
+        let own = self.0.as_ref().filter(|m| !m.is_std(Span::new(file, 0, 0)));
+        let lines = own.and_then(|m| m.starts(file.0 as usize));
         lines.unwrap_or_default()
     }
 
@@ -235,9 +227,7 @@ impl FnLower<'_, '_> {
     pub(super) fn source_location(&mut self, span: Span) -> Operand {
         let text = self
             .cx
-            .locs
-            .as_ref()
-            .and_then(|m| m.loc(span).map(|l| m.describe(l)))
+            .described_at(span)
             .unwrap_or_else(|| "an unknown location".into());
         // Read from its object, so that the code holds neither the text nor its length.
         let id = self.cx.position_object(&text);
@@ -263,6 +253,8 @@ impl FnLower<'_, '_> {
             return prev;
         }
         if let Some(l) = self.cx.locs.as_ref().and_then(|m| m.loc(span)) {
+            // A debugger finds the file by it.
+            self.cx.path_shown(span.file);
             self.loc = Some(l);
         }
         prev
@@ -304,7 +296,9 @@ impl FnLower<'_, '_> {
             (Some(_), Some(ARG_LOC)) => {
                 super::ice("panic_suffix in an instance that takes its caller's location")
             }
-            (Some(m), Some(l)) if l != UNKNOWN_LOC => format!(" at {}", m.describe(l)),
+            (Some(_), Some(l)) if l != UNKNOWN_LOC => {
+                format!(" at {}", self.cx.described(l).unwrap_or_default())
+            }
             _ => String::new(),
         }
     }

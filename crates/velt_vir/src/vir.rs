@@ -94,12 +94,14 @@ mod debug;
 mod externs;
 mod host;
 mod intrinsic;
+mod place;
 mod print;
 mod trim;
 pub use debug::*;
 pub use externs::{CAbi, CParam, CRet, ExternFn};
 pub use host::{HostImport, HostValue, MANIFEST_SECTION};
 pub use intrinsic::Intrinsic;
+pub use place::{Extent, SrcLoc};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct FuncId(pub u32);
@@ -208,14 +210,6 @@ pub struct Program {
     pub files: Vec<String>,
     /// Debug types of source variables, by `DebugTyId` (invariant 10); empty without them.
     pub debug_types: Vec<DebugTy>,
-}
-
-/// A source position: 1-based line and column (in bytes) in `Program::files[file]`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct SrcLoc {
-    pub file: u32,
-    pub line: u32,
-    pub col: u32,
 }
 
 impl Program {

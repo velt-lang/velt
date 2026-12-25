@@ -162,7 +162,7 @@ impl<'h> Cx<'h> {
             dyn_modes_memo: FxHashMap::default(),
             mutex_memo: FxHashMap::default(),
             anon: Default::default(),
-            digests: Default::default(),
+            names: std::cell::OnceCell::new(),
             spellings: Default::default(),
             generated_canon: None,
             cur_def: None,
@@ -217,7 +217,9 @@ impl<'h> Cx<'h> {
             funcs,
             externs: self.externs,
             statics: self.statics,
-            files: self.locs.map(srcloc::LocMap::files_of).unwrap_or_default(),
+            files: (self.locs).map_or_else(Vec::new, |m| {
+                std::rc::Rc::try_unwrap(m).map_or_else(|m| m.files.clone(), |m| m.files)
+            }),
             debug_types: self.debug.map(|d| d.types).unwrap_or_default(),
         }
     }

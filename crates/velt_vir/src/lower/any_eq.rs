@@ -465,7 +465,7 @@ impl FnLower<'_, '_> {
         let text = self
             .panic_loc()
             .filter(|l| *l != super::srcloc::ARG_LOC)
-            .and_then(|l| self.cx.locs.as_ref().map(|m| m.describe(l)))
+            .and_then(|l| self.cx.described(l))
             .unwrap_or_else(|| "an unknown location".into());
         let at = self.str_lit(&text);
         let at = Place::local(self.copy_to_temp(at, Ty::Agg(STR_AGG)));

@@ -7,21 +7,23 @@
 //! 1. The definition as [`Contents::of_moved`] writes it: name, signature, body, places. The
 //!    program's own numbers are left out there. The places count from where the definition starts,
 //!    and the lines they are on from its line ([`Digests::lines`]): a line added above changes no
-//!    digest. Where it starts is beside the digest ([`Own::start`]), for whoever goes by lines.
+//!    digest. Where it starts is beside the digest ([`Own::place`]), for whoever goes by lines.
 //! 2. Those numbers, in the order they came, each as what it means ([`Digests::aside`]): a
-//!    definition by its name, a type by its structure ([`Digests::ty`]), a file by its path, a
-//!    place in another file by path, line and column, an
-//!    implementation by its interface and type, a C export and a slot by name.
+//!    definition by its name, a type by its structure ([`Digests::ty`]), an implementation by its
+//!    interface and type, a C export and a slot by name, a place in another file by the module's
+//!    name, line and column.
 //! 3. What the program's tables say of it ([`Digests::beside`]): sets by their name where they
 //!    have it, then the tables' entries, then its decorators.
 //!
 //! A definition behind a name or a type is named, not described: who looks into it asks for its
 //! digest too. An object type without a name is its fields. There is no digest of a definition
-//! that mentions a type whose number is sema's alone (`TyOp::Alias`, `Convert`, `Inline`,
+//! that mentions one whose name is another's too ([`ModuleNames::tells`]), or a type whose number is
+//! sema's alone (`TyOp::Alias`, `Convert`, `Inline`,
 //! `ErrSite`): the same number means something else in another program.
 
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
+use std::rc::Rc;
 
 use rustc_hash::FxHashMap;
 use velt_common::{FileId, Room, Span};
@@ -30,16 +32,15 @@ use crate::hir::{
     AdtKind, ConstTree, DecoratorTarget, Def, DefId, FnWrapped, FreshClosure, Program, TyId,
     TyKind, TyOp,
 };
-use crate::{Aside, Contents, Near};
+use crate::{Aside, Contents, ModuleNames, Near};
 
 /// 128 bits, the same for one compiler: a store's key names the compiler.
 pub type Digest = u128;
 
 /// What digests go by of the program's files.
 pub trait Files {
-    /// The path of a file as every program names it (std's below its root).
-    fn path(&self, file: FileId) -> String;
-    /// Where each of its lines starts, in order; nothing for a file that isn't known.
+    /// Where each of its lines starts, in order. Nothing for a file that isn't known, or that is
+    /// the same whole in every program that is asked (std's): its offsets say all.
     fn lines(&self, file: FileId) -> &[u32];
     /// The spare blanks its columns leave out.
     fn room(&self, file: FileId) -> Option<&Room>;
@@ -49,8 +50,10 @@ pub trait Files {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Own {
     pub digest: Digest,
-    /// Where it starts, which the digest doesn't tell; `None` when it has no place of its own.
-    pub start: Option<Span>,
+    /// Where it starts, which the digest doesn't tell, and the part of the file its places are in:
+    /// the code of a function has lines, and that of a class's initializers. `None` when it says no
+    /// place.
+    pub place: Option<Near>,
 }
 
 /// A type's digest, and the outermost object type being read that it goes back to
@@ -64,6 +67,7 @@ struct Ty {
 /// Works out digests of `p`'s definitions; what it found of the types serves the next.
 pub struct Digests<'p> {
     p: &'p Program,
+    names: Rc<ModuleNames>,
     files: Box<dyn Files + 'p>,
     contents: Contents,
     tys: FxHashMap<TyId, Digest>,
@@ -72,7 +76,8 @@ pub struct Digests<'p> {
     open: Vec<DefId>,
 }
 
-fn hashed(x: impl Hash) -> Digest {
+/// `x` as a digest.
+pub fn hashed(x: impl Hash) -> Digest {
     let half = |salt: u8| {
         let mut s = DefaultHasher::new();
         salt.hash(&mut s);
@@ -83,9 +88,10 @@ fn hashed(x: impl Hash) -> Digest {
 }
 
 impl<'p> Digests<'p> {
-    pub fn new(p: &'p Program, files: impl Files + 'p) -> Self {
+    pub fn new(p: &'p Program, names: Rc<ModuleNames>, files: impl Files + 'p) -> Self {
         Digests {
             p,
+            names,
             files: Box::new(files),
             contents: Contents::default(),
             tys: FxHashMap::default(),
@@ -105,13 +111,15 @@ impl<'p> Digests<'p> {
     /// `Program::unchecked`, has no body.)
     pub fn own(&mut self, d: DefId) -> Option<Own> {
         let mut contents = std::mem::take(&mut self.contents);
-        let (bytes, aside, near) = contents.of_moved(self.p.def(d));
+        let def = self.p.def(d);
+        let f = matches!(def, Def::Fn(_));
+        let (bytes, aside, near) = contents.of_moved(def);
         let said = hashed((bytes, near.map(|n| self.lines(n))));
         let meant: Option<Vec<Digest>> = aside.iter().map(|a| self.aside(*a)).collect();
         self.contents = contents;
         Some(Own {
             digest: hashed((said, meant?)),
-            start: near.map(|n| n.start),
+            place: near.filter(|n| f || n.has_parts()),
         })
     }
 
@@ -133,14 +141,21 @@ impl<'p> Digests<'p> {
         hashed((lines.iter().map(|&l| from(l)).collect::<Vec<_>>(), gaps))
     }
 
-    /// A place by its file, line and column.
-    fn at(&self, at: Span) -> Digest {
+    /// A place by its module, line and column.
+    fn at(&self, at: Span) -> Option<Digest> {
         let lines = self.files.lines(at.file);
         let line = lines.partition_point(|&l| l <= at.lo);
         let begin = line.checked_sub(1).map_or(0, |l| lines[l]);
         let room = (self.files.room(at.file)).map_or(0, |r| r.within(begin, at.lo));
         let len = at.hi.wrapping_sub(at.lo);
-        hashed((self.files.path(at.file), line, at.lo - begin - room, len))
+        let name = self.names.name(at.file)?;
+        Some(hashed((name, line, at.lo - begin - room, len)))
+    }
+
+    /// Where `d` starts and the part of its file its places are in ([`Own::place`]), also where it
+    /// has no digest.
+    pub fn place(&mut self, d: DefId) -> Option<Near> {
+        self.contents.of_moved(self.p.def(d)).2
     }
 
     /// The digest of `d`, whose own part ([`Self::own`]) is `own`, in this program: what its tables
@@ -149,26 +164,32 @@ impl<'p> Digests<'p> {
         Some(hashed((own, self.beside(d)?)))
     }
 
-    fn name(&self, d: DefId) -> &'p str {
-        match self.p.defs.get(d.0 as usize) {
-            Some(Def::Fn(f)) => &f.name,
-            Some(Def::ExternFn(f)) => &f.name,
-            Some(Def::Adt(a)) => &a.name,
-            Some(Def::Enum(e)) => &e.name,
-            Some(Def::Global(g)) => &g.name,
-            Some(Def::Interface(i)) => &i.name,
-            Some(Def::Absent) | None => "",
-        }
+    /// The name of `d`, where no other definition has it.
+    fn name(&self, d: DefId) -> Option<&'p str> {
+        let def = self.p.defs.get(d.0 as usize)?;
+        let name = match def {
+            Def::Fn(f) => &f.name,
+            Def::ExternFn(f) => &f.name,
+            Def::Adt(a) => &a.name,
+            Def::Enum(e) => &e.name,
+            Def::Global(g) => &g.name,
+            Def::Interface(i) => &i.name,
+            Def::Absent => return Some(""),
+        };
+        self.names.tells(def).then_some(name)
     }
 
     /// `d` where it is mentioned: by name, or by its fields when it has none.
     fn def(&mut self, d: DefId) -> Option<Ty> {
-        let Some(Def::Adt(a)) = self.p.defs.get(d.0 as usize) else {
-            return Some(Ty::closed(hashed((0u8, self.name(d)))));
+        let a = match self.p.defs.get(d.0 as usize) {
+            Some(Def::Adt(a)) if a.kind == AdtKind::Anon => a,
+            // Several modules may declare one.
+            Some(Def::ExternFn(f)) => {
+                let (name, module) = (self.name(d)?, self.names.name(f.span.file));
+                return Some(Ty::closed(hashed((3u8, name, module))));
+            }
+            _ => return Some(Ty::closed(hashed((0u8, self.name(d)?)))),
         };
-        if a.kind != AdtKind::Anon {
-            return Some(Ty::closed(hashed((0u8, &a.name))));
-        }
         if let Some(at) = self.open.iter().position(|o| *o == d) {
             return Some(Ty {
                 digest: hashed((1u8, self.open.len() - at)),
@@ -240,37 +261,37 @@ impl<'p> Digests<'p> {
         Some(match a {
             Aside::Def(d) => self.def(d)?.digest,
             Aside::Ty(t) => self.ty(t)?,
-            Aside::File(f) => hashed(self.files.path(f)),
-            Aside::At(s) => self.at(s),
+            Aside::File(f) => hashed(self.names.name(f)?),
+            Aside::At(s) => self.at(s)?,
             Aside::Impl(i) => {
                 let p = self.p;
                 let i = p.impls.get(i as usize)?;
                 let args = self.tys_of(&i.iface_args)?;
-                hashed((self.name(i.iface), args, self.ty(i.ty)?))
+                hashed((self.name(i.iface)?, args, self.ty(i.ty)?))
             }
             Aside::Export(i) => hashed(&self.p.c_exports.get(i as usize)?.name),
             Aside::Slot(i) => {
                 let slots = &self.p.module_state.as_ref()?.slots;
-                hashed(self.name(*slots.get(i as usize)?))
+                hashed(self.name(*slots.get(i as usize)?)?)
             }
         })
     }
 
     /// A decorator's argument, with an enum by its name.
-    fn constant(&self, c: &ConstTree) -> Digest {
-        match c {
+    fn constant(&self, c: &ConstTree) -> Option<Digest> {
+        Some(match c {
             ConstTree::Array(xs) => {
-                let xs: Vec<_> = xs.iter().map(|x| self.constant(x)).collect();
-                hashed((0u8, xs))
+                let xs: Option<Vec<_>> = xs.iter().map(|x| self.constant(x)).collect();
+                hashed((0u8, xs?))
             }
             ConstTree::Object(ps) => {
-                let ps: Vec<_> = ps.iter().map(|(n, x)| (n, self.constant(x))).collect();
-                hashed((1u8, ps))
+                let ps = ps.iter().map(|(n, x)| Some((n, self.constant(x)?)));
+                hashed((1u8, ps.collect::<Option<Vec<_>>>()?))
             }
-            ConstTree::EnumMember(d, v) => hashed((2u8, self.name(*d), v)),
+            ConstTree::EnumMember(d, v) => hashed((2u8, self.name(*d)?, v)),
             // No number of the program is in it: its text is what it is.
             c => hashed((3u8, format!("{c:?}"))),
-        }
+        })
     }
 
     fn tys_of(&mut self, ts: &[TyId]) -> Option<Vec<Digest>> {
@@ -298,30 +319,36 @@ impl<'p> Digests<'p> {
         let wraps = match p.fn_wrappers.get(&d) {
             None => None,
             Some(FnWrapped::Local(l)) => Some((0u8, l.0, "", vec![], "")),
-            Some(FnWrapped::Fn(f, ts)) => Some((1, 0, self.name(*f), self.tys_of(ts)?, "")),
+            Some(FnWrapped::Fn(f, ts)) => Some((1, 0, self.name(*f)?, self.tys_of(ts)?, "")),
             Some(FnWrapped::Rest(l)) => Some((2, l.0, "", vec![], "")),
-            Some(FnWrapped::Hidden(e)) => Some((3, 0, self.name(*e), vec![], "")),
-            Some(FnWrapped::Entry(h)) => Some((4, 0, self.name(*h), vec![], "")),
-            Some(FnWrapped::HiddenLocal(l, e)) => Some((5, l.0, self.name(*e), vec![], "")),
+            Some(FnWrapped::Hidden(e)) => Some((3, 0, self.name(*e)?, vec![], "")),
+            Some(FnWrapped::Entry(h)) => Some((4, 0, self.name(*h)?, vec![], "")),
+            Some(FnWrapped::HiddenLocal(l, e)) => Some((5, l.0, self.name(*e)?, vec![], "")),
             Some(FnWrapped::HiddenFn(f, ts, e)) => {
-                Some((6, 0, self.name(*f), self.tys_of(ts)?, self.name(*e)))
+                Some((6, 0, self.name(*f)?, self.tys_of(ts)?, self.name(*e)?))
             }
         };
         let mut bounds = vec![];
         for (i, ts) in p.dyn_bounds.get(&d).into_iter().flatten() {
-            bounds.push((self.name(*i), self.tys_of(ts)?));
+            bounds.push((self.name(*i)?, self.tys_of(ts)?));
         }
-        let decorators: Vec<_> = (p.decorators.get(&DecoratorTarget::Def(d)))
+        let decorators: Option<Vec<_>> = (p.decorators.get(&DecoratorTarget::Def(d)))
             .into_iter()
             .flatten()
             .map(|u| {
-                let args: Vec<_> = u.args.iter().map(|a| self.constant(a)).collect();
-                (self.name(u.def), args)
+                let args: Option<Vec<_>> = u.args.iter().map(|a| self.constant(a)).collect();
+                Some((self.name(u.def)?, args?))
             })
             .collect();
         let targets = p.cpu_targets.get(&d);
         Some(hashed((
-            sets, upcasts?, targets, fresh, wraps, bounds, decorators,
+            sets,
+            upcasts?,
+            targets,
+            fresh,
+            wraps,
+            bounds,
+            decorators?,
         )))
     }
 }

@@ -252,6 +252,7 @@ mod math;
 mod module_copy;
 mod module_lock;
 mod module_state;
+mod names;
 mod narrowed_paths;
 mod numbering;
 mod operand;
