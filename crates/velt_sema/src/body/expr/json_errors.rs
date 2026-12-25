@@ -15,7 +15,7 @@ use velt_syntax::{ast, visit};
 
 use crate::body::FnCx;
 use crate::defs::{DefInfo, FnSource, ThrowSrc};
-use crate::hir::{AdtKind, DefId, TyId, TyKind};
+use crate::hir::{self, AdtKind, DefId, TyId, TyKind};
 use crate::hooks::TO_JSON;
 use crate::object_copies::holds_by;
 
@@ -64,12 +64,65 @@ const GETTER_THROWS: u16 = 1 << 12;
 /// A setter of an object or a class may throw.
 const SETTER_THROWS: u16 = 1 << 11;
 
+/// The names of the program's getters that may throw, for the reads that may run one
+/// (`throws::any_reads`).
+#[derive(Clone, Default)]
+pub(crate) struct ThrowingGetters {
+    names: rustc_hash::FxHashSet<String>,
+    /// One has a name known only at run time, or no plain one (a symbol's).
+    unnamed: bool,
+}
+
+impl ThrowingGetters {
+    fn add(&mut self, name: Option<&str>) {
+        let plain = |n: &&str| {
+            !n.is_empty()
+                && n.chars()
+                    .all(|c| c.is_alphanumeric() || c == '_' || c == '$')
+        };
+        match name.filter(plain) {
+            Some(n) => drop(self.names.insert(n.to_string())),
+            None => self.unnamed = true,
+        }
+    }
+
+    /// May a read of `key` run one?
+    pub(crate) fn may_run(&self, key: Key) -> bool {
+        self.unnamed
+            || match key {
+                Key::Named(n) => self.names.contains(n),
+                Key::Number => (self.names.iter()).any(|n| n.starts_with(|c: char| c.is_numeric())),
+                Key::Unknown => !self.names.is_empty(),
+            }
+    }
+}
+
+/// The key of a read through `any`.
+#[derive(Clone, Copy)]
+pub(crate) enum Key<'k> {
+    Named(&'k str),
+    Number,
+    Unknown,
+}
+
+impl<'k> Key<'k> {
+    /// The key `k` of a read, `None` for one not at hand.
+    pub(crate) fn of(k: Option<&'k hir::Expr>) -> Key<'k> {
+        match k.map(|k| &k.kind) {
+            Some(hir::ExprKind::Lit(hir::Lit::Str(name))) => Key::Named(name),
+            _ => Key::Unknown,
+        }
+    }
+}
+
 /// What the code gives objects that `JSON.stringify` runs and that may throw, as the bits above: a
 /// member `toJSON` of an object's own (in an object literal, as a class's field, by an assignment,
 /// or under the text `"toJSON"`), and a getter (in an object literal, or by
 /// `Object.defineProperty`).
 struct OwnCode {
     found: u16,
+    /// The getters behind [`GETTER_THROWS`].
+    getters: ThrowingGetters,
     /// A member read may throw too: there is a getter that throws (found by a first walk).
     reads: bool,
 }
@@ -77,6 +130,15 @@ struct OwnCode {
 impl OwnCode {
     fn note(&mut self, bits: u16, throws: bool) {
         self.found |= u16::from(throws) * bits;
+    }
+
+    /// A getter `name` (`None`: known only at run time), of an object itself or (`own` false) of a
+    /// class.
+    fn getter(&mut self, name: Option<&str>, own: bool, throws: bool) {
+        if throws {
+            self.found |= GETTER_THROWS | if own { OWN_GETTER_THROWS } else { 0 };
+            self.getters.add(name);
+        }
     }
 
     /// The member is `value`: what a function written there may throw, by [`MayThrow`]. Any other
@@ -119,14 +181,15 @@ fn accessor_fn<'e>(value: &'e ast::Expr, named: &str) -> Option<&'e ast::Expr> {
     args.first().filter(|_| is)
 }
 
-/// The `get` functions of the property descriptors in an argument of `Object.defineProperty`.
-struct Descriptors<'c>(&'c mut OwnCode);
+/// The `get` functions of the property descriptors in an argument of `Object.defineProperty`, with
+/// the name the call gives the property.
+struct Descriptors<'c, 'n>(&'c mut OwnCode, Option<&'n str>);
 
-impl<'a> visit::Visit<'a> for Descriptors<'_> {
+impl<'a> visit::Visit<'a> for Descriptors<'_, '_> {
     fn expr(&mut self, e: &'a ast::Expr) {
         if let ast::ExprKind::Object(props) = &e.kind {
             let throws = props.iter().any(|p| self.0.member(p, "get") == Some(true));
-            self.0.note(OWN_GETTER_THROWS | GETTER_THROWS, throws);
+            self.0.getter(self.1, true, throws);
             let throws = props.iter().any(|p| self.0.member(p, "set") == Some(true));
             self.0.note(SETTER_THROWS, throws);
         }
@@ -141,7 +204,8 @@ impl<'a> visit::Visit<'a> for OwnCode {
                 self.note(OWN_JSON_THROWS, throws);
             }
             for m in c.methods.iter().filter(|m| m.is_getter) {
-                self.note(GETTER_THROWS, MayThrow::block(&m.decl.body, self.reads));
+                let throws = MayThrow::block(&m.decl.body, self.reads);
+                self.getter(Some(&m.decl.sig.name.name), false, throws);
             }
             for m in c.methods.iter().filter(|m| m.is_setter) {
                 self.note(SETTER_THROWS, MayThrow::block(&m.decl.body, self.reads));
@@ -161,12 +225,21 @@ impl<'a> visit::Visit<'a> for OwnCode {
             }
             ast::ExprKind::Object(props) => {
                 for p in props {
-                    let getter = match p {
-                        ast::ObjectProp::KeyValue(_, v) => getter_fn(v),
-                        _ => None,
-                    };
-                    if let Some(f) = getter {
-                        self.note(OWN_GETTER_THROWS | GETTER_THROWS, self.value(f));
+                    match p {
+                        ast::ObjectProp::KeyValue(k, v) => {
+                            if let Some(f) = getter_fn(v) {
+                                self.getter(Some(&k.name), true, self.value(f));
+                            }
+                        }
+                        // `get [k]() { … }`: `...computedKey(k, objectGet(() => { … }))`.
+                        ast::ObjectProp::Spread(x) => {
+                            if let ast::ExprKind::Call { args, .. } = &x.kind {
+                                if let Some(f) = args.iter().find_map(getter_fn) {
+                                    self.getter(None, true, self.value(f));
+                                }
+                            }
+                        }
+                        _ => {}
                     }
                     if let ast::ObjectProp::KeyValue(_, v) = p {
                         let setter = accessor_fn(v, ast::OBJECT_SET_FN);
@@ -178,8 +251,12 @@ impl<'a> visit::Visit<'a> for OwnCode {
             ast::ExprKind::Call { callee, args, .. } => {
                 if let ast::ExprKind::Member { prop, .. } = &callee.kind {
                     if matches!(prop.name.as_str(), "defineProperty" | "defineProperties") {
+                        let name = match args.get(1).map(|a| &a.kind) {
+                            Some(ast::ExprKind::Lit(ast::Lit::Str(s))) => Some(s.as_str()),
+                            _ => None,
+                        };
                         for a in args {
-                            visit::walk_expr(a, &mut Descriptors(self));
+                            visit::walk_expr(a, &mut Descriptors(self, name));
                         }
                     }
                 }
@@ -190,9 +267,10 @@ impl<'a> visit::Visit<'a> for OwnCode {
 }
 
 impl FnCx<'_, '_> {
-    /// Has the program a getter, of an object or a class, that may throw?
-    pub(crate) fn program_getter_throws(&mut self) -> bool {
-        self.program_facts() & GETTER_THROWS != 0
+    /// Has the program a getter, of an object or a class, that may throw and that a read of `key` may
+    /// run?
+    pub(crate) fn program_getter_throws(&mut self, key: Key) -> bool {
+        self.program_facts() & GETTER_THROWS != 0 && self.cx.throwing_getters.may_run(key)
     }
 
     /// Has the program an accessor of that kind that may throw? A typed value that is a view of an
@@ -203,18 +281,24 @@ impl FnCx<'_, '_> {
 
     /// What [`OwnCode`] finds, looked for once per check with the program's traps
     /// ([`Self::program_facts`]).
-    pub(super) fn find_json_code(&self) -> u16 {
+    pub(super) fn find_json_code(&mut self) -> u16 {
         let walk = |reads: bool| {
-            let mut find = OwnCode { found: 0, reads };
+            let mut find = OwnCode {
+                found: 0,
+                getters: Default::default(),
+                reads,
+            };
             for m in self.cx.modules.iter().filter(|m| !m.is_std) {
                 visit::walk_module(&m.ast, &mut find);
             }
-            find.found
+            find
         };
-        match walk(false) {
-            found if found & GETTER_THROWS != 0 => walk(true),
-            found => found,
-        }
+        let found = match walk(false) {
+            find if find.found & GETTER_THROWS != 0 => walk(true),
+            find => find,
+        };
+        self.cx.throwing_getters = found.getters;
+        found.found
     }
 
     /// A call at `span` that writes a value of `targs`' type as JSON, outside a `try` with a

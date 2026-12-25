@@ -10,6 +10,7 @@
 use velt_common::{std_key, Span};
 use velt_syntax::ast;
 
+use super::json_errors::Key;
 use super::setters::synth;
 use crate::body::{FnCx, Want};
 use crate::hir::{self, TyId};
@@ -84,11 +85,11 @@ impl FnCx<'_, '_> {
     /// Before a call of `Record`'s method `method`, with a string key or none, on a record of
     /// type `t`: the body throws what the `Proxy` method behind it throws, and what a view's
     /// source refuses.
-    pub(super) fn record_trap_src(&mut self, t: TyId, method: &str, span: Span) {
+    pub(super) fn record_trap_src(&mut self, t: TyId, method: &str, key: Key, span: Span) {
         self.view_refusal_src(t, method, span);
         // Of a view of an object with getters: what one throws (velt_vir record_view_caught.rs).
         if method == std_key!(record_get) && self.record_of_strings(t) {
-            self.count_any_read(hir::Intrinsic::AnyGet, &[], span);
+            self.count_getter_read(hir::Intrinsic::AnyGet, &[], key, span);
         }
         if let Some(name) = record_trap_method(method) {
             if self.record_errors_count(t, record_traps(method), span) {

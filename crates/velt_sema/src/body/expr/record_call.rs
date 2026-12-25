@@ -10,6 +10,7 @@ use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
 use super::args::want_of;
+use super::json_errors::Key;
 use super::method::Resolved;
 use super::setters::{side_effect_free, synth};
 use crate::body::{FnCx, Want};
@@ -305,7 +306,7 @@ impl FnCx<'_, '_> {
                 Ok(h) => return h,
                 Err(parts) => parts,
             };
-        self.record_trap_src(obj.ty, called, span);
+        self.record_trap_src(obj.ty, called, Key::of(Some(&key)), span);
         let vp = checked.as_ref().map(|_| c.params.remove(0));
         let ck = self.check_call(&c, slots, rest, None, span);
         let kty = self.cx.subst(kp.ty, &ck.type_args);

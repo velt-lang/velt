@@ -58,6 +58,7 @@ mod rethrow;
 mod surrounded_defaults;
 mod thread_local;
 pub(crate) use assign_pattern::REPORTED;
+pub(crate) use json_errors::{Key, ThrowingGetters};
 mod attempt;
 pub(crate) mod await_cleared;
 mod await_union;

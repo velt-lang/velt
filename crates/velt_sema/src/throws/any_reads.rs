@@ -4,18 +4,35 @@
 use velt_common::std_modules::ANY_CALL_MODULES;
 use velt_common::Span;
 
+use crate::body::expr::Key;
 use crate::body::FnCx;
 use crate::hir;
 
 impl FnCx<'_, '_> {
-    /// `any_op` counts a read (`AnyGet`, `AnyIndex`) of a program with a getter that may throw as a call
-    /// through `any`: it runs the getter of the object held (#3926). In another program a read
-    /// throws nothing, and its functions compile as before.
+    /// `any_op` counts a read (`AnyGet`, `AnyIndex`) that may run a getter that may throw as a call
+    /// through `any` (#3926): one of a key that such a getter of the program has, or of a key not known
+    /// here. Another read throws nothing: were each to count, a promise or a function around any read
+    /// would throw `any`, which the check of what leaves its thread takes for all the program throws.
     pub(crate) fn count_any_read(&mut self, i: hir::Intrinsic, args: &[hir::Expr], span: Span) {
         if !matches!(i, hir::Intrinsic::AnyGet | hir::Intrinsic::AnyIndex) {
             return;
         }
-        if self.program_getter_throws() {
+        let key = match i {
+            hir::Intrinsic::AnyIndex => Key::Number,
+            _ => Key::of(args.get(1)),
+        };
+        self.count_getter_read(i, args, key, span);
+    }
+
+    /// [`Self::count_any_read`], of `key`.
+    pub(crate) fn count_getter_read(
+        &mut self,
+        i: hir::Intrinsic,
+        args: &[hir::Expr],
+        key: Key,
+        span: Span,
+    ) {
+        if self.program_getter_throws(key) {
             return self.count_any_call(i, args, span);
         }
         // std checked before the program is known: such a body of it is checked again with it.

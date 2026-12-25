@@ -178,6 +178,9 @@ pub(crate) struct Ctx<'m> {
     /// The `toJSON` methods that may throw among the first so many definitions
     /// (`body/expr/json_errors.rs`): a cache, not saved with a unit.
     pub throwing_to_json: (usize, Vec<DefId>),
+    /// The getters that may throw, found with `object_copies.trap_proxies`
+    /// (`body/expr/json_errors.rs`).
+    pub throwing_getters: crate::body::expr::ThrowingGetters,
     /// The prelude classes asked for at every method call or type check, once found
     /// (`crate::known::PreludeClass`): a cache, not saved with a unit.
     pub prelude_classes: crate::known::PreludeClasses,

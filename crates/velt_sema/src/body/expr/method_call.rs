@@ -6,6 +6,7 @@ use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
 use super::iface_call::IfaceSlot;
+use super::json_errors::Key;
 use super::method::Resolved;
 use super::setters::synth;
 use super::to_string_calls::radix_literal;
@@ -30,7 +31,7 @@ impl FnCx<'_, '_> {
         };
         // A `Record` method the compiler calls (std's symbols name it): a proxy's traps' errors.
         if prop.name.starts_with('\u{FFFF}') {
-            self.record_trap_src(recv.ty, &prop.name, span);
+            self.record_trap_src(recv.ty, &prop.name, Key::Unknown, span);
         }
         // `xs.reduce(f)` without an initial value: TypeScript's other overload, std's
         // `[ARRAY_REDUCE_FIRST]` (array_nested.velt), and the same for `reduceRight`.
