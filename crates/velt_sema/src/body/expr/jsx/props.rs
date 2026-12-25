@@ -506,7 +506,7 @@ impl FnCx<'_, '_> {
         if lost.is_empty() || self.cx.scopes[self.module].is_std {
             return None;
         }
-        if self.cx.object_copies.left_out.has_own(span) {
+        if self.cx.object_copies.left_out.has_room(span) {
             let mut items = self.whole_spread(base, &taken, lets)?;
             // Its fields, as values given after: not a source, whose other names would go again.
             self.fieldless_source = None;

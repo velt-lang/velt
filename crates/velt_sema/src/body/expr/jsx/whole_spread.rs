@@ -61,7 +61,12 @@ impl FnCx<'_, '_> {
     pub(super) fn note_lost_props(&mut self, props: TyId, lost: Vec<(Span, Vec<String>)>) {
         let kept = self.field_names(props).unwrap_or_default();
         for (at, gone) in lost {
-            (self.cx.object_copies.left_out).note(props, (kept.clone(), gone), at);
+            let left = &mut self.cx.object_copies.left_out;
+            // Only what the program shows asks for them, as for a variable with a written type: no
+            // error is mended by them.
+            if left.note_written(at) {
+                left.note(props, (kept.clone(), gone), at);
+            }
         }
     }
 }
