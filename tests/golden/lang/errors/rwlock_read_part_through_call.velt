@@ -1,0 +1,82 @@
+// A part of the value an `RwLock` holds, stored into what a call gives (a getter's or a method's
+// array, a `Map`'s, an element found), is in the object the call gives a part of: that object can't
+// leave the `read` callback, nor be the caller's (#6783).
+class Part {
+  n = 1;
+}
+
+class Store {
+  part = new Part();
+}
+
+class Bag {
+  #parts: Part[] = [];
+  open: Part[] = [];
+  byName: Map<string, Part[]> = new Map([["a", []]]);
+  rows: Part[][] = [[]];
+  get parts(): Part[] {
+    return this.#parts;
+  }
+  list(): Part[] {
+    return this.#parts;
+  }
+}
+
+function openOf(b: Bag): Part[] {
+  return b.open;
+}
+
+function put(b: Bag, p: Part): void {
+  const f = (): void => {
+    b.parts.push(p);
+  };
+  f();
+}
+
+function fill(out: Bag[], p: Part): void {
+  const b = new Bag();
+  b.list().push(p);
+  out.push(b);
+}
+
+function main() {
+  const lk = new RwLock(new Store());
+  const out: Bag[] = [];
+  const outer = new Bag();
+  lk.read((s) => {
+    const a = new Bag();
+    a.parts.push(s.part);
+    out.push(a);
+
+    const b = new Bag();
+    const xs = openOf(b);
+    xs[0] = s.part;
+    out.push(b);
+
+    const c = new Bag();
+    const ys = c.open;
+    const zs = ys;
+    zs.push(s.part);
+    out.push(c);
+
+    const d = new Bag();
+    d.rows.find((r) => r.length === 0)!.push(s.part);
+    out.push(d);
+
+    const e = new Bag();
+    for (const row of e.rows) {
+      row.push(s.part);
+    }
+    out.push(e);
+
+    const f = new Bag();
+    put(f, s.part);
+    out.push(f);
+
+    fill(out, s.part);
+    outer.byName.get("a")!.push(s.part);
+  });
+  console.log(out.length);
+}
+
+main();
