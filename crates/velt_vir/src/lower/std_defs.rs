@@ -100,6 +100,10 @@ impl<'h> Cx<'h> {
                     _ => continue,
                 };
                 defs.by_name.entry(name).or_insert(DefId(i as u32));
+                // A hook its prebuilt object defines: declared, its module not loaded for it.
+                if hir.is_hook_entry(DefId(i as u32)) {
+                    continue;
+                }
                 if let Some((module, item)) = name.split_once("::") {
                     // A module's own functions only: not a closure in one (`anyArr_sort::{closure#0}`).
                     if matches!(d, hir::Def::Fn(_))
