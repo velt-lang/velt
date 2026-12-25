@@ -1,0 +1,66 @@
+// A module constant that holds an arrow, given by name to a callback type with more parameters
+// (`map` passes the index too), throws what the arrow does: not what another function of its shape
+// throws, and all of its own.
+class Bad extends Error {}
+
+const short = (label: string): string => label.split(" ").slice(1, 3).join(" ");
+const strict = (label: string): string => {
+  if (label.length > 5) {
+    throw new Bad("too long: " + label);
+  }
+  return label;
+};
+const padded = (label: string, by = 2): string => label + ".".repeat(by);
+const later = async (label: string): Promise<string> => {
+  await null;
+  if (label === "b") {
+    throw new Bad("no " + label);
+  }
+  return label.toUpperCase();
+};
+const alias = short;
+
+function decode(s: string): string {
+  if (s.length > 5) {
+    throw new Bad("bad");
+  }
+  return s;
+}
+
+function use(f: (s: string) => string): string {
+  return f("q");
+}
+
+function twice(f: (s: string, i: number) => string): string {
+  return f("x y z", 0) + "|" + f("1 2 3", 1);
+}
+
+function chosen(all: string[]): string {
+  return all.map(short).join();
+}
+
+async function main(): Promise<void> {
+  console.log(chosen(["a b c", "d e f g"]), ["k l m"].map(alias).join());
+  console.log(twice(short));
+  try {
+    console.log(use(decode), use(strict));
+    console.log(["ok", "much too long"].map(strict));
+  } catch (e) {
+    console.log((e as Error).name, e instanceof Bad, (e as Error).message);
+  }
+  try {
+    console.log(twice(strict));
+    console.log(twice((s, i) => strict(s + "long" + i)));
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+  console.log(["a"].map(padded).join(), ["p", "q"].map(padded).join());
+  try {
+    console.log(await Promise.all(["a", "c"].map(later)));
+    console.log(await Promise.all(["a", "b"].map(later)));
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+}
+
+main();

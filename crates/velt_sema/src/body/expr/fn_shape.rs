@@ -202,8 +202,15 @@ impl FnCx<'_, '_> {
     /// The hidden `local` holding `h` for the wrapper at `span` (`adapt_fn`): calls through it
     /// are calls of a closure literal, and the wrapper reads as what `h` is, when that is known.
     pub(super) fn note_adapted(&mut self, local: hir::LocalId, h: &hir::Expr, span: Span) {
-        if let hir::ExprKind::Closure(c) = &h.kind {
-            self.f.closure_consts.insert(local, *c);
+        // A module constant holds one arrow, as a local's: what the wrapper throws is what that does,
+        // not what a function of its type may.
+        let closure = match &h.kind {
+            hir::ExprKind::Closure(c) => Some(*c),
+            hir::ExprKind::Global(g) => self.global_closure_const(*g),
+            _ => None,
+        };
+        if let Some(c) = closure {
+            self.f.closure_consts.insert(local, c);
         }
         if let hir::ExprKind::FnRef(d, args) = &h.kind {
             self.f.fn_consts.insert(local, (*d, args.clone()));

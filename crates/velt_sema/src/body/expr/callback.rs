@@ -319,17 +319,41 @@ impl FnCx<'_, '_> {
             if !self.is_local_name(&id.name) {
                 // A module variable's function is read once, as a local's.
                 let item = self.cx.lookup_item_at(self.module, &id.name, id.span);
-                let global = matches!(item, Some(Item::Def(d)) if self.cx.global(d).is_some());
-                if !global {
-                    return Callee::Named(arg.clone());
-                }
+                let global = match item {
+                    Some(Item::Def(d)) if self.cx.global(d).is_some() => d,
+                    _ => return Callee::Named(arg.clone()),
+                };
                 let v = self.expr(arg, None, Want::Borrow);
-                return Callee::Value(self.share_if_place(v), None);
+                // A constant holds one arrow, as a local's: the wrapper throws what that does,
+                // not what a function of its type may.
+                let closure = self.global_closure_const(global);
+                return Callee::Value(self.share_if_place(v), closure);
             }
             let closure = self.local_closure_const(&id.name);
             return Callee::Value(self.callback_value(arg), closure);
         }
         Callee::Value(self.callback_value(arg), None)
+    }
+
+    /// The arrow the module constant `d` holds, if it is one, also by another's name (`const g = f`).
+    pub(super) fn global_closure_const(&self, mut d: DefId) -> Option<DefId> {
+        // Constants that name each other in a cycle hold nothing.
+        for _ in 0..16 {
+            let mut init = self.cx.global(d).filter(|g| !g.mutable)?.init.as_ref()?;
+            while let H::Call {
+                callee: hir::Callee::Intrinsic(hir::Intrinsic::Share),
+                args,
+            } = &init.kind
+            {
+                init = args.first()?;
+            }
+            match init.kind {
+                H::Closure(c) => return Some(c),
+                H::Global(next) => d = next,
+                _ => return None,
+            }
+        }
+        None
     }
 
     /// The function value `arg` names, read once for a wrapper: a variable still used
