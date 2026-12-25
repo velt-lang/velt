@@ -10,7 +10,8 @@
 //! - [`record`]: the packages of a build → [`PackageGraph`] for the module loader; [`local`]: the
 //!   same for a package whose dependencies are all directories; [`tree_stamp`]: checking fetched
 //!   packages against the lock.
-//! - [`npm`]: npm packages as imports resolve them; [`sources`] and [`probe`]: finding modules.
+//! - [`npm`]: npm packages as imports resolve them; [`sources`] and [`probe`]: finding modules;
+//!   [`steady`]: what a build asks the disk once.
 //! - [`native`]: C libraries of packages, and building them.
 //! - [`registry`]: what a registry knows, for the editor.
 
@@ -36,6 +37,7 @@ pub mod registry;
 pub mod relpath;
 pub mod source_url;
 pub mod sources;
+pub mod steady;
 pub mod tree_stamp;
 pub mod url_host;
 pub mod url_source;

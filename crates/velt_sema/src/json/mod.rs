@@ -315,10 +315,7 @@ fn collect(cx: &mut Ctx) -> (Vec<(DefId, Uses)>, Converted) {
     // In a check by units, of std's those the program has (`lazy_std::walks`, as
     // `generated::demand` asks), asked before a definition is read (reading decodes it).
     crate::body::lazy_std::prepare_walk(cx);
-    let generated: FxHashSet<DefId> = (0..cx.info.len() as u32)
-        .map(DefId)
-        .filter(|d| crate::body::lazy_std::walks(cx, *d) && cx.generator_of(*d).is_some())
-        .collect();
+    let generated: FxHashSet<DefId> = cx.generated_fns().collect();
     // `JSON.parse<T>` calls the generated `parseJsonTop<T>` (velt/encoding/json): its calls
     // decode `T`, which extended layouts need to know (`layouts.parsed`).
     let parsers: FxHashSet<DefId> = generated

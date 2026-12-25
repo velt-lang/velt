@@ -153,7 +153,7 @@ pub(crate) mod pure_hooks;
 pub(crate) mod pure_identity;
 pub(crate) mod pure_init;
 mod readonly_arrays;
-pub(crate) use notes::{Made, Node, Place, Places};
+pub(crate) use notes::{Made, Node, Place};
 pub(crate) mod recheck;
 mod record_writes;
 pub(crate) mod recursion;
@@ -235,8 +235,6 @@ pub(crate) struct FnCx<'a, 'm> {
     fractions: std::cell::OnceCell<rustc_hash::FxHashSet<String>>,
     /// Its `s[i]` known to be inside the string (`inside`). Found when it is asked.
     inside: std::cell::OnceCell<rustc_hash::FxHashSet<velt_common::Span>>,
-    /// What the body is checked as depended on the program having `Proxy` ([`Self::uses_proxy`]).
-    pub asked_proxy: std::cell::Cell<bool>,
     /// In a static method using `this` or `super` (`collect::static_this`): the class `this`
     /// is, and the class declaring the method (whose base `super` is).
     pub static_this: Option<(DefId, DefId)>,
@@ -645,7 +643,6 @@ impl<'a, 'm> FnCx<'a, 'm> {
             handed_over: Default::default(),
             fractions: Default::default(),
             inside: Default::default(),
-            asked_proxy: Default::default(),
             static_this: None,
             this_primitive: None,
             enclosing_locals: vec![],

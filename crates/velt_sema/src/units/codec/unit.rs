@@ -21,7 +21,7 @@ use crate::SourceModule;
 
 /// The version of the encoding: the first bytes of every encoded unit, before the checksum of
 /// the rest ([`checksum`]).
-pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\x9b";
+pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\xa4";
 
 /// The fields of `Ctx` a unit saves (`save`), in order, then those it does not: `skip` (the
 /// caller's, what every check installs again), `memo` (built again on demand: one built over a
@@ -86,7 +86,7 @@ macro_rules! unit_fields {
 
 unit_fields! {
     save: [
-        fn_shapes, ty, defs, info, std_stubs, def_spans, scopes, prelude, prelude_type_keys, unit_sums,
+        fn_shapes, ty, defs, info, std_stubs, std_walks, def_spans, scopes, prelude, prelude_type_keys, unit_sums,
         aliases, extensions, impls, iface_writes, part_ifaces, synth_ifaces, generic_fns,
         generic_called, union_views, any, ext_impls, ext_by_iface, anon, readonly_twins,
         array_twins, any_fields, any_generic_entries,
@@ -116,10 +116,11 @@ unit_fields! {
         literal_unions, flat_bodies, tag_tests, catches_as_written, for_fns,
         // The caller's (`decode_unit`), or set again by every check that uses the unit.
         modules, root, units, wasm32, import_targets, unit_imports, loads, std_known,
-        make_std_known, entry_world, entries, entry_facts, kept_entries,
+        make_std_known, entries, entry,
+        unit_objects,
         // Of the program's classes: a std field without a stated type has it written.
         field_inference,
-        loads_added, unit_base, both_std_end, program_walk, copies_checked, members_asked, takes_never, unit_glue, units_stage,
+        loads_added, unit_base, app_modules, both_std_end, program_walk, copies_checked, members_asked, takes_never, unit_glue, units_stage,
         stack_base, stack_budget, held_borrows, settled_errors, ide, for_reload, body_records, std_missed,
         // std has none.
         protected_names,
@@ -139,7 +140,7 @@ unit_fields! {
         // std's own: read or taken only by std's bodies' check and std's passes after the
         // bodies, never by a later unit's (whose passes look at their unit's functions,
         // `Ctx::unit_fns`). A unit is saved once std is a check of its own, after those passes.
-        thread_local_uses, throw_checks, loop_roots, closure_defs, rec, made, by_place, checked,
+        thread_local_uses, throw_checks, loop_roots, closure_defs, rec, made, checked,
         // No class of std fills an interface's field with a method.
         method_filled,
         // The marks and calls of the unit being checked: std has none.
@@ -158,7 +159,7 @@ unit_fields! {
         throwing_to_json, marked_aliases, wrapped_params, ext_lookup, impl_index, ext_memo, ext_exists_memo, ext_memo_impls,
         canon_memo, canon_errors, error_member_memo, error_outside_memo, canon_keys, canon_parts, primitive_statics, classes_below, groups,
         shared_memo, pure_fns, subclasses, native_libraries, element_movers, cause_written, cause_given, any_reasons, value_of_classes, to_primitive_classes,
-        decorator_scopes, export_memo, crossing_seen, units_walk, erase_twins, without_readonly, short_texts,
+        decorator_scopes, export_memo, crossing_seen, units_walk, asking, erase_twins, without_readonly, short_texts,
         prelude_classes, adt_defs, ordered_classes, key_order_seen, erasure,
         written_literals,
         // The program's constants are not known while std is checked.

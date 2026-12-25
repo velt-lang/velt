@@ -1,6 +1,7 @@
-//! `VELT_UNITS=auto` in a build: a program with `async` code outside std starts from std's checked
-//! unit where one is on disk, one without is built as without the unit, however much of std it
-//! uses (#5249). Whichever build runs, the program does the same, and nothing is said about units.
+//! A build with `VELT_UNITS=auto`: a program with `async` code outside std starts from std's
+//! checked unit where one is on disk, one without is built as without the unit, however much of
+//! std it uses (#5249). Whichever build runs, the program does the same, and nothing is said about
+//! units. With nothing set no build and no check takes the unit, also when one is on disk.
 
 mod no_window;
 mod test_dir;
@@ -28,8 +29,9 @@ fn velt(args: &[&str], dir: &Path, disk: &Path) -> std::process::Command {
     cmd
 }
 
-/// Does `velt run` of `src` start from std's unit in `disk`? After comparing the run with one
-/// without the unit, which must print `prints`.
+/// Does `velt run` of `src` start from std's unit in `disk` with `VELT_UNITS=auto`? After
+/// comparing it with a run without the unit, which must print `prints`, and with one with nothing
+/// set, which takes none.
 fn served(src: &str, prints: &str, disk: &Path) -> bool {
     let dir = test_dir::TestDir::new();
     std::fs::write(dir.path().join("main.velt"), src).unwrap();
@@ -39,18 +41,25 @@ fn served(src: &str, prints: &str, disk: &Path) -> bool {
         let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
         (out.status.code(), text(&out.stdout), text(&out.stderr))
     };
-    let whole = run(&[]);
+    let whole = run(&[("VELT_UNITS", "off")]);
     assert_eq!(
         (whole.0, whole.1.trim_end()),
         (Some(0), prints),
         "{whole:?}"
     );
-    assert_eq!(whole, run(&[("VELT_UNITS", "auto")]), "{src}");
-    let (_, _, said) = run(&[("VELT_UNITS", "auto"), ("VELT_UNITS_SAY", "1")]);
-    let refused = said.contains("can't serve") || said.contains("whole-program");
-    assert!(!refused, "{src}: {said}");
-    said.contains("std's unit loaded from disk")
+    let served = |env: &[(&str, &str)]| {
+        assert_eq!(whole, run(env), "{src}");
+        let (_, _, said) = run(&[env, &[("VELT_UNITS_SAY", "1")]].concat());
+        let refused = said.contains("can't serve") || said.contains("whole-program");
+        assert!(!refused, "{src}: {said}");
+        said.contains(LOADED)
+    };
+    assert!(!served(&[]), "with nothing set: {src}");
+    served(&[("VELT_UNITS", "auto")])
 }
+
+/// What a build or check that starts from std's unit says with `VELT_UNITS_SAY`.
+const LOADED: &str = "std's unit loaded from disk";
 
 /// Programs without `async` code, small and with much of std.
 const PLAIN: &[(&str, &str)] = &[
@@ -91,7 +100,6 @@ fn a_build_starts_from_stds_unit_where_the_program_has_async_code_and_only_there
     assert!(!served(TASKS[0].0, TASKS[0].1, &disk));
 
     let made = velt(&["cache", "warm"], tmp.path(), &disk)
-        .env("VELT_UNITS", "auto")
         .output()
         .unwrap();
     assert!(made.status.success(), "{made:?}");
@@ -100,5 +108,25 @@ fn a_build_starts_from_stds_unit_where_the_program_has_async_code_and_only_there
     }
     for (src, prints) in PLAIN {
         assert!(!served(src, prints, &disk), "from the unit: {src}");
+    }
+
+    // What takes the unit only when asked to.
+    let main = tmp.path().join("main.velt");
+    std::fs::write(&main, TASKS[0].0).unwrap();
+    let loads = |args: &[&str], units: Option<&str>| {
+        let mut cmd = velt(args, tmp.path(), &disk);
+        cmd.envs(units.map(|u| ("VELT_UNITS", u)));
+        let out = cmd.env("VELT_UNITS_SAY", "1").output().unwrap();
+        let said = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(out.status.success(), "{args:?}: {said}");
+        said.contains(LOADED)
+    };
+    let release = ["build", "--release", "main.velt", "-o", "main"];
+    let vir = ["build", "--emit=vir", "main.velt"];
+    let debug = ["build", "main.velt", "-o", "main"];
+    for args in [&release[..], &vir, &["check", "main.velt"], &debug] {
+        assert!(!loads(args, None), "{args:?}");
+        assert!(!loads(args, Some("off")), "{args:?}");
+        assert!(loads(args, Some("auto")), "{args:?}");
     }
 }

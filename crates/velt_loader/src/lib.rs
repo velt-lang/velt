@@ -323,7 +323,7 @@ impl Loader<'_, '_> {
         let src = self.sm.get(self.modules[index].file).text();
         let ast = &self.modules[index].ast;
         let own = globals::bound_names(ast);
-        let words = globals::Words::of(src);
+        let words = self.said.words(self.modules[index].file, src);
         let mut stripped = None;
         let (wanted, rest): (Vec<_>, Vec<_>) = (std::mem::take(&mut self.globals).into_iter())
             .partition(|g| globals::names_any(&g.names, (&words, ast), &own, &mut stripped));

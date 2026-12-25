@@ -2,9 +2,8 @@
 //! units says what it did with it.
 //!
 //! With `VELT_UNITS=2` that is `VELT_UNITS_DISK`, and the check says on the standard error when
-//! no unit serves it. With `VELT_UNITS=auto` (`velt check` only) the driver gives the directory
-//! ([`units_auto`]), the build cache's. Such a check is silent, as the program's user asked for
-//! nothing (`VELT_UNITS_SAY` makes it speak).
+//! no unit serves it. With `VELT_UNITS=auto` the driver gives the directory ([`units_auto`]), the
+//! build cache's. Such a check is silent (`VELT_UNITS_SAY` makes it speak).
 
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -21,6 +20,37 @@ pub fn units_auto(dir: Option<PathBuf>) {
 /// of it: `VELT_UNITS=2` and [`units_auto`].
 pub(crate) fn stage2() -> bool {
     AUTO.get().is_some() || std::env::var_os("VELT_UNITS").is_some_and(|v| v == "2")
+}
+
+/// `VELT_UNITS_PACKAGES=1`: the packages the program depends on are checked with std, in its unit,
+/// before the program (#7066 part B). That unit is kept under a key of the packages' code too
+/// (`disk::packages_key`), so another program with the same packages takes it.
+pub(crate) fn packages() -> bool {
+    stage2() && std::env::var_os("VELT_UNITS_PACKAGES").is_some_and(|v| v == "1")
+}
+
+/// Which of `modules` are of the unit checked before the program's: std's, and with [`packages`]
+/// those of the packages. A package that imports a file of the program has none (the tests in a
+/// package's own directory, which name its files by their paths): then std's alone.
+pub(crate) fn first_unit(modules: &[crate::SourceModule]) -> Vec<bool> {
+    let std = || modules.iter().map(|m| m.is_std).collect();
+    if !packages() {
+        return std();
+    }
+    let first: Vec<bool> = (modules.iter())
+        .map(|m| m.is_std || m.is_dependency())
+        .collect();
+    let program: rustc_hash::FxHashSet<&str> = (modules.iter().zip(&first))
+        .filter(|(_, first)| !**first)
+        .map(|(m, _)| m.path.as_str())
+        .collect();
+    let apart = (modules.iter())
+        .filter(|m| m.is_dependency())
+        .all(|m| (m.imports.iter()).all(|(_, to)| !program.contains(to.as_str())));
+    match apart {
+        true => first,
+        false => std(),
+    }
 }
 
 /// The directory std's unit is kept in: `VELT_UNITS_DISK`, or that of [`units_auto`].

@@ -55,12 +55,12 @@ impl Ctx<'_> {
             let AdtDefs { scanned, adts } = &mut *memo;
             // By units, std's as its unit's summary lists them: reading a definition decodes it.
             let places = match self.units_stage {
-                crate::units::Stage::App => &self.unit_sums.places[..],
-                _ => &[],
+                crate::units::Stage::App => Some(&self.unit_sums.places),
+                _ => None,
             };
             for i in *scanned..self.info.len() {
-                let adt = match places.get(i) {
-                    Some((kind, _)) => *kind == crate::units::kind::ADT,
+                let adt = match places.and_then(|p| p.get(i)) {
+                    Some((kind, _)) => kind == crate::units::kind::ADT,
                     None => matches!(self.info[i], crate::defs::DefInfo::Adt(_)),
                 };
                 if adt {

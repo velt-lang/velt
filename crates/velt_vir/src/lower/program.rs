@@ -212,6 +212,7 @@ impl<'h> Cx<'h> {
         self.assert_all_built();
         let mut funcs: Vec<Function> = self.funcs.into_iter().flatten().collect();
         super::keys::disambiguate(&mut funcs);
+        super::entries::hooks_to_externs(&mut funcs, &mut self.externs, &mut self.statics);
         vir::Program {
             aggs: self.aggs,
             funcs,

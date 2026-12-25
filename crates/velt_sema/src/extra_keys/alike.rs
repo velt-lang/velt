@@ -202,7 +202,7 @@ impl Shapes {
 
 /// Have the object types `a` and `b`, each a definition and its type arguments, the same fields,
 /// whatever type parameters stand for?
-fn same_fields(
+pub(crate) fn same_fields(
     cx: &mut Ctx,
     a: (DefId, &[TyId]),
     b: (DefId, &[TyId]),

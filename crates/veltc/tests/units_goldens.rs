@@ -409,7 +409,7 @@ fn errors_by_units(goldens: &[&str]) {
             cmd.arg("check")
                 .arg(file.file_name().unwrap())
                 .current_dir(file.parent().unwrap())
-                .env_remove("VELT_UNITS")
+                .env("VELT_UNITS", "off")
                 .env("VELT_BUILD_CACHE", "off");
             if units {
                 cmd.env("VELT_UNITS", "2")
@@ -570,7 +570,16 @@ fn a_catch_takes_the_range_errors_of_std() {
         "lang/range_error_lengths",
         "lang/range_error_shapes",
         "lang/range_error_wider_catch",
+        "lang/any_catch_generic_generator",
     ]);
+}
+
+/// An object type that std's code has too is the program's as soon as the program has it, also as an
+/// instance of a generic one of its own (`velt_sema` `shared_shapes`): what its objects keep beside
+/// their type is not lost.
+#[test]
+fn an_object_type_that_std_has_too_is_the_program_s() {
+    run_by_units(&["lang/generic_spread_extra_keys", "lang/shared_shape_of_std"]);
 }
 
 /// `velt build` by units of `file`, whose types grow without end: how often it says so.

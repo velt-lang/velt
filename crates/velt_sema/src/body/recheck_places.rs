@@ -31,11 +31,6 @@ pub(super) fn each_list(cx: &mut Ctx, f: &mut impl PerList) {
     f.list(&mut cx.fn_sites.value_stores, &|l| l.value_stores);
     f.list(&mut cx.thread_local_uses, &|l| l.thread_local_uses);
     f.list(&mut cx.fresh_checks, &|l| l.fresh_checks);
-    f.list(&mut cx.ctor_this_calls, &|l| l.this_calls);
-    f.list(&mut cx.key_orders, &|l| l.key_orders);
-    f.list(&mut cx.literal_orders, &|l| l.literal_orders);
-    f.list(&mut cx.param_field_writes, &|l| l.param_writes);
-    f.list(&mut cx.param_proxy_targets, &|l| l.param_proxies);
     f.list(&mut cx.fn_hiding, &|l| l.fn_hiding);
     let c = &mut cx.object_copies;
     f.list(&mut c.copies, &|l| l.copies);
