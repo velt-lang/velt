@@ -12,6 +12,7 @@ import {
   PROXY_IS_FUNCTION,
   PROXY_TARGET,
 } from "velt/lang/hooks/keys";
+import { noteStdUse } from "velt/lang/intrinsics";
 import { Proxy } from "velt/lang/proxy";
 
 /** Whether `p`'s target, through proxies of proxies, is a function: `typeof p`. */
@@ -85,6 +86,7 @@ export function proxyFnMethod(p: Proxy, key: any, args: any[]): any {
       }
       return t instanceof Proxy ? t[PROXY_APPLY](thisArg, all) : undefined;
     };
+    noteStdUse("proxy");
     const bound: any = new Proxy(t, { apply: run });
     return bound;
   }

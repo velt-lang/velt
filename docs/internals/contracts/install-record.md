@@ -37,7 +37,8 @@ of the error when it ends with another code than 0; its stderr goes to the user.
 
 ## What `velt` asks `veltc`
 
-Hidden commands (`crates/veltc/src/cli/internal.rs`), their answer on stdout: `toolchain-info`,
+Hidden commands (`crates/veltc/src/cli/internal.rs`), their answer on stdout: `toolchain-info` (JSON:
+`version`, `releaseTag`, `host` and `std`, its standard library's directory),
 `doctor`, `target-packs [--check <dir> <triple>]`, `unchanged-tests <n> <dir>… <args>…` and `playground
 glue | build <dir> [--release]`. It also runs `manifest` (the line and column of a mistake in a
 manifest), `native headers`, `native build` and `clean --cache`.
@@ -65,7 +66,8 @@ packages of the last install, so that a build opens them without resolving anyth
 Paths have `/` on every system.
 
 A record is **current** when its `format` and `velt` are the reader's; its target, registry, cache and
-`fromSource` are this command's; `locked` is true if the command has `--locked`; the workspace found and
+`fromSource` are this command's; its first package is the one that is built (a copied directory brings the
+original's record); `locked` is true if the command has `--locked`; the workspace found and
 its members are the same; every input has the hash it had; and every fetched tree passes the check a
 no-op build makes (`TreeCheck::Directories`). Otherwise `veltc` asks for `install` and reads it again.
 

@@ -1,0 +1,63 @@
+// error: E2 (#5224): an error that skips an `await` leaves the work it was for going, and the program
+// goes on to the install, when something catches it: also through a local that holds the promise, a
+// function that returns it, or `Promise.allSettled`.
+import { installOnWorkers } from "velt/task";
+
+let local = "a";
+let settled = "a";
+let both = "a";
+let pushed = "a";
+let returned = "a";
+let method = "a";
+let arrow = "a";
+let all = "a";
+let held = "a";
+
+async function tick(): Promise<void> { await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); }
+function fail(): void { throw new Error("no"); }
+async function fails(): Promise<string> { throw new Error("no"); }
+
+async function setLocal(): Promise<void> { await tick(); local = "b"; }
+async function bootLocal(): Promise<void> { const p = setLocal(); fail(); await p; }
+async function setSettled(): Promise<void> { await tick(); settled = "b"; }
+async function bootSettled(): Promise<void> { const p = setSettled(); fail(); await p; }
+async function setBoth(): Promise<void> { await tick(); both = "b"; }
+async function bootBoth(): Promise<void> { const p = setBoth(); fail(); await p; }
+async function setPushed(): Promise<void> { await tick(); pushed = "b"; }
+async function bootPushed(): Promise<void> { const p = setPushed(); fail(); await p; }
+async function setReturned(): Promise<void> { await tick(); returned = "b"; }
+async function bootReturned(): Promise<void> { const p = setReturned(); fail(); await p; }
+function goReturned(): Promise<void> { return bootReturned(); }
+async function setMethod(): Promise<void> { await tick(); method = "b"; }
+async function bootMethod(): Promise<void> { const p = setMethod(); fail(); await p; }
+class App {
+  go(): Promise<void> { return bootMethod(); }
+}
+async function setArrow(): Promise<void> { await tick(); arrow = "b"; }
+async function bootArrow(): Promise<void> { const p = setArrow(); fail(); await p; }
+const goArrow = () => bootArrow();
+async function setAll(): Promise<string> { await tick(); all = "b"; return "x"; }
+async function setHeld(): Promise<string> { await tick(); held = "b"; return "x"; }
+function goHeld(): Promise<string[]> { return Promise.all([setHeld(), fails()]); }
+
+async function main() {
+  const a = bootLocal();
+  await a.catch(() => {});
+  const b = bootSettled();
+  await Promise.allSettled([b]);
+  const c = bootBoth();
+  const d = c.then(() => {}, () => {});
+  await d;
+  const ps = [bootPushed()];
+  await Promise.allSettled(ps);
+  await goReturned().catch(() => {});
+  try { await new App().go(); } catch (e) {}
+  try { await goArrow(); } catch (e) {}
+  const e = Promise.all([setAll(), fails()]);
+  await e.catch(() => []);
+  try { await goHeld(); } catch (e) {}
+  const inst = installOnWorkers((k: string): string =>
+    `${local} ${settled} ${both} ${pushed} ${returned} ${method} ${arrow} ${all} ${held} ${k}`);
+  console.log(await inst.spawnOn(0, async (f: (k: string) => string): Promise<string> => f("k")));
+}
+await main();

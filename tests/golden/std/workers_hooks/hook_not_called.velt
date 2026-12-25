@@ -1,0 +1,45 @@
+// check: no leaks
+// check: also with VELT_THREADS=4
+// Functions a package keeps for `main`, which change its variables, while the workers use the same
+// package with functions of their own (#5423): none of `main`'s is found there.
+import { installOnWorkers } from "velt/task";
+import { bus, Bus, runHook, setHook, timed } from "hooks";
+
+async function main() {
+  let count = 0;
+  let text = "";
+  setHook(() => {
+    count++;
+  });
+  bus.on((s) => {
+    text += s;
+  });
+  const mine = new Bus<string>();
+  mine.on((s) => {
+    text += s;
+  });
+  const inst = installOnWorkers((n: number): string => {
+    let k = 0;
+    const said = timed(() => {
+      k += n;
+    });
+    const own = new Bus<string>();
+    own.on((s) => {
+      k += s.length;
+    });
+    own.emit("abc");
+    const numbers = new Bus<number>();
+    numbers.on((m) => {
+      k += m;
+    });
+    numbers.emit(10);
+    return `${said} ${k}`;
+  });
+  console.log(await inst.spawnOn(0, async (f: (n: number) => string) => f(2)));
+  runHook();
+  bus.emit("a");
+  mine.emit("b");
+  console.log(count, text);
+}
+
+await main();

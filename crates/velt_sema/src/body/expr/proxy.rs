@@ -101,6 +101,12 @@ impl FnCx<'_, '_> {
         if matches!(i, I::AnyGet | I::AnyIndex | I::AnySet | I::AnySetIndex) {
             self.f.any_reads += 1;
         }
+        if i == hir::Intrinsic::AnyIndex && !std {
+            // What `o[i]` is where `o` holds a string (velt_vir `any_index_body`).
+            let hook = &velt_common::std_hooks::HOOKS
+                [velt_common::std_hooks::hook_index::any_string_index];
+            self.cx.hook_fn(hook, span);
+        }
         if i == hir::Intrinsic::AnyGet {
             match args.get(1).map(|k| &k.kind) {
                 Some(H::Lit(hir::Lit::Str(name))) => self.note_named_read(&name.clone()),
@@ -355,7 +361,20 @@ impl FnCx<'_, '_> {
             expr: Box::new(h),
             impl_index,
         };
-        self.mk(kind, any, span)
+        let made = self.mk(kind, any, span);
+        // The proxy may have traps: std compiles what runs them (std/lang/proxy/index.velt). A
+        // program with views alone has none, though its views are `Proxy` objects too.
+        let name = vec![self.str_lit("proxy", span)];
+        let note = self.intrinsic(hir::Intrinsic::NoteStdUse, name, self.cx.ty.unit, span);
+        let block = hir::Block {
+            stmts: vec![hir::Stmt {
+                kind: hir::StmtKind::Expr(note),
+                span,
+            }],
+            value: Some(Box::new(made)),
+            span,
+        };
+        self.mk(H::Block(block), any, span)
     }
 
     /// A call of the static method `name` of class `d`: `Reflect.*` in the program's own code
