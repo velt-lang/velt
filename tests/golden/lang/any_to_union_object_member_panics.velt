@@ -1,6 +1,7 @@
-// An `any` converted to `VNode | string | number`: an object that is no `VNode` passes none of
+// An `any` cast to `VNode | string | number`: an object that is no `VNode` passes none of
 // the primitive tests and fails the interface's run-time check, a `TypeError`, where Node goes
-// on with the object.
+// on with the object. (Given without the cast, it is built from its members, and the message names
+// the first one that doesn't fit.)
 interface VNode {
   type: string;
   n: number;
@@ -13,7 +14,7 @@ function make(k: number): any {
 }
 
 function element(k: number): VNode | string | number {
-  return make(k);
+  return make(k) as VNode | string | number;
 }
 
 function main() {

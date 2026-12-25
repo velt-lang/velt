@@ -4,7 +4,7 @@
 //! thousands of types more than 15 minutes.
 
 use super::common::programs::load_src;
-use super::{assert_linear_counted, check_work};
+use super::{assert_linear_counted, check_work, serial};
 
 /// `n` object types, each holding the one before, all of them converted to `any`, and `n` casts of
 /// an `any` to types of their own that hold each other the same way.
@@ -36,4 +36,73 @@ fn what_types_of_views_hold_is_looked_at_once() {
     let steps = || [check_work().held_types];
     let program = |n| load_src(&casts(n));
     assert_linear_counted(&[25, 50, 100], program, ["held_types"], steps, 1.5);
+}
+
+/// [`casts`] with each object given to a function's parameter without a cast, and an array of them
+/// in a field (`velt_sema` `Ctx::given_pairs`, #5908).
+fn given(n: usize) -> String {
+    let mut out = String::new();
+    for i in 0..n {
+        let within = match i {
+            0 => "string".to_string(),
+            _ => format!("G{}", i - 1),
+        };
+        out += &format!(
+            "interface G{i} {{ g{i}: number; in{i}?: {within}; rows{i}?: {within}[]; }}\n\
+             function take{i}(x: G{i}): void {{ x.g{i} = {i}; }}\n"
+        );
+    }
+    out += "function main() {\n";
+    for i in 0..n {
+        out += &format!(
+            "  const o{i}: any = {{ g{i}: 0, more{i}: 1 }};\n  take{i}(o{i});\n  console.log(o{i}.g{i});\n"
+        );
+    }
+    out + "}\n"
+}
+
+#[test]
+fn what_types_given_without_a_cast_hold_is_looked_at_once() {
+    let steps = || [check_work().held_types];
+    let program = |n| load_src(&given(n));
+    assert_linear_counted(&[25, 50, 100], program, ["held_types"], steps, 1.5);
+}
+
+/// `n` object types with a field that holds anything, each cast to a type whose field holds an
+/// object, and written there.
+fn open_fields(n: usize) -> String {
+    let mut out = String::new();
+    for i in 0..n {
+        out += &format!(
+            "interface O{i} {{ o{i}: number; any{i}: any; }}\n\
+             interface W{i} {{ o{i}: number; any{i}: {{ w{i}: number }}; }}\n\
+             function open{i}(x: any): number {{\n  const v = x as W{i};\n  v.o{i} = {i};\n  \
+             return v.any{i}.w{i};\n}}\n"
+        );
+    }
+    out += "function main() {\n  let sum = 0;\n";
+    for i in 0..n {
+        out += &format!(
+            "  const s{i}: O{i} = {{ o{i}: 0, any{i}: {{ w{i}: {i} }} }};\n  sum += open{i}(s{i}) + s{i}.o{i};\n"
+        );
+    }
+    out + "  console.log(sum);\n}\n"
+}
+
+/// The list of the objects held as `any` may take a walk over the whole program: one for each field
+/// that holds anything kept a page of sigx, which main built in two minutes, in the check for more
+/// than seven.
+#[test]
+fn the_objects_held_as_any_are_listed_once_for_all_fields() {
+    let _serial = serial();
+    let lists = |n: usize| {
+        let loaded = load_src(&open_fields(n));
+        let start = check_work().source_lists;
+        let (program, diags) = loaded.check();
+        assert!(program.is_some(), "{}", loaded.render(&diags));
+        check_work().source_lists - start
+    };
+    let (small, large) = (lists(5), lists(40));
+    assert!(small > 0);
+    assert_eq!(small, large, "lists made at 5 and at 40 fields");
 }
