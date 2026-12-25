@@ -2,7 +2,14 @@
 // `native.c`, `allowNative` and `lint`; and `velt.workspace.velt`.
 
 import { describe, expect, it } from "velt/test";
-import { hasSources, Manifest, ManifestError, readManifest, readWorkspaceFile } from "../src/lib";
+import {
+  checkNativeTarget,
+  hasSources,
+  Manifest,
+  ManifestError,
+  readManifest,
+  readWorkspaceFile,
+} from "../src/lib";
 
 const HASH = "0123456789abcdef".repeat(4);
 
@@ -371,6 +378,14 @@ describe("native.c", () => {
     expect(refusal(`native: { targets: ["riscv"], c: {} }`)).toContain(
       "target `riscv` is not supported",
     );
+    // One that a newer velt may know is no mistake in a package that is read.
+    const musl = `native: { targets: ["x86_64-unknown-linux-musl"], c: { x: { sources: ["native/a.c"] } } }`;
+    expect(refusal(musl)).toBe("accepted");
+    for (const bad of ["a-b", "a-b-c-d-e", "A-b-c", "a-../b-c", "a-%2e-c", "a-.b-c", "a--c"]) {
+      expect(refusal(musl.replace("x86_64-unknown-linux-musl", bad))).toContain("is not supported");
+    }
+    expect(refusal(musl.replace("x86_64", "a".repeat(64)))).toContain("is not supported");
+    expect(checkNativeTarget("x86_64-unknown-linux-musl") ?? "").toContain("is not supported");
   });
 
   it("refuses sources in a scoped package, and nothing else native", () => {

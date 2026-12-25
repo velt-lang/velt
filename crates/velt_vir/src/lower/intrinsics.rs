@@ -209,6 +209,7 @@ impl FnLower<'_, '_> {
                 self.push_throw_loc(&buf);
                 self.finish_text(buf, ty)
             }
+            (I::Uncaught, [e]) => self.uncaught_value(e),
             (I::TemplateToString, [a]) => self.stringify(a, ty, Fmt::Template),
             (I::StrConcat, [a, b]) => self.str_concat(a, b, ty),
             (I::StrLen, [a]) => {
@@ -400,6 +401,7 @@ impl FnLower<'_, '_> {
                 | I::ArrayPop
                 | I::ArraySwap
                 | I::ArrayRemove
+                | I::ArrayTake
                 | I::ArrayTruncate
                 | I::ArrayClearPair
                 | I::ArrayMove
@@ -519,6 +521,7 @@ impl FnLower<'_, '_> {
             (I::AnySymbolField, [a, name]) => self.any_symbol_field(a, name),
             (I::AnyRecordSymbols, [a, like]) => self.any_record_symbols(a, like),
             (I::AnyProxyTarget, [a]) => self.any_proxy_target(a),
+            (I::AnyAccessor, [x, key, setter]) => self.any_accessor((x, key, setter), ty),
             (I::AnyZeroSign, [a]) => self.any_zero_sign(a),
             (I::NativeThreads, [library]) => self.native_threads(library, ty),
             (I::NoteStdUse, [name]) => {
@@ -567,7 +570,10 @@ impl FnLower<'_, '_> {
             (I::AnySetIndex, [o, i, v]) => self.any_set(o, i, v, true, ty),
             (I::AnyHas, [o, k]) => self.any_has(o, k, None),
             (I::AnyHas, [o, k, kind]) => self.any_has(o, k, Some(kind)),
-            (I::AnyDelete, [o, k]) => self.any_delete(o, k),
+            (I::AnyDelete, [o, k, refuses]) => {
+                let refuses = matches!(refuses.kind, hir::ExprKind::Lit(hir::Lit::Bool(true)));
+                self.any_delete(o, k, refuses)
+            }
             (I::AnyPromise, [x]) => self.any_promise(x, ty),
             (I::AnyIsPromise, [_, ..]) => self.any_is_promise(args),
             (I::Identity, [x]) => self.identity_of(x),
@@ -671,6 +677,7 @@ impl FnLower<'_, '_> {
                 I::Spawn
                 | I::SpawnHandled
                 | I::PromiseLazy
+                | I::PromisesHandled
                 | I::Sleep
                 | I::YieldNow
                 | I::PromiseAll

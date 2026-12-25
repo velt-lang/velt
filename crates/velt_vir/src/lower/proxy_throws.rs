@@ -215,7 +215,8 @@ impl FnLower<'_, '_> {
                 self.own_place(p, t);
             }
         }
-        let v = self.finish_call(Callee::Func(fid), argv, r.ret, r.throws);
+        let v =
+            self.trap_error_reported(|lw| lw.finish_call(Callee::Func(fid), argv, r.ret, r.throws));
         if let Operand::Copy(p) = &v {
             self.take_temp(&p.clone());
         }

@@ -61,8 +61,15 @@ A struct or object type does not convert to a record implicitly, except to a rec
 `unknown` values: an object of an object literal type, or a record of other values, converts to
 one as a view of the one object (`crates/velt_vir/src/lower/record_view.rs`), as
 `x as Record<string, any>` of an `any` holding an object does. Reads see the object's current
-entries and writes reach it; adding a key the object type has no field for throws a `TypeError`
-where Node adds it.
+entries and writes reach it; a write the object can't take (a key its type has no field for, a
+value the field's type doesn't hold) throws a `TypeError` where Node makes it.
+
+An object of an object literal type (not an interface or a class) also converts to a
+`Record<string, V>` of another value type, the same way, when each of its properties is a `V` as it
+stands: `const h: Record<string, string> = NO_STORE` with `NO_STORE = { "cache-control":
+"no-store" } as const`. A property that would have to be converted itself (an object of a wider
+type) is an error. Spread into a record literal (`{ ...NO_STORE, vary: "x" }`), such an object's
+properties are set one by one, without a view.
 
 **Key order.** Entries follow JavaScript's order: keys that are array indices (canonical `"0"`
 to `"4294967294"`) first, ascending, then the others in insertion order. This applies to
@@ -149,7 +156,8 @@ spread, a rest pattern and `Object.assign` copy its symbol keys (`lang/record_sh
 Lowering calls `recordUnshape` where it brings a record view's mirror up to date.
 
 Only the *shaped types* pay for this, as only view types pay for views: the record types such a
-literal builds, found as facts while lowering. In any other record type the shape intrinsics are
+literal builds, found as facts while lowering, which starts from the literals' types where it
+doesn't compute the types that form cycles. In any other record type the shape intrinsics are
 `false` or no code, so a program without such literals compiles to the same code as before. A
 type can be both: field 4 then holds a view's source (an object's address, bit 0 clear), a shape
 or 0.

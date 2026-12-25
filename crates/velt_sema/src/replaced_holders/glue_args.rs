@@ -13,6 +13,7 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::PrintErr
         | I::ToString
         | I::ErrorText
+        | I::Uncaught
         | I::Inspect
         | I::TemplateToString
         | I::ConcatToString
@@ -123,6 +124,7 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::ArrayPop
         | I::ArraySwap
         | I::ArrayRemove
+        | I::ArrayTake
         | I::ArrayTruncate
         | I::ArrayClearPair
         | I::ArrayMove
@@ -191,6 +193,7 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::AnyRecordSymbols
         | I::AnySymbolField
         | I::AnyProxyTarget
+        | I::AnyAccessor
         | I::AnyZeroSign
         | I::NoteStdUse
         | I::StdUsed
@@ -217,6 +220,7 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::PromiseWiden
         | I::PromiseSame
         | I::PromiseLazy
+        | I::PromisesHandled
         | I::PerfNow
         | I::IsTypedProxy
         | I::KeepsKeys

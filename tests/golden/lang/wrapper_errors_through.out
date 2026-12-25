@@ -1,0 +1,20 @@
+handed on 2
+handed on caught RangeError: limit
+two levels 2
+two levels caught RangeError: limit
+another name 2
+another name caught RangeError: limit
+by another name 2
+by another name caught RangeError: limit
+optional 2
+optional caught RangeError: limit
+array 2
+array caught RangeError: first
+object's method 2
+object's method caught RangeError: limit
+interface 2
+interface caught RangeError: limit
+held as any 2
+held as any caught RangeError: held
+direct limit
+true 5

@@ -449,8 +449,34 @@ impl Ctx<'_> {
         }
         Ok(a.fields
             .iter()
-            .map(|f| (shape_field(f), f.private_to.is_none()))
+            .map(|f| {
+                let hidden = f.private_to.is_some() || self.protected_field(d, &f.name).is_some();
+                (shape_field(f), !hidden)
+            })
             .collect())
+    }
+
+    /// Adds to `fields`, the public ones of class instance type `t`, its `protected` ones in their
+    /// places: a copy has them, as in JavaScript.
+    pub(crate) fn add_protected_fields(&mut self, t: TyId, fields: &mut Vec<ShapeField>) {
+        let Some((d, args)) = self.class_of(t) else {
+            return;
+        };
+        let all = self.adt(d).map(|a| a.fields.clone()).unwrap_or_default();
+        let mut at = 0;
+        for f in &all {
+            if self.protected_field(d, &f.name).is_some() {
+                let ty = self.subst(f.ty, &args);
+                fields.insert(
+                    at,
+                    ShapeField {
+                        ty,
+                        ..shape_field(f)
+                    },
+                );
+            }
+            at += usize::from(fields.get(at).is_some_and(|x| x.name == f.name));
+        }
     }
 
     /// Interface `iface`'s fields with `args` substituted, inherited ones first, before

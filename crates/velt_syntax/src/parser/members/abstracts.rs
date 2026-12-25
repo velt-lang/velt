@@ -74,6 +74,7 @@ impl<'a> Parser<'a> {
             },
             is_static: mods.is_static,
             is_private: mods.is_private,
+            is_protected: mods.is_protected,
             is_getter: mods.is_getter,
             is_setter: mods.is_setter,
             // `abstract override m()`: makes an inherited method abstract again.
@@ -189,6 +190,7 @@ impl<'a> Parser<'a> {
             },
             is_static: false,
             is_private: false,
+            is_protected: mods.is_protected,
             is_getter: !setter,
             is_setter: setter,
             is_override: mods.is_override,
