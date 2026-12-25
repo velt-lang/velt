@@ -160,7 +160,9 @@ impl<'h> Cx<'h> {
             cycle_facts: |()| () => cx.cycle_facts;
             cycle_roots: |()| () => cx.lw().cycle_roots();
             has_cycle_roots: |()| () => cx.lw().has_cycle_roots();
+            never_made: |d| DefId => cx.never_made_def(d);
             never_taken: |()| () => cx.lw().never_taken();
+            no_cause: |d| DefId => cx.no_cause(d);
             cpu_check: |d| DefId => cx.cpu_check(d);
             debug_info: |()| () => cx.debug.is_some();
             entry_no_steps: |()| () => cx.entry_takes_no_steps();
