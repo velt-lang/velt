@@ -33,7 +33,7 @@ pub(crate) fn reach_again(cx: &mut Ctx, defs: &[DefId]) -> bool {
                 l.prints_containers,
                 l.waiting.len(),
             ),
-            (cx.info.len(), cx.loads_added, cx.lazy.record_hooks),
+            (cx.info.len(), cx.loads_added.len(), cx.lazy.record_hooks),
             (late.defs.len(), late.constructs, late.record_conversion),
             (
                 late.tasks,
