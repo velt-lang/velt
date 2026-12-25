@@ -44,6 +44,9 @@ pub struct Raised {
     /// or an accessor of a std class that a class of the program inherits
     /// ([`Ctx::fix_modes`]).
     pub(crate) fixed: rustc_hash::FxHashSet<DefId>,
+    /// The functions that call what was raised (`ownership::std_callers`), whose bodies' calls
+    /// follow once the freeze lifts.
+    pub(crate) callers: rustc_hash::FxHashSet<DefId>,
 }
 
 /// A class's vtable entries and the slot of each method key, as `AdtInfo` holds them.
@@ -61,7 +64,8 @@ impl super::codec::Codec for Raised {
                 && self.vtables.is_empty()
                 && self.added.is_empty()
                 && self.added_fills.is_empty()
-                && self.fixed.is_empty(),
+                && self.fixed.is_empty()
+                && self.callers.is_empty(),
             "ICE: a unit saved with raised definitions"
         );
     }
@@ -270,6 +274,12 @@ pub(crate) fn apply(cx: &mut Ctx) {
     slots.sort_by_key(|(k, _)| *k);
     for ((iface, slot), (mut_this, params)) in slots {
         write_slot(cx, iface, slot as usize, mut_this, &params);
+    }
+    // After the modes of functions and slots, which the calls read.
+    let mut callers: Vec<_> = raised.callers.into_iter().collect();
+    callers.sort_unstable();
+    for d in callers {
+        crate::ownership::patch_body(cx, d);
     }
     for d in raised.fixed {
         cx.fn_info_mut(d).fixed_modes = true;
