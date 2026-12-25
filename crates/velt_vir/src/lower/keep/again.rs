@@ -230,6 +230,7 @@ impl<'h> Cx<'h> {
             per_object: |d| DefId => cx.per_object(d);
             prelude_error: |()| () => cx.prelude_error();
             prelude_proxy_ty: |()| () => cx.prelude_proxy_ty();
+            proxy_loaded: |()| () => cx.proxy_loaded;
             reaches_fn: |t| TyId => cx.reaches_fn(t);
             referring_closures: |t| TyId => cx.referring_closures(t);
             refers: |t| TyId => cx.refers(t);
