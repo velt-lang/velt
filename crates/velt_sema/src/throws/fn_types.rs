@@ -561,38 +561,39 @@ impl Ctx<'_> {
         s
     }
 
-    /// The type of a field at `span` in module `module` without a type of its own, whose initializer
-    /// is a function of type `t`: where that throws already, [`Ctx::untyped_let_site`] keeps it as
-    /// it is. The initializer was checked before anything was known of calls through `any`: in a
+    /// The type of a field at `span` in module `module` without a written type, whose initializer is
+    /// of type `t`. A function type that throws already [`Ctx::untyped_let_site`] keeps as it is. The
+    /// initializer was checked before anything was known of calls through `any`: in a
     /// program where they throw the type is a site, which takes their `any` too (`readonly get =
     /// retry(load)`, where `retry` gives back a wrapper of `load`, #6841).
     pub(crate) fn untyped_field_site(&mut self, t: TyId, span: Span, module: usize) -> TyId {
         let s = self.untyped_let_site(t, span, module);
         let TyKind::FnPtr {
             params,
-            mut ret,
-            mut throws,
+            ret,
+            throws,
             rest,
         } = self.ty.kind(s).clone()
         else {
             return s;
         };
-        let rejects = self.rejection_error(ret);
-        let own = rejects.unwrap_or(throws);
-        if s != t || own == self.ty.never || !self.any_calls_flagged() {
+        if !self.any_calls_flagged() {
             return s;
         }
-        if let Some(err) = self.site_error(span, module) {
-            let all = self.join_errors(Some(own), Some(err)).unwrap_or(err);
-            match rejects {
-                Some(_) => ret = self.with_rejection_error(ret, all),
-                None => throws = all,
-            }
-        }
+        let taken = self.site_error(span, module);
+        let rejects = self.rejection_error(ret);
+        let own = rejects.unwrap_or(throws);
+        let all = self.join_errors(Some(own), taken).unwrap_or(own);
+        // A wrapper of a function returning a promise may throw its error when called, too.
+        let at_call = taken.filter(|&e| rejects.is_none() || self.any_type() == Some(e));
+        let ret = match rejects {
+            Some(_) => self.with_rejection_error(ret, all),
+            None => ret,
+        };
         let s = self.ty.intern(TyKind::FnPtr {
             params,
             ret,
-            throws,
+            throws: at_call.map_or(throws, |_| all),
             rest,
         });
         self.record_fn_site(span, module, s);
