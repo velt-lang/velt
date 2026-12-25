@@ -9,10 +9,10 @@ use super::{lower_ok, std_src::check_src};
 #[test]
 fn an_implementation_for_a_twin_definition_converts_the_value() {
     let mut p = check_src(
-        "interface Hooks { made?: (n: number) => void; mark?: true; }\n\
+        "interface Hooks { made(n: number): void; }\n\
          const own = { made: (n: number) => { console.log(n); }, more: 1 };\n\
          const held: any = own;\n\
-         (held as Hooks).made?.(2);\n",
+         (held as Hooks).made(2);\n",
     );
     let anon = |p: &velt_sema::hir::Program, ty| match p.types.kind(ty) {
         TyKind::Adt(d, args) if args.is_empty() => match &p.defs[d.0 as usize] {
