@@ -438,6 +438,10 @@ impl FnCx<'_, '_> {
             Ok(text) => return text,
             Err(h) => h,
         };
+        let h = match self.concat_loose_value_of(h) {
+            Ok(text) => return text,
+            Err(h) => h,
+        };
         let h = match self.concat_option_value_of(h) {
             Ok(text) => return text,
             Err(h) => h,
