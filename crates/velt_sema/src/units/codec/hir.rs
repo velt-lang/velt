@@ -670,7 +670,8 @@ enums! {
         278 => ArrayTake,
         279 => PromisesHandled,
         280 => AnyAccessor,
-        // The next new one is 281 (a tag is a `u16`, #4702).
+        281 => AnyHasAccessor,
+        // The next new one is 282 (a tag is a `u16`, #4702).
     }
 }
 
