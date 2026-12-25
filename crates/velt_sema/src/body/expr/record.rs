@@ -330,6 +330,8 @@ impl FnCx<'_, '_> {
             return h;
         }
         let obj = self.expr(object, None, Want::Borrow);
+        // A record in a record (`delete r["a"]["b"]`): what Node says where it is missing.
+        let obj = self.record_present(obj, "TypeError: Cannot convert undefined or null to object");
         let Some((k, _)) = self.record_args(obj.ty) else {
             if !self.cx.ty.is_bottom(obj.ty) {
                 let tn = self.cx.display(obj.ty);

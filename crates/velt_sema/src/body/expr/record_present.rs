@@ -53,6 +53,21 @@ impl FnCx<'_, '_> {
         self.record_present(h, &msg)
     }
 
+    /// `h` (the object of `h.prop = v`, or of `h.prop += v` where not `set`) as its `V` where that
+    /// is a record, whose key `prop` is then written (`r.a.b = 5`); any other as it is.
+    pub(super) fn present_record(&mut self, h: hir::Expr, prop: &str, set: bool) -> hir::Expr {
+        let record = (self.trusted_value(&h)).is_some_and(|v| self.record_args(v).is_some());
+        match (record, set) {
+            (false, _) => h,
+            (true, false) => self.record_present_member(h, prop),
+            (true, true) => {
+                let msg =
+                    format!("TypeError: Cannot set properties of undefined (setting '{prop}')");
+                self.record_present(h, &msg)
+            }
+        }
+    }
+
     /// `h` (the object of `h[index]`) as its `V`. Node's message names the key's value: a
     /// literal key's is known here, a variable's is read when the check fails. `set`: the object
     /// of `h[index] = v`, which Node tests as it writes.
