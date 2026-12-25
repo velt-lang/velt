@@ -16,7 +16,7 @@ impl super::Cx<'_> {
     /// Param modes (`this` first) of interface method `slot`: the join over the default and
     /// every implementation (`BorrowMut` if any of them modifies the param); `None` when
     /// nothing implements the interface.
-    fn dyn_modes(&mut self, iface: DefId, slot: u32) -> Option<Vec<PassMode>> {
+    pub(in crate::lower) fn dyn_modes(&mut self, iface: DefId, slot: u32) -> Option<Vec<PassMode>> {
         super::record::answer("dyn_modes", (iface, slot), || {
             self.find_dyn_modes(iface, slot)
         })
@@ -91,7 +91,7 @@ impl FnLower<'_, '_> {
     /// The receiver of a vtable call. Entries borrow it (an owning target, such as an async
     /// method, takes its own reference in its thunk), so a receiver that sema moved into the
     /// call (its last use, when the method owns `this`) is a temporary dropped after the call.
-    fn receiver(&mut self, recv: &hir::Expr) -> Operand {
+    pub(super) fn receiver(&mut self, recv: &hir::Expr) -> Operand {
         if super::moved_args::is_moved(recv) {
             let v = self.consume(recv);
             let ty = self.sub(recv.ty);
@@ -115,7 +115,7 @@ impl FnLower<'_, '_> {
     /// method on the object read before, so the receiver gets a reference of its own for the
     /// call, as a class method's receiver does (`lower_args`). Arguments that run no code that
     /// can change memory or write a local leave the receiver as it was read.
-    fn hold_receiver(&mut self, rv: Operand, args: &[hir::Expr]) -> Operand {
+    pub(super) fn hold_receiver(&mut self, rv: Operand, args: &[hir::Expr]) -> Operand {
         // A frozen receiver changes for nobody, and is not counted (frozen.rs).
         if self.frozen_root(&args[0]) {
             return rv;
@@ -170,6 +170,24 @@ impl FnLower<'_, '_> {
         let rv = self.hold_receiver(rv, args);
         let on = self.spawned_on(&rv, cls, transfer);
         let obj = self.rvalue_temp(Ty::Ptr, Rvalue::Use(rv));
+        if self.cx.proxiable(cls) && !transfer {
+            if let Some(name) = self.accessor_name(method, args.len()) {
+                let ret = self.sub(ty);
+                let at = (obj.clone(), cls, slot);
+                return match args.get(1) {
+                    // (A vtable's code borrows what it is given.)
+                    Some(v) => {
+                        let value = (&*name, v, PassMode::Borrow);
+                        self.proxy_setter_write(&obj, value, |lw, value| {
+                            lw.accessor_entry_call(at, value, (ret, throws))
+                        })
+                    }
+                    None => self.proxy_getter_read(&obj, (&name, ret), |lw| {
+                        lw.accessor_entry_call(at, vec![], (ret, throws))
+                    }),
+                };
+            }
+        }
         let entry = match self.cx.proxiable(cls) {
             true => {
                 let member = self.slot_method_name(cls, slot);

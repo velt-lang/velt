@@ -106,8 +106,13 @@ impl FnLower<'_, '_> {
         if let Some(v) = self.await_any_promise_cast(inner) {
             return v;
         }
-        let fut = self.take_promise(inner);
         let pty = self.sub(inner.ty);
+        if let Some(leaf) = self.awaited_leaf(inner, pty) {
+            self.raw_leaf = true;
+            let fut = self.take_promise(inner);
+            return self.await_heap(fut, leaf);
+        }
+        let fut = self.take_promise(inner);
         self.await_heap(fut, pty)
     }
 
@@ -358,35 +363,65 @@ impl FnLower<'_, '_> {
         &mut self,
         drop_held: impl for<'a, 'b, 'c> Fn(&'c mut FnLower<'a, 'b>) + 'static,
     ) -> bool {
-        if self.in_std() || self.asyncx.as_ref().is_some_and(|a| a.forwarder) {
+        if !self.takes_steps() {
             return false;
         }
-        self.step(drop_held)
+        self.step(None, drop_held)
+    }
+
+    /// The first step of an inline `Promise.all` that settled: its reaction, `mark` what
+    /// `all_mark` kept of the inputs that settled before the last.
+    pub(super) fn reaction_step(
+        &mut self,
+        mark: Option<vir::Local>,
+        drop_held: impl for<'a, 'b, 'c> Fn(&'c mut FnLower<'a, 'b>) + 'static,
+    ) -> bool {
+        if !self.takes_steps() {
+            return false;
+        }
+        self.step(mark, drop_held)
+    }
+
+    /// Does an `await` here take a step (see [`await_step`](Self::await_step))?
+    pub(super) fn takes_steps(&self) -> bool {
+        !self.in_std() && !self.asyncx.as_ref().is_some_and(|a| a.forwarder)
+    }
+
+    /// Is the task's await word (`*(*cx)`) not 0: another job of the task may run first?
+    pub(super) fn others_queued(&mut self, cx: &Operand) -> Operand {
+        let cxp = self.operand_place(cx.clone(), Ty::Ptr);
+        let wp = self.copy_to_temp(Operand::Copy(proj(&cxp, Proj::Deref(Ty::Ptr))), Ty::Ptr);
+        let wpp = self.operand_place(Operand::Copy(Place::local(wp)), Ty::Ptr);
+        let w = self.copy_to_temp(Operand::Copy(proj(&wpp, Proj::Deref(Ty::U32))), Ty::U32);
+        self.rvalue_temp(
+            Ty::Bool,
+            Rvalue::Binary(BinOp::Ne, Operand::Copy(Place::local(w)), cint(0, Ty::U32)),
+        )
     }
 
     /// The step itself ([`await_step`](Self::await_step)), in std code too: async generators
     /// take Node's steps in every caller (generator.rs).
     pub(super) fn step(
         &mut self,
+        mark: Option<vir::Local>,
         drop_held: impl for<'a, 'b, 'c> Fn(&'c mut FnLower<'a, 'b>) + 'static,
     ) -> bool {
         if self.dead() || self.cx.takes_no_steps() || self.entry_no_steps {
             return false;
         }
         let cx = self.poll_cx();
-        let cxp = self.operand_place(cx.clone(), Ty::Ptr);
-        let wp = self.copy_to_temp(Operand::Copy(proj(&cxp, Proj::Deref(Ty::Ptr))), Ty::Ptr);
-        let wpp = self.operand_place(Operand::Copy(Place::local(wp)), Ty::Ptr);
-        let w = self.copy_to_temp(Operand::Copy(proj(&wpp, Proj::Deref(Ty::U32))), Ty::U32);
-        let busy = self.rvalue_temp(
-            Ty::Bool,
-            Rvalue::Binary(BinOp::Ne, Operand::Copy(Place::local(w)), cint(0, Ty::U32)),
-        );
+        let busy = self.others_queued(&cx);
         let (slow, done) = (self.new_block(), self.new_block());
         self.branch(busy, slow, done);
         self.switch_to(slow);
         let t = self.temp(Ty::U64);
-        self.sched_job(Job::AwaitTick, vec![cx], Some(Place::local(t)));
+        match mark {
+            Some(m) => {
+                let args = vec![cx, Operand::Copy(Place::local(m)), Self::cbool(true)];
+                self.sched_job(Job::AllTick, args, Some(Place::local(t)));
+            }
+            None => self.sched_job(Job::AwaitTick, vec![cx], Some(Place::local(t))),
+        }
         let queued = self.rvalue_temp(
             Ty::Bool,
             Rvalue::Binary(BinOp::Ne, Operand::Copy(Place::local(t)), cint(0, Ty::U64)),
@@ -410,6 +445,14 @@ impl FnLower<'_, '_> {
         true
     }
 
+    /// `check_result` of what an `await` gives.
+    pub(super) fn check_awaited(&mut self, res: vir::Local, ret: TyId, err: TyId) -> Operand {
+        self.awaited_error = true;
+        let v = self.check_result(res, ret, err);
+        self.awaited_error = false;
+        v
+    }
+
     /// Move the result out of a finished state (at `ptr + 0`); a `Result` from a throwing
     /// child is checked like a call result (error → handler or propagate).
     fn take_result(&mut self, ptr: Operand, ret: TyId, throws: Option<TyId>) -> Operand {
@@ -419,7 +462,7 @@ impl FnLower<'_, '_> {
                 let rty = self.cx.intern(TyKind::Result(ret, e));
                 let rv = self.cx.ty(rty);
                 let t = self.copy_to_temp(Operand::Copy(proj(&base, Proj::Deref(rv))), rv);
-                self.check_result(t, ret, e)
+                self.check_awaited(t, ret, e)
             }
             None => match self.cx.ty(ret) {
                 Ty::Unit => unit(),
@@ -543,7 +586,7 @@ impl FnLower<'_, '_> {
             }
         });
         match (res, err) {
-            (Some(r), Some(e)) => self.check_result(r, ty, e),
+            (Some(r), Some(e)) => self.check_awaited(r, ty, e),
             (Some(r), None) => self.owned_result(Some(r), ty),
             (None, _) => unit(),
         }

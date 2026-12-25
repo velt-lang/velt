@@ -12,10 +12,12 @@
 //! A function is an object too: an object type (not a function with properties) is filled from
 //! a function's properties (any_fn_props.rs), also in a program with proxies, since a function
 //! is never a view: sigx's `(dispose as { __sigxDisposed?: boolean }).__sigxDisposed`.
+//! So is a string at a type with its `length`, where only members of the result are read
+//! (`ObjectViews::strings`): anything else would tell the new object from the string.
 
 use velt_sema::hir::{self, TyId};
 
-use super::any::{TAG_FUNCTION, TAG_OBJECT};
+use super::any::{TAG_FUNCTION, TAG_OBJECT, TAG_STRING};
 use super::any_cast_lacks::Getter;
 use super::glue::Glue;
 use super::hook_calls::{self as hooks, ty as hty, Construct, HookTy};
@@ -48,6 +50,8 @@ impl FnLower<'_, '_> {
         let objects = self.object_fills(ty, src.is_some());
         let callable = (self.cx.adt_def(d).fields.first()).is_some_and(|f| f.name == "#call");
         let functions = !callable && self.fills_with(ty, src.is_some(), true);
+        // At a site that takes a string, only one: the rest of the conversion takes any other value.
+        let strings = std::mem::take(&mut self.string_fill) && functions;
         if !(objects || functions) {
             return;
         }
@@ -67,6 +71,7 @@ impl FnLower<'_, '_> {
             lw.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, tag.clone(), c))
         };
         let is_obj = match (objects, functions) {
+            _ if strings => is(self, TAG_STRING),
             (true, false) => is(self, want),
             (false, _) => is(self, TAG_FUNCTION),
             (true, true) => {
@@ -123,7 +128,7 @@ impl FnLower<'_, '_> {
                 // The function itself, checked as the call signature's type.
                 let f = self.share_value(Operand::Copy(p.clone()), any);
                 self.assign(tmp.clone(), Rvalue::Use(f));
-                ops.push(self.any_unbox(&tmp, any, fty));
+                ops.push(self.any_unbox_member(&tmp, fty));
                 continue;
             }
             // Read from an object of a known type without a box (any_known_source.rs).
@@ -157,7 +162,7 @@ impl FnLower<'_, '_> {
                 None => self.any_get_str(&data, &desc, ka, ta),
             }
             if !optional {
-                let mut v = self.any_unbox(&tmp, any, fty);
+                let mut v = self.any_unbox_member(&tmp, fty);
                 if let Some((val, read)) = read {
                     self.assign(val.clone(), Rvalue::Use(v));
                     self.goto(read);
@@ -198,13 +203,13 @@ impl FnLower<'_, '_> {
             let v = match self.cx.cell_field(ty, i as u32) {
                 // Held out of line: a new cell holding the value.
                 Some((cell, value)) => {
-                    let inner = self.any_unbox(&tmp, any, value);
+                    let inner = self.any_unbox_member(&tmp, value);
                     let obj = self.alloc_object_raw(cell);
                     let fp = self.field_place(&obj, cell, 0);
                     self.store(fp, inner);
                     Operand::Copy(obj)
                 }
-                None => self.any_unbox(&tmp, any, fty),
+                None => self.any_unbox_member(&tmp, fty),
             };
             self.assign(val.clone(), Rvalue::Use(v));
             self.assign(
@@ -268,8 +273,8 @@ impl FnLower<'_, '_> {
 
     /// In `AnyTo` to the union `ty` (`n` variants) of the `any` at `p` (of type `from`, owned)
     /// that holds none of its members, in a program without proxies: an object of another type
-    /// built as the union's first member [`Self::any_object_fill`] fills, into `out`, and on to
-    /// `done`, as sema's conversion of a union in the program's own code does member by member
+    /// built as the first member it fits (any_union_object.rs) of those [`Self::any_object_fill`]
+    /// fills, into `out`, and on to `done`, as sema's conversion of a union in the program's own code does member by member
     /// (`o as Leaf | string`). Glue converts a union this way where the target is a type
     /// argument (`cur as T` of an array view's element, #5312); anything else goes on in the
     /// current block. With proxies it is a view (any_view.rs `union_object_view`).
@@ -282,30 +287,24 @@ impl FnLower<'_, '_> {
         out: &Place,
         done: BlockId,
     ) {
-        for v in 0..n {
-            let [pt] = self.cx.variant_tys(ty, v)[..] else {
-                continue;
-            };
-            if !self.object_fills(pt, false) {
-                continue;
-            }
-            let vt = self.cx.ty(pt);
-            let val = Place::local(self.temp(vt));
-            let made = self.new_block();
-            self.any_object_fill(p, (from, None), pt, &val, made);
-            let other = self.new_block();
-            self.goto(other);
-            self.switch_to(made);
-            let vp = proj(out, Proj::Cast(self.cx.view(ty, v)));
-            self.assign(
-                proj(&vp, Proj::Field(0)),
-                Rvalue::Use(cint(v as i128, Ty::U32)),
-            );
-            self.assign(proj(&vp, Proj::Field(1)), Rvalue::Use(Operand::Copy(val)));
-            self.goto(done);
-            self.switch_to(other);
-            return;
-        }
+        let members: Vec<(u32, TyId)> = (0..n)
+            .filter_map(|v| match self.cx.variant_tys(ty, v)[..] {
+                [pt] if self.object_fills(pt, false) => Some((v, pt)),
+                _ => None,
+            })
+            .collect();
+        self.union_object_member(p, ty, &members, |lw, v, pt| {
+            let vt = lw.cx.ty(pt);
+            let val = Place::local(lw.temp(vt));
+            let made = lw.new_block();
+            lw.any_object_fill(p, (from, None), pt, &val, made);
+            let other = lw.new_block();
+            lw.goto(other);
+            lw.switch_to(made);
+            lw.union_member_into(ty, v, val, out);
+            lw.goto(done);
+            lw.switch_to(other);
+        });
     }
 }
 

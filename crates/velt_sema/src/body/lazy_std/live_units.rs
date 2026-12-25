@@ -36,6 +36,7 @@ pub(crate) fn walk_units_program(cx: &mut Ctx, entry: Option<DefId>) -> FxHashSe
     // whole-program check initializes it.
     mark_slots(cx, &loaded);
     seed_units(cx, base, &loaded);
+    super::own_json::own_json_root(cx, base);
     super::super::units_restart(cx);
     walk_units_on(cx, loaded)
 }
@@ -59,6 +60,7 @@ fn walk_units_more(cx: &mut Ctx, from: usize) -> FxHashSet<DefId> {
     // A module slot or C export added since, of a loaded module.
     mark_slots(cx, &loaded);
     super::roots::seed_units_from(cx, from.max(program_base(cx) as usize));
+    super::own_json::own_json_root(cx, from.max(program_base(cx) as usize));
     if new.contains(&true) {
         units_loaded_more(cx, &loaded, &new);
         seed_units_named(cx, program_base(cx) as usize, &new);
@@ -425,6 +427,30 @@ pub(crate) fn program_walk<T>(cx: &mut Ctx, f: impl FnOnce(&mut Ctx) -> T) -> T 
     out
 }
 
+/// Runs `f`, which asks what live code does (`Lazy::live`), such as which types it converts an `any`
+/// to: in a check by units, with the state the program's walk ended in, as the check's own has
+/// nothing of it ([`units_live_set`]).
+pub(super) fn as_walked<T>(cx: &mut Ctx, f: impl FnOnce(&mut Ctx) -> T) -> T {
+    if !cx.units || cx.units_stage == crate::units::Stage::Std {
+        return f(cx);
+    }
+    program_walk(cx, |cx| {
+        if walk_base(cx).is_none() {
+            return f(cx);
+        }
+        units_live_set(cx);
+        let Some(mut walked) = cx.units_walked.as_ref().map(|w| w.lazy.clone()) else {
+            return f(cx);
+        };
+        // What the walk reached, for `f` to ask ([`walks`]).
+        walked.units_live_memo = cx.lazy.units_live_memo.clone();
+        let saved = std::mem::replace(&mut cx.lazy, *walked);
+        let out = f(cx);
+        cx.lazy = saved;
+        out
+    })
+}
+
 /// [`walk_base`], or `Ctx::unit_base` where there is none.
 fn program_base(cx: &Ctx) -> u32 {
     walk_base(cx).unwrap_or(cx.unit_base)
@@ -434,7 +460,7 @@ fn program_base(cx: &Ctx) -> u32 {
 #[derive(Clone)]
 pub(crate) struct UnitsWalked {
     /// Lazy std's state at the walk's end.
-    lazy: Box<super::super::Lazy>,
+    pub(super) lazy: Box<super::super::Lazy>,
     /// How many definition records there were: the walk saw those below it.
     seen: usize,
 }
@@ -637,6 +663,12 @@ pub(crate) fn units_loaded_modules(cx: &Ctx) -> Vec<bool> {
         }
     }
     loaded
+}
+
+/// The modules lazy std loads for the program before its bodies are checked: those it starts from
+/// ([`units_loaded_modules`]) and what they import.
+pub(crate) fn first_loaded(cx: &Ctx) -> Vec<bool> {
+    import_closure(cx, &units_loaded_modules(cx))
 }
 
 /// Is `module` one of the prelude's (`std/prelude/…`) that the program loads: not a global loaded

@@ -70,7 +70,14 @@ impl FnLower<'_, '_> {
             return None;
         }
         let mut any: Option<Operand> = None;
-        for (e, t) in parts.iter().filter_map(|p| p.1.as_ref()) {
+        for (p, source) in &parts {
+            let (PlanPart::Source { local, .. }, Some((e, t))) = (p, source) else {
+                continue;
+            };
+            if let Some(copy) = self.kept_now(&s.sources, *local) {
+                any = Some(self.or_word(any, Operand::Copy(copy)));
+                continue;
+            }
             let at = self.place_expr(e);
             if self.dead() {
                 return None;
@@ -85,11 +92,16 @@ impl FnLower<'_, '_> {
         let Some(slot) = self.extras_place(at, t) else {
             return any;
         };
-        let w = self.rvalue_temp(Ty::U64, Rvalue::Cast(Operand::Copy(slot), Ty::U64));
-        Some(match any {
+        Some(self.or_word(any, Operand::Copy(slot)))
+    }
+
+    /// `any` or-ed with the pointer `v`.
+    fn or_word(&mut self, any: Option<Operand>, v: Operand) -> Operand {
+        let w = self.rvalue_temp(Ty::U64, Rvalue::Cast(v, Ty::U64));
+        match any {
             Some(a) => self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::BitOr, a, w)),
             None => w,
-        })
+        }
     }
 
     /// On to `take` where a source of `parts` has kept keys: one test for those that are always
@@ -101,6 +113,10 @@ impl FnLower<'_, '_> {
                 continue;
             };
             if self.cx.extras_slot(*t).is_none() {
+                continue;
+            }
+            if let Some(copy) = self.kept_now(&s.sources, *local) {
+                any = Some(self.or_word(any, Operand::Copy(copy)));
                 continue;
             }
             let missing = self.source_missing(&s.sources, *local, path);
@@ -152,10 +168,33 @@ impl FnLower<'_, '_> {
                 (PlanPart::Key(i), _) => keys.push(*i),
                 (PlanPart::Source { local, path, .. }, Some((x, t))) => {
                     self.spread_fields(&e, &std::mem::take(&mut keys), ty);
+                    let now = self.kept_now(&s.sources, *local);
+                    let after = now.map(|copy| {
+                        let (none, after) = (self.new_block(), self.new_block());
+                        let some = self.non_null(Operand::Copy(copy.clone()));
+                        self.when(some, none);
+                        self.spread_taken(&e, (&copy, *t), ty);
+                        // Nothing to drop later: elsewhere there is no copy.
+                        if self.take_temp(&copy) {
+                            self.drop_glue(copy, *t);
+                        }
+                        self.goto(after);
+                        self.switch_to(none);
+                        after
+                    });
                     let missing = self.source_missing(&s.sources, *local, path);
                     let at = self.place_expr(x);
-                    self.spread_taken(&e, (&at, *t), ty);
-                    if let Some(next) = missing {
+                    match after {
+                        // The literal's only source: here, it has some.
+                        Some(_) if self.held_order(&at).is_some() => {
+                            self.terminate(vir::Terminator::Unreachable);
+                            self.switch_to(after.expect("ICE: matched"));
+                            continue;
+                        }
+                        Some(_) => self.spread_own(&e, &at, *t),
+                        None => self.spread_taken(&e, (&at, *t), ty),
+                    }
+                    for next in missing.into_iter().chain(after) {
                         self.goto(next);
                         self.switch_to(next);
                     }
@@ -383,7 +422,7 @@ impl FnLower<'_, '_> {
     }
 
     /// The array at `p`, of type `sa`, as a hook's argument.
-    fn array_arg(&mut self, p: &Place, sa: TyId) -> Operand {
+    pub(super) fn array_arg(&mut self, p: &Place, sa: TyId) -> Operand {
         match self.cx.ty(sa) {
             Ty::Ptr => Operand::Copy(p.clone()),
             _ => self.addr(p.clone()),
@@ -392,7 +431,7 @@ impl FnLower<'_, '_> {
 
     /// Is the pointer at `at`, of type `t`, a typed proxy or a view of another object, which has no
     /// hidden field? `None` for a type that has neither.
-    fn stands_for(&mut self, at: &Place, t: TyId) -> Option<Operand> {
+    pub(super) fn stands_for(&mut self, at: &Place, t: TyId) -> Option<Operand> {
         if !self.cx.proxiable(t) || self.cx.ty(t) != Ty::Ptr {
             return None;
         }
@@ -400,8 +439,19 @@ impl FnLower<'_, '_> {
         Some(self.proxy_tagged(p))
     }
 
+    /// The object at `at` of type `t` is spread next, the keys of its type alone.
+    fn spread_own(&mut self, e: &Place, at: &Place, t: TyId) {
+        let TyKind::Adt(d, _) = self.cx.kind(t) else {
+            return;
+        };
+        let str_ = self.cx.str_ty();
+        let sa = self.cx.intern(TyKind::Array(str_));
+        let keys = self.field_keys(None, at, t, d, 0);
+        self.spread_placed(e, &keys, sa);
+    }
+
     /// The object at `at` of type `t` is spread next into the one of type `into`.
-    fn spread_taken(&mut self, e: &Place, (at, t): (&Place, TyId), into: TyId) {
+    pub(super) fn spread_taken(&mut self, e: &Place, (at, t): (&Place, TyId), into: TyId) {
         let TyKind::Adt(d, _) = self.cx.kind(t) else {
             return;
         };

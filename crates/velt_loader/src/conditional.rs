@@ -7,6 +7,7 @@
 //! its own modules; std's are internal files of a module, never a module a program imports.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use velt_common::{std_modules, Span};
 use vpm::imports::{self, ImportMap, Variant, DEFAULT, STD_IMPORTS_FILE};
@@ -62,7 +63,7 @@ struct Scope {
     owner: String,
     /// The directory the variants' paths are relative to.
     base: PathBuf,
-    map: ImportMap,
+    map: Arc<ImportMap>,
     std: bool,
 }
 
@@ -85,7 +86,7 @@ impl Loader<'_, '_> {
             Origin::Std(root) => Scope {
                 owner: "the standard library".into(),
                 base: root.clone(),
-                map: self.std_imports(root).clone(),
+                map: Arc::clone(self.std_imports(root)),
                 std: true,
             },
             _ => package_scope(spec, importer, self.opts.packages)?,
@@ -124,7 +125,7 @@ impl Loader<'_, '_> {
 
     /// std's conditional imports: `std/imports.velt` below `root`, read once (none without the
     /// file; its errors are reported in it).
-    fn std_imports(&mut self, root: &Path) -> &ImportMap {
+    fn std_imports(&mut self, root: &Path) -> &Arc<ImportMap> {
         if self.std_imports.is_none() {
             let path = root.join(STD_IMPORTS_FILE);
             let map = match self.read(&path) {
@@ -140,9 +141,9 @@ impl Loader<'_, '_> {
                 }
                 Err(_) => ImportMap::new(),
             };
-            self.std_imports = Some(map);
+            self.std_imports = Some(Arc::new(map));
         }
-        self.std_imports.get_or_insert_with(ImportMap::new)
+        self.std_imports.get_or_insert_with(Default::default)
     }
 }
 
@@ -197,7 +198,7 @@ fn package_scope(
         Some(p) => Ok(Scope {
             owner: format!("package `{}`", p.name),
             base: p.root,
-            map: p.map,
+            map: Arc::new(p.map),
             std: false,
         }),
         None => Err((
@@ -285,7 +286,7 @@ pub(super) fn resolve(
             Scope {
                 owner: String::new(),
                 base: root.to_path_buf(),
-                map,
+                map: Arc::new(map),
                 std: true,
             }
         }

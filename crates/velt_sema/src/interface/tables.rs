@@ -47,7 +47,9 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         any_calls_throw,        // "flags"
         proxy_field_errors,     // "flags"
         any_generators,         // "flags"
+        any_generator_casts,    // "flags"
         closes_delegates,       // "flags"
+        gives_cause,            // "flags"
         upcasts,                // "implementations"
         upcast_impls,           // "implementations"
         cpu_targets: _,         // Per function.
@@ -74,6 +76,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         added_keys,             // "dynamic members"
         extra_keys,             // "type tables"
         extra_sources,          // "type tables"
+        any_rejecting,          // "type tables"
         source_members,         // "type tables"
         symbol_members,         // "type tables"
     } = h.p;
@@ -174,6 +177,9 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
     let extra = h.sorted_names(extra_keys.iter().copied());
     let mut sources = h.tys(extra_sources);
     sources.sort_unstable();
+    // Whose promises have the layout of one that rejects.
+    let mut rejecting = h.tys(any_rejecting);
+    rejecting.sort_unstable();
     let mut members: Vec<(&str, hir::ThisUse)> = (source_members.iter())
         .map(|&(d, this)| (h.name(d), this))
         .collect();
@@ -181,7 +187,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
     let symbols: Vec<(&str, &str)> = (symbol_members.iter())
         .map(|(n, d)| (n.as_str(), h.name(*d)))
         .collect();
-    let extra = (extra, sources, members, symbols);
+    let extra = (extra, sources, members, rejecting, symbols);
     let type_tables = finish((unordered(anon), unordered(unions), ops, keys, extra));
 
     let mut counted = h.tys(counted_objects);
@@ -191,8 +197,15 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
             ty,
             slots,
             deferred,
+            process,
+            fns,
         } = m;
-        (h.ty(*ty), h.names(slots.iter().copied()), deferred)
+        (
+            h.ty(*ty),
+            h.names(slots.iter().copied()),
+            deferred,
+            (process, h.names(fns.iter().copied())),
+        )
     });
     // As a set: two stubs may share a name.
     let mut reached = h.sorted_names(unchecked.iter().copied());
@@ -280,7 +293,8 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         any_calls_throw,
         proxy_field_errors,
         any_generators,
-        closes_delegates,
+        any_generator_casts,
+        (closes_delegates, gives_cause),
     );
     let flags = finish((bits, format!("{hooks_demanded:?} {c_callbacks}")));
     vec![

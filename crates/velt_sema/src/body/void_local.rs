@@ -10,7 +10,8 @@ use velt_syntax::ast;
 
 use super::pattern::BindCtx;
 use super::{FnCx, Want};
-use crate::hir::{self, TyId};
+use crate::defs::DefInfo;
+use crate::hir::{self, TyId, TyKind};
 
 impl FnCx<'_, '_> {
     /// `r = log("y")` into a place of type `undefined` (a variable holding a `void` result, one
@@ -22,6 +23,26 @@ impl FnCx<'_, '_> {
         match v.ty == self.cx.ty.unit && place.ty == undefined {
             true => self.void_as_undefined(v),
             false => v,
+        }
+    }
+
+    /// `h`, the body of an arrow without a result type: the `undefined` of a `void` read
+    /// ([`Self::void_read`]) is that `void` again, so `(a) => a.input` gives nothing, as
+    /// `() => log("x")` does.
+    pub(super) fn void_read_result(&mut self, h: hir::Expr) -> hir::Expr {
+        use hir::ExprKind as H;
+        if h.ty != self.cx.ty.undefined() {
+            return h;
+        }
+        match h.kind {
+            H::Block(mut b)
+                if b.stmts.len() == 1
+                    && matches!(b.value.as_deref(), Some(v) if matches!(v.kind, H::Lit(hir::Lit::Null))) =>
+            {
+                b.value = None;
+                self.mk(H::Block(b), self.cx.ty.unit, h.span)
+            }
+            kind => hir::Expr { kind, ..h },
         }
     }
 
@@ -39,10 +60,18 @@ impl FnCx<'_, '_> {
     /// allows. `None` for any other `return`.
     pub(crate) fn undefined_returned(&mut self, e: &ast::Expr, ret: TyId) -> Option<hir::Expr> {
         let undefined = self.cx.ty.undefined();
-        if ret != self.cx.ty.unit || self.trial_type(e) != Some(undefined) {
+        if ret != self.cx.ty.unit
+            || self.trial_type(e) != Some(undefined) && !self.is_awaited_nothing(e)
+        {
             return None;
         }
         let h = self.expr(e, None, Want::Move);
+        Some(self.undefined_as_void(h))
+    }
+
+    /// `h`, an `undefined`, where a `void` is expected (`send(r)` with `send: (x: void) => ..`):
+    /// `h` run, which leaves nothing to keep.
+    pub(crate) fn undefined_as_void(&mut self, h: hir::Expr) -> hir::Expr {
         let span = h.span;
         let stmt = hir::Stmt {
             kind: hir::StmtKind::Expr(h),
@@ -53,7 +82,50 @@ impl FnCx<'_, '_> {
             value: None,
             span,
         };
-        Some(self.mk(hir::ExprKind::Block(block), ret, span))
+        self.mk(hir::ExprKind::Block(block), self.cx.ty.unit, span)
+    }
+
+    /// `h`, a value read where `exp` is expected: a parameter, field or element of type `void`
+    /// (`args.input` of a `HandlerArgs<void>`) is the `undefined` it holds (#930), and so is the
+    /// result of a function declared to return a `T` that is `void` here (`box.get()`). Any other
+    /// call that gives nothing stays one: its uses are reported or handled where they are.
+    pub(super) fn void_read(&mut self, h: hir::Expr, exp: Option<TyId>, want: Want) -> hir::Expr {
+        use hir::ExprKind as H;
+        let unit = self.cx.ty.unit;
+        // `void | null` takes the `void` itself.
+        let wanted = exp.is_some_and(|t| t == unit || self.cx.ty.opt_payload(t) == Some(unit));
+        if h.ty != unit || wanted || want == Want::BorrowMut {
+            return h;
+        }
+        let read = match &h.kind {
+            H::Local(..) | H::Field { .. } | H::Index { .. } => true,
+            H::Call {
+                callee: hir::Callee::Def(d, _),
+                ..
+            } => matches!(&self.cx.info[d.0 as usize],
+                DefInfo::Fn(f) if matches!(self.cx.ty.kind(f.ret), TyKind::Param(_))),
+            _ => false,
+        };
+        if !read {
+            return h;
+        }
+        // `xs[5]` past the end of a `void[]` is `undefined` too: no element is read.
+        let h = match h.kind {
+            H::Index { base, index, .. } => {
+                let stmts = [base, index].map(|e| hir::Stmt {
+                    span: e.span,
+                    kind: hir::StmtKind::Expr(*e),
+                });
+                let block = hir::Block {
+                    stmts: stmts.into(),
+                    value: None,
+                    span: h.span,
+                };
+                self.mk(H::Block(block), unit, h.span)
+            }
+            kind => hir::Expr { kind, ..h },
+        };
+        self.void_as_undefined(h)
     }
 
     /// Is `obj` always `null` or `undefined` (`undefined` alone: a variable holding a `void`

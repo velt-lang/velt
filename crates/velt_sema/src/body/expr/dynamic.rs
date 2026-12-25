@@ -136,6 +136,10 @@ impl FnCx<'_, '_> {
             Ok(kept) => return kept,
             Err(h) => h,
         };
+        // `reject(e)` of a promise without a written error type: checked again with what it takes,
+        // which drops this report (`throws::promise_sites`).
+        let never = self.cx.ty.never;
+        (self.cx).storing_at(h.span, |cx| cx.seed_reject(h.ty, never));
         let f = self.cx.display(h.ty);
         let mut d = Diagnostic::error(format!("an `{f}` value cannot be a `never`"), h.span)
             .with_note("no value has type `never`");
@@ -525,7 +529,7 @@ impl FnCx<'_, '_> {
         self.overload_any.unboxed.push(span);
         // `Partial<I>` of an interface with methods: the value would be copied into a new
         // object, where JavaScript keeps the one value (`utility_partial.rs`).
-        if let Some(iface) = self.cx.partial_target(exp) {
+        if let Some(iface) = self.cx.partial_target(exp).filter(|_| !self.literal_view) {
             let f = self.cx.display(h.ty);
             let d = self.cx.partial_limit_error(&f, exp, iface, span);
             self.cx.error(d);
@@ -545,7 +549,13 @@ impl FnCx<'_, '_> {
             None if self.cx.lit_value(exp).is_some() => Some(vec![exp]),
             None => None,
         };
+        // The promises it holds may reject with anything (#5937): before a union is taken apart.
+        if !self.cx.scopes[self.module].is_std {
+            self.cx.seed_held_promises(exp, false);
+        }
         if let Some(members) = members {
+            // Before the union is taken apart: the generator types are the ones written.
+            self.note_generator_views(exp, span);
             // Not in a union with a float member, which holds the number.
             let keep = self.f.keep_ints && (self.integer_or_null(exp) || self.one_list(&members));
             let outer = std::mem::replace(&mut self.f.keep_ints, keep);
@@ -570,7 +580,6 @@ impl FnCx<'_, '_> {
         // A function: called through `any`, whatever types it was made with (dynamic_as_fn).
         let mut h = h;
         if let TyKind::FnPtr { params, .. } = self.cx.ty.kind(exp).clone() {
-            self.cx.any_to_fn |= !self.cx.scopes[self.module].is_std;
             match self.dynamic_as_fn(h, exp, params.len()) {
                 Ok(g) => return g,
                 Err(back) => h = back,
@@ -588,12 +597,15 @@ impl FnCx<'_, '_> {
         // A promise it holds may reject with anything (#5489).
         let user = !self.cx.scopes[self.module].is_std;
         self.cx.seed_any_promise(exp, user);
+        self.note_generator_views(exp, span);
         self.note_dynamic_iface(exp, span);
         self.note_object_fill(exp);
         self.note_fn_views(exp, span);
         self.cx.note_dyn_object_target(exp);
         let h = self.share_if_place(h);
-        self.any_to_kept(h, exp, span)
+        let h = self.any_to_kept(h, exp, span);
+        self.note_list_view(&h);
+        h
     }
 
     /// `AnyTo` the type `t` of the owned `h`: where a number is kept or stops (`Frame::keep_ints`)

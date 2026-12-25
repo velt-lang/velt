@@ -39,7 +39,7 @@ pub struct LoadState {
     pub(crate) effects: HashMap<PathBuf, bool>,
     pub(crate) skipped: HashMap<(usize, String), Option<(PathBuf, PathBuf)>>,
     pub(crate) harness: Option<usize>,
-    pub(crate) std_imports: Option<vpm::imports::ImportMap>,
+    pub(crate) std_imports: Option<std::sync::Arc<vpm::imports::ImportMap>>,
     /// The build's conditions, which select the variant a `#name` is.
     pub(crate) conditions: Vec<String>,
     /// The old-extension imports already warned about, so a module loaded later doesn't warn again.
@@ -147,6 +147,7 @@ impl<'a, 'o> Loader<'a, 'o> {
             harness: state.harness,
             conditions: conditional::load_conditions(opts),
             std_imports: state.std_imports,
+            std_imports_done: Default::default(),
             variant_checks: vec![],
             variant_tables: HashMap::new(),
             variant_sigs: HashMap::new(),
@@ -202,6 +203,7 @@ fn skeleton(m: &SourceModule, imports: bool) -> SourceModule {
         path: m.path.clone(),
         is_std: m.is_std,
         package: m.package.clone(),
+        worker_class: m.worker_class,
         extra: m.extra,
         file: m.file,
         ast: ast::Module {
@@ -417,6 +419,7 @@ pub fn tls_module(path: &str) -> bool {
 /// need a generator, a cycle.
 const JSON_REPLACE_MODULES: &[&str] = &[
     velt_common::std_module!(lang_hooks_json_replace),
+    velt_common::std_module!(lang_hooks_json_revive),
     velt_common::std_module!(prelude_json_this_walk),
     velt_common::std_module!(prelude_json_any),
     velt_common::std_module!(lang_hooks_console_format_plan),

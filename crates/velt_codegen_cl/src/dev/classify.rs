@@ -73,8 +73,22 @@ fn ambiguous_change(old: &Facts, new: &Facts) -> Option<String> {
         .filter(|k| roles::is_ambiguous(k) && changed(old, new, k))
         .collect();
     keys.sort();
-    keys.first()
-        .map(|k| format!("`{}` has an ambiguous name", roles::display(k)))
+    keys.first().map(|k| ambiguous(k))
+}
+
+/// Why a version is not swapped in, as [`classify`] and `kept::Kept::change` say it.
+pub(crate) const MAIN_CHANGED: &str = "main changed (it already ran)";
+
+pub(crate) fn ambiguous(key: &str) -> String {
+    format!("`{}` has an ambiguous name", roles::display(key))
+}
+
+pub(crate) fn other_signature(key: &str) -> String {
+    format!("the signature of {} changed", roles::display(key))
+}
+
+pub(crate) fn closures_shifted(parent: &str) -> String {
+    format!("closures in {parent} were added or reordered")
 }
 
 /// A value made before the swap points at the table its version had for its type, and code tells
@@ -156,7 +170,7 @@ fn signature_change(old: &Facts, new: &Facts) -> Option<String> {
                 .get(*k)
                 .is_some_and(|f| f.signature != new.funcs[*k].signature)
         })
-        .map(|k| format!("the signature of {} changed", roles::display(k)))
+        .map(|k| other_signature(k))
 }
 
 fn main_change(old: &Facts, new: &Facts) -> Option<String> {
@@ -164,7 +178,7 @@ fn main_change(old: &Facts, new: &Facts) -> Option<String> {
     keys.sort();
     keys.into_iter()
         .find(|k| changed(old, new, k))
-        .map(|_| "main changed (it already ran)".to_string())
+        .map(|_| MAIN_CHANGED.to_string())
 }
 
 fn removed_entry_point(old: &Facts, new: &Facts) -> Option<String> {
@@ -208,7 +222,7 @@ fn shifted_closures(old: &Facts, new: &Facts) -> Option<String> {
                 .iter()
                 .any(|k| new.funcs.contains_key(k) && changed(old, new, k))
         {
-            return Some(format!("closures in {parent} were added or reordered"));
+            return Some(closures_shifted(parent));
         }
     }
     None

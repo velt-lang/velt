@@ -50,34 +50,43 @@ impl FnCx<'_, '_> {
         self.awaiting(h, ty, span)
     }
 
-    /// The value of `yield a` in an async generator yielding `t`: a promise is awaited, as in
-    /// JS (its rejection is thrown at the `yield`; https://veltlang.com/docs/reference/functions/ "Async
-    /// generators").
+    /// The value of `yield a` in an async generator yielding `t`.
     pub(crate) fn yielded_awaiting(&mut self, a: &ast::Expr, t: TyId) -> hir::Expr {
         let h = self.expr(a, Some(t), Want::Move);
+        let h = self.awaited_yield(h, Some(t));
+        self.coerce(h, t)
+    }
+
+    /// The value `h` an async generator yields (`t`: its yield type, unless that is inferred): a
+    /// promise is awaited, as in JS (its rejection is thrown at the `yield`;
+    /// https://veltlang.com/docs/reference/functions/ "Async generators").
+    pub(crate) fn awaited_yield(&mut self, h: hir::Expr, t: Option<TyId>) -> hir::Expr {
+        let span = h.span;
         // An `any` or `unknown` may hold a promise, which JavaScript awaits too (#924).
         if let Some(d @ (Dynamic::Any | Dynamic::Unknown)) = self.cx.dynamic(h.ty) {
-            let span = h.span;
-            let v = self.await_dynamic(h, d, span);
-            return self.coerce(v, t);
+            return self.await_dynamic(h, d, span);
         }
-        let h = match self.cx.ty.kind(h.ty).clone() {
-            TyKind::Promise(v, _) if !matches!(self.cx.ty.kind(t), TyKind::Promise(..)) => {
+        match self.cx.ty.kind(h.ty).clone() {
+            TyKind::Promise(v, _)
+                if !t.is_some_and(|t| matches!(self.cx.ty.kind(t), TyKind::Promise(..))) =>
+            {
                 self.awaited_using_shares(&h);
                 self.await_throws(&h);
-                let span = h.span;
                 self.mk(H::Await(Box::new(h)), v, span)
             }
-            _ if self.yields_promise(t) => h,
-            // One that may be missing, or one among other values.
+            _ if t.is_some_and(|t| self.yields_promise(t)) => h,
+            // One that may be missing, one among other values, or one held in the value of a type
+            // parameter (`param_promise.rs`).
             _ => {
                 self.awaited_using_shares(&h);
-                let span = h.span;
                 self.await_union_with(h, true, span, &mut |s, read, p| s.awaiting(read, p, span))
+                    .or_else(|h| {
+                        let ty = h.ty;
+                        self.param_awaited(h, &mut |s, p| s.awaiting(p, ty, span))
+                    })
                     .unwrap_or_else(|h| h)
             }
-        };
-        self.coerce(h, t)
+        }
     }
 
     /// Is the value a generator yields, of type `t`, a promise, or may it be one?
@@ -97,7 +106,11 @@ impl FnCx<'_, '_> {
     /// function takes one step and returns the awaited promise. A plain value of a union is
     /// returned at once, as `return 5` adds no steps in JS.
     pub(crate) fn async_returned(&mut self, e: &ast::Expr, ret: TyId) -> hir::Expr {
-        let h = self.expr(e, Some(ret), Want::Move);
+        let cleared = self.cleared_operand(e, ret == self.cx.ty.unit);
+        let h = match cleared {
+            Some(x) => self.as_is_expr(x, Some(ret), Want::Move),
+            None => self.expr(e, Some(ret), Want::Move),
+        };
         let span = h.span;
         // The promise is awaited after the enclosing `try` statements are left: what it
         // rejects with is thrown from the function, not into their `catch` blocks.
@@ -115,12 +128,27 @@ impl FnCx<'_, '_> {
             _ if dynamic(self, h.ty) && self.adopts_dynamic(ret) => {
                 Ok(self.adopt_dynamic(h, ret, span))
             }
-            _ => self.await_union_with(h, false, span, &mut |s, read, _| s.adopt(read, ret, span)),
+            _ => {
+                self.await_union_with(h, false, span, &mut |s, read, _| s.adopt(read, ret, span))
+                    .or_else(|h| {
+                        let ty = h.ty;
+                        match awaited(e) {
+                            // What an `await` gave is no promise.
+                            true => Err(h),
+                            false => {
+                                self.param_awaited(h, &mut |s, p| s.return_held(p, (ty, ret), span))
+                            }
+                        }
+                    })
+            }
         };
         self.f.tries = tries;
         match h {
             Ok(h) if h.ty == self.cx.ty.never => h,
-            Ok(h) | Err(h) => self.coerce(h, ret),
+            Ok(h) | Err(h) => match cleared {
+                Some(x) => self.cleared_return(h, x, ret),
+                None => self.coerce(h, ret),
+            },
         }
     }
 
@@ -136,6 +164,7 @@ impl FnCx<'_, '_> {
         self.f.tries = tries;
         match h {
             Ok(h) if h.ty == self.cx.ty.never => h,
+            Ok(h) | Err(h) if ret == self.cx.ty.unit => self.dropped_value(h),
             Ok(h) | Err(h) => self.coerce(h, ret),
         }
     }
@@ -269,13 +298,13 @@ impl FnCx<'_, '_> {
             if e != self.cx.ty.never {
                 self.throw_src(ThrowSrc::Direct(e, h.span));
             }
-            self.await_site(h);
+            self.await_origins(h);
         }
     }
 
-    /// `Promise.allSettled(ps)` / `Promise.any(ps)`: calls of the prelude's `promiseAllSettled` /
-    /// `promiseAny` (std/prelude/promise.velt), so a directly awaited `Promise.any` throws like
-    /// any async call.
+    /// `Promise.allSettled(ps)` / `Promise.any(ps)`: calls of `promiseAllSettled`
+    /// (std/prelude/promise.velt) / `promiseAny` (std/lang/promise/any.velt), so a directly
+    /// awaited `Promise.any` throws like any async call.
     pub(crate) fn prelude_call(
         &mut self,
         name: &str,
@@ -401,6 +430,7 @@ impl FnCx<'_, '_> {
     /// surface where its promise is awaited: the promise's type carries them (`ret` is
     /// `Promise<T, E>`, built from what `d` was known to throw; checked after inference).
     pub(crate) fn call_throws(&mut self, d: DefId, targs: &[TyId], ret: TyId, span: Span) {
+        self.note_effect();
         let f = self.cx.fn_info(d);
         if f.kind == FnKind::Extern || f.is_generator {
             // A generator's errors come out of `next()`, not out of the call creating it.
@@ -745,4 +775,13 @@ fn floating_code(e: &ast::Expr) -> Option<String> {
     };
     let name = source_text(callee);
     (!name.contains("the value")).then(|| format!("{name}(...)"))
+}
+
+/// Is `e` an `await`, possibly parenthesized?
+fn awaited(e: &ast::Expr) -> bool {
+    match &e.kind {
+        ast::ExprKind::Await(_) => true,
+        ast::ExprKind::Paren(inner) => awaited(inner),
+        _ => false,
+    }
 }

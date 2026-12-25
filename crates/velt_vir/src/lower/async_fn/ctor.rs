@@ -140,6 +140,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 }
             }
         }
+        if lw.copies_captures(def) {
+            lw.cycle_safepoint_copying();
+        }
         // Two captures that reach one object get one copy of it (#6555).
         let as_one = lw.copied_captures(def) > 1;
         if as_one {
@@ -167,6 +170,19 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let s = lw.temp(Ty::Agg(info.state));
         lw.init_state(&info, &Place::local(s), vals, false);
         (lw, params, info, s, out)
+    }
+
+    /// Does a call of async closure `def` copy an object it captured ([`take_capture`](Self::take_capture)'s
+    /// last case)?
+    fn copies_captures(&mut self, def: DefId) -> bool {
+        let f = self.cx.fn_def(def);
+        if f.is_generator || !velt_sema::transfer_starts::copies_captures(f) {
+            return false;
+        }
+        f.captures.iter().any(|c| {
+            let ty = self.sub(f.body.locals[c.inner.0 as usize].ty);
+            matches!(c.mode, PassMode::Owned) && self.cx.needs_drop(ty)
+        })
     }
 
     /// How many captures each call of closure `def` copies ([`take_capture`](Self::take_capture)).
@@ -363,6 +379,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
             let v = cap.and_then(|c| {
                 let outer = self.local_target(c.outer)?;
                 let ty = self.info[c.outer.0 as usize].ty;
+                if c.counted {
+                    self.cx.note_share(ty);
+                }
                 Some(match c.mode {
                     PassMode::Borrow | PassMode::BorrowMut => match self.cx.ty(ty) {
                         Ty::Agg(_) => self.addr(outer),

@@ -43,6 +43,7 @@ mod numeric;
 mod object_views;
 mod ops;
 mod pattern;
+pub mod set_flags;
 pub mod spread_lit;
 mod stmt;
 mod table;
@@ -70,7 +71,7 @@ pub use object_views::ObjectViews;
 pub use ops::{BinOp, Lit, LitValue, LogicOp, UnOp};
 pub use pattern::{Arm, Pat, PatKind};
 pub use stmt::{Block, Stmt, StmtKind};
-pub use table::TyTable;
+pub use table::{Mentions, TyTable};
 pub use ty_op::TyOp;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -255,9 +256,8 @@ pub struct Program {
     /// The prelude's `unknown` interface when `any_impl` is set: `Dyn(unknown, [])` is the
     /// other dynamic type (`Dyn(impls[any_impl].iface, [])` is `any`).
     pub unknown: Option<DefId>,
-    /// The prelude's `object` and `Function` interfaces when `any_impl` is set (issue #926):
-    /// `Dyn(object, [])` and `Dyn(Function, [])` are dynamic types too, with the same
-    /// representation and tables as `any`.
+    /// The prelude's `object` and `Function` when `any_impl` is set (issue #926): dynamic types
+    /// too (`Dyn(object, [])`), with the same representation and tables as `any`.
     pub object: Option<DefId>,
     pub function: Option<DefId>,
     /// The spans of the `super.m(args)` calls (hir_encodings.md "Classes"): each is a
@@ -271,7 +271,9 @@ pub struct Program {
     pub dyn_members: Option<HashMap<DefId, Vec<DynMember>>>,
     /// The program can hold an array method under another name (`proxy_method_values.rs`).
     pub array_methods_open: bool,
-    /// The literal names the program's own code calls through `any`, where lowering starts.
+    /// The literal names the program's own code calls through `any`, where lowering starts, and,
+    /// after U+0001 as lowering keeps them, the `stdUsed` names the check alone decides
+    /// (`lazy_std::own_json_used`).
     pub any_call_names: Vec<String>,
     /// The program may call a generator's `throw()` (hir_encodings.md "Generators"): a
     /// generator's resume function then also handles an error thrown in at each `yield`;
@@ -295,10 +297,17 @@ pub struct Program {
     /// an interface it converts as; sema's `throws/any_generators.rs`). Without it, and without
     /// a call through `any` by name, a generic union (`IteratorResult<T>`) isn't boxed for `any`.
     pub any_generators: bool,
+    /// The program converts an `any` to a type that is or holds a generator type that throws
+    /// `any` (#5864): a generator of another error type is one as it is, and its table then has
+    /// an entry giving its error as an `any` (velt_vir `lower/async_fn/gen_error.rs`). Additive.
+    pub any_generator_casts: bool,
     /// A `yield*` passes on the values of a sync generator that is a value (`delegate_close.rs`):
     /// others may hold it, so it is closed where the outer generator is closed, not where that
     /// one is dropped. Leaving a loop over an embedded generator then closes it. Additive.
     pub closes_delegates: bool,
+    /// The program may give an error a `cause` (sema's `names_cause.rs` `gives_cause`). Without it
+    /// what an error keeps of one is always `null`, and no edge of the cycle graph. Additive.
+    pub gives_cause: bool,
     /// Interface upcasts (hir_encodings.md "Interface intersections and upcasts"): per
     /// interface whose values convert to other interfaces (`Upcast` of a `Dyn(A)` to a
     /// `Dyn(B)`), the targets, in table order. Additive.
@@ -340,6 +349,8 @@ pub struct Program {
     pub extra_keys: Vec<DefId>,
     /// The object and record types held as `any`, which objects of those types may come from.
     pub extra_sources: Vec<TyId>,
+    /// Value types whose promises, whatever they reject with, are one type (a type parameter: all).
+    pub any_rejecting: Vec<TyId>,
     /// The members of the program's own types that matter where an object keeps its source's keys
     /// (velt_vir `extra_members.rs`): the accessors, and the methods using `this`. Sorted.
     pub source_members: Vec<(DefId, ThisUse)>,
@@ -619,6 +630,10 @@ pub struct Capture {
     /// enclosing variable is used after the closure is created, or cannot be moved from (a
     /// borrowed param, a `for...of` element). The enclosing local stays initialized.
     pub share: bool,
+    /// The closure changes the captured class instance and may be called again while it runs
+    /// (`ownership/exclusive/reentrant.rs`): the class is counted, also where only the closure
+    /// holds the object, so that what its outer run borrows of it is held.
+    pub counted: bool,
 }
 
 // ───────────────────────────── Expressions ─────────────────────────────

@@ -110,11 +110,12 @@ impl Slots<'_> {
 }
 
 /// An address constant.
-fn address(op: &Operand) -> Option<&Const> {
-    match op {
-        Operand::Const(c @ (Const::Static(_) | Const::Func(_) | Const::Extern(_)), Ty::Ptr) => {
-            Some(c)
-        }
+fn address(value: &Rvalue) -> Option<&Const> {
+    match value {
+        Rvalue::Use(Operand::Const(
+            c @ (Const::Static(_) | Const::Func(_) | Const::Extern(_)),
+            Ty::Ptr,
+        )) => Some(c),
         _ => None,
     }
 }
@@ -125,7 +126,7 @@ impl Observer for Slots<'_> {
         true
     }
 
-    fn store(&mut self, a: &Access, value: Option<&Operand>) -> bool {
+    fn store(&mut self, a: &Access, value: Option<&Rvalue>) -> bool {
         self.forget(a.lo, size(self.aggs, a.ty));
         if let (Ty::Ptr, Some(c)) = (a.ty, value.and_then(address)) {
             self.known.push((a.lo, c.clone()));

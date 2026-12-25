@@ -1,0 +1,201 @@
+// check: no leaks
+// The tags of `as const` values asked for by a type in a field, and beside other uses (#5790): a
+// member as a union of literals, a nested object as a union, a value used as a plain string too. Same
+// output as Node.
+const part0 = (): void => {
+  const v = { t: "a" as const };
+  const w: { t: "a" | "b" } = v;
+  console.log(w.t);
+};
+part0();
+const part1 = (): void => {
+  type Shape = { t: "c"; r: number } | { t: "s"; w: number };
+  const v = { s: { t: "c" as const, r: 3 }, n: 1 };
+  const w: { s: Shape; n: number } = v;
+  console.log(w.s.t, w.n);
+};
+part1();
+const part2 = (): void => {
+  const v = { t: "a" as const, n: 1 };
+  type U = { t: "a"; n: number } | { t: "b"; s: string };
+  const w: U = v;
+  console.log(w.t);
+  const g = (u: { t: "a" | "b"; n: number }): string => u.t;
+  console.log(g(v));
+};
+part2();
+const part3 = (): void => {
+  type Shape = { t: "c"; r: number } | { t: "s"; w: number };
+  const mk = (n: number) => ({ shape: { t: "s" as const, w: n }, id: n });
+  const show = (o: { shape: Shape; id: number }): number =>
+    (o.shape.t === "s" ? o.shape.w : o.shape.r) + o.id;
+  console.log(show(mk(4)));
+};
+part3();
+const part4 = (): void => {
+  type Step = { k: string; n: number };
+  function mk(n: number) {
+    if (n > 0) {
+      return { k: "up" as const, n };
+    }
+    return { k: "down" as const, n, why: "neg" };
+  }
+  const wide = (s: Step): string => s.k + s.n;
+  const w = { k: "up" as const, n: 4 };
+  console.log(wide(w));
+  const x = mk(-3);
+  if (x.k === "down") {
+    console.log(x.why.length);
+  }
+};
+part4();
+const part5 = (): void => {
+  class Store {
+    private items: string[] = [];
+    add(s: string) {
+      if (s === "") {
+        return { added: false as const, reason: "empty" };
+      }
+      this.items.push(s);
+      return { added: true as const, size: this.items.length };
+    }
+  }
+  const st = new Store();
+  for (const s of ["a", "", "b"]) {
+    const r = st.add(s);
+    console.log(r.added ? r.size : r.reason);
+  }
+};
+part5();
+const part6 = (): void => {
+  const parse = (t: string) => {
+    if (t === "") {
+      return { tag: "none" as const };
+    }
+    const n = Number(t);
+    return Number.isNaN(n) ? { tag: "err" as const, msg: t + "?" } : { tag: "num" as const, n };
+  };
+  const all = ["", "4", "z"].map(parse);
+  for (const p of all) {
+    if (p.tag === "none") {
+      console.log("-");
+      continue;
+    }
+    if (p.tag === "err") {
+      console.log(p.msg.length);
+      continue;
+    }
+    console.log(p.n * 2);
+  }
+};
+part6();
+const part7 = (): void => {
+  function wrap<T>(v: T) {
+    return { some: true as const, v };
+  }
+  const none = { some: false as const };
+  const pick = (b: boolean) => (b ? wrap(3) : none);
+  const o = pick(true);
+  console.log(o.some ? o.v + 1 : 0);
+  const q = pick(false);
+  console.log(q.some ? q.v : "none");
+};
+part7();
+const part8 = (): void => {
+  function r(n: number) {
+    if (n === 1) {
+      return { s: 1 as const, a: "x" };
+    }
+    if (n === 2) {
+      return { s: 2 as const, b: [1, 2] };
+    }
+    return { s: 3 as const, c: { d: n } };
+  }
+  let t = "";
+  for (let i = 1; i < 5; i++) {
+    const v = r(i);
+    if (v.s === 1) {
+      t += v.a;
+    } else if (v.s === 2) {
+      t += v.b.length;
+    } else {
+      t += v.c.d;
+    }
+  }
+  console.log(t);
+};
+part8();
+const part9 = (): void => {
+  const conf = { mode: "dark" as const, size: 2 };
+  const use = (c: { mode: "dark" | "light"; size: number }): string => c.mode + c.size;
+  console.log(use(conf));
+  const s: string = conf.mode;
+  console.log(s.toUpperCase(), conf);
+};
+part9();
+const part10 = (): void => {
+  const state = { cur: { st: "idle" as const, n: 0 }, log: ["a"] };
+  type S = { cur: { st: "idle"; n: number } | { st: "busy"; job: string }; log: string[] };
+  const st: S = state;
+  console.log(st.cur.st === "idle" ? st.cur.n : st.cur.job, st.log.length);
+  console.log(JSON.stringify(st));
+};
+part10();
+const part11 = (): void => {
+  function a(k: number) {
+    if (k > 0) {
+      return { kind: "A" as const, x: k };
+    }
+    return { kind: "B" as const, y: String(k) };
+  }
+  function b(k: number) {
+    const r = a(k);
+    if (r.kind === "A") {
+      return { kind: "C" as const, z: r.x };
+    }
+    return r;
+  }
+  const u = b(3);
+  console.log(u.kind);
+  const w = b(-3);
+  if (w.kind === "B") {
+    console.log(w.y.length);
+  } else {
+    console.log(w.z);
+  }
+};
+part11();
+const part12 = (): void => {
+  const shapes = [
+    { kind: "sq" as const, s: 2 },
+    { kind: "ci" as const, r: 1 },
+    { kind: "sq" as const, s: 3 },
+  ];
+  const area = (x: typeof shapes[number]): number => {
+    switch (x.kind) {
+      case "sq":
+        return x.s * x.s;
+      case "ci":
+        return x.r * 3;
+    }
+  };
+  console.log(shapes.map(area));
+  const sq = shapes.filter((x) => x.kind === "sq");
+  console.log(sq.length);
+};
+part12();
+const part13 = (): void => {
+  const mk = (d: number) => {
+    const base = { d };
+    if (d > 1) {
+      return { ...base, lvl: "hi" as const, extra: d * 2 };
+    }
+    return { ...base, lvl: "lo" as const };
+  };
+  const m = mk(4);
+  if (m.lvl === "hi") {
+    console.log(m.extra + m.d);
+  }
+  console.log(mk(0));
+};
+part13();

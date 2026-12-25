@@ -27,7 +27,7 @@ use crate::vir::{BinOp, Function, Local, Operand, Place, Proj, Rvalue, Terminato
 /// entries (module docs).
 pub(super) const ENV_HEADER: u32 = 3;
 
-mod fn_wrappers;
+pub(super) mod fn_wrappers;
 mod kept_copy;
 mod rest_unwrap;
 
@@ -83,17 +83,33 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// `Intrinsic::FieldUnset` of field place `f`: its slot's first word is 0 (the field holds
     /// no value yet). The place is formed, never read as a value: an unset class pointer must
     /// not be counted. Only a value of a slot type (`unset_slot_ty`) never has 0 there once set; a
-    /// field of any other type here (a type parameter's other instances) is never unset: it
-    /// reads its zero (sema `ctor_logical`).
+    /// field of any other type here (also a type parameter's other instances) is unset until the
+    /// flag beside it is set (velt_sema `set_flags`); one without a flag never is: it reads its
+    /// zero (sema `ctor_logical`).
     pub(super) fn field_unset(&mut self, f: &hir::Expr) -> Operand {
         let t = self.sub(f.ty);
         if !self.unset_slot_ty(t) {
-            return Operand::Const(crate::vir::Const::Bool(false), Ty::Bool);
+            return match self.field_set(f) {
+                Some(set) => self.rvalue_temp(Ty::Bool, Rvalue::Unary(crate::vir::UnOp::Not, set)),
+                None => Operand::Const(crate::vir::Const::Bool(false), Ty::Bool),
+            };
         }
         // The test itself isn't a read the slot test guards (unset_reads.rs).
         self.unset_exempt = Some(f.span);
         let p = self.place_expr(f);
         self.slot_empty(p, t)
+    }
+
+    /// The value of the flag beside the field `f` reads (`Cx::set_slot`), if it has one.
+    fn field_set(&mut self, f: &hir::Expr) -> Option<Operand> {
+        let hir::ExprKind::Field { base, index, .. } = &f.kind else {
+            return None;
+        };
+        let bty = self.sub(base.ty);
+        self.cx.set_slot(bty, *index)?;
+        self.unset_exempt = Some(f.span);
+        let p = self.place_expr(f);
+        self.written_place(f, &p).map(Operand::Copy)
     }
 
     /// `Intrinsic::FieldLeftUnset` of field read `f`: as [`Self::field_unset`] where the field is
@@ -432,6 +448,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 self.capture_weak(outer, slot, read);
                 continue;
             }
+            if c.counted {
+                let ty = self.info[c.outer.0 as usize].ty;
+                self.cx.note_share(ty);
+            }
             let v = match c.mode {
                 PassMode::Borrow | PassMode::BorrowMut => self.addr(outer),
                 // A frozen value is not counted or taken over: the env gets a copy (frozen.rs).
@@ -730,7 +750,10 @@ impl FnLower<'_, '_> {
             let l = &f.body.locals[c.inner.0 as usize];
             if l.boxed && !l.weak && matches!(c.mode, PassMode::Copy | PassMode::Owned) {
                 let ty = self.sub(f.body.locals[c.inner.0 as usize].ty);
-                out.push((header + k as u32, ty));
+                // A `void` variable has no storage, so no cell (abi.rs).
+                if self.cx.ty(ty) != Ty::Unit {
+                    out.push((header + k as u32, ty));
+                }
             }
         }
         out

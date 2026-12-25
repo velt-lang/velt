@@ -112,6 +112,9 @@ pub(super) enum Work {
     /// `(state: ptr) -> u32`: close a generator instance for `return()` and report how
     /// (async_fn/generator.rs `build_gen_return`).
     GenReturn(DefId, Vec<TyId>),
+    /// `(state: ptr, out: ptr)`: the error a generator instance threw, from its result slot, as
+    /// an `any` (async_fn/gen_error.rs).
+    GenError(DefId, Vec<TyId>),
     /// Poll / drop of the promise-value wrapper of a throwing async function (async_fn/value.rs).
     ValuePoll(DefId, Vec<TyId>),
     ValueDrop(DefId, Vec<TyId>),
@@ -158,7 +161,7 @@ pub(super) enum Work {
     /// hooks or the runtime's entries: built once the rest of the program is.
     ModuleAccess(super::module_state::Access),
     /// `(dst: ptr, src: ptr, n: u64)`: the module state's copy glue for the workers' isolates
-    /// (module_state.rs `build_module_copy`, #5224).
+    /// (module_copy.rs `build_module_copy`, #5224).
     ModuleCopy,
     /// The C function of `Program::c_exports[i]` (`@export("c_name")`, c_export.rs): its
     /// unmangled symbol, its C signature, a call of the Velt function.
@@ -202,6 +205,7 @@ impl Cx<'_> {
             | Work::AsyncCloseStart(def, _)
             | Work::GenThrow(def, _)
             | Work::GenReturn(def, _)
+            | Work::GenError(def, _)
             | Work::ValuePoll(def, _)
             | Work::ValueDrop(def, _)
             | Work::GenNew(def, _)

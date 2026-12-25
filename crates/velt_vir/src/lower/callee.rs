@@ -214,6 +214,7 @@ impl FnLower<'_, '_> {
         };
         let adapt = (wanted != own).then_some(wanted).flatten();
         let thunk = self.cx.func(Work::Thunk(ThunkKind::Env(adapt), def, targs));
+        self.cx.note_fn_value(def, thunk);
         let a = self.cx.closure_agg();
         self.rvalue_temp(
             Ty::Agg(a),
@@ -386,6 +387,7 @@ impl FnLower<'_, '_> {
         let entry = self.env_transfer_entry(held.clone());
         let has = self.non_null(entry.clone());
         self.when(has, done);
+        self.cycle_safepoint_copying();
         let copy = self.env_call_copy(entry, held.clone());
         self.assign(Place::local(own), Rvalue::Use(copy));
         self.goto(done);
