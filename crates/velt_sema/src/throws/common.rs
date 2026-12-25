@@ -234,17 +234,21 @@ impl Ctx<'_> {
         }
     }
 
-    /// With `sets`: what stands for `members` when they reach the site at `s`.
-    pub(super) fn common_member(
+    /// With `sets`: what stands for `members` when they reach the site at `s` (with `types` nothing:
+    /// a function type says nothing of errors).
+    pub(super) fn common_members(
         &mut self,
         s: crate::Span,
         members: &[super::fn_types::Portable],
-    ) -> Option<super::fn_types::Portable> {
+    ) -> Option<Vec<super::fn_types::Portable>> {
+        if common().types {
+            return Some(vec![]);
+        }
         if !common_sets() || members.is_empty() || self.fn_sites.let_key(s).is_some() {
             return None;
         }
         let t = self.common_error()?;
-        self.port_type(t)
+        self.port_type(t).map(|p| vec![p])
     }
 
     pub(crate) fn is_common_error(&mut self, t: TyId) -> bool {
