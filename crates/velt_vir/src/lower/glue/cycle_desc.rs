@@ -312,8 +312,9 @@ impl super::super::Cx<'_> {
     }
 
     /// Fills the table `main` registers (`cycle_table`), if it made one, with every descriptor
-    /// made: in the order of their types' names, which the first collection sorts by address. Then the
-    /// blocks to look through, each with the word 1 (std's `BLOCK`) for a descriptor.
+    /// made: in the order of their types' names, which the first collection sorts by address. Then
+    /// the blocks to look through in the same order, each with the word 1 (std's `BLOCK`) for a
+    /// descriptor.
     pub(in crate::lower) fn cycle_table_fill(&mut self) {
         let Some(table) = self.cycle_table else {
             return;
@@ -328,7 +329,8 @@ impl super::super::Cx<'_> {
             relocs.push(((8 + i * 16) as u32, Const::Func(trace)));
             relocs.push(((8 + i * 16 + 8) as u32, Const::Static(*d)));
         }
-        let (blocks, _) = self.ways_to_tracked(descs.iter().map(|(t, _)| *t).collect());
+        let (mut blocks, _) = self.ways_to_tracked(descs.iter().map(|(t, _)| *t).collect());
+        blocks.sort_by_cached_key(|&t| (self.type_key(t), t.0));
         let n = descs.len() + blocks.len();
         let mut bytes = vec![0u8; 8 + n * 16];
         bytes[..8].copy_from_slice(&(n as u64).to_le_bytes());
