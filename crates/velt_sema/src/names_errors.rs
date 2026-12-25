@@ -28,16 +28,22 @@ const NAMES: &[&str] = &[
 /// The types of what the fields `of` hold: as declared, but for the `errors` of an
 /// `AggregateError`, whose are the reasons it can have (module docs).
 pub(crate) fn field_types(cx: &Ctx, of: &[FieldInfo]) -> Vec<TyId> {
-    let class = cx.prelude_adt(CLASS);
     let mut out = vec![];
     for f in of {
-        let errors = f.name == FIELD && class.is_some() && f.private_to == class;
-        match (errors.then(|| reasons(cx)).flatten(), errors) {
-            (Some(known), true) => out.extend(known),
-            _ => out.push(f.ty),
+        match errors_field(cx, f) {
+            Some(known) => out.extend(known),
+            None => out.push(f.ty),
         }
     }
     out
+}
+
+/// What `f` holds if it is the `errors` of an `AggregateError` and that is known (module docs): the
+/// types of the reasons. `None` for another field.
+pub(crate) fn errors_field<'c>(cx: &'c Ctx, f: &FieldInfo) -> Option<&'c Vec<TyId>> {
+    let class = cx.prelude_adt(CLASS);
+    let errors = f.name == FIELD && class.is_some() && f.private_to == class;
+    errors.then(|| reasons(cx)).flatten()
 }
 
 /// The types of what the program's `Promise.any` calls may be rejected with; `None` when an
