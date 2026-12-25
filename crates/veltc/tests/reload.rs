@@ -458,6 +458,7 @@ reload_goldens! {
     counted_seed
     fatal_keeps_stdout
     fn_identity_change
+    generator_expressions
     generic_edit
     graceful_stop
     hello_server
