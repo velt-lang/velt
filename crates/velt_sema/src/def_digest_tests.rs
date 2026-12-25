@@ -80,13 +80,15 @@ fn a_definition_has_one_digest_in_two_programs() {
     on_sema_stack(|| {
         let (mut of_a, mut of_b) = (digests(&a), digests(&b));
         let there = named(&b);
-        let (mut same, mut other) = (0, vec![]);
+        let (mut same, mut apart, mut other) = (0, 0, vec![]);
         for (n, d) in named(&a) {
             let Some(&e) = there.get(n) else { continue };
             let (x, y) = (of_a.of(d), of_b.of(e));
             // One program leaves functions unchecked that the other reaches: they say so.
             if sets(&a, d) != sets(&b, e) {
                 assert!(x.is_none() || x != y, "`{n}` is in other sets");
+                assert_eq!(of_a.own(d), of_b.own(e), "`{n}` itself is the same");
+                apart += 1;
                 continue;
             }
             match x.is_some() && x == y {
@@ -95,6 +97,10 @@ fn a_definition_has_one_digest_in_two_programs() {
             }
         }
         assert!(same > 1000, "std's prelude is compared: {same}");
+        assert!(
+            apart > 100,
+            "the programs say something else of some: {apart}"
+        );
         // What the other program's classes and interfaces change: a dispatch over every class.
         assert!(other.len() < 40, "{} differ: {other:?}", other.len());
         let ours = |n: &&&str| !n.contains("std/") && n.contains("::");

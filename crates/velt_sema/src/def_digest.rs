@@ -2,7 +2,8 @@
 //! they say the same (#5249). Std's unit keeps it per definition, and lowering answers the
 //! question "what is `D`" with it: code kept from another build stands where it is the same.
 //!
-//! What goes in, in this order:
+//! It is made in two steps, as the last part is each program's own ([`Digests::own`] has the first
+//! two). What goes in, in this order:
 //! 1. The definition as [`Contents::of`] writes it: name, signature, body, places (offsets in the
 //!    file). The program's own numbers are left out there.
 //! 2. Those numbers, in the order they came, each as what it means ([`Digests::aside`]): a
@@ -74,12 +75,25 @@ impl<'p> Digests<'p> {
 
     /// The digest of `d` (module docs); `None` where it mentions what only this program knows.
     pub fn of(&mut self, d: DefId) -> Option<Digest> {
+        let own = self.own(d)?;
+        self.with_tables(own, d)
+    }
+
+    /// What the definition itself says (parts 1 and 2 of the module docs): the same in every
+    /// program that has it, so std's unit can keep it.
+    pub fn own(&mut self, d: DefId) -> Option<Digest> {
         let mut contents = std::mem::take(&mut self.contents);
         let (bytes, aside) = contents.of(self.p.def(d));
         let said = hashed(bytes);
         let meant: Option<Vec<Digest>> = aside.iter().map(|a| self.aside(*a)).collect();
         self.contents = contents;
-        Some(hashed((said, meant?, self.beside(d)?)))
+        Some(hashed((said, meant?)))
+    }
+
+    /// The digest of `d`, whose own part ([`Self::own`]) is `own`, in this program: what its tables
+    /// say added, which reads no body.
+    pub fn with_tables(&mut self, own: Digest, d: DefId) -> Option<Digest> {
+        Some(hashed((own, self.beside(d)?)))
     }
 
     fn name(&self, d: DefId) -> &'p str {
