@@ -1,7 +1,8 @@
 //! Which types and definitions a seed's names can mean. A program's type table holds all of std's
 //! types in a check by units, and a seed names a few dozen: spelling each type to compare it took
 //! longer than the lowering of a small program. A type's name has the name of every definition in it,
-//! so only those whose definitions some name of the seed mentions are spelled.
+//! and of every field of its object types, so only those of which some name of the seed mentions all
+//! are spelled.
 
 use rustc_hash::FxHashSet;
 use velt_sema::hir::{AdtKind, Def, DefId, TyId, TyKind};
@@ -16,8 +17,10 @@ const BETWEEN: &[char] = &[
     ' ', '<', '>', ',', '(', ')', '[', ']', '{', '}', ';', '|', '?', '=', '#', '@',
 ];
 
-/// The definitions that names of a seed mention.
-pub(super) struct Mentioned {
+/// What names of a seed mention.
+pub(super) struct Mentioned<'s> {
+    words: FxHashSet<&'s str>,
+    /// The definitions called by one of `words`.
     defs: Vec<bool>,
 }
 
@@ -32,18 +35,17 @@ fn type_name(d: &Def) -> Option<&str> {
 }
 
 impl Cx<'_> {
-    /// The definitions `names` mention, or may: a name with a space in it (an object literal's) isn't
-    /// looked for.
-    pub(super) fn mentioned<'s>(&self, names: impl Iterator<Item = &'s String>) -> Mentioned {
+    /// What `names` mention.
+    pub(super) fn mentioned<'s>(&self, names: impl Iterator<Item = &'s String>) -> Mentioned<'s> {
         let words: FxHashSet<&str> = names
             .flat_map(|n| n.split(BETWEEN))
             .map(|w| w.trim_end_matches(':'))
             .collect();
         let defs = self.hir.all_defs(record::between()).iter();
-        let defs =
-            defs.map(|d| type_name(d).is_some_and(|n| words.contains(n) || n.contains(BETWEEN)));
+        let defs = defs.map(|d| type_name(d).is_some_and(|n| in_words(&words, n)));
         Mentioned {
             defs: defs.collect(),
+            words,
         }
     }
 
@@ -56,9 +58,8 @@ impl Cx<'_> {
         match self.raw_kind(t) {
             TyKind::Adt(d, args) => match self.hir.def(*d) {
                 // Written as its members.
-                Def::Adt(a) if a.kind == AdtKind::Anon => {
-                    a.fields.iter().all(|f| all(std::slice::from_ref(&f.ty)))
-                }
+                Def::Adt(a) if a.kind == AdtKind::Anon => (a.fields.iter())
+                    .all(|f| field_in_words(&m.words, &f.name) && all(std::slice::from_ref(&f.ty))),
                 Def::Enum(e) if e.is_union => e.variants.iter().all(|v| all(&v.payload)),
                 _ => m.has(*d) && all(args),
             },
@@ -74,12 +75,26 @@ impl Cx<'_> {
                 throws,
                 ..
             } => all(params) && all(&[*ret, *throws]),
+            // Of generic code: what is counted has its type arguments.
+            TyKind::Param(_) | TyKind::Op(..) => false,
             _ => true,
         }
     }
 }
 
-impl Mentioned {
+/// Is `name` one of `words`, or may it be? One with a character of [`BETWEEN`] in it (an object
+/// literal's) isn't looked for.
+fn in_words(words: &FxHashSet<&str>, name: &str) -> bool {
+    words.contains(name) || name.contains(BETWEEN)
+}
+
+/// The same for the name of a field, which is written quoted unless it is a word.
+fn field_in_words(words: &FxHashSet<&str>, name: &str) -> bool {
+    let plain = |c: char| c.is_alphanumeric() || matches!(c, '_' | '$');
+    words.contains(name) || !name.chars().all(plain)
+}
+
+impl Mentioned<'_> {
     pub(super) fn has(&self, d: DefId) -> bool {
         self.defs.get(d.0 as usize).copied().unwrap_or(true)
     }
