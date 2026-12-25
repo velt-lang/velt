@@ -203,6 +203,8 @@ pub(crate) struct Ctx<'m> {
     /// The `(from, to, out)` pairs `readonly_widens` is comparing: one met again inside itself
     /// (a recursive type, `L<T> { next: L<T> | null }`) holds, as structural relations take it.
     pub readonly_widening: Vec<(TyId, TyId, bool)>,
+    /// Types that name themselves, equal but for their names (`throws::recursive_types`).
+    pub(crate) recursive: crate::throws::recursive_types::Recursive,
     /// A container of `any` was used as one of `unknown` or back (`same_but_any_unknown`):
     /// `unknown` is erased to `any` before lowering (`crate::readonly`), so both are one type.
     pub any_unknown_views: bool,
@@ -512,6 +514,10 @@ pub(crate) struct Ctx<'m> {
     pub gpu: crate::gpu::Gpu,
     /// The functions C calls (`@export`, `crate::decorators::export`) checked so far.
     pub c_exports: Vec<crate::hir::CExport>,
+    /// The decorated declarations `crate::decorators::check` has checked, by address: a std module
+    /// added while the program's signatures are collected is checked when it is added and must not
+    /// be again by the program's own pass (each `@export` recorded twice, #6407).
+    pub decorated_checked: FxHashSet<usize>,
     /// The functions converted to C function pointers (`CFunction<F>`, #2187 step 5) and where:
     /// C may call them on any thread, so module state is refused in them as in `c_exports`.
     pub c_thunks: Vec<(crate::hir::DefId, velt_common::Span)>,

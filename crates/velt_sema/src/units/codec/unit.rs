@@ -21,7 +21,8 @@ use crate::SourceModule;
 
 /// The version of the encoding: the first bytes of every encoded unit, before the checksum of
 /// the rest ([`checksum`]).
-pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\x62";
+pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\x68";
+
 /// The fields of `Ctx` a unit saves (`save`), in order, then those it does not: `skip` (the
 /// caller's, what every check installs again), `memo` (built again on demand: one built over a
 /// unit's definitions alone is stale once a later unit's are added, [`clear_memos`]) and
@@ -147,6 +148,9 @@ unit_fields! {
         slot_errors,
         // Found again over every function by each check's `ownership::exclusive` pass.
         runs_code, reaches_writes, hooked_classes,
+        // Addresses of this process's syntax; a later unit's `decorators::check` starts after a
+        // decoded unit's definitions, never at them.
+        decorated_checked,
     ],
     memo: [
         throwing_to_json, marked_aliases, ext_lookup, impl_index, ext_memo, ext_exists_memo, ext_memo_impls,
@@ -175,6 +179,7 @@ unit_fields! {
         any_endings, held_errors,
         param_proxy_targets, deferred_ts_returns, rechecks, literal_types,
         literal_found, number_joins, any_uses, any_uses_found, late_returns, key_bodies, late_consts, group_defs, readonly_widening,
+        recursive,
         // The app's alone: empty in std's unit.
         jsx_providers, jsx_refusals, once_diags, poisoned, added_defs, union_written, decl_spelling,
         shared_shapes,
@@ -224,6 +229,11 @@ mod fresh {
         }
     }
 
+    impl Fresh for crate::throws::recursive_types::Recursive {
+        fn shape(&self) -> String {
+            format!("{} {}", self.same.len(), self.wrapping.len())
+        }
+    }
     impl Fresh for crate::infer::MatchWalk {
         fn shape(&self) -> String {
             self.known.shape()

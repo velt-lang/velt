@@ -197,7 +197,6 @@ mod hook_call;
 pub(crate) mod iface_adapt;
 pub(crate) mod iface_adapt_dynamic;
 mod iface_adapt_fns;
-mod iface_adapt_never;
 mod iface_adapt_promise;
 pub(crate) mod iface_adapt_slots;
 mod iface_call;
@@ -419,6 +418,7 @@ mod union_view;
 mod union_write;
 mod unique_symbol_eq;
 mod unset_tests;
+mod value_of;
 mod viewed_elements;
 pub(crate) mod virtual_defaults;
 mod void_results;
@@ -692,7 +692,10 @@ impl FnCx<'_, '_> {
             }
             A::New { class, args } => {
                 let outer = self.note_never_args(args);
+                let written = self.cx.fn_sites.value_args.len();
+                self.note_written_args(class, args);
                 let h = self.new_expr(class, args, exp, span);
+                self.cx.fn_sites.value_args.truncate(written);
                 self.f.never_args = outer;
                 // Keys holding an overload set would compare by identity (`overload_sets.rs`).
                 match self.reject_set_keys(h.ty, span) {

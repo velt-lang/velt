@@ -629,7 +629,8 @@ function bounce(at: Vec3f, speed: Vec3f, dt: f32): Vec3f {
   `Vec4f`: 36 and 64 bytes. `m * v` and `m * n`, `transpose()`, `Mat4f.identity()`, and
   `mat4f(c0, c1, c2, c3)` to make one.
 - **`normalize` of a zero vector** is `NaN` in each part on the processor, and undefined there.
-- **`clamp` with `low` above `high`** gives `high`.
+- **`clamp` with `low` above `high`** gives `high`; in the text it may give the one in the middle, unless the
+  compiler knows both ("`Math`").
 
 **In the text** a vector is the graphics card's own type, and its operators and methods are its
 operators and functions. In a buffer and in a field of a struct it is its numbers, so `Body[]` and
@@ -703,7 +704,7 @@ at a multiple of it in the block. A function may return a vector, a colour.
 
 | | Text |
 |---|---|
-| `a.clamp(low, high)` | `min(max(a, low), high)`: WGSL's `clamp` may give the one in the middle where `low` is above `high` |
+| `a.clamp(low, high)` | `clamp(a, low, high)`, and `min(max(a, low), high)` where a part of `low` is known to be above that of `high` ("`Math`") |
 | `a.pow(b)` | each part by the rules of `Math.pow` below |
 | `a == b` | `all(a == b)` |
 | `a.withComponent(i, x)` | `select(a, vec3<f32>(x), vec3<i32>(0i, 1i, 2i) == vec3<i32>(i))` |
@@ -1115,19 +1116,17 @@ at worst; a device may do better. One ULP is one step of the last digit.
 So a test compares `sin` and `cos` with an absolute tolerance, and a program brings a large angle,
 such as a growing time, into that range first. `exp` and `pow` need a relative tolerance.
 
-**`fract`, `clamp` and `mix`** aren't in JavaScript's `Math`. velt/gpu has `fract(x)`. The others are
-short as ordinary functions, which print as arithmetic; that is how the specification defines WGSL's
-own, so those would be no more exact:
+**`fract`, `clamp`, `mix` and `smoothstep`** aren't in JavaScript's `Math`. velt/gpu has them for
+numbers (std/gpu/fract.velt, blend.velt), and they print as the card's own words, as `clamp` and `mix`
+of the vectors do. The specification defines `mix(a, b, t)` as `a * (1 - t) + b * t`, and
+`smoothstep(low, high, x)` as `t * t * (3 - 2 * t)` with `t = clamp((x - low) / (high - low), 0, 1)`:
+what the processor computes, with the same errors. Two things are different:
 
-```ts
-function clamp(x: f32, low: f32, high: f32): f32 {
-  return Math.min(Math.max(x, low), high);
-}
-
-function mix(a: f32, b: f32, t: f32): f32 {
-  return a * (1 - t) + b * t;
-}
-```
+- **`clamp` with `low` above `high`** gives `high` on the processor; WGSL's may give the one of the three
+  in the middle, and refuses two such constants. Where the compiler knows both and `low` is above, the
+  text has `min(max(x, low), high)`.
+- **`smoothstep` with `low` equal to `high`** divides 0 by 0 at `x = low`. Two such constants are an
+  error; `low` above `high` is fine and falls from 1 to 0.
 
 ### Two more examples
 
