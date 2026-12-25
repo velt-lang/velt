@@ -67,7 +67,7 @@ impl FnLower<'_, '_> {
         // what a promise rejects with that is held as an `any` (promise_payloads.rs).
         let leaves_any = (self.cx.hir.any_calls_throw()
             || self.cx.hir.proxy_field_errors()
-            || !self.cx.rejecting.is_empty())
+            || self.cx.has_rejecting())
             && self.cx.hir.any_impl().is_some()
             && from == self.cx.any_ty();
         let (err, from) = match leaves_any {

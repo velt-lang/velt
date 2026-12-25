@@ -407,6 +407,42 @@ async function main() { console.log(await f(1)); }
     assert_eq!(run(dir, &edited).0, "2\nlater\n");
 }
 
+/// A cast of an `any` to an object with a promise gives every promise of its value type another
+/// error type: what `async` functions kept without the cast throw is not right with it, nor the
+/// other way around.
+#[test]
+fn a_cast_changes_what_promises_reject_with() {
+    const SRC: &str = "async function slow(n: number): Promise<string> {
+  if (n > 1) throw new TypeError(\"too big \" + n);
+  return \"s\" + n;
+}
+async function twice(n: number): Promise<string> {
+  try { return (await slow(n)) + \"!\"; } catch (e) { return (e as Error).message; }
+}
+async function calm(n: number): Promise<string> { return \"c\" + n; }
+async function both(): Promise<void> {
+  console.log((await Promise.all([calm(1), calm(2)])).join());
+  const r = await Promise.allSettled([slow(1), slow(3)]);
+  console.log(r.length, r[1].status);
+}
+async function main() {
+  console.log(await twice(1), await twice(2));
+  await both();
+}
+";
+    let cast = "await both();
+  const o: any = { p: slow(5) };
+  const h = o as { p: Promise<string> };
+  try { console.log(await h.p); } catch (e) { console.log((e as Error).message); }
+}
+";
+    let with = SRC.replace("await both();\n}\n", cast);
+    let printed = "s1! too big 2\nc1,c2\n2 rejected\n";
+    let more = format!("{printed}too big 5\n");
+    kept((SRC, printed), (&with, &more));
+    kept((&with, &more), (SRC, printed));
+}
+
 /// The drop of an `async` function's state and the program's entry know a poll function from the
 /// answer that gives them its state: what only that function reaches stays in the program (here
 /// the transfer of the error it rejects with, an entry of the class's table).

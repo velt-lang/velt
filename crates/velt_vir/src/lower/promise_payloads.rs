@@ -28,12 +28,6 @@ pub(super) struct Rejecting {
     all: bool,
 }
 
-impl Rejecting {
-    pub(super) fn is_empty(&self) -> bool {
-        self.types.is_empty()
-    }
-}
-
 impl Cx<'_> {
     /// Finds the value types (module docs), before any type is asked for: their canonical forms
     /// depend on which they are.
@@ -68,13 +62,26 @@ impl Cx<'_> {
         t
     }
 
+    /// Does the program have such value types? A question of what is kept, as [`Self::rejects_any`]
+    /// is: an edit elsewhere, a cast, makes the first one or takes the last one away.
+    pub(super) fn has_rejecting(&self) -> bool {
+        record::answer("has_rejecting", (), |_| !self.rejecting.types.is_empty())
+    }
+
+    /// Does a promise of the canonical type `value` reject with `any` whatever its own error type
+    /// is?
+    pub(super) fn rejects_any(&self, value: TyId) -> bool {
+        self.has_rejecting()
+            && record::answer("rejects_any", value, |_| {
+                self.rejecting.all
+                    || (self.rejecting.types).contains(&self.held_in_the_end(value))
+            })
+    }
+
     /// `any`, when a promise of the canonical type `value` rejects with it whatever its own error
     /// type is (module docs).
     fn rejects_with(&mut self, value: TyId) -> Option<TyId> {
-        let one = self.rejecting.all
-            || !self.rejecting.is_empty()
-                && (self.rejecting.types).contains(&self.held_in_the_end(value));
-        one.then(|| self.any_ty())
+        self.rejects_any(value).then(|| self.any_ty())
     }
 
     /// The canonical type of a promise of the canonical types `value` and `error`.
@@ -90,7 +97,7 @@ impl Cx<'_> {
     /// What `f<targs>` throws: for an async function, what the promise of its call rejects with.
     pub(super) fn fn_throws(&mut self, f: &hir::FnDef, targs: &[TyId]) -> Option<TyId> {
         let t = self.own_throws(f, targs);
-        if !f.is_async || f.is_generator || self.rejecting.is_empty() {
+        if !f.is_async || f.is_generator || !self.has_rejecting() {
             return t;
         }
         let value = self.async_result(f);
@@ -108,7 +115,7 @@ impl Cx<'_> {
     /// one that rejects?
     pub(super) fn extern_rejects(&mut self, p: TyId) -> bool {
         record::answer("extern_rejects", p, |_| {
-            !self.rejecting.is_empty() && self.promise_error(p).is_some()
+            self.has_rejecting() && self.promise_error(p).is_some()
         })
     }
 }

@@ -208,6 +208,8 @@ impl<'h> Cx<'h> {
             debug_info: |()| () => cx.debug.is_some();
             debug_std: |()| () => cx.debug_std;
             entry_no_steps: |()| () => cx.entry_takes_no_steps();
+            has_rejecting: |()| () => cx.has_rejecting();
+            rejects_any: |t| TyId => cx.rejects_any(t);
             has_primitives: |()| () => cx.has_primitives();
             no_await_steps: |()| () => cx.takes_no_steps();
             primitive_below: |d| DefId => cx.primitive_below(d);
