@@ -15,27 +15,14 @@ use rustc_hash::FxHashSet;
 use velt_sema::hir::{self, ExprKind as E, StmtKind as S};
 
 use super::cint;
-use super::flags::FlagScan;
 use super::hook_calls::{self as hooks, ty, HookTy};
 use super::operand::proj;
 use super::record::{self, Say as _};
 use super::whole::Whole;
 use super::{Cx, FnLower, ScopeKind, Work};
-use crate::atomic::{AtomicCall, Order};
 use crate::vir::{
-    self, BinOp, Const, Function, Operand, Place, Proj, Rvalue, StaticData, StaticId, Terminator,
-    Ty,
+    self, Const, Function, Operand, Place, Proj, Rvalue, StaticData, StaticId, Terminator, Ty,
 };
-
-/// The symbol of the initializer of slot `n` (`Work::ModuleSlot`), before `n`.
-pub const SLOT_INIT: &str = "_Gmodule_slot_";
-
-/// The name behind the word that holds a reload's request (`tls::stable_id` of it is the word's):
-/// the address of its record, or 0. The record's words are std's (module_blocks.velt): the ones an
-/// initializer that throws reads and writes are at these offsets.
-pub const REFRESH: &str = "velt.lower.module_refresh";
-const REFRESH_RUNNING: i128 = 24;
-const REFRESH_THREW: i128 = 32;
 
 /// An access of module state, one function each (`Work::ModuleAccess`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -148,25 +135,6 @@ impl Cx<'_> {
     pub(super) fn module_state_ty(&mut self) -> Option<hir::TyId> {
         let ty = self.hir.module_state()?.ty;
         Some(self.canon(ty))
-    }
-
-    /// The word that holds the reload's request to run changed initializers again ([`REFRESH`]):
-    /// one for all versions of a session. Memoized under a key no content has (alignment 0).
-    fn refresh_word(&mut self) -> StaticId {
-        let key = (b"module refresh".to_vec(), 0);
-        if let Some(&id) = self.static_map.get(&key) {
-            return id;
-        }
-        let id = StaticId(self.statics.len() as u32);
-        self.statics.push(StaticData {
-            bytes: vec![0; 8],
-            align: 8,
-            relocs: vec![],
-            mutable: Some(crate::tls::stable_id(REFRESH)),
-            ..Default::default()
-        });
-        self.static_map.insert(key, id);
-        id
     }
 
     /// The descriptor `{ size, align, init, drop, names, rest, refresh }` of the program's module
@@ -460,134 +428,6 @@ impl FnLower<'_, '_> {
             _ => format!("_Gmodule_init_{from}_{to}"),
         };
         lw.finish(name, vec![Ty::Ptr], Ty::Unit)
-    }
-
-    /// Evaluates the initializer of slot `i`, the global `d`, into its place in the block at `state`
-    /// (what was there is not dropped). An error it throws ends the process (`Uncaught`), but in
-    /// a reload's run of it ([`Self::exit_initializer`]).
-    fn init_slot(&mut self, d: hir::DefId, i: u32, state: vir::Local) {
-        let hir::Def::Global(g) = self.cx.hir.def(d) else {
-            super::ice("module state slot is not a global")
-        };
-        self.cx.assert_live(d);
-        self.push_scope(ScopeKind::Uncaught);
-        self.push_scope(ScopeKind::Block);
-        // An imported module's top-level statements are a call of a throwing function
-        // (sema `module_scripts`), like any initializer that may throw.
-        self.init_flagged = match velt_sema::rebase_detached_locals(&g.init, 0) {
-            Some((_, n)) => FlagScan::flagged_in(self.cx.hir, &g.init, n as usize),
-            None => vec![],
-        };
-        let v = self.consume(&g.init);
-        // A `weak` module `let`'s slot takes its value's slot (weak_globals.rs); the block
-        // starts zeroed, a null slot.
-        let weak = self.cx.weak_global(d);
-        let v = match weak {
-            Some(_) => v,
-            None => {
-                let gty = self.cx.canon(g.ty);
-                self.detach(v, gty)
-            }
-        };
-        if !self.dead() {
-            let p = self.slot_in(Operand::Copy(Place::local(state)), i);
-            match weak {
-                Some(read) => self.weak_store(p, v, read),
-                None => self.store(p, v),
-            }
-        }
-        self.pop_scope();
-        self.pop_scope();
-    }
-
-    /// `(state: ptr)`: [`Self::init_slot`] of slot `i` alone (`Work::ModuleSlot`).
-    pub(super) fn build_module_slot(cx: &mut Cx<'_>, i: u32) -> Function {
-        let slot = (cx.hir.module_state()).and_then(|m| m.slots.get(i as usize).copied());
-        let d = slot.unwrap_or_else(|| super::ice("an initializer of no module state slot"));
-        let mut lw = FnLower::bare(cx, vec![]);
-        lw.init_locals = Some(0);
-        lw.in_module_slot = true;
-        let state = lw.new_local(Ty::Ptr, Some("state".into()));
-        lw.push_scope(ScopeKind::Block);
-        lw.init_slot(d, i, state);
-        lw.pop_scope();
-        lw.terminate(Terminator::Return(super::unit()));
-        lw.finish(format!("{SLOT_INIT}{i}"), vec![Ty::Ptr], Ty::Unit)
-    }
-
-    /// In a module state slot's initializer (`Work::ModuleSlot`): the address of the reload's record
-    /// when it runs over the value of a running program (std's module_blocks.velt `takeOver`), else 0.
-    fn running_over(&mut self) -> Operand {
-        let load = |lw: &mut Self, p: Operand| {
-            let load = AtomicCall::Load {
-                bits: 64,
-                order: Order::Relaxed,
-            };
-            lw.atomic_call(load, vec![p])
-        };
-        let word = self.cx.refresh_word();
-        let r = load(self, Operand::Const(Const::Static(word), Ty::Ptr));
-        let out = Place::local(self.copy_to_temp(cint(0, Ty::U64), Ty::U64));
-        let (some, over, done) = (self.new_block(), self.new_block(), self.new_block());
-        let any = Rvalue::Binary(BinOp::Ne, r.clone(), cint(0, Ty::U64));
-        let any = self.rvalue_temp(Ty::Bool, any);
-        self.branch(any, some, done);
-        self.switch_to(some);
-        let p = self.rvalue_temp(Ty::Ptr, Rvalue::Cast(r.clone(), Ty::Ptr));
-        let at = Rvalue::Binary(BinOp::PtrAdd, p, cint(REFRESH_RUNNING, Ty::U64));
-        let at = self.rvalue_temp(Ty::Ptr, at);
-        let on = load(self, at);
-        let on = Rvalue::Binary(BinOp::Ne, on, cint(0, Ty::U64));
-        let on = self.rvalue_temp(Ty::Bool, on);
-        self.branch(on, over, done);
-        self.switch_to(over);
-        self.assign(out.clone(), Rvalue::Use(r));
-        self.goto(done);
-        self.switch_to(done);
-        Operand::Copy(out)
-    }
-
-    /// Before an uncaught error is written: only the first is, and another thread's waits for the
-    /// process to end, which an initializer that a reload runs again doesn't do.
-    pub(super) fn claim_report(&mut self) {
-        if !self.in_module_slot {
-            hooks::uncaught_report(self).emit(self);
-            return;
-        }
-        let r = self.running_over();
-        let first = Rvalue::Binary(BinOp::Eq, r, cint(0, Ty::U64));
-        let first = self.rvalue_temp(Ty::Bool, first);
-        let (claim, next) = (self.new_block(), self.new_block());
-        self.branch(first, claim, next);
-        self.switch_to(claim);
-        hooks::uncaught_report(self).emit(self);
-        self.goto(next);
-        self.switch_to(next);
-    }
-
-    /// The end of an initializer whose error was reported: the process's, with 1, but where a
-    /// reload runs the initializer again, which is told and keeps the value the slot has.
-    pub(super) fn exit_initializer(&mut self) {
-        if !self.in_module_slot || self.dead() {
-            return self.exit_uncaught();
-        }
-        let r = self.running_over();
-        let over = Rvalue::Binary(BinOp::Ne, r.clone(), cint(0, Ty::U64));
-        let over = self.rvalue_temp(Ty::Bool, over);
-        let (back, end) = (self.new_block(), self.new_block());
-        self.branch(over, back, end);
-        self.switch_to(back);
-        let p = self.rvalue_temp(Ty::Ptr, Rvalue::Cast(r, Ty::Ptr));
-        let threw = Rvalue::Binary(BinOp::PtrAdd, p, cint(REFRESH_THREW, Ty::U64));
-        let threw = self.rvalue_temp(Ty::Ptr, threw);
-        let store = AtomicCall::Store {
-            bits: 64,
-            order: Order::Relaxed,
-        };
-        self.atomic_call(store, vec![threw, cint(1, Ty::U64)]);
-        self.terminate(Terminator::Return(super::unit()));
-        self.switch_to(end);
-        self.exit_uncaught();
     }
 
     /// The address of module descriptor `desc`, as a hook's `usize` argument.

@@ -4,6 +4,7 @@
 //! start is still there.
 
 mod no_window;
+#[allow(dead_code)]
 mod reload_support;
 mod test_dir;
 
