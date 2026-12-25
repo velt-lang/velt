@@ -85,6 +85,29 @@ delete item.tag;
 send(item);
 send(raw);
 console.log(raw === item);
+const whole = {
+    in: {
+        a: 1,
+        b: 2
+    },
+    rows: [
+        {
+            a: 3,
+            b: 4
+        }
+    ],
+    may: {
+        a: 5,
+        b: 6
+    },
+    more: 0
+};
+const outer = whole;
+outer.in.b = 7;
+delete outer.in.a;
+delete outer.rows[0].a;
+if (outer.may) delete outer.may.a;
+console.log(JSON.stringify(whole));
 const kept = {
     tag: "k",
     n: 1

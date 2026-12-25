@@ -3,11 +3,11 @@
 //! `delete (a as T).tag` would make `a as T` a copy, whose writes are lost. The literal of a program
 //! that deletes such a name gives the property the flag of an optional field.
 //!
-//! The names are those deleted through an `any`, or from a type dynamic values are converted to
-//! (`crate::object_view_demand::Views`), which are known once the bodies are checked: the next round
-//! assumes them (`crate::rounds`, `Assumed::deleted`). A `delete` from another object's type doesn't
-//! count, as an array of objects whose fields may be absent is no `R[]` as it is, and each read of
-//! one through a cast converts it.
+//! The names are those deleted through an `any`, or from a type dynamic values are converted to or
+//! one such a type holds (`crate::object_view_demand::Views`). They are known once the bodies are
+//! checked: the next round assumes them (`crate::rounds`, `Assumed::deleted`). A `delete` from
+//! another object's type doesn't count, as an array of objects whose fields may be absent is no `R[]`
+//! as it is, and each read of one through a cast converts it.
 
 use rustc_hash::FxHashSet;
 
@@ -18,6 +18,7 @@ use crate::body::lazy_std::Assumed;
 use crate::body::FnCx;
 use crate::ctx::Ctx;
 use crate::hir::{TyId, TyKind};
+use crate::object_copies::holds_by;
 
 impl FnCx<'_, '_> {
     /// `delete o.name` of the program's own code, of an `o` of type `t` (`None`: an `any`).
@@ -77,7 +78,8 @@ impl Ctx<'_> {
         !new.is_empty()
     }
 
-    /// Is a dynamic value converted to object type `t`, or an element of one?
+    /// Is a dynamic value converted to object type `t`, or to a type that holds one (`delete p.in.a` of
+    /// `p = raw as P`)?
     fn converted_to(&mut self, t: TyId) -> bool {
         let t = self.ty.opt_payload(t).unwrap_or(t);
         let views = &self.object_impls.views;
@@ -85,7 +87,9 @@ impl Ctx<'_> {
         to.extend(&views.members);
         to.extend(&views.elements);
         to.extend(views.given.iter().map(|g| g.0));
-        views.generic || to.into_iter().any(|x| x == t || self.one_type(x, t))
+        let mut is = |cx: &mut Ctx, x: TyId| x == t || cx.one_type(x, t);
+        let mut looked = FxHashSet::default();
+        views.generic || (to.into_iter()).any(|x| holds_by(self, x, &mut is, &mut looked))
     }
 }
 

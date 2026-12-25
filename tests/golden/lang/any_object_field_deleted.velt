@@ -61,6 +61,17 @@ send(item);
 send(raw);
 console.log((raw as unknown) === (item as unknown));
 
+// Of an object within the one cast, and of the rows of an array in it.
+type Inner = { a?: number; b: number };
+type Outer = { in: Inner; rows: Inner[]; may?: Inner };
+const whole: any = { in: { a: 1, b: 2 }, rows: [{ a: 3, b: 4 }], may: { a: 5, b: 6 }, more: 0 };
+const outer = whole as Outer;
+outer.in.b = 7;
+delete outer.in.a;
+delete outer.rows[0].a;
+if (outer.may) delete outer.may.a;
+console.log(JSON.stringify(whole));
+
 // Others with a property of the name are what they were, also at a type that always has it.
 const kept: any = { tag: "k", n: 1 };
 const always = kept as Always;

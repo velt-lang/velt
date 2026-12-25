@@ -10,6 +10,7 @@ false
 {"n":1,"e":0}
 {"n":1,"e":0}
 true
+{"in":{"b":7},"rows":[{"b":4}],"may":{"b":6},"more":0}
 { tag: 'l', n: 2 } 1 true
 { tag: 'x', n: 4 }
 l { n: 2 } { n: 2 } { tag: 'l', n: 2 }
