@@ -10,10 +10,15 @@ mod test_dir;
 
 /// `velt run` of `src` (as `main.velt`) with `env` set: (exit success, stdout, stderr).
 fn run(src: &str, env: &[(&str, &str)]) -> (bool, String, String) {
+    velt(&["run", "main.velt"], src, env)
+}
+
+/// `velt <args>` in a folder with `src` as `main.velt`, `env` set: (exit success, stdout, stderr).
+fn velt(args: &[&str], src: &str, env: &[(&str, &str)]) -> (bool, String, String) {
     let dir = test_dir::TestDir::new();
     std::fs::write(dir.path().join("main.velt"), src).unwrap();
     let mut cmd = crate::no_window::command(env!("CARGO_BIN_EXE_velt"));
-    cmd.args(["run", "main.velt"]).current_dir(dir.path());
+    cmd.args(args).current_dir(dir.path());
     for (k, v) in env {
         cmd.env(k, v);
     }
@@ -108,6 +113,31 @@ fn the_key_covers_the_mirror_type() {
     assert!(
         !ok && err.contains("the shape key is missing a question"),
         "without `T[]` in the key the end-of-pass check must fire:\n{err}"
+    );
+}
+
+/// A release build makes no shared body, so nothing a shared body leaves out (that a reference is
+/// the only one, `noalias` for LLVM) is lost there: with a row out of the key it builds, where a
+/// build that shares them (`VELT_SHAPES=all`) is stopped by the check.
+#[test]
+fn a_release_build_shares_no_body() {
+    if !cfg!(debug_assertions) {
+        return;
+    }
+    let build = |env: &[(&str, &str)]| {
+        velt(
+            &["build", "--release", "--emit", "vir", "main.velt"],
+            WEAK,
+            env,
+        )
+    };
+    let drop = ("VELT_SHAPES_TEST_DROP", "weak");
+    let (ok, _, err) = build(&[drop]);
+    assert!(ok, "a release build looked at a shape key:\n{err}");
+    let (ok, _, err) = build(&[drop, ("VELT_SHAPES", "all")]);
+    assert!(
+        !ok && err.contains("the shape key is missing a question"),
+        "with shared bodies in a release build the check must fire:\n{err}"
     );
 }
 
