@@ -555,15 +555,59 @@ console.log(a.next.names[k], Object.keys(a.names).join());
 /// what it shares then takes no pass more (late_answers.rs), and the program is the same.
 #[test]
 fn an_answer_that_turns_within_a_pass_takes_no_pass_more() {
-    for src in [CAUSE, RECORD_IN_CYCLE] {
+    for (src, late, pass_by_pass) in [
+        (CAUSE, 2, 3),
+        (RECORD_IN_CYCLE, 2, 3),
+        (KEYS_OF_ANY, 2, 3),
+        (KEPT_AS_ANY, 2, 3),
+        (VIEW_OF_ANY, 3, 4),
+    ] {
         let (vir, err) = lower(src, &[("VELT_LOWER_PROFILE", "1")]);
-        assert_eq!(passes(&err).len(), 2, "{err}");
+        assert_eq!(passes(&err).len(), late, "{src}\n{err}");
         let whole_env = [("VELT_LOWER_WHOLE", "1"), ("VELT_LOWER_PROFILE", "1")];
         let (whole, err) = lower(src, &whole_env);
-        assert_eq!(passes(&err).len(), 3, "{err}");
-        assert!(vir == whole, "VIR differs from lowering every pass whole");
+        assert_eq!(passes(&err).len(), pass_by_pass, "{src}\n{err}");
+        assert!(
+            vir == whole,
+            "VIR differs from lowering every pass whole: {src}"
+        );
     }
 }
+
+/// Asks for the keys of `any` values: the `any` tables made before that is known lack the slot,
+/// and all of std's code for it.
+const KEYS_OF_ANY: &str = "
+const row: any = [3, 1, 2];
+const point: any = { x: 1, y: 2 };
+for (const v of [row, point]) {
+  console.log(Object.keys(v).length, Reflect.ownKeys(v).length);
+}
+";
+
+/// An object converted to `any` before the program is known to compare such values.
+const KEPT_AS_ANY: &str = "
+interface Size { w: number; h: number; }
+class Box { held: any; constructor(v: any) { this.held = v; } }
+function main() {
+  const s: Size = { w: 1, h: 2 };
+  const b = new Box(s);
+  const seen = new Set<any>();
+  seen.add(b.held);
+  console.log(seen.has(b.held), s.w);
+}
+";
+
+/// An `any` cast to an interface type its object isn't declared to have: a view of it, whose
+/// maker no code asks for while no type is known to hold a view.
+const VIEW_OF_ANY: &str = "
+interface Named { name: string; }
+class Person { name = \"Ann\"; age = 3; }
+function rename(n: Named): void { n.name = \"Bo\"; }
+const p = new Person();
+const held: any = p;
+rename(held as Named);
+console.log(p.name, p.age);
+";
 
 /// An error passing on into a union of more classes changes its tag, in as much code for forty
 /// classes as for eight: member by member, a program whose functions throw many classes grew with
