@@ -323,6 +323,25 @@ impl Node {
         f(self);
     }
 
+    /// `f` of each diagnostic in it: its place, the index it is written out at when the node's
+    /// first is at `from`, and itself. Returns the index after the last.
+    pub(crate) fn written_diags(
+        &self,
+        from: usize,
+        f: &mut dyn FnMut(Place, usize, &velt_common::Diagnostic),
+    ) -> usize {
+        let mut to = from;
+        let mut children = self.children.iter().peekable();
+        for (i, d) in self.lists.diags.iter().enumerate() {
+            while let Some(c) = children.next_if(|c| c.at.diags <= i) {
+                to = c.written_diags(to, f);
+            }
+            f((self.id, i), to, d);
+            to += 1;
+        }
+        children.fold(to, |to, c| c.written_diags(to, f))
+    }
+
     /// `f` of each body and constant in it (itself too), with where its notes start and end when
     /// the outermost node is written out from `at` on.
     pub(super) fn places(&self, at: Lens, f: &mut dyn FnMut(&Node, Lens, Lens)) {
@@ -370,24 +389,5 @@ impl Ctx<'_> {
     /// Where the next diagnostic goes.
     pub(crate) fn next_place(&self) -> Place {
         (self.rechecks.last().map_or(0, |f| f.id), self.diags.len())
-    }
-
-    /// Is the diagnostic put at `at` still reported: `same` holds for the one there now, or its
-    /// check is done and written out ([`Node::write_out`])?
-    pub(crate) fn still_at(
-        &self,
-        at: Place,
-        same: impl Fn(&velt_common::Diagnostic) -> bool,
-    ) -> bool {
-        match self.placed_diags().into_iter().find(|(p, _)| *p == at) {
-            Some((_, d)) => same(d),
-            None => {
-                let mut done = false;
-                for n in &self.checked {
-                    n.each(&mut |n| done |= n.id == at.0);
-                }
-                done
-            }
-        }
     }
 }

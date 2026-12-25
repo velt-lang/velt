@@ -487,6 +487,8 @@ fn leave(cx: &mut Ctx, mut of: Of) {
 /// The outermost check `node` is done: its notes are written out into the lists the passes read.
 fn done(cx: &mut Ctx, node: Node) {
     records::record(cx, &node);
+    let from = cx.diags.len();
+    cx.type_level.kept.written_out(&node, from);
     // A try outside every body cuts the lists to what they were, and unchecks these.
     cx.checked.push(node.bare());
     node.write_out(cx);

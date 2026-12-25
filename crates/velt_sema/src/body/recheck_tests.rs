@@ -65,6 +65,26 @@ fn the_places_of_nested_bodies_are_those_they_were_checked_at() {
     assert_eq!(nested().len(), at(8));
 }
 
+/// Each diagnostic is written out where the closures noted beside it would be.
+#[test]
+fn a_diagnostic_moves_where_it_is_written_out() {
+    fn said(n: &mut Node) {
+        let text = |d: &DefId| Diagnostic::error(format!("{}", d.0), velt_common::Span::DUMMY);
+        n.lists.diags = n.lists.closures.iter().map(text).collect();
+        n.at.diags = n.at.closures;
+        n.children.iter_mut().for_each(said);
+    }
+    let mut n = nested();
+    said(&mut n);
+    let mut found = vec![];
+    let end = n.written_diags(5, &mut |at, to, d| found.push((at, to, d.message.clone())));
+    assert_eq!(end, 13);
+    let texts: Vec<&str> = found.iter().map(|x| x.2.as_str()).collect();
+    assert_eq!(texts, ["10", "20", "30", "31", "21", "11", "40", "12"]);
+    assert!(found.iter().enumerate().all(|(i, x)| x.1 == 5 + i));
+    assert_eq!(found[4].0, (2, 1));
+}
+
 /// Where the list a check stands in was cut, it stands at the cut.
 #[test]
 fn a_kept_check_stands_where_its_list_was_cut() {

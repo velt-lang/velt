@@ -5,8 +5,9 @@
 //!
 //! Each kept error has an id and the place in the diagnostics where it was last put: the check
 //! whose list it is in, and the index there (`body::notes`). It is still reported when the
-//! diagnostic at that place is the one put there, or that check is done: a rollback truncates the
-//! list, and an error put there since replaces the place's tag. The
+//! diagnostic at that place is the one put there: a rollback truncates the list, and an error put
+//! there since replaces the place's tag. When the outermost check is done its errors move to the
+//! lists of all, and their places with them ([`Kept::written_out`]). The
 //! diagnostics are not compared by content: a reduction's error gains the instantiation's
 //! label and note after it is placed (one report each for `view<number[]>` and
 //! `view<string[]>`, the same message at the same span before they gain them). The indices
@@ -48,6 +49,22 @@ impl Kept {
             errors,
             at,
             tag: Default::default(),
+        }
+    }
+
+    /// The outermost check `node` is done and its diagnostics are written out from index `from` on:
+    /// the kept errors among them are there from now on.
+    pub(crate) fn written_out(&mut self, node: &crate::body::Node, from: usize) {
+        if self.errors.is_empty() {
+            return;
+        }
+        let mut moved = vec![];
+        node.written_diags(from, &mut |at, to, d| {
+            moved.extend(self.placed_at(at, d).map(|id| (id, (0, to))));
+        });
+        for (id, to) in moved {
+            self.at[id as usize] = to;
+            self.tag.insert(to, id);
         }
     }
 
@@ -113,7 +130,9 @@ impl Ctx<'_> {
                     kept.tag.insert(j, id);
                     continue;
                 }
-            } else if self.still_at(at, |d| kept.placed_at(at, d) == Some(id)) {
+            } else if (self.placed_diags().iter())
+                .any(|(p, d)| *p == at && kept.placed_at(at, d) == Some(id))
+            {
                 continue;
             }
             let i = self.next_place();
