@@ -1,0 +1,4 @@
+spread_field_lost_any.velt:12:6: error: this object literal is an `A`, which has no field `b` that it spreads, and this program prints an `any`: Node would find it there
+spread_field_lost_any.velt:20:8: error: this object literal is an `A`, which has no field `b` that it spreads, and this program tests an `object` for key "b": Node would find it there
+spread_field_lost_any.velt:22:19: error: this object literal is an `A`, which has no field `b` that it spreads, and this program prints an `A`: Node would find it there
+spread_field_lost_any.velt:25:24: error: this object literal is an `A`, which has no field `b` that it spreads, and this program prints an `any`: Node would find it there
