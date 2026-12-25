@@ -130,6 +130,7 @@ mod callers_own;
 mod cell_fields;
 mod cells;
 mod cfg;
+mod checked_place;
 mod class_ids;
 mod class_order;
 mod class_test;
