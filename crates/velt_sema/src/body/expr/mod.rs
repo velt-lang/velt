@@ -225,7 +225,7 @@ mod in_member_keys;
 mod in_place_chain;
 mod in_std_types;
 pub(crate) use in_std_types::ProgramValued;
-mod group_locals;
+pub(crate) mod group_locals;
 pub(crate) mod group_misses;
 mod index_keys;
 pub(crate) mod index_locals;

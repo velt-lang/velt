@@ -578,6 +578,7 @@ impl FnCx<'_, '_> {
             t.push(Fact::Members(l, yes));
             f.push(Fact::Members(l, no));
         } else if !nullable
+            && !self.f.may_be_undefined(l)
             && self.cx.ty.opt_payload(self.local_ty(l)).is_none()
             && crate::unions::typeof_exact(self.cx, u)
             && pred(self.cx, u)

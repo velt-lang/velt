@@ -340,6 +340,13 @@ impl FnCx<'_, '_> {
             B::Eq | B::NotEq if self.only_missing(&r) && !self.holds_group(&r) && empty(&l) => {
                 return Ok(self.constant_test(r, op == B::NotEq, span));
             }
+            B::Eq | B::NotEq
+                if (self.holds_group(&l) || self.holds_group(&r))
+                    && self.maybe_missing(&l)
+                    && self.maybe_missing(&r) =>
+            {
+                return Ok(self.groups_equal(l, r, op == B::NotEq, span));
+            }
             // Two that are both missing are equal.
             B::Eq | B::NotEq if self.maybe_missing(&l) != self.maybe_missing(&r) => hir::BinOp::Eq,
             _ => return Err(Box::new((l, r))),
@@ -519,7 +526,7 @@ impl FnCx<'_, '_> {
     }
 
     /// `l == r`, a `bool` (`b`).
-    fn eq(&mut self, l: hir::Expr, r: hir::Expr, b: TyId) -> hir::Expr {
+    pub(super) fn eq(&mut self, l: hir::Expr, r: hir::Expr, b: TyId) -> hir::Expr {
         let span = l.span;
         let kind = H::Binary {
             op: hir::BinOp::Eq,

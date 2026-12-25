@@ -377,9 +377,9 @@ pub(crate) struct Frame {
     /// Where variables hold an `s[i]` of a string, `""` where it is past the end
     /// (`expr/str_index.rs`).
     pub index_reads: FxHashMap<LocalId, Vec<super::expr::index_locals::Held>>,
-    /// The variables that hold a group of a match, each with the name of the hidden one that says
-    /// whether it is missing (`expr/group_locals.rs`).
-    pub group_flags: FxHashMap<LocalId, std::rc::Rc<str>>,
+    /// The variables that hold a group of a match, each with the hidden one that says whether it is
+    /// missing (`expr/group_locals.rs`).
+    pub group_flags: FxHashMap<LocalId, super::expr::group_locals::Flag>,
     /// Which groups may be missing in the matches of the variables declared at each place, and of the
     /// regexes they hold (`expr/group_misses.rs`).
     pub misses: FxHashMap<velt_common::Span, super::expr::group_misses::Misses>,

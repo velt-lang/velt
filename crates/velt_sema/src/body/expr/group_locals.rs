@@ -35,6 +35,16 @@ use crate::body::places::set_place_mode;
 use crate::body::{FnCx, LocalKind};
 use crate::hir::{self, ExprKind as H, LocalId, UseMode};
 
+/// The hidden variable that says whether another's group is missing.
+#[derive(Clone)]
+pub(crate) struct Flag {
+    /// Its name, by which a closure captures it.
+    name: Rc<str>,
+    /// The variable itself, in the function that declares it: a value may be read again after the
+    /// block it is declared in (`m[3] || m[2] || d`), where the name says nothing.
+    local: Option<LocalId>,
+}
+
 impl FnCx<'_, '_> {
     /// Is a value `h` may give a group of a match, read here or held by a variable?
     pub(super) fn holds_group(&self, h: &hir::Expr) -> bool {
@@ -58,7 +68,9 @@ impl FnCx<'_, '_> {
             let Some(flag) = self.f.group_flags.get(l).cloned() else {
                 return Err(h);
             };
-            let flag = self.lookup_local(&flag, span).expect("ICE: a group's flag");
+            let Some(flag) = self.flag_local(&flag, span) else {
+                return Err(h);
+            };
             let test = self.mk(H::Local(flag, UseMode::Copy), b, span);
             return Ok((vec![], test, h));
         }
@@ -66,6 +78,14 @@ impl FnCx<'_, '_> {
         let mut stmts = vec![];
         let (test, value) = self.option_parts(option, &mut stmts);
         Ok((stmts, test, value))
+    }
+
+    /// The variable `flag` is here: this function's own, or captured.
+    fn flag_local(&mut self, flag: &Flag, span: Span) -> Option<LocalId> {
+        match flag.local {
+            Some(l) => Some(l),
+            None => self.lookup_local(&flag.name, span),
+        }
     }
 
     /// Whether the `string | undefined` `h` is missing, and its text where it is not.
@@ -81,6 +101,53 @@ impl FnCx<'_, '_> {
         let str_ = self.cx.ty.str_;
         let value = self.mk(H::UnwrapSome(Box::new(held), UseMode::Move), str_, span);
         (test, value)
+    }
+
+    /// `l === r` (`!==` with `not`) of two that may be missing, one of them a group: their texts are the
+    /// same, and both are missing or neither is.
+    pub(super) fn groups_equal(
+        &mut self,
+        l: hir::Expr,
+        r: hir::Expr,
+        not: bool,
+        span: Span,
+    ) -> hir::Expr {
+        let b = self.cx.ty.bool_;
+        let mut stmts = vec![];
+        let (l_missing, mut l) = self.group_and_text(l, &mut stmts);
+        let (r_missing, mut r) = self.group_and_text(r, &mut stmts);
+        for h in [&mut l, &mut r] {
+            set_place_mode(h, UseMode::Borrow);
+        }
+        let texts = self.eq(l, r, b);
+        let both = self.eq(l_missing, r_missing, b);
+        let no = self.bool_lit(false, span);
+        let e = self.if_shown(texts, both, no);
+        let e = self.negated(e, not, span);
+        self.with_temps_value(stmts, e)
+    }
+
+    /// `s ?? rhs` where `s` holds a group, and `rhs` is a text: a choice of the two, whose own value
+    /// may be missing (`mo ?? m[2]`). `Err(s)` for anything else.
+    pub(super) fn group_or(
+        &mut self,
+        s: hir::Expr,
+        rhs: &ast::Expr,
+        span: Span,
+    ) -> Result<hir::Expr, hir::Expr> {
+        let str_ = self.cx.ty.str_;
+        if s.ty != str_ || !self.holds_group(&s) || self.trial_type(rhs) != Some(str_) {
+            return Err(s);
+        }
+        let mut stmts = vec![];
+        let (test, value) = self.group_and_text(s, &mut stmts);
+        let value = self.share_if_place(value);
+        let other = self.expr(rhs, None, crate::body::Want::Move);
+        let e = self.if_shown(test, other, value);
+        Ok(hir::Expr {
+            span,
+            ..self.with_temps_value(stmts, e)
+        })
     }
 
     /// Whether `h`, which holds a group ([`holds_group`](Self::holds_group)), is missing, and its text,
@@ -174,6 +241,10 @@ impl FnCx<'_, '_> {
             },
             span,
         });
+        let flag = Flag {
+            name: flag,
+            local: Some(l),
+        };
         self.f.group_flags.insert(local, flag);
         self.index_reads.groups = true;
         value
@@ -230,7 +301,7 @@ impl FnCx<'_, '_> {
         span: Span,
     ) -> Option<hir::Stmt> {
         let flag = self.f.group_flags.get(&local).cloned()?;
-        let flag = self.lookup_local(&flag, span)?;
+        let flag = self.flag_local(&flag, span)?;
         let (b, unit) = (self.cx.ty.bool_, self.cx.ty.unit);
         let set = H::Assign {
             place: Box::new(self.mk(H::Local(flag, UseMode::Borrow), b, span)),
@@ -244,11 +315,20 @@ impl FnCx<'_, '_> {
 }
 
 impl crate::body::Frame {
+    /// May the `string` variable `l` be `undefined` in JavaScript: does it hold a group, or an `s[i]`?
+    /// Then `typeof l === "string"` may fail.
+    pub(crate) fn may_be_undefined(&self, l: LocalId) -> bool {
+        self.group_flags.contains_key(&l) || self.index_reads.contains_key(&l)
+    }
+
     /// The flag of the variable `l`, for a closure that captures it: one that is assigned later may
     /// hold something else when the closure runs.
-    pub(crate) fn captured_group_flag(&self, l: LocalId) -> Option<Rc<str>> {
+    pub(crate) fn captured_group_flag(&self, l: LocalId) -> Option<Flag> {
         let flag = self.group_flags.get(&l)?;
         let name = &self.locals[l.0 as usize].name;
-        (!self.assign_ends.contains_key(name)).then(|| flag.clone())
+        (!self.assign_ends.contains_key(name)).then(|| Flag {
+            name: flag.name.clone(),
+            local: None,
+        })
     }
 }
