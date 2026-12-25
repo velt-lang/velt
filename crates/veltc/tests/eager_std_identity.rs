@@ -25,21 +25,10 @@ use std::sync::Mutex;
 
 /// Compared, and reported apart from the rest, each with its issue: generated function names vary
 /// between runs (#2226); since #2649's switch, the statics' order where the executor's modules
-/// load mid-check (#2926); the inliner's budget, once used up, is spent in an order that follows
-/// sema's numbering (#2843).
+/// load mid-check (#2926).
 const KNOWN: &[(&str, u32)] = &[
     ("lang/union_erased_layout.velt", 2226),
     ("lang/any_array_length_view.velt", 2926),
-    ("lang/as_narrowing_panics.velt", 2926),
-    ("lang/cast_class_union_checked.velt", 2926),
-    ("lang/constructor_parameter_properties.velt", 2926),
-    ("lang/extend_inherited.velt", 2926),
-    ("lang/extend_static_inherited.velt", 2926),
-    ("lang/getter_override_write.velt", 2926),
-    ("lang/instanceof_or_join.velt", 2926),
-    ("lang/literal_accessor_contexts.velt", 2843),
-    ("lang/private_names_union_slot.velt", 2926),
-    ("std/error_name_field_order.velt", 2926),
 ];
 
 /// One golden in this many, in the sample.
