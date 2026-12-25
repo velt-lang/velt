@@ -927,7 +927,7 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   links that file in place (with the cache on too: it is not copied into the cache). The
   statistics then say `velt: prebuilt hooks: <module>: object found (shipped)`.
 - `cache generator-host --out <dir>` (additive; for packaging a release, not in `velt help`):
-  builds one generator host with all of std's generators (JSON's, `velt/db`'s, deep equality's)
+  builds one generator host with all of std's generators (JSON's, deep equality's)
   from the std this `velt` finds, in a build cache of its own (the user's is neither read nor
   written), and writes `<dir>/<host triple>/<source key>/host` (`host.exe` on Windows) and its
   `manifest`, `<dir>` being a toolchain's `lib/generate-host`; then `velt: wrote the generator
