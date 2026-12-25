@@ -4,9 +4,11 @@
 // set_pair_walk.velt), so the iterator's class has only its own type argument and works through
 // `any` too.
 
+import { share } from "velt/lang/intrinsics";
 import { IteratorCursor, iteratorStep } from "velt/lang/map/cursor";
 import { mapEntries, mapKeys, mapValues } from "velt/lang/map/live";
 import { mapKeyAtPlace, mapValueAtPlace } from "velt/lang/map/place";
+import { sharedValue } from "velt/lang/map/slots";
 
 /** A live walk over a map's entries, reading one kind of value of each. */
 export interface MapWalk<T> {
@@ -122,7 +124,9 @@ class EntryWalk<K, V> implements MapWalk<[K, V]> {
   }
 
   read(c: IteratorCursor): [K, V] {
-    const pair: [K, V] = [mapKeyAtPlace(this.map, c.place), mapValueAtPlace(this.map, c.place)];
+    // The position alone: a call taking the whole place copies it.
+    const at = c.place.at;
+    const pair: [K, V] = [share(this.map.entryKeys[at]), sharedValue(this.map.entryValues[at])];
     return pair;
   }
 
