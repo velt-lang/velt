@@ -406,6 +406,16 @@ pub(super) fn mentions_param(cx: &Ctx, t: TyId) -> bool {
 /// value, a closure included? Not as what a function throws or a promise rejects with: only
 /// what the program throws comes out there, which the run time reports (module docs of `super`).
 pub(super) fn mentions_dynamic(cx: &Ctx, t: TyId) -> bool {
+    dynamic_part(cx, t, true)
+}
+
+/// [`mentions_dynamic`], but for what functions in `t` take, which their callers give them: may a
+/// value of type `t` hold a dynamic one?
+pub(super) fn holds_dynamic(cx: &Ctx, t: TyId) -> bool {
+    dynamic_part(cx, t, false)
+}
+
+fn dynamic_part(cx: &Ctx, t: TyId, takes: bool) -> bool {
     if cx.any.is_none() {
         return false;
     }
@@ -419,7 +429,9 @@ pub(super) fn mentions_dynamic(cx: &Ctx, t: TyId) -> bool {
             return true;
         }
         match cx.ty.kind(t) {
-            TyKind::FnPtr { params, ret, .. } => work.extend(params.iter().chain([ret])),
+            TyKind::FnPtr { params, ret, .. } => {
+                work.extend(params.iter().filter(|_| takes).chain([ret]))
+            }
             &TyKind::Promise(v, _) => work.push(v),
             k => work.extend(crate::types::children(k)),
         }
@@ -466,7 +478,7 @@ pub(super) fn returns_newly_dynamic(cx: &Ctx, from: TyId, to: TyId) -> bool {
 /// Is a value of type `t` of unknown origin a dynamic value that may hold what was made dynamic
 /// (and not a generic one, resolved through its instantiations)?
 pub(super) fn dynamic_root(cx: &Ctx, t: TyId) -> bool {
-    mentions_dynamic(cx, t) && !mentions_param(cx, t)
+    holds_dynamic(cx, t) && !mentions_param(cx, t)
 }
 
 /// Does `t` mention a type parameter numbered `from` or above (a method's own, after its class's)?

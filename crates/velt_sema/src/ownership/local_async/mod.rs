@@ -427,7 +427,7 @@ fn push_instance(cx: &Ctx, p: &mut Propagation, t: TyId, w: Why) {
     } else if types::is_dynamic(cx, t) && matches!(w.made_dyn, Some((_, None))) {
         // Thrown again, what a `catch` took (std's report of an uncaught error): a value the
         // program threw, which the run time reports (module docs).
-    } else if types::mentions_dynamic(cx, t) {
+    } else if types::holds_dynamic(cx, t) {
         // A dynamic type holds what the program made dynamic (`Graph::dynamic`), not every type
         // and closure there is; the rest of the type (`Box<unknown>`) is as any other. A bare
         // `unknown` or `any` has no rest: as a heap root it would reach every type there is.
