@@ -10,15 +10,16 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::names::{get_bytes, get_text, put_bytes, Names};
+use crate::lower::glue::for_each_const;
 use crate::lower::marks::Mark;
 use crate::lower::record::{self, Records, Said, Say as _};
 use crate::lower::{work_defs::work_def, Cx, FuncId, Work};
 use crate::vir::{
-    BasicBlock, Const, Function, Inline, Linkage, Local, LocalDecl, Operand, ParamAttrs, Place,
-    Rvalue, StaticId, Stmt, Terminator, Ty,
+    BasicBlock, Callee, Const, ExternFn, ExternId, Function, Inline, Linkage, Local, LocalDecl,
+    Operand, ParamAttrs, Place, Rvalue, StaticId, Stmt, Terminator, Ty,
 };
 
 /// The functions kept from earlier builds. Names, questions and answers are bytes
@@ -46,8 +47,8 @@ pub struct KeptVersion<'k> {
     pub frame: Option<&'k [u8]>,
     /// The statics its code names, by [`KeptAndMade::statics`]' names.
     pub statics: Vec<&'k [u8]>,
-    /// The functions its code calls or takes the address of, by symbol.
-    pub calls: Vec<&'k [u8]>,
+    /// [`MadeFunction::externs`].
+    pub externs: Vec<ExternFn>,
 }
 
 /// What a lowering that was given kept functions leaves for code generation and for the store.
@@ -80,6 +81,9 @@ pub struct MadeFunction {
     /// Of the poll function of an `async` function: its state, which whoever makes one asks for.
     /// Empty for any other.
     pub frame: Vec<u8>,
+    /// The functions outside the program that it names, as lowered: what a program does outside
+    /// itself is told by them.
+    pub externs: Vec<ExternFn>,
 }
 
 /// The kept functions, as a pass takes them. An answer may need another function (the state of an
@@ -99,6 +103,7 @@ pub(in crate::lower) struct Keeper {
 struct Taken {
     id: u32,
     calls: Vec<String>,
+    externs: Vec<ExternFn>,
 }
 
 /// How a pass went (`VELT_LOWER_PROFILE`).
@@ -189,28 +194,36 @@ impl Keeper {
             (None, w) if !matches!(w, Work::Poll(..)) => None,
             _ => return None,
         };
-        let mut names = vec![];
+        let (mut calls, mut lowered) = (vec![], vec![]);
         for of in &told {
             let [Said::Text(what), of] = of.as_slice() else {
                 return None;
             };
-            cx.tell_again(fid, what, of)?;
-            if let ("callee", Said::Func(f)) = (&**what, of) {
-                names.push(Const::Func(*f));
+            match of {
+                Said::Text(symbol) if **what == *CALLS => calls.push(symbol.to_string()),
+                Said::List(of) if **what == *NAMES => {
+                    let [Said::Text(kind), key] = of.as_slice() else {
+                        return None;
+                    };
+                    lowered.push(cx.static_of(kind, key)?);
+                }
+                of => cx.tell_again(fid, what, of)?,
             }
         }
         if let Some((key, info)) = state {
             cx.asyncs.insert(key, info);
         }
-        names.extend(statics.into_iter().map(Const::Static));
-        stand_in(&mut code, names);
+        lowered.extend(statics);
+        lowered.sort_unstable();
+        lowered.dedup();
+        stand_in(&mut code, lowered.into_iter().map(Const::Static).collect());
         if let Some(d) = work_def(work) {
             cx.note_isolates(d);
         }
-        let calls = (found.calls.iter()).map(|c| String::from_utf8_lossy(c).into_owned());
         let taken = Taken {
             id: found.id,
-            calls: calls.collect(),
+            calls,
+            externs: found.externs,
         };
         self.taken.borrow_mut().insert(fid, taken);
         self.times.borrow_mut().telling += start.elapsed();
@@ -247,8 +260,8 @@ impl Keeper {
         cx.static_of(kind, &key)
     }
 
-    /// The stand-ins name what the kept code calls, now that every function is there: what a
-    /// function told isn't all of it, as it is given some functions with an answer.
+    /// The stand-ins name what the functions called when they were lowered, now that every function
+    /// is there.
     pub(in crate::lower) fn name_calls(&self, cx: &mut Cx) {
         let taken = self.taken.borrow();
         if taken.is_empty() {
@@ -257,6 +270,19 @@ impl Keeper {
         let at: FxHashMap<&str, u32> = (cx.funcs.iter().enumerate())
             .filter_map(|(i, f)| Some((f.as_ref()?.symbol.as_str(), i as u32)))
             .collect();
+        let mut externs: Vec<(FuncId, ExternId)> = vec![];
+        for (f, t) in taken.iter() {
+            for e in &t.externs {
+                let known = cx.extern_map.get(&e.symbol).copied();
+                let id = known.unwrap_or_else(|| {
+                    cx.externs.push(e.clone());
+                    let id = ExternId(cx.externs.len() as u32 - 1);
+                    cx.extern_map.insert(e.symbol.clone(), id);
+                    id
+                });
+                externs.push((*f, id));
+            }
+        }
         let named: Vec<(FuncId, Vec<FuncId>)> = (taken.iter())
             .map(|(f, t)| {
                 // One the program doesn't have is found by whoever takes the code.
@@ -264,31 +290,21 @@ impl Keeper {
                 (*f, calls.map(|i| FuncId(*i)).collect())
             })
             .collect();
-        let profile = std::env::var_os("VELT_KEPT_UNTOLD").is_some();
-        let mut untold = vec![];
-        for (f, calls) in named {
-            let Some(func) = &mut cx.funcs[f.0 as usize] else {
-                continue;
-            };
-            let to = Local(func.locals.len() as u32 - 1);
-            for b in &mut func.blocks {
-                let has = |f: &FuncId| {
-                    let is = |c: &Const| matches!(c, Const::Func(g) if g == f);
-                    b.stmts.iter().any(|s| {
-                        matches!(s, Stmt::Assign(_, Rvalue::Use(Operand::Const(c, _))) if is(c))
-                    })
-                };
-                let more: Vec<_> = calls.iter().copied().filter(|f| !has(f)).collect();
-                if profile {
-                    more.iter().for_each(|m| untold.push((f, *m)));
-                }
-                b.stmts
-                    .extend(more.into_iter().map(|f| names(to, Const::Func(f))));
+        for (f, e) in externs {
+            if let Some(func) = &mut cx.funcs[f.0 as usize] {
+                let to = Local(func.locals.len() as u32 - 1);
+                let first = func.blocks.first_mut();
+                first.map(|b| b.stmts.push(names(to, Const::Extern(e))));
             }
         }
-        for (f, callee) in untold {
-            let name = |f: FuncId| cx.funcs[f.0 as usize].as_ref().map(|f| f.symbol.clone());
-            eprintln!("velt-lower: untold: {:?} calls {:?}", name(f), name(callee));
+        for (f, calls) in named {
+            if let Some(func) = &mut cx.funcs[f.0 as usize] {
+                let to = Local(func.locals.len() as u32 - 1);
+                let calls = calls.into_iter().map(|f| names(to, Const::Func(f)));
+                func.blocks
+                    .iter_mut()
+                    .for_each(|b| b.stmts.extend(calls.clone()));
+            }
         }
     }
 
@@ -330,6 +346,7 @@ impl Keeper {
         let mut texts = Texts::default();
         let frames = super::frame::Frames::of(cx, records);
         let mut names = MarkNames {
+            kinds: cx.static_keys(),
             frames,
             questions: vec![None; records.questions.len()],
             facts: vec![None; records.facts.len()],
@@ -429,6 +446,23 @@ impl Keeper {
                 format!("no name in what `{what}` tells")
             })?);
         }
+        let (calls, externs, statics) = as_lowered(cx, code, &names.kinds);
+        for s in statics {
+            let (kind, key) = &names.kinds[&s];
+            let said = Said::List(vec![NAMES.say(), Said::List(vec![kind.say(), key.clone()])]);
+            let mut fact = vec![];
+            let named = own_names.write(cx, &said, &mut fact);
+            named.ok_or_else(|| format!("a static without a name: {kind}"))?;
+            told.push(texts.add(fact));
+        }
+        for symbol in calls {
+            let said = Said::List(vec![CALLS.say(), symbol.say()]);
+            let mut fact = vec![];
+            own_names
+                .write(cx, &said, &mut fact)
+                .ok_or("a callee without a name")?;
+            told.push(texts.add(fact));
+        }
         Ok(MadeFunction {
             symbol: code.symbol.clone(),
             function,
@@ -436,6 +470,7 @@ impl Keeper {
             told,
             head: write_head(code).ok_or("a signature of its own kind")?,
             frame,
+            externs,
         })
     }
 }
@@ -443,6 +478,7 @@ impl Keeper {
 /// The names of a pass's marks, once a function that has them needs them; `Some(None)`: it has
 /// none.
 struct MarkNames {
+    kinds: FxHashMap<StaticId, (&'static str, Said)>,
     frames: super::frame::Frames,
     questions: Vec<Option<Option<u32>>>,
     facts: Vec<Option<Option<u32>>>,
@@ -568,6 +604,62 @@ fn read_head(mut from: &[u8]) -> Option<Function> {
         }
     }
     Some(f)
+}
+
+/// A fact beside those a function told: it calls, or takes the address of, the function of this
+/// symbol.
+const CALLS: &str = "calls";
+
+/// Another: it names the static of this kind and key, which the finished code may not do any more.
+const NAMES: &str = "names";
+
+/// What `f`, as it is lowered, calls or takes the address of: the functions by symbol, and the
+/// externs. Also through its constants; `kinds` are the statics that are no function's own, the
+/// third.
+fn as_lowered<'c>(
+    cx: &'c Cx,
+    f: &Function,
+    kinds: &FxHashMap<StaticId, (&'static str, Said)>,
+) -> (Vec<&'c str>, Vec<ExternFn>, Vec<StaticId>) {
+    let mut work = vec![];
+    for_each_const(f, |c| work.push(c.clone()));
+    work.extend(f.blocks.iter().filter_map(|b| match &b.term {
+        Terminator::Call {
+            callee: Callee::Extern(e),
+            ..
+        } => Some(Const::Extern(*e)),
+        _ => None,
+    }));
+    let mut seen = FxHashSet::default();
+    let (mut calls, mut externs, mut statics) = (vec![], vec![], vec![]);
+    while let Some(c) = work.pop() {
+        let new = match &c {
+            Const::Func(f) => seen.insert((0, f.0)),
+            Const::Extern(e) => seen.insert((1, e.0)),
+            Const::Static(s) => seen.insert((2, s.0)),
+            _ => false,
+        };
+        match c {
+            _ if !new => {}
+            Const::Func(f) => calls.extend(cx.funcs[f.0 as usize].as_ref().map(|f| &*f.symbol)),
+            Const::Extern(e) => {
+                let e = &cx.externs[e.0 as usize];
+                if !crate::is_inline_extern(&e.symbol) {
+                    externs.push(e.clone());
+                }
+            }
+            Const::Static(s) if kinds.contains_key(&s) => statics.push(s),
+            Const::Static(s) => {
+                let of = &cx.statics[s.0 as usize].relocs;
+                work.extend(of.iter().map(|(_, c)| c.clone()));
+            }
+            _ => {}
+        }
+    }
+    calls.sort_unstable();
+    externs.sort_by(|a, b| a.symbol.cmp(&b.symbol));
+    statics.sort_unstable();
+    (calls, externs, statics)
 }
 
 fn names(to: Local, c: Const) -> Stmt {

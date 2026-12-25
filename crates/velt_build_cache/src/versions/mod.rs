@@ -61,6 +61,13 @@ impl Cache {
         written
     }
 
+    /// Remove the versions of `scope`, which a build couldn't go on with.
+    pub fn drop_versions(&self, scope: &Key) {
+        for path in read::version_files(&format::scope_dir(&self.own_dir(KIND), scope)) {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+
     /// Note that `used`, versions of `kept`, were used now. Written at most once per
     /// [`NOTE_EVERY`] for a version, so most builds write nothing.
     pub fn note_uses(&self, kept: &Kept, used: &[VersionId]) {

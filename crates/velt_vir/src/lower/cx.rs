@@ -12,6 +12,9 @@ pub(super) struct Cx<'h> {
     /// The functions kept from earlier builds, taken in place of lowering them
     /// (keep/versions.rs, `LowerOptions::kept`).
     pub(super) keeper: Option<std::rc::Rc<super::keep::Keeper>>,
+    /// The functions to lower that no kept version fits, and the one being lowered now.
+    pub(super) anew: std::collections::VecDeque<(FuncId, Work)>,
+    pub(super) not_kept: Option<FuncId>,
     /// With it: what each function is built for.
     pub(super) works: Option<FxHashMap<FuncId, Work>>,
     /// The prelude's `Proxy` class type, once looked up (proxy_throws.rs).

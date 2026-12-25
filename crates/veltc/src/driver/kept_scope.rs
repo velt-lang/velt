@@ -18,6 +18,15 @@ use crate::backend::Backend;
 /// Changes when what a version holds, or what these keys are made of, does.
 const FORMAT: &[u8] = b"velt kept versions 1";
 
+/// Variables that change what a build says, or how it goes about its kept functions, and no code.
+const ONLY_SHOWN: &[&str] = &[
+    "VELT_LOWER_PROFILE",
+    "VELT_PROGRAM_PARTS",
+    "VELT_KEPT_FROM_FIRST",
+    "VELT_KEPT_STRICT",
+    "VELT_KEPT_SPOIL",
+];
+
 /// What is the same for all scopes of a build.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Settings(Key);
@@ -35,7 +44,9 @@ impl Settings {
     /// The settings of the build of `opts`, which lowers with `lower`: `None` when it keeps no
     /// versions.
     pub fn of(opts: &BuildOptions, lower: &LowerOptions) -> Option<Settings> {
-        Settings::with_env(opts, lower, &super::stamp::velt_env())
+        let env = super::stamp::velt_env().into_iter();
+        let env: Vec<_> = env.filter(|(k, _)| !ONLY_SHOWN.contains(&&**k)).collect();
+        Settings::with_env(opts, lower, &env)
     }
 
     /// [`Self::of`] with the environment's `VELT_*` variables that can change a build.

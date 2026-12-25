@@ -63,7 +63,7 @@ impl Cx<'_> {
     /// the program's code uses, which every other function has said by then.
     pub(super) fn drain(&mut self, main: bool) {
         loop {
-            while let Some((fid, work)) = self.queue.pop_front() {
+            while let Some((fid, work, anew)) = self.next_work() {
                 if let (Work::ModuleAccess(_), Some(held)) = (&work, &mut self.held) {
                     held.push((fid, work));
                     continue;
@@ -73,6 +73,17 @@ impl Cx<'_> {
                     self.queue.push_back((fid, work));
                     if self.queue.len() == 1 && self.held_any() {
                         break;
+                    }
+                    continue;
+                }
+                if anew {
+                    self.not_kept = Some(fid);
+                } else if self.keeper.is_some() && !matches!(work, Work::StaticsDrop) {
+                    self.building.insert(fid);
+                    let taken = self.take_kept(fid, &work);
+                    self.building.remove(&fid);
+                    if !taken {
+                        self.anew.push_back((fid, work));
                     }
                     continue;
                 }
@@ -97,6 +108,20 @@ impl Cx<'_> {
                 }
             }
         }
+    }
+
+    /// The next function to build, and whether no kept version of it fits. Those that don't are
+    /// lowered when nothing else is left to take: what any value holds, say, is asked of the
+    /// functions so far (`Cx::held_as_any`), and those taken have told it at once.
+    fn next_work(&mut self) -> Option<(super::FuncId, Work, bool)> {
+        let last = |(_, w): &(super::FuncId, Work)| matches!(w, Work::StaticsDrop);
+        if self.queue.iter().all(last) {
+            if let Some((fid, work)) = self.anew.pop_front() {
+                return Some((fid, work, true));
+            }
+        }
+        let (fid, work) = self.queue.pop_front()?;
+        Some((fid, work, false))
     }
 
     fn held_any(&self) -> bool {

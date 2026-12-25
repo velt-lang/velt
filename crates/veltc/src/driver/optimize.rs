@@ -31,7 +31,8 @@ pub(super) fn optimize_serving(
         velt_opt::OptLevel::None
     };
     let mut passes = velt_opt::PassTimings::new();
-    let kept = super::kept_fns::optimize(sess, program, &mut passes).map_err(BuildError::Failed)?;
+    let kept = super::kept_fns::optimize(sess, program, &mut passes);
+    let kept = kept.map_err(|why| super::kept_fns::failed(sess, why))?;
     if !kept {
         velt_opt::optimize_served(program, level, &mut passes, served);
     }

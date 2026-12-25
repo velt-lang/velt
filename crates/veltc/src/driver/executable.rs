@@ -126,6 +126,7 @@ pub(super) fn build_on_current_thread(
     } else {
         codegen_units()
     };
+    kept_fns::write_parts(&program);
     let kept = kept_fns::emit(sess, &mut program, &cg, &mut steps);
     let (objects, cached) = kept
         .map(|done| done.map(|(object, stats)| (vec![object], Some(stats))))

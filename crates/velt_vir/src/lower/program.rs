@@ -27,6 +27,8 @@ impl<'h> Cx<'h> {
             hir,
             beside: None,
             keeper: None,
+            anew: Default::default(),
+            not_kept: None,
             works: None,
             prelude_proxy: None,
             view_fn: None,
@@ -366,6 +368,22 @@ impl<'h> Cx<'h> {
             + self.unreduced.len()
     }
 
+    /// Puts the stand-in of a kept version there for `fid`, built for `work`, when one fits: is it
+    /// there?
+    pub(super) fn take_kept(&mut self, fid: FuncId, work: &Work) -> bool {
+        let at = fid.0 as usize;
+        if self.funcs[at].is_none() && self.not_kept != Some(fid) {
+            if let Some(keeper) = self.keeper.clone() {
+                let code = keeper.take(self, fid, work);
+                // Asking may have built it (its own frame).
+                if self.funcs[at].is_none() {
+                    self.funcs[at] = code;
+                }
+            }
+        }
+        self.funcs[at].is_some()
+    }
+
     /// Build the function for `work` now unless it is already built or being built (in which
     /// case the caller sees no result: recursion through eagerly built poll functions).
     pub(super) fn build_now(&mut self, fid: FuncId, work: &Work) {
@@ -391,16 +409,9 @@ impl<'h> Cx<'h> {
                 eprintln!("velt-lower: recorded in vain: {}", vain.sizes());
             }
         }
-        if let Some(keeper) = self.keeper.clone() {
-            let code = keeper.take(self, fid, work);
-            // Asking may have built it (its own frame).
-            if self.funcs[fid.0 as usize].is_none() {
-                self.funcs[fid.0 as usize] = code;
-            }
-            if self.funcs[fid.0 as usize].is_some() {
-                self.building.remove(&fid);
-                return;
-            }
+        if self.take_kept(fid, work) {
+            self.building.remove(&fid);
+            return;
         }
         self.glue_slots.enter(fid);
         let outer_noes = self.late.enter();

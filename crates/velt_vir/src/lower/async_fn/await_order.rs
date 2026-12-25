@@ -121,5 +121,12 @@ fn calls_observer(p: &vir::Program) -> bool {
         return false;
     }
     let calls = |b: &vir::BasicBlock| matches!(&b.term, vir::Terminator::Call { callee: vir::Callee::Extern(x), .. } if ids.contains(&x.0));
-    p.funcs.iter().any(|f| f.blocks.iter().any(calls))
+    // A function kept from an earlier build has a block that names them (keep/versions.rs).
+    let names = |b: &vir::BasicBlock| {
+        b.stmts.iter().any(|s| {
+            matches!(s, vir::Stmt::Assign(_, vir::Rvalue::Use(vir::Operand::Const(vir::Const::Extern(x), _))) if ids.contains(&x.0))
+        })
+    };
+    let any = |f: &vir::Function| f.blocks.iter().any(|b| calls(b) || names(b));
+    p.funcs.iter().any(any)
 }

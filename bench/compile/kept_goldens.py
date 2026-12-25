@@ -1,0 +1,130 @@
+"""Goldens through the store of kept functions: does a build that takes them make the program a build without them makes?
+
+    kept_goldens.py <velt> <std> <file with a golden's path per line> <report> [workers]
+
+Each golden is built three times from one cache: recording its functions, plain, and from the store. Then a copy of it is
+recorded, edited (a class, a subclass and a function added and called) and built plain and from the store, each from a copy
+of the same cache, so that both start from the same counted types. Of each pair these must be the same: output and exit
+code; what the program reaches outside itself; its functions, and its statics whose address counts, by symbol and contents
+(VELT_PROGRAM_PARTS); undefined symbols and linked libraries. The report has a line per golden: path, (functions taken, of),
+outcome. A build that can't go on with what it took stops (VELT_KEPT_STRICT)."""
+import collections, concurrent.futures as cf, os, re, shutil, subprocess, sys, tempfile, threading
+
+velt, std, listed, report = sys.argv[1:5]
+workers = int(sys.argv[5]) if len(sys.argv) > 5 else 4
+work = os.environ.get('KEPT_GOLDENS_WORK', tempfile.gettempdir())
+extra = dict(kv.split('=') for kv in os.environ.get('KEPT_GOLDENS_ENV', '').split())
+out, lock = open(report, 'a'), threading.Lock()
+ADDED = '''
+class ZzBase { constructor(public n: number) {} twice(): number { return this.n * 2; } }
+class ZzBelow extends ZzBase { override twice(): number { return this.n * 3; } }
+function zzAdded(b: ZzBase): number { return b.twice() + 1; }
+'''
+
+def run(exe, cwd):
+    try:
+        p = subprocess.run([exe], cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True, timeout=60, env=dict(os.environ, **extra))
+        return p.returncode, p.stdout, re.sub(rb'0x[0-9a-f]+|\d+(\.\d+)? ?ms', b'', p.stderr)
+    except subprocess.TimeoutExpired:
+        return 'timeout', b'', b''
+
+class Built:
+    def __init__(self, src, exe, cache, kept):
+        env = dict(os.environ, VELT_STD=std, VELT_BUILD_CACHE=cache, VELT_BUILD_STAMP='off', VELT_LOWER_PROFILE='1',
+                   VELT_KEPT_FUNCTIONS='1' if kept else '0', VELT_KEPT_FROM_FIRST='1', VELT_KEPT_STRICT='1', VELT_PROGRAM_PARTS=exe + '.parts')
+        self.exe = exe
+        try:
+            p = subprocess.run([velt, 'build', src, '-o', exe], env=env, capture_output=True, timeout=300, cwd=os.path.dirname(src))
+        except subprocess.TimeoutExpired:
+            self.ok, self.said, self.taken, self.reaches = False, 'timeout', None, None
+            return
+        said = p.stderr.decode(errors='replace')
+        self.ok = p.returncode == 0
+        self.crashed = p.returncode not in (0, 1) or 'ICE' in said or 'internal compiler error' in said
+        m = re.search(r'velt: (\d+) functions: (\d+) taken', said)
+        self.taken = (int(m[2]), int(m[1])) if m else None
+        self.reaches = (re.findall(r'velt: reaches (.*)', said) or [None])[-1]
+        self.said = '\n'.join(l for l in said.split('\n') if not l.startswith('velt'))[-1500:]
+    def parts(self):
+        def tool(cmd, line):
+            text = subprocess.run(cmd + [self.exe], capture_output=True, text=True, errors='replace').stdout
+            return {l.split(maxsplit=1)[-1] for l in text.split('\n') if line in l}
+        own = open(self.exe + '.parts', errors='replace').read()
+        # Known to depend on which function is lowered first, right either way: whether one of several std functions that
+        # call each other takes its caller's place (`_LA`, `_L1_2_3`; lower/track_caller.rs), and the loop that drops nested
+        # arrays of `any`, which a kept build has at least where a plain one does (`Cx::held_as_any`).
+        own = re.sub(r'_L(A|\d+_\d+_\d+)\b', '', own)
+        own = {l for l in own.split('\n') if not l.startswith('fn _Ganyarrayloop')}
+        return own | tool(['nm', '-D', '--undefined-only'], ' U ') | tool(['readelf', '-d'], 'NEEDED')
+
+def differ(plain, kept, cwd):
+    """What differs between two builds of one program, or None."""
+    if plain.reaches != kept.reaches:
+        return f'REACHES {plain.reaches} / {kept.reaches}'
+    x, y = run(plain.exe, cwd), run(kept.exe, cwd)
+    # One that prints something else each time says nothing.
+    if x != y and all(run(plain.exe, cwd) == x for _ in range(3)):
+        return f'OUTPUT {x} / {y}'
+    a, b = plain.parts(), kept.parts()
+    if a != b:
+        gone, new = sorted(a - b), sorted(b - a)
+        return f'PARTS -{len(gone)} +{len(new)} {[g[:300] for g in gone[:6]]} {[n[:300] for n in new[:6]]}'
+
+def edited(text):
+    m = re.search(r'^(async )?function main\(\)[^\n]*\{[ \t]*\n', text, re.M)
+    return m and text[:m.end()] + '  zzAdded(new ZzBelow(1));\n' + text[m.end():] + ADDED
+
+def check(src, t):
+    cwd, cache = os.path.dirname(src), t + '/cache'
+    first = Built(src, t + '/first', cache, True)
+    if not first.ok:
+        return ('CRASH recording ' + first.said if first.crashed else 'nobuild'), None
+    plain, kept = Built(src, t + '/plain', cache, False), Built(src, t + '/kept', cache, True)
+    if not kept.ok:
+        return 'BUILD ' + kept.said, None
+    why = differ(plain, kept, cwd)
+    if why:
+        return why, kept.taken
+    # Read with its own line ends, which positions count.
+    with open(src, encoding='utf-8', errors='surrogateescape', newline='') as f:
+        text = edited(f.read())
+    if not text:
+        return 'ok-noedit', kept.taken
+    copy = os.path.join(cwd, f'zzkept_{os.getpid()}_{threading.get_ident()}.velt')
+    try:
+        shutil.copy(src, copy)
+        before = t + '/before'
+        if not Built(copy, t + '/first', before, True).ok:
+            return 'ok-noedit', kept.taken
+        shutil.copytree(before, before + '2')
+        with open(copy, 'w', encoding='utf-8', errors='surrogateescape', newline='') as f:
+            f.write(text)
+        plain = Built(copy, t + '/plain', before + '2', False)
+        if not plain.ok:
+            return 'ok-noedit', kept.taken
+        after = Built(copy, t + '/kept', before, True)
+        if not after.ok:
+            return 'EDITED BUILD ' + after.said, None
+        why = differ(plain, after, cwd)
+        return ('EDITED ' + why if why else 'ok'), after.taken
+    finally:
+        if os.path.exists(copy):
+            os.remove(copy)
+
+def one(src):
+    try:
+        with tempfile.TemporaryDirectory(dir=work) as t:
+            outcome, taken = check(src, t)
+    except Exception as e:
+        outcome, taken = 'RUNNER ' + repr(e), None
+    with lock:
+        out.write(f'{src}\t{taken}\t{outcome!r}\n')
+        out.flush()
+    return outcome.split()[0], taken
+
+files = [os.path.abspath(l.strip()) for l in open(listed) if l.strip()]
+with cf.ThreadPoolExecutor(workers) as pool:
+    done = list(pool.map(one, files))
+print(dict(collections.Counter(o for o, _ in done)))
+taken = [t for _, t in done if t]
+print(f'{sum(1 for t in taken if t[0])} programs took functions: {sum(t[0] for t in taken)} of {sum(t[1] for t in taken)}')

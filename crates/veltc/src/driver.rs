@@ -129,6 +129,12 @@ pub struct Session {
     pub units_key: Option<u64>,
     /// The functions earlier builds compiled (`kept_fns`).
     pub kept_fns: Option<kept_fns::Build>,
+    /// Where they are.
+    pub kept_scope: Option<(&'static velt_build_cache::Cache, velt_build_cache::Key)>,
+    /// Why a build can't go on with what it took of them ([`build`] starts over).
+    pub kept_failed: Option<String>,
+    /// This build neither takes nor leaves any.
+    pub kept_off: bool,
     /// The thread that leaves this build's for the next ones.
     pub kept_writing: Option<std::thread::JoinHandle<std::time::Duration>>,
     /// Every std file below the std root, listed once (`all_std::std_files_once`).
@@ -552,6 +558,9 @@ fn lower_checked(
     // takes away; and before the std cache, whose declarations hide what their functions reach.
     // Set either way: an earlier compile on this session must not leave its answer for this one.
     sess.reaches = (dest == VirFor::Link).then(|| outside::reaches(&program));
+    if std::env::var_os("VELT_LOWER_PROFILE").is_some() {
+        eprintln!("velt: reaches {}", sess.reaches.as_deref().unwrap_or("?"));
+    }
     // The std cache (#1728), around the optimizer. A generator host stays whole:
     // `check_generator_host` looks through its code.
     let std_use = match dest == VirFor::Link && !sess.generator_build {
@@ -588,8 +597,12 @@ fn lower_checked(
 /// Full build per `opts.emit`, run on a large-stack thread.
 pub fn build(sess: &mut Session, opts: &BuildOptions) -> Result<Artifact, BuildError> {
     on_pipeline_thread(sess, |sess| {
-        let built = build_on_current_thread(sess, opts);
+        let before = (sess.sm.files().count(), sess.diagnostics.len());
+        let mut built = build_on_current_thread(sess, opts);
         kept_fns::finish(sess);
+        if let (Err(_), Some(why)) = (&built, sess.kept_failed.take()) {
+            built = kept_fns::start_over(sess, opts, before, &why);
+        }
         // `velt run` goes on to the program, which holds up no build.
         sess.turn = None;
         built

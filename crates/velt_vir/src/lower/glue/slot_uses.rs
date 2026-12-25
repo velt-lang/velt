@@ -203,8 +203,8 @@ impl Walk {
     }
 }
 
-/// Every constant `func` uses (operands, direct callees).
-fn for_each_const(func: &Function, mut f: impl FnMut(&Const)) {
+/// Every constant `func` uses (operands, direct callees); an extern it calls isn't among them.
+pub(in crate::lower) fn for_each_const(func: &Function, mut f: impl FnMut(&Const)) {
     let mut op = |o: &Operand| {
         if let Operand::Const(c, _) = o {
             f(c);

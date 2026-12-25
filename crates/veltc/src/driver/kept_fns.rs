@@ -15,7 +15,7 @@ use velt_codegen_cl::{CacheStats, Code, CodegenOptions, KeptCode};
 use velt_vir::vir::{self, FuncId, StaticId};
 use velt_vir::{KeptAndMade, KeptFunctions, KeptVersion, LowerOptions};
 
-use super::{kept_scope, units_key, BuildOptions, Session};
+use super::{kept_scope, units_key, Artifact, BuildError, BuildOptions, Session};
 
 /// Of one build: from its load to its object.
 pub struct Build {
@@ -67,10 +67,11 @@ impl KeptFunctions for Store {
             }
         };
         let id = self.kept.versions(function).find(fits)?;
-        let (head, extra, calls) = self.kept.outside(id)?;
-        let (frame, statics) = list(extra.unwrap_or_default())?
-            .split_first()
-            .map(|(f, s)| (*f, s.to_vec()))?;
+        let (head, extra, _) = self.kept.outside(id)?;
+        let extra = list(extra.unwrap_or_default())?;
+        let [frame, externs, statics @ ..] = extra.as_slice() else {
+            return None;
+        };
         let mut found = lock(&self.found);
         found.push(id);
         Some(KeptVersion {
@@ -78,8 +79,8 @@ impl KeptFunctions for Store {
             told: self.kept.told(id, 0)?,
             head,
             frame: (!frame.is_empty()).then_some(frame),
-            statics,
-            calls,
+            statics: statics.to_vec(),
+            externs: velt_codegen_cl::externs_from_bytes(externs)?,
         })
     }
 }
@@ -106,6 +107,38 @@ fn list(mut from: &[u8]) -> Option<Vec<&[u8]>> {
     Some(out)
 }
 
+/// The build can't go on with what it took: it starts over ([`start_over`]).
+pub(super) fn failed(sess: &mut Session, why: String) -> BuildError {
+    let error = BuildError::Ice(format!("kept functions: {why}"));
+    sess.kept_failed = Some(why);
+    error
+}
+
+/// Builds `opts` again without the store, whose versions of this program go: a user's build never
+/// stops for what an earlier one left. `before`: the session's files and diagnostics from before
+/// the build that stopped for `why`. `VELT_KEPT_STRICT=1`, for tests: it stops.
+pub(super) fn start_over(
+    sess: &mut Session,
+    opts: &BuildOptions,
+    before: (usize, usize),
+    why: &str,
+) -> Result<Artifact, BuildError> {
+    if std::env::var_os("VELT_KEPT_STRICT").is_some() {
+        return Err(BuildError::Ice(format!("kept functions: {why}")));
+    }
+    eprintln!("velt: built without the functions kept from earlier builds: {why}");
+    if let Some((cache, scope)) = sess.kept_scope.take() {
+        cache.drop_versions(&scope);
+    }
+    sess.kept_off = true;
+    sess.sm.truncate(before.0);
+    sess.diagnostics.truncate(before.1);
+    sess.stubbed = false;
+    sess.pending_kept = None;
+    sess.turn = None;
+    super::build_on_current_thread(sess, opts)
+}
+
 fn wanted() -> bool {
     velt_vir::RECORDS_ASKED && std::env::var_os("VELT_KEPT_FUNCTIONS").is_some_and(|v| v == "1")
 }
@@ -113,7 +146,7 @@ fn wanted() -> bool {
 /// Note what the build's scope is of, where it may take and leave functions.
 pub(super) fn begin(sess: &mut Session, loaded: &velt_loader::Loaded) {
     sess.kept_fns = None;
-    if wanted() {
+    if wanted() && !sess.kept_off {
         let sources = units_key::std_sources(sess, loaded);
         sess.kept_fns = sources.map(|sources| Build {
             sources,
@@ -124,7 +157,7 @@ pub(super) fn begin(sess: &mut Session, loaded: &velt_loader::Loaded) {
 
 /// The versions the build of `opts`, which lowers with `lower`, may take.
 pub(super) fn open(
-    sess: &Session,
+    sess: &mut Session,
     opts: &BuildOptions,
     lower: &LowerOptions,
 ) -> Option<(Arc<Store>, Key, &'static Cache)> {
@@ -158,6 +191,7 @@ pub(super) fn open(
         answers,
         found: Mutex::default(),
     };
+    sess.kept_scope = Some((cache, scope));
     Some((Arc::new(store), scope, cache))
 }
 
@@ -199,6 +233,37 @@ pub(super) fn optimize(
         calls.0.insert(symbol.clone(), of.collect());
     }
     drop(found);
+    // What the program does outside itself was asked of the stand-ins (`outside::reaches`); the
+    // kept code brings the externs it uses, and `calls` are the functions it calls, without those
+    // that went into it.
+    let named: HashMap<&[u8], StaticId> = (l.out.statics.iter())
+        .map(|(id, name)| (name.as_slice(), *id))
+        .collect();
+    let found = lock(&l.store.found);
+    let taken: HashMap<&str, VersionId> = (l.out.taken.iter())
+        .map(|(s, n)| (s.as_str(), found[*n as usize]))
+        .collect();
+    for f in &mut program.funcs {
+        let Some(id) = taken.get(f.symbol.as_str()) else {
+            continue;
+        };
+        let extra = l
+            .store
+            .kept
+            .outside(*id)
+            .and_then(|(_, extra, _)| list(extra?));
+        let statics = extra.unwrap_or_default().into_iter().skip(2);
+        let to = vir::Local(f.locals.len() as u32 - 1);
+        for b in &mut f.blocks {
+            b.stmts.retain(|s| !told_only(s));
+            let ids = statics.clone().filter_map(|name| named.get(name));
+            b.stmts.extend(ids.map(|id| {
+                let value = vir::Operand::Const(vir::Const::Static(*id), vir::Ty::Ptr);
+                vir::Stmt::Assign(vir::Place::local(to), vir::Rvalue::Use(value))
+            }));
+        }
+    }
+    drop((found, taken, named));
     let inlined = velt_opt::debug_inlined(&program.funcs);
     l.inlined = (program.funcs.iter().zip(inlined))
         .filter(|(_, inlined)| *inlined)
@@ -214,6 +279,15 @@ pub(super) fn optimize(
     l.inlined.extend(inlined.into_iter().map(str::to_string));
     hand_on(&mut l.out, &into);
     Ok(true)
+}
+
+/// Does `s`, of a stand-in, name what its function named when it was lowered?
+fn told_only(s: &vir::Stmt) -> bool {
+    use vir::{Const, Operand, Rvalue, Stmt};
+    let Stmt::Assign(_, Rvalue::Use(Operand::Const(c, _))) = s else {
+        return false;
+    };
+    matches!(c, Const::Extern(_) | Const::Func(_) | Const::Static(_))
 }
 
 /// A caller's code depends on what each function inlined into it asked, and those inlined into
@@ -320,7 +394,11 @@ pub(super) fn emit(
     timings: &mut Vec<(&'static str, Duration)>,
 ) -> Option<Result<(Vec<u8>, CacheStats), String>> {
     let l = sess.kept_fns.take()?.lowered?;
-    Some(l.emit(program, opts, timings, &mut sess.kept_writing))
+    let done = l.emit(program, opts, timings, &mut sess.kept_writing);
+    if let Err(why) = &done {
+        sess.kept_failed = Some(why.clone());
+    }
+    Some(done)
 }
 
 impl Lowered {
@@ -403,11 +481,27 @@ impl Lowered {
                 has[i] = Some(code);
             }
         }
+        // Two functions of one symbol are told apart by a number, in the order this program made
+        // them (velt_vir `keys::disambiguate`): kept code can't say which it is, or calls.
+        let twice: HashSet<&str> = (program.funcs.iter())
+            .filter_map(|f| Some(f.symbol.rsplit_once("$dup")?.0))
+            .collect();
+        if let Some(i) = (0..has.len())
+            .find(|&i| has[i].is_some() && twice.contains(program.funcs[i].symbol.as_str()))
+        {
+            let symbol = &program.funcs[i].symbol;
+            return Err(format!("another function has the symbol of `{symbol}`"));
+        }
         // What the kept code calls is there, and called the same way.
         let mut shapes: HashMap<usize, u32> = HashMap::new();
+        // A test has the callees of this name gone (`VELT_KEPT_SPOIL`, debug assertions only).
+        let spoilt = std::env::var("VELT_KEPT_SPOIL").ok();
+        let spoilt = spoilt.filter(|_| cfg!(debug_assertions));
+        let gone = |symbol: &str| spoilt.as_ref().is_some_and(|s| symbol.contains(s.as_str()));
         for (i, code) in has.iter().enumerate() {
             for (symbol, shape) in code.iter().flat_map(Code::callees) {
-                let of = at.get(symbol).map(|&f| {
+                let there = |_: &&usize| !gone(symbol) && !twice.contains(symbol);
+                let of = at.get(symbol).filter(there).map(|&f| {
                     let known = shapes.entry(f);
                     *known
                         .or_insert_with(|| velt_codegen_cl::call_shape(program, &program.funcs[f]))
@@ -463,7 +557,10 @@ impl Lowered {
             let calls: Vec<Text> = (code.callees())
                 .map(|(s, _)| writer.text(s.as_bytes()))
                 .collect();
-            let frame = joined(std::iter::once(&made.frame).chain(&code.tables));
+            let Some(externs) = velt_codegen_cl::externs_to_bytes(&made.externs) else {
+                continue;
+            };
+            let frame = joined([&made.frame, &externs].into_iter().chain(&code.tables));
             let version = Numbered {
                 function: writer.text(&made.function),
                 asked: &asked,
@@ -493,4 +590,53 @@ pub(super) fn finish(sess: &mut Session) {
             start.elapsed()
         );
     }
+}
+
+/// `VELT_PROGRAM_PARTS=<file>`: the functions of `program` and its statics whose address counts,
+/// by symbol and contents, sorted: what a build that took kept functions must have in common with
+/// one that didn't.
+pub(super) fn write_parts(program: &vir::Program) {
+    let Some(file) = std::env::var_os("VELT_PROGRAM_PARTS") else {
+        return;
+    };
+    let mut lines: Vec<String> = (program.funcs.iter())
+        .map(|f| format!("fn {}", f.symbol))
+        .collect();
+    // Only statics somebody can reach: a pass before the last leaves none, but code that was not
+    // lowered makes none of its own constants. Nor a word it shares, or a variable of C: kept code
+    // brings those with it (`Code::shared`).
+    for (i, _) in program
+        .statics
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| !(s.address_free || s.mutable.is_some() || s.symbol.is_some()))
+    {
+        let of = static_text(program, StaticId(i as u32), 0);
+        lines.push(format!("static {of}"));
+    }
+    lines.sort();
+    let _ = std::fs::write(file, lines.join("\n") + "\n");
+}
+
+fn static_text(program: &vir::Program, id: StaticId, depth: usize) -> String {
+    use vir::Const;
+    if depth > 2 {
+        return "..".into();
+    }
+    let s = &program.statics[id.0 as usize];
+    let bytes = Key::of(&[&s.bytes]).hex();
+    let mut text = format!("{}:{}", s.bytes.len(), &bytes[..12]);
+    // In the order of their places: theirs in the list is that of who asked for them first.
+    let mut relocs: Vec<_> = s.relocs.iter().collect();
+    relocs.sort_by_key(|(at, _)| *at);
+    for (at, to) in relocs {
+        let to = match to {
+            Const::Func(f) => program.funcs[f.0 as usize].symbol.clone(),
+            Const::Extern(e) => program.externs[e.0 as usize].symbol.clone(),
+            Const::Static(s) => format!("[{}]", static_text(program, *s, depth + 1)),
+            other => format!("{other:?}"),
+        };
+        text.push_str(&format!(" {at}={to}"));
+    }
+    text
 }

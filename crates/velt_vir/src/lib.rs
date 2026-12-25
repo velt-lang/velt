@@ -534,6 +534,11 @@ pub fn verify_changed(program: &vir::Program, changed: &[usize]) -> Result<(), V
     verify::verify_changed(program, changed)
 }
 
+/// Is the extern `symbol` an operation that backends emit in place: no function, without an address?
+pub fn is_inline_extern(symbol: &str) -> bool {
+    verify::inline_extern(symbol)
+}
+
 /// CONTRACT: check VIR invariants (see vir.rs header). Returns human-readable errors.
 pub fn verify(program: &vir::Program) -> Result<(), Vec<String>> {
     verify::verify_program(program)

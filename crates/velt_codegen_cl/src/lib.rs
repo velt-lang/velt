@@ -80,8 +80,8 @@ pub use hook_libraries::{
 };
 pub use isa::has_thread_local_data;
 pub use kept::{
-    call_shape, Code, CodeData, CodeLines, CodeReloc, CodeUnwind, Hole, KeptCode, Placed,
-    SharedStatic, Target as CodeTarget, TypeName,
+    call_shape, externs_from_bytes, externs_to_bytes, Code, CodeData, CodeLines, CodeReloc,
+    CodeUnwind, Hole, KeptCode, Placed, SharedStatic, Target as CodeTarget, TypeName,
 };
 
 /// Internal result type: errors are human-readable messages.

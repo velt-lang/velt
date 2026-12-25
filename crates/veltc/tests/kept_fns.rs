@@ -167,3 +167,44 @@ fn what_an_answer_gives_is_reached() {
     let printed = "throwing k0\nthrowing spawned\nthrowing spawned\n";
     kept((SRC, printed), (SRC, printed));
 }
+
+/// Where the program doesn't have what a kept function calls (here: its version says it calls
+/// another function), the build starts over without the store, says so, and the next one keeps
+/// functions again.
+#[test]
+fn a_store_that_does_not_fit_is_built_without() {
+    const SRC: &str = "function helper(n: number): number { return n + 1; }
+function outer(n: number): number { let s = 0; for (let i = 0; i < n; i++) { s += helper(i); } return s; }
+function main() { console.log(outer(4)); }
+";
+    let dir = test_dir::TestDir::new();
+    let dir = dir.path();
+    assert_eq!(run(dir, SRC).0, "10\n");
+    let build = |env: &[(&str, &str)]| {
+        let exe = dir.join("program.exe");
+        let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
+            .arg("build")
+            .arg(dir.join("main.velt"))
+            .arg("-o")
+            .arg(&exe)
+            .env("VELT_BUILD_CACHE", dir.join("cache"))
+            .env("VELT_BUILD_STAMP", "off")
+            .env("VELT_KEPT_FUNCTIONS", "1")
+            .envs(env.iter().copied())
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(out.status.success(), "{said}");
+        let ran = no_window::command(&exe).output().unwrap();
+        (String::from_utf8_lossy(&ran.stdout).into_owned(), said)
+    };
+    let spoilt = [("VELT_KEPT_SPOIL", "helper")];
+    let (printed, said) = build(&spoilt);
+    assert_eq!(printed, "10\n", "{said}");
+    assert!(said.contains("built without the functions kept"), "{said}");
+    let strict = [("VELT_KEPT_SPOIL", "helper"), ("VELT_KEPT_STRICT", "1")];
+    // Its versions are gone: nothing is taken that could be spoilt.
+    let (printed, said) = build(&strict);
+    assert_eq!(printed, "10\n");
+    assert!(!said.contains("kept"), "{said}");
+}

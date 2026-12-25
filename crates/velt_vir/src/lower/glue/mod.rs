@@ -92,7 +92,7 @@ pub(super) use generic_slots::{GenericSlot, SlotKey};
 pub(super) use literals::int_literal_text;
 #[cfg(test)]
 pub(crate) use literals::{inspect_key, inspect_quote};
-pub(super) use slot_uses::GlueSlots;
+pub(super) use slot_uses::{for_each_const, GlueSlots};
 pub(super) use vtable::{VtableKey, SLOT_GENERIC_TABLE, SLOT_GENERIC_TYPE};
 
 use velt_sema::hir::TyId;

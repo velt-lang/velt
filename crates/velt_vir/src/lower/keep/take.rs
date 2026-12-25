@@ -112,8 +112,10 @@ impl Cx<'_> {
                 let info = self.async_info(def, &targs)?;
                 self.gen_table(def, &targs, &info);
             }
-            // Only code has them.
-            "debug_type" => {}
+            // Its variables' types, which the program describes (`Program::debug_types`).
+            "debug_type" => {
+                self.debug_ty(TyId::unsay(of)?);
+            }
             "dispatches" => {
                 let (slot, iface) = <(i128, DefId)>::unsay(of)?;
                 self.demand_iface_glue(slot, iface);
