@@ -13,6 +13,8 @@
 #[path = "units_code/compare.rs"]
 mod compare;
 mod no_window;
+#[path = "units_code/shapes.rs"]
+mod shapes;
 mod test_dir;
 
 use compare::Vir;
@@ -35,17 +37,9 @@ const GOLDENS: [&str; 10] = [
 ];
 
 /// Glue for values held as `any` that by units leaves out a test the whole build makes, by golden and
-/// the start of its symbol. Not explained yet: whether a type's objects may have keys of their own,
-/// and whether a function may be behind a wrapper, is worked out over the std code there is. No
-/// program was found that prints something else for it.
-const OPEN: [(&str, &str); 3] = [
-    ("overload_any_argument", "_Gany"),
-    (
-        "generic_record_intersection",
-        "_V3stdP4langP5hooksP11any__objectN9anyHasOwn",
-    ),
-    ("cycle_through_any_proxy", "_Gany"),
-];
+/// the start of its symbol. Not explained yet: whether a function may be behind a wrapper. No program
+/// was found that prints something else for it.
+const OPEN: [(&str, &str); 1] = [("cycle_through_any_proxy", "_Gany")];
 
 /// What a golden of `VELT_UNITS_CODE=all` has at least one of.
 const KINDS: [&str; 7] = [
@@ -114,32 +108,43 @@ fn compare(file: &Path, units: &Path) -> Compared {
     Compared::Code(faults, by_units.more_open(&whole))
 }
 
-/// Compares `files` on every core; the faults of all, and how many had code to compare.
-fn compare_all(files: &[PathBuf]) -> (Vec<String>, usize) {
-    let units = test_dir::TestDir::new();
-    // The first makes std's unit, which serves the others.
-    let warm = units.path().join("warm.velt");
-    std::fs::write(&warm, "console.log(1);\n").unwrap();
-    velt(units.path(), &["check", "warm.velt"], Some(units.path()));
-    let (next, open, compared) = Default::default();
-    let (next, open, compared): (AtomicUsize, AtomicUsize, AtomicUsize) = (next, open, compared);
-    let faults = Mutex::new(vec![]);
+/// `f` of each of `all`, on every core.
+fn on_every_core<T: Sync>(all: &[T], f: impl Fn(&T) + Sync) {
+    let next = AtomicUsize::new(0);
     std::thread::scope(|s| {
         for _ in 0..std::thread::available_parallelism().map_or(2, |n| n.get()) {
             s.spawn(|| {
-                while let Some(file) = files.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    let Compared::Code(found, more) = compare(file, units.path()) else {
-                        continue;
-                    };
-                    compared.fetch_add(1, Ordering::Relaxed);
-                    open.fetch_add(more, Ordering::Relaxed);
-                    let found = found
-                        .into_iter()
-                        .map(|f| format!("{}: {f}", file.display()));
-                    faults.lock().unwrap().extend(found);
+                while let Some(one) = all.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    f(one);
                 }
             });
         }
+    });
+}
+
+/// A directory with std's unit, made by the check of a small program.
+fn with_unit() -> test_dir::TestDir {
+    let units = test_dir::TestDir::new();
+    std::fs::write(units.path().join("warm.velt"), "console.log(1);\n").unwrap();
+    velt(units.path(), &["check", "warm.velt"], Some(units.path()));
+    units
+}
+
+/// Compares `files` on every core; the faults of all, and how many had code to compare.
+fn compare_all(files: &[PathBuf]) -> (Vec<String>, usize) {
+    let units = with_unit();
+    let (open, compared) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    let faults = Mutex::new(vec![]);
+    on_every_core(files, |file| {
+        let Compared::Code(found, more) = compare(file, units.path()) else {
+            return;
+        };
+        compared.fetch_add(1, Ordering::Relaxed);
+        open.fetch_add(more, Ordering::Relaxed);
+        let found = found
+            .into_iter()
+            .map(|f| format!("{}: {f}", file.display()));
+        faults.lock().unwrap().extend(found);
     });
     let compared = compared.into_inner();
     // Right, and slower: a jump of it is worth a look.
@@ -228,4 +233,50 @@ fn the_programs_print_the_same_by_units() {
             );
         }
     }
+}
+
+/// What a program does with the objects of a type std has too counts by units as for a type of its
+/// own (`units_code/shapes.rs`): every program prints what its whole-program build prints. A few of
+/// them in every run, and all with `VELT_UNITS_CODE=all`; `VELT_UNITS_CODE_KEEP=<dir>` writes them
+/// there.
+#[test]
+fn a_type_std_has_too_is_the_programs_own() {
+    let all = std::env::var("VELT_UNITS_CODE").is_ok_and(|a| a == "all");
+    let programs = shapes::programs(!all);
+    let units = with_unit();
+    let dir = test_dir::TestDir::new();
+    let keep = std::env::var_os("VELT_UNITS_CODE_KEEP").map(PathBuf::from);
+    let (wrong, refused) = (Mutex::new(vec![]), Mutex::new(vec![]));
+    on_every_core(&programs, |(name, text)| {
+        let dir = keep.as_deref().unwrap_or(dir.path());
+        std::fs::create_dir_all(dir).unwrap();
+        let file = format!("{name}.velt");
+        std::fs::write(dir.join(&file), text).unwrap();
+        let whole = velt(dir, &["run", &file], None);
+        if whole.1.contains("error: ") {
+            refused.lock().unwrap().push(format!("{name}: {}", whole.1));
+            return;
+        }
+        let (out, said, ok) = velt(dir, &["run", &file], Some(units.path()));
+        let by_units = (out, without_units(&said), ok);
+        if by_units != (whole.0.clone(), without_units(&whole.1), whole.2) {
+            wrong.lock().unwrap().push(format!(
+                "{name}:\n{text}whole:\n{}{}by units:\n{}{}",
+                whole.0, whole.1, by_units.0, by_units.1
+            ));
+        }
+    });
+    let (wrong, refused) = (wrong.into_inner().unwrap(), refused.into_inner().unwrap());
+    println!(
+        "units-shapes: {} programs, {} refused",
+        programs.len(),
+        refused.len()
+    );
+    assert!(
+        wrong.is_empty(),
+        "{} programs:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+    assert!(refused.is_empty(), "{}", refused.join("\n"));
 }
