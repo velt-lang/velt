@@ -160,7 +160,7 @@ pub(super) fn stop() -> FxHashMap<FuncId, Asked> {
 
 /// Whether this lowering is recorded.
 #[inline(always)]
-fn recording() -> bool {
+pub(super) fn recording() -> bool {
     RECORDS && RECORDING.get()
 }
 
@@ -188,6 +188,13 @@ pub(super) fn leave(f: FuncId) {
             all.told.extend(asked.told);
             all.own = all.own.or(asked.own);
         });
+    }
+}
+
+/// `f` is lowered again: what it asked and told before isn't its code's (late_answers.rs).
+pub(super) fn forget(f: FuncId) {
+    if recording() {
+        RECORDER.with_borrow_mut(|r| r.done.remove(&f));
     }
 }
 

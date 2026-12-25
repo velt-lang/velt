@@ -227,15 +227,20 @@ fn every_golden() {
     let next = AtomicUsize::new(0);
     let dir = test_dir::TestDir::new();
     let workers = std::thread::available_parallelism().map_or(2, |n| n.get());
+    let other = std::sync::Mutex::new(vec![]);
     let parts: Vec<(Codes, usize)> = std::thread::scope(|s| {
         let all: Vec<_> = (0..workers)
             .map(|w| {
                 let (next, files, dir) = (&next, &files, dir.path().join(w.to_string()));
+                let other = &other;
                 s.spawn(move || {
                     let mut codes = Codes::new();
                     let mut again = 0;
                     while let Some(file) = files.get(next.fetch_add(1, Ordering::Relaxed)) {
                         again += add(file, &dir, None, &mut codes).unwrap_or(0);
+                        if lowered(file, &dir, false) != lowered(file, &dir, true) {
+                            other.lock().unwrap().push(file.clone());
+                        }
                     }
                     (codes, again)
                 })
@@ -243,6 +248,8 @@ fn every_golden() {
             .collect();
         all.into_iter().map(|t| t.join().unwrap()).collect()
     });
+    let other = other.into_inner().unwrap();
+    assert!(other.is_empty(), "other programs when asked: {other:?}");
     let mut codes = Codes::new();
     let mut again = 0;
     for (part, n) in parts {
@@ -254,6 +261,33 @@ fn every_golden() {
     eprintln!("{} versions, {again} uses of one a worker had", codes.len());
     let wrong = wrong(&codes);
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// What `file` is lowered to, kept or not what its functions ask; `None` where it doesn't build.
+fn lowered(file: &Path, dir: &Path, asked: bool) -> Option<Vec<u8>> {
+    let mut c = no_window::command(env!("CARGO_BIN_EXE_velt"));
+    c.arg("build").arg(file).args(["--emit", "vir"]);
+    c.env("VELT_HOME", dir.join("home"))
+        .env("VELT_BUILD_STAMP", "off")
+        .env_remove("VELT_ASKED");
+    if asked {
+        c.env("VELT_ASKED", dir.join("asked"));
+    }
+    let out = c.output().unwrap();
+    out.status.success().then_some(out.stdout)
+}
+
+/// A build that keeps what its functions ask is the build that doesn't.
+#[test]
+fn keeping_what_is_asked_changes_no_program() {
+    let dir = test_dir::TestDir::new();
+    for (name, src) in PROGRAMS {
+        let file = dir.path().join(format!("{name}.velt"));
+        std::fs::write(&file, src).unwrap();
+        let plain = lowered(&file, dir.path(), false).expect("it builds");
+        assert!(!plain.is_empty(), "{name}");
+        assert!(lowered(&file, dir.path(), true) == Some(plain), "{name}");
+    }
 }
 
 /// Kinds of question no later build can ask (lower/keep/again.rs): a function that asked one is

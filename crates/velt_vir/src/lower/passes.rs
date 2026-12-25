@@ -175,8 +175,7 @@ pub(super) fn lower_program_kept<'h>(
         cx.entry_no_steps = entry_no_steps;
         cx.facts_only = facts_only;
         cx.may_sketch = facts_only && may_sketch;
-        // Not where what a function asked is kept.
-        cx.late.on = facts_only && opts.asked.is_none();
+        cx.late.on = facts_only;
         // The collector's lowering reads the cycle-capable set (`Cx::tracked_class`): a program
         // that has it computes the set on every pass (`ClosedCycles`).
         cx.report_sites = opts.cycle_sites || (opts.debug_report && debug_counted());

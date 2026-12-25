@@ -63,6 +63,8 @@ pub(super) struct Late {
     pub not_kept: Option<String>,
     /// The functions lowered again (`VELT_LOWER_PROFILE`).
     pub again: usize,
+    /// The answers these got, where what functions ask is recorded (`Cx::check_again`).
+    pub answers: Option<Box<Boxing>>,
 }
 
 impl Late {
@@ -128,6 +130,13 @@ impl Cx<'_> {
         }
     }
 
+    /// Lowers `f` again for `work`, with the answers there are now.
+    fn lower_again(&mut self, f: FuncId, work: &Work) {
+        self.funcs[f.0 as usize] = None;
+        super::record::forget(f);
+        self.build_now(f, work);
+    }
+
     /// Lowers the functions again that got a "no" which is a "yes" in `next`, what the pass
     /// closed with, and gives what it closes with then.
     pub(super) fn again_late(&mut self, mut next: Boxing) -> Boxing {
@@ -159,15 +168,17 @@ impl Cx<'_> {
             }
             self.late.again += stale.len();
             for (f, work) in stale {
-                self.funcs[f.0 as usize] = None;
-                self.build_now(f, &work);
+                self.lower_again(f, &work);
             }
             self.drain(true);
             self.build_iface_glues();
             self.build_fn_tables();
             next = self.close_boxing();
         }
-        self.boxing = started;
+        let turned = std::mem::replace(&mut self.boxing, started);
+        if super::record::recording() {
+            self.late.answers = Some(Box::new(turned));
+        }
         next
     }
 
@@ -266,8 +277,7 @@ impl Cx<'_> {
         self.boxing.interior.clone_from(&next.interior);
         self.late.again += stale.len();
         for (f, work, _) in stale {
-            self.funcs[f.0 as usize] = None;
-            self.build_now(f, &work);
+            self.lower_again(f, &work);
         }
         self.drain(true);
         self.build_iface_glues();
