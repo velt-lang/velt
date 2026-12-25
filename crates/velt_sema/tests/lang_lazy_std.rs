@@ -55,6 +55,27 @@ fn what_no_code_reaches_stays_unchecked() {
     );
 }
 
+/// The iterators' `next` returns an object literal whose `value` may be a function, so it might
+/// implement an interface; one that nothing reaches makes no object. Hello world checked them all,
+/// with what they call of strings and maps.
+#[test]
+fn std_s_object_literals_are_checked_where_they_are_live() {
+    let hello = unchecked(&ok_src("function main() {\n  console.log(\"hi\");\n}\n"));
+    let iterated = unchecked(&ok_src(
+        "function main() {\n  const it = new Map([[1, 2]]).keys();\n  console.log(it.next());\n}\n",
+    ));
+    for f in [
+        "std/prelude/string_iterator::StringIterator.next",
+        "std/lang/string/byte_slice::byteSlice",
+        "std/lang/map/live::mapLiveKeys",
+    ] {
+        assert!(hello.contains(&f.to_string()), "{f}: {hello:?}");
+    }
+    let next = "std/prelude/map_iterator::MapIterator.next".to_string();
+    assert!(hello.contains(&next), "{hello:?}");
+    assert!(!iterated.contains(&next), "{iterated:?}");
+}
+
 /// A field default is the program's code whichever class holds it: it converts `1`, a `number`.
 #[test]
 fn the_text_of_a_number_in_a_field_default_checks_the_float_printer() {
