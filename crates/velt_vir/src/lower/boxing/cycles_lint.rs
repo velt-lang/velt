@@ -23,7 +23,7 @@ impl Cx<'_> {
     /// Every cycle-capable entry of the program with a shortest cycle through it, as the counted
     /// types and this pass's facts stand (call it once they have settled), sorted by entry.
     pub(in crate::lower) fn cycle_sites(&mut self) -> Vec<CycleSite> {
-        let (g, comps, edges) = self.cycle_graph();
+        let (g, comps, edges) = self.cycle_graph(true);
         // What the program does with the fields `weak` may go on: read when one may.
         let mut uses: Option<FxHashMap<FieldKey, FieldUse>> = None;
         // Where each closure is made and which locals hold it: read when a capture closes a cycle.
