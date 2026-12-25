@@ -278,6 +278,13 @@ export function vecRemovePair(field: usize, a: usize, b: usize): bool {
   return false;
 }
 
+/** An empty vector, to hold in a variable, with room for `cap` items. */
+export function vmake(cap: usize): usize {
+  const v = alloc(V_ITEMS + cap * W);
+  st(v + V_CAP, cap);
+  return v;
+}
+
 /** `vecPush` of a vector held in a variable: the vector, which may have moved (`v`: 0 for none). */
 export function vpush(v: usize, x: usize): usize {
   if (v === 0 || ld(v + V_LEN) === ld(v + V_CAP)) {
@@ -291,9 +298,7 @@ export function vpush(v: usize, x: usize): usize {
 
 @noInline
 function vgrowPush(v: usize, x: usize): usize {
-  const cap: usize = v === 0 ? 4 : ld(v + V_CAP) * 2;
-  const n = alloc(V_ITEMS + cap * W);
-  st(n + V_CAP, cap);
+  const n = vmake(v === 0 ? 4 : ld(v + V_CAP) * 2);
   let len: usize = 0;
   if (v !== 0) {
     len = ld(v + V_LEN);
