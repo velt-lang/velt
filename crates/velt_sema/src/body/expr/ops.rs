@@ -294,8 +294,8 @@ impl FnCx<'_, '_> {
             None if !matches!(op, B::Eq | B::NotEq) => {
                 let mark = self.cast_member_numbers.len();
                 if !matches!(op, B::Add) {
-                    self.cast_member_numbers
-                        .extend(super::cast_member::number_operands(lhs, rhs));
+                    let reads = self.number_operands(lhs, rhs);
+                    self.cast_member_numbers.extend(reads);
                 }
                 let lr = self.checked_operands(op, lhs, rhs, hint);
                 self.cast_member_numbers.truncate(mark);
