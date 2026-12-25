@@ -21,6 +21,7 @@ const FORMAT: &[u8] = b"velt kept versions 1";
 const ONLY_SHOWN: &[&str] = &[
     "VELT_LOWER_PROFILE",
     "VELT_PROGRAM_PARTS",
+    "VELT_PROGRAM_VIR",
     "VELT_KEPT_FROM_FIRST",
     "VELT_KEPT_STRICT",
     "VELT_KEPT_SPOIL",

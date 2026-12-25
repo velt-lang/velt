@@ -31,6 +31,7 @@ mod options;
 mod output;
 pub(crate) mod outside;
 mod pipeline;
+mod program_text;
 mod recover;
 mod sema_stage;
 pub(crate) mod std_known;

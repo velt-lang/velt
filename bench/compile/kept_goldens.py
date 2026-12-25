@@ -2,7 +2,8 @@
 
     kept_goldens.py <velt> <std> <file with a golden's path per line> <report> [workers]
 
-Each golden is built three times from one cache: recording its functions, plain, and from the store. Then a copy of it is
+Each golden is built plain and recording its functions, both from an empty cache: the same VIR. Then plain and from the
+store, from one cache. Then a copy of it is
 recorded and edited in each of the ways of EDITS, and built from the store and by lowering all of it again, each from a copy
 of the recorded cache, so that both start from the same counted types. The second compares each function with the version
 that fits: its code, and what it asked and told (VELT_KEPT_CHECK). Of each pair these must be the same: output and exit
@@ -43,7 +44,7 @@ def run(exe, cwd):
 class Built:
     def __init__(self, src, exe, cache, kept, check=False):
         env = dict(os.environ, VELT_STD=std, VELT_BUILD_CACHE=cache, VELT_BUILD_STAMP='off', VELT_LOWER_PROFILE='1',
-                   VELT_KEPT_FUNCTIONS='1' if kept else '0', VELT_KEPT_FROM_FIRST='1', VELT_KEPT_STRICT='1', VELT_PROGRAM_PARTS=exe + '.parts', VELT_KEPT_CHECK='1' if check else '0')
+                   VELT_KEPT_FUNCTIONS='1' if kept else '0', VELT_KEPT_FROM_FIRST='1', VELT_KEPT_STRICT='1', VELT_PROGRAM_PARTS=exe + '.parts', VELT_KEPT_CHECK='1' if check else '0', VELT_PROGRAM_VIR=exe + '.vir')
         self.exe = exe
         try:
             p = subprocess.run([velt, 'build', src, '-o', exe], env=env, capture_output=True, timeout=300, cwd=os.path.dirname(src))
@@ -74,6 +75,11 @@ class Built:
         own |= {' '.join(['line'] + f[:2]) for f in map(str.split, table.split('\n')) if len(f) > 2 and f[1].isdigit()}
         return own | tool(['nm', '-D', '--undefined-only'], ' U ') | tool(['readelf', '-d'], 'NEEDED')
 
+def vir(exe):
+    """The program's functions with their code: (symbol, text) each."""
+    for text in open(exe + '.vir', errors='replace').read().split('\n}\n'):
+        yield text.split('(', 1)[0].split(' ')[-1], text
+
 def differ(plain, kept, cwd):
     """What differs between two builds of one program, or None."""
     if plain.reaches != kept.reaches:
@@ -101,6 +107,12 @@ def check(src, t):
     first = Built(src, t + '/first', cache, True)
     if not first.ok:
         return ('CRASH recording ' + first.said if first.crashed else 'nobuild'), None
+    # Recording changes no code: the same as a plain build from an empty cache.
+    cold = Built(src, t + '/cold', t + '/cold.cache', False)
+    a, b = (dict(vir(x.exe)) for x in (cold, first))
+    if a != b:
+        other = sorted(f for f in set(a) | set(b) if a.get(f) != b.get(f))
+        return f'RECORDING {len(other)} {other[:6]}', None
     plain, kept = Built(src, t + '/plain', cache, False), Built(src, t + '/kept', cache, True)
     if not kept.ok:
         return 'BUILD ' + kept.said, None
