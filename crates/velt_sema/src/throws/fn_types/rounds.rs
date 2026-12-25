@@ -137,7 +137,7 @@ impl FnTypeSeeds {
     }
 
     /// Fresh seeds that keep only where `now` turns the errors of a typed proxy's fields and of
-    /// calls through `any` off.
+    /// calls through `any` off, and whether their flag is found after inference only.
     fn kept_of(now: &FnTypeSeeds) -> Self {
         FnTypeSeeds {
             any_loose_off: now.any_loose_off,
@@ -146,6 +146,8 @@ impl FnTypeSeeds {
             any_calls_off_in: now.any_calls_off_in.clone(),
             any_calls_only: now.any_calls_only.clone(),
             any_calls_tried: now.any_calls_tried,
+            // Found early, the flag gave a report that couldn't be told apart: it would again.
+            no_early: now.no_early,
             ..Default::default()
         }
     }
