@@ -1,0 +1,151 @@
+// check: no leaks
+// A wrapper given back as the type of the function it wraps, out of a value that is `any` in one way
+// or another, throws errors of its own: each `catch` takes them, as in Node (#6841).
+type AnyFn = (...a: any[]) => any;
+
+function made(f: AnyFn, name: string): any {
+  let n = 0;
+  return (...a: any[]) => {
+    if (++n > 1) {
+      throw new RangeError(name);
+    }
+    return f(...a);
+  };
+}
+
+function inc(k: number): number {
+  return k + 1;
+}
+
+function twice(name: string, f: (k: number) => number): void {
+  try {
+    console.log(name, f(1));
+    console.log(name, f(2));
+  } catch (e) {
+    console.log(name, "caught", String(e));
+  }
+}
+
+function asAny<T extends AnyFn>(f: T): T {
+  let n = 0;
+  const r =
+    ((...a: any[]) => {
+      if (++n > 1) {
+        throw new RangeError("as any");
+      }
+      return f(...a);
+    }) as any;
+  return r;
+}
+
+const g = asAny(inc);
+try {
+  console.log(g(1));
+  console.log(g(2));
+} catch (e) {
+  console.log("caught", String(e));
+}
+
+function inParens<T extends AnyFn>(f: T): T {
+  const r: any = made(f, "parens");
+  return (r);
+}
+
+function notNull<T extends AnyFn>(f: T): T {
+  const r: any = made(f, "not null");
+  return r!;
+}
+
+function either<T extends AnyFn>(f: T, on: boolean): T {
+  const r: any = made(f, "either");
+  return on ? r : f;
+}
+
+function called<T extends AnyFn>(f: T): T {
+  return made(f, "called");
+}
+
+const cache = new Map<string, any>();
+cache.set("x", made(inc, "map"));
+
+function fromMap<T extends AnyFn>(f: T): T {
+  return cache.get("x");
+}
+
+function assigned<T extends AnyFn>(f: T): T {
+  let r = f;
+  r = made(f, "assigned");
+  return r;
+}
+
+function inObject<T extends AnyFn>(f: T): { run: T; n: number } {
+  return { run: made(f, "in an object"), n: 1 };
+}
+
+function nested<T extends AnyFn>(f: T): T {
+  function inner(): T {
+    return made(f, "nested");
+  }
+  return inner();
+}
+
+const arrow = <T extends AnyFn>(f: T): T => made(f, "arrow");
+twice("parens", inParens(inc));
+twice("not null", notNull(inc));
+twice("either", either(inc, true));
+twice("called", called(inc));
+twice("map", fromMap(inc));
+twice("assigned", assigned(inc));
+twice("in an object", inObject(inc).run);
+twice("nested", nested(inc));
+twice("arrow", arrow(inc));
+
+// The function that makes it is found in an array or a `Map`.
+const list = [asAny];
+const byName = new Map([["x", asAny]]);
+
+function fromList<T extends AnyFn>(f: T): T {
+  return list[0](f);
+}
+
+function fromNames<T extends AnyFn>(f: T): T {
+  return byName.get("x")!(f);
+}
+
+twice("list", fromList(inc));
+twice("names", fromNames(inc));
+
+// Used before the functions that make it.
+function main(): void {
+  const h = first(inc);
+  try {
+    h(1);
+    h(2);
+  } catch (e) {
+    console.log("before", (e as Error).message);
+  }
+}
+
+function first<T extends AnyFn>(f: T): T {
+  return second(f);
+}
+
+function second<T extends AnyFn>(f: T): T {
+  return made(f, "chain");
+}
+
+main();
+
+// Given back as it is, though values of type `any` are around.
+const seen: any[] = [];
+
+function same<T extends AnyFn>(f: T): T {
+  const last = (...a: any[]) => {
+    const f: any = a[0];
+    return f;
+  };
+  seen.push(last(1));
+  return f;
+}
+
+console.log(same(inc) === inc, same(inc)(4), seen.length);

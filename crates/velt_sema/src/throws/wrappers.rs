@@ -67,13 +67,14 @@ struct Found<'a> {
 }
 
 /// What a function's body does that may give back a wrapper as its type parameter `param`.
-/// (`anys` and `returned` by name.)
 struct Body<'a> {
     param: &'a str,
     casts: bool,
     /// The locals that are `any`, and what is returned by name.
     anys: FxHashSet<&'a str>,
     returned: FxHashSet<&'a str>,
+    /// The functions inside it, whose `return`s and locals are their own.
+    inner: Vec<Span>,
     /// Every name in it, called or not.
     names: FxHashSet<&'a str>,
 }
@@ -131,8 +132,21 @@ fn as_any(e: &ast::Expr) -> bool {
     matches!(&e.kind, E::Cast { ty, .. } if plain_name(ty) == Some("any"))
 }
 
+impl Body<'_> {
+    fn own(&self, at: Span) -> bool {
+        !(self.inner.iter()).any(|f| f.lo <= at.lo && at.hi <= f.hi)
+    }
+}
+
 impl<'a> Visit<'a> for Body<'a> {
+    fn function(&mut self, _: &'a ast::FnSig, body: &'a ast::Block) {
+        self.inner.push(body.span);
+    }
+
     fn expr(&mut self, e: &'a ast::Expr) {
+        if matches!(e.kind, E::Arrow { .. }) {
+            self.inner.push(e.span);
+        }
         if let E::Cast { ty, .. } = &e.kind {
             self.casts |= plain_name(ty) == Some(self.param);
         }
@@ -145,13 +159,14 @@ impl<'a> Visit<'a> for Body<'a> {
             (None, Some(e)) => given(e).into_iter().any(as_any),
             _ => false,
         };
+        let any = any && self.own(v.span);
         if let (true, ast::PatternKind::Ident(i)) = (any, &v.pattern.kind) {
             self.anys.insert(&i.name);
         }
     }
 
     fn stmt(&mut self, s: &'a ast::Stmt) {
-        if let ast::StmtKind::Return(Some(e)) = &s.kind {
+        if let (true, ast::StmtKind::Return(Some(e))) = (self.own(s.span), &s.kind) {
             for e in given(e) {
                 self.casts |= as_any(e);
                 self.returned.extend(read_name(e));
@@ -194,6 +209,7 @@ impl<'a> Written<'a> {
                 casts: false,
                 anys: Default::default(),
                 returned: Default::default(),
+                inner: vec![],
                 names: Default::default(),
             };
             walk(&mut body);
