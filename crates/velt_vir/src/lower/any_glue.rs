@@ -723,7 +723,7 @@ impl FnLower<'_, '_> {
         (argv, argc): (vir::Local, vir::Local),
         out: &Place,
     ) -> bool {
-        let Some(tag) = self.class_object_tag(fty) else {
+        let Some(tag) = self.cx.class_object_tag(fty) else {
             return false;
         };
         let hook = match self.cx.kind(tag) {
