@@ -16,10 +16,10 @@ crate::units::codec::structs! {
         assumed, found,
     }
     LeftOut {
-        apart, made, shown,
+        apart, made, shown, written, rooms, refused,
     }
     Apart {
-        at, off,
+        at, written, off, given_up, written_off,
     }
     Copy {
         from, to, fields, absent, span, source, fresh, in_order, generic, record, assign, callees,
