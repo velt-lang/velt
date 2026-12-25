@@ -566,7 +566,7 @@ impl FnCx<'_, '_> {
         let token = self.narrowed_source(inner);
         if token.is_some() {
             self.f.checked_copies.insert(local);
-            self.narrow(&Fact::NonNull(local));
+            self.narrow_copy(local, inner);
         }
     }
 
@@ -695,7 +695,7 @@ impl FnCx<'_, '_> {
     }
 
     /// Does `is` hold for local `l` of this frame, or for a variable it captures, in its frame?
-    fn captured_from(&self, l: LocalId, is: impl Fn(&Frame, LocalId) -> bool) -> bool {
+    pub(super) fn captured_from(&self, l: LocalId, is: impl Fn(&Frame, LocalId) -> bool) -> bool {
         let mut l = l;
         for f in std::iter::once(&self.f).chain(self.outer.iter().rev()) {
             if is(f, l) {
@@ -785,7 +785,7 @@ impl FnCx<'_, '_> {
         let generic = |t: TyId| matches!(self.cx.ty.kind(t), hir::TyKind::Param(_));
         let as_is = self.raw_read == Some(span) || self.as_is_spans.contains(&span);
         // The receiver of a shared read is taken as it is (`global_narrow::member_receiver`).
-        let shared = self.shared_receivers.contains(&span);
+        let shared = self.shared_receivers.contains(&span) || self.given_as_is(l, span);
         if !shared
             && ((!copy || element) && !as_is && exp.is_some_and(generic)
                 || self.needs_payload(span, exp, want, !copy || element, self.local_ty(l)))

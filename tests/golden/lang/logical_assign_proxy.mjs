@@ -73,6 +73,90 @@ function pattern(x) {
     ];
     return `${key} ${again}`;
 }
+function tested(x) {
+    x.next ??= new N(1);
+    x.next.key ??= "text";
+    switch(typeof x.next.key){
+        case "string":
+            return x.next.key;
+        default:
+            return "number";
+    }
+}
+function chosen(x) {
+    x.next ??= new N(1);
+    x.next.key ??= "text";
+    return typeof x.next.key === "string" ? x.next.key : "number";
+}
+function chosenLater(x) {
+    x.next ??= new N(1);
+    x.next.key ??= "text";
+    cut(x);
+    return typeof x.next.key === "string" ? x.next.key : "cut";
+}
+function copied(x) {
+    x.next ??= new N(1);
+    x.next.key ??= "text";
+    cut(x);
+    const key = x.next.key;
+    const again = key;
+    return again;
+}
+function copiedTested(x) {
+    x.next ??= new N(1);
+    x.next.key ??= "text";
+    cut(x);
+    const key = x.next.key;
+    if (key === null) {
+        return "cut";
+    }
+    return key;
+}
+function neither(x) {
+    x.next ??= new N(1);
+    x.next.key ??= "text";
+    cut(x);
+    if (typeof x.next.key === "string") {
+        return "string";
+    }
+    return x.next.key;
+}
+function copiedKind(x, clear) {
+    x.next ??= new N(1);
+    x.next.key ??= "text";
+    if (clear) {
+        cut(x);
+    }
+    const key = x.next.key;
+    if (typeof key === "string") {
+        return key.length;
+    }
+    return key;
+}
+function copiedAtOnce(x) {
+    x.next ??= new N(1);
+    x.next.key ??= "text";
+    const key = x.next.key;
+    return typeof key === "string" ? key : "number";
+}
+class Lazy {
+    text = null;
+}
+function lazy(x) {
+    x.at.text ??= "lazy";
+    return x.at.text;
+}
+function cut(x) {
+    if (x.next !== null) {
+        x.next.key = null;
+    }
+    return true;
+}
+function cutFirst(x) {
+    x.next ??= new N(1);
+    x.next.key ??= "text";
+    return cut(x) ? x.next.key : 1;
+}
 function getter(x) {
     x.fresh.key ??= 5;
     const key = x.fresh.key;
@@ -97,6 +181,13 @@ const held = new N(1);
 console.log(result(held));
 held.next = new N(2);
 console.log(result(held), pattern(new N(1)));
+console.log(tested(new N(1)).length, chosen(new N(1)).length, chosenLater(new N(1)).length);
+console.log(lazy({
+    at: new Lazy()
+}).length, cutFirst(new N(1)));
+console.log(copied(new N(1)), copiedTested(new N(1)).toString());
+console.log(neither(new N(1)), copiedKind(new N(1), true), copiedKind(new N(1), false));
+console.log(copiedAtOnce(new N(1)).length);
 console.log(getter(new N(1)));
 const seen = watched(new N(1));
 console.log(chain(seen));

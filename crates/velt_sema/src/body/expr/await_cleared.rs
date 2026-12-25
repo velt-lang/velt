@@ -26,7 +26,7 @@ pub(crate) struct Tested {
     /// The calls, assignments and `await`s checked so far.
     effects: u32,
     /// `effects`, and how many loops were open, when a place was last tested or assigned.
-    at: FxHashMap<LocalId, (u32, usize)>,
+    at: FxHashMap<LocalId, At>,
     /// Places that may have changed in a branch whose facts hold after it.
     stale: FxHashSet<LocalId>,
     /// The `await` that an untyped `const` or `let` is initialized with, and whether it gave a
@@ -35,6 +35,10 @@ pub(crate) struct Tested {
     /// The variables that hold such a value, and copies of them.
     copies: FxHashSet<LocalId>,
 }
+
+/// How much code that can change a tested place was checked, and how many loops were open, at some
+/// point of a body.
+pub(crate) type At = (u32, usize);
 
 /// Finds code that may change a tested place.
 struct Effects(bool);
@@ -55,9 +59,13 @@ impl FnCx<'_, '_> {
         self.f.tested.effects += 1;
     }
 
+    pub(crate) fn effects_now(&self) -> At {
+        (self.f.tested.effects, self.f.loops.len())
+    }
+
     /// `l` was tested or assigned here.
     pub(crate) fn note_tested(&mut self, l: LocalId) {
-        let now = (self.f.tested.effects, self.f.loops.len());
+        let now = self.effects_now();
         self.f.tested.at.insert(l, now);
     }
 
@@ -85,6 +93,13 @@ impl FnCx<'_, '_> {
     fn may_have_changed(&self, l: LocalId) -> bool {
         let t = &self.f.tested;
         t.stale.contains(&l) || t.at.get(&l) != Some(&(t.effects, self.f.loops.len()))
+    }
+
+    /// May `l`, a path that a write through a temporary narrowed (`Frame::written_paths`), have
+    /// changed since that write, whatever was tested since?
+    pub(in crate::body) fn changed_since_write(&self, l: LocalId) -> bool {
+        let at = self.f.written_paths.get(&l);
+        at.is_some_and(|at| self.f.tested.stale.contains(&l) || *at != self.effects_now())
     }
 
     /// The operand `e` of an `await` or of a `return` without parentheses, and without a `!` on
@@ -360,10 +375,10 @@ impl FnCx<'_, '_> {
     }
 
     /// Is `l` a checked copy (`checked_copies`) of a value that may have changed since a test
-    /// before the copy narrowed it to members of its union? An awaited one is only narrowed by
-    /// tests of its own.
+    /// before the copy narrowed it to members of its union? An awaited one, and one of a path that
+    /// a write narrowed, is only narrowed by tests of its own.
     pub(crate) fn is_unsure_copy(&self, l: LocalId) -> bool {
-        self.is_checked_copy(l) && !self.is_awaited_local(l)
+        self.is_checked_copy(l) && !self.is_awaited_local(l) && !self.is_written_copy(l)
     }
 
     /// `base`, a variable whose payload is read: with `checked`, as itself seen through a

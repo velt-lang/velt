@@ -470,12 +470,14 @@ impl FnCx<'_, '_> {
         let outer = std::mem::replace(&mut self.cx.rec.in_return, true);
         // A narrowed module variable returned (`x = 1; return x;`) gives its payload, as
         // TypeScript infers the result: checked where it is read.
-        let marks = (self.payload_spans.len(), self.as_is_spans.len());
-        let as_is = self.written_source(e);
-        self.mark_value(e, as_is);
+        let marks = (self.payload_spans.len(), self.f.result_spans.len());
+        self.mark_value(e, false);
+        if !self.f.written_paths.is_empty() || !self.outer.is_empty() {
+            self.mark_result(e);
+        }
         let h = self.expr(e, hint, Want::Move);
         self.payload_spans.truncate(marks.0);
-        self.as_is_spans.truncate(marks.1);
+        self.f.result_spans.truncate(marks.1);
         self.cx.rec.in_return = outer;
         let (ty, promise) = match self.promise_value(h.ty) {
             Some(t) => {

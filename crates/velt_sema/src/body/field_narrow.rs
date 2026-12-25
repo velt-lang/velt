@@ -205,7 +205,8 @@ impl FnCx<'_, '_> {
         let raw = self.raw_read == Some(span)
             || (self.is_narrowed(t)
                 && !asked
-                && !self.needs_payload(span, exp, want, local_path, h.ty));
+                && (self.given_as_is(t, span)
+                    || !self.needs_payload(span, exp, want, local_path, h.ty)));
         if payload.is_some() && raw {
             return h;
         }
