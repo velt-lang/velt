@@ -1,0 +1,3 @@
+class M { v = 1; get code(): number { if (this.v > 0) { throw new Error("inner"); } return 1; } }
+const e: any = new M();
+try { console.log(e.code); } catch (f: unknown) { console.log("caught", String(f)); }

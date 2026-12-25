@@ -1,0 +1,3 @@
+class M extends Error { get code(): number { if (this.message !== "") { throw new Error("inner"); } return 1; } }
+const e: any = new M("q");
+try { console.log(e.code); } catch (f: unknown) { console.log("caught", String(f)); }

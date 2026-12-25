@@ -1,0 +1,7 @@
+open a
+open b
+close b
+close a
+S(b2,b3)
+end
+exit 0

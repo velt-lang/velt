@@ -1,0 +1,6 @@
+open a
+in
+close a
+b2
+end
+exit 0

@@ -1,0 +1,5 @@
+open a
+close a
+b4
+end
+exit 0

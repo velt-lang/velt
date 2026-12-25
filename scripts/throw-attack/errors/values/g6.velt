@@ -1,0 +1,4 @@
+async function* g(): AsyncGenerator<number> { try { yield 1; yield 2; } finally { console.log("f"); await null; throw new Error("d"); } }
+async function f(): Promise<number> { for await (const x of g()) { return x; } return 0; }
+async function m() { try { console.log(await f()); } catch (e: unknown) { console.log("caught", String(e)); } try { for await (const x of g()) { throw new Error("body"); } } catch (e: unknown) { console.log("caught", String(e)); } console.log("end"); }
+await m();

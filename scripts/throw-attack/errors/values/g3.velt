@@ -1,0 +1,4 @@
+class R { async [Symbol.asyncDispose](): Promise<void> { throw new Error("d"); } }
+async function* g(): AsyncGenerator<number> { await using a = new R(); yield 1; yield 2; }
+async function m() { try { for await (const x of g()) { console.log(x); break; } } catch (e: unknown) { console.log("caught", String(e)); } }
+await m();

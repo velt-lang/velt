@@ -1,0 +1,14 @@
+const line = (...a: string[]): void => { console.log(a.join(" ")); };
+class Bad extends Error { constructor(public code: number) { super("bad" + code); } }
+const raise = (v: any): never => { throw v; };
+class R { constructor(public n: string, public v?: any) { line("open", n); } [Symbol.dispose](): void { line("close", this.n); if (this.v !== undefined) { throw this.v; } } }
+class AR { constructor(public n: string, public v?: any) { line("open", n); } async [Symbol.asyncDispose](): Promise<void> { await null; line("close", this.n); if (this.v !== undefined) { throw this.v; } } }
+const tell = (e: any): string => (e instanceof Bad ? "b" + e.code : typeof e === "object" && e !== null && "suppressed" in e ? `S(${tell(e.error)},${tell(e.suppressed)})` : JSON.stringify(e));
+async function main(): Promise<void> {
+const m = new Mutex({ n: 0 }); const f = (k: number): number => m.with((s) => { s.n++; if (k === 1) { throw new Bad(1); } if (k === 2) { const w: any = "s"; throw w; } return s.n; });
+for (const k of [0, 1, 2, 0]) { try { line(String(f(k))); } catch (e: unknown) { line(tell(e)); } }
+const r = new RwLock(1); for (const k of [1, 2]) { try { r.read((x) => { if (k === 1) { const w: any = { w: x }; throw w; } return x; }); line("ok"); } catch (e: unknown) { line(tell(e)); } }
+}
+await main();
+line("end");
+export {};

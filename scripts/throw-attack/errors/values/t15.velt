@@ -1,0 +1,3 @@
+const v: any = new Proxy({ a: 1 }, {});
+try { throw v; } catch (e: unknown) { console.log("caught", typeof e, String(e === v)); }
+try { throw v; } catch (e) { console.log("plain"); }

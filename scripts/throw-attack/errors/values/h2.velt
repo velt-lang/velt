@@ -1,0 +1,2 @@
+async function main() { const v: any = "s"; await Promise.reject(v).catch((e: string) => { console.log(e.toUpperCase()); }); }
+main();

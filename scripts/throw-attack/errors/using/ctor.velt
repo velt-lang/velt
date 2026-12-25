@@ -1,0 +1,10 @@
+const line = (...a: string[]): void => { console.log(a.join(" ")); };
+class Bad extends Error { constructor(public code: number) { super("bad" + code); } }
+const raise = (v: any): never => { throw v; };
+class R { constructor(public n: string, public v?: any) { line("open", n); } [Symbol.dispose](): void { line("close", this.n); if (this.v !== undefined) { throw this.v; } } }
+class AR { constructor(public n: string, public v?: any) { line("open", n); } async [Symbol.asyncDispose](): Promise<void> { await null; line("close", this.n); if (this.v !== undefined) { throw this.v; } } }
+const tell = (e: any): string => (e instanceof Bad ? "b" + e.code : typeof e === "object" && e !== null && "suppressed" in e ? `S(${tell(e.error)},${tell(e.suppressed)})` : JSON.stringify(e));
+const mk = (): R => { throw new Bad(5); };
+try { using a = new R("a"); using b = mk(); line("no"); } catch (e: unknown) { line(tell(e)); }
+line("end");
+export {};

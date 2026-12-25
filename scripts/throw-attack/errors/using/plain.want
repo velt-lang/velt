@@ -1,0 +1,5 @@
+open a
+close a
+no
+end
+exit 0

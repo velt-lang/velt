@@ -1,0 +1,2 @@
+const v: any = (): number => 1;
+try { throw v; } catch (e: unknown) { console.log("caught", typeof e); }

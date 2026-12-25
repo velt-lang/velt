@@ -1,0 +1,8 @@
+open a
+close a
+S("s",{"q":1}) true
+open a
+close a
+true
+end
+exit 0

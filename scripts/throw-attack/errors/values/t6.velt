@@ -1,0 +1,3 @@
+const v: any = { toString() { throw new Error("t"); } };
+try { throw v; } catch (e: unknown) { console.log("caught", typeof e, String(e === v)); }
+try { throw v; } catch (e) { console.log("plain"); }

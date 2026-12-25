@@ -1,0 +1,7 @@
+open z
+open a
+close a
+c
+end
+close z
+exit 0

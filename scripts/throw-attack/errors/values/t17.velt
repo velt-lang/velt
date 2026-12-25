@@ -1,0 +1,4 @@
+class P { q = 1; toString(): string { return "P" + this.q; } }
+const v: any = new P();
+try { throw v; } catch (e: unknown) { console.log("caught", typeof e, String(e === v)); }
+try { throw v; } catch (e) { console.log("plain"); }

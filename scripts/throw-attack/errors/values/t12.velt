@@ -1,0 +1,3 @@
+const v: any = { a: { b: { c: 1 } }, f: () => 1 };
+try { throw v; } catch (e: unknown) { console.log("caught", typeof e, String(e === v)); }
+try { throw v; } catch (e) { console.log("plain"); }
