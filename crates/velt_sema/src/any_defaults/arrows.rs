@@ -20,8 +20,11 @@ pub(crate) fn default_fns(cx: &mut Ctx) {
     if cx.any.is_none() || cx.units_stage == crate::units::Stage::Std {
         return;
     }
-    let fns = crate::body::lazy_std::defs_of(cx, crate::units::kind::FN);
-    for d in fns.into_iter().map(|i| DefId(i as u32)) {
+    // std's arrows are left out below, and reading one of std's unit decodes it.
+    let own: Vec<DefId> = cx
+        .defs_outside_std_unit(crate::units::asked::Question::Pass)
+        .collect();
+    for d in own {
         let DefInfo::Fn(f) = &cx.info[d.0 as usize] else {
             continue;
         };

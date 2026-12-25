@@ -143,7 +143,7 @@ pub(crate) fn direct_writes_differ(cx: &Ctx, brands: &crate::defined_props::Bran
 
 /// std's unit from `path`, over std's `modules` (a load's, in any order), its AST in `arena`,
 /// with where each of its modules is in `modules` (its own order is the one it was saved with)
-/// and the unit's bytes, which [`decode`] decodes again; `None` when there is none or it does not
+/// and the unit to decode again ([`OnDisk`]); `None` when there is none or it does not
 /// decode.
 ///
 /// # Safety
@@ -153,7 +153,7 @@ pub(crate) unsafe fn load<'m>(
     path: &Path,
     arena: &codec::Arena,
     modules: &[&'m SourceModule],
-) -> Option<(Ctx<'m>, Vec<usize>, Bytes)> {
+) -> Option<(Ctx<'m>, Vec<usize>, OnDisk)> {
     let t = std::time::Instant::now();
     let bytes = std::rc::Rc::new(std::fs::read(path).ok()?);
     let by_path: rustc_hash::FxHashMap<&str, usize> = (modules.iter().enumerate())
@@ -175,25 +175,46 @@ pub(crate) unsafe fn load<'m>(
         bytes.len(),
         t.elapsed().as_secs_f64() * 1e3,
     ));
-    Some((cx?, at?, bytes))
+    let (cx, opened) = cx?;
+    let on_disk = OnDisk {
+        bytes,
+        opened: Some(opened),
+    };
+    Some((cx, at?, on_disk))
 }
 
-/// A unit's bytes, as [`load`] read them or [`save`] wrote them.
-pub(crate) type Bytes = std::rc::Rc<Vec<u8>>;
+/// std's unit as [`load`] read it or [`save`] wrote it, to decode again for a later round of the
+/// app's check, which costs less than copying the context (`units: copy std`).
+pub(crate) struct OnDisk {
+    bytes: std::rc::Rc<Vec<u8>>,
+    /// What the first decode found, which the later ones share: the declarations are decoded once
+    /// however many rounds there are.
+    opened: Option<codec::Opened>,
+}
 
-/// std's unit from `bytes` that decoded before over the same `modules` (in the unit's order),
-/// into a fresh arena that lives as long as the process: a copy of the unit for a later round of
-/// the app's check, which costs less than copying the context (`units: copy std`).
-pub(crate) fn decode<'m>(bytes: &Bytes, modules: Vec<&'m SourceModule>) -> Ctx<'m> {
-    let arena: &'static codec::Arena = Box::leak(Box::default());
-    // SAFETY: the arena is never freed.
-    unsafe { codec::decode_unit(bytes, arena, modules) }
-        .expect("ICE: std's unit no longer decodes from the bytes it decoded from")
+impl OnDisk {
+    /// The unit again, over the same `modules` (in the unit's order).
+    pub(crate) fn decode<'m>(&mut self, modules: Vec<&'m SourceModule>) -> Ctx<'m> {
+        let decoded = match &self.opened {
+            // SAFETY: the arena of a unit that loads is never freed (`whole_check`, and below).
+            Some(opened) => unsafe { opened.decode(modules) },
+            None => {
+                let arena: &'static codec::Arena = Box::leak(Box::default());
+                // SAFETY: the arena is never freed.
+                let first = unsafe { codec::decode_unit(&self.bytes, arena, modules) };
+                first.map(|(cx, opened)| {
+                    self.opened = Some(opened);
+                    cx
+                })
+            }
+        };
+        decoded.expect("ICE: std's unit no longer decodes from the bytes it decoded from")
+    }
 }
 
 /// Keep std's unit `cx` at `path`, whole: written to a temporary file, then renamed into place,
-/// so a check that reads it meanwhile reads the old unit or the new one. Gives the unit's bytes.
-pub(crate) fn save(path: &Path, cx: &Ctx) -> Bytes {
+/// so a check that reads it meanwhile reads the old unit or the new one. Gives the unit as it is there.
+pub(crate) fn save(path: &Path, cx: &Ctx) -> OnDisk {
     let bytes = std::rc::Rc::new(codec::encode_unit(cx));
     let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
     let written = path
@@ -205,5 +226,8 @@ pub(crate) fn save(path: &Path, cx: &Ctx) -> Bytes {
         true => super::at::units_say(format_args!("std's unit written to disk")),
         false => _ = std::fs::remove_file(&tmp),
     }
-    bytes
+    OnDisk {
+        bytes,
+        opened: None,
+    }
 }

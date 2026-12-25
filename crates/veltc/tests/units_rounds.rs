@@ -67,9 +67,11 @@ fn rounds(program: &str, of: &str, dir: &Path, disk: Option<&Path>) -> usize {
     assert!(out.status.success(), "{said}");
     // The totals: `round: <why> <ms> ms  x<count>`.
     let totals = said.rsplit("velt-sema: totals").next().unwrap_or("");
-    (totals.lines().filter(|l| l.contains(&format!("  round: {of}"))))
-        .filter_map(|l| l.rsplit_once(" x")?.1.trim().parse::<usize>().ok())
-        .sum()
+    (totals
+        .lines()
+        .filter(|l| l.contains(&format!("  round: {of}"))))
+    .filter_map(|l| l.rsplit_once(" x")?.1.trim().parse::<usize>().ok())
+    .sum()
 }
 
 /// [`rounds`] of `program`, whole and by units.
