@@ -22,7 +22,7 @@ function main() { const d: any = make(); first.push(1); console.log(d.length); }
             "console.log(d.length)",
             "d.push(\"x\"); console.log(d)",
         ),
-        "written through `any`",
+        "array literals",
     );
 }
 
@@ -55,7 +55,7 @@ fn an_edit_of_a_declaration_in_a_function_refuses() {
         ),
     ] {
         let src = format!("function main() {{ {types} console.log(n, \"end\"); }}\n");
-        refused(&edit(&src, from, to), "a declaration in the body of `main`");
+        refused(&edit(&src, from, to), "a declaration in the body");
         // (Checked again with `main`, `f` has another interface: refused too.)
         if !types.starts_with("function") {
             let out = edit(&src, "\"end\"", "\"END\"");

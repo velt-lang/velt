@@ -621,9 +621,7 @@ impl KeptCheck {
                         .collect()
                 };
                 if !crate::body::arrays_written_again(&mut cx, *m, &of(&were), &of(&are)) {
-                    return Err(
-                        "the edit changes which arrays elsewhere are written through `any`".into(),
-                    );
+                    return Err("the edit changes which array literals hold any value".into());
                 }
             }
             let ids: Vec<DefId> = defs.iter().map(|d| d.0).collect();
