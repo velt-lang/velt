@@ -1,4 +1,10 @@
 //! The debug pipeline ([`crate::OptLevel::None`]).
+//!
+//! What it makes of a function is kept for later builds (#5249), so it may depend only on the
+//! function, on what lowering answered about it, and on the functions inlined into it, which it
+//! names ([`optimize_debug_noting`]). One thing it doesn't name: that a callee was *not* inlined,
+//! as it was too large. In a program where that callee is small, the kept caller calls it all the
+//! same: right, but not what building the caller anew would give.
 
 use rustc_hash::FxHashMap;
 use velt_vir::vir;
@@ -22,8 +28,13 @@ pub fn debug_inlined(funcs: &[vir::Function]) -> Vec<bool> {
 /// What they make of a function comes from the function alone (and what it says of others: their
 /// symbols and signatures), not from who calls it or what else the program has: its code is kept
 /// for later builds, whose other functions may be others (`numrep::Env::alone`).
-pub(crate) fn debug_passes(program: &mut vir::Program, which: Vec<usize>, t: &mut PassTimings) {
-    let env = numrep::Env::alone(&program.externs, &program.funcs, &program.aggs);
+pub(crate) fn debug_passes(
+    program: &mut vir::Program,
+    kept: &KeptCalls,
+    which: Vec<usize>,
+    t: &mut PassTimings,
+) {
+    let env = numrep::Env::alone(&program.externs, &program.funcs, &program.aggs, kept);
     let mut wanted = vec![false; program.funcs.len()];
     which.iter().for_each(|&i| wanted[i] = true);
     // Each function on its own, on every core: the passes read only `env` and the aggregates.
@@ -85,7 +96,7 @@ pub fn optimize_debug_noting(
     kept: &KeptCalls,
     t: &mut PassTimings,
 ) -> Vec<(String, Vec<String>)> {
-    let mut inlined = optimize_debug(program, t);
+    let mut inlined = optimize_debug(program, kept, t);
     let mut names = inlined.named(&program.funcs);
     inlined = crate::finish(program, false, kept, t);
     names.extend(inlined.named(&program.funcs));
@@ -95,12 +106,16 @@ pub fn optimize_debug_noting(
 }
 
 /// The debug pipeline up to the steps every pipeline ends with ([`finish`]).
-pub(crate) fn optimize_debug(program: &mut vir::Program, t: &mut PassTimings) -> inline::Inlined {
+pub(crate) fn optimize_debug(
+    program: &mut vir::Program,
+    kept: &KeptCalls,
+    t: &mut PassTimings,
+) -> inline::Inlined {
     let helpers = debug_inlined(&program.funcs);
     let mut inlined = inline::Inlined::default();
     if helpers.contains(&true) {
         inlined = t.time("inline", || inline::run_helpers(program, &helpers));
     }
-    debug_passes(program, (0..program.funcs.len()).collect(), t);
+    debug_passes(program, kept, (0..program.funcs.len()).collect(), t);
     inlined
 }

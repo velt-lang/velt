@@ -4,7 +4,7 @@
 use velt_vir::vir;
 
 use crate::debug::{debug_inlined, debug_passes};
-use crate::{heap_calls, inline, numrep, PassTimings};
+use crate::{heap_calls, inline, numrep, KeptCalls, PassTimings};
 
 /// What `velt dev` keeps of the debug pipeline's run over a program ([`optimize_debug_kept`]),
 /// to optimize only the functions a later version changes ([`optimize_debug_delta`]) to what
@@ -27,7 +27,12 @@ pub fn optimize_debug_kept(program: &mut vir::Program, t: &mut PassTimings) -> D
     if helpers.contains(&true) {
         t.time("inline", || inline::run_helpers(program, &helpers));
     }
-    debug_passes(program, (0..program.funcs.len()).collect(), t);
+    debug_passes(
+        program,
+        &KeptCalls::default(),
+        (0..program.funcs.len()).collect(),
+        t,
+    );
     // The allocator calls become std's hooks, as in the whole debug pipeline (`velt dev`'s
     // programs allocate through them).
     t.time("heap_calls", || heap_calls::run(program, false));
@@ -63,7 +68,7 @@ pub fn optimize_debug_delta(
     for &i in changed {
         inline::run_helpers_into(program, i, &kept.helpers, &kept.helper_bodies);
     }
-    debug_passes(program, changed.to_vec(), t);
+    debug_passes(program, &KeptCalls::default(), changed.to_vec(), t);
     Ok(())
 }
 
