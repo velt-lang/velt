@@ -158,7 +158,6 @@ impl Propagation {
         };
         let mut more = false;
         let dynamic = self.dynamic[done.0..].to_vec();
-        let threw = self.thrown[done.1..].to_vec();
         *done = (self.dynamic.len(), self.thrown.len());
         // Whole, then what crosses as an error alone.
         for error in [false, true] {
@@ -166,10 +165,8 @@ impl Propagation {
                 ws.iter().filter(|w| w.error == error).copied().collect()
             };
             let any = best(&of(&dynamic));
-            let thrown = best(&of(&threw));
             for d in &g.dynamic {
-                let why = any.or(thrown.filter(|_| d.ty.is_none()));
-                let (n, Some(why)) = (d.node, why) else {
+                let (n, Some(why)) = (d.node, any) else {
                     continue;
                 };
                 if self.may_add(n, Some(why)) {
@@ -182,12 +179,12 @@ impl Propagation {
                 }
             }
             // What a promise is rejected with by hand (`reject(f)`) is caught as a thrown value is.
-            if let Some(w) = any.or(thrown) {
+            if let Some(w) = any {
                 for s in g.settles.iter().filter(|s| s.rejects) {
                     self.flow(cx, g, s.node, None, w, false);
                 }
             }
-            more |= any.is_some() || thrown.is_some();
+            more |= any.is_some();
         }
         more
     }

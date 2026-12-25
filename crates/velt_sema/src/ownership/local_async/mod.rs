@@ -499,6 +499,11 @@ fn finish(cx: &mut Ctx, c: DefId, local: bool, why: Option<Why>) {
                 f.shares_captures = true;
             }
         }
+        // For the report where it leaves its task on a way not followed here.
+        let changes = cx.fn_info(c).mutated_captures.clone();
+        if !changes.is_empty() {
+            cx.closure_changes.insert(c, changes);
+        }
         return;
     }
     count_through(cx, c, why);
