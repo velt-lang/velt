@@ -1,0 +1,13 @@
+n,inc false true
+n,inc,tag true true
+n
+inc
+tag
+n,inc
+{ z: 1, a: 1, extra: [ 'e' ] }
+{ z: 1, a: 1, extra: [ 'e' ] }
+undefined undefined undefined undefined true false
+t {"b":1,"tag":"t"}
+1 5 [ 1 ] null false true
+s undefined true {"b":1,"tag":"t","u":5,"o":[1],"sn":"s"}
+undefined true false true

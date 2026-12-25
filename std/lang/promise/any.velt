@@ -1,0 +1,61 @@
+// velt/lang/promise (internal): `Promise.any`, which the compiler calls as `promiseAny`. Loaded
+// where a program calls it (std/prelude/global/promise_any.velt).
+
+import { firstFulfilled, isUnique, lazyPromise, promisesHandled } from "velt/lang/intrinsics";
+import { AggregateError } from "velt/lang/promise/aggregate_error";
+import { raceTakesStep } from "velt/lang/promise/settle";
+import { settledOf } from "velt/lang/promise/steps";
+
+declare async function velt_sched_microtask(): Promise<void>;
+
+// `p` for the race of `Promise.any`: what it rejects with goes to its place in `reasons`.
+async function noted<T, E>(p: Promise<T, E>, reasons: any[], at: usize): Promise<T> throws usize {
+  const r = await settledOf<T, E>(p);
+  if (r.status == "rejected") {
+    reasons[at] = r.reason;
+    throw at;
+  }
+  return r.value;
+}
+
+/**
+ * `Promise.any(ps)`: the first promise to fulfill; `AggregateError` when all of them reject
+ * (or the array is empty).
+ */
+export async function promiseAny<T, E>(
+  ps: readonly Promise<T, E>[],
+): Promise<T> throws AggregateError {
+  const message = "All promises were rejected";
+  const reasons: any[] = [];
+  if (ps.length == 0) {
+    throw new AggregateError(reasons, message);
+  }
+  const each: Promise<T, usize>[] = [];
+  // The inputs as they are at the call, which the caller may change while this waits: moved out of
+  // an array nothing else holds, so that a promise nobody else has stays this call's alone (one
+  // that can never settle is found and freed with it, sched_join_dead.velt).
+  const inputs = isUnique(ps) ? (ps as Promise<T, E>[]) : ps.slice();
+  promisesHandled(inputs);
+  inputs.reverse();
+  while (inputs.length > 0) {
+    reasons.push(undefined);
+    // Not started: the race polls the input through it, in its own turn. Started here, it could
+    // end before the race looks, and a file read win over a promise that had settled (#2820).
+    each.push(lazyPromise(noted<T, E>(inputs.pop()!, reasons, each.length)));
+  }
+  // Node settles in the callback it runs for the deciding promise, a microtask later: the race
+  // takes that step under the executor in Velt (std/lang/hooks/sched_race.velt), else it is
+  // taken here.
+  try {
+    const v = await firstFulfilled(each);
+    if (!raceTakesStep()) {
+      await velt_sched_microtask();
+    }
+    return v;
+  } catch (e) {
+    if (!raceTakesStep()) {
+      await velt_sched_microtask();
+    }
+    throw new AggregateError(reasons, message);
+  }
+}

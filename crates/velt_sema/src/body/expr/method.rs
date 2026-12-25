@@ -52,7 +52,7 @@ pub(crate) enum Resolved {
         iface: DefId,
         iface_args: Vec<TyId>,
         slot: u32,
-        method: IfaceMethod,
+        method: Box<IfaceMethod>,
     },
     Builtin(BuiltinMethod),
 }
@@ -175,7 +175,7 @@ impl FnCx<'_, '_> {
                     iface: b.iface,
                     iface_args: b.args.clone(),
                     slot: slot as u32,
-                    method: i.methods[slot].clone(),
+                    method: Box::new(i.methods[slot].clone()),
                 });
             }
         }

@@ -153,7 +153,9 @@ impl FnCx<'_, '_> {
         if void_task {
             self.void_task = None;
         }
-        let (ret, is_async, span) = (ret.as_ref(), *is_async || void_task, e.span);
+        // The `void` a timer's callback may be declared with is what its promise gives.
+        let ret = ret.as_ref().filter(|_| !void_task);
+        let (is_async, span) = (*is_async || void_task, e.span);
         let Expected {
             params: exp_params,
             ret: exp_ret,
@@ -245,11 +247,18 @@ impl FnCx<'_, '_> {
         frame.is_async = is_async;
         frame.return_site.ret_span = ret.filter(|_| !is_async).map(|t| t.span);
         frame.return_site.closure_at = Some(span);
+        self.cx.fn_sites.forget_closure_returns(span);
+        if let Some(at) = frame.return_site.ret_span {
+            self.cx.fn_sites.closure_rets.insert(def, at);
+        }
         // Lowered in the same instantiation, so under the same type tests.
         frame.type_guards = self.f.type_guards.clone();
         self.cx.note_written_params(params);
-        // A JS API callback returning a number (a comparator) may return any integer.
-        frame.int_returns_number = std_callback.is_some() && ret_ty == Some(self.cx.ty.f64);
+        self.note_context_params(exp, params);
+        // A JS API callback returning a number (a comparator) may return any integer. (An `async`
+        // one gives a promise.)
+        frame.int_returns_number =
+            std_callback.is_some() && !is_async && ret_ty == Some(self.cx.ty.f64);
         // A JS API predicate's result is tested like a condition (`xs.filter((n) => n)`).
         frame.truthy_returns =
             std_callback.is_some() && ret.is_none() && ret_ty == Some(self.cx.ty.bool_);
@@ -332,7 +341,7 @@ impl FnCx<'_, '_> {
                 } else {
                     n_params
                 })
-                .map(|(p, ty)| (&p.name, p.default.as_ref(), p.optional, *ty)),
+                .map(|(p, ty)| (&p.name, p.default.as_ref(), p.optional, p.ty.as_ref(), *ty)),
             &mut locals,
         );
         self.destructure_params(
@@ -458,17 +467,13 @@ impl FnCx<'_, '_> {
         let e = p.default.as_ref().expect("ICE: a defaulted parameter");
         // A `T | undefined` parameter whose default the arrow applies itself is a `T` once it
         // is applied (`default_prologue`), unless the default may be `undefined`.
-        let inner = crate::body::defaults::undefined_only(self.cx, ty)
+        let inner = crate::body::defaults::without_undefined(self.cx, ty)
             .filter(|_| crate::body::defaults::in_callee(self.cx, e, ty) && !p.optional);
         let (init, ty) = match inner {
-            Some(inner) => {
-                let d = self.expr(e, Some(ty), Want::Move);
-                let undef = (self.cx.ty.nothing_of(d.ty)).is_some_and(|n| n.has_undefined());
-                match undef || self.cx.dynamic(d.ty).is_some() {
-                    true => (self.coerce(d, ty), ty),
-                    false => (self.coerce(d, inner), inner),
-                }
-            }
+            Some(inner) => match self.own_default(e, ty, inner, p.ty.as_ref()) {
+                Ok(d) => (d, inner),
+                Err(d) => (self.coerce(d, ty), ty),
+            },
             None => (self.expr_coerce(e, ty, Want::Move), ty),
         };
         let local = self.declare_local_mut(&p.name, ty, LocalKind::Let, true);
@@ -541,6 +546,7 @@ impl FnCx<'_, '_> {
     ) -> hir::Block {
         match body {
             ast::ArrowBody::Expr(e) => {
+                let voided = self.f.ret == Some(self.cx.ty.unit) && void_op(e).is_some();
                 let h = match self.f.ret {
                     Some(_) if self.f.discards_value => {
                         let h = self.expr_stmt(e);
@@ -548,9 +554,7 @@ impl FnCx<'_, '_> {
                         h
                     }
                     // `(): void => void e` is `e;`, as in TypeScript.
-                    Some(r) if r == self.cx.ty.unit && void_op(e).is_some() => {
-                        self.expr_stmt(void_op(e).unwrap_or(e))
-                    }
+                    Some(_) if voided => self.expr_stmt(void_op(e).unwrap_or(e)),
                     Some(r) => {
                         // A result of `void | undefined` from context takes no length: the `push`
                         // calls in it give nothing, as in an inferred result. (A `void` result
@@ -595,7 +599,7 @@ impl FnCx<'_, '_> {
                 }
                 let hs = h.span;
                 let adopt = std::mem::take(&mut self.f.adopt_stmt);
-                let kind = if h.ty == self.cx.ty.unit || self.f.discards_value || adopt {
+                let kind = if h.ty == self.cx.ty.unit || self.f.discards_value || adopt || voided {
                     S::Expr(h)
                 } else {
                     S::Return(Some(h))

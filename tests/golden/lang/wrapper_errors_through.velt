@@ -1,0 +1,108 @@
+// check: no leaks
+// The errors of a wrapper given back as the type of the function it wraps, where the cast isn't in
+// the function called, or its parameter isn't just `T` (#6528): each `catch` takes them.
+type AnyFn = (...a: any[]) => any;
+
+function limited<T extends AnyFn>(f: T): T {
+  let n = 0;
+  return ((...a: any[]) => {
+    if (++n > 1) {
+      throw new RangeError("limit");
+    }
+    return f(...a);
+  }) as T;
+}
+
+function twice(name: string, f: (n: number) => number): void {
+  try {
+    console.log(name, f(1));
+    console.log(name, f(2));
+  } catch (e) {
+    console.log(name, "caught", String(e));
+  }
+}
+
+const inc = (n: number) => n + 1;
+
+function handsOn<T extends AnyFn>(f: T): T {
+  return limited(f);
+}
+
+const further = <T extends AnyFn>(f: T): T => {
+  const made = handsOn(f);
+  return made;
+};
+twice("handed on", handsOn(inc));
+twice("two levels", further(inc));
+
+const renamed = limited;
+
+function byName<T extends AnyFn>(f: T): T {
+  return renamed(f);
+}
+
+twice("another name", renamed(inc));
+twice("by another name", byName(inc));
+
+function maybe<T extends AnyFn>(f?: T): T {
+  return limited(f!);
+}
+
+function first<T extends AnyFn>(fs: T[]): T {
+  let n = 0;
+  return ((...a: any[]) => {
+    if (++n > 1) {
+      throw new RangeError("first");
+    }
+    return fs[0](...a);
+  }) as T;
+}
+
+twice("optional", maybe(inc));
+twice("array", first([inc]));
+
+interface Wraps {
+  wrap<T extends AnyFn>(f: T): T;
+}
+
+const tools = {
+  wrap<T extends AnyFn>(f: T): T {
+    return limited(f);
+  },
+};
+
+class Limits implements Wraps {
+  wrap<T extends AnyFn>(f: T): T {
+    return limited(f);
+  }
+}
+
+const some: Wraps = new Limits();
+twice("object's method", tools.wrap(inc));
+twice("interface", some.wrap(inc));
+
+function held<T extends AnyFn>(f: T): T {
+  let n = 0;
+  const r: any = (...a: any[]) => {
+    if (++n > 1) {
+      throw new RangeError("held");
+    }
+    return f(...a);
+  };
+  return r;
+}
+
+twice("held as any", held(inc));
+const direct = handsOn(inc);
+try {
+  direct(1);
+  direct(2);
+} catch (e) {
+  console.log("direct", (e as Error).message);
+}
+
+function same<T extends AnyFn>(f: T): T {
+  return f;
+}
+
+console.log(same(inc) === inc, same(inc)(4));

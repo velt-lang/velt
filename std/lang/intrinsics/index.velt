@@ -25,6 +25,8 @@ export {
 export {
   anyDelete,
   anyIsList,
+  anyAccessor,
+  anyHasAccessor,
   anyProxyTarget,
   anyRecordSymbols,
   anyZeroSign,
@@ -54,6 +56,7 @@ export {
   arraySetLen,
   arraySwap,
   arraySwapNested,
+  arrayTake,
   arrayTruncate,
   arrayWithCapacity,
   arrayZeroed,
@@ -173,6 +176,7 @@ export { symbolAddress, symbolAt, symbolRegistry, symbolStatic } from "velt/lang
 export {
   firstFulfilled,
   lazyPromise,
+  promisesHandled,
   moduleStateUsed,
   spawnHandled,
 } from "velt/lang/intrinsics/task";

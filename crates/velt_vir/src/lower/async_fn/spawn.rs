@@ -37,6 +37,11 @@ impl FnLower<'_, '_> {
         let st = self.cx.ty(slot);
         let rsize = cint(self.cx.size_align(st).0 as i128, Ty::U64);
         let res = self.cx.promise_result(pty);
+        // An error that ends only the task leaves a detached task's wrapper (value.rs) no result to
+        // drop: with one to drop, it keeps its slot (client_gone.rs).
+        let detached = detached
+            && !(self.cx.needs_drop(res)
+                && (self.cx.promise_error(pty)).is_some_and(|e| self.cx.may_be_client_gone(e)));
         let rt = self.cx.ty(res);
         let wrapped_size = cint(self.cx.size_align(rt).0 as i128, Ty::U64);
         let started = match &p.kind {
@@ -46,10 +51,7 @@ impl FnLower<'_, '_> {
             } if self.cx.is_async_fn(*d) => {
                 let targs: Vec<TyId> = targs.iter().map(|&t| self.sub(t)).collect();
                 if self.cx.async_info(*d, &targs).is_some() {
-                    // The task may run on another thread: its arguments are transferred.
-                    self.transfer_args = true;
                     let state = self.state_from_call(*d, &targs, args);
-                    self.transfer_args = false;
                     state.map(|(info, s)| self.value_future(*d, &targs, &info, s, detached))
                 } else {
                     None
@@ -58,10 +60,7 @@ impl FnLower<'_, '_> {
             _ => match async_closure_literal(p) {
                 Some(d) if self.cx.is_async_fn(d) => {
                     let targs = self.targs.clone();
-                    // The task may run on another thread: its captures are transferred.
-                    self.transfer_args = true;
                     let state = self.state_from_closure(d);
-                    self.transfer_args = false;
                     state.map(|(info, s)| self.value_future(d, &targs, &info, s, detached))
                 }
                 _ => None,
@@ -125,10 +124,13 @@ impl FnLower<'_, '_> {
                 self.pop_scope();
                 fut
             }
-            _ => {
-                let fut = self.take_promise(p);
-                self.spawned_race(spawned(p), fut, pty)
-            }
+            _ => match self.spawned_all(spawned(p), pty) {
+                Some(fut) => fut,
+                None => {
+                    let fut = self.take_promise(p);
+                    self.spawned_value(spawned(p), fut, pty)
+                }
+            },
         };
         if !self.dead() {
             self.transfer_result(fut.clone(), pty);

@@ -191,9 +191,11 @@ fn defaults_that_would_run_out_of_order_are_errors() {
     parse_ok("function f({ x }: P, { y }: Q = mk(), z: number = g()) {}");
     parse_ok("function f(a: number, b: number = g(), c?: string, ...xs: number[]) {}");
     // A typed default that uses an earlier parameter is applied in the function (`T | undefined`
-    // at calls); an untyped or nullable one still can't be.
+    // at calls), also one of a type with `null`; an untyped one still can't be.
     parse_ok("function k(p: number, q: number = f({ p })) {}");
-    has("function k(p: string, q: string | null = p) {}", earlier);
+    let m = parse_ok("function k(p: string, q: string | null = p) {}");
+    let q = ty(&func(&m, 0).sig.params[1].ty);
+    assert!(q.contains("null") && q.contains("undefined"), "{q}");
 }
 
 #[test]
@@ -228,7 +230,7 @@ fn first_error(src: &str) -> (String, String) {
 #[test]
 fn defaults_that_cannot_run_in_the_function_say_why() {
     let earlier = "a parameter default cannot use an earlier parameter (`a`) yet";
-    // A destructured parameter's names, an untyped parameter, a type with `null`, a generator.
+    // A destructured parameter's names, an untyped parameter, a generator.
     let cases = [
         (
             "function f({ a }: P, b: number = a) {}",
@@ -237,10 +239,6 @@ fn defaults_that_cannot_run_in_the_function_say_why() {
         (
             "const f = (a, b = a) => b;",
             "needs the parameter's written type",
-        ),
-        (
-            "function f(a: number, b: number | null = a) {}",
-            "whose type includes `null`",
         ),
         (
             "function* f(a: number, b: number = a) {}",
@@ -280,11 +278,15 @@ fn a_later_default_that_cannot_follow_one_run_in_the_function_is_an_error() {
     let (msg, note) = first_error("const f = (a: number, b: number = a + 1, c = g()) => c;");
     assert!(msg.contains("needs the parameter's written type"), "{msg}");
     assert!(note.contains("runs parameter defaults in order"), "{note}");
-    let src = "function f(a: number, b: number = a + 1, c: number | null = g()) {}";
-    let (msg, _) = first_error(src);
-    assert!(msg.contains("whose type includes `null`"), "{msg}");
     // A constant may follow, and so may a typed default, which runs in the function too.
     parse_ok("const f = (a: number, b: number = a + 1, c = 1, d: number | null = null) => c;");
-    let m = parse_ok("function f(a: number, b: number = a + 1, c: string = g()) {}");
-    assert!(ty(&func(&m, 0).sig.params[2].ty).contains("undefined"));
+    for t in ["string", "number | null"] {
+        let m = parse_ok(&format!(
+            "function f(a: number, b: number = a + 1, c: {t} = g()) {{}}"
+        ));
+        assert!(
+            ty(&func(&m, 0).sig.params[2].ty).contains("undefined"),
+            "{t}"
+        );
+    }
 }

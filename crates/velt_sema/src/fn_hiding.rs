@@ -70,6 +70,7 @@ mod instances;
 
 use boxed::{boxed_fns, may_hide};
 use follow::{closure_vals, resolve, stays, values, Arg, Calls, Follow, Val};
+pub(crate) use instances::Sites;
 
 /// What checking the bodies found (module docs), in order (`Ctx::fn_hiding`).
 #[derive(Clone, Copy)]
@@ -261,10 +262,8 @@ fn fixed_params(cx: &Ctx, t: TyId) -> Option<usize> {
 }
 
 impl Ctx<'_> {
-    /// The function types of the values the bodies checked so far widen, those that a function held
-    /// as a dynamic value may be stored as though it takes more parameters: only there does a value
-    /// need a rest entry, which costs its calls some instructions.
-    pub(crate) fn widened_fns(&mut self) -> Vec<TyId> {
+    /// The function types of the values the bodies checked so far widen, for [`Self::widens_fn`].
+    pub(crate) fn widened_fns(&mut self) -> Widened {
         let mut from: Vec<TyId> = (self.fn_hiding.iter())
             .filter_map(|e| match e {
                 Event::Widen { from, .. } => Some(*from),
@@ -273,22 +272,50 @@ impl Ctx<'_> {
             .collect();
         from.sort_unstable_by_key(|t| t.0);
         from.dedup();
-        if from.is_empty() {
-            return from;
+        Widened {
+            from,
+            ..Default::default()
         }
-        let fns = boxed_fns(self);
-        from.retain(|&t| fns.iter().any(|&f| may_hide(self, f, t, false)));
-        from
     }
 
-    /// May a value of one of the function types `widened` be of function type `t`?
-    pub(crate) fn widens_fn(&mut self, widened: &[TyId], t: TyId) -> bool {
-        widened.iter().any(|&f| may_be_same(self, f, t, 0))
+    /// May a value of one of the function types `widened` be of function type `t`, and a function
+    /// held as a dynamic value be stored as that one though it takes more parameters? Only there
+    /// does a value need a rest entry, which costs its calls some instructions.
+    pub(crate) fn widens_fn(&mut self, widened: &Widened, t: TyId) -> bool {
+        (widened.from.iter()).any(|&f| may_be_same(self, f, t, 0) && self.hides_boxed(widened, f))
+    }
+
+    /// May a function held as a dynamic value be stored as an `f`, one of `widened`?
+    fn hides_boxed(&mut self, widened: &Widened, f: TyId) -> bool {
+        if let Some(&known) = widened.hides.borrow().get(&f) {
+            return known;
+        }
+        let boxed = match widened.boxed.get() {
+            Some(b) => b,
+            None => {
+                let b = boxed_fns(self, &mut Default::default());
+                widened.boxed.get_or_init(|| b)
+            }
+        };
+        let hides = boxed.iter().any(|&b| may_hide(self, b, f, false));
+        widened.hides.borrow_mut().insert(f, hides);
+        hides
     }
 }
 
+/// The function types the program widens a value of ([`Ctx::widened_fns`]).
+#[derive(Default)]
+pub(crate) struct Widened {
+    from: Vec<TyId>,
+    /// Those the program holds as dynamic values (`boxed_fns`), listed when first asked for: that
+    /// follows every instantiation of the program.
+    boxed: std::cell::OnceCell<Vec<TyId>>,
+    /// Which of `from` one of `boxed` may be stored as.
+    hides: std::cell::RefCell<rustc_hash::FxHashMap<TyId, bool>>,
+}
+
 /// Report the widenings of a type a function was hidden into.
-pub(crate) fn check(cx: &mut Ctx) {
+pub(crate) fn check(cx: &mut Ctx, mut sites: Sites) {
     let events = std::mem::take(&mut cx.fn_hiding);
     let hides: Vec<Hidden> = (events.iter())
         .filter_map(|e| match *e {
@@ -321,7 +348,7 @@ pub(crate) fn check(cx: &mut Ctx) {
     let casts = derives
         && (hides.iter().filter(|h| h.unwrap == Unwrap::Cast)).any(|h| {
             !h.dynamic || {
-                let fns: &Vec<TyId> = boxed.get_or_insert_with(|| boxed_fns(cx));
+                let fns: &Vec<TyId> = boxed.get_or_insert_with(|| boxed_fns(cx, &mut sites));
                 let open = instances::has_param(cx, h.ty);
                 open || fns.iter().any(|&f| may_hide(cx, f, h.ty, false))
             }
@@ -358,7 +385,8 @@ pub(crate) fn check(cx: &mut Ctx) {
         items: hides.iter().map(|h| (h.ty, h.within)).collect(),
         insts: None,
         widen_insts: None,
-        boxed: None,
+        boxed,
+        sites,
     };
     let mut seen = rustc_hash::FxHashSet::default();
     let mut found: Vec<Widening> = vec![];
@@ -383,7 +411,7 @@ pub(crate) fn check(cx: &mut Ctx) {
         // it can't hold one (a `Request`, which holds a lock).
         let unwraps = unwraps
             && (!instances::has_param(cx, to) || {
-                let ti = to_insts.get_or_insert_with(|| instances::of(cx, &tos));
+                let ti = to_insts.get_or_insert_with(|| instances::of(cx, &mut m.sites, &tos));
                 (ti[j - 1].clone()).is_some_and(|ts| ts.into_iter().all(|t| packs(cx, t)))
             });
         let rest = arity(cx, to).is_some_and(|(_, rest)| rest);
@@ -400,7 +428,7 @@ pub(crate) fn check(cx: &mut Ctx) {
             true => {
                 let wi = m
                     .widen_insts
-                    .get_or_insert_with(|| instances::of(cx, &widens));
+                    .get_or_insert_with(|| instances::of(cx, &mut m.sites, &widens));
                 wi[j - 1].clone().unwrap_or_else(|| vec![from])
             }
             false => vec![from],
@@ -462,6 +490,7 @@ struct Matcher {
     insts: Option<Vec<Option<Vec<TyId>>>>,
     widen_insts: Option<Vec<Option<Vec<TyId>>>>,
     boxed: Option<Vec<TyId>>,
+    sites: Sites,
 }
 
 impl Matcher {
@@ -519,7 +548,8 @@ impl Matcher {
         let tys = match instances::has_param(cx, h.ty) {
             true => {
                 let items = &self.items;
-                let insts = self.insts.get_or_insert_with(|| instances::of(cx, items));
+                let sites = &mut self.sites;
+                let insts = (self.insts).get_or_insert_with(|| instances::of(cx, sites, items));
                 insts[k].clone()
             }
             false => None,
@@ -528,7 +558,8 @@ impl Matcher {
         tys.into_iter().any(|t| {
             froms.is_none_or(|fs| fs.iter().any(|f| may_be_same(cx, t, *f, 0)))
                 && (!h.dynamic || {
-                    let fns = self.boxed.get_or_insert_with(|| boxed_fns(cx));
+                    let sites = &mut self.sites;
+                    let fns = (self.boxed).get_or_insert_with(|| boxed_fns(cx, sites));
                     (fns.clone().into_iter()).any(|f| may_hide(cx, f, t, void_only))
                 })
         })
