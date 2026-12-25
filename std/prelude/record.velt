@@ -9,15 +9,15 @@
 // `"4294967294"`) first, ascending, then the others in insertion order. A key that is an array
 // index marks the record `unordered`; then the readers (`[RECORD_KEY_NAMES]`, `[RECORD_VALUES]`, `[RECORD_ENTRIES]`,
 // and the JSON and formatting glue through `[RECORD_POSITIONS]`) sort the entries they read, without
-// changing the record (they borrow it; the order is record_order.velt's). A record without such keys pays one byte test per new
-// key (`Map[MAP_NEWEST_KEY_DIGIT]`, then `arrayIndex` for a key that starts with a digit). JSON reads
+// changing the record (they borrow it; the order is record_order.velt's). A record without such keys pays one byte test per
+// write (`startsWithDigit`, then `arrayIndex` for a key that starts with a digit). JSON reads
 // and writes a record as an object (a decoded record is checked for such keys once,
 // `[RECORD_DECODED]`), and `console.log` shows it like one.
 
 // Doc comments adapted from TypeScript's lib.*.d.ts (Apache-2.0, © Microsoft); see NOTICE.
 
 import { MAP_AT, MAP_IS_MARKED, MAP_LIVE_POSITIONS, MAP_MARK } from "velt/lang/hooks/keys";
-import { arrayIndex, inOrder, objectPrototypeKey, setAdded } from "velt/lang/hooks/record";
+import { arrayIndex, inOrder, objectPrototypeKey, startsWithDigit } from "velt/lang/hooks/record";
 import {
   recordShapedClear,
   recordShapedIs,
@@ -187,8 +187,13 @@ export class Record<K, V> {
       recordUnshape(this);
     }
     this[RECORD_MAP]();
-    if (this.entries != null && setAdded(this.entries, key, value) && !this.unordered) {
-      this.unordered = arrayIndex(`${key}`) >= 0;
+    if (this.entries != null) {
+      this.entries.set(key, value);
+    }
+    // Of a key the record had as well: it is marked then, so whether the key is new isn't asked. The
+    // key's own text is read, not the map's copy: of a constant key the test is no code.
+    if (!this.unordered && startsWithDigit(`${key}`) && arrayIndex(`${key}`) >= 0) {
+      this.unordered = true;
     }
   }
 

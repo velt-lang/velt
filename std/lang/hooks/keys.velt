@@ -63,8 +63,6 @@ export const MAP_AT = Symbol("mapAt");
 export const MAP_MARK = Symbol("mapMark");
 /** `Map`: was the map marked with one of these by `MAP_MARK`? */
 export const MAP_IS_MARKED = Symbol("mapIsMarked");
-/** `Map`: does the newest key start with a digit? */
-export const MAP_NEWEST_KEY_DIGIT = Symbol("mapNewestKeyDigit");
 /** `Map`: the positions of the live entries. */
 export const MAP_LIVE_POSITIONS = Symbol("mapLivePositions");
 /** `ThisFn`: the call with a `this` and the arguments as an array. */
