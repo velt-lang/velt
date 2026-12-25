@@ -197,7 +197,7 @@ pub(crate) fn analyze_after_phase(cx: &mut ctx::Ctx) {
         return;
     }
     ownership::sync_hidden_entries(cx);
-    cx.borrow_pass_errors = error_count(cx) > before;
+    cx.borrow_pass_errors = error_count(cx) > before + cx.throws_errors;
     kept_consts::keep_readers(cx);
     // After `ownership_passes`: the JSON pass records the types `JSON.stringify` writes.
     // Conversions are all made: a check below widens no layout (`collect::extended_layouts`).
@@ -228,7 +228,11 @@ fn ownership_passes(cx: &mut ctx::Ctx) {
     timings::pass("ownership::check_crossing_changes", || {
         ownership::check_crossing_changes(cx)
     });
+    let before = error_count(cx);
     timings::pass("throws::infer_all", || throws::infer_all(cx));
+    // What throws doesn't depend on what a closure borrows: another check that shares reports
+    // the same.
+    cx.throws_errors = error_count(cx) - before;
     // The program is checked again with the error types of function types written without
     // `throws` that this check found (`throws::fn_types`): the rest would be redone.
     if cx.fn_sites.again() {
