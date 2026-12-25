@@ -98,6 +98,9 @@ macro_rules! with_any_hooks {
             extra_new => lang_hooks_extra_keys, "extraNew", sig((move string, move any) -> ExtraKeys), lowered, constructs(ExtraKeys);
             /// `()`: the keys an object a spread makes has that its type lacks, none yet.
             extra_spread => lang_hooks_extra_keys, "extraSpread", sig(() -> ExtraKeys), lowered, constructs(ExtraKeys);
+            /// `(list, from, own)`: the keys of the object made of a view's entries, keys and values
+            /// from `list[from]` on, that its type, with the fields `own`, lacks.
+            extra_entries => lang_hooks_extra_keys, "extraEntries", sig((&[any], u64, &[string]) -> ExtraKeys), lowered, constructs(ExtraKeys);
             /// `(e, keys)`: the next part of the spread gives these fields of its type.
             extra_placed => lang_hooks_extra_keys, "extraPlaced", sig((&mut ExtraKeys, &[string]) -> void), lowered, constructs(ExtraKeys);
             /// `(e, keys, own, fields, from)`: the next part is an object with the keys `keys`, those

@@ -29,10 +29,35 @@ impl FnLower<'_, '_> {
         for (_, n, t) in &shown {
             self.check_void_field(n, *t);
         }
-        if shown.is_empty() {
-            let text = no_fields_text(&name);
-            return self.format_no_fields(buf, &name, ty, &text, depth);
+        if !shown.is_empty() {
+            return self.format_shown(buf, name, (place, ty), shown, obj, depth);
         }
+        let text = no_fields_text(&name);
+        // One with keys its type lacks shows them, and is cut at the depth limit.
+        let Some(has) = self.has_extras(place, ty) else {
+            return self.format_no_fields(buf, &name, ty, &text, depth);
+        };
+        let (keys, none, done) = (self.new_block(), self.new_block(), self.new_block());
+        self.branch(has, keys, none);
+        self.switch_to(none);
+        self.format_no_fields(buf, &name, ty, &text, depth);
+        self.goto(done);
+        self.switch_to(keys);
+        self.format_shown(buf, name, (place, ty), shown, obj, depth);
+        self.goto(done);
+        self.switch_to(done);
+    }
+
+    /// [`Self::format_object`] of an object that has a key to show.
+    fn format_shown(
+        &mut self,
+        buf: &Operand,
+        name: Option<String>,
+        (place, ty): (&Place, TyId),
+        shown: Vec<(u32, String, TyId)>,
+        obj: Option<Operand>,
+        depth: &Operand,
+    ) {
         let optional = self.optional_fields(ty, &shown);
         let empty = optional.iter().all(|o| *o).then(|| self.new_block());
         if let Some(done) = empty {
