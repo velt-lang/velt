@@ -43,6 +43,7 @@ static ELEMENT_FLOW_STEPS: AtomicU64 = AtomicU64::new(0);
 static TYPE_SPELLING: AtomicU64 = AtomicU64::new(0);
 static RELATED: AtomicU64 = AtomicU64::new(0);
 static VIEW_COPY_STEPS: AtomicU64 = AtomicU64::new(0);
+static ALIKE_TYPES: AtomicU64 = AtomicU64::new(0);
 
 /// Adds `n` to `counter`.
 fn add(counter: &AtomicU64, n: u64) {
@@ -52,6 +53,11 @@ fn add(counter: &AtomicU64, n: u64) {
 /// As [`add`], for work that threads of one check do at the same time: none is lost.
 fn add_shared(counter: &AtomicU64, n: u64) {
     counter.fetch_add(n, Ordering::Relaxed);
+}
+
+/// Adds `n` types looked at to find the object types that are one once lowered (`extra_keys`).
+pub(crate) fn add_alike_types(n: u64) {
+    add(&ALIKE_TYPES, n);
 }
 
 /// Adds `n` types looked at by a type search.
@@ -262,6 +268,7 @@ pub struct CheckWork {
     pub type_spelling: u64,
     /// Types compared to find the copies a view sees (`object_copies::view_spreads`).
     pub view_copy_steps: u64,
+    pub alike_types: u64,
 }
 
 /// See [`CheckWork`].
@@ -292,6 +299,7 @@ pub fn check_work() -> CheckWork {
         element_flow_steps: ELEMENT_FLOW_STEPS.load(Ordering::Relaxed),
         type_spelling: TYPE_SPELLING.load(Ordering::Relaxed),
         view_copy_steps: VIEW_COPY_STEPS.load(Ordering::Relaxed),
+        alike_types: ALIKE_TYPES.load(Ordering::Relaxed),
     }
 }
 
