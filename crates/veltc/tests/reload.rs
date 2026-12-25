@@ -448,6 +448,7 @@ reload_goldens! {
     closed_server_exits
     closure_captures
     compile_error
+    constant_in_main
     console_program
     constant_starts_itself
     counted_change

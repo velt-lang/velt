@@ -150,6 +150,7 @@ mod closure_assigns;
 mod code_cache;
 mod console;
 mod console_format;
+mod constant_fn;
 mod copied_args;
 mod cpu_checks;
 mod ctor_init;

@@ -179,6 +179,10 @@ optimized from the running version's kept state; see [the warm front end](dev-wa
    - One that throws is reported (`Uncaught …`) and leaves its slot as it is; the next version
      runs it again. A fault that no `catch` could take, as an index out of bounds, ends the program,
      as anywhere.
+   - A constant without a slot, evaluated at each use, is a function of its own in a program for
+     `velt dev` where it makes an object or calls something (`crates/velt_vir/src/lower/constant_fn.rs`):
+     an edit changes that function, and none that uses the constant, so that `main`'s loop
+     shows it too. A literal is written where it is used, and `main` using an edited one restarts.
    - A module-level `let` whose initializer reads a value that is made again starts again too, also
      when the program has assigned it since.
    - A replaced value is not dropped: code that runs since before the save may hold it uncounted,

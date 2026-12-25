@@ -158,6 +158,9 @@ pub(super) enum Work {
     /// alone: `ModuleInit` calls it, and a reload that changed it runs it over the running value
     /// (module_state.rs, std's module_blocks.velt `takeOver`).
     ModuleSlot(u32),
+    /// `(out: ptr)`: the value of a constant evaluated at each use, in a program for `velt dev`
+    /// alone (constant_fn.rs).
+    Constant(DefId),
     /// `(state: ptr)`: the module state's drop at exit when a slot is a `weak` module `let`
     /// (weak_globals.rs); otherwise the state tuple's drop glue.
     ModuleDrop,
