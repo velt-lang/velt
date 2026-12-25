@@ -32,8 +32,8 @@ export class BodyStream {
    * stream reads `chunks` as it is read; an error `chunks` throws reaches the reader as an
    * `IoError` ("EIO") with its text.
    */
-  static from<E>(chunks: AsyncIterable<u8[], E>): BodyStream {
-    return BodyStream.adopt(new Relay<E>(chunks[Symbol.asyncIterator]()));
+  static from(chunks: AsyncIterable<u8[]>): BodyStream {
+    return BodyStream.adopt(new Relay(chunks[Symbol.asyncIterator]()));
   }
 
   [Symbol.asyncIterator](): AsyncIterator<u8[], IoError | AbortError> {
@@ -54,10 +54,10 @@ export class BodyStream {
 
 // The chunks of `BodyStream.from`. Ending it goes straight to the source, also while a `next`
 // waits, so a source that can stop then does.
-class Relay<E> implements AsyncIterator<u8[], IoError | AbortError> {
-  private source: AsyncIterator<u8[], E>;
+class Relay implements AsyncIterator<u8[], IoError | AbortError> {
+  private source: AsyncIterator<u8[]>;
 
-  constructor(source: AsyncIterator<u8[], E>) {
+  constructor(source: AsyncIterator<u8[]>) {
     this.source = source;
   }
 

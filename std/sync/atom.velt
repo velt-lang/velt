@@ -30,7 +30,7 @@ export struct Atom<T> {
    * The current value, borrowed by `f`: reading it there costs no count, and whatever `f`
    * keeps of it (returns, stores, captures) takes a reference of its own.
    */
-  read<R, E>(f: (value: shared<T>) => R throws E): R throws E {
+  read<R>(f: (value: shared<T>) => R): R {
     const v = this.cell.load("acquire");
     return f(v);
   }
@@ -54,7 +54,7 @@ export struct Atom<T> {
    * Replaces the current value with `f(current)`; returns the new value. Updates take turns,
    * so `f` must not call `update` on the same `Atom`: it would wait for itself forever.
    */
-  update<E>(f: (current: shared<T>) => shared<T> throws E): shared<T> throws E {
+  update(f: (current: shared<T>) => shared<T>): shared<T> {
     const version = this.writers.lockExclusive();
     try {
       while (true) {

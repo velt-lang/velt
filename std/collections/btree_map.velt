@@ -200,7 +200,7 @@ export class BTreeMap<K extends Comparable<K>, V> implements Iterable<[K, V]> {
    * the map through another reference, the walk goes on from the first key after the one it
    * visited last: keys added past it are visited, keys deleted before their turn are not.
    */
-  forEach<E>(f: (value: V, key: K) => void throws E) throws E {
+  forEach(f: (value: V, key: K) => void) {
     if (this.p.size == 0) {
       return;
     }

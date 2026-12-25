@@ -193,7 +193,7 @@ function newState(timer: u64): shared<Mutex<TimerState>> {
  * `setTimeout(f, 1)`) unless the returned timer is cleared first. An error it throws is uncaught,
  * as in Node.
  */
-export function setTimeout<E>(task: () => Promise<void, E>, ms: i64): Timer {
+export function setTimeout(task: () => Promise<void>, ms: i64): Timer {
   return schedule(task, ms < 1 ? 1 : ms);
 }
 
@@ -201,7 +201,7 @@ export function setTimeout<E>(task: () => Promise<void, E>, ms: i64): Timer {
  * Calls `task` once the code that is running and the callbacks it queued are done, before the
  * timers created after it (like Node's `setImmediate`).
  */
-export function setImmediate<E>(task: () => Promise<void, E>): Timer {
+export function setImmediate(task: () => Promise<void>): Timer {
   return schedule(task, 0);
 }
 
@@ -212,7 +212,7 @@ export function clearImmediate(t?: Timer) {
 
 // A timeout due `ms` from now: its place in the order of timers is taken now (velt_sched_timer_new).
 // It runs as a promise of the current task, which goes on running it after `main` returns.
-function schedule<E>(task: () => Promise<void, E>, ms: i64): Timer {
+function schedule(task: () => Promise<void>, ms: i64): Timer {
   // The executor in Velt carries Node's timer order only for a program that gets here.
   noteStdUse("nodeTimers");
   const timer = velt_sched_timer_new(ms);
@@ -234,7 +234,7 @@ export function clearTimeout(t?: Timer) {
  * Node: on a fixed schedule, also while an earlier run's promise is still pending. Runs that
  * overlap interleave at their `await`s on the timer's task; they never run in parallel.
  */
-export function setInterval<E>(task: () => Promise<void, E>, ms: i64): Timer {
+export function setInterval(task: () => Promise<void>, ms: i64): Timer {
   const every = ms < 1 ? 1 : ms;
   noteStdUse("nodeTimers");
   const timer = velt_sched_timer_new(every);
@@ -250,9 +250,9 @@ export function clearInterval(t?: Timer) {
 
 // `timer`: its place in the order of timers (released here). Once due, the callback waits for
 // its turn: until the timers due before it ran their callbacks and the microtasks those queued.
-async function fireOnce<E>(
+async function fireOnce(
   timer: u64,
-  task: () => Promise<void, E>,
+  task: () => Promise<void>,
   state: shared<Mutex<TimerState>>,
 ): Promise<void> {
   await velt_sched_timer_turn(timer, 0);
@@ -274,10 +274,10 @@ async function fireOnce<E>(
   }
 }
 
-async function fireEvery<E>(
+async function fireEvery(
   timer: u64,
   ms: i64,
-  task: () => Promise<void, E>,
+  task: () => Promise<void>,
   state: shared<Mutex<TimerState>>,
 ): Promise<void> {
   while (true) {
@@ -312,7 +312,7 @@ async function fireEvery<E>(
 }
 
 // One run of an interval. An error is uncaught, as in Node: it ends the process.
-async function runOnce<E>(task: () => Promise<void, E>): Promise<void> {
+async function runOnce(task: () => Promise<void>): Promise<void> {
   try {
     await task();
   } catch (e) {
@@ -326,12 +326,12 @@ declare function velt_sched_uncaught_now();
 // throws (an uncaught exception): the rejection of a promise nothing awaits, reported when it is
 // dropped (velt_sched_uncaught_now). An async callback's rejection ends the process at once too,
 // where Node first empties the microtask queue (an unhandled rejection).
-function uncaught<E>(e: E) {
+function uncaught(e: Error) {
   velt_sched_uncaught_now();
   const p = rethrow(e);
 }
 
 // Rejects with `e`.
-async function rethrow<E>(e: E): Promise<void, E> {
+async function rethrow(e: Error): Promise<void> {
   throw e;
 }

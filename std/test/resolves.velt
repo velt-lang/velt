@@ -4,18 +4,18 @@ import { Expect } from "velt/test/expect";
 import { errorText } from "velt/lang/intrinsics";
 
 /** `expect(p).resolves`: each matcher awaits `p` and checks its value; fails if it rejects. */
-export class Resolves<V, E> {
-  readonly promise: Promise<V, E>;
+export class Resolves<V> {
+  readonly promise: Promise<V>;
   readonly negated: bool;
 
-  constructor(promise: Promise<V, E>, negated: bool) {
+  constructor(promise: Promise<V>, negated: bool) {
     this.promise = promise;
     this.negated = negated;
   }
 
   /** The same matchers, each checking the opposite. */
-  get not(): Resolves<V, E> {
-    return new Resolves<V, E>(this.promise, !this.negated);
+  get not(): Resolves<V> {
+    return new Resolves<V>(this.promise, !this.negated);
   }
 
   /** The matchers for the value, once the promise resolves (for matchers added with `extend`). */
