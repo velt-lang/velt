@@ -262,6 +262,7 @@ describe("a request's body read by a spawned task, over HTTP/1.1", () => {
 });
 
 describe("a task that reads on after the handler returned", () => {
+  // timing: the pauses only vary what the server finds in a read; each result is awaited
   it("gets nothing of what comes after the request", async () => {
     const seen = channel<string>(256);
     const s = await server(seen);
