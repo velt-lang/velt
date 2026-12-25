@@ -52,6 +52,11 @@ impl FnCx<'_, '_> {
         let disc = plain.as_ref().unwrap_or(disc);
         let mut stmts = vec![];
         let has_default = cases.iter().any(|c| c.test.is_none());
+        // `switch (xs[i]?.k)`: a missing element goes to `default`.
+        let chain = crate::body::expr::in_optional_chain(disc);
+        if chain && has_default {
+            self.asks_for_element(disc);
+        }
         self.index_reads.switch = (cases.iter().filter_map(|c| c.test.as_ref()))
             .any(super::expr::str_index_uses::tells_missing);
         let mut s = self.scrutinee_as_is(disc, has_default, &mut stmts);
