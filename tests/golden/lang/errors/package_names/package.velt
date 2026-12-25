@@ -1,0 +1,12 @@
+import type { Package } from "velt/package";
+
+export const pkg: Package = {
+  name: "package-name-errors",
+  version: "0.1.0",
+  dependencies: {
+    acme: { path: "_acme" },
+    "acme/auth": { path: "_auth" },
+    kit: { path: "_kit" },
+    lib: { path: "_lib" },
+  },
+};

@@ -1,0 +1,18 @@
+isolate_app_state_late_generator.velt:12:3: error: `stepped` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_generator.velt:12:3: `stepped` is assigned here, after the install
+isolate_app_state_late_generator.velt:41:13: a generator's body runs when it is iterated, not at this call
+isolate_app_state_late_generator.velt:16:3: error: `looped` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_generator.velt:16:3: `looped` is assigned here, after the install
+isolate_app_state_late_generator.velt:42:13: a generator's body runs when it is iterated, not at this call
+isolate_app_state_late_generator.velt:20:3: error: `spread` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_generator.velt:20:3: `spread` is assigned here, after the install
+isolate_app_state_late_generator.velt:43:13: a generator's body runs when it is iterated, not at this call
+isolate_app_state_late_generator.velt:24:3: error: `handed` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_generator.velt:24:3: `handed` is assigned here, after the install
+isolate_app_state_late_generator.velt:44:13: a generator's body runs when it is iterated, not at this call
+isolate_app_state_late_generator.velt:35:3: error: `continued` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_generator.velt:35:3: `continued` is assigned here, after the install
+isolate_app_state_late_generator.velt:46:13: a generator's body runs when it is iterated, not at this call
+isolate_app_state_late_generator.velt:29:5: error: `method` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_generator.velt:29:5: `method` is assigned here, after the install
+isolate_app_state_late_generator.velt:45:13: a generator's body runs when it is iterated, not at this call

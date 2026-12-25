@@ -164,8 +164,8 @@ impl FnCx<'_, '_> {
             .map(|src| self.expr(src, exp, Want::Borrow))
             .collect();
         for s in &checked {
-            // A source's keys copied, as a spread's (`Ctx::spread_at`).
-            self.cx.note_copied_keys(s.ty);
+            // A source's keys copied (`Ctx::assigned_at`).
+            self.cx.note_assigned(s.ty);
         }
         let never = self.cx.ty.never;
         if let Some(at) = checked.iter().position(|s| s.ty == never) {
@@ -663,11 +663,7 @@ impl FnCx<'_, '_> {
         span: Span,
     ) -> Option<Vec<(String, bool)>> {
         if self.class_subclasses(t).is_some() || matches!(self.cx.ty.kind(t), TyKind::Dyn(..)) {
-            let tn = self.cx.display(t);
-            self.cx.err(
-                format!("`Object.assign` from a `{tn}`, which may hold an instance of another class, is not supported yet"),
-                span,
-            );
+            self.cx.other_class_source(t, span);
             return None;
         }
         let keys = self.object_key_names(t, span)?;

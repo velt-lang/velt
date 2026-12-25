@@ -1,0 +1,24 @@
+{ x: 'a1', d: 1, y: [ 1, 2 ], w: 1 } { x: 'a1', d: 1, y: [ 1, 2 ], late: 5 }
+{ x: 'a1', d: 1, y: [ 1, 2, 9 ], late: 5, w: 2 } { x: 'changed', d: 1, y: [ 1, 2, 9 ], late: 5 }
+{ x: 'changed', d: 1, y: [ 1, 2, 9 ], late: 5, w: 3 } { d: 1, y: [ 1, 2, 9 ], late: 5 }
+{ x: 'a2', d: 2, y: [ 2, 3 ], w: 'f' } { x: 'a2', y: [ 2, 3 ] }
+{ w: 1, x: 'a2', y: [ 2, 3 ], late: 5, v: 3 }
+{ a: 1, y: [ 3, 4 ], late: 5, b: 1, x: 'a3', d: 3, c: 2 }
+{ x: 'a4', d: 4, y: [ 4, 5 ], z: 1 } { x: 'a5', d: 5, y: [ 5, 6 ], z: 3 } { d: 1, z: 1 }
+{
+  extra: { k: [ 1 ] },
+  name: 'n1',
+  tags: [ 'a' ],
+  inner: { a: 1, b: 2 },
+  w: 1
+} {
+  extra: { k: [ 1 ] },
+  name: 'n1',
+  tags: [ 'a' ],
+  inner: { a: 1, b: 2 },
+  late: 5
+} true true
+{ r: 0 } { x: 'a6', d: 6, y: [ 6, 7 ], r: 1 }
+undefined { y: [ 2, 3, 9, 9 ], late: 5, x: 'changed', e: 2 }
+nox,d,y,late
+{ x: 'a9', d: 9, y: [ 9, 10 ], p: 1, s: 3 } { d: 9, y: [ 9, 10 ], late: 5 }

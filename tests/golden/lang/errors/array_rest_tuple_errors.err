@@ -1,3 +1,5 @@
+array_rest_tuple_errors.velt:36:12: error: `JSON.parse` into `readonly [string, ...f64[]]`, a tuple type with an array rest (#4885), is not supported yet
+array_rest_tuple_errors.velt:51:26: error: a rest parameter typed by a tuple with an array rest (`...args: readonly [X, ...T[]]`) is not supported yet (#4885)
 array_rest_tuple_errors.velt:5:20: error: a tuple type with an array rest (`[X, ...T[]]`) is only supported as a `readonly` one (#4885)
 array_rest_tuple_errors.velt:6:34: error: a tuple type with an element after an array rest (`[...T[], X]`) is not supported yet (#4885)
 array_rest_tuple_errors.velt:8:17: error: expected at least 1 element for `readonly [string, ...f64[]]`, found 0
@@ -23,33 +25,29 @@ array_rest_tuple_errors.velt:32:12: error: converting `any` to `readonly [string
 array_rest_tuple_errors.velt:33:12: error: cannot cast `(string | f64)[]` as `readonly [string, ...f64[]]`
 array_rest_tuple_errors.velt:34:12: error: cannot cast `readonly [string, ...f64[]]` as `(string | f64)[]`
 array_rest_tuple_errors.velt:35:26: error: converting `any` to `{ row: readonly [string, ...f64[]] }` is not supported yet: it has a tuple type with an array rest (#4885)
-array_rest_tuple_errors.velt:36:12: error: `JSON.parse` into `readonly [string, ...f64[]]`, a tuple type with an array rest (#4885), is not supported yet
 array_rest_tuple_errors.velt:37:19: error: mismatched types
 array_rest_tuple_errors.velt:39:23: error: mismatched types
 array_rest_tuple_errors.velt:41:1: error: `...` here takes elements of `readonly [string, f64, ...boolean[]]` that have types of their own, which is not supported yet (#4885)
 array_rest_tuple_errors.velt:45:1: error: cannot infer type parameter `A` of function `gen`
 array_rest_tuple_errors.velt:46:15: error: mismatched types: expected `readonly [string, ...f64[]]`, found `(string | f64)[]`
 array_rest_tuple_errors.velt:50:18: error: a tuple type with an element after an array rest (`[...T[], X]`) is not supported yet (#4885)
-array_rest_tuple_errors.velt:51:26: error: a rest parameter typed by a tuple with an array rest (`...args: readonly [X, ...T[]]`) is not supported yet (#4885)
 array_rest_tuple_errors.velt:52:44: error: a tuple type with an array rest (`readonly [X, ...T[]]`) that holds `infer`, `any` or `unknown` is not supported yet in the pattern of a conditional type (#943)
 array_rest_tuple_errors.velt:61:45: error: mismatched types: expected `readonly [Dog, ...f64[]]`, found `[Dog, string]`
 array_rest_tuple_errors.velt:63:45: error: mismatched types: expected `readonly [readonly [string, ...f64[]], ...boolean[]]`, found `[readonly [string, ...f64[]], boolean]`
 array_rest_tuple_errors.velt:64:43: error: using `held` (the tuple `[readonly [string, ...f64[]], boolean]`) as `readonly (boolean | readonly [string, ...f64[]])[]` is not supported yet with elements that have a tuple type with an array rest
 array_rest_tuple_errors.velt:66:63: error: mismatched types: expected `(readonly (string | f64)[]) => f64`, found `(readonly [string, ...f64[]]) => f64`
 array_rest_tuple_errors.velt:67:21: error: expected at least 1 element for `readonly [string, ...f64[]]`, found 0
+array_rest_tuple_errors.velt:85:94: error: mismatched types: expected `readonly [readonly f64[], ...(string[] | readonly (string | f64)[])[]]`, found `[[f64, f64], string[]]`
+array_rest_tuple_errors.velt:88:43: error: mismatched types: expected `readonly [Loud, ...(Json)[]]`, found `[Loud, Json]`
+array_rest_tuple_errors.velt:90:44: error: mismatched types: expected `readonly [Json, ...Loud[]]`, found `[Json, Loud, Loud]`
+array_rest_tuple_errors.velt:92:60: error: mismatched types: expected `readonly [Iterable<f64, never>, ...string[][]]`, found `[Iterable<f64, never>, string[]]`
+array_rest_tuple_errors.velt:98:54: error: mismatched types: expected `readonly [Box<f64>, ...string[]]`, found `[Crate, string]`
 array_rest_tuple_errors.velt:68:42: error: a type alias that refers to itself as an element of a tuple type with an array rest is not supported yet (#4885)
 array_rest_tuple_errors.velt:68:6: error: type alias `Nested` refers to itself
 array_rest_tuple_errors.velt:70:43: error: a type alias that refers to itself as an element of a tuple type with an array rest is not supported yet (#4885)
 array_rest_tuple_errors.velt:70:6: error: type alias `Written` refers to itself
 array_rest_tuple_errors.velt:71:59: error: a type alias that refers to itself as an element of a tuple type with an array rest is not supported yet (#4885)
 array_rest_tuple_errors.velt:71:6: error: type alias `Within` refers to itself
-array_rest_tuple_errors.velt:84:43: error: mismatched types: expected `readonly [true, ...false[]]`, found `[true, false]`
-array_rest_tuple_errors.velt:86:57: error: mismatched types: expected `readonly [f64, ...(string | f64)[]]`, found `[f64, string | 2]`
-array_rest_tuple_errors.velt:89:94: error: mismatched types: expected `readonly [readonly f64[], ...(string[] | readonly (string | f64)[])[]]`, found `[[f64, f64], string[]]`
-array_rest_tuple_errors.velt:92:43: error: mismatched types: expected `readonly [Loud, ...(Json)[]]`, found `[Loud, Json]`
-array_rest_tuple_errors.velt:94:44: error: mismatched types: expected `readonly [Json, ...Loud[]]`, found `[Json, Loud, Loud]`
-array_rest_tuple_errors.velt:96:60: error: mismatched types: expected `readonly [Iterable<f64, never>, ...string[][]]`, found `[Iterable<f64, never>, string[]]`
-array_rest_tuple_errors.velt:102:54: error: mismatched types: expected `readonly [Box<f64>, ...string[]]`, found `[Crate, string]`
   = note: a `push` or an assignment through a mutable one could put a value where its position allows another type
   = note: write `readonly [string, ...f64[]]`
   = note: where that element is depends on the array's length; put the rest last (`readonly [X, ...T[]]`)
@@ -76,7 +74,5 @@ array_rest_tuple_errors.velt:102:54: error: mismatched types: expected `readonly
   = note: copy it: `[...held]`
   = note: the types differ in a tuple type with an array rest: an array may have fewer elements than it needs, and it doesn't convert to an array that may be changed (TypeScript's TS2322, TS4104)
   = note: give the tuple a name of its own as the field of an interface (`type T = number | Node; interface Node { items: readonly [X, ...T[]] }`)
-  = note: a tuple with elements of a boolean literal type has no array view yet; write its elements in a literal (`[t[0], t[1]]`)
-  = note: a tuple with elements of a number literal type has no array view yet; write its elements in a literal (`[t[0], t[1]]`)
   = note: a tuple with elements of a subclass of a generic class has no array view yet; write its elements in a literal (`[t[0], t[1]]`)
   = note: a union alias may refer to itself in a field of an object type, or behind an array, an index signature, a `Map` or a function type (`type Json = string | Json[] | { [key: string]: Json }`); give any other recursive type a nominal member, such as an interface or a class

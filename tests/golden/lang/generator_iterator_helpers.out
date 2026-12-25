@@ -1,0 +1,15 @@
+[ 9, 25, 49 ] [ 'closed at 8' ]
+10 s0123
+true false 7
+[ 0, -0, 1, -1, 2, -2 ] [ 1, 2 ]
+x 0
+y 1
+7 closed at 3
+7
+[ 'map 0', 'map 1', 'map 2', 'closed at 3' ] true
+[ 2, 3, 4 ] true 4
+0 [ 1, 2 ] { value: undefined, done: true }
+101 2 103
+RangeError body
+TypeError closed at 3
+[ { n: 2, text: 'object 2' }, { n: 4, text: 'object 4' } ] [ { n: 3, text: 'object 3' }, { n: 4, text: 'object 4' } ] []

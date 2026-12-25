@@ -198,6 +198,13 @@ fn convert_site(
     converts: &FxHashMap<(TyId, TyId, Span), TyId>,
 ) {
     use crate::hir::{ExprKind as H, Intrinsic};
+    let mut note = |key: (TyId, TyId, Span)| {
+        if let Some(&op) = converts.get(&key) {
+            if seen.insert(op) {
+                u.types.push((op, e.span));
+            }
+        }
+    };
     let key = match &e.kind {
         H::Upcast(inner) => Some((inner.ty, e.ty, e.span)),
         // A value of a generic body boxed as a dynamic type (`never_call_requirement`).
@@ -208,8 +215,14 @@ fn convert_site(
         } => Some((args[0].ty, args[1].ty, e.span)),
         H::Call {
             callee: crate::hir::Callee::Intrinsic(Intrinsic::SpreadObject),
-            ..
-        } => Some((e.ty, e.ty, e.span)),
+            args,
+        } => {
+            // Of an `Object.assign`: what its sources must not be (`object_assign_new`).
+            if let Some(first) = args.first() {
+                note((first.ty, first.ty, e.span));
+            }
+            Some((e.ty, e.ty, e.span))
+        }
         // A member of an intersection's part (`crate::part_access`).
         H::Call {
             callee: Callee::ParamMethod { .. },
@@ -218,11 +231,7 @@ fn convert_site(
         _ => None,
     };
     if let Some(key) = key {
-        if let Some(&op) = converts.get(&key) {
-            if seen.insert(op) {
-                u.types.push((op, e.span));
-            }
-        }
+        note(key);
     }
 }
 

@@ -1,0 +1,98 @@
+// A `@gpu` function that returns a struct, for a corner or for several images, and the texts
+// `gpuPassed` gives a library to hand it on.
+import { gpu, gpuBlock, gpuCode, gpuPassed, index, Mat3f, mat3f, Mat4f, Texture2D } from "velt/gpu";
+import { vec2f, Vec2i, vec2i, Vec3f, vec3f, vec4f, Vec4f } from "velt/gpu";
+import type { GpuCode, GpuPassRules, Sampler, Vec2f } from "velt/gpu";
+import { show } from "./_gpu_shown";
+
+struct Frame {
+  normal: Vec3f;
+  side: f32;
+  /** Not mixed, whatever the rule of the struct is. */
+  id: u32;
+}
+
+/** What each corner hands to the pixels between them: numbers, a struct, and a name WGSL keeps. */
+struct Corner {
+  place: Vec4f;
+  at: Vec2f;
+  frame: Frame;
+  from: u32;
+  lit: u32;
+  cell: Vec2i;
+  turn: Mat3f;
+}
+
+struct Images {
+  color: Vec4f;
+  normal: Vec3f;
+  mask: u32;
+}
+
+@gpu
+function corner(mesh: readonly Vec3f[], view: Mat4f, @index i: u32, item: u32): Corner {
+  const at = mesh[i];
+  return {
+    place: view * vec4f(at, 1),
+    at: at.xy * 0.5,
+    frame: { normal: vec3f(0, 0, 1), side: at.z, id: i },
+    from: item,
+    lit: at.x > 0 ? 1 : 0,
+    cell: vec2i(at.xy),
+    turn: Mat3f.identity(),
+  };
+}
+
+@gpu
+function images(c: Corner, albedo: Texture2D, smooth: Sampler): Images {
+  const color = albedo.sample(smooth, c.at);
+  const normal = c.turn * c.frame.normal * c.frame.side;
+  return { color: c.lit == 1 ? color : color * 0.5, normal, mask: c.from + (c.cell.x as u32) };
+}
+
+@gpu
+function height(at: Vec2f): f32 {
+  return at.x * at.y;
+}
+
+function passed<F>(code: GpuCode<F>, rules: GpuPassRules): void {
+  const { fields, ...block } = gpuBlock(code.params.filter((p) => p.kind == "value" && !p.index));
+  const values = fields.map((f) => f.value);
+  console.log(
+    JSON.stringify({ block: code.name, variable: "gpu_block", ...block, fields: values }),
+  );
+  const type = code.result;
+  if (type != null) {
+    const p = gpuPassed(type, rules);
+    console.log(`${code.name}, locations: ${p.locations}\n${p.members}${p.give}\n${p.take}`);
+    console.log(JSON.stringify({ passed: code.name, ...p }));
+  }
+}
+
+const view = Mat4f.identity();
+const one = corner([vec3f(2, 4, 3)], view, 0, 7);
+console.log(one);
+console.log(images({ ...one, lit: 0 }, Texture2D.of(1, 1, [vec4f(1, 1, 1, 1)]), {}));
+show(gpuCode(corner));
+passed(gpuCode(corner), {
+  builtins: { place: "position" },
+  mix: { frame: "perspective, centroid", from: "flat, either" },
+});
+show(gpuCode(images));
+passed(gpuCode(images), { builtins: { mask: "sample_mask" }, output: "gpu_Images" });
+passed(gpuCode(height), {});
+const rules: GpuPassRules[] = [
+  { builtins: { position: "position" } },
+  { mix: { at_: "linear" } },
+  { mix: { lit: "perspective" } },
+  { mix: { cell: "linear" } },
+  { builtins: { turn: "position" } },
+  { builtins: { frame: "position" } },
+];
+for (const r of rules) {
+  try {
+    passed(gpuCode(corner), r);
+  } catch (e) {
+    console.log(`${e}`.replace(/_[a-z0-9]{6}/, ""));
+  }
+}

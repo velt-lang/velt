@@ -392,6 +392,7 @@ fn keeps(i: crate::hir::Intrinsic) -> bool {
         i,
         I::Share
             | I::Hash
+            | I::HashBySecret
             | I::KeyEq
             | I::KeyOf
             | I::KeyWrite

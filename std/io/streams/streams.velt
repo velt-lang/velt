@@ -84,7 +84,7 @@ export class ReadableStream<R> extends ByteSource {
    * reads get `done`. Rejects with a `TypeError` while a reader holds the stream (cancel
    * through the reader then).
    */
-  cancel(reason: CancelReason = null): Promise<void, unknown> {
+  cancel(reason?: CancelReason): Promise<void, unknown> {
     if (this.ctl.locked) {
       return Promise.reject<void>(invalidState("ReadableStream is locked"));
     }
@@ -242,7 +242,7 @@ class StreamIterator<R> implements AsyncIterator<R, Reason>, AsyncIterable<R, Re
       this.reader.releaseLock();
       return Promise.resolve<IteratorResult<R>>(iteratorDone<R>());
     }
-    const cancelled = this.reader.cancel(null);
+    const cancelled = this.reader.cancel();
     this.reader.releaseLock();
     return cancelled.then(() => iteratorDone<R>(), (e) => iteratorDone<R>());
   }
@@ -273,7 +273,7 @@ class BodyBytes<R> implements AsyncIterator<u8[], IoError | AbortError> {
     this.stream = stream;
   }
 
-  async next(): Promise<IteratorResult<u8[]>, IoError | AbortError> {
+  async next(): Promise<IteratorResult<u8[]>> throws IoError | AbortError {
     if (this.ended) {
       return iteratorDone();
     }
@@ -315,7 +315,7 @@ class BodyBytes<R> implements AsyncIterator<u8[], IoError | AbortError> {
       this.ended = true;
       try {
         const reader = this.reader ?? this.stream.getReader();
-        await reader.cancel(null);
+        await reader.cancel();
       } catch (e) {
         // The body's reader has gone: there is no one to tell.
       }

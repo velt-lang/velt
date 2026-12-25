@@ -1,0 +1,60 @@
+// `console.log` cuts an object nested deeper than its depth limit (`[Object]`), but shows an empty
+// one, as Node looks at what an object holds before it checks the depth: also where the object's
+// type has optional fields and none is present, and for a typed array.
+type Point = { x?: number; y?: string | null };
+type Tree = { kid?: Tree; value?: number };
+type Loose = { any?: any; inner?: Point };
+
+class Declared {
+  declare x?: number;
+}
+
+class Set1 {
+  x?: number;
+}
+
+class Samples extends Int16Array {}
+
+const points: Point[] = [{}, { x: 1 }, { y: undefined }, { y: null }];
+console.log(points);
+console.log({ a: { b: points } });
+console.log({ a: { b: [new Declared(), new Set1()] as any[] } });
+
+const gone: Point = { x: 1 };
+delete gone.x;
+console.log({ a: { b: { c: gone } } });
+
+// One that keeps a key its type lacks is not empty.
+const wide: any = { z: 1 };
+const kept: Point = { ...(wide as Point) };
+console.log({ a: { b: [kept, {} as Point] } }, kept);
+
+const loose: Loose[] = [{}, { any: undefined }, { inner: {} }];
+console.log({ a: { b: loose } }, [loose]);
+
+const held: any = { a: { b: { empty: points[0], full: points[1], list: [points[0]] } } };
+console.log(held);
+console.log([
+  [
+    new Map<string, Point>([
+      ["empty", {}],
+      ["full", { x: 1 }],
+    ]),
+  ],
+]);
+
+const tree: Tree = { kid: { kid: { kid: {} } } };
+console.log(tree, [tree]);
+const loop: Tree = {};
+loop.kid = loop;
+console.log({ a: { b: [loop] } }, loop);
+
+const none: any[] = [new Uint8Array(0), new Float64Array(0), new Samples(0)];
+const one: any[] = [new Uint8Array(1), new Float64Array(1), new Samples(1)];
+console.log({ a: { b: none } });
+console.log({ a: { b: one } });
+
+// `%o` goes to depth 4 and counts hidden entries.
+console.log("%o", { a: { b: [points[0], points[1]] } });
+console.log("%o", { a: { b: { c: { d: { empty: points[0], full: points[1] } } } } });
+console.log("%o", { a: { b: { c: { d: { e: new Uint8Array(0) } } } } });

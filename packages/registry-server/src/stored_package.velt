@@ -1,6 +1,6 @@
 // registry-server (internal): a package as the registry directory has it, and which state of it that is.
 
-import { isValidDependencyName, PackageIndex, PackageRecord } from "registry-core";
+import { isValidPackageName, PackageIndex, PackageRecord } from "registry-core";
 import { sha256 } from "velt/crypto";
 import { utf8Encode } from "velt/encoding";
 import { readFileSync } from "velt/fs";
@@ -26,7 +26,7 @@ export function revisionOf(texts: string[]): i64 {
 /** The text of package `name`'s index, or null when it was never published. */
 export function indexText(root: string, name: string): string | null throws VpmError {
   // A name is a path here: only a valid one is looked up, so none leads out of the registry.
-  if (!isValidDependencyName(name)) {
+  if (!isValidPackageName(name)) {
     return null;
   }
   const path = join(join(root, name), INDEX_FILE);

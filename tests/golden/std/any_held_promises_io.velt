@@ -1,0 +1,49 @@
+// check: no leaks
+// The standard library's own waits (a refused connection, a file, a child process, timers, a
+// channel) in a program that takes a `Promise<void>` that rejects out of an `any`, and one of a
+// type parameter: every promise has the layout of one that rejects there (#5937), also those the
+// executor makes.
+// timing: a timer's promise is one of those; nothing is ordered by how long it takes.
+import { readFile, remove, writeFile } from "velt/fs";
+import { argv } from "velt/process";
+import { exec } from "velt/process/child";
+import { channel } from "velt/sync";
+
+function first<T>(x: any): Promise<T> {
+  return (x as { v: Promise<T> }).v;
+}
+
+async function main(): Promise<void> {
+  if (argv().length > 1) {
+    console.log("from the child");
+    return;
+  }
+  const held: any = { v: Promise.reject<void>(new Error("held")) };
+  try {
+    await (held as { v: Promise<void> }).v;
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+  console.log(await first<number>({ v: Promise.resolve(3) }));
+  try {
+    await fetch("http://127.0.0.1:9/");
+  } catch (e) {
+    console.log("refused");
+  }
+  const path = "any_held_promises_io.tmp";
+  await writeFile(path, "hey");
+  console.log(await readFile(path));
+  await remove(path);
+  const child = await exec(argv()[0]!.clone(), ["child"]);
+  console.log(child.code, child.stdout.trim());
+  const ch = channel<string>(1);
+  const sender = spawn(async () => {
+    await sleep(1);
+    await ch.send("sent");
+  });
+  console.log(await ch.receive());
+  await sender;
+  console.log(await Promise.all([sleep(1).then(() => "a"), Promise.resolve("b")]));
+}
+
+main();

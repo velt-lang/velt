@@ -1,0 +1,20 @@
+2
+read true type assertion failed: "zz" is not of type `Key`
+read true type assertion failed: "toString" is not of type `Key`
+[ 2 ]
+list true type assertion failed: "zz" is not of type `Key`
+list true type assertion failed: "toString" is not of type `Key`
+write true type assertion failed: "zz" is not of type `Key`
+write true type assertion failed: "toString" is not of type `Key`
+add true type assertion failed: "zz" is not of type `Key`
+add true type assertion failed: "toString" is not of type `Key`
+update true type assertion failed: "zz" is not of type `Key`
+update true type assertion failed: "toString" is not of type `Key`
+[ 'b' ]
+keep true type assertion failed: the value is not of type `Key`
+keep true type assertion failed: the value is not of type `Key`
+{ a: 1, b: 15 }
+type assertion failed: "zz" is not of type `Key` 1
+type assertion failed: "z" is not of type `"x" | "y"` 1 2
+type assertion failed: "l" is not of type `"m" | "s"` { s: 1, m: 2 }
+type assertion failed: "x" is not of type `"only"` { only: 1 }

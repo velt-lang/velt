@@ -13,7 +13,8 @@
 use velt_sema::hir::{self, TyId, TyKind};
 
 use super::any::{
-    SLOT_HASH, SLOT_NUMBER, SLOT_SAME, TAG_BOOLEAN, TAG_NULL, TAG_NUMBER, TAG_OBJECT, TAG_STRING,
+    SLOT_HASH, SLOT_NUMBER, SLOT_SAME, TAG_BOOLEAN, TAG_FUNCTION, TAG_NULL, TAG_NUMBER, TAG_OBJECT,
+    TAG_STRING,
 };
 use super::hook_calls::{self as hooks, ty, HookTy};
 use super::operand::proj;
@@ -122,7 +123,9 @@ impl FnLower<'_, '_> {
         self.cx.note_any_identity();
         let data = Operand::Copy(proj(place, Proj::Field(0)));
         let desc = Operand::Copy(proj(place, Proj::Field(1)));
-        self.any_slot_call(desc, SLOT_HASH, vec![data], Ty::U64)
+        self.hash_unless_zero(desc.clone(), cint(0, Ty::U64), |cx| {
+            cx.any_slot_call(desc, SLOT_HASH, vec![data], Ty::U64)
+        })
     }
 
     /// `AnyHash` of a value of concrete type `ty` at the data pointer `data`.
@@ -151,10 +154,7 @@ impl FnLower<'_, '_> {
             TyKind::Str => self.str_hash(Operand::Copy(Place::local(data))),
             // A `struct` value: its content, agreeing with `AnySame` (#641). A C struct's is
             // below, by its number rules.
-            _ if self.cx.value_struct(ty) && !self.cx.c_struct(ty) => {
-                let a = Operand::Copy(Place::local(data));
-                self.call_glue(crate::lower::Glue::BitsHash, ty, vec![a])
-            }
+            _ if self.cx.value_struct(ty) && !self.cx.c_struct(ty) => self.data_bits_hash(data, ty),
             // A function or interface value: its identity.
             _ if self.cx.is_fn_or_dyn(ty) => {
                 let p = self.deref_param(data, ty);
@@ -304,6 +304,21 @@ impl FnLower<'_, '_> {
         }
         let tag_a = self.any_tag_of(xa.clone());
         let tag_b = self.any_tag_of(xb.clone());
+        if self.cx.boxing.any_never_calls.get() {
+            // Two functions: one with properties seen through two types is the one box
+            // (any_unbox_slow/never_call.rs), and no other two values share one.
+            let fun = cint(TAG_FUNCTION as i128, Ty::U64);
+            let a_fn = Rvalue::Binary(BinOp::Eq, tag_a.clone(), fun);
+            let a_fn = self.rvalue_temp(Ty::Bool, a_fn);
+            let same = Rvalue::Binary(BinOp::Eq, da.clone(), db.clone());
+            let same = self.rvalue_temp(Ty::Bool, same);
+            let one = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::BitAnd, a_fn, same));
+            let (one_bb, more_bb) = (self.new_block(), self.new_block());
+            self.branch(one, one_bb, more_bb);
+            self.switch_to(one_bb);
+            set(self, Operand::Const(Const::Bool(true), Ty::Bool));
+            self.switch_to(more_bb);
+        }
         let obj = cint(TAG_OBJECT as i128, Ty::U64);
         let a_obj = self.rvalue_temp(
             Ty::Bool,

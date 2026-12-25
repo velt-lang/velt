@@ -5,6 +5,8 @@
 //! type's field `f`, an array's or string's `length`, `undefined` for a property the value does
 //! not have, and a `TypeError` for `null` or `undefined` (`(u as M)?.f` is `undefined` there).
 //!
+//! `(u as M)["f"]`, or a constant that is `"f"` in the brackets, is such a read too.
+//!
 //! Each member's read is known from its type, so the read is one match on the union with an
 //! arm per member, and the value is never converted to `any` (which would make every array of
 //! the union counted). A member whose property needs a run-time lookup (a class instance, which
@@ -28,6 +30,7 @@ use crate::hir::{self, ExprKind as H, Nothing, PatKind as P, TyId, TyKind, UseMo
 use crate::js_protos::{ARRAY_PROTO, NUMBER_PROTO, OBJECT_PROTO, STRING_PROTO};
 use crate::types::collect_params;
 
+use super::member_keys::literal_key;
 use super::method_value::is_path;
 use super::object_builtins::strip_parens;
 use super::union_coerce::outer_mode;
@@ -42,6 +45,8 @@ pub(crate) enum CastTest {
     /// An operand of `<`, `>`, `<=`, `>=`, `-`, `*`, `/`, `%` or `**`: of the field's type, with
     /// a number field's `undefined` as `NaN`, which every such operator treats the same way.
     Number,
+    /// The value itself, as an `any` (`cast_literal.rs`).
+    Any,
 }
 
 /// What a member of the union gives for the property read.
@@ -59,29 +64,9 @@ enum Read {
     Held,
 }
 
-/// Is `e` (parentheses stripped) a member read of an `as` assertion, `(x as M).f`?
-pub(crate) fn is_cast_member(e: &ast::Expr) -> bool {
-    match &e.kind {
-        ast::ExprKind::Member { object, .. } => {
-            matches!(strip_parens(object).kind, ast::ExprKind::Cast { .. })
-        }
-        _ => false,
-    }
-}
-
-/// The spans of `lhs` and `rhs` (parentheses stripped) that are `(x as M).f` reads.
-pub(super) fn number_operands(lhs: &ast::Expr, rhs: &ast::Expr) -> Vec<Span> {
-    [lhs, rhs]
-        .into_iter()
-        .map(strip_parens)
-        .filter(|e| is_cast_member(e))
-        .map(|e| e.span)
-        .collect()
-}
-
 /// Is `e` made of names, elements, calls and operators only (`xs[i++]`, `m.get("k")`)? Quick to
 /// check twice: no closure, and no assertion, whose own read would check its operand twice again.
-fn is_plain_read(e: &ast::Expr) -> bool {
+pub(super) fn is_plain_read(e: &ast::Expr) -> bool {
     match &strip_parens(e).kind {
         ast::ExprKind::Lit(_) | ast::ExprKind::Ident(_) | ast::ExprKind::This => true,
         ast::ExprKind::Member { object, .. } => is_plain_read(object),
@@ -103,6 +88,58 @@ fn is_plain_read(e: &ast::Expr) -> bool {
 }
 
 impl FnCx<'_, '_> {
+    /// Is `e` (parentheses stripped) a member read of an `as` assertion, `(x as M).f` or
+    /// `(x as M)["f"]` with a constant key?
+    pub(crate) fn is_cast_member(&mut self, e: &ast::Expr) -> bool {
+        let cast = |o: &ast::Expr| matches!(strip_parens(o).kind, ast::ExprKind::Cast { .. });
+        match &e.kind {
+            ast::ExprKind::Member { object, .. } => cast(object),
+            ast::ExprKind::Index {
+                object,
+                index,
+                more,
+                ..
+            } => more.is_empty() && cast(object) && self.single_key(index).is_some(),
+            _ => false,
+        }
+    }
+
+    /// The spans of `lhs` and `rhs` (parentheses stripped) that are `(x as M).f` reads.
+    pub(super) fn number_operands(&mut self, lhs: &ast::Expr, rhs: &ast::Expr) -> Vec<Span> {
+        let mut out = vec![];
+        for e in [strip_parens(lhs), strip_parens(rhs)] {
+            if self.is_cast_member(e) {
+                out.push(e.span);
+            }
+        }
+        out
+    }
+
+    /// `(x as M)[index]` (or `?.[index]`) with a constant key, read as
+    /// [`cast_member_read`](Self::cast_member_read) reads the member of that name.
+    pub(super) fn cast_index_read(
+        &mut self,
+        object: &ast::Expr,
+        index: &ast::Expr,
+        optional: bool,
+        want: Want,
+        span: Span,
+    ) -> Option<hir::Expr> {
+        if !matches!(strip_parens(object).kind, ast::ExprKind::Cast { .. }) {
+            return None;
+        }
+        let prop = ast::Ident {
+            name: self.single_key(index)?,
+            span: index.span,
+        };
+        let h = self.cast_member_read(object, &prop, optional, want, span)?;
+        if literal_key(index).is_none() {
+            // The constant counts as used.
+            self.expr(index, None, Want::Borrow);
+        }
+        Some(h)
+    }
+
     /// `(x as M).prop` (or `?.prop`) read where `x` (a variable or a path of fields; an
     /// element or a call's result where a class's field is read) is a union that has the object
     /// type `M`, with a field `prop`, as a member; `None` for any other member read.
@@ -260,6 +297,7 @@ impl FnCx<'_, '_> {
         let ty = match mode {
             Some(CastTest::Truthy) => self.cx.ty.bool_,
             Some(CastTest::AsIs) => self.as_is_ty(t),
+            Some(CastTest::Any) => self.any_ty().unwrap_or(self.cx.ty.error),
             Some(CastTest::Number) | None => t,
         };
         let kind = H::Match {
@@ -291,6 +329,14 @@ impl FnCx<'_, '_> {
                     None => nothing(self, t),
                 }
             }
+            (Some(CastTest::Any), v) => match (self.any_ty(), v) {
+                (Some(any), Some(v)) => {
+                    let v = self.share_if_place(v);
+                    self.coerce(v, any)
+                }
+                (Some(any), None) => self.dynamic_nothing(Nothing::Undefined, any, span),
+                (None, _) => self.error_expr(span),
+            },
             (Some(CastTest::Number) | None, Some(v)) => self.fit(v, t),
             (Some(CastTest::Number), None) if self.cx.ty.is_float(t) => {
                 self.mk(H::Lit(hir::Lit::Float(f64::NAN)), t, span)

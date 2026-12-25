@@ -134,7 +134,7 @@ impl Hint {
 
 /// The prelude functions whose `String(x)` of an `any` is the dynamic text (std code otherwise
 /// writes an `any` as `console.log` prints it).
-const TEXT_FNS: [&str; 6] = [
+pub(crate) const TEXT_FNS: [&str; 6] = [
     velt_common::std_hook!(any_text),
     velt_common::std_hook!(any_string),
     velt_common::std_hook!(any_concat_text),

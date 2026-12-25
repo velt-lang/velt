@@ -1,0 +1,35 @@
+// A function without a written result that returns what it reads from a `void` parameter, field or
+// element gives nothing, as one returning the result of such a call does.
+function ret(v: void, c: boolean) {
+  if (c) {
+    return v;
+  }
+  return;
+}
+
+function same(v: void) {
+  return v;
+}
+
+const block = (v: void) => {
+  return v;
+};
+type X<T> = { x: T };
+const read = (a: X<void>) => a.x;
+const voids: void[] = [undefined];
+const first = () => voids[0];
+ret(undefined, true);
+same();
+block();
+read({ x: undefined });
+first();
+const drops: () => void = first;
+drops();
+
+async function q(a: X<void>) {
+  return a.x;
+}
+
+q({ x: undefined }).then((v) => console.log(v));
+[1].forEach((n) => read({ x: undefined }));
+console.log("ok");

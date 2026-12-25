@@ -4,18 +4,19 @@
 //! optional keys it has are looked up in the source when the object is built, after it. So the
 //! object is held in a variable of its own where the spread stands, and the plan
 //! (`key_order::SPREAD_PLAN`) names that. Lowering reads what the plan needs of the object there and
-//! then, and doesn't keep the object (velt_vir `held_order.rs`).
+//! then, and doesn't keep the object (velt_vir `held_order.rs`). An object that has keys its type
+//! lacks (#5360) is held as it is there: a later part may add, change or delete some
+//! (`{ ...t, n: add(t) }`, #6319), so that goes for a source that stays where it is, too.
 
 use velt_syntax::ast;
 
-use super::eval_effects::Effects;
 use super::key_order_sites::{source_base, PlanItem, SourceAt};
 use super::written_order::Part;
 use crate::body::assigned::{assigned_in_expr, Assigned};
 use crate::body::places::set_place_mode;
 use crate::body::{FnCx, LocalKind};
 use crate::hir::{self, ExprKind as H, LocalId, TyId, TyKind, UseMode};
-use crate::key_order::{HELD_SOURCE, NO_LOCAL, STEP_SOME};
+use crate::key_order::{HELD_SOURCE, KEPT_SOURCE, NO_LOCAL, ONLY_SOURCE, STEP_SOME};
 
 /// A spread's source in a literal's plan: the part and the property it is, its item in the plan,
 /// and the place it is read from.
@@ -65,28 +66,41 @@ impl FnCx<'_, '_> {
         plan: &mut [PlanItem],
         lets: &mut Vec<hir::Stmt>,
     ) {
-        let Some(last) = parts.iter().rposition(|p| p.effects == Effects::Writes) else {
+        let Some(last) = parts.iter().rposition(|p| p.changes) else {
             return;
         };
+        let spreads = (props.iter()).filter(|p| matches!(p, ast::ObjectProp::Spread(_)));
+        let alone = spreads.count() == 1;
         for s in sources.into_iter().filter(|s| s.part < last) {
             let Some(PlanItem::Source(_, at, _)) = plan.get_mut(s.item) else {
                 continue;
             };
-            if self.keys_alike(s.base.ty) || !self.may_be_replaced(at, &props[s.prop + 1..]) {
-                continue;
-            }
-            let mut place = s.base;
+            let replaced =
+                !self.keys_alike(s.base.ty) && self.may_be_replaced(at, &props[s.prop + 1..]);
+            let name = match replaced {
+                true if alone => ONLY_SOURCE,
+                true => HELD_SOURCE,
+                false
+                    if self.may_keep_keys(s.base.ty)
+                        && props[s.prop + 1..].iter().any(|p| self.prop_changes(p)) =>
+                {
+                    KEPT_SOURCE
+                }
+                false => continue,
+            };
+            // A source that may be missing: the option it is read from.
+            let (mut place, path) = match s.base.kind {
+                H::UnwrapSome(option, _) if name == KEPT_SOURCE => (*option, vec![[STEP_SOME, 0]]),
+                _ => (s.base, vec![]),
+            };
             set_place_mode(&mut place, UseMode::Borrow);
             let held = self.share_if_place(place);
             let mut stmts = vec![];
-            let held = self.temp(HELD_SOURCE, held, &mut stmts);
+            let held = self.temp(name, held, &mut stmts);
             let H::Local(l, _) = held.kind else {
                 continue;
             };
-            *at = SourceAt {
-                local: l.0,
-                path: vec![],
-            };
+            *at = SourceAt { local: l.0, path };
             let here = parts[s.part].at;
             super::written_order::insert_at(lets, vec![(here, stmts)]);
             for p in &mut parts[s.part..] {

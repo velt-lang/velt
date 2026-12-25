@@ -1,0 +1,45 @@
+// The reason of `Promise.all` over values of different types, held as an
+// `any` or an `unknown`: what the input rejected with (#6385).
+class Late extends Error {
+  code = 7;
+}
+
+async function now(n: number): Promise<number> {
+  return n;
+}
+
+async function bad(n: number): Promise<number> {
+  await null;
+  throw new Error("e" + n);
+}
+
+async function late(n: number): Promise<number> {
+  await null;
+  throw new Late("l" + n);
+}
+
+async function text(n: number): Promise<number> {
+  await null;
+  throw "t" + n;
+}
+
+function after(n: number): Promise<number> {
+  return new Promise<number>((r) => r(n));
+}
+
+function word(): Promise<string> {
+  return new Promise<string>((r) => r("w"));
+}
+
+function show(e: any): string {
+  return typeof e === "string" ? e : e.message + (e.code ?? "");
+}
+
+function msg(e: unknown): string {
+  const a: any = e;
+  return show(a);
+}
+
+await Promise.all([after(1), word(), bad(11)]).catch((e) => console.log(msg(e)));
+await Promise.all([5, after(1), bad(12)]).catch((e) => console.log(msg(e)));
+await Promise.all([Promise.allSettled([bad(1)]), bad(15)]).catch((e) => console.log(msg(e)));

@@ -22,6 +22,7 @@
 //! - The drop of a boxed object type that leads back to itself (`interface Node { next?: Node
 //!   }`): the bracket is in the branch that releases the last reference, and the box itself is
 //!   queued, still holding that reference (`Glue::QueuedDrop` releases it again).
+//! - The drop of the keys an object keeps that its type lacks (`Glue::ExtrasDrop`), as a whole.
 //! - The drop of a closure env whose captures lead to a function value: every chain through
 //!   closures passes through an env, so classes and structs need not count function values.
 
@@ -112,6 +113,11 @@ impl Cx<'_> {
         if !self.needs_drop(t) || !seen.insert(t) {
             return false;
         }
+        // The kept keys of an object: their own drop is bracketed (`Glue::ExtrasDrop`), so an
+        // object without any drops as one of a type that keeps none.
+        if !fns && self.is_extra_keys(t) {
+            return false;
+        }
         match self.kind(t) {
             TyKind::Array(e) | TyKind::Option(e, _) | TyKind::Shared(e) => {
                 self.leads_to(e, target, fns, seen)
@@ -143,7 +149,7 @@ impl FnLower<'_, '_> {
     /// A bracketed drop (module docs): `body` drops the value, unless the thread is
     /// [`MAX_DEPTH`] drops deep, in which case `queue` hands it to std's queue instead. Either
     /// way, code continues after it.
-    fn bracket(&mut self, queue: impl FnOnce(&mut Self), body: impl FnOnce(&mut Self)) {
+    pub(super) fn bracket(&mut self, queue: impl FnOnce(&mut Self), body: impl FnOnce(&mut Self)) {
         let n = self.tls_call(state_call(false), vec![]);
         let depth = self.rvalue_temp(
             Ty::U32,
@@ -308,7 +314,7 @@ impl FnLower<'_, '_> {
 
     /// Queue the `ty` value at `place`: a boxed value is its box pointer (its reference moves
     /// to the queue); any other value moves to a heap box of its own.
-    fn queue_value(&mut self, place: Place, ty: TyId) {
+    pub(super) fn queue_value(&mut self, place: Place, ty: TyId) {
         // Run by std's queue inside this bracket, on this thread: in this function's mode.
         let glue = cfunc(
             self.cx

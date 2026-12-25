@@ -1,0 +1,15 @@
+// The options of `gpuCode` are read while compiling.
+import { gpu, gpuCode } from "velt/gpu";
+import type { GpuCodeOptions } from "velt/gpu";
+
+@gpu
+function twice(xs: f32[]): void {
+  for (let i = 0; i < xs.length; i++) {
+    xs[i] *= 2;
+  }
+}
+
+const debug = process.argv.length > 5;
+const options: GpuCodeOptions = { checked: true };
+console.log(gpuCode(twice, "wgsl", { checked: debug }).text);
+console.log(gpuCode(twice, "wgsl", options).text);

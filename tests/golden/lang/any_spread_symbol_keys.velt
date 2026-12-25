@@ -1,0 +1,93 @@
+// `{ ...o }` of an `any` keeps the symbol keys of what it holds, as Node does (#2577): the member a
+// symbol constant names of an object or a class instance, those of a record, and what a proxy's
+// traps give. sigx knows its vnodes by such a key.
+const VNODE: unique symbol = Symbol("vnode");
+const NOTE = Symbol("note");
+const OTHER = Symbol("note");
+const GLOBAL = Symbol.for("global");
+
+type VNode = { type: string; children: string[]; [VNODE]?: boolean };
+
+class Tagged {
+  kind = "tagged";
+  [NOTE] = "n";
+  [OTHER] = 2;
+}
+
+interface Marked {
+  id: number;
+  [GLOBAL]: string;
+}
+
+function create(type: string): VNode {
+  return { type, children: [], [VNODE]: true };
+}
+
+function isVNode(v: object): boolean {
+  return (v as any)[VNODE] === true;
+}
+
+let reads = 0;
+
+function once(v: any): any {
+  reads++;
+  return v;
+}
+
+const vnode: any = create("b");
+const copy = { ...once(vnode) };
+const changed: any = { ...once(vnode), type: "i", extra: 1 };
+const twice: any = { ...copy, ...changed };
+console.log(isVNode(copy), isVNode(changed), isVNode(twice), changed.type, reads);
+console.log(Object.keys(copy).join(), JSON.stringify(changed));
+
+const plain: any = { ...({ type: "p", children: [] } as any) };
+console.log(isVNode(plain), VNODE in plain);
+
+const tagged: any = { ...(new Tagged() as any) };
+console.log(tagged[NOTE], tagged[OTHER], tagged.kind, VNODE in tagged);
+
+const marked: any = { ...({ id: 1, [GLOBAL]: "g" } as Marked as any) };
+console.log(marked[GLOBAL], marked[Symbol.for("global")], marked.id);
+
+const held = Symbol("held");
+const record: Record<string, any> = { a: 1 };
+record[held] = "h";
+record[VNODE] = true;
+const spread: any = { ...(record as any) };
+console.log(spread[held], isVNode(spread), spread.a);
+record[held] = "later";
+console.log(spread[held]);
+
+const seen: string[] = [];
+const proxy: any = new Proxy(record, {
+  get(t, k) {
+    seen.push(String(k));
+    return Reflect.get(t, k);
+  },
+});
+const through: any = { ...proxy };
+console.log(through[held], isVNode(through), through.a, seen.join());
+
+for (const v of [null, undefined, 5, "ab", [1, 2]] as any[]) {
+  const s: any = { ...v };
+  console.log(Object.keys(s).join(), VNODE in s);
+}
+
+// A method or an accessor of a class is its prototype's: not copied, unlike its fields.
+class Reads {
+  a = 1;
+  [NOTE] = "own";
+  get [VNODE](): boolean {
+    return true;
+  }
+}
+class Calls extends Reads {
+  [OTHER](): string {
+    return "called";
+  }
+}
+for (const o of [new Reads(), new Calls()] as any[]) {
+  const c: any = { ...o };
+  console.log(c[NOTE], c[VNODE], VNODE in c, OTHER in c, Object.keys(c).join());
+}

@@ -1,0 +1,104 @@
+// check: no leaks
+// An object held as `any` or `unknown` and cast to a union of object types, told apart by a literal
+// field, or to one beside other types, stays the one object: a write to the member it is changes
+// it, as in Node. Before, a cast of an object with other fields, or with a `string` where the member
+// has a literal, gave a copy, and the write was lost.
+type E = { t: "a"; x: number } | { t: "b"; y: string };
+
+const s: any = { t: "b", y: "q" };
+const e = s as E;
+if (e.t === "b") {
+  e.y += "!";
+}
+console.log(s.y, JSON.stringify(s));
+s.y = "later";
+console.log(e.t === "b" ? e.y : "");
+
+function change(v: unknown): void {
+  const e = v as E;
+  switch (e.t) {
+    case "a":
+      e.x++;
+      break;
+    case "b":
+      e.y = "changed";
+  }
+}
+
+const more = { t: "a", x: 1, extra: 2 };
+const other = { t: "b", y: "" };
+change(more);
+change(other);
+console.log(more, other);
+
+class Item {
+  t = "b";
+  y = "item";
+}
+
+const item = new Item();
+change(item);
+console.log(item.y);
+const maybe = s as E | null;
+if (maybe && maybe.t === "b") {
+  maybe.y = "maybe";
+}
+console.log(s.y);
+
+// The elements of an array and of a record cast to one with the union.
+const list: any = [
+  { t: "b", y: "1" },
+  { t: "a", x: 1 },
+];
+for (const e of list as E[]) {
+  if (e.t === "a") {
+    e.x = 5;
+  } else {
+    e.y += "?";
+  }
+}
+const es = list as E[];
+es.forEach((e) => {
+  if (e.t === "a") {
+    e.x++;
+  }
+});
+const first = es[0];
+if (first.t === "b") {
+  first.y += "!";
+}
+console.log(JSON.stringify(list), es.indexOf(first));
+
+// Beside a string and a number, and an object with an object in it.
+type Leaf = { k: 1; v: number } | { k: 2; v: string } | string | number;
+const leaves: any = ["q", 1, { k: 2, v: "s" }, { k: 1, v: 3 }];
+for (const l of leaves as Leaf[]) {
+  if (typeof l === "object") {
+    if (l.k === 2) {
+      l.v = "t";
+    } else {
+      l.v *= 2;
+    }
+  }
+}
+console.log(JSON.stringify(leaves));
+type Named = { n: number } | string;
+const wide: any = { n: 1, m: 2 };
+const named = wide as Named;
+if (typeof named !== "string") {
+  named.n = 5;
+}
+console.log(wide.n, wide.m);
+type Result = { ok: true; v: { n: number } } | { ok: false; err: string };
+const res: any = { ok: true, v: { n: 1, z: 2 } };
+const r = res as Result;
+if (r.ok) {
+  r.v.n = 4;
+}
+console.log(JSON.stringify(res), JSON.stringify(r));
+
+// A type nothing writes: a comparison and the whole object's text tell a copy from it too.
+type Shown = { s: 1; p: string } | { s: 2; q: string };
+const shown: any = { s: 1, p: "p", more: true };
+const one = shown as Shown;
+console.log(one === (shown as Shown), JSON.stringify(one));

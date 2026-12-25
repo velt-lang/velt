@@ -174,6 +174,7 @@ mod tests {
             inner: LocalId(inner),
             mode: PassMode::Borrow,
             share: false,
+            counted: false,
         }
     }
 

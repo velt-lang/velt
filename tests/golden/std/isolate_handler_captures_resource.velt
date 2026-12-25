@@ -1,0 +1,19 @@
+// A handler installed on the workers (#5224) that captures a resource without `clone()`: each
+// worker needs its own copy of what the handler captures, and this one can't be copied (E4).
+import { installOnWorkers } from "velt/task";
+
+class Store {
+  name: string = "store";
+
+  [Symbol.dispose]() {
+    console.log("disposed");
+  }
+}
+
+async function main() {
+  const store = new Store();
+  const inst = installOnWorkers((k: number): string => `${store.name} ${k}`);
+  console.log(await inst.spawnOn(0, async (f: (k: number) => string): Promise<string> => f(1)));
+}
+
+await main();

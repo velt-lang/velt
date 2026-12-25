@@ -10,8 +10,8 @@
 // `isBelowBreakLength`, `groupArrayElements`: inspect_layout_container.velt) and written down in
 // preorder; a long string is split where it is read (inspect_layout_string.velt).
 // inspect_layout_render.velt then writes the text. Lengths are measured as byte counts, which they
-// are in printable ASCII; text with any other byte is read again, measured exactly (UTF-16 units,
-// display columns, line breaks).
+// are in printable ASCII (`plainText`, asked first, 8 bytes at a time); in text with any other
+// byte they are measured exactly (UTF-16 units, display columns, line breaks).
 
 import { BREAK_LENGTH } from "velt/lang/hooks/inspect_layout_columns";
 import {
@@ -27,7 +27,12 @@ import {
 } from "velt/lang/hooks/inspect_layout_container";
 import { isMoreAt, isNumberAt } from "velt/lang/hooks/inspect_layout_pieces";
 import { splitString } from "velt/lang/hooks/inspect_layout_string";
-import { displayWidth, plainRun, utf16Units } from "velt/lang/hooks/inspect_layout_width";
+import {
+  displayWidth,
+  plainRun,
+  plainText,
+  utf16Units,
+} from "velt/lang/hooks/inspect_layout_width";
 import {
   addressLoad,
   arrayTruncate,
@@ -55,23 +60,14 @@ export function parseLayout(l: Layout, src: string, start: u64, end: u64, atoms:
   if (end <= start) {
     return false;
   }
-  l.reuse(share(src), data, start, end, atoms, false);
-  if (entry(l, -1, 0) != END_EOF) {
-    return false;
-  }
-  if (!l.unplain) {
-    return true;
-  }
-  // Read again, measured exactly, into the same layout emptied.
-  l.release();
-  l.reuse(share(src), data, start, end, atoms, true);
+  l.reuse(share(src), data, start, end, atoms, !plainText(data as u64, start, end));
   return entry(l, -1, 0) == END_EOF;
 }
 
 /**
  * The bytes below 0x80 the scanner stops at, as two masks (bit `b` for byte `b`, then bit `b - 64`):
- * ` ,:<'"\`{[()`, and the control characters, which (with the bytes past ASCII) make the text not
- * plain. Everything else is plain text.
+ * ` ,:<'"\`{[()`, and the control characters, which (as the bytes past ASCII) aren't measured as a
+ * unit and a column each. Everything else is plain text.
  */
 const SPECIAL_LOW: u64 = 0x14001385ffffffff;
 const SPECIAL_HIGH: u64 = 0x8800000108000000;
@@ -83,11 +79,6 @@ function special(b: u8): bool {
   }
   const bit = b as u64;
   return ((bit < 64 ? SPECIAL_LOW >> bit : SPECIAL_HIGH >> (bit - 64)) & 1) != 0;
-}
-
-/** Is `c` outside printable ASCII? */
-function unplainByte(c: u8): bool {
-  return c < 0x20 || c >= 0x7f;
 }
 
 /** Byte `k` of the text (below `end`). */
@@ -122,6 +113,17 @@ function atomEndAt(l: Layout, k: u64): u64 {
   return 0;
 }
 
+/** Is the text at `k` a custom inspect's that returned ""? */
+function emptyAtomAt(l: Layout, k: u64): bool {
+  const a = l.atoms;
+  for (let j: u64 = 0; j + 1 < (a.length as u64); j += 2) {
+    if (a[j] == k && a[j + 1] == k) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function units(l: Layout, a: u64, b: u64): u64 {
   return l.exact ? utf16Units(l.src, a, b) : b - a;
 }
@@ -130,9 +132,9 @@ function width(l: Layout, a: u64, b: u64): u64 {
   return l.exact ? displayWidth(l.src, a, b) : b - a;
 }
 
-/** Raw line breaks in bytes `a..b` (atoms' only); none outside exact measuring. */
+/** Raw line breaks in bytes `a..b`: custom inspect text's (an atom's), the only ones. */
 function breaks(l: Layout, a: u64, b: u64): u64 {
-  if (!l.exact) {
+  if (!l.exact || l.atoms.length == 0) {
     return 0;
   }
   let n: u64 = 0;
@@ -155,24 +157,24 @@ function entry(l: Layout, close: i64, indent: u64): i64 {
   let value = l.i;
   let parens: u64 = 0;
   let how = END_FAIL;
-  // What the containers and split strings in it add to its one-line length.
-  let addUnits: u64 = 0;
-  let addWidth: u64 = 0;
+  // Its length laid out up to `from`: the containers and split strings in it have their own, and
+  // only the text between them is measured here.
+  let from = start;
+  let sumUnits: u64 = 0;
+  let sumWidth: u64 = 0;
   let lines = false;
   let onlyText = true;
   let innerBreaks: u64 = 0;
   while (true) {
-    while (l.i < l.end && !special(byte(l, l.i))) {
-      l.i += 1;
+    let i = l.i;
+    while (i < l.end && !special(byte(l, i))) {
+      i += 1;
     }
-    const i = l.i;
+    l.i = i;
     if (l.atoms.length != 0) {
       const atomEnd = atomEndAt(l, i);
       if (atomEnd != 0) {
         // Custom inspect text: plain text, whatever it looks like.
-        for (let j = i; j < atomEnd; j++) {
-          l.unplain = l.unplain || unplainByte(byte(l, j));
-        }
         l.i = atomEnd;
         continue;
       }
@@ -217,8 +219,9 @@ function entry(l: Layout, close: i64, indent: u64): i64 {
           const s = splitString(l.src, i, b, indent);
           const n = strByteLen(s) as u64;
           if (n != 0) {
-            addUnits += utf16Units(s, 0, n) - units(l, i, b);
-            addWidth += displayWidth(s, 0, n) - width(l, i, b);
+            sumUnits += units(l, from, i) + utf16Units(s, 0, n);
+            sumWidth += width(l, from, i) + displayWidth(s, 0, n);
+            from = b;
             lines = true;
             l.splitAt.push(i);
             l.splitAt.push(b);
@@ -238,9 +241,9 @@ function entry(l: Layout, close: i64, indent: u64): i64 {
       const node = l.node;
       const a = node[r + N_OPEN];
       const b = node[r + N_CLOSE_END];
-      // A nested container laid out is at least as long as on one line.
-      addUnits += node[r + N_UNITS] - units(l, a, b);
-      addWidth += node[r + N_WIDTH] - width(l, a, b);
+      sumUnits += units(l, from, a) + node[r + N_UNITS];
+      sumWidth += width(l, from, a) + node[r + N_WIDTH];
+      from = b;
       lines = lines || node[r + N_MODE] != ONE_LINE;
       innerBreaks += l.nodeBreaks;
       value = l.i;
@@ -258,16 +261,15 @@ function entry(l: Layout, close: i64, indent: u64): i64 {
       parens -= 1;
       l.i += 1;
     } else {
-      l.unplain = l.unplain || unplainByte(c);
       l.i += 1;
     }
   }
   const end = how == END_EOF ? l.i : l.i - 2;
-  if (end <= start) {
+  if (end < start || (end == start && !emptyAtomAt(l, start))) {
     return END_FAIL;
   }
-  let allUnits = units(l, start, end) + addUnits;
-  let allWidth = width(l, start, end) + addWidth;
+  let allUnits = sumUnits + units(l, from, end);
+  let allWidth = sumWidth + width(l, from, end);
   // Only a custom inspect's text (an atom) holds a raw line break: Node indents its lines after
   // the first by the value's indentation.
   const own = breaks(l, start, end) - innerBreaks;
@@ -355,8 +357,6 @@ function container(l: Layout, open: u64, indent: u64): i64 {
     openLen(l, open, openEnd),
     units(l, open, openEnd),
     width(l, open, openEnd),
-    units(l, open, closeEnd),
-    width(l, open, closeEnd),
     close == 0x5d,
     l.lastLevel - level,
   );
@@ -368,11 +368,12 @@ function container(l: Layout, open: u64, indent: u64): i64 {
 /** Node's `braces[0].length + base.length`: the opening text without the space of a base. */
 function openLen(l: Layout, open: u64, openEnd: u64): u64 {
   // A custom inspect's `Name ` before the brace (`Headers {`): Node formats the object after it
-  // by itself, where only the brace counts.
+  // by itself, where only the brace counts. A typed array's `Name(n) ` before the bracket is
+  // the text Node starts the array with.
   const braceAt = openEnd - 1;
-  const a = l.atoms;
-  for (let j: u64 = 0; j + 1 < (a.length as u64); j += 2) {
-    if (a[j + 1] == braceAt && a[j] >= open) {
+  const words = byte(l, braceAt) == 0x5b ? 0 : (l.atoms.length as u64);
+  for (let j: u64 = 0; j + 1 < words; j += 2) {
+    if (l.atoms[j + 1] == braceAt && l.atoms[j] >= open) {
       return 1;
     }
   }
@@ -395,7 +396,6 @@ function skipQuoted(l: Layout): bool {
     } else if (c == quote) {
       break;
     } else {
-      l.unplain = l.unplain || unplainByte(c);
       j += 1;
     }
   }
@@ -408,7 +408,6 @@ function skipBracketed(l: Layout): bool {
   let depth: u64 = 0;
   for (let j = l.i; j < l.end; j++) {
     const c = byte(l, j);
-    l.unplain = l.unplain || unplainByte(c);
     if (c == 0x5b) {
       depth += 1;
     } else if (c == 0x5d) {

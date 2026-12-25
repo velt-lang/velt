@@ -28,6 +28,9 @@ pub(super) enum Work {
     /// `(env: ptr) -> ptr`: the environment of closure `(def, targs)` made safe for another
     /// thread (glue/transfer.rs).
     EnvTransfer(DefId, Vec<TyId>),
+    /// `(slot: ptr)`: what a transfer of closure `(def, targs)` held until it ended, given back,
+    /// or reported when something else holds it still (glue/closure_left.rs).
+    EnvLeft(DefId, Vec<TyId>, super::glue::closure_left::Watched),
     /// `(code, env, out: ptr)`: the function the function value `{ code, env }` leads to through
     /// wrappers, written to `out` (closure/fn_wrappers.rs).
     FnRoot,
@@ -112,6 +115,9 @@ pub(super) enum Work {
     /// `(state: ptr) -> u32`: close a generator instance for `return()` and report how
     /// (async_fn/generator.rs `build_gen_return`).
     GenReturn(DefId, Vec<TyId>),
+    /// `(state: ptr, out: ptr)`: the error a generator instance threw, from its result slot, as
+    /// an `any` (async_fn/gen_error.rs).
+    GenError(DefId, Vec<TyId>),
     /// Poll / drop of the promise-value wrapper of a throwing async function (async_fn/value.rs).
     ValuePoll(DefId, Vec<TyId>),
     ValueDrop(DefId, Vec<TyId>),
@@ -158,7 +164,7 @@ pub(super) enum Work {
     /// hooks or the runtime's entries: built once the rest of the program is.
     ModuleAccess(super::module_state::Access),
     /// `(dst: ptr, src: ptr, n: u64)`: the module state's copy glue for the workers' isolates
-    /// (module_state.rs `build_module_copy`, #5224).
+    /// (module_copy.rs `build_module_copy`, #5224).
     ModuleCopy,
     /// The C function of `Program::c_exports[i]` (`@export("c_name")`, c_export.rs): its
     /// unmangled symbol, its C signature, a call of the Velt function.
@@ -198,10 +204,12 @@ impl Cx<'_> {
             | Work::EnvClone(def, _)
             | Work::EnvTrace(def, _)
             | Work::EnvTransfer(def, _)
+            | Work::EnvLeft(def, ..)
             | Work::AsyncDrop(def, _)
             | Work::AsyncCloseStart(def, _)
             | Work::GenThrow(def, _)
             | Work::GenReturn(def, _)
+            | Work::GenError(def, _)
             | Work::ValuePoll(def, _)
             | Work::ValueDrop(def, _)
             | Work::GenNew(def, _)

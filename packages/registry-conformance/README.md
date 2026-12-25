@@ -10,7 +10,9 @@ velt run src/main.velt <url> --alice <token> --bob <token>   # a registry with u
 velt run src/main.velt <url> --open                          # a registry without users
 ```
 
-A run publishes packages named `conf-<id>-…` and leaves them there, so it needs no empty registry.
+A run publishes packages named `conf-<id>/…` and `conf-<id>-…` and leaves them there, so it needs no
+empty registry. Each run claims up to three roots as alice and two as bob: where an account may claim
+only a few, give the two users more, or new users.
 It exits 1 and lists every failed check when a case fails.
 
 `packages/registry-server/tests/conformance.test.velt` runs the suite over HTTP against `velt registry serve`,
@@ -19,6 +21,7 @@ and `tests/memory.test.velt` runs it against registry-core's `Registry.handle` o
 **Not covered:**
 
 - Native libraries, which registry-core does not serve.
+- How many roots an account may claim, and reserved ones, which are each registry's own.
 - Administrator actions (`velt registry user`, `velt registry owner`), which aren't HTTP.
 - registry-core's stricter publish policy
   ([#2225](https://github.com/velt-lang/velt/issues/2225)), which `velt registry serve` doesn't

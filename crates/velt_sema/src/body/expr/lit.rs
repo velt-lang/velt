@@ -205,12 +205,12 @@ impl FnCx<'_, '_> {
             Some(t) if self.cx.dynamic(t).is_some() => {
                 self.dynamic_nothing(Nothing::Undefined, t, span)
             }
-            // A type argument still to infer (`tag(undefined)`): `undefined` alone, as below.
-            Some(t) if t == self.cx.ty.error => {
+            // A type argument still to infer (`tag(undefined)`, also in a `T | undefined`, a `T[]`
+            // with a default): `undefined` alone, as below.
+            Some(t) if self.cx.ty.has_error(t) => {
                 let t = self.cx.ty.undefined();
                 self.mk(H::Lit(hir::Lit::Null), t, span)
             }
-            Some(t) if self.cx.ty.has_error(t) => self.error_expr(span),
             Some(t) if self.cx.ty.nothing_of(t).is_some_and(|n| n.has_undefined()) => {
                 self.mk(H::Lit(hir::Lit::Null), t, span)
             }
@@ -235,6 +235,7 @@ impl FnCx<'_, '_> {
         exp: Option<TyId>,
         span: Span,
     ) -> hir::Expr {
+        self.asks_for_element(operand);
         let value = self.expr(operand, None, Want::Borrow);
         let undefined = self.undefined_lit(exp, span);
         if undefined.ty == self.cx.ty.error {
@@ -317,16 +318,11 @@ impl FnCx<'_, '_> {
         if what == "undefined" && self.optional_slot_error(span, false) {
             return self.error_expr(span);
         }
-        if what == "undefined" && t == self.cx.ty.unit {
-            // TypeScript accepts `undefined` as a `void` value.
-            self.cx.error(
-                Diagnostic::error(
-                    "`undefined` as a `void` value here is not supported yet (#930)",
-                    span,
-                )
-                .with_note("leave the value out: `return;`, or the statement `e;` for `void e`"),
-            );
-            return self.error_expr(span);
+        let unit = self.cx.ty.unit;
+        if what == "undefined" && (t == unit || self.cx.ty.opt_payload(t) == Some(unit)) {
+            // What a `void` holds, as in TypeScript (also the one of a `void | null`).
+            let v = self.mk(H::Lit(hir::Lit::Unit), unit, span);
+            return self.coerce(v, t);
         }
         let tn = self.cx.display(t);
         let core = self.cx.ty.core(t).unwrap_or(t);

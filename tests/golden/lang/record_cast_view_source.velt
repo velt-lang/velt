@@ -1,0 +1,9 @@
+// A record cast of a view: the record, the view and the object they are made of are one, so a
+// write to the object shows in all of them (#6427).
+const made = new Proxy({}, {});
+interface W { a: string; hello(): string; }
+const w: W = { a: "x", hello() { return "h"; } };
+const v = w as { a?: string };
+const r = v as Record<string, string | undefined>;
+w.a = "changed";
+console.log(r["a"]);

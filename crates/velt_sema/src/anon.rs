@@ -362,13 +362,10 @@ impl Ctx<'_> {
         if !object(self, a) || !object(self, b) || self.readonly_twins.is_empty() {
             return self.family_layout(a, b);
         }
-        let twins = self.readonly_twins.clone();
-        let mut cache = FxHashMap::default();
         // Erasure turns a generic field-only interface's instance (`Pair<string, number>`) into
         // its generic anonymous twin applied to the arguments; canonical, that is the object type
         // it spells out.
-        let ea = crate::readonly::erase_ty(&mut self.ty, &twins, &mut cache, a);
-        let eb = crate::readonly::erase_ty(&mut self.ty, &twins, &mut cache, b);
+        let (ea, eb) = (self.without_readonly(a), self.without_readonly(b));
         self.canon(ea) == self.canon(eb) || self.family_layout(a, b)
     }
 
@@ -608,15 +605,13 @@ impl Ctx<'_> {
                 } else {
                     f.ty
                 };
-                let default = if dynamic {
-                    self.dynamic_undefined(ty, Span::DUMMY)
-                } else {
-                    f.optional.then_some(crate::hir::Expr {
-                        kind: crate::hir::ExprKind::Lit(crate::hir::Lit::Null),
-                        ty,
-                        span: Span::DUMMY,
-                    })
-                };
+                // It is made where a literal leaves the field out, and for the finished program
+                // (`finalize::field_defaults`): a type alone brings no `impl<T> any for T`.
+                let default = (f.optional && !dynamic).then_some(crate::hir::Expr {
+                    kind: crate::hir::ExprKind::Lit(crate::hir::Lit::Null),
+                    ty,
+                    span: Span::DUMMY,
+                });
                 FieldInfo {
                     name: f.name.clone(),
                     ty,

@@ -28,14 +28,14 @@
 //! `shared` value, an `Atomic` or a `Mutex` holds (changed in place for every thread); a captured
 //! resource without `clone()` (the call shares it with the callback); a few library methods that
 //! take their receiver mutably only to fill a cache while reading or to keep a cursor that each
-//! copy may keep for itself ([`READERS`]: `Headers.get`, `RegExp.test`, …); a call through a
+//! copy may keep for itself (`readers.rs`: `Headers.get`, `RegExp.test`, …); a call through a
 //! function value (its callee is not known here: a callback stored in a captured object that
 //! assigns what *it* captured is reported by `super::callbacks`); and a parameter the callee
 //! assigns before changing it (`o = o.clone(); o.n++`).
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use velt_common::{Diagnostic, Span};
+use velt_common::Span;
 
 use crate::ctx::Ctx;
 use crate::hir::{
@@ -44,48 +44,25 @@ use crate::hir::{
 };
 use crate::ownership::local_closures::walk::{self, Visit};
 
-use super::labels::share_fix;
-use super::reach::{constructor, plain, reached_locals, reaches};
+use super::change_messages::{report, text, written_call};
+use super::events::{Event, Events};
+use super::reach::{constructor, plain, reached_locals, reaches, sharing};
+use super::readers::reader;
 use super::record::writer;
+use super::settled::{any_change, asking, body, give_back};
 use super::targets::{any_apply_skip, Read};
-use super::Crossing;
+use super::worker_callbacks::{named_fn_in, only_stores};
+use super::worker_uses::shared;
 
 /// Bodies deeper than this are not followed.
 const MAX_DEPTH: u32 = 48;
-
-/// Library methods that take their receiver mutably without changing what a program reads of
-/// it: a cache filled while reading (`Headers`, `URLSearchParams`), or a cursor each copy may
-/// keep for itself (`RegExp.lastIndex`, a `TextDecoder`'s pending bytes). `(class, methods)`.
-const READERS: &[(&str, &[&str])] = &[
-    (
-        "Headers",
-        &[
-            "get",
-            "has",
-            "getSetCookie",
-            "forEach",
-            "entries",
-            "keys",
-            "values",
-            "toString",
-        ],
-    ),
-    (
-        "URLSearchParams",
-        &[
-            "get", "getAll", "has", "forEach", "entries", "keys", "values", "toString", "size",
-        ],
-    ),
-    ("URL", &["toString", "toJSON"]),
-    ("RegExp", &["test", "exec", "toString"]),
-    ("TextDecoder", &["decode"]),
-];
 
 /// Report the changes the recorded crossing callbacks make to what they captured (module
 /// docs). Runs after `infer_modes`.
 pub(crate) fn check_crossing_changes(cx: &mut Ctx) {
     crate::body::lazy_std::prepare_walk(cx);
-    let list = std::mem::take(&mut cx.crossing_callbacks);
+    let mut list = std::mem::take(&mut cx.crossing_callbacks);
+    super::worker_writes::check_worker_writes(cx, &mut list);
     if list.is_empty() {
         return;
     }
@@ -107,17 +84,14 @@ pub(crate) fn check_crossing_changes(cx: &mut Ctx) {
     let fed = std::rc::Rc::new(super::fed::fed_fields(cx, keyed.keys().copied().collect()));
     let fed_sites = std::rc::Rc::new(keyed);
     let mut reported: FxHashSet<(DefId, String)> = FxHashSet::default();
+    // Asked of each callback first, with answers kept from one to the next: a program's callbacks
+    // call into the same functions, and few change anything. One that does is walked for the
+    // message.
+    let mut ask = asking(&lits);
+    (ask.fed, ask.fed_sites) = (fed.clone(), fed_sites.clone());
     for x in list {
-        let Some(Def::Fn(f)) = cx.defs[x.closure.0 as usize].take() else {
+        let Some(f) = body(cx, x.closure, &ask) else {
             continue;
-        };
-        // One per callback: an answer found while another body was being walked (a recursive
-        // call) is not reused for the next callback.
-        let mut memo = Memo {
-            fed: fed.clone(),
-            fed_sites: fed_sites.clone(),
-            lits: lits.clone(),
-            ..Memo::default()
         };
         let span = f.span;
         // What [`super`] reported already (a write in the handler itself) is not reported again.
@@ -126,6 +100,7 @@ pub(crate) fn check_crossing_changes(cx: &mut Ctx) {
                 let name = &f.body.locals[c.inner.0 as usize].name;
                 // `#…`: a value the compiler captured, not the program's.
                 !name.starts_with('#')
+                    && !x.held.as_ref().is_some_and(|own| own.contains(&c.inner))
                     && !cx
                         .reported_captures
                         .iter()
@@ -136,6 +111,19 @@ pub(crate) fn check_crossing_changes(cx: &mut Ctx) {
                 (c.inner, (Root { local: c.inner, ty }, true))
             })
             .collect();
+        if !any_change(cx, &f, &roots, &mut ask) {
+            continue;
+        }
+        cx.defs[x.closure.0 as usize] = None;
+        // One per callback: an answer found while another body was being walked (a recursive
+        // call) is not reused for the next callback.
+        let mut memo = Memo {
+            fed: fed.clone(),
+            fed_sites: fed_sites.clone(),
+            lits: lits.clone(),
+            held: true,
+            ..Memo::default()
+        };
         let mut found = vec![];
         changes(
             cx,
@@ -171,60 +159,6 @@ pub(crate) fn check_crossing_changes(cx: &mut Ctx) {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn report(
-    cx: &mut Ctx,
-    what: &str,
-    name: &str,
-    ty: TyId,
-    at: Span,
-    (place, via, site): (&str, Option<&str>, Option<&super::keyed::Site>),
-    x: &Crossing,
-) {
-    // `place` starts with the capture when it is written through it directly (`c.count`), and
-    // with `…` when it is reached through a value computed from it (`….visits`).
-    let direct = place == name || place.starts_with(&format!("{name}."));
-    let last = place
-        .rsplit_once('.')
-        .map(|(_, f)| f)
-        .filter(|f| !f.is_empty());
-    let field = match (last, direct) {
-        (Some(f), true) => format!("`{f}` of captured `{name}`"),
-        (Some(f), false) => format!("`{f}` of a value reached from captured `{name}`"),
-        (None, true) => format!("captured `{name}`"),
-        (None, false) => format!("a value reached from captured `{name}`"),
-    };
-    let through = match via {
-        Some(v) if direct => format!(" (`{v}` changes `{place}`)"),
-        Some(v) => format!(" (through `{v}`)"),
-        None => String::new(),
-    };
-    let fix = share_fix(cx, name, ty);
-    // A field of a new value fed by key: name the value and where it was stored, not a field
-    // the captured value does not have (#2081).
-    let msg = match site {
-        Some(s) => format!(
-            "this {what} changes `{place}`, which may be a value reached from captured `{name}`: {} stores one there by key, so it must stay on the task that created it",
-            s.text
-        ),
-        None => format!(
-            "this {what} changes {field}{through}, so it must stay on the task that created it"
-        ),
-    };
-    let mut d = Diagnostic::error(msg, at).with_label(x.at, x.label.clone());
-    if let Some(made) = x.made_dyn {
-        d = d.with_label(made, "made a dynamic value here");
-    }
-    if let Some(s) = site {
-        d = d.with_label(s.span, format!("stored here: {}", s.text));
-    }
-    let d = d
-    .with_note(format!(
-        "each call runs on another thread with its own copy of `{name}`, so the change would be lost: {fix}"
-    ));
-    cx.error(d);
-}
-
 /// Locals reaching a root: the root, and whether the local may hold the captured value itself
 /// (`false`: a new value that may only hold it, see [`reaches`]).
 pub(super) type Roots = FxHashMap<LocalId, (Root, bool)>;
@@ -244,7 +178,12 @@ pub(super) struct Memo {
     pub(super) calls: FxHashMap<(DefId, usize, bool, TyId), Option<String>>,
     pub fresh: FxHashMap<DefId, bool>,
     /// The types a value of a type may hold (itself, its fields, elements, …).
-    pub holds: FxHashMap<TyId, FxHashSet<TyId>>,
+    pub holds: FxHashMap<TyId, std::rc::Rc<FxHashSet<TyId>>>,
+    /// Whether a value of one type can hold one of another ([`super::reach::can_hold`]).
+    pub can_hold: FxHashMap<(TyId, TyId), bool>,
+    /// Answers kept from one callback to the next (`super::settled`), for a check that only asks
+    /// whether there is a change; `None`: each callback's walks are its own.
+    pub settled: Option<super::settled::Settled>,
     /// The fields some code stores a value that is not new in (fed.rs), found once per check;
     /// `None`: any field may be.
     pub fed: std::rc::Rc<Option<FxHashSet<super::fed::Field>>>,
@@ -254,6 +193,23 @@ pub(super) struct Memo {
     pub fed_sites: std::rc::Rc<FxHashMap<super::fed::Field, super::keyed::Site>>,
     /// The site of the field fed by key that the last [`super::reach::reaches`] went through.
     pub via_site: Option<super::keyed::Site>,
+    /// Roots of the outermost body whose reads carry no use mode: module-level variables read
+    /// as locals (`super::worker_roots`). A call given one is judged by what its callee does to
+    /// that parameter, as mutation inference gave no mode at the call.
+    pub modeless: FxHashSet<LocalId>,
+    /// A container a reached value is stored in (`out.push(x)`, `box.f = x`) is reached too: the
+    /// checks that report an error do so, conservatively; the answers that change code
+    /// generation (`super::record`) don't.
+    pub held: bool,
+    /// Only a change that is known counts (`super::spawned`): a part of a type that may be anything
+    /// (`any`, a type parameter) is not taken to hold the root.
+    pub exact: bool,
+    /// Of those, the module constants that hold a function.
+    pub fns: FxHashMap<LocalId, DefId>,
+    /// How many closures the walk is in to see what they return ([`super::reach`]).
+    pub closures: u8,
+    /// Every change of a root is wanted, not only the first (`super::worker_late`).
+    pub every: bool,
 }
 
 /// One change in a body: (root, where, the place written, the call, where a field fed by key got it).
@@ -287,7 +243,17 @@ pub(super) fn changes(
     let names: Vec<String> = f.body.locals.iter().map(|l| l.name.clone()).collect();
     // Closures passed to a call with a reached argument: their parameters are reached.
     let mut passed: FxHashMap<DefId, Root> = params.clone();
+    // The functions the body's constants hold, once an argument names one.
+    let mut constants = None;
+    let wanted: FxHashSet<LocalId> = roots.values().map(|r| r.0.local).collect();
     for ev in events {
+        // The first change of each root is what is asked for.
+        if memo.settled.is_some() && !out.is_empty() {
+            break;
+        }
+        if !memo.every && wanted.iter().all(|&l| out.iter().any(|x| x.0 == l)) {
+            break;
+        }
         match ev {
             Event::Write(place, span) => {
                 let base = match &place.kind {
@@ -304,7 +270,7 @@ pub(super) fn changes(
                     continue;
                 };
                 let site = memo.via_site.take();
-                if !out.iter().any(|x| x.0 == r.local) {
+                if !has(out, r.local, span, memo) {
                     out.push((r.local, span, text(cx, &names, &place), None, site));
                 }
             }
@@ -317,11 +283,53 @@ pub(super) fn changes(
                     }
                 }
                 // A closure given to a call with a reached argument may be handed what that
-                // argument holds (`users.forEach((u) => …)`).
-                if let Some(&(_, r, _, _)) = reached.first() {
+                // argument holds (`users.forEach((u) => …)`), but not by one that only stores it
+                // (`hooks.push((u) => …)`).
+                let runs = !only_stores(cx, &callee);
+                // What a `shared` value's method hands the closure (`hall.with((h) => …)`) is what
+                // every thread shares: not what the closure itself returns of what it captured.
+                let shares = args.first().is_some_and(|a| sharing(cx, a.ty));
+                for (i, a) in args.iter().enumerate() {
+                    let E::Closure(k) = a.kind else { continue };
+                    let from = reached.iter().find(|x| x.0 != i || !shares);
+                    if let (true, Some(&(_, r, _, _))) = (runs, from) {
+                        passed.entry(k).or_insert(r);
+                    }
+                }
+                // A function named there is run with what the promise or the collection holds
+                // (`p.then(fill)`), by a library: one of the program's is looked into.
+                let library = match &callee {
+                    Callee::Def(d, _) => in_library(cx, *d),
+                    Callee::Intrinsic(_) => true,
+                    _ => false,
+                };
+                if let (true, true, Some(&(_, r, _, _))) = (runs, library, reached.first()) {
                     for a in &args {
-                        if let E::Closure(k) = a.kind {
-                            passed.entry(k).or_insert(r);
+                        let held = match shared(a).kind {
+                            E::Local(l, _) if depth == 0 => memo.fns.get(&l).copied(),
+                            _ => None,
+                        };
+                        let Some(k) =
+                            held.or_else(|| named_fn_in(cx, &f.body.block, a, &mut constants))
+                        else {
+                            continue;
+                        };
+                        let n = match &cx.defs[k.0 as usize] {
+                            Some(Def::Fn(kf)) => kf.params.len() - kf.captures.len(),
+                            _ => 0,
+                        };
+                        let written = (0..n).find_map(|i| {
+                            let direct = param_is_part(cx, k, i, r.ty, memo);
+                            callee_changes(cx, k, i, (direct, r.ty), depth + 1, memo)
+                        });
+                        if written.is_some() && !has(out, r.local, span, memo) {
+                            // An arrow function by the `const` that holds it.
+                            let name = match shared(a).kind {
+                                E::FnRef(..) => callee_name(cx, k).unwrap_or_default().0,
+                                _ => text(cx, &names, shared(a)),
+                            };
+                            let via = Some(format!("{name}(…)"));
+                            out.push((r.local, span, "…".to_string(), via, None));
                         }
                     }
                 }
@@ -330,7 +338,7 @@ pub(super) fn changes(
                     // A loop's own iterator advancing (`for (const x of m)`): its position is
                     // the loop's, not what it walks.
                     let cursor = matches!(a.kind, E::Local(l, _) if names[l.0 as usize].starts_with("<iterator"));
-                    if out.iter().any(|x| x.0 == r.local) || cursor {
+                    if has(out, r.local, span, memo) || cursor {
                         continue;
                     }
                     let base = text(cx, &names, a);
@@ -357,7 +365,7 @@ pub(super) fn changes(
                         continue;
                     };
                     let site = memo.via_site.take();
-                    if out.iter().any(|x| x.0 == r.local) {
+                    if has(out, r.local, span, memo) {
                         continue;
                     }
                     let Some(written) =
@@ -376,9 +384,13 @@ pub(super) fn changes(
             }
             Event::Closure(k) => {
                 if depth > MAX_DEPTH {
+                    // Not looked into: no "none" that is kept may come of it.
+                    if let Some(s) = &mut memo.settled {
+                        s.cut();
+                    }
                     continue;
                 }
-                let Some(Def::Fn(kf)) = cx.defs[k.0 as usize].take() else {
+                let Some(kf) = body(cx, k, memo) else {
                     continue;
                 };
                 let mut kroots: Roots = (kf.captures.iter())
@@ -386,20 +398,39 @@ pub(super) fn changes(
                     .collect();
                 if let Some(&r) = passed.get(&k) {
                     for p in kf.params.iter().skip(kf.captures.len()) {
-                        kroots.entry(p.local).or_insert((r, true));
+                        let t = kf.body.locals[p.local.0 as usize].ty;
+                        let direct = super::reach::is_part(cx, t, r.ty, memo);
+                        kroots.entry(p.local).or_insert((r, direct));
                     }
                 }
                 let mut inner = vec![];
                 changes(cx, &kf, &kroots, &passed, depth + 1, memo, &mut inner);
-                cx.defs[k.0 as usize] = Some(Def::Fn(kf));
+                give_back(cx, k, kf, memo);
                 for x in inner {
-                    if !out.iter().any(|y| y.0 == x.0) {
+                    if !has(out, x.0, x.1, memo) {
                         out.push(x);
                     }
                 }
             }
         }
     }
+}
+
+/// May parameter `i` of `k`, given what a root of type `root` holds, be a part of it
+/// ([`super::reach::is_part`])?
+fn param_is_part(cx: &mut Ctx, k: DefId, i: usize, root: TyId, memo: &mut Memo) -> bool {
+    let ty = match &cx.defs[k.0 as usize] {
+        Some(Def::Fn(f)) => {
+            (f.params.get(f.captures.len() + i)).map(|p| f.body.locals[p.local.0 as usize].ty)
+        }
+        _ => None,
+    };
+    ty.is_none_or(|t| super::reach::is_part(cx, t, root, memo))
+}
+
+/// Is a change of root `l` found already (the one at `span`, when every one is wanted)?
+fn has(out: &[Found], l: LocalId, span: Span, memo: &Memo) -> bool {
+    out.iter().any(|x| x.0 == l && (!memo.every || x.1 == span))
 }
 
 /// Does the call of `callee` change its argument `i` (`a`, written `base`, reached from a
@@ -418,15 +449,16 @@ fn call_changes(
         return None;
     }
     let a = &args[i];
-    let mutable = top_mode(a) == Some(UseMode::BorrowMut);
+    // A module-level variable's read (E1) has no mode: the callee's own facts decide, and a
+    // call through a slot follows every method it may run.
+    let modeless = depth == 0 && matches!(a.kind, E::Local(l, _) if memo.modeless.contains(&l));
+    let mode = if modeless { None } else { top_mode(a) };
+    let mutable = mode == Some(UseMode::BorrowMut);
     match callee {
         Callee::Def(d, _) => {
             let d = *d;
             let (name, method) = callee_name(cx, d).unwrap_or_default();
-            let via = match method && i == 0 {
-                true => format!("{base}.{name}(…)"),
-                false => format!("{name}(…)"),
-            };
+            let via = written_call(cx, d, (&name, method && i == 0), base);
             if in_library(cx, d) {
                 // A new value (`slice()`'s array, `new Map(…)`) changed by the library is the
                 // request's: only what it holds may be captured.
@@ -439,7 +471,10 @@ fn call_changes(
                     Some(Def::Fn(f)) => f.params.get(f.captures.len() + i).map(|p| p.mode),
                     _ => None,
                 };
-                let changes = mutable || param == Some(PassMode::BorrowMut) || writer(cx, d);
+                let through =
+                    modeless && (i >= 64 || cx.fn_info(d).modified_params & (1 << i) != 0);
+                let changes =
+                    mutable || through || param == Some(PassMode::BorrowMut) || writer(cx, d, i);
                 if !changes || reader(cx, d) {
                     return None;
                 }
@@ -452,7 +487,7 @@ fn call_changes(
                 let Some(targets) = targets.filter(|t| !t.iter().any(|&(g, _)| in_library(cx, g)))
                 else {
                     // Functions not all known here may change it, whatever the mode.
-                    return Some((base.to_string(), via));
+                    return (!memo.exact).then(|| (base.to_string(), via));
                 };
                 return follow(cx, &targets, (i, direct, root_ty), (base, via), depth, memo);
             }
@@ -469,10 +504,14 @@ fn call_changes(
         // receiver may change.
         Callee::Intrinsic(
             Intrinsic::AnySet | Intrinsic::AnySetIndex | Intrinsic::AnyDelete | Intrinsic::AnyCall,
-        ) if i == 0 && direct => Some((base.to_string(), format!("{base}.… = …"))),
+        ) if i == 0 && direct => {
+            // What the method does is not known.
+            let known = !matches!(callee, Callee::Intrinsic(Intrinsic::AnyCall));
+            (known || !memo.exact).then(|| (base.to_string(), format!("{base}.… = …")))
+        }
         // A member call passing its object as `this` (`o[k](x)`, this_fn_call.rs): the function
         // may change it.
-        Callee::Intrinsic(Intrinsic::AnyApplyThis) if i == 1 && direct => {
+        Callee::Intrinsic(Intrinsic::AnyApplyThis) if i == 1 && direct && !memo.exact => {
             Some((base.to_string(), format!("{base}[…](…)")))
         }
         // A call through a function value (`hooks[0](ctx)`, `plugin.server?.setup?.(ctx)`), or
@@ -488,7 +527,7 @@ fn call_changes(
             };
             let lits = memo.lits.clone();
             match super::targets::value_targets(cx, &lits, &want, read, 0) {
-                None => Some((base.to_string(), via)),
+                None => (!memo.exact).then(|| (base.to_string(), via)),
                 Some(t) => follow(cx, &t, (i, direct, root_ty), (base, via), depth, memo),
             }
         }
@@ -500,7 +539,7 @@ fn call_changes(
             let want: Vec<TyId> = args[skip..].iter().map(|a| unconverted(a).ty).collect();
             let lits = memo.lits.clone();
             match super::targets::value_targets(cx, &lits, &want, Read::FromAny, skip) {
-                None => Some((base.to_string(), via)),
+                None => (!memo.exact).then(|| (base.to_string(), via)),
                 Some(t) => follow(cx, &t, (i, direct, root_ty), (base, via), depth, memo),
             }
         }
@@ -508,7 +547,7 @@ fn call_changes(
         // computed from the value is no place, so it has no mode, and the array still changes.
         // The other intrinsics that change an array are std's own, whose bodies are not followed.
         Callee::Intrinsic(Intrinsic::ArrayPush | Intrinsic::ArrayPop)
-            if i == 0 && direct && top_mode(a).is_none() =>
+            if i == 0 && direct && mode.is_none() =>
         {
             Some((base.to_string(), format!("{base}.…(…)")))
         }
@@ -523,7 +562,7 @@ fn call_changes(
         // `app`); the library's are not looked into, and a call whose methods are not all known
         // here changes it.
         Callee::Virtual { .. } | Callee::Dyn { .. } | Callee::ParamMethod { .. }
-            if mutable || !direct || top_mode(a).is_none() =>
+            if mutable || !direct || mode.is_none() =>
         {
             let via = format!("{base}.…(…)");
             let lits = memo.lits.clone();
@@ -547,7 +586,7 @@ fn call_changes(
             // (`c.app.n++` borrows `c` only to read `app`); the captured value itself, when the
             // mode says so.
             let Some(targets) = targets else {
-                return Some((base.to_string(), via));
+                return (!memo.exact || mutable && direct).then(|| (base.to_string(), via));
             };
             follow(
                 cx,
@@ -581,9 +620,16 @@ fn follow(
     depth: u32,
     memo: &mut Memo,
 ) -> Option<(String, String)> {
+    // For a change that is known, every one of them must make one: one that doesn't may be the one
+    // that runs.
+    let every = memo.exact;
+    let mut first = None;
     for &(g, skip) in targets {
         // A literal's function takes no `this`: the receiver is not one of its parameters.
         let Some(k) = i.checked_sub(skip) else {
+            if every {
+                return None;
+            }
             continue;
         };
         // A package's function (a value from its code in a route table) is judged as a direct
@@ -599,8 +645,13 @@ fn follow(
                     p.mode == PassMode::BorrowMut || f.body.locals[p.local.0 as usize].mutable;
                 through || own
             });
-            if changed && direct {
+            if changed && direct && !every {
                 return Some((base.to_string(), via));
+            }
+            if changed && direct {
+                first.get_or_insert((base.to_string(), via.clone()));
+            } else if every {
+                return None;
             }
             continue;
         }
@@ -609,30 +660,15 @@ fn follow(
                 Some((_, rest)) => format!("{base}.{rest}"),
                 None => base.to_string(),
             };
-            return Some((place, via));
+            if !every {
+                return Some((place, via));
+            }
+            first.get_or_insert((place, via.clone()));
+        } else if every {
+            return None;
         }
     }
-    None
-}
-
-/// Is function `d` one of the library's [`READERS`], or a step of a loop over a collection?
-fn reader(cx: &Ctx, d: DefId) -> bool {
-    let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] else {
-        return false;
-    };
-    // A method named by a symbol of the compiler's (`[mapAdvance]`, how a `for…of` loop steps
-    // through a collection) only reads it.
-    if f.name.contains('\u{FFFF}') {
-        return true;
-    }
-    let name = f.name.rsplit("::").next().unwrap_or(&f.name);
-    let Some((class, method)) = name.rsplit_once('.') else {
-        return false;
-    };
-    let class = class.split('<').next().unwrap_or(class);
-    READERS
-        .iter()
-        .any(|(c, ms)| *c == class && ms.contains(&method))
+    first
 }
 
 /// Does the function `d` change what its parameter `i` (`this` first) reaches, given an argument
@@ -647,18 +683,44 @@ pub(super) fn callee_changes(
     memo: &mut Memo,
 ) -> Option<String> {
     let key = (d, i, direct, root_ty);
+    if let Some(s) = &mut memo.settled {
+        if let Some(r) = s.known(&key) {
+            return r;
+        }
+        if depth > MAX_DEPTH {
+            s.cut();
+            return None;
+        }
+        s.enter(key);
+        let r = param_changes(cx, key, depth, memo);
+        if let Some(s) = &mut memo.settled {
+            s.leave(r.clone());
+        }
+        return r;
+    }
     if let Some(r) = memo.calls.get(&key) {
         return r.clone();
     }
     if depth > MAX_DEPTH {
         return None;
     }
+    memo.calls.insert(key, None);
+    let r = param_changes(cx, key, depth, memo);
+    memo.calls.insert(key, r.clone());
+    r
+}
+
+/// [`callee_changes`], not remembered.
+fn param_changes(
+    cx: &mut Ctx,
+    (d, i, direct, root_ty): super::settled::Key,
+    depth: u32,
+    memo: &mut Memo,
+) -> Option<String> {
+    crate::check_work::add_change_walk();
     // A body being walked further up (a recursive call) finds no change here; the walk up
     // there finds it.
-    let Some(Def::Fn(f)) = cx.defs[d.0 as usize].take() else {
-        return None;
-    };
-    memo.calls.insert(key, None);
+    let f = body(cx, d, memo)?;
     let mut found = vec![];
     // A closure's leading params are its captures.
     if let Some(p) = f.params.get(f.captures.len() + i) {
@@ -684,10 +746,8 @@ pub(super) fn callee_changes(
             );
         }
     }
-    cx.defs[d.0 as usize] = Some(Def::Fn(f));
-    let r = found.into_iter().next().map(|x| x.2);
-    memo.calls.insert(key, r.clone());
-    r
+    give_back(cx, d, f, memo);
+    found.into_iter().next().map(|x| x.2)
 }
 
 /// Does body `f` assign local `l` as a whole?
@@ -711,39 +771,6 @@ pub(super) fn in_library(cx: &Ctx, d: DefId) -> bool {
     cx.try_fn(d).is_some_and(|i| cx.scopes[i.module].is_library)
 }
 
-/// What happens in a body, in the order it is written.
-enum Event {
-    /// A place assigned (not a whole local).
-    Write(Expr, Span),
-    /// A call, with its arguments (`this` first for a method).
-    Call(Callee, Vec<Expr>, Span),
-    /// `new C(args)`: its constructor runs with `args` after its `this`.
-    New(DefId, Vec<Expr>, Span),
-    /// A closure made here.
-    Closure(DefId),
-}
-
-struct Events<'a>(&'a mut Vec<Event>);
-
-impl Visit for Events<'_> {
-    fn expr(&mut self, e: &Expr) {
-        match &e.kind {
-            E::Assign { place, .. } | E::CompoundAssign { place, .. } => {
-                if !matches!(place.kind, E::Local(..)) {
-                    self.0.push(Event::Write((**place).clone(), e.span));
-                }
-            }
-            E::Call { callee, args } => {
-                self.0
-                    .push(Event::Call(callee.clone(), args.clone(), e.span));
-            }
-            E::Closure(k) => self.0.push(Event::Closure(*k)),
-            E::New { def, args, .. } => self.0.push(Event::New(*def, args.clone(), e.span)),
-            _ => {}
-        }
-    }
-}
-
 /// The use mode of place `e`'s outermost node.
 fn top_mode(e: &Expr) -> Option<UseMode> {
     match &e.kind {
@@ -751,6 +778,14 @@ fn top_mode(e: &Expr) -> Option<UseMode> {
         E::UnwrapSome(_, m) => Some(*m),
         _ => None,
     }
+}
+
+/// Function `d`'s name with its class for a static method (`Reflect.set`).
+pub(super) fn qualified_name(cx: &Ctx, d: DefId) -> Option<String> {
+    let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] else {
+        return None;
+    };
+    Some(f.name.rsplit("::").next().unwrap_or(&f.name).to_string())
 }
 
 /// The name of function `d` (`handle` of `C.handle`), and whether it is a method.
@@ -762,39 +797,4 @@ pub(super) fn callee_name(cx: &Ctx, d: DefId) -> Option<(String, bool)> {
     let short = name.rsplit('.').next().unwrap_or(name).to_string();
     let method = cx.try_fn(d).is_some_and(|i| i.this.is_some());
     Some((short, method))
-}
-
-/// Place `e` as written (`c.count`; `…` for a part computed by a call), for the message.
-fn text(cx: &Ctx, names: &[String], e: &Expr) -> String {
-    match &e.kind {
-        // A local of the compiler's (`<chain@…>` of an optional chain) is not written.
-        E::Local(l, _) => match names.get(l.0 as usize) {
-            Some(n) if !n.starts_with('<') => n.clone(),
-            _ => "…".to_string(),
-        },
-        E::Field { base, index, .. } => {
-            format!(
-                "{}.{}",
-                text(cx, names, base),
-                field_name(cx, base.ty, *index)
-            )
-        }
-        E::Index { base, .. } => format!("{}[…]", text(cx, names, base)),
-        E::UnwrapSome(base, _) | E::Downcast(base) | E::UnwrapVariant { expr: base, .. } => {
-            text(cx, names, base)
-        }
-        _ => "…".to_string(),
-    }
-}
-
-fn field_name(cx: &Ctx, t: TyId, index: u32) -> String {
-    match cx.ty.kind(t) {
-        TyKind::Adt(d, _) => match cx.info.get(d.0 as usize) {
-            Some(crate::defs::DefInfo::Adt(a)) => (a.fields.get(index as usize))
-                .map(|f| f.name.clone())
-                .unwrap_or_default(),
-            _ => String::new(),
-        },
-        _ => String::new(),
-    }
 }

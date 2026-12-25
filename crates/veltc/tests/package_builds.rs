@@ -314,7 +314,7 @@ fn import_of_undeclared_package_is_reported() {
     );
     let err = s.fail("app", &["build"]);
     assert!(
-        err.contains("package `json` is not a dependency (add it with `velt add json`)"),
+        err.contains("package `json` is not a dependency, and no npm package of that name was found (add it with `velt add json`"),
         "{err}"
     );
 }
@@ -805,4 +805,147 @@ fn colors_follow_the_environment() {
     assert!(!run(&[("CLICOLOR_FORCE", "1"), ("NO_COLOR", "1")]).contains('\x1b'));
     // Not a terminal: no colors.
     assert!(!run(&[]).contains('\x1b'));
+}
+
+/// `velt check` of a package holds modules its entry doesn't reach. Each is initialized after the
+/// modules it imports, whatever their names (#6346).
+#[test]
+fn check_orders_modules_the_entry_does_not_reach_after_their_imports() {
+    let s = sandbox();
+    let package = |files: &[(&str, &str)]| {
+        let _ = std::fs::remove_dir_all(s.dir.join("order"));
+        std::fs::create_dir_all(s.dir.join("order/src")).unwrap();
+        s.write(
+            "order/package.velt",
+            "export const pkg: Package = { name: \"order\", version: \"0.1.0\" };\n",
+        );
+        s.write("order/src/lib.velt", "export function nothing(): void {}\n");
+        for (file, text) in files {
+            s.write(&format!("order/src/{file}.velt"), text);
+        }
+    };
+    let last = (
+        "z",
+        "export const box: string[] = [\"box\"];\nexport let n: i64 = box.length as i64;\n",
+    );
+    package(&[
+        (
+            "a",
+            "import { box } from \"./z\";\n\nexport const mine = box.length;\n",
+        ),
+        last,
+    ]);
+    s.ok("order", &["check"]);
+    // Through a module between them, and beside a module that imports both.
+    package(&[
+        (
+            "a",
+            "import { list } from \"./m\";\n\nexport const all: string[] = [...list, \"a\"];\n",
+        ),
+        (
+            "m",
+            "import { box } from \"./z\";\n\nexport const list: string[] = [...box, \"m\"];\n",
+        ),
+        (
+            "b",
+            "import { all } from \"./a\";\nimport { box } from \"./z\";\n\nexport const sum = all.length + box.length;\n",
+        ),
+        last,
+    ]);
+    s.ok("order", &["check"]);
+    // One that imports the entry itself, which then runs first.
+    package(&[
+        last,
+        (
+            "cli",
+            "import { names } from \"./lib\";\n\nexport const n = names.length;\n",
+        ),
+    ]);
+    s.write(
+        "order/src/lib.velt",
+        "export const names: string[] = [\"a\"];\n",
+    );
+    s.ok("order", &["check"]);
+}
+
+/// A circle of modules the entry doesn't reach runs as the module that imports it from outside
+/// makes it run; a read that is early whichever comes first is reported.
+#[test]
+fn check_reports_a_circle_of_modules_the_entry_does_not_reach() {
+    let s = sandbox();
+    std::fs::create_dir_all(s.dir.join("order/src")).unwrap();
+    s.write(
+        "order/package.velt",
+        "export const pkg: Package = { name: \"order\", version: \"0.1.0\" };\n",
+    );
+    s.write("order/src/lib.velt", "export function nothing(): void {}\n");
+    // `b` reads `a`'s array while it starts: right when `b` is imported first, as `user` does.
+    s.write(
+        "order/src/a.velt",
+        "import { later } from \"./b\";\n\nexport const first: string[] = [\"a\"];\nexport function call(): number {\n  return later;\n}\n",
+    );
+    s.write(
+        "order/src/b.velt",
+        "import { first } from \"./a\";\n\nexport const later = first.length;\n",
+    );
+    s.write(
+        "order/src/user.velt",
+        "import { later } from \"./b\";\n\nexport const used = later;\n",
+    );
+    s.ok("order", &["check"]);
+    // Without `user`, nothing says where it is entered: where it is right, as whoever imports it
+    // has to.
+    std::fs::remove_file(s.dir.join("order/src/user.velt")).unwrap();
+    s.ok("order", &["check"]);
+    // Entered at `a`, `b` runs first.
+    let err = s.fail("order", &["check", "src/a.velt"]);
+    assert!(err.contains("`first` is read before"), "{err}");
+    s.write(
+        "order/src/a.velt",
+        "import { later } from \"./b\";\n\nexport const first: string[] = [`${later}`];\n",
+    );
+    let err = s.fail("order", &["check"]);
+    assert!(err.contains("is read before its initializer runs"), "{err}");
+}
+
+/// Two packages under one root are two packages: the one without a C library writes its classes'
+/// private fields as Node does, though the other keeps handles in its own.
+#[test]
+fn a_c_library_is_its_own_package_s_only() {
+    let s = sandbox();
+    let package = |dir: &str, name: &str, more: &str, file: &str, text: &str| {
+        std::fs::create_dir_all(s.dir.join(dir).join("src")).unwrap();
+        s.write(
+            &format!("{dir}/package.velt"),
+            &format!(
+                "export const pkg: Package = {{ name: \"{name}\", version: \"1.0.0\"{more} }};\n"
+            ),
+        );
+        s.write(&format!("{dir}/src/{file}"), text);
+    };
+    package(
+        "db",
+        "acme/db",
+        ", native: { c: { c: { unchecked: true } } }",
+        "lib.velt",
+        "declare c(\"c\") function abs(n: i32): i32;\n\nexport function size(): i32 {\n  // SAFETY: abs reads its argument alone.\n  return unsafe { abs(-3) };\n}\n",
+    );
+    package(
+        "box",
+        "acme/box",
+        "",
+        "lib.velt",
+        "export class Box {\n  private secret: i64 = 1;\n  open: i64 = 2;\n\n  sum(): i64 {\n    return this.secret + this.open;\n  }\n}\n",
+    );
+    package(
+        "app",
+        "app",
+        ", allowNative: [\"acme/db\"], dependencies: { \"acme/db\": { path: \"../db\" }, \"acme/box\": { path: \"../box\" } }",
+        "main.velt",
+        "import { Box } from \"acme/box\";\nimport { size } from \"acme/db\";\n\nfunction main() {\n  const box = new Box();\n  console.log(JSON.stringify(box), box.sum(), size());\n}\n",
+    );
+    let o = s.velt("app", &["run"]);
+    assert!(o.status.success(), "{}", text(&o));
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert_eq!(out.trim_end(), "{\"secret\":1,\"open\":2} 3 3");
 }

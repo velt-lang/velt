@@ -1,0 +1,8 @@
+// A `workers.process` module: one counter for the whole process.
+
+let count = 0;
+
+export function bump(): number {
+  count += 1;
+  return count;
+}

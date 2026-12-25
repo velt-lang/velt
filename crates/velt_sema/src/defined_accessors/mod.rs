@@ -106,13 +106,19 @@ fn hidden_data_call(e: &ast::Expr) -> bool {
             .all(|a| props.iter().any(|p| named(p, a)))
 }
 
+/// Does call `e` define an accessor, or a data property that is not enumerable
+/// ([`defines_accessors`])?
+pub(crate) fn defines_accessor(e: &ast::Expr) -> bool {
+    accessor_call(e).is_some() || hidden_data_call(e)
+}
+
 /// Does `module` define an accessor with `Object.defineProperty`, or a data property that is
 /// not enumerable (held with a record's accessors)?
 pub(crate) fn defines_accessors(module: &ast::Module) -> bool {
     struct Finds(bool);
     impl Visit<'_> for Finds {
         fn expr(&mut self, e: &ast::Expr) {
-            self.0 |= accessor_call(e).is_some() || hidden_data_call(e);
+            self.0 |= defines_accessor(e);
         }
     }
     let mut f = Finds(false);
@@ -189,7 +195,7 @@ fn declares_object(module: &ast::Module) -> bool {
 /// The rewritten modules (`None`: no module defines an accessor), and the errors found.
 pub(crate) fn rewrite(modules: &[SourceModule]) -> (Vec<Diagnostic>, Option<Vec<SourceModule>>) {
     let wanted =
-        |m: &SourceModule| !m.is_std && !declares_object(&m.ast) && defines_accessors(&m.ast);
+        |m: &SourceModule| !m.is_std && defines_accessors(&m.ast) && !declares_object(&m.ast);
     let marked = crate::par::map(modules, crate::par::module_weight(modules), wanted);
     if !marked.contains(&true) {
         return (vec![], None);
@@ -209,7 +215,8 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> (Vec<Diagnostic>, Option<Vec<
             let m = SourceModule {
                 path: m.path.clone(),
                 is_std: m.is_std,
-                is_dependency: m.is_dependency,
+                package: m.package.clone(),
+                worker_class: m.worker_class,
                 extra: m.extra,
                 file: m.file,
                 ast,

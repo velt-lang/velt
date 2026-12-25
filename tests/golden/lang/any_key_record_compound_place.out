@@ -1,0 +1,10 @@
+{ '5': 13, alpha: 13, beta: 7, true: 5, null: 3 } 10
+{ '5': 11, alpha: 9, beta: 5, true: 3, null: 1 } 18
+{ '5': 11, alpha: 289, beta: 169, true: 3, null: 1 }
+{ '5': 11, alpha: 292, beta: 171, true: 3, null: 1 }
+{ '5': 11, alpha: 294, beta: 172, true: 3, null: 1 }
+295 173 173 296 7
+NaN
+{ '5': 11, alpha: 9, beta: 175, true: 3, null: 1, none: NaN } 4
+{ alpha: 4 }
+{ alpha: 4, beta: 2.5 }

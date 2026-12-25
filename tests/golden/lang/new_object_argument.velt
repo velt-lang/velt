@@ -1,0 +1,108 @@
+// An argument read from a new object whose constructor can throw: on the way without an error the
+// object is released once, after the call, and on the way with one its fields are.
+// check: no leaks
+class Box {
+  name: string;
+  tags: string[];
+  inner: Box | null = null;
+  constructor(name: string) {
+    if (name === "") {
+      throw new RangeError("empty");
+    }
+    this.name = name + "!".repeat(20);
+    this.tags = [name, name + "#".repeat(20)];
+  }
+  child(name: string): Box {
+    this.inner = new Box(name);
+    return this;
+  }
+  text(): string {
+    return this.name + "/" + this.tags.length;
+  }
+}
+
+class Late {
+  first: string;
+  second: Box;
+  constructor(name: string, second: string) {
+    this.first = name + "-".repeat(20);
+    this.second = new Box(second);
+  }
+}
+
+class Sub extends Box {
+  extra: string[];
+  constructor(name: string, extra: string) {
+    super(name);
+    this.extra = [new Box(extra).name];
+  }
+}
+
+function show(s: string): void {
+  console.log(s);
+}
+
+function showAny(s: string | undefined): void {
+  console.log(s === undefined ? "none" : s);
+}
+
+function two(a: string, b: string): void {
+  console.log(a, b);
+}
+
+function list(xs: string[]): void {
+  console.log(xs.length, xs[0], xs[xs.length - 1]);
+}
+
+function rest(...xs: string[]): void {
+  console.log(xs.join(","));
+}
+
+function attempt(what: string, f: () => void): void {
+  try {
+    f();
+  } catch (e) {
+    console.log(what, e instanceof RangeError ? e.message : "other");
+  }
+}
+
+// Boxes are shared, so one is counted.
+const kept: Box[] = [];
+const shared = new Box("kept");
+kept.push(shared);
+
+function shapes(n: string, m: string): void {
+  attempt("field", () => show(new Box(n).name));
+  attempt("method", () => show(new Box(n).text()));
+  attempt("index", () => show(new Box(n).tags[1]));
+  attempt("array", () => list(new Box(n).tags));
+  attempt("chain", () => showAny(new Box("a").child(n).inner?.name));
+  attempt("chain none", () => showAny(new Box(n).inner?.name));
+  attempt("spread", () => rest(...new Box(n).tags));
+  attempt("spread array", () => list([...new Box(n).tags, "end"]));
+  attempt("template", () => show(`<${new Box(n).name}|${new Box(m).tags[0]}>`));
+  attempt("two", () => two(new Box(n).name, new Box(m).name));
+  attempt("nested", () => show(new Late(n, m).second.name));
+  attempt("nested argument", () => show(new Box(new Box(n).tags[0]).name));
+  attempt("subclass", () => show(new Sub(n, m).extra[0]));
+  attempt("conditional", () => show(n.length > 0 ? new Box(m).name : new Late(m, "z").second.name));
+  attempt("default", () => show(new Box("b").child(m).inner?.tags[1] ?? new Box(n).name));
+  attempt("new", () => show(new Late(new Box(n).name, new Box(m).name).second.tags[0]));
+}
+
+shapes("a", "b");
+shapes("", "b");
+shapes("a", "");
+
+for (const n of ["x", "", "y", ""]) {
+  try {
+    show(new Box(n).name);
+    two(new Box(n).tags[0], new Late("l", n).first);
+  } catch (e) {
+    console.log("loop", e instanceof RangeError);
+    continue;
+  } finally {
+    show(new Box("finally").tags[0]);
+  }
+}
+console.log(kept.length, shared === kept[0], shared.name);

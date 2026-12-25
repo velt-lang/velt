@@ -105,7 +105,13 @@ typedef struct VeltCx {                              // what `cx` points to (2 p
   (t != 0) { st->ticket = t; suspend; on resume: if (!schedAwaitReady(st->ticket, cx))
   return 0; } }`. An inline `await Promise.all([…])` takes two such steps once it settles (Node
   settles the joined promise in the reaction it queues on the deciding input, and the `await`'s
-  step follows). The result stays where it is (child state offset 0, or moved out of the heap
+  step follows). The first is `schedAllTick(cx, place, true)` where an element is not a call of an async
+  function: `place` (`schedAllTick(cx, place, false)` after a pass that finds an input settled and
+  others pending) is the ticket of the reaction Node queues then for that input, which no entry of
+  the queue has; where it is still to come, the awaiter's waker is queued there. A started
+  promise polled before the entry its settling queued for the awaiter is PENDING until then. An input
+  that rejects in the awaiter's own poll waits while another, PENDING this way, has rejected
+  (`schedAllBehind(i, j, wraps)`): that one's reaction comes first. The result stays where it is (child state offset 0, or moved out of the heap
   future before it was freed) and is dropped by the cancel path of that suspension. The word is
   0 while no other job of the task could run first (its microtask queue is empty and no
   synchronous run is under way: a started promise's first run, a promise run from inside another
@@ -115,7 +121,8 @@ typedef struct VeltCx {                              // what `cx` points to (2 p
   `schedStart`, `velt_sched_microtask`, `velt_sched_latch_open`, `schedDetach`,
   `schedRace` (both kinds), `schedAll` and has no inline `Promise.all` in
   its own (not std's) code can never make the word non-0;
-  lowering drops its checks (velt_vir `async_fn/await_order.rs`). One whose only way is an inline
+  lowering drops its checks (velt_vir `async_fn/await_order.rs`): from the pass on that follows one
+  in which nothing did, checked again by the last pass. One whose only way is an inline
   `Promise.all` keeps them, except in the entry's poll when only `velt_main` refers to it: a
   join's raise ends inside the poll that made it (it raises the word from a child's first poll on
   and lowers it before an element that awaits), and the root's poll never runs inside another
@@ -266,6 +273,11 @@ the holder of a node that drives it, whose hub keeps it allocated while any hold
   dropped with `quiet_drop` otherwise. Taking a converted promise's result (its owner, a
   holder of it, a combinator) counts as taking the promise's, so every other conversion of it
   is quiet too.
+- A wrapper kept as a value whose `inner` is a started node that can reject takes `schedConverts`
+  instead: `inner` stays watched as any stored promise is, so its rejection is reported at the
+  checkpoint unless someone read the wrapper, which reads `inner`, or handled it, which handles
+  `inner`. std finds `inner` from the end of the wrapper's state (its last two words are `inner`
+  and the byte that says whether it was polled).
 - Identity stays on the task: a converted promise handed to another task
   (`schedTransfer`) or given up (`schedDetach`) gives up its holder and record
   there, on its own task, and a lazy marked node is never started by `schedStart`. A
@@ -461,7 +473,7 @@ other than the begins as outside a transfer (`xferFind` 1, `xferKeeps` 0, `xferD
 | `xferFind` | `(usize obj) -> usize` | the copy of the counted object `obj` made in this transfer, 0 if none yet, or `1` outside a transfer. The clone glue of a counted object asks it before copying one whose count is above 1, the transfer glue before copying a still-shared one |
 | `xferRecord` | `(usize obj, usize copy)` | `copy` is the copy of `obj` in this transfer, and of itself (a graph just copied and transferred next is not copied again); no-op outside one |
 | `xferSuspend` / `xferResume` | `() -> u32` / `(u32 depth)` | set the transfer under way aside while user code runs (a class's own `clone()`), and continue it: in between nothing is looked up or recorded in it, and a transfer the user code starts gets a map of its own |
-| `xferDefer` | `(usize obj, usize drop) -> u8` | the transfer gave up its reference to `obj` (replaced by a copy): `1`, and `drop` (the type's drop glue, `void (*)(void* slot)`) runs on it at the outermost `xferEnd`, so every object in the map stays alive with its count until then; `0` outside a transfer (the caller releases it) |
+| `xferDefer` | `(usize obj, usize drop) -> u8` | the transfer gave up its reference to `obj` (replaced by a copy): `1`, and `drop` (the type's drop glue, `void (*)(void* slot)`) runs on it at the outermost `xferEnd`, so every object in the map stays alive with its count until then; `0` outside a transfer (the caller releases it). With the low bit of `obj` set (*watched*) the call comes after all others: what the transfer held to ask whether something else still holds it (velt_vir `glue/closure_left.rs`) |
 | `xferKeepBegin` | `()` | `xferBegin` of a value a `read` callback keeps in its caller's containers (§9.1): when it is the outermost one, the transfer glue keeps the lock-set objects the reader did not make (the caller's) with one more reference instead of copying them |
 | `xferShareBegin` | `()` | `xferBegin` of a value sema transferred out of a `read` callback into a container of the code outside every read (§9.1): when it is the outermost one, the transfer glue keeps an object the reader made and still references (`LOCAL`, count above 1) instead of copying it, through `lkShareMade`, and transfers its parts in turn; a copy it makes of what the reader shares with the value is transferred in turn, so it is no longer `LOCAL` either |
 | `xferKeeps` | `() -> u8` | 1 inside a transfer `xferKeepBegin` started, 2 inside one `xferShareBegin` started, else 0 |
@@ -1054,12 +1066,14 @@ The supervisor kills a program that has not exited 1.5 s after the stop request.
 
 ### 13.3 Build report (JIT host)
 One more request on the same dev channel, sent by `velt dev --host` (not by programs): `built ok\n`
-or `built failed\n`, then one line per source file the build read, then an empty line. After `ok`
+or `built failed\n`, then one line per source file the build read (the hash of the text it read, or `-`
+where it isn't known, a tab, the path), then an empty line. After `ok`
 the host blocks until the supervisor answers `go\n` (sent once the previous version has stopped),
 then runs the program.
 
 **Reload channel** (hot swap, [hot-reload.md](../design/hot-reload.md)): after `go` the host keeps
-that connection open. For each later version the supervisor writes `reload\n`; the host
+that connection open. For each later version the supervisor writes `reload\n`, one line
+per file it saw change and an empty line; the host
 builds the current sources while the program runs and answers `swapped <n>\n` (n functions
 swapped into the running program), `restart <reason>\n` (the program must restart to run the
 new version; nothing was changed) or `failed\n` (the build failed; the host printed the
@@ -1196,10 +1210,10 @@ No callbacks are stored (§13.5).
 ### 14.10 HTML escaping, databases and HTTP
 
 These have no runtime functions. `escapeHtml` and std/jsx's escaping are Velt code
-(`std/text/html.velt`). The SQLite, Redis and PostgreSQL clients are packages: `sqlite`
-(`packages/sqlite`, which calls SQLite through `declare c`,
-[c-ffi.md](../design/c-ffi.md)), `redis` (`packages/redis`, plain Velt on `velt/net`) and
-`postgres` (`packages/postgres`, plain Velt on `velt/net` and its TLS client). The HTTP server
+(`std/text/html.velt`). The SQLite, Redis and PostgreSQL clients are packages of
+[velt-lang/db](https://github.com/velt-lang/db): `velt/db/sqlite` (which calls SQLite through `declare c`,
+[c-ffi.md](../design/c-ffi.md)), `velt/db/redis` (plain Velt on `velt/net`) and `velt/db/postgres` (plain Velt on
+`velt/net` and its TLS client). The HTTP server
 and client are Velt code (§7).
 
 ### 14.11 Fast random numbers

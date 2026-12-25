@@ -53,8 +53,8 @@ pub(super) fn check_method_sig(
     let mut later = false;
     let ret_ok = if is_generator {
         // A generator's signature keeps its result with `E = never` and a written `E` as its
-        // `throws` (collect/generator_sig.rs): compare the result as written. A generator's
-        // result is always written, never inferred.
+        // `throws` (collect/generator_sig.rs): compare the result as written.
+        super::ret_infer::generator_ret(cx, (def, owner_args), want_ret);
         let declared = cx.fn_info(def).declared_throws;
         if declared.is_none() {
             cx.iface_generators
@@ -72,8 +72,10 @@ pub(super) fn check_method_sig(
         same || converts
     } else if promise_results_unify(cx, (def, owner_args), m, iface_args, want_ret) {
         true
-    } else if covariant.is_some_and(|imp| super::covariant::conversion(cx, imp, want_ret).is_some())
-    {
+    } else if covariant.is_some_and(|imp| {
+        cx.ty.promise_payload(want_ret).is_none()
+            && super::covariant::conversion(cx, imp, want_ret).is_some()
+    }) {
         // The table entry converts the result (`super::covariant`).
         true
     } else {
@@ -226,6 +228,8 @@ fn promise_results_unify(
         }
         _ => want,
     };
+    // A narrower value converts in the table entry (`Conv::Promise`).
+    let have = super::covariant::promise_as(cx, have, want).unwrap_or(have);
     let (have, want) = cx.result_pair(have, want);
     if have == want {
         return true;

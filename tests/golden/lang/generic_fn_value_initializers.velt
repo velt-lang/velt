@@ -1,0 +1,66 @@
+// check: no leaks
+// A function held as a value of a generic function type, given in a field's initializer or a
+// parameter's default (#5751): the type's own type parameters belong to each call of the value,
+// not to the class or the function around it. Expected output from `node`; `tsc --strict`
+// accepts it.
+type Pair<E> = <K extends string>(e: E, key: K) => string;
+
+const log: string[] = [];
+
+function record(e: any, key: string): string {
+  log.push(key);
+  return `${key}=${JSON.stringify(e)}`;
+}
+
+function prefixed(prefix: string): (e: any, key: string) => string {
+  const parts = [prefix];
+  return (e, key) => `${parts.join()}:${key}=${JSON.stringify(e)}`;
+}
+
+class Holder<E> {
+  plain: Pair<E> = record;
+  made: Pair<E> = prefixed("made");
+  maybe: Pair<E> | null = prefixed("maybe");
+  static shared: Pair<number> = prefixed("static");
+
+  constructor(public last: E) {}
+
+  run(key: string, f: Pair<E> = this.plain): string {
+    return f(this.last, key);
+  }
+}
+
+class Below<A, E> extends Holder<E[]> {
+  own: <K extends string>(a: A, e: E, key: K) => string = (
+    a,
+    e,
+    key,
+  ) => `${key}:${JSON.stringify([a, e])}`;
+  made: Pair<E[]> = prefixed("below");
+}
+
+class Plain {
+  f: Pair<string> = prefixed("plain");
+}
+
+function call<E>(e: E, f: Pair<E> = prefixed("default")): string {
+  return f(e, "call");
+}
+
+const arrow = (n: number, f: Pair<number> = prefixed("arrow")): string => f(n, "k");
+const literal = {
+  method(n: number, f: Pair<number> = prefixed("literal")): string {
+    return f(n, "m");
+  },
+};
+
+const h = new Holder<number[]>([1, 2]);
+console.log(h.plain([3], "a"), h.made([4], "b"), h.run("c"), h.run("d", h.made));
+console.log(h.maybe !== null ? h.maybe([5], "e") : "none", Holder.shared(6, "f"));
+const b = new Below<string, boolean>([true]);
+console.log(b.plain([false], "g"), b.made([], "h"), b.own("s", true, "i"), b.run("j"));
+const { f } = new Plain();
+console.log(f("x", "l"), call({ z: 1 }), call("y", record), arrow(7), literal.method(8));
+const many = [1, 2, 3].map((n) => new Holder<number>(n));
+console.log(many.map((m) => m.made(m.last, "n")).join(" "));
+console.log(log.join());

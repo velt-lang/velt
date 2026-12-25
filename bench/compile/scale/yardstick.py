@@ -10,7 +10,7 @@ the program.
 
 The modes check, debug and release run velt from a prefix under --out laid out as an installed
 toolchain (`prefix/bin/velt`, its runtime library in `prefix/lib`, the std it is measured with
-in `prefix/std`) with one of the caches a release ships: the host of std's JSON generators
+in `prefix/std`) with one of the caches a release ships: the host of std's generators
 (`prefix/lib/generate-host`, made once by `velt cache generator-host`), so the stage `generator
 host` is what running the generators costs. The prefix is not a full release layout: it leaves
 out the prebuilt hook objects (`lib/hooks`, `velt cache hooks`) and std's parsed files

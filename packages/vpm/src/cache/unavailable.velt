@@ -1,0 +1,5 @@
+// vpm (internal): a prebuilt library that can't be had: no such file, no network. Nothing was found
+// wrong with it, so building it from source instead is safe.
+
+/** Why a prebuilt library can't be downloaded. */
+export class Unavailable extends Error {}

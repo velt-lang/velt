@@ -1,0 +1,33 @@
+// A function that gives a value where one that never returns is expected (#4929), as TypeScript
+// refuses it (TS2322). It compiled, and what followed a call of it counted as never reached, so
+// the program stopped without a word. An arrow, a declared function, an argument, a field, an
+// async function, and one that returns nothing.
+function five(): number {
+  return 5;
+}
+
+function go(stop: () => never): void {
+  stop();
+}
+
+function nothing(): void {}
+
+type Steps = { stop: () => never };
+
+function main() {
+  const a: () => never = () => 5;
+  const b: () => never = five;
+  go(() => {
+    return "text";
+  });
+  const s: Steps = { stop: () => 5 };
+  const n: () => never = nothing;
+  const p: () => Promise<never> = async () => 5;
+  a();
+  b();
+  s.stop();
+  n();
+  void p();
+}
+
+main();

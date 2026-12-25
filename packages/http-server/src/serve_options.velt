@@ -11,6 +11,12 @@ export type HttpServeOptions = {
   maxHeadSize?: number;
   /** The most headers a request may have (431 beyond them). Default 100. */
   maxHeaders?: number;
+  /**
+   * The most connections open at once, idle ones and WebSockets too: one more is closed as it is
+   * accepted, as with Node's `server.maxConnections`, so 0 lets none in. Default: no limit but the
+   * system's.
+   */
+  maxConnections?: number;
   /** The largest request body accepted, in bytes (413 beyond it). Default 8 MiB. */
   maxBodySize?: number;
   /**

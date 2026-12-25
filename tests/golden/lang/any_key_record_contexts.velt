@@ -1,0 +1,70 @@
+// Records keyed by an `any` in async, generic, method and closure code (#5449).
+// check: no leaks
+async function get(r: Record<string, string>, k: any): Promise<string> {
+  const v = r[k];
+  await Promise.resolve();
+  r[k] = v + "!";
+  return r[k];
+}
+
+function pick<V>(r: Record<string, V>, k: any): V {
+  return r[k];
+}
+
+function put<V>(r: Record<string, V>, k: any, v: V): void {
+  r[k] = v;
+  delete r[String(k) + "x"];
+}
+
+class Box<V> {
+  r: Record<string, V> = {};
+  set(k: any, v: V): this {
+    this.r[k] = v;
+    return this;
+  }
+  get(k: any): V | undefined {
+    return this.r[k];
+  }
+  has(k: any): boolean {
+    return Object.hasOwn(this.r, k);
+  }
+}
+
+const m: Record<string, string> = { "1": "one" };
+console.log(await get(m, 1), pick(m, 1));
+put(m, 2, "two");
+console.log(m);
+const b = new Box<number[]>();
+b.set(5, [1]).set(true, [2]);
+b.get(5)?.push(9);
+console.log(b.r, b.has(5), b.has(6), b.get(7));
+const ks: any = { k: 3 };
+const cnt: Record<string, number> = {};
+for (const w of [1, 2, 1, "x", 1] as any[]) {
+  cnt[w] = (cnt[w] ?? 0) + 1;
+}
+console.log(cnt);
+const inc = (k: any): void => {
+  cnt[k]++;
+};
+inc(1);
+inc("x");
+console.log(cnt, cnt[ks.k], cnt[ks["k"]]);
+const fns: Record<string, (n: number) => number> = { "1": (n) => n * 2 };
+const one: any = 1;
+console.log(fns[one](4), fns[one]?.(5));
+type Un = Record<string, unknown>;
+const u: Un = {};
+u[one] = u[one] ?? "d";
+console.log(u);
+const an: Record<string, any> = { "1": { z: 1 } };
+an[one].z = 5;
+console.log(an, an[one].z);
+const opt: Record<string, number> | undefined = cnt.x > 0 ? cnt : undefined;
+console.log(opt?.[one]);
+let nn: any = null;
+console.log(cnt[nn], cnt[void 0 as any]);
+console.log([1, 2, 7].map((k: any) => cnt[k]));
+const t: [any, number] = [1, 2];
+cnt[t[0]] = t[1];
+console.log(cnt);

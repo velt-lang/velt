@@ -13,6 +13,7 @@ import {
   anyReflectCount,
   anyReflectHook,
   anyReflectName,
+  anyReflectOptional,
   anyReflectValue,
   noteStdUse,
 } from "velt/lang/intrinsics";
@@ -47,6 +48,9 @@ export function equalByName(a: any, b: any, deletesA: bool, deletesB: bool, deep
       blanks += 1;
       continue;
     }
+    if (absent(a, i, value)) {
+      continue;
+    }
     live += 1;
     let j: i64 = -1;
     if (i < m && hasName(b, i, name)) {
@@ -66,16 +70,21 @@ export function equalByName(a: any, b: any, deletesA: bool, deletesB: bool, deep
       }
       j = findName(index, names, name);
     }
-    if (j < 0 || !equalDynamic(value, anyReflectValue(b, j), deep)) {
+    if (j < 0) {
+      return false;
+    }
+    const other = anyReflectValue(b, j);
+    if (absent(b, j, other) || !equalDynamic(value, other, deep)) {
       return false;
     }
   }
   let liveB: i64 = 0;
   let blanksB: i64 = 0;
   for (let j: i64 = 0; j < m; j++) {
-    if (listedBlank(anyReflectName(b, j), anyReflectValue(b, j))) {
+    const value = anyReflectValue(b, j);
+    if (listedBlank(anyReflectName(b, j), value)) {
       blanksB += 1;
-    } else {
+    } else if (!absent(b, j, value)) {
       liveB += 1;
     }
   }
@@ -153,6 +162,11 @@ function findName(slots: i64[], names: string[], name: string): i64 {
 /** Is entry `k` of `v` named `name` and not listed as `""` holding `undefined`? */
 function hasName(v: any, k: i64, name: string): bool {
   return anyReflectName(v, k) == name && (name != "" || !listedBlank(name, anyReflectValue(v, k)));
+}
+
+/** Is entry `i` of `v`, whose value is `value`, an optional field the object has no key for? */
+function absent(v: any, i: i64, value: any): bool {
+  return typeof value === "undefined" && anyReflectOptional(v, i);
 }
 
 /** Is an entry listed as `name` holding `value` listed as a deleted one would be? */

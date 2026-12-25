@@ -1,0 +1,108 @@
+// `instanceof` of a value of a type parameter, or of a union with one among its members: the
+// type argument may hold a promise or an instance itself (#6083).
+class A {
+    x = 1;
+    name(): string {
+        return `A${this.x}`;
+    }
+}
+class B extends A {
+    z = 3;
+    override name(): string {
+        return `B${this.z}`;
+    }
+}
+class C {
+    y = 2;
+}
+class Box<T> {
+    constructor(public v: T) {}
+}
+
+// A promise in the `R` of `R | Promise<R>`: found, awaited and given back as it is.
+function kind<R>(r: R | Promise<R>): string {
+    return r instanceof Promise ? "promise" : "value";
+}
+console.log(kind<number | Promise<number>>(Promise.resolve(1)), kind<number | Promise<number>>(1));
+console.log(kind(1), kind(Promise.resolve(2)), kind<unknown>(Promise.resolve(3)));
+
+async function settled<R>(r: R | Promise<R>): Promise<R> {
+    if (r instanceof Promise) return await r;
+    return r;
+}
+console.log(await settled<number | Promise<number>>(Promise.resolve(4)), await settled("s"));
+
+function asPromise<R>(r: R | Promise<R>): Promise<R> {
+    if (r instanceof Promise) return r;
+    return Promise.resolve(r);
+}
+const p = Promise.resolve(5);
+console.log(asPromise(p) === p, await asPromise(6));
+
+function unless<R>(r: R | Promise<R> | undefined): string {
+    if (!(r instanceof Promise)) return r === undefined ? "none" : `value ${r}`;
+    return "promise";
+}
+console.log(unless<number>(undefined), unless(1), unless<string | Promise<string>>(Promise.resolve("s")));
+
+// A class in the `R` of `R | A`: read and written as that object.
+function read<R>(r: R | A): number {
+    if (r instanceof A) {
+        r.x += 10;
+        return r.x;
+    }
+    return 0;
+}
+const b = new B();
+console.log(read<number>(new A()), read<number>(1), read<B>(b), read<A | string>(b), b.x);
+
+function sub<R>(r: R | A | null): string {
+    if (r instanceof B) return `b${r.z}`;
+    if (r instanceof A) return `a${r.x}`;
+    return r === null ? "null" : "other";
+}
+console.log(sub<C>(new A()), sub<C>(new B()), sub<B>(b), sub<B | C>(new C()), sub<string>(null));
+
+// The type parameter alone.
+function which<R>(r: R): string {
+    if (r instanceof Promise) return "promise";
+    if (r instanceof A) return r.name();
+    if (r instanceof Error) return r.message;
+    if (r instanceof Box) return `box ${r.v}`;
+    return typeof r;
+}
+console.log(which(p), which(new A()), which(b), which(new TypeError("t")), which(new Box("v")));
+console.log(which(1), which(null), which<C | A>(new C()), which<C | A>(b), which(() => 1));
+
+function touched<R>(r: R): R {
+    if (r instanceof A) {
+        r.x = 7;
+        return r;
+    }
+    return r;
+}
+console.log(touched(b) === b, b.x, touched("t"), touched<A | null>(null));
+
+function found<R>(r: R | C): boolean {
+    return r instanceof A;
+}
+console.log(found<A>(b), found<number>(new C()), found<number>(3));
+
+// A field of such a type.
+class Holder<T> {
+    readonly own: T;
+    constructor(
+        public v: T | A,
+        own: T,
+    ) {
+        this.own = own;
+    }
+    sum(): number {
+        let n = 0;
+        if (this.v instanceof A) n += this.v.x;
+        if (this.own instanceof A) n += this.own.x * 100;
+        return n;
+    }
+}
+console.log(new Holder<number>(new A(), 1).sum(), new Holder<number>(2, 3).sum());
+console.log(new Holder<B>(b, b).sum(), new Holder<B | string>("s", b).sum());

@@ -1,0 +1,49 @@
+// check: no leaks
+// An object that goes through several types, one of which doesn't name a field a later one does, is
+// one object: a write through any of them shows through the others (#5788).
+type A = { a: number };
+type B = { a?: number; b?: number; c?: number };
+type C = { a?: number; c?: number };
+type D = { b?: number; a?: number; c?: number };
+
+const px = new Proxy({ q: 1 }, {});
+console.log(px.q);
+
+function narrow(x: B): C {
+  return x;
+}
+
+function chain(): void {
+  const first = { a: 1, b: 1, d: 3 };
+  const second = { a: 0, b: 8, d: 0 };
+  const other: A = first;
+  const one: A = second;
+  const two: B = one;
+  const three: C = narrow(two);
+  const four: D = three;
+  four.a = 83;
+  four.b = 32;
+  console.log(JSON.stringify(four), Object.keys(four).join());
+  three.a = 76;
+  console.log(first.a, other.a, second.a, one.a, two.a, four.a, second.b, other === one);
+}
+
+chain();
+
+type E = { e: number; f?: number };
+type F = { f?: number; e?: number };
+type G = { e?: number };
+type H = { g?: number; f?: number; e?: number };
+
+function earlier(): void {
+  const o = { e: 6, f: 8, g: 1 };
+  const x: E = o;
+  const y: F = x;
+  const z: G = y;
+  const last: H = z;
+  // Written through a type the object had before the last conversion.
+  y.e = 35;
+  console.log(o.e, x.e, y.e, z.e, last.e, last.f, last.g);
+}
+
+earlier();

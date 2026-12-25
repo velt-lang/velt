@@ -1,0 +1,59 @@
+// check: no leaks
+// A generic function that wraps a primitive and calls itself with the object: the condition that
+// holds only for a primitive is written out instead of in a type
+// predicate. The instances end there, as the calls do. What Node prints.
+function signal<T>(target: T): string {
+  if (target === null || (typeof target !== "object" && typeof target !== "function")) {
+    return "wrapped " + signal({ value: target });
+  }
+  return typeof target;
+}
+
+console.log(signal(5), signal("a"), signal(true), signal(null), signal(undefined));
+console.log(signal({ a: 1 }), signal([1]), signal(() => 1), signal(new Map<string, number>()));
+
+const either: (string | { a: number })[] = ["s", { a: 1 }];
+console.log(either.map((e) => signal(e)).join());
+const held: unknown[] = [1, { b: 2 }, null];
+console.log(held.map((h) => signal(h)).join());
+
+// Turned round, with an `else`.
+function depth<T>(x: T, n: number): number {
+  if (!((typeof x === "object" && x !== null) || typeof x === "function")) {
+    return depth([x], n + 1);
+  } else {
+    return n;
+  }
+}
+
+console.log(depth("a", 0), depth({ a: 1 }, 0), depth(null, 0));
+
+// One kind of primitive, and `null` alone.
+function text<T>(x: T): string {
+  if (typeof x === "string") {
+    return "text " + text({ x });
+  }
+  if (x === null) {
+    return "null " + text([x]);
+  }
+  return typeof x;
+}
+
+console.log(text("a"), text(1), text(null), text({ a: 1 }));
+
+// What the wrapped call throws is not what an object's instance throws.
+function parse<T>(x: T): number {
+  if (typeof x === "number" || typeof x === "string") {
+    if (String(x) === "bad") {
+      throw new Error("bad");
+    }
+    return parse({ x });
+  }
+  return 1;
+}
+
+try {
+  console.log(parse(1), parse({ a: 1 }), parse("bad"));
+} catch (e) {
+  console.log((e as Error).message);
+}

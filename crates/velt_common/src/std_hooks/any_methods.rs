@@ -200,6 +200,7 @@ macro_rules! with_any_method_hooks {
             any_arr_at => lang_hooks_any_array_methods, "anyArr_at", sig(<A>(&[A], &[any]) -> any), lowered, method(Arr);
             any_arr_reverse => lang_hooks_any_array_methods, "anyArr_reverse", sig(<A>(move [A], &[any]) -> any), lowered, method(Arr);
             any_arr_copy_within => lang_hooks_any_array_methods, "anyArr_copyWithin", sig(<A>(move [A], &[any]) -> any), lowered, method(Arr);
+            any_arr_fill => lang_hooks_any_array_methods, "anyArr_fill", sig(<A>(move [A], &[any]) -> any), lowered, method(Arr);
             any_arr_sort => lang_hooks_any_array_methods, "anyArr_sort", sig(<A>(move [A], &[any]) -> any), lowered, method(Arr);
             any_arr_concat => lang_hooks_any_array_methods, "anyArr_concat", sig(<A>(&[A], &[any]) -> any), lowered, method(Arr);
             any_arr_index_of => lang_hooks_any_array_methods, "anyArr_indexOf", sig(<A>(&[A], &[any]) -> any), lowered, method(Arr);
@@ -226,6 +227,7 @@ macro_rules! with_any_method_hooks {
             any_rec_sym_set => lang_record_any_syms, "anyRec_symSet", sig(<A>(&mut Record(string, A), &[any]) -> any), lowered, method(Rec);
             any_rec_sym_has => lang_record_symbol_in, "anyRec_symHas", sig(<A>(&Record(string, A), &[any]) -> any), lowered, method(Rec);
             any_rec_sym_delete => lang_record_any_syms, "anyRec_symDelete", sig(<A>(&mut Record(string, A), &[any]) -> any), lowered, method(Rec);
+            any_rec_sym_entries => lang_record_any_syms, "anyRec_symEntries", sig(<A>(&Record(string, A), &[any]) -> any), lowered, method(Rec);
             any_rec_own_keys => lang_record_reflect, "anyRec_ownKeys", sig(<A>(&Record(string, A), &[any]) -> any), lowered, method(Rec);
             any_rec_descriptor => lang_record_reflect, "anyRec_descriptor", sig(<A>(&Record(string, A), &[any]) -> any), lowered, method(Rec);
         }

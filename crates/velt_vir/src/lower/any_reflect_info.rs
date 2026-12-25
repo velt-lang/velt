@@ -9,6 +9,21 @@ use super::{Entries, ALL_MEMBERS};
 use crate::vir::{self, BinOp, Operand, Place, Rvalue, Ty};
 
 impl FnLower<'_, '_> {
+    /// May a value of type `ty` have a member `toJSON` of its own that holds a function?
+    fn own_to_json(&mut self, ty: TyId) -> bool {
+        let TyKind::Adt(d, _) = self.cx.kind(ty) else {
+            return false;
+        };
+        let hir::Def::Adt(a) = self.cx.hir.def(d) else {
+            return false;
+        };
+        let i = (a.fields.iter()).position(|f| f.name == velt_sema::HOOK_NAMES[0]);
+        i.is_some_and(|i| {
+            let t = self.cx.adt_field_tys(ty)[i];
+            self.may_hold_fn(t)
+        })
+    }
+
     /// `"<kind>|<repr>|<name>|<hooks>"` for a value of type `ty`, then `"|own"` for a class
     /// with a text of its own (`%s`, console_format.rs), then `"|state"` (after an empty `own`
     /// field when it has none) for a class that is or extends a std class JSON writes as `{}`
@@ -91,6 +106,13 @@ impl FnLower<'_, '_> {
                 hooks.push(name);
             }
         }
+        if self.own_to_json(ty) {
+            hooks.push(velt_sema::OWN_TO_JSON);
+            // Read once, as it runs code (std/encoding/json/own_hook.velt).
+            if self.holds_literal_getter(ty, to_json) {
+                hooks.push("getToJSON");
+            }
+        }
         // An object type (and an object literal with accessors) has no name of its own.
         let mut kind = kind;
         let name = match kind {
@@ -161,7 +183,13 @@ impl FnLower<'_, '_> {
         let names: Vec<String> = a.fields.iter().map(|f| f.name.clone()).collect();
         // In the order the program's literals add the keys in (key_order.rs).
         // A subclass of a std class lists its own fields in declaration order.
+        // An error's own enumerable properties (error_keys.rs).
+        let error = self.cx.error_keys(d);
         let added: Vec<usize> = match self.cx.key_order(d) {
+            _ if error.is_some() => {
+                let keys = error.iter().flatten();
+                keys.map(|&i| i as usize).collect()
+            }
             Some(o) if first == 0 => o.iter().map(|&i| i as usize).collect(),
             _ => (first..names.len()).collect(),
         };
@@ -171,6 +199,10 @@ impl FnLower<'_, '_> {
         let mut out = vec![];
         for i in order.into_iter().map(|k| added[k]) {
             let name = &names[i];
+            if error.is_some() && self.cx.is_error_name(d, i as u32) {
+                out.push(i as u32);
+                continue;
+            }
             if velt_sema::property_order::is_hidden_key(name) {
                 continue;
             }

@@ -1,0 +1,88 @@
+// Tests that rule out every member of an optional or nullable field leave the field's own
+// `undefined` or `null`: the code after them runs for it, through `?.` and without.
+
+class Dog {
+  constructor(readonly name: string) {}
+}
+class Cat {
+  constructor(readonly lives: number) {}
+}
+interface Home {
+  pet?: Dog | Cat;
+  rooms: number;
+}
+interface Style {
+  align?: "left" | "right" | null;
+  width?: number | string;
+}
+
+function chained(h?: Home): string {
+  if (h?.pet instanceof Dog) {
+    return "dog " + h.pet.name;
+  }
+  if (h?.pet instanceof Cat) {
+    return "cat " + h.pet.lives;
+  }
+  return "none " + String(h?.pet) + " " + (h?.rooms ?? "no home");
+}
+
+function plain(h: Home): string {
+  if (h.pet instanceof Dog) {
+    return "dog " + h.pet.name;
+  }
+  if (h.pet instanceof Cat) {
+    return "cat " + h.pet.lives;
+  }
+  return "none " + String(h.pet) + " " + h.rooms;
+}
+
+function align(s?: Style): string {
+  if (s?.align === "left") {
+    return "l";
+  }
+  if (s?.align === "right") {
+    return "r";
+  }
+  if (s?.align === null) {
+    return "null";
+  }
+  return typeof s?.align;
+}
+
+function plainAlign(s: Style): string {
+  if (s.align === "left") {
+    return "l";
+  }
+  if (s.align === "right") {
+    return "r";
+  }
+  if (s.align === null) {
+    return "null";
+  }
+  return typeof s.align;
+}
+
+function width(s?: Style): string {
+  if (typeof s?.width === "number") {
+    return "number";
+  } else if (typeof s?.width === "string") {
+    return "string";
+  }
+  return "no width, " + typeof s;
+}
+
+function plainWidth(s: Style): string {
+  if (typeof s.width === "number") {
+    return "number";
+  }
+  if (typeof s.width === "string") {
+    return "string";
+  }
+  return s.width === undefined ? "no width" : "other";
+}
+
+const homes: Home[] = [{ rooms: 1 }, { rooms: 2, pet: new Dog("Rex") }, { rooms: 3, pet: new Cat(9) }];
+console.log(homes.map(plain), homes.map((h) => chained(h)), chained());
+const styles: Style[] = [{}, { align: null }, { align: "left", width: 3 }, { align: "right", width: "3px" }];
+console.log(styles.map(plainAlign), styles.map((s) => align(s)), align());
+console.log(styles.map(plainWidth), styles.map((s) => width(s)), width());

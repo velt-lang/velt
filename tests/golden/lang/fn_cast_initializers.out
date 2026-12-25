@@ -1,0 +1,23 @@
+1
+true RangeError: r2
+true RangeError: r3
+true RangeError: r4
+true RangeError: r5
+true RangeError: r6
+true RangeError: r7
+8 7 b1 a2
+true RangeError: r8
+true RangeError: r9
+<s> <5>
+true RangeError: r10
+true RangeError: r11
+true RangeError: r12
+[ 5, 5, 5 ]
+true RangeError: r13
+7
+n11
+true RangeError: r14
+<1><1> <t><t> <true><true>
+3
+true RangeError: r15
+l1 [ 1, 2, 3 ]

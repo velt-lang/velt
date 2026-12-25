@@ -28,6 +28,7 @@ import {
   extendsClass,
   genericTest,
   inlineable,
+  keptKeysEqual,
   mayBeLeftUnset,
   member,
   numberClass,
@@ -37,20 +38,7 @@ import {
   unreadable,
   unsetOr,
 } from "velt/lang/equal/generate/facts";
-
-/** Lines of code, written apart from the `Output` that names the instances they call. */
-class Lines {
-  parts: string[] = [];
-
-  line(code: string): void {
-    this.parts.push(code);
-    this.parts.push("\n");
-  }
-
-  text(): string {
-    return this.parts.join("");
-  }
-}
+import { Lines } from "velt/lang/equal/generate/lines";
 
 /** The generated function a comparison calls (`deep`: `toEqual`'s). */
 function fnOf(deep: bool): string {
@@ -368,6 +356,9 @@ function body(req: InstanceRequest, out: Output, deep: bool): void {
     const c = compare(out, model, id, a, b, deep);
     w.line(`return ${c};`);
   } else {
+    if (t.keepsKeys) {
+      w.line(keptKeysEqual(a, b, deep));
+    }
     if (k == "class") {
       w.line(`if (${a} === ${b}) { return true; }`);
       dispatch(w, out, model, t, [a, b], deep);

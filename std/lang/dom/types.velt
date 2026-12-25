@@ -118,6 +118,7 @@ export interface HTMLOrSVGElement {
 }
 
 export interface HTMLSelectElement extends HTMLElement {
+  readonly type: "select-one" | "select-multiple";
   value: string;
   multiple: boolean;
   readonly options: HTMLOptionsCollection;
@@ -125,6 +126,7 @@ export interface HTMLSelectElement extends HTMLElement {
 }
 
 export interface HTMLTextAreaElement extends HTMLElement {
+  readonly type: string;
   value: string;
 }
 

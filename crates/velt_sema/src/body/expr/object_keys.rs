@@ -9,8 +9,8 @@
 //!   `JSON.stringify` writes it: not null, or for `b?: T | null` its presence flag (a present
 //!   `null` is listed). A class field is always listed, optional or not, as TS-compiled classes
 //!   define every field.
-//! - `Object.values(r)` / `Object.entries(r)` keep one value type, so they need a `Record`
-//!   (an object literal is read as one, `record_literal.rs`).
+//! - `Object.values(r)` / `Object.entries(r)` of a `Record` (an object literal is read as one,
+//!   `record_literal.rs`), and of another object (`object_values.rs`).
 //!
 //! A value of a class with subclasses may hold a subclass instance, whose own fields JS lists
 //! too: the names are chosen by the dynamic class, testing the subclasses deepest first
@@ -26,8 +26,8 @@ use crate::ctx::Item;
 use crate::hir::{self, AdtKind, DefId, ExprKind as H, PatKind as P, TyId, TyKind};
 use crate::hook_calls::{self as hooks, ty, HookTy};
 
-/// What to use instead of `Object.values` / `Object.entries` on an object that is not a record.
-const ONE_VALUE_TYPE_NOTE: &str = "they return one value type, so they need a `Record<K, V>`; list an object's keys with `Object.keys`, or keep values of different types in a `Record<string, V>` whose `V` is a union or `JsonValue`";
+/// What `Object.values` and `Object.entries` take, for a value they don't.
+const VALUES_NOTE: &str = "they take an object, a class or struct instance or a `Record`; a `Map` has `m.values()` and `m.entries()`";
 
 /// The start of the error for an `Object.keys` argument that has no keys.
 const NOT_AN_OBJECT: &str =
@@ -164,7 +164,11 @@ impl FnCx<'_, '_> {
         {
             return None;
         }
-        if !keys && (!matches!(prop.name.as_str(), "values" | "entries") || is_object_lit(arg)) {
+        if !keys && !matches!(prop.name.as_str(), "values" | "entries") {
+            return None;
+        }
+        // Read as a record, whose values have one type.
+        if !keys && is_object_lit(arg) && !self.mixed_values(arg) {
             return None;
         }
         let prelude = self.cx.prelude_adt("Object")?;
@@ -174,8 +178,10 @@ impl FnCx<'_, '_> {
             _ => return None,
         }
         if !keys {
-            if let Some(h) = self.any_values(&prop.name, arg, span) {
-                return Some(h);
+            let h = (self.any_values(&prop.name, arg, span))
+                .or_else(|| self.object_values(callee, &prop.name, arg, span));
+            if h.is_some() {
+                return h;
             }
         } else if reevaluable(arg) {
             let call = super::setters::synth(
@@ -241,10 +247,10 @@ impl FnCx<'_, '_> {
         let tn = self.cx.display(obj.ty);
         self.cx.error(
             Diagnostic::error(
-                format!("`Object.{helper}` needs a `Record`, found `{tn}`"),
+                format!("`Object.{helper}` needs an object, found `{tn}`"),
                 obj.span,
             )
-            .with_note(ONE_VALUE_TYPE_NOTE),
+            .with_note(VALUES_NOTE),
         );
         self.error_expr(span)
     }
@@ -273,8 +279,10 @@ impl FnCx<'_, '_> {
         };
         // A value of a class that only declares an optional field (`declare x?: T`, a bodyless
         // `m?(): T`), or that may hold an instance of such a subclass: the dynamic class lists
-        // that key while present, as the keys of an `any` do.
-        if self.declared_only_classes(obj.ty) {
+        // that key while present, as the keys of an `any` do. So for an error, whose class says
+        // which keys it has (velt_vir `error_keys.rs`), and for an object of an interface a view
+        // may have added a field to (#5791).
+        if self.keyed_by_instance(obj.ty) || self.may_gain_keys(obj.ty) {
             if let Some(any) = self.any_ty() {
                 let h = self.share_if_place(obj);
                 match self.box_dynamic(h, any) {
@@ -350,8 +358,9 @@ impl FnCx<'_, '_> {
     }
 
     /// `names`, the keys of the value bound to `l` in declaration order, left to lowering when
-    /// `ty` is a struct or object type of two keys or more: the program's literals may write them
-    /// in another order (`Intrinsic::KeysInOrder`, #1593). A class keeps its declaration order,
+    /// `ty` is a struct or object type with keys: the program's literals may write them in
+    /// another order (`Intrinsic::KeysInOrder`, #1593), and an object converted from an `any` may
+    /// have keys the type lacks (#5360). A class keeps its declaration order,
     /// as TS-compiled classes define every field in their constructor.
     fn keys_in_order(
         &mut self,
@@ -366,7 +375,9 @@ impl FnCx<'_, '_> {
             _ => return names,
         };
         let ordered = (self.cx.adt(d)).is_some_and(|a| a.kind != AdtKind::Class && !a.c_struct);
-        if !ordered || keys < 2 {
+        // A type without fields has keys only where its objects keep some.
+        let some = |d| crate::extra_keys::keeps(self.cx, d);
+        if !ordered || (keys == 0 && !some(d)) {
             return names;
         }
         let x = self.mk(H::Local(l, hir::UseMode::Borrow), ty, span);
@@ -391,7 +402,12 @@ impl FnCx<'_, '_> {
     /// `Object.values(x)` / `Object.entries(x)` (`helper`) of an `any`, `object` or `Function`
     /// `x`: the hook `anyValues(x)` / `anyEntries(x)` (an `any[]` / `[string, any][]`,
     /// as TypeScript types them). `None`: `x` is not dynamic.
-    fn any_values(&mut self, helper: &str, arg: &ast::Expr, span: Span) -> Option<hir::Expr> {
+    pub(super) fn any_values(
+        &mut self,
+        helper: &str,
+        arg: &ast::Expr,
+        span: Span,
+    ) -> Option<hir::Expr> {
         let t = self.trial_type(arg)?;
         let t = self.cx.ty.core(t).unwrap_or(t);
         let d = self.cx.dynamic(t)?;
@@ -420,11 +436,13 @@ impl FnCx<'_, '_> {
     }
 
     /// May a value of `t` (a class or an interface classes implement) hold an instance of a class
-    /// with a field it only declares (`FieldInfo::declared_only`)?
-    fn declared_only_classes(&mut self, t: TyId) -> bool {
+    /// whose keys are only known at run time: of one with a field it only declares
+    /// (`FieldInfo::declared_only`), or of an error?
+    fn keyed_by_instance(&mut self, t: TyId) -> bool {
+        let error = self.cx.prelude_adt("Error");
         let declares = |cx: &crate::ctx::Ctx, d: DefId| {
-            cx.adt(d)
-                .is_some_and(|a| a.fields.iter().any(|f| f.declared_only))
+            error.is_some_and(|e| d == e || cx.class_extends(d, e))
+                || (cx.adt(d)).is_some_and(|a| a.fields.iter().any(|f| f.declared_only))
         };
         if let Some((d, _)) = self.cx.class_of(t) {
             let subs = self.class_subclasses(t).unwrap_or_default();
@@ -439,6 +457,15 @@ impl FnCx<'_, '_> {
                 && declares(self.cx, d)
                 && self.holds_class(d, i)
         })
+    }
+
+    /// Is `t` the prelude's `Error` or a class that extends it?
+    pub(super) fn is_error_class(&self, t: TyId) -> bool {
+        let (Some((d, _)), Some(error)) = (self.cx.class_of(t), self.cx.prelude_adt("Error"))
+        else {
+            return false;
+        };
+        d == error || self.cx.class_extends(d, error)
     }
 
     /// The subclasses of class type `t`, deepest first (`None`: not a class, or no subclasses).

@@ -5,7 +5,7 @@
 use velt_common::Diagnostic;
 use velt_syntax::ast;
 
-use super::{literal_locals, recheck, recursion, FnCx, Frame, LocalKind, Want};
+use super::{literal_locals, promise_in_state, recheck, recursion, FnCx, Frame, LocalKind, Want};
 use crate::ctx::Ctx;
 use crate::defs::{BodyState, DefInfo, FnKind, FnSource, RetSource};
 use crate::hir::{self, Def, DefId, ExprKind as H, TyId};
@@ -133,21 +133,7 @@ pub(super) fn check_field_defaults(cx: &mut Ctx, d: DefId) {
         field.default = default;
         field.default_throws = throws;
     }
-    // An inherited field given an initializer here (an error class's `name = "AppError"`).
-    let redefined = cx.adt(d).expect("ICE: adt").redefined.clone();
-    for (k, r) in redefined.iter().enumerate() {
-        let mut own = decl.fields.iter();
-        let own = own.find(|af| !af.is_static && af.name.name == r.name);
-        let Some((ast_field, e)) = own.and_then(|af| Some((af, af.default.as_ref()?))) else {
-            continue;
-        };
-        let inherited = &cx.adt(d).expect("ICE: adt").fields[r.field];
-        let init = (e, inherited.ty, inherited.span, ast_field.name.span);
-        let (h, throws) = field_init(cx, d, module, format!("{qual}.{}", r.name), init);
-        let r = &mut cx.adt_mut(d).redefined[k];
-        r.init = Some(h);
-        r.throws = throws;
-    }
+    super::redefined_inits::check(cx, d, decl, module, &qual);
     cx.display_params = saved;
 }
 
@@ -155,7 +141,7 @@ pub(super) fn check_field_defaults(cx: &mut Ctx, d: DefId) {
 /// what it throws.
 /// Stored into the field as an assignment is: a promise's or a function's error type there takes
 /// what the initializer brings.
-fn field_init(
+pub(super) fn field_init(
     cx: &mut Ctx,
     d: DefId,
     module: usize,
@@ -166,9 +152,11 @@ fn field_init(
     let mut fcx = detached(cx, module, &names);
     fcx.owner = Some(d);
     fcx.fn_name = fn_name;
-    let site = fcx.cx.decl_site(at, ty);
-    let h = fcx.stored_into(site, |fx| fx.field_init(d, own, e, Some(ty)));
-    (h, std::mem::take(&mut fcx.f.uncaught))
+    let site = fcx.cx.store_site(at, ty);
+    let mut h = fcx.stored_into(site, |fx| fx.field_init(d, own, e, Some(ty)));
+    let throws = std::mem::take(&mut fcx.f.uncaught);
+    super::detached_closures::make_apart(cx, &mut h, names.len());
+    (h, throws)
 }
 
 /// Check a module-level constant (on first use or in declaration order).
@@ -244,6 +232,7 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
     fcx.owner = owner;
     fcx.any_uses.decided = fcx.cx.any_uses.get(&d).cloned().unwrap_or_default();
     fcx.late_returns_of(d);
+    fcx.key_body_of(d);
     // Where its type is written, for the sites in it (`throws::promise_sites`).
     let written = ann.or(init_expr.and_then(crate::throws::written_init_type));
     if let (Some(w), DefInfo::Global(g)) = (written, &fcx.cx.info[d.0 as usize]) {
@@ -263,7 +252,7 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
         // its promises reject with goes there (`throws::fn_flows`, `throws::promise_sites`).
         (Some(e), Some(t)) => {
             let at = fcx.cx.global(d).map(|g| g.span);
-            let site = at.and_then(|at| fcx.cx.decl_site(at, t));
+            let site = at.and_then(|at| fcx.cx.store_site(at, t));
             let outer = fcx.set_target(site);
             let h = fcx.expr_coerce(e, t, super::weak_globals::init_want(weak));
             fcx.set_target(outer);
@@ -274,6 +263,7 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
         }
         (Some(e), None) => {
             self_typed::self_typed(&mut fcx, d, e);
+            fcx.note_key_use(e, super::expr::KeyUse::Inferred);
             Some(fcx.untyped_global_init(e, mutable))
         }
         (None, Some(t)) if weak => Some(fcx.weak_global_null(t, decl_span)),
@@ -313,7 +303,8 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
     }
     let failed = mark.own_errors(cx);
     let any_uses = super::any_fallback::decide(cx, d, failed);
-    if super::late_returns::decide(cx, d, failed) || any_uses {
+    let keys = super::expr::key_reads_decide(cx, d, failed);
+    if super::late_returns::decide(cx, d, failed) || any_uses || keys {
         mark.rollback(cx);
         cx.display_params = saved;
         cx.literal_hosts.in_constants -= 1;
@@ -397,61 +388,6 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
     super::once_errors::global_done(cx, d, mark.lens().diags());
 }
 
-/// Module state cannot hold a promise itself: it is initialized before `main` runs, outside
-/// async code, where a promise does not start until something awaits it (in Node it starts at
-/// once). A class, an array or a `Map` in module state may hold promises that tasks put there:
-/// each read is another holder of the shared promise (#212), and the tasks that use module
-/// state run one at a time.
-pub(crate) fn promise_in_state(
-    cx: &mut Ctx,
-    d: DefId,
-    ty: crate::hir::TyId,
-    span: velt_common::Span,
-) {
-    if !holds_promise_by_value(cx, ty, 0) {
-        return;
-    }
-    cx.state_refused.push(d);
-    let name = cx.global(d).map(|g| g.name.clone()).unwrap_or_default();
-    let shown = cx.display(ty);
-    cx.error(
-        velt_common::Diagnostic::error(
-            format!("module-level `{name}` holds a promise (`{shown}`): module state cannot hold one"),
-            span,
-        )
-        .with_note("module state is initialized before `main` runs, outside async code, where a promise would not start until something awaits it")
-        .with_note("start the work in `main` (`const p = work();`) and pass the promise, or its result, where it is needed"),
-    );
-}
-
-/// Does a value of `t` hold a promise itself (not behind a class, an array or a `Map`, which
-/// tasks fill as they run)?
-pub(crate) fn holds_promise_by_value(cx: &Ctx, t: crate::hir::TyId, depth: u32) -> bool {
-    use crate::hir::{AdtKind, TyKind};
-    if depth > 8 {
-        return false;
-    }
-    match cx.ty.kind(t) {
-        TyKind::Promise(..) => true,
-        TyKind::Option(x, _) => holds_promise_by_value(cx, *x, depth + 1),
-        TyKind::Tuple(xs) => xs.iter().any(|x| holds_promise_by_value(cx, *x, depth + 1)),
-        // An object literal type or a struct holds its fields inline.
-        TyKind::Adt(d, args) => match cx.adt(*d) {
-            Some(a) if matches!(a.kind, AdtKind::Anon | AdtKind::Struct) => {
-                a.fields.iter().any(|f| {
-                    let t = match cx.ty.kind(f.ty) {
-                        TyKind::Param(i) => args.get(*i as usize).copied().unwrap_or(f.ty),
-                        _ => f.ty,
-                    };
-                    holds_promise_by_value(cx, t, depth + 1)
-                })
-            }
-            _ => false,
-        },
-        _ => false,
-    }
-}
-
 fn set_global_state(cx: &mut Ctx, d: DefId, s: BodyState) {
     if let DefInfo::Global(g) = &mut cx.info[d.0 as usize] {
         g.state = s;
@@ -480,11 +416,7 @@ pub(crate) fn ensure_body(cx: &mut Ctx, def: DefId) {
     cx.fn_info_mut(def).state = BodyState::InProgress;
     let mark = recheck::Mark::new(cx, def);
     recheck::enter(cx);
-    let mut fndef = check_body(cx, def, src);
-    let recursive = recursion::needs_second_pass(cx, def, &mark);
-    if recursive {
-        fndef = check_body(cx, def, src);
-    }
+    let (mut fndef, recursive) = check_inferring(cx, def, src, &mark);
     // Locals declared from literals that the body uses as one integer type: checked again
     // with that type (`literal_locals`); each check may decide more of them.
     for pass in 0..super::any_fallback::PASSES {
@@ -493,14 +425,17 @@ pub(crate) fn ensure_body(cx: &mut Ctx, def: DefId) {
         let failed = mark.own_errors(cx);
         // And the `catch`es a later `return` lets take an error (`late_returns`).
         let late = super::late_returns::decide(cx, def, failed);
+        let late = super::expr::key_reads_decide(cx, def, failed) || late;
         if !super::any_fallback::decide(cx, def, failed) && !literals && !late {
             break;
         }
         mark.rollback_own(cx);
-        if inferred && !recursive {
+        // A `catch` that takes an error may give the result another type (`late_returns`), which
+        // a call of the function in its own body has too.
+        if inferred && (late || !recursive) {
             cx.fn_info_mut(def).ret_source = RetSource::Body;
         }
-        fndef = check_body(cx, def, src);
+        (fndef, _) = check_inferring(cx, def, src, &mark);
     }
     literal_locals::finish(cx, def, mark.lens().diags());
     if copy_of.is_some() {
@@ -513,6 +448,29 @@ pub(crate) fn ensure_body(cx: &mut Ctx, def: DefId) {
     cx.fn_info_mut(def).state = BodyState::Done;
     recursion::completed(cx, def, inferred);
     recheck::settle_throws(cx, def);
+}
+
+/// Checks `def`'s body; one that decides `def`'s result twice where the second check learns from
+/// it: the body of a recursive function (`recursion`; whether it is), and a generator's, which is
+/// then checked as if the result had been written (`yield_infer`). `mark`: the body's start.
+fn check_inferring(
+    cx: &mut Ctx,
+    def: DefId,
+    src: FnSource,
+    mark: &recheck::Mark,
+) -> (hir::FnDef, bool) {
+    let f = cx.fn_info(def);
+    let yields = f.is_generator && f.ret_source == RetSource::Body;
+    let fndef = check_body(cx, def, src);
+    let recursive = recursion::needs_second_pass(cx, def, mark);
+    let again = recursive || yields && !cx.ty.has_error(cx.fn_info(def).ret);
+    if !again {
+        return (fndef, recursive);
+    }
+    if !recursive {
+        mark.rollback_own(cx);
+    }
+    (check_body(cx, def, src), recursive)
 }
 
 /// The body of `d`, a function of module `m`: decoded the first time when the loader kept it
@@ -577,8 +535,9 @@ fn check_fn(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
     // `FnInfo::ret`, and the type of a call stay `Promise<T>`); `None` while it is inferred.
     let body_ret = declared.map(|r| if f.is_async { cx.ty.async_result(r) } else { r });
     // A generator's body yields `T` of its declared `Generator<T>` and returns nothing; the HIR
-    // `ret` stays the declared result (hir_encodings.md "Generators"). Its result is never
-    // inferred (`collect::sigs`).
+    // `ret` stays the declared result (hir_encodings.md "Generators"). Without one, `T` is what
+    // the `yield`s give (`yield_infer`).
+    let yields = f.is_generator && declared.is_none();
     let yield_ty = f.is_generator.then(|| {
         cx.generator_result(f.ret)
             .and_then(|(_, a)| a.first().copied())
@@ -596,6 +555,7 @@ fn check_fn(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
         && (f.name == "main" || f.name == velt_syntax::SCRIPT_MAIN)
         && f.name_span.lo == f.name_span.hi;
     frame.yield_ty = yield_ty;
+    frame.infer_yields = yields.then(Default::default);
     if yield_ty.is_some() {
         let n = cx.generator_next_ty(f.ret);
         frame.next_ty = (!cx.ty.is_bottom(n)).then_some(n);
@@ -634,6 +594,7 @@ fn check_fn(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
     fcx.literal.decided = decided;
     fcx.any_uses.decided = fcx.cx.any_uses.get(&def).cloned().unwrap_or_default();
     fcx.late_returns_of(def);
+    fcx.key_body_of(def);
     fcx.bounds = f.generics.bounds.clone();
     fcx.constraints = f.generics.constraints.clone();
     fcx.fn_name = f.name.clone();
@@ -659,7 +620,7 @@ fn check_fn(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
             sig_params
                 .iter()
                 .zip(&f.params)
-                .map(|(p, q)| (&p.name, p.default.as_ref(), p.optional, q.ty)),
+                .map(|(p, q)| (&p.name, p.default.as_ref(), p.optional, Some(&p.ty), q.ty)),
             &mut stmts,
         );
     }
@@ -680,6 +641,9 @@ fn check_fn(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
     if f.kind == FnKind::Ctor {
         fcx.check_ctor(def, &f, &block);
     }
+    if yields {
+        fcx.inferred_gen_ret(def, &mut block);
+    }
     let frame_ret = match frame_ret {
         Some(r) => r,
         None => fcx.inferred_fn_ret(def, &mut block),
@@ -693,7 +657,9 @@ fn check_fn(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
     }
     fcx.wrap_adopted(&mut block);
     fcx.drop_unread_wholes(&fcx.f.typed_cases, &mut block);
+    fcx.cx.drop_same_widenings(&mut block);
     super::stored_all::inline_stored_joins(fcx.cx, f.is_async, &mut block);
+    super::tuple_cast_reads::copy_where_read(fcx.cx, &mut block);
     // The body lives through lowering: no room beyond its statements (#5249).
     block.stmts.shrink_to_fit();
     fcx.rec_frame_scopes();

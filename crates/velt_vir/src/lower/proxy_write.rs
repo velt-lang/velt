@@ -14,9 +14,14 @@ impl FnLower<'_, '_> {
     /// reference to an object no proxy stands for (an array, a function with properties, a
     /// class instance that is not proxiable)? A write into it (`c.xs[0] = 7`, `c.f.tag = "w"`)
     /// reads the field once, through the trap on a proxy, and writes into what it read: the
-    /// one object, as in JavaScript (`place_indices` evaluates it as a root).
+    /// one object, as in JavaScript (`place_indices` evaluates it as a root). Also the member of a
+    /// union it holds (`c.v[0] = 7` of a `v: string | string[]`).
     pub(super) fn proxy_field_root(&mut self, e: &hir::Expr) -> bool {
-        let hir::ExprKind::Field { base, index, .. } = &e.kind else {
+        let field = match &e.kind {
+            hir::ExprKind::UnwrapVariant { expr, .. } => expr,
+            _ => e,
+        };
+        let hir::ExprKind::Field { base, index, .. } = &field.kind else {
             return false;
         };
         let bty = self.sub(base.ty);
@@ -131,6 +136,9 @@ impl FnLower<'_, '_> {
     /// (a `get` trap reassigning the variable `s.f += 1` read). The hold is on the cold path.
     fn proxy_hold(&mut self, base: &hir::Expr, bty: TyId, value: &hir::Expr) -> Operand {
         let v = self.proxy_target(base);
+        if self.spread_result(base) {
+            return self.rvalue_temp(Ty::Ptr, Rvalue::Use(v));
+        }
         if self.may_write(value) {
             let s = self.share_value(v, bty);
             let o = self.own_value(s, bty);
@@ -149,6 +157,23 @@ impl FnLower<'_, '_> {
             |_| {},
         );
         v
+    }
+
+    /// [`proxy_split`](Self::proxy_split) for a write to a field of `base`, held at `ptr`. The
+    /// object a spread's fields are set on (`{ ...a, ...b }`) is one just made: no proxy or view
+    /// stands for it, and only `hot` is lowered (#6744: the other way was most of the code of
+    /// such a literal, once per field).
+    fn proxy_split_write(
+        &mut self,
+        base: Option<&hir::Expr>,
+        ptr: &Operand,
+        cold: impl FnOnce(&mut Self, Operand),
+        hot: impl FnOnce(&mut Self),
+    ) {
+        match base.is_some_and(|b| self.spread_result(b)) {
+            true => hot(self),
+            false => self.proxy_split(ptr, cold, hot),
+        }
     }
 
     /// Store the owned `v` into field `index` of the proxiable `bty` value at `base`, through
@@ -181,7 +206,12 @@ impl FnLower<'_, '_> {
         let fvt = self.cx.ty(fty);
         let val = self.copy_to_temp(v, fvt);
         let drops = self.cx.needs_drop(fty);
-        self.proxy_split(
+        let base = match &place.kind {
+            hir::ExprKind::Field { base, .. } => Some(&**base),
+            _ => None,
+        };
+        self.proxy_split_write(
+            base,
             ptr,
             |lw, u| {
                 if name.starts_with('#') {
@@ -246,7 +276,8 @@ impl FnLower<'_, '_> {
         let held = Place::local(self.copy_to_temp(v, xvt));
         let (name, fty) = self.proxy_field(bty, index);
         let drops = self.cx.needs_drop(fty);
-        self.proxy_split(
+        self.proxy_split_write(
+            Some(base),
             &ptr,
             |lw, u| {
                 if name.starts_with('#') {
@@ -284,7 +315,8 @@ impl FnLower<'_, '_> {
         }
         let (name, fty) = self.proxy_field(bty, index);
         let val = self.param_slot(fty);
-        self.proxy_split(
+        self.proxy_split_write(
+            Some(base),
             &ptr,
             |lw, u| {
                 if name.starts_with('#') {

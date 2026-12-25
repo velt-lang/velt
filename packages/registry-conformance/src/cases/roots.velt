@@ -1,0 +1,105 @@
+// registry-conformance: roots (a name's first segment), who adds packages under one, and a package
+// and a module that would share a path.
+
+import { contentChecksum, packArchive } from "registry-core";
+import { Case } from "../case";
+import { Client, file, packageFiles } from "../client";
+import { Reply } from "../reply";
+import { Run } from "../run";
+
+async function theFirstPublisherOwnsTheRoot(run: Run): Promise<void> {
+  const { client, check } = run;
+  const { alice, bob } = run.users;
+  const root = run.root("root");
+  check.answer("nobody's root", await client.call("GET", `${root}/owners`), 404);
+  check.answer("the first package", await client.publish(`${root}/net/a`, "1.0.0", alice), 201);
+  check.is("the root's owner", (await client.call("GET", `${root}/owners`)).text, "alice\n");
+  check.answer("no package of its name", await client.call("GET", `${root}/index`), 404);
+  for (const name of [`${root}/b`, `${root}/net/a/b`, root]) {
+    const denied = await client.publish(name, "1.0.0", bob);
+    check.answer(`a stranger's ${name}`, denied, 403, `is not an owner of \`${root}\``);
+  }
+  check.answer("a stranger adds", await client.call("PUT", `${root}/owners/bob`, bob), 403);
+  check.answer("adding bob", await client.call("PUT", `${root}/owners/bob`, alice), 200);
+  check.answer("bob adds one", await client.publish(`${root}/b`, "1.0.0", bob), 201);
+  check.is("its owner", (await client.call("GET", `${root}/b/owners`)).text, "bob\n");
+  check.answer("bob changes alice's", await client.publish(`${root}/net/a`, "1.1.0", bob), 201);
+  check.answer("the root's own package", await client.publish(root, "1.0.0", bob), 201);
+  const owners = (await client.call("GET", `${root}/owners`)).text;
+  check.is("its owners are the root's", owners, "alice\nbob\n");
+}
+
+async function aPackagesOwnerIsNotTheRoots(run: Run): Promise<void> {
+  const { client, check } = run;
+  const { alice, bob } = run.users;
+  const lib = run.name("shared");
+  check.answer("publish", await client.publish(lib, "1.0.0", alice), 201);
+  check.answer("adding bob", await client.call("PUT", `${lib}/owners/bob`, alice), 200);
+  check.answer("bob's version", await client.publish(lib, "1.1.0", bob), 201);
+  check.answer("bob's new package", await client.publish(run.name("new"), "1.0.0", bob), 403);
+}
+
+async function oneRootUnderTwoSpellings(run: Run): Promise<void> {
+  const { client, check } = run;
+  const alice = run.users.alice;
+  check.answer("the root", await client.publish(run.name("spelled"), "1.0.0", alice), 201);
+  const twin = await client.publish(`conf_${run.id}/twin`, "1.0.0", alice);
+  check.answer("its other spelling", twin, 400, "count as the same");
+}
+
+async function namesInPaths(run: Run): Promise<void> {
+  const { client, check } = run;
+  const alice = run.users.alice;
+  // Segments that are also words of the paths.
+  for (const base of ["index", "owners", "native", "owners/owners", "yank/readme"]) {
+    const name = run.name(base);
+    check.answer(`publish ${base}`, await client.publish(name, "1.0.0", alice), 201);
+    check.answer(`index of ${base}`, await client.call("GET", `${name}/index`), 200, "1.0.0");
+    check.is(`owners of ${base}`, (await client.call("GET", `${name}/owners`)).text, "alice\n");
+    check.answer(`${base} downloads`, await client.call("GET", `${name}/1.0.0`), 200);
+    check.answer(`yank ${base}`, await client.call("PUT", `${name}/1.0.0/yank`, alice), 200);
+  }
+  for (const name of ["@acme/x", "std/x", `${run.name("x")}/Y`, `${run.name("x")}/con`]) {
+    check.answer(`publish ${name}`, await client.publish(name, "1.0.0", alice), 400);
+  }
+}
+
+// Publishes `name` `version` with a module `path` beside its `src/lib.velt`.
+async function withModule(
+  client: Client,
+  name: string,
+  version: string,
+  path: string,
+  token: string,
+): Promise<Reply> {
+  const files = [...packageFiles(name, version), file(path, "export const M: i64 = 1;\n")];
+  return await client.upload(name, version, packArchive(files), contentChecksum(files), token);
+}
+
+async function aModuleAndAPackageOfOnePath(run: Run): Promise<void> {
+  const { client, check } = run;
+  const alice = run.users.alice;
+  const outer = run.name("outer");
+  const words = "both a package and a module";
+  const first = await withModule(client, outer, "1.0.0", "src/net/http.velt", alice);
+  check.answer("with a module", first, 201);
+  for (const inner of ["net", "net/http"]) {
+    const refused = await client.publish(`${outer}/${inner}`, "1.0.0", alice);
+    check.answer(`the package ${inner}`, refused, 409, words);
+  }
+  check.answer("beside it", await client.publish(`${outer}/net/ws`, "1.0.0", alice), 201);
+  const back = await withModule(client, outer, "1.1.0", "src/net/ws.velt", alice);
+  check.answer("the module after the package", back, 409, words);
+  // The module moves out into a package of its own.
+  check.answer("without the module", await client.publish(outer, "2.0.0", alice), 201);
+  check.answer("now a package", await client.publish(`${outer}/net/http`, "1.0.0", alice), 201);
+}
+
+/** Roots, names in paths, and clashes, on a registry with users. */
+export const roots: Case[] = [
+  new Case("the first publisher under a root owns it", theFirstPublisherOwnsTheRoot),
+  new Case("a package's owner adds no package beside it", aPackagesOwnerIsNotTheRoots),
+  new Case("roots differing only in - and _ are one root", oneRootUnderTwoSpellings),
+  new Case("a name's segments may be words of the paths", namesInPaths),
+  new Case("a module and a package never share a path", aModuleAndAPackageOfOnePath),
+];

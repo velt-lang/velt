@@ -1,0 +1,77 @@
+// check: no leaks
+// An array literal held as `any` takes elements of every type that the program writes to it: by an
+// index, by `push`, `unshift` and `splice`, in a variable, a field and a nested array, also seen
+// through a tuple or an array type (#4495).
+const d: any = [null];
+d[0] = 4;
+console.log(d[0]);
+const c: any = [null, "s"];
+c[0] = 4;
+console.log(c[0], c[1]);
+
+class Box {
+  items: any = [1, "a"];
+  raw: any;
+  constructor() {
+    this.raw = [true, null];
+  }
+}
+
+const b = new Box();
+b.items[0] = "x";
+b.items.push({ k: 1 });
+b.raw[1] = 7;
+b.raw.unshift("first");
+console.log(b.items, b.raw);
+let late: any;
+late = [1, 2];
+late[2] = "three";
+console.log(late, late.length);
+const rows: any = [[1, 2], ["a"]];
+rows[0][1] = "two";
+rows[1].push(3);
+rows[1][0] = null;
+console.log(rows);
+
+function f(): any {
+  const local: any = [undefined, 1];
+  local[0] = "l";
+  const g = () => {
+    local.push(false);
+  };
+  g();
+  return local;
+}
+
+console.log(f());
+const t: any = [null, "s"];
+const v = t as [number | null, string];
+t[0] = 4;
+console.log(v[0], v[1], t);
+const w = t as (number | string | null)[];
+w.push(9);
+t[1] = "z";
+console.log(w, t, w.length);
+const n: any = [1, 2, 3];
+n[0] += 5;
+n[1]++;
+n.splice(2, 1, "end");
+console.log(n, JSON.stringify(n));
+
+// Arrays put in later, and a field of the name of a variable that is only read.
+const g: any = [[1], 2];
+g.push([5]);
+g[2][0] = "five";
+g[0].push("one");
+console.log(g);
+
+class Sums {
+  nums: number[] = [];
+  add(x: number): number {
+    this.nums.push(x);
+    return this.nums.length;
+  }
+}
+
+const nums: any = [1, 2, 3];
+console.log(new Sums().add(4), (nums as number[]).reduce((a, b) => a + b, 0));

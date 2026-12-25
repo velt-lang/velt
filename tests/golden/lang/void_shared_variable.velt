@@ -1,0 +1,32 @@
+// check: no leaks
+// A `void` variable two closures share, one of them assigning it, has no storage: the closures
+// are dropped without looking for its cell.
+type Cell<T> = { get(): T; set(v: T): void };
+function cell<T>(v: T): Cell<T> {
+  let x = v;
+  return {
+    get: () => x,
+    set: (n) => {
+      x = n;
+    },
+  };
+}
+const c = cell<void>(undefined);
+c.set(undefined);
+c.get();
+const s = cell<string>("a".repeat(3));
+s.set("b".repeat(4));
+console.log(s.get());
+async function late<T>(v: T): Promise<() => T> {
+  let x = v;
+  const set = () => {
+    x = v;
+  };
+  await null;
+  set();
+  return () => x;
+}
+late<void>(undefined).then((f) => {
+  f();
+  console.log("late");
+});

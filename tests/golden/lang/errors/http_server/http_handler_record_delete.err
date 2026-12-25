@@ -1,0 +1,2 @@
+http_handler_record_delete.velt:14:5: error: this async closure changes a value reached from captured `app` (through `delete c[…]`), so it must stay on the task that created it
+http_handler_record_delete.velt:12:19: but it is passed here to a function that runs it on other threads

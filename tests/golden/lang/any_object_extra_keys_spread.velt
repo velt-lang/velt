@@ -1,0 +1,136 @@
+// check: no leaks
+// The keys an object converted from an `any` has and its type lacks (#5360) are in what it is
+// spread into, in the rest a pattern takes of it, and in the object it is as another type.
+interface T {
+  d?: number;
+  q?: string;
+}
+
+const src = (): any => ({ x: "a", d: 1, y: [1, 2] });
+
+function spreads(): void {
+  const t: T = src();
+  const own: T = { q: "s", d: 2 };
+  const s = { ...t, q: "z" };
+  console.log(s, Object.keys(s), "x" in s, JSON.stringify(s));
+  console.log({ first: 0, ...t }, { ...t, ...own }, { ...own, ...t }, { ...own });
+  const again: T = { ...{ ...t }, d: 5 };
+  console.log(again, [t, own].map((v, i) => ({ ...v, i })));
+  // One written after the spread is the new type's.
+  const over = { ...t, x: 7, y: true };
+  console.log(over, over.x + 1, over.y);
+}
+
+function rests(): void {
+  const t: T = src();
+  const { d, ...rest } = t;
+  console.log(d, rest, Object.keys(rest));
+}
+
+function missing(): void {
+  const t: T | undefined = src() as T;
+  const none: T | undefined = undefined as (T | undefined);
+  console.log({ k: 1, ...t }, { k: 1, ...none });
+  console.log([true, false].map((b) => ({ z: 1, ...(b ? t : {}) })));
+}
+
+// A key its type lacks that is a field of the new object gives that field its value.
+interface Opts {
+  retries?: number;
+}
+
+interface Full {
+  retries?: number;
+  timeout: number;
+  names: string[];
+}
+
+const given = (): any => ({ retries: 2, timeout: 50, names: ["a", "b"], more: 1 });
+
+function defaults(): void {
+  const opts: Opts = given();
+  const base: Full = { retries: 1, timeout: 10, names: ["z"] };
+  const m: Full = { ...base, ...opts };
+  m.names.push("c");
+  console.log(m, m.timeout + 1, m.names.length, Object.keys(m));
+  console.log(base, { ...opts, ...base }, { ...base, ...opts, timeout: 7 });
+  const own: Opts = { retries: 3 };
+  for (const o of [opts, own]) {
+    const { timeout, names } = { ...base, ...o };
+    console.log(timeout, names);
+  }
+}
+
+// Also one that is optional in the defaults, whose values are set after the object is made.
+interface Partly {
+  retries?: number;
+  name?: string;
+  names?: string[];
+}
+
+const some = (): any => ({ retries: 2, name: "n", names: ["a"], more: 1 });
+
+function optional(): void {
+  const opts: Opts = some();
+  const base: Partly = { retries: 1, name: "d", names: ["z"] };
+  const m: Partly = { ...base, ...opts };
+  m.names!.push("c");
+  console.log(m, m.name + "!", base, Object.keys(m));
+  // What is spread after it wins, where it is there.
+  const last: Partly = { name: "last" };
+  console.log({ ...base, ...opts, ...last }, { ...opts, ...base }, { ...last, ...opts, name: "k" });
+  let cur: Partly = {};
+  for (const o of [opts, { retries: 7 }, opts]) {
+    cur = { ...cur, ...o, ...{ retries: 9 } };
+    console.log(cur, "name" in cur);
+  }
+}
+
+// Each has its own: a write or a `delete` in one is not seen in the other.
+function apart(): void {
+  const t: T = src();
+  const s = { ...t };
+  const a: any = s;
+  a.x = "changed";
+  a.added = 1;
+  delete a.y;
+  console.log(s, t);
+  const b: any = t;
+  b.x = "later";
+  console.log(s, { ...t });
+}
+
+const next = (v: T): T => {
+  const n = { ...v, d: (v.d ?? 0) + 1 };
+  return n;
+};
+
+async function later(v: T): Promise<T> {
+  await null;
+  const n = { ...v, q: "async" };
+  await null;
+  return n;
+}
+
+class Holder {
+  #t: T;
+  constructor(t: T) {
+    this.#t = { ...t };
+  }
+  with(d: number): T {
+    return { ...this.#t, d };
+  }
+}
+
+spreads();
+rests();
+missing();
+defaults();
+optional();
+apart();
+let cur: T = src();
+for (let i = 0; i < 3; i++) {
+  cur = next(cur);
+}
+console.log(cur, next({ q: "own" }));
+console.log(await later(src()), new Holder(src()).with(9));

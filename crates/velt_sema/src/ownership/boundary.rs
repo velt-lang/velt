@@ -68,6 +68,8 @@ fn copies_atomic(cx: &mut Ctx, t: TyId) -> bool {
 pub(crate) fn check_boundaries(cx: &mut Ctx) {
     let fns: Vec<DefId> = cx.unit_fns();
     let senders = channel_senders(cx, &fns);
+    let installers = worker_installers(cx, &fns);
+    let mut installed: Vec<(Span, TyId)> = vec![];
     for d in fns {
         let Some(Def::Fn(mut f)) = cx.defs[d.0 as usize].take() else {
             continue;
@@ -88,6 +90,15 @@ pub(crate) fn check_boundaries(cx: &mut Ctx) {
                     for &p in senders.get(g).into_iter().flatten() {
                         if let Some(a) = args.get(p) {
                             crossing_copies(cx, a, &locals, Site::Send(*g), &mut found);
+                        }
+                    }
+                    // Installed on the workers: each gets a copy, moved or not (#5224, E4).
+                    // A function's captures are `local_async`'s (`many::Copied::Installed`).
+                    for &p in installers.get(g).into_iter().flatten() {
+                        if let Some(a) = args.get(p) {
+                            if cx.owns_uncopyable(a.ty) {
+                                installed.push((a.span, a.ty));
+                            }
                         }
                     }
                     return;
@@ -117,7 +128,50 @@ pub(crate) fn check_boundaries(cx: &mut Ctx) {
         for (span, name, local, ty) in kept {
             report_shared(cx, span, &name, local, ty);
         }
+        for (span, ty) in installed.drain(..) {
+            report_installed(cx, span, ty);
+        }
     }
+}
+
+/// A value installed on the workers (velt/task `installOnWorkers`, #5224) owns a resource
+/// without `clone()`: each worker would need a copy of it (E4).
+fn report_installed(cx: &mut Ctx, span: Span, ty: TyId) {
+    let what = cx.uncopyable_why(ty);
+    let part = cx.uncopyable_part(ty).unwrap_or(ty);
+    let pn = cx.display(part);
+    let d = Diagnostic::error(
+        format!("this value is installed on the workers, which each get a copy of it, but {what}"),
+        span,
+    )
+    .with_note(format!(
+        "give `{pn}` a `clone()` method that duplicates the resource (each worker then gets its own), or share one: `shared(new Mutex(…))`"
+    ));
+    cx.error(d);
+}
+
+/// The functions among `fns` that install a parameter on the workers (`Intrinsic::WorkerInstall`,
+/// velt/task `installOnWorkers`), or pass it on to one that does, with those parameters: found
+/// as [`channel_senders`] are, and kept in std's unit summary the same way.
+fn worker_installers(cx: &mut Ctx, fns: &[DefId]) -> FxHashMap<DefId, Vec<usize>> {
+    let known = match cx.units_stage {
+        crate::units::Stage::App => cx.unit_sums.installers.clone(),
+        _ => FxHashMap::default(),
+    };
+    let out = handed_from(cx, fns, known, Sink::Install);
+    if cx.units_stage == crate::units::Stage::Std {
+        cx.unit_sums.installers = out.clone();
+    }
+    out
+}
+
+/// What a parameter is handed to ([`handed_from`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Sink {
+    /// A channel (`Intrinsic::SlotPut`'s value, `Intrinsic::SlotTransfer`'s).
+    Channel,
+    /// The workers (`Intrinsic::WorkerInstall`).
+    Install,
 }
 
 /// The functions among `fns` that hand a parameter to a channel, with the indices of those
@@ -134,18 +188,20 @@ fn channel_senders(cx: &mut Ctx, fns: &[DefId]) -> FxHashMap<DefId, Vec<usize>> 
         crate::units::Stage::App => cx.unit_sums.senders.clone(),
         _ => FxHashMap::default(),
     };
-    let out = senders_from(cx, fns, known);
+    let out = handed_from(cx, fns, known, Sink::Channel);
     if cx.units_stage == crate::units::Stage::Std {
         cx.unit_sums.senders = out.clone();
     }
     out
 }
 
-/// [`channel_senders`] of `fns`, on top of the senders known (`out`).
-fn senders_from(
+/// The functions among `fns` that hand a parameter to `sink` (as [`channel_senders`] describes),
+/// on top of those known (`out`).
+fn handed_from(
     cx: &mut Ctx,
     fns: &[DefId],
     mut out: FxHashMap<DefId, Vec<usize>>,
+    sink: Sink,
 ) -> FxHashMap<DefId, Vec<usize>> {
     // (function, callee, argument index, parameter index): the parameter is passed on as is.
     let mut passes: Vec<(DefId, DefId, usize, usize)> = vec![];
@@ -168,11 +224,15 @@ fn senders_from(
             E::Call {
                 callee: Callee::Intrinsic(Intrinsic::SlotPut),
                 args,
-            } => sent.extend(param(args.get(1))),
+            } if sink == Sink::Channel => sent.extend(param(args.get(1))),
             E::Call {
                 callee: Callee::Intrinsic(Intrinsic::SlotTransfer),
                 args,
-            } => sent.extend(param(args.first())),
+            } if sink == Sink::Channel => sent.extend(param(args.first())),
+            E::Call {
+                callee: Callee::Intrinsic(Intrinsic::WorkerInstall),
+                args,
+            } if sink == Sink::Install => sent.extend(param(args.first())),
             E::Call {
                 callee: Callee::Def(g, _),
                 args,

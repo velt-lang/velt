@@ -11,6 +11,9 @@ export async function purgeAfterWrite(stores: RegistryStores, paths: string[]): 
   try {
     await stores.purge.purge(paths);
   } catch (e) {
-    console.error(`registry: purging ${paths.join(", ")} from the cache failed:`, e);
+    // Its message only: printing a value of any type links all that reading one takes, some 200 KB
+    // of a gzipped Worker.
+    const why = e instanceof Error ? e.message : "not an Error";
+    console.error(`registry: purging ${paths.join(", ")} from the cache failed: ${why}`);
   }
 }

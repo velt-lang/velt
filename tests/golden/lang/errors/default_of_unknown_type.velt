@@ -1,0 +1,18 @@
+// A default whose type isn't known: the message says to write it.
+class C {
+  static make(): number {
+    return 1;
+  }
+}
+function largest(m = Number.MAX_SAFE_INTEGER): number {
+  return m;
+}
+function made(m = C.make): number {
+  return m();
+}
+const mode: "a" | "b" = "a";
+function pick(m = mode): string {
+  return m;
+}
+pick("zzz");
+console.log(largest(), made());

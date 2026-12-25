@@ -1,0 +1,15 @@
+{ v: 1, next: { v: 2, next: null } }
+true { v: 1, next: { v: 7, next: null } }
+true 7
+3 1
+1 7
+8 14 [ 1, 1 ]
+in true
+{ kids: [ { kids: [], id: 'c' } ], id: 'p' } c
+{ v: 1, next: 'end' }
+1>end 1>end
+[ '1>end', 's' ]
+3 9>nil
+42 Map(1) { 'k' => { v: 42, next: 'end' } }
+3 { tag: 'w', of: [ 1, { tag: 'w', of: [] }, 2 ] }
+{ of: { held: 8 }, up: { of: { held: 8 }, up: null } } { of: { held: 'seven' }, up: null } true 5

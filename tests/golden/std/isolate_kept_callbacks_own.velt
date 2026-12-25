@@ -1,0 +1,50 @@
+// check: no leaks
+// check: also with VELT_THREADS=4
+// Functions kept by the program that installed code may call (#5423): those that change nothing
+// they captured, those that change what the installed code made itself, and those only `main`
+// calls.
+import { installOnWorkers } from "velt/task";
+
+class Bus {
+  listeners: ((v: string) => void)[] = [];
+}
+
+function counter(): () => number {
+  let n = 0;
+  return () => {
+    n++;
+    return n;
+  };
+}
+
+const formats: ((n: number) => string)[] = [];
+
+async function main() {
+  const xs = [1, 2, 3];
+  let sum = 0;
+  xs.forEach((x) => {
+    sum += x;
+  });
+  const prefix = "n";
+  formats.push((n) => `${prefix}${n}`);
+  let last = "";
+  const bus = new Bus();
+  bus.listeners.push((v: string) => {
+    last = v;
+  });
+  const inst = installOnWorkers(async (): Promise<string> => {
+    const own: (() => number)[] = [counter()];
+    let t = 0;
+    xs.forEach((x) => {
+      t += x;
+    });
+    const adders: ((v: number, w: number) => void)[] = [];
+    adders.push((v, w) => {
+      t += v * w;
+    });
+    adders[0](4, 5);
+    return formats[0](own[0]() + own[0]() + t);
+  });
+  bus.listeners[0]("main");
+  console.log(await inst.spawnOn(0, async (f: () => Promise<string>) => await f()), sum, last);
+}

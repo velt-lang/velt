@@ -1,0 +1,33 @@
+isolate_app_state_late_array.velt:20:3: error: `popped` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_array.velt:20:3: `popped` is assigned here, after the install
+isolate_app_state_late_array.velt:78:26: this call starts that work, and nothing awaits it on every path to the install
+isolate_app_state_late_array.velt:25:3: error: `emptied` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_array.velt:25:3: `emptied` is assigned here, after the install
+isolate_app_state_late_array.velt:83:26: this call starts that work, and nothing awaits it on every path to the install
+isolate_app_state_late_array.velt:30:3: error: `replaced` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_array.velt:30:3: `replaced` is assigned here, after the install
+isolate_app_state_late_array.velt:88:26: this call starts that work, and nothing awaits it on every path to the install
+isolate_app_state_late_array.velt:35:3: error: `filled` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_array.velt:35:3: `filled` is assigned here, after the install
+isolate_app_state_late_array.velt:93:26: this call starts that work, and nothing awaits it on every path to the install
+isolate_app_state_late_array.velt:40:3: error: `copied` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_array.velt:40:3: `copied` is assigned here, after the install
+isolate_app_state_late_array.velt:98:26: this call starts that work, and nothing awaits it on every path to the install
+isolate_app_state_late_array.velt:45:3: error: `turned` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_array.velt:45:3: `turned` is assigned here, after the install
+isolate_app_state_late_array.velt:103:26: this call starts that work, and nothing awaits it on every path to the install
+isolate_app_state_late_array.velt:50:3: error: `spliced` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_array.velt:50:3: `spliced` is assigned here, after the install
+isolate_app_state_late_array.velt:109:26: this call starts that work, and nothing awaits it on every path to the install
+isolate_app_state_late_array.velt:55:3: error: `renamed` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_array.velt:55:3: `renamed` is assigned here, after the install
+isolate_app_state_late_array.velt:114:26: this call starts that work, and nothing awaits it on every path to the install
+isolate_app_state_late_array.velt:60:3: error: `swapped` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_array.velt:60:3: `swapped` is assigned here, after the install
+isolate_app_state_late_array.velt:120:26: this call starts that work, and nothing awaits it on every path to the install
+isolate_app_state_late_array.velt:65:3: error: `given` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_array.velt:65:3: `given` is assigned here, after the install
+isolate_app_state_late_array.velt:126:26: this call starts that work, and nothing awaits it on every path to the install
+isolate_app_state_late_array.velt:70:3: error: `captured` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_array.velt:70:3: `captured` is assigned here, after the install
+isolate_app_state_late_array.velt:131:26: this call starts that work, and nothing awaits it on every path to the install

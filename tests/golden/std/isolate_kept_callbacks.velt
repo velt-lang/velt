@@ -1,0 +1,57 @@
+// Installed code that calls a function value may run any function of its type the program keeps in
+// a field, an array, a map or a module variable (#5423). One that changes what it captured, a
+// variable or an object, would change a worker's copy only, where Node changes `main`'s: an error.
+import { installOnWorkers } from "velt/task";
+
+class Input {
+  onChange: (v: string) => void = (v) => {};
+}
+
+const listeners: ((n: number) => void)[] = [];
+
+function emit(n: number) {
+  for (const f of listeners) {
+    f(n);
+  }
+}
+
+async function main() {
+  // A field, an array and an async closure, reached from what the handler captured.
+  let last = "";
+  const input = new Input();
+  input.onChange = (v: string) => {
+    last = v;
+  };
+  let seen = 0;
+  const hooks: ((v: boolean) => void)[] = [];
+  hooks.push(async (v: boolean) => {
+    seen++;
+  });
+  const log: string[] = [];
+  const byName = new Map<string, (v: string, n: number) => void>();
+  byName.set("log", (v: string, n: number) => {
+    log.push(`${v}${n}`);
+  });
+  // Module state, reached through a function the handler calls.
+  let total = 0;
+  const add = (n: number) => {
+    total += n;
+  };
+  listeners.push((n: number) => add(n));
+  const all: number[] = [];
+  listeners.push((n: number) => {
+    all.push(n);
+  });
+  const inst = installOnWorkers(async () => {
+    input.onChange("x");
+    for (const f of hooks) {
+      f(true);
+    }
+    byName.get("log")!("a", 1);
+    emit(2);
+  });
+  await inst.spawnOn(0, async (f: () => Promise<void>) => {
+    await f();
+  });
+  console.log(last, seen, log.length, total, all.length);
+}

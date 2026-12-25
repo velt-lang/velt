@@ -6,34 +6,45 @@
 // free, and native code only where the host accepts it. Then the archive is stored by its
 // checksum, the first publisher of a new package becomes its owner, and the version joins the
 // index; versions are immutable. The body is read and the archive checked before the package's
-// write is committed, so a stalled or large upload holds up nothing but itself. A new package in
-// a scope nobody has claims it for the publisher (`scopes.velt`). A write commits
-// only if the package hasn't changed since it was read (`commitChange`), so none needs a lock.
+// write is committed, so a stalled or large upload holds up nothing but itself. A new package under
+// a root nobody has claims it for the publisher (`roots.velt`), and no package and module share a
+// path (`clashes.velt`). A write commits only if the package and its root haven't changed since they
+// were read (`commitChange`), so none needs a lock.
 
 import { EncodingError, utf8Decode } from "velt/encoding";
-import { ArchiveEntry, contentChecksum, MANIFEST_FILE, packArchive } from "../archive";
+import {
+  ArchiveEntry,
+  contentChecksum,
+  MANIFEST_FILE,
+  NATIVE_LIBRARIES_FILE,
+  packArchive,
+} from "../archive";
 import { ArchiveError } from "../archive_error";
 import { Manifest } from "../manifest/manifest";
 import { readManifest } from "../manifest/decode";
 import { ManifestError } from "../manifest/manifest_error";
-import { isValidDependencyName, normalizedName } from "../names";
+import { librariesOf } from "../native/native_libraries";
+import { isRoot, isValidPackageName, normalizedName, rootOf } from "../names";
 import { readPackageArchive } from "../package_archive";
 import { Version } from "../semver/version";
 import { PackageChange } from "../stores/package_change";
 import { PackageRecord } from "../stores/package_record";
+import { RootClaim } from "../stores/root_claim";
+import { RootRecord } from "../stores/root_record";
 import { archiveKey } from "../stores/static_files";
-import { authorize, isPublished, ownerOf, writer } from "./access";
+import { authorizeRecord, isPublished, ownerOf, writer } from "./access";
 import { text } from "./answer";
 import { Caller } from "./caller";
+import { ClashCheck } from "./clashes";
 import { commitChange, indexPaths, mendIndexFile } from "./commit";
 import { IndexEntry } from "./index_entry";
 import { PackageIndex } from "./package_index";
 import { publishPathProblem } from "./publish_policy";
 import { Refusal } from "./refusal";
 import { RegistryLimits } from "./registry_limits";
+import { isRegistryName } from "./registry_name";
 import { RegistryStores } from "./registry_stores";
-import { checkNotReserved } from "./reserved";
-import { checkScope, claimScope } from "./scopes";
+import { checkRoot, holdRoot, rootRecord } from "./roots";
 import { declaredLength, tooLarge, uploadBody } from "./upload_body";
 
 // The archive's entries and checksum, after the checks of its format, checksum and the publish
@@ -88,6 +99,12 @@ function manifestOf(entries: ArchiveEntry[]): Manifest {
 function requirements(m: Manifest): Map<string, string> {
   const out: Map<string, string> = new Map();
   for (const [dep, spec] of m.dependencies) {
+    if (!isValidPackageName(dep)) {
+      throw new Refusal(
+        400,
+        `cannot publish \`${m.name}\`: dependency \`${dep}\` is not the name of a registry package (\`@scope/name\` is npm's)`,
+      );
+    }
     if (spec.simple == "workspace") {
       // Publishing members, with `"workspace"` replaced by versions, is planned
       // (docs/internals/design/workspaces.md "Not yet implemented").
@@ -122,17 +139,58 @@ async function checkNameIsFree(stores: RegistryStores, name: string): Promise<vo
 }
 
 // Returns when `caller` may take the new name `name`: no published name differs from it only in
-// `-` and `_`, it isn't reserved for someone else, and its scope is `caller`'s or free to claim.
-// Resolves to the scope revision the new package's change holds (`checkScope`).
+// `-` and `_`, and its `root` is `caller`'s or free to claim. Resolves to that claim (`checkRoot`).
 async function checkNewName(
   stores: RegistryStores,
+  root: RootRecord | null,
   name: string,
   caller: Caller,
-): Promise<i64 | null> {
+): Promise<RootClaim | null> {
   await checkNameIsFree(stores, name);
-  const scopeRevision = await checkScope(stores, name, caller);
-  await checkNotReserved(stores, name, caller);
-  return scopeRevision;
+  return await checkRoot(stores, root, name, caller);
+}
+
+// Throws unless the prebuilt libraries `m` promises can be had once it is published: from its author's
+// release, whose checksums are in the package, or from the host. Nothing is downloaded here.
+function checkLibraries(
+  limits: RegistryLimits,
+  req: Request,
+  m: Manifest,
+  entries: ArchiveEntry[],
+): void {
+  const native = m.native;
+  const cannot = `cannot publish \`${m.name}\``;
+  const recorded = entries.some((e: ArchiveEntry): bool => e.path == NATIVE_LIBRARIES_FILE);
+  if (recorded && native?.prebuilt == null) {
+    throw new Refusal(
+      400,
+      `${cannot}: it has a ${NATIVE_LIBRARIES_FILE}, which is for a package with \`native.prebuilt\``,
+    );
+  }
+  if (native == null || native.targets.length == 0) {
+    return;
+  }
+  if (native.prebuilt == null) {
+    if (limits.nativeLibraries) {
+      return;
+    }
+    throw new Refusal(
+      400,
+      `${cannot}: this registry serves no prebuilt native libraries, which \`native.targets\` in ${MANIFEST_FILE} promises: say with \`native.prebuilt\` where the package's release has them, or take \`targets\` out, and whoever installs the package builds its sources`,
+    );
+  }
+  // Only a registry on this machine is asked over plain http.
+  if (native.prebuilt.startsWith("http:") && !req.url.startsWith("http:")) {
+    throw new Refusal(400, `${cannot}: \`native.prebuilt.url\` must be an https:// URL`);
+  }
+  try {
+    librariesOf(entries, native.targets);
+  } catch (e) {
+    if (e instanceof ArchiveError) {
+      throw new Refusal(400, `${cannot}: ${e.message}`);
+    }
+    throw e;
+  }
 }
 
 // The upload `body`'s entries, checksum and manifest, once the archive, the publish policy, the
@@ -149,12 +207,13 @@ function checkedUpload(
   if (m.name != name || Version.parse(m.version).toString() != version) {
     throw new Refusal(400, `the archive is \`${m.name}\` ${m.version}, not \`${name}\` ${version}`);
   }
-  if (m.native != null && !limits.nativePackages) {
+  if (m.native != null && !limits.nativePackages && !limits.nativeRoots.includes(rootOf(name))) {
     throw new Refusal(
       400,
       `cannot publish \`${name}\`: this registry doesn't accept packages with native code (\`native\` in ${MANIFEST_FILE})`,
     );
   }
+  checkLibraries(limits, req, m, entries);
   return [entries, sum, m];
 }
 
@@ -169,17 +228,22 @@ function newEntry(m: Manifest, sum: string): IndexEntry {
 }
 
 // The change publishing `entry` makes to package `name`, from its `record` (null when new): the
-// caller checked again (the owners may have changed while the body arrived), the version free,
-// and for a new package, its name free and its publisher its first owner.
+// caller checked again (the owners may have changed while the body arrived), the version free, no
+// path shared with another package (`clashes`), and for a new package, its name free and its
+// publisher its first owner.
 async function publishChange(
   stores: RegistryStores,
+  clashes: ClashCheck,
   caller: Caller,
   name: string,
   entry: IndexEntry,
   record: PackageRecord | null,
 ): Promise<PackageChange> {
-  authorize(record, name, caller);
-  const scopeRevision = record == null ? await checkNewName(stores, name, caller) : null;
+  // Read before what is checked under it, and the change is held to it: every package published
+  // under the root raises its revision, so none is missed.
+  const root = await rootRecord(stores, name);
+  authorizeRecord(record, root, name, caller);
+  const claim = record == null ? await checkNewName(stores, root, name, caller) : null;
   const index = record?.index.copy() ?? new PackageIndex(name);
   const version = Version.parse(entry.version);
   for (const e of index.versions) {
@@ -194,12 +258,15 @@ async function publishChange(
       );
     }
   }
+  await clashes.run();
   index.versions.push(entry);
   const change = new PackageChange(name, record?.revision ?? 0, index);
   change.changed = [entry];
-  change.scopeRevision = scopeRevision;
+  holdRoot(change, root);
+  change.claim = claim;
   const user = caller.user;
-  if (record == null && user != null) {
+  // A root's own package is owned by the root's owners.
+  if (record == null && user != null && !isRoot(name)) {
     change.owners = [user];
   }
   return change;
@@ -213,7 +280,7 @@ export async function publish(
   name: string,
   version: string,
 ): Promise<Response> {
-  if (!isValidDependencyName(name) || !Version.isValid(version)) {
+  if (!isRegistryName(name) || !Version.isValid(version)) {
     return text(400, "invalid package name or version");
   }
   // A body announced too large is refused before anything else, as the Rust server's HTTP
@@ -225,15 +292,16 @@ export async function publish(
   // name doesn't collide with a published one's and isn't reserved for someone else.
   const caller = await ownerOf(stores, req, name);
   if (!(await isPublished(stores, name))) {
-    await checkNewName(stores, name, caller);
+    await checkNewName(stores, await rootRecord(stores, name), name, caller);
   }
   const body = await uploadBody(req, limits.maxArchiveBytes);
   const [entries, sum, m] = checkedUpload(limits, req, name, version, body);
   const entry = newEntry(m, sum);
   // Checked against the package as it is before the archive is stored, so a publish refused
   // (a version that exists, an owner removed meanwhile) stores nothing.
+  const clashes = new ClashCheck(stores, name, entries);
   const now = await stores.db.record(name);
-  await publishChange(stores, await writer(stores, req), name, entry.copy(), now);
+  await publishChange(stores, clashes, await writer(stores, req), name, entry.copy(), now);
   // Stored before the commit, by its checksum: only a publish that loses a race after this leaves
   // an archive nothing names, and one retried stores nothing new.
   await stores.blobs.putIfAbsent(archiveKey(sum), packArchive(entries));
@@ -244,10 +312,7 @@ export async function publish(
     [...indexPaths(name), `/api/v1/${name}/${entry.version}`, "/"],
     async (record: PackageRecord | null): Promise<PackageChange | null> => {
       const caller = await writer(stores, req);
-      if (record == null) {
-        await claimScope(stores, name, caller);
-      }
-      return await publishChange(stores, caller, name, entry.copy(), record);
+      return await publishChange(stores, clashes, caller, name, entry.copy(), record);
     },
   );
   return text(201, `published \`${name}\` ${entry.version}\n`);

@@ -1,0 +1,138 @@
+// Textures of depths of velt/gpu, one, several and with samples, as for shadows: read and compared
+// with on the processor, and what `gpuCode` prints and describes.
+import {
+  DepthTexture2D,
+  DepthTexture2DArray,
+  DepthTextureMultisampled2D,
+  gpu,
+  gpuBlock,
+  gpuCode,
+  vec2f,
+  vec2i,
+} from "velt/gpu";
+import type { CompareSampler, GpuCode, Vec2f, Vec3f } from "velt/gpu";
+import { show } from "./_gpu_shown";
+
+function lit(shadows: DepthTexture2DArray, by: CompareSampler, at: Vec3f, layer: i32): f32 {
+  const texel = 1 / vec2f(shadows.size());
+  let sum: f32 = 0;
+  for (let y: i32 = -1; y <= 1; y++) {
+    for (let x: i32 = -1; x <= 1; x++) {
+      sum += shadows.compare(by, at.xy + vec2f(vec2i(x, y)) * texel, layer, at.z);
+    }
+  }
+  return sum / 9;
+}
+
+/** The light at a place of two maps, and what the pixel there holds; the comparison under conditions. */
+@gpu
+function shade(
+  out: f32[],
+  places: readonly Vec3f[],
+  sun: DepthTexture2DArray,
+  lamps: DepthTexture2DArray,
+  nearer: CompareSampler,
+  far: f32,
+): void {
+  for (let i = 0; i < out.length; i++) {
+    const p = places[i];
+    const layer = p.z > far ? 1 : 0;
+    let light = lit(sun, nearer, p, layer);
+    if (p.x > 0.5 && lamps.layers() > 1) {
+      light += lamps.compare(nearer, p.xy, lamps.layers() - 1, p.z) * 10;
+    }
+    const pixel = vec2i(p.xy * vec2f(sun.size()));
+    out[i] = light + sun.load(pixel, layer) * 100;
+  }
+}
+
+/** How far a pixel lies before what is drawn there, for one depth, the nearest of several, and a map. */
+@gpu
+function soft(
+  drawn: DepthTexture2D,
+  smooth: DepthTextureMultisampled2D,
+  by: CompareSampler,
+  at: Vec3f,
+): Vec2f {
+  const pixel = vec2i(at.xy * vec2f(drawn.size())).clamp(0, smooth.size() - 1);
+  let nearest: f32 = 1;
+  for (let k: i32 = 0; k < smooth.samples(); k++) {
+    nearest = Math.min(nearest, smooth.load(pixel, k));
+  }
+  return vec2f(drawn.load(pixel) - at.z, nearest - at.z) * drawn.compare(by, at.xy, at.z);
+}
+
+const maps = DepthTexture2DArray.of(4, 2, [
+  [0, 0.25, 0.5, 0.75, 1, 1, 0, 0],
+  [0.5, 0.5, 0.5, 0.5, 0.25, 0.25, 0.25, 0.25],
+]);
+const read = (by: CompareSampler, at: Vec2f, layer: i32, depth: f32): f32 => maps.compare(
+  by,
+  at,
+  layer,
+  depth,
+);
+// In the middle of a pixel, between two and four, and outside.
+console.log(read({}, vec2f(0.375, 0.25), 0, 0.25), read({}, vec2f(0.375, 0.25), 0, 0.3));
+console.log(read({}, vec2f(0.5, 0.25), 0, 0.5), read({}, vec2f(0.5, 0.5), 0, 0.5));
+console.log(read({}, vec2f(0.3125, 0.625), 0, 0.5), read({}, vec2f(-3, 9), 0, 0.5));
+console.log(read({ wrap: "repeat" }, vec2f(0, 0.25), 0, 0.5));
+console.log(read({ filter: "nearest" }, vec2f(0.49, 0.5), 0, 1));
+// A layer outside is the nearest.
+console.log(read({}, vec2f(0.5, 0.25), 9, 0.4), read({}, vec2f(0.125, 0.25), -1, 0.4));
+for (const compare of [
+  "less",
+  "less-equal",
+  "greater",
+  "greater-equal",
+  "equal",
+  "not-equal",
+  "always",
+  "never",
+] as const) {
+  const at = vec2f(0.375, 0.25);
+  const depths: f32[] = [0, 0.25, 1];
+  console.log(compare, depths.map((d) => read({ compare }, at, 0, d)));
+}
+const wrong: (() => unknown)[] = [
+  () => DepthTexture2DArray.of(2, 1, []),
+  () => DepthTexture2DArray.of(2, 1, [[0, 0], [0]]),
+  () => DepthTextureMultisampled2D.of(2, 1, []),
+  () => DepthTexture2D.of(0, 1, []),
+];
+for (const make of wrong) {
+  try {
+    make();
+  } catch (e) {
+    console.log(`${e}`);
+  }
+}
+const places: Vec3f[] = [
+  { x: 0.4, y: 0.3, z: 0.3 },
+  { x: 0.9, y: 0.6, z: 0.1 },
+  { x: 0.6, y: 0.9, z: 0.45 },
+  { x: 0.1, y: 0.1, z: 0.6 },
+];
+const out: f32[] = [0, 0, 0, 0];
+shade(out, places, maps, maps, {}, 0.4);
+console.log(out);
+const one = DepthTexture2D.of(2, 1, [0.5, 0.75]);
+const four = DepthTextureMultisampled2D.of(2, 1, [
+  [0.5, 0.75],
+  [0.25, 1],
+  [0.5, 1],
+  [1, 0.625],
+]);
+console.log(one.load(vec2i(1, 0)), one.size(), four.samples(), four.load(vec2i(1, 0), 3));
+console.log(soft(one, four, {}, { x: 0.5, y: 0.5, z: 0.6 }));
+uses(gpuCode(shade));
+uses(gpuCode(soft));
+
+function uses<F>(code: GpuCode<F>): void {
+  show(code);
+  const { fields, ...block } = gpuBlock(code.params.filter((p) => p.kind == "value"));
+  const values = fields.map((f) => f.value);
+  console.log(
+    JSON.stringify({ block: code.name, variable: "gpu_block", ...block, fields: values }),
+  );
+}

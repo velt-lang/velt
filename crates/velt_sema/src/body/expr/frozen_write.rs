@@ -51,8 +51,11 @@ impl FnCx<'_, '_> {
         self.cx.frozen_through_proxy(span);
         let bool_ = self.cx.ty.bool_;
         let x = self.expr(object, None, Want::Borrow);
-        let cond = self.intrinsic(Intrinsic::IsFrozen, vec![x], bool_, span);
+        // `true`: not of a proxy with a `set` trap, which the write runs: it answers for the object.
+        let write = self.mk(H::Lit(hir::Lit::Bool(true)), bool_, span);
+        let cond = self.intrinsic(Intrinsic::IsFrozen, vec![x, write], bool_, span);
         let unit = self.cx.ty.unit;
+        let proxies = self.cx.program_constructs_proxies() && self.may_be_typed_proxy(t);
         let error = |cx: &mut Self, add: bool| {
             let name = cx.str_lit(&prop.name, prop.span);
             let name = ty::Str::of(name);
@@ -68,7 +71,21 @@ impl FnCx<'_, '_> {
             Some(Presence::Optional(flag)) => {
                 let o = self.expr(object, None, Want::Borrow);
                 let present = self.present_test(o, &prop.name, flag, span);
-                let (write, add) = (error(self, false), error(self, true));
+                let (write, mut add) = (error(self, false), error(self, true));
+                // On a proxy the property is defined, not added.
+                if proxies && !self.defining {
+                    self.defining = true;
+                    let define = error(self, true);
+                    self.defining = false;
+                    let o = self.expr(object, None, Want::Borrow);
+                    let proxy = self.intrinsic(Intrinsic::IsTypedProxy, vec![o], bool_, span);
+                    let kind = H::If {
+                        cond: Box::new(proxy),
+                        then: Box::new(define),
+                        els: Box::new(add),
+                    };
+                    add = self.mk(kind, unit, span);
+                }
                 let kind = H::If {
                     cond: Box::new(present),
                     then: Box::new(write),

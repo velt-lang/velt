@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use velt_common::{Diagnostic, Severity, Span};
 
 use super::case::{respell, Case, DirNames};
-use super::locate::Target;
+use super::locate::{Origin, Target};
 use super::{shown_path, Loader};
 
 /// How an import's messages name files: relative to the importer's directory `dir` for relative
@@ -115,6 +115,13 @@ impl Loader<'_, '_> {
             };
             let note = "file systems on Linux tell names apart by case, so Velt does on every OS";
             self.error(msg, vec![fix, note.to_string()], span);
+            return;
+        }
+        // An official package's name reads like a std module's.
+        if matches!(target.origin, Origin::Std(_))
+            && vpm::manifest::official_package(spec).is_some()
+        {
+            self.error(vpm::graph::not_provided(spec), vec![], span);
             return;
         }
         let notes: Vec<String> = target

@@ -1,0 +1,13 @@
+// A spread of such a view reads its numbers (#5849).
+class O {
+  p: { n: i32 } = { n: 0 };
+  q: { n: i32 }[] = [];
+  d: { a: { b: i32 } | null; k?: u8 } = { a: null };
+}
+const o = new O();
+const a: any = o;
+const seen = new Proxy<{ m: i32 }>({ m: 1 }, {});
+a.p = { n: 2.5, z: 1 };
+console.log(seen.m);
+const copy = { ...o.p };
+console.log(copy.n);

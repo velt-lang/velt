@@ -1,0 +1,74 @@
+// A texture with layers is written in a loop over the layers, the rows and the columns, each turn its
+// own pixel.
+import { gpu, vec2i, vec4f, WritableTexture2D, WritableTexture2DArray } from "velt/gpu";
+
+@gpu
+function no_layers(out: WritableTexture2DArray): void {
+  for (let y: i32 = 0; y < out.size().y; y++) {
+    for (let x: i32 = 0; x < out.size().x; x++) {
+      out.store(vec2i(x, y), 0, vec4f(1));
+    }
+  }
+}
+
+@gpu
+function layers_inside(out: WritableTexture2DArray): void {
+  for (let y: i32 = 0; y < out.size().y; y++) {
+    for (let x: i32 = 0; x < out.size().x; x++) {
+      for (let layer: i32 = 0; layer < out.layers(); layer++) {
+        out.store(vec2i(x, y), layer, vec4f(1));
+      }
+    }
+  }
+}
+
+@gpu
+function another_layer(out: WritableTexture2DArray): void {
+  for (let layer: i32 = 0; layer < out.layers(); layer++) {
+    for (let y: i32 = 0; y < out.size().y; y++) {
+      for (let x: i32 = 0; x < out.size().x; x++) {
+        out.store(vec2i(x, y), 0, vec4f(1));
+        out.store(vec2i(y, x), layer, vec4f(1));
+        out.store(vec2i(x, y), layer, vec4f(1));
+      }
+    }
+  }
+}
+
+@gpu
+function one_without(out: WritableTexture2DArray, one: WritableTexture2D): void {
+  for (let layer: i32 = 0; layer < out.layers(); layer++) {
+    for (let y: i32 = 0; y < out.size().y; y++) {
+      for (let x: i32 = 0; x < out.size().x; x++) {
+        one.store(vec2i(x, y), vec4f(1));
+      }
+    }
+  }
+}
+
+@gpu
+function written_number(out: WritableTexture2DArray): void {
+  for (let layer: i32 = 0; layer < 6; layer++) {
+    for (let y: i32 = 0; y < out.size().y; y++) {
+      for (let x: i32 = 0; x < out.size().x; x++) {
+        out.store(vec2i(x, y), layer, vec4f(1));
+      }
+    }
+  }
+}
+
+@gpu
+function leaves(out: WritableTexture2DArray): void {
+  let sum: f32 = 0;
+  for (let layer: i32 = 0; layer < out.layers(); layer++) {
+    for (let y: i32 = 0; y < out.size().y; y++) {
+      for (let x: i32 = 0; x < out.size().x; x++) {
+        sum += 1;
+        layer += 1;
+        if (x == 3) {
+          break;
+        }
+      }
+    }
+  }
+}

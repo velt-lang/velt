@@ -49,7 +49,7 @@ pub fn file_profiles(
     modules
         .iter()
         .map(|m| {
-            let profile = if m.is_std || m.is_dependency {
+            let profile = if m.is_std || m.is_dependency() {
                 Profile::Dependency
             } else {
                 profiles.of(&velt_tscompat::canonical(&sm.get(m.file).path))

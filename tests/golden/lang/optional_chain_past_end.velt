@@ -1,0 +1,71 @@
+// An element read that ends an optional chain gives `undefined` past the end of the array, as the
+// chain's type says: `xs?.[i]`, `o.xs?.[i]?.name`, `o?.xs[i]`, with `??`, in a test and as a value.
+
+interface User {
+  name: string;
+  tags?: { label: string }[];
+  scores: number[];
+  rows?: string[][];
+  mixed?: (string | null)[];
+  pair?: readonly [string, ...number[]];
+}
+class Box {
+  constructor(readonly items: string[] | null) {}
+  at(i: number): string | undefined {
+    return this.items?.[i];
+  }
+}
+
+function first(xs: number[] | null | undefined): number | undefined {
+  return xs?.[0];
+}
+
+function show(u: User | undefined, i: number): string {
+  const tag = u?.tags?.[i];
+  const score = u?.scores[i];
+  const cell = u?.rows?.[i]?.[1];
+  const parts = [
+    tag?.label ?? "no tag",
+    u?.tags?.[i]?.label.toUpperCase() ?? "none",
+    score === undefined ? "no score" : score.toFixed(1),
+    cell ?? "no cell",
+    (u?.scores?.[i] ?? -1) + 1,
+    u?.pair?.[i + 1] ?? "short",
+  ];
+  if (u?.scores[i]) {
+    parts.push("some");
+  }
+  return parts.join(", ");
+}
+
+function nullable(u: User, i: number): string {
+  const m = u.mixed?.[i];
+  return m === undefined ? "undefined" : m === null ? "null" : m;
+}
+
+const full: User = {
+  name: "full",
+  tags: [{ label: "a" }],
+  scores: [4],
+  rows: [["x", "y"], ["z"]],
+  mixed: ["m", null],
+  pair: ["p", 7],
+};
+const empty: User = { name: "empty", tags: [], scores: [], rows: [], mixed: [], pair: ["q"] };
+const bare: User = { name: "bare", scores: [] };
+for (const u of [full, empty, bare, undefined]) {
+  console.log(show(u, 0));
+  console.log(show(u, 1));
+}
+console.log(first([3]), first([]), first(null), first(undefined));
+console.log(nullable(full, 0), nullable(full, 1), nullable(full, 2), nullable(bare, 0));
+console.log(new Box(["i"]).at(0), new Box(["i"]).at(1), new Box(null).at(0));
+
+const words: string[] | undefined = first([1]) === 1 ? ["one"] : undefined;
+let i = 0;
+let all = "";
+let w: string | undefined;
+while ((w = words?.[i++]) !== undefined) {
+  all += w;
+}
+console.log(all, i, words?.[-1], words?.[0.5]);

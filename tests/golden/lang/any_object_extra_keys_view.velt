@@ -1,0 +1,31 @@
+// A write through a record view (`x as Record<string, any>`) of an object that keeps keys its type
+// lacks reaches such a key, or adds one, as a write through `any` does (#5360).
+interface N {
+  a: number;
+}
+
+const src = { a: 1, b: "x" };
+const v: any = src;
+const n: N = v;
+const back: any = n;
+const again: Record<string, any> = back;
+console.log(again["b"], Object.keys(again).join());
+again["a"] = 5;
+console.log(n.a, again["a"]);
+again["b"] = "changed";
+console.log(again["b"], back.b);
+again["c"] = 3;
+console.log(JSON.stringify(again), back.c);
+
+// A conversion's own type keeps its fields apart from what the view adds.
+interface Named {
+  name: string;
+}
+
+const named: Named = { name: "n", tag: 1 } as any;
+const view = named as any as Record<string, any>;
+view["tag"] = { deep: [1] };
+view["name"] = "m";
+view["size"] = 2;
+view["tag"].deep.push(2);
+console.log(named.name, JSON.stringify(named), Object.keys(view).join());

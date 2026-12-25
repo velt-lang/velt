@@ -1,0 +1,10 @@
+q! {"t":"b","y":"q!"}
+later
+{ t: 'a', x: 2, extra: 2 } { t: 'b', y: 'changed' }
+changed
+maybe
+[{"t":"b","y":"1?!"},{"t":"a","x":6}] 0
+["q",1,{"k":2,"v":"t"},{"k":1,"v":6}]
+5 2
+{"ok":true,"v":{"n":4,"z":2}} {"ok":true,"v":{"n":4,"z":2}}
+true {"s":1,"p":"p","more":true}

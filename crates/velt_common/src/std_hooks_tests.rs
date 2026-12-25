@@ -213,7 +213,7 @@ fn every_built_in_method_of_an_any_is_a_row() {
 fn text_faults_are_hooks_that_throw() {
     // `ToString`'s faults (text_faults.rs): each one in a hook module is a row of the table,
     // declared throwing (lazy std gives an unchecked hook its row's `throws`).
-    for name in TEXT_FAULTS {
+    for &name in TEXT_FAULTS {
         assert!(is_text_fault(name), "{name}");
         if name.ends_with("::anyNumberOfBig") || !name.starts_with("std/lang/hooks/") {
             continue;
@@ -246,4 +246,7 @@ fn fault_variants_are_hooks_named_as_the_table_names_them() {
         assert_eq!(fault_variant(f), Some(v));
     }
     assert_eq!(fault_variant("std/lang/hooks/proxy::anyHasSym"), None);
+    for f in crate::std_hooks::RANGE_FAULTS {
+        assert!(hooks.iter().any(|h| h == f.variant), "{}", f.variant);
+    }
 }

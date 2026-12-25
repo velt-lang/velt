@@ -174,7 +174,7 @@ pub enum Command {
         out: PathBuf,
         target: Option<String>,
     },
-    /// `velt cache generator-host --out <dir>`: write the host of std's JSON generators and its
+    /// `velt cache generator-host --out <dir>`: write the host of std's generators and its
     /// manifest into `<dir>/<target>`, as a toolchain carries it in `lib/generate-host` (for
     /// packaging a release).
     CacheGeneratorHost { out: PathBuf },

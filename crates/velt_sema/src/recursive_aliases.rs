@@ -65,7 +65,8 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> (Option<Vec<SourceModule>>, B
         .map(|(m, new)| SourceModule {
             path: m.path.clone(),
             is_std: m.is_std,
-            is_dependency: m.is_dependency,
+            package: m.package.clone(),
+            worker_class: m.worker_class,
             extra: m.extra,
             file: m.file,
             ast: ast::Module {
@@ -484,6 +485,7 @@ fn interface_field(f: &ast::ObjectTypeField) -> ast::Field {
         readonly: f.readonly,
         optional: f.optional,
         is_private: false,
+        is_protected: false,
         is_static: false,
         decorators: vec![],
         declared_only: false,

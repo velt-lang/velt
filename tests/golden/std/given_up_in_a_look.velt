@@ -1,0 +1,47 @@
+// check: no leaks
+// check: also with VELT_THREADS=1
+// A function nothing can wake any more, found while the waiters of a shared promise are looked at: it
+// is given up after that look, which still reads the joins the function holds. In `main`'s own task
+// and in a spawned one.
+
+function never(): Promise<number> {
+  return new Promise<number>((_res) => {});
+}
+
+async function joins(): Promise<void> {
+  const p = Promise.allSettled([never(), Promise.race([1])]).then((_x) => 1);
+  const q = Promise.all([p]);
+  q.catch(() => {});
+  void (async () => (async () => Promise.all([Promise.all([p, 7])]))())();
+}
+
+async function one(): Promise<void> {
+  const p = Promise.allSettled([never()]).then((_x) => 1);
+  const q = Promise.all([p]);
+  q.catch(() => {});
+  void (async () => Promise.all([Promise.all([p, 7])]))();
+}
+
+async function any(): Promise<void> {
+  const p = Promise.allSettled([never()]).then((_x) => 1);
+  void (async () => Promise.any([Promise.allSettled([p, never()]), Promise.allSettled([p])]))();
+  const q = Promise.all([p, p]);
+  q.catch(() => {});
+}
+
+async function all(name: string): Promise<void> {
+  for (let i = 0; i < 20; i++) {
+    await joins();
+    await one();
+    await any();
+  }
+  console.log(name);
+}
+
+async function main(): Promise<void> {
+  await all("main");
+  await spawn(all("spawned"));
+  await Promise.all([spawn(all("both")), spawn(all("both"))]);
+}
+
+main();

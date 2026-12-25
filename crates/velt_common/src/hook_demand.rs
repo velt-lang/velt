@@ -170,11 +170,15 @@ pub enum Construct {
     /// keys of an object its type lacks (std/lang/hooks/extra_keys.velt), which the objects of
     /// the types such a conversion builds keep (velt_vir `extra_keys.rs`).
     ExtraKeys,
+    /// The program's own code freezes objects or declares a key with only a getter (#6177): a write
+    /// through `any` may be refused, whose `TypeError` the write site throws
+    /// (velt_vir `any_set_site.rs`). Any other program's writes have no code for it.
+    Refusals,
 }
 
 impl Construct {
     /// Every construct, in bit order ([`ConstructSet`]).
-    pub const ALL: [Construct; 30] = [
+    pub const ALL: [Construct; 31] = [
         Construct::TextInt,
         Construct::TextUint,
         Construct::Format,
@@ -205,6 +209,7 @@ impl Construct {
         Construct::AddedProps,
         Construct::Cycles,
         Construct::ExtraKeys,
+        Construct::Refusals,
     ];
 
     /// The construct as the ICE names it.
@@ -244,6 +249,7 @@ impl Construct {
             Construct::AddedProps => "AddedProps (defineProperty of a property a type lacks)",
             Construct::Cycles => "Cycles (a class whose objects may form a cycle)",
             Construct::ExtraKeys => "ExtraKeys (an any converted to an object type)",
+            Construct::Refusals => "Refusals (an object or a key that refuses writes)",
         }
     }
 

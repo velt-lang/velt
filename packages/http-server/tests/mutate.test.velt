@@ -1,0 +1,201 @@
+// Damaged requests: whatever arrives, the server answers it the same whether it comes at once or
+// in pieces, and serves the next connection. More rounds, or others, than the tests take:
+// `VELT_FUZZ_ROUNDS` and `VELT_FUZZ_SEED` (fuzz/README.md).
+import { HttpRequest, HttpResponse, serve, serveHttp } from "../src/lib";
+import { connect, TcpStream } from "velt/net";
+import { timeout } from "velt/task";
+import { describe, expect, it } from "velt/test";
+
+/// A small deterministic generator (xorshift), so that a failure reproduces.
+class Rng {
+  #state: u64;
+
+  constructor(seed: u64) {
+    this.#state = seed;
+  }
+
+  below(n: usize): usize {
+    this.#state ^= this.#state << 13;
+    this.#state ^= this.#state >> 7;
+    this.#state ^= this.#state << 17;
+    return (this.#state % ((n == 0 ? 1 : n) as u64)) as usize;
+  }
+}
+
+const ROUNDS: i32 = Number(process.env["VELT_FUZZ_ROUNDS"] ?? "600") as i32;
+const SEED: u64 = Number(process.env["VELT_FUZZ_SEED"] ?? "619219") as u64;
+
+const SEEDS: string[] = [
+  "GET /a?b=c HTTP/1.1\r\nHost: x\r\nAccept: */*\r\nCookie: a=b\r\n\r\n",
+  "GET http://y/a HTTP/1.1\r\nHost: x\r\nConnection: keep-alive\r\n\r\n",
+  "OPTIONS * HTTP/1.1\r\nHost: x:80\r\n\r\n",
+  "HEAD / HTTP/1.0\r\nConnection: keep-alive\r\n\r\n",
+  "POST /a HTTP/1.1\r\nHost: x\r\nContent-Length: 11\r\n\r\nhello world",
+  "POST /a HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n6;a=b\r\n world\r\n0\r\n\r\n",
+  "POST /a HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nTE: trailers\r\n\r\nb\r\nhello world\r\n0\r\nX: y\r\n\r\n",
+  "PUT /a HTTP/1.1\r\nHost: x\r\nExpect: 100-continue\r\nContent-Length: 2\r\n\r\nok",
+  "GET /a HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n",
+];
+
+/// What a change puts in: bytes the grammar turns on, and pieces of requests.
+const PIECES: string[] = [
+  "\0",
+  "\t",
+  " ",
+  "\r",
+  "\n",
+  "\r\n",
+  "\r\n\r\n",
+  ":",
+  ";",
+  ",",
+  "\"",
+  "0",
+  "f",
+  "-",
+  "\u007f",
+  "é",
+  "Content-Length: 3\r\n",
+  "Transfer-Encoding: chunked\r\n",
+  "Transfer-Encoding: gzip\r\n",
+  "Connection: close\r\n",
+  "Host: z\r\n",
+  "0\r\n\r\n",
+  "ffffffffffffffff",
+  "HTTP/1.0",
+];
+
+/// `bytes` with a few changes: bits flipped, pieces put in, stretches cut out or written twice.
+function mutated(rng: Rng, bytes: u8[]): u8[] {
+  let out = [...bytes];
+  const changes = 1 + rng.below(3);
+  for (let c: usize = 0; c < changes; c++) {
+    const at = rng.below(out.length) as i64;
+    const some = at + (rng.below(12) as i64);
+    switch (rng.below(5)) {
+      case 0:
+        if (at < (out.length as i64)) {
+          out[at] ^= (1 << rng.below(8)) as u8;
+        }
+        break;
+      case 1:
+      case 2:
+        const piece = Buffer.from(PIECES[rng.below(PIECES.length)]);
+        out = out
+          .slice(0, at)
+          .concat([...piece])
+          .concat(out.slice(at));
+        break;
+      case 3:
+        out = out.slice(0, at).concat(out.slice(some));
+        break;
+      default:
+        out = out.slice(0, some).concat(out.slice(at));
+    }
+  }
+  return out;
+}
+
+/// What follows a damaged request: requests enough to end any head or body it left open (the
+/// server's limits are smaller), the last of which end the connection.
+const AFTER: string =
+  "GET /f HTTP/1.1\r\nHost: x\r\n\r\n".repeat(400) +
+  "GET /end HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n".repeat(40);
+
+/// All the server at `port` answers to `bytes` and `AFTER`, sent with a pause at each of `cuts`:
+/// without the dates and `100 Continue`.
+async function answer(port: number, bytes: u8[], cuts: usize[]): Promise<string> {
+  const c = await connect(`127.0.0.1:${port}`);
+  const got = spawn(rest(c));
+  try {
+    let from: usize = 0;
+    for (const cut of cuts) {
+      if (cut > from) {
+        await c.writeBytes(bytes, from as number, cut as number);
+        from = cut;
+        // The server reads what is there meanwhile; when it doesn't, the pieces arrive as one.
+        for (let i = 0; i < 20; i++) {
+          await yieldNow();
+        }
+      }
+    }
+    await c.writeBytes(bytes, from as number, bytes.length as number);
+    await c.write(AFTER);
+  } catch (e) {
+    // The server closed the connection before it had everything.
+  }
+  const all = await timeout(got, 20000);
+  c.close();
+  // `100 Continue` is for a body that has not come yet: that depends on the pieces.
+  return all.replace(/Date: [^\r]*\r\n/g, "").replaceAll("HTTP/1.1 100 Continue\r\n\r\n", "");
+}
+
+/// Whether two connections got the same answers. A reset, which a server that closes before it read
+/// everything may cause, can take the last of them away from the client (Windows drops what it
+/// did not read yet): then as far as the shorter goes.
+function alike(a: string, b: string): bool {
+  const [x, y] = [a.replace("<reset>", ""), b.replace("<reset>", "")];
+  return x == y || (a != x && y.startsWith(x)) || (b != y && x.startsWith(y));
+}
+
+/// What arrives on `c` until its end.
+async function rest(c: TcpStream): Promise<string> {
+  let all = "";
+  try {
+    while (true) {
+      const piece = await c.read(65536);
+      if (piece.length == 0) {
+        break;
+      }
+      all += Buffer.from(piece).toString("latin1");
+    }
+  } catch (e) {
+    all += "<reset>";
+  }
+  return all;
+}
+
+/// Sends `ROUNDS` damaged requests to the server at `port`, each at once and in pieces.
+async function run(port: number) {
+  const rng = new Rng(SEED);
+  let served = 0;
+  for (let i = 0; i < ROUNDS; i++) {
+    const bytes = mutated(rng, [...Buffer.from(SEEDS[rng.below(SEEDS.length)])]);
+    const cuts: usize[] = [rng.below(bytes.length), rng.below(bytes.length)];
+    cuts.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    const whole = await answer(port, bytes, []);
+    const pieces = await answer(port, bytes, cuts);
+    if (!alike(whole, pieces)) {
+      const text = JSON.stringify(Buffer.from(bytes).toString("latin1"));
+      expect(`${text} cut at ${cuts}: ${pieces}`).toBe(whole);
+    }
+    served += whole.startsWith("HTTP/1.1 200") ? 1 : 0;
+  }
+  // Neither all refused nor all taken.
+  expect(served).toBeGreaterThan(ROUNDS / 20);
+  expect(served).toBeLessThan(ROUNDS);
+  const url = `http://127.0.0.1:${port}/after`;
+  expect((await fetch(url)).status).toBe(200);
+}
+
+const LIMITS = { port: 0, maxHeadSize: 2048, maxBodySize: 4096 };
+
+describe("damaged requests", () => {
+  it("get one answer from serveHttp, at once or in pieces", async () => {
+    const server = await serveHttp(LIMITS, async (req: HttpRequest, res: HttpResponse) => {
+      const body = await req.bodyText();
+      res.send(`${req.method()} ${req.path()} ${body.length} ${req.header("host") ?? "-"}`);
+    });
+    await run(server.port);
+    await server.shutdown();
+  });
+
+  it("get one answer from serve, at once or in pieces", async () => {
+    const server = await serve(LIMITS, async (req: Request): Promise<Response> => {
+      const body = await req.text();
+      return new Response(`${req.method} ${req.url} ${body.length}`);
+    });
+    await run(server.port);
+    await server.shutdown();
+  });
+});

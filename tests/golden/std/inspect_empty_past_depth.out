@@ -1,0 +1,33 @@
+[ {}, { x: 1 }, { y: undefined }, { y: null } ]
+{ a: { b: [ {}, [Object], [Object], [Object] ] } }
+{ a: { b: [ Declared {}, [Set1] ] } }
+{ a: { b: { c: {} } } }
+{ a: { b: [ [Object], {} ] } } { z: 1 }
+{ a: { b: [ {}, [Object], [Object] ] } } [ [ {}, { any: undefined }, { inner: {} } ] ]
+{ a: { b: { empty: {}, full: [Object], list: [Array] } } }
+[ [ Map(2) { 'empty' => {}, 'full' => [Object] } ] ]
+{ kid: { kid: { kid: {} } } } [ { kid: { kid: [Object] } } ]
+{ a: { b: [ [Object] ] } } <ref *1> { kid: [Circular *1] }
+{
+  a: {
+    b: [
+      Uint8Array(0) [],
+      Float64Array(0) [],
+      Samples(0) [Int16Array] []
+    ]
+  }
+}
+{ a: { b: [ [Uint8Array], [Float64Array], [Samples [Int16Array]] ] } }
+{
+  a: { b: [ {}, { x: 1 }, [length]: 2 ] }
+}
+{
+  a: {
+    b: { c: { d: { empty: {}, full: [Object] } } }
+  }
+}
+{
+  a: {
+    b: { c: { d: { e: [Uint8Array] } } }
+  }
+}

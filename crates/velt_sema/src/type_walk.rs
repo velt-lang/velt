@@ -4,7 +4,7 @@
 
 use rustc_hash::FxHashMap;
 
-use crate::hir::{TyId, TyKind};
+use crate::hir::{Mentions, TyId, TyKind};
 use crate::types::{children, Types};
 
 /// The types a walk looks at before it remembers them: most end sooner, and then cost no table.
@@ -55,7 +55,8 @@ impl Types {
 
     /// Does `t` mention a type parameter?
     pub(crate) fn mentions_param(&self, t: TyId) -> bool {
-        self.any_in(t, &mut |_, k| matches!(k, TyKind::Param(_)))
+        self.table.may_mention(t, Mentions::PARAM)
+            && self.any_in(t, &mut |_, k| matches!(k, TyKind::Param(_)))
     }
 
     /// Does `f` hold for `t` or a type in it? Asked outermost first, up to the first it holds

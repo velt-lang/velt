@@ -3,7 +3,7 @@
 use rustc_hash::FxHashSet;
 use velt_common::Span;
 
-use super::ir::{Buffer, Const, Func, Item, Program, Struct, StructId};
+use super::ir::{Buffer, Const, ConstId, Func, Item, Program, Struct, StructId};
 
 /// Printed lines, each with where it stands in Velt.
 #[derive(Clone, Debug, Default)]
@@ -25,6 +25,8 @@ impl Text {
 pub(crate) trait Names {
     fn item(&self, i: Item) -> String;
     fn buffer(&self, b: Buffer) -> String;
+    /// The number of elements of the table `c`.
+    fn table(&self, c: ConstId) -> Option<usize>;
     /// The field at place `k` of `s`.
     fn field(&self, s: StructId, k: u32) -> String;
 }
@@ -39,7 +41,7 @@ pub(crate) trait Target {
     /// What a type needs to lie in memory as its numbers: `i` is one of [`Item::Memory`],
     /// [`Item::Load`] and [`Item::Store`].
     fn memory(&self, i: Item, program: &Program, names: &dyn Names) -> Text;
-    fn constant(&self, c: &Const, name: &str) -> Text;
+    fn constant(&self, c: &Const, name: &str, names: &dyn Names) -> Text;
     /// The function, whose variables are called `vars`; a parameter that is assigned has the name
     /// of [`super::names::param_symbol`] in its head. `atomic`: `ir::Program::atomic`.
     fn function(

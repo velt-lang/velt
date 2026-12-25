@@ -85,6 +85,15 @@ for name in await_chain await_deep hot_loop fanout_all fanout_all_throwing all_s
   BENCHES+=("$ROOT/bench/async/$name.velt")
 done
 
+# rows_of <name>: the arguments of a benchmark that runs one row, named by its argument, each of
+# which is a row here (`<name>/<argument>`); nothing for a program without arguments.
+rows_of() {
+  case $1 in
+    json/optional_fields)
+      echo write_parsed write_literal round absent reversed one_absent present integers ;;
+  esac
+}
+
 # count <name> <command...>: one line "<name>\t<instructions>\t<native ms>" on stdout.
 count() {
   local name=$1; shift
@@ -150,7 +159,13 @@ for src in "${BENCHES[@]}"; do
   exe="$OUT/$(echo "$name" | tr '/' '_')"
   echo "$name" >&2
   "$VELT" build --release --backend llvm "$src" -o "$exe" >&2
-  count "$name" "$exe" >> "$OUT_FILE"
+  rows=$(rows_of "$name")
+  if [ -z "$rows" ]; then
+    count "$name" "$exe" >> "$OUT_FILE"
+  fi
+  for row in $rows; do
+    count "$name/$row" "$exe" "$row" >> "$OUT_FILE"
+  done
   # The Node version of the same program, when there is one (bench/node/, bench/json/node/).
   js="$(dirname "$src")/node/$(basename "$name").js"
   if [ -f "$js" ] && command -v node > /dev/null; then

@@ -3,8 +3,14 @@
 // `getStringWidth(text, false)` counts them, and the column plans of `groupArrayElements`, read
 // from Node's output for arrays of strings of those widths. Run by `velt test std/`.
 import { describe, expect, it } from "velt/test";
-import { strByteAt, strByteLen } from "velt/lang/intrinsics";
-import { codePointWidth, displayWidth, utf16Units } from "velt/lang/hooks/inspect_layout_width";
+import { strByteAt, strByteLen, strDataAddress } from "velt/lang/intrinsics";
+import {
+  codePointWidth,
+  displayWidth,
+  plainText,
+  tableWidth,
+  utf16Units,
+} from "velt/lang/hooks/inspect_layout_width";
 import { planColumns } from "velt/lang/hooks/inspect_layout_columns";
 
 function units(s: string): u64 {
@@ -65,6 +71,27 @@ describe("displayWidth", () => {
     expect(codePointWidth(0x1f980)).toBe(2);
     expect(codePointWidth(0x10ffff)).toBe(1);
     expect(codePointWidth(0xd800)).toBe(1);
+  });
+
+  it("knows the long runs without the table", () => {
+    const wrong: u64[] = [];
+    for (let cp: u64 = 0x80; cp < 0x11000; cp++) {
+      if (codePointWidth(cp) != tableWidth(cp)) {
+        wrong.push(cp);
+      }
+    }
+    expect(wrong).toEqual([]);
+  });
+
+  it("tells printable ASCII from other text, wherever the other byte is", () => {
+    const plain = (s: string): bool => plainText(strDataAddress(s) as u64, 0, strByteLen(s) as u64);
+    expect(plain("")).toBe(true);
+    expect(plain("{ a: 1, b: 'some longer text ~' }")).toBe(true);
+    for (const other of ["é", "\t", "\x7f", "\x1f"]) {
+      for (let at = 0; at < 24; at++) {
+        expect(plain("x".repeat(at) + other + "y".repeat(24 - at))).toBe(false);
+      }
+    }
   });
 });
 

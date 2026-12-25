@@ -1,0 +1,6 @@
+import { key } from "acme/auth/keys";
+import { Session } from "./session";
+
+export function login(name: string): Session {
+  return new Session(name, key());
+}

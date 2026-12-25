@@ -23,7 +23,8 @@
 // launcher runs that version in the package, so every machine builds a commit with one compiler.
 // `allowNative` is the root package's list, sorted, each entry as `package.velt` writes it; a
 // workspace's lock has none. `native` pins the prebuilt library of every published target, so the
-// file is the same on every platform. The root package isn't listed. A workspace has one lockfile, at
+// file is the same on every platform. `registry` is the URL that `registries` named for a package's root,
+// so that a package locked from another registry isn't taken for it. The root package isn't listed. A workspace has one lockfile, at
 // its root, which lists its members.
 
 import {
@@ -53,6 +54,7 @@ type LockedJson = {
   name: string;
   version: string;
   source: string;
+  registry?: string;
   checksum?: string;
   dependencies?: string[];
   native?: Record<string, string>;
@@ -128,6 +130,7 @@ export class Lockfile {
     const packages: LockedPackage[] = [];
     for (const p of json.packages ?? []) {
       const locked = new LockedPackage(p.name, p.version, p.source);
+      locked.registry = p.registry ?? null;
       locked.checksum = p.checksum ?? null;
       locked.dependencies = p.dependencies ?? [];
       for (const [target, sum] of Object.entries(p.native ?? {})) {

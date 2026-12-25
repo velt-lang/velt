@@ -62,7 +62,9 @@ fn program(decl: &str, call: &str, field: &str) -> Loaded {
     let mut loaded = load_src_at(&dir.join("main.velt"), &src);
     let _ = std::fs::remove_dir_all(&dir);
     for m in &mut loaded.modules {
-        m.is_dependency |= m.path.ends_with("pool");
+        if m.path.ends_with("pool") {
+            m.package = Some("pool".into());
+        }
     }
     loaded
 }

@@ -116,7 +116,7 @@ impl Cx<'_> {
 /// site as its last argument (`at`, a `"path:line:col"` constant per site, like the hidden
 /// location argument of Rust's `#[track_caller]`), which its stops write into their messages:
 /// their panics get no suffix of their own ([`Cx::reports_own_site`]).
-const UNTRACKED: [&str; 13] = [
+const UNTRACKED: [&str; 14] = [
     velt_common::std_hook!(any_string),
     velt_common::std_hook!(any_concat_text),
     velt_common::std_hook!(any_concat_plain),
@@ -128,6 +128,7 @@ const UNTRACKED: [&str; 13] = [
     velt_common::std_hook!(any_join),
     velt_common::std_hook!(any_join_seen),
     velt_common::std_hook!(any_primitive),
+    velt_common::std_hook!(any_property_key),
     velt_common::std_hook!(any_primitive_plain),
     velt_common::std_hook!(any_prim_keep),
 ];
@@ -137,7 +138,7 @@ const UNTRACKED: [&str; 13] = [
 /// where no call site of the program's is at hand, so their stops report none rather than a line
 /// of std's.
 const SITELESS: [&str; 2] = [
-    velt_common::std_hook!(record_view_try_set_one),
+    velt_common::std_hook!(record_view_set_rest),
     velt_common::std_hook!(record_view_delete_one),
 ];
 
@@ -341,7 +342,7 @@ mod tests {
     #[test]
     fn record_view_stops_report_no_site() {
         for hook in [
-            velt_common::std_hook!(record_view_try_set_one),
+            velt_common::std_hook!(record_view_set_rest),
             velt_common::std_hook!(record_view_delete_one),
         ] {
             assert!(

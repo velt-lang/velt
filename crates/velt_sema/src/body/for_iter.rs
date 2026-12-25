@@ -321,8 +321,11 @@ impl FnCx<'_, '_> {
             place: false,
         };
         let pat = self.pattern(p.pattern, value.ty, ctx);
+        // Leaving it closes the generator, as a `finally` would.
+        self.f.try_depth += 1;
         self.enter_loop(p.label, false);
         let b = self.block(p.body);
+        self.f.try_depth -= 1;
         let label = self.exit_loop().hir_label();
         self.pop_scope();
         let body = hir::Block {
@@ -361,7 +364,13 @@ impl FnCx<'_, '_> {
         Self::push(out, S::Block(block), span);
     }
 
-    fn intrinsic_hir(&self, i: Intrinsic, args: Vec<hir::Expr>, ty: TyId, span: Span) -> hir::Expr {
+    pub(super) fn intrinsic_hir(
+        &self,
+        i: Intrinsic,
+        args: Vec<hir::Expr>,
+        ty: TyId,
+        span: Span,
+    ) -> hir::Expr {
         let kind = H::Call {
             callee: Callee::Intrinsic(i),
             args,

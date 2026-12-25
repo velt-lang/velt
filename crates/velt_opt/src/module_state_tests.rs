@@ -12,7 +12,8 @@ use velt_vir::vir::{
     StaticId, Stmt, Terminator,
 };
 
-/// The module state block: 32 bytes made on the first lookup; slots below `ready` may be read.
+/// The module state block: 32 bytes made on the first lookup, `ready` in the word before it; slots
+/// below `ready` may be read.
 struct Host {
     ready: u64,
     block: Option<u64>,
@@ -31,7 +32,9 @@ impl crate::interp::Host for Host {
                 match self.block {
                     Some(p) => Ok(p),
                     None => {
-                        let p = mem.alloc_heap(32, 8)?;
+                        let word = mem.alloc_heap(40, 8)?;
+                        mem.write(word, &self.ready.to_le_bytes())?;
+                        let p = word + 8;
                         mem.write(p, &[0; 32])?;
                         self.block = Some(p);
                         Ok(p)
@@ -180,15 +183,69 @@ fn a_lower_slot_after_a_higher_one_is_not_asked_again() {
     let p = optimized(&original, true);
     assert_eq!(run_main(&original, 0, u64::MAX).expect("runs").1, 2);
     assert_eq!(run_main(&p, 0, u64::MAX).expect("runs").1, 1, "{p}");
+    // The first lookup is of the highest slot, so the second one never needs the count.
+    assert!(!p.to_string().contains("ms.covers"), "{p}");
+    assert!(optimized(&two_slots(1, 3), true)
+        .to_string()
+        .contains("ms.covers"));
 }
 
 #[test]
-fn a_higher_slot_after_a_lower_one_is_checked() {
+fn a_higher_slot_after_a_lower_one_asks_again_only_when_not_initialized() {
     let original = two_slots(1, 3);
     let p = optimized(&original, true);
-    assert_eq!(run_main(&p, 0, u64::MAX).expect("runs").1, 2, "{p}");
+    assert_eq!(run_main(&p, 0, u64::MAX).expect("runs").1, 1, "{p}");
+    assert_eq!(run_main(&p, 0, 4).expect("runs").1, 1, "{p}");
     // Slot 3 is not initialized: the second access still stops.
     assert!(matches!(run_main(&p, 0, 2), Err(Trap::NoReturn(_))));
+}
+
+/// `s[0]; s[1]; s[2]`: the second lookup finds the count high enough, or the third one would not
+/// either.
+#[test]
+fn the_count_is_read_once() {
+    let env = env();
+    let mut fb = FuncBuilder::export("main", &[I64], I64);
+    let mut b = fb.block();
+    for slot in 0..3 {
+        let p = fb.local(Ptr);
+        b = env.lookup(&mut fb, b, slot, p);
+    }
+    fb.ret(b, int(0, I64));
+    let p = optimized(&env.program(fb), true);
+    assert_eq!(run_main(&p, 0, u64::MAX).expect("runs").1, 1, "{p}");
+    assert_eq!(p.to_string().matches("ms.covers").count(), 1, "{p}");
+    assert!(matches!(run_main(&p, 0, 2), Err(Trap::NoReturn(_))));
+}
+
+/// `s[1]; if (n) s[3]`: a call that never gets to slot 3 does nothing for it (#6401).
+#[test]
+fn the_count_is_read_at_the_higher_slot() {
+    let env = env();
+    let mut fb = FuncBuilder::export("main", &[I64], I64);
+    let n = fb.param(0);
+    let (p, q, c, r) = (fb.local(Ptr), fb.local(Ptr), fb.local(Bool), fb.local(I64));
+    let entry = fb.block();
+    let (more, exit) = (fb.block(), fb.block());
+    let b = env.lookup(&mut fb, entry, 1, p);
+    fb.assign(b, r, Rvalue::Use(int(0, I64)));
+    fb.assign(b, c, bin(BinOp::Ne, copy_local(n), int(0, I64)));
+    fb.branch(b, c, more, exit);
+    let b = env.lookup(&mut fb, more, 3, q);
+    fb.goto(b, exit);
+    fb.ret(exit, copy_local(r));
+    let p = optimized(&env.program(fb), true);
+    for n in [0, 1] {
+        assert_eq!(run_main(&p, n, u64::MAX).expect("runs").1, 1, "{p}");
+    }
+    let f = &p.funcs[0];
+    let asked = f.blocks.iter().find_map(|b| match &b.term {
+        Terminator::Call { args, next, .. } if args[1] == int(1, U64) => Some(next.0 as usize),
+        _ => None,
+    });
+    let after = &f.blocks[asked.expect("the first lookup")];
+    assert_eq!(after.stmts.len(), 1, "{p}");
+    assert!(matches!(after.term, Terminator::Goto(_)), "{p}");
 }
 
 #[test]

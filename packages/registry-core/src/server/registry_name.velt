@@ -1,0 +1,15 @@
+// registry-core (internal): which names a registry takes: package names, and no longer than the
+// contract says (docs/internals/contracts/manifest.md "Form"). A name of one segment may be longer in a
+// package that is never published, so the limit is not `isValidPackageName`'s.
+
+import { isRoot, isValidPackageName, MAX_NAME } from "../names";
+
+/** Whether a registry takes a package called `name`. */
+export function isRegistryName(name: string): bool {
+  return (name.length as i64) <= MAX_NAME && isValidPackageName(name);
+}
+
+/** Whether `name` is a root a registry may have. */
+export function isRegistryRoot(name: string): bool {
+  return (name.length as i64) <= MAX_NAME && isRoot(name);
+}

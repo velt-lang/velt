@@ -645,7 +645,8 @@ fn goldens_with_real_parser() {
         let m = velt_sema::SourceModule {
             path: "main".into(),
             is_std: false,
-            is_dependency: false,
+            package: None,
+            worker_class: Default::default(),
             extra: false,
             file: FileId(0),
             ast,

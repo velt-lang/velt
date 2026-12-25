@@ -1,6 +1,6 @@
 // velt-cli (internal): the members a selection names, in the order they can be built.
 
-import { splitScoped } from "registry-core";
+import { lastSegment } from "registry-core";
 import { isWorkspace, Member, segmentMatches, VpmError, Workspace } from "vpm";
 import { affectedMembers } from "./affected";
 import { Selection } from "./selection";
@@ -37,10 +37,9 @@ function dependencyOrder(workspace: Workspace): Member[] {
   return order;
 }
 
-/** Whether `-p <glob>` names the member: its name, or for `@org/server` the part after the scope. */
+/** Whether `-p <glob>` names the member: its name, or that name's last segment (`server`). */
 export function nameMatches(glob: string, name: string): bool {
-  const scoped = splitScoped(name);
-  return segmentMatches(glob, name) || (scoped != null && segmentMatches(glob, scoped[1]));
+  return segmentMatches(glob, name) || segmentMatches(glob, lastSegment(name));
 }
 
 /** The members `selection` names, each after the ones it depends on. Every glob has to match one. */

@@ -29,6 +29,8 @@ const MAX_RESERVE: i64 = 4194304;
 const MAX_DIRECT: i64 = 262144;
 /** The most a chunked body's trailer may hold (as a response head). */
 const MAX_TRAILER: i64 = 409600;
+/** How many bytes of size lines, beyond what the chunks' data accounts for, a body may have. */
+const MAX_EXCESS: i64 = 16384;
 /** Below this many bytes still to come, `next` copies out of the connection's buffer. */
 const DIRECT: i64 = 16384;
 
@@ -51,6 +53,8 @@ export class BodyReader {
   private phase: i64 = SIZE;
   /** The bytes of the trailer read so far. */
   private trailer: i64 = 0;
+  /** The bytes of its size lines beyond what its data accounts for. */
+  private excess: i64 = 0;
   private keep: bool;
   /** The body is complete (and the connection given back or closed). */
   done: bool = false;
@@ -85,7 +89,7 @@ export class BodyReader {
   }
 
   /** Reads more from the connection: `cut()` at its end unless the body ends with it. */
-  private async more(): Promise<bool, IoError | AbortError> {
+  private async more(): Promise<bool> throws IoError | AbortError {
     if (await this.conn.fill()) {
       return true;
     }
@@ -99,7 +103,7 @@ export class BodyReader {
   }
 
   /** The next piece of the body, at most `max` bytes; `[]` once it is complete. */
-  async next(max: i64): Promise<u8[], IoError | AbortError> {
+  async next(max: i64): Promise<u8[]> throws IoError | AbortError {
     while (!this.done) {
       if (this.framing == BODY_CHUNKED && this.phase != DATA) {
         await this.chunkHead();
@@ -134,7 +138,7 @@ export class BodyReader {
   }
 
   /** Up to `want` bytes read from the socket into a new array (none at the body's end). */
-  private async direct(want: i64): Promise<u8[], IoError | AbortError> {
+  private async direct(want: i64): Promise<u8[]> throws IoError | AbortError {
     const size = want < MAX_DIRECT ? want : MAX_DIRECT;
     const piece: u8[] = Buffer.allocUnsafe(size as usize);
     const n = await this.readInto(piece, 0, size);
@@ -150,7 +154,7 @@ export class BodyReader {
    * Reads what arrives next on the connection into `out[from..to]`: the bytes read, 0 at the end
    * of a body that ends with its connection.
    */
-  private async readInto(out: u8[], from: i64, to: i64): Promise<i64, IoError | AbortError> {
+  private async readInto(out: u8[], from: i64, to: i64): Promise<i64> throws IoError | AbortError {
     const c = this.conn;
     while (true) {
       let n: number | null = 0;
@@ -193,7 +197,7 @@ export class BodyReader {
   }
 
   /** The rest of the body, in one array. */
-  async all(): Promise<u8[], IoError | AbortError> {
+  async all(): Promise<u8[]> throws IoError | AbortError {
     if (this.done) {
       return [];
     }
@@ -225,7 +229,7 @@ export class BodyReader {
   }
 
   /** `all` for a body of known length: read into its array, which is copied only past 4 MiB. */
-  private async allSized(): Promise<u8[], IoError | AbortError> {
+  private async allSized(): Promise<u8[]> throws IoError | AbortError {
     const c = this.conn;
     const total = this.left;
     let out: u8[] = Buffer.allocUnsafe((total < MAX_RESERVE ? total : MAX_RESERVE) as usize);
@@ -250,7 +254,7 @@ export class BodyReader {
   }
 
   /** A chunk's size line, the CRLF after its data, or the trailer after the last one. */
-  private async chunkHead(): Promise<void, IoError | AbortError> {
+  private async chunkHead(): Promise<void> throws IoError | AbortError {
     const c = this.conn;
     while (true) {
       const lf = c.buf.indexOf(10, c.pos);
@@ -293,6 +297,12 @@ export class BodyReader {
       const size = chunkSize(c.buf, line, end);
       if (size < 0) {
         throw this.bad("chunk size");
+      }
+      // As the server counts (Go's rule): 16 bytes of a line are free, two for each of its data.
+      const extra = this.excess + end - line - 16 - 2 * (size < MAX_EXCESS ? size : MAX_EXCESS);
+      this.excess = extra > 0 ? extra : 0;
+      if (extra > MAX_EXCESS) {
+        throw this.bad("chunk extensions too large");
       }
       if (size == 0) {
         this.phase = TRAILER;

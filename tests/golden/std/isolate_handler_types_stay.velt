@@ -1,0 +1,26 @@
+// check: no leaks
+// check: also with VELT_THREADS=4
+// An installed handler (#5224) is copied once for each worker with what it reaches, not shared with
+// another thread: a function type it reaches doesn't make `main`'s closures of that type cross. Here
+// `main` keeps an async closure that changes what it captured in a list of the type the handler
+// reads, and calls it on its own task, as in JavaScript. Each worker's copy of the list holds a copy
+// of that closure with a variable of its own, not `main`'s, nor another worker's.
+import { installOnWorkers, workerCount } from "velt/task";
+
+async function main() {
+  let ticks = 0;
+  const jobs: (() => Promise<void>)[] = [];
+  jobs.push(async (): Promise<void> => {
+    ticks += 1;
+  });
+  const inst = installOnWorkers((k: number): number => k + jobs.length);
+  await jobs[0]();
+  await jobs[0]();
+  const seen: number[] = [];
+  for (let w = 0; w < workerCount(); w++) {
+    seen.push(await inst.spawnOn(w, async (f: (k: number) => number): Promise<number> => f(1)));
+  }
+  console.log(ticks, seen.every((n: number): boolean => n === 2));
+}
+
+await main();

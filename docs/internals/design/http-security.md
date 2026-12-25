@@ -67,12 +67,12 @@ A change to a parser keeps to three rules:
 | Large heads | CVE-2018-12121 (Node) | 16 KiB and 100 headers, then 431 | `framing` |
 | Heads and bodies that arrive slowly | CVE-2007-6750 (Apache), CVE-2018-12122 (Node) | a time limit for each, then 408 | `connections` |
 | Large bodies | | 8 MiB, then 413 | `handlers`, `injection` |
-| A client that does not read its response | CVE-2019-9517, CVE-2019-9511 (HTTP/2) | **Open** (#1566) | |
-| Endless chunk extensions and trailers | CVE-2023-39326 (Go), CVE-2024-22019 (Node) | 4 KiB a line, and 16 KiB of a body's lines beyond what its data accounts for (Go's rule), then 413 | `malformed` |
-| Keys chosen to collide in a map | CVE-2011-4815 (Ruby), CVE-2017-11499 (Node) | **Open**: the seed is fixed | |
+| A client that does not read its response | CVE-2019-9517, CVE-2019-9511 (HTTP/2) | `writeTimeout`: 60 s without the peer acknowledging a byte, then the connection closes; HTTP/2: the stream is reset | `write_timeout` |
+| Endless chunk extensions and trailers | CVE-2023-39326 (Go), CVE-2024-22019 (Node) | 4 KiB a line, and 16 KiB of a body's lines beyond what its data accounts for (Go's rule), then 413; `fetch`: the same for extensions, 400 KiB of trailers, then `EPROTO` | `malformed`, `fetch/strict` |
+| Keys chosen to collide in a map | CVE-2011-4815 (Ruby), CVE-2017-11499 (Node) | a map whose keys pile up places them by a secret of its own | `std/lang/map/spread` |
 | Many multipart parts, long boundaries | CVE-2023-24998 (Commons FileUpload) | parts have no limit of their own: 8 MB of the smallest take 0.2 s and 42 MB; a boundary has at most 70 characters (RFC 2046) | `fetch/bodies` |
 | Many connections | | **Open**: no limit to set | |
-| Bodies that decompress to far more | | **Open**: no limit to set | |
+| Bodies that decompress to far more | | the server decompresses none; `maxOutputLength` in `velt/compress`; `fetch` has no limit, as in Node | golden `std/compress_max_output` |
 
 ## HTTP/2
 
@@ -81,10 +81,16 @@ A change to a parser keeps to three rules:
 | Streams opened and reset | CVE-2023-44487 | GOAWAY | `h2/limits` |
 | CONTINUATION frames without end | CVE-2023-45288 (Go), CVE-2024-27316 (Apache) | GOAWAY | `h2/protocol` |
 | Empty DATA frames | CVE-2019-9518 | GOAWAY | `h2/limits` |
-| Floods of PING, SETTINGS, PRIORITY; resets a client provokes; empty header names | CVE-2019-9512, CVE-2019-9513, CVE-2019-9514, CVE-2019-9515, CVE-2019-9516, CVE-2020-11080, CVE-2025-8671 | **Open**: not tested | |
+| Floods of PING and SETTINGS whose answers are not read | CVE-2019-9512, CVE-2019-9515 | nothing more is read while 1 MB waits, then `writeTimeout` | `h2/floods` |
+| Floods of PRIORITY | CVE-2019-9513 | ignored | `h2/floods` |
+| Resets a client provokes; empty header names | CVE-2019-9514, CVE-2025-8671, CVE-2019-9516 | GOAWAY | `h2/floods` |
+| SETTINGS with many entries | CVE-2020-11080 | a new window is applied once a frame | `h2/floods` |
+| Header blocks that decode to far more | CVE-2016-6581 (hpack) | 431 past 16 KiB decoded; the table has 4 KiB | `h2/floods` |
 
 ## WebSocket
 
 | Kind | Known from | Velt | Tests |
 |---|---|---|---|
-| Control frames too long or in pieces, message limits, a wrong `Origin` | | **Open**: not all tested | |
+| Frames that break the rules: unmasked, control frames too long or in pieces, reserved bits, invalid UTF-8 | | the connection closes with 1002 or 1007 | `std/net/websocket/protocol` |
+| Messages too long, in one frame or in many | | 64 MiB, then 1009 | `std/net/websocket/protocol` |
+| A page of another origin that connects with the user's cookies | CVE-2024-26135 (MeshCentral) | left to the handler, which has the `Origin` header, as in Node's `ws` | `websocket/accept` |

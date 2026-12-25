@@ -1,0 +1,25 @@
+// A type that refers to itself with its parameter in an object type grows without end: it is
+// refused where a value of it is held as `any`, too.
+interface Chain<X> {
+  v: X;
+  next?: Chain<{ x: X }>;
+}
+interface Fork<X> {
+  v: X;
+  next: Fork<{ k: "a"; a: X } | { k: "b" }>[];
+}
+
+function chain(): string[] {
+  const c = JSON.parse<Chain<string>>("{}");
+  const held: any = c;
+  return Object.keys(held);
+}
+
+function fork(f: Fork<number>): string[] {
+  const held: any = f;
+  return Object.keys(held);
+}
+
+function main() {
+  console.log(chain(), typeof fork);
+}

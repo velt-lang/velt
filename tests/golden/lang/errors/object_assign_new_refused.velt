@@ -1,0 +1,48 @@
+// A source with own fields that the new object would be without: an instance of a subclass, or a
+// `private` field, which is an own property as any other (#617). A `#field` is none.
+class Base {
+  x = 1;
+}
+class More extends Base {
+  y = 2;
+}
+const base: Base = new More();
+const make = (): Base => base;
+const all = [base];
+console.log(Object.assign({}, base));
+console.log(Object.assign({}, { a: 1 }, make()));
+console.log(Object.assign({}, all[0]));
+console.log(Object.assign({}, base as Base));
+console.log(Object.assign({}, all.length > 0 ? base : make()));
+function copy(b: Base | null) {
+  return Object.assign({}, b);
+}
+console.log(copy(base));
+function merge<T extends object>(t: T) {
+  return Object.assign({}, t, { z: 1 });
+}
+console.log(merge({ a: 1 }), merge(new More()));
+console.log(merge(base));
+console.log(Object.assign({}, new Base()), Object.assign({}, new More()));
+class Hidden {
+  a = 1;
+  private h = 2;
+  sum() {
+    return this.a + this.h;
+  }
+}
+class Inner extends Hidden {
+  b = 3;
+}
+class Es {
+  a = 1;
+  #h = 2;
+  sum() {
+    return this.a + this.#h;
+  }
+}
+const es = new Es();
+const hidden: any = new Hidden();
+console.log(Object.assign({}, new Hidden()));
+console.log(Object.assign({}, es), Object.assign({}, hidden), merge(es));
+console.log(merge(new Inner()));

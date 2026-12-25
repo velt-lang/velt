@@ -1,0 +1,3 @@
+export function key(): i64 {
+  return 42;
+}

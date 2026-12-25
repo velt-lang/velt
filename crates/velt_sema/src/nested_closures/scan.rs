@@ -103,6 +103,33 @@ impl Scan {
         });
     }
 
+    /// The names that `params`, each a name and its pattern, bind.
+    pub(super) fn bound<'a>(
+        params: impl Iterator<Item = (&'a ast::Ident, &'a Option<ast::Pattern>)>,
+    ) -> Scan {
+        let mut s = Scan::default();
+        for (name, pattern) in params {
+            match pattern {
+                Some(q) => s.pattern(q),
+                None => {
+                    s.binds.insert(name.name.clone());
+                }
+            }
+        }
+        s
+    }
+
+    /// The names of the variables that `stmts` declare themselves, not in blocks inside them.
+    pub(super) fn declared<'a>(stmts: impl Iterator<Item = &'a ast::Stmt>) -> Scan {
+        let mut s = Scan::default();
+        for v in stmts {
+            if let S::Var(v) = &v.kind {
+                s.pattern(&v.pattern);
+            }
+        }
+        s
+    }
+
     pub(super) fn params(&mut self, ps: &[ast::Param]) {
         for p in ps {
             match &p.pattern {

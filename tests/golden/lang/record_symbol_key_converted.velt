@@ -1,0 +1,72 @@
+// A record with a symbol key, converted from an `any` to an object type that lacks the key: the
+// object keeps it, as the record it is in Node (#6123; sigx's `<p>{copy}</p>` of a copied vnode).
+// `pick`'s `{} as Pick<T, K>` makes such objects of their own, not views of the record.
+const TAG: unique symbol = Symbol("tag");
+const SAME = Symbol("tag");
+const LATER = Symbol("later");
+
+type Node = { type: string; next: any };
+type Part = { type: string };
+
+function pick<T, K extends keyof T>(o: T, k: K): Pick<T, K> {
+  const r = {} as Pick<T, K>;
+  r[k] = o[k];
+  return r;
+}
+
+function tag(n: Node): string {
+  return n.type + " " + String((n as any)[TAG]);
+}
+
+const proxy: any = new Proxy({ x: 1 }, {});
+console.log(proxy.x, pick({ x: 2, y: 3 }, "x"));
+
+const record: Record<string, any> = { type: "b", next: null };
+record[TAG] = 1;
+const a: any = record;
+console.log(tag(a));
+
+const node: Node = a;
+const n: any = node;
+console.log(n[TAG], TAG in n, n[SAME], SAME in n, n[LATER], LATER in n);
+console.log(Object.keys(n).join(), JSON.stringify(n));
+
+// Through a second conversion, and a copy.
+const part: Part = n;
+const p: any = part;
+console.log(p[TAG], TAG in p, p[SAME], p.next);
+const copy: any = { ...n };
+console.log(copy[TAG], SAME in copy, copy.type);
+
+// Written, deleted, written again.
+const own: Node = { ...a } as any;
+const o: any = own;
+o[TAG] = 2;
+o[LATER] = 3;
+console.log(o[TAG], o[LATER]);
+delete o[TAG];
+console.log(o[TAG], TAG in o, tag(o));
+o[TAG] = 4;
+console.log(o[TAG], TAG in o);
+const bare: Node = { ...a } as any;
+const b: any = bare;
+console.log(Object.hasOwn(n, TAG), Object.hasOwn(n, SAME), Object.hasOwn(b, TAG));
+console.log(delete b[TAG], b[TAG], TAG in b);
+const after: any = { ...b };
+console.log(after[TAG], after.type);
+
+// To a type that has the key: a field of its own, which the record's symbol fills.
+type Branded = { type: string; [TAG]?: number };
+type Needs = { [SAME]: string; type: string };
+const branded: Branded = a;
+console.log(branded[TAG], TAG in branded, (branded as any)[TAG], Object.keys(branded as any).join());
+const both: any = { type: "t" } as Record<string, any>;
+both[SAME] = "same";
+const lacks: Branded = both;
+const needs: Needs = both;
+console.log(lacks[TAG], (lacks as any)[TAG], needs[SAME], (needs as any)[SAME]);
+
+// An object without a source, and values that are no object.
+const plain: Node = { type: "p", next: null };
+const q: any = plain;
+console.log(q[TAG], TAG in q, ("s" as any)[TAG], (5 as any)[TAG]);

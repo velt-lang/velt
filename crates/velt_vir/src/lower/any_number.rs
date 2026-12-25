@@ -20,9 +20,9 @@
 //! A write through `any` to an integer type keeps the value it was given or stops: `x.a = 1.5`
 //! on an `i32` field, `x.b = 300` on a `u8` one (`Glue::AnyNumericExact`). A float narrowed
 //! rounds, as a typed write does: `0.1` on an `f32` field. A value of the field's own type never
-//! gets here. An argument of the program's own function passed through `any` converts the same
-//! way (`Glue::AnyNumericArg`, #2533), except that `-0` is `0`: a `Math.round(-0.2)` passed on
-//! loses nothing an integer could keep. So does an argument for a parameter whose type is a type
+//! gets here. `-0` is `0`: a `Math.round(-0.2)` written loses nothing an integer could keep
+//! (#5433). An argument of the program's own function passed through `any` converts the same
+//! way (#2533). So does an argument for a parameter whose type is a type
 //! parameter of a std class (`set(key: K, …)`, `add(value: T)` of a `Map<i32, …>`, `Set<u8>`,
 //! #5563). The key of a lookup in one (`has`, `get`, `delete`) that the type can't hold is not
 //! there, as in JavaScript (`Glue::AnyNumericFits`; any_ready.rs `any_lookup`). All of these
@@ -31,7 +31,7 @@
 
 use velt_sema::hir::{self, IntTy, TyId, TyKind};
 
-use super::any::{SLOT_NUMBER, TAG_NUMBER};
+use super::any::{SLOT_NUMBER, TAG_NUMBER, TAG_STRING};
 use super::glue::{Glue, VtableKey, SLOT_DROP};
 use super::{cint, FnLower};
 use crate::vir::{
@@ -47,9 +47,7 @@ pub(super) enum Numeric {
     Stops,
     /// So does a number the integer type can't hold (module docs).
     Exact,
-    /// As `Exact`, for an argument: `-0` converts to `0` (module docs).
-    ExactArg,
-    /// As `ExactArg`, giving `false` where that stops: a lookup's key (module docs).
+    /// As `Exact`, giving `false` where that stops: a lookup's key (module docs).
     Fits,
 }
 
@@ -62,6 +60,36 @@ impl FnLower<'_, '_> {
         let (_, desc) = self.any_parts(v, t);
         let tag = self.any_tag_of(desc);
         self.rvalue_temp(Ty::I64, Rvalue::Cast(tag, Ty::I64))
+    }
+
+    /// `AnyTag(a) == <a string's tag>` (sema `in_any_key.rs`): whether the descriptor is a
+    /// string's, as `any_unbox` of a string tests it, so that one after this test has none left.
+    /// `None` for any other operator or operands.
+    pub(super) fn any_string_test(
+        &mut self,
+        op: hir::BinOp,
+        lhs: &hir::Expr,
+        rhs: &hir::Expr,
+    ) -> Option<Operand> {
+        let hir::ExprKind::Call {
+            callee: hir::Callee::Intrinsic(hir::Intrinsic::AnyTag),
+            args,
+        } = &lhs.kind
+        else {
+            return None;
+        };
+        let string =
+            matches!(rhs.kind, hir::ExprKind::Lit(hir::Lit::Int(k)) if k == TAG_STRING as u128);
+        let ([a], true, hir::BinOp::Eq) = (args.as_slice(), string, op) else {
+            return None;
+        };
+        let t = self.sub(a.ty);
+        let v = self.expr(a);
+        let (_, desc) = self.any_parts(v, t);
+        let imp = self.cx.hir.any_impl().unwrap_or(0);
+        let str_ty = self.cx.str_ty();
+        let want = self.vtable_addr(VtableKey::Impl(imp, str_ty));
+        Some(self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc, want)))
     }
 
     /// `AnyToNumber(a)`: one call of the value's `ToNumber` slot.
@@ -125,7 +153,6 @@ impl FnLower<'_, '_> {
             && (self.any_write || !self.cast_error_caught());
         let g = match (self.any_write, stops) {
             (true, _) if lookup => Glue::AnyNumericFits,
-            (true, _) if self.any_exact_args => Glue::AnyNumericArg,
             (true, _) => Glue::AnyNumericExact,
             (_, true) => Glue::AnyNumericOrError,
             _ => Glue::AnyNumeric,
@@ -221,13 +248,14 @@ impl FnLower<'_, '_> {
     }
 
     fn any_to_exact_number(&mut self, a: &hir::Expr, ty: TyId) -> Operand {
-        let outer = (self.any_write, self.any_exact_args);
+        let outer = (self.any_write, self.any_exact_args, self.keeps_members);
         let t = self.sub(ty);
         // A shared instance's type is asked by its glue (shape/glue.rs).
         self.any_write = !self.cx.mentions_ph(t) && self.integer_number(t);
         self.any_exact_args = true;
+        self.keeps_members = true;
         let v = self.any_to(a, ty);
-        (self.any_write, self.any_exact_args) = outer;
+        (self.any_write, self.any_exact_args, self.keeps_members) = outer;
         v
     }
 
@@ -245,7 +273,7 @@ impl FnLower<'_, '_> {
         how: Numeric,
     ) {
         let stops = !matches!(how, Numeric::Asks | Numeric::Fits);
-        let exact = matches!(how, Numeric::Exact | Numeric::ExactArg | Numeric::Fits);
+        let exact = matches!(how, Numeric::Exact | Numeric::Fits);
         let vt = self.cx.ty(ty);
         let dest = self.deref_param(out, ty);
         let (data, desc) = (
@@ -371,7 +399,8 @@ impl FnLower<'_, '_> {
             }
         };
         if exact {
-            self.any_write_keeps_float(&f, &v, (ty, how));
+            let ok = self.float_kept(&f, &v, ty);
+            self.any_write_fits(ok, ty, how);
         }
         self.assign(dest, Rvalue::Use(v));
         self.goto(yes);
@@ -398,35 +427,6 @@ impl FnLower<'_, '_> {
         let top = Operand::Const(Const::Float(top), Ty::F64);
         let under = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Lt, f.clone(), top));
         self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::BitAnd, same, under))
-    }
-
-    /// Stops unless `kept`, the `f64` number `f` as the integer type `ty`, is `f`. Past the top
-    /// a 64-bit integer saturates to a value that reads back as `f`, and an integer has no `-0`
-    /// (an argument's `-0` is `0`).
-    fn any_write_keeps_float(&mut self, f: &Operand, kept: &Operand, (ty, how): (TyId, Numeric)) {
-        let vt = self.cx.ty(ty);
-        let ok = self.float_kept(f, kept, ty);
-        if how != Numeric::Exact {
-            return self.any_write_fits(ok, ty, how);
-        }
-        // Only a 0 can be `-0`, so only it is divided by.
-        let fits = Place::local(self.temp(Ty::Bool));
-        self.assign(fits.clone(), Rvalue::Use(ok.clone()));
-        let is_zero = self.rvalue_temp(
-            Ty::Bool,
-            Rvalue::Binary(BinOp::Eq, kept.clone(), cint(0, vt)),
-        );
-        let (zero, done) = (self.new_block(), self.new_block());
-        self.branch(is_zero, zero, done);
-        self.switch_to(zero);
-        let one = Operand::Const(Const::Float(1.0), Ty::F64);
-        let inv = self.rvalue_temp(Ty::F64, Rvalue::Binary(BinOp::Div, one, f.clone()));
-        let down = Operand::Const(Const::Float(f64::NEG_INFINITY), Ty::F64);
-        let signed = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, inv, down));
-        self.assign(fits.clone(), Rvalue::Binary(BinOp::BitAnd, ok, signed));
-        self.goto(done);
-        self.switch_to(done);
-        self.any_write_fits(Operand::Copy(fits), ty, how);
     }
 
     /// Stops unless `kept`, the integer `i` of the type `st` as the integer type `ty`, is `i`.

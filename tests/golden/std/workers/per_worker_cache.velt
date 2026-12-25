@@ -1,0 +1,24 @@
+// check: no leaks
+// check: also with VELT_THREADS=4
+// A module listed in `workers.perWorker` (#5224) may be changed by the workers' handlers: each
+// changes its own copy (a cache), and `main` keeps its own.
+import { installOnWorkers, workerCount } from "velt/task";
+import { cacheSize, cached } from "./_mods/cache";
+
+async function main() {
+  cached("main");
+  const inst = installOnWorkers((key: string): number => cached(key));
+  const sizes: number[] = [];
+  for (let w = 0; w < workerCount(); w++) {
+    sizes.push(
+      await inst.spawnOn(w, async (f: (key: string) => number): Promise<number> => {
+        f("a");
+        return f("b");
+      }),
+    );
+  }
+  console.log("each worker its own copy:", sizes.every((s) => s === 3));
+  console.log("main:", cacheSize());
+}
+
+await main();

@@ -168,7 +168,11 @@ impl FnLower<'_, '_> {
             let nums: [Place; 3] =
                 std::array::from_fn(|i| self.field_place(&res, rty, i as u32 + 1));
             let (tag, cut) = Self::array_tag(&name, base.as_deref());
-            self.within_depth(buf, depth, &cut, None, |lw, child| {
+            let cut = |lw: &mut Self| {
+                let arr = lw.content(&values, vty);
+                lw.push_cut_array(buf, &arr, (&name, &tag, &cut), depth);
+            };
+            self.within_depth_by(buf, depth, cut, None, |lw, child| {
                 let arr = lw.content(&values, vty);
                 lw.push_array_name(buf, &arr, &name, &tag);
                 if !lw.hidden_on() {
@@ -191,7 +195,11 @@ impl FnLower<'_, '_> {
             // limit. A program's subclass of a std class also shows the std class, as Node tags
             // a typed array's subclass (`V(2) [Int16Array] [ 0, 5 ]`, `[V [Int16Array]]`).
             let (tag, cut) = Self::array_tag(&name, base.as_deref());
-            self.within_depth(buf, depth, &cut, None, |lw, _| {
+            let cut = |lw: &mut Self| {
+                let arr = lw.content(&res, rty);
+                lw.push_cut_array(buf, &arr, (&name, &tag, &cut), depth);
+            };
+            self.within_depth_by(buf, depth, cut, None, |lw, _| {
                 let arr = lw.content(&res, rty);
                 lw.push_array_name(buf, &arr, &name, &tag);
                 lw.format_nested(buf, &res, rty, depth);
@@ -215,6 +223,37 @@ impl FnLower<'_, '_> {
             Some(base) => (format!("[{base}] "), format!("[{name} [{base}]]")),
             None => (String::new(), format!("[{name}]")),
         }
+    }
+
+    /// The array whose content is at `arr` past the depth limit: `cut` (`[Uint8Array]`), but an
+    /// empty one is shown (`Uint8Array(0) []`), as Node looks at its entries first. At `%o`'s
+    /// depth its hidden entries count, so it is cut.
+    fn push_cut_array(
+        &mut self,
+        buf: &Operand,
+        arr: &Place,
+        (name, tag, cut): (&str, &str, &str),
+        depth: &Operand,
+    ) {
+        let (full_bb, empty_bb, done) = (self.new_block(), self.new_block(), self.new_block());
+        if self.hidden_on() {
+            let plain_bb = self.new_block();
+            let hidden = self.hidden_depth(depth);
+            self.branch(hidden, full_bb, plain_bb);
+            self.switch_to(plain_bb);
+        }
+        let len = Operand::Copy(proj(arr, Proj::Field(1)));
+        let some = Rvalue::Binary(BinOp::Ne, len, cint(0, Ty::U64));
+        let some = self.rvalue_temp(Ty::Bool, some);
+        self.branch(some, full_bb, empty_bb);
+        self.switch_to(empty_bb);
+        self.push_array_name(buf, arr, name, tag);
+        self.push_text(buf, "[]");
+        self.goto(done);
+        self.switch_to(full_bb);
+        self.push_text(buf, cut);
+        self.goto(done);
+        self.switch_to(done);
     }
 
     /// `name(n) tag` for the array whose content is at `arr`, kept as one piece when the value is

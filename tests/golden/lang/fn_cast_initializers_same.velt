@@ -1,0 +1,33 @@
+// A function cast through `unknown` or `any` to the very type it has, in a class field's
+// initializer, a static field or a module constant: the value is that function, and the `any`
+// it was held as is freed. Nothing here throws, which would make the types differ (#5751).
+class Point {
+  x = 1;
+}
+
+class Shapes {
+  make: () => Point = (() => new Point()) as unknown as () => Point;
+  maybe: (() => Point) | null = (() => new Point()) as any as () => Point;
+  rest: (a: number, ...r: number[]) => number =
+    ((a: number, ...r: number[]) =>
+      a + r.length) as unknown as (a: number, ...r: number[]) => number;
+  static shared: () => Point = (() => new Point()) as unknown as () => Point;
+}
+
+const constant: () => Point = (() => new Point()) as unknown as () => Point;
+let changed: () => Point = (() => new Point()) as unknown as () => Point;
+
+function total(): number {
+  return constant().x + Shapes.shared().x + changed().x;
+}
+
+const s = new Shapes();
+console.log(s.make().x, s.maybe !== null ? s.maybe().x : 0, s.rest(1, 2, 3));
+const many: Shapes[] = [];
+for (let i = 0; i < 3; i++) {
+  many.push(new Shapes());
+}
+console.log(many.map((m) => m.rest(m.make().x)));
+console.log(total());
+changed = constant;
+console.log(total(), changed === constant);

@@ -1,0 +1,240 @@
+// velt/time (internal): the tokens of a date text (`Date.parse`, date_text.velt).
+
+/** The kinds of token. */
+export const END = 0;
+export const NUMBER = 1;
+export const WORD = 2;
+export const SYMBOL = 3;
+export const SPACE = 4;
+export const OTHER = 5;
+
+// Words are compared by their first three letters in lower case, as one number: 16 bits each, 0 for
+// a letter a shorter word lacks.
+const MONTHS: i64[] = [
+  0x6a0061006e,
+  0x6600650062,
+  0x6d00610072,
+  0x6100700072,
+  0x6d00610079,
+  0x6a0075006e,
+  0x6a0075006c,
+  0x6100750067,
+  0x7300650070,
+  0x6f00630074,
+  0x6e006f0076,
+  0x6400650063,
+];
+const T = 0x7400000000;
+const Z = 0x7a00000000;
+const AM = 0x61006d0000;
+const PM = 0x70006d0000;
+// The zones with a name (Z, UT, UTC, GMT, CDT, CST, EDT, EST, MDT, MST, PDT, PST), and their hours
+// from UTC.
+const ZONES: i64[] = [
+  0x7a00000000,
+  0x7500740000,
+  0x7500740063,
+  0x67006d0074,
+  0x6300640074,
+  0x6300730074,
+  0x6500640074,
+  0x6500730074,
+  0x6d00640074,
+  0x6d00730074,
+  0x7000640074,
+  0x7000730074,
+];
+const ZONE_HOURS: i64[] = [0, 0, 0, 0, -5, -6, -4, -5, -6, -7, -7, -8];
+
+/** Reads a date text token by token; the fields describe the current one. */
+export class DateTokens {
+  /** The current token's kind. */
+  kind: i64 = END;
+  /** A number's value (its first nine digits after leading zeros) or a symbol's code. */
+  value: i64 = 0;
+  /** How many characters a number or word has. */
+  length: i64 = 0;
+  private text: string;
+  private pos: i64 = 0;
+  // A word's first three letters (`MONTHS`).
+  private word: i64 = 0;
+
+  constructor(text: string) {
+    this.text = text;
+    this.next();
+  }
+
+  /** Moves to the next token. */
+  next(): void {
+    const from = this.pos;
+    if (from >= (this.text.length as i64)) {
+      this.kind = END;
+      return;
+    }
+    const c = this.text.charCodeAt(from);
+    if (c >= 48 && c <= 57) {
+      this.number();
+    } else if (isLetter(c)) {
+      this.letters();
+    } else if (isSpace(c)) {
+      this.kind = SPACE;
+      this.pos++;
+    } else if (c === 40) {
+      this.kind = OTHER;
+      this.parentheses();
+    } else {
+      const known = c === 58 || c === 45 || c === 43 || c === 46 || c === 41;
+      this.kind = known ? SYMBOL : OTHER;
+      this.value = c;
+      this.pos++;
+    }
+    this.length = this.pos - from;
+  }
+
+  /** Moves past the current token if it is the symbol `c`: was it? */
+  skip(c: i64): bool {
+    if (!this.isSymbol(c)) {
+      return false;
+    }
+    this.next();
+    return true;
+  }
+
+  isSymbol(c: i64): bool {
+    return this.kind === SYMBOL && this.value === c;
+  }
+
+  isSign(): bool {
+    return this.isSymbol(43) || this.isSymbol(45);
+  }
+
+  isSpace(): bool {
+    return this.kind === SPACE;
+  }
+
+  /** Is this a number of exactly `digits` digits? */
+  isFixed(digits: i64): bool {
+    return this.kind === NUMBER && this.length === digits;
+  }
+
+  /** Is this the `T` before a time? */
+  isTimeMark(): bool {
+    return this.kind === WORD && this.word === T;
+  }
+
+  /** Is this the zone `Z`? */
+  isZulu(): bool {
+    return this.kind === WORD && this.word === Z;
+  }
+
+  /** What the word `am` (0) or `pm` (12) adds to an hour; -1 for any other. */
+  halfDay(): i64 {
+    if (this.length !== 2) {
+      return -1;
+    }
+    return this.word === AM ? 0 : this.word === PM ? 12 : -1;
+  }
+
+  /** The month (1-12) a word starts with the short name of, or 0. */
+  month(): i64 {
+    return indexIn(MONTHS, this.word) + 1;
+  }
+
+  /** The hours from UTC of a word that names a zone, or null. */
+  zone(): i64 | null {
+    const i = this.length <= 3 ? indexIn(ZONES, this.word) : -1;
+    return i < 0 ? null : ZONE_HOURS[i];
+  }
+
+  /** A number after the point of the seconds, as milliseconds: its first three digits. */
+  milliseconds(): i64 {
+    if (this.length < 3) {
+      return this.length === 1 ? this.value * 100 : this.value * 10;
+    }
+    let ms = this.value;
+    for (let n = this.length > 9 ? 9 : this.length; n > 3; n--) {
+      ms /= 10;
+    }
+    return ms;
+  }
+
+  private number(): void {
+    this.kind = NUMBER;
+    this.value = 0;
+    while (this.text.charCodeAt(this.pos) === 48) {
+      this.pos++;
+    }
+    let digits: i64 = 0;
+    for (;;) {
+      const c = this.text.charCodeAt(this.pos);
+      if (c < 48 || c > 57) {
+        return;
+      }
+      if (digits < 9) {
+        this.value = this.value * 10 + c - 48;
+      }
+      digits++;
+      this.pos++;
+    }
+  }
+
+  private letters(): void {
+    this.kind = WORD;
+    this.word = 0;
+    let shift: i64 = 32;
+    for (;;) {
+      const c = this.text.charCodeAt(this.pos);
+      if (!isLetter(c)) {
+        return;
+      }
+      if (shift >= 0) {
+        this.word |= (c <= 90 ? c + 32 : c) << shift;
+        shift -= 16;
+      }
+      this.pos++;
+    }
+  }
+
+  // Up to the `)` that closes the one here, or the end.
+  private parentheses(): void {
+    let open: i64 = 0;
+    do {
+      const c = this.text.charCodeAt(this.pos);
+      if (c === 40) {
+        open++;
+      } else if (c === 41) {
+        open--;
+      }
+      this.pos++;
+    } while (open > 0 && this.pos < (this.text.length as i64));
+  }
+}
+
+function indexIn(table: readonly i64[], word: i64): i64 {
+  for (let i: i64 = 0; i < (table.length as i64); i++) {
+    if (table[i] === word) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+// Everything from `A` on but spaces is part of a word (`[`, `_` and letters beyond ASCII too).
+function isLetter(c: i64): bool {
+  return c >= 65 && !isSpace(c);
+}
+
+function isSpace(c: i64): bool {
+  if (c < 128) {
+    return c === 32 || (c >= 9 && c <= 13);
+  }
+  return c === 0xa0 ||
+    c === 0x1680 ||
+    (c >= 0x2000 && c <= 0x200a) ||
+    c === 0x2028 ||
+    c === 0x2029 ||
+    c === 0x202f ||
+    c === 0x205f ||
+    c === 0x3000 ||
+    c === 0xfeff;
+}

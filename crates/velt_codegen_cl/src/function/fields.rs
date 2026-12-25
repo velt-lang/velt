@@ -160,6 +160,8 @@ struct Scan<'a> {
     /// `view_slots` finds the struct in it.
     fields: Vec<Option<Fields>>,
     pointers: Vec<Option<(Local, u32)>>,
+    /// Per local: whether it is a pointer to all of a candidate, not to a field of it.
+    whole: Vec<bool>,
     /// Per local and field: how often it is written.
     writes: Vec<[u32; MAX_FIELDS]>,
 }
@@ -186,6 +188,7 @@ impl<'a> Scan<'a> {
             function,
             fields,
             pointers: vec![],
+            whole: vec![],
             writes: vec![],
         }
     }
@@ -199,6 +202,7 @@ impl<'a> Scan<'a> {
     fn find_pointers(&mut self) {
         let n = self.function.locals.len();
         self.pointers = vec![None; n];
+        self.whole = vec![false; n];
         let mut defs = vec![0u32; n];
         let mut taken = vec![false; n];
         let mut count = |p: &Place| {
@@ -249,7 +253,14 @@ impl<'a> Scan<'a> {
                     }
                     _ => None,
                 };
+                let whole = match rv {
+                    Rvalue::AddrOf(place) | Rvalue::Use(Operand::Copy(place)) => {
+                        self.is_whole(place)
+                    }
+                    _ => false,
+                };
                 self.pointers[p.0 as usize] = to;
+                self.whole[p.0 as usize] = whole;
                 found |= to.is_some();
             }
             if !found {
@@ -291,7 +302,17 @@ impl<'a> Scan<'a> {
         Use::At(local, offset, ty)
     }
 
-    /// Give each result's slot the fields of the struct it is viewed as.
+    /// Whether `p` names all of a candidate or a pointer to all of it, viewed as any type.
+    fn is_whole(&self, p: &Place) -> bool {
+        let i = p.local.0 as usize;
+        let named = matches!(self.fields.get(i), Some(Some(_)));
+        (named || self.whole.get(i) == Some(&true))
+            && !p.proj.iter().any(|q| matches!(q, Proj::Field(_)))
+    }
+
+    /// Give each result's slot the fields of the struct it holds. Its `V128` is only those fields
+    /// afterwards, so every view of all the slot must be of the same ones: a slot seen as two
+    /// structs, or as one that can't be split, stays in memory.
     fn view_slots(&mut self) {
         let mut seen = vec![];
         self.places(&mut |scan, p, _| {
@@ -302,18 +323,19 @@ impl<'a> Scan<'a> {
                 return;
             };
             let slot = &scan.function.locals[local.0 as usize];
-            if matches!(slot.ty, Ty::Agg(s) if is_slot(scan.program, s)) {
+            let is_slot = |ty| matches!(ty, Ty::Agg(s) if is_slot(scan.program, s));
+            let whole = scan.is_whole(&Place::local(p.local));
+            if whole && is_slot(slot.ty) && !is_slot(Ty::Agg(*id)) {
                 seen.push((local, *id));
             }
         });
         for (local, id) in seen {
             let mut found = Fields::NONE;
-            let whole = flatten(self.program, id, 0, &mut found).is_some();
-            // A pointer to its first field may name a smaller struct: the whole one counts.
-            match &mut self.fields[local.0 as usize] {
-                Some(f) if whole && found.len > f.len => *f = found,
-                _ => {}
-            }
+            let split = flatten(self.program, id, 0, &mut found).is_some();
+            let fields = &mut self.fields[local.0 as usize];
+            *fields = fields
+                .filter(|f| split && (f.len == 0 || *f == found))
+                .map(|_| found);
         }
         for f in &mut self.fields {
             *f = f.filter(|f| f.len > 0);

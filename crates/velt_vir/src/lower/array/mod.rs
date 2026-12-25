@@ -27,6 +27,7 @@
 mod builtins;
 mod clear;
 mod ops;
+mod past_end;
 mod spread_param;
 mod zeroed;
 

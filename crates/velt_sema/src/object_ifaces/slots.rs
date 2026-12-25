@@ -72,6 +72,7 @@ impl Ctx<'_> {
             self.args_via_any(def, (0, takes), &tys, (gives, ret));
             return def;
         }
+        self.assign_args(def, d, takes, fn_ty);
         // The result converted to the method's as a plain assignment converts it.
         if ret != self.ty.unit && !self.same_ty(gives, ret) {
             self.assign_result(def, d, (gives, ret), (true, "result"));
