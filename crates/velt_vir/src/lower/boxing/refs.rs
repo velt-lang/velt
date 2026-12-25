@@ -96,9 +96,7 @@ impl RefsWalk {
         if let (Some(links), Some(at)) = (&mut self.links, self.at) {
             links.push((at, n));
             #[cfg(test)]
-            if let Node::Ty(t) = at {
-                crate::lower::lower_profile::walk_answered("edge of the references walked", t);
-            }
+            crate::lower::lower_profile::cycle_edges(0, 1);
         }
     }
 

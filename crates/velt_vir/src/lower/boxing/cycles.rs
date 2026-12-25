@@ -335,12 +335,7 @@ impl Cx<'_> {
             let n = g.nodes[v].clone();
             let owned = self.owned(&g, n);
             #[cfg(test)]
-            for t in owned.iter().filter_map(|n| match n {
-                Node::Ty(t) => Some(*t),
-                _ => None,
-            }) {
-                crate::lower::lower_profile::walk_answered("edge of the ownership graph", t);
-            }
+            crate::lower::lower_profile::cycle_edges(1, owned.len());
             owned.into_iter().map(|n| g.id(n)).collect()
         });
         (g, comps, edges)

@@ -5,7 +5,7 @@
 
 use rustc_hash::FxHashMap;
 
-use crate::lower::WALK_ANSWERS;
+use crate::lower::{CYCLE_EDGES, WALK_ANSWERS};
 
 use super::std_src::check_src;
 
@@ -103,7 +103,7 @@ fn components(n: usize) -> String {
     for i in 0..n {
         s += &format!(
             "interface P{i} {{ p{i}: number; }}\n\
-             class C{i} extends Component<P{i}> {{ size(): number {{ return this.props.p{i}; }} }}\n\
+             class C{i} extends Component<P{i}> {{ override size(): number {{ return this.props.p{i}; }} }}\n\
              function show{i}(): void {{\n  const c: Component<P{i}> = new C{i}({{ p{i}: {i} }});\n  \
              c.children.push(c);\n  console.log(c.size());\n}}\nshow{i}();\n"
         );
@@ -115,17 +115,12 @@ fn components(n: usize) -> String {
 fn the_classes_below_a_generic_base_are_walked_once_for_all_its_types() {
     let edges = |n: usize| {
         let hir = check_src(&components(n));
-        WALK_ANSWERS.with(|w| w.borrow_mut().clear());
+        CYCLE_EDGES.set([0; 2]);
         let program = crate::lower(&hir);
         if let Err(errs) = crate::verify(&program) {
             panic!("verify failed:\n{}", errs.join("\n"));
         }
-        let answers = WALK_ANSWERS.with(|w| std::mem::take(&mut *w.borrow_mut()));
-        [
-            "edge of the references walked",
-            "edge of the ownership graph",
-        ]
-        .map(|q| answers.iter().filter(|(_, asked, _)| *asked == q).count())
+        CYCLE_EDGES.get()
     };
     let (few, many) = (edges(10), edges(40));
     for (few, many) in few.into_iter().zip(many) {
