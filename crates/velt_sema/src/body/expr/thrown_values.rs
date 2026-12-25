@@ -81,6 +81,65 @@ impl FnCx<'_, '_> {
         self.error_rules() && Some(t) == self.error_ty()
     }
 
+    /// Is `h` the variable of a plain `catch (e)`, read here or in a closure?
+    fn is_plain_catch(&self, h: &hir::Expr) -> bool {
+        let H::Local(l, _) = h.kind else {
+            return false;
+        };
+        let (mut l, mut frame) = (l, &self.f);
+        let mut outer = self.outer.iter().rev();
+        while let Some(c) = frame.captures.iter().find(|c| c.inner == l) {
+            let Some(up) = outer.next() else {
+                return false;
+            };
+            (l, frame) = (c.outer, up);
+        }
+        frame.plain_catch.contains(&l)
+    }
+
+    /// Reports the test `what` of a plain `catch`'s variable `h`, which only a thrown value that is no
+    /// `Error` could pass: JavaScript would see that value, and `h` is an `Error`.
+    pub(crate) fn tests_caught(&mut self, h: &hir::Expr, what: &str, span: Span) -> bool {
+        if !self.is_plain_catch(h) {
+            return false;
+        }
+        self.cx.error(
+            Diagnostic::error(format!("{what} tells nothing here: a caught error is always an `Error`"), span)
+                .with_note("to see a thrown value that is no `Error`, write `catch (e: unknown)`"),
+        );
+        true
+    }
+
+    /// [`Self::tests_caught`] of the argument `e`, not checked yet.
+    pub(super) fn caught_named(&mut self, e: &ast::Expr, what: &str, span: Span) -> bool {
+        if !self.error_rules() || !matches!(e.kind, ast::ExprKind::Ident(_)) {
+            return false;
+        }
+        let h = self.expr(e, None, crate::body::Want::Borrow);
+        self.tests_caught(&h, what, span)
+    }
+
+    /// `h`, or the thrown value it stands for where it is an `Error` that becomes part of an `any`.
+    pub(super) fn held_as_any(&mut self, h: hir::Expr) -> hir::Expr {
+        match self.cx.any_type() {
+            Some(any) => self.thrown_inside(h, any).unwrap_or_else(|h| h),
+            None => h,
+        }
+    }
+
+    /// The element type `any` of an array literal that becomes an `any` and lists a caught error.
+    pub(super) fn caught_elems(&mut self, exp: Option<TyId>, elems: &[ast::Expr]) -> Option<TyId> {
+        let dynamic = exp.is_some_and(|t| self.cx.dynamic(t).is_some());
+        if !dynamic || !self.error_rules() {
+            return None;
+        }
+        let caught = elems.iter().any(|e| {
+            matches!(e.kind, ast::ExprKind::Ident(_))
+                && self.trial_type(e).is_some_and(|t| self.is_plain_error(t))
+        });
+        caught.then(|| self.cx.any_type()).flatten()
+    }
+
     /// Does class `d` extend `Error`?
     fn extends_error(&self, d: hir::DefId) -> bool {
         let error = self.cx.prelude_adt("Error");

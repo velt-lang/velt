@@ -248,6 +248,9 @@ impl FnCx<'_, '_> {
         let local = match pat.map(|p| (&p.kind, p.span)) {
             Some((ast::PatternKind::Ident(n), _)) => {
                 let l = self.declare_local(n, ety, LocalKind::Const);
+                if n.name != "<caught>" && self.is_plain_error(ety) {
+                    self.f.plain_catch.push(l);
+                }
                 let c = crate::throws::common::common();
                 let rethrown = only_rethrown(blk, &n.name)
                     || c.catch && c.keep && !fault && self.cx.is_common_error(ety);

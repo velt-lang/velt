@@ -60,7 +60,9 @@ impl FnCx<'_, '_> {
         }
         // `const d: any = [null, "s"]`, written through later.
         let written = exp.filter(|&t| self.written_literal(t, elems, span));
-        let raw_elem = written.or_else(|| exp.and_then(|t| self.literal_elem(t, elems)));
+        let raw_elem = written
+            .or_else(|| exp.and_then(|t| self.literal_elem(t, elems)))
+            .or_else(|| self.caught_elems(exp, elems));
         let exp_elem = raw_elem.filter(|t| !self.cx.ty.has_error(*t));
         // A tuple element type that is only partly known (`[K, V][]` while inferring `K` and
         // `V`) still says the elements are tuples: the first one is checked against it. So does a

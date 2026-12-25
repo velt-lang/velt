@@ -5,18 +5,40 @@
 // as in JavaScript.
 
 import { ERROR_NAME } from "velt/lang/hooks/error";
+import { INSPECT } from "velt/lang/hooks/keys";
 import { noteStdUse, stdUsed } from "velt/lang/intrinsics";
 
-/** What a plain `catch (e)` gets for a thrown value that is not an `Error`. */
+/** What everything that throws throws. */
+export type Thrown = Error;
+
+/**
+ * What a plain `catch (e)` gets for a thrown value that is not an `Error`. Its text, its printed form
+ * and its JSON are the value's; `message` and `name` are the value's own where it has them.
+ */
 export class ThrownValue extends Error {
   /** The value that was thrown. */
   readonly value: unknown;
 
   /** The error that carries `value`. */
   constructor(value: unknown) {
-    super(thrownText(value));
+    super(ownText(value, "message") ?? thrownText(value));
     this.value = value;
-    this[ERROR_NAME]("ThrownValue");
+    this[ERROR_NAME](ownText(value, "name") ?? "ThrownValue");
+  }
+
+  /** `String(value)`. */
+  override toString(): string {
+    return thrownText(this.value);
+  }
+
+  /** What `JSON.stringify` writes: the value. */
+  toJSON(): unknown {
+    return this.value;
+  }
+
+  /** What `console.log` shows: the value. */
+  [INSPECT](): unknown {
+    return this.value;
   }
 }
 
@@ -29,8 +51,21 @@ function thrownText(value: unknown): string {
   }
 }
 
+/** The text in the property `key` of `value`, `null` when it is an object without one. */
+function ownText(value: any, key: string): string | null {
+  if (typeof value !== "object" || value === null) {
+    return null;
+  }
+  try {
+    const text: any = value[key];
+    return typeof text === "string" ? text : null;
+  } catch {
+    return null;
+  }
+}
+
 /** The error that `throw value` throws: `value` when it is one. */
-export function thrownError(value: any): Error {
+export function thrownError(value: any): Thrown {
   if (value instanceof Error) {
     return value;
   }
@@ -39,7 +74,7 @@ export function thrownError(value: any): Error {
 }
 
 /** The thrown value that `e` stands for, where it becomes an `any`. */
-export function thrownInside(e: Error): any {
+export function thrownInside(e: Thrown): any {
   if (stdUsed("thrownValue") && e instanceof ThrownValue) {
     return e.value;
   }
