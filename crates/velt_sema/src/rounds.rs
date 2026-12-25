@@ -247,6 +247,11 @@ fn run_from<'m>(
         if error_count(&cx) == 0 {
             cx.upcast_writes();
         }
+        // Errors that are the same in every round: reported from this one.
+        if !recovered && first.is_none() && before_kept.is_none() && cx.only_settled_errors() {
+            let refused = script_locals::refused(&cx, cx.root);
+            return Some(Err(Box::new(((None, cx.diags), refused))));
+        }
         // With the `catch`es that took a check's error as written given it by the strict rule
         // alone: first, as each step below gives up errors that a `catch` could take.
         if body::expr::catch_as_written::retry(&cx, &mut assumed.borrow_mut().strict_catches) {
@@ -255,11 +260,6 @@ fn run_from<'m>(
             (first, kept_first) = (None, false);
             (cx, entry) = new_cx("round: strict catches", held, &seeds, false, &views);
             continue 'check;
-        }
-        // Errors that are the same in every round: reported from this one.
-        if !recovered && first.is_none() && before_kept.is_none() && cx.only_settled_errors() {
-            let refused = script_locals::refused(&cx, cx.root);
-            return Some(Err(Box::new(((None, cx.diags), refused))));
         }
         // What these passes and the rounds reported, as after the first check.
         let doubted = "round: doubted throws variables";

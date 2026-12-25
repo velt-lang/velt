@@ -209,12 +209,12 @@ fn analyze(
         } else if !retried && crate::retry_sharing(&cx) {
             retried = true;
             cx = new_cx(false, &seeds, rounds == crate::FN_SITE_ROUNDS);
+        } else if before_kept.is_none() && cx.only_settled_errors() {
+            break;
         } else if crate::body::expr::catch_as_written::retry(&cx, &mut strict) {
             strict_catches.set(true);
             (seeds, rounds, retried) = (Default::default(), 0, false);
             cx = new_cx(true, &seeds, false);
-        } else if before_kept.is_none() && cx.only_settled_errors() {
-            break;
         } else if let Some(s) = cx.without_any_calls().or_else(|| cx.without_proxy_fields()) {
             (seeds, rounds, retried) = (s, 0, false);
             cx = new_cx(true, &seeds, false);
