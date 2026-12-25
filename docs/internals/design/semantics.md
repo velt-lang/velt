@@ -534,6 +534,11 @@ Valid TypeScript that shares objects, arrays, maps and closures behaves as in No
   task, its arguments, the receiver and the captures, is copied as one, so an object reached twice
   is one object there too (`lower/spawn_args.rs`); a function value or a resource with a `clone()`
   of its own reached twice is two;
+- what `spawn` gives a task is the call written in it. In `spawn(go(c))` with `go` not async, `go`
+  is called first, as in Node, and an async call it returns runs where it was made, on `c` itself:
+  a task of its own runs it in `spawn(async () => go(c))`, or with `go` async. One given nothing but
+  numbers, strings and the like holds nothing of the first task, and the new task runs it
+  (`lower/async_fn/hand.rs`);
 - `Map` and `Set` keys of tuple type compare part by part (JavaScript compares arrays by
   identity).
 
