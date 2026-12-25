@@ -164,6 +164,11 @@ fn recording() -> bool {
     RECORDS && RECORDING.get()
 }
 
+/// Is no function being built, nor an answer worked out, as far as this records it?
+pub(super) fn between_functions() -> bool {
+    !recording() || RECORDER.with_borrow(|r| r.open.is_empty())
+}
+
 pub(super) fn enter() {
     if recording() {
         // Also in the middle of an answer (`pause`): a poll function is built where its frame
