@@ -1,9 +1,17 @@
 // Replacing a file that someone has open, which Windows refuses until it is closed.
 
-import { existsSync, readFileSync, renameSync, writeFileSync } from "velt/fs";
+import {
+  existsSync,
+  mkdirSync,
+  readDirSync,
+  readFileSync,
+  renameSync,
+  statSync,
+  writeFileSync,
+} from "velt/fs";
 import { IoError } from "velt/io";
 import { platform } from "velt/os";
-import { join } from "velt/path";
+import { dirname, join } from "velt/path";
 import { exec } from "velt/process/child";
 import { describe, expect, it } from "velt/test";
 import { writeAtomic } from "../../src/files/atomic";
@@ -123,6 +131,16 @@ async function ended(command: string): Promise<i64, Error> {
   const ran = await exec("powershell", ["-NoProfile", "-Command", command]);
   return ran.code as i64;
 }
+
+describe("writeAtomic", () => {
+  it("doesn't replace a directory, not even an empty one", () => {
+    const path = join(tempDir(), "index.json");
+    mkdirSync(path);
+    expect(() => writeAtomic(path, "new")).toThrow("cannot write");
+    expect(statSync(path).isDirectory()).toBe(true);
+    expect(readDirSync(dirname(path))).toEqual(["index.json"]);
+  });
+});
 
 describe("writeAtomic on Windows", () => {
   it("replaces a file that another program goes on reading", async () => {

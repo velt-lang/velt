@@ -17,12 +17,12 @@ declare c("c") function Sleep(ms: u32): void;
  * waits meanwhile: whoever has the file open is on another one.
  */
 export function replaceFile(from: string, to: string): void {
-  if (posixRename(from, to) == 0) {
-    return;
-  }
   if (isDirectory(to)) {
     // Never replaced: no reason to wait.
     renameSync(from, to);
+    return;
+  }
+  if (posixRename(from, to) == 0) {
     return;
   }
   retryBusy(
