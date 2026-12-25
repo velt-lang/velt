@@ -199,7 +199,7 @@ impl FnLower<'_, '_> {
             }
             K::Call { callee, args } => {
                 // `super.m(args)` (`Program::super_calls`), taken by `call_def`.
-                let sup = self.cx.hir.super_call(e.span, self.cx.cur_def);
+                let sup = self.cx.hir.super_call(e.span);
                 let prev = std::mem::replace(&mut self.super_call, sup);
                 let v = self.call_value(callee, args, e.ty);
                 self.super_call = prev;

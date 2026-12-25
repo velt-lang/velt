@@ -608,10 +608,7 @@ impl super::Cx<'_> {
             }
             d => format!("{d:?}"),
         };
-        let mut text = text + &self.hir.beside_def(d);
-        if let (Def::Fn(f), true) = (self.hir.def(d), body) {
-            text.push_str(&format!(" super {:?}", self.hir.super_calls_in(f.span)));
-        }
+        let text = text + &self.hir.beside_def(d);
         // `DefId(7)` and `TyId(7)` are this program's.
         let mut out = String::new();
         let mut rest = text.as_str();
@@ -691,7 +688,12 @@ impl super::Cx<'_> {
     fn spelled_def(&self, d: DefId) -> String {
         match self.hir.def(d) {
             Def::Global(g) => g.name.clone(),
-            Def::ExternFn(f) => format!("extern {}", f.name),
+            // Several modules may declare one.
+            Def::ExternFn(f) => {
+                let at = self.locs.as_ref();
+                let at = at.and_then(|m| m.loc(f.span).map(|l| m.describe(l)));
+                format!("extern {} {}", f.name, at.unwrap_or_default())
+            }
             _ => self.def_name(d),
         }
     }

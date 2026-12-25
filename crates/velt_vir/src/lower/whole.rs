@@ -128,9 +128,7 @@ macro_rules! questions {
                     "any_impl" => <()>::unsay(of).map(|()| Said::List(
                         self.0.any_impl.iter().map(|i| Said::Imp(*i)).collect(),
                     )),
-                    "super_call" => {
-                        Span::unsay(of).map(|at| self.0.super_calls.contains(&at).say())
-                    }
+                    "super_calls" => Span::unsay(of).map(|at| self.super_calls_of(at)),
                     "live" => self.live().and_then(|s| s.ask(of)),
                     "c_export" => {
                         let (name, def) = <(String, DefId)>::unsay(of)?;
@@ -243,29 +241,20 @@ impl<'h> Whole<'h> {
         all.map_or(&[], Vec::as_slice)
     }
 
-    /// Is the call at `at`, which function `within` makes, a `super.m()`? A part of that
-    /// function's body ([`Whole::super_calls_in`]).
-    pub(super) fn super_call(self, at: Span, within: Option<DefId>) -> bool {
-        let yes = self.0.super_calls.contains(&at);
-        let inside = |d: &DefId| match self.0.def(*d) {
-            Def::Fn(f) => f.span.file == at.file && f.span.lo <= at.lo && at.hi <= f.span.hi,
-            _ => false,
-        };
-        match within.filter(inside) {
-            Some(d) => record::asked("body", || d.say(), || Said::Content(d, true)),
-            None => record::asked("super_call", || at.say(), || yes.say()),
-        }
-        yes
+    /// Is the call at `at` a `super.m()`? The question is where its file has any: one for all calls
+    /// of a file, as each call lowered asks.
+    pub(super) fn super_call(self, at: Span) -> bool {
+        let of = Span { lo: 0, hi: 0, ..at };
+        record::asked("super_calls", || of.say(), || self.super_calls_of(of));
+        self.0.super_calls.contains(&at)
     }
 
-    /// Where the text of `f` calls `super.m()`, in order.
-    pub(super) fn super_calls_in(self, f: Span) -> Vec<(u32, u32)> {
-        let all = self.0.super_calls.iter();
-        let mut all: Vec<_> = (all.filter(|s| s.file == f.file && f.lo <= s.lo && s.hi <= f.hi))
-            .map(|s| (s.lo, s.hi))
-            .collect();
+    /// Where the file of `f` has `super.m()`, in order.
+    fn super_calls_of(self, f: Span) -> Said {
+        let all = self.0.super_calls.iter().filter(|s| s.file == f.file);
+        let mut all: Vec<_> = all.map(|s| (s.lo, s.hi)).collect();
         all.sort_unstable();
-        all
+        format!("{all:?}").say()
     }
 
     /// `Program::any_impl`.
