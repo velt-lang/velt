@@ -224,6 +224,11 @@ compares. The code is compiled from the part of the program it names (`dev/part.
 A save that does not compile leaves all of this as it was, so the save that mends it lowers only
 its own functions again.
 
+The optimizer adds functions of its own after the lowering's, the allocator's wrappers
+(`velt_opt::heap_calls`), and the kept functions call those by number too. The kept lowering leaves
+them their numbers (`KeptLowering::leave_numbers`), so a function an edit first calls comes after
+them.
+
 What was lowered names types and definitions by their numbers, so a reload has to give each the
 number it had. The bodies' check makes some and the passes after it make more, in the order they
 meet things: one made too many by a body, or two in another order, gives all that follow another

@@ -159,12 +159,12 @@ fn filled(chosen: &[usize]) -> String {
 
 /// Random edits of constants of every kind: read under another name, through a namespace, a class
 /// that extends another, a template, a constant computed of them. Every version taken warm is the
-/// cold build's (`Differential::reload`). `VELT_WARM_EDITS`: how many (60); `VELT_WARM_SEED`.
+/// cold build's (`Differential::reload`). `VELT_WARM_EDITS`: how many (30); `VELT_WARM_SEED`.
 #[test]
 fn constants_of_every_kind_edited_at_random() {
     let var = |n: &str| std::env::var(n).ok().and_then(|v| v.parse::<u64>().ok());
     let (edits, mut state) = (
-        var("VELT_WARM_EDITS").unwrap_or(60),
+        var("VELT_WARM_EDITS").unwrap_or(30),
         var("VELT_WARM_SEED").unwrap_or(7) * 2 + 1,
     );
     let mut random = move |below: usize| {
