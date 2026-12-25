@@ -1,6 +1,7 @@
 // velt/lang/map (internal): a live walk's place in a prelude `Map` (std/prelude/map.velt), shared
 // by the compiler's `for...of` over a map or a `Set` (velt/collections), and that of an iterator.
 
+import { inline } from "velt/lang/intrinsics";
 import { mapPlace, mapStep, MapPlace } from "velt/lang/map/place";
 
 /**
@@ -20,6 +21,27 @@ export type MapCursor = {
   off: usize;
   segEnd: usize;
 };
+
+/** Moves a loop's cursor `c` to the next entry of `m`; false at the end (`Map.[MAP_ADVANCE]`). */
+@inline("always")
+export function cursorStep<K, V>(m: Map<K, V>, c: MapCursor): bool {
+  const p = mapStep(m, {
+    pos: c.pos,
+    at: c.at,
+    next: c.next,
+    renumbers: c.renumbers,
+    off: c.off,
+    segEnd: c.segEnd,
+    found: false,
+  });
+  c.pos = p.pos;
+  c.at = p.at;
+  c.next = p.next;
+  c.renumbers = p.renumbers;
+  c.off = p.off;
+  c.segEnd = p.segEnd;
+  return p.found;
+}
 
 /**
  * An iterator's place in a map (`MapIterator`, `SetIterator`, an `IteratorHelper`): a type apart

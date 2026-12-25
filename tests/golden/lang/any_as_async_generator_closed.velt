@@ -1,0 +1,59 @@
+// An async generator held as `any` and read through a cast: a `for await` left early and `return()`
+// close it, its cleanup awaited, though the `any` still holds it (#5864).
+// Node twin: any_as_async_generator_closed.mjs.
+// check: no leaks
+async function* gen(at: string, fail: boolean): AsyncGenerator<number> {
+  try {
+    yield 1;
+    if (fail) {
+      throw new Error("x");
+    }
+    yield 2;
+    yield 3;
+  } finally {
+    await null;
+    console.log(at, "closed");
+  }
+}
+
+async function step(held: any) {
+  console.log((await (held as AsyncGenerator<number>).next()).value);
+}
+
+async function main() {
+  const held: any = gen("break", false);
+  for await (const v of held as AsyncGenerator<number>) {
+    console.log(v);
+    break;
+  }
+  console.log("after break", (await held.next()).done);
+
+  const called: any = gen("call", false);
+  const typed = called as AsyncGenerator<number>;
+  console.log((await typed.next()).value);
+  console.log((await typed.return()).done);
+  console.log("after call", (await called.next()).done);
+
+  const shared: any = gen("shared", false);
+  await step(shared);
+  await step(shared);
+  console.log("shared goes on");
+  for await (const v of shared as AsyncGenerator<number>) {
+    console.log(v);
+  }
+
+  const unread: any = gen("unread", false);
+  await (unread as AsyncGenerator<number>).return();
+  console.log("after unread", (await unread.next()).done);
+
+  const failing: any = gen("throw", true);
+  try {
+    for await (const v of failing as AsyncGenerator<number>) {
+      console.log(v);
+    }
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
+}
+
+main();

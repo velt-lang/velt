@@ -49,16 +49,23 @@ fi
 # FORMAT numbers are the versions of what is kept in caches. Two pull requests that raise one to
 # the same number merge without a conflict, and two encodings share it: a compiler built between
 # them leaves entries a later one takes for its own. A merge is told when its own side changed the
-# number, to what the tree had before it, and no later commit raised it once more.
+# number, to what the tree had before it, and no later commit raised it once more. Two sides have
+# several merge bases when the merged one holds main and another pull request's head, which the tree
+# has too: a number that is the one at any of them is no change of the side's own.
 format_at() { git show "$1:$2" 2> /dev/null | awk '/const FORMAT:/ && !n++ { sub(/.* = /, ""); sub(/;$/, ""); print }'; }
+changed_since_all() { # <number> <file> <commit>...
+  local own=$1 file=$2 fork; shift 2
+  for fork; do [ "$own" != "$(format_at "$fork" "$file")" ] || return 1; done
+}
 if ! $changed; then
   formats=$(git grep -l 'const FORMAT:' HEAD -- 'crates/*.rs' | sed 's/^HEAD://' || true)
   for merge in $(git log --first-parent --merges --format=%H "$base..HEAD"); do
     [ -n "$formats" ] || break
-    fork=$(git merge-base "$merge^1" "$merge^2")
-    for file in $(git diff --name-only "$fork" "$merge^2" -- $formats); do
+    forks=$(git merge-base --all "$merge^1" "$merge^2") ||
+      { echo "tree-check: no common commit of the two sides of $merge (a shallow clone?)"; exit 2; }
+    for file in $(git diff --name-only "${forks%%[!0-9a-f]*}" "$merge^2" -- $formats); do
       own=$(format_at "$merge^2" "$file")
-      if [ -n "$own" ] && [ "$own" != "$(format_at "$fork" "$file")" ] &&
+      if [ -n "$own" ] && changed_since_all "$own" "$file" $forks &&
         [ "$own" = "$(format_at "$merge^1" "$file")" ] && [ "$own" = "$(format_at HEAD "$file")" ]; then
         printf '%s%s: "%s" raises FORMAT to %s, which it was already: raise it once more\n' \
           "$mark" "$file" "$(git log -1 --format=%s "$merge")" "$own"

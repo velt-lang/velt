@@ -65,7 +65,8 @@ pub(crate) fn stub_hook(cx: &Ctx, d: DefId) -> Option<usize> {
     cx.lazy.stubs.hook_of(d)
 }
 
-pub use live::{ANY_BIGINT, ANY_COLLECTIONS};
+pub(crate) use live::{own_json_used, OWN_JSON_MODULE};
+pub use live::{ANY_BIGINT, ANY_COLLECTIONS, OWN_TO_JSON};
 pub(crate) use units_defs::{
     defs_of, defs_of_modules, exists, module_exists, units_stubs, units_unreached_hooks, walked,
 };
@@ -200,7 +201,11 @@ pub(crate) const RECORD_HOOKS: &[&str] = &[
     velt_common::std_hook!(record_view_key_list),
     velt_common::std_hook!(record_view_own_keys),
     velt_common::std_hook!(record_view_enumerable),
-    velt_common::std_hook!(record_view_try_set_one),
+    velt_common::std_hook!(record_view_set_rest),
+    velt_common::std_hook!(record_view_set_rest_or_throw),
+    velt_common::std_hook!(record_view_delete_one_or_throw),
+    velt_common::std_hook!(record_delete_caught),
+    velt_common::std_hook!(record_extend_caught),
 ];
 
 /// Which free functions of a module lowering looks up by name.
@@ -238,7 +243,8 @@ pub(crate) struct Lazy {
     modules: Vec<Mode>,
     /// Per class: the classes that extend it directly.
     subclasses: FxHashMap<DefId, Vec<DefId>>,
-    /// Has checked code of a non-std module a type holding a record with string keys in it?
+    /// Does checked code of a non-std module give a type parameter a type holding a record with
+    /// string keys (`record_conversions::gives_record`)?
     user_record: bool,
     /// Does checked code of a non-std module convert a value of a type parameter to or from an
     /// `any` (`<T>(x: any): T`), which may be a record at run time?
@@ -279,11 +285,13 @@ pub(crate) struct Lazy {
     /// and whether the program's own code puts a type parameter's value into one.
     dyn_held: FxHashSet<TyId>,
     dyn_generic: bool,
+    /// The program's own code puts an array, or a value holding one, into an `any`.
+    dyn_array: bool,
     /// Live types found unable to reach themselves (`live_constructs.rs` `may_cycle`), while
-    /// the live classes, `dyn_held`, `dyn_generic`, the live instantiations of generic
-    /// subclasses and the implementations of interfaces are `cycle_seen`; and whether one can, so the cycle hooks are reached.
+    /// the live classes, `dyn_held`, `dyn_generic`, `dyn_array`, the live instantiations of
+    /// generic subclasses and the implementations of interfaces are `cycle_seen`; and whether one can, so the cycle hooks are reached.
     cycle_closed: FxHashSet<TyId>,
-    cycle_seen: ((usize, usize), bool, (usize, usize)),
+    cycle_seen: ((usize, usize), (bool, bool), (usize, usize)),
     cycles: bool,
     /// Per live type `may_cycle` asked about: whether `console.log` takes it (`printable`).
     printable: FxHashMap<TyId, bool>,
@@ -334,8 +342,9 @@ impl Lazy {
             float_text: false,
             dyn_held: FxHashSet::default(),
             dyn_generic: false,
+            dyn_array: false,
             cycle_closed: FxHashSet::default(),
-            cycle_seen: ((0, 0), false, (0, 0)),
+            cycle_seen: ((0, 0), (false, false), (0, 0)),
             cycles: false,
             printable: FxHashMap::default(),
             live: live::Live::new(),
@@ -515,7 +524,7 @@ pub(crate) fn reach(cx: &mut Ctx) {
         found.extend(
             (cx.c_exports.iter())
                 .map(|e| e.def)
-                .filter(|&d| live::loaded_for(cx, d, None)),
+                .filter(|&d| live::loaded_for(cx, d, None) && !crate::std_known::unseen(cx, d)),
         );
         if lowers {
             sched_hooks(cx, &mut found);
@@ -691,9 +700,9 @@ pub(super) fn demand_record_module(cx: &mut Ctx) {
 /// Does the program need [`RECORD_HOOKS`]: an explicit conversion of an `any` to a type holding
 /// a record with string keys; for the conversions lowering's glue makes (a member written
 /// through `any`), a non-std module putting a value whose members, elements or values hold such
-/// a record into an `any`; or a non-std module with such a record converting a value of a type
-/// parameter to or from an `any`? A program that converts nothing to a record does not check
-/// them, whatever `any` values and records it has.
+/// a record into an `any`; or a non-std module converting a value of a type parameter to or from
+/// an `any`, and one giving a type parameter a type with such a record? A program that converts
+/// nothing to a record does not check them, whatever `any` values and records it has.
 fn record_hooks_needed(cx: &Ctx) -> bool {
     cx.lazy.record_conversion || (cx.lazy.generic_any && cx.lazy.user_record)
 }
@@ -707,7 +716,7 @@ crate::units::codec::structs! {
     Lazy {
         on, check_all, jit, check_only, modules, subclasses, user_record, generic_any,
         record_conversion, no_string_record, record_hooks, sched_hooks, cpu_hook, string_core, float_text, dyn_held,
-        dyn_generic, cycle_closed, cycle_seen, cycles, live, stubs, printable, module_hooks,
+        dyn_generic, dyn_array, cycle_closed, cycle_seen, cycles, live, stubs, printable, module_hooks,
         share_off_hooks, literal_this_names, literal_boxed_seen, literal_method_hook,
         literal_generic_box, literal_scan_from,
         units_live_memo, units_live_constructs, units_loaded_memo,

@@ -17,8 +17,8 @@
 //! dropped). The status is `ST_OK` (`*out` written), `ST_UNSUPPORTED` (a member this phase
 //! cannot reach yet), `ST_NOT_FN` (the member is not a function) or `ST_CLASS_CALL` (a class
 //! object called without `new`, its message in `*out`: any_not_fn.rs); the caller turns the
-//! last three into a `TypeError`. A call slot also returns `ST_THREW` (the function threw, its
-//! error boxed in `*out`) in a program whose calls through `any` throw (any_threw.rs). The slots
+//! last three into a `TypeError`. A call slot, and `AnyGet` of a getter, also returns `ST_THREW`
+//! (the function threw, its error boxed in `*out`) in a program whose calls through `any` throw (any_threw.rs). The slots
 //! exist only when `Program::dyn_members` is set.
 
 use velt_sema::hir::{self, Nothing, TyId, TyKind};
@@ -371,6 +371,7 @@ impl FnLower<'_, '_> {
             }
             // An enum of numbers or strings: the member's (param_any.rs).
             _ if self.any_unboxes_enum(t).is_some() => self.any_enum_into(v, t, out),
+            _ if self.cx.is_json_value(t) => self.any_json_value_into(v, t, out),
             _ => self.any_box_raw(v, t, out),
         }
     }
@@ -400,7 +401,7 @@ impl FnLower<'_, '_> {
         self.assign(out.clone(), Rvalue::Aggregate(a, vec![data, desc]));
     }
 
-    fn any_box_raw(&mut self, v: Operand, t: TyId, out: &Place) {
+    pub(super) fn any_box_raw(&mut self, v: Operand, t: TyId, out: &Place) {
         // A program running no async code holds no promise, and can't build the table of one
         // (its glue is the executor's): an option's promise payload never comes.
         if matches!(self.cx.kind(t), TyKind::Promise(..)) && !self.cx.executor_loaded() {
@@ -587,8 +588,12 @@ impl FnLower<'_, '_> {
             data,
             desc,
             |lw, obj, pty, r| {
-                let k = lw.copy_to_temp(key.clone(), Ty::Ptr);
-                lw.proxy_get_direct((obj, pty, r), ProxyKey::Str(k), out.clone());
+                let any = lw.cx.any_ty();
+                let args = [Operand::Copy(Place::local(obj)), key.clone(), out.clone()];
+                if !r.throws.is_some_and(|e| lw.proxy_get_try(e, args, any)) {
+                    let k = lw.copy_to_temp(key.clone(), Ty::Ptr);
+                    lw.proxy_get_direct((obj, pty, r), ProxyKey::Str(k), out.clone());
+                }
             },
         );
         let args = vec![data.clone(), key.clone(), out.clone()];
@@ -605,7 +610,12 @@ impl FnLower<'_, '_> {
             "' through `any` is not supported for this value yet (#924)"
         };
         self.uses_this_check(&st, None, true);
-        self.any_status_check(st, ("TypeError: reading '", Some(&key), tail), None, None);
+        // What a getter threw (any_threw.rs), in the `any` at `out`.
+        let any = self.cx.any_ty();
+        let avt = self.cx.ty(any);
+        let threw = proj(&self.operand_place(out, Ty::Ptr), Proj::Deref(avt));
+        let unsupported = ("TypeError: reading '", Some(&key), tail);
+        self.any_status_check(st, unsupported, None, Some((&threw, true)));
         self.proxy_join(done);
     }
 
@@ -626,13 +636,17 @@ impl FnLower<'_, '_> {
                 lw.proxy_get_direct((obj, pty, r), ProxyKey::Num(n), out.clone());
             },
         );
-        let args = vec![data.clone(), i, out];
+        let args = vec![data.clone(), i, out.clone()];
         let st = self.any_slot(
             desc.clone(),
             SLOT_INDEX,
             args,
             vec![Ty::Ptr, Ty::F64, Ty::Ptr],
         );
+        // What a getter named by a number threw (`any_get_str`).
+        let any = self.cx.any_ty();
+        let avt = self.cx.ty(any);
+        let threw = proj(&self.operand_place(out, Ty::Ptr), Proj::Deref(avt));
         self.any_status_check(
             st,
             (
@@ -641,7 +655,7 @@ impl FnLower<'_, '_> {
                 "",
             ),
             None,
-            None,
+            Some((&threw, true)),
         );
         self.proxy_join(done);
     }

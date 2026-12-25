@@ -11,7 +11,7 @@
 import { share } from "velt/lang/intrinsics";
 import { adaptMismatch } from "velt/lang/hooks/adapt";
 import { anyFnArg } from "velt/lang/hooks/any_methods";
-import { MAP_ADVANCE, MAP_CURSOR, MAP_ENTRY_AT, MAP_KEY_AT } from "velt/lang/hooks/keys";
+import { MAP_ADVANCE, MAP_CURSOR, MAP_ENTRY_AT, MAP_KEY_AT, SET_WALK } from "velt/lang/hooks/keys";
 import { iteratorCursor, MapCursor } from "velt/lang/map/cursor";
 import {
   setDifference,
@@ -133,6 +133,11 @@ export class Set<T> implements Iterable<T>, ReadonlySetLike<T> {
     const x = this.items[MAP_KEY_AT](c);
     const pair: [T, T] = [share(x), x];
     return pair;
+  }
+
+  /** What a loop over the set held as `any` walks: a subclass's own `[Symbol.iterator]()` too. */
+  [SET_WALK](): Iterator<T> {
+    return this[Symbol.iterator]();
   }
 
   /** Visits the elements in insertion order, borrowing them. */

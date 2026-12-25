@@ -180,6 +180,71 @@ fn a_check_from_std_s_unit_on_disk_decodes_only_the_std_code_the_program_has() {
     );
 }
 
+/// A build that loads std's unit from disk decodes only the std definitions the program has
+/// either. More passes run for it than for a check: they take out the arms of union views that
+/// lowering must not see, find the function around each closure of the program (here one whose
+/// variable changes), look for the parameters that take a function where an object in a field is
+/// written to, at the program's own types for the keys an `any` may have and the methods it may
+/// read, and at the object types alike one whose keys have an order. Before, each read every
+/// definition.
+#[test]
+fn a_build_from_std_s_unit_on_disk_decodes_only_the_std_code_the_program_has() {
+    let src = r#"
+type Point = { x: number; y: number };
+type Line = { from: Point };
+function box<T>(value: T): any {
+  return value;
+}
+async function later(): Promise<number> {
+  return 1;
+}
+async function main() {
+  let n = 0;
+  const steps: (() => void)[] = [() => {
+    n++;
+  }];
+  for (const step of steps) {
+    step();
+  }
+  const line: Line = { from: { y: 1, x: n } };
+  line.from.x = 2;
+  console.log(JSON.stringify(line), box(line.from)["x"], await later());
+}
+"#;
+    let dir = test_dir::TestDir::new();
+    let disk = dir.path().join("units");
+    let (ok, said) = check_on_disk(&disk, src, None);
+    assert!(ok, "{said}");
+    std::fs::write(dir.path().join("main.velt"), src).unwrap();
+    let build = || {
+        let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
+            .args(["build", "main.velt", "--emit", "vir"])
+            .current_dir(dir.path())
+            .env("VELT_BUILD_CACHE", dir.path().join("cache"))
+            .env("VELT_UNITS", "2")
+            .env("VELT_UNITS_DISK", &disk)
+            .env("VELT_UNITS_DECODE_TRACE", "count")
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(out.status.success(), "{said}");
+        assert!(said.contains("std's unit loaded from disk"), "{said}");
+        said
+    };
+    // The first writes the JSON code, for which the generator is told of the types there are.
+    build();
+    let said = build();
+    let (decoded, held) = decoded_of(&said);
+    assert!(
+        decoded * 100 < held * BUILD_DECODES_AT_MOST_PERCENT,
+        "{decoded} of {held} entries decoded: {said}"
+    );
+}
+
+/// The bound for the test above: the program decodes 21.5% (18,346 of 85,354), and 35% or more
+/// with one of those passes reading every definition's record again.
+const BUILD_DECODES_AT_MOST_PERCENT: usize = 28;
+
 /// How many of the entries std's unit holds a check decoded, and how many there are, as
 /// `VELT_UNITS_DECODE_TRACE=count` says.
 fn decoded_of(said: &str) -> (usize, usize) {
