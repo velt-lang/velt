@@ -252,7 +252,7 @@ pub use object_view_demand::object_views_module;
 pub use options::CheckOptions;
 pub(crate) use rounds::FN_SITE_ROUNDS;
 pub use source_module::{SourceModule, WorkerClass};
-pub use std_load::{iteration_module, LoadFn, Loads, PrebuiltFn, StdBatch, StdLoads};
+pub use std_load::{iteration_module, LoadFn, Loads, PrebuiltFn, SameFn, StdBatch, StdLoads};
 pub use throws::closure_site_defs;
 pub use timings::check_rounds;
 pub use type_walk::Walked;

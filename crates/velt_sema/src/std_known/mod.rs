@@ -31,7 +31,9 @@
 //! changes nothing of std ([`apply::install`]), and only when every std module the check has is
 //! the one the table was made from, by the hash of its contents. The driver compares them, those
 //! demanded during the check too: one that differs is refused there, loaded up front, and the
-//! check starts again without the table. The modules beyond them are compared as files, only for a
+//! check starts again without the table. The hooks a construct needs are lowering's to call, so
+//! such a check demands none whose module, with all it imports, is the table's still
+//! ([`apply::unneeded`]). The modules beyond them are compared as files, only for a
 //! program with much of std (reading them costs a small one more than the bodies); one that
 //! differs leaves the rest of the table in use. Anything else (no table, a damaged one, another
 //! compiler's, an edited std) is a check that looks at every body, never an error. A build checks
@@ -44,7 +46,8 @@ mod make;
 mod tests;
 
 pub(crate) use apply::{
-    gives_new, install, keeps_this, leave_out, modes, plan, refuse_proxy, skips, unseen, Applied,
+    gives_new, install, keeps_this, leave_out, modes, plan, refuse_proxy, skips, unneeded, unseen,
+    Applied,
 };
 pub use file::{Made, StdKnown};
 pub(crate) use make::make;

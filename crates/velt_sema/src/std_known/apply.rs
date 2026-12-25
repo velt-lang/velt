@@ -318,6 +318,14 @@ fn is_extended(cx: &mut Ctx, table: &StdKnown, id: u16) -> bool {
     })
 }
 
+/// Can the check do without hook `h`, which only lowering calls? When the check takes the table's
+/// answers and the hook's module, with all it imports, is still the one std's own check passed:
+/// it has no error to report, and what the hook throws is no program's to know.
+pub(crate) fn unneeded(cx: &Ctx, h: &velt_common::std_hooks::Hook) -> bool {
+    let same = |l: Loads| l.known.is_some() && l.same.is_some_and(|same| same(&h.module()));
+    cx.std_known.on && cx.loads.is_some_and(same)
+}
+
 /// Can the check do without std function `d`'s body?
 pub(crate) fn skips(cx: &Ctx, d: DefId) -> bool {
     cx.std_known.skips.contains_key(&d)
