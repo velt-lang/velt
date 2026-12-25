@@ -142,6 +142,13 @@ own, which keeps the collector, to 5% over sixty edits.) So both have an end:
   counted than the last build from nothing counted. That second rule only stops growth: what the
   last build from nothing counted itself stays until the 50th.
 
+A start numbers the object literals of one interface, which have one name (`Ctx literal#0`), so that
+the next build of an unchanged program counts each as this one did. After an edit a number may be
+another literal's: it is then counted without need, if it is of the set's kind. `velt dev` compares the
+running program's objects by these names, so its seed has no numbers. And a check by units puts all
+of std's types in the table, so only types whose definitions a start's names mention are spelled
+(`boxing/seed/wanted.rs`).
+
 An edit that takes the last weak map costs one more pass, which finds that no closure's environment is
 traced. `velt clean --cache` or `VELT_BUILD_CACHE=off` gives a
 build from nothing at any time.
