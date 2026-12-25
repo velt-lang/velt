@@ -406,8 +406,7 @@ fn walk_set(cx: &mut Ctx) {
             if cx.lazy.live.seeded < cx.info.len() {
                 seed(cx);
             }
-            dynamic::bigint_root(cx);
-            collections::collections_root(cx);
+            roots::of_live_types(cx);
             assumed_live(cx);
             open(cx);
             super::hook_stubs::check_loaded_declared(cx);
@@ -721,7 +720,7 @@ fn live_types_of(cx: &mut Ctx, mut todo: Vec<TyId>, mut adts: Vec<DefId>) {
         }
         adts.extend(cx.lazy.subclasses.get(&d).into_iter().flatten().copied());
         for m in class_methods::with_class(cx, d) {
-            if loaded_for(cx, m, Some(d)) {
+            if loaded_for(cx, m, Some(d)) && !crate::std_known::unseen(cx, m) {
                 mark(cx, m);
             }
         }

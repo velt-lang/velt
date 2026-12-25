@@ -45,6 +45,9 @@ export function isSafePath(path: string): bool {
   return true;
 }
 
+/** `u64`'s largest number, the largest a length line may have. */
+const MAX_LENGTH = "18446744073709551615";
+
 /**
  * A length line as Rust's `usize` parse reads it: an optional `+`, then decimal digits (leading
  * zeros allowed), at most `u64`'s largest. -1 when it isn't one; a length past `i64`'s largest
@@ -60,12 +63,15 @@ function parseLength(text: string): i64 {
     if (c < "0" || c > "9") {
       return -1;
     }
-    if (significant.length > 0 || c != "0") {
+    // One more digit than the longest length says it is too long.
+    if ((significant.length > 0 || c != "0") && significant.length <= MAX_LENGTH.length) {
       significant += c;
     }
   }
-  const max = "18446744073709551615";
-  if (significant.length > max.length || (significant.length == max.length && significant > max)) {
+  if (
+    significant.length > MAX_LENGTH.length ||
+    (significant.length == MAX_LENGTH.length && significant > MAX_LENGTH)
+  ) {
     return -1;
   }
   if (
