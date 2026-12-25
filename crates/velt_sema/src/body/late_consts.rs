@@ -153,7 +153,7 @@ impl FnCx<'_, '_> {
             flag
         });
         let local = self.declare_local(name, ty, kind);
-        self.cx.late_consts.insert(name.span);
+        self.cx.note_place(|p| p.late_consts.push(name.span));
         self.f.late.pending.insert(local, flag);
         self.f.unset_lets.insert(local);
         Self::push(out, S::Let { local, init: None }, span);
@@ -319,7 +319,7 @@ impl FnCx<'_, '_> {
         }
         spans.push(self.f.locals[inner.0 as usize].span);
         spans.extend(flag.map(|f| self.f.locals[f.0 as usize].span));
-        self.cx.late_consts.extend(spans);
+        self.cx.note_place(|p| p.late_consts.extend(spans));
         self.f.late.caps.insert(inner, flag);
         if let Some(flag) = flag {
             self.late_check(flag, name, span);
