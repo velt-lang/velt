@@ -192,7 +192,7 @@ mod lower;
 /// ```
 /// use velt_vir::hook_args::{int_push, ty, HookTy};
 /// use velt_vir::vir::{Const, Operand, Ty};
-/// let op = || Operand::Const(Const::Int(0), Ty::I64);
+/// let op = || Operand::Const(Const::int(0), Ty::I64);
 /// let _: int_push::Args = (ty::Str::arg(op()), ty::I64::arg(op()));
 /// ```
 ///
@@ -201,14 +201,14 @@ mod lower;
 /// ```compile_fail,E0308
 /// use velt_vir::hook_args::{int_push, ty, HookTy};
 /// use velt_vir::vir::{Const, Operand, Ty};
-/// let op = || Operand::Const(Const::Int(0), Ty::I64);
+/// let op = || Operand::Const(Const::int(0), Ty::I64);
 /// let _: int_push::Args = (ty::I64::arg(op()), ty::Str::arg(op()));
 /// ```
 ///
 /// ```compile_fail,E0308
 /// use velt_vir::hook_args::{int_push, ty, HookTy};
 /// use velt_vir::vir::{Const, Operand, Ty};
-/// let op = || Operand::Const(Const::Int(0), Ty::I64);
+/// let op = || Operand::Const(Const::int(0), Ty::I64);
 /// let _: int_push::Args = (ty::Str::arg(op()), ty::F64::arg(op()));
 /// ```
 #[doc(hidden)]
@@ -426,7 +426,9 @@ pub fn lower_with_cycle_sites(
 }
 
 pub use lower::entries::PREFIX as ENTRY_PREFIX;
-pub use lower::{AskedProgram, CountedSeed, Delta, FnAsked, KeptLowering, Refused, RECORDS_ASKED};
+pub use lower::{
+    other_types, AskedProgram, CountedSeed, Delta, FnAsked, KeptLowering, Refused, RECORDS_ASKED,
+};
 
 /// CONTRACT: lower a checked program. Infallible for any `Program` sema accepted
 /// (internal bugs may panic with a clear "ICE:" message).

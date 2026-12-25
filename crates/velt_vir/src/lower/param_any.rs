@@ -159,7 +159,7 @@ impl FnLower<'_, '_> {
             LitValue::Int(it, n) => {
                 let t = self.cx.intern(TyKind::Int(*it));
                 let vt = self.cx.ty(t);
-                (Operand::Const(Const::Int(*n), vt), TyKind::Int(*it))
+                (Operand::Const(Const::int(*n), vt), TyKind::Int(*it))
             }
             LitValue::Float(_, bits) => {
                 let f = Operand::Const(Const::Float(f64::from_bits(*bits)), Ty::F64);

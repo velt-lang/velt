@@ -608,7 +608,17 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
     }
     let speed = matches!(level, OptLevel::Speed);
     finish(program, speed, &KeptCalls::default(), t);
-    t.time("dead_funcs", || dead_funcs::run(program));
+    remove_unused(program, &KeptCalls::default(), t);
+}
+
+/// What every pipeline ends with: the unused functions go, and the others' spare room.
+fn remove_unused(program: &mut vir::Program, kept: &KeptCalls, t: &mut PassTimings) {
+    t.time("dead_funcs", || dead_funcs::run_keeping(program, kept));
+    // The passes built lists again one entry at a time, after lowering trimmed them.
+    each_function(with_bodies(&mut program.funcs), t, |t, func| {
+        t.time("trim", || func.trim());
+        false
+    });
 }
 
 /// `work` on each of `funcs`, on several threads when there are enough functions (`parallel`):

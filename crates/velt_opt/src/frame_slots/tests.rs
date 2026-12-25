@@ -165,7 +165,7 @@ fn program(variant: Variant) -> Program {
         fb.local(Ty::I64),
     );
     let (b, again, fin) = (fb.block(), fb.block(), fb.block());
-    let null = Operand::Const(Const::Int(0), Ty::Ptr);
+    let null = Operand::Const(Const::int(0), Ty::Ptr);
     fb.push(b, Stmt::Assign(field(st, 0), Rvalue::Use(int(0, Ty::U32))));
     fb.push(b, Stmt::Assign(field(st, 1), Rvalue::Use(int(0, Ty::I64))));
     let zero_arr = Rvalue::Aggregate(arr, vec![null.clone(), int(0, Ty::U64), int(0, Ty::U64)]);

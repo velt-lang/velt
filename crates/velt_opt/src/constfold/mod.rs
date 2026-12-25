@@ -159,7 +159,7 @@ fn identity(facts: &Facts, rv: &Rvalue, ty: Ty) -> Option<Rvalue> {
         },
         Operand::Copy(_) => None,
     };
-    let zero = || Some(Rvalue::Use(Operand::Const(Const::Int(0), ty)));
+    let zero = || Some(Rvalue::Use(Operand::Const(Const::int(0), ty)));
     let keep = |x: &Operand| Some(Rvalue::Use(x.clone()));
     let all_ones = value::normalize(-1, ty);
     match (op, konst(a), konst(b)) {
@@ -207,17 +207,15 @@ fn devirtualize(signatures: &[Signature], t: &mut Terminator) -> bool {
     let Terminator::Call { callee, .. } = t else {
         return false;
     };
-    let Callee::Ptr {
-        target: Operand::Const(Const::Func(id), _),
-        params,
-        ret,
-    } = callee
-    else {
+    let Callee::Ptr(through) = callee else {
+        return false;
+    };
+    let Operand::Const(Const::Func(id), _) = through.target else {
         return false;
     };
     match signatures.get(id.0 as usize) {
-        Some((p, r)) if p == params && r == ret => {
-            *callee = Callee::Func(*id);
+        Some((p, r)) if *p == through.params && *r == through.ret => {
+            *callee = Callee::Func(id);
             true
         }
         _ => false,

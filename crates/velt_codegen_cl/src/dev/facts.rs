@@ -288,8 +288,12 @@ fn type_tables(
     out
 }
 
-/// The type that static `s` is a table of ([`Facts::type_tables`]).
+/// The type that static `s` is a table of ([`Facts::type_tables`]). (The list of what the cycle
+/// collector looks through names the glue of many, and no value points at it.)
 fn table_type<'p>(program: &'p Program, s: &StaticData) -> Option<&'p str> {
+    if s.address_free {
+        return None;
+    }
     s.relocs.iter().find_map(|(_, target)| match target {
         Const::Func(f) => {
             let glue = program.funcs.get(f.0 as usize)?;
@@ -510,7 +514,7 @@ fn references(func: &Function) -> Vec<(u32, bool)> {
             Terminator::Call { callee, args, .. } => {
                 match callee {
                     Callee::Func(f) => out.push((f.0, false)),
-                    Callee::Ptr { target, .. } => operand(target, &mut out),
+                    Callee::Ptr(through) => operand(&through.target, &mut out),
                     Callee::Extern(_) => {}
                 }
                 args.iter().for_each(|a| operand(a, &mut out));

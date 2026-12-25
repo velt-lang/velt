@@ -560,7 +560,7 @@ fn dot_sample() -> Program {
     let mut fb = FuncBuilder::export("velt_main", &[], I32);
     let (v, r) = (fb.local(V128), fb.local(I32));
     let b = fb.block();
-    let zero = Operand::Const(Const::Int(0), V128);
+    let zero = Operand::Const(Const::int(0), V128);
     let b = fb.call(
         b,
         Callee::Extern(dot),
@@ -599,7 +599,7 @@ fn vector_call_sample(symbol: &str, count: usize) -> Program {
     let mut fb = FuncBuilder::export("velt_main", &[], I32);
     let v = fb.local(V128);
     let b = fb.block();
-    let zero = Operand::Const(Const::Int(0), V128);
+    let zero = Operand::Const(Const::int(0), V128);
     let b = fb.call(b, Callee::Extern(callee), vec![zero; count], Some(v));
     fb.ret(b, int(0, I32));
     pb.add(fb.finish());

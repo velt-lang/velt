@@ -16,6 +16,7 @@ use target_lexicon::BinaryFormat;
 use velt_vir::vir;
 
 use crate::abi::{make_signature, validate_aggregates};
+use crate::bodies::Program;
 use crate::cache::{CacheStats, CodeCache};
 use crate::compile::{baseline_isa, compile_function, define_code, Outcome};
 use crate::debug_info::{kept::KeptUnit, FunctionLines};
@@ -108,7 +109,7 @@ pub(crate) fn build_module<M: Module>(
     build_module_cached(
         module,
         isa,
-        program,
+        Program::Borrowed(program),
         naming,
         (None, None),
         velt_vir::parallel::jobs(),
@@ -120,15 +121,17 @@ pub(crate) fn build_module<M: Module>(
 pub(crate) fn build_module_cached<M: Module>(
     module: &mut M,
     isa: &dyn TargetIsa,
-    program: &vir::Program,
+    program: Program,
     naming: &Naming,
     (cache, kept): (Option<&dyn CodeCache>, Option<&dyn KeptCode>),
     jobs: usize,
 ) -> CodegenResult<Built> {
     let start = Instant::now();
-    validate_aggregates(program)?;
-    let more = kept.map_or_else(Vec::new, |k| crate::kept::into::externs(program, k));
-    let (mut decls, defs) = declare_all(module, program, naming, &more)?;
+    validate_aggregates(program.get())?;
+    let more = kept.map_or_else(Vec::new, |k| crate::kept::into::externs(program.get(), k));
+    let (mut decls, defs) = declare_all(module, program.get(), naming, &more)?;
+    // What is kept, taken or given, reads the statics to the end.
+    let (program, bodies) = program.split(&defs, kept.is_some());
     let target = Target::of(isa, module);
     // The code that runs before std's start-up check of the CPU (`vir::Function::baseline`):
     // translated and compiled for the baseline CPU, whatever `--cpu` says.
@@ -158,15 +161,14 @@ pub(crate) fn build_module_cached<M: Module>(
         .collect();
     let compile = |builder_ctx: &mut FunctionBuilderContext, i: usize| {
         let (id, func, _) = defined[i];
-        compile_function(
-            target_of(func),
-            program,
-            &decls,
-            id,
-            func,
-            builder_ctx,
-            cache,
-        )
+        let body = bodies.take(i);
+        let func = body.as_ref().unwrap_or(func);
+        let target = target_of(func);
+        let outcome = compile_function(target, program, &decls, id, func, builder_ctx, cache);
+        if matches!(outcome, Ok(Outcome::NeedsLib(_))) {
+            bodies.put_back(i, body);
+        }
+        outcome
     };
     let mut own_builder_ctx = FunctionBuilderContext::new();
     let mut define = |i: usize, outcome: CodegenResult<Outcome>| -> CodegenResult<()> {
@@ -193,35 +195,14 @@ pub(crate) fn build_module_cached<M: Module>(
         // The code in the module, with what the object says about it.
         let (info, sites, rets, rows) = match outcome {
             Outcome::Compiled(compiled) => {
-                let (code, symbol) = (&compiled.code, &func.symbol);
-                let relocs = define_code(module, id, code, &compiled.ctx.func, symbol)?;
+                define_code(module, id, &compiled.code, &func.symbol)?;
                 stats.add(CacheStats::of(&[compiled.hit]));
-                let sites = match decls.unwinds {
-                    true => crate::eh::sites(code, false),
-                    false => vec![],
-                };
-                let rets = match decls.seh_pads {
-                    Some(_) => eh_pads::return_offsets(code),
-                    None => vec![],
-                };
                 if let (Some(kept), Some(names)) = (kept.filter(|k| k.wants(at)), &names) {
-                    let pads = (
-                        sites.iter().map(|s| (s.ret_addr, s.pad)).collect(),
-                        rets.clone(),
-                    );
-                    let (unwind, lines) = (compiled.unwind.as_ref(), compiled.lines.as_ref());
                     let declared = module.declarations();
-                    let code = crate::kept::out::take(
-                        names,
-                        declared,
-                        (func, code, &relocs),
-                        unwind,
-                        pads,
-                        lines,
-                    );
-                    kept.made(at, code);
+                    kept.made(at, crate::kept::out::take(names, declared, func, &compiled));
                 }
-                (compiled.unwind, sites, rets, compiled.lines)
+                let c = *compiled;
+                (c.unwind, c.sites, c.seh_rets, c.lines)
             }
             Outcome::Kept(code) => {
                 let Some(giving) = &mut giving else {

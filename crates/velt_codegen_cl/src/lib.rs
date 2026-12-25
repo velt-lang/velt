@@ -6,7 +6,8 @@
 //!   the CPU it is for (`--cpu`) and the features code for it needs.
 //! - `module`: `build_module<M: Module>` declares/defines a whole program in any Cranelift
 //!   module (the object backend and the JIT share the exact same path); `parallel`: its
-//!   functions translated and compiled on every core, defined in order.
+//!   functions translated and compiled on every core, defined in order (`compile`: one of them);
+//!   `bodies`: their lowered code, freed on the way.
 //! - `kept`: functions compiled by an earlier build, defined without their VIR ([`KeptCode`]).
 //! - `dev`: [`DevSession`], the in-process JIT behind `velt dev`, with hot swap; `c_symbols`:
 //!   the C library functions it resolves by address; `jit_memory`: one contiguous arena per JIT
@@ -28,7 +29,10 @@ macro_rules! bail {
     ($($t:tt)*) => { return Err(format!($($t)*)) };
 }
 
+use bodies::Program;
+
 mod abi;
+mod bodies;
 mod c_libraries;
 #[cfg(unix)]
 mod c_symbols;
@@ -127,9 +131,9 @@ pub fn emit_object_timed(
 }
 
 /// [`emit_object_timed`] for a caller that is done with the program: each function's code (its
-/// blocks and their source locations) is freed once every function is compiled, before the
-/// object and its debug information are written, the moment a debug build needs the most
-/// memory. Its declarations stay (debug information describes their locals and types).
+/// blocks, their source locations and its locals) is freed as soon as that function is compiled,
+/// so the program gives way to its machine code instead of standing beside it. Its declarations
+/// stay.
 pub fn emit_object_freeing(
     program: &mut vir::Program,
     opts: &CodegenOptions,
@@ -182,21 +186,6 @@ fn emit_object_on(
     )
 }
 
-/// The program [`emit_object_from`] compiles, and whether it may free the functions' code.
-enum Program<'a> {
-    Borrowed(&'a vir::Program),
-    Freeing(&'a mut vir::Program),
-}
-
-impl Program<'_> {
-    fn get(&self) -> &vir::Program {
-        match self {
-            Program::Borrowed(p) => p,
-            Program::Freeing(p) => p,
-        }
-    }
-}
-
 /// Compile a verified program on `jobs` threads.
 fn emit_object_from(
     mut program: Program<'_>,
@@ -216,23 +205,17 @@ fn emit_object_from(
     let built = module::build_module_cached(
         &mut module,
         &*isa,
-        program.get(),
+        program.reborrow(),
         &module::Naming::Program,
         cache,
         jobs,
     )?;
     timings.extend_from_slice(&built.timings);
-    if let Program::Freeing(p) = &mut program {
-        for f in &mut p.funcs {
-            f.blocks = Vec::new();
-            f.locs = Vec::new();
-        }
-    }
     let program = program.get();
     let start = Instant::now();
     let mut product = module.finish();
     unwind::add_unwind_info(&mut product, &*isa, &built.unwind, built.eh.as_ref())?;
-    debug_info::object::add_debug_info(&mut product, program, &built.lines, &built.kept)?;
+    debug_info::object::add_debug_info(&mut product, program, built.lines, built.kept)?;
     let obj = product
         .emit()
         .map_err(|e| format!("codegen: cannot write object file: {e}"))?;

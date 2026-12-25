@@ -101,7 +101,7 @@ pub fn used_externs(program: &Program, skip: impl Fn(&str) -> bool) -> BTreeSet<
                 match callee {
                     Callee::Func(f) => callees.push(Const::Func(*f)),
                     Callee::Extern(e) => callees.push(Const::Extern(*e)),
-                    Callee::Ptr { .. } => {}
+                    Callee::Ptr(_) => {}
                 }
             }
         }

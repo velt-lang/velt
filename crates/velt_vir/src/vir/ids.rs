@@ -3,7 +3,7 @@
 
 use super::{
     AggId, Callee, Const, DebugTyId, ExternId, FuncId, Function, Intrinsic, Operand, Place, Proj,
-    Rvalue, StaticId, Stmt, Terminator, Ty,
+    PtrCallee, Rvalue, StaticId, Stmt, Terminator, Ty,
 };
 
 /// The numbers another program has for what a function names; `None` where it has none.
@@ -146,11 +146,12 @@ impl<I: NewIds> Renumber<'_, I> {
                 match callee {
                     Callee::Func(f) => *f = self.0.func(*f)?,
                     Callee::Extern(e) => *e = self.0.ext(*e)?,
-                    Callee::Ptr {
-                        target,
-                        params,
-                        ret,
-                    } => {
+                    Callee::Ptr(call) => {
+                        let PtrCallee {
+                            target,
+                            params,
+                            ret,
+                        } = &mut **call;
                         self.op(target)?;
                         self.tys(params)?;
                         self.ty(ret)?;

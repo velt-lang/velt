@@ -104,7 +104,7 @@ impl Ranges {
     pub fn operand(&self, st: &State, func: &Function, op: &Operand) -> Option<Interval> {
         match op {
             Operand::Const(Const::Int(v), ty) if ty.is_int() => {
-                Some(Interval::point(normalize(*v, *ty)))
+                Some(Interval::point(normalize(v.get(), *ty)))
             }
             Operand::Copy(pl) if pl.proj.is_empty() => {
                 let ty = func.locals[pl.local.0 as usize].ty;

@@ -9,7 +9,7 @@
 use rustc_hash::FxHashMap;
 use velt_vir::vir;
 
-use crate::{dead_funcs, inline, numrep, numrep_cleanup, parallel, simplify_cfg, PassTimings};
+use crate::{inline, numrep, numrep_cleanup, parallel, simplify_cfg, PassTimings};
 
 /// Per function of `funcs`: is it one a debug build inlines into its callers ([`crate::OptLevel::None`]):
 /// the compiler's small helpers and std's trivial functions, whose calls never reach the backend.
@@ -101,7 +101,7 @@ pub fn optimize_debug_noting(
     inlined = crate::finish(program, false, kept, t);
     names.extend(inlined.named(&program.funcs));
     // The functions are renumbered here.
-    t.time("dead_funcs", || dead_funcs::run_keeping(program, kept));
+    crate::remove_unused(program, kept, t);
     names
 }
 

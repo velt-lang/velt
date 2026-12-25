@@ -211,6 +211,51 @@ async function main() {
   console.log(JSON.stringify(line), box(line.from)["x"], await later());
 }
 "#;
+    let (decoded, held, said) = decoded_by_a_build(src);
+    assert!(
+        decoded * 100 < held * BUILD_DECODES_AT_MOST_PERCENT,
+        "{decoded} of {held} entries decoded: {said}"
+    );
+}
+
+/// What asks for the classes that write themselves as a primitive (a class instance in a template
+/// literal and in `+`), where a copy of an object may go, whether the program gives an error a
+/// `cause` and what its `Promise.any` may reject with reads no more of std's unit than the program
+/// has: std's own part of the first and third is in the unit's summary. Before, each read every
+/// definition.
+#[test]
+fn text_of_objects_copies_and_causes_read_only_the_std_code_the_program_has() {
+    let src = r#"
+class Shape {
+  name = "s";
+  toString(): string {
+    return this.name;
+  }
+}
+async function fails(n: number): Promise<number> {
+  await null;
+  throw new RangeError(`below ${n}`);
+}
+async function main() {
+  const shape = new Shape();
+  console.log(`${shape}`, shape + "!");
+  try {
+    console.log(await Promise.any([fails(1), fails(2)]));
+  } catch (e) {
+    console.log(e instanceof AggregateError ? e.errors.length : "other");
+  }
+}
+"#;
+    let (decoded, held, said) = decoded_by_a_build(src);
+    assert!(
+        decoded * 100 < held * BUILD_DECODES_AT_MOST_PERCENT,
+        "{decoded} of {held} entries decoded: {said}"
+    );
+}
+
+/// How many entries of std's unit, kept on disk, the second build of `src` decodes, how many there
+/// are, and what the build said.
+fn decoded_by_a_build(src: &str) -> (usize, usize, String) {
     let dir = test_dir::TestDir::new();
     let disk = dir.path().join("units");
     let (ok, said) = check_on_disk(&disk, src, None);
@@ -235,10 +280,7 @@ async function main() {
     build();
     let said = build();
     let (decoded, held) = decoded_of(&said);
-    assert!(
-        decoded * 100 < held * BUILD_DECODES_AT_MOST_PERCENT,
-        "{decoded} of {held} entries decoded: {said}"
-    );
+    (decoded, held, said)
 }
 
 /// The bound for the test above: the program decodes 21.5% (18,346 of 85,354), and 35% or more

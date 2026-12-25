@@ -36,11 +36,38 @@ pub(super) fn baseline_isa(
     crate::isa::baseline_of(isa).map(Some)
 }
 
-/// A function translated and compiled by a worker, ready to define.
+/// The machine code of a function as the module takes it.
+pub(crate) struct Machine {
+    pub bytes: Vec<u8>,
+    pub align: u32,
+    pub relocs: Vec<ModuleReloc>,
+}
+
+impl Machine {
+    /// `code`, compiled from `func`, which is `id` in the module.
+    fn new(
+        id: FuncId,
+        code: &cranelift_codegen::CompiledCode,
+        func: &cranelift_codegen::ir::Function,
+    ) -> Machine {
+        let relocs = code.buffer.relocs().iter();
+        Machine {
+            bytes: code.buffer.data().to_vec(),
+            align: code.buffer.alignment,
+            relocs: (relocs.map(|r| ModuleReloc::from_mach_reloc(r, func, id))).collect(),
+        }
+    }
+}
+
+/// A function translated and compiled by a worker, ready to define. It holds only what the module
+/// takes: up to a window of them (parallel.rs) wait for an earlier function, and Cranelift's own
+/// data of a function (its IR, the tables of its code) is many times its code.
 pub(crate) struct Compiled {
-    pub ctx: Context,
-    /// Its machine code (`cache::compile_cached` gives it rather than leaving it in `ctx`).
-    pub code: cranelift_codegen::CompiledCode,
+    pub code: Machine,
+    /// Its calls with cleanup pads, for the Itanium unwinder (eh.rs) and for Windows x64
+    /// (eh_pads.rs); empty where the module has no such pads.
+    pub sites: Vec<crate::eh::Site>,
+    pub seh_rets: Vec<u32>,
     /// Its code came from the cache.
     pub hit: bool,
     pub unwind: Option<FunctionUnwind>,
@@ -97,9 +124,18 @@ pub(crate) fn compile_function(
         true => None,
         false => FunctionLines::new(id, func, &code, &srclocs),
     };
+    let sites = match decls.unwinds {
+        true => crate::eh::sites(&code, false),
+        false => vec![],
+    };
+    let seh_rets = match decls.seh_pads {
+        Some(_) => crate::eh_pads::return_offsets(&code),
+        None => vec![],
+    };
     Ok(Outcome::Compiled(Box::new(Compiled {
-        ctx,
-        code,
+        code: Machine::new(id, &code, &ctx.func),
+        sites,
+        seh_rets,
         hit,
         unwind,
         lines,
@@ -127,28 +163,19 @@ fn define_compiled<M: Module>(
     let code = ctx
         .compiled_code()
         .ok_or_else(|| format!("ICE: function `{symbol}` was not compiled"))?;
-    define_code(module, id, code, &ctx.func, symbol).map(|_| ())
+    define_code(module, id, &Machine::new(id, code, &ctx.func), symbol)
 }
 
-/// Define `id` in `module` with `code`, compiled from `func`; its relocations.
+/// Define `id` in `module` with `code`.
 pub(super) fn define_code<M: Module>(
     module: &mut M,
     id: FuncId,
-    code: &cranelift_codegen::CompiledCode,
-    func: &cranelift_codegen::ir::Function,
+    code: &Machine,
     symbol: &str,
-) -> CodegenResult<Vec<ModuleReloc>> {
-    let relocs: Vec<ModuleReloc> = code
-        .buffer
-        .relocs()
-        .iter()
-        .map(|reloc| ModuleReloc::from_mach_reloc(reloc, func, id))
-        .collect();
-    let alignment = u64::from(code.buffer.alignment);
+) -> CodegenResult<()> {
     module
-        .define_function_bytes(id, alignment, code.buffer.data(), &relocs)
-        .map_err(|e| format!("codegen: defining function `{symbol}` failed: {e:?}"))?;
-    Ok(relocs)
+        .define_function_bytes(id, u64::from(code.align), &code.bytes, &code.relocs)
+        .map_err(|e| format!("codegen: defining function `{symbol}` failed: {e:?}"))
 }
 
 pub(crate) fn unwind_info(

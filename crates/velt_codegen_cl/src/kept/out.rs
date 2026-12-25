@@ -1,16 +1,15 @@
 //! A function just compiled, as [`Code`].
 
-use cranelift_codegen::CompiledCode;
-use cranelift_module::{DataId, FuncId, ModuleDeclarations, ModuleReloc, ModuleRelocTarget};
+use cranelift_module::{DataId, FuncId, ModuleDeclarations, ModuleRelocTarget};
 use rustc_hash::FxHashMap;
 use velt_vir::tls::TlsCall;
 use velt_vir::vir::{self, ExternFn, StaticId};
 
 use super::{call_shape, Code, CodeData, CodeReloc, CodeUnwind, KeptCode, SharedStatic, Target};
-use crate::debug_info::FunctionLines;
+use crate::compile::Compiled;
 use crate::function::LibFunction;
 use crate::module::Declarations;
-use crate::unwind::{FunctionUnwind, Unwind};
+use crate::unwind::Unwind;
 
 /// What the module's ids stand for in the program.
 pub(crate) struct Names<'a> {
@@ -70,15 +69,13 @@ struct Making<'a> {
     open: Vec<u32>,
 }
 
-/// `func` as compiled, with its relocations, its unwind information, landing pads and lines, free of the module.
-/// `Err`: why it can't be.
+/// `func` as compiled, free of the module. Of `func` it reads what is left of a function whose code
+/// was freed (bodies.rs). `Err`: why it can't be.
 pub(crate) fn take(
     names: &Names,
     declared: &ModuleDeclarations,
-    (func, compiled, relocs): (&vir::Function, &CompiledCode, &[ModuleReloc]),
-    unwind: Option<&FunctionUnwind>,
-    pads: (Vec<(u32, u32)>, Vec<u32>),
-    lines: Option<&FunctionLines>,
+    func: &vir::Function,
+    compiled: &Compiled,
 ) -> Result<Code, String> {
     known_by_name(&func.symbol)?;
     let mut m = Making {
@@ -87,12 +84,15 @@ pub(crate) fn take(
         code: Code {
             shape: call_shape(names.program, func),
             baseline: func.baseline,
-            bytes: compiled.buffer.data().to_vec(),
-            align: compiled.buffer.alignment,
-            unwind: unwind.map(|(_, _, u)| encode_unwind(u)).transpose()?,
-            sites: pads.0,
-            pad_returns: pads.1,
-            lines: lines.map(|l| crate::debug_info::kept::finished(l, &names.program.files)),
+            bytes: compiled.code.bytes.clone(),
+            align: compiled.code.align,
+            unwind: (compiled.unwind.as_ref())
+                .map(|(_, _, u)| encode_unwind(u))
+                .transpose()?,
+            sites: (compiled.sites.iter().map(|s| (s.ret_addr, s.pad))).collect(),
+            pad_returns: compiled.seh_rets.clone(),
+            lines: (compiled.lines.as_ref())
+                .map(|l| crate::debug_info::kept::finished(l, &names.program.files)),
             ..Code::default()
         },
         symbols: FxHashMap::default(),
@@ -102,7 +102,7 @@ pub(crate) fn take(
     if !m.code.sites.is_empty() || !m.code.pad_returns.is_empty() {
         m.resumes()?;
     }
-    for r in relocs {
+    for r in &compiled.code.relocs {
         let target = m.target(&r.name)?;
         let kind = super::reloc_kind::number(r.kind)
             .ok_or_else(|| format!("a relocation of kind {:?}", r.kind))?;

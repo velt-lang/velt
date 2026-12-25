@@ -188,7 +188,7 @@ impl Runtime {
             Callee::Extern(e) => Some(*e) == self.slice_entry && args.len() == 4,
             Callee::Func(f) if self.byte_slice_fns.contains(f) => args.len() == 5,
             Callee::Func(f) => self.slice_fns.contains(f) && args.len() == 4,
-            Callee::Ptr { .. } => false,
+            Callee::Ptr(_) => false,
         };
         is.then(|| args.len() - 1)
     }
@@ -202,7 +202,7 @@ impl Runtime {
         match callee {
             Callee::Extern(e) => self.read_only.contains(e),
             Callee::Func(f) => self.read_only_fns.contains(f),
-            Callee::Ptr { .. } => false,
+            Callee::Ptr(_) => false,
         }
     }
 
@@ -223,7 +223,7 @@ impl Runtime {
             Callee::Func(f) => {
                 self.read_only_fns.contains(f) && (!returns || self.returns_no_address(callee))
             }
-            Callee::Ptr { .. } => false,
+            Callee::Ptr(_) => false,
         }
     }
 
@@ -234,7 +234,7 @@ impl Runtime {
         match callee {
             Callee::Extern(_) => true,
             Callee::Func(f) => self.code_units.contains(f),
-            Callee::Ptr { .. } => false,
+            Callee::Ptr(_) => false,
         }
     }
 }
@@ -337,7 +337,7 @@ fn apply(func: &mut Function, e: Edit) {
                 };
                 Stmt::Assign(
                     field,
-                    Rvalue::Use(Operand::Const(velt_vir::vir::Const::Int(0), Ty::U64)),
+                    Rvalue::Use(Operand::Const(velt_vir::vir::Const::int(0), Ty::U64)),
                 )
             };
             (block, (0..3).map(zero).collect())
@@ -498,7 +498,7 @@ impl Cx<'_> {
             f.drops.contains(&b)
                 || self.func.blocks[b].stmts.iter().any(|s| {
                     matches!(s, Stmt::Assign(dst, Rvalue::Use(Operand::Const(c, _)))
-                        if *c == velt_vir::vir::Const::Int(0)
+                        if *c == velt_vir::vir::Const::int(0)
                             && matches!(dst.proj[..], [Proj::Field(_)])
                             && f.members.contains(&dst.local))
                 })
@@ -613,7 +613,7 @@ impl Cx<'_> {
         if !dst.proj.is_empty() {
             // A part of a place: only the zero a drop leaves in a member is understood.
             if into_family {
-                let zero = matches!(rv, Rvalue::Use(Operand::Const(c, _)) if *c == velt_vir::vir::Const::Int(0));
+                let zero = matches!(rv, Rvalue::Use(Operand::Const(c, _)) if *c == velt_vir::vir::Const::int(0));
                 let member_field = match &dst.proj[..] {
                     [Proj::Field(k)] => *k < 3 && f.members.contains(&dst.local),
                     [Proj::Deref(Ty::Agg(a)), Proj::Field(k)] => {
@@ -672,8 +672,8 @@ impl Cx<'_> {
                     .iter()
                     .map(|a| self.tainted(f, a) || self.whole_member(f, a))
                     .collect();
-                if let Callee::Ptr { target, .. } = callee {
-                    f.bail |= self.tainted(f, target);
+                if let Callee::Ptr(through) = callee {
+                    f.bail |= self.tainted(f, &through.target);
                 }
                 if self.rt.clone.matches(callee) && args.len() == 2 {
                     if self.views && marked[0] {

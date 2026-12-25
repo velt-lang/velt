@@ -241,7 +241,7 @@ fn zero_store(func: &Function, s: &Stmt) -> Option<Local> {
     let Stmt::Assign(dest, Rvalue::Use(Operand::Const(c, Ty::U64))) = s else {
         return None;
     };
-    if !matches!(c, velt_vir::vir::Const::Int(0)) || dest.proj.len() != 1 {
+    if !matches!(*c, velt_vir::vir::Const::ZERO) || dest.proj.len() != 1 {
         return None;
     }
     if !matches!(dest.proj[0], Proj::Field(_)) {
