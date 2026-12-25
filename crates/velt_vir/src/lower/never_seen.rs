@@ -134,7 +134,7 @@ impl FnLower<'_, '_> {
     pub(super) fn never_fn(&mut self, fty: TyId) -> bool {
         !self.cx.boxing.never_fns.is_empty() && {
             let t = self.cx.canon(fty);
-            self.cx.boxing.never_fns.contains(&t)
+            self.cx.boxing.never_fns.contains(&self.cx.ph_rep(t))
         }
     }
 
