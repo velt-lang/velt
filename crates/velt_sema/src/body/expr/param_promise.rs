@@ -66,7 +66,6 @@ impl FnCx<'_, '_> {
         } else if !counted {
             self.cx.fn_sites.held_params.insert(span);
         } else {
-            self.cx.held_errors.insert(span);
             self.throw_src(ThrowSrc::AnyCall(span));
         }
         Some(HeldPromise { test, promise })

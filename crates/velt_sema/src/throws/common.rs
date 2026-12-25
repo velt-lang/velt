@@ -216,7 +216,7 @@ impl Ctx<'_> {
     }
 
     /// With `sets`: what `d` throws beside what calls through values may (the common type).
-    pub(super) fn certain_error(&mut self, d: crate::hir::DefId) -> Option<TyId> {
+    pub(crate) fn certain_error(&mut self, d: crate::hir::DefId) -> Option<TyId> {
         let common = self.common_error();
         let mut certain = None;
         for s in self.fn_info(d).throw_srcs.clone() {
