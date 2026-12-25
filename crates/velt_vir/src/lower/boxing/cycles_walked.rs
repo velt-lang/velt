@@ -2,13 +2,13 @@
 //! (docs/internals/design/cycles.md "The collector").
 //!
 //! The cycle-capable set (cycles.rs) follows every strong reference. The collector follows what the
-//! trace glue reports, which is less: nothing behind an interface value or a function value, and
-//! nothing of a class with a table. A class whose every cycle has such a link is never
+//! trace glue reports, which is less: nothing behind a function value, and
+//! nothing of a class of a hierarchy it leaves out ([`Cx::collected`]). A class whose every cycle has such a link is never
 //! freed by a collection, so tracking its objects would only cost.
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use velt_sema::hir::{DefId, TyId, TyKind};
+use velt_sema::hir::{AdtKind, Def, DefId, TyId, TyKind};
 
 use super::cycles::{Graph, Node};
 use super::cycles_scc::cyclic_components;
@@ -61,10 +61,38 @@ impl Cx<'_> {
         (walked, any)
     }
 
-    /// Does a collection trace the objects of the counted type `t`: no class with a table, whose
-    /// objects are not tracked, nor a generator; and a class marked `@acyclic()` leads to no cycle.
+    /// Does a collection trace the objects of the counted type `t`: no class of a hierarchy it leaves
+    /// out (`Cx::collected`), nor a generator; and a class marked `@acyclic()` leads to no cycle.
     fn walks(&mut self, t: TyId) -> bool {
-        self.traceable(t) && !self.is_generator_obj(t) && !self.acyclic_class(t)
+        self.collected(t) && !self.is_generator_obj(t) && !self.acyclic_class(t)
+    }
+
+    /// Can a collection take the objects of the counted type `ty`: the fields of one of a class with
+    /// a table are its own class's, which its table says (glue/trace_dyn.rs). Asked of the whole
+    /// hierarchy, as a release through a base class may release an object of any class of it. Not
+    /// yet one with a class whose dispose may keep `this` (its object then has another table,
+    /// glue/dispose_keeps.rs), nor one with a freezable class.
+    pub(in crate::lower) fn collected(&mut self, ty: TyId) -> bool {
+        if self.traceable(ty) {
+            return true;
+        }
+        let TyKind::Adt(d, _) = self.kind(ty) else {
+            return true;
+        };
+        let root = self.class_root(d);
+        crate::lower::record::answer("collected", root, || {
+            if let Some(&known) = self.lay.collected.get(&root) {
+                return known;
+            }
+            let all = (0..self.hir.all_defs().len() as u32).map(DefId);
+            let mut left_out = all.filter(|&c| {
+                matches!(self.hir.def(c), Def::Adt(a) if a.kind == AdtKind::Class)
+                    && (self.keeps_this(c) || self.hir.freezable().contains(&c))
+            });
+            let collected = !left_out.any(|c| self.class_root(c) == root);
+            self.lay.collected.insert(root, collected);
+            collected
+        })
     }
 
     /// The root of class type `t`'s hierarchy, when it is one of `roots`.

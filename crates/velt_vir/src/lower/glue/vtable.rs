@@ -41,7 +41,8 @@ pub(in crate::lower) const SLOT_VALUE_HASH: i128 = -7;
 
 /// A class's own trace glue (`Glue::ObjTrace`), in its class table only, which never holds
 /// `SLOT_VALUE_EQ` (glue/trace_dyn.rs): in a program with weak references, for a class that
-/// refers to something the trace glue visits; 0 otherwise.
+/// refers to something the trace glue visits; 0 otherwise. For a class the cycle collector tracks,
+/// its descriptor (glue/cycle_desc.rs), whose first word is that glue.
 pub(in crate::lower) const SLOT_TRACE: i128 = -8;
 
 /// A class's `Glue::ObjDropDisposed`, in its class table only, which never holds
@@ -249,9 +250,14 @@ impl Cx<'_> {
             let word = tag | self.any_tag_extra(ty);
             bytes[at..at + 8].copy_from_slice(&word.to_le_bytes());
         }
-        if let Some(WeakSlot::Opaque) = weak {
+        let word = match weak {
+            Some(WeakSlot::Opaque) => 1u64,
+            Some(WeakSlot::Table) => 2,
+            _ => 0,
+        };
+        if word != 0 {
             let at = (8 * (slot_weak + HIDDEN)) as usize;
-            bytes[at..at + 8].copy_from_slice(&1u64.to_le_bytes());
+            bytes[at..at + 8].copy_from_slice(&word.to_le_bytes());
         }
         self.statics.push(StaticData {
             bytes,
@@ -338,7 +344,8 @@ impl Cx<'_> {
             let f = self.func(Work::Glue(Glue::ObjToString, cls));
             entries.push((SLOT_TO_STRING, f));
         }
-        if self.weak_graph() && self.exact_refers(cls) {
+        let tracked = self.tracked_class(cls);
+        if !tracked && (self.weak_graph() || self.collects_cycles()) && self.exact_refers(cls) {
             entries.push((SLOT_TRACE, self.func(Work::Glue(Glue::ObjTrace, cls))));
         }
         let name = self.type_name(cls);
@@ -347,6 +354,9 @@ impl Cx<'_> {
             .map(|(slot, f)| (slot, Const::Func(f)))
             .collect();
         entries.push((SLOT_NAME, Const::Static(self.static_str_object(&name))));
+        if tracked {
+            entries.push((SLOT_TRACE, Const::Static(self.cycle_desc(cls))));
+        }
         entries
     }
 
