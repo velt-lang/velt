@@ -171,10 +171,22 @@ impl Propagation {
         to: usize,
         w: Option<Why>,
     ) -> bool {
+        self.flow_into(cx, g, n, g.tys[to], w)
+    }
+
+    /// [`Self::flow_from`] into a value of type `to`.
+    pub(super) fn flow_into(
+        &mut self,
+        cx: &Ctx,
+        g: &Graph,
+        n: usize,
+        to: TyId,
+        w: Option<Why>,
+    ) -> bool {
         let before = self.crossing;
         match w {
             Some(w) => {
-                self.flow(cx, g, n, Some(to), w, true);
+                self.flow(cx, g, n, None, into(cx, to, w), true);
             }
             None => self.set(n, CROSSES, None),
         }
