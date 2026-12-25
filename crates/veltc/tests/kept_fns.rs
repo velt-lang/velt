@@ -351,54 +351,40 @@ turned();
     assert!(taken > 100, "{taken} taken after the edit");
 }
 
-/// A mark is passed over now and then: a function whose reason has gone is kept again.
-#[test]
-fn what_couldnt_be_kept_is_tried_again() {
-    const SRC: &str = r#"class P { constructor(public n: number) {} }
-const ns: number[] = [1, 2];
-const ps: P[] = [new P(1)];
-const all: any = { ns, ps };
-function grow(xs: any): number { xs.push(xs[0]); xs.splice(0, 1); return xs.length; }
-for (const k of Object.keys(all)) { console.log(k, grow(all[k])); }
-"#;
-    // With arrays of one type only, nothing is shared.
-    let alone = SRC.replace("{ ns, ps }", "{ ns }");
-    let taken = |retry: &str| {
-        let dir = test_dir::TestDir::new();
-        let dir = dir.path();
-        build(dir, SRC);
-        let env = [("VELT_KEPT_RETRY", retry)];
-        build_env(dir, &alone, &env);
-        taken_in(&build_env(dir, &alone, &env))
-    };
-    let (without, with) = (taken("0"), taken("1"));
-    assert!(
-        with > without,
-        "{with} taken, {without} where no mark is passed over"
-    );
-}
-
 /// Functions that call a body several types share can't be kept. A build that finds so leaves a
-/// mark, and the next one doesn't record them again.
+/// mark, and the next one doesn't record them again, but for those whose mark is passed over: their
+/// reason may be gone.
 #[test]
 fn what_cant_be_kept_is_recorded_once() {
     const SRC: &str = r#"class P { constructor(public n: number) {} }
 const ns: number[] = [1, 2];
 const ps: P[] = [new P(1)];
 const all: any = { ns, ps };
-function grow(xs: any): number { xs.push(xs[0]); xs.splice(0, 1); return xs.length; }
+function grow(xs: any): number {
+  xs.push(xs[0]);
+  xs[1] = xs[0];
+  xs.splice(0, 1);
+  return xs.length;
+}
 for (const k of Object.keys(all)) { console.log(k, grow(all[k])); }
 console.log(ns.length, ps[0].n);
 "#;
-    let why = "it calls a body that several types share";
+    let refused = |said: &str| -> usize {
+        let why = "\"it calls a body that several types share\": ";
+        let n = said.split_once(why).map(|(_, rest)| rest);
+        n.map_or(0, |n| n[..n.find([',', '}']).unwrap()].parse().unwrap())
+    };
+    let edited = SRC.replace("ns.length,", "ns.length + 1,");
     let dir = test_dir::TestDir::new();
     let dir = dir.path();
-    let first = build(dir, SRC);
-    assert!(first.contains(why), "{first}");
-    let second = build(dir, &SRC.replace("ns.length", "ns.length + 1"));
-    assert!(!second.contains(why), "{second}");
-    let printed = run(dir, SRC).0;
-    assert_eq!(printed, "ns 2\nps 1\n2 1\n");
+    let first = refused(&build(dir, SRC));
+    assert!(first > 20, "{first}");
+    // (A few have a turn in each build.)
+    let marked = refused(&build(dir, &edited));
+    assert!(marked < first / 3, "{marked} of {first} recorded again");
+    let tried = refused(&build_env(dir, &edited, &[("VELT_KEPT_RETRY", "1")]));
+    assert!(tried >= first, "{tried} of {first} tried again");
+    assert_eq!(run(dir, &edited).0, "ns 2\nps 1\n3 1\n");
 }
 
 /// The drop of an `async` function's state and the program's entry know a poll function from the
