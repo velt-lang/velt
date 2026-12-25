@@ -126,6 +126,9 @@ pub(super) struct Boxing {
     /// The program reflects on `any` values (velt/reflect): the `any` tables have the
     /// reflection slot (any_reflect.rs).
     pub(super) any_reflect: Known<bool>,
+    /// A record's read through `any` may answer that the key is named as a member every object
+    /// inherits (`ST_NAMED`): the place that reads asks again (any_named_get.rs).
+    pub(super) any_named_reads: Known<bool>,
     /// The program converts an `any` to a number (`Intrinsic::AnyToNumber`, an operator on
     /// `any`): every `any` table has the `ToNumber` slot, not only those of primitives
     /// (any_number.rs).
@@ -453,6 +456,7 @@ pub(super) struct Facts {
     any_keys: Note,
     /// An `any` is reflected on.
     any_reflect: Note,
+    any_named_reads: Note,
     /// An `any` is converted to a number.
     any_number: Note,
     /// An async context is entered.
@@ -564,6 +568,7 @@ impl Cx<'_> {
         next.array_owners |= self.facts.array_owners.get();
         next.any_keys |= self.facts.any_keys.get();
         next.any_reflect |= self.facts.any_reflect.get();
+        next.any_named_reads |= self.facts.any_named_reads.get();
         next.any_number |= self.facts.any_number.get();
         next.contexts
             .set((next.contexts.get()).or_else(|| self.facts.contexts.iter().min().copied()));

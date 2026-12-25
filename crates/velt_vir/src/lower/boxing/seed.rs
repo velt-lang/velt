@@ -146,7 +146,7 @@ const UNSEEDED_SETS: [&str; 3] = [
 ];
 
 /// How many [`CountedSeed::flags`] there are: [`FLAGS`] names each, and `with_seed` sets each.
-const FLAG_COUNT: usize = 22;
+const FLAG_COUNT: usize = 23;
 
 /// What each of [`CountedSeed::flags`] decides, program-wide, about live values or the tables
 /// they point at.
@@ -161,6 +161,7 @@ const FLAGS: [&str; FLAG_COUNT] = [
     "the `any` tables' delete slot",
     "the `any` tables' keys slot",
     "the `any` tables' reflection slot",
+    "whether a read of a record held as `any` asks again",
     "the `any` tables' number slot",
     "what a shared read counts",
     "the `any` tables' member slots",
@@ -295,6 +296,7 @@ impl Cx<'_> {
             array_owners,
             any_keys,
             any_reflect,
+            any_named_reads,
             any_number,
             // Not seeded: found again by each lowering (it enters a context in `run`), so a program
             // that uses contexts costs a reload one more pass.
@@ -363,6 +365,7 @@ impl Cx<'_> {
             any_delete.get(),
             any_keys.get(),
             any_reflect.get(),
+            any_named_reads.get(),
             any_number.get(),
             read_indirect.get(),
             any_members.get(),
@@ -499,6 +502,7 @@ impl Cx<'_> {
             &mut b.any_delete,
             &mut b.any_keys,
             &mut b.any_reflect,
+            &mut b.any_named_reads,
             &mut b.any_number,
             &mut b.read_indirect,
             &mut b.any_members,
