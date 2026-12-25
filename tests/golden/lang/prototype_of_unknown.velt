@@ -1,0 +1,144 @@
+// check: no leaks
+// `Object.getPrototypeOf` of an `unknown`: whether a value is a plain object, as sigx's server asks
+// before it writes one as JSON (#6247). The prototype of a class without a name in Velt (`Date`), a
+// function's and a primitive's compare with others. The output is Node's.
+class Point {
+  x = 1;
+}
+
+class Failure extends Error {}
+
+function plain(v: unknown): boolean {
+  if (v === null) {
+    return false;
+  }
+  const t = typeof v;
+  if (t !== "object") {
+    return false;
+  }
+  const proto = Object.getPrototypeOf(v) as unknown;
+  return proto === Object.prototype || proto === null;
+}
+
+function jsonSafe(value: unknown, seen?: Set<object>): boolean {
+  if (value === null) {
+    return true;
+  }
+  const t = typeof value;
+  if (t === "string" || t === "boolean") {
+    return true;
+  }
+  if (t === "number") {
+    return Number.isFinite(value as number);
+  }
+  if (t !== "object") {
+    return false;
+  }
+  const stack = seen ?? new Set<object>();
+  if (stack.has(value as object)) {
+    return false;
+  }
+  stack.add(value as object);
+  let safe: boolean;
+  if (Array.isArray(value)) {
+    safe = value.every((el) => jsonSafe(el, stack));
+  } else {
+    const proto = Object.getPrototypeOf(value) as unknown;
+    safe =
+      (proto === Object.prototype || proto === null) &&
+      Object.values(value as Record<string, unknown>).every((el) => jsonSafe(el, stack));
+  }
+  stack.delete(value as object);
+  return safe;
+}
+
+const record: Record<string, number> = { a: 1 };
+const bare: Record<string, number> = Object.create(null);
+console.log(plain({ a: 1 }), plain(record), plain(bare));
+console.log(plain([1]), plain(new Point()), plain(new Map([[1, 2]])), plain(new Date(0)));
+console.log(plain(new Failure("x")), plain(new Error("x")), plain(null), plain(3), plain(() => 1));
+console.log(
+  jsonSafe({ a: 1, b: [true, null, { c: "x" }] }),
+  jsonSafe([1, NaN]),
+  jsonSafe(new Point()),
+);
+console.log(jsonSafe({ d: new Date(0) }), jsonSafe({ f: () => 1 }), jsonSafe(new Map([[1, 2]])));
+
+const same = (a: unknown, b: unknown) => Object.getPrototypeOf(a) === Object.getPrototypeOf(b);
+console.log(same(new Date(0), new Date(1)), same(new Date(0), {}), same(new Date(0), /a/));
+console.log(same(new Failure("a"), new Failure("b")), same(new Failure("a"), new Error("b")));
+console.log(same(1, 2), same(1, "a"), same(() => 1, () => 2), same([1], ["a"]), same(1, {}));
+console.log(Object.getPrototypeOf(new Point() as unknown) === Point.prototype);
+const protos = new Set<unknown>(
+  [{ a: 1 }, { b: 2 }, new Date(0), new Date(1), [1]].map(
+    (v: unknown) => Object.getPrototypeOf(v) as unknown,
+  ),
+);
+console.log(
+  protos.size,
+  protos.has(Object.prototype),
+  protos.has(Array.prototype),
+  protos.has(Map.prototype),
+);
+
+// Up the chain (Redux's test for a plain object): the last one's is `null`.
+class Named extends Point {
+  name = "n";
+}
+
+function depth(v: unknown): number {
+  let n = 0;
+  let proto: unknown = Object.getPrototypeOf(v);
+  while (proto !== null) {
+    n++;
+    proto = Object.getPrototypeOf(proto);
+  }
+  return n;
+}
+
+function isPlainObject(obj: unknown): boolean {
+  if (typeof obj !== "object" || obj === null) {
+    return false;
+  }
+  let proto: unknown = obj;
+  while (Object.getPrototypeOf(proto) !== null) {
+    proto = Object.getPrototypeOf(proto);
+  }
+  return Object.getPrototypeOf(obj) === proto;
+}
+
+console.log(
+  depth({}),
+  depth([1]),
+  depth(new Point()),
+  depth(new Named()),
+  depth(new Date(0)),
+  depth(new Map([[1, 2]])),
+);
+console.log(
+  depth(new Failure("x")),
+  depth(new TypeError("x")),
+  depth(1),
+  depth(() => 1),
+  depth(bare),
+);
+console.log(
+  isPlainObject({ a: 1 }),
+  isPlainObject([1]),
+  isPlainObject(new Point()),
+  isPlainObject(new Date(0)),
+);
+const named: unknown = Object.getPrototypeOf(new Named() as unknown);
+console.log(named === Named.prototype, Object.getPrototypeOf(named) === Point.prototype);
+console.log(
+  Object.getPrototypeOf(Object.getPrototypeOf([1] as unknown) as unknown) === Object.prototype,
+);
+
+// A proxy's is its target's, and a promise is no plain object.
+const state: unknown = new Proxy({ a: 1 } as any, {});
+const list: unknown = new Proxy([1] as any, {});
+const nested: unknown = new Proxy(new Proxy(new Point() as any, {}) as any, {});
+console.log(plain(state), plain(list), Object.getPrototypeOf(list) === Array.prototype);
+console.log(Object.getPrototypeOf(nested) === Point.prototype, isPlainObject(state));
+const promise: unknown = Promise.resolve(1);
+console.log(plain(promise), Object.getPrototypeOf(promise) === Promise.prototype, depth(promise));
