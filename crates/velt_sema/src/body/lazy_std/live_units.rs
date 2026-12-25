@@ -317,11 +317,14 @@ fn mark_slots(cx: &mut Ctx, of: &[bool]) {
         .filter(|&&d| cx.global(d).is_some_and(|g| in_of(g.module)))
         .copied()
         .collect();
-    found.extend(
-        (cx.c_exports.iter())
-            .map(|e| e.def)
-            .filter(|&d| fn_module(cx, d).is_some_and(in_of)),
-    );
+    let mut exported: FxHashSet<DefId> = (cx.c_exports.iter())
+        .map(|e| e.def)
+        .filter(|&d| fn_module(cx, d).is_some_and(in_of))
+        .collect();
+    crate::entries::leave_exports(cx, &mut exported);
+    let from = found.len();
+    found.extend(exported);
+    found[from..].sort_unstable();
     for d in found {
         mark(cx, d);
     }
