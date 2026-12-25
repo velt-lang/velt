@@ -97,7 +97,7 @@ impl Cx<'_> {
             "string" => {
                 let text = String::unsay(key)?;
                 // Where a place is now is the code's to say (`velt_codegen_cl::CodePosition`).
-                if text.starts_with(crate::lower::program::POSITION) {
+                if text.starts_with(crate::lower::static_objects::POSITION) {
                     return None;
                 }
                 self.static_str_object(&text)
