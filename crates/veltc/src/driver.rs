@@ -132,7 +132,7 @@ pub struct Session {
     pub make_std_known: bool,
     pub entry_world: bool, // `velt_sema::CheckOptions`
     /// The prebuilt objects a check by units may call ([`sema_stage`]).
-    unit_objects: Option<std::sync::Arc<std_cache::Finder>>,
+    pub(crate) unit_objects: Option<std::sync::Arc<std_cache::Finder>>,
     /// The load of a check by units found no std unit on disk to serve it, and doesn't make one
     /// (`all_std::load`): the check is a whole-program check instead (`CheckScope::whole`), whose
     /// load reports again what that one did. The number of diagnostics before that load.
