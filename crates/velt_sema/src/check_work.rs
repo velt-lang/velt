@@ -48,6 +48,7 @@ static BODY_SCANS: AtomicU64 = AtomicU64::new(0);
 static FROZEN_PAIRS: AtomicU64 = AtomicU64::new(0);
 static ALIKE_PAIRS: AtomicU64 = AtomicU64::new(0);
 static GROUP_BUILDS: AtomicU64 = AtomicU64::new(0);
+static CHANGE_WALKS: AtomicU64 = AtomicU64::new(0);
 
 /// Adds `n` to `counter`.
 fn add(counter: &AtomicU64, n: u64) {
@@ -83,6 +84,11 @@ pub(crate) fn add_alike_pair() {
 /// The dispatch groups of the whole program were built (`throws::groups`).
 pub(crate) fn add_group_build() {
     add(&GROUP_BUILDS, 1);
+}
+
+/// A function was walked for what it changes of a parameter (`ownership::local_async::changes`).
+pub(crate) fn add_change_walk() {
+    add(&CHANGE_WALKS, 1);
 }
 
 /// Adds `n` types looked at by a type search.
@@ -303,6 +309,8 @@ pub struct CheckWork {
     pub alike_pairs: u64,
     /// How often the dispatch groups of the whole program were built (`throws::groups`).
     pub group_builds: u64,
+    /// Functions walked for what they change of a parameter (`ownership::local_async::changes`).
+    pub change_walks: u64,
 }
 
 /// See [`CheckWork`].
@@ -338,6 +346,7 @@ pub fn check_work() -> CheckWork {
         frozen_pairs: FROZEN_PAIRS.load(Ordering::Relaxed),
         alike_pairs: ALIKE_PAIRS.load(Ordering::Relaxed),
         group_builds: GROUP_BUILDS.load(Ordering::Relaxed),
+        change_walks: CHANGE_WALKS.load(Ordering::Relaxed),
     }
 }
 

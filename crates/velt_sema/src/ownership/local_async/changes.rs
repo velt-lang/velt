@@ -704,6 +704,7 @@ fn param_changes(
     depth: u32,
     memo: &mut Memo,
 ) -> Option<String> {
+    crate::check_work::add_change_walk();
     // A body being walked further up (a recursive call) finds no change here; the walk up
     // there finds it.
     let f = body(cx, d, memo)?;

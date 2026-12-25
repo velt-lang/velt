@@ -106,29 +106,6 @@ impl Groups {
     }
 }
 
-impl Groups {
-    /// TEMPORARY
-    pub fn shape(&self) -> Vec<String> {
-        let one = |g: usize| {
-            let g = &self.list[g];
-            let mut m: Vec<u32> = g.members.iter().map(|d| d.0).collect();
-            m.sort_unstable();
-            format!(
-                "{m:?} {} {:?} {:?}",
-                g.promise,
-                g.owner.as_ref().map(|o| &o.name),
-                g.bound.as_ref().map(|b| &b.owner)
-            )
-        };
-        let mut out: Vec<String> = (self.of.iter())
-            .map(|(d, g)| format!("{d:?} {}", one(*g)))
-            .chain((self.slots.iter()).map(|(d, g)| format!("{d:?} {}", one(*g))))
-            .collect();
-        out.sort();
-        out
-    }
-}
-
 struct UnionFind {
     ids: FxHashMap<Node, usize>,
     nodes: Vec<Node>,
