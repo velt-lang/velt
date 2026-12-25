@@ -1,0 +1,6 @@
+handler_result_crosses.velt:16:5: error: this async closure modifies captured `a`, so it must stay on the task that created it
+handler_result_crosses.velt:18:21: but it reaches `spawn` here
+handler_result_crosses.velt:22:5: error: this async closure modifies captured `b`, so it must stay on the task that created it
+handler_result_crosses.velt:25:23: but it is stored in a `string | f64 | (f64) => unknown`, which reaches `spawn` here
+handler_result_crosses.velt:31:7: error: this async closure modifies captured `c`, so it must stay on the task that created it
+handler_result_crosses.velt:36:21: but it reaches `spawn` here

@@ -537,6 +537,7 @@ impl PB {
             freezable: Default::default(),
             disposed_explicitly: Default::default(),
             changes_held: Default::default(),
+            closure_changes: Default::default(),
             runs_code: Default::default(),
             code_written: Default::default(),
             code_writes_values: false,
