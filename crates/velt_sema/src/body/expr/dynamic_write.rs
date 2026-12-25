@@ -10,6 +10,7 @@ use velt_syntax::ast;
 use crate::any::Dynamic;
 use crate::body::places::{is_place, set_place_mode};
 use crate::body::{FnCx, LocalKind, Want};
+use crate::extra_keys::any_literals::Written;
 use crate::hir::{self, ExprKind as H, Intrinsic, Lit, UseMode};
 use crate::hook_calls::{self as hooks, ty, HookTy};
 
@@ -494,6 +495,10 @@ impl FnCx<'_, '_> {
             if !self.cx.scopes[self.module].is_std {
                 let kind = self.cx.ty.kind(kt);
                 let number = matches!(kind, hir::TyKind::Int(_) | hir::TyKind::Float(_));
+                self.cx.any_literals.write(match number {
+                    true => Written::Number,
+                    false => Written::Open,
+                });
                 let element = number && self.is_element_index(index.span);
                 self.cx.object_impls.views.unknown_keys |= !element;
             }
@@ -529,6 +534,13 @@ impl FnCx<'_, '_> {
         Err(None)
     }
 
+    /// Notes the type `def` of an object literal, one held as an `any` where `dynamic`.
+    pub(super) fn note_any_literal(&mut self, def: hir::DefId, dynamic: bool) {
+        if dynamic && !self.cx.scopes[self.module].is_std {
+            self.cx.any_literals.note(def);
+        }
+    }
+
     /// A write through `any` to field `name` (empty: a key known only at run time, which may
     /// be any field) of whatever object it holds, for the copies of `crate::object_copies`.
     pub(super) fn note_dynamic_write(&mut self, name: &str, span: Span) {
@@ -536,6 +548,9 @@ impl FnCx<'_, '_> {
         // the program's code reaches them (`proxy.rs`).
         if self.cx.scopes[self.module].is_std {
             return;
+        }
+        if !name.is_empty() {
+            self.cx.any_literals.write(Written::Name(name));
         }
         self.cx
             .object_copies

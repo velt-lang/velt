@@ -7,6 +7,7 @@ use velt_common::std_hooks::Construct;
 use crate::any_iface_sites::taken::Targets;
 use crate::any_iface_sites::KeySources;
 use crate::ctx::Ctx;
+use crate::extra_keys::any_literals;
 use crate::hir::{DefId, TyId, TyKind};
 
 use super::{kind_bit, program_code, Walk};
@@ -29,7 +30,7 @@ pub(super) fn note_demand(cx: &mut Ctx) {
     if live.present & bit != 0 {
         return;
     }
-    if cx.object_impls.views.extends {
+    if cx.object_impls.views.extends || any_literals::any_grown(cx) {
         cx.lazy.live.present |= bit;
         return;
     }

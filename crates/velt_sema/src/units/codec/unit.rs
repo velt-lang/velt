@@ -163,6 +163,8 @@ unit_fields! {
         written_literals,
         // The program's constants are not known while std is checked.
         symbol_members, list_view_holders,
+        // Of the program's own code.
+        any_literals,
     ],
     empty: [
         // State within one pass or one body's check, empty when a unit is finished.

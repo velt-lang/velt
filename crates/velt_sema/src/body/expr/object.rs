@@ -417,6 +417,7 @@ impl FnCx<'_, '_> {
         }
         let (def, type_args) = self.cx.anon_def_with(&fields, self.module);
         self.cx.note_method_field_sites(def, ms);
+        self.note_any_literal(def, dynamic);
         self.note_anon_written(def, ps.iter().map(|(_, v)| *v));
         // Its own order, the declaration's: a field-only interface of these fields shares this
         // type after erasure, and its literals' orders must not decide this one's (#1593).

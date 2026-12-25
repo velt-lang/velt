@@ -7,8 +7,11 @@
 //! makes it, or a call or write through `any` does (`any_iface_sites::taken`), and the object types of their fields, which the same conversion fills (to the depth
 //! a fill goes, velt_vir `any_record::FILL_DEPTH`). A type is one only where a value the program holds as `any`, or
 //! writes through one, may have a key it lacks (`any_iface_sites::key_sources`). So are the types
-//! of the objects a view adds a field to (`crate::view_refusal`, #5791). A program with none has
+//! of the objects a view adds a field to (`crate::view_refusal`, #5791), and of object literals
+//! whose own type is an `any` ([`any_literals`]). A program with none has
 //! the slot nowhere.
+
+pub(crate) mod any_literals;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -247,6 +250,7 @@ pub(crate) fn program_types(
     let mut out = targets_of(cx, targets);
     out.retain(|&d| sources.may_exceed(cx, d));
     out.extend(extended);
+    out.extend(any_literals::grown(cx));
     if out.is_empty() {
         return Default::default();
     }
