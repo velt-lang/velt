@@ -104,6 +104,14 @@ fn an_edited_static_method_reloads_in_the_classes_that_inherit_it() {
   static kind(): string { return \"A\"; }
   static hello(): string { return \"hello \" + this.kind(); }
 }
+class B extends A {
+  static kind(): string { return \"B\"; }
+}
+function main() { console.log(A.hello(), B.hello()); }
+";
+    let out = edit(src, "\"hello \"", "\"HELLO \"");
+    assert!(matches!(out[0], Reload::Warm), "{out:?}");
+}
 
 /// What a check asks once its bodies are checked (`rounds::unfinished`): an edit after which a cold
 /// check would start another round refuses.
@@ -126,6 +134,11 @@ fn an_edit_that_needs_another_round_refuses() {
   const xs = [{ a: 1 }];
   console.log(o.a);
   console.log(xs.length);
+}
+";
+        // (Not undone: the check kept then allows for a freeze or a view the program no longer has.)
+        refused(&reloads(src, &[src.replacen(from, to, 1)]), why);
+    }
 }
 
 /// Random edits that once gave another program than a cold build: by a kept check that made fewer

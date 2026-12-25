@@ -310,21 +310,6 @@ fn random_edits(
     Some((done, d.spliced))
 }
 
-";
-        // (Not undone: the check kept then allows for a freeze or a view the program no longer has.)
-        refused(&reloads(src, &[src.replacen(from, to, 1)]), why);
-    }
-}
-
-class B extends A {
-  static kind(): string { return \"B\"; }
-}
-function main() { console.log(A.hello(), B.hello()); }
-";
-    let out = edit(src, "\"hello \"", "\"HELLO \"");
-    assert!(matches!(out[0], Reload::Warm), "{out:?}");
-}
-
 /// [`random_body_edits_reload_warm_to_the_cold_program`] over the `lang` goldens: every one whose
 /// place in the sorted list is `VELT_WARM_SHARD` (`<k>/<n>`, all without it), `VELT_WARM_EDITS`
 /// edits each (6). Prints how many reloads were warm and spliced. About 3 s an edit on one core.
