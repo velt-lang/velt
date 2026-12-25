@@ -116,7 +116,8 @@ impl Kept {
         let mut funcs = vec![];
         for &i in &at {
             let func = &program.funcs[i];
-            let (f, _) = facts::function_facts(program, &canon, i, func);
+            let (f, _) =
+                facts::function_facts(program, &canon, &facts::PinnedStatics::of_some(), i, func);
             let kept =
                 (facts.funcs.get(&func.symbol)).is_some_and(|o| o.fingerprint == f.fingerprint);
             if makes_state(i) && !kept {

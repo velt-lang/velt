@@ -202,7 +202,8 @@ optionally *code* to define:
   of their slot, so they need no relocation and can be any distance away:
   `movabs r11, slot; jmp [r11]` on x86_64 (13 bytes), `ldr x16, lit; ldr x16, [x16]; br x16`
   plus a literal on aarch64 (24 bytes) (`crates/velt_codegen_cl/src/dev/trampoline.rs`).
-- **Pinned** functions (async `$poll` and `$drop`, the value wrappers' `$value_poll` and
+- **Pinned** functions (async `$poll` and `$drop`, the others a generator's table names, `$return`
+  and `$close` among them, the value wrappers' `$value_poll` and
   `$value_drop`, and the `Promise.all`/`allSettled` glue;
   `crates/velt_codegen_cl/src/dev/roles.rs`): the reference is the code itself; a later version
   that does not recompile one imports the newest address.
