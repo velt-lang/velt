@@ -44,6 +44,9 @@ pub(super) const SLOT_WEAK: i128 = 12;
 pub(in crate::lower) enum WeakSlot {
     No,
     Opaque,
+    /// The object's class is known at run time: its own table has its trace glue. Only where the
+    /// slot is read by cycle collections alone.
+    Table,
     Trace(Const),
 }
 
@@ -70,7 +73,7 @@ impl Cx<'_> {
     /// The weak slot of the `any` table of `t` (module docs).
     ///
     /// Where only a cycle collection reads it (`Cx::traces_any`), it is the trace glue of a counted
-    /// object, or 1 for one that refers to nothing.
+    /// object, 1 for one that refers to nothing, or 2 for one of a tracked class with a table.
     pub(in crate::lower) fn weak_slot(&mut self, t: TyId) -> WeakSlot {
         let object = match self.weak_object() {
             true => self.weak_keyable(t),
@@ -81,6 +84,8 @@ impl Cx<'_> {
         }
         if self.traceable(t) && self.object_refers(t) {
             WeakSlot::Trace(Const::Func(self.func(Work::Glue(Glue::Trace, t))))
+        } else if !self.weak_object() && !self.traceable(t) && self.tracked_class(t) {
+            WeakSlot::Table
         } else {
             WeakSlot::Opaque
         }
@@ -322,6 +327,9 @@ impl FnLower<'_, '_> {
         let (visit, boxed) = (self.new_block(), self.new_block());
         self.branch(held, visit, boxed);
         self.switch_to(visit);
+        if !self.cx.weak_object() {
+            self.visit_by_table(word.clone(), data.clone(), tv, done);
+        }
         let tf = self.weak_word_trace(word);
         self.call_visit(tv, data.clone(), tf);
         self.goto(done);
