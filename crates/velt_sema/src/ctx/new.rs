@@ -322,6 +322,7 @@ impl<'m> Ctx<'m> {
             widening_values: Default::default(),
             js_api_modules: std::cell::OnceCell::new(),
             native_libraries: std::cell::OnceCell::new(),
+            cause_given: std::cell::OnceCell::new(),
             element_movers: Default::default(),
             decorator_scopes: Default::default(),
             literal_types: FxHashMap::default(),

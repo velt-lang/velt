@@ -160,6 +160,7 @@ mod module_scripts;
 mod module_state;
 mod moved_copies;
 mod moves;
+mod names_cause;
 mod namespaces;
 mod nested_closures;
 mod object_assigns;
