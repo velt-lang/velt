@@ -64,9 +64,8 @@ fn copies_atomic(cx: &mut Ctx, t: TyId) -> bool {
     cx.atomic_value(t).is_none() && cx.holds_atomic(t)
 }
 
-/// Report resources copied into spawned tasks (module docs). Gives the functions that send a
-/// parameter on a channel, and which.
-pub(crate) fn check_boundaries(cx: &mut Ctx) -> FxHashMap<DefId, Vec<usize>> {
+/// Report resources copied into spawned tasks (module docs).
+pub(crate) fn check_boundaries(cx: &mut Ctx) {
     let fns: Vec<DefId> = cx.unit_fns();
     let senders = channel_senders(cx, &fns);
     let installers = worker_installers(cx, &fns);
@@ -133,7 +132,6 @@ pub(crate) fn check_boundaries(cx: &mut Ctx) -> FxHashMap<DefId, Vec<usize>> {
             report_installed(cx, span, ty);
         }
     }
-    senders
 }
 
 /// A value installed on the workers (velt/task `installOnWorkers`, #5224) owns a resource

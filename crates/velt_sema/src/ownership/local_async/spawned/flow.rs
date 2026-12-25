@@ -7,7 +7,7 @@
 //! Only what is certain counts ([`Flow::always`]): a change the task makes, and a read of the same
 //! part that follows the `spawn`, on every way through the body. A loop is taken to run.
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::Span;
 
 use crate::ctx::Ctx;
@@ -19,6 +19,7 @@ use super::{unshared, Whose};
 
 mod build;
 mod later;
+mod same;
 
 pub(super) use later::Later;
 
@@ -63,6 +64,8 @@ pub(super) struct Part {
     pub sure: bool,
     /// It only adds to what is there.
     pub adds: bool,
+    /// It may give it the value it has.
+    pub same: bool,
 }
 
 /// The call that starts a task, and the change the task makes.
@@ -124,6 +127,12 @@ pub(super) struct Flow {
     /// library's method that changes it.
     /// `true` for one that only adds to what is there (`c.n += 1`, `xs.push(x)`).
     stores: Vec<(Whose, Access, bool)>,
+    /// The assignments of these that may give a field the value it has ([`build`]'s `same`).
+    same: FxHashSet<Span>,
+    /// The calls that change how many elements an array has.
+    lengths: FxHashSet<Span>,
+    /// The expressions that are statements: nothing takes their value.
+    dropped: FxHashSet<Span>,
     /// The `const`s that are a part of another value (`const x = c.inner`, `for (const j of jobs)`).
     parts: FxHashMap<LocalId, (Whose, Vec<String>)>,
     /// Does it wait for something, so that what it changes may change after the call returned?
@@ -177,8 +186,12 @@ impl Flow {
         for (w, a, adds) in &self.stores {
             if let Some(fields) = self.from(v, *w, &a.fields) {
                 let sure = self.runs(a.at);
-                let adds = *adds;
-                found.push(Part { fields, sure, adds });
+                found.push(Part {
+                    fields,
+                    sure,
+                    adds: *adds,
+                    same: self.same.contains(&a.span),
+                });
             }
         }
         for (w, list) in &self.reads {
@@ -193,6 +206,7 @@ impl Flow {
                         fields: p.iter().cloned().chain(x.fields).collect(),
                         sure: sure && x.sure,
                         adds: x.adds,
+                        same: x.same,
                     });
                 }
             }
@@ -226,6 +240,17 @@ impl Flow {
             cut: &[],
         });
         self.written(v, fields, ask).into_iter().any(|n| seen[n])
+    }
+
+    /// Is what holds `fields` of `v` given another value among the operands of the call at `at`
+    /// (`spawn(both(v, (v = new C())))`)? The call may have the value of before.
+    pub fn replaced_within(&self, v: Whose, at: Span, fields: &[String]) -> bool {
+        let writes = self.writes.get(&v).into_iter().flatten();
+        self.calls.get(&at).is_some_and(|c| {
+            let mut holds = writes.filter(|(w, _)| w.fields.len() < fields.len());
+            holds
+                .any(|(w, declared)| !declared && w.meets(fields) && c.before < w.at && w.at < c.at)
+        })
     }
 
     /// Is a part of `v` that `fields` is in, or is, set somewhere?
@@ -486,8 +511,6 @@ pub(super) fn place(cx: &Ctx, e: &Expr) -> Option<(Whose, Vec<String>)> {
             Some((v, fields))
         }
         E::UnwrapSome(x, _) | E::Downcast(x) => place(cx, x),
-        // `(await ch.receive())!`: the value of a block that computes it into a local first.
-        E::Block(b) => place(cx, b.value.as_deref()?),
         _ => None,
     }
 }

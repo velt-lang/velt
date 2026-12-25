@@ -178,13 +178,22 @@ impl Touched {
     /// The parts of the value it is given that `into` is certain to change, itself or by a method it
     /// calls on it. Not one it may set back: changed more than once, and not only added to.
     pub fn certain(&mut self, cx: &Ctx, into: Into) -> Vec<Vec<String>> {
+        let mut out: Vec<_> = (self.certain_or_same(cx, into).into_iter())
+            .map(|(fields, _)| fields)
+            .collect();
+        out.dedup();
+        out
+    }
+
+    /// [`certain`](Self::certain), each with whether it may set the part to what it is.
+    pub fn certain_or_same(&mut self, cx: &Ctx, into: Into) -> Vec<(Vec<String>, bool)> {
         let all = self.changes(cx, into);
         let back = |p: &Part| {
             let same = || all.iter().filter(|x| meet(&x.fields, &p.fields));
             same().count() > 1 && same().any(|x| !x.adds)
         };
         let sure = all.iter().filter(|p| p.sure && !back(p));
-        let mut out: Vec<Vec<String>> = sure.map(|p| p.fields.clone()).collect();
+        let mut out: Vec<_> = sure.map(|p| (p.fields.clone(), p.same)).collect();
         out.sort();
         out.dedup();
         out
@@ -262,6 +271,26 @@ pub(super) fn changes_it(cx: &Ctx, callee: &Callee) -> Option<bool> {
             _ => None,
         },
         _ => None,
+    }
+}
+
+/// Does the call `callee(args)` of the library change how many elements its array has
+/// (`xs.push(1)`)? Not one that only changes their order or puts others in their place, nor
+/// `splice`, which may.
+pub(super) fn changes_length(cx: &Ctx, callee: &Callee, args: &[Expr]) -> bool {
+    let array = (args.first()).is_some_and(|a| matches!(cx.ty.kind(a.ty), TyKind::Array(_)));
+    match callee {
+        Callee::Intrinsic(I::ArrayPush) => array && args.len() > 1,
+        Callee::Intrinsic(I::ArrayPop) => array,
+        Callee::Def(d, _) if in_library(cx, *d) => match &cx.defs[d.0 as usize] {
+            Some(Def::Fn(f)) => match f.name.rsplit('.').next() {
+                Some("push" | "unshift") => array && args.len() > 1,
+                Some("pop" | "shift") => array,
+                _ => false,
+            },
+            _ => false,
+        },
+        _ => false,
     }
 }
 

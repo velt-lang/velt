@@ -305,6 +305,9 @@ fn in_body(cx: &mut Ctx, d: DefId, at: Span, all: &mut All, find: impl Fn(&mut S
                     continue;
                 }
             }
+            if uses.replaced_within(x.root, at, &changed.fields) {
+                continue;
+            }
             let s = Spawned {
                 at,
                 fields: &changed.fields,

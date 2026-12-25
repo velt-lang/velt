@@ -12,9 +12,11 @@ use crate::hir::{
 use super::super::super::reach::bindings;
 use super::super::body::locals_of;
 use super::super::touched::{
-    changes_it, container, element, element_params, given, is_method, object, Given, Into, ELEMENT,
+    changes_it, changes_length, container, element, element_params, given, is_method, object,
+    Given, Into, ELEMENT,
 };
 use super::super::{unshared, Whose};
+use super::same::Literals;
 use super::{member, place, Access, Call, Flow, Loop, Node, Place, END};
 
 /// The graph of `body`, and with `places` the places it reads and the calls it makes.
@@ -33,13 +35,14 @@ pub(super) fn build(
         within: vec![],
         given: vec![],
         span: Span::DUMMY,
-        taken: vec![],
+        literals: Literals::default(),
     };
     b.node();
     let start = b.node();
     b.cur = Some(start);
     b.block(body);
     b.to(END);
+    b.same();
     (b.flow, b.places)
 }
 
@@ -77,11 +80,15 @@ struct Build<'a, 'c> {
     given: Vec<LocalId>,
     /// The expression the walk is in.
     span: Span,
-    /// The fields taken of the value of the expression that comes next ([`Build::value_of`]).
-    taken: Vec<String>,
+    /// The literals assigned to fields, and those among what a new object is made of.
+    literals: Literals,
 }
 
 impl Build<'_, '_> {
+    fn same(&mut self) {
+        self.flow.same = self.literals.same();
+    }
+
     /// A new node nothing leads to yet.
     fn node(&mut self) -> Node {
         self.flow.next.push(vec![]);
@@ -246,6 +253,7 @@ impl Build<'_, '_> {
         match &s.kind {
             S::Let { local, init } => {
                 if let Some(e) = init {
+                    self.literals.made(*local, e);
                     self.given_to(Some(*local), |b| b.value(e));
                     if let E::Closure(k) = unshared(e).kind {
                         self.closures.insert(*local, k);
@@ -266,7 +274,10 @@ impl Build<'_, '_> {
                 }
                 self.declare(bindings(pat));
             }
-            S::Expr(e) => self.value(e),
+            S::Expr(e) => {
+                self.flow.dropped.insert(unshared(e).span);
+                self.value(e);
+            }
             S::Return(e) => {
                 if let Some(e) = e {
                     self.expr(e);
@@ -449,7 +460,7 @@ impl Build<'_, '_> {
         self.cur = Some(end);
     }
 
-    /// The indexes place `e` computes on the way, and the statements of a block it is the value of.
+    /// The indexes place `e` computes on the way.
     fn indexes(&mut self, e: &Expr) {
         match &unshared(e).kind {
             E::Field { base, .. } => self.indexes(base),
@@ -458,14 +469,6 @@ impl Build<'_, '_> {
                 self.expr(index);
             }
             E::UnwrapSome(x, _) | E::Downcast(x) => self.indexes(x),
-            E::Block(b) => {
-                for s in &b.stmts {
-                    self.stmt(s);
-                }
-                if let Some(v) = &b.value {
-                    self.indexes(v);
-                }
-            }
             _ => {}
         }
     }
@@ -501,38 +504,21 @@ impl Build<'_, '_> {
 
     fn expr(&mut self, e: &Expr) {
         let outer = std::mem::replace(&mut self.span, e.span);
-        let taken = std::mem::take(&mut self.taken);
-        self.parts_of(e, &taken);
+        self.parts_of(e);
         self.span = outer;
     }
 
-    /// `e`, whose value is the one an expression around it takes `taken` of.
-    fn value_of(&mut self, e: &Expr, taken: &[String]) {
-        self.taken = taken.to_vec();
-        self.expr(e);
-        self.taken.clear();
-    }
-
-    fn parts_of(&mut self, e: &Expr, taken: &[String]) {
+    fn parts_of(&mut self, e: &Expr) {
         match &e.kind {
             E::Local(..) | E::Global(_) | E::Field { .. } | E::Index { .. } => {
                 match place(self.cx, e) {
-                    Some((v, mut fields)) => {
+                    Some((v, fields)) => {
                         self.indexes(e);
-                        fields.extend(taken.iter().cloned());
                         self.read(v, fields, None);
                     }
-                    // Of the value something else gives: `(await ch.receive())!.n`.
-                    None => match &e.kind {
-                        E::Field { base, index, .. } => {
-                            let mut of = vec![member(self.cx, base.ty, *index)];
-                            of.extend(taken.iter().cloned());
-                            self.value_of(base, &of);
-                        }
-                        _ => self.operands(e),
-                    },
+                    None => self.operands(e),
                 }
-                self.noted(e, taken.first().map(String::as_str), None);
+                self.noted(e, None, None);
             }
             // Which object a value is, not what is in it.
             E::Binary {
@@ -556,6 +542,10 @@ impl Build<'_, '_> {
                     _ => None,
                 };
                 self.given_to(whole, |b| b.expr(value));
+                if let Some((v, fields)) = at.as_ref().filter(|(_, f)| !f.is_empty()) {
+                    let dest = (*v, fields.clone(), &**to);
+                    self.literals.assigned(self.cx, dest, value, e.span);
+                }
                 self.assigned(at, false);
             }
             E::CompoundAssign {
@@ -618,7 +608,7 @@ impl Build<'_, '_> {
             }
             E::If { cond, then, els } => {
                 self.expr(cond);
-                self.either(|b| b.value_of(then, taken), |b| b.value_of(els, taken));
+                self.either(|b| b.expr(then), |b| b.expr(els));
             }
             E::Match { scrutinee, arms } => {
                 let of = place(self.cx, scrutinee).filter(|_| object(self.cx, scrutinee.ty));
@@ -656,7 +646,7 @@ impl Build<'_, '_> {
                             self.edge(c, other);
                         }
                     }
-                    self.value_of(&a.body, taken);
+                    self.expr(&a.body);
                     self.to(end);
                     test = other;
                 }
@@ -671,15 +661,7 @@ impl Build<'_, '_> {
                 self.within.pop();
                 self.flow.awaits[i].0 = self.step();
             }
-            E::Block(b) => {
-                for s in &b.stmts {
-                    self.stmt(s);
-                }
-                if let Some(v) = &b.value {
-                    self.value_of(v, taken);
-                }
-            }
-            E::UnwrapSome(x, _) | E::Downcast(x) | E::Upcast(x) => self.value_of(x, taken),
+            E::Block(b) => self.block(b),
             E::Throw(x) => {
                 self.expr(x);
                 self.throw();
@@ -705,6 +687,9 @@ impl Build<'_, '_> {
             return;
         };
         if let Some(adds) = changes_it(self.cx, callee).filter(|_| i == 0) {
+            if changes_length(self.cx, callee, args) {
+                self.flow.lengths.insert(self.span);
+            }
             self.store(v, fields.clone(), adds, true);
         }
         let (more, into) = match given(self.cx, callee, args, i) {
