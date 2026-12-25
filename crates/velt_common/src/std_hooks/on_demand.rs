@@ -142,6 +142,8 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     // The keys an object has that its type lacks (#5360), demanded where the program's code
     // converts an `any` to an object type (`Construct::ExtraKeys`).
     "std/lang/hooks/extra_keys",
+    // Those of an object spread into a record (`Construct::SpreadRecord`).
+    "std/lang/hooks/extra_into",
     // The inline `Mutex` lock (#2196), demanded by a `Mutex`'s `with` (`Construct::Mutex`).
     "std/lang/hooks/mutex",
     // Its waiting, which mutex.velt calls by role, and its checked lock.

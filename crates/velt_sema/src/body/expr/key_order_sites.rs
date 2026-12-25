@@ -39,23 +39,7 @@ impl FnCx<'_, '_> {
     /// The struct or object type field `h` reads (a spread's read of its source), as
     /// `(type, field index, where its base is)`.
     pub(super) fn source_field(&mut self, h: &hir::Expr) -> Option<(DefId, u32, SourceAt)> {
-        let h = match &h.kind {
-            // The read where the source is no proxy (`spread_proxy.rs`).
-            H::If { cond, els, .. } if matches!(cond.kind, H::Local(..)) => els,
-            _ => h,
-        };
-        let h = match &h.kind {
-            // A borrowed field is shared (`field_read`).
-            H::Call {
-                callee: hir::Callee::Intrinsic(Intrinsic::Share),
-                args,
-            } if args.len() == 1 => &args[0],
-            _ => match missing_source_read(h) {
-                Some(read) => return self.source_field(read),
-                None => h,
-            },
-        };
-        let H::Field { base, index, .. } = &h.kind else {
+        let H::Field { base, index, .. } = &field_read(h)?.kind else {
             return None;
         };
         let TyKind::Adt(d, _) = self.cx.ty.kind(base.ty) else {
@@ -69,6 +53,17 @@ impl FnCx<'_, '_> {
             return None;
         }
         Some((d, *index, self.source_at(base)))
+    }
+
+    /// The source of the spread just read, to read again, and whether it is there where it may be
+    /// missing, when its type's objects may have keys the type lacks (`extra_keys::keeps`).
+    pub(super) fn extra_source(&mut self) -> Option<(hir::Expr, Option<hir::Expr>)> {
+        self.fieldless_source = None;
+        let (base, there) = self.spread_base.take()?;
+        let TyKind::Adt(d, _) = *self.cx.ty.kind(base.ty) else {
+            return None;
+        };
+        crate::extra_keys::keeps(self.cx, d).then_some((base, there))
     }
 
     /// Where the place `e` is ([`SourceAt`]).
@@ -448,5 +443,25 @@ fn missing_source_read(h: &hir::Expr) -> Option<&hir::Expr> {
             H::Field { base, .. } if matches!(base.kind, H::UnwrapSome(..)) => return Some(read),
             _ => return None,
         };
+    }
+}
+
+/// The read of the source's field in `h`, a spread's read of it.
+fn field_read(h: &hir::Expr) -> Option<&hir::Expr> {
+    let h = match &h.kind {
+        // The read where the source is no proxy (`spread_proxy.rs`).
+        H::If { cond, els, .. } if matches!(cond.kind, H::Local(..)) => els,
+        _ => h,
+    };
+    match &h.kind {
+        // A borrowed field is shared (`field_read`).
+        H::Call {
+            callee: hir::Callee::Intrinsic(Intrinsic::Share),
+            args,
+        } if args.len() == 1 => Some(&args[0]),
+        _ => match missing_source_read(h) {
+            Some(read) => field_read(read),
+            None => Some(h),
+        },
     }
 }
