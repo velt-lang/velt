@@ -36,7 +36,7 @@ impl Cx<'_> {
 
     /// The wrapper state of `Promise.all` whose children leave `slot` (`all_join`).
     /// As `build_all_poll` chooses: a `Result` slot settles the buffer.
-    pub(super) fn all_state_agg(&mut self, slot: TyId) -> AggId {
+    pub(in crate::lower) fn all_state_agg(&mut self, slot: TyId) -> AggId {
         crate::lower::record::answer("all_state", slot, || self.find_all_state_agg(slot))
     }
 
@@ -91,6 +91,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 let v = self.take_promise(p);
                 self.own_value(v, ty)
             }
+            (I::PromisesHandled, [ps]) => self.promises_handled(ps),
             (I::Sleep, [ms]) => {
                 let raw = std::mem::take(&mut self.raw_leaf);
                 let v = self.expr(ms);
@@ -261,6 +262,24 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.free_buffer(&ap, pel);
         let ty = self.sub(ty);
         self.owned_result(Some(d), ty)
+    }
+
+    /// `promisesHandled(ps)`: [`Self::mark_handled`] for the promises of the array `ps`, which
+    /// stay in it: std's `Promise.any` races a promise around each.
+    fn promises_handled(&mut self, ps: &hir::Expr) -> Operand {
+        let aty = self.sub(ps.ty);
+        let pel = self.elem_ty(aty);
+        let slot = self.cx.promise_slot(pel);
+        let v = self.expr(ps);
+        if self.dead() {
+            return unit();
+        }
+        let p = self.place_of(v, aty);
+        let arr = self.content(&p, aty);
+        let futs = Operand::Copy(proj(&arr, Proj::Field(0)));
+        let n = Operand::Copy(proj(&arr, Proj::Field(1)));
+        self.mark_handled(futs, n, pel, slot);
+        unit()
     }
 
     /// The combinator handles the rejections of the `n` promises at `futs` (element type

@@ -18,7 +18,7 @@ use crate::vir::{self, BinOp, Callee, Operand, Place, Proj, Rvalue, Ty};
 impl Cx<'_> {
     /// The conversion function giving the function type `ty` (`Program::any_fn_views`), looked
     /// up for each conversion lowering makes: by type, not through the list of them.
-    fn fn_view(&mut self, ty: TyId) -> Option<DefId> {
+    pub(in crate::lower) fn fn_view(&mut self, ty: TyId) -> Option<DefId> {
         crate::lower::record::answer("fn_view", ty, || self.find_fn_view(ty))
     }
 

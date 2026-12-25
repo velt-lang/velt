@@ -562,6 +562,7 @@ impl PB {
             any_generators: false,
             any_generator_casts: false,
             closes_delegates: false,
+            gives_cause: false,
             object: None,
             function: None,
             unknown: None,

@@ -69,8 +69,12 @@ impl FnCx<'_, '_> {
                 K::Str | K::Bool | K::Int(_) | K::Float(_) | K::Literal(_)
             )
         });
+        if plain || self.f.catch_depth > 0 {
+            return;
+        }
+        self.json_method_src(targs, span);
         let traps = ["get", "ownKeys", "getOwnPropertyDescriptor"];
-        if plain || self.f.catch_depth > 0 || !self.trap_errors_count(&traps, span) {
+        if !self.trap_errors_count(&traps, span) {
             return;
         }
         self.proxy_src_named(std_key!(proxy_get), span);

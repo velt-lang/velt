@@ -13,7 +13,7 @@ use crate::body::narrow::literal_of;
 use crate::body::places::is_place;
 use crate::body::{FnCx, LocalKind, Want};
 use crate::ctx::Item;
-use crate::hir::{self, DefId, LitValue, LocalId, PatKind as P, TyId, TyKind};
+use crate::hir::{self, DefId, LitValue, LocalId, Nothing, PatKind as P, TyId, TyKind};
 use crate::literals::display_lit;
 
 /// How cases select values of the scrutinee.
@@ -38,6 +38,8 @@ pub(super) struct Slot {
     pub variant: Option<u32>,
     /// The member's type (`None` for `null`).
     pub member: Option<TyId>,
+    /// Without a `member`, the nothing it is.
+    pub nothing: Option<Nothing>,
     /// How a missing case for this slot is shown (`"rect"`, `Dir.Up`, `null`).
     pub name: String,
 }
@@ -54,6 +56,11 @@ pub(super) struct Scrut {
     pub slots: Vec<Slot>,
     /// Some variants were ruled out by flow narrowing (they have no slot).
     pub partial: bool,
+    /// The slot of a `null` the variable's type doesn't show (`crate::body::expr::cast_null`): a
+    /// `switch` without a case for it covers the type.
+    pub unseen: Option<usize>,
+    /// The value matched is the text of `typeof x`, not `x` ([`FnCx::typeof_keyed`]).
+    pub keyed: bool,
     /// The discriminant expression as written, for messages.
     pub what: String,
 }
@@ -128,6 +135,10 @@ impl FnCx<'_, '_> {
                 if let Some(h) = self.ctor_name_read(object, prop, disc.span) {
                     return self.value_scrut(h, None, what, pre);
                 }
+                if let Some(h) = self.known_key_member(object, prop, Want::Borrow, disc.span) {
+                    let local = self.switched_path(disc);
+                    return self.value_scrut(h, local, what, pre);
+                }
                 let obj = self.expr(object, None, Want::Borrow);
                 if let Some(values) = self.cx.discriminant_values(obj.ty, &prop.name) {
                     self.rec_discriminant(prop, obj.ty);
@@ -135,6 +146,7 @@ impl FnCx<'_, '_> {
                     let s = self.scrut(obj, ScrutKind::Discriminant(values), local, what, pre);
                     return self.view_keyed(s, prop, pre);
                 }
+                self.note_tag_test(disc);
                 let h = self.member_of(obj, prop, Want::Borrow, disc.span);
                 let local = self.switched_path(disc);
                 self.value_scrut(h, local, what, pre)
@@ -147,9 +159,36 @@ impl FnCx<'_, '_> {
                 if let Some(tag) = self.global_typeof_value(expr, disc.span) {
                     return self.value_scrut(tag, None, what, pre);
                 }
+                // On the cast itself: the text, as nothing is narrowed.
+                if self.is_null_cast(expr) {
+                    let tag = self.typeof_value(expr, disc.span);
+                    return self.value_scrut(tag, None, what, pre);
+                }
+                let null = self.may_be_cast_null(expr);
+                if null {
+                    self.null_place(expr);
+                }
                 let x = self.expr(expr, None, Want::Borrow);
+                if self.json_valued(x.ty) {
+                    let x = self.json_value_as_any(x);
+                    return self.scrut(x, ScrutKind::TypeOf, None, what, pre);
+                }
                 let local = self.switched(expr);
-                self.scrut(x, ScrutKind::TypeOf, local, what, pre)
+                let s = self.scrut(x, ScrutKind::TypeOf, local, what, pre);
+                match null {
+                    true => self.typeof_keyed(s, expr, disc.span, pre),
+                    false => s,
+                }
+            }
+            _ if self.may_be_cast_null(disc) || self.is_null_cast(disc) => {
+                let local = self.switched(disc);
+                let h = self.shown_cast_null(disc, |s, e| s.expr(e, None, Want::Borrow));
+                let h = h.unwrap_or_else(|| self.expr(disc, None, Want::Borrow));
+                self.note_null_kept(disc);
+                let mut s = self.value_scrut(h, local, what, pre);
+                let null = |s: &Slot| s.member.is_none();
+                s.unseen = s.slots.iter().rposition(null).filter(|&k| k > 0);
+                s
             }
             _ => {
                 let h = self.expr(disc, None, Want::Borrow);
@@ -233,6 +272,29 @@ impl FnCx<'_, '_> {
         s
     }
 
+    /// `switch (typeof x)` on a variable that may hold the `null` of a cast (`cast_null`): the
+    /// value matched is the text, which is `"object"` for it; the slots still narrow `x`.
+    fn typeof_keyed(
+        &mut self,
+        mut s: Scrut,
+        x: &ast::Expr,
+        span: velt_common::Span,
+        pre: &mut Vec<hir::Stmt>,
+    ) -> Scrut {
+        let key = self.typeof_value(x, span);
+        let ty = key.ty;
+        for slot in &mut s.slots {
+            let tag = match slot.member {
+                Some(m) => self.cx.typeof_tag(m),
+                None => "undefined",
+            };
+            slot.pat = self.pat(P::Lit(hir::Lit::Str(tag.into())), ty, span);
+        }
+        s.expr = self.place_scrutinee(key, pre);
+        s.keyed = true;
+        s
+    }
+
     /// A value scrutinee: a union, an enum or a plain value.
     fn value_scrut(
         &mut self,
@@ -272,6 +334,8 @@ impl FnCx<'_, '_> {
             local,
             slots,
             partial,
+            unseen: None,
+            keyed: false,
             what,
         }
     }
@@ -330,6 +394,7 @@ impl FnCx<'_, '_> {
                         ),
                         variant: Some(i as u32),
                         member: None,
+                        nothing: None,
                         name,
                     })
                     .collect();
@@ -347,9 +412,9 @@ impl FnCx<'_, '_> {
         let mut out = vec![];
         let mut partial = false;
         for (k, (pat, member)) in self.member_patterns(s.ty, s.span).into_iter().enumerate() {
-            let nothings = self.nothing_arms(s.ty).len();
+            let nothings = self.nothing_arms(s.ty);
             let variant = match (member, is_union) {
-                (Some(_), true) => Some((k - nothings) as u32),
+                (Some(_), true) => Some((k - nothings.len()) as u32),
                 _ => None,
             };
             // `null | undefined` alone has no value besides its nothings.
@@ -361,8 +426,9 @@ impl FnCx<'_, '_> {
                 partial = true;
                 continue;
             }
+            let nothing = member.is_none().then(|| nothings.get(k).copied()).flatten();
             let name = match (kind, member, variant) {
-                (ScrutKind::TypeOf, None, _) => "\"object\"".to_string(),
+                (ScrutKind::TypeOf, None, _) => format!("\"{}\"", nothing_tag(nothing)),
                 (_, None, _) => "null".to_string(),
                 (ScrutKind::Discriminant(vals), _, Some(v)) => display_lit(&vals[v as usize]),
                 (ScrutKind::TypeOf, Some(m), _) => format!("\"{}\"", self.cx.typeof_tag(m)),
@@ -375,6 +441,7 @@ impl FnCx<'_, '_> {
                 pat,
                 variant,
                 member,
+                nothing,
                 name,
             });
         }
@@ -440,7 +507,15 @@ impl FnCx<'_, '_> {
     }
 }
 
-pub(in crate::body) fn strip_parens(e: &ast::Expr) -> &ast::Expr {
+/// `typeof` of a slot's nothing: `typeof null` is `"object"`.
+pub(super) fn nothing_tag(nothing: Option<Nothing>) -> &'static str {
+    match nothing {
+        Some(Nothing::Undefined) => "undefined",
+        _ => "object",
+    }
+}
+
+pub(crate) fn strip_parens(e: &ast::Expr) -> &ast::Expr {
     match &e.kind {
         ast::ExprKind::Paren(inner) => strip_parens(inner),
         _ => e,

@@ -10,6 +10,7 @@ use std::rc::Rc;
 use velt_sema::hir::{self, LocalId, TyId, TyKind};
 
 use super::drops::Carried;
+use super::error_exits::ErrorTo;
 use super::frozen_mark::UncaughtVia;
 use super::operand::proj;
 use super::{cint, ice, unit, FnLower, ScopeKind};
@@ -45,6 +46,9 @@ impl FnLower<'_, '_> {
                 return;
             }
             self.store(Place::local(slot), err);
+            if self.error_exit(depth + 1, ErrorTo::Handler(handler)) {
+                return;
+            }
             let carried = Carried {
                 place: Place::local(slot),
                 ty,
@@ -92,6 +96,9 @@ impl FnLower<'_, '_> {
         };
         let err = self.widen_error(err, from, to);
         let carried = self.write_err(err, to);
+        if self.error_exit(0, ErrorTo::Caller) {
+            return;
+        }
         let saved = self.save_throw_loc(0);
         self.emit_exit(0, Some(carried));
         self.restore_throw_loc(saved);

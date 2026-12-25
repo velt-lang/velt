@@ -121,7 +121,12 @@ impl Cx<'_> {
     }
 
     /// The table of instance `def<targs>` (built once per lowering pass).
-    fn gen_table(&mut self, def: DefId, targs: &[TyId], info: &AsyncInfo) -> StaticId {
+    pub(in crate::lower) fn gen_table(
+        &mut self,
+        def: DefId,
+        targs: &[TyId],
+        info: &AsyncInfo,
+    ) -> StaticId {
         record::named("generator", || (def, targs).say());
         if let Some(&s) = self.lay.gen_tables.get(&(def, targs.to_vec())) {
             return s;
