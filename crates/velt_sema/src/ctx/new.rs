@@ -347,6 +347,7 @@ impl<'m> Ctx<'m> {
             native_libraries: std::cell::OnceCell::new(),
             cause_given: std::cell::OnceCell::new(),
             any_reasons: std::cell::OnceCell::new(),
+            values_thrown: std::cell::OnceCell::new(),
             element_movers: Default::default(),
             decorator_scopes: Default::default(),
             literal_types: FxHashMap::default(),
