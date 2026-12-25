@@ -87,16 +87,6 @@ impl FnCx<'_, '_> {
                 self.throw_src(crate::defs::ThrowSrc::Direct(e, span));
             }
         }
-        // A lock's callback runs here: what it throws leaves the call.
-        if matches!(i, Intrinsic::MutexWith | Intrinsic::LockRead) {
-            for a in &ck.args {
-                if let TyKind::FnPtr { throws, .. } = *self.cx.ty.kind(a.ty) {
-                    if throws != self.cx.ty.never {
-                        self.throw_by_value(throws, span);
-                    }
-                }
-            }
-        }
         if matches!(
             i,
             Intrinsic::ArrayCopyBytes
