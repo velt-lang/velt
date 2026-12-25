@@ -35,7 +35,7 @@ export function registerFile(queued: i64) {
 }
 
 /** Registers a test function of the current file. */
-export function registerTest(name: string, run: () => void throws unknown) {
+export function registerTest(name: string, run: () => void) {
   const f = current();
   f.functions.push(
     new Case(

@@ -43,7 +43,7 @@ export class ReadableStream<R> extends ByteSource {
    * A stream reading from `source`; `strategy.highWaterMark` is how many chunks it queues ahead
    * of the reads (default 1).
    */
-  constructor(source: UnderlyingSource<R> = {}, strategy: QueuingStrategy = {}) throws unknown {
+  constructor(source: UnderlyingSource<R> = {}, strategy: QueuingStrategy = {}) {
     super();
     const hwm = strategy.highWaterMark ?? 1;
     if (!(hwm >= 0)) {
