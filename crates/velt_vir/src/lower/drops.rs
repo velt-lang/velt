@@ -80,13 +80,17 @@ impl FnLower<'_, '_> {
         self.carrying_exits += u32::from(carried.is_some());
         let kept = self.pad_kept(depth);
         for i in (depth..self.scopes.len()).rev() {
-            if self.left_by_edge(i) {
-                continue;
+            if !self.left_by_edge(i) {
+                self.leave_scope(i, carried.as_ref());
             }
-            self.emit_scope_drops(i);
-            self.run_finally(i, carried.as_ref());
         }
         self.restore_pad_kept(depth, kept);
+    }
+
+    /// Scope `i`'s part of an exit: its drops, then its `finally` block.
+    pub(super) fn leave_scope(&mut self, i: usize, carried: Option<&Carried>) {
+        self.emit_scope_drops(i);
+        self.run_finally(i, carried);
     }
 
     /// The drops of every scope, innermost first, without `finally` blocks: the cleanup of an
