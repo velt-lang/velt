@@ -1,0 +1,64 @@
+// check: no leaks
+// Calls of a generic function with the result `A | B` whose literals are a step away from the
+// argument: they need the types the expected union gives in its order (beside
+// generic_union_result_args, #7040).
+type K = { k: "k"; n: number };
+type L = { k: "l"; s: string };
+
+const yes: boolean = [1].length > 0;
+
+function one<A, B>(a: A, b: B): A | B {
+  return yes ? a : b;
+}
+
+function field<A, B>(o: { a: A; b: B }): A | B {
+  return yes ? o.a : o.b;
+}
+
+function run<A, B>(f: () => A, g: () => B): A | B {
+  return yes ? f() : g();
+}
+
+async function wait<A, B>(f: () => Promise<A>, g: () => Promise<B>): Promise<A | B> {
+  return yes ? await f() : await g();
+}
+
+const base = { n: 5 };
+const found = ([] as K[]).find((x) => x.n > 0);
+
+const r1: K | L = one(yes ? { k: "k", n: 1 } : { k: "k", n: 2 }, { k: "l", s: "s" });
+const r2: K | L = one({ k: "k", n: 1 }, yes ? { k: "l", s: "a" } : { k: "l", s: "b" });
+const r3: K | L = one(found ?? { k: "k", n: 2 }, { k: "l", s: "s" });
+const r4: K | L = one({ k: "k", ...base }, { k: "l", s: "t" });
+const r5: K | L = field({ a: { k: "k", ...base }, b: { k: "l", s: "t" } });
+const r6: K | L = run(
+  () => {
+    return { k: "k", n: 1 };
+  },
+  () => {
+    return { k: "l", s: "z" };
+  },
+);
+const r7: K | L = run(
+  () => (yes ? { k: "k", n: 1 } : { k: "k", n: 3 }),
+  () => ({ k: "l", s: "z" }),
+);
+const r8: K[] | L[] = one([{ k: "k", n: 1 }], [{ k: "l", s: "z" }]);
+const r9: "on" | "off" = one(yes ? "on" : "on", "off");
+console.log(JSON.stringify([r1, r2, r3, r4, r5, r6, r7, r8, r9]));
+
+function returned(): K | L {
+  return one({ k: "k", n: 7 }, yes ? { k: "l", s: "a" } : { k: "l", s: "b" });
+}
+
+console.log(JSON.stringify(returned()));
+
+const late: K | L = await wait(
+  async () => {
+    return { k: "k", n: 8 };
+  },
+  async () => {
+    return { k: "l", s: "z" };
+  },
+);
+console.log(JSON.stringify(late));

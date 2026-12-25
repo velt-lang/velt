@@ -10,6 +10,7 @@ use super::tuple_rest_lit::{holds_literal, tuple_shaped};
 use super::widen_fresh::is_fresh;
 use crate::body::{FnCx, Want};
 use crate::hir::{self, PassMode, TyId, TyKind};
+use crate::infer::UntoldSlots;
 
 impl FnCx<'_, '_> {
     /// Check `args` (typed ones first, then context-typed literals, then arrows), binding
@@ -20,7 +21,7 @@ impl FnCx<'_, '_> {
         &mut self,
         c: &Callable,
         slots: &mut [Option<TyId>],
-        context: &[Option<TyId>],
+        (context, open): (&[Option<TyId>], &UntoldSlots),
         args: &[ast::Expr],
         (collect, system, ret_core, c_fn): (bool, bool, Option<(usize, TyId)>, CCall),
     ) -> Vec<hir::Expr> {
@@ -54,6 +55,7 @@ impl FnCx<'_, '_> {
             let absent = self.infer_from_elements(&args[i], p.ty, slots);
             let mut known: Vec<Option<TyId>> =
                 slots.iter().zip(context).map(|(s, c)| s.or(*c)).collect();
+            self.unsaid_slots(c, (args, i), open, &mut known);
             for k in absent {
                 known[k] = known[k].or(Some(self.cx.ty.never));
             }

@@ -609,8 +609,8 @@ pub(crate) struct Ctx<'m> {
     pub(crate) symbol_members: Option<std::rc::Rc<Vec<(String, DefId)>>>,
     /// The types known to hold one an array has the fields of, or not (`view_refusal/lists.rs`).
     pub(crate) list_view_holders: crate::object_copies::holders::Holders,
-    /// Set while [`Ctx::match_context`] runs (`crate::infer`).
-    pub matching_context: bool,
+    /// What of a match [`Ctx::match_context`] runs (`crate::infer`).
+    pub matching_context: crate::infer::Matching,
     /// The [`Ctx::match_ty`] being run (`crate::infer`).
     pub(crate) match_walk: crate::infer::MatchWalk,
     /// Bodies being checked, outermost first (inferring one on it is recursion: `body::returns`).

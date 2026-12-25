@@ -236,6 +236,11 @@ mod fresh {
             format!("{} {}", self.same.len(), self.wrapping.len())
         }
     }
+    impl Fresh for crate::infer::Matching {
+        fn shape(&self) -> String {
+            matches!(self, crate::infer::Matching::No).to_string()
+        }
+    }
     impl Fresh for crate::infer::MatchWalk {
         fn shape(&self) -> String {
             self.known.shape()
