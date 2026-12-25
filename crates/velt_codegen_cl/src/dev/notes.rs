@@ -556,7 +556,11 @@ mod tests {
         let names: Vec<String> = (0..functions).map(|f| format!("_V4main6f{f:05}")).collect();
         for s in 0..slots {
             for i in 0..100 {
-                add(&notes, s, function(&names[(s * 37 + i * 211) as usize % names.len()]));
+                add(
+                    &notes,
+                    s,
+                    function(&names[(s * 37 + i * 211) as usize % names.len()]),
+                );
             }
             add(&notes, s, ENDED);
         }
