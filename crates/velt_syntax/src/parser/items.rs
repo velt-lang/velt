@@ -307,7 +307,7 @@ impl<'a> Parser<'a> {
         }
         sig.decorators = decorators;
         let this_param = self.this_param.take();
-        let body = self.parse_body_of(false)?;
+        let body = self.parse_member_body(false)?;
         // `this` in a function declaration is sema's to report, but for `this: void`. A
         // function whose body doesn't use `this` (or with overloads or a generator, not
         // supported yet) is called without it.
@@ -472,9 +472,9 @@ impl<'a> Parser<'a> {
             return Ok(out);
         }
         while !self.at(Tok::Gt) {
-            // `const T` (TypeScript 5.0): infers literal types for `T`'s arguments. Velt infers
-            // literal types where a type parameter is matched against a literal anyway.
-            if self.at_kw(Kw::Const) && Self::is_ident_like(self.nth(1)) {
+            // `const T` (TypeScript 5.0).
+            let constant = self.at_kw(Kw::Const) && Self::is_ident_like(self.nth(1));
+            if constant {
                 self.bump();
             }
             let name = self.parse_ident()?;
@@ -508,6 +508,7 @@ impl<'a> Parser<'a> {
             let default = self.type_param_default(&out, &name)?;
             out.push(GenericParam {
                 name,
+                constant,
                 bounds,
                 default,
             });
@@ -634,6 +635,7 @@ impl<'a> Parser<'a> {
         if let Some(d) = &default {
             self.name_fn(&name.name, d);
         }
+        let written = written.or_else(|| self.bare_setter(&name, optional | rest, &default));
         let mut ty = match (written, &default) {
             (Some(t), _) => t,
             (None, Some(d)) if !optional && !rest => {

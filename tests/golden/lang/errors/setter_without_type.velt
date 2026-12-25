@@ -1,0 +1,12 @@
+// A setter's parameter without a type has its getter's, where one is written (#6545).
+class A {
+  field = 1;
+
+  get computed() {
+    return this.field * 2;
+  }
+
+  set computed(n) {}
+
+  set alone(n) {}
+}
