@@ -61,9 +61,9 @@ use crate::hir::{
 };
 use crate::key_order::SPREAD_RESULT;
 use crate::object_copies::holders::{Held, Holders};
-use crate::object_copies::related;
 use crate::visit_ref as visit;
 
+mod frozen;
 mod lists;
 mod only_read;
 mod wide;
@@ -482,25 +482,6 @@ impl Ctx<'_> {
     /// `t` without its option.
     fn view_core(&self, t: TyId) -> TyId {
         self.ty.opt_payload(t).unwrap_or(t)
-    }
-
-    /// May a value of type `t`, or one it holds, be one the program froze, of a type whose frozen
-    /// objects a view would write (module docs)?
-    fn may_hold_frozen(&mut self, t: TyId, known: &mut Known) -> bool {
-        let mut frozen = self.object_impls.views.frozen.clone();
-        // An object of an object type keeps a mark, which a write through a view tests.
-        frozen.retain(|&f| {
-            let plain =
-                matches!(self.ty.kind(self.view_core(f)), TyKind::Adt(_, args) if args.is_empty());
-            !(plain && self.may_be_freezable(f))
-        });
-        if frozen.is_empty() {
-            return false;
-        }
-        let mut is = |cx: &mut Ctx, x: TyId| {
-            (frozen.iter()).any(|&f| related(cx, x, f) || cx.one_type(x, f))
-        };
-        known.frozen.holds(self, t, &mut is)
     }
 
     /// Does the program store a value that may be of type `to`, which an object's field of type
