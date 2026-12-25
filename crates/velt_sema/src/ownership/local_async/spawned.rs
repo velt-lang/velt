@@ -9,7 +9,8 @@
 //!   known and each makes one: a call that may change nothing is not refused.
 //! - **an async closure** `spawn(async () => { c.add(1); })`: a change it makes to a capture through
 //!   a call, an element or another closure ([`super::reports`] has those it writes itself).
-//! - **a plain closure's call** `spawn(go())` of `go = () => work(c)`: that of the call it returns.
+//! - **a call of a function that isn't async**, `spawn(go(c))` of `go(c) { return work(c); }`, or a
+//!   plain closure, `spawn(() => work(c))`: that of the call it returns, which the task runs.
 //!
 //! Only where the program is certain to use the changed value after the `spawn` ([`flow`]): on every
 //! way on from it, or somewhere the `spawn` always comes before, without another value assigned in
@@ -25,7 +26,8 @@ use velt_common::Span;
 
 use crate::ctx::Ctx;
 use crate::hir::{
-    Callee, Def, DefId, Expr, ExprKind as E, FnDef, Intrinsic, LocalId, TyId, TyKind,
+    Block, Callee, Def, DefId, Expr, ExprKind as E, FnDef, Intrinsic, LocalId, StmtKind, TyId,
+    TyKind,
 };
 use crate::ownership::local_closures::walk;
 
@@ -398,13 +400,14 @@ impl Search<'_, '_, '_> {
                     self.operand(v);
                 }
             }
-            E::Closure(c) => self.closure(*c),
+            E::Closure(c) if self.is_async(*c) => self.closure(*c),
+            E::Closure(c) => self.returned(*c, &[]),
             E::Call {
                 callee: Callee::Indirect(g),
                 args,
             } if args.is_empty() => match self.literal(g) {
                 Some(c) if self.is_async(c) => self.closure(c),
-                Some(c) => self.returned(c),
+                Some(c) => self.returned(c, &[]),
                 None => {
                     if let E::Local(l, _) = unshared(g).kind {
                         self.runs.push(l);
@@ -414,6 +417,18 @@ impl Search<'_, '_, '_> {
             },
             E::Call { .. } => self.call(p),
             _ => {}
+        }
+        // What a function that isn't async returns: a call it didn't wait for.
+        if let E::Call {
+            callee: Callee::Def(d, _),
+            args,
+        } = &p.kind
+        {
+            let plain = matches!(&self.cx.defs[d.0 as usize],
+                Some(Def::Fn(f)) if !f.is_async && !f.is_generator);
+            if plain && !in_library(self.cx, *d) && self.found.is_empty() {
+                self.returned(*d, args);
+            }
         }
     }
 
@@ -617,15 +632,14 @@ impl Search<'_, '_, '_> {
         }
     }
 
-    /// The changes of the call the plain closure `c` returns (`go = () => work(c)`), in terms of
-    /// what it captured. A module variable it passes on is no copy: the call starts here.
-    fn returned(&mut self, c: DefId) {
+    /// The changes of the calls that the function or closure `c`, which isn't async, returns
+    /// (`go = () => work(c)`), in terms of what it captured and of its arguments `args`.
+    /// A module variable it passes on is no copy: the call starts here.
+    fn returned(&mut self, c: DefId, args: &[Expr]) {
         let Some(Def::Fn(k)) = self.cx.defs[c.0 as usize].take() else {
             return;
         };
-        let mut calls = vec![];
-        walk::block(&k.body.block, &mut Returned(&mut calls));
-        calls.extend(k.body.block.value.as_deref().cloned());
+        let calls = unstarted(&k.body.block);
         let taint = Uses::new(self.cx, &k, self.memo).own;
         let mut inner = Search {
             cx: &mut *self.cx,
@@ -637,19 +651,46 @@ impl Search<'_, '_, '_> {
             found: vec![],
             runs: vec![],
         };
+        // Each of them: one that changes nothing may be the one that is returned.
+        let mut all: Option<Vec<Lost>> = None;
         for e in &calls {
-            if matches!(e.kind, E::Call { .. }) {
-                inner.call(e);
+            inner.operand(e);
+            let mut found = std::mem::take(&mut inner.found);
+            if let Some(before) = &all {
+                for x in &mut found {
+                    x.parts.retain(|p| {
+                        (before.iter()).any(|b| b.root == x.root && b.parts.contains(p))
+                    });
+                }
+                found.retain(|x| !x.parts.is_empty());
             }
+            all = Some(found);
         }
-        for mut x in inner.found {
+        let mut given: Vec<(usize, Use)> = vec![];
+        for mut x in all.unwrap_or_default() {
             if let Some(cap) = (k.captures.iter()).find(|c| Whose::Local(c.inner) == x.root) {
                 x.root = self.whose(cap.outer);
                 x.given = x.given.map(|(_, fields)| (Whose::Local(cap.outer), fields));
                 self.found.push(x);
+                continue;
             }
+            let Whose::Local(l) = x.root else { continue };
+            let Some(i) = k.params.iter().position(|p| p.local == l) else {
+                continue;
+            };
+            let Some(i) = i.checked_sub(k.captures.len()) else {
+                continue;
+            };
+            // The parts of the parameter, where the call is given a part of it.
+            let Some(parts) = parts_of_param(self.cx, &x, k.body.locals[l.0 as usize].ty) else {
+                continue;
+            };
+            let name = &k.body.locals[l.0 as usize].name;
+            let rest = x.place.strip_prefix(name.as_str()).unwrap_or("");
+            given.push((i, Use::Changes(rest.to_string(), x.via, parts, x.early)));
         }
         self.cx.defs[c.0 as usize] = Some(Def::Fn(k));
+        self.handed_on(&Handing::Args(args.to_vec()), &given);
     }
 
     /// The value local `l` is, or is a part of.
@@ -688,7 +729,7 @@ impl Search<'_, '_, '_> {
                 match u {
                     Use::Runs => match self.literal(a) {
                         Some(c) if self.is_async(c) => self.closure(c),
-                        Some(c) => self.returned(c),
+                        Some(c) => self.returned(c, &[]),
                         None => {
                             if let E::Local(l, _) = unshared(a).kind {
                                 self.runs.push(l);
@@ -738,6 +779,46 @@ impl Search<'_, '_, '_> {
 
     fn names(&self) -> Vec<String> {
         self.f.body.locals.iter().map(|l| l.name.clone()).collect()
+    }
+}
+
+/// The parts of a parameter of type `ty` that the change `x`, found from it on, changes.
+fn parts_of_param(cx: &mut Ctx, x: &Lost, ty: TyId) -> Option<Vec<Vec<String>>> {
+    let parts: Vec<_> = (x.parts.iter())
+        .filter_map(|p| Some(part_of(cx, x, ty, p)?.0.fields))
+        .collect();
+    (!parts.is_empty()).then_some(parts)
+}
+
+/// The calls whose promises a function with body `b` returns as they are, for its caller to start
+/// (velt_vir `async_fn/lazy_return.rs`): not from a loop or a `try`. None where it may return
+/// something else.
+fn unstarted(b: &Block) -> Vec<Expr> {
+    let mut out: Vec<Expr> = b.value.as_deref().cloned().into_iter().collect();
+    let last = out.len();
+    returns_in(b, &mut out);
+    let mut all = vec![];
+    walk::block(b, &mut Returned(&mut all));
+    let calls = out.iter().all(|e| matches!(e.kind, E::Call { .. }));
+    match calls && out.len() - last == all.len() {
+        true => out,
+        false => vec![],
+    }
+}
+
+fn returns_in(b: &Block, out: &mut Vec<Expr>) {
+    for s in &b.stmts {
+        match &s.kind {
+            StmtKind::Return(Some(v)) => out.push(v.clone()),
+            StmtKind::If { then, els, .. } => {
+                returns_in(then, out);
+                if let Some(e) = els {
+                    returns_in(e, out);
+                }
+            }
+            StmtKind::Block(inner) => returns_in(inner, out),
+            _ => {}
+        }
     }
 }
 
