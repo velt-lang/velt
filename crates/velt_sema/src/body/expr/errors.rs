@@ -46,6 +46,19 @@ impl FnCx<'_, '_> {
         span: Span,
         out: &mut Vec<hir::Stmt>,
     ) {
+        self.f.try_depth += 1;
+        self.try_parts(body, catch, finally, span, out);
+        self.f.try_depth -= 1;
+    }
+
+    fn try_parts(
+        &mut self,
+        body: &ast::Block,
+        catch: Option<&(Option<ast::Pattern>, ast::Block)>,
+        finally: Option<&ast::Block>,
+        span: Span,
+        out: &mut Vec<hir::Stmt>,
+    ) {
         self.f.tries.push(vec![]);
         let catches = u32::from(catch.is_some());
         self.f.catch_depth += catches;
