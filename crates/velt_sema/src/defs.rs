@@ -173,6 +173,9 @@ pub(crate) enum ThrowSrc {
     /// through `any` throw, nothing in one whose don't. Which one a program is, is known while
     /// its bodies are checked or after inference (`Ctx::any_calls_now`).
     AnyCall(Span),
+    /// A call through a function value of this type, whatever the type says it throws: throws nothing
+    /// by itself, and tells such a call from a `throw` (only with the switch of `throws::common`).
+    Through(TyId, Span),
 }
 
 impl ThrowSrc {
@@ -180,6 +183,7 @@ impl ThrowSrc {
         match self {
             ThrowSrc::AnyCall(s)
             | ThrowSrc::Direct(_, s)
+            | ThrowSrc::Through(_, s)
             | ThrowSrc::Call(_, _, s)
             | ThrowSrc::Defaults(_, _, s)
             | ThrowSrc::Indirect(_, _, s)
@@ -192,6 +196,7 @@ impl ThrowSrc {
     pub fn used_at(&self, span: Span, mut f: impl FnMut(TyId) -> TyId) -> ThrowSrc {
         match self {
             ThrowSrc::Direct(t, _) => ThrowSrc::Direct(f(*t), span),
+            ThrowSrc::Through(t, _) => ThrowSrc::Through(f(*t), span),
             ThrowSrc::AnyCall(_) => ThrowSrc::AnyCall(span),
             ThrowSrc::Indirect(t, site, _) => ThrowSrc::Indirect(f(*t), *site, span),
             ThrowSrc::Call(d, args, _) => {

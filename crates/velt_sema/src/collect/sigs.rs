@@ -262,7 +262,9 @@ pub(super) fn fill_sig(cx: &mut Ctx, d: DefId, sig: &ast::FnSig, owner: &Generic
             FnKind::Extern => {}
             _ => owned_async_params(cx, &mut ps),
         }
-        (ret, throws) = promise_throws(cx, ret, throws, sig);
+        if kind != FnKind::Extern || !crate::throws::common::common().types {
+            (ret, throws) = promise_throws(cx, ret, throws, sig);
+        }
     }
     if sig.is_generator {
         (ret, throws) = super::generator_sig::generator_sig(cx, kind, ret, throws, sig, &mut ps);
@@ -351,8 +353,9 @@ fn promise_throws(
 pub(super) fn throws_clause(cx: &mut Ctx, sig: &ast::FnSig, env: &TyEnv) -> Option<DeclaredThrows> {
     let t = sig.throws.as_ref()?;
     let ty = cx.resolve_error(t, env);
+    let ty = cx.canon_error(Some(ty));
     Some(DeclaredThrows {
-        ty: cx.canon_error(Some(ty)),
+        ty: cx.open_clause(ty),
         span: t.span,
         from_body: false,
     })

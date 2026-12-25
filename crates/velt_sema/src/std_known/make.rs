@@ -149,7 +149,10 @@ fn look(cx: &mut Ctx, d: DefId, holds: &mut HoldsCode) -> Seen {
                     todo.extend(crate::throws::defaults_srcs(cx, c, &args, at));
                 }
             }
-            ThrowSrc::Slot { .. } | ThrowSrc::Indirect(..) | ThrowSrc::AnyCall(_) => s.open = true,
+            ThrowSrc::Slot { .. }
+            | ThrowSrc::Indirect(..)
+            | ThrowSrc::Through(..)
+            | ThrowSrc::AnyCall(_) => s.open = true,
         }
     }
     if let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] {

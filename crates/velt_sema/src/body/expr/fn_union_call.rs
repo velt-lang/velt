@@ -135,7 +135,8 @@ impl FnCx<'_, '_> {
                 }
             }
         }
-        for (_, _, throws) in &sigs {
+        for (m, (_, _, throws)) in members.iter().zip(&sigs) {
+            self.throw_through(*m, span);
             if *throws != never {
                 self.throw_src(crate::defs::ThrowSrc::Direct(*throws, span));
             }

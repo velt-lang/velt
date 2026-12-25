@@ -24,6 +24,8 @@ pub(crate) struct Common {
     /// What a type written without errors throws is nothing or the common type, solved after the
     /// bodies (`throws::vars`): no body reads which, a `catch` takes the common type.
     pub sets: bool,
+    /// Every function type is given the common type as its errors, whatever is written.
+    pub types: bool,
     unknown: bool,
     /// The common type is the class `Error`.
     error: bool,
@@ -51,6 +53,7 @@ pub(crate) fn common() -> Common {
             nonparam: has("nonparam"),
             by_value: has("byvalue"),
             sets: has("sets"),
+            types: has("types"),
         }
     })
 }
@@ -74,6 +77,15 @@ pub(crate) fn asks_open<R>(now: impl FnOnce() -> R) -> (R, bool) {
 
 fn common_sets() -> bool {
     common().sets
+}
+
+impl crate::body::FnCx<'_, '_> {
+    /// Notes that the call at `span` goes through a function value of type `f` (`ThrowSrc::Through`).
+    pub(crate) fn throw_through(&mut self, f: TyId, span: crate::Span) {
+        if common_sets() {
+            self.throw_src(crate::defs::ThrowSrc::Through(f, span));
+        }
+    }
 }
 
 impl Ctx<'_> {
@@ -101,7 +113,7 @@ impl Ctx<'_> {
         };
         let direct = srcs.iter().any(|s| match s {
             ThrowSrc::Direct(t, _) => self.mentions_err_var(*t),
-            ThrowSrc::AnyCall(_) | ThrowSrc::Indirect(..) => true,
+            ThrowSrc::AnyCall(_) | ThrowSrc::Indirect(..) | ThrowSrc::Through(..) => true,
             ThrowSrc::Slot { iface, slot, .. } => super::slot_clause(self, *iface, *slot).is_none(),
             _ => false,
         });
@@ -125,6 +137,74 @@ impl Ctx<'_> {
             && !known.is_empty()
             && (self.error_members(have).into_iter())
                 .all(|m| m == common || self.is_err_var(m) || known.contains(&m))
+    }
+
+    /// With `types`: gives type parameter `k` the common error type when none of the types `tys` of
+    /// the parameters has it but as an error; whether it did.
+    pub(crate) fn give_common_error(
+        &mut self,
+        slot: &mut Option<TyId>,
+        tys: &[TyId],
+        k: u32,
+    ) -> bool {
+        let plain = |cx: &mut Self, t: TyId| crate::body::expr::error_slots::occurs_plain(cx, t, k);
+        if common().types && !tys.iter().any(|t| plain(self, *t)) {
+            *slot = self.common_error();
+        }
+        slot.is_some()
+    }
+
+    /// With `types`: the type `expected` of an argument for a parameter of type `param`, as far as the
+    /// expected result (`context`) alone gives it: its errors are left open, as an error type the
+    /// result never gives is, so the argument decides the rest.
+    pub(crate) fn open_to_context(
+        &mut self,
+        param: TyId,
+        expected: TyId,
+        (slots, context): (&[Option<TyId>], &[Option<TyId>]),
+    ) -> TyId {
+        if !common().types {
+            return expected;
+        }
+        let mut names = vec![];
+        crate::types::collect_params(&self.ty, param, &mut names);
+        let given = |s: &[Option<TyId>], n: u32| s.get(n as usize).is_some_and(|t| t.is_some());
+        match (names.iter()).any(|&n| !given(slots, n) && given(context, n)) {
+            true => self.ty.without_error_types(expected),
+            false => expected,
+        }
+    }
+
+    /// The types [`Ctx::is_iteration`] and [`Ctx::is_generator_class`] name.
+    pub(crate) fn iterator_defs(&self) -> Vec<crate::hir::DefId> {
+        (crate::known::SYNC_RESULTS
+            .iter()
+            .chain(&crate::known::ASYNC_RESULTS))
+        .filter_map(|n| self.prelude_iface(n))
+        .chain(self.generator_class())
+        .chain(self.async_generator_class())
+        .collect()
+    }
+
+    /// With `types`: a written clause takes what calls through values throw too, the common type.
+    pub(crate) fn open_clause(&mut self, t: Option<TyId>) -> Option<TyId> {
+        match common().types && t.is_some_and(|t| !self.ty.is_bottom(t)) {
+            true => self.common_error(),
+            false => t,
+        }
+    }
+
+    /// With `sets`: what stands for `members` when they reach the site at `s`.
+    pub(super) fn common_member(
+        &mut self,
+        s: crate::Span,
+        members: &[super::fn_types::Portable],
+    ) -> Option<super::fn_types::Portable> {
+        if !common_sets() || members.is_empty() || self.fn_sites.let_key(s).is_some() {
+            return None;
+        }
+        let t = self.common_error()?;
+        self.port_type(t)
     }
 
     pub(crate) fn is_common_error(&mut self, t: TyId) -> bool {
