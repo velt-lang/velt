@@ -81,16 +81,19 @@ impl FnCx<'_, '_> {
         h
     }
 
-    /// `args` with each spread of a known length replaced by its elements; `None` when there is
-    /// none. `Err` after reporting a spread that no parameter can take.
+    /// `args` with each spread of a known length replaced by its elements, and the literals for a
+    /// `const` type parameter `as const` ([`Self::const_args`]); `None` when there is none. `Err`
+    /// after reporting a spread that no parameter can take.
     pub(super) fn expand_spreads(
         &mut self,
         c: &Callable,
         args: &[ast::Expr],
         span: Span,
     ) -> Result<Option<Vec<ast::Expr>>, ()> {
+        let as_const = self.const_args(c, args);
+        let args = as_const.as_deref().unwrap_or(args);
         if !args.iter().any(is_spread) {
-            return Ok(None);
+            return Ok(as_const);
         }
         let callee_pure = self.callee_effects != Some(span);
         let args = &self.hold_getter_args(args)[..];

@@ -432,25 +432,7 @@ impl FnLower<'_, '_> {
 
     /// `new TypeError(msg)`, owned.
     fn new_type_error(&mut self, msg: &str, te: TyId) -> Operand {
-        let TyKind::Adt(d, _) = self.cx.kind(te) else {
-            super::ice("`TypeError` is not a class")
-        };
-        let str_ty = self.cx.intern(TyKind::Str);
-        let span = velt_common::Span::DUMMY;
-        let lit = hir::Expr {
-            kind: hir::ExprKind::Lit(hir::Lit::Str(msg.to_string())),
-            ty: str_ty,
-            span,
-        };
-        let new = hir::Expr {
-            kind: hir::ExprKind::New {
-                def: d,
-                type_args: vec![],
-                args: vec![lit],
-            },
-            ty: te,
-            span,
-        };
+        let new = self.type_error_new(msg, te);
         let v = self.expr(&new);
         if let Operand::Copy(p) = &v {
             self.take_temp(p);

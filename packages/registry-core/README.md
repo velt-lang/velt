@@ -76,7 +76,8 @@ const manifest = readManifest(text); // ManifestError when vpm would refuse it
   characters Windows refuses, a trailing dot or space), for `target` directories and `.git`
   under any spelling, above a size and file-count limit, and for native code where the host
   takes none, or only under roots of its own (`RegistryLimits`). Requests for native libraries answer 501: registry-core does not
-  serve them, and refuses a package whose `native.targets` promises some, unless the host says that it
+  serve them, and refuses a package whose `native.targets` promises some, unless the package's release has them
+  (`native.prebuilt`, whose checksums are in the package) or the host says that it
   answers those requests itself (`RegistryLimits.nativeLibraries`, as `velt registry serve` does). A publish reads its body
   and checks the archive before it commits anything, so a stalled or large upload holds up no
   other write. A cache purge that fails after a write is logged and fails nothing: the write

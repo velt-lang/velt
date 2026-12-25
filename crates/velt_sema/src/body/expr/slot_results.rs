@@ -34,6 +34,11 @@ impl FnCx<'_, '_> {
             .map(super::method_value::strip_parens)
             .filter(|a| matches!(a.kind, ast::ExprKind::Arrow { .. }))
             .map(|a| a.span);
+        // An `async` arrow behind a wrapper giving its promise as the `Promise<T>` of a
+        // `T | Promise<T>` (`callback.rs`).
+        if let Some(at) = at {
+            self.cx.bind_async_arg(at, to);
+        }
         self.cx.bind_stored_fn(at, h.ty, to);
         h
     }

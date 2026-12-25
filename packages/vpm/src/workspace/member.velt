@@ -3,7 +3,7 @@
 import { Data, Manifest, MANIFEST_FILE, parseManifest, readManifest } from "registry-core";
 import { readFileSync } from "velt/fs";
 import { join } from "velt/path";
-import { ManifestRefused, manifestAt } from "../manifest/manifest_at";
+import { ManifestRefused, ownManifestAt } from "../manifest/manifest_at";
 import { VpmError } from "../vpm_error";
 
 /** A member package: its directory, and its manifest as it is written. */
@@ -23,7 +23,7 @@ export class Member {
 
   /** The member at `dir`. */
   static at(dir: string): Member throws VpmError {
-    const manifest = manifestAt(dir);
+    const manifest = ownManifestAt(dir);
     const path = join(dir, MANIFEST_FILE);
     try {
       const text = readFileSync(path);

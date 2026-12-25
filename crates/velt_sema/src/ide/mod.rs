@@ -139,6 +139,7 @@ fn analyze(
     let modules = closures.as_ref().map_or(modules, |c| &c.modules[..]);
     // The array literals that keep their literal types (`crate::body::kept_literals`).
     let kept = std::cell::RefCell::new(crate::body::kept_literals::Kept::default());
+    let strict_catches = std::cell::Cell::new(false);
     // The types of the class fields without one (`crate::field_inference`).
     let fields = std::cell::RefCell::new(crate::field_inference::Found::default());
     let one_cx = |held_borrows: bool, seeds: &crate::throws::FnTypeSeeds, last: bool| {
@@ -166,6 +167,7 @@ fn analyze(
             cx.set_closure_groups(&c.groups);
         }
         crate::body::kept_literals::assume(&mut cx, &kept.borrow());
+        crate::body::expr::catch_as_written::assume(&mut cx, strict_catches.get());
         crate::field_inference::assume(&mut cx, &fields.borrow());
         cx.ide = Some(Box::default());
         if !modules.is_empty() {
@@ -197,6 +199,7 @@ fn analyze(
     let (mut rounds, mut retried) = (0, false);
     let mut before_kept: Option<(crate::ctx::Ctx, bool)> = None;
     let mut retries = crate::body::kept_literals::retries::Retries::default();
+    let mut strict = false;
     loop {
         if let Some(grown) = cx.fn_sites.grown() {
             rounds += 1;
@@ -205,6 +208,10 @@ fn analyze(
         } else if !retried && crate::retry_sharing(&cx) {
             retried = true;
             cx = new_cx(false, &seeds, rounds == crate::FN_SITE_ROUNDS);
+        } else if crate::body::expr::catch_as_written::retry(&cx, &mut strict) {
+            strict_catches.set(true);
+            (seeds, rounds, retried) = (Default::default(), 0, false);
+            cx = new_cx(true, &seeds, false);
         } else if let Some(s) = cx.without_any_calls().or_else(|| cx.without_proxy_fields()) {
             (seeds, rounds, retried) = (s, 0, false);
             cx = new_cx(true, &seeds, false);

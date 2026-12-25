@@ -81,6 +81,11 @@ macro_rules! with_object_hooks {
             /// `run_time_accessors.rs`).
             literal_object => lang_hooks_proxy_literal, "literalObject", sig((&[any]) -> any);
 
+            // timer_callback.velt: a timer's callback held as `any`, on demand.
+            /// The callback itself, or Node's `TypeError` where it is no function (`velt_sema`
+            /// `timer_task.rs`).
+            timer_callback => lang_hooks_timer_callback, "timerCallback", sig((move any) -> any throws TypeError);
+
             // frozen.velt: a write to a field of a frozen object (`Object.freeze`), on demand.
             /// A write to a field of a frozen object: Node's `TypeError` of a strict-mode write.
             frozen_write_error => lang_hooks_frozen, "frozenWriteError", sig((&string) -> void throws TypeError);

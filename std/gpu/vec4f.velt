@@ -7,7 +7,9 @@ import type { Vec2f } from "velt/gpu/vec2f";
 import type { Vec3f } from "velt/gpu/vec3f";
 import type { Vec4b } from "velt/gpu/vec4b";
 import type { Vec4i } from "velt/gpu/vec4i";
+import { exp2, inverseSqrt, roundEven } from "velt/gpu/numbers";
 import "velt/lang/math/exp_functions";
+import "velt/lang/math/trig_functions";
 
 /**
  * A vector of four `f32`: a struct like any other on the processor, 16 bytes in an array or
@@ -106,6 +108,16 @@ export struct Vec4f {
     return this - n * (2 * this.dot(n));
   }
 
+  /**
+   * The vector, of length 1, as a surface with the normal `n` bends it, by the quotient `eta` of the
+   * two materials' refraction. The zero vector where it is thrown back.
+   */
+  refract(n: Vec4f, eta: f32): Vec4f {
+    const by = this.dot(n);
+    const k = 1 - eta * eta * (1 - by * by);
+    return k < 0 ? Vec4f.splat(0) : this * eta - n * (eta * by + Math.sqrt(k));
+  }
+
   /** The smaller of each part and `o`'s, or one number, as `Math.min`. */
   min(o: Vec4f): Vec4f;
   min(k: f32): Vec4f;
@@ -164,6 +176,18 @@ export struct Vec4f {
     };
   }
 
+  /** The step of each part from 0, up to `low`, to 1, from `high` on, along a smooth curve. */
+  smoothstep(low: Vec4f, high: Vec4f): Vec4f;
+  smoothstep(low: f32, high: f32): Vec4f;
+  smoothstep(low: f32, high: Vec4f): Vec4f;
+  smoothstep(low: Vec4f, high: f32): Vec4f;
+  smoothstep(low: Vec4f | f32, high: Vec4f | f32): Vec4f {
+    const from = typeof low == "number" ? Vec4f.splat(low) : low;
+    const to = typeof high == "number" ? Vec4f.splat(high) : high;
+    const t = ((this - from) / (to - from)).clamp(0, 1);
+    return t * t * (3 - 2 * t);
+  }
+
   /** Each part without its sign. */
   abs(): Vec4f {
     return { x: Math.abs(this.x), y: Math.abs(this.y), z: Math.abs(this.z), w: Math.abs(this.w) };
@@ -202,6 +226,61 @@ export struct Vec4f {
   /** `Math.exp` of each part. */
   exp(): Vec4f {
     return { x: Math.exp(this.x), y: Math.exp(this.y), z: Math.exp(this.z), w: Math.exp(this.w) };
+  }
+
+  /** `Math.sin` of each part. */
+  sin(): Vec4f {
+    return { x: Math.sin(this.x), y: Math.sin(this.y), z: Math.sin(this.z), w: Math.sin(this.w) };
+  }
+
+  /** `Math.cos` of each part. */
+  cos(): Vec4f {
+    return { x: Math.cos(this.x), y: Math.cos(this.y), z: Math.cos(this.z), w: Math.cos(this.w) };
+  }
+
+  /** The smallest whole number not below each part. */
+  ceil(): Vec4f {
+    return {
+      x: Math.ceil(this.x),
+      y: Math.ceil(this.y),
+      z: Math.ceil(this.z),
+      w: Math.ceil(this.w),
+    };
+  }
+
+  /** Each part without what is behind its point. */
+  trunc(): Vec4f {
+    return {
+      x: Math.trunc(this.x),
+      y: Math.trunc(this.y),
+      z: Math.trunc(this.z),
+      w: Math.trunc(this.w),
+    };
+  }
+
+  /** The nearest whole number to each part, a half to the even one. */
+  roundEven(): Vec4f {
+    return {
+      x: roundEven(this.x),
+      y: roundEven(this.y),
+      z: roundEven(this.z),
+      w: roundEven(this.w),
+    };
+  }
+
+  /** 2 to the power of each part. */
+  exp2(): Vec4f {
+    return { x: exp2(this.x), y: exp2(this.y), z: exp2(this.z), w: exp2(this.w) };
+  }
+
+  /** `1 / Math.sqrt(x)` of each part, which has to be above 0. */
+  inverseSqrt(): Vec4f {
+    return {
+      x: inverseSqrt(this.x),
+      y: inverseSqrt(this.y),
+      z: inverseSqrt(this.z),
+      w: inverseSqrt(this.w),
+    };
   }
 
   /** Each part to the power of that part of `by`, or of one number: `**`. */

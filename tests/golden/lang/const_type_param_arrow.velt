@@ -1,0 +1,17 @@
+// An arrow with a `const` type parameter, which was read as a JSX element.
+const list = <const V extends unknown[]>(v: V): V => v;
+const pair = <const K, V>(k: K, v: V): [K, V] => [k, v];
+const one = <const T,>(x: T): T => x;
+const later = async <const T,>(x: T): Promise<T> => x;
+
+console.log(list([1, 2, 3]).length, pair("a", 1)[0], pair("a", 1)[1] + 1, one("x"));
+
+function apply<T, R>(f: (x: T) => R, x: T): R {
+  return f(x);
+}
+console.log(apply(<const T,>(x: T): T[] => [x], 5));
+
+async function main(): Promise<void> {
+  console.log((await later("late")).toUpperCase());
+}
+void main();

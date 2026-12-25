@@ -2,10 +2,13 @@
 //! the types whose objects may be weakly held, so their release takes the three-way sequence
 //! that tells a weakly held object apart (rc.rs `release_weak`).
 //!
-//! They are the counted types of weak keys and `WeakRef` targets, and every counted type
-//! reachable from a weak map's key and value types the way the trace glue walks objects
-//! (glue/trace.rs): through fields, elements and payloads stored inline, up to the next counted
-//! object. A class in a hierarchy with a vtable is weak-capable but traced as opaque (its glue
+//! They are the counted types of weak keys, of `WeakRef` targets and of what `weak` fields and
+//! variables refer to, and every counted type reachable from a weak map's key and value types the
+//! way the trace glue walks objects (glue/trace.rs): through fields, elements and payloads stored
+//! inline, up to the next counted object. The weak core follows the references of the latter
+//! (`Boxing::weak_graph_roots`), so their count words may carry `RC_GATED`. A target of `WeakRef`s
+//! and `weak` references alone only has to leave them when it is freed: nothing is followed from it,
+//! and the cycle collector may track it (`Cx::weak_ref_only`). A class in a hierarchy with a vtable is weak-capable but traced as opaque (its glue
 //! is null), so nothing is reached through it. A program without `WeakMap`, `WeakSet` or
 //! `WeakRef` notes no seeds and has no weak-capable types: it compiles exactly as before.
 
@@ -18,9 +21,20 @@ use super::Boxing;
 use crate::lower::Cx;
 
 impl Cx<'_> {
-    /// Record that values of `t` are weak keys, `WeakRef` targets or weak map values.
+    /// Record that values of `t` are weak keys or weak map values.
     pub(in crate::lower) fn note_weak_seed(&mut self, t: TyId) {
         self.facts.weak_seeds.insert(t);
+    }
+
+    /// Record that values of `t` are targets of `WeakRef`s or of `weak` fields and variables. One
+    /// that may be a proxy leads to its `Proxy` object, which weak maps look into.
+    pub(in crate::lower) fn note_weak_target(&mut self, t: TyId) {
+        match self.proxiable(t) {
+            true => self.note_weak_seed(t),
+            false => {
+                self.facts.weak_ref_seeds.insert(t);
+            }
+        }
     }
 
     /// Record that `object` is a weak key or a `WeakRef` target (issue #926).
@@ -73,6 +87,26 @@ impl Cx<'_> {
             }
             _ => self.boxing.weak.contains(&t),
         }
+    }
+
+    /// Is the weak-capable class `t` only ever the target of `WeakRef`s and `weak` references, no
+    /// weak map's key and on no way back to one? Its count word has `RC_WEAK` and no other mark.
+    pub(in crate::lower) fn weak_ref_only(&mut self, t: TyId) -> bool {
+        let t = self.ph_rep(t);
+        match self.kind(t) {
+            TyKind::Adt(d, _) if self.is_class(t) => {
+                let root = self.class_root(d);
+                self.boxing.weak_roots.contains(&root)
+                    && !self.boxing.weak_graph_roots.contains(&root)
+            }
+            _ => false,
+        }
+    }
+
+    /// Does the weak core walk trace glue in this program (are there weak maps, or is `object`
+    /// weakly held)?
+    pub(in crate::lower) fn weak_graph(&self) -> bool {
+        self.boxing.weak_graph.get()
     }
 
     /// Does the trace glue of the counted type `t` walk its fields itself (not a class with a
@@ -154,11 +188,12 @@ impl Cx<'_> {
 
     /// Fill `next`'s weak-capable types from this pass's seeds.
     pub(super) fn close_weak(&mut self, next: &mut Boxing) {
-        // In a program with weak references, the trace glue looks into the environments of the
+        // In a program with weak maps, the trace glue looks into the environments of the
         // closures made at each function type (glue/trace_env.rs), and every environment and
         // captured variable's cell may then be weakly held: their releases take the three-way
         // sequence (`Boxing::weak_envs`, program-wide, so no shape question depends on it).
-        if !self.facts.weak_seeds.is_empty() || next.weak_object.get() {
+        next.weak_graph |= !self.facts.weak_seeds.is_empty() || next.weak_object.get();
+        if next.weak_graph.get() {
             next.env_traced.set(self.closures_by_key());
             let envs = !next.env_traced.whole().is_empty();
             next.weak_envs.set(envs);
@@ -192,6 +227,7 @@ impl Cx<'_> {
                 TyKind::Adt(d, _) if self.is_class(t) => {
                     let root = self.class_root(d);
                     next.weak_roots.insert(root);
+                    next.weak_graph_roots.insert(root);
                 }
                 _ => {
                     next.weak.insert(t);
@@ -199,6 +235,23 @@ impl Cx<'_> {
             }
             self.walk_object_refs(Some(&snapshot), t, &mut walk);
             work.append(&mut walk.found);
+        }
+        // Nothing is followed from the targets of `WeakRef`s and `weak` references.
+        let targets: Vec<TyId> = self.facts.weak_ref_seeds.iter().copied().collect();
+        let mut walk = RefsWalk::default();
+        for t in targets {
+            self.walk_refs(Some(&snapshot), t, &mut walk);
+        }
+        for t in walk.found {
+            match self.kind(t) {
+                TyKind::Adt(d, _) if self.is_class(t) => {
+                    let root = self.class_root(d);
+                    next.weak_roots.insert(root);
+                }
+                _ => {
+                    next.weak.insert(t);
+                }
+            }
         }
     }
 

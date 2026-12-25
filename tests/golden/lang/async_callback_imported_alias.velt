@@ -1,0 +1,87 @@
+// check: no leaks
+// An `async` function that throws, stored where its function type is an alias of another module:
+// this file writes no function type of its own. A caller gets the error thrown.
+import { type Convert, type Handler } from "./_async_callback_aliases/types.velt";
+import type * as types from "./_async_callback_aliases/types.velt";
+import {
+  type Load,
+  type Rename,
+  type Step,
+  type Steps,
+  type Table,
+} from "./_async_callback_aliases/index.velt";
+
+class Refused extends Error {
+  constructor(public code: number) {
+    super("code " + code);
+    this.name = "Refused";
+  }
+}
+
+async function refuse(code: number): Promise<string> {
+  await null;
+  throw new Refused(code);
+}
+
+const single: Handler = async (n) => (n > 1 ? await refuse(1) : "single");
+const list: Handler[] = [async (n) => (n > 1 ? await refuse(2) : "list")];
+const table: Table = { a: async (n) => (n > 1 ? await refuse(3) : "table") };
+const steps: Steps = [{ name: "s", run: async (n) => (n > 1 ? await refuse(4) : "steps") }];
+const step: Step = async (n) => (n > 1 ? await refuse(5) : "step");
+const through: types.Handler = async (n) => (n > 1 ? await refuse(6) : "namespace");
+const byKey = new Map<string, Handler>([["k", async (n) => (n > 1 ? await refuse(7) : "map")]]);
+const load: Load = async (n) => {
+  if (n > 1) throw new RangeError("load");
+  return n;
+};
+const double: Convert<number> = async (n) => {
+  if (n > 1) throw new TypeError("double");
+  return n * 2;
+};
+const rename: Rename = async (s) => {
+  if (s === "") throw new Error("empty");
+  return s + "!";
+};
+
+class Server {
+  first: Handler = async (n) => (n > 1 ? await refuse(8) : "field");
+  rest: Handler[] = [];
+
+  use(h: Handler): this {
+    this.rest.push(h);
+    return this;
+  }
+}
+
+function call(h: Handler, n: number): string | Promise<string> {
+  return h(n);
+}
+
+function made(): Handler {
+  return async (n) => (n > 1 ? await refuse(9) : "returned");
+}
+
+async function show(f: () => string | number | Promise<string | number>): Promise<void> {
+  try {
+    console.log(await f());
+  } catch (e) {
+    console.log(e instanceof Refused ? `Refused ${e.code}` : `${e}`);
+  }
+}
+
+async function main(): Promise<void> {
+  const server = new Server().use(async (n) => (n > 1 ? await refuse(10) : "method"));
+  const local: Handler = async (n) => (n > 1 ? await refuse(11) : "local");
+  const all: Handler[] = [single, ...list, table.a, steps[0].run, step, through, byKey.get("k")!];
+  all.push(server.first, server.rest[0], made(), local);
+  for (const n of [1, 2]) {
+    for (const h of all) await show(() => h(n));
+    await show(() => call(async (k) => (k > 1 ? await refuse(12) : "argument"), n));
+    await show(async () => await load(n));
+    await show(() => double(n));
+  }
+  await show(() => rename("a"));
+  await show(() => rename(""));
+}
+
+main();

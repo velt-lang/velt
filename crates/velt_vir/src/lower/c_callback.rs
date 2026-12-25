@@ -31,7 +31,7 @@ const ARGS: i128 = 32;
 impl Cx<'_> {
     /// Does a closure take a `string` (for a `CStr`) or `string | null` (for a `CStr | null`) as
     /// type `t`?
-    fn is_str_or_null(&self, t: TyId) -> bool {
+    pub(super) fn is_str_or_null(&self, t: TyId) -> bool {
         match self.kind(t) {
             TyKind::Option(inner, _) => matches!(self.kind(inner), TyKind::Str),
             k => matches!(k, TyKind::Str),

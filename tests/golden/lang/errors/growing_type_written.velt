@@ -1,0 +1,15 @@
+// A type that grows without end is refused in the private field of a class given to
+// `JSON.stringify`: the search for the types the writer needs ends at it.
+interface List<X> {
+  v: X;
+  next: List<X[]> | null;
+}
+class Holder {
+  constructor(private v: List<number>) {}
+  toJSON(): number {
+    return this.v.v;
+  }
+}
+function main() {
+  console.log(JSON.stringify(new Holder({ v: 1, next: null })));
+}

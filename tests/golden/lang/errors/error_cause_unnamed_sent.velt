@@ -1,0 +1,41 @@
+// An error is given a cause where no text names one and outside a function's body: by options that
+// are an `any`, in a field's initializer and where the error's class is called as a value. An async
+// closure that changes what it captured can't go to another task in it.
+const key = ["ca", "use"].join("");
+let held: any = null;
+
+function options(): any {
+  return held;
+}
+
+class Failure {
+  error = new Error("m", options());
+}
+
+function make(Kind: new (message: string, options?: any) => Error, from: any): Error {
+  return new Kind("m", from);
+}
+
+async function run(e: Error): Promise<void> {
+  const f: any = e.cause;
+  await f();
+}
+
+async function main() {
+  let a = 0;
+  const first = async () => {
+    await Promise.resolve();
+    a++;
+  };
+  held = Object.fromEntries([[key, first]]);
+  await spawn(run(new Failure().error));
+  let b = 0;
+  const second = async () => {
+    await Promise.resolve();
+    b++;
+  };
+  await spawn(run(make(Error, Object.fromEntries([[key, second]]) as any)));
+  console.log(a, b);
+}
+
+main();

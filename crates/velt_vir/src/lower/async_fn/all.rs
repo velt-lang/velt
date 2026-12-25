@@ -532,7 +532,7 @@ impl FnLower<'_, '_> {
                 let vals = self.async_args(args, &modes);
                 let local = self.temp(Ty::Agg(info.state));
                 if !self.dead() {
-                    self.init_state(&info, &Place::local(local), vals);
+                    self.init_state(&info, &Place::local(local), vals, false);
                 }
                 return Child::State {
                     def: *d,

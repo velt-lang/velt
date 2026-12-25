@@ -1,0 +1,15 @@
+// A `const` type parameter in an overload, the key it takes among values that mean none, with a
+// bound that names itself (#6287).
+type KeyJson = string | number | boolean | null | readonly KeyJson[] | { readonly [key: string]: KeyJson };
+type KeyValue = string | readonly KeyJson[];
+type Falsy = null | undefined | false | "";
+function useData<T, const K extends KeyValue>(key: () => K | Falsy, fetcher: (k: K) => T): T;
+function useData<T>(keyArg: string | (() => KeyValue | Falsy), fetcher?: (k: any) => T): T {
+  const k = typeof keyArg === "string" ? keyArg : keyArg();
+  console.log(JSON.stringify(k ?? "none"));
+  return fetcher!(k);
+}
+const filters: { page: number; tags: string[] } = { page: 1, tags: ["a"] };
+console.log(useData(() => ["user", filters], (k) => k[1].page));
+console.log(useData(() => ["user", { id: 3 }], (k) => k[1].id));
+console.log(useData(() => ["a", ["b", 1, true]], (k) => k[1][0]));

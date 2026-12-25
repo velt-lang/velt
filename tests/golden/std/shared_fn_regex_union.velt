@@ -1,3 +1,4 @@
+// check: no leaks
 // A captured regex in a union.
 // `RegExp.clone()` runs on one object from every thread calling this function. Here `RegExp` is a
 // counted class, so `clone()` must not update its count: a lost update frees it early or never.
@@ -31,4 +32,3 @@ async function main() {
   }
   console.log(all);
 }
-// check: no leaks
