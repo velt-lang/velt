@@ -23,6 +23,7 @@
 //! (hir_encodings.md "Interface intersections and upcasts").
 
 mod implied;
+mod partial;
 mod upcasts;
 
 use rustc_hash::{FxHashMap, FxHashSet};
