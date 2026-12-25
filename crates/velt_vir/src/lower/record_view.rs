@@ -60,7 +60,7 @@ pub(super) const VIEW_FIELD: u32 = 4;
 impl Cx<'_> {
     /// May a value of the record type `t` be a view?
     pub(super) fn record_view(&self, t: TyId) -> bool {
-        !self.boxing.record_views.is_empty() && self.boxing.record_views.contains(&self.ph_rep(t))
+        self.boxing.record_views.has(|| self.ph_rep(t))
     }
 
     /// The value type of the prelude's `Record<string, V>` that `t` is, `None` for another type.
