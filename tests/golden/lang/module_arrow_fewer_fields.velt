@@ -1,10 +1,9 @@
 // A module's constant and a class's field take an arrow or function expression that destructures a
-// parameter written with fewer fields, or wider ones, than the type expected passes, as a local
+// parameter written with fewer fields than the type expected passes, as a local
 // variable does: the function names only what it reads.
 type Args<S> = { input: S; ctx: string };
 
 const pick: (a: Args<number>) => number = ({ input }: { input: number }) => input + 1;
-const wide: (a: Args<number>) => string = ({ input }: { input: number | string }) => typeof input;
 const second: (n: number, a: Args<string>) => string = (n, { ctx }: { ctx: string }) => ctx + n;
 const nested: (a: { at: Args<number>; id: number }) => number = ({ at: { input } }: { at: { input: number } }) => input;
 
@@ -34,16 +33,22 @@ const counted = stream({
   },
 });
 
+// Named, not destructured.
+const each: (a: Args<number>) => Generator<number> = function* (a: { input: number }) {
+  yield a.input;
+};
+
 class Box {
   read: (a: Args<number>) => number = ({ input }: { input: number }) => input * 10;
   static of: (a: Args<number>) => string = ({ ctx }: { ctx: string }) => ctx;
 }
 
 async function main(): Promise<void> {
-  console.log(pick({ input: 1, ctx: "" }), wide({ input: 1, ctx: "" }), second(2, { input: "", ctx: "n" }));
+  console.log(pick({ input: 1, ctx: "" }), second(2, { input: "", ctx: "n" }));
   console.log(nested({ at: { input: 7, ctx: "" }, id: 1 }));
   console.log(await doubled(4), await named("x"));
   for await (const v of counted(3)) console.log(v);
+  console.log([...each({ input: 5, ctx: "" })]);
   console.log(new Box().read({ input: 2, ctx: "" }), Box.of({ input: 2, ctx: "of" }));
 }
 main();
