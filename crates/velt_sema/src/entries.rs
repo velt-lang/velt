@@ -19,8 +19,13 @@ fn program_s_own(name: &str) -> bool {
         velt_common::std_hook!(heap_exit),
         velt_common::std_hook!(process_exit),
     ];
-    BY_SYMBOL.contains(&name)
-        || velt_common::std_hooks::prebuilt::calls_out().any(|h| h.qualified() == name)
+    // Asked of every function of std a check reads.
+    static CALLS_OUT: std::sync::OnceLock<rustc_hash::FxHashSet<String>> =
+        std::sync::OnceLock::new();
+    let calls_out = CALLS_OUT.get_or_init(|| {
+        (velt_common::std_hooks::prebuilt::calls_out().map(|h| h.qualified())).collect()
+    });
+    BY_SYMBOL.contains(&name) || calls_out.contains(name)
 }
 
 /// Does a value of type `t` cross as a parameter or a result of a prebuilt hook does?
