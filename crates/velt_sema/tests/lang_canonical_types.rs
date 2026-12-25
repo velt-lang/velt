@@ -8,7 +8,7 @@ mod common;
 
 use common::hir_walk::{adt, func};
 use common::programs::{err_src, ok_src};
-use velt_sema::hir::{Def, FieldDef, Program, TyId, TyKind};
+use velt_sema::hir::{AdtKind, Def, FieldDef, Program, TyId, TyKind};
 
 /// The types of `f`'s parameters in `src` (which declares `function f(…)`).
 fn params(src: &str) -> (Program, Vec<TyId>) {
@@ -230,4 +230,54 @@ fn a_mapped_type_keeps_the_source_field_order() {
     );
     let names: Vec<String> = fields(&p, t[0]).into_iter().map(|f| f.name).collect();
     assert_eq!(names, ["zeta", "alpha", "mid"]);
+}
+
+/// The names of the unnamed object types of a program with a chain of ones that each hold the one
+/// before three times, the innermost with a field `s` of type `inner`.
+fn chained_names(inner: &str) -> Vec<String> {
+    let mut src = format!("function l0(n: number, s: {inner}) {{ return {{ a: n, s }}; }}\n");
+    for i in 1..8 {
+        let before = i - 1;
+        src += &format!(
+            "function l{i}(n: number, s: {inner}) {{ const p = l{before}(n, s); \
+             return {{ a: p, b: {{ x: p, run: () => p }}, s{i}: `${{n}}` }}; }}\n"
+        );
+    }
+    let used = "function main() { console.log(l7 !== undefined); }";
+    let p = ok_src(&format!("{src}{used}"));
+    let names = p.defs.iter().filter_map(|d| match d {
+        Def::Adt(a) if a.kind == AdtKind::Anon => Some(a.name.clone()),
+        _ => None,
+    });
+    names.collect()
+}
+
+/// The name of an object type without one of its own is its fields as text, and a field's type of
+/// many parts is not written out in it: a program makes such types by the thousand (#7066). What is
+/// left out still counts: an interface's hash and lowering's symbols tell object types apart by
+/// their names, so two that differ far inside have two names.
+#[test]
+fn a_large_object_types_name_is_short_and_its_own() {
+    let names = chained_names("string");
+    assert!(
+        names.iter().any(|n| n == "{ a: f64, s: string }"),
+        "{names:?}"
+    );
+    let longest = names.iter().map(|n| n.len()).max();
+    assert!(longest < Some(1_000), "{longest:?} bytes");
+    let cut = |names: &[String], field: &str| -> Vec<String> {
+        let ends = format!(", {field}: string }}");
+        let cut = names
+            .iter()
+            .filter(|n| n.contains('…') && n.ends_with(&ends));
+        cut.cloned().collect()
+    };
+    let other = chained_names("boolean");
+    for field in ["s5", "s6", "s7"] {
+        let (a, b) = (cut(&names, field), cut(&other, field));
+        assert_eq!((a.len(), b.len()), (1, 1), "{field}: {a:?} {b:?}");
+        assert_ne!(a, b, "the same name for two types");
+        // The same in every check of the program.
+        assert_eq!(a, cut(&chained_names("string"), field));
+    }
 }

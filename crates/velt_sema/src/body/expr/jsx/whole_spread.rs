@@ -56,9 +56,9 @@ impl FnCx<'_, '_> {
                 span,
             });
         }
-        let own = self.fieldless_source.replace(whole);
+        let own = self.spread_read.fieldless.replace(whole);
         let items = self.plan_sources(&[]);
-        self.fieldless_source = own;
+        self.spread_read.fieldless = own;
         Some(items)
     }
 

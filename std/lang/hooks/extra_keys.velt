@@ -153,7 +153,6 @@ export function extraKeyNames(
   have: string[],
   symbols: bool,
 ): string[] {
-  const all = symbols || PRINTING.get();
   const out: string[] = [];
   if (e.src !== undefined) {
     for (const k of Object.keys(e.src)) {
@@ -166,7 +165,7 @@ export function extraKeyNames(
   const order = e.order;
   if (order !== null) {
     for (const k of order) {
-      const added = indexIn(own, k) < 0 && indexIn(e.names, k) >= 0 && (all || !namesSymbol(k));
+      const added = indexIn(own, k) < 0 && indexIn(e.names, k) >= 0 && (symbols || !namesSymbol(k));
       if (indexIn(have, k) >= 0 || added) {
         out.push(k);
       }
@@ -178,7 +177,7 @@ export function extraKeyNames(
     }
   }
   for (const k of e.names) {
-    if (indexIn(out, k) < 0 && (all || !namesSymbol(k))) {
+    if (indexIn(out, k) < 0 && (symbols || !namesSymbol(k))) {
       out.push(k);
     }
   }
@@ -294,12 +293,24 @@ export function extraTaken(
       extraPlaced(e, [k]);
       continue;
     }
-    if (indexIn(fields, k) >= 0 && indexIn(e.gone, k) < 0) {
-      e.gone.push(k);
-    }
-    extraPut(e, k, extraGet(from, k));
+    take(e, k, fields, from);
     ordered(e, k);
   }
+  // `Object.keys` lists none of these.
+  for (const k of from.names) {
+    if (namesSymbol(k)) {
+      take(e, k, fields, from);
+    }
+  }
+}
+
+/** The key `k` of `from` taken by `e`: the value of the field of that name, if `fields` has it. */
+@cold
+function take(e: ExtraKeys, k: string, fields: string[], from: ExtraKeys) {
+  if (indexIn(fields, k) >= 0 && indexIn(e.gone, k) < 0) {
+    e.gone.push(k);
+  }
+  extraPut(e, k, extraGet(from, k));
 }
 
 /** Does a key the spread took give the field `key` its value? */
@@ -316,54 +327,65 @@ export function extraClaim(e: ExtraKeys, key: string): any {
   return value;
 }
 
-/** Does this thread list an object's keys to print them (`extraInspect`)? */
-const PRINTING = new ThreadLocal<bool>(false);
-
 /**
- * `console.log` of the object `x`, which keeps such keys: its members, each at depth `depth`, the
- * symbol keys last.
+ * `console.log` of the object `x`, which keeps the keys `e` its type, with the fields `own`, lacks:
+ * its members, each at depth `depth`, those keyed by symbols last. `accessors`: the names of the
+ * type's accessors, each followed by what is shown for it (`[Getter]`).
  */
-export function extraInspect(buf: string, x: any, depth: u32): void {
-  PRINTING.set(true);
-  const keys = Object.keys(x);
-  PRINTING.set(false);
+export function extraInspect(
+  buf: string,
+  x: any,
+  e: ExtraKeys,
+  own: string[],
+  accessors: string[],
+  depth: u32,
+): void {
   let open = "{ ";
-  for (const symbols of [false, true]) {
-    for (const k of keys) {
-      if (namesSymbol(k) !== symbols) {
-        continue;
-      }
-      hookCall("str_append", buf, open);
-      open = ", ";
-      if (symbols) {
-        const text = symbolText(k);
-        hookCall("inspect_symbol_key", buf, text);
-      } else {
-        hookCall("inspect_key", buf, k);
-      }
-      hookCall("str_append", buf, ": ");
+  for (const k of Object.keys(x)) {
+    hookCall("str_append", buf, open);
+    open = ", ";
+    hookCall("inspect_key", buf, k);
+    hookCall("str_append", buf, ": ");
+    const at = indexIn(accessors, k);
+    if (at >= 0) {
+      const text = accessors[at as usize + 1];
+      hookCall("str_append", buf, text);
+    } else {
       inspectNested(buf, x[k], depth);
     }
   }
+  const symbols: string[] = [];
+  addSymbols(symbols, own);
+  addSymbols(symbols, e.names);
+  for (const k of symbols) {
+    if (!(k in x)) {
+      continue;
+    }
+    hookCall("str_append", buf, open);
+    open = ", ";
+    // Made before the call: `buf` is appended to in place.
+    const text = symbolText(k);
+    hookCall("inspect_symbol_key", buf, text);
+    hookCall("str_append", buf, ": ");
+    inspectNested(buf, x[k], depth);
+  }
   hookCall("str_append", buf, open === ", " ? " }" : "{}");
+}
+
+/** Adds those of `names` that name a symbol to `to`. */
+function addSymbols(to: string[], names: string[]) {
+  for (const k of names) {
+    if (namesSymbol(k)) {
+      to.push(k);
+    }
+  }
 }
 
 /** The description of the symbol whose key is `key`: `d` of `\u{FFFF}Symbol(d)` or `… #2`. */
 function symbolText(key: string): string {
   let end = strByteLen(key) as u64;
-  let i = end;
-  while (i > 0 && strByteAt(key, i - 1) >= 0x30 && strByteAt(key, i - 1) <= 0x39) {
-    i--;
-  }
-  // `) #2`, the number of another symbol of the same description.
-  const numbered =
-    i < end &&
-    i >= 3 &&
-    strByteAt(key, i - 1) === 0x23 &&
-    strByteAt(key, i - 2) === 0x20 &&
-    strByteAt(key, i - 3) === 0x29;
-  if (numbered) {
-    end = i - 2;
+  while (end > 0 && strByteAt(key, end - 1) !== 0x29) {
+    end--;
   }
   return byteSlice(key, 10, end - 1, UNCOUNTED);
 }

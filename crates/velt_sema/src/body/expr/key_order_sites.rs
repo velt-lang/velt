@@ -61,8 +61,8 @@ impl FnCx<'_, '_> {
     /// The source of the spread just read, to read again, and whether it is there where it may be
     /// missing, when its type's objects may have keys the type lacks (`extra_keys::keeps`).
     pub(super) fn extra_source(&mut self) -> Option<(hir::Expr, Option<hir::Expr>)> {
-        self.fieldless_source = None;
-        let (base, there) = self.spread_base.take()?;
+        self.spread_read.fieldless = None;
+        let (base, there) = self.spread_read.base.take()?;
         let TyKind::Adt(d, _) = *self.cx.ty.kind(base.ty) else {
             return None;
         };
@@ -142,7 +142,7 @@ impl FnCx<'_, '_> {
     /// the spread gives the keys.
     pub(super) fn plan_sources(&mut self, fields: &[(String, hir::Expr, Src)]) -> Vec<PlanItem> {
         let mut out: Vec<PlanItem> = vec![];
-        if let Some(base) = self.fieldless_source.take() {
+        if let Some(base) = self.spread_read.fieldless.take() {
             if let TyKind::Adt(d, _) = *self.cx.ty.kind(base.ty) {
                 out.push(PlanItem::Source(d, self.source_at(&base), vec![]));
             }

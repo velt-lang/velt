@@ -328,6 +328,7 @@ pub(crate) fn check(cx: &mut Ctx) {
             .map(|w| (w.ty, w.name.clone(), w.dynamic || w.view))
             .collect();
         cx.note_looked(&seen);
+        cx.note_written_records(&record_writes, &writes);
         cx.note_uncopied();
         if !cx.object_impls.views.elements.is_empty()
             || !crate::element_flow::rows_targets(cx).is_empty()
@@ -389,7 +390,7 @@ pub(crate) fn check(cx: &mut Ctx) {
         flow: &flow,
         held: Default::default(),
         dynamic: Default::default(),
-        generic: Default::default(),
+        reaches: Default::default(),
     };
     left_out::find_shown(cx, &mut left_out, (&seen, &in_keys), (&spreads, &looks));
     cx.object_copies.left_out = left_out;

@@ -52,7 +52,7 @@ declare c("c") function getenv$fnprops(name: readonly u8[]): Ptr<u8> | null;
 /** An environment holding nothing: its count, then the three header words. */
 const EMPTY_BLOCK: usize = 32;
 
-/** An identity's block: an environment holding nothing, then the word `isOwned` reads. */
+/** An identity's block: an environment holding nothing, then the word `ownedFrom` reads. */
 const IDENTITY_BLOCK: usize = 40;
 
 /** Word `i` of environment `env`'s header (drop, clone, transfer), 8 bytes each. */
@@ -70,16 +70,16 @@ export function isIdentity(env: usize): bool {
 }
 
 /**
- * Whether identity `env` is a worker's of a function whose properties are the app's
- * (fn_props_late.velt).
+ * The number of the snapshot identity `env` comes from when it is a worker's of a function whose
+ * properties are the app's (fn_props_late.velt); 0 for another.
  */
-export function isOwned(env: usize): bool {
-  return word(env, 3) !== 0;
+export function ownedFrom(env: usize): u64 {
+  return word(env, 3);
 }
 
-/** Makes it one. */
-export function setOwned(env: usize): void {
-  setWord(env, 3, 1);
+/** Makes it one, from snapshot number `from`. */
+export function setOwned(env: usize, from: u64): void {
+  setWord(env, 3, from);
 }
 
 /** Whether `env` may have properties: an identity, or an environment `adopt` took. */
@@ -118,16 +118,18 @@ function cloneWithProps(env: usize): usize {
   const own = entryClone(e) as usize;
   // SAFETY: the environment's own clone entry, for this environment.
   const copy = unsafe { addressCall(own, env) };
-  if (copy === env) {
+  if (copy === env || mayHaveProps(copy)) {
     // Its own clone shares it (an environment holding nothing to copy): one function, as before.
+    // Or it was copied in this transfer already, with its properties.
     return copy;
   }
+  // The copy's before a property is copied, which may lead back to the function.
   const ce = adopt(copy);
+  addNew(copy, ce);
   const n = itemCount(e);
   for (let i: usize = 0; i < n; i++) {
     pushItem(ce, clonedCopy(itemAt(e, i)));
   }
-  addNew(copy, ce);
   return copy;
 }
 
@@ -214,15 +216,19 @@ function transferWithProps(env: usize): usize {
   if (own !== 0) {
     // SAFETY: as above.
     copy = unsafe { addressCall(own, plain) };
+    if (mayHaveProps(copy)) {
+      // Copied in this transfer already, with its properties.
+      return copy;
+    }
   } else {
     st64(rcWord(plain), ld64(rcWord(plain)) - 1);
     copy = emptyEnv();
   }
   const ce = adopt(copy);
+  addShared(copy, ce);
   for (let i: usize = 0; i < n; i++) {
     pushItem(ce, transferredCopy(itemAt(e, i)));
   }
-  addShared(copy, ce);
   return copy;
 }
 
