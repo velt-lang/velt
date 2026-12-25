@@ -627,7 +627,7 @@ fn a_crate_completes_calls_with_velt_native() {
 }
 
 /// examples/apps/markdown, the worked example of a crate library: pulldown-cmark wrapped as the C
-/// library `cmark`, with `velt_native` for its asynchronous call.
+/// library `cmark`, its asynchronous call on the library's pool.
 fn markdown_example() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/apps/markdown")
 }
@@ -644,24 +644,6 @@ fn copy_tree(from: &Path, to: &Path) {
         } else {
             std::fs::copy(&path, to.join(&name)).unwrap();
         }
-    }
-}
-
-/// The example's copy of `velt_native` (a package ships what its crate builds from) is the
-/// toolchain's SDK, as it is now.
-#[test]
-fn the_markdown_example_s_velt_native_is_the_sdk_s() {
-    let sdk = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sdk/rust/velt_native");
-    let copy = markdown_example().join("native/velt_native");
-    for f in ["Cargo.toml", "src/lib.rs"] {
-        let (a, b) = (
-            std::fs::read_to_string(sdk.join(f)).unwrap(),
-            std::fs::read_to_string(copy.join(f)).unwrap(),
-        );
-        assert!(
-            a.replace("\r\n", "\n") == b.replace("\r\n", "\n"),
-            "examples/apps/markdown/native/velt_native/{f} differs from sdk/rust/velt_native's: copy it again"
-        );
     }
 }
 
@@ -708,5 +690,33 @@ fn the_markdown_example_renders_with_pulldown_cmark() {
             expected,
             "{args:?}"
         );
+    }
+    // A `toHtmlAsync` cancelled while its call renders leaves nothing of the crate's behind: the
+    // handle frees the cell and its HTML after C returned. `catchPanic` catches on Unix only.
+    #[cfg(unix)]
+    {
+        std::fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/c_crates/markdown_cancelled.velt"),
+            app.join("cancelled.velt"),
+        )
+        .unwrap();
+        for args in [
+            &["run", "cancelled.velt"][..],
+            &["run", "--release", "cancelled.velt"],
+        ] {
+            let (o, killed) =
+                timed_output::output_within(&mut velt_command(&app, &home, args), RUN_LIMIT);
+            assert!(
+                !killed,
+                "{args:?} still running after {RUN_LIMIT:?}: {}",
+                text(&o)
+            );
+            assert!(o.status.success(), "{args:?}: {}", text(&o));
+            assert_eq!(
+                String::from_utf8_lossy(&o.stdout),
+                "caught: 8\n<p><em>done</em></p>\nlive: 0\n",
+                "{args:?}"
+            );
+        }
     }
 }
