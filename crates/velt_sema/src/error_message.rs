@@ -57,7 +57,7 @@ pub(crate) fn mark_getters(cx: &mut Ctx, from: u32) {
             if cx.units {
                 // The driver checks such a program whole-program instead; the error is for a
                 // caller that doesn't.
-                crate::units::refuse_stubs("`get message()` on a class extending `Error`");
+                refuse_unit();
                 cx.error(
                     Diagnostic::error(
                         "`get message()` on a class extending `Error` is not supported in a check by units (`VELT_UNITS`)",
@@ -71,6 +71,76 @@ pub(crate) fn mark_getters(cx: &mut Ctx, from: u32) {
             cx.symbol_keys.mark_error_message_getter(span);
         }
     }
+}
+
+/// std's unit can't serve a program with such a getter.
+pub(crate) fn refuse_unit() {
+    crate::units::refuse_stubs("`get message()` on a class extending `Error`");
+}
+
+/// Has the program, by its source alone, a class with such a getter that may extend `Error`? Asked
+/// before std's unit is read, which can't serve it ([`mark_getters`] refuses what this misses: two
+/// classes of one name, of which only one is an error). A base is followed by its name to a class
+/// of the program; one the program doesn't declare may be an error of std's.
+pub fn may_have_getters(modules: &[crate::SourceModule]) -> bool {
+    use velt_syntax::ast::{Ident, Item, ItemKind, TypeDecl, TypeExprKind};
+    /// A module's classes, and its imports under another name: that name, and the class's own.
+    #[derive(Default)]
+    struct Found<'a>(Vec<&'a TypeDecl>, Vec<(&'a str, &'a str)>);
+    impl<'a> velt_syntax::visit::Visit<'a> for Found<'a> {
+        fn item(&mut self, i: &'a Item) {
+            match &i.kind {
+                ItemKind::Class(d) => self.0.push(d),
+                ItemKind::Import(i) => {
+                    let named = |a: &'a Ident, n: &'a Ident| (a.name.as_str(), n.name.as_str());
+                    let renamed = i.names.iter();
+                    (self.1)
+                        .extend(renamed.filter_map(|n| Some(named(n.alias.as_ref()?, &n.name))));
+                }
+                _ => {}
+            }
+        }
+    }
+    let own: Vec<Found> = (modules.iter().filter(|m| !m.is_std))
+        .map(|m| {
+            let mut f = Found::default();
+            velt_syntax::visit::walk_module(&m.ast, &mut f);
+            f
+        })
+        .collect();
+    let base = |d: &TypeDecl, f: &Found| {
+        let TypeExprKind::Named { path, .. } = &d.extends.as_ref()?.kind else {
+            return None;
+        };
+        let name = path.last()?.name.clone();
+        let renamed = (path.len() == 1).then(|| f.1.iter().find(|r| r.0 == name));
+        Some(renamed.flatten().map_or(name, |r| r.1.to_string()))
+    };
+    let getter = |d: &TypeDecl| {
+        let is = |m: &velt_syntax::ast::Method| {
+            m.is_getter && !m.is_static && m.decl.sig.name.name == "message"
+        };
+        d.methods.iter().any(is)
+    };
+    let classes = || own.iter().flat_map(|f| f.0.iter().map(move |d| (*d, f)));
+    let mut todo: Vec<String> = (classes().filter(|(d, _)| getter(d)))
+        .filter_map(|(d, f)| base(d, f))
+        .collect();
+    let mut seen = rustc_hash::FxHashSet::default();
+    while let Some(name) = todo.pop() {
+        if !seen.insert(name.clone()) {
+            continue;
+        }
+        let mut declared = false;
+        for (d, f) in classes().filter(|(d, _)| d.name.name == name) {
+            declared = true;
+            todo.extend(base(d, f));
+        }
+        if !declared {
+            return true;
+        }
+    }
+    false
 }
 
 /// Reports `set message()` (method `m`) of class `d` when `d` extends `Error`: not supported yet.

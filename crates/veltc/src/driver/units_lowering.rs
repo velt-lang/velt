@@ -151,7 +151,17 @@ fn pays(loaded: &velt_loader::Loaded, scope: &CheckScope) -> bool {
             .filter(|m| m.is_std && !m.ast.items.is_empty());
         std.count() >= LOADS_MUCH
     };
-    runs_tasks(loaded) || (scope.check_only && much())
+    if !(runs_tasks(loaded) || (scope.check_only && much())) {
+        return false;
+    }
+    // One the unit can't serve would be checked again.
+    let refused = velt_sema::may_have_error_message_getters(&loaded.modules);
+    if refused {
+        velt_sema::units_say(format_args!(
+            "whole-program: `get message()` on a class extending `Error`"
+        ));
+    }
+    !refused
 }
 
 /// How many modules of std a program without `async` code loads from which on its check costs less
@@ -165,14 +175,14 @@ fn served(sess: &mut Session, by_units: &CheckScope, loaded: &velt_loader::Loade
     key.is_some_and(|k| velt_sema::units_std_modules(k).is_some())
 }
 
-/// Does the text of the program's root file have the word `async` or `await`? A guess at
-/// [`runs_tasks`] before the program is loaded, which tells whether to load it for std's unit or
+/// Does the text of the program's root file have the word `async` or `await`, and no `get
+/// message()`? A guess at [`pays`] before the program is loaded, which tells whether to load it for std's unit or
 /// for a whole-program build: the two load std differently, and a wrong guess costs a second
 /// load. A server's root file starts it, so it has one.
 fn names_tasks(opts: &BuildOptions) -> bool {
     let read = || std::fs::read_to_string(&opts.input).ok();
     let text = opts.root_source.clone().or_else(read).unwrap_or_default();
-    text.contains("async") || text.contains("await")
+    (text.contains("async") || text.contains("await")) && !text.contains("get message(")
 }
 
 /// Does code outside std have an `async` function? (An `await` is in one: a module with a
