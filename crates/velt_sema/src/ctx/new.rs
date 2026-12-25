@@ -288,7 +288,6 @@ impl<'m> Ctx<'m> {
             kept_fns: Default::default(),
             pure_fns: FxHashMap::default(),
             kept_consts: vec![],
-            called_params: None,
             subclasses: None,
             adt_defs: Default::default(),
             symbol_keys: Default::default(),
