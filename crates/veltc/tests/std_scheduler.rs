@@ -48,9 +48,10 @@ fn build_and_run(dir: &Path, name: &str, src: &str, code: i32) -> (String, Vec<u
     (out, std::fs::read(&exe).unwrap())
 }
 
-/// What marks std function `function` in a built program: its name, or on Windows, where a PE
-/// file names no functions and a debug build's PDB only the exported ones, the panic locations
-/// its file's code carries (`std/lang/hooks/sched.velt:line:col`).
+/// What marks std function `function` in a built program: its name, which is an exported one, as
+/// std's prebuilt objects are optimized and keep no other for sure (`schedBlockOn` is inlined
+/// there). On Windows, where a PE file names no functions and a debug build's PDB only the exported
+/// ones, the panic locations its file's code carries (`std/lang/hooks/sched.velt:line:col`).
 fn marker(function: &str) -> String {
     if cfg!(windows) {
         "std/lang/hooks/sched.velt:".to_string()
@@ -157,7 +158,7 @@ fn checked(dir: &Path, name: &str, src: &str, want: &str, code: i32) {
     let (out, bin) = build_and_run(dir, name, src, code);
     assert_eq!(out, want, "{name}");
     assert!(
-        contains(&bin, marker("schedBlockOn").as_bytes()),
+        contains(&bin, marker("std_sched_waker_wake").as_bytes()),
         "{name}: no executor in Velt"
     );
 }
