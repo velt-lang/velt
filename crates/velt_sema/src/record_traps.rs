@@ -3,6 +3,27 @@
 
 use velt_common::std_key;
 
+/// The method's name in the qualified name `full` of a method of std's class `class`, declared in the
+/// class (`Record.m`, `std/x::Record.m`) or in an `extend` of it, whose name has the type arguments
+/// (`Record<K, V>.m`). `None` for any other function.
+pub fn std_method<'n>(full: &'n str, class: &str) -> Option<&'n str> {
+    let (owner, method) = full.rsplit_once('.')?;
+    let owner = owner.split('<').next().unwrap_or(owner);
+    let owner = owner.rsplit("::").next().unwrap_or(owner);
+    (owner == class).then_some(method)
+}
+
+/// [`std_method`] of `Record`. The symbols that name its methods for the compiler (`[RECORD_GET]`)
+/// are no other type's: one on another owner would be a method that lowering passes over.
+pub fn record_method(full: &str) -> Option<&str> {
+    let method = std_method(full, "Record");
+    debug_assert!(
+        method.is_some() || !full.contains(".\u{FFFF}Symbol(record"),
+        "ICE: `{full}` is named as a method of `Record` and is none"
+    );
+    method
+}
+
 /// The `Proxy` method that `Record`'s method `method`, with a string key or none, runs on a view
 /// of a proxy: velt_vir calls it at the operation (`lower/record_routed.rs`).
 pub fn record_trap_method(method: &str) -> Option<&'static str> {
@@ -38,5 +59,39 @@ pub(crate) fn record_traps(method: &str) -> &'static [&'static str] {
             &["ownKeys", "getOwnPropertyDescriptor", "get"]
         }
         _ => &[],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{record_method, std_method};
+    use velt_common::std_key;
+
+    /// A method is found where an `extend` block declares it, with whatever type arguments.
+    #[test]
+    fn methods_of_extend_blocks() {
+        const KEYS: &str = std_key!(record_loop_keys);
+        let named = |owner: &str| format!("{owner}.{KEYS}");
+        for owner in [
+            "Record",
+            "Record<K, V>",
+            "Record<string, V>",
+            "std/prelude/record_order::Record<K, V>",
+            "Record<string, std/a::B.C>",
+        ] {
+            assert_eq!(record_method(&named(owner)), Some(KEYS), "{owner}");
+        }
+        assert_eq!(record_method("Records.get"), None);
+        assert_eq!(record_method("get"), None);
+        assert_eq!(std_method("WeakMap.get", "Map"), None);
+        assert_eq!(std_method("std/collections/set::Set<T>.has", "Set"), Some("has"));
+    }
+
+    /// A name of `Record`'s methods on another type is an error of the compiler's own.
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "ICE:")]
+    fn a_record_method_on_another_type() {
+        record_method(concat!("Other.", std_key!(record_loop_keys)));
     }
 }
