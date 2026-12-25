@@ -1,0 +1,50 @@
+// A closure that changes what it captured stays on its task. One put in an `unknown[]` through another
+// array type it is seen as crosses with it, however it is put in; so does one stored in a part of an
+// object that is seen as another type.
+import { installOnWorkers } from "velt/task";
+
+const workers = installOnWorkers({ n: 1 });
+
+class Tool {
+  n = 0;
+}
+
+type Undo = { undo: () => number };
+type Inner = { data: unknown };
+
+class Held {
+  list: unknown[] = [];
+  inner: Inner = { data: null };
+  all: Inner[] = [{ data: null }];
+}
+
+function put<T>(xs: T[], v: T): void {
+  xs.push(v);
+}
+
+async function filled(t: Tool): Promise<Held> {
+  await null;
+  const e = new Held();
+  (e.list as Undo[]).push({ undo: () => (t.n += 1) });
+  const l = e.list as unknown as Undo[];
+  l[0] = { undo: () => (t.n += 2) };
+  l.unshift({ undo: () => (t.n += 3) });
+  l.splice(0, 0, { undo: () => (t.n += 4) });
+  l.fill({ undo: () => (t.n += 5) });
+  put(l, { undo: () => (t.n += 6) });
+  (e.list as (() => number)[]).push(() => (t.n += 7));
+  (e as unknown as { list: Undo[] }).list.push({ undo: () => (t.n += 8) });
+  (e as unknown as { inner: { data: Undo } }).inner.data = { undo: () => (t.n += 9) };
+  (e as unknown as { all: { data: Undo }[] }).all[0].data = { undo: () => (t.n += 10) };
+  return e;
+}
+
+const tool = new Tool();
+const pending = filled(tool);
+const got = await workers.spawnOn(0, async (x) => {
+  const e = await pending;
+  return (e.list[0] as Undo).undo() +
+    (e.inner.data as Undo).undo() +
+    (e.all[0].data as Undo).undo();
+});
+console.log(got, tool.n);

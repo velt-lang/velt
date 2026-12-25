@@ -41,6 +41,13 @@ impl Walk<'_, '_> {
         if let (Intrinsic::AnyTo | Intrinsic::AnyToExact, [x, ..]) = (i, args) {
             return self.converted(e, x, to);
         }
+        if let (Intrinsic::ArrayPush, [xs, v]) = (i, args) {
+            if let Some(n) = self.element_store(xs.ty, v, None) {
+                self.value(xs, STORE);
+                self.value(v, To::Node(n, None));
+                return self.unknown(e, to);
+            }
+        }
         // A share of the value as an `any` (kept, as other intrinsics' arguments are).
         // A spread of a generic value into `unknown` arguments shares its elements as `any`s
         // (`body::expr::spread_param`).

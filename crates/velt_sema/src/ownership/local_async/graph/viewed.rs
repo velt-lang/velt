@@ -3,6 +3,10 @@
 //! of it. The value never becomes a dynamic one there, so the store is taken as one in a member of
 //! an `any` ([`AnyStore`]).
 //!
+//! An array is seen so too (#7121): `(e.list as Undo[]).push(u)` puts `u` in the `unknown[]` that
+//! `e.list` is. Such an array has left what `super::super::containers` follows, so `u` crosses where
+//! one that may hold anything does ([`Graph::viewed_puts`]).
+//!
 //! Which types are taken so is known once the program is walked: until then a store in a record or
 //! an object type is only noted ([`TypedStore`]), and [`finish`] keeps those that may be of such a
 //! value. The type tells, not the way the value took: one passed to a function is seen too.
@@ -16,15 +20,19 @@ use crate::hir::{AdtKind, DefId, Expr, ExprKind as E, Lit, TyId, TyKind};
 use super::super::{containers, instances, types};
 use super::{AnyStore, FieldKey, Graph, Node, Walk, STORED};
 
-/// A store in a member of a value of type `holder`.
+/// A store in a member of a value of type `holder`, or in an element of it, an array.
 pub(in crate::ownership::local_async) struct TypedStore {
     holder: TyId,
     store: AnyStore,
+    element: bool,
 }
 
+/// How deep the parts of a type are looked at: a generic type may hold ever larger ones of itself.
+const MAX_DEPTH: u32 = 12;
+
 impl Walk<'_, '_> {
-    /// The call of std's `f` writes a record: the argument that is stored, or whose entries are, and
-    /// the node it goes to on its way.
+    /// The call of std's `f` writes a record or an array: the argument that is stored, or whose
+    /// entries or elements are, and the node it goes to on its way.
     pub(super) fn record_store(&mut self, f: DefId, args: &[Expr]) -> Option<(usize, usize)> {
         let (key, at) = match (containers::std_method(self.cx, f)?, args) {
             (("Record", "recordSet"), [_, key, _]) => match &key.kind {
@@ -32,6 +40,14 @@ impl Walk<'_, '_> {
                 _ => (None, 2),
             },
             (("Record", m), [_, _]) if m.starts_with("recordExtend") => (None, 1),
+            (("T[]", "unshift" | "splice" | "fill"), [xs, .., _]) => {
+                let at = args
+                    .iter()
+                    .rposition(|a| types::carries_fn(self.cx, a.ty))?;
+                return (at > 0)
+                    .then_some(at)
+                    .zip(self.element_store(xs.ty, &args[at], None));
+            }
             _ => return None,
         };
         let node = self.typed_store(args[0].ty, key, &args[at], None)?;
@@ -46,8 +62,10 @@ impl Walk<'_, '_> {
         value: &Expr,
         field: Option<usize>,
     ) -> Option<usize> {
-        let E::Field { base, index, .. } = &place.kind else {
-            return field;
+        let (base, index) = match &place.kind {
+            E::Field { base, index, .. } => (base, index),
+            E::Index { base, .. } => return self.element_store(base.ty, value, field).or(field),
+            _ => return field,
         };
         let mut t = base.ty;
         while let TyKind::Option(x, _) | TyKind::Shared(x) = self.cx.ty.kind(t) {
@@ -65,6 +83,19 @@ impl Walk<'_, '_> {
             Some(name) => self.typed_store(t, Some(name), value, field).or(field),
             None => field,
         }
+    }
+
+    /// `value`, or what it holds, becomes an element of an array of type `holder`; its node: `node`, or
+    /// one made here. None as [`Self::typed_store`]'s.
+    pub(super) fn element_store(
+        &mut self,
+        holder: TyId,
+        value: &Expr,
+        node: Option<usize>,
+    ) -> Option<usize> {
+        let n = self.typed_store(holder, None, value, node)?;
+        self.g.typed_stores.last_mut()?.element = true;
+        Some(n)
     }
 
     /// `value` is stored in member `key` of a value of type `holder`; its node: `node`, or one made
@@ -93,7 +124,11 @@ impl Walk<'_, '_> {
             object: n,
         };
         let holder = self.cx.ty.opt_payload(holder).unwrap_or(holder);
-        self.g.typed_stores.push(TypedStore { holder, store });
+        self.g.typed_stores.push(TypedStore {
+            holder,
+            store,
+            element: false,
+        });
         Some(n)
     }
 }
@@ -111,14 +146,18 @@ pub(in crate::ownership::local_async) fn finish(cx: &mut Ctx, g: &mut Graph) {
             continue;
         }
         for t in instances(cx, g, d, t) {
-            let t = cx.ty.opt_payload(t).unwrap_or(t);
-            taken.extend(types::union_members(cx, t).unwrap_or_else(|| vec![t]));
+            take(cx, t, &mut taken);
         }
     }
     let generic: Vec<TyId> = (taken.iter().copied())
         .filter(|&t| types::mentions_param(cx, t))
         .collect();
-    for TypedStore { holder, store } in stores {
+    for TypedStore {
+        holder,
+        store,
+        element,
+    } in stores
+    {
         let alike = |&t: &TyId| types::same_shape(cx, holder, t, 0);
         let viewed = taken.contains(&holder)
             || match types::mentions_param(cx, holder) {
@@ -126,6 +165,10 @@ pub(in crate::ownership::local_async) fn finish(cx: &mut Ctx, g: &mut Graph) {
                 false => generic.iter().any(alike),
             };
         if !viewed {
+            continue;
+        }
+        if element {
+            g.viewed_puts.push(store.value);
             continue;
         }
         let named = |k: &&FieldKey| store.key.as_ref().is_none_or(|n| n == k.name());
@@ -137,5 +180,38 @@ pub(in crate::ownership::local_async) fn finish(cx: &mut Ctx, g: &mut Graph) {
             g.srcs[n].push((store.value, None));
         }
         g.any_stores.push(store);
+    }
+}
+
+/// Adds `t`, which a dynamic value is taken as, to `taken`, with the types its parts are seen as: the
+/// value may hold others there. An instance of a class holds what the class says.
+fn take(cx: &mut Ctx, t: TyId, taken: &mut FxHashSet<TyId>) {
+    let mut work = vec![(t, 0)];
+    while let Some((t, depth)) = work.pop() {
+        let t = cx.ty.opt_payload(t).unwrap_or(t);
+        if depth > MAX_DEPTH {
+            continue;
+        }
+        if let Some(members) = types::union_members(cx, t) {
+            work.extend(members.into_iter().map(|m| (m, depth + 1)));
+            continue;
+        }
+        if !taken.insert(t) {
+            continue;
+        }
+        let parts = match cx.ty.kind(t).clone() {
+            TyKind::Adt(d, args) => match &cx.info[d.0 as usize] {
+                DefInfo::Adt(a) if a.kind != AdtKind::Class => {
+                    types::adt_parts_below(cx, d, &args, &[])
+                }
+                _ if Some(d) == cx.prelude_adt("Record") => args,
+                _ => vec![],
+            },
+            k @ (TyKind::Array(_) | TyKind::Tuple(_) | TyKind::Shared(_)) => {
+                crate::types::contents(&k)
+            }
+            _ => vec![],
+        };
+        work.extend(parts.into_iter().map(|p| (p, depth + 1)));
     }
 }

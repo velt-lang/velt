@@ -66,7 +66,7 @@ pub(super) enum Node {
     FnField(u32),
     /// The value stored in a member of an `any`, entry `0` of `Graph::any_stores`.
     AnyStore(u32),
-    /// The value stored in a member of a value of a record or object type, numbered `0` (`viewed`).
+    /// The value stored in a member of a value of a record or object type, or in an array, numbered `0` (`viewed`).
     TypedStore(u32),
     /// The module constant or variable `def`, of a dynamic type.
     Global(DefId),
@@ -167,8 +167,10 @@ pub(super) struct Graph {
     pub std_fields: FxHashMap<(DefId, u32), bool>,
     /// The stores in a member of an `any` (`x.key = v`).
     pub any_stores: Vec<AnyStore>,
-    /// Those in a member of a value of a record or object type, until the walk is done (`viewed`).
+    /// Those in a member of a value of a record or object type, or in an array, until the walk is done (`viewed`).
     pub typed_stores: Vec<viewed::TypedStore>,
+    /// The values put in an array through a type that one of dynamic values is seen as (`viewed`).
+    pub viewed_puts: Vec<usize>,
     /// Per node, for what the program stores in a field of a dynamic type (`fields`): may a value
     /// the graph can't trace flow in (`fields::Walk::trace`)?
     pub opaque: Vec<bool>,

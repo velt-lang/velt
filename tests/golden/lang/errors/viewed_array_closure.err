@@ -1,0 +1,10 @@
+viewed_array_closure.velt:28:42: error: this closure modifies captured `t`, so it must stay on the task that created it
+viewed_array_closure.velt:30:25: error: this closure modifies captured `t`, so it must stay on the task that created it
+viewed_array_closure.velt:31:28: error: this closure modifies captured `t`, so it must stay on the task that created it
+viewed_array_closure.velt:32:33: error: this closure modifies captured `t`, so it must stay on the task that created it
+viewed_array_closure.velt:33:25: error: this closure modifies captured `t`, so it must stay on the task that created it
+viewed_array_closure.velt:34:25: error: this closure modifies captured `t`, so it must stay on the task that created it
+viewed_array_closure.velt:35:44: error: this closure modifies captured `t`, so it must stay on the task that created it
+viewed_array_closure.velt:36:63: error: this closure modifies captured `t`, so it must stay on the task that created it
+viewed_array_closure.velt:37:75: error: this closure modifies captured `t`, so it must stay on the task that created it
+viewed_array_closure.velt:38:76: error: this closure modifies captured `t`, so it must stay on the task that created it

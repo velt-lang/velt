@@ -177,6 +177,14 @@ impl Propagation {
                     self.flow(cx, g, n, None, w, true);
                 }
             }
+            // And what was put in an array seen as one of another type.
+            if let Some(w) = any {
+                for &n in &g.viewed_puts {
+                    if self.may_add(n, any) {
+                        self.flow(cx, g, n, None, Why { via: None, ..w }, false);
+                    }
+                }
+            }
             // What a promise is rejected with by hand (`reject(f)`) is caught as a thrown value is.
             if let Some(w) = any {
                 for s in g.settles.iter().filter(|s| s.rejects) {
