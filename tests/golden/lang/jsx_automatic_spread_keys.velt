@@ -34,6 +34,14 @@ console.log(
 console.log(render(<Keys {...hidden({ title: "once" })}>child</Keys>));
 console.log(render(<Wrap {...at} />));
 console.log(render(<Keys key="k" {...hidden({})} />));
+// In a program with proxies an object converted from another type is a view of it.
+type Two = { count: number; label: string };
+
+function viewed(two: Two): void {
+  console.log(render(<Keys {...two} />));
+}
+
+viewed({ count: 1, label: "of a view", more: 2 } as any as Two);
 // A source that may be missing.
 type Tone = { tone?: string };
 const sources = [{ title: "there" } as any as Tone, undefined];

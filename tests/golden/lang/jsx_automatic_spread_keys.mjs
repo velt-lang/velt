@@ -37,6 +37,7 @@ console.log(render(jsx(Keys, { ...hidden({ a: 1 }), ...hidden({ b: 2, a: 3 }) })
 console.log(render(jsx(Keys, { ...hidden({ title: "once" }), children: "child" })));
 console.log(render(jsx(Wrap, { ...at })));
 console.log(render(jsx(Keys, { ...hidden({}) }, "k")));
+console.log(render(jsx(Keys, { ...{ count: 1, label: "of a view", more: 2 } })));
 const sources = [{ title: "there" }, undefined];
 for (const source of sources) {
   console.log(render(jsx(Keys, { label: "before", ...source })));
