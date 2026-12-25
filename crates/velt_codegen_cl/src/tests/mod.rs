@@ -116,7 +116,7 @@ pub(crate) fn copy_place(p: Place) -> Operand {
 }
 /// Integer (or Bool/Ptr) constant operand.
 pub(crate) fn int(v: i128, ty: Ty) -> Operand {
-    Operand::Const(Const::Int(v), ty)
+    Operand::Const(Const::int(v), ty)
 }
 /// Float constant operand.
 pub(crate) fn float(v: f64, ty: Ty) -> Operand {

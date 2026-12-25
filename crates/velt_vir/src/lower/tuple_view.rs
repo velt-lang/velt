@@ -347,7 +347,7 @@ impl FnLower<'_, '_> {
             ViewSync::Slots(at) => at
                 .iter()
                 .filter_map(|o| match o {
-                    Operand::Const(Const::Int(i), _) => Some(*i as usize),
+                    Operand::Const(Const::Int(i), _) => Some(i.get() as usize),
                     _ => None,
                 })
                 .filter(|&i| i < n)
@@ -416,7 +416,7 @@ impl FnLower<'_, '_> {
             ViewFlush::Slots(at) | ViewFlush::Stored(at) => at
                 .iter()
                 .filter_map(|o| match o {
-                    Operand::Const(Const::Int(i), _) => Some(*i as usize),
+                    Operand::Const(Const::Int(i), _) => Some(i.get() as usize),
                     _ => None,
                 })
                 .filter(|&i| i < n)

@@ -103,7 +103,7 @@ pub fn each_callee(program: &Program, i: usize, each: &mut dyn FnMut(usize)) {
             Terminator::Call { callee, args, .. } => {
                 match callee {
                     Callee::Func(f) => each(f.0 as usize),
-                    Callee::Ptr { target, .. } => operand(target, each),
+                    Callee::Ptr(through) => operand(&through.target, each),
                     Callee::Extern(_) => {}
                 }
                 args.iter().for_each(|o| operand(o, each));

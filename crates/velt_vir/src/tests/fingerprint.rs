@@ -201,7 +201,7 @@ fn f_fingerprint(v: &Variant, mode: Mode) -> Fingerprint {
             stmts: vec![],
             term: Terminator::Call {
                 callee: Callee::Func(callee),
-                args: vec![Operand::Const(Const::Int(v.constant), Ty::I64)],
+                args: vec![Operand::Const(Const::int(v.constant), Ty::I64)],
                 dest: Some(Place::local(Local(2))),
                 next: BlockId(2),
                 unwind: None,

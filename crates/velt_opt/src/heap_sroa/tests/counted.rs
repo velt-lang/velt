@@ -650,11 +650,7 @@ fn vt_program_with(
         fb.assign(last, t, Rvalue::Use(copy_place(vf(w, 0))));
         fb.assign(last, slot, bin(BinOp::PtrAdd, copy_local(t), int(64, I64)));
         fb.assign(last, f, Rvalue::Use(copy_place(deref(slot, Ptr))));
-        let callee = Callee::Ptr {
-            target: copy_local(f),
-            params: vec![Ptr],
-            ret: Unit,
-        };
+        let callee = Callee::ptr(copy_local(f), vec![Ptr], Unit);
         let after = fb.call(last, callee, vec![copy_local(w)], None);
         fb.goto(after, next);
         let dec = bin(BinOp::Sub, copy_local(k), int(1, U64));

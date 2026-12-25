@@ -116,7 +116,7 @@ impl FunctionLines {
                     let fp_offset = i64::from(slot.offset) - i64::from(frame.frame_to_fp_offset);
                     let var = Variable {
                         name: name.clone(),
-                        debug: debug.clone(),
+                        debug: (**debug).clone(),
                         ty: local.ty,
                         fp_offset,
                     };

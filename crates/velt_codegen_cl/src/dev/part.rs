@@ -166,7 +166,7 @@ fn for_each_id(f: &mut Function, visit: &mut impl FnMut(&mut Const)) {
                             *e = new;
                         }
                     }
-                    Callee::Ptr { target, .. } => constant(target, visit),
+                    Callee::Ptr(through) => constant(&mut through.target, visit),
                 }
                 args.iter_mut().for_each(|a| constant(a, visit));
             }
@@ -236,7 +236,7 @@ mod tests {
         };
         let mut edited = function(
             "edited",
-            vec![Const::Static(StaticId(2)), Const::Int(5)],
+            vec![Const::Static(StaticId(2)), Const::int(5)],
             call(Callee::Func(FuncId(1))),
         );
         edited.blocks.push(BasicBlock {

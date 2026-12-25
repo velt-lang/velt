@@ -431,11 +431,7 @@ impl FnLower<'_, '_> {
         let f = self.dispatch(desc, slot);
         let params = vec![Ty::Ptr; args.len()];
         let out = Place::local(self.temp(ret));
-        let callee = Callee::Ptr {
-            target: f,
-            params,
-            ret,
-        };
+        let callee = Callee::ptr(f, params, ret);
         self.call(callee, args, Some(out.clone()), false);
         Operand::Copy(out)
     }

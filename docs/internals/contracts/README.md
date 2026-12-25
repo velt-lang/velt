@@ -321,7 +321,7 @@ the crate. The same inputs give the same modules, diagnostics and order for ever
 
 ## SIMD (additive VIR and HIR extension)
 - `vir::Ty::V128`: a 128-bit vector, a scalar (registers, signatures) of 16 bytes aligned to 8
-  (`Ty::scalar_align`). Only moved, loaded and stored; its one constant is `Const::Int(0)`;
+  (`Ty::scalar_align`). Only moved, loaded and stored; its one constant is `Const::ZERO`;
   `Rvalue::Unary`, `Binary` and `Cast` on it are rejected by `verify`. Operations are calls of
   `velt_simd_*` externs, which backends emit inline (`velt_vir::simd`, rt_abi.md "SIMD").
 - `hir::TyKind::Simd(SimdTy)`: the vector and mask types; Copy, no drop, not equatable.

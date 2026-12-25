@@ -235,11 +235,7 @@ impl FnLower<'_, '_> {
         if abi.out.is_some() {
             params.push(Ty::Ptr);
         }
-        let callee = vir::Callee::Ptr {
-            target,
-            params,
-            ret: abi.ret,
-        };
+        let callee = vir::Callee::ptr(target, params, abi.ret);
         self.finish_call(callee, argv, ret, throws)
     }
 
@@ -267,11 +263,7 @@ impl FnLower<'_, '_> {
         if abi.out.is_some() {
             params.push(Ty::Ptr);
         }
-        let callee = vir::Callee::Ptr {
-            target,
-            params,
-            ret: abi.ret,
-        };
+        let callee = vir::Callee::ptr(target, params, abi.ret);
         self.finish_call(callee, argv, ret, throws)
     }
 

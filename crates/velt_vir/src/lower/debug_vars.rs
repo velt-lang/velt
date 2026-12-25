@@ -357,7 +357,7 @@ impl FnLower<'_, '_> {
                 // A closure's captures come first among its params; they are not its params.
                 param: (f.captures.len()..params).contains(&i),
             };
-            self.locals[local.0 as usize].debug = Some(debug);
+            self.locals[local.0 as usize].debug = Some(Box::new(debug));
         }
     }
 }

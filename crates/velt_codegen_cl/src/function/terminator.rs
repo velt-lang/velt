@@ -314,11 +314,8 @@ impl Translator<'_, '_> {
                     TryTarget::Direct(self.system_v_ref(func, r))
                 }
             }
-            Callee::Ptr {
-                target,
-                params,
-                ret,
-            } => {
+            Callee::Ptr(through) => {
+                let (target, params, ret) = (&through.target, &through.params, &through.ret);
                 let (target, ty) = self.scalar(target)?;
                 if ty != Ty::Ptr {
                     bail!("indirect call target must be Ptr, found {ty:?}");
@@ -407,7 +404,7 @@ impl Translator<'_, '_> {
                 };
                 (e.params.clone(), e.ret)
             }
-            Callee::Ptr { params, ret, .. } => (params.clone(), *ret),
+            Callee::Ptr(through) => (through.params.clone(), through.ret),
         })
     }
 
@@ -553,11 +550,8 @@ impl Translator<'_, '_> {
                 let r = self.func_ref(func);
                 self.builder.ins().call(r, args)
             }
-            Callee::Ptr {
-                target,
-                params,
-                ret,
-            } => {
+            Callee::Ptr(through) => {
+                let (target, params, ret) = (&through.target, &through.params, &through.ret);
                 let (target, ty) = self.scalar(target)?;
                 if ty != Ty::Ptr {
                     bail!("indirect call target must be Ptr, found {ty:?}");
