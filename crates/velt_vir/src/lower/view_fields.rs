@@ -1,0 +1,102 @@
+//! A field read through a view (any_view.rs) of an object of a type the program has a view of at
+//! this one (`Program::object_views`): where the object has that very field, of the same type, it
+//! is loaded from the object, as from one that is no view, without the read by name through
+//! `any`, the box of its answer and the check of its type.
+
+use velt_sema::hir::{self, TyId, TyKind};
+
+use crate::lower::operand::proj;
+use crate::lower::{Cx, FnLower};
+use crate::vir::{BinOp, BlockId, Operand, Place, Proj, Rvalue, Ty};
+
+/// The most object types told apart at one read; the objects of others are read by name.
+const TYPES: usize = 4;
+
+impl Cx<'_> {
+    /// The types of the objects that a view at `bty` may be of and that have the field `name` as
+    /// `bty` has it, of type `fty`: one every object of the type has, no accessor. Each with the
+    /// index of the field.
+    fn viewed_fields(&mut self, bty: TyId, name: &str, fty: TyId) -> Vec<(TyId, u32)> {
+        let to = self.canon(bty);
+        let mut from: Vec<TyId> = (self.object_view_pairs().into_iter())
+            .filter(|p| p.1 == to)
+            .map(|p| p.0)
+            .collect();
+        from.sort_unstable();
+        from.dedup();
+        let mut out = vec![];
+        for s in from {
+            let TyKind::Adt(d, _) = self.kind(s) else {
+                continue;
+            };
+            let a = self.adt_def(d);
+            if a.kind != hir::AdtKind::Anon || !self.boxed(s) {
+                continue;
+            }
+            let Some(i) = a.fields.iter().position(|f| f.name == name) else {
+                continue;
+            };
+            let f = &a.fields[i];
+            if f.optional || f.presence || f.cell || f.weak {
+                continue;
+            }
+            let have = self.member_ty(s, i as u32);
+            if self.canon(have) == self.canon(fty) {
+                out.push((s, i as u32));
+            }
+        }
+        out.truncate(TYPES);
+        out
+    }
+}
+
+impl FnLower<'_, '_> {
+    /// In a read of the field `name` (of type `fty`) of the `Proxy` at `u` (untagged), of the
+    /// proxiable type `bty`: through a view of an object of a type known to have it (module docs)
+    /// the field is loaded into `out`, borrowed from the object as the field of any object is, and
+    /// on to the block returned; anything else goes on in the current block. `None` where no such
+    /// object is known.
+    pub(in crate::lower) fn view_field_read(
+        &mut self,
+        u: &Operand,
+        bty: TyId,
+        (name, fty): (&str, TyId),
+        out: &Place,
+    ) -> Option<BlockId> {
+        // A property defined on an object may answer for its field.
+        if self.added_props() || self.cx.is_class(bty) || self.cx.view_fn().is_none() {
+            return None;
+        }
+        let mut known = self.cx.viewed_fields(bty, name, fty);
+        known.retain(|&(s, _)| match self.cx.kind(s) {
+            TyKind::Adt(d, _) => self.dyn_members_of(d).iter().all(|m| m.name != name),
+            _ => false,
+        });
+        if known.is_empty() {
+            return None;
+        }
+        let (pd, pty) = self.proxy_def();
+        let is = self.proxy_hot_place(u, pty, self.proxy_field_index(pd, "#view"));
+        let (view, slow, done) = (self.new_block(), self.new_block(), self.new_block());
+        self.branch(Operand::Copy(is), view, slow);
+        self.switch_to(view);
+        let i = self.proxy_field_index(pd, "#target");
+        let target = self.proxy_hot_place(u, pty, i);
+        let word = |k: u32| Operand::Copy(proj(&target, Proj::Field(k)));
+        let (data, table) = (word(0), word(1));
+        for (s, i) in known {
+            let of = self.extra_table(s);
+            let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, table.clone(), of));
+            let (yes, no) = (self.new_block(), self.new_block());
+            self.branch(is, yes, no);
+            self.switch_to(yes);
+            let at = self.proxy_hot_place(&data, s, i);
+            self.assign(out.clone(), Rvalue::Use(Operand::Copy(at)));
+            self.goto(done);
+            self.switch_to(no);
+        }
+        self.goto(slow);
+        self.switch_to(slow);
+        Some(done)
+    }
+}
