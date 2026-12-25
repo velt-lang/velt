@@ -107,6 +107,15 @@ export function shareOff(p: usize, size: u64, share: usize, rdrop: usize): usize
  * program with a function C calls, which may share a promise on a C library's own thread.
  */
 export function shareOffArm(): void {
+  armHub();
+}
+
+/**
+ * `shareOffArm` for the installs on the workers (sched_isolate_arm.velt). They don't call the hook
+ * itself: `velt_main` calls that one where it is checked, which a program that imports an install
+ * and never runs it would then do for nothing.
+ */
+export function armHub(): void {
   if (SHARE_OFF_LINK.load("acquire") !== 0) {
     return;
   }
