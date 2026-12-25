@@ -228,6 +228,7 @@ mod index_order;
 mod instance_unions;
 mod intrinsic_parts;
 mod intrinsics;
+mod item_views;
 mod job;
 mod js_string;
 mod json;

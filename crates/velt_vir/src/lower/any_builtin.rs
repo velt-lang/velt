@@ -93,6 +93,9 @@ impl FnLower<'_, '_> {
             if self.cx.fn_def(def).generics as usize != targs.len() {
                 continue;
             }
+            if r == Receiver::Arr && matches!(name, "push" | "unshift" | "splice") {
+                self.cx.note_item_views(targs[0]);
+            }
             let next = self.on_key(key, name);
             let this = match self.cx.kind(ty) {
                 // A number held at another width (`size` read through `any`) is a `number`.
