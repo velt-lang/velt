@@ -156,7 +156,7 @@ impl Cx<'_> {
                 **b = self.subst_work(b, map);
             }
             Work::Glue(_, t) => *t = self.replace_tys(*t, map),
-            other => match super::super::work::work_target(other) {
+            other => match super::super::work_defs::work_target(other) {
                 Some((_, a)) => {
                     let new: Vec<TyId> = a.clone();
                     *a = new.iter().map(|&t| self.replace_tys(t, map)).collect();

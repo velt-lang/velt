@@ -563,7 +563,7 @@ fn work_tys(work: &Work) -> Vec<TyId> {
         | Work::Unclaimed(t) => vec![*t],
         Work::WidenPoll(a, b) | Work::WidenDrop(a, b) => vec![*a, *b],
         Work::Init(t, e) => std::iter::once(*t).chain(*e).collect(),
-        other => super::work::work_target(other).map_or_else(Vec::new, |(_, a)| a.clone()),
+        other => super::work_defs::work_target(other).map_or_else(Vec::new, |(_, a)| a.clone()),
     }
 }
 

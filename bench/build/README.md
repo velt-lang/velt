@@ -29,5 +29,9 @@ make the unit first and check that the measured runs print `std's unit loaded fr
 compilers on one machine, interleaved, and use the instruction counts (cachegrind, every process
 a build starts) for changes of a few percent: wall clock moves with the load.
 
+`servers.py` compares two toolchains, a release and the one `scripts/package.sh` makes, on the
+example servers and those of `servers/`: check, build and run until the port answers, cold and
+warm, by time or (`--count`) by instructions.
+
 Also here: `check_vs_go_vet.sh` (`velt check` of hello against `go vet`, interleaved by
 hyperfine) and `samply_top.py` (the top functions of a samply profile of a build).

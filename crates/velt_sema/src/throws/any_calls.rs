@@ -258,9 +258,13 @@ impl Ctx<'_> {
     /// declaration: a `catch` around the sort takes it, as in JavaScript (#4505), where
     /// stopping the reads (`throws::tdz_stops`) would end the program.
     pub(crate) fn any_sort_found(&mut self, span: Span, m: TyId) -> bool {
-        if !self.sort_error(m) {
-            return false;
-        }
+        self.sort_error(m) && self.throwing_sort_found(span)
+    }
+
+    /// The comparator at `span` of a sort that sorts as before throws an error a `catch` around
+    /// the sort takes in JavaScript: checked again as [`Self::any_sort_found`] says, whatever the
+    /// error. True when so.
+    pub(crate) fn throwing_sort_found(&mut self, span: Span) -> bool {
         let sites = &mut self.fn_sites;
         if sites.is_last() || !sites.sort_cmps.contains(&span) {
             return false;
@@ -594,13 +598,8 @@ fn holds(cx: &mut Ctx, held: &[TyId], now: bool, what: Holds) -> bool {
             }
             // An async generator, in a program that takes one out of an `any`: its `next()`
             // rejects with what its body throws (`Ctx::seed_any_generators`).
-            TyKind::Adt(d, args)
-                if cx.any_generator_casts && cx.async_generator_class() == Some(*d) =>
-            {
-                if args
-                    .get(1)
-                    .is_some_and(|&e| known_throwing(cx, Some(e), now))
-                {
+            TyKind::Adt(d, args) if cx.casts_async_generators(*d) => {
+                if known_throwing(cx, args.get(1).copied(), now) {
                     return true;
                 }
                 work.extend(args.iter().map(|&a| (a, n)));

@@ -13,7 +13,7 @@ use velt_common::Span;
 use super::any_calls::{larger_than, std_class, subst, MAX_NESTING, MAX_TYPES, MAX_TYPE_SIZE};
 use crate::ctx::Ctx;
 use crate::defs::IfaceMethod;
-use crate::hir::{TyId, TyKind};
+use crate::hir::{DefId, TyId, TyKind};
 
 impl Ctx<'_> {
     /// An `any` is converted to `to`, which is or holds the generator types `gens`: a generator it
@@ -81,6 +81,11 @@ impl Ctx<'_> {
 
     fn is_generator_type(&self, t: TyId) -> bool {
         matches!(self.ty.kind(t), TyKind::Adt(d, _) if self.is_generator_class(*d))
+    }
+
+    /// Is `d` the async generator class, in a program that takes a generator out of an `any`?
+    pub(super) fn casts_async_generators(&self, d: DefId) -> bool {
+        self.any_generator_casts && self.async_generator_class() == Some(d)
     }
 
     /// May a value the program converts to `any` hold a generator (`Program::any_generators`)?
