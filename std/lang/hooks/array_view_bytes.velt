@@ -1,0 +1,37 @@
+// velt/lang/hooks (internal): a write by address into the mirror of an array view (array_view.velt),
+// by a C function given the view as a buffer or by `readSync`. Nothing here is called in a program
+// without views.
+
+import { ArrayView } from "./array_view";
+
+/**
+ * Before code outside Velt writes into the mirror by address (a C function given the view as
+ * a buffer, `readSync`): the mirror as it is, kept for [`arrayViewFlushKept`].
+ */
+export function arrayViewKeep<T>(v: ArrayView<T>) {
+  v.before = v.seen.slice();
+}
+
+/**
+ * After that write: the elements it changed go back to the original, and only those. An
+ * element the write left alone keeps the original's own value, also where the mirror's is that
+ * value rounded to `T` (`0.1` in an `f32` view, `300` in a `u8` view), which a write-back of
+ * every element would store over it.
+ */
+export function arrayViewFlushKept<T>(v: ArrayView<T>) {
+  const t = v.target;
+  const seen = v.seen;
+  const before = v.before;
+  const size = t.length as number;
+  for (let i: usize = 0; i < seen.length && i < before.length; i++) {
+    const now: any = seen[i];
+    const was: any = before[i];
+    const k = i as number;
+    // Changed as `Object.is` tells it: NaN is the same as NaN, and -0 is not +0 (the bytes of
+    // one read over the other are a change).
+    if (!Object.is(now, was) && k < size) {
+      t[k] = now;
+    }
+  }
+  v.before = [];
+}

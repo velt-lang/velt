@@ -14,6 +14,8 @@ import "./any_string_patterns";
 import "./any_text";
 import "./array";
 import "./array_view";
+import "./array_view_bytes";
+import "./array_view_sort";
 import "./async_iter";
 import "./class_object";
 import "./drop_queue";

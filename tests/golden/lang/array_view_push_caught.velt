@@ -1,7 +1,6 @@
-// A `push` or `pop` through an array view that converts a value of the original that is not of the
-// view's type (the one popped, or the first while the view has read none) throws a `TypeError` to
-// the `catch` of its function, and nothing is pushed (#5314). Node has no such error. One at another
-// index stops neither.
+// In a function with a `catch`: a `push` through an array view adds the element whatever the
+// original holds, as in Node (#5849); a `pop` that takes out a value that is not of the view's type
+// throws a `TypeError` to the `catch` (#5314), which Node has not. One at another index stops neither.
 // check: no leaks
 type T = { v: number };
 
