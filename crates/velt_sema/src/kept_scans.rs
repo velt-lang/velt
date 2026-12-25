@@ -80,6 +80,21 @@ where
     K: PartialEq + Clone + Send + Sync + 'static,
     R: Send + Sync + 'static,
 {
+    map_while(what, work, |_| true, f)
+}
+
+/// [`map`], for a scan that says itself what it read of other modules: an answer is taken again
+/// only while it `holds`.
+pub(crate) fn map_while<K, R>(
+    what: &'static str,
+    work: &[(usize, &SourceModule, K)],
+    holds: impl Fn(&R) -> bool,
+    f: impl Fn(&(usize, &SourceModule, K)) -> R + Sync,
+) -> Vec<Arc<R>>
+where
+    K: PartialEq + Clone + Send + Sync + 'static,
+    R: Send + Sync + 'static,
+{
     let weight =
         |w: &[&(usize, &SourceModule, K)]| crate::par::module_weight(w.iter().map(|w| w.1));
     let kept = |w: &(usize, &SourceModule, K)| {
@@ -88,7 +103,8 @@ where
             let scans = k.as_mut()?;
             let a = scans.kept.get_mut(&(what, w.0))?;
             let same = Arc::ptr_eq(&a.of, &w.1.ast) && a.told.downcast_ref::<K>() == Some(&w.2);
-            let answer = a.answer.downcast_ref::<Arc<R>>().filter(|_| same)?.clone();
+            let answer = a.answer.downcast_ref::<Arc<R>>()?;
+            let answer = Some(answer).filter(|a| same && holds(a))?.clone();
             a.used = scans.now;
             scans.found += 1;
             Some(answer)

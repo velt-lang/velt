@@ -57,14 +57,14 @@ pub(crate) struct Rewritten {
 /// The modules with their overload signatures made functions, or `None` when there are none
 /// (the common case: nothing is copied).
 pub(crate) fn rewrite(modules: &[SourceModule]) -> Option<Rewritten> {
-    if !modules
-        .iter()
-        .any(|m| m.ast.items.iter().any(has_overloads))
-    {
+    let own = crate::kept_scans::each("overloads", modules, |_, m| Own::of(&m.ast));
+    if !own.iter().any(|o| o.any) {
         return None;
     }
-    let sets = exported_sets(modules);
-    let classes = class_overloads(modules);
+    let sets = exported_sets(modules, &own);
+    let classes: Classes = (own.iter())
+        .flat_map(|o| o.classes.iter().cloned())
+        .collect();
     let mut out = Rewritten {
         modules: vec![],
         sig_spans: FxHashMap::default(),
@@ -73,23 +73,14 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> Option<Rewritten> {
         std_methods: None,
         adapted: FxHashSet::default(),
     };
-    for m in modules {
+    for (m, own) in modules.iter().zip(&own) {
         // Apart, to tell std's overloaded methods from the program's.
         let others = std::mem::take(&mut out.methods);
-        if m.is_std && m.ast.items.iter().any(has_overloads) {
+        if m.is_std && own.any {
             out.std_methods.get_or_insert_default();
         }
-        let local: FxHashMap<String, usize> = m
-            .ast
-            .items
-            .iter()
-            .filter_map(|i| match &i.kind {
-                ast::ItemKind::Function(f) if !f.overloads.is_empty() => {
-                    Some((f.sig.name.name.clone(), f.overloads.len()))
-                }
-                _ => None,
-            })
-            .collect();
+        let local: FxHashMap<String, usize> =
+            own.fns.iter().map(|(n, k, _)| (n.clone(), *k)).collect();
         // Items without overloads that import none stay as they are.
         let target = |imp: &ast::Import| match imp.from.is_empty() {
             true => Some(&local),
@@ -97,13 +88,10 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> Option<Rewritten> {
                 .find(|(spec, _)| *spec == imp.from)
                 .and_then(|(_, path)| sets.get(path)),
         };
-        let changes = |i: &ast::Item| match &i.kind {
-            ast::ItemKind::Import(imp) => {
-                target(imp).is_some_and(|t| imp.names.iter().any(|n| t.contains_key(&n.name.name)))
-            }
-            _ => has_overloads(i),
+        let imported = |imp: &ast::Import| {
+            target(imp).is_some_and(|t| imp.names.iter().any(|n| t.contains_key(&n.name.name)))
         };
-        if !m.ast.items.iter().any(changes) {
+        if !own.any && !own.imports(m).any(|(_, imp)| imported(imp)) {
             out.methods.extend(others);
             out.modules.push(m.clone());
             continue;
@@ -175,7 +163,7 @@ pub(crate) fn note(
 }
 
 /// Can the program's own modules change what [`rewrite`] makes of std's (`units::disk`)? A
-/// class's signatures are found by its name alone ([`class_overloads`]): so when a module
+/// class's signatures are found by its name alone ([`Classes`]): so when a module
 /// outside std declares a class of a name std's rewrite looks up ([`std_lookups`]; `lookups`
 /// when std's modules may be stubs, `units::std_facts`). Its overloads don't: a call std makes
 /// takes the signatures of a std function or class, whatever the program's are named.
@@ -255,21 +243,62 @@ fn has_overloads(item: &ast::Item) -> bool {
 /// of its base class.
 type Classes = FxHashMap<String, (FxHashMap<String, usize>, Option<String>)>;
 
-fn class_overloads(modules: &[SourceModule]) -> Classes {
-    let mut out = Classes::default();
-    for item in modules.iter().flat_map(|m| &m.ast.items) {
-        if let ast::ItemKind::Class(d) = &item.kind {
-            let counts = d
-                .methods
-                .iter()
-                .filter(|m| !m.decl.overloads.is_empty())
-                .map(|m| (m.decl.sig.name.name.clone(), m.decl.overloads.len()))
-                .collect();
-            let base = d.extends.as_ref().and_then(type_name);
-            out.insert(d.name.name.clone(), (counts, base));
+/// What one module has of overloads and of what may bring them.
+struct Own {
+    /// Does an item have overloads ([`has_overloads`])?
+    any: bool,
+    /// Its overloaded functions: the name, the number of signatures, and is it exported?
+    fns: Vec<(String, usize, bool)>,
+    /// Its classes, for [`Classes`].
+    classes: Vec<(String, (FxHashMap<String, usize>, Option<String>))>,
+    /// Where its imports are.
+    imports: Vec<usize>,
+}
+
+impl Own {
+    fn of(module: &ast::Module) -> Own {
+        let mut own = Own {
+            any: module.items.iter().any(has_overloads),
+            fns: vec![],
+            classes: vec![],
+            imports: vec![],
+        };
+        for (at, item) in module.items.iter().enumerate() {
+            match &item.kind {
+                ast::ItemKind::Function(f) if !f.overloads.is_empty() => {
+                    let name = f.sig.name.name.clone();
+                    own.fns.push((name, f.overloads.len(), item.exported));
+                }
+                ast::ItemKind::Class(d) => {
+                    let counts = d
+                        .methods
+                        .iter()
+                        .filter(|m| !m.decl.overloads.is_empty())
+                        .map(|m| (m.decl.sig.name.name.clone(), m.decl.overloads.len()))
+                        .collect();
+                    let base = d.extends.as_ref().and_then(type_name);
+                    own.classes.push((d.name.name.clone(), (counts, base)));
+                }
+                ast::ItemKind::Import(_) => own.imports.push(at),
+                _ => {}
+            }
         }
+        own
     }
-    out
+
+    /// The imports of `m`, whose this is.
+    fn imports<'a>(
+        &'a self,
+        m: &'a SourceModule,
+    ) -> impl Iterator<Item = (&'a ast::Item, &'a ast::Import)> {
+        self.imports.iter().filter_map(|&at| {
+            let item = m.ast.items.get(at)?;
+            match &item.kind {
+                ast::ItemKind::Import(imp) => Some((item, imp)),
+                _ => None,
+            }
+        })
+    }
 }
 
 /// The name a class type is written with (`B` of `B<T>` or `ns.B`).
@@ -345,34 +374,30 @@ fn methods(
 
 /// Per module path, the overloaded functions it exports (with their signature counts),
 /// following re-exports.
-fn exported_sets(modules: &[SourceModule]) -> FxHashMap<String, FxHashMap<String, usize>> {
+fn exported_sets(
+    modules: &[SourceModule],
+    own: &[std::sync::Arc<Own>],
+) -> FxHashMap<String, FxHashMap<String, usize>> {
     let mut sets: FxHashMap<String, FxHashMap<String, usize>> = FxHashMap::default();
     // Every overloaded function of each module (an export list `export { f }` names local ones).
     let mut locals: FxHashMap<String, FxHashMap<String, usize>> = FxHashMap::default();
-    for m in modules {
-        for item in &m.ast.items {
-            if let ast::ItemKind::Function(f) = &item.kind {
-                if !f.overloads.is_empty() {
-                    let (name, n) = (f.sig.name.name.clone(), f.overloads.len());
-                    locals
-                        .entry(m.path.clone())
-                        .or_default()
-                        .insert(name.clone(), n);
-                    if item.exported {
-                        sets.entry(m.path.clone()).or_default().insert(name, n);
-                    }
-                }
+    for (m, own) in modules.iter().zip(own) {
+        for (name, n, exported) in &own.fns {
+            let of = |sets: &mut FxHashMap<String, FxHashMap<String, usize>>| {
+                let set = sets.entry(m.path.clone()).or_default();
+                set.insert(name.clone(), *n);
+            };
+            of(&mut locals);
+            if *exported {
+                of(&mut sets);
             }
         }
     }
     // Re-exports, until nothing changes (chains of them are short).
     loop {
         let mut changed = false;
-        for m in modules {
-            for item in &m.ast.items {
-                let (ast::ItemKind::Import(imp), true) = (&item.kind, item.exported) else {
-                    continue;
-                };
+        for (m, own) in modules.iter().zip(own) {
+            for (_, imp) in own.imports(m).filter(|(item, _)| item.exported) {
                 let source = match imp.from.is_empty() {
                     true => locals.get(&m.path).cloned(),
                     false => m
@@ -686,7 +711,7 @@ mod tests {
             extra: false,
             file: velt_common::FileId(0),
             ast: ast.into(),
-            imports: vec![],
+            imports: Default::default(),
             jsx_runtime: None,
             lazy_bodies: Default::default(),
         }

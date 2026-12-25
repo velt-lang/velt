@@ -18,7 +18,7 @@ fn module(file: u32, src: &str) -> SourceModule {
         extra: false,
         file: velt_common::FileId(file),
         ast: ast.into(),
-        imports: vec![],
+        imports: Default::default(),
         jsx_runtime: None,
         lazy_bodies: Default::default(),
     }

@@ -106,7 +106,7 @@ fn blank(file: velt_common::FileId) -> crate::SourceModule {
         worker_class: Default::default(),
         file,
         ast: velt_syntax::parse_file(file, "").0.into(),
-        imports: vec![],
+        imports: Default::default(),
         jsx_runtime: None,
         lazy_bodies: Default::default(),
     }
