@@ -145,7 +145,7 @@ fn a_unit_of_the_same_std_target_and_compiler_serves_a_check_and_no_other_does()
     let (served, _, said) = on.check_in(&http, "std_handle_forge.velt", &[]);
     assert!(served, "{said}");
 
-    // A build doesn't go by units.
+    // A build of a program without `async` code doesn't go by units.
     let dir = test_dir::TestDir::new();
     std::fs::write(dir.path().join("main.velt"), HELLO).unwrap();
     let vir = on
@@ -155,7 +155,7 @@ fn a_unit_of_the_same_std_target_and_compiler_serves_a_check_and_no_other_does()
         .unwrap();
     let said = String::from_utf8_lossy(&vir.stderr).into_owned();
     assert!(
-        vir.status.success() && !said.contains("velt-units"),
+        vir.status.success() && !said.contains("std's unit loaded"),
         "{said}"
     );
 
