@@ -47,7 +47,7 @@ export const INLINE_DONE: u8 = 0;
 export const INLINE_PANICKED: u8 = 1;
 
 /** Never called: `take` gives no `NONE` here, so `catchPanic` never asks to poll a body itself. */
-export function inlineNode<T, E>(p: Promise<T, E>): Promise<T, E> {
+export function inlineNode<T>(p: Promise<T>): Promise<T> {
   panic("ICE: catchPanic asked to poll its body itself on WebAssembly");
 }
 
