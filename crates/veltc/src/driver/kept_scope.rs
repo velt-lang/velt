@@ -20,6 +20,7 @@ const FORMAT: &[u8] = b"velt kept versions 1";
 /// Variables that change what a build says, or how it goes about its kept functions, and no code.
 const ONLY_SHOWN: &[&str] = &[
     "VELT_LOWER_PROFILE",
+    "VELT_UNITS_SAY",
     "VELT_PROGRAM_PARTS",
     "VELT_PROGRAM_VIR",
     "VELT_KEPT_FROM_FIRST",

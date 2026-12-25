@@ -30,7 +30,7 @@ impl Cx<'_> {
             if let Some(body) = self.generated_body(*d, targs) {
                 *d = body;
                 targs.clear();
-            } else if record::aside(|| self.generated().fns.contains(d)) {
+            } else if self.generated().fns.contains(d) {
                 let name = &self.fn_def(*d).name;
                 ice(format_args!(
                     "no generated code for an instance of `{name}`"
