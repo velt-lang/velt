@@ -140,6 +140,42 @@ impl FnCx<'_, '_> {
         self.cx.ty.array_elem(of)
     }
 
+    /// `a ?? xs[i] ?? d` (`lhs` is `a ?? xs[i]`) as `a` and `xs[i] ?? d`, the same value, whose
+    /// element is tested where it is read. Only for a `d` of the element's type, which `xs[i] ?? d`
+    /// alone takes: another one (`?? o.alt`, `?? null`) joins its type to the whole's.
+    pub(super) fn regrouped<'a>(
+        &mut self,
+        lhs: &'a ast::Expr,
+        rhs: &ast::Expr,
+    ) -> Option<(&'a ast::Expr, ast::Expr)> {
+        let op = ast::BinaryOp::Nullish;
+        let E::Binary {
+            op: inner,
+            lhs: a,
+            rhs: m,
+        } = &strip_parens(lhs).kind
+        else {
+            return None;
+        };
+        if *inner != op || !is_element(m) {
+            return None;
+        }
+        let elem = self.element_type(m)?;
+        let number = super::ops::untyped(rhs) && self.cx.ty.is_numeric(elem);
+        if !number {
+            let d = self.peek_ty(rhs)?;
+            if self.cx.widened(d) != elem {
+                return None;
+            }
+        }
+        let kind = E::Binary {
+            op,
+            lhs: m.clone(),
+            rhs: Box::new(rhs.clone()),
+        };
+        Some((a, at(kind, m.span.to(rhs.span))))
+    }
+
     /// Is `e` an element read of an array, which gives `undefined` past the end when asked for?
     pub(super) fn may_be_past_end(&mut self, e: &ast::Expr) -> bool {
         self.element_type(e).is_some()
@@ -371,32 +407,6 @@ impl FnCx<'_, '_> {
 /// Is `e` an `xs[i]`?
 pub(super) fn is_element(e: &ast::Expr) -> bool {
     matches!(strip_parens(e).kind, E::Index { .. })
-}
-
-/// `a ?? xs[i] ?? d` (`lhs` is `a ?? xs[i]`) as `a` and `xs[i] ?? d`, the same value, whose
-/// element is tested where it is read.
-pub(super) fn regrouped<'a>(
-    lhs: &'a ast::Expr,
-    rhs: &ast::Expr,
-) -> Option<(&'a ast::Expr, ast::Expr)> {
-    let op = ast::BinaryOp::Nullish;
-    let E::Binary {
-        op: inner,
-        lhs: a,
-        rhs: m,
-    } = &strip_parens(lhs).kind
-    else {
-        return None;
-    };
-    if *inner != op || !is_element(m) {
-        return None;
-    }
-    let kind = E::Binary {
-        op,
-        lhs: m.clone(),
-        rhs: Box::new(rhs.clone()),
-    };
-    Some((a, at(kind, m.span.to(rhs.span))))
 }
 
 fn at(kind: E, span: Span) -> ast::Expr {

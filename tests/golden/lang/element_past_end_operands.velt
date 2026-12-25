@@ -242,6 +242,58 @@ function nullishChains(): void {
   console.log((os[i] ?? os[i + 1] ?? os[0]).t[0], os[i]?.t[0] ?? os[0]?.t[i] ?? "deep");
 }
 
+// `a ?? xs[i] ?? b` with a `b` that may be nothing, or of another type.
+interface O {
+  name?: string;
+  alt?: string;
+}
+
+function first<T>(a: T | null, bs: T[], c: T | null): T | null {
+  return a ?? bs[0] ?? c;
+}
+
+function otherDefaults(): void {
+  const o: O = {};
+  const ws = ["a"];
+  const no: string | null = null as string | null;
+  const far: number = 5;
+  console.log(
+    o.name ?? ws[0] ?? o.alt ?? "d",
+    o.name ?? ws[far] ?? o.alt ?? "d",
+    o.name ?? ws[far] ?? o.alt,
+  );
+  console.log(no ?? ws[0] ?? no, no ?? ws[far] ?? no, no ?? ws[0] ?? null, no ?? ws[far] ?? null);
+  const m = new Map<string, string>([["b", "B"]]);
+  console.log(m.get("a") ?? ws[0] ?? m.get("b") ?? "d", m.get("a") ?? ws[far] ?? m.get("b") ?? "d");
+  const nn: number | null = null as number | null;
+  const xs = [7];
+  console.log(
+    nn ?? xs[0] ?? "s",
+    nn ?? xs[far] ?? "s",
+    nn ?? xs[far] ?? xs[0] ?? "s",
+    nn ?? xs[far] ?? 3,
+  );
+  const os = [{ v: 1 }];
+  const oo: { v: number } | undefined = undefined as ({ v: number } | undefined);
+  console.log(
+    (oo ?? os[0] ?? oo)?.v,
+    (oo ?? os[far] ?? oo)?.v,
+    (oo ?? os[far] ?? { v: 9 }).v,
+    (oo ?? os[far] ?? os[0]).v,
+  );
+  const lit: "x" | null = null as "x" | null;
+  console.log(
+    lit ?? ws[far] ?? "lit",
+    lit ?? ws[0] ?? "lit",
+    no ?? ws[far] ?? undefined,
+    no ?? ws[0] ?? undefined,
+  );
+  const s: string | undefined = o.name ?? ws[far] ?? o.alt;
+  const n: number | string = nn ?? xs[far] ?? "text";
+  console.log(s, n);
+  console.log(first(null, [1], 2), first(null, ["q"], null), first<number>(5, [], null));
+}
+
 typeofTests();
 words();
 objects();
@@ -251,3 +303,4 @@ generic();
 loops();
 nullish();
 nullishChains();
+otherDefaults();

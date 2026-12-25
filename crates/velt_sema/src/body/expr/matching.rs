@@ -514,7 +514,7 @@ impl FnCx<'_, '_> {
         if let Some(h) = self.asserted_dynamic_nullish(lhs, rhs, exp, span) {
             return h;
         }
-        if let Some((a, right)) = super::past_end::regrouped(lhs, rhs) {
+        if let Some((a, right)) = self.regrouped(lhs, rhs) {
             return self.nullish(a, &right, exp, want, span);
         }
         // `(a && xs[i]) ?? d`; `xs[i] ?? d` itself is `never_null_nullish`'s.

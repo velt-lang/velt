@@ -28,3 +28,11 @@ z 3
 9 3 1 8 7
 10 { a: 4 }
 q deep
+a d undefined
+a null a null
+a B
+7 s 7 3
+1 undefined 9 1
+lit a undefined a
+undefined text
+1 q 5
