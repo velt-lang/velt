@@ -7,7 +7,7 @@
 //! `const v = K`, or, when it can't be (it holds a promise), reported as those are. A function that is
 //! a part of one (`bus.on(api.load)`) has nothing to write, but is told from another by `===`,
 //! wherever it is passed on to (`bus.off(api.load)`, #6832): one used as a value, not called, keeps
-//! the constant too.
+//! the constant too, but where std only calls it (`xs.sort(cmp.by)`).
 
 use velt_common::Span;
 use velt_syntax::ast;
@@ -66,6 +66,12 @@ impl FnCx<'_, '_> {
             let part = crate::body::moved_const::ast_part(e);
             self.moved_out_of_const(d, ty, span, part);
         }
+    }
+
+    /// Is a parameter declared `t` a function (or none), not a `T` that may be one?
+    pub(super) fn is_callback(&self, t: TyId) -> bool {
+        let core = self.cx.ty.core(t).unwrap_or(t);
+        matches!(self.cx.ty.kind(core), crate::hir::TyKind::FnPtr { .. })
     }
 
     /// `e`, of type `ty`, used as a value: when it is a function that is a part of a module
