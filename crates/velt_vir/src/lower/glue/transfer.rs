@@ -212,6 +212,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
             self.switch_to(unique);
             // Moved out of a `read` callback: no longer the reader's own (locks.rs).
             self.leave_read(o.clone(), ty);
+            // Moved to another task: out of this task's tracked set (std's cycles.velt).
+            if self.cx.tracked_class(ty) {
+                self.untrack(o.clone(), true);
+            }
             self.unless_kept_before(o.clone(), done, entered);
         }
         // A view leaves the table of views before its target may be copied (any_view.rs).

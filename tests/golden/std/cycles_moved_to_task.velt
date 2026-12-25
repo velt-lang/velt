@@ -1,0 +1,160 @@
+// check: no leaks
+// An object with one reference that goes to another task (as a `spawn` argument, over a channel, as
+// a promise's result, in an error, in a `Mutex`; alone and in an array, a map, a tuple, a record, a
+// closure and behind an interface) belongs to that task: a cycle made of it there is freed by that
+// task's collection.
+import { cycles } from "velt/mem";
+import { Channel, channel } from "velt/sync";
+
+interface Named {
+  name(): string;
+}
+
+class Peer implements Named {
+  other: Peer | null = null;
+  constructor(public id: number) {}
+  name(): string {
+    return "peer" + this.id;
+  }
+}
+
+class Failed extends Error {
+  at: Peer | null = null;
+}
+
+/** An object that was shared for a moment and has one reference again. */
+function settled(id: number): Peer {
+  const p = new Peer(id);
+  const both = [p, p];
+  both.length = 0;
+  return p;
+}
+
+/** Makes a cycle of `p` alone. */
+function tie(p: Peer): void {
+  p.other = p;
+}
+
+/** The objects collections of this task free now. */
+function freed(): number {
+  const from = cycles.stats().freed;
+  cycles.collect();
+  return cycles.stats().freed - from;
+}
+
+async function alone(p: Peer): Promise<number> {
+  tie(p);
+  p = new Peer(0);
+  return freed();
+}
+
+async function list(l: Peer[]): Promise<number> {
+  for (const p of l) {
+    tie(p);
+  }
+  l.length = 0;
+  return freed();
+}
+
+async function map(m: Map<string, Peer>): Promise<number> {
+  for (const p of m.values()) {
+    tie(p);
+  }
+  m.clear();
+  return freed();
+}
+
+async function pair(t: [Peer, number]): Promise<number> {
+  tie(t[0]);
+  t = [new Peer(0), 1];
+  return freed();
+}
+
+async function record(r: { p: Peer | null }): Promise<number> {
+  tie(r.p!);
+  r.p = null;
+  return freed();
+}
+
+async function named(n: Named): Promise<number> {
+  if (n instanceof Peer) {
+    tie(n);
+  }
+  n = new Peer(0);
+  return freed();
+}
+
+async function called(f: (() => void) | null): Promise<number> {
+  f!();
+  f = null;
+  return freed();
+}
+
+async function received(from: Channel<Peer>): Promise<number> {
+  let n = 0;
+  for await (const p of from) {
+    tie(p);
+    n++;
+  }
+  return freed() * 10 + n;
+}
+
+async function make(id: number): Promise<Peer> {
+  const p = settled(id);
+  await sleep(0);
+  return p;
+}
+
+async function fail(id: number): Promise<number> {
+  const e = new Failed("no " + id);
+  e.at = settled(id);
+  throw e;
+}
+
+async function locked(m: shared<Mutex<Peer[]>>): Promise<number> {
+  return await m.with((l) => l.length);
+}
+
+async function main() {
+  console.log("alone", await spawn(alone(settled(1))));
+  console.log("array", await spawn(list([settled(2), settled(3)])));
+  console.log(
+    "map",
+    await spawn(
+      map(
+        new Map([
+          ["a", settled(4)],
+          ["b", settled(5)],
+        ]),
+      ),
+    ),
+  );
+  console.log("tuple", await spawn(pair([settled(6), 1])));
+  console.log("record", await spawn(record({ p: settled(7) })));
+  console.log("interface", await spawn(named(settled(8))));
+  const p = settled(9);
+  console.log("closure", await spawn(called(() => tie(p))));
+
+  const ch = channel<Peer>(4);
+  const got = spawn(received(ch));
+  for (let i = 0; i < 3; i++) {
+    await ch.send(settled(10 + i));
+  }
+  ch.close();
+  console.log("channel", await got);
+
+  console.log("result", await alone(await spawn(make(20))));
+  try {
+    await spawn(fail(21));
+  } catch (e) {
+    if (e instanceof Failed) {
+      console.log("error", e.message, e.at!.name());
+      tie(e.at!);
+      e.at = null;
+      console.log(freed());
+    }
+  }
+  console.log("mutex", await spawn(locked(shared(new Mutex([settled(22), settled(23)])))));
+}
+
+main();
