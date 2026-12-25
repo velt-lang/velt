@@ -3,7 +3,7 @@
 //! use, and the line tables and unwind info of every function.
 
 use super::*;
-use crate::{emit_object_on, CodegenOptions};
+use crate::{bodies, emit_object_from, emit_object_on, CodegenOptions};
 
 /// A program of `n` functions of very different sizes (so threads finish out of order), some
 /// taking float remainders (`fmod`, `fmodf`: declared when a function first needs them), with
@@ -107,6 +107,34 @@ fn objects_are_the_same_on_any_number_of_threads() {
             let name = super::objects::obj_name(file.format(), lib);
             let n = file.symbols().filter(|s| s.name() == Ok(&name)).count();
             assert_eq!(n, 1, "{target}: `{lib}` symbols");
+        }
+    }
+}
+
+/// A caller that is done with the program gets the same object, though each function's code is
+/// freed once it is compiled (also one compiled again, after its first `fmod`), and nothing of
+/// the code or the statics is left in the program.
+#[test]
+fn freeing_the_program_on_the_way_gives_the_same_object() {
+    for target in ["x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"] {
+        let opts = CodegenOptions {
+            target: target.into(),
+            optimize: false,
+            cpu: None,
+        };
+        let program = many_functions(300);
+        let kept = emit_object_on(&program, &opts, None, &mut Vec::new(), 4).unwrap();
+        for jobs in [1, 4] {
+            let mut freed = program.clone();
+            let whole = bodies::Program::Freeing(&mut freed);
+            let emitted = emit_object_from(whole, &opts, None, &mut Vec::new(), jobs).unwrap();
+            assert!(emitted.0 == kept.0, "{target}: {jobs} threads");
+            assert!(freed.statics.is_empty());
+            for (f, before) in freed.funcs.iter().zip(&program.funcs) {
+                assert!(f.blocks.is_empty() && f.locs.is_empty(), "{}", f.symbol);
+                assert_eq!(f.locals.len(), f.params.len(), "{}", f.symbol);
+                assert_eq!((&f.symbol, f.ret), (&before.symbol, before.ret));
+            }
         }
     }
 }

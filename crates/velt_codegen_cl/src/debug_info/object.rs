@@ -32,11 +32,13 @@ use super::{build_unit, FunctionLines};
 use crate::CodegenResult;
 use velt_vir::vir;
 
-/// Append the debug sections describing `functions` of `program`.
+/// Append the debug sections describing `functions` of `program`. Each form of the information
+/// (the functions' tables, gimli's entries, the sections' bytes and references) is freed once the
+/// next is made from it: each is as large as the program's code.
 pub(crate) fn add_debug_info(
     product: &mut ObjectProduct,
     program: &vir::Program,
-    functions: &[FunctionLines],
+    functions: Vec<FunctionLines>,
 ) -> CodegenResult<()> {
     let format = product.object.format();
     let supported = matches!(
@@ -53,18 +55,20 @@ pub(crate) fn add_debug_info(
     let frame = super::frame_register(product.object.architecture());
     let mut dwarf = build_unit(
         program,
-        functions,
+        &functions,
         |i| Address::Symbol {
             symbol: i,
             addend: 0,
         },
         frame,
     );
+    drop(functions);
     // Every supported target (x86_64, aarch64) is little-endian.
     let mut sections = Sections::new(RelocWriter::new(RunTimeEndian::Little));
     dwarf
         .write(&mut sections)
         .map_err(|e| format!("codegen: writing debug info: {e}"))?;
+    drop(dwarf);
 
     // Mach-O: the addresses the code sections get in the object.
     let addresses = match format {
@@ -74,8 +78,9 @@ pub(crate) fn add_debug_info(
     let obj = &mut product.object;
     // Every non-empty section first, so offsets can refer to any of them.
     let mut ids = vec![];
+    let mut contents = vec![];
     sections
-        .for_each(|id, w| -> Result<(), String> {
+        .for_each_mut(|id, w| -> Result<(), String> {
             if !w.data.slice().is_empty() {
                 let section = obj.add_section(
                     obj.segment_name(StandardSegment::Debug).to_vec(),
@@ -83,15 +88,15 @@ pub(crate) fn add_debug_info(
                     SectionKind::Debug,
                 );
                 ids.push((id, section));
+                contents.push((section, w.data.take(), std::mem::take(&mut w.relocs)));
             }
             Ok(())
         })
         .map_err(|e| format!("codegen: debug info: {e}"))?;
     let section_of = |id: SectionId| ids.iter().find(|(s, _)| *s == id).map(|(_, o)| *o);
-    for &(id, section) in &ids {
-        let Some(w) = sections.get(id) else { continue };
-        obj.set_section_data(section, w.data.slice().to_vec(), 1);
-        for reloc in &w.relocs {
+    for (section, data, relocs) in contents {
+        obj.set_section_data(section, data, 1);
+        for reloc in relocs {
             let (symbol, addend, size) = match reloc.target {
                 Target::Symbol(i) => match &addresses {
                     Some(addresses) => {

@@ -18,6 +18,7 @@ use target_lexicon::BinaryFormat;
 use velt_vir::vir;
 
 use crate::abi::{make_signature, validate_aggregates};
+use crate::bodies::Program;
 use crate::cache::{compile_one, CacheStats, CodeCache};
 use crate::debug_info::FunctionLines;
 use crate::eh_pads;
@@ -106,7 +107,7 @@ pub(crate) fn build_module<M: Module>(
     build_module_cached(
         module,
         isa,
-        program,
+        Program::Borrowed(program),
         naming,
         None,
         velt_vir::parallel::jobs(),
@@ -118,14 +119,15 @@ pub(crate) fn build_module<M: Module>(
 pub(crate) fn build_module_cached<M: Module>(
     module: &mut M,
     isa: &dyn TargetIsa,
-    program: &vir::Program,
+    program: Program,
     naming: &Naming,
     cache: Option<&dyn CodeCache>,
     jobs: usize,
 ) -> CodegenResult<Built> {
     let start = Instant::now();
-    validate_aggregates(program)?;
-    let (mut decls, defs) = declare_all(module, program, naming)?;
+    validate_aggregates(program.get())?;
+    let (mut decls, defs) = declare_all(module, program.get(), naming)?;
+    let (program, bodies) = program.split(&defs);
     let target = Target::of(isa, module);
     // The code that runs before std's start-up check of the CPU (`vir::Function::baseline`):
     // translated and compiled for the baseline CPU, whatever `--cpu` says.
@@ -153,15 +155,14 @@ pub(crate) fn build_module_cached<M: Module>(
         .collect();
     let compile = |builder_ctx: &mut FunctionBuilderContext, i: usize| {
         let (id, func) = defined[i];
-        compile_function(
-            target_of(func),
-            program,
-            &decls,
-            id,
-            func,
-            builder_ctx,
-            cache,
-        )
+        let body = bodies.take(i);
+        let func = body.as_ref().unwrap_or(func);
+        let target = target_of(func);
+        let outcome = compile_function(target, program, &decls, id, func, builder_ctx, cache);
+        if matches!(outcome, Ok(Outcome::NeedsLib(_))) {
+            bodies.put_back(i, body);
+        }
+        outcome
     };
     let mut own_builder_ctx = FunctionBuilderContext::new();
     let define = |i: usize, outcome: CodegenResult<Outcome>| -> CodegenResult<()> {
@@ -188,13 +189,11 @@ pub(crate) fn build_module_cached<M: Module>(
             unreachable!("ICE: a function still needs a C library function");
         };
         let start = Instant::now();
-        define_code(module, id, &compiled.code, &compiled.ctx.func, &func.symbol)?;
+        define_code(module, id, &compiled.code, &func.symbol)?;
         // Its cleanup pads: an LSDA (and the personality, once).
-        if let Some(code) = decls.unwinds.then_some(&compiled.code) {
-            let sites = crate::eh::sites(code, false);
-            if !sites.is_empty() {
-                crate::eh::add_lsda(module, decls.call_conv, &mut eh, id, &sites, &mut unwind)?;
-            }
+        let sites = &compiled.sites;
+        if !sites.is_empty() {
+            crate::eh::add_lsda(module, decls.call_conv, &mut eh, id, sites, &mut unwind)?;
         }
         defining += start.elapsed();
         stats.add(CacheStats::of(&[compiled.hit]));
@@ -205,8 +204,11 @@ pub(crate) fn build_module_cached<M: Module>(
             }
             // With cleanup pads on Windows x64, their handler (eh_pads.rs).
             Some(info) => {
-                let (pads, code) = (decls.seh_pads, &compiled.code);
-                unwind.push(eh_pads::with_pads(pads, code, info)?);
+                unwind.push(eh_pads::with_pads(
+                    decls.seh_pads,
+                    &compiled.seh_rets,
+                    info,
+                )?);
             }
             None => {}
         }
@@ -257,11 +259,38 @@ fn baseline_isa(
     crate::isa::baseline_of(isa).map(Some)
 }
 
-/// A function translated and compiled by a worker, ready to define.
+/// The machine code of a function as the module takes it.
+struct Code {
+    bytes: Vec<u8>,
+    alignment: u64,
+    relocs: Vec<ModuleReloc>,
+}
+
+impl Code {
+    /// `code`, compiled from `func`, which is `id` in the module.
+    fn new(
+        id: FuncId,
+        code: &cranelift_codegen::CompiledCode,
+        func: &cranelift_codegen::ir::Function,
+    ) -> Code {
+        let relocs = code.buffer.relocs().iter();
+        Code {
+            bytes: code.buffer.data().to_vec(),
+            alignment: u64::from(code.buffer.alignment),
+            relocs: (relocs.map(|r| ModuleReloc::from_mach_reloc(r, func, id))).collect(),
+        }
+    }
+}
+
+/// A function translated and compiled by a worker, ready to define. It holds only what the module
+/// takes: up to a window of them (parallel.rs) wait for an earlier function, and Cranelift's own
+/// data of a function (its IR, the tables of its code) is many times its code.
 struct Compiled {
-    ctx: Context,
-    /// Its machine code (`cache::compile_cached` gives it rather than leaving it in `ctx`).
-    code: cranelift_codegen::CompiledCode,
+    code: Code,
+    /// Its calls with cleanup pads, for the Itanium unwinder (eh.rs) and for Windows x64
+    /// (eh_pads.rs); empty where the module has no such pads.
+    sites: Vec<crate::eh::Site>,
+    seh_rets: Vec<u32>,
     /// Its code came from the cache.
     hit: bool,
     unwind: Option<FunctionUnwind>,
@@ -316,9 +345,18 @@ fn compile_function(
         true => None,
         false => FunctionLines::new(id, func, &code, &srclocs),
     };
+    let sites = match decls.unwinds {
+        true => crate::eh::sites(&code, false),
+        false => vec![],
+    };
+    let seh_rets = match decls.seh_pads {
+        Some(_) => eh_pads::return_offsets(&code),
+        None => vec![],
+    };
     Ok(Outcome::Compiled(Box::new(Compiled {
-        ctx,
-        code,
+        code: Code::new(id, &code, &ctx.func),
+        sites,
+        seh_rets,
         hit,
         unwind,
         lines,
@@ -672,26 +710,18 @@ fn define_compiled<M: Module>(
     let code = ctx
         .compiled_code()
         .ok_or_else(|| format!("ICE: function `{symbol}` was not compiled"))?;
-    define_code(module, id, code, &ctx.func, symbol)
+    define_code(module, id, &Code::new(id, code, &ctx.func), symbol)
 }
 
-/// Define `id` in `module` with `code`, compiled from `func`.
+/// Define `id` in `module` with `code`.
 fn define_code<M: Module>(
     module: &mut M,
     id: FuncId,
-    code: &cranelift_codegen::CompiledCode,
-    func: &cranelift_codegen::ir::Function,
+    code: &Code,
     symbol: &str,
 ) -> CodegenResult<()> {
-    let relocs: Vec<ModuleReloc> = code
-        .buffer
-        .relocs()
-        .iter()
-        .map(|reloc| ModuleReloc::from_mach_reloc(reloc, func, id))
-        .collect();
-    let alignment = u64::from(code.buffer.alignment);
     module
-        .define_function_bytes(id, alignment, code.buffer.data(), &relocs)
+        .define_function_bytes(id, code.alignment, &code.bytes, &code.relocs)
         .map_err(|e| format!("codegen: defining function `{symbol}` failed: {e:?}"))
 }
 
