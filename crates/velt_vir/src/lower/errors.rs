@@ -68,7 +68,7 @@ impl FnLower<'_, '_> {
         // what a promise rejects with that is held as an `any` (promise_payloads.rs).
         let kept = std::env::var("VELT_COMMON_ERRORS").is_ok_and(|v| v.contains("keep"));
         let leaves_any = (kept
-            || self.cx.hir.any_calls_throw()
+            || self.cx.any_calls_throw()
             || self.cx.trap_errors()
             || !self.cx.rejecting.is_empty())
             && self.cx.hir.any_impl().is_some()

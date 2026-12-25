@@ -50,6 +50,8 @@ enum Source {
     Fn(DefId, Vec<TyId>),
     /// An `await` of a call of this async function, whose body throws where it does.
     Body(DefId),
+    /// A read through `any` that may run a getter of the program.
+    Getter,
     /// A call through a slot of an interface.
     Slot(DefId, u32),
     /// What gives the class's fields their first values, for these type arguments (`None`: the
@@ -81,6 +83,8 @@ pub(super) struct CanThrow {
     slots: FxHashSet<(DefId, u32)>,
     /// May an accessor of an object the program has a view of throw?
     views: bool,
+    /// May a function of the program throw that an `any` can hold, or a member of what one holds?
+    held: bool,
     /// The async functions whose body may throw: the promise of any other never rejects, whatever
     /// its type says.
     bodies: FxHashSet<DefId>,
@@ -170,6 +174,7 @@ impl CanThrow {
             && self.by == new.by
             && self.slots == new.slots
             && self.views == new.views
+            && self.held == new.held
             && self.bodies == new.bodies
             && self.closures == new.closures
             && self.made == new.made

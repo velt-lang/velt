@@ -121,7 +121,9 @@ impl Cx<'_> {
             None => (d, targs),
         };
         let t = self.fn_def(d).throws.map(|e| self.subst(e, targs));
-        self.error_ty(t)
+        let t = self.error_ty(t)?;
+        // With one error type for all it is thrown as that, whatever is written or found.
+        Some(self.hir.types().one_error.unwrap_or(t))
     }
 
     /// Does the promise type `p` of an async extern, whose slot has no error, have the layout of

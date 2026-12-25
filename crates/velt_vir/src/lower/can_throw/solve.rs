@@ -18,6 +18,8 @@ enum Node {
     Slot(DefId, u32),
     /// The body of an async function, for all its instances.
     Body(DefId),
+    /// The getters of the program an `any` can run.
+    Getter,
     Inits(DefId),
     /// The body of a generator function: what its steps throw.
     Steps(DefId),
@@ -305,7 +307,9 @@ impl<'p, 't> Solver<'p, 't> {
                 return self.by.get(&Node::Inits(*d)).cloned().unwrap_or_default()
             }
             Source::Inits(d, Some(targs)) => (Node::Inits(*d), targs),
-            Source::Always | Source::Body(_) | Source::Slot(..) => return vec![],
+            Source::Always | Source::Body(_) | Source::Getter | Source::Slot(..) => {
+                return vec![]
+            }
         };
         let by = self.by.get(&n).cloned().unwrap_or_default();
         let binds: Binds = targs.iter().map(|&t| Some(t)).collect();
@@ -402,6 +406,14 @@ impl<'p, 't> Solver<'p, 't> {
     }
 
     fn edges(&mut self) {
+        // Elsewhere such a getter's error ends the program (any_threw.rs `getter_catches`).
+        if self.p.types.one_error.is_some() {
+            for m in self.p.dyn_members.iter().flat_map(|m| m.values().flatten()) {
+                if m.kind == hir::DynMemberKind::Getter {
+                    self.edge(Node::Fn(m.def), Node::Getter);
+                }
+            }
+        }
         for (n, found) in std::mem::take(&mut self.sources) {
             if super::ask::explains() {
                 if let Node::Fn(d) = n {
@@ -428,6 +440,7 @@ impl<'p, 't> Solver<'p, 't> {
                     // A method called on a proxy may give another promise than its own.
                     Source::Body(d) if self.proxied(*d) => self.yes(n),
                     Source::Body(d) => self.edge(Node::Body(*d), n),
+                    Source::Getter => self.edge(Node::Getter, n),
                     Source::Slot(d, s) => self.edge(Node::Slot(*d, *s), n),
                     Source::Inits(d, _) => self.edge(Node::Inits(*d), n),
                     Source::Value(_) => {}
@@ -501,9 +514,20 @@ impl<'p, 't> Solver<'p, 't> {
         }
     }
 
+    /// [`CanThrow::held`]. What std holds as `any` itself throws where its callers look for it.
+    fn held(&self) -> bool {
+        let own = |d: DefId| {
+            matches!(self.p.def(d), Def::Fn(f) if !velt_common::std_modules::is_std(&f.name))
+                && self.yes.contains(&Node::Fn(d))
+        };
+        let members = self.p.dyn_members.iter().flat_map(|m| m.values().flatten());
+        members.map(|m| m.def).any(own) || self.out.made.iter().any(|m| own(m.of))
+    }
+
     fn finish(mut self) -> CanThrow {
         self.out.views = (self.views.iter().flat_map(|(_, s)| s))
             .any(|s| matches!(s, Source::Fn(d, _) if self.yes.contains(&Node::Fn(*d))));
+        self.out.held = self.held();
         self.out.fns = (0..self.p.defs.len() as u32)
             .map(|i| self.yes.contains(&Node::Fn(DefId(i))))
             .collect();

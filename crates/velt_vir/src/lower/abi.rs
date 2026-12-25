@@ -639,9 +639,14 @@ impl<'c, 'h> FnLower<'c, 'h> {
                     .is_some_and(|rest| rest.starts_with("::"))
             })
         };
-        self.proxy_routes = self.user_body || in_module(&velt_common::std_modules::PROXY_MODULES);
+        // With one error type for all, std's functions hand on what an `any` they ask throws too
+        // (can_throw/ finds which do).
+        let all = self.cx.hir.types().one_error.is_some();
+        self.proxy_routes = self.user_body
+            || in_module(&velt_common::std_modules::PROXY_MODULES)
+            || all && self.cx.trap_errors();
         self.any_call_routes =
-            self.user_body || velt_common::std_modules::calls_any_for_caller(&f.name);
+            self.user_body || all || velt_common::std_modules::calls_any_for_caller(&f.name);
         self.cast_routes = in_module(&velt_common::std_modules::CAST_CATCH_MODULES);
         // Before a param moves into its cell: a state dropped unstarted still holds the value.
         if self.asyncx.is_some() {

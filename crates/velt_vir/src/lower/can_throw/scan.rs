@@ -294,6 +294,7 @@ impl<'p> Scan<'p, '_> {
             Callee::ParamMethod { iface, slot, .. } => self.source(Source::Slot(*iface, *slot)),
             Callee::Intrinsic(I::Attempt) => {}
             // A view's source may refuse it.
+            Callee::Intrinsic(I::RecordViewGet) => self.source(Source::Getter),
             Callee::Intrinsic(I::RecordViewSet | I::RecordViewDelete) => {
                 self.source(Source::Always);
             }

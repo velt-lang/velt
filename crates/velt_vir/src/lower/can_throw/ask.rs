@@ -93,6 +93,17 @@ impl Cx<'_> {
         off() || record::answer("body_throws", d, || self.can_throw().bodies.contains(&d))
     }
 
+    /// Do the slots of an `any` carry the error of a function they call back to who asked
+    /// (`Program::any_calls_throw`)? With one error type for all also that of an accessor.
+    pub(in crate::lower) fn any_calls_throw(&mut self) -> bool {
+        self.hir.any_calls_throw() || self.hir.types().one_error.is_some() && self.held_throws()
+    }
+
+    /// May a function of the program throw that an `any` can hold, or a member of what one holds?
+    pub(in crate::lower) fn held_throws(&mut self) -> bool {
+        record::answer("held_throws", (), || self.can_throw().held)
+    }
+
     /// Does velt_sema count what a trap throws (`Program::proxy_field_errors`), or may an accessor
     /// read through a view of its object throw?
     pub(in crate::lower) fn trap_errors(&mut self) -> bool {
