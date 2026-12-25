@@ -23,8 +23,8 @@
 //! - of a type that holds the object's among others, where a copy could be told from the object
 //!   (view_refusal/wide.rs).
 //!
-//! A field of the object's type that a view can't write (`Ctx::view_writes`: one of an interface,
-//! say) is one no write names either. A write to a getter without a setter is a `TypeError`: none
+//! A field of the object's type that a view can't write (`Ctx::view_writes`: one of a generic
+//! function) is one no write names either. A write to a getter without a setter is a `TypeError`: none
 //! may name one either, nor a
 //! class's `readonly` field. A view of a class instance or of a literal with accessors goes
 //! through `any`, which doesn't delete such an object's properties yet, and whose accessor calls
@@ -503,34 +503,6 @@ impl Ctx<'_> {
             false => self.literal_object(h)?,
         };
         (self.view_object(w)).then_some(Fit::Checked(Some((h, w))))
-    }
-
-    /// Can a view write a field of type `t` (velt_vir's `any_unboxable`)? Not one of an
-    /// interface, or a union with one.
-    fn view_writes(&mut self, t: TyId) -> bool {
-        let core = self.view_core(t);
-        if let Some(members) = self.union_members(core) {
-            return members.into_iter().all(|m| self.view_writes(m));
-        }
-        if self.dynamic(core).is_some() {
-            return true;
-        }
-        match *self.ty.kind(core) {
-            TyKind::Adt(d, _) => self.adt(d).is_some() || self.enum_info(d).is_some(),
-            TyKind::Bool
-            | TyKind::Int(_)
-            | TyKind::Float(_)
-            | TyKind::Str
-            | TyKind::Symbol
-            | TyKind::Array(_)
-            | TyKind::Tuple(_)
-            | TyKind::FnPtr { .. }
-            | TyKind::Promise(..)
-            | TyKind::Never
-            | TyKind::Literal(_)
-            | TyKind::Unit => true,
-            _ => false,
-        }
     }
 
     /// Is `t` a `T | undefined` (an optional field's type), `T` no `null` either?
