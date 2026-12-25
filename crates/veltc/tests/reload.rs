@@ -474,6 +474,7 @@ reload_goldens! {
     signature_change
     struct_field
     swap_in_a_round
+    throwing_callback
     told_of_swaps
     type_changes
     view_shapes

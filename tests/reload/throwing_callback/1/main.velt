@@ -1,0 +1,41 @@
+// An edit after which a function given as a callback throws, and one after which it doesn't any
+// more (#7066): whoever calls it is in the file that isn't edited, compiled for what threw before.
+// Between them, an edit that changes nothing of that.
+import { serve } from "http-server";
+import { check } from "./check";
+
+type Check = (n: number) => number;
+
+class Checks {
+  all: Check[] = [];
+  add(c: Check): void {
+    this.all.push(c);
+  }
+  run(n: number): number {
+    let sum = 0;
+    for (const c of this.all) {
+      sum += c(n);
+    }
+    return sum;
+  }
+}
+
+function answer(checks: Checks, n: number): string {
+  try {
+    return `sum ${checks.run(n)} ${[n, n].map(check).join()}`;
+  } catch (e) {
+    return `caught ${(e as Error).message}`;
+  }
+}
+
+async function main() {
+  const checks = new Checks();
+  checks.add(check);
+  checks.add((n) => n * 100);
+  const server = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
+    const n = Number(new URL(req.url).pathname.slice(1));
+    return new Response(answer(checks, n));
+  });
+  console.log(`listening on ${server.port}`);
+  await sleep(1000000000);
+}
