@@ -495,11 +495,7 @@ impl FnLower<'_, '_> {
         if abi.out.is_some() {
             params.push(Ty::Ptr);
         }
-        let callee = vir::Callee::Ptr {
-            target: code,
-            params,
-            ret: abi.ret,
-        };
+        let callee = vir::Callee::ptr(code, params, abi.ret);
         let r = self.finish_call(callee, vec![env, arg], ret, None);
         // The callback's environment, holding what it took along, is released under the lock;
         // released after it, it would race the next holder.

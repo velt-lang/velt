@@ -167,7 +167,7 @@ impl<'p> Env<'p> {
         match callee {
             Callee::Func(f) => self.char_code_at.get(f.0 as usize) == Some(&true),
             Callee::Extern(e) => self.symbol(*e) == velt_vir::math::CHAR_CODE_AT_ENTRY,
-            Callee::Ptr { .. } => false,
+            Callee::Ptr(_) => false,
         }
     }
 

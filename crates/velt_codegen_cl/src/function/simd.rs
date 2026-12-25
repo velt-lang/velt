@@ -557,8 +557,8 @@ impl Translator<'_, '_> {
 /// The lane index `index` when it is a constant in range.
 fn constant_lane(index: &Operand, lanes: Lanes) -> Option<u8> {
     match index {
-        Operand::Const(Const::Int(i), _) if (0..i128::from(lanes.count())).contains(i) => {
-            u8::try_from(*i).ok()
+        Operand::Const(Const::Int(i), _) if (0..i128::from(lanes.count())).contains(&i.get()) => {
+            u8::try_from(i.get()).ok()
         }
         _ => None,
     }

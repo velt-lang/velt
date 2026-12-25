@@ -125,8 +125,14 @@ pub(super) fn run_keeping(
     jb.memory_provider(crate::jit_memory::arena(16 << 20)?);
     let mut module = JITModule::new(jb);
     let naming = crate::module::Naming::Program;
-    let built =
-        crate::module::build_module_cached(&mut module, &*isa, program, &naming, (None, kept), 1)?;
+    let built = crate::module::build_module_cached(
+        &mut module,
+        &*isa,
+        crate::bodies::Program::Borrowed(program),
+        &naming,
+        (None, kept),
+        1,
+    )?;
     module.finalize_definitions().map_err(|e| e.to_string())?;
     let main_idx = program
         .funcs

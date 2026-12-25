@@ -51,7 +51,7 @@ fn local(l: usize) -> Place {
 }
 
 fn int(v: i128, ty: Ty) -> Operand {
-    Operand::Const(Const::Int(v), ty)
+    Operand::Const(Const::int(v), ty)
 }
 
 fn copy(l: usize) -> Operand {

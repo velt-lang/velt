@@ -514,7 +514,7 @@ fn references(func: &Function) -> Vec<(u32, bool)> {
             Terminator::Call { callee, args, .. } => {
                 match callee {
                     Callee::Func(f) => out.push((f.0, false)),
-                    Callee::Ptr { target, .. } => operand(target, &mut out),
+                    Callee::Ptr(through) => operand(&through.target, &mut out),
                     Callee::Extern(_) => {}
                 }
                 args.iter().for_each(|a| operand(a, &mut out));

@@ -160,6 +160,38 @@ fn kept_functions_make_the_same_object() {
     }
 }
 
+/// The kept functions of a program and those compiled beside them use one copy of what the program
+/// has one of: any half of the functions kept, the object is the one of all compiled, and a static
+/// atomic that a kept function (`bump`) changes and a fresh one (`answer`) reads has one word.
+#[test]
+fn kept_and_fresh_functions_share_what_there_is_one_of() {
+    for (target, ..) in TARGETS {
+        for (name, program) in all() {
+            let first = Store::of(&program, BTreeMap::new());
+            let object = emit(&program, target, false, &first);
+            let made = first.made();
+            for odd in [0, 1] {
+                let half = (program.funcs.iter().skip(odd).step_by(2))
+                    .map(|f| (f.symbol.clone(), made[&f.symbol].clone()));
+                let store = Store::of(&program, half.collect());
+                let mixed = emit(&program, target, false, &store);
+                let ctx = format!("{target} {name}, kept from {odd}");
+                match program.files.is_empty() {
+                    true => assert!(object == mixed, "{ctx}"),
+                    false => assert!(code_sections(&object) == code_sections(&mixed), "{ctx}"),
+                }
+                if name == "word" {
+                    let file = object::File::parse(&*mixed).unwrap();
+                    let data = file
+                        .sections()
+                        .filter(|s| s.kind() == object::SectionKind::Data);
+                    assert_eq!(data.map(|s| s.size()).sum::<u64>(), 8, "{ctx}: one word");
+                }
+            }
+        }
+    }
+}
+
 /// Code kept from one program runs in another, where every number is another one: a function comes
 /// before the kept ones, and the word they share is only theirs, defined once.
 #[test]

@@ -350,8 +350,8 @@ impl BlockScan<'_> {
             Terminator::Call {
                 callee, args, dest, ..
             } => {
-                if let Callee::Ptr { target, .. } = callee {
-                    self.use_operand(target);
+                if let Callee::Ptr(through) = callee {
+                    self.use_operand(&through.target);
                 }
                 args.iter().for_each(|a| self.use_operand(a));
                 if let Some(d) = dest {

@@ -192,7 +192,7 @@ mod lower;
 /// ```
 /// use velt_vir::hook_args::{int_push, ty, HookTy};
 /// use velt_vir::vir::{Const, Operand, Ty};
-/// let op = || Operand::Const(Const::Int(0), Ty::I64);
+/// let op = || Operand::Const(Const::int(0), Ty::I64);
 /// let _: int_push::Args = (ty::Str::arg(op()), ty::I64::arg(op()));
 /// ```
 ///
@@ -201,14 +201,14 @@ mod lower;
 /// ```compile_fail,E0308
 /// use velt_vir::hook_args::{int_push, ty, HookTy};
 /// use velt_vir::vir::{Const, Operand, Ty};
-/// let op = || Operand::Const(Const::Int(0), Ty::I64);
+/// let op = || Operand::Const(Const::int(0), Ty::I64);
 /// let _: int_push::Args = (ty::I64::arg(op()), ty::Str::arg(op()));
 /// ```
 ///
 /// ```compile_fail,E0308
 /// use velt_vir::hook_args::{int_push, ty, HookTy};
 /// use velt_vir::vir::{Const, Operand, Ty};
-/// let op = || Operand::Const(Const::Int(0), Ty::I64);
+/// let op = || Operand::Const(Const::int(0), Ty::I64);
 /// let _: int_push::Args = (ty::Str::arg(op()), ty::F64::arg(op()));
 /// ```
 #[doc(hidden)]

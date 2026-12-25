@@ -42,7 +42,7 @@ pub(super) fn fill(program: &mut Program, required: u32, target: &str) {
             let (dest, next) = (dest.clone(), *next);
             let func = &mut program.funcs[fi];
             if let Some(dest) = dest {
-                let c = Operand::Const(Const::Int(value.into()), Ty::U64);
+                let c = Operand::Const(Const::int(value.into()), Ty::U64);
                 func.blocks[bi]
                     .stmts
                     .push(Stmt::Assign(dest, Rvalue::Use(c)));

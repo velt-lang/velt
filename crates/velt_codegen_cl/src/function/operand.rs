@@ -49,11 +49,11 @@ impl Translator<'_, '_> {
             bail!("constant of aggregate type {ty:?}")
         };
         let v = match c {
-            Const::Int(i) if ty == Ty::F32 => self.builder.ins().f32const(*i as f32),
-            Const::Int(i) if ty == Ty::F64 => self.builder.ins().f64const(*i as f64),
-            Const::Int(0) if ty == Ty::V128 => self.zero_vector(),
+            Const::Int(i) if ty == Ty::F32 => self.builder.ins().f32const(i.get() as f32),
+            Const::Int(i) if ty == Ty::F64 => self.builder.ins().f64const(i.get() as f64),
+            &Const::ZERO if ty == Ty::V128 => self.zero_vector(),
             Const::Int(_) if ty == Ty::V128 => bail!("non-zero constant of type V128"),
-            Const::Int(i) => self.iconst(t, *i),
+            Const::Int(i) => self.iconst(t, i.get()),
             Const::Float(x) if ty == Ty::F32 => self.builder.ins().f32const(*x as f32),
             Const::Float(x) if ty == Ty::F64 => self.builder.ins().f64const(*x),
             Const::Float(_) => bail!("float constant with non-float type {ty:?}"),
