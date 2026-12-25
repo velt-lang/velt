@@ -56,7 +56,7 @@ impl FnCx<'_, '_> {
         };
         let b = self.new_local("<member>", m, false, span, LocalKind::Bind);
         let value = self.mk(H::Local(b, mode), m, span);
-        let body = self.fitting_value(value, target, span)?;
+        let body = self.fitting_value(value, target)?;
         let bind = self.pat(P::Binding(b, mode), m, span);
         let kind = P::Variant {
             def,
@@ -97,7 +97,7 @@ impl FnCx<'_, '_> {
                     .iter()
                     .any(|&w| s.may_fit(value.ty, w, span, &mut seen))
                 {
-                    if let Some(v) = s.fitting_value(value, to, span) {
+                    if let Some(v) = s.fitting_value(value, to) {
                         return Some(v);
                     }
                 }
@@ -110,12 +110,7 @@ impl FnCx<'_, '_> {
     /// `value`, of a member type that may fit `target` ([`Self::may_fit`]), as `target`: the one
     /// value, tested at run time. `None`, with nothing reported, where there is no such
     /// conversion yet: the assertion stops the program there, as for a member that can't fit.
-    pub(super) fn fitting_value(
-        &mut self,
-        value: hir::Expr,
-        target: TyId,
-        span: Span,
-    ) -> Option<hir::Expr> {
+    pub(super) fn fitting_value(&mut self, value: hir::Expr, target: TyId) -> Option<hir::Expr> {
         // The name that tells the arm once the whole program is known (`crate::fits_made`).
         if let H::Local(b, _) = value.kind {
             self.f.locals[b.0 as usize].name = crate::fits_made::FITS.to_string();
