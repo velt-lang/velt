@@ -211,9 +211,10 @@ impl<'h> Whole<'h> {
     /// Works out what sema says of definitions, for the answers to "def".
     pub(super) fn digests(
         self,
-        path: impl Fn(velt_common::FileId) -> String + 'h,
+        names: std::rc::Rc<velt_sema::ModuleNames>,
+        files: impl velt_sema::Files + 'h,
     ) -> velt_sema::Digests<'h> {
-        velt_sema::Digests::new(self.0, path)
+        velt_sema::Digests::new(self.0, names, files)
     }
 
     /// The whole program, for what is worked out of all of it.
