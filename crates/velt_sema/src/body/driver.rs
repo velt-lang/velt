@@ -442,10 +442,23 @@ fn drop_repeated_diags(cx: &mut Ctx, def: DefId) {
 }
 
 fn check_body(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
+    let m = &cx.modules[cx.fn_info(def).module];
+    let origin = if m.is_std {
+        "bodies: std"
+    } else if m.is_dependency() {
+        "bodies: packages"
+    } else {
+        "bodies: program"
+    };
+    crate::timings::own(origin, || check_body_timed(cx, def, src))
+}
+
+fn check_body_timed(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
     cx.checking.push(def);
     let in_return = std::mem::take(&mut cx.rec.in_return);
     let names = cx.fn_info(def).generics.names.clone();
     let saved = std::mem::replace(&mut cx.display_params, names);
+    let asked = crate::units::asked::begin(cx);
     let fndef = velt_common::ice::noting(
         cx,
         |cx| check_fn(cx, def, src),
@@ -455,6 +468,7 @@ fn check_body(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
             span: cx.fn_info(def).name_span,
         },
     );
+    crate::units::asked::end(cx, def, asked);
     cx.display_params = saved;
     cx.rec.in_return = in_return;
     cx.checking.pop();
@@ -616,13 +630,9 @@ fn check_fn(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
     fcx.late_returns_done(def);
     fcx.flat_done(def);
     let found = fcx.literal_take();
-    let asked_proxy = fcx.asked_proxy.get();
     cx.literal_found.insert(def, found);
     if !any_found.is_empty() {
         cx.any_uses_found.insert(def, any_found);
-    }
-    if asked_proxy && cx.units_stage == crate::units::Stage::Std {
-        cx.unit_sums.proxy_bodies.insert(def);
     }
     let info = cx.fn_info_mut(def);
     info.local_kinds = frame.kinds;

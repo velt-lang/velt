@@ -20,6 +20,7 @@ use crate::body::{FnCx, LocalKind, Want};
 use crate::defs::Bound;
 use crate::hir::{self, AdtKind, DefId, TyId};
 use crate::hook_calls::{self as hooks, ty, HookTy};
+use crate::units::asked::Question;
 
 /// The standard library's classes whose instances JavaScript gives a constructor of the same
 /// name.
@@ -358,10 +359,12 @@ impl FnCx<'_, '_> {
         let t = self.class_bound(t).unwrap_or(t);
         let classes: Vec<DefId> = match (self.cx.class_of(t), self.cx.ty.kind(t).clone()) {
             (Some((c, _)), _) => vec![c],
-            (None, hir::TyKind::Dyn(i, _)) => (self.cx.impls.iter())
-                .filter(|m| m.iface == i)
-                .filter_map(|m| self.cx.class_of(m.ty).map(|(c, _)| c))
-                .collect(),
+            (None, hir::TyKind::Dyn(i, _)) => {
+                (self.cx.impls_asked(Question::Implementers(i)).iter())
+                    .filter(|m| m.iface == i)
+                    .filter_map(|m| self.cx.class_of(m.ty).map(|(c, _)| c))
+                    .collect()
+            }
             _ => {
                 let members = self.cx.union_members(t).unwrap_or_default();
                 return members
@@ -395,7 +398,12 @@ impl FnCx<'_, '_> {
 
     /// Does a class extend class `c`?
     fn extended(&self, c: DefId) -> bool {
-        (self.cx.adt_defs().iter().copied()).any(|d| {
+        (self
+            .cx
+            .classes_asked(Question::Subclasses(c))
+            .iter()
+            .copied())
+        .any(|d| {
             self.cx
                 .adt(d)
                 .and_then(|a| a.base)

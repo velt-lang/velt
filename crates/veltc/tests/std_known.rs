@@ -87,6 +87,22 @@ impl Toolchain {
         answer
     }
 
+    /// The same with std and the packages in one unit of its own, which keeps what the table tells
+    /// (velt_sema `std_known::unit`): whether the unit came from disk, and the answer.
+    fn check_by_units(&self, file: &Path) -> (bool, Answer) {
+        let mut c = self.velt(&["check"]);
+        c.env("VELT_UNITS", "2")
+            .env("VELT_UNITS_PACKAGES", "1")
+            .env("VELT_UNITS_DISK", self.dir.path().join("units"))
+            .env("VELT_UNITS_MAKE", "1")
+            .env_remove("VELT_UNITS_FREEZE");
+        let (_, (code, out, said)) = answer(c.arg(file).output().unwrap());
+        let (units, rest): (Vec<&str>, Vec<&str>) =
+            said.lines().partition(|l| l.starts_with("velt-units: "));
+        let served = units.iter().any(|l| l.contains("loaded from disk"));
+        (served, (code, out, rest.join("\n")))
+    }
+
     /// Checks `file` both ways, which must give one answer: what it says of the table, and it.
     fn same(&self, file: &Path) -> (String, Answer) {
         let (trace, with) = self.check(file);
@@ -369,6 +385,7 @@ fn a_warm_cache_has_the_table_of_an_edited_std() {
     // No warm-up programs: the rest of the command has nothing to do, and says so.
     let warm = || {
         let mut c = t.velt(&["cache", "warm"]);
+        c.env("VELT_UNITS", "off");
         let o = c.env("VELT_SHARE", t.dir.path().join("none")).output();
         text(&o.unwrap().stderr)
     };
@@ -560,6 +577,7 @@ const KNOWN_HARD: &[&str] = &[
     "lang/errors/json_private_fields.velt",
     "lang/errors/json_to_json_member.velt",
     "lang/errors/json_union_errors.velt",
+    "lang/errors/lock_callback_state_of_std.velt",
     "lang/errors/object_copies_dynamic_keys.velt",
     "lang/errors/object_copies_keys.velt",
     "lang/errors/rwlock_read_probe_m10.velt",
@@ -594,20 +612,26 @@ fn is_program(path: &Path) -> bool {
         && (beside("out") || beside("err") || beside("code"))
 }
 
-#[test]
-fn goldens_check_the_same_with_the_table() {
-    let mut programs = goldens();
+/// The goldens the tests below check: a sample, or with `VELT_STD_KNOWN_ALL` every one, or a shard
+/// of them.
+fn programs() -> Vec<PathBuf> {
+    let programs = goldens();
     assert!(programs.len() > 3000, "{} goldens", programs.len());
     match std::env::var_os("VELT_STD_KNOWN_ALL") {
-        None => programs = sample(&programs),
+        None => sample(&programs),
         Some(_) => {
             let shard = std::env::var("VELT_GOLDEN_SHARD").unwrap_or("1/1".into());
             let (i, n) = shard.split_once('/').expect("a shard <i>/<n>");
             let (i, n): (usize, usize) = (i.parse().unwrap(), n.parse().unwrap());
-            programs = programs.into_iter().skip(i - 1).step_by(n).collect();
+            programs.into_iter().skip(i - 1).step_by(n).collect()
         }
     }
-    let t = Toolchain::new();
+}
+
+/// Every one of `programs` has the answer of a check that looks at every body in `check` too, which
+/// gives it with whether it took what the table knows, as most must.
+fn compare(what: &str, t: &Toolchain, check: impl Fn(&Path) -> (bool, Answer) + Sync) {
+    let programs = programs();
     let next = std::sync::atomic::AtomicUsize::new(0);
     let threads = std::thread::available_parallelism().map_or(2, |n| n.get());
     let (used, wrong) = std::thread::scope(|s| {
@@ -618,8 +642,8 @@ fn goldens_check_the_same_with_the_table() {
                 let Some(p) = programs.get(i) else {
                     return (used, wrong);
                 };
-                let ((trace, with), bodies) = (t.check(p), t.check_bodies(p));
-                used += usize::from(trace.ends_with("used"));
+                let ((took, with), bodies) = (check(p), t.check_bodies(p));
+                used += usize::from(took);
                 if with != bodies {
                     let p = p.display();
                     wrong.push(format!(
@@ -638,14 +662,31 @@ fn goldens_check_the_same_with_the_table() {
     let n = programs.len();
     assert!(
         wrong.is_empty(),
-        "{} of {n} goldens check otherwise with the table of std's functions:\n{}",
+        "{} of {n} goldens check otherwise with {what}:\n{}",
         wrong.len(),
         wrong.join("\n\n")
     );
     // A table nothing takes would make the comparison one of a check with itself.
-    assert!(
-        used * 10 > n * 8,
-        "only {used} of {n} checks took the table"
-    );
-    eprintln!("{n} goldens compared, {used} of them with the table");
+    assert!(used * 10 > n * 8, "only {used} of {n} checks took {what}");
+    eprintln!("{n} goldens compared, {used} of them with {what}");
+}
+
+#[test]
+fn goldens_check_the_same_with_the_table() {
+    let t = Toolchain::new();
+    compare("the table of std's functions", &t, |p| {
+        let (trace, answer) = t.check(p);
+        (trace.ends_with("used"), answer)
+    });
+}
+
+/// The unit of std and the packages keeps the same of its functions, and a check over it does
+/// without their bodies by the same rules.
+#[test]
+fn goldens_check_the_same_over_the_unit() {
+    let t = Toolchain::new();
+    // Each program's packages are a unit of their own: the first check that has them makes it.
+    let made = t.check_by_units(Path::new("tests/golden/m1/hello.velt"));
+    assert_eq!(made.1 .0, Some(0), "{made:?}");
+    compare("std's unit", &t, |p| t.check_by_units(p));
 }

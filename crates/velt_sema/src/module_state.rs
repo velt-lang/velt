@@ -497,6 +497,11 @@ fn check_locked_access_of(cx: &mut Ctx) {
     // the generator bodies a resume may run.
     let weak = crate::replaced_holders::implicit::weak_entries(cx);
     let im = crate::replaced_holders::implicit::Implicit::new(cx, weak);
+    // Nearly always nothing a callback runs uses module state, which following the callbacks
+    // alone tells: the graph of every body, which the messages name a path of, is not built then.
+    if !props && reach::none_reaches(cx, &facts, &im, withs.iter().map(|w| &w.0)) {
+        return;
+    }
     // A body that resumes a generator may run any generator's body: one edge to the node
     // standing for them all, which has one to each (#4046), not one to each from every body.
     let mut resumed = false;

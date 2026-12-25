@@ -13,6 +13,7 @@ use super::in_keys::{InKey, OBJECT_PROTOTYPE};
 use crate::body::{FnCx, Want};
 use crate::hir::{self, AdtKind, DefId, TyId, TyKind};
 use crate::symbols::Presence;
+use crate::units::asked::Question;
 
 impl FnCx<'_, '_> {
     /// `k in o` (`lhs`, `rhs`) for a string key known only at run time, where `o`'s type `t`
@@ -153,7 +154,7 @@ impl FnCx<'_, '_> {
                     return None;
                 }
                 iface_names(self.cx, i, &mut names);
-                for d in (self.cx.unit_base..self.cx.info.len() as u32).map(DefId) {
+                for d in self.cx.types_asked(Question::Implementers(i)) {
                     if let Some(x) = self.cx.iface(d) {
                         // Not one the program makes no value of (`crate::never_made`).
                         if !self.cx.scopes[x.module].is_std

@@ -34,9 +34,11 @@ pub(super) fn note_boxed(cx: &mut Ctx, into_any: &[(TyId, TyId)]) {
 /// implements, counts as put there. The definitions added since the last call are looked at.
 fn generic(cx: &mut Ctx) {
     let mut names = vec![];
-    // A finished unit's definitions are std's (`crate::units`), and reading one decodes it.
-    let from = cx.lazy.literal_scan_from.max(cx.unit_base as usize);
-    for i in from..cx.info.len() {
+    let new: Vec<usize> = match cx.lazy.literal_scan_from {
+        0 => cx.own_types().iter().map(|d| d.0 as usize).collect(),
+        from => (from..cx.info.len()).collect(),
+    };
+    for i in new {
         let t = match &cx.info[i] {
             DefInfo::Adt(a) if cx.modules.get(a.module).is_some_and(|m| !m.is_std) => {
                 cx.ty.intern(TyKind::Adt(DefId(i as u32), vec![]))

@@ -26,6 +26,8 @@
 //!   and `run` check std as a unit of its own and the program against it, and the program built
 //!   is the one checked that way. `VELT_UNITS=1` checks std and the program in one context
 //!   instead, std's bodies first (the nightly runs the goldens of overrides and classes so).
+//!   `VELT_UNITS=auto` runs only the goldens with `async` code, the ones a build starts from std's
+//!   unit for, and needs one in `VELT_UNITS_DISK` (`golden_units`; the nightly makes it).
 //!
 //! - A golden whose first lines contain `// requires-env: NAME ...` is skipped unless those
 //!   environment variables are set (for tests needing a database or other external service).
@@ -103,6 +105,7 @@ mod golden_checks;
 mod golden_first;
 mod golden_sample;
 mod golden_skip;
+mod golden_units;
 mod rc_stats;
 use golden_checks::{
     alloc_report, heap_block_limit, leak_allowance, leaked_blocks, too_many_blocks, unread_checks,
@@ -171,7 +174,7 @@ fn golden() {
             .into_iter()
             .filter(|f| f.with_extension("out").exists()),
     );
-    let files: Vec<_> = files
+    let mut files: Vec<_> = files
         .into_iter()
         .filter(|f| {
             // Matched against the path in the checkout, so a checkout whose own path contains
@@ -183,6 +186,7 @@ fn golden() {
             filters.iter().any(|filter| name.contains(filter.as_str()))
         })
         .collect();
+    golden_units::only_from_the_unit(&mut files, velt, &work);
     let files = shard(files);
 
     let strict = std::env::var("VELT_GOLDEN_STRICT").is_ok();

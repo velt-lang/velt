@@ -108,6 +108,7 @@ fn check_on_current_thread(
         kept: &kept,
         prebuilt: None,
         entries: None,
+        serves: true,
         entry_facts: None,
         // The editor asks what a body holds: it checks them.
         known: None,

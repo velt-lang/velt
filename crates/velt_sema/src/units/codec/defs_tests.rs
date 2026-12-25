@@ -16,7 +16,7 @@ use crate::script_locals::sema_tests::programs;
 use crate::CheckOptions;
 
 /// Check `src` by units, std's stage a check of its own, with `hook` installed.
-pub(super) fn check_by_units(src: &str, hook: Hook) -> (Option<Program>, Diagnostics) {
+pub(crate) fn check_by_units(src: &str, hook: Hook) -> (Option<Program>, Diagnostics) {
     let loaded = programs::load_src(src);
     let opts = CheckOptions {
         units: true,
@@ -31,7 +31,7 @@ pub(super) fn check_by_units(src: &str, hook: Hook) -> (Option<Program>, Diagnos
 
 /// A hook that runs `f` on std's unit (once: a check may check std more than once) and keeps
 /// what it returns.
-pub(super) fn inspect_once<T: Send + 'static>(
+pub(crate) fn inspect_once<T: Send + 'static>(
     f: impl Fn(&Ctx) -> T + Send + 'static,
 ) -> (Inspect, Arc<Mutex<Option<T>>>) {
     let out = Arc::new(Mutex::new(None));
