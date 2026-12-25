@@ -266,6 +266,15 @@ fn undefined_default(cx: &mut Ctx, e: &ast::Expr, ty: TyId) {
     );
 }
 
+/// Is the default `e` a `null` or `undefined` as written?
+pub(crate) fn gives_nothing(e: &ast::Expr) -> bool {
+    match &e.kind {
+        ast::ExprKind::Lit(ast::Lit::Null) => true,
+        ast::ExprKind::Paren(inner) => gives_nothing(inner),
+        _ => is_undefined(e),
+    }
+}
+
 pub(crate) fn is_undefined(e: &ast::Expr) -> bool {
     match &e.kind {
         ast::ExprKind::Lit(ast::Lit::Undefined) => true,
