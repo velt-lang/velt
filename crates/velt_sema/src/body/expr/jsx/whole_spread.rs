@@ -19,16 +19,14 @@ use crate::hook_calls::{self as hooks, ty, HookTy};
 
 impl FnCx<'_, '_> {
     /// The plan's parts for all keys of the spread source `base`, which the props are given before its
-    /// fields. The names in `taken` go to the JSX provider, not to the props.
+    /// fields; `None` in a program without `any`. The names in `taken` go to the JSX provider, not to the props.
     pub(super) fn whole_spread(
         &mut self,
         base: hir::Expr,
         taken: &[String],
         lets: &mut Vec<hir::Stmt>,
-    ) -> Vec<PlanItem> {
-        let Some(any) = self.any_ty() else {
-            return vec![];
-        };
+    ) -> Option<Vec<PlanItem>> {
+        let any = self.any_ty()?;
         let span = base.span;
         let record = self.record_args(base.ty).is_some();
         let named = self.field_names(base.ty).unwrap_or_default();
@@ -55,7 +53,7 @@ impl FnCx<'_, '_> {
         let own = self.fieldless_source.replace(whole);
         let items = self.plan_sources(&[]);
         self.fieldless_source = own;
-        items
+        Some(items)
     }
 
     /// Notes for each of `lost`, a spread and what it gives, that an element's props of type `props`

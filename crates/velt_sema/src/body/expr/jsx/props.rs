@@ -484,17 +484,15 @@ impl FnCx<'_, '_> {
     }
 
     /// What the spread at `span`, of `fields`, gives that the props' type doesn't name: all its keys
-    /// for the plan where the program shows them, else noted (`whole_spread.rs`).
+    /// for the plan where the program shows them, else `None` and a note (`whole_spread.rs`).
     fn lost_names(
         &mut self,
         span: Span,
         fields: &[(String, hir::Expr, Src)],
         filled: &mut Filled,
         lets: &mut Vec<hir::Stmt>,
-    ) -> Vec<PlanItem> {
-        let Some(base) = self.spread_base.take() else {
-            return vec![];
-        };
+    ) -> Option<Vec<PlanItem>> {
+        let base = self.spread_base.take()?;
         let common = filled.common.iter().flat_map(|c| &c.1);
         let taken: Vec<String> = common.map(|f| f.name.clone()).collect();
         let named = |n: &String| filled.fields.iter().any(|(f, _)| f == n) || taken.contains(n);
@@ -506,13 +504,20 @@ impl FnCx<'_, '_> {
             lost.push(String::new());
         }
         if lost.is_empty() || self.cx.scopes[self.module].is_std {
-            return vec![];
+            return None;
         }
         if self.cx.object_copies.left_out.has_own(span) {
-            return self.whole_spread(base, &taken, lets);
+            let mut items = self.whole_spread(base, &taken, lets)?;
+            // Its fields, as values given after: not a source, whose other names would go again.
+            self.fieldless_source = None;
+            let given = fields
+                .iter()
+                .filter(|f| named(&f.0) && !taken.contains(&f.0));
+            items.extend(given.map(|f| PlanItem::Key(f.0.clone())));
+            return Some(items);
         }
         filled.lost.push((span, lost));
-        vec![]
+        None
     }
 
     /// One attribute or spread source (the element's attribute `seq`) of a component element.
@@ -532,8 +537,10 @@ impl FnCx<'_, '_> {
                 // spread.
                 let mut lets = vec![];
                 let fields = self.spread_fields(expr, None, &mut lets, true);
-                let mut items = self.lost_names(expr.span, &fields, filled, &mut lets);
-                items.extend(self.plan_sources(&fields));
+                let items = match self.lost_names(expr.span, &fields, filled, &mut lets) {
+                    Some(items) => items,
+                    None => self.plan_sources(&fields),
+                };
                 filled.plan.push((seq, items));
                 for (name, h, optional) in self.held_fields(fields, &mut lets) {
                     if let Some(i) = filled.fields.iter().position(|(n, _)| *n == name) {
