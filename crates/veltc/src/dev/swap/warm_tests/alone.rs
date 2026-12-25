@@ -108,6 +108,22 @@ function main() { console.log(shown(), pick(\"a\", \"b\"), pick([1] as readonly 
     );
 }
 
+/// The functions that give the defaults of the program's arrows to a call through an `any` are the
+/// finished program's (the unit once made those of every arrow again).
+#[test]
+fn an_edit_beside_an_arrow_with_a_default_is_checked_alone() {
+    alone(
+        "function by(): any { return (x: number, by = 2) => x * by; }
+function shown(n: number): string { return `${n}`; }
+function main() { console.log(shown(1), by()(3), by()(3, 4)); }
+",
+        &[
+            ("return `${n}`", "return `${n + 1}` + n"),
+            ("`${n + 1}` + n", "`${n + 1}` + (n - 1)"),
+        ],
+    );
+}
+
 /// An edit that concerns more than its function goes through the whole program, and says so.
 #[test]
 fn an_edit_that_changes_what_others_see_is_checked_in_the_whole_program() {

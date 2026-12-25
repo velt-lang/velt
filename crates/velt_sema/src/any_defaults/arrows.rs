@@ -16,12 +16,14 @@ use crate::hir::{self, Def, DefId, LocalId};
 
 /// Makes the functions of the program's arrows' defaults (module docs).
 pub(crate) fn default_fns(cx: &mut Ctx) {
-    cx.arrow_defaults.clear();
+    // Those of a finished unit stay: a reload's is the program but for what it edits.
+    let mut defaults = std::mem::take(&mut cx.arrow_defaults);
+    defaults.retain(|(.., f)| !cx.of_unit(*f));
+    cx.arrow_defaults = defaults;
     if cx.any.is_none() || cx.units_stage == crate::units::Stage::Std {
         return;
     }
-    let fns = crate::body::lazy_std::defs_of(cx, crate::units::kind::FN);
-    for d in fns.into_iter().map(|i| DefId(i as u32)) {
+    for d in cx.unit_defs().into_iter().map(|i| DefId(i as u32)) {
         let DefInfo::Fn(f) = &cx.info[d.0 as usize] else {
             continue;
         };
