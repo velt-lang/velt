@@ -1,6 +1,7 @@
 // The files a package is distributed with, and their checksum.
 
-import { mkdirSync, writeFileSync } from "velt/fs";
+import { mkdirSync, symlinkSync, writeFileSync } from "velt/fs";
+import { platform } from "velt/os";
 import { dirname, join } from "velt/path";
 import { describe, expect, it } from "velt/test";
 import { listFiles, packageChecksum } from "../../src/cache/contents";
@@ -51,6 +52,29 @@ describe("a package's files", () => {
     expect(packageChecksum(a)).toBe(sum);
     put(a, "src/lib.velt", "export function g() {}");
     expect(packageChecksum(a) == sum).toBe(false);
+  });
+
+  it("are its license files too, at its root and no links", () => {
+    const a = tempDir();
+    put(a, "package.velt", "");
+    put(a, "src/lib.velt", "");
+    const bare = packageChecksum(a);
+    for (const path of ["README.md", "docs/LICENSE", "COPYING.d/x", "UNLICENSE"]) {
+      put(a, path, "");
+    }
+    expect(packageChecksum(a)).toBe(bare);
+    const names = ["COPYING", "LICENSE-MIT", "Licence.txt", "NOTICE", "license.md"];
+    for (const name of names) {
+      put(a, name, "text");
+    }
+    if (platform() != "win32") {
+      symlinkSync("README.md", join(a, "LICENSE-LINK"));
+    }
+    expect(listFiles(a)).toEqual([...names, "package.velt", "src/lib.velt"]);
+    // What crates/vpm's test of the same files says.
+    expect(packageChecksum(a)).toBe(
+      "sha256:b12a8b5c2f1c72f12ef9f11b12251403cb21dd98202b8914ca4b9b16fcea12fb",
+    );
   });
 
   it("include the C sources of a manifest that lists some", () => {

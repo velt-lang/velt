@@ -31,6 +31,7 @@ export {
   C_HEADERS_FILE,
   checkPackagePaths,
   contentChecksum,
+  isLicenseFile,
   isSafePath,
   LEGACY_MANIFEST_FILE,
   MANIFEST_FILE,

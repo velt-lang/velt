@@ -71,6 +71,26 @@ async function uploadsAreChecked(run: Run): Promise<void> {
   check.answer("the same again", await client.upload(p, "1.0.0", body, sum, token), 409);
 }
 
+// The license files at a package's root are part of it; other files there aren't.
+async function licensesAreKept(run: Run): Promise<void> {
+  const p = run.name("licensed");
+  const files = [
+    file("LICENSE-MIT", "MIT License"),
+    file("NOTICE", "Notice"),
+    file("licence.txt", "text"),
+    ...packageFiles(p, "1.0.0"),
+  ];
+  const sum = contentChecksum(files);
+  const answer = await run.client.upload(p, "1.0.0", rawArchive(files), sum, run.users.alice);
+  run.check.answer("a package with license files", answer, 201);
+  const got = await run.client.call("GET", `${p}/1.0.0`);
+  const read = readArchive(got.bytes, (path: string): bool => true);
+  run.check.is("the licensed archive's checksum", contentChecksum(read), sum);
+  const other = run.name("readme");
+  const extra = [file("README.md", "# x"), ...packageFiles(other, "1.0.0")];
+  await refusal(run, "another file at the root", other, extra, "README.md");
+}
+
 // The refusal of an archive of `files`, as `name` 1.0.0.
 async function refusal(run: Run, what: string, name: string, files: ArchiveEntry[], words: string) {
   const sum = contentChecksum(files);
@@ -201,6 +221,7 @@ export const publishing: Case[] = [
   new Case("anyone reads a published version", readsArePublic),
   new Case("an upload is checked before anything is stored", uploadsAreChecked),
   new Case("a manifest is read as data, and refused by name", manifestsAreData),
+  new Case("license files at the root are part of a package", licensesAreKept),
   new Case("the index keeps what each version says", theIndexKeepsEachVersion),
   new Case("publishes of one package at the same time all count", publishesAtOnceAllCount),
   new Case("first publishes of a new name at the same time count once", firstPublishesAtOnce),

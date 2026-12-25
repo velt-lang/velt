@@ -26,6 +26,8 @@ export const OLD_MANIFEST_FILE = "package.vlt"; // velt-ext: keep
 export const C_HEADERS_FILE = "c-headers.json";
 /** What a package says of its prebuilt libraries (./native/native_libraries.velt). */
 export const NATIVE_LIBRARIES_FILE = "native-libraries.json";
+/** How the names of a package's license files begin, in any case (`LICENSE`, `license-mit.txt`). */
+const LICENSE_NAMES = ["license", "licence", "copying", "notice"];
 /** The directory of a package's sources. */
 export const SRC_DIR = "src";
 
@@ -46,6 +48,19 @@ export function isSafePath(path: string): bool {
     }
   }
   return true;
+}
+
+/**
+ * Whether `path` is a license file of a package, which is distributed with it: a file at its root
+ * whose name begins with `LICENSE`, `LICENCE`, `COPYING` or `NOTICE`, in any case. As
+ * crates/vpm/src/contents.rs decides: the content checksum depends on it.
+ */
+export function isLicenseFile(path: string): bool {
+  if (path.includes("/")) {
+    return false;
+  }
+  const lower = path.toLowerCase();
+  return LICENSE_NAMES.some((name) => lower.startsWith(name));
 }
 
 /** `u64`'s largest number, the largest a length line may have. */
@@ -160,8 +175,8 @@ function text(bytes: u8[], message: string): string {
 }
 
 /**
- * Checks that a package archive's entries are what a package may hold: `package.velt`, files
- * under `src/`, and files under the directory of its C sources (`nativeDir`, `native`, when it
+ * Checks that a package archive's entries are what a package may hold: `package.velt`, its license
+ * files (`isLicenseFile`), files under `src/`, and files under the directory of its C sources (`nativeDir`, `native`, when it
  * has them), with the record of its prebuilt libraries. Throws `ArchiveError` otherwise, or for a `velt.toml`.
  */
 export function checkPackagePaths(entries: ArchiveEntry[], nativeDir: string | null): void {
@@ -179,6 +194,7 @@ export function checkPackagePaths(entries: ArchiveEntry[], nativeDir: string | n
     const allowed =
       e.path == MANIFEST_FILE ||
       e.path == C_HEADERS_FILE ||
+      isLicenseFile(e.path) ||
       e.path.startsWith(`${SRC_DIR}/`) ||
       (
         nativeDir != null && (e.path == NATIVE_LIBRARIES_FILE || e.path.startsWith(`${nativeDir}/`))

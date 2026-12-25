@@ -1,5 +1,6 @@
 //! The contents of a package as distributed: `package.velt`, everything under `src/`, the record
-//! of its C declarations' header check (`c-headers.json`, [`crate::c_headers`]), and for a
+//! of its C declarations' header check (`c-headers.json`, [`crate::c_headers`]), its license files
+//! ([`is_license_file`]), and for a
 //! package with C libraries it builds (from `sources` or a Rust `crate`) those, without `.git/`
 //! and build output: a `target/` directly under `native/` or beside a `Cargo.toml` (a crate's
 //! `src/target/` is a module, and is shipped), and any `target/` under `src/`.
@@ -25,6 +26,7 @@ pub fn list_files(root: &Path) -> Result<Vec<String>, String> {
     if root.join(crate::c_headers::FILE).is_file() {
         files.push(crate::c_headers::FILE.to_string());
     }
+    files.extend(license_files(root)?);
     // An unreadable manifest has no C sources here; it is reported where it is parsed.
     let native = std::fs::read_to_string(&manifest)
         .ok()
@@ -40,6 +42,31 @@ pub fn list_files(root: &Path) -> Result<Vec<String>, String> {
         collect(&root.join(dir), dir, dir == C_SOURCES_DIR, &mut files)?;
     }
     files.sort();
+    Ok(files)
+}
+
+/// Whether `name`, at a package's root, is a license file, which is distributed with it: it begins
+/// with `LICENSE`, `LICENCE`, `COPYING` or `NOTICE`, in any case (`isLicenseFile` in
+/// `packages/registry-core/src/archive.velt`).
+fn is_license_file(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    ["license", "licence", "copying", "notice"]
+        .iter()
+        .any(|n| name.starts_with(n))
+}
+
+/// The license files at `root`: files, not links, as what a link leads to may be outside the package.
+fn license_files(root: &Path) -> Result<Vec<String>, String> {
+    let unread = |e| format!("cannot read `{}`: {e}", root.display());
+    let mut files = vec![];
+    for entry in std::fs::read_dir(root).map_err(unread)? {
+        let entry = entry.map_err(unread)?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        // Its own type: `file_type` follows no link.
+        if is_license_file(&name) && entry.file_type().map_err(unread)?.is_file() {
+            files.push(name);
+        }
+    }
     Ok(files)
 }
 
@@ -129,6 +156,40 @@ mod tests {
         assert_eq!(checksum(a).unwrap(), sum);
         write(a, "src/lib.velt", "export function g() {}");
         assert_ne!(checksum(a).unwrap(), sum);
+    }
+
+    #[test]
+    fn license_files_at_the_root_are_included() {
+        let tmp = tempfile::tempdir().unwrap();
+        let a = tmp.path();
+        write(a, "package.velt", "");
+        write(a, "src/lib.velt", "");
+        let bare = checksum(a).unwrap();
+        write(a, "README.md", "");
+        write(a, "docs/LICENSE", "");
+        write(a, "COPYING.d/x", "");
+        write(a, "UNLICENSE", "");
+        assert_eq!(checksum(a).unwrap(), bare);
+        let names = [
+            "COPYING",
+            "LICENSE-MIT",
+            "Licence.txt",
+            "NOTICE",
+            "license.md",
+        ];
+        for name in names {
+            write(a, name, "text");
+        }
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("README.md", a.join("LICENSE-LINK")).unwrap();
+        let mut expected = names.map(String::from).to_vec();
+        expected.extend(["package.velt".into(), "src/lib.velt".into()]);
+        assert_eq!(list_files(a).unwrap(), expected);
+        // What packages/vpm's test of the same files says.
+        assert_eq!(
+            checksum(a).unwrap(),
+            "sha256:b12a8b5c2f1c72f12ef9f11b12251403cb21dd98202b8914ca4b9b16fcea12fb"
+        );
     }
 
     #[test]

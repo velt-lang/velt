@@ -1,5 +1,5 @@
 // vpm (internal): a package's files as it is distributed: `package.velt`, everything under `src/`,
-// the record of its C declarations' header check (`c-headers.json`), and for a package whose manifest
+// the record of its C declarations' header check (`c-headers.json`), its license files (`isLicenseFile`), and for a package whose manifest
 // lists C `sources` their directory, without `target/` and `.git/`, and the checksums of its prebuilt
 // libraries (`native-libraries.json`). Listing, packing and
 // hashing use this one list, so the checksum of a source tree is the checksum of its copy in a
@@ -12,6 +12,7 @@ import {
   compareUtf8,
   contentChecksum,
   hasSources,
+  isLicenseFile,
   LEGACY_MANIFEST_FILE,
   MANIFEST_FILE,
   NATIVE_LIBRARIES_FILE,
@@ -20,7 +21,7 @@ import {
   readManifest,
   SRC_DIR,
 } from "registry-core";
-import { readDirSync, readFileBytesSync, readFileSync } from "velt/fs";
+import { lstatSync, readDirSync, readFileBytesSync, readFileSync } from "velt/fs";
 import { join } from "velt/path";
 import { isDirectory, isFile } from "../files/kind";
 import { VpmError } from "../vpm_error";
@@ -82,6 +83,12 @@ export function listFiles(root: string): string[] throws VpmError {
   try {
     if (isFile(join(root, C_HEADERS_FILE))) {
       files.push(C_HEADERS_FILE);
+    }
+    for (const name of readDirSync(root)) {
+      // Not a link: what it leads to may be outside the package.
+      if (isLicenseFile(name) && lstatSync(join(root, name)).isFile()) {
+        files.push(name);
+      }
     }
     if (isDirectory(join(root, SRC_DIR))) {
       collect(join(root, SRC_DIR), SRC_DIR, false, files);

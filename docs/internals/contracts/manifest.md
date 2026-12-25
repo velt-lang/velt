@@ -729,12 +729,14 @@ registry: "https://registry.example.com",
 - Index entries carry the version's `"description"` and `"keywords"` after
   `"checksum"` (omitted when absent), taken from the published `package.velt`, also by the server
   from the uploaded archive (never from request headers).
-- Archives (`packages/registry-core/src/archive.velt`) carry `package.velt` + `src/**` (+ `c-headers.json`, + for C
-  `sources` or a Rust `crate`, `native/` and `native-libraries.json`), without `.git/` and build output: any `target/` under
-  `src/`, and under `native/` the top one and one beside a `Cargo.toml` (a crate's
-  `src/target/` is a module, and ships); an archive with
-  any other path, such as a `velt.toml`, is rejected. Their checksum is the same content hash
-  `velt.lock.json` records, and every download is verified against it before it enters the cache.
+- Archives (`packages/registry-core/src/archive.velt`) carry `package.velt` + `src/**` (+
+  `c-headers.json`, + the license files at the package's root: regular files, not links, whose names
+  begin with `LICENSE`, `LICENCE`, `COPYING` or `NOTICE` in any case, + for C `sources` or a Rust
+  `crate`, `native/` and `native-libraries.json`), without `.git/` and build output: any `target/`
+  under `src/`, and under `native/` the top one and one beside a `Cargo.toml` (a crate's
+  `src/target/` is a module, and ships); an archive with any other path, such as a `velt.toml`, is
+  rejected. Their checksum is the same content hash `velt.lock.json` records, and every download is
+  verified against it before it enters the cache.
 - `https://` uses std's TLS with Mozilla's roots plus the PEM certificates in `$VELT_CA_FILE`; `http://` is plain TCP. Requests go through the proxy the
   environment sets (as curl reads it): `https_proxy` / `HTTPS_PROXY` for
   `https://` (a `CONNECT` tunnel, TLS to the origin inside it), `http_proxy` for `http://` (the
