@@ -506,6 +506,7 @@ fn done(cx: &mut Ctx, node: Node) {
     // A try outside every body cuts the lists to what they were, and unchecks these.
     cx.checked.push(node.bare());
     node.write_out(cx);
+    cx.places_done();
 }
 
 /// The body being checked reads something whose type is not known yet, as it is being checked
