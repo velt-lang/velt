@@ -243,6 +243,7 @@ pub(crate) fn check_definitions(cx: &mut Ctx) {
             // What a hint may name (`throws::hints`): the definitions collected, before the
             // bodies make closures.
             cx.collected_defs = cx.defs.len();
+            crate::body::iface_defaults(cx, 0);
             crate::decorators::check(cx, 0);
             crate::body::expr::virtual_defaults::build_fill_bodies(cx, 0);
             crate::body::check_bodies(cx);
@@ -282,6 +283,7 @@ pub(crate) fn check_definitions(cx: &mut Ctx) {
         let from = crate::collect::collect_app(cx, &app);
         cx.collected_defs = cx.defs.len();
         cx.move_hints(from.defs as usize);
+        crate::body::iface_defaults(cx, from.defs);
         crate::decorators::check(cx, from.defs);
         crate::global_this::declare(cx);
         // What a check that expects views demands, as a whole-program check does before its
