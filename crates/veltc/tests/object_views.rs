@@ -79,15 +79,20 @@ fn vir_of(name: &str, views: bool) -> String {
 
 /// The VIR of the program `src` (`name` in messages), with or without views.
 fn vir_of_source(name: &str, src: &str, views: bool) -> String {
+    vir_with(name, src, (!views).then_some("VELT_NO_OBJECT_VIEWS"))
+}
+
+/// The VIR of the program `src` (`name` in messages), with the environment variable `switch` on.
+fn vir_with(name: &str, src: &str, switch: Option<&str>) -> String {
     let dir = test_dir::TestDir::new();
     std::fs::write(dir.path().join("main.velt"), src).unwrap();
     let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
     cmd.args(["build", "main.velt", "--emit", "vir"])
         .current_dir(dir.path());
-    match views {
-        true => cmd.env_remove("VELT_NO_OBJECT_VIEWS"),
-        false => cmd.env("VELT_NO_OBJECT_VIEWS", "1"),
-    };
+    (cmd.env_remove("VELT_NO_OBJECT_VIEWS")).env_remove("VELT_VIEWS_ROUND");
+    if let Some(switch) = switch {
+        cmd.env(switch, "1");
+    }
     let out = cmd.output().unwrap();
     assert!(
         out.status.success(),
@@ -95,6 +100,26 @@ fn vir_of_source(name: &str, src: &str, views: bool) -> String {
         String::from_utf8_lossy(&out.stderr)
     );
     String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+/// Views found once the bodies are checked (velt_sema `view_refusal/early.rs`) make the program that
+/// a round of its own for them makes.
+#[test]
+fn views_known_early_make_the_same_program() {
+    for name in ["any_view_forms", "any_write_generic_opt", "views_table"] {
+        let golden = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/golden/lang")
+            .join(format!("{name}.velt"));
+        let src = std::fs::read_to_string(golden).unwrap();
+        let (early, round) = (
+            vir_with(name, &src, None),
+            vir_with(name, &src, Some("VELT_VIEWS_ROUND")),
+        );
+        assert!(
+            early == round,
+            "{name}: another program with views known early"
+        );
+    }
 }
 
 #[test]

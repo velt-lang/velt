@@ -58,6 +58,7 @@ impl<'m> Ctx<'m> {
             program_walk: false,
             copies_checked: false,
             members_asked: false,
+            views_early: Default::default(),
             takes_never: false,
             unit_glue: FxHashSet::default(),
             unit_sums: Default::default(),
