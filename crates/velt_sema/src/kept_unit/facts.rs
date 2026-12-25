@@ -233,15 +233,20 @@ fn into<K: Hash + Eq + Clone, V: Clone>(
     to.extend(from.iter().map(|(k, v)| (k.clone(), v.clone())));
 }
 
-/// Is every deferred type the unit reduced one of the finished `program`, reduced to the same? (Asked
-/// once `cx` erases types as that program was, which has its reductions erased.)
-pub(super) fn same_reductions(cx: &mut Ctx, program: &Program) -> bool {
+/// The first deferred type the unit reduced that the finished `program` has not, or has reduced to
+/// another type, as text. (Asked once `cx` erases types as that program was, which has its
+/// reductions erased.)
+pub(super) fn other_reduction(cx: &mut Ctx, program: &Program) -> Option<String> {
     let reduced: Vec<_> = (cx.type_level.reduced.iter())
         .map(|(t, r)| (*t, *r))
         .collect();
-    (reduced.into_iter()).all(|(t, r)| {
+    (reduced.into_iter()).find_map(|(t, r)| {
         let (t, r) = (cx.erase_type(t), cx.erase_type(r));
-        program.type_ops.get(&t) == Some(&r)
+        let was = program.type_ops.get(&t).copied();
+        (was != Some(r)).then(|| {
+            let was = was.map_or("nothing".into(), |w| cx.display(w));
+            format!("`{}`: {was}, now {}", cx.display(t), cx.display(r))
+        })
     })
 }
 
