@@ -313,7 +313,7 @@ const KNOWN: &[(&str, Kind)] = &[
     // The promise of a rejected `any` is started by another function of std's (#7271).
     (
         "golden/lang/rejected_closure_object_panics.velt",
-        Kind::Vir("static# \" at std/lang/hooks/sched.velt::\""),
+        Kind::Vir("static# align= \" at std/lang/hooks/sched.velt::\""),
     ),
 ];
 
