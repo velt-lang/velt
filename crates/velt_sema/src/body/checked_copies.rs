@@ -499,6 +499,7 @@ impl FnCx<'_, '_> {
             && path
             && narrowed
             && self.cleared_operand(inner, false).is_some()
+            && !token.is_some_and(|t| self.stays_as_tested(t))
             && !self.loses_facts(&name.name);
         if !path || !narrowed || !(whole || cleared) {
             if !path && self.only_shown(inner, name) {
