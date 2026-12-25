@@ -145,6 +145,11 @@ impl LiteralEdit {
         if p.super_calls.iter().any(|s| moved(s) != *s) {
             p.super_calls = p.super_calls.iter().map(moved).collect();
         }
+        let orders = p.literal_orders.iter_mut().map(|(s, _)| s);
+        let arrows = p.arrow_defaults.iter_mut().map(|(s, ..)| s);
+        for s in orders.chain(arrows).chain(&mut p.object_views.casts) {
+            *s = moved(s);
+        }
         Ok(())
     }
 }
@@ -165,6 +170,10 @@ impl Put<'_> {
 }
 
 impl VisitMut for Put<'_> {
+    fn block(&mut self, b: &mut Block) {
+        self.span(&mut b.span);
+    }
+
     fn stmt(&mut self, s: &mut Stmt) {
         self.span(&mut s.span);
     }
