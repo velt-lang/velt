@@ -78,6 +78,7 @@ impl Facts {
             alloc_sites
             gen_frames
             frozen_arrays
+            never_fns
         }
     }
 }
