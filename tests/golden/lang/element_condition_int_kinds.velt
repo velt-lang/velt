@@ -1,0 +1,70 @@
+// check: no leaks
+// A condition on an array element with an index of each integer type, and with one converted to
+// another type between the test and the read: the read is checked on its own where the
+// conversion may change the index (#7027).
+
+class Row {
+  cells: i64[] = [];
+}
+
+function made(n: i32): i64[] {
+  const xs: i64[] = [];
+  for (let i: i32 = 0; i < n; i++) xs.push((i % 3) as i64);
+  return xs;
+}
+
+function signed(xs: i64[], a: i8, b: i16, c: i32, d: i64): string {
+  let s = "";
+  if (xs[a]) s += "a";
+  if (xs[b]) s += "b";
+  if (xs[c]) s += "c";
+  if (xs[d]) s += "d";
+  return s + (xs[a] || 7) + (xs[d] || 7);
+}
+
+function unsigned(xs: i64[], a: u8, b: u32, c: u64, d: usize): string {
+  let s = "";
+  if (xs[a]) s += "a";
+  if (xs[b]) s += "b";
+  if (xs[c]) s += "c";
+  if (d < xs.length && xs[d] > 0) s += "d";
+  return s + (xs[b] || 7);
+}
+
+function rows(r: Row[], i: i32, j: i32): string {
+  return (r[i] ? "row" : "none") + (r[i]?.cells[j] ? "cell" : "empty");
+}
+
+/** `200 as i8` is -56, and `300 as u8` is 44: an index the test did not see. */
+function narrowed(xs: i64[], i: i32): string {
+  if (i >= 0 && i < xs.length && xs[i as i8]) {
+    return "read";
+  }
+  return "no";
+}
+
+function wrapped(xs: i64[], i: i32): string {
+  if ((i as u8) >= 0 && (i as u8) < xs.length && xs[i]) {
+    return "read";
+  }
+  return "no";
+}
+
+function main() {
+  const xs = made(100);
+  for (const k of [-128, -1, 0, 1, 2, 99, 100, 127] as i32[]) {
+    console.log(k, signed(xs, k as i8, k as i16, k, k as i64));
+    if (k >= 0) console.log(k, unsigned(xs, k as u8, k as u32, k as u64, k as usize));
+  }
+  console.log(signed(xs, 1, -32768, -2147483648, -9223372036854775808));
+  console.log(unsigned(xs, 255, 4294967295, 18446744073709551615, 18446744073709551615));
+  const r = new Row();
+  r.cells.push(0, 5);
+  console.log(rows([r], 0, 1), rows([r], 0, 0), rows([r], 0, -1), rows([r], 1, 1), rows([r], -1, 0));
+  console.log(narrowed(xs, 1), narrowed(xs, 3), wrapped(xs, 4));
+  const many = made(301);
+  console.log(narrowed(many, 257), wrapped(many, 299));
+  console.log(narrowed(many, 200));
+}
+
+main();
