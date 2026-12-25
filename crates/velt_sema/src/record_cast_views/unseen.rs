@@ -22,7 +22,7 @@ impl Casts<'_, '_> {
         !self.defines
             && match c.of {
                 Source::New(_) => true,
-                Source::Call(d) => self.returns_new(d),
+                Source::Call(_) | Source::Arrow(_) => self.is_new(c.of),
                 Source::Var(v) => self.only_filled(self.var(v), c),
                 Source::Other => false,
             }
@@ -89,6 +89,7 @@ impl Casts<'_, '_> {
         match s {
             Source::New(_) => true,
             Source::Call(d) => self.returns_new(d),
+            Source::Arrow(v) => self.arrow(v).is_some_and(|d| self.returns_new(d)),
             _ => false,
         }
     }

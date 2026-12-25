@@ -62,6 +62,8 @@ struct Casts<'a, 'm> {
     loops: Vec<(DefId, Span)>,
     /// What the variables that hold records are given where they are declared.
     given: FxHashMap<Var, (Span, Source)>,
+    /// The arrow functions variables hold.
+    arrows: FxHashMap<Var, DefId>,
     /// Where such a variable is used otherwise than to read or write its record's entries.
     shared: Vec<(Var, DefId, Span)>,
     /// Where the entries of a variable's record are read or written.
@@ -275,6 +277,9 @@ impl Visit for Casts<'_, '_> {
             init: Some(init),
         } = &s.kind
         {
+            if let E::Closure(c) = init.kind {
+                self.arrows.insert(Var::Local(self.f, *local), c);
+            }
             if self.cx.view_record(init.ty).is_some() {
                 let given = (s.span, self.source(init));
                 self.given.insert(Var::Local(self.f, *local), given);
@@ -582,6 +587,7 @@ impl Ctx<'_> {
             calls: vec![],
             loops: vec![],
             given: FxHashMap::default(),
+            arrows: FxHashMap::default(),
             shared: vec![],
             receivers: FxHashSet::default(),
             entries: vec![],
@@ -619,6 +625,9 @@ impl Ctx<'_> {
                 continue;
             };
             out.globals.extend(out.cast(init).map(|c| (d, c)));
+            if let E::Closure(c) = init.kind {
+                out.arrows.insert(Var::Global(d), c);
+            }
             if self.view_record(init.ty).is_some() {
                 let given = (init.span, out.source(init));
                 out.given.insert(Var::Global(d), given);

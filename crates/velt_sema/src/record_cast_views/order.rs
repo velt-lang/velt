@@ -23,6 +23,8 @@ pub(super) enum Source {
     Var(Var),
     /// What a call of this function returns.
     Call(DefId),
+    /// What a call of the arrow function this variable holds returns.
+    Arrow(Var),
     /// A literal, there.
     New(Span),
     Other,
@@ -71,6 +73,17 @@ impl Casts<'_, '_> {
                     ..
                 },
             ) if !std_def(self.cx, *d) => Source::Call(*d),
+            (
+                ..,
+                E::Call {
+                    callee: Callee::Indirect(f),
+                    ..
+                },
+            ) => match (variable(f), global(f)) {
+                (Some(l), _) => Source::Arrow(Var::Local(self.f, l)),
+                (_, Some(d)) => Source::Arrow(Var::Global(d)),
+                _ => Source::Other,
+            },
             _ => Source::Other,
         }
     }
@@ -115,8 +128,15 @@ impl Casts<'_, '_> {
                 self.by.literals.borrow_mut().insert((d, hops), one);
                 one
             }
+            Source::Arrow(v) => self.literal(Source::Call(self.arrow(v)?), hops),
             Source::Other => None,
         }
+    }
+
+    /// The function the variable `v`, never given another, holds.
+    pub(super) fn arrow(&self, v: Var) -> Option<DefId> {
+        let v = self.var(v);
+        (self.arrows.get(&v).copied()).filter(|_| !self.by.assigned.contains(&v))
     }
 
     /// Is the write `w` over before anything but its function's reads and writes of entries has
