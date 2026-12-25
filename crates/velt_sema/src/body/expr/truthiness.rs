@@ -91,12 +91,9 @@ impl FnCx<'_, '_> {
                 self.compare(BinOp::NotEq, len, zero)
             }
             Test::Option(p) => self.option_truthy(h, p),
-            Test::Union => {
-                let test = self
-                    .map_members(h, b, &mut |s, v| Some(s.truthy(v)))
-                    .expect("ICE: truthiness of a union value");
-                self.undefined_arm(test, |s| s.bool_const(false, span))
-            }
+            Test::Union => self
+                .map_members(h, b, &mut |s, v| Some(s.truthy(v)))
+                .expect("ICE: truthiness of a union value"),
             Test::Enum(d) => self.enum_truthy(h, d),
             Test::Const(c) => self.then_const(h, c),
             Test::Object if self.may_hold_nothing(h.ty) => {

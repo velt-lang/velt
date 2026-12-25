@@ -1,0 +1,125 @@
+// check: no leaks
+// What flow narrowing leaves of an unset union field, which is `undefined` (#4191): once the tests
+// for an object ruled that out, the rest of the union is taken as if it held a value. No read, test
+// or conversion of it stops the program; only a member taken out of it would, as in JavaScript.
+class Box {
+  v: number;
+  constructor(v: number) {
+    this.v = v;
+  }
+}
+
+function isText(s: string): string {
+  return s ? "text " + s : "no text";
+}
+function isSet(x: unknown): boolean {
+  return x ? true : false;
+}
+function isTwo(x: Box | string): string {
+  return x ? typeof x : "none";
+}
+function orNothing(x: Box | string | undefined): boolean {
+  return x === undefined;
+}
+
+class R {
+  u: Box | string;
+  n: number | Box | string;
+  e: Error | string;
+  c: string | number | Map<string, number> | number[];
+  f: string | (() => string);
+
+  constructor() {
+    this.all();
+    this.u = "s";
+    this.n = 1;
+    this.e = "e";
+    this.c = 0;
+    this.f = "f";
+    this.all();
+    this.u = new Box(1);
+    this.n = new Box(2);
+    this.e = new Error("m");
+    this.c = [1];
+    this.f = () => "called";
+    this.all();
+  }
+
+  all(): void {
+    this.text();
+    this.object();
+    this.three();
+    this.fields();
+    this.converted();
+  }
+
+  // Narrowed to its text.
+  text(): void {
+    const x = this.u;
+    if (x instanceof Box) {
+      console.log("box", x.v);
+      return;
+    }
+    console.log(x ? "text" : "none", x === "s", !x, isText(x));
+  }
+
+  // Narrowed to its object.
+  object(): void {
+    const x = this.u;
+    if (typeof x !== "string") {
+      console.log(x ? "object" : "none", x === undefined, x == null, typeof x, !x);
+      console.log(x === this.u, x !== this.u, x, isSet(x), x instanceof Box);
+      const any: any = x;
+      console.log(any);
+    }
+  }
+
+  // Three members, narrowed to two.
+  three(): void {
+    const x = this.n;
+    if (typeof x !== "number") {
+      const y: Box | string = x;
+      console.log(isTwo(x), typeof y, y ? 1 : 0);
+    }
+    if (typeof x !== "string") {
+      console.log(typeof x, x === 1, x ? 1 : 0);
+    }
+    if (typeof x === "string") {
+      console.log("string");
+    } else if (typeof x === "number") {
+      console.log("number");
+    } else if (x instanceof Box) {
+      console.log("box");
+    } else {
+      console.log("neither");
+    }
+  }
+
+  // The field itself, tested and then read.
+  fields(): void {
+    const m = this.e instanceof Error ? this.e.message : this.e;
+    const t = typeof this.f === "function" ? this.f() : this.f;
+    console.log(m || "no message", t ? t : "empty");
+    const c = this.c;
+    let size = 0;
+    if (c instanceof Map) {
+      size = c.size;
+    } else if (Array.isArray(c)) {
+      size = c.length;
+    } else {
+      size = c ? 1 : 0;
+    }
+    console.log(size);
+  }
+
+  // Given to a wider type.
+  converted(): void {
+    const x: unknown = this.u;
+    const wide: Box | string | number = this.u;
+    const maybe: Box | string | undefined = this.u;
+    console.log(x ? 1 : 0, typeof x, x === undefined, typeof wide, wide ? 1 : 0);
+    console.log(maybe === undefined, typeof maybe, orNothing(this.u), isSet(this.u));
+    console.log(JSON.stringify([this.u]), `${this.u}`, "" + (this.u ? 1 : 0));
+  }
+}
+new R();

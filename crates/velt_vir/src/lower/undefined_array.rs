@@ -178,15 +178,6 @@ impl FnLower<'_, '_> {
         Operand::Copy(out)
     }
 
-    /// The union the member read `e` is of and its type, where that may be `undefined`.
-    fn undefined_union_of<'a>(&mut self, e: &'a hir::Expr) -> Option<(&'a hir::Expr, TyId)> {
-        let hir::ExprKind::UnwrapVariant { expr, .. } = &e.kind else {
-            return None;
-        };
-        let t = self.sub(expr.ty);
-        self.may_be_undefined(t).then_some((&**expr, t))
-    }
-
     /// Whether `e`'s type never holds the `undefined` box: `MayBeUndefined(e)` is `false`, and
     /// sema's `If` on it lowers only its other branch, the code of a program without the box.
     pub(super) fn never_undefined(&mut self, e: &hir::Expr) -> bool {

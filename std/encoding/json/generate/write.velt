@@ -133,6 +133,8 @@ function body(req: InstanceRequest, out: Output, keyed: bool, raw: bool): void {
     }
     out.line(`w.append("]");`);
   } else if (t.kind == "union") {
+    // One read from a field a constructor hasn't assigned yet is `undefined`.
+    out.line(`if (${v} === undefined) { w.append("null"); return; }`);
     for (let i: i64 = 0; i < (t.arms.length as i64); i++) {
       out.line(`if (__arm(${v}, ${i})) {`);
       writeValue(out, model, t.arms[i], v, key, raw);

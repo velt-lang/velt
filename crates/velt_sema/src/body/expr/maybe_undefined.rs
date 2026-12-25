@@ -9,6 +9,7 @@
 use velt_common::Span;
 
 use super::truthiness::Test;
+use crate::any::Dynamic;
 use crate::body::places::{is_path, is_place, set_place_mode};
 use crate::body::{FnCx, LocalKind, Want};
 use crate::hir::{self, ExprKind as H, TyId, TyKind, UseMode};
@@ -29,6 +30,56 @@ impl FnCx<'_, '_> {
         set_place_mode(&mut held, hir::UseMode::Borrow);
         let b = self.cx.ty.bool_;
         Some(self.intrinsic(hir::Intrinsic::MayBeUndefined, vec![held], b, span))
+    }
+
+    /// The `undefined` of an unset field as a value of type `t`, what a union that holds it is
+    /// converted to: itself in an `any`, an `unknown` and another union, and the falsy value of a
+    /// primitive type, which no test tells from it (`x instanceof Box ? "" : x` is a `string`).
+    /// `None` for an object type, no value of which it can be.
+    pub(crate) fn union_undefined_as(&mut self, t: TyId, span: Span) -> Option<hir::Expr> {
+        match self.cx.dynamic(t) {
+            Some(Dynamic::Any | Dynamic::Unknown) => {
+                return Some(self.dynamic_nothing(hir::Nothing::Undefined, t, span));
+            }
+            Some(_) => return None,
+            None => {}
+        }
+        let lit = match self.cx.ty.kind(t) {
+            TyKind::Str => hir::Lit::Str(String::new()),
+            TyKind::Float(_) => hir::Lit::Float(0.0),
+            TyKind::Int(_) => hir::Lit::Int(0),
+            TyKind::Bool => hir::Lit::Bool(false),
+            TyKind::Option(_, n) if n.has_undefined() => hir::Lit::Null,
+            _ if self.cx.union_def(t).is_some() => hir::Lit::Null,
+            _ => return None,
+        };
+        Some(self.mk(H::Lit(lit), t, span))
+    }
+
+    /// `s === undefined` (`answer` where it is) of the union `s`, whose type has no nothing: a
+    /// match whose one test is for the `undefined` of an unset field.
+    pub(super) fn undefined_union_test(
+        &mut self,
+        s: hir::Expr,
+        answer: bool,
+        span: Span,
+    ) -> Result<hir::Expr, hir::Expr> {
+        if !self.object_union(s.ty) {
+            return Err(s);
+        }
+        let b = self.cx.ty.bool_;
+        let lit = |cx: &Self, x| cx.mk(H::Lit(hir::Lit::Bool(x)), b, span);
+        let rest = hir::Arm {
+            pat: self.pat(hir::PatKind::Wildcard, s.ty, span),
+            guard: None,
+            body: lit(self, !answer),
+        };
+        let kind = H::Match {
+            scrutinee: Box::new(s),
+            arms: vec![rest],
+        };
+        let test = self.mk(kind, b, span);
+        Ok(self.undefined_arm(test, |cx| lit(cx, answer)))
     }
 
     /// The match `e` over the members of a union with an arm for the `undefined` of an unset field

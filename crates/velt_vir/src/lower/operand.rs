@@ -183,12 +183,15 @@ impl FnLower<'_, '_> {
 
     /// The `null` value of an option type.
     pub(super) fn none_value(&mut self, opt: TyId) -> Operand {
+        if self.cx.is_union(opt) {
+            return self.undefined_of(opt);
+        }
         match self.cx.ty(opt) {
             Ty::Ptr => cint(0, Ty::Ptr),
             Ty::Bool => Operand::Const(Const::Bool(false), Ty::Bool),
             Ty::Agg(a) => {
                 let TyKind::Option(inner, _) = self.cx.kind(opt) else {
-                    return self.undefined_of(opt);
+                    ice("null of a non-option type")
                 };
                 let vt = self.cx.ty(inner);
                 let payload = self.zero_value(vt);

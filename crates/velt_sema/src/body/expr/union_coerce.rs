@@ -320,15 +320,10 @@ impl FnCx<'_, '_> {
             arms,
         };
         let e = self.mk(kind, exp, span);
-        // The `undefined` of an unset field (#4191), as an `any` holds it, or a wider union.
-        if self.any_ty() == Some(exp) {
-            let undefined = |s: &mut Self| s.dynamic_nothing(hir::Nothing::Undefined, exp, span);
-            return Ok(self.undefined_arm(e, undefined));
-        }
-        let wide = self.cx.union_members(exp).unwrap_or_default();
-        Ok(match src.iter().all(|m| wide.contains(m)) {
-            true => self.undefined_arm(e, |s| s.mk(H::Lit(hir::Lit::Null), exp, span)),
-            false => e,
+        // The `undefined` of an unset field (#4191), as `exp` holds it.
+        Ok(match self.union_undefined_as(exp, span) {
+            Some(undefined) => self.undefined_arm(e, |_| undefined),
+            None => e,
         })
     }
 

@@ -23,20 +23,41 @@ impl FnLower<'_, '_> {
     /// `Truthy(a)`: a `Bool` operand.
     pub(super) fn truthy_intrinsic(&mut self, a: &hir::Expr) -> Operand {
         let t = self.sub(a.ty);
-        let v = self.expr(a);
-        let p = self.place_of(v, t);
-        let out = Place::local(self.temp(Ty::Bool));
-        self.truthy_into(&out, &p, t);
-        Operand::Copy(out)
+        self.unless_undefined(a, false, |lw, p, out| lw.truthy_into(out, p, t))
     }
 
     /// `IsNull(a)` / `IsNullish(a)` (`loose`): a `Bool` operand.
     pub(super) fn null_intrinsic(&mut self, a: &hir::Expr, loose: bool) -> Operand {
         let t = self.sub(a.ty);
+        self.unless_undefined(a, loose, |lw, p, out| lw.null_into(out, p, t, loose))
+    }
+
+    /// The `Bool` that `test` writes for the value of `a`, or `answer` where `a` is a member read of
+    /// a union that is `undefined` (undefined_union.rs).
+    fn unless_undefined(
+        &mut self,
+        a: &hir::Expr,
+        answer: bool,
+        test: impl FnOnce(&mut Self, &Place, &Place),
+    ) -> Operand {
+        let t = self.sub(a.ty);
+        if self.undefined_union_of(a).is_none() {
+            let v = self.expr(a);
+            let p = self.place_of(v, t);
+            let out = Place::local(self.temp(Ty::Bool));
+            test(self, &p, &out);
+            return Operand::Copy(out);
+        }
+        let out = Place::local(self.temp(Ty::Bool));
+        let after = self.when_union_undefined(a, |lw| {
+            lw.assign(out.clone(), Rvalue::Use(bool_const(answer)));
+        });
+        self.push_scope(super::ScopeKind::Temps);
         let v = self.expr(a);
         let p = self.place_of(v, t);
-        let out = Place::local(self.temp(Ty::Bool));
-        self.null_into(&out, &p, t, loose);
+        test(self, &p, &out);
+        self.pop_scope();
+        self.unset_join(after);
         Operand::Copy(out)
     }
 

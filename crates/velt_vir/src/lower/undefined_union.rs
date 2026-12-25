@@ -12,8 +12,8 @@ use std::rc::Rc;
 
 use velt_sema::hir::{self, TyId, TyKind};
 
-use super::{cint, Cx, FnLower};
-use crate::vir::{BlockId, Operand, Place, Proj, Rvalue, Terminator, Ty};
+use super::{cint, Cx, FnLower, ScopeKind};
+use crate::vir::{BlockId, Const, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
 /// Where Node reads a member of `undefined`; which one isn't known where no member is found.
 const NO_MEMBER: &str = "TypeError: Cannot read properties of undefined";
@@ -62,7 +62,7 @@ impl Cx<'_> {
     }
 
     /// Is `t` a union whose values may be `undefined`: one a field a constructor may leave unset
-    /// has as its type, or a wider one its value is converted to?
+    /// has as its type, or one with a member of it, which its value may be converted to?
     fn may_be_undefined_union(&mut self, t: TyId) -> bool {
         if self.hir.unset_fields().is_empty() || !self.is_union(t) {
             return false;
@@ -72,7 +72,7 @@ impl Cx<'_> {
             return unions.generic;
         }
         let members = self.members_of(t);
-        (unions.fields.iter()).any(|f| f.iter().all(|m| members.contains(m)))
+        (unions.fields.iter()).any(|f| f.iter().any(|m| members.contains(m)))
     }
 }
 
@@ -142,16 +142,230 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// `undefined` as a value of the union type `t`.
+    /// `undefined` converted to the union type `t`: its tag there, or the zero of a union without
+    /// one (`string | number`), a value as for a field of that type. A union whose values aren't
+    /// tested for it can't take it: the program stops.
     pub(super) fn undefined_of(&mut self, t: TyId) -> Operand {
-        let Some(tag) = self.undefined_tag(t) else {
-            super::ice("null of a type without one")
-        };
         let vt = self.cx.ty(t);
+        let Some(tag) = self.undefined_tag(t) else {
+            return self.zero_value(vt);
+        };
+        if !self.may_be_undefined(t) {
+            self.no_member_panic();
+            let next = self.new_block();
+            self.switch_to(next);
+        }
         let v = Place::local(self.temp(vt));
         let at = super::operand::proj(&v, Proj::Field(0));
         self.assign(at, Rvalue::Use(tag));
         Operand::Copy(v)
+    }
+
+    /// `undefined` as a value of the union or option type `t`. An option's payload is a union with
+    /// the tag too: what assigned it narrowed the variable to its payload, which is read then.
+    pub(super) fn undefined_nothing(&mut self, t: TyId) -> Operand {
+        let none = self.none_value(t);
+        let u = self.present_ty(t);
+        let tag = match u != t && self.may_be_undefined(u) {
+            true => self.undefined_tag(u),
+            false => None,
+        };
+        let Some(tag) = tag else {
+            return none;
+        };
+        let vt = self.cx.ty(t);
+        let v = Place::local(self.copy_to_temp(none, vt));
+        let payload = self.some_payload(&v, t);
+        self.assign(
+            super::operand::proj(&payload, Proj::Field(0)),
+            Rvalue::Use(tag),
+        );
+        Operand::Copy(v)
+    }
+
+    /// The union the member read `e` (also shared) is of, and its type, where that may be
+    /// `undefined`.
+    pub(super) fn undefined_union_of<'a>(
+        &mut self,
+        e: &'a hir::Expr,
+    ) -> Option<(&'a hir::Expr, TyId)> {
+        let mut e = super::unset_reads::unshared(e);
+        // A member made a union again (`x === this.u` with `x` narrowed).
+        while let hir::ExprKind::Upcast(x) = &e.kind {
+            e = super::unset_reads::unshared(x);
+        }
+        let hir::ExprKind::UnwrapVariant { expr, .. } = &e.kind else {
+            return None;
+        };
+        let t = self.sub(expr.ty);
+        self.may_be_undefined(t).then_some((&**expr, t))
+    }
+
+    /// Where the member read `e` is of a union that is `undefined`, runs `undefined` instead of
+    /// what follows (`unset_join`), which then reads the member.
+    pub(super) fn when_union_undefined(
+        &mut self,
+        e: &hir::Expr,
+        undefined: impl FnOnce(&mut Self),
+    ) -> Option<BlockId> {
+        let (union, t) = self.undefined_union_of(e)?;
+        let p = self.place_expr(union);
+        Some(self.when_slot_empty(&p, t, undefined))
+    }
+
+    /// `lhs op rhs`, of type `ty`; `==` and `!=` ask for `undefined` first ([`Self::undefined_eq`]).
+    pub(super) fn binary_of(
+        &mut self,
+        op: hir::BinOp,
+        lhs: &hir::Expr,
+        rhs: &hir::Expr,
+        ty: TyId,
+    ) -> Operand {
+        if let Some(v) = self.float_param_ordering(op, lhs, rhs, ty) {
+            return v;
+        }
+        if let Some(v) = self.any_string_test(op, lhs, rhs) {
+            return v;
+        }
+        let compare = |lw: &mut Self| {
+            let later = lw.later_of(rhs);
+            let l = lw.expr_held(lhs, later);
+            let r = lw.expr(rhs);
+            lw.binop(op, l, r, lhs.ty, ty)
+        };
+        let tested = matches!(op, hir::BinOp::Eq | hir::BinOp::NotEq)
+            && [lhs, rhs]
+                .into_iter()
+                .any(|x| self.undefined_union_of(x).is_some());
+        match tested {
+            true => self.undefined_eq(op == hir::BinOp::Eq, (lhs, rhs), compare),
+            false => compare(self),
+        }
+    }
+
+    /// The value `build` makes of the member read `e`, of type `ty`, in an owned temporary: a union
+    /// or an option again, which is `undefined` (an option's nothing) where `e`'s union is. `None`
+    /// for a value that isn't one of those.
+    pub(super) fn undefined_kept(
+        &mut self,
+        e: &hir::Expr,
+        ty: TyId,
+        build: impl FnOnce(&mut Self) -> Operand,
+    ) -> Option<Operand> {
+        self.undefined_union_of(e)?;
+        let vt = self.cx.ty(ty);
+        let out = self.temp(vt);
+        let at = Place::local(out);
+        let after = self.when_union_undefined(e, |lw| {
+            let undefined = lw.undefined_nothing(ty);
+            lw.assign(at.clone(), Rvalue::Use(undefined));
+        });
+        self.push_scope(ScopeKind::Temps);
+        let v = build(self);
+        if let Operand::Copy(p) = &v {
+            self.take_temp(p);
+        }
+        self.assign(at.clone(), Rvalue::Use(v));
+        self.pop_scope();
+        self.unset_join(after);
+        self.own_temp(out, ty);
+        Some(Operand::Copy(at))
+    }
+
+    /// The member read `e` as an `any` or `unknown` of type `ty` (implementation `impl_index`),
+    /// `undefined` where its union is; `None` for any other value.
+    pub(super) fn undefined_to_dyn(
+        &mut self,
+        e: &hir::Expr,
+        impl_index: u32,
+        ty: TyId,
+    ) -> Option<Operand> {
+        if !self.cx.is_dynamic(ty)
+            || self.cx.is_narrow_dynamic(ty)
+            || !self.cx.is_any_impl(impl_index)
+        {
+            return None;
+        }
+        self.undefined_union_of(e)?;
+        let vt = self.cx.ty(ty);
+        let out = self.temp(vt);
+        let at = Place::local(out);
+        let after =
+            self.when_union_undefined(e, |lw| lw.any_nothing_into(hir::Nothing::Undefined, &at));
+        self.push_scope(ScopeKind::Temps);
+        let v = self.member_to_dyn(e, impl_index, ty);
+        // What the join owns, as the `undefined` frees nothing.
+        let owned = matches!(&v, Operand::Copy(p) if self.take_temp(p));
+        self.assign(at.clone(), Rvalue::Use(v));
+        self.pop_scope();
+        self.unset_join(after);
+        if owned {
+            self.own_temp(out, ty);
+        }
+        Some(Operand::Copy(at))
+    }
+
+    /// `a == b` (`eq`, else `a != b`), given by `compare`, where a side is a member read of a
+    /// union that may be `undefined`: that equals no value.
+    pub(super) fn undefined_eq(
+        &mut self,
+        eq: bool,
+        (a, b): (&hir::Expr, &hir::Expr),
+        compare: impl FnOnce(&mut Self) -> Operand,
+    ) -> Operand {
+        let bool_const = |b| Rvalue::Use(Operand::Const(Const::Bool(b), Ty::Bool));
+        let out = Place::local(self.temp(Ty::Bool));
+        let bt = self.sub(b.ty);
+        let other = match self.undefined_union_of(b) {
+            None if is_path(b) && self.may_be_undefined(bt) => Some((b, bt)),
+            other => other,
+        };
+        let after = self.when_union_undefined(a, |lw| {
+            let both = match other {
+                Some((union, t)) => {
+                    let p = lw.place_expr(union);
+                    Rvalue::Use(lw.slot_empty(p, t))
+                }
+                None => bool_const(false),
+            };
+            lw.assign(out.clone(), both);
+            if !eq {
+                let not = Rvalue::Unary(crate::vir::UnOp::Not, Operand::Copy(out.clone()));
+                lw.assign(out.clone(), not);
+            }
+        });
+        let last = self.when_union_undefined(b, |lw| lw.assign(out.clone(), bool_const(!eq)));
+        self.push_scope(ScopeKind::Temps);
+        let v = compare(self);
+        let v = self.pop_temps(v, Ty::Bool);
+        self.assign(out.clone(), Rvalue::Use(v));
+        self.unset_join(last);
+        self.unset_join(after);
+        Operand::Copy(out)
+    }
+
+    /// The member read `v` of type `ty` out of the union of type `t` at `p`: of a primitive type
+    /// the falsy value where the union is `undefined`, as [`Self::undefined_of`] gives it.
+    pub(super) fn member_or_falsy(&mut self, v: Operand, ty: TyId, p: &Place, t: TyId) -> Operand {
+        if self.dead() || !self.primitive_member(ty) || !self.may_be_undefined(t) {
+            return v;
+        }
+        let vt = self.cx.ty(ty);
+        let out = Place::local(self.temp(vt));
+        let after = self.when_slot_empty(p, t, |lw| {
+            let zero = lw.zero_value(vt);
+            lw.assign(out.clone(), Rvalue::Use(zero));
+        });
+        self.assign(out.clone(), Rvalue::Use(v));
+        self.unset_join(Some(after));
+        Operand::Copy(out)
+    }
+
+    fn primitive_member(&mut self, t: TyId) -> bool {
+        matches!(
+            self.cx.kind(t),
+            TyKind::Str | TyKind::Int(_) | TyKind::Float(_) | TyKind::Bool
+        )
     }
 
     /// Runs `undefined` instead of what follows where the value of type `t` at `p` is
@@ -171,18 +385,33 @@ impl FnLower<'_, '_> {
     pub(super) fn no_member(&mut self, t: TyId) {
         let t = self.present_ty(t);
         if self.may_be_undefined(t) {
-            let a = self.panic_text(NO_MEMBER);
-            self.panic_call(a);
+            return self.no_member_panic();
         }
         self.terminate(Terminator::Unreachable);
     }
 
-    /// Stops where the union of type `t` at `p`, whose member is read without a test (a variable
-    /// that flow narrowed), is `undefined`.
-    pub(super) fn test_member(&mut self, p: &Place, t: TyId) {
-        if self.dead() || !self.may_be_undefined(t) {
+    fn no_member_panic(&mut self) {
+        let a = self.panic_text(NO_MEMBER);
+        self.panic_call(a);
+        self.terminate(Terminator::Unreachable);
+    }
+
+    /// Stops where the union of type `t` at `p`, whose member of type `member` is read without a
+    /// test (flow narrowed it), is `undefined`: no object is. A primitive member is falsy there
+    /// ([`Self::member_or_falsy`]).
+    pub(super) fn test_member(&mut self, p: &Place, t: TyId, member: TyId) {
+        if self.dead() || self.primitive_member(member) || !self.may_be_undefined(t) {
             return;
         }
         self.test_unset(p.clone(), t, NO_MEMBER);
+    }
+}
+
+/// Is `e` a variable or a field of one, which reading again runs no code?
+fn is_path(e: &hir::Expr) -> bool {
+    match &e.kind {
+        hir::ExprKind::Local(..) => true,
+        hir::ExprKind::Field { base, .. } => is_path(base),
+        _ => false,
     }
 }
