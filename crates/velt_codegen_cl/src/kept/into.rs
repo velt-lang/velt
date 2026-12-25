@@ -7,8 +7,8 @@ use cranelift_module::{
 use rustc_hash::FxHashMap;
 use velt_vir::vir::{self, Const, ExternFn};
 
-use super::{Code, CodeData, CodeLines, CodeUnwind, KeptCode, SharedStatic, Target};
-use crate::debug_info::FunctionLines;
+use super::{Code, CodeData, CodeUnwind, KeptCode, SharedStatic, Target};
+use crate::debug_info::kept::KeptUnit;
 use crate::module::Declarations;
 use crate::unwind::Unwind;
 use crate::CodegenResult;
@@ -38,20 +38,18 @@ pub(crate) fn externs(program: &vir::Program, kept: &dyn KeptCode) -> Vec<Extern
 
 /// What the kept functions defined so far share.
 pub(crate) struct Giving<'a> {
-    program: &'a vir::Program,
     kept: &'a dyn KeptCode,
     statics: &'a [DataId],
     constants: FxHashMap<Contents, DataId>,
     /// Static atomics' words, by their id.
     words: FxHashMap<u64, DataId>,
-    files: FxHashMap<String, u32>,
-    /// The paths the program doesn't name itself, numbered on from its own.
-    pub new_files: Vec<String>,
+    /// Their debug information.
+    pub unit: KeptUnit,
 }
 
 impl<'a> Giving<'a> {
     pub(crate) fn new(
-        program: &'a vir::Program,
+        program: &vir::Program,
         decls: &'a Declarations,
         kept: &'a dyn KeptCode,
     ) -> Self {
@@ -66,15 +64,12 @@ impl<'a> Giving<'a> {
                 }
             }
         }
-        let files = program.files.iter().enumerate();
         Giving {
-            program,
             kept,
             statics: &decls.statics,
             constants,
             words,
-            files: files.map(|(i, f)| (f.clone(), i as u32)).collect(),
-            new_files: vec![],
+            unit: KeptUnit::default(),
         }
     }
 
@@ -196,44 +191,6 @@ impl<'a> Giving<'a> {
             self.words.insert(word, id);
         }
         Ok(id)
-    }
-
-    /// `lines` as those of `func` (`id`), of `size` bytes, in this program.
-    pub(crate) fn lines(
-        &mut self,
-        id: FuncId,
-        func: &vir::Function,
-        size: u32,
-        lines: &CodeLines,
-    ) -> FunctionLines {
-        let own = self.program.files.len();
-        let mut files = Vec::with_capacity(lines.files.len());
-        for path in &lines.files {
-            let known = self.files.get(path).copied();
-            files.push(known.unwrap_or_else(|| {
-                let n = (own + self.new_files.len()) as u32;
-                self.new_files.push(path.clone());
-                self.files.insert(path.clone(), n);
-                n
-            }));
-        }
-        let here = |loc: vir::SrcLoc| {
-            let file = *files.get(loc.file as usize)?;
-            Some(vir::SrcLoc { file, ..loc })
-        };
-        FunctionLines {
-            id,
-            symbol: func.symbol.clone(),
-            name: velt_vir::mangle::demangle(&func.symbol),
-            external: func.linkage == vir::Linkage::Export,
-            size,
-            decl: lines.decl.and_then(here),
-            rows: (lines.rows.iter())
-                .map(|&(at, loc)| (at, loc.and_then(here)))
-                .collect(),
-            body: lines.body,
-            vars: vec![],
-        }
     }
 }
 

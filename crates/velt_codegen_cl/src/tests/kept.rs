@@ -15,7 +15,7 @@ use crate::{emit_object_keeping, Code, CodeTarget, CodegenOptions, KeptCode};
 
 /// Kept code by function symbol. A static's name is its number.
 #[derive(Default)]
-struct Store {
+pub(super) struct Store {
     /// What to hand out; the others are compiled and end up in `made`.
     has: BTreeMap<String, Code>,
     /// The program's function symbols.
@@ -26,7 +26,7 @@ struct Store {
 }
 
 impl Store {
-    fn of(program: &Program, has: BTreeMap<String, Code>) -> Store {
+    pub(super) fn of(program: &Program, has: BTreeMap<String, Code>) -> Store {
         Store {
             has,
             symbols: program.funcs.iter().map(|f| f.symbol.clone()).collect(),
@@ -35,7 +35,7 @@ impl Store {
         }
     }
 
-    fn made(self) -> BTreeMap<String, Code> {
+    pub(super) fn made(self) -> BTreeMap<String, Code> {
         let made = self.made.into_inner().unwrap();
         (made.into_iter())
             .map(|(name, code)| match code {
@@ -65,7 +65,7 @@ impl KeptCode for Store {
     }
 }
 
-fn emit(program: &Program, target: &str, optimize: bool, store: &Store) -> Vec<u8> {
+pub(super) fn emit(program: &Program, target: &str, optimize: bool, store: &Store) -> Vec<u8> {
     let opts = CodegenOptions {
         target: target.into(),
         optimize,
@@ -107,7 +107,9 @@ fn code_sections(object: &[u8]) -> Vec<(String, Vec<u8>)> {
 }
 
 /// An object made of kept functions is byte for byte the one they were compiled for, on every
-/// target. Without the functions' blocks and the externs only they use, its code is still that.
+/// target, but for its debug information, which says the same
+/// (kept_lines.rs). Without the functions' blocks and the externs
+/// only they use, its code is still that.
 #[test]
 fn kept_functions_make_the_same_object() {
     for (target, ..) in TARGETS {
@@ -122,7 +124,11 @@ fn kept_functions_make_the_same_object() {
                     code.check()
                         .unwrap_or_else(|e| panic!("{ctx}: `{name}`: {e}"));
                 }
-                assert!(object == emit(&program, target, optimize, &store), "{ctx}");
+                let again = emit(&program, target, optimize, &store);
+                match program.files.is_empty() {
+                    true => assert!(object == again, "{ctx}"),
+                    false => assert!(code_sections(&object) == code_sections(&again), "{ctx}"),
+                }
                 assert!(store.made.lock().unwrap().is_empty(), "{ctx}: compiled");
 
                 let mut bare = program.clone();

@@ -18,7 +18,7 @@ use velt_vir::vir;
 use crate::abi::{make_signature, validate_aggregates};
 use crate::cache::{CacheStats, CodeCache};
 use crate::compile::{baseline_isa, compile_function, define_code, Outcome};
-use crate::debug_info::FunctionLines;
+use crate::debug_info::{kept::KeptUnit, FunctionLines};
 use crate::eh_pads;
 use crate::function::Target;
 use crate::kept::{into::Giving, out::Names, KeptCode};
@@ -42,8 +42,8 @@ pub(crate) struct Built {
     pub eh: Option<crate::eh::EhSymbols>,
     /// Line tables per defined function, when the program has source locations.
     pub lines: Vec<FunctionLines>,
-    /// The source paths `lines` index after `program.files`: those of kept functions (kept/).
-    pub files: Vec<String>,
+    /// The debug information of kept functions (kept/).
+    pub kept: KeptUnit,
     /// How many functions came from the cache.
     pub cache: CacheStats,
     /// The time of each step: declaring, translating and compiling (on every core), defining.
@@ -232,9 +232,10 @@ pub(crate) fn build_module_cached<M: Module>(
                     pad,
                     catch: false,
                 });
-                let rows = code.lines.as_ref().filter(|_| !program.files.is_empty());
-                let rows = rows.map(|l| giving.lines(id, func, size, l));
-                (info, sites.collect(), code.pad_returns.clone(), rows)
+                if let Some(lines) = code.lines.as_ref().filter(|_| !program.files.is_empty()) {
+                    (giving.unit.place(id, size, lines)).map_err(|e| format!("codegen: {e}"))?;
+                }
+                (info, sites.collect(), code.pad_returns.clone(), None)
             }
             Outcome::NeedsLib(_) => {
                 unreachable!("ICE: a function still needs a C library function")
@@ -265,11 +266,11 @@ pub(crate) fn build_module_cached<M: Module>(
         define,
     )?;
     let compiling = start.elapsed();
-    let files = giving.map_or_else(Vec::new, |g| g.new_files);
+    let kept = giving.map_or_else(KeptUnit::default, |g| g.unit);
     Ok(Built {
         funcs: defs,
         statics: decls.statics,
-        files,
+        kept,
         eh,
         references: decls.funcs,
         unwind,

@@ -130,7 +130,6 @@ pub(crate) fn elf_image(
     let frame = super::frame_register(architecture);
     let mut dwarf = build_unit(
         program,
-        &[],
         functions,
         |i| Address::Constant(addresses[i]),
         frame,
