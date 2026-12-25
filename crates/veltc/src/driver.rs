@@ -36,7 +36,8 @@ mod units_lowering;
 mod verify_stage;
 mod vir_key;
 pub(crate) use debug_runtime::debug_runtime;
-use sema_stage::sema_stage;
+pub(crate) use sema_stage::KeptHandover;
+use sema_stage::{check_loaded, sema_stage};
 use std_load::load_options;
 pub(crate) use std_load::{Served, StdLoad};
 mod warm;
@@ -161,6 +162,8 @@ pub struct Session {
     /// `velt dev`: `Some` asks for the checked program's interface summary, which replaces it
     /// (`velt_sema::interface`). `None`: none is made.
     pub interfaces: Option<velt_sema::interface::Summary>,
+    /// The running version's, which a warm reload may change by the edited functions alone.
+    pub running: Option<velt_sema::interface::Summary>,
     /// `velt dev`: keep the check of the program (`velt_sema::KeptCheck`, in [`Session::kept`]),
     /// when it can be kept (dev-warm-front-end.md step 3, "C2").
     pub keep_check: bool,
@@ -291,47 +294,6 @@ impl Session {
     }
 }
 
-/// The checked program of `loaded`, loaded in `scope`.
-fn check_loaded(
-    sess: &mut Session,
-    opts: &BuildOptions,
-    scope: &CheckScope,
-    mut loaded: loader::Loaded,
-) -> Result<hir::Program, BuildError> {
-    let hir = sema_stage(sess, opts, scope, &mut loaded);
-    // The kept check borrows the parsed modules: it takes them over, or nothing is kept.
-    if let Some(h) = sess.pending_kept.take() {
-        let input = h
-            .input
-            .unwrap_or_else(|| std::mem::take(&mut loaded.modules));
-        // SAFETY: `input` is the vector the check was given: `loaded.modules`, alive and unchanged
-        // since `sema_stage`, or `check_offered`'s copy, moved here unchanged; `h.sources` and
-        // `h.loads` are the generated modules and the `StdLoads` that check was given, moved here
-        // unchanged (`generate::check`, `check_offered`).
-        let adopted = unsafe { h.pending.adopt(input, h.sources, h.loads) };
-        sess.kept = match (&hir, adopted) {
-            (Ok(hir), Ok(mut kept)) => {
-                kept.keep_c(hir, std::mem::take(&mut sess.c_inputs));
-                Some(kept)
-            }
-            _ => None,
-        };
-    }
-    hir
-}
-
-/// A kept check (`velt_sema::PendingKept`) and the modules it borrows besides the parsed ones,
-/// until [`check_loaded`] hands them over.
-pub(crate) struct KeptHandover {
-    pub pending: velt_sema::PendingKept,
-    /// The modules the check was given when they are a copy of the parsed ones (generated code
-    /// checked as program modules); `None`: the parsed modules themselves.
-    pub input: Option<Vec<velt_sema::SourceModule>>,
-    /// The generated modules given with them.
-    pub sources: Vec<velt_sema::SourceModule>,
-    pub loads: Option<velt_sema::StdLoads>,
-}
-
 /// Load and parse the program; stops if that reported errors.
 fn load_stage(
     sess: &mut Session,
@@ -411,7 +373,7 @@ fn compile_to_vir_linking(
     let before = (sess.sm.files().count(), sess.diagnostics.len());
     let loaded = units_lowering::load(sess, opts, &mut scope)?;
     let units = scope.units;
-    let checked = check_loaded(sess, opts, &scope, loaded)?;
+    let checked = check_loaded(sess, opts, &scope, loaded, before.1)?;
     let mut refused = None;
     let lowered = lower_checked(sess, opts, dest, checked, units.then_some(&mut refused));
     match refused {
@@ -430,11 +392,7 @@ fn lower_checked(
     checked: hir::Program,
     refused: Option<&mut Option<String>>,
 ) -> Result<vir::Program, BuildError> {
-    if sess.interfaces.is_some() {
-        let t = Instant::now();
-        sess.interfaces = Some(velt_sema::interface::Summary::of(&checked));
-        sess.record("interfaces", t);
-    }
+    warm::summarize(sess, &checked);
     let mut hir = memory::Noted::new(Some(Box::new(checked)), "hir freed", &sess.lifetimes);
 
     let t = Instant::now();
