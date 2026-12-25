@@ -1,0 +1,108 @@
+// `ReadDeadline` (src/read_deadline.velt): one timer for a connection's waits, also when they end by
+// different stop signals in turn, as an HTTP/2 connection's do with and without streams.
+import { connect, listen, TcpStream } from "velt/net";
+import { AbortController } from "velt/task";
+import { describe, expect, it } from "velt/test";
+import { ReadDeadline } from "../src/read_deadline";
+
+/// How `wait` ends: true with input there. It may say so when there is none (`readableWithin`: the
+/// system told of bytes that were read meanwhile), and is asked again then, as a connection does.
+async function input(s: TcpStream, wait: () => Promise<bool>): Promise<bool> {
+  const buf: u8[] = Buffer.alloc(8);
+  while (await wait()) {
+    if (s.tryRead(buf) != 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/// Leaves `s` looking readable with nothing there: its one byte is read into a buffer it fills.
+async function looksReadable(c: TcpStream, s: TcpStream): Promise<void> {
+  await c.write("x");
+  await s.readable();
+  const one: u8[] = Buffer.alloc(1);
+  expect(s.tryRead(one)).toBe(1);
+}
+
+describe("ReadDeadline", () => {
+  it("keeps its timer for waits with another stop signal and a later deadline", async () => {
+    const l = await listen("127.0.0.1:0");
+    const c = await connect(`127.0.0.1:${l.port}`);
+    const s = await l.accept();
+    const waits = new ReadDeadline();
+    const server = new AbortController();
+    const other = new AbortController();
+    const now = Date.now() as i64;
+    for (let i: i64 = 0; i < 50; i++) {
+      await c.write("x");
+      // Idle: 5 s from now. With a request: its own, later one.
+      expect(await waits.readable(s, now + 5000 + i, server.signal)).toBe(true);
+      await s.read();
+      await c.write("x");
+      expect(await waits.readable(s, now + 300000, other.signal)).toBe(true);
+      await s.read();
+    }
+    expect(waits.timers).toBe(1);
+    // An earlier deadline needs a timer of its own, and ends the wait.
+    await looksReadable(c, s);
+    const soon = (Date.now() as i64) + 5;
+    expect(await input(s, () => waits.readable(s, soon, server.signal))).toBe(false);
+    expect(waits.timers).toBe(2);
+    // A timer still pending from a wait with an earlier deadline doesn't end one with a later one.
+    const t0 = Date.now() as i64;
+    await c.write("x");
+    expect(await waits.readable(s, t0 + 60, server.signal)).toBe(true);
+    await s.read();
+    const late = waits.readable(s, t0 + 60000, other.signal);
+    await sleep(120); // timing: past the deadline above
+    await c.write("x");
+    expect(await late).toBe(true);
+    await s.read();
+    // Either signal ends a wait with it, long before its deadline.
+    const begun = Date.now() as i64;
+    await looksReadable(c, s);
+    const first = input(s, () => waits.readable(s, begun + 60000, server.signal));
+    server.abort();
+    expect(await first).toBe(false);
+    const second = input(s, () => waits.readable(s, begun + 60000, other.signal));
+    other.abort();
+    expect(await second).toBe(false);
+    expect((Date.now() as i64) - begun < 30000).toBe(true);
+    waits.close();
+    c.close();
+    s.close();
+    l.close();
+  });
+
+  it("cancels its timer, and waits for a deadline years ahead", async () => {
+    const l = await listen("127.0.0.1:0");
+    const c = await connect(`127.0.0.1:${l.port}`);
+    const s = await l.accept();
+    const stop = new AbortController();
+    const waits = new ReadDeadline();
+    await c.write("x");
+    const far = (Date.now() as i64) + 1000000000000;
+    expect(await waits.readable(s, far, stop.signal)).toBe(true);
+    await s.read();
+    const wait = waits.readable(s, far, stop.signal);
+    await sleep(20); // timing: a timer that fired at once would arm another
+    await c.write("x");
+    expect(await wait).toBe(true);
+    expect(waits.timers).toBe(1);
+    // Closed, its timer doesn't fire any more.
+    const soon = (Date.now() as i64) + 60;
+    await c.write("x");
+    expect(await waits.readable(s, soon, stop.signal)).toBe(true);
+    const armed = waits.armedFor(soon, stop.signal);
+    expect(armed?.aborted).toBe(false);
+    waits.close();
+    waits.close();
+    await sleep(150); // timing: past the deadline
+    expect(armed?.aborted).toBe(false);
+    expect(waits.armedFor(soon + 1000, stop.signal)).toBe(null);
+    c.close();
+    s.close();
+    l.close();
+  });
+});

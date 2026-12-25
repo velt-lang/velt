@@ -9,9 +9,9 @@
 //!   can reach any field, so a program with one has no such fields.
 //! - a direct callee, with the type arguments of the call, writes only the fields its body names,
 //!   in itself and in what it calls directly. One that runs code it can't see (a function value but
-//!   those of known_calls.rs, a virtual or interface method,
-//!   a `new`, an intrinsic not known to run none) may write anything, and so may one with a value
-//!   whose drop can run a `dispose`, which no body names.
+//!   those of known_calls.rs, a virtual or interface method, a `dispose` a drop may run, which no
+//!   body names) writes what the program's loose code does as well (loose.rs). One with a `new` of
+//!   a generic class, an `await` or an intrinsic not known to run no code may write anything.
 
 use std::rc::Rc;
 
@@ -26,9 +26,9 @@ use super::quiet::pure_intrinsic;
 use super::record::Say;
 use super::Cx;
 
-/// The fields the program writes outside constructors (module docs).
+/// The fields some code writes outside constructors.
 #[derive(Default, PartialEq, Eq)]
-pub(super) struct FieldWrites {
+struct Written {
     classes: FxHashSet<(DefId, String)>,
     /// Fields of object types and, through a write on such a view, of any class.
     plain: FxHashSet<String>,
@@ -41,6 +41,15 @@ pub(super) struct FieldWrites {
     moved: FxHashSet<String>,
     /// A write the scan cannot name: any field of a type with an assigned field may change.
     keyed: bool,
+}
+
+/// The fields the program writes outside constructors (module docs).
+#[derive(Default, PartialEq, Eq)]
+pub(super) struct FieldWrites {
+    /// Any code.
+    all: Written,
+    /// Code that may run in a call of a function that isn't known (loose.rs).
+    loose: Written,
     /// Fields constructors write once others may see the object (ctor_writes.rs).
     pub(super) late: LateWrites,
     /// The direct subclasses of each class.
@@ -80,8 +89,13 @@ pub(super) struct Scan {
     pub(super) keyed: bool,
     /// It calls a closure whose body is known.
     pub(super) closures: bool,
+    /// It calls a function value, or a method chosen at run time, that isn't known, or drops a
+    /// value whose drop can run a `dispose`: what may run is the program's loose code (loose.rs).
+    pub(super) unknown: bool,
     /// It runs code the scan can't see.
     pub(super) opaque: bool,
+    /// The functions it uses as values.
+    pub(super) taken: Vec<DefId>,
     pub(super) calls: Vec<Called>,
     /// The function arguments of its own it calls, by position.
     pub(super) params: u64,
@@ -96,6 +110,17 @@ pub(super) struct Scan {
     ctor_this: Option<hir::LocalId>,
     /// How many more expressions are looked at, when that is limited (scope_stores.rs).
     pub(super) budget: Option<u32>,
+}
+
+impl Written {
+    fn add(&mut self, s: &Scan) {
+        self.classes.extend(s.classes.iter().cloned());
+        self.plain.extend(s.plain.iter().cloned());
+        self.names.extend(s.names.iter().cloned());
+        self.moved.extend(s.moved.iter().cloned());
+        self.tuples |= s.tuples;
+        self.keyed |= s.keyed;
+    }
 }
 
 impl Scan {
@@ -133,15 +158,35 @@ impl<'h> Cx<'h> {
     }
 
     fn find_field_written(&mut self, base: TyId, index: u32, moves: bool) -> bool {
+        self.written_in(base, index, moves, |w| &w.all)
+    }
+
+    /// May a call of a function value, or of a method chosen at run time, that isn't known give
+    /// field `index` of a value of type `base` another value (loose.rs)?
+    fn loose_may_write(&mut self, base: TyId, index: u32) -> bool {
+        super::record::answer("loose_may_write", (base, index), || {
+            self.written_in(base, index, true, |w| &w.loose) || self.written_late(base, index)
+        })
+    }
+
+    /// Does the code `of` picks write field `index` of a value of type `base`?
+    fn written_in(
+        &mut self,
+        base: TyId,
+        index: u32,
+        moves: bool,
+        of: impl Fn(&FieldWrites) -> &Written,
+    ) -> bool {
         if self.boxing.any_writes.get() || self.has_proxies() {
             return true;
         }
         if self.field_writes.is_none() {
             self.field_writes = Some(Rc::new(self.scan_field_writes()));
         }
-        let Some(w) = self.field_writes.clone() else {
+        let Some(writes) = self.field_writes.clone() else {
             return true;
         };
+        let w = of(&writes);
         match self.kind(base) {
             TyKind::Tuple(_) => w.tuples,
             TyKind::Adt(d, _) => {
@@ -169,14 +214,18 @@ impl<'h> Cx<'h> {
     }
 
     /// Can a call of direct callee `def` write field `index` of a value of type `base`? `None`
-    /// for a function value or a method chosen at run time.
+    /// for a function value or a method chosen at run time: what the program's loose code writes
+    /// (loose.rs).
     pub(super) fn callee_may_write(
         &mut self,
         callee: Option<CalleeId>,
         base: TyId,
         index: u32,
     ) -> bool {
-        let s = callee.and_then(|c| self.stores_of(c));
+        let Some(c) = callee else {
+            return self.loose_may_write(base, index);
+        };
+        let s = self.stores_of(c);
         self.stores_may_write(s.as_deref(), base, index)
     }
 
@@ -185,6 +234,9 @@ impl<'h> Cx<'h> {
         let Some(s) = s else {
             return true;
         };
+        if s.unknown() && self.loose_may_write(base, index) {
+            return true;
+        }
         match self.kind(base) {
             TyKind::Tuple(_) => s.tuples(),
             TyKind::Adt(d, _) => match self.field_root(d, index) {
@@ -256,6 +308,7 @@ impl<'h> Cx<'h> {
     pub(super) fn scan_field_writes(&mut self) -> FieldWrites {
         let mut out = FieldWrites::default();
         let hir = self.hir;
+        let mut scans = Vec::new();
         for (i, def) in hir.all_defs().iter().enumerate() {
             let mut s = Scan::default();
             match def {
@@ -276,12 +329,14 @@ impl<'h> Cx<'h> {
                 }
                 _ => {}
             }
-            out.classes.extend(s.classes);
-            out.plain.extend(s.plain);
-            out.names.extend(s.names);
-            out.moved.extend(s.moved);
-            out.tuples |= s.tuples;
-            out.keyed |= s.keyed;
+            scans.push(s);
+        }
+        let loose = super::loose::of_program(hir, &scans);
+        for (s, loose) in scans.into_iter().zip(loose) {
+            if loose {
+                out.loose.add(&s);
+            }
+            out.all.add(&s);
         }
         out
     }
@@ -373,6 +428,7 @@ impl<'h> Cx<'h> {
         if self.held_fn(x).is_none() {
             return self.scan_expr(x, s);
         }
+        note_taken(x, s);
         if let K::Closure(d) = &x.kind {
             self.scan_env(*d, s);
         }
@@ -383,7 +439,7 @@ impl<'h> Cx<'h> {
         let f = self.fn_def(d);
         for c in f.captures.iter().filter(|c| c.mode == hir::PassMode::Owned) {
             let t = self.subst(f.body.locals[c.inner.0 as usize].ty, &s.targs);
-            s.opaque |= self.drops_dispose(t);
+            s.unknown |= self.drops_dispose(t);
         }
     }
 
@@ -459,19 +515,20 @@ impl<'h> Cx<'h> {
                 return;
             }
         }
-        if s.drops && !s.opaque {
+        if s.drops && !s.unknown {
             let t = self.subst(e.ty, &s.targs);
-            s.opaque = self.drops_dispose(t);
+            s.unknown = self.drops_dispose(t);
         }
         if s.atomics == Some(false) {
             s.atomics = Some(self.changes_atomics_holder(e, &s.targs));
         }
+        note_taken(e, s);
         match &e.kind {
             K::Assign { place, value } | K::CompoundAssign { place, value, .. } => {
                 // The value the place held is dropped.
-                if s.drops && !s.opaque {
+                if s.drops && !s.unknown {
                     let t = self.subst(place.ty, &s.targs);
-                    s.opaque = self.drops_dispose(t);
+                    s.unknown = self.drops_dispose(t);
                 }
                 self.scan_place(place, s);
                 self.scan_expr(value, s);
@@ -525,12 +582,14 @@ impl<'h> Cx<'h> {
                         Some(Held::Param(i)) if i < 64 => s.params |= 1 << i,
                         _ => s.opaque = true,
                     }
+                    note_taken(c, s);
                     return args.iter().for_each(|x| self.scan_arg(x, s));
                 }
                 Callee::Intrinsic(hir::Intrinsic::KeyWrite) => s.keyed = true,
                 // On strings and numbers these only compare or format.
                 Callee::Intrinsic(
                     hir::Intrinsic::Hash
+                    | hir::Intrinsic::HashBySecret
                     | hir::Intrinsic::KeyEq
                     | hir::Intrinsic::IncludesEq
                     | hir::Intrinsic::Same
@@ -549,7 +608,10 @@ impl<'h> Cx<'h> {
                 Callee::Intrinsic(hir::Intrinsic::Same)
                     if s.drops && args.iter().all(|a| self.holds_object(a.ty, &s.targs)) => {}
                 Callee::Intrinsic(i) => s.opaque |= !runs_nothing(*i),
-                _ => s.opaque = true,
+                Callee::Indirect(_)
+                | Callee::Virtual { .. }
+                | Callee::Dyn { .. }
+                | Callee::ParamMethod { .. } => s.unknown = true,
             },
             _ => {}
         }
@@ -673,6 +735,13 @@ impl<'h> Cx<'h> {
     }
 }
 
+/// Add the function `e` uses as a value, if it is one.
+fn note_taken(e: &hir::Expr, s: &mut Scan) {
+    if let K::FnRef(d, _) | K::Closure(d) = &e.kind {
+        s.taken.push(*d);
+    }
+}
+
 /// `this` of a constructor.
 pub(super) fn ctor_this(f: &hir::FnDef) -> Option<hir::LocalId> {
     let ctor = f.self_ty.is_some() && f.name.ends_with(".constructor");
@@ -697,6 +766,7 @@ fn runs_nothing(i: hir::Intrinsic) -> bool {
                 | I::ArrayPop
                 | I::ArraySwap
                 | I::ArrayRemove
+                | I::ArrayTake
                 | I::ArrayTruncate
                 | I::ArrayClearPair
                 | I::ArraySetLen
