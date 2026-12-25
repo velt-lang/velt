@@ -243,6 +243,7 @@ fn build(
     if cx.lazy.check_only && cx.units_stage == crate::units::Stage::App {
         cx.defs.absent_unread();
     }
+    cx.pair_literal_views();
     let instances: Vec<_> = generated.keys().cloned().collect();
     crate::timings::pass("key_order_seen", || {
         crate::key_order_seen::forget_unseen(&mut cx, &instances)
