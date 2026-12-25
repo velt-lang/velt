@@ -68,6 +68,29 @@ function main() {
     );
 }
 
+/// The slots of imported modules' top-level statements are made after the bodies are checked: a unit
+/// finds the program's (it once made them again).
+#[test]
+fn an_edit_in_a_program_with_top_level_statements_elsewhere_is_checked_alone() {
+    let lib = "let started = 0;
+started += 1;
+export function count(n: number): number { return started + n; }
+";
+    let main = "import { count } from \"./lib\";
+function main() { console.log(count(1)); }
+";
+    let files = [("main.velt", main), ("lib.velt", lib)];
+    let mut d = Differential::start_with(&files, "main.velt", true).expect("it builds");
+    for (file, text) in [
+        ("lib.velt", lib.replace("started + n", "started + n * 2")),
+        ("main.velt", main.replace("count(1)", "count(1) + 1")),
+    ] {
+        let out = d.reload(&[(file, &text)]);
+        assert!(matches!(out, Reload::Warm), "{file}: {out:?}");
+        assert_eq!(d.alone, Some(Ok(())), "{file}");
+    }
+}
+
 /// An edit that concerns more than its function goes through the whole program, and says so.
 #[test]
 fn an_edit_that_changes_what_others_see_is_checked_in_the_whole_program() {
