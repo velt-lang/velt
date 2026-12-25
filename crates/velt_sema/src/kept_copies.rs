@@ -17,8 +17,11 @@ pub(crate) struct Copies {
     /// edit's check. (Dropping it reads nothing it borrows, `crate::kept`.)
     used: RefCell<Vec<Box<Ctx<'static>>>>,
     /// The next one that checks its functions alone starts from (`crate::kept_unit::copy`).
-    unit: Slot,
+    unit: RefCell<Option<Box<Unit>>>,
 }
+
+/// A copy of the kept check as a finished unit, and one of its finished program.
+type Unit = (Ctx<'static>, crate::hir::Program);
 
 impl Copies {
     /// Makes the next reload's copy of `kept`, unless there is one.
@@ -32,13 +35,13 @@ impl Copies {
 
     /// Makes with `make` what the next reload that checks its functions alone starts from, unless
     /// there is one.
-    pub(crate) fn prepare_unit(&self, make: impl FnOnce() -> Ctx<'static>) {
+    pub(crate) fn prepare_unit(&self, make: impl FnOnce() -> Unit) {
         let mut unit = self.unit.borrow_mut();
         unit.get_or_insert_with(|| Box::new(make()));
     }
 
     /// What [`Self::prepare_unit`] made, or `make` makes now.
-    pub(crate) fn take_unit(&self, make: impl FnOnce() -> Ctx<'static>) -> Ctx<'static> {
+    pub(crate) fn take_unit(&self, make: impl FnOnce() -> Unit) -> Unit {
         self.unit.take().map_or_else(make, |copy| *copy)
     }
 

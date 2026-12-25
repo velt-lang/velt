@@ -13,19 +13,25 @@ use crate::hir::{Def, DefId, Program};
 use crate::kept_reload::Code;
 
 /// What a reload checks its functions alone in: the kept check's context `cx` as a finished unit,
-/// with what its program got as it was finished (`done`).
-pub(crate) fn copy(cx: &Ctx<'static>, done: &Ctx<'static>) -> Ctx<'static> {
+/// with what its `program` got as it was finished (`done`), and the program, to be the new one.
+pub(crate) fn copy(
+    cx: &Ctx<'static>,
+    done: &Ctx<'static>,
+    program: &Program,
+) -> (Ctx<'static>, Program) {
     let mut unit = crate::timings::pass("unit: copy", || cx.clone());
     crate::timings::pass("unit: finish", || finish(&mut unit, done));
-    unit
+    let program = crate::timings::pass("unit: program", || program.clone());
+    (unit, program)
 }
 
-/// `unit` ([`copy`]; `done` finished the kept check's `program`) with the edited functions checked
+/// `unit` and `program` ([`copy`], of what `done` finished) with the edited functions checked
 /// again alone: the program after the edit and its diagnostics, or why the edit concerns more.
 /// `swap` gives the context the edited modules.
 pub(crate) fn reload(
     unit: &mut Ctx<'static>,
-    (done, program): (&Ctx<'static>, &Program),
+    program: Program,
+    done: &Ctx<'static>,
     before: &Ctx<'static>,
     edited: &[(DefId, Code<'static>)],
     swap: impl FnOnce(&mut Ctx<'static>),
@@ -210,16 +216,16 @@ fn raised(cx: &Ctx, kept: usize) -> Option<&'static str> {
         .then_some("the method tables")
 }
 
-/// The kept `program` with the functions checked again in `cx` ([`check`]) in place of theirs,
+/// The kept program, `out`, with the functions checked again in `cx` ([`check`]) in place of theirs,
 /// finished as `crate::program` finished the rest from `done`. `Err` says what of the program the
 /// edit adds to or changes besides.
 pub(crate) fn replace(
     cx: &mut Ctx,
     done: &Ctx,
-    program: &Program,
+    mut out: Program,
     was: &Was,
 ) -> Result<Program, String> {
-    let kept = program.defs.len();
+    let kept = out.defs.len();
     if !facts::same_layouts(cx, done) {
         return Err("the edit widens another object layout".into());
     }
@@ -265,7 +271,6 @@ pub(crate) fn replace(
     cx.thaw_defs();
     crate::union_views::finish_in(cx, Some(ids.clone()));
     cx.erasure = done.erasure.clone();
-    let mut out = program.clone();
     if let Some(which) = facts::reduce(cx, &was.reduced, &mut out) {
         return Err(format!("the edit changes the types reduced: {which}"));
     }
