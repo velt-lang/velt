@@ -2,6 +2,9 @@
 //! program that has the class (one that calls `Promise.any`) every `Error` could hold any value.
 //! Where the program makes no such error itself and writes no `errors`, what is in them is what the
 //! promises given to `Promise.any` were rejected with, and the types of those are known.
+//!
+//! A program that reads or writes a member by a key known only at run time, of an `any` or of a
+//! record (which may view an error), may get at the array: then the field may hold anything.
 
 use velt_syntax::ast::{self, Expr, ExprKind as E, Lit, ObjectProp as P, TypeExpr};
 use velt_syntax::ast::{TypeExprKind as T, VarDecl};
@@ -59,11 +62,14 @@ fn find_reasons(cx: &Ctx) -> Option<Vec<TyId>> {
     let mut out: Vec<TyId> = vec![];
     let mut known = true;
     let mut look = |e: &hir::Expr| {
-        let hir::ExprKind::Call {
-            callee: Callee::Def(d, targs),
-            ..
-        } = &e.kind
-        else {
+        let hir::ExprKind::Call { callee, args } = &e.kind else {
+            return;
+        };
+        // A member by a key known only at run time may be the array (`(e as any)[k]`).
+        if by_key(cx, callee) && !args.get(1).is_some_and(written_out) {
+            known = false;
+        }
+        let Callee::Def(d, targs) = callee else {
             return;
         };
         if !is_any(cx, *d) {
@@ -108,6 +114,24 @@ fn find_reasons(cx: &Ctx) -> Option<Vec<TyId>> {
         }
     }
     known.then_some(out)
+}
+
+/// Does a call of `callee` read or write the member its second argument names: of an `any`, or of a
+/// record, which may be a view of an error?
+fn by_key(cx: &Ctx, callee: &Callee) -> bool {
+    use hir::Intrinsic as I;
+    match callee {
+        Callee::Intrinsic(i) => matches!(i, I::AnyGet | I::AnySet | I::AnyCall | I::AnyApplyThis),
+        Callee::Def(m, _) => {
+            let record = cx.prelude_adt("Record");
+            record.is_some() && cx.try_fn(*m).is_some_and(|f| f.owner == record)
+        }
+        _ => false,
+    }
+}
+
+fn written_out(key: &hir::Expr) -> bool {
+    matches!(key.kind, hir::ExprKind::Lit(_))
 }
 
 /// Is `d` std's `promiseAny`?
