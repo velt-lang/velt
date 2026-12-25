@@ -10,13 +10,16 @@
 //! untagged, the length is the header's, read inline; anything else (a view, a string, a typed
 //! array, a proxy, an object with a `length`, `null` / `undefined`) takes the slot and the
 //! conversion as before, so every value reads what it read.
+//!
+//! `v.length` of a `v: { length: number }` that is a view of an array (any_view.rs) takes the same
+//! way past the view ([`FnLower::view_length_read`]), where the `get` trap boxed the length too.
 
 use velt_sema::hir::{self, TyId, TyKind};
 
 use super::any::TAG_ARRAY_BIT;
 use super::operand::proj;
 use super::{cint, Cx, FnLower};
-use crate::vir::{BinOp, Operand, Place, Proj, Rvalue, Ty};
+use crate::vir::{BinOp, BlockId, Operand, Place, Proj, Rvalue, Ty};
 
 impl Cx<'_> {
     /// The bits besides the `typeof` tag in the tag word of `ty`'s `any` table (module docs).
@@ -28,6 +31,13 @@ impl Cx<'_> {
             TyKind::Array(_) => TAG_ARRAY_BIT,
             _ => self.symbol_field_bits(ty),
         }
+    }
+
+    /// May a value of the proxiable type `t` be a view of an array?
+    fn views_arrays(&mut self, t: TyId) -> bool {
+        self.boxing.proxies_anywhere.get()
+            || (self.object_view_pairs().iter())
+                .any(|&(s, to)| to == t && matches!(self.kind(s), TyKind::Array(_)))
     }
 }
 
@@ -60,16 +70,36 @@ impl FnLower<'_, '_> {
             return Some(self.zero_value(vt));
         }
         let out = Place::local(self.temp(vt));
+        let done = self.new_block();
+        self.array_length_into(&data, &desc, (&out, vt), done);
+        let avt = self.cx.ty(from);
+        let got = Place::local(self.temp(avt));
+        let ga = self.addr(got.clone());
+        let kp = self.place_of(kv, kt);
+        let ka = self.addr(kp);
+        self.any_get_str(&data, &desc, ka, ga);
+        let r = self.any_unbox(&got, from, ty);
+        self.assign(out.clone(), Rvalue::Use(r));
+        self.goto(done);
+        self.switch_to(done);
+        Some(Operand::Copy(out))
+    }
+
+    /// Where the `any` of `data` and the table `desc` holds an array whose header says its length:
+    /// that, as the float `vt`, into `out` and on to `done`. Any other value goes on in the
+    /// current block.
+    fn array_length_into(
+        &mut self,
+        data: &Operand,
+        desc: &Operand,
+        (out, vt): (&Place, Ty),
+        done: BlockId,
+    ) {
         let word = self.any_tag_word(desc.clone());
         let bit = cint(TAG_ARRAY_BIT as i128, Ty::U64);
         let has = self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::BitAnd, word, bit));
         let has = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, has, cint(0, Ty::U64)));
-        let (arr, plain, slow, done) = (
-            self.new_block(),
-            self.new_block(),
-            self.new_block(),
-            self.new_block(),
-        );
+        let (arr, plain, slow) = (self.new_block(), self.new_block(), self.new_block());
         self.branch(has, arr, slow);
         self.switch_to(arr);
         let agg = self.cx.array_agg();
@@ -85,16 +115,37 @@ impl FnLower<'_, '_> {
         self.assign(out.clone(), Rvalue::Cast(n, vt));
         self.goto(done);
         self.switch_to(slow);
-        let avt = self.cx.ty(from);
-        let got = Place::local(self.temp(avt));
-        let ga = self.addr(got.clone());
-        let kp = self.place_of(kv, kt);
-        let ka = self.addr(kp);
-        self.any_get_str(&data, &desc, ka, ga);
-        let r = self.any_unbox(&got, from, ty);
-        self.assign(out.clone(), Rvalue::Use(r));
-        self.goto(done);
-        self.switch_to(done);
-        Some(Operand::Copy(out))
+    }
+
+    /// In a read of the field `name` (of type `fty`) of the `Proxy` at `u` (untagged), of the
+    /// proxiable type `bty`: `length` through a view of an array is read from the array's
+    /// header into `out`, and on to the block returned; anything else goes on in the current
+    /// block. `None` for a field no such view has.
+    pub(super) fn view_length_read(
+        &mut self,
+        u: &Operand,
+        bty: TyId,
+        (name, fty): (&str, TyId),
+        out: &Place,
+    ) -> Option<BlockId> {
+        if name != "length" || !matches!(self.cx.kind(fty), TyKind::Float(_)) {
+            return None;
+        }
+        if self.cx.boxed(fty) || !self.cx.views_arrays(bty) || self.cx.view_fn().is_none() {
+            return None;
+        }
+        let vt = self.cx.ty(fty);
+        let (pd, pty) = self.proxy_def();
+        let is = self.proxy_hot_place(u, pty, self.proxy_field_index(pd, "#view"));
+        let (view, slow, done) = (self.new_block(), self.new_block(), self.new_block());
+        self.branch(Operand::Copy(is), view, slow);
+        self.switch_to(view);
+        let i = self.proxy_field_index(pd, "#target");
+        let target = self.proxy_hot_place(u, pty, i);
+        let word = |k: u32| Operand::Copy(proj(&target, Proj::Field(k)));
+        self.array_length_into(&word(0), &word(1), (out, vt), done);
+        self.goto(slow);
+        self.switch_to(slow);
+        Some(done)
     }
 }

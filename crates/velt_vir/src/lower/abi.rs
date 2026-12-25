@@ -351,6 +351,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         }
         let abi = lw.cx.ret_abi(ret, lw.throws);
         lw.lazy_returns = lw.cx.lazy_returns_of(def, f);
+        lw.call_same_fn(def, f);
         lw.lower_body(f);
         lw.by_mode_done();
         lw.describe_locals(f, f.params.len());
@@ -794,6 +795,7 @@ impl LInfo {
             cursor: None,
             fate: super::flags::GOES,
             held: false,
+            some: None,
         }
     }
 }

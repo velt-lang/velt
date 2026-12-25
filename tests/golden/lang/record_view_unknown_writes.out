@@ -1,3 +1,13 @@
-b b c null undefined null 4 null null
-function function 1 6
-9
+lit written
+true Cannot set property 'lit' to a string: its type doesn't take that value
+true Cannot set property 'n' to null: it holds a number
+true Cannot set property 'n' to undefined: it holds a number
+true Cannot set property 'in' to null: it holds an object
+true Cannot set property 'in' to an object: its type doesn't take that value
+true Cannot set property 'm' to null: it holds an object
+true Cannot set property 'f' to null: it holds a function
+true Cannot set property 'meth' to a function: it is not a field
+true Cannot set property 'constructor' to a number: it is not a field
+true Cannot set property 'ro' to a number: its type doesn't take that value
+b 1 1 0 2 m 5
+Cannot write '0' of a typed array through `any` yet (#924)
