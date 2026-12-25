@@ -138,14 +138,15 @@ fn an_export_s_small_integer_parameters_have_no_extension_attribute() {
 }
 
 /// A library a macOS program loads finds the program's exports in it, which the link would drop
-/// otherwise: `@llvm.used` names them, not std's own (kept by the address std takes of one) nor
-/// any other function, and on no other target.
+/// otherwise: `@llvm.used` names them, not a function C gets the address of (a callback, one of
+/// std's own exports) nor any other, and on no other target.
 #[test]
 fn a_macos_program_keeps_its_exports_to_c() {
     let mut program = sample();
-    let mut std_export = program.funcs[1].clone();
-    std_export.symbol = "std_sched_worker".into();
-    program.funcs.push(std_export);
+    let mut by_address = program.funcs[1].clone();
+    by_address.symbol = "std_sched_worker".into();
+    program.funcs.push(by_address);
+    program.funcs[1].called_by_name = true;
     for triple in ["aarch64-apple-darwin", "x86_64-apple-darwin"] {
         let ir = emit_ir(&program, triple).unwrap();
         let used = "@llvm.used = appending global [1 x ptr] [ptr @\"ex_widen\"], section \"llvm.metadata\"";

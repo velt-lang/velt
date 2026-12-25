@@ -316,19 +316,16 @@ fn kept_wrappers(program: &vir::Program, unit: &Unit) -> String {
     )
 }
 
-/// The prefix of std's own exports to C, which std hands to C by their address: that keeps those a
-/// program uses, and the others go.
-const STD_EXPORTS: &str = "std_";
-
-/// On macOS, `@llvm.used` of the program's functions exported to C (`@export("c_name")`) that the
-/// unit defines, if any. The link drops what nothing calls (velt_link `system.rs`), and a library
-/// the program loads (`dlopen`) or links by name (`system` in a manifest) finds them in the
-/// executable: Apple's linker doesn't look at what a shared library calls, as ELF's do. The
-/// symbols then say that they stay (`N_NO_DEAD_STRIP`), as with `__attribute__((used))` in C.
+/// On macOS, `@llvm.used` of the exported functions C calls by name
+/// (`vir::Function::called_by_name`) that the unit defines, if any. The link drops what nothing
+/// calls (velt_link `system.rs`), and a library the program loads (`dlopen`) or links by name
+/// (`system` in a manifest) finds them in the executable: Apple's linker doesn't look at what a
+/// shared library calls, as ELF's do. The symbols then say that they stay (`N_NO_DEAD_STRIP`),
+/// as with `__attribute__((used))` in C.
 fn kept_exports(program: &vir::Program, unit: &Unit) -> String {
     let kept: Vec<String> = (unit.defines.iter())
         .map(|&i| &program.funcs[i])
-        .filter(|f| f.stops_unwind && !f.symbol.starts_with(STD_EXPORTS))
+        .filter(|f| f.called_by_name)
         .map(|f| format!("ptr {}", global_name(&f.symbol)))
         .collect();
     if kept.is_empty() {

@@ -29,9 +29,12 @@ int64_t host_run_plugin(void) {
 }
 "#;
 
-/// Calls the program's export, which it leaves to the loader to find.
-const PLUGIN: &str =
-    "long long host_answer(long long x);\nlong long plugin_run(void) { return host_answer(41); }\n";
+/// Calls the program's exports, which it leaves to the loader to find; one is named as std's own
+/// are, which the link may drop.
+const PLUGIN: &str = r#"long long host_answer(long long x);
+long long std_mine(long long x);
+long long plugin_run(void) { return std_mine(host_answer(20)); }
+"#;
 
 const LIB: &str = r#"import { export as cExport } from "velt/ffi";
 
@@ -41,6 +44,11 @@ declare c("host") function host_run_plugin(): i64;
 @cExport("host_answer")
 function answer(x: i64): i64 {
   return x + 1;
+}
+
+@cExport("std_mine")
+function mine(x: i64): i64 {
+  return x * 2;
 }
 
 export function runPlugin(): i64 {

@@ -316,6 +316,12 @@ pub struct Function {
     /// carry no extension attribute: the C caller may leave their upper bits unset (AAPCS64
     /// outside Darwin). False for every other function.
     pub stops_unwind: bool,
+    /// An `@export` function C code calls by its name, which nothing in the program refers to: on
+    /// macOS the link must be told to keep it (the backends mark its symbol), as Apple's linker
+    /// drops what nothing calls and doesn't look at what a shared library calls. False for std's
+    /// own `std_*` exports, which std hands to C by their address (lowering's c_export.rs), and
+    /// for every other function.
+    pub called_by_name: bool,
     /// A function C calls taking or returning C structs by value (`@export`, #2187, additive):
     /// how its parameters and result cross, as `ExternFn::c_abi` says for a C function Velt
     /// calls: a struct on the stack is a `Ptr` to the caller's copy (`ByVal`), the result's slot
@@ -392,6 +398,7 @@ impl Function {
             inline: Inline::Default,
             inline_calls: vec![],
             stops_unwind: false,
+            called_by_name: false,
             c_abi: None,
         }
     }
