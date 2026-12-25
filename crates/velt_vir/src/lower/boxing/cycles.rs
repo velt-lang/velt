@@ -712,7 +712,7 @@ impl Cx<'_> {
 
 impl Cx<'_> {
     /// Does `t`, a type as a definition writes it, mention its type parameter `i`?
-    fn mentions_param(&self, t: TyId, i: u32) -> bool {
+    pub(in crate::lower) fn mentions_param(&self, t: TyId, i: u32) -> bool {
         match self.raw_kind(t) {
             TyKind::Param(n) => *n == i,
             TyKind::Adt(_, ts) | TyKind::Dyn(_, ts) | TyKind::Tuple(ts) | TyKind::Op(_, ts) => {

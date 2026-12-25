@@ -8,20 +8,25 @@
 //! then gets one of the narrower ([`Ctx::make_implied`]), made of the wider one's getters and
 //! setters, so it reads and writes the same fields and there is always one.
 
+use rustc_hash::FxHashSet;
+
 use crate::ctx::Ctx;
 use crate::defs::{Bound, FieldInfo};
 use crate::hir::{DefId, ImplDef, TyId, TyKind};
 use crate::iface_writes::SetterSrc;
 
-/// Every type that implements interface `from` implements `to`, whose arguments are over
-/// `from`'s type parameters.
+/// Every type that implements `from` implements `to`. Both are over the type parameters `from`
+/// names, numbered as it names them, and [`Ctx::by_fields`].
 #[derive(Clone)]
 pub(crate) struct Implied {
-    from: DefId,
+    from: Bound,
     to: Bound,
     /// How many of the program's implementations it was applied to.
     seen: usize,
 }
+
+/// The implementations there are, by interface, type and arguments ([`Ctx::by_fields`]).
+type Known = FxHashSet<(DefId, TyId, Vec<TyId>)>;
 
 impl Ctx<'_> {
     /// Does a type parameter with the bounds `declared` meet `b`, as one of them has each of
@@ -40,10 +45,8 @@ impl Ctx<'_> {
             if want.is_empty() || !want.iter().all(|f| has(self, f)) {
                 continue;
             }
-            if let Some(to) = self.over_params_of(own, b) {
-                self.note_implied(own.iface, to);
-                return true;
-            }
+            self.note_implied(own, b);
+            return true;
         }
         false
     }
@@ -67,44 +70,64 @@ impl Ctx<'_> {
             .collect()
     }
 
-    /// `b` with its arguments over the type parameters of `own`'s interface instead of those in
-    /// scope, which `own`'s arguments name. `None` when they don't name all it needs.
-    fn over_params_of(&mut self, own: &Bound, b: &Bound) -> Option<Bound> {
-        let mut named: Vec<(u32, TyId)> = vec![];
-        for (j, &a) in own.args.iter().enumerate() {
-            if let TyKind::Param(n) = *self.ty.kind(a) {
-                named.push((n, self.ty.param(j as u32)));
-            }
+    /// `args` of interface `iface` with `never` for each that no field of it mentions (`X` of
+    /// `interface Tag<X> { n: number }`). Such an argument changes nothing about an
+    /// implementation, and the rules would make new ones of it without end (`f<X[], T>(t)` in a
+    /// function that `f` calls). One that a field mentions is a part of that field's type, which
+    /// is the same in both interfaces of a rule, so a type has only so many of them.
+    fn by_fields(&mut self, iface: DefId, args: &[TyId]) -> Vec<TyId> {
+        let Some(i) = self.iface(iface) else {
+            return args.to_vec();
+        };
+        if !i.methods.is_empty() {
+            return args.to_vec();
         }
-        let mut needs = vec![];
-        for &a in &b.args {
-            crate::types::collect_params(&self.ty, a, &mut needs);
+        let fields: Vec<TyId> = i.fields.iter().map(|f| f.ty).collect();
+        let mut used = vec![];
+        for f in fields {
+            crate::types::collect_params(&self.ty, f, &mut used);
         }
-        let of = |n: u32| named.iter().find(|(m, _)| *m == n).map(|(_, t)| *t);
-        if !needs.iter().all(|&n| of(n).is_some()) {
-            return None;
-        }
-        let args = (b.args.iter())
-            .map(|&a| {
-                self.ty.map(a, &mut |k| match k {
-                    TyKind::Param(n) => of(*n),
-                    _ => None,
-                })
+        (args.iter().enumerate())
+            .map(|(k, &a)| match used.contains(&(k as u32)) {
+                true => a,
+                false => self.ty.never,
             })
-            .collect();
-        Some(Bound {
-            iface: b.iface,
-            args,
-        })
+            .collect()
     }
 
-    fn note_implied(&mut self, from: DefId, to: Bound) {
+    /// Notes for [`Self::make_implied`] that what implements `from` implements `to`.
+    fn note_implied(&mut self, from: &Bound, to: &Bound) {
+        let over = |cx: &mut Self, b: &Bound, params: &mut Vec<u32>| {
+            let args = cx.by_fields(b.iface, &b.args);
+            for &a in &args {
+                crate::types::collect_params(&cx.ty, a, params);
+            }
+            let args = (args.iter())
+                .map(|&a| cx.over_params(a, params))
+                .collect::<Vec<_>>();
+            Bound {
+                iface: b.iface,
+                args,
+            }
+        };
+        let mut params = vec![];
+        let from = over(self, from, &mut params);
+        let to = over(self, to, &mut params);
         let known = |i: &Implied| i.from == from && i.to == to;
-        if from != to.iface && !self.synth_ifaces.implied.iter().any(known) {
+        if from != to && !self.synth_ifaces.implied.iter().any(known) {
             self.synth_ifaces
                 .implied
                 .push(Implied { from, to, seen: 0 });
         }
+    }
+
+    /// `t` with each type parameter of `params` numbered by its place there.
+    fn over_params(&mut self, t: TyId, params: &[u32]) -> TyId {
+        let to: Vec<TyId> = (0..params.len() as u32).map(|k| self.ty.param(k)).collect();
+        self.ty.map(t, &mut |k| match k {
+            TyKind::Param(n) => params.iter().position(|p| p == n).map(|k| to[k]),
+            _ => None,
+        })
     }
 
     /// Gives every type that implements the wider bound of a pair [`Self::bounds_imply`] noted an
@@ -113,14 +136,22 @@ impl Ctx<'_> {
         if self.synth_ifaces.implied.is_empty() {
             return;
         }
+        let mut known = Known::default();
+        let mut listed = 0;
         loop {
             let (rules, impls) = (self.synth_ifaces.implied.len(), self.impls.len());
+            for i in listed..impls {
+                let (iface, ty) = (self.impls[i].iface, self.impls[i].ty);
+                let args = self.impls[i].iface_args.clone();
+                known.insert((iface, ty, self.by_fields(iface, &args)));
+            }
+            listed = impls;
             for r in 0..rules {
-                let Implied { from, to, seen } = self.synth_ifaces.implied[r].clone();
+                let rule = self.synth_ifaces.implied[r].clone();
                 self.synth_ifaces.implied[r].seen = impls;
-                for i in seen..impls {
-                    if self.impls[i].iface == from {
-                        self.implied_impl(i as u32, &to);
+                for i in rule.seen..impls {
+                    if self.impls[i].iface == rule.from.iface {
+                        self.implied_impl(i as u32, &rule, &mut known);
                     }
                 }
             }
@@ -130,18 +161,68 @@ impl Ctx<'_> {
         }
     }
 
-    /// The implementation of `to` for the type of implementation `index`, made of its slots.
-    fn implied_impl(&mut self, index: u32, to: &Bound) {
+    /// The arguments of `rule.to` for implementation `imp` of `rule.from`'s interface: those of
+    /// the rule where `imp` is what it was noted for. A generic implementation (`Box<P>`'s of
+    /// `Wide<P>`, for a rule about `Wide<number>`) gets those its own fields give, for each
+    /// type it stands for.
+    fn implied_args(&mut self, imp: &ImplDef, rule: &Implied) -> Option<Vec<TyId>> {
+        let have = self.by_fields(imp.iface, &imp.iface_args);
+        // The rule's parameters are all named by its arguments, `imp`'s are types here.
+        let mut named = vec![];
+        for &a in &rule.from.args {
+            crate::types::collect_params(&self.ty, a, &mut named);
+        }
+        let mut slots = vec![None; named.len()];
+        let fits = (rule.from.args.iter().zip(&have))
+            .all(|(&p, &a)| self.match_ty(p, a, &mut slots));
+        let never = self.ty.never;
+        if fits {
+            let slots: Vec<TyId> = slots.into_iter().map(|s| s.unwrap_or(never)).collect();
+            let of = |cx: &mut Self, args: &[TyId]| -> Vec<TyId> {
+                args.iter().map(|&a| cx.subst(a, &slots)).collect()
+            };
+            if of(self, &rule.from.args) == have {
+                return Some(of(self, &rule.to.args));
+            }
+        }
+        if imp.generics == 0 {
+            return None;
+        }
+        let own = self.bound_fields(&Bound {
+            iface: imp.iface,
+            args: imp.iface_args.clone(),
+        });
+        let want = (self.iface(rule.to.iface)).map_or(vec![], |i| i.fields.clone());
+        let mut slots = vec![None; rule.to.args.len()];
+        for f in &want {
+            let (_, t) = own.iter().find(|(n, _)| *n == f.name)?;
+            if !self.match_ty(f.ty, *t, &mut slots) {
+                return None;
+            }
+        }
+        let args: Vec<TyId> = slots.into_iter().map(|s| s.unwrap_or(never)).collect();
+        for f in &want {
+            let (_, t) = own.iter().find(|(n, _)| *n == f.name)?;
+            let t2 = self.subst(f.ty, &args);
+            if !self.same_result(*t, t2) {
+                return None;
+            }
+        }
+        Some(args)
+    }
+
+    /// The implementation of `rule.to` for the type of implementation `index`, made of its slots.
+    fn implied_impl(&mut self, index: u32, rule: &Implied, known: &mut Known) {
         let imp = self.impls[index as usize].clone();
-        let args: Vec<TyId> = (to.args.iter())
-            .map(|&a| self.subst(a, &imp.iface_args))
-            .collect();
-        let own = self.own_impl(imp.ty, to.iface);
-        if own.is_some_and(|(_, have, t)| have == args && t == imp.ty) {
+        let to = rule.to.iface;
+        let Some(args) = self.implied_args(&imp, rule) else {
+            return;
+        };
+        if !known.insert((to, imp.ty, args.clone())) {
             return;
         }
         let part = [(imp.iface, index)];
-        let fields = self.iface(to.iface).map_or(vec![], |i| i.fields.clone());
+        let fields = self.iface(to).map_or(vec![], |i| i.fields.clone());
         let slot = |cx: &Self, f: &FieldInfo| cx.part_slot(&part, &f.name, true);
         let methods: Option<Vec<DefId>> = fields.iter().map(|f| slot(self, f)).collect();
         let Some(methods) = methods else { return };
@@ -160,7 +241,7 @@ impl Ctx<'_> {
         self.impls.push(ImplDef {
             ty: imp.ty,
             generics: imp.generics,
-            iface: to.iface,
+            iface: to,
             iface_args: args,
             methods,
         });
