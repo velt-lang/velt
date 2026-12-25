@@ -36,11 +36,6 @@ const GOLDENS: [&str; 10] = [
     "std/json_own_tojson_throws_to_caller",
 ];
 
-/// Glue for values held as `any` that by units leaves out a test the whole build makes, by golden and
-/// the start of its symbol. Not explained yet: whether a function may be behind a wrapper. No program
-/// was found that prints something else for it.
-const OPEN: [(&str, &str); 1] = [("cycle_through_any_proxy", "_Gany")];
-
 /// What a golden of `VELT_UNITS_CODE=all` has at least one of.
 const KINDS: [&str; 7] = [
     "extends ",
@@ -98,14 +93,7 @@ fn compare(file: &Path, units: &Path) -> Compared {
         "{}: no code to compare",
         file.display()
     );
-    let mut faults = by_units.faults(&whole);
-    let stem = file.file_stem().unwrap().to_str().unwrap();
-    faults.retain(|f| {
-        !OPEN
-            .iter()
-            .any(|(golden, start)| *golden == stem && f.starts_with(start))
-    });
-    Compared::Code(faults, by_units.more_open(&whole))
+    Compared::Code(by_units.faults(&whole), by_units.more_open(&whole))
 }
 
 /// `f` of each of `all`, on every core.
