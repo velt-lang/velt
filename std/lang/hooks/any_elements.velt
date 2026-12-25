@@ -56,7 +56,7 @@ export function anyElements(x: any, n: usize, proxied: bool): any {
       );
     }
   }
-  const what = x === null || x === undefined ? `${x}` : typeof x;
+  const what = x === null ? "null" : x === undefined ? "undefined" : typeof x;
   throw new TypeError(`${what} is not iterable`);
 }
 
