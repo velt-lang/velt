@@ -597,6 +597,7 @@ pub(crate) struct Ctx<'m> {
     /// Module constants kept in the module state because of how the program uses them, in the
     /// order `crate::kept_consts::keep` kept them (a rolled-back check undoes its own).
     pub kept_consts: Vec<DefId>,
+    pub(crate) for_fns: crate::kept_consts::ForFns,
     /// The parameters only called (`crate::called_params`), found on first use.
     pub called_params: Option<rustc_hash::FxHashSet<Span>>,
     /// The classes extending each class, directly or not (`ownership::locked::regions`), built

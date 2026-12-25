@@ -242,6 +242,14 @@ fn run_from<'m>(
         if error_count(&cx) == 0 {
             cx.upcast_writes();
         }
+        // Without the constants kept in the module state for a function that is a part of them.
+        if crate::kept_consts::retry(&cx, &mut assumed.borrow_mut().no_fn_keeps) {
+            (seeds, views, settled_sets) = (first_seeds(off), first_views(off), None);
+            (view_rounds, rounds, held) = (0, 0, true);
+            (first, kept_first) = (None, false);
+            (cx, entry) = new_cx("round: no kept functions", held, &seeds, false, &views);
+            continue 'check;
+        }
         // With the `catch`es that took a check's error as written given it by the strict rule
         // alone: first, as each step below gives up errors that a `catch` could take.
         if body::expr::catch_as_written::retry(&cx, &mut assumed.borrow_mut().strict_catches) {
@@ -488,6 +496,7 @@ pub(crate) fn assume(cx: &mut Ctx, a: &Assumed) {
     body::kept_literals::assume(cx, &a.kept_literals);
     body::literal_unions::assume(cx, &a.literal_unions);
     body::expr::catch_as_written::assume(cx, a.strict_catches);
+    crate::kept_consts::assume(cx, a.no_fn_keeps);
     crate::field_inference::assume(cx, &a.field_types);
 }
 

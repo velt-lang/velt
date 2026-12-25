@@ -131,6 +131,8 @@ pub(crate) struct Assumed {
     pub(crate) literal_unions: Vec<String>,
     /// No `catch` is read as written (`crate::body::expr::catch_as_written`).
     pub(crate) strict_catches: bool,
+    /// No constant is kept for a function that is a part of it (`crate::kept_consts`).
+    pub(crate) no_fn_keeps: bool,
     pub(in super::super) constructs: ConstructSet,
     /// Live from the start: classes of values reported when thrown and not caught, and bodies
     /// that the code those passes make reaches, by `DefId` and name. Each is a collected
@@ -784,7 +786,7 @@ fn may_view(cx: &Ctx, conversions: &[TyId], into_any: &[(TyId, TyId)]) -> bool {
 crate::units::codec::structs! {
     Assumed {
         frozen, record_views, left_out, made_ifaces, made_rounds, made_off, kept_literals, literal_unions, field_types,
-        strict_catches,
+        strict_catches, no_fn_keeps,
         constructs, defs, record_conversion, tasks, hooks, module_state, promises, host_text, views, view_extends, no_views,
         no_fills, literal_views,
     }

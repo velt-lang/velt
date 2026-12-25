@@ -102,7 +102,7 @@ impl FnCx<'_, '_> {
             return;
         }
         if let Some((d, ..)) = self.per_use_root(e, false, Parts::Take) {
-            crate::kept_consts::keep(self.cx, d);
+            crate::kept_consts::keep_for_fn(self.cx, d);
         }
     }
 
