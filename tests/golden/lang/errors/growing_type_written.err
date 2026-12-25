@@ -1,0 +1,1 @@
+`List<X>` refers to itself at a growing type argument (`List<X[]>`)

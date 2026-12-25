@@ -59,7 +59,7 @@ impl FnCx<'_, '_> {
     }
 
     /// `typeof` of the operand `s` (`typeof_value`, after its checks).
-    pub(super) fn typeof_of(&mut self, s: hir::Expr, span: Span) -> hir::Expr {
+    pub(crate) fn typeof_of(&mut self, s: hir::Expr, span: Span) -> hir::Expr {
         let str_ = self.cx.ty.str_;
         let sty = s.ty;
         // A read narrowed to no member (`never`) stops before it has a type to name.
@@ -126,7 +126,7 @@ impl FnCx<'_, '_> {
     }
 
     /// `typeof s === tag` of the checked operand `s` (unset_tests.rs `typeof_test`).
-    pub(super) fn typeof_test_of(
+    pub(crate) fn typeof_test_of(
         &mut self,
         s: hir::Expr,
         tag: &str,
@@ -342,8 +342,12 @@ impl FnCx<'_, '_> {
         {
             return h;
         }
+        // `r instanceof C` of an awaited value that is a nothing is false (`await_cleared`).
+        let s = match self.is_awaited_copy(e) {
+            true => self.used_as_is(e, |s| s.type_test_operand(e)),
+            false => self.type_test_operand(e),
+        };
         // A branded class instance is tested as that instance (`crate::brands`).
-        let s = self.type_test_operand(e);
         let s = self.unbrand(s);
         if self.is_promise_ctor(ty) {
             return self.promise_test(s, span);
