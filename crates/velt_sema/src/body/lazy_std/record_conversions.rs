@@ -4,6 +4,7 @@
 use rustc_hash::FxHashSet;
 
 use crate::ctx::Ctx;
+use crate::defs::Bound;
 use crate::hir::{AdtKind, DefId, TyId, TyKind};
 
 /// What one definition of a non-std module tells `record_hooks_needed`: the types in its
@@ -44,18 +45,34 @@ pub(super) fn note_user_conversions(
 /// May a type parameter of the program's own code be a type whose values reach a record with
 /// string keys ([`reaches_record`]): does this code give one as a type argument (`targs`), or have
 /// a value of a class that extends one given it (`class Rows extends Table<Record<string,
-/// number>>`)? Only the program's own code gives its generic functions and classes their types.
+/// number>>`), or of an interface given it, or of a class that implements one, whose default methods
+/// run with it (#7134)? Only the program's own code gives its generic functions, classes and
+/// interfaces their types.
 fn gives_record(cx: &mut Ctx, types: &[TyId], targs: &[TyId], asked: &mut FxHashSet<TyId>) -> bool {
     if targs.iter().any(|&t| reaches_record(cx, t, asked)) {
         return true;
     }
     for &t in types {
+        if let TyKind::Dyn(d, args) = cx.ty.kind(t) {
+            let bound = Bound {
+                iface: *d,
+                args: args.clone(),
+            };
+            if default_methods_given_record(cx, bound, asked) {
+                return true;
+            }
+        }
         let mut class = cx.class_of(t).map(|(d, _)| d);
         while let Some(d) = class {
             let Some(a) = cx.adt(d).filter(|a| !cx.modules[a.module].is_std) else {
                 break;
             };
             let base = a.base;
+            for b in a.implements.clone() {
+                if default_methods_given_record(cx, b, asked) {
+                    return true;
+                }
+            }
             let given = base.map(|b| crate::types::children(cx.ty.kind(b)));
             if (given.into_iter().flatten()).any(|g| reaches_record(cx, g, asked)) {
                 return true;
@@ -64,6 +81,16 @@ fn gives_record(cx: &mut Ctx, types: &[TyId], targs: &[TyId], asked: &mut FxHash
         }
     }
     false
+}
+
+/// Is a type parameter of the program's interface of `b` given a type whose values reach a record
+/// with string keys, where the interface has a method with a default body? (One that extends an
+/// interface given a record has that one's default methods with the record in them.)
+fn default_methods_given_record(cx: &mut Ctx, b: Bound, asked: &mut FxHashSet<TyId>) -> bool {
+    let runs = cx.iface(b.iface).is_some_and(|i| {
+        !cx.modules[i.module].is_std && i.methods.iter().any(|m| m.default.is_some())
+    });
+    runs && b.args.into_iter().any(|t| reaches_record(cx, t, asked))
 }
 
 /// Does a value of type `t` held in an `any` reach a record with string keys, which a write or a

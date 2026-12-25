@@ -332,6 +332,6 @@ function uncaught<E>(e: E) {
 }
 
 // Rejects with `e`.
-async function rethrow<E>(e: E): Promise<void, E> {
+async function rethrow<E>(e: E): Promise<void> throws E {
   throw e;
 }
