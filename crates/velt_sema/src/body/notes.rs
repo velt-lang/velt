@@ -15,7 +15,7 @@
 //! ([`Made`]).
 
 use crate::ctx::Ctx;
-use crate::hir::{DefId, TyId};
+use crate::hir::{DefId, LocalId, TyId};
 
 /// The lists: a field for each, its type, and where `Ctx` has it.
 macro_rules! lists {
@@ -168,6 +168,33 @@ lists! {
     write_sites: (DefId, velt_common::Span) = iface_writes.write_sites;
     setterless: (u32, Option<(velt_common::Span, String)>) = iface_writes.setterless;
     closures: DefId = closure_defs;
+    this_calls: crate::ctor_reads::ThisCall = ctor_this_calls;
+    key_orders: (DefId, Vec<u32>) = key_orders;
+    literal_orders: (velt_common::Span, Vec<u32>) = literal_orders;
+    param_writes: (DefId, TyId) = param_field_writes;
+    param_proxies: (DefId, TyId) = param_proxy_targets;
+    catches: velt_common::Span = by_place.catches;
+    catches_off: velt_common::Span = by_place.catches_off;
+    super_calls: velt_common::Span = by_place.super_calls;
+    frozen_elems: velt_common::Span = by_place.frozen_elems;
+    late_consts: velt_common::Span = by_place.late_consts;
+    loop_roots: (velt_common::Span, LocalId) = by_place.loop_roots;
+    delegate_closes: (velt_common::Span, bool) = by_place.delegate_closes;
+}
+
+/// What a check notes of a place, which the passes look up by it: in the sets and maps of `Ctx` of
+/// these names once the outermost check is done ([`Ctx::note_place`]).
+#[derive(Clone, Default)]
+pub(crate) struct Places {
+    /// `Ctx::catch_spans`.
+    pub catches: Vec<velt_common::Span>,
+    /// `Ctx::any_off_catches`.
+    pub catches_off: Vec<velt_common::Span>,
+    pub super_calls: Vec<velt_common::Span>,
+    pub frozen_elems: Vec<velt_common::Span>,
+    pub late_consts: Vec<velt_common::Span>,
+    pub loop_roots: Vec<(velt_common::Span, LocalId)>,
+    pub delegate_closes: Vec<(velt_common::Span, bool)>,
 }
 
 /// What an editor reads (`ide::record`). Its display contexts are one list for all.
@@ -354,6 +381,26 @@ impl Node {
 pub(crate) type Place = (u32, usize);
 
 impl Ctx<'_> {
+    /// Notes places with `note`.
+    pub(crate) fn note_place(&mut self, note: impl FnOnce(&mut Places)) {
+        note(&mut self.by_place);
+        if self.rechecks.is_empty() {
+            self.places_done();
+        }
+    }
+
+    /// The places noted go where the passes look them up.
+    pub(super) fn places_done(&mut self) {
+        let p = std::mem::take(&mut self.by_place);
+        self.catch_spans.extend(p.catches);
+        self.any_off_catches.extend(p.catches_off);
+        self.super_calls.extend(p.super_calls);
+        self.frozen_elems.extend(p.frozen_elems);
+        self.late_consts.extend(p.late_consts);
+        self.loop_roots.extend(p.loop_roots);
+        self.delegate_closes.extend(p.delegate_closes);
+    }
+
     /// Every diagnostic so far, with its place: those of the check that runs, of the ones around
     /// it, and of what they checked meanwhile.
     pub(crate) fn placed_diags(&self) -> Vec<(Place, &velt_common::Diagnostic)> {

@@ -112,6 +112,11 @@ pub(crate) fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
     drop_own(&mut cx.fn_sites.value_stores, &own(&|l| l.value_stores));
     drop_own(&mut cx.thread_local_uses, &own(&|l| l.thread_local_uses));
     drop_own(&mut cx.fresh_checks, &own(&|l| l.fresh_checks));
+    drop_own(&mut cx.ctor_this_calls, &own(&|l| l.this_calls));
+    drop_own(&mut cx.key_orders, &own(&|l| l.key_orders));
+    drop_own(&mut cx.literal_orders, &own(&|l| l.literal_orders));
+    drop_own(&mut cx.param_field_writes, &own(&|l| l.param_writes));
+    drop_own(&mut cx.param_proxy_targets, &own(&|l| l.param_proxies));
     drop_own(&mut cx.fn_hiding, &own(&|l| l.fn_hiding));
     let c = &mut cx.object_copies;
     drop_own(&mut c.copies, &own(&|l| l.copies));

@@ -687,6 +687,8 @@ pub(crate) struct Ctx<'m> {
     pub rechecks: Vec<crate::body::recheck::Frame>,
     /// Which of what every body can find the body being checked made (`body::notes`).
     pub made: crate::body::Made,
+    /// The places the body being checked noted (`body::notes::Places`).
+    pub by_place: crate::body::Places,
     /// The bodies and constants checked, without their notes (`body::recheck::done`).
     pub checked: Vec<crate::body::Node>,
     /// What a reload from this check compares its own with (crate `kept`).
