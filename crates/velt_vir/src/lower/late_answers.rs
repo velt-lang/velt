@@ -57,9 +57,6 @@ pub(super) struct Late {
     /// The object types converted to a dynamic type that had no identity by then, with that type
     /// (`Cx::note_dyn_identity`): one that gets it has them counted, whoever converts them.
     identities: RefCell<BTreeSet<(TyId, TyId)>>,
-    /// The types whose shared bodies were told apart by that they are not borrowed inside a counted
-    /// object (shape/key.rs): who calls one was given it, and the key isn't asked again.
-    keyed: RefCell<BTreeSet<TyId>>,
     /// Whether the maker of views was asked for (`Cx::late_view_maker`).
     views: bool,
     /// Why a pass that only learned of borrowed types was not kept (`VELT_LOWER_PROFILE`).
@@ -85,13 +82,6 @@ impl Late {
     pub(super) fn note_identity(&self, dyn_ty: TyId, t: TyId) {
         if self.on {
             self.identities.borrow_mut().insert((dyn_ty, t));
-        }
-    }
-
-    /// A key of a shared body holds the answer about `t`.
-    pub(super) fn note_key(&self, t: TyId) {
-        if self.on {
-            self.keyed.borrow_mut().insert(t);
         }
     }
 
@@ -277,20 +267,13 @@ impl Cx<'_> {
     /// else that is new.
     ///
     /// The set says only whether two references may be to one value (`Cx::unique_refs`): the marks of
-    /// params, a constant of std's array methods, and the key of a shared body. Not how a value is
-    /// held, so a function that didn't ask is the same with it.
+    /// params and a constant of std's array methods. Not how a value is held, so a function that
+    /// didn't ask is the same with it.
     pub(super) fn kept_but_interior(&mut self, next: &Boxing) -> Option<Boxing> {
         if !self.late.on || self.sketches() || !self.boxing.same_but_interior(next) {
             return None;
         }
         let new = self.boxing.new_interior(next);
-        if let Some(t) = (new.iter()).find(|t| self.late.keyed.borrow().contains(t)) {
-            self.late.not_kept = Some(format!(
-                "a shared body's key holds `{}`",
-                self.type_name(*t)
-            ));
-            return None;
-        }
         let asked =
             |noes: &[No]| (noes.iter()).any(|no| matches!(no, No::Interior(t) if new.contains(t)));
         let (stale, rest): (Vec<_>, Vec<_>) =

@@ -64,9 +64,24 @@ fn a_weak_capable_class_has_a_shape_of_its_own() {
     );
 }
 
-/// Views of two recursive object types of one size: their own answers agree, but once one's
-/// children are pushed onto through the view, `Tree[]` and `Tree2[]` don't
-/// (tests/golden/lang/array_view_shapes_tree.velt), so the key covers `T[]`.
+/// Views of two object types of one size, one of which the program freezes an array of: a frozen
+/// array keeps its mark in its count (frozen_mark.rs), so `P[]` and `Q[]` differ where their
+/// elements don't, and the key covers `T[]`.
+const FROZEN: &str = "
+type P = { n: number };
+type Q = { m: number };
+const r1: any = [{ n: 1 }];
+const r2: any = [{ m: 2 }];
+const v1 = r1 as P[];
+const v2 = r2 as Q[];
+const fixed: readonly P[] = Object.freeze([{ n: 3 }] as P[]);
+console.log(v1[0].n, v2[0].m, fixed.length, Object.isFrozen(fixed));
+v1.push({ n: 5 });
+v2.push({ m: 6 });
+console.log(v1.length, v2.length);
+";
+
+/// Views of two recursive object types of one size (tests/golden/lang/array_view_shapes_tree.velt).
 const TREES: &str = "
 type Tree = { v: number; kids: Tree[] };
 type Tree2 = { w: string; kids: Tree2[] };
@@ -83,13 +98,13 @@ console.log(v1[0].kids.length, r1[0].kids.length);
 
 #[test]
 fn the_key_covers_the_mirror_type() {
-    let (ok, out, err) = run(TREES, &[]);
+    let (ok, out, err) = run(FROZEN, &[]);
     assert!(ok, "{err}");
-    assert_eq!(out.trim(), "2 b\n2 2");
+    assert_eq!(out.trim(), "1 2 1 true\n2 2");
     if !cfg!(debug_assertions) {
         return;
     }
-    let (ok, _, err) = run(TREES, &[("VELT_SHAPES_TEST_DROP", "array")]);
+    let (ok, _, err) = run(FROZEN, &[("VELT_SHAPES_TEST_DROP", "array")]);
     assert!(
         !ok && err.contains("the shape key is missing a question"),
         "without `T[]` in the key the end-of-pass check must fire:\n{err}"
