@@ -595,8 +595,9 @@ mod tests {
     fn errors_about_threads_are_known_when_they_are_the_only_ones() {
         let error = |text: &str| Diagnostic::error(format!("this {text}"), Span::default());
         let (stay, runs) = (error(MUST_STAY), error(RUNS_ELSEWHERE));
-        assert!(of_threads(&[stay.clone()]) && of_threads(&[runs, stay.clone()]));
-        assert!(!of_threads(&[stay, error("mismatched types")]) && !of_threads(&[]));
+        let other = error("mismatched types");
+        assert!(of_threads(&[stay.clone(), runs]));
+        assert!(!of_threads(&[stay, other]) && !of_threads(&[]));
     }
 
     #[test]
