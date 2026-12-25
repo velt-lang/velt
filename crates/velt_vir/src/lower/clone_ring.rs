@@ -1,7 +1,7 @@
 //! Whether an explicit `clone()` of a value may go round through a function in it: an arrow in a
 //! class field captured the object whose field it is. A function's type doesn't say what it
 //! captured, so the program's closures are asked: a value can only hold itself this way where one
-//! of them captured something the value may be, or hold. Elsewhere a value that holds a function
+//! of them captured something the value may be, or hold (in generic code: anything). Elsewhere a value that holds a function
 //! is copied without the transfer map (a scope for each `clone()` costs a small one a third more).
 
 use rustc_hash::FxHashSet;
@@ -84,6 +84,8 @@ impl Cx<'_> {
                     None => led.any = true,
                 },
                 TyKind::Closure(_) | TyKind::FnPtr { .. } => {}
+                // Captured in generic code: whatever the program uses it with.
+                TyKind::Param(..) | TyKind::Op(..) => led.any = true,
                 TyKind::Array(e) => {
                     led.arrays.insert(t);
                     work.push(e);
