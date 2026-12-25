@@ -231,6 +231,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Work::MainFailed => Self::build_main_failed(cx),
             Work::Poll(def, targs) => Self::build_poll(cx, *def, targs),
             Work::AsyncDrop(def, targs) => Self::build_async_drop(cx, *def, targs),
+            Work::AsyncHand(def, targs) => Self::build_async_hand(cx, *def, targs),
             Work::AsyncCloseStart(def, targs) => Self::build_close_start(cx, *def, targs),
             Work::GenThrow(def, targs) => Self::build_gen_throw(cx, *def, targs),
             Work::GenReturn(def, targs) => Self::build_gen_return(cx, *def, targs),
@@ -704,6 +705,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 self.lazy_call |= self.lazy_return(v);
                 let op = self.returned_value(v);
                 self.lazy_call = false;
+                self.mark_returned(v, &op);
                 self.emit_return(Some(op));
             } else {
                 self.expr(v);

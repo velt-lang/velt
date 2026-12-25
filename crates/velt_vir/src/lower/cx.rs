@@ -216,6 +216,8 @@ pub(super) struct Cx<'h> {
     pub(super) quiet: FxHashMap<(DefId, quiet::Quiet), bool>,
     /// Memoized `returns_lazy` answers (async_fn/lazy_return.rs).
     pub(super) lazy_returns: FxHashMap<DefId, bool>,
+    /// Memoized `lazy_hands` answers (async_fn/hand.rs).
+    pub(super) lazy_hands: FxHashMap<DefId, u32>,
     /// The fields written after their object was made, once asked (replaceable.rs).
     pub(super) field_writes: Option<std::rc::Rc<replaceable::FieldWrites>>,
     /// The params that may reach a function value, once asked: the HIR doesn't change between
