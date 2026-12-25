@@ -10,6 +10,7 @@ mod build;
 pub(crate) mod check;
 mod clean;
 pub mod cpu;
+mod discarded_output;
 mod doc;
 mod doctor;
 mod fmt;
