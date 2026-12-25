@@ -1,0 +1,40 @@
+closed
+take [ 0, 1 ]
+closed
+map all [ 0, 2 ]
+closed
+map throws RangeError cb
+closed
+some true
+closed
+find 1
+closed
+every false
+closed
+reduce 3
+closed
+each throws RangeError each
+closed
+filter loop 2
+closed
+spread [ 0, 1 ]
+closed
+take RangeError close
+closed
+map all RangeError close
+closed
+map throws RangeError cb
+closed
+some RangeError close
+closed
+find RangeError close
+closed
+every RangeError close
+closed
+reduce RangeError close
+closed
+each throws RangeError each
+closed
+filter loop RangeError close
+closed
+spread RangeError close

@@ -473,8 +473,13 @@ impl FnCx<'_, '_> {
         let mut ck = self.check_call(&c, vec![], args, None, span);
         let kept = self.cx.fn_sites.value_args.len() - noted;
         self.cx.fn_sites.value_args.truncate(kept);
-        if throws != self.cx.ty.never {
-            self.throw_src(crate::defs::ThrowSrc::Direct(throws, span));
+        // Of a closure whose body is known, its own errors count (below), not its type's.
+        let known = closure.is_some() && crate::throws::common::common().types;
+        if throws != self.cx.ty.never && !known {
+            self.throw_by_value(throws, span);
+        }
+        if closure.is_none() {
+            self.throw_through(f.ty, span);
         }
         // Through a function type written without `throws` in a user module, it may throw what
         // is stored into the type (`throws::fn_types`); a `const` holding a closure throws what

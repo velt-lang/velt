@@ -493,9 +493,7 @@ impl Cx<'_> {
         if !found {
             ice("an implementation table for a type its implementation does not match");
         }
-        let targs: Vec<TyId> = (binds.into_iter())
-            .map(|b| b.unwrap_or_else(|| ice("an implementation's type parameter left unbound")))
-            .collect();
+        let targs = self.impl_binds(&binds);
         let args: Vec<TyId> = iface_args.iter().map(|&a| self.subst(a, &targs)).collect();
         self.intern(TyKind::Dyn(iface, args))
     }

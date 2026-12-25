@@ -352,10 +352,26 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// The code of rest entry `e`, instantiated as its closure is (it shares its generics).
     fn entry_code(&mut self, e: DefId) -> Operand {
         let targs = self.targs.clone();
+        self.entry_meets_type(e);
         cfunc(match self.cx.fn_def(e).captures.is_empty() {
             true => self.cx.func(Work::Thunk(ThunkKind::Env(None), e, targs)),
             false => self.cx.func(Work::Fn(e, targs)),
         })
+    }
+
+    /// With one error type for all, rest entry `e` is called as a value of its own type
+    /// (`any_apply_rest`, `Intrinsic::RestOf`): both must say the same of whether it throws.
+    fn entry_meets_type(&mut self, e: DefId) {
+        let Some(ty) = self.cx.closure_type(e) else {
+            return;
+        };
+        let ty = self.sub(ty);
+        let TyKind::FnPtr { throws, .. } = self.cx.kind(ty) else {
+            return;
+        };
+        let says = self.cx.error_ty(Some(throws));
+        let targs = self.targs.clone();
+        self.cx.meets(e, &targs, says, "the rest function's type");
     }
 
     /// The environment pointer `env` of a new value of closure `def`, with the wrapper bit when

@@ -1,0 +1,146 @@
+// A function that throws reaches its type late or by a detour: no `catch` may miss it.
+class Bus {
+  f: (n: number) => number = (n) => n;
+  list: ((s: string) => string)[] = [];
+  table = new Map<string, (b: boolean) => number>();
+  set(g: (n: number) => number): void {
+    this.f = g;
+  }
+}
+
+function boom(n: number): number {
+  if (n > 2) {
+    throw new RangeError("big " + n);
+  }
+  return n * 2;
+}
+
+function report(name: string, run: () => void): void {
+  try {
+    run();
+    console.log(name, "fine");
+  } catch (e) {
+    console.log(name, (e as Error).name, (e as Error).message);
+  }
+}
+
+function twice<T>(x: T, f: (x: T) => T): T {
+  return f(f(x));
+}
+
+interface Shape {
+  area(k: number): number;
+}
+
+class Sq implements Shape {
+  area(k: number): number {
+    return k;
+  }
+}
+
+class Bad implements Shape {
+  area(k: number): number {
+    if (k > 1) {
+      throw new Error("no area");
+    }
+    return k;
+  }
+}
+
+class Base {
+  go(): string {
+    return "base";
+  }
+}
+
+class Derived extends Base {
+  override go(): string {
+    throw new TypeError("derived");
+  }
+}
+
+class Init {
+  x: number = boom(9);
+}
+
+class Sub extends Init {
+  y = 1;
+}
+
+function main(): void {
+  const bus = new Bus();
+  report("before", () => console.log(bus.f(5)));
+  bus.set(boom);
+  report("field", () => console.log(bus.f(5)));
+  bus.list.push((s) => s + "!");
+  bus.list.push((s) => {
+    if (s === "x") {
+      throw new SyntaxError("bad " + s);
+    }
+    return s;
+  });
+  report("array", () => {
+    for (const g of bus.list) {
+      console.log(g("x"));
+    }
+  });
+  bus.table.set("a", (b) => {
+    if (b) {
+      throw new Error("true");
+    }
+    return 1;
+  });
+  report("map", () => console.log(bus.table.get("a")!(true)));
+  const held: any = boom;
+  report("any call", () => console.log(held(7)));
+  const back = held as (n: number) => number;
+  report("any back", () => console.log(back(8)));
+  const p = new Proxy(
+    { f: boom },
+    {
+      get(t, k, r): any {
+        if (k === "g") {
+          throw new Error("trap");
+        }
+        return Reflect.get(t, k, r);
+      },
+    },
+  );
+  report("proxy", () => console.log(p.f(10)));
+  report("generic", () => console.log(twice(2, boom)));
+  report("generic text", () => console.log(twice("a", (s) => s + "b")));
+  const shapes: Shape[] = [new Sq(), new Bad()];
+  report("slot", () => console.log(shapes.map((s) => s.area(2))));
+  const bs: Base[] = [new Base(), new Derived()];
+  report("table", () => bs.forEach((b) => console.log(b.go())));
+  report("init", () => console.log(new Init().x));
+  report("sub", () => console.log(new Sub().y));
+  const mk = (n: number) => () => {
+    if (n > 0) {
+      throw new Error("made " + n);
+    }
+  };
+  report("curried", () => {
+    mk(0)();
+    mk(1)();
+  });
+  const o = {
+    run(k: string): string {
+      if (k === "") {
+        throw new Error("empty");
+      }
+      return k;
+    },
+  };
+  const { run } = o;
+  report("method value", () => console.log(run("")));
+  const opt: { cb?: (x: number, y: number) => void } = {};
+  opt.cb = (x, y) => {
+    if (x === y) {
+      throw new Error("same");
+    }
+  };
+  report("optional", () => opt.cb?.(1, 1));
+}
+
+main();

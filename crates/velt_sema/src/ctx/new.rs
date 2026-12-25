@@ -327,6 +327,7 @@ impl<'m> Ctx<'m> {
             method_facts: Default::default(),
             param_field_writes: vec![],
             param_proxy_targets: vec![],
+            throwing_ops: Default::default(),
             super_calls: Default::default(),
             type_defaults: Default::default(),
             deferred_ts_returns: vec![],

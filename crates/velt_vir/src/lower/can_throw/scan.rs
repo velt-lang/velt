@@ -1,0 +1,274 @@
+//! What may throw in a body, outside a `try` whose `catch` takes it, and the functions the body
+//! makes values.
+
+use velt_sema::hir::{
+    Block, Callee, Def, DefId, Expr, ExprKind as E, Intrinsic as I, Pat, PatKind, Program,
+    StmtKind as S, TyId, TyKind,
+};
+
+use super::super::frame_envs::children;
+use super::Source;
+
+pub(super) struct Scan<'p> {
+    p: &'p Program,
+    pub found: Vec<Source>,
+    /// The named functions made values, and the closures, each with the value's type.
+    pub made: Vec<(DefId, Vec<TyId>, TyId)>,
+    pub closures: Vec<(DefId, TyId)>,
+    /// Does a `finally` block have a source, or is another generator embedded?
+    finally_throws: bool,
+    /// In how many `try` blocks with a `catch` this is.
+    caught: u32,
+}
+
+/// Is there a `finally` block in `b`, the body of a generator, that has something that may throw,
+/// or a loop over another generator, whose close may?
+pub(in crate::lower) fn finally_may_throw(p: &Program, b: &Block) -> bool {
+    let mut w = Scan::new(p);
+    w.block(b);
+    w.finally_throws
+}
+
+impl<'p> Scan<'p> {
+    pub(super) fn new(p: &'p Program) -> Self {
+        Scan {
+            p,
+            found: vec![],
+            made: vec![],
+            closures: vec![],
+            caught: 0,
+            finally_throws: false,
+        }
+    }
+
+    fn source(&mut self, s: Source) {
+        if self.caught == 0 && !self.found.contains(&s) {
+            self.found.push(s);
+        }
+    }
+
+    /// Is `d` an async function (no generator)?
+    fn promises(&self, d: DefId) -> bool {
+        matches!(self.p.def(d), Def::Fn(f) if f.is_async && !f.is_generator)
+    }
+
+    fn never(&self, t: TyId) -> bool {
+        matches!(self.p.types.kind(t), TyKind::Never)
+    }
+
+    /// A call of a value of type `t`, where that is a function type.
+    fn called(&mut self, t: TyId) {
+        if let TyKind::FnPtr { throws, .. } = self.p.types.kind(t) {
+            if !self.never(*throws) {
+                self.source(Source::Value(t));
+            }
+        }
+    }
+
+    pub(super) fn block(&mut self, b: &Block) {
+        for s in &b.stmts {
+            if self.p.throwing_ops.contains(&s.span) {
+                self.source(Source::Always);
+            }
+            self.stmt(&s.kind);
+        }
+        if let Some(e) = &b.value {
+            self.value(e);
+        }
+    }
+
+    fn stmt(&mut self, s: &S) {
+        match s {
+            S::Let { init, .. } | S::Return(init) => {
+                if let Some(e) = init {
+                    self.value(e);
+                }
+            }
+            S::LetPat { pat, init } => {
+                self.pattern(pat);
+                self.value(init);
+            }
+            S::Expr(e) => self.value(e),
+            S::If { cond, then, els } => {
+                self.value(cond);
+                self.block(then);
+                if let Some(b) = els {
+                    self.block(b);
+                }
+            }
+            S::While {
+                cond, body, step, ..
+            } => {
+                self.value(cond);
+                self.block(body);
+                if let Some(e) = step {
+                    self.value(e);
+                }
+            }
+            S::ForOf {
+                binding,
+                iter,
+                body,
+                ..
+            } => {
+                self.pattern(binding);
+                self.generator(iter.ty);
+                self.value(iter);
+                self.block(body);
+            }
+            S::Try {
+                body,
+                catch,
+                finally,
+            } => {
+                // Without a local nothing was found to catch: what throws there is no error.
+                let takes = matches!(catch, Some((Some(_), _)));
+                self.caught += u32::from(takes);
+                self.block(body);
+                self.caught -= u32::from(takes);
+                if let Some((_, b)) = catch {
+                    self.block(b);
+                }
+                if let Some(b) = finally {
+                    // Alone: what is in it may be found in the body already.
+                    let found = std::mem::take(&mut self.found);
+                    let caught = std::mem::take(&mut self.caught);
+                    self.block(b);
+                    self.finally_throws |= !self.found.is_empty();
+                    self.caught = caught;
+                    let own = std::mem::replace(&mut self.found, found);
+                    own.into_iter().for_each(|s| self.source(s));
+                }
+            }
+            S::Break(_) | S::Continue(_) => {}
+            S::Block(b) => self.block(b),
+        }
+    }
+
+    pub(super) fn value(&mut self, e: &Expr) {
+        if self.p.throwing_ops.contains(&e.span) {
+            self.source(Source::Always);
+        }
+        match &e.kind {
+            E::Block(b) => return self.block(b),
+            E::Throw(x) if !self.never(x.ty) => self.source(Source::Always),
+            E::Await(x) => {
+                if let TyKind::Promise(_, err) = self.p.types.kind(x.ty) {
+                    match x.kind {
+                        _ if self.never(*err) => {}
+                        E::Call {
+                            callee: Callee::Def(d, _),
+                            ..
+                        } if self.promises(d) => self.source(Source::Body(d)),
+                        _ => self.source(Source::Always),
+                    }
+                }
+            }
+            E::Closure(d) => self.closures.push((*d, e.ty)),
+            E::FnRef(d, targs) => self.made.push((*d, targs.clone(), e.ty)),
+            E::New { def, type_args, .. } => {
+                if let Def::Adt(a) = self.p.def(*def) {
+                    if let Some(c) = a.ctor {
+                        // An inherited one has the base's arguments: asked for any.
+                        let own = matches!(self.p.def(c), Def::Fn(f) if f.self_ty.is_some_and(
+                            |t| matches!(self.p.types.kind(t), TyKind::Adt(o, _) if o == def)));
+                        let args = if own { type_args.clone() } else { vec![] };
+                        self.source(Source::Fn(c, args));
+                    }
+                }
+                self.source(Source::Inits(*def, Some(type_args.clone())));
+            }
+            E::Call { callee, args } => self.call(callee, args, e.ty),
+            E::Match { arms, .. } => arms.iter().for_each(|a| self.pattern(&a.pat)),
+            _ => {}
+        }
+        children(e, &mut |x| self.value(x));
+    }
+
+    /// A pattern reads the value it takes apart, which may be a proxy.
+    fn pattern(&mut self, p: &Pat) {
+        if self.p.throwing_ops.contains(&p.span) {
+            self.source(Source::Always);
+        }
+        match &p.kind {
+            PatKind::Variant { args: ps, .. } | PatKind::Tuple(ps) | PatKind::Or(ps) => {
+                ps.iter().for_each(|p| self.pattern(p));
+            }
+            PatKind::Array { elems, .. } => elems.iter().for_each(|p| self.pattern(p)),
+            PatKind::Adt { fields } => fields.iter().for_each(|(_, p)| self.pattern(p)),
+            PatKind::Some(p) => self.pattern(p),
+            PatKind::Wildcard
+            | PatKind::Binding(..)
+            | PatKind::Lit(_)
+            | PatKind::None
+            | PatKind::InstanceOf(_) => {}
+        }
+    }
+
+    fn call(&mut self, callee: &Callee, args: &[Expr], ret: TyId) {
+        match callee {
+            Callee::Def(d, targs) => {
+                // The call of an async function throws nothing: what it throws is its promise's.
+                if matches!(self.p.def(*d), Def::Fn(_)) && !self.promises(*d) {
+                    self.source(Source::Fn(*d, targs.clone()));
+                }
+            }
+            Callee::Indirect(f) => self.called(f.ty),
+            Callee::Virtual { slot } => {
+                let of = args.first().map(|r| self.p.types.kind(r.ty));
+                let m = match of {
+                    Some(TyKind::Adt(d, _)) => match self.p.def(*d) {
+                        Def::Adt(a) => a.vtable.get(*slot as usize).copied(),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                match m {
+                    Some(m) => self.source(Source::Fn(m, vec![])),
+                    None => self.source(Source::Always),
+                }
+            }
+            Callee::Dyn { slot, .. } => match args.first().map(|r| self.p.types.kind(r.ty)) {
+                Some(TyKind::Dyn(i, _)) => self.source(Source::Slot(*i, *slot)),
+                _ => self.source(Source::Always),
+            },
+            Callee::ParamMethod { iface, slot, .. } => self.source(Source::Slot(*iface, *slot)),
+            Callee::Intrinsic(I::Attempt) => {}
+            // A view's source may refuse it.
+            Callee::Intrinsic(I::RecordViewSet | I::RecordViewDelete) => {
+                self.source(Source::Always);
+            }
+            Callee::Intrinsic(i) => {
+                self.finally_throws |= matches!(i, I::GeneratorEmbed | I::YieldDelegate);
+                for a in args {
+                    self.called(a.ty);
+                    self.generator(a.ty);
+                }
+                // What is done with an `any` may run any code, or refuse with a `TypeError`.
+                if self.any(ret) || args.iter().any(|a| self.any(a.ty)) {
+                    self.source(Source::Always);
+                }
+            }
+        }
+    }
+
+    /// What steps a generator of type `t` throws its errors.
+    fn generator(&mut self, t: TyId) {
+        if let TyKind::Adt(d, args) = self.p.types.kind(t) {
+            if !args.get(1).is_some_and(|&e| !self.never(e)) {
+                return;
+            }
+            if super::is_generator(self.p, *d) {
+                self.source(Source::Value(t));
+            } else if matches!(self.p.def(*d), Def::Adt(a) if a.name.ends_with("AsyncGenerator")) {
+                self.source(Source::Always);
+            }
+        }
+    }
+
+    fn any(&self, t: TyId) -> bool {
+        matches!(self.p.types.kind(t), TyKind::Dyn(d, _)
+            if [self.p.unknown, self.p.object, self.p.function].contains(&Some(*d))
+                || self.p.any_impl.is_some_and(|i| self.p.impls[i as usize].iface == *d))
+    }
+}

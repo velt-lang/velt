@@ -154,6 +154,7 @@ impl<'h> Cx<'h> {
             absent_class: |d| DefId => cx.absent_class(d);
             adopt: |p| TyId => cx.adopt_agg(p);
             all_state: |t| TyId => cx.all_state_agg(t);
+            body_throws: |d| DefId => cx.body_throws(d);
             calls_members: |()| () => cx.calls_members();
             class_built: |t| TyId => cx.class_built(None, t);
             class_loaded: |n| String => cx.class_loaded(&n);
@@ -180,6 +181,12 @@ impl<'h> Cx<'h> {
             bound_holds: |i, ts, t| DefId, Vec<TyId>, TyId => cx.bound_holds(i, ts, t);
             by_ref_param: |d, ts| DefId, Vec<TyId> => cx.by_ref_param(d, &ts);
             canon: |t| TyId => cx.canon(t);
+            closure_type: |d| DefId => cx.closure_type(d);
+            counted_throwing: |at| velt_common::Span => cx.counted_throwing(at);
+            finally_may_throw: |d| DefId => cx.finally_may_throw(d);
+            instance_throws: |d, ts| DefId, Vec<TyId> => cx.instance_throws(d, &ts);
+            slot_can_throw: |d, slot| DefId, u32 => cx.slot_can_throw(d, slot);
+            value_throws: |t| TyId => cx.value_throws(t);
             closure_parent: |d| DefId => cx.closure_parent(d);
             cycle_class: |d| DefId => cx.cycle_root(d);
             collected: |d| DefId => cx.collected_root(d);

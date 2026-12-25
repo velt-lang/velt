@@ -180,6 +180,7 @@ fn canonical(mut p: Box<velt_sema::hir::Program>) -> String {
         union_shapes,
         fn_shapes,
         type_ops,
+        throwing_ops,
         super_calls,
         upcasts,
         upcast_impls,

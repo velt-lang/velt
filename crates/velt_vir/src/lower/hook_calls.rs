@@ -540,18 +540,24 @@ impl<R> Call<R> {
         }
     }
 
+    /// May the hook throw where every function's type says so (one error type for all): what its
+    /// exact type said it never throws has nowhere to go here, and is uncaught.
+    fn ends_by_throwing(&self, lw: &mut FnLower<'_, '_>) -> bool {
+        lw.cx.hir.types().one_error.is_some()
+            && matches!(lw.cx.hir.def(self.def), hir::Def::Fn(_))
+            && lw.cx.call_sig(self.def, &self.targs).1.is_some()
+    }
+
     /// The result type and its VIR form, for a call that cannot throw.
     fn ret(&self, lw: &mut FnLower<'_, '_>) -> (TyId, Ty) {
         if let hir::Def::ExternFn(x) = lw.cx.hir.def(self.def) {
             let ret = x.ret;
             return (ret, lw.cx.ty(ret));
         }
-        let fd = lw.cx.fn_def(self.def);
-        let (ret, throws) = lw.cx.call_sig(fd);
+        let (ret, throws) = lw.cx.call_sig(self.def, &self.targs);
         if throws.is_some() {
             ice("a throwing hook emitted without its errors (`Call::emit_std`)");
         }
-        let ret = lw.cx.subst(ret, &self.targs);
         let vt = lw.cx.ty(ret);
         (ret, vt)
     }
@@ -560,6 +566,18 @@ impl<R> Call<R> {
     /// out-pointer.
     #[inline]
     pub(super) fn emit(self, lw: &mut FnLower<'_, '_>) -> Val<R> {
+        if self.ends_by_throwing(lw) {
+            let ret = lw.cx.call_sig(self.def, &self.targs).0;
+            let vt = lw.cx.ty(ret);
+            let v = self.emit_std(lw);
+            return match vt {
+                Ty::Unit => Val(unit(), PhantomData),
+                _ => Val(
+                    Operand::Copy(Place::local(lw.copy_to_temp(v, vt))),
+                    PhantomData,
+                ),
+            };
+        }
         let (_, vt) = self.ret(lw);
         let f = Target::of(lw, self.def, self.targs);
         let mut argv = self.argv;
@@ -598,6 +616,10 @@ impl<R> Call<R> {
     /// The call, its result written to `dest` (an aggregate through the out-pointer).
     #[inline]
     pub(super) fn emit_to(self, lw: &mut FnLower<'_, '_>, dest: Place) {
+        if self.ends_by_throwing(lw) {
+            let v = self.emit_std(lw);
+            return lw.assign(dest, crate::vir::Rvalue::Use(v));
+        }
         let (_, vt) = self.ret(lw);
         let f = Target::of(lw, self.def, self.targs);
         let mut argv = self.argv;
@@ -616,7 +638,7 @@ impl<R> Call<R> {
     /// an error it throws is uncaught ([`Call::emit_std`]).
     pub(super) fn emit_end_to(self, lw: &mut FnLower<'_, '_>, dest: Place) {
         let throws = match lw.cx.hir.def(self.def) {
-            hir::Def::Fn(_) => lw.cx.call_sig(lw.cx.fn_def(self.def)).1.is_some(),
+            hir::Def::Fn(_) => lw.cx.call_sig(self.def, &self.targs).1.is_some(),
             _ => false,
         };
         if !throws {
@@ -652,9 +674,7 @@ impl<R> Call<R> {
     /// function's `catch`, or on to its caller.
     pub(super) fn emit_thrown(self, lw: &mut FnLower<'_, '_>) -> Operand {
         self.not_declared(lw);
-        let (ret, throws) = lw.cx.call_sig(lw.cx.fn_def(self.def));
-        let ret = lw.cx.subst(ret, &self.targs);
-        let throws = throws.map(|t| lw.cx.subst(t, &self.targs));
+        let (ret, throws) = lw.cx.call_sig(self.def, &self.targs);
         let f = lw.cx.func_for(self.def, self.targs);
         lw.finish_call(Callee::Func(f), self.argv, ret, throws)
     }

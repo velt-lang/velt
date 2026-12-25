@@ -136,6 +136,7 @@ mod callee_stores;
 mod caller_aliases;
 mod caller_stores;
 mod callers_own;
+mod can_throw;
 mod cell_fields;
 mod cells;
 mod cfg;
@@ -438,6 +439,9 @@ struct FnLower<'c, 'h> {
     /// Concrete return type and thrown type of the function being lowered.
     ret_ty: Option<TyId>,
     throws: Option<TyId>,
+    /// What the function's type says it throws where it doesn't (can_throw/): thrown after all, it
+    /// would be lost.
+    never_throws: Option<TyId>,
     /// Shared `panic("division by zero")` blocks per panic location, built in `finish` if
     /// anything jumps to them.
     div_zero_bbs: Vec<(Option<SrcLoc>, BlockId)>,
@@ -735,6 +739,8 @@ struct FnLower<'c, 'h> {
     finally_left: Vec<(usize, usize)>,
     /// How many exits that carry a value or an error were emitted (drops.rs `emit_exit`).
     carrying_exits: u32,
+    /// The `finally` block being lowered runs on the way of an error (drops.rs `run_finally`).
+    leaving_by_error: bool,
     /// The held bases of the assignment target being formed, by the address of their HIR
     /// expression (index_order.rs `target_base`).
     held_targets: Vec<(usize, Operand)>,

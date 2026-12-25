@@ -199,7 +199,7 @@ impl FnCx<'_, '_> {
             return;
         }
         self.cx.fn_sites.proxy_fields = true;
-        self.proxy_field_spans.insert(span);
+        self.note_throwing(span);
         if write {
             self.proxy_trap_src(hir::Intrinsic::AnySet, span);
         }

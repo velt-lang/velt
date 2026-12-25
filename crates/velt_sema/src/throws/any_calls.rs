@@ -284,6 +284,9 @@ impl Ctx<'_> {
         if !crate::hooks::cannot_throw(self, d) {
             return t;
         }
+        if super::common::common().sets {
+            return self.certain_error(d);
+        }
         let at = self.fn_info(d).name_span;
         // `found` holds the seeds' and what this check's inference without the flag found.
         t.filter(|_| self.fn_sites.found.base_reported.contains(&at))
