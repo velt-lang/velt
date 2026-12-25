@@ -201,7 +201,7 @@ macro_rules! with_any_method_hooks {
             any_arr_reverse => lang_hooks_any_array_methods, "anyArr_reverse", sig(<A>(move [A], &[any]) -> any), lowered, method(Arr);
             any_arr_copy_within => lang_hooks_any_array_methods, "anyArr_copyWithin", sig(<A>(move [A], &[any]) -> any), lowered, method(Arr);
             any_arr_fill => lang_hooks_any_array_methods, "anyArr_fill", sig(<A>(move [A], &[any]) -> any), lowered, method(Arr);
-            any_arr_sort => lang_hooks_any_array_methods, "anyArr_sort", sig(<A>(move [A], &[any]) -> any throws any), lowered, method(Arr);
+            any_arr_sort => lang_hooks_any_array_methods, "anyArr_sort", sig(<A>(move [A], &[any]) -> any), lowered, method(Arr);
             any_arr_concat => lang_hooks_any_array_methods, "anyArr_concat", sig(<A>(&[A], &[any]) -> any), lowered, method(Arr);
             any_arr_index_of => lang_hooks_any_array_methods, "anyArr_indexOf", sig(<A>(&[A], &[any]) -> any), lowered, method(Arr);
             any_arr_last_index_of => lang_hooks_any_array_methods, "anyArr_lastIndexOf", sig(<A>(&[A], &[any]) -> any), lowered, method(Arr);

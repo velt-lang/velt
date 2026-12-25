@@ -93,3 +93,45 @@ try {
 } catch (e) {
   console.log("no");
 }
+for (const n of [3, 6, 7, 8, 20, 21, 33, 300]) {
+  const src = Array.from({ length: n }, (_, i) => "k" + i * 7919 % 1e3);
+  const changes = [
+    ["pop", (v) => v.pop()],
+    [
+      "empty",
+      (v) => {
+        v.length = 0;
+      }
+    ],
+    ["splice", (v) => v.splice(0, 2)],
+    [
+      "write",
+      (v) => {
+        v[0] = "new";
+      }
+    ],
+    ["push", (v) => v.push("more")]
+  ];
+  const said = [];
+  for (const [name, change] of changes) {
+    const v = src.slice();
+    let calls = 0;
+    v.sort((x, y) => {
+      if (++calls === 2) {
+        change(v);
+      }
+      return x < y ? -1 : x > y ? 1 : 0;
+    });
+    said.push(name + " " + v.length + " " + (v.slice(0, n).join() === src.slice().sort().join()));
+  }
+  console.log(n, said.join(", "));
+}
+const nums = [9, 8, 7, 6, 5, 4, 3, 2, 1];
+let once = 0;
+nums.sort((x, y) => {
+  if (once++ === 0) {
+    nums[0] = 100;
+  }
+  return x - y;
+});
+console.log(nums);

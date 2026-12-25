@@ -82,7 +82,7 @@ export function stableSort<T, C>(xs: T[], cmp: (x: T, y: T) => C, neg: (c: C) =>
   if (!plain) {
     arraySetLen(xs, 0);
   }
-  sortOwned(work, cmp, neg);
+  driftsort(work, cmp, neg);
   if (plain) {
     // Written back over the first n slots (the array grows back to n if the comparator
     // shortened it; what it pushed stays after them).
@@ -105,8 +105,8 @@ export function stableSort<T, C>(xs: T[], cmp: (x: T, y: T) => C, neg: (c: C) =>
   arraySetLen(work, 0);
 }
 
-/** The sort itself, on an array no comparator can reach (`stableSort`'s buffer). */
-export function sortOwned<T, C>(xs: T[], cmp: (x: T, y: T) => C, neg: (c: C) => bool) {
+// The sort itself, on an array no comparator can reach (`stableSort`'s buffer).
+function driftsort<T, C>(xs: T[], cmp: (x: T, y: T) => C, neg: (c: C) => bool) {
   const n = xs.length;
   if (n <= SMALL_SORT) {
     insertionTail(xs, 0, 1, n, cmp, neg);
@@ -160,25 +160,6 @@ export function sortOwned<T, C>(xs: T[], cmp: (x: T, y: T) => C, neg: (c: C) => 
   // Every slot of the buffers is a stale copy now: cut them off without dropping.
   arraySetLen(pivots, 0);
   arraySetLen(scratch, 0);
-}
-
-/**
- * Puts element `order[k]` of `xs` at `k`: `order` has each place below its length once. Does
- * nothing when a comparator cut `xs` shorter than that meanwhile.
- */
-export function arrayReorder<T>(xs: T[], order: usize[]) {
-  const n = order.length;
-  if (n < 2 || xs.length < n) {
-    return;
-  }
-  const work: T[] = arrayWithCapacity(n);
-  arraySetLen(work, n);
-  for (let k: usize = 0; k < n; k++) {
-    arrayMove(work, k, xs, order[k], 1);
-  }
-  arrayMove(xs, 0, work, 0, n);
-  // The buffer's are stale copies now.
-  arraySetLen(work, 0);
 }
 
 // Length of the natural run at xs[lo..n): ascending (non-descending), or strictly descending,
