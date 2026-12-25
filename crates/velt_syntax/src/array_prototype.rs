@@ -110,17 +110,26 @@ mod tests {
     #[test]
     fn the_names_read_from_a_cast() {
         let named = |names: &[&str]| (names.iter().map(|n| n.to_string()).collect(), false);
-        assert_eq!(reads("const p = (Array.prototype as any).push;"), named(&["push"]));
+        assert_eq!(
+            reads("const p = (Array.prototype as any).push;"),
+            named(&["push"])
+        );
         let record = "const p = (Array.prototype as unknown as Record<string, unknown>)[\"map\"];";
         assert_eq!(reads(record), named(&["map"]));
         assert_eq!(reads("Array.prototype.push.call(xs, 1);"), named(&[]));
-        assert_eq!(reads("const b = Object.getPrototypeOf(x) === Array.prototype;"), named(&[]));
+        assert_eq!(
+            reads("const b = Object.getPrototypeOf(x) === Array.prototype;"),
+            named(&[])
+        );
     }
 
     #[test]
     fn any_name_where_it_is_held() {
         assert_eq!(reads("const p: any = Array.prototype;"), (vec![], true));
-        assert_eq!(reads("const f = (Array.prototype as any)[k];"), (vec![], true));
+        assert_eq!(
+            reads("const f = (Array.prototype as any)[k];"),
+            (vec![], true)
+        );
         assert_eq!(reads("const f = Array.prototype[k];"), (vec![], true));
     }
 }

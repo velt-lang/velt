@@ -286,9 +286,8 @@ pub(crate) fn finish(cx: &mut Ctx) -> (bool, Vec<String>) {
         return (false, names.into_iter().collect());
     }
     let f = &cx.method_facts;
-    let mut open = f.named
-        || names.contains("get")
-        || f.reads.iter().any(|r| !f.forwards.contains(r));
+    let mut open =
+        f.named || names.contains("get") || f.reads.iter().any(|r| !f.forwards.contains(r));
     let mut read: Vec<String> = f.read_names.iter().cloned().collect();
     if f.array_prototype && !open {
         for m in cx.modules.iter().filter(|m| !m.is_std) {

@@ -273,8 +273,7 @@ impl Ctx<'_> {
     /// May an object of type `d` have keys its type lacks that a spread of it copies? A class's
     /// instance where no class extends it: the copy has the fields of the type written.
     pub(crate) fn spreads_extra_keys(&self, d: DefId) -> bool {
-        keeps(self, d)
-            || self.may_gain_field(d) && crate::ownership::subclasses(self, d).is_empty()
+        keeps(self, d) || self.may_gain_field(d) && crate::ownership::subclasses(self, d).is_empty()
     }
 }
 
