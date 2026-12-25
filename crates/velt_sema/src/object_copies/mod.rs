@@ -176,6 +176,8 @@ pub(crate) struct Copies {
     /// Whether one of those has a handler that is not an empty object literal
     /// (`FnCx::program_has_traps`), once asked.
     pub trap_proxies: Option<u16>,
+    /// Whether the program's own code names the type `any` (`FnCx::names_any`), once asked.
+    pub names_any: Option<bool>,
     /// The program's own code converts a dynamic value to a record with `string` keys: a record
     /// may be a view, and a write through one reaches an object (`Write::view`).
     pub dynamic_records: bool,
@@ -317,7 +319,8 @@ pub(crate) fn check(cx: &mut Ctx) {
         c
     };
     // Which writes there are decides which objects may be views (`Ctx::views_changed`).
-    if cx.object_impls.views.asked() {
+    let views = &cx.object_impls.views;
+    if views.asked() || !views.generator_holders.is_empty() {
         let std: FxHashSet<_> = (cx.modules.iter().filter(|m| m.is_std))
             .map(|m| m.file)
             .collect();
@@ -326,6 +329,7 @@ pub(crate) fn check(cx: &mut Ctx) {
             .map(|w| (w.ty, w.name.clone(), w.dynamic || w.view))
             .collect();
         cx.note_looked(&seen);
+        cx.note_uncopied();
         if !cx.object_impls.views.elements.is_empty()
             || !crate::element_flow::rows_targets(cx).is_empty()
         {

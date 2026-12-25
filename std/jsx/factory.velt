@@ -112,7 +112,10 @@ export function jsxAsyncComponent<P, E>(
 
 // The component's promise with its error turned into a `RenderError` (Element cannot carry a
 // generic error type).
-async function settle<E>(p: Promise<Element, E>, name: string): Promise<Element, RenderError> {
+async function settle<E>(
+  p: Promise<Element, E>,
+  name: string,
+): Promise<Element> throws RenderError {
   try {
     return await p;
   } catch (e) {

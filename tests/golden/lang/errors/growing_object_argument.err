@@ -1,0 +1,2 @@
+`Chain<X>` refers to itself at a growing type argument (`Chain<{ x: X }>`)
+`Fork<X>` refers to itself at a growing type argument

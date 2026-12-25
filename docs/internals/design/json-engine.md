@@ -49,7 +49,6 @@ string escaping, the tape and the writer (what remains in the runtime is listed 
 - **One language and one ABI.** The same code runs on every target, WebAssembly included, with
   no runtime ABI to keep in step.
 
-The same rule governs the SQLite engine ([sqlite-engine.md](sqlite-engine.md)).
 
 ### Typed parsing and writing
 

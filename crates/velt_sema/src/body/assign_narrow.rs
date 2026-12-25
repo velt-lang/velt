@@ -60,6 +60,7 @@ impl FnCx<'_, '_> {
             H::Local(l, _) => Some(l),
             // A module variable: the members of the value, also of a union that is never null.
             H::Global(_) => self.switched_global(target),
+            // `s.v = c ? f() : g()`: each branch converted to the option on its own.
             _ if copy
                 || never
                 || matches!(v.kind, H::WrapSome(_))

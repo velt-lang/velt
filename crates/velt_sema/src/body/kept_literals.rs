@@ -15,12 +15,13 @@
 //!
 //! A literal under an `as const` outside an array (`{ t: "b" as const }`, `{ t: "b" } as const`,
 //! `const s = "b" as const`) goes the same way: a `string`, as an object of a `"b"` doesn't convert
-//! to one of a `string`, until a mismatch asks for the `"b"`. So does a class's field `kind = "b" as
-//! const`, which a member missing on a union of such classes asks for as well.
+//! to one of a `string`, until a mismatch asks for the `"b"`, or a test of it (`tag_tests`). So does
+//! a class's field `kind = "b" as const`, which a member missing on a union of such classes asks for
+//! as well.
 //!
 //! So does an array literal of different types `as const` (`["a", { id: 7 }] as const`, #6287): an
 //! array of their union, which may be written through a cast, until errors are left after every
-//! other check; then those whose values the errors are about are TypeScript's tuples
+//! other check but those for tags; then those whose values the errors are about are TypeScript's tuples
 //! ([`Ctx::const_tuple_at`]).
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -49,6 +50,9 @@ pub(crate) struct Kept {
     tuples: Vec<Span>,
     left_out: Vec<Span>,
 }
+
+/// Array literals and literals, each with the literals its type has besides its own.
+type Literals = Vec<(Span, Vec<LitValue>)>;
 
 /// How deep the types of a mismatch are compared.
 const MAX_DEPTH: u32 = 8;
@@ -104,6 +108,11 @@ impl Ctx<'_> {
     /// Does the array literal at `span` keep its elements' literal types in this round?
     pub(crate) fn keeps_literals(&self, span: Span) -> bool {
         self.objects.kept_literals.at(span).is_some()
+    }
+
+    /// Does some literal or array literal keep its literal types in this round?
+    pub(crate) fn keeps_some_literal(&self) -> bool {
+        !self.objects.kept_literals.narrowed.is_empty()
     }
 
     /// Is the mixed array literal `as const` at `span` a tuple in this round? Notes that the
@@ -184,6 +193,13 @@ impl Ctx<'_> {
             }
             return;
         }
+        // A union of values made with different tags: each of them.
+        if let Some(members) = self.union_members(have) {
+            for h in members {
+                self.literals_wanted(want, h, depth, out);
+            }
+            return;
+        }
         // A union of object types told apart by a literal: whichever the value is of.
         if let Some(members) = self.union_members(want) {
             for m in members {
@@ -239,6 +255,11 @@ impl KeptLiterals {
         !self.asked.is_empty() || self.guards.any() || !self.mixed.is_empty()
     }
 
+    /// Is there a literal or an array literal that could keep its literal types?
+    fn has_candidates(&self) -> bool {
+        !self.candidates.is_empty()
+    }
+
     fn at(&self, span: Span) -> Option<&Vec<LitValue>> {
         self.narrowed
             .iter()
@@ -247,29 +268,35 @@ impl KeptLiterals {
     }
 }
 
-/// What the errors of the check that ended in `cx` ask the next to assume.
-fn asked(cx: &mut Ctx) -> Kept {
+/// What the errors of the check that ended in `cx` ask the next to assume, and what the last ones do
+/// when errors are left: with the tags tested, then with every tag of those names (`tag_tests`).
+fn asked(cx: &mut Ctx) -> (Kept, [Kept; 2]) {
     let mut k = std::mem::take(&mut cx.objects.kept_literals);
     cx.objects.kept_literals.guards.several = std::mem::take(&mut k.guards.several);
     let guards = asked_guards::chosen(cx, &k.guards);
-    let literals = literals(cx, &k).unwrap_or_default();
     let left_out = k.left_out.chosen();
-    Kept {
+    let [asked, tags, named] = literals(cx, &k).unwrap_or_default().map(|literals| Kept {
         literals,
-        guards,
-        left_out,
+        guards: guards.clone(),
+        left_out: left_out.clone(),
         tuples: vec![],
-    }
+    });
+    (asked, [tags, named])
 }
 
 /// The array literals the next check keeps the literal types of (module docs): those the values
-/// of the mismatches come from, whose literals are among the ones expected.
-fn literals(cx: &Ctx, k: &KeptLiterals) -> Option<Vec<(Span, Vec<LitValue>)>> {
-    if k.asked.is_empty() || k.candidates.is_empty() {
+/// of the mismatches come from, whose literals are among the ones expected; those and the tags
+/// tested; those and every tag of their names.
+fn literals(cx: &Ctx, k: &KeptLiterals) -> Option<[Literals; 3]> {
+    let tags = match cx.tag_tests.may_cause(cx.diags.iter()) {
+        true => cx.tag_tests.found(),
+        false => &[],
+    };
+    if (k.asked.is_empty() && tags.is_empty()) || k.candidates.is_empty() {
         return None;
     }
     let mut flow = flow::Flow::of(cx, k.candidates.iter().map(|(s, _)| *s));
-    let mut out: Vec<(Span, Vec<LitValue>)> = vec![];
+    let mut out: Literals = vec![];
     // Where each is in `out`.
     let mut kept: FxHashMap<Span, usize> = FxHashMap::default();
     for ask in &k.asked {
@@ -303,7 +330,30 @@ fn literals(cx: &Ctx, k: &KeptLiterals) -> Option<Vec<(Span, Vec<LitValue>)>> {
             }
         }
     }
-    (!out.is_empty()).then_some(out)
+    if tags.is_empty() {
+        return Some([out.clone(), out.clone(), out]);
+    }
+    let mut tested = out.clone();
+    let mut named = out.clone();
+    let known: FxHashSet<Span> = out.iter().map(|(s, _)| *s).collect();
+    let (mut in_tested, mut in_named) = (known.clone(), known);
+    for (at, name) in tags {
+        let from: FxHashSet<usize> = flow.arrays(*at).into_iter().map(|(i, _)| i).collect();
+        let members: Vec<usize> = (0..k.candidates.len())
+            .filter(|&i| flow.is_member(k.candidates[i].0, name))
+            .collect();
+        let near = members.iter().any(|i| from.contains(i));
+        for i in members {
+            let s = k.candidates[i].0;
+            if (!near || from.contains(&i)) && in_tested.insert(s) {
+                tested.push((s, vec![]));
+            }
+            if in_named.insert(s) {
+                named.push((s, vec![]));
+            }
+        }
+    }
+    Some([out, tested, named])
 }
 
 /// Of a program that has errors both without kept literal types (`before`) and `with` them: is

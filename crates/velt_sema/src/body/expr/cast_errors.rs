@@ -78,7 +78,9 @@ impl FnCx<'_, '_> {
 
     /// `v as T` where `T extends string | number` and `v` is a value of that union (or of one
     /// `T`'s bound holds): checked at run time as `v as unknown as T` is, against what `T` is at
-    /// an instantiation. `Err(h)` where TypeScript sees no overlap.
+    /// an instantiation. So is a function value where `T` is bounded by a function type, or by nothing
+    /// (`((...a: any[]) => f(...a)) as T`, how a wrapper gives back the type of the function it
+    /// wraps, #6528). `Err(h)` where TypeScript sees no overlap.
     pub(super) fn bounded_param_cast(
         &mut self,
         h: hir::Expr,
@@ -88,16 +90,34 @@ impl FnCx<'_, '_> {
         let TyKind::Param(n) = *self.cx.ty.kind(target) else {
             return Err(h);
         };
-        let Some(bound) = self.cx.constraint_of(n) else {
-            return Err(h);
+        let bound = self.cx.constraint_of(n);
+        let function = |cx: &crate::ctx::Ctx, t: TyId| {
+            matches!(cx.ty.kind(t), TyKind::FnPtr { .. } | TyKind::Closure(_))
         };
-        let overlaps = self.cx.union_def(h.ty).is_some()
-            && (self.cx.form_assignable(bound, h.ty) || self.cx.form_assignable(h.ty, bound));
+        let functions = function(self.cx, h.ty) && bound.is_none_or(|b| function(self.cx, b));
+        let from = match functions {
+            true => self.function_type(h.ty),
+            false => h.ty,
+        };
+        let overlaps = (functions || bound.is_some() && self.cx.union_def(h.ty).is_some())
+            && bound.is_none_or(|b| {
+                self.cx.form_assignable(b, from) || self.cx.form_assignable(from, b)
+            });
         let Some(any) = self.any_ty().filter(|_| overlaps) else {
             return Err(h);
         };
         let a = self.coerce(h.clone(), any);
         self.assert_value(a, target, span).map_err(|_| h)
+    }
+
+    /// The function type of a function value of type `t`, a closure's own spelled out.
+    fn function_type(&mut self, t: TyId) -> TyId {
+        let TyKind::Closure(d) = *self.cx.ty.kind(t) else {
+            return t;
+        };
+        let f = self.cx.fn_info(d);
+        let (params, ret, rest) = (f.params.iter().map(|p| p.ty).collect(), f.ret, f.rest);
+        self.fn_type_rest(params, ret, None, rest)
     }
 
     /// The error of `h as target` that does not assert (`Self::assert_value`).

@@ -222,7 +222,7 @@ impl Ctx<'_> {
                     let fields: Vec<TyId> = (self.adt(d).into_iter())
                         .flat_map(|a| a.fields.iter().map(|f| f.ty))
                         .collect();
-                    if !self.ty.args_too_deep(&args) {
+                    if !self.grows_without_end(d, &args) {
                         todo.extend(fields.into_iter().map(|f| self.subst(f, &args)));
                     }
                 }
