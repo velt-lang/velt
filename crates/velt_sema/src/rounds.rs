@@ -326,6 +326,8 @@ fn run_from<'m>(
         break generated;
     };
     let missed = missed.and_then(|m| cx.still_missed(m));
+    // Before the search below, which takes the `catch` clauses.
+    let missed = missed.or_else(|| cx.ending_warning());
     let missed = missed.or_else(|| cx.missed_by_clause());
     if let Some(w) = missed.or(at_limit) {
         cx.diags.push(w);
