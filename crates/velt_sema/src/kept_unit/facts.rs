@@ -16,8 +16,7 @@ use crate::hir::{DefId, PassMode, Program};
 /// the kept program's context as it was finished; both were cloned from one, and the sets and
 /// lists only grow while bodies are checked and passes run, so their sizes tell. What an edit no
 /// longer does stays noted, as a fact that holds is never wrong to keep.
-pub(super) fn grown(cx: &Ctx, done: &Ctx) -> Option<&'static str> {
-    let changed = |c: &[(&'static str, bool)]| c.iter().find(|c| c.1).map(|c| c.0);
+pub(super) fn grown(cx: &Ctx, done: &Ctx) -> Option<String> {
     macro_rules! more {
         ($($what:literal: $($field:ident).+),* $(,)?) => {
             [$(($what, cx.$($field).+.len() > done.$($field).+.len())),*]
@@ -36,7 +35,6 @@ pub(super) fn grown(cx: &Ctx, done: &Ctx) -> Option<&'static str> {
         "the unset fields": unset_fields,
         "the types changed while held": changes_held,
         "the types whose writes run code": reaches_writes,
-        "the types held across threads weakly": weak_crossed,
         "the bodies of glue": glue_bodies,
         "the functions for one processor": cpu_targets,
         "the generic methods called on interfaces": generic_called.on,
@@ -82,9 +80,11 @@ pub(super) fn grown(cx: &Ctx, done: &Ctx) -> Option<&'static str> {
         "whether a refusal is caught": refusals_caught,
         "what is noted of functions built before": entry_facts,
     };
-    changed(&sets)
-        .or_else(|| changed(&flags))
-        .or_else(|| answers(cx, done))
+    let facts = sets.iter().chain(&flags);
+    let changed: Vec<&str> = (facts.filter(|c| c.1).map(|c| c.0))
+        .chain(answers(cx, done))
+        .collect();
+    (!changed.is_empty()).then(|| changed.join(", "))
 }
 
 /// What a check asks once of all the program's bodies: asked again in a context whose bodies are
@@ -127,6 +127,7 @@ pub(super) fn adopt(cx: &mut Ctx, out: &mut Program, bodies: &Bodies, gone: &[De
         arrow_defaults,
         literal_orders,
         live,
+        weak_crossed,
         // The definitions and types, put in place by the caller.
         types: _,
         defs: _,
@@ -145,7 +146,6 @@ pub(super) fn adopt(cx: &mut Ctx, out: &mut Program, bodies: &Bodies, gone: &[De
         runs_code: _,
         code_written: _,
         code_writes_values: _,
-        weak_crossed: _,
         glue_bodies: _,
         null_proto_records: _,
         void_members_kept: _,
@@ -209,6 +209,8 @@ pub(super) fn adopt(cx: &mut Ctx, out: &mut Program, bodies: &Bodies, gone: &[De
     into(closure_changes, &cx.closure_changes);
     into(fn_wrappers, &cx.generic_fns.wrappers);
     into(decorators, &cx.decorator_uses);
+    // A lint reads it, and nothing is lowered by it.
+    weak_crossed.extend(cx.weak_crossed.iter().copied());
     // Std code the edited functions reach that the kept check checked for something else.
     if let Some(live) = live {
         live.extend(crate::body::lazy_std::live_now(cx));
