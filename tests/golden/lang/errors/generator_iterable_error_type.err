@@ -1,2 +1,2 @@
-generator_iterable_error_type.velt:11:5: error: this generator throws `Oops`, which its result type does not declare
+generator_iterable_error_type.velt:12:5: error: this generator throws `Oops`, which its result type does not declare
 declare it in the result: `AsyncIterator<i64, Oops>`
