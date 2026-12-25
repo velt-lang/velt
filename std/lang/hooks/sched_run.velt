@@ -27,6 +27,7 @@ import * as ri from "./sched_run_input";
 import * as rl from "./sched_run_locals";
 import * as sl from "./sched_sleep";
 import * as sc from "./sched_sleep_carry";
+import * as ib from "./sched_isolate_blocks";
 import * as isoF from "./sched_isolate_fields";
 import * as t from "./sched_task";
 import * as lt from "./sched_task_lost";
@@ -329,6 +330,10 @@ function runEnd(e: usize, k: usize, mode: u32): void {
   } else if (t.has(k, t.ROOT_DONE) && m.ld(k + t.T_LOCALS) === 0) {
     // What its microtasks and promises recorded in the cycle collector's root set after its root
     // was done (`dn.rootDone` collected the rest).
+    if (stdUsed("isolates") && (end & isoF.ISOLATED) !== 0) {
+      // Its need of its install's copies of module state (sched_isolate_blocks.velt).
+      ib.ended(e, k);
+    }
     cy.taskEnded(e, k);
     dn.finish(e, k);
     return;

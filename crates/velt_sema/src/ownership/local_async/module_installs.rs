@@ -258,7 +258,7 @@ impl Fns<'_, '_> {
 }
 
 /// The values a function body returns.
-struct Returned(Vec<Expr>);
+pub(super) struct Returned(pub(super) Vec<Expr>);
 
 impl Visit for Returned {
     fn stmt(&mut self, s: &Stmt) {
@@ -270,12 +270,21 @@ impl Visit for Returned {
 
 /// What the variables of a function body are declared with, and those assigned later.
 #[derive(Default)]
-struct Lets {
+pub(super) struct Lets {
     made: Vec<(LocalId, Expr)>,
     assigned: Vec<LocalId>,
 }
 
 impl Lets {
+    /// What variable `l` holds, when it is declared once and never assigned.
+    pub(super) fn only(&self, l: LocalId) -> Option<&Expr> {
+        let mut made = self.made.iter().filter(|(x, _)| *x == l);
+        match (made.next(), made.next()) {
+            (Some((_, init)), None) if !self.assigned.contains(&l) => Some(init),
+            _ => None,
+        }
+    }
+
     /// Is `e` a function known by where it is written: a literal, a declared function, or a
     /// variable or constant that only ever holds one?
     fn names_fn(&self, cx: &Ctx, e: &Expr) -> bool {

@@ -14,17 +14,18 @@ import { mapGet, mapKeys, mapSet } from "./fn_props_map";
  * The map of identities held at `to` gets a copy of each identity with properties in the map held
  * at `from`, with copies of its properties: at the snapshot of module state (from the process's
  * map, the module lock held: nothing changes it meanwhile), and for each worker's isolate (from
- * the snapshot's, which nothing changes). The copies' entries go to the map held at `toProps`: the
- * process's for the snapshot, the worker's isolate's (fn_props_open.velt) for its copy.
+ * the snapshot's, which nothing changes). The entries are in the map held at `fromProps`, their
+ * copies go to the one held at `toProps`: the process's for the snapshot, the worker's isolate's
+ * (fn_props_open.velt) for its copy.
  */
-export function copyIdentities(from: usize, to: usize, toProps: usize): void {
+export function copyIdentities(from: usize, fromProps: usize, to: usize, toProps: usize): void {
   lock();
   const codes = mapKeys(from);
   unlock();
   for (const code of codes) {
     lock();
     const env = mapGet(from, code);
-    const e = env === 0 ? 0 : mapGet(propsField(), env);
+    const e = env === 0 ? 0 : mapGet(fromProps, env);
     unlock();
     if (e === 0) {
       continue;
@@ -64,12 +65,15 @@ export function releaseIds(ids: usize, props: usize): void {
 }
 
 /**
- * At a normal end with the debug counters on (sched_isolate_blocks.velt `dropAtExit`, by address,
- * so a program without isolates loads no table of function properties there): `releaseIds`, and
- * what fn_props_late.velt noted, which no worker reads any more. Three words, as `addressCall3`
- * passes them.
+ * `releaseIds`, as sched_isolate_blocks.velt calls it: by address, so a program without isolates
+ * loads no table of function properties. With `end` 1, at a normal end with the debug counters on
+ * (its `dropAtExit`), what fn_props_late.velt noted, which no worker reads any more. Three words,
+ * as `addressCall3` passes them.
  */
-export function releaseIsolate(ids: usize, props: usize, _unused: usize): void {
-  releaseIds(ids, props);
-  releaseChanged();
+export function releaseIsolate(ids: usize, props: usize, end: usize): void {
+  if (end !== 0) {
+    releaseChanged();
+  } else {
+    releaseIds(ids, props);
+  }
 }

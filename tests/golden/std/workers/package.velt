@@ -12,6 +12,7 @@ export const pkg: Package = {
       "_mods/cache.velt",
       "copies_cells.velt",
       "install_after_copy.velt",
+      "install_nested.velt",
       "module_state.velt",
       "tasks_share_cells.velt",
     ],

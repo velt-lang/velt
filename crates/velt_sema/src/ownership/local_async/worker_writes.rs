@@ -35,6 +35,7 @@ use super::holds::{library_fn, Holds};
 use super::module_installs::initializer;
 use super::reach::constructor;
 use super::targets::{self, Literals, Read};
+use super::traced::traced_installs;
 use super::worker_implicit::{
     any_member, any_targets, classes_in, hook_fields, hook_methods, initializers, with_bases,
     Member,
@@ -72,8 +73,19 @@ pub(super) fn check_worker_writes(cx: &mut Ctx, list: &mut Vec<Crossing>) {
     roots.extend(spawn_on_runs(cx, values.iter().any(|x| x.object)));
     roots.extend(values.iter().filter_map(|x| x.package));
     let uses = Uses::scan(cx, &lits);
-    let mut holds = Holds::new(cx, &lits);
+    // Every install of the program says which functions it installs, and with what captured.
+    let given = || values.iter().filter(|x| x.package.is_none());
+    let traced = traced_installs(cx, given());
+    let at: FxHashSet<Span> = match &traced {
+        Some(_) => given().map(|x| x.at).collect(),
+        None => FxHashSet::default(),
+    };
+    let fns = traced.as_deref().unwrap_or_default();
+    let mut holds = Holds::new(cx, &lits, (&at, fns));
     for x in values {
+        if traced.is_some() && x.package.is_none() {
+            continue;
+        }
         for t in x.types {
             match x.package {
                 Some(_) => holds.add_global(cx, t, false),
@@ -81,13 +93,23 @@ pub(super) fn check_worker_writes(cx: &mut Ctx, list: &mut Vec<Crossing>) {
             }
         }
     }
-    roots.iter().for_each(|&f| holds.add_captures(cx, f));
+    for t in traced.into_iter().flatten() {
+        holds.add_traced(cx, t);
+    }
+    roots.iter().for_each(|&f| holds.add_root(cx, f));
     let from = roots.iter().copied();
     let isolate = isolate_from(cx, &lits, &uses, from, &FxHashSet::default(), Some(holds));
     super::worker_held::check_held(cx, list, (&isolate, roots), (&lits, &uses));
     let mut found: FxHashMap<DefId, Vec<Site>> = FxHashMap::default();
     let mut order: Vec<DefId> = vec![];
     let mut rets = Returns::default();
+    // The fields a new value may get one of the app's in: `c.vars` of `new Ctx(app)` is its own.
+    let code: Vec<DefId> = (cx.unit_fns().into_iter())
+        .filter(|&d| !cx.modules[cx.fn_info(d).module].is_std)
+        .collect();
+    let keyed = super::keyed::keyed_fields(cx, &lits, &code);
+    let fed = std::rc::Rc::new(super::fed::fed_fields(cx, keyed.keys().copied().collect()));
+    let converted = std::rc::Rc::default();
     let fns = isolate.fns.iter().map(|&d| (d, false));
     for (d, fields) in fns.chain(isolate.classes.iter().map(|&c| (c, true))) {
         // Only the app's code names the app's variables; a library's may change one it is
@@ -105,6 +127,8 @@ pub(super) fn check_worker_writes(cx: &mut Ctx, list: &mut Vec<Crossing>) {
         let mut memo = Memo {
             lits: lits.clone(),
             held: true,
+            converted: std::rc::Rc::clone(&converted),
+            fed: fed.clone(),
             ..Memo::default()
         };
         let sites = slot_changes(cx, &f, &mut rets, &mut memo);
@@ -122,7 +146,7 @@ pub(super) fn check_worker_writes(cx: &mut Ctx, list: &mut Vec<Crossing>) {
         report(cx, slot, &found[&slot], first);
     }
     let e1: FxHashSet<DefId> = order.into_iter().collect();
-    super::worker_late::check_late_writes(cx, &isolate, (&lits, uses), &mut rets, &e1, &spans);
+    super::worker_late::check_late_writes(cx, &isolate, (&lits, uses, fed), &mut rets, &e1, &spans);
 }
 
 /// The code the installed values may run.

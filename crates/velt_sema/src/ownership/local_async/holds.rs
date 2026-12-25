@@ -19,6 +19,8 @@
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use velt_common::Span;
+
 use crate::body::expr::any_text::TEXT_FNS;
 use crate::ctx::Ctx;
 use crate::hir::StmtKind as S;
@@ -28,10 +30,11 @@ use crate::ownership::local_closures::walk::{self, Visit};
 use super::call_sites::fn_value_type;
 use super::callbacks::fits;
 use super::changes::in_library;
-use super::gives::{code, handed, handed_std, library_adt, parts};
+use super::gives::{code, handed, handed_packages, handed_std, library_adt, parts};
 use super::graph::inspects_only;
 use super::reach::open;
 use super::targets::Literals;
+use super::traced::Traced;
 use super::types;
 use super::values;
 use super::worker_roots::app_fn;
@@ -51,6 +54,9 @@ pub(super) struct Holds {
     /// The program's closures, with the types of what each captured, until one may run on a
     /// worker: what it captured is there then too.
     captures: Vec<(DefId, Vec<TyId>)>,
+    /// The program's functions known to be installed one by one, with what each captured
+    /// (`super::traced`).
+    traced: FxHashSet<DefId>,
     /// What installed values, their captures and the program's module variables hold.
     own: Found,
     /// What a package's module variables hold.
@@ -62,6 +68,8 @@ pub(super) struct Holds {
     /// What the program's code gives a library at all, `main` too: a function in neither got to
     /// no library (std's own queues hold `() => void`s of std).
     handed: Found,
+    /// What the program's code gives packages: what one keeps is among it.
+    handed_packages: Found,
     /// What the program's and the packages' code gives std to keep.
     handed_std: Found,
     /// The types each generic class is named with in the program's and the libraries' code.
@@ -83,6 +91,7 @@ enum Set {
     KeptStd,
     Found,
     Handed,
+    HandedPackages,
     HandedStd,
 }
 
@@ -97,17 +106,23 @@ struct Found {
 
 impl Set {
     fn handed(self) -> bool {
-        matches!(self, Set::Handed | Set::HandedStd)
+        matches!(self, Set::Handed | Set::HandedPackages | Set::HandedStd)
     }
 }
 
 impl Holds {
-    pub(super) fn new(cx: &mut Ctx, lits: &Literals) -> Holds {
+    /// `installs`: the calls that install the functions `traced`, when all are known.
+    pub(super) fn new(
+        cx: &mut Ctx,
+        lits: &Literals,
+        (installs, traced): (&FxHashSet<Span>, &[Traced]),
+    ) -> Holds {
         let Named {
             instances,
             thrown,
             args,
             converted,
+            ..
         } = named(cx);
         let mut made: FxHashMap<DefId, Vec<TyId>> = FxHashMap::default();
         for &(g, t) in lits.made() {
@@ -143,24 +158,50 @@ impl Holds {
         handed.types.extend(&thrown);
         let mut to_std = handed_std(cx, lits, made.keys().copied());
         to_std.types.extend(&thrown);
+        let mut to_packages = handed_packages(cx, lits, installs);
+        to_packages.types.extend(&thrown);
+        for t in traced {
+            to_packages.fns.extend(&t.fns);
+            to_packages.types.extend(&t.types);
+        }
+        let mut values: Vec<DefId> = made.keys().copied().collect();
+        values.retain(|&d| !library_fn(cx, d));
+        values.sort_unstable_by_key(|d| d.0);
         let mut out = Holds {
             made,
             closures,
             captures,
+            traced: FxHashSet::default(),
             own: Found::default(),
             kept: Found::default(),
             kept_std: Found::default(),
             found: Found::default(),
             handed: Found::default(),
+            handed_packages: Found::default(),
             handed_std: Found::default(),
             instances,
             thrown,
             converted,
             args,
         };
-        for (given, set) in [(handed, Set::Handed), (to_std, Set::HandedStd)] {
+        for (given, set) in [
+            (handed, Set::Handed),
+            (to_packages, Set::HandedPackages),
+            (to_std, Set::HandedStd),
+        ] {
             out.add_all(cx, given.types.into_iter().collect(), set);
             out.set(set).ids.extend(given.fns);
+        }
+        // A package gets what the function values it got return.
+        loop {
+            let (got, rest): (Vec<_>, _) =
+                (values.into_iter()).partition(|&d| out.holds(cx, Set::HandedPackages, d));
+            if got.is_empty() {
+                break;
+            }
+            let rets = got.iter().filter_map(|&d| cx.try_fn(d).map(|f| f.ret));
+            out.add_all(cx, rets.collect(), Set::HandedPackages);
+            values = rest;
         }
         out
     }
@@ -169,6 +210,20 @@ impl Holds {
     pub(super) fn add_installed(&mut self, cx: &mut Ctx, t: TyId) {
         self.add_all(cx, vec![t], Set::Own);
         self.add(cx, t);
+    }
+
+    /// These functions are installed, or captured by one that is, and what they captured.
+    pub(super) fn add_traced(&mut self, cx: &mut Ctx, t: Traced) {
+        self.traced.extend(&t.fns);
+        self.own.ids.extend(&t.fns);
+        self.add_all(cx, t.types, Set::Own);
+    }
+
+    /// The workers' code starts with function `f`.
+    pub(super) fn add_root(&mut self, cx: &mut Ctx, f: DefId) {
+        if !self.traced.contains(&f) {
+            self.add_captures(cx, f);
+        }
     }
 
     /// Function `f` is installed: what it captured is on the workers.
@@ -184,7 +239,11 @@ impl Holds {
         loop {
             let all: Vec<DefId> = self.captures.iter().map(|(d, _)| *d).collect();
             let reached: Vec<DefId> = (all.into_iter())
-                .filter(|&d| self.on_worker(cx, d))
+                .filter(|&d| match self.traced.contains(&d) {
+                    // What it captured where it is known to be installed is there already.
+                    true => self.found_by_type(cx, d),
+                    false => self.on_worker(cx, d),
+                })
                 .collect();
             if reached.is_empty() {
                 return;
@@ -218,6 +277,7 @@ impl Holds {
             Set::KeptStd => &mut self.kept_std,
             Set::Found => &mut self.found,
             Set::Handed => &mut self.handed,
+            Set::HandedPackages => &mut self.handed_packages,
             Set::HandedStd => &mut self.handed_std,
         }
     }
@@ -363,7 +423,14 @@ impl Holds {
     /// May a worker find the program's function `g`?
     fn on_worker(&self, cx: &mut Ctx, g: DefId) -> bool {
         self.holds(cx, Set::Own, g)
-            || self.holds(cx, Set::Kept, g) && self.holds(cx, Set::Handed, g)
+            || self.holds(cx, Set::Kept, g) && self.holds(cx, Set::HandedPackages, g)
+            || self.holds(cx, Set::KeptStd, g) && self.holds(cx, Set::HandedStd, g)
+    }
+
+    /// [`Holds::on_worker`], also in another way than as one known to be installed?
+    fn found_by_type(&self, cx: &mut Ctx, g: DefId) -> bool {
+        Self::held(&self.made, &self.own, cx, g)
+            || self.holds(cx, Set::Kept, g) && self.holds(cx, Set::HandedPackages, g)
             || self.holds(cx, Set::KeptStd, g) && self.holds(cx, Set::HandedStd, g)
     }
 
@@ -375,16 +442,19 @@ impl Holds {
             Set::KeptStd => &self.kept_std,
             Set::Found => &self.found,
             Set::Handed => &self.handed,
+            Set::HandedPackages => &self.handed_packages,
             Set::HandedStd => &self.handed_std,
         };
-        if found.ids.contains(&g) {
-            return true;
-        }
+        found.ids.contains(&g) || Self::held(&self.made, found, cx, g)
+    }
+
+    /// Does one of the function types of `found` say it may hold `g`?
+    fn held(made: &FxHashMap<DefId, Vec<TyId>>, found: &Found, cx: &mut Ctx, g: DefId) -> bool {
         if found.fns.is_empty() {
             return false;
         }
         let own;
-        let made = match self.made.get(&g) {
+        let made = match made.get(&g) {
             Some(m) => m,
             None => {
                 let params = match &cx.defs[g.0 as usize] {
@@ -405,6 +475,25 @@ pub(super) fn captured(f: &FnDef) -> impl Iterator<Item = TyId> + '_ {
     (f.captures.iter()).map(|c| f.body.locals[c.inner.0 as usize].ty)
 }
 
+/// What the program converts to dynamic values and back.
+pub(super) struct Dynamic {
+    /// The types of what it converts to one and may keep ([`Named::converted`]).
+    pub converted: Vec<TyId>,
+    /// The types it converts one to ([`Named::extracted`]).
+    pub extracted: Vec<TyId>,
+    /// `super::passed::taken_out`, found once per check.
+    pub taken: std::cell::OnceCell<Vec<TyId>>,
+}
+
+pub(super) fn dynamic(cx: &Ctx) -> Dynamic {
+    let n = named(cx);
+    Dynamic {
+        converted: n.converted,
+        extracted: n.extracted,
+        taken: std::cell::OnceCell::new(),
+    }
+}
+
 /// What the code of the program and its libraries names.
 struct Named {
     /// The types of each generic class. One over a type parameter is left out in std's code.
@@ -417,6 +506,10 @@ struct Named {
     /// intrinsic (a generic function's value, a spread argument), and in a generic function of
     /// std's (`Object.assign(o, { cb })`), whose type parameters its caller says.
     converted: Vec<TyId>,
+    /// The types a dynamic value is converted to: where it is written, in a generic function of
+    /// std's, and, when the program calls through dynamic values, the parameters of what it
+    /// converted to one.
+    extracted: Vec<TyId>,
 }
 
 fn named(cx: &Ctx) -> Named {
@@ -426,10 +519,24 @@ fn named(cx: &Ctx) -> Named {
         thrown: Vec<TyId>,
         converted: Converts,
         calls: Vec<(DefId, Vec<TyId>)>,
+        extracted: Vec<TyId>,
+        any_calls: bool,
     }
     impl Visit for Types {
         fn expr(&mut self, e: &Expr) {
             self.all.insert(e.ty);
+            match &e.kind {
+                E::Downcast(_)
+                | E::Call {
+                    callee: Callee::Intrinsic(I::AnyTo | I::AnyToExact),
+                    ..
+                } => self.extracted.push(e.ty),
+                E::Call {
+                    callee: Callee::Intrinsic(I::AnyCall | I::AnyApply | I::AnyApplyThis),
+                    ..
+                } => self.any_calls = true,
+                _ => {}
+            }
             match &e.kind {
                 E::Throw(x) => parts(x, &mut |x| self.thrown.push(x.ty)),
                 E::Call {
@@ -449,6 +556,8 @@ fn named(cx: &Ctx) -> Named {
     // std's functions that convert a value of a type parameter of theirs, and the calls that
     // give one's type parameter to another.
     let mut opens: FxHashSet<DefId> = FxHashSet::default();
+    // Those that convert a dynamic value to one.
+    let mut closes: FxHashSet<DefId> = FxHashSet::default();
     let mut passes: Vec<(DefId, DefId)> = vec![];
     for i in crate::body::lazy_std::walked(cx, cx.defs.len()) {
         let d = DefId(i as u32);
@@ -468,6 +577,11 @@ fn named(cx: &Ctx) -> Named {
                 opens.insert(d);
             }
         }
+        for t in std.extracted.drain(..) {
+            if types::mentions_param(cx, t) {
+                closes.insert(d);
+            }
+        }
         for (to, args) in std.calls.drain(..) {
             if args.iter().any(|&t| types::mentions_param(cx, t)) {
                 passes.push((d, to));
@@ -479,6 +593,7 @@ fn named(cx: &Ctx) -> Named {
         grew = false;
         for (d, to) in &passes {
             grew |= opens.contains(to) && opens.insert(*d);
+            grew |= closes.contains(to) && closes.insert(*d);
         }
     }
     let mut found = Converts::new(&texts);
@@ -490,6 +605,18 @@ fn named(cx: &Ctx) -> Named {
     converted.sort_unstable_by_key(|t| t.0);
     converted.dedup();
     converted.retain(|&t| cx.dynamic(t).is_none());
+    let mut extracted = own.extracted;
+    for (_, args) in own.calls.iter().filter(|(d, _)| closes.contains(d)) {
+        extracted.extend(args);
+    }
+    if own.any_calls {
+        for &t in &converted {
+            extracted.extend(called_with(cx, t));
+        }
+    }
+    extracted.sort_unstable_by_key(|t| t.0);
+    extracted.dedup();
+    extracted.retain(|&t| cx.dynamic(t).is_none());
     let known = |t: &TyId| cx.dynamic(*t).is_none();
     let mut thrown = own.thrown;
     if !thrown.iter().all(known) {
@@ -529,6 +656,23 @@ fn named(cx: &Ctx) -> Named {
         thrown,
         args,
         converted,
+        extracted,
+    }
+}
+
+/// The types of the parameters of function type `t`, or of the methods of class `t`.
+fn called_with(cx: &Ctx, t: TyId) -> Vec<TyId> {
+    let params = |d: DefId| match cx.defs.get(d.0 as usize) {
+        Some(Some(Def::Fn(f))) => f.params.iter().map(|p| p.ty).collect(),
+        _ => vec![],
+    };
+    match cx.ty.kind(t) {
+        TyKind::FnPtr { params, .. } => params.clone(),
+        TyKind::Closure(d) => params(*d),
+        TyKind::Adt(d, _) => (cx.adt(*d).into_iter())
+            .flat_map(|a| a.methods.values().flat_map(|m| params(m.def)))
+            .collect(),
+        _ => vec![],
     }
 }
 
@@ -600,11 +744,22 @@ impl Visit for Converts {
     }
 }
 
+/// May what a function of type `made` returns be what one of type `f` returns: `() => u8[]` is no
+/// `() => string`? A promise's value isn't compared (an adapter may resolve with another one).
+fn returns(cx: &Ctx, made: TyId, f: TyId) -> bool {
+    match (cx.ty.kind(made), cx.ty.kind(f)) {
+        (TyKind::FnPtr { ret: a, .. }, TyKind::FnPtr { ret: b, .. }) => {
+            matches!(cx.ty.kind(*a), TyKind::Promise(..)) || super::passed::related(cx, *a, *b, 0)
+        }
+        _ => true,
+    }
+}
+
 /// May a function made as type `made` be a value of function type `f`? One of the two may be over
 /// type parameters (a handler installed by a generic function): then their parameters say it.
 fn takes(cx: &Ctx, made: TyId, f: TyId) -> bool {
     if !types::mentions_param(cx, f) && !types::mentions_param(cx, made) {
-        return fits(cx, made, f);
+        return fits(cx, made, f) && returns(cx, made, f);
     }
     match (cx.ty.kind(made), cx.ty.kind(f)) {
         (

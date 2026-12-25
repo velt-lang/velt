@@ -23,7 +23,8 @@
 //! generator (run by what iterates it), and a method that std or the language calls by itself
 //! (`toJSON`, `[Symbol.dispose]()`, `super::worker_implicit`). When the line to the install is not
 //! known (installs in two functions, a function on it called twice or taken as a value), so may
-//! all of the program's code.
+//! all of the program's code, but what the entry does before its first statement that may lead to
+//! one (`super::worker_nested::first_use`).
 //!
 //! A change made through a call that is given the variable's value (`fill(cache)`) is made by the
 //! functions that call runs (`fill` of `p.then(fill)` too), so those that change what they are given are followed up to it the
@@ -40,6 +41,7 @@ use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, FnDef, TyId};
 use crate::ownership::local_closures::walk::{self, Visit};
 
 use super::changes::Memo;
+use super::fed::Field;
 use super::module_installs::initializer;
 use super::reach::constructor;
 use super::targets::{held_adts, Literals};
@@ -47,8 +49,10 @@ use super::worker_awaits::{call_at, held_calls, Call, Held, HeldCalls, Mode};
 use super::worker_callbacks::{named_fn, only_stores};
 use super::worker_caught::{holds_promise, Caught};
 use super::worker_implicit::{as_function, called_by_std, initializers, method_key};
+use super::worker_nested::{first_use, nested_installs};
 use super::worker_places::{in_loop, place, statement_start};
 use super::worker_roots::{app_fn, app_props, app_slot, call_targets, Returns};
+use super::worker_unready::{check_unready, entry_reads};
 use super::worker_uses::{callback_way, program_classes, shared, Code, Use, Uses, Way};
 use super::worker_writes::{
     changed, declared, help_notes, isolate_code, slot_changes, slot_name, Isolate, Site,
@@ -62,15 +66,15 @@ const MAX_CHAIN: usize = 16;
 pub(super) fn check_late_writes(
     cx: &mut Ctx,
     isolate: &Isolate,
-    (lits, uses): (&Rc<Literals>, Uses),
+    (lits, uses, fed): (&Rc<Literals>, Uses, Rc<Option<FxHashSet<Field>>>),
     rets: &mut Returns,
     e1: &FxHashSet<DefId>,
     spans: &[Span],
 ) {
-    let at = spans[0];
     let mut read = reads(cx, isolate);
     read.retain(|s| !e1.contains(s));
-    if read.is_empty() {
+    let entry_reads = entry_reads(cx, isolate);
+    if read.is_empty() && entry_reads.is_empty() {
         return;
     }
     let mut before = Before {
@@ -84,6 +88,18 @@ pub(super) fn check_late_writes(
         shown: FxHashSet::default(),
         reached: FxHashMap::default(),
     };
+    // An install that only the workers' code makes is of their copy, which `main` changes no more.
+    let nested = nested_installs(cx, isolate, &before.uses, spans);
+    let outer: Vec<Span> = (spans.iter().copied())
+        .filter(|s| !nested.contains(s))
+        .collect();
+    let spans = if outer.is_empty() { spans } else { &outer };
+    let at = spans[0];
+    let unready = check_unready(cx, entry_reads, &before, spans);
+    read.retain(|s| !unready.contains(s));
+    if read.is_empty() {
+        return;
+    }
     before.cuts = before.line(cx, spans);
     let in_isolate: FxHashSet<DefId> = (isolate.fns.iter().chain(&isolate.classes))
         .copied()
@@ -102,12 +118,15 @@ pub(super) fn check_late_writes(
     codes.extend(slots.filter(|&d| app_slot(cx, d)).map(Code::Slot));
     let mut found: FxHashMap<DefId, Vec<(Site, Option<Why>)>> = FxHashMap::default();
     let mut order: Vec<DefId> = vec![];
+    let converted = Rc::default();
     for code in codes {
         let Some(f) = body(cx, code) else { continue };
         let mut memo = Memo {
             lits: lits.clone(),
             held: true,
             every: true,
+            converted: Rc::clone(&converted),
+            fed: fed.clone(),
             ..Memo::default()
         };
         let mut sites = slot_changes(cx, &f, rets, &mut memo);
@@ -169,7 +188,7 @@ fn body(cx: &mut Ctx, code: Code) -> Option<FnDef> {
 }
 
 /// Do the top-level statements of module `m` run as the program's entry?
-fn in_entry(cx: &Ctx, m: usize) -> bool {
+pub(super) fn in_entry(cx: &Ctx, m: usize) -> bool {
     crate::module_scripts::is_root_script(cx, m)
 }
 
@@ -201,7 +220,7 @@ fn innermost(cx: &Ctx, code: Code, f: &FnDef, at: Span) -> Code {
 
 /// Why a change may be made after the install: the place that is not shown to run before it.
 #[derive(Clone)]
-struct Why {
+pub(super) struct Why {
     span: Span,
     text: String,
 }
@@ -224,12 +243,12 @@ struct Handed {
 }
 
 /// What runs before the install (module docs).
-struct Before {
+pub(super) struct Before {
     lits: Rc<Literals>,
     entry: Option<DefId>,
     /// The bodies on the line to the install, each with where its part after the install starts.
     cuts: FxHashMap<Code, u32>,
-    uses: Uses,
+    pub(super) uses: Uses,
     held: FxHashMap<DefId, Rc<HeldCalls>>,
     errors: FxHashMap<DefId, Rc<Caught>>,
     caught: FxHashMap<Code, bool>,
@@ -396,7 +415,7 @@ impl Before {
     }
 
     /// May code this check doesn't see call `d`?
-    fn unknown(&self, cx: &mut Ctx, d: DefId) -> Option<Why> {
+    pub(super) fn unknown(&self, cx: &mut Ctx, d: DefId) -> Option<Why> {
         let at = cx.fn_info(d).name_span;
         if cx.c_exports.iter().any(|e| e.def == d) {
             return Some(why(at, "C code may call this function at any time"));
@@ -556,9 +575,34 @@ impl Before {
     }
 
     /// The bodies on the straight line from the entry to the install, each with where its part
-    /// after the install starts (module docs); none when the line is not known.
+    /// after the install starts (module docs). When the line is not known, the entry alone, with
+    /// its first part that may lead to an install; none when that isn't known either.
     fn line(&self, cx: &mut Ctx, spans: &[Span]) -> FxHashMap<Code, u32> {
-        self.climb(cx, spans).unwrap_or_default()
+        if let Some(line) = self.climb(cx, spans) {
+            return line;
+        }
+        let Some(entry) = self.entry else {
+            return FxHashMap::default();
+        };
+        // The entry called again runs all of it after an install.
+        if !self.uses.of(Code::Fn(entry)).is_empty() {
+            return FxHashMap::default();
+        }
+        let installs = installs(cx, spans);
+        let first = first_use(cx, self, entry, &installs);
+        (first.into_iter().map(|at| (Code::Fn(entry), at))).collect()
+    }
+
+    /// Where the entry's part after the last of the installs starts, when the line to each is
+    /// known.
+    pub(super) fn last_install(&self, cx: &mut Ctx, spans: &[Span]) -> Option<u32> {
+        let entry = Code::Fn(self.entry?);
+        let mut last = None;
+        for s in spans {
+            let cuts = self.climb(cx, std::slice::from_ref(s))?;
+            last = last.max(Some(*cuts.get(&entry)?));
+        }
+        last
     }
 
     fn climb(&self, cx: &mut Ctx, spans: &[Span]) -> Option<FxHashMap<Code, u32>> {
@@ -567,26 +611,7 @@ impl Before {
         if !self.uses.of(Code::Fn(entry)).is_empty() {
             return None;
         }
-        let mut installs: Vec<(Code, Span)> = vec![];
-        for d in cx.unit_fns() {
-            if cx.modules[cx.fn_info(d).module].is_std {
-                continue;
-            }
-            let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] else {
-                continue;
-            };
-            let mut v = Installs(spans, vec![]);
-            walk::block(&f.body.block, &mut v);
-            installs.extend(v.1.into_iter().map(|s| (Code::Fn(d), s)));
-        }
-        for i in cx.unit_defs() {
-            let g = Code::Slot(DefId(i as u32));
-            if let (true, Some(f)) = (app_slot(cx, DefId(i as u32)), body(cx, g)) {
-                let mut v = Installs(spans, vec![]);
-                walk::block(&f.body.block, &mut v);
-                installs.extend(v.1.into_iter().map(|s| (g, s)));
-            }
-        }
+        let installs = installs(cx, spans);
         // The function the installs are in, then each caller up to the entry.
         let mut at = installs.first()?.0;
         if installs.iter().any(|i| i.0 != at) {
@@ -630,6 +655,31 @@ impl Before {
     }
 }
 
+/// The installs at `spans`, each with the code that makes it.
+fn installs(cx: &mut Ctx, spans: &[Span]) -> Vec<(Code, Span)> {
+    let mut installs: Vec<(Code, Span)> = vec![];
+    for d in cx.unit_fns() {
+        if cx.modules[cx.fn_info(d).module].is_std {
+            continue;
+        }
+        let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] else {
+            continue;
+        };
+        let mut v = Installs(spans, vec![]);
+        walk::block(&f.body.block, &mut v);
+        installs.extend(v.1.into_iter().map(|s| (Code::Fn(d), s)));
+    }
+    for i in cx.unit_defs() {
+        let g = Code::Slot(DefId(i as u32));
+        if let (true, Some(f)) = (app_slot(cx, DefId(i as u32)), body(cx, g)) {
+            let mut v = Installs(spans, vec![]);
+            walk::block(&f.body.block, &mut v);
+            installs.extend(v.1.into_iter().map(|s| (g, s)));
+        }
+    }
+    installs
+}
+
 fn not_awaited(call: Span) -> Why {
     why(
         call,
@@ -664,7 +714,7 @@ impl Visit for CallsAt {
 }
 
 /// A body's installs: the calls at the spans given.
-struct Installs<'a>(&'a [Span], Vec<Span>);
+pub(super) struct Installs<'a>(pub(super) &'a [Span], pub(super) Vec<Span>);
 
 impl Visit for Installs<'_> {
     fn expr(&mut self, e: &Expr) {

@@ -13,6 +13,7 @@
 // as a Node timer does: memory for the timeouts made within one delay, nothing kept alive (a
 // spawned task is no handle).
 
+import { spawnsOutside } from "velt/lang/hooks/isolate_outside";
 import { noteStdUse } from "velt/lang/intrinsics";
 import { signalAbort, signalFree, signalRetain } from "./signal_sched";
 
@@ -34,6 +35,8 @@ export function arm(handle: u64, ms: i64) {
   noteStdUse("nodeTimers");
   const timer = velt_sched_timer_new(ms < 1 ? 1 : ms);
   const armed = new Armed(timer, signalRetain(handle));
+  // It reads no module state, so it needn't keep a worker's copy until the delay is up.
+  spawnsOutside();
   const task = spawn(fire(armed, ms));
 }
 

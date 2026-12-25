@@ -1,0 +1,16 @@
+// check: no leaks
+// check: also with VELT_THREADS=4
+// A request handler starts a server, asks it, and stops it (#5224), as in Node: it answers with
+// the module state of the worker that started it.
+import { serve } from "http-server";
+const greeting = "hello";
+const s = await serve({ port: 0 }, async (r) => {
+  const who = new URL(r.url).pathname;
+  const inner = await serve({ port: 0 }, () => new Response(greeting + who));
+  const text = await (await fetch(`http://127.0.0.1:${inner.port}/`)).text();
+  await inner.shutdown();
+  return new Response(text);
+});
+for (let i = 0; i < 8; i++) console.log(await (await fetch(`http://127.0.0.1:${s.port}/n${i}`)).text());
+await s.shutdown();
+console.log("closed");

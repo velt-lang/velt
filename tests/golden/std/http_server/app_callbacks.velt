@@ -1,0 +1,58 @@
+// check: also with VELT_THREADS=4
+// An app object of the program's own, as Express's or Hono's, with the callbacks it was given
+// (#5224): a callback changes the context made for its request, not the app, though the context
+// holds the app and the app holds an `any`.
+import { serve } from "http-server";
+
+class Context {
+  status = 200;
+  vars = new Map<string, string>();
+  constructor(
+    public req: Request,
+    public app: App,
+  ) {}
+  set(k: string, v: string): void {
+    this.vars.set(k, v);
+  }
+}
+
+class App {
+  private before: ((r: Request) => void)[] = [];
+  private routes = new Map<string, (c: Context) => Promise<Response>>();
+  readonly locals: Record<string, any> = {};
+
+  use(f: (r: Request) => void): void {
+    this.before.push(f);
+  }
+
+  get(path: string, f: (c: Context) => Promise<Response>): void {
+    this.routes.set(path, f);
+  }
+
+  async run(r: Request): Promise<Response> {
+    for (const f of this.before) {
+      f(r);
+    }
+    const f = this.routes.get(new URL(r.url).pathname);
+    return f == null ? new Response("none", { status: 404 }) : await f(new Context(r, this));
+  }
+}
+
+const app = new App();
+app.locals.name = "app";
+app.use((r) => {
+  console.log(new URL(r.url).pathname);
+});
+app.get("/", async (c) => {
+  c.status = 201;
+  c.set("t", "1");
+  return new Response(`hi ${c.req.method} ${c.vars.get("t")} ${c.app.locals.name}`, {
+    status: c.status,
+  });
+});
+const s = await serve({ port: 0 }, (r) => app.run(r));
+for (const path of ["", "x"]) {
+  const res = await fetch(`http://127.0.0.1:${s.port}/${path}`);
+  console.log(res.status, await res.text());
+}
+await s.shutdown();

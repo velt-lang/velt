@@ -510,8 +510,8 @@ export const T_NAMED: usize = 216;
 
 /**
  * Which install's copy of module state a task in an isolate reaches (sched_isolate_fields.velt
- * `ISOLATED`): the index of that install's snapshot (sched_isolate_blocks.velt), set when the task
- * is made (sched_make.velt `pinned`) and never changed; not read, nor written, without the flag.
+ * `ISOLATED`): that install's snapshot (sched_isolate_blocks.velt `joins`), set when the task is
+ * made (sched_make.velt `pinned`) and never changed; not read, nor written, without the flag.
  * (The word after it keeps the result slot 16-aligned.)
  */
 export const T_GEN: usize = 240;

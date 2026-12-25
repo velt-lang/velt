@@ -7,17 +7,22 @@ import { schedIsolateAsk } from "velt/lang/hooks/sched";
 // the executor's object (velt_common `prebuilt.rs`).
 import {
   copied as isolateCopied,
+  given as isolateGiven,
+  live as isolateLive,
+  nested as isolateNested,
   reach as isolateReach,
   reached as isolateReached,
-  snapshots as isolateSnapshots,
+  released as isolateReleased,
+  starts as isolateStarts,
   taken as isolateTaken,
+  takenId as isolateTakenId,
 } from "velt/lang/hooks/sched_isolate";
 import { next as isolateNext } from "velt/lang/hooks/sched_isolate_pin";
 import { noInline, noteStdUse, workerInstall } from "velt/lang/intrinsics";
 import { workerCount } from "./workers";
 
 /**
- * The installed values, by install. Module state, so each worker's copy of module state holds its
+ * The installed values of the last snapshot (`current`), by install. Module state, so each worker's copy of module state holds its
  * own copy of each, made with the rest of it: what a value captures and what module state holds
  * stay the same objects in a worker, as they are in the program.
  */
@@ -41,7 +46,9 @@ class Kept<T> {
   }
 }
 
-/** How many values were installed; written by `installOnWorkers` to take the snapshot. */
+/** The number of the snapshot `installed` is for. */
+let current: u64 = 0;
+/** Counts the installs: written by `installOnWorkers` to take the snapshot. */
 let count: i64 = 0;
 
 /**
@@ -58,23 +65,43 @@ let count: i64 = 0;
  * tasks reach that copy, the first server's tasks the first one's. Installs before any such task
  * share one copy, of the state at the last of them.
  *
- * `main` and the tasks it spawns keep the program's own module state. Install from them: code that
- * runs on a worker's copy can't install.
+ * `main` and the tasks it spawns keep the program's own module state. Code that runs on a worker's
+ * copy may install too (a request handler that starts a server): the module state its workers get
+ * is that copy's, as it is then.
  */
 export function installOnWorkers<T>(value: T): Installed<T> {
   // The isolates' maps of function properties are compiled in (fn_props_here.velt).
   noteStdUse("isolates");
   // The compiler checks what the value captures (each worker runs a copy of it).
-  installed.push(new Kept<T>(workerInstall(value)));
+  const kept = new Kept<T>(workerInstall(value));
+  // Those of an earlier snapshot aren't needed for this one; they go when this call ends.
+  const before = installed;
+  if (!isolateStarts()) {
+    installed = [];
+  }
+  installed.push(kept);
+  const id = (installed.length - 1) as i64;
   schedIsolateAsk();
   takeSnapshot();
-  return new Installed<T>(count - 1, isolateTaken());
+  const number = isolateTakenId();
+  if (isolateNested()) {
+    // On a worker's copy: its own values stay, those its tasks started with.
+    installed = before;
+  } else {
+    current = number;
+  }
+  ended(before);
+  return new Installed<T>(id, isolateTaken(), number);
 }
+
+/** The values are not used from here on. */
+@noInline
+function ended(_values: unknown[]): void {}
 
 /** Reaches module state in a call of its own, which takes the snapshot the install asked for. */
 @noInline
 function takeSnapshot(): void {
-  count = installed.length as i64;
+  count += 1;
 }
 
 /** A value installed on the workers by `installOnWorkers`. */
@@ -82,10 +109,21 @@ export class Installed<T> {
   private readonly id: i64;
   /** The snapshot of module state its workers' copies are made from. */
   private readonly gen: u64;
+  /** Its number: once it is given back, another install may get the same `gen`. */
+  private readonly number: u64;
 
-  constructor(id: i64, gen: u64) {
+  constructor(id: i64, gen: u64, number: u64) {
     this.id = id;
     this.gen = gen;
+    this.number = number;
+  }
+
+  /** The next spawn is a task of this install. */
+  private next(): void {
+    if (!isolateLive(this.gen, this.number)) {
+      panic("Installed: a task can't be started after `release()`");
+    }
+    isolateNext(this.gen);
   }
 
   /**
@@ -94,7 +132,7 @@ export class Installed<T> {
    * on that worker, with the same copies.
    */
   spawnOn<R>(worker: i64, run: (value: T) => Promise<R>): Promise<R> {
-    isolateNext(this.gen);
+    this.next();
     return spawn(start(this.id, run), { worker: worker });
   }
 
@@ -104,33 +142,42 @@ export class Installed<T> {
    * starts each task with what it needs, without a closure made for each.
    */
   spawnWith<A, R>(worker: i64, arg: A, run: (value: T, arg: A) => Promise<R>): Promise<R> {
-    isolateNext(this.gen);
+    this.next();
     return spawn(startWith(this.id, arg, run), { worker: worker });
   }
 
   /**
    * Drops the value: the program's, and every worker's copy of it, with what they captured, so a
    * resource is released. Settles once all of them are. Call it once the tasks started with the
-   * value have ended, from `main` or a task it spawned; none can be started after it. The workers'
-   * copies of module state stay, for the tasks still running in them.
+   * value have ended; none can be started after it. The workers' copies of module state go with
+   * the last task still running in them, unless another install shares them.
    */
   async release(): Promise<void> {
-    const own = take(this.id);
+    if (!isolateLive(this.gen, this.number)) {
+      // Released already.
+      return;
+    }
+    const own = current === this.number ? take(this.id) : undefined;
+    isolateReach(this.gen);
+    const kept = take(this.id);
+    isolateReached();
+    if (kept === undefined) {
+      // Released already, with others' values left in the snapshot.
+      return;
+    }
+    const last = isolateReleased(this.gen);
     const cleared: Promise<void>[] = [];
-    // A snapshot taken after this install, by a later one, has the value too.
-    for (let gen = this.gen; gen < isolateSnapshots(); gen++) {
-      isolateReach(gen);
-      const kept = take(this.id);
-      isolateReached();
-      for (let worker: i64 = 0; worker < workerCount(); worker++) {
-        // Only a worker that made its copy: another one makes it without the value from now on.
-        if (isolateCopied(gen, worker)) {
-          isolateNext(gen);
-          cleared.push(spawn(clear(this.id), { worker: worker }));
-        }
+    for (let worker: i64 = 0; worker < workerCount(); worker++) {
+      // Only a worker that made its copy: another one makes it without the value from now on.
+      if (isolateCopied(this.gen, worker)) {
+        isolateNext(this.gen);
+        cleared.push(spawn(clear(this.id), { worker: worker }));
       }
     }
     await Promise.all(cleared);
+    if (last) {
+      isolateGiven(this.gen);
+    }
   }
 }
 

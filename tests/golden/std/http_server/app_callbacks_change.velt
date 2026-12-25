@@ -1,0 +1,48 @@
+// error: callbacks an app object keeps that change the app itself, or what it holds (#5224):
+// through the context's `app`, and a value handed to them from the app's own list.
+import { serve } from "http-server";
+
+class User {
+  visits = 0;
+}
+
+class Context {
+  status = 200;
+  constructor(public app: App) {}
+}
+
+class App {
+  hits = 0;
+  private users: User[] = [new User()];
+  private seen: ((u: User) => void)[] = [];
+  private handlers: ((c: Context) => string)[] = [];
+
+  each(f: (u: User) => void): void {
+    this.seen.push(f);
+  }
+
+  get(f: (c: Context) => string): void {
+    this.handlers.push(f);
+  }
+
+  run(): string {
+    for (const f of this.seen) {
+      for (const u of this.users) {
+        f(u);
+      }
+    }
+    return this.handlers.map((f) => f(new Context(this))).join();
+  }
+}
+
+const app = new App();
+app.each((u) => {
+  u.visits++;
+});
+app.get((c) => {
+  c.status = 201;
+  c.app.hits++;
+  return "hi";
+});
+const s = await serve({ port: 0 }, () => new Response(app.run()));
+await s.shutdown();

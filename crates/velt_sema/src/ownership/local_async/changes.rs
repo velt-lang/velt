@@ -21,7 +21,8 @@
 //!   interface method, by its joined mode), and a call of a function of the program whose body
 //!   changes that parameter (followed the same way, an `async` one too), and a closure the
 //!   callback makes, whose captures and, when it is passed to a call with a reached argument
-//!   (`users.forEach((u) => …)`), whose parameters stand for what the callback reached, and a
+//!   (`users.forEach((u) => …)`), whose parameters stand for what the callback reached where that
+//!   may be of their type (`super::passed`), and a
 //!   constructor of the program (also an inherited one) that changes what it is given.
 //!
 //! The error names the field written, and suggests sharing the object. Not reported: what a
@@ -112,16 +113,17 @@ pub(crate) fn check_crossing_changes(cx: &mut Ctx) {
     let keyed = super::keyed::keyed_fields(cx, &lits, &roots);
     let fed = std::rc::Rc::new(super::fed::fed_fields(cx, keyed.keys().copied().collect()));
     let fed_sites = std::rc::Rc::new(keyed);
+    let converted = std::rc::Rc::default();
     let mut reported: FxHashSet<(DefId, String)> = FxHashSet::default();
     for x in list {
         let Some(Def::Fn(f)) = cx.defs[x.closure.0 as usize].take() else {
             continue;
         };
-        // One per callback: an answer found while another body was being walked (a recursive
-        // call) is not reused for the next callback.
+        // One per callback: no answer found while another body was walked is reused.
         let mut memo = Memo {
             fed: fed.clone(),
             fed_sites: fed_sites.clone(),
+            converted: std::rc::Rc::clone(&converted),
             lits: lits.clone(),
             held: true,
             ..Memo::default()
@@ -208,6 +210,11 @@ pub(super) struct Memo {
     pub fed_sites: std::rc::Rc<FxHashMap<super::fed::Field, super::keyed::Site>>,
     /// The site of the field fed by key that the last [`super::reach::reaches`] went through.
     pub via_site: Option<super::keyed::Site>,
+    /// The types of the values one of a type holds that can change (passed.rs `data`, also by its
+    /// `out`); `None`: any.
+    pub data: FxHashMap<(TyId, bool), Option<std::rc::Rc<Vec<TyId>>>>,
+    /// `super::holds::dynamic`, found once per check.
+    pub converted: std::rc::Rc<std::cell::OnceCell<super::holds::Dynamic>>,
     /// Roots of the outermost body whose reads carry no use mode: module-level variables read
     /// as locals (`super::worker_roots`). A call given one is judged by what its callee does to
     /// that parameter, as mutation inference gave no mode at the call.
@@ -389,7 +396,11 @@ pub(super) fn changes(
                     .collect();
                 if let Some(&r) = passed.get(&k) {
                     for p in kf.params.iter().skip(kf.captures.len()) {
-                        kroots.entry(p.local).or_insert((r, true));
+                        // Handed what the argument holds, or a value of the callback's own.
+                        let ty = kf.body.locals[p.local.0 as usize].ty;
+                        if let Some(direct) = super::passed::handed(cx, r.ty, ty, memo) {
+                            kroots.entry(p.local).or_insert((r, direct));
+                        }
                     }
                 }
                 let mut inner = vec![];
