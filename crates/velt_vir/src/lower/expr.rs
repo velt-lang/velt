@@ -386,7 +386,10 @@ impl FnLower<'_, '_> {
             (None, Some(r)) if r == and => return self.expr(lhs),
             _ => {}
         }
-        let l = self.expr(lhs);
+        let l = match op {
+            hir::LogicOp::And => self.condition_before(lhs, rhs),
+            hir::LogicOp::Or => self.expr(lhs),
+        };
         let res = self.temp(Ty::Bool);
         self.assign(Place::local(res), Rvalue::Use(l.clone()));
         let rhs_bb = self.new_block();
@@ -398,6 +401,7 @@ impl FnLower<'_, '_> {
         self.switch_to(rhs_bb);
         self.push_scope(ScopeKind::Temps);
         let r = self.expr(rhs);
+        self.after_condition();
         self.assign(Place::local(res), Rvalue::Use(r));
         self.pop_scope();
         self.goto(join);
@@ -515,7 +519,7 @@ impl FnLower<'_, '_> {
             let ty = self.sub(ty);
             return self.owned_result(res, ty);
         }
-        let c = self.expr(cond);
+        let c = self.condition_before(cond, then);
         let t = self.vty(ty);
         let res = (t != Ty::Unit).then(|| self.temp(t));
         let then_bb = self.new_block();
@@ -526,6 +530,7 @@ impl FnLower<'_, '_> {
             self.switch_to(bb);
             self.push_scope(ScopeKind::Temps);
             let v = self.consume(branch);
+            self.after_condition();
             if let Some(r) = res {
                 self.assign(Place::local(r), Rvalue::Use(v));
             }

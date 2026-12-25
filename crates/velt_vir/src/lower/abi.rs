@@ -49,6 +49,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             frozen: FxHashSet::default(),
             frozen_args: false,
             proj_hold: None,
+            element_there: None,
             unset_use: None,
             unset_deref: None,
             unset_exempt: None,
