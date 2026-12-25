@@ -636,7 +636,7 @@ impl super::Cx<'_> {
     }
 
     /// What sema says of `d`, as another program says it (`velt_sema::Digests`).
-    fn digest(&self, d: DefId) -> Option<velt_sema::Digest> {
+    pub(super) fn digest(&self, d: DefId) -> Option<velt_sema::Digest> {
         let mut known = self.digests.borrow_mut();
         let DefDigests { known, of } = known.get_or_insert_with(|| {
             let paths = (self.locs.as_ref()).map_or_else(Vec::new, |m| m.shown_paths());
@@ -695,7 +695,7 @@ impl super::Cx<'_> {
     }
 
     /// `d` by name, also what symbols don't name.
-    fn spelled_def(&self, d: DefId) -> String {
+    pub(super) fn spelled_def(&self, d: DefId) -> String {
         match self.hir.def(d) {
             Def::Global(g) => g.name.clone(),
             // Several modules may declare one.
@@ -723,7 +723,7 @@ impl super::Cx<'_> {
     }
 
     /// The size and fields of `agg`, those stored inline whole.
-    fn agg_text(&self, agg: AggId) -> String {
+    pub(super) fn agg_text(&self, agg: AggId) -> String {
         let a = &self.aggs[agg.0 as usize];
         let fields = a.fields.iter().map(|(t, at)| match t {
             Ty::Agg(i) => format!("{}@{at}", self.agg_text(*i)),

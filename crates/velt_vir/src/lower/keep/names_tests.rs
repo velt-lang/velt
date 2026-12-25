@@ -1,0 +1,146 @@
+//! Names written in one program and read in another, whose numbers differ.
+
+use std::path::Path;
+
+use super::names::Names;
+use crate::lower::record::{Said, Say};
+use crate::lower::{lower_program_kept, Cx, LkMode, Work};
+use crate::LowerOptions;
+use velt_sema::hir::{DefId, TyId};
+
+const PROGRAM: &str = "interface Named { name(): string; }
+class Dog implements Named { name(): string { return \"dog\"; } }
+class Puppy extends Dog { override name(): string { return \"puppy\"; } }
+class Pair<A, B> { constructor(public a: A, public b: B) {} }
+type Shape = { kind: \"circle\", r: number } | { kind: \"square\", side: number };
+function area(s: Shape): number { return s.kind === \"circle\" ? s.r : s.side; }
+async function later(n: number): Promise<number> { return n + 1; }
+async function main() {
+  const all: Named[] = [new Dog(), new Puppy()];
+  for (const n of all) console.log(n.name());
+  const p = new Pair<string, Map<string, i64[]>>(\"x\", new Map());
+  p.b.set(\"k\", [1, 2]);
+  const twice = (f: (n: number) => number, n: number) => f(f(n));
+  console.log(p.a, p.b.size, twice((n) => n + p.b.size, 3), area({ kind: \"circle\", r: 2 }));
+  console.log(await later(1));
+  const any: any = { a: 1, d: new Dog() };
+  console.log(any.a, any.d.name());
+}
+";
+
+/// `test` on the context of `src`'s last pass, and its names.
+fn with<T>(src: &str, test: impl FnOnce(&mut Cx, &mut Names) -> T) -> T {
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let std = manifest.join("../../std").canonicalize().unwrap();
+    let (mut sm, mut diags) = (velt_common::SourceMap::new(), vec![]);
+    let opts = velt_loader::LoadOptions {
+        std_root: Some(std.clone()),
+        root_source: Some(src.to_string()),
+        ..Default::default()
+    };
+    let root = manifest.join("src/tests/main.velt");
+    let loaded = velt_loader::load_program(&mut sm, &root, opts, &mut diags).unwrap();
+    let check = velt_sema::CheckOptions::default();
+    let (p, diags) = velt_sema::check_with(&loaded.modules, loaded.root, check);
+    let p = p.unwrap_or_else(|| panic!("check:\n{diags:#?}"));
+    let opts = LowerOptions {
+        source_map: Some(&sm),
+        std_root: Some(&std),
+        ..Default::default()
+    };
+    let (.., cx) = lower_program_kept(&p, &opts, false, true);
+    let mut cx = cx.expect("the last pass's context");
+    let mut names = Names::of(&cx);
+    names.know_functions(&cx);
+    test(&mut cx, &mut names)
+}
+
+fn name(cx: &Cx, names: &Names, said: &Said) -> Option<Vec<u8>> {
+    let mut out = vec![];
+    names.write(cx, said, &mut out).map(|()| out)
+}
+
+/// Every type, definition, implementation and function of the program that has a name.
+fn all(cx: &Cx, names: &Names) -> Vec<Vec<u8>> {
+    let types = (0..cx.types.len() as u32).map(|t| Said::Ty(TyId(t)));
+    let defs = (0..cx.hir.all_defs(super::super::record::between()).len() as u32).map(DefId);
+    let imps = 0..cx.hir.all_impls(super::super::record::between()).len() as u32;
+    let mut works: Vec<_> = cx.work_map.iter().collect();
+    works.sort_by_key(|(_, f)| f.0);
+    (types.chain(defs.map(Said::Def)))
+        .chain(imps.map(Said::Imp))
+        .chain(works.iter().map(|(_, f)| Said::Func(**f)))
+        .filter_map(|s| name(cx, names, &s))
+        .collect()
+}
+
+/// What one program writes, another that has the same and more before it reads as its own, and
+/// writes the same. Nearly everything has a name.
+#[test]
+fn a_name_means_the_same_in_another_program() {
+    let (written, had) = with(PROGRAM, |cx, names| {
+        (all(cx, names), cx.types.len() + cx.work_map.len())
+    });
+    assert!(written.len() > had * 9 / 10, "{} of {had}", written.len());
+    let first = "class First { constructor(public n: u16) {} }
+function first(a: First, b: u16[]): u32 { return (a.n + b[0]) as u32; }
+async function main() { console.log(first(new First(1), [2])); await main_(); }
+";
+    let renamed = PROGRAM.replace("async function main()", "async function main_()");
+    let more = format!("{first}{renamed}");
+    with(&more, |cx, names| {
+        let mut lost = vec![];
+        for w in &written {
+            let mut from = &w[..];
+            match names.read(cx, &mut from) {
+                Some(said) => {
+                    assert!(from.is_empty());
+                    names.know_functions(cx);
+                    assert_eq!(name(cx, names, &said).as_ref(), Some(w), "{said:?}");
+                }
+                None => lost.push(String::from_utf8_lossy(w).into_owned()),
+            }
+        }
+        // What names `main` itself.
+        assert!(lost.len() < 20, "{} lost: {lost:#?}", lost.len());
+    });
+}
+
+/// Bytes cut anywhere or changed are another name or none, never a panic.
+#[test]
+fn damaged_names_are_no_names() {
+    with(PROGRAM, |cx, names| {
+        for w in all(cx, names).iter().step_by(37) {
+            for cut in 0..w.len() {
+                let mut from = &w[..cut];
+                assert!(names.read(cx, &mut from).is_none(), "cut at {cut}");
+            }
+            // Not of functions: one that is read is made, whatever it is of.
+            if w[0] == 7 {
+                continue;
+            }
+            for at in 0..w.len() {
+                let mut other = w.clone();
+                other[at] ^= 0x15;
+                names.read(cx, &mut &other[..]);
+            }
+        }
+    });
+}
+
+/// Reading the name of a function nobody asked for yet makes it, as asking for it does.
+#[test]
+fn a_function_is_made_when_its_name_is_read() {
+    with(PROGRAM, |cx, names| {
+        let array = cx.types.intern(velt_sema::hir::TyKind::Array(TyId(0)));
+        let array = cx.types.intern(velt_sema::hir::TyKind::Array(array));
+        let work = Work::Glue(crate::lower::Glue::Drop, array);
+        assert!(!cx.work_map.contains_key(&work), "asked for already");
+        let mut bytes = vec![7];
+        names.write(cx, &work.say(), &mut bytes).unwrap();
+        let Some(Said::Func(f)) = names.read(cx, &mut &bytes[..]) else {
+            panic!("no function");
+        };
+        assert_eq!(cx.func_in_mode(work, LkMode::Plain), f);
+    });
+}

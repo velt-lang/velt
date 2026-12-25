@@ -19,7 +19,7 @@ use velt_common::FileId;
 
 use super::{Codec, Reader, Writer};
 use crate::hir::{
-    Body, Callee, Capture, Def, DefId, Expr, ExprKind, FnDef, Intrinsic, Lit, Param, TyId,
+    Body, Callee, Capture, Def, DefId, Expr, ExprKind, FnDef, Intrinsic, Lit, Param, TyId, TyKind,
 };
 
 /// A number that is the program's own.
@@ -196,6 +196,21 @@ impl Contents {
         debug_assert!(w.frags.is_empty(), "a definition holds AST");
         (&w.out, w.aside.as_deref().unwrap_or_default())
     }
+}
+
+/// One type's kind as bytes, its parts by the numbers they have in it ([`kind_from_bytes`]).
+pub fn kind_to_bytes(kind: &TyKind) -> Vec<u8> {
+    let mut w = Writer::new();
+    w.out.clear();
+    kind.enc(&mut w);
+    w.out
+}
+
+/// The kind [`kind_to_bytes`] wrote; `None` for bytes that are none.
+pub fn kind_from_bytes(bytes: &[u8]) -> Option<TyKind> {
+    let mut r = Reader::bare(bytes, &[]);
+    let kind = TyKind::dec(&mut r);
+    r.done().then_some(kind)
 }
 
 #[cfg(test)]

@@ -8,6 +8,9 @@
 
 mod again;
 mod beside;
+mod names;
+#[cfg(test)]
+mod names_tests;
 mod statics;
 mod take;
 mod unsay;
@@ -15,4 +18,5 @@ mod works;
 
 pub(super) use again::report;
 pub(super) use beside::Beside;
+pub(super) use names::Names;
 pub(super) use unsay::Unsay;
