@@ -321,6 +321,9 @@ pub(super) fn build(cx: &Ctx) -> Graph {
         if f.is_async {
             w.g.seeds.push((ret, STORED, None));
         }
+        if std && crate::names_cause::is_setter(cx, d) {
+            w.cause_set();
+        }
         w.block(&f.body.block, To::Node(ret, None));
     }
     super::unknown_callees::mark(cx, &mut g);

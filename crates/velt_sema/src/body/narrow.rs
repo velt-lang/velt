@@ -504,6 +504,9 @@ impl FnCx<'_, '_> {
             if let Some(token) = self.nullable_instance_field(e, class) {
                 return (vec![Fact::NonNull(token)], vec![]);
             }
+            if let Some(facts) = self.dynamic_instance_field(e, class) {
+                return facts;
+            }
             let facts = self.union_instance_field(e, class);
             if !facts.as_ref().is_some_and(|(_, whole)| *whole) {
                 self.note_mutable_test(e);
