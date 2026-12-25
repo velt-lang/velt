@@ -210,7 +210,9 @@ impl FnLower<'_, '_> {
         });
         let to = match to {
             Some(to) => to,
-            None if self.refusing => self.leaves_with_faults(),
+            None if self.refusing || self.cx.hir.types().one_error.is_some() => {
+                self.leaves_with_faults()
+            }
             None => None,
         }?;
         let (d, te) = self.type_error_def()?;
@@ -220,10 +222,12 @@ impl FnLower<'_, '_> {
     /// The error type of this function, where the `TypeError` of a write or a `delete` a proxy's
     /// trap refuses may leave it when no `catch` in it takes it: in a program that counts what the
     /// traps throw, where it is part of what a function throws (velt_sema `proxy_refusals.rs`,
-    /// #5474). No other fault is.
+    /// #5474). With one error type for all every fault may, out of a function found to throw
+    /// (can_throw/ counts what is done with an `any`).
     pub(super) fn leaves_with_faults(&mut self) -> Option<TyId> {
         let throws = self.throws?;
-        self.cx.trap_errors().then_some(throws)
+        let any = self.cx.hir.types().one_error.is_some();
+        (any || self.cx.trap_errors()).then_some(throws)
     }
 
     /// The prelude's `TypeError` class and its type (looked up once per program).
