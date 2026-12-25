@@ -68,6 +68,16 @@ impl FnCx<'_, '_> {
         stmts.push(hir::Stmt { kind, span });
     }
 
+    /// [`Self::hoist_object`] of an object that what runs before the write may put another in the
+    /// place of (`r.a += (r = other, 1)`): JavaScript has evaluated it by then, so the write goes
+    /// to the one held here.
+    pub(super) fn hoist_held_object(&mut self, base: &mut hir::Expr, stmts: &mut Vec<hir::Stmt>) {
+        match is_place(base) && self.shared_object(base.ty) {
+            true => self.share_object(base, stmts),
+            false => self.hoist_object(base, stmts),
+        }
+    }
+
     /// Binds a share of the string `cur` (a read of the place being updated) to a temporary
     /// (appended to `stmts`), and returns that temporary: the read happens there, before the
     /// right-hand side runs. The temporary is read, not moved: the concatenation only reads its
