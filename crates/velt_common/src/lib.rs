@@ -12,6 +12,7 @@ pub mod hook_demand;
 pub mod hook_sig;
 pub mod ice;
 pub mod pure_std;
+mod room;
 pub mod std_hooks;
 pub mod std_modules;
 
@@ -49,6 +50,7 @@ impl Span {
 }
 
 pub use deferred::DeferredRead;
+pub use room::Room;
 
 /// A source file: its path and its text. The text of a file added with
 /// [`SourceMap::add_deferred`] is read on its first use ([`Self::text`]); its `src` is empty.
@@ -56,6 +58,8 @@ pub struct SourceFile {
     pub path: PathBuf,
     pub src: String,
     deferred: Option<Arc<deferred::Deferred>>,
+    /// The spare blanks in `src` ([`SourceMap::add_with_room`]).
+    room: Room,
 }
 
 impl SourceFile {
@@ -64,6 +68,7 @@ impl SourceFile {
             path: path.into(),
             src: src.into(),
             deferred: None,
+            room: Room::default(),
         }
     }
 
@@ -97,7 +102,23 @@ impl SourceFile {
             path: self.path.clone(),
             src: self.src.clone(),
             deferred: self.deferred.clone(),
+            room: self.room.clone(),
         }
+    }
+
+    /// The spare blanks in the file's text ([`SourceMap::add_with_room`]).
+    pub fn room(&self) -> &Room {
+        &self.room
+    }
+
+    /// The file's text as it was written: [`Self::text`] without its room.
+    pub fn written(&self) -> std::borrow::Cow<'_, str> {
+        self.room.written(self.text())
+    }
+
+    /// Is `src` the file's text as it was written ([`Self::written`])?
+    pub fn is_written(&self, src: &str) -> bool {
+        self.room.is_written(self.text(), src)
     }
 }
 
@@ -116,6 +137,19 @@ impl SourceMap {
         FileId(self.files.len() as u32 - 1)
     }
 
+    /// Add a file whose text `src` has the spare blanks `room` ([`Room::open`]): spans index
+    /// `src`, and lines and columns ([`Self::line_col`]) are those of the text without them.
+    pub fn add_with_room(
+        &mut self,
+        path: impl Into<PathBuf>,
+        src: impl Into<String>,
+        room: Room,
+    ) -> FileId {
+        let id = self.add(path, src);
+        self.files[id.0 as usize].room = room;
+        id
+    }
+
     /// Add a file whose text `read` gives on its first use ([`SourceFile::text`]): a file that
     /// may never be shown (std's files a check by units has stubs of). A read that fails is told
     /// by [`Self::read_failures`].
@@ -124,6 +158,7 @@ impl SourceMap {
             path: path.into(),
             src: String::new(),
             deferred: Some(Arc::new(deferred::Deferred::new(read))),
+            room: Room::default(),
         });
         FileId(self.files.len() as u32 - 1)
     }
@@ -158,14 +193,16 @@ impl SourceMap {
             .collect()
     }
 
-    /// 1-based (line, column) for a byte offset.
+    /// 1-based (line, column) for a byte offset, in the text as written ([`SourceFile::written`]).
     pub fn line_col(&self, id: FileId, offset: u32) -> (usize, usize) {
-        let src = self.get(id).text();
+        let file = self.get(id);
+        let src = file.text();
         let off = (offset as usize).min(src.len());
         let before = &src[..off];
         let line = before.matches('\n').count() + 1;
-        let col = before.rfind('\n').map_or(off, |nl| off - nl - 1) + 1;
-        (line, col)
+        let start = before.rfind('\n').map_or(0, |nl| nl + 1);
+        let room = file.room.within(start as u32, off as u32) as usize;
+        (line, off - start - room + 1)
     }
 }
 

@@ -12,7 +12,7 @@
 //! per direct call site (`Work::Tracked`) whose panics report the call site, a larger one takes
 //! it as a parameter (`ARG_LOC`; see track_caller.rs).
 
-use velt_common::{SourceFile, SourceMap, Span};
+use velt_common::{Room, SourceFile, SourceMap, Span};
 use velt_sema::property_order::SYMBOL_KEY_PREFIX;
 
 use super::hook_calls::{self as hooks, ty, HookTy};
@@ -47,6 +47,8 @@ pub(super) struct LocMap {
     line_starts: Vec<std::sync::OnceLock<Vec<u32>>>,
     /// The files whose texts are read on their first use and were not when the tables were made.
     unread: Vec<Option<SourceFile>>,
+    /// The spare blanks of each file's text, which its columns leave out.
+    rooms: Vec<Room>,
     /// Paths (per `FileId`) that belong to the standard library.
     std_files: Vec<bool>,
 }
@@ -69,6 +71,7 @@ impl LocMap {
         let mut files = vec![];
         let mut line_starts = vec![];
         let mut unread = vec![];
+        let mut rooms = vec![];
         let mut std_files = vec![];
         let mut shown = vec![];
         // The loader names a file a conditional import picks (`#name`, std/imports.velt) by its
@@ -108,6 +111,7 @@ impl LocMap {
                 unread.push(None);
             }
             line_starts.push(starts);
+            rooms.push(f.room().clone());
             // Code a std generator wrote for a std module (`<generated>/std/…`, veltc's
             // generated modules) is std's too: an error it throws is reported at the user's
             // call, as one thrown in std is.
@@ -118,6 +122,7 @@ impl LocMap {
             shown,
             line_starts,
             unread,
+            rooms,
             std_files,
         }
     }
@@ -130,7 +135,8 @@ impl LocMap {
             file.map_or_else(|| vec![0], |f| line_starts_of(f.text()))
         });
         let line = starts.partition_point(|&s| s <= span.lo).max(1);
-        let col = span.lo - starts[line - 1] + 1;
+        let start = starts[line - 1];
+        let col = span.lo - start - self.rooms[i].within(start, span.lo) + 1;
         Some(SrcLoc {
             file: span.file.0,
             line: line as u32,
