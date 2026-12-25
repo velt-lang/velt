@@ -126,6 +126,10 @@ fn report_derived(
 ) {
     let (from, to, into) = (cx.display(c.from), cx.display(c.to), cx.display(r));
     let (what, _) = look_words(cx, t, how, in_keys);
+    if c.literal {
+        let what = format!("spreads it into a `{into}` and {what}");
+        return super::report::report_literal(cx, c, what, span);
+    }
     let d = Diagnostic::error(
         format!("a value of type `{from}` converts to `{to}` by copying its fields, it is spread into a `{into}`, and this program {what}: Node's spread copies all the original object's fields, in its order, so that object would show them"),
         if c.span == Span::DUMMY { span } else { c.span },

@@ -237,9 +237,13 @@ impl Flow<'_> {
         }
     }
 
-    /// The variable of `d` that argument `i` goes to.
+    /// The variable of `d` that argument `i` goes to. A generated function (what `JSON.stringify`
+    /// gives the value to) has no body yet: it looks at the whole of what it is given.
     fn param(&self, d: DefId, i: usize) -> Option<Node> {
         let to = fn_def(self.cx, d)?;
+        if self.cx.generator_of(d).is_some() {
+            return None;
+        }
         let p = to.params.get(to.captures.len() + i)?;
         Some(Node::Local(d, p.local))
     }
@@ -295,7 +299,12 @@ impl Visit for Flow<'_> {
             }
             E::Call {
                 callee:
-                    Callee::Intrinsic(Intrinsic::IsNull | Intrinsic::IsNullish | Intrinsic::Truthy),
+                    Callee::Intrinsic(
+                        Intrinsic::IsNull
+                        | Intrinsic::IsNullish
+                        | Intrinsic::Truthy
+                        | Intrinsic::Same,
+                    ),
                 args,
             } => args.iter().for_each(|a| self.fine(a)),
             E::Call { callee, args } => {

@@ -87,7 +87,7 @@ pub(super) fn report_seen(
 
 /// An object literal that spreads fields its type has no place for (`Copy::literal`), where the
 /// program `what`.
-fn report_literal(cx: &mut Ctx, c: &Copy, what: String, span: Span) {
+pub(super) fn report_literal(cx: &mut Ctx, c: &Copy, what: String, span: Span) {
     cx.object_copies.left_out.lost += 1;
     let to = cx.display(c.to);
     let lost: Vec<String> = (super::derived::lost_fields(cx, c).iter())
