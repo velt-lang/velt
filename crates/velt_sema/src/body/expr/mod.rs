@@ -590,7 +590,7 @@ impl FnCx<'_, '_> {
             A::This => self.this_expr(want, span),
             A::Super => {
                 self.cx.err(
-                    "`super` can only be used as `super(...)` in a constructor, `super.method(...)` or `super[Symbol.split](...)`",
+                    "`super` can only be used as `super(...)` in a constructor, `super.method(...)`, `super.x` of an accessor or `super[Symbol.split](...)`",
                     span,
                 );
                 self.error_expr(span)
