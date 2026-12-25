@@ -527,3 +527,25 @@ console.log(r.a);
     // What the test looks for is there in a program with a task.
     assert!(functions_of("setTimeout(() => console.log(1), 1);\n", "sched") > 0);
 }
+
+/// A generator that calls through `any`, given to an iterable type that names no error: what it
+/// throws ends the program (std/lang/iterator/uncaught.velt).
+const ENDS: &str = "const api: any = { check: (k: number) => { if (k < 0) throw new Error(\"a\"); return k; } };
+function* each(n: number): Generator<number> { for (let i = 0; i < n; i++) yield api.check(i) as number; }
+function sum(xs: Iterable<number>): number { let s = 0; for (const x of xs) s += x; return s; }
+try { api.check(-2); } catch (e) { console.log(\"caught\"); }
+console.log(sum(each(3)));
+";
+
+/// Reporting that error needs no task, so a program without async code gets no executor for it
+/// (about 210 KB of a release executable, #6680).
+#[test]
+fn a_generator_that_ends_the_program_brings_no_executor() {
+    let run = "P4langP5hooksP10sched__run";
+    let ir = release_ir(ENDS);
+    assert!(ir.contains("endUncaught"), "nothing ends the program");
+    assert!(!ir.contains(run), "the executor in a program without tasks");
+    // The same name in a program with one: the test looks for the right one.
+    let task = format!("{ENDS}async function later() {{ await sleep(1); }}\nlater();\n");
+    assert!(release_ir(&task).contains(run), "no executor for a task");
+}
