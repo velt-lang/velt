@@ -37,15 +37,15 @@ impl Emitter<'_> {
         }
         let v = match c {
             // Convert straight to the target width (i128 → f64 → f32 could round twice).
-            Const::Int(i) if ty == Ty::F32 => float_literal(ty, f64::from(*i as f32)),
-            Const::Int(i) if ty == Ty::F64 => float_literal(ty, *i as f64),
-            Const::Int(0) if ty == Ty::Ptr => "null".into(),
-            Const::Int(0) if ty == Ty::V128 => "zeroinitializer".into(),
+            Const::Int(i) if ty == Ty::F32 => float_literal(ty, f64::from(i.get() as f32)),
+            Const::Int(i) if ty == Ty::F64 => float_literal(ty, i.get() as f64),
+            &Const::ZERO if ty == Ty::Ptr => "null".into(),
+            &Const::ZERO if ty == Ty::V128 => "zeroinitializer".into(),
             Const::Int(_) if ty == Ty::V128 => bail!("non-zero constant of type V128"),
             Const::Int(i) if ty == Ty::Ptr => {
-                format!("inttoptr (i64 {} to ptr)", int_literal(Ty::U64, *i))
+                format!("inttoptr (i64 {} to ptr)", int_literal(Ty::U64, i.get()))
             }
-            Const::Int(i) => int_literal(ty, *i),
+            Const::Int(i) => int_literal(ty, i.get()),
             Const::Float(x) if ty.is_float() => float_literal(ty, *x),
             Const::Float(_) => bail!("float constant with non-float type {ty:?}"),
             Const::Bool(_) if ty.is_float() => bail!("bool constant with float type {ty:?}"),

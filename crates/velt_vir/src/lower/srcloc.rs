@@ -202,14 +202,12 @@ impl FnLower<'_, '_> {
     /// `Intrinsic::SourceLocation`: `"path:line:col"` of `span` as a string constant (the user's
     /// file as it was given to the compiler).
     pub(super) fn source_location(&mut self, span: Span) -> Operand {
-        let text = self
-            .cx
-            .locs
-            .as_ref()
-            .and_then(|m| m.loc(span).map(|l| m.describe(l)))
-            .unwrap_or_else(|| "an unknown location".into());
+        let locs = self.cx.locs.as_ref();
+        let place = locs.and_then(|m| m.loc(span));
+        let text = locs.zip(place).map(|(m, l)| m.describe(l));
+        let text = text.unwrap_or_else(|| "an unknown location".into());
         // Read from its object, so that the code holds neither the text nor its length.
-        let id = self.cx.position_object(&text);
+        let id = self.cx.position_object(&text, place);
         let p = self.rvalue_temp(
             Ty::Ptr,
             vir::Rvalue::Use(Operand::Const(vir::Const::Static(id), Ty::Ptr)),
@@ -278,6 +276,21 @@ impl FnLower<'_, '_> {
         }
     }
 
+    /// This location as text, as a pointer to its `Str`, for a hook's stops: known when lowering,
+    /// so not in an instance that takes its caller's location at run time.
+    pub(super) fn site_text(&mut self) -> Operand {
+        let place = self.panic_place().filter(|&l| l != ARG_LOC);
+        let text = (self.cx.locs.as_ref().zip(place)).map(|(m, l)| m.describe(l));
+        let text = text.unwrap_or_else(|| "an unknown location".into());
+        let id = self.cx.position_object(&text, place);
+        Operand::Const(vir::Const::Static(id), Ty::Ptr)
+    }
+
+    /// The place [`Self::panic_suffix`] names.
+    fn panic_place(&self) -> Option<SrcLoc> {
+        self.panic_loc().filter(|&l| l != UNKNOWN_LOC)
+    }
+
     /// Where a panic raised here is, as a pointer to the `Str` ` at <path>:<line>:<col>`: the
     /// parameter of an instance that takes its caller's location, else a static one (empty
     /// without location info).
@@ -286,7 +299,7 @@ impl FnLower<'_, '_> {
             return Operand::Copy(vir::Place::local(p));
         }
         let suffix = self.panic_suffix();
-        let id = self.cx.position_object(&suffix);
+        let id = self.cx.position_object(&suffix, self.panic_place());
         Operand::Const(vir::Const::Static(id), Ty::Ptr)
     }
 
@@ -300,7 +313,7 @@ impl FnLower<'_, '_> {
             if !suffix.is_empty() {
                 let key = format!("{SYMBOL_KEY_PREFIX}Symbol(");
                 let text = format!("{}{suffix}", msg.replace(&key, "Symbol("));
-                let id = self.cx.position_object(&text);
+                let id = self.cx.position_object(&text, self.panic_place());
                 return Operand::Const(vir::Const::Static(id), Ty::Ptr);
             }
             let lit = self.panic_lit(msg);

@@ -101,7 +101,7 @@ mod dense {
                 Rvalue::Use(op) => self.value(st, op),
                 Rvalue::Binary(BinOp::PtrAdd, a, Operand::Const(Const::Int(c), _)) => {
                     match self.value(st, a) {
-                        Lat::Known(id, off) => Lat::Known(id, off + c),
+                        Lat::Known(id, off) => Lat::Known(id, off + c.get()),
                         other => other,
                     }
                 }

@@ -88,6 +88,8 @@ impl Cx<'_> {
                 }
                 let (ty, n, args) = (imp.ty, imp.generics, imp.iface_args.clone());
                 if n == 0 {
+                    let ty = self.canon(ty); // As the value's is (can_throw/).
+                    let args: Vec<TyId> = args.iter().map(|a| self.canon(*a)).collect();
                     if ty == cur && args.as_slice() == to {
                         return Some((j as u32, cur, args));
                     }
@@ -474,7 +476,7 @@ impl FnLower<'_, '_> {
         self.goto(other);
         self.switch_to(made);
         let vp = proj(out, vir::Proj::Cast(self.cx.view(ty, v)));
-        let tag = Operand::Const(Const::Int(v as i128), Ty::U32);
+        let tag = Operand::Const(Const::int(v as i128), Ty::U32);
         self.assign(proj(&vp, vir::Proj::Field(0)), Rvalue::Use(tag));
         self.assign(
             proj(&vp, vir::Proj::Field(1)),

@@ -639,6 +639,11 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
     // Call-site hints stand for one call site (`inline::hints`); `settle` ran at `Speed` only.
     t.time("inline_hints", || inline::hints::check(program, speed));
     t.time("dead_funcs", || dead_funcs::run(program));
+    // The passes built lists again one entry at a time, after lowering trimmed them.
+    each_function(with_bodies(&mut program.funcs), t, |t, func| {
+        t.time("trim", || func.trim());
+        false
+    });
 }
 
 /// `work` on each of `funcs`, on several threads when there are enough functions (`parallel`):

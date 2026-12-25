@@ -298,11 +298,7 @@ fn program(between: Between) -> (Program, FuncId) {
             b = ok;
         }
         Between::ClosureCall => {
-            let target = Callee::Ptr {
-                target: copy_local(this),
-                params: vec![Ty::Ptr],
-                ret: Ty::Unit,
-            };
+            let target = Callee::ptr(copy_local(this), vec![Ty::Ptr], Ty::Unit);
             b = call(&mut fb, b, target, vec![copy_local(this)])
         }
         _ => {}
@@ -367,7 +363,7 @@ fn borrowed(between: Between) -> bool {
         .filter(|s| matches!(s, Stmt::Assign(d, _) if count_word(d).is_some()))
         .count();
     let frees = func.blocks.iter().filter(|b| {
-        matches!(&b.term, Terminator::Call { args, .. } if args.len() == 3 && matches!(args[1], Operand::Const(Const::Int(32), _)))
+        matches!(&b.term, Terminator::Call { args, .. } if args.len() == 3 && matches!(args[1], Operand::Const(Const::Int(n), _) if n == 32))
     });
     let removed = counts == 0 && frees.count() == 0;
     assert_eq!(changed, removed, "{between:?}");

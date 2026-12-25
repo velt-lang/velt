@@ -8,7 +8,7 @@
 //! Generic parameters are not followed: where a generic function passes on a value of type
 //! `T`, the value came from a caller, where the graph follows it with its concrete type.
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
@@ -59,8 +59,6 @@ pub(super) fn crossing_fns(
             }
             seen.insert(t, w);
             match cx.ty.kind(t).clone() {
-                TyKind::FnPtr { .. } | TyKind::Closure(_) => {}
-                TyKind::Param(_) => {}
                 // It may be whatever the program threw. Of the library's own, what crosses is what
                 // its functions are given.
                 TyKind::Adt(..) if cx.hides_thrown(t) => {
@@ -68,9 +66,7 @@ pub(super) fn crossing_fns(
                         dynamic.thrown.push(Why { error: false, ..w });
                     }
                 }
-                // No error of the program has a `cause`, which may be any value.
-                TyKind::Adt(d, _) if holds_no_cause(cx, d) => {}
-                TyKind::Adt(d, args) => {
+                TyKind::Adt(d, args) if !holds_no_cause(cx, d) => {
                     let subs = below.get(&d).map(Vec::as_slice).unwrap_or(&[]);
                     // A field of a dynamic type holds what the program stores there (#4688); a
                     // library's own value, what the library does.
@@ -85,26 +81,62 @@ pub(super) fn crossing_fns(
                         work.extend(adt_parts_where(cx, d, &args, subs, &by_type));
                         continue;
                     }
-                    work.extend(adt_parts_below(cx, d, &args, subs));
                 }
-                TyKind::Dyn(iface, _) => {
-                    let impls: Vec<TyId> = cx
-                        .impls
-                        .iter()
-                        .filter(|i| i.iface == iface)
-                        .map(|i| i.ty)
-                        .collect();
-                    work.extend(impls);
-                }
-                // What it rejects with is a value the program threw (`throws_dynamic`).
-                TyKind::Promise(v, e) if is_dynamic(cx, e) || cx.hides_thrown(e) => {
+                TyKind::Promise(_, e) if is_dynamic(cx, e) || cx.hides_thrown(e) => {
                     dynamic.thrown.push(Why { error: false, ..w });
-                    work.push(v);
                 }
-                k => work.extend(crate::types::contents(&k)),
+                _ => {}
             }
+            work.extend(crossing_parts(cx, t, below));
         }
     }
+}
+
+/// The types a crossing value of type `t` takes along ([`crossing_fns`]): those of what it holds,
+/// or may hold as a class extending its own or an implementation of its interface.
+fn crossing_parts(
+    cx: &mut Ctx,
+    t: TyId,
+    below: &FxHashMap<crate::hir::DefId, Vec<crate::hir::DefId>>,
+) -> Vec<TyId> {
+    match cx.ty.kind(t).clone() {
+        TyKind::FnPtr { .. } | TyKind::Closure(_) | TyKind::Param(_) => vec![],
+        TyKind::Adt(..) if cx.hides_thrown(t) => vec![],
+        // No error of the program has a `cause`, which may be any value.
+        TyKind::Adt(d, _) if holds_no_cause(cx, d) => vec![],
+        TyKind::Adt(d, args) => {
+            let subs = below.get(&d).map(Vec::as_slice).unwrap_or(&[]);
+            adt_parts_below(cx, d, &args, subs)
+        }
+        TyKind::Dyn(iface, _) => (cx.impls.iter())
+            .filter(|i| i.iface == iface)
+            .map(|i| i.ty)
+            .collect(),
+        // What it rejects with is a value the program threw (`throws_dynamic`).
+        TyKind::Promise(v, e) if is_dynamic(cx, e) || cx.hides_thrown(e) => vec![v],
+        k => crate::types::contents(&k),
+    }
+}
+
+/// The types reached from `roots` as [`crossing_fns`] does, whatever the reason: the function types,
+/// and all others.
+pub(super) fn crossing_types(
+    cx: &mut Ctx,
+    roots: &[TyId],
+    below: &FxHashMap<crate::hir::DefId, Vec<crate::hir::DefId>>,
+) -> (Vec<TyId>, FxHashSet<TyId>) {
+    let (mut fns, mut seen) = (vec![], FxHashSet::default());
+    let mut work = roots.to_vec();
+    while let Some(t) = work.pop() {
+        if !seen.insert(t) {
+            continue;
+        }
+        match matches!(cx.ty.kind(t), TyKind::FnPtr { .. } | TyKind::Closure(_)) {
+            true => fns.push(t),
+            false => work.extend(crossing_parts(cx, t, below)),
+        }
+    }
+    (fns, seen)
 }
 
 /// The fields of a dynamic type that crossing values hold ([`crossing_fns`]).
@@ -566,7 +598,11 @@ pub(super) fn may_be(cx: &Ctx, lit: TyId, f: TyId) -> bool {
             let param = |t: &TyId| matches!(cx.ty.kind(*t), TyKind::Param(_));
             // A type parameter may be a promise, `void` or anything else.
             let either = param(r1) || param(r2);
+            // A dynamic result is no number, string or other plain value: a function returning one
+            // is never held where such a value is returned.
+            let untyped = is_dynamic(cx, *r1) && !carries_fn(cx, *r2);
             p1.len() == p2.len()
+                && !untyped
                 && (promise(r1) == promise(r2) || either)
                 && (promise(r1) || unit(r1) == unit(r2) || either)
                 && p1.iter().zip(p2).all(|(a, b)| same_shape(cx, *a, *b, 0))
@@ -599,6 +635,15 @@ fn same_shape(cx: &Ctx, a: TyId, b: TyId, depth: u32) -> bool {
             std::mem::discriminant(ka) == std::mem::discriminant(kb)
                 && all(&crate::types::children(ka), &crate::types::children(kb))
         }
+    }
+}
+
+/// Can a value of type `t` hand a function to another thread: as [`carries_fn`], but a started
+/// promise hands over only what it resolves or rejects with.
+pub(super) fn hands_fn(cx: &Ctx, t: TyId) -> bool {
+    match *cx.ty.kind(t) {
+        TyKind::Promise(v, e) => carries_fn(cx, v) || carries_fn(cx, e),
+        _ => carries_fn(cx, t),
     }
 }
 

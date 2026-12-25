@@ -146,11 +146,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         }
         let cret = self.cx.c_fn_cty(ret);
         let vret = c_call::c_vir(cret, wasm);
-        let callee = vir::Callee::Ptr {
-            target,
-            params: tys,
-            ret: vret,
-        };
+        let callee = vir::Callee::ptr(target, tys, vret);
         let dest = (vret != Ty::Unit).then(|| self.temp(vret));
         let std = self.in_std();
         self.foreign_before_c(std);

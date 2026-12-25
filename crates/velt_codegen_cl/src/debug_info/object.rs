@@ -28,47 +28,32 @@ use cranelift_object::object::{
 use cranelift_object::ObjectProduct;
 use object::{Object, ObjectSection};
 
-use super::kept::KeptUnit;
-use super::{build_unit, FunctionLines};
+use super::unit::Unit;
 use crate::CodegenResult;
-use velt_vir::vir;
 
-/// Append the debug sections describing `functions` of `program`, and `kept`'s unit.
-pub(crate) fn add_debug_info(
-    product: &mut ObjectProduct,
-    program: &vir::Program,
-    functions: &[FunctionLines],
-    kept: &KeptUnit,
-) -> CodegenResult<()> {
+/// Append the debug sections of `unit`, which is freed once they are written: each form of the
+/// information is as large as the program's code.
+pub(crate) fn add_debug_info(product: &mut ObjectProduct, unit: Unit) -> CodegenResult<()> {
     let format = product.object.format();
     let supported = matches!(
         format,
         BinaryFormat::Elf | BinaryFormat::MachO | BinaryFormat::Coff
     );
-    if (functions.is_empty() && kept.functions.is_empty()) || !supported {
+    if unit.functions.is_empty() || !supported {
         return Ok(());
     }
-    let symbols: Vec<SymbolId> = (functions.iter().map(|f| f.id))
-        .chain(kept.functions.iter().map(|&(id, _)| id))
-        .map(|id| product.function_symbol(id))
+    let symbols: Vec<SymbolId> = (unit.functions.iter())
+        .map(|f| product.function_symbol(f.id))
         .collect();
-    let frame = super::frame_register(product.object.architecture());
     // Every supported target (x86_64, aarch64) is little-endian.
     let mut sections = Sections::new(RelocWriter::new(RunTimeEndian::Little));
-    let failed = |e| format!("codegen: writing debug info: {e}");
-    if !functions.is_empty() {
-        let mut dwarf = build_unit(
-            program,
-            functions,
-            |i| Address::Symbol {
-                symbol: i,
-                addend: 0,
-            },
-            frame,
-        );
-        dwarf.write(&mut sections).map_err(failed)?;
-    }
-    (kept.write(&mut sections, functions.len())).map_err(failed)?;
+    let address = |i| Address::Symbol {
+        symbol: i,
+        addend: 0,
+    };
+    unit.write(&mut sections, &address)
+        .map_err(|e| format!("codegen: writing debug info: {e}"))?;
+    drop(unit);
 
     // Mach-O: the addresses the code sections get in the object.
     let addresses = match format {
@@ -78,8 +63,9 @@ pub(crate) fn add_debug_info(
     let obj = &mut product.object;
     // Every non-empty section first, so offsets can refer to any of them.
     let mut ids = vec![];
+    let mut contents = vec![];
     sections
-        .for_each(|id, w| -> Result<(), String> {
+        .for_each_mut(|id, w| -> Result<(), String> {
             if !w.data.slice().is_empty() {
                 let section = obj.add_section(
                     obj.segment_name(StandardSegment::Debug).to_vec(),
@@ -87,15 +73,15 @@ pub(crate) fn add_debug_info(
                     SectionKind::Debug,
                 );
                 ids.push((id, section));
+                contents.push((section, w.data.take(), std::mem::take(&mut w.relocs)));
             }
             Ok(())
         })
         .map_err(|e| format!("codegen: debug info: {e}"))?;
     let section_of = |id: SectionId| ids.iter().find(|(s, _)| *s == id).map(|(_, o)| *o);
-    for &(id, section) in &ids {
-        let Some(w) = sections.get(id) else { continue };
-        obj.set_section_data(section, w.data.slice().to_vec(), 1);
-        for reloc in &w.relocs {
+    for (section, data, relocs) in contents {
+        obj.set_section_data(section, data, 1);
+        for reloc in relocs {
             let (symbol, addend, size) = match reloc.target {
                 Target::Symbol(i) => match &addresses {
                     Some(addresses) => {
@@ -187,7 +173,7 @@ struct PendingReloc {
 /// gimli writer that leaves zeros (plus the addend, for section offsets on Mach-O) where an
 /// address or section offset goes, and records a relocation for each.
 #[derive(Clone)]
-pub(super) struct RelocWriter {
+struct RelocWriter {
     data: EndianVec<RunTimeEndian>,
     relocs: Vec<PendingReloc>,
 }
@@ -198,28 +184,6 @@ impl RelocWriter {
             data: EndianVec::new(endian),
             relocs: vec![],
         }
-    }
-
-    /// Write `bytes`, with an address of 8 bytes at each of `places` in them.
-    pub(super) fn write_placed(
-        &mut self,
-        bytes: &[u8],
-        places: impl Iterator<Item = (usize, Address)>,
-    ) -> gimli::write::Result<()> {
-        let start = self.data.len();
-        self.data.write(bytes)?;
-        for (at, address) in places {
-            let Address::Symbol { symbol, addend } = address else {
-                continue;
-            };
-            self.relocs.push(PendingReloc {
-                offset: (start + at) as u64,
-                target: Target::Symbol(symbol),
-                addend,
-                size: 8,
-            });
-        }
-        Ok(())
     }
 }
 

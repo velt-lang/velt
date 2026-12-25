@@ -234,7 +234,7 @@ impl Ctx<'_> {
         match callee {
             Callee::Func(id) => self.program.funcs.get(id.0 as usize).map(|f| f.ret),
             Callee::Extern(id) => self.program.externs.get(id.0 as usize).map(|e| e.ret),
-            Callee::Ptr { ret, .. } => Some(*ret),
+            Callee::Ptr(through) => Some(through.ret),
         }
     }
 
@@ -599,8 +599,8 @@ fn term_events(
         Terminator::Call {
             callee, args, dest, ..
         } => {
-            if let Callee::Ptr { target, .. } = callee {
-                pointer_operand(ctx, origins, target, out);
+            if let Callee::Ptr(through) = callee {
+                pointer_operand(ctx, origins, &through.target, out);
             }
             let out_call = ctx.out_call(callee, args.len());
             for (i, a) in args.iter().enumerate() {

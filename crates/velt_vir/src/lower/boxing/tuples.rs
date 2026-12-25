@@ -160,7 +160,7 @@ impl Cx<'_> {
                         // tuple of the program's.
                         Callee::Func(g) if panic_exits.contains(g) => {}
                         Callee::Func(g) => work.push(*g),
-                        Callee::Ptr { .. } if dict_calls => {}
+                        Callee::Ptr(_) if dict_calls => {}
                         Callee::Extern(e) if !calls_back(&self.externs[e.0 as usize]) => {}
                         _ => return false,
                     }

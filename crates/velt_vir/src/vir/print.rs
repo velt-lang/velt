@@ -2,7 +2,8 @@
 
 use std::fmt;
 
-use super::{fmt_tys, Callee, Linkage, Program, Terminator};
+use super::display::fmt_tys;
+use super::{Callee, Linkage, Program, Terminator};
 
 impl fmt::Display for Program {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -141,11 +142,12 @@ impl Program {
                 Some(e) => format!("extern#{} {}", id.0, e.symbol),
                 None => format!("extern#{}", id.0),
             },
-            Callee::Ptr {
-                target,
-                params,
-                ret,
-            } => format!("({target}: fn({}) -> {ret})", fmt_tys(params)),
+            Callee::Ptr(through) => format!(
+                "({}: fn({}) -> {})",
+                through.target,
+                fmt_tys(&through.params),
+                through.ret
+            ),
         }
     }
 

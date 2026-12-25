@@ -82,7 +82,9 @@ impl super::Cx<'_> {
         let impls = self.impls_of(iface);
         (impls.iter()).any(|&i| {
             let imp = self.hir.imp(i);
-            imp.generics == 0 && imp.ty == ty && self.impl_shape(i, Some(iargs), ty).is_some()
+            imp.generics == 0
+                && self.canon(imp.ty) == ty
+                && self.impl_shape(i, Some(iargs), ty).is_some()
         })
     }
 

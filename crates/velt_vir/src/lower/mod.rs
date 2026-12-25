@@ -113,7 +113,7 @@ mod frozen_mark;
 mod kept;
 mod passes;
 pub use boxing::CountedSeed;
-pub use kept::{Delta, KeptLowering, Refused};
+pub use kept::{other_types, Delta, KeptLowering, Refused};
 use passes::lower_program_kept;
 pub(crate) use passes::{lower_program, lower_program_cycle_sites, lower_program_seeded};
 pub use record::{AskedProgram, FnAsked, RECORDS as RECORDS_ASKED};
@@ -143,7 +143,6 @@ mod cfg;
 mod checked_place;
 mod class_ids;
 mod class_order;
-mod class_statics;
 mod class_test;
 mod cleanup;
 mod closure;
@@ -324,7 +323,7 @@ mod str_box;
 mod str_data;
 mod strbuf;
 mod stringify;
-mod strings;
+pub(crate) mod strings;
 mod symbols;
 mod system_views;
 mod tables;
@@ -397,7 +396,7 @@ pub(crate) use glue::{inspect_key, inspect_quote};
 #[cfg(test)]
 pub(crate) use lower_profile::PASSES;
 #[cfg(test)]
-pub(crate) use lower_profile::WALK_ANSWERS;
+pub(crate) use lower_profile::{CYCLE_EDGES, WALK_ANSWERS};
 
 /// Per-function lowering state.
 struct FnLower<'c, 'h> {

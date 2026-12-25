@@ -42,6 +42,7 @@ impl FnLower<'_, '_> {
         // A `set` trap that throws nothing is routed for the `TypeError` of its answering `false`.
         if (r.throws.is_some() || trap != velt_common::std_key!(proxy_set))
             && !self.trap_error_goes(r.throws)
+            && !(trap == velt_common::std_key!(proxy_set) && self.refusal_goes())
         {
             return None;
         }

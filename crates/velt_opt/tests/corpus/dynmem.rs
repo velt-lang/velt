@@ -48,11 +48,7 @@ fn vtable_dispatch() -> Case {
         ),
     );
     fb.assign(b, fp, Rvalue::Use(copy_place(deref(slot, Ptr))));
-    let callee = Callee::Ptr {
-        target: copy_local(fp),
-        params: vec![I64],
-        ret: I64,
-    };
+    let callee = Callee::ptr(copy_local(fp), vec![I64], I64);
     let b = fb.call(b, callee, vec![copy_local(v)], Some(r));
     fb.ret(b, copy_local(r));
     env.pb.add(fb.finish());

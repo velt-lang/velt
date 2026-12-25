@@ -366,7 +366,7 @@ impl Ctx<'_> {
     /// Is `e`, an error type, one that may hold an error? Not `never`, nor the error set of a
     /// function type written without `throws` (`TyOp::ErrSite`) nothing is known to throw into.
     fn may_throw(&mut self, e: TyId) -> bool {
-        e != self.ty.never && !self.var_known_empty(e)
+        !self.no_errors(e) && !self.var_known_empty(e)
     }
 
     /// Is `name` a `readonly` field of class `t` or of one of its bases? Node writes it through a

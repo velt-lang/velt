@@ -189,6 +189,7 @@ pub(super) fn lower_program_kept<'h>(
                 .map(|sm| srcloc::LocMap::new(sm, opts.std_root))
         });
         cx.debug = (opts.debug_info && cx.locs.is_some()).then(Default::default);
+        cx.debug_std = opts.debug_std;
         if let (0, Some(seed)) = (pass, opts.counted_seed) {
             seeded = !seed.is_empty();
             counted = cx.with_seed(counted, seed);
@@ -218,7 +219,9 @@ pub(super) fn lower_program_kept<'h>(
         // (`Cx::drain`).
         cx.func(Work::Main);
         cx.drain(true);
-        cx.build_iface_glues();
+        while cx.build_iface_glues() {
+            cx.drain(true);
+        }
         cx.build_fn_tables();
         lower_profile::end_pass(pass, pass_start.elapsed());
         cx.shapes_close();
@@ -281,7 +284,7 @@ pub(super) fn lower_program_kept<'h>(
         if profile && next != counted {
             eprintln!("velt-lower: pass {pass} grew: {}", counted.changes(&next));
             if pass > 0 {
-                let late = cx.found_names(&counted, &next).join(", ");
+                let late = cx.found_names(&counted, &next).join("; ");
                 eprintln!("velt-lower: pass {pass} found: {late}");
             }
         }

@@ -209,12 +209,12 @@ struct Scanner {
 }
 
 fn is_null(op: &Operand) -> bool {
-    matches!(op, Operand::Const(Const::Int(0), Ty::Ptr))
+    matches!(op, Operand::Const(Const::ZERO, Ty::Ptr))
 }
 
 fn constant(op: &Operand) -> Option<i128> {
     match op {
-        Operand::Const(Const::Int(v), _) => Some(*v),
+        Operand::Const(Const::Int(v), _) => Some(v.get()),
         _ => None,
     }
 }
@@ -350,7 +350,7 @@ impl Scanner {
 
     fn term(&mut self, t: &Terminator) {
         if let Terminator::Call {
-            callee: Callee::Ptr { target, .. },
+            callee: Callee::Ptr(through),
             args,
             dest,
             ..
@@ -360,7 +360,7 @@ impl Scanner {
                 if let Some(w) = self.whole(p) {
                     // A drop, or a getter (`buffer`, `byteLength`) through the vtable.
                     self.facts(w).calls = true;
-                    self.operand(target);
+                    self.operand(&through.target);
                     if let Some(d) = dest {
                         match self.whole(d) {
                             Some(r) => self.bad(r),

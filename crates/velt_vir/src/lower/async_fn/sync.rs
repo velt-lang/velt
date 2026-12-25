@@ -500,11 +500,7 @@ impl FnLower<'_, '_> {
         if abi.out.is_some() {
             params.push(Ty::Ptr);
         }
-        let callee = vir::Callee::Ptr {
-            target: code,
-            params,
-            ret: abi.ret,
-        };
+        let callee = vir::Callee::ptr(code, params, abi.ret);
         let argv = vec![env, arg];
         let r = match throws {
             Some(e) => self.lock_call(callee, argv, (ret, e), (&value, vty)),

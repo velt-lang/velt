@@ -231,11 +231,7 @@ fn readers(pb: &mut ProgramBuilder, eq: ExternId, other: ExternId) -> Vec<(Betwe
         fb.ret(b, unit());
     }));
     let indirect = pb.add(reader("calls_indirectly", Ty::Unit, eq, |fb, b, _, c| {
-        let callee = Callee::Ptr {
-            target: copy_local(c),
-            params: vec![],
-            ret: Ty::Unit,
-        };
+        let callee = Callee::ptr(copy_local(c), vec![], Ty::Unit);
         let after = fb.call(b, callee, vec![], None);
         fb.ret(after, unit());
     }));

@@ -31,7 +31,7 @@ fn many_strings(n: usize, scoped: bool) -> Program {
         let after = f.call(owns, Callee::Extern(drop), vec![copy_local(p)], None);
         f.goto(after, join);
         for k in 0..3 {
-            let zero = Rvalue::Use(Operand::Const(Const::Int(0), Ty::U64));
+            let zero = Rvalue::Use(Operand::Const(Const::int(0), Ty::U64));
             f.push(inline, Stmt::Assign(field(s, k), zero));
         }
         f.goto(inline, join);
@@ -113,7 +113,7 @@ fn a_read_far_from_the_drop_settles_in_a_few_sweeps() {
     let words = vec![int(1, Ty::U64), int(2, Ty::U64), int(3, Ty::U64)];
     f.assign(b, s, Rvalue::Aggregate(STR_AGG, words));
     for k in 0..3 {
-        let zero = Rvalue::Use(Operand::Const(Const::Int(0), Ty::U64));
+        let zero = Rvalue::Use(Operand::Const(Const::int(0), Ty::U64));
         f.push(b, Stmt::Assign(field(s, k), zero));
     }
     for _ in 0..n {
@@ -141,7 +141,7 @@ fn size_of(f: &Function) -> usize {
 /// `l.0 = l.1 = l.2 = 0` in block `b`: a drop of a string that owns nothing.
 fn push_zeros(f: &mut FuncBuilder, b: BlockId, l: Local) {
     for k in 0..3 {
-        let zero = Rvalue::Use(Operand::Const(Const::Int(0), Ty::U64));
+        let zero = Rvalue::Use(Operand::Const(Const::int(0), Ty::U64));
         f.push(b, Stmt::Assign(field(l, k), zero));
     }
 }

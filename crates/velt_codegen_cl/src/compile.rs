@@ -9,9 +9,9 @@ use cranelift_module::{FuncId, Module, ModuleReloc};
 use velt_vir::vir;
 
 use crate::cache::{compile_one, CodeCache};
-use crate::debug_info::FunctionLines;
+use crate::debug_info::{finished, frame_of, FunctionLines, Types};
 use crate::function::{translate_function, LibFunction, Target, Translation};
-use crate::kept::Code;
+use crate::kept::{Code, CodeLines, Extent};
 use crate::module::{Declarations, Naming};
 use crate::unwind::FunctionUnwind;
 use crate::CodegenResult;
@@ -36,15 +36,46 @@ pub(super) fn baseline_isa(
     crate::isa::baseline_of(isa).map(Some)
 }
 
-/// A function translated and compiled by a worker, ready to define.
+/// The machine code of a function as the module takes it.
+pub(crate) struct Machine {
+    pub bytes: Vec<u8>,
+    pub align: u32,
+    pub relocs: Vec<ModuleReloc>,
+}
+
+impl Machine {
+    /// `code`, compiled from `func`, which is `id` in the module.
+    fn new(
+        id: FuncId,
+        code: &cranelift_codegen::CompiledCode,
+        func: &cranelift_codegen::ir::Function,
+    ) -> Machine {
+        let relocs = code.buffer.relocs().iter();
+        Machine {
+            bytes: code.buffer.data().to_vec(),
+            align: code.buffer.alignment,
+            relocs: (relocs.map(|r| ModuleReloc::from_mach_reloc(r, func, id))).collect(),
+        }
+    }
+}
+
+/// A function translated and compiled by a worker, ready to define. It holds only what the module
+/// takes: up to a window of them (parallel.rs) wait for an earlier function, and Cranelift's own
+/// data of a function (its IR, the tables of its code) is many times its code.
 pub(crate) struct Compiled {
-    pub ctx: Context,
-    /// Its machine code (`cache::compile_cached` gives it rather than leaving it in `ctx`).
-    pub code: cranelift_codegen::CompiledCode,
+    pub code: Machine,
+    /// Its calls with cleanup pads, for the Itanium unwinder (eh.rs) and for Windows x64
+    /// (eh_pads.rs); empty where the module has no such pads.
+    pub sites: Vec<crate::eh::Site>,
+    pub seh_rets: Vec<u32>,
     /// Its code came from the cache.
     pub hit: bool,
     pub unwind: Option<FunctionUnwind>,
-    pub lines: Option<FunctionLines>,
+    pub lines: Option<CodeLines>,
+    /// Where the lines of `lines` in its file are counted from.
+    pub start: vir::SrcLoc,
+    /// All of those are its definition's.
+    pub contained: bool,
 }
 
 pub(crate) enum Outcome<'a> {
@@ -55,16 +86,38 @@ pub(crate) enum Outcome<'a> {
     Kept(&'a Code),
 }
 
-/// Translate and compile `func` (declared as `id`), on any thread.
+/// What the functions of a module are compiled with.
+#[derive(Clone, Copy)]
+pub(crate) struct Compiling<'a> {
+    pub program: &'a vir::Program,
+    pub decls: &'a Declarations,
+    pub cache: Option<&'a dyn CodeCache>,
+    pub types: &'a Types<'a>,
+}
+
+/// A definition's start that no line is counted from: it is in no file.
+const NOWHERE: vir::SrcLoc = vir::SrcLoc {
+    file: u32::MAX,
+    line: 0,
+    col: 0,
+};
+
+/// Translate and compile `func` (declared as `id`), whose definition is at `extent` if that is known, on any
+/// thread.
 pub(crate) fn compile_function(
     target: &Target,
-    program: &vir::Program,
-    decls: &Declarations,
+    of: &Compiling<'_>,
     id: FuncId,
+    extent: Option<Extent>,
     func: &vir::Function,
     builder_ctx: &mut FunctionBuilderContext,
-    cache: Option<&dyn CodeCache>,
 ) -> CodegenResult<Outcome<'static>> {
+    let Compiling {
+        program,
+        decls,
+        cache,
+        types,
+    } = *of;
     let mut ctx = Context::new();
     ctx.func.signature = crate::abi::func_signature(decls.call_conv, program, func)?;
     ctx.func.name = UserFuncName::user(0, id.as_u32());
@@ -93,16 +146,32 @@ pub(crate) fn compile_function(
         true => None,
         false => unwind_of(target.isa(), id, &code, &func.symbol)?,
     };
-    let lines = match program.files.is_empty() {
+    let rows = match program.files.is_empty() {
         true => None,
-        false => FunctionLines::new(id, func, &code, &srclocs),
+        false => FunctionLines::new(func, &code, &srclocs),
+    };
+    let start = extent.map_or_else(|| func.first_loc().unwrap_or(NOWHERE), |e| e.start);
+    let contained =
+        (rows.iter().flat_map(FunctionLines::locs)).all(|at| extent.is_some_and(|e| e.has(at)));
+    let frame = frame_of(target.isa().triple());
+    let lines = rows.map(|l| finished(&l, &program.files, start, types, frame));
+    let sites = match decls.unwinds {
+        true => crate::eh::sites(&code, false),
+        false => vec![],
+    };
+    let seh_rets = match decls.seh_pads {
+        Some(_) => crate::eh_pads::return_offsets(&code),
+        None => vec![],
     };
     Ok(Outcome::Compiled(Box::new(Compiled {
-        ctx,
-        code,
+        code: Machine::new(id, &code, &ctx.func),
+        sites,
+        seh_rets,
         hit,
         unwind,
         lines,
+        start,
+        contained,
     })))
 }
 
@@ -127,28 +196,19 @@ fn define_compiled<M: Module>(
     let code = ctx
         .compiled_code()
         .ok_or_else(|| format!("ICE: function `{symbol}` was not compiled"))?;
-    define_code(module, id, code, &ctx.func, symbol).map(|_| ())
+    define_code(module, id, &Machine::new(id, code, &ctx.func), symbol)
 }
 
-/// Define `id` in `module` with `code`, compiled from `func`; its relocations.
+/// Define `id` in `module` with `code`.
 pub(super) fn define_code<M: Module>(
     module: &mut M,
     id: FuncId,
-    code: &cranelift_codegen::CompiledCode,
-    func: &cranelift_codegen::ir::Function,
+    code: &Machine,
     symbol: &str,
-) -> CodegenResult<Vec<ModuleReloc>> {
-    let relocs: Vec<ModuleReloc> = code
-        .buffer
-        .relocs()
-        .iter()
-        .map(|reloc| ModuleReloc::from_mach_reloc(reloc, func, id))
-        .collect();
-    let alignment = u64::from(code.buffer.alignment);
+) -> CodegenResult<()> {
     module
-        .define_function_bytes(id, alignment, code.buffer.data(), &relocs)
-        .map_err(|e| format!("codegen: defining function `{symbol}` failed: {e:?}"))?;
-    Ok(relocs)
+        .define_function_bytes(id, u64::from(code.align), &code.bytes, &code.relocs)
+        .map_err(|e| format!("codegen: defining function `{symbol}` failed: {e:?}"))
 }
 
 pub(crate) fn unwind_info(

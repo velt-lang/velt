@@ -205,11 +205,14 @@ impl FnCx<'_, '_> {
         let common = crate::throws::common::common().catch && read;
         let common = common
             && self.cx.common_module(self.module)
-            && !self.catches_nothing(&srcs)
-            && (!crate::throws::common::common().by_value || self.cx.calls_by_value(&srcs));
+            && (calls.widens && crate::throws::common::common().types
+                || !self.catches_nothing(&srcs)
+                    && (!crate::throws::common::common().by_value
+                        || self.cx.calls_by_value(&srcs)));
         if common {
             if let Some(t) = self.cx.common_error() {
-                return self.handler(srcs, pat, blk, (t, false), span);
+                let fault = self.catches_nothing(&srcs);
+                return self.handler(srcs, pat, blk, (t, fault), span);
             }
         }
         let thrown = self.catch_type(srcs.clone(), span);

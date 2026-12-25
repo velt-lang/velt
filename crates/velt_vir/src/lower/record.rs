@@ -547,19 +547,25 @@ impl super::Cx<'_> {
         self.locs.as_ref().is_some_and(|m| m.is_std(span))
     }
 
-    /// The size and fields of `agg`, those stored inline whole.
-    fn agg_text(&self, agg: AggId) -> String {
+    /// The size and fields of `agg`, those stored inline too: a long one of them by the
+    /// fingerprint of its text, as types that hold two of the next one double at each level.
+    /// `memo`: the texts so far, for the same reason.
+    fn agg_text(&self, agg: AggId, memo: &mut FxHashMap<AggId, String>) -> String {
+        if let Some(text) = memo.get(&agg) {
+            return text.clone();
+        }
         let a = &self.aggs[agg.0 as usize];
         let fields = a.fields.iter().map(|(t, at)| match t {
-            Ty::Agg(i) => format!("{}@{at}", self.agg_text(*i)),
+            Ty::Agg(i) => format!("{}@{at}", self.agg_text(*i, memo)),
             t => format!("{t:?}@{at}"),
         });
-        format!(
-            "{{{}/{} {}}}",
-            a.size,
-            a.align,
-            fields.collect::<Vec<_>>().join(" ")
-        )
+        let fields = fields.collect::<Vec<_>>().join(" ");
+        let mut text = format!("{{{}/{} {fields}}}", a.size, a.align);
+        if text.len() > 256 {
+            text = format!("#{:x}", crate::fingerprint::fingerprint(&text));
+        }
+        memo.insert(agg, text.clone());
+        text
     }
 
     /// Append the text of `said`; does it hold in every program?
@@ -572,7 +578,7 @@ impl super::Cx<'_> {
                 out.push_str(&self.type_key(*t));
                 return self.known_everywhere(*t, 0);
             }
-            Said::Agg(a) => out.push_str(&self.agg_text(*a)),
+            Said::Agg(a) => out.push_str(&self.agg_text(*a, &mut FxHashMap::default())),
             Said::Content(d, body) => _ = write!(out, "{:032x}", self.content(*d, *body)),
             Said::Func(f) => {
                 let f = self.funcs.get(f.0 as usize).and_then(Option::as_ref);

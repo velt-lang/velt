@@ -142,6 +142,7 @@ fn world(
         std_root: Some(std_root),
         cell_checks: false,
         debug_info: false,
+        debug_std: false,
         target: Some(target),
         shapes: false,
         no_cpu_extensions: false,

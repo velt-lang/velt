@@ -115,7 +115,6 @@ table! {
     lang_hooks_array_view => "lang/hooks/array_view",
     lang_hooks_async_iter => "lang/hooks/async_iter",
     lang_hooks_class_object => "lang/hooks/class_object",
-    lang_hooks_class_statics => "lang/hooks/class_statics",
     lang_hooks_cycles => "lang/hooks/cycles",
     lang_hooks_cycles_due => "lang/hooks/cycles_due",
     lang_hooks_deep_eq => "lang/hooks/deep_eq",
@@ -513,8 +512,30 @@ pub const ANY_CALL_MODULES: &[&str] = &[
 /// Does the module, or the function, `name` call through `any` on its caller's behalf
 /// ([`ANY_CALL_MODULES`])?
 pub fn calls_any_for_caller(name: &str) -> bool {
+    names_one_of(ANY_CALL_MODULES, name)
+}
+
+/// Those of [`ANY_CALL_MODULES`] that are the built-in methods of a value held as `any`. The tables
+/// of an `any` name them, so a program that only holds such a value has them, and nothing but a
+/// call through `any` runs them: the call of the program is the one that counts.
+const ANY_BUILTIN_MODULES: &[&str] = &[
+    "std/lang/hooks/any_array_methods",
+    "std/lang/hooks/any_array_sort",
+    "std/lang/hooks/any_methods",
+    "std/lang/hooks/any_string_patterns",
+    "std/collections/set::anySet_forEach",
+];
+
+/// Is the module, or the function, `name` a built-in method of a value held as `any`
+/// ([`ANY_BUILTIN_MODULES`])?
+pub fn is_any_builtin(name: &str) -> bool {
+    names_one_of(ANY_BUILTIN_MODULES, name)
+}
+
+/// Is `name` one of `modules`, or an item of one?
+fn names_one_of(modules: &[&str], name: &str) -> bool {
     let within = |rest: &str| rest.is_empty() || rest.starts_with("::");
-    (ANY_CALL_MODULES.iter()).any(|m| name.strip_prefix(m).is_some_and(within))
+    (modules.iter()).any(|m| name.strip_prefix(m).is_some_and(within))
 }
 
 /// The standard library modules whose own `catch` takes a conversion's `TypeError`, as a user

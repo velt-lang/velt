@@ -18,7 +18,7 @@ fn indirect_calls(v: &crate::vir::Program, symbol: &str) -> usize {
             matches!(
                 &b.term,
                 Terminator::Call {
-                    callee: Callee::Ptr { .. },
+                    callee: Callee::Ptr(_),
                     ..
                 }
             )

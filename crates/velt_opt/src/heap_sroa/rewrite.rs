@@ -138,7 +138,7 @@ fn web_stmt(s: &Stmt, obj_of: &impl Fn(Local) -> Option<(Local, AggId)>) -> WebS
 fn set_zero(l: Local) -> Stmt {
     Stmt::Assign(
         Place::local(l),
-        Rvalue::Use(Operand::Const(Const::Int(0), Ty::U64)),
+        Rvalue::Use(Operand::Const(Const::int(0), Ty::U64)),
     )
 }
 
@@ -182,7 +182,7 @@ fn rewrite_term(
     };
     if let Some((w, (l, obj))) = alloc {
         let at = func.term_loc(bi);
-        let token = Rvalue::Use(Operand::Const(Const::Int(1), Ty::Ptr));
+        let token = Rvalue::Use(Operand::Const(Const::int(1), Ty::Ptr));
         push_stmt(func, bi, Stmt::Assign(Place::local(w), token), at);
         push_stmt(func, bi, zeros.fill(l, obj), at);
         if let Some(rc) = rc_of(w) {

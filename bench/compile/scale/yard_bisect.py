@@ -8,13 +8,13 @@ BAD that grew one row of the yardstick (#5337), for the issue the nightly's yard
 
 The commits are main's between GOOD (the last green run's) and BAD (the failing run's), the
 first parent of each. Each is measured by one copy of the yardstick, this script's
-yardstick.py and app.py, whatever the commit has: the yardstick itself changes in such ranges,
+yardstick.py, app.py and ui.py, whatever the commit has: the yardstick itself changes in such ranges,
 and two copies would count different things. A measurement checks the commit out in a worktree
 under --work (git worktree add --detach), builds its velt and runtime there with its own
 toolchain (cargo build --release in the commit's tree, one target directory for the whole run),
 and runs `yardstick.py --velt <it> --sizes N --modes MODE` with the commit's std. The row is
 METRIC: a stage as `instr:<stage>` or `instr:all`, per source line; a count of the code such as
-`lowered_stmts`; or `peak_mb`.
+`lowered_stmts`; `rounds`, how often the program was checked; or `peak_mb`.
 
 The range is split in halves: both ends are measured, and a half whose row grew more than
 --threshold percent is split again, down to single commits. A half that grew less is not looked
@@ -139,7 +139,7 @@ class Measure:
         work = os.path.abspath(a.work)
         src = os.path.join(work, f"src-{sha[:10]}")
         out = os.path.join(work, f"out-{sha[:10]}")
-        saved = os.path.join(out, f"app-{a.size}", a.mode, "result.json")
+        saved = os.path.join(yardstick.program_dir(out, a.mode, a.size), a.mode, "result.json")
         if os.path.exists(os.path.join(out, FAILED)):
             return None
         if not os.path.exists(saved):
@@ -172,7 +172,8 @@ class Measure:
                                   cwd=src, env=env, stdout=log, stderr=log)
         velt = os.path.join(work, "target", "release", "velt")
         subprocess.check_call([sys.executable, os.path.join(HERE, "yardstick.py"),
-                               "--velt", velt, "--sizes", str(a.size), "--modes", a.mode,
+                               "--velt", velt, "--modes", a.mode,
+                               "--ui-sizes" if yardstick.is_ui(a.mode) else "--sizes", str(a.size),
                                "--out", out],
                               env=dict(os.environ, VELT_STD=os.path.join(src, "std")),
                               stdout=log, stderr=log)
@@ -256,7 +257,7 @@ def main():
         if value(end) is None:
             sys.exit(f"{name} {end[:10]} doesn't build or measure; pick another end")
     culprits, creep = bisect(shas, value, a.threshold)
-    what = f"{a.mode} {a.size // 1000}k {a.metric}"
+    what = f"{a.mode} {yardstick.size_name(a.mode, a.size)} {a.metric}"
     if a.metric.startswith("instr:"):
         what += " per line"
     text = [f"#### Yardstick bisect: {what}, {shas[0][:10]}..{shas[-1][:10]} "
