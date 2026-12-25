@@ -1,6 +1,7 @@
 //! The keys the values a program holds as `any` may have, for which types' objects need room for
 //! keys their type lacks (`crate::extra_keys`, #5360).
 
+use crate::units::asked::Question;
 use std::collections::VecDeque;
 
 use rustc_hash::FxHashSet;
@@ -78,7 +79,7 @@ impl KeySources {
         if self.open {
             return;
         }
-        for d in cx.own_types() {
+        for d in cx.types_asked(Question::Pass) {
             if cx.adt(d).is_some() && !super::std_def(cx, d) {
                 self.shapes.insert(d);
             }
