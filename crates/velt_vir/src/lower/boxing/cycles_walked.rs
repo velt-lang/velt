@@ -11,10 +11,34 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use velt_sema::hir::{DefId, TyId, TyKind};
 
-use super::cycles::{Graph, Node};
+use super::cycles::{ClosedCycles, CycleCapable, Graph, Node};
 use super::cycles_scc::cyclic_components;
 use super::refs::Node as RefNode;
 use crate::lower::Cx;
+
+impl PartialEq for ClosedCycles {
+    fn eq(&self, other: &Self) -> bool {
+        // Every field, so that a new one is compared or said not to be.
+        let read = |c: &Self| {
+            c.0.as_ref().map(|c| {
+                let CycleCapable {
+                    walked,
+                    runs_code,
+                    // No code reads these (`ClosedCycles`).
+                    roots: _,
+                    tys: _,
+                    closures: _,
+                    ifaces: _,
+                    dynamics: _,
+                } = c;
+                (walked.clone(), *runs_code)
+            })
+        };
+        read(self) == read(other)
+    }
+}
+
+impl Eq for ClosedCycles {}
 
 impl Cx<'_> {
     /// The class hierarchies of `roots` (the cycle-capable ones, their types in `g`) with a class

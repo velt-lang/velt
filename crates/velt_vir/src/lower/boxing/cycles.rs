@@ -83,7 +83,8 @@ pub(in crate::lower) struct CycleCapable {
 /// The cycle-capable blocks as the last pass closed them (`Boxing::cycles`), or `None` in a
 /// build that doesn't ask for them. The allocation, release and free of a tracked class read its
 /// walked hierarchies (`Cx::tracked_class`), so a change of those reruns the pass, as a changed
-/// counted set does (docs/internals/design/cycles.md "The collector"). The other blocks are
+/// counted set does (docs/internals/design/cycles.md "The collector"). So does whether a collection
+/// may run code of the program (`Cx::new_may_run_code`; compared in cycles_walked.rs). The other blocks are
 /// compared as equal: no code reads them, and the types, closures and interfaces a pass reaches
 /// may differ from the last one's without changing a release (a program with a regex took two
 /// passes more).
@@ -96,14 +97,6 @@ pub(in crate::lower) struct CycleCapable {
 /// computed.
 #[derive(Clone, Debug, Default)]
 pub(in crate::lower) struct ClosedCycles(pub(in crate::lower) Option<CycleCapable>);
-
-impl PartialEq for ClosedCycles {
-    fn eq(&self, other: &Self) -> bool {
-        self.0.as_ref().map(|c| &c.walked) == other.0.as_ref().map(|c| &c.walked)
-    }
-}
-
-impl Eq for ClosedCycles {}
 
 impl Cx<'_> {
     /// Does the program have the cycle collector: did sema demand it (`Construct::Cycles`: live

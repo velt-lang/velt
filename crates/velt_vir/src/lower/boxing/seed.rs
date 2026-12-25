@@ -58,6 +58,8 @@ pub struct CountedSeed {
     defs: Vec<BTreeSet<String>>,
     /// [`Boxing`]'s flags, likewise.
     flags: Vec<bool>,
+    /// A cycle collection may run code of the program (`CycleCapable::runs_code`).
+    collections_run_code: bool,
     any_call_keys: BTreeSet<String>,
     /// The sets never seeded but compared ([`CountedSeed::representation_change`]): live values
     /// carry them too (a weak-capable object's flag, a tagged proxy pointer). Weak-capable
@@ -357,6 +359,7 @@ impl Cx<'_> {
                 defs(&mut cycles.0.iter().flat_map(|c| c.walked.iter())),
             ],
             flags: flags.to_vec(),
+            collections_run_code: cycles.0.as_ref().is_some_and(|c| c.runs_code),
             any_call_keys: any_call_keys.all().cloned().collect(),
             unseeded_types: vec![types(&mut weak.all()), types(&mut proxy_types.all())],
             unseeded_defs: vec![
@@ -427,7 +430,9 @@ impl Cx<'_> {
         b.lock_roots.extend(d(3));
         let cycle_roots: Vec<_> = d(4).collect();
         if !cycle_roots.is_empty() {
-            (b.cycles.0.get_or_insert_with(Default::default).walked).extend(cycle_roots);
+            let cycles = b.cycles.0.get_or_insert_with(Default::default);
+            cycles.walked.extend(cycle_roots);
+            cycles.runs_code |= seed.collections_run_code;
         }
         let flags: [&mut Known<bool>; FLAG_COUNT] = [
             &mut b.any_identity,
