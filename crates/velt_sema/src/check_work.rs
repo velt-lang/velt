@@ -112,6 +112,12 @@ pub(crate) fn add_keyed_work(n: u64) {
     add(&KEYED, n);
 }
 
+/// Adds `n` definitions looked at to find the classes that extend one
+/// (`ownership::local_async::types`).
+pub(crate) fn add_class_steps(n: usize) {
+    add(&CLASS_STEPS, n as u64);
+}
+
 /// Counts a part of a parameter's type compared with the argument's for a promise that never
 /// settles (`FnCx::never_promise_slot`).
 pub(crate) fn add_slot_pair() {
