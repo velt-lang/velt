@@ -10,8 +10,8 @@ const a = new A();
 console.log(a.toString(), `${a}`, String(a), "" + a, JSON.stringify(a), JSON.stringify({ a: [a] }));
 console.log(`${new B()}`, `${new Own()}`, `${new G(3)}`, [a, new B()].join());
 for (const h of [a, new B(), new Own(), new G("x")]) console.log(`${h}`, h + "!", JSON.stringify(h));
-class Quiet extends Texts { name() { return "quiet"; } }
-class Rich extends Texts { name() { return "rich"; } }
+class Quiet extends Texts { name() { return "quiet"; } toString() { return "word"; } }
+class Rich extends Texts { name() { return "rich"; } toString() { return "plain"; } }
 class Loud { toString() { return "loud"; } }
 const words = ["word", new Loud(), new Quiet()];
 console.log(words.join(), `${words[2]}`, words[2].toString());
