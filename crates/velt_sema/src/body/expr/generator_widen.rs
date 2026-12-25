@@ -14,6 +14,11 @@
 //! (`AsyncIterable<T>`): never a compile error, as where such an error leaves a function. It
 //! is put in an iterator that throws nothing and reports such an error as uncaught
 //! (`EndingGenerator` / `EndingAsyncGenerator` in the prelude).
+//!
+//! Any other iterable or iterator where one of the same values that may throw more is expected
+//! (`number[]` or `Iterable<number>` as `Iterable<number, Error>`, #6614) is put in an object that
+//! passes its results on (`WidenedIterable` and the like in the prelude): `===` tells the two
+//! apart, as it does a widened promise.
 
 use velt_common::std_hooks::{hook_index as ix, HOOKS};
 use velt_common::Span;
@@ -31,7 +36,26 @@ impl FnCx<'_, '_> {
     ) -> Result<hir::Expr, hir::Expr> {
         let span = h.span;
         let Some((f, args)) = self.generator_widener(h.ty, exp, span) else {
-            return self.ending_generator(h, exp);
+            // As an iterable of wider errors: as a generator of those first.
+            let to = match (self.cx.ty.kind(h.ty).clone(), self.cx.ty.kind(exp)) {
+                (TyKind::Adt(d, _), TyKind::Dyn(i, to))
+                    if self.cx.is_generator_class(d) && self.cx.is_iteration(*i) =>
+                {
+                    to.get(1).copied()
+                }
+                _ => None,
+            };
+            if let Some(e) = to {
+                let wide = self.cx.with_generator_error(h.ty, e);
+                if self.generator_widener(h.ty, wide, span).is_some() {
+                    let h = self.widen_generator(h, wide)?;
+                    return self.try_coerce(h, exp);
+                }
+            }
+            let h = self
+                .ending_generator(h, exp)
+                .or_else(|h| self.widen_iterable(h, exp));
+            return h;
         };
         let call = H::Call {
             callee: hir::Callee::Def(f, args),
@@ -84,6 +108,69 @@ impl FnCx<'_, '_> {
         };
         let ending = self.mk(call, t, span);
         self.try_coerce(ending, exp)
+    }
+
+    /// `h`, a value that implements the iteration interface of type `exp` with an error type `exp`'s
+    /// allows, as one (module docs); `Err(h)` for any other conversion.
+    fn widen_iterable(&mut self, h: hir::Expr, exp: TyId) -> Result<hir::Expr, hir::Expr> {
+        let TyKind::Dyn(i, to) = self.cx.ty.kind(exp).clone() else {
+            return Err(h);
+        };
+        let never = self.cx.ty.never;
+        if !self.cx.is_iteration(i) || to.len() != 2 || to[1] == never {
+            return Err(h);
+        }
+        let named = |cx: &crate::ctx::Ctx, n: &str| cx.prelude_iface(n);
+        // The interface the value is taken as, and what makes another of it.
+        let (via, hook) = match Some(i) {
+            d if d == named(self.cx, "Iterable") => (d, ix::iterable_widen),
+            d if d == named(self.cx, "AsyncIterable") => (d, ix::async_iterable_widen),
+            d if [
+                named(self.cx, "AsyncIterator"),
+                named(self.cx, "AsyncIterableIterator"),
+            ]
+            .contains(&d) =>
+            {
+                (named(self.cx, "AsyncIterator"), ix::async_iterator_widen)
+            }
+            _ => (named(self.cx, "Iterator"), ix::iterator_widen),
+        };
+        let Some(via) = via else {
+            return Err(h);
+        };
+        let from = match self.cx.ty.kind(h.ty).clone() {
+            TyKind::Dyn(d, args) if d == via => args,
+            _ => match self.cx.find_impl(h.ty, via) {
+                Some((_, args, _)) => args,
+                None => return Err(h),
+            },
+        };
+        let settled = |lw: &Self, t: TyId| !lw.cx.ty.has_error(t);
+        if from.len() != 2
+            || from[0] != to[0]
+            || from[1] == to[1]
+            || !settled(self, from[1])
+            || !settled(self, to[1])
+            || self.cx.error_outside(Some(to[1]), Some(from[1])).is_some()
+        {
+            return Err(h);
+        }
+        let span = h.span;
+        let Some(f) = self.cx.hook_fn(&HOOKS[hook], span) else {
+            return Err(h);
+        };
+        let targs = vec![from[0], from[1], to[1]];
+        let given = self.cx.ty.intern(TyKind::Dyn(via, from));
+        let mut h = self.try_coerce(h, given)?;
+        self.force_move(&mut h);
+        let made = self.cx.fn_info(f).ret;
+        let t = self.cx.subst(made, &targs);
+        let call = H::Call {
+            callee: hir::Callee::Def(f, targs),
+            args: vec![h],
+        };
+        let made = self.mk(call, t, span);
+        self.try_coerce(made, exp)
     }
 
     /// Does a generator of type `from` widen to generator type `to` ([`Self::widen_generator`])?

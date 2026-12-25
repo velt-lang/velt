@@ -316,6 +316,13 @@ impl Ctx<'_> {
     }
 
     /// `(def, [T, E])` when `t` is a type a generator may be declared to return:
+    /// Is `d` one of the interfaces that generators implement (`Iterable<T, E>`,
+    /// `AsyncIterator<T, E>`)?
+    pub(crate) fn is_iteration(&self, d: DefId) -> bool {
+        let named = |n: &&str| self.prelude_iface(n) == Some(d);
+        SYNC_RESULTS.iter().any(|n| named(&n)) || ASYNC_RESULTS.iter().any(|n| named(&n))
+    }
+
     /// `Generator<T, E>` or one of the interfaces it implements ([`SYNC_RESULTS`]), or for an
     /// async generator `AsyncGenerator<T, E>` or one of [`ASYNC_RESULTS`].
     pub fn generator_result(&self, t: TyId) -> Option<(DefId, Vec<TyId>)> {

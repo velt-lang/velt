@@ -24,13 +24,12 @@ impl Ctx<'_> {
     /// `span` in module `module` without an error type: with what is stored into it as its error
     /// type (`never` until something is), recording the site.
     pub(crate) fn generator_site(&mut self, t: TyId, span: Span, module: usize) -> TyId {
-        let TyKind::Adt(d, args) = self.ty.kind(t).clone() else {
+        let Some((_, args)) = self.generator_result(t) else {
             return t;
         };
         let never = self.ty.never;
         let user = self.scopes.get(module).is_some_and(|s| !s.is_std);
-        if !self.is_generator_class(d)
-            || args.len() < 2
+        if args.len() < 2
             || args[1] != never
             || !user
             || span == Span::DUMMY
@@ -39,9 +38,7 @@ impl Ctx<'_> {
             return t;
         }
         let e = self.site_error(span, module).unwrap_or(never);
-        let mut args = args;
-        args[1] = e;
-        let g = self.ty.intern(TyKind::Adt(d, args));
+        let g = self.with_generator_error(t, e);
         self.record_fn_site(span, module, g);
         g
     }
@@ -49,7 +46,7 @@ impl Ctx<'_> {
     /// Is `item` written with `args` a generator type without Velt's error type
     /// (`AsyncGenerator<T>`, or TypeScript's `AsyncGenerator<T, void, unknown>`)?
     pub(crate) fn generator_site_written(&self, item: Item, args: &[ast::TypeExpr]) -> bool {
-        matches!(item, Item::Def(d) if self.is_generator_class(d))
+        matches!(item, Item::Def(d) if self.is_generator_class(d) || self.is_iteration(d))
             && (args.len() == 1 || crate::ts_protocol::ts_spelling(args))
     }
 
@@ -73,6 +70,7 @@ impl Ctx<'_> {
         match self.ty.kind(t) {
             TyKind::Promise(_, e) => Some(*e),
             TyKind::Adt(d, args) if args.len() >= 2 && self.is_generator_class(*d) => Some(args[1]),
+            TyKind::Dyn(d, args) if args.len() == 2 && self.is_iteration(*d) => Some(args[1]),
             _ => None,
         }
     }
@@ -83,6 +81,21 @@ impl Ctx<'_> {
             TyKind::Promise(v, _) => self.ty.promise_rejecting(v, e),
             _ => self.with_generator_error(t, e),
         }
+    }
+
+    /// The iteration interface `to` is or holds, with the errors `from` implements it with: what a
+    /// class with a `[Symbol.iterator]()` that throws is where an `Iterable<T>` is expected. `None`
+    /// for a promise or generator, which has an error type itself, and for any other type.
+    pub(super) fn as_iterated(&mut self, from: TyId, to: TyId) -> Option<TyId> {
+        let to = self.promise_part(to)?;
+        let TyKind::Dyn(i, _) = *self.ty.kind(to) else {
+            return None;
+        };
+        if self.promise_part(from).is_some() {
+            return None;
+        }
+        let (_, args, _) = self.find_impl(from, i)?;
+        args.get(1).map(|&e| self.with_generator_error(to, e))
     }
 
     /// Is `t` a type whose sites take error types (a promise or a generator type)?
@@ -98,10 +111,14 @@ impl Ctx<'_> {
         used: TyId,
         m: impl Fn(TyId, TyId) -> bool,
     ) -> Option<bool> {
-        let (TyKind::Adt(d, xs), TyKind::Adt(e, ys)) = (self.ty.kind(g), self.ty.kind(used)) else {
-            return None;
+        let (d, xs, e, ys) = match (self.ty.kind(g), self.ty.kind(used)) {
+            (TyKind::Adt(d, xs), TyKind::Adt(e, ys)) if self.is_generator_class(*d) => {
+                (d, xs, e, ys)
+            }
+            (TyKind::Dyn(d, xs), TyKind::Dyn(e, ys)) if self.is_iteration(*d) => (d, xs, e, ys),
+            _ => return None,
         };
-        if d != e || !self.is_generator_class(*d) || xs.len() != ys.len() || xs.len() < 2 {
+        if d != e || xs.len() != ys.len() || xs.len() < 2 {
             return None;
         }
         let same = (xs.iter().zip(ys).enumerate())

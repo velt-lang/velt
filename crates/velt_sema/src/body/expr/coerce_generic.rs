@@ -228,6 +228,19 @@ impl FnCx<'_, '_> {
                 args[1] = from[1];
                 self.cx.ty.intern(TyKind::Adt(d, args))
             }
+            // Nor is an iterable's (`items() as AsyncIterable<T>`).
+            (_, TyKind::Dyn(i, to))
+                if self.cx.is_iteration(*i) && to.get(1) == Some(&self.cx.ty.never) =>
+            {
+                let e = match self.cx.ty.kind(inner.ty).clone() {
+                    TyKind::Dyn(d, from) if d == *i => from.get(1).copied(),
+                    _ => (self.cx.find_impl(inner.ty, *i)).and_then(|(_, a, _)| a.get(1).copied()),
+                };
+                match e.filter(|&e| !self.cx.ty.is_bottom(e) && !self.cx.ty.has_error(e)) {
+                    Some(e) => self.cx.with_generator_error(target, e),
+                    None => target,
+                }
+            }
             _ => target,
         }
     }

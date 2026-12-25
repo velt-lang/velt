@@ -286,7 +286,7 @@ pub(crate) struct FnSites {
     pub closure_return: Option<Span>,
     pub closure_rejects: Vec<(Span, TyId)>,
     /// The site each closure (by its span) was created for.
-    pub(super) closure_sites: crate::units::codec::lazy_map::LazyMap<Span, Span>,
+    pub closure_sites: crate::units::codec::lazy_map::LazyMap<Span, Span>,
     /// The site each closure was created for by the variable of the function type it was
     /// checked against: exact where spans are shared (a signature's adapters, #3033).
     pub(super) closure_defs: FxHashMap<DefId, Span>,

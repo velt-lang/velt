@@ -48,7 +48,7 @@ impl Ctx<'_> {
                 },
             ) => pr == qr && all(p, q) && m(*r, *s),
             (TyKind::Promise(a, _), TyKind::Promise(b, _)) => m(*a, *b),
-            (TyKind::Adt(..), TyKind::Adt(..))
+            (TyKind::Adt(..), TyKind::Adt(..)) | (TyKind::Dyn(..), TyKind::Dyn(..))
                 if self.generator_site_matches(g, used, m).is_some() =>
             {
                 self.generator_site_matches(g, used, m) == Some(true)
