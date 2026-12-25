@@ -284,6 +284,12 @@ impl<'p> Canon<'p> {
         if data.position && self.mode == Mode::HotReload {
             return fingerprint("a position");
         }
+        // The cycle collector's list of types, given to it by `main`, which has run: what the list
+        // of a later version adds, the collector takes for something it can't look through.
+        let glue = |(_, t): &(u32, Const)| matches!(t, Const::Func(_));
+        if self.mode == Mode::HotReload && data.address_free && data.relocs.iter().any(glue) {
+            return fingerprint("a list of glue");
+        }
         let depth = path.len();
         path.push(id);
         let mut out = format!("{} {:?}", data.align, data.bytes);
