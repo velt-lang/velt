@@ -324,7 +324,14 @@ impl Cx<'_> {
     /// Only then may a param of type `t` be `noalias` (vir.rs invariant 9).
     pub(in crate::lower) fn unique_refs(&self, t: TyId) -> bool {
         let t = self.ph_rep(t);
-        !self.counted(t) && !self.boxing.interior.contains(&t)
+        if self.counted(t) {
+            return false;
+        }
+        let inside = self.boxing.interior.contains(&t);
+        if inside {
+            self.interior_told.borrow_mut().insert(t);
+        }
+        !inside
     }
 
     /// Errors for the `Atomic<T>` types something shares: generic code instantiated with one

@@ -22,6 +22,7 @@ mod closure_group_code;
 mod const_arrays;
 mod control;
 mod counted_seed;
+mod counted_start;
 mod cpu_checks;
 mod ctor_name_const;
 mod drop_chain;

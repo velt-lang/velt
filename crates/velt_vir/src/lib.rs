@@ -472,6 +472,48 @@ pub fn lower_seeded(
     }
 }
 
+/// [`lower_checked`] starting from the counted types of the program's last build
+/// (`LowerOptions::counted_seed`), and the program's own for the next one. For debug builds: a
+/// first pass that already counts what the program needs is the only one. When the seed counts a
+/// type the program gives no reason to count (`Cx::closed_from_nothing`), it is lowered from
+/// nothing; a program that would always be is given an empty seed.
+pub fn lower_started(
+    program: &hir::Program,
+    opts: &LowerOptions,
+) -> Result<(vir::Program, CountedSeed), Vec<velt_common::Diagnostic>> {
+    let (p, diags, seed) = started(program, opts);
+    match diags.is_empty() {
+        true => Ok((p, seed.unwrap_or_default())),
+        false => Err(diags),
+    }
+}
+
+/// [`lower_started`], its errors apart. The seed may be of a program that had more: views, a
+/// proxy, a lock. Lowering then needs a std function the check didn't load for this one, or
+/// reports a shared type that isn't one. Either way it is lowered again without the seed.
+fn started(
+    program: &hir::Program,
+    opts: &LowerOptions,
+) -> (
+    vir::Program,
+    Vec<velt_common::Diagnostic>,
+    Option<CountedSeed>,
+) {
+    if opts.counted_seed.is_some() {
+        let seeded = || refusing::refusing(|| lower::lower_program_started(program, opts));
+        if let Ok(Ok(done)) = velt_common::ice::caught(seeded) {
+            if done.1.is_empty() {
+                return done;
+            }
+        }
+    }
+    let cold = LowerOptions {
+        counted_seed: None,
+        ..*opts
+    };
+    lower::lower_program_started(program, &cold)
+}
+
 /// [`verify`] of a program whose functions other than `changed` passed it before (`velt dev`'s
 /// spliced versions, `KeptLowering`).
 pub fn verify_changed(program: &vir::Program, changed: &[usize]) -> Result<(), Vec<String>> {

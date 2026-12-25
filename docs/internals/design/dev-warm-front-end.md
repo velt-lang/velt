@@ -106,9 +106,17 @@ lock value and any weak or proxy fact is done again without the seed. The types 
 proxy are carried in a program without a lock value: each pass finds the ones that the types of the
 pass before lead to, so a program that proxies its state took three passes and more to find them
 again. A version that makes no proxy any more is lowered without the seed. Also carried is that
-nothing observes the program's `await` steps, which only a whole pass can tell. `velt build` and `velt run`
-never use a seed. The same seed tells the host whether the running program's values fit the next
+nothing observes the program's `await` steps, which only a whole pass can tell. The same seed
+tells the host whether the running program's values fit the next
 version's code (`CountedSeed::representation_change`, hot-reload.md "Classification").
+
+A debug `velt build` or `velt run` starts from the counted types of the program's last one, kept
+in the build cache (`veltc`'s `driver/last_counted.rs`, `velt_vir::lower_started`), and must give
+the program a first build gives. So when its pass counted everything, the counted types are
+closed once more from the pass's facts alone, starting from none (`Cx::closed_from_nothing`,
+about a millisecond). If that gives fewer, the seed named a type the program no longer needs and
+the program is lowered again without it. A program whose own cold lowering doesn't close that way
+leaves no seed. Release builds, generator hosts and `--emit vir` start from nothing.
 
 ### Step 3: the body-edit fast path
 

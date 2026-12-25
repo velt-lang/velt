@@ -35,6 +35,9 @@
 //! (`Boxing::locks_may_follow_seed`, `lower_program_seeded`): such programs are rare, and they
 //! only lose the passes the seed would have saved.
 //!
+//! A debug build starts from its last one's counted types too, and there a type the program no longer
+//! needs is taken out: the program is lowered again without the seed (`Cx::closed_from_nothing`).
+//!
 //! Type keys name a class or interface by its qualified name, and every object literal that
 //! implements interface `I` by one hidden struct name (`hidden_struct_def`), so two of them share a
 //! key and the seed may count another one than the old version did: every hidden struct may be
@@ -51,6 +54,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::std_hooks::HookSet;
 use velt_sema::hir::{DefId, Nothing, TyId, TyKind};
+
+mod text;
 
 use super::shapes::Shapes;
 use super::Boxing;
@@ -250,7 +255,7 @@ impl CountedSeed {
     }
 
     /// Names nothing (the first version's, or a program that counts nothing): nothing to add.
-    pub(in crate::lower) fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.types.iter().all(BTreeSet::is_empty)
             && self.defs.iter().all(BTreeSet::is_empty)
             && !self.flags.contains(&true)
@@ -290,6 +295,16 @@ impl Boxing {
 impl Cx<'_> {
     /// `b` as a seed for the next version of the program.
     pub(in crate::lower) fn seed(&self, b: &Boxing) -> CountedSeed {
+        CountedSeed {
+            known: self.known_names(),
+            shapes: self.shapes(),
+            ..self.start(b)
+        }
+    }
+
+    /// `b` as the start of the program's next build (`crate::lower_started`): the seed without
+    /// what only tells two versions apart.
+    pub(in crate::lower) fn start(&self, b: &Boxing) -> CountedSeed {
         // Every field, so that a new one cannot be forgotten here.
         let Boxing {
             roots,
@@ -466,8 +481,7 @@ impl Cx<'_> {
                 defs(&mut weak_graph_roots.all()),
             ],
             unseeded_flags: vec![weak_object.get()],
-            known: self.known_names(),
-            shapes: self.shapes(),
+            ..CountedSeed::default()
         }
     }
 

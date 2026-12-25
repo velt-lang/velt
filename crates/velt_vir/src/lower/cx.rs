@@ -245,6 +245,8 @@ pub(super) struct Cx<'h> {
     pub(super) symbol_records: symbols::SymbolRecords,
     /// Types whose values carry a reference count in this pass (boxing/).
     pub(super) boxing: boxing::Boxing,
+    /// The types this pass doesn't take for unique only because they are in `Boxing::interior`.
+    pub(super) interior_told: std::cell::RefCell<rustc_hash::FxHashSet<TyId>>,
     /// What [`Cx::number_of`] numbered so far.
     pub(super) numbered: rustc_hash::FxHashMap<(program::Numbered, u32), u32>,
     /// Sharing facts observed in this pass (boxing/).

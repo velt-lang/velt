@@ -145,6 +145,7 @@ impl<'h> Cx<'h> {
             str_box_words: FxHashMap::default(),
             symbol_records: Default::default(),
             boxing,
+            interior_told: Default::default(),
             facts: Default::default(),
             dyn_call_lookup: false,
             shapes: Default::default(),

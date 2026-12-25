@@ -423,12 +423,13 @@ impl<R> Call<R> {
             hook.name,
             c.name()
         );
-        assert!(
-            lw.cx.hir.hooks_demanded().contains(index),
-            "ICE: hook {} reached by lowering but not demanded by sema (construct {})",
-            hook.name,
-            c.name()
-        );
+        if !lw.cx.hir.hooks_demanded().contains(index) {
+            super::ice(format_args!(
+                "hook {} reached by lowering but not demanded by sema (construct {})",
+                hook.name,
+                c.name()
+            ));
+        }
         if hook.prebuilt && lw.cx.std_hook_if_loaded(name).is_none() {
             return Self::declared(lw, hook, args);
         }
@@ -481,19 +482,21 @@ impl<R> Call<R> {
         );
         let mut argv = Vec::with_capacity(N + 1);
         for (Passed(how, mode), p) in args.into_iter().zip(params) {
-            assert!(
-                matches!(
-                    (mode, p.mode),
-                    (Mode::Value, PassMode::Copy)
-                        | (Mode::Borrow, PassMode::Borrow)
-                        | (Mode::BorrowMut, PassMode::BorrowMut)
-                        | (Mode::Owned, PassMode::Owned)
-                ),
-                "ICE: a hook's passing mode differs from its table entry (`{}`: {mode:?}, std \
-                 infers {:?})",
-                lw.cx.fn_def(def).name,
-                p.mode
+            let fits = matches!(
+                (mode, p.mode),
+                (Mode::Value, PassMode::Copy)
+                    | (Mode::Borrow, PassMode::Borrow)
+                    | (Mode::BorrowMut, PassMode::BorrowMut)
+                    | (Mode::Owned, PassMode::Owned)
             );
+            if !fits {
+                super::ice(format_args!(
+                    "a hook's passing mode differs from its table entry (`{}`: {mode:?}, std \
+                     infers {:?})",
+                    lw.cx.fn_def(def).name,
+                    p.mode
+                ));
+            }
             argv.push(match how {
                 How::As(op) => {
                     // At a dead position (after an argument that never returns) an operand is
