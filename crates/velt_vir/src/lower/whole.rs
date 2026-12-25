@@ -184,7 +184,6 @@ questions! {
         closure_changes: DefId => (bool, Vec<(String, Span)>),
         type_names: TyId => String,
         generated: (DefId, Vec<TyId>) => DefId,
-        decorators: DecoratorTarget => Vec<Decorator>,
     }
     lists {
         counted_objects: TyId,
@@ -226,6 +225,14 @@ impl<'h> Whole<'h> {
     pub(super) fn def(self, d: DefId) -> &'h Def {
         record::asked("def", || d.say(), || Said::Content(d));
         self.0.def(d)
+    }
+
+    /// The compile-time decorators of every target.
+    pub(super) fn all_decorators(
+        self,
+        _: Overview<'_>,
+    ) -> std::collections::hash_map::Iter<'h, DecoratorTarget, Vec<Decorator>> {
+        self.0.decorators.iter()
     }
 
     /// The compile-time decorators of `d`, as [`DefTable`].
@@ -438,17 +445,13 @@ impl<'h, T: Eq + Hash> SetOf<'h, T> {
 
 impl<'h, K: Eq + Hash, V> TableOf<'h, K, V> {
     #[inline]
-    #[track_caller]
     pub(super) fn get<Q: Eq + Hash + Say + ?Sized>(self, k: &Q) -> Option<&'h V>
     where
         K: std::borrow::Borrow<Q>,
+        V: Say,
     {
         let v = self.1.get(k);
-        // What it has is the program's; that it has none is an answer.
-        match v {
-            Some(_) => record::own(self.0),
-            None => record::asked(self.0, || k.say(), || false.say()),
-        }
+        record::asked(self.0, || k.say(), || said_of(v));
         v
     }
 
@@ -569,16 +572,27 @@ impl<'h> Hooks<'h> {
     }
 }
 
-// Asked again (again.rs): what a table has is the program's, so only that it has none is said.
+// Asked again (again.rs).
 impl<T: Eq + Hash + Unsay> SetOf<'_, T> {
     fn ask(self, of: &Said) -> Option<Said> {
         ask_set(of, self.1.is_empty(), |t| self.1.contains(t))
     }
 }
 
-impl<K: Eq + Hash + Unsay, V> TableOf<'_, K, V> {
+impl<K: Eq + Hash + Unsay, V: Say> TableOf<'_, K, V> {
     fn ask(self, of: &Said) -> Option<Said> {
-        ask_set(of, self.1.is_empty(), |t| self.1.contains_key(t))
+        match K::unsay(of).and_then(|k| self.1.get(&k)) {
+            Some(v) => Some(said_of(Some(v))),
+            None => ask_set(of, self.1.is_empty(), |t| self.1.contains_key(t)),
+        }
+    }
+}
+
+/// What a table has.
+fn said_of<V: Say>(v: Option<&V>) -> Said {
+    match v {
+        Some(v) => (true, v).say(),
+        None => false.say(),
     }
 }
 

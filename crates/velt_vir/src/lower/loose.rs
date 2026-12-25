@@ -27,7 +27,7 @@ pub(super) fn of_program(hir: Whole<'_>, scans: &[Scan], o: Overview<'_>) -> Vec
     let called: FxHashSet<DefId> = (scans.iter().flat_map(|s| &s.calls).map(|c| c.def)).collect();
     let mut used: FxHashSet<DefId> = scans.iter().flat_map(|s| &s.taken).copied().collect();
     used.extend(hir.c_exports().all(o).iter().map(|e| e.def));
-    used.extend(hir.decorators().all(o).filter_map(|(t, _)| match t {
+    used.extend(hir.all_decorators(o).filter_map(|(t, _)| match t {
         DecoratorTarget::Def(d) | DecoratorTarget::Param(d, _) => Some(*d),
         DecoratorTarget::Field(..) => None,
     }));

@@ -41,7 +41,10 @@ impl Cx<'_> {
         if !self.boxing.lock_roots.is_empty() || !self.boxing.lock_boxes.is_empty() {
             return vec![];
         }
-        let o = super::record::never_kept("the types objects with more keys come from");
+        super::record::answer("extra_tags", (), |o| self.find_extra_tags(o))
+    }
+
+    fn find_extra_tags(&mut self, o: Overview<'_>) -> Vec<(i128, TyId)> {
         let hir = self.hir;
         let mut out: Vec<(i128, TyId)> = vec![];
         for &s in hir.extra_sources().all(o) {

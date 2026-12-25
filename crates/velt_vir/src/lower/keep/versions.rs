@@ -507,8 +507,10 @@ impl Keeper {
                 Some(texts.pairs.len() as u32 - 1)
             });
             asked.push(pair.ok_or_else(|| {
-                let what = records.questions[q as usize].what;
-                format!("no name in what `{what}` asks or answers")
+                let Mark { what, of, is, .. } = &records.questions[q as usize];
+                let of = Said::List(vec![of.clone(), is.clone()]);
+                let why = own_names.unnamed(cx, &of);
+                format!("no name in what `{what}` asks or answers: {why}")
             })?);
         }
         for file in files_named(cx, f, code, (records, questions, facts)) {
@@ -539,8 +541,11 @@ impl Keeper {
                 Some(texts.add(fact))
             });
             told.push(text.ok_or_else(|| {
-                let what = records.facts[t as usize].what;
-                format!("no name in what `{what}` tells")
+                let Mark { what, of, .. } = &records.facts[t as usize];
+                format!(
+                    "no name in what `{what}` tells: {}",
+                    own_names.unnamed(cx, of)
+                )
             })?);
         }
         let (calls, externs, statics) = as_lowered(cx, code, &names.kinds);

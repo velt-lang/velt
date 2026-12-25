@@ -167,6 +167,7 @@ impl<'h> Cx<'h> {
             class_loaded: |n| String => cx.class_loaded(&n);
             class_named: |n| String => cx.class_named(&n);
             class_order: |d| DefId => cx.class_order(d);
+            extra_tags: |()| () => cx.extra_tags();
             fn_named: |n| String => cx.fn_named(&n);
             generated_code: |d| DefId => cx.generated_code(d);
             held_types: |()| () => cx.held_types(None);

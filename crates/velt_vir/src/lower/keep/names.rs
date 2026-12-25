@@ -144,6 +144,49 @@ impl Names {
         Some(())
     }
 
+    /// The first part of `said` that has no name, by its kind: why [`Self::write`] gave `None`.
+    pub(super) fn unnamed(&self, cx: &Cx, said: &Said) -> String {
+        let has = |s: &Said| self.write(cx, s, &mut vec![]).is_some();
+        let part = |of: Vec<Said>| of.iter().find(|s| !has(s)).map(|s| self.unnamed(cx, s));
+        let of = match said {
+            Said::List(l) => part(l.clone()),
+            Said::Func(f) => match cx.works.as_ref().and_then(|w| w.get(f)) {
+                Some(work) => part(vec![work.say()]),
+                None => Some("a function of no work".into()),
+            },
+            Said::Imp(i) => {
+                let imp = cx.hir.imp(*i);
+                part(vec![(imp.iface, imp.iface_args.as_slice(), imp.ty).say()])
+            }
+            Said::Ty(t) => {
+                let mut parts = vec![];
+                map_children(cx.raw_kind(*t), &mut |p| {
+                    parts.push(Said::Ty(p));
+                    p
+                });
+                match def_of(cx.raw_kind(*t)) {
+                    _ if cx.is_ph(*t) => Some("a type's place in a shared body".into()),
+                    None => Some("a type that is put off".into()),
+                    Some(def) => part(def.into_iter().map(Said::Def).chain(parts).collect()),
+                }
+            }
+            Said::Def(d) => {
+                let kind = match cx.hir.def(*d) {
+                    velt_sema::hir::Def::Fn(_) => "a function",
+                    velt_sema::hir::Def::Adt(_) => "a type",
+                    velt_sema::hir::Def::Global(_) => "a global",
+                    _ => "another definition",
+                };
+                Some(format!("{kind} whose name several have"))
+            }
+            Said::Content(_) => Some("a definition without a digest".into()),
+            Said::At(_) => Some("a place".into()),
+            Said::Unsaid => Some("what is never said".into()),
+            Said::Num(_) | Said::Text(_) | Said::Agg(_) => None,
+        };
+        of.unwrap_or_else(|| "a name too long".into())
+    }
+
     fn write_def(&self, cx: &Cx, d: DefId, out: &mut Vec<u8>) -> Option<()> {
         let name = cx.spelled_def(d);
         if self.defs.get(&name) != Some(&Some(d)) {
