@@ -217,7 +217,7 @@ impl FnCx<'_, '_> {
             }
         }
         // `"toString" in r` on a record that may have no prototype: tested at run time.
-        if let (true, InKey::Str(k)) = (self.cx.objects.null_proto_records, &key) {
+        if let (true, InKey::Str(k)) = (self.cx.has_null_prototypes(), &key) {
             let target = match super::in_keys::OBJECT_PROTOTYPE.contains(&k.as_str()) {
                 true => Some(self.trial_expr(rhs).ty),
                 false => None,
@@ -320,7 +320,7 @@ impl FnCx<'_, '_> {
                                 span: lhs.span,
                             };
                             // A record's accessors too, in a program that defines them.
-                            let keyed = self.cx.objects.record_accessors
+                            let keyed = self.cx.defines_accessors()
                                 && self.has_record_method(velt_common::std_key!(record_has_keyed));
                             // A record of `any` or `unknown` values may be a view of an object,
                             // which also has what it inherits (a class's methods, #3087).

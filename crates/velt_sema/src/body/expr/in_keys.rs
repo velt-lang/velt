@@ -398,7 +398,7 @@ impl FnCx<'_, '_> {
         let symbolic = kind == KeyKind::Symbol && self.symbolic_key_type(key_ty);
         // `PropertyKey` (`string | number | symbol`): through `__propertyKey(k)`.
         let numbered = kind == KeyKind::Symbol && !symbolic && self.number_property_key(key_ty);
-        let accessors = self.cx.objects.record_accessors && kind == KeyKind::Str;
+        let accessors = self.cx.defines_accessors() && kind == KeyKind::Str;
         if open
             && (symbolic || numbered || accessors)
             && self.has_record_method(velt_common::std_key!(record_in_keyed))
@@ -496,7 +496,7 @@ impl FnCx<'_, '_> {
         }
         // A record made by `Object.create(null)` inherits nothing (`hir::Program::null_proto_records`).
         let (key, r) = (ty::Str::of(key), ty::Record::of(r.clone()));
-        match self.cx.objects.null_proto_records {
+        match self.cx.has_null_prototypes() {
             true => hooks::record_in_maybe_null_proto(vec![], key, r),
             false => hooks::record_in(vec![], key, r),
         }

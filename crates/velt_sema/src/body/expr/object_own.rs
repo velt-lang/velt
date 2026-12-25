@@ -253,7 +253,7 @@ impl FnCx<'_, '_> {
                         })
                     });
                 }
-                let keyed = (symbolic || self.cx.objects.record_accessors)
+                let keyed = (symbolic || self.cx.defines_accessors())
                     && self.has_record_method(velt_common::std_key!(record_has_keyed));
                 let method = if keyed {
                     velt_common::std_key!(record_has_keyed)
