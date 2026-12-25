@@ -57,6 +57,17 @@ impl FnTypeSeeds {
         }
     }
 
+    /// The seeds of a check in which calls through `any` throw it by rule (`throws::common`), and
+    /// what a program holds as `any` may reject or be a generator: nothing about it is found late.
+    pub(crate) fn any_by_rule() -> Self {
+        FnTypeSeeds {
+            any_calls_throw: true,
+            any_rejects: true,
+            any_generators: true,
+            ..Default::default()
+        }
+    }
+
     /// The seeds of a check in which everything a check with errors is started over without is
     /// off (`crate::rounds`).
     pub(crate) fn all_off() -> Self {

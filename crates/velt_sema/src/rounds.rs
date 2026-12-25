@@ -91,7 +91,7 @@ fn run_from<'m>(
     // (`throws::fn_types`): check again while those sets grow.
     let off = all_off.is_some();
     assumed.borrow_mut().no_fn_keeps |= off;
-    let mut seeds = first_seeds(off || crate::throws::common::common().anycalls);
+    let mut seeds = first_seeds(off);
     // Unions of interfaces made views of (`union_views`): their uses are checked again with
     // arms for the view.
     let mut views = first_views(off);
@@ -558,6 +558,7 @@ fn give_up(
 fn first_seeds(all_off: bool) -> throws::FnTypeSeeds {
     match all_off {
         true => throws::FnTypeSeeds::all_off(),
+        false if throws::common::common().anycalls => throws::FnTypeSeeds::any_by_rule(),
         false => Default::default(),
     }
 }
