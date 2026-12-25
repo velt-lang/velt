@@ -6,7 +6,7 @@ type Nothing = void;
 
 class Clock {
   ticks = 0;
-  onEnd: Callback = () => console.log("end", this.ticks);
+  onEnd: Callback = () => console.log("end");
   after?: Callback;
 
   tick(): number {

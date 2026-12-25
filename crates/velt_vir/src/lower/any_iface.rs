@@ -170,7 +170,7 @@ impl Cx<'_> {
     /// The instance of the adapter `(k, d)` to `iface<to>` for a value of `iface<from>`, and the
     /// interface type it wraps: `from`'s arguments where `to`'s are dynamic, the others equal.
     /// `None` when the arguments differ elsewhere or one is a type the adapter's slots cannot
-    /// box (a promise, `void`). No value is a `never`.
+    /// box (a promise, `void`, `never`).
     fn adapter_instance(&mut self, (k, d): (u32, DefId), from: &[TyId]) -> Option<(TyId, TyId)> {
         let imp = &self.hir.imp(k);
         let (iface, to) = (imp.iface, imp.iface_args.clone());
@@ -184,7 +184,7 @@ impl Cx<'_> {
         let mut args = vec![];
         for ((p, f), t) in pattern.iter().zip(from).zip(&to) {
             match self.kind(*p) {
-                TyKind::Param(_) if self.is_never(*f) || self.boxable(*f, 0) => args.push(*f),
+                TyKind::Param(_) if self.boxable(*f, 0) => args.push(*f),
                 _ if p == t && f == t => {}
                 _ => return None,
             }
@@ -192,43 +192,6 @@ impl Cx<'_> {
         let aty = self.intern(TyKind::Adt(d, args));
         let wrapped = self.intern(TyKind::Dyn(iface, from.to_vec()));
         Some((aty, wrapped))
-    }
-
-    /// The instance of the adapter sema made for a value of `iface<from>` that has `never` where
-    /// `to` has another argument (velt_sema `iface_adapt_dynamic.rs` `never_adapter`), as
-    /// [`Self::adapter_instance`] gives one: over all of `to`.
-    fn never_adapter_instance(
-        &mut self,
-        iface: DefId,
-        from: &[TyId],
-        to: &[TyId],
-    ) -> Option<(u32, TyId, TyId)> {
-        if !from.iter().any(|f| self.is_never(*f)) || from.len() != to.len() {
-            return None;
-        }
-        let imps = self.hir.all_impls();
-        let (k, d) = (imps.iter().enumerate()).find_map(|(k, a)| {
-            let TyKind::Adt(d, _) = self.kind(a.ty) else {
-                return None;
-            };
-            if a.iface != iface || a.generics as usize != to.len() || !self.is_adapter(a.ty) {
-                return None;
-            }
-            let TyKind::Dyn(_, own) = self.kind(self.adt_def(d).fields[0].ty) else {
-                return None;
-            };
-            let param =
-                |i: usize, t: TyId| matches!(self.kind(t), TyKind::Param(p) if p as usize == i);
-            let fits = (own.iter().enumerate()).all(|(i, &o)| match self.is_never(o) {
-                true => self.is_never(from[i]) && !self.is_never(to[i]),
-                false => param(i, o) && from[i] == to[i],
-            });
-            let over = (a.iface_args.iter().enumerate()).all(|(i, &t)| param(i, t));
-            (fits && over).then_some((k as u32, d))
-        })?;
-        let aty = self.intern(TyKind::Adt(d, to.to_vec()));
-        let wrapped = self.intern(TyKind::Dyn(iface, from.to_vec()));
-        Some((k, aty, wrapped))
     }
 
     /// Can a value of the concrete type `t` go into an `any` and come back (what a generic
@@ -320,18 +283,13 @@ impl Cx<'_> {
                 let Some((imp, imp_ty, from)) = self.iface_impl_of(c, iface, &to) else {
                     continue;
                 };
-                let adapter = match from == to {
-                    true => None,
-                    false => {
-                        let dynamic = adapter.and_then(|a| {
-                            let (aty, wrapped) = self.adapter_instance(a, &from)?;
-                            Some((a.0, aty, wrapped))
-                        });
-                        match dynamic.or_else(|| self.never_adapter_instance(iface, &from, &to)) {
-                            Some(a) => Some(a),
-                            None => continue,
-                        }
-                    }
+                let adapter = match (from == to, adapter) {
+                    (true, _) => None,
+                    (false, Some(a)) => match self.adapter_instance(a, &from) {
+                        Some((aty, wrapped)) => Some((a.0, aty, wrapped)),
+                        None => continue,
+                    },
+                    (false, None) => continue,
                 };
                 out.push(Source {
                     desc_ty: t,

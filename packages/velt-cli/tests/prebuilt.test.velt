@@ -2,8 +2,9 @@
 // built and archived, uploaded, published, added to another project, run, updated, and what stops it.
 // It compiles C with the pinned zig; without `VELT_ZIG` it would download it, so it says so and passes.
 
+import { utf8DecodeLossy } from "velt/encoding";
 import { readFileBytesSync } from "velt/fs";
-import { join } from "velt/path";
+import { basename, join } from "velt/path";
 import { describe, expect, it } from "velt/test";
 import { hostTriple as host } from "../../vpm/src/toolchain/host";
 import { FileServer } from "../../vpm/tests/url/_files";
@@ -178,5 +179,42 @@ describe("a package whose release has its libraries", () => {
     expect(second).not.toContain(`Building native library of \`acme/fast\` 1.0.0 for ${host()}`);
     expect(second).toContain("answer 41");
     w.server.close();
+  });
+});
+
+describe("a built library", () => {
+  it("is the same in another directory, and names none", async () => {
+    if (!hasZig()) {
+      return;
+    }
+    const s = await Sandbox.make();
+    const bundles: u8[][] = [];
+    for (const dir of ["one", "another/much-deeper/directory"]) {
+      s.write(`${dir}/package.velt`, `export const pkg: Package = {
+  name: "fast",
+  version: "1.0.0",
+  native: {
+    targets: ["${host()}"],
+    prebuilt: { url: "https://example.com/{version}/{triple}.bundle" },
+    c: { fast: { sources: ["native/fast.c"], unchecked: true } },
+  },
+};
+`);
+      // `stat` and the division bring parts of zig's own C libraries.
+      s.write(
+        `${dir}/native/fast.c`,
+        "#include <sys/stat.h>\nint fast_is_there(const char *p) { struct stat s; return stat(p, &s) == 0; }\ndouble _Complex fast_ratio(double _Complex a, double _Complex b) { return a / b; }\n",
+      );
+      s.write(`${dir}/src/lib.velt`, "export const n = 1;\n");
+      await s.ok(dir, ["native", "build", "--archive", "dist"]);
+      bundles.push(readFileBytesSync(join(s.dir, `${dir}/dist/${host()}.bundle`)));
+    }
+    expect(bundles[0].length).toBe(bundles[1].length);
+    const [a, b] = bundles;
+    expect(a.every((byte: u8, i: i64): bool => byte == b[i])).toBe(true);
+    const text = utf8DecodeLossy(a);
+    expect(text.includes("fast_is_there")).toBe(true);
+    expect(text.includes(basename(s.dir))).toBe(false);
+    expect(text.includes("velt-native")).toBe(false);
   });
 });

@@ -51,6 +51,9 @@ const STEPS: u64 = 0x4000000;
 /** How many secrets a map draws at most before it takes one as it is. */
 const DRAWS = 64;
 
+/** How many of its newest keys a map with strings among them looks at for three that are none. */
+const LOOK_BACK: usize = 16;
+
 /** `Map.edits` counts the secrets a map drew in the five bits from this one on. */
 const SPREADS_SHIFT: u64 = 56;
 export const ONE_SPREAD: u64 = 0x100000000000000;
@@ -92,10 +95,7 @@ export function mapWatch<K, V>(m: Map<K, V>, at: usize) {
   if ((n & (LOOK_EVERY - 1)) == 0) {
     const p = mapPlaceOf(m, someNew(m.slots, n));
     if (runTooLong(m.slots, p, m.shift, m.edits)) {
-      // The hashes, not the list: `m.entryKeys` given to a call would cost every empty map a block.
-      const last = hash(m.entryKeys[n - 1]);
-      const one = last - hash(m.entryKeys[n - 2]);
-      m.secret = secretFor(one, last - hash(m.entryKeys[n - 3]));
+      m.secret = secretBeside(m);
       m.shift |= SPREAD;
       m.edits += ONE_SPREAD;
       mapRehash(m);
@@ -171,20 +171,53 @@ function spread<K>(keys: readonly K[], slots: u64[], shift: u64): u64 {
 }
 
 /**
+ * `secretFor` the keys of `m` that are no strings, whose steps say nothing of where they lie: of the
+ * `LOOK_BACK` newest. (It takes the map: `m.entryKeys` given to a call would cost every empty map a
+ * block.)
+ */
+function secretBeside<K, V>(m: Map<K, V>): u64 {
+  const n = m.entryKeys.length;
+  let last: u64 = 0;
+  let one: u64 = 0;
+  let two: u64 = 0;
+  let found = 0;
+  for (let back: usize = 1; back <= LOOK_BACK && found < 3; back++) {
+    const h = hash(m.entryKeys[n - back]);
+    // Only a string has another place by the secret 1 than its hash.
+    if (hashBySecret(m.entryKeys[n - back], 1) == h) {
+      if (found == 0) {
+        last = h;
+      } else if (found == 1) {
+        one = last - h;
+      } else {
+        two = last - h;
+      }
+      found++;
+    }
+  }
+  return secretFor(one, two);
+}
+
+/**
  * A secret for a map whose newest key's hash is `one` more than that of the key before it, and
  * `two` more than that of the one before that. Keys in a row, or any fixed step apart, fall on the
  * index a fixed step apart too, the secret times theirs: where that comes back close to where it
  * started after a few keys, they lie in a few heaps, hundreds of slots long for one secret in a
  * thousand. So the steps between the newest keys (and between every other one, for a map with keys
  * of two kinds in turn) have to spread; which secrets do depends on the keys, and half of them stay
- * possible.
+ * possible. A step of 0 asks for nothing: no such key, or one of the same hash, which no secret
+ * parts.
  */
 function secretFor(one: u64, two: u64): u64 {
   let secret = drawSecret();
-  for (let i = 1; i < DRAWS && !(stepsSpread(one * secret) && stepsSpread(two * secret)); i++) {
+  for (let i = 1; i < DRAWS && !(spreads(one, secret) && spreads(two, secret)); i++) {
     secret = drawSecret();
   }
   return secret;
+}
+
+function spreads(step: u64, secret: u64): bool {
+  return step == 0 || stepsSpread(step * secret);
 }
 
 /**

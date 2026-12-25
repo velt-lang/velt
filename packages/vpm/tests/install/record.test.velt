@@ -59,7 +59,7 @@ describe("the install record", () => {
     const lib = w.local("lib", `dependencies: { util: "1" }`);
     w.depends(`lib: { path: "../lib" }`, `velt: "0.6"`);
     const r = await record(w, w.app, { ...PLAIN, target: LINUX });
-    expect(r.format).toBe(2);
+    expect(r.format).toBe(3);
     expect(r.velt).toBe("0.6.0");
     expect(r.target).toBe(LINUX);
     expect(r.registry).toBe(w.loc.describe());
