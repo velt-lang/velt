@@ -503,3 +503,18 @@ fn without_positions(text: &str) -> String {
     }
     out
 }
+
+/// Whether a function casts to the type of one of its parameters decides what the function it gives
+/// back throws (`throws::wrappers`), which its callers' checks read.
+#[test]
+fn a_reload_of_an_edit_adding_a_wrapper_s_cast_is_refused() {
+    let base = "function main(): void {\n  console.log(same((n: number) => n)(1));\n}\nfunction same<T extends (...a: any[]) => any>(f: T): T {\n  const g: any = (...a: any[]) => f(...a);\n  return f     ;\n}\n";
+    let edited = base.replace("return f     ;", "return g as T;");
+    assert_eq!(base.len(), edited.len());
+    let (_, kept) = program_and_kept(base);
+    let l = load_src(&edited);
+    let names = vec![("main".to_string(), "same".to_string())];
+    let e =
+        (kept.reload(&l.modules, l.root, &names, CheckOptions::default())).expect_err("refused");
+    assert!(e.contains("returns or throws"), "{e}");
+}

@@ -174,6 +174,20 @@ fn has_array_rest(p: &ast::Pattern) -> bool {
 }
 
 impl FnCx<'_, '_> {
+    /// An array pattern takes an `any` apart here.
+    fn note_any_iterated(&mut self) {
+        if !self.cx.scopes[self.module].is_std {
+            self.cx.method_facts.any_iterated = true;
+        }
+    }
+
+    /// Does an array pattern on an `any` read its elements by index: no `any` of the program may
+    /// hold a generator?
+    pub(super) fn any_read_by_index(&mut self) -> bool {
+        self.note_any_iterated();
+        !self.cx.any_patterns_take()
+    }
+
     /// `kind pattern = tmp`, an array pattern on the `any` in `tmp`, read one element at a time
     /// (module docs); `false` where it is read by index instead (nothing emitted).
     pub(super) fn any_take_decls(
@@ -186,10 +200,11 @@ impl FnCx<'_, '_> {
         let P::Array { elems, .. } = &pattern.kind else {
             return false;
         };
-        if !self.cx.scopes[self.module].is_std {
-            self.cx.method_facts.any_iterated = true;
+        if has_array_rest(pattern) {
+            self.note_any_iterated();
+            return false;
         }
-        if has_array_rest(pattern) || !self.cx.any_patterns_take() {
+        if self.any_read_by_index() {
             return false;
         }
         let span = pattern.span;

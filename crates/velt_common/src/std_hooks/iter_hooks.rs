@@ -97,6 +97,10 @@ macro_rules! with_iter_hooks {
             any_generator => lang_hooks_any_generator_view, "anyGenerator", sig(<A, B>(move any) -> Generator(A, B, never) throws B);
             /// The same as an `AsyncGenerator<T, E>`.
             any_async_generator => lang_hooks_any_generator_view, "anyAsyncGenerator", sig(async <A, B>(move any) -> AsyncGenerator(A, B) throws B);
+            /// The same as a `Generator<T>` that throws nothing (any_generator_plain.velt).
+            any_generator_plain => lang_hooks_any_generator_plain, "anyGeneratorPlain", sig(<A>(move any) -> Generator(A, never, never));
+            /// As an `AsyncGenerator<T>` that throws nothing.
+            any_async_generator_plain => lang_hooks_any_generator_plain, "anyAsyncGeneratorPlain", sig(async <A>(move any) -> AsyncGenerator(A, never));
         }
     };
 }

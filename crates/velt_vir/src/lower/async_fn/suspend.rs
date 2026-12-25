@@ -268,7 +268,6 @@ impl FnLower<'_, '_> {
                     true => self.consume_shared(a),
                     false => self.consume(a),
                 };
-                let v = self.maybe_transfer(v, a.ty);
                 let tmp = Place::local(self.copy_to_temp(v, t));
                 // Also a copy with a counted tuple in it, whose share the state holds.
                 if mode == PassMode::Owned || self.needs_drop(a.ty) {
@@ -285,7 +284,6 @@ impl FnLower<'_, '_> {
                     }
                 };
                 let v = self.hold_owned(v, a.ty, later);
-                let v = self.maybe_transfer(v, a.ty);
                 Some(self.pending_scalar(v, a.ty, later, pending))
             }
             _ => Some(self.expr_held(a, later)),
@@ -307,7 +305,7 @@ impl FnLower<'_, '_> {
             return unit();
         }
         let child = self.temp(Ty::Agg(info.state));
-        self.init_state(&info, &Place::local(child), vals);
+        self.init_state(&info, &Place::local(child), vals, false);
         if let Some(a) = self.asyncx.as_mut() {
             a.awaited.push(child);
         }

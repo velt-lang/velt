@@ -83,6 +83,7 @@ pub fn iteration_module(path: &str) -> bool {
         for_any::VALUES,
         for_any::GENERATORS,
         velt_common::std_module!(lang_hooks_any_generator_view),
+        velt_common::std_module!(lang_hooks_any_generator_plain),
     ]
     .contains(&path)
 }

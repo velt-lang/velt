@@ -212,8 +212,11 @@ impl Loader {
                     .lines()
                     .find_map(|l| l.split_once(" uses: ").map(|(_, w)| w))
                     .is_some_and(|words| words.split_whitespace().any(|w| src.contains(w)));
+            // `Promise.any` needs `AggregateError`'s global, as the driver's loader sees it.
+            let any = name == "promise_any" && src.contains("Promise.any");
             if float_text
                 || tuple_method
+                || any
                 || reexports(&text)
                     .iter()
                     .any(|n| !own.contains(n) && mentions(&src, n))
