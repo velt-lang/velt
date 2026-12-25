@@ -4,7 +4,7 @@
 use rustc_hash::FxHashSet;
 
 use crate::ctx::Ctx;
-use crate::defs::DefInfo;
+use crate::defs::{Bound, DefInfo};
 use crate::hir::{AdtKind, DefId, TyId, TyKind};
 
 /// What one definition of a non-std module tells `record_hooks_needed`: the types in its
