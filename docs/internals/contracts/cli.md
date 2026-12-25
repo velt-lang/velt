@@ -525,7 +525,8 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   `velt_vir::lower_started`: keyed by the compiler identity, the target, std's directory and the
   entry file's absolute path. A debug build after an edit may count more than a first build of the
   same source, so its executable may be larger, never do anything else; it starts from nothing after
-  a build whose program no longer does something with `any` that the one before did, after
+  a build whose program no longer does something with `any` that the one before did, or has lost its last
+  `RwLock`, after
   50 builds, when it counts 10% more than the last one that did, and after `velt clean --cache`.
   Release builds never start from another), and `clang-probe` (`clang --version`'s output, keyed by the candidate's resolved path, size and
   modification time, so a release build doesn't start clang to learn its version: only for a
