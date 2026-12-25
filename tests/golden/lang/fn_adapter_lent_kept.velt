@@ -1,0 +1,124 @@
+// check: no leaks
+// A function wrapped for a call that only borrows it, where the callee keeps it, compares it, passes
+// it on, or the variable or field it came from gets another one during the call (#6778).
+type Test = (id: i64) => bool;
+
+class Hub {
+  tests: Test[] = [];
+
+  add(f: Test): () => void {
+    if (!this.tests.includes(f)) {
+      this.tests.push(f);
+    }
+    return () => this.remove(f);
+  }
+
+  remove(f: Test) {
+    this.tests = this.tests.filter((g) => g !== f);
+  }
+
+  count(id: i64): i64 {
+    let n: i64 = 0;
+    for (const f of this.tests) {
+      if (f(id)) {
+        n++;
+      }
+    }
+    return n;
+  }
+}
+
+class Holder {
+  test: (id: i64) => bool;
+
+  constructor(limit: i64) {
+    const limits = [limit];
+    this.test = (id) => id > limits[0];
+  }
+
+  swap() {
+    this.test = (id) => false;
+  }
+}
+
+function isOdd(id: i64): bool {
+  return id % 2 == 1;
+}
+
+function ask(f: Test, id: i64): i64 {
+  return f(id) ? 1 : 0;
+}
+
+function passOn(f: Test, id: i64): i64 {
+  return ask(f, id) + ask(f, id + 1);
+}
+
+function askAfter(f: Test, change: () => void): i64 {
+  change();
+  return f(9) ? 1 : 0;
+}
+
+function filled(): Hub {
+  const hub = new Hub();
+  const list = [1, 2, 3];
+  const short = (id: i64) => id < list.length;
+  hub.add(short);
+  hub.add(short);
+  hub.add(isOdd);
+  hub.add(isOdd);
+  const holder = new Holder(4);
+  hub.add(holder.test);
+  hub.add(holder.test);
+  return hub;
+}
+
+const hub = filled();
+console.log(hub.tests.length, hub.count(1), hub.count(5), hub.count(2));
+hub.remove(isOdd);
+console.log(hub.tests.length);
+const seven = (id: i64) => id == 7;
+const off = hub.add(seven);
+console.log(hub.tests.length, hub.count(7));
+off();
+console.log(hub.tests.length);
+
+const holder = new Holder(2);
+let n: i64 = 0;
+for (let i: i64 = 0; i < 100; i++) {
+  const pair = [i, i + 1];
+  const second = (id: i64) => id == pair[1];
+  let either = second;
+  n += passOn(holder.test, i) + passOn(isOdd, i) + passOn(second, i) + ask(either, i + 1);
+  either = isOdd;
+  n += ask(either, i);
+}
+console.log(n);
+
+console.log(askAfter(holder.test, () => holder.swap()), ask(holder.test, 9));
+let current = (id: i64): bool => id == 9;
+const before = askAfter(current, () => {
+  current = isOdd;
+});
+console.log(before, ask(current, 8));
+
+// The callers that make the parameters take a function that throws.
+const strict: Test = (id) => {
+  if (id == 3) {
+    throw new Error("three");
+  }
+  return true;
+};
+for (const run of [() => ask(strict, 3), () => passOn(strict, 2), () => askAfter(strict, () => {})]) {
+  try {
+    console.log(run());
+  } catch (e) {
+    console.log("caught");
+  }
+}
+const other = new Hub();
+other.add(strict);
+try {
+  console.log(other.count(1), other.count(3));
+} catch (e) {
+  console.log("caught");
+}
