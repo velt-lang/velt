@@ -11,6 +11,7 @@ mod entry;
 mod frames;
 mod half;
 mod hot_swap;
+mod hot_swap_positions;
 mod hot_swap_state;
 mod hot_swap_tables;
 mod jit;
