@@ -13,9 +13,9 @@ use velt_build_cache::versions::{Answers, Kept, Numbered, Pair, Step, Text, Vers
 use velt_build_cache::{Cache, Key};
 use velt_codegen_cl::{CacheStats, Code, CodegenOptions, Extent, KeptCode};
 use velt_vir::vir::{self, FuncId, StaticId};
-use velt_vir::{KeptAndMade, KeptFunctions, KeptVersion, LowerOptions};
+use velt_vir::{KeptAndMade, KeptFunctions, KeptVersion, LowerOptions, MadeFunction};
 
-use super::{kept_scope, units_key, Artifact, BuildError, BuildOptions, Session};
+use super::{kept_check, kept_scope, units_key, Artifact, BuildError, BuildOptions, Session};
 
 /// Of one build: from its load to its object.
 pub struct Build {
@@ -23,11 +23,11 @@ pub struct Build {
     lowered: Option<Lowered>,
 }
 
-struct Lowered {
+pub(super) struct Lowered {
     cache: &'static Cache,
     scope: Key,
-    store: Arc<Store>,
-    out: KeptAndMade,
+    pub(super) store: Arc<Store>,
+    pub(super) out: KeptAndMade,
     /// The functions this build inlines, which every build lowers.
     inlined: HashSet<String>,
     /// Those the optimizer finds trivial, which their callers' code depends on
@@ -37,13 +37,15 @@ struct Lowered {
 
 /// The versions of the build's scope.
 pub(super) struct Store {
-    kept: Kept,
+    pub(super) kept: Kept,
     answers: Mutex<Answers>,
     /// The versions found, by the number lowering has for each.
     found: Mutex<Vec<VersionId>>,
     /// Which question had another answer than a version not taken, by its kind, and how often
     /// (`VELT_LOWER_PROFILE`).
     others: Option<Mutex<BTreeMap<String, usize>>>,
+    /// The versions that are compared, not taken (kept_check.rs).
+    check: Option<kept_check::Fits>,
 }
 
 impl Store {
@@ -61,6 +63,7 @@ impl KeptFunctions for Store {
     fn start_pass(&self) {
         *lock(&self.answers) = Answers::new(&self.kept);
         lock(&self.found).clear();
+        self.check.iter().for_each(|c| lock(c).clear());
     }
 
     fn find<'k>(
@@ -87,6 +90,10 @@ impl KeptFunctions for Store {
             }
         };
         let id = self.kept.versions(function).find(fits)?;
+        if let Some(check) = &self.check {
+            lock(check).insert(function.to_vec(), id);
+            return None;
+        }
         let (head, extra, _) = self.kept.outside(id)?;
         let extra = list(extra.unwrap_or_default())?;
         let [frame, externs, _trivial, statics @ ..] = extra.as_slice() else {
@@ -211,6 +218,7 @@ pub(super) fn open(
         answers,
         found: Mutex::default(),
         others: std::env::var_os("VELT_LOWER_PROFILE").map(|_| Mutex::default()),
+        check: kept_check::wanted(),
     };
     sess.kept_scope = Some((cache, scope));
     Some((Arc::new(store), scope, cache))
@@ -415,7 +423,7 @@ impl KeptCode for Codes {
     }
 }
 
-fn lock<T>(of: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+pub(super) fn lock<T>(of: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     of.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
@@ -467,7 +475,9 @@ impl Lowered {
         let made: Vec<_> = (made.into_iter())
             .map(|(f, code)| (program.funcs[f.0 as usize].symbol.clone(), code))
             .collect();
-        if !made.is_empty() {
+        if let Some(fits) = &self.store.check {
+            self.check(made, fits);
+        } else if !made.is_empty() {
             // Beside the link (`finish`): the next build needs them, this one doesn't.
             *writing = Some(std::thread::spawn(move || self.write(made)));
         }
@@ -583,6 +593,16 @@ impl Lowered {
         })
     }
 
+    /// What is kept of the function `made` beside its signature and code: its state, the externs
+    /// it names, whether it is trivial, and the names of its statics. `None`: an extern of a kind no
+    /// native program has.
+    pub(super) fn extra(&self, made: &MadeFunction, symbol: &str, code: &Code) -> Option<Vec<u8>> {
+        let externs = velt_codegen_cl::externs_to_bytes(&made.externs)?;
+        let trivial = vec![1; usize::from(self.trivial.contains(symbol))];
+        let own = [&made.frame, &externs, &trivial];
+        Some(joined(own.into_iter().chain(&code.tables)))
+    }
+
     /// Leave the functions made, by symbol, for later builds: the time it took.
     fn write(self, made: Vec<(String, Code)>) -> Duration {
         let start = Instant::now();
@@ -604,12 +624,9 @@ impl Lowered {
             let calls: Vec<Text> = (code.callees())
                 .map(|(s, _)| writer.text(s.as_bytes()))
                 .collect();
-            let Some(externs) = velt_codegen_cl::externs_to_bytes(&made.externs) else {
+            let Some(frame) = self.extra(made, symbol, code) else {
                 continue;
             };
-            let trivial = vec![1; usize::from(self.trivial.contains(symbol))];
-            let own = [&made.frame, &externs, &trivial];
-            let frame = joined(own.into_iter().chain(&code.tables));
             let version = Numbered {
                 function: writer.text(&made.function),
                 asked: &asked,

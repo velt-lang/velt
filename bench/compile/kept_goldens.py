@@ -3,8 +3,9 @@
     kept_goldens.py <velt> <std> <file with a golden's path per line> <report> [workers]
 
 Each golden is built three times from one cache: recording its functions, plain, and from the store. Then a copy of it is
-recorded and edited in each of the ways of EDITS, and built plain and from the store, each from a copy of the recorded
-cache, so that both start from the same counted types. Of each pair these must be the same: output and exit
+recorded and edited in each of the ways of EDITS, and built from the store and by lowering all of it again, each from a copy
+of the recorded cache, so that both start from the same counted types. The second compares each function with the version
+that fits: its code, and what it asked and told (VELT_KEPT_CHECK). Of each pair these must be the same: output and exit
 code; what the program reaches outside itself; its functions, and its statics whose address counts, by symbol and contents
 (VELT_PROGRAM_PARTS); the source lines in its debug information; undefined symbols and linked libraries. The report has a line per golden: path, (functions taken, of),
 outcome. A build that can't go on with what it took stops (VELT_KEPT_STRICT)."""
@@ -40,9 +41,9 @@ def run(exe, cwd):
         return 'timeout', b'', b''
 
 class Built:
-    def __init__(self, src, exe, cache, kept):
+    def __init__(self, src, exe, cache, kept, check=False):
         env = dict(os.environ, VELT_STD=std, VELT_BUILD_CACHE=cache, VELT_BUILD_STAMP='off', VELT_LOWER_PROFILE='1',
-                   VELT_KEPT_FUNCTIONS='1' if kept else '0', VELT_KEPT_FROM_FIRST='1', VELT_KEPT_STRICT='1', VELT_PROGRAM_PARTS=exe + '.parts')
+                   VELT_KEPT_FUNCTIONS='1' if kept else '0', VELT_KEPT_FROM_FIRST='1', VELT_KEPT_STRICT='1', VELT_PROGRAM_PARTS=exe + '.parts', VELT_KEPT_CHECK='1' if check else '0')
         self.exe = exe
         try:
             p = subprocess.run([velt, 'build', src, '-o', exe], env=env, capture_output=True, timeout=300, cwd=os.path.dirname(src))
@@ -54,6 +55,8 @@ class Built:
         self.crashed = p.returncode not in (0, 1) or 'ICE' in said or 'internal compiler error' in said
         m = re.search(r'velt: (\d+) functions: (\d+) taken', said)
         self.taken = (int(m[2]), int(m[1])) if m else None
+        self.differs = re.findall(r'velt: kept check differs: (.*)', said)
+        self.compared = sum(map(int, re.findall(r'velt: kept check: (\d+) compared', said)))
         self.reaches = (re.findall(r'velt: reaches (.*)', said) or [None])[-1]
         self.said = '\n'.join(l for l in said.split('\n') if not l.startswith('velt'))[-1500:]
     def parts(self):
@@ -108,7 +111,7 @@ def check(src, t):
     with open(src, encoding='utf-8', errors='surrogateescape', newline='') as f:
         text = f.read()
     copy = os.path.join(cwd, f'zzkept_{os.getpid()}_{threading.get_ident()}.velt')
-    same, taken = 0, kept.taken
+    same, compared, taken = 0, 0, kept.taken
     try:
         shutil.copy(src, copy)
         before = t + '/before'
@@ -119,9 +122,14 @@ def check(src, t):
                 shutil.copytree(before, f'{t}/{to}{n}.cache')
             with open(copy, 'w', encoding='utf-8', errors='surrogateescape', newline='') as f:
                 f.write(edited(text, call, added))
-            plain = Built(copy, t + '/plain', f'{t}/plain{n}.cache', False)
+            plain = Built(copy, t + '/plain', f'{t}/plain{n}.cache', True, check=True)
             if not plain.ok:
+                if plain.crashed:
+                    return f'EDIT{n + 1} CRASH comparing ' + plain.said, None
                 continue
+            if plain.differs:
+                return f'EDIT{n + 1} CODE {len(plain.differs)} {[d[:400] for d in plain.differs[:4]]}', plain.taken
+            compared += plain.compared
             after = Built(copy, t + '/kept', f'{t}/kept{n}.cache', True)
             if not after.ok:
                 return f'EDIT{n + 1} BUILD ' + after.said, None
@@ -129,7 +137,7 @@ def check(src, t):
             if why:
                 return f'EDIT{n + 1} {why}', after.taken
             same, taken = same + 1, after.taken
-        return f'ok-edits{same}', taken
+        return f'ok-edits{same} {compared} compared', taken
     finally:
         if os.path.exists(copy):
             os.remove(copy)

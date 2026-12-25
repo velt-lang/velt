@@ -530,6 +530,24 @@ impl Keeper {
             });
             asked.push(pair.ok_or("no name for a file")?);
         }
+        // A build that takes it has only the functions that it tells of.
+        let callees: FxHashSet<FuncId> = (facts.iter())
+            .map(|t| &records.facts[*t as usize])
+            .filter_map(|m| match m.of {
+                Said::Func(g) if m.what == "callee" => Some(g),
+                _ => None,
+            })
+            .collect();
+        if let Some(g) = notes.functions().find(|g| *g != f && !callees.contains(g)) {
+            let of = cx.works.as_ref().and_then(|w| w.get(&g));
+            let of = of.map_or("?".into(), |w| format!("{:?}", w.say()));
+            let kind: String = of
+                .chars()
+                .filter(|c| !c.is_ascii_digit())
+                .take(60)
+                .collect();
+            return Err(format!("it calls a function it didn't tell of: {kind}"));
+        }
         let mut told = Vec::with_capacity(facts.len());
         for &t in facts {
             // Its frame says it.

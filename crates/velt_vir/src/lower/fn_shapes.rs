@@ -56,12 +56,6 @@ fn value_args(work: &Work) -> &[TyId] {
 impl Cx<'_> {
     /// The glue `g` (`FnLength` or `FnName`), built last.
     fn fn_table(&mut self, g: Glue) -> FuncId {
-        let id = self.find_fn_table(g);
-        super::record::called(id);
-        id
-    }
-
-    fn find_fn_table(&mut self, g: Glue) -> FuncId {
         let unit = self.intern(TyKind::Unit);
         self.fn_table_of(g, unit)
     }
@@ -69,11 +63,13 @@ impl Cx<'_> {
     /// The glue `g` of type `ty`, built last.
     pub(super) fn fn_table_of(&mut self, g: Glue, ty: TyId) -> FuncId {
         let work = Work::Glue(g, ty);
-        if let Some(&f) = self.work_map.get(&work) {
-            return f;
-        }
-        let f = self.new_built_last(&work, false);
-        self.fn_tables.push((f, work));
+        let known = self.work_map.get(&work).copied();
+        let f = known.unwrap_or_else(|| {
+            let f = self.new_built_last(&work, false);
+            self.fn_tables.push((f, work));
+            f
+        });
+        super::record::called(f);
         f
     }
 

@@ -166,6 +166,17 @@ fn a_shared_body_is_not_kept() {
     kept((SRC, PRINTED), (SRC, PRINTED));
 }
 
+/// A function calls a table of the program's functions, which is built last: it is made again for
+/// the kept caller.
+#[test]
+fn a_table_built_last_is_there_for_a_kept_caller() {
+    const SRC: &str =
+        include_str!("../../../tests/golden/lang/never_object_spread_after_any_write.velt");
+    const PRINTED: &str =
+        include_str!("../../../tests/golden/lang/never_object_spread_after_any_write.out");
+    kept((SRC, PRINTED), (SRC, PRINTED));
+}
+
 /// The drop of an `async` function's state and the program's entry know a poll function from the
 /// answer that gives them its state: what only that function reaches stays in the program (here
 /// the transfer of the error it rejects with, an entry of the class's table).
