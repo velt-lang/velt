@@ -293,7 +293,7 @@ impl FnLower<'_, '_> {
         match handler {
             Some(Some(ty)) => self.takes_error(ty, err),
             Some(None) => false,
-            None => match self.own_error(Some(err)) {
+            None => match self.may_leave(Some(err)) {
                 Some(t) => self.takes_error(t, err),
                 None => false,
             },

@@ -28,6 +28,7 @@ impl FnLower<'_, '_> {
         }
         let e = self.cx.gen_value_args(gty).1;
         self.cx.error_ty(Some(e)).is_some()
+            && self.cx.value_throws(gty)
             && can_throw::finally_may_throw(self.cx.hir.program(), &f.body.block)
     }
 

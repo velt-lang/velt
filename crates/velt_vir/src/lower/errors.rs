@@ -136,6 +136,15 @@ impl FnLower<'_, '_> {
         self.throws
     }
 
+    /// [`own_error`](Self::own_error) for a question: would such an error leave the function? With
+    /// one error type for every function the type doesn't say, and what is found is the answer.
+    pub(super) fn may_leave(&mut self, err: Option<TyId>) -> Option<TyId> {
+        match self.cx.hir.types().one_error {
+            Some(_) => self.throws,
+            None => self.own_error(err),
+        }
+    }
+
     /// An error that leaves a module state initializer (`ScopeKind::Uncaught`): print
     /// `Uncaught …` and end the process with 1.
     pub(super) fn uncaught_error(&mut self, err: Operand, from: TyId) {
@@ -276,7 +285,7 @@ impl FnLower<'_, '_> {
             ScopeKind::Uncaught | ScopeKind::CatchesNothing => Some(None),
             _ => None,
         });
-        let to = to.unwrap_or_else(|| self.own_error(Some(e)));
+        let to = to.unwrap_or_else(|| self.may_leave(Some(e)));
         to.is_some_and(|to| self.takes_error(to, e))
     }
 

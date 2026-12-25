@@ -8,6 +8,7 @@ pub(super) struct Cx<'h> {
     pub(super) hir: Whole<'h>,
     /// Which functions and function types throw (can_throw/), once asked, and the instances asked.
     pub(super) can_throw: Option<std::rc::Rc<super::can_throw::CanThrow>>,
+    pub(super) answered_shapes: super::can_throw::AnsweredShapes,
     pub(super) instances_throw: FxHashMap<(DefId, Vec<TyId>), bool>,
     /// The prelude's `Proxy` class type, once looked up (proxy_throws.rs).
     pub(super) prelude_proxy: Option<Option<TyId>>,

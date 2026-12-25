@@ -530,7 +530,7 @@ impl FnLower<'_, '_> {
         let Some((_, te)) = self.type_error_def().filter(|_| !self.user_body) else {
             return false;
         };
-        (self.own_error(Some(te))).is_some_and(|throws| self.takes_error(throws, te))
+        (self.may_leave(Some(te))).is_some_and(|throws| self.takes_error(throws, te))
     }
 
     /// The source's own read (`AnyGet`, slot 5) of the key at `kp` through the view whose source

@@ -567,7 +567,7 @@ impl FnLower<'_, '_> {
                 ScopeKind::Uncaught | ScopeKind::CatchesNothing => Some(false),
                 _ => None,
             });
-        handler.unwrap_or_else(|| self.own_error(None).is_some())
+        handler.unwrap_or_else(|| self.may_leave(None).is_some())
     }
 
     /// Does error type `t` hold only std's classes (`Error`, `TypeError`, …), or nothing?

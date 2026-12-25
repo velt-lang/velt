@@ -275,11 +275,6 @@ impl<'h> Cx<'h> {
         found
     }
 
-    /// Sema's anonymous def with exactly these (concrete) fields, if lowering sees one.
-    pub(super) fn concrete_anon(&self, key: &[(String, TyId, bool, bool)]) -> Option<DefId> {
-        self.hir.anon_shapes().get(key).copied()
-    }
-
     /// The type deferred type `op` (concrete arguments) reduces to: sema's entry for it
     /// (`hir::Program::type_ops`), looked up as written or with canonical arguments. Sema
     /// reduces every one an instantiation reaches, except for a generic function value at other

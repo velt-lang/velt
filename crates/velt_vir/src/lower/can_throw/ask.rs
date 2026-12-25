@@ -35,7 +35,8 @@ impl Cx<'_> {
         c
     }
 
-    /// Does a value of the function type `t`, whose type says it may, throw?
+    /// Does a value of the function type `t`, or a step of a generator of the type `t`, whose
+    /// type says it may, throw?
     pub(in crate::lower) fn value_throws(&mut self, t: TyId) -> bool {
         if off() {
             return true;
@@ -99,6 +100,9 @@ impl Cx<'_> {
         let t = self.subst(t, targs);
         match self.kind(t) {
             TyKind::FnPtr { throws, .. } => self.error_ty(Some(throws)).is_some(),
+            TyKind::Adt(_, args) if args.len() > 1 => {
+                self.error_ty(Some(args[1])).is_some() && self.value_throws(t)
+            }
             _ => true,
         }
     }
