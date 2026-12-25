@@ -22,6 +22,18 @@ use crate::hir::{TyId, TyKind};
 use crate::object_copies::holders::{value_parts, Holders};
 use crate::object_copies::{holds_by, Seen};
 
+/// An object type held as `any`, as [`Ctx::given_pairs`] looks at it.
+struct Given {
+    from: TyId,
+    /// The program writes a field of such an object, or of one within it.
+    written: bool,
+    /// It has code of its own ([`Ctx::runs_own_code`]).
+    own_code: bool,
+    /// It has each key written through an `any`. A plain object without one keeps what is written
+    /// beside its fields, as a copy does; an instance of a class never does.
+    keeps: bool,
+}
+
 impl Ctx<'_> {
     /// The pairs (value's type, target) of the generic casts of typed values the program could
     /// tell a copy at (module docs).
@@ -149,9 +161,8 @@ impl Ctx<'_> {
 
     /// The pairs of `sources` and the types dynamic values are given to without a cast
     /// (`Views::given`), as [`Self::member_pairs`], but for what a copy does and a view can't yet:
-    /// none at a type with functions in it, and none where the program deletes a key, or writes one
-    /// the object lacks, through an `any` that may hold it (#5791). `held`: may a value of a type
-    /// have become an `any`? The other types' places become places of a view (`Views::casts`).
+    /// none where the program deletes a key, or writes one the object lacks, through an `any` that
+    /// may hold it (#5791). `held`: may a value of a type have become an `any`? The other types' places become places of a view (`Views::casts`).
     pub(crate) fn given_pairs(
         &mut self,
         sources: &[TyId],
@@ -175,21 +186,17 @@ impl Ctx<'_> {
             }
         }
         let (mut own, mut told) = (Holders::default(), Holders::default());
-        // Of each object: could the program tell a copy of it, and has it each key written through
-        // an `any`? A plain object without one keeps what is written beside its fields, as a copy
-        // does; an instance of a class never does.
-        let of: Vec<(TyId, bool, bool)> = (sources.iter())
-            .map(|&s| {
-                let tells =
-                    self.runs_own_code(s, &mut own) || self.holds_written(s, &writes, &mut told);
-                let keeps =
-                    self.class_of(s).is_some() || dynamic.iter().all(|n| self.holds_key(s, n));
-                (s, tells, keeps)
+        let of: Vec<Given> = (sources.iter())
+            .map(|&s| Given {
+                from: s,
+                written: self.holds_written(s, &writes, &mut told),
+                own_code: self.runs_own_code(s, &mut own),
+                keeps: self.class_of(s).is_some() || dynamic.iter().all(|n| self.holds_key(s, n)),
             })
             .collect();
         let mut out = vec![];
         for t in given {
-            if self.declared_by_std(t) || self.runs_own_code(t, &mut own) {
+            if self.declared_by_std(t) {
                 continue;
             }
             // May the keys written through an `any` be the object's?
@@ -197,13 +204,21 @@ impl Ctx<'_> {
             if held && (deletes || dynamic.iter().any(|n| n.is_empty())) {
                 continue;
             }
+            // A function is the same one in a copy, and what it writes is among the writes: it tells
+            // no copy at a type that has functions itself, as an options object's.
+            let functions = self.runs_own_code(t, &mut own);
             let looked = looked.contains(&t) || self.holds_written(t, &writes, &mut told);
             let before = out.len();
-            out.extend(
-                (of.iter())
-                    .filter(|&&(s, tells, keeps)| s != t && (looked || tells) && (keeps || !held))
-                    .map(|&(s, ..)| (s, t)),
-            );
+            for g in &of {
+                let s = g.from;
+                let own_code = || match functions {
+                    true => self.class_of(s).is_some() || self.literal_struct(s),
+                    false => g.own_code,
+                };
+                if s != t && (looked || g.written || own_code()) && (g.keeps || !held) {
+                    out.push((s, t));
+                }
+            }
             if out.len() > before {
                 let places = sites.iter().filter(|s| s.0 == t).map(|s| s.1);
                 let places = places.filter(|&at| at != Span::DUMMY);
