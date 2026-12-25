@@ -144,6 +144,7 @@ pub(crate) struct ValueInstall {
 /// Decide which async closures are local, mark them (`FnDef::shares_captures`), and report the
 /// non-local ones that modify a captured variable.
 pub(crate) fn infer_local_async(cx: &mut Ctx) {
+    labels::trace_start();
     leftovers::std_then_program(cx, infer_local_async_walked);
 }
 
@@ -432,6 +433,12 @@ fn push_instance(cx: &Ctx, p: &mut Propagation, t: TyId, w: Why) {
         // A dynamic type holds what the program made dynamic (`Graph::dynamic`), not every type
         // and closure there is; the rest of the type (`Box<unknown>`) is as any other. A bare
         // `unknown` or `any` has no rest: as a heap root it would reach every type there is.
+        labels::trace(
+            cx,
+            &format!("DYNAMIC instance `{}`", cx.display(t)),
+            None,
+            &w,
+        );
         p.dynamic.push(w);
         if !types::is_dynamic(cx, t) {
             p.roots.push((t, w));
@@ -755,9 +762,11 @@ impl Propagation {
                     self.roots.push((t, w));
                 }
                 if types::dynamic_root(cx, t) {
+                    labels::trace(cx, "DYNAMIC inflow", Some((g.nodes[n], t)), &w);
                     self.dynamic.push(w);
                 }
                 if types::throws_dynamic(cx, t) {
+                    labels::trace(cx, "thrown inflow", Some((g.nodes[n], t)), &w);
                     self.thrown.push(w);
                 }
             }

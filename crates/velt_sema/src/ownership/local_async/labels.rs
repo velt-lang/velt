@@ -142,3 +142,57 @@ pub(super) fn share_fix(cx: &Ctx, name: &str, ty: TyId) -> String {
         ),
     }
 }
+
+thread_local! { static LEFT: std::cell::Cell<u32> = const { std::cell::Cell::new(0) }; }
+
+/// TRACE, not for merging: what crosses as a dynamic value, or as a thrown one, and why, first ones
+/// first (`VELT_CROSSING_TRACE`: how many lines each run of the pass prints).
+pub(super) fn trace_start() {
+    let n = std::env::var("VELT_CROSSING_TRACE")
+        .ok()
+        .and_then(|v| v.parse().ok());
+    LEFT.with(|l| l.set(n.unwrap_or(0)));
+    if n.is_some() {
+        eprintln!("CROSSING ---- run");
+    }
+}
+
+pub(super) fn trace(cx: &Ctx, what: &str, node: Option<(super::graph::Node, TyId)>, w: &Why) {
+    if LEFT.with(|l| l.get()) == 0 {
+        return;
+    }
+    LEFT.with(|l| l.set(l.get() - 1));
+    let place = |s: velt_common::Span| {
+        let m = cx.modules.iter().find(|m| m.file == s.file);
+        format!("{}:{}..{}", m.map_or("?", |m| m.path.as_str()), s.lo, s.hi)
+    };
+    let owner = |d: DefId| {
+        cx.try_fn(d)
+            .map_or("?".into(), |f| format!("{}@{}", f.name, place(f.span)))
+    };
+    let node = node.map(|(n, t)| {
+        use super::graph::Node as N;
+        let o = match n {
+            N::Lit(d) | N::Local(d, _) | N::Ret(d) => owner(d),
+            _ => String::new(),
+        };
+        format!("node {n:?} `{}` in {o}", cx.display(t))
+    });
+    eprintln!(
+        "CROSSING {what}: {} | at {} {:?} lib={} in_lib={} via={} made={} field={}",
+        node.unwrap_or_default(),
+        place(w.span),
+        w.boundary,
+        w.library,
+        w.in_library,
+        w.via.map_or("-".into(), |t| cx.display(t)),
+        w.made_dyn.map_or("-".into(), |(s, t)| format!(
+            "{} {}",
+            place(s),
+            t.map_or("thrown".into(), |t| cx.display(t))
+        )),
+        w.field
+            .and_then(|f| field_of(cx, f))
+            .map_or("-".into(), |f| format!("{}.{}", f.0, f.1)),
+    );
+}
