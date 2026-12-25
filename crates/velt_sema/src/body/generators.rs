@@ -372,8 +372,8 @@ impl FnCx<'_, '_> {
     }
 
     /// The `finally` of a `using` in a generator (`using.rs`): `if (GeneratorClosing(true)) {} else
-    /// { b }`. It may throw, as it runs where the body goes on: where the generator is closed or
-    /// dropped at a `yield` instead, it leaves the value to its drop.
+    /// { b }`. It may throw where the body goes on, and where the generator is closed at a `yield`
+    /// (velt_vir `async_fn/gen_close.rs`): where that is dropped, it leaves the value to its drop.
     fn unless_stopped(&mut self, b: &ast::Block) -> hir::Block {
         let hb = self.block(b);
         let bool_ = self.cx.ty.bool_;
