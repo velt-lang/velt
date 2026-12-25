@@ -536,7 +536,7 @@ const ALONE: &[(&str, &str, &str)] = &[
 fn a_program_reaching_one_module_links_its_object() {
     use velt_common::std_hooks::{prebuilt, HOOKS};
     let tested = |m: &str| m == "lang_hooks_prebuilt_probe" || ALONE.iter().any(|(t, ..)| *t == m);
-    // The executor's object, which no program reaches alone: tests/prebuilt_executor_native.rs.
+    // The executor's object needs others': tests/prebuilt_executor_native.rs.
     let native = |m: &'static str| {
         let object = prebuilt::object_of(m, false);
         object != prebuilt::EXECUTOR && prebuilt::for_target(object, false, false)

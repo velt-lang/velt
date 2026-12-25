@@ -47,7 +47,8 @@ async function main() {
 const TASKS_OUT: &str =
     "done b\ndone c\ndone a\n[ 60, 20, 40 ] 3 true\nmicrotask\nfulfilled,rejected 3\n";
 
-/// A callback C calls on a thread it starts, run by `main` below: its package's manifest.
+/// The manifest of the packages below, which call the platform's C library.
+#[cfg(unix)]
 const C_PACKAGE: &str = r#"import type { Package } from "velt/package";
 
 export const pkg: Package = {
@@ -57,7 +58,8 @@ export const pkg: Package = {
 };
 "#;
 
-/// Starts that thread and waits for it: std reaches the executor by hook, without async code.
+/// A callback C calls on a thread it starts, and waits for: std reaches the executor by hook, without async code.
+#[cfg(unix)]
 const CALLBACK: &str = r#"import { CFunction, CallbackContext, NativeCallback, Out, Ptr } from "velt/ffi";
 
 type Start = (ctx: CallbackContext) => Ptr<void> | null;
@@ -87,6 +89,31 @@ function onThread(): void {
     pthread_join(t.value, null);
   }
   calls += 1;
+}
+"#;
+
+/// An error thrown out of a function C calls: the executor reports it and ends the process.
+#[cfg(unix)]
+const C_THROWS: &str = r#"import { CFunction, Ptr } from "velt/ffi";
+
+declare c("c") function qsort(
+  base: i32[],
+  n: usize,
+  size: usize,
+  cmp: CFunction<(a: Ptr<void>, b: Ptr<void>) => i32>,
+): void;
+
+function picky(a: Ptr<void>, b: Ptr<void>): i32 {
+  throw new RangeError("not compared");
+}
+
+function main() {
+  console.log("sorting");
+  const xs: i32[] = [2, 1];
+  // SAFETY: `xs` has 2 elements of 4 bytes, which qsort only permutes.
+  unsafe {
+    qsort(xs, 2, 4, picky);
+  }
 }
 "#;
 
@@ -244,6 +271,16 @@ fn a_program_with_a_c_callback_links_the_object_unless_it_loads_the_executor() {
     for hooks in [&[][..], &[OFF]] {
         let (err, ran) = velt(dir, &alone, &[], hooks);
         assert_eq!(text(&ran.stdout), "called\n1\n", "{}", text(&ran.stderr));
+        assert_eq!(linked(&err), hooks.is_empty(), "{err}");
+    }
+    for hooks in [&[][..], &[OFF]] {
+        let (err, ran) = velt(dir, C_THROWS, &[], hooks);
+        assert_eq!(text(&ran.stdout), "sorting\n");
+        assert_eq!(
+            text(&ran.stderr),
+            "Uncaught RangeError: not compared at a.velt:11:3\n"
+        );
+        assert_eq!(ran.status.code(), Some(1));
         assert_eq!(linked(&err), hooks.is_empty(), "{err}");
     }
     let reads = format!(
