@@ -96,7 +96,8 @@ impl FnCx<'_, '_> {
         };
         let ret = self.cx.ty.option(proto_ty);
         let sty = s.ty;
-        if self.spreads_dynamic(sty) && self.cx.ty.opt_payload(sty).is_none() {
+        let dynamic = self.spreads_dynamic(sty) || self.cx.dynamic(sty).is_some();
+        if dynamic && self.cx.ty.opt_payload(sty).is_none() {
             return self.dynamic_prototype(s, ret, span);
         }
         if self.cx.ty.opt_payload(sty).is_some() {
@@ -186,9 +187,10 @@ impl FnCx<'_, '_> {
         self.mk(kind, ret, span)
     }
 
-    /// `Object.getPrototypeOf(v)` of an `any` or `object` `v` (of type `ret`): its class's
-    /// prototype, a record's (`null` when made by `Object.create(null)`), else the prelude's
-    /// `anyPrototype(v)` (arrays, objects; anything else is a `TypeError`).
+    /// `Object.getPrototypeOf(v)` of an `any`, `unknown` or `object` `v` (of type `ret`): its
+    /// class's prototype, a record's (`null` when made by `Object.create(null)`), else the
+    /// prelude's `anyPrototype(v)`. The prototype of a class Velt doesn't name (std's `Date`)
+    /// compares with others, and stops with a `TypeError` where it is shown.
     fn dynamic_prototype(&mut self, s: hir::Expr, ret: TyId, span: Span) -> hir::Expr {
         let record = self.cx.prelude_adt("Record");
         self.dynamic_class_match(
@@ -202,9 +204,8 @@ impl FnCx<'_, '_> {
                 match lw.class_proto(c) {
                     Some(p) => lw.new_prototype(&p, ret, span),
                     None => {
-                        let name = lw.cx.adt(c).map_or(String::new(), |a| a.name.clone());
-                        let lit = synth(ast::ExprKind::Lit(ast::Lit::Str(name)), span);
-                        hooks::any_prototype_unsupported(ty::Str::of(lit)).check(lw, span)
+                        let p = Proto::new(&lw.class_tag(c), "", "");
+                        lw.new_prototype(&p, ret, span)
                     }
                 }
             },
@@ -271,20 +272,28 @@ impl FnCx<'_, '_> {
                 format!("{} {{}}", ba.name)
             }
         };
-        // Where the class is written, not its `DefId`: std modules loaded earlier or later must not
-        // change the VIR. Among the program's own modules, which load in one order however std
-        // loads. Two classes at one place are the same class to `===` (no source rewrite copies a
-        // class under its own name).
-        let (name, span, module) = (&a.name, a.span, a.module);
-        let own_module = (self.cx.modules[..module.min(self.cx.modules.len())].iter())
-            .filter(|m| !m.is_std)
-            .count();
         Some(Proto {
-            tag: format!("class#{own_module}:{}:{name}", span.lo),
+            tag: self.class_tag(d),
             shown,
             text: "[object Object]".to_string(),
             array: false,
         })
+    }
+
+    /// What tells the prototype of class `d` apart: where the class is written, not its `DefId`:
+    /// std modules loaded earlier or later must not change the VIR. A std module by its path, the
+    /// program's own by their order, which is one however std loads. Two classes at one place are
+    /// the same class to `===` (no source rewrite copies a class under its own name).
+    fn class_tag(&self, d: DefId) -> String {
+        let Some(a) = self.cx.adt(d) else {
+            return String::new();
+        };
+        let before = &self.cx.modules[..a.module.min(self.cx.modules.len())];
+        let module = match self.cx.modules.get(a.module) {
+            Some(m) if m.is_std => m.path.clone(),
+            _ => before.iter().filter(|m| !m.is_std).count().to_string(),
+        };
+        format!("class#{module}:{}:{}", a.span.lo, a.name)
     }
 
     /// The prelude's `ObjectPrototype` type (`None`, reported: no prelude).

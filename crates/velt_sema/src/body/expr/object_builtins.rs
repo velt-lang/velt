@@ -138,7 +138,7 @@ impl FnCx<'_, '_> {
                 return Some(self.has_own(args, "Object.hasOwn", span));
             }
         }
-        if name == "getPrototypeOf" && self.first_arg_dynamic(args) {
+        if name == "getPrototypeOf" && self.dynamic_arg(args) {
             return Some(self.get_prototype_of(args, span));
         }
         // A property added to a value held as `object` or `any` (added_props.rs).
@@ -209,6 +209,12 @@ impl FnCx<'_, '_> {
         );
         self.check_args_loose(args);
         Some(self.error_expr(span))
+    }
+
+    /// Is the first of `args` an `any`, an `unknown` or an `object`?
+    fn dynamic_arg(&mut self, args: &[ast::Expr]) -> bool {
+        let t = args.first().and_then(|a| self.trial_type(a));
+        t.is_some_and(|t| self.spreads_dynamic(t) || self.cx.dynamic(t).is_some())
     }
 
     /// Does `ns` name the prelude's `Object` (not shadowed)?

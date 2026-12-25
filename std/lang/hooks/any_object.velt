@@ -149,8 +149,9 @@ export function anyEntries(o: any): [string, any][] {
 }
 
 /**
- * `Object.getPrototypeOf(v)` of an `any` (or `object`) `v` that holds no class instance: an
- * array's or an object's; anything else is not supported yet.
+ * `Object.getPrototypeOf(v)` of an `any`, `unknown` or `object` `v` that holds no class instance:
+ * an array's or an object's; a function's or a primitive's compares with others, and stops the
+ * program where it is shown.
  */
 export function anyPrototype(v: any): ObjectPrototype | null {
   if (v === null || v === undefined) {
@@ -162,9 +163,7 @@ export function anyPrototype(v: any): ObjectPrototype | null {
   if (typeof v === "object") {
     return Object.prototype;
   }
-  panic(
-    `TypeError: \`Object.getPrototypeOf\` of a ${typeof v} through \`any\` is not supported yet (#924)`,
-  );
+  return new ObjectPrototype(typeof v, "", "", false);
 }
 
 /** `Object.getPrototypeOf(r)` of an `any` holding a record: `null` for `Object.create(null)`'s. */
@@ -174,13 +173,6 @@ export function anyRecordPrototype(r: any): ObjectPrototype | null {
     return Object.prototype;
   }
   return null;
-}
-
-/** `Object.getPrototypeOf(v)` of an `any` holding an instance of class `name`, which Velt doesn't name. */
-export function anyPrototypeUnsupported(name: string): ObjectPrototype | null {
-  panic(
-    `TypeError: \`Object.getPrototypeOf\` of a ${name} through \`any\` is not supported yet (#924)`,
-  );
 }
 
 /** `Object.prototype.toString.call(v)` of an `any` (or `object`) `v` that holds no class instance. */

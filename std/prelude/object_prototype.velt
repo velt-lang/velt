@@ -13,7 +13,8 @@ import { objectPrototypeKey } from "velt/lang/hooks/record";
 export class ObjectPrototype {
   // Which prototype this is (`"Object"`, `"Map"`, `"class#0:12:Point"`).
   private tag: string;
-  // What `console.log` shows.
+  // What `console.log` shows; empty for a prototype whose texts Velt doesn't know, which only
+  // compares.
   private shown: string;
   // What `String(p)` gives.
   private text: string;
@@ -55,19 +56,30 @@ export class ObjectPrototype {
 
   /** How `console.log` shows the prototype (Node's `util.inspect.custom`). */
   [INSPECT](): string {
+    this.known();
     return this.shown;
   }
 
   /** Returns what `String(p)` gives for this prototype in JavaScript (`"[object Object]"`). */
   toString(): string {
+    this.known();
     return this.text;
   }
 
   /** Returns what `JSON.stringify` writes for this prototype: `[]` or `{}`. */
   toJSON(): string[] | Record<string, string> {
+    this.known();
     if (this.array) {
       return [];
     }
     return {};
+  }
+
+  // Stops where a prototype is shown whose texts Velt doesn't know.
+  private known(): void {
+    if (this.shown == "") {
+      const name = this.tag.slice(this.tag.lastIndexOf(":") + 1);
+      panic(`TypeError: showing the prototype of a ${name} is not supported yet (#924)`);
+    }
   }
 }
