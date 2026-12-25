@@ -56,6 +56,12 @@ pub(super) fn pays(sess: &Session, opts: &BuildOptions, loaded: &Loaded) -> bool
     false
 }
 
+/// Did the last check of the program take too many rounds for the unit? Told before the program is
+/// loaded, so that it is loaded once.
+pub(super) fn known_not(opts: &BuildOptions) -> bool {
+    last_rounds(opts).is_some_and(|r| r > MOST_ROUNDS)
+}
+
 /// The bytes of the program's own source files.
 fn own_size(sess: &Session, loaded: &Loaded) -> usize {
     let own = (loaded.modules.iter()).filter(|m| !m.is_std && m.package.is_none());
