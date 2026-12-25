@@ -13,9 +13,12 @@ export const NO_DEADLINE: i64 = 9007199254740991;
 
 /// The waits for input of one connection.
 export class ReadDeadline {
-  /// The deadline the timer was armed for, and the signal it aborts (with the stop signal it
-  /// was armed with).
+  /// The timer, the deadline it was armed for, and how many were armed so far: one serves the waits
+  /// with every stop signal.
+  private timer: AbortSignal | null = null;
   private armed: i64 = 0;
+  timers: i64 = 0;
+  /// The signal of the waits: the timer's or `stop`'s abort.
   private signal: AbortSignal | null = null;
   private stop: AbortSignal | null = null;
 
@@ -50,15 +53,22 @@ export class ReadDeadline {
       if (deadline == NO_DEADLINE) {
         return await conn.readableWithin(-1, stop);
       }
+      let t = this.timer;
       let s = this.signal;
-      if (s == null || s.aborted || this.armed > deadline || this.stop !== stop) {
+      if (t == null || t.aborted || this.armed > deadline) {
         const now = Date.now() as i64;
         if (now >= deadline) {
           return false;
         }
-        s = AbortSignal.any([stop, AbortSignal.timeout(deadline - now)]);
-        this.signal = s;
+        t = AbortSignal.timeout(deadline - now);
+        this.timer = t;
         this.armed = deadline;
+        this.timers++;
+        s = null;
+      }
+      if (s == null || s.aborted || this.stop !== stop) {
+        s = AbortSignal.any([stop, t]);
+        this.signal = s;
         this.stop = stop;
       }
       if (await conn.readableWithin(-1, s)) {

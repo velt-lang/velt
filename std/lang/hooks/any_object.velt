@@ -388,7 +388,7 @@ export function anyDeletePlain(o: any, key: any): boolean {
       );
     }
   }
-  return anyDelete(o, k);
+  return anyDelete(o, k, false);
 }
 
 /**

@@ -172,6 +172,12 @@ table! {
     lang_hooks_cpu => "lang/hooks/cpu",
     lang_hooks_cpu_found => "lang/hooks/cpu_found",
     lang_hooks_frozen => "lang/hooks/frozen",
+    lang_hooks_range_array => "lang/hooks/range_array",
+    lang_hooks_range_date => "lang/hooks/range_date",
+    lang_hooks_range_fixed => "lang/hooks/range_fixed",
+    lang_hooks_range_iter => "lang/hooks/range_iter",
+    lang_hooks_range_number => "lang/hooks/range_number",
+    lang_hooks_range_text => "lang/hooks/range_text",
     lang_hooks_proxy => "lang/hooks/proxy",
     lang_hooks_proxy_delete => "lang/hooks/proxy_delete",
     lang_hooks_proxy_literal => "lang/hooks/proxy_literal",
@@ -321,6 +327,7 @@ table! {
     gpu_vec3b => "gpu/vec3b",
     gpu_vec4b => "gpu/vec4b",
     gpu_fract => "gpu/fract",
+    gpu_atomic_add => "gpu/atomic_add",
     gpu_texture_2d => "gpu/texture_2d",
     gpu_writable_texture_2d => "gpu/writable_texture_2d",
     gpu_sampler => "gpu/sampler",
@@ -456,7 +463,8 @@ pub const PROXY_FN_KEYS: [&str; 3] = ["call", "apply", "bind"];
 /// callback of `then`, `catch` and `finally` on a promise held as `any`, a
 /// helper's `toArray()` for a spread of an `any`, a generator's `next()` and `return()` for a
 /// spread or an array pattern of one, or for one a typed function returns, the callback or comparator of an array method run on a
-/// proxy, the accessors of an object literal whose keys are known at run time):
+/// proxy, the accessors of an object literal whose keys are known at run time, the function
+/// `toJSON` an object of the program has as a member):
 /// their calls through `any` throw as a user module's do (sema `throws/any_calls.rs`, lowering's
 /// `any_threw.rs`), so the function's error reaches the caller.
 pub const ANY_CALL_MODULES: &[&str] = &[
@@ -469,6 +477,7 @@ pub const ANY_CALL_MODULES: &[&str] = &[
     "std/lang/hooks/any_generator_view",
     "std/lang/proxy/array_visit",
     "std/lang/proxy/array_order",
+    "std/encoding/json/own_hook",
     "std/lang/hooks/proxy_literal",
 ];
 
