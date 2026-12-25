@@ -313,7 +313,7 @@ fn mark_slots(cx: &mut Ctx, of: &[bool]) {
     // program's code made it: live with the code that reads it.
     let value = |d: &DefId| cx.objects.class_values.iter().any(|(_, g)| g == d);
     // Lowering initializes a slot whether or not code reads it: a check nothing lowers has std's
-    // where its code reads them, as a whole-program check does (`roots::seed`).
+    // where its code reads them (`roots::seed`), and in the set the walk gives (`add_slots`).
     let lowers = crate::body::lazy_std::lowers(cx);
     let slots = cx.unit_sums.slots.iter().filter(|_| lowers);
     let mut found: Vec<DefId> = slots
@@ -583,7 +583,24 @@ fn walk_units_live_set(cx: &mut Ctx) -> FxHashSet<DefId> {
     // the prelude and the modules live code reached into (a demanded hook's among them) import,
     // transitively (the loader's).
     cx.lazy.units_loaded_memo = import_closure(cx, &loaded);
+    if !crate::body::lazy_std::lowers(cx) {
+        add_slots(cx, &mut set);
+    }
     set
+}
+
+/// Adds the module slots of std's modules the program loads to `set`, what the walk of a check
+/// nothing lowers found: it doesn't go through what their initializers call, as a whole-program
+/// check doesn't, but they are the program's, checked with their modules whether or not code
+/// reads them. The passes ask whether the program has module state (`module_state::has_state`)
+/// and look at every initializer.
+fn add_slots(cx: &Ctx, set: &mut FxHashSet<DefId>) {
+    let loaded = |d: &&DefId| {
+        let place = cx.unit_sums.places.get(d.0 as usize);
+        place.is_some_and(|(_, m)| cx.lazy.units_loaded_memo.get(m as usize) == Some(&true))
+    };
+    let base = program_base(cx);
+    set.extend(cx.unit_sums.slots.iter().filter(|d| d.0 < base).filter(loaded));
 }
 
 /// `VELT_UNITS_WALK_CHECK`: every units walk that goes on from an earlier one is compared with a
