@@ -212,7 +212,7 @@ impl Ctx<'_> {
 
     /// Does type `t` mention an object type of a family (a base, an extension, or a type of
     /// either's layout)?
-    fn in_family(&self, t: TyId) -> bool {
+    pub(crate) fn in_family(&self, t: TyId) -> bool {
         let l = &self.objects.layouts;
         let mut hit = false;
         self.ty.visit(t, &mut |k| {
