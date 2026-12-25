@@ -366,7 +366,15 @@ impl Ctx<'_> {
         // its generic anonymous twin applied to the arguments; canonical, that is the object type
         // it spells out.
         let (ea, eb) = (self.without_readonly(a), self.without_readonly(b));
-        self.canon(ea) == self.canon(eb) || self.family_layout(a, b)
+        if self.canon(ea) == self.canon(eb) {
+            return true;
+        }
+        // Two interfaces with the same fields, one a function: its type has an error-set variable at
+        // each place it is written (`throws::vars`). As one type they have one set.
+        if self.fn_sites.use_vars && self.unify_err_vars(ea, eb) {
+            return true;
+        }
+        self.family_layout(a, b)
     }
 
     /// Field types of anonymous def `d`, over its own parameters.

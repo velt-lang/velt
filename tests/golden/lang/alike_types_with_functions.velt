@@ -1,0 +1,124 @@
+// check: no leaks
+// Two interfaces with the same fields are one type, also where a field is a function: a value of one
+// given to the other is the same object, whose writes both see. What a function stored through one
+// throws, a call through the other can catch.
+interface Props {
+  label?: string;
+  size: number;
+  onClick?: (n: number) => void;
+}
+
+interface Lib {
+  label?: string;
+  size: number;
+  onClick?: (n: number) => void;
+}
+
+function draw(p: Lib): string {
+  p.size += 1;
+  return `${p.label ?? "-"}:${p.size}`;
+}
+
+const seen: string[] = [];
+const mine: Props = {
+  size: 1,
+  onClick: (n) => {
+    seen.push("c" + n);
+  },
+};
+console.log(draw(mine), mine.size, draw(mine));
+const l: Lib = mine;
+l.label = "L";
+console.log(mine.label, l === mine, new Set<Props>([mine]).has(l));
+l.onClick?.(3);
+mine.onClick = (n) => {
+  seen.push("d" + n);
+};
+l.onClick?.(4);
+console.log(seen.join());
+
+class Bad extends Error {}
+
+interface H1 {
+  run: () => number;
+  n: number;
+}
+
+interface H2 {
+  run: () => number;
+  n: number;
+}
+
+const h1: H1 = {
+  run: () => {
+    throw new Bad("from h1");
+  },
+  n: 1,
+};
+
+function go(h: H2): string {
+  try {
+    h.n++;
+    return "ok" + h.run();
+  } catch (e) {
+    return e instanceof Bad ? "bad " + e.message : "other";
+  }
+}
+
+console.log(go(h1), h1.n, go({ run: () => 4, n: 0 }));
+type N1 = { v: number; next?: N1; f?: () => void };
+type N2 = { v: number; next?: N2; f?: () => void };
+
+const m = new Map<string, Props>([["a", mine]]);
+const g = (k: string): Lib | undefined => m.get(k);
+const got = g("a");
+if (got) {
+  got.size = 77;
+}
+console.log(mine.size, JSON.stringify(m.get("a")!));
+const fs: ((p: Props) => number)[] = [(p) => p.size];
+const f2: (p: Lib) => number = fs[0]!;
+console.log(f2({ size: 3 }));
+
+async function later(p: Lib): Promise<number> {
+  await null;
+  p.size = -1;
+  return p.size;
+}
+
+later(mine).then((x) => console.log(x, mine.size));
+
+interface Opt {
+  cb?: (() => string) | null;
+  tags: Map<string, () => number>;
+  deep: { on: () => void; k: number };
+}
+
+interface Opt2 {
+  cb?: (() => string) | null;
+  tags: Map<string, () => number>;
+  deep: { on: () => void; k: number };
+}
+
+const o1: Opt = { tags: new Map(), deep: { on: () => {}, k: 1 } };
+const o2: Opt2 = o1;
+o2.tags.set("a", () => 5);
+o2.deep.k = 9;
+o2.cb = () => "cb";
+console.log(o1.tags.get("a")!(), o1.deep.k, o1.cb!(), o1 === o2);
+const o3: Opt = {
+  cb: null,
+  tags: new Map(),
+  deep: {
+    on: () => {
+      throw new RangeError("on");
+    },
+    k: 1,
+  },
+};
+const o4: Opt2 = o3;
+try {
+  o4.deep.on();
+} catch (e) {
+  console.log((e as Error).name, o4 === o3);
+}
