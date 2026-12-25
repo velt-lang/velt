@@ -254,9 +254,15 @@ fn link_and_run_on_host() {
         assert_runs(&exe);
     }
 
-    // A missing symbol must surface the linker's own error text.
+    // A missing symbol must surface the linker's own error text. Of code the program reaches: the
+    // link drops the rest.
     let bad_rt_src = dir.join("empty_rt.rs");
-    std::fs::write(&bad_rt_src, "#[no_mangle] pub extern \"C\" fn unused() {}").unwrap();
+    std::fs::write(
+        &bad_rt_src,
+        "extern \"C\" { fn velt_main() -> i32; }\n\
+         #[no_mangle] pub extern \"C\" fn main() -> i32 { unsafe { velt_main() } }",
+    )
+    .unwrap();
     let bad_rt = dir.join(format!("bad_{}", velt_link::runtime_lib_name(&triple)));
     let st = command("rustc")
         .args(["--crate-type", "staticlib", "--crate-name", "bad", "-o"])

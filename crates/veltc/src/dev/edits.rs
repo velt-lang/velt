@@ -18,7 +18,7 @@ use velt_syntax::ast;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Snapshot {
     files: HashMap<PathBuf, File>,
-    /// Every other file of the build but std's (a path dependency's), by a hash of its text:
+    /// Every other file of the build but std's (a fetched package's), by a hash of its text:
     /// any change to one is a change the body-edit fast path does not take.
     others: Vec<(PathBuf, u64)>,
 }
@@ -68,7 +68,7 @@ impl std::fmt::Display for Edit {
 
 impl Snapshot {
     /// The program's own files of a build: those under the root module's directory that are not
-    /// std's (a path dependency's files outside it are a package's).
+    /// std's, and those of the packages it uses by path (`velt_loader::is_edited_here`).
     pub fn of_build(sess: &crate::driver::Session, root: &Path) -> Snapshot {
         Snapshot::of_build_after(sess, root, None)
     }
@@ -88,7 +88,7 @@ impl Snapshot {
             .filter(|(id, f)| !std.contains(id) && !f.is_deferred())
             .partition(|(_, f)| {
                 let path = std::fs::canonicalize(&f.path).unwrap_or_else(|_| f.path.clone());
-                path.starts_with(&dir)
+                path.starts_with(&dir) || velt_loader::is_edited_here(&path)
             });
         let own: Vec<_> = (own.iter())
             .map(|(_, f)| (f.path.as_path(), f.written()))
@@ -232,7 +232,7 @@ pub fn classify(old: &Snapshot, new: &Snapshot) -> Edit {
 /// when something else changed.
 pub fn located(old: &Snapshot, new: &Snapshot) -> Result<Vec<(PathBuf, String)>, String> {
     if old.others != new.others {
-        return Err("a file outside the program's directory changed".into());
+        return Err("a file of a fetched package changed".into());
     }
     let mut paths: Vec<&PathBuf> = old.files.keys().chain(new.files.keys()).collect();
     paths.sort();

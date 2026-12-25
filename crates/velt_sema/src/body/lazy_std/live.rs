@@ -245,10 +245,15 @@ struct Walk {
     program: bool,
     /// The names of its `noteStdUse(name)` calls.
     std_noted: Vec<String>,
+    /// The C functions whose address was taken (indexes of `Ctx::c_exports`).
+    exports: Vec<usize>,
     /// Its definitions with an `if (stdUsed(name) …)` block it left out, not noted when walked.
     std_guarded: Vec<(String, DefId)>,
     /// The type arguments it gives ([`sets`]).
     targs: Vec<TyId>,
+    /// The program's: each with the function, class or object type it is given to, `None` for a
+    /// method called through an interface or a type parameter's bound.
+    given: Vec<(Option<DefId>, TyId)>,
     /// Types a type parameter was given that hold no record ([`super::record_conversions`]).
     asked_records: FxHashSet<TyId>,
     /// Its definitions making an overload set, whose function it left out ([`sets`]).
@@ -526,6 +531,11 @@ fn add_walk(cx: &mut Ctx, w: Walk) {
     }
     for d in w.refs {
         mark(cx, bound.get(&d).copied().unwrap_or(d));
+    }
+    for i in w.exports {
+        if let Some(d) = cx.c_exports.get(i).map(|e| e.def) {
+            mark(cx, d);
+        }
     }
     let mut types = w.types;
     types.extend(w.formats.iter().chain(&w.texts));
