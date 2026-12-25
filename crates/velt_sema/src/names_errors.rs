@@ -2,6 +2,9 @@
 //! program that has the class (one that calls `Promise.any`) every `Error` could hold any value.
 //! Where the program makes no such error itself and writes no `errors`, what is in them is what the
 //! promises given to `Promise.any` were rejected with, and the types of those are known.
+//!
+//! A program that reads or writes a member by a key known only at run time, of an `any` or of a
+//! record (which may view an error), may get at the array: then the field may hold anything.
 
 use velt_syntax::ast::{self, Expr, ExprKind as E, Lit, ObjectProp as P, TypeExpr};
 use velt_syntax::ast::{TypeExprKind as T, VarDecl};
@@ -28,16 +31,22 @@ const NAMES: &[&str] = &[
 /// The types of what the fields `of` hold: as declared, but for the `errors` of an
 /// `AggregateError`, whose are the reasons it can have (module docs).
 pub(crate) fn field_types(cx: &Ctx, of: &[FieldInfo]) -> Vec<TyId> {
-    let class = cx.prelude_adt(CLASS);
     let mut out = vec![];
     for f in of {
-        let errors = f.name == FIELD && class.is_some() && f.private_to == class;
-        match (errors.then(|| reasons(cx)).flatten(), errors) {
-            (Some(known), true) => out.extend(known),
-            _ => out.push(f.ty),
+        match errors_field(cx, f) {
+            Some(known) => out.extend(known),
+            None => out.push(f.ty),
         }
     }
     out
+}
+
+/// What `f` holds if it is the `errors` of an `AggregateError` and that is known (module docs): the
+/// types of the reasons. `None` for another field.
+pub(crate) fn errors_field<'c>(cx: &'c Ctx, f: &FieldInfo) -> Option<&'c Vec<TyId>> {
+    let class = cx.prelude_adt(CLASS);
+    let errors = f.name == FIELD && class.is_some() && f.private_to == class;
+    errors.then(|| reasons(cx)).flatten()
 }
 
 /// The types of what the program's `Promise.any` calls may be rejected with; `None` when an
@@ -53,11 +62,14 @@ fn find_reasons(cx: &Ctx) -> Option<Vec<TyId>> {
     let mut out: Vec<TyId> = vec![];
     let mut known = true;
     let mut look = |e: &hir::Expr| {
-        let hir::ExprKind::Call {
-            callee: Callee::Def(d, targs),
-            ..
-        } = &e.kind
-        else {
+        let hir::ExprKind::Call { callee, args } = &e.kind else {
+            return;
+        };
+        // A member by a key known only at run time may be the array (`(e as any)[k]`).
+        if by_key(cx, callee) && !args.get(1).is_some_and(other_name) {
+            known = false;
+        }
+        let Callee::Def(d, targs) = callee else {
             return;
         };
         if !is_any(cx, *d) {
@@ -102,6 +114,33 @@ fn find_reasons(cx: &Ctx) -> Option<Vec<TyId>> {
         }
     }
     known.then_some(out)
+}
+
+/// Does a call of `callee` read or write the member its second argument names: of an `any`, of a
+/// record, which may be a view of an error, or of a `T` of a generic function (`t[k]`), which may be
+/// an `any` in a call of it?
+fn by_key(cx: &Ctx, callee: &Callee) -> bool {
+    use hir::Intrinsic as I;
+    match callee {
+        Callee::Intrinsic(i) => matches!(
+            i,
+            I::AnyGet | I::AnySet | I::AnyCall | I::AnyApplyThis | I::KeyRead | I::KeyWrite
+        ),
+        Callee::Def(m, _) => {
+            let record = cx.prelude_adt("Record");
+            record.is_some() && cx.try_fn(*m).is_some_and(|f| f.owner == record)
+        }
+        _ => false,
+    }
+}
+
+/// Is `key` known and none of [`NAMES`]? The compiler puts constant texts together (`"err" + "ors"`),
+/// which the source doesn't show as a name.
+fn other_name(key: &hir::Expr) -> bool {
+    match &key.kind {
+        hir::ExprKind::Lit(hir::Lit::Str(s)) => !NAMES.contains(&s.as_str()),
+        k => matches!(k, hir::ExprKind::Lit(_)),
+    }
 }
 
 /// Is `d` std's `promiseAny`?
