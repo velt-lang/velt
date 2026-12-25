@@ -10,6 +10,7 @@
 # Each ref is exported into $WORK/<sha> and built there (release) once. Needs valgrind and oha.
 set -eu
 : "${WORK:?set WORK to a work directory}"
+. "$(dirname "${BASH_SOURCE[0]}")/../pinned_zig.sh"
 mkdir -p "$WORK"
 export VELT_PREBUILT_HOOKS=0
 

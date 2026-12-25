@@ -462,6 +462,58 @@ describe("lint", () => {
   });
 });
 
+describe("workers", () => {
+  it("reads the lists", () => {
+    const m = read(
+      `workers: { process: ["src/store.ts"], perWorker: ["src/cache.velt"], checked: ["acme/ui"] }`,
+    );
+    expect(m.workers?.process).toEqual(["src/store.ts"]);
+    expect(m.toJson()).toContain(
+      `"workers":{"process":["src/store.ts"],"perWorker":["src/cache.velt"],"checked":["acme/ui"]}`,
+    );
+    expect(read("workers: {}").toJson()).toContain(`"workers":{}`);
+  });
+
+  it("refuses what the compiler does", () => {
+    expect(refusal(`workers: { proces: [] }`)).toContain("unknown key `proces`");
+    expect(refusal(`workers: ["src/a.ts"]`)).toContain("`workers` must be an object");
+    expect(refusal(`workers: { process: "src/a.ts" }`)).toBe(
+      "`workers.process` must be an array, not a string",
+    );
+    expect(refusal(`workers: { process: [1] }`)).toBe(
+      "`workers.process` entries must be strings, not a number",
+    );
+    expect(refusal(`workers: { process: ["src/a.ts", "src/A.ts"] }`)).toBe(
+      "`workers.process` lists `src/A.ts` twice",
+    );
+    expect(refusal(`workers: { process: ["src/a.ts"], perWorker: ["src/A.ts"] }`)).toBe(
+      "`workers` lists `src/a.ts` in both `process` and `perWorker`: pick one",
+    );
+    for (const path of [
+      "../a.ts",
+      "/a.ts",
+      "./a.ts",
+      "src//a.ts",
+      "src/a",
+      "src/.ts",
+      "c:/a.ts",
+      "",
+    ]) {
+      expect(refusal(`workers: { process: ["${path}"] }`)).toContain(
+        "must be a module file of the package",
+      );
+    }
+    expect(refusal(`workers: { perWorker: ["node_modules/x/index.js"] }`)).toContain(
+      "is a module of an npm package",
+    );
+    for (const name of ["", "./ui", "ui/", "a b"]) {
+      expect(refusal(`workers: { checked: ["${name}"] }`)).toContain(
+        "must be the name of a dependency",
+      );
+    }
+  });
+});
+
 describe("readWorkspaceFile", () => {
   function workspace(body: string): string {
     try {

@@ -48,6 +48,7 @@ export { Dependency } from "./manifest/dependency";
 export { gitUrlProblem } from "./manifest/git_url";
 export { HostConfig } from "./manifest/host_config";
 export { LintConfig } from "./manifest/lint_config";
+export { WorkersConfig } from "./manifest/workers_config";
 export { Manifest } from "./manifest/manifest";
 export { hasSources, NativeConfig } from "./manifest/native_config";
 export { prebuiltFile, prebuiltUrl, prebuiltUrlProblem } from "./manifest/prebuilt_url";

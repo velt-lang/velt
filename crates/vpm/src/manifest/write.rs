@@ -168,6 +168,13 @@ pub(super) fn to_velt(m: &Manifest) -> String {
         let cpu = build.cpu.iter().map(|c| format!("cpu: {}", string_lit(c)));
         fields.push(format!("build: {}", inline_object(cpu)));
     }
+    if let Some(workers) = &m.workers {
+        let lists = worker_lists(workers).map(|(field, list)| {
+            let list: Vec<String> = list.iter().map(|s| string_lit(s)).collect();
+            format!("{field}: [{}]", list.join(", "))
+        });
+        fields.push(format!("workers: {}", inline_object(lists)));
+    }
     let text = format!(
         "{TYPES_IMPORT}\n\nexport const pkg: Package = {};\n",
         multiline_object(fields.into_iter())
@@ -359,7 +366,22 @@ pub(super) fn to_json(m: &Manifest) -> Value {
         }
         out.insert("build".into(), Value::Object(o));
     }
+    if let Some(workers) = &m.workers {
+        let lists = worker_lists(workers).map(|(field, list)| (field.to_string(), json!(list)));
+        out.insert("workers".into(), Value::Object(lists.collect()));
+    }
     Value::Object(out)
+}
+
+/// The lists of `workers` that have entries, by field.
+fn worker_lists(w: &super::WorkersConfig) -> impl Iterator<Item = (&'static str, &Vec<String>)> {
+    [
+        ("process", &w.process),
+        ("perWorker", &w.per_worker),
+        ("checked", &w.checked),
+    ]
+    .into_iter()
+    .filter(|(_, list)| !list.is_empty())
 }
 
 /// `{ … }` with one property per line (`velt fmt` joins it when it fits on one line).

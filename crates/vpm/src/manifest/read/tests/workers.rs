@@ -135,3 +135,21 @@ fn workers_unknown_keys_and_types_are_errors() {
         "{message}"
     );
 }
+
+#[test]
+fn workers_are_written_back() {
+    let lists = r#"workers: { process: ["src/a.ts"], perWorker: ["src/b.ts"], checked: ["ui"] }"#;
+    for (text, json) in [
+        (
+            lists,
+            r#"{"process":["src/a.ts"],"perWorker":["src/b.ts"],"checked":["ui"]}"#,
+        ),
+        ("workers: {}", "{}"),
+    ] {
+        let manifest = Manifest::parse(&with(text)).unwrap();
+        let written = manifest.to_velt();
+        assert_eq!(Manifest::parse(&written).unwrap(), manifest, "{written}");
+        let json: serde_json::Value = serde_json::from_str(json).unwrap();
+        assert_eq!(manifest.to_json()["workers"], json);
+    }
+}
