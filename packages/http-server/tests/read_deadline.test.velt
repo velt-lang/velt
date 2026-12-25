@@ -1,9 +1,29 @@
 // `ReadDeadline` (src/read_deadline.velt): one timer for a connection's waits, also when they end by
 // different stop signals in turn, as an HTTP/2 connection's do with and without streams.
-import { connect, listen } from "velt/net";
+import { connect, listen, TcpStream } from "velt/net";
 import { AbortController } from "velt/task";
 import { describe, expect, it } from "velt/test";
 import { ReadDeadline } from "../src/read_deadline";
+
+/// How `wait` ends: true with input there. It may say so when there is none (`readableWithin`: the
+/// system told of bytes that were read meanwhile), and is asked again then, as a connection does.
+async function input(s: TcpStream, wait: () => Promise<bool>): Promise<bool> {
+  const buf: u8[] = Buffer.alloc(8);
+  while (await wait()) {
+    if (s.tryRead(buf) != 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/// Leaves `s` looking readable with nothing there: its one byte is read into a buffer it fills.
+async function looksReadable(c: TcpStream, s: TcpStream): Promise<void> {
+  await c.write("x");
+  await s.readable();
+  const one: u8[] = Buffer.alloc(1);
+  expect(s.tryRead(one)).toBe(1);
+}
 
 describe("ReadDeadline", () => {
   it("keeps its timer for waits with another stop signal and a later deadline", async () => {
@@ -25,7 +45,9 @@ describe("ReadDeadline", () => {
     }
     expect(waits.timers).toBe(1);
     // An earlier deadline needs a timer of its own, and ends the wait.
-    expect(await waits.readable(s, (Date.now() as i64) + 5, server.signal)).toBe(false);
+    await looksReadable(c, s);
+    const soon = (Date.now() as i64) + 5;
+    expect(await input(s, () => waits.readable(s, soon, server.signal))).toBe(false);
     expect(waits.timers).toBe(2);
     // A timer still pending from a wait with an earlier deadline doesn't end one with a later one.
     const t0 = Date.now() as i64;
@@ -39,10 +61,11 @@ describe("ReadDeadline", () => {
     await s.read();
     // Either signal ends a wait with it, long before its deadline.
     const begun = Date.now() as i64;
-    const first = waits.readable(s, begun + 60000, server.signal);
+    await looksReadable(c, s);
+    const first = input(s, () => waits.readable(s, begun + 60000, server.signal));
     server.abort();
     expect(await first).toBe(false);
-    const second = waits.readable(s, begun + 60000, other.signal);
+    const second = input(s, () => waits.readable(s, begun + 60000, other.signal));
     other.abort();
     expect(await second).toBe(false);
     expect((Date.now() as i64) - begun < 30000).toBe(true);

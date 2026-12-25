@@ -237,14 +237,16 @@ export function extraSpread(): ExtraKeys {
 @cold
 export function extraEntries(list: any[], from: u64, own: string[]): ExtraKeys {
   const e = new ExtraKeys(undefined);
+  const order: string[] = [];
   for (let i = from as usize; i < list.length; i += 2) {
     const k = list[i] as string;
-    e.order.push(k);
+    order.push(k);
     if (indexIn(own, k) < 0) {
       e.names.push(k);
       e.values.push(list[i + 1]);
     }
   }
+  e.order = order;
   return e;
 }
 
