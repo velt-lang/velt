@@ -4,10 +4,13 @@
 //!
 //! It is made in two steps, as the last part is each program's own ([`Digests::own`] has the first
 //! two). What goes in, in this order:
-//! 1. The definition as [`Contents::of`] writes it: name, signature, body, places (offsets in the
-//!    file). The program's own numbers are left out there.
+//! 1. The definition as [`Contents::of_moved`] writes it: name, signature, body, places. The
+//!    program's own numbers are left out there. The places count from where the definition starts,
+//!    and the lines they are on from its line ([`Digests::lines`]): a line added above changes no
+//!    digest. Where it starts is beside the digest ([`Own::start`]), for whoever goes by lines.
 //! 2. Those numbers, in the order they came, each as what it means ([`Digests::aside`]): a
-//!    definition by its name, a type by its structure ([`Digests::ty`]), a file by its path, an
+//!    definition by its name, a type by its structure ([`Digests::ty`]), a file by its path, a
+//!    place in another file by path, line and column, an
 //!    implementation by its interface and type, a C export and a slot by name.
 //! 3. What the program's tables say of it ([`Digests::beside`]): sets by their name where they
 //!    have it, then the tables' entries, then its decorators.
@@ -21,16 +24,34 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
 use rustc_hash::FxHashMap;
-use velt_common::FileId;
+use velt_common::{FileId, Room, Span};
 
 use crate::hir::{
     AdtKind, ConstTree, DecoratorTarget, Def, DefId, FnWrapped, FreshClosure, Program, TyId,
     TyKind, TyOp,
 };
-use crate::{Aside, Contents};
+use crate::{Aside, Contents, Near};
 
 /// 128 bits, the same for one compiler: a store's key names the compiler.
 pub type Digest = u128;
+
+/// What digests go by of the program's files.
+pub trait Files {
+    /// The path of a file as every program names it (std's below its root).
+    fn path(&self, file: FileId) -> String;
+    /// Where each of its lines starts, in order; nothing for a file that isn't known.
+    fn lines(&self, file: FileId) -> &[u32];
+    /// The spare blanks its columns leave out.
+    fn room(&self, file: FileId) -> Option<&Room>;
+}
+
+/// What a definition itself says ([`Digests::own`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Own {
+    pub digest: Digest,
+    /// Where it starts, which the digest doesn't tell; `None` when it has no place of its own.
+    pub start: Option<Span>,
+}
 
 /// A type's digest, and the outermost object type being read that it goes back to
 /// ([`Digests::open`]).
@@ -43,8 +64,7 @@ struct Ty {
 /// Works out digests of `p`'s definitions; what it found of the types serves the next.
 pub struct Digests<'p> {
     p: &'p Program,
-    /// The path of a file as every program names it (std's below its root).
-    path: Box<dyn Fn(FileId) -> String + 'p>,
+    files: Box<dyn Files + 'p>,
     contents: Contents,
     tys: FxHashMap<TyId, Digest>,
     /// The object types without a name being read, outermost first: one that is met again is its
@@ -63,10 +83,10 @@ fn hashed(x: impl Hash) -> Digest {
 }
 
 impl<'p> Digests<'p> {
-    pub fn new(p: &'p Program, path: impl Fn(FileId) -> String + 'p) -> Self {
+    pub fn new(p: &'p Program, files: impl Files + 'p) -> Self {
         Digests {
             p,
-            path: Box::new(path),
+            files: Box::new(files),
             contents: Contents::default(),
             tys: FxHashMap::default(),
             open: vec![],
@@ -74,21 +94,53 @@ impl<'p> Digests<'p> {
     }
 
     /// The digest of `d` (module docs); `None` where it mentions what only this program knows.
-    pub fn of(&mut self, d: DefId) -> Option<Digest> {
+    pub fn of(&mut self, d: DefId) -> Option<Own> {
         let own = self.own(d)?;
-        self.with_tables(own, d)
+        let digest = self.with_tables(own.digest, d)?;
+        Some(Own { digest, ..own })
     }
 
     /// What the definition itself says (parts 1 and 2 of the module docs): the same in every
     /// program that checked it, so std's unit can keep it. (A function left unchecked,
     /// `Program::unchecked`, has no body.)
-    pub fn own(&mut self, d: DefId) -> Option<Digest> {
+    pub fn own(&mut self, d: DefId) -> Option<Own> {
         let mut contents = std::mem::take(&mut self.contents);
-        let (bytes, aside) = contents.of(self.p.def(d));
-        let said = hashed(bytes);
+        let (bytes, aside, near) = contents.of_moved(self.p.def(d));
+        let said = hashed((bytes, near.map(|n| self.lines(n))));
         let meant: Option<Vec<Digest>> = aside.iter().map(|a| self.aside(*a)).collect();
         self.contents = contents;
-        Some(hashed((said, meant?)))
+        Some(Own {
+            digest: hashed((said, meant?)),
+            start: near.map(|n| n.start),
+        })
+    }
+
+    /// Where the lines and spare blanks of a part of a file are, from where the definition starts:
+    /// with the distance of a place from there, this decides its line, counted from the
+    /// definition's, and its column.
+    fn lines(&self, near: Near) -> Digest {
+        let from = |at: u32| i64::from(at) - i64::from(near.start.lo);
+        let lines = self.files.lines(near.start.file);
+        // From the line of the first place on.
+        let first = (lines.partition_point(|&l| l <= near.first)).saturating_sub(1);
+        let last = lines.partition_point(|&l| l <= near.last);
+        let lines = lines.get(first..last).unwrap_or_default();
+        let begin = lines.first().copied().unwrap_or(near.first);
+        let gaps: Vec<_> = (self.files.room(near.start.file).into_iter())
+            .flat_map(|r| r.gaps(begin, near.last))
+            .map(|(at, len)| (from(at), len))
+            .collect();
+        hashed((lines.iter().map(|&l| from(l)).collect::<Vec<_>>(), gaps))
+    }
+
+    /// A place by its file, line and column.
+    fn at(&self, at: Span) -> Digest {
+        let lines = self.files.lines(at.file);
+        let line = lines.partition_point(|&l| l <= at.lo);
+        let begin = line.checked_sub(1).map_or(0, |l| lines[l]);
+        let room = (self.files.room(at.file)).map_or(0, |r| r.within(begin, at.lo));
+        let len = at.hi.wrapping_sub(at.lo);
+        hashed((self.files.path(at.file), line, at.lo - begin - room, len))
     }
 
     /// The digest of `d`, whose own part ([`Self::own`]) is `own`, in this program: what its tables
@@ -188,7 +240,8 @@ impl<'p> Digests<'p> {
         Some(match a {
             Aside::Def(d) => self.def(d)?.digest,
             Aside::Ty(t) => self.ty(t)?,
-            Aside::File(f) => hashed((self.path)(f)),
+            Aside::File(f) => hashed(self.files.path(f)),
+            Aside::At(s) => self.at(s),
             Aside::Impl(i) => {
                 let p = self.p;
                 let i = p.impls.get(i as usize)?;

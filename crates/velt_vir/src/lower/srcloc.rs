@@ -12,7 +12,9 @@
 //! per direct call site (`Work::Tracked`) whose panics report the call site, a larger one takes
 //! it as a parameter (`ARG_LOC`; see track_caller.rs).
 
-use velt_common::{Room, SourceFile, SourceMap, Span};
+use std::sync::Arc;
+
+use velt_common::{FileId, Room, SourceFile, SourceMap, Span};
 use velt_sema::property_order::SYMBOL_KEY_PREFIX;
 
 use super::hook_calls::{self as hooks, ty, HookTy};
@@ -127,13 +129,23 @@ impl LocMap {
         }
     }
 
+    /// Where each line of file `i` starts.
+    fn starts(&self, i: usize) -> Option<&[u32]> {
+        Some(self.line_starts.get(i)?.get_or_init(|| {
+            let file = self.unread.get(i).and_then(Option::as_ref);
+            file.map_or_else(|| vec![0], |f| line_starts_of(f.text()))
+        }))
+    }
+
+    /// The paths of the files, for debug info.
+    pub(super) fn files_of(this: Arc<LocMap>) -> Vec<String> {
+        Arc::try_unwrap(this).map_or_else(|m| m.files.clone(), |m| m.files)
+    }
+
     /// Location of the start of `span`; `None` for unknown files.
     pub(super) fn loc(&self, span: Span) -> Option<SrcLoc> {
         let i = span.file.0 as usize;
-        let starts = self.line_starts.get(i)?.get_or_init(|| {
-            let file = self.unread.get(i).and_then(Option::as_ref);
-            file.map_or_else(|| vec![0], |f| line_starts_of(f.text()))
-        });
+        let starts = self.starts(i)?;
         let line = starts.partition_point(|&s| s <= span.lo).max(1);
         let start = starts[line - 1];
         let col = span.lo - start - self.rooms[i].within(start, span.lo) + 1;
@@ -155,11 +167,6 @@ impl LocMap {
     /// The path of `file` as texts of the program show it.
     pub(super) fn shown_path(&self, file: velt_common::FileId) -> Option<&str> {
         self.shown.get(file.0 as usize).map(String::as_str)
-    }
-
-    /// [`Self::shown_path`] of every file, by number.
-    pub(super) fn shown_paths(&self) -> Vec<String> {
-        self.shown.clone()
     }
 
     /// Whether `loc` lies in a standard-library file.
@@ -200,6 +207,25 @@ impl LocMap {
             .get(loc.file as usize)
             .map_or("?", |s| s.as_str());
         format!("{path}:{}:{}", loc.line, loc.col)
+    }
+}
+
+/// The files as the digests of definitions go by them; without a source map nothing has a place.
+pub(super) struct DigestFiles(pub(super) Option<Arc<LocMap>>);
+
+impl velt_sema::Files for DigestFiles {
+    fn path(&self, file: FileId) -> String {
+        let path = self.0.as_ref().and_then(|m| m.shown_path(file));
+        path.unwrap_or_default().to_string()
+    }
+
+    fn lines(&self, file: FileId) -> &[u32] {
+        let lines = self.0.as_ref().and_then(|m| m.starts(file.0 as usize));
+        lines.unwrap_or_default()
+    }
+
+    fn room(&self, file: FileId) -> Option<&Room> {
+        self.0.as_ref()?.rooms.get(file.0 as usize)
     }
 }
 

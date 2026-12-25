@@ -217,7 +217,7 @@ impl<'h> Cx<'h> {
             funcs,
             externs: self.externs,
             statics: self.statics,
-            files: self.locs.map(|m| m.files).unwrap_or_default(),
+            files: self.locs.map(srcloc::LocMap::files_of).unwrap_or_default(),
             debug_types: self.debug.map(|d| d.types).unwrap_or_default(),
         }
     }

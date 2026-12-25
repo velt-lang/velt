@@ -52,7 +52,7 @@ pub(crate) fn lower_program_cycle_sites(
 /// first, so it is only as stable as the pass's order of asking.)
 #[derive(Default)]
 struct Handed {
-    locs: Option<srcloc::LocMap>,
+    locs: Option<std::sync::Arc<srcloc::LocMap>>,
     value_params: Option<std::rc::Rc<velt_sema::value_params::ValueParams>>,
     field_writes: Option<std::rc::Rc<super::replaceable::FieldWrites>>,
     known_calls: Option<std::rc::Rc<super::known_calls::KnownCalls>>,
@@ -77,7 +77,7 @@ impl Handed {
 
     /// Give the answers to the next pass; the source locations are returned, for the pass to
     /// set with its other options.
-    fn give(self, cx: &mut Cx) -> Option<srcloc::LocMap> {
+    fn give(self, cx: &mut Cx) -> Option<std::sync::Arc<srcloc::LocMap>> {
         cx.value_params = self.value_params;
         cx.field_writes = self.field_writes;
         cx.known_calls = self.known_calls;
@@ -180,7 +180,7 @@ pub(super) fn lower_program_kept<'h>(
         cx.shapes.on = cx.shapes.wanted;
         cx.locs = locs.or_else(|| {
             opts.source_map
-                .map(|sm| srcloc::LocMap::new(sm, opts.std_root))
+                .map(|sm| std::sync::Arc::new(srcloc::LocMap::new(sm, opts.std_root)))
         });
         cx.debug = (opts.debug_info && cx.locs.is_some()).then(Default::default);
         if let (0, Some(seed)) = (pass, opts.counted_seed) {

@@ -207,7 +207,7 @@ pub(super) struct Cx<'h> {
     /// Class tables and the glue slots code dispatches (glue/slot_uses.rs).
     pub(super) glue_slots: glue::GlueSlots,
     /// Line tables when lowering with a source map (`lower_with`).
-    pub(super) locs: Option<srcloc::LocMap>,
+    pub(super) locs: Option<std::sync::Arc<srcloc::LocMap>>,
     /// Debug types of source variables (`LowerOptions::debug_info`, debug_vars.rs).
     pub(super) debug: Option<debug_vars::DebugTypes>,
     /// Memoized `tracks_caller` answers.

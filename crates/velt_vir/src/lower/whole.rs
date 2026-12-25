@@ -208,11 +208,8 @@ impl<'h> Whole<'h> {
     }
 
     /// Works out what sema says of definitions, for the answers to "def".
-    pub(super) fn digests(
-        self,
-        path: impl Fn(velt_common::FileId) -> String + 'h,
-    ) -> velt_sema::Digests<'h> {
-        velt_sema::Digests::new(self.0, path)
+    pub(super) fn digests(self, files: impl velt_sema::Files + 'h) -> velt_sema::Digests<'h> {
+        velt_sema::Digests::new(self.0, files)
     }
 
     /// The whole program, for what is worked out of all of it.

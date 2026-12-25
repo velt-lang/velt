@@ -101,7 +101,7 @@ impl Questions {
 
 /// The digests of the definitions functions asked about.
 pub(super) struct DefDigests<'h> {
-    known: FxHashMap<DefId, Option<velt_sema::Digest>>,
+    known: FxHashMap<DefId, Option<velt_sema::Own>>,
     of: velt_sema::Digests<'h>,
 }
 
@@ -619,17 +619,12 @@ impl super::Cx<'_> {
             .collect()
     }
 
-    /// What sema says of `d`, as another program says it (`velt_sema::Digests`).
-    fn digest(&self, d: DefId) -> Option<velt_sema::Digest> {
+    /// What sema says of `d`, as another program says it (`velt_sema::Digests`), and where it is.
+    fn digest(&self, d: DefId) -> Option<velt_sema::Own> {
         let mut known = self.digests.borrow_mut();
-        let DefDigests { known, of } = known.get_or_insert_with(|| {
-            let paths = (self.locs.as_ref()).map_or_else(Vec::new, |m| m.shown_paths());
-            let path =
-                move |f: velt_common::FileId| paths.get(f.0 as usize).cloned().unwrap_or_default();
-            DefDigests {
-                known: FxHashMap::default(),
-                of: self.hir.digests(path),
-            }
+        let DefDigests { known, of } = known.get_or_insert_with(|| DefDigests {
+            known: FxHashMap::default(),
+            of: (self.hir).digests(super::srcloc::DigestFiles(self.locs.clone())),
         });
         *known.entry(d).or_insert_with(|| of.of(d))
     }
@@ -733,7 +728,13 @@ impl super::Cx<'_> {
             }
             Said::Agg(a) => out.push_str(&self.agg_text(*a)),
             Said::Content(d) => match self.digest(*d) {
-                Some(digest) => _ = write!(out, "{digest:032x}"),
+                // The code compared has lines: where it starts counts here.
+                Some(own) => {
+                    _ = write!(out, "{:032x}", own.digest);
+                    if let Some((m, s)) = self.locs.as_ref().zip(own.start) {
+                        out.push_str(&m.loc(s).map(|l| m.describe(l)).unwrap_or_default());
+                    }
+                }
                 None => {
                     out.push('?');
                     return false;
