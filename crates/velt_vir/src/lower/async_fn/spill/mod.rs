@@ -254,10 +254,16 @@ fn layout(
             .collect();
         let off = lowest_free(base, u64::from(a), s, busy);
         placed.push((l, off, s));
-        map.insert(Local(l as u32), fields.len() as u32);
-        fields.push((f.locals[l].ty, off));
         end = end.max(off + s);
         align = align.max(a);
+    }
+    // Numbered in the order of the locals, not by place: code that names a field, this function's
+    // or a caller's that fills in the inputs, stays the same when another local's size changes
+    // (`velt dev` compares the code of a function that embeds another's state).
+    placed.sort_unstable();
+    for (l, off, _) in placed {
+        map.insert(Local(l as u32), fields.len() as u32);
+        fields.push((f.locals[l].ty, off));
     }
     let size = end.next_multiple_of(u64::from(align));
     let l = cx.checked_layout(format!("{name} state"), size, align, fields);

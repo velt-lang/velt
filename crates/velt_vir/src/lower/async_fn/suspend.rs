@@ -28,6 +28,7 @@ use velt_sema::hir::{self, DefId, Intrinsic, PassMode, TyId, TyKind, UseMode};
 use std::rc::Rc;
 
 use super::AsyncInfo;
+use crate::atomic::{AtomicCall, Order};
 use crate::lower::arg_moves::PartArg;
 use crate::lower::cleanup::Awaited;
 use crate::lower::hook_calls::{self as hooks, ty, HookTy};
@@ -72,9 +73,11 @@ impl FnLower<'_, '_> {
                     if self.cx.is_async_fn(*d) && !self.proxiable_receiver(*d, args) =>
                 {
                     let targs: Vec<TyId> = targs.iter().map(|&t| self.sub(t)).collect();
-                    let embeds = !self.awaits_anew(*d);
-                    if let Some(info) = embeds.then(|| self.cx.async_info(*d, &targs)).flatten() {
-                        return self.await_child(*d, targs, info, args);
+                    let anew = self.awaits_anew(*d);
+                    if !anew || self.told_of_swaps(*d, &targs) {
+                        if let Some(info) = self.cx.async_info(*d, &targs) {
+                            return self.await_child(*d, targs, info, args, anew);
+                        }
                     }
                 }
                 hir::Callee::Intrinsic(Intrinsic::YieldNow) => return self.await_yield(),
@@ -293,10 +296,12 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// Is a call of the program's async function `def` here made through its entry, as a promise
-    /// value, rather than embedded? In a loop of a program that `velt dev` runs: the caller, which
-    /// may never return (`main`'s `while (true)`), then holds neither the state's layout nor the
-    /// address of its code, and the next round starts what an edit made of the function (#6897).
+    /// Must an `await` here of the program's async function `def` call the version there is by then?
+    /// In a loop of a program that `velt dev` runs: the caller may never return (`main`'s
+    /// `while (true)`), and its code holds the layout of `def`'s state and the address of its poll
+    /// function, both of the version it was compiled with. Once functions were swapped, a round
+    /// calls the function through its entry, as a promise value, and starts what an edit made of
+    /// it (#6897). Until then the state is embedded as anywhere else ([`Self::told_of_swaps`]).
     pub(super) fn awaits_anew(&self, def: DefId) -> bool {
         let in_loop = |s: &Scope| matches!(s.kind, ScopeKind::Loop { .. });
         self.cx.jit
@@ -305,13 +310,53 @@ impl FnLower<'_, '_> {
             && !self.in_std()
     }
 
-    /// `await f(args)` with `f` compiled: the child state is embedded in this state.
+    /// Does this body know at an `await` of `def` whether functions were swapped since it began
+    /// ([`Self::note_swaps`]), and can it call `def` with the values its state would store? Not
+    /// where the entry takes a parameter another way or makes a copy of its own: such a call goes
+    /// through the entry every time.
+    fn told_of_swaps(&mut self, def: DefId, targs: &[TyId]) -> bool {
+        let f = self.cx.fn_def(def);
+        self.asyncx.as_ref().is_some_and(|a| a.swaps.is_some())
+            && f.captures.is_empty()
+            && (f.params.iter()).all(|p| {
+                let ty = self.cx.subst(p.ty, targs);
+                self.rest_tuple_of(def, f, p).is_none()
+                    && self.cx.reg_param(def, ty, p.mode).is_none()
+                    && !(p.mode == PassMode::Copy && self.cx.tracked(ty))
+            })
+    }
+
+    /// At the start of an async function of the program that awaits, in `velt dev`: how many swaps
+    /// there were ([`crate::tls::SWAPS_WORD`]). The code of a call made after a swap refers to
+    /// that swap's versions, so only a swap from here on makes it old.
+    pub(super) fn note_swaps(&mut self, f: &hir::FnDef, awaits: bool) {
+        if !self.cx.jit || !awaits || self.cx.in_std(f) {
+            return;
+        }
+        let now = self.swaps_now();
+        let at = self.copy_to_temp(now, Ty::U64);
+        self.actx().swaps = Some(at);
+    }
+
+    fn swaps_now(&mut self) -> Operand {
+        let word = Operand::Const(vir::Const::Static(self.cx.swaps_word()), Ty::Ptr);
+        let load = AtomicCall::Load {
+            bits: 64,
+            order: Order::Acquire,
+        };
+        self.atomic_call(load, vec![word])
+    }
+
+    /// `await f(args)` with `f` compiled: the child state is embedded in this state. `anew`: only
+    /// while no function was swapped since this body began; then `f`'s entry is called
+    /// ([`Self::awaits_anew`]).
     fn await_child(
         &mut self,
         def: DefId,
         targs: Vec<TyId>,
         info: AsyncInfo,
         args: &[hir::Expr],
+        anew: bool,
     ) -> Operand {
         let f = self.cx.fn_def(def);
         let modes: Vec<PassMode> = f.params.iter().map(|p| p.mode).collect();
@@ -319,12 +364,83 @@ impl FnLower<'_, '_> {
         if self.dead() {
             return unit();
         }
+        let ret = self.cx.async_result(f);
+        let ret = self.cx.subst(ret, &targs);
+        let throws = self.cx.fn_throws(f, &targs);
+        let at = self.asyncx.as_ref().and_then(|a| a.swaps);
+        let Some(at) = at.filter(|_| anew) else {
+            let sp = self.poll_child(def, targs, &info, vals, ret, throws);
+            return self.take_result(sp, ret, throws);
+        };
+        let held = match throws {
+            Some(e) => self.cx.intern(TyKind::Result(ret, e)),
+            None => ret,
+        };
+        let vt = self.cx.ty(held);
+        let raw = (vt != Ty::Unit).then(|| self.temp(vt));
+        let now = self.swaps_now();
+        let same = Rvalue::Binary(BinOp::Eq, now, Operand::Copy(Place::local(at)));
+        let same = self.rvalue_temp(Ty::Bool, same);
+        let (embedded, called, done) = (self.new_block(), self.new_block(), self.new_block());
+        self.branch(same, embedded, called);
+        self.switch_to(called);
+        let entry = self.cx.func(Work::Fn(def, targs.clone()));
+        let mut given = vec![];
+        for (p, v) in f.params.iter().zip(&vals) {
+            let Some(v) = v.clone() else { continue };
+            let ty = self.cx.subst(p.ty, &targs);
+            let by_ref = matches!(p.mode, PassMode::Borrow | PassMode::BorrowMut);
+            given.push(match self.cx.ty(ty) {
+                t @ Ty::Agg(_) if !by_ref => self.operand_addr(v, t),
+                _ => v,
+            });
+        }
+        let fut = self.temp(Ty::Ptr);
+        self.call(
+            vir::Callee::Func(entry),
+            given,
+            Some(Place::local(fut)),
+            false,
+        );
+        let slot = self.poll_heap(Operand::Copy(Place::local(fut)), held);
+        if let (Some(raw), Some(slot)) = (raw, slot) {
+            let v = Operand::Copy(Place::local(slot));
+            self.assign(Place::local(raw), Rvalue::Use(v));
+        }
+        self.goto(done);
+        self.switch_to(embedded);
+        let sp = self.poll_child(def, targs, &info, vals, ret, throws);
+        if let Some(raw) = raw {
+            let base = self.operand_place(sp, Ty::Ptr);
+            let v = Operand::Copy(proj(&base, Proj::Deref(vt)));
+            self.assign(Place::local(raw), Rvalue::Use(v));
+        }
+        self.goto(done);
+        self.switch_to(done);
+        match (raw, throws) {
+            (Some(raw), Some(e)) => self.check_awaited(raw, ret, e),
+            (Some(raw), None) => self.owned_result(Some(raw), ret),
+            (None, _) => unit(),
+        }
+    }
+
+    /// The state of `def` made of `vals` in this one and polled until it settled: its address, the
+    /// result at its start.
+    fn poll_child(
+        &mut self,
+        def: DefId,
+        targs: Vec<TyId>,
+        info: &AsyncInfo,
+        vals: Vec<Option<Operand>>,
+        ret: TyId,
+        throws: Option<TyId>,
+    ) -> Operand {
         let child = self.temp(Ty::Agg(info.state));
-        self.init_state(&info, &Place::local(child), vals, false);
+        self.init_state(info, &Place::local(child), vals, false);
         if let Some(a) = self.asyncx.as_mut() {
             a.awaited.push(child);
         }
-        let drop_fn = self.cx.func(Work::AsyncDrop(def, targs.clone()));
+        let drop_fn = self.cx.func(Work::AsyncDrop(def, targs));
         let (k, resume) = self.suspension();
         self.goto(resume);
         self.switch_to(resume);
@@ -340,9 +456,6 @@ impl FnLower<'_, '_> {
             lw.call(callee, vec![sp.clone(), cx], Some(Place::local(r)), false);
         });
         self.after_poll(k, Operand::Copy(Place::local(r)), move |lw| drop_child(lw));
-        let ret = self.cx.async_result(f);
-        let ret = self.cx.subst(ret, &targs);
-        let throws = self.cx.fn_throws(f, &targs);
         // The child's promise settled: one step before the caller goes on, as in Node.
         let stepped = self.await_step(move |lw| {
             let held = match throws {
@@ -357,12 +470,10 @@ impl FnLower<'_, '_> {
             }
         });
         // After a step the address is taken again (the state may have been polled anew).
-        let sp = if stepped {
-            self.addr(Place::local(child))
-        } else {
-            sp
-        };
-        self.take_result(sp, ret, throws)
+        match stepped {
+            true => self.addr(Place::local(child)),
+            false => sp,
+        }
     }
 
     /// The step of an `await` once its operand settled: the code after it runs one microtask
@@ -570,6 +681,18 @@ impl FnLower<'_, '_> {
     pub(in crate::lower) fn await_heap(&mut self, fut: Operand, pty: TyId) -> Operand {
         let ty = self.cx.promise_result(pty);
         let err = self.cx.promise_error(pty);
+        let slot_ty = self.cx.promise_slot(pty);
+        let res = self.poll_heap(fut, slot_ty);
+        match (res, err) {
+            (Some(r), Some(e)) => self.check_awaited(r, ty, e),
+            (Some(r), None) => self.owned_result(Some(r), ty),
+            (None, _) => unit(),
+        }
+    }
+
+    /// Polls the heap future `fut` (owned) until it settled: what its slot of type `slot_ty` held,
+    /// the future freed.
+    fn poll_heap(&mut self, fut: Operand, slot_ty: TyId) -> Option<vir::Local> {
         let f = self.copy_to_temp(fut, Ty::Ptr);
         let fp = Operand::Copy(Place::local(f));
         let (k, resume) = self.suspension();
@@ -583,7 +706,6 @@ impl FnLower<'_, '_> {
             lw.fut_poll_call(vec![fp.clone(), cx], Place::local(r));
         });
         self.after_poll(k, Operand::Copy(Place::local(r)), move |lw| drop_child(lw));
-        let slot_ty = self.cx.promise_slot(pty);
         let vt = self.cx.ty(slot_ty);
         let res = (vt != Ty::Unit).then(|| {
             let slot = self.rvalue_temp(
@@ -600,11 +722,7 @@ impl FnLower<'_, '_> {
                 lw.drop_glue(Place::local(r), slot_ty);
             }
         });
-        match (res, err) {
-            (Some(r), Some(e)) => self.check_awaited(r, ty, e),
-            (Some(r), None) => self.owned_result(Some(r), ty),
-            (None, _) => unit(),
-        }
+        res
     }
 }
 

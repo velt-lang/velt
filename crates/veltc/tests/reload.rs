@@ -456,6 +456,7 @@ reload_goldens! {
     shared_counter
     signature_change
     struct_field
+    swap_in_a_round
     type_changes
     view_shapes
     views_beside_literals

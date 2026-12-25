@@ -26,6 +26,7 @@ mod facts;
 mod kept;
 mod part;
 mod roles;
+mod told;
 mod trampoline;
 mod version;
 
@@ -372,6 +373,7 @@ impl DevSession {
             }
             self.swaps += 1;
         }
+        self.tell(keys.len());
         self.kept = Some(kept);
         Some(Ok(Reload::Swapped {
             functions: keys.len(),
@@ -428,6 +430,7 @@ impl DevSession {
                     self.install(&part.program, &define, false, &statics, share, timings)?;
                     self.swaps += 1;
                 }
+                self.tell(keys.len());
                 self.running = Some(facts);
                 Ok(Reload::Swapped {
                     functions: keys.len(),

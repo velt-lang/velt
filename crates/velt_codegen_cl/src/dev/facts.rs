@@ -453,7 +453,7 @@ fn symbol(program: &Program, f: u32) -> String {
 /// `velt_main` plus the user functions it calls or starts (not glue), a synchronous `main` through
 /// the root of its task (`_Gsync_main_root`). Where a script declares `main` and starts it itself
 /// (`main();`, as in Node), the function `velt_main` starts is the script's statements, and `main`
-/// counts with the state machine it runs as: it isn't called again either.
+/// counts too: it isn't called again either.
 fn main_keys(program: &Program, refs: &[(u32, bool)]) -> FxHashSet<String> {
     let mut keys = user_functions(program, refs);
     keys.insert("velt_main".to_string());
@@ -470,8 +470,11 @@ fn main_keys(program: &Program, refs: &[(u32, bool)]) -> FxHashSet<String> {
             && (user_functions(program, &references(f)).iter()).any(|k| state_of(k) == main)
     };
     if keys.iter().any(|k| state_of(k) == script) && program.funcs.iter().any(starts) {
-        let own = program.funcs.iter().map(|f| &f.symbol);
-        keys.extend(own.filter(|s| state_of(s) == main).cloned());
+        // An asynchronous one by its poll function alone: its entry holds the size of its state,
+        // which changes with that of a function it awaits in a loop.
+        let poll = format!("{main}$poll");
+        let is_async = program.funcs.iter().any(|f| f.symbol == poll);
+        keys.insert(if is_async { poll } else { main });
     }
     keys
 }
