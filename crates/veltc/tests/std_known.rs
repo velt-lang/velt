@@ -245,6 +245,87 @@ fn a_hook_of_another_std_that_isnt_loaded_is_noticed() {
     assert!(!t.check(&main).0.contains(beyond));
 }
 
+/// A check that takes the table asks the JSON generators only about types that aren't plain data:
+/// those they may refuse, and those whose readers and writers run code of the program's. A build
+/// needs the code of every type, so the two keep what was generated apart: each checks once.
+#[test]
+fn json_of_plain_data_is_checked_without_its_code() {
+    let t = Toolchain::new();
+    let program = |decl: &str| {
+        format!(
+            "{decl}\nfunction main() {{\n  const it = JSON.parse<Item>(process.argv[2] ?? \"\");\n  \
+             console.log(JSON.stringify(it));\n}}\n"
+        )
+    };
+    let main = t.dir.path().join("main.velt");
+    let run = |c: &mut Command| {
+        let said = text(&c.output().unwrap().stderr);
+        let lines = |start: &str| said.lines().filter(|l| l.starts_with(start)).count();
+        (lines("velt: generate") > 0, lines("velt: sema"), said)
+    };
+    let plain = "enum Kind { A, B }\ninterface Part { n: number; next: Part[]; }\n\
+                 type Item = { id: i64; kind: Kind; tags: string[]; part?: Part; at: Record<string, [bool, f64 | null]> };";
+    t.write("main.velt", &program(plain));
+    let (generated, _, said) = run(t.velt(&["check", "-v"]).arg(&main));
+    assert!(!generated, "{said}");
+    let (generated, _, said) = run(t
+        .velt(&["check", "-v"])
+        .arg(&main)
+        .env("VELT_STD_KNOWN", "off"));
+    assert!(generated, "{said}");
+    for (why, decl) in [
+        (
+            "a class",
+            "class Item { id = 0; toJSON(): string { return \"x\"; } }",
+        ),
+        (
+            "a union",
+            "type Item = { a: number } | { b: string } | null;",
+        ),
+        (
+            "a value that may be undefined",
+            "type Item = { a: number | undefined };",
+        ),
+        ("a number that can't be read", "type Item = { a: f16 };"),
+        (
+            "an enum without members",
+            "enum None {}\ntype Item = { a: None };",
+        ),
+        (
+            "a class in a field",
+            "class Part { n = 0; }\ntype Item = { parts: Part[] };",
+        ),
+    ] {
+        t.write("main.velt", &program(decl));
+        let (generated, _, said) = run(t.velt(&["check", "-v"]).arg(&main));
+        assert!(generated, "{why}: {said}");
+        t.same(&main);
+    }
+    // A package, whose check and build are of the same modules. A type of each sort: the check
+    // keeps the class's code, which is not all a build needs.
+    t.write(
+        "package.velt",
+        "import type { Package } from \"velt/package\";\n\
+         export const pkg: Package = { name: \"app\", version: \"0.1.0\" };\n",
+    );
+    std::fs::create_dir(t.dir.path().join("src")).unwrap();
+    let both = format!(
+        "class Own {{ id = 0; }}\n{}const own = JSON.parse<Own>('{{\"id\":1}}');\n",
+        program(plain)
+    );
+    for (edit, args) in [["check", "-v"], ["build", "-v"]]
+        .iter()
+        .cycle()
+        .take(4)
+        .enumerate()
+    {
+        // An edit, so that a build doesn't find its own output.
+        t.write("src/main.velt", &format!("{both}// {edit}\n"));
+        let (_, checks, said) = run(t.velt(args).current_dir(t.dir.path()));
+        assert!(checks == 1 && !said.contains("error"), "{args:?}: {said}");
+    }
+}
+
 /// `velt cache warm` makes the build cache's table for a std without one beside it, and again
 /// once that std is edited.
 #[test]
@@ -388,8 +469,14 @@ const KNOWN_HARD: &[&str] = &[
     "lang/errors/async_closure_settles_through_reached_calls.velt",
     "lang/errors/c_function_rules/main.velt",
     "lang/errors/error_message_getter_throws.velt",
+    "lang/errors/extended_layouts_keys_parse_base.velt",
+    "lang/errors/fetch_json_no_form.velt",
     "lang/errors/http_server/handler_writes_subarray.velt",
     "lang/errors/http_server/http_handler_callback_reach.velt",
+    "lang/errors/json_parse_no_form.velt",
+    "lang/errors/json_private_fields.velt",
+    "lang/errors/json_to_json_member.velt",
+    "lang/errors/json_union_errors.velt",
     "lang/errors/object_copies_dynamic_keys.velt",
     "lang/errors/object_copies_keys.velt",
     "lang/errors/rwlock_read_probe_m10.velt",

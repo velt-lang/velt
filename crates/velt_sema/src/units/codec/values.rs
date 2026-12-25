@@ -166,6 +166,16 @@ impl Codec for String {
     }
 }
 
+impl<T: Codec> Codec for std::rc::Rc<[T]> {
+    fn enc(&self, w: &mut Writer) {
+        w.uint(self.len() as u64);
+        self.iter().for_each(|x| x.enc(w));
+    }
+    fn dec(r: &mut Reader) -> Self {
+        Vec::dec(r).into()
+    }
+}
+
 impl Codec for std::rc::Rc<str> {
     fn enc(&self, w: &mut Writer) {
         w.uint(self.len() as u64);

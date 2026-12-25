@@ -220,6 +220,9 @@ impl<'a> Printer<'a> {
                 if m.is_private && !m.decl.sig.name.is_private_name() {
                     mods.push_str("private ");
                 }
+                if m.is_protected {
+                    mods.push_str("protected ");
+                }
                 if m.is_static {
                     mods.push_str("static ");
                 }
@@ -284,6 +287,8 @@ impl<'a> Printer<'a> {
         }
         let private = if f.is_private && !f.name.is_private_name() {
             "private "
+        } else if f.is_protected {
+            "protected "
         } else {
             ""
         };
@@ -291,6 +296,12 @@ impl<'a> Printer<'a> {
         // `declare x: T` (a field TypeScript emits no initializer for; the AST does not keep it).
         let declare = if has_modifier(self.src, f.span.lo, f.name.span.lo, "declare") {
             "declare "
+        } else {
+            ""
+        };
+        // Not in the AST either.
+        let is_override = if has_modifier(self.src, f.span.lo, f.name.span.lo, "override") {
+            "override "
         } else {
             ""
         };
@@ -317,6 +328,7 @@ impl<'a> Printer<'a> {
             private,
             is_static,
             declare,
+            is_override,
             readonly,
             self.prop_key(&f.name),
             optional,

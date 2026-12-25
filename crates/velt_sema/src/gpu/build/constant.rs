@@ -276,7 +276,7 @@ impl Builder<'_, '_> {
         for e in &elems {
             if plain.has_fields() {
                 match self.written_out(e, 0)? {
-                    Some(v) => made.push(self.held(v.e)),
+                    Some(v) => made.push(v.e),
                     None => return Err(self.not_written_out(&name, e.span)),
                 }
                 continue;

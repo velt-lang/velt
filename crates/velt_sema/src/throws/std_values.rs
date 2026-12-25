@@ -84,18 +84,7 @@ impl crate::body::FnCx<'_, '_> {
 
     /// The span of the local `l` is (through the captures of the enclosing closures).
     fn defining_local(&self, l: crate::hir::LocalId) -> Option<Span> {
-        let mut frames = std::iter::once(&self.f).chain(self.outer.iter().rev());
-        let mut f = frames.next()?;
-        let mut l = l;
-        for _ in 0..64 {
-            let i = l.0 as usize;
-            let def = f.locals.get(i)?;
-            if f.kinds.get(i) != Some(&crate::body::LocalKind::Capture) {
-                return Some(def.span);
-            }
-            l = f.captures.iter().find(|c| c.inner == l)?.outer;
-            f = frames.next()?;
-        }
-        None
+        let (f, l) = self.local_frame(l)?;
+        Some(f.locals.get(l.0 as usize)?.span)
     }
 }

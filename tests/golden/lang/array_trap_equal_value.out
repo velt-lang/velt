@@ -1,0 +1,59 @@
+-- strings
+set 0 b
+set 0 b
+set 0 b
+set 0 b
+-- numbers
+set 0 1
+set 0 0
+set 0 0
+set 0 -0
+set 0 -0
+set 0 -0
+-- nans
+set 0 NaN
+set 0 NaN
+-- bools
+set 0 true
+set 0 true
+-- maybe
+set 0 null
+set 0 a
+set 0 a
+set 0 null
+-- undef
+set 0 undefined
+set 0 a
+set 0 undefined
+set 0 undefined
+-- mixed
+set 0 1
+set 0 1
+set 0 1
+set 0 0
+set 0 0
+set 0 -0
+-- objects
+set 0 { x: 1 }
+set 0 { x: 1 }
+set 0 { x: 2 }
+-- arrays
+set 0 [ 1 ]
+-- compound
+set 0 2
+set 0 3
+set 0 0
+set 0 0
+-- nested
+2
+-- anys
+set 0 a
+set 0 a
+-- swap
+set 0 a
+set 1 a
+-- fns
+set 0 [Function: f]
+set 0 [Function: f]
+true [ { x: 2 }, { x: 5, extra: 'k' } ]
+[ 0, -0 ]

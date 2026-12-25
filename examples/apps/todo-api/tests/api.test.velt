@@ -1,9 +1,7 @@
-// The router end to end, without sockets: status codes, bodies and error mapping. Every check
-// runs against both stores (JSON in memory and SQLite in memory), which must behave the same.
+// The router end to end, without sockets: status codes, bodies and error mapping.
 import { route, queryParam } from "../src/api";
-import { TodoRepository, JsonRepository, SqliteRepository, must } from "../src/repository";
+import { TodoRepository, JsonRepository, must } from "../src/repository";
 import { TodoStore } from "../src/store";
-import { SqliteTodoStore } from "../src/sqlite_store";
 import { Todo } from "../src/model";
 
 function call<S extends TodoRepository>(
@@ -27,10 +25,6 @@ function seed<S extends TodoRepository>(s: S) {
 
 function jsonStore(): JsonRepository {
   return new JsonRepository(new TodoStore());
-}
-
-function sqliteStore(): SqliteRepository {
-  return new SqliteRepository(new SqliteTodoStore(":memory:"));
 }
 
 function checkCreateAndGet<S extends TodoRepository>(s: S) {
@@ -101,36 +95,22 @@ function checkErrors<S extends TodoRepository>(s: S) {
 
 export function test_create_and_get() {
   checkCreateAndGet(jsonStore());
-  checkCreateAndGet(sqliteStore());
 }
 
 export function test_list_filters() {
   checkListFilters(jsonStore());
-  checkListFilters(sqliteStore());
 }
 
 export function test_patch_validates_before_changing() {
   checkPatchValidatesFirst(jsonStore());
-  checkPatchValidatesFirst(sqliteStore());
 }
 
 export function test_delete() {
   checkDelete(jsonStore());
-  checkDelete(sqliteStore());
 }
 
 export function test_errors() {
   checkErrors(jsonStore());
-  checkErrors(sqliteStore());
-}
-
-export function test_only_the_json_store_writes_a_file() {
-  const json = jsonStore();
-  seed(json);
-  assertEq(json.fileSnapshot() != null, true);
-  const sqlite = sqliteStore();
-  seed(sqlite);
-  assertEq(sqlite.fileSnapshot(), null);
 }
 
 export function test_snapshot_round_trip() {

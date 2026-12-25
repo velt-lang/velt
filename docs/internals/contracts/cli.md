@@ -502,7 +502,8 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   `<target dir>/velt-build-cache`, limit 500M from `.cargo/config.toml`); the root gets a
   `CACHEDIR.TAG` on the first write when it is new, empty or holds only what the cache makes (a
   directory with other files is used, never adopted), and `velt clean --cache` and garbage
-  collection act only on a root that has it, removing only layout directories, `warm/` and the
+  collection act only on a root that has it, removing only layout directories, `warm/`,
+  `generate-host/` (source generators' hosts, counted and collected by the time of their `lock`) and the
   marker (the root too when it is then empty); layout `v5/<kind>/` (keys are BLAKE3 hashes)
   with kinds `cl` (Cranelift compiled functions, Cranelift's incremental-cache key with the
   Cranelift version), `stdfn` (the std cache below: objects of single std functions, file
@@ -800,7 +801,8 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   supervisor. It watches every file the build read (std and path dependencies included) plus
   `package.velt`/`velt.lock.json`, and new source files (`.velt`, `.ts`, `.tsx`) in their
   directories (OS file notifications, checked against mtime and length; polling every 10 ms where
-  notifications fail or with `VELT_DEV_POLL=1`; 30 ms settle). The first start prints `velt dev:
+  notifications fail or with `VELT_DEV_POLL=1`; reported after 30 ms of quiet, for a hot swap 2 ms; a file
+  saved with the text the last build read is no change). The first start prints `velt dev:
   started in <n> ms`. On a change it builds the new version while the old one keeps running: a
   failed build prints its diagnostics and `velt dev: build failed (the previous version keeps
   running); waiting for changes`; a good one stops the old version (a stop request: SIGTERM on

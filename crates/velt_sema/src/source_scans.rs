@@ -1,177 +1,117 @@
-//! Scans of a module's syntax for what decides whether the program needs some runtime support.
+//! The one scan of a module's syntax for what decides whether the program needs some runtime
+//! support.
 
-/// Does `module` call `Object.create(null)`? Then records may have no prototype, which `in`,
+#[path = "nullable_unions.rs"]
+mod nullable_unions;
+
+use velt_syntax::ast::{self, BinaryOp, ExprKind as E, Lit, TypeExprKind as K};
+use velt_syntax::visit::{walk_module, Visit};
+
+/// What one module has, found in one walk over it: each field says for what.
+#[derive(Default)]
+struct Scan<'a> {
+    /// It calls `Object.create(null)` ([`creates_null`]).
+    null_proto: bool,
+    /// It reads a `constructor` property ([`reads_constructor`]).
+    ctor_reads: bool,
+    /// It defines an accessor, or a data property that is not enumerable
+    /// (`crate::defined_accessors::defines_accessor`).
+    accessors: bool,
+    /// It calls a method named `throw` (`crate::ts_protocol::is_throw_call`).
+    throws: bool,
+    /// Its unions with `null`, and the types it declares ([`nullable_unions`]).
+    unions: nullable_unions::Unions<'a>,
+    /// The string keys it tests with `in` (`"stamp" in f`): a function converted to a type without
+    /// its properties keeps the tested ones (`body::expr::fn_keys`).
+    in_keys: std::collections::BTreeSet<&'a str>,
+}
+
+/// Is `e` a call of `Object.create(null)`? Then records may have no prototype, which `in`,
 /// printing and cloning test at run time (`hir::Program::null_proto_records`); other programs
 /// get none of that code.
-pub(crate) fn calls_object_create_null(module: &velt_syntax::ast::Module) -> bool {
-    use velt_syntax::ast::{self, ExprKind as E};
-    struct Find(bool);
-    impl<'a> velt_syntax::visit::Visit<'a> for Find {
-        fn expr(&mut self, e: &'a ast::Expr) {
-            let E::Call { callee, args, .. } = &e.kind else {
-                return;
-            };
-            let (E::Member { object, prop, .. }, [arg]) = (&callee.kind, args.as_slice()) else {
-                return;
-            };
-            // As `object_create` accepts it: `null` in any parentheses.
-            let mut arg = arg;
-            while let E::Paren(inner) = &arg.kind {
-                arg = inner;
-            }
-            if prop.name == "create"
-                && matches!(&object.kind, E::Ident(o) if crate::global_this::global_spelling(&o.name) == "Object")
-                && matches!(arg.kind, E::Lit(ast::Lit::Null))
-            {
-                self.0 = true;
-            }
-        }
+fn creates_null(callee: &ast::Expr, args: &[ast::Expr]) -> bool {
+    let (E::Member { object, prop, .. }, [arg]) = (&callee.kind, args) else {
+        return false;
+    };
+    // As `object_create` accepts it: `null` in any parentheses.
+    let mut arg = arg;
+    while let E::Paren(inner) = &arg.kind {
+        arg = inner;
     }
-    let mut f = Find(false);
-    velt_syntax::visit::walk_module(module, &mut f);
-    f.0
+    prop.name == "create"
+        && matches!(&object.kind, E::Ident(o) if crate::global_this::global_spelling(&o.name) == "Object")
+        && matches!(arg.kind, E::Lit(Lit::Null))
 }
 
-/// Does `module` read a `constructor` property (`x.constructor`)? Only then does the prelude's
+/// Does `e` read a `constructor` property (`x.constructor`)? Only then does the prelude's
 /// `anyConstructor` hold the dispatch over the program's classes, whose objects are module
 /// state (`body::expr::ctor_objects`); other programs get none of it.
-pub(crate) fn reads_constructor(module: &velt_syntax::ast::Module) -> bool {
-    use velt_syntax::ast::{self, ExprKind as E};
-    struct Find(bool);
-    impl<'a> velt_syntax::visit::Visit<'a> for Find {
-        fn expr(&mut self, e: &'a ast::Expr) {
-            if matches!(&e.kind, E::Member { prop, .. } if prop.name == "constructor") {
-                self.0 = true;
-            }
-            // `new x.constructor(…)`, whose `x.constructor` is written as a type's path.
-            if let E::New { class, .. } = &e.kind {
-                if matches!(&class.kind, ast::TypeExprKind::Named { path, .. }
-                    if path.len() > 1 && path.last().is_some_and(|p| p.name == "constructor"))
-                {
-                    self.0 = true;
-                }
-            }
+fn reads_constructor(e: &ast::Expr) -> bool {
+    match &e.kind {
+        E::Member { prop, .. } => prop.name == "constructor",
+        // `new x.constructor(…)`, whose `x.constructor` is written as a type's path.
+        E::New { class, .. } => {
+            matches!(&class.kind, K::Named { path, .. }
+                if path.len() > 1 && path.last().is_some_and(|p| p.name == "constructor"))
         }
+        _ => false,
     }
-    let mut f = Find(false);
-    velt_syntax::visit::walk_module(module, &mut f);
-    f.0
 }
 
-/// Does `module` write a union with `null` and a member that names a type parameter beside
-/// another one, or inside (`R | Promise<R> | null`, `M<R> | null`)? At `R = void` the union
-/// without the `null` would be a `T | undefined`, and a value can't hold `null` and `undefined`
-/// apart in generic code yet (#930): such a program keeps its unions' `void` members as they are
-/// (`hir::Program::void_members_kept`). The type parameters are told by name, wherever the module
-/// declares them.
-pub(crate) fn nullable_generic_unions(module: &velt_syntax::ast::Module) -> bool {
-    use velt_syntax::ast::{self, ExprKind as E, ItemKind as I, TypeExprKind as K};
-    use velt_syntax::visit::{walk_module, Visit};
-    #[derive(Default)]
-    struct Unions<'a> {
-        params: rustc_hash::FxHashSet<&'a str>,
-        nullable: Vec<&'a [ast::TypeExpr]>,
+impl<'a> Visit<'a> for Scan<'a> {
+    fn item(&mut self, i: &'a ast::Item) {
+        self.unions.item(i);
     }
-    impl<'a> Unions<'a> {
-        fn declare(&mut self, generics: &'a [ast::GenericParam]) {
-            self.params
-                .extend(generics.iter().map(|g| g.name.name.as_str()));
-        }
-    }
-    impl<'a> Visit<'a> for Unions<'a> {
-        fn item(&mut self, i: &'a ast::Item) {
-            match &i.kind {
-                I::Class(t) | I::Struct(t) => {
-                    self.declare(&t.generics);
-                    t.methods
-                        .iter()
-                        .for_each(|m| self.declare(&m.decl.sig.generics));
-                }
-                I::Interface(t) => {
-                    self.declare(&t.generics);
-                    t.methods.iter().for_each(|m| self.declare(&m.sig.generics));
-                }
-                I::TypeAlias(t) => self.declare(&t.generics),
-                _ => {}
-            }
-        }
-        fn function(&mut self, sig: &'a ast::FnSig, _: &'a ast::Block) {
-            self.declare(&sig.generics);
-        }
-        fn expr(&mut self, e: &'a ast::Expr) {
-            if let E::Arrow { type_params, .. } = &e.kind {
-                self.declare(type_params);
-            }
-        }
-        fn ty(&mut self, t: &'a ast::TypeExpr) {
-            match &t.kind {
-                K::GenericFunction { type_params, .. } => self.declare(type_params),
-                K::Union(ms) if ms.iter().any(|m| matches!(m.kind, K::Null)) => {
-                    self.nullable.push(ms)
-                }
-                _ => {}
-            }
-        }
-    }
-    let mut u = Unions::default();
-    walk_module(module, &mut u);
-    let named = |t: &ast::TypeExpr| {
-        matches!(&t.kind, K::Named { path, args }
-        if path.len() == 1 && args.is_empty() && u.params.contains(path[0].name.as_str()))
-    };
-    let applied =
-        |t: &ast::TypeExpr| matches!(&t.kind, K::Named { args, .. } if args.iter().any(named));
-    u.nullable.iter().any(|ms| {
-        let values = (ms.iter())
-            .filter(|m| !matches!(m.kind, K::Null | K::Undefined | K::Void))
-            .count();
-        ms.iter().any(applied) || values > 1 && ms.iter().any(named)
-    })
-}
 
-/// The string keys `module` tests with `in` (`"stamp" in f`): a function converted to a type without
-/// its properties keeps the tested ones (`body::expr::fn_keys`).
-pub(crate) fn in_keys(module: &velt_syntax::ast::Module) -> Vec<String> {
-    use velt_syntax::ast::{self, BinaryOp, ExprKind as E, Lit};
-    #[derive(Default)]
-    struct Keys<'a>(std::collections::BTreeSet<&'a str>);
-    impl<'a> velt_syntax::visit::Visit<'a> for Keys<'a> {
-        fn expr(&mut self, e: &'a ast::Expr) {
-            if let E::Binary {
+    fn function(&mut self, sig: &'a ast::FnSig, body: &'a ast::Block) {
+        self.unions.function(sig, body);
+    }
+
+    fn expr(&mut self, e: &'a ast::Expr) {
+        self.unions.expr(e);
+        match &e.kind {
+            E::Member { .. } | E::New { .. } => self.ctor_reads |= reads_constructor(e),
+            E::Call { callee, args, .. } => {
+                self.null_proto |= creates_null(callee, args);
+                self.accessors |= crate::defined_accessors::defines_accessor(e);
+                self.throws |= crate::ts_protocol::is_throw_call(e);
+            }
+            E::Binary {
                 op: BinaryOp::In,
                 lhs,
                 ..
-            } = &e.kind
-            {
+            } => {
                 let mut k = lhs;
                 while let E::Paren(inner) = &k.kind {
                     k = inner;
                 }
                 if let E::Lit(Lit::Str(s)) = &k.kind {
-                    self.0.insert(s);
+                    self.in_keys.insert(s);
                 }
             }
+            _ => {}
         }
     }
-    let mut k = Keys::default();
-    velt_syntax::visit::walk_module(module, &mut k);
-    k.0.into_iter().map(String::from).collect()
+
+    fn ty(&mut self, t: &'a ast::TypeExpr) {
+        self.unions.ty(t);
+    }
 }
 
 /// What [`program`] found in the program's own modules (std is left out).
 pub(crate) struct Found {
-    /// Some module calls `Object.create(null)` ([`calls_object_create_null`]).
+    /// Some module calls `Object.create(null)` ([`creates_null`]).
     pub null_proto: bool,
     /// Some module reads a `constructor` ([`reads_constructor`]).
     pub ctor_reads: bool,
     /// Some module defines accessors, or data properties that are not enumerable
-    /// (`crate::defined_accessors::defines_accessors`).
+    /// (`crate::defined_accessors::defines_accessor`).
     pub record_accessors: bool,
-    /// Some module calls a `throw()` method (`crate::ts_protocol::calls_throw`).
+    /// Some module calls a `throw()` method (`crate::ts_protocol::is_throw_call`).
     pub gen_throw: bool,
-    /// Some module writes `R | Promise<R> | null` ([`nullable_generic_unions`]).
+    /// Some module writes `R | Promise<R> | null` ([`nullable_unions`]).
     pub void_members_kept: bool,
-    /// The keys the modules test with `in` ([`in_keys`]).
+    /// The keys the modules test with `in` ([`Scan`]).
     pub in_keys: std::collections::BTreeSet<String>,
 }
 
@@ -182,23 +122,28 @@ pub(crate) fn program(modules: &[crate::SourceModule]) -> Found {
     let own: Vec<&crate::SourceModule> = modules.iter().filter(|m| !m.is_std).collect();
     let weight = crate::par::module_weight(own.iter().copied());
     let scans = crate::par::map(&own, weight, |m| {
+        let mut scan = Scan::default();
+        walk_module(&m.ast, &mut scan);
         let flags = [
-            calls_object_create_null(&m.ast),
-            reads_constructor(&m.ast),
-            crate::defined_accessors::defines_accessors(&m.ast),
-            crate::ts_protocol::calls_throw(std::slice::from_ref(*m)),
-            nullable_generic_unions(&m.ast),
+            scan.null_proto,
+            scan.ctor_reads,
+            scan.accessors,
+            scan.throws,
         ];
-        (flags, in_keys(&m.ast))
+        (flags, scan.in_keys, scan.unions.found())
     });
-    let any = |k: usize| scans.iter().any(|(s, _)| s[k]);
-    let keys = scans.iter().flat_map(|(_, keys)| keys).cloned().collect();
+    let any = |k: usize| scans.iter().any(|(s, ..)| s[k]);
+    let keys = scans
+        .iter()
+        .flat_map(|(_, keys, _)| keys)
+        .map(|k| k.to_string())
+        .collect();
     Found {
         null_proto: any(0),
         ctor_reads: any(1),
         record_accessors: any(2),
         gen_throw: any(3),
-        void_members_kept: any(4),
+        void_members_kept: nullable_unions::keep_void(scans.iter().map(|(.., n)| n)),
         in_keys: keys,
     }
 }

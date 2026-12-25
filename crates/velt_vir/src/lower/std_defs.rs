@@ -23,7 +23,7 @@
 //! never call, is an internal error in any program that loads its module (`unlisted_method`).
 
 use rustc_hash::{FxHashMap, FxHashSet};
-use velt_sema::hir::{self, DefId};
+use velt_sema::hir::{self, DefId, TyId, TyKind};
 
 use super::whole::Whole;
 use super::{ice, Cx};
@@ -38,6 +38,9 @@ pub(super) struct StdDefs<'h> {
     /// Modules loaded under a second name: the canonical std module (`std/lang/hooks/sched_all`)
     /// to the name it has here (`std/../../…/std/lang/hooks/sched_all`).
     second_names: FxHashMap<&'h str, &'h str>,
+    /// What holds an error's `cause` ([`Cx::no_cause`]), in a program that gives none: the class,
+    /// and the type of its options.
+    no_cause: Option<(DefId, Option<DefId>)>,
 }
 
 /// The canonical std module whose second name `module` is: what follows its last `/std/`, for a
@@ -63,6 +66,26 @@ fn unlisted_method(name: &str, item: &str) {
              `method({r:?})` row of the hook table (velt_common std_hooks/any_methods.rs)"
         ));
     }
+}
+
+/// `ErrorExtras` (std/prelude/errors.velt) and the type of its `given`, `ErrorOptions` as it is laid
+/// out: an interface of fields alone is an object type of its own.
+fn cause_holders(hir: Whole<'_>, defs: &StdDefs<'_>) -> Option<(DefId, Option<DefId>)> {
+    let name = velt_common::std_item!(prelude_error, "ErrorExtras");
+    let extras = *defs.by_name.get(name)?;
+    let hir::Def::Adt(a) = hir.def(extras) else {
+        return None;
+    };
+    let given = a.fields.iter().find(|f| f.name == "given").map(|f| f.ty);
+    let class = |t: TyId| match hir.types().kind(t) {
+        TyKind::Adt(d, _) => Some(*d),
+        _ => None,
+    };
+    let options = given.and_then(|t| match hir.types().kind(t) {
+        TyKind::Option(t, _) => class(*t),
+        _ => class(t),
+    });
+    Some((extras, options))
 }
 
 impl<'h> Cx<'h> {
@@ -92,7 +115,33 @@ impl<'h> Cx<'h> {
                     }
                 }
             }
+            if !hir.gives_cause() {
+                defs.no_cause = cause_holders(hir, &defs);
+            }
             defs
+        })
+    }
+
+    /// Is `d` a type that holds the `cause` of an error, in a program that gives no error one: what
+    /// an error keeps of it, or the options its constructor takes? Nothing the program makes is in
+    /// a value of it, so it refers to no object and runs no code when it goes.
+    pub(super) fn no_cause(&self, d: DefId) -> bool {
+        crate::lower::record::answer("no_cause", d, || {
+            let holders = self.std_defs().no_cause;
+            holders.is_some_and(|(extras, options)| extras == d || options == Some(d))
+        })
+    }
+
+    /// Is `t` the type of the options an error's constructor takes, in a program that gives no error
+    /// a cause? It has no value of it: code that needs one never runs.
+    pub(super) fn never_made(&self, t: TyId) -> bool {
+        let TyKind::Adt(d, _) = self.raw_kind(t) else {
+            return false;
+        };
+        let d = *d;
+        crate::lower::record::answer("never_made", d, || {
+            let holders = self.std_defs().no_cause;
+            holders.is_some_and(|(_, options)| options == Some(d))
         })
     }
 
