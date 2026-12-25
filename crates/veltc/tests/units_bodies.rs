@@ -1,7 +1,7 @@
 //! A check that starts from std's unit on disk has std's functions without their bodies in source
 //! (velt_sema `units/codec/ast_refs.rs`). What it asks of another function's body it asks of the facts
 //! the unit noted (`units/body_facts.rs`): it answers as a whole-program check does, message for
-//! message.
+//! message. So it does where the unit has more of std than the program loads.
 
 mod no_window;
 mod test_dir;
@@ -120,5 +120,46 @@ fn a_std_function_that_awaits_is_told_without_its_body() {
             !code.contains("delay$poll("),
             "by units: {by_units}\n{code}"
         );
+    }
+}
+
+/// Std's unit has every std module, a whole-program check those the program loads: a class of
+/// another module that overrides `Error`'s `toString`, and `performance`, which a program with no
+/// more of it than `now()` doesn't load, make no other answer.
+#[test]
+fn what_only_the_unit_has_of_std_accepts_nothing_more() {
+    let dir = with_unit();
+    let refused = [
+        (
+            "console.log(new Error(\"e\").toString<string>());\n",
+            "expected 0 type argument(s)",
+        ),
+        (
+            "class E extends Error {}\nconsole.log(new E(\"e\").toString<string, number>());\n",
+            "expected 0 type argument(s)",
+        ),
+        (
+            "const f = performance.now;\nconsole.log(typeof f);\n",
+            "`performance.now` can only be called",
+        ),
+        (
+            "console.log([1, 2].map(performance.now).length);\n",
+            "`performance.now` can only be called",
+        ),
+        ("console.log(performance.now.call(null as any));\n", ""),
+    ];
+    for (src, why) in refused {
+        let out = same_both_ways(dir.path(), &["check"], src);
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success(), "{src}");
+        assert!(said.contains(why), "{src}\n{said}");
+    }
+    let accepted = [
+        "console.log(new Error(\"e\").toString(), performance.now() > 0);\n",
+        "const p = performance;\nconst f = performance.now;\nconsole.log(p.now() > 0, typeof f);\n",
+        "const performance = { now: () => 1 };\nconst f = performance.now;\nconsole.log(f());\n",
+    ];
+    for src in accepted {
+        same_both_ways(dir.path(), &["check"], src);
     }
 }
