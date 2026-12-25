@@ -2,7 +2,7 @@
 //! [`super::ANY_BIGINT`], [`super::ANY_COLLECTIONS`], [`super::OWN_TO_JSON`]), and the definitions with
 //! a block that waits for one.
 
-use super::OWN_TO_JSON;
+use super::{def_name, live_classes, OWN_TO_JSON};
 use crate::ctx::Ctx;
 use crate::hir::DefId;
 
@@ -38,6 +38,7 @@ pub(super) fn note_std_uses(cx: &mut Ctx, noted: Vec<String>, guarded: Vec<(Stri
 /// Notes the facts std's prebuilt object notes in its code, which no walk sees (`crate::entries`).
 pub(crate) fn note_facts(cx: &mut Ctx, facts: &[String]) {
     note_std_uses(cx, facts.to_vec(), vec![]);
+    thrown_value_noted(cx, facts);
 }
 
 /// Walks live definition `d` again: its body is another than the one walked (`crate::entries`).
@@ -45,4 +46,43 @@ pub(crate) fn walk_again(cx: &mut Ctx, d: DefId) {
     if cx.lazy.live.live.contains(&d) {
         cx.lazy.live.todo.push(d);
     }
+}
+
+/// The class of a thrown value that is no `Error` (std/lang/hooks/thrown.velt), a subclass of `Error`.
+/// A live class's subclasses are live with it, as its values' glue dispatches over them. This one
+/// reads what it holds through `any`, which makes most of std's code for `any` live; so where
+/// nothing makes one, as in most programs, it is no subclass: a program with a `throw` or a function
+/// value would check all of that otherwise (#7066). Only std's `thrownError` makes one, and it notes
+/// that it does.
+const THROWN_VALUE: &str = velt_common::std_item!(lang_hooks_thrown, "ThrownValue");
+/// What `thrownError` notes (`noteStdUse`).
+const THROWN_MADE: &str = "thrownValue";
+
+fn is_thrown_value(cx: &Ctx, d: DefId) -> bool {
+    def_name(cx, d).as_deref() == Some(THROWN_VALUE)
+}
+
+/// The subclasses of live class `d` that are live with it.
+pub(super) fn subclasses(cx: &Ctx, d: DefId) -> Vec<DefId> {
+    let made = cx.lazy.live.std_noted.contains(THROWN_MADE);
+    (cx.lazy.subclasses.get(&d).into_iter().flatten().copied())
+        .filter(|&s| made || !is_thrown_value(cx, s))
+        .collect()
+}
+
+/// Is `d` a class that no code of the program makes a value of, whose methods weren't checked?
+pub(crate) fn never_made(cx: &Ctx, d: DefId) -> bool {
+    let lazy = !cx.lazy.modules.is_empty() || cx.lazy.live.units;
+    lazy && !cx.lazy.live.adts.contains(&d) && is_thrown_value(cx, d)
+}
+
+/// std's prebuilt object, whose code no walk sees, may make one: it is live.
+fn thrown_value_noted(cx: &mut Ctx, facts: &[String]) {
+    if !facts.iter().any(|f| f == THROWN_MADE) {
+        return;
+    }
+    let error = cx.prelude_adt("Error");
+    let below = error.and_then(|e| cx.lazy.subclasses.get(&e));
+    let class = below.and_then(|s| s.iter().copied().find(|&s| is_thrown_value(cx, s)));
+    live_classes(cx, class);
 }

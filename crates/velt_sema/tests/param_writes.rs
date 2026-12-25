@@ -256,3 +256,21 @@ fn an_array_a_function_value_owns_counts() {
         .code_writes_values
     );
 }
+
+/// A program that can throw doesn't have the code that writes arrays in std's reclaimer: nothing in
+/// it makes the error that carries a thrown value which is no `Error`, whose methods read that
+/// value through `any` (#7066).
+#[test]
+fn a_program_that_throws_writes_no_array_by_that() {
+    let values = |thrown: &str| {
+        ok_src(&format!(
+            "const len = (q: number[]): number => q.length;
+             function f(b: number[], v: any) {{ if (len(b) > 2) {{ throw {thrown}; }} }}
+             function main() {{ try {{ f([1], 1); }} catch (e) {{ console.log(\"caught\"); }} }}\n"
+        ))
+        .code_writes_values
+    };
+    assert!(!values("new Error(\"long\")"));
+    // One that does, so the first says something.
+    assert!(values("v"));
+}
