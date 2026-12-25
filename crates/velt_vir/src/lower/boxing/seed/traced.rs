@@ -30,6 +30,14 @@ pub(super) struct TracedSeed {
 }
 
 impl TracedSeed {
+    /// The interfaces it names.
+    pub fn generic_ifaces(&self) -> impl Iterator<Item = &String> {
+        self.envs.iter().filter_map(|(key, _)| match key {
+            KeyName::Generic(name) => Some(name),
+            KeyName::Fixed(..) => None,
+        })
+    }
+
     /// The types it names.
     pub fn types(&self) -> impl Iterator<Item = &String> {
         let envs = self.envs.iter().flat_map(|(key, closures)| {
@@ -73,10 +81,14 @@ impl Cx<'_> {
         &self,
         b: &mut Boxing,
         seed: &TracedSeed,
-        tys: &FxHashMap<String, TyId>,
-        defs: &FxHashMap<String, DefId>,
+        tys: &FxHashMap<String, Vec<TyId>>,
+        defs: &FxHashMap<String, Vec<DefId>>,
     ) {
-        let ty = |n: &String| tys.get(n).copied();
+        // A name that two types have says neither.
+        let ty = |n: &String| match tys.get(n).map(Vec::as_slice) {
+            Some([t]) => Some(*t),
+            _ => None,
+        };
         let all = |ns: &[String]| ns.iter().map(ty).collect::<Option<Vec<TyId>>>();
         let mut fns: FxHashMap<String, Option<DefId>> = FxHashMap::default();
         if !seed.envs.is_empty() {
@@ -92,7 +104,10 @@ impl Cx<'_> {
         let envs = seed.envs.iter().filter_map(|(key, closures)| {
             let key = match key {
                 KeyName::Fixed(ps, r, t, rest) => CycleKey::Fixed(all(ps)?, ty(r)?, ty(t)?, *rest),
-                KeyName::Generic(d) => CycleKey::Generic(*defs.get(d)?),
+                KeyName::Generic(d) => match defs.get(d)?.as_slice() {
+                    [d] => CycleKey::Generic(*d),
+                    _ => return None,
+                },
             };
             let closures = closures.iter();
             let closures = closures.filter_map(|(d, ts)| Some((fns.get(d).copied()??, all(ts)?)));
