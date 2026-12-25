@@ -12,6 +12,7 @@ use crate::driver::{self, BuildOptions, Session};
 use super::warm_harness::{mutate, Rng};
 
 mod differential;
+mod found;
 mod lazy_return;
 
 use differential::{edit, refused, reloads, write, Differential, Reload};
@@ -81,75 +82,6 @@ fn a_body_edit_reaching_std_code_first_refuses() {
     for (src, from, to) in FIRST_STD_USES {
         refused(&edit(src, from, to), "std");
     }
-}
-
-/// Which array literals an `any` writes later is told from the module's text, by where they are
-/// in it: found again when an edit moves them, and an edit that changes it for a literal
-/// elsewhere refuses, as the body with that literal was checked before.
-#[test]
-fn arrays_written_through_any_are_found_again() {
-    let moved = "function main() { console.log(\"a\"); const d: any = [1]; d.push(\"x\"); console.log(d); }\n";
-    let out = edit(moved, "\"a\"", "\"abc\"");
-    assert!(matches!(out[0], Reload::Warm), "{out:?}");
-    let elsewhere = "function make(): any { const d: any = [1]; return d; }
-const first: any = [make()];
-function main() { const d: any = make(); first.push(1); console.log(d.length); }
-";
-    refused(
-        &edit(
-            elsewhere,
-            "console.log(d.length)",
-            "d.push(\"x\"); console.log(d)",
-        ),
-        "written through `any`",
-    );
-}
-
-/// A function, class or enum declared in a function is a definition of its own, which the check of
-/// the edited body uses as it is: an edit that changes one, or moves it, refuses (it once swapped
-/// nothing, and the old code went on), and one after a type reloads.
-#[test]
-fn an_edit_of_a_declaration_in_a_function_refuses() {
-    for (types, from, to) in [
-        (
-            "function f(): number { return 1; } const n = f();",
-            "return 1",
-            "return 2",
-        ),
-        ("class W { i = 1; } const n = new W().i;", "i = 1", "i = 2"),
-        (
-            "const W = class { i = 1; }; const n = new W().i;",
-            "i = 1",
-            "i = 2",
-        ),
-        (
-            "enum E { A = 1, B } const n = E.B as number;",
-            "A = 1",
-            "A = 4",
-        ),
-        (
-            "console.log(\"a\"); class W { i = 1; } const n = new W().i;",
-            "\"a\"",
-            "\"ab\"",
-        ),
-    ] {
-        let src = format!("function main() {{ {types} console.log(n, \"end\"); }}\n");
-        refused(&edit(&src, from, to), "a declaration in the body of `main`");
-        // (Checked again with `main`, `f` has another interface: refused too.)
-        if !types.starts_with("function") {
-            let out = edit(&src, "\"end\"", "\"END\"");
-            assert!(matches!(out[0], Reload::Warm), "{src}: {out:?}");
-        }
-    }
-}
-
-/// Where a closure was made is known only once it is made: the splice forgets it for the edited
-/// functions, whose closures are asked about before that (keep_pretest.rs).
-#[test]
-fn a_closure_stored_in_a_read_callback_is_kept_as_in_a_cold_build() {
-    let src = golden("rwlock_read_borrowed_closure_stores_closure");
-    let out = edit(&src, "round < 3;", "round < 4;");
-    assert!(matches!(out[0], Reload::Warm), "{out:?}");
 }
 
 /// A setter beside its getter, and an instance method beside a static one of the same name:
@@ -378,50 +310,19 @@ fn random_edits(
     Some((done, d.spliced))
 }
 
-/// What a check asks once its bodies are checked (`rounds::unfinished`): an edit after which a cold
-/// check would start another round refuses.
-#[test]
-fn an_edit_that_needs_another_round_refuses() {
-    for (from, to, why) in [
-        (
-            "console.log(o.a);",
-            "const p = o as { a: number; b?: string }; p.a = 2; console.log(o.a, p.b);",
-            "other views of objects",
-        ),
-        (
-            "console.log(xs.length);",
-            "const f = Object.freeze(xs[0]); console.log(f.a, Object.isFrozen(f));",
-            "freezable types",
-        ),
-    ] {
-        let src = "function main() {
-  const o: any = { a: 1 };
-  const xs = [{ a: 1 }];
-  console.log(o.a);
-  console.log(xs.length);
-}
 ";
         // (Not undone: the check kept then allows for a freeze or a view the program no longer has.)
         refused(&reloads(src, &[src.replacen(from, to, 1)]), why);
     }
 }
 
-/// Random edits that once gave another program than a cold build: by a kept check that made fewer
-/// steps than another, or a std class that was a case of a dispatch or not by which body was
-/// checked first.
-#[test]
-fn random_edits_that_once_gave_another_program_give_the_cold_one() {
-    let mut warm = 0;
-    for (name, seed) in [
-        ("any_cast_failed_caught_members", 130),
-        ("any_function_properties_lock_sites", 191),
-        ("any_union_cast_own_code", 576),
-        ("class_ctor_name_compare", 1154),
-    ] {
-        let ((w, _), _) = random_edits(name, seed, 6, false).expect("it keeps its check");
-        warm += w;
-    }
-    assert!(warm > 0, "every edit was refused");
+class B extends A {
+  static kind(): string { return \"B\"; }
+}
+function main() { console.log(A.hello(), B.hello()); }
+";
+    let out = edit(src, "\"hello \"", "\"HELLO \"");
+    assert!(matches!(out[0], Reload::Warm), "{out:?}");
 }
 
 /// [`random_body_edits_reload_warm_to_the_cold_program`] over the `lang` goldens: every one whose
