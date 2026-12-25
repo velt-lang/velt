@@ -18,6 +18,9 @@ pub(crate) struct Common {
     pub anycalls: bool,
     /// Function types that are a parameter's type keep their inferred sets.
     pub nonparam: bool,
+    /// With `catch`: only where the `try` calls through a value (rule 1 of #7066); what functions called
+    /// by name throw is exact, but for one still being checked.
+    pub by_value: bool,
     unknown: bool,
     /// The common type is the class `Error`.
     error: bool,
@@ -37,6 +40,7 @@ pub(crate) fn common() -> Common {
             error: has("error"),
             anycalls: has("anycalls"),
             nonparam: has("nonparam"),
+            by_value: has("byvalue"),
         }
     })
 }
@@ -55,6 +59,23 @@ impl Ctx<'_> {
             }
             false => self.any_type(),
         }
+    }
+
+    /// Does one of `srcs` call through a function value, an interface or an `any`, or a function whose
+    /// body is being checked (its errors aren't known yet)?
+    pub(crate) fn calls_by_value(&mut self, srcs: &[crate::defs::ThrowSrc]) -> bool {
+        use crate::defs::{BodyState, ThrowSrc};
+        let open = |cx: &Ctx, d| (cx.try_fn(d)).is_some_and(|f| f.state == BodyState::InProgress);
+        let Some(common) = self.common_error() else {
+            return false;
+        };
+        srcs.iter().any(|s| match s {
+            ThrowSrc::AnyCall(_) | ThrowSrc::Indirect(..) => true,
+            ThrowSrc::Slot { iface, slot, .. } => super::slot_clause(self, *iface, *slot).is_none(),
+            ThrowSrc::Call(d, ..) => open(self, *d) && self.fn_info(*d).declared_throws.is_none(),
+            _ => false,
+        }) || super::srcs_now(self, srcs)
+            .is_some_and(|t| t == common || self.error_members(t).contains(&common))
     }
 
     pub(crate) fn is_common_error(&mut self, t: TyId) -> bool {
