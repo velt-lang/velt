@@ -52,6 +52,16 @@ pub(crate) fn glue_type(symbol: &str) -> Option<&str> {
     ty.split(DUPLICATE).next()
 }
 
+/// The function that `symbol`, one made to call it or to copy what it captures, is for
+/// (`_Gthunk_env__V4mainN17_7bclosure_230_7d`), or `symbol` itself.
+pub(crate) fn within(symbol: &str) -> &str {
+    let made = symbol
+        .starts_with("_G")
+        .then(|| symbol.find("__V"))
+        .flatten();
+    made.map_or(symbol, |at| &symbol[at + 1..])
+}
+
 /// The readable name of a type [`glue_type`] gives.
 pub(crate) fn display_type(ty: &str) -> String {
     let symbol = format!("_V{ty}");
@@ -89,5 +99,8 @@ mod tests {
         assert_eq!(closure_slot(&closure), Some(("main".to_string(), 1)));
         assert_eq!(closure_slot(&format!("{closure}$poll")), None);
         assert_eq!(closure_slot("_V4main"), None);
+        assert_eq!(within(&format!("_Gthunk_env_{closure}")), closure);
+        assert_eq!(within("_Gdrop_5Point"), "_Gdrop_5Point");
+        assert_eq!(within("_V4main"), "_V4main");
     }
 }

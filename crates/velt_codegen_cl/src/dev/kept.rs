@@ -186,7 +186,12 @@ impl Kept {
         if let Some(why) = classify::removed(facts, gone) {
             return Decision::Restart(why);
         }
-        if let Some(parent) = shifted_closures(facts, &edited) {
+        let both = (change.funcs.iter()).filter_map(|(_, k, now, _)| {
+            let was = old(k)?;
+            (was.fingerprint != now.fingerprint).then_some((k.as_str(), was, now))
+        });
+        let shifted = shifted_closures(facts, &edited).or_else(|| classify::moved_closures(both));
+        if let Some(parent) = shifted {
             return Decision::Restart(classify::closures_shifted(&parent));
         }
         Decision::Swap(self.to_compile(change, &edited))
