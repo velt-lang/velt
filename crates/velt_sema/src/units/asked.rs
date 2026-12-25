@@ -57,9 +57,11 @@ pub(crate) enum Question {
     /// Does the program declare an interface?
     Interfaces,
     /// What does the program's code do, of what `FnCx::program_facts` looks for (the traps of its
-    /// proxies, getters and `toJSON` methods that throw, methods taken with their receiver)? With
-    /// the answer the body had.
-    Facts(u16),
+    /// proxies, getters and `toJSON` methods that throw, methods taken with their receiver)? The
+    /// bits asked for, and the answer the body had shifted over them ([`Ctx::ask_facts`]).
+    Facts(u32),
+    /// Does the program freeze objects (`FnCx::may_refuse_writes`)?
+    Freezes,
     /// Asked by a pass over the program after the bodies: such an answer is no part of a body, and
     /// each check runs its passes itself.
     Pass,
@@ -79,6 +81,7 @@ crate::units::codec::enums! {
         15 => ToJson,
         16 => Interfaces,
         17 => Facts(all),
+        18 => Freezes,
     }
 }
 
@@ -98,7 +101,11 @@ impl Question {
             Question::ToPrimitive => own.declares("[Symbol.toPrimitive]"),
             Question::ToJson => own.declares("toJSON"),
             Question::Interfaces => own.interfaces,
-            Question::Facts(all) => cx.object_copies.trap_proxies != Some(all),
+            Question::Freezes => !cx.objects.frozen_keys.is_empty(),
+            Question::Facts(asked) => {
+                let now = cx.object_copies.trap_proxies.unwrap_or(u16::MAX);
+                facts(asked as u16, now) != asked
+            }
             Question::Pass => false,
         }
     }
@@ -162,11 +169,16 @@ impl OwnTypes {
     }
 }
 
+/// [`Question::Facts`]' number for the bits `mask` of `all`.
+fn facts(mask: u16, all: u16) -> u32 {
+    u32::from(mask) | u32::from(all & mask) << 16
+}
+
 /// The unit's functions whose bodies asked a question the program answers otherwise. Asked once the
 /// program's bodies are checked.
 pub(crate) fn answered_otherwise(cx: &mut Ctx) -> Vec<DefId> {
-    let facts = |qs: &Vec<Question>| qs.iter().any(|q| matches!(q, Question::Facts(_)));
-    if cx.unit_sums.asked.values().any(facts) {
+    let asks = |qs: &Vec<Question>| qs.iter().any(|q| matches!(q, Question::Facts(_)));
+    if cx.unit_sums.asked.values().any(asks) {
         crate::body::settle_program_facts(cx);
     }
     let cx = &*cx;
@@ -233,6 +245,12 @@ impl Ctx<'_> {
     pub(crate) fn classes_asked(&self, q: Question) -> std::cell::Ref<'_, Vec<DefId>> {
         self.ask(q);
         self.adt_defs()
+    }
+
+    /// The bits `mask` of `all`, what `FnCx::program_facts` found of the program.
+    pub(crate) fn ask_facts(&self, mask: u16, all: u16) -> u16 {
+        self.ask(Question::Facts(facts(mask, all)));
+        all & mask
     }
 
     /// The implementations there are, for the answer to `q`.
