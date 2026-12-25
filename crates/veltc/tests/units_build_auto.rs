@@ -1,7 +1,8 @@
-//! A build with `VELT_UNITS=auto`: a program with `async` code outside std starts from std's
-//! checked unit where one is on disk, one without is built as without the unit, however much of
-//! std it uses (#5249). Whichever build runs, the program does the same, and nothing is said about
-//! units. With nothing set no build and no check takes the unit, also when one is on disk.
+//! A debug build, and every build with `VELT_UNITS=auto`: a program with `async` code outside std
+//! starts from std's checked unit where one is on disk, one without is built as without the unit,
+//! however much of std it uses (#5249). Whichever build runs, the program does the same, and
+//! nothing is said about units. A release build and a check take the unit only when asked to, and
+//! nothing does with `VELT_UNITS=off`.
 
 mod no_window;
 mod test_dir;
@@ -29,9 +30,9 @@ fn velt(args: &[&str], dir: &Path, disk: &Path) -> std::process::Command {
     cmd
 }
 
-/// Does `velt run` of `src` start from std's unit in `disk` with `VELT_UNITS=auto`? After
-/// comparing it with a run without the unit, which must print `prints`, and with one with nothing
-/// set, which takes none.
+/// Does `velt run` of `src` start from std's unit in `disk`, by default and with
+/// `VELT_UNITS=auto` alike? After comparing both with a run without the unit, which must print
+/// `prints`.
 fn served(src: &str, prints: &str, disk: &Path) -> bool {
     let dir = test_dir::TestDir::new();
     std::fs::write(dir.path().join("main.velt"), src).unwrap();
@@ -54,8 +55,9 @@ fn served(src: &str, prints: &str, disk: &Path) -> bool {
         assert!(!refused, "{src}: {said}");
         said.contains(LOADED)
     };
-    assert!(!served(&[]), "with nothing set: {src}");
-    served(&[("VELT_UNITS", "auto")])
+    let by_default = served(&[]);
+    assert_eq!(by_default, served(&[("VELT_UNITS", "auto")]), "{src}");
+    by_default
 }
 
 /// What a build or check that starts from std's unit says with `VELT_UNITS_SAY`.
@@ -123,10 +125,11 @@ fn a_build_starts_from_stds_unit_where_the_program_has_async_code_and_only_there
     };
     let release = ["build", "--release", "main.velt", "-o", "main"];
     let vir = ["build", "--emit=vir", "main.velt"];
-    let debug = ["build", "main.velt", "-o", "main"];
-    for args in [&release[..], &vir, &["check", "main.velt"], &debug] {
+    for args in [&release[..], &vir, &["check", "main.velt"]] {
         assert!(!loads(args, None), "{args:?}");
-        assert!(!loads(args, Some("off")), "{args:?}");
         assert!(loads(args, Some("auto")), "{args:?}");
     }
+    let debug = ["build", "main.velt", "-o", "main"];
+    assert!(loads(&debug, None));
+    assert!(!loads(&debug, Some("off")));
 }
