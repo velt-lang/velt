@@ -308,7 +308,7 @@ fn a_start_is_followed_by_no_reload_of_its_own() {
 #[test]
 fn a_module_that_comes_back_unchanged_reloads() {
     let dir = TestDir::new();
-    manifest(dir.path());
+    manifest(dir.path(), dir.path());
     let word = dir.path().join("word.velt");
     save(&word, "export const word = \"a\";\n");
     let main = |mark: &str| {
