@@ -26,7 +26,7 @@
 //!   and `run` check std as a unit of its own and the program against it, and the program built
 //!   is the one checked that way. `VELT_UNITS=1` checks std and the program in one context
 //!   instead, std's bodies first (the nightly runs the goldens of overrides and classes so).
-//!   `VELT_UNITS=auto` runs only the goldens with `async` code, the ones a build starts from std's
+//!   `VELT_UNITS=always` runs only the goldens with `async` code, the ones a build starts from std's
 //!   unit for, and needs one in `VELT_UNITS_DISK` (`golden_units`; the nightly makes it).
 //!
 //! - A golden whose first lines contain `// requires-env: NAME ...` is skipped unless those

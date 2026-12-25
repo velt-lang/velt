@@ -6,7 +6,7 @@
 mod no_window;
 mod test_dir;
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// Little of std: reading the unit takes more than it saves.
 const LITTLE: &str = r#"interface Row { n: number }
@@ -68,14 +68,6 @@ try {
 /// What a build that starts from std's unit says with `VELT_UNITS_SAY`.
 const LOADED: &str = "std's unit loaded from disk";
 
-/// Where the build cache at `cache` keeps std's unit.
-fn unit_dir(cache: &Path) -> PathBuf {
-    let versions = std::fs::read_dir(cache).unwrap().flatten();
-    (versions.map(|v| v.path().join("std-unit/own")))
-        .find(|d| d.is_dir())
-        .expect("a warm-up made std's unit")
-}
-
 /// `velt` in `dir` over the build cache `cache`: whether it succeeded, what it printed, and what it
 /// said.
 fn velt(dir: &Path, cache: &str, args: &[&str], units: Option<&str>) -> (bool, String, String) {
@@ -91,9 +83,6 @@ fn velt(dir: &Path, cache: &str, args: &[&str], units: Option<&str>) -> (bool, S
         .env("VELT_CLANG", dir.join("no-clang"));
     for v in ["VELT_UNITS", "VELT_UNITS_DISK", "VELT_UNITS_MAKE", "CI"] {
         cmd.env_remove(v);
-    }
-    if units == Some("2") {
-        cmd.env("VELT_UNITS_DISK", unit_dir(&dir.join(cache)));
     }
     let out = (cmd.envs(units.map(|u| ("VELT_UNITS", u))))
         .output()
@@ -150,7 +139,7 @@ fn a_build_goes_the_way_that_costs_less_as_the_program_changes() {
             "{name}: {said}"
         );
         // Asked for, the unit serves every one of them.
-        let asked = velt(dir, "cache", &["run", "main.velt"], Some("2"));
+        let asked = velt(dir, "cache", &["run", "main.velt"], Some("always"));
         assert_eq!((asked.0, &asked.1), (true, &out), "{name}: {}", asked.2);
         assert!(asked.2.contains(LOADED), "{name}: {}", asked.2);
     }

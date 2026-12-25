@@ -8,7 +8,7 @@
 # (bench/nightly.sh), the build-speed yardstick (bench/compile/scale/yardstick.py), the
 # WebAssembly goldens on Windows and macOS, every golden by units (`golden-units`, `VELT_UNITS=2`,
 # #2943, in shards, the goldens of overrides and classes with `VELT_UNITS=1` and those with async
-# code from std's unit on disk, as debug builds take it, with `VELT_UNITS=auto`; one issue per
+# code from std's unit on disk, as debug builds take it, with `VELT_UNITS=always`; one issue per
 # golden that fails, `golden-units-report`), every golden checked with and without the table of
 # what std's functions throw (`std-known`, #2501), and the
 # deletion of superseded build caches
@@ -531,7 +531,7 @@ jobs:
   # how they failed; any other failure fails the leg, and so does a listed one that passes, to be
   # taken off the list. The reports go to the job summary (`VELT_GOLDEN_REPORT`).
   # Two `auto` legs build what users' debug builds do once `velt cache warm` has run: the goldens
-  # with async code, each started from std's unit on disk (`VELT_UNITS=auto`), debug and release.
+  # with async code, each started from std's unit on disk (`VELT_UNITS=always`), debug and release.
   # No golden may differ there, so golden_known_failing.txt's `units` entries don't apply.
   golden-units:
     if: github.event.schedule != '7 5 * * *' && ((inputs.only || 'all') == 'all' || inputs.only == 'units')
@@ -593,7 +593,7 @@ jobs:
           cargo test --workspace --test golden --no-run 2>&1 | tee "$UNITS_LOG"
           echo 'console.log("units");' > "$RUNNER_TEMP/make-unit.velt"
           VELT_UNITS=2 VELT_UNITS_MAKE=1 VELT_UNITS_SAY=1 target/debug/velt check "$RUNNER_TEMP/make-unit.velt" 2>&1 | tee -a "$UNITS_LOG"
-          VELT_UNITS=auto VELT_GOLDEN_SHARD="${SHARD#auto }" VELT_GOLDEN_REPORT="$GITHUB_STEP_SUMMARY" cargo test --workspace --test golden 2>&1 | tee -a "$UNITS_LOG"
+          VELT_UNITS=always VELT_GOLDEN_SHARD="${SHARD#auto }" VELT_GOLDEN_REPORT="$GITHUB_STEP_SUMMARY" cargo test --workspace --test golden 2>&1 | tee -a "$UNITS_LOG"
       - name: keep the log
         if: failure()
         uses: actions/upload-artifact@v4
