@@ -41,6 +41,11 @@ pub(super) struct Cx<'h> {
     pub(super) never_taken: std::cell::OnceCell<bool>,
     /// Report each use of a captured variable's cell to the debug runtime (`cell_checks`).
     pub(super) cell_checks: bool,
+    /// The build may link the executor's prebuilt object (`LowerOptions::executor_object`, and
+    /// every WebAssembly build).
+    pub(super) executor_object: bool,
+    /// Lower the entries of std's prebuilt object (`LowerOptions::entries`).
+    pub(super) entries: bool,
     /// Lower std's allocator hooks with the first allocator call of each kind (`heap_hooks`).
     pub(super) heap_hooks: bool,
     /// End `velt_main` and every exit with the checking allocator's report (`heap_checks`).

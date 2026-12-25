@@ -291,6 +291,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
         if frozen != 0 && (f.is_generator || f.is_async) {
             ice("a frozen instance of an async function or generator");
         }
+        if cx.hir.entry_of(def).is_some() {
+            return cx.declare_entry(f, caller.is_some());
+        }
         if f.is_generator {
             return Self::build_gen_fn(cx, def, targs);
         }

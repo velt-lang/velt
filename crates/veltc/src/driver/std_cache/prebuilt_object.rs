@@ -95,9 +95,19 @@ fn world(
     if hooks.is_empty() {
         return Err("no prebuilt hook".into());
     }
+    // Natively the executor's object also defines std's plain functions (`entries`).
+    let with_entries = module_entry == prebuilt::EXECUTOR && !wasm;
+    let facts = match with_entries {
+        true => super::prebuilt::entries::FACTS,
+        false => prebuilt::facts_on(module_entry),
+    };
+    let mut root = root_source(&hooks, facts)?;
+    if with_entries {
+        root.push_str(&super::prebuilt::entries::imports());
+    }
     let opts = BuildOptions {
         input: std_root.join(format!("__prebuilt_{module_entry}.velt")),
-        root_source: Some(root_source(&hooks, prebuilt::facts_on(module_entry))?),
+        root_source: Some(root),
         release: true,
         target: Some(target.to_string()),
         cpu: cpu.map(str::to_string),
@@ -106,6 +116,9 @@ fn world(
     // Std code, checked as a generator host's root is; it links nothing.
     let mut sess = Session::new();
     sess.generator_build = true;
+    if with_entries {
+        sess.entry_world = true;
+    }
     let scope = CheckScope {
         require_main: true,
         ..CheckScope::default()
@@ -114,7 +127,8 @@ fn world(
     let hir =
         checked.map_err(|_| format!("its world does not check:\n{}", sess.render_diagnostics()))?;
     let names = state_names(&hir);
-    let own = own_state(&names, prebuilt::private(module_entry));
+    let mut own = own_state(&names, prebuilt::private(module_entry));
+    own.extend(own_state(&names, prebuilt::copied(module_entry)));
     // Thread-local values the program shares, under the same symbols (`prebuilt.rs` "State").
     let mut own_tls = own_state(&names, prebuilt::thread_shared(module_entry));
     own_tls.extend(own.iter().copied());
@@ -141,24 +155,59 @@ fn world(
         heap_checks: heap == ObjectHeap::Checks,
         cycle_sites: false,
         debug_report: false,
+        executor_object: module_entry == prebuilt::EXECUTOR,
+        entries: with_entries,
         asked: None,
     };
     let mut program = velt_vir::lower_checked(&hir, &lower).map_err(|d| {
         let shown: Vec<String> = d.iter().map(|d| d.render(&sess.sm)).collect();
         format!("its world does not lower:\n{}", shown.join("\n"))
     })?;
+    let roots = match with_entries {
+        true => super::prebuilt::entries::roots(&program, &hir),
+        false => vec![],
+    };
+    let (noted, read) = match with_entries {
+        true => velt_sema::entries::facts(&hir),
+        false => Default::default(),
+    };
+    super::prebuilt::entries::facts_are_on(&noted, &read)?;
+    let (addressed, symbolic) = match with_entries {
+        true => (
+            velt_sema::entries::addressed(&hir),
+            velt_sema::entries::symbolic(&hir),
+        ),
+        false => Default::default(),
+    };
     drop(hir);
     program.files.clear();
     program.funcs.iter_mut().for_each(|f| f.locs.clear());
-    let entries = entry_points(
+    let mut entries = entry_points(
         &mut program,
         &hooks,
         prebuilt::kept_exports(module_entry, host),
     )?;
     import_process_statics(&mut program);
+    if with_entries {
+        entries.extend(super::prebuilt::entries::export(
+            &mut program,
+            roots,
+            (&addressed, &symbolic),
+            &names,
+        )?);
+        // Those its world's root notes for it are no program's.
+        let own = noted.iter().filter(|n| !facts.contains(&n.as_str()));
+        entries.extend(own.map(|n| format!("{}{n}", super::prebuilt::entries::FACT)));
+    }
     // Every object calls the program's writer, whose buffers are the program's (#2196), and its
     // end of a panic: their copies would be state of their own.
-    let calls = declare_calls_out(&mut program)?;
+    let mut calls = declare_calls_out(&mut program)?;
+    let lock = module_entry == prebuilt::EXECUTOR;
+    // What other objects keep, it calls at their entry points.
+    for other in prebuilt::calls_objects(module_entry, wasm) {
+        let hooks = prebuilt::of_module(other).map(|(_, h)| (h, prebuilt::symbol(h)));
+        calls.extend(declare(&mut program, hooks)?);
+    }
     velt_opt::optimize(&mut program, velt_opt::OptLevel::Speed);
     // The start-up check's work is compiled for the baseline CPU, here as in a program
     // (`velt_vir::start_up`).
@@ -169,13 +218,19 @@ fn world(
         program.funcs.push(main);
     }
     let held = held(&program);
+    if with_entries {
+        super::prebuilt::entries::import_words(&mut program, &names);
+        own_tls.extend(names.keys());
+    }
     shares_nothing(&program, &own, &own_tls, &names)?;
     calls_nothing_else(&program, &calls)?;
     calls_out_are_externs(&program, &calls)?;
-    let lock = module_entry == prebuilt::EXECUTOR;
     holds_no_module_state(&program, prebuilt::private(module_entry), lock)?;
     let tls = thread_locals(&program);
-    let statics = process_statics(&program);
+    let mut statics = process_statics(&program);
+    if with_entries {
+        statics.extend(super::prebuilt::entries::words(&program));
+    }
     velt_vir::verify(&program).map_err(|errs| errs.join("; "))?;
     let built = Built {
         object: vec![],
@@ -341,8 +396,12 @@ fn root_source(hooks: &[usize], facts: &[&str]) -> Result<String, String> {
     for fact in facts {
         notes.push_str(&format!("  noteStdUse({fact:?});\n"));
     }
+    let also = match facts.contains(&"isolates") {
+        true => "  spawn(catches());\n",
+        false => "",
+    };
     src.push_str(&format!(
-        "\nfunction main() {{\n{notes}  const calls: (() => void)[] = [{}];\n  for (const c of calls) {{\n    c();\n  }}\n}}\n",
+        "\nfunction main() {{\n{notes}{also}  const calls: (() => void)[] = [{}];\n  for (const c of calls) {{\n    c();\n  }}\n}}\n",
         calls.join(", ")
     ));
     Ok(src)
@@ -418,10 +477,19 @@ pub(in crate::driver) fn export_calls_out(sess: &Session, program: &mut vir::Pro
 /// symbol to the loader, which finds `velt`'s forward to the running program (src/dev/
 /// host.c). A program's link resolves it to the program's exported definition as before.
 pub(super) fn declare_calls_out(program: &mut vir::Program) -> Result<Vec<String>, String> {
+    let out = prebuilt::calls_out().map(|h| (h, velt_vir::mangle::mangle(&h.qualified())));
+    declare(program, out)
+}
+
+/// Make each of `hooks` that the world lowered a declaration under the symbol beside it.
+fn declare(
+    program: &mut vir::Program,
+    hooks: impl Iterator<Item = (&'static velt_common::std_hooks::Hook, String)>,
+) -> Result<Vec<String>, String> {
     let mut calls = vec![];
-    for h in prebuilt::calls_out() {
-        let symbol = velt_vir::mangle::mangle(&h.qualified());
-        let Some(at) = (program.funcs.iter()).position(|f| f.symbol == symbol) else {
+    for (h, symbol) in hooks {
+        let own = velt_vir::mangle::mangle(&h.qualified());
+        let Some(at) = (program.funcs.iter()).position(|f| f.symbol == own) else {
             continue;
         };
         let f = &mut program.funcs[at];
@@ -438,6 +506,7 @@ pub(super) fn declare_calls_out(program: &mut vir::Program) -> Result<Vec<String
         f.locs.clear();
         f.locals.truncate(f.params.len());
         f.linkage = Linkage::Import;
+        f.symbol = symbol.clone();
         unknown_callers(f);
         let extern_fn = vir::ExternFn {
             symbol: symbol.clone(),
@@ -600,7 +669,7 @@ fn shares_nothing(
     for s in statics.iter().map(|&s| &program.statics[s]) {
         let shared =
             s.linkage != Linkage::Internal || s.mutable.is_some_and(|id| !own.contains(&id));
-        if !shared || imported_process_static(s) {
+        if !shared || imported_process_static(s) || super::prebuilt::entries::is_word(s) {
             continue;
         }
         let name = s.mutable.and_then(|id| names.get(&id));
@@ -647,9 +716,9 @@ fn holds_no_module_state(
     }
     let entry = format!("{}module_", prebuilt::PREFIX);
     let (externs, _) = reached(program);
-    if let Some(e) =
-        (externs.iter().map(|&e| &program.externs[e])).find(|e| e.symbol.starts_with(&entry))
-    {
+    let calls =
+        (externs.iter().map(|&e| &program.externs[e])).find(|e| e.symbol.starts_with(&entry));
+    if let Some(e) = calls.filter(|_| !lock) {
         return Err(format!("its code reaches module state (`{}`)", e.symbol));
     }
     Ok(())

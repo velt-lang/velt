@@ -640,7 +640,8 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   Executables the std cache serves (above; not `VELT_STD_OBJECT=0`), WebAssembly executables
   (debug or release, not `--report numbers` or `--host`; the objects `prebuilt::for_target` picks:
   every module's but `NATIVE_ONLY`'s, one object of the executor for its modules and
-  module_blocks.velt, and on a JS host none of `C_CALLERS`') and `velt check` (as a debug build)
+  module_blocks.velt, and on a JS host none of `C_CALLERS`'; natively the executor's object is
+  for debug builds only) and `velt check` (as a debug build)
   look up, for each on-demand std module with a `prebuilt` hook that the
   check calls by `hookCall`, its object in the build cache (kind `stdhook`), under a manifest
   `<cache>/warm/hooks/<hex>`: `<hex>` is BLAKE3 over the header `velt prebuilt hook module 1`,

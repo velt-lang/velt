@@ -278,6 +278,22 @@ impl<'h> Whole<'h> {
         &self.0.defs
     }
 
+    /// Can definition `d` be an entry of std's prebuilt object (`velt_sema::entries`)?
+    pub(super) fn is_object_entry(self, d: DefId) -> bool {
+        velt_sema::entries::is_entry(self.0, d)
+    }
+
+    /// The facts of a program std's prebuilt object notes, where the program calls it.
+    pub(super) fn entry_facts(self) -> &'h [String] {
+        &self.0.entry_facts
+    }
+
+    /// Is definition `d` a function of std the program calls in std's prebuilt object
+    /// (`Program::entries`), and is it passed its caller's call site?
+    pub(super) fn entry_of(self, d: DefId) -> Option<bool> {
+        self.0.entries.get(&d).copied()
+    }
+
     /// Every implementation, by index.
     #[track_caller]
     pub(super) fn all_impls(self) -> &'h [ImplDef] {

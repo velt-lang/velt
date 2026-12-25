@@ -130,7 +130,11 @@ impl FnLower<'_, '_> {
         let args = lent.as_deref().unwrap_or(args);
         // Frozen counted arguments and counted tables go to an instance that never counts them.
         let tables = self.table_mask(f, &modes, args, pre.len());
-        let frozen = self.frozen_mask(&modes, args, pre.len()) | tables;
+        let frozen = match self.cx.hir.entry_of(def) {
+            // An entry of std's prebuilt object has the one instance.
+            Some(_) => 0,
+            None => self.frozen_mask(&modes, args, pre.len()) | tables,
+        };
         let at = self.panic_loc().filter(|_| self.cx.tracks_caller(def));
         // A large caller-tracking callee, or any called from an instance that takes its own
         // caller's location, takes the location as its last argument (track_caller.rs).

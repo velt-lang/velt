@@ -84,6 +84,7 @@ fn warm_inner(
             std_stubs: false,
             check_only: false,
             make_std_known: false,
+            entry_world: false,
         };
         let t = Instant::now();
         match reparsed(sess, kept, cold_files, &edited, sema_opts) {

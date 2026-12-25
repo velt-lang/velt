@@ -62,23 +62,25 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         lock_free_callbacks: _, // Per function.
         unchecked,              // "reached std"
         hooks_demanded,         // "flags"
-        live: _,                // Debug compilers only: what lazy std reached, as `unchecked` says.
-        any_fn_views,           // "dynamic members"
-        object_views,           // "dynamic members"
-        generated,              // "generated instances"
-        decorators,             // "decorators"
-        c_exports,              // "decorators"
-        c_callbacks,            // "flags"
-        key_orders,             // "type tables"
-        literal_orders: _,      // Per function.
-        arrow_defaults: _,      // Per function (`Hashing::function`).
-        fn_wrappers: _,         // Per function.
-        added_keys,             // "dynamic members"
-        extra_keys,             // "type tables"
-        extra_sources,          // "type tables"
-        any_rejecting,          // "type tables"
-        source_members,         // "type tables"
-        symbol_members,         // "type tables"
+        entries: _,             // stubs of std's, as `unchecked`
+        entry_facts: _,
+        live: _,      // Debug compilers only: what lazy std reached, as `unchecked` says.
+        any_fn_views, // "dynamic members"
+        object_views, // "dynamic members"
+        generated,    // "generated instances"
+        decorators,   // "decorators"
+        c_exports,    // "decorators"
+        c_callbacks,  // "flags"
+        key_orders,   // "type tables"
+        literal_orders: _, // Per function.
+        arrow_defaults: _, // Per function (`Hashing::function`).
+        fn_wrappers: _, // Per function.
+        added_keys,   // "dynamic members"
+        extra_keys,   // "type tables"
+        extra_sources, // "type tables"
+        any_rejecting, // "type tables"
+        source_members, // "type tables"
+        symbol_members, // "type tables"
     } = h.p;
     let declarations = (defs.iter()).filter_map(|d| h.declaration(d)).collect();
     // Which object types have a field assigned: a flag of each declaration until it became a table
