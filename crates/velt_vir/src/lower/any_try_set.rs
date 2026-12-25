@@ -8,9 +8,10 @@
 //! - a setter, or a field that takes the value after another conversion (any_fits.rs: a nothing
 //!   into an option, a value one member of a union takes, an array of another type), answers
 //!   `ST_SLOW`, and std writes it through `AnySet` as without a view;
-//! - a value the field's type can't hold, a method, a getter alone, `constructor` or a
-//!   `readonly` field answers `ST_KIND`: the view becomes the copy that takes it
-//!   (std/lang/hooks/any_record.velt, module docs);
+//! - a value the field's type can't hold and a `readonly` field (`ST_KIND`), a method and
+//!   `constructor` (`ST_MEMBER`), a getter alone (`ST_GETTER`), a value a setter can't take
+//!   (`ST_SETTER`) and a typed array (`ST_TYPED`): std raises a `TypeError`
+//!   (std/lang/hooks/record_refusal.velt `writeRefusal`);
 //! - a key the shape has no member for answers `ST_ABSENT`: std stops with Node's `TypeError`
 //!   for an object that takes no new keys (#4472); `ST_SLOW` where the type's objects keep keys it
 //!   lacks (#5360), which take it;
@@ -20,8 +21,9 @@
 //! For a record it is the record's own write of a value of its value type; a value that type
 //! can't hold answers `ST_MISFIT` (any_record_misfit.rs), any other `ST_UNSUPPORTED`.
 //!
-//! A record takes a value of its own type under any key the same way; another source (an array,
-//! a proxy) answers `ST_UNSUPPORTED`, and std decides. `*v` is the caller's unless the answer is
+//! A record takes a value of its own type under any key the same way. An array answers `ST_KIND`
+//! for a value its elements don't take. Another source (a proxy), or another value of an array,
+//! answers `ST_UNSUPPORTED`, and std decides. `*v` is the caller's unless the answer is
 //! `ST_OK`. So a write the source takes costs one call and the key's comparisons, with no test
 //! before it.
 
@@ -35,8 +37,8 @@ use crate::vir::{self, Operand, Place, Proj, Rvalue};
 
 /// The slot of `Glue::AnyTrySet`.
 pub(super) const SLOT_TRY_SET: i128 = 19;
-/// A value no member of that key takes (a primitive or object the field's type can't hold, a
-/// method): the view becomes the copy that takes it.
+/// A value the field's type can't hold, or a `readonly` field: std raises a `TypeError`, as for the
+/// four statuses after `ST_FROZEN_FIELD`.
 pub(super) const ST_KIND: i128 = 4;
 /// A value a setter, or the field after a conversion, takes: std writes it through `AnySet`.
 pub(super) const ST_SLOW: i128 = 5;
@@ -48,6 +50,14 @@ pub(super) const ST_FROZEN_FIELD: i128 = 7;
 /// A value the source, a record of typed values, can't hold (`any_record_misfit.rs`, #5343): not
 /// written; the `TypeError`'s message is in its place, and the view's write site stops with it.
 pub(super) const ST_MISFIT: i128 = 8;
+/// A member that is no field: a method, `constructor`.
+pub(super) const ST_MEMBER: i128 = 9;
+/// A getter with no setter.
+pub(super) const ST_GETTER: i128 = 10;
+/// A value a setter's parameter can't hold.
+pub(super) const ST_SETTER: i128 = 11;
+/// A typed array, whose elements are not written through `any` yet (#924).
+pub(super) const ST_TYPED: i128 = 12;
 
 impl FnLower<'_, '_> {
     /// The body of `Glue::AnyTrySet` for `ty` (module docs).
@@ -79,6 +89,9 @@ impl FnLower<'_, '_> {
                 self.switch_to(take);
             }
             return self.any_set_record(data, key, v, ty, (k, val), true);
+        }
+        if let TyKind::Array(e) = self.cx.kind(ty) {
+            return self.element_kind(v, e);
         }
         let Some((d, _)) = self.plain_adt(ty) else {
             return self.ret_status(ST_UNSUPPORTED);
@@ -127,32 +140,34 @@ impl FnLower<'_, '_> {
                 })
                 .filter(|&pt| self.cx.any_unboxable(pt) || self.fit_only(pt));
             match pt {
-                Some(pt) => self.slow_if_fits(v, pt),
-                None => self.ret_status(ST_KIND),
+                Some(pt) => self.slow_if_fits(v, pt, ST_SETTER),
+                None => self.ret_status(ST_SETTER),
             }
             self.switch_to(next);
         }
-        // A method, a getter alone, `constructor`: the copy.
-        let mut other: Vec<&str> = (members.iter())
+        // A getter alone, a method, `constructor`.
+        let mut other: Vec<(&str, i128)> = (members.iter())
             .filter(|m| m.kind != DynMemberKind::Setter && !fields.contains(&m.name))
-            .map(|m| m.name.as_str())
+            .map(|m| match m.kind {
+                DynMemberKind::Getter => (m.name.as_str(), ST_GETTER),
+                _ => (m.name.as_str(), ST_MEMBER),
+            })
             .collect();
-        other.push("constructor");
+        other.push(("constructor", ST_MEMBER));
         other.sort_unstable();
-        other.dedup();
-        for name in other {
+        other.dedup_by_key(|(name, _)| *name);
+        for (name, status) in other {
             let next = self.on_key(key, name);
-            self.ret_status(ST_KIND);
+            self.ret_status(status);
             self.switch_to(next);
         }
-        // A standard library class's built-in members (`in` finds them on its prototype), and a
-        // typed array's elements: the copy, as before.
+        // A standard library class's built-in members (`in` finds them on its prototype).
         if let Some(b) = self.class_builtin(d) {
             if b.typed_len.is_some() {
-                return self.ret_status(ST_KIND);
+                return self.ret_status(ST_TYPED);
             }
-            self.has_names(key, b.names, ST_KIND);
-            self.has_names(key, b.extra, ST_KIND);
+            self.has_names(key, b.names, ST_MEMBER);
+            self.has_names(key, b.extra, ST_MEMBER);
         }
         // A key the shape has no member for: one of those the object keeps, or a new one of them,
         // for a type whose objects keep keys it lacks (extra_keys.rs), which `AnySet` writes.
@@ -211,7 +226,7 @@ impl FnLower<'_, '_> {
         if !self.cx.any_unboxable(fty) {
             return self.ret_status(ST_KIND);
         }
-        self.slow_if_fits(v, fty);
+        self.slow_if_fits(v, fty, ST_KIND);
     }
 
     /// The write of the `any` at `*v` to field `i` of the `ty` at `vp`, of a type `AnySet` has no
@@ -243,14 +258,25 @@ impl FnLower<'_, '_> {
     }
 
     /// Ends the block with `ST_SLOW` where a field or setter parameter of type `t` takes the `any`
-    /// at `*v`, else with `ST_KIND`.
-    fn slow_if_fits(&mut self, v: vir::Local, t: TyId) {
+    /// at `*v`, else with `other`.
+    fn slow_if_fits(&mut self, v: vir::Local, t: TyId, other: i128) {
         let vpl = self.any_out(v);
         let yes = self.new_block();
         self.when_fits(&vpl, t, Fits::Field, yes);
-        self.ret_status(ST_KIND);
+        self.ret_status(other);
         self.switch_to(yes);
         self.ret_status(ST_SLOW);
+    }
+
+    /// Of an array of `e`s: `ST_KIND` where an element doesn't take the `any` at `*v`, else
+    /// `ST_UNSUPPORTED`, and std writes it. The key may name none of its elements, which std tells.
+    fn element_kind(&mut self, v: vir::Local, e: TyId) {
+        let vpl = self.any_out(v);
+        let fits = self.new_block();
+        self.when_fits(&vpl, e, Fits::Field, fits);
+        self.ret_status(ST_KIND);
+        self.switch_to(fits);
+        self.ret_status(ST_UNSUPPORTED);
     }
 
     /// The strings of `t` when it is a string literal type or a union of them.

@@ -1,0 +1,88 @@
+// check: no leaks
+// `x.m ??= f` and `x.m ||= f` on a method the interface requires keep the method, as in Node
+// (#6247): a package gives an object of an older version of itself a method it may lack. It was
+// refused: `cannot read ...: it has a setter but no getter`. The value is still checked, not made.
+interface Seam {
+  run(n: number): number;
+  keepAlive(n: number): void;
+}
+
+let kept = 0;
+
+function keep(n: number): void {
+  kept += n;
+}
+
+class Own implements Seam {
+  total = 0;
+  run(n: number): number {
+    return n * 2;
+  }
+  keepAlive(n: number): void {
+    this.total += n;
+  }
+}
+
+class Holder {
+  seam: Seam;
+  constructor(seam: Seam) {
+    this.seam = seam;
+  }
+}
+
+function patch(seam: Seam): Seam {
+  seam.keepAlive ??= (n) => {
+    kept += 100 * n;
+  };
+  seam.run ||= (n) => n - 1;
+  return seam;
+}
+
+const literal: Seam = patch({ run: (n) => n + 1, keepAlive: keep });
+literal.keepAlive(2);
+console.log(kept, literal.run(1));
+
+const own = new Own();
+patch(own).keepAlive(5);
+console.log(kept, own.total, own.run(4));
+
+const h = new Holder(own);
+h.seam.keepAlive ??= keep;
+h.seam.keepAlive(1);
+console.log(kept, own.total);
+
+// A receiver that is nothing stops the statement, as in Node; a getter in the path runs once.
+const empty = new Holder(null!);
+try {
+  empty.seam.keepAlive ??= keep;
+  console.log("none");
+} catch (e) {
+  console.log((e as Error).message);
+}
+function variable(nothing: Seam): string {
+  try {
+    nothing.run ||= (n) => n;
+    return "none";
+  } catch (e) {
+    return (e as Error).message;
+  }
+}
+console.log(variable(null!), variable(own));
+const missing = new Holder(undefined as any);
+try {
+  missing.seam.run ??= (n) => n;
+  console.log("none");
+} catch (e) {
+  console.log((e as Error).message);
+}
+
+class Lazy {
+  reads = 0;
+  get seam(): Seam {
+    this.reads += 1;
+    return own;
+  }
+}
+const lazy = new Lazy();
+lazy.seam.keepAlive ??= keep;
+console.log(lazy.reads);

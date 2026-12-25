@@ -1,3 +1,4 @@
+// check: no leaks
 // A typed proxy reached through a call (`Object.keys(get())`, `"a" in get()`,
 // `Object.hasOwn(get(), "b")`) and `for (const k in getP())` of an `any` proxy: the operand is
 // evaluated once, and the traps run as in Node.
@@ -67,4 +68,3 @@ for (const k in getP()) {
   }
 }
 console.log("getP calls", calls);
-// check: no leaks

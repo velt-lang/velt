@@ -1,0 +1,54 @@
+// A handler that captures an app whose routes refer back to it: each request's handler runs on a copy
+// of what it captured, and the copies are collected while one connection goes on.
+import { cycles } from "velt/mem";
+import { connect } from "velt/net";
+import { describe, expect, it } from "velt/test";
+import { HttpRequest, HttpResponse, serveHttp } from "../src/lib";
+
+class App {
+  routes: Route[] = [];
+}
+
+class Route {
+  app: App;
+  path: string;
+  constructor(app: App, path: string) {
+    this.app = app;
+    this.path = path;
+  }
+}
+
+const REQUESTS = 20000;
+/// Requests sent at once.
+const BATCH = 50;
+
+describe("a handler that captures objects which refer to each other", () => {
+  it("leaves no copy of them behind for each request of a long connection", async () => {
+    const app = new App();
+    for (let i = 0; i < 5; i++) {
+      app.routes.push(new Route(app, `/r${i}`));
+    }
+    const server = await serveHttp({ port: 0 }, async (req: HttpRequest, res: HttpResponse) => {
+      res.send(`${app.routes.length} routes`);
+    });
+    const conn = await connect(`127.0.0.1:${server.port}`);
+    const batch = "GET / HTTP/1.1\r\nhost: x\r\n\r\n".repeat(BATCH);
+    const before = cycles.stats().freed;
+    let answers = 0;
+    for (let sent = 0; sent < REQUESTS; sent += BATCH) {
+      await conn.write(batch);
+      let text = "";
+      while (text.split("5 routes").length <= BATCH) {
+        text += Buffer.from(await conn.read()).toString();
+      }
+      answers += BATCH;
+    }
+    // A collection is due once 4,096 copies are garbage: at most two rounds are still there, while
+    // the connection is open.
+    const freed = cycles.stats().freed - before;
+    expect(answers).toBe(REQUESTS);
+    expect(freed).toBeGreaterThan(REQUESTS - 2 * 4096);
+    conn.close();
+    await server.shutdown();
+  });
+});

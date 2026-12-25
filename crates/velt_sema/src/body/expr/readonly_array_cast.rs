@@ -98,7 +98,7 @@ impl FnCx<'_, '_> {
             false => match self.try_coerce(h, wide) {
                 Ok(c) => Ok(c),
                 // An existing array of a narrower element type: a view of it.
-                Err(h) if self.converts_to(t, u) || self.tuples_viewed(t, u) => {
+                Err(h) if self.converts_to(t, u) || self.elements_viewed(t, u) => {
                     self.through_any(h, wide)
                 }
                 Err(h) => Err(h),

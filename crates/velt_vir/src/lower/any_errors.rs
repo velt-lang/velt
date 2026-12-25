@@ -30,6 +30,13 @@ pub(super) struct CastFail {
     pub site: Option<(usize, Option<vir::BlockId>, Option<vir::BlockId>)>,
 }
 
+impl CastFail {
+    /// Is no conversion being lowered that owes something when it fails?
+    pub(super) fn idle(&self) -> bool {
+        self.drop.is_none() && self.msg.is_none() && self.miss.is_none() && self.site.is_none()
+    }
+}
+
 /// How many types the name of one in a `TypeError` writes out. The text of aliases that name the
 /// one before twice (`type C = (a: B, b: B) => B`) is twice as long at each step.
 const MAX_NAMED: usize = 256;

@@ -1,0 +1,9 @@
+{"a":{"items":["ab","a"],"sum":3},"c":{"items":["cd"],"sum":2}}
+named,quoted
+2 1
+3 3 true
+2 2
+4 5
+8 9
+6
+1 true 5

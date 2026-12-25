@@ -4,7 +4,7 @@ use std::time::Instant;
 
 use super::{load_modules, sema_stage, BuildError, BuildOptions, CheckScope, Session, StdLoad};
 
-/// What `velt check` runs: [`super::check_program`], except that syntax errors don't stop
+/// What `velt check` runs: [`super::sema_stage::check_program`], except that syntax errors don't stop
 /// it. The modules without any go on to the type checker with the recovered rest
 /// ([`velt_sema::check_recovered`]), and their errors are reported after the syntax errors: a
 /// module importing one with a syntax error still gets its own errors reported, as `tsc` does.

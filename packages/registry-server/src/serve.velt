@@ -50,6 +50,8 @@ export function registryHandler(
   limits: RegistryLimits = new RegistryLimits(),
 ): (req: Request) => Promise<Response> throws VpmError {
   const root = absolute(registryRoot(given));
+  // `answerNative` serves them.
+  limits.nativeLibraries = true;
   return async (req: Request): Promise<Response> => {
     const id = req.method == "GET" || req.method == "PUT" ? nativeId(req.method, req.url) : null;
     if (id != null) {

@@ -11,6 +11,10 @@ use sha2::{Digest, Sha256};
 
 use crate::manifest::{Manifest, C_SOURCES_DIR, MANIFEST_FILE, SRC_DIR};
 
+/// The checksums of a package's prebuilt libraries, which `velt publish` puts into it
+/// (`packages/registry-core/src/native/native_libraries.velt`).
+const NATIVE_LIBRARIES_FILE: &str = "native-libraries.json";
+
 /// Package files relative to `root`, `/`-separated, sorted (deterministic hashing).
 pub fn list_files(root: &Path) -> Result<Vec<String>, String> {
     let manifest = root.join(MANIFEST_FILE);
@@ -24,8 +28,11 @@ pub fn list_files(root: &Path) -> Result<Vec<String>, String> {
     // An unreadable manifest has no C sources here; it is reported where it is parsed.
     let native = std::fs::read_to_string(&manifest)
         .ok()
-        .and_then(|text| Manifest::parse(&text).ok())
+        .and_then(|text| Manifest::parse_installed(&text).ok())
         .is_some_and(|m| m.has_c_sources());
+    if native && root.join(NATIVE_LIBRARIES_FILE).is_file() {
+        files.push(NATIVE_LIBRARIES_FILE.to_string());
+    }
     for dir in [Some(SRC_DIR), native.then_some(C_SOURCES_DIR)] {
         let Some(dir) = dir.filter(|d| root.join(d).is_dir()) else {
             continue;

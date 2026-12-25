@@ -158,6 +158,34 @@ package or std code, and a call through it joins every function that could be th
 The join is per type: one closure anywhere that writes `c.app.n` through a `(c: Ctx) => void`
 makes every heap call of that type given a reached `Ctx` an error.
 
+### Spawn
+
+A spawned call is an error when it surely changes a part of one of its arguments, its receiver or a
+capture, and the program surely reads that part afterwards (`local_async/spawned.rs`,
+[#2014](https://github.com/velt-lang/velt/issues/2014)). A handler's check refuses what it can't
+see through, as a request can't be allowed to lose a write; most spawned calls lose nothing, so
+here what isn't certain is no error.
+
+- **What the task runs**: the spawned function, an async closure (`spawn(async () => { c.add(1);
+  })`), or the call a plain closure returns (`spawn(go())` of `go = () => work(c)`). The handlers'
+  walk says first whether it may change the value at all (`Memo::exact`).
+- **The change** (`spawned/touched.rs`, `Touched::changes`): the fields and elements the body
+  assigns, and the arrays, `Map`s and `Set`s it changes by their methods, on every way through it,
+  also in a method it calls on the value. Not one under a condition, in a function it gives the value
+  to, or in a closure it was given.
+- **Afterwards** goes by the ways through the body (`spawned/flow.rs`, a graph of its reads,
+  assignments, calls and `await`s): the read is on every way on from the `spawn`, or from the
+  `await` of the task when that waits before it makes the change, and no other value may have been
+  assigned in between. A loop is taken to run. The next turn of a loop that gives the value to a
+  task again is a use of it.
+- **The same part**: `c.n`, or `c` given to a function or method that always reads its `n`. Not
+  another field, a length, or which object it is.
+- **By which name**: the variable, another name of it, or what holds it (`jobs.push(job);
+  spawn(run(job)); jobs.map((j) => j.out)`).
+- **A parameter handed on** (`start(c) { return spawn(work(c)); }`) is judged where the function is
+  called, and a capture where the body that made the closure calls it, by its name or through an
+  array's method.
+
 ## Compilation
 
 The check is in `crates/velt_sema/src/ownership/local_async/`, and runs once mutation inference has
@@ -269,10 +297,6 @@ request's copy without an error.
   (`JSON.stringify(app)` with a writing `toJSON`).
 - **Runtime externs that write strings or arrays**: `StringBuilder.append` on a captured builder
   is reported.
-- **Spawn** ([#2014](https://github.com/velt-lang/velt/issues/2014)): the rule [below](#spawn), with an
-  error golden for its forms (a direct argument, an alias, two spawns, a closure, a conditional, a
-  receiver through a vtable and an interface, a view, an array `push`); goldens that rely on the
-  copy move to `shared` values.
 - **Summaries cached per package version**, keyed by the package's source hash.
 
 ### std calling the program
@@ -361,12 +385,3 @@ implementations of an interface method stay within its tags; the program's may e
 are followed through the hook rule. std is verified by a dedicated gate job; a user's compile
 trusts std's tags. A package's tags are verified when the package's own tests compile and trusted
 in its dependents.
-
-### Spawn
-
-A spawned call is an error when its summary writes a slot of one of its arguments or its
-receiver, directly or through a new value that holds it, and that argument is neither a fresh
-value nor moved into the call (the call is its last use). This covers aliases
-(`const h = { c }; spawn(work(c)); log(h.c.n)`), two spawns of the same value, and closures that
-capture it, without analysing the code after the spawn. `spawn((async () => { c.n++; })())` uses
-the same summaries: the closure's writes to its captures count where it is made.

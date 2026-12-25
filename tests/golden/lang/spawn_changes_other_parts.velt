@@ -1,0 +1,105 @@
+// A value a spawned call changes is no error (#2014) where only other parts of it are used after:
+// another field, also by a method, a getter, a function or a destructuring; how many jobs there are;
+// which object it is; a field set again first; one read before the task was awaited.
+class C {
+  n = 0;
+  name = "c";
+  memo: number | null = null;
+  reset(): void {
+    this.n = 0;
+  }
+  label(): string {
+    return "L" + this.name;
+  }
+  get tag(): string {
+    return this.name + "!";
+  }
+  once(): number {
+    if (this.memo === null) {
+      this.memo = this.name.length * 2;
+    }
+    return this.memo;
+  }
+}
+
+class Two {
+  a = new C();
+  b = new C();
+}
+
+async function work(c: C): Promise<number> {
+  c.n += 1;
+  return c.n;
+}
+
+async function later(c: C): Promise<number> {
+  await sleep(1);
+  c.n += 1;
+  return c.n;
+}
+
+async function cached(c: C): Promise<number> {
+  return c.once();
+}
+
+async function perhaps(c: C, on: boolean): Promise<void> {
+  if (on) {
+    c.n += 1;
+  }
+}
+
+function show(c: C): string {
+  return c.name;
+}
+
+async function main(): Promise<void> {
+  const c = new C();
+  const all = new Set<C>([c]);
+  const byJob = new Map<C, string>([[c, "v"]]);
+  const other = (): string => c.name;
+  console.log(await spawn(work(c)), c.name, c.label(), c.tag, show(c), other());
+  const { name } = c;
+  const d = c;
+  console.log(name, d === c, all.has(c), all.size, byJob.get(c), typeof c, c instanceof C);
+  c.reset();
+  console.log(c.n);
+
+  // Read before the task changes it.
+  const e = new C();
+  const t = spawn(later(e));
+  console.log("start", e.n);
+  console.log(await t);
+
+  const two = new Two();
+  console.log(await spawn(work(two.a)), two.b.n);
+
+  // Computed once, there and here.
+  const m = new C();
+  console.log(await spawn(cached(m)), m.once());
+
+  // It may change nothing.
+  const p = new C();
+  await spawn(perhaps(p, false));
+  console.log(p.n);
+
+  const jobs = [new C(), new C()];
+  const done: number[] = [];
+  for (const j of jobs) {
+    done.push(await spawn(work(j)));
+    console.log(j.name);
+  }
+  const more = [new C(), new C(), new C()];
+  await Promise.all(more.map((j) => spawn(work(j))));
+  console.log(more.length, more.map((j) => j.label()).join());
+  console.log(
+    jobs.length,
+    done.join(),
+    jobs.map((j) => j.name).join(),
+    jobs.some((j) => j.name === "x"),
+  );
+  for (const { name } of jobs) {
+    console.log(name);
+  }
+}
+
+main();

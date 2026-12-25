@@ -64,6 +64,7 @@ impl FnCx<'_, '_> {
         self.f.catch_depth += catches;
         let (any_calls, faults) = (self.f.any_calls, self.f.frozen_faults);
         let (casts, reads) = (self.f.cast_faults, self.f.any_reads);
+        let ranges = self.f.range_faults;
         let json_calls = self.f.json_calls;
         let (outer, before) = (self.f.locals.len(), self.narrow_state());
         if catch.is_some() {
@@ -97,6 +98,9 @@ impl FnCx<'_, '_> {
         let fault_defs = (frozen && !called_any).then(|| self.frozen_fault_defs());
         // A conversion out of `any` that may fail raises its `TypeError` the same way (#4712).
         let faulted = frozen || self.f.cast_faults != casts;
+        // So does a std method given an argument out of range, a `RangeError` (range_faults.rs).
+        let ranged = self.f.range_faults != ranges;
+        let typed = calls_any || faulted;
         let plain = |cx: &mut Self| {
             let left = super::plain_try::plain_try(
                 &b,
@@ -112,7 +116,7 @@ impl FnCx<'_, '_> {
                     && b.closures.into_iter().all(|d| cx.keeps_outer(d))
             })
         };
-        let calls_any = match calls_any || faulted {
+        let calls_any = match typed || ranged {
             false => super::catch_any::AnyTry::No,
             true if super::catch_kept::only_lost(&before, &self.narrow_state()) && plain(self) => {
                 super::catch_any::AnyTry::Plain
@@ -130,8 +134,13 @@ impl FnCx<'_, '_> {
             Some((pat, blk)) => {
                 // Only an operation on an `any` or a runtime fault widens a typed `catch`
                 // (#4690), not a member read that may meet a view of a nothing.
-                let widens = called_any || read_any || faulted;
-                let calls = (calls_any, widens, self.f.json_calls != json_calls);
+                let calls = super::range_faults::Faults {
+                    calls_any,
+                    widens: called_any || read_any || faulted || ranged,
+                    json: self.f.json_calls != json_calls,
+                    typed,
+                    ranged,
+                };
                 Some(self.catch_clause(srcs, pat.as_ref(), blk, calls, span))
             }
             None => {
@@ -149,24 +158,23 @@ impl FnCx<'_, '_> {
     }
 
     /// `catch (e) { ... }`: `e` has the union of what `srcs` throw. A binding-less `catch`
-    /// still gets a local when something is caught (lowering stores the error there). `widens`: the
-    /// `try` calls through `any`, reads or writes a member of one, or faults; `json`: it calls `JSON.stringify`.
+    /// still gets a local when something is caught (lowering stores the error there). `calls`: the
+    /// runtime faults the `try` may raise.
     fn catch_clause(
         &mut self,
         srcs: Vec<ThrowSrc>,
         pat: Option<&ast::Pattern>,
         blk: &ast::Block,
-        (calls_any, widens, json): (super::catch_any::AnyTry, bool, bool),
+        calls: super::range_faults::Faults,
         span: Span,
     ) -> (Option<LocalId>, hir::Block) {
         if !self.cx.scopes[self.module].is_std {
             self.cx.catch_spans.insert(span);
         }
         let thrown = self.catch_type(srcs.clone(), span);
-        let calls = (calls_any, widens, json);
         let ety = self.not_fn_catch_type(thrown, calls, pat, blk, &srcs, span);
         let fault = ety != thrown;
-        let ety = self.proxy_call_catch_type(ety, &srcs, calls_any);
+        let ety = self.proxy_call_catch_type(ety, &srcs, calls.calls_any);
         self.handler(srcs, pat, blk, (ety, fault), span)
     }
 
@@ -203,8 +211,10 @@ impl FnCx<'_, '_> {
         let local = match pat.map(|p| (&p.kind, p.span)) {
             Some((ast::PatternKind::Ident(n), _)) => {
                 let l = self.declare_local(n, ety, LocalKind::Const);
-                if only_rethrown(blk, &n.name) {
-                    self.f.caught.push((l, srcs));
+                let rethrown = only_rethrown(blk, &n.name);
+                let std = self.cx.scopes[self.module].is_std;
+                if rethrown || !std && !self.cx.fn_sites.user_vars {
+                    self.f.caught.push((l, srcs, rethrown));
                 }
                 if self.cx.any_type() == Some(ety)
                     && (self.cx.any_calls_flagged() || self.cx.fn_sites.any_now.live)
@@ -243,8 +253,8 @@ impl FnCx<'_, '_> {
         let H::Local(l, _) = &h.kind else {
             return;
         };
-        let found = (self.f.caught.iter()).find(|(c, _)| c == l);
-        let Some((_, srcs)) = found.cloned() else {
+        let found = (self.f.caught.iter()).find(|(c, _, only)| c == l && *only);
+        let Some((_, srcs, _)) = found.cloned() else {
             return;
         };
         srcs.into_iter().for_each(|s| self.throw_src(s));

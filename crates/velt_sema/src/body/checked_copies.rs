@@ -22,9 +22,11 @@
 use velt_common::Span;
 use velt_syntax::ast;
 
+use super::frame::Frame;
 use super::narrow::Fact;
 use super::switch::cases::strip_parens;
 use super::{FnCx, Want};
+use crate::any::Dynamic;
 use crate::hir::{self, ExprKind as H, LocalId, TyId};
 
 impl FnCx<'_, '_> {
@@ -54,6 +56,14 @@ impl FnCx<'_, '_> {
         // A `C | undefined` narrowed where a `C` is expected, `C` a type parameter.
         if exp.is_some_and(|t| t != raw && self.cx.ty.core(raw) == Some(t)) {
             return true;
+        }
+        // An `object` or a `Function` holds no nothing, nor a primitive member of a union.
+        let object = exp.filter(|&t| {
+            let d = self.cx.dynamic(t);
+            matches!(d, Some(Dynamic::Object | Dynamic::Function))
+        });
+        if let Some(t) = object {
+            return self.cx.dynamic(raw).is_none() && !self.fits_as_is(raw, t);
         }
         exp.is_some_and(|t| {
             self.cx.dynamic(t).is_none()
@@ -119,7 +129,8 @@ impl FnCx<'_, '_> {
     /// `D | null` passed for `T extends Node` is its payload, as TypeScript infers `T`)? It is passed as it is when the call's
     /// result `ret` does not mention the parameter (`JSON.stringify(x)`), or when it is a
     /// module variable or a field path of one, whose type main infers as it is too (`id(x)` is a
-    /// `Box | null`); a field path of a local stays its payload (`Promise.reject(this.err)`).
+    /// `Box | null`); a field path of a local stays its payload (`Promise.reject(this.err)`), and so
+    /// does a copy of an element.
     fn inferred_from_arg(
         &mut self,
         e: &ast::Expr,
@@ -131,7 +142,8 @@ impl FnCx<'_, '_> {
             hir::TyKind::Param(k) => {
                 let mut in_ret = vec![];
                 crate::types::collect_params(&self.cx.ty, ret, &mut in_ret);
-                let open = !in_ret.contains(&k) || self.as_is_source(e);
+                let open =
+                    !in_ret.contains(&k) || self.as_is_source(e) && !self.names_element_copy(e);
                 let k = k as usize;
                 open && !given.get(k).copied().unwrap_or(true)
                     && context.get(k).is_none_or(Option::is_none)
@@ -172,6 +184,13 @@ impl FnCx<'_, '_> {
     fn switched_source(&mut self, e: &ast::Expr) -> bool {
         let token = self.existing_field_token(strip_parens(e));
         token.is_some_and(|t| self.f.asserted_paths.contains(&t))
+    }
+
+    /// Is `e` a copy of an element that another may have been moved to (`moved_elements`)? Its
+    /// type is what the test left, as a field path's of a local is.
+    pub(crate) fn names_element_copy(&mut self, e: &ast::Expr) -> bool {
+        (self.named_local(super::switch::cases::strip_parens(e)))
+            .is_some_and(|l| self.is_element_copy(l))
     }
 
     /// Is parameter type `pty` a type parameter that result type `ret` mentions?
@@ -273,7 +292,12 @@ impl FnCx<'_, '_> {
             ast::ExprKind::Ident(_) | ast::ExprKind::Member { .. } | ast::ExprKind::Index { .. }
         );
         match as_is {
-            true if path || matches!(inner.kind, ast::ExprKind::NonNull(_)) => {
+            true if path
+                || matches!(
+                    inner.kind,
+                    ast::ExprKind::NonNull(_) | ast::ExprKind::Await(_)
+                ) =>
+            {
                 self.as_is_spans.push(inner.span)
             }
             false if path => self.payload_spans.push(inner.span),
@@ -340,6 +364,7 @@ impl FnCx<'_, '_> {
                 lhs,
                 rhs,
             } => self.value_may_read_cleared(lhs) || self.value_may_read_cleared(rhs),
+            ast::ExprKind::Await(p) => self.cleared_operand(p, false).is_some(),
             _ => self.may_read_cleared(inner),
         }
     }
@@ -451,12 +476,23 @@ impl FnCx<'_, '_> {
                     ..
                 }
         );
+        if let Some(h) = self.awaited_copy(e, want) {
+            return h;
+        }
         // A field path of a local stays its payload, as before (`as_is_source`).
         let moves = (path.then(|| self.existing_field_token(inner)).flatten())
-            .is_some_and(|t| self.element_may_move(t));
+            .is_some_and(|t| self.element_may_move(t, inner.span));
         let narrowed =
             self.narrowed_source(inner).is_some() || moves && self.member_source(inner).is_some();
-        if !path || !narrowed || !(moves || self.as_is_source(inner)) {
+        if !path || !narrowed || !(moves || self.is_awaited_copy(inner) || self.as_is_source(inner))
+        {
+            if !path && self.only_shown(inner, name) {
+                let mark = self.as_is_spans.len();
+                self.mark_shown(inner);
+                let h = self.expr(e, None, want);
+                self.as_is_spans.truncate(mark);
+                return h;
+            }
             return self.expr(e, None, want);
         }
         // A function stays its payload (`const f = o.cb; f()`), as before.
@@ -493,6 +529,11 @@ impl FnCx<'_, '_> {
         while let ast::ExprKind::Paren(x) = &inner.kind {
             inner = x;
         }
+        // `const r = await this.q` where `q` was cleared after its test.
+        if self.note_awaited_copy(local, inner) {
+            self.f.checked_copies.insert(local);
+            return self.narrow(&Fact::NonNull(local));
+        }
         // `const c = xs[0]!` after a test of `xs[0]!.kind`.
         if let ast::ExprKind::NonNull(x) = &inner.kind {
             let token = self.existing_field_token(x);
@@ -507,7 +548,7 @@ impl FnCx<'_, '_> {
         let element = self.existing_field_token(inner);
         let source = element.or_else(|| self.named_local(inner));
         let asserted = source.is_some_and(|t| self.is_asserted(t));
-        if !asserted && element.is_some_and(|t| self.element_may_move(t)) {
+        if !asserted && element.is_some_and(|t| self.element_may_move(t, inner.span)) {
             self.f.element_copies.insert(local);
         }
         if let Some(vs) = self.member_source(inner).filter(|_| !nullable) {
@@ -530,7 +571,7 @@ impl FnCx<'_, '_> {
 
     /// The token of `inner` (a name or a field path) when a null test narrowed it and a call
     /// may have changed it since: a module variable, a variable a closure assigns, a field path.
-    fn narrowed_source(&mut self, inner: &ast::Expr) -> Option<LocalId> {
+    pub(crate) fn narrowed_source(&mut self, inner: &ast::Expr) -> Option<LocalId> {
         let token = match &inner.kind {
             // A variable a closure assigns is checked the same way (`closure_assigned`).
             ast::ExprKind::Ident(_) => match self.named_local(inner) {
@@ -578,7 +619,7 @@ impl FnCx<'_, '_> {
         let (root, path) = self.token_path(token)?;
         let keyed = path.iter().any(|p| p.starts_with('\0'))
             || self.cast_narrowed(token)
-            || self.element_may_move(token);
+            || self.element_may_move(token, inner.span);
         let module = keyed || self.token_global_ty(root).is_some();
         let vs = self.allowed_members(token)?;
         (module && vs.len() == 1).then_some(vs)
@@ -609,7 +650,7 @@ impl FnCx<'_, '_> {
         while let ast::ExprKind::Paren(x) = &inner.kind {
             inner = x;
         }
-        if !self.may_read_cleared(inner) {
+        if self.is_awaited_copy(inner) || !self.may_read_cleared(inner) {
             return false;
         }
         let Some(token) = self.existing_field_token(inner) else {
@@ -644,9 +685,19 @@ impl FnCx<'_, '_> {
 
     /// Is local `l` (of this frame, or the variable it captures) a checked copy?
     pub(crate) fn is_checked_copy(&self, l: LocalId) -> bool {
+        self.captured_from(l, |f, l| f.checked_copies.contains(&l))
+    }
+
+    /// Is it a copy of an element (`moved_elements`)?
+    fn is_element_copy(&self, l: LocalId) -> bool {
+        self.captured_from(l, |f, l| f.element_copies.contains(&l))
+    }
+
+    /// Does `is` hold for local `l` of this frame, or for a variable it captures, in its frame?
+    fn captured_from(&self, l: LocalId, is: impl Fn(&Frame, LocalId) -> bool) -> bool {
         let mut l = l;
         for f in std::iter::once(&self.f).chain(self.outer.iter().rev()) {
-            if f.checked_copies.contains(&l) {
+            if is(f, l) {
                 return true;
             }
             match f.captures.iter().find(|c| c.inner == l) {
@@ -729,13 +780,13 @@ impl FnCx<'_, '_> {
         }
         // A variable a closure assigns is its payload where no type is expected, as a field path; so is
         // a copy of an element (`moved_elements`).
-        let element = self.f.element_copies.contains(&l);
+        let element = self.is_element_copy(l) || self.is_awaited_local(l);
         let generic = |t: TyId| matches!(self.cx.ty.kind(t), hir::TyKind::Param(_));
         let as_is = self.raw_read == Some(span) || self.as_is_spans.contains(&span);
         // The receiver of a shared read is taken as it is (`global_narrow::member_receiver`).
         let shared = self.shared_receivers.contains(&span);
         if !shared
-            && (!copy && !as_is && exp.is_some_and(generic)
+            && ((!copy || element) && !as_is && exp.is_some_and(generic)
                 || self.needs_payload(span, exp, want, !copy || element, self.local_ty(l)))
         {
             return None;

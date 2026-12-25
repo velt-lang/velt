@@ -1,0 +1,71 @@
+// console.log of values that hold themselves through an `any` or an array, and of weak
+// collections, as Node prints them: `<ref *N>` and `[Circular *N]` for an object literal or an
+// array held in an `any`, also past the depth limit and through an interface; `WeakMap
+// { <items unknown> }`, `[WeakMap]` past the limit. Printed lines are Node's.
+
+// An object and an array in an `any`.
+const x: any = { arr: null, y: { x: null, y: null } };
+x.y.x = x;
+x.y.y = x.y;
+console.log(x);
+console.log([x]);
+const arr: any[] = [1];
+const o: any = { arr };
+arr.push(o);
+console.log(o);
+console.log(arr);
+arr.push(arr);
+console.log(arr);
+
+// Arrays alone, inside arrays, twice in one value, through `unknown`.
+const deep: any[] = [];
+deep.push([[[deep, []]]]);
+console.log(deep);
+const near: any[] = [];
+near.push([[near, []]]);
+console.log(near);
+const two: any = { l: deep, r: deep };
+console.log(two);
+const u: unknown = deep;
+console.log(u, [u]);
+
+// Shared, not circular: printed in full each time; cut past the depth limit without a mark.
+const shared: any = { n: 1 };
+console.log([shared, shared], { a: shared, b: [shared] });
+const nested: any[] = [[1], [[2]], [[[[3]]]], [[[[]]]]];
+console.log(nested);
+
+// Broken across lines, a reference past the depth limit.
+const long: any[] = [];
+for (let i = 0; i < 9; i++) {
+  long.push({ i, long });
+}
+console.log(long);
+const e: any[] = [];
+const p: any = { p: { q: { e, long } } };
+long.push(p);
+console.log(p);
+
+// An object type whose array holds it.
+type T = { items: T[]; n: number };
+const t: T = { items: [], n: 1 };
+t.items.push(t);
+console.log(t);
+console.log(t.items[0] === t, [t]);
+
+// Weak collections.
+const key = { a: 1 };
+const wm = new WeakMap<object, number>();
+wm.set(key, 1);
+const ws = new WeakSet<object>();
+console.log(wm, ws, [wm, ws]);
+console.log({ a: { b: { c: wm, d: ws } } });
+class Cache extends WeakMap<object, string> {
+  tag = "t";
+  n = [1];
+}
+class Seen extends WeakSet<object> {}
+console.log(new Cache(), new Seen());
+console.log({ a: { b: { c: new Cache(), d: new Seen() } } });
+const w: any = wm;
+console.log(w, [w]);

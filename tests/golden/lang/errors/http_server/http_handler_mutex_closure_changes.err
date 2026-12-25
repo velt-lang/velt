@@ -1,0 +1,6 @@
+http_handler_mutex_closure_changes.velt:16:30: error: this async closure modifies captured `names`, so it must stay on the task that created it
+http_handler_mutex_closure_changes.velt:15:24: but it is passed here to a function that runs it on other threads
+  = note: the spawned task runs it on another thread, with its own copy of what it captured: pass `names` as a parameter instead, or share it in a `Mutex`: `const names = shared(new Mutex(...))`, changed with `names.with(...)`
+http_handler_mutex_closure_changes.velt:22:7: error: this async closure changes a value reached from captured `all` (through `acc.…(…)`), so it must stay on the task that created it
+http_handler_mutex_closure_changes.velt:15:24: but it is passed here to a function that runs it on other threads
+  = note: each call runs on another thread with its own copy of `all`, so the change would be lost: share the value, `const all = shared(new Mutex(…))` changed with `all.with(…)`, or keep what changes in a `shared(...)` or an `Atomic`

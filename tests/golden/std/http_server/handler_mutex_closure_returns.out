@@ -1,0 +1,5 @@
+ann nobody nobody ok ann 2
+bo nobody nobody ok bo 2
+eve refused
+ann nobody ok ok ann 2
+ann,bo ann! 5 ann+ann,bo! 5 bo+ann

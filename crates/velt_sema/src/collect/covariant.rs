@@ -524,6 +524,10 @@ fn with_own(class: &Generics, method: &Generics, n: usize) -> Generics {
     let len = class.len();
     pad(&mut g.defaults, &method.defaults, len);
     pad(&mut g.constraints, &method.constraints, len);
+    if method.consts.len() > n {
+        g.consts.resize(len, false);
+        g.consts.extend(&method.consts[n..]);
+    }
     g
 }
 

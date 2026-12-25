@@ -1,0 +1,34 @@
+// A program that closed its server and has nothing else to do ends, also while a handler waits for
+// something that never comes: the timer of its connection doesn't keep the process alive. Leaks are
+// not checked: the unref'd timer below is never run, so its callback is never freed.
+import { serveHttp } from "http-server";
+import { connect } from "velt/net";
+
+async function main() {
+  const server = await serveHttp({ port: 0, idleTimeout: 60000 }, async (req, res) => {
+    if (req.path() == "/waits") {
+      await new Promise<void>((_resolve) => {});
+    }
+    res.send("ok");
+  });
+  const c = await connect(`127.0.0.1:${server.port}`);
+  await c.write("GET / HTTP/1.1\r\nhost: x\r\n\r\n");
+  console.log((await c.readString()).startsWith("HTTP/1.1 200"));
+  // The connection waits for the next request, with its timer, before this one comes.
+  await sleep(50);
+  await c.write("GET /waits HTTP/1.1\r\nhost: x\r\n\r\n");
+  await sleep(50);
+  c.close();
+  server.close();
+  console.log("closed");
+  setTimeout(
+    () => {
+      console.log("still running a second later");
+    },
+    1000,
+  ).unref();
+}
+
+await main();
+
+// timing: an unref'd guard timer that never fires

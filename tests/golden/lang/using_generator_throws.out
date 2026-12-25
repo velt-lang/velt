@@ -1,0 +1,27 @@
+1
+2
+dispose a
+loop: dispose a
+1
+dispose b
+next: [dispose b | body b]
+true
+c0
+dispose c0
+c1
+dispose c1
+caught dispose c1
+c2
+dispose c2
+dispose e
+dispose d
+return: [dispose d | dispose e]
+f
+dispose f
+dispose f
+dispose f
+f,f2
+1
+2
+dispose g
+async: dispose g

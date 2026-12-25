@@ -1,0 +1,9 @@
+// `smoothstep` between a number and itself: a jump, for which WGSL gives nothing.
+import { gpu, smoothstep } from "velt/gpu";
+
+const EDGE: f32 = 0.5;
+
+@gpu
+function jump(x: f32): f32 {
+  return smoothstep(EDGE, 0.5, x);
+}

@@ -5,14 +5,15 @@
 // iterator loads it (`velt_sema` `iter_helpers.rs`).
 
 import {
+  ANY_NEXT,
+  ANY_VALUE,
   INSPECT,
   MAP_ADVANCE,
   MAP_CURSOR,
   MAP_KEY_AT,
   MAP_STEP,
-  MAP_VALUE_AT,
 } from "velt/lang/hooks/keys";
-import { MapCursor } from "velt/lang/map/cursor";
+import { IteratorCursor } from "velt/lang/map/cursor";
 import { iteratorDone } from "velt/lang/iterator/done";
 
 /**
@@ -99,26 +100,28 @@ export class IteratorHelper<T, E = never> implements IterableIterator<T, E>, Ite
   // step it through these; the cursor is not used.
 
   /** A cursor for the walk (unused: the helper keeps its place). */
-  [MAP_CURSOR](): MapCursor {
-    return { pos: 0, at: 0, next: 0, renumbers: 0, off: 0, segEnd: 0 };
+  [MAP_CURSOR](): IteratorCursor {
+    return { place: { pos: 0, at: 0, next: 0, renumbers: 0, off: 0, segEnd: 0, found: false } };
   }
 
   /** Moves to the next value for `[MAP_KEY_AT]`; false once done. */
-  [MAP_ADVANCE](c: MapCursor): bool throws E {
+  [MAP_ADVANCE](c: IteratorCursor): bool throws E {
     return this.step();
   }
 
-  /**
-   * The value at `c` as an `any`, boxed here where its type is known: what a loop through `any`
-   * reads (std/lang/hooks/any_walk.velt), for values of any type.
-   */
-  [MAP_VALUE_AT](c: MapCursor): any {
-    const v: any = this[MAP_KEY_AT](c);
+  /** The step of a loop through `any` (std/lang/hooks/any_walk.velt), without a cursor. */
+  [ANY_NEXT](): bool throws E {
+    return this.step();
+  }
+
+  /** The value `[ANY_NEXT]` moved to, boxed here where its type is known, for values of any type. */
+  [ANY_VALUE](): any {
+    const v: any = this.read();
     return v;
   }
 
   /** The value the last `[MAP_ADVANCE]` moved to (read once). */
-  [MAP_KEY_AT](c: MapCursor): T {
+  [MAP_KEY_AT](c: IteratorCursor): T {
     return this.read();
   }
 

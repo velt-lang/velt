@@ -31,8 +31,12 @@ fn alike_as_one(cx: &Ctx, entries: &mut Vec<(DefId, Vec<u32>)>) {
         });
         plain.then(|| fields.collect::<Vec<_>>())
     };
+    if entries.is_empty() {
+        return;
+    }
     let mut alike: FxHashMap<_, Vec<DefId>> = FxHashMap::default();
-    for d in (0..cx.info.len() as u32).map(DefId) {
+    let types = crate::body::lazy_std::defs_of(cx, crate::units::kind::ADT);
+    for d in types.into_iter().map(|i| DefId(i as u32)) {
         if let Some(s) = shape(d) {
             alike.entry(s).or_default().push(d);
         }

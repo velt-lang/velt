@@ -10,12 +10,12 @@ import { askToken, Discovery, shownWord, SignedIn, SignInUi } from "./sign_in";
 export const CALLBACK_MS: i64 = 300_000;
 
 /** The terminal's message for the `error` word of a callback, whose own text is never shown. */
-function refusal(word: string, api: string): string {
+function refusal(word: string, api: string, site: string): string {
   switch (word) {
     case "access_denied":
       return "the sign-in was cancelled in the browser";
     case "refused":
-      return `registry ${api} refused to sign this account in; its page in the browser says why`;
+      return `registry ${api} refused to sign this account in: sign in at ${site} to see why`;
     case "server_error":
       return `registry ${api} failed to sign you in (a server error): try again later`;
     default:
@@ -49,12 +49,13 @@ async function redeem(
   api: string,
   callback: Callback,
   verifier: string,
+  site: string,
 ): Promise<SignedIn> throws VpmError {
   switch (callback.kind) {
     case "code":
       return await exchange(api, callback.code, verifier);
     case "refused":
-      throw new VpmError(refusal(callback.word, api));
+      throw new VpmError(refusal(callback.word, api, site));
   }
 }
 
@@ -76,7 +77,9 @@ export async function signInWithBrowser(
     if (!ui.openUrl(url)) {
       ui.say("Could not start a browser: open the URL above yourself.");
     }
-    signedIn = await redeem(api, await listener.wait(ms), pkce.verifier);
+    // The page's own sign-in, one level up (`…/login` of `…/login/cli`), says why it refuses.
+    const site = found.browser.slice(0, found.browser.lastIndexOf("/"));
+    signedIn = await redeem(api, await listener.wait(ms), pkce.verifier, site);
   } catch (e) {
     await listener.finish(null);
     throw e;
