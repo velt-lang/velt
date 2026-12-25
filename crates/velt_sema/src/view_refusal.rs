@@ -75,6 +75,7 @@ mod lists;
 mod only_read;
 mod same_type;
 mod strings;
+mod tested;
 mod wide;
 
 /// A write to a field of an object type, or to an interface's member of that name (no type).
@@ -113,6 +114,7 @@ struct Known {
     /// The arrays and tuples the program holds as `any` ([`Ctx::held_lists`]), once such a field
     /// asked for them.
     lists: Option<Vec<TyId>>,
+    tested: tested::Tested,
 }
 
 /// How a field of a view's type fits the object's field of that name (module docs).
@@ -153,6 +155,8 @@ impl Ctx<'_> {
         let (accepted, all, extended) = self.accepted_views();
         // The hooks that keep an added key are demanded in a round that knows of one.
         let late = !extended.is_empty() && !self.object_impls.views.extends;
+        let tested = self.tested_writes();
+        let new = tested.iter().any(|t| !assumed.view_tests.contains(t));
         self.object_impls.views.accepted = accepted;
         self.object_impls.views.extended = extended;
         let any = !self.object_impls.views.accepted.is_empty();
@@ -160,15 +164,17 @@ impl Ctx<'_> {
             assumed.no_views = true;
             return true;
         }
-        if any && all && (late || !self.object_impls.views.expected) {
+        if any && all && (late || new || !self.object_impls.views.expected) {
             assumed.views = true;
             assumed.view_extends |= late;
+            assumed.view_tests.extend(tested);
             return true;
         }
         if !all {
             // The bodies weren't checked for the others either.
             self.object_impls.views.accepted.clear();
             self.object_impls.views.extended.clear();
+            self.object_impls.views.tested.clear();
         }
         false
     }
@@ -193,6 +199,7 @@ impl Ctx<'_> {
     /// object fields. Whether every pair a getter reads is one. And the object types that get a
     /// field through one ([`Ctx::extended_by`]).
     fn accepted_views(&mut self) -> (Vec<(TyId, TyId)>, bool, Vec<TyId>) {
+        self.leave_read_only();
         let mut casts = self.object_impls.views.targets.clone();
         let sites = self.list_sites(&casts);
         let deferred = self.instantiated_view_targets();
@@ -249,6 +256,7 @@ impl Ctx<'_> {
             told: Holders::default(),
             sources: None,
             lists: None,
+            tested: Default::default(),
         };
         sources.retain(|&s| !self.declared_by_std(s));
         pairs.extend(self.given_pairs(&sources, &mut |cx, t| known.dynamic.has(cx, t)));
@@ -276,7 +284,9 @@ impl Ctx<'_> {
             // With fields of wider types where a copy could be told from the object.
             if may && !fits && !getter && self.cast_told(s, t, &mut known) {
                 seen.clear();
+                known.tested.on = self.stops_otherwise(s, t);
                 fits = self.views_as(s, t, (&uses, &mut known, true), &mut seen);
+                known.tested.end(fits);
             }
             // An object with an array in a field, whose copy says the same.
             fits &= !(copied.contains(&t) && !array && seen.iter().any(|p| self.is_list(p.0)));
@@ -286,12 +296,13 @@ impl Ctx<'_> {
                 out.extend(seen.into_iter().filter(|p| found.insert(*p)));
             } else {
                 all &= !getter;
-                if self.object_impls.views.fills.contains(&t) && self.may_be(s, t) {
+                if self.stops_otherwise(s, t) {
                     self.object_impls.views.stopped |= self.cast_told(s, t, &mut known);
                 }
             }
         }
         let extended = self.extended_by(&out, &uses, &mut known);
+        self.object_impls.views.tested = known.tested.found;
         (out, all, extended)
     }
 
@@ -368,7 +379,12 @@ impl Ctx<'_> {
                 if w.delete && (optional.is_none() || optional == Some(true) && !never) {
                     continue;
                 }
-                if here && (never || !w.value.is_some_and(|v| self.takes_write(*have, v))) {
+                let fits = !never && w.value.is_some_and(|v| self.takes_write(*have, v));
+                let tested = here && !never && !fits && !self.takes_symbol(*have);
+                if tested && known.tested.takes(w, (from, to), name) {
+                    continue;
+                }
+                if here && !fits {
                     return false;
                 }
             }
@@ -558,20 +574,6 @@ impl Ctx<'_> {
             Some(_) => true,
             None => false,
         })
-    }
-
-    /// Is a value of type `value` one an object's field of type `have` holds as it is?
-    fn takes_write(&mut self, have: TyId, value: TyId) -> bool {
-        if self.one_type(have, value) || self.dynamic(have).is_some() {
-            return true;
-        }
-        let (h, v) = (self.view_core(have), self.view_core(value));
-        // An optional field takes what its type without `undefined` does.
-        if h != have && v == value && self.undefined_option(have) && self.one_type(h, value) {
-            return true;
-        }
-        let nothing = v == value || self.ty.nothing_of(have) == self.ty.nothing_of(value);
-        nothing && self.holds_literals_of(h, v)
     }
 
     /// Is `t` a literal type, or a union of them, whose values all are of the primitive type
