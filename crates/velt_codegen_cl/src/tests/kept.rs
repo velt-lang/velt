@@ -12,7 +12,7 @@ use super::jit::run_keeping;
 use super::objects::TARGETS;
 use super::{programs, static_atomic};
 use crate::{emit_object_keeping, Code, CodeTarget, CodegenOptions, KeptCode};
-use crate::{CodeLines, Hole, Placed, TypeName};
+use crate::{CodeLines, CodePosition, Extent, Hole, Placed, TypeName};
 
 /// Kept code by function symbol. A static's name is its number.
 #[derive(Default)]
@@ -21,6 +21,8 @@ pub(super) struct Store {
     has: BTreeMap<String, Code>,
     /// The program's function symbols.
     symbols: Vec<String>,
+    /// Where they are: as far as their own lines go.
+    pub(super) extents: Vec<Option<Extent>>,
     /// Whether statics whose address counts have a name.
     names: bool,
     made: Mutex<BTreeMap<String, Result<Code, String>>>,
@@ -31,6 +33,7 @@ impl Store {
         Store {
             has,
             symbols: program.funcs.iter().map(|f| f.symbol.clone()).collect(),
+            extents: program.funcs.iter().map(extent).collect(),
             names: true,
             made: Mutex::default(),
         }
@@ -46,9 +49,26 @@ impl Store {
     }
 }
 
+/// The definition of `f`: from its first place to the last line it has in that file.
+fn extent(f: &Function) -> Option<Extent> {
+    let start = f.first_loc()?;
+    let vars = f.locals.iter().filter_map(|l| Some(l.debug.as_ref()?.decl));
+    let locs = f.locs.iter().flatten().flatten().copied().chain(vars);
+    let own = locs.filter(|l| l.file == start.file).map(|l| l.line);
+    let start = SrcLoc {
+        line: own.clone().min()?,
+        ..start
+    };
+    let last = own.max()?;
+    Some(Extent { start, last })
+}
+
 impl KeptCode for Store {
     fn code(&self, func: FuncId) -> Option<&Code> {
         self.has.get(&self.symbols[func.0 as usize])
+    }
+    fn extent(&self, func: FuncId) -> Option<Extent> {
+        self.extents.get(func.0 as usize).copied().flatten()
     }
     fn table(&self, name: &[u8]) -> Option<StaticId> {
         Some(StaticId(u32::from_le_bytes(name.try_into().ok()?)))
@@ -563,6 +583,13 @@ fn every_kind() -> Code {
     Code {
         shape: u32::MAX,
         baseline: true,
+        moves: true,
+        line: 12,
+        positions: vec![CodePosition {
+            before: "no way at a.velt".into(),
+            below: -3,
+            column: 7,
+        }],
         shapes: vec![7, 0],
         bytes: vec![0x90; 300],
         align: 16,
@@ -595,6 +622,9 @@ fn every_kind() -> Code {
                     (11, Hole::Own(1)),
                     (15, Hole::Type(0)),
                     (19, Hole::Ranges(300)),
+                    (23, Hole::Line(-1)),
+                    (27, Hole::Down(i32::MIN)),
+                    (32, Hole::Up(i32::MAX)),
                 ],
             },
             types: vec![TypeName {

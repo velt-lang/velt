@@ -136,6 +136,15 @@ impl FunctionLines {
     }
 }
 
+impl FunctionLines {
+    /// Every place it names.
+    pub(crate) fn locs(&self) -> impl Iterator<Item = SrcLoc> + '_ {
+        let rows = self.rows.iter().filter_map(|r| r.1);
+        let vars = self.vars.iter();
+        rows.chain(self.decl).chain(vars.map(|v| v.debug.decl))
+    }
+}
+
 /// Append a row, merging it with the previous one when it changes nothing.
 fn push_row(rows: &mut Vec<(u32, Option<SrcLoc>)>, offset: u32, loc: Option<SrcLoc>) {
     match rows.last_mut() {

@@ -10,6 +10,7 @@ use velt_vir::vir::*;
 
 use super::kept::{emit, try_emit, Store};
 use super::objects::TARGETS;
+use crate::Extent;
 
 type Slice<'a> = gimli::EndianSlice<'a, gimli::LittleEndian>;
 
@@ -487,5 +488,160 @@ fn kept_variables_are_described_as_in_a_fresh_build() {
         other.debug_types.clear();
         let e = try_emit(&other, target, &Store::of(&other, kept)).unwrap_err();
         assert!(e.contains("doesn't describe a kept variable's type"), "{e}");
+    }
+}
+
+/// `typed` with every line of its file `by` further down, two functions that name a place (one in
+/// that file, one in another, where nothing moves), and rows in the other file.
+fn moved(by: u32) -> Program {
+    placed(by, 90)
+}
+
+/// [`moved`], where `here` starts at line 90 and names line `line`.
+fn placed(by: u32, line: u32) -> Program {
+    let mut program = typed(0, 24);
+    program.files.push("lib/other.velt".into());
+    let place = |file, line| SrcLoc { file, line, col: 9 };
+    for (name, file, at) in [("here", 0, line + by), ("there", 1, 95)] {
+        let at = place(file, at);
+        let shown = &program.files[file as usize];
+        let text = format!("no way at {shown}:{}:{}", at.line, at.col);
+        program.statics.push(StaticData {
+            bytes: text.clone().into(),
+            align: 1,
+            address_free: true,
+            ..StaticData::default()
+        });
+        let bytes = StaticId(program.statics.len() as u32 - 1);
+        program.statics.push(StaticData {
+            bytes: position_words(&text).to_vec(),
+            align: 8,
+            relocs: vec![(0, Const::Static(bytes))],
+            address_free: true,
+            position: true,
+            place: Some(at),
+            ..StaticData::default()
+        });
+        let object = StaticId(program.statics.len() as u32 - 1);
+        let mut fb = super::FuncBuilder::internal(name, &[], Ty::Ptr);
+        let b = fb.block();
+        let object = Operand::Const(Const::Static(object), Ty::Ptr);
+        fb.term(b, Terminator::Return(object));
+        let mut f = fb.finish();
+        f.locs = vec![vec![Some(place(0, 90))]];
+        program.funcs.push(f);
+    }
+    for f in &mut program.funcs {
+        for (i, loc) in f.locs.iter_mut().flatten().flatten().enumerate() {
+            match i % 4 == 2 {
+                true => loc.file = 1,
+                false => loc.line += by,
+            }
+        }
+        let described = f.locals.iter_mut().filter_map(|l| l.debug.as_mut());
+        for (i, d) in described.enumerate() {
+            if i == 6 {
+                d.decl.file = 1;
+                continue;
+            }
+            d.decl.line += by;
+            d.end.iter_mut().for_each(|e| e.line += by);
+        }
+    }
+    program
+}
+
+/// Functions kept from a build whose file had fewer or more lines above them make, byte for byte,
+/// the object of a build from nothing: line tables, declarations, and the texts of places.
+#[test]
+fn lines_added_above_make_nothing_anew() {
+    for (target, ..) in TARGETS {
+        let before = moved(10);
+        let first = Store::of(&before, BTreeMap::new());
+        let old = emit(&before, target, false, &first);
+        let kept = first.made();
+        // A build from nothing has them where they are: `by` further down, in that file alone.
+        let (here, there) = (view(&old).rows, moved(1010));
+        let there = view(&emit(
+            &there,
+            target,
+            false,
+            &Store::of(&there, BTreeMap::new()),
+        ));
+        assert!(here.iter().any(|r| r.1.ends_with("fib.velt")) && here.iter().any(|r| r.2 == 0));
+        assert!(here.iter().any(|r| r.1.ends_with("other.velt")));
+        let down = here.into_iter().map(|mut r| {
+            r.2 += if r.1.ends_with("fib.velt") { 1000 } else { 0 };
+            r
+        });
+        assert_eq!(down.collect::<BTreeSet<_>>(), there.rows, "{target}");
+        for by in [0, 11, 1000, 200_000] {
+            let now = moved(by);
+            let fresh = emit(&now, target, false, &Store::of(&now, BTreeMap::new()));
+            assert!(old != fresh, "{target}");
+            let again = emit(&now, target, false, &Store::of(&now, kept.clone()));
+            assert_eq!(view(&fresh), view(&again), "{target}, {by} lines");
+            assert!(fresh == again, "{target}, {by} lines");
+        }
+        let mut lost = Store::of(&before, kept);
+        lost.extents.clear();
+        let e = try_emit(&before, target, &lost).unwrap_err();
+        assert!(e.contains("is from another line"), "{e}");
+    }
+}
+
+/// What isn't the definition's own doesn't move with it: a place above it in the same file (a
+/// constructor names those of its class's fields), and a callee named after the place of its call.
+/// Such a function is right only at the line it was made at, and is refused elsewhere, as is one
+/// whose definition isn't known.
+#[test]
+fn lines_of_another_definition_hold_a_function_in_place() {
+    let target = "x86_64-unknown-linux-gnu";
+    let kept = |program: &Program| {
+        let first = Store::of(program, BTreeMap::new());
+        emit(program, target, false, &first);
+        first.made()
+    };
+    let before = moved(10);
+    let free = kept(&before);
+    assert!(free.values().all(|code| code.moves));
+
+    let above = placed(10, 89);
+    let mut called = before.clone();
+    let fib = called.funcs.iter().position(|f| f.symbol == "fib").unwrap();
+    called.funcs[fib].symbol = "_V3fib_L2f_13_4".into();
+    for (program, held) in [(above, "here"), (called, "velt_main")] {
+        let code = kept(&program);
+        let still: Vec<_> = code
+            .iter()
+            .filter(|(_, c)| !c.moves)
+            .map(|(n, _)| n)
+            .collect();
+        assert!(still.iter().any(|n| *n == held), "{held}: {still:?}");
+        assert!(still.len() < code.len(), "{still:?}");
+        // In place it is as good as any.
+        let store = Store::of(&program, code.clone());
+        let fresh = emit(
+            &program,
+            target,
+            false,
+            &Store::of(&program, BTreeMap::new()),
+        );
+        assert!(fresh == emit(&program, target, false, &store));
+        let code = &code[held];
+        let at = |line| {
+            let start = SrcLoc {
+                file: 0,
+                line,
+                col: 1,
+            };
+            Some(Extent { start, last: line })
+        };
+        assert!(code.is_in_place(at(code.line)) && !code.is_in_place(at(code.line + 1)));
+        assert!(code.is_in_place(None) && !free[held].is_in_place(None));
+        let mut lower = Store::of(&program, BTreeMap::from([(held.to_string(), code.clone())]));
+        lower.extents = vec![at(code.line + 1); program.funcs.len()];
+        let e = try_emit(&program, target, &lower).unwrap_err();
+        assert!(e.contains("is from another line"), "{e}");
     }
 }

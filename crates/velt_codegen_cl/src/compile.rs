@@ -11,7 +11,7 @@ use velt_vir::vir;
 use crate::cache::{compile_one, CodeCache};
 use crate::debug_info::{finished, frame_of, FunctionLines, Types};
 use crate::function::{translate_function, LibFunction, Target, Translation};
-use crate::kept::{Code, CodeLines};
+use crate::kept::{Code, CodeLines, Extent};
 use crate::module::{Declarations, Naming};
 use crate::unwind::FunctionUnwind;
 use crate::CodegenResult;
@@ -72,6 +72,10 @@ pub(crate) struct Compiled {
     pub hit: bool,
     pub unwind: Option<FunctionUnwind>,
     pub lines: Option<CodeLines>,
+    /// Where the lines of `lines` in its file are counted from.
+    pub start: vir::SrcLoc,
+    /// All of those are its definition's.
+    pub contained: bool,
 }
 
 pub(crate) enum Outcome<'a> {
@@ -91,11 +95,20 @@ pub(crate) struct Compiling<'a> {
     pub types: &'a Types<'a>,
 }
 
-/// Translate and compile `func` (declared as `id`), on any thread.
+/// A definition's start that no line is counted from: it is in no file.
+const NOWHERE: vir::SrcLoc = vir::SrcLoc {
+    file: u32::MAX,
+    line: 0,
+    col: 0,
+};
+
+/// Translate and compile `func` (declared as `id`), whose definition is at `extent` if that is known, on any
+/// thread.
 pub(crate) fn compile_function(
     target: &Target,
     of: &Compiling<'_>,
     id: FuncId,
+    extent: Option<Extent>,
     func: &vir::Function,
     builder_ctx: &mut FunctionBuilderContext,
 ) -> CodegenResult<Outcome<'static>> {
@@ -133,11 +146,15 @@ pub(crate) fn compile_function(
         true => None,
         false => unwind_of(target.isa(), id, &code, &func.symbol)?,
     };
-    let lines = match program.files.is_empty() {
+    let rows = match program.files.is_empty() {
         true => None,
-        false => FunctionLines::new(func, &code, &srclocs)
-            .map(|l| finished(&l, &program.files, types, frame_of(target.isa().triple()))),
+        false => FunctionLines::new(func, &code, &srclocs),
     };
+    let start = extent.map_or_else(|| func.first_loc().unwrap_or(NOWHERE), |e| e.start);
+    let contained =
+        (rows.iter().flat_map(FunctionLines::locs)).all(|at| extent.is_some_and(|e| e.has(at)));
+    let frame = frame_of(target.isa().triple());
+    let lines = rows.map(|l| finished(&l, &program.files, start, types, frame));
     let sites = match decls.unwinds {
         true => crate::eh::sites(&code, false),
         false => vec![],
@@ -153,6 +170,8 @@ pub(crate) fn compile_function(
         hit,
         unwind,
         lines,
+        start,
+        contained,
     })))
 }
 

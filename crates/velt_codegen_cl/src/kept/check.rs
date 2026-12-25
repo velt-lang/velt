@@ -69,6 +69,7 @@ impl Code {
             Target::Data(n) => index(*n, data),
             Target::Shared(n) => index(*n, self.shared.len()),
             Target::Table(n) => index(*n, self.tables.len()),
+            Target::Position(n) => index(*n, self.positions.len()),
             Target::Lib(name) => (name.parse::<cranelift_codegen::ir::LibCall>().map(drop))
                 .map_err(|()| format!("no function `{name}`")),
             Target::Known(name) => (name.parse::<cranelift_codegen::ir::KnownSymbol>().map(drop))

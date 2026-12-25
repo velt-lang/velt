@@ -7,7 +7,9 @@ use cranelift_module::FuncId;
 use rustc_hash::FxHashMap;
 use velt_vir::vir;
 
-use super::bytes::{abbreviations, width, Bytes, Kind, FILE_BYTES};
+use super::bytes::{
+    abbreviations, fill_leb, width, Bytes, Kind, FILE_BYTES, LINE_BYTES, STEP_BYTES,
+};
 use super::dwarf_str;
 use super::finished::{LINE_BASE, LINE_RANGE, OPCODE_BASE};
 use super::types::{Node, Types};
@@ -25,7 +27,7 @@ pub(crate) fn check(p: &Placed, files: usize, types: usize, ranges: usize) -> Re
     let mut next = 0;
     for (at, hole) in &p.holes {
         let known = match *hole {
-            Hole::Address(_) => true,
+            Hole::Address(_) | Hole::Line(_) | Hole::Down(_) | Hole::Up(_) => true,
             Hole::File(n) => (n as usize) < files,
             Hole::Own(n) => (n as usize) < p.bytes.len(),
             Hole::Type(n) => (n as usize) < types,
@@ -47,6 +49,8 @@ pub(crate) struct Described {
     pub size: u32,
     /// Which of the program's it is.
     pub func: vir::FuncId,
+    /// The line its definition starts at, which the lines in its own file are counted from.
+    pub line: u32,
 }
 
 /// What a relocation, or the JIT's address, fills later.
@@ -143,6 +147,7 @@ impl Unit {
             types: &types.ok_or("ICE: a type that wasn't placed")?,
             ranges: self.ranges.bytes.len() as u32,
             before: self.root.size() as u32,
+            line: function.line.into(),
         };
         put(&mut self.sequences, &lines.sequence, &known);
         put(&mut self.entries, &lines.entry, &known);
@@ -171,6 +176,7 @@ impl Unit {
                 types: &vec![0; ty.types.len()],
                 ranges: 0,
                 before,
+                line: 0,
             };
             put(&mut self.entries, &ty.entry, &known);
             for (at, hole) in &ty.entry.holes {
@@ -278,6 +284,12 @@ struct Known<'a> {
     ranges: u32,
     /// The bytes of the unit before `entries`.
     before: u32,
+    /// The line the function's definition starts at.
+    line: i64,
+}
+
+fn four(to: &mut [u8], at: usize, n: u32) {
+    to[at..at + 4].copy_from_slice(&n.to_le_bytes());
 }
 
 /// Append `part` to `to`, with what is known written in.
@@ -286,19 +298,17 @@ fn put(to: &mut Part, part: &Placed, known: &Known) {
     to.bytes.extend_from_slice(&part.bytes);
     for &(at, hole) in &part.holes {
         let at = start + at as usize;
-        let mut four = |n: u32| to.bytes[at..at + 4].copy_from_slice(&n.to_le_bytes());
+        let bytes = &mut to.bytes;
+        let mut leb = |width, n| fill_leb(&mut bytes[at..at + width], n);
         match hole {
             Hole::Address(plus) => to.open.push((at, Open::Address(known.function, plus))),
             Hole::Ranges(n) => to.open.push((at, Open::Ranges(known.ranges + n))),
-            Hole::Own(n) => four(known.before + start as u32 + n),
-            Hole::Type(n) => four(known.types[n as usize]),
-            Hole::File(n) => {
-                let n = known.files[n as usize];
-                for (i, byte) in to.bytes[at..at + FILE_BYTES].iter_mut().enumerate() {
-                    let more = if i + 1 < FILE_BYTES { 0x80 } else { 0 };
-                    *byte = (n >> (7 * i)) as u8 & 0x7f | more;
-                }
-            }
+            Hole::Own(n) => four(&mut to.bytes, at, known.before + start as u32 + n),
+            Hole::Type(n) => four(&mut to.bytes, at, known.types[n as usize]),
+            Hole::File(n) => leb(FILE_BYTES, known.files[n as usize].into()),
+            Hole::Line(n) => leb(LINE_BYTES, known.line + i64::from(n)),
+            Hole::Down(n) => leb(STEP_BYTES, known.line + i64::from(n)),
+            Hole::Up(n) => leb(STEP_BYTES, i64::from(n) - known.line),
         }
     }
 }

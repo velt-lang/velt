@@ -80,6 +80,16 @@ source order, a function's scopes get at most a number of ranges proportional to
 (`scope_range_budget`); a variable that does not fit is placed in the scope around it, visible
 from before its declaration.
 
+A function's part (its entry with its variables, its lines, its blocks' ranges) is written by the
+thread that compiles it (`debug_info/finished.rs`), as bytes in which only what the object knows is
+open: the function's address, file numbers, the places of types, and the line the definition
+starts at. The object puts the parts and the types they name in one unit (`debug_info/unit.rs`).
+A function kept from an earlier build (`crates/velt_codegen_cl/src/kept/`) brings its part along:
+its variables name their types by `DebugTy::key`, and the program that is built describes them.
+Code of `http_hello` on 4 cores: 17 ms for the object instead of 38, against 4 to 11 ms more on the
+threads. The cost is size, 5.7% of a debug build of `todo_api`: texts are written where they are used
+instead of once in `.debug_str`, and steps between lines have a fixed width.
+
 ### LLDB formatters
 
 `editors/lldb/velt_lldb.py`, installed as `share/velt/lldb/velt_lldb.py` and loaded by the VS Code
