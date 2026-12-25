@@ -12,6 +12,7 @@ mod changes;
 mod cycles;
 mod cycles_keys;
 mod cycles_lint;
+mod cycles_names;
 mod cycles_parts;
 mod cycles_scc;
 mod cycles_sites;
