@@ -60,7 +60,10 @@ impl Cx<'_> {
     /// quiet once the cycle resolves: its `false` is memoized too. That is conservative (a
     /// call shares where it could have borrowed), never unsound.
     pub(super) fn quiet_as(&mut self, def: DefId, level: Quiet) -> bool {
-        super::record::answer("quiet", (def, level as u32), || {
+        // What the definition alone rules out is no question of its own.
+        let may = matches!(self.hir.def(def), hir::Def::Fn(f)
+            if f.generics == 0 && !f.is_async && !f.is_generator && f.captures.is_empty());
+        may && super::record::answer("quiet", (def, level as u32), |_| {
             self.find_quiet_as(def, level)
         })
     }
@@ -75,11 +78,7 @@ impl Cx<'_> {
         };
         // A method is asked about only at a direct call (`call_def`), where its body is the one
         // that runs; `this` is a param like any other.
-        let q = f.generics == 0
-            && !f.is_async
-            && !f.is_generator
-            && f.captures.is_empty()
-            && self.quiet_block(&f.body.block, level);
+        let q = self.quiet_block(&f.body.block, level);
         self.quiet.insert((def, level), q);
         q
     }

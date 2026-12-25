@@ -152,7 +152,7 @@ impl FnLower<'_, '_> {
     /// The class hierarchies the last pass closed as on a cycle the collector can walk (none where
     /// the set was not computed).
     pub(in crate::lower) fn cycle_roots(&self) -> Vec<DefId> {
-        record::answer("cycle_roots", (), || {
+        record::answer("cycle_roots", (), |_| {
             let mut all = (self.cx.boxing.cycles.0.as_ref())
                 .map_or_else(Vec::new, |c| c.walked.iter().copied().collect());
             all.sort_unstable();
@@ -161,7 +161,7 @@ impl FnLower<'_, '_> {
     }
 
     pub(in crate::lower) fn has_cycle_roots(&self) -> bool {
-        record::answer("has_cycle_roots", (), || {
+        record::answer("has_cycle_roots", (), |_| {
             (self.cx.boxing.cycles.0.as_ref()).is_some_and(|c| !c.walked.is_empty())
         })
     }

@@ -206,7 +206,7 @@ impl Ctx<'_> {
             let Some(msg) = hook.map(missing_hook) else {
                 continue;
             };
-            if !self.diags.iter().any(|d| d.message == msg) {
+            if !self.all_diags().any(|d| d.message == msg) {
                 self.error(velt_common::Diagnostic::error(msg, Span::DUMMY));
             }
         }

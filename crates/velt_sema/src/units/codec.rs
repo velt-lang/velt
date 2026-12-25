@@ -134,7 +134,7 @@ pub(crate) struct Writer {
     /// How many of the bytes written are AST fragments ([`ast_refs`]).
     pub(crate) ast_bytes: usize,
     /// The program's own numbers, kept out of the bytes ([`content`]).
-    aside: Option<Vec<content::Aside>>,
+    aside: Option<content::Asides>,
 }
 
 impl Writer {

@@ -469,6 +469,7 @@ pub(crate) fn finish_std(cx: &mut Ctx) {
     // std's own order: the app's is made anew, over the modules it links.
     cx.module_slots.clear();
     codec::unit::clear_memos(cx);
+    (cx.made, cx.checked) = Default::default();
     cx.freeze_defs();
     cx.unit_base = cx.defs.len() as u32;
 }

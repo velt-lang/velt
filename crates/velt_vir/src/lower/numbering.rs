@@ -19,7 +19,7 @@ impl Cx<'_> {
     /// A number for the source file `file` in symbols, 0 for none: from its path, so that a
     /// function has one symbol in every program, whatever else it loads.
     pub(super) fn file_tag(&self, file: u32) -> u32 {
-        let path = (self.locs.as_ref()).and_then(|l| l.shown_path(velt_common::FileId(file)));
+        let path = self.path_shown(velt_common::FileId(file));
         path.map_or(0, |p| crate::fingerprint::fingerprint(p) as u32)
     }
 

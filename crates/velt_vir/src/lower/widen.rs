@@ -157,7 +157,7 @@ impl FnLower<'_, '_> {
     /// the tag: every member is a class, whose payload both hold at one place. `None` for other
     /// unions, for a few members ([`MIN_TABLE`]), and where a value may be no member.
     pub(super) fn new_tags(&mut self, from: TyId, to: TyId) -> Option<Rc<[u32]>> {
-        super::record::answer("new_tags", (from, to), || self.kept_new_tags(from, to))
+        super::record::answer("new_tags", (from, to), |_| self.kept_new_tags(from, to))
     }
 
     fn kept_new_tags(&mut self, from: TyId, to: TyId) -> Option<Rc<[u32]>> {

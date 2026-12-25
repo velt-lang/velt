@@ -293,7 +293,8 @@ impl FnLower<'_, '_> {
     /// be)?
     fn class_has(&mut self, d: DefId, name: &str, fields: bool) -> bool {
         let related = |lw: &Self, s: DefId| s == d || lw.cx.extends(s, d) || lw.cx.extends(d, s);
-        for i in 0..self.cx.hir.all_defs().len() {
+        let o = crate::lower::record::never_kept("a class with a member of a name");
+        for i in 0..self.cx.hir.all_defs(o).len() {
             let s = DefId(i as u32);
             match self.cx.hir.def(s) {
                 hir::Def::Adt(a) if a.kind == hir::AdtKind::Class => {
@@ -339,7 +340,8 @@ impl FnLower<'_, '_> {
             return None;
         }
         let mut chain = vec![];
-        for i in 0..self.cx.hir.all_defs().len() {
+        let o = crate::lower::record::never_kept("the getters of a name");
+        for i in 0..self.cx.hir.all_defs(o).len() {
             let s = DefId(i as u32);
             let hir::Def::Fn(f) = self.cx.hir.def(s) else {
                 continue;

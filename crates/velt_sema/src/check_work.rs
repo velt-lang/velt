@@ -37,6 +37,7 @@ static PART_IMPL_STEPS: AtomicU64 = AtomicU64::new(0);
 static MATCH_STEPS: AtomicU64 = AtomicU64::new(0);
 static GUARD_FLOW_STEPS: AtomicU64 = AtomicU64::new(0);
 static HELD_TYPES: AtomicU64 = AtomicU64::new(0);
+static REPLACING_VISITS: AtomicU64 = AtomicU64::new(0);
 static BOXED_TYPES: AtomicU64 = AtomicU64::new(0);
 static SOURCE_LISTS: AtomicU64 = AtomicU64::new(0);
 static ELEMENT_FLOW_STEPS: AtomicU64 = AtomicU64::new(0);
@@ -51,6 +52,7 @@ static FROZEN_PAIRS: AtomicU64 = AtomicU64::new(0);
 static ALIKE_PAIRS: AtomicU64 = AtomicU64::new(0);
 static GROUP_BUILDS: AtomicU64 = AtomicU64::new(0);
 static CHANGE_WALKS: AtomicU64 = AtomicU64::new(0);
+static HELD_PARTS: AtomicU64 = AtomicU64::new(0);
 
 /// Adds `n` to `counter`.
 fn add(counter: &AtomicU64, n: u64) {
@@ -91,6 +93,11 @@ pub(crate) fn add_group_build() {
 /// A function was walked for what it changes of a parameter (`ownership::local_async::changes`).
 pub(crate) fn add_change_walk() {
     add(&CHANGE_WALKS, 1);
+}
+
+/// One more type looked into for what its values may hold.
+pub(crate) fn add_held_part() {
+    add(&HELD_PARTS, 1);
 }
 
 /// Adds `n` types looked at by a type search.
@@ -233,6 +240,11 @@ pub(crate) fn add_type_spelling(n: u64) {
     add(&TYPE_SPELLING, n);
 }
 
+/// A function was looked at for what it may replace.
+pub(crate) fn add_replacing_visits(n: usize) {
+    add(&REPLACING_VISITS, n as u64);
+}
+
 /// Two types compared as object types (`object_copies::related`).
 pub(crate) fn add_related() {
     add(&RELATED, 1);
@@ -277,6 +289,9 @@ pub struct CheckWork {
     pub slot_pairs: u64,
     /// Types looked into for what their values hold (`object_copies::holds_by`).
     pub held_types: u64,
+    /// Functions looked at for whether a right-hand side may replace the object its target lies in
+    /// (`replaced_holders`).
+    pub replacing_visits: u64,
     /// Types looked into, or carried to a caller of a generic body, for the functions held as `any`
     /// (`fn_hiding::boxed`).
     pub boxed_types: u64,
@@ -331,6 +346,8 @@ pub struct CheckWork {
     pub group_builds: u64,
     /// Functions walked for what they change of a parameter (`ownership::local_async::changes`).
     pub change_walks: u64,
+    /// Types looked into for what a value of a type may hold (`ownership::local_async::held_types`).
+    pub held_parts: u64,
 }
 
 /// See [`CheckWork`].
@@ -345,6 +362,7 @@ pub fn check_work() -> CheckWork {
         exports: EXPORTS.load(Ordering::Relaxed),
         keyed: KEYED.load(Ordering::Relaxed),
         held_types: HELD_TYPES.load(Ordering::Relaxed),
+        replacing_visits: REPLACING_VISITS.load(Ordering::Relaxed),
         boxed_types: BOXED_TYPES.load(Ordering::Relaxed),
         source_lists: SOURCE_LISTS.load(Ordering::Relaxed),
         memo_trials: MEMO_TRIALS.load(Ordering::Relaxed),
@@ -369,6 +387,7 @@ pub fn check_work() -> CheckWork {
         alike_pairs: ALIKE_PAIRS.load(Ordering::Relaxed),
         group_builds: GROUP_BUILDS.load(Ordering::Relaxed),
         change_walks: CHANGE_WALKS.load(Ordering::Relaxed),
+        held_parts: HELD_PARTS.load(Ordering::Relaxed),
     }
 }
 

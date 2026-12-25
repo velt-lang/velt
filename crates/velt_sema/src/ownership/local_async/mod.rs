@@ -65,6 +65,7 @@ mod from_std;
 mod generic_closures;
 mod gives;
 mod graph;
+mod held_types;
 mod holds;
 mod instances;
 mod keyed;
