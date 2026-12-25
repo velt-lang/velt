@@ -131,7 +131,7 @@ impl<'h> Cx<'h> {
             untracked: Default::default(),
             tracked_size: FxHashMap::default(),
             quiet: Default::default(),
-            lazy_returns: FxHashMap::default(),
+            started_returns: Default::default(),
             field_writes: None,
             value_params: None,
             dispose_types: FxHashMap::default(),

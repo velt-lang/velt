@@ -185,11 +185,11 @@ impl Cx<'_> {
             .map(|(k, v)| (*k, *v))
             .collect();
         self.quiet.retain(|(d, _)| !edited(*d));
-        let lazy_returns: Vec<_> = (self.lazy_returns.iter())
+        let lazy_returns: Vec<_> = (self.started_returns.iter())
             .filter(|(d, _)| edited(**d))
-            .map(|(d, r)| (*d, *r))
+            .map(|(d, started)| (*d, !*started))
             .collect();
-        self.lazy_returns.retain(|d, _| !edited(*d));
+        self.started_returns.retain(|d| !edited(*d));
         let states: Vec<_> = (self.asyncs.iter())
             .filter(|((d, _), _)| edited(*d))
             .map(|(k, info)| (k.clone(), self.state_shape(info)))
