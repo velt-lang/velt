@@ -715,6 +715,7 @@ fn check_renamed(src: &str, renamed: &[(&str, &str)]) -> String {
         kept: &kept,
         prebuilt: None,
         known: None,
+        same: None,
     };
     let opts = velt_sema::CheckOptions::default();
     let gen = Default::default();
