@@ -74,6 +74,7 @@ export function adopt(f: usize, size: u64): usize {
     fnAddress(driverDrop),
     st,
     ss as u64,
+    0,
     fnAddress(nd.nodePoll),
     fnAddress(nd.nodeDrop),
   );
