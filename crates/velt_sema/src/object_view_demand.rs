@@ -111,6 +111,12 @@ pub(crate) struct Views {
     pub getters: Vec<DefId>,
     /// The pairs (object type, view type) a view works for (`Ctx::accepted_views`).
     pub accepted: Vec<(TyId, TyId)>,
+    /// The object types an `any` is converted to that hold a generator type which takes `any`'s
+    /// errors (`Ctx::note_generators_of`): one that is no view would be a copy.
+    pub generator_holders: Vec<TyId>,
+    /// Those of them the program writes to, or to an object within
+    /// (`hir::ObjectViews::uncopied`).
+    pub uncopied: Vec<TyId>,
     /// The object types among them that a write through a view adds a field to, which keep the
     /// keys their type lacks (`crate::extra_keys`, #5791).
     pub extended: Vec<TyId>,
@@ -157,11 +163,13 @@ impl Views {
     ) -> hir::ObjectViews {
         // Types that are one once lowered need no view.
         self.accepted.retain(|(s, t)| s != t);
+        let uncopied = self.uncopied;
         if self.accepted.is_empty() {
             (self.casts, self.getters) = Default::default();
         }
         if self.accepted.is_empty() && self.literal_casts.is_empty() {
             return hir::ObjectViews {
+                uncopied,
                 strings,
                 ..hir::ObjectViews::default()
             };
@@ -173,6 +181,7 @@ impl Views {
             pairs: self.accepted,
             casts: self.casts,
             getters: self.getters,
+            uncopied,
             extended,
             anywhere: self.literals_anywhere,
             strings,
@@ -192,7 +201,7 @@ impl Views {
 }
 
 crate::units::codec::structs! {
-    Views { targets, casts_from, members, given, fills, stopped, no_fills, deletes, deleted, absent, unknown_keys, looked, elements, element_writes, element_casts, generic, expected, refused, literals, literals_taken, literal_views, literal_casts, literal_pairs, literals_anywhere, pairs, fields, writes, write_backs, casts, getters, accepted, extended, extends, classes, ifaces, frozen, spreads, assigned }
+    Views { targets, casts_from, members, given, fills, stopped, no_fills, deletes, deleted, absent, unknown_keys, looked, elements, element_writes, element_casts, generic, expected, refused, literals, literals_taken, literal_views, literal_casts, literal_pairs, literals_anywhere, pairs, fields, writes, write_backs, casts, getters, accepted, generator_holders, uncopied, extended, extends, classes, ifaces, frozen, spreads, assigned }
 }
 
 /// Is `path` (a canonical std module path) the one that declares `Proxy`, which a check that
@@ -367,6 +376,35 @@ impl Ctx<'_> {
             }
         }
         out
+    }
+
+    /// Once the program's writes are known: the object types holding a generator that a copy of the
+    /// object held as `any` must not be made at, since the program writes to one and the other
+    /// would not have it (`Views::uncopied`).
+    pub(crate) fn note_uncopied(&mut self) {
+        let views = &self.object_impls.views;
+        let holders = views.generator_holders.clone();
+        let writes: Vec<_> = (views.writes.iter())
+            .map(|(at, name, _)| (*at, name.clone()))
+            .collect();
+        let sources = match holders.is_empty() || writes.is_empty() {
+            true => return,
+            false => self.view_sources(),
+        };
+        let mut told = Holders::default();
+        let mut uncopied = vec![];
+        for t in holders {
+            let sources = sources.iter().copied();
+            let mut from: Vec<TyId> = sources.filter(|&s| self.may_be(s, t)).collect();
+            from.push(t);
+            if from
+                .into_iter()
+                .any(|x| self.holds_written(x, &writes, &mut told))
+            {
+                uncopied.push(t);
+            }
+        }
+        self.object_impls.views.uncopied = uncopied;
     }
 
     /// Does an object of type `t`, or one within it, have a field one of `writes` names, of an
