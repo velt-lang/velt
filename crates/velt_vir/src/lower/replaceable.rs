@@ -6,7 +6,8 @@
 //!   initializer, keeps its value for good. Every body is scanned once, on the first question,
 //!   for assignments and for places used to modify or move. Fields are told apart by class and
 //!   name, and by name for object types, which are structural. A write through `any` or a proxy
-//!   can reach any field, so a program with one has no such fields.
+//!   can reach any field of an object type, and of a class whose objects some `any` holds or a
+//!   proxy may stand for, so a program with one has no such fields there.
 //! - a direct callee, with the type arguments of the call, writes only the fields its body names,
 //!   in itself and in what it calls directly. One that runs code it can't see (a function value but
 //!   those of known_calls.rs, a virtual or interface method, a `dispose` a drop may run, which no
@@ -178,7 +179,7 @@ impl<'h> Cx<'h> {
         moves: bool,
         of: impl Fn(&FieldWrites) -> &Written,
     ) -> bool {
-        if self.boxing.any_writes.get() || self.has_proxies() {
+        if self.written_by_name(base) {
             return true;
         }
         if self.field_writes.is_none() {
@@ -418,9 +419,11 @@ impl<'h> Cx<'h> {
                     }
                 }
             }
-            S::LetPat { init, .. } | S::Expr(init) | S::Return(Some(init)) => {
-                self.scan_expr(init, s)
+            S::LetPat { pat, init } => {
+                self.scan_pat(pat, s);
+                self.scan_expr(init, s);
             }
+            S::Expr(init) | S::Return(Some(init)) => self.scan_expr(init, s),
             S::Return(None) | S::Break(_) | S::Continue(_) => {}
             S::If { cond, then, els } => {
                 self.scan_expr(cond, s);
@@ -434,7 +437,13 @@ impl<'h> Cx<'h> {
                 self.scan_block(body, s);
                 step.iter().for_each(|e| self.scan_expr(e, s));
             }
-            S::ForOf { iter, body, .. } => {
+            S::ForOf {
+                binding,
+                iter,
+                body,
+                ..
+            } => {
+                self.scan_pat(binding, s);
                 // Only an array's loop calls nothing.
                 s.opaque |= !matches!(self.raw_kind(iter.ty), TyKind::Array(_));
                 self.scan_expr(iter, s);
@@ -470,7 +479,19 @@ impl<'h> Cx<'h> {
         }
         note_taken(e, s);
         self.scan_view(e.ty, s);
+        // An object lent to be changed is passed as its address: what it is read from keeps it.
+        let t = self.subst(e.ty, &s.targs);
+        let object = self.is_class(t);
         match &e.kind {
+            K::Field {
+                mode: hir::UseMode::BorrowMut,
+                ..
+            }
+            | K::UnwrapSome(_, hir::UseMode::BorrowMut)
+            | K::UnwrapVariant {
+                mode: hir::UseMode::BorrowMut,
+                ..
+            } if object => {}
             K::Assign { place, value } | K::CompoundAssign { place, value, .. } => {
                 // The value the place held is dropped.
                 if s.drops && !s.unknown {
@@ -507,6 +528,7 @@ impl<'h> Cx<'h> {
                 ..
             } => self.mark_array(base.ty, s),
             K::Await(_) => s.opaque = true,
+            K::Match { arms, .. } => arms.iter().for_each(|a| self.scan_pat(&a.pat, s)),
             K::New { .. } if s.drops => {
                 self.scan_new(e.ty, s);
                 if let K::New { args, .. } = &e.kind {
@@ -637,16 +659,24 @@ impl<'h> Cx<'h> {
         }
     }
 
-    /// Asked of a callee: whatever is done with an array, a tuple or a record that may be a view of an
-    /// `any` may run a proxy's trap, which may write anything. `has_proxies` says nothing of these.
-    fn scan_view(&mut self, t: TyId, s: &mut Scan) {
-        if s.drops && !s.opaque {
-            let t = self.subst(t, &s.targs);
-            let t = match self.raw_kind(t) {
-                TyKind::Option(x, _) => *x,
-                _ => t,
-            };
-            s.opaque = self.array_view(t) || self.tuple_view(t) || self.record_view(t);
+    /// A pattern reads the elements of every array and tuple it takes apart, also those inside
+    /// others, which no expression names.
+    fn scan_pat(&mut self, p: &hir::Pat, s: &mut Scan) {
+        use hir::PatKind as P;
+        match &p.kind {
+            P::Adt { fields } => {
+                self.scan_view(p.ty, s);
+                fields.iter().for_each(|(_, p)| self.scan_pat(p, s));
+            }
+            P::Tuple(parts) | P::Array { elems: parts, .. } => {
+                self.scan_view(p.ty, s);
+                parts.iter().for_each(|p| self.scan_pat(p, s));
+            }
+            P::Variant { args: parts, .. } | P::Or(parts) => {
+                parts.iter().for_each(|p| self.scan_pat(p, s));
+            }
+            P::Some(p) => self.scan_pat(p, s),
+            P::Wildcard | P::Binding(..) | P::Lit(_) | P::None | P::InstanceOf(_) => {}
         }
     }
 
