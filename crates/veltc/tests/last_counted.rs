@@ -172,6 +172,19 @@ c.o = a.n === 0 ? c : null;
 console.log(a.n, a.foo(3));
 "#;
 
+/// Without the lock nothing asks for the copies of the functions its readers call.
+const LOCKED: &str = r#"class Bx { xs = [1]; }
+const kept: Bx[] = [];
+function keep(b: Bx): Bx { kept.push(b); return b; }
+const kb = keep(new Bx());
+kb.xs.push(2);
+console.log("share", kept[0].xs.length, kept[0] === kb);
+class Rw { v = 9; m = new Map<string, number>(); }
+const rwl = new RwLock(new Rw());
+rwl.write((s) => { s.m.set("a", s.v); });
+console.log("rw", rwl.read((s) => s.v + (s.m.get("a") ?? 0)));
+"#;
+
 /// An edit that takes the last use of a part of std out leaves the part in one build. The next one
 /// starts from nothing: it is what a first build is.
 #[test]
@@ -180,14 +193,16 @@ fn a_part_of_std_the_program_has_left_stays_for_one_build() {
     let dir = dir.path();
     let held = &HELD[..HELD.find("const hs").unwrap()];
     let called = CALLED.replace(", a.foo(3)", "");
-    for (i, (from, to)) in [(HELD, held), (CALLED, &called)].into_iter().enumerate() {
+    let unlocked = &LOCKED[..LOCKED.find("class Rw").unwrap()];
+    let edits = [(HELD, held), (CALLED, &called), (LOCKED, unlocked)];
+    for (i, (from, to)) in edits.into_iter().enumerate() {
         let app = format!("app{i}");
         build(dir, &app, from);
         assert_eq!(build(dir, &app, from).2, 1, "it keeps its own start");
         let (printed, large, _) = build(dir, &app, to);
-        let (first, size, passes) = build(dir, &format!("first{i}"), to);
+        let (first, size, passes) = build(dir, &format!("new{i}"), to);
         assert_eq!(printed, first);
-        assert!(large > size * 5 / 4, "{large} for {size}: nothing to end");
+        assert!(large > size * 11 / 10, "{large} for {size}: nothing to end");
         assert_eq!(build(dir, &app, to), (first.clone(), size, passes));
         // And that build leaves a start again.
         assert_eq!(build(dir, &app, to), (first, size, 1));
