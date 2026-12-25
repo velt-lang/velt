@@ -147,7 +147,7 @@ impl FnLower<'_, '_> {
         let (bad, ok) = (self.new_block(), self.new_block());
         self.branch(Operand::Copy(takes), bad, ok);
         self.switch_to(bad);
-        self.panic_msg("TypeError: a value was passed where the function type takes `never`");
+        self.panic_msg("TypeError: a function of an object given to one made at `never` was called: not supported yet (#6287)");
         self.terminate(Terminator::Unreachable);
         self.switch_to(ok);
     }

@@ -190,6 +190,7 @@ impl FnLower<'_, '_> {
         }
         let impls: Vec<TyId> = (self.cx.hir.all_impls().iter())
             .filter(|m| m.iface == i && !matches!(self.cx.kind(m.ty), TyKind::Dyn(..)))
+            .filter(|m| !self.cx.is_adapter(m.ty))
             .map(|m| m.ty)
             .collect();
         for m in impls {
