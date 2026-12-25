@@ -74,6 +74,7 @@ mod derived;
 mod dynamic;
 use dynamic::{dynamic_holds, dynamic_reaches, Dynamic};
 pub(crate) mod holders;
+mod kept;
 pub(crate) mod left_out;
 pub(crate) mod record_views;
 mod record_widen;
@@ -344,6 +345,7 @@ pub(crate) fn check(cx: &mut Ctx) {
         .collect();
     let frozen_writes = crate::fresh_returns::reaching_writes(cx, frozen_writes);
     let writes: Vec<Write> = writes.into_iter().filter(|w| !w.view).collect();
+    kept::debug(cx, &copies);
     let mut copies = call_results::held(cx, copies);
     let mut seen = seen;
     seen.extend(
