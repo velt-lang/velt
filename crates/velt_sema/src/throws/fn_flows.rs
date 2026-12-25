@@ -78,6 +78,13 @@ impl Ctx<'_> {
         if self.error_outside(want, have).is_none() {
             return Some(true);
         }
+        // Into a type with errors written: the wrapper passes one of them on as it is.
+        if self.only_common_outside(have, want)
+            && self.target_site(to).is_none()
+            && self.var_site(to).is_none()
+        {
+            return Some(true);
+        }
         // A function type returning a generator, written without `throws`: what the call throws
         // (a generator function's defaults) goes to its call's site, the generator's errors to
         // the type's own (#4470).
@@ -543,6 +550,10 @@ impl Ctx<'_> {
     }
 
     pub(super) fn add_to_site(&mut self, s: Span, members: &[Portable]) {
+        let common = self.common_error().filter(|_| super::common::common().sets);
+        let common = common.filter(|_| !members.is_empty() && self.fn_sites.let_key(s).is_none());
+        let common = common.and_then(|t| self.port_type(t)).map(|p| [p]);
+        let members = common.as_ref().map_or(members, |c| &c[..]);
         let mut work = vec![s];
         while let Some(s) = work.pop() {
             let is_let = self.fn_sites.let_key(s).is_some();
