@@ -39,10 +39,7 @@ export function failed(e: Error): IoError {
   if (e instanceof IoError && e.message.startsWith("fetch failed")) {
     return e;
   }
-  return new IoError(
-    e instanceof IoError ? e.code : "EIO",
-    `fetch failed: ${thrownMessage(e)}`,
-  );
+  return new IoError(e instanceof IoError ? e.code : "EIO", `fetch failed: ${thrownMessage(e)}`);
 }
 
 /** A connection a request is using. */
