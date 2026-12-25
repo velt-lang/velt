@@ -130,6 +130,34 @@ impl Cx<'_> {
             && (!self.weak_capable(ty) || self.weak_ref_only(ty))
     }
 
+    /// May a value of `t` lead to an object of a class the collector tracks: also where the
+    /// types don't tell what is there, in a function, an interface or dynamic value, a promise and an object
+    /// of a class with subclasses?
+    pub(in crate::lower) fn reaches_tracked(&mut self, t: TyId) -> bool {
+        let mut seen = FxHashSet::default();
+        let mut work = vec![t];
+        while let Some(t) = work.pop() {
+            if !seen.insert(t) {
+                continue;
+            }
+            match self.kind(t) {
+                TyKind::Dyn(..)
+                | TyKind::Closure(_)
+                | TyKind::FnPtr { .. }
+                | TyKind::Promise(..) => return true,
+                TyKind::Adt(d, _) if self.is_class(t) => {
+                    if self.has_subclasses(d) || self.tracked_class(t) {
+                        return true;
+                    }
+                    work.extend(self.owned_tys(t));
+                }
+                TyKind::Shared(e) => work.push(e),
+                _ => work.extend(self.owned_tys(t)),
+            }
+        }
+        false
+    }
+
     /// Does a collection look into dynamic values (did the last pass close them as on a cycle the
     /// collector can walk)?
     pub(in crate::lower) fn traces_any(&self) -> bool {
