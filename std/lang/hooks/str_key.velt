@@ -77,9 +77,7 @@ export unsafe function hashAt(at: usize, n: usize): u64 {
 /**
  * The hash of `s` by which a map with the secret `secret` places it: each 8-byte word is mixed in by
  * a xor and a multiplication by the secret, whose 128-bit product is folded to its halves' xor
- * (wyhash's step). Who doesn't know the secret cannot choose strings with one hash. By some secrets
- * the products of strings that differ in a digit lie a few steps apart, in heaps: the shift and the
- * multiplication at the end part them, and give no two hashes one.
+ * (wyhash's step). Who doesn't know the secret cannot choose strings with one hash.
  */
 export function strHashBySecret(s: string, secret: u64): u64 {
   // SAFETY: the bytes of `s`, alive while it is.
@@ -104,7 +102,7 @@ export unsafe function hashBySecretAt(at: usize, n: usize, secret: u64): u64 {
     // SAFETY: the last `n - i` bytes.
     h = foldBySecret(h ^ unsafe { tailWord(at + i, n - i) }, secret);
   }
-  return (h ^ (h >> 32)) * K;
+  return h;
 }
 
 /** The 128-bit product of `x` and the secret, its halves xored. */

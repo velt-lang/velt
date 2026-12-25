@@ -14,9 +14,8 @@ export declare function hash<T>(value: T): u64;
 
 /**
  * Where a map with the secret `secret` (odd) places the key `value` (std/lang/map/spread.velt),
- * agreeing with `keyEq`: a string, whatever `T` is, by a hash made with the secret, any other key by
- * its `hash` times the secret, which two rounds of a shift and a multiplication part where a `T` may be
- * a string (by some secrets the products of keys a step apart lie in heaps; no two get one place).
+ * agreeing with `keyEq`: a string, whatever `T` is, by a hash made with the secret, any other key by its `hash` times
+ * the secret.
  */
 @intrinsic
 export declare function hashBySecret<T>(value: T, secret: u64): u64;

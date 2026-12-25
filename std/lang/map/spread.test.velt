@@ -1,12 +1,12 @@
 // velt/lang/map (internal): tests of spread.velt, run by `velt test std/`. A map whose keys pile up
 // draws a secret and places them again by it. With the secret 1, which these tests give a map,
-// ordinary numbers pile up by themselves, and the strings of `oneHome`.
+// ordinary keys pile up by themselves.
 import { describe, expect, it } from "velt/test";
 import { FIB } from "velt/lang/map/layout";
 import { hash, hashBySecret } from "velt/lang/intrinsics";
 import { strHashBySecret } from "velt/lang/hooks/str_key";
 import { utf8KeyHashBySecret } from "velt/lang/map/utf8_key";
-import { SPREAD, stepsSpread, textBySecret } from "velt/lang/map/spread";
+import { SPREAD, stepsSpread } from "velt/lang/map/spread";
 import { utf8Encode } from "velt/encoding";
 
 /** An empty map that places its keys by the secret 1. */
@@ -15,18 +15,6 @@ function piling<K, V>(): Map<K, V> {
   m.secret = 1;
   m.shift |= SPREAD;
   return m;
-}
-
-/** `n` strings that the secret 1 gives one home in an index of up to 1,024 slots. */
-function oneHome(n: number): string[] {
-  const found: string[] = [];
-  for (let i = 0; i < 1000000 && found.length < n; i++) {
-    const s = `p${i}`;
-    if (textBySecret(s, 1) >> 54 == 0) {
-      found.push(s);
-    }
-  }
-  return found;
 }
 
 /** The mean over the keys of `m` of how many slots each lies from its home. */
@@ -74,15 +62,29 @@ describe("a map whose keys pile up", () => {
     }
   });
 
+  it("draws one by which numbers among strings spread, whichever came last", () => {
+    // Of any secrets, less than a half would do: not twenty in a row.
+    for (let r = 0; r < 20; r++) {
+      const m = piling<unknown, i64>();
+      if (r % 2 == 0) {
+        // The map looks every 128 entries: at a string then, else at a number.
+        m.set(null, -1);
+      }
+      for (let i: i64 = 0; i < 600; i++) {
+        m.set(`k${i}`, i);
+        m.set(i as number, i);
+      }
+      expect(m.secret == 1).toBe(false);
+      expect(stepsSpread(m.secret)).toBe(true);
+    }
+  });
+
   it("does so with string keys, looked up by their bytes too", () => {
     const m = piling<string, i64>();
-    for (const s of oneHome(400)) {
-      m.set(s, -1);
-    }
-    expect(m.secret == 1).toBe(false);
     for (let i: i64 = 0; i < 5000; i++) {
       m.set(`k${i}`, i);
     }
+    expect(m.secret == 1).toBe(false);
     expect(displacement(m)).toBeLessThan(20);
     let found: i64 = 0;
     for (let i: i64 = 0; i < 5000; i++) {
@@ -93,7 +95,7 @@ describe("a map whose keys pile up", () => {
     expect(m.hasUtf8(utf8Encode("k5000"))).toBe(false);
     m.setUtf8(utf8Encode("k7"), -7);
     m.setUtf8(utf8Encode("new"), 8);
-    expect([m.get("k7"), m.get("new"), m.size as i64]).toEqual([-7, 8, 5401]);
+    expect([m.get("k7"), m.get("new"), m.size as i64]).toEqual([-7, 8, 5001]);
   });
 
   it("does so with strings in a union, nullable or in any", () => {
@@ -102,11 +104,6 @@ describe("a map whose keys pile up", () => {
     const dynamic = piling<unknown, i64>();
     nullable.set(null, -1);
     dynamic.set(null, -1);
-    for (const s of oneHome(400)) {
-      union.set(s, -1);
-      nullable.set(s, -1);
-      dynamic.set(s, -1);
-    }
     for (let i: i64 = 0; i < 5000; i++) {
       union.set(`k${i}`, i);
       union.set(i, -i);
@@ -302,52 +299,42 @@ describe("a map with a secret given to a task", () => {
   });
 });
 
-/** The mean over keys with the places `p` of how many slots each lies from its home, of 8,192. */
-function heaped(p: u64[]): f64 {
-  const slots: i64[] = [];
-  for (let s = 0; s < 8192; s++) {
-    slots.push(0);
+/** `m`, empty, with keys placed by `secret`: once `add` put 5,000 in, it has another and no heaps. */
+function drawsAnother<K>(m: Map<K, i64>, secret: u64, add: (m: Map<K, i64>, i: i64) => void) {
+  m.secret = secret;
+  m.shift |= SPREAD;
+  for (let i: i64 = 0; i < 5000; i++) {
+    add(m, i);
   }
-  for (const at of p) {
-    slots[(at >> 51) as usize]++;
-  }
-  let waiting: i64 = 0;
-  let moved: i64 = 0;
-  for (const n of slots) {
-    waiting += n;
-    waiting -= waiting > 0 ? 1 : 0;
-    moved += waiting;
-  }
-  return (moved as f64) / (p.length as f64);
+  expect(m.secret == secret).toBe(false);
+  expect(m.size).toBe(5000);
+  expect(displacement(m)).toBeLessThan(20);
 }
 
-describe("a map that may hold strings", () => {
-  it("parts keys a step apart, whatever the secret", () => {
-    // By the product alone the strings lie in heaps by the first three, the numbers by the others.
-    const secrets: u64[] = [
-      5492264233297150715,
-      168119725909268197,
-      17789812999313197563,
-      3715234867863,
-      770115543785976121,
-      7062458274748649797,
-      13409629458348838219,
-    ];
-    for (const secret of secrets) {
-      const strings: u64[] = [];
-      const numbers: u64[] = [];
-      const far: u64[] = [];
-      const parts: u64[] = [];
-      for (let i = 0; i < 5000; i++) {
-        strings.push(textBySecret<unknown>(`k${i}`, secret));
-        numbers.push(textBySecret<unknown>(i, secret));
-        far.push(textBySecret<unknown>(i * 1000, secret));
-        parts.push(textBySecret<string | i64 | f64>(4096 + i / 1024, secret));
-      }
-      expect(heaped(strings)).toBeLessThan(5);
-      expect(heaped(numbers)).toBeLessThan(5);
-      expect(heaped(far)).toBeLessThan(5);
-      expect(heaped(parts)).toBeLessThan(5);
+describe("a map whose secret puts its keys in heaps", () => {
+  // By these secrets the keys lie 21 to 25 slots from home on average, in runs of 50 to 180: too
+  // short for the look at one run.
+  it("draws another for strings", () => {
+    for (const secret of [35873216010437761, 290977352879872879] as u64[]) {
+      const m = new Map<string, i64>();
+      drawsAnother(m, secret, (m, i) => m.set(`k${i}`, i));
+      expect([m.get("k7"), m.get("k4999"), m.get("k5000") ?? -1]).toEqual([7, 4999, -1]);
+    }
+  });
+
+  it("draws another for numbers, in a map that may have strings too", () => {
+    for (const secret of [12948195652358847061, 17533538644995381099] as u64[]) {
+      const m = new Map<unknown, i64>();
+      drawsAnother(m, secret, (m, i) => m.set(i as number, i));
+      expect([m.get(7), m.get(4999), m.get(5000) ?? -1]).toEqual([7, 4999, -1]);
+    }
+  });
+
+  it("draws another in a map of numbers", () => {
+    for (const secret of [12948195652358847061, 17533538644995381099] as u64[]) {
+      const m = new Map<i64, i64>();
+      drawsAnother(m, secret, (m, i) => m.set(i, i));
+      expect([m.get(7), m.get(4999), m.get(5000) ?? -1]).toEqual([7, 4999, -1]);
     }
   });
 });
